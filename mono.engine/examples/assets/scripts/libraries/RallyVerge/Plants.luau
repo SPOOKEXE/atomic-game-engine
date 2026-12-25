@@ -51,7 +51,10 @@ export type Sward = {
 	Burnt: number?, -- how far dead blades may go to ochre
 	Plume: number?, -- size of a seed head, 1 without it
 	Stalk: Vector3?, -- colour of a seed stalk at its foot
-	Mixed: boolean?, -- long and short, upright and lying blades in one bunch, as where salt and wheels have been at it
+	Uneven: boolean?, -- blades of every length and lean in one bunch
+	Flat: boolean?, -- beaten down from its root on, a mat no higher than a hand
+	Combed: boolean?, -- wind and spray have laid its blades one way, though none quite like the next
+	Mixed: boolean?, -- as `Uneven`, and thin and pale at the foot: long and short, upright and lying blades in one bunch, as where salt and wheels have been at it
 }
 
 -- Grass is bunches that rain has laid over, most of them the same way.
@@ -60,6 +63,7 @@ local function Grass(seed: number, look: Sward): Pen.Plant
 	local random = plant.Random
 	local laid = look.Laid or random:NextNumber() * TURN
 	local plume = look.Plume or 1
+	local uneven = look.Mixed or look.Uneven
 	for tuft = 1, look.Tufts do
 		local angle = TURN * (tuft + random:NextNumber()) / look.Tufts
 		local middle = Around(angle, look.Radius * (if tuft == 1 then 0.1 else Between(random, 0.45, 1)), 0)
@@ -68,13 +72,19 @@ local function Grass(seed: number, look: Sward): Pen.Plant
 		for _ = 1, look.Blades do
 			local own = random:NextNumber() * TURN
 			local root = middle + Around(own, 0.09 * math.sqrt(random:NextNumber()) * (1 + look.Radius), 0)
-			local height = tall * (if look.Mixed then 0.25 + 1.05 * random:NextNumber() ^ 1.6 else Between(random, 0.55, 1.05))
-			local lay = laid + Between(random, -1.1, 1.1) * (if look.Mixed then 2 else 1)
-			local bow = look.Bow * (if look.Mixed then Between(random, 0.15, 1.7) else Between(random, 0.5, 1.4))
+			local height = tall * (if uneven then 0.25 + 1.05 * random:NextNumber() ^ 1.6 else Between(random, 0.55, 1.05))
+			local lay = laid + Between(random, -1.1, 1.1) * (if look.Flat then 0.4 elseif look.Mixed and not look.Combed then 2 elseif uneven then 1.3 else 1)
+			local bow = look.Bow * (if look.Combed then Between(random, 0.5, 1.5) elseif uneven then Between(random, 0.15, 1.7) else Between(random, 0.5, 1.4))
 			local reach = Around(own, height * Between(random, 0.12, 0.5), 0) + Around(lay, height * bow * 0.6, 0)
 			local tip = root + reach + Vector3.new(0, height * math.max(1 - bow * 0.8, 0.12), 0)
 			-- Beaten grass leans from its root on; other grass rises and hangs over at the top.
-			local knee = root + reach * (if look.Mixed then 0.5 else 0.28) + Vector3.new(0, height * (if look.Mixed then 0.62 else 0.75 + 0.35 * bow), 0)
+			local knee = root + reach * (if uneven then 0.5 else 0.28) + Vector3.new(0, height * (if uneven then 0.62 else 0.75 + 0.35 * bow), 0)
+			if look.Flat then
+				-- Some ends of it stand up again.
+				local lifts = if random:NextNumber() < 0.14 then Between(random, 0.2, 0.45) else Between(random, 0.04, 0.16)
+				tip = root + Around(lay, height * Between(random, 0.8, 1), height * lifts)
+				knee = root:Lerp(tip, 0.34) + Vector3.new(0, height * Between(random, 0.14, 0.3), 0)
+			end
 			local dry = random:NextNumber()
 			local dead = dry < look.Straw
 			local high = if dead
@@ -312,31 +322,46 @@ type Clump = { At: Vector3, Size: Vector3, Light: number, Lean: number }
 
 -- Clumps round a crown's middle, gaps between them, and their dark bodies. A crown reads by these from far off, where
 -- its leaves are finer than a pixel.
-local function Clumps(plant: Pen.Plant, count: number, middle: Vector3, half: Vector3, share: number, dark: Vector3?): { Clump }
+local function Clumps(plant: Pen.Plant, count: number, middle: Vector3, half: Vector3, share: number, dark: Vector3?, ragged: number): { Clump }
 	local random = plant.Random
 	local clumps: { Clump } = {}
 	local tall = middle.Y + half.Y
-	local function Put(at: Vector3, size: Vector3, body: boolean)
+	local function Put(at: Vector3, size: Vector3, body: boolean, thick: number?)
 		-- What stands high and to the outside sees the sky, what hangs low is under all the rest.
 		local light = (0.62 + 0.5 * math.clamp(at.Y / tall, 0, 1)) * Between(random, 0.86, 1.14)
 		local lean = at.Y * 0.033
 		table.insert(clumps, { At = at, Size = size, Light = light, Lean = lean })
 		if dark and body then
 			table.insert(plant.Lumps, {
-				At = at, Size = size * 0.35, Low = dark * (0.16 * light), High = dark * (0.4 * light), Open = 0.7, Lean = lean, Tissue = Pen.Leaf,
+				At = at, Size = size * (thick or 0.35), Low = dark * (0.16 * light), High = dark * (0.4 * light), Open = 0.7, Lean = lean, Tissue = Pen.Leaf,
 			})
 		end
 	end
-	Put(middle - Vector3.new(0, half.Y * 0.2, 0), half * 0.62, true)
+	local gone = random:NextNumber() * TURN
+	-- It leans away from there.
+	local lean = Around(gone + math.pi, half.X * 0.22 * ragged, 0)
+	Put(middle - Vector3.new(0, half.Y * 0.2, 0) + lean * 0.4, half * (0.62 - 0.05 * ragged), true)
+	if ragged > 0 then
+		-- The stem goes on up through the gaps, and leaves stand along it. Without them a crown with a gap is a ring.
+		for step = 1, 3 do
+			local high = -0.75 + 0.5 * step
+			Put(middle + Vector3.new(0, half.Y * high, 0) + lean * (0.5 + 0.5 * high) + Around(step * 2.1, half.X * 0.18, 0), Vector3.new(half.X * 0.55, half.Y * 0.36, half.X * 0.55), true, 0.62)
+		end
+	end
 	for index = 1, count do
 		local high = 1 - 1.75 * (index - 0.5) / count
 		local ring = math.sqrt(1 - high * high)
 		local angle = index * 2.4 + Between(random, -0.35, 0.35)
-		local out = Between(random, 0.5, 0.88)
+		local out = Between(random, 0.5, 0.88) * (1 + ragged * Between(random, -0.35, 0.42))
+		-- Boughs have gone on one side of it, and here and there another.
+		local off = math.abs((angle - gone + math.pi) % TURN - math.pi)
+		if index > 1 and high < 0.8 and random:NextNumber() < ragged * (if off < 0.8 then 0.75 else 0.16) then
+			continue
+		end
 		local size = share * Between(random, 0.7, 1.28) * (1 - 0.22 * math.max(high, 0))
 		-- The topmost stand against the sky, where a body would show.
 		Put(
-			middle + Vector3.new(math.cos(angle) * ring, high, math.sin(angle) * ring) * half * out,
+			middle + Vector3.new(math.cos(angle) * ring, high, math.sin(angle) * ring) * half * out + lean * (0.5 + 0.5 * high),
 			Vector3.new(half.X, half.Y * 0.35 + half.X * 0.45, half.Z) * size,
 			high < 0.6
 		)
@@ -362,6 +387,8 @@ export type Bush = {
 	Clump: number, -- size of one, as a share of the crown
 	Height: number,
 	Spread: number, -- radius of the crown
+	Dead: number?, -- dead boughs that stick out of the crown
+	Ragged: number?, -- 0 a whole crown, 1 one that storms and frost have broken
 	Bare: number, -- share of the height without leaves; below zero the crown sinks into the grass
 	Open: boolean?, -- one sees through it: no dark bodies, and twigs that start deep inside
 	Twigs: number,
@@ -383,8 +410,33 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 	local random = plant.Random
 	local half = Vector3.new(look.Spread, look.Height * (1 - look.Bare) * 0.5, look.Spread)
 	local middle = Vector3.new(0, look.Height - half.Y, 0)
-	local clumps = Clumps(plant, look.Clumps, middle, half, look.Clump, if look.Open then nil else look.Colours[1])
+	local clumps = Clumps(plant, look.Clumps, middle, half, look.Clump, if look.Open then nil else look.Colours[1], look.Ragged or 0)
+	-- They come first, as the far meshes keep the first few stems, and dead wood shows furthest.
+	local grey = rgb(126, 118, 106)
+	for bough = 1, look.Dead or 0 do
+		local heading = bough * 2.4 + Between(random, -0.6, 0.6)
+		local root = Around(heading, 0.02 * look.Stems, -0.05)
+		local reach = look.Spread * Between(random, 0.9, 1.35)
+		-- One of them has broken and hangs to the ground.
+		local high = if bough == 2 then look.Height * 0.12 else look.Height * Between(random, 0.55, 1.08)
+		local tip = Around(heading, reach, high)
+		local knee = Around(heading + Between(random, -0.3, 0.3), reach * 0.45, look.Height * (if bough == 2 then 0.42 else 0.4))
+		local own = grey * Between(random, 0.7, 1.15)
+		local fork = knee:Lerp(tip, 0.5) + Around(random:NextNumber() * TURN, 0.07 * look.Spread, 0.05)
+		table.insert(plant.Stems, {
+			Knots = { root, knee, fork, tip }, Thick = look.Thick * 0.75, Thin = look.Thick * 0.2, Low = own * 0.6, High = own, Open = 0.9, Sway = tip.Y * 0.03,
+		})
+		for twig = 1, 9 do
+			local t = twig / 9
+			local from = if t < 0.5 then knee:Lerp(fork, t * 2) else fork:Lerp(tip, t * 2 - 1)
+			local to = from + ((tip - knee).Unit * 0.7 + Around(random:NextNumber() * TURN, 0.8, Between(random, -0.2, 0.7))).Unit * look.Twig * Between(random, 0.5, 1.1)
+			table.insert(plant.Blades, {
+				Root = from, Knee = from:Lerp(to, 0.5) + Vector3.new(0, 0.02, 0), Tip = to, Wide = 0.008, Low = own * 0.8, High = own, OpenLow = 0.8, OpenHigh = 1, Sway = from.Y * 0.03,
+			})
+		end
+	end
 	local turned: { number } = {}
+	-- A bare foot shows its stems, so there every clump low enough to see has one.
 	for index, clump in clumps do
 		if index <= look.Stems then
 			-- They bow outward and end in the clump.
@@ -401,7 +453,7 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 	local last = #look.Colours
 	-- Leaves in the shade between the bodies and the twigs, every way round. Without them one looks through the crown.
 	for index = 1, if look.Open then 0 else look.Twigs * 5 do
-		Pace.Spend(3)
+		Pace.Spend(3.8)
 		local clump = clumps[index % #clumps + 1]
 		local way, lit = OnClump(random, clump, middle)
 		local ahead = (Around(random:NextNumber() * TURN, 1, Between(random, -0.7, 0.7)) + way * 0.3).Unit
@@ -415,7 +467,7 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 		})
 	end
 	for index = 1, look.Twigs do
-		Pace.Spend(5 + 1.8 * look.Leaves)
+		Pace.Spend(6 + 2.3 * look.Leaves)
 		local number = index % #clumps + 1
 		local clump = clumps[number]
 		local way, lit = OnClump(random, clump, middle)
@@ -918,7 +970,7 @@ end
 for variant = 1, 3 do
 	Add(`GrassLong{variant}`, function()
 		return Grass(100 + variant, {
-			Tufts = 8, Blades = 34, Radius = 0.46, Low = 0.34, High = 0.78, Wide = 0.0105, Bow = 0.75, Straw = 0.12 + variant * 0.04,
+			Tufts = 8, Blades = 34, Radius = 0.5, Low = 0.3, High = 0.98, Wide = 0.0105, Bow = 1.05, Uneven = true, Laid = 0, Straw = 0.12 + variant * 0.04,
 			Green = if variant == 2 then GREEN:Lerp(FRESH, 0.35) else GREEN, Dry = STRAW, Heads = if variant == 1 then 1 else 0,
 		})
 	end, { Through = 0.24 })
@@ -926,7 +978,7 @@ end
 for variant = 1, 2 do
 	Add(`GrassStraw{variant}`, function()
 		return Grass(120 + variant, {
-			Tufts = 8, Blades = 32, Radius = 0.46, Low = 0.36, High = 0.82, Wide = 0.009, Bow = 0.8, Straw = 0.68,
+			Tufts = 7, Blades = 36, Radius = 0.5, Low = 0.3, High = 1.05, Wide = 0.009, Bow = 1.2, Uneven = true, Laid = 0, Straw = 0.68,
 			Green = GREEN, Dry = STRAW, Heads = 1,
 		})
 	end)
@@ -935,15 +987,15 @@ end
 -- flat; and dark sodden clumps.
 local EDGE_GRASS: { Sward } = {
 	{
-		Tufts = 9, Blades = 30, Radius = 0.42, Low = 0.12, High = 0.4, Wide = 0.0062, Bow = 1.15, Straw = 0.48,
+		Tufts = 9, Blades = 30, Radius = 0.46, Low = 0.13, High = 0.5, Wide = 0.0062, Bow = 1.05, Combed = true, Laid = 0, Straw = 0.48,
 		Green = rgb(84, 87, 55), Dry = rgb(150, 132, 94), Heads = 0, Burnt = 0.8, Mixed = true,
 	},
 	{
-		Tufts = 8, Blades = 32, Radius = 0.44, Low = 0.16, High = 0.36, Wide = 0.0058, Bow = 1.3, Straw = 0.86,
+		Tufts = 8, Blades = 32, Radius = 0.48, Low = 0.16, High = 0.5, Wide = 0.0058, Bow = 1.2, Combed = true, Laid = 0, Straw = 0.86,
 		Green = rgb(88, 85, 57), Dry = rgb(156, 137, 101), Heads = 0, Burnt = 0.9, Mixed = true,
 	},
 	{
-		Tufts = 5, Blades = 48, Radius = 0.34, Low = 0.14, High = 0.34, Wide = 0.007, Bow = 1.4, Straw = 0.34,
+		Tufts = 5, Blades = 48, Radius = 0.38, Low = 0.14, High = 0.42, Wide = 0.007, Bow = 1.25, Combed = true, Laid = 0, Straw = 0.34,
 		Green = rgb(72, 77, 48), Dry = rgb(112, 92, 64), Heads = 0, Burnt = 0.3, Mixed = true,
 	},
 }
@@ -963,7 +1015,7 @@ end, { Levels = HANG_LEVELS, Starts = { 11, 34 }, Stiff = true, Through = 0.2 })
 Add("GrassLaid", function()
 	return Grass(170, {
 		Tufts = 6, Blades = 36, Radius = 0.42, Low = 0.5, High = 0.86, Wide = 0.0095, Bow = 1.3, Straw = 0.72, Green = rgb(104, 114, 66),
-		Dry = rgb(182, 164, 118), Heads = 1, Laid = 0, Burnt = 0.55,
+		Dry = rgb(182, 164, 118), Heads = 1, Laid = 0, Burnt = 0.55, Flat = true,
 	})
 end, { Stiff = true })
 -- Ochre and olive grass, hip high, that leans over its own X towards the road.
@@ -1150,21 +1202,21 @@ end
 
 local WILLOW, WILLOW_PALE, YELLOW = rgb(88, 104, 62), rgb(108, 120, 82), rgb(142, 124, 72)
 AddBush("Willow", 500, {
-	Stems = 6, Clumps = 12, Clump = 0.47, Height = 2.6, Spread = 1.4, Bare = 0.04, Twigs = 1080, Twig = 0.4, Leaves = 18, Leaf = 0.06, Slim = 0.48,
+	Stems = 6, Clumps = 12, Clump = 0.42, Height = 2.6, Spread = 1.4, Bare = 0.2, Dead = 3, Ragged = 0.9, Twigs = 1080, Twig = 0.4, Leaves = 18, Leaf = 0.06, Slim = 0.48,
 	Splay = 0.9, Rise = 0.3, Colours = { WILLOW, WILLOW_PALE, WILLOW * 0.85, YELLOW }, Turned = 0.12, Bark = BARK, Thick = 0.02,
 })
 AddBush("Alder", 520, {
-	Stems = 4, Clumps = 13, Clump = 0.45, Height = 3.2, Spread = 1.4, Bare = 0.05, Twigs = 1100, Twig = 0.38, Leaves = 16, Leaf = 0.056, Slim = 0.76,
+	Stems = 4, Clumps = 13, Clump = 0.4, Height = 3.2, Spread = 1.3, Bare = 0.24, Dead = 3, Ragged = 0.8, Twigs = 1100, Twig = 0.38, Leaves = 16, Leaf = 0.056, Slim = 0.76,
 	Splay = 1, Rise = 0.2, Colours = { rgb(64, 78, 46), rgb(74, 92, 52), rgb(58, 70, 42), rgb(128, 112, 56) }, Turned = 0.07, Bark = BARK * 0.7,
 	Thick = 0.026,
 })
-AddBush("Birch", 540, {
-	Stems = 2, Clumps = 15, Clump = 0.46, Height = 4.1, Spread = 1.15, Bare = 0.1, Twigs = 1000, Twig = 0.42, Leaves = 18, Leaf = 0.05, Slim = 0.74,
+AddBush("Birch", 547, {
+	Stems = 2, Clumps = 15, Clump = 0.42, Height = 4.1, Spread = 1.15, Bare = 0.24, Dead = 2, Ragged = 0.4, Twigs = 1000, Twig = 0.42, Leaves = 18, Leaf = 0.05, Slim = 0.74,
 	Splay = 0.9, Rise = -0.4, Colours = { rgb(92, 106, 60), rgb(102, 112, 62), rgb(120, 118, 66), rgb(146, 124, 68) }, Turned = 0.16,
 	Bark = BIRCH_BARK * 0.7, Thick = 0.04,
 })
 AddBush("Rowan", 560, {
-	Stems = 4, Clumps = 11, Clump = 0.47, Height = 2.5, Spread = 1.1, Bare = 0.08, Twigs = 860, Twig = 0.34, Leaves = 23, Leaf = 0.05, Slim = 0.42,
+	Stems = 4, Clumps = 11, Clump = 0.43, Height = 2.5, Spread = 1.1, Bare = 0.22, Dead = 3, Ragged = 0.9, Twigs = 860, Twig = 0.34, Leaves = 23, Leaf = 0.05, Slim = 0.42,
 	Splay = 1.1, Rise = 0.1, Colours = { rgb(132, 80, 48), rgb(142, 96, 54), rgb(112, 66, 46), rgb(104, 104, 60) }, Turned = 0.3, Bark = BARK,
 	Thick = 0.022,
 })
@@ -1192,12 +1244,12 @@ AddBush("Sapling", 660, {
 	Bark = BIRCH_BARK * 0.6, Thick = 0.024,
 })
 AddBush("Broom", 580, {
-	Stems = 4, Clumps = 9, Clump = 0.5, Height = 1.3, Spread = 0.85, Bare = -0.2, Twigs = 640, Twig = 0.34, Leaves = 17, Leaf = 0.044, Slim = 0.36,
+	Stems = 4, Clumps = 9, Clump = 0.42, Height = 1.45, Spread = 0.85, Bare = -0.05, Dead = 3, Ragged = 1, Twigs = 640, Twig = 0.34, Leaves = 17, Leaf = 0.044, Slim = 0.36,
 	Splay = 0.55, Rise = 0.8, Colours = { rgb(70, 84, 50), rgb(84, 100, 58), rgb(76, 90, 56), OCHRE }, Turned = 0.05, Bark = rgb(74, 84, 54),
 	Thick = 0.01,
 }, true)
 AddBush("Gorse", 600, {
-	Stems = 4, Clumps = 8, Clump = 0.52, Height = 0.95, Spread = 0.78, Bare = -0.25, Twigs = 580, Twig = 0.25, Leaves = 16, Leaf = 0.04, Slim = 0.34,
+	Stems = 4, Clumps = 8, Clump = 0.44, Height = 1.05, Spread = 0.78, Bare = -0.12, Dead = 3, Ragged = 1, Twigs = 580, Twig = 0.25, Leaves = 16, Leaf = 0.04, Slim = 0.34,
 	Splay = 0.9, Rise = 0.45, Colours = { rgb(58, 70, 44), rgb(70, 84, 52), rgb(64, 74, 46), OCHRE }, Turned = 0.06, Bark = rgb(84, 80, 58),
 	Thick = 0.01,
 }, true)

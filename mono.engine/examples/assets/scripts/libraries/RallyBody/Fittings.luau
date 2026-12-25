@@ -34,7 +34,8 @@ local SLATS: Finish = { Colour = Color3.new(0.012, 0.012, 0.013), Kind = 15, Rou
 local DULL_MIRRORS = true
 -- The mirrors stand at the front corner of the doors' windows. On the wing the front pillar hides them from the driver's eyes.
 local DOOR_MIRRORS = true
-local SOOT: Finish = { Colour = Color3.new(0.045, 0.04, 0.036), Roughness = 0.75, Mud = 0 } -- burnt pipe
+local SOOT: Finish = { Colour = Color3.new(0.016, 0.015, 0.014), Roughness = 0.9, Mud = 0 } -- burnt pipe
+local BURNT: Finish = { Colour = Color3.new(0.075, 0.066, 0.058), Roughness = 0.8, Mud = 0.2 } -- the pipe where it comes out of the heat
 local PIPE: Finish = { Colour = Color3.new(0.2, 0.18, 0.155), Roughness = 0.65, Mud = 0.35 } -- steel gone dull with heat
 local LIP: Finish = { Colour = Color3.new(0.075, 0.07, 0.064), Roughness = 0.75, Mud = 0 } -- edging, paler than the shade behind it
 local FLAP: Finish = { Colour = Color3.new(0.3, 0.075, 0.015), Roughness = 0.6, Mud = 1.6 }
@@ -808,7 +809,7 @@ local function Single(parts: Shell.Parts)
 			{ 0.0005, 0.12 },
 		},
 		20,
-		{ PIPE, PIPE, PIPE, SOOT, SOOT, SOOT, SOOT, DARK, DARK }
+		{ BURNT, BURNT, BURNT, SOOT, SOOT, SOOT, SOOT, DARK, DARK }
 	)
 	-- Only the top of its lip catches the sky.
 	local rim = {}
@@ -817,8 +818,8 @@ local function Single(parts: Shell.Parts)
 		rim[index + 1] = tip + out * 0.247 + create(math.sin(angle) * 0.0445, math.cos(angle) * 0.0445, 0)
 	end
 	Mesher.Tube(bright, rim, function(t: number): number
-		return 0.0045 * math.sin(math.clamp(t, 0.02, 0.98) * PI)
-	end, 6, PIPE)
+		return 0.004 * math.sin(math.clamp(t, 0.02, 0.98) * PI)
+	end, 6, BURNT)
 	-- Aerial.
 	local root = Shape.Roof(-0.3, 0.85)
 	Mesher.Lathe(trim, root, Y, { { 0.016, -0.004 }, { 0.013, 0.01 }, { 0.004, 0.016 }, { 0.0005, 0.017 } }, 10, RUBBER)

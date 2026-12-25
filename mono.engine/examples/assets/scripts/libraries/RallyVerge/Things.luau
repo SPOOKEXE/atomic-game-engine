@@ -56,6 +56,8 @@ function Things.Build(parent: Instance, store: Instance)
 	Pace.Spend(27000)
 	local material = Skin.Make(store)
 	local random = Random.new(5519)
+	-- For what was put there later, so that all the rest stays where it was.
+	local loose = Random.new(2261)
 
 	local function Put(name: string, shape: Shapes.Shape, at: CFrame, scale: number, stretch: Vector3?): MeshPart
 		local size = Vector3.one * scale * (stretch or Vector3.one)
@@ -160,13 +162,13 @@ function Things.Build(parent: Instance, store: Instance)
 		local x, _, z = Strew.Ground(along, hand, past + 1)
 		local out = (Vector3.new(x, a.Y, z) - a).Unit
 		-- Some were left open, where the ground behind lets them.
-		local turn = if random:NextNumber() < 0.45 then 0.25 + 0.6 * random:NextNumber() else 0
+		local turn = if random:NextNumber() < 0.8 then 0.18 + 0.5 * random:NextNumber() else 0
 		if turn > 0 and Place(along + wide * math.cos(turn), hand, past + wide * math.sin(turn)).Y > a.Y + 0.12 then
 			turn = 0
 		end
 		local way = (side * math.cos(turn) + out * math.sin(turn)).Unit
 		local back = way:Cross(Vector3.yAxis).Unit
-		Put("Gate", set.Gate, CFrame.fromMatrix(a + way * 0.1, way, back:Cross(way), back), 1)
+		Put("Gate", set.Gate, CFrame.fromMatrix(a + way * 0.1, way, back:Cross(way), back) * CFrame.Angles(0, 0, -0.012 - 0.03 * loose:NextNumber()), 1)
 		for step = 0, 4 do
 			Stop(a + way * (Shapes.GATE * step / 4), 0.28)
 		end
@@ -229,10 +231,10 @@ function Things.Build(parent: Instance, store: Instance)
 				Put("OldPost", set.Post[random:NextInteger(1, 3)], CFrame.fromMatrix(at + Vector3.yAxis * 0.05, right, way, right:Cross(way)), 1)
 				before = wire:Post(at, nil, before, false)
 			else
-				local tilt = if odd then 0.24 else 0.12
+				local tilt = if odd then 0.62 else 0.2
 				local lean = CFrame.Angles(tilt * (random:NextNumber() - 0.5), random:NextNumber() * 6.28, tilt * (random:NextNumber() - 0.5))
-				local part = Put("Post", set.Post[random:NextInteger(1, 3)], CFrame.new(at) * lean, 0.94 + 0.12 * random:NextNumber())
-				before = wire:Post(at, part, before, random:NextNumber() < 0.14)
+				local part = Put("Post", set.Post[random:NextInteger(1, 3)], CFrame.new(at) * lean, 0.86 + 0.24 * random:NextNumber())
+				before = wire:Post(at, part, before, random:NextNumber() < 0.34)
 			end
 			along += apart * (0.86 + 0.28 * random:NextNumber())
 		end
@@ -367,6 +369,20 @@ function Things.Build(parent: Instance, store: Instance)
 		end
 	end
 
+	-- Things that stand there once and nowhere else, along the first kilometre: a road where each stone and post has a
+	-- brother is a pattern, and these are what one remembers of it.
+	Pace.Spend(6000)
+	local single = Shapes.Single(store)
+	local function Once(name: string, shape: Shapes.Shape, along: number, past: number, turn: number, reach: number)
+		Put(name, shape, Facing(along, 2, past, 1, turn), 1)
+		table.insert(clear, { Along = along, Hand = 2, Past = past, Reach = reach })
+	end
+	Once("Slab", single.Slab, 66, 1.7, 0.5, 1.15)
+	Stop(Place(66, 2, 1.7), 0.6)
+	Once("Taped", single.Taped, 77, 1.15, 0.06, 0.5)
+	table.insert(clear, { Along = 74.4, Hand = 2, Past = 1.15, Reach = 0.5 })
+	Once("Coil", single.Coil, 258, 0.9, 0.4, 1.5)
+
 	-- Old fences at the edge of the wood, a short piece now on this side and now on that.
 	local function Crossed(hand: number, from: number, to: number): boolean
 		for _, line in lines do
@@ -379,18 +395,28 @@ function Things.Build(parent: Instance, store: Instance)
 	local function Wooded(from: number, long: number, hand: number, gate: number?)
 		local run = { From = from, To = from + long, Hand = hand }
 		local function Past(at: number): number
-			return 3.5 + 0.18 * math.sin(at / 11)
+			return 2.75 + 0.45 * math.sin(at / 11) + 0.2 * math.sin(at / 4.3)
 		end
 		Row(run, Past, 3.6, gate or GateIn(run, Past))
 	end
 	Wooded(82, 47, 1, 104)
+	-- One close beside the gravel, whose wires fan out as a driver passes. It draws from the loose dice, so that nothing
+	-- after it moves.
+	do
+		local kept = random
+		random = loose
+		Row({ From = 8, To = 56, Hand = 2 }, function(at: number): number
+			return 1.95 + 0.25 * math.sin(at / 9)
+		end, 3.4)
+		random = kept
+	end
 	local place = 330
 	while place < Path.Length - 160 do
 		local long = 40 + 60 * random:NextNumber()
 		local hand = random:NextInteger(1, 2)
 		local open = not Crossed(hand, place - 6, place + long + 6) and not Filmed(hand, place, place + long)
 		for step = 0, long, 3 do
-			open = open and Free(place + step, hand, 3.5, 0.3)
+			open = open and Free(place + step, hand, 2.75, 0.3)
 		end
 		if open then
 			Wooded(place, long, hand)
@@ -399,6 +425,32 @@ function Things.Build(parent: Instance, store: Instance)
 		place += 25
 	end
 
+	-- Stones that the plough pushed aside and the grass has grown round, one or a few in a place and then none for long.
+	local rolled, side = 33, 1
+	while rolled < Path.Length - 20 do
+		local own = 1.5 + 1.5 * loose:NextNumber()
+		if Free(rolled, side, own, 0.8) and not Crossed(side, rolled - 2, rolled + 2) and not Filmed(side, rolled - 2, rolled + 2) then
+			for index = 1, loose:NextInteger(1, 3) do
+				local scale = if index == 1 then 0.75 + 0.6 * loose:NextNumber() else 0.25 + 0.3 * loose:NextNumber()
+				local along = rolled + (if index == 1 then 0 else (loose:NextNumber() - 0.5) * 3)
+				local past = own + (if index == 1 then 0 else 0.9 * loose:NextNumber())
+				local at = Place(along, side, past)
+				local tilt = CFrame.Angles((loose:NextNumber() - 0.5) * 0.5, loose:NextNumber() * 6.28, (loose:NextNumber() - 0.5) * 0.5)
+				-- The third and the sixth shape carry the most moss.
+				Put("Boulder", set.Boulders[if loose:NextNumber() < 0.6 then 3 * loose:NextInteger(1, 2) else loose:NextInteger(1, 7)], CFrame.new(at - Vector3.yAxis * 0.16 * scale) * tilt, scale)
+				if scale > 0.55 then
+					Stop(at, 0.55 * scale)
+					table.insert(clear, { Along = along, Hand = side, Past = past, Reach = 0.4 * scale })
+				end
+			end
+			rolled += 70 + 110 * loose:NextNumber()
+			side = loose:NextInteger(1, 2)
+		else
+			rolled += 5
+		end
+	end
+
+	Pace.Spend(20000)
 	-- What wind, water and people leave there. One thing after another along the road at uneven steps, on either hand, and
 	-- none again before the last of its shape is out of sight.
 	type Card = { Name: string, Shape: Shapes.Shape, Half: number, Seen: number }
@@ -445,14 +497,16 @@ function Things.Build(parent: Instance, store: Instance)
 			continue
 		end
 		card.Seen, last[name] = place, place
-		local size = if name == "Limb" then 1 + 0.45 * random:NextNumber() else 1
-		local part = Put(name, card.Shape, Bed(place, hand, past, turn, if solid then 2.4 else 1.6) * CFrame.new(0, -0.02, 0), size)
+		local size = if name == "Limb" then 1.15 + 0.55 * random:NextNumber() else 1
+		-- A bough hangs in the grass by its twigs, one end of it off the ground.
+		local rest = if solid then CFrame.new(0, -0.02, 0) else CFrame.new(0, 0.1, 0) * CFrame.Angles(0, 0, 0.1 + 0.12 * loose:NextNumber())
+		local part = Put(name, card.Shape, Bed(place, hand, past, turn, if solid then 2.4 else 1.6) * rest, size)
 		if name == "Limb" then
 			local cell = CellOf(part.Position.X, part.Position.Z)
 			local held = limbs[cell] or {}
 			limbs[cell] = held
 			table.insert(held, { Part = part, Half = half * size })
-			table.insert(clear, { Along = place, Hand = hand, Past = past, Reach = reach * 0.75 })
+			table.insert(clear, { Along = place, Hand = hand, Past = past, Reach = reach * 0.3 })
 		elseif name == "Trunk" then
 			for step = -4, 4 do
 				local off = half * 0.95 * step / 4

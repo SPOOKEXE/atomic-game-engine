@@ -20,7 +20,7 @@ export type Contact = typeof(setmetatable(
 local PATCH = Vector3.new(0.46, 0.95, 0.24)
 
 -- Black where each tyre stands, 0 to 1, and its size: across, along, deep. 0 leaves it out.
-local CORE, CORE_SIZE = 0.98, Vector3.new(0.72, 1.1, 0.24)
+local CORE, CORE_SIZE = 0.98, Vector3.new(0.8, 1.3, 0.24)
 -- The shade lies on the plane that the wheels stand on. Without this it leans with the body.
 local LEVEL = true
 -- The shade beside the car has two parts: dark close by, and faint further out, where the flank hides little of the sky.
@@ -111,7 +111,7 @@ local function Cores(model: Model, holder: Part, tag: string): { ProjectedDecal 
 	end
 	local picture = Picture(model, "Core", 64, 96, function(across, along)
 		local x, y = math.abs(across) * CORE_SIZE.X, (along - 0.45) * CORE_SIZE.Y
-		return 0, CORE * Shape.Smooth(0.2, 0.125, x) * Shape.Smooth(if y > 0 then 0.5 else 0.42, 0.2, math.abs(y))
+		return 0, CORE * Shape.Smooth(0.3, 0.13, x) * Shape.Smooth(if y > 0 then 0.66 else 0.46, 0.2, math.abs(y))
 	end)
 	for index = 1, 4 do
 		local decal = Decal(holder, tag, "Core", CORE_SIZE, picture)

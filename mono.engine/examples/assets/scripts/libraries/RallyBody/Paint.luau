@@ -50,6 +50,9 @@ const float READS = 1.0; // stripes, names and numbers mirror less than the pain
 const float DIM_BEADS = 0.5; // how bright a bead on red or dark paint is against one on white, or the tail looks snowed on; the largest beside the lamps stay bright
 const float WIDE_ROOF = 1.0; // beads spread what the roof and the scoop mirror, so wood goes over into sky without an edge
 const float WET_SIDES = 1.0; // the lower doors mirror the bright wet road at flat angles; 0 leaves them dull
+const float WET_ROOF = 1.0; // water lies on the roof in long uneven sheets that shine, and between them it beads and stays dull; 0 is one even gloss
+const float TAIL_FILM = 1.0; // road water hangs on the tail and takes the edge off what is written there; 0 leaves it wiped
+const float DARK_TREAD = 1.0; // the tread is black and shines only where one looks along it; 0 is an even grey on its ribs
 const float DEEP_SIDES = 1.0; // white cloud lies on what looks up, and what stands upright is dark
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
@@ -661,7 +664,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// The rear bumper's shelf and strip are wiped by the water that runs off the tail: much dirt there would only fray its edge.
 	if (!wheel && p.z > 1.8 && p.y > 0.455 && p.y < 0.56) mud = min(mud, 0.2 + 0.2 * clouds.x);
 	// Names and numbers are wiped before a stage, or nobody could read them.
-	if (kind == 13 || kind == 9) mud *= p.y < 0.715 ? 0.4 : 0.65;
+	if (kind == 13 || kind == 9) mud *= p.z > 1.8 ? mix(p.y < 0.715 ? 0.4 : 0.65, 0.85, TAIL_FILM) : (p.y < 0.715 ? 0.4 : 0.65);
 	// What a tyre has picked up beside the road fills its grooves first and flies off again on the tar.
 	if (kind == 10) mud = max(mud, caked * (0.55 + 0.6 * clouds.x));
 	// Where water runs it takes the dirt along.
@@ -678,7 +681,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// What is written on the tail is worn at its edges down to what lies below, and too fine to stay crisp from afar.
 	if (kind == 13 && p.z > 1.8) {
 		vec3 below = p.y < 0.72 ? vec3(0.3, 0.05, 0.014) : vec3(0.3);
-		base = mix(base, below, clamp(0.4 * smoothstep(0.5, 0.75, 0.5 * (clouds.x + grains.w)) + 0.04 * smoothstep(0.002, 0.008, pixel), 0.0, 0.26));
+		base = mix(base, below, clamp(0.4 * smoothstep(0.5, 0.75, 0.5 * (clouds.x + grains.w)) + (0.04 + 0.16 * TAIL_FILM) * smoothstep(0.002, 0.008, pixel), 0.0, 0.26 + 0.12 * TAIL_FILM));
 	}
 	if (kind == 9) {
 		// The plate sits in a dark frame and hangs on two bolts.
@@ -698,6 +701,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// A thin wet film only stains what it lies on. It hides the paint where it is thick.
 	float hides = mix(mud, mud * smoothstep(0.3, 0.72, mud), wheel ? 0.0 : WASHED);
 	base = mix(base * mix(vec3(1.0), vec3(0.72, 0.62, 0.52), clamp(mud - hides, 0.0, 1.0)), earth, hides);
+	// What the car's own wake throws at the tail lies on paint, letters and plate alike, so none of them keeps a clean edge.
+	if (TAIL_FILM > 0.0 && (kind == 1 || kind == 13 || kind == 9) && p.z > 1.8 && n.z > 0.5) {
+		float hung = smoothstep(0.3, 0.75, 0.6 * clouds.w + 0.4 * clouds.x + 0.5 * (0.8 - p.y)) * (0.7 + 0.3 * clouds.y);
+		base = mix(base, vec3(0.06, 0.05, 0.041), 0.5 * TAIL_FILM * hung);
+	}
 	rough = mix(rough, 0.5, smoothstep(0.1, 0.7, mud));
 	metal *= 1.0 - mud;
 	if (kind == 10) {
@@ -705,7 +713,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// stays there while the tyre rolls. The arch darkens the tyre above it and the road below, which makes it round.
 		float down = normalize(i.Normal).y, r = length(p.yz), side = abs(p.x);
 		float band = smoothstep(0.45, -0.1, down) * smoothstep(-1.0, -0.45, down);
-		base = mix(base, vec3(0.034, 0.032, 0.029) * (0.6 + 0.8 * clouds.x), 0.8 * band);
+		base = mix(base, vec3(0.034, 0.032, 0.029) * (0.6 + 0.8 * clouds.x) * mix(1.0, 0.5, DARK_TREAD), 0.8 * band);
 		// Grooves round the tread, and across it while it turns slowly enough to be seen.
 		float soft = 0.5 * fwidth(side) + 0.0005;
 		float round_ = smoothstep(0.0045 + soft, 0.0045 - soft, side) + smoothstep(0.0075 + soft, 0.0075 - soft, abs(side - 0.0557));
@@ -715,7 +723,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		base *= 1.0 - 0.5 * smoothstep(0.075, 0.105, side) * tread;
 		// Blocks and gaps in one, with the fine rings that worn edges and grit draw.
 		if (ring) base *= 0.6 + 0.45 * Noise4(vec4(p.x * 420.0), vec4(3.0)).x;
-		glow += SKY * 0.05 * band * band * tread * (1.0 - round_) * (1.0 - across);
+		// Wet rubber is black to who looks straight at it and mirrors the cloud to who looks along it.
+		float along = 1.0 - clamp(dot(normalize(i.Normal), normalize(i.View)), 0.0, 1.0);
+		float shines = mix(0.05, 0.009 + 0.07 * along * along * along * along * smoothstep(-0.35, 0.2, down), DARK_TREAD);
+		glow += SKY * shines * band * band * tread * (1.0 - round_) * (1.0 - across);
 		// Where it stands it sees nothing but its own shade.
 		float stands = smoothstep(-0.35, -0.85, down);
 		base *= 1.0 - WET_TYRE * mix(0.45, 0.96, smoothstep(-0.35, -0.85, down)) * (1.0 - 0.7 * caked);
@@ -771,6 +782,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float hung = WET_EDGES * rolled * swell * (1.0 - 0.6 * mud);
 			mirror += hung * (1.0 - mirror);
 			seen = mix(seen, SKY, 0.8 * hung / max(mirror, 0.01));
+			// On the roof the wind draws the water out into long sheets that hold the cloud. Between them the soaked paint is darker.
+			if (flat_ > 0.0) {
+				vec4 sheets = Noise4(vec4(p.x * 4.6 + 3.0, p.x * 11.0, p.x * 27.0, 0.0), vec4(p.z * 1.1, p.z * 2.1 - 0.06 * flow, p.z * 3.4 - 0.14 * flow, 0.0));
+				float lying = WET_ROOF * flat_ * smoothstep(0.4, 0.62, 0.5 * sheets.x + 0.32 * sheets.y + 0.18 * sheets.z);
+				base *= mix(1.0, mix(0.56, 0.95, lying), WET_ROOF * flat_);
+				// Not where the roof rolls over: there it mirrors all it can, and any more would fray its edge.
+				mirror = mix(mirror * (1.0 - 0.45 * WET_ROOF * flat_ * smoothstep(0.96, 0.99, n.y)), min(mirror + 0.16, max(mirror, 0.42)), lying);
+			}
 			// A drop holds the bright cloud in its upper rim and shades the paint at its lower one.
 			float upright = 1.0 - smoothstep(0.35, 0.8, abs(n.y));
 			float rim = dot(water.xyz, upright > 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * water.w;
@@ -780,9 +799,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			vec3 falls = reflect(-i.View, normalize(i.Normal));
 			vec2 far = falls.xz * p.y / max(-falls.y, 0.05);
 			// Counted in doublings, or the strips far off would crowd into hairlines.
-			float off_ = length(far), strip = Noise4(vec4(2.4 * log2(off_ + 0.1) + 9.0, 0.0, 0.0, 0.0), vec4(0.07 * (dot(i.WorldPosition.xz + far, woodPlace.xy) + woodPlace.z), 0.0, 0.0, 0.0)).x;
+			float off_ = length(far), band = 1.6 * log2(off_ + 0.1) + 9.0, strip = Noise4(vec4(band, 0.0, 0.0, 0.0), vec4(0.07 * (dot(i.WorldPosition.xz + far, woodPlace.xy) + woodPlace.z), 0.0, 0.0, 0.0)).x;
+			// Near the shoulder the panel shows the road far off, and there the strips would lie as thin dark wires along the car.
+			strip = mix(strip, 0.5, smoothstep(0.03, 0.09, fwidth(band)));
 			float road = WET_SIDES * smoothstep(0.55, 0.8, abs(n.x)) * smoothstep(0.98, 0.86, p.y) * smoothstep(0.3, 0.4, p.y);
-			road *= smoothstep(0.35, 1.6, off_) * mix(0.12, 1.0, smoothstep(0.4, 0.62, strip)) * (1.0 - 0.75 * mud) * (0.04 + 0.4 * edge2);
+			road *= smoothstep(0.35, 1.6, off_) * mix(0.12, 1.0, smoothstep(0.34, 0.68, strip)) * (1.0 - 0.75 * mud) * (0.04 + 0.4 * edge2);
 			// Deep colours and dark numbers keep more of their own.
 			road *= mix(0.3, 1.0, smoothstep(0.03, 0.2, base.g));
 			seen = mix(seen, SKY * 0.85, road / max(mirror + road, 0.01));

@@ -225,6 +225,10 @@ local APART, ODD_TILL = 52, 24
 -- beside its stump. They are lower than the crowns, so none shows against the sky.
 local FALLEN, FALLEN_APART = "Odd4", 34
 
+-- Dead stems and twigs between the first trunks of a wall or a pine wood. Noise over some `THICKET` metres is above `CAUGHT` in
+-- about one place of three: there it is a tangle, and nothing in the rest. They reach `TANGLED` metres in, where the dark begins.
+local THICKET, CAUGHT, TANGLED = 7, 0.1, 12
+
 -- A number from 0 to 1 that belongs to a square of the plain.
 local function Lot(x: number, z: number, salt: number): number
 	return (x * 7919 + z * 104729 + salt * 611953) % 1013 / 1013
@@ -460,6 +464,16 @@ function Stands.Each(
 			end
 			plant(kind, Vector3.new(x, y, z), scale, yaw, tint, aside, leanX, leanZ)
 			planted += 1
+			if dense and not small and off < Stands.Front(along, aside) + TANGLED then
+				local caught = math.noise(x / THICKET, z / THICKET, 21.5)
+				if caught > CAUGHT then
+					-- Behind its tree and to one side of it, so that none leans out over the ditch.
+					local way = if turn < 0.5 then 1.4 else -1.4
+					local toX, toZ = x - out.X * 1.7 - out.Z * way, z - out.Z * 1.7 + out.X * way
+					plant(if hue < 0.5 then "Tangle1" else "Tangle2", Vector3.new(toX, y, toZ), 0.7 + 0.3 * girth + 0.6 * caught, turn * 40 % 6.283, 4294967295, aside, 0, 0)
+					planted += 1
+				end
+			end
 		end
 		Pace.Spend(SQUARE_COST + steps * steps * PLACE_COST + planted * TREE_COST)
 	end

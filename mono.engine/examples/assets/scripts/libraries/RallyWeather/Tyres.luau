@@ -86,7 +86,7 @@ local BEADS_FROM, BEADS_WHOLE, BEADS_BACK, BEADS_CLIMB, BEADS_ASIDE, BEADS_KEEP,
 local GLOWS = 0.16
 -- How many of the single drops fly in it on a merely wet road, against a pool.
 local DROPS = 0.7
-local BEAD = Color3.fromRGB(176, 184, 186)
+local BEAD = Color3.fromRGB(150, 157, 159)
 
 local Tyres = {}
 Tyres.__index = Tyres
@@ -168,27 +168,24 @@ local function Torn(parent: Instance): string
 	return image.ContentId
 end
 
--- A soft ragged puff: white, its shape in the alpha.
-local function Puff(parent: Instance): string
-	local size = 96
-	local pixels = buffer.create(size * size * 4)
-	for row = 0, size - 1 do
-		for column = 0, size - 1 do
-			local x, y = (column + 0.5) / size * 2 - 1, (row + 0.5) / size * 2 - 1
-			local reach = math.sqrt(x * x + y * y)
-			local ragged = math.noise(x * 2.1, y * 2.1, 4.4) * 0.5 + math.noise(x * 4.7, y * 4.7, 8.1) * 0.3 + math.noise(x * 10, y * 10, 2.2) * 0.16
-			local body = math.clamp(1.02 - reach * (1.05 - 0.45 * ragged), 0, 1)
-			local fade = math.clamp((1 - reach) * 4, 0, 1)
-			local alpha = body * body * (3 - 2 * body) * fade * math.clamp(0.72 + ragged, 0.2, 1)
-			local at = (row * size + column) * 4
+-- A single drop as an open shutter sees it: a stroke along the picture's height, thickest in its middle and soft on all sides.
+-- White, its shape in the alpha.
+local function Stroke(parent: Instance): string
+	local wide, long = 32, 64
+	local pixels = buffer.create(wide * long * 4)
+	for row = 0, long - 1 do
+		for column = 0, wide - 1 do
+			local x, y = (column + 0.5) / wide * 2 - 1, (row + 0.5) / long * 2 - 1
+			local alpha = math.exp(-(x / 0.42) ^ 2) * math.clamp((1 - math.abs(x)) * 4, 0, 1) * (1 - y * y) ^ 1.5
+			local at = (row * wide + column) * 4
 			buffer.writeu32(pixels, at, 0xFFFFFF)
 			buffer.writeu8(pixels, at + 3, math.round(alpha * 255))
 		end
 	end
 	local image = Instance.new("EditableImage")
-	image.Name = "RallyPuff"
-	image:Resize(size, size)
-	assert(image:FromBuffer(pixels), "the puff's picture was refused")
+	image.Name = "RallyStroke"
+	image:Resize(wide, long)
+	assert(image:FromBuffer(pixels), "the drop's picture was refused")
 	image.Parent = parent
 	return image.ContentId
 end
@@ -344,7 +341,7 @@ end
 
 function Tyres.new(holder: Instance): Tyres
 	local spatter = Spatter(holder)
-	local puff, torn, hook = Puff(holder), Torn(holder), Hook()
+	local stroke, torn, hook = Stroke(holder), Torn(holder), Hook()
 
 	local loose = ColorSequence.new(LOOSE_NEAR, LOOSE_FAR)
 	local water = ColorSequence.new(HAZE)
@@ -367,12 +364,13 @@ function Tyres.new(holder: Instance): Tyres
 		local rear = index > 2
 		local behind = Nozzle(holder, `RallyTyre{index}`)
 		local above = Nozzle(holder, `RallyFan{index}`)
-		local drops = Thrown(above, "Drops", puff)
-		-- Single drops, each a soft dot drawn out along its way.
-		drops.Size = if rear then Fade(0, 0.016, 0.3, 0.034, 1, 0.022) else Fade(0, 0.014, 0.3, 0.026, 1, 0.018)
-		drops.Squash = Fade(0, 3, 1, 3)
+		local drops = Thrown(above, "Drops", stroke)
+		-- Single drops. A stroke thinner than a pixel is drawn only where it happens to meet a pixel's middle and falls apart into a
+		-- chain of dots, so each is some three pixels wide where the chase camera sees it, and so much the fainter.
+		drops.Size = if rear then Fade(0, 0.040, 0.3, 0.062, 1, 0.054) else Fade(0, 0.036, 0.3, 0.054, 1, 0.048)
+		drops.Squash = Fade(0, 1.4, 1, 1.4)
 		drops.Color = ColorSequence.new(HAZE)
-		drops.Transparency = if rear then Fade(0, 1, 0.12, 0.45, 0.6, 0.55, 1, 1) else Fade(0, 1, 0.12, 0.6, 0.6, 0.72, 1, 1)
+		drops.Transparency = if rear then Fade(0, 1, 0.2, 0.74, 0.6, 0.8, 1, 1) else Fade(0, 1, 0.2, 0.84, 0.6, 0.88, 1, 1)
 		drops.Lifetime = if rear then NumberRange.new(0.2, 0.55) else NumberRange.new(0.12, 0.34)
 		drops.SpreadAngle = Vector2.new(9, 14)
 		drops.Acceleration = Vector3.new(0, -9.8, 0)
@@ -392,11 +390,11 @@ function Tyres.new(holder: Instance): Tyres
 		fan.Acceleration = Vector3.new(0, -9.8, 0)
 		fan.MaxParticles = 40
 		-- Loose water in it: short strokes that fall.
-		local flung = Thrown(kick, "Flung", puff)
-		flung.Size = Fade(0, 0.018, 0.3, 0.036, 1, 0.022)
-		flung.Squash = Fade(0, 2.4, 1, 1.6)
+		local flung = Thrown(kick, "Flung", stroke)
+		flung.Size = Fade(0, 0.036, 0.3, 0.060, 1, 0.050)
+		flung.Squash = Fade(0, 1.3, 1, 0.9)
 		flung.Color = loose
-		flung.Transparency = Fade(0, 0.4, 0.5, 0.6, 1, 1)
+		flung.Transparency = Fade(0, 0.66, 0.5, 0.76, 1, 1)
 		flung.Lifetime = NumberRange.new(0.2, 0.5)
 		flung.SpreadAngle = Vector2.new(16, 34)
 		flung.Acceleration = Vector3.new(0, -9.8, 0)
@@ -406,11 +404,11 @@ function Tyres.new(holder: Instance): Tyres
 		if rear then
 			local stern = Nozzle(holder, `RallyStern{index}`)
 			stern.Size = Vector3.new(0.9, 0.2, 0.6)
-			local beads = Thrown(stern, "Beads", puff)
+			local beads = Thrown(stern, "Beads", stroke)
 			beads.Color = ColorSequence.new(BEAD)
-			beads.Size = Fade(0, 0.012, 0.3, 0.031, 1, 0.018)
-			beads.Squash = Fade(0, 3.4, 1, 3.4)
-			beads.Transparency = Fade(0, 1, 0.15, 0.55, 0.6, 0.68, 1, 1)
+			beads.Size = Fade(0, 0.040, 0.3, 0.064, 1, 0.056)
+			beads.Squash = Fade(0, 1.6, 1, 1.6)
+			beads.Transparency = Fade(0, 1, 0.2, 0.76, 0.6, 0.84, 1, 1)
 			beads.Lifetime = NumberRange.new(0.12, 0.36)
 			beads.SpreadAngle = Vector2.new(10, 17)
 			beads.Acceleration = Vector3.new(0, -9.8, 0)
@@ -430,7 +428,7 @@ function Tyres.new(holder: Instance): Tyres
 			mud.MaxParticles = 130
 
 			only = {
-				Beads = Valve(beads, 330),
+				Beads = Valve(beads, 200),
 				Stern = stern,
 				Mud = Valve(mud, 280),
 				Clods = Valve(Solids(behind, "Clods", Color3.fromRGB(16, 11, 7), 0.024, -0.3), 150),
@@ -441,7 +439,7 @@ function Tyres.new(holder: Instance): Tyres
 		table.insert(trails, {
 			Behind = behind,
 			Above = above,
-			Drops = Valve(drops, 170),
+			Drops = Valve(drops, if rear then 120 else 75),
 			Kick = kick,
 			Fan = Valve(fan, 80),
 			Flung = Valve(flung, 280),

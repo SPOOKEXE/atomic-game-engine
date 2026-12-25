@@ -10,7 +10,8 @@ local Fence = {}
 Fence.__index = Fence
 
 local HIGH = { 0.28, 0.5, 0.72, 0.94, 1.1 }
-local THICK = 0.0022
+-- Thicker than wire is, or at ten metres it is finer than a pixel and only its posts are seen.
+local THICK = 0.0062
 -- The wires of so many spans share a mesh. One for a whole fence would be a box over the road, which every ray there has
 -- to search.
 local SPANS_A_MESH = 8
@@ -49,7 +50,7 @@ export type Fence = typeof(setmetatable(
 
 local function Sheet(): Shapes.Sheet
 	local s = Shapes.New()
-	s.Colour, s.Made, s.Rough = Pen.Colour(96, 98, 98), Skin.PAINT, 0.35
+	s.Colour, s.Made, s.Rough = Pen.Colour(120, 124, 126), Skin.PAINT, 0.35
 	return s
 end
 
@@ -144,7 +145,7 @@ local function Bundle(self: Fence)
 	for _, span in row do
 		for _, high in HIGH do
 			local from, to = span.From.Foot - start + Vector3.yAxis * high, span.To.Foot - start + Vector3.yAxis * high
-			Line(s, { from, (from + to) * 0.5 - Vector3.yAxis * (0.015 + 0.05 * self.Random:NextNumber()), to })
+			Line(s, { from, (from + to) * 0.5 - Vector3.yAxis * (0.015 + 0.13 * self.Random:NextNumber() ^ 2), to })
 		end
 	end
 	local group: Group = { Part = self.Put("Wires", Shapes.Finish(s, "Wires", self.Store, false), CFrame.new(start), 1), Spans = row, Open = false }

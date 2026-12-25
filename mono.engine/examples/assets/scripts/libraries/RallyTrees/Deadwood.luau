@@ -9,6 +9,8 @@ local Deadwood = {}
 
 local UP = Vector3.yAxis
 local GREY = Vector3.new(0.12, 0.112, 0.1)
+-- Boughs that died lately, as `Conifers` has them.
+local DEAD = Vector3.new(0.222, 0.196, 0.156)
 local MOSS = Vector3.new(0.058, 0.082, 0.02)
 local WOOD = Vector3.new(0.21, 0.15, 0.09)
 
@@ -96,6 +98,43 @@ function Deadwood.Brush(seed: number, level: number): Weave.Weave
 		for spur = 1, ({ 7, 5, 2, 1 })[level + 1] do
 			local out = Flat(angle + (if spur % 2 == 0 then 0.8 else -0.8)) + UP * dice:NextNumber(-0.05, 0.7)
 			Weave.Splinter(w, foot + way * (long * (0.15 + 0.11 * spur)), out.Unit * (long * dice:NextNumber(0.2, 0.42)), ({ 0.011, 0.011, 0.018, 0.03 })[level + 1], grey, 0.75)
+		end
+	end
+	return w
+end
+
+-- What is caught between the first trunks: boughs that broke off and hang in each other at every angle, and a few thin stems
+-- that never reached the light. Some three metres across, and open enough to see the wood through.
+function Deadwood.Thicket(seed: number, level: number): Weave.Weave
+	local w = Weave.New(3, 0, 4096)
+	local dice = Random.new(seed)
+	local stout, thin = ({ 0.018, 0.018, 0.028, 0.036 })[level + 1], ({ 0.013, 0.013, 0.022, 0.03 })[level + 1]
+	for bough = 1, 13 do
+		local stem = bough % 4 == 0
+		local angle, long = dice:NextNumber(0, 6.283), dice:NextNumber(1.1, 2.6) * (if stem then 1.3 else 1)
+		local foot = Vector3.new(dice:NextNumber(-1.2, 1.2), if stem then -0.1 else 3.6 * dice:NextNumber() ^ 1.2, dice:NextNumber(-0.8, 0.8))
+		local rise = if stem then dice:NextNumber(1.2, 5) else dice:NextNumber(-0.7, 0.5)
+		if foot.Y < 0.7 then
+			rise = math.abs(rise)
+		end
+		local way = (Flat(angle) + UP * rise).Unit
+		local grey = DEAD * dice:NextNumber(0.5, 1)
+		local own = Random.new(seed * 100 + bough)
+		-- It bends once, and goes on thinner from there.
+		local knee, bend = own:NextNumber(0.4, 0.75), (Flat(own:NextNumber(0, 6.283)) - UP * own:NextNumber(0, 1.2)) * 0.45
+		local bent, on = foot + way * (long * knee), (way + bend).Unit
+		Weave.Splinter(w, foot, way * (long * (knee + 0.25)), stout, grey, 0.95)
+		Weave.Splinter(w, bent, on * (long * (1 - knee)), stout * 0.75, grey, 0.95)
+		for twig = 1, math.round(long * ({ 5.5, 5.5, 3, 1.4 })[level + 1]) do
+			local s = own:NextNumber(0.1, 1)
+			local from = if s < knee then foot + way * (long * s) else bent + on * (long * (s - knee))
+			local out = ((if s < knee then way else on) * 0.55 + Flat(own:NextNumber(0, 6.283)) - UP * own:NextNumber(-0.25, 0.65)).Unit
+			local reach = own:NextNumber(0.15, 0.85) * (1.2 - 0.6 * s)
+			Weave.Splinter(w, from, out * reach, thin, grey, 0.95)
+			if level < 2 and reach > 0.3 then
+				local fork = (out + Flat(own:NextNumber(0, 6.283)) * 0.8 - UP * own:NextNumber(-0.1, 0.6)).Unit
+				Weave.Splinter(w, from + out * (reach * own:NextNumber(0.3, 0.8)), fork * (reach * 0.55), thin * 0.8, grey, 0.95)
+			end
 		end
 	end
 	return w

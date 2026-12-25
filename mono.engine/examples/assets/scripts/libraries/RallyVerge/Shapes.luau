@@ -561,4 +561,73 @@ function Shapes.Make(store: Instance): Set
 	}
 end
 
+-- What stands on the road's edge once only.
+export type Single = {
+	Slab: Shape, -- a pale flat stone that has cracked in two
+	Taped: Shape, -- a post wrapped in red tape, with more of it hanging to a stick along +Z
+	Coil: Shape, -- a roll of old wire against its last posts
+}
+
+-- Drawn from dice of their own, so that the shapes of `Make` stay as they are.
+function Shapes.Single(store: Instance): Single
+	local random = Random.new(727)
+	local slab = Shapes.New()
+	slab.Colour, slab.Moss, slab.Rough = Pen.Colour(96, 94, 88), 0, 0.5
+	Shapes.Stone(slab, CFrame.new(0, 0.22, 0) * CFrame.Angles(0.2, 0, 0.26), Vector3.new(0.84, 0.17, 0.6), Shapes.Block(random, 0.55), 3, 0.2, 4.4, 0)
+	Shapes.Stone(slab, CFrame.new(1.02, 0.08, 0.2) * CFrame.Angles(-0.1, 0.35, -0.24), Vector3.new(0.38, 0.14, 0.46), Shapes.Block(random, 0.6), 3, 0.2, 9.1, 0)
+
+	local taped = Shapes.New()
+	local lean = Vector3.new(0.09, 1.22, -0.05)
+	taped.Colour, taped.Made, taped.Moss = GREY_WOOD, Skin.TIMBER, 0.2
+	Shapes.Rod(taped, Vector3.new(0, -0.35, 0), lean, 0.055, 0.05, 9)
+	Shapes.Rod(taped, Vector3.new(-0.03, -0.3, 2.6), Vector3.new(0.05, 0.86, 2.66), 0.017, 0.014, 6)
+	taped.Made, taped.Moss, taped.Rough = Skin.PAINT, 0, 0.3
+	local tape = Pen.Colour(172, 36, 30)
+	-- Wound on by hand, so no turn lies quite over the last.
+	for turn = 1, 6 do
+		local high = 0.62 + turn * 0.075
+		local at = lean * (high / lean.Y)
+		local askew = Vector3.new((random:NextNumber() - 0.5) * 0.03, 0.085, (random:NextNumber() - 0.5) * 0.03)
+		taped.Colour = if turn == 3 then WHITE else tape
+		Shapes.Rod(taped, at, at + askew, 0.063 + 0.003 * (turn % 2), 0.062, 9, nil, true)
+	end
+	local function Ribbon(places: { Vector3 }, wide: number)
+		for index = 2, #places do
+			local a, b = places[index - 1], places[index]
+			local twist = Vector3.new(0.02 * math.sin(index * 1.9), wide, 0.02 * math.cos(index * 1.3))
+			taped.Colour = if index % 3 == 0 then WHITE else tape
+			Quad(taped, a, b, b + twist, a + twist)
+			Quad(taped, b, a, a + twist, b + twist)
+		end
+	end
+	local line = {}
+	for step = 0, 9 do
+		local t = step / 9
+		table.insert(line, Vector3.new(0.06 * math.sin(t * 7), 0.98 - 0.2 * t - 1.5 * t * (1 - t), 0.05 + 2.58 * t))
+	end
+	Ribbon(line, 0.055)
+	-- The torn end, which the wind has laid over the grass.
+	Ribbon({ Vector3.new(0.09, 1.0, -0.08), Vector3.new(0.16, 0.86, -0.3), Vector3.new(0.12, 0.62, -0.46), Vector3.new(0.2, 0.4, -0.62), Vector3.new(0.18, 0.3, -0.86) }, 0.06)
+
+	local coil = Shapes.New()
+	coil.Colour, coil.Made, coil.Moss = GREY_WOOD * 0.9, Skin.TIMBER, 0.3
+	Shapes.Rod(coil, Vector3.new(0, -0.35, 0), Vector3.new(-0.12, 1.16, 0.04), 0.056, 0.05, 9)
+	Shapes.Rod(coil, Vector3.new(-0.3, 0.07, -0.9), Vector3.new(0.1, 0.12, 0.8), 0.055, 0.05, 9)
+	Shapes.Rod(coil, Vector3.new(-0.1, 0.07, -0.7), Vector3.new(-0.42, 0.2, 0.9), 0.052, 0.05, 9)
+	coil.Colour, coil.Made, coil.Moss, coil.Rough = Pen.Colour(132, 118, 104), Skin.PAINT, 0, 0.45
+	for ring = 1, 7 do
+		local wide = 0.27 + 0.05 * random:NextNumber()
+		local turned = CFrame.new(0.13 + ring * 0.018, wide + 0.02, 0.03) * CFrame.Angles(0, 0.12 * (random:NextNumber() - 0.5), 0.28 + 0.1 * random:NextNumber())
+		for step = 1, 14 do
+			local a, b = TURN * (step - 1) / 14, TURN * step / 14
+			Shapes.Rod(coil, turned:PointToWorldSpace(Vector3.new(0, math.cos(a), math.sin(a)) * wide), turned:PointToWorldSpace(Vector3.new(0, math.cos(b), math.sin(b)) * wide), 0.005, 0.005, 3, nil, true)
+		end
+	end
+	return {
+		Slab = Shapes.Finish(slab, "Slab", store, true),
+		Taped = Shapes.Finish(taped, "Taped", store, false),
+		Coil = Shapes.Finish(coil, "Coil", store, false),
+	}
+end
+
 return Shapes

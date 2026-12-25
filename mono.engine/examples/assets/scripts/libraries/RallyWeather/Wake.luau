@@ -63,6 +63,13 @@ const float WAKE_DOWN[2] = float[](3.70, 5.30);
 const vec3 WAKE_HALF[2] = vec3[](vec3(0.90, 0.36, 0.85), vec3(1.40, 0.46, 1.15));
 const float WAKE_HIGH[2] = float[](0.42, 0.50);
 const float WAKE_DIMS[2] = float[](0.13, 0.08);
+// A fast car drags a mass of water behind it. `rear.w` tells the speed: between these it comes, 100 to 118 km/h. How much thicker
+// and higher the wake gets by it, and the last two clouds of each plume, whose feet at the tyres stay as they are.
+const vec2 FAST = vec2(13.0, 15.2);
+const float HEAPS = 0.8, RISES = 0.1, FEEDS = 0.25;
+// The two sides of a plume are torn as its front is: between so many of its half widths the mist ends, at each stride elsewhere.
+const vec2 SIDES = vec2(0.1, 2.0);
+const float STRIDE = 0.55;
 
 vec3 Turned(vec3 v) {
 	float w = sqrt(max(1.0 - dot(eye.xyz, eye.xyz), 0.0));
@@ -93,7 +100,7 @@ float met = 0.0, light = 0.0;
 // The tyre whose plume is met just now: how far downstream it stands, how far to the left, and its own side. None for the wake.
 vec3 thrower = vec3(0.0);
 // How far the wheels slant to the water's way, to the left, and how high the plumes climb now.
-float slant = 0.0, climb = 1.0;
+float slant = 0.0, climb = 1.0, fast = 0.0;
 
 // Metres to the left that a plume lies `down` metres behind its tyre.
 float Beside(float down, float own) {
@@ -115,16 +122,20 @@ void Meet(vec3 middle, vec3 half_, float dims) {
 	// How uneven it is there: the same swell for all clouds round one place, so that they stay one body.
 	vec3 at = from + way * clamp(nearest, CLEAR.x, ends);
 	vec2 q = vec2(at.x - axle.w + 0.7 * at.y, at.z + 0.45 * at.y);
-	float swell = 0.62 * Noise(q / LARGE) + 0.38 * Noise(q / SMALL + 9.1), clump = mix(HANGS.x, HANGS.y, smoothstep(GAPS.x, GAPS.y, swell));
+	float swell = 0.62 * Noise(q / LARGE) + 0.38 * Noise(q / SMALL + 9.1), whole = mix(HANGS.x, HANGS.y, smoothstep(GAPS.x, GAPS.y, swell)), clump = whole;
 	float gone = at.x - thrower.x;
+	// Jets fan out from the tyre, so they are told by their share of the plume's width there.
+	float aside = (at.z - thrower.y - Beside(gone, thrower.z)) / (0.09 + 0.13 * max(gone, 0.0));
+	if (thrower.z != 0.0) {
+		float side = mix(SIDES.x, SIDES.y, Noise(vec2((at.x - 1.2 * axle.w) / STRIDE, 83.0 + 11.0 * thrower.y + (aside > 0.0 ? 5.0 : 0.0))));
+		clump *= 1.0 - smoothstep(side, side + 0.9, abs(aside));
+	}
 	if (thrower.z != 0.0 && gone < LOST.y) {
-		// Jets fan out from the tyre, so they are told by their share of the plume's width there.
-		float aside = (at.z - thrower.y - Beside(gone, thrower.z)) / (0.09 + 0.13 * max(gone, 0.0));
 		vec2 p = vec2((at.x - 1.4 * axle.w) / JET, aside * JETS + 31.0 + 17.0 * thrower.y);
 		// Bent, or they would lie side by side like the teeth of a comb; and each frays into finer ones.
 		p.y += 0.9 * swell;
 		float jet = 0.68 * Noise(p) + 0.32 * Noise(p * vec2(2.1, 2.7) + 5.3);
-		clump = mix(mix(1.0, 2.0 * smoothstep(0.15, 0.90, jet), TORN), clump, smoothstep(LOST.x, LOST.y, gone));
+		clump *= mix(mix(1.0, 2.0 * smoothstep(0.15, 0.90, jet), TORN) / max(whole, 0.05), 1.0, smoothstep(LOST.x, LOST.y, gone));
 		float begins = mix(BEGINS.x, BEGINS.y, Noise(vec2(0.55 * axle.w, aside * 2.3 + 57.0 + 23.0 * thrower.y))) - NEARER * abs(slant);
 		clump *= smoothstep(begins, begins + FILLS, gone);
 	}
@@ -140,7 +151,8 @@ void Stream(vec3 tyre, float own, int clouds) {
 	thrower = vec3(tyre.xy, own);
 	for (int k = 0; k < clouds; ++k) {
 		float down = DOWN[k], s = tyre.x + down;
-		Meet(vec3(s, HIGH[k] * climb, tyre.y + Beside(down, own) + 0.5 * eye.w * s * s), HALF[k] * vec3(1.0, climb, 1.0), DIMS[k] * tyre.z * THICK);
+		float fed = k > 2 ? fast : 0.0, high = climb * (1.0 + RISES * fed);
+		Meet(vec3(s, HIGH[k] * high, tyre.y + Beside(down, own) + 0.5 * eye.w * s * s), HALF[k] * vec3(1.0, high, 1.0), DIMS[k] * tyre.z * THICK * (1.0 + FEEDS * fed));
 	}
 }
 
@@ -161,6 +173,7 @@ vec4 Pass(PassInput i) {
 	vec2 back = vec2(cos(course.y), sin(course.y)), side = vec2(-back.y, back.x);
 	slant = back.y;
 	climb = rear.z * (1.0 - FLATTER * abs(slant));
+	fast = smoothstep(FAST.x, FAST.y, rear.w);
 	Stream(vec3(side * HALF_TRACK - back * BASE, course.z), 1.0, FRONT_STREAM);
 	Stream(vec3(-side * HALF_TRACK - back * BASE, course.w), -1.0, FRONT_STREAM);
 	Stream(vec3(side * HALF_TRACK, rear.x), 1.0, STREAM);
@@ -168,8 +181,8 @@ vec4 Pass(PassInput i) {
 	thrower = vec3(0.0);
 	vec3 tail = vec3(back * TAIL, 0.5 * (rear.x + rear.y));
 	if (tail.z > 0.01) for (int k = 0; k < WAKE; ++k) {
-		float s = tail.x + WAKE_DOWN[k];
-		Meet(vec3(s, WAKE_HIGH[k] * rear.z, tail.y + 0.5 * eye.w * s * s), WAKE_HALF[k] * vec3(1.0, rear.z, 1.0), WAKE_DIMS[k] * tail.z * THICK);
+		float s = tail.x + WAKE_DOWN[k], high = rear.z * (1.0 + RISES * fast);
+		Meet(vec3(s, WAKE_HIGH[k] * high, tail.y + 0.5 * eye.w * s * s), WAKE_HALF[k] * vec3(1.0, high, 1.0), WAKE_DIMS[k] * tail.z * THICK * (1.0 + HEAPS * fast));
 	}
 	if (met < 0.004) return vec4(0.0);
 
