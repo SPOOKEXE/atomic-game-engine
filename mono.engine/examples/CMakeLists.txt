@@ -187,7 +187,16 @@ set(scene_libraries
 	Rally/RallyTrees
 	Rally/RallyVerge
 	Rally/RallyWeather
-	StressMirrors/MirrorFacets)
+	StressMirrors/MirrorFacets
+	Tuft/TuftCritter
+	Tuft/TuftNature
+	Tuft/TuftSetCave
+	Tuft/TuftSetCoast
+	Tuft/TuftSetUndersea
+	Tuft/TuftSetValley
+	Tuft/TuftSetVillage
+	Tuft/TuftSetWoods
+	Tuft/TuftShow)
 
 foreach(pair IN LISTS scene_libraries)
 	string(REPLACE "/" ";" parts "${pair}")
