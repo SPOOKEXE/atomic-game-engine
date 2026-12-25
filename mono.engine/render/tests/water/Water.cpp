@@ -425,6 +425,42 @@ TEST_CASE("a shade on murky water has a soft edge", "[render][gpu][water][.]") {
 	CHECK(soft >= hard + 4);
 }
 
+TEST_CASE("water in the shade does not mirror the sun", "[render][gpu][water][.]") {
+	Scene scene;
+	const Vector3 toSun = Vector3{0, 0.643f, -0.766f}.Unit();
+	const Vector3 eye{0, 3, 6}, meets{0, 0, 6.0f - 3.0f * 0.766f / 0.643f};
+	scene.Rows[0].Tint = {.05f, .05f, .05f};
+	// High over the picture, between the sun and the water that mirrors it to the eye.
+	scene.Rows[1].Frame.Position = meets + toSun * 20.0f;
+	scene.Rows[1].HalfExtent = {7, 0.2f, 7};
+	scene.Seen.CameraFrame = core::CFrame::LookAt(eye, meets);
+	scene.Seen.Lighting.Direct = {.8f, .8f, .8f};
+	scene.Seen.Lighting.Direction = toSun * -1.0f;
+	scene::Environment &sky = scene.Seen.Lighting.EnvironmentState;
+	sky.Skybox = scene::SkyboxSource::Compute;
+	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {60, 6, 60});
+	scene.Store.GetMutable<scene::WaterWaves>(lake)->Model = scene::WaterWaveModel::Calm;
+	scene.Store.GetMutable<scene::WaterAppearance>(lake)->Ripples = 0.0f;
+	// What the sun's disc in the sky adds to the water, beside the middle, where the glitter
+	// of the sunlight itself is.
+	const auto disc = [&](bool shaded) {
+		scene.Rows[1].CastShadow = shaded;
+		double with[2];
+		for (const bool sun : {false, true}) {
+			sky.SkyCompute.SunSize = sun ? 0.025f : 1e-5f;
+			scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+			const std::string name =
+				std::string(shaded ? "shaded" : "lit") + (sun ? " with a sun" : " without");
+			with[sun] = MeanOf(scene.Draw(name.c_str()), .55, .47, .58, .53).Sum();
+		}
+		return with[1] - with[0];
+	};
+	const double lit = disc(false), shaded = disc(true);
+	INFO("the disc adds " << lit << " in the sun and " << shaded << " in the shade");
+	CHECK(lit > 15.0);
+	CHECK(std::fabs(shaded) < 0.2 * lit);
+}
+
 TEST_CASE("water mirrors and bends nothing where that is refused", "[render][gpu][water][.]") {
 	Scene scene;
 	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {60, 3, 60});

@@ -1031,6 +1031,29 @@ TEST_CASE("reeds stand in a river and everything else beside it", "[vegetation][
 	const auto [reeds, standing] = census();
 	INFO(reeds << " reeds, " << standing << " of them in the water");
 	CHECK(standing > 10);
+
+	// None in the water that goes over an edge, and some in the calm water by the same fall.
+	size_t calm = 0, falling = 0, looked = 0;
+	for (size_t lip = 1; lip + 1 < points.size() && calm == 0 && looked < 4; ++lip) {
+		const auto way = [&](size_t from) {
+			return std::hypot(points[from + 1].X - points[from].X, points[from + 1].Z - points[from].Z);
+		};
+		if (!(points[lip].Width > 3.0f && points[lip].Y < 600.0f &&
+			  points[lip].Y - points[lip + 1].Y > 4.0f && way(lip) < 3.0f &&
+			  points[lip - 1].Y - points[lip].Y < 0.03f * way(lip - 1)))
+			continue;
+		++looked;
+		store.Set(garden.Eye, Transform{CFrame(Vector3{points[lip].X, points[lip].Y + 2.0f, points[lip].Z})});
+		garden.Settle();
+		for (const Garden::Drawn &plant : garden.Plants(false)) {
+			RiverShore shore;
+			if (!ground.Rivers->ShoreAt(plant.At.X, plant.At.Z, shore) || shore.Away >= 0.0f) continue;
+			++(shore.Falls ? falling : calm);
+		}
+	}
+	INFO(looked << " falls, " << calm << " reeds in calm water by them");
+	CHECK(falling == 0);
+	CHECK(calm > 0);
 }
 
 TEST_CASE("what a foliage field cannot hold is left out and counted", "[vegetation][streaming][limits]") {

@@ -47,6 +47,8 @@ layout(location = 6) out float outWidth;
 
 // Metres a river's mouth is kept over the waves of the water it opens into.
 const float MOUTH_CLEARANCE = 0.15;
+// Metres a sheet that falls is drawn before the rock.
+const float FALL_CLEARANCE = 1.0;
 // Metres before the shore of that water at which it starts.
 const float MOUTH_REACH = 3.0;
 
@@ -182,15 +184,18 @@ void main() {
 	outWater = vec3(fade, depth, surface);
 	gl_Position = view.Row.ViewProjection * vec4(outWorld, 1.0);
 	if (kind == WATER_RIVER) {
-		if (WaterNearJoin(body.Row, vec3(rest.x, surface, rest.y), MOUTH_REACH) > 0.0) {
-			// The mouth lies over the waves it fades into, or the two would cut
-			// through each other. Only its depth moves, toward the eye, and from
-			// before the shore, so it is clear of them by the time it is there.
-			vec3 toEye = view.Row.Eye.xyz - outWorld;
-			float away = max(length(toEye), 1e-3);
-			toEye *= min(MOUTH_CLEARANCE / max(abs(toEye.y) / away, 0.05), away * 0.5) / away;
-			vec4 nearer = view.Row.ViewProjection * vec4(outWorld + toEye, 1.0);
-			gl_Position.z = nearer.z / nearer.w * gl_Position.w;
+		// Only its depth moves, toward the eye. Water that falls runs over the bulges of its
+		// rock, which would stand out of the thin sheet with a cut edge.
+		vec3 toEye = view.Row.Eye.xyz - outWorld;
+		float away = max(length(toEye), 1e-3);
+		float nearer = FALL_CLEARANCE * (1.0 - smoothstep(0.35, 0.75, outNormal.y));
+		// The mouth lies over the waves it fades into, or the two would cut through each
+		// other. It moves from before the shore, so it is clear of them by the time it is there.
+		if (WaterNearJoin(body.Row, vec3(rest.x, surface, rest.y), MOUTH_REACH) > 0.0)
+			nearer = max(nearer, MOUTH_CLEARANCE / max(abs(toEye.y) / away, 0.05));
+		if (nearer > 0.0) {
+			vec4 moved = view.Row.ViewProjection * vec4(outWorld + toEye * min(nearer / away, 0.5), 1.0);
+			gl_Position.z = moved.z / moved.w * gl_Position.w;
 		}
 	}
 }

@@ -100,6 +100,14 @@ namespace engine::vegetation {
 			std::map<std::pair<int64_t, int64_t>, float> Rises;
 		};
 
+		// How high the water of a shore stands for a plant beside it. It counts for less with
+		// each metre from its edge. So a bank a hand above a stream is wet beside it and dry
+		// ground some steps away, before the water is out of the network's sight.
+		float WaterOf(const scene::RiverShore &shore) {
+			constexpr float DRYING = 0.2f;
+			return shore.Surface - std::max(shore.Away, 0.0f) * DRYING;
+		}
+
 		// The generated ground: heights at the corners a chunk samples, and the same
 		// two triangles between them, so roots meet the drawn surface.
 		class Ground {
@@ -153,7 +161,14 @@ namespace engine::vegetation {
 					if (!scene::TerrainFootingAt(*Smooth, x, z, {a, b, c, d}, footing)) return false;
 					Set(site, x, footing.Height, z);
 					site.Normal = footing.Normal;
-					site.Water = WaterBeside(*Smooth, x, z);
+					scene::RiverShore shore;
+					if (Smooth->Rivers != nullptr && Smooth->Rivers->ShoreAt(x, z, shore)) {
+						// Nothing roots where the water falls.
+						if (shore.Falls && shore.Away < 0.0f) return false;
+						site.Water = WaterOf(shore);
+					} else {
+						site.Water = NO_WATER;
+					}
 					return true;
 				}
 				const auto u = static_cast<float>(x / Step - column);
@@ -313,13 +328,9 @@ namespace engine::vegetation {
 	}
 
 	float WaterBeside(const scene::TerrainSnapshot &ground, double x, double z) {
-		// Metres the water counts for less with each metre from its edge. So a bank a
-		// hand above a stream is wet beside it and dry ground some steps away, before the
-		// water is out of the network's sight.
-		constexpr float DRYING = 0.2f;
 		scene::RiverShore shore;
 		if (ground.Rivers == nullptr || !ground.Rivers->ShoreAt(x, z, shore)) return NO_WATER;
-		return shore.Surface - std::max(shore.Away, 0.0f) * DRYING;
+		return WaterOf(shore);
 	}
 
 	float HollowAt(const GeneratedGround &ground, double x, double z) {

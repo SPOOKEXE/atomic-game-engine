@@ -175,7 +175,7 @@ The box stands level with the world's axes. A change of its size, cell size or p
 | `Spray` | Drops and mist at the foot of falls and where waves strike rock. 1 is the usual, 2 is twice as much and 0 is none. |
 
 A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
-What is off screen is not mirrored. Put the ends of a river inside the lake or sea it runs into, at the same height: its
+What is off screen is not mirrored. The sun goes by its shadow: water in the shade does not mirror it. Put the ends of a river inside the lake or sea it runs into, at the same height: its
 surface fades into the other's over the first four metres. Rain draws rings close to the eye and dulls the mirror further
 off.
 

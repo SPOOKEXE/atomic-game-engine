@@ -121,7 +121,7 @@ void main() {
 	// in tatters, or it would end in a line where the flat faces of a stone meet.
 	float clings = 1.0 - smoothstep(0.08, 0.42, 1.0 - facing.y + 0.5 * wander * smoothstep(0.03, 0.15, 1.0 - facing.y));
 	float lies = clings *
-		(1.0 - smoothstep(0.2, 0.6, height - max(over.Ground, over.Film > 0.0 ? over.Wave.Offset.y : over.Ground)));
+		(1.0 - smoothstep(0.08, 0.25, height - max(over.Ground, over.Film > 0.0 ? over.Wave.Offset.y : over.Ground)));
 	here.rg *= lies;
 	float standing = max(clamp(film, 0.0, SHEET), here.g);
 	float running = beside.g * steep * wall;
@@ -164,7 +164,7 @@ void main() {
 	// for one: wet, it is only darker.
 	mirrors *= mix(mix(0.22, 0.04, steep) * wet, 1.0, shines);
 	vec3 ray = reflect(-eye, bent);
-	vec3 light = SkyAlong(normalize(vec3(ray.x, max(ray.y, 0.004), ray.z))) * mirrors;
+	vec3 light = SkyMirrored(normalize(vec3(ray.x, max(ray.y, 0.004), ray.z)), toSun, WaterShade(sunlight)) * mirrors;
 	float rough = mix(0.45, 0.16, shines);
 	rough = sqrt(sqrt(rough * rough * rough * rough + hidden * hidden));
 	light += sunlight * SunGlitter(bent, eye, toSun, lit, rough) * mix(0.25 * wet, 1.0, shines);

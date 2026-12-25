@@ -111,6 +111,8 @@ namespace engine::scene {
 		float Away = 0.0f;
 		// The height of the surface there.
 		float Surface = 0.0f;
+		// Whether it falls there, or is about to, or has just landed.
+		bool Falls = false;
 	};
 
 	// See the top of the file.
@@ -187,11 +189,17 @@ namespace engine::scene {
 			double Spare;
 			// Which share of its width the water has there.
 			double Narrow;
+			// The point its curve starts at, `NO_POINT` for a pond, and how far along it is.
+			uint32_t Point;
+			double Along;
 		};
+		static constexpr uint32_t NO_POINT = ~uint32_t(0);
 		// The nearest place of a curve that has `narrow` of its width there. False when
 		// that is too far to matter.
 		bool Nearest(uint32_t point, double x, double z, double narrow, Near &out) const;
 		template <class F> void EachNear(double x, double z, F &&with) const;
+		// Whether the water drops steeply at a place on a curve or a few metres from it.
+		bool FallsAt(uint32_t point, double along) const;
 
 		std::vector<RiverPoint> Line;
 		std::vector<Curve> Curves; // By the point they start at.

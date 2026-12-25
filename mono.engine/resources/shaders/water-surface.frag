@@ -89,12 +89,12 @@ float SceneDepthAt(vec2 uv) {
 // two pixels side by side never switch between the two. Past what it may have missed the
 // ray goes on: behind a thin stem stands the bank, and the sky in its place would show
 // as bright grain. Returns the sky's share of the light and adds the picture's to
-// `seen`, with how much of it there is.
-vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, inout vec4 seen) {
+// `seen`, with how much of it there is. `shade` is how much of the sun is hidden there.
+vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade, inout vec4 seen) {
 	// A wave's back turns the ray down into the next wave, which mirrors much the
 	// same sky. Nothing on the shore is down there.
 	vec3 lifted = normalize(vec3(ray.x, max(abs(ray.y), 0.004), ray.z));
-	vec3 sky = SkyAlong(lifted);
+	vec3 sky = SkyMirrored(lifted, toSun, shade);
 	float up = smoothstep(0.0, REFLECTED_RISE, ray.y);
 	if (up <= 0.0 || view.Row.Wind.x > 0.0) return sky;
 	float reach = 0.15 + distance * 0.01;
@@ -153,13 +153,14 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, inout vec4 seen) {
 // What the slopes inside one pixel mirror between them. `spread` is how far those
 // slopes stray, as a standard deviation: a pixel far off holds whole ripples, and
 // they draw a reflection out up and down.
-vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, out vec4 seen) {
+vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, vec3 toSun, float shade, out vec4 seen) {
 	vec3 total = vec3(0.0);
 	seen = vec4(0.0);
 	for (int index = 0; index < 4; index++) {
 		// The middles of four equal shares of the slopes. A slope turns a ray twice as far.
 		float share = index == 0 ? -1.15 : index == 1 ? -0.32 : index == 2 ? 0.32 : 1.15;
-		total += ReflectedAlong(from, normalize(mirror + vec3(0.0, share * spread * 2.0, 0.0)), distance, seen);
+		vec3 ray = normalize(mirror + vec3(0.0, share * spread * 2.0, 0.0));
+		total += ReflectedAlong(from, ray, distance, toSun, shade, seen);
 	}
 	seen *= 0.25;
 	return total * 0.25;
@@ -317,11 +318,12 @@ void main() {
 
 		vec4 mirrored;
 		vec3 mirror = reflect(-eye, normal);
+		float shade = WaterShade(sunlight);
 		if (hidden) {
 			mirrored = vec4(0.0);
-			sky += SkyAlong(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z)) * fresnel;
+			sky += SkyMirrored(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z), toSun, shade) * fresnel;
 		} else {
-			sky += Reflected(inWorld, mirror, WaterAway(distance_), spread, mirrored) * fresnel;
+			sky += Reflected(inWorld, mirror, WaterAway(distance_), spread, toSun, shade, mirrored) * fresnel;
 		}
 		colour = within * scattered * (1.0 - fresnel) + sky;
 		pictured += mirrored.rgb * fresnel;

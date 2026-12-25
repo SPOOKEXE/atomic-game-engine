@@ -915,6 +915,8 @@ namespace engine::scene {
 		const double away = Length(toX, toZ), side = away / std::max(out.Half, 1.0e-3);
 		out.Away = away - out.Half;
 		out.Bed = out.Surface - Mix(from.Depth, to.Depth, t) * (1.0 - side * side);
+		out.Point = point;
+		out.Along = t;
 		return true;
 	}
 
@@ -943,6 +945,7 @@ namespace engine::scene {
 				near.Bed = pond.Y - pond.Depth * (1.0 - round * round);
 				near.Cut = StillCuts[first - Line.size()];
 				near.Half = pond.HalfZ * 0.5;
+				near.Point = NO_POINT;
 				with(near);
 				++item;
 				continue;
@@ -988,13 +991,36 @@ namespace engine::scene {
 		return float(std::max(Mix(bank / weights, double(height), stays), lip));
 	}
 
+	bool RiverNetwork::FallsAt(uint32_t point, double along) const {
+		// Metres before the lip and past the foot that go with the fall.
+		constexpr double BESIDE = 3.0;
+		const uint32_t stretch = Curves[point].Stretch;
+		const auto way = [&](uint32_t from) {
+			return Length(double(Line[from + 1].X) - Line[from].X, double(Line[from + 1].Z) - Line[from].Z);
+		};
+		const auto drops = [&](uint32_t from) {
+			return from + 1 < Line.size() && Curves[from + 1].Stretch == stretch &&
+				   double(Line[from].Y) - Line[from + 1].Y > way(from);
+		};
+		if (drops(point)) return true;
+		const double length = way(point);
+		return ((1.0 - along) * length < BESIDE && drops(point + 1)) ||
+			   (along * length < BESIDE && point > 0 && Curves[point - 1].Stretch == stretch &&
+				drops(point - 1));
+	}
+
 	bool RiverNetwork::ShoreAt(double x, double z, RiverShore &out) const {
 		bool any = false;
+		uint32_t point = NO_POINT;
+		double along = 0.0;
 		EachNear(x, z, [&](const Near &near) {
 			if (any && near.Away >= double(out.Away)) return;
 			out = {float(near.Away), float(near.Surface)};
+			point = near.Point;
+			along = near.Along;
 			any = true;
 		});
+		if (point != NO_POINT) out.Falls = FallsAt(point, along);
 		return any;
 	}
 

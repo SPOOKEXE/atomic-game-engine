@@ -51,6 +51,26 @@ vec3 WaterSunlight(vec3 world, vec3 toSun) {
 		view.Row.Shadow, world, vec3(0.0, 1.0, 0.0));
 }
 
+// How much of the sun is hidden from a place that `WaterSunlight` gave this light. At night
+// nothing is.
+float WaterShade(vec3 sunlight) {
+	const vec3 all = vec3(1.0);
+	return clamp(1.0 - (dot(sunlight, all) + 1e-4) / (dot(view.Row.SunColour.rgb, all) + 1e-4), 0.0, 1.0);
+}
+
+// The sky a ray from the water meets. The sky's image holds the sun, and water in the shade of
+// a cliff would mirror it through the rock in bright rings. There the ray meets the sky
+// beside it.
+vec3 SkyMirrored(vec3 direction, vec3 toSun, float shade) {
+	// The sine of the width of the sun's disc at the usual `SunSize`, with its soft edge.
+	const float DISC = 0.25;
+	float towards = dot(direction, toSun);
+	if (shade <= 0.0 || towards < 0.96) return SkyAlong(direction);
+	vec3 off = direction - toSun * towards;
+	vec3 beside = toSun * towards + off * max(DISC * shade / max(length(off), 1e-4), 1.0);
+	return SkyAlong(normalize(vec3(beside.x, abs(beside.y), beside.z)));
+}
+
 // The sunlight on the way of a pixel through `thickness` metres of water, on average. What
 // the eye sees in murky water is lit at every depth, so a shade on it has soft edges, and
 // the softer the clearer the water is.

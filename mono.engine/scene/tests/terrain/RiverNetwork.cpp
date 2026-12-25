@@ -80,7 +80,7 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 		CHECK(rivers->Bytes() < 32u << 20);
 
 		size_t rising = 0, astray = 0, wrongJoins = 0, mouths = 0, asked = 0, floating = 0, dry = 0;
-		size_t racing = 0, covered = 0, over = 0;
+		size_t racing = 0, covered = 0, over = 0, drops = 0, told = 0, wild = 0;
 		size_t beside = 0, walls = 0, reaches = 0, changing = 0, level = 0, bending = 0;
 		for (const RiverStretch &run : rivers->Stretches()) {
 			REQUIRE(run.Count >= 2);
@@ -113,6 +113,13 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 				if (const double across = std::hypot(to.X - from.X, to.Z - from.Z);
 					drop > 4.0 && across < 3.0) {
 					const double alongX = (to.X - from.X) / across, alongZ = (to.Z - from.Z) / across;
+					// Just over the lip and just past the foot the water belongs to the fall.
+					RiverShore lip, foot;
+					++drops;
+					told += rivers->ShoreAt(from.X - alongX, from.Z - alongZ, lip) && lip.Falls &&
+									rivers->ShoreAt(to.X + alongX, to.Z + alongZ, foot) && foot.Falls
+								? 1
+								: 0;
 					for (const double side : {-1.0, 1.0}) {
 						const double out = side * (to.Width * 0.5 + 8.0);
 						const double x = to.X - alongZ * out, z = to.Z + alongX * out;
@@ -134,6 +141,9 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 				if (way < 8.0) continue;
 				RiverShore shore;
 				++asked;
+				wild += rivers->ShoreAt((from.X + to.X) * 0.5, (from.Z + to.Z) * 0.5, shore) && shore.Falls
+							? 1
+							: 0;
 				if (!rivers->ShoreAt(from.X, from.Z, shore) || shore.Away >= 0.0f ||
 					ground(from.X, from.Z) >= shore.Surface)
 					++dry;
@@ -213,6 +223,9 @@ TEST_CASE("rivers run down in beds of their own to the sea or a pond", "[scene][
 		CHECK(level > 20);
 		CHECK(bending * 2 > level);
 		CHECK(beside > 100);
+		// Another stream may lie nearer to a few of these places.
+		CHECK(told * 20 > drops * 19);
+		CHECK(wild * 20 < asked);
 		CHECK(walls * 10 < beside);
 		CHECK(changing * 4 > reaches);
 

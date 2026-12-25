@@ -127,7 +127,7 @@ void main() {
 		colour += within * scattered * (1.0 - fresnel);
 
 		vec3 mirror = reflect(-eye, normal);
-		colour += SkyAlong(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z))) * fresnel;
+		colour += SkyMirrored(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z)), toSun, WaterShade(sunlight)) * fresnel;
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
