@@ -423,7 +423,8 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 	local half = Vector3.new(look.Spread, look.Height * (1 - look.Bare) * 0.5, look.Spread)
 	local middle = Vector3.new(0, look.Height - half.Y, 0)
 	local clumps = Clumps(plant, look.Clumps, middle, half, look.Clump, if look.Open then nil else look.Colours[1], look.Ragged or 0)
-	-- They come first, as the far meshes keep the first few stems, and dead wood shows furthest.
+	-- They go behind the living stems, as the far meshes keep the first few and one of those has to hold up the crown.
+	local dead: { typeof(plant.Stems[1]) } = {}
 	local grey = rgb(126, 118, 106)
 	for bough = 1, look.Dead or 0 do
 		local heading = bough * 2.4 + Between(random, -0.6, 0.6)
@@ -435,7 +436,7 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 		local knee = Around(heading + Between(random, -0.3, 0.3), reach * 0.45, look.Height * (if bough == 2 then 0.42 else 0.4))
 		local own = grey * Between(random, 0.7, 1.15)
 		local fork = knee:Lerp(tip, 0.5) + Around(random:NextNumber() * TURN, 0.07 * look.Spread, 0.05)
-		table.insert(plant.Stems, {
+		table.insert(dead, {
 			Knots = { root, knee, fork, tip }, Thick = look.Thick * 0.75, Thin = look.Thick * 0.2, Low = own * 0.6, High = own, Open = 0.9, Sway = tip.Y * 0.03,
 		})
 		for twig = 1, 9 do
@@ -448,17 +449,40 @@ local function Woody(seed: number, look: Bush): Pen.Plant
 		end
 	end
 	local turned: { number } = {}
-	-- A bare foot shows its stems, so there every clump low enough to see has one.
-	for index, clump in clumps do
-		if index <= look.Stems then
-			-- They bow outward and end in the clump.
-			local root = Around(index * 2.4, 0.03 * look.Stems, -0.05)
-			local bend = root:Lerp(clump.At, 0.5) + Vector3.new(0, clump.At.Y * 0.14, 0)
-			table.insert(plant.Stems, {
-				Knots = { root, root:Lerp(bend, 0.6), bend:Lerp(clump.At, 0.3), clump.At }, Thick = look.Thick, Thin = look.Thick * 0.4,
-				Low = look.Bark, High = look.Bark * 0.6, Open = 0.55, Sway = clump.Lean,
-			})
+	-- The first stem goes up through the crown to its top, the others to the clumps that stand furthest from it. A clump
+	-- with sky all round and no wood in it hangs in the air.
+	local top = clumps[1]
+	for _, clump in clumps do
+		top = if clump.At.Y > top.At.Y then clump else top
+	end
+	local held: { Clump } = { clumps[1] }
+	for index = 2, math.min(look.Stems, #clumps) do
+		local furthest, most = clumps[1], -1
+		for _, clump in clumps do
+			local own = (clump.At - top.At).Magnitude
+			for _, other in held do
+				own = math.min(own, (clump.At - other.At).Magnitude)
+			end
+			if own > most then
+				furthest, most = clump, own
+			end
 		end
+		held[index] = furthest
+	end
+	for index, clump in held do
+		-- They bow outward.
+		local root = Around(index * 2.4, 0.03 * look.Stems, -0.05)
+		local bend = root:Lerp(clump.At, 0.5) + Vector3.new(0, clump.At.Y * 0.14, 0)
+		local knots = if index == 1
+			then { root, bend, clump.At, top.At }
+			else { root, root:Lerp(bend, 0.6), bend:Lerp(clump.At, 0.3), clump.At }
+		table.insert(plant.Stems, {
+			Knots = knots, Thick = look.Thick, Thin = look.Thick * (if index == 1 then 0.75 else 0.4),
+			Low = look.Bark, High = look.Bark * 0.6, Open = 0.55, Sway = (if index == 1 then top else clump).Lean,
+		})
+	end
+	table.move(dead, 1, #dead, #plant.Stems + 1, plant.Stems)
+	for index in clumps do
 		-- Autumn comes to one bough before the next.
 		turned[index] = look.Turned * Between(random, 0, 2)
 	end
@@ -871,8 +895,8 @@ local FALLEN_LEVELS: { Pen.Level } = {
 local BUSH_LEVELS: { Pen.Level } = {
 	-- Only the last has the bodies: in the others one looks in between the twigs, and they are smooth.
 	{ Blades = 1, BladeWide = 1, Segments = 2, Leaves = 1, LeafWide = 1, Pinnae = 1, PinnaWide = 1, Teeth = 0, Stems = 1, Sides = 4, Rings = 5, Lumps = 0 },
-	{ Blades = 0.18, BladeWide = 2, Segments = 2, Leaves = 0.36, LeafWide = 1.9, Single = true, Pinnae = 1, PinnaWide = 1, Teeth = 0, Stems = 0.6, Sides = 3, Rings = 5, Lumps = 0 },
-	{ Blades = 0.04, BladeWide = 5, Segments = 2, Leaves = 0.043, LeafWide = 4.4, Single = true, Pinnae = 1, PinnaWide = 1, Teeth = 0, Stems = 0.08, Sides = 3, Rings = 3, Lumps = 1 },
+	{ Blades = 0.18, BladeWide = 2, Segments = 2, Leaves = 0.36, LeafWide = 1.9, Single = true, Pinnae = 1, PinnaWide = 1, Teeth = 0, Stems = 0.6, StemWide = 1.25, Sides = 3, Rings = 5, Lumps = 0 },
+	{ Blades = 0.04, BladeWide = 5, Segments = 2, Leaves = 0.043, LeafWide = 4.4, Single = true, Pinnae = 1, PinnaWide = 1, Teeth = 0, Stems = 0.08, StemWide = 2.1, Sides = 3, Rings = 3, Lumps = 1 },
 }
 -- Broom and gorse stand no higher than the grass and by the hundred along a bank, so they get by with less than a bush.
 local SHRUB_LEVELS: { Pen.Level } = {
@@ -1220,23 +1244,24 @@ end
 
 local WILLOW, WILLOW_PALE, YELLOW = rgb(88, 104, 62), rgb(108, 120, 82), rgb(142, 124, 72)
 AddBush("Willow", 500, {
-	Stems = 6, Clumps = 12, Clump = 0.42, Height = 2.6, Spread = 1.4, Bare = 0.2, Dead = 3, Ragged = 0.9, Twigs = 1080, Twig = 0.4, Leaves = 18, Leaf = 0.06, Slim = 0.48,
-	Shoots = 0.24, Splay = 0.9, Rise = 0.3, Colours = { WILLOW, WILLOW_PALE, WILLOW * 0.85, YELLOW }, Turned = 0.12, Bark = BARK, Thick = 0.02,
+	Stems = 6, Clumps = 12, Clump = 0.42, Height = 2.6, Spread = 1.4, Bare = 0.08, Dead = 3, Ragged = 0.9, Twigs = 1080, Twig = 0.4, Leaves = 18, Leaf = 0.06, Slim = 0.48,
+	Shoots = 0.24, Splay = 0.9, Rise = 0.3, Colours = { WILLOW, WILLOW_PALE, WILLOW * 0.85, YELLOW }, Turned = 0.12, Bark = BARK, Thick = 0.026,
 })
 AddBush("Alder", 520, {
-	Stems = 4, Clumps = 13, Clump = 0.4, Height = 3.2, Spread = 1.3, Bare = 0.24, Dead = 3, Ragged = 0.8, Twigs = 1100, Twig = 0.38, Leaves = 16, Leaf = 0.056, Slim = 0.76,
+	Stems = 4, Clumps = 13, Clump = 0.4, Height = 3.2, Spread = 1.3, Bare = 0.08, Dead = 3, Ragged = 0.8, Twigs = 1100, Twig = 0.38, Leaves = 16, Leaf = 0.056, Slim = 0.76,
 	Shoots = 0.24, Splay = 1, Rise = 0.2, Colours = { rgb(64, 78, 46), rgb(74, 92, 52), rgb(58, 70, 42), rgb(128, 112, 56) }, Turned = 0.07, Bark = BARK * 0.7,
-	Thick = 0.026,
+	Thick = 0.036,
 })
+-- A young one has dark bark still. A pale stem would be lost in the haze behind it, and the crown would hang in the air.
 AddBush("Birch", 547, {
-	Stems = 2, Clumps = 15, Clump = 0.42, Height = 4.1, Spread = 1.15, Bare = 0.24, Dead = 2, Ragged = 0.4, Twigs = 1000, Twig = 0.42, Leaves = 18, Leaf = 0.05, Slim = 0.74,
+	Stems = 2, Clumps = 15, Clump = 0.42, Height = 4.1, Spread = 1.15, Bare = 0.05, Dead = 2, Ragged = 0.4, Twigs = 1000, Twig = 0.42, Leaves = 18, Leaf = 0.05, Slim = 0.74,
 	Shoots = 0.2, Splay = 0.9, Rise = -0.4, Colours = { rgb(92, 106, 60), rgb(102, 112, 62), rgb(120, 118, 66), rgb(146, 124, 68) }, Turned = 0.16,
-	Bark = BIRCH_BARK * 0.7, Thick = 0.04,
+	Bark = rgb(74, 62, 54), Thick = 0.058,
 })
 AddBush("Rowan", 560, {
-	Stems = 4, Clumps = 11, Clump = 0.43, Height = 2.5, Spread = 1.1, Bare = 0.22, Dead = 3, Ragged = 0.9, Twigs = 860, Twig = 0.34, Leaves = 23, Leaf = 0.05, Slim = 0.42,
+	Stems = 4, Clumps = 11, Clump = 0.43, Height = 2.5, Spread = 1.1, Bare = 0.04, Dead = 3, Ragged = 0.9, Twigs = 860, Twig = 0.34, Leaves = 23, Leaf = 0.05, Slim = 0.42,
 	Splay = 1.1, Rise = 0.1, Colours = { rgb(132, 80, 48), rgb(142, 96, 54), rgb(112, 66, 46), rgb(104, 104, 60) }, Turned = 0.3, Turning = true, Bark = BARK,
-	Thick = 0.022,
+	Thick = 0.036,
 })
 -- Most of its leaves are down already.
 AddBush("Bare", 570, {

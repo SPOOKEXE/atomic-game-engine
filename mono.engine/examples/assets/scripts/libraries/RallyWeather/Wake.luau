@@ -45,11 +45,27 @@ const float SHEET = 0.75;
 // deep. A pixel is 6 mm there for the camera behind the car: finer ones would flicker.
 const vec2 GRAIN = vec2(0.060, 0.022);
 const float ROUGH = 0.45;
+// Where the tyre tears it the water is still whole and white: how much denser the middle of a plume is there, and how bright its middle
+// and the torn rims of its rags are.
+const float CORE = 0.9, WHITE = 0.55, RIM = 0.7;
+const vec3 GLEAM = vec3(0.20, 0.21, 0.215);
+// Beside the rags single drops fly in strings: metres from one to the next, how many lanes a plume's half width has, how many of the
+// lanes hold a string just there, how bright a drop is, how high they are seen, and metres behind the tyre in which they come and go.
+const float APART = 0.15, LANES = 6.0, STRUNG = 0.42, FLIES = 0.16;
+const vec3 DROP = vec3(0.37, 0.39, 0.40);
+const vec4 FLOWN = vec4(0.10, 0.35, 0.9, 2.2);
+// How much higher the water stands further back, where it no longer hides the tyre's foot.
+const float TOWERS = 1.35;
 // No two tyres run through the same water. Each plume swells and thins along its own way, between these and every so many metres, and
 // each stands higher or lower and further out or in than the other for a while.
 const vec2 WANDERS = vec2(0.45, 1.55);
 const float WAVE = 2.6;
 const vec2 STANDS = vec2(0.75, 1.30), PARTS = vec2(0.2, 2.2);
+// Many soft clouds one behind the other add up to an even haze. So their sum is drawn out by the speed into long torn streaks: metres
+// along the flight and across it, how much hangs in a thin one and in a thick one, how high over the road they are told apart, and from
+// where to where behind the axle they come in. Rounder or deeper than this they read as separate puffs.
+const vec2 STREAK = vec2(2.0, 0.17), HOLDS = vec2(0.75, 1.25), COMES = vec2(0.8, 2.2);
+const float AT = 0.28;
 // The most that what lies behind is blurred, in pixels.
 const float BLURS = 2.6;
 // Metres from the eye in which there is none, and in which it comes in.
@@ -109,7 +125,7 @@ float Noise(vec2 p) {
 vec3 from, way;
 float ends;
 // What was met so far: how much it dims, and the same times its light.
-float met = 0.0, light = 0.0;
+float met = 0.0, light = 0.0, bright = 0.0, drops = 0.0;
 // The tyre whose plume is met just now: how far downstream it stands, how far to the left, and its own side. None for the wake.
 vec3 thrower = vec3(0.0);
 // How far the wheels slant to the water's way, to the left, and how high the plumes climb now.
@@ -138,7 +154,7 @@ void Meet(vec3 middle, vec3 half_, float dims) {
 	vec3 at = from + way * clamp(nearest, CLEAR.x, ends);
 	vec2 q = vec2(at.x - axle.w + 0.7 * at.y, at.z + 0.45 * at.y);
 	float swell = 0.62 * Noise(q / LARGE) + 0.38 * Noise(q / SMALL + 9.1), whole = mix(HANGS.x, HANGS.y, smoothstep(GAPS.x, GAPS.y, swell)), clump = whole;
-	float gone = at.x - thrower.x, white = 0.0;
+	float gone = at.x - thrower.x, white = 0.0, gleam = 0.0;
 	// Jets fan out from the tyre, so they are told by their share of the plume's width there.
 	float aside = (at.z - thrower.y - Beside(gone, thrower.z)) / (0.09 + 0.13 * max(gone, 0.0));
 	if (thrower.z != 0.0) {
@@ -163,15 +179,40 @@ void Meet(vec3 middle, vec3 half_, float dims) {
 			// Bent by the rag's own shape, or the grains would lie in rows.
 			vec2 speck = vec2(at.x - 1.4 * axle.w, at.z + 0.8 * at.y) / GRAIN;
 			torn += ROUGH * (Noise(vec2(speck.x + 0.45 * speck.y, speck.y - 0.30 * speck.x) + 5.0 * torn) - 0.5);
-			clump *= mix(1.0, 2.2 * smoothstep(0.40, 0.66, torn), whole_);
+			float inside = smoothstep(0.40, 0.66, torn), core = whole_ * (1.0 - smoothstep(0.25, 0.95, abs(aside)));
+			clump *= mix(1.0, 2.2 * inside, whole_) * (1.0 + CORE * core);
 			white = 0.3 * whole_;
+			gleam = WHITE * core * inside + RIM * 4.0 * inside * (1.0 - inside) * whole_;
 		}
 		clump *= mix(WANDERS.x, WANDERS.y, Noise(vec2((at.x - 1.1 * axle.w) / WAVE, 301.0 + 40.0 * thrower.y)));
 	}
 	float here = dims * exp(-0.5 * off) * 2.5066 / narrow * share * clump;
 	here *= smoothstep(CLEAR.x, CLEAR.y, nearest + 0.5 / narrow);
 	met += here;
+	bright += here * gleam;
 	light += here * clamp(0.45 + 0.9 * at.y + 0.5 * (swell - 0.5) + white, 0.0, 1.0);
+}
+
+// Drops in strings along the edges of a plume, each drawn out by its own speed and none like the next: round ones in even rows read as pearls.
+void Strings(vec3 tyre, float own) {
+	if (way.y > -0.02) return;
+	float reach = (FLIES - from.y) / way.y;
+	if (reach > ends || reach < CLEAR.x) return;
+	vec3 at = from + way * reach;
+	float gone = at.x - tyre.x;
+	if (gone < FLOWN.x || gone > FLOWN.w) return;
+	float aside = (at.z - tyre.y - Beside(gone, own)) / (0.09 + 0.13 * gone), off = abs(aside);
+	if (off > 2.6) return;
+	float across = aside * LANES + 0.8 * Noise(vec2(at.x / 0.5 - axle.w, 401.0 + 9.0 * own)), lane = floor(across);
+	ivec2 name = ivec2(int(lane) + 500, tyre.y > 0.0 ? 7001 : 9001);
+	float along = (at.x - 1.4 * axle.w) / APART + 7.0 * Corner(name), row = floor(along);
+	// Some neighbours of one lane fly together, and the next stretch of it is empty.
+	if (Corner(name + ivec2(int(floor(row / 5.0)) * 31, 77)) > STRUNG) return;
+	float a = Corner(name + ivec2(int(row) * 53, 211)), b = Corner(name + ivec2(int(row) * 59, 307));
+	if (fract(a * 71.0) > 0.68) return;
+	vec2 away = vec2(along - row - 0.5 - 0.3 * (a - 0.5), across - lane - 0.5 - 0.7 * (b - 0.5)) / vec2(0.26 + 0.24 * b, 0.07 + 0.13 * a * a);
+	float edge = smoothstep(0.45, 0.95, off) * (1.0 - smoothstep(1.5, 2.6, off));
+	drops = max(drops, (1.0 - smoothstep(0.35, 1.0, length(away))) * edge * smoothstep(FLOWN.x, FLOWN.y, gone) * (1.0 - smoothstep(FLOWN.z, FLOWN.w, gone)) * (0.25 + 0.75 * a * a) * min(1.6 * tyre.z, 1.0));
 }
 
 // `tyre` is how far downstream it stands, how far to the left, and how much it throws.
@@ -180,9 +221,10 @@ void Stream(vec3 tyre, float own, int clouds) {
 	thrower = vec3(tyre.xy, own);
 	float now = 0.16 * axle.w, stands = mix(STANDS.x, STANDS.y, Noise(vec2(now, 211.0 + 7.0 * own)));
 	parts = mix(PARTS.x, PARTS.y, Noise(vec2(now, 251.0 + 7.0 * own)));
+	Strings(tyre, own);
 	for (int k = 0; k < clouds; ++k) {
 		float down = DOWN[k], s = tyre.x + down;
-		float fed = k > 2 ? fast : 0.0, high = climb * (1.0 + RISES * fed) * (k > 2 ? stands : 1.0);
+		float fed = k > 2 ? fast : 0.0, high = climb * (1.0 + RISES * fed) * (k > 3 ? stands * TOWERS : k > 2 ? stands : 1.0);
 		Meet(vec3(s, HIGH[k] * high, tyre.y + Beside(down, own) + 0.5 * eye.w * s * s), HALF[k] * vec3(1.0, high, 1.0), DIMS[k] * tyre.z * THICK * (1.0 + FEEDS * fed));
 	}
 }
@@ -212,22 +254,34 @@ vec4 Pass(PassInput i) {
 	thrower = vec3(0.0);
 	vec3 tail = vec3(back * TAIL, 0.5 * (rear.x + rear.y));
 	if (tail.z > 0.01) for (int k = 0; k < WAKE; ++k) {
-		float s = tail.x + WAKE_DOWN[k], high = rear.z * (1.0 + RISES * fast);
+		float s = tail.x + WAKE_DOWN[k], high = rear.z * (1.0 + RISES * fast) * (k > 0 ? TOWERS : 1.0);
 		Meet(vec3(s, WAKE_HIGH[k] * high, tail.y + 0.5 * eye.w * s * s), WAKE_HALF[k] * vec3(1.0, high, 1.0), WAKE_DIMS[k] * tail.z * THICK * (1.0 + HEAPS * fast));
 	}
-	if (met < 0.004) return vec4(0.0);
+	if (met < 0.004 && drops < 0.02) return vec4(0.0);
+	met = max(met, 1e-4);
+
+	vec3 in_ = from + way * min(ends, way.y < -0.01 ? (AT - from.y) / way.y : ends);
+	// They spread with the plumes and waver only over metres.
+	vec2 at = vec2(in_.x - 1.2 * axle.w, in_.z / (0.75 + 0.10 * max(in_.x, 0.0))) / STREAK;
+	at.y += 1.6 * Noise(at * vec2(0.8, 0.12) + 141.0);
+	float streak = smoothstep(0.24, 0.76, 0.62 * Noise(at + 113.0) + 0.38 * Noise(at * vec2(1.9, 2.4) + 127.0));
+	float uneven = mix(1.0, mix(HOLDS.x, HOLDS.y, streak), smoothstep(COMES.x, COMES.y, in_.x));
+	met *= uneven;
+	// A thick place catches the sky, and a thin one shows the dark of the road.
+	light *= uneven * mix(1.0, 0.91 + 0.18 * streak, smoothstep(COMES.x, COMES.y, in_.x));
 
 	float covers = 1.0 - exp(-met);
-	vec3 mist = mix(SHADED, LIT, light / met) * mix(1.0, 0.85, covers);
+	vec3 mist = mix(SHADED, LIT, light / met) * mix(1.0, 0.85, covers) + GLEAM * min(bright / met, 1.5);
 	// Sharpness goes with the light that is scattered on its way.
 	vec3 behind = Colour(i.UV).rgb;
 	float blur = BLURS * smoothstep(0.08, 1.1, met);
 	if (blur > 0.3) {
 		vec2 a = vec2(0.92, 0.38) * blur * lighting.Target.zw, b = vec2(-0.38, 0.92) * blur * lighting.Target.zw;
 		behind = 0.2 * behind + 0.2 * (Colour(i.UV + a).rgb + Colour(i.UV - a).rgb + Colour(i.UV + b).rgb + Colour(i.UV - b).rgb);
-		return vec4(mix(behind, mist, covers), 1.0);
+		return vec4(mix(mix(behind, mist, covers), DROP, drops), 1.0);
 	}
-	return vec4(mist, covers);
+	float both = 1.0 - (1.0 - covers) * (1.0 - drops);
+	return vec4(mix(mist * covers, DROP, drops) / max(both, 1e-4), both);
 }
 ]]
 

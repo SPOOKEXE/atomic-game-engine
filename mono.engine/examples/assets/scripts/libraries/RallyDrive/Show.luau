@@ -3,7 +3,6 @@
 -- then the car and what hangs from it. A library that is missing or fails is named, and a grey stand-in takes the
 -- place of a road, a car or a cockpit.
 
-local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
@@ -30,21 +29,6 @@ local MOVING = {
 	{ "RallyHud", "Hud" },
 	{ "RallyHud", "Audio" },
 }
-
--- The engine throws a pass's shader away when no pass that is switched on asks for it, and builds it anew, up to 50 ms in
--- one frame, when one does again. The windscreen's water and the blur go off and on with every C and R. So each pass gets a
--- twin that stays on: outside the lighting it draws nothing, and its shader stays.
-local function KeepShaders(folder: Instance)
-	for _, child in Lighting:GetChildren() do
-		if child:IsA("RenderPass") then
-			local pass, twin = child :: RenderPass, Instance.new("RenderPass")
-			twin.Name = `{pass.Name}Kept`
-			twin.Shader = pass.Shader
-			twin.Stage = pass.Stage
-			twin.Parent = folder
-		end
-	end
-end
 
 type Loading = { Screen: ScreenGui, Note: TextLabel, Bar: Frame }
 
@@ -208,10 +192,11 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 		return folder
 	end
 
-	-- A window goes on drawing while the engine compiles the shader of a material that nothing wears yet. The frame that brings
-	-- a screen pass waits for its shader, and a client that records waits for every one. So each library with shaders of its own
-	-- puts them in the world here, in its `Warm`, all in one frame: it is one wait at most, and the rest has time until it is
-	-- worn. One that fails at it is not named yet: it does the same again when it is built, and is named there.
+	-- A window goes on drawing while the engine compiles the shader of a material that nothing wears yet, or of a screen pass
+	-- that is switched off. For a pass that is on, and for what is worn, the frame waits, and a client that records waits for
+	-- every one. So each library with shaders of its own puts them in the world here, in its `Warm`, all in one frame and every
+	-- pass switched off: they have time until they are needed. One that fails at it is not named yet: it does the same again
+	-- when it is built, and is named there.
 	Work("Shaders", function()
 		local warms: { () -> () } = {}
 		for _, rows in { SCENERY, MOVING } do
@@ -232,7 +217,6 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 		for _, warm in warms do
 			pcall(warm)
 		end
-		KeepShaders(world)
 		return true
 	end, true)
 

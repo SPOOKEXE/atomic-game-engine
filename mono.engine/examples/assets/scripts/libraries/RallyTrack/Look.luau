@@ -186,15 +186,18 @@ struct Track {
 };
 
 // The way of one axle past a place, whose tyres run `apart` to both sides of `middle`. `since` is metres from the axle on.
-void Roll(inout Track track, float from, float since, float slid, float torn, float strong) {
+// `wanders` is how many metres its edge lies further in or out here, and `closes` (about 0 to 1) how soon water is back here.
+void Roll(inout Track track, float from, float since, float slid, float torn, float wanders, float closes, float strong) {
 	if (since <= 0.0) return;
 	// A tyre that slides lies across its way and wipes a wider track.
 	float half_ = 0.105 + 0.22 * slid, off = abs(from);
-	float stays = strong * smoothstep(0.0, 0.25, since) * smoothstep(33.0, 15.0, since);
-	track.Wiped = max(track.Wiped, stays * smoothstep(half_ + 0.05, half_ - 0.03, off + 0.10 * (torn - 0.5)));
-	// Water closes in on the track from both sides, so its edge is torn more and more and then gone.
-	float line = (off - half_ - 0.045 - 0.07 * (torn - 0.5)) / (0.020 + 0.03 * slid);
-	track.Edge = max(track.Edge, stays * exp(-line * line) * smoothstep(0.36 + 0.02 * since, 0.62 + 0.02 * since, torn + 0.12 * slid) * smoothstep(20.0, 4.0, since));
+	// Water runs back into it, here at once and there some strides later, and from both sides: it gets narrower, fainter and softer.
+	float stays = strong * smoothstep(0.0, 0.25, since) * smoothstep(33.0, 15.0, since), filled = clamp(since * (0.05 + 0.10 * closes), 0.0, 1.0);
+	float soft = 0.05 + 0.06 * filled, rest = half_ - 0.07 * filled;
+	track.Wiped = max(track.Wiped, stays * (1.0 - 0.85 * filled) * smoothstep(rest + soft, rest - soft, off + wanders * (1.0 + filled)));
+	// What was pushed aside lies there as a low swell with no line of its own, in some places only.
+	float line = (off - half_ - 0.07 + wanders) / (0.050 + 0.03 * slid);
+	track.Edge = max(track.Edge, 0.5 * stays * exp(-line * line) * smoothstep(0.36 + 0.02 * since, 0.62 + 0.02 * since, torn + 0.12 * slid) * smoothstep(20.0, 4.0, since));
 }
 
 // `stepX` and `stepY` are how far a pixel reaches, metres aside and along.
@@ -207,9 +210,11 @@ Track Wake(float along, float aside, vec2 stepX, vec2 stepY) {
 	// Water that a rolling tyre has thrown lies in long rags, a hand wide and a stride long, and in bursts some strides apart.
 	float laps = floor(ROAD_LENGTH / 11.0 + 0.5) / ROAD_LENGTH, spells = floor(ROAD_LENGTH / 9.0 + 0.5) / ROAD_LENGTH;
 	vec2 across = vec2(stepX.x, stepY.x), onward = vec2(stepX.y, stepY.y);
-	float rag = textureGrad(skins, vec3(aside / 1.6, along * laps, MACRO), vec2(across.x / 1.6, onward.x * laps), vec2(across.y / 1.6, onward.y * laps)).g;
-	float burst = textureLod(skins, vec3(aside / 5.0 + 0.4, along * spells, MACRO), 4.0).b;
-	float torn = clamp(0.42 + 2.2 * (rag - 0.5) + 2.8 * (burst - 0.5), 0.0, 1.0);
+	vec4 rags = textureGrad(skins, vec3(aside / 1.6, along * laps, MACRO), vec2(across.x / 1.6, onward.x * laps), vec2(across.y / 1.6, onward.y * laps));
+	vec4 bursts = textureLod(skins, vec3(aside / 5.0 + 0.4, along * spells, MACRO), 4.0);
+	float torn = clamp(0.42 + 2.2 * (rags.g - 0.5) + 2.8 * (bursts.b - 0.5), 0.0, 1.0);
+	// Two sizes that do not go together, or the edge would have even knobs.
+	float wanders = 0.20 * (rags.a - 0.5) + 0.12 * (rags.g - 0.5) + 0.40 * (bursts.r - 0.5), closes = clamp(0.5 + 1.6 * (rags.r - 0.5) + 2.4 * (bursts.g - 0.5), 0.0, 1.0);
 	// Metres from the car back to the newest of the kept places.
 	float fresh = mod(wakeHead.x, WAKE_STEP);
 	float kept[12] = { wakeA.x, wakeA.y, wakeA.z, wakeA.w, wakeB.x, wakeB.y, wakeB.z, wakeB.w, wakeC.x, wakeC.y, wakeC.z, wakeC.w };
@@ -228,7 +233,7 @@ Track Wake(float along, float aside, vec2 stepX, vec2 stepY) {
 		}
 		float middle = there.x + (axle == 0 ? 0.0 : 2.0 * REAR * there.y), slid = min(abs(there.y), 0.7);
 		float from = abs(aside - middle) - 0.76 * sqrt(1.0 - slid * slid);
-		Roll(track, from, since, slid, torn, strong);
+		Roll(track, from, since, slid, torn, wanders, closes, strong);
 		if (axle == 0 && since > 0.0) {
 			// Behind a driven tyre the water stays white with air for some metres, in rags that spread and thin out.
 			float wide = 0.13 + 0.05 * since + 0.20 * slid;
@@ -335,7 +340,9 @@ const vec3 SHEEN = vec3(1.75, 1.84, 1.89);
 const vec2 WATER_BRIGHTEST = vec2(1.05, 0.30);
 // The red streaks of the tail lamps on the wet road, with the brakes off, and more for each eighth of the brake light.
 const float STREAK_RESTS = 0.046;
-const float STREAK_BRAKES = 0.004;
+const float STREAK_BRAKES = 0.002;
+// And the most red that such a streak may have.
+const float STREAK_MOST = 0.030;
 // How much more of the car than of the day the wet road shows. The film is thin, and a true share of it would not be seen.
 const float TAIL_SHINES = 4.5;
 // And how much of it even tar shows that the tyres have just wiped or mud lies on, or the car would hang over the road at speed.
@@ -468,7 +475,7 @@ vec4 Mirrored(vec3 way, vec2 right, vec2 ahead, float along, float aside, float 
 		float back = max(ends, 0.0), beside = (off - 0.60 + 0.2 * (strand - 0.5) * min(back, 1.0)) / (0.16 + 0.12 * back), above = slope * back - 0.77;
 		// Towards the car it hardly fades, so it comes out from under the bumper and is no patch of its own.
 		above /= above < 0.0 ? 1.3 : 0.35 + 0.50 * back;
-		lamps = vec3(1.0, 0.060, 0.034) * (LAMP_GLOW * (STREAK_RESTS + STREAK_BRAKES * eighths) * exp(-beside * beside - above * above) * smoothstep(-1.0, 0.15, ends) * smoothstep(2.8, 0.3, ends) * smoothstep(0.10, 0.95, strand + 1.1 * torn.y)
+		lamps = vec3(1.0, 0.060, 0.034) * (LAMP_GLOW * (STREAK_RESTS + STREAK_BRAKES * eighths) * exp(-beside * beside - above * above) * smoothstep(-1.0, 0.15, ends) * smoothstep(2.6, 0.3, ends) * smoothstep(0.10, 0.95, strand + 1.1 * torn.y)
 			// A lens throws its light straight back: beside a sliding car little of it is left.
 			* mix(0.12, 1.0, smoothstep(0.80, 0.985, run.y)));
 	}
@@ -1038,7 +1045,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 				// Metres long, for at speed all that is shorter runs together into one clean stripe.
 				float shoal = floor(ROAD_LENGTH / 3.2 + 0.5) / ROAD_LENGTH;
 				vec4 shoals = textureGrad(skins, vec3(aside / 1.3 + 0.4, along * shoal, MACRO), vec2(stepX.x / 1.3, stepX.y * shoal), vec2(stepY.x / 1.3, stepY.y * shoal));
-				shows = smoothstep(0.40, 0.64, 0.6 * shoals.g + 0.4 * shoals.a);
+				// Further from the car less and less of the film is whole enough to show it.
+				float thins = 0.05 * clamp(past - 2.4, 0.0, 2.0);
+				shows = smoothstep(0.40 + thins, 0.64 + thins, 0.6 * shoals.g + 0.4 * shoals.a);
 			}
 			car = Mirrored(way, right, ahead, along, aside, steep, streak, (torn * vec2(0.14, 0.20) + vec2(0.25 * (strand - 0.5), 0.0)) * (1.0 - 0.45 * mirrors), strand, mirrors, loose, lamps);
 			car.a *= paved;
@@ -1096,6 +1105,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Lines, sand, stones, shoals in the film and the tracks that tyres have pressed dry break the streaks. A bright film or pale water under
 		// them takes on their red and gets darker by it: red light on top of white would only be pink.
 		lamps *= paved * mix(0.45, 1.0, wetted) * mix(0.5, 1.0, breaks) * (1.0 - 0.6 * lines) * mix(0.12, 1.0, shows) * (0.55 + 0.9 * m.Height);
+		// Where all of that comes together it would be a bright stroke, so the strongest part is held down.
+		lamps /= sqrt(sqrt(1.0 + pow(lamps.r / STREAK_MOST, 4.0)));
 		vec3 reddens = mix(vec3(1.0), vec3(0.66, 0.34, 0.31), 1.0 - exp(-55.0 * lamps.r));
 		o.Emissive = o.Emissive * reddens + lamps;
 		o.Albedo *= reddens;

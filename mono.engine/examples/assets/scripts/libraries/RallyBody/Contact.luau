@@ -20,12 +20,12 @@ export type Contact = typeof(setmetatable(
 local PATCH = Vector3.new(0.46, 0.95, 0.24)
 
 -- Black where each tyre stands, 0 to 1, and its size: across, along, deep. 0 leaves it out.
-local CORE, CORE_SIZE = 0.98, Vector3.new(0.8, 1.3, 0.24)
+local CORE, CORE_SIZE = 0.99, Vector3.new(0.9, 1.45, 0.24)
 -- The shade lies on the plane that the wheels stand on. Without this it leans with the body.
 local LEVEL = true
 -- The shade beside the car has two parts: dark close by, and faint further out, where the flank hides little of the sky.
 -- Each is how dark, 0 to 1, and in how many metres it falls to a third.
-local CLOSE, CLOSE_WIDE, FAINT, FAINT_WIDE = 0.93, 0.25, 0.3, 0.75
+local CLOSE, CLOSE_WIDE, FAINT, FAINT_WIDE = 0.95, 0.30, 0.36, 0.85
 
 -- A picture for a decal: `paint` gives a tone and how much of it covers, both 0 to 1. x runs across, -0.5 to 0.5, and y
 -- from the end that points ahead to the one behind, 0 to 1.
@@ -85,12 +85,12 @@ local function Shade(model: Model, holder: Part, tag: string): ProjectedDecal
 		local astern = Shape.Smooth(1.9, 2.3, down) * Shape.Smooth(1.15, 0.8, x)
 		local open = 1 - Shape.Smooth(1.2, 0.8, x) * (if down > 0 then leaves else 0)
 		local close = CLOSE * math.exp(-(off / CLOSE_WIDE) ^ 1.3) * (1 - Shape.Smooth(1.2, 0.8, x) * Shape.Smooth(1.3, 1.7, down + ragged))
-		local faint = FAINT * math.exp(-(off / (FAINT_WIDE - 0.45 * astern)) ^ 1.6) * Shape.Smooth(1.8, 1.2, off) * open
+		local faint = FAINT * math.exp(-(off / (FAINT_WIDE - 0.45 * astern)) ^ 1.6) * Shape.Smooth(2, 1.3, off) * open
 		-- Behind a tyre the road stays dark a little longer: there it is pressed dry.
 		local past = down - (if down < 0 then -1 else 1) * Shape.WheelBase / 2
 		local tyre = Shape.Smooth(0.22, 0.11, math.abs(x - Shape.Track / 2))
 			* Shape.Smooth(if past > 0 then 0.8 else 0.5, 0.12, math.abs(past))
-		return 0, 0.96 * (1 - (1 - 0.95 * floor) * (1 - close) * (1 - faint) * (1 - 0.9 * tyre))
+		return 0, 0.985 * (1 - (1 - 0.95 * floor) * (1 - close) * (1 - faint) * (1 - 0.9 * tyre))
 	end)
 	local decal = Decal(holder, tag, "Contact", size, picture)
 	decal.Color = Color3.new(0, 0, 0)
@@ -111,7 +111,7 @@ local function Cores(model: Model, holder: Part, tag: string): { ProjectedDecal 
 	end
 	local picture = Picture(model, "Core", 64, 96, function(across, along)
 		local x, y = math.abs(across) * CORE_SIZE.X, (along - 0.45) * CORE_SIZE.Y
-		return 0, CORE * Shape.Smooth(0.3, 0.13, x) * Shape.Smooth(if y > 0 then 0.66 else 0.46, 0.2, math.abs(y))
+		return 0, CORE * Shape.Smooth(0.44, 0.13, x) * Shape.Smooth(if y > 0 then 0.84 else 0.6, 0.22, math.abs(y))
 	end)
 	for index = 1, 4 do
 		local decal = Decal(holder, tag, "Core", CORE_SIZE, picture)
