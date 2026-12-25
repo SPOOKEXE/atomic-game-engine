@@ -123,10 +123,14 @@ void main() {
 	here.rg *= lies;
 	float standing = max(clamp(film, 0.0, SHEET), here.g);
 	float running = beside.g * steep * wall;
-	// It runs down a wall in threads, with bare rock between them.
-	if (steep > 0.0)
-		running *= mix(1.0, smoothstep(0.45, 0.7, LookNoise(vec3(world.xz * 3.1, height * 0.35))), steep);
 	float shines = smoothstep(0.0004, 0.004, max(standing, running));
+	// It runs down a wall in threads, with bare rock between them. They are fine and have soft
+	// sides: a wide one mirrors the sky as a whole and stands on the rock like a blade.
+	if (steep > 0.0 && running > standing) {
+		float runs = LookNoise(vec3(world.xz * 9.0, height * 0.7)) * 0.6 + LookNoise(vec3(world.xz * 23.0, height * 1.1)) * 0.4;
+		float seen = 1.0 - smoothstep(0.02, 0.06, WaterAway(distance_) * view.Row.Images.z);
+		shines *= mix(1.0, mix(0.12, 0.6 * smoothstep(0.45, 0.8, runs), seen), steep);
+	}
 	if (max(wet, shines) <= 0.003 && here.r <= 0.003) discard;
 
 	// Water that runs off a rock draws threads down it, and a sheet on the sand wrinkles. The
