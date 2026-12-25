@@ -161,6 +161,12 @@ set(scene_libraries
 	Derelict/DerelictSetPassage
 	Derelict/DerelictShow
 	Derelict/DerelictSpace
+	IceThrone/IceThroneKit
+	IceThrone/IceThroneQueen
+	IceThrone/IceThroneRooms
+	IceThrone/IceThroneShow
+	IceThrone/IceThroneSound
+	IceThrone/IceThroneVisitor
 	Island/DemoViews
 	Magic/MagicCore
 	Magic/MagicRuntime
