@@ -8,8 +8,9 @@
 // frame, and nothing is written to disk. Before it is used its picture is
 // compared with the mesh's from directions it was not baked from. A mesh it does
 // not do justice, such as a bare tree or a lattice, is refused and keeps its
-// coarsest mesh. A refused plant whose shade is still right casts that shade from
-// its atlas where the sun's maps are coarse.
+// coarsest mesh, unless that one is further from the finest than the impostor is. A
+// refused plant whose shade is still right casts that shade from its atlas where the
+// sun's maps are coarse.
 //
 // Plants (`FoliageDevice`) and parts (`PartImpostors`) ask for their atlases
 // here, and the `impostors` node does the baking.
@@ -71,6 +72,9 @@ namespace engine::render {
 		float Shade = 1.0f;
 		// The same of the view it is highest in.
 		float WorstShade = 1.0f;
+		// The area the impostor covers over the area the mesh does, gaps within a pixel left
+		// out. An impostor that closes the holes of an airy crown is well above one.
+		float Cover = 0.0f;
 	};
 
 	// Compares two pictures stored as an atlas stores colour, four bytes a pixel.
@@ -83,6 +87,10 @@ namespace engine::render {
 	// `ImpostorPicture.cpp` measures: a leafy tree passes, a bare one misses the
 	// outline, and a lattice tower misses the colour.
 	bool AcceptsImpostor(const ImpostorMatch &match);
+
+	// Whether an impostor does its mesh no less justice than the coarser mesh it takes over
+	// from, both compared with the finest.
+	bool ReplacesMesh(const ImpostorMatch &impostor, const ImpostorMatch &coarse);
 
 	// Whether a match is good enough to cast the shade of its mesh where a sun map
 	// is coarse, though it may not be shown.
@@ -140,19 +148,22 @@ namespace engine::render {
 		// What it is made of. Another recipe bakes it again.
 		uint64_t Recipe = 0;
 		const MeshEntry *Mesh = nullptr;
-		// Triangles a frame it would save. The most saved is baked first.
+		// Triangles a frame it would save. The most saved is baked first, and takes the place
+		// of what saves less than half of that.
 		double Worth = 0.0;
 		// Draws every view of the span, the first in the column given and each in the
 		// next one of the open pass (`ImpostorColumn`), and binds all it needs. False
 		// when it could not.
-		std::function<bool(
+		using Drawer = std::function<bool(
 			SDL_GPUCommandBuffer *,
 			SDL_GPURenderPass *,
 			const ImpostorBox &,
 			std::span<const ImpostorAxes>,
 			uint32_t
-		)>
-			Draw;
+		)>;
+		Drawer Draw;
+		// The same of the coarser mesh that is drawn where no impostor is, if there is one.
+		Drawer DrawCoarse;
 	};
 
 	// Puts what is drawn next in one column of the bake's row.
@@ -251,6 +262,11 @@ namespace engine::render {
 			uint64_t Used = 0;
 			// The last frame a coarse sun map drew it, or zero.
 			uint64_t Shaded = 0;
+			// The most triangles it saved of late, and the frame it did.
+			double Worth = 0.0;
+			uint64_t WorthAt = 0;
+			// Whether its place goes to another when the next view begins.
+			bool Yields = false;
 			// The frame its last bake ended.
 			uint64_t Settled = 0;
 			ImpostorMatch Match;
@@ -261,12 +277,16 @@ namespace engine::render {
 		void ReleaseWork(SDL_GPUDevice *device);
 		// Whether every place is taken by an atlas this frame uses.
 		bool Full() const;
+		// Has an atlas that saves far less than a subject would leave its place, from the
+		// next view on. False when none does.
+		bool Yield(const ImpostorSubject &subject);
 		// Makes room for one more atlas, unless it is full.
 		bool Room(SDL_GPUDevice *device);
 		// Draws the next views of a row, and averages it down to tiles after the last.
 		bool DrawRow(
 			SDL_GPUCommandBuffer *command,
 			const ImpostorSubject &subject,
+			const ImpostorSubject::Drawer &draw,
 			const ImpostorBox &box,
 			std::span<const ImpostorAxes> axes
 		);
@@ -277,9 +297,10 @@ namespace engine::render {
 		void Abandon();
 		// To the start of a bake.
 		void Rewind();
-		// Ends the bake in hand with what its check found. Images nobody will see are
-		// released when the next view begins, because this one may still draw them.
-		void Answer(const ImpostorMatch &match);
+		// Ends the bake in hand with what its check found, of the impostor and of the coarser
+		// mesh. Images nobody will see are released when the next view begins, because this
+		// one may still draw them.
+		void Answer(const ImpostorMatch &match, const ImpostorMatch &coarse = {});
 		static void DropAtlas(SDL_GPUDevice *device, ImpostorAtlas &atlas);
 
 		std::unordered_map<uint64_t, Entry> Entries;
@@ -296,6 +317,9 @@ namespace engine::render {
 		uint32_t Row = 0;
 		// Views of the row in hand that are drawn.
 		uint32_t Column = 0;
+		// Whether the check in hand has the picture of a coarser mesh too, and whether all of
+		// it is drawn.
+		bool Beside = false, Checked = false;
 		ImpostorBoxReader Reader;
 		bool Boxed = false;
 		uint64_t Drawn = 0;
@@ -311,8 +335,8 @@ namespace engine::render {
 		// One row of views drawn large, kept while there is something to bake.
 		std::array<SDL_GPUTexture *, 3> RowImages{};
 		SDL_GPUTexture *RowDepth = nullptr;
-		// The check's two pictures, and where they are read back.
-		SDL_GPUTexture *MeshPicture = nullptr, *ImpostorPicture = nullptr;
+		// The check's three pictures, and where they are read back.
+		SDL_GPUTexture *MeshPicture = nullptr, *ImpostorPicture = nullptr, *CoarsePicture = nullptr;
 		SDL_GPUTransferBuffer *Readback = nullptr;
 		SDL_GPUFence *Fence = nullptr;
 	};

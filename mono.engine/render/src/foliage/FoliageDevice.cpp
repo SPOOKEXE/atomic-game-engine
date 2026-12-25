@@ -928,11 +928,18 @@ namespace engine::render {
 			if (ladder.Shading > 0 && ladder.ImpostorKey != 0) state.Impostors->KeepShade(ladder.ImpostorKey);
 			if (ladder.Beyond == 0) continue;
 			const MeshEntry &mesh = *ladder.Meshes[0];
-			std::vector<BakeRun> runs;
+			// The level that would be drawn where the impostor begins. It is only looked at to
+			// tell whether the impostor is better, so nothing about it is in the recipe.
+			uint32_t last = 0;
+			while (last + 1 < ladder.MeshCount && ladder.Row.Starts[last] < ladder.ImpostorStart)
+				++last;
 			uint64_t recipe = ladder.Flat ? 2 : 1;
 			bool ready = true;
-			const auto list =
-				[&](const MeshRange &range, core::Name name, const std::array<float, 4> &colour) {
+			const auto runsOf = [&](const MeshEntry &from) {
+				std::vector<BakeRun> runs;
+				const auto list = [&](const MeshRange &range,
+									  core::Name name,
+									  const std::array<float, 4> &colour) {
 					if (range.IndexCount == 0) return;
 					BakeRun &run = runs.emplace_back();
 					run.Range = range;
@@ -950,15 +957,20 @@ namespace engine::render {
 					SDL_GPUTexture *const texture = state.Textures.Find(name, owner);
 					ready = ready && (texture != nullptr || !state.AwaitingTexture(name, owner));
 					run.Texture = texture != nullptr ? texture : state.Textures.Missing();
-					recipe = scene::MixSignature(recipe, state.Textures.RevisionOf(name, owner));
+					if (&from == &mesh)
+						recipe = scene::MixSignature(recipe, state.Textures.RevisionOf(name, owner));
 				};
-			if (mesh.Runs.empty()) list(mesh.Whole, {}, {1.0f, 1.0f, 1.0f, 1.0f});
-			for (size_t run = 0; run < mesh.Runs.size(); ++run)
-				list(
-					mesh.Runs[run],
-					run < mesh.Textures.size() ? mesh.Textures[run] : core::Name{},
-					run < mesh.Colours.size() ? mesh.Colours[run] : std::array{1.0f, 1.0f, 1.0f, 1.0f}
-				);
+				if (from.Runs.empty()) list(from.Whole, {}, {1.0f, 1.0f, 1.0f, 1.0f});
+				for (size_t run = 0; run < from.Runs.size(); ++run)
+					list(
+						from.Runs[run],
+						run < from.Textures.size() ? from.Textures[run] : core::Name{},
+						run < from.Colours.size() ? from.Colours[run] : std::array{1.0f, 1.0f, 1.0f, 1.0f}
+					);
+				return runs;
+			};
+			std::vector<BakeRun> runs = runsOf(mesh);
+			std::vector<BakeRun> coarse = last > 0 ? runsOf(*ladder.Meshes[last]) : std::vector<BakeRun>{};
 			// A leaf without its picture would be baked as a sheet.
 			if (!ready || runs.empty()) continue;
 			ImpostorSubject subject;
@@ -967,35 +979,39 @@ namespace engine::render {
 			subject.Mesh = &mesh;
 			subject.Worth =
 				double(ladder.Beyond) * ladder.Meshes[ladder.MeshCount - 1]->Whole.IndexCount / 3.0;
-			subject.Draw = [this, &state, runs = std::move(runs)](
-							   SDL_GPUCommandBuffer *command,
-							   SDL_GPURenderPass *pass,
-							   const ImpostorBox &box,
-							   std::span<const ImpostorAxes> axes,
-							   uint32_t first
-						   ) {
-				SDL_BindGPUGraphicsPipeline(pass, ImpostorBake);
-				const SDL_GPUBufferBinding vertices{state.Meshes.Vertices(), 0};
-				const SDL_GPUBufferBinding indices{state.Meshes.Indices(), 0};
-				SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
-				SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-				SDL_GPUBuffer *const attributes = state.Meshes.Attributes();
-				SDL_BindGPUVertexStorageBuffers(pass, 0, &attributes, 1);
-				for (const BakeRun &run : runs) {
-					const SDL_GPUTextureSamplerBinding texture{run.Texture, state.Textures.Sampler()};
-					SDL_BindGPUFragmentSamplers(pass, 0, &texture, 1);
-					SDL_PushGPUFragmentUniformData(command, 0, &run.Material, sizeof(run.Material));
-					for (size_t column = 0; column < axes.size(); ++column) {
-						ImpostorColumn(pass, first + uint32_t(column));
-						const glm::mat4 clip = ImpostorClip(box, axes[column]);
-						SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
-						SDL_DrawGPUIndexedPrimitives(
-							pass, run.Range.IndexCount, 1, run.Range.FirstIndex, run.Range.VertexOffset, 0
-						);
+			const auto drawer = [this, &state](std::vector<BakeRun> list) {
+				return [this, &state, runs = std::move(list)](
+						   SDL_GPUCommandBuffer *command,
+						   SDL_GPURenderPass *pass,
+						   const ImpostorBox &box,
+						   std::span<const ImpostorAxes> axes,
+						   uint32_t first
+					   ) {
+					SDL_BindGPUGraphicsPipeline(pass, ImpostorBake);
+					const SDL_GPUBufferBinding vertices{state.Meshes.Vertices(), 0};
+					const SDL_GPUBufferBinding indices{state.Meshes.Indices(), 0};
+					SDL_BindGPUVertexBuffers(pass, 0, &vertices, 1);
+					SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+					SDL_GPUBuffer *const attributes = state.Meshes.Attributes();
+					SDL_BindGPUVertexStorageBuffers(pass, 0, &attributes, 1);
+					for (const BakeRun &run : runs) {
+						const SDL_GPUTextureSamplerBinding texture{run.Texture, state.Textures.Sampler()};
+						SDL_BindGPUFragmentSamplers(pass, 0, &texture, 1);
+						SDL_PushGPUFragmentUniformData(command, 0, &run.Material, sizeof(run.Material));
+						for (size_t column = 0; column < axes.size(); ++column) {
+							ImpostorColumn(pass, first + uint32_t(column));
+							const glm::mat4 clip = ImpostorClip(box, axes[column]);
+							SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
+							SDL_DrawGPUIndexedPrimitives(
+								pass, run.Range.IndexCount, 1, run.Range.FirstIndex, run.Range.VertexOffset, 0
+							);
+						}
 					}
-				}
-				return true;
+					return true;
+				};
 			};
+			subject.Draw = drawer(std::move(runs));
+			if (!coarse.empty()) subject.DrawCoarse = drawer(std::move(coarse));
 			state.Impostors->Want(std::move(subject));
 		}
 	}

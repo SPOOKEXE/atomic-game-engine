@@ -469,6 +469,30 @@ TEST_CASE("a check measures outline and colour apart", "[render][impostor]") {
 	const ImpostorMatch nothing = CompareImpostor(picture(0, 0), picture(0, 0), SIDE, SIDE);
 	CHECK_FALSE(AcceptsImpostor(nothing));
 	CHECK_FALSE(AcceptsImpostorShade(nothing));
+
+	// Gaps within a pixel count for the area, which an outline does not see.
+	const ImpostorMatch closed = CompareImpostor(edged(112), mesh, SIDE, SIDE);
+	CHECK(same.Cover == 1.0f);
+	CHECK(std::abs(closed.Cover - 1020.0f / 877.0f) < 1e-4f);
+
+	// A crown that is refused by itself is shown where it is nearer to the finest mesh than the
+	// coarse mesh it replaces is. The numbers are those of a Beech of the island demo.
+	const ImpostorMatch coarse{0.567f, 0.460f, 0.0219f, 0.384f, 0.45f, 1.182f};
+	const ImpostorMatch beech{0.824f, 0.731f, 0.0056f, 0.125f, 0.16f, 1.106f};
+	CHECK_FALSE(AcceptsImpostor(beech));
+	CHECK(ReplacesMesh(beech, coarse));
+	// Not without a coarser mesh, and not where any number is worse than that one's.
+	CHECK_FALSE(ReplacesMesh(beech, {}));
+	for (const ImpostorMatch &worse : {
+			 ImpostorMatch{0.56f, 0.731f, 0.0056f, 0.125f, 0.16f, 1.106f},
+			 ImpostorMatch{0.824f, 0.45f, 0.0056f, 0.125f, 0.16f, 1.106f},
+			 ImpostorMatch{0.824f, 0.731f, 0.06f, 0.125f, 0.16f, 1.106f},
+			 ImpostorMatch{0.824f, 0.731f, 0.0056f, 0.4f, 0.16f, 1.106f},
+		 })
+		CHECK_FALSE(ReplacesMesh(worse, coarse));
+	// An airy crown whose impostor closes its holes is refused, however good its outline is.
+	const ImpostorMatch airy{0.834f, 0.817f, 0.0025f, 0.122f, 0.134f, 1.26f};
+	CHECK_FALSE(ReplacesMesh(airy, {0.612f, 0.569f, 0.0022f, 0.389f, 0.45f, 1.13f}));
 }
 
 TEST_CASE(

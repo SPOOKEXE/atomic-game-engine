@@ -60,6 +60,14 @@ Rays never meet an impostor. A traced reflection shows parts as meshes and plant
   - In any one view they share less than 0.78 of it.
   - Where both cover the picture, their colours are more than 0.05 apart, out of 1.
 
+  A plant with coarser meshes has one more chance. Where its impostor would begin it is
+  drawn with one of those, so that mesh is compared with the finest one the same way. The
+  impostor is shown when it is no worse than that mesh in outline, worst view, shade and
+  colour, and when the area it covers is no further from the finest mesh's, or within a
+  tenth of it. A beech is such a plant: its mesh of 600 triangles covers 1.2 to 1.3 times
+  what its leaves do, and its impostor 1.0 to 1.1 times. A crown so airy that its impostor
+  closes the gaps, 1.26 times against 1.13 of its simplest mesh, stays a mesh.
+
   Nobody lists such meshes, and a changed mesh is tried again. The debug log names
   the numbers of every mesh that was tried. A plant that is refused may still
   [cast its shade](#shade-alone) from its atlas.
@@ -133,9 +141,11 @@ back.
 ## What it costs
 
 One atlas is 16 MiB of video memory, and there are at most 16 of them. When a
-seventeenth is wanted the one longest unused goes, but never one the frame draws,
-so a mesh without a place keeps its simplest level. While something is baked, 21
-MiB more are held, and given back 240 frames later.
+seventeenth is wanted the one longest unused goes. When the frame draws all of them,
+the one that saves the fewest triangles leaves its place to a mesh that would save more
+than twice as many, and otherwise the mesh without a place keeps its simplest
+level. While something is baked, 21 MiB more are held, and given back 240 frames
+later.
 
 Measured by `mono.engine/render/tests/impostor/ImpostorCost.cpp`: `dev` preset with
 the renderer optimised (`-O2`), RTX 4090, 1920 by 1080, on a machine busy with other

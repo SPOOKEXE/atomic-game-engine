@@ -115,6 +115,31 @@ namespace {
 			for (int frame = 0; frame < frames; ++frame)
 				REQUIRE(Draw().Submitted);
 		}
+		// Stands as many crates as there are places before the wood, each a mesh of its own.
+		void AddCrates() {
+			const FoliageShape crate = FoliageCrateShape();
+			for (size_t mesh = 0; mesh < MAXIMUM_IMPOSTORS; ++mesh) {
+				const core::Name name("impostor-shade.crate" + std::to_string(mesh));
+				REQUIRE(Fixture.Render.AddMesh(name, crate.Mesh));
+				scene::DrawInstance row;
+				row.Source = 100 + mesh;
+				row.Mesh = name;
+				row.Texture = core::Name("stage.white");
+				row.Frame.Position = {
+					float(mesh % 8) * 12.0f - 42.0f, 4.0f, -150.0f + float(mesh / 8) * 16.0f
+				};
+				row.HalfExtent = {4.0f, 4.0f, 4.0f};
+				row.LodImpostorDistance = 1.0f;
+				Rows.push_back(row);
+			}
+			// The library is there from the first frame on.
+			Draws(1);
+			for (int frame = 0; frame < 1500 && Library().Ready() < MAXIMUM_IMPOSTORS; ++frame) {
+				Draws(1);
+				SDL_Delay(1);
+			}
+			CHECK(Library().Ready() == MAXIMUM_IMPOSTORS);
+		}
 		// Until every impostor in view is made or refused.
 		void Settle() {
 			Draws(3);
@@ -231,26 +256,8 @@ TEST_CASE("shade alone leaves its memory to what is shown", "[render][impostor][
 	ShadeStage stage;
 	stage.Settle();
 	REQUIRE(stage.Counts().ImpostorShades == 1);
-	// As many crates as there are places, each a mesh of its own, before the wood.
-	const FoliageShape crate = FoliageCrateShape();
 	const std::vector<scene::DrawInstance> ground = stage.Rows;
-	for (size_t mesh = 0; mesh < MAXIMUM_IMPOSTORS; ++mesh) {
-		const core::Name name("impostor-shade.crate" + std::to_string(mesh));
-		REQUIRE(stage.Fixture.Render.AddMesh(name, crate.Mesh));
-		scene::DrawInstance row;
-		row.Source = 100 + mesh;
-		row.Mesh = name;
-		row.Texture = core::Name("stage.white");
-		row.Frame.Position = {float(mesh % 8) * 12.0f - 42.0f, 4.0f, -150.0f + float(mesh / 8) * 16.0f};
-		row.HalfExtent = {4.0f, 4.0f, 4.0f};
-		row.LodImpostorDistance = 1.0f;
-		stage.Rows.push_back(row);
-	}
-	for (int frame = 0; frame < 1500 && stage.Library().Ready() < MAXIMUM_IMPOSTORS; ++frame) {
-		stage.Draws(1);
-		SDL_Delay(1);
-	}
-	CHECK(stage.Library().Ready() == MAXIMUM_IMPOSTORS);
+	stage.AddCrates();
 	stage.Draws(60);
 	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
 	CHECK(stage.Counts().ImpostorShades == 0);
@@ -262,6 +269,30 @@ TEST_CASE("shade alone leaves its memory to what is shown", "[render][impostor][
 	stage.Settle();
 	CHECK(stage.Counts().ImpostorShades == 1);
 	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
+}
+
+TEST_CASE("a wood takes a place from what saves far less", "[render][impostor][gpu]") {
+	ShadeStage stage;
+	stage.Look().ImpostorDistance = -1.0f;
+	stage.Show();
+	stage.AddCrates();
+
+	// A crate saves a few triangles and the wood many thousands.
+	std::vector<core::Name> leafy;
+	for (size_t level = 0; level < 3; ++level) {
+		leafy.emplace_back("impostor-shade.leafy" + std::to_string(level));
+		REQUIRE(stage.Fixture.Render.AddMesh(leafy.back(), FoliageTreeShape(48, 1 << level).Mesh));
+	}
+	stage.Look().ImpostorDistance = 120.0f;
+	stage.Grow(leafy);
+	stage.Settle();
+	CHECK(stage.Counts().Impostors == 1);
+	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
+	// The crate that gave its place up stays a mesh, and does not take it back.
+	stage.Draws(60);
+	CHECK(stage.Counts().Impostors == 1);
+	CHECK(stage.Library().Ready() == MAXIMUM_IMPOSTORS);
+	CHECK(stage.Library().WorkSignature() == 0);
 }
 
 TEST_CASE("rays never meet the impostor that shades for a plant", "[render][impostor][raytrace][gpu][.]") {

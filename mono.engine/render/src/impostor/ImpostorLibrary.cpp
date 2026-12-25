@@ -32,6 +32,9 @@ namespace engine::render {
 		constexpr float IMPOSTOR_FLATTEST = 1.0f / 8.0f;
 		// What an impostor has to stay under to cast its mesh's shade.
 		constexpr float IMPOSTOR_MOST_SHADE = 0.15f, IMPOSTOR_MOST_VIEW_SHADE = 0.3f;
+		// How far from its mesh's area an impostor may cover without a coarser mesh that is
+		// further off.
+		constexpr float IMPOSTOR_MOST_COVER = 0.1f;
 		// Frames after a bake before another recipe may start one, because the
 		// textures of a new place arrive a mip at a time.
 		constexpr uint64_t IMPOSTOR_REST_FRAMES = 120;
@@ -42,6 +45,8 @@ namespace engine::render {
 		constexpr uint64_t IMPOSTOR_WORK_FRAMES = 240;
 		constexpr uint32_t IMPOSTOR_SIDE = IMPOSTOR_VIEWS * IMPOSTOR_TILE;
 		constexpr uint32_t IMPOSTOR_SHRINKS = std::bit_width(IMPOSTOR_SAMPLES);
+		// Frames an atlas is worth what it saved at best, so a look aside costs it nothing.
+		constexpr uint64_t IMPOSTOR_WORTH_FRAMES = 600;
 		// From here on a pixel of a check counts as covered: half of its 16 samples. Drivers
 		// store that half as 127 or as 128, so the limit lies between it and 7 samples.
 		constexpr uint8_t IMPOSTOR_COVERED = 120;
@@ -180,6 +185,8 @@ namespace engine::render {
 	) {
 		constexpr uint32_t BLOCK = 4;
 		size_t shared = 0, joined = 0, covered = 0, misplaced = 0;
+		// What is between the leaves of a pixel counts here, which the outlines leave out.
+		std::array<uint64_t, 2> area{};
 		double difference = 0.0;
 		float worst = 1.0f, worstShade = 0.0f;
 		const std::array<std::span<const uint8_t>, 2> pictures{mesh, impostor};
@@ -194,6 +201,7 @@ namespace engine::render {
 					const size_t at = (size_t(top + pixel / BLOCK) * width + left + pixel % BLOCK) * 4;
 					const bool there = mesh[at + 3] >= IMPOSTOR_COVERED,
 							   shown = impostor[at + 3] >= IMPOSTOR_COVERED;
+					area[0] += mesh[at + 3], area[1] += impostor[at + 3];
 					joinedHere += there || shown ? 1 : 0;
 					solid += there ? 1 : 0, drawn += shown ? 1 : 0;
 					if (!there || !shown) continue;
@@ -225,13 +233,22 @@ namespace engine::render {
 			worst,
 			float(difference / double(shared)),
 			float(double(misplaced) / double(covered)),
-			worstShade
+			worstShade,
+			float(double(area[1]) / double(area[0]))
 		};
 	}
 
 	bool AcceptsImpostor(const ImpostorMatch &match) {
 		return match.Outline >= IMPOSTOR_LEAST_OUTLINE && match.Worst >= IMPOSTOR_LEAST_VIEW &&
 			   match.Colour <= IMPOSTOR_MOST_COLOUR;
+	}
+
+	bool ReplacesMesh(const ImpostorMatch &impostor, const ImpostorMatch &coarse) {
+		const float solid = std::max(std::abs(coarse.Cover - 1.0f), IMPOSTOR_MOST_COVER);
+		return coarse.Outline > 0.0f && std::abs(impostor.Cover - 1.0f) <= solid &&
+			   impostor.Outline >= coarse.Outline && impostor.Worst >= coarse.Worst &&
+			   impostor.Shade <= coarse.Shade &&
+			   impostor.Colour <= std::max(coarse.Colour, IMPOSTOR_MOST_COLOUR);
 	}
 
 	bool AcceptsImpostorShade(const ImpostorMatch &match) {
@@ -259,8 +276,10 @@ namespace engine::render {
 		Stuck = false;
 		for (auto &[key, entry] : Entries) {
 			if (entry.Shaded + IMPOSTOR_WORK_FRAMES < Frame) entry.Shades = false;
-			if (entry.State == Stage::Refused && !entry.Shades) DropAtlas(device, entry.Atlas);
+			if ((entry.State == Stage::Refused && !entry.Shades) || entry.Yields)
+				DropAtlas(device, entry.Atlas);
 		}
+		std::erase_if(Entries, [](const auto &held) { return held.second.Yields; });
 	}
 
 	const ImpostorAtlas *ImpostorLibrary::Find(uint64_t key, const MeshEntry &mesh) {
@@ -284,7 +303,11 @@ namespace engine::render {
 
 	void ImpostorLibrary::Want(ImpostorSubject subject) {
 		if (const auto found = Entries.find(subject.Key); found != Entries.end()) {
-			const Entry &entry = found->second;
+			Entry &entry = found->second;
+			if (subject.Worth >= entry.Worth || entry.WorthAt + IMPOSTOR_WORTH_FRAMES < Frame) {
+				entry.Worth = subject.Worth;
+				entry.WorthAt = Frame;
+			}
 			const bool same = entry.Recipe == subject.Recipe && entry.Mesh == subject.Mesh->Revision;
 			const bool settled = entry.State == Stage::Accepted || entry.State == Stage::Refused;
 			// Shade that was not needed, or that gave its place away, is baked again once
@@ -331,7 +354,7 @@ namespace engine::render {
 		if (RowDepth == nullptr) return 0;
 		constexpr uint32_t WIDE = IMPOSTOR_SIDE * IMPOSTOR_SAMPLES, HIGH = IMPOSTOR_TILE * IMPOSTOR_SAMPLES;
 		return 3 * ImpostorBytes(WIDE, HIGH, IMPOSTOR_SHRINKS) + ImpostorBytes(WIDE, HIGH, 1) +
-			   4 * ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_TILE, 1);
+			   6 * ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_TILE, 1);
 	}
 
 	const ImpostorMatch *ImpostorLibrary::MatchOf(uint64_t key) const {
@@ -396,7 +419,7 @@ namespace engine::render {
 			);
 			made = made && RowImages[image] != nullptr;
 		}
-		for (SDL_GPUTexture **picture : {&MeshPicture, &ImpostorPicture}) {
+		for (SDL_GPUTexture **picture : {&MeshPicture, &ImpostorPicture, &CoarsePicture}) {
 			*picture = ImpostorImage(
 				state.Device, IMPOSTOR_FORMATS[0], IMPOSTOR_DRAWN, IMPOSTOR_SIDE, IMPOSTOR_TILE, 1
 			);
@@ -404,7 +427,7 @@ namespace engine::render {
 		}
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-		info.size = 2 * IMPOSTOR_SIDE * IMPOSTOR_TILE * 4;
+		info.size = 3 * IMPOSTOR_SIDE * IMPOSTOR_TILE * 4;
 		Readback = gpu::CreateTransferBuffer(state.Device, &info);
 		RowDepth = ImpostorImage(
 			state.Device, state.DepthFormat, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, WIDE, HIGH, 1
@@ -421,6 +444,7 @@ namespace engine::render {
 		DropImage(device, RowDepth);
 		DropImage(device, MeshPicture);
 		DropImage(device, ImpostorPicture);
+		DropImage(device, CoarsePicture);
 		if (Fence != nullptr) SDL_ReleaseGPUFence(device, std::exchange(Fence, nullptr));
 		if (Readback != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Readback, nullptr));
 	}
@@ -447,11 +471,27 @@ namespace engine::render {
 		return true;
 	}
 
+	bool ImpostorLibrary::Yield(const ImpostorSubject &subject) {
+		const auto saves = [&](const Entry &entry) {
+			return entry.WorthAt + IMPOSTOR_WORTH_FRAMES < Frame ? 0.0 : entry.Worth;
+		};
+		Entry *least = nullptr;
+		for (auto &[key, entry] : Entries) {
+			if (entry.State != Stage::Accepted || entry.Atlas.Colour == nullptr) continue;
+			if (least == nullptr || saves(entry) < saves(*least)) least = &entry;
+		}
+		// Twice as much, so two that save about the same do not take turns.
+		if (least == nullptr || saves(*least) * 2.0 >= subject.Worth) return false;
+		least->Yields = true;
+		return true;
+	}
+
 	// --- Baking ---------------------------------------------------------------
 
 	bool ImpostorLibrary::DrawRow(
 		SDL_GPUCommandBuffer *command,
 		const ImpostorSubject &subject,
+		const ImpostorSubject::Drawer &draw,
 		const ImpostorBox &box,
 		std::span<const ImpostorAxes> axes
 	) {
@@ -475,7 +515,7 @@ namespace engine::render {
 		SDL_GPURenderPass *const pass =
 			SDL_BeginGPURenderPass(command, targets.data(), Uint32(targets.size()), &depth);
 		if (pass == nullptr) return false;
-		const bool drawn = subject.Draw(command, pass, box, axes.subspan(Column, views), Column);
+		const bool drawn = draw(command, pass, box, axes.subspan(Column, views), Column);
 		SDL_EndGPURenderPass(pass);
 		if (!drawn) return false;
 		Drawn = triangles * views;
@@ -518,7 +558,7 @@ namespace engine::render {
 		std::array<ImpostorAxes, IMPOSTOR_VIEWS> axes;
 		for (uint32_t column = 0; column < IMPOSTOR_VIEWS; ++column)
 			axes[column] = ImpostorAxesAt({float(column), float(Row)});
-		if (!DrawRow(command, subject, atlas.Box, axes)) return false;
+		if (!DrawRow(command, subject, subject.Draw, atlas.Box, axes)) return false;
 		if (Column < IMPOSTOR_VIEWS) return true;
 		Column = 0;
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
@@ -544,19 +584,29 @@ namespace engine::render {
 	bool ImpostorLibrary::Check(SDL_GPUCommandBuffer *command, const ImpostorSubject &subject) {
 		const ImpostorAtlas &atlas = Entries[subject.Key].Atlas;
 		static const std::array<ImpostorAxes, IMPOSTOR_VIEWS> PROBES = ImpostorProbes();
-		if (!DrawRow(command, subject, atlas.Box, PROBES)) return false;
+		// The row of the mesh, then the row of the coarser one.
+		const bool coarse = Row > IMPOSTOR_VIEWS;
+		if (coarse && !subject.DrawCoarse) {
+			// It went away meanwhile.
+			Checked = true;
+			return true;
+		}
+		if (!DrawRow(command, subject, coarse ? subject.DrawCoarse : subject.Draw, atlas.Box, PROBES))
+			return false;
 		if (Column < IMPOSTOR_VIEWS) return true;
 		Column = 0;
-		// One past the last row says the check is drawn too.
 		++Row;
+		Beside = coarse;
+		Checked = coarse || !subject.DrawCoarse;
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) return false;
 		SDL_GPUTextureLocation from{}, to{};
 		from.texture = RowImages[0];
 		from.mip_level = IMPOSTOR_SHRINKS - 1;
-		to.texture = MeshPicture;
+		to.texture = coarse ? CoarsePicture : MeshPicture;
 		SDL_CopyGPUTextureToTexture(copy, &from, &to, IMPOSTOR_SIDE, IMPOSTOR_TILE, 1, false);
 		SDL_EndGPUCopyPass(copy);
+		if (coarse) return true;
 
 		SDL_GPUColorTargetInfo target{};
 		target.texture = ImpostorPicture;
@@ -590,16 +640,16 @@ namespace engine::render {
 				SDL_CancelGPUCommandBuffer(command);
 				return;
 			}
-			for (const auto &[picture, offset] :
-				 {std::pair{MeshPicture, 0u}, std::pair{ImpostorPicture, PICTURE}}) {
+			const std::array pictures{MeshPicture, ImpostorPicture, CoarsePicture};
+			for (uint32_t at = 0; at < (Beside ? 3u : 2u); ++at) {
 				SDL_GPUTextureRegion region{};
-				region.texture = picture;
+				region.texture = pictures[at];
 				region.w = IMPOSTOR_SIDE;
 				region.h = IMPOSTOR_TILE;
 				region.d = 1;
 				SDL_GPUTextureTransferInfo into{};
 				into.transfer_buffer = Readback;
-				into.offset = offset;
+				into.offset = at * PICTURE;
 				gpu::DownloadTexture(copy, &region, &into, PICTURE, "impostor check");
 			}
 			SDL_EndGPUCopyPass(copy);
@@ -618,24 +668,37 @@ namespace engine::render {
 		}
 		const ImpostorMatch match =
 			CompareImpostor({bytes, PICTURE}, {bytes + PICTURE, PICTURE}, IMPOSTOR_SIDE, IMPOSTOR_TILE);
+		const ImpostorMatch coarse =
+			Beside ? CompareImpostor(
+						 {bytes, PICTURE}, {bytes + 2 * PICTURE, PICTURE}, IMPOSTOR_SIDE, IMPOSTOR_TILE
+					 )
+				   : ImpostorMatch{};
 		SDL_UnmapGPUTransferBuffer(state.Device, Readback);
-		Answer(match);
+		Answer(match, coarse);
 		ENGINE_DEBUG(
-			"impostors: {} a mesh: outline {:.3f}, worst {:.3f}, colour {:.4f}, shade {:.3f}, worst {:.3f}",
+			"impostors: {} a mesh: outline {:.3f}, worst {:.3f}, colour {:.4f}, shade {:.3f}, worst {:.3f}, "
+			"cover {:.3f}; its coarser mesh: outline {:.3f}, worst {:.3f}, colour {:.4f}, shade {:.3f}, "
+			"cover {:.3f}",
 			found->second.Shown ? "accepted" : (found->second.Shades ? "only shades with" : "refused"),
 			match.Outline,
 			match.Worst,
 			match.Colour,
 			match.Shade,
-			match.WorstShade
+			match.WorstShade,
+			match.Cover,
+			coarse.Outline,
+			coarse.Worst,
+			coarse.Colour,
+			coarse.Shade,
+			coarse.Cover
 		);
 	}
 
-	void ImpostorLibrary::Answer(const ImpostorMatch &match) {
+	void ImpostorLibrary::Answer(const ImpostorMatch &match, const ImpostorMatch &coarse) {
 		Entry &entry = Entries[Making];
 		entry.Match = match;
 		entry.Settled = Frame;
-		entry.Shown = AcceptsImpostor(match);
+		entry.Shown = AcceptsImpostor(match) || ReplacesMesh(match, coarse);
 		entry.State = entry.Shown ? Stage::Accepted : Stage::Refused;
 		entry.Shades = !entry.Shown && AcceptsImpostorShade(match) && entry.Shaded != 0 &&
 					   entry.Shaded + IMPOSTOR_WORK_FRAMES >= Frame;
@@ -645,7 +708,7 @@ namespace engine::render {
 
 	void ImpostorLibrary::Rewind() {
 		Row = Column = 0;
-		Boxed = false;
+		Boxed = Beside = Checked = false;
 		Reader = {};
 	}
 
@@ -669,7 +732,7 @@ namespace engine::render {
 		const auto making = Entries.find(Making);
 		if (Making != 0 && making == Entries.end()) Abandon();
 		// A drawn check is finished whether its mesh is still in view or not.
-		if (Making != 0 && making->second.State == Stage::Checking && Row > IMPOSTOR_VIEWS) {
+		if (Making != 0 && making->second.State == Stage::Checking && Checked) {
 			Worked = MadeAt = Frame;
 			if (Recorded == nullptr) Settle(state);
 			return;
@@ -711,8 +774,8 @@ namespace engine::render {
 				const auto shade = std::ranges::find_if(Entries, [](const auto &held) {
 					return held.second.State == Stage::Refused && held.second.Shades;
 				});
-				Stuck = shade == Entries.end();
-				if (!Stuck) shade->second.Shades = false;
+				if (shade != Entries.end()) shade->second.Shades = false;
+				Stuck = shade == Entries.end() && !Yield(*subject);
 				return;
 			}
 			Entry &started = Entries[subject->Key];
@@ -721,6 +784,8 @@ namespace engine::render {
 			started.Recipe = subject->Recipe;
 			started.Mesh = subject->Mesh->Revision;
 			started.Used = Frame;
+			started.Worth = subject->Worth;
+			started.WorthAt = Frame;
 			Making = subject->Key;
 			Rewind();
 		}

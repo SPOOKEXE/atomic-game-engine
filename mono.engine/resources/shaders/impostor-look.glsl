@@ -77,65 +77,85 @@ vec2 ImpostorReach(ImpostorView view, vec3 point, float margin, float level) {
 	return vec2((dot(inPoint, view.Direction) - height) / view.Facing, covered);
 }
 
-// Discards a pixel with nothing there.
+ImpostorView ImpostorViewOf(vec2 tile, float weight, vec3 sight) {
+	ImpostorView view;
+	view.Tile = tile;
+	view.Weight = weight;
+	view.Direction = ImpostorDirection(tile);
+	ImpostorBasis(view.Direction, view.Right, view.Up);
+	view.Facing = max(dot(sight, view.Direction), 0.2);
+	return view;
+}
+
+// Discards a pixel with nothing there. What cannot be seen is found out with as few reads as
+// that takes, for half of a square is air and reads are nearly all it costs. The views have
+// names and are no array: one that is stepped through at run time goes to slow memory.
 ImpostorHit LookIntoImpostor() {
 	vec3 sight = inEye.w > 0.5 ? normalize(inEye.xyz - inPoint) : inEye.xyz;
 	// A line that misses the sphere meets nothing: a fifth of the square.
-	vec3 aside = inPoint - sight * dot(inPoint, sight);
-	if (dot(aside, aside) > 1.0) discard;
+	float along = dot(inPoint, sight);
+	vec3 middle = inPoint - sight * along;
+	if (dot(middle, middle) > 1.0) discard;
 	vec2 place = ImpostorTile(inEye.xyz);
 	vec2 corner = min(floor(place), vec2(IMPOSTOR_VIEWS - 2.0));
 	vec2 part = place - corner;
-	bool wide = part.x > part.y;
-	vec2 tiles[3] = vec2[3](corner, corner + (wide ? vec2(1.0, 0.0) : vec2(0.0, 1.0)), corner + 1.0);
-	float weights[3] = float[3](1.0 - max(part.x, part.y), abs(part.x - part.y), min(part.x, part.y));
-	ImpostorView near[3];
-	for (int at = 0; at < 3; at++) {
-		near[at].Tile = tiles[at];
-		near[at].Weight = weights[at];
-		near[at].Direction = ImpostorDirection(tiles[at]);
-		ImpostorBasis(near[at].Direction, near[at].Right, near[at].Up);
-		near[at].Facing = max(dot(sight, near[at].Direction), 0.2);
-	}
+	vec2 beside = corner + (part.x > part.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
+	vec3 weights = vec3(1.0 - max(part.x, part.y), abs(part.x - part.y), min(part.x, part.y));
 	// One level for every read, from how large a texel is on the screen. The
 	// reads jump between tiles, where a derivative would mean nothing. It is one
 	// finer than that, because three mixed views are already softer than one.
 	float texel = length(fwidth(inPoint)) * 0.7071 * 0.5 * IMPOSTOR_TILE;
 	float level = clamp(log2(max(texel, 1e-4)) - 1.0, 0.0, 4.0);
 	float margin = 0.5 * exp2(ceil(level)) / IMPOSTOR_TILE;
-	int first = 0, views = 3;
-	if (level >= IMPOSTOR_SMALL) {
+	bool mixed = level < IMPOSTOR_SMALL;
+	ImpostorView first, second, third;
+	if (mixed) {
+		first = ImpostorViewOf(corner, weights.x, sight);
+		second = ImpostorViewOf(beside, weights.y, sight);
+		third = ImpostorViewOf(corner + 1.0, weights.z, sight);
+	} else {
 		// Each takes one of the views by its place in the world, by their weights, so a
 		// wood turns its crowns one at a time and not all together.
 		float drawn = fract(dot(inCentre, vec3(0.7549, 0.4377, 0.5698)));
-		first = drawn < near[0].Weight ? 0 : drawn < near[0].Weight + near[1].Weight ? 1 : 2;
-		near[first].Weight = 1.0;
-		views = first + 1;
+		first = ImpostorViewOf(
+			drawn < weights.x ? corner : drawn < weights.x + weights.y ? beside : corner + 1.0, 1.0, sight
+		);
 	}
 
 	// What each view has where the line passes the middle of the sphere. Looking
 	// again from the point this finds changes nothing that can be seen at the size
 	// of a tile.
-	float along = dot(inPoint, sight);
-	vec2 total = vec2(0.0);
-	for (int at = first; at < views; at++) {
-		vec2 found = ImpostorReach(near[at], inPoint - sight * along, margin, level);
-		total += vec2(found.x, 1.0) * found.y * near[at].Weight;
+	vec2 found = ImpostorReach(first, middle, margin, level);
+	vec2 total = vec2(found.x, 1.0) * found.y * first.Weight;
+	if (mixed) {
+		found = ImpostorReach(second, middle, margin, level);
+		total += vec2(found.x, 1.0) * found.y * second.Weight;
+		found = ImpostorReach(third, middle, margin, level);
+		total += vec2(found.x, 1.0) * found.y * third.Weight;
 	}
-	if (total.y > 0.0) along = total.x / total.y;
+	// The same places would be read again.
+	if (total.y <= 0.0) discard;
 
 	ImpostorHit hit;
-	hit.Point = inPoint - sight * along;
-	vec4 colour = vec4(0.0), traits = vec4(0.0);
-	vec3 normal = vec3(0.0);
-	for (int at = first; at < views; at++) {
-		vec2 uv = ImpostorUv(near[at], hit.Point, margin);
-		vec4 read = textureLod(impostorColour, uv, level);
-		colour += read * near[at].Weight;
-		normal += (textureLod(impostorSurface, uv, level).xyz - 0.5 * read.a) * near[at].Weight;
-		traits += textureLod(impostorTraits, uv, level) * near[at].Weight;
+	hit.Point = inPoint - sight * (total.x / total.y);
+	vec2 at = ImpostorUv(first, hit.Point, margin), atSecond, atThird;
+	vec4 colour = textureLod(impostorColour, at, level) * first.Weight;
+	if (mixed) {
+		atSecond = ImpostorUv(second, hit.Point, margin);
+		atThird = ImpostorUv(third, hit.Point, margin);
+		colour += textureLod(impostorColour, atSecond, level) * second.Weight;
+		colour += textureLod(impostorColour, atThird, level) * third.Weight;
 	}
 	if (colour.a < IMPOSTOR_EDGE) discard;
+	vec3 normal = textureLod(impostorSurface, at, level).xyz * first.Weight;
+	vec4 traits = textureLod(impostorTraits, at, level) * first.Weight;
+	if (mixed) {
+		normal += textureLod(impostorSurface, atSecond, level).xyz * second.Weight;
+		normal += textureLod(impostorSurface, atThird, level).xyz * third.Weight;
+		traits += textureLod(impostorTraits, atSecond, level) * second.Weight;
+		traits += textureLod(impostorTraits, atThird, level) * third.Weight;
+	}
+	normal -= 0.5 * colour.a;
 	hit.Coverage = colour.a;
 	hit.Colour = colour.rgb / colour.a * IMPOSTOR_GAIN;
 	hit.Traits = clamp(traits / colour.a, 0.0, 1.0);
