@@ -8,6 +8,8 @@
 #include <cmath>
 #include <limits>
 #include <presentation/ParticleWork.hpp>
+#include <utility>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.particlework")
 TEST_DEPENDS("engine.graph.frustum")
@@ -139,6 +141,60 @@ TEST_CASE(
 	// The coarse material run intersects because it crosses the eye, so culling
 	// continues to the emitter-sized bounds above.
 	CHECK(ParticleDrawVisible(material, true, frustum));
+}
+
+TEST_CASE("flat particle draws go far to near and else keep their order", "[render][particles]") {
+	using engine::core::AABB;
+	using engine::render::ParticleDrawOrder;
+	using engine::render::ParticleReach;
+	const Vector3 eye{1, 2, 3};
+	const auto ahead = ParticleReach::Of(AABB{{0, 2, 13}, {2, 2, 23}}, eye);
+	CHECK(ahead.Nearest == Approx(10));
+	CHECK(ahead.Farthest == Approx(std::sqrt(401.0f)));
+	const auto around = ParticleReach::Of(AABB{{0, 0, 0}, {4, 4, 4}}, eye);
+	CHECK(around.Nearest == 0);
+	CHECK(around.Farthest == Approx(std::sqrt(22.0f)));
+
+	ParticleDrawOrder order;
+	const auto settled = [&](std::vector<ParticleReach> reaches) {
+		order.Reaches = std::move(reaches);
+		order.Settle();
+		return order.Draws;
+	};
+	using Draws = std::vector<uint32_t>;
+	CHECK(settled({}) == Draws{});
+	// They overlap, or touch, or are not known.
+	CHECK(settled({{1, 5}, {4, 9}, {2, 6}}) == Draws{0, 1, 2});
+	CHECK(settled({{1, 5}, {5, 9}}) == Draws{0, 1});
+	CHECK(settled({{1, 2}, {}, {1, 2}}) == Draws{0, 1, 2});
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	CHECK(settled({{1, 2}, {nan, nan}, {5, 6}, {nan, 3}, {8, nan}}) == Draws{4, 2, 0, 1, 3});
+	// The far ones first, and those of one place as they were told.
+	CHECK(settled({{1, 2}, {3, 4}, {5, 6}}) == Draws{2, 1, 0});
+	CHECK(settled({{1, 2}, {7, 9}, {8, 9}, {7, 8}}) == Draws{1, 2, 3, 0});
+	// Only what lies beyond goes before its turn.
+	CHECK(settled({{1, 9}, {1, 2}, {}, {5, 6}}) == Draws{0, 3, 1, 2});
+
+	// Any draws: each comes once, and none after one that it lies wholly beyond.
+	uint32_t seed = 7;
+	const auto random = [&] { return float((seed = seed * 1664525u + 1013904223u) >> 24); };
+	size_t wrong = 0;
+	for (size_t round = 0; round < 200; ++round) {
+		std::vector<ParticleReach> reaches(round % 40);
+		for (ParticleReach &reach : reaches) {
+			reach.Nearest = random();
+			reach.Farthest = reach.Nearest + random() * 0.2f;
+		}
+		const Draws draws = settled(reaches);
+		REQUIRE(draws.size() == reaches.size());
+		std::vector<uint8_t> drawn(draws.size(), 0);
+		for (size_t at = 0; at < draws.size(); ++at) {
+			wrong += drawn[draws[at]]++;
+			for (size_t before = 0; before < at; ++before)
+				wrong += reaches[draws[at]].Nearest > reaches[draws[before]].Farthest;
+		}
+	}
+	CHECK(wrong == 0);
 }
 
 TEST_CASE(

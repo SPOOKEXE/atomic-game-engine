@@ -156,6 +156,51 @@ namespace engine::render {
 		return !cullable || frustum.Intersects(bounds);
 	}
 
+	ParticleReach ParticleReach::Of(const core::AABB &bounds, const core::Vector3 &eye) {
+		const core::Vector3 below = bounds.Minimum - eye;
+		const core::Vector3 above = eye - bounds.Maximum;
+		return {below.Max(above).Max(core::Vector3::Zero).Magnitude(), below.Min(above).Magnitude()};
+	}
+
+	void ParticleDrawOrder::Settle() {
+		const uint32_t count = static_cast<uint32_t>(Reaches.size());
+		Draws.clear();
+		float nearest = std::numeric_limits<float>::infinity();
+		float farthest = -std::numeric_limits<float>::infinity();
+		for (const ParticleReach &reach : Reaches) {
+			nearest = std::min(nearest, reach.Farthest);
+			farthest = std::max(farthest, reach.Nearest);
+		}
+		if (farthest <= nearest) {
+			for (uint32_t draw = 0; draw < count; draw++)
+				Draws.push_back(draw);
+			return;
+		}
+
+		// Each waits for all that lie wholly beyond it, and they for those beyond them. None
+		// waits for itself that way, since each step goes farther out.
+		Drawn.assign(count, 0);
+		for (uint32_t first = 0; first < count; first++) {
+			if (Drawn[first]) continue;
+			Waiting.push_back(first);
+			while (!Waiting.empty()) {
+				const uint32_t draw = Waiting.back();
+				uint32_t beyond = first;
+				// Asked this way round, a reach that is no number is beyond nothing.
+				while (beyond < count &&
+					   (Drawn[beyond] || !(Reaches[beyond].Nearest > Reaches[draw].Farthest)))
+					beyond++;
+				if (beyond < count) {
+					Waiting.push_back(beyond);
+					continue;
+				}
+				Draws.push_back(draw);
+				Drawn[draw] = 1;
+				Waiting.pop_back();
+			}
+		}
+	}
+
 	namespace {
 		// --- the device layouts -----------------------------------------------
 		//
@@ -1954,6 +1999,7 @@ namespace engine::render {
 			double rebuildAfter = std::numeric_limits<double>::infinity();
 			particleWorld.DrawGroups.clear();
 			particleWorld.DrawGroups.resize(ParticleGroups.size());
+			particleWorld.DrawOrder.Reaches.assign(ParticleGroups.size(), {});
 			particleWorld.DrawRuns.clear();
 			particleWorld.DrawScreens.clear();
 			particleWorld.Thinned = 0;
@@ -1981,6 +2027,10 @@ namespace engine::render {
 					plan.Culled = group.Count;
 					continue;
 				}
+				if (group.HasBounds && group.Cullable && simulatedSeconds >= group.CullableAfter &&
+					!batches[group.Batch].Solid())
+					particleWorld.DrawOrder.Reaches[groupIndex] =
+						ParticleReach::Of(group.Bounds, viewer.Position);
 
 				// The material box is a cheap reject. When it intersects, refine once at
 				// emitter granularity and retain the folded runs until a host input changes.
@@ -2035,6 +2085,7 @@ namespace engine::render {
 			}
 
 			if (counted) ThinParticles(particleWorld);
+			particleWorld.DrawOrder.Settle();
 
 			particleWorld.DrawPlanStamp = {
 				.ViewProjection = viewProjection,
@@ -2054,7 +2105,7 @@ namespace engine::render {
 			TellOfThinning(particleWorld);
 		}
 
-		for (size_t groupIndex = 0; groupIndex < ParticleGroups.size(); groupIndex++) {
+		for (const uint32_t groupIndex : particleWorld.DrawOrder.Draws) {
 			const ParticleGroup &group = ParticleGroups[groupIndex];
 			const ParticleDrawGroup &plan = particleWorld.DrawGroups[groupIndex];
 			const render::ParticleBatch &state = batches[group.Batch];
@@ -2065,10 +2116,9 @@ namespace engine::render {
 				continue;
 			}
 
-			// **Bound once per pipeline rather than once per group**, which the
-			// sort is what makes possible: every blended group precedes every
-			// additive one, so each pipeline is bound the first time it is
-			// reached and never again.
+			// **Bound where the pipeline changes rather than once per group.** The
+			// sort puts every blended group before every additive one, so that is
+			// seldom: only a group far behind another goes before its turn.
 			// A group with a `Content` hook draws through that shader's own
 			// pipeline, in the transparent layer passes too. Groups sort by
 			// shader, so a rebind happens only where the shader or blend changes.

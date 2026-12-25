@@ -16,6 +16,8 @@
 #include <glm/mat4x4.hpp>
 
 #include <cstdint>
+#include <limits>
+#include <vector>
 
 namespace engine::render {
 
@@ -117,6 +119,35 @@ namespace engine::render {
 	);
 
 	bool ParticleDrawVisible(const core::AABB &bounds, bool cullable, const graph::Frustum &frustum);
+
+	// How near to the eye and how far from it the particles of a draw can be. Left as it is it
+	// says nothing.
+	struct ParticleReach {
+		float Nearest = -std::numeric_limits<float>::infinity();
+		float Farthest = std::numeric_limits<float>::infinity();
+
+		static ParticleReach Of(const core::AABB &bounds, const core::Vector3 &eye);
+	};
+
+	// The order in which the flat draws of a picture cover each other. They keep the order they
+	// are told in, which changes the state seldom, but one that lies wholly beyond another is
+	// drawn before it. Told by the way from the eye and not by the depth, so turning the camera
+	// changes nothing.
+	class ParticleDrawOrder {
+	  public:
+		// One for each draw, to be filled in before `Settle`.
+		std::vector<ParticleReach> Reaches;
+		// The draws, first to last.
+		std::vector<uint32_t> Draws;
+
+		// Costs the square of the number of draws at worst, and nothing much while none lies
+		// wholly beyond another.
+		void Settle();
+
+	  private:
+		std::vector<uint32_t> Waiting;
+		std::vector<uint8_t> Drawn;
+	};
 
 	constexpr uint32_t ParticleWorkgroups(uint32_t workItems) {
 		return (workItems + 63u) / 64u;

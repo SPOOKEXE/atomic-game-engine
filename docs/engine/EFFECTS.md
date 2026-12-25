@@ -148,6 +148,14 @@ missing in mirrors, portals and the pictures a `transparent-layer` node takes, a
 your own, wire the `linear-depth` the water writes to the `transparent` node; a frame saved before v0.28 has no such wire,
 and its particles keep their line until you add it.
 
+## Which particle covers which
+
+All flat particles that share a look, which is their `Texture`, blend mode and the like, are drawn at once. Such a group
+covers another one if all of it is nearer to the eye than all of the other. If their places overlap, or an emitter has moved
+or changed within one `Lifetime`, nobody can tell, and the group keeps a fixed place: what blends goes before what glows.
+So give fireflies behind a stage and smoke on it emitters of their own look, and do not spread one look over near and far
+if something stands between. The particles of one group are not sorted among themselves.
+
 ## Which way up a picture is
 
 A particle that faces the camera shows its `Texture` as it was painted, and `Rotation` turns it as the hands of a clock go.

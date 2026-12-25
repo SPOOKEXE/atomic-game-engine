@@ -2750,6 +2750,7 @@ namespace engine::render {
 			// lifetime expires.
 			ParticleDrawPlanStamp DrawPlanStamp;
 			std::vector<ParticleDrawGroup> DrawGroups;
+			ParticleDrawOrder DrawOrder;
 			std::vector<ParticleDrawRun> DrawRuns;
 			// The screens each run covers while a picture may have too many of them, and
 			// scratch. `Thinned` is what the plan leaves out.
