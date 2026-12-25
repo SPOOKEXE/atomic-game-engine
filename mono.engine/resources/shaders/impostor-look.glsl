@@ -30,8 +30,12 @@ layout(set = 2, binding = 1) uniform sampler2D impostorSurface;
 layout(set = 2, binding = 2) uniform sampler2D impostorTraits;
 #endif
 
-// Between the eye and the square there is nothing, so depth only grows.
+// Between the eye and the square there is nothing, so a surface is only ever farther.
+#ifdef IMPOSTOR_SHADOW
 layout(depth_greater) out float gl_FragDepth;
+#else
+layout(depth_less) out float gl_FragDepth;
+#endif
 
 // From this level on a tile lies on under a dozen pixels, and one view does for the three.
 const float IMPOSTOR_SMALL = 1.5;

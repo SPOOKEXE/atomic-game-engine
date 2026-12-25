@@ -1,6 +1,7 @@
 // What the upscaler decides without a device: where the jitter falls, which rows
 // moved, which images a document draws small, and which methods it refuses.
 
+#include "SceneDepth.hpp"
 #include "UpscaleFrame.hpp"
 #include "pipeline/PipelineCompiler.hpp"
 #include "upscale/TemporalViews.hpp"
@@ -174,6 +175,13 @@ TEST_CASE("a depth of the last frame is found again under planes that moved", "[
 			CHECK(under.x + under.y * depth(before, distance) == Approx(depth(now, distance)).margin(2e-6));
 		CHECK(DepthUnder(now, now) == glm::vec2(0.0f, 1.0f));
 	}
+	// As a scene stores it, where the far kilometres lie next to nought.
+	const auto stored = [](const glm::mat4 &projection) { return glm::mat4(SceneDepth::Turned(projection)); };
+	const glm::mat4 before = stored(glm::perspectiveRH_ZO(1.0f, 1.5f, 0.1f, 20'000.0f)),
+					now = stored(glm::perspectiveRH_ZO(0.9f, 1.5f, 0.12f, 30'000.0f));
+	const glm::vec2 under = DepthUnder(before, now);
+	for (const float distance : {0.7f, 30.0f, 4'000.0f, 18'000.0f})
+		CHECK(under.x + under.y * depth(before, distance) == Approx(depth(now, distance)).epsilon(1e-3));
 }
 
 TEST_CASE("only rows that changed since the last frame are motion", "[render][upscale]") {

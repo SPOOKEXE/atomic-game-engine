@@ -108,7 +108,7 @@ vec4 CubeStripSample(sampler2D strip, vec3 direction) {
 }
 
 // Distance from the mouth centre to what a cube saw toward `direction`,
-// from its hardware depth (0 to 1, near CUBE_NEAR to far, `Parallax.zw`).
+// from its hardware depth between CUBE_NEAR and the far plane, `Parallax.zw`.
 float CubeStripDistance(sampler2D depthStrip, vec3 direction) {
 	float along;
 	vec2 uv = CubeStripUv(direction, vec2(textureSize(depthStrip, 0)), along);
@@ -118,7 +118,7 @@ float CubeStripDistance(sampler2D depthStrip, vec3 direction) {
 	if (NothingDrawn(raw)) {
 		return farPlane;
 	}
-	float viewDistance = nearPlane * farPlane / (farPlane - raw * (farPlane - nearPlane));
+	float viewDistance = nearPlane * farPlane / (nearPlane + raw * (farPlane - nearPlane));
 	return viewDistance / max(along, 1e-3);
 }
 

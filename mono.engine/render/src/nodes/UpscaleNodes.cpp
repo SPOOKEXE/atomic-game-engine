@@ -186,7 +186,9 @@ namespace engine::render {
 				);
 			if (rows) {
 				MotionViews motion{
-					Prepared.Matrices.ViewProjection, view.ViewProjection, view.PreviousViewProjection
+					PassClip::OfScene(Prepared.Matrices.ViewProjection),
+					view.ViewProjection,
+					view.PreviousViewProjection
 				};
 				State->BindPipeline(
 					pass,
@@ -229,6 +231,7 @@ namespace engine::render {
 						*State,
 						Live.Command,
 						pass,
+						Prepared.Matrices.ViewProjection,
 						motion,
 						before,
 						PackTargetFormats(target.Format, depth.Format)
@@ -275,8 +278,12 @@ namespace engine::render {
 			return false;
 
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
-		const glm::mat4 fromClip = glm::inverse(Prepared.OutputMatrices.Projection);
-		const glm::vec2 depths = DepthUnder(view.PreviousProjection, view.Projection);
+		const glm::mat4 fromClip = PassUnclip::OfScene(Prepared.OutputMatrices.Projection).Matrix();
+		// Both as the scene's depth is stored.
+		const glm::vec2 depths = DepthUnder(
+			glm::mat4(SceneDepth::Turned(view.PreviousProjection)),
+			glm::mat4(SceneDepth::Turned(view.Projection))
+		);
 		const HintUniforms hints{
 			view.Reprojection(),
 			{fromClip[0][3], fromClip[1][3], fromClip[2][3], fromClip[3][3]},

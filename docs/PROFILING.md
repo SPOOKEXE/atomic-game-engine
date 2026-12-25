@@ -83,6 +83,19 @@ and the server all keep the last ten frames and read them four ways:
   frame total and the shares. Worker time never was part of the frame total, so
   hiding it only removes its spans.
 
+## Do the demos hold 240 frames a second
+
+`just demo-frame-rates` runs the demos one after another in the `release` client: no window, 2560x1440,
+`--max-fps 240`, each from its own camera or flight. It leaves out ten seconds, measures ten, and ends with a list
+of the demos below 238, slowest first, each with what to make faster. `just demo-frame-rates Island` runs one.
+
+- It is a report about one machine. Do not put it in a gate, and give the card, the clock and the load with its numbers.
+- `Empty` runs first and last. When it does not reach 239 itself, the line for a finding moves down with it.
+- A card with little to do lowers its clock and its times grow. So no time is called a cause while the rate holds.
+- Another program on the card or on the processors makes a run void. It is tried once more. The limits are options.
+- A demo named after stress is made to be too much. `--heavy` runs those, in a table of their own.
+- Nothing is presented without a window, so the cost of that is not in the numbers.
+
 ## What the profiler costs
 
 - Recording a span is two clock readings and an append. Self time, category

@@ -25,7 +25,7 @@ void main() {
 		for (int x = 0; x < BLOCK / 8; ++x) {
 			ivec2 pixel = corner + ivec2(x, y);
 			if (any(greaterThanEqual(pixel, RenderSize()))) continue;
-			SetReconstructedDepth(pixel, 0x3F800000u);
+			SetReconstructedDepth(pixel, 0u);
 			sum += log(max(FSR2_EPSILON, RGBToLuma(LoadInputColor(pixel))));
 		}
 	rowsOf[gl_LocalInvocationID.y][gl_LocalInvocationID.x] = sum;

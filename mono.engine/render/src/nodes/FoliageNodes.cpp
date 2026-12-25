@@ -117,11 +117,15 @@ namespace engine::render {
 	}
 
 	void ViewRecording::DrawFoliagePicture(
-		SDL_GPURenderPass *pass, size_t picture, const LightingUniforms &lighting, const FrameUniforms &frame
+		SDL_GPURenderPass *pass,
+		size_t picture,
+		const LightingUniforms &lighting,
+		const FrameUniforms &frame,
+		const glm::mat4 &viewProjection
 	) {
 		if (State->Foliage == nullptr || !State->Foliage->DrawsPicture(picture)) return;
 		const TargetFormats formats = State->ActiveFormats;
-		const PictureLighting light = LightForwardPicture(frame.ViewProjection, lighting);
+		const PictureLighting light = LightForwardPicture(viewProjection, lighting);
 		Result.DrawCalls += State->Foliage->DrawPicture(*State, Live.Command, pass, picture, light, formats);
 		State->ActivePipeline = {};
 		PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);

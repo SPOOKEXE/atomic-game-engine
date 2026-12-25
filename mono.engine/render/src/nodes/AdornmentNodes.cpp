@@ -34,7 +34,7 @@ namespace engine::render {
 	namespace {
 		// `adornment.vert`'s uniform block.
 		struct AdornmentFrame {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 Eye;
 			glm::vec4 Pull;
 		};
@@ -161,7 +161,7 @@ namespace engine::render {
 		const float height = static_cast<float>(target.Height);
 		const core::Vector3 eye = Input.Viewer.Position;
 		const AdornmentFrame frame{
-			Prepared.OutputMatrices.ViewProjection,
+			PassClip::OfScene(Prepared.OutputMatrices.ViewProjection),
 			glm::vec4{
 				eye.X, eye.Y, eye.Z, 2.0f / (height * std::abs(Prepared.OutputMatrices.Projection[1][1]))
 			},

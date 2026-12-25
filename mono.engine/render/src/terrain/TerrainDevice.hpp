@@ -14,6 +14,7 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "TerrainChunks.hpp"
 #include "TerrainRivers.hpp"
 #include "nodes/DecalPack.hpp"
@@ -66,7 +67,7 @@ namespace engine::render {
 		glm::vec4 RiverClear{1.0f};
 	};
 	struct TerrainDrawUniforms {
-		glm::mat4 ViewProjection{1.0f};
+		PassClip ViewProjection;
 		glm::vec4 Morph{0.0f};
 	};
 	//@}
@@ -315,7 +316,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const Calls &calls,
 			size_t look,
-			const glm::mat4 &fromEye
+			const PassClip &fromEye
 		);
 		// Makes the smaller levels of some slices of `cover.Reliefs`.
 		void ShrinkReliefs(
@@ -324,7 +325,7 @@ namespace engine::render {
 			const Cover &cover,
 			std::span<const uint32_t> slices
 		);
-		void BindChunks(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const glm::mat4 &fromEye);
+		void BindChunks(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const PassClip &fromEye);
 		bool Tried = false, Ready = false;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,

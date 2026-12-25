@@ -70,7 +70,11 @@ namespace engine::render {
 	}
 
 	void ViewRecording::DrawPartPicture(
-		SDL_GPURenderPass *pass, size_t picture, const LightingUniforms &lighting, const FrameUniforms &frame
+		SDL_GPURenderPass *pass,
+		size_t picture,
+		const LightingUniforms &lighting,
+		const FrameUniforms &frame,
+		const glm::mat4 &viewProjection
 	) {
 		PartImpostors *const parts = State->PartImpostorDraws.get();
 		if (parts == nullptr || !parts->DrawsPicture(picture)) return;
@@ -80,8 +84,8 @@ namespace engine::render {
 			Live.Command,
 			pass,
 			picture,
-			frame.ViewProjection,
-			LightForwardPicture(frame.ViewProjection, lighting),
+			viewProjection,
+			LightForwardPicture(viewProjection, lighting),
 			formats
 		);
 		Result.Triangles += uint64_t(parts->ShownInPicture(picture)) * 2;

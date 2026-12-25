@@ -1,4 +1,5 @@
 #include "../RenderFixture.hpp"
+#include "SceneDepth.hpp"
 
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Float16.hpp>
@@ -166,7 +167,7 @@ namespace {
 		attachment.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPUDepthStencilTargetInfo depthAttachment{};
 		depthAttachment.texture = depth.get();
-		depthAttachment.clear_depth = 1;
+		depthAttachment.clear_depth = SceneDepth::EMPTY;
 		depthAttachment.load_op = SDL_GPU_LOADOP_CLEAR;
 		depthAttachment.store_op = SDL_GPU_STOREOP_DONT_CARE;
 		depthAttachment.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;

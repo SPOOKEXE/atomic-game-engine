@@ -39,16 +39,12 @@ namespace engine::render {
 
 		// `Material` of `part-impostor.frag`.
 		struct PartImpostorUniforms {
-			glm::mat4 ViewProjection{1.0f};
+			PassClip ViewProjection;
 			glm::vec4 Surface{0.0f};
 		};
 
-		PartImpostorUniforms
-		PartImpostorMaterial(const glm::mat4 &viewProjection, float specular, bool tinted) {
-			return {
-				viewProjection,
-				{std::clamp(specular, 0.0f, 1.0f), PART_IMPOSTOR_PULL, tinted ? 1.0f : 0.0f, 0.0f}
-			};
+		PartImpostorUniforms PartImpostorMaterial(const PassClip &clip, float specular, bool tinted) {
+			return {clip, {std::clamp(specular, 0.0f, 1.0f), PART_IMPOSTOR_PULL, tinted ? 1.0f : 0.0f, 0.0f}};
 		}
 
 		// Binds what an impostor is looked into with.
@@ -447,7 +443,9 @@ namespace engine::render {
 			for (size_t column = 0; column < axes.size(); ++column) {
 				ImpostorColumn(pass, first + uint32_t(column));
 				const FrameUniforms frame{
-					ImpostorClip(box, axes[column]) * undo, glm::mat4(1.0f), glm::mat4(1.0f)
+					PassClip::OfOwnDepth(ImpostorClip(box, axes[column]) * undo),
+					glm::mat4(1.0f),
+					glm::mat4(1.0f)
 				};
 				SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(frame));
 				calls += state.DrawSlots(
@@ -586,14 +584,15 @@ namespace engine::render {
 		if (!Sent) return 0;
 		state.Graphics.Bind(pass, Surface, formats);
 		BindRows(state, pass, Rows);
-		SDL_PushGPUVertexUniformData(command, 0, &viewProjection, sizeof(viewProjection));
+		const PassClip clip = PassClip::OfScene(viewProjection);
+		SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
 		const glm::vec4 from = ImpostorEye(viewProjection);
 		uint32_t calls = 0;
 		for (const Look &look : Looks) {
 			if (look.Count == 0) continue;
 			BindPartAtlas(state, command, pass, *look.Atlas, from);
 			const PartImpostorUniforms material =
-				PartImpostorMaterial(viewProjection, look.Specular, state.ImpostorsTinted);
+				PartImpostorMaterial(clip, look.Specular, state.ImpostorsTinted);
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 			SDL_DrawGPUPrimitives(pass, 6, look.Count, 0, look.First);
 			++calls;
@@ -605,6 +604,7 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
+		const glm::mat4 &viewProjection,
 		const MotionViews &views,
 		std::span<SDL_GPUBuffer *const, 2> before,
 		TargetFormats formats
@@ -642,7 +642,7 @@ namespace engine::render {
 		SDL_BindGPUVertexStorageBuffers(pass, 6, before.data(), Uint32(before.size()));
 		SDL_PushGPUVertexUniformData(command, 0, &views, sizeof(views));
 		SDL_PushGPUFragmentUniformData(command, 0, &views, sizeof(views));
-		const glm::vec4 from = ImpostorEye(views.Drawn);
+		const glm::vec4 from = ImpostorEye(viewProjection);
 		uint32_t calls = 0;
 		for (const Look &look : Looks) {
 			if (look.Count == 0) continue;
@@ -744,8 +744,9 @@ namespace engine::render {
 		if (!CastsShadows(map)) return 0;
 		state.Graphics.Bind(pass, Shadow, formats);
 		BindRows(state, pass, ShadowRows);
-		SDL_PushGPUVertexUniformData(command, 0, &viewProjection, sizeof(viewProjection));
-		SDL_PushGPUFragmentUniformData(command, 0, &viewProjection, sizeof(viewProjection));
+		const PassClip clip = PassClip::OfOwnDepth(viewProjection);
+		SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
+		SDL_PushGPUFragmentUniformData(command, 0, &clip, sizeof(clip));
 		const glm::vec4 from = ImpostorEye(viewProjection);
 		uint32_t calls = 0;
 		for (const LookRun &run : Cast) {
@@ -800,7 +801,8 @@ namespace engine::render {
 	) {
 		state.Graphics.Bind(pass, Picture, formats);
 		BindRows(state, pass, PictureRows);
-		SDL_PushGPUVertexUniformData(command, 0, &viewProjection, sizeof(viewProjection));
+		const PassClip clip = PassClip::OfScene(viewProjection);
+		SDL_PushGPUVertexUniformData(command, 0, &clip, sizeof(clip));
 		light.Push(command);
 		light.BindAfter(3, pass);
 		SDL_GPUBuffer *const crowns = state.CrownRowsBound();
@@ -812,7 +814,7 @@ namespace engine::render {
 			const Look &look = Looks[run.Look];
 			BindPartAtlas(state, command, pass, *look.Atlas, from, true);
 			const PartImpostorUniforms material =
-				PartImpostorMaterial(viewProjection, look.Specular, state.ImpostorsTinted);
+				PartImpostorMaterial(clip, look.Specular, state.ImpostorsTinted);
 			SDL_PushGPUFragmentUniformData(command, 3, &material, sizeof(material));
 			SDL_DrawGPUPrimitives(pass, 6, run.Count, 0, run.First);
 			++calls;

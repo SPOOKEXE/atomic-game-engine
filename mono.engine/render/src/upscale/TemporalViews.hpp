@@ -11,6 +11,7 @@
 // @tier L12 · client
 
 #include "RendererAccess.hpp"
+#include "SceneDepth.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "pipeline/TargetPipelines.hpp"
 #include "presentation/InstancePacking.hpp"
@@ -99,7 +100,8 @@ namespace engine::render {
 
 	// The views of a motion pass, as `motion-rows.glsl` reads them.
 	struct MotionViews {
-		glm::mat4 Drawn{1.0f}, Current{1.0f}, Previous{1.0f};
+		PassClip Drawn;
+		glm::mat4 Current{1.0f}, Previous{1.0f};
 		glm::uvec4 Table{static_cast<uint32_t>(MotionTable::Resident), 0, 0, 0};
 	};
 	static_assert(sizeof(MotionViews) == 208, "three matrices and a table in motion-rows.glsl");

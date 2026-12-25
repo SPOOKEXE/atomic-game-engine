@@ -799,6 +799,8 @@ namespace engine::render {
 		// wormhole-doorway.frag: a doorway too flat to bend a ray.
 		TargetPipeline WormholeDoorwayPipeline;
 		TargetPipeline BloomPipeline;
+		// author-depth.frag, made when a graph first needs it.
+		TargetPipeline AuthorDepthPipeline;
 		TargetPipeline DepthOfFieldPipeline;
 		TargetPipeline GodRaysPipeline;
 		// Builds a full-screen pipeline the first time a pass draws with it, for the
@@ -996,6 +998,8 @@ namespace engine::render {
 			NamedTexture FogMedium;
 			// The two half-size images bloom works in, made on the first frame it draws.
 			std::array<NamedTexture, 2> BloomImages;
+			// `ViewRecording::AuthorDepth`: one for each depth a node of a game's own reads.
+			std::vector<NamedTexture> AuthorDepths;
 			PbrDimensions Dimensions;
 
 			// Every image a graph resource may name, and the half-size occlusion.
@@ -1080,9 +1084,14 @@ namespace engine::render {
 
 		bool EnsurePbr(size_t slot, const PbrDimensions &dimensions);
 		bool EnsureRefractionGuard(PbrSlot &slot, uint32_t width, uint32_t height);
-		// Makes an image a node keeps for its own light, `PbrSlot::FogMedium` or one of
-		// `PbrSlot::BloomImages`, exactly this large.
-		bool EnsureLightImage(NamedTexture &image, uint32_t width, uint32_t height);
+		// Makes an image a node keeps for itself, such as `PbrSlot::FogMedium`, exactly this
+		// large.
+		bool EnsureNodeImage(
+			NamedTexture &image,
+			uint32_t width,
+			uint32_t height,
+			SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+		);
 		// An image in the window's format for an interface hook that draws in no
 		// other, made when a graph first asks for another. One serves every view.
 		SDL_GPUTexture *EnsureInterfaceImage(uint32_t width, uint32_t height);

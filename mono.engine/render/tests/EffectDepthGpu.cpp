@@ -29,8 +29,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -104,16 +107,14 @@ namespace {
 		return {};
 	}
 
-	// How many survivors the last frame's occlusion test counted.
-	uint32_t Survivors(Renderer &renderer) {
-		const auto &state = *RendererAccess::State(renderer);
-		const uint32_t runs = state.OcclusionFrame.RunCount;
-		REQUIRE(runs > 0);
-		REQUIRE(state.Occlusion.Counts != nullptr);
-		SDL_GPUDevice *const device = state.Device;
+	// The first `count` numbers of a buffer the last frame wrote.
+	std::vector<uint32_t> Numbers(Renderer &renderer, SDL_GPUBuffer *buffer, uint32_t count) {
+		REQUIRE(count > 0);
+		REQUIRE(buffer != nullptr);
+		SDL_GPUDevice *const device = RendererAccess::State(renderer)->Device;
 		SDL_GPUTransferBufferCreateInfo info{};
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-		info.size = runs * uint32_t(sizeof(uint32_t));
+		info.size = count * uint32_t(sizeof(uint32_t));
 		const auto release = [device](SDL_GPUTransferBuffer *made) {
 			gpu::ReleaseTransferBuffer(device, made);
 		};
@@ -124,7 +125,7 @@ namespace {
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(device);
 		REQUIRE(command != nullptr);
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
-		const SDL_GPUBufferRegion source{state.Occlusion.Counts, 0, info.size};
+		const SDL_GPUBufferRegion source{buffer, 0, info.size};
 		const SDL_GPUTransferBufferLocation destination{download.get(), 0};
 		SDL_DownloadFromGPUBuffer(copy, &source, &destination);
 		SDL_EndGPUCopyPass(copy);
@@ -133,13 +134,20 @@ namespace {
 		const bool done = SDL_WaitForGPUFences(device, true, &fence, 1);
 		SDL_ReleaseGPUFence(device, fence);
 		REQUIRE(done);
-		const auto *counts =
+		const auto *mapped =
 			static_cast<const uint32_t *>(SDL_MapGPUTransferBuffer(device, download.get(), false));
-		REQUIRE(counts != nullptr);
-		uint32_t sum = 0;
-		for (uint32_t run = 0; run < runs; ++run)
-			sum += counts[run];
+		REQUIRE(mapped != nullptr);
+		std::vector<uint32_t> found(mapped, mapped + count);
 		SDL_UnmapGPUTransferBuffer(device, download.get());
+		return found;
+	}
+
+	// How many survivors the last frame's occlusion test counted.
+	uint32_t Survivors(Renderer &renderer) {
+		const auto &state = *RendererAccess::State(renderer);
+		uint32_t sum = 0;
+		for (const uint32_t count : Numbers(renderer, state.Occlusion.Counts, state.OcclusionFrame.RunCount))
+			sum += count;
 		return sum;
 	}
 
@@ -487,5 +495,69 @@ TEST_CASE("only what a wall hides wholly is left out", "[render][gpu]") {
 		CHECK(apart == 0);
 		// Half of each cut box is in the open.
 		CHECK(red > 5 * 6 * 2);
+	}
+}
+
+// Boxes and walls from ten metres off to eighteen kilometres. Far off, a depth that is stored
+// coarsely puts a box and the wall before it at one place, and the box is drawn for nothing. What is
+// left out may never have been seen.
+TEST_CASE("a far world looks the same without what its walls hide", "[render][gpu]") {
+	Stage stage(WIDTH, HEIGHT);
+	if (!stage.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	stage.View.Lighting.Ambient = {1, 1, 1};
+	stage.View.Camera.NearPlane = 0.1f, stage.View.Camera.FarPlane = 100'000.0f;
+	std::mt19937 random(7);
+	const auto part = [&](float least, float most) {
+		return least + (most - least) * float(random() >> 8) / float(1 << 24);
+	};
+	const auto add = [&](float away, float side, float up, float size) {
+		stage.Add(
+			{side * away, up * away, -away},
+			FACING,
+			{size * away, size * away},
+			{part(0.1f, 1), part(0.1f, 1), part(0.1f, 1)}
+		);
+	};
+	uint32_t behind = 0;
+	for (int wall = 0; wall < 60; ++wall) {
+		const float away = 10.0f * std::pow(1800.0f, part(0, 1));
+		const float side = part(-1.4f, 1.4f), up = part(-0.9f, 0.9f);
+		add(away, side, up, 0.3f);
+		// Boxes a little way behind its middle, which it hides from everywhere.
+		for (const float gap : {2.0f, 20.0f, 200.0f})
+			add(away + gap, side * away / (away + gap), up * away / (away + gap), 0.02f), ++behind;
+	}
+	for (int box = 0; box < 1500; ++box) {
+		const float away = 10.0f * std::pow(1800.0f, part(0, 1));
+		add(away, part(-1.6f, 1.6f), part(-1, 1), part(0.005f, 0.04f));
+	}
+	stage.Use(Raster());
+	const HdrImage all = stage.Capture("image-export");
+	all.Save("far-world");
+	stage.View.Slot = 1;
+	stage.Use(Raster() + "set \"culling\" \"occlusion\" \"cull-frustum\"\n");
+	for (int frame = 0; frame < 2; ++frame) {
+		const HdrImage culled = stage.Capture("image-export");
+		const auto &state = *RendererAccess::State(stage.Fixture.Render);
+		REQUIRE(state.OcclusionFrame.Active);
+		const uint32_t left = Survivors(stage.Fixture.Render);
+		size_t apart = 0;
+		for (size_t pixel = 0; pixel < all.Pixels.size(); ++pixel)
+			apart += glm::length(glm::vec3(all.Pixels[pixel] - culled.Pixels[pixel])) > 1e-3f;
+		INFO(left << " of " << state.OcclusionFrame.CandidateCount << " drawn, " << apart << " pixels apart");
+		if (std::getenv("CULL_TABLE") != nullptr && state.OcclusionFrame.RunCount == 1) {
+			// The list begins after the walls, which are drawn before anything is tested.
+			const auto walls = uint32_t(stage.Rows.size()) - state.OcclusionFrame.CandidateCount;
+			std::vector<uint32_t> slots =
+				Numbers(stage.Fixture.Render, state.Occlusion.LateIndices, walls + left);
+			slots.erase(slots.begin(), slots.begin() + walls);
+			std::ranges::sort(slots);
+			std::printf("cull: %u of %u drawn:", left, state.OcclusionFrame.CandidateCount);
+			for (const uint32_t slot : slots)
+				std::printf(" %u", slot);
+			std::printf("\n");
+		}
+		CHECK(apart == 0);
+		CHECK(left + behind <= state.OcclusionFrame.CandidateCount);
 	}
 }

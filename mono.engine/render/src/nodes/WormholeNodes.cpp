@@ -593,7 +593,7 @@ namespace engine::render {
 			const Keeps &keeps
 		) {
 			WormholeUniforms uniforms;
-			uniforms.InverseViewProjection = ClipToWorld(picture.ViewProjection);
+			uniforms.InverseViewProjection = PassUnclip::OfScene(picture.ViewProjection);
 			uniforms.Lens = glm::vec4(LensMiddle(picture.ViewProjection), 0.0f, 0.0f);
 			uniforms.Eye = glm::vec4(picture.Eye, 1.0f);
 			uniforms.CameraDepth = glm::vec4(picture.Forward, -glm::dot(picture.Forward, picture.Eye));
@@ -1332,7 +1332,9 @@ namespace engine::render {
 					const SDL_Rect scissor{int(face * cube->Face), 0, int(cube->Face), int(cube->Face)};
 					SDL_SetGPUViewport(pass, &viewportRect);
 					SDL_SetGPUScissor(pass, &scissor);
-					const FrameUniforms faceFrame{viewProjection, PictureSun(), glm::mat4{1}};
+					const FrameUniforms faceFrame{
+						PassClip::OfScene(viewProjection), PictureSun(), glm::mat4{1}
+					};
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &faceFrame, sizeof(faceFrame));
 					if (cullWorld) {
 						CullCaptureSlots(
@@ -1348,8 +1350,8 @@ namespace engine::render {
 					DrawWorldInto(pass, lighting, 0);
 					State->SecondarySlotMask = {};
 					DrawTerrainPicture(pass, face, lighting, faceFrame);
-					DrawFoliagePicture(pass, face, lighting, faceFrame);
-					DrawPartPicture(pass, face, lighting, faceFrame);
+					DrawFoliagePicture(pass, face, lighting, faceFrame, viewProjection);
+					DrawPartPicture(pass, face, lighting, faceFrame, viewProjection);
 					if (!PaintCaptureDecals(
 							{.Rows =
 								 {.Depth =
@@ -1371,7 +1373,7 @@ namespace engine::render {
 						)) {
 						return false;
 					}
-					DrawWaterPicture(pass, faceFrame, lighting, environment, cube->Face);
+					DrawWaterPicture(pass, faceFrame, viewProjection, lighting, environment, cube->Face);
 					if (blendOrder.empty()) continue;
 					drawBlended(pass, faceFrame, lighting);
 					// The next face's opaque draws bind their own pipelines.
@@ -1485,7 +1487,9 @@ namespace engine::render {
 			);
 			if (!pass) return false;
 			const FrameUniforms through{
-				Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner), PictureSun(), glm::mat4{1}
+				PassClip::OfScene(Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner)),
+				PictureSun(),
+				glm::mat4{1}
 			};
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &through, sizeof(through));
 			const std::vector<uint8_t> &marked = doorway[planIndex][partner];
@@ -1530,7 +1534,7 @@ namespace engine::render {
 		uniforms.InverseViewProjection = Prepared.LensPassData.InverseViewProjection;
 		uniforms.Eye = Prepared.LensPassData.Eye;
 		uniforms.CameraDepth = Prepared.LensPassData.CameraDepth;
-		uniforms.Lens = glm::vec4(LensMiddle(Prepared.LensPassData.ViewProjection), 0.0f, 0.0f);
+		uniforms.Lens = glm::vec4(LensMiddle(Prepared.OutputMatrices.ViewProjection), 0.0f, 0.0f);
 		uniforms.Mode = glm::vec4(0.0f, 0.0f, 0.0f, exitOutput ? 1.0f : (stepOutput ? 2.0f : 0.0f));
 		uniforms.Texel = glm::vec4(1.0f / float(output.Width), 1.0f / float(output.Height), 0.0f, 0.0f);
 		static_assert(std::tuple_size_v<decltype(State->WormholeRiderSpheres)> == MAX_WORMHOLE_RIDER_SPHERES);
@@ -1629,16 +1633,16 @@ namespace engine::render {
 				);
 				if (!pass) return false;
 				SDL_SetGPUScissor(pass, &opening);
-				const FrameUniforms camera{viewProjection, PictureSun(), glm::mat4{1}};
+				const FrameUniforms camera{PassClip::OfScene(viewProjection), PictureSun(), glm::mat4{1}};
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
 				State->SecondarySlotMask = mask;
 				DrawWorldInto(pass, lighting, 0);
 				State->SecondarySlotMask = {};
 				if (!over) {
 					DrawTerrainPicture(pass, 0, lighting, camera);
-					DrawFoliagePicture(pass, 0, lighting, camera);
-					DrawPartPicture(pass, 0, lighting, camera);
-					DrawWaterPicture(pass, camera, lighting, environment, output.Height);
+					DrawFoliagePicture(pass, 0, lighting, camera, viewProjection);
+					DrawPartPicture(pass, 0, lighting, camera, viewProjection);
+					DrawWaterPicture(pass, camera, viewProjection, lighting, environment, output.Height);
 				}
 				drawBlended(pass, camera, lighting);
 				SDL_EndGPURenderPass(pass);

@@ -792,7 +792,9 @@ static void CheckPostprocessOwners(FixtureDevice &fixture) {
 		scene::SetShaderSource(
 			prepared,
 			source,
-			"#version 450\nlayout(location=0) out vec4 colour;\nvoid main(){colour=vec4(0,1,0,1);}"
+			// No scene lies behind a grade, and it reads the near plane.
+			"#version 450\nlayout(location=0) out vec4 colour;\n"
+			"void main(){colour=vec4(gl_FragCoord.z,1.0-gl_FragCoord.z,0,1);}"
 		)
 	);
 	library.Refresh(prepared, first);
@@ -908,6 +910,17 @@ static void CheckInterfaceOwner(FixtureDevice &fixture, bool hdr, int placement)
 	REQUIRE(interface.AddShaderVariant(name, green));
 	const auto expectedGreen = capture();
 	REQUIRE_FALSE(CompareImages(expectedRed.View(), expectedGreen.View()).Passed());
+	// A script reads 0 on the screen, and four metres off nearly 1.
+	const auto deep = render::AssembleShader(
+		"interface-depth", sourceOf("gl_FragCoord.z < 0.5 ? vec4(1,0,0,1) : vec4(0,1,0,1)"), {}
+	);
+	REQUIRE(deep.Error.empty());
+	const auto deepWords = compiler.Compile(deep.Forward, render::ShaderStage::Fragment, "interface-depth");
+	INFO(deepWords.Error);
+	REQUIRE_FALSE(deepWords.Failed);
+	REQUIRE(interface.AddShaderVariant(name, deepWords.SpirV));
+	CHECK(CompareImages((placement == 0 ? expectedRed : expectedGreen).View(), capture().View()).Passed());
+	REQUIRE(interface.AddShaderVariant(name, green));
 	const auto matchesBackground = [&](uint32_t x, uint32_t y) {
 		const size_t offset = y * expectedGreen.RowStrideBytes + x * 4;
 

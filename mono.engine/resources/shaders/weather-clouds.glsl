@@ -539,7 +539,7 @@ void main() {
 	if (!Interval(canonicalEye, canonicalRay, maximum, enter, exit)) return;
 	// An oblique capture starts at its arrival aperture, not its virtual eye.
 	// Ordinary views use their near plane through this same inverse projection.
-	enter = max(enter, max(0.0, dot(FromEye(uv, 0.0), ray)));
+	enter = max(enter, max(0.0, dot(FromEye(uv, DEPTH_NEAR), ray)));
 	if (!(exit > enter)) return;
 	allowedDensityError = max(0.0, uintBitsToFloat(pass.Quality.y)) /
 		max(pass.ColourExtinction.w * (exit - enter), .000001);

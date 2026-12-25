@@ -18,6 +18,7 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "capture/PictureLighting.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 
@@ -532,6 +533,7 @@ namespace engine::render {
 		// and `turn` binds a pipeline and its buffers at each, told whether
 		// impostors are next.
 		//
+		// @param viewProjection The matrix `clip` was made of.
 		// @param picture Whether they are lit where they are drawn, so that the light has
 		//                the first blocks, and seen past a near plane that stands anywhere.
 		uint32_t DrawCalls(
@@ -540,6 +542,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const Eye &eye,
 			const glm::mat4 &viewProjection,
+			const PassClip &clip,
 			const std::function<void(bool)> &turn,
 			const std::function<bool(const DrawCall &)> &counts,
 			bool picture = false
@@ -561,7 +564,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const Tables &tables,
 			const Eye &eye,
-			const glm::mat4 &viewProjection,
+			const PassClip &clip,
 			bool impostors
 		);
 		// Builds what lights plants where they are drawn, from what draws their surface.

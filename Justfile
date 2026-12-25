@@ -488,7 +488,7 @@ weather-metal:
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check demo-frame-rates-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
     @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
@@ -593,7 +593,7 @@ source-check: (build "sourcecheck")
 
         # The open findings on the rules that gate, which is what the exit
         # status has to agree with.
-        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id) - / { total += $3 } END { print total + 0 }')
+        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id|depth-sense) - / { total += $3 } END { print total + 0 }')
 
         if [ -z "$want" ]; then
             if [ "$code" -ne 0 ] || printf '%s\n' "$out" | grep -q '^  open '; then
@@ -1421,6 +1421,31 @@ demo-check frames="120": (build "client")
 demo-profile seconds="10" interval="1" only="":
     cmake --build --preset release --target client -j 4
     nice -n 19 python3 scripts/demos/profile-demos.py --build .cache/build/release --seconds "{{seconds}}" --interval "{{interval}}" {{ if only == "" { "" } else { "--only '" + only + "'" } }}
+
+# How close every demo comes to 240 frames a second, and what costs the most
+# where one does not: the release client, no window, 2560x1440, capped at 240.
+# A report about this machine and never a gate. Results stay in
+# `.cache/demo-frame-rates/`, so a report that was stopped goes on where it was.
+#
+#   just demo-frame-rates                 the main list, about half an hour
+#   just demo-frame-rates Island          one demo
+#   just demo-frame-rates "" --minutes 5  as many as five minutes allow
+[group('integration')]
+[doc("Report the frame rate of each demo at a cap of 240, and the costliest parts of those below 238.")]
+[positional-arguments]
+demo-frame-rates demo="" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset release > /dev/null
+    cmake --build --preset release --target client -j 4
+    demo="$1"; shift
+    exec python3 scripts/demos/demo-frame-rates.py ${demo:+--only "$demo"} "$@"
+
+# The reading and judging of that report, on made-up files.
+[group('integration')]
+[doc("Check how the demo frame rate report reads its files. Needs no GPU.")]
+demo-frame-rates-check:
+    python3 scripts/tests/demo_frame_rates_test.py
 
 # The editor, driven with no display at all.
 #

@@ -15,7 +15,7 @@ namespace engine::render {
 
 	// Its uniform block.
 	struct PictureLightUniforms {
-		glm::mat4 ClipToEye{1.0f};
+		PassUnclip ClipToEye;
 		glm::mat4 LightViewProjection{1.0f};
 		// The eye, and what the pass itself makes of w.
 		glm::vec4 Eye{};

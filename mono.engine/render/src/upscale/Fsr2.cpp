@@ -47,7 +47,7 @@ namespace engine::render {
 		// the half angles. A flat projection has no distance in its depth, so it
 		// is given one far away that hardly changes.
 		glm::vec4 DeviceToView(const glm::mat4 &projection) {
-			const glm::mat4 inverse = glm::inverse(projection);
+			const glm::mat4 inverse = PassUnclip::OfScene(projection).Matrix();
 			float slope = inverse[2][3];
 			if (std::abs(slope) < 1e-9f) slope = -1e-9f;
 			return {

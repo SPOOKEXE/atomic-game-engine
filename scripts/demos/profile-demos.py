@@ -40,19 +40,18 @@ def staged_demos(build: Path) -> list[tuple[str, Path]]:
 	return items
 
 
-def command_for(client: Path, kind: str, demo: Path, snapshot: Path, args: argparse.Namespace) -> list[str]:
+def client_command(client: Path, kind: str, demo: Path, width: int, height: int, max_fps: int, seconds: float) -> list[str]:
+	"""The headless run of one demo for so many seconds, at a capped rate. `demo-frame-rates.py` uses it too."""
 	command = [
 		str(client),
 		"--headless",
 		"--entities", "0",
 		"--frames", "1000000000",
 		"--uncapped",
-		"--max-fps", str(args.max_fps),
-		"--width", str(args.width),
-		"--height", str(args.height),
-		"--profile-seconds", str(args.seconds),
-		"--profile-snapshot", str(snapshot),
-		"--profile-snapshot-interval", str(args.interval),
+		"--max-fps", str(max_fps),
+		"--width", str(width),
+		"--height", str(height),
+		"--profile-seconds", str(seconds),
 	]
 	if demo.name == STRESS_DEMO:
 		command.extend(("--texture-budget-mib", "9216"))
@@ -60,6 +59,11 @@ def command_for(client: Path, kind: str, demo: Path, snapshot: Path, args: argpa
 		command.append("--data-factory")
 	command.extend(("--script" if kind == "script" else "--game", str(demo)))
 	return command
+
+
+def command_for(client: Path, kind: str, demo: Path, snapshot: Path, args: argparse.Namespace) -> list[str]:
+	command = client_command(client, kind, demo, args.width, args.height, args.max_fps, args.seconds)
+	return [*command, "--profile-snapshot", str(snapshot), "--profile-snapshot-interval", str(args.interval)]
 
 
 # Returns the snapshot's frame count, mean frame time and each span's cost per

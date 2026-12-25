@@ -177,7 +177,7 @@ namespace engine::render {
 			const glm::vec4 eye{camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
 			SkyUniforms capture = SkyUniformsOf(
 				Prepared.Uniforms,
-				ClipToEye(viewProjection, glm::vec3(eye)),
+				PassUnclip::OfScene(viewProjection, glm::vec3(eye)),
 				scene::StarsEffect{.Enabled = false},
 				0
 			);
@@ -230,7 +230,7 @@ namespace engine::render {
 				marched.x | (marched.y << 16)
 			};
 			rays.Eye = {camera.Position.X, camera.Position.Y, camera.Position.Z, 0};
-			rays.ClipToEye = ClipToEye(viewProjection, glm::vec3(rays.Eye));
+			rays.ClipToEye = PassUnclip::OfScene(viewProjection, glm::vec3(rays.Eye));
 			const glm::vec4 span = WeatherHorizontalSpan(controls, glm::vec3(rays.Eye));
 			rays.Minimum = {span.x, controls.BaseHeightMetres, span.y, controls.CellSizeMetres};
 			rays.Maximum = {span.z, controls.BaseHeightMetres + controls.ThicknessMetres, span.w, 0};

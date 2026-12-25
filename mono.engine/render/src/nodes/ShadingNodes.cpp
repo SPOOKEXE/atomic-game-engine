@@ -382,7 +382,8 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms));
 		if (directional) {
 			struct CorrectionUniforms {
-				glm::mat4 InverseViewProjection, LightViewProjection;
+				PassUnclip InverseViewProjection;
+				glm::mat4 LightViewProjection;
 				glm::vec4 CameraDepth, Direction, Shadow, Lens;
 			} correction{
 				Prepared.Uniforms.InverseViewProjection,
@@ -612,7 +613,6 @@ namespace engine::render {
 		uniforms.Target.x = static_cast<float>(target.Width);
 		uniforms.Target.y = static_cast<float>(target.Height);
 		uniforms.Direction.w = zeroBackground ? 1.f : 0.f;
-		uniforms.Planes.w = FarthestDepth(Prepared.Matrices.ViewProjection);
 		if (Live.EmptyHardwareDepth != nullptr &&
 			Prepared.DepthBindings.front().texture == Live.EmptyHardwareDepth) {
 			if (!ClearImage(
@@ -1857,7 +1857,7 @@ namespace engine::render {
 		const auto &controls = environment.Weather;
 		const auto &appearance = environment.CloudLayer;
 		WeatherRayUniforms uniforms;
-		uniforms.ClipToEye = ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
+		uniforms.ClipToEye = PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
 		// z selects the preset's presentation profile in weather-clouds.comp.
 		// w packs the budgeted ray extent the integrator marches, x | y << 16.
 		const glm::uvec2 rays = WeatherRayExtent(target.Width, target.Height);
@@ -2061,7 +2061,7 @@ namespace engine::render {
 		current.ViewProjection = Prepared.SkyViewProjection;
 		current.Eye = glm::vec3(Prepared.CameraEye);
 		WeatherReconstructionUniforms uniforms;
-		uniforms.ClipToEye = ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
+		uniforms.ClipToEye = PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
 		uniforms.PreviousViewProjection = history.Accepted.ViewProjection;
 		uniforms.Eye = Prepared.CameraEye;
 		uniforms.PreviousEye = glm::vec4(history.Accepted.Eye, 0);
@@ -2186,14 +2186,6 @@ namespace engine::render {
 		return recorded;
 	}
 
-	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye) {
-		return glm::mat4(glm::inverse(glm::translate(glm::dmat4(viewProjection), glm::dvec3(eye))));
-	}
-
-	glm::mat4 ClipToWorld(const glm::mat4 &viewProjection) {
-		return glm::mat4(glm::inverse(glm::dmat4(viewProjection)));
-	}
-
 	glm::vec2 LensMiddle(const glm::mat4 &viewProjection) {
 		const glm::dmat4 rows = glm::transpose(glm::dmat4(viewProjection));
 		const glm::dvec3 ahead(rows[3]);
@@ -2204,14 +2196,8 @@ namespace engine::render {
 		);
 	}
 
-	float FarthestDepth(const glm::mat4 &viewProjection) {
-		const glm::dmat4 inverse = glm::inverse(glm::dmat4(viewProjection));
-		if (std::abs(inverse[2].w) < 1e-6) return 0.0f;
-		return static_cast<float>(inverse[2].w + inverse[3].w);
-	}
-
 	SkyUniforms SkyUniformsOf(
-		const PbrUniforms &pass, const glm::mat4 &clipToEye, const scene::StarsEffect &stars, double seconds
+		const PbrUniforms &pass, const PassUnclip &clipToEye, const scene::StarsEffect &stars, double seconds
 	) {
 		SkyUniforms sky{
 			.ClipToEye = clipToEye,
@@ -2290,13 +2276,14 @@ namespace engine::render {
 		};
 		SkyUniforms sky = SkyUniformsOf(
 			Prepared.Uniforms,
-			ClipToEye(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
+			PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
 			State->Stars,
 			State->AnimationSeconds
 		);
 		// The shader has no use for the fog's own range. X and Y are the edge fade,
 		// and W is one to draw the sky behind everything, two to leave it empty.
-		sky.ClipToScene = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.CameraEye));
+		sky.ClipToScene =
+			PassUnclip::OfScene(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.CameraEye));
 		const glm::vec2 fade = Input.Source != nullptr ? Input.Source->EdgeFade : glm::vec2(0.0f);
 		sky.Fog = {fade, 0.0f, empty ? 2.0f : 1.0f};
 		Fullscreen(
@@ -2335,7 +2322,7 @@ namespace engine::render {
 		// names, not the possibly larger target.
 		const uint32_t sceneWidth = std::min(Prepared.SceneWidth, target.Width);
 		const uint32_t sceneHeight = std::min(Prepared.SceneHeight, target.Height);
-		if (!State->EnsureLightImage(Prepared.Pbr->FogMedium, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2))
+		if (!State->EnsureNodeImage(Prepared.Pbr->FogMedium, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2))
 			return false;
 		const auto &medium = Prepared.Pbr->FogMedium;
 		ReadLocalShadows(context);
@@ -2631,7 +2618,14 @@ namespace engine::render {
 				bindings,
 				nullptr,
 				nullptr,
-				Live.ColourTarget.clear_color
+				Live.ColourTarget.clear_color,
+				nullptr,
+				0,
+				nullptr,
+				nullptr,
+				nullptr,
+				// The near plane of a scene, which a `ShaderScript` reads as 0.
+				1.0f
 			);
 		} else {
 			const Impl::NamedTexture bloom = context.Reads.size() > 1

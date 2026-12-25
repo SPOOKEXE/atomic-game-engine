@@ -45,7 +45,7 @@ namespace engine::render {
 	namespace {
 		// `decal.vert`'s uniform block.
 		struct DecalBatchUniforms {
-			glm::mat4 EyeViewProjection{1.0f};
+			PassClip EyeViewProjection;
 			glm::vec4 Eye{};
 			glm::uvec4 First{};
 		};
@@ -343,7 +343,9 @@ namespace engine::render {
 			FrameResult &result
 		) const {
 			DecalBatchUniforms uniforms{
-				glm::mat4(glm::translate(glm::dmat4(viewProjection), glm::dvec3{eye.X, eye.Y, eye.Z})),
+				PassClip::OfScene(
+					glm::mat4(glm::translate(glm::dmat4(viewProjection), glm::dvec3{eye.X, eye.Y, eye.Z}))
+				),
 				{eye.X, eye.Y, eye.Z, 0.0f},
 				{}
 			};
@@ -542,7 +544,7 @@ namespace engine::render {
 		const ShadowBinding shadow = ShadowBindings();
 		return {
 			.Uniforms =
-				{.ClipToEye = ClipToEye(picture.Rows.ViewProjection, {eye.X, eye.Y, eye.Z}),
+				{.ClipToEye = PassUnclip::OfScene(picture.Rows.ViewProjection, {eye.X, eye.Y, eye.Z}),
 				 .LightViewProjection = PictureSun(),
 				 .Eye = {eye.X, eye.Y, eye.Z, 0.0f},
 				 .Area = {float(area.x), float(area.y), float(area.w), float(area.h)},

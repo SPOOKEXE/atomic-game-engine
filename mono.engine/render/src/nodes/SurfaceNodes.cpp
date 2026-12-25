@@ -48,7 +48,7 @@ namespace engine::render {
 			return;
 		SkyUniforms sky = SkyUniformsOf(
 			Prepared.Uniforms,
-			ClipToEye(viewProjection, glm::vec3{eye.X, eye.Y, eye.Z}),
+			PassUnclip::OfScene(viewProjection, glm::vec3{eye.X, eye.Y, eye.Z}),
 			State->Stars,
 			State->AnimationSeconds
 		);
@@ -367,7 +367,7 @@ namespace engine::render {
 			}
 			const uint64_t filter = Input.Surfaces[entry.Source].TagFilter;
 			const FrameUniforms frame{
-				entry.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1}
+				PassClip::OfScene(entry.Matrices.ViewProjection), Prepared.LightViewProjection, glm::mat4{1}
 			};
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 			// The reflection of a far viewer is as far behind its picture.
@@ -386,8 +386,8 @@ namespace engine::render {
 			DrawWorldInto(pass, lighting, filter);
 			State->SecondarySlotMask = {};
 			DrawTerrainPicture(pass, place, lighting, frame);
-			DrawFoliagePicture(pass, place, lighting, frame);
-			DrawPartPicture(pass, place, lighting, frame);
+			DrawFoliagePicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
+			DrawPartPicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
 			const auto shadow = ShadowBindings();
 			// Terminal mirror panes share every uniform but their effect, and plain
 			// geometry in pane slots shares the capture's own, so the opaque
@@ -583,7 +583,10 @@ namespace engine::render {
 				return false;
 			}
 			// Water has no tags either.
-			if (filter == 0) DrawWaterPicture(pass, frame, lighting, environment, entry.Height);
+			if (filter == 0)
+				DrawWaterPicture(
+					pass, frame, entry.Matrices.ViewProjection, lighting, environment, entry.Height
+				);
 			DrawCaptureSky(
 				pass,
 				environment,

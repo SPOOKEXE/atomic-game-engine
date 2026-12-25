@@ -339,6 +339,19 @@ when no node reads its image.
 The bodies of a `GpuBodyField` have no motion of their own yet, because the device
 moves them and keeps no last place. They may smear while they move.
 
+## Depth in a frame of your own
+
+- Read `linear-depth`. It holds metres straight ahead of the camera, and is right to a centimetre tens of kilometres
+  off. A `Pass` gets the same as `i.Depth` and `Depth(uv)`.
+- A `raster` or `dispatch` node with a shader of its own may read `depth` too. It gets a copy that runs from 0 at the
+  near plane to 1 at the far one, and matrices that agree with it. The copy costs an image and a pass, and it is
+  coarse far off: with a near plane of 0.1 m a step of it is 0.6 m at 1 km and 190 m at 18 km.
+- The engine itself keeps the depth of a scene the other way round, 1 at the near plane and 0 at the far one. The
+  Studio's preview of `depth` turns that into a grey that gets lighter with distance, black at the near plane. No
+  script meets the engine's way round: in a `ShaderScript`, `gl_FragCoord.z` and `gl_FragDepth` are 0 at the near
+  plane and 1 at the far one, as they always were. A `layout(depth_less)` or `layout(depth_greater)` is about these
+  values too.
+
 ## What each view remembers
 
 Each view, portal, viewport and render camera keeps its own history. It starts over

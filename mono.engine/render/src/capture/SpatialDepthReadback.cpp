@@ -1,5 +1,6 @@
 #include "capture/SpatialDepthReadback.hpp"
 
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -113,7 +114,7 @@ namespace engine::render {
 		if (!slot.Cancelled) {
 			const auto *mapped = SDL_MapGPUTransferBuffer(device, slot.Transfer, false);
 			if (mapped) {
-				result.Depth = DepthOfPixel(slot.Format, mapped);
+				result.Depth = SceneDepth::FromNear(DepthOfPixel(slot.Format, mapped));
 				SDL_UnmapGPUTransferBuffer(device, slot.Transfer);
 				if (std::isfinite(result.Depth) && result.Depth >= 0 && result.Depth <= 1)
 					result.Status = SpatialDepthReadbackStatus::Ready;

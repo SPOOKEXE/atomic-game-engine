@@ -675,7 +675,13 @@ namespace engine::render {
 				preview.Slots.Made(writeSlot, previewWidth, previewHeight);
 			}
 			const Impl::NamedTexture target{writeTexture, previewWidth, previewHeight, State->ColourFormat()};
-			if (DrawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum)) {
+			// As it is stored, a scene's depth is black but for what is close to the camera.
+			const scene::Camera &lens = Prepared.DrawCamera;
+			const float depthShare =
+				!IsSceneDepth(*Prepared.Pipeline->Graph.FindResourceDesc(resource), source) ? 0.0f
+				: lens.Projection == scene::CameraProjection::Perspective ? lens.NearPlane / lens.FarPlane
+																		  : -1.0f;
+			if (DrawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum, depthShare)) {
 				preview.Slots.Publish(writeSlot);
 				preview.Refresh = false;
 			}

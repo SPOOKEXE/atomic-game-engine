@@ -35,6 +35,24 @@ TEST_CASE("stage probe arms once on the named display transition", "[render][sta
 	CHECK_FALSE(probe.Enabled(20, 0));
 }
 
+TEST_CASE("a stage snapshot of a depth says which plane is which", "[render][stage-probe]") {
+	engine::render::RenderStageProbe probe;
+	probe.Directory = engine::core::Paths::Base() / "stage-probe-depth";
+	std::filesystem::remove_all(probe.Directory);
+	std::filesystem::create_directories(probe.Directory);
+	for (const SDL_GPUTextureFormat format :
+		 {SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_R32_FLOAT})
+		probe.Record(nullptr, nullptr, 1, "\"stage\":0", nullptr, 3, 2, format);
+	const auto said = [&](int index) {
+		std::ifstream file(probe.Directory / ("1-" + std::to_string(index) + ".json"));
+		return std::string(std::istreambuf_iterator<char>(file), {});
+	};
+	CHECK(said(0).find("\"near_plane_is\":1,\"far_plane_is\":0") != std::string::npos);
+	CHECK(said(1).find("\"width\":3") != std::string::npos);
+	CHECK(said(1).find("plane") == std::string::npos);
+	std::filesystem::remove_all(probe.Directory);
+}
+
 TEST_CASE(
 	"stage snapshots keep pixels from before an aliased target is overwritten",
 	"[render][gpu][stage-probe][.]"
