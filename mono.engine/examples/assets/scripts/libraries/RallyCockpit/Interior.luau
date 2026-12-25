@@ -83,6 +83,9 @@ local function Band(builder: Builder.Builder)
 	end, { Wrap = true, Flip = true })
 end
 
+-- How far over its shoulder the body's paint goes beside the last windows, in the numbers of `Shape.Tub`, and a little more.
+local LEDGE = 2.2
+
 -- The rubber round a door's window. The body's frame is painted, and its edge would show as a bright bar from the seats.
 local function WindowTrim(builder: Builder.Builder, s: number)
 	local outline = Shape.Outline(Shape.DoorWindow, 14, 6)
@@ -379,11 +382,13 @@ local function Shell(builder: Builder.Builder)
 
 	for _, s in { -1, 1 } do
 		WindowTrim(builder, s)
-		-- Door card: a flat panel with a pressed frame and a pull.
+		-- Door card: a flat panel with a pressed frame and a pull. It goes from under the padded cap, which rises to the back
+		-- with the door's skin, down past the floor's edge. Where it ended short, the light sill outside showed as a line.
 		builder.Material = K.Paint
 		builder:Grid(26, 40, function(u, v)
 			local z = -0.70 + u * 1.16
-			local y = 0.880 - v * 0.615
+			local top = math.max(Shape.Tub(z, 2.1).y - 0.031 + 0.010, 0.880)
+			local y = top - v * (top - 0.222)
 			local inset = 0
 			local pressX = math.min(u - 0.10, 0.90 - u) * 1.16
 			local pressY = math.min(v - 0.10, 0.92 - v) * 0.615
@@ -392,9 +397,9 @@ local function Shell(builder: Builder.Builder)
 			return V(s * (0.728 + 0.022 * v + inset), y, z)
 		end, { Flip = s > 0 })
 		builder.Material = K.Grain
-		-- A padded cap along the window. It wraps the door skin, whose top folds in over the card.
+		-- A padded cap along the window. It wraps the door skin, whose top folds in over the card, and runs on behind the post.
 		builder:Grid(24, 20, function(u, v)
-			local z = -0.70 + u * 1.16
+			local z = -0.70 + u * 1.31
 			local skin = Shape.Tub(z, 2.1)
 			local inner = math.abs(skin.x) - 0.007
 			local top = skin.y + 0.009
@@ -416,10 +421,20 @@ local function Shell(builder: Builder.Builder)
 		for _, z in { -0.165, 0.035 } do
 			Screw(builder, CFrame.new(s * 0.716, 0.80, z) * CFrame.Angles(0, -s * math.rad(90), 0), 0.006)
 		end
-		-- Side wall behind the door and under the dash, down to the sill.
+		-- Side wall behind the door and under the dash, down to the sill. It starts behind
+		-- the door card's edge, and its top is a ledge out to the last window, over the painted shoulder of the car.
 		builder.Material = K.Pillar
 		builder:Grid(10, 10, function(u, v)
-			return V(s * (0.735 - 0.12 * u), 0.96 - v * 0.75, 0.46 + u * 1.2)
+			local x, z = 0.735 - 0.12 * u, 0.46 + u * 1.2
+			if v == 0 then
+				return Side(s, z, 0.980)
+			elseif u == 0 then
+				return V(s * 0.758, 0.96 - v * 0.75, 0.452)
+			elseif v < 0.15 then
+				local edge = Shape.Tub(math.min(z, 1.6), LEDGE)
+				return V(s * math.min(x, edge.x), edge.y + 0.006, z)
+			end
+			return V(s * x, 0.96 - v * 0.75, z)
 		end, { Flip = s > 0 })
 		builder:Grid(4, 6, function(u, v)
 			return V(s * 0.745, 0.885 - v * 0.685, -0.95 + u * 0.27)
@@ -442,7 +457,8 @@ local function Shell(builder: Builder.Builder)
 		return V((u * 2 - 1) * 0.74, 0.24 + 0.40 * v, 0.62 + 0.20 * v)
 	end, { Flip = true })
 	builder:Grid(4, 8, function(u, v)
-		return V((u * 2 - 1) * 0.74, 0.64, 0.82 + 0.9 * v)
+		-- Its end turns up under the deck, or daylight shows behind it.
+		return if v < 1 then V((u * 2 - 1) * 0.74, 0.64, 0.82 + 0.9 * v) else V((u * 2 - 1) * 0.70, 0.86, 1.74)
 	end, { Flip = true })
 	builder.Open = 1
 	-- Heel plates and pedals.
