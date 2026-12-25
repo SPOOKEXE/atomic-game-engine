@@ -85,7 +85,7 @@ void main() {
 	vec3 shone = (albedo.rgb * (1.0 - metalness) * sun.Diffuse + sun.Specular) * PI +
 		albedo.rgb * SurfaceTransmission(packed_.a, leaf, normal, view, values.ToSun.xyz);
 	vec3 seen = texelFetch(sunLight, pixel, 0).rgb;
-	float plants = PlantsMapped(depth, values.Shadow.wz);
+	float plants = PlantsMapped(across * CameraSpread(values.Eye, depth), depth, values.Shadow.wz);
 	if (plants > 0.0) {
 		vec4 near = values.LightViewProjection * vec4(world, 1.0);
 		float mapped = DirectionalShadowVisibility(shadowImage, values.LightViewProjection, values.Shadow, world, normal);

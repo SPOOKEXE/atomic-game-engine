@@ -142,7 +142,7 @@ void main() {
 	uint count = max(trace.Counts.x, 1u);
 	bool leaf = SurfaceLetsThrough(packed_.a);
 	bool shadows = RAY_JOB == JOB_SHADOW;
-	float mapped = shadows ? PlantsMapped(depth, job.Surface.zw) : 0.0;
+	float mapped = shadows ? PlantsMapped(across * CameraSpread(trace.Eye, depth), depth, job.Surface.zw) : 0.0;
 	for (uint ray = 0u; ray < count; ++ray) {
 		sampleIndex = trace.Size.z * count + ray;
 		float reached = 0.0;

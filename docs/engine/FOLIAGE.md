@@ -278,5 +278,7 @@ pixel between two frames is left out, so a distant wood costs nothing there.
 - A mesh stored packed cannot be a plant.
 - A plant's shadow from the sun is whole until the plant has faded out at its
   `CullDistance`, and ends with it.
-- Plants cast shadows from the sun, not from local lights, and past about 512
-  metres from the camera they cast none.
+- Plants cast shadows from the sun, not from local lights. The sun's maps hold those
+  within about 512 metres of the camera, and past that only rays show their shade. In a
+  frame without rays it ends there, at a ring that follows the camera in steps of 8
+  metres, so shade at the ring comes and goes a tree at a time.

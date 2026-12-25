@@ -662,6 +662,106 @@ TEST_CASE("a grove shades the ground as its plants do", "[render][gpu][raytrace]
 	CHECK(std::abs(brightness(felled) - open) < 0.04f * open);
 }
 
+// The sun's maps hold the plants of a ball around the eye, and rays meet their haze past it.
+// A grove just out of the ball shades the ground as much at the side of a wide picture,
+// where its depth is far less than its distance, as in the middle of one.
+TEST_CASE(
+	"a grove past the sun's maps keeps its shade at the side of a wide picture", "[render][gpu][raytrace][.]"
+) {
+	const std::string preset = GENERATE(std::string("Ray Traced Quality"), std::string("Path Traced"));
+	// A strip, as wide as a real picture and only as high as the grove.
+	constexpr uint32_t WIDE = 960, LOW = 72;
+	constexpr float AWAY = FOLIAGE_SHADOW_REACH + 40.0f, HEIGHT_OF_EYE = 200.0f;
+	Stage stage(WIDE, LOW);
+	stage.View.Lighting.OutdoorAmbient = {0.35f, 0.45f, 0.6f};
+	stage.View.Lighting.Direct = {1.6f, 1.5f, 1.3f};
+	stage.View.Lighting.Direction = {0.25f, -0.55f, 0.8f};
+	stage.View.Camera.FarPlane = 8000.0f;
+	const float across = 1.3f, up = across * float(LOW) / float(WIDE);
+	stage.View.Camera.FieldOfViewRadians = 2.0f * std::atan(up);
+	// Wide enough for the sun to have its wide maps.
+	stage.Add({0, 0, 0}, UPWARDS, {6000, 6000}, {0.6f, 0.6f, 0.6f});
+
+	scene::RegisterSceneClasses();
+	ecs::Store store("ray-grove-aside");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
+	store.SetParent(species, field);
+	const core::Name mesh("ray-grove-aside.tree");
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+	look.Meshes[0] = mesh;
+	look.AlphaCutoff = 0.0f;
+	REQUIRE(stage.Fixture.Render.AddMesh(mesh, FoliageTreeShape(60).Mesh));
+	FoliageChance chance{11};
+	std::vector<scene::FoliageInstance> plants;
+	for (int plant = 0; plant < 90; ++plant) {
+		core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
+		frame.Position = {chance(-30.0f, 30.0f), 0.0f, chance(-30.0f, 0.0f)};
+		plants.push_back(scene::MakeFoliageInstance(frame, chance(0.9f, 1.3f)));
+	}
+	// Where the camera stands to see the grove `side` off the middle of the picture, as a
+	// share of the way to its edge.
+	const auto stand = [&](float side) {
+		// The way to the grove in the camera's own axes, and the tilt that has it come
+		// down `HEIGHT_OF_EYE` over `AWAY`.
+		const glm::vec3 way = glm::normalize(glm::vec3(side * across, 0.0f, -1.0f));
+		core::CFrame frame = core::CFrame::Angles(-std::asin(HEIGHT_OF_EYE / AWAY / -way.z), 0.0f, 0.0f);
+		frame.Position = frame.VectorToWorldSpace({way.x, way.y, way.z}) * -AWAY;
+		return frame;
+	};
+	// A tree below each camera, out of its sight, has the maps hold plants at all.
+	const float MIDDLE = 0.0f, SIDE = 0.88f;
+	for (const float side : {MIDDLE, SIDE}) {
+		const core::Vector3 eye = stand(side).Position;
+		core::CFrame below;
+		below.Position = {eye.X, 0.0f, eye.Z};
+		plants.push_back(scene::MakeFoliageInstance(below, 1.0f));
+	}
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Tree"), plants));
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(store, fields);
+
+	// How much light the grove takes from the open ground on this side of it.
+	const auto taken = [&](float side) {
+		stage.View.CameraFrame = stand(side);
+		stage.View.Slot += 1;
+		stage.Use(FullSize(preset.c_str()));
+		const auto light = [&](bool grown, const char *name) {
+			stage.View.Foliage =
+				grown ? std::span<const FoliageFieldView>(fields) : std::span<const FoliageFieldView>();
+			for (int frame = 0; frame < 40; ++frame)
+				stage.Draw();
+			const HdrImage image = stage.Capture("image-export");
+			image.Save("grove-aside-" + preset + (side > 0.0f ? "-side-" : "-middle-") + name);
+			double sum = 0.0;
+			int count = 0;
+			for (float z = 3.0f; z <= 9.0f; z += 1.0f)
+				for (float x = -20.0f; x <= 24.0f; x += 1.0f) {
+					const core::Vector3 at = stage.View.CameraFrame.PointToObjectSpace({x, 0.0f, z});
+					const float right = at.X / -at.Z / across, above = at.Y / -at.Z / up;
+					const glm::vec2 pixel((right * 0.5f + 0.5f) * WIDE, (0.5f - above * 0.5f) * LOW);
+					REQUIRE(pixel.x >= 0.0f);
+					REQUIRE(pixel.x < WIDE);
+					REQUIRE(pixel.y >= 0.0f);
+					REQUIRE(pixel.y < LOW);
+					sum += glm::dot(image.At(uint32_t(pixel.x), uint32_t(pixel.y)), glm::vec3(1.0f / 3.0f));
+					++count;
+				}
+			return float(sum / count);
+		};
+		const float open = light(false, "bare"), shaded = light(true, "grown");
+		return 1.0f - shaded / open;
+	};
+	const float middle = taken(MIDDLE), side = taken(SIDE);
+	INFO(
+		preset << ": the grove takes " << middle << " of the light in the middle, " << side << " at the side"
+	);
+	CHECK(middle > 0.1f);
+	CHECK(side > 0.6f * middle);
+	CHECK(side < 2.0f * middle);
+}
+
 // Sixteen kilometres with thousands of things on them, which hold over ten million
 // triangles: far more than a tree of boxes can. Then half the triangles it takes,
 // which coarser meshes bring about, not holes, a step every thirty frames.
