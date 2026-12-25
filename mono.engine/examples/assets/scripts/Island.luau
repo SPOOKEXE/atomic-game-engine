@@ -205,10 +205,15 @@ vegetation:SetRecipe("Leaf Litter", {
 	Placement = { Abundance = 2.6, Spacing = 0.2, PatchSize = 3, PatchStrength = 0.8, SlopeAlign = 1, Sink = 0 },
 	Wind = { Flexibility = 0 },
 })
+-- Low round leaves in the green of the grass they stand in.
+vegetation:SetRecipe("Coltsfoot", {
+	Leaves = { LeafColor = "#3c4a24", LeafAccent = "#4e5c2f" },
+})
 -- And moss between it, where the shade keeps the ground damp.
 vegetation:SetRecipe("Moss", {
 	Size = { Height = 0.03, Spread = 0.15, SizeVariation = 0.7 },
-	Leaves = { LeafColor = "#28301a", LeafAccent = "#3a4420", AutumnColor = "#33351c" },
+	-- Hardly greener than the ground it lies on, so a cushion has no outline.
+	Leaves = { LeafColor = "#333b1c", LeafAccent = "#404824", AutumnColor = "#3f401f" },
 	Niche = { Temperature = { 0, 8, 28, 36 }, Moisture = { 0.3, 0.45, 1, 1 }, Light = { 0, 0, 0.5, 0.9 } },
 	Placement = { Abundance = 3.5, Spacing = 0.12, PatchSize = 1.6, PatchStrength = 0.95 },
 })

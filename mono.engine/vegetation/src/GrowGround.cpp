@@ -223,10 +223,12 @@ namespace engine::vegetation {
 				vertex.Phase = random.Unit();
 				vertex.Tissue = PlantTissue::Leaf;
 				// Low leaves lie in the shade of the high ones.
-				vertex.Occlusion = 0.3f + 0.7f * std::clamp(rise, 0.0f, 1.0f);
+				vertex.Occlusion = 0.5f + 0.5f * std::clamp(rise, 0.0f, 1.0f);
 				const auto corner = [&](const Vector3 &place, const Vector3 &own, const Color3 &colour) {
 					vertex.Position = place;
-					vertex.Normal = (UP * 0.15f + own).Unit();
+					// Half with the ground, as grass does, or those turned from a low sun are black
+					// spots on it.
+					vertex.Normal = (UP + own).Unit();
 					vertex.Colour = colour;
 					vertex.Sway = std::clamp(place.Y / height, 0.0f, 1.0f);
 					vertex.Flutter = 0.4f;
@@ -595,11 +597,13 @@ namespace engine::vegetation {
 				const Vector3 normal = around.Cross(radial);
 				// The rim shades with the ground it runs into.
 				point.Normal = (normal.Unit() * (1.0f - share * share) + UP * (0.35f + share)).Unit();
-				point.UV = {point.Position.X, point.Position.Z};
+				// One place for all: a cushion has no rib and no veins.
+				point.UV = {0.5f, 0.5f};
 				const float shade = 0.5f + 0.5f * std::sin(angle * 4.0f + share * 9.0f + waves[2]);
 				point.Colour =
 					recipe.LeafColour.Lerp(recipe.LeafAccent, (1.0f - share) * 0.6f + shade * 0.3f);
-				point.Occlusion = 0.62f + 0.38f * (1.0f - share);
+				// Nothing stands over a rim this low, and a dark one would draw a line round it.
+				point.Occlusion = 1.0f;
 				point.Tissue = PlantTissue::Leaf;
 				return builder.Vertex(point);
 			};

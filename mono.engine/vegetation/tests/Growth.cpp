@@ -529,6 +529,28 @@ TEST_CASE("a foliage field draws a leaf once, and a sward is dark at its foot", 
 	CHECK(top > 0.95f);
 	// Blades of every length close the gaps the long ones leave.
 	CHECK(shortest < grass.Height * 0.4f);
+
+	// Round leaves close to the ground take its light, or those turned from a low sun are black.
+	const Plant round = GrowPlant(*FindBuiltInSpecies("Coltsfoot"), {.Seed = 3});
+	const Plant moss = GrowPlant(*FindBuiltInSpecies("Moss"), {.Seed = 3});
+	const Vector3 low = Vector3{0.8f, 0.6f, 0.0f};
+	for (size_t level = 0; level < PLANT_LEVELS; ++level) {
+		size_t leaves = 0, dark = 0;
+		for (const PlantVertex &vertex : round.Levels[level].Vertices) {
+			if (vertex.Occlusion < 0.4f) continue;
+			++leaves;
+			dark += vertex.Normal.Dot(low) < 0.15f;
+		}
+		INFO("level " << level << " has " << dark << " of " << leaves << " corners turned from the sun");
+		REQUIRE(leaves > 0);
+		CHECK(dark * 20 < leaves);
+		// A cushion ends in the light of what it lies on, and has no veins across it.
+		const PlantMesh &cushion = moss.Levels[level];
+		CHECK(std::ranges::all_of(cushion.Vertices, [&](const PlantVertex &vertex) {
+			return vertex.Occlusion == 1.0f && vertex.UV.X == cushion.Vertices[0].UV.X &&
+				   vertex.UV.Y == cushion.Vertices[0].UV.Y;
+		}));
+	}
 }
 
 TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark", "[vegetation][growth]") {
