@@ -37,6 +37,8 @@ struct WaterView {
 	vec4 Fog;
 	// z wakes, the rest unused. A body has the wind over it.
 	vec4 Wind;
+	// Where rivers become paint on the ground, `TerrainDevice::RiverSwitch`.
+	vec4 Paint;
 };
 
 // Water one end of a river runs into, `render::WaterJoin`. A larger river is a rectangle.
@@ -84,7 +86,7 @@ struct WaterBodyRow {
 	// y quads along each stretch between two sections, z quads across.
 	vec4 Rows;
 	// xy the wind over it along X and Z in metres a second, z metres its waves wash up a
-	// shore, w unused.
+	// shore, w 1 where the ground is painted with it from afar, as `RiverSwitch` says.
 	vec4 Wind;
 	// A river's first end and its last.
 	WaterJoin Joins[2];

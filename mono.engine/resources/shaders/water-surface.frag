@@ -18,6 +18,7 @@ layout(location = 2) in vec4 inFlow;
 layout(location = 3) in vec3 inWater;
 layout(location = 4) in vec3 inNormal;
 layout(location = 5) in vec4 inChannel;
+layout(location = 6) in float inWidth;
 
 // Alpha is how much of it covers the water a river has run into.
 layout(location = 0) out vec4 outColour;
@@ -153,7 +154,7 @@ float WaterOverBed(vec3 bed) {
 
 void main() {
 	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
-	float shown = WaterShown(inRest, inWater);
+	float shown = WaterShown(inRest, inWater, inWidth);
 	if (shown < 0.004) discard;
 
 	vec3 toEye = view.Row.Eye.xyz - inWorld;

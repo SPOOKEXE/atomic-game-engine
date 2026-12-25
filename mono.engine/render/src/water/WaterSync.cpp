@@ -697,7 +697,7 @@ namespace engine::render {
 			const auto *look = store.Get<scene::WaterAppearance>(body.Body);
 			WaterDraw draw = Pack(body, look != nullptr ? *look : scene::WaterAppearance{});
 			const glm::vec2 wind = WindOn(store, body);
-			draw.Row.Wind = {wind.x, wind.y, WashOf(body), 0.0f};
+			draw.Row.Wind = {wind.x, wind.y, WashOf(body), body.OfGround ? 1.0f : 0.0f};
 			if (body.Rivers != nullptr)
 				next.Rivers.push_back(
 					{next.Bodies.size(),

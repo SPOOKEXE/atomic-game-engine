@@ -21,6 +21,7 @@
 #include "SceneDepth.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "terrain/TerrainDevice.hpp"
 #include "upscale/TemporalViews.hpp"
 #include "water/WaterGpu.hpp"
 #include "weather/RainGpu.hpp"
@@ -257,8 +258,12 @@ namespace engine::render {
 			return {pixel * 2.0f / (1.4f * glm::length(up)), 0.0f};
 		}
 
-		WaterViewRow
-		ViewRow(const PbrUniforms &uniforms, const glm::mat4 &viewProjection, const WaterSet &set) {
+		WaterViewRow ViewRow(
+			const PbrUniforms &uniforms,
+			const glm::mat4 &viewProjection,
+			const WaterSet &set,
+			const TerrainDevice *terrain
+		) {
 			WaterViewRow view;
 			view.ViewProjection = viewProjection;
 			view.InverseViewProjection = uniforms.InverseViewProjection;
@@ -272,6 +277,7 @@ namespace engine::render {
 			view.FogColour = uniforms.FogColour;
 			view.Fog = uniforms.Fog;
 			view.Wind = {0.0f, 0.0f, static_cast<float>(set.WakeCount), 0.0f};
+			if (terrain != nullptr) view.Paint = terrain->RiverSwitch();
 			return view;
 		}
 
@@ -620,7 +626,8 @@ namespace engine::render {
 
 		const Impl::NamedTexture environment = ReadPort(context, core::Name("environment"));
 		const Impl::NamedTexture shadow = ReadPort(context, core::Name("shadow"));
-		WaterViewRow view = ViewRow(Prepared.Uniforms, Prepared.Matrices.ViewProjection, set);
+		WaterViewRow view =
+			ViewRow(Prepared.Uniforms, Prepared.Matrices.ViewProjection, set, State->Terrain.get());
 		view.Screen = {
 			1.0f / static_cast<float>(lit.Width),
 			1.0f / static_cast<float>(lit.Height),
@@ -831,7 +838,8 @@ namespace engine::render {
 			WaterResources &water = *State->Water;
 			const WaterSet &set = *WaterOf();
 			const TemporalView &kept = *Prepared.Temporal;
-			WaterViewRow view = ViewRow(Prepared.Uniforms, Prepared.Matrices.ViewProjection, set);
+			WaterViewRow view =
+				ViewRow(Prepared.Uniforms, Prepared.Matrices.ViewProjection, set, State->Terrain.get());
 			const glm::vec2 pixel = PixelMetres(
 				view.ViewProjection,
 				{view.Eye.x, view.Eye.y, view.Eye.z},
@@ -983,7 +991,8 @@ namespace engine::render {
 		const WaterDraw &draw = set.Bodies[body];
 		if (water.NoShore == nullptr) return true;
 		WaterBodyRow row = draw.Row;
-		WaterViewRow view = ViewRow(Prepared.Uniforms, Prepared.Matrices.ViewProjection, set);
+		WaterViewRow view =
+			ViewRow(Prepared.Uniforms, Prepared.Matrices.ViewProjection, set, State->Terrain.get());
 		view.Screen = {
 			1.0f / static_cast<float>(image.Width),
 			1.0f / static_cast<float>(image.Height),

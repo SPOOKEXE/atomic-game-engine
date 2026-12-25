@@ -62,6 +62,7 @@ namespace engine::render {
 		glm::vec4 FogColour{};
 		glm::vec4 Fog{};
 		glm::vec4 Wind{};
+		glm::vec4 Paint{};
 	};
 
 	// What `water-motion.frag` reads beside the view.
