@@ -210,6 +210,17 @@ namespace engine::render {
 			return {glm::length(glm::max(offset - half, glm::vec3(0.0f))), glm::length(offset + half)};
 		}
 
+		// What of a look decides which plants it draws and how.
+		uint64_t FoliageLookContent(const FoliageLook &look) {
+			return ContentHash()
+				.AddRow(FoliagePlanes(look))
+				.AddRow(FoliageEyeOf(look))
+				.AddRow(look.Reach)
+				.AddRow(look.Thins)
+				.Add(look.Skip)
+				.Value();
+		}
+
 	}
 
 	std::pair<uint64_t, core::Name> FoliageWorldOf(const View &view) {
@@ -439,6 +450,7 @@ namespace engine::render {
 		Held &held = Fields[FoliageFieldKey(world, name, field.Source)];
 		held.Seen = Serial;
 		if (held.Revision == field.Revision && (Full || !held.Short)) return held;
+		++RunsChanged;
 		// The new runs are taken first, so a batch in both keeps its place.
 		Held old = std::exchange(held, Held{});
 		held.World = world;
@@ -1146,22 +1158,85 @@ namespace engine::render {
 
 	void FoliageDevice::Tables::Clear(size_t eyes) {
 		BatchRows.clear();
-		SpeciesRows.clear();
 		Ladders.clear();
 		LadderRows.clear();
 		BucketCount = 0;
+		FiledFrom = Filed = 0;
 		if (Eyes.size() < eyes) Eyes.resize(eyes);
 		for (Eye &eye : Eyes) {
 			eye.ChunkRows.clear();
 			eye.BucketRows.clear();
+			eye.Candidates = 0;
+		}
+		ClearDraws();
+	}
+
+	void FoliageDevice::Tables::ClearDraws() {
+		SpeciesRows.clear();
+		for (Eye &eye : Eyes) {
 			eye.TableRows.clear();
 			eye.Draws.clear();
 			eye.Capacity = 0;
-			eye.Candidates = 0;
 		}
 	}
 
-	uint64_t FoliageDevice::ContentOfWide(std::span<const FoliageLook> looks) {
+	uint64_t FoliageDevice::SourceOfWide(const View &view, std::span<const FoliageLook> looks) const {
+		ContentHash all;
+		const auto [world, name] = FoliageWorldOf(view);
+		all.Add(RunsChanged).Add(world).Add(name.Id());
+		for (size_t index = 0; index < looks.size(); ++index)
+			if (looks[index].Used) all.Add(index).Add(FoliageLookContent(looks[index]));
+		std::vector<uint64_t> kinds;
+		kinds.reserve(Own.Ladders.size());
+		for (const Ladder &ladder : Own.Ladders) {
+			// Where its buckets begin goes by the order of the fields.
+			FoliageSpeciesRow row = ladder.Row;
+			row.Levels[1] = 0;
+			ContentHash kind;
+			// The key alone says that a shade may be asked for, before there is one.
+			kind.AddRow(row)
+				.Add(ladder.ImpostorKey)
+				.Add(ladder.Impostor)
+				.Add(ladder.Impostor != nullptr ? ladder.Impostor->Revision : 0);
+			for (uint32_t level = 0; level < ladder.MeshCount; ++level)
+				kind.Add(ladder.Meshes[level]).Add(ladder.Meshes[level]->Revision);
+			kinds.push_back(kind.Value());
+		}
+		all.Add(view.Foliage.size());
+		for (const FoliageFieldView &field : view.Foliage) {
+			all.Add(field.Source.Id)
+				.Add(field.Revision)
+				.AddRow(FoliageVector(field.Frame.Position))
+				.AddRow(field.Frame.Rotation());
+			for (const uint64_t species : field.SpeciesKeys)
+				all.Add(species).Add(kinds[Own.LadderRows.at(species)]);
+		}
+		return all.Value();
+	}
+
+	void FoliageDevice::GatherWide(
+		RendererAccess::Impl &state,
+		const View &view,
+		std::span<const Held *const> holds,
+		std::span<const FoliageLook> looks
+	) {
+		if (std::ranges::none_of(looks, &FoliageLook::Used)) {
+			Wide.Clear(looks.size());
+			return;
+		}
+		const uint64_t from = SourceOfWide(view, looks);
+		Last.WideFiled = Wide.FiledFrom == from;
+		if (Last.WideFiled) return;
+		Wide.Clear(looks.size());
+		// In the view's own order, which walking about does not change.
+		for (size_t at = 0; at < holds.size(); ++at) {
+			const FoliageFieldView &field = view.Foliage[at];
+			for (size_t kind = 0; kind < field.Species.size(); ++kind)
+				(void)LadderOf(state, view, field.Species[kind], field.SpeciesKeys[kind], Wide);
+			Gather(field, *holds[at], looks, Wide);
+		}
+		Wide.FiledFrom = from;
+
 		// Another field coming or going moves the buckets of the rest, which does not show.
 		std::vector<uint64_t> kinds;
 		kinds.reserve(Wide.Ladders.size());
@@ -1176,34 +1251,38 @@ namespace engine::render {
 					.Value()
 			);
 		}
-		ContentHash whole;
-		whole.AddRows(std::span<const FoliageBatchRow>(Wide.BatchRows));
-		whole.AddRows(std::span<const FoliageSpeciesRow>(Wide.SpeciesRows));
-		for (size_t index = 0; index < looks.size(); ++index) {
-			Eye &eye = Wide.Eyes[index];
-			if (eye.Draws.empty()) continue;
-			ContentHash content;
-			content.AddRow(FoliagePlanes(looks[index]))
-				.AddRow(FoliageEyeOf(looks[index]))
-				.AddRow(looks[index].Reach)
-				.AddRow(looks[index].Thins)
-				.Add(looks[index].Skip);
-			whole.Add(content.Value())
-				.Add(index)
-				.AddRows(std::span<const std::array<uint32_t, 2>>(eye.ChunkRows))
-				.AddRows(std::span<const std::array<uint32_t, 4>>(eye.BucketRows))
-				.AddRows(std::span<const std::array<uint32_t, 4>>(eye.TableRows));
-			// Sums, so the order of batches and draws does not count either.
-			uint64_t batches = 0, draws = 0;
+		ContentHash filed;
+		filed.AddRows(std::span<const FoliageBatchRow>(Wide.BatchRows));
+		for (Eye &eye : Wide.Eyes) {
+			filed.AddRows(std::span<const std::array<uint32_t, 2>>(eye.ChunkRows));
+			// A sum, so the order of the batches does not count.
+			eye.BatchContent = 0;
 			for (const auto &[slot, plant] : eye.ChunkRows) {
 				if (plant != 0) continue;
 				FoliageBatchRow row = Wide.BatchRows[slot];
 				const uint64_t kind = kinds[std::exchange(row.Range[2], 0)];
-				batches += ContentHash().AddRow(row).Add(kind).Value();
+				eye.BatchContent += ContentHash().AddRow(row).Add(kind).Value();
 			}
+		}
+		Wide.Filed = filed.Value();
+	}
+
+	uint64_t FoliageDevice::ContentOfWide(std::span<const FoliageLook> looks) {
+		ContentHash whole;
+		whole.Add(Wide.Filed).AddRows(std::span<const FoliageSpeciesRow>(Wide.SpeciesRows));
+		for (size_t index = 0; index < looks.size(); ++index) {
+			Eye &eye = Wide.Eyes[index];
+			if (eye.Draws.empty()) continue;
+			const uint64_t look = FoliageLookContent(looks[index]);
+			whole.Add(look)
+				.Add(index)
+				.AddRows(std::span<const std::array<uint32_t, 4>>(eye.BucketRows))
+				.AddRows(std::span<const std::array<uint32_t, 4>>(eye.TableRows));
+			// A sum, so the order of the draws does not count either.
+			uint64_t draws = 0;
 			for (const DrawCall &call : eye.Draws)
 				draws += call.Content;
-			eye.Content = content.Add(batches).Add(draws).Value();
+			eye.Content = ContentHash().Add(look).Add(eye.BatchContent).Add(draws).Value();
 		}
 		return whole.Value();
 	}
@@ -1391,7 +1470,9 @@ namespace engine::render {
 		++Serial;
 		Last = {};
 		Own.Clear(frame.Looks.size());
-		Wide.Clear(frame.Looks.size());
+		// What they are filed from may be what it was, see `GatherWide`.
+		if (Wide.Eyes.empty()) Wide.Clear(frame.Looks.size());
+		Wide.ClearDraws();
 		// Nobody asks for the pictures of a view without plants, so the last view's go here.
 		Inner.Clear(0);
 		Uploads.clear();
@@ -1488,6 +1569,7 @@ namespace engine::render {
 			Uploads.clear();
 			for (size_t run = 0; run < taken; ++run)
 				Arriving[run]->Waiting.reset();
+			++RunsChanged;
 			Arriving.erase(Arriving.begin(), Arriving.begin() + std::ptrdiff_t(taken));
 			Count(RenderCounter::FoliagePlantsUploaded, sent);
 		}
@@ -1497,14 +1579,7 @@ namespace engine::render {
 			(&TablesOf(FoliageEye(index)) == &Own ? wide : own)[index].Used = false;
 		for (const FoliageFieldView *field : order)
 			Gather(*field, *holds[size_t(field - view.Foliage.data())], own, Own);
-		// In the view's own order, which walking about does not change.
-		if (std::ranges::any_of(wide, &FoliageLook::Used))
-			for (size_t at = 0; at < holds.size(); ++at) {
-				const FoliageFieldView &field = view.Foliage[at];
-				for (size_t kind = 0; kind < field.Species.size(); ++kind)
-					(void)LadderOf(state, view, field.Species[kind], field.SpeciesKeys[kind], Wide);
-				Gather(field, *holds[at], wide, Wide);
-			}
+		GatherWide(state, view, holds, wide);
 		Last.Fields = uint32_t(order.size());
 		Last.Batches = uint32_t(Own.BatchRows.size());
 		Last.ResidentPlants = ArenaPlants;
@@ -1817,7 +1892,7 @@ namespace engine::render {
 		if (ImpostorBake != nullptr)
 			SDL_ReleaseGPUGraphicsPipeline(device, std::exchange(ImpostorBake, nullptr));
 		for (Tables *tables : {&Own, &Wide, &Inner}) {
-			tables->Sent = 0;
+			tables->Sent = tables->FiledFrom = 0;
 			release(tables->Batches);
 			release(tables->Species);
 			for (Eye &eye : tables->Eyes)

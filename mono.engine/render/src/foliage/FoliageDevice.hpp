@@ -227,6 +227,8 @@ namespace engine::render {
 		// Draws and plants of the map of crowns, in a frame that drew it again.
 		uint32_t CrownDraws = 0;
 		uint32_t Crowns = 0;
+		// Whether the batches the sun's wide maps draw were still filed from a frame before.
+		bool WideFiled = false;
 	};
 
 	// What bends the plants in one frame, as `foliage-plant.glsl` has it.
@@ -476,8 +478,8 @@ namespace engine::render {
 			// Plants the device culls for it.
 			uint32_t Candidates = 0;
 			glm::mat4 ViewProjection{1.0f};
-			// See `FoliageDevice::Content`.
-			uint64_t Content = 0;
+			// See `FoliageDevice::Content`, and the part of it that its batches are.
+			uint64_t Content = 0, BatchContent = 0;
 		};
 
 		// What some eyes that are drawn together share.
@@ -490,10 +492,13 @@ namespace engine::render {
 			// Never fewer than were asked for, so their buffers are kept.
 			std::vector<Eye> Eyes;
 			uint32_t BucketCount = 0;
-			// Of the wide maps' tables: what the device holds of them, or zero.
-			uint64_t Sent = 0;
+			// Of the wide maps' tables: what the device holds of them, what `Gather` filed
+			// them from, and the batches it filed. Zero for nothing.
+			uint64_t Sent = 0, FiledFrom = 0, Filed = 0;
 
 			void Clear(size_t eyes);
+			// Drops what `Finish` makes, and leaves what `Gather` filed.
+			void ClearDraws();
 		};
 
 		// One character's way through the plants.
@@ -588,6 +593,16 @@ namespace engine::render {
 		);
 		bool Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 		bool Cull(SDL_GPUCommandBuffer *command, std::span<const FoliageLook> looks, Tables &tables);
+		// The same for all that `Gather` reads for the wide maps. The view's own ladders have to
+		// be there: those of the wide maps are the same ones.
+		uint64_t SourceOfWide(const View &view, std::span<const FoliageLook> looks) const;
+		// Files the batches of the wide maps, unless they are filed already.
+		void GatherWide(
+			RendererAccess::Impl &state,
+			const View &view,
+			std::span<const Held *const> holds,
+			std::span<const FoliageLook> looks
+		);
 		// Works out `Content` of the wide maps' eyes.
 		//
 		// @return The same for all that their cull reads.
@@ -672,6 +687,8 @@ namespace engine::render {
 			return eye == FoliageEye::SunMiddle || eye == FoliageEye::SunFar ? Wide : Own;
 		}
 		uint32_t RunsTaken = 0;
+		// Goes up when a run becomes drawable or a field holds others.
+		uint64_t RunsChanged = 0;
 		std::vector<Upload> Uploads;
 		// `Gather`'s, by eye: the planes and the eye in the field's own frame.
 		std::vector<std::array<glm::vec4, 6>> Planes;

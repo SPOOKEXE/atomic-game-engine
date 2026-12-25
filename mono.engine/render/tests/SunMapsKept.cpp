@@ -372,10 +372,22 @@ TEST_CASE("the sun's wide maps keep a wood in the wind until it changes", "[rend
 	}
 	CHECK(frames(10) == Drawn{0, 0});
 	CHECK(stage.Stale() < 0.001f);
-	const auto changed = [&](const char *says) {
+	// Nor are its trees looked through again for them, wherever the camera turns.
+	CHECK(plants->Counts().WideFiled);
+	const core::CFrame ahead = stage.View.CameraFrame;
+	stage.View.CameraFrame = ahead * core::CFrame::Angles(0.0f, -0.05f, 0.0f);
+	CHECK(frames(1) == Drawn{0, 0});
+	CHECK(plants->Counts().WideFiled);
+	CHECK(plants->Counts().Candidates[size_t(FoliageEye::SunFar)] == 16);
+	stage.View.CameraFrame = ahead;
+	frames(1);
+	// @param trees Whether the trees are others, and not only what stands beside them.
+	const auto changed = [&](const char *says, bool trees = true) {
 		INFO(says);
 		CHECK(frames(1) == Drawn{1, 1});
+		CHECK(plants->Counts().WideFiled != trees);
 		CHECK(frames(3) == Drawn{0, 0});
+		CHECK(plants->Counts().WideFiled);
 		CHECK(stage.Stale() < 0.001f);
 	};
 	REQUIRE(scene::AddFoliage(store, field, core::Name("Oak"), rowOf(260.0f)));
@@ -388,7 +400,23 @@ TEST_CASE("the sun's wide maps keep a wood in the wind until it changes", "[rend
 	changed("its mesh is another");
 	// A part that moves has the map drawn, and the plants in it with what the device kept.
 	stage.Rows[WideStage::HOUSE].Frame.Position.X += 20.0f;
-	changed("a house beside it moves");
+	changed("a house beside it moves", false);
+	// A nearer field takes all that one frame brings to the device, so its new trees come a
+	// frame after they are asked for.
+	const ecs::Entity crowd = store.CreateInstance(scene::FoliageFieldClass(), "Crowd");
+	store.Set(crowd, scene::Transform{.Frame = core::CFrame(stage.View.CameraFrame.Position)});
+	std::vector<scene::FoliageInstance> many;
+	many.reserve(MAXIMUM_PLANTS_UPLOADED);
+	// Batches of the same plants would share a place.
+	while (many.size() < MAXIMUM_PLANTS_UPLOADED) {
+		const core::CFrame at({float(many.size() / 8192) * 16.0f, 0.0f, 0.0f});
+		many.resize(many.size() + 8192, scene::MakeFoliageInstance(at, 1.0f, {1.0f, 1.0f, 1.0f}, 1.0f, 0.0f));
+	}
+	REQUIRE(scene::AddFoliage(store, crowd, core::Name("Nobody"), many));
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Oak"), rowOf(320.0f)));
+	frames(1);
+	CHECK(plants->Waiting() > 0);
+	changed("they are there");
 	const test::HdrImage with = stage.Capture("image-export");
 	store.GetMutable<scene::FoliageSpecies>(oak)->CastShadow = false;
 	changed("it casts no shadow any more");
