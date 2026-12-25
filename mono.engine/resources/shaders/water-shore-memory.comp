@@ -45,6 +45,9 @@ const float FOAM_LASTS = 4.5, WASH_LASTS = 1.8;
 // Seconds until the pattern of the foam is back where the water rests, so that it is never
 // drawn out too far.
 const float DRIFT_LASTS = 9.0;
+// Metres to the neighbours the pattern is held together with, how far it may be drawn out
+// for each metre before it starts to slip and until it slips freely, and how often a second.
+const float HOLDS = 0.75, SLIPS_FROM = 0.25, SLIPS_FULLY = 0.8, SLIPS = 12.0;
 // The most water a wave leaves on the ground, in metres.
 const float LEFT = 0.05;
 // Seconds until level ground, and a steep rock, have let two thirds of it go.
@@ -84,6 +87,20 @@ vec3 Beaten(WaterShoreSurface over, vec2 place) {
 		near * smoothstep(BEATS_FROM, BEATS_FULLY, over.Wave.Velocity.y));
 }
 
+// What the pattern of the foam has drifted at `from`, and round it. Water that runs apart
+// between two rocks would draw the net out into hair, and water that meets would crush it.
+// Real bubbles part and close up anew, so where it is strained the net slips.
+vec2 DriftAt(vec2 from, vec2 size, float seconds) {
+	vec2 along = HOLDS / size;
+	vec2 west = textureLod(driftBefore, from - vec2(along.x, 0.0), 0.0).rg;
+	vec2 east = textureLod(driftBefore, from + vec2(along.x, 0.0), 0.0).rg;
+	vec2 north = textureLod(driftBefore, from - vec2(0.0, along.y), 0.0).rg;
+	vec2 south = textureLod(driftBefore, from + vec2(0.0, along.y), 0.0).rg;
+	vec2 here = textureLod(driftBefore, from, 0.0).rg, even = 0.25 * (west + east + north + south);
+	float strain = max(max(length(west - here), length(east - here)), max(length(north - here), length(south - here)));
+	return mix(here, even, smoothstep(SLIPS_FROM, SLIPS_FULLY, strain / HOLDS) * min(SLIPS * seconds, 0.8));
+}
+
 void main() {
 	uint piece = pieces.At[step_.First.x + gl_WorkGroupID.x];
 	ivec2 at = ivec2(piece & 0xffffu, piece >> 16) * 8 + ivec2(gl_LocalInvocationID.xy);
@@ -110,7 +127,7 @@ void main() {
 	float foam = textureLod(before, from, 0.0).r;
 	foam *= exp(-seconds / (isWet ? mix(FOAM_LASTS, WASH_LASTS, onLand) : WASH_LASTS));
 	float fresh = isWet ? max(WaterBreakerFoam(over), beaten.z) : 0.0;
-	vec2 drifted = textureLod(driftBefore, from, 0.0).rg + drift * seconds;
+	vec2 drifted = DriftAt(from, size, seconds) + drift * seconds;
 	// New foam starts a pattern of its own.
 	drifted *= exp(-seconds / DRIFT_LASTS) * (1.0 - clamp(fresh - foam, 0.0, 1.0));
 	foam = max(foam, fresh);
