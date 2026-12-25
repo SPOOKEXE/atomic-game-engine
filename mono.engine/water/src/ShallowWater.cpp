@@ -18,6 +18,9 @@ namespace engine::water {
 		constexpr float FLOW_SHARE = 0.25f;
 		// Metres a mound under a body may stand.
 		constexpr float MAX_MOUND = 4.0f;
+		// The most metres a second a spring raises its cells by: past any flood, and low
+		// enough that the squares of a step stay finite.
+		constexpr float MOST_POUR = 1.0e4f;
 		// Share of its speed the water under a body loses a second, and the metres of
 		// mound that count as fully under one. The waves a raft makes are paid for
 		// here, or its crates would drive each other for ever.
@@ -297,8 +300,10 @@ namespace engine::water {
 						(static_cast<float>(z) + 0.5f) * grid.CellMetres
 					))
 					cells++;
-		if (cells > 0)
-			pour.Metres = source.Rate / (static_cast<float>(cells) * grid.CellMetres * grid.CellMetres);
+		if (cells > 0) {
+			const float square = static_cast<float>(cells) * grid.CellMetres * grid.CellMetres;
+			pour.Metres = std::clamp(source.Rate / square, -MOST_POUR, MOST_POUR);
+		}
 		return pour;
 	}
 
