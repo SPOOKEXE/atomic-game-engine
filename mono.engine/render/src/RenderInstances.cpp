@@ -278,7 +278,7 @@ namespace engine::render {
 			if (authoredMaterial && shader.IsValid()) {
 				const auto found = ShaderVariants.find(ShaderVariantKey(shader, owner));
 				// After the frame block, and after the packed descriptor on a packed mesh.
-				if (found != ShaderVariants.end() && found->second.Deformed())
+				if (found != ShaderVariants.end() && found->second.Moves)
 					vertexValuesSlot = mesh.Packed ? 2 : 1;
 				if (found != ShaderVariants.end()) arraySlots = found->second.ArraySlots;
 			}

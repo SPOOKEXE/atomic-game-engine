@@ -126,7 +126,10 @@ namespace engine::render {
 		if (const core::Name shader = state.SlotShader[slot]; shader.IsValid()) {
 			const auto variant =
 				state.ShaderVariants.find(state.ShaderVariantKey(shader, state.SlotShaderOwner[slot]));
-			if (variant != state.ShaderVariants.end() && variant->second.Deformed()) return 0;
+			// One that leaves its vertices alone may still slide what cuts its holes.
+			if (variant != state.ShaderVariants.end() &&
+				(variant->second.Deformed() || (variant->second.Moves && state.SlotShadowDetail[slot] != 0)))
+				return 0;
 		}
 		const GpuInstance &row = state.ActiveInstanceWorld->Instances.Row(resident);
 		ContentHash content;

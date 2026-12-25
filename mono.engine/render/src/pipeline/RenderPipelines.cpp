@@ -1724,6 +1724,7 @@ namespace engine::render {
 		variant.Moves = !vertexWords.empty();
 		constexpr auto MOTION = size_t(VertexStage::Velocity);
 		const bool moves = hookFits && variant.Moves && !vertexWords[MOTION].empty();
+		variant.Places = moves || !hookFits;
 		std::array<size_t, VERTEX_STAGE_COUNT> vertex{};
 		if (!hookFits) vertex.fill(made.AddProgram({.Error = "a Vertex hook needs all its SPIR-V stages"}));
 		const size_t stages = moves ? vertexWords.size() : hookFits && variant.Moves ? MOTION : 0;

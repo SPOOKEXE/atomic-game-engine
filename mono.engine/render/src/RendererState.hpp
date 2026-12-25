@@ -1594,14 +1594,17 @@ namespace engine::render {
 			TargetPipeline PackedGBuffer;
 			// A surface with a `Vertex` hook has shadow pipelines that move with it.
 			bool Moves = false;
+			// Whether that hook may put vertices elsewhere, and not only hand values on.
+			bool Places = false;
 			TargetPipeline Shadow;
 			TargetPipeline PackedShadow;
 			// The motion image's, of a hook that puts vertices elsewhere; see
 			// `VertexStage`.
 			TargetPipeline Velocity;
 			TargetPipeline PackedVelocity;
+			// Whether the box and the row of an instance do not say where it is drawn.
 			bool Deformed() const {
-				return Moves;
+				return Places;
 			}
 			// Which authored texture slots are arrays; see `MaterialArraySlots`.
 			uint8_t ArraySlots = 0;

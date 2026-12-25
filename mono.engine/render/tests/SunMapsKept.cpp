@@ -12,6 +12,8 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/pipeline/PipelineRecords.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/testing/Suite.hpp>
@@ -21,6 +23,7 @@
 #include <array>
 #include <functional>
 #include <ostream>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -205,6 +208,58 @@ TEST_CASE("somebody who walks beside the eye leaves the sun's wide maps alone", 
 	CHECK(walk() == Drawn{0, 1});
 	CHECK(walk() == Drawn{0, 0});
 	CHECK(stage.Stale() < 0.001f);
+}
+
+// A script with a `Vertex` is told by what that does: one that only hands the place on is as
+// still as any, and one that bends the shape or slides its holes is drawn in every frame.
+TEST_CASE(
+	"a surface that leaves its vertices alone leaves the sun's wide maps alone", "[render][shadow][gpu]"
+) {
+	WideStage stage;
+	const auto install = [&](const char *name, const std::string &vertex) {
+		const ShaderAssembly assembled = AssembleShader(
+			name,
+			"void Vertex(inout VertexInput v) { " + vertex +
+				" }\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n",
+			{}
+		);
+		INFO(name << ": " << assembled.Error);
+		REQUIRE(assembled.Error.empty());
+		ShaderCompiler compiler;
+		const auto words = [&](const std::string &text, ShaderStage stageOf) {
+			return text.empty() ? std::vector<uint32_t>{} : compiler.Compile(text, stageOf, name).SpirV;
+		};
+		std::vector<std::vector<uint32_t>> stages;
+		for (const std::string &text : assembled.Vertex)
+			stages.push_back(words(text, ShaderStage::Vertex));
+		REQUIRE(stage.Fixture.Render.AddMaterialShader(
+			core::Name(name),
+			words(assembled.Forward, ShaderStage::Fragment),
+			{},
+			words(assembled.GBuffer, ShaderStage::Fragment),
+			stages
+		));
+	};
+	install("kept.stone", "PassObjectSpace(v);");
+	install("kept.bent", "PassObjectSpace(v); MoveLocal(v, vec3(0.0, 0.3 * sin(v.Time), 0.0));");
+	install("kept.sliding", "v.UV.x += v.Time;");
+
+	scene::DrawInstance &house = stage.Rows[WideStage::HOUSE];
+	const auto wears = [&](const char *shader) {
+		house.Shader = core::Name(shader);
+		stage.Frames(3);
+		return stage.Frames(2);
+	};
+	REQUIRE(wears("kept.bent") == Drawn{2, 2});
+	CHECK(wears("kept.stone") == Drawn{0, 0});
+	CHECK(stage.Stale() < 0.001f);
+	CHECK(wears("kept.sliding") == Drawn{0, 0});
+	// What else changes in it still counts.
+	house.Frame.Position.X += 5.0f;
+	CHECK(stage.Frames(1) == Drawn{1, 1});
+	CHECK(stage.Stale() < 0.001f);
+	house.Alpha = scene::AlphaMode::Transparency;
+	CHECK(wears("kept.sliding") == Drawn{2, 2});
 }
 
 // Plants stand still in the wide maps, so wind is no change. Growing and going is.
