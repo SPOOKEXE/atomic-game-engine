@@ -197,6 +197,11 @@ namespace engine::render {
 		// How the view prepared last draws its ground, for decals on it. The handle and
 		// the tags are the caller's.
 		DecalGround DetailOf(const TerrainView &ground) const;
+		// Where the view prepared last changes rivers for paint, as `RiverSwitch` takes it:
+		// xyz the place its ground is drawn from, w `perMetre`. Zero without painted rivers.
+		glm::vec4 RiverSwitch() const {
+			return Shown != nullptr ? glm::vec4(Eye, RiverMetres) : glm::vec4(0.0f);
+		}
 		// Writes one mark where an `InstanceMask`'s pass shows the ground.
 		//
 		// @param picture One of the pictures prepared last, or none for the camera.
@@ -290,7 +295,8 @@ namespace engine::render {
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			const TerrainView &ground,
-			const std::array<double, 3> &eye
+			const std::array<double, 3> &eye,
+			float detail
 		);
 		void DropCover(RendererAccess::Impl &state, Cover &cover);
 		// A clip matrix of places relative to the world's origin, for ones relative to
@@ -331,6 +337,8 @@ namespace engine::render {
 		// What the passes of the view prepared last read.
 		std::array<SDL_GPUTexture *, 2> Maps{};
 		SDL_GPUBuffer *RiverRows = nullptr;
+		// `scene::RiverSwitchMetres` of the ground prepared last, or zero without rivers.
+		float RiverMetres = 0.0f;
 		TerrainRivers Rivers;
 
 		std::unordered_map<uint64_t, std::unique_ptr<Held>> Grounds;

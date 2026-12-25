@@ -370,6 +370,47 @@ TEST_CASE("rivers past the reach of real water lie on the ground whole", "[rende
 	INFO(gaps << " gaps at " << seen << " places");
 	CHECK(seen > 150);
 	CHECK(gaps * 50 < seen);
+
+	// Closer by, each stretch is painted from the distance where the ground's cells become
+	// too wide for its bed, the narrow ones first. Before that it is left to real water,
+	// which this world does not draw.
+	constexpr float DETAIL = 2.0f;
+	world.Settings().Detail = DETAIL;
+	const core::CFrame near = core::CFrame::LookAt({450.0f, 500.0f, 3'000.01f}, shown(0.0, 3'000.0));
+	world.Seen.CameraFrame = near;
+	world.Seen.Camera.NearPlane = 1.0f;
+	world.Seen.Camera.FieldOfViewRadians = 1.2f;
+	world.Settle();
+	const std::vector<uint8_t> creeks = world.Take("rivers-switch.bmp");
+	size_t painted = 0, left = 0, missing = 0, early = 0;
+	for (const scene::RiverPoint &point : ground.Rivers->Points()) {
+		const core::Vector3 place{point.X, point.Y, point.Z}, from = near.PointToObjectSpace(place);
+		const double half = -from.Z * std::tan(0.6);
+		if (half <= 0.0) continue;
+		const int column = int((from.X / half * HIGH / WIDE + 1.0) * 0.5 * WIDE);
+		const int row = int((1.0 - from.Y / half) * 0.5 * HIGH);
+		if (column < 8 || row < 8 || column >= WIDE - 8 || row >= HIGH - 8) continue;
+		// Two pixels wide at least, or it is only a tint.
+		if (point.Width * HIGH * 0.5 / half < 2.0) continue;
+		const core::Vector3 away = place - near.Position;
+		const float share = std::max({std::abs(away.X), std::abs(away.Y), std::abs(away.Z)}) /
+							(point.Width * scene::RiverSwitchMetres(DETAIL));
+		const bool wet = blue(creeks, column, row) > 0;
+		if (share > 1.05f) {
+			++painted;
+			missing += wet ? 0 : 1;
+		} else if (share < 0.75f) {
+			++left;
+			early += wet ? 1 : 0;
+		}
+	}
+	INFO(
+		painted << " painted, " << missing << " missing; " << left << " left to water, " << early << " early"
+	);
+	CHECK(painted > 30);
+	CHECK(left > 30);
+	CHECK(missing * 50 < painted);
+	CHECK(early == 0);
 }
 
 TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {

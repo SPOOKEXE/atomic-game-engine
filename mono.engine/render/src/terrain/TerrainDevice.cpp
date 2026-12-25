@@ -676,15 +676,20 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		const TerrainView &ground,
-		const std::array<double, 3> &eye
+		const std::array<double, 3> &eye,
+		float detail
 	) {
-		const bool shown = ground.Rivers.has_value() && ground.Horizon > FAR_RIVERS_START;
-		const TerrainRivers::Bound bound =
-			Rivers.Get(state.Device, command, shown ? ground.Ground.Rivers : nullptr, Serial);
+		const TerrainRivers::Bound bound = Rivers.Get(
+			state.Device, command, ground.Rivers.has_value() ? ground.Ground.Rivers : nullptr, Serial
+		);
 		RiverRows = bound.Rows;
+		RiverMetres = 0.0f;
 		if (bound.FirstRow == 0) return;
 		const scene::WaterAppearance &look = *ground.Rivers;
-		Colours.Rivers = {float(eye[0]), float(eye[2]), FAR_RIVERS_START, FAR_RIVERS_WHOLE};
+		RiverMetres = scene::RiverSwitchMetres(detail);
+		// Where `RiverSwitch` begins to paint the narrowest.
+		const float first = 0.8f * std::min(bound.Narrowest * RiverMetres, RIVER_SWITCH_LAST);
+		Colours.Rivers = {float(eye[0]), float(eye[2]), first, RiverMetres};
 		Colours.RiverRows = {bound.FirstEntry, bound.FirstRow, 0u, 0u};
 		Colours.RiverColour = {look.Colour.R, look.Colour.G, look.Colour.B, look.Turbidity};
 		Colours.RiverClear = {
@@ -765,7 +770,8 @@ namespace engine::render {
 		Rules = TerrainRulesFor(ground.Layers, eye);
 		Colours = TerrainColoursFor(ground.Layers, eye);
 		CoverGround(state, command, view);
-		CoverRivers(state, command, ground, eye);
+		const float detail = held.Chunks.ShownDetail();
+		CoverRivers(state, command, ground, eye, detail);
 		if (RiverRows == nullptr) return;
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
 		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
@@ -776,7 +782,6 @@ namespace engine::render {
 		if (chunks.empty()) return;
 
 		Eye = TerrainVector(frame.Eye) + glm::vec3(eye[0] - at.X, eye[1] - at.Y, eye[2] - at.Z);
-		const float detail = held.Chunks.ShownDetail();
 		Morph = {2.0f * detail * float(scene::TERRAIN_CHUNK_CELLS), TerrainMorphStart(detail), voxel, 0.0f};
 		ChunkRows.clear();
 		ChunkBoxes.clear();

@@ -111,9 +111,11 @@ side, about once in eleven of its widths. Other recipes have no sea all round, s
 no rivers.
 
 The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
-`docs/engine/WATER.md` has its settings. Water is drawn within 4 km of the eye. Past that the
-ground is painted with the rivers in the colour of that body, until a pixel covers a hundred
-metres of ground and they fade out.
+`docs/engine/WATER.md` has its settings. Far off the ground is drawn too coarsely to hold a
+bed, so there the river is painted on it in the colour of that body, until a pixel covers a
+hundred metres of ground and it fades out. The change is at 34 times `Detail` times the
+width of the river, so a creek of 4 metres has real water for about 400 metres with a
+`Detail` of 3, and the widest rivers have it for 3.7 km.
 
 A `TerrainLayer` with `NearWater` puts gravel or sand in the beds and along the banks.
 Plants of a `VegetationLayer` keep out of the water, all but those that like it, such as

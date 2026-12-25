@@ -16,6 +16,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <utility>
 
@@ -59,6 +60,7 @@ namespace engine::render {
 		const std::span<const scene::RiverPoint> points = network.Points();
 		const std::span<const scene::RiverPond> ponds = network.Ponds();
 		TerrainRiverTable table;
+		table.Narrowest = std::numeric_limits<float>::max();
 		table.FirstEntry = uint32_t(starts.size());
 		table.FirstRow = uint32_t(starts.size() + entries.size() + 3) & ~3u;
 		table.Words.reserve(table.FirstRow + (points.size() + 2 * ponds.size()) * 4);
@@ -76,6 +78,7 @@ namespace engine::render {
 		for (size_t at = 0; at < points.size(); ++at) {
 			const scene::RiverPoint &point = points[at];
 			const scene::RiverPoint &next = points[std::min(at + 1, points.size() - 1)];
+			table.Narrowest = std::min(table.Narrowest, point.Width);
 			// Of the piece that starts here. The last point of a stretch starts none.
 			const float way = std::hypot(next.X - point.X, next.Z - point.Z);
 			const float slope = std::max(point.Y - next.Y, 0.0f) / std::max(way, 0.1f);
@@ -85,6 +88,7 @@ namespace engine::render {
 				glm::packHalf2x16({point.Depth, water::RapidsOf(slope, point.Speed, point.Depth)}));
 		}
 		for (const scene::RiverPond &pond : ponds) {
+			table.Narrowest = std::min(table.Narrowest, 2.0f * std::min(pond.HalfX, pond.HalfZ));
 			row(pond.X, pond.Z, pond.HalfX, std::bit_cast<uint32_t>(pond.HalfZ));
 			row(pond.TurnX, pond.TurnZ, 0.0f, glm::packHalf2x16({pond.Depth, 0.0f}));
 		}
@@ -105,7 +109,9 @@ namespace engine::render {
 			return found->Table;
 		}
 		const TerrainRiverTable table = PackTerrainRivers(*network);
-		Bound sent{SendWords(device, command, table.Words), table.FirstEntry, table.FirstRow};
+		Bound sent{
+			SendWords(device, command, table.Words), table.FirstEntry, table.FirstRow, table.Narrowest
+		};
 		if (sent.Rows == nullptr) {
 			ENGINE_WARN("terrain: no room for the rivers far off: {}", SDL_GetError());
 			// Kept, so that it is not tried each frame.

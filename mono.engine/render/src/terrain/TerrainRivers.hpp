@@ -14,10 +14,9 @@
 #include <vector>
 
 namespace engine::render {
-	// Metres from the eye along x or z at which the painted rivers begin and are whole.
-	// Whole just before the real water ends, which is at `OCEAN_REACH_METRES`.
-	inline constexpr float FAR_RIVERS_START = 3700.0f;
-	inline constexpr float FAR_RIVERS_WHOLE = 4050.0f;
+	// The most metres from the eye at which a river is painted on the ground and has no water
+	// of its own any more, as `river-switch.glsl` has it. See `scene::RiverSwitchMetres`.
+	inline constexpr float RIVER_SWITCH_LAST = 3720.0f;
 
 	// A network as the shader reads it, in words of 32 bits.
 	struct TerrainRiverTable {
@@ -28,6 +27,8 @@ namespace engine::render {
 		uint32_t FirstEntry = 0;
 		// A multiple of four.
 		uint32_t FirstRow = 0;
+		// Metres across the narrowest water in it.
+		float Narrowest = 0.0f;
 	};
 
 	TerrainRiverTable PackTerrainRivers(const scene::RiverNetwork &network);
@@ -38,6 +39,7 @@ namespace engine::render {
 		struct Bound {
 			SDL_GPUBuffer *Rows = nullptr;
 			uint32_t FirstEntry = 0, FirstRow = 0;
+			float Narrowest = 0.0f;
 		};
 
 		// The table of a network, sent the first time it is asked for. Between passes.
