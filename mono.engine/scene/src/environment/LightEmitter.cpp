@@ -1,4 +1,5 @@
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
@@ -32,17 +33,12 @@ namespace engine::scene {
 		}
 		core::CFrame frame;
 		float surface = 0.0f;
-		if (const auto *attachment = store.Get<Attachment>(parent)) {
-			frame = attachment->WorldFrame;
-		} else if (const auto *transform = store.Get<Transform>(parent)) {
-			frame = transform->Frame;
-			if (const auto *bounds = store.Get<Bounds>(parent)) {
-				surface = std::max(
-					std::min({bounds->HalfExtent.X, bounds->HalfExtent.Y, bounds->HalfExtent.Z}), 0.0f
-				);
-			}
-		} else {
+		if (!DrawnParent(store, parent, frame)) {
 			return false;
+		}
+		if (const auto *bounds = store.Get<Bounds>(parent)) {
+			surface =
+				std::max(std::min({bounds->HalfExtent.X, bounds->HalfExtent.Y, bounds->HalfExtent.Z}), 0.0f);
 		}
 
 		const float inner = emitter.ShapeStyle == LightEmitterShapeStyle::Surface ? surface : 0.0f;

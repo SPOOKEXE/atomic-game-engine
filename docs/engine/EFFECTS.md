@@ -113,8 +113,8 @@ A part is drawn between the last tick and this one, and what hangs on it should 
 
 | On the part | Where it is |
 |---|---|
-| `Beam`, `Decal`, `Texture`, `ProjectedDecal`, the newest end of a `Trail` | Where the part is drawn. |
-| A `ParticleEmitter`, its `LockedToPart` particles, a light, a `LightEmitter` | At the tick, so ahead of the part by up to one tick of way. |
+| `Beam`, `Decal`, `Texture`, `ProjectedDecal`, a light, a `LightEmitter`, the newest end of a `Trail` | Where the part is drawn. |
+| A `ParticleEmitter`, its `LockedToPart` particles | At the tick, so ahead of the part by up to one tick of way. |
 
 A part with `Visible` off has no drawn place, so what hangs on it is at the tick too.
 
@@ -123,7 +123,7 @@ An emitter's place also decides births, `RateOverDistance` and locked particles,
 processor and on the device, so it cannot be moved for the picture alone.
 
 In a joined world the bodies of others are drawn from smoothed ticks, behind the last one
-received. What hangs on them, a beam or a trail too, is at the received tick, so it is
+received. What hangs on them, a beam or a lamp too, is at the received tick, so it is
 ahead by more.
 
 ## Particles that meet ground, walls and water

@@ -140,6 +140,8 @@ TEST_CASE("a frozen collect draws the tick a paused world was stepped to", "[cli
 		REQUIRE(store.SetParent(part, workspace));
 		const ecs::Entity sign = store.CreateInstance(ecs::Classes::Find(core::Name("Decal")), "Sign");
 		REQUIRE(store.SetParent(sign, part));
+		const ecs::Entity lamp = store.CreateInstance(ecs::Classes::Find(core::Name("PointLight")), "Lamp");
+		REQUIRE(store.SetParent(lamp, part));
 		REQUIRE(scene::SyncRendered(store) == 1);
 		const ecs::Entity eye = store.CreateInstance(scene::CameraClass(), "Eye");
 		store.Set(eye, scene::Transform{});
@@ -176,6 +178,8 @@ TEST_CASE("a frozen collect draws the tick a paused world was stepped to", "[cli
 		middle = middle + corner.Position * 0.25f;
 	// A decal lies on a face, half a part from its middle.
 	CHECK((middle - core::Vector3{7, 8, 9}).Magnitude() < 0.6f);
+	REQUIRE(view.Lights.size() == 1);
+	CHECK(view.Lights[0].Position == core::Vector3{7, 8, 9});
 	core::ByteWriter after;
 	REQUIRE(worlds.Save(after));
 	CHECK(std::ranges::equal(before.Bytes(), after.Bytes()));

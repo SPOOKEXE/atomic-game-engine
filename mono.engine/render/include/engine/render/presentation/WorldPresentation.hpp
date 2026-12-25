@@ -385,7 +385,8 @@ namespace engine::render {
 
 	// Collects and orders the lights relevant to one camera.
 	//
-	// Lights without a parent transform, and lights marked scene::OutsideWorld,
+	// A light stands where its part is drawn in this picture. Lights without a
+	// parent transform, and lights marked scene::OutsideWorld,
 	// are skipped, then the result is capped by distance from their influence
 	// volume to visible receiver bounds. Portal
 	// transport is captured as a bounded seam light field by the render graph,

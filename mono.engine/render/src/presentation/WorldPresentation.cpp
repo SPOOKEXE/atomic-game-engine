@@ -1732,14 +1732,14 @@ namespace engine::render {
 		void HouseLight(const ecs::Store &store, ecs::Entity parent, SceneLight &light) {
 			if (store.Has<scene::Attachment>(parent)) parent = store.ParentOf(parent);
 			const auto *bounds = store.Get<scene::Bounds>(parent);
-			const auto *placed = store.Get<scene::Transform>(parent);
-			if (bounds == nullptr || placed == nullptr) return;
+			core::CFrame placed;
+			if (bounds == nullptr || !scene::DrawnCarrier(store, parent, placed)) return;
 			const core::Vector3 &half = bounds->HalfExtent;
-			const core::Vector3 local = placed->Frame.PointToObjectSpace(light.Position);
+			const core::Vector3 local = placed.PointToObjectSpace(light.Position);
 			if (std::abs(local.X) > half.X || std::abs(local.Y) > half.Y || std::abs(local.Z) > half.Z)
 				return;
 			light.ShadowNear = std::min(half.Magnitude() + 0.05f, std::max(light.Range * 0.5f, 0.05f));
-			light.Housing = placed->Frame.Position;
+			light.Housing = placed.Position;
 			light.HousingReach = std::max(0.01f, 0.5f * std::min({half.X, half.Y, half.Z}));
 		}
 	}
@@ -1762,7 +1762,8 @@ namespace engine::render {
 					bulb.Brightness *= level;
 				}
 				scene::ResolvedLocalLight source;
-				if (scene::ResolveLocalLight(store, entity, bulb, source) != scene::LocalLightRejection::None)
+				if (scene::ResolveLocalLight(store, entity, bulb, source, scene::LightPlace::AsDrawn) !=
+					scene::LocalLightRejection::None)
 					return;
 				SceneLight light;
 				static const core::Name DATA_FACTORY_ID("DataFactoryId");

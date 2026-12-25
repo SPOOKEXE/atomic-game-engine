@@ -68,7 +68,8 @@ namespace engine::scene {
 	// The built-in lens program a resolved light field names.
 	const core::Name &LightFieldShader();
 
-	// Resolves one light field into a presentation lens record. The record's
+	// Resolves one light field into a presentation lens record, at the place its
+	// parent is drawn at in this picture. The record's
 	// `InnerRadius` is the surface radius (zero for `Volume`), `Strength` is the
 	// brightness and `Colour` the tint.
 	//

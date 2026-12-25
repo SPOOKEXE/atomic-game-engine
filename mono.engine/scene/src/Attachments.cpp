@@ -68,6 +68,12 @@ namespace engine::scene {
 		return part != ecs::NULL_ENTITY && DrawnCarrier(store, part, drawn) ? drawn * local : local;
 	}
 
+	bool DrawnParent(const ecs::Store &store, ecs::Entity parent, core::CFrame &frame) {
+		if (!store.Has<Attachment>(parent)) return DrawnCarrier(store, parent, frame);
+		frame = DrawnAttachment(store, parent);
+		return true;
+	}
+
 	size_t ResolveAttachments(ecs::Store &store) {
 		size_t resolved = 0;
 

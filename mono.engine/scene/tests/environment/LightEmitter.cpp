@@ -65,7 +65,7 @@ TEST_CASE("a light field takes its place and surface radius from its parent", "[
 
 	SECTION("an attachment parent is a point") {
 		const Entity attachment = Create(store, "Attachment");
-		store.Set(attachment, Attachment{CFrame{}, CFrame(Vector3{7.0f, 8.0f, 9.0f})});
+		store.Set(attachment, Attachment{CFrame(Vector3{7.0f, 8.0f, 9.0f}), CFrame{}});
 		REQUIRE(store.SetParent(glow, attachment));
 		emitter.ShapeStyle = LightEmitterShapeStyle::Surface;
 		REQUIRE(engine::scene::ResolveLightEmitter(store, glow, emitter, state));
