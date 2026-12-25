@@ -742,8 +742,8 @@ namespace engine::water {
 		return static_cast<double>(time.Tick) * static_cast<double>(time.Delta);
 	}
 
-	std::optional<Vector3> WindOver(ecs::Store &store, const Vector3 &place) {
-		const auto weather = WeatherOver(store, place + Vector3{0.0f, WIND_HEIGHT, 0.0f});
+	std::optional<Vector3> WindOver(ecs::Store &store, ecs::Entity provider, const Vector3 &place) {
+		const auto weather = WeatherOver(store, provider, place + Vector3{0.0f, WIND_HEIGHT, 0.0f});
 		return weather ? std::optional(weather->Wind) : std::nullopt;
 	}
 
@@ -769,6 +769,8 @@ namespace engine::water {
 
 		KeptRivers kept;
 		bool asksGround = false;
+		// Found when the first body asks for the wind.
+		std::optional<ecs::Entity> provider;
 		for (const ecs::Entity entity : bodies) {
 			CompiledWater water;
 			water.Body = entity;
@@ -825,7 +827,8 @@ namespace engine::water {
 				conditions.OriginZ = origin.Z;
 				if (waves->Model == scene::WaterWaveModel::WindSea) {
 					const Vector3 over{water.Position.X, water.SurfaceY, water.Position.Z};
-					if (const auto wind = WindOver(store, over)) {
+					if (!provider) provider = WeatherProviderOf(store);
+					if (const auto wind = WindOver(store, *provider, over)) {
 						conditions.Wind = *wind;
 						conditions.HasWind = true;
 					}

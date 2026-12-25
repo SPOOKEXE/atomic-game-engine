@@ -5,6 +5,7 @@
 // @tier L9 · shared, private
 
 #include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 
 #include <optional>
@@ -18,6 +19,7 @@ namespace engine::water {
 		float TemperatureCelsius = 20.0f;
 	};
 
-	// The accepted weather at `place`. Nothing in a world without any.
-	[[nodiscard]] std::optional<WaterWeather> WeatherOver(ecs::Store &store, const core::Vector3 &place);
+	// The accepted weather of `provider`, from `WeatherProviderOf`, at `place`. Nothing without one.
+	[[nodiscard]] std::optional<WaterWeather>
+	WeatherOver(ecs::Store &store, ecs::Entity provider, const core::Vector3 &place);
 }

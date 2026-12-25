@@ -11,6 +11,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/water/WaterField.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -503,7 +504,7 @@ namespace engine::water {
 			const scene::WaterCells &cells,
 			float seconds
 		) {
-			if (const auto weather = WeatherOver(store, region.Corner)) {
+			if (const auto weather = WeatherOver(store, WeatherProviderOf(store), region.Corner)) {
 				const float rain = weather->Rain * cells.RainScale * METRES_PER_MILLIMETRE_HOUR * seconds;
 				if (std::isfinite(rain)) region.PendingRain += std::max(rain, 0.0f);
 			}

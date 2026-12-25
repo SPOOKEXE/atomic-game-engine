@@ -268,7 +268,7 @@ namespace engine::water {
 				const double area = water.SurfaceArea();
 				double metres = 0.0;
 				float temperature = 20.0f;
-				if (const auto weather = WeatherOver(store, water.Position)) {
+				if (const auto weather = WeatherOver(store, WeatherProviderOf(store), water.Position)) {
 					// Rain lands on the water itself and drains in from the land round it.
 					const double gathered = area > 0.0 ? 1.0 + balance.Catchment / area : 1.0;
 					metres += weather->Rain * MILLIMETRES_PER_HOUR * gathered;

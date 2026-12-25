@@ -68,10 +68,31 @@ namespace engine::render {
 			return WaterKind::Rectangle;
 		}
 
-		WaterDraw Pack(const water::CompiledWater &body, const scene::WaterAppearance &look) {
+		// The part of a row that only says what the water looks like.
+		WaterBodyRow PackLook(const scene::WaterAppearance &look) {
+			WaterBodyRow row;
+			row.Colour = glm::vec4{Working(look.Colour), LossPerMetre(look.Turbidity)};
+			row.Absorption = {
+				LossPerMetre(look.Absorption.R),
+				LossPerMetre(look.Absorption.G),
+				LossPerMetre(look.Absorption.B),
+				Within(look.Foam, 0.0f, 2.0f)
+			};
+			row.Foam = glm::vec4{Working(look.FoamColour), Within(look.ShoreFoamDepth, 0.0f, 100.0f)};
+			row.Look = {
+				Within(look.Refraction, 0.0f, 1.0f),
+				Within(look.Roughness, 0.0f, 1.0f),
+				Within(look.Ripples, 0.0f, 2.0f),
+				Within(look.WetShore, 0.0f, 100.0f)
+			};
+			return row;
+		}
+
+		WaterDraw Pack(const water::CompiledWater &body, const WaterBodyRow &look) {
 			WaterDraw draw;
 			draw.Kind = KindOf(body.Settings.Shape);
 			WaterBodyRow &row = draw.Row;
+			row = look;
 			const float depth = std::max(body.SurfaceY - body.Position.Y + body.Settings.Size.Y, 0.0f);
 			row.Place = {body.Position.X, body.SurfaceY, body.Position.Z, depth};
 			row.Axes = {body.AxisX.X, body.AxisX.Z, body.AxisZ.X, body.AxisZ.Z};
@@ -86,20 +107,6 @@ namespace engine::render {
 				body.Settings.Flow.Y,
 				body.Settings.Flow.Z,
 				static_cast<float>(body.Waves.Count)
-			};
-			row.Colour = glm::vec4{Working(look.Colour), LossPerMetre(look.Turbidity)};
-			row.Absorption = {
-				LossPerMetre(look.Absorption.R),
-				LossPerMetre(look.Absorption.G),
-				LossPerMetre(look.Absorption.B),
-				Within(look.Foam, 0.0f, 2.0f)
-			};
-			row.Foam = glm::vec4{Working(look.FoamColour), Within(look.ShoreFoamDepth, 0.0f, 100.0f)};
-			row.Look = {
-				Within(look.Refraction, 0.0f, 1.0f),
-				Within(look.Roughness, 0.0f, 1.0f),
-				Within(look.Ripples, 0.0f, 2.0f),
-				Within(look.WetShore, 0.0f, 100.0f)
 			};
 			for (int32_t index = 0; index < body.Waves.Count; index++) {
 				const water::Wave &wave = body.Waves.Waves[static_cast<size_t>(index)];
@@ -141,16 +148,16 @@ namespace engine::render {
 			return 1.5f * 4.0f * std::sqrt(energy);
 		}
 
-		// The wind that ripples `body`: the weather's over it, or in a world without
+		// The wind that ripples `body`: that of `weather` over it, or in a world without
 		// any the one its own sea is sized by.
-		glm::vec2 WindOn(ecs::Store &store, const water::CompiledWater &body) {
+		glm::vec2 WindOn(ecs::Store &store, ecs::Entity weather, const water::CompiledWater &body) {
 			// A river's points may be far from the body they belong to.
 			Vector3 place = body.Position;
 			if (body.Rivers != nullptr) {
 				const auto points = body.Rivers->Points();
 				place = body.RiversZero + points[points.size() / 2].Position;
 			}
-			if (const auto wind = water::WindOver(store, place)) return {wind->X, wind->Z};
+			if (const auto wind = water::WindOver(store, weather, place)) return {wind->X, wind->Z};
 			const auto *waves = store.Get<scene::WaterWaves>(body.Body);
 			if (waves == nullptr || waves->Model != scene::WaterWaveModel::WindSea) return {};
 			const float heading = waves->Direction * std::numbers::pi_v<float> / 180.0f;
@@ -693,10 +700,20 @@ namespace engine::render {
 		next.Field = water::CompileWater(
 			store, std::max(water::WaterSeconds(store) - behind, 0.0), scene::TerrainWait::Never
 		);
+		// Found once: ground with rivers has a pond in each of its hollows, hundreds in a wide
+		// country, and all of them lie under one weather and look alike.
+		const ecs::Entity weather = water::WeatherProviderOf(store);
+		ecs::Entity seen = ecs::NULL_ENTITY;
+		WaterBodyRow shared;
+		next.Bodies.reserve(next.Field.Bodies.size());
 		for (const water::CompiledWater &body : next.Field.Bodies) {
-			const auto *look = store.Get<scene::WaterAppearance>(body.Body);
-			WaterDraw draw = Pack(body, look != nullptr ? *look : scene::WaterAppearance{});
-			const glm::vec2 wind = WindOn(store, body);
+			if (body.Body != seen) {
+				const auto *look = store.Get<scene::WaterAppearance>(body.Body);
+				shared = PackLook(look != nullptr ? *look : scene::WaterAppearance{});
+				seen = body.Body;
+			}
+			WaterDraw draw = Pack(body, shared);
+			const glm::vec2 wind = WindOn(store, weather, body);
 			draw.Row.Wind = {wind.x, wind.y, WashOf(body), body.OfGround ? 1.0f : 0.0f};
 			if (body.Rivers != nullptr)
 				next.Rivers.push_back(

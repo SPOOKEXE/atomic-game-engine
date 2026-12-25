@@ -152,9 +152,13 @@ namespace engine::water {
 	[[nodiscard]] WaterField
 	CompileWater(ecs::Store &store, double seconds, scene::TerrainWait wait = scene::TerrainWait::Start);
 
-	// Metres per second the world's weather blows over `place`, or nothing in a
-	// world without any.
-	[[nodiscard]] std::optional<core::Vector3> WindOver(ecs::Store &store, const core::Vector3 &place);
+	// Whose weather a world's water lies under, or `NULL_ENTITY` in a world without any. It
+	// walks through all `Lighting` holds: ask once for however many places.
+	[[nodiscard]] ecs::Entity WeatherProviderOf(const ecs::Store &store);
+
+	// Metres per second the weather of `provider` blows over `place`, or nothing without one.
+	[[nodiscard]] std::optional<core::Vector3>
+	WindOver(ecs::Store &store, ecs::Entity provider, const core::Vector3 &place);
 
 	// The share of the authored wave height at a place `edge` metres from the
 	// shore. The shader has the same curve.
