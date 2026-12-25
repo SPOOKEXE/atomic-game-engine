@@ -431,6 +431,7 @@ TEST_CASE("the viewer's own portal snap is not the authority's", "[replication][
 	// explain the frame. Its own serialisation already refuses to persist for
 	// this reason; the wire is the second door into the same room.
 	CHECK(LocalToTheClient("scene.RenderedSignature"));
+	CHECK(LocalToTheClient("scene.TicksSincePose"));
 }
 
 TEST_CASE("the set is derived, and never contradicts the exclusions", "[replication][defaults]") {

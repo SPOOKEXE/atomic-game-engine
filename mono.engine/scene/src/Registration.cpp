@@ -2758,6 +2758,10 @@ namespace engine::scene {
 		{"scene.MotorJoint",
 		 "On a `Motor6D`: the `Bone` its animated rig moves the joined part with, or null while the motor "
 		 "is a plain weld."},
+		{"scene.TicksSincePose",
+		 "Resource: the ticks captured since the limbs were last posed, by which a limb's previous frame is "
+		 "known to be older than its root's. Never saved or replicated.",
+		 true},
 		{"scene.MotorRigState",
 		 "Resource: the joint table versions the last motor rig scan saw. Never saved or replicated.",
 		 true},
@@ -4661,6 +4665,8 @@ namespace engine::scene {
 
 		// Appended for the same reason: what a view must forget of a thing put elsewhere.
 		RegisterUnsaved<PlacementCut>("scene.PlacementCut");
+		// Appended for the same reason: how far the limbs are behind their roots.
+		RegisterUnsaved<TicksSincePose>("scene.TicksSincePose");
 	}
 
 	void RegisterSceneClasses() {

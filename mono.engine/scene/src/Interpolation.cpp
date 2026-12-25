@@ -34,7 +34,8 @@ namespace engine::scene {
 		// honest one. `engine.ecs.bench.iteration` is where the answer comes
 		// from: this body, laddered either side of 8192 and again either side of
 		// 262,144, with a grain small enough to force the handover at both.
-		store.EachParallel<PreviousTransform, const Transform>(
+		CapturePreviousLimbs(store);
+		store.Query<PreviousTransform, const Transform>().Without<CharacterLimb>().EachParallel(
 			[](ecs::Entity, PreviousTransform &previous, const Transform &transform) {
 				previous.Frame = transform.Frame;
 			}

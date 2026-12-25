@@ -9,7 +9,7 @@ generated_by = "schemadump"
 source = "runtime registries"
 
 ["reference"."counts"]
-components = 539
+components = 540
 classes = 263
 properties = 5540
 enums = 147
@@ -5138,6 +5138,18 @@ kind = "Data"
 size = 64
 alignment = 8
 trivial = false
+serialisable = true
+raw_serialisation = false
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TicksSincePose"]
+name = "scene.TicksSincePose"
+kind = "Data"
+size = 4
+alignment = 4
+trivial = true
 serialisable = true
 raw_serialisation = false
 padded = false

@@ -1,16 +1,16 @@
 // The two halves of "what a frame between two ticks is drawn at", and the one
 // case where the answer is "do not blend at all".
 //
-// `CapturePreviousTransforms` is one line and needs no suite of its own; what
-// this file is for is `SnapPortalTransit`, which exists because the blend is
-// wrong across a teleport and a replica has no way to know one happened without
-// being told. `scene::PortalTransitSeen` carries the whole argument.
+// `SnapPortalTransit` exists because the blend is wrong across a teleport and a
+// replica has no way to know one happened without being told.
+// `scene::PortalTransitSeen` carries the whole argument.
 
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/meshes/Skinning.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -35,6 +35,51 @@ namespace {
 		store.Set(entity, PreviousTransform{CFrame(was)});
 		return entity;
 	}
+}
+
+TEST_CASE("limbs keep to their root however many ticks a frame holds", "[scene][interpolation]") {
+	engine::scene::RegisterSceneComponents();
+	Store store("interpolation.ticks");
+	const Entity walker = Body(store, Vector3{0.0f, 3.0f, 0.0f}, Vector3{0.0f, 3.0f, 0.0f});
+	const Vector3 bent{0.0f, 0.5f, 0.25f};
+	const Entity shoulder = store.Create();
+	store.Set(shoulder, engine::scene::Bone{});
+	const Entity arm = Body(store, {}, {});
+	const CFrame offset(Vector3{1.0f, -0.5f, 0.0f});
+	store.Set(arm, engine::scene::CharacterLimb{.Root = walker, .Bone = shoulder, .Offset = offset});
+	REQUIRE(engine::scene::PoseCharacters(store) == 1);
+
+	const auto apart = [&](const CFrame &one, const CFrame &other) {
+		return (one.Position - other.Position).Magnitude() +
+			   (one.LookVector() - other.LookVector()).Magnitude() +
+			   (one.UpVector() - other.UpVector()).Magnitude();
+	};
+	float at = 0.0f;
+	CFrame posed;
+	for (const int ticks : {1, 2, 0, 3, 1, 5, 2}) {
+		for (int tick = 0; tick < ticks; ++tick) {
+			engine::scene::CapturePreviousTransforms(store);
+			posed = engine::scene::CharacterLimbFrame(store, *store.Get<engine::scene::CharacterLimb>(arm));
+			at += 0.15f;
+			store.Set(walker, Transform{CFrame(Vector3{at, 3.0f, 0.0f}) * CFrame::Angles(0.0f, at, 0.0f)});
+		}
+		// The sampler moves the bone once a frame, before the pose.
+		store.GetMutable<engine::scene::Bone>(shoulder)->Transform =
+			CFrame::Angles(at, 0.0f, 0.0f) * CFrame(bent);
+		REQUIRE(engine::scene::PoseCharacters(store) == 1);
+		INFO(ticks << " ticks, the root at " << at);
+		// Both ends of the blend are a pose about the root's own two ends, the older one as it
+		// was last seen.
+		const CFrame rootBefore = store.Get<PreviousTransform>(walker)->Frame;
+		CHECK(apart(store.Get<PreviousTransform>(arm)->Frame, rootBefore * posed) < 1e-4f);
+	}
+
+	// One whose root stands still keeps what it had, wherever that is.
+	const CFrame aside(Vector3{7.0f, 7.0f, 7.0f});
+	engine::scene::CapturePreviousTransforms(store);
+	store.Set(arm, Transform{aside});
+	engine::scene::CapturePreviousTransforms(store);
+	CHECK(apart(store.Get<PreviousTransform>(arm)->Frame, aside) == 0.0f);
 }
 
 TEST_CASE("a body that has not crossed anything is left alone", "[scene][interpolation]") {

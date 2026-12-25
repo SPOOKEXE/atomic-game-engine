@@ -503,6 +503,7 @@ state until v0.19.
 | `scene.TerrainRivers` | 32 | 8 | yes | . | . | . | yes | Resource: the rivers and ponds of the recipe's ground, or the work that is making them. Never saved or sent: every machine makes the same. |
 | `scene.TextContent` | 32 | 8 | yes | . | . | . | . | The text a `StringValue` or `LocalizationTable` holds, verbatim and not interned. Written through the `Value` property and by Rojo `.txt`/`.csv` sync. |
 | `scene.TextureCatalogue` | 64 | 8 | yes | . | . | . | yes | Resource: the flipbook facts - grid, frame count and rate - the content pump learned about each loaded texture. |
+| `scene.TicksSincePose` | 4 | 4 | yes | . | . | . | yes | Resource: the ticks captured since the limbs were last posed, by which a limb's previous frame is known to be older than its root's. Never saved or replicated. |
 | `scene.Tool` | 32 | 4 | yes | . | . | . | . | On a `Tool` instance: where its handle sits relative to the grip point, whether it can be used, and whether a click uses it. The grip pose and `ActivateTool` read it. |
 | `scene.ToolActivationState` | 176 | 8 | . | . | . | . | yes | Resource: the world's accepted tool uses, which each script runtime reads past its own cursor, the uses a replica still has to send, and the rate each client spends. Never saved. |
 | `scene.TouchState` | 7184 | 8 | yes | yes | . | . | yes | Resource: this host's touch screen as a ring of finger and gesture events (start, move, end, tap, long press, pan, swipe, pinch, rotate) with a write count each script runtime reads up to, plus whether touch is present. It is a machine's own input, never another's. |
@@ -652,4 +653,4 @@ state until v0.19.
 
 ---
 
-548 components registered by the engine, 0 without a description.
+549 components registered by the engine, 0 without a description.

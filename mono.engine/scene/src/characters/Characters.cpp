@@ -1377,6 +1377,7 @@ namespace engine::scene {
 		// declaration for why it is here rather than in a system of its own.
 		(void)UpdateToolGrips(store);
 		(void)UpdateAccessoryAttachments(store);
+		store.SetResource(TicksSincePose{});
 
 		// Each limb writes only its own Transform and reads its root's and its
 		// bones', and neither a root nor a bone is a limb, so limbs pose on workers.
@@ -1404,6 +1405,47 @@ namespace engine::scene {
 		const size_t limbs = placed.load(std::memory_order_relaxed);
 		core::FrameGraph::Count("limbs posed", core::ProfileCategory::Bones, static_cast<double>(limbs));
 		return limbs;
+	}
+
+	void CapturePreviousLimbs(ecs::Store &store) {
+		// On the first tick after a pose the limbs are where their roots are. Later ones
+		// cost as much as a pose, so they are the only ones that look.
+		TicksSincePose *const since = store.ResourceMutable<TicksSincePose>();
+		const bool behind = since != nullptr && since->Count++ > 0;
+		if (!behind) {
+			store.Query<const CharacterLimb, const Transform, PreviousTransform>().EachParallel(
+				[](ecs::Entity,
+				   const CharacterLimb &,
+				   const Transform &placement,
+				   PreviousTransform &previous) { previous.Frame = placement.Frame; }
+			);
+			return;
+		}
+
+		// Limbs write only their own row, and read the row of a root, which is no limb.
+		const ecs::Store &reader = store;
+		const uint64_t pass = PosePasses.fetch_add(1, std::memory_order_relaxed) + 1;
+		const auto stood = [](const CFrame &one, const CFrame &other) {
+			return one.Position == other.Position && one.QuaternionX == other.QuaternionX &&
+				   one.QuaternionY == other.QuaternionY && one.QuaternionZ == other.QuaternionZ &&
+				   one.QuaternionW == other.QuaternionW;
+		};
+		store.EachParallel<const CharacterLimb, const Transform, PreviousTransform>(
+			[&](ecs::Entity entity,
+				const CharacterLimb &limb,
+				const Transform &placement,
+				PreviousTransform &previous) {
+				previous.Frame = placement.Frame;
+				const Transform *root = reader.Get<Transform>(limb.Root);
+				const PreviousTransform *before = reader.Get<PreviousTransform>(limb.Root);
+				if (root == nullptr || before == nullptr || stood(root->Frame, before->Frame) ||
+					reader.Has<Unpresented>(entity))
+					return;
+				thread_local ChainMemo memo;
+				previous.Frame = root->Frame * MemoLimbFrame(reader, limb, memo, pass);
+			},
+			LIMB_POSE_GRAIN
+		);
 	}
 
 	ecs::ClassId ModelClass() {

@@ -743,6 +743,21 @@ namespace engine::scene {
 	// @return How many limbs were placed.
 	size_t PoseCharacters(ecs::Store &store);
 
+	// Resource: the ticks captured since the limbs were last posed. Absent where nobody
+	// poses them.
+	struct TicksSincePose {
+		uint32_t Count = 0;
+	};
+
+	// `CapturePreviousTransforms` for limbs, which it calls before it captures the roots.
+	//
+	// Limbs are posed once a frame and a frame may hold several ticks, so a limb's own
+	// `Transform` can be older than its root's. From the second tick after a pose on, one
+	// whose root moved is therefore reckoned from the root, or it would hop against its body.
+	//
+	// @param store The world.
+	void CapturePreviousLimbs(ecs::Store &store);
+
 	// The `Model` class id, registering the scene tree on first call.
 	//
 	// **A `Model` is a `PVInstance` and not a `BasePart`.** It has a place in

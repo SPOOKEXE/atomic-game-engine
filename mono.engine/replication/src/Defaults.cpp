@@ -501,7 +501,7 @@ namespace engine::replication {
 		// `scene/Registration.cpp`'s `WriteRenderedSignatures`. The wire was the
 		// second door into that room and it was open.
 		if (component == "scene.PreviousTransform" || component == "scene.Rendered" ||
-			component == "scene.RenderedSignature") {
+			component == "scene.RenderedSignature" || component == "scene.TicksSincePose") {
 			return true;
 		}
 

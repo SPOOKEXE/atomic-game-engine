@@ -16,7 +16,8 @@
 
 namespace engine::scene {
 
-	// Copies every `Transform` into its `PreviousTransform`.
+	// Copies every `Transform` into its `PreviousTransform`, and takes a character's limbs
+	// from their root, see `CapturePreviousLimbs`.
 	//
 	// **Runs in `Phase::PreSimulation`, before anything moves.** Rendering
 	// interpolates from here, so this has to be the position at the start of
