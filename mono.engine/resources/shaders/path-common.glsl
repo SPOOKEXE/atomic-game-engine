@@ -119,6 +119,8 @@ vec2 Sample(uint pair) {
 }
 
 // Pairs each surface along a path uses.
+// How likely a path in real time goes on, for each part of the light it still carries.
+const float LIVE_STAYS = 2.0;
 const uint PAIR_PASS = 0u, PAIR_LOBE = 1u, PAIR_DIRECTION = 2u, PAIR_LIGHT = 3u;
 const uint PAIR_EMITTER = 4u, PAIR_POINT = 5u, PAIR_SKY = 6u, PAIR_SUN = 7u, PAIRS = 8u;
 
@@ -336,6 +338,7 @@ vec3 Reach(Surface surface, vec3 direction, float distance, out float blocked) {
 	hazeDepth = 0.0;
 	hazeBegins = 1e30;
 	hazeOwn = 0.0;
+	blendedNear = false;
 	uint mask = RAY_SHADOW | GroundTowards(surface.Position, distance) | (passesPlants ? 0u : RAY_SHADOW_HAZE);
 	bool stops = TraceScene(origin, direction, 0.0, distance, mask, true, hit);
 	hazeSums = false;
@@ -346,6 +349,7 @@ vec3 Reach(Surface surface, vec3 direction, float distance, out float blocked) {
 	if (hazeDepth > 0.0) blocked = hazeBegins;
 	vec3 left = vec3(exp(-hazeDepth) * (1.0 - hazeOwn));
 	if (left.r < 1e-3) return vec3(0.0);
+	if (!blendedNear) return left;
 	float from = 0.0;
 	for (int pass = 0; pass < MOST_PASSES; ++pass) {
 		if (!TraceScene(origin, direction, from, distance, RAY_SHADOW_BLENDED, false, hit)) return left;
@@ -641,9 +645,12 @@ vec3 Follow(
 		origin = Leave(surface, direction);
 		scattered = surface.Position;
 
-		// Past a few bounces, dim paths stop and the rest make up for them.
-		if (bounce >= 3u) {
-			float stay = clamp(max(carried.r, max(carried.g, carried.b)), 0.02, 0.95);
+		// Past a few bounces, dim paths stop and the rest make up for them. In real time
+		// that starts at the first one, since most surfaces hand on a small part of the light.
+		bool live = trace.Values.y > 0.5;
+		if (bounce >= (live ? 1u : 3u)) {
+			float most = max(carried.r, max(carried.g, carried.b));
+			float stay = live ? clamp(LIVE_STAYS * most, 0.05, 1.0) : clamp(most, 0.02, 0.95);
 			if (Sample(pairs + PAIR_PASS).y >= stay) return gathered;
 			carried /= stay;
 		}

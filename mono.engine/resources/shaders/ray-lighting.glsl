@@ -93,6 +93,12 @@ void main() {
 		imageStore(secondLight, pixel, vec4(0.0, 0.0, 0.0, NO_RAY));
 		return;
 	}
+	// A surface this rough shows its bounced light in place of a reflection.
+	if (RAY_JOB == JOB_REFLECT && material.r >= job.Surface.x) {
+		imageStore(firstLight, pixel, vec4(0.0, 0.0, 0.0, NO_RAY));
+		imageStore(secondLight, pixel, vec4(0.0, 0.0, 0.0, NO_RAY));
+		return;
+	}
 	material.g = SurfaceMetalness(packed_.a, material.g);
 	material.a = SurfaceSpecular(packed_.a, material.a);
 	// Metal has no use for its bounced light, but a thin thing beside it that no traced

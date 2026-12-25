@@ -93,6 +93,11 @@ float hazeBegins = 1e30;
 vec3 hazeSeen = vec3(0.0);
 // The part of a ray like that which its own plant stops, with `hazeSums`.
 float hazeOwn = 0.0;
+// With `hazeSums`, the haze that leaves less than a thousandth of the light, where it stops.
+const float HAZE_DARK = 6.9078;
+// Whether a ray came by a box of something light can shine through. A ray with `any` that
+// met nothing has come by all of them, so only then is there a reason to look for them.
+bool blendedNear = false;
 #ifdef RAY_STEPS
 // How many nodes `TraceScene` has read.
 uint raySteps = 0u;
@@ -322,6 +327,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 						hazeOwn = max(hazeOwn, own);
 						hazeDepth += thick * max(min(span.y, farthest) - span.x, 0.0);
 						hazeBegins = min(hazeBegins, span.x);
+						if (hazeDepth > HAZE_DARK) return found;
 					} else {
 						float pick = float(RayHash(hazeSeed ^ first * 0x9e3779b9u)) * 2.3283064365386963e-10;
 						float leaf = span.x - log(max(1.0 - pick, 1e-7)) / max(thick, 1e-7);
@@ -335,6 +341,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 					}
 				}
 			} else {
+				if ((instance.Where.z & RAY_SHADOW_BLENDED) != 0u) blendedNear = true;
 				if ((instance.Where.z & mask) != 0u) {
 					precise vec3 offset = origin - instance.Position.xyz;
 					precise vec3 start, along;
