@@ -41,13 +41,13 @@ layout(set = 2, binding = 2) uniform Step {
 #include "water-waves.glsl"
 
 // Seconds until foam is down to a third: over deep water, and in the wash on the shore.
-const float FOAM_LASTS = 4.5, WASH_LASTS = 1.8;
+const float FOAM_LASTS = 3.2, WASH_LASTS = 1.0;
 // Seconds until the pattern of the foam is back where the water rests, so that it is never
 // drawn out too far.
 const float DRIFT_LASTS = 9.0;
 // Metres to the neighbours the pattern is held together with, how far it may be drawn out
 // for each metre before it starts to slip and until it slips freely, and how often a second.
-const float HOLDS = 0.75, SLIPS_FROM = 0.25, SLIPS_FULLY = 0.8, SLIPS = 12.0;
+const float HOLDS = 0.75, SLIPS_FROM = 0.15, SLIPS_FULLY = 0.5, SLIPS = 12.0;
 // The most water a wave leaves on the ground, in metres.
 const float LEFT = 0.05;
 // Seconds until level ground, and a steep rock, have let two thirds of it go.

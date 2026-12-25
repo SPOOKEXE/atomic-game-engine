@@ -236,7 +236,7 @@ TEST_CASE("foam has no edge where two cells of its noise meet", "[render][gpu][w
 	INFO(SDL_GetError());
 	REQUIRE(pipeline);
 	// The cells a metre of every noise in the lace, the carried foam and the lumps of a front.
-	for (const float cells : {0.8f, 1.0f, 2.2f, 2.3f, 2.9f, 3.1f, 5.94f, 6.0f, 11.0f, 31.0f}) {
+	for (const float cells : {0.9f, 1.0f, 2.2f, 2.3f, 2.38f, 5.94f, 6.67f, 7.0f, 40.0f}) {
 		glm::vec4 most{};
 		float least = 1;
 		for (const float seconds : {0.4f, 7.9f, 1020.7f})

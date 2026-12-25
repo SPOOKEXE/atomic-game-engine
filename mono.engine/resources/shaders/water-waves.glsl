@@ -42,8 +42,9 @@ WaterShoreSurface WaterWavesOver(vec2 rest, float fade, float spacing) {
 	return WaterWavesOver(rest, fade, vec4(1.0, 0.0, spacing, spacing), 0.0);
 }
 
-// How much of a wave that breaks on its shore is under foam, 0 to 1: its front and its
-// crest whole, its back less and less, and the lip of the sheet that runs up.
+// How much of a wave that breaks on its shore is under fresh foam, 0 to 1. In the water that
+// is its front and its crest whole, and its back less and less. On the ground only the edge
+// of the sheet is white, a metre or two of it, and only while it runs up.
 float WaterBreakerFoam(WaterShoreSurface over) {
 	if (!over.IsShore) return 0.0;
 	// From the crest, round the back to the trough and up the next front, 0 to 1.
@@ -51,11 +52,14 @@ float WaterBreakerFoam(WaterShoreSurface over) {
 	float tumbling = over.Phase.y > 0.0 ? smoothstep(-0.7, 0.2, over.Phase.x) : 1.0;
 	float left = over.Phase.y > 0.0 ? 0.0 : exp(-5.0 * since);
 	float cover = over.Broken * max(tumbling * step(0.0, over.Phase.y), left);
-	// On ground over the still water it is a sheet, and bubbles that have no depth under them
-	// burst: the ground shows between them soon. High up on a rock there is little of it left.
-	cover *= 1.0 - 0.38 * smoothstep(-0.1, 0.4, over.Ground) - 0.4 * smoothstep(0.7, 2.0, over.Ground);
-	float lip = (1.0 - smoothstep(0.03, 0.15, over.Film)) * step(0.0, over.Film);
-	return max(cover, 0.45 * lip * smoothstep(-0.6, 0.0, over.Ground));
+	float onLand = smoothstep(-0.35, 0.05, over.Ground);
+	if (onLand <= 0.0) return cover;
+	float climbs = dot(over.Wave.Velocity.xz, over.Slope) / max(length(over.Slope), 1e-4);
+	float edge = (1.0 - smoothstep(0.06, 0.24, over.Film)) * step(0.0, over.Film);
+	// High up on a rock there is little of it left.
+	float sheet = edge * mix(0.3, 1.0, smoothstep(0.0, 0.7, climbs)) *
+				  (1.0 - 0.45 * smoothstep(0.7, 2.0, over.Ground));
+	return mix(cover, sheet, onLand);
 }
 
 #endif

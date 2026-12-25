@@ -1,54 +1,43 @@
-// Foam as it lies on water: a net of white strings that thins until its holes meet.
-//
-// Before this, include engine-noise.glsl and rain-common.glsl.
+// Foam as it lies on water: a skin that tears, whose holes grow and run together until only
+// strings and blots of it are left.
 
 #ifndef WATER_LACE_GLSL
 #define WATER_LACE_GLSL
 
-// How far `place` is from the strings between bubbles a metre wide: 0 on one, and up to
-// about 1 in the middle of a hole.
-float WaterFoamHole(vec2 place, uint salt) {
-	vec2 cell = floor(place), part = place - cell;
-	float first = 8.0, second = 8.0;
-	for (int row = -1; row <= 1; row++)
-		for (int column = -1; column <= 1; column++) {
-			vec2 beside = vec2(column, row);
-			vec2 middle = RainHash(cell + beside, salt).xy * 0.86 + 0.07;
-			float away = length(beside + middle - part);
-			second = min(second, max(first, away));
-			first = min(first, away);
-		}
-	return second - first;
-}
+#include "water-micro-normal.glsl"
 
-// Metres across the large holes and the small ones between them.
-const float LACE_HOLE = 0.28, LACE_FINE = 0.11;
+// Metres between the strings of the wide net and of the fine one that hangs in it.
+const float LACE_WIDE = 0.42, LACE_FINE = 0.15;
 
-// How white the water is at `place`, 0 to 1, where `cover` of it is under foam.
+// How white the water is at `place`, 0 to 1, where `cover` of it was put under foam. The
+// foam thins with `cover`: at 1 there are a few holes, at a half about a third is white, and
+// at a quarter a few torn strings are left.
 //
 // @param place Metres that move with the water, so that the net does.
 // @param footprint Metres of the surface under one pixel.
 float WaterLace(vec2 place, float cover, float footprint) {
-	if (cover <= 0.01) return 0.0;
-	// What a pixel cannot show is as white as it is on the whole.
-	float whole = cover * cover * 0.8, far = smoothstep(0.3, 1.0, footprint / LACE_HOLE);
+	if (cover <= 0.03) return 0.0;
+	// What a pixel cannot show is as white as it is on the whole, and in patches as long as
+	// it can show those.
+	float patchy = mix(RippleNoise(place * 0.9, 0x4C414345u).x, 0.5, smoothstep(0.5, 2.0, footprint));
+	float whole = 0.8 * smoothstep(0.1, 1.05, cover + 0.9 * (patchy - 0.5) * (1.0 - cover));
+	float far = smoothstep(0.3, 1.0, footprint / LACE_WIDE);
 	if (far >= 1.0) return whole;
-	// Never one size, and thicker here than there.
-	vec2 bent = place + (vec2(LookNoise(vec3(place * 3.1, 3.0)), LookNoise(vec3(place * 3.1, 11.0))) - 0.5) * 0.3;
-	bent += (vec2(LookNoise(vec3(place * 11.0, 23.0)), LookNoise(vec3(place * 11.0, 29.0))) - 0.5) * 0.07;
-	float patchy = LookNoise(vec3(place * 0.8, 7.0)) + 0.5 * LookNoise(vec3(place * 2.9, 5.0)) - 0.75;
-	float full = clamp(cover + 0.9 * patchy * (1.0 - cover) * smoothstep(0.0, 0.3, cover), 0.0, 1.0);
-	float soft = 0.07 + 0.8 * footprint / LACE_HOLE, softer = 0.12 + 0.8 * footprint / LACE_FINE;
-	// The strings of the large holes last longest, those of the small ones go first.
-	float wide = full * full * 1.1, thin = max(full - 0.25, 0.0);
-	thin *= thin * 1.5;
-	// A string is thick in one place and torn in the next.
-	wide *= 0.35 + 1.3 * LookNoise(vec3(place * 6.0, 13.0));
-	float strings = 1.0 - smoothstep(wide * 0.3 - soft, wide + soft, WaterFoamHole(bent / LACE_HOLE, 0x4C414345u));
-	float fine = 1.0 - smoothstep(thin * 0.3 - softer, thin + softer, WaterFoamHole(bent / LACE_FINE, 0x46494E45u));
-	float net = max(strings * smoothstep(0.02, 0.35, full), fine * smoothstep(0.25, 0.6, full));
+	vec4 bends = RippleNoise(place * 2.3, 0x42454E44u), bent = RippleNoise(place * 7.0, 0x4C495454u);
+	vec2 at = place + (bends.xy - 0.5) * 0.42 + (bent.xy - 0.5) * 0.1;
+	// Each net is where a noise crosses its middle: lines that never have one width and end
+	// anywhere. The fine one is turned, for the two must not share their squares.
+	float wide = 1.0 - 1.6 * abs(2.0 * RippleNoise(at / LACE_WIDE, 0x57494445u).x - 1.0);
+	vec2 turned = vec2(0.8 * at.x - 0.6 * at.y, 0.6 * at.x + 0.8 * at.y);
+	float fine = 1.0 - 1.6 * abs(2.0 * RippleNoise(turned / LACE_FINE, 0x46494E45u).x - 1.0);
+	float stands = 0.5 * wide + 0.27 * mix(fine, 0.35, smoothstep(0.3, 1.0, footprint / LACE_FINE)) +
+				   0.45 * (patchy - 0.5) + 0.06 * (bent.z - 0.5);
+	float tears = 0.95 - 0.95 * cover, soft = 0.05 + 2.5 * footprint;
+	float net = smoothstep(tears - soft, tears + 1.6 * soft, stands);
+	// Where it is about to tear it is a single layer of bubbles, and one sees through it.
+	net *= mix(0.45, 1.0, smoothstep(0.0, 0.3, stands - tears)) * (0.8 + 0.2 * smoothstep(-0.2, 0.7, fine));
 	// Bubbles make even the thick of it uneven.
-	net *= 0.72 + 0.28 * mix(LookNoise(vec3(place * 31.0, 2.0)), 1.0, max(full * full, smoothstep(0.01, 0.05, footprint)));
+	net *= 0.8 + 0.2 * mix(RippleNoise(place * 40.0, 0x42554242u).x, 0.7, smoothstep(0.01, 0.05, footprint));
 	return mix(net, whole, far);
 }
 

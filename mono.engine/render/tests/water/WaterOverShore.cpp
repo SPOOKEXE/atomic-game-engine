@@ -261,20 +261,26 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	// is thick it is lighter.
 	const Patch wash = strip(10.8f, 12.2f);
 	const double bare = Light(sand, wash)[1];
-	double wetted = 1e9, foamed = 0.0, left = 1e9;
+	double wetted = 1e9, foamed = 0.0, bared = 1e9;
+	size_t strung = 0;
 	for (const test::CapturedImage &image : beach) {
 		wetted = std::min(wetted, Light(image, wash)[0]);
 		foamed = std::max(foamed, Light(image, wash)[1]);
-		left = std::min(left, Light(image, strip(11.0f, 12.0f))[2]);
+		const double brightest = Light(image, strip(11.0f, 12.0f))[2];
+		bared = std::min(bared, brightest);
+		strung += brightest > 1.05 * bare ? 1 : 0;
 	}
 	INFO(
 		"light of the washed sand: dry " << bare << ", wet " << wetted << ", under foam " << foamed
-										 << ", strings a wave left " << left
+										 << ", its brightest tenth at the least " << bared
+										 << ", pictures with strings " << strung
 	);
 	CHECK(wetted < 0.85 * bare);
 	CHECK(foamed > 1.15 * bare);
-	// Strings of it lie on the sand while the wave is away too. The ground pass alone draws those.
-	CHECK(left > 1.1 * bare);
+	// Strings of it stay on the sand for seconds after the wave went, and the ground pass alone
+	// draws those. Then they are gone, before the next wave comes.
+	CHECK(strung > beach.size() / 2);
+	CHECK(bared < 0.9 * bare);
 
 	// Past the box the sea is the one there was, to the byte.
 	const core::CFrame outward = core::CFrame::LookAt({-70.0f, 6.0f, 0.0f}, {-200.0f, -8.0f, 0.0f});
