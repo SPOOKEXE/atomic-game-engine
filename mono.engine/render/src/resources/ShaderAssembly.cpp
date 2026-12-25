@@ -61,6 +61,64 @@ namespace engine::render {
 			return text;
 		}
 
+		// Puts what `with(word, before, after)` gives, unless it is empty, for each whole word of `text`
+		// that is no comment. `before` and `after` are the code around it, comments blanked.
+		template <class With> void ReplaceWords(std::string &text, const With &with) {
+			const std::string held = WithoutComments(text);
+			const std::string_view code = held;
+			std::string out;
+			size_t copied = 0;
+			for (size_t at = 0, end = 0; at < code.size(); at = std::max(end, at + 1)) {
+				for (end = at; end < code.size() && IsWord(code[end]);)
+					++end;
+				if (end == at) continue;
+				const std::string_view instead =
+					with(code.substr(at, end - at), code.substr(0, at), code.substr(end));
+				if (instead.empty()) continue;
+				out.append(text, copied, at - copied).append(instead);
+				copied = end;
+			}
+			text = out.append(text, copied);
+		}
+
+		// A script reads and writes the depth of its pixel as 0 at the near plane and 1 at the far one,
+		// for good. The engine's own runs the other way, see `SceneDepth`. No line is added, so an error
+		// still names the author's. The engine modules a script includes are part of `text`, so none of them
+		// may name the depth of its pixel.
+		//
+		// @return Whether the text writes its depth, which `TurnWrittenDepth` then has to finish.
+		bool KeepAuthorDepth(std::string &text) {
+			bool writes = false;
+			ReplaceWords(
+				text,
+				[&](std::string_view word, std::string_view before, std::string_view) -> std::string_view {
+					// `in vec4 gl_FragCoord;` declares it again and reads nothing.
+					if (word == "gl_FragCoord" && !Trim(before).ends_with("vec4"))
+						return "vec4(gl_FragCoord.xy, 1.0 - gl_FragCoord.z, gl_FragCoord.w)";
+					writes = writes || word == "gl_FragDepth";
+					// What the author promises about the written depth turns with it.
+					if (word == "depth_less") return "depth_greater";
+					if (word == "depth_greater") return "depth_less";
+					return {};
+				}
+			);
+			return writes;
+		}
+
+		// Calls the program's own `main` from a new one that turns the depth it wrote, however it
+		// returned. A depth it left alone stays the pixel's to the bit.
+		std::string TurnWrittenDepth(std::string program) {
+			ReplaceWords(
+				program,
+				[](std::string_view word, std::string_view, std::string_view after) -> std::string_view {
+					return word == "main" && Trim(after).starts_with('(') ? "engineAuthorMain" : "";
+				}
+			);
+			return program + "\nvoid main() {\n	gl_FragDepth = 1.0 - gl_FragCoord.z;\n	engineAuthorMain();\n"
+							 "	gl_FragDepth = gl_FragDepth == 1.0 - gl_FragCoord.z ? gl_FragCoord.z : "
+							 "1.0 - gl_FragDepth;\n}\n";
+		}
+
 		// The whole `type name(...) { ... }` definition in `text`, with a `#line`
 		// naming where it came from, or empty when it is not defined there.
 		std::string FunctionText(std::string_view text, std::string_view type, std::string_view name) {
@@ -238,8 +296,9 @@ namespace engine::render {
 		};
 
 		// Sorted by name for the lookup.
-		constexpr std::array<EngineModule, 8> ENGINE_MODULES{{
+		constexpr std::array<EngineModule, 9> ENGINE_MODULES{{
 			{"engine/brdf", &ENGINE_BRDF_GLSL, true, {}},
+			{"engine/ground", &ENGINE_GROUND_GLSL, false, {}},
 			{"engine/look", &ENGINE_LOOK_GLSL, false, {}},
 			{"engine/pass", &ENGINE_PASS_GLSL, true, {}},
 			{"engine/rain", &ENGINE_RAIN_GLSL, false, {}},
@@ -287,6 +346,8 @@ namespace engine::render {
 			result.Error = std::move(expansion.Error);
 			return result;
 		}
+		// A pass covers the picture and has no place in the scene.
+		const bool writesDepth = !result.Pass && KeepAuthorDepth(expansion.Out);
 		// A Light can live in a module the script includes.
 		if (result.Surface && !result.Lit)
 			result.Lit = Declares(WithoutComments(expansion.Out), "vec3", "Light");
@@ -324,7 +385,7 @@ namespace engine::render {
 		}
 		if (!result.Surface && !result.Pass) {
 			if (expansion.Seen.empty()) {
-				result.Forward = std::string(source);
+				result.Forward = std::move(expansion.Out);
 			} else {
 				// Named #line directives need the extension, after `#version`.
 				const std::string &text = expansion.Out;
@@ -334,6 +395,7 @@ namespace engine::render {
 								 "#extension GL_GOOGLE_cpp_style_line_directive : require\n#line 2 \"" +
 								 label + "\"\n" + text.substr(after);
 			}
+			if (writesDepth) result.Forward = TurnWrittenDepth(std::move(result.Forward));
 			return result;
 		}
 		// Declared names become globals read from the part's values. Only the
@@ -469,7 +531,8 @@ namespace engine::render {
 			text += declared;
 			text += expansion.Out;
 			text += "\n#line 1 \"engine/surface-main\"\n";
-			text += ENGINE_SURFACE_MAIN_GLSL;
+			text += writesDepth ? TurnWrittenDepth(std::string(ENGINE_SURFACE_MAIN_GLSL))
+								: std::string(ENGINE_SURFACE_MAIN_GLSL);
 			return text;
 		};
 		result.Forward = wrap(false);

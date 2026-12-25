@@ -23,6 +23,8 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Schema.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/InstanceShim.hpp>
 
@@ -61,7 +63,9 @@ namespace engine::script {
 
 		bool MayWriteComponent(JSContext *context, Entity entity, ComponentId component) {
 			const auto &store = StoreOf(context);
-			if (!ClientExecution(context)) return !ecs::IsClientLocalInstance(store, entity);
+			if (!ClientExecution(context))
+				return !scene::IsGhost(store, entity) && !scene::IsHomeService(store, entity) &&
+					   !ecs::IsClientLocalInstance(store, entity);
 			return store.Alive(entity) && Store::IsPredicted(entity) &&
 				   ecs::IsClientLocalInstance(store, entity) &&
 				   component != Components::Of<ecs::Hierarchy>() &&

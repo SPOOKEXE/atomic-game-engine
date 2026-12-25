@@ -460,6 +460,34 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	// `AutoLodImpostorDistance`: where the coarsest mesh hands over to an impostor.
+	// Zero removes the row, which leaves the distance to an ancestor's row or to
+	// be worked out; anything below zero is minus one, never.
+	PropertyDescriptor AutoLodImpostorDistanceProperty() {
+		PropertyDescriptor property;
+		property.Name = core::Name("AutoLodImpostorDistance");
+		property.Type = PropertyType::Float;
+		property.Size = sizeof(float);
+		property.Kind = PropertyKind::Structural;
+		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<LODImpostor>()});
+		property.Writes = property.Reads;
+		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+			const LODImpostor *impostor = store.Get<LODImpostor>(instance);
+			*static_cast<float *>(out) = impostor == nullptr ? 0.0f : impostor->Distance;
+			return true;
+		};
+		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+			const float distance = *static_cast<const float *>(value);
+			if (std::isfinite(distance) && distance != 0.0f) {
+				store.Set(instance, LODImpostor{distance < 0.0f ? -1.0f : distance});
+			} else if (store.Get<LODImpostor>(instance) != nullptr) {
+				store.Remove<LODImpostor>(instance);
+			}
+			return true;
+		};
+		return property;
+	}
+
 	// One number of a part's `BreakLimits`. Setting the last one back to zero
 	// removes the row, so a part that stands anything carries nothing.
 	template <float BreakLimits::*Member> PropertyDescriptor BreakLimitProperty(const char *name) {
@@ -634,8 +662,12 @@ namespace engine::scene::part_detail {
 		{"Kinematic", "Moved by scripts or animation and pushes bodies without being pushed back."},
 		{"Color", "Colour multiplied over whatever the surface produces."},
 		{"Visible", "Whether the part is drawn at all; a hidden part still collides."},
-		{"RenderFeatureEnableMask", "Render feature bits this part requests over the world and camera."},
-		{"RenderFeatureDisableMask", "Render feature bits this part refuses; a refusal beats any request."},
+		{"RenderFeatureEnableMask",
+		 "Render feature bits this part requests over the world and camera. A part honours Emission, "
+		 "Displacement, and ComputeEffects and PostProcessing for its own effect nodes; no other bit."},
+		{"RenderFeatureDisableMask",
+		 "Render feature bits this part refuses over the world and camera, of those a part honours; a "
+		 "refusal beats a request of the same part."},
 		{"ComputeEffectNode", "Render graph node run as a compute effect on this part; empty for none."},
 		{"PostProcessEffectNode", "Render graph node run as a post-process effect on this part."},
 		{"CollisionShape", "The shape the part collides as, separate from the mesh it draws."},
@@ -647,7 +679,9 @@ namespace engine::scene::part_detail {
 		{"SurfaceName",
 		 "Surface the game named itself with PhysicsService:SetSurface; replaces Material, and is empty "
 		 "while Material holds the surface."},
-		{"CollisionGeometry", "Baked hull or mesh the Hull and Mesh collision shapes use."},
+		{"CollisionGeometry",
+		 "Mesh the Hull, Mesh and Compound collision shapes use, placed and stretched as the part draws "
+		 "MeshId; as authored on a part that draws no mesh."},
 		{"CustomPhysicalProperties",
 		 "Use Density, Friction and Elasticity instead of the material's values."},
 		{"Density", "Kilograms per cubic metre, used with CustomPhysicalProperties."},
@@ -699,6 +733,9 @@ namespace engine::scene::part_detail {
 		{"Lod3Distance", "Camera distance in metres that forces level 3; all three at 0 use the defaults."},
 		{"LODHideDistance",
 		 "Past this camera distance in metres, this and its descendants are not drawn; 0 never hides."},
+		{"AutoLodImpostorDistance",
+		 "Camera distance in metres past which a flat image stands in for the coarsest mesh; 0 works it "
+		 "out, -1 never."},
 	};
 
 	constexpr ecs::PropertyDoc PART_PROPERTY_DOCS[] = {
@@ -805,7 +842,14 @@ namespace engine::scene::part_detail {
 		{"CFrame", "Position and rotation of the camera."},
 		{"Position", "Camera position in metres; writing it keeps the rotation."},
 		{"Orientation", "Camera rotation as Y-X-Z turns in degrees; writing it keeps the position."},
-		{"FieldOfView", "Vertical view angle, in degrees."},
+		{"FieldOfView", "Vertical view angle, in degrees. Perspective cameras only."},
+		{"Projection", "Whether far things shrink (Perspective), keep their size, or lean (Oblique)."},
+		{"OrthographicSize", "Height of the image in metres, for Orthographic and Oblique cameras."},
+		{"ObliqueAngle", "The way depth leans on an Oblique image, in degrees up from its right edge."},
+		{"ObliqueDepth", "How long a metre of depth is drawn on an Oblique image, in metres."},
+		{"ObliqueDistance", "How far ahead an Oblique image does not lean, in metres."},
+		{"ShowTags", "Tags this camera draws, separated by commas; empty draws everything."},
+		{"HideTags", "Tags this camera leaves out, separated by commas; they win over ShowTags."},
 		{"ViewportSize", "Pixel size of the image this camera is drawn into; zero until something draws it."},
 		{"CameraSubject", "The humanoid or instance the camera follows."},
 		{"CameraType", "How the pose is driven; Scriptable leaves it entirely to scripts."},
@@ -816,8 +860,12 @@ namespace engine::scene::part_detail {
 		{"MaxImageHeight", "Tallest image the renderer may allocate for this camera, in pixels."},
 		{"ImageWidth", "Fixed render width in pixels; 0 uses the host's width."},
 		{"ImageHeight", "Fixed render height in pixels; 0 uses the host's height."},
-		{"RenderFeatureEnableMask", "Render feature bits this view requests over the world's."},
-		{"RenderFeatureDisableMask", "Render feature bits this view refuses; a refusal beats any request."},
+		{"RenderFeatureEnableMask",
+		 "Render feature bits this view requests over a refusal of the world. A SurfaceCamera's are not "
+		 "used: a mirror is drawn as the view that looks into it."},
+		{"RenderFeatureDisableMask",
+		 "Render feature bits this view is drawn without; a refusal beats a request of the same camera. "
+		 "MotionVectors, RayTracing, OcclusionCulling and TwoSided are not used."},
 		{"SurfaceSize", "Size in pixels of the texture this camera renders into; X or Y below 1 stops it."},
 	};
 
@@ -1286,6 +1334,7 @@ namespace engine::scene::part_detail {
 				 LodDistanceProperty<2>("Lod2Distance"),
 				 LodDistanceProperty<3>("Lod3Distance"),
 				 LodHideDistanceProperty(),
+				 AutoLodImpostorDistanceProperty(),
 			 }) {
 			property.PropertiesTag = core::Name("LOD");
 			for (const ecs::ClassId owner : {folderClass, classes.modelClass, basePart}) {
@@ -1341,6 +1390,16 @@ namespace engine::scene::part_detail {
 		}
 		ecs::Classes::Computed(cameraClass, CameraSubjectProperty());
 		ecs::Classes::Computed(cameraClass, CameraTypeProperty());
+		ecs::Classes::Computed(cameraClass, CameraProjectionProperty());
+		// A height of zero, or an infinite one, sees nothing at all.
+		ecs::Classes::ClampedProperty<&Camera::OrthographicSize, 0.001f, 1.0e6f>(
+			cameraClass, "OrthographicSize"
+		);
+		ecs::Classes::Computed(cameraClass, ObliqueAngleProperty());
+		ecs::Classes::ClampedProperty<&Camera::ObliqueDepth, 0.0f, 4.0f>(cameraClass, "ObliqueDepth");
+		ecs::Classes::Property<&Camera::ObliqueDistance>(cameraClass, "ObliqueDistance");
+		ecs::Classes::Computed(cameraClass, ShowTagsProperty());
+		ecs::Classes::Computed(cameraClass, HideTagsProperty());
 		ecs::Classes::Computed(cameraClass, CameraSubjectAutomaticProperty());
 		ecs::Classes::Computed(cameraClass, ViewportSizeProperty());
 		ecs::Classes::Property<&Camera::NearPlane>(cameraClass, "NearPlaneZ");

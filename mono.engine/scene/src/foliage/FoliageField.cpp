@@ -14,11 +14,13 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/foliage/FoliageShade.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <string>
@@ -169,15 +171,14 @@ namespace engine::scene {
 				field.Generator = reader.ReadName();
 				field.Seed = reader.ReadUInt64();
 				field.Size = {reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
-				field.Density = reader.ReadFloat();
+				field.Density = reader.ReadFloatWithin(0.0f, 100.0f, 1.0f);
 				if (reader.Failed() || !ReadFoliageBatches(reader, field.Batches)) {
 					reader.Fail();
 					return;
 				}
-				// A script may have set these to anything. That is a field that places
+				// A script may have set this to anything. That is a field that places
 				// nothing sensible, not a file that does not load.
 				if (!FoliageVectorValid(field.Size)) field.Size = FoliageField{}.Size;
-				if (!std::isfinite(field.Density)) field.Density = 1.0f;
 				fields[index] = std::move(field);
 			}
 		}
@@ -209,6 +210,7 @@ namespace engine::scene {
 					  species.CullDistance,
 					  species.WindStrength,
 					  species.WindFlutter,
+					  species.BendStrength,
 					  species.AlphaCutoff,
 					  species.Translucency,
 					  species.Roughness})
@@ -221,42 +223,41 @@ namespace engine::scene {
 					  species.MaximumSlope,
 					  species.AlignToGround,
 					  species.Sink,
-					  species.ColourVariation})
+					  species.ColourVariation,
+					  species.CrownShade})
 					writer.WriteFloat(value);
 			}
 		}
 
+		// Holds each number to the range of its property, which is what a script is held to.
 		void ReadFoliageSpecies(core::ByteReader &reader, void *destination, size_t count) {
 			auto *rows = static_cast<FoliageSpecies *>(destination);
-			const auto read = [&](float &value) {
-				const float stored = reader.ReadFloat();
-				if (std::isfinite(stored)) value = stored;
+			const auto read = [&](float &value, float low, float high) {
+				value = reader.ReadFloatWithin(low, high, value);
 			};
 			for (size_t index = 0; index < count; ++index) {
 				FoliageSpecies &species = rows[index] = FoliageSpecies{};
 				for (core::Name &mesh : species.Meshes)
 					mesh = reader.ReadName();
 				for (float &distance : species.LodDistances)
-					read(distance);
-				for (float *value :
-					 {&species.ImpostorDistance,
-					  &species.CullDistance,
-					  &species.WindStrength,
-					  &species.WindFlutter,
-					  &species.AlphaCutoff,
-					  &species.Translucency,
-					  &species.Roughness})
-					read(*value);
+					read(distance, 0.0f, std::numeric_limits<float>::max());
+				read(species.ImpostorDistance, -1.0f, 1000000.0f);
+				read(species.CullDistance, 0.0f, 1000000.0f);
+				read(species.WindStrength, 0.0f, 10.0f);
+				read(species.WindFlutter, 0.0f, 1.0f);
+				read(species.BendStrength, 0.0f, 1.0f);
+				read(species.AlphaCutoff, 0.0f, 1.0f);
+				read(species.Translucency, 0.0f, 1.0f);
+				read(species.Roughness, 0.0f, 1.0f);
 				species.CastShadow = reader.ReadBool();
-				for (float *value :
-					 {&species.Spacing,
-					  &species.MinimumScale,
-					  &species.MaximumScale,
-					  &species.MaximumSlope,
-					  &species.AlignToGround,
-					  &species.Sink,
-					  &species.ColourVariation})
-					read(*value);
+				read(species.Spacing, 0.01f, 10000.0f);
+				read(species.MinimumScale, 0.01f, 100.0f);
+				read(species.MaximumScale, 0.01f, 100.0f);
+				read(species.MaximumSlope, 0.0f, 90.0f);
+				read(species.AlignToGround, 0.0f, 1.0f);
+				read(species.Sink, -10.0f, 10.0f);
+				read(species.ColourVariation, 0.0f, 1.0f);
+				species.CrownShade = FoliageShadeOf(reader.ReadFloat());
 			}
 		}
 
@@ -397,6 +398,9 @@ namespace engine::scene {
 		if (!species.IsValid() || instances.empty() || instances.size() > MAX_FOLIAGE_BATCH_INSTANCES ||
 			!std::ranges::all_of(instances, FoliagePlantValid))
 			return batch;
+		// A turn of no length has no direction, and drawing would divide by it.
+		for (FoliageInstance &plant : instances)
+			if (plant.Rotation == std::array<int16_t, 4>{}) plant.Rotation[3] = 32767;
 		batch.Species = species;
 		batch.Minimum = batch.Maximum = instances.front().Position;
 		batch.SmallestScale = instances.front().Scale;
@@ -467,20 +471,24 @@ namespace engine::scene {
 		return count;
 	}
 
-	const FoliageSpecies *FindFoliageSpecies(ecs::Store &store, ecs::Entity field, const core::Name &name) {
-		if (!name.IsValid()) return nullptr;
-		if (field != ecs::NULL_ENTITY) {
-			const ecs::Entity child = store.FindFirstChild(field, name.Text());
-			if (child != ecs::NULL_ENTITY)
-				if (const auto *species = store.Get<FoliageSpecies>(child)) return species;
-		}
-		// The oldest instance of that name, so two copies always give one answer.
-		ecs::Entity found = ecs::NULL_ENTITY;
-		store.Each<const FoliageSpecies>([&](ecs::Entity entity, const FoliageSpecies &) {
-			if ((found == ecs::NULL_ENTITY || entity.Id < found.Id) && store.InstanceNameOf(entity) == name)
-				found = entity;
+	FoliageSpeciesTable::FoliageSpeciesTable(ecs::Store &store) {
+		store.Each<const FoliageSpecies>([&](ecs::Entity entity, const FoliageSpecies &species) {
+			Entries[store.InstanceNameOf(entity).Id()].push_back({entity, store.ParentOf(entity), &species});
 		});
-		return found == ecs::NULL_ENTITY ? nullptr : store.Get<FoliageSpecies>(found);
+		for (auto &[name, entries] : Entries)
+			std::ranges::sort(entries, {}, [](const Entry &entry) { return entry.Instance.Id; });
+	}
+
+	const FoliageSpecies *FoliageSpeciesTable::Find(ecs::Entity field, const core::Name &name) const {
+		const auto found = name.IsValid() ? Entries.find(name.Id()) : Entries.end();
+		if (found == Entries.end()) return nullptr;
+		const auto own = std::ranges::find(found->second, field, &Entry::Parent);
+		const bool child = field != ecs::NULL_ENTITY && own != found->second.end();
+		return child ? own->Species : found->second.front().Species;
+	}
+
+	const FoliageSpecies *FindFoliageSpecies(ecs::Store &store, ecs::Entity field, const core::Name &name) {
+		return FoliageSpeciesTable(store).Find(field, name);
 	}
 
 	bool SetFoliageBatches(ecs::Store &store, ecs::Entity field, std::vector<FoliageBatch> batches) {
@@ -735,9 +743,13 @@ namespace engine::scene {
 		);
 		ecs::Classes::ClampedProperty<&FoliageSpecies::WindStrength, 0.0f, 10.0f>(species, "WindStrength");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::WindFlutter, 0.0f, 1.0f>(species, "WindFlutter");
+		ecs::Classes::ClampedProperty<&FoliageSpecies::BendStrength, 0.0f, 1.0f>(species, "BendStrength");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::AlphaCutoff, 0.0f, 1.0f>(species, "AlphaCutoff");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Translucency, 0.0f, 1.0f>(species, "Translucency");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Roughness, 0.0f, 1.0f>(species, "Roughness");
+		ecs::Classes::Computed(
+			species, FoliageShadeProperty<FoliageSpecies, &FoliageSpecies::CrownShade>("CrownShade")
+		);
 		ecs::Classes::Property<&FoliageSpecies::CastShadow>(species, "CastShadow");
 		TagDeclaredProperties(species, core::Name("Rendering"));
 		for (const std::string_view property :
@@ -753,6 +765,7 @@ namespace engine::scene {
 			TagProperty(species, property, "LOD");
 		TagProperty(species, "WindStrength", "Wind");
 		TagProperty(species, "WindFlutter", "Wind");
+		TagProperty(species, "BendStrength", "Wind");
 
 		ecs::Classes::ClampedProperty<&FoliageSpecies::Spacing, 0.01f, 10000.0f>(species, "Spacing");
 		ecs::Classes::ClampedProperty<&FoliageSpecies::MinimumScale, 0.01f, 100.0f>(species, "MinimumScale");
@@ -777,16 +790,24 @@ namespace engine::scene {
 			{"Lod1MeshId", "The next coarser mesh. The first empty level ends the ladder."},
 			{"Lod2MeshId", "The mesh after that."},
 			{"Lod3MeshId", "The coarsest mesh."},
-			{"Lod1Distance", "Metres at which level one takes over; 0 works it out from size on screen."},
-			{"Lod2Distance", "Metres at which level two takes over; 0 works it out."},
-			{"Lod3Distance", "Metres at which level three takes over; 0 works it out."},
+			{"Lod1Distance",
+			 "Metres at which level one takes over, through a lens of 70 degrees in a picture of 1440 lines "
+			 "or more. Fewer lines bring it nearer: at 1080 to three quarters, at 720 and below to half. 0 "
+			 "works it out from size on screen."},
+			{"Lod2Distance", "The same for level two; 0 works it out."},
+			{"Lod3Distance", "The same for level three; 0 works it out."},
 			{"ImpostorDistance", "Metres at which a flat image takes over; 0 works it out, -1 never."},
 			{"CullDistance", "Metres past which the plant is not drawn; 0 never hides it."},
 			{"WindStrength", "Metres the top of the plant leans in a wind of 10 m/s."},
 			{"WindFlutter", "Metres its leaves shake in the same wind."},
+			{"BendStrength", "How far a character who walks through pushes the plant over, 0 to 1."},
 			{"AlphaCutoff", "Texture alpha below this is a hole."},
 			{"Translucency", "How much light passes through a leaf from behind, 0 to 1."},
 			{"Roughness", "Surface roughness, 0 to 1."},
+			{"CrownShade",
+			 "How much light the plant's leaves stop, for each other and for what is under them: 1 as much "
+			 "as "
+			 "they do, 0 none."},
 			{"CastShadow", "Whether the plant casts sun shadows."},
 			{"Spacing", "Least distance between two plants the scatter brush places, in metres."},
 			{"MinimumScale", "Smallest random scale the scatter brush gives."},

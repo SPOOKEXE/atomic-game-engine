@@ -237,7 +237,7 @@ namespace {
 	) {
 		auto *command = SDL_AcquireGPUCommandBuffer(gpu.Device);
 		REQUIRE(command);
-		Clear(command, gpu.Textures[0], {1, 0, 0, 1});
+		Clear(command, gpu.Textures[0], {SceneDepth::EMPTY, 0, 0, 1});
 		REQUIRE(RecordWeatherPages(gpu.Device, command, gpu.Buffers[2], pages));
 		const std::array dummy{glm::ivec4(0)};
 		REQUIRE(RecordWeatherPages(
@@ -361,7 +361,7 @@ static void CheckPackedPageSeams(test::FixtureDevice &fixture) {
 		const auto matrices = scene::ResolveCamera(frame, camera, 1);
 		WeatherRayUniforms rays{};
 		rays.Eye = {cameraX, 8, 24, 0};
-		rays.ClipToEye = ClipToEye(matrices.ViewProjection, glm::vec3(rays.Eye));
+		rays.ClipToEye = PassUnclip::OfScene(matrices.ViewProjection, glm::vec3(rays.Eye));
 		rays.Minimum = {-16, 0, -16, 1};
 		rays.Maximum = {16, 16, 16, 100};
 		rays.ColourExtinction = {.75f, .5f, .25f, weather::ExtinctionPerMetre(controls.CondensateScale)};
@@ -446,7 +446,7 @@ static void CheckCameraInsideCloud(test::FixtureDevice &fixture) {
 	const auto matrices = scene::ResolveCamera(frame, camera, 1);
 	WeatherRayUniforms rays{};
 	rays.Eye = {0, 8, 0, 0};
-	rays.ClipToEye = ClipToEye(matrices.ViewProjection, glm::vec3(rays.Eye));
+	rays.ClipToEye = PassUnclip::OfScene(matrices.ViewProjection, glm::vec3(rays.Eye));
 	// The layer runs two kilometres past the cloud the camera stands in, as a
 	// storm deck does, so evenly spaced steps would be over 30 m apart.
 	rays.Minimum = {-2000, -2000, -2000, 1};
@@ -531,7 +531,7 @@ static void CheckBakedCloudsSmooth(test::FixtureDevice &fixture) {
 	const auto matrices = scene::ResolveCamera(frame, camera, 1);
 	WeatherRayUniforms rays{};
 	rays.Eye = {.3f, 8.2f, 24, 0};
-	rays.ClipToEye = ClipToEye(matrices.ViewProjection, glm::vec3(rays.Eye));
+	rays.ClipToEye = PassUnclip::OfScene(matrices.ViewProjection, glm::vec3(rays.Eye));
 	rays.Minimum = {-16, 0, -16, 1};
 	rays.Maximum = {16, 16, 16, 100};
 	rays.ColourExtinction = {.75f, .5f, .25f, weather::ExtinctionPerMetre(controls.CondensateScale) * 4};
@@ -644,7 +644,7 @@ static void CheckBakesMatchCanonical(test::FixtureDevice &fixture) {
 	grid.BrickCount = 75;
 	WeatherRayUniforms rays{};
 	rays.Eye = {0, -14, 10, 0};
-	rays.ClipToEye = ClipToEye(glm::mat4(1), glm::vec3(rays.Eye));
+	rays.ClipToEye = PassUnclip::OfScene(glm::mat4(1), glm::vec3(rays.Eye));
 	rays.Minimum = {-8, -8, -8, 1};
 	rays.Maximum = {8, 2, 8, 100};
 	rays.Quality = {64, 0, 0, std::bit_cast<uint32_t>(1.0f)};
@@ -748,7 +748,7 @@ static void CheckDetailIgnoresStaleVoxels(test::FixtureDevice &fixture) {
 		scene::ResolveCamera(core::CFrame::LookAt({eye.x, eye.y, eye.z}, {0, 12, 0}), camera, 1);
 	WeatherRayUniforms rays{};
 	rays.Eye = glm::vec4(eye, 0);
-	rays.ClipToEye = ClipToEye(matrices.ViewProjection, glm::vec3(rays.Eye));
+	rays.ClipToEye = PassUnclip::OfScene(matrices.ViewProjection, glm::vec3(rays.Eye));
 	rays.Minimum = {-16, 0, -16, 1};
 	rays.Maximum = {16, 16, 16, 100};
 	rays.ColourExtinction = {.75f, .5f, .25f, weather::ExtinctionPerMetre(controls.CondensateScale)};
@@ -828,7 +828,7 @@ static void CheckLocalLightsShadeClouds(test::FixtureDevice &fixture) {
 	const auto matrices = scene::ResolveCamera(core::CFrame::LookAt({0, 8, 24}, {0, 8, 0}), camera, 1);
 	WeatherRayUniforms rays{};
 	rays.Eye = {0, 8, 24, 0};
-	rays.ClipToEye = ClipToEye(matrices.ViewProjection, glm::vec3(rays.Eye));
+	rays.ClipToEye = PassUnclip::OfScene(matrices.ViewProjection, glm::vec3(rays.Eye));
 	rays.Minimum = {-16, 0, -16, 1};
 	rays.Maximum = {16, 16, 16, 100};
 	rays.Sun = {0, -1, 0, 0};

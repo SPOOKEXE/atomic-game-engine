@@ -19,7 +19,7 @@
 namespace engine::render {
 	namespace {
 		constexpr uint32_t MAGIC = 0x474d4950; // PIMG
-		constexpr uint16_t VERSION = 20;
+		constexpr uint16_t VERSION = 21;
 		constexpr size_t MAX_KEY = 256;
 		constexpr size_t MAX_DIAGNOSTIC = 1024;
 		static_assert(
@@ -124,7 +124,8 @@ namespace engine::render {
 			if (!lighting) return true;
 			if (lighting->LightCount > MAX_PORTAL_CAPTURE_LIGHTS || !Finite(lighting->FogColour) ||
 				!std::isfinite(lighting->FogStart) || !std::isfinite(lighting->FogEnd) ||
-				lighting->FogStart < 0 || lighting->FogEnd <= lighting->FogStart)
+				lighting->FogStart < 0 || lighting->FogEnd <= lighting->FogStart ||
+				!std::isfinite(lighting->HazeDistance) || lighting->HazeDistance < 0)
 				return false;
 			for (const float value : lighting->FogColour)
 				if (value < 0) return false;
@@ -436,6 +437,7 @@ namespace engine::render {
 			Floats(writer, light.FogColour);
 			writer.WriteFloat(light.FogStart);
 			writer.WriteFloat(light.FogEnd);
+			writer.WriteFloat(light.HazeDistance);
 			writer.WriteUInt8(light.LightCount);
 			for (size_t index = 0; index < light.LightCount; ++index) {
 				const auto &local = light.Lights[index];
@@ -454,6 +456,7 @@ namespace engine::render {
 			Floats(reader, light.FogColour);
 			light.FogStart = reader.ReadFloat();
 			light.FogEnd = reader.ReadFloat();
+			light.HazeDistance = reader.ReadFloat();
 			light.LightCount = reader.ReadUInt8();
 			if (light.LightCount > MAX_PORTAL_CAPTURE_LIGHTS) return;
 			for (size_t index = 0; index < light.LightCount; ++index) {

@@ -177,32 +177,13 @@ TEST_CASE(
 // and then never joined to the frame.
 TEST_CASE("the default PBR frame's kinds and material ports are registered", "[graph][catalogue]") {
 	Kinds();
-	for (const char *name : {"world",
-							 "shadow",
-							 "camera",
-							 "last-frame",
-							 "entities",
-							 "cull-frustum",
-							 "order-draw",
-							 "mesh-residency",
-							 "delta-upload",
-							 "select-lod",
-							 "surface-capture",
-							 "gbuffer",
-							 "foliage",
-							 "depth-linearise",
-							 "ssao",
-							 "deferred-lighting",
-							 "shader-lenses",
-							 "bloom",
-							 "tonemap",
-							 "mirror-overlay",
-							 "transparent",
-							 "adornments",
-							 "present",
-							 "overlay",
-							 "interface",
-							 "output-image"}) {
+	for (const char *name :
+		 {"world",			 "shadow",			"camera",		  "last-frame",		   "entities",
+		  "cull-frustum",	 "order-draw",		"mesh-residency", "delta-upload",	   "select-lod",
+		  "surface-capture", "gbuffer",			"terrain",		  "foliage",		   "impostors",
+		  "particle-meshes", "depth-linearise", "ssao",			  "deferred-lighting", "shader-lenses",
+		  "bloom",			 "tonemap",			"mirror-overlay", "transparent",	   "adornments",
+		  "present",		 "overlay",			"interface",	  "output-image"}) {
 		INFO("kind: " << name);
 		CHECK(NodeCatalogue::Find(Name(name)) != nullptr);
 	}
@@ -310,9 +291,13 @@ TEST_CASE("a kind's slot count matches what the default frame binds", "[graph][c
 	ports("select-lod", 2, 1);
 	ports("surface-capture", 4, 1);
 	ports("gbuffer", 3, 8);
+	ports("terrain", 9, 9);
 	ports("foliage", 9, 9);
+	ports("impostors", 9, 9);
+	ports("particle-meshes", 9, 9);
 	ports("depth-peel", 3, 3);
 	ports("depth-linearise", 1, 1);
+	ports("decals", 8, 4);
 	ports("depth-validity", 1, 1);
 	ports("ssao", 2, 1);
 	ports("deferred-lighting", 8, 1);

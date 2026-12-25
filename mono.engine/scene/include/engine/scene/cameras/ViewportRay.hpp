@@ -14,6 +14,7 @@
 #include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/scene/Components.hpp>
 
 namespace engine::ecs {
 	class Store;
@@ -40,8 +41,8 @@ namespace engine::scene {
 		// Where the presented image was drawn from.
 		core::CFrame Frame;
 
-		// Vertical field of view of the presented image, in radians.
-		float FieldOfViewRadians = 0.0f;
+		// The lens it was drawn through.
+		scene::Camera Lens;
 
 		// The presented image's size, in the pixels `GetMouseLocation` reports.
 		core::Vector2 Size;
@@ -52,8 +53,8 @@ namespace engine::scene {
 		// The eye.
 		core::CFrame Frame;
 
-		// Vertical field of view, in radians.
-		float FieldOfViewRadians = 0.0f;
+		// The lens.
+		Camera Lens;
 
 		// The image size in pixels. Zero when nothing has drawn this camera.
 		core::Vector2 Size;
@@ -76,11 +77,23 @@ namespace engine::scene {
 	//
 	// Pixels count from the top-left. The origin sits `depth` metres along the
 	// ray from the eye and the direction is unit length, which is Roblox's
-	// `Camera:ViewportPointToRay`. An image of zero size gives the look ray.
+	// `Camera:ViewportPointToRay`. An image of zero size gives the look ray. A camera
+	// without a vanishing point gives parallel rays from the plane of the eye.
 	//
 	// @param viewport The resolved view.
 	// @param point    The pixel.
 	// @param depth    How far from the eye the ray starts, in metres.
 	// @return The ray.
 	core::Ray ViewportPointToRay(const CameraViewport &viewport, core::Vector2 point, float depth = 0.0f);
+
+	// The pixel a world position is drawn at, the reverse of `ViewportPointToRay`.
+	//
+	// @param position   A world position.
+	// @param[out] point The pixel. Outside the image for a position beside the view.
+	// @return How far in front of the eye the position is, along the view. Zero or
+	//         less is behind it, and `point` is then the image's middle. An image of
+	//         no size answers zero.
+	// @since v0.28
+	float
+	WorldToViewportPoint(const CameraViewport &viewport, const core::Vector3 &position, core::Vector2 &point);
 }

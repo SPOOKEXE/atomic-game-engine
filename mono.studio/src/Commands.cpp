@@ -11,6 +11,7 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 
 #include <algorithm>
@@ -1204,6 +1205,90 @@ namespace studio {
 		Push(std::move(command));
 	}
 
+	bool CommandLog::RecordFoliage(
+		const Store &store,
+		WorldId world,
+		Entity field,
+		std::vector<engine::scene::FoliageBatch> before,
+		std::string description
+	) {
+		const auto *now = store.Get<engine::scene::FoliageField>(field);
+		if (now == nullptr) return false;
+		// A batch's key follows its plants.
+		if (std::ranges::equal(
+				before, now->Batches, {}, &engine::scene::FoliageBatch::Key, &engine::scene::FoliageBatch::Key
+			))
+			return false;
+		auto edit = std::make_shared<Command::FoliageEdit>();
+		edit->Before = std::move(before);
+		edit->After = now->Batches;
+		Command command;
+		command.Kind = CommandKind::Foliage;
+		command.World = world;
+		command.Subject = Track(world, field);
+		command.Plants = std::move(edit);
+		command.Description = std::move(description);
+		Push(std::move(command));
+		return true;
+	}
+
+	bool RecordPropertyWrite(
+		Store &store,
+		engine::world::WorldId world,
+		engine::ecs::Entity instance,
+		std::string_view name,
+		const engine::game::PropertyValue &after,
+		const char *description,
+		CommandLog &commands
+	) {
+		const engine::core::Name key(name);
+		const engine::ecs::PropertyDescriptor *property = nullptr;
+		for (const auto &candidate : store.PropertiesOf(instance))
+			if (candidate.Name == key) property = &candidate;
+		engine::game::PropertyValue before;
+		if (property == nullptr || !engine::game::ReadProperty(store, instance, *property, before) ||
+			engine::game::ValuesEqual(before, after) ||
+			!engine::game::WriteAuthoredProperty(store, instance, *property, after))
+			return false;
+		commands.RecordProperty(world, instance, key, before, after, description);
+		return true;
+	}
+
+	size_t CommandLog::RecordTerrain(
+		Store &store, WorldId world, const engine::scene::TerrainVolume &before, std::string description
+	) {
+		const std::shared_ptr<const engine::scene::TerrainVolume> now =
+			engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never).Volume;
+		std::vector<engine::scene::TerrainBrickKey> changed;
+		engine::scene::ChangedTerrainBricks(before, *now, changed);
+		if (changed.empty()) return 0;
+		// The bricks of a volume at the changed places, null where it has none.
+		const auto take = [&changed](const engine::scene::TerrainVolume &volume) {
+			std::vector<engine::scene::TerrainPlacedBrick> out;
+			out.reserve(changed.size());
+			const auto placed = volume.Bricks();
+			for (const engine::scene::TerrainBrickKey &key : changed) {
+				const auto at =
+					std::ranges::lower_bound(placed, key, {}, &engine::scene::TerrainPlacedBrick::Key);
+				if (at != placed.end() && at->Key == key)
+					out.push_back(*at);
+				else
+					out.push_back({key, nullptr, 0});
+			}
+			return out;
+		};
+		auto edit = std::make_shared<Command::GroundEdit>();
+		edit->Before = take(before);
+		edit->After = take(*now);
+		Command command;
+		command.Kind = CommandKind::Terrain;
+		command.World = world;
+		command.Ground = std::move(edit);
+		command.Description = std::move(description);
+		Push(std::move(command));
+		return changed.size();
+	}
+
 	void CommandLog::RecordProceduralAuthority(
 		WorldId world, std::vector<std::byte> before, std::vector<std::byte> after, std::string description
 	) {
@@ -1710,6 +1795,22 @@ namespace studio {
 				return;
 			}
 
+			case CommandKind::Foliage: {
+				const Entity subject = Resolve(command.Subject);
+				if (command.Plants == nullptr || subject == NULL_ENTITY || !store.Alive(subject)) return;
+				landed = engine::scene::SetFoliageBatches(
+					store, subject, forward ? command.Plants->After : command.Plants->Before
+				);
+				return;
+			}
+
+			case CommandKind::Terrain:
+				landed = command.Ground != nullptr &&
+						 engine::scene::SetTerrainBricks(
+							 store, forward ? command.Ground->After : command.Ground->Before
+						 );
+				return;
+
 			case CommandKind::RenameWorld:
 			case CommandKind::RenderingProfile:
 				return;
@@ -1791,11 +1892,12 @@ namespace studio {
 		std::vector<Command> &publication, const Command &command, bool forward
 	) {
 		// World renames, UI component edits, procedural authority, rendering
-		// profiles, attributes and physics tables are not part of the peer protocol.
+		// profiles, attributes, physics tables, plants and ground are not part of the peer protocol.
 		if (Universe == nullptr || !command.World.IsValid() || command.Kind == CommandKind::RenameWorld ||
 			command.Kind == CommandKind::UiComponent || command.Kind == CommandKind::ProceduralAuthority ||
 			command.Kind == CommandKind::RenderingProfile || command.Kind == CommandKind::Attribute ||
-			command.Kind == CommandKind::WorldPhysics)
+			command.Kind == CommandKind::WorldPhysics || command.Kind == CommandKind::Foliage ||
+			command.Kind == CommandKind::Terrain)
 			return;
 		const auto subjectPath = [&](Command &published) {
 			published.PublicationSubject.clear();

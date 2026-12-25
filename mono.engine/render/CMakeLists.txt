@@ -35,6 +35,10 @@ mono_add_library(render
 		# Weather reference arithmetic and residency policy stay device-free at L8.
 		Engine::weather
 
+		# The surface drawn is the one bodies float on, so the renderer packs the
+		# same compiled waves physics asked. L9, downward.
+		Engine::water
+
 		# `render::ParticleBatch` names the effects block, spawn state and runtime
 		# rows. The renderer owns the particle pool and steps it, so those layouts
 		# have to be the ones simulation writes. That makes it a public dependency
@@ -99,7 +103,7 @@ add_custom_command(
 	COMMAND "${CMAKE_COMMAND}"
 		"-DSOURCE_DIR=${embedded_shader_dir}"
 		"-DOUTPUT=${embedded_shaders}"
-		"-DENTRIES=SURFACE_SHADING_GLSL=surface-shading.glsl,ENGINE_BRDF_GLSL=engine-brdf.glsl,ENGINE_SURFACE_GLSL=engine-surface.glsl,ENGINE_SURFACE_MAIN_GLSL=engine-surface-main.glsl,ENGINE_PASS_GLSL=engine-pass.glsl,ENGINE_RAIN_GLSL=engine-rain.glsl,ENGINE_WET_GLSL=engine-wet.glsl,ENGINE_RAINDROPS_GLSL=engine-raindrops.glsl,ENGINE_WRINKLE_GLSL=engine-wrinkle.glsl,ENGINE_LOOK_GLSL=engine-look.glsl,ENGINE_VERTEX_GLSL=engine-vertex.glsl,OPAQUE_VERTEX_GLSL=opaque.vert,PACKED_OPAQUE_VERTEX_GLSL=packed-opaque.vert,SHADOW_VERTEX_GLSL=shadow.vert,PACKED_SHADOW_VERTEX_GLSL=packed-shadow.vert,PARTICLE_FRAG=particle.frag,GPU_PARTICLE_FIELD_FRAG=gpu-particle-field.frag,ENVIRONMENT_CLOUDS_COMP=environment-clouds.comp,WEATHER_RECONSTRUCT_COMP=weather-reconstruct.comp,PARTICLE_LAYER_FRAG=particle-layer.frag,WEATHER_FALLBACK_FRAG=weather-fallback.frag"
+		"-DENTRIES=SURFACE_SHADING_GLSL=surface-shading.glsl,ENGINE_BRDF_GLSL=engine-brdf.glsl,ENGINE_SURFACE_GLSL=engine-surface.glsl,ENGINE_SURFACE_MAIN_GLSL=engine-surface-main.glsl,ENGINE_PASS_GLSL=engine-pass.glsl,ENGINE_RAIN_GLSL=engine-rain.glsl,ENGINE_WET_GLSL=engine-wet.glsl,ENGINE_RAINDROPS_GLSL=engine-raindrops.glsl,ENGINE_WRINKLE_GLSL=engine-wrinkle.glsl,ENGINE_LOOK_GLSL=engine-look.glsl,ENGINE_GROUND_GLSL=engine-ground.glsl,ENGINE_VERTEX_GLSL=engine-vertex.glsl,OPAQUE_VERTEX_GLSL=opaque.vert,PACKED_OPAQUE_VERTEX_GLSL=packed-opaque.vert,SHADOW_VERTEX_GLSL=shadow.vert,PACKED_SHADOW_VERTEX_GLSL=packed-shadow.vert,PARTICLE_FRAG=particle.frag,GPU_PARTICLE_FIELD_FRAG=gpu-particle-field.frag,ENVIRONMENT_CLOUDS_COMP=environment-clouds.comp,WEATHER_RECONSTRUCT_COMP=weather-reconstruct.comp,PARTICLE_LAYER_FRAG=particle-layer.frag,WEATHER_FALLBACK_FRAG=weather-fallback.frag"
 		-P "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
 	DEPENDS ${embedded_shader_inputs} "${CMAKE_SOURCE_DIR}/mono.build/EmbedShaders.cmake"
 	COMMENT "Embedding authored surface GLSL"
@@ -107,6 +111,16 @@ add_custom_command(
 )
 if(TARGET engine_render)
 	target_sources(engine_render PRIVATE "${embedded_shaders}")
+endif()
+
+# Trees and poses for rays are worked out four floats at a time and are the same to the
+# byte as a plain loop. Compilers for targets with an FMA fuse `a * b + c` by default and
+# would round the two differently.
+if(NOT MSVC)
+	set(ray_sources src/raytrace/Bvh.cpp src/raytrace/RayMesh.cpp tests/raytrace/BvhBuild.cpp
+		benchmarks/RayBuild.cpp)
+	list(TRANSFORM ray_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+	set_source_files_properties(${ray_sources} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 foreach(queue_target engine_render test_render bench_render)
@@ -135,6 +149,8 @@ if(TARGET test_render)
 	# selected ShaderScript through ShaderLibrary. This is test-only: the renderer
 	# does not need example content to ship.
 	target_link_libraries(test_render PRIVATE Engine::examples)
+	# Crowns are measured on plants the engine grows.
+	target_link_libraries(test_render PRIVATE Engine::vegetation)
 	# Typed compute bridge cases run both installed script VMs on the real device.
 	target_link_libraries(test_render PRIVATE Engine::scripthost)
 endif()
@@ -171,4 +187,17 @@ if(MONO_FUZZ_PORTAL_EXCHANGE)
 		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
 	target_link_options(fuzz_portal_exchange PRIVATE -fsanitize=fuzzer,address,undefined)
 	set_target_properties(fuzz_portal_exchange PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()
+
+if(MONO_FUZZ_SCENE)
+	# The admission sources are compiled in: instrumenting the whole renderer for
+	# four files would take as long as building it again.
+	mono_add_fuzzer(fuzz_baked_programs
+		SOURCES fuzz/BakedPrograms.cpp src/resources/ShaderBake.cpp src/resources/ShaderAdmission.cpp
+			src/resources/MaterialSamplerAdmission.cpp src/resources/ShaderCompiler.cpp
+		INSTRUMENT engine_core engine_assets
+		LINK Engine::render ${render_vendor}
+	)
+	target_include_directories(fuzz_baked_programs PRIVATE include src
+		${CMAKE_SOURCE_DIR}/mono.vendor/sdl/src/video/khronos)
 endif()

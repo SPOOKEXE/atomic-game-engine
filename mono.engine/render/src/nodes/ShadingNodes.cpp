@@ -8,11 +8,13 @@
 
 #include "../EnvironmentModes.hpp"
 #include "../RendererTestHooks.hpp"
+#include "../SecondSurfaceDepth.hpp"
 #include "../SsaoSettings.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "upscale/TemporalViews.hpp"
 #include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherFallback.hpp"
 
@@ -33,6 +35,7 @@
 #include <cmath>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace engine::render {
 
@@ -60,6 +63,14 @@ namespace engine::render {
 		}
 	}
 
+	// Whether a lens effect can read its distances from `depth`: the depth is read
+	// by its place in the image, so after an upscale it may be the smaller one.
+	bool ViewRecording::DepthServes(const Impl::NamedTexture &depth, const Impl::NamedTexture &target) const {
+		const bool whole = depth.Width == target.Width && depth.Height == target.Height;
+		return whole || (depth.Width == Prepared.SceneWidth && depth.Height == Prepared.SceneHeight &&
+						 target.Width == Prepared.OutputWidth && target.Height == Prepared.OutputHeight);
+	}
+
 	void ViewRecording::RegisterShadingNodes(ContextNodeTable<ViewRecording> &frameNodes) {
 		RegisterWeatherShadowNodes(frameNodes);
 		for (const auto kind :
@@ -83,6 +94,12 @@ namespace engine::render {
 
 		frameNodes.Set(core::Name("camera-motion"), &ViewRecording::RecordNodeCameraMotion);
 
+		frameNodes.Set(core::Name("velocity"), &ViewRecording::RecordNodeVelocity);
+
+		frameNodes.Set(core::Name("upscale"), &ViewRecording::RecordNodeUpscale);
+		frameNodes.Set(core::Name("ray-trace"), &ViewRecording::RecordNodeRayTrace);
+		frameNodes.Set(core::Name("path-trace"), &ViewRecording::RecordNodePathTrace);
+
 		// The authored depth hierarchy: the same pyramid the occlusion cull
 		// seeds mid-gbuffer, rebuilt here over the *finished* depth so
 		// screen-space consumers walk a pyramid that saw every opaque draw.
@@ -102,6 +119,14 @@ namespace engine::render {
 		);
 
 		frameNodes.Set(core::Name("authored-passes"), &ViewRecording::RecordNodeAuthoredPasses);
+
+		frameNodes.Set(core::Name("water-simulate"), &ViewRecording::RecordNodeWaterSimulate);
+
+		frameNodes.Set(core::Name("water-surface"), &ViewRecording::RecordNodeWaterSurface);
+
+		frameNodes.Set(core::Name("water-motion"), &ViewRecording::RecordNodeWaterMotion);
+
+		frameNodes.Set(core::Name("water-underwater"), &ViewRecording::RecordNodeWaterUnderwater);
 
 		frameNodes.Set(core::Name("weather-residency"), &ViewRecording::RecordNodeWeatherResidency);
 
@@ -274,6 +299,9 @@ namespace engine::render {
 			if (directional && index == 6)
 				bindings[index].sampler = State->ShadowSampler ? State->ShadowSampler : Live.Sampler;
 		}
+		// The response has the crowns after its images.
+		const size_t samplerCount = inputCount + (response ? 1 : 0);
+		if (response) bindings[inputCount] = CrownBinding();
 		const auto output = [&](const char *port) {
 			const auto found = std::find(node->WritePorts.begin(), node->WritePorts.end(), core::Name(port));
 			return found == node->WritePorts.end()
@@ -336,7 +364,7 @@ namespace engine::render {
 				: merge		  ? "ambient-merge.frag"
 				: directional ? "ambient-directional-correct.frag"
 							  : "ambient-correct.frag",
-				static_cast<uint32_t>(inputCount),
+				static_cast<uint32_t>(samplerCount),
 				response || merge || directional ? 1 : 0,
 				std::span(formats).first(merge ? 2 : 1)
 			))
@@ -356,14 +384,16 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms));
 		if (directional) {
 			struct CorrectionUniforms {
-				glm::mat4 InverseViewProjection, LightViewProjection;
-				glm::vec4 CameraDepth, Direction, Shadow;
+				PassUnclip InverseViewProjection;
+				glm::mat4 LightViewProjection;
+				glm::vec4 CameraDepth, Direction, Shadow, Lens;
 			} correction{
 				Prepared.Uniforms.InverseViewProjection,
 				Prepared.Uniforms.LightViewProjection,
 				Prepared.Uniforms.CameraDepth,
 				Prepared.Uniforms.Direction,
-				glm::vec4{1, 1.0f / float(inputs[6].Width), 0, 0}
+				glm::vec4{1, 1.0f / float(inputs[6].Width), 0, 0},
+				glm::vec4{LensMiddle(Prepared.Matrices.ViewProjection), 0, 0}
 			};
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &correction, sizeof(correction));
 		}
@@ -374,7 +404,7 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &parameters, sizeof(parameters));
 		}
 		State->Graphics.Bind(pass, pipeline, PackTargetFormats(std::span(formats).first(merge ? 2 : 1)));
-		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(inputCount));
+		SDL_BindGPUFragmentSamplers(pass, 0, bindings.data(), static_cast<uint32_t>(samplerCount));
 		const SDL_GPUViewport viewport{0, 0, float(first.Width), float(first.Height), 0, 1};
 		const SDL_Rect scissor{0, 0, int(first.Width), int(first.Height)};
 		SDL_SetGPUViewport(pass, &viewport);
@@ -649,20 +679,15 @@ namespace engine::render {
 								   Input.Source->CameraTemporalId.size() <= 256 &&
 								   Input.Source->CameraTemporalId.find('\0') == std::string::npos &&
 								   Input.Source->CameraTemporalSequence != 0;
-		const bool history = validIdentity && !Input.Source->CameraCut && pbr.CameraMotionHistory &&
+		const bool history = validIdentity && !Prepared.CameraCut && pbr.CameraMotionHistory &&
 							 pbr.PreviousCameraMotionWorld == Input.Source->World &&
 							 pbr.PreviousCameraMotionWorldName == Input.Source->WorldName &&
 							 pbr.PreviousCameraTemporalId == Input.Source->CameraTemporalId &&
 							 pbr.PreviousCameraTemporalSequence + 1 == Input.Source->CameraTemporalSequence;
 		CameraMotionUniforms uniforms{
 			Prepared.Uniforms.InverseViewProjection,
-			history ? pbr.PreviousCameraMotionViewProjection : Prepared.Matrices.ViewProjection,
-			glm::vec4{
-				float(target.Width),
-				float(target.Height),
-				float(Prepared.SceneWidth) / float(depth.Width),
-				float(Prepared.SceneHeight) / float(depth.Height)
-			}
+			history ? pbr.PreviousCameraMotionViewProjection : Prepared.OutputMatrices.ViewProjection,
+			glm::vec4{float(target.Width), float(target.Height), 0.0f, 0.0f}
 		};
 		const SDL_GPUTextureSamplerBinding binding{depth.Texture, Live.Sampler};
 		Fullscreen(
@@ -678,7 +703,7 @@ namespace engine::render {
 		);
 		pbr.CameraMotionProduced = history;
 		pbr.CameraMotionSourceFrame = history ? pbr.PreviousCameraMotionFrame : 0;
-		pbr.PreviousCameraMotionViewProjection = Prepared.Matrices.ViewProjection;
+		pbr.PreviousCameraMotionViewProjection = Prepared.OutputMatrices.ViewProjection;
 		pbr.PreviousCameraMotionFrame = State->FrameCounter;
 		pbr.PreviousCameraMotionWorld = Input.Source != nullptr ? Input.Source->World : 0;
 		pbr.PreviousCameraMotionWorldName = Input.Source != nullptr ? Input.Source->WorldName : core::Name{};
@@ -827,6 +852,10 @@ namespace engine::render {
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
 		SDL_GPUSampler *const sampler = Live.Sampler;
 		WeatherShadowLightingUniforms weatherShadowLighting;
+		// w: the `quantum` of `DepthSlack` for the image the depth came from.
+		PbrUniforms uniforms = Prepared.Uniforms;
+		const auto stored = SecondSurfaceRule(Live.DepthFormat);
+		uniforms.Planes.w = stored ? stored->SourceQuantum : 0.0f;
 		const auto clearOcclusion = [this] {
 			const uint32_t resolved = scene::ResolveRenderFeatures(
 										  scene::ALL_RENDER_FEATURES,
@@ -880,7 +909,7 @@ namespace engine::render {
 		// expression`. `tuple_size_v` asks the type and never mentions the
 		// object at all.
 		constexpr size_t SPILL_BINDINGS =
-			std::tuple_size_v<std::remove_cvref_t<decltype(Prepared.LightingBindings)>> + 2;
+			std::tuple_size_v<std::remove_cvref_t<decltype(Prepared.LightingBindings)>> + 3;
 		std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS> spillBindings{};
 		std::copy(Prepared.LightingBindings.begin(), Prepared.LightingBindings.end(), spillBindings.begin());
 
@@ -892,6 +921,7 @@ namespace engine::render {
 		const auto *node = Prepared.Pipeline->Graph.Find(context.Node);
 		if (!node) return false;
 		spillBindings[8] = {State->FallbackTexture, sampler};
+		spillBindings[9] = CrownBinding();
 		const auto cloudShadowPort =
 			std::find(node->ReadPorts.begin(), node->ReadPorts.end(), core::Name("weather-shadow"));
 		const auto cloudGeneration = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
@@ -1125,7 +1155,7 @@ namespace engine::render {
 					pipeline,
 					directionalRequested ? "deferred-lighting-directional.frag"
 										 : "deferred-lighting-baseline.frag",
-					9,
+					10,
 					4,
 					std::span(formats).first(directionalRequested ? 3 : 2)
 				))
@@ -1167,9 +1197,7 @@ namespace engine::render {
 				SDL_BindGPUFragmentSamplers(
 					pass, 0, spillBindings.data(), static_cast<uint32_t>(spillBindings.size())
 				);
-				SDL_PushGPUFragmentUniformData(
-					Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms)
-				);
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 				SDL_PushGPUFragmentUniformData(
 					Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights)
 				);
@@ -1326,12 +1354,46 @@ namespace engine::render {
 			return true;
 		}
 
+		// The compiler wires the ray images all together or not at all.
+		const Impl::NamedTexture traced[]{
+			ReadPort(context, core::Name("ray-visibility")),
+			ReadPort(context, core::Name("ray-bounce")),
+			ReadPort(context, core::Name("ray-reflections")),
+		};
+		if (std::ranges::all_of(traced, &Impl::NamedTexture::IsValid)) {
+			// They take the place of the crowns.
+			std::array<SDL_GPUTextureSamplerBinding, SPILL_BINDINGS - 1 + std::size(traced)> bindings{};
+			const auto rays = std::copy_n(spillBindings.begin(), SPILL_BINDINGS - 1, bindings.begin());
+			std::ranges::transform(traced, rays, [sampler](const Impl::NamedTexture &image) {
+				return SDL_GPUTextureSamplerBinding{image.Texture, sampler};
+			});
+			if (!State->EnsureFullscreen(
+					State->DeferredLightingRaysPipeline,
+					"deferred-lighting-rays.frag",
+					static_cast<uint32_t>(bindings.size()),
+					4,
+					std::array{pbr.Lit.Format}
+				))
+				return false;
+			fullscreen(
+				context.Name,
+				State->DeferredLightingRaysPipeline,
+				pbr.Lit,
+				bindings,
+				&uniforms,
+				&Prepared.SceneLights,
+				SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
+				&State->Beams
+			);
+			return applyLocalShadowCorrections();
+		}
+
 		fullscreen(
 			context.Name,
 			State->DeferredLightingPipeline,
 			pbr.Lit,
 			spillBindings,
-			&Prepared.Uniforms,
+			&uniforms,
 			&Prepared.SceneLights,
 			SDL_FColor{State->FogColour.r, State->FogColour.g, State->FogColour.b, 1.0f},
 			&State->Beams
@@ -1348,8 +1410,13 @@ namespace engine::render {
 		if (!pages || !previousPages) return RefuseWeather();
 		// This weather replaces the shadow map a painted cloud left.
 		std::erase_if(State->WeatherGenerations, [this](const WeatherGpuGeneration &generation) {
-			return generation.World == Input.World && generation.Pipeline == Prepared.Pipeline->Name &&
-				   generation.Pages == nullptr;
+			if (generation.World != Input.World || generation.Pipeline != Prepared.Pipeline->Name ||
+				generation.Pages != nullptr)
+				return false;
+			// The one in use is filled again in place.
+			for (const WeatherShadowCache &map : generation.OtherShadows)
+				State->ReleaseGraphTarget(map.Texture);
+			return true;
 		});
 		auto found = std::find_if(
 			State->WeatherGenerations.begin(),
@@ -1395,9 +1462,12 @@ namespace engine::render {
 			Input.TargetSlot, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(Input.Target))
 		);
 		currentView.View.CameraPositionMetres = Input.CameraFrame.Position;
-		currentView.View.PortalRevision = Input.Source->CameraCut ? Input.Source->CameraTemporalSequence : 0;
 		currentView.ProjectionPixelsPerRadian =
 			Prepared.SceneHeight / std::max(Prepared.DrawCamera.FieldOfViewRadians, .01f);
+		currentView.View.PortalRevision = WeatherViewRevision(
+			Input.Source->CameraCut ? Input.Source->CameraTemporalSequence : 0,
+			currentView.ProjectionPixelsPerRadian
+		);
 		currentView.MaximumDistanceMetres = Prepared.DrawCamera.FarPlane;
 		const auto sameCamera = std::find_if(
 			views.begin(),
@@ -1534,7 +1604,14 @@ namespace engine::render {
 		if (inputs->Stateful) {
 			const auto &source = *Input.Source;
 			const bool hadFence = found->PhysicalOwner->Physical.Fence != nullptr;
-			const bool accepted = PollWeatherSimulationGpu(State->Device, found->PhysicalOwner->Physical);
+			const uint64_t submissions = found->PhysicalOwner->Physical.Submissions;
+			const bool accepted = PollWeatherSimulationGpu(
+				State->Device, State->WeatherEvolutionCompute, found->PhysicalOwner->Physical
+			);
+			if (found->PhysicalOwner->Physical.Submissions != submissions) {
+				Result.ComputeDispatches += found->PhysicalOwner->Physical.LastSubmittedDispatches;
+				++Result.AsyncComputeCommandBuffers;
+			}
 			if (accepted) {
 				found->PhysicalOwner->CheckpointSignature = found->PhysicalOwner->PendingCheckpointSignature;
 				found->PhysicalOwner->EncodingSignature = found->PhysicalOwner->PendingEncodingSignature;
@@ -1607,14 +1684,13 @@ namespace engine::render {
 											inputs->Compiled.Profile,
 											checkpoint,
 											128,
-											{},
 											&*definition,
 											true
 										);
 					found->PhysicalOwner->CatchupPending =
 						staged && targetTime &&
 						(found->PhysicalOwner->Physical.Fence
-							 ? found->PhysicalOwner->Physical.PendingTick
+							 ? found->PhysicalOwner->Physical.Run->TargetTick
 							 : found->PhysicalOwner->Physical.Tick) < targetTime->PhaseTick;
 					if (staged && found->PhysicalOwner->Physical.Fence) {
 						found->PhysicalOwner->PendingStageSignature = stageSignature;
@@ -1789,7 +1865,7 @@ namespace engine::render {
 		const auto &controls = environment.Weather;
 		const auto &appearance = environment.CloudLayer;
 		WeatherRayUniforms uniforms;
-		uniforms.ClipToEye = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye));
+		uniforms.ClipToEye = PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
 		// z selects the preset's presentation profile in weather-clouds.comp.
 		// w packs the budgeted ray extent the integrator marches, x | y << 16.
 		const glm::uvec2 rays = WeatherRayExtent(target.Width, target.Height);
@@ -1799,7 +1875,7 @@ namespace engine::render {
 			static_cast<uint32_t>(environment.CloudVolume.Shader),
 			rays.x | (rays.y << 16)
 		};
-		uniforms.Eye = Prepared.Uniforms.Eye;
+		uniforms.Eye = Prepared.CameraEye;
 		const glm::vec4 span = WeatherHorizontalSpan(controls, glm::vec3(uniforms.Eye));
 		uniforms.Minimum = {span.x, controls.BaseHeightMetres, span.y, controls.CellSizeMetres};
 		uniforms.Maximum = {span.z, controls.BaseHeightMetres + controls.ThicknessMetres, span.w, 0};
@@ -1989,13 +2065,13 @@ namespace engine::render {
 		current.Key.Height = rays.y;
 		current.Key.CellSizeMetres = environment.Weather.CellSizeMetres;
 		current.Key.DisplacementQ8 = inputs->Time.DisplacementQ8;
-		current.Key.CameraCut = Input.Source && Input.Source->CameraCut;
-		current.ViewProjection = Prepared.Matrices.ViewProjection;
-		current.Eye = glm::vec3(Prepared.Uniforms.Eye);
+		current.Key.CameraCut = Prepared.CameraCut;
+		current.ViewProjection = Prepared.SkyViewProjection;
+		current.Eye = glm::vec3(Prepared.CameraEye);
 		WeatherReconstructionUniforms uniforms;
-		uniforms.ClipToEye = ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye));
+		uniforms.ClipToEye = PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye));
 		uniforms.PreviousViewProjection = history.Accepted.ViewProjection;
-		uniforms.Eye = Prepared.Uniforms.Eye;
+		uniforms.Eye = Prepared.CameraEye;
 		uniforms.PreviousEye = glm::vec4(history.Accepted.Eye, 0);
 		uniforms.Extents = {target.Width, target.Height, rays.x, rays.y};
 		uniforms.CloudDisplacement.w =
@@ -2118,16 +2194,22 @@ namespace engine::render {
 		return recorded;
 	}
 
-	glm::mat4 ClipToEye(const glm::mat4 &viewProjection, const glm::vec3 &eye) {
-		return glm::mat4(glm::inverse(glm::translate(glm::dmat4(viewProjection), glm::dvec3(eye))));
+	glm::vec2 LensMiddle(const glm::mat4 &viewProjection) {
+		const glm::dmat4 rows = glm::transpose(glm::dmat4(viewProjection));
+		const glm::dvec3 ahead(rows[3]);
+		const double along = glm::dot(ahead, ahead);
+		if (along < 1e-12) return glm::vec2{0.0f};
+		return glm::vec2(
+			glm::dvec2(glm::dot(glm::dvec3(rows[0]), ahead), glm::dot(glm::dvec3(rows[1]), ahead)) / along
+		);
 	}
 
 	SkyUniforms SkyUniformsOf(
-		const PbrUniforms &pass, const glm::mat4 &clipToEye, const scene::StarsEffect &stars, double seconds
+		const PbrUniforms &pass, const PassUnclip &clipToEye, const scene::StarsEffect &stars, double seconds
 	) {
 		SkyUniforms sky{
 			.ClipToEye = clipToEye,
-			.LightViewProjection = pass.LightViewProjection,
+			.ClipToScene = clipToEye,
 			.Planes = pass.Planes,
 			.Target = pass.Target,
 			.Direction = pass.Direction,
@@ -2139,6 +2221,7 @@ namespace engine::render {
 			.FogColour = pass.FogColour,
 			.Fog = pass.Fog,
 			.Shadow = pass.Shadow,
+			.Crowns = pass.Crowns,
 		};
 		if (!stars.Enabled) return sky;
 		sky.StarShape = {stars.Density, stars.Size, stars.Brightness, std::bit_cast<float>(stars.Seed)};
@@ -2201,12 +2284,14 @@ namespace engine::render {
 		};
 		SkyUniforms sky = SkyUniformsOf(
 			Prepared.Uniforms,
-			ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye)),
+			PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
 			State->Stars,
 			State->AnimationSeconds
 		);
 		// The shader has no use for the fog's own range. X and Y are the edge fade,
 		// and W is one to draw the sky behind everything, two to leave it empty.
+		sky.ClipToScene =
+			PassUnclip::OfScene(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.CameraEye));
 		const glm::vec2 fade = Input.Source != nullptr ? Input.Source->EdgeFade : glm::vec2(0.0f);
 		sky.Fog = {fade, 0.0f, empty ? 2.0f : 1.0f};
 		Fullscreen(
@@ -2245,7 +2330,8 @@ namespace engine::render {
 		// names, not the possibly larger target.
 		const uint32_t sceneWidth = std::min(Prepared.SceneWidth, target.Width);
 		const uint32_t sceneHeight = std::min(Prepared.SceneHeight, target.Height);
-		if (!State->EnsureFogMedium(*Prepared.Pbr, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2)) return false;
+		if (!State->EnsureNodeImage(Prepared.Pbr->FogMedium, (sceneWidth + 1) / 2, (sceneHeight + 1) / 2))
+			return false;
 		const auto &medium = Prepared.Pbr->FogMedium;
 		ReadLocalShadows(context);
 		EnterNamedPass(context.Name);
@@ -2408,46 +2494,10 @@ namespace engine::render {
 		return true;
 	}
 
-	bool ViewRecording::RecordNodeBloom(const graph::RunContext &context) {
-		if (context.Reads.size() != 1 || context.Writes.size() != 1) return false;
-		const Impl::NamedTexture source = GraphTexture(context.Reads.front(), context, false);
-		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
-		if (!source.IsValid() || !target.IsValid() || !HoldsLight(source.Format) ||
-			!HoldsLight(target.Format) || source.Width != target.Width || source.Height != target.Height)
-			return false;
-
-		if (State->BloomIntensity <= 0.0f || State->BloomRadius <= 0.0f)
-			return ClearImage(context.Name, target, SDL_FColor{});
-		if (!State->EnsureFullscreen(State->BloomPipeline, "bloom.frag", 1, 1, std::array{target.Format}))
-			return false;
-
-		const BloomUniforms uniforms{
-			.Settings = glm::vec4{State->BloomIntensity, State->BloomThreshold, State->BloomRadius, 0.0f},
-			.Target = glm::vec4{
-				static_cast<float>(target.Width),
-				static_cast<float>(target.Height),
-				1.0f / static_cast<float>(target.Width),
-				1.0f / static_cast<float>(target.Height),
-			},
-		};
-		const std::array bindings{SDL_GPUTextureSamplerBinding{source.Texture, Live.Sampler}};
-		Fullscreen(
-			context.Name,
-			State->BloomPipeline,
-			target,
-			bindings,
-			nullptr,
-			nullptr,
-			SDL_FColor{},
-			&uniforms,
-			sizeof(uniforms)
-		);
-		return true;
-	}
-
 	bool ViewRecording::RecordNodeDof(const graph::RunContext &context) {
 		if (context.Reads.size() != 2 || context.Writes.size() != 1) return false;
-		Live.Activity.DepthOfField = State->DepthOfFieldIntensity > 0.0f && State->DepthOfFieldRadius > 0.0f;
+		Live.Activity.DepthOfField = GraphEnabled(core::Name("dof")) && State->DepthOfFieldIntensity > 0.0f &&
+									 State->DepthOfFieldRadius > 0.0f;
 		if (!Live.Activity.DepthOfField) return PublishIdentity(context, context.Reads[0], context.Writes[0]);
 		if (Live.Sampler == nullptr && !State->EnsureSurfaceSampler()) return false;
 		Live.Sampler = State->SurfaceSampler;
@@ -2456,7 +2506,7 @@ namespace engine::render {
 		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
 		if (!colour.IsValid() || !depth.IsValid() || !target.IsValid() || !HoldsLight(colour.Format) ||
 			!HoldsDistance(depth.Format) || !HoldsLight(target.Format) || colour.Width != target.Width ||
-			colour.Height != target.Height || depth.Width != target.Width || depth.Height != target.Height)
+			colour.Height != target.Height || !DepthServes(depth, target))
 			return false;
 		if (!State->EnsureFullscreen(
 				State->DepthOfFieldPipeline, "dof.frag", 2, 1, std::array{target.Format}
@@ -2506,7 +2556,7 @@ namespace engine::render {
 		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
 		if (!source.IsValid() || !depth.IsValid() || !target.IsValid() || !HoldsLight(source.Format) ||
 			!HoldsDistance(depth.Format) || !HoldsLight(target.Format) || source.Width != target.Width ||
-			source.Height != target.Height || depth.Width != target.Width || depth.Height != target.Height)
+			source.Height != target.Height || !DepthServes(depth, target))
 			return false;
 
 		if (!State->EnsureFullscreen(
@@ -2552,6 +2602,12 @@ namespace engine::render {
 		return true;
 	}
 
+	const Renderer::Impl::PostProcessVariant *ViewRecording::GradeOfWorld() const {
+		if (Prepared.Refuses(scene::RenderFeature::PostProcessing)) return nullptr;
+		const auto found = State->PostProcessPipelines.find(State->ShaderOwnerOf(*Input.Source, {}).Id());
+		return found != State->PostProcessPipelines.end() ? &found->second : nullptr;
+	}
+
 	bool ViewRecording::RecordNodeTonemap(const graph::RunContext &context) {
 		if (context.Reads.empty()) return false;
 		const auto source = GraphTexture(context.Reads.front(), context, false);
@@ -2566,18 +2622,23 @@ namespace engine::render {
 		}
 		if (!target.IsValid()) return false;
 		// Portal previews retain their plain tonemap; this grade belongs to the view.
-		const auto postprocess =
-			State->PostProcessPipelines.find(State->ShaderOwnerOf(*Input.Source, {}).Id());
-		if (postprocess != State->PostProcessPipelines.end()) {
+		if (const auto *const grade = GradeOfWorld()) {
 			const std::array bindings{SDL_GPUTextureSamplerBinding{source.Texture, Live.Sampler}};
 			Fullscreen(
 				context.Name,
-				postprocess->second.Pipeline,
+				grade->Pipeline,
 				target,
 				bindings,
 				nullptr,
 				nullptr,
-				Live.ColourTarget.clear_color
+				Live.ColourTarget.clear_color,
+				nullptr,
+				0,
+				nullptr,
+				nullptr,
+				nullptr,
+				// The near plane of a scene, which a `ShaderScript` reads as 0.
+				1.0f
 			);
 		} else {
 			const Impl::NamedTexture bloom = context.Reads.size() > 1
@@ -2588,7 +2649,7 @@ namespace engine::render {
 			const BloomUniforms uniforms{
 				.Settings =
 					glm::vec4{
-						useBloom ? State->BloomIntensity : 0.0f,
+						useBloom ? BloomStrength() : 0.0f,
 						State->BloomThreshold,
 						State->BloomRadius,
 						0.0f,
@@ -2641,17 +2702,7 @@ namespace engine::render {
 		const Impl::NamedTexture image = ReadPort(context, core::Name("colour"));
 		const Impl::NamedTexture depth = ReadPort(context, core::Name("depth"));
 		if (!image.IsValid() || !depth.IsValid()) return true;
-		// A plane the document leaves out reads as the fallback texture.
-		const auto surface = [&](const char *port) {
-			const Impl::NamedTexture plane = ReadPort(context, core::Name(port));
-			return plane.IsValid() ? plane.Texture : State->FallbackTexture;
-		};
-		SDL_GPUTexture *const normal = surface("normal");
-		SDL_GPUTexture *const albedo = surface("albedo");
-		SDL_GPUTexture *const emissive = surface("emissive");
-		const uint32_t width = image.Width, height = image.Height;
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
-		SDL_GPUSampler *const sampler = Live.Sampler;
 		const size_t count =
 			std::min(Prepared.CurrentLighting.PassCount, Prepared.CurrentLighting.Passes.size());
 		// Named images belong to the frame: its first pass starts them over.
@@ -2671,20 +2722,79 @@ namespace engine::render {
 			}
 			return false;
 		};
-		struct Run {
-			const scene::ResolvedPass *Pass;
-			const Impl::PassVariant *Variant;
-		};
-		std::vector<Run> runs;
+		// What stays with the screen waits for the upscaler, if one is still to run on
+		// this image: its history would drag such a thing along with the world behind.
+		const TemporalView *const temporal = Prepared.Temporal;
+		const bool upscaled = temporal != nullptr && Prepared.Pipeline->Upscale.Temporal &&
+							  temporal->KeptPhase != temporal->Phase && image.Width == Prepared.SceneWidth &&
+							  image.Height == Prepared.SceneHeight;
+		std::vector<RecordingState::AuthoredPass> runs;
+		const size_t waiting = Live.LatePasses.size();
 		for (size_t index = 0; index < count; ++index) {
 			const scene::ResolvedPass &pass = Prepared.CurrentLighting.Passes[index];
 			if (pass.Stage != stage) continue;
 			const auto found = State->PassPipelines.find(Impl::ShaderVariantKey(pass.Shader, owner));
 			if (found != State->PassPipelines.end() && drawn(pass.Demand))
-				runs.push_back({&pass, &found->second});
+				(upscaled && pass.ScreenFixed ? Live.LatePasses : runs).push_back({&pass, &found->second});
 		}
-		if (runs.empty()) return true;
+		// A plane the document leaves out reads as the fallback texture.
+		const PassSurfaces surfaces{
+			depth,
+			ReadPort(context, core::Name("normal")),
+			ReadPort(context, core::Name("albedo")),
+			ReadPort(context, core::Name("emissive"))
+		};
+		if (Live.LatePasses.size() > waiting && !KeepPassSurfaces(context, surfaces)) return false;
+		return runs.empty() || DrawAuthoredPasses(context, runs, image, surfaces, false);
+	}
+
+	bool ViewRecording::KeepPassSurfaces(const graph::RunContext &context, const PassSurfaces &surfaces) {
+		LatePassImages &late = Prepared.Temporal->Late;
+		for (const auto &[from, into] :
+			 {std::pair(&surfaces.Depth, &late.Depth),
+			  {&surfaces.Normal, &late.Normal},
+			  {&surfaces.Albedo, &late.Albedo},
+			  {&surfaces.Emissive, &late.Emissive}}) {
+			if (!from->IsValid()) continue;
+			if (!State->Temporal->Ensure(*into, from->Width, from->Height, from->Format, false, false) ||
+				!CopyImage(context.Name, *from, {into->Texture, into->Width, into->Height, into->Format}))
+				return false;
+		}
+		return true;
+	}
+
+	bool ViewRecording::DrawLatePasses(const graph::RunContext &context, const Impl::NamedTexture &image) {
+		LatePassImages &late = Prepared.Temporal->Late;
+		if (Live.LatePasses.empty()) {
+			if (late.Colour.Texture != nullptr) State->Temporal->ReleaseLate(*Prepared.Temporal);
+			return true;
+		}
+		const auto held = [](const TemporalImage &kept) {
+			return Impl::NamedTexture{kept.Texture, kept.Width, kept.Height, kept.Format};
+		};
+		return DrawAuthoredPasses(
+			context,
+			Live.LatePasses,
+			image,
+			{held(late.Depth), held(late.Normal), held(late.Albedo), held(late.Emissive)},
+			true
+		);
+	}
+
+	bool ViewRecording::DrawAuthoredPasses(
+		const graph::RunContext &context,
+		std::span<const RecordingState::AuthoredPass> passes,
+		const Impl::NamedTexture &image,
+		const PassSurfaces &surfaces,
+		bool late
+	) {
 		ENGINE_PROFILE_CAT("authored passes", core::ProfileCategory::Render);
+		const auto plane = [&](const Impl::NamedTexture &surface) {
+			return surface.IsValid() ? surface.Texture : State->FallbackTexture;
+		};
+		const uint32_t width = image.Width, height = image.Height;
+		Impl::PbrSlot &pbr = *Prepared.Pbr;
+		SDL_GPUSampler *const sampler = Live.Sampler;
 		InvalidateBackgroundTexture(image.Texture, context.Kind);
 		// Pass images are kept at the lit size; a stage over a larger scene
 		// image is sampled into them.
@@ -2707,6 +2817,15 @@ namespace engine::render {
 		};
 		for (SDL_GPUTexture **texture : {&pbr.PassColour, &pbr.PassScratch[0], &pbr.PassScratch[1]})
 			if (!make(*texture)) return true;
+		// What `Colour` reads. Over the upscaled picture it is as large as that one.
+		Impl::NamedTexture before{
+			pbr.PassColour, litWidth, litHeight, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+		};
+		if (late) {
+			TemporalImage &kept = Prepared.Temporal->Late.Colour;
+			if (!State->Temporal->Ensure(kept, width, height, before.Format, true, false)) return false;
+			before = {kept.Texture, width, height, kept.Format};
+		}
 		struct PassUniforms {
 			glm::vec4 Target;
 			glm::vec4 Scale;
@@ -2727,18 +2846,18 @@ namespace engine::render {
 		bool colourCurrent = false;
 		size_t previous = 0;
 		bool havePrevious = false;
-		for (const Run &run : runs) {
+		for (const RecordingState::AuthoredPass &run : passes) {
 			if (!colourCurrent) {
 				SDL_GPUBlitInfo copy{};
 				copy.source.texture = image.Texture;
 				copy.source.w = width;
 				copy.source.h = height;
-				copy.destination.texture = pbr.PassColour;
-				copy.destination.w = litWidth;
-				copy.destination.h = litHeight;
+				copy.destination.texture = before.Texture;
+				copy.destination.w = before.Width;
+				copy.destination.h = before.Height;
 				copy.load_op = SDL_GPU_LOADOP_DONT_CARE;
-				copy.filter =
-					width == litWidth && height == litHeight ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR;
+				copy.filter = width == before.Width && height == before.Height ? SDL_GPU_FILTER_NEAREST
+																			   : SDL_GPU_FILTER_LINEAR;
 				SDL_BlitGPUTexture(Live.Command, &copy);
 				colourCurrent = true;
 			}
@@ -2784,12 +2903,12 @@ namespace engine::render {
 										   : output != nullptr ? output->Texture
 															   : pbr.PassScratch[next];
 			const SDL_GPUTextureSamplerBinding bindings[]{
-				{pbr.PassColour, sampler},
+				{before.Texture, sampler},
 				{havePrevious ? pbr.PassScratch[previous] : State->FallbackTexture, sampler},
-				{depth.Texture, sampler},
-				{normal, sampler},
-				{albedo, sampler},
-				{emissive, sampler},
+				{surfaces.Depth.Texture, sampler},
+				{plane(surfaces.Normal), sampler},
+				{plane(surfaces.Albedo), sampler},
+				{plane(surfaces.Emissive), sampler},
 				{images[0], sampler},
 				{images[1], sampler},
 				{images[2], sampler},

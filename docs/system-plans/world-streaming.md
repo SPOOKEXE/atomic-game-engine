@@ -164,6 +164,11 @@ Decisions the build made that the sections below leave open:
   becomes, so a split and a merge give back what was there. A merge of cells set
   differently is refused. It is one undo step, and a world that was baked is
   baked again after it.
+- Bake proxies makes a coarse mesh of every cell and of every block of 64, which a
+  viewer sees while the cells are not loaded (`docs/engine/HLOD.md`). Only what
+  changed is made again, it is one undo step, and a box beside the button shows
+  the proxies in the edit view. Validate counts the cells that look different from
+  theirs. Split and Merge take them away and bake new ones.
 - A bake and a publish first save the script tabs that are open. One that cannot
   be saved stops them.
 - Rebake reads the tree once and then writes every cell's bundle over several
@@ -351,6 +356,62 @@ parts around the spawn.
 They are back before the first rows are sent, so the player cannot tell.
 
 Not measured: device memory by itself, and GPU residency by cell.
+
+### Not built: fading in the parts of a cell
+
+When a cell arrives, its proxy is thinned out over `PlaceholderFade` seconds and its
+parts are there from the first frame. Fading the parts too was tried on 2026-12-24
+and left out. The step is the largest change from one frame to the next in any
+square of 16 by 16 pixels, of 255, at 1280 by 720, in the wood of
+`StreamedLandRender.cpp` while the ring grows by two cells:
+
+| What fades | Step |
+|---|---|
+| Nothing, the proxy goes at once | 23.1 |
+| The proxy, as today | 19.9 |
+| The proxy and at most 512 parts, all cells together | 19.9 |
+| The same, and the other parts appear when the fade ends | 120.9 |
+| The proxy and every part | 8.2 |
+| No proxies at all | 123.0 |
+
+Four cells arrive in each tick, 67 in 17 ticks, with 3,160 parts. When the
+ring starts to grow, the cells of the first filling still hold 452 of the 512. So 43 of
+the 67 get no part that fades, and the worst square belongs to one of those. Holding their parts back is
+worse, because the proxy thins out to nothing meanwhile.
+
+With no limit up to 1,906 parts fade together in that test, whose ticks are a twentieth of
+a second. A world with 60 ticks a second and as many cells in each reaches about 5,700.
+
+No limit at all costs too much, because `LocalReveal` is written for each part in each
+frame, and each write makes the renderer pack and send that row again. The extra time on
+the CPU in each frame while parts fade, with the renderer, the scene and the ECS at `-O2`,
+the rest at `-O0`, and a load average of up to 47, so read the ratios:
+
+| Parts fading | Extra time |
+|---|---|
+| 256 | 0.11 ms |
+| 1,024 | 0.67 ms |
+| 4,096 | 3.5 ms |
+| 16,384 | 14.5 ms |
+| 65,536 | 64 ms |
+
+Draw calls stay the same, 9 at rest and 9 while fading.
+
+The way to do it is to write a part once when its fade starts and once when it ends:
+
+1. `GpuInstance::LabelReserved` is a spare word. It holds the time the fade starts,
+   its length and its direction. 0 is no fade.
+2. The view's block gets the clock the start was taken from. No vertex shader that
+   draws parts reads a clock today.
+3. `InstanceAppearance` in `instance.glsl` works the share out and puts it into the top
+   five bits of the word it answers. Every pass that draws a part takes the word from
+   there, so `RevealHides` and the surface shaders stay as they are.
+4. The impostors leave out a part whose `Reveal` is not whole (`PartImpostors.cpp`), so
+   they have to ask about the fade as well.
+5. Two views of one frame, such as a mirror and the eye, have to read the same clock, or
+   the shares of proxy and part stop making one whole.
+
+The steps are read off the code and not tried.
 
 This document does not introduce a second world model beside `world::Universe`, a
 second asset cache beside `delivery`, or a second replication protocol.

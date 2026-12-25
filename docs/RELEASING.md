@@ -176,6 +176,11 @@ copied on its own dies with `could not open .../Rings.luau`.
 `client` and `studio`. `assets/panels/` is deliberately not copied because
 nothing loads it yet.
 
+**Demo assets.** `<build>/assets/demoassets` goes to `assets/demoassets` at the
+archive's root, once for all programs, and into each AppImage at `usr/assets`. A
+program finds it beside its own folder. One taken out of the archive alone runs,
+and the demos that need [demo assets](engine/DEMO_ASSETS.md) show markers.
+
 **Debug information is stripped.** `--strip-debug` (`-S` on macOS; a
 PE-aware `x86_64-w64-mingw32-strip` for a cross-built Windows tree), so
 `.symtab` survives and a backtrace still names functions. No debug archive is

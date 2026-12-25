@@ -4,9 +4,15 @@
 #include "PartInternal.hpp"
 
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/characters/Faces.hpp>
+#include <engine/scene/characters/MotionMatching.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
+#include <engine/scene/characters/Retargeting.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
+#include <engine/scene/devices/VirtualDevices.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
@@ -42,7 +48,11 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc FOG_EFFECT_PROPERTY_DOCS[] = {
 			{"Color", "Fog colour at full strength."},
 			{"Start", "Camera distance where fog begins, in metres."},
-			{"End", "Camera distance where fog reaches full strength, in metres."},
+			{"End",
+			 "Camera distance where fog reaches full strength, in metres. Unused with a HazeDistance."},
+			{"HazeDistance",
+			 "Metres of haze, as air has: past Start it takes 63 percent of what is left of a thing's colour "
+			 "every so many metres and never all of it. 0 fades in a line up to End."},
 			{"Enabled", "Whether this effect applies; the first one under Lighting wins even when off."},
 		};
 
@@ -495,6 +505,19 @@ namespace engine::scene {
 				swipes[index] = Describe(static_cast<SwipeDirection>(index));
 			}
 			ecs::EnumTable::Register("SwipeDirection", swipes);
+
+			// The names `VirtualDeviceService` takes and answers with.
+			const auto describe = []<class Enum>(Enum) {
+				std::array<std::string_view, static_cast<size_t>(Enum::Count)> names{};
+				for (size_t index = 0; index < names.size(); index++) {
+					names[index] = Describe(static_cast<Enum>(index));
+				}
+				return names;
+			};
+			ecs::EnumTable::Register("VirtualDeviceDefinitions", describe(VirtualDeviceMultiplicity{}));
+			ecs::EnumTable::Register("VirtualDeviceValueType", describe(VirtualDeviceValueType{}));
+			ecs::EnumTable::Register("VirtualDeviceStatus", describe(VirtualDeviceStatus{}));
+
 			ecs::EnumTable::Register(
 				"PreferredInput", std::array<std::string_view, 3>{"KeyboardAndMouse", "Gamepad", "Touch"}
 			);
@@ -530,6 +553,9 @@ namespace engine::scene {
 				std::array<std::string_view, 7>{
 					"Fixed", "Attach", "Watch", "Track", "Follow", "Custom", "Scriptable"
 				}
+			);
+			ecs::EnumTable::Register(
+				"CameraProjection", std::array<std::string_view, 3>{"Perspective", "Orthographic", "Oblique"}
 			);
 			// `Player.CameraMode` and `StarterPlayer.CameraMode`, in
 			// `scene::PlayerCameraMode`'s order.
@@ -724,14 +750,15 @@ namespace engine::scene {
 			const ecs::ClassId cloudComputeClass = ecs::Classes::Register("CloudCompute", instance, cloud);
 			ecs::Classes::Alias("Clouds", cloudComputeClass);
 			ecs::Classes::Alias("CloudProcedural", cloudComputeClass);
-			// Shadows are their own piece, authored as a child of the cloud that
-			// draws a weather field (a `CloudCompute` linked through `Source`, or
-			// the `WeatherCompute` itself), so they can be switched off or removed
-			// without touching the cloud. They replace that weather's own shadow
-			// settings.
+			// `FoldCloudShadows` moves the settings of this child to the cloud.
 			const std::array cloudShadows{ecs::Components::Of<CloudShadows>()};
 			const ecs::ClassId cloudShadowsClass =
 				ecs::Classes::Register("CloudShadows", instance, cloudShadows);
+			ecs::Classes::Retire(
+				cloudShadowsClass,
+				"Kept for old saves and scripts. Use ShadowsEnabled, ShadowStrength, ShadowDistanceMetres, "
+				"ShadowResolution, ShadowCascades and ShadowUpdateSeconds of CloudCompute."
+			);
 
 			const std::array volume{ecs::Components::Of<Volume>(), ecs::Components::Of<VolumeSource>()};
 			const ecs::ClassId volumeClass = ecs::Classes::Register("Volume", pvInstance, volume);
@@ -958,6 +985,9 @@ namespace engine::scene {
 			ecs::Classes::Property<&FogEffect::Color>(fogEffect, "Color");
 			ecs::Classes::Property<&FogEffect::Start>(fogEffect, "Start");
 			ecs::Classes::Property<&FogEffect::End>(fogEffect, "End");
+			ecs::Classes::ClampedProperty<&FogEffect::HazeDistance, 0.0f, MAXIMUM_HAZE_DISTANCE>(
+				fogEffect, "HazeDistance"
+			);
 			ecs::Classes::Property<&FogEffect::Enabled>(fogEffect, "Enabled");
 			ecs::Classes::Document(bloomEffect, BLOOM_EFFECT_PROPERTY_DOCS);
 			ecs::Classes::Document(depthOfFieldEffect, DEPTH_OF_FIELD_EFFECT_PROPERTY_DOCS);
@@ -967,7 +997,7 @@ namespace engine::scene {
 				TagDeclaredProperties(effect, core::Name("Rendering"));
 				TagProperty(effect, "Enabled", "Behavior");
 			}
-			for (const std::string_view property : {"Color", "Start", "End"})
+			for (const std::string_view property : {"Color", "Start", "End", "HazeDistance"})
 				TagProperty(fogEffect, property, "Lighting");
 
 			// Append new classes so existing authored class ids retain their order.
@@ -1034,6 +1064,13 @@ namespace engine::scene {
 			TagProperty(weatherVortex, "Enabled", "Behavior");
 			// Plants held as batches. Appended to keep existing class ids.
 			RegisterFoliageClasses(instance, pvInstance);
+			// Water bodies. Appended to keep existing class ids.
+			RegisterWaterClasses(pvInstance, instance);
+			// Motion matching, retargeting, faces and feet. Appended likewise.
+			RegisterMotionMatchingClasses(instance, trackClass);
+			RegisterRetargetingClasses(instance);
+			RegisterFaceClasses(instance);
+			RegisterFootLockClasses(instance);
 
 			return part;
 		}

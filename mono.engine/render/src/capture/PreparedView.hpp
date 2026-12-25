@@ -17,6 +17,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/content/RenderFeatures.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -29,6 +30,8 @@
 #include <type_traits>
 
 namespace engine::render {
+	struct TemporalView;
+
 	// Room for `N` entries that are written before they are read, up to a count
 	// kept beside it. Left unconstructed: a `PreparedView` is made for every view
 	// of every frame, and constructing 2,048 accepted views, each with an
@@ -89,11 +92,23 @@ namespace engine::render {
 		// Where the world goes. `SceneWidth`/`SceneHeight` is the rectangle the
 		// world fills; `TargetWidth`/`TargetHeight` is the attachment holding
 		// it, which is block-rounded and usually bigger. See `SCENE_TARGET_BLOCK`.
+		//
+		// `OutputWidth`/`OutputHeight` is what the view shows. It is the same as the
+		// scene's until an `upscale` node draws the scene smaller, and then every
+		// pass after that node works at this size. See `graph::ResourceDesc::ViewScale`.
 		bool Offscreen = false;
 		uint32_t SceneWidth = 0;
 		uint32_t SceneHeight = 0;
+		uint32_t OutputWidth = 0;
+		uint32_t OutputHeight = 0;
 		uint32_t TargetWidth = 0;
 		uint32_t TargetHeight = 0;
+
+		// What the world and the camera refuse to be drawn with. See `RefusedRenderFeatures`.
+		uint32_t RefusedFeatures = 0;
+		bool Refuses(scene::RenderFeature feature) const {
+			return (RefusedFeatures & scene::FeatureBit(feature)) != 0;
+		}
 
 		// The camera every projection in this frame is built from.
 		// arch-waiver ecs-copy: the camera this recording was built from, held so
@@ -101,13 +116,38 @@ namespace engine::render {
 		scene::Camera DrawCamera;
 		scene::CameraMatrices Matrices;
 		scene::CameraMatrices BehaviourMatrices;
+		// `Matrices` before a temporal upscale's jitter: the camera of everything
+		// drawn over the finished scene, and of any comparison between frames.
+		scene::CameraMatrices OutputMatrices;
+		// What this view remembers from the last frame, or null when its pipeline
+		// asks for nothing; see `UpscalePlan::History`.
+		TemporalView *Temporal = nullptr;
+		// Whether the last picture says nothing about this one: the caller says so, or the
+		// lens jumped. See `IsLensCut`.
+		bool CameraCut = false;
+		// What the sky and the weather are seen through. The view's own matrix, except
+		// that parallel rays all meet one point of a sky, so a view with those looks at
+		// it through its camera's field of view.
+		glm::mat4 SkyViewProjection{1.0f};
+		// The camera's position. `Uniforms.Eye` is the viewer's.
+		glm::vec4 CameraEye{0.0f, 0.0f, 0.0f, 1.0f};
+		// The middle of what the view looks at closely, for maps drawn around it: the
+		// camera, or for parallel rays where the middle one passes through the world.
+		core::Vector3 Focus;
 		// The directional shadow fit. In a large world it is the near cascade,
 		// focused on the eye; see `graph::DirectionalShadowDomain`.
 		glm::mat4 LightViewProjection{1.0f};
 		// The whole-world far cascade, drawn into the beam atlas and read beyond
 		// the near map's edge. Only meaningful while `SunCascade` is set.
 		glm::mat4 FarLightViewProjection{1.0f};
+		// Around the eye like the near one and `SUN_MIDDLE_REACH` wide each way. Only
+		// meaningful while `SunMiddle` is set, in a world whose far map is coarser.
+		glm::mat4 MiddleLightViewProjection{1.0f};
 		bool SunCascade = false;
+		bool SunMiddle = false;
+		// Rays shade everything opaque, so the wide maps hold plants alone. What
+		// still reads the maps, such as glass, keeps the near one whole.
+		bool SunTraced = false;
 		core::AABB DirectionalShadowBounds;
 
 		// The draw list after `scene::KeepLoaded`.

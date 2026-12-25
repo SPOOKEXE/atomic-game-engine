@@ -8,6 +8,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
 #include <engine/imagegraph/Document.hpp>
+#include <engine/imagegraph/Histogram.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <array>
@@ -174,6 +175,15 @@ namespace studio {
 		std::array<engine::core::Name, 2> PreviewNames;
 		// Preview texture currently selected for display.
 		size_t PreviewSlot = 0;
+		// Histogram of one node's input, kept until the graph or its sources change.
+		struct Measurement {
+			// Node whose first input was measured; empty before the first one.
+			std::string Node;
+			// Graph and source state the numbers belong to.
+			std::string Attempt;
+			uint64_t SourceRevision = 0;
+			engine::imagegraph::Histogram Values;
+		} Measured;
 	};
 	// Borrowed host texture and dimensions for the latest rendered preview.
 	struct ImageComposerPreview {
@@ -355,6 +365,14 @@ namespace studio {
 	// A refused edit keeps the last good preview; export still refuses stale pixels.
 	// Evaluates the current graph and updates the preview using the available host path.
 	bool RefreshImageComposer(ImageComposerState &state, const ImageComposerHost &host);
+	// Counts the values entering a node through its first input, on the CPU. The result stays in
+	// `Measured`. A failure goes to `Error` and leaves the last measurement in place.
+	bool MeasureImageComposerInput(
+		ImageComposerState &state, const ImageComposerHost &host, std::string_view node
+	);
+	// Measures a levels node's input and sets its input range to it, as one undo point.
+	bool
+	FitImageComposerLevels(ImageComposerState &state, const ImageComposerHost &host, std::string_view node);
 	// Opens and decodes an image graph project from disk.
 	bool OpenImageComposerProject(ImageComposerState &state, const std::filesystem::path &path);
 	// Writes the current image graph project to disk.

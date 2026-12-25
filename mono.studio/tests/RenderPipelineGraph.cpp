@@ -1,5 +1,6 @@
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "RenderPipelinePrecision.hpp"
+#include "RenderPipelineRecursion.hpp"
 
 #include <engine/core/Paths.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
@@ -295,7 +296,7 @@ TEST_CASE(
 	}
 
 	SECTION("a subgraph keeps its boundary through a canvas save") {
-		const PipelineDocument *basis = BuiltinSubgraph(engine::core::Name("engine.post"));
+		const PipelineDocument *basis = BuiltinSubgraph(engine::core::Name("engine.image"));
 		REQUIRE(basis != nullptr);
 		ang::Graph canvas;
 		std::string error;
@@ -968,7 +969,7 @@ TEST_CASE(
 		CHECK(timeline.Latest()->Samples.size() == 3);
 
 		// Inside a composite the same frame nodes are the canvas's own.
-		const PipelineDocument &inside = *BuiltinSubgraph(engine::core::Name("engine.post"));
+		const PipelineDocument &inside = *BuiltinSubgraph(engine::core::Name("engine.image"));
 		ang::Graph opened;
 		REQUIRE(studio::LoadRenderPipelineGraph(inside, opened, error));
 		PipelineDocument shown;
@@ -980,6 +981,79 @@ TEST_CASE(
 		CHECK(entry("bloom").Milliseconds == 0.5);
 		CHECK(plan.Find("ssao") < 0);
 		CHECK(timeline.Latest()->Samples.size() == 3);
+	}
+
+	SECTION("inner views are drawn over the nodes that take them, with their limits") {
+		using engine::core::Name;
+		PipelineDocument basis = DefaultPbrDocument();
+		const auto set = [&](const char *node, const char *key, const char *value) {
+			basis.Record({.Kind = EditKind::Set, .Name = Name(node), .Key = Name(key), .Value = value});
+		};
+		const auto traced = [&](const PipelineDocument &document, ang::Graph &canvas) {
+			std::string error;
+			REQUIRE(studio::LoadRenderPipelineGraph(document, canvas, error));
+			PipelineDocument saved;
+			studio::RenderPipelineNames names;
+			const studio::RenderPipelineCatalogue &catalogue = studio::BuiltinRenderPipelineCatalogue();
+			REQUIRE(studio::SaveRenderPipelineGraph(canvas, document, saved, error, catalogue, &names));
+			studio::RenderPipelineTrace trace;
+			REQUIRE(studio::TraceRenderPipeline(saved, {}, saved, canvas, names, catalogue, trace, error));
+			return trace;
+		};
+		// Every edge of the canvas, as its label, with the node it is drawn on.
+		const auto edges = [&](const studio::RenderPipelineTrace &trace, const ang::Graph &canvas) {
+			std::vector<std::string> labels;
+			for (const ang::NodeInstance &node : canvas.Nodes())
+				for (const studio::RenderRecursionEdge &edge : studio::RenderRecursionEdges(trace, node.Id))
+					labels.push_back(
+						std::string(edge.Node.Text()) + ": " + studio::RenderRecursionLabel(edge)
+					);
+			std::sort(labels.begin(), labels.end());
+			return labels;
+		};
+		ang::Graph plain;
+		CHECK(
+			edges(traced(basis, plain), plain) ==
+			std::vector<std::string>{"surface-capture: mirror  world depth", "wormholes: doorway"}
+		);
+
+		set("surface-capture", "recursion.mirror.depth", "2");
+		set("surface-capture", "recursion.mirror.scale", "0.5");
+		set("surface-capture", "recursion.portal.budget", "1.5");
+		set("wormholes", "recursion.doorway.graph", "Inner");
+		ang::Graph canvas;
+		const studio::RenderPipelineTrace trace = traced(basis, canvas);
+		CHECK(
+			edges(trace, canvas) == std::vector<std::string>{
+										"surface-capture: mirror  2 deep  0.5x",
+										"surface-capture: portal  1.5 MP",
+										"wormholes: doorway  Inner"
+									}
+		);
+
+		// One label and an arrow of five lines for each, above the node, at any zoom.
+		engine::angview::View view(canvas, studio::BuiltinRenderPipelineCatalogue().Types());
+		view.SetViewport({1280, 720});
+		for (const float zoom : {1.0f, 0.5f}) {
+			view.SetPanZoom({40, 60}, zoom);
+			engine::angview::DrawList list;
+			studio::PaintRenderRecursion(list, view.Geometry(), view, trace);
+			size_t lines = 0, labels = 0;
+			for (const engine::angview::DrawCommand &command : list) {
+				lines += command.Kind == engine::angview::DrawKind::Line;
+				if (command.Kind != engine::angview::DrawKind::Text) continue;
+				++labels;
+				const engine::core::Vector2 at = view.ToGraph(command.A);
+				bool above = false;
+				for (const engine::angview::NodeLayout &node : view.Geometry().Nodes())
+					above |= at.X > node.Bounds.Min.X && at.X < node.Bounds.Max.X &&
+							 at.Y < node.Bounds.Min.Y && at.Y > node.Bounds.Min.Y - 40;
+				CHECK(above);
+				CHECK(command.B.X > 0);
+			}
+			CHECK(labels == 3);
+			CHECK(lines == 15);
+		}
 	}
 
 	SECTION("effect passes are found again only when the set or the profile changed") {

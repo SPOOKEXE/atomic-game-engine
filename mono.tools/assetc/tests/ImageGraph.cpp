@@ -40,7 +40,7 @@ namespace {
 			assetc::Settings settings;
 			settings.Input = Root / "in";
 			settings.Output = Root / "out";
-			settings.Only = "sprite.imagegraph";
+			settings.Only = {"sprite.imagegraph"};
 			settings.Mipmaps = false;
 			return settings;
 		}
@@ -452,12 +452,16 @@ TEST_CASE(
 	CHECK(Bytes(settings.Output / "sprite.aimagegraph") == before);
 	Project(settings.Input / "sprite.imagegraph");
 	engine::imagegraph::Document document;
-	REQUIRE(assetc::ReadImageGraphProject(settings.Input, settings.Input / settings.Only, document, failure));
+	REQUIRE(
+		assetc::ReadImageGraphProject(
+			settings.Input, settings.Input / settings.Only.front(), document, failure
+		)
+	);
 	engine::bake::CookedImageGraph cooked;
 	REQUIRE(
 		assetc::CookImageGraphProject(
 			settings.Input,
-			settings.Input / settings.Only,
+			settings.Input / settings.Only.front(),
 			document,
 			"sprite.aimagegraph",
 			settings.Content,
@@ -546,7 +550,7 @@ TEST_CASE("Explicit linear graph outputs can bake and bind numeric material maps
 	engine::imagegraph::Diagnostic diagnostic;
 	std::string project;
 	REQUIRE(engine::imagegraph::Write(graph, project, diagnostic));
-	Text(settings.Input / settings.Only, project);
+	Text(settings.Input / settings.Only.front(), project);
 	Text(settings.Input / "material.mat", "normal = sprite.imagegraph\n");
 	REQUIRE(Bake(settings).Failures == 0);
 	const auto encoded = Bytes(settings.Output / "sprite.atex");

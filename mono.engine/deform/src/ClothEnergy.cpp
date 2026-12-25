@@ -8,9 +8,9 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 
 #include <algorithm>
@@ -25,7 +25,11 @@ namespace engine::deform::detail {
 		const scene::RigidBody *rigid = store.Get<scene::RigidBody>(part);
 		if (collider != nullptr && rigid != nullptr)
 			body.Mass = double(scene::MassOf(
-				*collider, *rigid, store.Get<scene::PhysicsProperties>(part), scene::CollisionShapesOf(store)
+				*collider,
+				*rigid,
+				store.Get<scene::PhysicsProperties>(part),
+				scene::ColliderShapes(store),
+				part
 			));
 		if (gathered != nullptr && gathered->Turns) body.InverseInertia = InverseInertia(*gathered);
 		const physics::PhysicsWorld *world =

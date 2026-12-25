@@ -1,0 +1,269 @@
+# Vegetation
+
+Plants grown from recipes: trees, shrubs, ferns, grass, flowers, moss, cacti and
+mushrooms, placed where the climate suits them.
+
+## The parts
+
+| Part | Where |
+|---|---|
+| What a species is | a recipe: numbers in JSON, built in or in a `VegetationSpecies` |
+| Where plants may grow | a painted surface mask, or `Workspace.Terrain` |
+| What grows there | a `VegetationLayer` instance: a biome or species, a seed, a climate |
+| The plants themselves | made by each machine near its viewers, never saved or sent |
+
+A saved world holds the recipe and the layer, a few hundred bytes. Every machine
+that has them grows the same plants in the same places.
+
+## Growing a layer
+
+```lua
+local masks = game:GetService("MaskService")
+masks:Fill(workspace.Hill, "Meadow", 1)
+
+local layer = Instance.new("VegetationLayer")
+layer.Mask = "Meadow"
+layer.Biome = "Meadow"
+layer.Temperature = 15
+layer.Moisture = 0.5
+layer.Parent = workspace
+```
+
+`Biome` names a built-in set: Boreal Forest, Desert, Meadow, Savanna, Temperate
+Forest, Tropical Shore or Wetland. `Species` lists names separated by commas and
+is used in place of the biome. A layer grows at most 48 species. With `Mask`
+empty the layer grows on the generated terrain. On smooth terrain, digging
+or heaping up the ground grows only the plants there again.
+
+The weight of the paint is the share of a full stand that grows: a mask at 0.25
+carries about a quarter of the plants a mask at 1 does.
+
+Painting or erasing the mask grows only the ground under the brush again. So does
+changing a species: only the layers that use it grow again.
+
+A script may move, turn or resize the painted parts. Plants stand on ground that
+rests:
+
+- A part that jumps to another place keeps its plants where they were for up to
+  half a second, and then they grow where it is now.
+- A part that keeps moving loses its plants, trunks too, until it has been still for
+  a fifth of a second. A lift grows grass at each stop, and a raft that never stops rocking
+  grows none.
+
+Only the chunks such a part left or came to grow again. For plants that ride on a
+part, put a `FoliageField` on it and set the field's `CFrame` with the part's.
+`VegetationService:Refresh(layer)` still grows a whole layer again.
+
+## Climate
+
+Three smooth noise maps give every place a temperature, a moisture and a
+fertility. The layer sets their middle, how far they vary and how wide the regions
+are (`ClimateScale`). Then the ground changes them:
+
+- It is colder higher up, by `LapseRate` degrees for each 100 metres. The default,
+  0.65, is that of real air. Raise it to give a small hill a tree line.
+- A slope that faces +Z, which is south, is warmer and drier. One that faces away
+  is cooler and damper.
+- Steep ground loses soil and water. On generated ground a gully gathers what the
+  ribs beside it lose, so a mountain's trees stand in its gullies and leave bare rock
+  between. Digging does not change this.
+- Ground just above `WaterLevel` is wet. Nothing but water plants grows below it. The
+  same holds beside and in the rivers and ponds of a smooth terrain.
+
+Each species has a niche for temperature, moisture, fertility, slope, light and
+distance from water. A niche is four numbers: nothing grows outside the first and
+the last, and it grows best between the middle two. The place picks a species by
+how well it suits each one, how abundant each is, and a patch map that makes a
+species gather in groups. `SizeVariation` says how much smaller or larger a plant may
+be: a tree by itself, ground cover mostly together with what grows around it.
+
+Trees are placed first, then shrubs, then ground cover. A plant too close to one
+placed before it gives way, and a crown shades what is under it, so ferns and moss
+stand in a wood and grass in its clearings.
+
+`VegetationService:SampleClimate(layer, position, normal)` tells what a place is
+like, and `GetGroundColor` gives the colour its ground cover has. Use the second
+to tint the ground, so the grass does not end at its roots.
+
+## Trees to the horizon
+
+`ViewDistance` is for everything with a stem, and 400 metres is much for it. On
+generated ground `FarDistance` carries the trees alone further, up to 4096 metres. It
+starts at 0, which draws nothing more and costs nothing.
+
+```lua
+layer.ViewDistance = 300 -- shrubs, and the trunks one runs into
+layer.FarDistance = 4000 -- the trees of the canopy
+```
+
+```js
+layer.ViewDistance = 300;
+layer.FarDistance = 4000;
+```
+
+They are the same trees. One you see from three kilometres is the one you reach, with
+the same turn and tint, and nothing changes hands on the way. Trees are drawn as
+pictures of themselves once they are small, see [Foliage](FOLIAGE.md).
+
+- Only species whose `Stratum` is `Canopy` are drawn far off.
+- A layer with a `Mask` stays at its `ViewDistance`.
+- Small trees end first, so the wood thins out towards the end and has no edge. Behind
+  it a `TerrainLayer` with a `From` and a `CrownSize` goes on to the horizon, see
+  [Smooth terrain](SMOOTH_TERRAIN.md).
+- A clearing or a hole that is dug takes far trees too.
+
+## Walking through it
+
+Grass, ferns, flowers and shrubs under two metres bend away from every
+character that walks through them and stand up again behind it. Trees, cacti and
+larger shrubs do not. `Bend = false` turns it off for a layer and `BendStrength`, 0
+to 1, says how far they go over. A species goes over by its `Flexibility`: meadow
+grass lies down and an agave hardly moves.
+
+```lua
+layer.Bend = true
+layer.BendStrength = 0.6
+```
+
+```js
+layer.Bend = true;
+layer.BendStrength = 0.6;
+```
+
+Each machine bends the plants it draws, so nothing is sent or saved.
+[Foliage](FOLIAGE.md) says how many characters count and what that costs.
+
+## Recipes
+
+A recipe is JSON. Fields left out come from the built-in species of the same name,
+or from the defaults.
+
+```json
+{
+  "Name": "Blue Spruce",
+  "Form": "Tree",
+  "Stratum": "Canopy",
+  "Crown": "Cone",
+  "Leaf": "Needle",
+  "Size": { "Height": 16, "Spread": 2.8 },
+  "Leaves": { "LeafColor": "#5f7f78", "Evergreen": 1 },
+  "Niche": { "Temperature": [-15, -6, 12, 19] }
+}
+```
+
+| Field | Values |
+|---|---|
+| `Form` | `Tree`, `Palm`, `Shrub`, `Fern`, `Grass`, `Flower`, `Moss`, `Cactus`, `Mushroom`, `Log` |
+| `Stratum` | `Canopy`, `Understory`, `Ground` |
+| `Crown` | `Round`, `Cone`, `Umbrella`, `Column`, `Weeping` |
+| `Leaf` | `None`, `Ovate`, `Lobed`, `Needle` |
+
+The numbers are in groups. Studio's species editor shows each with its range and
+what it does, and `VegetationService:GetRecipe(name)` returns all of them for any
+species. Lengths are metres, angles are degrees, colours are `#rrggbb`.
+
+A recipe may come from a stranger. It is read whole or refused with a reason: at
+most 64 KiB, no unknown fields, and numbers outside a range are brought into it.
+
+```lua
+local vegetation = game:GetService("VegetationService")
+vegetation:SetRecipe("Blue Spruce", { Form = "Tree", Crown = "Cone", Leaf = "Needle" })
+vegetation:SetRecipe("Oak", { Size = { Height = 20 } }) -- every layer with oaks changes
+```
+
+`SetRecipe` stores the recipe as a `VegetationSpecies` in `ReplicatedStorage`. It
+is saved with the world and sent to clients.
+
+## One plant
+
+`CreatePlant(species, options)` makes a `Model` with four levels of detail and a
+trunk that is solid. `CreatePlantMesh` makes one level as an `EditableMesh`, to
+change or to export. `Seed` picks the individual, `Age` runs from 0, a seedling, to
+1, full grown, and `Season` from 0, spring, over 0.25, summer, and 0.5, autumn, to
+0.75, winter.
+
+## Harvesting
+
+```lua
+local picked = vegetation:Harvest(position, 2, layer, { Species = "Poppy", MaxPlants = 1 })
+vegetation:Clear(blast, 12)
+vegetation:Restore(layer)
+```
+
+`GetPlantsNear` works plants out from the layer and the paint, so a server that
+draws nothing gives the same answer as a client. What was taken is remembered on
+the layer, up to 1024 places, and is saved and replicated. Recipes and clearings
+can only be changed on the server.
+
+`PlantsCleared` and `PlantsRestored` fire with `{ Layer, Position, Radius }`.
+`LayerGrown` fires with `{ Layer }` when everything near the viewers stands.
+
+## In Studio
+
+Windows, Engine, Vegetation lists the world's layers with their plants, triangles,
+memory and the time a chunk and a plant take to make. New layer grows on the mask
+named beside it, and Grow again makes a layer afresh. Choosing a layer selects it,
+so the Properties panel edits its climate and colours.
+
+Below are the species the layer grows and an editor for one of them, with a picture
+of the plant that follows each slider. A change reaches the world when the slider
+is let go, as one undo step. Copy makes a species of its own, and Reset goes back
+to the built-in one. Climate maps draws temperature, moisture, fertility and the
+ground's colour around the camera.
+
+## Servers and clients
+
+A server grows no leaves. It keeps an invisible cylinder for each trunk near a
+character, in the same place as the tree each client draws. `Collide = false` on a
+layer leaves trunks out. Every trunk a character can reach is there: trunks are
+kept to 56 metres from a viewer.
+
+## Cost
+
+- A plant has at most 36000, 10000, 2600 and 640 triangles at its four levels.
+- The two coarsest levels of a tree or shrub have a few large leaves that lie flat on
+  the crown. Needles stay needles there: each spray is two long spikes. The fronds of
+  palms and ferns keep a few pointed leaflets. Crown leaves are lit as they grew, so the
+  crown shines against the sun as it does close by. A species with a `LeafWidth` under
+  0.45 or with three stems or more is lit by the way its leaves lie: its coarse levels
+  show less bark, and would be too bright. Where the third level takes over, oaks and
+  acacias get about a tenth brighter.
+- A plant is 32 bytes: every species has six individuals, and each plant is one of
+  them, turned, scaled and tinted. The graphics device picks the plants in view and
+  the level of each.
+- `GroundDistance` sets how far grass and flowers reach. They thin on the way, and
+  this is the number to lower first. `DetailScale` moves the distances at which
+  coarser levels take over.
+- `FarDistance` holds about 10,000 trees for each square kilometre of closed wood, 32
+  bytes each on the graphics device and twice that in memory.
+  On the `Island` demo's valley, with trees to 4 km at 2560x1440 on an RTX 4090, the
+  `foliage` pass takes about 3 ms, where without them it takes under 0.1 ms.
+- `CrownShade` darkens crowns as their own leaves would and takes the light of the sky
+  from what is under them, 0 to 1, and starts at 0. A change is told to the plants that
+  stand and grows nothing again. See [Foliage](FOLIAGE.md).
+- Work runs on the job workers and is published a few chunks at a time, nearest
+  first.
+
+`GetStats(layer)` counts chunks, plants, triangles, bytes and milliseconds. Its
+`Undrawn` is above zero when a layer asks for more plants than can be drawn.
+`just vegetation-bench` measures growing and placing.
+
+How much a coarser level covers, of what the finer one covers where it takes over: the
+mean of eight plants from four sides, at age 0.54 (young) and 1 (grown).
+`a plant covers as much where its coarser level takes over` in `tests/Growth.cpp` keeps
+each of these between 78 and 122 %, with four plants from one side. It looks at the
+plants on the ground too: they keep 81 to 118 % at 20 and at 38 metres.
+
+| Species | 2 of 1, young | 2 of 1, grown | 3 of 2, young | 3 of 2, grown |
+|---------|---------------|---------------|---------------|---------------|
+| Acacia  | 107 %         | 102 %         | 107 %         | 114 %         |
+| Beech   | 106 %         | 102 %         | 102 %         | 109 %         |
+| Birch   | 108 %         | 103 %         | 104 %         | 108 %         |
+| Fern    | 94 %          | 103 %         | 102 %         | 102 %         |
+| Gorse   | 114 %         | 107 %         | 97 %          | 97 %          |
+| Hazel   | 108 %         | 102 %         | 106 %         | 111 %         |
+| Oak     | 99 %          | 94 %          | 104 %         | 106 %         |
+| Palm    | 87 %          | 97 %          | 97 %          | 95 %          |
+| Pine    | 104 %         | 100 %         | 103 %         | 106 %         |
+| Spruce  | 111 %         | 99 %          | 105 %         | 111 %         |
+| Willow  | 119 %         | 109 %         | 104 %         | 109 %         |

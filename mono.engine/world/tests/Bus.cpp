@@ -105,6 +105,9 @@ TEST_CASE("bus and service traffic crosses pinned world lanes at the barrier", "
 	const WorldId listener = universe.Create(Named("cross-core.listener"));
 	const WorldId sender = universe.Create(Named("cross-core.sender"));
 
+	// A tick here is not a move. A busy machine can stretch one world's tick until
+	// it counts as dominant, and a frame with a dominant world runs on its owner.
+	const std::thread::id owner = std::this_thread::get_id();
 	std::thread::id listenerThread;
 	std::thread::id senderThread;
 	bool listenerMoved = false;
@@ -120,7 +123,7 @@ TEST_CASE("bus and service traffic crosses pinned world lanes at the barrier", "
 		const std::thread::id current = std::this_thread::get_id();
 		if (listenerThread == std::thread::id{}) {
 			listenerThread = current;
-		} else if (listenerThread != current) {
+		} else if (listenerThread != current && current != owner) {
 			listenerMoved = true;
 		}
 
@@ -146,7 +149,7 @@ TEST_CASE("bus and service traffic crosses pinned world lanes at the barrier", "
 		const std::thread::id current = std::this_thread::get_id();
 		if (senderThread == std::thread::id{}) {
 			senderThread = current;
-		} else if (senderThread != current) {
+		} else if (senderThread != current && current != owner) {
 			senderMoved = true;
 		}
 

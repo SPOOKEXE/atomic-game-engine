@@ -430,7 +430,8 @@ TEST_CASE("Only the reporting rule declines to gate", "[sourcecheck]") {
 	CHECK(sourcecheck::Gating("name-id"));
 	CHECK_FALSE(sourcecheck::Gating("public-header"));
 	CHECK(sourcecheck::Gating("unity-name"));
-	CHECK(sourcecheck::RuleNames().size() == 5);
+	CHECK(sourcecheck::Gating("depth-sense"));
+	CHECK(sourcecheck::RuleNames().size() == 7);
 }
 
 TEST_CASE("A tests directory is read for includes and never reported against", "[sourcecheck]") {
@@ -520,4 +521,130 @@ TEST_CASE("Two private definitions of one name in a unity batch collide", "[sour
 			tree({{"mod/src/platform/windows/A.cpp", FINITE}, {"mod/src/platform/windows/B.cpp", FINITE}})
 		).size() == 1
 	);
+}
+
+TEST_CASE("a test file the runner builds declares its suite", "[tools][sourcecheck]") {
+	constexpr std::string_view BARE = "#include <x>\n\nTEST_CASE(\"adds\", \"[x]\") {}\n";
+	const auto check = [](std::string_view path, std::string_view text) {
+		Builder builder;
+		builder.Add(path, text);
+		builder.Result.TestTargets = {"mod"};
+		return sourcecheck::CheckSuiteId(builder.Result);
+	};
+
+	const std::vector<Finding> bare = check("mod/tests/deep/Adds.cpp", BARE);
+	REQUIRE(bare.size() == 1);
+	CHECK(bare[0].Rule == "suite-id");
+	CHECK(bare[0].Line == 3);
+	CHECK(bare[0].Status == State::Open);
+	CHECK(sourcecheck::Gating("suite-id"));
+
+	// The other ways to write a case, and a suite id that is only a comment, a
+	// string, or another name. A waiver changes nothing.
+	CHECK(check("mod/tests/A.cpp", "TEMPLATE_TEST_CASE(\"a\", \"[x]\", int) {}\n").size() == 1);
+	CHECK(check("mod/tests/A.cpp", "SCENARIO(\"a\") {}\n").size() == 1);
+	const std::string body(BARE);
+	CHECK(check("mod/tests/A.cpp", "// TEST_SUITE_ID(\"a\")\n" + body).size() == 1);
+	CHECK(check("mod/tests/A.cpp", "auto s = \"TEST_SUITE_ID(a)\";\n" + body).size() == 1);
+	CHECK(check("mod/tests/A.cpp", "// arch-waiver suite-id: no\n" + body)[0].Status == State::Open);
+
+	// Declared before or after the case, no case at all, outside `tests/`, and a
+	// test program the runner does not build.
+	CHECK(check("mod/tests/A.cpp", "TEST_SUITE_ID(\"a\")\n" + body).empty());
+	CHECK(check("mod/tests/A.cpp", body + "TEST_SUITE_ID(\"a\")\n").empty());
+	CHECK(check("mod/tests/Shared.hpp", "// TEST_CASE(\"a\")\nint Shared();\n").empty());
+	CHECK(check("mod/src/A.cpp", BARE).empty());
+	CHECK(check("other/tests/A.cpp", BARE).empty());
+}
+
+TEST_CASE("two test files cannot share a suite name", "[tools][sourcecheck]") {
+	Builder builder;
+	builder.Add("mod/tests/A.cpp", "TEST_SUITE_ID(\"mod.a\")\nTEST_CASE(\"a\", \"[x]\") {}\n");
+	builder.Add("mod/tests/B.cpp", "\nTEST_SUITE_ID(\"mod.a\");\nTEST_CASE(\"b\", \"[x]\") {}\n");
+	builder.Add("mod/tests/C.cpp", "TEST_SUITE_ID(\"mod.c\")\nTEST_CASE(\"c\", \"[x]\") {}\n");
+	builder.Result.TestTargets = {"mod"};
+
+	const std::vector<Finding> shared = sourcecheck::CheckSuiteId(builder.Result);
+	REQUIRE(shared.size() == 1);
+	CHECK(shared[0].Path == "mod/tests/B.cpp");
+	CHECK(shared[0].Line == 2);
+	CHECK(shared[0].Status == State::Open);
+	CHECK(shared[0].Message.find("mod/tests/A.cpp") != std::string::npos);
+}
+
+TEST_CASE("a shader names the planes of a stored depth", "[tools][sourcecheck]") {
+	Tree tree;
+	const auto add = [&](std::string_view path, std::string_view text) {
+		tree.Shaders.push_back(sourcecheck::Parse(path, text));
+	};
+	const auto lines = [&] {
+		std::vector<size_t> found;
+		for (const Finding &finding : sourcecheck::CheckDepthSense(tree)) {
+			CHECK(finding.Rule == "depth-sense");
+			if (finding.Status == State::Open) {
+				found.push_back(finding.Line);
+			}
+		}
+		return found;
+	};
+
+	// The file that says what the planes are may write numbers.
+	add("m/shaders/scene-depth.glsl",
+		"const float DEPTH_NEAR = 1.0;\nbool NothingDrawn(float raw) { return raw <= 0.0; }\n");
+	add("m/shaders/place.glsl", R"(#include "scene-depth.glsl"
+vec3 PlaceAt(mat4 inverseViewProjection, vec2 clip, float raw) {
+	vec4 world = inverseViewProjection * vec4(clip, raw, 1.0);
+	return world.xyz / world.w;
+}
+vec3 Middle(mat4 m, float depth) { return PlaceAt(m, vec2(0.0), depth); }
+)");
+	CHECK(lines().empty());
+
+	SECTION("where a number is a plane") {
+		add("m/shaders/bad.frag", R"(#include "place.glsl"
+void main() {
+	vec4 far = pass.ClipToEye * vec4(clip.x, clip.y, 1.0, 1.0);
+	vec4 near = inverse(pass.ViewProjection) * vec4(clip, 0, 1);
+	vec3 a = PlaceAt(pass.Back, clip, 0.0);
+	vec3 b = Middle(pass.Back, 1.0);
+	float raw = 1.0;
+	raw = texture(depthImage, uv).r;
+	if (raw >= 1.0) discard;
+	if (1.0 == raw) discard;
+	float c = min(raw, 1.0);
+	vec3 d = PlaceAt(pass.Back, clip, raw);
+	if (gl_FragCoord.z < 1.0) discard;
+	gl_FragDepth = 0.0;
+	if (NothingDrawn(0.0)) discard;
+}
+)");
+		CHECK(lines() == std::vector<size_t>{3, 4, 5, 6, 7, 9, 10, 11, 13, 14, 15});
+	}
+
+	SECTION("where it is not") {
+		add("m/shaders/good.frag", R"(#include "place.glsl"
+void main() {
+	// PlaceAt(pass.Back, clip, 0.0)
+	vec4 clip = pass.ViewProjection * vec4(place, 1.0);
+	vec4 local = pass.InverseModel * vec4(x, y, 0.0, 1.0);
+	vec3 a = PlaceAt(pass.Back, vec2(0.0, 1.0), DEPTH_FAR);
+	float raw = texture(depthImage, uv).r;
+	vec3 b = PlaceAt(pass.Back, clip.xy, raw);
+	float turned = 1.0 - raw;
+	float shade = raw < pass.Edge ? 1.0 : 0.0;
+	float metres = texture(linearDepth, uv).r;
+	if (metres <= 0.0) discard;
+	depth.raw = 1.0;
+	float other = raw * 1.0002;
+	// arch-waiver depth-sense: any point of the line will do
+	vec4 start = pass.InverseViewProjection * vec4(clip.xy, 0.0, 1.0);
+}
+)");
+		// Same name, and nothing here says it is a stored depth.
+		add("m/shaders/apart.frag",
+			"vec3 PlaceAt(vec2 uv, float metres, int n) { return vec3(uv, metres); }\n"
+			"void main() { vec3 a = PlaceAt(uv, 0.0, 1); gl_FragDepth = 1.0; }\n");
+		CHECK(lines().empty());
+		CHECK(sourcecheck::CheckDepthSense(tree).size() == 1);
+	}
 }

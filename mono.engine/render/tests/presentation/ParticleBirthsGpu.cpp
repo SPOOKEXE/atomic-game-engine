@@ -1,0 +1,380 @@
+// A burst asked for at a place in the world is born there on the device as it is on
+// the host, among the particles its emitter makes by itself.
+
+#include "../RenderFixture.hpp"
+
+#include <engine/assets/Texture.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/effects/ParticleSystem.hpp>
+#include <engine/effects/Registration.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Attachments.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <span>
+#include <string>
+#include <vector>
+
+TEST_SUITE_ID("engine.render.particlebirthsgpu")
+TEST_DEPENDS("engine.effects.visual_effects")
+TEST_DEPENDS("engine.render.particleorigingpu")
+
+namespace {
+	using namespace engine;
+	using namespace engine::render::test;
+
+	const render::SceneTarget BIRTH_TARGET{320, 180};
+
+	CapturedImage Draw(FixtureDevice &fixture, const render::View &view) {
+		render::OverlayImage overlay;
+		const auto frame = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(frame.Submitted);
+		return CaptureResource(
+			fixture.Render,
+			core::Name("composed-image"),
+			view.Slot,
+			BIRTH_TARGET.Width,
+			BIRTH_TARGET.Height,
+			ImageFormat::Bgra8Unorm
+		);
+	}
+
+	// Which pixels something is drawn on, against a view with nothing in it.
+	std::vector<bool> Covered(const CapturedImage &empty, const CapturedImage &image) {
+		std::vector<bool> pixels(size_t(image.Width) * image.Height);
+		for (uint32_t y = 0; y < image.Height; ++y)
+			for (uint32_t x = 0; x < image.Width; ++x)
+				for (size_t channel = 0; channel < 3; ++channel) {
+					const size_t at = y * image.RowStrideBytes + x * 4 + channel;
+					if (std::abs(
+							std::to_integer<int>(image.Bytes[at]) - std::to_integer<int>(empty.Bytes[at])
+						) > 24)
+						pixels[size_t(y) * image.Width + x] = true;
+				}
+		return pixels;
+	}
+
+	// The same pixels from the host's own particles: a square each, facing the camera.
+	std::vector<bool> Expected(const effects::ParticleSystem &pool, const scene::Camera &camera, float size) {
+		const auto width = static_cast<float>(BIRTH_TARGET.Width);
+		const auto height = static_cast<float>(BIRTH_TARGET.Height);
+		std::vector<bool> pixels(size_t(BIRTH_TARGET.Width) * BIRTH_TARGET.Height);
+		const float scale = height * 0.5f / std::tan(camera.FieldOfViewRadians * 0.5f);
+		for (size_t block = 0; block < pool.Blocks.size(); ++block)
+			for (uint32_t row = 0; row < pool.RuntimeStates[block].Live; ++row) {
+				const core::Vector3 at = pool.States[pool.Blocks[block].First + row].Position;
+				const float metre = scale / -at.Z, half = size * 0.5f * metre;
+				const float x = width * 0.5f + at.X * metre, y = height * 0.5f - at.Y * metre;
+				for (int down = int(std::ceil(y - half - 0.5f)); float(down) + 0.5f < y + half; ++down)
+					for (int across = int(std::ceil(x - half - 0.5f)); float(across) + 0.5f < x + half;
+						 ++across)
+						if (down >= 0 && across >= 0 && down < int(BIRTH_TARGET.Height) &&
+							across < int(BIRTH_TARGET.Width))
+							pixels[size_t(down) * BIRTH_TARGET.Width + size_t(across)] = true;
+			}
+		return pixels;
+	}
+
+	size_t Count(const std::vector<bool> &pixels) {
+		return static_cast<size_t>(std::ranges::count(pixels, true));
+	}
+
+	size_t Apart(const std::vector<bool> &left, const std::vector<bool> &right) {
+		size_t apart = 0;
+		for (size_t at = 0; at < left.size(); ++at)
+			apart += left[at] != right[at];
+		return apart;
+	}
+
+	// The right half alone, where only what was asked for elsewhere is.
+	std::vector<bool> RightHalf(std::vector<bool> pixels) {
+		for (size_t at = 0; at < pixels.size(); ++at)
+			if (at % BIRTH_TARGET.Width < BIRTH_TARGET.Width / 2) pixels[at] = false;
+		return pixels;
+	}
+
+	// One world of one emitter, stepped here or on the device.
+	struct Puffs {
+		FixtureDevice &Fixture;
+		ecs::Store Store{"particle-births"};
+		ecs::Entity Emitter;
+		render::View View;
+		render::ParticleFrame Particles;
+
+		// `rows` is what the pool begins with. With `reserved` the emitter has room for as many
+		// from the start: out of room, a host drops the new and a device the old.
+		Puffs(
+			FixtureDevice &fixture,
+			bool device,
+			uint32_t world,
+			uint32_t rows = 4'096,
+			uint32_t reserved = 512
+		)
+			: Fixture(fixture) {
+			effects::RegisterEffectClasses();
+			effects::InstallParticles(Store, rows, 4'096);
+			Store.ResourceMutable<effects::ParticleSystem>()->DeviceStepped = device;
+			scene::PartDesc description;
+			description.Simulated = false;
+			description.Size = {0.01f, 0.01f, 0.01f};
+			description.Frame.Position = {-5.0f, -2.0f, -8.0f};
+			const ecs::Entity part = scene::MakePart(Store, description);
+			Emitter = Store.CreateInstance(ecs::Classes::Find(core::Name("ParticleEmitter")));
+			REQUIRE(Store.SetParent(Emitter, part));
+			auto &settings = *Store.GetMutable<effects::ParticleEmitter>(Emitter);
+			settings.Rate = 60.0f;
+			settings.Lifetime = core::NumberRange{2.0f, 3.0f};
+			settings.Speed = core::NumberRange{0.5f, 2.0f};
+			settings.SpreadAngle = {180.0f, 180.0f};
+			settings.LightInfluence = 0.0f;
+			settings.Size = core::NumberSequence{0.6f};
+			effects::ReserveParticles(Store, Emitter, reserved);
+
+			View.Target = &BIRTH_TARGET;
+			View.World = world;
+			View.WorldName = core::Name("particle-births-" + std::to_string(world));
+			View.Camera.FarPlane = 100.0f;
+			View.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+		}
+
+		void Simulate(float seconds) {
+			scene::ResolveAttachments(Store);
+			effects::RefreshEmitters(Store);
+			(void)effects::StepParticles(Store, seconds);
+		}
+
+		CapturedImage Step(float seconds) {
+			Simulate(seconds);
+			render::CollectParticleBatches(Store, Particles);
+			View.Particles = Particles.Batches;
+			View.ParticleRevision = Particles.Revision;
+			View.ParticleLayoutRevision = Particles.LayoutRevision;
+			View.ParticleResidentRevision = Particles.ResidentRevision;
+			View.ParticleBlocks = Particles.BlockCount;
+			View.ParticlePool = Particles.Pool;
+			View.ParticleBirths = Particles.Births;
+			View.ParticleOrigin = Particles.Origin;
+			View.ParticleDelta = seconds;
+			return Draw(Fixture, View);
+		}
+	};
+}
+
+TEST_CASE("a burst placed in the world is born there on the device", "[render][gpu][particles][births]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	Puffs device(fixture, true, 191), host(fixture, false, 192);
+	const CapturedImage empty = Draw(fixture, device.View);
+	const auto both = [&](auto &&ask) {
+		ask(device);
+		ask(host);
+	};
+	std::vector<bool> drawn, expected;
+	const auto step = [&](int ticks) {
+		for (int tick = 0; tick < ticks; ++tick) {
+			drawn = Covered(empty, device.Step(STEP));
+			host.Simulate(STEP);
+		}
+		expected = Expected(*host.Store.Resource<effects::ParticleSystem>(), device.View.Camera, 0.6f);
+	};
+	step(20);
+	CHECK(Count(drawn) > 100);
+	CHECK(Count(RightHalf(drawn)) == 0);
+	// The edges of a square may round either way.
+	CHECK(Apart(drawn, expected) * 6 < Count(expected));
+
+	// A burst at a place, one on the move elsewhere, and an ordinary one between them.
+	both([](Puffs &world) {
+		REQUIRE(
+			effects::EmitParticlesAt(
+				world.Store, world.Emitter, 60, {{4.0f, 2.0f, -8.0f}, {}, ecs::NULL_ENTITY, true}
+			)
+		);
+		REQUIRE(effects::EmitParticles(world.Store, world.Emitter, 30));
+		REQUIRE(
+			effects::EmitParticlesAt(
+				world.Store,
+				world.Emitter,
+				60,
+				{{4.0f, -2.0f, -8.0f}, {3.0f, 0.0f, 0.0f}, ecs::NULL_ENTITY, true}
+			)
+		);
+	});
+	step(12);
+	const size_t covered = Count(RightHalf(expected));
+	REQUIRE(covered > 200);
+	CHECK(Apart(RightHalf(drawn), RightHalf(expected)) * 6 < covered);
+
+	// Later the same again, while the first are still in the air.
+	both([](Puffs &world) {
+		REQUIRE(
+			effects::EmitParticlesAt(
+				world.Store,
+				world.Emitter,
+				40,
+				{{1.0f, 0.0f, -8.0f}, {0.0f, 2.0f, 0.0f}, ecs::NULL_ENTITY, true}
+			)
+		);
+	});
+	step(30);
+	CHECK(Count(RightHalf(expected)) > covered);
+	CHECK(Apart(drawn, expected) * 6 < Count(expected));
+
+	// They die of age like any other.
+	both([](Puffs &world) {
+		world.Store.GetMutable<effects::ParticleEmitter>(world.Emitter)->Enabled = false;
+	});
+	step(200);
+	CHECK(Count(drawn) == 0);
+	CHECK(Count(expected) == 0);
+}
+
+// The block moves to more rows, twice with the whole pool, and its particles go along.
+TEST_CASE(
+	"an emitter whose rate rises keeps its particles and makes all of the new ones on the device",
+	"[render][gpu][particles][births]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	Puffs device(fixture, true, 193, 32, 0), host(fixture, false, 194, 32, 0);
+	const CapturedImage empty = Draw(fixture, device.View);
+	const auto step = [&](float rate, int ticks, const char *what) {
+		for (Puffs *world : {&device, &host})
+			world->Store.GetMutable<effects::ParticleEmitter>(world->Emitter)->Rate = rate;
+		std::vector<bool> drawn;
+		for (int tick = 0; tick < ticks; ++tick) {
+			drawn = Covered(empty, device.Step(STEP));
+			host.Simulate(STEP);
+		}
+		const auto &pool = *host.Store.Resource<effects::ParticleSystem>();
+		const std::vector<bool> expected = Expected(pool, device.View.Camera, 0.6f);
+		INFO(
+			what << ": alive " << pool.RuntimeStates[0].Live << ", rows " << pool.Blocks[0].Capacity
+				 << ", drawn on " << Count(drawn) << " pixels of " << Count(expected) << ", apart on "
+				 << Apart(drawn, expected)
+		);
+		REQUIRE(Count(expected) > 100);
+		CHECK(Apart(drawn, expected) * 6 < Count(expected));
+		return pool.Blocks[0].Capacity;
+	};
+	const uint32_t few = step(8.0f, 100, "a low rate");
+	const uint32_t some = step(40.0f, 1, "the tick it rises");
+	CHECK(some > few);
+	CHECK(step(40.0f, 60, "a second later") == some);
+	CHECK(step(200.0f, 1, "the tick it rises again") > some);
+	step(200.0f, 60, "a second after that");
+}
+
+// Six frames on a sheet of sixteen cells, and the ten cells without a frame are clear.
+TEST_CASE("a flipbook shows the same frames from the device as from the host", "[render][gpu][particles]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	constexpr uint32_t SIDE = 64, CELL = SIDE / 4, FRAMES = 6;
+	uint32_t world = 195;
+	const auto check = [&](effects::FlipbookMode mode, bool uneven, bool late) {
+		CAPTURE(mode, uneven, late);
+		const core::Name sheet("flipbook-births-" + std::to_string(world));
+		assets::TextureData image;
+		image.Width = image.Height = SIDE;
+		image.FlipbookSide = 4;
+		image.FlipbookFrames = FRAMES;
+		if (uneven) image.FlipbookFrameDurations = {0.4f, 1.0f, 0.6f, 0.8f, 0.5f, 0.7f};
+		image.Pixels.resize(size_t(SIDE) * SIDE * 4);
+		for (uint32_t y = 0; y < SIDE; ++y)
+			for (uint32_t x = 0; x < SIDE; ++x) {
+				const uint32_t frame = y / CELL * 4 + x / CELL;
+				if (frame >= FRAMES) continue;
+				// Red, green, blue and what two of them make.
+				std::byte *pixel = image.Pixels.data() + (size_t(y) * SIDE + x) * 4;
+				for (uint32_t channel = 0; channel < 3; ++channel)
+					pixel[channel] = std::byte(((frame % 3 == channel) != (frame >= 3)) ? 255 : 0);
+				pixel[3] = std::byte{255};
+			}
+		REQUIRE(fixture.Render.AddTexture(sheet, image));
+
+		Puffs device(fixture, true, world), host(fixture, false, world + 1);
+		world += 2;
+		const CapturedImage empty = Draw(fixture, device.View);
+		const scene::FlipbookFacts facts{
+			.Side = 4,
+			.Frames = FRAMES,
+			.FrameRate = uneven ? 0.0f : 12.0f,
+			.FrameDurations = image.FlipbookFrameDurations,
+			.CumulativeEnds = {}
+		};
+		for (Puffs *one : {&device, &host}) {
+			auto &settings = *one->Store.GetMutable<effects::ParticleEmitter>(one->Emitter);
+			settings.Texture = sheet;
+			settings.Flipbook = effects::FlipbookLayout::Grid4x4;
+			settings.FlipbookPlayback = mode;
+			settings.FlipbookStartRandom = true;
+			settings.Size = core::NumberSequence{0.3f};
+			settings.Speed = core::NumberRange{2.0f, 5.0f};
+			if (!late) REQUIRE(scene::RecordTexture(one->Store, sheet, facts));
+		}
+		CapturedImage drawn;
+		for (int tick = 0; tick < 45; ++tick) {
+			if (late && tick == 30)
+				for (Puffs *one : {&device, &host})
+					REQUIRE(scene::RecordTexture(one->Store, sheet, facts));
+			drawn = device.Step(STEP);
+			host.Simulate(STEP);
+		}
+
+		// Which frame the picture shows in the middle of each of the host's particles.
+		const auto &pool = *host.Store.Resource<effects::ParticleSystem>();
+		const float metres =
+			float(BIRTH_TARGET.Height) * 0.5f / std::tan(device.View.Camera.FieldOfViewRadians * 0.5f);
+		std::vector<core::Vector3> middles;
+		for (uint32_t row = 0; row < pool.RuntimeStates[0].Live; ++row) {
+			const core::Vector3 at = pool.States[pool.Blocks[0].First + row].Position;
+			middles.push_back(
+				{float(BIRTH_TARGET.Width) * 0.5f - at.X / at.Z * metres,
+				 float(BIRTH_TARGET.Height) * 0.5f + at.Y / at.Z * metres,
+				 0.3f / -at.Z * metres}
+			);
+		}
+		size_t seen = 0, wrong = 0;
+		for (size_t row = 0; row < middles.size(); ++row) {
+			const float x = middles[row].X, y = middles[row].Y, wide = middles[row].Z;
+			const uint32_t at = pool.Blocks[0].First + static_cast<uint32_t>(row);
+			// Only what lies alone, so that its middle shows itself, and all of it in the picture.
+			bool alone = x > wide && y > wide && x + wide < float(BIRTH_TARGET.Width) &&
+						 y + wide < float(BIRTH_TARGET.Height);
+			for (size_t other = 0; other < middles.size(); ++other)
+				alone &=
+					other == row || std::max(std::abs(middles[other].X - x), std::abs(middles[other].Y - y)) >
+										middles[other].Z * 0.5f + 2.0f;
+			if (!alone) continue;
+			const std::byte *pixel = drawn.Bytes.data() + size_t(y) * drawn.RowStrideBytes + size_t(x) * 4;
+			const int most = std::to_integer<int>(std::max({pixel[0], pixel[1], pixel[2]}));
+			const uint32_t frame = pool.Instances[at].RotationAndCell >> 16;
+			bool same = most > 60 && frame < FRAMES;
+			// The picture has blue first.
+			for (uint32_t channel = 0; channel < 3; ++channel)
+				same &= (std::to_integer<int>(pixel[2 - channel]) * 2 > most) ==
+						((frame % 3 == channel) != (frame >= 3));
+			++seen;
+			wrong += !same;
+		}
+		CAPTURE(seen, wrong);
+		REQUIRE(seen >= 8);
+		CHECK(wrong == 0);
+	};
+	check(effects::FlipbookMode::PingPong, true, false);
+	check(effects::FlipbookMode::Random, false, true);
+}

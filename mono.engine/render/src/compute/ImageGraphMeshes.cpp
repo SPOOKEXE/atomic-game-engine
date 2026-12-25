@@ -37,14 +37,28 @@ namespace engine::render {
 				text[15 - index] = DIGITS[(value >> (index * 4)) & 15];
 			return text;
 		}
-		// Byte graphs upload linear RGBA8; wide graphs keep 16-bit detail as RGBA16F.
-		assets::TextureData
-		TilePixels(uint32_t width, uint32_t height, const std::vector<float> &rgba, bool wide) {
+		// Byte graphs upload linear RGBA8 and wide graphs RGBA16F. A half float steps by 1/2048
+		// just under one, too coarse for a position a projection reads, so those keep 32 bits.
+		assets::TextureFormat TileFormat(const imagegraph::Operation &node, bool wide) {
+			if (!wide) return assets::TextureFormat::RGBA8_LINEAR;
+			const auto *map = std::get_if<imagegraph::MeshMap>(&node);
+			return map != nullptr && map->Map == imagegraph::MeshMapKind::Position
+					   ? assets::TextureFormat::RGBA32_FLOAT
+					   : assets::TextureFormat::RGBA16_FLOAT;
+		}
+		assets::TextureData TilePixels(
+			uint32_t width, uint32_t height, const std::vector<float> &rgba, assets::TextureFormat format
+		) {
 			assets::TextureData texture;
 			texture.Width = width;
 			texture.Height = height;
-			texture.Format = wide ? assets::TextureFormat::RGBA16_FLOAT : assets::TextureFormat::RGBA8_LINEAR;
-			texture.Pixels.resize(rgba.size() * (wide ? 2 : 1));
+			texture.Format = format;
+			texture.Pixels.resize(rgba.size() * assets::BytesPerPixel(format) / 4);
+			if (format == assets::TextureFormat::RGBA32_FLOAT) {
+				std::memcpy(texture.Pixels.data(), rgba.data(), texture.Pixels.size());
+				return texture;
+			}
+			const bool wide = format == assets::TextureFormat::RGBA16_FLOAT;
 			for (size_t index = 0; index < rgba.size(); ++index) {
 				if (wide) {
 					const uint16_t half = core::EncodeFloat16(rgba[index]);
@@ -67,6 +81,9 @@ namespace engine::render {
 		data.Positions.reserve(mesh.Positions.size());
 		for (const auto &position : mesh.Positions)
 			data.Positions.push_back({position.X, position.Y, position.Z});
+		data.Normals.reserve(mesh.Normals.size());
+		for (const auto &normal : mesh.Normals)
+			data.Normals.push_back({normal.X, normal.Y, normal.Z});
 		data.Values.assign(mesh.Attributes[channel].begin(), mesh.Attributes[channel].end());
 		data.Indices = mesh.Indices;
 		out = std::move(data);
@@ -141,10 +158,9 @@ namespace engine::render {
 				diagnostic = {node.Id, "mesh attribute names no editable mesh in this world"};
 				return false;
 			}
-			const auto *capsules = std::get_if<imagegraph::MeshCapsules>(&node.Value);
 			const auto request = imagegraph::MeshRequestFor(node.Value);
 			const uint32_t channel = request.Attribute;
-			const bool valued = capsules == nullptr || capsules->ValueAttribute >= 0;
+			const bool valued = imagegraph::MeshReadsValues(node.Value);
 			if (valued &&
 				(channel >= scene::EDITABLE_ATTRIBUTE_CHANNELS || mesh->Attributes[channel].empty())) {
 				diagnostic = {node.Id, "editable mesh has no values in the selected attribute channel"};
@@ -165,8 +181,7 @@ namespace engine::render {
 					 .ContentAddressed = true,
 					 .Width = request.Width,
 					 .Height = request.Height,
-					 .Format =
-						 wide ? assets::TextureFormat::RGBA16_FLOAT : assets::TextureFormat::RGBA8_LINEAR,
+					 .Format = TileFormat(node.Value, wide),
 					 .Layout = layout}
 				);
 			node.Value = imagegraph::Source{path, imagegraph::SourceInterpretation::Data};
@@ -269,7 +284,9 @@ namespace engine::render {
 			try {
 				std::vector<float> rgba;
 				if (imagegraph::RasteriseMesh(tileNode.Node, data, rgba, result.Diagnostic))
-					result.Texture = TilePixels(request.Width, request.Height, rgba, tileNode.Wide);
+					result.Texture = TilePixels(
+						request.Width, request.Height, rgba, TileFormat(tileNode.Node, tileNode.Wide)
+					);
 			} catch (const std::bad_alloc &) {
 				result.Diagnostic = {{}, "mesh attribute raster allocation refused"};
 			}

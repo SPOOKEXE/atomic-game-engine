@@ -1,4 +1,5 @@
 #include <engine/graph/PipelineCatalogue.hpp>
+#include <engine/graph/Recursion.hpp>
 
 #include <algorithm>
 #include <initializer_list>
@@ -320,7 +321,45 @@ namespace engine::graph {
 			return ExecutionQueue::Graphics;
 		}
 
+		// The `recursion.<source>.*` settings of a kind that takes pictures of inner
+		// views (`Recursion.hpp`).
+		void AddRecursionParameters(NodeKindSpec &spec) {
+			for (const RecursionSource source : RecursionSourcesOf(spec.Kind)) {
+				std::string title = Describe(source);
+				title.front() = static_cast<char>(title.front() - 'a' + 'A');
+				const auto number = [&](const char *part,
+										const char *label,
+										const char *fallback,
+										double least,
+										double most) {
+					spec.Params.push_back(NumberParam(
+						RecursionSettingName(source, part).c_str(),
+						(title + label).c_str(),
+						fallback,
+						least,
+						most
+					));
+				};
+				if (const uint32_t deepest = MAX_RECURSION_DEPTH[static_cast<size_t>(source)]; deepest != 0)
+					number("depth", " depth", "0", 0.0, deepest);
+				number("budget", " budget, megapixels", "0", 0.0, 1000.0);
+				number("scale", " scale per level", "1", LEAST_RECURSION_SCALE, 1.0);
+				if (TakesRecursionGraph(source))
+					spec.Params.push_back(TextParam(
+						RecursionSettingName(source, "graph").c_str(), (title + " frame").c_str(), ""
+					));
+			}
+		}
+
 		void AddParameters(NodeKindSpec &spec) {
+			AddRecursionParameters(spec);
+			if (spec.Kind == core::Name("camera")) {
+				// `scene::SnapToPixels`.
+				spec.Params.push_back(SelectParam("snap", "Snap to pixels", "no", {"no", "yes"}));
+			}
+			if (spec.Kind == core::Name("order-draw")) {
+				spec.Params.push_back(SelectParam("sort", "Blended order", "depth", {"depth", "y"}));
+			}
 			if (spec.Kind == core::Name("cull-frustum")) {
 				spec.Params.push_back(
 					SelectParam("culling", "Culling", "inherit", {"inherit", "none", "frustum", "occlusion"})
@@ -360,6 +399,62 @@ namespace engine::graph {
 				spec.Params.push_back(
 					NumberParam("sample-target", "Sample target", "4096", 1.0, 1'048'576.0)
 				);
+				spec.Params.push_back(
+					NumberParam("most-milliseconds", "Most milliseconds a frame", "4", 0.001, 15.0)
+				);
+			}
+			if (spec.Kind == core::Name("ray-trace")) {
+				// The ranges and defaults of `render::RayLightingSettings`.
+				const std::initializer_list<const char *> sizes{"off", "full", "half", "quarter"};
+				spec.Params.push_back(SelectParam("shadows", "Sun shadows", "full", sizes));
+				spec.Params.push_back(NumberParam("shadow-rays", "Shadow rays", "1", 1.0, 16.0));
+				spec.Params.push_back(SelectParam("indirect", "Indirect light", "half", sizes));
+				spec.Params.push_back(
+					SelectParam("indirect-kind", "Indirect kind", "bounce", {"occlusion", "bounce"})
+				);
+				spec.Params.push_back(NumberParam("indirect-rays", "Indirect rays", "1", 1.0, 16.0));
+				spec.Params.push_back(NumberParam("bounces", "Bounces", "1", 1.0, 8.0));
+				spec.Params.push_back(
+					NumberParam("occlusion-distance", "Occlusion distance", "3", 0.01, 1000.0)
+				);
+				spec.Params.push_back(SelectParam("reflections", "Reflections", "half", sizes));
+				spec.Params.push_back(NumberParam("reflection-rays", "Reflection rays", "1", 1.0, 16.0));
+				spec.Params.push_back(
+					NumberParam("reflection-roughness", "Roughest reflection", "0.6", 0.1, 1.0)
+				);
+			}
+			if (spec.Kind == core::Name("path-trace")) {
+				spec.Params.push_back(
+					SelectParam("scale", "Traced size", "full", {"full", "half", "quarter"})
+				);
+				spec.Params.push_back(NumberParam("rays", "Paths a pixel", "1", 1.0, 64.0));
+				spec.Params.push_back(NumberParam("bounces", "Bounces", "3", 1.0, 16.0));
+			}
+			if (Named(spec.Kind, {"ray-trace", "path-trace"})) {
+				spec.Params.push_back(NumberParam("sun-size", "Sun size in degrees", "0.53", 0.0, 45.0));
+				spec.Params.push_back(
+					NumberParam("distance", "Traced distance, 0 for all", "0", 0.0, 100'000.0)
+				);
+				spec.Params.push_back(NumberParam(
+					"rest-distance", "Every other pixel rests past, 0 for never", "100", 0.0, 100'000.0
+				));
+				spec.Params.push_back(NumberParam("far-detail", "Detail of far things", "1", 0.1, 1000.0));
+				spec.Params.push_back(
+					NumberParam("most-triangles", "Most triangles held", "1048576", 65'536.0, 4'194'304.0)
+				);
+				spec.Params.push_back(NumberParam("brightest-ray", "Brightest ray", "32", 0.1, 65'000.0));
+				spec.Params.push_back(NumberParam("history", "Frames averaged", "32", 1.0, 256.0));
+				spec.Params.push_back(NumberParam("blur", "Blur passes", "5", 1.0, 6.0));
+				spec.Params.push_back(NumberParam("seed", "Seed", "0", 0.0, 4'294'967'295.0));
+			}
+			if (spec.Kind == core::Name("upscale")) {
+				spec.Params.push_back(
+					SelectParam("method", "Method", "temporal", {"temporal", "fsr1", "fsr2"})
+				);
+				spec.Params.push_back(
+					NumberParam("scale", "Drawn part of each side", "0.667", MINIMUM_VIEW_SCALE, 1.0)
+				);
+				spec.Params.push_back(NumberParam("sharpness", "Sharpness", "0.2", 0.0, 1.0));
 			}
 			if (spec.Kind == core::Name("exposure-grade")) {
 				spec.Params.push_back(NumberParam("exposure", "Exposure stops", "0", -16.0, 16.0));
@@ -519,6 +614,8 @@ namespace engine::graph {
 				{"deferred-lighting", "colour", A::Unused, R::Positive},
 				{"screen-space-reflections", "colour", A::Unused, R::Positive},
 				{"authored-passes", "colour", A::Unused, R::Positive},
+				{"water-surface", "colour", A::Unused, R::Positive},
+				{"water-underwater", "colour", A::Unused, R::Positive},
 				{"sky", "colour", A::Unused, R::Positive},
 				{"fog", "colour", A::Unused, R::Positive},
 				{"particles", "colour", A::Unused, R::Positive},
@@ -531,6 +628,8 @@ namespace engine::graph {
 				{"dof", "colour", A::Unused, R::Positive},
 				{"god-rays", "colour", A::Unused, R::Positive},
 				{"motion-blur", "colour", A::Unused, R::Positive},
+				{"upscale", "colour", A::Unused, R::Positive},
+				{"path-trace", "colour", A::Unused, R::Positive},
 				{"bloom", "bloom", A::Unused, R::Positive},
 				// The same scene after the tone map.
 				{"tonemap", "colour", A::Unused, R::Unit},
@@ -547,8 +646,12 @@ namespace engine::graph {
 				{"overlay", "image", A::Unused, R::Unit},
 				// Signed values.
 				{"gbuffer", "mesh-uv", A::Unused, R::Signed},
+				{"terrain", "mesh-uv", A::Unused, R::Signed},
 				{"foliage", "mesh-uv", A::Unused, R::Signed},
+				{"impostors", "mesh-uv", A::Unused, R::Signed},
+				{"particle-meshes", "mesh-uv", A::Unused, R::Signed},
 				{"velocity", "velocity", A::Unused, R::Signed},
+				{"water-motion", "velocity", A::Unused, R::Signed},
 				{"camera-motion", "velocity", A::Unused, R::Signed},
 				{"mix", "colour", A::Full, R::Signed},
 				// The author writes the shader or the constant, so nothing is ruled out.
@@ -642,11 +745,19 @@ namespace engine::graph {
 				 "surface-capture",
 				 "forward",
 				 "gbuffer",
+				 "terrain",
 				 "foliage",
+				 "impostors",
+				 "particle-meshes",
 				 "depth-peel",
+				 "decals",
 				 "depth-linearise",
 				 "depth-validity",
 				 "camera-motion",
+				 "velocity",
+				 "upscale",
+				 "ray-trace",
+				 "path-trace",
 				 "depth-compose",
 				 "ambient-response",
 				 "ambient-merge",
@@ -674,6 +785,10 @@ namespace engine::graph {
 				 "deferred-lighting",
 				 "screen-space-reflections",
 				 "authored-passes",
+				 "water-simulate",
+				 "water-surface",
+				 "water-motion",
+				 "water-underwater",
 				 "sky",
 				 "fog",
 				 "wormholes",
@@ -745,7 +860,9 @@ namespace engine::graph {
 			spec.FlexibleScope =
 				spec.Kind == core::Name("dispatch") || spec.Kind == core::Name("pack-channels");
 			// The reflections draw over their image after the dispatches that trace them.
-			const bool traces = spec.Kind == core::Name("screen-space-reflections");
+			// The upscaler accumulates in compute and sharpens into its output.
+			const bool traces =
+				Named(spec.Kind, {"screen-space-reflections", "upscale", "ray-trace", "path-trace"});
 			spec.Needs.Compute = spec.Queue == ExecutionQueue::Compute || traces;
 			spec.Needs.StorageTextures =
 				traces ||
@@ -762,13 +879,18 @@ namespace engine::graph {
 				 "surface-capture",
 				 "select-lod",
 				 "gbuffer",
+				 "terrain",
 				 "foliage",
+				 "impostors",
+				 "particle-meshes",
 				 "depth-peel",
+				 "decals",
+				 "velocity",
 				 "transparent",
 				 "highlights",
 				 "wormholes"}
 			);
-			if (Named(spec.Kind, {"gbuffer", "foliage"})) {
+			if (Named(spec.Kind, {"gbuffer", "terrain", "foliage", "impostors", "particle-meshes"})) {
 				spec.Needs.ColourTargets = 8;
 			}
 			for (const PortSpec &output : spec.Outputs) {
@@ -964,7 +1086,8 @@ namespace engine::graph {
 			  {"shadow", K::Texture, D32, false, "The owning world's shadows."},
 			  {"entities", K::Entities, F::R8, false, "The ordered world draw ranges."},
 			  {"instances", K::Buffer, F::R8, false, "Uploaded instance attributes."},
-			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."},
+			  {"environment", K::Texture, RGBA16, false, "The world's sky, behind every picture."}},
 			 {{"surface", K::Colour, HDR, true, "Root mirror radiance."}},
 			 "Captures a bounded mirror tree in child-first order, before composition."},
 
@@ -1022,6 +1145,32 @@ namespace engine::graph {
 			 "albedo, normal and material in that order; a node declaring fewer is "
 			 "refused rather than drawn short."},
 
+			{"terrain",
+			 "Terrain",
+			 C::Draw,
+			 S::View,
+			 {{"albedo", K::Colour, RGBA8, true, "The planes the geometry pass filled."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"depth", K::Depth, D24, true, "What stands on the ground or in it."},
+			  {"mesh-uv", K::Colour, RG16, false, "Mesh texture coordinates."},
+			  {"object-ids", K::Colour, R32U, false, "Object labels."},
+			  {"semantic-ids", K::Colour, R32U, false, "Semantic labels."},
+			  {"part-ids", K::Colour, R32U, false, "Part labels."}},
+			 {{"albedo", K::Colour, RGBA8, true, "The same planes, drawn on in place."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"mesh-uv", K::Colour, RG16, true, "Mesh texture coordinates.", true},
+			  {"object-ids", K::Colour, R32U, true, "Object labels; the ground's is zero.", true},
+			  {"semantic-ids", K::Colour, R32U, true, "Semantic labels; the ground's is zero.", true},
+			  {"part-ids", K::Colour, R32U, true, "Part labels; the ground's is zero.", true},
+			  {"depth", K::Depth, D24, true, "Scene depth with the ground in it."}},
+			 "Draws a `Terrain` whose `Smooth` is on into the planes of the G-buffer pass: chunks from the "
+			 "edited field, finer near the eye, with the layers' materials blended over them. Wire every "
+			 "output to the resource it reads. Free while the view has no smooth ground."},
+
 			{"foliage",
 			 "Foliage",
 			 C::Draw,
@@ -1048,6 +1197,63 @@ namespace engine::graph {
 			 "level "
 			 "of detail and faded between levels on the device, and bent by the wind. Wire every output to "
 			 "the resource it reads. Free while the view has no foliage."},
+
+			{"impostors",
+			 "Impostors",
+			 C::Draw,
+			 S::View,
+			 {{"albedo", K::Colour, RGBA8, true, "The planes the geometry pass filled."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"depth", K::Depth, D24, true, "What the impostors stand behind."},
+			  {"mesh-uv", K::Colour, RG16, false, "Mesh texture coordinates."},
+			  {"object-ids", K::Colour, R32U, false, "Object labels."},
+			  {"semantic-ids", K::Colour, R32U, false, "Semantic labels."},
+			  {"part-ids", K::Colour, R32U, false, "Part labels."}},
+			 {{"albedo", K::Colour, RGBA8, true, "The same planes, drawn on in place."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"mesh-uv", K::Colour, RG16, true, "Mesh texture coordinates.", true},
+			  {"object-ids", K::Colour, R32U, true, "Object labels of the parts they stand for.", true},
+			  {"semantic-ids", K::Colour, R32U, true, "Semantic labels of the parts they stand for.", true},
+			  {"part-ids", K::Colour, R32U, true, "Part labels of the parts they stand for.", true},
+			  {"depth", K::Depth, D24, true, "Scene depth with the impostors in it."}},
+			 "Draws every part whose coarsest mesh is too small on the screen as a square that looks into "
+			 "views of it baked on this machine, and bakes a row of views a frame. Without this node parts "
+			 "and plants keep their coarsest mesh. Wire every output to the resource it reads. Free while "
+			 "nothing is small enough."},
+
+			{"particle-meshes",
+			 "Mesh Particles",
+			 C::Draw,
+			 S::View,
+			 {{"albedo", K::Colour, RGBA8, true, "The planes the geometry pass filled."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"depth", K::Depth, D24, true, "What the particles are behind."},
+			  {"mesh-uv", K::Colour, RG16, false, "Mesh texture coordinates."},
+			  {"object-ids", K::Colour, R32U, false, "Object labels."},
+			  {"semantic-ids", K::Colour, R32U, false, "Semantic labels."},
+			  {"part-ids", K::Colour, R32U, false, "Part labels."}},
+			 {{"albedo", K::Colour, RGBA8, true, "The same planes, drawn on in place."},
+			  {"normal", K::Colour, LDR, true, "World normals."},
+			  {"material", K::Colour, RGBA8, true, "Roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Emitted light."},
+			  {"mesh-uv", K::Colour, RG16, true, "Mesh texture coordinates.", true},
+			  {"object-ids", K::Colour, R32U, true, "Object labels; a particle's is zero.", true},
+			  {"semantic-ids", K::Colour, R32U, true, "Semantic labels; a particle's is zero.", true},
+			  {"part-ids", K::Colour, R32U, true, "Part labels; a particle's is zero.", true},
+			  {"depth", K::Depth, D24, true, "Scene depth with the particles in it."}},
+			 "Draws the emitters whose particles are meshes into the planes of the G-buffer pass, so they "
+			 "are "
+			 "lit, shadowed and reflected as parts are. Each emitter is culled and picks its near or far "
+			 "mesh "
+			 "as a whole. Wire every output to the resource it reads. Free while no emitter in the view has "
+			 "a "
+			 "mesh."},
 
 			{"depth-peel",
 			 "Second Surface Depth",
@@ -1076,10 +1282,19 @@ namespace engine::graph {
 			 "Velocity",
 			 C::Draw,
 			 S::View,
-			 {},
-			 {{"velocity", K::Colour, RG16, true, "Per-pixel screen motion."}},
-			 "Where every pixel was last frame. Feeds temporal resolve and motion blur.",
-			 true},
+			 {{"depth", K::Texture, D24, true, "The opaque hardware depth."},
+			  {"entities", K::Entities, F::R8, false, "What to draw."},
+			  {"instances", K::Buffer, F::R8, true, "The uploaded instance attributes."}},
+			 {{"velocity",
+			   K::Colour,
+			   RG16,
+			   true,
+			   "How far each pixel moved since the last frame, as a part of the image."}},
+			 "Where every pixel was last frame. The camera's motion is worked out from depth, sky "
+			 "included; opaque rows that moved, bent or deformed are drawn over it. Jitter is left out. "
+			 "Feeds `upscale`, `taa` and motion blur.",
+			 false,
+			 "velocity-camera.frag"},
 
 			{"camera-motion",
 			 "Camera Motion",
@@ -1102,7 +1317,8 @@ namespace engine::graph {
 			  {"surface", K::Texture, RGBA16, false, "Mirror and portal images to project."},
 			  {"entities", K::Entities, F::R8, false, "The blended tail, already ordered back to front."},
 			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."},
-			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."},
+			  {"linear-depth", K::Texture, R32, false, "What particles with a DepthFade fade in front of."}},
 			 {{"colour", K::Colour, RGBA16, true, "The blended frame."}},
 			 "The blended tail, back to front, tested against the opaque depth."},
 
@@ -1253,11 +1469,20 @@ namespace engine::graph {
 			 "Decals",
 			 C::Draw,
 			 S::View,
-			 {{"depth", K::Texture, R32, true, "Linear depth, to project against."},
-			  {"normal", K::Texture, LDR, false, "For box-projection decals."}},
-			 {{"albedo", K::Colour, RGBA8, true, "The modified surface."},
-			  {"material", K::Colour, RGBA8, true, "And its properties."}},
-			 "Projected modifications to the G-buffer, after it is filled."},
+			 {{"albedo", K::Colour, RGBA8, true, "The surfaces' colour."},
+			  {"normal", K::Colour, LDR, true, "Their normals."},
+			  {"material", K::Colour, RGBA8, true, "Their roughness and metalness."},
+			  {"emissive", K::Colour, RGBA16, true, "Their glow."},
+			  {"linear-depth", K::Texture, R32, true, "Where each surface point is."},
+			  {"depth", K::Depth, D24, true, "What each decal's box is tested against."},
+			  {"entities", K::Entities, F::R8, false, "The instances a receiver rule tells apart."},
+			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."}},
+			 {{"albedo", K::Colour, RGBA8, true, "The same colour, painted in place."},
+			  {"normal", K::Colour, LDR, true, "The same normals, painted in place."},
+			  {"material", K::Colour, RGBA8, true, "The same properties, painted in place."},
+			  {"emissive", K::Colour, RGBA16, true, "The same glow, painted in place."}},
+			 "Paints each ProjectedDecal and its stamps onto the surfaces inside its box, before they are "
+			 "lit. Wire each output to the resource it reads. Free while the view has no decal."},
 
 			// --- depth derivatives ---------------------------------------------
 			{"depth-linearise",
@@ -1332,7 +1557,14 @@ namespace engine::graph {
 			   K::Texture,
 			   RGBA16,
 			   false,
-			   "Cloud optical depth by height band for directional transmission."}},
+			   "Cloud optical depth by height band for directional transmission."},
+			  {"ray-visibility",
+			   K::Texture,
+			   RGBA8,
+			   false,
+			   "`ray-trace`'s shadows and occlusion. The three come together or not at all."},
+			  {"ray-bounce", K::Texture, RGBA16, false, "`ray-trace`'s bounced light."},
+			  {"ray-reflections", K::Texture, RGBA16, false, "`ray-trace`'s reflections."}},
 			 {{"colour", K::Colour, RGBA16, true, "The lit frame."},
 			  {"lighting-baseline",
 			   K::Colour,
@@ -1463,6 +1695,53 @@ namespace engine::graph {
 			 false,
 			 "pathtrace.comp"},
 
+			{"ray-trace",
+			 "Ray trace",
+			 C::Composite,
+			 S::View,
+			 {{"depth", K::Texture, R32, true, "Linear depth."},
+			  {"normal", K::Texture, LDR, true, "World normals."},
+			  {"material", K::Texture, RGBA8, true, "Roughness and metalness."},
+			  {"albedo", K::Texture, RGBA8, true, "Base colour, which is a metal's reflectance."},
+			  {"velocity", K::Texture, RG16, true, "Screen motion, which old light is followed by."},
+			  {"environment",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The sky or cloud image. Without it the sky is the world's even ambient light."}},
+			 {{"visibility", K::Storage, RGBA8, true, "Of the sun and of the surroundings."},
+			  {"bounce", K::Storage, RGBA16, true, "Light off the surroundings."},
+			  {"reflections", K::Storage, RGBA16, true, "What a smooth surface shows."}},
+			 "Rays through the world's real geometry for sun shadows, light bounced off the surroundings "
+			 "and reflections, on screen or not. Each has its own size and rays, is averaged over frames "
+			 "and blurred along surfaces. `deferred-lighting` shades with all three in place of the "
+			 "shadow map, the ambient light and `screen-space-reflections`.",
+			 false,
+			 "ray-lighting-bounce.comp"},
+
+			{"path-trace",
+			 "Path trace",
+			 C::Composite,
+			 S::View,
+			 {{"depth", K::Texture, R32, true, "Linear depth."},
+			  {"normal", K::Texture, LDR, true, "World normals."},
+			  {"material", K::Texture, RGBA8, true, "Roughness and metalness."},
+			  {"albedo", K::Texture, RGBA8, true, "Base colour."},
+			  {"emissive", K::Texture, RGBA16, true, "Surface emission in linear HDR."},
+			  {"velocity", K::Texture, RG16, true, "Screen motion, which old light is followed by."},
+			  {"environment",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The sky or cloud image. Without it the sky is the world's even ambient light."},
+			  {"shadow", K::Texture, D32, false, "The sun's maps, for the plants no ray meets."}},
+			 {{"colour", K::Storage, RGBA16, true, "The lit frame."}},
+			 "Lights the G-buffer by following paths through the world's real geometry, in real time: a "
+			 "few paths a pixel, averaged over frames and blurred along surfaces. The same tracer as "
+			 "`reference-trace`, which takes its time instead. Stands where `deferred-lighting` would.",
+			 false,
+			 "ray-lighting-path.comp"},
+
 			{"reference-trace",
 			 "Reference path trace",
 			 C::Composite,
@@ -1592,7 +1871,7 @@ namespace engine::graph {
 			 S::View,
 			 {{"source", K::Texture, RGBA16, true, "The lit frame."}},
 			 {{"bloom", K::Colour, F::RGBA16F, true, "The bright parts, spread."}},
-			 "Extracts HDR highlights and filters them with a bounded screen-space kernel.",
+			 "Takes what is brighter than the threshold and spreads it smoothly through smaller images.",
 			 false,
 			 "bloom.frag"},
 
@@ -1839,6 +2118,66 @@ namespace engine::graph {
 			 "Runs the world's `RenderPass` instances of one stage, in their order. Wire the output to "
 			 "the resource it reads. Free while the world has no pass of that stage."},
 
+			{"water-simulate",
+			 "Water simulation",
+			 C::Draw,
+			 S::View,
+			 {},
+			 // A token: the grids are the renderer's own, sized by their `WaterBody`.
+			 {{"cells", K::Buffer, F::R8, true, "The depth and motion of every simulated body's cells."}},
+			 "Steps the shallow water of each `Simulated` `WaterBody` toward what the authority sent, once "
+			 "a frame. Free while the world has none, or while they are still.",
+			 true},
+
+			{"water-surface",
+			 "Water surface",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The lit scene, which the water bends and mirrors."},
+			  {"depth", K::Depth, D24, true, "The scene depth the surface is hidden behind."},
+			  {"linear-depth", K::Colour, R32, true, "The same depth, which says how deep the water is."},
+			  {"environment", K::Texture, RGBA16, false, "The sky a reflection that hits nothing sees."},
+			  {"shadow", K::Texture, D32, false, "The sun's shadow map."},
+			  {"cells", K::Buffer, F::R8, false, "Simulated bodies' cells, if any were stepped."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."},
+			  {"depth", K::Depth, D24, true, "The same depth, with the surface in it."},
+			  {"linear-depth", K::Colour, R32, true, "The same linear depth, with the surface in it."}},
+			 "Draws the world's `WaterBody` surfaces over the lit scene with refraction, absorption, "
+			 "reflection and foam, and wets their shores. Wire each output to the resource it reads, "
+			 "before the sky. Free while no water is in view.",
+			 false,
+			 "water-surface.frag"},
+
+			{"water-motion",
+			 "Water motion",
+			 C::Composite,
+			 S::View,
+			 {{"linear-depth", K::Texture, R32, true, "The depth `water-surface` drew its surfaces into."},
+			  {"velocity", K::Colour, RG16, false, "Screen motion drawn before the water was."}},
+			 {{"mark",
+			   K::Colour,
+			   F::R8,
+			   true,
+			   "How much of a pixel moves with no motion vector to follow, for the `mark` of `upscale`."},
+			  {"velocity", K::Colour, RG16, false, "The same motion, with the surfaces in it."}},
+			 "Tells an upscaler where water moves by itself: ripples and waves that are seen and have "
+			 "moved on. Wire `velocity` to the resource it reads where the motion was drawn before the "
+			 "water. Clears its mark and draws nothing while no water is in view.",
+			 false,
+			 "water-motion.frag"},
+
+			{"water-underwater",
+			 "Underwater",
+			 C::Composite,
+			 S::View,
+			 {{"colour", K::Colour, RGBA16, true, "The scene as the eye would see it in air."},
+			  {"linear-depth", K::Texture, R32, true, "How much water is in front of it."}},
+			 {{"colour", K::Colour, RGBA16, true, "The same image, drawn on in place."}},
+			 "Absorbs and scatters light between an eye below a water surface and what it sees. Wire the "
+			 "output to the resource it reads. Free while the eye is out of the water.",
+			 false,
+			 "water-underwater.frag"},
+
 			{"adornments",
 			 "Adornments",
 			 C::Composite,
@@ -1987,12 +2326,27 @@ namespace engine::graph {
 			 "Upscale",
 			 C::Composite,
 			 S::View,
-			 {{"source", K::Texture, RGBA16, true, "The low-resolution frame."},
-			  {"depth", K::Texture, R32, false, "For a depth-aware upscale."},
-			  {"edges", K::Texture, RGBA16, false, "Depth discontinuities."}},
-			 {{"colour", K::Colour, RGBA16, true, "At full resolution."}},
-			 "Spatial upscale. Depth-aware when given depth, which is the "
-			 "difference between usable and pixelated."},
+			 {{"source", K::Texture, RGBA16, true, "The scene in linear light, at the drawn size."},
+			  {"depth", K::Texture, D24, false, "The opaque hardware depth. Temporal methods need it."},
+			  {"velocity", K::Texture, RG16, false, "Screen motion. Temporal methods need it."},
+			  {"opaque",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "The scene before translucency. Where it differs from the source, history counts for "
+			   "less."},
+			  {"mark",
+			   K::Texture,
+			   F::R8,
+			   false,
+			   "What moves without motion vectors, such as water: 0 keeps the history, 1 counts it "
+			   "least."}},
+			 {{"colour", K::Colour, RGBA16, true, "The scene at the view's size."}},
+			 "Splits a view in two: every image drawn before this node is held at `scale` times the "
+			 "view's size, and every node after it works at the full size. A temporal method also "
+			 "jitters the camera and keeps a history for each view.",
+			 false,
+			 "temporal-upscale.comp"},
 
 			{"pack-channels",
 			 "Pack channels",

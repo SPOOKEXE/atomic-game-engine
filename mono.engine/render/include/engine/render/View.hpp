@@ -8,6 +8,7 @@
 #include <engine/core/types/Color3.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Highlights.hpp>
 #include <engine/render/GroundGrid.hpp>
@@ -18,6 +19,7 @@
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
+#include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/environment/CloudDensity.hpp>
@@ -40,6 +42,7 @@
 #include <vector>
 
 namespace engine::scene {
+	struct Viewer;
 	struct MeshDeformRow;
 	struct ContactBrickRow;
 }
@@ -126,20 +129,35 @@ namespace engine::render {
 		// pipeline is bound twice per frame rather than once per emitter.
 		bool Additive = false;
 
-		// Whether the quad keeps world up rather than the camera's.
-		//
-		// From `effects::ParticleOrientation::FacingCameraWorldUp`, which is what
-		// stops a column of smoke rolling when the camera does.
-		bool WorldUp = false;
+		// How a quad or a mesh is turned.
+		// arch-waiver ecs-copy: a batch is one frame's picture of an emitter, read while the store moves on.
+		effects::ParticleOrientation Orientation = effects::ParticleOrientation::FacingCamera;
 
 		// Whether an untextured quad receives the analytic soft-disc mask.
 		bool SoftParticles = false;
+
+		// Metres in front of a surface over which a quad fades away, or 0.
+		float DepthFade = 0.0f;
 
 		// The emitter's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 
 		// The emitter's `Content` hook shader, or invalid for the engine's.
 		core::Name Shader;
+
+		// The emitter's mesh settings, and how brightly its colour glows, which is
+		// `LightEmission` times `Brightness`. Without a mesh both are left alone.
+		//@{
+		// arch-waiver ecs-copy: a batch is one frame's picture of an emitter, read while the store moves on.
+		effects::ParticleMesh Mesh;
+		float Glow = 0.0f;
+		//@}
+
+		// Whether the particles are meshes in the G-buffer rather than quads over
+		// the lit scene.
+		bool Solid() const {
+			return Mesh.Mesh.IsValid();
+		}
 	};
 
 	// Render-local binding from an authored world to its admitted content session.
@@ -156,6 +174,8 @@ namespace engine::render {
 		// Rate in mm/h the whole population stands for; heavier local rain shows no more particles.
 		// Zero leaves the packet to its spawn samples alone.
 		float BoundMillimetresPerHour = 0;
+		// How many of the population the bound is drawn with, or zero for as many as may be drawn.
+		uint32_t Particles = 0;
 		// Multiplies local rates before they are compared with the bound.
 		float Scale = 1;
 		// Wind the spawn samples were cleared of geometry along. Their own velocities exclude it.
@@ -355,7 +375,8 @@ namespace engine::render {
 		std::string SnapshotId;
 		// Identity and ordering supplied by the completed render-sample producer.
 		// Motion capture refuses history when this is empty, a sequence is skipped,
-		// or CameraCut marks a restore, rebinding, or projection discontinuity.
+		// or CameraCut marks a restore, a rebinding, another kind of projection or another
+		// size. The renderer adds a lens that jumps, and keeps the history of one that zooms.
 		std::string CameraTemporalId;
 		uint64_t CameraTemporalSequence = 0;
 		bool CameraCut = false;
@@ -365,6 +386,10 @@ namespace engine::render {
 		const core::CFrame &VisibilityCameraFrame() const {
 			return VisibilityFrame.has_value() ? *VisibilityFrame : CameraFrame;
 		}
+
+		// Where the picture is seen from: the frame above, or far behind it for a
+		// projection without a vanishing point.
+		scene::Viewer SeenFrom() const;
 
 		// Explicit clip-space projection for a fitted or portal capture. Uses
 		// right-handed, Y-up, 0..1 depth coordinates for both culling and drawing.
@@ -507,6 +532,9 @@ namespace engine::render {
 		// arch-waiver ecs-copy: a frame's value for the renderer, which reads no store.
 		world::WorldOrigin ParticleOrigin;
 
+		// Borrowed: the world's bursts that start somewhere else than their emitter.
+		std::span<const effects::ParticleBirths> ParticleBirths;
+
 		// How many blocks the world's pool has ever handed out, from
 		// `effects::ParticleSystem::Blocks`.
 		//
@@ -527,6 +555,8 @@ namespace engine::render {
 
 		std::span<const effects::RibbonVertex> RibbonVertices;
 		std::span<const effects::RibbonRun> RibbonRuns;
+		// Borrowed: the world's projected decals, or none.
+		const effects::DecalFrame *Decals = nullptr;
 		std::optional<GpuParticleFieldView> GpuParticles;
 		// Borrowed: the world's fields of device bodies, stepped by
 		// `ParticleDelta` on the same terms.
@@ -535,6 +565,10 @@ namespace engine::render {
 		const GpuBodyObstacles *BodyObstacles = nullptr;
 		// Borrowed: the world's plants, from `CollectFoliage`.
 		std::span<const FoliageFieldView> Foliage;
+		// Borrowed: who walks through them, from `CollectFoliageBenders`.
+		std::span<const FoliageBender> FoliageBenders;
+		// Borrowed: the world's smooth ground, from `CollectTerrain`, or none.
+		const TerrainView *Terrain = nullptr;
 		// The wind at the eye in metres a second, which bends them. Without one they
 		// feel half of what drives the lighting's cloud layer.
 		std::optional<core::Vector3> Wind;

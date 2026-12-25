@@ -8,12 +8,15 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/LocalizationService.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Teleport.hpp>
+#include <engine/script/WebSockets.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -278,6 +281,7 @@ namespace engine::script {
 			RegisterTeleportClasses();
 
 			RegisterTranslatorClass();
+			RegisterWebSocketClasses();
 
 			// --- Studio plugins ----------------------------------------------
 			//
@@ -469,6 +473,7 @@ namespace engine::script {
 			return container != ecs::NULL_ENTITY && store.IsDescendantOf(entity, container);
 		};
 
+		const bool sharded = store.HasResource<scene::WorldShard>();
 		std::vector<ecs::Entity> found;
 		// **The Luau container is what every script instance has**, whichever
 		// language it is set to run: it is in the class set, so this walk finds
@@ -508,7 +513,8 @@ namespace engine::script {
 			};
 			const bool clientProgram =
 				isLocalScript && client && !gui::IsPlayerGuiSource(store, entity) && ownedHere();
-			if (serverProgram || clientProgram) found.push_back(entity);
+			if ((serverProgram && !(sharded && scene::WaitsForBirth(store, entity))) || clientProgram)
+				found.push_back(entity);
 		});
 
 		// Creation order, so a world loaded the same way twice runs its scripts

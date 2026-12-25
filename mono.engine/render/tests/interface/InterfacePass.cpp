@@ -1,8 +1,10 @@
 #include "../RenderFixture.hpp"
+#include "SceneDepth.hpp"
 
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Float16.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Video.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
@@ -117,7 +119,8 @@ namespace {
 		bool spatial,
 		size_t expectedBatches = 1,
 		uint32_t corner = 0,
-		bool outside = false
+		bool outside = false,
+		float stand = 1
 	) {
 		constexpr uint32_t EXTENT = 8, PITCH_BYTES = 256;
 		const uint32_t side = EXTENT + corner;
@@ -164,7 +167,7 @@ namespace {
 		attachment.store_op = SDL_GPU_STOREOP_STORE;
 		SDL_GPUDepthStencilTargetInfo depthAttachment{};
 		depthAttachment.texture = depth.get();
-		depthAttachment.clear_depth = 1;
+		depthAttachment.clear_depth = SceneDepth::EMPTY;
 		depthAttachment.load_op = SDL_GPU_LOADOP_CLEAR;
 		depthAttachment.store_op = SDL_GPU_STOREOP_DONT_CARE;
 		depthAttachment.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
@@ -174,7 +177,7 @@ namespace {
 		REQUIRE(pass != nullptr);
 		if (spatial) {
 			core::CFrame camera;
-			camera.Position = {0, 0, 1};
+			camera.Position = {0, 0, stand};
 			const SDL_GPUViewport viewport{float(corner), float(corner), float(EXTENT), float(EXTENT), 0, 1};
 			SDL_SetGPUViewport(pass, &viewport);
 			CHECK(
@@ -182,7 +185,7 @@ namespace {
 					{command.get(), pass, glm::mat4(1), camera, {}, {}, EXTENT, EXTENT, corner, corner},
 					true,
 					WorldColourTarget::Hdr
-				) == 1
+				) == expectedBatches
 			);
 		} else {
 			interface.Record(command.get(), pass);
@@ -338,6 +341,20 @@ TEST_CASE(
 			interface.Submit(list, {8, 8}, {8, 8}, world);
 			CHECK(InterfacePixel(fixture.Render, interface, sampling.Target, true, 1, 8)[3] > .999f);
 			CHECK(InterfacePixel(fixture.Render, interface, sampling.Target, true, 1, 8, true)[3] == 0);
+			// The picture is two metres high with parallel rays, which a lens of 70 degrees
+			// sees from 1.43, wherever its camera stands.
+			for (const float stand : {1.0f, 2000.0f}) {
+				INFO("camera at " << stand);
+				for (const float reach : {1.5f, 1.3f}) {
+					wide.MaxDistance = reach;
+					world.Set(picture.Collector, wide);
+					interface.Submit(list, {8, 8}, {8, 8}, world);
+					const size_t drawn = reach > 1.43f ? 1 : 0;
+					(void)InterfacePixel(
+						fixture.Render, interface, sampling.Target, true, drawn, 0, false, stand
+					);
+				}
+			}
 		}
 	}
 
@@ -427,6 +444,198 @@ TEST_CASE(
 			CHECK(red[3] == 1);
 		}
 	}
+}
+
+TEST_CASE(
+	"the interface pass draws particles over a mesh that stays as it is", "[render][gpu][interfacepass][.]"
+) {
+	render::test::FixtureDevice fixture;
+	fixture.Initialise();
+	gui::RegisterGuiClasses();
+	const core::Name sheet("interface.particle-sheet");
+	{
+		// Red, green, blue and white, one texel each.
+		assets::TextureData image;
+		image.Width = image.Height = 2;
+		image.Format = assets::TextureFormat::RGBA8;
+		for (const int byte : {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255})
+			image.Pixels.push_back(static_cast<std::byte>(byte));
+		REQUIRE(fixture.Render.AddTexture(sheet, image));
+	}
+
+	InterfacePass interface;
+	REQUIRE(interface.Initialise(fixture.Render.Backend().Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM));
+	interface.SetImageSource([&](const core::Name &requested) {
+		InterfaceImage resolved;
+		resolved.Texture = fixture.Render.TextureHandle(requested);
+		resolved.Width = resolved.Height = 2;
+		resolved.SampledSRGB = true;
+		return resolved;
+	});
+
+	ecs::Store world("interface.particles-fixture");
+	const ecs::Entity collector(1), emitter(2);
+	gui::DrawCommand grey;
+	grey.Kind = gui::DrawKind::Rectangle;
+	grey.Collector = collector;
+	grey.Bounds = grey.Clip = {{0, 0}, {8, 8}};
+	grey.Tint = {128 / 255.0f, 128 / 255.0f, 128 / 255.0f};
+	gui::DrawCommand layer = grey;
+	layer.Kind = gui::DrawKind::Particles;
+	layer.Source = emitter;
+	layer.Tint = {1, 1, 1};
+	gui::DrawList list;
+	list.Commands = {grey, layer};
+	list.CollectorRanges = {{.Collector = collector, .First = 0, .Count = 2}};
+
+	const auto colour = [](uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
+		return r | g << 8 | b << 16 | a << 24;
+	};
+	effects::InterfaceParticleFrame frame;
+	const auto one = [&](uint32_t packed, effects::ParticleBlend blend, core::Vector2 at = {4, 4}) {
+		frame.Particles = {{.Position = at, .Size = {16, 16}, .Colour = packed}};
+		frame.Runs = {{.Emitter = emitter, .First = 0, .Count = 1, .Texture = {}, .Blend = blend}};
+	};
+	const auto shows = [&](std::array<float, 3> wanted, size_t batches = 2) {
+		interface.Submit(list, {8, 8}, {8, 8}, world, 1, true, {});
+		interface.SubmitParticles(frame);
+		const auto pixel =
+			InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, batches);
+		for (size_t channel = 0; channel < 3; channel++) {
+			INFO("channel " << channel << " is " << pixel[channel]);
+			CHECK(std::abs(pixel[channel] - wanted[channel]) < 1.6f / 255);
+		}
+		CHECK(pixel[3] == 1);
+	};
+	using effects::ParticleBlend;
+	constexpr float HALF = 128 / 255.0f;
+
+	shows({HALF, HALF, HALF});
+	CHECK(interface.LastParticleUploadedBytes() == 0);
+	CHECK(interface.UploadCount() == 1);
+	one(colour(255, 0, 0, 128), ParticleBlend::Normal);
+	shows({.75f, .25f, .25f});
+	CHECK(interface.LastParticleUploadedBytes() > 0);
+	one(colour(64, 0, 128, 128), ParticleBlend::Additive);
+	shows({HALF + .126f, HALF, HALF + .252f});
+	one(colour(0, 128, 255, 128), ParticleBlend::Multiply);
+	shows({HALF * .5f, HALF * .75f, HALF});
+	one(colour(0, 0, 0, 0), ParticleBlend::Multiply);
+	shows({HALF, HALF, HALF});
+	// A value that names no blend mode covers what is below, and reads past no array.
+	one(colour(255, 0, 0, 128), static_cast<ParticleBlend>(200));
+	shows({.75f, .25f, .25f});
+
+	// The edge of a square fades over the pixel it goes through, on both its sides.
+	one(colour(255, 255, 255, 255), ParticleBlend::Normal, {4.5f - 7.75f, 4.5f});
+	shows({HALF + .75f * (1 - HALF), HALF + .75f * (1 - HALF), HALF + .75f * (1 - HALF)});
+	one(colour(255, 255, 255, 255), ParticleBlend::Normal, {4.5f, 4.5f + 8.25f});
+	shows({HALF + .25f * (1 - HALF), HALF + .25f * (1 - HALF), HALF + .25f * (1 - HALF)});
+	// One that is thinner than a pixel is as faint as it is thin.
+	one(colour(255, 255, 255, 255), ParticleBlend::Normal, {4.5f, 4.5f});
+	frame.Particles[0].Size = {.5f, 16};
+	shows({HALF + .5f * (1 - HALF), HALF + .5f * (1 - HALF), HALF + .5f * (1 - HALF)});
+
+	// The dot is solid in the middle, half gone at 0.71 of its radius and gone at the rim.
+	one(colour(255, 255, 255, 255), ParticleBlend::Normal);
+	frame.Runs[0].Soft = true;
+	shows({1, 1, 1});
+	frame.Particles[0].Position = {4.5f - 8 * .71f, 4.5f};
+	shows({.75f, .75f, .75f});
+	frame.Particles[0].Position = {4.5f - 7.9f, 4.5f};
+	shows({HALF, HALF, HALF});
+
+	// A cell of the sheet, in the colours it was authored in.
+	const std::array<std::array<float, 3>, 4> cells{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}};
+	for (uint32_t cell = 0; cell < cells.size(); cell++) {
+		one(colour(255, 255, 255, 255), ParticleBlend::Normal, {4.5f, 4.5f});
+		// The middle of a cell lies on its texel's.
+		frame.Particles[0].Cell = cell;
+		frame.Runs[0].Side = 2;
+		frame.Runs[0].Texture = sheet;
+		shows(cells[cell]);
+	}
+	// One that has not loaded waits.
+	frame.Runs[0].Texture = core::Name("interface.missing-sheet");
+	shows({HALF, HALF, HALF});
+	// None of it touched the interface's own geometry.
+	CHECK(interface.UploadCount() == 1);
+	CHECK(interface.ReuseCount() > 10);
+
+	// The command's clip, tint and opacity are its parent's.
+	one(colour(255, 255, 255, 255), ParticleBlend::Normal);
+	list.Commands[1].Clip = {{0, 0}, {4, 8}};
+	const auto resubmit = [&] {
+		interface.Submit(list, {8, 8}, {8, 8}, world);
+		interface.SubmitParticles(frame);
+		return InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, 2);
+	};
+	CHECK(std::abs(resubmit()[0] - HALF) < 1.6f / 255);
+	list.Commands[1].Clip = grey.Clip;
+	list.Commands[1].Tint = {1, 0, 0};
+	list.Commands[1].Transparency = .5f;
+	const auto tinted = resubmit();
+	CHECK(std::abs(tinted[0] - .75f) < 1.6f / 255);
+	CHECK(std::abs(tinted[1] - .25f) < 1.6f / 255);
+
+	// Particles with nothing else in the interface, and then nothing at all.
+	list.Commands = {layer};
+	list.CollectorRanges = {{.Collector = collector, .First = 0, .Count = 1}};
+	interface.Submit(list, {8, 8}, {8, 8}, world);
+	interface.SubmitParticles(frame);
+	CHECK(InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, 1)[0] == 1);
+	interface.SubmitParticles({});
+	auto *command =
+		SDL_AcquireGPUCommandBuffer(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device));
+	CHECK_FALSE(interface.Prepare(command));
+	CHECK(interface.PreparedEmpty());
+	SDL_SubmitGPUCommandBuffer(command);
+
+	// On a canvas in the world, in HDR.
+	const auto surface = world.CreateInstance(gui::GuiClass("SurfaceGui"), "Sparks");
+	gui::SpatialCanvas canvas;
+	canvas.Size = {8, 8};
+	canvas.Origin = {-1, 1, .5f};
+	canvas.AxisX = {2, 0, 0};
+	canvas.AxisY = {0, -2, 0};
+	canvas.Normal = {0, 0, 1};
+	canvas.AlwaysOnTop = true;
+	world.Set(surface, canvas);
+	list.Commands[0].Collector = surface;
+	list.Commands[0].Spatial = true;
+	list.CollectorRanges = {{.Collector = surface, .First = 0, .Count = 1, .Spatial = true}};
+	one(colour(255, 0, 255, 128), ParticleBlend::Additive);
+	interface.Submit(list, {8, 8}, {8, 8}, world);
+	interface.SubmitParticles(frame);
+	const auto lit =
+		InterfacePixel(fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, true);
+	CHECK(std::abs(lit[0] - HALF) < .01f);
+	CHECK(lit[1] == 0);
+	CHECK(std::abs(lit[2] - HALF) < .01f);
+
+	// A canvas the scene lights, in the dark. Its panel is dim, and a filter over it takes
+	// the share it says of that: none for white, half for half.
+	canvas.LightInfluence = .7f;
+	world.Set(surface, canvas);
+	list.Commands = {grey, layer};
+	list.Commands[0].Collector = list.Commands[1].Collector = surface;
+	list.Commands[0].Spatial = list.Commands[1].Spatial = true;
+	list.Commands[1].Tint = {1, 1, 1};
+	list.CollectorRanges = {{.Collector = surface, .First = 0, .Count = 2, .Spatial = true}};
+	const auto dim = [&](uint32_t packed, size_t draws = 2) {
+		one(packed, ParticleBlend::Multiply);
+		interface.Submit(list, {8, 8}, {8, 8}, world);
+		interface.SubmitParticles(frame);
+		return InterfacePixel(
+			fixture.Render, interface, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, true, draws
+		);
+	};
+	const auto bare = dim(colour(255, 255, 255, 0), 1), white = dim(colour(255, 255, 255, 255)),
+			   half = dim(colour(128, 128, 128, 255));
+	CHECK(bare[0] > 0);
+	CHECK(bare[0] < HALF * .9f);
+	CHECK(std::abs(white[0] - bare[0]) < .002f);
+	CHECK(half[0] < bare[0] * .6f);
 }
 
 TEST_CASE(

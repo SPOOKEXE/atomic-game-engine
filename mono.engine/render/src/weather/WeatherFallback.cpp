@@ -202,7 +202,7 @@ namespace engine::render {
 				? *captureUniforms
 				: SkyUniformsOf(
 					  Prepared.Uniforms,
-					  ClipToEye(Prepared.Matrices.ViewProjection, glm::vec3(Prepared.Uniforms.Eye)),
+					  PassUnclip::OfScene(Prepared.SkyViewProjection, glm::vec3(Prepared.CameraEye)),
 					  scene::StarsEffect{.Enabled = false},
 					  0
 				  );

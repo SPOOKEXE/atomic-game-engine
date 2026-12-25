@@ -59,9 +59,7 @@ TEST_CASE(
 
 	// A presented view naming the camera replaces the eye and the size.
 	store.SetResource(
-		scene::PresentedView{
-			camera, core::CFrame(core::Vector3{9, 0, 0}), lens.FieldOfViewRadians, core::Vector2{50, 50}
-		}
+		scene::PresentedView{camera, core::CFrame(core::Vector3{9, 0, 0}), lens, core::Vector2{50, 50}}
 	);
 	REQUIRE(scene::ResolveCameraViewport(store, camera, viewport));
 	CHECK(viewport.Size.X == 50.0f);
@@ -70,6 +68,55 @@ TEST_CASE(
 	CHECK(ray.Direction.X == Approx(-std::sqrt(0.5f)));
 	CHECK(store.Get<scene::Transform>(camera)->Frame.Position.X == 1.0f);
 
+	// Without a vanishing point the rays run side by side, half a picture height out at
+	// the top edge.
+	scene::Camera flat = lens;
+	flat.Projection = scene::CameraProjection::Orthographic;
+	flat.OrthographicSize = 8.0f;
+	store.SetResource(
+		scene::PresentedView{camera, core::CFrame(core::Vector3{9, 0, 0}), flat, core::Vector2{50, 50}}
+	);
+	REQUIRE(scene::ResolveCameraViewport(store, camera, viewport));
+	ray = scene::ViewportPointToRay(viewport, core::Vector2{50, 0}, 3.0f);
+	CHECK(ray.Direction.Z == Approx(-1.0f));
+	CHECK(ray.Origin.X == Approx(13.0f));
+	CHECK(ray.Origin.Y == Approx(4.0f));
+	CHECK(ray.Origin.Z == Approx(-3.0f));
+
 	const ecs::Entity plain = store.Create();
 	CHECK_FALSE(scene::ResolveCameraViewport(store, plain, viewport));
+}
+
+TEST_CASE("a world position is drawn at the pixel whose ray reaches it", "[viewport]") {
+	using namespace engine;
+	using Catch::Approx;
+	scene::CameraViewport viewport;
+	viewport.Frame = core::CFrame::LookAt(core::Vector3{4, 6, 9}, core::Vector3{-3, 1, -8});
+	viewport.Lens.FieldOfViewRadians = 1.1f;
+	viewport.Lens.OrthographicSize = 14.0f;
+	viewport.Size = core::Vector2{1280, 720};
+
+	for (const scene::CameraProjection projection :
+		 {scene::CameraProjection::Perspective,
+		  scene::CameraProjection::Orthographic,
+		  scene::CameraProjection::Oblique}) {
+		viewport.Lens.Projection = projection;
+		for (const core::Vector2 pixel :
+			 {core::Vector2{0, 0}, core::Vector2{640, 360}, core::Vector2{1111, 77}}) {
+			INFO("projection " << static_cast<int>(projection) << " pixel " << pixel.X);
+			const core::Ray ray = scene::ViewportPointToRay(viewport, pixel, 25.0f);
+			core::Vector2 back;
+			CHECK(scene::WorldToViewportPoint(viewport, ray.Origin, back) > 0.0f);
+			CHECK(back.X == Approx(pixel.X).margin(0.05));
+			CHECK(back.Y == Approx(pixel.Y).margin(0.05));
+		}
+	}
+
+	core::Vector2 point;
+	const core::Vector3 behind = viewport.Frame.PointToWorldSpace(core::Vector3{1, 0, 5});
+	CHECK(scene::WorldToViewportPoint(viewport, behind, point) == Approx(-5.0f).margin(0.001));
+	CHECK(point == core::Vector2{640, 360});
+
+	viewport.Size = {};
+	CHECK(scene::WorldToViewportPoint(viewport, core::Vector3{}, point) == 0.0f);
 }

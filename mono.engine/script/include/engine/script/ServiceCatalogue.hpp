@@ -22,8 +22,8 @@
 // rest are instances `scene::InstallServices` makes.
 //
 // **Every surface service is now in both languages, and the one row that is not
-// is not a binding gap.** `BreakpointService` arms `lua_callbacks`' `debugstep`
-// and switches Luau into single-step mode; `Debugger::Add` refuses a `.js`,
+// is not a binding gap.** `BreakpointService` sets breakpoints, which are
+// patched into Luau code; `Debugger::Add` refuses a `.js`,
 // `.mjs`, `.cjs`, `.ts` or `.tsx` chunk outright, so the JavaScript half would
 // answer "nothing can be armed" to everything. A JavaScript debugger is a
 // feature and not a binding - see `DEFERRED.md` D00106.
@@ -185,8 +185,8 @@ namespace engine::script {
 	// service in both languages in the same commit.
 	//
 	// **`Surface` is null for a row no neutral description can express.** One
-	// row is: `BreakpointService` arms Luau's `debugstep` callback, which is not
-	// a method, a property or a signal. `Languages` says who binds it, and the
+	// row is: `BreakpointService` patches Luau code, which is not a method, a
+	// property or a signal. `Languages` says who binds it, and the
 	// Luau adapter is the only walker that acts on such a row.
 	//
 	// @since v0.19
@@ -273,18 +273,28 @@ namespace engine::script {
 	// @since v0.15
 	const ServiceSurface &CollectionServiceSurface();
 
-	// `HttpService` - **the half of it that observes nothing**.
+	// `MaskService`, which paints named areas on surfaces and generates points
+	// on them.
+	const ServiceSurface &MaskServiceSurface();
+
+	// `InputActionService`, a client's named and typed actions.
 	//
-	// `JSONEncode`, `JSONDecode`, `GenerateGUID` and `UrlEncode`, and no
-	// `RequestAsync`, `GetAsync` or `PostAsync`. Arbitrary outbound HTTP from a
-	// game script is a security decision nobody has taken, and this engine's one
-	// existing route to the network is a signed manifest verified against a
-	// publisher key - a different thing, not a smaller one. `HttpService.cpp`
-	// carries the argument and the note asking the next reader not to add the
-	// three by reflex.
+	// @since v0.28
+	const ServiceSurface &InputActionServiceSurface();
+
+	// `HttpService`: `JSONEncode`, `JSONDecode`, `GenerateGUID` and `UrlEncode`,
+	// and `RequestAsync`, `GetAsync` and `PostAsync` on a server whose host allows
+	// them. `HttpService.cpp` carries the decision about what a script may reach.
 	//
 	// @since v0.15
 	const ServiceSurface &HttpServiceSurface();
+
+	// `WebSocketService`: `Connect` out to a server and `Listen` as one, on a
+	// server whose host allows it. `WebSocketService.cpp` carries the decision about what a
+	// script may reach.
+	//
+	// @since v0.28
+	const ServiceSurface &WebSocketServiceSurface();
 
 	// `CrossWorldService`, the addressed route out of a world.
 	//

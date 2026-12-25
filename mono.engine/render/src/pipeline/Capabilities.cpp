@@ -35,15 +35,10 @@ namespace engine::render {
 							 scene::FeatureBit(scene::RenderFeature::Emission) |
 							 scene::FeatureBit(scene::RenderFeature::Reflections) |
 							 scene::FeatureBit(scene::RenderFeature::Refraction) |
-							 scene::FeatureBit(scene::RenderFeature::MotionVectors) |
-							 scene::FeatureBit(scene::RenderFeature::TwoSided) |
 							 scene::FeatureBit(scene::RenderFeature::Displacement) |
 							 scene::FeatureBit(scene::RenderFeature::PostProcessing);
 		if (caps.HasCompute && caps.HasStorageTextures) {
 			supported |= scene::FeatureBit(scene::RenderFeature::ComputeEffects);
-		}
-		if (caps.HasCompute && caps.HasIndirectDraws) {
-			supported |= scene::FeatureBit(scene::RenderFeature::OcclusionCulling);
 		}
 		return supported;
 	}

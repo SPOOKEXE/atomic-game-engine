@@ -93,15 +93,10 @@ namespace engine::render {
 			SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
 			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
-			const FrameUniforms frameUniforms{
-				viewProjection,
-				Prepared.LightViewProjection,
-				glm::mat4{1.0f},
-			};
+			const auto frameUniforms = FrameUniforms::OfScene(viewProjection, Prepared.LightViewProjection);
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &frameUniforms, sizeof(frameUniforms));
 
-			const LightingUniforms plainLighting =
-				LightingAt(Input.VisibilityCameraFrame.Position, 0.0f, 0.0f);
+			const LightingUniforms plainLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 			const ShadowBinding shadow = ShadowBindings();
 			const bool surfaceImagesEnabled = GraphEnabled(core::Name("surface-capture"));
 			LightingUniforms mirroredUniforms{};
@@ -140,13 +135,10 @@ namespace engine::render {
 					// this makes the ghost impossible for every other reason
 					// a slot stops being drawn as well.
 					if (surfaceImagesEnabled && shown.Ready && Prepared.Claimed[index]) {
-						const FrameUniforms mirrorFrame{
-							viewProjection,
-							Prepared.LightViewProjection,
-							shown.ViewProjection,
-						};
-						mirroredUniforms =
-							LightingAt(Input.VisibilityCameraFrame.Position, 1.0f, shown.ImageOpacity);
+						const auto mirrorFrame = FrameUniforms::OfScene(
+							viewProjection, Prepared.LightViewProjection, shown.ViewProjection
+						);
+						mirroredUniforms = LightingAt(Input.VisibilityViewer, 1.0f, shown.ImageOpacity);
 						mirroredUniforms.Mirror.x = static_cast<float>(shown.Effect);
 						// A capture holds radiance, so a display target maps it
 						// where the pane samples it.

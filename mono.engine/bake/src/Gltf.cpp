@@ -1,13 +1,14 @@
 #include "Importers.hpp"
-
-#include <engine/core/Log.hpp>
+#include "SceneBuilder.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <nlohmann/json.hpp>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -216,20 +217,14 @@ namespace engine::bake {
 		// **Sparse accessors are refused rather than half-honoured**: an
 		// accessor with a sparse override whose base is read alone produces the
 		// mesh before the override, which is geometry that is subtly and
-		// invisibly wrong.
-		bool Resolve(
+		// invisibly wrong. Morph targets go through `ReadDisplacements`.
+		bool ResolveAccessor(
 			const json &document,
-			size_t index,
+			const json &accessor,
 			std::span<const std::byte> buffer,
 			Accessor &out,
 			std::string &failure
 		) {
-			if (!document.contains("accessors") || index >= document["accessors"].size()) {
-				failure = "gltf: accessor index out of range";
-				return false;
-			}
-			const json &accessor = document["accessors"][index];
-
 			if (accessor.contains("sparse")) {
 				failure = "gltf: sparse accessors are not supported";
 				return false;
@@ -280,6 +275,10 @@ namespace engine::bake {
 				failure = "gltf: buffer view runs past the end of the buffer";
 				return false;
 			}
+			if (accessorOffset > viewLength || stride > viewLength) {
+				failure = "gltf: accessor runs past the end of its buffer view";
+				return false;
+			}
 
 			// One element at the offset, then room for the rest at the stride.
 			// This is the whole bounds check: an accessor that passes it cannot
@@ -294,6 +293,21 @@ namespace engine::bake {
 			out.Data = buffer.data() + viewOffset + accessorOffset;
 			out.Stride = static_cast<size_t>(stride);
 			return true;
+		}
+
+		// `ResolveAccessor` of the document's accessor `index`.
+		bool Resolve(
+			const json &document,
+			size_t index,
+			std::span<const std::byte> buffer,
+			Accessor &out,
+			std::string &failure
+		) {
+			if (!document.contains("accessors") || index >= document["accessors"].size()) {
+				failure = "gltf: accessor index out of range";
+				return false;
+			}
+			return ResolveAccessor(document, document["accessors"][index], buffer, out, failure);
 		}
 
 		// Reads one component of one element as a float, applying the
@@ -338,6 +352,45 @@ namespace engine::bake {
 			}
 		}
 
+		// Points `out` at `count` tightly packed elements in a buffer view, which is
+		// how a sparse accessor's indices and values are stored.
+		bool ResolvePacked(
+			const json &document,
+			const json &source,
+			std::span<const std::byte> buffer,
+			uint32_t componentType,
+			uint32_t components,
+			uint32_t count,
+			Accessor &out,
+			std::string &failure
+		) {
+			const size_t viewIndex = source.at("bufferView").get<size_t>();
+			if (!document.contains("bufferViews") || viewIndex >= document["bufferViews"].size()) {
+				failure = "gltf: buffer view index out of range";
+				return false;
+			}
+			const json &view = document["bufferViews"][viewIndex];
+			const uint64_t viewOffset = view.value("byteOffset", 0ull);
+			const uint64_t viewLength = view.value("byteLength", 0ull);
+			const uint64_t offset = source.value("byteOffset", 0ull);
+			const uint64_t elementBytes = static_cast<uint64_t>(SizeOfComponent(componentType)) * components;
+			if (elementBytes == 0) {
+				failure = "gltf: unknown accessor component type";
+				return false;
+			}
+			if (viewLength > buffer.size() || viewOffset > buffer.size() - viewLength ||
+				offset > viewLength || elementBytes * count > viewLength - offset) {
+				failure = "gltf: sparse accessor runs past the end of its buffer view";
+				return false;
+			}
+			out.Data = buffer.data() + viewOffset + offset;
+			out.Stride = static_cast<size_t>(elementBytes);
+			out.Count = count;
+			out.Components = components;
+			out.ComponentType = componentType;
+			return true;
+		}
+
 		uint32_t ReadIndexComponent(const Accessor &accessor, uint32_t element) {
 			const std::byte *base = accessor.Data + static_cast<size_t>(element) * accessor.Stride;
 			switch (accessor.ComponentType) {
@@ -358,6 +411,85 @@ namespace engine::bake {
 			}
 		}
 
+		// Reads a morph target's VEC3 attribute whole, one element per vertex.
+		//
+		// **The one place a sparse accessor is honoured.** A face target moves a few
+		// vertices of many, so exporters store targets sparse, with no buffer view
+		// behind them; the specification reads the missing elements as zero, which
+		// for a displacement is "does not move".
+		bool ReadDisplacements(
+			const json &document,
+			size_t index,
+			std::span<const std::byte> buffer,
+			uint32_t vertexCount,
+			std::vector<std::array<float, 3>> &out,
+			std::string &failure
+		) {
+			if (!document.contains("accessors") || index >= document["accessors"].size()) {
+				failure = "gltf: accessor index out of range";
+				return false;
+			}
+			const json &accessor = document["accessors"][index];
+			const uint32_t componentType = accessor.value("componentType", 0u);
+			const bool normalised = accessor.value("normalized", false);
+			// Compared before anything is allocated: `vertexCount` elements are known
+			// to be in the file, and a sparse accessor alone could claim any number.
+			if (accessor.value("type", std::string()) != "VEC3" ||
+				accessor.value("count", 0u) != vertexCount) {
+				failure = "gltf: a morph target attribute is not one VEC3 per vertex";
+				return false;
+			}
+			out.assign(vertexCount, {0.0f, 0.0f, 0.0f});
+			const auto readRow = [](const Accessor &from, uint32_t element, std::array<float, 3> &row) {
+				for (uint32_t axis = 0; axis < 3; axis++) {
+					row[axis] = ReadFloatComponent(from, element, axis);
+				}
+			};
+			if (accessor.contains("bufferView")) {
+				json dense = accessor;
+				dense.erase("sparse");
+				Accessor base;
+				if (!ResolveAccessor(document, dense, buffer, base, failure)) {
+					return false;
+				}
+				for (uint32_t element = 0; element < vertexCount; element++) {
+					readRow(base, element, out[element]);
+				}
+			}
+			if (!accessor.contains("sparse")) {
+				return true;
+			}
+			const json &sparse = accessor["sparse"];
+			const uint32_t count = sparse.value("count", 0u);
+			if (count == 0 || count > vertexCount) {
+				failure = "gltf: sparse accessor count is zero or past its accessor";
+				return false;
+			}
+			const uint32_t indexType = sparse.at("indices").value("componentType", 0u);
+			if (indexType != UNSIGNED_BYTE && indexType != UNSIGNED_SHORT && indexType != UNSIGNED_INT) {
+				failure = "gltf: sparse accessor indices are not an unsigned integer type";
+				return false;
+			}
+			Accessor indices;
+			Accessor values;
+			if (!ResolvePacked(document, sparse["indices"], buffer, indexType, 1, count, indices, failure) ||
+				!ResolvePacked(
+					document, sparse.at("values"), buffer, componentType, 3, count, values, failure
+				)) {
+				return false;
+			}
+			values.Normalised = normalised;
+			for (uint32_t element = 0; element < count; element++) {
+				const uint32_t target = ReadIndexComponent(indices, element);
+				if (target >= vertexCount) {
+					failure = "gltf: sparse accessor index is past its accessor";
+					return false;
+				}
+				readRow(values, element, out[target]);
+			}
+			return true;
+		}
+
 		uint16_t ReadJointComponent(const Accessor &accessor, uint32_t element, uint32_t component) {
 			const std::byte *base = accessor.Data + static_cast<size_t>(element) * accessor.Stride +
 									static_cast<size_t>(component) * SizeOfComponent(accessor.ComponentType);
@@ -376,21 +508,13 @@ namespace engine::bake {
 			Accessor Weights;
 		};
 
-		struct Influence {
-			uint16_t Joint = 0;
-			double Weight = 0.0;
-			// Where it was read, so the kept four stay in file order.
-			size_t Order = 0;
-		};
-
-		// Gathers one vertex's weighted influences from every set, a joint named
-		// twice summed into one entry. Zero weights are dropped, so their joint
-		// slot never reaches the vertex.
+		// Gathers one vertex's weighted influences from every set. Zero weights
+		// are dropped, so their joint slot never reaches the vertex.
 		bool ReadInfluences(
 			std::span<const InfluenceSet> sets,
 			uint32_t element,
 			size_t jointCount,
-			std::vector<Influence> &out,
+			std::vector<detail::JointWeight> &out,
 			std::string &failure
 		) {
 			out.clear();
@@ -407,52 +531,10 @@ namespace engine::bake {
 						return false;
 					}
 					if (weight == 0.0f) continue;
-					const auto same = std::find_if(out.begin(), out.end(), [joint](const Influence &entry) {
-						return entry.Joint == joint;
-					});
-					if (same != out.end()) {
-						same->Weight += weight;
-					} else {
-						out.push_back({joint, weight, out.size()});
-					}
+					out.push_back({joint, weight});
 				}
 			}
 			return true;
-		}
-
-		// Keeps the four heaviest influences, in the order the file gave them,
-		// and quantizes them to sum to 65535. A vertex with no weight at all
-		// keeps four zeros, which every
-		// consumer draws unskinned, in mesh space, as Blender leaves a vertex in
-		// no group.
-		void QuantizeInfluences(std::vector<Influence> &influences, assets::MeshVertex &vertex) {
-			std::stable_sort(
-				influences.begin(), influences.end(), [](const Influence &a, const Influence &b) {
-					return a.Weight > b.Weight;
-				}
-			);
-			if (influences.size() > 4) influences.resize(4);
-			std::sort(influences.begin(), influences.end(), [](const Influence &a, const Influence &b) {
-				return a.Order < b.Order;
-			});
-			double total = 0.0;
-			size_t heaviest = 0;
-			for (const Influence &influence : influences)
-				total += influence.Weight;
-			if (!(total > 0.0)) return;
-
-			int32_t quantizedTotal = 0;
-			for (size_t slot = 0; slot < influences.size(); slot++) {
-				vertex.Joints[slot] = influences[slot].Joint;
-				vertex.Weights[slot] =
-					static_cast<uint16_t>(std::lround(influences[slot].Weight / total * 65535.0));
-				quantizedTotal += vertex.Weights[slot];
-				if (influences[slot].Weight > influences[heaviest].Weight) heaviest = slot;
-			}
-			// The heaviest takes the rounding remainder: it becomes 65535 minus
-			// the others, which cannot leave its range.
-			vertex.Weights[heaviest] =
-				static_cast<uint16_t>(vertex.Weights[heaviest] + 65535 - quantizedTotal);
 		}
 
 		// A rigid frame from a glTF matrix. Scale is dropped by normalising the
@@ -509,6 +591,7 @@ namespace engine::bake {
 			const std::vector<bool> &used,
 			std::vector<assets::MeshJoint> &out,
 			std::vector<uint16_t> &remap,
+			std::vector<ImportNote> &notes,
 			std::string &failure
 		) {
 			const json &nodes = document["nodes"];
@@ -545,12 +628,12 @@ namespace engine::bake {
 					failure = "gltf: the skin weights more joints than the palette holds";
 					return false;
 				}
-				ENGINE_WARN(
-					"gltf: the skin has {} joints, past the palette's {}; the {} no vertex weights are left "
-					"out",
-					count,
-					assets::Mesh::MAXIMUM_JOINTS,
-					count - keptCount
+				notes.push_back(
+					{ImportSeverity::Warning,
+					 skin.value("name", std::string("skin")),
+					 "it has " + std::to_string(count) + " joints, past the palette's " +
+						 std::to_string(assets::Mesh::MAXIMUM_JOINTS) + "; the " +
+						 std::to_string(count - keptCount) + " no vertex weights are left out"}
 				);
 			}
 
@@ -647,12 +730,336 @@ namespace engine::bake {
 			return true;
 		}
 
+		// Moves the vertices to where the targets' default weights put them, which
+		// is what `MorphTarget::DefaultWeight` promises a reader.
+		void RestAtDefaultWeights(assets::MeshData &mesh) {
+			for (const assets::MorphTarget &target : mesh.Morphs) {
+				if (target.DefaultWeight == 0.0f) {
+					continue;
+				}
+				for (const assets::MorphDelta &delta : target.Deltas) {
+					assets::MeshVertex &vertex = mesh.Vertices[delta.Vertex];
+					for (int axis = 0; axis < 3; axis++) {
+						vertex.Position[axis] += delta.Position[axis] * target.DefaultWeight;
+						vertex.Normal[axis] += delta.Normal[axis] * target.DefaultWeight;
+					}
+				}
+			}
+		}
+
 		// One primitive of one node, flattened.
 		struct Piece {
 			size_t MeshIndex = 0;
 			size_t PrimitiveIndex = 0;
 			Matrix Transform;
 			size_t SkinIndex = std::numeric_limits<size_t>::max();
+			size_t NodeIndex = 0;
+		};
+
+		// What a mesh calls its morph targets, in target order: the `targetNames`
+		// every exporter writes into the mesh's `extras`, else `morph0` and on.
+		// Unnamed, over-long and repeated names are made usable, so each stays one
+		// target something can drive.
+		std::vector<std::string> MorphNamesOf(const json &mesh, size_t targetCount) {
+			std::vector<std::string> names;
+			names.reserve(targetCount);
+			const json *stated = nullptr;
+			if (mesh.contains("extras") && mesh["extras"].is_object() &&
+				mesh["extras"].contains("targetNames") && mesh["extras"]["targetNames"].is_array()) {
+				stated = &mesh["extras"]["targetNames"];
+			}
+			for (size_t target = 0; target < targetCount; target++) {
+				std::string name;
+				if (stated != nullptr && target < stated->size() && (*stated)[target].is_string()) {
+					name = (*stated)[target].get<std::string>();
+				}
+				if (name.size() > assets::Mesh::MAXIMUM_MORPH_NAME_BYTES) {
+					name.resize(assets::Mesh::MAXIMUM_MORPH_NAME_BYTES);
+				}
+				if (name.empty() || std::find(names.begin(), names.end(), name) != names.end()) {
+					name = "morph" + std::to_string(target);
+					while (std::find(names.begin(), names.end(), name) != names.end())
+						name += '_';
+				}
+				names.push_back(std::move(name));
+			}
+			return names;
+		}
+
+		// Appends one primitive's morph targets to the imported mesh. Targets of the
+		// same name in several primitives or meshes are one target, so a jaw opens
+		// the face and the teeth together.
+		//
+		// `firstVertex` is where the primitive's vertices start in the imported
+		// mesh, where their normals are already transformed and normalised, and
+		// `normalLengths` is what each was divided by.
+		bool AppendMorphs(
+			const json &document,
+			const Piece &piece,
+			const json &primitive,
+			std::span<const std::byte> binary,
+			uint32_t firstVertex,
+			std::span<const float> normalLengths,
+			const Matrix &normalMatrix,
+			assets::MeshData &out,
+			std::string &failure
+		) {
+			if (!primitive.contains("targets")) {
+				return true;
+			}
+			const uint32_t vertexCount = static_cast<uint32_t>(normalLengths.size());
+			const json &targets = primitive["targets"];
+			if (!targets.is_array() || targets.size() > assets::Mesh::MAXIMUM_MORPH_TARGETS) {
+				failure = "gltf: morph targets are not a list the mesh format can hold";
+				return false;
+			}
+			const json &mesh = document["meshes"][piece.MeshIndex];
+			const json &node = document["nodes"][piece.NodeIndex];
+			const json none = json::array();
+			const json &weights = node.contains("weights")	 ? node["weights"]
+								  : mesh.contains("weights") ? mesh["weights"]
+															 : none;
+			const std::vector<std::string> names = MorphNamesOf(mesh, targets.size());
+
+			uint64_t deltaCount = 0;
+			for (const assets::MorphTarget &target : out.Morphs) {
+				deltaCount += target.Deltas.size();
+			}
+			std::vector<std::array<float, 3>> positions;
+			std::vector<std::array<float, 3>> normals;
+			for (size_t index = 0; index < targets.size(); index++) {
+				const json &attributes = targets[index];
+				positions.assign(vertexCount, {0.0f, 0.0f, 0.0f});
+				normals.assign(vertexCount, {0.0f, 0.0f, 0.0f});
+				if (attributes.contains("POSITION") && !ReadDisplacements(
+														   document,
+														   attributes["POSITION"].get<size_t>(),
+														   binary,
+														   vertexCount,
+														   positions,
+														   failure
+													   )) {
+					return false;
+				}
+				if (attributes.contains("NORMAL") &&
+					!ReadDisplacements(
+						document, attributes["NORMAL"].get<size_t>(), binary, vertexCount, normals, failure
+					)) {
+					return false;
+				}
+
+				auto found = std::find_if(
+					out.Morphs.begin(), out.Morphs.end(), [&](const assets::MorphTarget &target) {
+						return target.Name == names[index];
+					}
+				);
+				if (found == out.Morphs.end()) {
+					if (out.Morphs.size() >= assets::Mesh::MAXIMUM_MORPH_TARGETS) {
+						failure = "gltf: model has more morph targets than the format can hold";
+						return false;
+					}
+					found = out.Morphs.emplace(out.Morphs.end());
+					found->Name = names[index];
+					if (index < weights.size()) {
+						found->DefaultWeight = weights[index].get<float>();
+					}
+				}
+
+				for (uint32_t vertex = 0; vertex < vertexCount; vertex++) {
+					assets::MorphDelta delta;
+					delta.Vertex = firstVertex + vertex;
+					std::copy(positions[vertex].begin(), positions[vertex].end(), delta.Position);
+					TransformDirection(piece.Transform, delta.Position);
+
+					// The transformed and normalised displaced normal, less the base
+					// one, so weight one gives the normal the file describes.
+					float turned[3] = {normals[vertex][0], normals[vertex][1], normals[vertex][2]};
+					if (turned[0] != 0.0f || turned[1] != 0.0f || turned[2] != 0.0f) {
+						TransformDirection(normalMatrix, turned);
+						const float (&base)[3] = out.Vertices[delta.Vertex].Normal;
+						const float scale =
+							normalLengths[vertex] > 1e-8f ? 1.0f / normalLengths[vertex] : 1.0f;
+						float length = 0.0f;
+						for (int axis = 0; axis < 3; axis++) {
+							turned[axis] = base[axis] + turned[axis] * scale;
+							length += turned[axis] * turned[axis];
+						}
+						length = std::sqrt(length);
+						for (int axis = 0; axis < 3 && length > 1e-8f; axis++) {
+							delta.Normal[axis] = turned[axis] / length - base[axis];
+						}
+					}
+
+					const bool still = delta.Position[0] == 0.0f && delta.Position[1] == 0.0f &&
+									   delta.Position[2] == 0.0f && delta.Normal[0] == 0.0f &&
+									   delta.Normal[1] == 0.0f && delta.Normal[2] == 0.0f;
+					if (still) {
+						continue;
+					}
+					if (++deltaCount > assets::Mesh::MAXIMUM_MORPH_DELTAS) {
+						failure = "gltf: model has more morph deltas than the format can hold";
+						return false;
+					}
+					found->Deltas.push_back(delta);
+				}
+			}
+			return true;
+		}
+
+		// Reads the document's materials and the images they name, each once.
+		class Surfaces {
+		  public:
+			Surfaces(const json &document, std::span<const std::byte> binary, ImportedModel &out)
+				: Document(document), Binary(binary), Out(out) {}
+
+			// Where entry `index` of the document's materials is in
+			// `ImportedModel::Materials`, converting it the first time.
+			size_t MaterialOf(const json &materials, size_t index) {
+				const auto [known, fresh] = Converted.try_emplace(index, Out.Materials.size());
+				if (fresh) Out.Materials.push_back(Convert(materials[index], index));
+				return known->second;
+			}
+
+		  private:
+			// A name of its own for each entry, because a submesh finds its
+			// material by name and glTF lets two share one or have none.
+			std::string
+			FreeName(std::string name, const std::string &fallback, std::set<std::string> &taken) {
+				if (name.size() > assets::Mesh::MAXIMUM_MATERIAL_BYTES - 8)
+					name.resize(assets::Mesh::MAXIMUM_MATERIAL_BYTES - 8);
+				if (name.empty()) name = fallback;
+				std::string free = name;
+				for (size_t copy = 2; !taken.insert(free).second; copy++)
+					free = name + "-" + std::to_string(copy);
+				return free;
+			}
+
+			ImportedMaterial Convert(const json &material, size_t index) {
+				ImportedMaterial out;
+				out.Name = FreeName(
+					material.value("name", std::string()), "material" + std::to_string(index), MaterialNames
+				);
+				const auto warn = [&](std::string reason) {
+					Out.Notes.push_back({ImportSeverity::Warning, out.Name, std::move(reason)});
+				};
+
+				const json none = json::object();
+				const json &pbr = Member(material, "pbrMetallicRoughness", none);
+				if (pbr.contains("baseColorFactor") && pbr["baseColorFactor"].size() == 4)
+					for (size_t channel = 0; channel < 4; channel++)
+						out.BaseColour[channel] = pbr["baseColorFactor"][channel].get<float>();
+				out.BaseColourMap = ImageOf(pbr, "baseColorTexture", out.Name);
+
+				// Both factors are one when the file says nothing.
+				out.MetalnessFactor = pbr.value("metallicFactor", 1.0f);
+				out.RoughnessFactor = pbr.value("roughnessFactor", 1.0f);
+				if (const std::string image = ImageOf(pbr, "metallicRoughnessTexture", out.Name);
+					!image.empty()) {
+					out.Roughness = {image, 1};
+					out.Metalness = {image, 2};
+				}
+				out.Occlusion = {ImageOf(material, "occlusionTexture", out.Name), 0};
+				if (!out.Occlusion.Image.empty() &&
+					material["occlusionTexture"].value("strength", 1.0f) != 1.0f)
+					warn("its occlusion map has a strength, which is read as 1");
+				out.NormalMap = ImageOf(material, "normalTexture", out.Name);
+				if (!out.NormalMap.empty() && material["normalTexture"].value("scale", 1.0f) != 1.0f)
+					warn("its normal map has a scale, which is read as 1");
+
+				const json &extensions = Member(material, "extensions", none);
+				const float strength = Member(extensions, "KHR_materials_emissive_strength", none)
+										   .value("emissiveStrength", 1.0f);
+				if (material.contains("emissiveFactor") && material["emissiveFactor"].size() == 3)
+					for (size_t channel = 0; channel < 3; channel++)
+						out.Emissive[channel] = material["emissiveFactor"][channel].get<float>() * strength;
+				// The factor starts at black, which switches the map off.
+				if (out.Emissive[0] > 0.0f || out.Emissive[1] > 0.0f || out.Emissive[2] > 0.0f)
+					out.EmissiveMap = ImageOf(material, "emissiveTexture", out.Name);
+
+				out.IndexOfRefraction = Member(extensions, "KHR_materials_ior", none).value("ior", 1.5f);
+				out.Transmission =
+					Member(extensions, "KHR_materials_transmission", none).value("transmissionFactor", 0.0f);
+				const std::string alpha = material.value("alphaMode", std::string("OPAQUE"));
+				out.Alpha = alpha == "MASK"	   ? ImportedAlpha::Cutout
+							: alpha == "BLEND" ? ImportedAlpha::Blend
+											   : ImportedAlpha::Opaque;
+				if (extensions.contains("KHR_materials_pbrSpecularGlossiness") &&
+					!material.contains("pbrMetallicRoughness"))
+					warn("it is described only as specular and glossiness, which is not read");
+				return out;
+			}
+
+			static const json &Member(const json &object, const char *name, const json &none) {
+				return object.contains(name) && object[name].is_object() ? object[name] : none;
+			}
+
+			// The image a texture slot names, or empty. Images inside the file are
+			// copied out the first time.
+			std::string ImageOf(const json &owner, const char *slot, const std::string &material) {
+				if (!owner.contains(slot) || !owner[slot].contains("index")) return {};
+				const json &info = owner[slot];
+				const auto warn = [&](std::string reason) {
+					Out.Notes.push_back(
+						{ImportSeverity::Warning, material, std::string(slot) + " " + std::move(reason)}
+					);
+				};
+				if (info.value("texCoord", 0) != 0)
+					warn("uses a second set of coordinates; the first is used");
+				if (info.contains("extensions") && info["extensions"].contains("KHR_texture_transform"))
+					warn("moves or scales its coordinates, which is left out");
+
+				const size_t texture = info["index"].get<size_t>();
+				if (!Document.contains("textures") || texture >= Document["textures"].size() ||
+					!Document["textures"][texture].contains("source") || !Document.contains("images")) {
+					warn("names a texture with no PNG or JPEG image");
+					return {};
+				}
+				const size_t index = Document["textures"][texture]["source"].get<size_t>();
+				if (index >= Document["images"].size()) {
+					warn("names an image the file does not hold");
+					return {};
+				}
+				const auto [known, fresh] = Images.try_emplace(index);
+				if (!fresh) return known->second;
+
+				const json &image = Document["images"][index];
+				const std::string fallback = "image" + std::to_string(index);
+				std::vector<std::byte> held;
+				if (image.contains("uri")) {
+					const std::string uri = image["uri"].get<std::string>();
+					if (!uri.starts_with("data:")) return known->second = UriPath(uri);
+					if (!DataUri(uri, held)) {
+						warn("holds an image whose base64 does not read");
+						return {};
+					}
+				} else {
+					const size_t view = image.value("bufferView", std::numeric_limits<size_t>::max());
+					if (!Document.contains("bufferViews") || view >= Document["bufferViews"].size()) {
+						warn("names an image with neither a file nor bytes");
+						return {};
+					}
+					const uint64_t offset = Document["bufferViews"][view].value("byteOffset", uint64_t{0});
+					const uint64_t length = Document["bufferViews"][view].value("byteLength", uint64_t{0});
+					if (offset > Binary.size() || length > Binary.size() - offset) {
+						warn("holds an image that runs past the end of the file");
+						return {};
+					}
+					const auto slice =
+						Binary.subspan(static_cast<size_t>(offset), static_cast<size_t>(length));
+					held.assign(slice.begin(), slice.end());
+				}
+				known->second = FreeName(image.value("name", std::string()), fallback, ImageNames);
+				Out.Embedded.push_back({known->second, std::move(held)});
+				return known->second;
+			}
+
+			const json &Document;
+			std::span<const std::byte> Binary;
+			ImportedModel &Out;
+			std::map<size_t, size_t> Converted;
+			std::map<size_t, std::string> Images;
+			std::set<std::string> MaterialNames;
+			std::set<std::string> ImageNames;
 		};
 
 		// Walks the scene from one root, recording every mesh primitive with the
@@ -706,6 +1113,7 @@ namespace engine::bake {
 							Piece piece;
 							piece.MeshIndex = meshIndex;
 							piece.PrimitiveIndex = primitive;
+							piece.NodeIndex = visit.Node;
 							if (node.contains("skin")) {
 								piece.SkinIndex = node["skin"].get<size_t>();
 							}
@@ -791,15 +1199,27 @@ namespace engine::bake {
 			return false;
 		}
 
-		// External buffers are refused. Following a `uri` would mean this module
-		// reading a file, and it has no filesystem by design - the seam is the
-		// caller's.
+		// An external buffer is refused. Following a `uri` would mean this module
+		// reading a file, and it has no filesystem by design. One written into
+		// the JSON itself is as good as a binary chunk.
+		std::vector<std::byte> written;
 		if (document.contains("buffers")) {
 			for (const json &buffer : document["buffers"]) {
-				if (buffer.contains("uri")) {
-					failure = "gltf: external buffers are not supported, use a .glb";
+				if (!buffer.contains("uri")) continue;
+				const std::string uri = buffer["uri"].get<std::string>();
+				if (!uri.starts_with("data:")) {
+					failure = "gltf: external buffers are not read here, join them with PackGltf";
 					return false;
 				}
+				if (document["buffers"].size() != 1) {
+					failure = "gltf: more than one buffer is not supported, use a .glb";
+					return false;
+				}
+				if (!DataUri(uri, written)) {
+					failure = "gltf: the buffer's base64 does not read";
+					return false;
+				}
+				binary = written;
 			}
 		}
 
@@ -834,10 +1254,9 @@ namespace engine::bake {
 		size_t importedSkin = std::numeric_limits<size_t>::max();
 		// Which of the skin's joints some vertex weights, by file slot.
 		std::vector<bool> usedJoints;
-		std::vector<Influence> influences;
+		std::vector<detail::JointWeight> influences;
 
-		// Material index to where its texture landed in `Textures`, so a
-		// texture used by three materials is named once.
+		Surfaces surfaces(document, binary, imported);
 		std::vector<std::string> textureNames;
 
 		for (const Piece &piece : pieces) {
@@ -867,26 +1286,28 @@ namespace engine::bake {
 				usedJoints.resize(jointCount, false);
 			}
 
+			const auto skip = [&](std::string reason) {
+				imported.Notes.push_back(
+					{ImportSeverity::Warning,
+					 document["meshes"][piece.MeshIndex].value(
+						 "name", "mesh " + std::to_string(piece.MeshIndex)
+					 ),
+					 "primitive " + std::to_string(piece.PrimitiveIndex) + " " + std::move(reason)}
+				);
+			};
+
 			// Mode 4 is triangles. The strip and fan modes are a different
 			// index expansion and the line and point modes are not geometry
 			// this renders, so both are skipped rather than mis-expanded.
 			if (primitive.value("mode", 4u) != 4u) {
-				// A whole primitive vanishes from the model and nothing in the
-				// result says a piece is missing.
-				ENGINE_WARN(
-					"gltf: mesh {} primitive {} is mode {}, not triangles; it is skipped",
-					piece.MeshIndex,
-					piece.PrimitiveIndex,
-					primitive.value("mode", 4u)
+				skip(
+					"is mode " + std::to_string(primitive.value("mode", 4u)) +
+					", not triangles, and is left out"
 				);
 				continue;
 			}
 			if (!primitive.contains("attributes") || !primitive["attributes"].contains("POSITION")) {
-				ENGINE_WARN(
-					"gltf: mesh {} primitive {} has no POSITION attribute; it is skipped",
-					piece.MeshIndex,
-					piece.PrimitiveIndex
-				);
+				skip("has no positions and is left out");
 				continue;
 			}
 
@@ -971,6 +1392,7 @@ namespace engine::bake {
 			}
 
 			const Matrix normalMatrix = NormalMatrixOf(piece.Transform);
+			std::vector<float> normalLengths(positions.Count, 0.0f);
 
 			for (uint32_t index = 0; index < positions.Count; index++) {
 				assets::MeshVertex vertex{};
@@ -989,6 +1411,7 @@ namespace engine::bake {
 						vertex.Normal[0] * vertex.Normal[0] + vertex.Normal[1] * vertex.Normal[1] +
 						vertex.Normal[2] * vertex.Normal[2]
 					);
+					normalLengths[index] = length;
 					if (length > 1e-8f) {
 						for (float &component : vertex.Normal) {
 							component /= length;
@@ -1005,12 +1428,26 @@ namespace engine::bake {
 					if (!ReadInfluences(influenceSets, index, jointCount, influences, failure)) {
 						return false;
 					}
-					QuantizeInfluences(influences, vertex);
-					for (const Influence &influence : influences)
-						usedJoints[influence.Joint] = true;
+					detail::PackJointWeights(influences, vertex);
+					for (size_t slot = 0; slot < 4; slot++)
+						if (vertex.Weights[slot] != 0) usedJoints[vertex.Joints[slot]] = true;
 				}
 
 				imported.Mesh.Vertices.push_back(vertex);
+			}
+
+			if (!AppendMorphs(
+					document,
+					piece,
+					primitive,
+					binary,
+					firstVertex,
+					normalLengths,
+					normalMatrix,
+					imported.Mesh,
+					failure
+				)) {
+				return false;
 			}
 
 			const uint32_t firstIndex = static_cast<uint32_t>(imported.Mesh.Indices.size());
@@ -1050,11 +1487,9 @@ namespace engine::bake {
 				imported.Mesh.Indices.pop_back();
 			}
 			if (imported.Mesh.Indices.size() != beforeTrim) {
-				ENGINE_WARN(
-					"gltf: mesh {} primitive {} had {} trailing index/indices that were not a whole triangle",
-					piece.MeshIndex,
-					piece.PrimitiveIndex,
-					beforeTrim - imported.Mesh.Indices.size()
+				skip(
+					"ends with " + std::to_string(beforeTrim - imported.Mesh.Indices.size()) +
+					" corners that are not a whole triangle"
 				);
 			}
 			if (imported.Mesh.Indices.size() == firstIndex) {
@@ -1072,69 +1507,15 @@ namespace engine::bake {
 			if (primitive.contains("material") && document.contains("materials")) {
 				const size_t materialIndex = primitive["material"].get<size_t>();
 				if (materialIndex < document["materials"].size()) {
-					const json &material = document["materials"][materialIndex];
-					submesh.Material = material.value("name", std::string());
-
-					if (material.contains("pbrMetallicRoughness")) {
-						const json &pbr = material["pbrMetallicRoughness"];
-						if (pbr.contains("baseColorFactor") && pbr["baseColorFactor"].size() == 4) {
-							for (size_t channel = 0; channel < 4; channel++) {
-								submesh.BaseColour[channel] = pbr["baseColorFactor"][channel].get<float>();
-							}
-						}
-
-						if (pbr.contains("baseColorTexture") && pbr["baseColorTexture"].contains("index") &&
-							document.contains("textures")) {
-							const size_t textureIndex = pbr["baseColorTexture"]["index"].get<size_t>();
-							if (textureIndex < document["textures"].size() &&
-								document["textures"][textureIndex].contains("source") &&
-								document.contains("images")) {
-								const size_t imageIndex =
-									document["textures"][textureIndex]["source"].get<size_t>();
-								if (imageIndex < document["images"].size()) {
-									const json &image = document["images"][imageIndex];
-
-									if (image.contains("uri")) {
-										submesh.Texture = image["uri"].get<std::string>();
-									} else if (image.contains("bufferView")) {
-										const size_t viewIndex = image["bufferView"].get<size_t>();
-										if (document.contains("bufferViews") &&
-											viewIndex < document["bufferViews"].size()) {
-											const json &view = document["bufferViews"][viewIndex];
-											const uint64_t viewOffset = view.value("byteOffset", 0ull);
-											const uint64_t viewLength = view.value("byteLength", 0ull);
-
-											if (Contains(binary.size(), viewOffset, viewLength)) {
-												const std::string name =
-													image.contains("name")
-														? image["name"].get<std::string>()
-														: "image" + std::to_string(imageIndex);
-
-												const auto existing = std::find_if(
-													imported.Embedded.begin(),
-													imported.Embedded.end(),
-													[&name](const EmbeddedImage &candidate) {
-														return candidate.Name == name;
-													}
-												);
-												if (existing == imported.Embedded.end()) {
-													EmbeddedImage embedded;
-													embedded.Name = name;
-													const std::span<const std::byte> slice = binary.subspan(
-														static_cast<size_t>(viewOffset),
-														static_cast<size_t>(viewLength)
-													);
-													embedded.Bytes.assign(slice.begin(), slice.end());
-													imported.Embedded.push_back(std::move(embedded));
-												}
-												submesh.Texture = name;
-											}
-										}
-									}
-								}
-							}
-						}
-					}
+					const ImportedMaterial &material =
+						imported.Materials[surfaces.MaterialOf(document["materials"], materialIndex)];
+					submesh.Material = material.Name;
+					submesh.Texture = material.BaseColourMap;
+					std::copy(
+						std::begin(material.BaseColour),
+						std::end(material.BaseColour),
+						std::begin(submesh.BaseColour)
+					);
 				}
 			}
 
@@ -1159,6 +1540,7 @@ namespace engine::bake {
 					usedJoints,
 					imported.Mesh.Skeleton,
 					remap,
+					imported.Notes,
 					failure
 				)) {
 				return false;
@@ -1173,6 +1555,7 @@ namespace engine::bake {
 			}
 		}
 
+		RestAtDefaultWeights(imported.Mesh);
 		imported.Textures = std::move(textureNames);
 		imported.Mesh.ComputeBounds();
 

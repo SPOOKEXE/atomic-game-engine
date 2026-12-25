@@ -56,7 +56,10 @@ mono_add_library(client
 		# `render::ParticleBatch`es - see `client/Scene.hpp`, which explains why
 		# that conversion is here rather than in `effects`.
 		Engine::effects
+		Engine::inputactions
+		Engine::water
 		Engine::weather
+		Engine::vegetation
 
 		# L8, `shared`. Named because `client/src/Scene.cpp` includes
 		# `physics/Characters.hpp` and `physics/Query.hpp` and calls

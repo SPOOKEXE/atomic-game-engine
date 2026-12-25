@@ -263,6 +263,7 @@ namespace engine::render {
 			GpuParticleFieldView packet;
 			packet.Precipitation = {
 				.BoundMillimetresPerHour = weather::PopulationMillimetresPerHour(emission, maximumParticles),
+				.Particles = weather::PopulationParticles(emission, maximumParticles),
 				.Scale = scale,
 				.PathWindMetresPerSecond = emission.WindMetresPerSecond,
 				.AuthoredSamples = authored != nullptr && !authored->SpawnSamples.empty(),

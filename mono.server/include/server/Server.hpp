@@ -16,9 +16,12 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/game/Play.hpp>
 #include <engine/game/PortalSession.hpp>
+#include <engine/game/ScriptNetwork.hpp>
+#include <engine/net/Conditions.hpp>
 #include <engine/net/Transport.hpp>
 #include <engine/net/Wire.hpp>
 #include <engine/physics/OwnedState.hpp>
+#include <engine/replication/LinkHistory.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Observation.hpp>
 #include <engine/script/Runtime.hpp>
@@ -71,6 +74,7 @@ namespace engine::scene {
 
 namespace engine::game {
 	class OpenedProject;
+	struct ShardFollowMessage;
 }
 
 namespace engine::orchestration {
@@ -81,7 +85,9 @@ namespace server {
 	class CellInterest;
 	class ViewerRegion;
 	class ContentRelay;
+	struct ShardClients;
 	class ObservationSink;
+	class FrameProfiler;
 	struct ContentRelayStatistics;
 }
 
@@ -275,6 +281,13 @@ namespace server {
 		// @since v0.16
 		std::filesystem::path ProfilePath;
 
+		// Collect the frame graph and keep the last ten ticks of it. In a terminal
+		// Q and E print them as raw, q50, q90 or max, and F1 saves all four. The
+		// control tool `frame_statistics` starts the same collection later.
+		//
+		// @since v0.28
+		bool WatchFrames = false;
+
 		// Full-interval benchmark report, measured after startup and before shutdown.
 		std::filesystem::path BenchmarkReport;
 		// Minimum wall-clock interval; tick and replay limits still end the run.
@@ -376,9 +389,15 @@ namespace server {
 		//
 		// The shards are the worlds `Town`, `Town~1` and so on. One that
 		// `RemoteWorlds` names runs on a host, and the others here on threads of
-		// their own. Experimental: the borders are closed and nobody can join. A
-		// host that joins has to be given the same value.
+		// their own. With `Listening` all but the first have to be on hosts. A
+		// player goes to the shard their spawn is in, and a body to the one it moves
+		// into. Experimental. A host that joins has to be given the same value.
 		std::string SplitWorld;
+
+		// What the ticks of one shard may cost on average, in milliseconds. A shard that
+		// stays over it gives cells at its border to a neighbour with room. Zero moves
+		// none, and only the driver reads it.
+		double ShardBudgetMilliseconds = 0.0;
 
 		// How many reserved servers may run at once. Each is a host process
 		// started by the first teleport to it, which ends once it has stood
@@ -614,6 +633,11 @@ namespace server {
 		// @since v0.19
 		engine::net::WireMode Transport = engine::net::WireMode::Quic;
 
+		// The simulated network in front of the listening socket, one link for
+		// each client. Hosts this server starts get the same one, so a client
+		// that also simulates a network has both.
+		engine::net::NetworkSetup Network;
+
 		// The Ed25519 seed this server proves its identity with, as 64 hex
 		// characters, or empty for an ephemeral identity. A client must pin the
 		// public key through trusted discovery or configuration to identify this host.
@@ -622,6 +646,12 @@ namespace server {
 		// Client public keys admitted to this server. Empty leaves admission open.
 		// The corresponding seeds stay with the platform and clients.
 		std::vector<std::string> AdmittedKeys;
+
+		// What this host's game scripts may reach. Nothing by default. A replay
+		// reaches nothing whatever this says.
+		//
+		// @since v0.28
+		engine::game::ScriptNetwork ScriptAccess;
 
 		// The process this server must not outlive, or zero. Set by a program
 		// that launched it, such as the studio for a team test, so a launcher
@@ -985,11 +1015,33 @@ namespace server {
 		bool DistributeShards();
 		// Makes a prepared world the shard its name says it is.
 		//
+		// @param block The block of handles it mints from.
 		// @return The digest of what it loaded, or nothing when it is refused.
 		std::optional<uint64_t>
-		OpenShard(engine::world::WorldId world, const engine::world::CellTable &table);
+		OpenShard(engine::world::WorldId world, const engine::world::CellTable &table, uint32_t block);
 		// What the tick exchange opens shards with. It starts their scripts too.
 		engine::world::ShardOpener ShardOpening();
+		// The clients of a shard whose players come from another one or go there. See
+		// `ShardClients.hpp`.
+		bool OpenShardClients();
+		void PumpShardClients(double nowSeconds);
+		void ReceiveShardRoutes(double nowSeconds);
+		// @return Whether the host of `world` can be given to a client.
+		bool AskForRoute(const std::string &world, double nowSeconds);
+		// @return Whether the message was one of theirs.
+		bool ReceiveShardFollow(engine::replication::ClientId client, std::span<const std::byte> payload);
+		// Gives a client the player it claims, once that is here.
+		//
+		// @return Whether the claim is settled.
+		bool
+		GivePassenger(engine::replication::ClientId client, const engine::game::ShardFollowMessage &request);
+		// Counts an input of a player, unless the shard before this one had it.
+		bool TakesInput(engine::ecs::Store &store, engine::ecs::Entity player, uint64_t tick);
+		// On a host that runs a shard: lets its clients go once the driver has begun no
+		// tick for two seconds, because the shard may run elsewhere by now.
+		//
+		// @return Whether it did.
+		bool StopServingWithoutDriver(double nowSeconds);
 
 		// Dials the driver at `Settings.JoinAddress` and takes over the rates it
 		// answers with. Waits up to half a minute for a driver that is not up.
@@ -1216,6 +1268,8 @@ namespace server {
 		//
 		// @since v0.19
 		void RegisterControlTools(engine::control::HookRegistration &registration);
+		// The tools about a world that is split. In ControlShards.cpp.
+		void RegisterShardTools(engine::control::HookRegistration &registration);
 
 		// Activates this run's ordered core and data-factory control hooks.
 		void ConfigureControlHooks();
@@ -1236,6 +1290,8 @@ namespace server {
 			"MCP-owned world through the data-factory lifecycle tools."
 		};
 		engine::control::HookLease ProductControlHook;
+		// The last ten ticks, idle until `WatchFrames` or `frame_statistics`.
+		std::unique_ptr<FrameProfiler> Profiler;
 		std::vector<engine::control::HookLease> BuiltinControlHooks;
 
 		Options Settings;
@@ -1269,6 +1325,8 @@ namespace server {
 		engine::control::HookLease FactoryPackageControlHook;
 		// Replication callbacks borrow the completed-record queue.
 		engine::control::HookLease ReplicationObservationControlHook;
+		// `network_inspect` and `network_conditions`, while this server listens.
+		engine::control::HookLease NetworkControlHook;
 		engine::world::WorldId PrimaryWorld;
 
 		// Placement derived once from `Options::Worlds`. The driver keeps the
@@ -1400,6 +1458,10 @@ namespace server {
 		// from binding a port it has no use for.
 		std::unique_ptr<engine::net::Transport> Socket;
 		std::unique_ptr<engine::replication::Listener> Replication;
+
+		// The last minute of every client together, kept while there is a control
+		// port to read it through.
+		engine::replication::LinkHistory LinkRecord;
 		// Judges what clients say about the bodies they own in the primary world.
 		engine::physics::OwnedStateGuard OwnedState;
 		std::unique_ptr<engine::replication::ReplicationObservations> ReplicationObservationRecords;
@@ -1587,6 +1649,9 @@ namespace server {
 		// from it, and its table from the driver.
 		std::optional<engine::world::CellTable> Split;
 		std::string SplitDocument;
+		std::unique_ptr<ShardClients> Following;
+		// When the driver last began a tick here.
+		double BegunAt = 0.0;
 
 		// The channel to the driver this process joined, until `Link` takes it.
 		std::unique_ptr<engine::parallel::Channel> JoinedChannel;

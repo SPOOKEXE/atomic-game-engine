@@ -239,6 +239,16 @@ them only after completed validation. Resource and recording failures retain a
 compatible completed publication or select the graphics fallback. Runtime
 parity and timing require the opt-in real-device fixtures.
 
+A submission of it is limited by its work, `SIMULATION_SUBMISSION_WORK`, because
+the device shows nothing else while one runs. A transition with more is cut
+between dispatches, inside a tick or a projection too, and goes on with one
+submission a frame. Where it is cut changes no bit of the result, and only its
+end is published. A client shows a first checkpoint as it is and then works off
+the ticks to its clock. One transition takes at most
+`SIMULATION_TRANSITION_SUBMISSIONS` or a single tick. A device that steps slower
+than the clock logs it once. The checkpoints then carry it on, and it lags by
+the time between two of them and one transition.
+
 ## Stateful storm dynamics
 
 With a sounding, storm cells, a front, rain evaporation or hail on, the solver

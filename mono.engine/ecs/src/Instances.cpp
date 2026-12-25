@@ -1,6 +1,7 @@
 #include "Instances.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FindName.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -953,7 +954,11 @@ namespace engine::ecs {
 			return NULL_ENTITY;
 		}
 
-		const core::Name wanted(name);
+		// A name nothing has is a name no child has.
+		const core::Name wanted = core::FindName(name);
+		if (!wanted.IsValid()) {
+			return NULL_ENTITY;
+		}
 
 		const Hierarchy *node = NodeOf(state, instance);
 		if (node == nullptr) {

@@ -1,12 +1,19 @@
 
 #include "raytrace/GeometryScene.hpp"
 
+#include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
+
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <chrono>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace engine::render {
@@ -19,6 +26,29 @@ namespace engine::render {
 		constexpr size_t MOST_RANGES = 1024;
 		// Rows apart at which two ranges are still worth one copy.
 		constexpr uint32_t MERGE_GAP = 64;
+
+		// What it costs to write a triangle's rows, in box visits. Copying them costs as much:
+		// they are not in the processor's cache, and are sent to the device after.
+		constexpr uint64_t WRITE_COST = 4;
+		// Box visits between two looks at whether a tree is still wanted, and the most a
+		// thread without workers spends on one before it goes on with the frame.
+		constexpr uint64_t BUILD_SLICE = 1u << 16;
+		// Triangles whose trees are made at a time and wait to be shown, unless one mesh has
+		// more: about 150 bytes each.
+		constexpr size_t MOST_MAKING = 1u << 20;
+		// Box visits worth waking another thread for.
+		constexpr uint64_t WORTH_SHARING = 1u << 14;
+
+		// About what a mesh's tree and rows cost.
+		uint64_t WorkOf(const GeometryMesh &mesh) {
+			const uint64_t triangles = mesh.Indices.size() / 3;
+			return triangles * (uint64_t(std::bit_width(triangles)) + WRITE_COST) + 1;
+		}
+
+		// Whether the calling thread is the one that runs background tasks.
+		bool Alone() {
+			return parallel::Jobs::WorkerCount() == 0 || parallel::ForceSerialCompute();
+		}
 
 		bool Finite(const glm::vec3 &value) {
 			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
@@ -42,6 +72,22 @@ namespace engine::render {
 			}
 			node.Minimum = glm::min(left.Minimum, right.Minimum);
 			node.Maximum = glm::max(left.Maximum, right.Maximum);
+		}
+
+		// A row no ray meets: a leaf of slot zero's, which says nothing is there.
+		constexpr BvhNode NOTHING{glm::vec3(NOWHERE), 0, glm::vec3(NOWHERE), 1};
+
+		float AreaOf(const BvhNode &node) {
+			return IsNowhere(node) ? 0.0f : BvhBox{node.Minimum, node.Maximum}.Area();
+		}
+		float AreaOf(const BvhNode &one, const BvhNode &two) {
+			BvhNode both;
+			Enclose(both, one, two);
+			return AreaOf(both);
+		}
+		bool Apart(const BvhNode &one, const BvhNode &two) {
+			return glm::any(glm::greaterThan(one.Minimum, two.Maximum)) ||
+				   glm::any(glm::greaterThan(two.Minimum, one.Maximum));
 		}
 
 		void Merge(std::vector<GeometryRange> &ranges, uint32_t gap) {
@@ -87,10 +133,137 @@ namespace engine::render {
 			if (!mesh.Normals.empty() && mesh.Normals.size() != corners) return false;
 			if (!mesh.TexCoords.empty() && mesh.TexCoords.size() != corners) return false;
 			if (!mesh.Runs.empty() && mesh.Runs.size() != indices / 3) return false;
+			if (!mesh.Paint.empty() && mesh.Paint.size() != corners) return false;
 			return std::all_of(mesh.Indices.begin(), mesh.Indices.end(), [corners](uint32_t index) {
 				return index < corners;
 			});
 		}
+
+		// The box of every triangle, empty for one with a corner that is not finite.
+		std::vector<BvhBox> TriangleBoxes(const GeometryMesh &shape, std::span<const glm::vec3> corners) {
+			std::vector<BvhBox> boxes(shape.Indices.size() / 3);
+			for (size_t triangle = 0; triangle < boxes.size(); ++triangle) {
+				BvhBox box;
+				bool finite = true;
+				for (size_t corner = 0; corner < 3; ++corner) {
+					const glm::vec3 &point = corners[shape.Indices[triangle * 3 + corner]];
+					finite = finite && Finite(point);
+					box.Grow(point);
+				}
+				if (finite) boxes[triangle] = box;
+			}
+			return boxes;
+		}
+
+		// Writes a run of triangle rows, one for each entry of `order`, and three corners
+		// for each of them.
+		void WriteRows(
+			const GeometryMesh &shape,
+			std::span<const glm::vec3> corners,
+			std::span<const glm::vec3> normals,
+			std::span<const uint32_t> packed,
+			std::span<const uint32_t> order,
+			TracedTriangle *triangles,
+			TracedCorner *rows
+		) {
+			for (size_t row = 0; row < order.size(); ++row) {
+				const uint32_t source = order[row];
+				const uint32_t *index = &shape.Indices[size_t(source) * 3];
+				TracedTriangle &triangle = triangles[row];
+				triangle = {
+					corners[index[0]],
+					source,
+					corners[index[1]],
+					shape.Runs.empty() ? 0 : shape.Runs[source],
+					corners[index[2]],
+					0,
+				};
+				for (size_t corner = 0; corner < 3; ++corner) {
+					TracedCorner &out = rows[row * 3 + corner];
+					out.TexCoord = shape.TexCoords.empty() ? glm::vec2(0.0f) : shape.TexCoords[index[corner]];
+					const glm::vec3 smooth = normals.empty() ? glm::vec3(0.0f) : normals[index[corner]];
+					if (glm::dot(smooth, smooth) > 0.0f)
+						out.Normal = packed.empty() ? PackNormal(smooth) : packed[index[corner]];
+					else
+						out.Normal = PackNormal(glm::cross(triangle.B - triangle.A, triangle.C - triangle.A));
+				}
+				if (shape.Paint.empty()) continue;
+				float leaf = 0.0f;
+				for (size_t corner = 0; corner < 3; ++corner) {
+					const glm::vec4 &paint = shape.Paint[index[corner]];
+					rows[row * 3 + corner].Paint =
+						glm::packF3x9_E1x5(glm::clamp(glm::vec3(paint), glm::vec3(0.0f), glm::vec3(64.0f)));
+					leaf += std::clamp(paint.w, 0.0f, 1.0f) / 3.0f;
+				}
+				triangle.Leaf = 1u + uint32_t(leaf * 254.0f + 0.5f);
+			}
+		}
+	}
+
+	namespace {
+		// A mesh's tree and rows being made, a piece at a time and on any thread. With
+		// `corners` the tree is around those and the rows are left out, as a pose moves them
+		// again before they show.
+		class TreeWork {
+		  public:
+			TreeWork(std::shared_ptr<const GeometryMesh> shape, std::vector<glm::vec3> corners)
+				: Corners(std::move(corners)) {
+				Built.Shape = std::move(shape);
+			}
+
+			// Spends about `work` box visits. True when `Built` has everything.
+			bool Step(uint64_t work) {
+				const GeometryMesh &shape = *Built.Shape;
+				if (!Begun) {
+					Begun = true;
+					Builder.Begin(
+						TriangleBoxes(shape, Corners.empty() ? shape.Positions : Corners), BVH_LEAF_SIZE
+					);
+				}
+				if (Built.Order == nullptr) {
+					if (!Builder.Step(work)) return false;
+					Built.Order = std::make_shared<const std::vector<uint32_t>>(std::move(Builder.Order));
+					Built.Nodes = std::move(Builder.Nodes);
+					Builder = {};
+					if (!Corners.empty()) return true;
+					Built.Cost = BvhCost(Built.Nodes);
+					Built.Triangles.resize(Built.Order->size());
+					Built.Corners.resize(Built.Order->size() * 3);
+				}
+				const size_t rows = Corners.empty() ? Built.Order->size() : 0;
+				const size_t slice = size_t(std::min<uint64_t>(rows - Row, work / WRITE_COST + 1));
+				WriteRows(
+					shape,
+					shape.Positions,
+					shape.Normals,
+					{},
+					std::span(*Built.Order).subspan(Row, slice),
+					Built.Triangles.data() + Row,
+					Built.Corners.data() + Row * 3
+				);
+				Row += slice;
+				return Row == rows;
+			}
+
+			BuiltGeometry Built;
+
+		  private:
+			std::vector<glm::vec3> Corners;
+			BvhBuilder Builder;
+			size_t Row = 0;
+			bool Begun = false;
+		};
+
+		BuiltGeometry BuildWhole(std::shared_ptr<const GeometryMesh> shape, std::vector<glm::vec3> corners) {
+			TreeWork tree(std::move(shape), std::move(corners));
+			while (!tree.Step(std::numeric_limits<uint64_t>::max())) {}
+			return std::move(tree.Built);
+		}
+	}
+
+	BuiltGeometry BuildGeometry(GeometryMesh mesh) {
+		if (!Valid(mesh)) return {};
+		return BuildWhole(std::make_shared<const GeometryMesh>(std::move(mesh)), {});
 	}
 
 	uint32_t PackNormal(const glm::vec3 &normal) {
@@ -104,7 +277,9 @@ namespace engine::render {
 				(1.0f - std::abs(folded.x)) * (folded.y >= 0.0f ? 1.0f : -1.0f),
 			};
 		const auto quantise = [](float value) {
-			return uint32_t(uint16_t(int16_t(std::lround(std::clamp(value, -1.0f, 1.0f) * 32767.0f))));
+			const float whole = std::clamp(value, -1.0f, 1.0f) * 32767.0f;
+			// `std::lround`, which is a call into the library for each of a frame's normals.
+			return uint32_t(uint16_t(int16_t(double(whole) + (whole < 0.0f ? -0.5 : 0.5))));
 		};
 		return quantise(folded.x) | quantise(folded.y) << 16;
 	}
@@ -124,10 +299,10 @@ namespace engine::render {
 			   Frame.QuaternionX == other.Frame.QuaternionX && Frame.QuaternionY == other.Frame.QuaternionY &&
 			   Frame.QuaternionZ == other.Frame.QuaternionZ && Frame.QuaternionW == other.Frame.QuaternionW &&
 			   Scale == other.Scale && Centre == other.Centre && FirstMaterial == other.FirstMaterial &&
-			   Mask == other.Mask;
+			   Mask == other.Mask && Tint == other.Tint && Early == other.Early;
 	}
 
-	uint32_t GeometryScene::Ranges::Claim(uint32_t count) {
+	uint32_t RowRanges::Claim(uint32_t count) {
 		for (auto hole = Free.begin(); hole != Free.end(); ++hole) {
 			if (hole->second < count) continue;
 			const auto [first, size] = *hole;
@@ -140,7 +315,7 @@ namespace engine::render {
 		return first;
 	}
 
-	void GeometryScene::Ranges::Release(uint32_t first, uint32_t count) {
+	void RowRanges::Release(uint32_t first, uint32_t count) {
 		if (count == 0) return;
 		auto hole = Free.emplace(first, count).first;
 		if (const auto next = std::next(hole); next != Free.end() && first + count == next->first) {
@@ -167,9 +342,9 @@ namespace engine::render {
 
 	// --- Meshes ---------------------------------------------------------------
 
-	uint32_t GeometryScene::AddMesh(GeometryMesh mesh) {
-		const size_t triangles = mesh.Indices.size() / 3;
-		if (!Valid(mesh) || HeldTriangles + triangles > MAXIMUM_SCENE_TRIANGLES) return NO_GEOMETRY;
+	uint32_t GeometryScene::Hold(std::shared_ptr<const GeometryMesh> shape) {
+		const size_t triangles = shape->Indices.size() / 3;
+		if (HeldTriangles + triangles > MAXIMUM_SCENE_TRIANGLES) return NO_GEOMETRY;
 		uint32_t index = uint32_t(Meshes.size());
 		if (FreeMeshes.empty()) {
 			Meshes.emplace_back();
@@ -182,10 +357,61 @@ namespace engine::render {
 		added = {};
 		added.Used = true;
 		added.Revision = revision + 1;
-		added.Shape = std::make_shared<const GeometryMesh>(std::move(mesh));
+		added.Shape = std::move(shape);
 		HeldTriangles += triangles;
-		QueueBuild(index);
 		return index;
+	}
+
+	uint32_t GeometryScene::AddMesh(GeometryMesh mesh) {
+		if (!Valid(mesh)) return NO_GEOMETRY;
+		const uint32_t index = Hold(std::make_shared<const GeometryMesh>(std::move(mesh)));
+		if (index != NO_GEOMETRY) QueueBuild(index);
+		return index;
+	}
+
+	uint32_t GeometryScene::AddBuilt(BuiltGeometry built) {
+		if (built.Shape == nullptr) return NO_GEOMETRY;
+		const uint32_t index = Hold(built.Shape);
+		if (index == NO_GEOMETRY) return NO_GEOMETRY;
+		Mesh &mesh = Meshes[index];
+		mesh.Built = std::move(built.Shape);
+		mesh.Order = std::move(built.Order);
+		mesh.BuiltCost = built.Cost;
+		mesh.Tree = {
+			TriangleRanges.Claim(uint32_t(built.Triangles.size())), uint32_t(built.Triangles.size())
+		};
+		HoldRows(mesh.Tree.First + mesh.Tree.Count);
+		std::ranges::copy(built.Triangles, TriangleRows.begin() + mesh.Tree.First);
+		std::ranges::copy(built.Corners, CornerRows.begin() + ptrdiff_t(mesh.Tree.First) * 3);
+		mesh.Nodes = ClaimNodes(built.Nodes);
+		Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
+		Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
+		++CameBuilt;
+		return index;
+	}
+
+	void GeometryScene::HoldRows(uint32_t end) {
+		if (TriangleRows.size() >= end) return;
+		// Room for all that was asked for, before there is much to move.
+		if (TriangleRows.capacity() < end && HeldTriangles > TriangleRanges.End())
+			Reserve(uint32_t(HeldTriangles + HeldTriangles / 4 - TriangleRanges.End()));
+		TriangleRows.resize(end);
+		CornerRows.resize(size_t(end) * 3);
+	}
+
+	GeometryRange GeometryScene::ClaimNodes(std::span<const BvhNode> nodes) {
+		const GeometryRange claimed{NodeRanges.Claim(uint32_t(nodes.size())), uint32_t(nodes.size())};
+		if (BottomNodes.size() < NodeRanges.End()) BottomNodes.resize(NodeRanges.End());
+		std::ranges::copy(nodes, BottomNodes.begin() + claimed.First);
+		return claimed;
+	}
+
+	void GeometryScene::Reserve(uint32_t triangles) {
+		const size_t rows = size_t(TriangleRanges.End()) + triangles;
+		TriangleRows.reserve(rows);
+		CornerRows.reserve(rows * 3);
+		// A tree has about six nodes for every ten triangles.
+		BottomNodes.reserve(size_t(NodeRanges.End()) + size_t(triangles) * 3 / 4);
 	}
 
 	uint32_t GeometryScene::AddDeforming(uint32_t source) {
@@ -242,12 +468,11 @@ namespace engine::render {
 		if (mesh >= Meshes.size() || !Meshes[mesh].Used) return;
 		Mesh &held = Meshes[mesh];
 		HeldTriangles -= held.Shape->Indices.size() / 3;
-		if (Building == mesh) {
-			Building = NO_GEOMETRY;
-			BuildingShape.reset();
-			BuildingOrder.reset();
-			TriangleRanges.Release(BuildingTree.First, BuildingTree.Count);
-			BuildingTree = {};
+		if (held.UnderWay) {
+			const auto making = std::ranges::find(Makings, mesh, &Making::Mesh);
+			if (making->Unwanted) making->Unwanted->store(true, std::memory_order_relaxed);
+			TriangleRanges.Release(making->Tree.First, making->Tree.Count);
+			Makings.erase(making);
 		}
 		std::erase(BuildQueue, mesh);
 		std::erase(PoseQueue, mesh);
@@ -284,117 +509,188 @@ namespace engine::render {
 		PoseQueue.push_back(mesh);
 	}
 
-	void GeometryScene::BeginBuild(uint32_t index) {
-		Mesh &mesh = Meshes[index];
-		Building = index;
+	GeometryScene::Making GeometryScene::NextBuild() {
+		Making making;
+		making.Mesh = BuildQueue.front();
+		BuildQueue.pop_front();
+		Mesh &mesh = Meshes[making.Mesh];
 		mesh.BuildQueued = false;
-		BuildingShape = mesh.Shape;
-		BuildingOrder.reset();
-		BuildingTree = {};
-		BuildingRow = 0;
-		BuildingPosed = !mesh.Positions.empty();
+		mesh.UnderWay = true;
+		making.Built.Shape = mesh.Shape;
+		making.Twin = std::exchange(mesh.Twin, NO_GEOMETRY);
+		making.Posed = !mesh.Positions.empty();
+		return making;
+	}
 
-		// The same shape is already built: take its order and boxes.
-		const uint32_t twin = std::exchange(mesh.Twin, NO_GEOMETRY);
-		if (twin != NO_GEOMETRY && Meshes[twin].Order && Meshes[twin].Built == BuildingShape) {
-			const Mesh &other = Meshes[twin];
-			BuildingOrder = other.Order;
-			const auto first = BottomNodes.begin() + other.Nodes.First;
-			BuildingNodes.assign(first, first + other.Nodes.Count);
-			BuildingPosed = true;
-			return;
-		}
-
-		const std::vector<glm::vec3> &corners =
-			mesh.Positions.empty() ? BuildingShape->Positions : mesh.Positions;
-		std::vector<BvhBox> boxes(BuildingShape->Indices.size() / 3);
-		for (size_t triangle = 0; triangle < boxes.size(); ++triangle) {
-			BvhBox box;
-			bool finite = true;
-			for (size_t corner = 0; corner < 3; ++corner) {
-				const glm::vec3 &point = corners[BuildingShape->Indices[triangle * 3 + corner]];
-				finite = finite && Finite(point);
-				box.Grow(point);
+	void GeometryScene::BuildBehind(Making &making) {
+		// The mesh may have another shape or pose by now than when its turn came.
+		const Mesh &mesh = Meshes[making.Mesh];
+		const bool still = mesh.Shape == making.Built.Shape;
+		making.Posed = still && !mesh.Positions.empty();
+		making.Unwanted = std::make_shared<std::atomic<bool>>(false);
+		making.Arrives = Builds.Start(
+			"ray scene mesh tree",
+			[shape = making.Built.Shape,
+			 corners = still ? mesh.Positions : std::vector<glm::vec3>{},
+			 unwanted = making.Unwanted,
+			 &over = Builds.CancelFlag()]() mutable -> parallel::Task<BuiltGeometry> {
+				TreeWork tree(std::move(shape), std::move(corners));
+				while (!tree.Step(BUILD_SLICE)) {
+					if (unwanted->load(std::memory_order_relaxed) || over.load(std::memory_order_relaxed))
+						co_return BuiltGeometry{};
+					// A worker sees one tree through, so that they come in the order asked.
+					if (Alone()) co_await parallel::Yield();
+				}
+				co_return std::move(tree.Built);
 			}
-			if (finite) boxes[triangle] = box;
+		);
+	}
+
+	void GeometryScene::BuildNow(uint64_t &work) {
+		const size_t first = Makings.size();
+		uint64_t sum = 0;
+		size_t triangles = 0;
+		while (!BuildQueue.empty() && triangles < MOST_MAKING) {
+			const Mesh &mesh = Meshes[BuildQueue.front()];
+			const uint64_t cost = WorkOf(*mesh.Shape);
+			if (mesh.UnderWay || cost > work) break;
+			work -= cost;
+			sum += cost;
+			triangles += mesh.Shape->Indices.size() / 3;
+			Makings.push_back(NextBuild());
+			Makings.back().Paid = true;
 		}
-		MeshBuilder.Begin(std::move(boxes), BVH_LEAF_SIZE);
+		if (Makings.size() == first) return;
+		parallel::Jobs::For(
+			Makings.size() - first,
+			1,
+			[&](size_t begin, size_t end) {
+				for (size_t index = first + begin; index < first + end; ++index) {
+					Making &making = Makings[index];
+					if (making.Twin == NO_GEOMETRY)
+						making.Built = BuildWhole(making.Built.Shape, Meshes[making.Mesh].Positions);
+				}
+			},
+			sum < WORTH_SHARING ? std::numeric_limits<size_t>::max() : 2
+		);
+	}
+
+	bool GeometryScene::Show(Making &making, uint64_t &work) {
+		if (making.Arrives) {
+			if (!making.Arrives->Ready()) return false;
+			making.Built = making.Arrives->Take();
+			making.Arrives.reset();
+		}
+		BuiltGeometry &built = making.Built;
+		if (built.Order == nullptr) {
+			// The same shape is already built: take its order and boxes.
+			const uint32_t twin = std::exchange(making.Twin, NO_GEOMETRY);
+			if (twin == NO_GEOMETRY || !Meshes[twin].Order || Meshes[twin].Built != built.Shape) {
+				BuildBehind(making);
+				return false;
+			}
+			const Mesh &other = Meshes[twin];
+			built.Order = other.Order;
+			const auto first = BottomNodes.begin() + other.Nodes.First;
+			built.Nodes.assign(first, first + other.Nodes.Count);
+			making.Posed = true;
+		}
+		const uint32_t rows = uint32_t(built.Order->size());
+		if (making.Tree.Count != rows) making.Tree = {TriangleRanges.Claim(rows), rows};
+		if (!making.Posed) {
+			const uint64_t room = making.Paid ? rows : std::max<uint64_t>(work / WRITE_COST, 1);
+			const uint32_t slice = uint32_t(std::min<uint64_t>(rows - making.Row, room));
+			// Clearing the rows of a large mesh is a long frame by itself, so they come as they
+			// are written.
+			HoldRows(making.Tree.First + making.Row + slice);
+			std::copy_n(
+				built.Triangles.begin() + making.Row,
+				slice,
+				TriangleRows.begin() + ptrdiff_t(making.Tree.First + making.Row)
+			);
+			std::copy_n(
+				built.Corners.begin() + ptrdiff_t(making.Row) * 3,
+				size_t(slice) * 3,
+				CornerRows.begin() + ptrdiff_t(making.Tree.First + making.Row) * 3
+			);
+			making.Row += slice;
+			if (!making.Paid) work -= std::min(work, slice * WRITE_COST);
+			if (making.Row < rows) return false;
+		} else {
+			HoldRows(making.Tree.First + rows);
+			if (!making.Paid) work -= std::min(work, rows * WRITE_COST);
+		}
+		Publish(making);
+		return true;
 	}
 
 	void GeometryScene::BuildMeshes(uint64_t work, GeometryUpdate &report) {
-		const auto spend = [&work](uint64_t visits) { work -= std::min(work, visits); };
-		while (work > 0) {
-			if (Building == NO_GEOMETRY) {
-				if (BuildQueue.empty()) return;
-				const uint32_t mesh = BuildQueue.front();
-				BuildQueue.pop_front();
-				BeginBuild(mesh);
-				spend(BuildingShape->Indices.size() / 3 + 1);
+		if (Makings.empty() && BuildQueue.empty()) return;
+		ENGINE_PROFILE_CAT("ray scene mesh trees", core::ProfileCategory::Render);
+		const bool waits = work == std::numeric_limits<uint64_t>::max();
+		// With nobody else to build them, about as long as `work` box visits take.
+		if (waits)
+			Builds.Join();
+		else if (Builds.Outstanding() > 0)
+			Builds.Poll(std::chrono::nanoseconds(std::min<uint64_t>(work, 1u << 18) * 8));
+		while (work > 0 || (!Makings.empty() && Makings.front().Paid)) {
+			// What is asked for later is not shown sooner, so it is only worth waiting for when
+			// nothing is before it.
+			if (Makings.empty()) BuildNow(work);
+			if (Makings.empty()) break;
+			if (Show(Makings.front(), work)) {
+				Makings.pop_front();
+				++report.MeshesBuilt;
+			} else if (waits) {
+				Builds.Join();
+			} else {
+				break;
 			}
-			if (!BuildingOrder) {
-				if (!MeshBuilder.Step(work)) return;
-				BuildingOrder = std::make_shared<const std::vector<uint32_t>>(std::move(MeshBuilder.Order));
-				BuildingNodes = std::move(MeshBuilder.Nodes);
-			}
-			const uint32_t rows = uint32_t(BuildingOrder->size());
-			if (BuildingTree.Count != rows) {
-				BuildingTree = {TriangleRanges.Claim(rows), rows};
-				if (TriangleRows.size() < TriangleRanges.End()) {
-					TriangleRows.resize(TriangleRanges.End());
-					CornerRows.resize(size_t(TriangleRanges.End()) * 3);
-				}
-			}
-			if (BuildingRow < rows) {
-				// A row costs about what four box visits do.
-				const uint32_t slice = uint32_t(std::min<uint64_t>(rows - BuildingRow, work / 4 + 1));
-				WriteRows(
-					*BuildingShape,
-					BuildingShape->Positions,
-					BuildingShape->Normals,
-					BuildingTree.First + BuildingRow,
-					std::span(*BuildingOrder).subspan(BuildingRow, slice)
-				);
-				BuildingRow += slice;
-				spend(uint64_t(slice) * 4);
-				if (BuildingRow < rows) return;
-			}
-			Publish();
-			++report.MeshesBuilt;
+		}
+		size_t triangles = 0;
+		for (const Making &making : Makings)
+			triangles += making.Built.Shape ? making.Built.Shape->Indices.size() / 3 : 0;
+		while (!BuildQueue.empty() && !Meshes[BuildQueue.front()].UnderWay) {
+			const size_t more = Meshes[BuildQueue.front()].Shape->Indices.size() / 3;
+			if (!Makings.empty() && (Alone() || triangles + more > MOST_MAKING)) break;
+			triangles += more;
+			Makings.push_back(NextBuild());
+			if (Makings.back().Twin == NO_GEOMETRY) BuildBehind(Makings.back());
 		}
 	}
 
-	void GeometryScene::Publish() {
-		const uint32_t index = std::exchange(Building, NO_GEOMETRY);
+	void GeometryScene::Publish(Making &making) {
+		const uint32_t index = making.Mesh;
+		BuiltGeometry &built = making.Built;
 		Mesh &mesh = Meshes[index];
+		mesh.UnderWay = false;
 		// The shape may have moved on while its tree was being built. With the same
 		// triangles the order still serves; otherwise this older shape shows until
 		// the next build.
-		if (mesh.Shape != BuildingShape && SameTopology(*mesh.Shape, *BuildingShape) &&
-			BuildingOrder->size() * 3 == mesh.Shape->Indices.size() && AllFinite(mesh.Shape->Positions)) {
-			BuildingShape = mesh.Shape;
+		if (mesh.Shape != built.Shape && SameTopology(*mesh.Shape, *built.Shape) &&
+			built.Order->size() * 3 == mesh.Shape->Indices.size() && AllFinite(mesh.Shape->Positions)) {
+			built.Shape = mesh.Shape;
 			QueuePose(index);
 		}
-		const bool sameGeometry = mesh.Order && mesh.Built == BuildingShape && !mesh.PoseQueued;
+		const bool sameGeometry = mesh.Order && mesh.Built == built.Shape && !mesh.PoseQueued;
 		ReleaseTree(mesh);
-		mesh.Built = std::move(BuildingShape);
-		mesh.Order = std::move(BuildingOrder);
-		mesh.Tree = std::exchange(BuildingTree, {});
-		const uint32_t nodes = uint32_t(BuildingNodes.size());
-		mesh.Nodes = {NodeRanges.Claim(nodes), nodes};
-		if (BottomNodes.size() < NodeRanges.End()) BottomNodes.resize(NodeRanges.End());
-		std::copy(BuildingNodes.begin(), BuildingNodes.end(), BottomNodes.begin() + mesh.Nodes.First);
+		mesh.Built = std::move(built.Shape);
+		mesh.Order = std::move(built.Order);
+		mesh.Tree = std::exchange(making.Tree, {});
+		mesh.Nodes = ClaimNodes(built.Nodes);
+		mesh.BuiltCost = built.Cost;
 
+		bool posed = making.Posed || !mesh.Normals.empty();
 		if (mesh.Built != mesh.Shape) {
 			QueueBuild(index);
 		} else if (mesh.PoseQueued) {
-			BuildingPosed = true;
+			posed = true;
 			mesh.PoseQueued = false;
 			std::erase(PoseQueue, index);
 		}
-		if (BuildingPosed || !mesh.Normals.empty()) Refit(mesh);
+		if (posed) mesh.BuiltCost = Refit(mesh);
 		Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
 		Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
-		mesh.BuiltCost = BvhCost(std::span(BottomNodes).subspan(mesh.Nodes.First, mesh.Nodes.Count));
 		if (!sameGeometry) {
 			Version += mesh.Users.empty() ? 0 : 1;
 			++mesh.Revision;
@@ -405,73 +701,133 @@ namespace engine::render {
 			Place(slot);
 	}
 
-	void GeometryScene::WriteRows(
-		const GeometryMesh &shape,
-		std::span<const glm::vec3> corners,
-		std::span<const glm::vec3> normals,
-		uint32_t firstRow,
-		std::span<const uint32_t> order
-	) {
-		for (size_t row = 0; row < order.size(); ++row) {
-			const uint32_t source = order[row];
-			const uint32_t *index = &shape.Indices[size_t(source) * 3];
-			TracedTriangle &triangle = TriangleRows[firstRow + row];
-			triangle = {
-				corners[index[0]],
-				source,
-				corners[index[1]],
-				shape.Runs.empty() ? 0 : shape.Runs[source],
-				corners[index[2]],
-				0,
-			};
-			const glm::vec3 flat = glm::cross(triangle.B - triangle.A, triangle.C - triangle.A);
-			for (size_t corner = 0; corner < 3; ++corner) {
-				TracedCorner &out = CornerRows[(firstRow + row) * 3 + corner];
-				out.TexCoord = shape.TexCoords.empty() ? glm::vec2(0.0f) : shape.TexCoords[index[corner]];
-				const glm::vec3 smooth = normals.empty() ? glm::vec3(0.0f) : normals[index[corner]];
-				out.Normal = PackNormal(glm::dot(smooth, smooth) > 0.0f ? smooth : flat);
-			}
+	float GeometryScene::Refit(Mesh &mesh) {
+		const bool posed = mesh.Built == mesh.Shape;
+		const std::span<const glm::vec3> positions =
+			posed && !mesh.Positions.empty() ? mesh.Positions : mesh.Built->Positions;
+		const std::span<const glm::vec3> normals =
+			posed && !mesh.Normals.empty() ? mesh.Normals : mesh.Built->Normals;
+		const std::span<BvhNode> nodes = std::span(BottomNodes).subspan(mesh.Nodes.First, mesh.Nodes.Count);
+		if (mesh.Tree.Count == 0 || nodes.empty()) return 0.0f;
+		TracedTriangle *const triangles = TriangleRows.data() + mesh.Tree.First;
+		TracedCorner *const corners = CornerRows.data() + size_t(mesh.Tree.First) * 3;
+		// A large mesh has more threads than the one that `RefitPoses` gives it.
+		constexpr size_t GRAIN = 2048;
+		// A corner is in about six triangles, and its normal takes longer than the rest of a row.
+		std::vector<uint32_t> packed(normals.size());
+		parallel::Jobs::For(
+			normals.size(),
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; ++index)
+					packed[index] = PackNormal(normals[index]);
+			},
+			GRAIN * 2
+		);
+		parallel::Jobs::For(
+			mesh.Tree.Count,
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				WriteRows(
+					*mesh.Built,
+					positions,
+					normals,
+					packed,
+					std::span(*mesh.Order).subspan(begin, end - begin),
+					triangles + begin,
+					corners + begin * 3
+				);
+			},
+			GRAIN * 2
+		);
+		parallel::Jobs::For(
+			nodes.size(),
+			GRAIN,
+			[&](size_t begin, size_t end) {
+				for (BvhNode &node : nodes.subspan(begin, end - begin)) {
+					if (node.Count == 0) continue;
+					BvhBox box;
+					for (const TracedTriangle &triangle : std::span(triangles + node.First, node.Count)) {
+						box.Grow(triangle.A);
+						box.Grow(triangle.B);
+						box.Grow(triangle.C);
+					}
+					node.Minimum = box.Minimum;
+					node.Maximum = box.Maximum;
+				}
+			},
+			GRAIN * 2
+		);
+		// Children come after their parent, so from the back each finds both of its own done.
+		double sum = 0.0;
+		for (size_t index = nodes.size(); index-- > 0;) {
+			BvhNode &node = nodes[index];
+			if (node.Count == 0) Enclose(node, nodes[node.First], nodes[node.First + 1]);
+			sum += double(BvhBox{node.Minimum, node.Maximum}.Area()) * std::max(node.Count, 1u);
 		}
+		const float root = BvhBox{nodes[0].Minimum, nodes[0].Maximum}.Area();
+		return root > 0.0f ? float(sum / root) : 0.0f;
 	}
 
-	void GeometryScene::Refit(Mesh &mesh) {
-		const bool posed = mesh.Built == mesh.Shape;
-		WriteRows(
-			*mesh.Built,
-			posed && !mesh.Positions.empty() ? mesh.Positions : mesh.Built->Positions,
-			posed && !mesh.Normals.empty() ? mesh.Normals : mesh.Built->Normals,
-			mesh.Tree.First,
-			*mesh.Order
-		);
-		for (uint32_t step = mesh.Nodes.Count; step-- > 0 && mesh.Tree.Count > 0;) {
-			BvhNode &node = BottomNodes[mesh.Nodes.First + step];
-			if (node.Count == 0) {
-				const BvhNode *children = &BottomNodes[mesh.Nodes.First + node.First];
-				Enclose(node, children[0], children[1]);
+	void GeometryScene::RefitPoses(const GeometryBudget &budget, GeometryUpdate &report) {
+		if (PoseQueue.empty()) return;
+		ENGINE_PROFILE_CAT("ray scene refits", core::ProfileCategory::Render);
+		struct Refitted {
+			uint32_t Mesh;
+			float Cost = 0.0f;
+		};
+		std::vector<Refitted> chosen;
+		uint64_t triangles = 0;
+		for (size_t waiting = PoseQueue.size(); waiting > 0; --waiting) {
+			const uint32_t index = PoseQueue.front();
+			Mesh &mesh = Meshes[index];
+			// Waits for its tree: the build reads the pose when it publishes.
+			if (!mesh.Order || mesh.Built != mesh.Shape) {
+				PoseQueue.pop_front();
+				PoseQueue.push_back(index);
 				continue;
 			}
-			BvhBox box;
-			for (uint32_t item = 0; item < node.Count; ++item) {
-				const TracedTriangle &triangle = TriangleRows[mesh.Tree.First + node.First + item];
-				box.Grow(triangle.A);
-				box.Grow(triangle.B);
-				box.Grow(triangle.C);
-			}
-			node.Minimum = box.Minimum;
-			node.Maximum = box.Maximum;
+			if (triangles > 0 && triangles + mesh.Tree.Count > budget.RefitTriangles) break;
+			triangles += std::max(mesh.Tree.Count, 1u);
+			PoseQueue.pop_front();
+			mesh.PoseQueued = false;
+			chosen.push_back({index});
 		}
-		Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
-		Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
+		// Each has rows and boxes of its own.
+		parallel::Jobs::For(
+			chosen.size(),
+			1,
+			[&](size_t begin, size_t end) {
+				for (Refitted &refitted : std::span(chosen).subspan(begin, end - begin))
+					refitted.Cost = Refit(Meshes[refitted.Mesh]);
+			},
+			triangles * WRITE_COST < WORTH_SHARING ? std::numeric_limits<size_t>::max() : 2
+		);
+		for (const auto &[index, cost] : chosen) {
+			Mesh &mesh = Meshes[index];
+			Note(Changes.Triangles, mesh.Tree.First, mesh.Tree.Count);
+			Note(Changes.MeshNodes, mesh.Nodes.First, mesh.Nodes.Count);
+			++mesh.Revision;
+			Version += mesh.Users.empty() ? 0 : 1;
+			++report.MeshesRefitted;
+			report.TrianglesRefitted += mesh.Tree.Count;
+			for (const uint32_t slot : mesh.Users)
+				Place(slot);
+			if (cost > mesh.BuiltCost * budget.RebuildCost) QueueBuild(index);
+		}
 	}
 
 	// --- Instances ------------------------------------------------------------
 
 	uint32_t GeometryScene::AddInstance(const GeometryInstance &instance) {
 		uint32_t slot = uint32_t(Parts.size());
-		if (!FreeParts.empty()) {
-			slot = FreeParts.back();
-			FreeParts.pop_back();
-		} else if (slot < MAXIMUM_SCENE_INSTANCES) {
+		// One whose last thing still has a leaf would drag that across the world, so it is
+		// taken only when there is no other.
+		const bool full = slot >= MAXIMUM_SCENE_INSTANCES;
+		if (!FreeParts.empty() && (full || Parts[FreeParts.front()].Leaf == NO_GEOMETRY)) {
+			slot = FreeParts.front();
+			FreeParts.pop_front();
+		} else if (!full) {
 			Parts.emplace_back();
 			Rows.emplace_back();
 		} else {
@@ -529,6 +885,7 @@ namespace engine::render {
 		if (Parts[slot].MoveQueued) return;
 		Parts[slot].MoveQueued = true;
 		MoveQueue.push_back(slot);
+		++MovesAsked;
 	}
 
 	void GeometryScene::Place(uint32_t slot) {
@@ -552,6 +909,7 @@ namespace engine::render {
 			row.FirstTriangle = mesh->Tree.First;
 			row.FirstMaterial = source.FirstMaterial;
 			row.Mask = source.Mask;
+			row.Tint = source.Tint;
 
 			const BvhNode &root = BottomNodes[mesh->Nodes.First];
 			const glm::vec3 middle = root.Minimum * 0.5f + root.Maximum * 0.5f;
@@ -571,24 +929,207 @@ namespace engine::render {
 		TracedInstance &held = Rows[slot];
 		const bool rowChanged = row.Rows[0] != held.Rows[0] || row.Rows[1] != held.Rows[1] ||
 								row.Rows[2] != held.Rows[2] || row.Position != held.Position ||
-								row.FirstMaterial != held.FirstMaterial || row.Mask != held.Mask;
+								row.FirstMaterial != held.FirstMaterial || row.Mask != held.Mask ||
+								row.Tint != held.Tint;
 		if (rowChanged && part.Leaf != NO_GEOMETRY && (row.Mask != 0 || held.Mask != 0)) ++Version;
 		held = row;
 		Note(Changes.Instances, slot, 1);
 
-		if (part.Leaf == NO_GEOMETRY) {
-			Unleafed = Unleafed + (box.Empty() ? 0 : 1) - (part.Box.Empty() ? 0 : 1);
-			part.Box = box;
-			return;
-		}
-		if (box.Minimum == part.Box.Minimum && box.Maximum == part.Box.Maximum) return;
 		part.Box = box;
+		if (part.Leaf == NO_GEOMETRY) return Await(slot);
+		if (box.Empty()) {
+			// No ray sees the row any more, so the leaf can go whenever there is time for it.
+			++Moves;
+			return QueueLink(slot);
+		}
 		BvhNode &leaf = TopNodes[part.Leaf];
-		leaf.Minimum = box.Empty() ? glm::vec3(NOWHERE) : box.Minimum;
-		leaf.Maximum = box.Empty() ? glm::vec3(NOWHERE) : box.Maximum;
+		const BvhBox shown = ShownBox(slot);
+		if (shown.Minimum == leaf.Minimum && shown.Maximum == leaf.Maximum) return;
+		leaf.Minimum = shown.Minimum;
+		leaf.Maximum = shown.Maximum;
 		Note(Changes.InstanceNodes, part.Leaf, 1);
 		RefitAbove(part.Leaf);
 		++Moves;
+		if (!IsNowhere(leaf) && Misfit(part.Leaf) != NO_GEOMETRY) QueueLink(slot);
+	}
+
+	void GeometryScene::QueueLink(uint32_t slot) {
+		if (Parts[slot].LinkQueued) return;
+		Parts[slot].LinkQueued = true;
+		(Parts[slot].Waits ? Arrivals : LinkQueue).push_back(slot);
+	}
+
+	bool GeometryScene::Relink(uint32_t slot) {
+		Placed &part = Parts[slot];
+		if (part.Leaf != NO_GEOMETRY && part.Box.Empty()) {
+			Unhang(part.Leaf);
+			return true;
+		}
+		// A new tree is on its way when there is no room, and has a place for everything.
+		if (!HasRoom()) return false;
+		if (part.Leaf == NO_GEOMETRY) {
+			if (!part.Waits) return false;
+			const BvhBox shown = ShownBox(slot);
+			Hang({shown.Minimum, slot, shown.Maximum, 1}, 0);
+			Await(slot);
+			++Moves;
+			return true;
+		}
+		const uint32_t apart = Misfit(part.Leaf);
+		if (apart == NO_GEOMETRY || IsNowhere(TopNodes[part.Leaf])) return false;
+		const BvhNode moved = TopNodes[apart];
+		const uint8_t height = Heights[apart];
+		Unhang(apart);
+		Hang(moved, height);
+		return true;
+	}
+
+	bool GeometryScene::Stands(uint32_t slot) const {
+		return !Parts[slot].Box.Empty() && (Rows[slot].Mask != 0 || Parts[slot].Source.Early);
+	}
+
+	void GeometryScene::Await(uint32_t slot) {
+		Placed &part = Parts[slot];
+		const bool waits = part.Leaf == NO_GEOMETRY && Stands(slot);
+		Unleafed = Unleafed + (waits ? 1 : 0) - (part.Waits ? 1 : 0);
+		part.Waits = waits;
+		if (waits) QueueLink(slot);
+	}
+
+	void GeometryScene::Settle(uint32_t index, const BvhNode &node, uint8_t height) {
+		TopNodes[index] = node;
+		Heights[index] = height;
+		Snug[index] = AreaOf(node);
+		if (node.Count == 0)
+			Parents[node.First] = Parents[node.First + 1] = index;
+		else
+			Parts[node.First].Leaf = index;
+		Note(Changes.InstanceNodes, index, 1);
+	}
+
+	void GeometryScene::Lift(uint32_t index) {
+		for (uint32_t node = Parents[index]; node != NO_GEOMETRY; node = Parents[node]) {
+			const bool turned = Turn(node);
+			BvhNode box = TopNodes[node];
+			Enclose(box, TopNodes[box.First], TopNodes[box.First + 1]);
+			const uint8_t height = uint8_t(1 + std::max(Heights[box.First], Heights[box.First + 1]));
+			const bool same = box.Minimum == TopNodes[node].Minimum && box.Maximum == TopNodes[node].Maximum;
+			if (same && !turned && height == Heights[node]) return;
+			Heights[node] = height;
+			Snug[node] = AreaOf(box);
+			if (same) continue;
+			TopNodes[node] = box;
+			Note(Changes.InstanceNodes, node, 1);
+		}
+	}
+
+	bool GeometryScene::Turn(uint32_t index) {
+		// What a turn must save of the area of the child it changes, to be worth the writes.
+		constexpr float WORTH = 0.01f;
+		const uint32_t pair = TopNodes[index].First;
+		const int whole = 1 + std::max(Heights[pair], Heights[pair + 1]);
+		float saved = 0.0f;
+		uint32_t down = 0, up = 0, other = 0;
+		for (uint32_t side = 0; side < 2; ++side) {
+			const uint32_t lone = pair + side, both = pair + 1 - side;
+			if (TopNodes[both].Count > 0) continue;
+			const float area = AreaOf(TopNodes[both]);
+			for (uint32_t rises = TopNodes[both].First; rises < TopNodes[both].First + 2; ++rises) {
+				const uint32_t stays = TopNodes[both].First * 2 + 1 - rises;
+				const float gain = area - AreaOf(TopNodes[lone], TopNodes[stays]);
+				const int under = 1 + std::max(Heights[lone], Heights[stays]);
+				if (gain <= std::max(saved, area * WORTH)) continue;
+				if (1 + std::max(under, int(Heights[rises])) > whole) continue;
+				saved = gain;
+				down = lone, up = rises, other = both;
+			}
+		}
+		if (saved <= 0.0f) return false;
+		const BvhNode lowered = TopNodes[down];
+		const uint8_t height = Heights[down];
+		Settle(down, BvhNode(TopNodes[up]), Heights[up]);
+		Settle(up, lowered, height);
+		BvhNode box = TopNodes[other];
+		Enclose(box, TopNodes[box.First], TopNodes[box.First + 1]);
+		Settle(other, box, uint8_t(1 + std::max(Heights[box.First], Heights[box.First + 1])));
+		return true;
+	}
+
+	void GeometryScene::Hang(const BvhNode &node, uint8_t height) {
+		// A tree of nothing is a row of no one's.
+		if (TopNodes[0].Count > 0 && Parts[TopNodes[0].First].Leaf != 0) return Settle(0, node, height);
+		// Down to where a new pair adds the least area, counting what every box above grows by.
+		uint32_t at = 0, beside = 0;
+		for (uint32_t depth = 0;; ++depth) {
+			const BvhNode &here = TopNodes[at];
+			if (depth + 1 + std::max(Heights[at], height) <= BVH_MAX_DEPTH) beside = at;
+			if (here.Count > 0) break;
+			const float whole = AreaOf(here, node), grown = whole - AreaOf(here);
+			std::array<float, 2> cost{};
+			for (uint32_t side = 0; side < 2; ++side) {
+				const BvhNode &child = TopNodes[here.First + side];
+				cost[side] = grown + AreaOf(child, node) - (child.Count > 0 ? 0.0f : AreaOf(child));
+			}
+			if (whole < std::min(cost[0], cost[1])) break;
+			at = here.First + (cost[1] < cost[0] ? 1 : 0);
+		}
+		uint32_t pair = uint32_t(TopNodes.size());
+		if (FreePairs.empty()) {
+			TopNodes.resize(pair + 2, NOTHING);
+			Parents.resize(pair + 2, NO_GEOMETRY);
+			Heights.resize(pair + 2, 0);
+			Snug.resize(pair + 2, 0.0f);
+		} else {
+			pair = FreePairs.back();
+			FreePairs.pop_back();
+		}
+		const BvhNode held = TopNodes[beside];
+		const uint8_t under = Heights[beside];
+		Settle(pair, held, under);
+		Settle(pair + 1, node, height);
+		BvhNode both;
+		both.First = pair;
+		Enclose(both, held, node);
+		Settle(beside, both, uint8_t(1 + std::max(under, height)));
+		Lift(beside);
+	}
+
+	void GeometryScene::Unhang(uint32_t index) {
+		if (TopNodes[index].Count > 0) Parts[TopNodes[index].First].Leaf = NO_GEOMETRY;
+		const uint32_t above = Parents[index];
+		if (above == NO_GEOMETRY) {
+			TopNodes[index] = NOTHING;
+			Heights[index] = 0;
+			Note(Changes.InstanceNodes, index, 1);
+			return;
+		}
+		const uint32_t pair = TopNodes[above].First, other = pair + (index == pair ? 1 : 0);
+		Settle(above, BvhNode(TopNodes[other]), Heights[other]);
+		TopNodes[pair] = TopNodes[pair + 1] = NOTHING;
+		Heights[pair] = Heights[pair + 1] = 0;
+		Note(Changes.InstanceNodes, pair, 2);
+		FreePairs.push_back(pair);
+		Lift(above);
+	}
+
+	uint32_t GeometryScene::Misfit(uint32_t leaf) const {
+		// How many times its area a node may grow to by what moves under it, and how far up it
+		// is looked for: things that move together stay together.
+		constexpr float LOOSE = 2.0f;
+		constexpr int LEVELS = 3;
+		const float least = AreaOf(TopNodes[leaf]);
+		uint32_t node = leaf;
+		for (int level = 0; level < LEVELS && Parents[node] != NO_GEOMETRY; ++level) {
+			const uint32_t above = Parents[node];
+			if (AreaOf(TopNodes[above]) > LOOSE * (Snug[above] + least)) return node;
+			node = above;
+		}
+		return NO_GEOMETRY;
+	}
+
+	BvhBox GeometryScene::ShownBox(uint32_t slot) const {
+		return Stands(slot) && !Parts[slot].Swept ? Parts[slot].Box
+												  : BvhBox{glm::vec3(NOWHERE), glm::vec3(NOWHERE)};
 	}
 
 	void GeometryScene::RefitAbove(uint32_t leaf) {
@@ -603,33 +1144,38 @@ namespace engine::render {
 
 	void GeometryScene::SweepInstances() {
 		if (TopNodes.empty()) {
-			// A leaf of no one's: slot zero's row, which says nothing is there.
-			TopNodes.push_back({glm::vec3(NOWHERE), 0, glm::vec3(NOWHERE), 1});
+			TopNodes.push_back(NOTHING);
 			Parents = {NO_GEOMETRY};
+			Heights = {0};
+			Snug = {0.0f};
 			if (Rows.empty()) {
 				Parts.emplace_back();
 				Rows.emplace_back();
 				FreeParts.push_back(0);
 				Note(Changes.Instances, 0, 1);
 			}
-			Parts[0].Leaf = 0;
+			Note(Changes.InstanceNodes, 0, 1);
+			return;
 		}
 		for (uint32_t index = uint32_t(TopNodes.size()); index-- > 0;) {
 			BvhNode &node = TopNodes[index];
 			if (node.Count == 0) {
 				Enclose(node, TopNodes[node.First], TopNodes[node.First + 1]);
+				Heights[index] = uint8_t(1 + std::max(Heights[node.First], Heights[node.First + 1]));
+				Snug[index] = AreaOf(node);
 				continue;
 			}
-			const BvhBox &box = Parts[node.First].Box;
-			node.Minimum = box.Empty() ? glm::vec3(NOWHERE) : box.Minimum;
-			node.Maximum = box.Empty() ? glm::vec3(NOWHERE) : box.Maximum;
+			const BvhBox shown = ShownBox(node.First);
+			node.Minimum = shown.Minimum;
+			node.Maximum = shown.Maximum;
 		}
 		Note(Changes.InstanceNodes, 0, uint32_t(TopNodes.size()));
 	}
 
 	void GeometryScene::RebuildInstances(uint64_t work, bool worn, GeometryUpdate &report) {
+		if (!InstanceBuild && !worn) return;
+		ENGINE_PROFILE_CAT("ray scene instance tree", core::ProfileCategory::Render);
 		if (!InstanceBuild) {
-			if (Unleafed == 0 && !worn) return;
 			std::vector<BvhBox> boxes(Parts.size());
 			for (size_t slot = 0; slot < Parts.size(); ++slot)
 				boxes[slot] = Parts[slot].Box;
@@ -641,70 +1187,75 @@ namespace engine::render {
 		InstanceBuild = false;
 		report.InstanceTreeRebuilt = true;
 
-		std::vector<uint32_t> absent;
+		// Whatever arrived or jumped while the tree was built goes into it by itself. Its slot
+		// may have been another thing's when the build began, somewhere else altogether.
+		std::vector<uint32_t> late;
 		for (uint32_t slot = 0; slot < Parts.size(); ++slot) {
-			if (Parts[slot].Leaf == NO_GEOMETRY && !Parts[slot].Box.Empty()) absent.push_back(slot);
+			if (Parts[slot].Leaf != NO_GEOMETRY) late.push_back(slot);
 			Parts[slot].Leaf = NO_GEOMETRY;
 		}
-		// What the tree costs as built: the sweep below may already have worn it.
 		InstanceCost = BvhCost(InstanceBuilder.Nodes);
 		const bool empty = InstanceBuilder.Order.empty();
 		TopNodes = empty ? std::vector<BvhNode>{} : std::move(InstanceBuilder.Nodes);
 		Parents.assign(TopNodes.size(), NO_GEOMETRY);
+		Heights.assign(TopNodes.size(), 0);
+		Snug.assign(TopNodes.size(), 0.0f);
+		FreePairs.clear();
+		std::vector<uint32_t> gone;
 		for (uint32_t index = 0; index < TopNodes.size(); ++index) {
 			BvhNode &node = TopNodes[index];
 			if (node.Count == 0) {
 				Parents[node.First] = Parents[node.First + 1] = index;
-			} else {
-				node.First = InstanceBuilder.Order[node.First];
-				Parts[node.First].Leaf = index;
+				continue;
 			}
+			node.First = InstanceBuilder.Order[node.First];
+			Parts[node.First].Leaf = index;
+			const BvhBox shown = ShownBox(node.First);
+			const BvhNode now{shown.Minimum, 0, shown.Maximum, 0};
+			if (Parts[node.First].Box.Empty() || (!IsNowhere(now) && Apart(node, now))) gone.push_back(index);
 		}
-		// Leaves take the boxes their slots have now, which may have moved while
-		// the tree was being built.
+		// Out before the sweep, so that no box reaches for where they are now.
+		std::vector<uint32_t> slots;
+		for (const uint32_t index : gone)
+			slots.push_back(TopNodes[index].First);
+		for (const uint32_t slot : slots)
+			Parts[slot].Swept = true;
 		SweepInstances();
-		const bool arrived = std::any_of(absent.begin(), absent.end(), [this](uint32_t slot) {
-			return Parts[slot].Leaf != NO_GEOMETRY;
-		});
+		for (const uint32_t slot : slots) {
+			Parts[slot].Swept = false;
+			Unhang(Parts[slot].Leaf);
+		}
+		for (const uint32_t slot : late) {
+			const BvhBox shown = ShownBox(slot);
+			if (Parts[slot].Leaf != NO_GEOMETRY || !Stands(slot)) continue;
+			if (HasRoom()) Hang({shown.Minimum, slot, shown.Maximum, 1}, 0);
+		}
+		bool arrived = false;
+		for (uint32_t slot = 0; slot < Parts.size(); ++slot) {
+			arrived = arrived || (Parts[slot].Waits && Parts[slot].Leaf != NO_GEOMETRY);
+			Await(slot);
+		}
 		Version += arrived ? 1 : 0;
-		Unleafed = 0;
-		for (const Placed &part : Parts)
-			Unleafed += part.Leaf == NO_GEOMETRY && !part.Box.Empty() ? 1 : 0;
+	}
+
+	float GeometryScene::InstanceTreeWear() const {
+		return InstanceCost > 0.0f ? BvhCost(TopNodes) / InstanceCost : 1.0f;
 	}
 
 	GeometryUpdate GeometryScene::Update(const GeometryBudget &budget) {
+		ENGINE_PROFILE_CAT("ray scene geometry", core::ProfileCategory::Render);
 		GeometryUpdate report;
+		report.MeshesBuilt = std::exchange(CameBuilt, 0);
 		BuildMeshes(std::max<uint64_t>(budget.MeshWork, 1), report);
 
-		uint64_t triangles = 0;
-		for (size_t waiting = PoseQueue.size(); waiting > 0; --waiting) {
-			const uint32_t index = PoseQueue.front();
-			Mesh &mesh = Meshes[index];
-			// Waits for its tree: the build reads the pose when it publishes.
-			if (!mesh.Order || mesh.Built != mesh.Shape) {
-				PoseQueue.pop_front();
-				PoseQueue.push_back(index);
-				continue;
-			}
-			if (triangles > 0 && triangles + mesh.Tree.Count > budget.RefitTriangles) break;
-			triangles += std::max(mesh.Tree.Count, 1u);
-			PoseQueue.pop_front();
-			mesh.PoseQueued = false;
-			Refit(mesh);
-			++mesh.Revision;
-			Version += mesh.Users.empty() ? 0 : 1;
-			++report.MeshesRefitted;
-			for (const uint32_t slot : mesh.Users)
-				Place(slot);
-			const float cost = BvhCost(std::span(BottomNodes).subspan(mesh.Nodes.First, mesh.Nodes.Count));
-			if (cost > mesh.BuiltCost * budget.RebuildCost) QueueBuild(index);
-		}
+		RefitPoses(budget, report);
 
 		for (uint32_t moves = std::max(budget.InstanceMoves, 1u); moves > 0 && !MoveQueue.empty(); --moves) {
 			const uint32_t slot = MoveQueue.front();
 			MoveQueue.pop_front();
 			Parts[slot].MoveQueued = false;
 			Place(slot);
+			++MovesMade;
 			++report.InstancesMoved;
 		}
 
@@ -714,11 +1265,32 @@ namespace engine::render {
 			Moves = 0;
 			worn = BvhCost(TopNodes) > InstanceCost * budget.RebuildCost;
 		}
+		// A crowd is quicker built than put in one by one, and still comes in meanwhile. A tree
+		// as deep as a ray can follow takes nothing more in.
+		worn = worn || Unleafed * 4 > InstanceCount() || LinkQueue.size() * 2 > InstanceCount() ||
+			   (Unleafed > 0 && !HasRoom());
 		RebuildInstances(std::max<uint64_t>(budget.InstanceWork, 1), worn, report);
+		const size_t waited = Unleafed;
+		const auto link = [&](std::deque<uint32_t> &queue, uint32_t most) {
+			while (report.InstancesLinked < most && !queue.empty()) {
+				const uint32_t slot = queue.front();
+				queue.pop_front();
+				Parts[slot].LinkQueued = false;
+				report.InstancesLinked += Relink(slot) ? 1 : 0;
+			}
+		};
+		// What waits to be met goes first. The rest only makes rays slower, and still gets a
+		// quarter, or it would pile up for as long as a world streams.
+		const uint32_t links = std::max(budget.InstanceLinks, 1u);
+		link(Arrivals, links - links / 4);
+		link(LinkQueue, links);
+		link(Arrivals, links);
+		Version += Unleafed < waited ? 1 : 0;
 
-		report.PendingMeshes = uint32_t(BuildQueue.size()) + (Building != NO_GEOMETRY ? 1 : 0);
+		report.PendingMeshes = uint32_t(BuildQueue.size() + Makings.size());
 		report.PendingPoses = uint32_t(PoseQueue.size());
 		report.PendingInstances = uint32_t(MoveQueue.size() + Unleafed);
+		report.PendingLinks = uint32_t(Arrivals.size() + LinkQueue.size());
 		return report;
 	}
 
@@ -740,6 +1312,12 @@ namespace engine::render {
 
 	bool GeometryScene::MeshReady(uint32_t mesh) const {
 		return mesh < Meshes.size() && Meshes[mesh].Order != nullptr;
+	}
+
+	bool GeometryScene::InstanceReady(uint32_t slot) const {
+		if (slot >= Parts.size() || !Parts[slot].Used) return false;
+		const Placed &part = Parts[slot];
+		return !part.MoveQueued && !part.Waits;
 	}
 
 	// --- Rays -----------------------------------------------------------------

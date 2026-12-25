@@ -1,14 +1,17 @@
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/ContentForm.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Signature.hpp>
+#include <engine/delivery/Client.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
 #include <cdn/Publisher.hpp>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -359,6 +362,40 @@ TEST_CASE("cells are downloaded with their neighbours and with nothing else", "[
 	CHECK(manifest->Bundles().size() == 6);
 }
 
+TEST_CASE("an earlier bake of a cell is not downloaded with its neighbours", "[cdn][publisher]") {
+	Workspace workspace;
+	const std::string before = "cells/Town/0_0_0.ffffffffffffffff.acell";
+	const std::string now = "cells/Town/0_0_0.0000000000000001.acell";
+	const std::string beside = "cells/Town/1_0_0.0000000000000002.acell";
+	const std::string oldProxy = "cells/Town/0_0_0.near.ffffffffffffffff.amesh";
+	const std::string proxy = "cells/Town/0_0_0.near.0000000000000003.amesh";
+	const std::string farProxy = "cells/Town/0_0_0.far.0000000000000004.amesh";
+	for (const std::string &name : {before, now, beside, oldProxy, proxy, farProxy})
+		workspace.Add(name, "bytes of " + name);
+	// Written last, whatever its name sorts as.
+	const auto written = std::filesystem::last_write_time(workspace.Content() / now);
+	for (const std::string &name : {before, oldProxy})
+		std::filesystem::last_write_time(workspace.Content() / name, written - std::chrono::hours(1));
+	REQUIRE(cdn::Publish(workspace.Content(), workspace.Store(), Key()).has_value());
+	auto store = ChunkStore::Open(workspace.Store(), false);
+	REQUIRE(store.has_value());
+	SignatureBytes signature;
+	const auto manifest = store->ReadManifest(signature);
+	REQUIRE(manifest.has_value());
+	const auto bundleOf = [&](const std::string &name) {
+		const auto *const asset = manifest->Find(name);
+		REQUIRE(asset != nullptr);
+		return manifest->BundleFor(asset->Root);
+	};
+	CHECK(bundleOf(now) == bundleOf(beside));
+	CHECK(bundleOf(before) != bundleOf(now));
+	CHECK(bundleOf(proxy) == bundleOf(farProxy));
+	CHECK(bundleOf(oldProxy) != bundleOf(proxy));
+	// A world saved earlier can still have them.
+	CHECK(bundleOf(oldProxy) != nullptr);
+	CHECK(bundleOf(before) != nullptr);
+}
+
 TEST_CASE("every published asset is in exactly one bundle", "[cdn][publisher]") {
 	// An asset in no bundle is unfetchable, and finding that out at delivery
 	// time is finding out too late.
@@ -459,4 +496,71 @@ TEST_CASE(
 	REQUIRE(report.has_value());
 	CHECK(report->Assets == 1);
 	CHECK(report->Refused == 2);
+}
+
+TEST_CASE("each machine is sent its own copy under the plain name", "[cdn][publisher][variants]") {
+	using engine::assets::DeliveryProfile;
+	Workspace workspace;
+	// `crate` has a copy for each machine but a headset, and `sign` has none.
+	workspace.Add("props/crate.atex", "plain crate");
+	workspace.Add("props/sign.atex", "plain sign");
+	workspace.Add("props/crate.amesh", "crate mesh");
+	workspace.Add("@desktop/props/crate.atex", "desktop crate");
+	workspace.Add("@mobile/props/crate.atex", "mobile crate");
+	workspace.Add("@mobile/props/crate.amesh.auto-lod-1-1056964608", "mobile level");
+	workspace.Add("props/crate.amesh.auto-lod-1-1056964608", "plain level");
+
+	const SigningKey key = Key();
+	REQUIRE(cdn::Publish(workspace.Content(), workspace.Store(), key).has_value());
+
+	// No bundle holds copies for two machines, or a plain asset that some
+	// machine replaces beside one that every machine needs.
+	const auto store = ChunkStore::Open(workspace.Store(), false);
+	REQUIRE(store.has_value());
+	SignatureBytes signature;
+	const auto manifest = store->ReadManifest(signature);
+	REQUIRE(manifest.has_value());
+	const auto bundle = [&](const char *name) {
+		const auto *entry = manifest->Find(name);
+		REQUIRE(entry != nullptr);
+		return manifest->BundleFor(entry->Root)->Root;
+	};
+	CHECK(bundle("props/crate.amesh") == bundle("props/sign.atex"));
+	CHECK(bundle("props/crate.atex") != bundle("props/crate.amesh"));
+	CHECK(bundle("props/crate.atex") == bundle("props/crate.amesh.auto-lod-1-1056964608"));
+	CHECK(bundle("@desktop/props/crate.atex") != bundle("@mobile/props/crate.atex"));
+	CHECK(bundle("@desktop/props/crate.atex") != bundle("props/crate.atex"));
+
+	const auto fetched = [&](DeliveryProfile profile, const std::string &name) {
+		engine::delivery::DeliverySettings settings;
+		engine::delivery::Source source;
+		source.Name = "store";
+		source.Kind = engine::delivery::SourceKind::Directory;
+		source.Location = workspace.Store().string();
+		settings.Sources.push_back(source);
+		settings.Publisher = key.Public();
+		settings.Profile = profile;
+		const auto client = engine::delivery::MakeAssetClient(settings);
+		REQUIRE(client != nullptr);
+		const auto id = client->Request(name);
+		for (int pump = 0; pump < 16 && client->StateOf(id) == engine::delivery::RequestState::Pending;
+			 pump++)
+			(void)client->Pump();
+		const auto asset = client->Take(id);
+		REQUIRE(asset.has_value());
+		// The name a scene used, whichever bytes came.
+		CHECK(asset->Name == name);
+		// Asked for by kind, each asset is there once.
+		CHECK(client->RequestKind(AssetKind::Texture).size() == 2);
+		CHECK(client->RequestKind(AssetKind::Mesh).size() == 1);
+		return std::string(reinterpret_cast<const char *>(asset->Bytes.data()), asset->Bytes.size());
+	};
+	CHECK(fetched(DeliveryProfile::Base, "props/crate.atex") == "plain crate");
+	CHECK(fetched(DeliveryProfile::Desktop, "props/crate.atex") == "desktop crate");
+	CHECK(fetched(DeliveryProfile::Mobile, "props/crate.atex") == "mobile crate");
+	CHECK(fetched(DeliveryProfile::Vr, "props/crate.atex") == "plain crate");
+	CHECK(fetched(DeliveryProfile::Mobile, "props/sign.atex") == "plain sign");
+	CHECK(fetched(DeliveryProfile::Mobile, "props/crate.amesh.auto-lod-1-1056964608") == "mobile level");
+	// Asking for a variant outright still gives that one.
+	CHECK(fetched(DeliveryProfile::Desktop, "@mobile/props/crate.atex") == "mobile crate");
 }

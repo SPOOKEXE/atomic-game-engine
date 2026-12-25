@@ -37,7 +37,8 @@ namespace engine::replication {
 
 	void Connector::Begin(net::WireKind wire, double nowSeconds) {
 		Attempting = wire;
-		AttemptStartedAt = nowSeconds;
+		Listened = 0.0;
+		ListenedAt = nowSeconds;
 		Tried++;
 
 		// Everything an attempt accumulated goes with it. A half-finished key
@@ -97,6 +98,15 @@ namespace engine::replication {
 	}
 
 	bool Connector::Fallback(double nowSeconds, const char *why) {
+		if (Attempting == net::WireKind::Datagram && Turned && QuicSilent) QuicServed = true;
+		// A QUIC refusal after that is an answer, and asking again would get it again.
+		const bool turned = Attempting == net::WireKind::Quic && Quic != nullptr && Quic->Refused();
+		if (QuicServed && !turned && Tried < MAXIMUM_ATTEMPTS) {
+			ENGINE_INFO("replication: the server is there and serves QUIC ({}) - trying it again.", why);
+			Begin(net::WireKind::Quic, nowSeconds);
+			return true;
+		}
+
 		const bool exhausted = Attempting == net::WireKind::Datagram || Tried >= MAXIMUM_ATTEMPTS;
 		const bool pointless =
 			Settings.Advertised.has_value() && !net::Serves(*Settings.Advertised, net::WireKind::Datagram);
@@ -142,7 +152,14 @@ namespace engine::replication {
 			return;
 		}
 
-		if (nowSeconds - AttemptStartedAt >= Settings.AttemptSeconds) {
+		// The most one gap between two polls adds. A longer one is this end being
+		// busy, loading a world for instance, and says nothing about the server.
+		constexpr double LONGEST_GAP_SECONDS = 0.5;
+		Listened += std::clamp(nowSeconds - ListenedAt, 0.0, LONGEST_GAP_SECONDS);
+		ListenedAt = nowSeconds;
+		const double patience = Settings.AttemptSeconds * (QuicServed ? PATIENT_ATTEMPTS : 1.0);
+		if (Listened >= patience) {
+			QuicSilent = Attempting == net::WireKind::Quic;
 			Fallback(nowSeconds, "no answer");
 		}
 	}
@@ -214,7 +231,28 @@ namespace engine::replication {
 	}
 
 	void Connector::Disconnect(double nowSeconds) {
+		if (const size_t held = Replica_.TakeHeld().size(); held > 0)
+			ENGINE_INFO("replication: {} messages went with a world that did not come", held);
 		if (Port != nullptr) Port->Disconnect(nowSeconds);
+	}
+
+	void Connector::Resume(std::vector<std::vector<std::byte>> &&held, double nowSeconds) {
+		if (!Replica_.Resume(std::move(held)))
+			Break("too many messages came along from the last host", nowSeconds);
+	}
+
+	void Connector::Break(const char *why, double nowSeconds) {
+		ENGINE_ERROR("replication: closing the connection to {}: {}", Server.Text(), why);
+		Disconnect(nowSeconds);
+		// What came with it is not to be read again by a later poll.
+		if (Port != nullptr) Port->ClearInbound();
+	}
+
+	void Connector::DeliverUser(ecs::Store &store, std::span<const std::byte> bytes, double nowSeconds) {
+		const bool consumed =
+			UserState &&
+			UserState(store, bytes, nowSeconds, static_cast<double>(Port->RoundTripMilliseconds()) / 1000.0);
+		if (!consumed && UserMessages) UserMessages(bytes);
 	}
 
 	void Connector::Refuse() {
@@ -468,15 +506,12 @@ namespace engine::replication {
 				if (UserMessages || UserState) {
 					core::ByteReader reader(message);
 					Message read;
-					if (ReadMessage(reader, read)) {
-						const bool consumed =
-							UserState && UserState(
-											 store,
-											 read.User.Bytes,
-											 nowSeconds,
-											 static_cast<double>(Port->RoundTripMilliseconds()) / 1000.0
-										 );
-						if (!consumed && UserMessages) UserMessages(read.User.Bytes);
+					if (!ReadMessage(reader, read)) continue;
+					if (Replica_.HearsNow(read.User.After)) {
+						DeliverUser(store, read.User.Bytes, nowSeconds);
+					} else if (!Replica_.Await(std::move(read.User))) {
+						Break("it sent more messages for a world to come than may be held", nowSeconds);
+						return;
 					}
 				}
 				continue;
@@ -490,6 +525,12 @@ namespace engine::replication {
 			}
 		}
 		Port->ClearInbound();
+		for (const std::vector<std::byte> &bytes : Replica_.TakeReady())
+			DeliverUser(store, bytes, nowSeconds);
+		if (Replica_.Overdue()) {
+			Break("it sent a message for a world that does not come", nowSeconds);
+			return;
+		}
 		if (Timing) Timing(store, nowSeconds, static_cast<double>(Port->RoundTripMilliseconds()) / 1000.0);
 		if (!SendIdentity(nowSeconds)) {
 			Port->Flush(nowSeconds);
@@ -525,7 +566,10 @@ namespace engine::replication {
 
 		if (!PoseAcknowledgements) Prediction_.Reconcile(Replica_.ConsumedInput());
 
-		Port->Flush(nowSeconds);
+		// **On QUIC the answer goes out with the input, in `Advance`.** One flush
+		// sends the inputs first. Sent here, the answer took the last room in a
+		// full window, which BBR makes every five seconds, and the inputs waited.
+		if (Quic == nullptr || !Joined()) Port->Flush(nowSeconds);
 	}
 
 	net::Link *Connector::Link() {
@@ -533,28 +577,7 @@ namespace engine::replication {
 	}
 
 	net::ConnectionStats Connector::LinkStats() const {
-		if (Port == nullptr) {
-			return {};
-		}
-		if (Quic == nullptr) {
-			return static_cast<const Session *>(Port.get())->Link().Stats();
-		}
-
-		// Refilled from ngtcp2 rather than restated, which is why
-		// `ConnectionStats` survives the swap: a panel reads
-		// the same fields whichever transport is underneath.
-		const net::quic::Connection::Statistics stats = Quic->Stats();
-		net::ConnectionStats out;
-		out.RoundTripMilliseconds = static_cast<float>(stats.RoundTripMilliseconds);
-		out.PacketsLost = stats.PacketsLost;
-		out.PacketsSent = stats.Sent;
-		// **`SendsOverBudget` keeps its meaning and gains no second one.** It is
-		// a number somebody configured being enforced, so what fills it here is
-		// the ceiling refusing rather than the path refusing - the distinction
-		// `D00007`'s reopen trigger and `render`'s panel are both phrased
-		// against.
-		out.SendsOverBudget = stats.DatagramsRefused;
-		return out;
+		return Port == nullptr ? net::ConnectionStats{} : Port->LinkStats();
 	}
 
 	void Connector::Advance(double nowSeconds) {
@@ -572,7 +595,11 @@ namespace engine::replication {
 	}
 
 	bool Connector::ContinueInputs(std::span<const Input> inputs, uint64_t coveredThrough) {
-		if (!PoseAcknowledgements || Prediction_.RecordedThrough() != 0 || ContinuedThrough != 0 ||
+		return PoseAcknowledgements && ResumeInputs(inputs, coveredThrough);
+	}
+
+	bool Connector::ResumeInputs(std::span<const Input> inputs, uint64_t coveredThrough) {
+		if (Prediction_.RecordedThrough() != 0 || ContinuedThrough != 0 ||
 			inputs.size() > Settings.Prediction.MaximumPending)
 			return false;
 		uint64_t previous = coveredThrough;
@@ -594,13 +621,22 @@ namespace engine::replication {
 		for (const auto &input : Prediction_.Pending()) {
 			if (input.Tick <= ContinuedSentThrough) continue;
 			if (input.Tick > ContinuedThrough) break;
-			core::ByteWriter writer;
-			WriteMessage(writer, input);
-			if (!SendCounted(writer.Bytes(), nowSeconds)) return false;
+			Input again = input;
+			if (!SendInput(again, nowSeconds)) return false;
 			ContinuedSentThrough = input.Tick;
 		}
 		// A completed pose may already have retired inputs applied by the prior route.
 		ContinuedSentThrough = ContinuedThrough;
+		return true;
+	}
+
+	// Numbers an input and sends it on the reliable channel.
+	bool Connector::SendInput(Input &input, double nowSeconds) {
+		input.Sequence = Repeats.Next();
+		core::ByteWriter writer;
+		WriteMessage(writer, input);
+		if (!SendCounted(writer.Bytes(), nowSeconds)) return false;
+		Repeats.Took(input);
 		return true;
 	}
 
@@ -614,11 +650,12 @@ namespace engine::replication {
 		input.Tick = tick;
 		input.Bytes.assign(bytes.begin(), bytes.end());
 
-		core::ByteWriter writer;
-		WriteMessage(writer, input);
-		if (!SendCounted(writer.Bytes(), nowSeconds)) {
+		if (!SendInput(input, nowSeconds)) {
 			return false;
 		}
+		// Optional: a link with no room for it still has the input itself.
+		if (core::ByteWriter again; Repeats.Write(again, Replica_.ConsumedInput()))
+			(void)SendCounted(again.Bytes(), nowSeconds);
 
 		// Reconciliation may replay only inputs the authority could have
 		// received. Recording a budget-refused packet would advance the local

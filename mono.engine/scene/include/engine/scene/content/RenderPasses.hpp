@@ -14,6 +14,11 @@
 // image and may `Store` to any pixel of it; it is never composite. A pass with a
 // `Demand` runs only on frames that draw that surface shader.
 //
+// A pass with `ScreenFixed` draws what belongs to the screen and not to the
+// world, such as drops on a windscreen. Where the scene is drawn small and built
+// back up over several frames, it waits for that and draws over the result at
+// full size, after every pass that does not wait.
+//
 // @tier L7 · shared
 
 #include <engine/core/Name.hpp>
@@ -49,6 +54,7 @@ namespace engine::scene {
 		// A named image a non-composite pass draws into, or nothing for `Previous`.
 		core::Name Output = {};
 		PassStage Stage = PassStage::Lighting;
+		bool ScreenFixed = false;
 		float Scale = 1.0f;
 		int32_t Order = 0;
 		float Parameters[16] = {};
@@ -63,6 +69,7 @@ namespace engine::scene {
 		core::Name Demand{};
 		core::Name Output{};
 		PassStage Stage = PassStage::Lighting;
+		bool ScreenFixed = false;
 		float Scale = 1.0f;
 		bool Composite = true;
 		std::array<float, 16> Parameters{};

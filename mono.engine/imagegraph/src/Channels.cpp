@@ -137,7 +137,8 @@ namespace engine::imagegraph {
 						return BlendTags(node, inputs[0], inputs[1], inputs.size() == 3);
 					else if constexpr (std::is_same_v<T, Math>)
 						return MathTags(node, inputs[0], inputs.size() == 2 ? &inputs[1] : nullptr);
-					else if constexpr (std::is_same_v<T, Levels> || std::is_same_v<T, Invert>) {
+					else if constexpr (std::is_same_v<T, Levels> || std::is_same_v<T, Invert> ||
+									   std::is_same_v<T, Curves>) {
 						Tags tags = inputs[0];
 						for (size_t channel = 0; channel < 4; ++channel) {
 							if ((node.Channels & (1u << channel)) == 0) continue;
@@ -162,9 +163,23 @@ namespace engine::imagegraph {
 							tags[channel] = Constant(tag) ? tag : pick.Input * 4 + tag;
 						}
 						return tags;
-					} else if constexpr (std::is_same_v<T, NormalMap>)
+					} else if constexpr (std::is_same_v<T, Reduce>) {
+						if (node.Map == ReduceMap::Data) return inputs[0];
+						if (node.Map == ReduceMap::Colour) return Weighted(inputs[0], inputs[0][3] == ONE);
+						if (node.Map == ReduceMap::Roughness) {
+							Tags tags = inputs[0];
+							for (size_t channel = 0; channel < 4; ++channel)
+								if (node.Channels & (1u << channel)) tags[channel] += 100;
+							return tags;
+						}
+						return {0, 1, 2, inputs[0][3] == ONE && node.Map == ReduceMap::Normal ? int(ONE) : 3};
+					} else if constexpr (std::is_same_v<T, NormalBlend>)
+						return {0, 1, 2, inputs[0][3] == ONE ? int(ONE) : 3};
+					else if constexpr (std::is_same_v<T, Project>)
+						return Weighted(inputs[0], false);
+					else if constexpr (std::is_same_v<T, NormalMap>)
 						return {0, 1, 2, ONE};
-					else if constexpr (std::is_same_v<T, MeshAttribute>) {
+					else if constexpr (std::is_same_v<T, MeshAttribute> || std::is_same_v<T, MeshMap>) {
 						const auto tile = MeshTileLayout(node);
 						return {tile.From[0], tile.From[1], tile.From[2], tile.From[3]};
 					} else
@@ -176,6 +191,12 @@ namespace engine::imagegraph {
 	}
 
 	ChannelLayout MeshTileLayout(const Operation &operation) {
+		if (const auto *map = std::get_if<MeshMap>(&operation)) {
+			if (map->Map == MeshMapKind::Position || map->Map == MeshMapKind::Normal ||
+				map->Map == MeshMapKind::Id)
+				return {};
+			return {{0, 0, 0, 1}};
+		}
 		// One component fills red, green and blue; alpha is the coverage.
 		const auto *attribute = std::get_if<MeshAttribute>(&operation);
 		if (attribute == nullptr || attribute->Components.empty()) return {};

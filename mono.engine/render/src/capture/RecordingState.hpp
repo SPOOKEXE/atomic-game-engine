@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <span>
 #include <unordered_map>
+#include <vector>
 
 namespace engine::render {
 	struct RecordingState {
@@ -104,5 +105,12 @@ namespace engine::render {
 		// Whether an authored pass of this view has drawn, which empties the images
 		// the passes name before the first one does.
 		bool PassImagesCleared = false;
+		// An authored pass that is about to draw.
+		struct AuthoredPass {
+			const scene::ResolvedPass *Pass;
+			const Impl::PassVariant *Variant;
+		};
+		// Those that wait for the upscaler, in order; see `RenderPass::ScreenFixed`.
+		std::vector<AuthoredPass> LatePasses;
 	};
 }

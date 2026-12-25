@@ -180,6 +180,13 @@ namespace engine::net::quic {
 		// while making that refusal bounded.
 		static constexpr size_t MAXIMUM_INCOMING_BYTES = 1024 * 1024;
 
+		// The alert of a server that serves none of the application protocols a
+		// client offered, RFC 7301 section 3.2. The one alert that a caller acts
+		// on: the ends are different versions, and asking again changes nothing.
+		//
+		// @since v0.28
+		static constexpr uint8_t ALERT_NO_APPLICATION_PROTOCOL = 120;
+
 		// Which end of the handshake this is.
 		//
 		// @since v0.19

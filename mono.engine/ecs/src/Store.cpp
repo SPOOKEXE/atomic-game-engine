@@ -3,6 +3,7 @@
 #include "Snapshot.hpp"
 #include "StoreState.hpp"
 
+#include <engine/core/FindName.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -509,22 +510,7 @@ namespace engine::ecs {
 		// inside the body would grow the very thing being iterated.
 		const DeferScope defer(*this);
 
-		// The directory rather than the tables, because an entity carrying no
-		// components at all is in no table and is still an entity.
-		//
-		// Every region, in order of index. Walking to `Capacity()` alone would
-		// miss the rest silently, since a directory with none behaves identically.
-		const auto walk = [&](uint32_t base, size_t issued) {
-			for (uint32_t local = 0; local < issued; local++) {
-				const uint32_t index = base + local;
-				if (State->Directory.Live(index))
-					body(EntityId::Pack(index, State->Directory.Generation(index)));
-			}
-		};
-		walk(0, State->Directory.Capacity());
-		for (const SparseSet::BlockMark &mark : State->Directory.BlockMarks())
-			walk(mark.Block * SparseSet::BLOCK_INDICES, mark.Issued);
-		walk(SparseSet::PREDICTED_BASE, State->Directory.PredictedCapacity());
+		EachLive(State->Directory, body);
 	}
 
 	std::string_view Store::NameOf(Entity entity) const {
@@ -1263,7 +1249,10 @@ namespace engine::ecs {
 
 	Entity Store::FindFirstRoot(std::string_view name) const {
 		ENGINE_HEAP_SCOPE("ecs root lookup");
-		const core::Name wanted(name);
+		const core::Name wanted = core::FindName(name);
+		// An empty text asks for a root without a name. Any other text nothing is
+		// called has no root.
+		if (!wanted.IsValid() && !name.empty()) return NULL_ENTITY;
 
 		// Roots, handles and names all come from the layout and the name
 		// column, so a remembered answer holds while both epochs repeat. Only

@@ -323,3 +323,30 @@ BENCH("C++ to Luau · NoiseGridAsync start poll end", 20) {
 		Consume(RunNoiseGrid(store) ? 1 : 0);
 	}
 }
+
+// The calls that take a name and only ask: a child, an attribute and a tag that
+// are there, a child that is not, and a class.
+BENCH("C++ to Luau · 50000 lookups by name", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.lookups");
+		Consume(
+			Run(store, R"(
+			local part = Instance.new('Part')
+			local child = Instance.new('Part')
+			child.Name = 'Handle'
+			child.Parent = part
+			part:SetAttribute('Phase', 1)
+			part:AddTag('Tool')
+			part:AddTag('Missing')
+			for _ = 1, 10000 do
+				if part:FindFirstChild('Handle') ~= child or part:FindFirstChild('Missing') then error('child') end
+				if part:GetAttribute('Phase') ~= 1 or not part:HasTag('Tool') then error('part') end
+				if not part:IsA('BasePart') then error('class') end
+			end
+		)")
+				? 1
+				: 0
+		);
+	}
+}

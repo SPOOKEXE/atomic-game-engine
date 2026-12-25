@@ -1,7 +1,10 @@
 #include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 #include "resources/TextureBand.hpp"
 
 #include <engine/assets/Texture.hpp>
+#include <engine/assets/WorkLog.hpp>
 #include <engine/core/Float16.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/imagegraph/Document.hpp>
@@ -14,6 +17,7 @@
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <initializer_list>
@@ -720,11 +724,22 @@ TEST_CASE(
 			.Bindings = {}
 		};
 		const std::array bindings{render::ImageGraphSourceBinding{"colour.png", source, owner}};
+		const uint64_t before = assets::WorkLog::Process().Read(0).Next;
 		Publishes(fixture.Render, owner, graph, document, bindings, output, pixels, 1.0 / 255);
 		const auto profile = render::ImageGraphProfile(fixture.Render);
 		CHECK(profile.HasGpuTimings);
 		CHECK(profile.GpuTimingSequence > 0);
 		CHECK(profile.GpuMicroseconds > 0);
+
+		// The content work log has the same time under the name it publishes.
+		const assets::WorkPage work = assets::WorkLog::Process().Read(before);
+		const auto timed =
+			std::ranges::find(work.Samples, assets::WorkStage::GpuGraph, &assets::WorkSample::Stage);
+		REQUIRE(timed != work.Samples.end());
+		CHECK(timed->Asset == output.Text());
+		CHECK(timed->GpuNanoseconds > 0);
+		CHECK(timed->CpuNanoseconds == 0);
+		CHECK(timed->EndNanoseconds > timed->StartNanoseconds);
 	}
 }
 
@@ -825,7 +840,7 @@ TEST_CASE(
 
 namespace {
 	// CPU reference for a document with no sources, published as linear RGBA8.
-	assets::TextureData Reference(const imagegraph::Document &document) {
+	assets::TextureData OnProcessor(const imagegraph::Document &document) {
 		imagegraph::Plan plan;
 		imagegraph::Diagnostic diagnostic;
 		REQUIRE(imagegraph::Compile(document, plan, diagnostic));
@@ -894,6 +909,23 @@ TEST_CASE(
 			 {"normal", normal, {"blurred"}, {}}},
 			"normal"
 		);
+		// Sides that no power of two divides, uneven alpha, and normals steep enough to lose.
+		const auto reduced = [&](const Reduce &node) {
+			std::vector<Node> nodes{
+				{"value", Noise{70, 52, NoiseType::Value, 6, 2, 2, 0.5, 9}, {}, {}},
+				{"holes", Noise{70, 52, NoiseType::Value, 9, 1, 2, 0.5, 4}, {}, {}},
+				{"map", Channels{{{{0, 0}, {1, 0}, {-2, 0}, {1, 1}}}}, {"value", "holes"}, {}},
+				{"small", node, {"map"}, {}}
+			};
+			if (node.Map == ReduceMap::Normal || node.Map == ReduceMap::Roughness) {
+				nodes.push_back({"bumps", NormalMap{6}, {"value"}, {}});
+				if (node.Map == ReduceMap::Normal)
+					nodes[3].Inputs = {"bumps"};
+				else
+					nodes[3].Inputs.push_back("bumps");
+			}
+			return Procedural(std::move(nodes), "small");
+		};
 		// Float lattice and distance maths can round a few boundary pixels differently.
 		constexpr size_t LATTICE = 16;
 		struct Step {
@@ -990,6 +1022,27 @@ TEST_CASE(
 				 "lookup"
 			 ),
 			 LATTICE},
+			{"curves",
+			 Procedural(
+				 {gradient,
+				  {"curves", Curves{{{0, 0.8}, {0.2, 0.1}, {0.25, 0.7}, {1, 1}}, 5}, {"gradient"}, {}}},
+				 "curves"
+			 )},
+			{"blended normals",
+			 Procedural(
+				 {{"rough", Noise{32, 32, NoiseType::Value, 5, 2, 2, 0.5, 3}, {}, {}},
+				  {"smooth", Noise{32, 32, NoiseType::Value, 2, 1, 2, 0.5, 8}, {}, {}},
+				  {"fine", NormalMap{6}, {"rough"}, {}},
+				  {"broad", NormalMap{16}, {"smooth"}, {}},
+				  {"both", NormalBlend{1.5}, {"broad", "fine"}, {}}},
+				 "both"
+			 ),
+			 LATTICE},
+			{"reduced colour", reduced({2, ReduceMap::Colour})},
+			{"reduced data", reduced({3, ReduceMap::Data})},
+			{"reduced normal", reduced({2, ReduceMap::Normal})},
+			{"reduced roughness", reduced({2, ReduceMap::Roughness, 5}), 2},
+			{"reduced cutout", reduced({1, ReduceMap::Cutout, 7, 0.45}), 8},
 			{"seamless noise, voronoi, blur, normal and warp", seamless, 24},
 			{"wide intermediates", wide}
 		};
@@ -997,7 +1050,7 @@ TEST_CASE(
 			INFO(step.Name);
 			const core::Name graph(std::string("nodes ") + step.Name),
 				output(std::string("nodes ") + step.Name + ".png");
-			const auto expected = Reference(step.Graph);
+			const auto expected = OnProcessor(step.Graph);
 			Diagnostic diagnostic;
 			REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, step.Graph, {}, diagnostic));
 			INFO(diagnostic.Message);
@@ -1043,7 +1096,7 @@ TEST_CASE(
 				render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic) ==
 				render::ImageGraphEvaluation::Updated
 			);
-			const auto expected = Reference(document);
+			const auto expected = OnProcessor(document);
 			const auto actual = CaptureTexture(fixture.Render, output, owner);
 			render::test::ImageTolerance allowed;
 			allowed.Absolute = 2.0 / 255;
@@ -1062,8 +1115,13 @@ TEST_CASE(
 		const auto before = render::ImageGraphProfile(fixture.Render).AllocatedBytes;
 		void *const narrow = cook(grey);
 		// No other graph here has this size, so the blur's rows are new too. Three byte images, the blur's
-		// 16-bit rows and a 16-bit linear copy of the sRGB output.
-		CHECK(render::ImageGraphProfile(fixture.Render).AllocatedBytes - before == PIXELS * (3 + 2 + 2));
+		// 16-bit rows and a 16-bit linear copy of the sRGB output with all its levels.
+		size_t levels = 0;
+		for (size_t side = 40; side > 0; side /= 2)
+			levels += side * side;
+		CHECK(
+			render::ImageGraphProfile(fixture.Render).AllocatedBytes - before == PIXELS * (3 + 2) + levels * 2
+		);
 		void *const full = cook(colour);
 		CHECK(full != narrow);
 		CHECK(cook(grey) == full);
@@ -1217,6 +1275,117 @@ TEST_CASE(
 		CHECK(fixture.Render.TextureHandle(stale, owner) == nullptr);
 		meshes.Forget(fixture.Render, owner);
 	}
+
+	{
+		// A picture projected over a mesh in every shape, position and normal baked from it.
+		scene::RegisterSceneClasses();
+		ecs::Store store("imagegraph.projection");
+		const auto entity = store.CreateInstance(scene::EditableMeshClass(), "Ball");
+		// The upper front of a ball, away from the poles and the join behind it, where a last
+		// bit of position moves the picture a long way.
+		scene::EditableMeshGeometry ball;
+		constexpr uint32_t STEPS = 12;
+		for (uint32_t row = 0; row <= STEPS; ++row)
+			for (uint32_t column = 0; column <= STEPS; ++column) {
+				const float u = float(column) / STEPS, v = float(row) / STEPS;
+				const float around = (u - 0.5f) * 2.4f, up = (0.5f - v) * 2.0f;
+				const core::Vector3 unit{
+					std::cos(up) * std::sin(around), std::sin(up), std::cos(up) * std::cos(around)
+				};
+				ball.Positions.push_back(unit);
+				ball.Normals.push_back(unit);
+				ball.UVs.push_back({0.02f + u * 0.96f, 0.02f + v * 0.96f});
+				ball.Colours.push_back({1, 1, 1});
+				ball.Alphas.push_back(1);
+			}
+		for (uint32_t row = 0; row < STEPS; ++row)
+			for (uint32_t column = 0; column < STEPS; ++column) {
+				const uint32_t a = row * (STEPS + 1) + column;
+				for (const uint32_t index : {a, a + STEPS + 1, a + STEPS + 2, a, a + STEPS + 2, a + 1})
+					ball.Indices.push_back(index);
+			}
+		REQUIRE(scene::ReplaceEditableMesh(store, entity, ball) == scene::EditableMeshCommit::Applied);
+		const std::string mesh = std::string(scene::EditableMeshContentName(store, entity).Text());
+		const core::Name owner("gpu-imagegraph-projection");
+		render::ImageGraphMeshUploader meshes;
+		for (const auto shape :
+			 {ProjectionShape::Planar,
+			  ProjectionShape::Box,
+			  ProjectionShape::Cylinder,
+			  ProjectionShape::Sphere,
+			  ProjectionShape::Camera}) {
+			INFO("shape " << int(shape));
+			MeshMap position{.Width = 64, .Height = 64, .Mesh = mesh, .Minimum = -1.5, .Maximum = 1.5};
+			MeshMap normal = position;
+			normal.Map = MeshMapKind::Normal;
+			Project project{.Shape = shape, .Minimum = -1.5, .Maximum = 1.5};
+			project.RotateY = 25;
+			project.RotateX = -10;
+			project.SizeX = project.SizeY = 1.5;
+			project.Facing = shape == ProjectionShape::Box ? -1 : 0.2;
+			project.Wrap = LookupWrap::Repeat;
+			if (shape == ProjectionShape::Camera) {
+				project.CentreX = 1.2;
+				project.CentreZ = 2.5;
+				project.Wrap = LookupWrap::Transparent;
+			}
+			Document document = Procedural(
+				{{"noise", Noise{48, 48, NoiseType::Value, 4, 2, 2, 0.5, 6}, {}, {}},
+				 {"picture",
+				  Ramp{
+					  Channel::Red,
+					  RampInterpolation::Linear,
+					  {{0, {0, 20, 90, 255}}, {0.5, {240, 80, 0, 255}}, {1, {255, 255, 200, 255}}}
+				  },
+				  {"noise"},
+				  {}},
+				 {"position", position, {}, {}},
+				 {"normal", normal, {}, {}},
+				 {"projected", project, {"picture", "position", "normal"}, {}}},
+				"projected"
+			);
+			document.Storage = Precision::Wide;
+			Plan plan;
+			Diagnostic diagnostic;
+			REQUIRE(Compile(document, plan, diagnostic));
+			Image expected;
+			REQUIRE(EvaluateWith(
+				document, plan, {}, {{}, render::EditableMeshResolver(store)}, expected, diagnostic
+			));
+			Document lowered = document;
+			std::vector<render::ImageGraphSourceBinding> bindings;
+			REQUIRE(meshes.Lower(store, owner, lowered, bindings, diagnostic));
+			REQUIRE(bindings.size() == 2);
+			CHECK(bindings[0].Format == assets::TextureFormat::RGBA32_FLOAT);
+			const std::string label = "projection " + std::to_string(int(shape));
+			const core::Name graph(label), output(label + ".png");
+			REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, lowered, bindings, diagnostic));
+			auto result = render::ImageGraphEvaluation::Pending;
+			for (size_t frame = 0; frame < 16 && result == render::ImageGraphEvaluation::Pending; ++frame) {
+				result = render::EvaluateImageGraph(fixture.Render, owner, graph, "main", output, diagnostic);
+				if (const core::Name needed = render::ImageGraphNeededSource(fixture.Render, owner, graph);
+					result == render::ImageGraphEvaluation::Pending && needed.IsValid())
+					REQUIRE(meshes.Provide(store, fixture.Render, owner, needed, diagnostic));
+			}
+			INFO(diagnostic.Message);
+			REQUIRE(result == render::ImageGraphEvaluation::Updated);
+			const auto actual = CaptureTexture(fixture.Render, output, owner);
+			render::test::ImageTolerance allowed;
+			allowed.Absolute = 2.0 / 255;
+			// The facing limit falls between pixels, and single precision may take the other side.
+			allowed.AllowedMismatchedPixels = 8;
+			render::test::CheckImage(
+				fixture.Render,
+				"imagegraph",
+				output.Text(),
+				"CPU projection reference",
+				{expected.Width, expected.Height, render::test::ImageFormat::Rgba8Unorm, expected.Pixels, 0},
+				actual.View(),
+				allowed
+			);
+		}
+		meshes.Forget(fixture.Render, owner);
+	}
 }
 
 namespace {
@@ -1268,23 +1437,29 @@ namespace {
 	}
 }
 
-// Large graphs share one device. Each step retires its owner, so the residency budget
-// each later step sees holds no earlier outputs.
+// The graphs share one device. Each step retires its owner, so the residency budget
+// each later step sees holds no earlier outputs. All but the last are 256 pixels wide under
+// a sixty-fourth of the shipped bounds, which cuts them as graphs of 2048 pixels are.
 TEST_CASE(
 	"GPU graphs past the residency budget publish in slices, follow editable factors and reach 8192 tiles",
-	"[render][gpu][imagegraph][slow][.]"
+	"[render][gpu][imagegraph][.]"
 ) {
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
+	render::ImageGraphGpuState::Bounds &bound =
+		render::RendererAccess::State(fixture.Render)->ImageGraphs.Bound;
+	bound.Resident /= 64;
+	bound.ResidentWork /= 64;
+	bound.SliceWork /= 64;
 
 	{
 		// A graph past the residency budget publishes in slices and matches the CPU.
 		const core::Name owner("gpu-imagegraph-sliced"), height("height.png"), normal("normal.png");
 		imagegraph::Diagnostic diagnostic;
 		size_t calls = 0;
-		// Twenty-five coloured nodes of 32 MiB and forty-four grey ones of 8 MiB would keep
-		// 1.1 GiB resident.
-		const auto document = DetailGraph(2048, 22);
+		// Twenty-five coloured nodes of 512 KiB and forty-four grey ones of 128 KiB
+		// would keep 18 MiB resident, and 16 fit.
+		const auto document = DetailGraph(256, 22);
 		const core::Name graph("sliced");
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, document, {}, diagnostic));
 		const auto before = render::ImageGraphProfile(fixture.Render);
@@ -1298,11 +1473,11 @@ TEST_CASE(
 			Settle(fixture.Render, owner, graph, "normal", normal, diagnostic, calls) ==
 			render::ImageGraphEvaluation::Updated
 		);
-		// Only the two outputs stay resident.
-		CHECK(
-			render::ImageGraphProfile(fixture.Render).ResidentBytes - before.ResidentBytes ==
-			size_t(2048) * 2048 * 4 * 2
-		);
+		// Only the two outputs stay resident, each with all its levels.
+		size_t chain = 0;
+		for (size_t side = 256; side > 0; side /= 2)
+			chain += side * side * 4;
+		CHECK(render::ImageGraphProfile(fixture.Render).ResidentBytes - before.ResidentBytes == chain * 2);
 		CHECK(
 			render::EvaluateImageGraph(fixture.Render, owner, graph, "normal", normal, diagnostic) ==
 			render::ImageGraphEvaluation::Reused
@@ -1313,13 +1488,13 @@ TEST_CASE(
 		REQUIRE(imagegraph::Evaluate(document, plan, "height", {}, expected, diagnostic));
 		const auto actual = CaptureTexture(fixture.Render, height, owner);
 		size_t wrong = 0;
-		for (size_t row = 0; row < 2048; ++row)
-			for (size_t byte = 0; byte < 2048 * 4; ++byte) {
+		for (size_t row = 0; row < 256; ++row)
+			for (size_t byte = 0; byte < 256 * 4; ++byte) {
 				const int a = std::to_integer<int>(actual.Bytes[row * actual.RowStrideBytes + byte]);
-				const int b = std::to_integer<int>(expected.Pixels[row * 2048 * 4 + byte]);
+				const int b = std::to_integer<int>(expected.Pixels[row * 256 * 4 + byte]);
 				wrong += std::abs(a - b) > 2;
 			}
-		CHECK(wrong < 2048);
+		CHECK(wrong < 256);
 		fixture.Render.DropContentOwner(owner);
 	}
 
@@ -1329,8 +1504,8 @@ TEST_CASE(
 		const core::Name owner("gpu-imagegraph-resting"), still("still"), live("live"),
 			stillOutput("still.png"), liveOutput("live.png");
 		imagegraph::Diagnostic diagnostic;
-		// Each keeps thirteen coloured nodes of 32 MiB and twenty grey ones of 8 MiB: two do not fit.
-		const auto document = DetailGraph(2048, 10);
+		// Each keeps thirteen coloured nodes of 512 KiB and twenty grey ones of 128 KiB: two do not fit.
+		const auto document = DetailGraph(256, 10);
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, still, document, {}, diagnostic));
 		REQUIRE(render::SetImageGraph(fixture.Render, owner, live, document, {}, diagnostic));
 		const auto evaluate = [&](core::Name graph, std::string_view output, core::Name published) {
@@ -1339,12 +1514,11 @@ TEST_CASE(
 		REQUIRE(evaluate(still, "height", stillOutput) == render::ImageGraphEvaluation::Updated);
 		INFO(diagnostic.Message);
 		CHECK(evaluate(live, "height", liveOutput) == render::ImageGraphEvaluation::Pending);
-		SDL_Delay(2100);
+		// Now everything but the graph in work has rested long enough.
+		const auto idle = std::exchange(bound.Idle, std::chrono::milliseconds(0));
 		REQUIRE(evaluate(live, "height", liveOutput) == render::ImageGraphEvaluation::Updated);
-		CHECK(
-			render::ImageGraphProfile(fixture.Render).ResidentBytes <=
-			imagegraph::Limits::MaximumRetainedBytes
-		);
+		CHECK(render::ImageGraphProfile(fixture.Render).ResidentBytes <= bound.Resident);
+		bound.Idle = idle;
 		CHECK(evaluate(still, "height", stillOutput) == render::ImageGraphEvaluation::Reused);
 		CHECK(
 			CaptureTexture(fixture.Render, stillOutput, owner).Bytes ==
@@ -1365,7 +1539,7 @@ TEST_CASE(
 		// An editable image factor leaves the other image unchanged and follows its edits.
 		using namespace engine::imagegraph;
 		scene::RegisterSceneClasses();
-		for (const uint32_t size : {256u, 2048u}) {
+		for (const uint32_t size : {64u, 256u}) {
 			ecs::Store store("imagegraph.editable.factor");
 			const core::Name owner("gpu-imagegraph-factor-" + std::to_string(size)), graph("factor"),
 				output("albedo.png");
@@ -1392,8 +1566,8 @@ TEST_CASE(
 			offset.Value = {0.25, 0.25, 0.25, 0};
 			Channels pick;
 			pick.Picks = {{{0, 1}, {0, 1}, {0, 1}, {-2, 0}}};
-			// Twelve extra nodes of detail put the 2048 graph past the residency budget.
-			Document document = DetailGraph(size, 13);
+			// So much detail puts the larger graph past the residency budget, and the smaller one not.
+			Document document = DetailGraph(size, 22);
 			document.Nodes.push_back({"detail", Source{path, SourceInterpretation::Data}, {}, {}});
 			document.Nodes.push_back({"pick", pick, {"detail"}, {}});
 			document.Nodes.push_back({"scaled", darken, {"pick"}, {}});
@@ -1412,6 +1586,7 @@ TEST_CASE(
 					Settle(fixture.Render, owner, graph, "albedo", output, diagnostic, calls) ==
 					render::ImageGraphEvaluation::Updated
 				);
+				CHECK((calls > 1) == (size == 256));
 				Plan plan;
 				Image expected;
 				REQUIRE(Compile(document, plan, diagnostic));
@@ -1441,22 +1616,19 @@ TEST_CASE(
 	}
 
 	{
-		// Graphs publish 4096 and 8192 tiles.
-		const core::Name owner("gpu-imagegraph-tiers");
-		for (const uint32_t size : {4096u, 8192u}) {
-			const core::Name graph("tier" + std::to_string(size)),
-				output("tier" + std::to_string(size) + ".png");
-			imagegraph::Diagnostic diagnostic;
-			REQUIRE(
-				render::SetImageGraph(fixture.Render, owner, graph, DetailGraph(size, 24), {}, diagnostic)
-			);
-			size_t calls = 0;
-			const auto result = Settle(fixture.Render, owner, graph, "normal", output, diagnostic, calls);
-			INFO(size << " after " << calls << " calls: " << diagnostic.Message);
-			REQUIRE(result == render::ImageGraphEvaluation::Updated);
-			uint32_t width = 0, rows = 0;
-			REQUIRE(fixture.Render.TextureSize(output, width, rows, owner));
-			CHECK(width == size);
-		}
+		// A tile of 8192 pixels is published, past the shipped bounds.
+		bound = {};
+		const core::Name owner("gpu-imagegraph-tiers"), graph("tier"), output("tier.png");
+		constexpr uint32_t size = 8192;
+		imagegraph::Diagnostic diagnostic;
+		REQUIRE(render::SetImageGraph(fixture.Render, owner, graph, DetailGraph(size, 2), {}, diagnostic));
+		size_t calls = 0;
+		const auto result = Settle(fixture.Render, owner, graph, "normal", output, diagnostic, calls);
+		INFO(size << " after " << calls << " calls: " << diagnostic.Message);
+		REQUIRE(result == render::ImageGraphEvaluation::Updated);
+		uint32_t width = 0, rows = 0;
+		REQUIRE(fixture.Render.TextureSize(output, width, rows, owner));
+		CHECK(width == size);
+		CHECK(calls > 1);
 	}
 }

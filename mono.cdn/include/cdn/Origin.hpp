@@ -50,6 +50,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace cdn {
@@ -93,6 +94,15 @@ namespace cdn {
 		const engine::assets::ContentHash &DictionaryHash() const {
 			return CodebookHash;
 		}
+
+		// What to call a group to a person: its first asset, and how many more it
+		// holds. A group is compressed as one stream, so no part of its cost
+		// belongs to one of them.
+		//
+		// @param bundle The group's root.
+		// @return `meshes/rock.amesh +31`, or the root in hex for an unknown one.
+		// @since v0.28
+		std::string NameOf(const engine::assets::ContentHash &bundle) const;
 
 	  private:
 		ContentRoot Directory;

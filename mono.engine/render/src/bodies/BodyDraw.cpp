@@ -239,8 +239,12 @@ namespace engine::render {
 			return true;
 		if (Buffers[InstanceRows] == nullptr && !CreateBuffers(state, InstanceRows, DRAW_BUFFERS_END))
 			return false;
+		if (KeepsBefore && Buffers[InstanceRowsBefore] == nullptr &&
+			!CreateBuffers(state, InstanceRowsBefore, InstanceRowsBefore + 1))
+			return false;
 		SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
 		if (command == nullptr) return false;
+		if (KeepsBefore) std::swap(Buffers[InstanceRows], Buffers[InstanceRowsBefore]);
 		Recording recording{command, kernels, {}};
 		BodyUniforms &uniforms = recording.Uniforms;
 		uniforms.Limits = {Capacity, MostActive, MostContacts, MostPairs};
@@ -252,16 +256,33 @@ namespace engine::render {
 		uniforms.Extra[0] = {
 			share, std::bit_cast<float>(PackAppearance(scene::AlphaMode::Opaque, 0.5f)), 0.0f, 0.0f
 		};
+		for (size_t at = 0; at < Arrivals.size(); ++at) {
+			glm::vec4 &ranges = uniforms.Extra[1 + at / 2];
+			ranges[at % 2 * 2] = std::bit_cast<float>(Arrivals[at].first);
+			ranges[at % 2 * 2 + 1] = std::bit_cast<float>(Arrivals[at].second);
+		}
 		Run(recording,
 			BodyKernel::Pose,
 			{Shapes, States, Now(ActiveOf), Bodies},
 			{InstanceRows},
 			(Capacity + 63) / 64);
-		if (!SDL_SubmitGPUCommandBuffer(command)) return false;
+		if (!SDL_SubmitGPUCommandBuffer(command)) {
+			PosedAt = PosedBefore = 0;
+			return false;
+		}
 		PosedSteps = Steps;
 		PosedShare = share;
 		PosedFrame = Frame;
+		PosedBefore = KeepsBefore ? PosedAt : 0;
+		PosedAt = state.FrameCounter;
+		Arrivals.clear();
 		return true;
+	}
+
+	SDL_GPUBuffer *BodyField::DrawRowsAt(uint64_t frame) {
+		KeepsBefore = true;
+		if (frame == 0 || PosedAt <= frame || PosedBefore == 0 || PosedBefore > frame) return nullptr;
+		return Buffers[InstanceRowsBefore];
 	}
 
 	void BodyField::Cull(
@@ -269,7 +290,7 @@ namespace engine::render {
 		std::span<SDL_GPUComputePipeline *const> kernels,
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye
+		const scene::Viewer &viewer
 	) {
 		if (Buffers[InstanceRows] == nullptr || MeshesDirty) return;
 		BodyDrawUniforms uniforms;
@@ -284,7 +305,10 @@ namespace engine::render {
 		};
 		for (glm::vec4 &plane : uniforms.Planes)
 			plane /= std::max(glm::length(glm::vec3(plane)), 1e-12f);
-		uniforms.Eye = {eye.X, eye.Y, eye.Z, BODY_DETAIL_RADII};
+		const scene::Viewer afar = viewer.Afar();
+		uniforms.Eye = {
+			afar.Position.X, afar.Position.Y, afar.Position.Z, BODY_DETAIL_RADII / afar.DistanceScale()
+		};
 		uniforms.Counts = {Capacity, 0, 0, 0};
 		for (uint32_t shape = 0; shape < Rows.size(); ++shape) {
 			if (Rows[shape].Kind == 0) continue;
@@ -376,14 +400,14 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye
+		const scene::Viewer &viewer
 	) {
 		if (state.Bodies == nullptr) return;
 		const BodyField *last = nullptr;
 		for (const BodyDevice::Carrier &carrier : state.Bodies->Carriers) {
 			if (carrier.Field == last) continue;
 			last = carrier.Field;
-			carrier.Field->Cull(state, state.Bodies->Kernels, command, viewProjection, eye);
+			carrier.Field->Cull(state, state.Bodies->Kernels, command, viewProjection, viewer);
 		}
 	}
 

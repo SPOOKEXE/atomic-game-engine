@@ -21,19 +21,24 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/resources/Shaders.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -881,4 +886,176 @@ TEST_CASE("a material graph keeps its last good shader after a bad edit", "[rend
 	CHECK(library.Find(name)->SpirV == accepted);
 	CHECK(library.Find(name)->AttemptError.find("1: ") != std::string::npos);
 	CHECK_FALSE(engine::scene::ShaderErrorOf(store, graph).empty());
+}
+
+namespace {
+	constexpr const char *DISSOLVE = "keyword GLOW\n"
+									 "parameter float amount = 0.3\n"
+									 "node n = noise uv 8\n"
+									 "discard step amount n\n"
+									 "output Roughness = 0.4\n"
+									 "output@GLOW Emissive = n\n";
+
+	// A world with a dissolve graph and three parts in three materials of it: two
+	// that differ by a value, and one that turns GLOW on.
+	struct DissolveWorld {
+		Store Held;
+		Entity Graph;
+		std::vector<Entity> Parts;
+
+		explicit DissolveWorld(const char *name) : Held(Fresh(name)) {
+			Graph = Held.CreateInstance(engine::scene::MaterialGraphClass(), "Dissolve");
+			REQUIRE(SetShaderSource(Held, Graph, DISSOLVE));
+			for (int index = 0; index < 3; ++index) {
+				const Entity part = Held.CreateInstance(Classes::Find(Name("MeshPart")), "part");
+				const Entity material = Held.CreateInstance(MaterialClass(), "Material");
+				MaterialRef &row = *Held.GetMutable<MaterialRef>(material);
+				row.Shader = Name("Dissolve");
+				if (index == 2) row.Keywords = Name("GLOW");
+				REQUIRE(Held.SetParent(material, part));
+				Parts.push_back(part);
+			}
+			(void)engine::scene::ResolveMaterials(Held);
+		}
+
+		Name ShaderOf(size_t part) {
+			(void)engine::scene::ResolveMaterials(Held);
+			return Held.Get<engine::scene::SurfaceAppearance>(Parts[part])->Shader;
+		}
+	};
+}
+
+TEST_CASE(
+	"a graph builds one shader per keyword set in use and keeps each after a bad edit", "[render][shader]"
+) {
+	DissolveWorld world("library.graph.keywords");
+	ShaderLibrary library;
+	// Three materials, two shaders.
+	REQUIRE(library.Refresh(world.Held) == 2);
+	CHECK(library.Size() == 2);
+	const Name plain = world.ShaderOf(0), glowing = world.ShaderOf(2);
+	CHECK(world.ShaderOf(1) == plain);
+	CHECK(glowing != plain);
+	const auto accepted = library.Find(plain)->SpirV, lit = library.Find(glowing)->SpirV;
+	REQUIRE_FALSE(accepted.empty());
+	REQUIRE_FALSE(lit.empty());
+	CHECK(accepted != lit);
+
+	// Neither material loses its shader to an edit that does not compile, whether
+	// the graph or only the GLSL behind it refuses.
+	REQUIRE(SetShaderSource(world.Held, world.Graph, "keyword GLOW\nnode a = add uv normal\n"));
+	CHECK(world.ShaderOf(0) == plain);
+	CHECK(world.ShaderOf(2) == glowing);
+	CHECK(library.Refresh(world.Held) == 0);
+	CHECK(library.Find(plain)->SpirV == accepted);
+	CHECK(library.Find(glowing)->SpirV == lit);
+	CHECK(engine::scene::ShaderErrorOf(world.Held, world.Graph).starts_with("2: "));
+
+	// And both take the next one that does.
+	std::string better(DISSOLVE);
+	better.replace(better.find("0.4"), 3, "0.6");
+	REQUIRE(SetShaderSource(world.Held, world.Graph, better));
+	(void)world.ShaderOf(0);
+	CHECK(library.Refresh(world.Held) == 2);
+	CHECK(library.Find(plain)->SpirV != accepted);
+	CHECK(library.Find(glowing)->SpirV != lit);
+	CHECK(engine::scene::ShaderErrorOf(world.Held, world.Graph).empty());
+}
+
+TEST_CASE("a baked graph is drawn from its bake until its text moves", "[render][shader][bake]") {
+	DissolveWorld world("library.graph.baked");
+	// Not optimised, so its words cannot be mistaken for the library's own.
+	engine::render::ShaderCompiler compiler;
+	compiler.SetOptimise(false);
+	const auto baked = engine::render::BakeMaterialGraph(world.Held, world.Graph, compiler);
+	INFO(baked.Error);
+	REQUIRE(baked.Error.empty());
+	CHECK(baked.Surfaces == 2);
+	CHECK(baked.Declared == 2);
+	// Lit and G-buffer, for each of the two.
+	CHECK(baked.Data.Variants.size() == 4);
+
+	// Written, read back, and installed for the world that draws it.
+	engine::core::ByteWriter file;
+	REQUIRE(engine::assets::Shader::Write(file, baked.Data));
+	engine::core::ByteReader reader(file.Bytes());
+	engine::assets::ShaderData arrived;
+	REQUIRE(engine::assets::Shader::Read(reader, arrived));
+	engine::render::BakedPrograms programs;
+	REQUIRE_FALSE(engine::render::ReadBakedPrograms(arrived, programs));
+	const auto isBaked = [&programs](const std::vector<uint32_t> &words) {
+		return std::ranges::any_of(programs, [&](const auto &program) {
+			return program.second.SpirV == words;
+		});
+	};
+
+	const Name asset("Dissolve.ashader"), owner("dissolve-world");
+	const auto properties = world.Held.PropertiesOf(world.Graph);
+	const auto property =
+		std::ranges::find(properties, Name("BakedShader"), &engine::ecs::PropertyDescriptor::Name);
+	REQUIRE(property != properties.end());
+	REQUIRE(property->Set(world.Held, world.Graph, &asset));
+	const Name plain = world.ShaderOf(0), glowing = world.ShaderOf(2);
+
+	// Named and not here yet: nothing is compiled in the meantime.
+	ShaderLibrary library;
+	CHECK(library.Refresh(world.Held, owner) == 0);
+	CHECK(library.Find(plain, owner) == nullptr);
+	REQUIRE_FALSE(library.InstallBaked(asset, arrived, owner));
+	REQUIRE(library.Refresh(world.Held, owner) == 2);
+	for (const Name &shader : {plain, glowing}) {
+		REQUIRE(library.Find(shader, owner) != nullptr);
+		CHECK(library.Find(shader, owner)->Error.empty());
+		CHECK(isBaked(library.Find(shader, owner)->SpirV));
+		CHECK(isBaked(library.Find(shader, owner)->GBufferSpirV));
+		CHECK(library.Find(shader, owner)->Capabilities.Instructions > 0);
+	}
+	const auto shown = library.Find(plain, owner)->SpirV;
+
+	// A broken edit draws on with the bake.
+	REQUIRE(SetShaderSource(world.Held, world.Graph, "keyword GLOW\nnode a = add uv normal\n"));
+	(void)world.ShaderOf(0);
+	CHECK(library.Refresh(world.Held, owner) == 0);
+	CHECK(library.Find(plain, owner)->SpirV == shown);
+
+	// A good one is compiled here, as the bake does not hold it.
+	std::string better(DISSOLVE);
+	better.replace(better.find("0.4"), 3, "0.6");
+	REQUIRE(SetShaderSource(world.Held, world.Graph, better));
+	(void)world.ShaderOf(0);
+	CHECK(library.Refresh(world.Held, owner) == 2);
+	CHECK_FALSE(isBaked(library.Find(plain, owner)->SpirV));
+
+	// The bake goes with the world, and a bake is refused for a document that does
+	// not compile and for a container that is not one.
+	(void)library.DropOwner(owner);
+	CHECK(library.Refresh(world.Held, owner) == 0);
+	REQUIRE(SetShaderSource(world.Held, world.Graph, "node a = add uv normal\n"));
+	CHECK(engine::render::BakeMaterialGraph(world.Held, world.Graph, compiler).Error.starts_with("1: "));
+
+	// A program filed under another stage's text is not taken for it.
+	engine::assets::ShaderData misfiled = arrived;
+	const auto vertex = compiler.Compile(
+		"#version 450\nvoid main() { gl_Position = vec4(0.5); }\n", engine::render::ShaderStage::Vertex, "v"
+	);
+	REQUIRE_FALSE(vertex.Failed);
+	for (engine::assets::ShaderVariant &variant : misfiled.Variants) {
+		engine::core::ByteWriter words;
+		for (const uint32_t word : vertex.SpirV)
+			words.WriteUInt32(word);
+		variant.Stage = "vertex";
+		variant.Payloads.front().Bytes = words.TakeBytes();
+	}
+	REQUIRE(SetShaderSource(world.Held, world.Graph, DISSOLVE));
+	const Name again = world.ShaderOf(0);
+	const auto misfile = library.InstallBaked(asset, misfiled, owner);
+	INFO(misfile.value_or(""));
+	REQUIRE_FALSE(misfile);
+	(void)library.Refresh(world.Held, owner);
+	REQUIRE(library.Find(again, owner) != nullptr);
+	CHECK(library.Find(again, owner)->Error.empty());
+	CHECK(library.Find(again, owner)->SpirV != vertex.SpirV);
+
+	arrived.ShaderAbi = "atomic.material.v1";
+	CHECK(library.InstallBaked(asset, arrived, owner));
 }

@@ -3,6 +3,7 @@
 #include <engine/scene/DrawInstance.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <vector>
@@ -172,8 +173,8 @@ namespace engine::scene {
 			c = MixSignature(
 				c, Pair(BitsOf(instance.LodTargetQuadArea), static_cast<uint32_t>(instance.LodStrategyMode))
 			);
-			d = MixSignature(d, Pair(instance.LodLevels, 0u));
-			c = MixSignature(c, Pair(BitsOf(instance.LodHideDistance), 0u));
+			d = MixSignature(d, Pair(instance.LodLevels, BitsOf(instance.Reveal)));
+			c = MixSignature(c, Pair(BitsOf(instance.LodHideDistance), BitsOf(instance.LodImpostorDistance)));
 			d = MixSignature(
 				d,
 				Pair(
@@ -244,22 +245,47 @@ namespace engine::scene {
 	}
 
 	namespace {
-		// Restores source order before the stable sort. Both whole-list and
-		// subset ordering reach this point, so this is the one place equal
-		// transparent distances keep their recorded order.
+		// A blended row while it is sorted.
+		struct BlendedRow {
+			float Farness;
+			// Its place in source order, which decides between equal distances.
+			uint32_t Place;
+			uint32_t Index;
+		};
+
+		// Puts blended rows farthest first, and rows equally far in source order.
+		//
+		// The distances are taken once each, up front. A comparison that read them from
+		// the instances would touch two scattered rows every time it was asked.
+		//
+		// @param transparent Row numbers in reverse source order, as both callers fill them.
+		// @param farness     How far away a position counts as.
+		template <class Farness>
 		void SortTransparent(
-			std::span<const DrawInstance> instances, const core::Vector3 &eye, std::span<uint32_t> transparent
+			std::span<const DrawInstance> instances, std::span<uint32_t> transparent, const Farness &farness
 		) {
-			std::reverse(transparent.begin(), transparent.end());
-			std::stable_sort(transparent.begin(), transparent.end(), [&](uint32_t left, uint32_t right) {
-				const float far = std::numeric_limits<float>::max();
-				const float leftDistance =
-					left < instances.size() ? (instances[left].Frame.Position - eye).MagnitudeSquared() : far;
-				const float rightDistance = right < instances.size()
-												? (instances[right].Frame.Position - eye).MagnitudeSquared()
-												: far;
-				return leftDistance > rightDistance;
+			static thread_local std::vector<BlendedRow> rows;
+			rows.resize(transparent.size());
+			for (uint32_t place = 0; place < rows.size(); place++) {
+				const uint32_t index = transparent[transparent.size() - 1 - place];
+				float far = std::numeric_limits<float>::max();
+				if (index < instances.size()) {
+					const float distance = farness(instances[index].Frame.Position);
+					// Not a number would leave the sort without an order.
+					if (!std::isnan(distance)) far = distance;
+				}
+				rows[place] = {far, place, index};
+			}
+			std::sort(rows.begin(), rows.end(), [](const BlendedRow &left, const BlendedRow &right) {
+				return left.Farness != right.Farness ? left.Farness > right.Farness
+													 : left.Place < right.Place;
 			});
+			for (size_t place = 0; place < rows.size(); place++)
+				transparent[place] = rows[place].Index;
+		}
+
+		auto DistanceFrom(const core::Vector3 &eye) {
+			return [eye](const core::Vector3 &position) { return (position - eye).MagnitudeSquared(); };
 		}
 	}
 
@@ -289,18 +315,18 @@ namespace engine::scene {
 			return opaque;
 		}
 
-		// Filling the tail backwards reverses equal-distance entries. Restore
-		// their world order before the stable sort, which only keeps the order it
-		// was given.
-		SortTransparent(instances, eye, std::span<uint32_t>(order).subspan(opaque));
+		// Filling the tail backwards reversed it, which `SortTransparent` expects.
+		SortTransparent(instances, std::span<uint32_t>(order).subspan(opaque), DistanceFrom(eye));
 		return opaque;
 	}
 
-	size_t OrderSubset(
+	// `OrderSubset` and `OrderAlong`, which differ in what counts as far.
+	template <class Farness>
+	static size_t OrderBy(
 		std::span<const DrawInstance> instances,
 		std::span<const uint32_t> from,
-		const core::Vector3 &eye,
-		std::vector<uint32_t> &order
+		std::vector<uint32_t> &order,
+		const Farness &farness
 	) {
 		// **Resized rather than cleared and filled.** A steady scene calls this
 		// every frame per view, and `clear` followed by `push_back` would
@@ -344,16 +370,31 @@ namespace engine::scene {
 			return opaque;
 		}
 
-		// **The tail came out reversed, and a stable sort preserves that.**
-		// This looked unnecessary until a test put three panes at one distance
-		// and got them back `{2, 1, 0}`: stability only promises that *equal*
-		// elements keep the order they were given, and the order they were given
-		// was backwards. Reversing here is what makes "equal distances keep
-		// world order" true, and that is what makes a recording of a scene with
-		// coincident transparent faces replay.
-		SortTransparent(instances, eye, std::span<uint32_t>(order).subspan(opaque));
+		// Rows equally far away keep world order, which is what makes a recording of a
+		// scene with coincident transparent faces replay.
+		SortTransparent(instances, std::span<uint32_t>(order).subspan(opaque), farness);
 
 		return opaque;
+	}
+
+	size_t OrderSubset(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &eye,
+		std::vector<uint32_t> &order
+	) {
+		return OrderBy(instances, from, order, DistanceFrom(eye));
+	}
+
+	size_t OrderAlong(
+		std::span<const DrawInstance> instances,
+		std::span<const uint32_t> from,
+		const core::Vector3 &along,
+		std::vector<uint32_t> &order
+	) {
+		return OrderBy(instances, from, order, [along](const core::Vector3 &position) {
+			return position.Dot(along);
+		});
 	}
 
 	size_t PartitionCasters(std::span<const DrawInstance> instances, std::span<uint32_t> order) {
@@ -757,9 +798,9 @@ namespace engine::scene {
 		});
 	}
 
-	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye) {
+	bool PastHideDistance(const DrawInstance &instance, const core::Vector3 &eye, float scale) {
 		if (!(instance.LodHideDistance > 0.0f)) return false;
-		return (instance.Frame.Position - eye).Magnitude() >= instance.LodHideDistance;
+		return (instance.Frame.Position - eye).Magnitude() * scale >= instance.LodHideDistance;
 	}
 
 	void HideByDistance(
@@ -767,7 +808,8 @@ namespace engine::scene {
 		const core::Vector3 &eye,
 		std::vector<DrawInstance> &out,
 		std::span<const uint32_t> marked,
-		std::vector<uint32_t> *retained
+		std::vector<uint32_t> *retained,
+		float scale
 	) {
 		out.clear();
 		out.reserve(instances.size());
@@ -778,7 +820,7 @@ namespace engine::scene {
 		size_t nextMark = 0;
 		for (size_t index = 0; index < instances.size(); ++index) {
 			const DrawInstance &instance = instances[index];
-			if (PastHideDistance(instance, eye)) continue;
+			if (PastHideDistance(instance, eye, scale)) continue;
 			if (retained) {
 				while (nextMark < marked.size() && marked[nextMark] < index)
 					++nextMark;

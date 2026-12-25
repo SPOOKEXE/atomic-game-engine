@@ -28,6 +28,15 @@ it. A relay moves bytes and not the trust boundary. An unset publisher key is re
 Verify with `assets::VerifyAsset` only. An asset root is a tree over chunk hashes, so `Hasher::Of(bytes)` is right for
 some small assets and wrong for the rest.
 
+## Names the program ships
+
+`demoassets/` names are answered from `DeliverySettings::Packaged` before the cache and every source, and from nowhere
+else. They are unsigned because they came with the program, so nothing that travels may reach them:
+
+- `Resolve`, `RequestRoot` and `RequestKind` skip a manifest entry with such a name. A new way to deliver one must too.
+- They need no manifest and no source. `MakeAssetClient` takes settings with neither when `Packaged` is set.
+- They are still read in `Pump`, a bounded number of bytes each time. A missing one is logged once.
+
 ## Sources
 
 - The order of the list is the whole policy: stop at the first source that answers. Do not add a strategy or a mode
@@ -39,6 +48,13 @@ some small assets and wrong for the rest.
 - `Endpoint::Parse` refuses host names, because resolving one blocks. Do not work around it.
 - `Uploader` is the opposite of a fetch: every write origin gets every file. It does not sign or publish.
 - A relay carries a closed list of routes (`Relay.hpp`). A prefix test would let a peer name the origin's other routes.
+
+## Copies for one kind of machine
+
+- `assets/DeliveryProfile.hpp` has the naming rule. A copy is an ordinary manifest asset called `@mobile/NAME`.
+- `Request(name)` picks the copy for `DeliverySettings::Profile` and answers under the plain name. No caller asks for a
+  copy by its own name, so a scene is the same text on every machine.
+- A missing copy is the plain asset, never a failure. `RequestKind` lists authored names only.
 
 ## The cache's byte total only triggers a walk
 

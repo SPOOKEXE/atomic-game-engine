@@ -52,6 +52,9 @@ The renderer runs a world's compiled pipeline document through
 - A node whose recipe keeps other formats than its ports state needs a case in
   `TwinsOf` (`WarmPipelines.cpp`), or its first frame builds a pipeline while it
   draws.
+- The shaders one frame brings are built in one batch, `ShaderBuild::RunAll`.
+  Describe first, install after: a pipeline made on its own in between is one more
+  driver compile the frame waits for.
 - A node that paints over an image another node finished asks `OverpaintIdle`.
   An idle one records nothing and does not count as drawing.
 
@@ -79,6 +82,18 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   stays culled.
 - View and projection come from `scene::ResolveCamera`. A second derivation
   disagrees about handedness or depth and shows up as z-fighting.
+- Parallel rays have no eye. Shade, fade and pick detail from `ViewInput::Viewer`, a
+  point far behind the picture. A ray or a march in a shader starts at `RayOrigin`
+  (`projection.glsl`), and the sky is looked up through `Prepared.SkyViewProjection`.
+- A place comes back from a depth through `projection.glsl` alone. Give
+  `WorldAtLinearDepth` the `LensMiddle` of the view: without it the place is metres off a
+  few kilometres out. Its matrix is `ClipToWorld`, inverted in doubles. Whether a pixel
+  is sky is `NothingDrawn`, never a depth compared with a number close to one.
+- Which end of the depth range is near is said in two files: `SceneDepth.hpp` for the
+  pipelines and clears, `scene-depth.glsl` for the shaders. Never write a compare
+  operation, a clear value or `<` between two raw depths of the scene by hand, nor 0.0 or
+  1.0 for a plane: `DEPTH_NEAR`, `DEPTH_FAR` (`just source-check`, rule `depth-sense`). A target
+  with a depth of its own (a sun shadow map, an impostor bake) uses `OwnDepth`.
 - Instance scale may be uneven. Normals are rotated against the reciprocal scale.
   An axis-aligned normal hides a mistake, so check a scaled sphere.
 
@@ -90,7 +105,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   set. Cull a caster to the eye and its shadow vanishes at the screen edge. The
   near sun cascade skips casters outside its own side planes, never its near or
   far plane: shadow depth is clamped, so a caster sunward of the map still casts.
-- Screen passes hand `DrawSlots` a zero tag filter. Only a surface camera filters.
+- `SunCasters` chooses casters from `SlotBox`, never from the rows: they are large and
+  lie scattered, and reading them took 160 ns each.
+- Screen passes hand `DrawSlots` a zero tag filter: `Camera.ShowTags` and `HideTags`
+  already left their list in `cull-frustum`. Only a surface camera filters as it draws.
 
 ## Textures and meshes
 
@@ -112,6 +130,11 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   `DrawTexture`, and never assume four bytes a texel for it.
 - All meshes share one buffer set, and a mesh is a range in it. Freed ranges are
   reused only after `DEFERRED_FRAMES`, since a frame in flight may still read them.
+- A mesh in the table that is full moves by a copy on the device, so growth costs
+  the new meshes only. The vertex attributes are the exception and are sent again.
+- An editable mesh leaves the table once its entity is gone and no drawn thing names
+  it (`EditableMeshUploader::ReleaseGone`). A mesh of the content store stays until
+  its owner goes. The range is then free, and it joins the free ranges beside it.
 - Samplers keep `max_lod` above any mip count. Zero pins every fetch to level 0.
 
 ## Shaders
@@ -122,6 +145,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   gives a non-empty error.
 - `ShaderLibrary` is the one path from a name to a module: a `ShaderScript` in the
   world, an installed cooked material, a built-in, then a diagnostic.
+- `ShaderPlan` says which stages a surface needs, for `ShaderLibrary` and `BakeShaders` alike. A baked program is
+  filed by the hash of its stage and whole GLSL, so a stale bake is never drawn: it is compiled again.
 - A new selectable built-in `.frag` is two changes: the file in `resources/` and
   its name in `BuiltInShaderNames`.
 - `src/resources/ShaderBinary.hpp` picks format, file and entry point together from
@@ -138,6 +163,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - `PlanSurfaceCaptures` decides every mirror capture inside its budgets, children
   first. `surface-capture` records that list and decides nothing. A new route from
   mirror to mirror is a field of the plan, never a recorder that recurses.
+- Depth, size per level and budget come from the frame's `graph::RecursionSettings`
+  through the plan's request. Do not add a limit of its own to a node.
 - A pane inside another pane's picture is drawn from a camera derived from that
   pane's camera with `scene::ReflectCamera`, never from the eye. The wrong camera
   falls back to a plain lit pane and looks like culling.
@@ -152,6 +179,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 
 - The `wormholes` node owns its cubes. Cube captures are timed as
   `wormholes.cubes`, apart from the lens.
+- `BorrowedSun` gives every picture of a far side that side's own map of the sun, by
+  putting it where `ShadowBindings` and `Prepared.LightViewProjection` find it. Take
+  the near map from those two, never from a copy made earlier in the frame. The map is
+  timed as `wormholes.sun`.
 - The lens pipeline binds every sampler `wormhole.frag` declares. The count is also
   given in `RenderPipelines.cpp`, so change both.
 - A flat doorway (`IsFlatDoorway`) is drawn as a hole by `wormhole-doorway.frag`, from
@@ -187,12 +218,36 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 
 - Plants of a `FoliageField` are not draw instances. `CollectFoliage` hands the
   view shared batches, `FoliageDevice` keeps them on the device by batch key, and
-  the `foliage` node and the two sun maps draw them.
+  the `foliage` node and the sun's maps draw them.
 - The CPU sizes every bucket from the levels a batch's box can reach, so the cull
   shader never overflows and nothing is read back. A new way for a plant to change
   level has to widen that range too.
 - `FoliageDevice` holds one view's draws at a time: it is prepared and drawn
   before the next view is prepared.
+- A pass that draws the world for another eye (`DrawWorldInto`) also has to show its
+  plants: `PrepareFoliagePictures` before the pass opens, `DrawFoliagePicture` after
+  `DrawWorldInto`. One set of pictures is held at a time.
+- Its water likewise: `PrepareWaterPictures`, then `DrawWaterPicture` after everything opaque
+  and before what blends. Both surfaces take their light and foam from `water-lighting.glsl`.
+
+## Impostors
+
+- `ImpostorLibrary` holds every atlas, for plants and parts alike. Whoever wants one
+  calls `Want` with a way to draw the mesh each time its view is prepared, and
+  `Find` says when it may be shown. Only the `impostors` node calls `Step`.
+- A pointer from `Find` is good until the next `Begin`. An atlas is let go there and
+  nowhere else, because a pass of the same frame may still read it.
+- What cannot be in a picture taken once keeps its mesh. A new way for a part to
+  look different over time has to be added to `PartImpostorPlain`, and one that
+  looks different from its neighbours to `PartImpostorKey`.
+- The limits of `AcceptsImpostor` are measured. Change them with the shapes of
+  `ImpostorPicture.cpp` in view.
+- A part shown as an impostor leaves the camera's draw list and nothing else. A pass
+  that walks the camera's list and needs every surface, as `velocity` does, also
+  has to visit `PartImpostors::Alone`.
+- `InstanceSlot()` is a resident slot only for a draw from the resident rows. A part
+  with levels is drawn from rows of the level plan, so a shader that looks something
+  up by slot needs a table for each, as `MotionTable` has.
 
 ## Presentation cache
 
@@ -209,6 +264,15 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   a hit.
 - A new retained layer adds a row to Studio's `Cascaded Cache Hits` view and a test
   of its upward cascade.
+
+## Particles of the interface
+
+- `InterfacePass` turns `SubmitParticles` into quads in buffers of their own at each
+  `Prepare`. They have no part in the list's signature, so a new frame of them leaves the
+  mesh, its buffers and the retained pictures of other collectors alone. A collector with
+  an emitter in it is drawn directly and not retained.
+- Their batch has no indices. `ParticlesOf` finds its quads, and a batch without any is
+  skipped.
 
 ## Debug panels
 

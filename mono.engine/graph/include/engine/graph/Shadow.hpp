@@ -20,12 +20,15 @@
 // @tier L9 · shared
 
 #include <engine/core/types/AABB.hpp>
+#include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <glm/mat4x4.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -64,11 +67,10 @@ namespace engine::graph {
 
 	// The box a view's directional shadow map is fitted to.
 	//
-	// A whole-world fit gives a world 1200 studs across texels of 0.6 studs, and
-	// the shadow bias is a fixed fraction of the fitted depth range, so feet stop
-	// casting at all. A world whose bounding sphere is wider than twice `reach`
-	// therefore gets a cube centred on the eye instead, sized so the fitted map
-	// is exactly `reach` either side of it. The cube is never clipped to the
+	// A whole-world fit gives a world 1200 studs across texels of 0.6 studs, which
+	// is too coarse for feet to cast at all. A world whose bounding sphere is wider
+	// than twice `reach` therefore gets a cube centred on the eye instead, sized so
+	// the fitted map is exactly `reach` either side of it. The cube is never clipped to the
 	// world: a constant size keeps the map radius constant, and the texel snap in
 	// `FitDirectionalLight` then keeps the raster still while the eye moves.
 	// This is the near cascade: the renderer keeps the whole-world fit as a far
@@ -82,6 +84,50 @@ namespace engine::graph {
 	core::AABB DirectionalShadowDomain(
 		const core::AABB &world, const core::Vector3 &eye, float reach = DIRECTIONAL_SHADOW_REACH
 	);
+
+	// Whether a thing can darken a map of `FitDirectionalLight`: it is within the
+	// map's four sides, and spans at least so many texels of it one way or the other.
+	// What lies nearer the light than the map or beyond it still counts, because the
+	// shadow pipeline clamps depth.
+	class ShadowCasterTest {
+	  public:
+		// @param light  The map's view-projection, which has to be a directional one.
+		// @param texels Width of the map.
+		// @param least  Texels a thing must span. Zero lets any size through.
+		ShadowCasterTest(const glm::mat4 &light, uint32_t texels, float least);
+
+		bool Casts(const scene::DrawInstance &instance) const;
+
+		// The same for a list that keeps the boxes and not the rows.
+		//
+		// @param radius Half the box from corner to corner.
+		bool Casts(const core::CFrame &frame, const core::Vector3 &half, float radius) const {
+			// The sphere around the box first, which needs no rotation. It answers for
+			// nearly everything.
+			if (radius * Longest < Least || !Within(Across, frame.Position, radius) ||
+				!Within(Up, frame.Position, radius))
+				return false;
+			return std::min({half.X, half.Y, half.Z}) * Shortest >= Least || Spans(frame, half);
+		}
+
+	  private:
+		struct Axis {
+			core::Vector3 Way;
+			float Length = 0.0f, Offset = 0.0f;
+		};
+		// Across the map and up it, where the map is one either side of zero.
+		Axis Across, Up;
+		// The least half width of a thing on that scale, and the lengths of the two axes.
+		float Least = 0.0f, Shortest = 0.0f, Longest = 0.0f;
+
+		// Whether the box is wide enough along either axis.
+		bool Spans(const core::CFrame &frame, const core::Vector3 &half) const;
+
+		static bool Within(const Axis &axis, const core::Vector3 &at, float radius) {
+			const float middle = axis.Way.X * at.X + axis.Way.Y * at.Y + axis.Way.Z * at.Z + axis.Offset;
+			return !(std::abs(middle) > 1.0f + radius * axis.Length);
+		}
+	};
 
 	// The box every instance in a draw list occupies.
 	//

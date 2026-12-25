@@ -11,7 +11,14 @@
 //
 // @tier L13 · client
 
+#include "AssetImport.hpp"
+#include "ContentProcessing.hpp"
+#include "DeviceMonitor.hpp"
+#include "EffectTimeline.hpp"
+#include "FoliageBrush.hpp"
+#include "InputActionsPanel.hpp"
 #include "LocalizationPanel.hpp"
+#include "MaterialGraphPanel.hpp"
 #include "PhysicsSettings.hpp"
 #include "PlayedSounds.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
@@ -19,13 +26,18 @@
 #include "RenderPipelineWorkspace.hpp"
 #include "ScriptEdits.hpp"
 #include "StreamingPanel.hpp"
+#include "SurfaceMaskBrush.hpp"
+#include "TerrainBrush.hpp"
+#include "VegetationPanel.hpp"
 
 #include <engine/core/GpuTraffic.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Highlights.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/imagegraph/Content.hpp>
+#include <engine/inputactions/ProfileKeeper.hpp>
 #include <engine/parallel/Tasks.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/SurfaceView.hpp>
@@ -48,9 +60,14 @@
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/script/BreakHistory.hpp>
+#include <engine/script/BreakpointHost.hpp>
 
+#include <array>
 #include <atomic>
 #include <client/Videos.hpp>
+#include <memory>
+#include <studio/BreakpointView.hpp>
 #include <studio/Editor.hpp>
 #include <unordered_map>
 #include <vector>
@@ -145,7 +162,68 @@ namespace studio {
 	};
 
 	// What the name typed in the Render Pipeline panel's dialog is for.
+	// What the Layers tab of the pipeline panel has chosen.
+	struct RenderPipelineLayerForm {
+		engine::core::Name Layer;
+		// The effect being moved. Invalid while a new one is described.
+		engine::core::Name Effect;
+		engine::graph::LayerPoint Point = engine::graph::LayerPoint::End;
+		engine::core::Name Anchor;
+		// The subgraph a new effect is.
+		engine::core::Name Graph;
+		std::array<char, 64> NewLayer{};
+	};
+
 	enum class RenderPipelineNaming : uint8_t { None, NewProfile, SaveAs, MakeSubsystem };
+
+	// What the Breakpoint History panel shows. The identities are the records'
+	// own, so a choice holds while the rings turn over.
+	struct BreakpointHistoryView {
+		std::string Filter;
+		// `DebugRun::Identity`, and the place chosen in it.
+		uint64_t Run = 0;
+		std::string Source;
+		int Line = 0;
+		int EndLine = 0;
+		// Captures: the one shown, and the one it is compared with.
+		uint64_t Picked = 0;
+		uint64_t Compared = 0;
+		// `ProfiledIteration::Index` of the one whose flame graph is shown. Zero
+		// is every iteration together.
+		uint64_t Iteration = 0;
+		FlameValue Value = FlameValue::Time;
+		// Set to bring the panel to the front.
+		bool Focus = false;
+
+		// The table of the chosen history, rebuilt when a capture comes or goes.
+		//@{
+		engine::script::HistoryTable Table;
+		std::vector<std::vector<float>> Series;
+		// How wide each column starts, from what is in it.
+		std::vector<float> Widths;
+		uint64_t TableFirst = 0;
+		uint64_t TableLast = 0;
+		//@}
+
+		// What a save dialog is about to write.
+		//@{
+		std::string SavePath;
+		std::string SaveText;
+		bool AskSave = false;
+		//@}
+	};
+
+	// The editor's list, the live runs and the ended ones, as one host.
+	struct Editor::BreakpointRuns final : engine::script::BreakpointHost {
+		explicit BreakpointRuns(Editor &owner) : Owner(owner) {}
+
+		using BreakpointHost::List;
+		engine::script::Debugger &List() override;
+		std::vector<engine::script::DebugRun> Runs() const override;
+
+		Editor &Owner;
+		EndedRuns Ended;
+	};
 
 	struct EditorState {
 		engine::render::Renderer Renderer;
@@ -158,6 +236,8 @@ namespace studio {
 		std::unordered_map<engine::core::Name, engine::render::GpuBodyObstacles> BodyObstacles;
 		// Each drawn world's plants, kept the same way.
 		std::unordered_map<engine::core::Name, std::vector<engine::render::FoliageFieldView>> Foliage;
+		// And its smooth ground.
+		std::unordered_map<engine::core::Name, std::optional<engine::render::TerrainView>> Ground;
 		std::unordered_map<engine::core::Name, std::unordered_map<Entity, Editor::PreviewedTrack>>
 			AnimationPreviews;
 		std::vector<Editor::FreeEye> FreeEyes;
@@ -167,6 +247,8 @@ namespace studio {
 		// merged in. Rebuilt per viewport; kept for their capacity.
 		engine::gui::HighlightFrame Highlights;
 		engine::gui::HighlightFrame ReplicaHighlights;
+		// The drawn viewport's projected decals. Rebuilt per viewport.
+		engine::effects::DecalFrame Decals;
 		// One per panel, indexed like `Overlays`; see `Editor::ResolveAdornments`.
 		std::vector<engine::render::AdornmentGeometry> Adornments;
 		// The lines diagnostics add to the viewport being built. Kept for capacity.
@@ -234,11 +316,27 @@ namespace studio {
 		engine::core::GpuTrafficSample GpuTraffic;
 		ScriptEditCapture ScriptEdits;
 		LocalizationPanel Localization;
+		MaterialGraphPanel MaterialGraph;
+		InputActionsPanel InputActionMaps;
+		// The controls of the person who plays here. Null until a window opens.
+		std::unique_ptr<engine::inputactions::ProfileKeeper> InputProfiles;
+		EffectTimelinePanel EffectTimeline;
 		StreamingPanel Streaming;
+		FoliageBrushPanel FoliageBrush;
+		TerrainBrushPanel TerrainBrush;
+		DeviceMonitor Devices;
+
+		// The Content Processing panel: which source it reads, and what it keeps of it.
+		ContentProcessingPanel Processing;
+
+		VegetationPanel Vegetation;
 		PhysicsSettingsPanel PhysicsSettings;
+		SurfaceMaskPanel SurfaceMasks;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by
 		// `Editor::RenderPipelineCanvas`.
 		RenderPipelineWorkspace RenderPipelines;
+		// Every import of source art, whoever asked for it.
+		AssetImports Imports{engine::assets::DefaultLocalPaths()};
 		// The generation of `RenderPipelines` the canvas was last told about, and the
 		// document it showed then.
 		uint64_t RenderPipelineGeneration = 0;
@@ -246,6 +344,10 @@ namespace studio {
 		RenderPipelineNaming RenderPipelineNamed = RenderPipelineNaming::None;
 		// Whether the open name dialog has a refusal to show.
 		bool RenderPipelineNameRefused = false;
+		// Made on first use, because it speaks for the editor that owns this.
+		std::unique_ptr<Editor::BreakpointRuns> BreakRuns;
+		BreakpointHistoryView BreakHistory;
+		RenderPipelineLayerForm RenderPipelineLayerEdit;
 		// What the Properties panel offers an effect component.
 		render_pipeline::EffectNodeCache RenderEffects;
 	};

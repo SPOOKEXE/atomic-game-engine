@@ -11,10 +11,13 @@
 #include "DisplayColour.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 #include "pipeline/GraphBufferRoles.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "upscale/TemporalViews.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -28,6 +31,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace engine::render {
@@ -488,8 +492,12 @@ namespace engine::render {
 			  slot.PassScratch[1],
 			  slot.RefractionGuard,
 			  slot.RefractionGuardDepth,
-			  slot.FogMedium.Texture})
+			  slot.FogMedium.Texture,
+			  slot.BloomImages[0].Texture,
+			  slot.BloomImages[1].Texture})
 			if (texture != nullptr) gpu::ReleaseTexture(Device, texture);
+		for (const NamedTexture &image : slot.AuthorDepths)
+			if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
 		for (auto &[name, image] : slot.PassImages)
 			if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
 		// A resized or released target must not lend its old producer frame to
@@ -532,14 +540,15 @@ namespace engine::render {
 		return true;
 	}
 
-	bool Renderer::Impl::EnsureFogMedium(PbrSlot &slot, uint32_t width, uint32_t height) {
-		if (slot.FogMedium.IsValid() && slot.FogMedium.Width == width && slot.FogMedium.Height == height)
-			return true;
-		if (slot.FogMedium.Texture != nullptr) gpu::ReleaseTexture(Device, slot.FogMedium.Texture);
-		slot.FogMedium = {};
+	bool Renderer::Impl::EnsureNodeImage(
+		NamedTexture &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
+	) {
+		if (image.IsValid() && image.Width == width && image.Height == height) return true;
+		if (image.Texture != nullptr) gpu::ReleaseTexture(Device, image.Texture);
+		image = {};
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
-		info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		info.format = format;
 		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = width;
 		info.height = height;
@@ -548,7 +557,7 @@ namespace engine::render {
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
 		if (texture == nullptr) return false;
-		slot.FogMedium = {texture, width, height, info.format};
+		image = {texture, width, height, info.format};
 		return true;
 	}
 
@@ -569,6 +578,41 @@ namespace engine::render {
 		if (InterfaceImage.Texture == nullptr)
 			ENGINE_ERROR("interface image {}x{}: {}", width, height, SDL_GetError());
 		return InterfaceImage.Texture;
+	}
+
+	uint64_t Renderer::Impl::GraphImageBytes() const {
+		uint64_t total = 0;
+		for (const GraphTarget &target : GraphResources.Targets)
+			total += NamedTexture{target.Texture, target.Width, target.Height, target.Format}.Bytes();
+		for (const PbrSlot &slot : PbrSlots)
+			for (const NamedTexture *image :
+				 {&slot.LinearDepth, &slot.Occlusion, &slot.HalfOcclusion, &slot.Lit, &slot.SkyLit})
+				total += image->Bytes();
+		return total;
+	}
+
+	bool Renderer::Impl::AdmitsGraphImage(
+		core::Name name, SDL_GPUTextureFormat format, uint32_t width, uint32_t height, uint64_t held
+	) {
+		constexpr uint32_t LONGEST = graph::RenderGraph::MAXIMUM_IMAGE_EXTENT;
+		const uint64_t bytes =
+			static_cast<uint64_t>(width) * height * SDL_GPUTextureFormatTexelBlockSize(format);
+		if (std::max(width, height) <= LONGEST && bytes <= MAX_GRAPH_IMAGE_BYTES &&
+			held + bytes <= MAX_GRAPH_IMAGE_TOTAL_BYTES)
+			return true;
+		ENGINE_WARN_EVERY(
+			5.0,
+			"graph image '{}' of {}x{} is refused: a side is at most {}, one image {} MiB and all of them "
+			"{} MiB, {} of which are in use",
+			name.Text(),
+			width,
+			height,
+			LONGEST,
+			MAX_GRAPH_IMAGE_BYTES >> 20,
+			MAX_GRAPH_IMAGE_TOTAL_BYTES >> 20,
+			held >> 20
+		);
+		return false;
 	}
 
 	bool Renderer::Impl::EnsurePbr(size_t index, const PbrDimensions &dimensions) {
@@ -610,6 +654,18 @@ namespace engine::render {
 		const uint32_t viewWidth = dimensions.ViewWidth, viewHeight = dimensions.ViewHeight;
 		const uint32_t occlusionWidth = dimensions.OcclusionWidth;
 		const uint32_t occlusionHeight = dimensions.OcclusionHeight;
+		// A graph decides the size of these three. The others follow the view.
+		uint64_t held = GraphImageBytes();
+		for (const auto &[name, format, width, height] :
+			 {std::tuple{
+				  "linear-depth", formats.LinearDepth, dimensions.LinearWidth, dimensions.LinearHeight
+			  },
+			  std::tuple{"ssao", formats.Occlusion, occlusionWidth, occlusionHeight},
+			  std::tuple{"lit", formats.Lit, dimensions.LitWidth, dimensions.LitHeight}}) {
+			if (!AdmitsGraphImage(core::Name(name), format, width, height, held))
+				return slot.Albedo.IsValid();
+			held += static_cast<uint64_t>(width) * height * SDL_GPUTextureFormatTexelBlockSize(format);
+		}
 		make(made.Albedo, formats.Albedo, targetWidth, targetHeight);
 		make(made.Normal, formats.Normal, targetWidth, targetHeight);
 		make(made.Material, formats.Material, targetWidth, targetHeight);
@@ -754,6 +810,8 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::CommitPendingGraphHistoryWrites(SDL_GPUCommandBuffer *command) {
+		if (Temporal) Temporal->Submitted(GpuCommandIdentity(command), true);
+		if (Impostors) Impostors->Submitted(GpuCommandIdentity(command), true);
 		for (auto &slot : SceneSlots) {
 			auto &working = slot.ForwardWorking;
 			if (working.Command != GpuCommandIdentity(command) || command == nullptr) continue;
@@ -785,6 +843,9 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::DiscardPendingGraphHistoryWrites(SDL_GPUCommandBuffer *command) {
+		if (Temporal) Temporal->Submitted(command != nullptr ? GpuCommandIdentity(command) : nullptr, false);
+		if (Impostors)
+			Impostors->Submitted(command != nullptr ? GpuCommandIdentity(command) : nullptr, false);
 		// A failed batch can still submit a partial image. Its intermediate targets
 		// cannot promise old pixels, so invalidate bindings and retry the scene.
 		for (auto &slot : SceneSlots) {
@@ -893,6 +954,44 @@ namespace engine::render {
 		return false;
 	}
 
+	void Renderer::Impl::ShowGraphTarget(
+		const InstalledPipeline &pipeline,
+		core::Name resource,
+		graph::NodeScope scope,
+		uint64_t owner,
+		SDL_GPUTexture *texture
+	) {
+		resource = GraphTargetName(pipeline, resource);
+		auto &targets = GraphResources.Targets;
+		const auto keyed = [&](const GraphTarget &target) {
+			return target.Pipeline == pipeline.Name && target.Resource == resource && target.Scope == scope &&
+				   target.Owner == owner;
+		};
+		const auto front = std::ranges::find_if(targets, keyed);
+		if (front == targets.end() || front->Texture == texture) return;
+		const auto wanted = std::find_if(front, targets.end(), [&](const GraphTarget &target) {
+			return keyed(target) && target.Texture == texture;
+		});
+		if (wanted != targets.end()) {
+			std::swap(*front, *wanted);
+			return;
+		}
+		const GraphTarget aside = *front;
+		front->Texture = nullptr;
+		front->HistorySignature = 0;
+		front->HistoryReady = false;
+		targets.push_back(aside);
+	}
+
+	void Renderer::Impl::ReleaseGraphTarget(SDL_GPUTexture *texture) {
+		auto &targets = GraphResources.Targets;
+		const auto found = std::ranges::find(targets, texture, &GraphTarget::Texture);
+		if (texture == nullptr || found == targets.end()) return;
+		ForgetEnvironmentTexture(texture);
+		gpu::ReleaseTexture(Device, texture);
+		targets.erase(found);
+	}
+
 	Renderer::Impl::NamedTexture Renderer::Impl::EnsureGraphTarget(
 		const InstalledPipeline &pipeline,
 		graph::ResourceId resource,
@@ -959,6 +1058,8 @@ namespace engine::render {
 				gpu::ReleaseTexture(Device, target.Texture);
 				target.Texture = nullptr;
 			}
+
+			if (!AdmitsGraphImage(desc->Name, format, width, height, GraphImageBytes())) return {};
 
 			SDL_GPUTextureCreateInfo info{};
 			info.type = SDL_GPU_TEXTURETYPE_2D;
@@ -1095,8 +1196,8 @@ namespace engine::render {
 		return entry->Buffer;
 	}
 
-	bool Renderer::Impl::EnsureBeams() {
-		if (BeamTexture != nullptr) {
+	bool Renderer::Impl::EnsureBeams(uint32_t maps) {
+		if (BeamTexture != nullptr && BeamMaps >= maps) {
 			return true;
 		}
 
@@ -1110,17 +1211,20 @@ namespace engine::render {
 		info.format = DepthFormat;
 		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 
-		info.width = SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION;
+		info.width = maps * SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION;
 		info.height = SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION;
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 
-		BeamTexture = gpu::CreateTexture(Device, &info);
-		if (!BeamTexture) {
+		SDL_GPUTexture *const grown = gpu::CreateTexture(Device, &info);
+		if (grown == nullptr) {
 			ENGINE_ERROR("sun cascade texture: {}", SDL_GetError());
 			return false;
 		}
+		if (BeamTexture != nullptr) gpu::ReleaseTexture(Device, BeamTexture);
+		BeamTexture = grown;
+		BeamMaps = maps;
 		return true;
 	}
 
@@ -1458,7 +1562,7 @@ namespace engine::render {
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = DepthFormat;
-		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
 		info.width = CAPTURE_ATLAS_PAGE;
 		info.height = CAPTURE_ATLAS_PAGE;
 		info.layer_count_or_depth = 1;
@@ -1471,12 +1575,18 @@ namespace engine::render {
 		return bank.AtlasDepth != nullptr;
 	}
 
-	bool Renderer::Impl::EnsureCaptureClearPipeline() {
-		if (CaptureClearPipeline != nullptr) {
+	bool Renderer::Impl::EnsureCaptureTriangle(
+		TargetPipeline &pipeline,
+		const char *vertexName,
+		const char *fragmentName,
+		uint32_t samplers,
+		bool behind
+	) {
+		if (pipeline != nullptr) {
 			return true;
 		}
-		SDL_GPUShader *vertex = LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
-		SDL_GPUShader *fragment = LoadShader("capture-clear.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
+		SDL_GPUShader *vertex = LoadShader(vertexName, SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
+		SDL_GPUShader *fragment = LoadShader(fragmentName, SDL_GPU_SHADERSTAGE_FRAGMENT, samplers, 1);
 		if (vertex != nullptr && fragment != nullptr) {
 			SDL_GPUColorTargetDescription target{};
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -1486,22 +1596,30 @@ namespace engine::render {
 			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
 			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
 			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			// The page pass has a depth attachment, which this neither tests
-			// nor writes.
-			info.depth_stencil_state.enable_depth_test = false;
+			// The pass has a depth attachment, which this never writes.
+			info.depth_stencil_state.enable_depth_test = behind;
+			info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
 			info.depth_stencil_state.enable_depth_write = false;
 			info.target_info.color_target_descriptions = &target;
 			info.target_info.num_color_targets = 1;
 			info.target_info.depth_stencil_format = DepthFormat;
 			info.target_info.has_depth_stencil_target = true;
-			CaptureClearPipeline = Graphics.Create(info);
-			if (CaptureClearPipeline == nullptr) {
-				ENGINE_ERROR("capture clear pipeline: {}", SDL_GetError());
+			pipeline = Graphics.Create(info);
+			if (pipeline == nullptr) {
+				ENGINE_ERROR("{} pipeline: {}", fragmentName, SDL_GetError());
 			}
 		}
 		Graphics.ReleaseShader(vertex);
 		Graphics.ReleaseShader(fragment);
-		return CaptureClearPipeline != nullptr;
+		return pipeline != nullptr;
+	}
+
+	bool Renderer::Impl::EnsureCaptureClearPipeline() {
+		return EnsureCaptureTriangle(CaptureClearPipeline, "overlay.vert", "capture-clear.frag", 0, false);
+	}
+
+	bool Renderer::Impl::EnsureCaptureSkyPipeline() {
+		return EnsureCaptureTriangle(CaptureSkyPipeline, "capture-sky.vert", "capture-sky.frag", 1, true);
 	}
 
 	Renderer::Impl::CaptureTarget *Renderer::Impl::EnsureMirror(

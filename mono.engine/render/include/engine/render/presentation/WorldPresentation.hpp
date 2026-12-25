@@ -31,6 +31,7 @@
 
 namespace engine::graph {
 	class PipelineSet;
+	enum class RecursionSource : uint8_t;
 }
 
 namespace engine::ecs {
@@ -55,6 +56,34 @@ namespace engine::render {
 
 	// A fresh nonzero `DrawList::RowsRevision`, unique across every list in the process.
 	uint64_t NextDrawRowsRevision();
+
+	// The pose one skinned row wore on the last tick and on this one, relative to
+	// its part, so that it can be drawn between the two as a plain part is.
+	struct SkinPose {
+		// Joint transforms of the last tick that was drawn.
+		std::vector<core::CFrame> Last;
+		// Joint transforms of the tick being drawn.
+		std::vector<core::CFrame> Now;
+		// The tick `Now` belongs to.
+		uint64_t Tick = 0;
+		// Ticks from `Last` to `Now`. More than one when ticks pass undrawn.
+		uint64_t Gap = 1;
+		// The collection that used this pose last. A row that was away for one
+		// starts anew.
+		uint64_t Collection = 0;
+		// Where that collection put its joints, for another row of the same source.
+		uint32_t First = 0;
+		// `DrawInstance::Cuts` of the row. After a cut the pose starts anew too.
+		uint16_t Cuts = 0;
+		// Whether the pose moves from picture to picture, as `RenderStepped`
+		// writes it. It is drawn as it is.
+		bool EveryPicture = false;
+		// Whether the pose of this tick was drawn twice, and whether it moved.
+		//@{
+		bool Repeated = false;
+		bool Moved = false;
+		//@}
+	};
 
 	// What one world publishes for a presentation host to draw.
 	//
@@ -86,6 +115,10 @@ namespace engine::render {
 			SourceRevision Tags{};
 			// Source revision for local transparency modifiers.
 			SourceRevision LocalTransparency{};
+			// Source revision for parts only this machine shows.
+			SourceRevision LocalReveal{};
+			// Source revision for things put elsewhere without a movement.
+			SourceRevision PlacementCut{};
 			// Source revision for character limb membership.
 			SourceRevision CharacterLimb{};
 			// Source revision for skeleton data.
@@ -102,6 +135,8 @@ namespace engine::render {
 			SourceRevision LODSettings{};
 			// Source revision for LOD hide distances.
 			SourceRevision LODHider{};
+			// Source revision for impostor distances.
+			SourceRevision LODImpostor{};
 			// Source revision for the instance tree, which inherited LOD rows follow.
 			SourceRevision Hierarchy{};
 			// Source revision for render effects.
@@ -111,7 +146,7 @@ namespace engine::render {
 		// The parent of every instance on a drawn row's ancestor path, as it was
 		// when inherited LOD rows were last resolved. A tree edit re-resolves only
 		// the rows under an instance whose parent differs from this. Empty while
-		// the world holds no `LODAuto`, `LODSettings` or `LODHider` row.
+		// the world holds no inheritable LOD row.
 		std::unordered_map<uint64_t, uint64_t> LodResolvedParents;
 
 		// One row per visible scene instance.
@@ -144,6 +179,15 @@ namespace engine::render {
 		// Joint transforms for those instances, flattened into one allocation.
 		std::vector<core::CFrame> JointFrames;
 
+		// What the skinned rows wore on their last ticks, by source entity.
+		std::unordered_map<uint64_t, SkinPose> SkinPoses;
+		// The rows whose source has a `Skeleton`, found by the last collection
+		// that looked at every row. A `Skeleton` added or taken off moves
+		// `Revisions.Skeleton.Membership`, and that makes the next one look again.
+		std::vector<uint32_t> SkinnedRows;
+		// Counts palette collections, to find the poses no row wears any more.
+		uint64_t SkinCollections = 0;
+
 		// The source-built prefix excludes portal clones and face markers. Keeping
 		// it lets a quiet object layer reuse interpolation and palette work while
 		// those view-derived rows are rebuilt independently.
@@ -165,6 +209,9 @@ namespace engine::render {
 		bool DrawableSourcesReady = false;
 		// Whether the draw list was built from interpolated tick state.
 		bool HasInterpolation = false;
+		// Whether a skinned pose may look different in the next picture of the
+		// same tick. The rows stand, and only the palettes are built again.
+		bool PosesMove = false;
 		// Whether any source rows use a visibility filter.
 		bool HasFilteredSources = false;
 	};
@@ -258,6 +305,9 @@ namespace engine::render {
 		std::vector<effects::EmitterRuntime> RuntimeStates;
 		//@}
 
+		// The pool's bursts that start somewhere else than their emitter.
+		std::vector<effects::ParticleBirths> Births;
+
 		// Whether batch pointers already name Blocks.
 		bool Detached = false;
 
@@ -297,12 +347,24 @@ namespace engine::render {
 	//
 	// @param store The world being presented.
 	void CollectInstances(ecs::Store &store);
-	// Rebuilds the draw list using the requested completed-tick time policy.
+	// Rebuilds the draw list using the requested completed-tick time policy. What
+	// is collected beside the rows of `CurrentTick` needs a `scene::PictureAtTick`.
 	void CollectInstances(ecs::Store &store, DrawCollectionTime time);
 
 	// Rebuilds the flat joint palette and assigns each skinned draw row its run.
 	// Useful to both the live-world and replicated collectors.
-	void CollectSkinPalettes(ecs::Store &store, DrawList &drawList);
+	//
+	// The bones stand where their part is on this tick, and the palette is taken
+	// relative to that, so they follow the row to wherever it is drawn. The pose
+	// itself goes from the last tick's to this one's by `alpha`. A row that was
+	// not drawn before, and a pose written anew for every picture, are drawn as
+	// they are.
+	//
+	// @param alpha    How far the picture is from the last tick to this one.
+	// @param sameRows Whether the rows and who has a `Skeleton` are as they were
+	//                 at the last collection. Only the skinned ones are visited then.
+	void
+	CollectSkinPalettes(ecs::Store &store, DrawList &drawList, float alpha = 1.0f, bool sameRows = false);
 
 	// Copies the palettes referenced by copied rows into their destination and
 	// rewrites every offset. An invalid source range becomes an unskinned row.
@@ -327,7 +389,8 @@ namespace engine::render {
 
 	// Collects and orders the lights relevant to one camera.
 	//
-	// Lights without a parent transform, and lights marked scene::OutsideWorld,
+	// A light stands where its part is drawn in this picture. Lights without a
+	// parent transform, and lights marked scene::OutsideWorld,
 	// are skipped, then the result is capped by distance from their influence
 	// volume to visible receiver bounds. Portal
 	// transport is captured as a bounded seam light field by the render graph,
@@ -365,11 +428,28 @@ namespace engine::render {
 	// @return The renderer key for this profile in that one world.
 	core::Name WorldPipelineKey(core::Name profile, uint64_t world);
 
+	// Builds the renderer key for the frame that the inner views of one installed
+	// graph draw with (`graph::RecursionSettings::Graph`). It keeps the world of
+	// `outer`, and a doorway's copy is not the frame itself: it also hands its
+	// picture to the doorway.
+	//
+	// @param outer  The key of the graph that names the frame.
+	// @param source What the inner views are for.
+	// @param frame  The frame's name in its set.
+	core::Name InnerPipelineKey(core::Name outer, graph::RecursionSource source, core::Name frame);
+
 	// Installs one universe rendering profile under a world-qualified key.
 	//
-	// The selected profile is tried first, followed by Default PBR and the
-	// remaining authored profiles. Invalid documents are reported and skipped.
+	// The selected profile is tried first, from the universe's documents or the
+	// engine's `graph::BuiltinFrames`, followed by Default PBR and the
+	// remaining authored profiles. Invalid documents are reported and skipped,
+	// except that a refused update to a profile this world already draws with leaves
+	// the installed one in place. Nothing is removed before its replacement is in.
 	// An invalid return selects the renderer's engine default graph.
+	//
+	// The frames it names for its inner views are installed beside it, under
+	// `InnerPipelineKey`. One that is missing or refused is reported, and those
+	// views draw with what they drew with before.
 	//
 	// @param profiles The universe-authored pipeline documents.
 	// @param renderer The runtime pipeline cache.

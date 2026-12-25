@@ -1,7 +1,10 @@
+#include "MotionMatching.hpp"
+
 #include <engine/assets/Animation.hpp>
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/Manifest.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -172,6 +175,19 @@ namespace engine::game {
 		return std::nullopt;
 	}
 
+	bool AddRootMotionClip(scene::RootMotionClips &into, core::Name name, std::span<const std::byte> bytes) {
+		core::ByteReader reader(bytes);
+		assets::AnimationData clip;
+		if (!assets::Animation::Read(reader, clip)) {
+			ENGINE_WARN("root motion: {} is not an animation this engine reads", name.Text());
+			return false;
+		}
+		into.Timelines.insert_or_assign(name.Id(), ClipTimelineFrom(clip));
+		if (std::optional<scene::RootMotionCurve> curve = RootMotionCurveFrom(clip))
+			into.Clips.insert_or_assign(name.Id(), std::move(*curve));
+		return true;
+	}
+
 	size_t AddRootMotionClipsFrom(
 		scene::RootMotionClips &into, const assets::ChunkStore &chunks, const assets::Manifest &manifest
 	) {
@@ -179,7 +195,8 @@ namespace engine::game {
 		for (const assets::AssetEntry &entry : manifest.Assets()) {
 			// Texture sequences share the animation kind and carry no joints.
 			if (entry.Kind != assets::AssetKind::Animation ||
-				assets::FormOfName(entry.Name) == assets::ContentForm::ASeq) {
+				assets::FormOfName(entry.Name) == assets::ContentForm::ASeq ||
+				assets::IsPackagedName(entry.Name)) {
 				continue;
 			}
 			const core::Name name(entry.Name);
@@ -191,17 +208,7 @@ namespace engine::game {
 				ENGINE_WARN("root motion: {} is in the manifest and not in the store", entry.Name);
 				continue;
 			}
-			core::ByteReader reader(*bytes);
-			assets::AnimationData clip;
-			if (!assets::Animation::Read(reader, clip)) {
-				ENGINE_WARN("root motion: {} is not an animation this engine reads", entry.Name);
-				continue;
-			}
-			into.Timelines.insert_or_assign(name.Id(), ClipTimelineFrom(clip));
-			if (std::optional<scene::RootMotionCurve> curve = RootMotionCurveFrom(clip)) {
-				into.Clips.insert_or_assign(name.Id(), std::move(*curve));
-				added++;
-			}
+			if (AddRootMotionClip(into, name, *bytes) && into.Clips.contains(name.Id())) added++;
 		}
 		return added;
 	}
@@ -332,6 +339,7 @@ namespace engine::game {
 	}
 
 	void RegisterRootMotionSystem(ecs::Scheduler &scheduler) {
+		RegisterMotionMatchingSystem(scheduler);
 		// Every store, a replica included, so `AnimationTrack.Length` reads the
 		// same everywhere. Decoding happens once per buffer revision.
 		if (!scheduler.HasSystem("animation.clip-timelines", ecs::Phase::PreSimulation)) {

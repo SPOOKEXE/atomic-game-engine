@@ -541,7 +541,7 @@ TEST_CASE(
 	CHECK(lighting.EnvironmentState.Weather.AtmosphereDensityStrength == Catch::Approx(0.42f));
 	CHECK(lighting.EnvironmentState.Weather.AtmosphereHazeStrength == Catch::Approx(0.55f));
 	CHECK(lighting.EnvironmentState.Weather.AtmosphereGlareSuppression == Catch::Approx(0.38f));
-	// Shadows come from the cloud layer's `CloudShadows` child.
+	// Shadows come from the cloud layer's own settings.
 	CHECK(lighting.EnvironmentState.Weather.ShadowsEnabled);
 	CHECK(lighting.EnvironmentState.Weather.ShadowCascades == 2);
 	CHECK(lighting.EnvironmentState.Weather.ShadowStrength == Catch::Approx(0.72f));

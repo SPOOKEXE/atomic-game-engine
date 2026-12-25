@@ -17,6 +17,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -58,8 +59,7 @@ namespace {
 
 	std::string ReadTown(script::Language language) {
 		const auto filename = language == script::Language::Luau ? "TownCadence.luau" : "TownCadence.js";
-		const auto source =
-			std::filesystem::path(MONO_SOURCE_ROOT) / "mono.engine/examples/assets/scripts" / filename;
+		const auto source = engine::testing::SourceRoot() / "mono.engine/examples/assets/scripts" / filename;
 		std::ifstream input(source, std::ios::binary);
 		REQUIRE(input.good());
 		return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};

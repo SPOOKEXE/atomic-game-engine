@@ -1,5 +1,7 @@
 // The world queries a script asks `workspace`, and the filter they share.
 
+#include "WaterMethods.hpp"
+
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/CollisionGroups.hpp>
@@ -112,21 +114,9 @@ namespace engine::script {
 			return surface == nullptr ? std::string_view{} : surface->Material.Text();
 		}
 
-		ScriptHit Reported(const ecs::Store &store, const std::optional<ColliderHit> &hit) {
-			if (!hit) return ScriptHit{};
-			return ScriptHit{
-				hit->Owner,
-				hit->Position,
-				hit->Normal,
-				hit->Distance,
-				MaterialOf(store, hit->Owner),
-				hit->StartsInside
-			};
-		}
-
 		void AnswerOne(ScriptCall &call, const Asked &asked, const std::optional<ColliderHit> &hit) {
 			asked.Truncate(false);
-			call.ReturnHit(Reported(call.World(), hit));
+			call.ReturnHit(ReportedHit(call.World(), hit));
 		}
 
 		void AnswerAll(
@@ -138,7 +128,7 @@ namespace engine::script {
 			std::vector<ScriptHit> reported;
 			reported.reserve(result.Written);
 			for (const ColliderHit &hit : hits.first(result.Written))
-				reported.push_back(Reported(call.World(), hit));
+				reported.push_back(ReportedHit(call.World(), hit));
 			asked.Truncate(result.Overflowed);
 			call.ReturnHits(reported);
 		}
@@ -239,7 +229,7 @@ namespace engine::script {
 		) {
 			const Vector3 travel = VectorAt(call, motion, "the direction");
 			const Asked asked(call, motion + 1, self);
-			AnswerOne(call, asked, physics::ShapeCast(call.World(), shape, from, travel, asked.Params));
+			AnswerOne(call, asked, physics::ShapeCast(call.World(), shape, from, travel, asked.Params, self));
 		}
 
 		// `workspace:Blockcast(cframe, size, direction, params)`: where a moving
@@ -303,7 +293,7 @@ namespace engine::script {
 			const Asked asked(call, params, self);
 			std::vector<Entity> found;
 			const auto result = AskGrowing(asked, found, [&](std::span<Entity> room) {
-				return physics::OverlapShape(call.World(), shape, frame, asked.Params, room);
+				return physics::OverlapShape(call.World(), shape, frame, asked.Params, room, self);
 			});
 			asked.Truncate(result.Overflowed);
 			call.ReturnInstances(std::span<const Entity>{found}.first(result.Written));
@@ -392,7 +382,7 @@ namespace engine::script {
 			std::vector<ScriptHit> reported;
 			reported.reserve(hits.size());
 			for (const std::optional<ColliderHit> &hit : hits)
-				reported.push_back(Reported(call.World(), hit));
+				reported.push_back(ReportedHit(call.World(), hit));
 			asked.Truncate(false);
 			call.ReturnHits(reported);
 		}
@@ -518,8 +508,20 @@ namespace engine::script {
 		return "RaycastParams has no member '" + std::string(field) + "'";
 	}
 
+	ScriptHit ReportedHit(const ecs::Store &store, const std::optional<physics::ColliderHit> &hit) {
+		if (!hit) return ScriptHit{};
+		return ScriptHit{
+			hit->Owner,
+			hit->Position,
+			hit->Normal,
+			hit->Distance,
+			MaterialOf(store, hit->Owner),
+			hit->StartsInside
+		};
+	}
+
 	std::span<const ServiceMethod> WorkspaceQueryMethods() {
-		static constexpr std::array<ServiceMethod, 20> METHODS{{
+		static constexpr std::array<ServiceMethod, 21> METHODS{{
 			{"Raycast", Raycast, true},
 			// Kept for scripts written against planar portals, which the engine
 			// no longer has: the same straight cast.
@@ -542,6 +544,7 @@ namespace engine::script {
 			{"GetPartsInPart", GetPartsInPart, true},
 			{"GetClosestPoint", GetClosestPoint, true},
 			{"GetMaterialAt", GetMaterialAt, true},
+			{"GetWaterAt", WorkspaceGetWaterAt, true},
 		}};
 		return METHODS;
 	}

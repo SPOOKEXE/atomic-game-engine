@@ -1,3 +1,5 @@
+#include "Axis.hpp"
+
 #include <engine/core/Log.hpp>
 #include <engine/input/Translate.hpp>
 
@@ -195,8 +197,6 @@ namespace engine::input {
 	}
 
 	namespace {
-		constexpr float AXIS_DEADZONE = 0.12f;
-
 		std::string BoundedText(const char *text) {
 			if (text == nullptr) {
 				return {};
@@ -225,18 +225,6 @@ namespace engine::input {
 				offset += width;
 			}
 			return std::string(text, complete);
-		}
-
-		float AxisValue(int16_t value, bool trigger = false) {
-			const float normalized = trigger ? std::max(0.0f, static_cast<float>(value) / 32767.0f)
-											 : std::max(-1.0f, static_cast<float>(value) / 32767.0f);
-			if (trigger) {
-				return normalized < AXIS_DEADZONE ? 0.0f : normalized;
-			}
-			const float magnitude = std::abs(normalized);
-			return magnitude < AXIS_DEADZONE
-					   ? 0.0f
-					   : std::copysign((magnitude - AXIS_DEADZONE) / (1.0f - AXIS_DEADZONE), normalized);
 		}
 
 		ControllerButton GamepadButtonOf(uint8_t button) {
@@ -313,6 +301,7 @@ namespace engine::input {
 	}
 
 	void Translator::BeginFrame() {
+		Adapter.BeginFrame();
 		// **The bits are rolled and the deltas are cleared, and those are two
 		// different operations.** A key that is down stays down across frames and
 		// its *edge* is the difference from last frame; a mouse delta is only ever
@@ -451,6 +440,26 @@ namespace engine::input {
 	}
 
 	bool Translator::HandleEventFrom(const SDL_Event &event, const bool synthetic) {
+		const size_t before = PadOf(event);
+		const bool handled = Translate(event, synthetic);
+		// A pad that has just left is still at the place it had.
+		const size_t pad = before != scene::MAX_CONTROLLERS ? before : PadOf(event);
+		Adapter.Observe(event, synthetic, pad, ControllerCurrent);
+		return handled;
+	}
+
+	size_t Translator::PadOf(const SDL_Event &event) const {
+		// Every pad event begins with the same three fields.
+		const bool joystick =
+			event.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && event.type <= SDL_EVENT_JOYSTICK_UPDATE_COMPLETE;
+		const bool gamepad = event.type >= SDL_EVENT_GAMEPAD_AXIS_MOTION &&
+							 event.type <= SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED;
+		if ((!joystick && !gamepad) || event.jdevice.which == 0) return scene::MAX_CONTROLLERS;
+		const auto *found = std::ranges::find(ControllerIds, event.jdevice.which);
+		return static_cast<size_t>(found - std::begin(ControllerIds));
+	}
+
+	bool Translator::Translate(const SDL_Event &event, const bool synthetic) {
 		auto findSlot = [this](uint32_t id) -> size_t {
 			for (size_t index = 0; index < scene::MAX_CONTROLLERS; index++) {
 				if (ControllerIds[index] == id) {
@@ -783,6 +792,9 @@ namespace engine::input {
 		case SDL_EVENT_FINGER_MOTION:
 		case SDL_EVENT_FINGER_UP:
 		case SDL_EVENT_FINGER_CANCELED:
+			// A pen is the pointer and a device of its own. As a finger too it would
+			// press everything twice.
+			if (event.tfinger.touchID == SDL_PEN_TOUCHID) return false;
 			return HandleFinger(event.tfinger, event.type, synthetic);
 
 		case SDL_EVENT_WINDOW_FOCUS_GAINED:
@@ -826,6 +838,7 @@ namespace engine::input {
 		for (size_t slot = 0; slot < Contacts.size(); slot++) {
 			if (Contacts[slot].Active) EndTouch(slot, Contacts[slot].Position, TouchNanoseconds, true);
 		}
+		Adapter.ReleaseAll();
 		PhysicalKeys = {};
 		SyntheticKeys = {};
 		PhysicalButtons = 0;
@@ -858,6 +871,7 @@ namespace engine::input {
 			if (Contacts[slot].Active && Contacts[slot].Synthetic)
 				EndTouch(slot, Contacts[slot].Position, TouchNanoseconds, true);
 		}
+		Adapter.CancelSynthetic();
 		SyntheticKeys = {};
 		SyntheticButtons = 0;
 		Current.Down = PhysicalKeys;
@@ -1014,6 +1028,8 @@ namespace engine::input {
 		ended.Delta = delta;
 		ended.StartPosition = contact.Start;
 		ended.Contact = contact.Contact;
+		// A palm, a call or a lost focus: no finger chose to lift, so nothing is a gesture.
+		if (cancelled) ended.Fingers = 0;
 		TouchCurrent.Push(ended);
 
 		// A lift stamped earlier than the landing took no time at all.

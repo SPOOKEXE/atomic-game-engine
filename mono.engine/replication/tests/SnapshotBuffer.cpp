@@ -998,7 +998,7 @@ TEST_CASE(
 	LossSettings toClient;
 	toClient.Reorder = {12, 13, 24, 31, 47, 52, 66, 71, 88, 93};
 	toClient.Duplicate = {15, 27, 39, 58, 74, 91};
-	toClient.LossChance = 0.05f;
+	toClient.Inbound.LossChance = 0.05f;
 	toClient.Seed = 0x5eed'0011u;
 
 	Wire wire({}, {}, toClient);

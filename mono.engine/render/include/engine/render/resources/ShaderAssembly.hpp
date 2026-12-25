@@ -22,6 +22,8 @@
 //                    surface draws through, shadows included
 //   engine/look      noise, tiles, shells and sprites in the part's own space, for
 //                    a script whose Vertex calls `PassObjectSpace`
+//   engine/ground    GroundMaterial: ground of up to four materials at a point, read from two
+//                    texture arrays, three sided and without visible repeats
 //   engine/rain      RainExposure, RainRate, RainDirection and Lagarde's ripples
 //   engine/wet       ApplyWetness, standing water and the part's `SurfaceWetness`
 //                    state (brings engine/rain)
@@ -30,6 +32,9 @@
 // The rain three are included only when asked, since each declares a sampler.
 //   engine/wrinkle   folds shaded from a Tension channel (`WrinkleHeight`,
 //                    `WrinkleNormal`, `TensionAxis`, `TensionDebugColour`)
+//
+// Whatever way the engine stores depth, a script's `gl_FragCoord.z` and `gl_FragDepth` are
+// 0 at the near plane and 1 at the far one.
 //
 // Text in, text out: nothing here touches a device or a store.
 //

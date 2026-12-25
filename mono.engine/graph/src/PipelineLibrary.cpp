@@ -4,6 +4,7 @@
 // a kind of its own.
 
 #include <engine/core/Assert.hpp>
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 
 #include <algorithm>
@@ -129,7 +130,64 @@ writes "object-ids" "object-ids"
 writes "semantic-ids" "semantic-ids"
 writes "part-ids" "part-ids"
 writes "depth" "depth"
+node "terrain" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "depth" "depth"
+reads "mesh-uv" "mesh-uv"
+reads "object-ids" "object-ids"
+reads "semantic-ids" "semantic-ids"
+reads "part-ids" "part-ids"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+writes "mesh-uv" "mesh-uv"
+writes "object-ids" "object-ids"
+writes "semantic-ids" "semantic-ids"
+writes "part-ids" "part-ids"
+writes "depth" "depth"
 node "foliage" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "depth" "depth"
+reads "mesh-uv" "mesh-uv"
+reads "object-ids" "object-ids"
+reads "semantic-ids" "semantic-ids"
+reads "part-ids" "part-ids"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+writes "mesh-uv" "mesh-uv"
+writes "object-ids" "object-ids"
+writes "semantic-ids" "semantic-ids"
+writes "part-ids" "part-ids"
+writes "depth" "depth"
+node "impostors" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "depth" "depth"
+reads "mesh-uv" "mesh-uv"
+reads "object-ids" "object-ids"
+reads "semantic-ids" "semantic-ids"
+reads "part-ids" "part-ids"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+writes "mesh-uv" "mesh-uv"
+writes "object-ids" "object-ids"
+writes "semantic-ids" "semantic-ids"
+writes "part-ids" "part-ids"
+writes "depth" "depth"
+node "particle-meshes" view
 reads "albedo" "albedo"
 reads "normal" "normal"
 reads "material" "material"
@@ -159,6 +217,51 @@ enable "depth-peel" no
 node "depth-linearise" view
 reads "depth" "depth"
 writes "linear-depth" "linear"
+node "decals" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "linear-depth"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "albedo" "albedo"
+writes "normal" "normal"
+writes "material" "material"
+writes "emissive" "emissive"
+parameter "camera-budget" "gbuffer" "recursion.camera.budget"
+parameter "camera-scale" "gbuffer" "recursion.camera.scale"
+parameter "camera-graph" "gbuffer" "recursion.camera.graph"
+)"},
+
+			{"engine.image", R"(renderpipeline 4
+resource "colour" colour RGBA16F
+resource "linear-depth" colour R32F
+input "colour"
+input "linear-depth"
+output "result"
+node "shader-lenses" view
+reads "colour" "colour"
+reads "linear-depth" "depth"
+writes "lens-b" "colour"
+writes "lens-scratch" "scratch"
+node "dof" view
+reads "lens-b" "colour"
+reads "linear-depth" "depth"
+writes "dof" "colour"
+node "god-rays" view
+reads "dof" "colour"
+reads "linear-depth" "depth"
+writes "god-rays" "colour"
+node "bloom" view
+reads "god-rays" "source"
+writes "bloom" "bloom"
+resource "result" colour RGBA8_SRGB
+node "tonemap" view
+reads "god-rays" "colour"
+reads "bloom" "bloom"
+writes "result" "colour"
 )"},
 
 			{"engine.lighting", R"(renderpipeline 4
@@ -312,6 +415,121 @@ writes "lit" "colour"
 set "stage" "lighting"
 )"},
 
+			// The whole picture from paths. Its screen motion goes out as well, for the
+			// upscaler to use again.
+			{"engine.lighting.paths", R"(renderpipeline 4
+resource "albedo" colour RGBA8_SRGB
+resource "normal" colour RGB10A2
+resource "material" colour RGBA8
+resource "emissive" colour RGBA16F
+resource "linear-depth" colour R32F
+resource "depth" depth D24S8
+resource "ordered-entities" entities R8
+resource "lod-instances" buffer R8
+resource "shadow" depth D32F
+resource "environment-clouds" texture RGBA16F
+input "albedo"
+input "normal"
+input "material"
+input "emissive"
+input "linear-depth"
+input "depth"
+input "ordered-entities"
+input "lod-instances"
+input "shadow" optional
+input "environment-clouds" optional
+output "lit"
+output "velocity"
+node "velocity" view
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "velocity" "velocity"
+node "path-trace" view
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "material" "material"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+reads "velocity" "velocity"
+reads "environment-clouds" "environment"
+reads "shadow" "shadow"
+writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
+)"},
+
+			// The same surfaces as `engine.lighting`, with rays for the sun's shadow, the
+			// light between surfaces and the reflections. The shadow map is what a
+			// device that cannot trace falls back on.
+			{"engine.lighting.rays", R"(renderpipeline 4
+resource "albedo" colour RGBA8_SRGB
+resource "normal" colour RGB10A2
+resource "material" colour RGBA8
+resource "emissive" colour RGBA16F
+resource "linear-depth" colour R32F
+resource "depth" depth D24S8
+resource "ordered-entities" entities R8
+resource "lod-instances" buffer R8
+resource "shadow" depth D32F
+resource "weather-shadow" texture RGBA16F
+resource "environment-clouds" texture RGBA16F
+input "albedo"
+input "normal"
+input "material"
+input "emissive"
+input "linear-depth"
+input "depth"
+input "ordered-entities"
+input "lod-instances"
+input "shadow" optional
+input "weather-shadow" optional
+input "environment-clouds" optional
+output "lit"
+output "velocity"
+node "velocity" view
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "velocity" "velocity"
+node "ray-trace" view
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "material" "material"
+reads "albedo" "albedo"
+reads "velocity" "velocity"
+reads "environment-clouds" "environment"
+writes "ray-visibility" "visibility"
+writes "ray-bounce" "bounce"
+writes "ray-reflections" "reflections"
+node "deferred-lighting" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "depth"
+reads "shadow" "shadow"
+reads "weather-shadow" "weather-shadow"
+reads "ray-visibility" "ray-visibility"
+reads "ray-bounce" "ray-bounce"
+reads "ray-reflections" "ray-reflections"
+writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
+)"},
+
 			{"engine.output", R"(renderpipeline 4
 resource "colour" colour RGBA8_SRGB
 input "colour"
@@ -334,6 +552,8 @@ reads "composed-image" "image"
 
 			// Adornments draw in place on the display image, so no tone or temporal pass
 			// sees them.
+			// `engine.image` with the adornments over it, as frames wired it before the two
+			// were layers of their own.
 			{"engine.post", R"(renderpipeline 4
 resource "colour" colour RGBA16F
 resource "linear-depth" colour R32F
@@ -342,27 +562,11 @@ input "colour"
 input "linear-depth"
 input "depth" optional
 output "result"
-node "shader-lenses" view
-reads "colour" "colour"
-reads "linear-depth" "depth"
-writes "lens-b" "colour"
-writes "lens-scratch" "scratch"
-node "dof" view
-reads "lens-b" "colour"
-reads "linear-depth" "depth"
-writes "dof" "colour"
-node "god-rays" view
-reads "dof" "colour"
-reads "linear-depth" "depth"
-writes "god-rays" "colour"
-node "bloom" view
-reads "god-rays" "source"
-writes "bloom" "bloom"
-resource "result" colour RGBA8_SRGB
-node "tonemap" view
-reads "god-rays" "colour"
-reads "bloom" "bloom"
-writes "result" "colour"
+node "image" "composite" view
+set "graph" "engine.image"
+reads "colour"
+reads "linear-depth"
+writes "result"
 node "adornments" view
 reads "result" "colour"
 reads "depth" "depth"
@@ -375,11 +579,13 @@ resource "shadow" depth D32F
 resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
 resource "local-shadows" depth D32F
+resource "environment-clouds" texture RGBA16F
 input "world-entities"
 input "shadow" optional
 input "ordered-entities"
 input "lod-instances"
 input "local-shadows" optional
+input "environment-clouds" optional
 output "mirror-views"
 resource "mirror-views" colour RGBA16F external=yes
 node "surface-capture" view
@@ -388,7 +594,14 @@ reads "shadow" "shadow"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 reads "local-shadows" "local-shadows"
+reads "environment-clouds" "environment"
 writes "mirror-views" "surface"
+parameter "mirror-depth" "surface-capture" "recursion.mirror.depth"
+parameter "mirror-budget" "surface-capture" "recursion.mirror.budget"
+parameter "mirror-scale" "surface-capture" "recursion.mirror.scale"
+parameter "portal-depth" "surface-capture" "recursion.portal.depth"
+parameter "portal-budget" "surface-capture" "recursion.portal.budget"
+parameter "portal-scale" "surface-capture" "recursion.portal.scale"
 )"},
 
 			{"engine.scene", R"(renderpipeline 4
@@ -450,12 +663,17 @@ reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 reads "local-shadows" "local-shadows"
+reads "linear-depth" "linear-depth"
 writes "display" "colour"
 node "highlights" view
 reads "display" "colour"
 reads "depth" "depth"
 reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
+writes "display" "colour"
+node "water-underwater" view
+reads "display" "colour"
+reads "linear-depth" "linear-depth"
 writes "display" "colour"
 node "transparent-passes" "authored-passes" view
 reads "display" "colour"
@@ -469,6 +687,41 @@ node "wormholes" view
 reads "display" "colour"
 reads "linear-depth" "depth"
 reads "environment-clouds" "environment"
+writes "result" "colour"
+parameter "doorway-depth" "wormholes" "recursion.doorway.depth"
+parameter "doorway-budget" "wormholes" "recursion.doorway.budget"
+parameter "doorway-scale" "wormholes" "recursion.doorway.scale"
+parameter "doorway-graph" "wormholes" "recursion.doorway.graph"
+)"},
+
+			// A scene drawn small, built back up to the view's size. `opaque` is the
+			// scene before anything translucent went over it, which is how the
+			// upscaler tells a smoke trail from a surface.
+			{"engine.upscale", R"(renderpipeline 4
+resource "colour" colour RGBA16F
+resource "opaque" colour RGBA16F
+resource "depth" depth D24S8
+resource "mark" colour R8
+resource "ordered-entities" entities R8
+resource "lod-instances" buffer R8
+input "colour"
+input "opaque" optional
+input "mark" optional
+input "depth"
+input "ordered-entities"
+input "lod-instances"
+output "result"
+node "velocity" view
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "velocity" "velocity"
+node "upscale" view
+reads "colour" "source"
+reads "depth" "depth"
+reads "velocity" "velocity"
+reads "opaque" "opaque"
+reads "mark" "mark"
 writes "result" "colour"
 )"},
 
@@ -503,6 +756,39 @@ node "select-lod" view
 reads "view-instances" "instances"
 reads "view-camera" "camera"
 writes "lod-instances" "instances"
+parameter "snap" "camera" "snap"
+parameter "sort" "order-draw" "sort"
+)"},
+
+			// Draws over the lit scene, its depth and its linear depth in place, so
+			// sky, fog, particles and lenses after it see the surface as a solid.
+			{"engine.water", R"(renderpipeline 4
+resource "lit" colour RGBA16F
+resource "depth" depth D24S8
+resource "linear-depth" colour R32F
+resource "environment-clouds" texture RGBA16F
+resource "shadow" depth D32F
+resource "water-cells" buffer R8
+input "lit"
+input "depth"
+input "linear-depth"
+input "environment-clouds" optional
+input "shadow" optional
+output "lit"
+output "depth"
+output "linear-depth"
+node "water-simulate" view
+writes "water-cells" "cells"
+node "water-surface" view
+reads "lit" "colour"
+reads "depth" "depth"
+reads "linear-depth" "linear-depth"
+reads "environment-clouds" "environment"
+reads "shadow" "shadow"
+reads "water-cells" "cells"
+writes "lit" "colour"
+writes "depth" "depth"
+writes "linear-depth" "linear-depth"
 )"},
 
 			{"engine.weather", R"(renderpipeline 4
@@ -626,6 +912,7 @@ reads "shadow"
 reads "ordered-entities"
 reads "lod-instances"
 reads "local-shadows"
+reads "environment-clouds"
 writes "mirror-views"
 node "geometry" "composite" view
 set "graph" "engine.geometry"
@@ -661,6 +948,38 @@ writes "lit"
 writes "occlusion"
 )";
 
+		constexpr const char *WATER_PART = R"(node "water" "composite" view
+set "graph" "engine.water"
+reads "lit"
+reads "depth"
+reads "linear-depth"
+reads "environment-clouds"
+reads "shadow"
+writes "lit"
+writes "depth"
+writes "linear-depth"
+)";
+
+		// What an upscaler is told of the water, over the motion drawn before.
+		constexpr const char *WATER_MOTION_PART = R"(node "water-motion" view
+reads "linear-depth" "linear-depth"
+reads "velocity" "velocity"
+writes "water-mark" "mark"
+writes "velocity" "velocity"
+)";
+
+		// For a document that has no compute pass to draw the sky image with.
+		constexpr const char *WATER_PART_WITHOUT_SKY = R"(node "water" "composite" view
+set "graph" "engine.water"
+reads "lit"
+reads "depth"
+reads "linear-depth"
+reads "shadow"
+writes "lit"
+writes "depth"
+writes "linear-depth"
+)";
+
 		constexpr const char *FINISHING_PARTS = R"(node "atmosphere" "composite" view
 set "graph" "engine.atmosphere"
 reads "lit" "colour"
@@ -688,16 +1007,77 @@ reads "emissive"
 writes "wormholed" "result"
 )";
 
+		// After the solid world and its water.
+		constexpr const char *VELOCITY_PART = R"(node "velocity" view
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "velocity" "velocity"
+)";
+
 		constexpr const char *POST_AND_OUTPUT = R"(node "post" "composite" view
-set "graph" "engine.post"
+set "graph" "engine.image"
 reads "wormholed" "colour"
 reads "linear-depth"
-reads "depth"
 writes "tonemapped" "result"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
 node "output" "composite" frame
 set "graph" "engine.output"
 reads "tonemapped" "colour"
 writes "composed-image"
+)";
+
+		constexpr const char *UPSCALED_POST_AND_OUTPUT = R"(node "post" "composite" view
+set "graph" "engine.image"
+reads "upscaled" "colour"
+reads "linear-depth"
+writes "tonemapped" "result"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
+node "output" "composite" frame
+set "graph" "engine.output"
+reads "tonemapped" "colour"
+writes "composed-image"
+)";
+
+		constexpr const char *TRACED_LIGHTING_READS = R"(reads "albedo"
+reads "normal"
+reads "material"
+reads "emissive"
+reads "linear-depth"
+reads "depth"
+reads "ordered-entities"
+reads "lod-instances"
+reads "environment-clouds"
+)";
+
+		constexpr const char *RAY_LIGHTING_PART = R"(reads "shadow"
+reads "weather-shadow"
+writes "lit"
+writes "velocity"
+)";
+
+		// What the paths light is a storage image, so it is kept apart from the lit
+		// target the raster passes share.
+		constexpr const char *PATH_LIGHTING_PART = R"(reads "shadow"
+writes "path-lit" "lit"
+writes "velocity"
+)";
+
+		// The scene so far is `wormholed`, drawn small, and `upscaled` at full size.
+		constexpr const char *UPSCALE_PART = R"(node "upscale" view
+reads "wormholed" "source"
+reads "depth" "depth"
+reads "velocity" "velocity"
+reads "volume-lit" "opaque"
+reads "water-mark" "mark"
+writes "upscaled" "colour"
+set "method" "fsr2"
 )";
 
 		std::string Line(const char *word, std::string_view name, std::string_view port) {
@@ -716,10 +1096,377 @@ writes "composed-image"
 	}
 
 	PipelineDocument DefaultPbrDocument() {
-		static const PipelineDocument document = Parsed(
-			std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + FINISHING_PARTS + POST_AND_OUTPUT
-		);
+		static const PipelineDocument document = [] {
+			PipelineDocument frame = Parsed(
+				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + WATER_PART + FINISHING_PARTS +
+				POST_AND_OUTPUT
+			);
+			const bool layered = StateDefaultLayers(frame);
+			ENGINE_ASSERT(layered);
+			static_cast<void>(layered);
+			return frame;
+		}();
 		return document;
+	}
+
+	namespace {
+		// The opaque world of a flat picture: one level of light, with no shadow maps,
+		// ambient occlusion, reflections, fog or weather to pay for. A mirror is a plain
+		// pane there, which `mirror-overlay` draws. From the sky on, every pass draws into
+		// one image, because nothing here needs the picture from before it.
+		constexpr const char *FLAT_FRAME = R"(renderpipeline 4
+layer "prepare"
+node "scene" "composite" world
+set "graph" "engine.scene"
+writes "world-entities"
+writes "resident-meshes"
+node "visibility" "composite" view
+set "graph" "engine.visibility"
+set "snap" "yes"
+reads "resident-meshes"
+writes "ordered-entities"
+writes "lod-instances"
+layer "world-opaque" "" "lit"
+node "geometry" "composite" view
+set "graph" "engine.geometry"
+reads "ordered-entities"
+reads "lod-instances"
+writes "albedo"
+writes "normal"
+writes "material"
+writes "emissive"
+writes "depth"
+writes "linear-depth"
+node "deferred-lighting" view
+reads "albedo" "albedo"
+reads "normal" "normal"
+reads "material" "material"
+reads "emissive" "emissive"
+reads "linear-depth" "depth"
+writes "lit" "colour"
+node "lighting-passes" "authored-passes" view
+reads "lit" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "lit" "colour"
+set "stage" "lighting"
+node "water" "composite" view
+set "graph" "engine.water"
+reads "lit"
+reads "depth"
+reads "linear-depth"
+writes "lit"
+writes "depth"
+writes "linear-depth"
+layer "background" "lit" "display"
+node "sky" view
+reads "lit" "colour"
+reads "depth" "depth"
+writes "display" "colour"
+layer "world-transparent" "display" "display"
+node "mirror-overlay" view
+reads "display" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
+node "transparent" view
+reads "display" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+reads "linear-depth" "linear-depth"
+writes "display" "colour"
+node "highlights" view
+reads "display" "colour"
+reads "depth" "depth"
+reads "ordered-entities" "entities"
+reads "lod-instances" "instances"
+writes "display" "colour"
+node "transparent-passes" "authored-passes" view
+reads "display" "colour"
+reads "linear-depth" "depth"
+reads "normal" "normal"
+reads "albedo" "albedo"
+reads "emissive" "emissive"
+writes "display" "colour"
+set "stage" "transparent"
+layer "post" "display" "tonemapped"
+node "bloom" view
+reads "display" "source"
+writes "bloom" "bloom"
+resource "tonemapped" colour RGBA8_SRGB
+node "tonemap" view
+reads "display" "colour"
+reads "bloom" "bloom"
+writes "tonemapped" "colour"
+layer "world-overlay" "tonemapped" "tonemapped"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
+layer "interface" "tonemapped" "composed-image"
+node "output" "composite" frame
+set "graph" "engine.output"
+reads "tonemapped" "colour"
+writes "composed-image"
+)";
+
+		// The frame of a world seen with parallel rays, from any side.
+		//
+		// The default frame without the passes that follow rays out from one eye: cloud
+		// volumes, and with them their shadow map, depth of field and shafts of light.
+		PipelineDocument ParallelFrame(bool snap) {
+			std::string text = std::string(WORLD_PARTS) + R"(node "environment" "composite" world
+set "graph" "engine.environment"
+writes "environment-clouds"
+node "visibility" "composite" view
+set "graph" "engine.visibility"
+)" + (snap ? "set \"snap\" \"yes\"\n" : "") +
+							   R"(reads "resident-meshes"
+writes "ordered-entities"
+writes "view-instances"
+writes "lod-instances"
+resource "local-shadows" depth D32F external=yes
+node "local-shadows" view
+reads "world-entities" "entities"
+reads "view-instances" "instances"
+writes "local-shadows" "atlas"
+node "reflections" "composite" view
+set "graph" "engine.reflections"
+reads "world-entities"
+reads "shadow"
+reads "ordered-entities"
+reads "lod-instances"
+reads "local-shadows"
+reads "environment-clouds"
+writes "mirror-views"
+layer "world-opaque" "" "lit"
+node "geometry" "composite" view
+set "graph" "engine.geometry"
+reads "shadow"
+reads "rain-exposure"
+reads "surface-wetness"
+reads "ordered-entities"
+reads "lod-instances"
+writes "albedo"
+writes "normal"
+writes "material"
+writes "emissive"
+writes "depth"
+writes "linear-depth"
+node "lighting" "composite" view
+set "graph" "engine.lighting"
+reads "albedo"
+reads "normal"
+reads "material"
+reads "emissive"
+reads "linear-depth"
+reads "shadow"
+reads "environment-clouds"
+reads "rain-exposure"
+writes "lit"
+writes "occlusion"
+)" + WATER_PART + R"(layer "background" "lit" "volume-lit"
+node "sky" view
+reads "lit" "colour"
+reads "depth" "depth"
+reads "environment-clouds" "environment"
+writes "sky-lit" "colour"
+node "fog" view
+reads "sky-lit" "colour"
+reads "depth" "depth"
+reads "local-shadows" "local-shadows"
+writes "volume-lit" "colour"
+layer "world-transparent" "volume-lit" "wormholed"
+node "translucency" "composite" view
+set "graph" "engine.translucency"
+reads "volume-lit" "colour"
+reads "depth"
+reads "linear-depth"
+reads "mirror-views"
+reads "ordered-entities"
+reads "lod-instances"
+reads "environment-clouds"
+reads "local-shadows"
+reads "normal"
+reads "albedo"
+reads "emissive"
+writes "wormholed" "result"
+layer "post" "wormholed" "tonemapped"
+node "shader-lenses" view
+reads "wormholed" "colour"
+reads "linear-depth" "depth"
+writes "lens-b" "colour"
+writes "lens-scratch" "scratch"
+node "bloom" view
+reads "lens-b" "source"
+writes "bloom" "bloom"
+resource "tonemapped" colour RGBA8_SRGB
+node "tonemap" view
+reads "lens-b" "colour"
+reads "bloom" "bloom"
+writes "tonemapped" "colour"
+layer "world-overlay" "tonemapped" "tonemapped"
+node "adornments" view
+reads "tonemapped" "colour"
+reads "depth" "depth"
+writes "tonemapped" "colour"
+layer "interface" "tonemapped" "composed-image"
+node "output" "composite" frame
+set "graph" "engine.output"
+reads "tonemapped" "colour"
+writes "composed-image"
+)";
+			text.insert(text.find('\n') + 1, "layer \"prepare\"\n");
+			return Parsed(text);
+		}
+
+		// A frame that draws its world small, with the layers the other frames have and one
+		// of its own, `upscale`, where the picture gets the view's size.
+		//
+		// @param lit The image its light makes.
+		PipelineDocument ScaledFrame(std::string text, std::string_view lit) {
+			const auto open = [&text](std::string_view before, const std::string &layer) {
+				const size_t at = text.find(before);
+				ENGINE_ASSERT(at != std::string::npos);
+				text.insert(at, "layer " + layer + "\n");
+			};
+			const std::string quoted = "\"" + std::string(lit) + "\"";
+			open("node \"scene\" ", "\"prepare\"");
+			open("node \"geometry\" ", "\"world-opaque\" \"\" " + quoted);
+			open("node \"atmosphere\" ", "\"background\" " + quoted + " \"volume-lit\"");
+			open("node \"translucency\" ", "\"world-transparent\" \"volume-lit\" \"wormholed\"");
+			// The raster frame draws its motion there, and the others have theirs from the light.
+			const bool raster = text.find("node \"velocity\" ") != std::string::npos;
+			open(
+				raster ? "node \"velocity\" " : "node \"upscale\" ", "\"upscale\" \"wormholed\" \"upscaled\""
+			);
+			open("node \"post\" ", "\"post\" \"upscaled\" \"tonemapped\"");
+			open("node \"adornments\" ", "\"world-overlay\" \"tonemapped\" \"tonemapped\"");
+			open("node \"output\" ", "\"interface\" \"tonemapped\" \"composed-image\"");
+			return Parsed(text);
+		}
+
+		// The default frame's passes at a part of the size, brought up to the whole.
+		PipelineDocument UpscaledFrame() {
+			return ScaledFrame(
+				std::string(WORLD_PARTS) + GEOMETRY_PARTS + LIGHTING_PART + WATER_PART + FINISHING_PARTS +
+					VELOCITY_PART + WATER_MOTION_PART + UPSCALE_PART + UPSCALED_POST_AND_OUTPUT,
+				"lit"
+			);
+		}
+
+		// The same with rays for part of the light.
+		//
+		// @param geometry What draws the surfaces, `GEOMETRY_PARTS` or `LighterCameras`.
+		// @param rays     Lines that set the `ray-trace` node.
+		// @param upscale  And the upscaler.
+		PipelineDocument RayTracedFrame(const std::string &geometry, const char *rays, const char *upscale) {
+			return ScaledFrame(
+				std::string(WORLD_PARTS) + geometry +
+					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.rays\"\n" + rays +
+					TRACED_LIGHTING_READS + RAY_LIGHTING_PART + WATER_PART + WATER_MOTION_PART +
+					FINISHING_PARTS + UPSCALE_PART + upscale + UPSCALED_POST_AND_OUTPUT,
+				"lit"
+			);
+		}
+
+		// A camera whose picture hangs in the world gets the lighter frame, in time and in
+		// memory: each keeps a history of its own.
+		std::string LighterCameras() {
+			std::string parts = GEOMETRY_PARTS;
+			constexpr std::string_view GEOMETRY = "set \"graph\" \"engine.geometry\"\n";
+			parts.insert(
+				parts.find(GEOMETRY) + GEOMETRY.size(), "set \"camera-graph\" \"Ray Traced Performance\"\n"
+			);
+			return parts;
+		}
+
+		// And with paths for all of it.
+		PipelineDocument PathTracedFrame() {
+			// What the paths lit goes where the raster frames have `lit`.
+			std::string finishing = std::string(WATER_PART) + WATER_MOTION_PART + FINISHING_PARTS;
+			for (const auto &[raster, paths] : {
+					 std::pair<std::string_view, std::string_view>{
+						 "reads \"lit\"\n", "reads \"path-lit\" \"lit\"\n"
+					 },
+					 {"writes \"lit\"\n", "writes \"path-lit\" \"lit\"\n"},
+					 {"reads \"lit\" \"colour\"\n", "reads \"path-lit\" \"colour\"\n"},
+				 }) {
+				const size_t at = finishing.find(raster);
+				ENGINE_ASSERT(at != std::string::npos);
+				finishing.replace(at, raster.size(), paths);
+			}
+			return ScaledFrame(
+				std::string(WORLD_PARTS) + LighterCameras() +
+					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.paths\"\n"
+					"set \"bounces\" \"5\" \"path-trace\"\n" +
+					TRACED_LIGHTING_READS + PATH_LIGHTING_PART + finishing + UPSCALE_PART +
+					UPSCALED_POST_AND_OUTPUT,
+				"path-lit"
+			);
+		}
+
+		// Sorted by name, which is the order `BuiltinFrames` promises.
+		const BuiltinLibrary &Frames() {
+			static const BuiltinLibrary library{
+				{core::Name("Default 2D"),
+				 core::Name("Default Orthographic"),
+				 core::Name("Default PBR"),
+				 core::Name("Default Pseudo 3D"),
+				 core::Name("Path Traced"),
+				 core::Name("Raster Upscaled"),
+				 core::Name("Ray Traced Performance"),
+				 core::Name("Ray Traced Quality")},
+				{Parsed(FLAT_FRAME),
+				 ParallelFrame(false),
+				 DefaultPbrDocument(),
+				 ParallelFrame(true),
+				 PathTracedFrame(),
+				 UpscaledFrame(),
+				 RayTracedFrame(
+					 GEOMETRY_PARTS,
+					 "set \"shadows\" \"full\" \"ray-trace\"\n"
+					 "set \"indirect\" \"quarter\" \"ray-trace\"\n"
+					 "set \"bounces\" \"4\" \"ray-trace\"\n"
+					 "set \"reflections\" \"half\" \"ray-trace\"\n",
+					 "set \"scale\" \"0.5\"\n"
+				 ),
+				 RayTracedFrame(
+					 LighterCameras(),
+					 "set \"shadows\" \"full\" \"ray-trace\"\n"
+					 "set \"indirect\" \"half\" \"ray-trace\"\n"
+					 "set \"reflections\" \"full\" \"ray-trace\"\n"
+					 "set \"bounces\" \"4\" \"ray-trace\"\n",
+					 "set \"scale\" \"0.75\"\n"
+				 )},
+			};
+			return library;
+		}
+	}
+
+	std::span<const core::Name> BuiltinFrames() {
+		return Frames().Names;
+	}
+
+	const PipelineDocument *BuiltinFrame(core::Name name) {
+		const BuiltinLibrary &library = Frames();
+		const auto found = std::find(library.Names.begin(), library.Names.end(), name);
+		return found == library.Names.end() ? nullptr : &library.Documents[found - library.Names.begin()];
+	}
+
+	const PipelineDocument *BuiltinDocument(core::Name name) {
+		const PipelineDocument *subgraph = BuiltinSubgraph(name);
+		return subgraph != nullptr ? subgraph : BuiltinFrame(name);
+	}
+
+	const PipelineDocument *FindFrame(const PipelineSet &set, core::Name name) {
+		const PipelineDocument *held = name.IsValid() ? set.Find(name) : nullptr;
+		if (held == nullptr) held = BuiltinFrame(name);
+		return held == nullptr || IsSubgraph(*held) ? nullptr : held;
 	}
 
 	PipelineDocument DefaultWorldHdrDocument() {
@@ -763,6 +1510,7 @@ writes "local-light-shadow-visibility-2"
 writes "local-light-response-3"
 writes "local-light-shadow-visibility-3"
 )";
+			text += WATER_PART;
 			text += FINISHING_PARTS;
 			text += POST_AND_OUTPUT;
 
@@ -1071,7 +1819,7 @@ reads "albedo" "albedo"
 reads "emissive" "emissive"
 writes "lit" "colour"
 set "stage" "lighting"
-node "sky" view
+)" + WATER_PART_WITHOUT_SKY + R"(node "sky" view
 reads "lit" "colour"
 reads "depth" "depth"
 writes "sky-lit" "colour"

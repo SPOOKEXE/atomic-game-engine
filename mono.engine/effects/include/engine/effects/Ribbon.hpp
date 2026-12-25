@@ -249,6 +249,10 @@ namespace engine::effects {
 
 		// How many points are recorded, up to `TRAIL_POINTS`.
 		uint32_t Recorded = 0;
+
+		// The cuts of the parts it hangs on, together, when the newest point was
+		// recorded. Points from before another cut are of another place.
+		uint32_t Cuts = 0;
 	};
 
 	// An image projected over one face of its parent BasePart.

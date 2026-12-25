@@ -2,6 +2,7 @@
 
 #include "RenderTypes.hpp"
 
+#include <algorithm>
 #include <array>
 #include <spirv_cross.hpp>
 
@@ -28,8 +29,9 @@ namespace engine::render {
 				return true;
 			}
 			const bool lights = binding == 1;
-			// Beams: the five portal fields, optionally followed by the three far
-			// sun cascade fields, so materials built before the cascade still load.
+			// Beams: the five portal fields, optionally followed by the three far sun
+			// cascade fields and then the two of the middle map, so materials built
+			// before either still load.
 			struct Field {
 				size_t Offset;
 				bool Matrix;
@@ -41,7 +43,7 @@ namespace engine::render {
 				Field{offsetof(LightUniforms, Direction), false, MAX_SCENE_LIGHTS},
 				Field{offsetof(LightUniforms, Count), false, 0},
 			};
-			const std::array<Field, 8> beamFields{
+			const std::array<Field, 10> beamFields{
 				Field{offsetof(BeamUniforms, Light), true, MAX_PORTAL_BEAMS},
 				Field{offsetof(BeamUniforms, Back), true, MAX_PORTAL_BEAMS},
 				Field{offsetof(BeamUniforms, Plane), false, MAX_PORTAL_BEAMS},
@@ -50,9 +52,12 @@ namespace engine::render {
 				Field{offsetof(BeamUniforms, SunFar), true, 0},
 				Field{offsetof(BeamUniforms, SunFarRegion), false, 0},
 				Field{offsetof(BeamUniforms, SunCascade), false, 0},
+				Field{offsetof(BeamUniforms, SunMiddle), true, 0},
+				Field{offsetof(BeamUniforms, SunMiddleRegion), false, 0},
 			};
 			const size_t members = block.member_types.size();
-			if (lights ? members != lightFields.size() : members != 5 && members != beamFields.size())
+			if (lights ? members != lightFields.size()
+					   : members != 5 && members != 8 && members != beamFields.size())
 				return false;
 			for (uint32_t index = 0; index < members; ++index) {
 				const Field &expected = lights ? lightFields[index] : beamFields[index];
@@ -76,6 +81,31 @@ namespace engine::render {
 			}
 			return true;
 		}
+
+		// Whether a storage buffer is the one a surface draw binds: the crowns of
+		// `crown-sky.glsl`, read and not written.
+		bool MaterialCrowns(const spirv_cross::Compiler &module, const spirv_cross::Resource &resource) {
+			if (module.get_decoration(resource.id, spv::DecorationDescriptorSet) != 2 ||
+				module.get_decoration(resource.id, spv::DecorationBinding) != 16 ||
+				!module.get_type(resource.type_id).array.empty() ||
+				!module.get_buffer_block_flags(resource.id).get(spv::DecorationNonWritable))
+				return false;
+			// `Window`, `Shape` and `Texels`.
+			const auto &block = module.get_type(resource.base_type_id);
+			if (block.member_types.size() != 3) return false;
+			for (uint32_t index = 0; index < 3; ++index) {
+				const auto &field = module.get_type(block.member_types[index]);
+				const auto kind = index == 1 ? spirv_cross::SPIRType::UInt : spirv_cross::SPIRType::Float;
+				if (field.basetype != kind || field.width != 32 || field.vecsize != 4 || field.columns != 1 ||
+					module.type_struct_member_offset(block, index) != index * 16)
+					return false;
+				if (index < 2 ? !field.array.empty()
+							  : field.array.size() != 1 || field.array[0] != 0 ||
+									module.type_struct_member_array_stride(block, index) != 16)
+					return false;
+			}
+			return true;
+		}
 	}
 	// Cooked binaries use the same admission as authoring, without compiling source at load time.
 	std::optional<std::string> AdmitMaterialSamplers(std::span<const uint32_t> spirv) {
@@ -91,7 +121,11 @@ namespace engine::render {
 			if (const auto failure = AdmitMaterialSamplers(InspectShaderCapabilities(spirv))) return failure;
 			const auto resources = module.get_shader_resources();
 			if (!resources.storage_images.empty()) return "material draw does not bind storage images";
-			if (!resources.storage_buffers.empty() || !resources.push_constant_buffers.empty())
+			const bool strange = std::ranges::any_of(
+				resources.storage_buffers,
+				[&module](const spirv_cross::Resource &buffer) { return !MaterialCrowns(module, buffer); }
+			);
+			if (strange || !resources.push_constant_buffers.empty())
 				return "material draw does not bind storage buffers or push constants";
 			if (!resources.subpass_inputs.empty()) return "material draw does not bind input attachments";
 			if (!resources.atomic_counters.empty()) return "material draw does not bind atomic counters";

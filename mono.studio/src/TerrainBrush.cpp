@@ -1,0 +1,92 @@
+#include "TerrainBrush.hpp"
+
+#include <engine/ecs/Store.hpp>
+#include <engine/physics/Broadphase.hpp>
+#include <engine/physics/Query.hpp>
+#include <engine/world/WorldOrigin.hpp>
+
+#include <algorithm>
+#include <array>
+
+namespace studio {
+	namespace {
+		using engine::core::Ray;
+		using engine::core::Vector3;
+		using engine::ecs::Store;
+	}
+
+	std::optional<BrushGround> SmoothGroundUnderRay(Store &store, const Ray &ray, float reach) {
+		if (!engine::scene::HasSmoothTerrain(store)) return std::nullopt;
+		const engine::scene::TerrainSnapshot ground =
+			engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never);
+		const engine::world::WorldPoint from = engine::world::WorldPointOf(store, ray.Origin);
+		std::array<double, 3> hit{};
+		if (!engine::scene::TerrainHit(ground, {from.X, from.Y, from.Z}, ray.Direction, reach, hit))
+			return std::nullopt;
+		// The way the distance grows is the way out of the ground.
+		const engine::scene::TerrainField field = ground.Field();
+		std::array<float, 3> slope{};
+		for (size_t axis = 0; axis < 3; ++axis) {
+			std::array<double, 3> low = hit, high = hit;
+			low[axis] -= ground.VoxelSize;
+			high[axis] += ground.VoxelSize;
+			slope[axis] =
+				engine::scene::TerrainDistanceAt(field, high) - engine::scene::TerrainDistanceAt(field, low);
+		}
+		const Vector3 out{slope[0], slope[1], slope[2]};
+		return BrushGround{
+			engine::world::LocalPositionOf(store, {hit[0], hit[1], hit[2]}),
+			out.Magnitude() > 1.0e-6f ? out.Unit() : Vector3{0.0f, 1.0f, 0.0f}
+		};
+	}
+
+	std::optional<BrushGround> GroundUnderRay(Store &store, const Ray &ray, float reach) {
+		engine::physics::SyncBroadphase(store);
+		const auto part = engine::physics::Raycast(store, ray, reach);
+		const auto ground = SmoothGroundUnderRay(store, ray, part ? part->Distance : reach);
+		if (ground) return ground;
+		return part ? std::optional(BrushGround{part->Position, part->Normal}) : std::nullopt;
+	}
+
+	bool DabTerrain(Store &store, const BrushGround &at, const TerrainBrushSettings &settings, float level) {
+		using engine::scene::TerrainEditKind;
+		if (!engine::scene::HasSmoothTerrain(store) || !(settings.Radius > 0.0f)) return false;
+		const float strength = std::clamp(settings.Strength, 0.0f, 1.0f);
+		engine::scene::TerrainEdit edit;
+		edit.Shape =
+			settings.Box ? engine::scene::TerrainBrushShape::Box : engine::scene::TerrainBrushShape::Ball;
+		edit.Extent = {settings.Radius, settings.Radius, settings.Radius};
+		Vector3 centre = at.Position;
+		switch (settings.Mode) {
+		// The shape is sunk so that only part of it is past the ground, and melts
+		// into it, so a drag makes a ridge and not a row of balls.
+		case TerrainBrushMode::Raise:
+			edit.Kind = TerrainEditKind::Add;
+			edit.Material = settings.Layer;
+			edit.Blend = settings.Radius * 0.5f * (1.0f - strength);
+			centre = centre - at.Normal * (settings.Radius * (1.0f - strength));
+			break;
+		case TerrainBrushMode::Dig:
+			edit.Kind = TerrainEditKind::Subtract;
+			edit.Blend = settings.Radius * 0.5f * (1.0f - strength);
+			centre = centre + at.Normal * (settings.Radius * (1.0f - strength));
+			break;
+		case TerrainBrushMode::Smooth:
+			edit.Kind = TerrainEditKind::Smooth;
+			edit.Strength = strength;
+			break;
+		case TerrainBrushMode::Flatten:
+			edit.Kind = TerrainEditKind::Flatten;
+			edit.Strength = strength;
+			centre.Y = level;
+			break;
+		case TerrainBrushMode::Paint:
+			edit.Kind = TerrainEditKind::Paint;
+			edit.Material = settings.Layer;
+			break;
+		}
+		const engine::world::WorldPoint place = engine::world::WorldPointOf(store, centre);
+		edit.Centre = {place.X, place.Y, place.Z};
+		return engine::scene::EditTerrain(store, edit);
+	}
+}

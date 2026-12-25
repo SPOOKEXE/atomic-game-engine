@@ -7,6 +7,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "pipeline/BlendSupport.hpp"
 #include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
@@ -15,6 +16,8 @@
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
+#include "terrain/TerrainDevice.hpp"
+#include "water/WaterGpu.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
@@ -146,6 +149,7 @@ namespace engine::render {
 			if (!Timestamps.Collect(slot, times, count)) {
 				continue;
 			}
+			if (count > 1) Pace.Took(VulkanTimestamps::Between(times, 0, count - 1) / 1.0e6);
 
 			for (const PassMarks &marks : PendingMarks[slot]) {
 				if (marks.Opened >= count || marks.Closed >= count) {
@@ -340,6 +344,10 @@ namespace engine::render {
 		Triangles += view.Triangles;
 		SurfaceInstances += view.SurfaceInstances;
 		SurfacePasses += view.SurfacePasses;
+		for (size_t depth = 0; depth < SurfacePassesByDepth.size(); ++depth) {
+			SurfacePassesByDepth[depth] += view.SurfacePassesByDepth[depth];
+			SurfacePixelsByDepth[depth] += view.SurfacePixelsByDepth[depth];
+		}
 		SurfaceAllocations += view.SurfaceAllocations;
 		SurfaceBudgetExceeded = SurfaceBudgetExceeded || view.SurfaceBudgetExceeded;
 		RibbonVertices += view.RibbonVertices;
@@ -762,7 +770,14 @@ namespace engine::render {
 		// texture.** The viewport's buffer is only ever a target, but the
 		// shadow map is sampled as well, and a second format for the shadow map
 		// would be a second thing that has to agree with the shadow pipeline.
+		//
+		// `MONO_DEPTH_FORMAT` set to `D24` or `D16` plays a device that has nothing finer.
+		const char *finest = std::getenv("MONO_DEPTH_FORMAT");
+		const bool coarse = finest != nullptr && std::string_view(finest) == "D16";
+		const bool middling = finest != nullptr && std::string_view(finest) == "D24";
 		State->DepthFormat = ChooseDepthFormat([&](SDL_GPUTextureFormat format) {
+			if (format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT && (coarse || middling)) return false;
+			if (format == SDL_GPU_TEXTUREFORMAT_D24_UNORM && coarse) return false;
 			return SDL_GPUTextureSupportsFormat(
 				State->Device,
 				format,
@@ -1013,14 +1028,21 @@ namespace engine::render {
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
 		State->WormholeCache.reset();
-		// Rain maps, wetness states, reflections, highlights and adornments, the
-		// same way and for the same reason.
+		// Rain maps, wetness states, water, reflections, masks, highlights, decals and
+		// adornments, the same way and for the same reason.
 		State->Rain.reset();
+		State->Water.reset();
 		State->Reflections.reset();
 		State->Highlights.reset();
+		State->Decals.reset();
+		State->RowMask.reset();
+		State->SunPicks.reset();
 		State->Adornments.reset();
-		State->HighlightMaskPipelines = {};
-		State->PackedHighlightMaskPipelines = {};
+		State->InstanceMaskPipelines = {};
+		State->PackedInstanceMaskPipelines = {};
+		State->Temporal.reset();
+		State->VelocityPipeline = {};
+		State->PackedVelocityPipeline = {};
 		if (State->SurfaceSampler) {
 			SDL_ReleaseGPUSampler(device, State->SurfaceSampler);
 		}
@@ -1105,10 +1127,14 @@ namespace engine::render {
 		if (State->FallbackTexture) {
 			gpu::ReleaseTexture(device, State->FallbackTexture);
 		}
+		if (State->NoCrowns) gpu::ReleaseBuffer(device, State->NoCrowns);
 		if (State->FallbackArrayTexture) gpu::ReleaseTexture(device, State->FallbackArrayTexture);
 		ReleaseRays(*State);
 		ReleaseBodies(*State);
 		ReleaseFoliage(*State);
+		ReleaseTerrain(*State);
+		ReleasePartImpostors(*State);
+		ReleaseImpostors(*State);
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->OverlayTexture) {
@@ -1205,9 +1231,13 @@ namespace engine::render {
 		const auto sameWorld = [world, name](const auto &resident) {
 			return resident.Id == world && resident.Name == name;
 		};
+		std::erase_if(State->EyeTracks, [&](const auto &track) {
+			return track.second.World == world && track.second.WorldName == name;
+		});
 		ForgetRays(*State, world, name);
 		ForgetBodies(*State, world, name);
 		ForgetFoliage(*State, world, name);
+		ForgetTerrain(*State, world, name);
 		for (Impl::InstanceWorld &resident : State->InstanceWorlds) {
 			if (!sameWorld(resident)) {
 				continue;
@@ -1231,6 +1261,7 @@ namespace engine::render {
 				  &pool.States,
 				  &pool.Work,
 				  &pool.EmitWork,
+				  &pool.Births,
 				  &pool.Params,
 				  &pool.Curves,
 				  &pool.EmitterRuntime,
@@ -1246,6 +1277,7 @@ namespace engine::render {
 				 {&pool.StateStaging,
 				  &pool.WorkStaging,
 				  &pool.EmitWorkStaging,
+				  &pool.BirthStaging,
 				  &pool.ParamStaging,
 				  &pool.CurveStaging,
 				  &pool.EmitterRuntimeStaging}) {

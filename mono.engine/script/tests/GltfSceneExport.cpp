@@ -389,6 +389,22 @@ TEST_CASE("glTF scene export captures exact built-in geometry and camera facts",
 		}
 	);
 	Identify(store, camera, "scene/camera");
+	const auto flat = store.Create();
+	store.Set(flat, engine::ecs::InstanceName{engine::core::Name("Plan")});
+	store.Set(flat, engine::scene::Transform{engine::core::CFrame({1, 2, 3})});
+	engine::scene::Camera plan;
+	plan.Projection = engine::scene::CameraProjection::Orthographic;
+	plan.OrthographicSize = 12.0f;
+	plan.ImageWidth = 200;
+	plan.ImageHeight = 100;
+	store.Set(flat, plan);
+	Identify(store, flat, "scene/plan");
+	const auto slanted = store.Create();
+	store.Set(slanted, engine::ecs::InstanceName{engine::core::Name("Slanted")});
+	store.Set(slanted, engine::scene::Transform{});
+	plan.Projection = engine::scene::CameraProjection::Oblique;
+	store.Set(slanted, plan);
+	Identify(store, slanted, "scene/slanted");
 
 	engine::script::GltfSceneExport exported;
 	std::string failure;
@@ -403,9 +419,17 @@ TEST_CASE("glTF scene export captures exact built-in geometry and camera facts",
 	CHECK(exported.Nodes[0].Scale.X == 4.0f);
 	CHECK(exported.Nodes[0].Scale.Y == 6.0f);
 	CHECK(exported.Nodes[0].Scale.Z == 8.0f);
-	REQUIRE(exported.Cameras.size() == 1);
+	REQUIRE(exported.Cameras.size() == 2);
 	CHECK(exported.Cameras[0].StableId == "scene/camera");
 	CHECK(exported.Cameras[0].NearPlaneMetres == 0.25f);
+	CHECK_FALSE(exported.Cameras[0].Orthographic);
+	CHECK(exported.Cameras[1].StableId == "scene/plan");
+	CHECK(exported.Cameras[1].Orthographic);
+	CHECK(exported.Cameras[1].HalfHeightMetres == 6.0f);
+	CHECK(exported.Cameras[1].HalfWidthMetres == 12.0f);
+	REQUIRE(exported.Unavailable.size() == 1);
+	CHECK(exported.Unavailable[0].StableId == "scene/slanted");
+	CHECK(exported.Unavailable[0].Reason == "camera_oblique_projection");
 }
 
 TEST_CASE(

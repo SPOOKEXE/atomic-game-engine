@@ -144,6 +144,7 @@ namespace engine::render {
 		case ImpulsesOther:
 			return MostContacts * BODY_IMPULSE_BYTES;
 		case InstanceRows:
+		case InstanceRowsBefore:
 			return Capacity * uint32_t(sizeof(GpuInstance));
 		case DrawSlots:
 			return Capacity * BODY_DRAW_SETS * 4;
@@ -197,7 +198,7 @@ namespace engine::render {
 			info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
 			if (slot != Shapes) info.usage |= SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 			if (slot == Arguments || slot == DrawCommands) info.usage |= SDL_GPU_BUFFERUSAGE_INDIRECT;
-			if (slot == InstanceRows || slot == DrawSlots || slot == Wakes)
+			if (slot == InstanceRows || slot == InstanceRowsBefore || slot == DrawSlots || slot == Wakes)
 				info.usage |= SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 			Buffers[slot] = gpu::CreateBuffer(state.Device, &info);
 			Last.DeviceBytes += info.size;
@@ -231,6 +232,8 @@ namespace engine::render {
 		if (!CreateBuffers(state, 0, SIMULATION_BUFFERS)) return false;
 		Bounds = {};
 		PosedSteps = 0;
+		PosedAt = PosedBefore = 0;
+		Arrivals.clear();
 		Fresh = true;
 		ShapesDirty = true;
 		Steps = 1;
@@ -499,6 +502,10 @@ namespace engine::render {
 				NextBody += next.Command.Count;
 			}
 			Spawn(recording, next);
+			if (Arrivals.size() < BODY_ARRIVAL_RANGES)
+				Arrivals.emplace_back(next.First % Capacity, next.Command.Count);
+			else
+				Arrivals.assign(1, {0, Capacity});
 			made += next.Command.Count;
 			Bursts.pop_front();
 		}

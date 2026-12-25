@@ -65,10 +65,16 @@ namespace engine::assets {
 		// from a decision, which is the exact failure `MissingTexture.hpp`
 		// exists to prevent.
 		Checker,
+
+		// Four splashes of torn water, two by two: white, with a ragged edge, holes and a
+		// few loose drops. For particles, as a flipbook of which each picks one.
+		//
+		// @since v0.28
+		Spray,
 	};
 
 	// Number of built-in textures.
-	constexpr uint8_t BUILTIN_TEXTURE_COUNT = 1;
+	constexpr uint8_t BUILTIN_TEXTURE_COUNT = 2;
 
 	// Stable, namespaced name for a built-in.
 	//@{

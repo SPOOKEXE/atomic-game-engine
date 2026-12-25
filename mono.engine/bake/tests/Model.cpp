@@ -13,8 +13,12 @@
 //   a parser that treats them as positive still produces triangles, just the
 //   wrong ones.
 
+#include "Sweep.hpp"
+
 #include <engine/assets/Mesh.hpp>
+#include <engine/bake/GltfPack.hpp>
 #include <engine/bake/Model.hpp>
+#include <engine/core/Base64.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -39,9 +43,6 @@ using Catch::Approx;
 using engine::assets::MeshVertex;
 using engine::bake::FitMesh;
 using engine::bake::ImportedModel;
-using engine::bake::ModelFormat;
-using engine::bake::ModelFormatOfBytes;
-using engine::bake::ModelFormatOfName;
 using engine::bake::ReadModel;
 using engine::bake::SmoothNormals;
 
@@ -404,7 +405,7 @@ f -4/-4/-1 -2/-2/-1 -3/-3/-1
 		return Glb(document, binary);
 	}
 
-	ImportedModel Imported(ModelFormat format, std::span<const std::byte> bytes) {
+	ImportedModel Imported(std::string_view format, std::span<const std::byte> bytes) {
 		ImportedModel model;
 		std::string failure;
 		REQUIRE(ReadModel(format, bytes, model, failure));
@@ -430,23 +431,8 @@ f -4/-4/-1 -2/-2/-1 -3/-3/-1
 	}
 }
 
-TEST_CASE("a format is recognised by signature or by name", "[bake][model]") {
-	CHECK(ModelFormatOfBytes(Bytes(GLB_TRIANGLE)) == ModelFormat::Gltf);
-	CHECK(ModelFormatOfBytes(Bytes(PMX_TRIANGLE)) == ModelFormat::Pmx);
-
-	// OBJ has no signature - it is a text file whose first line may be a
-	// comment - so the name is the only thing that can name it.
-	CHECK(ModelFormatOfBytes(Bytes(OBJ_SQUARE)) == ModelFormat::Unknown);
-	CHECK(ModelFormatOfName("props/crate.obj") == ModelFormat::Obj);
-	CHECK(ModelFormatOfName("props/crate.OBJ") == ModelFormat::Obj);
-	CHECK(ModelFormatOfName("characters/fox.glb") == ModelFormat::Gltf);
-	CHECK(ModelFormatOfName("characters/miku.pmx") == ModelFormat::Pmx);
-	CHECK(ModelFormatOfName("v1.2/crate") == ModelFormat::Unknown);
-	CHECK(ModelFormatOfName("sound.wav") == ModelFormat::Unknown);
-}
-
 TEST_CASE("a glb keeps its node transform, texture coordinates and material colour", "[bake][model]") {
-	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(GLB_TRIANGLE));
+	const ImportedModel model = Imported("a.glb", Bytes(GLB_TRIANGLE));
 
 	REQUIRE(model.Mesh.Vertices.size() == 3);
 	REQUIRE(model.Mesh.Indices.size() == 3);
@@ -478,7 +464,7 @@ TEST_CASE("a glb keeps its node transform, texture coordinates and material colo
 
 TEST_CASE("a glb keeps normalized skin influences", "[bake][model]") {
 	const std::vector<uint8_t> glb = SkinnedGlb();
-	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(std::span(glb)));
+	const ImportedModel model = Imported("a.glb", Bytes(std::span(glb)));
 
 	CHECK(model.Mesh.JointCount == 2);
 	REQUIRE(model.Mesh.Vertices.size() == 3);
@@ -490,7 +476,7 @@ TEST_CASE("a glb keeps normalized skin influences", "[bake][model]") {
 
 TEST_CASE("a glb skeleton imports parent first and survives the mesh format", "[bake][model]") {
 	const std::vector<uint8_t> glb = RiggedGlb();
-	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(std::span(glb)));
+	const ImportedModel model = Imported("a.glb", Bytes(std::span(glb)));
 	REQUIRE(model.Mesh.Skeleton.size() == 2);
 	CHECK(model.Mesh.Skeleton[0].Name == "Hips");
 	CHECK(model.Mesh.Skeleton[0].Parent == engine::assets::MeshJoint::NO_PARENT);
@@ -516,12 +502,208 @@ TEST_CASE("a glb skeleton imports parent first and survives the mesh format", "[
 	CHECK(read.Skeleton[1].InverseBind.Position.Y == Approx(-1.5f));
 }
 
+namespace {
+	// A triangle under a node scaled by two, with a dense target and a sparse
+	// one that has no buffer view behind it. `sparseIndex` is the vertex the
+	// sparse target moves.
+	std::vector<uint8_t> MorphedGlb(uint8_t sparseIndex, std::string_view sparseCount = "1") {
+		std::vector<uint8_t> binary;
+		AppendTriangle(binary);
+		for (size_t vertex = 0; vertex < 3; vertex++) {
+			for (const float value : {0.0f, 0.0f, 1.0f})
+				AppendFloat(binary, value);
+		}
+		for (const float value : std::array<float, 9>{0, 0, 0, 0, 0, 0.5f, 0, 0, 0})
+			AppendFloat(binary, value);
+		for (const float value : std::array<float, 9>{0, 0, 0, 0, 1, 0, 0, 0, 0})
+			AppendFloat(binary, value);
+		binary.insert(binary.end(), {sparseIndex, 0, 0, 0});
+		for (const float value : {0.0f, -1.0f, 0.0f})
+			AppendFloat(binary, value);
+		const std::string document =
+			R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0,"scale":[2,2,2]}],)"
+			R"("meshes":[{"extras":{"targetNames":["smile",""]},"weights":[0.5,0],)"
+			R"("primitives":[{"attributes":{"POSITION":0,"NORMAL":1},)"
+			R"("targets":[{"POSITION":2,"NORMAL":3},{"POSITION":4}]}]}],)"
+			R"("accessors":[)"
+			R"({"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"bufferView":2,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"bufferView":3,"componentType":5126,"count":3,"type":"VEC3"},)"
+			R"({"componentType":5126,"count":3,"type":"VEC3","sparse":{"count":)" +
+			std::string(sparseCount) +
+			R"(,"indices":{"bufferView":4,"componentType":5121},"values":{"bufferView":5}}}],)"
+			R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":36,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":72,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":108,"byteLength":36},)"
+			R"({"buffer":0,"byteOffset":144,"byteLength":4},)"
+			R"({"buffer":0,"byteOffset":148,"byteLength":12}],)"
+			R"("buffers":[{"byteLength":160}]})";
+		return Glb(document, binary);
+	}
+}
+
+TEST_CASE("glb morph targets import dense and sparse, and follow the bake", "[bake][model]") {
+	const std::vector<uint8_t> glb = MorphedGlb(2);
+	ImportedModel model = Imported("a.glb", Bytes(std::span(glb)));
+	REQUIRE(model.Mesh.Morphs.size() == 2);
+
+	const auto &smile = model.Mesh.Morphs[0];
+	CHECK(smile.Name == "smile");
+	CHECK(smile.DefaultWeight == 0.5f);
+	REQUIRE(smile.Deltas.size() == 1);
+	CHECK(smile.Deltas[0].Vertex == 1);
+	// The node's scale reaches the displacement but not its direction.
+	CHECK(smile.Deltas[0].Position[2] == Approx(1.0f));
+	// (0, 1, 1) normalised, less the base (0, 0, 1).
+	CHECK(smile.Deltas[0].Normal[1] == Approx(std::sqrt(0.5f)));
+	CHECK(smile.Deltas[0].Normal[2] == Approx(std::sqrt(0.5f) - 1.0f));
+
+	// The file rests half smiling: vertex 1 at z 0, moved by half of 1.
+	CHECK(model.Mesh.Vertices[1].Position[2] == Approx(0.5f));
+
+	const auto &unnamed = model.Mesh.Morphs[1];
+	CHECK(unnamed.Name == "morph1");
+	REQUIRE(unnamed.Deltas.size() == 1);
+	CHECK(unnamed.Deltas[0].Vertex == 2);
+	CHECK(unnamed.Deltas[0].Position[1] == Approx(-2.0f));
+
+	// Fitting halves the longest side, 2, so the displacement halves with it.
+	REQUIRE(FitMesh(model.Mesh, 1.0f));
+	CHECK(model.Mesh.Morphs[1].Deltas[0].Position[1] == Approx(-1.0f));
+
+	// Smoothing turns the faces beside a moved vertex too.
+	SmoothNormals(model.Mesh);
+	CHECK(model.Mesh.IsValid());
+	CHECK(model.Mesh.Morphs[0].Deltas.size() == 3);
+
+	const auto refusal = [](const std::vector<uint8_t> &bytes) {
+		ImportedModel out;
+		std::string failure;
+		CHECK_FALSE(ReadModel("a.glb", Bytes(std::span(bytes)), out, failure));
+		return failure;
+	};
+	CHECK(refusal(MorphedGlb(3)).find("past its accessor") != std::string::npos);
+	CHECK(refusal(MorphedGlb(2, "4")).find("past its accessor") != std::string::npos);
+	CHECK(refusal(MorphedGlb(2, "3")).find("past the end") != std::string::npos);
+}
+
+namespace {
+	// Two triangles over one base64 buffer. The two materials share a name, and
+	// the second names its image twice and an extension or two.
+	std::string DressedGltf() {
+		std::vector<uint8_t> binary;
+		AppendTriangle(binary);
+		const std::string buffer = engine::core::EncodeBase64(std::as_bytes(std::span(binary)));
+		const auto primitive = [](const char *material) {
+			return std::string(R"({"attributes":{"POSITION":0},"material":)") + material + "}";
+		};
+		return R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0}],"meshes":[{"name":"crate","primitives":[)" +
+			   primitive("0") + "," + primitive("1") + "," + primitive("0") + "," + primitive("2") +
+			   R"(,{"mode":1,"attributes":{"POSITION":0}}]}],"materials":[)"
+			   R"({"name":"wood"},)"
+			   R"({"name":"wood","pbrMetallicRoughness":{"baseColorFactor":[0.5,1,1,1],"metallicFactor":0.25,)"
+			   R"("baseColorTexture":{"index":0},"metallicRoughnessTexture":{"index":1}},)"
+			   R"("occlusionTexture":{"index":1,"strength":0.5},"normalTexture":{"index":2,"texCoord":1},)"
+			   R"("emissiveFactor":[1,0.5,0],"emissiveTexture":{"index":0},"alphaMode":"MASK",)"
+			   R"("extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":2},)"
+			   R"("KHR_materials_ior":{"ior":1.33},"KHR_materials_transmission":{"transmissionFactor":0.75}}},)"
+			   R"({"emissiveTexture":{"index":0}}],)"
+			   R"("textures":[{"source":0},{"source":1},{"source":2}],)"
+			   R"("images":[{"uri":"maps/old%20wood.png"},{"name":"surface","uri":"data:image/png;base64,AAEC"},)"
+			   R"({"name":"surface","bufferView":0}],)"
+			   R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],)"
+			   R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],)"
+			   R"("buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,)" +
+			   buffer + R"("}]})";
+	}
+}
+
+TEST_CASE("glTF materials come across whole, each under a name of its own", "[bake][model]") {
+	const std::string document = DressedGltf();
+	const ImportedModel model = Imported("crate.gltf", Bytes(std::string_view(document)));
+	REQUIRE(model.Materials.size() == 3);
+	REQUIRE(model.Mesh.Submeshes.size() == 4);
+	CHECK(model.Mesh.Submeshes[0].Material == "wood");
+	CHECK(model.Mesh.Submeshes[1].Material == "wood-2");
+	CHECK(model.Mesh.Submeshes[2].Material == "wood");
+	CHECK(model.Mesh.Submeshes[3].Material == "material2");
+	CHECK(model.Mesh.Submeshes[1].Texture == "maps/old wood.png");
+	CHECK(model.Mesh.Submeshes[1].BaseColour[0] == 0.5f);
+
+	// What the format says when a file does not.
+	CHECK(model.Materials[0].MetalnessFactor == 1.0f);
+	CHECK(model.Materials[0].RoughnessFactor == 1.0f);
+
+	const auto &dressed = model.Materials[1];
+	CHECK(dressed.BaseColourMap == "maps/old wood.png");
+	CHECK(dressed.MetalnessFactor == 0.25f);
+	CHECK(dressed.Roughness.Image == "surface");
+	CHECK(dressed.Roughness.Channel == 1);
+	CHECK(dressed.Metalness.Image == "surface");
+	CHECK(dressed.Metalness.Channel == 2);
+	CHECK(dressed.Occlusion.Image == "surface");
+	CHECK(dressed.Occlusion.Channel == 0);
+	// Two images called the same thing stay two images.
+	CHECK(dressed.NormalMap == "surface-2");
+	CHECK(dressed.Emissive[0] == 2.0f);
+	CHECK(dressed.Emissive[1] == 1.0f);
+	CHECK(dressed.EmissiveMap == "maps/old wood.png");
+	CHECK(dressed.IndexOfRefraction == 1.33f);
+	CHECK(dressed.Transmission == 0.75f);
+	CHECK(dressed.Alpha == engine::bake::ImportedAlpha::Cutout);
+	// A black factor switches its map off.
+	CHECK(model.Materials[2].EmissiveMap.empty());
+
+	REQUIRE(model.Embedded.size() == 2);
+	CHECK(model.Embedded[0].Name == "surface");
+	CHECK(model.Embedded[0].Bytes == std::vector<std::byte>{std::byte{0}, std::byte{1}, std::byte{2}});
+	CHECK(model.Embedded[1].Bytes.size() == 36);
+	CHECK(model.Textures == std::vector<std::string>{"maps/old wood.png"});
+
+	const auto said = [&model](std::string_view node, std::string_view reason) {
+		return std::any_of(model.Notes.begin(), model.Notes.end(), [&](const auto &note) {
+			return note.Node == node && note.Reason.find(reason) != std::string::npos;
+		});
+	};
+	CHECK(said("wood-2", "occlusion map has a strength"));
+	CHECK(said("wood-2", "second set of coordinates"));
+	CHECK(said("crate", "primitive 4 is mode 1"));
+	CHECK(model.Notes.size() == 3);
+}
+
+TEST_CASE("a damaged glTF material refuses, or imports valid geometry", "[bake][model]") {
+	const std::string document = DressedGltf();
+	const auto read = [](std::span<const std::byte> bytes) {
+		ImportedModel model;
+		std::string failure;
+		if (ReadModel("crate.gltf", bytes, model, failure))
+			CHECK(model.Mesh.IsValid());
+		else
+			CHECK_FALSE(failure.empty());
+	};
+	engine::bake::testing::Corrupt(Bytes(std::string_view(document)), 4'000, read);
+
+	// Noise mostly breaks the JSON. These keep it well formed and reach the
+	// indices, sizes and offsets behind it.
+	for (size_t at = 0; at < document.size(); at++) {
+		if (document[at] < '0' || document[at] > '9') continue;
+		for (const std::string_view number :
+			 {"9", "-1", "4294967296", "18446744073709551615", "\"x\"", "[]"}) {
+			std::string damaged = document;
+			damaged.replace(at, 1, number);
+			read(Bytes(std::string_view(damaged)));
+		}
+	}
+}
+
 TEST_CASE("malformed glb skin influences are refused", "[bake][model]") {
 	SECTION("the weight attribute is missing") {
 		const std::vector<uint8_t> glb = SkinnedGlb(false);
 		ImportedModel model;
 		std::string failure;
-		CHECK_FALSE(ReadModel(ModelFormat::Gltf, Bytes(std::span(glb)), model, failure));
+		CHECK_FALSE(ReadModel("a.glb", Bytes(std::span(glb)), model, failure));
 		CHECK(failure.find("matching JOINTS_0 and WEIGHTS_0") != std::string::npos);
 	}
 
@@ -529,7 +711,7 @@ TEST_CASE("malformed glb skin influences are refused", "[bake][model]") {
 		const std::vector<uint8_t> glb = SkinnedGlb(true, 2);
 		ImportedModel model;
 		std::string failure;
-		CHECK_FALSE(ReadModel(ModelFormat::Gltf, Bytes(std::span(glb)), model, failure));
+		CHECK_FALSE(ReadModel("a.glb", Bytes(std::span(glb)), model, failure));
 		CHECK(failure.find("outside the skin palette") != std::string::npos);
 	}
 
@@ -537,7 +719,7 @@ TEST_CASE("malformed glb skin influences are refused", "[bake][model]") {
 		const std::vector<uint8_t> glb = SkinnedGlb(true, 0, R"([1,"Hips"])");
 		ImportedModel model;
 		std::string failure;
-		CHECK_FALSE(ReadModel(ModelFormat::Gltf, Bytes(std::span(glb)), model, failure));
+		CHECK_FALSE(ReadModel("a.glb", Bytes(std::span(glb)), model, failure));
 		CHECK(failure.find("wrong type") != std::string::npos);
 	}
 }
@@ -547,7 +729,7 @@ TEST_CASE(
 	"[bake][model]"
 ) {
 	const std::vector<uint8_t> glb = EightInfluenceGlb();
-	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(std::span(glb)));
+	const ImportedModel model = Imported("a.glb", Bytes(std::span(glb)));
 	CHECK(model.Mesh.JointCount == 6);
 	REQUIRE(model.Mesh.Vertices.size() == 3);
 
@@ -574,7 +756,7 @@ TEST_CASE(
 	"a glb skeleton under a turned, scaled armature node binds the mesh where it lies", "[bake][model]"
 ) {
 	const std::vector<uint8_t> glb = ArmatureGlb();
-	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(std::span(glb)));
+	const ImportedModel model = Imported("a.glb", Bytes(std::span(glb)));
 	REQUIRE(model.Mesh.Skeleton.size() == 2);
 	const auto &hips = model.Mesh.Skeleton[0];
 	const auto &spine = model.Mesh.Skeleton[1];
@@ -600,7 +782,7 @@ TEST_CASE(
 
 TEST_CASE("a glb skin past the palette ceiling keeps the joints a vertex weights", "[bake][model]") {
 	const std::vector<uint8_t> glb = LongChainGlb();
-	const ImportedModel model = Imported(ModelFormat::Gltf, Bytes(std::span(glb)));
+	const ImportedModel model = Imported("a.glb", Bytes(std::span(glb)));
 	REQUIRE(model.Mesh.JointCount == 4);
 	REQUIRE(model.Mesh.Skeleton.size() == 4);
 	CHECK(model.Mesh.Skeleton[0].Name == "B0");
@@ -617,7 +799,7 @@ TEST_CASE("a glb skin past the palette ceiling keeps the joints a vertex weights
 }
 
 TEST_CASE("a pmx is mirrored into a right-handed space and rewound", "[bake][model]") {
-	const ImportedModel model = Imported(ModelFormat::Pmx, Bytes(PMX_TRIANGLE));
+	const ImportedModel model = Imported("a.pmx", Bytes(PMX_TRIANGLE));
 
 	REQUIRE(model.Mesh.Vertices.size() == 3);
 
@@ -634,7 +816,7 @@ TEST_CASE("a pmx is mirrored into a right-handed space and rewound", "[bake][mod
 }
 
 TEST_CASE("a pmx's utf-16 texture paths survive as utf-8", "[bake][model]") {
-	const ImportedModel model = Imported(ModelFormat::Pmx, Bytes(PMX_TRIANGLE));
+	const ImportedModel model = Imported("a.pmx", Bytes(PMX_TRIANGLE));
 
 	// Backslashes become forward slashes, because PMX is a Windows format and
 	// every path in one is spelled the Windows way.
@@ -648,7 +830,7 @@ TEST_CASE("a pmx's utf-16 texture paths survive as utf-8", "[bake][model]") {
 }
 
 TEST_CASE("an obj resolves negative indices from where they are", "[bake][model]") {
-	const ImportedModel model = Imported(ModelFormat::Obj, Bytes(OBJ_SQUARE));
+	const ImportedModel model = Imported("a.obj", Bytes(OBJ_SQUARE));
 
 	REQUIRE(model.Mesh.Indices.size() == 6);
 
@@ -668,7 +850,7 @@ TEST_CASE("an obj resolves negative indices from where they are", "[bake][model]
 }
 
 TEST_CASE("an obj's v runs down the image", "[bake][model]") {
-	const ImportedModel model = Imported(ModelFormat::Obj, Bytes(OBJ_SQUARE));
+	const ImportedModel model = Imported("a.obj", Bytes(OBJ_SQUARE));
 
 	// The file says (0, 1) for the fourth corner and OBJ's v runs up, so the
 	// engine's convention makes it (0, 0). A renderer that flipped instead
@@ -688,7 +870,7 @@ TEST_CASE("a truncated model is refused at every length", "[bake][model]") {
 	for (size_t length = 0; length < GLB_TRIANGLE.size(); length++) {
 		ImportedModel model;
 		std::string failure;
-		if (ReadModel(ModelFormat::Gltf, Bytes(std::span(GLB_TRIANGLE.data(), length)), model, failure)) {
+		if (ReadModel("a.glb", Bytes(std::span(GLB_TRIANGLE.data(), length)), model, failure)) {
 			// A GLB whose binary chunk is intact and whose JSON says less is
 			// still a whole mesh; what must not happen is invalid geometry.
 			CHECK(model.Mesh.IsValid());
@@ -701,7 +883,7 @@ TEST_CASE("a truncated model is refused at every length", "[bake][model]") {
 	for (size_t length = 0; length < PMX_TRIANGLE.size(); length++) {
 		ImportedModel model;
 		std::string failure;
-		if (!ReadModel(ModelFormat::Pmx, Bytes(std::span(PMX_TRIANGLE.data(), length)), model, failure)) {
+		if (!ReadModel("a.pmx", Bytes(std::span(PMX_TRIANGLE.data(), length)), model, failure)) {
 			CHECK(model.Mesh.Vertices.empty());
 			CHECK_FALSE(failure.empty());
 		}
@@ -722,7 +904,7 @@ TEST_CASE("a glb that lies about its offsets or nests deep reads nothing outside
 		const std::vector<uint8_t> glb = Glb(document, binary);
 		ImportedModel model;
 		std::string failure;
-		return ReadModel(ModelFormat::Gltf, Bytes(std::span(glb)), model, failure) ? std::string() : failure;
+		return ReadModel("a.glb", Bytes(std::span(glb)), model, failure) ? std::string() : failure;
 	};
 	constexpr std::string_view VIEW = R"("byteOffset":0,"byteLength":36)";
 	constexpr std::string_view TRIANGLE = R"("count":3,"type":"VEC3")";
@@ -754,7 +936,7 @@ TEST_CASE("a glb that lies about its offsets or nests deep reads nothing outside
 				binary);
 		ImportedModel model;
 		std::string failure;
-		CHECK_FALSE(ReadModel(ModelFormat::Gltf, Bytes(std::span(glb)), model, failure));
+		CHECK_FALSE(ReadModel("a.glb", Bytes(std::span(glb)), model, failure));
 		CHECK(failure.find("JOINTS_0") != std::string::npos);
 	}
 
@@ -772,7 +954,7 @@ TEST_CASE("a glb that lies about its offsets or nests deep reads nothing outside
 		R"("accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],)"
 		R"("bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]})";
 	const std::vector<uint8_t> glb = Glb(document, binary);
-	CHECK(Imported(ModelFormat::Gltf, Bytes(std::span(glb))).Mesh.Vertices.size() == 3);
+	CHECK(Imported("a.glb", Bytes(std::span(glb))).Mesh.Vertices.size() == 3);
 }
 
 TEST_CASE("a mutated model is refused or imports as valid geometry", "[bake][model]") {
@@ -780,11 +962,11 @@ TEST_CASE("a mutated model is refused or imports as valid geometry", "[bake][mod
 	// about a count and one about where it points.
 	const std::vector<uint8_t> rigged = RiggedGlb();
 	const std::vector<uint8_t> object(OBJ_SQUARE.begin(), OBJ_SQUARE.end());
-	const std::pair<ModelFormat, std::span<const uint8_t>> fixtures[] = {
-		{ModelFormat::Gltf, GLB_TRIANGLE},
-		{ModelFormat::Gltf, rigged},
-		{ModelFormat::Pmx, PMX_TRIANGLE},
-		{ModelFormat::Obj, object},
+	const std::pair<std::string_view, std::span<const uint8_t>> fixtures[] = {
+		{"a.glb", GLB_TRIANGLE},
+		{"a.glb", rigged},
+		{"a.pmx", PMX_TRIANGLE},
+		{"a.obj", object},
 	};
 	std::minstd_rand random(20260721);
 	for (const auto &[format, fixture] : fixtures) {
@@ -808,8 +990,8 @@ TEST_CASE("a mutated model is refused or imports as valid geometry", "[bake][mod
 TEST_CASE("a refused model leaves a prior import untouched", "[bake][model]") {
 	// A publisher can reuse one result while trying several formats. A failed
 	// candidate must not replace the last usable mesh with half-decoded data.
-	for (const ModelFormat format : {ModelFormat::Gltf, ModelFormat::Obj, ModelFormat::Pmx}) {
-		ImportedModel model = Imported(ModelFormat::Pmx, Bytes(PMX_TRIANGLE));
+	for (const std::string_view format : {"a.glb", "a.obj", "a.pmx"}) {
+		ImportedModel model = Imported("a.pmx", Bytes(PMX_TRIANGLE));
 		model.Embedded.push_back({"keep.png", {std::byte{0x4B}}});
 
 		const uint16_t jointCount = model.Mesh.JointCount;
@@ -836,6 +1018,60 @@ TEST_CASE("a refused model leaves a prior import untouched", "[bake][model]") {
 	}
 }
 
+TEST_CASE("a glTF joined with its buffer files is the model one file holds", "[bake][model]") {
+	std::vector<uint8_t> triangle;
+	AppendTriangle(triangle);
+	// The first buffer is three bytes, so the second starts off alignment unless
+	// the join pads it.
+	const std::string document =
+		R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0}],)"
+		R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],)"
+		R"("accessors":[{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},)"
+		R"({"bufferView":0,"componentType":5121,"count":3,"type":"SCALAR"}],)"
+		R"("bufferViews":[{"buffer":0,"byteLength":3},{"buffer":1,"byteOffset":4,"byteLength":36}],)"
+		R"("buffers":[{"byteLength":3,"uri":"data:;base64,AgEA"},{"byteLength":40,"uri":"my%20crate.bin"}]})";
+	std::vector<std::string> asked;
+	size_t size = 40;
+	const auto beside = [&](const std::string &uri, std::vector<std::byte> &out) {
+		asked.push_back(uri);
+		out.assign(4, std::byte{0});
+		const auto bytes = std::as_bytes(std::span(triangle));
+		out.insert(out.end(), bytes.begin(), bytes.end());
+		out.resize(size);
+		return true;
+	};
+	std::vector<std::byte> packed;
+	std::string failure;
+	REQUIRE(engine::bake::PackGltf(Bytes(std::string_view(document)), beside, packed, failure));
+	CHECK(asked == std::vector<std::string>{"my crate.bin"});
+	const ImportedModel model = Imported("crate.glb", packed);
+	CHECK(model.Mesh.Indices == std::vector<uint32_t>{2, 1, 0});
+	CHECK(model.Mesh.Vertices.size() == 3);
+
+	size = 39;
+	CHECK_FALSE(engine::bake::PackGltf(Bytes(std::string_view(document)), beside, packed, failure));
+	CHECK(failure.find("shorter") != std::string::npos);
+	const auto nobody = [](const std::string &, std::vector<std::byte> &) { return false; };
+	CHECK_FALSE(engine::bake::PackGltf(Bytes(std::string_view(document)), nobody, packed, failure));
+	CHECK(failure.find("my%20crate.bin") != std::string::npos);
+	CHECK(packed.empty());
+
+	// Whole already, so there is nothing to join and nobody is asked.
+	CHECK(engine::bake::PackGltf(Bytes(GLB_TRIANGLE), nobody, packed, failure));
+	const std::string dressed = DressedGltf();
+	CHECK(engine::bake::PackGltf(Bytes(std::string_view(dressed)), nobody, packed, failure));
+	CHECK(packed.empty());
+	engine::bake::testing::Corrupt(
+		Bytes(std::string_view(document)), 2'000, [&](std::span<const std::byte> bytes) {
+			size = 40;
+			if (engine::bake::PackGltf(bytes, beside, packed, failure) && !packed.empty()) {
+				ImportedModel out;
+				(void)ReadModel("crate.glb", packed, out, failure);
+			}
+		}
+	);
+}
+
 TEST_CASE("an external glTF buffer is refused rather than ignored", "[bake][model]") {
 	// Following a uri would mean this module reading a file, and it has no
 	// filesystem by design. Ignoring one instead would import a mesh with no
@@ -845,12 +1081,12 @@ TEST_CASE("an external glTF buffer is refused rather than ignored", "[bake][mode
 
 	ImportedModel model;
 	std::string failure;
-	CHECK_FALSE(ReadModel(ModelFormat::Gltf, Bytes(document), model, failure));
+	CHECK_FALSE(ReadModel("a.glb", Bytes(document), model, failure));
 	CHECK(failure.find("external buffers") != std::string::npos);
 }
 
 TEST_CASE("fitting scales uniformly and recentres, and refuses a size or extent of zero", "[bake][model]") {
-	ImportedModel model = Imported(ModelFormat::Pmx, Bytes(PMX_TRIANGLE));
+	ImportedModel model = Imported("a.pmx", Bytes(PMX_TRIANGLE));
 
 	REQUIRE(FitMesh(model.Mesh, 4.0f));
 
@@ -878,7 +1114,7 @@ TEST_CASE("fitting scales uniformly and recentres, and refuses a size or extent 
 	// degenerate thing.
 	CHECK_FALSE(FitMesh(degenerate, 1.0f));
 
-	ImportedModel square = Imported(ModelFormat::Obj, Bytes(OBJ_SQUARE));
+	ImportedModel square = Imported("a.obj", Bytes(OBJ_SQUARE));
 	CHECK_FALSE(FitMesh(square.Mesh, 0.0f));
 	CHECK_FALSE(FitMesh(square.Mesh, -1.0f));
 }

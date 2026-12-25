@@ -274,6 +274,10 @@ namespace client {
 	// starts. On success it adds the document under COMMAND_LINE_RENDER_PIPELINE
 	// and returns that selection. On failure it leaves `profiles` and `selected`
 	// unchanged and explains the file, syntax, or graph error in `error`.
+	//
+	// The file holds one document, or a set: a frame with the subgraphs it uses.
+	// A set's only frame is the one drawn, or the one named `main` when it has more.
+	// Where there is no such file, `path` may name one of `graph::BuiltinFrames`.
 	bool LoadRenderPipelineFile(
 		const std::filesystem::path &path,
 		engine::graph::PipelineSet &profiles,

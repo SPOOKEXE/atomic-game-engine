@@ -7,7 +7,9 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace engine::scene {
 
@@ -42,18 +44,36 @@ namespace engine::scene {
 		return camera;
 	}
 
-	CameraMatrices ResolveCamera(const core::CFrame &frame, const Camera &camera, float aspectRatio) {
-		CameraMatrices matrices;
+	bool HasVanishingPoint(const Camera &camera) {
+		return camera.Projection == CameraProjection::Perspective;
+	}
 
-		// A minimised window reports zero height, and a mirror target can be
-		// configured before it has a size. `glm::perspective` divides by the
-		// aspect, so both of those produce a matrix of infinities that then
-		// spreads into every culled bound and every interpolated position.
-		// Identity is the value a consumer can draw nothing from safely.
-		if (!(aspectRatio > 0.0f)) {
-			return matrices;
+	namespace {
+		// How far the picture moves right and up for each metre ahead, in metres.
+		glm::vec2 Slant(const Camera &camera) {
+			if (camera.Projection != CameraProjection::Oblique) return glm::vec2(0.0f);
+			return camera.ObliqueDepth *
+				   glm::vec2(std::cos(camera.ObliqueAngleRadians), std::sin(camera.ObliqueAngleRadians));
 		}
 
+		// Moves the far plane of a lens that has a vanishing point a little out, by two steps of a
+		// float next to one.
+		//
+		// Where that plane is, the matrix says only by how much two of its rows differ. A far plane a
+		// million near planes off differs by less than the rows are rounded by once they are turned
+		// with the camera, so it would land anywhere from half as far on, and culling and the depth
+		// image both cut the last hills off there. Now it is never nearer than it was asked to be. It
+		// may be farther, or not there at all.
+		glm::mat4 WithFarPlaneKept(glm::mat4 projection) {
+			projection[2][2] *= 1.0f - 0x1p-22f;
+			return projection;
+		}
+
+		// Identity for a lens or a picture without a size: a window reports zero height
+		// while it is minimised, and a mirror target can be configured before it has one.
+		// Dividing by either gives a matrix of infinities that then spreads into every
+		// culled bound, and identity is a value a consumer can safely draw nothing from.
+		//
 		// No Y flip, matching what the renderer submits: SDL's Vulkan backend
 		// already applies a negative-height viewport, so clip space is Y-up on
 		// every backend. Depth is 0..1, pinned engine-wide by
@@ -61,11 +81,173 @@ namespace engine::scene {
 		// projection built under a different setting is a depth buffer that is
 		// subtly inverted, and that reads as z-fighting rather than as a matrix
 		// mistake.
+		glm::mat4 ProjectionOf(const Camera &camera, float aspectRatio) {
+			if (HasVanishingPoint(camera))
+				return WithFarPlaneKept(
+					glm::perspective(
+						camera.FieldOfViewRadians, aspectRatio, camera.NearPlane, camera.FarPlane
+					)
+				);
+			const float half = camera.OrthographicSize * 0.5f;
+			if (!(half > 0.0f)) return glm::mat4(1.0f);
+			glm::mat4 projection = glm::ortho(
+				-half * aspectRatio, half * aspectRatio, -half, half, camera.NearPlane, camera.FarPlane
+			);
+			// Depth ahead of the camera is `-z`, so a slant to the right is a negative
+			// share of `z`. Subtracting the lean of `ObliqueDistance` keeps that plane
+			// where it would be without a slant.
+			const glm::vec2 slant = Slant(camera);
+			const glm::vec2 scale(projection[0][0], projection[1][1]);
+			for (int axis = 0; axis < 2; ++axis) {
+				projection[2][axis] = -slant[axis] * scale[axis];
+				projection[3][axis] = -slant[axis] * camera.ObliqueDistance * scale[axis];
+			}
+			return projection;
+		}
+	}
+
+	namespace {
+		bool FiniteMatrix(const glm::mat4 &matrix) {
+			for (int column = 0; column < 4; ++column)
+				for (int row = 0; row < 4; ++row)
+					if (!std::isfinite(matrix[column][row])) return false;
+			return true;
+		}
+	}
+
+	bool SameLens(const Camera &left, const Camera &right) {
+		return left.FieldOfViewRadians == right.FieldOfViewRadians && left.NearPlane == right.NearPlane &&
+			   left.FarPlane == right.FarPlane && left.MaxImageWidth == right.MaxImageWidth &&
+			   left.MaxImageHeight == right.MaxImageHeight && left.ImageWidth == right.ImageWidth &&
+			   left.ImageHeight == right.ImageHeight &&
+			   left.RenderFeatures.Enable == right.RenderFeatures.Enable &&
+			   left.RenderFeatures.Disable == right.RenderFeatures.Disable &&
+			   left.ShowTags == right.ShowTags && left.HideTags == right.HideTags &&
+			   left.OrthographicSize == right.OrthographicSize &&
+			   left.ObliqueAngleRadians == right.ObliqueAngleRadians &&
+			   left.ObliqueDepth == right.ObliqueDepth && left.ObliqueDistance == right.ObliqueDistance &&
+			   left.Projection == right.Projection;
+	}
+
+	std::string_view Describe(CameraProjection projection) {
+		switch (projection) {
+		case CameraProjection::Orthographic:
+			return "orthographic";
+		case CameraProjection::Oblique:
+			return "oblique";
+		case CameraProjection::Perspective:
+			break;
+		}
+		return "perspective";
+	}
+
+	bool ValidLens(const Camera &camera) {
+		return std::isfinite(camera.FieldOfViewRadians) && camera.FieldOfViewRadians > 0.0f &&
+			   camera.FieldOfViewRadians < std::numbers::pi_v<float> && std::isfinite(camera.NearPlane) &&
+			   camera.NearPlane > 0.0f && std::isfinite(camera.FarPlane) &&
+			   camera.FarPlane > camera.NearPlane && std::isfinite(camera.OrthographicSize) &&
+			   camera.OrthographicSize > 0.0f && std::isfinite(camera.ObliqueAngleRadians) &&
+			   std::isfinite(camera.ObliqueDepth) && std::isfinite(camera.ObliqueDistance) &&
+			   camera.Projection <= CameraProjection::Oblique;
+	}
+
+	core::CFrame SnapToPixels(const core::CFrame &frame, const Camera &camera, uint32_t height) {
+		if (HasVanishingPoint(camera) || height == 0 || !(camera.OrthographicSize > 0.0f)) return frame;
+		// In doubles: far from the origin a float cannot hold a position in pixels.
+		const double pixel = double(camera.OrthographicSize) / height;
+		const glm::vec2 slant = Slant(camera);
+		const core::Vector3 look = frame.LookVector();
+		core::CFrame snapped = frame;
+		const auto snap = [&](const core::Vector3 &axis, float lean) {
+			// What a step of the camera moves the picture by, with a slant also a step
+			// towards what it shows.
+			const core::Vector3 across = axis + look * lean;
+			const double at = double(frame.Position.X) * across.X + double(frame.Position.Y) * across.Y +
+							  double(frame.Position.Z) * across.Z;
+			snapped.Position =
+				snapped.Position + axis * static_cast<float>(std::round(at / pixel) * pixel - at);
+		};
+		snap(frame.RightVector(), slant.x);
+		snap(frame.UpVector(), slant.y);
+		return snapped;
+	}
+
+	Viewer ViewerOf(const core::CFrame &frame, const glm::mat4 &projection) {
+		constexpr float HEIGHTS_BACK = 500.0f;
+		Viewer viewer{.Position = frame.Position, .Back = 0.0f, .Zoom = std::abs(projection[1][1])};
+		// The row that divides by depth. Without one the rays are parallel.
+		if (projection[2][3] != 0.0f || projection[0][0] == 0.0f || projection[1][1] == 0.0f) return viewer;
+		// Along the ray through the middle of the picture: where it crosses the plane of
+		// the camera, and how far it drifts for each metre ahead.
+		const glm::vec2 scale(projection[0][0], projection[1][1]);
+		const glm::vec2 middle = -glm::vec2(projection[3][0], projection[3][1]) / scale;
+		const glm::vec2 drift = glm::vec2(projection[2][0], projection[2][1]) / scale;
+		const core::Vector3 along = core::Vector3{drift.x, drift.y, -1.0f}.Unit();
+		viewer.Back = 2.0f * HEIGHTS_BACK / std::abs(projection[1][1]);
+		viewer.Position =
+			frame.PointToWorldSpace(core::Vector3{middle.x, middle.y, 0.0f} - along * viewer.Back);
+		viewer.Zoom = 2.0f * HEIGHTS_BACK;
+		return viewer;
+	}
+
+	Viewer ViewerOf(const core::CFrame &frame, const Camera &camera) {
+		return ViewerOf(frame, ProjectionOf(camera, 1.0f));
+	}
+
+	float Viewer::DetailScale() const {
+		constexpr float HALF_REFERENCE = 0.7002075f; // The tangent of 35 degrees.
+		return 1.0f / std::max(Zoom * HALF_REFERENCE, 1e-3f);
+	}
+
+	Viewer Viewer::Afar() const {
+		// Metres. A float this large steps by 65 kilometres, so what is subtracted from it
+		// does not show, and its square is still far from the largest one.
+		constexpr float AFAR = 1e12f;
+		if (!(Back > 0.0f)) return *this;
+		return {.Position = {0.0f, AFAR, 0.0f}, .Back = AFAR, .Zoom = Zoom * (AFAR / Back)};
+	}
+
+	core::Ray
+	CameraRay(const core::CFrame &frame, const Camera &camera, float aspectRatio, core::Vector2 point) {
+		const float half = HasVanishingPoint(camera) ? std::tan(camera.FieldOfViewRadians * 0.5f)
+													 : camera.OrthographicSize * 0.5f;
+		const core::Vector3 across{point.X * half * aspectRatio, point.Y * half, 0.0f};
+		if (HasVanishingPoint(camera))
+			return core::Ray{
+				frame.Position, frame.VectorToWorldSpace(across + core::Vector3{0.0f, 0.0f, -1.0f}).Unit()
+			};
+		// A point that leans right with depth is seen by a ray that runs left with it.
+		const glm::vec2 slant = Slant(camera);
+		const glm::vec2 lean = slant * camera.ObliqueDistance;
+		return core::Ray{
+			frame.PointToWorldSpace(across + core::Vector3{lean.x, lean.y, 0.0f}),
+			frame.VectorToWorldSpace(core::Vector3{-slant.x, -slant.y, -1.0f}).Unit(),
+		};
+	}
+
+	CameraMatrices ResolveCamera(const core::CFrame &frame, const Camera &camera, float aspectRatio) {
+		CameraMatrices matrices;
+		if (!(aspectRatio > 0.0f)) return matrices;
+		// A lens with no height has no projection, and its view shows nothing either.
+		if (!HasVanishingPoint(camera) && !(camera.OrthographicSize > 0.0f)) return matrices;
 		matrices.View = glm::inverse(frame.ToMatrix());
-		matrices.Projection =
-			glm::perspective(camera.FieldOfViewRadians, aspectRatio, camera.NearPlane, camera.FarPlane);
+		matrices.Projection = ProjectionOf(camera, aspectRatio);
 		matrices.ViewProjection = matrices.Projection * matrices.View;
+		// A script or a server may give a lens no image can be made with. Every bound
+		// culled by it would turn out not to be a number.
+		if (!FiniteMatrix(matrices.Projection) || !FiniteMatrix(matrices.View) ||
+			!FiniteMatrix(matrices.ViewProjection))
+			return {};
 		return matrices;
+	}
+
+	namespace {
+		// Which edge of a picture with parallel rays a plane leans towards. A slanted
+		// projection turns the plane, so the signs are read in clip space.
+		glm::vec2 ParallelSide(const glm::mat4 &projection, const glm::vec4 &plane) {
+			const glm::vec4 leans = glm::transpose(glm::inverse(projection)) * plane;
+			return {std::copysign(1.0f, leans.x), std::copysign(1.0f, leans.y)};
+		}
 	}
 
 	glm::mat4 ObliqueProjection(
@@ -101,13 +283,19 @@ namespace engine::scene {
 		// the substituted row by this is what keeps the far plane at 1 instead
 		// of crushing the usable depth range into whatever the skew left.
 		//
-		// glm is column-major, so `projection[column][row]`.
-		const glm::vec4 corner(
-			(std::copysign(1.0f, clip.x) + projection[2][0]) / projection[0][0],
-			(std::copysign(1.0f, clip.y) + projection[2][1]) / projection[1][1],
-			-1.0f,
-			(1.0f + projection[2][2]) / projection[3][2]
-		);
+		// glm is column-major, so `projection[column][row]`. Parallel rays have no row
+		// that divides by depth, which the short form counts on. One over the far plane is its last
+		// value, and nought for one that is too far off to have a place.
+		const glm::vec2 side(std::copysign(1.0f, clip.x), std::copysign(1.0f, clip.y));
+		const glm::vec4 corner =
+			projection[2][3] == 0.0f
+				? glm::inverse(projection) * glm::vec4(ParallelSide(projection, clip), 1.0f, 1.0f)
+				: glm::vec4(
+					  (side.x + projection[2][0]) / projection[0][0],
+					  (side.y + projection[2][1]) / projection[1][1],
+					  -1.0f,
+					  std::max((1.0f + projection[2][2]) / projection[3][2], 0.0f)
+				  );
 
 		// **`C / (C · Q)` and nothing subtracted**, which is the `0..1` form.
 		// See the header: the `-1..1` derivation doubles this and subtracts the
@@ -134,7 +322,9 @@ namespace engine::scene {
 		}
 
 		return ObliqueProjection(
-			glm::frustum(lens.Left, lens.Right, lens.Bottom, lens.Top, lens.NearPlane, lens.FarPlane),
+			WithFarPlaneKept(
+				glm::frustum(lens.Left, lens.Right, lens.Bottom, lens.Top, lens.NearPlane, lens.FarPlane)
+			),
 			frame,
 			lens.ClipNormal,
 			lens.ClipDistance

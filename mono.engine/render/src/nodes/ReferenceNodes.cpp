@@ -31,7 +31,11 @@ namespace engine::render {
 				 desc->Kind != graph::ResourceKind::Storage))
 				continue;
 			const Impl::NamedTexture sky = GraphTexture(resource, context, false);
-			if (sky.IsValid()) frame.Environment = sky.Texture;
+			// A world without a sky draws a black one, and is lit by its even ambient light.
+			if (sky.IsValid() && !State->IsBlackEnvironment(
+									 Prepared.CurrentLighting.EnvironmentState, Live.Command, sky.Texture
+								 ))
+				frame.Environment = sky.Texture;
 		}
 
 		const ReferenceSettings defaults;
@@ -41,6 +45,7 @@ namespace engine::render {
 		settings.Seed = node->Integer(core::Name("seed"), defaults.Seed);
 		settings.NoiseTarget = node->Number(core::Name("noise-target"), defaults.NoiseTarget);
 		settings.SampleTarget = node->Integer(core::Name("sample-target"), defaults.SampleTarget);
+		settings.MostMilliseconds = node->Number(core::Name("most-milliseconds"), defaults.MostMilliseconds);
 
 		// The view as it was asked for, under the light the frame settled on.
 		View view = *Input.Source;

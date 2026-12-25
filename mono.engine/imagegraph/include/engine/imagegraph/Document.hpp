@@ -52,6 +52,12 @@ namespace engine::imagegraph {
 		static constexpr uint64_t MaximumRasterWork = uint64_t(1024) * 1024 * 1024;
 		// Largest node input count (channel merge takes four).
 		static constexpr size_t MaximumInputs = 4;
+		// Most halvings one image.reduce node makes: 4096 reads for each output pixel.
+		static constexpr uint32_t MaximumReduceLevels = 6;
+		// Largest number of curve points.
+		static constexpr size_t MaximumCurvePoints = 16;
+		// Largest number of rays one occlusion or visibility map casts.
+		static constexpr uint64_t MaximumMeshRays = uint64_t(64) * 1024 * 1024;
 		// Largest number of colour ramp stops.
 		static constexpr size_t MaximumRampStops = 16;
 		// Largest gaussian blur radius in pixels.
@@ -522,6 +528,144 @@ namespace engine::imagegraph {
 		double OffsetX = 0;
 		double OffsetY = 0;
 	};
+	// Surface quantity a mesh map writes.
+	enum class MeshMapKind : uint8_t {
+		// Object-space position, Minimum..Maximum on every axis as red, green and blue.
+		Position,
+		// Object-space normal as 0.5 + 0.5n.
+		Normal,
+		// Bend of the smoothed surface in inverse mesh units, positive where it bulges,
+		// as grey over Minimum..Maximum. A sphere of radius r reads 1 / r.
+		Curvature,
+		// Share of the hemisphere over the surface that meets no triangle within Distance.
+		Occlusion,
+		// One flat colour for each connected piece of the mesh.
+		Id,
+		// White where a straight line from the eye reaches the front of the surface.
+		Visible
+	};
+	// Bakes one quantity of a host mesh's surface into a UDIM tile, as inputs for masks,
+	// projections and wear. Uncovered pixels are transparent; Padding dilates seams.
+	struct MeshMap {
+		// Output pixel width.
+		uint32_t Width = 1024;
+		// Output pixel height.
+		uint32_t Height = 1024;
+		// Host mesh reference, such as `editable-mesh://42`.
+		std::string Mesh = "editable-mesh://1";
+		// Quantity written.
+		MeshMapKind Map = MeshMapKind::Position;
+		// UDIM tile column; UV u in [TileU, TileU + 1) maps to the tile.
+		int32_t TileU = 0;
+		// UDIM tile row.
+		int32_t TileV = 0;
+		// Position or curvature mapped to zero.
+		double Minimum = -1;
+		// Position or curvature mapped to one.
+		double Maximum = 1;
+		// Occlusion rays cast for each pixel.
+		uint32_t Samples = 32;
+		// Reach of an occlusion ray in mesh units; zero has no limit.
+		double Distance = 0;
+		// Eye of a visibility map, in object space.
+		double EyeX = 0;
+		double EyeY = 0;
+		double EyeZ = 0;
+		// Dilation in pixels.
+		uint32_t Padding = 4;
+	};
+	// How a projector lays its image over space.
+	enum class ProjectionShape : uint8_t {
+		// Along the projector's -Z axis, like a slide.
+		Planar,
+		// From all six sides, weighted by the normal (triplanar).
+		Box,
+		// Wrapped round the projector's Y axis.
+		Cylinder,
+		// Wrapped round the projector's centre, poles on its Y axis.
+		Sphere,
+		// Through a pinhole at the projector's centre, looking along -Z.
+		Camera
+	};
+	// Lays the first input over a surface whose positions the second input holds, as
+	// image.mesh_map writes them, and gives the result in that surface's UV layout. The
+	// optional third input is an object-space normal map of the same size, needed by the box
+	// shape and by Facing. The output takes the Position input's extent; pixels it leaves
+	// clear, pixels outside a transparent image and pixels behind a camera stay clear.
+	struct Project {
+		// How the image spreads over space.
+		ProjectionShape Shape = ProjectionShape::Planar;
+		// Position that zero in the Position input stands for.
+		double Minimum = -1;
+		// Position that one in the Position input stands for.
+		double Maximum = 1;
+		// Projector centre in object space; a camera's eye.
+		double CentreX = 0;
+		double CentreY = 0;
+		double CentreZ = 0;
+		// Projector rotation in degrees, applied about X, then Y, then Z.
+		double RotateX = 0;
+		double RotateY = 0;
+		double RotateZ = 0;
+		// What one image covers: mesh units, or turns round a cylinder or sphere, or the
+		// proportions of a camera's picture.
+		double SizeX = 1;
+		// What one image covers downwards: mesh units, or half turns from pole to pole of a
+		// sphere, or the proportions of a camera's picture.
+		double SizeY = 1;
+		// Vertical field of view of a camera in degrees.
+		double FieldOfView = 60;
+		// How sharply the sides of a box give way to each other.
+		double Sharpness = 4;
+		// Smallest cosine between the normal and the way back to the projector that takes the
+		// image: 0 keeps it off surfaces that face away, -1 lets it through.
+		double Facing = -1;
+		// Filter used between image pixels.
+		Sampling Filter = Sampling::Bilinear;
+		// Addressing outside the image.
+		LookupWrap Wrap = LookupWrap::Transparent;
+	};
+	// Passes the selected channels through one smooth curve that never overshoots its points
+	// (monotone cubic, Fritsch and Carlson 1980). Values past the end points hold them.
+	struct Curves {
+		// Two to MaximumCurvePoints rows of input and output, inputs ascending in [0, 1].
+		std::vector<std::array<double, 2>> Points{{0, 0}, {1, 1}};
+		// Channels changed; others pass through.
+		ChannelSet Channels = 7;
+	};
+	// Lays a detail normal map over a base normal map by turning the detail onto the base
+	// (reoriented normal mapping, Barre-Brisebois and Hill 2012). Without a detail input it
+	// gives the base back at unit length. Alpha is the base's.
+	struct NormalBlend {
+		// Slope multiplier of the detail; zero leaves the base.
+		double Strength = 1;
+	};
+	// What an image holds, which decides how image.reduce averages it.
+	enum class ReduceMap : uint8_t {
+		// sRGB colour, averaged as light and weighted by alpha.
+		Colour,
+		// Numbers, averaged as they are.
+		Data,
+		// A tangent-space normal map, averaged and brought back to unit length.
+		Normal,
+		// Roughness in Channels, averaged as squared GGX alpha and raised by the normals the
+		// Normal input loses on the same pixels. Other channels average as Data.
+		Roughness,
+		// Colour whose alpha is a cutout: the share of pixels at or above Threshold stays the
+		// same in every tile of 8 by 8 output pixels.
+		Cutout
+	};
+	// Halves an image Levels times in one step, as a mip level of a map of this kind should be.
+	struct Reduce {
+		// Halvings, from 1 to MaximumReduceLevels. No side goes below one pixel.
+		uint32_t Levels = 1;
+		// What the image holds.
+		ReduceMap Map = ReduceMap::Colour;
+		// Channels that hold roughness.
+		ChannelSet Channels = 7;
+		// Alpha at or above which a cutout draws.
+		double Threshold = 0.5;
+	};
 	// Every operation understood by the document compiler and evaluator, in kind order.
 	using Operation = std::variant<
 		Source,
@@ -545,7 +689,12 @@ namespace engine::imagegraph {
 		Warp,
 		MeshAttribute,
 		Lookup,
-		MeshCapsules>;
+		MeshCapsules,
+		MeshMap,
+		Project,
+		Curves,
+		NormalBlend,
+		Reduce>;
 
 	// One authored operation and its links to upstream nodes.
 	struct Node {
@@ -679,12 +828,14 @@ namespace engine::imagegraph {
 		std::vector<std::array<float, 4>> Values;
 		// Per-vertex object-space positions.
 		std::vector<std::array<float, 3>> Positions;
+		// Per-vertex object-space normals; empty lets a node work them out from the triangles.
+		std::vector<std::array<float, 3>> Normals;
 		// Triangle list; nodes refuse an index past the streams they read.
 		std::vector<uint32_t> Indices;
 	};
 	// Copies the mesh and attribute channel a request names. A missing mesh returns false
 	// with a host diagnostic; an empty channel leaves Values empty for the node to judge.
-	// Mesh capsules nodes ask through MeshRequest.
+	// Mesh capsules and mesh map nodes ask through MeshRequest.
 	using MeshResolver = std::function<bool(const MeshAttribute &, MeshAttributeData &, std::string &)>;
 	// Host callbacks for evaluation. A graph without mesh attribute nodes needs no Meshes.
 	struct Resolvers {
@@ -706,11 +857,18 @@ namespace engine::imagegraph {
 	bool RasteriseMeshCapsules(
 		const MeshCapsules &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &
 	);
-	// Host mesh reference of a node that reads one (mesh attribute or mesh capsules), else null.
+	// Bakes one mesh map into RGBA float pixels in [0, 1], Width * Height * 4 values, alpha
+	// one where covered. Refusal preserves out.
+	bool RasteriseMeshMap(const MeshMap &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &);
+	// The resolver request for a mesh map node, which reads no attribute channel.
+	MeshAttribute MeshRequest(const MeshMap &);
+	// Whether a mesh-reading node takes values from the channel its request names.
+	bool MeshReadsValues(const Operation &);
+	// Host mesh reference of a node that reads one, else null.
 	const std::string *MeshReference(const Operation &);
 	// The resolver request a mesh-reading node makes; only valid when MeshReference is not null.
 	MeshAttribute MeshRequestFor(const Operation &);
-	// Rasterizes either mesh-reading node from its resolved data. Refusal preserves out.
+	// Rasterizes any mesh-reading node from its resolved data. Refusal preserves out.
 	bool RasteriseMesh(const Operation &, const MeshAttributeData &, std::vector<float> &out, Diagnostic &);
 	// How a host can edit or bind one authored property.
 	enum class PropertyKind : uint8_t {

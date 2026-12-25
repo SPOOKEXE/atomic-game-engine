@@ -1,0 +1,166 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// The ground of a shore between two waves: dark where it is wet, shining where water still
+// stands or runs on it, and the thin sheet of the wave itself, which is thinner than the
+// ground of the map is exact. Drawn over the lit scene before the surface, on whatever
+// solid is there: sand, a rock, a part or the wall of a cliff.
+
+#include "projection.glsl"
+#include "water-common.glsl"
+#include "water-micro-normal.glsl"
+#include "water-shore-memory.glsl"
+
+layout(location = 0) flat in int inPiece;
+// Light to add, and in alpha the share of the picture that stays.
+layout(location = 0) out vec4 outColour;
+
+layout(set = 2, binding = 0) uniform sampler2D sceneDepth;
+layout(set = 2, binding = 1) uniform sampler2D environmentImage;
+layout(set = 2, binding = 2) uniform sampler2D shadowImage;
+layout(set = 2, binding = 3) uniform sampler2DArray shoreNow;
+layout(set = 2, binding = 4) uniform sampler2DArray shoreLast;
+layout(set = 2, binding = 5) uniform sampler2D shoreMemory;
+layout(set = 2, binding = 6) uniform sampler2D shoreDrift;
+
+layout(set = 3, binding = 0) uniform View {
+	WaterView Row;
+} view;
+layout(set = 3, binding = 1) uniform Body {
+	WaterBodyRow Row;
+} body;
+layout(set = 3, binding = 2) uniform Waves {
+	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
+} waves;
+layout(set = 3, binding = 3) uniform Wakes {
+	WaterWake Row[WATER_MAXIMUM_WAKES];
+} wakes;
+
+#include "water-lighting.glsl"
+
+// What wet sand sends back of the light that dry sand does.
+const float WET_LIGHT = 0.52;
+// Metres of water that look like water and no more like wet ground.
+const float SHEET = 0.05;
+
+vec3 PlaceAt(ivec2 pixel) {
+	pixel = clamp(pixel, ivec2(0), textureSize(sceneDepth, 0) - 1);
+	vec2 uv = (vec2(pixel) + 0.5) * view.Row.Screen.xy;
+	return WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth,
+		LensMiddle(view.Row.ViewProjection), uv, texelFetch(sceneDepth, pixel, 0).r);
+}
+
+// The way the solid at a pixel faces, from the nearer of its neighbours on each side, so
+// that an edge does not bend it.
+vec3 FacingAt(ivec2 pixel, vec3 world, vec3 eye) {
+	vec3 left = world - PlaceAt(pixel - ivec2(1, 0)), right = PlaceAt(pixel + ivec2(1, 0)) - world;
+	vec3 above = world - PlaceAt(pixel - ivec2(0, 1)), below = PlaceAt(pixel + ivec2(0, 1)) - world;
+	vec3 across = dot(left, left) < dot(right, right) ? left : right;
+	vec3 down = dot(above, above) < dot(below, below) ? above : below;
+	vec3 facing = cross(across, down);
+	float size = length(facing);
+	if (size < 1e-12) return vec3(0.0, 1.0, 0.0);
+	facing /= size;
+	return dot(facing, eye) < 0.0 ? -facing : facing;
+}
+
+// What the waves left at `place`, rounder than the texels it is kept in: their edges are
+// a hand wide, and a line between wet and dry ground would show them as steps.
+vec4 LeftAt(vec2 place) {
+	vec2 middle = WaterShorePlace(body.Row.Shore, place), apart = 0.6 / vec2(textureSize(shoreMemory, 0));
+	vec4 a = textureLod(shoreMemory, middle + apart, 0.0), b = textureLod(shoreMemory, middle - apart, 0.0);
+	vec4 c = textureLod(shoreMemory, middle + vec2(apart.x, -apart.y), 0.0);
+	vec4 d = textureLod(shoreMemory, middle + vec2(-apart.x, apart.y), 0.0);
+	return vec4(0.25 * (a.rgb + b.rgb + c.rgb + d.rgb), max(max(a.a, b.a), max(c.a, d.a)));
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_FragCoord.xy);
+	if (texelFetch(sceneDepth, pixel, 0).r >= view.Row.Screen.z * 0.99) discard;
+	vec3 world = PlaceAt(pixel);
+	if (!WaterOverShore(WaterShoreOf(body.Row.Shore), world.xz)) discard;
+	float height = world.y - body.Row.Place.y;
+	vec3 toEye = view.Row.Eye.xyz - world;
+	float distance_ = length(toEye);
+	vec3 eye = toEye / max(distance_, 1e-4);
+	vec3 facing = FacingAt(pixel, world, eye);
+
+	// The wall of a rock stands over the edge of the water that wets it, so a steep place
+	// asks a little way out from itself.
+	float steep = 1.0 - smoothstep(0.45, 0.8, facing.y);
+	vec2 out_ = facing.xz / max(length(facing.xz), 1e-3);
+	vec4 here = LeftAt(world.xz);
+	vec4 beside = here;
+	if (steep > 0.0)
+		for (int step_ = 1; step_ <= 3; step_++) {
+			vec4 found = textureLod(shoreMemory, WaterShorePlace(body.Row.Shore, world.xz + out_ * float(step_) * 0.5), 0.0);
+			beside = max(beside, found);
+		}
+	// Never one straight line: it wanders as the last wave left it.
+	float wander = LookNoise(vec3(world.xz * 1.1, height * 0.7)) - 0.5;
+	// No two splashes climb a wall equally high.
+	float splashed = 0.0;
+	if (steep > 0.0)
+		splashed = LookNoise(vec3(world.xz * 0.7, 3.0)) + 0.5 * LookNoise(vec3(world.xz * 2.6, 5.0)) - 0.75;
+	float reached = beside.a + 0.12 * wander + 0.8 * splashed * steep;
+	float wall = (1.0 - smoothstep(-0.05, 0.25, height - reached)) * step(NEVER_WET * 0.5, beside.a);
+	float wet = max(here.b * mix(1.0, wall, steep), wall * steep);
+	wet = smoothstep(0.1, 0.9, wet + 0.6 * wander * smoothstep(0.0, 0.3, wet));
+
+	// The water itself, over the ground that is really there.
+	vec4 grain = WaterGrain(distance_, eye, WaterFootprint(distance_, eye));
+	WaterShoreSurface over = WaterWavesOver(world.xz, 1.0, grain, 0.0);
+	float film = over.Film > 0.0 ? over.Wave.Offset.y - height : -1.0;
+	// Well under it the surface has all of this.
+	float under = smoothstep(2.0 * SHEET, 5.0 * SHEET, film);
+	if (under >= 1.0) discard;
+	// What lies on the ground lies at the height of the map there. A ledge over the wash has
+	// the same place in the images and none of this. Foam slides off a face that leans, and
+	// in tatters, or it would end in a line where the flat faces of a stone meet.
+	float clings = 1.0 - smoothstep(0.08, 0.42, 1.0 - facing.y + 0.5 * wander * smoothstep(0.03, 0.15, 1.0 - facing.y));
+	float lies = clings *
+		(1.0 - smoothstep(0.2, 0.6, height - max(over.Ground, over.Film > 0.0 ? over.Wave.Offset.y : over.Ground)));
+	here.rg *= lies;
+	float standing = max(clamp(film, 0.0, SHEET), here.g);
+	float running = beside.g * steep * wall;
+	// It runs down a wall in threads, with bare rock between them.
+	if (steep > 0.0)
+		running *= mix(1.0, smoothstep(0.45, 0.7, LookNoise(vec3(world.xz * 3.1, height * 0.35))), steep);
+	float shines = smoothstep(0.0004, 0.004, max(standing, running));
+	if (max(wet, shines) <= 0.003 && here.r <= 0.003) discard;
+
+	// Water that runs off a rock draws threads down it, and a sheet on the sand wrinkles. The
+	// pattern lies in the world and is never turned to the slope: a turn that differs from
+	// one place to the next winds it up into rings.
+	vec2 drifted = textureLod(shoreDrift, WaterShorePlace(body.Row.Shore, world.xz), 0.0).rg;
+	float near = 1.0 - smoothstep(6.0, 40.0, WaterAway(distance_));
+	vec3 thread = vec3((world.xz - drifted) * 7.0, height * 1.5 + view.Row.Eye.w * mix(0.6, 3.0, steep));
+	const float STEP = 0.3;
+	float ripple = LookNoise(thread);
+	vec2 wrinkle = vec2(LookNoise(thread + vec3(STEP, 0.0, 0.0)), LookNoise(thread + vec3(0.0, STEP, 0.0))) - ripple;
+	vec3 bent = facing;
+	bent.xz -= wrinkle * mix(0.16, 0.6, steep) * near * shines;
+	bent = normalize(bent);
+
+	vec3 toSun = -normalize(view.Row.Sun.xyz);
+	vec3 sunlight = WaterSunlight(world, toSun);
+	float lit = max(dot(bent, eye), 0.03);
+	float mirrors = 0.02 + 0.98 * pow(1.0 - lit, 5.0);
+	// Wet ground without water on it still has a dull shine. The face of a rock is too rough
+	// for one: wet, it is only darker.
+	mirrors *= mix(mix(0.22, 0.04, steep) * wet, 1.0, shines);
+	vec3 ray = reflect(-eye, bent);
+	vec3 light = SkyAlong(normalize(vec3(ray.x, max(ray.y, 0.004), ray.z))) * mirrors;
+	light += sunlight * SunGlitter(bent, eye, toSun, lit, mix(0.45, 0.16, shines)) * mix(0.25 * wet, 1.0, shines);
+
+	float heaped;
+	float foam = WaterLace(world.xz - drifted, clamp(here.r * body.Row.Absorption.a, 0.0, 1.0),
+		WaterFootprint(distance_, eye), heaped) * 0.92;
+	vec3 white = body.Row.Foam.rgb * heaped * (view.Row.Ambient.rgb + sunlight * max(dot(facing, toSun), 0.0));
+
+	float stays = mix(1.0, WET_LIGHT, wet) * (1.0 - mirrors);
+	light = mix(light, white, foam) * (1.0 - WaterHaze(distance_));
+	stays *= 1.0 - foam;
+	// The surface takes over where the water is deep enough to be one.
+	outColour = vec4(light * (1.0 - under), mix(stays, 1.0, under));
+}

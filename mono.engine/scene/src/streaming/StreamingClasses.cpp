@@ -6,6 +6,11 @@
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/ShardPiles.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/StreamingRegions.hpp>
 #include <engine/scene/streaming/WorldOrigin.hpp>
@@ -57,6 +62,11 @@ namespace engine::scene {
 			 "1024. See `OriginMoved`."},
 			{"LookaheadSeconds", "How far ahead a moving viewer is followed, in seconds."},
 			{"GraceSeconds", "How long a cell nobody wants stays loaded, in seconds."},
+			{"PlaceholderFade",
+			 "How long a hidden placeholder takes to appear or go, in seconds. 0 is at once."},
+			{"FarPlaceholderRange",
+			 "Distance past which cells show the `FarPlaceholder` they share in place of their own, in "
+			 "metres."},
 			{"MaxActiveCells", "Most cells loaded at once."},
 			{"ActivationsPerTick", "Most cells that appear in one tick."},
 			{"MemoryBudget", "Most loaded cell content, in mebibytes."},
@@ -81,7 +91,12 @@ namespace engine::scene {
 			{"BundleRoot", "Content root of that bundle, as 64 lowercase hex characters. Written by a bake."},
 			{"ReachMinimum", "Lowest cell the contents touch. Written with the membership."},
 			{"ReachMaximum", "Highest cell the contents touch. Written with the membership."},
-			{"Placeholder", "An always-loaded instance shown while this cell is not."},
+			{"Placeholder",
+			 "An always-loaded instance shown while this cell is not. Its parts with `Visible` off fade in "
+			 "and out and are drawn nowhere else. The others are switched on and off."},
+			{"FarPlaceholder",
+			 "One that several cells share, shown in place of their own while the viewer is past "
+			 "`FarPlaceholderRange` and none of them is loaded."},
 		};
 		constexpr ecs::PropertyDoc STREAMING_MODE_PROPERTY_DOCS[] = {
 			{"StreamingMode",
@@ -322,6 +337,7 @@ namespace engine::scene {
 				writer.WriteName(cell.Bundle);
 				writer.WriteRaw(cell.Root.data(), cell.Root.size());
 				writer.WriteUInt64(cell.Placeholder.Id);
+				writer.WriteUInt64(cell.FarPlaceholder.Id);
 			}
 		}
 
@@ -340,6 +356,7 @@ namespace engine::scene {
 				cell.Bundle = reader.ReadName();
 				(void)reader.ReadRaw(cell.Root.data(), cell.Root.size());
 				cell.Placeholder.Id = reader.ReadUInt64();
+				cell.FarPlaceholder.Id = reader.ReadUInt64();
 				if (policy > static_cast<uint8_t>(world::CellPolicy::PresentationOnly) ||
 					simulation >= CELL_SIMULATIONS.size() || !std::isfinite(cell.PriorityBias) ||
 					!world::IsValid(cell.Coordinate) || !world::IsValid(cell.Reach.Minimum) ||
@@ -350,7 +367,7 @@ namespace engine::scene {
 	}
 
 	void RegisterStreamingComponents() {
-		static_assert(sizeof(StreamingSettings) == 68, "StreamingSettings holds no padding");
+		static_assert(sizeof(StreamingSettings) == 76, "StreamingSettings holds no padding");
 		Components::Register<StreamingSettings>("scene.StreamingSettings", WriteSettings, ReadSettings);
 		Components::Register<StreamingCellDeclaration>(
 			"scene.StreamingCellDeclaration", WriteDeclarations, ReadDeclarations
@@ -373,6 +390,11 @@ namespace engine::scene {
 		RegisterCellSimulationComponents();
 		RegisterWorldOriginComponents();
 		RegisterWorldShardComponent();
+		RegisterShardGhostComponents();
+		RegisterShardPileComponents();
+		RegisterShardCommonComponents();
+		RegisterShardPassengerComponent();
+		RegisterShardBirthComponent();
 		RegisterStreamingRegionComponents();
 	}
 
@@ -411,6 +433,7 @@ namespace engine::scene {
 			Classes::Property<&Cell::Bundle>(id, "Bundle");
 			Classes::Computed(id, BundleRootProperty());
 			Classes::Property<&Cell::Placeholder>(id, "Placeholder");
+			Classes::Property<&Cell::FarPlaceholder>(id, "FarPlaceholder");
 			TagDeclaredProperties(id, core::Name("Streaming"));
 			Classes::Document(id, STREAMING_CELL_PROPERTY_DOCS);
 			return id;
@@ -443,6 +466,8 @@ namespace engine::scene {
 		Classes::ClampedProperty<&Settings::OriginDistance, 0.0f, RANGE>(service, "OriginDistance");
 		Classes::ClampedProperty<&Settings::LookaheadSeconds, 0.0f, 10.0f>(service, "LookaheadSeconds");
 		Classes::ClampedProperty<&Settings::GraceSeconds, 0.0f, 600.0f>(service, "GraceSeconds");
+		Classes::ClampedProperty<&Settings::PlaceholderFade, 0.0f, 10.0f>(service, "PlaceholderFade");
+		Classes::ClampedProperty<&Settings::FarPlaceholderRange, 0.0f, RANGE>(service, "FarPlaceholderRange");
 		Classes::Computed(
 			service,
 			StreamingCount<&Settings::MaximumActiveCells, 1, static_cast<int32_t>(CELLS_PER_WORLD)>(

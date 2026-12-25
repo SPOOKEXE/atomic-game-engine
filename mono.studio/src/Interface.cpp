@@ -65,7 +65,7 @@ namespace studio {
 		// layout is rebuilt once and then owned by the ini again. **Bump this
 		// when a panel is added or the arrangement changes**, and not otherwise
 		// - every bump costs everybody their layout.
-		constexpr const char *DOCKSPACE = "StudioDockSpace.v26";
+		constexpr const char *DOCKSPACE = "StudioDockSpace.v32";
 
 		constexpr const char *VIEWPORT = "Viewport 1";
 		constexpr const char *VIEWPORT2 = "Viewport 2";
@@ -121,11 +121,13 @@ namespace studio {
 			{"History", PluginDock::Left},
 			{"Assets", PluginDock::Left},
 			{"Asset Profiler", PluginDock::Bottom},
+			{"Content Processing", PluginDock::Bottom},
 			{"Physics Profiler", PluginDock::Bottom},
 			{"Scripting", PluginDock::Bottom},
 			{"Render Pipeline", PluginDock::Bottom},
 			{"Asset Pipeline", PluginDock::Bottom},
 			{"Material Preview", PluginDock::Right},
+			{"Material Graph", PluginDock::Bottom},
 			{"Image Composer", PluginDock::Bottom},
 			{"Procedural Generation", PluginDock::Bottom},
 			{"Pipeline Profile", PluginDock::Bottom},
@@ -139,8 +141,13 @@ namespace studio {
 			{"Dataset Editor", PluginDock::Bottom},
 			{"DataStores", PluginDock::Right},
 			{"Localization", PluginDock::Bottom},
+			{"Input Actions", PluginDock::Bottom},
+			{"Effect Timeline", PluginDock::Bottom},
 			{"World Streaming", PluginDock::Bottom},
+			{"Virtual Devices", PluginDock::Bottom},
+			{"Vegetation", PluginDock::Bottom},
 			{"Physics Settings", PluginDock::Bottom},
+			{"Surface Masks", PluginDock::Right},
 			{"CDN", PluginDock::Right},
 			{"Roblox Import", PluginDock::Bottom},
 			{"Bus", PluginDock::Bottom},
@@ -149,6 +156,7 @@ namespace studio {
 			{"Debugger", PluginDock::Bottom},
 			{"Call Stack", PluginDock::Bottom},
 			{"Breakpoints", PluginDock::Bottom},
+			{"Breakpoint History", PluginDock::Bottom},
 		};
 
 		constexpr auto SKINNABLE = [] {
@@ -609,17 +617,26 @@ namespace studio {
 			Skinned("History", [&] { DrawHistory(); });
 			Skinned("Assets", [&] { DrawAssets(); });
 			Skinned("Asset Profiler", [&] { DrawAssetProfiler(); });
+			Skinned("Content Processing", [&] { DrawContentProcessing(); });
 			Skinned("Physics Profiler", [&] { DrawPhysicsSolver(); });
 			Skinned("DataStores", [&] { DrawDataStores(); });
 			Skinned("Localization", [&] { DrawLocalizationTables(); });
+			Skinned("Input Actions", [&] { DrawInputActions(); });
+			Skinned("Effect Timeline", [&] { DrawEffectTimelinePanel(); });
 			Skinned("World Streaming", [&] { DrawWorldStreaming(); });
+			Skinned("Foliage", [&] { DrawFoliagePanel(); });
+			Skinned("Terrain", [&] { DrawTerrainPanel(); });
+			Skinned("Virtual Devices", [&] { DrawVirtualDevices(); });
+			Skinned("Vegetation", [&] { DrawVegetation(); });
 			Skinned("Physics Settings", [&] { DrawPhysicsSettings(); });
+			Skinned("Surface Masks", [&] { DrawSurfaceMasks(); });
 			Skinned("CDN", [&] { DrawCdn(); });
 			Skinned(ROJO_SYNC, [&] { DrawRojoSync(); });
 			Skinned("Render Pipeline", [&] { DrawRenderPipeline(); });
 			Skinned("Image Composer", [&] { DrawImageComposer(); });
 			Skinned("Procedural Generation", [&] { DrawProceduralGeneration(); });
 			Skinned("Material Preview", [&] { DrawMaterialPreview(); });
+			Skinned("Material Graph", [&] { DrawMaterialGraph(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
 			State->RenderPipelineFrames.EndPanels();
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
@@ -669,6 +686,7 @@ namespace studio {
 			Skinned("Debugger", [&] { DrawDebugger(); });
 			Skinned("Call Stack", [&] { DrawCallStack(); });
 			Skinned("Breakpoints", [&] { DrawBreakpointsWatch(); });
+			Skinned("Breakpoint History", [&] { DrawBreakpointHistory(); });
 		}
 
 		// After every panel, so each tab rect and script window is current.
@@ -706,9 +724,11 @@ namespace studio {
 			} else {
 				DriveCamera();
 			}
+			DriveRumble();
 			// The frame's ordered key presses have been copied into the played
 			// world; drop them so the next frame starts empty.
 			PlayedInput->Translator.ConsumePresentation();
+			PlayedInput->Scripted.ConsumePresentation();
 		}
 
 		// **Immediately after the camera moves and before the frame ends.** See
@@ -742,7 +762,7 @@ namespace studio {
 		}
 	}
 
-	void Editor::FocusSelection(Vector3 &position, float yaw, float pitch) {
+	void Editor::FocusSelection(Vector3 &position, float yaw, float pitch, bool flat) {
 		if (Selection.empty() || !SelectionWorld.IsValid()) {
 			return;
 		}
@@ -781,7 +801,7 @@ namespace studio {
 		// same reason the centre is a mean of positions: without bounds there
 		// is nothing to measure, and a fixed step is honest about that.
 		const CFrame rotation = CFrame::Angles(pitch, yaw, 0.0f);
-		position = centre - rotation.LookVector() * 18.0f;
+		position = flat ? centre : centre - rotation.LookVector() * 18.0f;
 	}
 
 	void Editor::DriveCamera() {
@@ -901,6 +921,7 @@ namespace studio {
 		// fields - the one place the extras array does not hold the state.
 		ViewportState *view = ExtraAt(target);
 		const bool focused = FocusedIsViewport && FocusedViewport == target;
+		const float panelHeight = target < Overlays.size() ? Overlays[target].Height : 0.0f;
 
 		if (played == target) {
 			return;
@@ -916,7 +937,9 @@ namespace studio {
 				ViewportHovered,
 				ViewportActive,
 				ViewportPanning,
-				focused
+				focused,
+				MainViewportFlatness,
+				panelHeight
 			);
 			return;
 		}
@@ -930,7 +953,9 @@ namespace studio {
 			view->Hovered,
 			view->Active,
 			view->Panning,
-			focused
+			focused,
+			view->Flatness,
+			panelHeight
 		);
 	}
 
@@ -943,7 +968,9 @@ namespace studio {
 		bool hovered,
 		bool active,
 		bool &panning,
-		bool focused
+		bool focused,
+		ViewportFlatness &flatness,
+		float panelHeight
 	) {
 		ImGuiIO &io = ImGui::GetIO();
 
@@ -1053,7 +1080,10 @@ namespace studio {
 				upInput -= 1.0f;
 			}
 		}
-		const Vector3 move = CameraRelativeMovement(rotation, forwardInput, rightInput, upInput);
+		// Going forward shows nothing in a flat view, so W and S go up and down it.
+		const Vector3 move = flatness.Flat
+								 ? CameraRelativeMovement(rotation, 0.0f, rightInput, upInput + forwardInput)
+								 : CameraRelativeMovement(rotation, forwardInput, rightInput, upInput);
 
 		// --- pan, dolly and focus -------------------------------------------
 		//
@@ -1086,7 +1116,10 @@ namespace studio {
 			// is no picked point to measure against, and a pan that changed
 			// pace with whatever happened to be in front of it is worse than
 			// one that is merely constant.
-			const float pace = speed * 0.0016f;
+			// A flat view does have a size, so there the pan holds what is under
+			// the pointer exactly.
+			const float pace =
+				flatness.Flat && panelHeight > 0.0f ? flatness.Height / panelHeight : speed * 0.0016f;
 			position = position - right * (io.MouseDelta.x * pace);
 			position = position + rotation.UpVector() * (io.MouseDelta.y * pace);
 		} else if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
@@ -1098,7 +1131,10 @@ namespace studio {
 		// the `looking` branch above already claimed the second - so this is
 		// the other half rather than a conflict.
 		if (overViewport && !looking && io.MouseWheel != 0.0f) {
-			position = position + forward * (io.MouseWheel * speed * 0.12f);
+			if (flatness.Flat)
+				flatness.Zoom(io.MouseWheel);
+			else
+				position = position + forward * (io.MouseWheel * speed * 0.12f);
 		}
 
 		// F frames the selection, which is the one navigation command that
@@ -1107,7 +1143,7 @@ namespace studio {
 		// It had the identical `WantCaptureKeyboard` guard and was dead in
 		// exactly the same circumstances.
 		if ((overViewport || focused) && keyboardAvailable && ImGui::IsKeyPressed(ImGuiKey_F, false)) {
-			FocusSelection(position, yaw, pitch);
+			FocusSelection(position, yaw, pitch, flatness.Flat);
 		}
 
 		const float length = std::sqrt(move.X * move.X + move.Y * move.Y + move.Z * move.Z);
@@ -1117,7 +1153,7 @@ namespace studio {
 			// the same rate whether or not the game is running, and tying it to
 			// a fixed tick would freeze it in Edit mode where nothing ticks at
 			// all.
-			const float step = speed * io.DeltaTime / length;
+			const float step = (flatness.Flat ? flatness.Height : speed) * io.DeltaTime / length;
 			position = position + move * step;
 		}
 
@@ -1676,14 +1712,22 @@ namespace studio {
 			{"datasets", "DataStore Editor", &ShowDatasets},
 			{"dataStores", "DataStore Config", &ShowDataStores},
 			{"localization", "Localization", &ShowLocalization},
+			{"inputActions", "Input Actions", &ShowInputActions},
+			{"effectTimeline", "Effect Timeline", &ShowEffectTimeline},
 			{"worldStreaming", "World Streaming", &ShowWorldStreaming},
+			{"foliage", "Foliage", &ShowFoliage},
+			{"terrain", "Terrain", &ShowTerrain},
+			{"virtualDevices", "Virtual Devices", &ShowVirtualDevices},
+			{"vegetation", "Vegetation", &ShowVegetation},
 			{"physicsSettings", "Physics Settings", &ShowPhysicsSettings},
+			{"surfaceMasks", "Surface Masks", &ShowSurfaceMasks},
 			{"cdn", "CDN", &ShowCdn},
 			{"output", "Output", &ShowOutput},
 			{"preferences", "Preferences", &ShowSettings},
 			{"history", "History", &ShowHistory},
 			{"assets", "Assets", &ShowAssets},
 			{"assetProfiler", "Asset Profiler", &ShowAssetProfiler},
+			{"contentProcessing", "Content Processing", &ShowContentProcessing},
 			{"physicsProfiler", "Physics Profiler", &ShowPhysicsSolver},
 			{"renderPipeline", "Render Pipeline", &ShowRenderPipeline},
 			{"pipelineProfile", "Pipeline Profile", &ShowPipelineProfile},
@@ -1691,6 +1735,7 @@ namespace studio {
 			{"assetPipeline", "Asset Pipeline", &ShowAssetPipeline},
 			{"procedural", "Procedural Generation", &ShowProcedural},
 			{"materialPreview", "Material Preview", &ShowMaterialPreview},
+			{"materialGraph", "Material Graph", &ShowMaterialGraph},
 			{"network", "Network", &ShowNetwork},
 			{"control", "Control (MCP)", &ShowControl},
 			{"teamCreate", "Team Create", &ShowTeamCreate},
@@ -1713,6 +1758,7 @@ namespace studio {
 			{"gpuHeap", "GPU Heap", &ShowGpuHeap},
 			{"callStack", "Call Stack", &ShowCallStack},
 			{"breakpoints", "Breakpoints", &ShowBreakpointsWatch},
+			{"breakpointHistory", "Breakpoint History", &ShowBreakpointHistory},
 			{"rojoSync", "Sync Rojo", &ShowRojoSync},
 		};
 	}
@@ -1882,6 +1928,7 @@ namespace studio {
 				 Action::ToolMove,
 				 Action::ToolRotate,
 				 Action::ToolScale,
+				 Action::ToolPaintMask,
 				 Action::ClientSettings,
 				 Action::StopAll,
 				 Action::ShowStatistics,
@@ -1891,6 +1938,7 @@ namespace studio {
 				 Action::ShowGpuHeap,
 				 Action::ShowPreferences,
 				 Action::TakeScreenshot,
+				 Action::ToggleScriptInput,
 			 }) {
 			if (Keybinds::Fired(id)) {
 				Operators.Run(id);
@@ -3266,8 +3314,9 @@ namespace studio {
 				BuildExportRequest(std::filesystem::path(PathBuffer), ExportChoices, requestReport);
 			AskingExportDestination = false;
 			if (PreparedExportRequest) {
-				PreparedExportPreflight =
-					PreflightExport(*PreparedExportRequest, *Universe, Content, ContentClient.get(), Active);
+				PreparedExportPreflight = PreflightExport(
+					*PreparedExportRequest, *Universe, Content, SourcedContentClient(), Active
+				);
 				AskingExportPreflight = true;
 			} else if (!requestReport.Findings.empty()) {
 				Say("export request: " + requestReport.Findings.front().Explanation, LogLevel::Error);

@@ -6,19 +6,35 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/CharacterHold.hpp>
+#include <engine/scene/characters/Controls.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <initializer_list>
+#include <optional>
+#include <span>
 
 namespace engine::render {
 	namespace {
-		void FillFoliageBatches(const ecs::Store &store, FoliageFieldView &view) {
+		// Metres past a body's side at which plants stand up again.
+		constexpr float FOLIAGE_BENDER_ROOM = 0.7f;
+
+		// Which batches these are. A batch's key moves with its species and plants.
+		uint64_t FoliageBatchesKey(std::span<const scene::FoliageBatch> batches) {
+			uint64_t key = batches.size();
+			for (const scene::FoliageBatch &batch : batches)
+				key = scene::MixSignature(key, batch.Key);
+			return key | 1;
+		}
+
+		void FillFoliageBatches(std::span<const scene::FoliageBatch> batches, FoliageFieldView &view) {
 			view.Batches.clear();
 			view.SpeciesOf.clear();
 			view.Names.clear();
-			for (const scene::FoliageBatch &batch : scene::FoliageBatchesOf(store, view.Source)) {
+			for (const scene::FoliageBatch &batch : batches) {
 				if (batch.Count() == 0) continue;
 				if (view.Batches.empty()) {
 					view.Minimum = batch.Minimum;
@@ -51,29 +67,55 @@ namespace engine::render {
 				  species.CullDistance,
 				  species.WindStrength,
 				  species.WindFlutter,
+				  species.BendStrength,
 				  species.AlphaCutoff,
 				  species.Translucency,
-				  species.Roughness})
+				  species.Roughness,
+				  species.CrownShade})
 				signature = scene::MixSignature(signature, std::bit_cast<uint32_t>(value));
 			return scene::MixSignature(signature, species.CastShadow ? 1 : 0);
 		}
 
-		void FillFoliageSpecies(ecs::Store &store, FoliageFieldView &view) {
+		void FillFoliageSpecies(const scene::FoliageSpeciesTable &table, FoliageFieldView &view) {
 			view.Species.clear();
 			view.SpeciesKeys.clear();
 			view.Casts = false;
-			uint64_t signature = view.Batches.size();
+			uint64_t signature = view.BatchesKey;
 			for (const core::Name &name : view.Names) {
-				const scene::FoliageSpecies *const held = scene::FindFoliageSpecies(store, view.Source, name);
+				const scene::FoliageSpecies *const held = table.Find(view.Source, name);
 				view.Species.push_back(held != nullptr ? *held : scene::FoliageSpecies{});
 				view.Casts = view.Casts || (held != nullptr && held->CastShadow);
 				view.SpeciesKeys.push_back(MixSpecies(0, view.Species.back()));
 				signature = scene::MixSignature(signature, view.SpeciesKeys.back());
 			}
-			for (const scene::FoliageBatch &batch : view.Batches)
-				signature = scene::MixSignature(signature, batch.Key);
 			view.Revision = signature | 1;
 		}
+	}
+
+	void CollectFoliageBenders(ecs::Store &store, std::vector<FoliageBender> &benders) {
+		benders.clear();
+		// By humanoid rather than by player, so the script's own people count too.
+		store.Query<const scene::Humanoid>().Without<scene::OutsideWorld>().Each(
+			[&](ecs::Entity entity, const scene::Humanoid &humanoid) {
+				const ecs::Entity root = scene::RootOfHumanoid(store, entity);
+				if (!store.Alive(root)) return;
+				const auto *transform = store.Get<scene::Transform>(root);
+				const auto *bounds = store.Get<scene::Bounds>(root);
+				if (transform == nullptr || bounds == nullptr) return;
+				float half = bounds->HalfExtent.Y;
+				float side = std::max(bounds->HalfExtent.X, bounds->HalfExtent.Z);
+				// A rig's root is a small part whose capsule reaches down to its feet.
+				if (const auto *body = store.Get<scene::Collider>(root);
+					body != nullptr && body->Shape == scene::ShapeKind::Capsule) {
+					half = body->Extent.X + body->Extent.Y;
+					side = body->Extent.X;
+				}
+				half += scene::HoverOf(humanoid);
+				const core::Vector3 feet = transform->Frame.Position - core::Vector3{0.0f, half, 0.0f};
+				const float reach = side + FOLIAGE_BENDER_ROOM;
+				if (std::isfinite(feet.X + feet.Y + feet.Z + reach)) benders.push_back({root, feet, reach});
+			}
+		);
 	}
 
 	void CollectFoliage(ecs::Store &store, std::vector<FoliageFieldView> &fields) {
@@ -101,8 +143,7 @@ namespace engine::render {
 		);
 		// A species is found by name and parent, so a rename or a move counts too.
 		const uint64_t species = versions(
-			{batches,
-			 store.ComponentChangeVersion<scene::FoliageSpecies>(),
+			{store.ComponentChangeVersion<scene::FoliageSpecies>(),
 			 store.ComponentChangeVersion<ecs::Hierarchy>(),
 			 store.ComponentChangeVersion<ecs::InstanceName>()}
 		);
@@ -118,17 +159,30 @@ namespace engine::render {
 				}
 				if (count == fields.size()) fields.emplace_back();
 				FoliageFieldView &view = fields[count++];
-				if (view.Source != instance) view.BatchesRead = view.SpeciesRead = 0;
+				if (view.Source != instance) view.BatchesRead = view.SpeciesRead = view.BatchesKey = 0;
 				view.Source = instance;
 				view.Frame = transform.Frame;
 			}
 		);
 		fields.resize(count);
+		// A world that streams changes a few of its fields a tick, so the others are
+		// told apart by their keys and copy nothing.
+		std::optional<scene::FoliageSpeciesTable> table;
 		for (FoliageFieldView &view : fields) {
-			if (view.SpeciesRead == species) continue;
-			if (view.BatchesRead != batches) FillFoliageBatches(store, view);
-			FillFoliageSpecies(store, view);
-			view.BatchesRead = batches;
+			bool stale = view.SpeciesRead != species;
+			if (view.BatchesRead != batches) {
+				const std::span<const scene::FoliageBatch> held = scene::FoliageBatchesOf(store, view.Source);
+				const uint64_t key = FoliageBatchesKey(held);
+				if (view.BatchesKey != key) {
+					FillFoliageBatches(held, view);
+					view.BatchesKey = key;
+					stale = true;
+				}
+				view.BatchesRead = batches;
+			}
+			if (!stale) continue;
+			if (!table) table.emplace(store);
+			FillFoliageSpecies(*table, view);
 			view.SpeciesRead = species;
 		}
 		static std::atomic<bool> warned{false};

@@ -194,6 +194,10 @@ TEST_CASE("a material's keywords make a variant and only declared ones", "[scene
 	CHECK(world.Shader() == core::Name("base"));
 	world.Store.GetMutable<MaterialRef>(material)->Keywords = core::Name("COAT, FUZZ");
 	CHECK(world.Source().find("#define COAT 1\n#define FUZZ 1\n") != std::string::npos);
+	// Another order or a repeat is the same permutation.
+	const core::Name both = world.Shader();
+	world.Store.GetMutable<MaterialRef>(material)->Keywords = core::Name("FUZZ,COAT,FUZZ");
+	CHECK(world.Shader() == both);
 	world.Store.GetMutable<MaterialRef>(material)->Keywords = core::Name("NOPE");
 	CHECK(world.Source().find("#error") != std::string::npos);
 	world.Store.GetMutable<MaterialRef>(material)->Keywords = core::Name{};
@@ -279,14 +283,18 @@ TEST_CASE("parts sharing a keyworded material draw one surface", "[scene][materi
 	ResolveMaterials(store);
 	CHECK(store.ComponentChangeVersion<SurfaceAppearance>() == writes);
 
-	// New text for the base shows, though no part or material moved.
+	// New text for the base shows, though no part or material moved. The stack is the
+	// same one, so it keeps its name and its text is a new revision.
+	const uint32_t revision = ShaderTextOf(store, stacked).Revision;
 	REQUIRE(SetShaderSource(
 		store,
 		base,
 		"#pragma keyword COAT\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) { o.Roughness = 0.9; }\n"
 	));
 	SyncMaterials(store);
-	CHECK(store.Get<SurfaceAppearance>(world.Part)->Shader != stacked);
+	CHECK(store.Get<SurfaceAppearance>(world.Part)->Shader == stacked);
+	CHECK(ShaderTextOf(store, stacked).Code.find("o.Roughness = 0.9") != std::string::npos);
+	CHECK(ShaderTextOf(store, stacked).Revision > revision);
 
 	// Without its layer and keywords each part draws the plain shader again.
 	store.Destroy(layer);

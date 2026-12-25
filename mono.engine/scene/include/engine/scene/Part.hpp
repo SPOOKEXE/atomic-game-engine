@@ -32,13 +32,14 @@
 
 #include <cstddef>
 #include <span>
+#include <vector>
 
 namespace engine::ecs {
 	class Store;
 }
 
 namespace engine::scene {
-	struct CollisionShapes;
+	class ColliderShapes;
 
 	// Everything that decides what one part is.
 	//
@@ -134,6 +135,32 @@ namespace engine::scene {
 	// @since v0.10
 	bool PivotTo(ecs::Store &store, ecs::Entity instance, const core::CFrame &target);
 
+	// All that `CutTo` moves: the instance, what is inside it, and then what `Weld`s,
+	// `WeldConstraint`s and limbs hold to any of it, up to anchored parts.
+	//
+	// @param store    The world.
+	// @param instance The instance.
+	// @return The instance first. Empty for something with no placement.
+	// @since v0.28
+	[[nodiscard]] std::vector<ecs::Entity> HeldTogether(ecs::Store &store, ecs::Entity instance);
+
+	// `PivotTo` for a jump and not a movement: nothing is drawn on the way there.
+	//
+	// A placement written once a tick is drawn as motion between the ticks, so
+	// something put far away would fly there for a tick. This one starts from its new
+	// place, for the drawing between ticks and for motion blur and temporal passes.
+	//
+	// It takes along all of `HeldTogether`. Bones follow the part they pose. Velocities
+	// stay as they are.
+	//
+	// @param store    The world.
+	// @param instance The instance.
+	// @param target   Where the handle should end up.
+	// @return `false` for something with no placement, and for a target that is not
+	//         finite or not a unit rotation, without a change.
+	// @since v0.28
+	bool CutTo(ecs::Store &store, ecs::Entity instance, const core::CFrame &target);
+
 	// Places many instances in one call.
 	//
 	// **Roblox's `WorldRoot:BulkMoveTo`, and it exists for the same reason
@@ -220,6 +247,13 @@ namespace engine::scene {
 	// @since v0.18
 	bool SetLocalTransparency(ecs::Store &store, ecs::Entity instance, float value);
 
+	// Draws a hidden part on this machine alone, whole or as a share of its
+	// pixels, or stops doing so. Works on a replica, like `SetLocalTransparency`.
+	//
+	// @param share As `LocalReveal::Share`. 0 takes the row away.
+	// @return False when `instance` is not a `BasePart`.
+	bool SetLocalReveal(ecs::Store &store, ecs::Entity instance, float share);
+
 	// Registers the whole scene class tree, once per process.
 	//
 	// **Every class accessor here calls this first**, so a caller asking for
@@ -243,12 +277,13 @@ namespace engine::scene {
 	// two different amounts depending on who is asking.
 	//
 	// @param collider The shape and its half-extents.
-	// @param shapes   The world's baked shapes, or null. A compound found there
-	//                 has the volume of its hulls, and the box of its extent
-	//                 otherwise.
+	// @param shapes   The world's baked shapes. A compound found there has the
+	//                 volume of its hulls, and the box of its extent otherwise.
+	// @param owner    The part, whose size stretches the compound.
 	// @return The volume, or zero for a shape with no extent.
 	// @since v0.14
-	float VolumeOf(const Collider &collider, const CollisionShapes *shapes = nullptr);
+	float VolumeOf(const Collider &collider, const ColliderShapes &shapes, ecs::Entity owner);
+	float VolumeOf(const Collider &collider);
 
 	// What a part weighs, in kilograms.
 	//
@@ -265,14 +300,17 @@ namespace engine::scene {
 	// @param body       Its rigid body.
 	// @param properties Its overrides, or null for a part that has none.
 	// @param shapes     The world's baked shapes, per `VolumeOf`.
+	// @param owner      The part, per `VolumeOf`.
 	// @return The mass the solver should use. Never negative.
 	// @since v0.14
 	float MassOf(
 		const Collider &collider,
 		const RigidBody &body,
 		const PhysicsProperties *properties,
-		const CollisionShapes *shapes = nullptr
+		const ColliderShapes &shapes,
+		ecs::Entity owner
 	);
+	float MassOf(const Collider &collider, const RigidBody &body, const PhysicsProperties *properties);
 
 	// Registers the whole scene class tree, once per process.
 	//

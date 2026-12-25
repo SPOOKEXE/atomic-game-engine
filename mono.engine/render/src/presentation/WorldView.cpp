@@ -1,5 +1,6 @@
 #include "EnvironmentModes.hpp"
 
+#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -362,7 +363,9 @@ namespace engine::render {
 		view.ParticlePool = frame.Particles.Pool;
 		view.ParticleDelta = frame.ParticleDelta;
 		view.ParticleOrigin = frame.Particles.Origin;
+		view.ParticleBirths = frame.Particles.Births;
 		view.ParticleBlocks = frame.Particles.BlockCount;
+		view.Decals = &frame.Decals;
 		view.GpuParticles = frame.GpuParticles;
 		if (view.GpuParticles)
 			core::Metrics::Count(
@@ -371,6 +374,8 @@ namespace engine::render {
 			);
 		view.Bodies = frame.Bodies;
 		view.Foliage = frame.Foliage;
+		view.FoliageBenders = frame.FoliageBenders;
+		view.Terrain = frame.Terrain ? &*frame.Terrain : nullptr;
 		view.BodyObstacles = &frame.BodyObstacles;
 		view.Bakes = frame.Bakes;
 		view.RainExposureExtentMetres = frame.RainExposureExtentMetres;
@@ -493,6 +498,7 @@ namespace engine::render {
 		frame.Tick = time.Tick;
 		frame.Seconds = time.Elapsed;
 		frame.ParticleDelta = advanced ? time.Delta : 0.0f;
+		effects::CollectDecals(store, frame.Decals);
 		bool fieldCollected = false;
 		store.Observe<scene::GpuParticleField>();
 		store.Observe<scene::GpuParticleSource>();
@@ -550,6 +556,9 @@ namespace engine::render {
 		CollectGpuBodyFields(store, frame.Bodies);
 		CollectGpuBodyObstacles(store, frame.Bodies, frame.BodyObstacles);
 		CollectFoliage(store, frame.Foliage);
+		frame.FoliageBenders.clear();
+		if (!frame.Foliage.empty()) CollectFoliageBenders(store, frame.FoliageBenders);
+		CollectTerrain(store, frame.Terrain);
 
 		frame.Lighting = scene::LightingOf(store);
 		CollectWeatherSimulationLayer(store, frame, newWorld);
@@ -643,13 +652,14 @@ namespace engine::render {
 				receivers.push_back(graph::BoundsOf(view.Instances[index]));
 			}
 		}
-		CollectLights(store, visibilityFrame.Position, receivers, frame.Lights);
-		frame.VolumeCount = scene::ResolveVolumes(store, visibilityFrame.Position, receivers, frame.Volumes);
+		const core::Vector3 eye = view.SeenFrom().Position;
+		CollectLights(store, eye, receivers, frame.Lights);
+		frame.VolumeCount = scene::ResolveVolumes(store, eye, receivers, frame.Volumes);
 		View visibilityView = view;
 		visibilityView.CameraFrame = visibilityFrame;
 		visibilityView.VisibilityFrame.reset();
 		CollectSurfaceViews(store, frame.Surfaces, &visibilityView);
-		effects::BuildRibbons(store, visibilityFrame.Position, float(store.Time().Elapsed), frame.Ribbons);
+		effects::BuildRibbons(store, eye, float(store.Time().Elapsed), frame.Ribbons);
 		View weatherView = view;
 		weatherView.Lighting.Volumes = frame.Volumes;
 		weatherView.Lighting.VolumeCount = frame.VolumeCount;
@@ -695,6 +705,7 @@ namespace engine::render {
 			if (frame.Compiled.Rebuilds() != 0) frame.Compiled = {};
 			frame.SpatialCommands = {};
 			frame.SpatialCollectors.clear();
+			frame.InterfaceParticles = {};
 			return;
 		}
 		gui::Screen screen;
@@ -707,6 +718,7 @@ namespace engine::render {
 			if (!store.CloneTo(*frozenGui)) {
 				frame.SpatialCommands = {};
 				frame.SpatialCollectors.clear();
+				frame.InterfaceParticles = {};
 				return;
 			}
 			guiStore = &*frozenGui;
@@ -725,5 +737,12 @@ namespace engine::render {
 													 const gui::SpatialCanvas &canvas) {
 			frame.SpatialCollectors.push_back({collector, canvas});
 		});
+		// Without the screens this is another list than the one it was compiled as, which
+		// the host may have compiled too.
+		const uint64_t signature = scene::MixSignature(frame.Compiled.Signature(), 1);
+		if (!frozen) {
+			effects::StepInterfaceParticles(store, frame.SpatialCommands, signature, core::Clock::Seconds());
+		}
+		effects::CollectInterfaceParticles(store, frame.SpatialCommands, signature, frame.InterfaceParticles);
 	}
 }

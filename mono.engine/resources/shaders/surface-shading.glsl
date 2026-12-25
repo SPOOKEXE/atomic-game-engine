@@ -1,4 +1,7 @@
+#include "reveal.glsl"
 #include "udim.glsl"
+#include "fog.glsl"
+#include "directional-shadow.glsl"
 
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec4 inColour;
@@ -52,6 +55,10 @@ layout(set = 2, binding = 13) uniform sampler2D reservedLayerOpaque;
 layout(set = 2, binding = 14) uniform sampler2D reservedLayerPrevious;
 #endif
 #endif
+
+// Every sampler is taken, so the crowns come as a buffer.
+#define CROWN_ROWS_BINDING 16
+#include "crown-sky.glsl"
 
 struct WeatherShadowState {
 	vec4 Regions[4];
@@ -216,8 +223,7 @@ vec3 Encode(vec3 lit) {
 }
 
 float FogFactor() {
-	float interval = max(lighting.Fog.y - lighting.Fog.x, 0.0001);
-	return clamp((distance(inWorldPosition, lighting.Eye.xyz) - lighting.Fog.x) / interval, 0.0, 1.0);
+	return FogShare(lighting.Fog.xy, distance(inWorldPosition, lighting.Eye.xyz));
 }
 
 #include "surface-effect.glsl"
@@ -257,7 +263,8 @@ layout(set = 3, binding = 1) uniform Lights {
 	// xyz: where it is, in world space. w: how far it reaches, in metres.
 	vec4 Position[MAX_LIGHTS];
 
-	// rgb: colour times brightness. w: unused, named so the size is stated.
+	// rgb: colour times brightness. w: 1 where the lamp has a shadow of its own, which only
+	// the deferred passes have.
 	vec4 Colour[MAX_LIGHTS];
 
 	// xyz: which way a spot points. w: the cosine of its half-angle, or -1 for a
@@ -272,12 +279,15 @@ layout(set = 3, binding = 1) uniform Lights {
 } lights;
 
 
-// What the local lights add at this fragment.
+#include "highlight.glsl"
+
+// What the local lights add at this fragment, off its matte and its shiny layer. `base` is
+// what it reflects head on.
 //
 // **Added to the directional term rather than replacing it**, so a scene with no
 // lamps in it looks exactly as it did before v0.10 - which is the property that
 // makes this safe to turn on for every existing world.
-vec3 LocalLight(vec3 normal) {
+vec3 LocalLight(vec3 normal, vec3 view, vec3 albedo, vec3 base, float roughness, float metalness) {
 	vec3 total = vec3(0.0);
 	int count = int(lights.Count.x);
 
@@ -319,7 +329,11 @@ vec3 LocalLight(vec3 normal) {
 			falloff *= smoothstep(cosine, mix(cosine, 1.0, 0.1), aligned);
 		}
 
-		total += lights.Colour[index].rgb * (lambert * falloff);
+		LampLight lamp = LightFromLamp(
+			normal, view, toLight, distance, abs(lights.Colour[index].w), lights.Colour[index].rgb * falloff, albedo, base,
+			roughness, metalness, 0.0
+		);
+		total += lamp.Matte + lamp.Shine;
 	}
 
 	return total;
@@ -330,43 +344,14 @@ float ShadowFactor(vec3 normal, vec3 toLight) {
 	if (lighting.Flags.x < 0.5) {
 		return 1.0;
 	}
-
-	// Divide here so the lookup remains perspective-correct if the projection changes.
 	vec3 projected = inLightPosition.xyz / inLightPosition.w;
-
-	// SDL's viewport convention maps the top of the target to texture v = 0.
-	vec2 uv = vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
-
-	// Scale the bias with the light angle to reduce acne without detached shadows.
-	float slope = 1.0 - max(dot(normal, toLight), 0.0);
-
-	// Outside the map is lit, not shadowed. The map covers what the scene
-	// reaches; a fragment past its edge is one the light was never fitted to,
-	// and shadowing it would put a hard black border around the world. With a
-	// far cascade live, `SunCascade` answers out there instead.
-	if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || projected.z > 1.0) {
-		return SunCascade(1.0, projected, inWorldPosition, slope);
-	}
-
-	float bias = 0.0015 + 0.0045 * slope;
-
-	// Four taps in a rotated square. Not sixteen: this is a soft edge rather
-	// than a filter, and the difference between four and one is most of what a
-	// viewer notices while the difference between four and sixteen is not.
-	float texel = lighting.Flags.y;
-	vec2 offsets[4] = vec2[4](
-		vec2(-0.5, -0.5) * texel,
-		vec2(0.5, -0.5) * texel,
-		vec2(-0.5, 0.5) * texel,
-		vec2(0.5, 0.5) * texel
-	);
-
-	float lit = 0.0;
-	for (int index = 0; index < 4; index++) {
-		float closest = texture(shadowMap, uv + offsets[index]).r;
-		lit += (projected.z - bias) <= closest ? 1.0 : 0.0;
-	}
-	return SunCascade(lit * 0.25, projected, inWorldPosition, slope);
+	// Outside the map is lit: past its edge the light was never fitted to anything. With
+	// a far cascade live, `SunCascade` answers out there instead.
+	float lit = 1.0, texel = lighting.Flags.y;
+	if (!OutsideShadowMap(projected))
+		lit = SunTexelsLit(shadowMap, vec4(1.0, 1.0, 0.0, 0.0), SunReceiver(toLight, projected, normal, texel),
+			SunFacing(toLight, normal), texel, vec2(0.0));
+	return SunCascade(lit, projected, inWorldPosition, normal);
 }
 
 mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
@@ -378,24 +363,6 @@ mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
 	vec3 bitangent = -positionX * uvY.x + positionY * uvX.x;
 	float scale = inversesqrt(max(max(dot(tangent, tangent), dot(bitangent, bitangent)), 1e-8));
 	return mat3(tangent * scale, bitangent * scale, normal);
-}
-
-float DistributionGGX(vec3 normal, vec3 halfway, float roughness) {
-	float alpha = roughness * roughness;
-	float alphaSquared = alpha * alpha;
-	float normalHalf = max(dot(normal, halfway), 0.0);
-	float denominator = normalHalf * normalHalf * (alphaSquared - 1.0) + 1.0;
-	return alphaSquared / max(3.14159265 * denominator * denominator, 1e-5);
-}
-
-float GeometrySchlickGGX(float cosine, float roughness) {
-	float radius = roughness + 1.0;
-	float factor = radius * radius * 0.125;
-	return cosine / max(cosine * (1.0 - factor) + factor, 1e-5);
-}
-
-vec3 FresnelSchlick(float cosine, vec3 base) {
-	return base + (1.0 - base) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
 }
 
 #ifndef AUTHORED_SURFACE
@@ -417,6 +384,7 @@ void shadeSurface() {
 	// without this a coordinate of 1.2 would land two cells further along and a
 	// GIF on a tiled surface would show several frames at once.
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	vec2 localUv = fract(inTexCoord);
 	vec2 cellUv = localUv * lighting.Flipbook.x + lighting.Flipbook.yz;
 	if ((features & FEATURE_DISPLACEMENT) != 0u && lighting.Surface.z > 0.5) {
@@ -488,7 +456,7 @@ void shadeSurface() {
 	vec3 viewDirection = normalize(lighting.Eye.xyz - inWorldPosition);
 	vec3 halfway = normalize(viewDirection + toLight);
 	vec3 baseReflectance = mix(vec3(0.04), albedo, metalness) * clamp(lighting.MaterialExtra.z, 0.0, 1.0);
-	vec3 fresnel = FresnelSchlick(max(dot(halfway, viewDirection), 0.0), baseReflectance);
+	vec3 fresnel = FresnelWhiteEdge(max(dot(halfway, viewDirection), 0.0), baseReflectance);
 	float distribution = DistributionGGX(normal, halfway, roughness);
 	float geometry = GeometrySchlickGGX(max(dot(normal, viewDirection), 0.0), roughness) *
 		GeometrySchlickGGX(lambert, roughness);
@@ -496,9 +464,9 @@ void shadeSurface() {
 		max(4.0 * max(dot(normal, viewDirection), 0.0) * lambert, 1e-4);
 	vec3 diffuse = albedo * (1.0 - fresnel) * (1.0 - metalness);
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
-	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky) * occlusion;
+	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * (sky * CrownSky(inWorldPosition))) * occlusion;
 	vec3 direct = (diffuse * lambert + specular) * lighting.Direct.rgb * shadow * WeatherShadowFactor(inWorldPosition);
-	vec3 lit = ambient + direct + diffuse * LocalLight(normal) + emissive;
+	vec3 lit = ambient + direct + LocalLight(normal, viewDirection, albedo, baseReflectance, roughness, metalness) + emissive;
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
 	// The surface's own grade. A pane's image keeps the camera's effect below.
 	lit = ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y);
@@ -611,6 +579,13 @@ void shadeSurface() {
 	const float transmission = clamp(lighting.MaterialExtra.w, 0.0, 1.0);
 	if (transmission <= 0.0) {
 		outColour = vec4(Encode(lit), alpha);
+		return;
+	}
+
+	// With no image to bend, as in a mirror or a view that refuses refraction, the same
+	// share of what is behind comes through by blending.
+	if (lighting.Transmission.w > 0.5) {
+		outColour = vec4(Encode(lit), 1.0 - transmission);
 		return;
 	}
 

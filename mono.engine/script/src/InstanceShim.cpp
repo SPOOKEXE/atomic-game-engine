@@ -1,3 +1,4 @@
+#include <engine/core/FindName.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -6,9 +7,13 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/streaming/ShardCommons.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <array>
 #include <cstdint>
@@ -17,6 +22,15 @@
 #include <vector>
 
 namespace engine::script {
+
+	namespace {
+		// Whether another shard says what is under an instance. `Workspace` is everybody's,
+		// because each shard puts its own parts there.
+		bool IsClosedParent(const ecs::Store &store, ecs::Entity parent) {
+			return scene::IsGhost(store, parent) ||
+				   (scene::IsHomeService(store, parent) && parent != scene::WorkspaceOf(store));
+		}
+	}
 
 	namespace {
 		// Server visibility answers for one store, kept while nothing the
@@ -231,6 +245,8 @@ namespace engine::script {
 		if (property.Type == ecs::PropertyType::Reference && bytes == sizeof(ecs::Entity)) {
 			auto &reference = *static_cast<ecs::Entity *>(value);
 			reference = InstanceForScriptRead(store, reference, clientExecution);
+			// The change signal comes when it is there: see `ChangeQueue::Poll`.
+			if (world::IsArriving(store, reference)) reference = ecs::NULL_ENTITY;
 			// A service is at the top of the tree, under `game`.
 			static const core::Name PARENT("Parent");
 			if (reference == ecs::NULL_ENTITY && property.Name == PARENT && IsGameService(store, instance))
@@ -257,6 +273,11 @@ namespace engine::script {
 				 bytes == sizeof(ecs::Entity) && *static_cast<const ecs::Entity *>(value) == DATA_MODEL)
 			return false;
 		const bool client = clientExecution || store.AdoptOnly();
+		// What another shard owns is neither written here nor given children.
+		if (scene::IsGhost(store, instance) || scene::IsHomeService(store, instance) ||
+			(property.Name == PARENT && value != nullptr && bytes == sizeof(ecs::Entity) &&
+			 IsClosedParent(store, *static_cast<const ecs::Entity *>(value))))
+			return false;
 		if (!client && ecs::IsClientLocalInstance(store, instance)) return false;
 		if (!client && property.Type == ecs::PropertyType::Reference && value != nullptr &&
 			bytes == sizeof(ecs::Entity) &&
@@ -289,8 +310,9 @@ namespace engine::script {
 		bool recursive,
 		bool clientExecution
 	) {
-		if (name.empty()) return ecs::NULL_ENTITY;
-		const core::Name wanted(name);
+		// A name nothing has is a name no child has.
+		const core::Name wanted = core::FindName(name);
+		if (!wanted.IsValid()) return ecs::NULL_ENTITY;
 		ecs::Entity found;
 		const auto match = [&](ecs::Entity child) {
 			if (found == ecs::NULL_ENTITY && store.InstanceNameOf(child) == wanted) found = child;
@@ -324,7 +346,7 @@ namespace engine::script {
 	InstanceCreateResult CreateScriptInstance(
 		ecs::Store &store, std::string_view className, ecs::Entity parent, bool clientExecution
 	) {
-		const ecs::ClassId id = ecs::Classes::Find(core::Name(className));
+		const ecs::ClassId id = ecs::Classes::Find(core::FindName(className));
 		// Under `game` and no service is loose, as it is for a written `Parent`.
 		if (parent == DATA_MODEL) parent = ecs::NULL_ENTITY;
 		if (!id.IsValid()) {
@@ -348,7 +370,8 @@ namespace engine::script {
 
 		if (local) store.Set(instance, ecs::ClientLocal{});
 
-		if (parent != ecs::NULL_ENTITY && !store.SetParent(instance, parent)) {
+		if (parent != ecs::NULL_ENTITY &&
+			(IsClosedParent(store, parent) || !store.SetParent(instance, parent))) {
 			store.DestroyInstance(instance);
 			return {.Failure = InstanceCreateFailure::ParentRefused};
 		}
@@ -359,6 +382,15 @@ namespace engine::script {
 			return ecs::NULL_ENTITY;
 		const bool local = clientExecution || store.AdoptOnly() || ecs::IsClientLocalInstance(store, source);
 		const ecs::Entity copy = local ? store.ClonePredictedInstance(source) : store.CloneInstance(source);
+		// Made from another shard's, it is this one's own.
+		if (scene::IsGhost(store, copy)) {
+			std::vector<ecs::Entity> rows{copy};
+			store.EachDescendant(copy, [&](ecs::Entity below) { rows.push_back(below); });
+			for (const ecs::Entity row : rows) {
+				store.Remove<scene::ShardGhost>(row);
+				store.Remove<scene::Suspended>(row);
+			}
+		}
 		if (local && copy != ecs::NULL_ENTITY) {
 			std::vector<ecs::Entity> pending{copy};
 			while (!pending.empty()) {

@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::assets {
@@ -32,6 +33,7 @@ namespace engine::render {
 
 namespace engine::scene {
 	struct EditableMesh;
+	struct MorphTargets;
 }
 
 namespace engine::render {
@@ -47,9 +49,12 @@ namespace engine::render {
 	//         right after `Instance.new("EditableMesh")`.
 	// @since v0.18
 	//
-	// `fit`, when given, is the box the mesh is placed by in place of its own.
+	// `fit`, when given, is the box the mesh is placed by in place of its own,
+	// and `morphs` the targets beside it.
 	engine::assets::MeshData BuildMeshData(
-		const engine::scene::EditableMesh &mesh, const engine::scene::EditableMeshFit *fit = nullptr
+		const engine::scene::EditableMesh &mesh,
+		const engine::scene::EditableMeshFit *fit = nullptr,
+		const engine::scene::MorphTargets *morphs = nullptr
 	);
 	// Packs the editable mesh streams for GPU upload without a device.
 	PackedMeshData BuildPackedMeshData(const engine::scene::EditableMesh &mesh);
@@ -67,9 +72,15 @@ namespace engine::render {
 		// `scene::EditableStreamChanges`) is patched in place, along with its
 		// automatic levels, instead of being rebuilt.
 		//
+		// One that has triangles and a vertex that is not finite is refused whole, with
+		// one warning that names the mesh and counts the vertices, until it is mended.
+		// What was uploaded of it before stays.
+		//
 		// The owner scopes the generated content names as well as upload tracking.
 		// Use distinct owners for worlds whose editable entity handles can collide.
-		// Destroying an entity retains its last uploaded resource until owner retirement.
+		// A mesh whose entity is gone leaves the device on the refresh after the one that
+		// missed it, once nothing in the world draws it: a part, a level of detail, a
+		// plant or a particle that still names it keeps it.
 		//
 		// @param store    The world being drawn.
 		// @param renderer The device to upload to.
@@ -87,6 +98,11 @@ namespace engine::render {
 		void ForgetOwner(core::Name owner);
 
 	  private:
+		struct UploadScope;
+		// Takes the meshes that are gone and named by nothing off the device, then notes
+		// those gone since. `live` is how many noted meshes the world still has.
+		void ReleaseGone(UploadScope &scope, engine::ecs::Store &store, Renderer &renderer, size_t live);
+
 		struct UploadScope {
 			uint64_t World = 0;
 			core::Name Owner;
@@ -96,9 +112,13 @@ namespace engine::render {
 				uint32_t Mesh = 0;
 				// Mesh packing policy revision last uploaded.
 				uint32_t Packing = 0;
+				// What it was uploaded as, to take it back once its entity is gone.
+				core::Name Name;
 				// Whether the resident copy is the full unpacked format with
 				// unquantised streams, which a stream edit can patch in place.
 				bool Patchable = false;
+				// Whether this revision has triangles and could not be drawn, which was said.
+				bool Refused = false;
 
 				// Compares both upload-relevant revisions.
 				bool operator==(const Revision &other) const {
@@ -106,6 +126,11 @@ namespace engine::render {
 				}
 			};
 			std::unordered_map<uint64_t, Revision> Revisions;
+			// Entities that are gone with their meshes still on the device.
+			std::vector<std::pair<uint64_t, core::Name>> Gone;
+			// When the rows that may name a mesh last changed, kept while one of `Gone`
+			// is still named. Zero looks again.
+			uint64_t Naming = 0;
 		};
 		std::vector<UploadScope> Scopes;
 		AutomaticMeshLodUploader Lods;

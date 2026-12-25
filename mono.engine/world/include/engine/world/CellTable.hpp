@@ -104,6 +104,9 @@ namespace engine::world {
 
 		// The shard a world is, or nothing when it is none of this table's.
 		std::optional<uint32_t> ShardOf(core::Name world) const;
+		// The same for a name as another process wrote it. A `core::Name` is kept for ever,
+		// so none is made of text from outside.
+		std::optional<uint32_t> ShardNamed(std::string_view world) const;
 
 		// Gives every group of the world a shard: the one its centre is in. Once,
 		// before the table is handed out, so a group stays where it is put when a
@@ -119,6 +122,20 @@ namespace engine::world {
 		// The same in one world, where a group that was made since has the owner of
 		// the place its centre is at.
 		CellOwner OwnerOf(const CellUnit &unit, const CellSpace &space) const;
+
+		// Whether a unit was placed or moved by itself, so its owner is not only a
+		// matter of where it is.
+		bool Names(const CellUnit &unit) const {
+			return HomeOf(unit) != nullptr || MovedEntryOf(unit) != nullptr;
+		}
+
+		// Metres from a place to the nearest unit of a shard. It counts what the split
+		// gave that shard, so it may be too small where units have moved away, and is
+		// never too large.
+		float DistanceTo(const core::Vector3 &position, const CellSpace &space, uint32_t shard) const;
+
+		// Whether any unit of one shard may be within `metres` of one of another.
+		bool AreNear(uint32_t left, uint32_t right, const CellSpace &space, float metres) const;
 
 		// Gives a unit to another shard.
 		//

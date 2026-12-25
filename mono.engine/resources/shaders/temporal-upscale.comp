@@ -1,0 +1,175 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// The engine's temporal upscaler: the jittered samples of this frame, laid over
+// what the frames before added up to, at the view's full size.
+//
+// Each output pixel weighs the nine drawn samples around it by how near they
+// really fell, jitter included, and adds them to a history fetched along the
+// surface's motion. The history is trimmed to the colours around the pixel, and
+// starts over where something else stood last frame. Alpha holds how much has
+// been added up, so a new pixel converges fast and a settled one stays still.
+//
+// After "Temporal Reprojection Anti-Aliasing in INSIDE" (Pedersen, 2016) for the
+// clip and "A Survey of Temporal Antialiasing Techniques" (Yang et al., 2020).
+
+#include "temporal-common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D sourceImage;
+layout(set = 0, binding = 1) uniform sampler2D hintsImage;
+layout(set = 0, binding = 2) uniform sampler2D historyImage;
+// The box of colours each pixel took lately: x the least luminance, y the most,
+// zw how far the two chromas strayed.
+layout(set = 0, binding = 3) uniform sampler2D rangeImage;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D resultImage;
+layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D keptRange;
+layout(set = 2, binding = 0) uniform Upscale {
+	// xy the drawn size, zw its reciprocal.
+	vec4 Drawn;
+	// xy the output size, zw its reciprocal.
+	vec4 Output;
+	// xy the jitter in drawn pixels, z 1 with a history.
+	vec4 Jitter;
+} upscale;
+
+// The most weight a history holds: about how many frames a still pixel averages,
+// how many a moving one does, how many a translucent one does and how many one does
+// that is marked all over.
+const float STILL = 32.0;
+const float MOVING = 10.0;
+const float TRANSLUCENT = 3.0;
+const float MARKED = 0.05;
+
+// How much of the way the remembered box closes on this frame's, still and moving.
+// The still one is slow enough that a wire a quarter of a drawn pixel wide, which
+// one frame in four hits, keeps its colour until the next hit.
+const float CLOSES_STILL = 0.125;
+const float CLOSES_MOVING = 0.35;
+
+// A Catmull-Rom history read in five bilinear taps, which stays sharp where a
+// plain bilinear one blurs a little more every frame the picture moves.
+vec4 History(vec2 uv) {
+	vec2 position = uv * upscale.Output.xy;
+	vec2 centre = floor(position - 0.5) + 0.5;
+	vec2 f = position - centre;
+	vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+	vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+	vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+	vec2 w3 = f * f * (-0.5 + 0.5 * f);
+	vec2 w12 = w1 + w2;
+	vec2 near = (centre - 1.0) * upscale.Output.zw;
+	vec2 middle = (centre + w2 / w12) * upscale.Output.zw;
+	vec2 far = (centre + 2.0) * upscale.Output.zw;
+	vec4 centreTap = textureLod(historyImage, middle, 0.0);
+	vec3 sum = Compress(centreTap.rgb) * w12.x * w12.y;
+	float weight = w12.x * w12.y;
+	sum += Compress(textureLod(historyImage, vec2(middle.x, near.y), 0.0).rgb) * w12.x * w0.y;
+	sum += Compress(textureLod(historyImage, vec2(near.x, middle.y), 0.0).rgb) * w0.x * w12.y;
+	sum += Compress(textureLod(historyImage, vec2(far.x, middle.y), 0.0).rgb) * w3.x * w12.y;
+	sum += Compress(textureLod(historyImage, vec2(middle.x, far.y), 0.0).rgb) * w12.x * w3.y;
+	weight += w12.x * w0.y + w0.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+	return vec4(max(sum / weight, vec3(0.0)), centreTap.a);
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, ivec2(upscale.Output.xy)))) return;
+	vec2 uv = (vec2(pixel) + 0.5) * upscale.Output.zw;
+	// Where this pixel is among the drawn ones, and the drawn one that fell nearest.
+	vec2 position = uv * upscale.Drawn.xy;
+	ivec2 nearest = ivec2(floor(position + upscale.Jitter.xy));
+	ivec2 last = ivec2(upscale.Drawn.xy) - 1;
+
+	// The kernel narrows with the scale: a sample counts for the output pixels it
+	// fell in rather than for the whole drawn pixel around it.
+	vec2 ratio = upscale.Output.xy * upscale.Drawn.zw;
+	float narrow = ratio.x * ratio.y;
+	vec3 sum = vec3(0.0), wide = vec3(0.0), mean = vec3(0.0), square = vec3(0.0);
+	vec3 low = vec3(1e9), high = vec3(-1e9);
+	float weight = 0.0, wideWeight = 0.0, best = 0.0;
+	for (int y = -1; y <= 1; ++y)
+		for (int x = -1; x <= 1; ++x) {
+			ivec2 at = clamp(nearest + ivec2(x, y), ivec2(0), last);
+			vec2 offset = vec2(nearest + ivec2(x, y)) + 0.5 - upscale.Jitter.xy - position;
+			vec3 colour = ToYCoCg(Compress(texelFetch(sourceImage, at, 0).rgb));
+			float away = dot(offset, offset);
+			float sharp = exp(-2.29 * away * narrow);
+			float soft = exp(-2.29 * away);
+			sum += colour * sharp;
+			weight += sharp;
+			wide += colour * soft;
+			wideWeight += soft;
+			best = max(best, sharp);
+			mean += colour;
+			square += colour * colour;
+			if (abs(x) + abs(y) < 2) {
+				low = min(low, colour);
+				high = max(high, colour);
+			}
+		}
+	mean /= 9.0;
+	vec3 deviation = sqrt(max(square / 9.0 - mean * mean, vec3(0.0)));
+	vec3 soft = wide / wideWeight;
+	vec3 current = sum / max(weight, 1e-5);
+
+	vec4 hints = texelFetch(hintsImage, clamp(nearest, ivec2(0), last), 0);
+	// Translucency spreads a pixel, because it has no motion of its own.
+	float alone = max(hints.w, textureLod(hintsImage, uv, 0.0).w);
+	float translucent = min(alone, 1.0), marked = max(alone - 1.0, 0.0);
+	vec2 before = uv - hints.xy;
+	bool inside = all(greaterThanEqual(before, vec2(0.0))) && all(lessThanEqual(before, vec2(1.0)));
+	float kept = upscale.Jitter.z > 0.5 && inside ? 1.0 - hints.z : 0.0;
+	float speed = length(hints.xy * upscale.Output.xy);
+	float moving = smoothstep(0.02, 1.0, speed);
+	vec3 extent = deviation * mix(1.75, 1.1, moving) + 0.002;
+	vec3 floorColour = mix(min(low, mean - extent), mean - extent, moving);
+	vec3 ceiling = mix(max(high, mean + extent), mean + extent, moving);
+	vec3 centre = 0.5 * (floorColour + ceiling);
+	vec3 reach = 0.5 * (ceiling - floorColour);
+	if (kept <= 0.0) {
+		// Nothing to add to. The wide kernel hides the drawn pixels' steps.
+		imageStore(resultImage, pixel, vec4(Expand(FromYCoCg(soft)), best));
+		imageStore(keptRange, pixel, vec4(floorColour.x, ceiling.x, reach.yz));
+		return;
+	}
+
+	vec4 history = History(before);
+	float added = history.a * kept;
+	// A half marked pixel is nearer to one that keeps nothing: even a frame or two of
+	// ripples that have moved on is a blur.
+	added = min(added, mix(mix(STILL, MOVING, moving), TRANSLUCENT, translucent) * pow(MARKED / TRANSLUCENT, marked));
+
+	// Trimmed to the colours around the pixel lately, not only in this frame: a wire
+	// thinner than a drawn pixel is missed by most frames, and this frame's colours
+	// alone would trim it away each time.
+	vec4 range = textureLod(rangeImage, before, 0.0);
+	float closes = max(max(mix(CLOSES_STILL, CLOSES_MOVING, moving), 1.0 - kept), translucent);
+	// Where the darkest and the lightest around here both went the same way, the light
+	// changed. A wire hit or missed moves only one of them.
+	float brighter = min(low.x - range.x, high.x - range.y);
+	float dimmer = min(range.x - low.x, range.y - high.x);
+	float relit = smoothstep(0.2, 0.6, max(brighter, dimmer) / (high.x - low.x + 0.02));
+	closes = max(closes, relit);
+	added *= 1.0 - relit;
+	range = mix(range, vec4(floorColour.x, ceiling.x, reach.yz), closes);
+	range = vec4(min(range.x, floorColour.x), max(range.y, ceiling.x), max(range.zw, reach.yz));
+	imageStore(keptRange, pixel, range);
+	centre.x = 0.5 * (range.x + range.y);
+	reach = vec3(0.5 * (range.y - range.x), range.zw);
+	vec3 held = ToYCoCg(history.rgb);
+	vec3 trimmed = ClipToBox(held, centre, reach);
+	// History that had to be moved far says less about this pixel.
+	float strayed = length(trimmed - held) / (length(deviation) + 0.02);
+	added *= 1.0 - 0.75 * moving * clamp(strayed, 0.0, 1.0);
+
+	// A frame whose samples all fell far from the pixel adds little to it, and
+	// never less than enough to follow a change of light.
+	float adds = max(best, 0.05);
+	// Until enough is added up, lean on the wide kernel.
+	vec3 now = mix(soft, current, clamp(best * 2.0, 0.0, 1.0));
+	vec3 blended = mix(trimmed, now, adds / (added + adds));
+	float total = min(added + adds, STILL);
+	imageStore(resultImage, pixel, vec4(Expand(FromYCoCg(blended)), total));
+}

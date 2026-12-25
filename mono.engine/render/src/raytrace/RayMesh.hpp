@@ -9,6 +9,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -16,6 +17,12 @@ namespace engine::render {
 	// A resident mesh's corners, triangles and material runs. False when it has
 	// no host copy or no triangles.
 	bool ReadMesh(const MeshTable &table, const MeshEntry &entry, GeometryMesh &out);
+
+	// Merges the corners that share a cell of a grid over the mesh, `cells` along its
+	// longest side, and drops the triangles that leaves with no area. The surface
+	// moves by less than a cell, runs and texture coordinates stay, and sides that
+	// face different ways keep their own normals.
+	void CoarsenMesh(GeometryMesh &mesh, uint32_t cells);
 
 	// Each vertex moved by its joints' weights. A vertex without weights stays.
 	void SkinMesh(

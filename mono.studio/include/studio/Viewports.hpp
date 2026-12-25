@@ -25,6 +25,7 @@
 #include <engine/core/types/CFrame.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/gui/Layout.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/world/World.hpp>
 
@@ -115,15 +116,20 @@ namespace studio {
 		float WireframeBottom = 0.0f;
 		//@}
 
+		// The button under it, of the same size, that turns the view flat and back.
+		float FlatTop = 0.0f;
+
 		// Tests whether a display-space point is inside the wireframe button.
 		//
 		// @param x Display-space horizontal coordinate.
 		// @param y Display-space vertical coordinate.
 		// @return True for points on or inside the button bounds.
 		bool WireframeContains(float x, float y) const;
+		// The same for the flat view button.
+		bool FlatContains(float x, float y) const;
 	};
 
-	// Places the wireframe toggle immediately below the top-right direction gizmo.
+	// Places the view toggles immediately below the top-right direction gizmo.
 	//
 	// @param panelX        Viewport panel left edge in display coordinates.
 	// @param panelY        Viewport panel top edge in display coordinates.
@@ -213,6 +219,50 @@ namespace studio {
 		float Pitch = 0.0f;
 		//@}
 	};
+
+	// The sides a flat view can look from. Named as the faces of a part are, so `Front`
+	// shows the `-Z` side.
+	//
+	// @since v0.28
+	enum class ViewportSide : uint8_t { Top, Bottom, Front, Back, Left, Right, Isometric };
+
+	// How one viewport's own camera flattens the world. A followed camera and a running
+	// game's camera bring a lens of their own instead.
+	//
+	// While `Flat`, the panel's pose is the point in the middle of the picture rather
+	// than an eye, so turning turns around what is being looked at. The camera that
+	// draws it stands `reach` metres back and sees as far past it, so nothing near the
+	// point is cut away.
+	//
+	// @since v0.28
+	struct ViewportFlatness {
+		// Whether things keep their size at any distance.
+		bool Flat = false;
+		// How many metres the picture's height covers while flat.
+		float Height = 20.0f;
+
+		// Where the camera that draws `pose` stands.
+		engine::core::CFrame Eye(const engine::core::CFrame &pose, float reach) const;
+		// Gives `lens` the flat projection, or leaves it alone.
+		void Apply(engine::scene::Camera &lens, float reach) const;
+
+		// Turns flat or back, keeping the point `distance` metres ahead in place and at
+		// its size. Leaving works the distance out again from `Height`.
+		//
+		// @param pose                The panel's pose, moved between eye and point.
+		// @param distance            Metres from the eye to that point, read on entering.
+		// @param fieldOfViewRadians  The perspective lens on the other side of the change.
+		//@{
+		void Enter(engine::core::CFrame &pose, float distance, float fieldOfViewRadians);
+		void Leave(engine::core::CFrame &pose, float fieldOfViewRadians);
+		//@}
+
+		// One notch of zoom about the middle of the picture. Positive goes nearer.
+		void Zoom(float notches);
+	};
+
+	// The pose that looks at `centre` from a side, with the world upright.
+	ViewportCameraPose FaceSide(const engine::core::Vector3 &centre, ViewportSide side);
 
 	// The default eye for a world a viewport has not visited before.
 	//

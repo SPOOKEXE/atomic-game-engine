@@ -1002,6 +1002,11 @@ namespace engine::angview {
 		Dirty();
 	}
 
+	void View::SetStatus(std::string_view node, NodeStatusView status) {
+		Statuses.insert_or_assign(std::string(node), std::move(status));
+		Dirty();
+	}
+
 	void View::SetTimeline(const ang::RunTimeline &timeline) {
 		TimelineSamples.clear();
 		TimelineMilliseconds = 0.0;
@@ -1331,7 +1336,9 @@ namespace engine::angview {
 			if (Style.ShowTimings && status != nullptr && (!idle || status->Bytes > 0)) {
 				const float slow =
 					static_cast<float>(status->Milliseconds / std::max(1e-6, Style.TimingSlowMilliseconds));
-				std::string label = idle ? std::string()
+				const bool failed = status->Status == ang::NodeStatus::Failed && !status->Note.empty();
+				std::string label = idle	 ? std::string()
+									: failed ? status->Note
 									: status->Status == ang::NodeStatus::Ran
 										? FormatMilliseconds(status->Milliseconds)
 										: std::string(ang::Describe(status->Status));
@@ -1343,7 +1350,8 @@ namespace engine::angview {
 					 .A = {min.X, max.Y + 2.0f * zoom},
 					 .Fill = status->Status == ang::NodeStatus::Ran
 								 ? Mix(Style.TimingFast, Style.TimingSlow, slow)
-								 : Style.TextDim,
+							 : failed ? Style.NodeFailed
+									  : Style.TextDim,
 					 .TextSize = fontSize * 0.85f,
 					 .Text = std::move(label)}
 				);

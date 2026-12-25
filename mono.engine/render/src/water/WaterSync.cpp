@@ -1,0 +1,758 @@
+// See `engine/render/water/Water.hpp`.
+
+#include "../DisplayColour.hpp"
+#include "../RendererAccess.hpp"
+#include "../RendererState.hpp"
+#include "../diagnostics/GpuTransfers.hpp"
+#include "../resources/GpuHeap.hpp"
+#include "WaterGpu.hpp"
+
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/graph/Frustum.hpp>
+#include <engine/render/water/Water.hpp>
+#include <engine/water/WaterStep.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numbers>
+
+namespace engine::render {
+	namespace {
+		using core::Vector3;
+
+		// Seconds the clock the shaders see runs before it starts over. Their
+		// ripple and foam rates are whole turns of it.
+		constexpr double WATER_CLOCK_SECONDS = 1024.0;
+		// The most the clock goes on in a frame, in seconds. A larger step is a jump.
+		constexpr double LONGEST_WATER_STEP = 1.0;
+		// Frames a world's water, or a view's copies, outlive their last use.
+		constexpr uint64_t KEPT_FRAMES = 600;
+
+		// Nepers a metre, for a share lost a metre.
+		float LossPerMetre(float share) {
+			return -std::log(1.0f - std::clamp(share, 0.0f, 0.999f));
+		}
+
+		glm::vec3 Working(const core::Color3 &colour) {
+			return {
+				WorkingFromDisplay(std::clamp(colour.R, 0.0f, 1.0f)),
+				WorkingFromDisplay(std::clamp(colour.G, 0.0f, 1.0f)),
+				WorkingFromDisplay(std::clamp(colour.B, 0.0f, 1.0f))
+			};
+		}
+
+		// An authored number kept in range, NaN included.
+		float Within(float value, float low, float high) {
+			return value >= low ? std::min(value, high) : low;
+		}
+
+		WaterKind KindOf(scene::WaterShape shape) {
+			switch (shape) {
+			case scene::WaterShape::Ocean:
+				return WaterKind::Ocean;
+			case scene::WaterShape::Ellipse:
+				return WaterKind::Ellipse;
+			case scene::WaterShape::River:
+			case scene::WaterShape::Terrain:
+				return WaterKind::River;
+			case scene::WaterShape::Simulated:
+				return WaterKind::Cells;
+			case scene::WaterShape::Rectangle:
+				break;
+			}
+			return WaterKind::Rectangle;
+		}
+
+		WaterDraw Pack(const water::CompiledWater &body, const scene::WaterAppearance &look) {
+			WaterDraw draw;
+			draw.Kind = KindOf(body.Settings.Shape);
+			WaterBodyRow &row = draw.Row;
+			const float depth = std::max(body.SurfaceY - body.Position.Y + body.Settings.Size.Y, 0.0f);
+			row.Place = {body.Position.X, body.SurfaceY, body.Position.Z, depth};
+			row.Axes = {body.AxisX.X, body.AxisX.Z, body.AxisZ.X, body.AxisZ.Z};
+			row.Extent = {
+				std::max(body.Settings.Size.X * 0.5f, 0.001f),
+				std::max(body.Settings.Size.Z * 0.5f, 0.001f),
+				Within(body.Settings.ShoreFade, 0.0f, 1.0e6f),
+				static_cast<float>(draw.Kind)
+			};
+			row.Flow = {
+				body.Settings.Flow.X,
+				body.Settings.Flow.Y,
+				body.Settings.Flow.Z,
+				static_cast<float>(body.Waves.Count)
+			};
+			row.Colour = glm::vec4{Working(look.Colour), LossPerMetre(look.Turbidity)};
+			row.Absorption = {
+				LossPerMetre(look.Absorption.R),
+				LossPerMetre(look.Absorption.G),
+				LossPerMetre(look.Absorption.B),
+				Within(look.Foam, 0.0f, 2.0f)
+			};
+			row.Foam = glm::vec4{Working(look.FoamColour), Within(look.ShoreFoamDepth, 0.0f, 100.0f)};
+			row.Look = {
+				Within(look.Refraction, 0.0f, 1.0f),
+				Within(look.Roughness, 0.0f, 1.0f),
+				Within(look.Ripples, 0.0f, 2.0f),
+				Within(look.WetShore, 0.0f, 100.0f)
+			};
+			for (int32_t index = 0; index < body.Waves.Count; index++) {
+				const water::Wave &wave = body.Waves.Waves[static_cast<size_t>(index)];
+				draw.Waves[static_cast<size_t>(index)] = {
+					{wave.DirectionX, wave.DirectionZ, wave.WaveNumber, wave.Amplitude},
+					{wave.Sharpness, wave.AngularFrequency, wave.Phase, 0.0f}
+				};
+			}
+			if (draw.Kind == WaterKind::Cells) {
+				const water::WaterRegion &region = *body.Cells;
+				const float cell = region.Grid.CellMetres;
+				const float halfX = static_cast<float>(region.Grid.CellsX) * cell * 0.5f;
+				const float halfZ = static_cast<float>(region.Grid.CellsZ) * cell * 0.5f;
+				row.Place = {region.Corner.X + halfX, region.Corner.Y, region.Corner.Z + halfZ, region.Floor};
+				row.Extent.x = halfX;
+				row.Extent.y = halfZ;
+				row.Rows = {
+					static_cast<float>(region.Grid.CellsX), static_cast<float>(region.Grid.CellsZ), cell, 0.0f
+				};
+				// The band along a shore is worked out from a surface at rest.
+				row.Look.w = 0.0f;
+			}
+			draw.Bounds = body.Bounds;
+			draw.Bounds.Minimum = draw.Bounds.Minimum - Vector3{1.0f, 0.5f, 1.0f};
+			draw.Bounds.Maximum = draw.Bounds.Maximum + Vector3{1.0f, row.Look.w + 1.0f, 1.0f};
+			return draw;
+		}
+
+		// How far up a shore its waves wash, in metres: one and a half times the
+		// significant height.
+		float WashOf(const water::CompiledWater &body) {
+			// Water in cells has no waves.
+			if (body.Cells != nullptr) return 0.0f;
+			float energy = 0.0f;
+			for (int32_t index = 0; index < body.Waves.Count; index++) {
+				const float rise = body.Waves.Waves[static_cast<size_t>(index)].Amplitude;
+				energy += 0.5f * rise * rise;
+			}
+			return 1.5f * 4.0f * std::sqrt(energy);
+		}
+
+		// The wind that ripples `body`: the weather's over it, or in a world without
+		// any the one its own sea is sized by.
+		glm::vec2 WindOn(ecs::Store &store, const water::CompiledWater &body) {
+			// A river's points may be far from the body they belong to.
+			Vector3 place = body.Position;
+			if (body.Rivers != nullptr) {
+				const auto points = body.Rivers->Points();
+				place = body.RiversZero + points[points.size() / 2].Position;
+			}
+			if (const auto wind = water::WindOver(store, place)) return {wind->X, wind->Z};
+			const auto *waves = store.Get<scene::WaterWaves>(body.Body);
+			if (waves == nullptr || waves->Model != scene::WaterWaveModel::WindSea) return {};
+			const float heading = waves->Direction * std::numbers::pi_v<float> / 180.0f;
+			return glm::vec2{std::cos(heading), std::sin(heading)} * Within(waves->WindSpeed, 0.0f, 100.0f);
+		}
+
+		// The strongest wakes among the bodies in the water, strongest first.
+		uint32_t PackWakes(const water::WaterState *state, WaterWakes &wakes) {
+			if (state == nullptr) return 0;
+			struct Candidate {
+				float Strength;
+				const water::WetBody *Wet;
+			};
+			std::vector<Candidate> candidates;
+			for (const water::WetBody &wet : state->Wet) {
+				// Deep things leave the surface alone.
+				if (wet.SurfaceY - wet.Position.Y > wet.Radius + 0.5f) continue;
+				const float speed = std::hypot(wet.Velocity.X, wet.Velocity.Z);
+				const float strength = (speed + wet.Impact) * wet.Radius;
+				if (speed > 0.4f || wet.Impact > 0.5f) candidates.push_back({strength, &wet});
+			}
+			std::ranges::sort(candidates, [](const Candidate &a, const Candidate &b) {
+				return a.Strength != b.Strength ? a.Strength > b.Strength : a.Wet->Part.Id < b.Wet->Part.Id;
+			});
+			const size_t count = std::min(candidates.size(), wakes.size());
+			for (size_t index = 0; index < count; index++) {
+				const water::WetBody &wet = *candidates[index].Wet;
+				wakes[index] = {
+					{wet.Position.X, wet.SurfaceY, wet.Position.Z, wet.Radius},
+					{wet.Velocity.X, wet.Velocity.Z, wet.Impact, 0.0f}
+				};
+			}
+			return static_cast<uint32_t>(count);
+		}
+
+		// Seconds a simulated body goes on being stepped after the last thing that
+		// moved it.
+		constexpr double SETTLE_SECONDS = 6.0;
+
+		// Notes whether anything has moved the water of a simulated body. True while
+		// its picture is still moving.
+		bool Stir(WaterCells &cells, const water::WaterRegion &region, double seconds) {
+			std::vector<water::ShallowBody> bodies;
+			for (const water::RegionFloater &floater : region.Floaters)
+				bodies.push_back(floater.Body);
+			// A clock that was set back starts over.
+			if (cells.GroundRevision != region.GroundRevision ||
+				cells.WaterRevision != region.WaterRevision || !region.Sources.empty() ||
+				bodies != cells.Bodies || seconds < cells.StirredSeconds)
+				cells.StirredSeconds = seconds;
+			cells.Bodies = std::move(bodies);
+			return seconds - cells.StirredSeconds < SETTLE_SECONDS;
+		}
+
+		bool SamePicture(const WaterSet &a, const WaterSet &b) {
+			if (a.Seconds != b.Seconds || a.WakeCount != b.WakeCount || a.Bodies.size() != b.Bodies.size() ||
+				std::memcmp(a.Wakes.data(), b.Wakes.data(), sizeof(a.Wakes)) != 0 ||
+				!std::ranges::equal(a.Rivers, b.Rivers, [](const WaterRiver &one, const WaterRiver &other) {
+					return one.Channels == other.Channels && one.Zero == other.Zero;
+				}))
+				return false;
+			for (size_t index = 0; index < a.Bodies.size(); index++)
+				if (std::memcmp(&a.Bodies[index].Row, &b.Bodies[index].Row, sizeof(WaterBodyRow)) != 0 ||
+					std::memcmp(&a.Bodies[index].Waves, &b.Bodies[index].Waves, sizeof(WaterWaveRows)) != 0)
+					return false;
+			return std::ranges::equal(
+				a.Field.Bodies,
+				b.Field.Bodies,
+				[](const water::CompiledWater &one, const water::CompiledWater &other) {
+					return one.Shore.Map == other.Shore.Map && one.Shore.Last == other.Shore.Last &&
+						   one.Shore.Share == other.Shore.Share;
+				}
+			);
+		}
+	}
+
+	WaterResources::~WaterResources() {
+		if (Device == nullptr) return;
+		for (auto &[owner, set] : Worlds)
+			ReleaseWorld(set);
+		for (const WaterScratch &scratch : Scratch) {
+			if (scratch.Lit != nullptr) gpu::ReleaseTexture(Device, scratch.Lit);
+			if (scratch.Depth != nullptr) gpu::ReleaseTexture(Device, scratch.Depth);
+		}
+		for (const WaterShoreImage &shore : Shores)
+			gpu::ReleaseTexture(Device, shore.Rows);
+		if (NoShore != nullptr) gpu::ReleaseTexture(Device, NoShore);
+		if (NoMemory != nullptr) gpu::ReleaseTexture(Device, NoMemory);
+		if (GridIndices != nullptr) gpu::ReleaseBuffer(Device, GridIndices);
+		if (NoRows != nullptr) gpu::ReleaseBuffer(Device, NoRows);
+		if (Simulate != nullptr) SDL_ReleaseGPUComputePipeline(Device, Simulate);
+		if (Remember != nullptr) SDL_ReleaseGPUComputePipeline(Device, Remember);
+	}
+
+	const WaterSet *WaterResources::Find(core::Name owner) const {
+		const auto found = Worlds.find(owner.Id());
+		return found == Worlds.end() ? nullptr : &found->second;
+	}
+
+	void WaterResources::Release(WaterSet &set) {
+		if (set.SectionRows != nullptr) gpu::ReleaseBuffer(Device, set.SectionRows);
+		set.SectionRows = nullptr;
+		set.SectionCapacity = set.SectionsUsed = 0;
+		for (WaterRiver &river : set.Rivers)
+			std::ranges::fill(river.Rows, WaterRiver::ABSENT);
+	}
+
+	void WaterResources::ReleaseWorld(WaterSet &set) {
+		Release(set);
+		for (WaterCells &cells : set.Cells)
+			Release(cells);
+		set.Cells.clear();
+		for (WaterShoreMemory &memory : set.Memories)
+			Release(memory);
+		set.Memories.clear();
+	}
+
+	void WaterResources::Release(WaterCells &cells) {
+		for (SDL_GPUBuffer *&buffer :
+			 {std::ref(cells.Ground),
+			  std::ref(cells.Targets),
+			  std::ref(cells.States[0]),
+			  std::ref(cells.States[1]),
+			  std::ref(cells.Drawn)}) {
+			if (buffer != nullptr) gpu::ReleaseBuffer(Device, buffer);
+			buffer = nullptr;
+		}
+	}
+
+	WaterScratch *WaterResources::EnsureScratch(
+		uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame
+	) {
+		std::erase_if(Scratch, [&](const WaterScratch &held) {
+			if (held.UsedFrame + KEPT_FRAMES >= frame) return false;
+			gpu::ReleaseTexture(Device, held.Lit);
+			gpu::ReleaseTexture(Device, held.Depth);
+			return true;
+		});
+		for (WaterScratch &held : Scratch)
+			if (held.Width == width && held.Height == height && held.Format == format) {
+				held.UsedFrame = frame;
+				return &held;
+			}
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = width;
+		info.height = height;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		WaterScratch made{.Width = width, .Height = height, .Format = format, .UsedFrame = frame};
+		info.format = format;
+		made.Lit = gpu::CreateTexture(Device, &info);
+		info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+		made.Depth = gpu::CreateTexture(Device, &info);
+		if (made.Lit == nullptr || made.Depth == nullptr) {
+			if (made.Lit != nullptr) gpu::ReleaseTexture(Device, made.Lit);
+			if (made.Depth != nullptr) gpu::ReleaseTexture(Device, made.Depth);
+			return nullptr;
+		}
+		Scratch.push_back(made);
+		return &Scratch.back();
+	}
+
+	SDL_GPUBuffer *UploadWaterRows(
+		SDL_GPUDevice *device,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPUBufferUsageFlags usage,
+		std::span<const std::byte> bytes,
+		SDL_GPUBuffer *into,
+		std::string_view label,
+		uint32_t room,
+		uint32_t offset
+	) {
+		const uint32_t size = static_cast<uint32_t>(bytes.size());
+		SDL_GPUBuffer *buffer = into;
+		if (buffer == nullptr) {
+			SDL_GPUBufferCreateInfo info{};
+			info.usage = usage;
+			info.size = std::max(size, room);
+			buffer = gpu::CreateBuffer(device, &info);
+		}
+		SDL_GPUTransferBufferCreateInfo transferInfo{};
+		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		transferInfo.size = size;
+		SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(device, &transferInfo);
+		void *mapped = transfer != nullptr ? SDL_MapGPUTransferBuffer(device, transfer, false) : nullptr;
+		if (buffer == nullptr || mapped == nullptr) {
+			if (buffer != nullptr && into == nullptr) gpu::ReleaseBuffer(device, buffer);
+			if (transfer != nullptr) gpu::ReleaseTransferBuffer(device, transfer);
+			return nullptr;
+		}
+		std::memcpy(mapped, bytes.data(), size);
+		SDL_UnmapGPUTransferBuffer(device, transfer);
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
+		const SDL_GPUTransferBufferLocation source{transfer, 0};
+		const SDL_GPUBufferRegion destination{buffer, offset, size};
+		gpu::UploadBuffer(copy, &source, &destination, into != nullptr && offset == 0, label);
+		SDL_EndGPUCopyPass(copy);
+		gpu::ReleaseTransferBuffer(device, transfer);
+		Count(RenderCounter::WaterUploadBytes, size);
+		return buffer;
+	}
+
+	bool WaterResources::EnsureBuffers(SDL_GPUCommandBuffer *command) {
+		if (GridIndices == nullptr) {
+			std::vector<uint32_t> indices;
+			for (size_t grid = 0; grid < WATER_GRID_SIDES.size(); grid++) {
+				GridFirst[grid] = static_cast<uint32_t>(indices.size());
+				const uint32_t side = WATER_GRID_SIDES[grid], row = side + 1;
+				for (uint32_t z = 0; z < side; z++)
+					for (uint32_t x = 0; x < side; x++) {
+						const uint32_t corner = z * row + x;
+						indices.insert(
+							indices.end(),
+							{corner, corner + row, corner + 1, corner + 1, corner + row, corner + row + 1}
+						);
+					}
+			}
+			GridIndices = UploadWaterRows(
+				Device,
+				command,
+				SDL_GPU_BUFFERUSAGE_INDEX,
+				std::as_bytes(std::span(indices)),
+				nullptr,
+				"water grid indices"
+			);
+		}
+		if (NoRows == nullptr) {
+			const WaterSectionRow none{};
+			NoRows = UploadWaterRows(
+				Device,
+				command,
+				SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+				std::as_bytes(std::span(&none, 1)),
+				nullptr,
+				"water sections"
+			);
+		}
+		return GridIndices != nullptr && NoRows != nullptr;
+	}
+
+	namespace {
+		// The level box of what an eye may see of a river, from the river's zero.
+		core::AABB ReachRound(
+			const WaterSet &set,
+			const WaterRiver &river,
+			const glm::mat4 &viewProjection,
+			const Vector3 &eye,
+			bool flat
+		) {
+			const float surface = set.Field.Bodies[river.Body].Bounds.Maximum.Y;
+			const Vector3 from = WaterEye(viewProjection, eye, surface, flat) - river.Zero;
+			const Vector3 reach{OCEAN_REACH_METRES, 0.0f, OCEAN_REACH_METRES};
+			return {from - reach, from + reach};
+		}
+
+		// Whether `piece` begins where the one before it ends.
+		bool Follows(const water::RiverChannels &channels, uint32_t piece) {
+			return piece > 0 && channels.Pieces()[piece - 1].Stretch == channels.Pieces()[piece].Stretch;
+		}
+	}
+
+	bool WaterResources::UploadSections(
+		SDL_GPUCommandBuffer *command,
+		WaterSet &set,
+		const glm::mat4 &viewProjection,
+		const Vector3 &eye,
+		uint64_t frame
+	) {
+		const bool flat = !HasEye(viewProjection);
+		std::vector<std::vector<uint32_t>> wanted(set.Rivers.size());
+		for (size_t index = 0; index < set.Rivers.size(); index++)
+			set.Rivers[index].Channels->Over(
+				ReachRound(set, set.Rivers[index], viewProjection, eye, flat), wanted[index]
+			);
+
+		std::vector<WaterSectionRow> rows;
+		// Lays out what is missing behind row `from`. A piece that begins on the last row
+		// laid out shares it.
+		const auto lay = [&](uint32_t from) {
+			rows.clear();
+			for (size_t index = 0; index < set.Rivers.size(); index++) {
+				WaterRiver &river = set.Rivers[index];
+				for (const uint32_t piece : wanted[index]) {
+					if (river.Rows[piece] != WaterRiver::ABSENT) continue;
+					const auto next = from + static_cast<uint32_t>(rows.size());
+					const auto sections = river.Channels->SectionsOf(piece);
+					const water::RiverPiece &cut = river.Channels->Pieces()[piece];
+					const bool shared =
+						next > 0 && Follows(*river.Channels, piece) &&
+						river.Rows[piece - 1] != WaterRiver::ABSENT &&
+						river.Rows[piece - 1] + river.Channels->Pieces()[piece - 1].Steps + 1 == next;
+					river.Rows[piece] = shared ? next - 1 : next;
+					const Vector3 place = river.Zero + cut.Place;
+					for (const water::ChannelSection &section : sections.subspan(shared ? 1 : 0)) {
+						const Vector3 centre = place + section.Centre;
+						rows.push_back(
+							{{centre.X, centre.Y, centre.Z, section.HalfWidth},
+							 {section.Right.X, section.Right.Z, section.Depth, section.Speed},
+							 {section.Along.X, section.Along.Y, section.Along.Z, section.Rapids},
+							 {section.Way, section.Fallen, section.Foam, section.Dip}}
+						);
+					}
+				}
+			}
+		};
+		lay(set.SectionsUsed);
+		if (rows.empty()) return true;
+		if (set.SectionRows == nullptr || set.SectionsUsed + rows.size() > set.SectionCapacity) {
+			for (WaterRiver &river : set.Rivers)
+				std::ranges::fill(river.Rows, WaterRiver::ABSENT);
+			lay(0);
+			// Eyes that are far apart, or a river that rises with the rain, would fill it
+			// again and again.
+			const uint32_t twice = set.SectionsBegunFrame + 120 > frame ? set.SectionCapacity * 2 : 0;
+			const uint32_t capacity = std::max(
+				{set.SectionCapacity, twice, 1024u, std::bit_ceil(static_cast<uint32_t>(rows.size()))}
+			);
+			if (capacity != set.SectionCapacity && set.SectionRows != nullptr) {
+				gpu::ReleaseBuffer(Device, set.SectionRows);
+				set.SectionRows = nullptr;
+			}
+			set.SectionCapacity = capacity;
+			set.SectionsUsed = 0;
+			set.SectionsBegunFrame = frame;
+		}
+		SDL_GPUBuffer *buffer = UploadWaterRows(
+			Device,
+			command,
+			SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+			std::as_bytes(std::span(rows)),
+			set.SectionRows,
+			"water sections",
+			set.SectionCapacity * static_cast<uint32_t>(sizeof(WaterSectionRow)),
+			set.SectionsUsed * static_cast<uint32_t>(sizeof(WaterSectionRow))
+		);
+		if (buffer == nullptr) {
+			Release(set);
+			return false;
+		}
+		set.SectionRows = buffer;
+		set.SectionsUsed += static_cast<uint32_t>(rows.size());
+		return true;
+	}
+
+	std::vector<RiverRun> RunsInView(
+		const WaterSet &set,
+		const WaterRiver &river,
+		const glm::mat4 &viewProjection,
+		const Vector3 &eye,
+		bool flat
+	) {
+		std::vector<RiverRun> runs;
+		std::vector<uint32_t> pieces;
+		const core::AABB reach = ReachRound(set, river, viewProjection, eye, flat);
+		river.Channels->Over(reach, pieces);
+		const Vector3 from = reach.Centre();
+		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
+		const float waves = set.Field.Bodies[river.Body].Waves.Reach;
+		const Vector3 below{waves + 1.0f, waves + 0.5f, waves + 1.0f};
+		const Vector3 above{waves + 1.0f, waves + set.Bodies[river.Body].Row.Look.w + 1.0f, waves + 1.0f};
+		uint32_t last = 0;
+		for (const uint32_t piece : pieces) {
+			const uint32_t row = river.Rows[piece];
+			const water::RiverPiece &cut = river.Channels->Pieces()[piece];
+			const core::AABB &bounds = cut.Bounds;
+			if (row == WaterRiver::ABSENT ||
+				!frustum.Intersects(
+					core::AABB{bounds.Minimum + river.Zero - below, bounds.Maximum + river.Zero + above}
+				))
+				continue;
+			const bool fine = (bounds.ClosestPoint(from) - from).Magnitude() < RIVER_FINE_METRES;
+			const std::array<uint32_t, 2> &quads = fine ? RIVER_QUADS_NEAR : RIVER_QUADS_FAR;
+			if (!runs.empty() && piece == last + 1 && runs.back().Stretch == cut.Stretch &&
+				runs.back().Quads == quads && runs.back().FirstRow + runs.back().Steps == row)
+				runs.back().Steps += cut.Steps;
+			else
+				runs.push_back({cut.Stretch, row, cut.Steps, quads});
+			last = piece;
+		}
+		std::ranges::stable_sort(runs, std::ranges::greater{}, &RiverRun::Stretch);
+		return runs;
+	}
+
+	std::array<WaterJoin, 2> JoinsOf(
+		std::span<const WaterDraw> bodies,
+		const water::WaterField &field,
+		const WaterRiver &river,
+		uint32_t stretch
+	) {
+		// A mouth stands this close to the water it opens into, in metres.
+		constexpr float MEETING_METRES = 0.75f;
+		std::array<WaterJoin, 2> joins{};
+		const water::RiverStretch run = river.Channels->Stretches()[stretch];
+		for (size_t end = 0; end < joins.size(); end++) {
+			const uint32_t point = end == 0 ? run.First : run.First + run.Count - 1;
+			const Vector3 place = river.Zero + river.Channels->Points()[point].Position;
+			for (size_t other = 0; other < bodies.size(); other++) {
+				if (bodies[other].Kind == WaterKind::River || bodies[other].Kind == WaterKind::Cells)
+					continue;
+				const auto rest = field.Bodies[other].RestHeightAt(place.X, place.Z);
+				if (!rest || std::fabs(*rest - place.Y - river.Channels->Level()) > MEETING_METRES) continue;
+				const WaterBodyRow &row = bodies[other].Row;
+				joins[end].Place = {row.Place.x, row.Place.z, row.Extent.x, row.Extent.y};
+				joins[end].Axes = row.Axes;
+				joins[end].Shape = {row.Extent.w, *rest, 1.0f, 0.0f};
+				break;
+			}
+		}
+		if (run.Into != water::RiverStretch::NOWHERE) {
+			const water::ChannelPoint &larger = river.Channels->Points()[run.Into];
+			const Vector3 along = river.Channels->HeadingAt(run.Into);
+			const Vector3 middle = river.Zero + larger.Position;
+			const float half = larger.Shape.Width * 0.5f;
+			// Along the larger one only as far as it is wide, so that a stream which runs
+			// beside it further up is not taken for its mouth.
+			joins[1].Place = {middle.X, middle.Z, half, 2.0f * half};
+			joins[1].Axes = {-along.Z, along.X, along.X, along.Z};
+			joins[1].Shape = {
+				static_cast<float>(WaterKind::Rectangle), middle.Y + river.Channels->Level(), 1.0f, 0.0f
+			};
+		}
+		return joins;
+	}
+
+	bool HasEye(const glm::mat4 &viewProjection) {
+		return glm::length(glm::vec3{viewProjection[0][3], viewProjection[1][3], viewProjection[2][3]}) >
+			   1.0e-6f;
+	}
+
+	Vector3 WaterEye(const glm::mat4 &viewProjection, const Vector3 &eye, float surface, bool flat) {
+		if (!flat) return eye;
+		const glm::mat4 rows = glm::transpose(viewProjection);
+		const glm::vec4 from{eye.X, eye.Y, eye.Z, 1.0f};
+		// Forward is where depth grows from the near plane. A mirror's far plane leans, and
+		// may lie behind it.
+		glm::vec3 ahead = glm::normalize(glm::cross(glm::vec3{rows[0]}, glm::vec3{rows[1]}));
+		if (glm::dot(glm::vec3{rows[2]}, ahead) < 0.0f) ahead = -ahead;
+		const auto until = [&](const glm::vec4 &plane) {
+			return -glm::dot(plane, from) / glm::dot(glm::vec3{plane}, ahead);
+		};
+		const float start = until(rows[2]);
+		float end = until(rows[2] - rows[3]);
+		if (!(end > start && end < start + OCEAN_REACH_METRES)) end = start + OCEAN_REACH_METRES;
+		// Seen edge on no place of the surface is in the middle, and any on the ray will do.
+		const float off = std::fabs(ahead.y) > 1.0e-6f ? (surface - from.y) / ahead.y : start;
+		const glm::vec4 middle = from + glm::vec4{ahead * std::clamp(off, start, end), 0.0f};
+		// Half the picture's height there over the tangent of 35 degrees.
+		const float high = glm::dot(rows[3], middle) / (glm::length(glm::vec3{rows[1]}) * 0.7002075f);
+		return {middle.x, surface + std::max(high, 1.0e-3f), middle.z};
+	}
+
+	size_t PlaceWaterGrid(WaterBodyRow &row, WaterKind kind, const Vector3 &eye) {
+		const glm::vec2 offset{eye.X - row.Place.x, eye.Z - row.Place.z};
+		glm::vec2 centre{
+			offset.x * row.Axes.x + offset.y * row.Axes.y, offset.x * row.Axes.z + offset.y * row.Axes.w
+		};
+		const glm::vec2 half{row.Extent.x, row.Extent.y};
+		if (kind != WaterKind::Ocean) centre = glm::clamp(centre, -half, half);
+		// Metres between vertices under the eye: a wave is never seen finer than
+		// the eye's own height allows. In halves, so rising through one does not
+		// slide the whole surface.
+		const float height = std::fabs(eye.Y - row.Place.y);
+		const float spacing = std::exp2(std::round(std::log2(std::clamp(height * 0.04f, 0.125f, 4.0f))));
+		centre = glm::round(centre / spacing) * spacing;
+
+		const auto reachOf = [&](int axis) {
+			return kind == WaterKind::Ocean
+					   ? OCEAN_REACH_METRES
+					   : std::min(half[axis] + std::fabs(centre[axis]), OCEAN_REACH_METRES);
+		};
+		const float widest = std::max(reachOf(0), reachOf(1));
+		size_t grid = 0;
+		while (grid + 1 < WATER_GRID_SIDES.size() &&
+			   static_cast<float>(WATER_GRID_SIDES[grid]) * spacing * 0.5f < widest)
+			grid++;
+		const float side = static_cast<float>(WATER_GRID_SIDES[grid]);
+		// `a * (exp(b * unit) - 1)` starts at `spacing` a quad and ends at the
+		// reach. Halving finds `b`: the left side only grows with it.
+		const auto stretch = [&](float reach) {
+			const float even = spacing * side * 0.5f;
+			if (reach <= even) return glm::vec2{std::max(reach, 0.001f), 0.0f};
+			float low = 0.0f, high = 30.0f;
+			for (int turn = 0; turn < 32; turn++) {
+				const float middle = (low + high) * 0.5f;
+				(even / middle * std::expm1(middle) < reach ? low : high) = middle;
+			}
+			return glm::vec2{reach / std::expm1(high), high};
+		};
+		const glm::vec2 x = stretch(reachOf(0)), z = stretch(reachOf(1));
+		row.Grid = {centre.x, centre.y, side, 0.0f};
+		row.Stretch = {x.x, x.y, z.x, z.y};
+		if (kind == WaterKind::Ocean) row.Extent.x = row.Extent.y = OCEAN_END_METRES;
+		return grid;
+	}
+
+	bool
+	WaterInView(const core::AABB &bounds, const glm::mat4 &viewProjection, const Vector3 &from, bool flat) {
+		const Vector3 eye = WaterEye(viewProjection, from, bounds.Maximum.Y, flat);
+		const float reach = std::isinf(bounds.Maximum.X) ? OCEAN_END_METRES : OCEAN_REACH_METRES;
+		const float lowX = std::max(bounds.Minimum.X, eye.X - reach);
+		const float highX = std::min(bounds.Maximum.X, eye.X + reach);
+		const float lowZ = std::max(bounds.Minimum.Z, eye.Z - reach);
+		const float highZ = std::min(bounds.Maximum.Z, eye.Z + reach);
+		if (lowX > highX || lowZ > highZ) return false;
+		return graph::Frustum::FromViewProjection(viewProjection)
+			.Intersects(core::AABB{{lowX, bounds.Minimum.Y, lowZ}, {highX, bounds.Maximum.Y, highZ}});
+	}
+
+	size_t SyncWater(Renderer &renderer, ecs::Store &store, core::Name owner) {
+		ENGINE_PROFILE_CAT("water sync", core::ProfileCategory::Render);
+		auto &state = RendererAccess::State(renderer);
+		if (!state || state->Device == nullptr) return 0;
+		RendererAccess::RequireOwningThread(renderer, "SyncWater");
+		if (store.CountMatching<scene::WaterBody>() == 0) {
+			if (state->Water)
+				if (const auto held = state->Water->Worlds.find(owner.Id());
+					held != state->Water->Worlds.end()) {
+					state->Water->ReleaseWorld(held->second);
+					state->Water->Worlds.erase(held);
+				}
+			return 0;
+		}
+		if (!state->Water) {
+			state->Water = std::make_shared<WaterResources>();
+			state->Water->Device = state->Device;
+		}
+		WaterResources &resources = *state->Water;
+		std::erase_if(resources.Worlds, [&](auto &entry) {
+			if (entry.second.SyncedFrame + KEPT_FRAMES >= state->FrameCounter) return false;
+			resources.ReleaseWorld(entry.second);
+			return true;
+		});
+
+		const ecs::WorldTime time = store.Time();
+		const double behind =
+			(1.0 - static_cast<double>(std::clamp(time.Alpha, 0.0f, 1.0f))) * static_cast<double>(time.Delta);
+		WaterSet next;
+		next.Field = water::CompileWater(
+			store, std::max(water::WaterSeconds(store) - behind, 0.0), scene::TerrainWait::Never
+		);
+		for (const water::CompiledWater &body : next.Field.Bodies) {
+			const auto *look = store.Get<scene::WaterAppearance>(body.Body);
+			WaterDraw draw = Pack(body, look != nullptr ? *look : scene::WaterAppearance{});
+			const glm::vec2 wind = WindOn(store, body);
+			draw.Row.Wind = {wind.x, wind.y, WashOf(body), body.OfGround ? 1.0f : 0.0f};
+			if (body.Rivers != nullptr)
+				next.Rivers.push_back(
+					{next.Bodies.size(),
+					 body.Rivers,
+					 body.RiversZero,
+					 std::vector<uint32_t>(body.Rivers->Pieces().size(), WaterRiver::ABSENT)}
+				);
+			next.Bodies.push_back(std::move(draw));
+		}
+		next.WakeCount = PackWakes(water::WaterStateOf(store), next.Wakes);
+		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
+
+		WaterSet &held = resources.Worlds[owner.Id()];
+		next.Moving = !SamePicture(held, next) || resources.IsFillingShores(next.Field, state->FrameCounter);
+		next.Revision = next.Moving ? ++resources.Revisions : held.Revision;
+		// A second sync in one frame finds the clock where the first left it.
+		const double step = next.Field.Seconds - held.Field.Seconds;
+		next.Step = held.SyncedFrame == state->FrameCounter	   ? held.Step
+					: step > 0.0 && step <= LONGEST_WATER_STEP ? static_cast<float>(step)
+															   : 0.0f;
+		next.SyncedFrame = state->FrameCounter;
+		next.Memories = std::move(held.Memories);
+		next.SectionRows = held.SectionRows;
+		next.SectionCapacity = held.SectionCapacity;
+		next.SectionsUsed = held.SectionsUsed;
+		next.SectionsBegunFrame = held.SectionsBegunFrame;
+		for (WaterRiver &river : next.Rivers) {
+			const auto known = std::ranges::find(held.Rivers, river.Channels, &WaterRiver::Channels);
+			if (known != held.Rivers.end() && known->Zero == river.Zero) river.Rows.swap(known->Rows);
+		}
+		// The device keeps its cells from frame to frame, whatever else changed.
+		for (const water::CompiledWater &body : next.Field.Bodies) {
+			if (body.Cells == nullptr) continue;
+			const auto known = std::ranges::find(held.Cells, body.Body, &WaterCells::Body);
+			WaterCells cells;
+			if (known != held.Cells.end()) {
+				cells = std::move(*known);
+				held.Cells.erase(known);
+			}
+			cells.Body = body.Body;
+			if (Stir(cells, *body.Cells, next.Field.Seconds) && !next.Moving) {
+				next.Moving = true;
+				next.Revision = ++resources.Revisions;
+			}
+			next.Cells.push_back(std::move(cells));
+		}
+		for (WaterCells &gone : held.Cells)
+			resources.Release(gone);
+		held = std::move(next);
+		return held.Bodies.size();
+	}
+
+	bool WaterMoving(const Renderer &renderer, core::Name owner) {
+		const auto &state = RendererAccess::State(renderer);
+		const WaterSet *set = state && state->Water ? state->Water->Find(owner) : nullptr;
+		return set != nullptr && set->Moving;
+	}
+}

@@ -46,6 +46,7 @@ namespace engine::render {
 		Shadow,
 		SurfaceCapture,
 		Wormholes,
+		Water,
 		Weather,
 		WeatherShadow,
 		WeatherSimulation,
@@ -56,7 +57,7 @@ namespace engine::render {
 	};
 
 	// How many boundaries there are.
-	inline constexpr size_t RENDER_BOUNDARY_COUNT = 16;
+	inline constexpr size_t RENDER_BOUNDARY_COUNT = 17;
 
 	// A boundary's hook name, as `docs/hooks.toml` lists it.
 	constexpr std::string_view Describe(RenderBoundary boundary) {
@@ -79,6 +80,8 @@ namespace engine::render {
 			return "render.surface-capture";
 		case RenderBoundary::Wormholes:
 			return "render.wormholes";
+		case RenderBoundary::Water:
+			return "render.water";
 		case RenderBoundary::Weather:
 			return "render.weather";
 		case RenderBoundary::WeatherShadow:
@@ -116,7 +119,7 @@ namespace engine::render {
 		SurfaceBakes,
 		FoliagePlantsUploaded,
 		FoliagePlantsTested,
-		FoliageImpostorBakes,
+		ImpostorBakes,
 		PortalImportUploads,
 		PortalImportUploadBytes,
 
@@ -125,6 +128,16 @@ namespace engine::render {
 
 		// On `SurfaceCapture` records.
 		SurfaceLookupProbes,
+		// Captures seen through one mirror, then two, and so on, and the pixels
+		// they covered. In depth order, so the first plus a level names one.
+		SurfaceCapturesDepth1,
+		SurfaceCapturesDepth2,
+		SurfaceCapturesDepth3,
+		SurfaceCapturesDepth4,
+		SurfacePixelsDepth1,
+		SurfacePixelsDepth2,
+		SurfacePixelsDepth3,
+		SurfacePixelsDepth4,
 
 		// On `Wormholes` records.
 		WormholeMouths,
@@ -136,6 +149,15 @@ namespace engine::render {
 		// Marched mouths whose half-resolution exits were kept from an earlier
 		// frame instead of marched again.
 		WormholeExitsKept,
+		// Maps of the sun about the far side of a mouth.
+		WormholeSunMaps,
+
+		// On `Water` records.
+		WaterSurfaces,
+		WaterTriangles,
+		WaterUnderwaterViews,
+		WaterUploadBytes,
+		WaterCellSteps,
 
 		// On `Weather` records.
 		WeatherResidencyCacheHits,
@@ -184,6 +206,7 @@ namespace engine::render {
 		WeatherShadowRebuilds,
 		WeatherShadowCacheHits,
 		WeatherShadowStaggered,
+		WeatherShadowBorrowed,
 		WeatherShadowMissingFields,
 		WeatherShadowRefusedDemands,
 		WeatherShadowResourceRefusals,
@@ -213,6 +236,9 @@ namespace engine::render {
 		ParticlesCurveUploadBytes,
 		GpuParticleFieldSamplePrepareBytes,
 		GpuParticleFieldSampleUploadBytes,
+		MeshParticlesCut,
+		MeshParticlesMadeFar,
+		ParticlesThinned,
 
 		// On `Composite` records.
 		ColourClearCommands,
@@ -241,6 +267,10 @@ namespace engine::render {
 		GridCompositeWriteBytes,
 		ReflectionsTraces,
 		HighlightsStyles,
+		DecalsDrawn,
+		DecalsUploadBytes,
+		DecalsReceiverClasses,
+		DecalsRefusedReceivers,
 		AdornmentsRecords,
 		AdornmentsUploadBytes,
 		AdornmentsDropped,
@@ -260,8 +290,8 @@ namespace engine::render {
 	};
 
 	// How many counters there are, and the most any one boundary carries.
-	inline constexpr size_t RENDER_COUNTER_COUNT = 135;
-	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 39;
+	inline constexpr size_t RENDER_COUNTER_COUNT = 157;
+	inline constexpr size_t RENDER_COUNTERS_PER_BOUNDARY = 41;
 
 	// The `core::Metrics` name a counter reports under.
 	std::string_view Describe(RenderCounter counter);

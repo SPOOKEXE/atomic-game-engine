@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cdn/Grouper.hpp>
 #include <map>
+#include <utility>
 
 namespace cdn {
 
@@ -18,6 +19,7 @@ namespace cdn {
 			std::vector<ContentHash> Assets;
 			uint64_t Bytes = 0;
 			uint32_t Priority = 0;
+			uint32_t Partition = 0;
 			// Packed with no other cluster.
 			bool Alone = false;
 		};
@@ -41,12 +43,13 @@ namespace cdn {
 					single.Assets.push_back(candidate.Root);
 					single.Bytes = candidate.Bytes;
 					single.Priority = candidate.Priority;
+					single.Partition = candidate.Partition;
 					single.Alone = candidate.Alone;
 				}
 				return clusters;
 			}
 
-			std::map<uint32_t, Cluster> byAffinity;
+			std::map<std::pair<uint32_t, uint32_t>, Cluster> byAffinity;
 			std::vector<Cluster> loose;
 
 			for (const GroupCandidate &candidate : candidates) {
@@ -55,12 +58,14 @@ namespace cdn {
 					single.Assets.push_back(candidate.Root);
 					single.Bytes = candidate.Bytes;
 					single.Priority = candidate.Priority;
+					single.Partition = candidate.Partition;
 					single.Alone = candidate.Alone;
 					loose.push_back(std::move(single));
 					continue;
 				}
 
-				Cluster &cluster = byAffinity[candidate.Affinity];
+				Cluster &cluster = byAffinity[{candidate.Partition, candidate.Affinity}];
+				cluster.Partition = candidate.Partition;
 				if (cluster.Assets.empty()) {
 					cluster.Priority = candidate.Priority;
 				} else {
@@ -106,7 +111,8 @@ namespace cdn {
 
 		std::vector<Cluster> clusters = BuildClusters(candidates);
 
-		// Priority first, then heaviest first within a priority.
+		// Partition first, because a group ends where one does. Then priority, then heaviest first within a
+		// priority.
 		//
 		// The size order is what produces rule 2's mix without a rule of its
 		// own: packing large clusters first leaves the small ones to fill the
@@ -123,6 +129,9 @@ namespace cdn {
 		// equal priority and equal weight must not be ordered by whichever the
 		// caller happened to list first.
 		std::sort(clusters.begin(), clusters.end(), [](const Cluster &left, const Cluster &right) {
+			if (left.Partition != right.Partition) {
+				return left.Partition < right.Partition;
+			}
 			if (left.Priority != right.Priority) {
 				return left.Priority < right.Priority;
 			}
@@ -150,7 +159,12 @@ namespace cdn {
 			current = Group{};
 		};
 
+		uint32_t partition = 0;
 		for (Cluster &cluster : clusters) {
+			if (cluster.Partition != partition) {
+				flush();
+				partition = cluster.Partition;
+			}
 			// A cluster heavier than the ceiling on its own becomes one
 			// oversized group. Rule 1 outranks the bound: splitting it would
 			// produce two groups neither of which makes anything appear, which

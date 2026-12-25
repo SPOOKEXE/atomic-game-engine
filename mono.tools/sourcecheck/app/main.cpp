@@ -34,8 +34,9 @@ int main(int argc, char **argv) {
 		"Checks the rules that live in source text rather than in CMake's target graph -\n"
 		"a private copy of data the ECS owns, a pointer crossing a world boundary, a\n"
 		"core::Name serialised as its Id(), a header in include/ that nothing outside\n"
-		"its module includes, and two sources in one unity batch defining the same\n"
-		"private name. Give it the repository root.\n"
+		"its module includes, two sources in one unity batch defining the same private\n"
+		"name, a test file with no TEST_SUITE_ID of its own, and a shader that writes a bare\n"
+		"0 or 1 for a stored depth. Give it the repository root.\n"
 		"\n"
 		"  sourcecheck . --rule name-id\n"
 		"\n"
@@ -44,7 +45,10 @@ int main(int argc, char **argv) {
 		"  //                       composed camera"
 	);
 	arguments.Value(
-		"rule", "NAME", "One of ecs-copy, world-pointer, name-id, public-header, unity-name. May be repeated"
+		"rule",
+		"NAME",
+		"One of ecs-copy, world-pointer, name-id, public-header, unity-name, suite-id, depth-sense. May be "
+		"repeated"
 	);
 	arguments.Flag("verbose", "List waived findings as well as open ones");
 
@@ -149,8 +153,10 @@ int main(int argc, char **argv) {
 	}
 
 	std::printf(
-		"\nscanned %zu file(s), %zu registered component(s), %zu crossing type(s), %zu public header(s)\n",
+		"\nscanned %zu file(s), %zu shader(s), %zu registered component(s), %zu crossing type(s), %zu public "
+		"header(s)\n",
 		report.Scanned,
+		report.Shaders,
 		report.Components,
 		report.Crossings,
 		report.PublicHeaders

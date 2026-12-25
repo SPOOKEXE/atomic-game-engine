@@ -305,13 +305,15 @@ TEST_CASE("a cell baked under one origin is in its place under another", "[game]
 		REQUIRE(world::ShiftWorldOrigin(store, {3, 0, -2}));
 	});
 	REQUIRE(away.Report.Cells.size() == town.Report.Cells.size());
-	// A bundle holds the origin it was baked under, so its hash differs.
+	// A bundle holds the origin it was baked under, so its hash differs, and with it
+	// its name.
 	const auto withoutRoots = [](std::string text) {
-		constexpr std::string_view OPEN = "name=\"BundleRoot\" type=\"string\">";
-		for (size_t at = 0; (at = text.find(OPEN, at)) != std::string::npos;) {
-			at += OPEN.size();
-			text.erase(at, text.find('<', at) - at);
-		}
+		for (const std::string_view open :
+			 {"name=\"BundleRoot\" type=\"string\">", "name=\"Bundle\" type=\"string\">"})
+			for (size_t at = 0; (at = text.find(open, at)) != std::string::npos;) {
+				at += open.size();
+				text.erase(at, text.find('<', at) - at);
+			}
 		return text;
 	};
 	const std::string authored = withoutRoots(town.Whole);
@@ -587,9 +589,10 @@ TEST_CASE("a new bundle replaces a live cell at one barrier", "[game][streaming]
 		REQUIRE(store.SetProperty(tree, Name("Transparency"), &faded, sizeof(faded)));
 		REQUIRE(BakeCells(store, "Town", nullptr, edited, error));
 	});
-	const auto announce = [&](const std::array<uint8_t, 32> &root) {
+	const auto announce = [&](const std::string &name, const std::array<uint8_t, 32> &root) {
 		viewer.Enter([&](ecs::Store &store) {
 			auto row = *store.Get<scene::StreamingCellDeclaration>(viewer.Rows[0]);
+			row.Bundle = Name(name);
 			row.Root = root;
 			store.Set(viewer.Rows[0], row);
 		});
@@ -605,7 +608,7 @@ TEST_CASE("a new bundle replaces a live cell at one barrier", "[game][streaming]
 	};
 
 	// One that does not verify leaves the live cell alone.
-	announce({1, 2, 3});
+	announce(viewer.Town.Report.Cells[0].Content, {1, 2, 3});
 	viewer.Look(5.0f);
 	viewer.Town.Content.DeliverAll();
 	viewer.Look(5.0f, 2);
@@ -614,7 +617,8 @@ TEST_CASE("a new bundle replaces a live cell at one barrier", "[game][streaming]
 	CHECK(fade() == 0.0f);
 
 	viewer.Town.Content.Stock(edited);
-	announce(edited.Cells[0].Root.Digest);
+	CHECK(edited.Cells[0].Content != viewer.Town.Report.Cells[0].Content);
+	announce(edited.Cells[0].Content, edited.Cells[0].Root.Digest);
 	viewer.Look(5.0f);
 	CHECK(fade() == 0.0f);
 	viewer.Town.Content.DeliverAll();

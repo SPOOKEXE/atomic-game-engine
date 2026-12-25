@@ -420,7 +420,18 @@ namespace engine::scene {
 	}
 
 	void RegisterClothStrandComponents() {
-		ecs::Components::Register<ClothStrand>("scene.ClothStrand");
+		// The object representation, as without a codec. Naming its size is what lets
+		// replication stage a change: a full strand is larger than a delta message.
+		ecs::Components::Register<ClothStrand>(
+			"scene.ClothStrand",
+			[](core::ByteWriter &writer, const void *source, size_t count) {
+				writer.WriteRaw(source, sizeof(ClothStrand) * count);
+			},
+			[](core::ByteReader &reader, void *destination, size_t count) {
+				reader.ReadRaw(destination, sizeof(ClothStrand) * count);
+			},
+			uint32_t{sizeof(ClothStrand)}
+		);
 	}
 
 	void RegisterClothStrandClasses(ecs::ClassId instance) {

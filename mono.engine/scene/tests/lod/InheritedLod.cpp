@@ -65,6 +65,7 @@ TEST_CASE("a container's LOD rows reach descendants until a nearer row overrides
 	REQUIRE(Write(store, model, "AutoLod1Ratio", 0.4f));
 	REQUIRE(Write(store, model, "Lod1Distance", 10.0f));
 	REQUIRE(Write(store, folder, "LODHideDistance", 300.0f));
+	REQUIRE(Write(store, model, "AutoLodImpostorDistance", 900.0f));
 	// The holder's own artifact names describe its mesh and must not leak down.
 	store.GetMutable<LODAuto>(model)->Meshes[0] = Name("model-only.auto-lod");
 
@@ -74,6 +75,7 @@ TEST_CASE("a container's LOD rows reach descendants until a nearer row overrides
 	CHECK_FALSE(inherited.Automatic->Meshes[0].IsValid());
 	REQUIRE(inherited.Settings == store.Get<LODSettings>(model));
 	REQUIRE(inherited.Hider == store.Get<LODHider>(folder));
+	REQUIRE(inherited.Impostor == store.Get<LODImpostor>(model));
 
 	REQUIRE(Write(store, near, "AutoLod1Ratio", 0.2f));
 	REQUIRE(Write(store, near, "LODHideDistance", 50.0f));
@@ -81,6 +83,8 @@ TEST_CASE("a container's LOD rows reach descendants until a nearer row overrides
 	REQUIRE(own.Automatic);
 	CHECK(own.Automatic->Ratios[0] == 0.2f);
 	CHECK(own.Hider == store.Get<LODHider>(near));
+	REQUIRE(Write(store, near, "AutoLodImpostorDistance", -3.0f));
+	CHECK(ResolveInheritedLod(store, near).Impostor == store.Get<LODImpostor>(near));
 	CHECK(own.Settings == store.Get<LODSettings>(model));
 
 	std::vector<std::pair<Entity, float>> visited;
@@ -119,6 +123,30 @@ TEST_CASE("AutoLodEnabled and LODHideDistance own their row's presence", "[scene
 	CHECK(Read<float>(store, folder, "LODHideDistance") == 80.0f);
 	REQUIRE(Write(store, folder, "LODHideDistance", -5.0f));
 	CHECK(store.Get<LODHider>(folder) == nullptr);
+
+	CHECK(Read<float>(store, folder, "AutoLodImpostorDistance") == 0.0f);
+	REQUIRE(Write(store, folder, "AutoLodImpostorDistance", 400.0f));
+	CHECK(Read<float>(store, folder, "AutoLodImpostorDistance") == 400.0f);
+	REQUIRE(Write(store, folder, "AutoLodImpostorDistance", -7.0f));
+	CHECK(Read<float>(store, folder, "AutoLodImpostorDistance") == -1.0f);
+	REQUIRE(Write(store, folder, "AutoLodImpostorDistance", 0.0f));
+	CHECK(store.Get<LODImpostor>(folder) == nullptr);
+}
+
+TEST_CASE("only automatic rows and rows with a distance end in an impostor", "[scene][lod]") {
+	DrawInstance row;
+	CHECK_FALSE(MayEndInImpostor(row));
+	row.LodStrategyMode = LodStrategy::Decimated;
+	CHECK(MayEndInImpostor(row));
+	LODImpostor distance{-1.0f};
+	ApplyDrawImpostor(row, &distance);
+	CHECK_FALSE(MayEndInImpostor(row));
+	row.LodStrategyMode = LodStrategy::Authored;
+	ApplyDrawImpostor(row, nullptr);
+	CHECK_FALSE(MayEndInImpostor(row));
+	distance.Distance = 250.0f;
+	ApplyDrawImpostor(row, &distance);
+	CHECK(MayEndInImpostor(row));
 }
 
 TEST_CASE("HideByDistance drops rows past their distance from the view eye", "[scene][lod]") {

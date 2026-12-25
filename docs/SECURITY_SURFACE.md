@@ -35,7 +35,9 @@ surface from one description in `script`, and each world has its own machines.
 The wall has three parts:
 
 1. **What is installed.** A script can only call what the host installed. There
-   is no file, socket or process function to forbid, because none is there.
+   is no file or process function to forbid, because none is there. Sockets and
+   requests belong to server scripts, and reach only what the person who runs the
+   program lists.
 2. **Capabilities.** `CapabilitiesFor` in `script/include/engine/script/Runtime.hpp`
    gives a machine its services from the host's role and from where the script
    came. Content cannot raise its own capabilities.
@@ -47,13 +49,15 @@ The wall has three parts:
 | Resource | Game script on a client | Game script on a server | Studio plugin |
 |---|---|---|---|
 | Files | No | No | Its own folder to read, and files the person picks in a dialog |
-| Sockets and HTTP requests | No | No | No |
+| Sockets and HTTP requests | No | Only to the places the person running it lists. None by default | No |
 | Start a process, open a URL | No | No | No |
 | Clipboard | No | No | Yes |
 | Screenshot, window control, OS input | No | No | No |
 | Control port, Discord, analytics | No | No | No |
 | Another script's source text | No | No | Yes |
 | Keyboard, mouse and gamepad state of the engine window | Yes | Does nothing | Yes |
+| Play its own game's input (`AutomationService`) | Yes, until the player presses F11 | No | No |
+| Values from a program on the same machine (virtual devices) | Yes, when the person opens the bridge | No | No |
 | GPU, through checked shaders | Yes | No | Yes |
 | Shared stores (`DataStoreService`, `MemoryStoreService`) | No | Yes, its own universe | No |
 | Other worlds (`MessagingService`, `CrossWorldService`) | No | Yes, its own universe | No |
@@ -62,9 +66,29 @@ The wall has three parts:
 
 A client that hosts its own world has the client and the server columns.
 
-`HttpService` only encodes and decodes: `JSONEncode`, `JSONDecode`, `UrlEncode`
-and `GenerateGUID`. It has no request method in any role. `GenerateGUID` is
-deterministic, so do not use it as a secret.
+`HttpService` encodes and decodes in every role. `GenerateGUID` is deterministic,
+so do not use it as a secret.
+
+Its request methods, and `WebSocketService`, work in the server scripts of the
+`server` program and of a Studio session. The person allows each place with an
+option: `--http-request`, `--websocket-connect`, `--websocket-listen` and
+`--websocket-origin`. A script, a game file and a joined server cannot read or
+widen the list, which is `game/ScriptNetwork.hpp`.
+
+- Certificates are always checked. `--tls-ca` adds an authority. No redirect is
+  followed.
+- A name that resolves to this machine, a link-local or multicast address, or a
+  cloud's metadata service is refused. A private address such as `10.0.0.5` is
+  allowed.
+- `localhost` on the list allows every port of the machine, which includes a
+  control port. Write `localhost:3000` to allow one.
+- What an allowed service answers is untrusted input to the game's own script.
+  See [`SCRIPT_HTTP.md`](engine/SCRIPT_HTTP.md) and
+  [`SCRIPT_WEBSOCKETS.md`](engine/SCRIPT_WEBSOCKETS.md).
+
+Automated input goes where the player's own goes in the game. It does not reach
+the operating system, the client's menus or the editor. See
+[`AUTOMATION.md`](engine/AUTOMATION.md).
 
 `ComputeService` can run work in a second process. That process is the engine's
 own worker program and the host sets its path. A script cannot name it.
@@ -126,6 +150,11 @@ A client's replica opens no program file. Its programs arrive from the server as
 | Editable image | 4096 pixels a side | `core::MAXIMUM_GAME_IMAGE_SIDE` |
 | Editable mesh | 4 Mi vertices, 16 Mi indices | `scene/editable/EditableMesh.hpp` |
 | Image graph a game runs | 4096 pixels a side, 1 GiB live | `imagegraph::FitsRuntime` |
+| HTTP requests of one world | 32 at once, 256 waiting, 60 s each, 32 MiB of bodies held | `game/HttpRequests.hpp` |
+| One HTTP request, one answer | 32 KiB of headers and 4 MiB, 64 KiB of headers and 8 MiB | `game/HttpRequests.hpp` |
+| WebSockets of one world | 256 connections, 4 listeners, 16 MiB waiting | `game/WebSockets.hpp` |
+| One WebSocket | 1 MiB a message, 4 MiB waiting each way | `game/WebSockets.hpp` |
+| Virtual device samples | 64 KiB each, 32 waiting for a device, 256 and 1 MiB for a machine | `script/VirtualDeviceService.hpp` |
 | Compute graph | 256 MiB of device memory | `render/src/compute/ComputeGraph.cpp` |
 
 Not every library call is charged. One that is not, such as `<` on two very long
@@ -144,15 +173,13 @@ escapes a world's tick stops that world and leaves the others running.
 | Discovery, 47600 (UDP) | A client that looks for local games | Adverts from the local subnet |
 | Rendezvous, 47601 (UDP) | `cdn --rendezvous-listen` | Session listings and introductions |
 | Content (TCP) | The `cdn` program, and a server that hosts its content | HTTP/1.1, no TLS |
+| Script listener (TCP, `127.0.0.1` unless an address is named) | A server script, on a port `--websocket-listen` allows | WebSocket, no TLS |
+| Device bridge (TCP, `127.0.0.1`) | `client` or `studio` started with `--device-bridge` | See [section 7](#7-local-surfaces) |
 | Control (TCP, `127.0.0.1`) | Any program started with `--mcp-port` | See [section 7](#7-local-surfaces) |
 
-No program uses the WebSocket client and server in `net/websocket` yet. Both
-bound the handshake, one message and what waits for a slow peer. The server
-answers a browser only from an origin its host named. There is no TLS. The client
-refuses a host name that resolves to this machine or to a link-local address. It
-does not refuse a literal address, or a name for a private address. Something
-that lets a game open sockets must make that decision itself, and changes the
-socket row in [section 2.2](#22-what-a-game-script-can-reach).
+A script listener accepts any program that can reach its port, so the game must
+check who connects. A page in a browser is accepted only from an origin that
+`--websocket-origin` names. Put a public listener behind a proxy that has TLS.
 
 ### 3.2 Identity and secrecy
 
@@ -177,8 +204,8 @@ A message never names its own sender. The connection does.
 
 | Message | What it can do | What stops it |
 |---|---|---|
-| Input row | Move the player's character by intent | The server walks the body. 1024 rows wait for each client |
-| Component submission | Write a body the client owns | Only components the server marked submittable, only on owned rows. Speed, spin, acceleration, divergence and joint stretch are judged in `physics/OwnedState.hpp` |
+| Input row | Move the player's character by intent | The server walks the body. 1024 rows wait for each client, those sent again included. Input forwarded through a portal moves a body only for the time that passed |
+| Component submission | Write a body the client owns | Only components the server marked submittable, only on owned rows. Speed, spin, acceleration, divergence and joint stretch are judged in `physics/OwnedState.hpp`. 128 wait for each client, then the oldest goes |
 | Remote event or function | Run a server handler with chosen arguments | 4 KiB a message, 256 waiting for each sender, 4096 in all. It cannot name what is server-only or another player's. Such a handle arrives as nil |
 | Chat line | Show text to players | 200 characters, UTF-8 checked, rate limited |
 | Teleport or portal claim | Join another world | A random token or lease, tied to the client's key |
@@ -267,13 +294,17 @@ Each one checks a size against the bytes that are present before it allocates.
 | Video | 2048 a side, 256 MiB, 1,048,576 packets, 4 MiB a coded picture | Refused |
 | WAV | 512 MiB, 1000 to 768,000 Hz, 8 channels | Refused |
 | MP3 | 128 MiB file, 128 Mi samples | Refused |
-| Mesh | 4 Mi vertices, 16 Mi indices, 1024 submeshes, 256 joints, finite coordinates to 1e9 | Refused |
+| Mesh | 4 Mi vertices, 16 Mi indices, 1024 submeshes, 256 joints, 256 morph targets with 8 Mi deltas, finite coordinates to 1e9 | Refused |
 | Animation | 256 joints, 4 Mi keys | Refused |
 | Shader container | 64 MiB, 16 MiB a payload, 256 variants | Refused |
 | Manifest | 1,000,000 assets, 1 GiB an asset | Refused |
 | World or game file (XML) | 512 MiB, 16,000,000 elements, 4096 worlds | Refused |
 | SVG | 4 MiB, 4096 elements, depth 32 | Refused |
 | Localisation CSV | 4 MiB, 16,384 rows, 64 locales | Refused |
+
+Model and picture files of other programs, such as FBX, Blender and Photoshop, are
+read in Studio and in `assetc` when a person imports them. A client reads only
+baked assets and the formats above.
 
 The XML reader refuses `DOCTYPE` and `ENTITY`, so a file cannot expand itself or
 name another file.
@@ -346,8 +377,14 @@ If you run games you did not write:
 - **Control port.** `--mcp-port` gives full control of the program to anybody
   who can open a loopback connection on that machine. It is off by default and
   has no authentication. It speaks JSON-RPC lines and closes a connection that
-  does not, so a web page cannot drive it. A game script has no socket to reach
-  it with. See [`SECURITY.md`](../SECURITY.md).
+  does not, so a web page cannot drive it. A server script allowed to reach its
+  port could open it. Do not list that port, or a bare `localhost`, on a machine
+  with a control port. See [`SECURITY.md`](../SECURITY.md).
+- **Device bridge.** `--device-bridge` lets a program on the same machine send
+  values to virtual devices that a game script made. It is off by default and
+  asks for a token, which is in a file only the same user may read. It takes 4
+  programs and lines of 64 KiB. It cannot run a script, read a world or press a
+  key.
 - **Launcher.** Starts only the programs in its catalogue, with a list of
   arguments and no shell. It takes nothing from the network, and no program
   registers a URL handler.
@@ -395,7 +432,9 @@ These are open. Each says what would close it.
 ## 9. What this page rests on
 
 Reviewed on 2026-12-23 against v0.28.0 in development, by reading each entry
-point and running tests against it.
+point and running tests against it. What v0.28.0 gained up to 2026-12-25 was
+read and not tested for this page: script requests and sockets, virtual devices
+and their bridge, automated input, morph targets and the new importers.
 
 - Wire messages, snapshots, component readers and asset decoders were cut short
   and had bytes changed at random with fixed seeds. Most of these runs had no
@@ -403,6 +442,5 @@ point and running tests against it.
   video reader ran under one.
 - Not measured: any limit under a real network flood.
 - Not reviewed: the inside of the vendored libraries, including `ngtcp2`,
-  `glslang`, `minimp3` and `roblox-files`. The WebSocket code was read only as far
-  as its interface and its address check. Windows and macOS paths were read and
-  not run.
+  `glslang`, `mbedtls`, `minimp3` and `roblox-files`. Windows and macOS paths
+  were read and not run.

@@ -5,6 +5,7 @@
 #include <engine/net/Wire.hpp>
 #include <engine/net/quic/Tls.hpp>
 #include <engine/replication/Listener.hpp>
+#include <engine/replication/QuicSession.hpp>
 
 #include <algorithm>
 #include <array>
@@ -198,6 +199,10 @@ namespace engine::replication {
 		ClientPolicy = std::move(policy);
 	}
 
+	void Listener::SetWithheld(std::function<bool(ClientId)> withheld) {
+		Withheld = std::move(withheld);
+	}
+
 	void Listener::RequireClientIdentity(bool required) {
 		RequireIdentity = required;
 	}
@@ -228,9 +233,24 @@ namespace engine::replication {
 			User payload;
 			payload.Bytes.assign(message.begin(), message.end());
 			WriteMessage(writer, payload);
-			return peer.Wire->Send(writer.Bytes(), nowSeconds);
+			return peer.Send(writer.Bytes(), nowSeconds);
 		}
 		return false;
+	}
+
+	bool Listener::SendAfterWorld(ClientId client, std::span<const std::byte> message, double nowSeconds) {
+		const std::optional<uint64_t> stamp = Authority_.MessageStamp(client, message.size());
+		if (!stamp) return false;
+		const auto peer = std::ranges::find(Peers, client, &Peer::Client);
+		if (peer == Peers.end() || peer->Wire == nullptr) return false;
+		core::ByteWriter writer;
+		User payload;
+		payload.Bytes.assign(message.begin(), message.end());
+		payload.After = *stamp;
+		WriteMessage(writer, payload);
+		if (!peer->Send(writer.Bytes(), nowSeconds)) return false;
+		Authority_.NoteMessage(client, *stamp, message.size());
+		return true;
 	}
 
 	bool Listener::SetSimulatedLatency(ClientId client, double milliseconds) {
@@ -257,7 +277,7 @@ namespace engine::replication {
 			if (peer.Wire == nullptr || peer.Client == except) {
 				continue;
 			}
-			if (peer.Wire->Send(writer.Bytes(), nowSeconds)) {
+			if (peer.Send(writer.Bytes(), nowSeconds)) {
 				taken++;
 			}
 		}
@@ -308,7 +328,7 @@ namespace engine::replication {
 					*receipt = {world, entity, 0};
 				}
 			}
-			if (peer.Wire->Send(writer.Bytes(), nowSeconds)) {
+			if (peer.Send(writer.Bytes(), nowSeconds)) {
 				if (receipt) *receipt = {world, entity, publication};
 			} else {
 				accepted = false;
@@ -506,6 +526,13 @@ namespace engine::replication {
 		Drop(static_cast<size_t>(found - Peers.begin()));
 	}
 
+	void Listener::DisconnectAll(double nowSeconds) {
+		while (!Peers.empty()) {
+			Peers.back().Wire->Disconnect(nowSeconds);
+			Drop(Peers.size() - 1);
+		}
+	}
+
 	void Listener::OnAdmitted(std::function<void(ClientId)> handler) {
 		Admitted_ = std::move(handler);
 	}
@@ -522,6 +549,7 @@ namespace engine::replication {
 
 	void Listener::Deliver(Peer &peer) {
 		for (const std::vector<std::byte> &message : peer.Wire->Inbound()) {
+			peer.Received.Count(message);
 			// **Routed before the authority sees it.** A user message is
 			// not this module's, and handing one to `Authority::Receive`
 			// parses fine and then falls off the end of its switch - so the
@@ -531,7 +559,7 @@ namespace engine::replication {
 				if (UserMessages) {
 					core::ByteReader reader(message);
 					Message read;
-					if (ReadMessage(reader, read)) {
+					if (ReadMessage(reader, read, MessageNames::Known)) {
 						UserMessages(peer.Client, read.User.Bytes);
 					}
 				}
@@ -720,6 +748,7 @@ namespace engine::replication {
 
 	void Listener::Publish(ecs::Store &store, uint64_t tick, double nowSeconds) {
 		Authority_.Publish(store, tick);
+		Offered += Authority_.Stats().Offered;
 
 		// **One span for every peer's sending rather than one per peer.**
 		// `FrameGraph::MAXIMUM_SPANS` is 4096 and a span per client would spend
@@ -741,7 +770,7 @@ namespace engine::replication {
 			// holds a session and receives no world state. It still ages out
 			// through `Advance`'s ordinary link timeout if it never identifies,
 			// which is why this needs no deadline of its own.
-			if (RequireIdentity && !peer.Identity.has_value()) {
+			if ((RequireIdentity && !peer.Identity.has_value()) || (Withheld && Withheld(peer.Client))) {
 				// Publishing has already advanced the authority's cursors. Hand
 				// every withheld message back or a world that existed before the
 				// identity claim is silently consumed and never reaches this peer.
@@ -754,15 +783,39 @@ namespace engine::replication {
 			}
 
 			const std::span<const std::vector<std::byte>> messages = Authority_.Outgoing(peer.Client);
+			Unreliable.clear();
 			for (size_t index = 0; index < messages.size(); index++) {
-				if (peer.Wire->Send(messages[index], nowSeconds)) {
+				if (peer.Send(messages[index], nowSeconds)) {
+					const auto kind = PeekMessageKind(messages[index]);
+					if (kind && !QuicRouteFor(*kind).Reliable) Unreliable.push_back(index);
 					continue;
 				}
 
 				Authority_.Unsent(peer.Client, index);
 			}
 			peer.Wire->Flush(nowSeconds);
+			// A path that would not take the tail of the tick refused it, though
+			// only once it was asked to carry it.
+			for (size_t dropped = peer.Wire->DroppedAtFlush(); dropped > 0 && !Unreliable.empty();
+				 dropped--) {
+				Authority_.Unsent(peer.Client, Unreliable.back());
+				Unreliable.pop_back();
+			}
 		}
+	}
+
+	bool Listener::Peer::Send(std::span<const std::byte> message, double nowSeconds) {
+		if (!Wire->Send(message, nowSeconds)) return false;
+		Sent.Count(message);
+		return true;
+	}
+
+	std::vector<Listener::ClientLink> Listener::Links() const {
+		std::vector<ClientLink> links;
+		links.reserve(Peers.size());
+		for (const Peer &peer : Peers)
+			links.push_back({peer.Client, peer.Where, peer.Wire->LinkStats(), peer.Sent, peer.Received});
+		return links;
 	}
 
 	size_t Listener::Carrying() const {

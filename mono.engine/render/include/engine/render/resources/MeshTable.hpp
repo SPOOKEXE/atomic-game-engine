@@ -4,7 +4,8 @@
 // complete mesh residency contract.
 
 // Renderer meshes share one vertex buffer and one index buffer.
-// Growth rebuilds both buffers. `Drop` and `DropOwner` release meshes.
+// Growth makes larger buffers and copies the old ones into them on the device.
+// `Drop` and `DropOwner` release meshes.
 //
 // `Add` accumulates on the host and `Flush` sends what is new, so the cost of
 // admitting a batch of meshes is one transfer of the batch rather than one
@@ -19,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -172,6 +174,14 @@ namespace engine::render {
 		std::vector<std::array<float, 4>> Colours;
 		//@}
 
+		// How much of a texture, in texture coordinates, one mesh unit covers: over
+		// the whole mesh, and over each run. Zero when that is not known, as for a
+		// packed mesh or one whose coordinates were patched. Mip residency reads it.
+		//@{
+		float UvDensity = 0.0f;
+		std::vector<float> RunUvDensity;
+		//@}
+
 		// Immutable cluster pages built with this residency entry.
 		std::vector<MeshCluster> Clusters;
 
@@ -215,6 +225,10 @@ namespace engine::render {
 		// record of sixteen floats per vertex. Meaningless with no mask; see
 		// `MeshTable::AttributeValuesOf`.
 		uint32_t AttributeFirst = 0;
+
+		// The morph targets of this mesh, or null for one without any. Another
+		// pointer is another set, so a reader keeps what it built from one.
+		std::shared_ptr<const std::vector<assets::MorphTarget>> Morphs;
 
 		// Whether this entry uses the packed-vertex buffer.
 		bool Packed = false;

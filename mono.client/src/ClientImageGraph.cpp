@@ -167,11 +167,10 @@ namespace client {
 				continue;
 			imagegraph::Diagnostic diagnostic;
 			// Says once why a graph does not publish, rather than every frame it retries.
-			const auto report = [&] {
-				std::string message = diagnostic.Node + ": " + diagnostic.Message;
-				if (message == applied.Reported) return;
-				ENGINE_WARN("image graph {}: {}", demand.Name.Text(), message);
-				applied.Reported = std::move(message);
+			const auto report = [&](uint32_t patience = 0) {
+				const std::string message = diagnostic.Node + ": " + diagnostic.Message;
+				if (applied.Refusals.Due(message, patience))
+					ENGINE_WARN("image graph {}: {}", demand.Name.Text(), message);
 			};
 			const imagegraph::Document *authored = nullptr;
 			uint64_t contentRevision = 0;
@@ -283,7 +282,8 @@ namespace client {
 				);
 				if (evaluation == render::ImageGraphEvaluation::Updated) VisualResourcesChanged = true;
 				if (evaluation == render::ImageGraphEvaluation::Refused) {
-					report();
+					// The picture it reads may still be on its way to the device.
+					report(GraphRefusals::PATIENCE);
 					continue;
 				}
 				const core::Name needed =

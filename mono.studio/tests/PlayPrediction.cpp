@@ -35,7 +35,10 @@
 #include <cmath>
 #include <memory>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <studio/PlayLink.hpp>
+#include <vector>
 
 TEST_SUITE_ID("studio.playprediction")
 TEST_DEPENDS("studio.playlink")
@@ -148,9 +151,19 @@ namespace {
 		// One editor frame: the link, the universe's tick, then the client's
 		// presentation, in `Editor::Simulate` and `Editor::Present` order.
 		void Frame() {
+			Link.AdvanceNetwork(FRAME_SECONDS);
 			Link.Step(Worlds);
 			Worlds.Tick(FRAME_SECONDS);
 			Worlds.Present(Link.ReplicaWorld(), FRAME_SECONDS, 1.0f);
+		}
+
+		// Puts the link on a simulated network, from here on.
+		void Network(std::string_view spec) {
+			std::string error;
+			const auto profile = engine::net::ParseProfileSpec(spec, {}, error);
+			INFO(error);
+			REQUIRE(profile);
+			Link.SetNetwork({*profile, {}, 7, {}});
 		}
 
 		// Sets `Workspace.Gravity` in a world, as a script would.
@@ -403,5 +416,98 @@ TEST_CASE(
 		session.SetGravity(session.Authority, 5.0f);
 		session.Frame();
 		CHECK(session.GravityIn(session.Link.ReplicaWorld()) == 5.0f);
+	}
+}
+
+TEST_CASE(
+	"a play client on a simulated network walks at once and ends where the authority put it",
+	"[studio][playlink][prediction][network]"
+) {
+	SECTION("the walk starts on the key's frame and the authority hears of it later") {
+		Session session;
+		session.Network("off,latency-ms=100");
+		for (int frame = 0; frame < 90; frame++)
+			session.Frame();
+		const Vector3 authorityStart = session.AuthorityRoot();
+		const std::optional<Vector3> drawnStart = session.DrawnTorso();
+		REQUIRE(drawnStart.has_value());
+
+		session.Hold(true);
+		std::optional<int> authorityMoved;
+		std::optional<int> drawnMoved;
+		for (int frame = 1; frame <= 60; frame++) {
+			session.Frame();
+			if (!authorityMoved && (session.AuthorityRoot() - authorityStart).Magnitude() > 0.05f)
+				authorityMoved = frame;
+			if (!drawnMoved && (*session.DrawnTorso() - *drawnStart).Magnitude() > 0.05f) drawnMoved = frame;
+		}
+		REQUIRE(authorityMoved.has_value());
+		REQUIRE(drawnMoved.has_value());
+		INFO("authority moved on frame " << *authorityMoved << ", client drew it on frame " << *drawnMoved);
+		// Six frames is 100 ms at 60 Hz, one way.
+		CHECK(*authorityMoved >= *drawnMoved + 6);
+		CHECK(*drawnMoved <= 4);
+
+		session.Hold(false);
+		for (int frame = 0; frame < 90; frame++)
+			session.Frame();
+		const Vector3 authority = session.AuthorityRoot() - authorityStart;
+		const Vector3 drawn = *session.DrawnTorso() - *drawnStart;
+		CHECK(authority.Magnitude() > 10.0f);
+		CHECK((drawn - authority).Magnitude() < 0.1f);
+
+		const auto &history = session.Link.History();
+		REQUIRE(history.Size() > 10);
+		const auto &now = history.Ago(0);
+		CHECK(now.Link.RoundTripMilliseconds >= 199.0f);
+		CHECK(now.Link.RoundTripMilliseconds < 300.0f);
+		CHECK(now.Link.BytesReceived > 0);
+		CHECK(now.Link.BytesSent > 0);
+		CHECK(now.Received.Messages[static_cast<size_t>(engine::replication::MessageKind::Delta)] > 0);
+		CHECK(now.Sent.Messages[static_cast<size_t>(engine::replication::MessageKind::Input)] > 0);
+		CHECK(now.Prediction.Reconciles > 0);
+	}
+
+	SECTION(
+		"losses, a change part way and an interruption leave the two halves agreeing, the same each run"
+	) {
+		const auto play = [] {
+			Session session;
+			session.Network("poor");
+			std::vector<Vector3> path;
+			const auto run = [&](int frames) {
+				for (int frame = 0; frame < frames; frame++) {
+					session.Frame();
+					path.push_back(session.AuthorityRoot());
+				}
+			};
+			run(120);
+			session.Hold(true);
+			run(60);
+			session.Network("extreme");
+			run(60);
+			session.Link.InterruptNetwork(1.0);
+			run(30);
+			session.Hold(false);
+			session.Network("off");
+			run(600);
+			const auto &lost = session.Link.History().Ago(0);
+			CHECK(lost.Arriving.Dropped + lost.Leaving.Dropped > 0);
+			CHECK(lost.Arriving.DroppedInterrupted + lost.Leaving.DroppedInterrupted > 0);
+			path.push_back(*session.DrawnTorso());
+			return path;
+		};
+		const std::vector<Vector3> first = play();
+		const std::vector<Vector3> second = play();
+		REQUIRE(first.size() == second.size());
+		size_t agreed = 0;
+		while (agreed < first.size() && first[agreed] == second[agreed])
+			agreed++;
+		INFO("two runs agree for " << agreed << " of " << first.size() << " frames");
+		CHECK(agreed == first.size());
+
+		// The torso is over the root, so what is left is the level distance.
+		const Vector3 left = first.back() - first[first.size() - 2];
+		CHECK(std::hypot(left.X, left.Z) < 0.1f);
 	}
 }

@@ -45,7 +45,9 @@ distributions must carry its notice. Configuration lives in
 | cryptopp-cmake | **no** | **no** | **no** | BSD-3-Clause |
 | BLAKE3 | once `assets` is linked | once `assets` is linked | — | CC0-1.0 **or** Apache-2.0 **or** Apache-2.0-LLVM |
 | Zstandard | once `cdn` links it | once `cdn` links it | — | BSD-3-Clause **or** GPLv2 — **we take BSD** |
+| Mbed TLS (bundles TF-PSA-Crypto) | yes | yes | - | Apache-2.0 **or** GPL-2.0-or-later, **we take Apache** |
 | pl_mpeg | yes | **no** | - | MIT |
+| FidelityFX FSR 1 and 2.2.1 (shaders) | yes | **no** | - | MIT |
 
 shaderc is one submodule and **four** notices: it pins glslang, SPIRV-Tools and
 SPIRV-Headers in its own `DEPS` file rather than as submodules, so they arrive
@@ -496,6 +498,22 @@ ls mono.vendor/cryptopp/*.cpp | xargs -n1 basename | sort -u > /tmp/have
 comm -13 /tmp/want /tmp/have   # sources present but unbuilt — must be empty
 ```
 
+### Mbed TLS and TF-PSA-Crypto, Apache-2.0, and that is a choice
+
+- Upstream: https://github.com/Mbed-TLS/mbedtls, branch `mbedtls-4.1`, v4.1.2
+- Upstream: https://github.com/Mbed-TLS/TF-PSA-Crypto, nested in it, v1.1.2
+- Full text: `mono.vendor/mbedtls/LICENSE` and
+  `mono.vendor/mbedtls/tf-psa-crypto/LICENSE`, both licences in each
+
+```
+Copyright The Mbed TLS Contributors
+SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-or-later
+```
+
+A distribution carries the Apache-2.0 text. Upstream has no `NOTICE` file.
+`Engine::net` links it for scripts' `https://` and `wss://`, so both a client
+and a server can hold code from it.
+
 ### pl_mpeg, MIT
 
 - Upstream: https://github.com/phoboslab/pl_mpeg, branch `master`
@@ -508,16 +526,28 @@ Dominic Szablewski - https://phoboslab.org
 Compiled into `Engine::videocodec` from its one header. The client and Studio
 link that module and no server does.
 
+### FidelityFX Super Resolution, MIT
+
+- Upstream: https://github.com/GPUOpen-Effects/FidelityFX-FSR2, 2.2.1
+- Full text: the header of each file in `mono.engine/resources/shaders/fidelityfx/`
+
+```
+Copyright (c) 2022-2023 Advanced Micro Devices, Inc. All rights reserved.
+```
+
+Not a submodule: sixteen shader headers, compiled into the renderer's own
+passes. `docs/THIRD_PARTY_NOTICES.md` names the one line that differs.
+
 ---
 
 ## 3 · What a shipped build must carry
 
 A **client** distribution has to include the notices for SDL, glm, spdlog
-(with fmt), Crypto++, shaderc, glslang, SPIRV-Tools, SPIRV-Headers, and Tracy
+(with fmt), FidelityFX Super Resolution, Crypto++, Mbed TLS, shaderc, glslang, SPIRV-Tools, SPIRV-Headers, and Tracy
 when it is compiled in. glslang's `LICENSE.txt` goes in whole, all 1013 lines of
 it.
 
-A **server** distribution has to include glm, spdlog (with fmt), Crypto++
+A **server** distribution has to include glm, spdlog (with fmt), Crypto++, Mbed TLS
 and Tracy — and **not** SDL, and **not** the four shaderc projects. Both are
 client-tier.
 

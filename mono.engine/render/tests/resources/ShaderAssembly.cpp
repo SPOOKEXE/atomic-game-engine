@@ -15,12 +15,15 @@
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <filesystem>
 #include <map>
+#include <regex>
 #include <span>
 
 TEST_SUITE_ID("engine.render.shaderassembly")
@@ -46,17 +49,17 @@ namespace {
 
 	// The inputs the renderer binds for a fragment that shades a surface, and for
 	// the four vertex stages a `Vertex` hook replaces.
-	constexpr ShaderSlots SURFACE_SLOTS{.Samplers = 16, .Uniforms = 3};
+	constexpr ShaderSlots SURFACE_SLOTS{.Samplers = 16, .StorageBuffers = 1, .Uniforms = 3};
 	constexpr std::array<ShaderSlots, 4> VERTEX_SLOTS{{
-		{.ReadBuffers = 6, .Uniforms = 2},
-		{.ReadBuffers = 5, .Uniforms = 3},
-		{.ReadBuffers = 6, .Uniforms = 2},
-		{.ReadBuffers = 5, .Uniforms = 3},
+		{.StorageBuffers = 6, .Uniforms = 2},
+		{.StorageBuffers = 5, .Uniforms = 3},
+		{.StorageBuffers = 6, .Uniforms = 2},
+		{.StorageBuffers = 5, .Uniforms = 3},
 	}};
 
 	// Every program the engine assembles has to pass the check a game's has to.
-	void Binds(std::span<const uint32_t> words, const ShaderSlots &slots) {
-		const auto refused = AdmitShaderBindings(words, slots);
+	void Binds(std::span<const uint32_t> words, ShaderStage stage, const ShaderSlots &slots) {
+		const auto refused = AdmitShaderSlots(words, stage, slots);
 		INFO(refused.value_or(""));
 		CHECK_FALSE(refused.has_value());
 	}
@@ -72,7 +75,7 @@ namespace {
 			const auto refused = AdmitMaterialSamplers(compiled.SpirV);
 			INFO(refused.value_or(""));
 			CHECK_FALSE(refused.has_value());
-			Binds(compiled.SpirV, SURFACE_SLOTS);
+			Binds(compiled.SpirV, ShaderStage::Fragment, SURFACE_SLOTS);
 		}
 	}
 }
@@ -123,7 +126,7 @@ TEST_CASE("a surface compiles for both passes in every form it takes", "[render]
 	const auto compiled = compiler.Compile(baked.Bake, ShaderStage::Fragment, "baked");
 	INFO(compiled.Error);
 	REQUIRE_FALSE(compiled.Failed);
-	Binds(compiled.SpirV, SURFACE_SLOTS);
+	Binds(compiled.SpirV, ShaderStage::Fragment, SURFACE_SLOTS);
 
 	// A material graph compiles in every permutation.
 	constexpr const char *dissolve = R"(parameter float amount = 0.3
@@ -157,23 +160,20 @@ TEST_CASE("a content hook compiles into every particle, field and cloud program"
 	ShaderCompiler compiler;
 	// The counts `Renderer::AddContentShader` and `ContentLayerFor` declare.
 	constexpr std::array<ShaderSlots, CONTENT_PROGRAM_COUNT> slots{{
+		{.Samplers = 3, .Uniforms = 3},
 		{.Samplers = 2, .Uniforms = 3},
-		{.Samplers = 2, .Uniforms = 3},
-		{.Samplers = 1, .WriteTextures = 1, .Uniforms = 1},
-		{.Samplers = 4, .WriteTextures = 1, .Uniforms = 1},
+		{.Samplers = 1, .Uniforms = 1, .WrittenImages = 1},
+		{.Samplers = 4, .Uniforms = 1, .WrittenImages = 1},
 		{.Samplers = 4, .Uniforms = 4},
 		{.Samplers = 9, .Uniforms = 3},
 	}};
 	for (size_t index = 0; index < hooked.ContentPrograms.size(); ++index) {
 		INFO("program " << index);
-		const auto compiled = compiler.Compile(
-			hooked.ContentPrograms[index],
-			IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment,
-			"tint"
-		);
+		const ShaderStage stage = IsContentCompute(index) ? ShaderStage::Compute : ShaderStage::Fragment;
+		const auto compiled = compiler.Compile(hooked.ContentPrograms[index], stage, "tint");
 		INFO(compiled.Error);
 		REQUIRE_FALSE(compiled.Failed);
-		Binds(compiled.SpirV, slots[index]);
+		Binds(compiled.SpirV, stage, slots[index]);
 	}
 	// The engine program owns every binding, so a hook declares none.
 	const auto valued = AssembleShader(
@@ -206,6 +206,118 @@ TEST_CASE("engine/wrinkle shades folds from a Tension channel anywhere it is nam
 		"}\n",
 		{}
 	));
+}
+
+TEST_CASE("engine/ground reads the arrays and rows its user names", "[render][shader]") {
+	const std::string head = "#pragma texture colours[4]\n#pragma texture reliefs[4]\n"
+							 "#define GROUND_COLOURS colours\n#define GROUND_RELIEFS reliefs\n";
+	const std::string body =
+		"#include \"engine/ground\"\n"
+		"GroundRow GroundRowOf(uint id) { return GroundRow(vec3(1), 4.0, vec3(0)); }\n"
+		"void Surface(SurfaceInput i, inout SurfaceOutput o) {\n"
+		"	GroundSample ground = GroundMaterial(i.WorldPosition, dFdx(i.WorldPosition), "
+		"dFdy(i.WorldPosition), "
+		"i.Normal, uvec4(0, 1, 2, 3), vec4(1));\n"
+		"	o.Albedo = ground.Albedo;\n	o.Normal = ground.Normal;\n	o.Roughness = ground.Roughness;\n"
+		"	o.Occlusion = ground.Occlusion;\n}\n";
+	Compiles(AssembleShader("ground", head + body, {}));
+	Compiles(AssembleShader("tile", head + "#define GROUND_TOP_ONLY\n" + body, {}));
+	Compiles(AssembleShader(
+		"wide",
+		head + "#define GROUND_WIDE\n" + body + "vec3 GroundWrapsOf(uint id) { return vec3(0); }\n",
+		{}
+	));
+}
+
+// Which way the engine stores depth has changed once, and a script must not notice. What it reads
+// is turned where it stands, what it writes is turned after its own `main`.
+TEST_CASE("a script's own depth runs from the near plane to the far one", "[render][shader]") {
+	const std::string turned = "vec4(gl_FragCoord.xy, 1.0 - gl_FragCoord.z, gl_FragCoord.w)";
+	const std::string head = "#version 450\nlayout(location = 0) out vec4 c;\n";
+	ShaderCompiler compiler;
+	const auto whole = [&](const std::string &source, const ShaderModuleResolver &modules = {}) {
+		const auto assembled = AssembleShader("whole", source, modules);
+		REQUIRE(assembled.Error.empty());
+		for (const bool optimised : {false, true}) {
+			compiler.SetOptimise(optimised);
+			const auto compiled = compiler.Compile(assembled.Forward, ShaderStage::Fragment, "whole");
+			INFO(assembled.Forward << compiled.Error);
+			REQUIRE_FALSE(compiled.Failed);
+		}
+		return assembled.Forward;
+	};
+	CHECK(
+		whole(head + "void main() { vec4 all = gl_FragCoord; c = vec4(gl_FragCoord . z, all.z, 0, 1); }\n") ==
+		head + "void main() { vec4 all = " + turned + "; c = vec4(" + turned + " . z, all.z, 0, 1); }\n"
+	);
+	// Longer names, comments and a declaration read nothing.
+	for (const std::string &same :
+		 {head +
+			  "void main() { float my_gl_FragCoord = 1.0; c = vec4(my_gl_FragCoord); } // gl_FragCoord.z\n",
+		  head + "/* gl_FragDepth */ layout(origin_upper_left) in vec4 gl_FragCoord;\n"
+				 "void main() { c = vec4(1); }\n"})
+		CHECK(whole(same) == same);
+	// Every way out of the author's `main` ends in the engine's, and a promise turns with the value.
+	const std::string written = whole(
+		head + "layout(depth_less) out float gl_FragDepth;\n#define DEPTH gl_FragDepth\n"
+			   "void main(void) { c = vec4(1); if (gl_FragCoord.x < 4.0) return; DEPTH = 0.5; }"
+	);
+	CHECK(written.find("layout(depth_greater) out float gl_FragDepth;") != std::string::npos);
+	CHECK(written.find("void engineAuthorMain(void)") != std::string::npos);
+	CHECK(written.find("engineAuthorMain();") > written.find("DEPTH = 0.5"));
+	// Through a module, and in a surface for each of its passes.
+	const auto modules = From(
+		{{"deep", "float Deep() { return gl_FragCoord.z; }\nvoid Sink(float to) { gl_FragDepth = to; }\n"}}
+	);
+	const std::string through = whole(
+		"#version 450\n#include \"deep\"\n" + head.substr(13) +
+			"void main() { Sink(Deep()); c = vec4(1); }\n",
+		modules
+	);
+	CHECK(through.find("return " + turned + ".z;") != std::string::npos);
+	CHECK(through.find("engineAuthorMain();") != std::string::npos);
+	const auto surface = AssembleShader(
+		"sunk",
+		"#include \"deep\"\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) { Sink(Deep()); }\n",
+		modules
+	);
+	Compiles(surface);
+	CHECK(surface.GBuffer.find("engineAuthorMain();") != std::string::npos);
+	const auto plain = AssembleShader("plain", PLAIN, {});
+	CHECK(plain.Forward.find("engineAuthorMain") == std::string::npos);
+	// A pass covers the picture and has no place in the scene.
+	const auto pass = AssembleShader("p", "vec4 Pass(PassInput i) { return vec4(gl_FragCoord.z); }\n", {});
+	CHECK(pass.Forward.find("return vec4(gl_FragCoord.z);") != std::string::npos);
+	// The line in an error is the author's.
+	const auto wrong = AssembleShader(
+		"mine", head + "void main() {\n	gl_FragDepth = gl_FragCoord.z;\n	c = nope;\n}\n", {}
+	);
+	const auto failed = compiler.Compile(wrong.Forward, ShaderStage::Fragment, "mine");
+	REQUIRE(failed.Failed);
+	INFO(failed.Error);
+	CHECK(failed.Error.find("mine:5:") != std::string::npos);
+}
+
+// The text of an included engine module is turned with the script around it. One that read or wrote
+// its pixel's depth the engine's own way would come out wrong, so none may.
+TEST_CASE("no engine module a script includes names the depth of its pixel", "[render][shader]") {
+	const std::regex depth(R"(\bgl_FragDepth\b|\bgl_FragCoord\b(?!\.(x|y|xy)\b))");
+	for (const char *named : {"gl_FragCoord.z", "gl_FragCoord.xyz", "gl_FragCoord;", "gl_FragDepth = 1.0;"})
+		CHECK(std::regex_search(named, depth));
+	size_t modules = 0;
+	for (const auto &file : std::filesystem::directory_iterator(
+			 engine::testing::SourceRoot() / "mono.engine/resources/shaders"
+		 )) {
+		const std::string stem = file.path().stem().string();
+		if (!stem.starts_with("engine-")) continue;
+		const auto text = EngineShaderModule("engine/" + stem.substr(7));
+		if (!text) continue;
+		++modules;
+		std::match_results<std::string_view::const_iterator> found;
+		INFO(stem);
+		CHECK_FALSE(std::regex_search(text->begin(), text->end(), found, depth));
+	}
+	CHECK(modules >= 9);
 }
 
 TEST_CASE("includes resolve world modules once and name the author's file and line", "[render][shader]") {
@@ -410,7 +522,7 @@ TEST_CASE("every surface shader the engine ships compiles for each stage it draw
 			const auto compiled = compiler.Compile(assembled.Vertex[stage], ShaderStage::Vertex, file.Name());
 			INFO(compiled.Error);
 			REQUIRE_FALSE(compiled.Failed);
-			Binds(compiled.SpirV, VERTEX_SLOTS[stage]);
+			Binds(compiled.SpirV, ShaderStage::Vertex, VERTEX_SLOTS[stage]);
 		}
 	}
 }
@@ -428,7 +540,7 @@ TEST_CASE("a pass names the images it reads and compiles for its stage", "[rende
 	const auto compiled = compiler.Compile(pass.Forward, ShaderStage::Fragment, "reader");
 	INFO(compiled.Error);
 	REQUIRE_FALSE(compiled.Failed);
-	Binds(compiled.SpirV, {.Samplers = 10, .Uniforms = 1});
+	Binds(compiled.SpirV, ShaderStage::Fragment, {.Samplers = 10, .Uniforms = 1});
 	CHECK_FALSE(
 		AssembleShader(
 			"surface", "#pragma image blur\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n", {}
@@ -455,7 +567,7 @@ TEST_CASE("a pass names the images it reads and compiles for its stage", "[rende
 	const auto computed = compiler.Compile(scatter.Forward, ShaderStage::Compute, "scatter");
 	INFO(computed.Error);
 	REQUIRE_FALSE(computed.Failed);
-	Binds(computed.SpirV, {.Samplers = 10, .WriteTextures = 1, .Uniforms = 1});
+	Binds(computed.SpirV, ShaderStage::Compute, {.Samplers = 10, .Uniforms = 1, .WrittenImages = 1});
 }
 
 TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shader]") {

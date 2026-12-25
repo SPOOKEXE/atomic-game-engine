@@ -19,21 +19,27 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -44,6 +50,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <new>
@@ -51,6 +58,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.game.roundtrip")
@@ -293,6 +301,74 @@ TEST_CASE("retired cloud class names load as CloudCompute", "[game][roundtrip][c
 	CHECK(store.Get<engine::scene::CloudCompute>(cloud)->Steps == engine::scene::CloudCompute{}.Steps);
 }
 
+TEST_CASE("a CloudShadows child of an old world becomes its cloud's shadows", "[game][roundtrip][clouds]") {
+	engine::game::RegisterGameClasses();
+	const std::string shadowItem = "<Item class=\"CloudShadows\" name=\"Weather Cloud Shadows\" id=\"3\">"
+								   "<Property name=\"Strength\" type=\"float\">0.72</Property>"
+								   "<Property name=\"DistanceMetres\" type=\"float\">2048</Property>"
+								   "<Property name=\"Cascades\" type=\"int\">2</Property>";
+	Universe worlds;
+	std::string error;
+	const std::string document = "<World format=\"3\" name=\"OldWeather\">"
+								 "<Item class=\"WeatherCompute\" name=\"Weather\" id=\"1\">"
+								 "<Item class=\"CloudShadows\" name=\"Own\" id=\"5\">"
+								 "<Property name=\"Enabled\" type=\"bool\">false</Property></Item></Item>"
+								 "<Item class=\"CloudCompute\" name=\"Layer\" id=\"2\">"
+								 "<Property name=\"Source\" type=\"ref\">1</Property>" +
+								 shadowItem +
+								 "</Item></Item>"
+								 "<Item class=\"CloudCompute\" name=\"Plain\" id=\"4\"/>"
+								 "<Item class=\"CloudCompute\" name=\"Kept\" id=\"6\">"
+								 "<Item class=\"CloudShadows\" name=\"Holder\" id=\"7\">"
+								 "<Item class=\"Folder\" name=\"Inside\" id=\"8\"/></Item></Item>"
+								 "<Item class=\"CloudCompute\" name=\"Untouched\" id=\"9\">"
+								 "<Property name=\"Source\" type=\"ref\">1</Property>"
+								 "<Item class=\"CloudShadows\" name=\"Defaults\" id=\"10\"/></Item>"
+								 "</World>";
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	INFO(error);
+	REQUIRE(loaded.IsValid());
+	const auto named = [](Store &store, std::string_view name) {
+		Entity found = NULL_ENTITY;
+		store.EachRoot([&](Entity root) {
+			if (store.InstanceNameOf(root) == Name(name)) found = root;
+		});
+		REQUIRE(found != NULL_ENTITY);
+		return found;
+	};
+	const auto check = [&](Store &store) {
+		const Entity layer = named(store, "Layer"), weather = named(store, "Weather");
+		const auto *shadows = store.Get<engine::scene::CloudShadows>(layer);
+		REQUIRE(shadows != nullptr);
+		CHECK(shadows->Strength == Catch::Approx(0.72f));
+		CHECK(shadows->DistanceMetres == 2048.0f);
+		CHECK(shadows->Cascades == 2);
+		CHECK(shadows->Enabled);
+		CHECK(store.Get<engine::scene::CloudSource>(layer)->Source == weather);
+		CHECK_FALSE(store.Get<engine::scene::WeatherCompute>(weather)->ShadowsEnabled);
+		CHECK(store.FindFirstChild(layer, "Weather Cloud Shadows") == NULL_ENTITY);
+		CHECK(store.FindFirstChild(weather, "Own") == NULL_ENTITY);
+		CHECK_FALSE(store.Has<engine::scene::CloudShadows>(named(store, "Plain")));
+		// Settings left at their defaults still count, over a weather that casts none.
+		const auto *untouched = store.Get<engine::scene::CloudShadows>(named(store, "Untouched"));
+		REQUIRE(untouched != nullptr);
+		CHECK(*untouched == engine::scene::CloudShadows{});
+		// One that holds something stays, and its cloud has its settings.
+		const Entity kept = named(store, "Kept");
+		CHECK(store.Has<engine::scene::CloudShadows>(kept));
+		CHECK(store.FindFirstChild(store.FindFirstChild(kept, "Holder"), "Inside") != NULL_ENTITY);
+	};
+	worlds.Enter(loaded, check);
+	// It is saved the new way, and reads back the same.
+	const std::string saved = engine::game::WriteWorldDocument(worlds, loaded, error);
+	CHECK(saved.find("ShadowStrength") != std::string::npos);
+	CHECK(saved.find("Weather Cloud Shadows") == std::string::npos);
+	Universe others;
+	const WorldId again = engine::game::ReadWorldDocument(others, saved, {}, error);
+	REQUIRE(again.IsValid());
+	others.Enter(again, check);
+}
+
 TEST_CASE("a ClothGroup saved before Bounciness loads it unset", "[game][roundtrip]") {
 	// cloth-remake.md U14: worlds hold properties by name, so a group written
 	// before the row had Bounciness takes the unset -1 and keeps the Damping
@@ -395,6 +471,128 @@ TEST_CASE("instance document preflight preserves reader exceptions", "[game][rou
 	REQUIRE(engine::game::ValidateInstanceDocument(document, error));
 	Store store("preflight acceptance");
 	CHECK(engine::game::ReadInstanceDocument(store, document, NULL_ENTITY, error) != NULL_ENTITY);
+}
+
+TEST_CASE("a saved world holds the recipe of its ground and none of the chunks", "[game][roundtrip]") {
+	engine::game::RegisterGameClasses();
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Ground");
+	const WorldId source = worlds.Create(settings);
+	const auto stream = [](Store &store) {
+		const Entity eye = store.Create();
+		store.Set(eye, engine::scene::Transform{});
+		store.SetResource(engine::scene::ActiveCamera{eye});
+		(void)engine::scene::StreamTerrain(store, 1000);
+	};
+	const auto count = [](Store &store) { return store.Query<const engine::scene::TerrainChunk>().Count(); };
+	size_t streamed = 0;
+	worlds.Enter(source, [&](Store &store) {
+		engine::scene::Terrain &recipe = engine::scene::TerrainOf(store);
+		recipe.Generator = Name("Hills");
+		recipe.ViewDistance = 100.0f;
+		recipe.Enabled = true;
+		stream(store);
+		streamed = count(store);
+	});
+	REQUIRE(streamed > 0);
+
+	std::string error;
+	const std::string document = engine::game::WriteWorldDocument(worlds, source, error);
+	REQUIRE_FALSE(document.empty());
+	CHECK(document.find("TerrainChunk") == std::string::npos);
+	REQUIRE(worlds.Destroy(source) == engine::world::WorldStatus::Ok);
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	INFO(error);
+	REQUIRE(loaded.IsValid());
+	worlds.Enter(loaded, [&](Store &store) {
+		CHECK(count(store) == 0);
+		stream(store);
+		CHECK(count(store) == streamed);
+		// Physics on an authority takes in only chunks that carry the mark.
+		size_t marked = 0;
+		store.Each<const engine::scene::TerrainChunk, const engine::scene::HostDerived>(
+			[&](Entity, const engine::scene::TerrainChunk &, const engine::scene::HostDerived &) { marked++; }
+		);
+		CHECK(marked == streamed);
+	});
+}
+
+TEST_CASE(
+	"a saved world holds the recipe of its plants, what was taken and none of the plants", "[game][roundtrip]"
+) {
+	using namespace engine::vegetation;
+	engine::game::RegisterGameClasses();
+	Universe worlds;
+	WorldSettings settings;
+	settings.Name = Name("Garden");
+	const WorldId source = worlds.Create(settings);
+	const auto rows = [](Store &store) { return store.Query<const VegetationRow>().Count(); };
+	// As an editor grows it: the trunks, and the fields that are drawn.
+	const auto grow = [](Store &store, Entity layer) {
+		const Entity eye = store.Create();
+		store.Set(eye, engine::scene::Transform{});
+		store.SetResource(engine::scene::ActiveCamera{eye});
+		for (int tick = 0; tick < 4000; tick++) {
+			store.AdvanceTick(1.0f / 60.0f);
+			(void)engine::scene::StreamTerrain(store, 1000);
+			StreamVegetation(store, VegetationRole::Presented);
+			if (tick > 12 && StatsOf(store, layer).Waiting == 0) break;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
+		}
+		return StatsOf(store, layer);
+	};
+	const Vector3 taken{4.0f, 0.0f, -3.0f};
+	VegetationStats grown;
+	SpeciesRecipe birch = *FindBuiltInSpecies("Birch");
+	birch.Name = "Garden Birch";
+	birch.Height = 7.5f;
+	worlds.Enter(source, [&](Store &store) {
+		engine::scene::Terrain &ground = engine::scene::TerrainOf(store);
+		ground.Generator = Name("Hills");
+		ground.ViewDistance = 100.0f;
+		ground.Enabled = true;
+		REQUIRE(StoreSpecies(store, birch) != NULL_ENTITY);
+		const Entity layer = store.CreateInstance(VegetationLayerClass(), "Copse");
+		REQUIRE(store.SetParent(layer, engine::scene::WorkspaceOf(store)));
+		VegetationLayer &recipe = *store.GetMutable<VegetationLayer>(layer);
+		recipe.Species = "Garden Birch";
+		recipe.Seed = 9;
+		recipe.Density = 3.0f;
+		recipe.ViewDistance = 48.0f;
+		REQUIRE(ClearVegetation(store, layer, taken, 5.0f));
+		grown = grow(store, layer);
+		CHECK(store.Query<const engine::scene::FoliageField>().Count() == grown.Fields);
+	});
+	REQUIRE(grown.Trunks > 0);
+	REQUIRE(grown.Fields > 0);
+
+	std::string error;
+	const std::string document = engine::game::WriteWorldDocument(worlds, source, error);
+	REQUIRE_FALSE(document.empty());
+	for (const char *grew :
+		 {"VegetationTrunk", "VegetationField", "VegetationKind", "VegetationMesh", "FoliageField", "Plants"})
+		CHECK(document.find(grew) == std::string::npos);
+	REQUIRE(worlds.Destroy(source) == engine::world::WorldStatus::Ok);
+	const WorldId loaded = engine::game::ReadWorldDocument(worlds, document, {}, error);
+	INFO(error);
+	REQUIRE(loaded.IsValid());
+	worlds.Enter(loaded, [&](Store &store) {
+		CHECK(rows(store) == 0);
+		const Entity layer = store.FindFirstChild(engine::scene::WorkspaceOf(store), "Copse");
+		REQUIRE(layer != NULL_ENTITY);
+		CHECK(store.Get<VegetationLayer>(layer)->Seed == 9);
+		CHECK(store.Get<VegetationLayer>(layer)->Density == 3.0f);
+		REQUIRE(store.Get<VegetationClearings>(layer) != nullptr);
+		CHECK(IsCleared(*store.Get<VegetationClearings>(layer), taken));
+		SpeciesRecipe held;
+		REQUIRE(FindSpecies(store, "Garden Birch", held));
+		CHECK(held.Height == 7.5f);
+		const VegetationStats again = grow(store, layer);
+		CHECK(again.Trunks == grown.Trunks);
+		CHECK(again.Trees == grown.Trees);
+		CHECK(again.Fields == grown.Fields);
+	});
 }
 
 TEST_CASE("instance document identities follow emitted items across a rebuild", "[game][roundtrip]") {
@@ -683,7 +881,10 @@ TEST_CASE(
 		});
 	add("GodRaysEffect",
 		scene::GodRaysEffect{.Intensity = 0.6f, .Threshold = 1.2f, .Radius = 64.0f, .Enabled = false});
-	add("FogEffect", scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f});
+	add(
+		"FogEffect",
+		scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f, .HazeDistance = 4'000.0f}
+	);
 	const std::string document = game::WriteInstanceDocument(source, lighting);
 	REQUIRE_FALSE(document.empty());
 	Store restored("game.lighting-effects.restored");
@@ -721,6 +922,7 @@ TEST_CASE(
 	CHECK(fog->Color == Color3{0.1f, 0.2f, 0.3f});
 	CHECK(fog->Start == 16.0f);
 	CHECK(fog->End == 96.0f);
+	CHECK(fog->HazeDistance == 4'000.0f);
 	const auto resolved = scene::LightingOf(restored);
 	CHECK(resolved.BloomIntensity == 0.7f);
 	CHECK(resolved.DepthOfFieldIntensity == 0.4f);
@@ -1802,6 +2004,31 @@ TEST_CASE("property values survive exactly", "[game][roundtrip]") {
 	std::filesystem::remove(path);
 }
 
+TEST_CASE("a lake keeps the waves it was given and else has the default", "[game][roundtrip][water]") {
+	RegisterEverything();
+	Universe source;
+	source.Enter(AddWorld(source, "Start"), [&](Store &store) {
+		store.CreateInstance(engine::scene::WaterBodyClass(), "Plain");
+		const Entity few = store.CreateInstance(engine::scene::WaterBodyClass(), "Few");
+		const int32_t count = 8;
+		REQUIRE(store.SetProperty(few, Name("WaveCount"), &count, sizeof(count)));
+	});
+	const auto path = ScratchFile("engine-game-water.agame");
+	std::string error;
+	REQUIRE(SaveGame(source, Name("Water"), path, error));
+	Universe loaded;
+	GameInfo info;
+	REQUIRE(LoadGame(loaded, path, info, error));
+	loaded.Enter(loaded.Find(Name("Start")), [&](Store &store) {
+		const auto count = [&](const char *name) {
+			return store.Get<engine::scene::WaterWaves>(store.FindFirstRoot(name))->Count;
+		};
+		CHECK(count("Few") == 8);
+		CHECK(count("Plain") == engine::scene::WaterWaves{}.Count);
+	});
+	std::filesystem::remove(path);
+}
+
 TEST_CASE("container LOD policy survives a save even at its defaults", "[game][roundtrip][lod]") {
 	RegisterEverything();
 	Universe source;
@@ -1815,6 +2042,7 @@ TEST_CASE("container LOD policy survives a save even at its defaults", "[game][r
 		REQUIRE(store.SetProperty(model, Name("AutoLodEnabled"), &enabled, sizeof(enabled)));
 		const float distance = 250.0f;
 		REQUIRE(store.SetProperty(folder, Name("LODHideDistance"), &distance, sizeof(distance)));
+		REQUIRE(store.SetProperty(model, Name("AutoLodImpostorDistance"), &distance, sizeof(distance)));
 		const float ratio = 0.3f;
 		REQUIRE(store.SetProperty(part, Name("AutoLod1Ratio"), &ratio, sizeof(ratio)));
 	});
@@ -1834,6 +2062,9 @@ TEST_CASE("container LOD policy survives a save even at its defaults", "[game][r
 		const auto *hider = store.Get<engine::scene::LODHider>(folder);
 		REQUIRE(hider != nullptr);
 		CHECK(hider->Distance == 250.0f);
+		const auto *impostor = store.Get<engine::scene::LODImpostor>(model);
+		REQUIRE(impostor != nullptr);
+		CHECK(impostor->Distance == 250.0f);
 		const Entity part = store.FindFirstChild(folder, "Rock");
 		REQUIRE(part != NULL_ENTITY);
 		const auto *policy = store.Get<engine::scene::LODAuto>(part);

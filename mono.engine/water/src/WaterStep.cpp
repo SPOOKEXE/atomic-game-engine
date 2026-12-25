@@ -1,0 +1,538 @@
+#include "WaterRegions.hpp"
+#include "WaterWeather.hpp"
+
+#include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/Metrics.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Scheduler.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/physics/BodyMotion.hpp>
+#include <engine/physics/BodyPush.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
+#include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/water/Buoyancy.hpp>
+#include <engine/water/WaterStep.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <span>
+#include <unordered_map>
+
+namespace engine::water {
+	namespace {
+		using core::Vector3;
+
+		// A change of level worth writing, in metres.
+		constexpr double LEVEL_STEP = 0.001;
+		constexpr double MILLIMETRES_PER_HOUR = 1.0e-3 / 3600.0;
+		// A sleeping body wakes when the surface over it has moved this far.
+		constexpr float WAKE_RISE = 0.01f;
+		// Water slower than this leaves a resting body asleep.
+		constexpr float WAKE_SPEED = 0.05f;
+		// A floater slower than this, in metres and radians a second, for this long
+		// on still water sleeps. Physics lays down bodies that touch something, and
+		// sooner, so the two never argue over one.
+		//@{
+		constexpr float STILL_SPEED = 0.01f;
+		constexpr float STILL_SECONDS = 1.0f;
+		//@}
+		// A body that meets the surface slower than this makes no splash.
+		constexpr float SPLASH_SPEED = 0.5f;
+
+		constexpr std::string_view STATE_COMPONENT = "water.State";
+
+		// A part near water, with what one tick needs of it. Read before anything
+		// is written, so rows never move under a reference.
+		struct Candidate {
+			ecs::Entity Part;
+			core::CFrame Frame;
+			scene::Collider Collider;
+			Vector3 Velocity;
+			Vector3 Spin;
+			float VolumeScale = 1.0f;
+			float DragScale = 1.0f;
+			bool Moving = false;
+		};
+
+		// What `Buoyancy` under a part asks for. False when it asks for nothing.
+		bool ReadBuoyancy(const ecs::Store &store, Candidate &candidate) {
+			bool floats = true;
+			store.EachChild(candidate.Part, [&](ecs::Entity child) {
+				const auto *settings = store.Get<scene::Buoyancy>(child);
+				if (settings == nullptr) return;
+				floats = settings->Enabled;
+				candidate.VolumeScale = settings->VolumeScale;
+				candidate.DragScale = settings->DragScale;
+			});
+			return floats && candidate.VolumeScale >= 0.0f && std::isfinite(candidate.VolumeScale) &&
+				   candidate.DragScale >= 0.0f && std::isfinite(candidate.DragScale);
+		}
+
+		// A box round the part, wherever it is turned.
+		core::AABB BoxOf(const Candidate &candidate) {
+			const Vector3 &half = candidate.Collider.Extent;
+			// A capsule is longer than its half height by its radius.
+			const float reach = std::sqrt(half.X * half.X + half.Y * half.Y + half.Z * half.Z) + half.X;
+			return core::AABB::FromCentre(candidate.Frame.Position, {reach, reach, reach});
+		}
+
+		void Gather(ecs::Store &store, const WaterField &field, std::vector<Candidate> &candidates) {
+			candidates.clear();
+			const auto take = [&](ecs::Entity entity,
+								  const scene::Transform &placed,
+								  const scene::Collider &collider,
+								  const scene::Motion &motion,
+								  bool moving) {
+				Candidate candidate{
+					.Part = entity,
+					.Frame = placed.Frame,
+					.Collider = collider,
+					.Velocity = motion.Linear,
+					.Spin = motion.Angular,
+					.Moving = moving
+				};
+				if (field.Reaches(BoxOf(candidate)) && ReadBuoyancy(store, candidate))
+					candidates.push_back(candidate);
+			};
+			store
+				.Query<
+					const scene::Transform,
+					const scene::Collider,
+					const scene::Motion,
+					const scene::RigidBody>()
+				.With<scene::Simulated>()
+				.Without<scene::OutsideWorld, scene::Suspended>()
+				.Each([&](ecs::Entity entity,
+						  const scene::Transform &placed,
+						  const scene::Collider &collider,
+						  const scene::Motion &motion,
+						  const scene::RigidBody &body) {
+					take(entity, placed, collider, motion, body.Kind == scene::BodyKind::Dynamic);
+				});
+			std::ranges::sort(candidates, {}, [](const Candidate &candidate) { return candidate.Part.Id; });
+		}
+
+		// Wakes sleepers whose water moved from under them. Only the parts the last
+		// step left wet are looked at, so sleepers elsewhere cost nothing.
+		void WakeSleepers(ecs::Store &store, const WaterField &field, std::vector<WetBody> &wet) {
+			std::vector<WetBody> asleep;
+			for (WetBody &before : wet) {
+				if (!store.Alive(before.Part) || store.Has<scene::Motion>(before.Part) ||
+					!store.Has<scene::Simulated>(before.Part))
+					continue;
+				const scene::Transform *placed = store.Get<scene::Transform>(before.Part);
+				if (placed == nullptr) continue;
+				const auto water = field.At(placed->Frame.Position);
+				const bool moved = !water || std::fabs(water->Height - before.SurfaceY) > WAKE_RISE ||
+								   water->Velocity.Magnitude() > WAKE_SPEED;
+				if (moved && physics::SetSleeping(store, before.Part, false)) continue;
+				before.Impact = 0.0f;
+				before.Velocity = {};
+				asleep.push_back(before);
+			}
+			wet = std::move(asleep);
+		}
+
+		// Adds what the water does to one part of `body` to the body's load.
+		void AddPart(
+			const Candidate &candidate,
+			const WetPart &part,
+			const scene::WaterBody &water,
+			float gravity,
+			const physics::MovingBody &body,
+			WaterLoad &load,
+			float &dragged
+		) {
+			const float displaced = part.DisplacedMass * candidate.VolumeScale;
+			const Vector3 arm = part.Centre - body.Centre;
+			const float lift = displaced * gravity;
+			load.Lift += lift;
+			// The arm crossed with a force straight up.
+			load.LiftMoment = load.LiftMoment + arm.Cross(Vector3{0.0f, lift, 0.0f});
+			const float density = part.DisplacedMass / part.Submerged;
+			const float area = part.SurfaceArea * density * candidate.VolumeScale * gravity;
+			load.Stiffness += area;
+			load.RollStiffness += part.RollMoment * candidate.VolumeScale * gravity + area * arm.Z * arm.Z;
+			load.PitchStiffness += part.PitchMoment * candidate.VolumeScale * gravity + area * arm.X * arm.X;
+
+			const Vector3 slip = body.Linear + body.Angular.Cross(arm) - part.WaterVelocity;
+			const float speed = slip.Magnitude();
+			const float wetShare = std::min(part.Submerged / std::max(part.Volume, 1.0e-9f), 1.0f);
+			const float form = speed > 1.0e-4f
+								   ? 0.5f * density * water.FormDrag * speed * wetShare *
+										 FrontalArea(candidate.Collider, candidate.Frame, slip / speed)
+								   : 0.0f;
+			const float drag = (displaced * water.LinearDrag + form) * candidate.DragScale;
+			load.Drag += drag;
+			load.DragArm = load.DragArm + arm * drag;
+			load.WaterVelocity = load.WaterVelocity + part.WaterVelocity * displaced;
+			dragged += displaced;
+			// A spin moves the shape's ends through the water, so it is stopped by
+			// form drag too.
+			const float share = std::min(displaced / body.Mass, 4.0f) * candidate.DragScale;
+			load.SpinDrag += share * (water.AngularDrag + 0.5f * water.FormDrag * body.Angular.Magnitude());
+		}
+
+		// One moving body and what the water does to all of its parts.
+		struct Loaded {
+			physics::MovingBody Body;
+			WaterLoad Load;
+			float Dragged = 0.0f;
+			// The least any of its parts has been still for.
+			float StillSeconds = 0.0f;
+		};
+
+		// Tells the picture where a part got wet, through the wetness it already has.
+		void WetSurface(ecs::Store &store, const WetBody &wet, float height) {
+			std::vector<ecs::Entity> surfaces;
+			store.EachChild(wet.Part, [&](ecs::Entity child) {
+				if (store.Has<scene::SurfaceWetness>(child)) surfaces.push_back(child);
+			});
+			for (const ecs::Entity surface : surfaces) {
+				scene::WetnessStroke stroke;
+				stroke.Point = wet.Position - Vector3{0.0f, height * 0.5f, 0.0f};
+				stroke.Radius = std::max(height, wet.Radius);
+				stroke.Amount = 1.0f;
+				stroke.Kind = scene::WetnessStrokeKind::Splash;
+				(void)scene::AddWetnessStroke(store, surface, stroke);
+			}
+		}
+
+		// Raises each lake by what is in it, a few millimetres at a time.
+		void WriteDisplaced(ecs::Store &store, const WaterField &field, const std::vector<float> &volumes) {
+			for (size_t index = 0; index < field.Bodies.size(); index++) {
+				const CompiledWater &water = field.Bodies[index];
+				if (water.Settings.Shape == scene::WaterShape::River || water.OfGround) continue;
+				const float area = water.SurfaceArea();
+				if (!(area > 0.0f)) continue;
+				// A load bigger than the lake cannot push the water higher than it
+				// was deep.
+				const float rise =
+					std::min(volumes[index] / area, 0.5f * std::max(water.Settings.Size.Y, 0.0f));
+				if (std::fabs(rise - water.Settings.Displaced) < scene::WATER_DISPLACED_STEP) continue;
+				scene::WaterBody next = *store.Get<scene::WaterBody>(water.Body);
+				next.Displaced = rise;
+				store.Set(water.Body, next);
+			}
+		}
+
+		// Cubic metres a second springs and drains give each body, where no
+		// simulated body takes them.
+		std::vector<double> SourceRates(ecs::Store &store, const WaterField &field) {
+			std::vector<double> rates(field.Bodies.size(), 0.0);
+			if (store.CountMatching<scene::WaterSource>() == 0) return rates;
+			struct Found {
+				ecs::Entity Entity;
+				Vector3 Place;
+				float Rate = 0.0f;
+			};
+			std::vector<Found> found;
+			store.Query<const scene::WaterSource, const scene::Transform>()
+				.Without<scene::OutsideWorld>()
+				.Each([&](ecs::Entity entity,
+						  const scene::WaterSource &source,
+						  const scene::Transform &placed) {
+					if (source.Enabled && std::isfinite(source.Rate))
+						found.push_back({entity, placed.Frame.Position, source.Rate});
+				});
+			std::ranges::sort(found, {}, [](const Found &row) { return row.Entity.Id; });
+			for (const Found &row : found) {
+				if (std::ranges::any_of(field.Bodies, [&](const CompiledWater &water) {
+						return water.Cells != nullptr && water.Cells->Holds(row.Place);
+					}))
+					continue;
+				const auto water = field.At(row.Place);
+				if (!water) continue;
+				rates[static_cast<size_t>(field.Of(water->Body) - field.Bodies.data())] += row.Rate;
+			}
+			return rates;
+		}
+
+		// Rain, inflow, evaporation and overflow, on the bodies that take them.
+		void StepLevels(ecs::Store &store, const WaterField &field, float seconds) {
+			const std::vector<double> springs = SourceRates(store, field);
+			for (size_t index = 0; index < field.Bodies.size(); index++) {
+				const CompiledWater &water = field.Bodies[index];
+				if (water.Cells != nullptr || water.OfGround) continue;
+				const scene::WaterBalance *authored = store.Get<scene::WaterBalance>(water.Body);
+				if (authored == nullptr || !authored->Dynamic) continue;
+				const scene::WaterBalance balance = *authored;
+				const double area = water.SurfaceArea();
+				double metres = 0.0;
+				float temperature = 20.0f;
+				if (const auto weather = WeatherOver(store, water.Position)) {
+					// Rain lands on the water itself and drains in from the land round it.
+					const double gathered = area > 0.0 ? 1.0 + balance.Catchment / area : 1.0;
+					metres += weather->Rain * MILLIMETRES_PER_HOUR * gathered;
+					temperature = weather->TemperatureCelsius;
+				}
+				if (area > 0.0) metres += (balance.Inflow + springs[index]) / area;
+				// Warm air drinks about 7% more for each degree.
+				metres -= balance.Evaporation * MILLIMETRES_PER_HOUR *
+						  std::pow(1.07, std::clamp(temperature - 20.0f, -40.0f, 40.0f));
+				auto *ledger = store.GetMutable<scene::WaterLedger>(water.Body);
+				if (ledger == nullptr || !std::isfinite(metres)) continue;
+				ledger->PendingMetres += metres * seconds;
+				const float lowest = std::min(balance.LowestLevel, balance.OverflowLevel);
+				const double wanted = water.Settings.Level + ledger->PendingMetres;
+				const float level = static_cast<float>(std::clamp(
+					wanted, static_cast<double>(lowest), static_cast<double>(balance.OverflowLevel)
+				));
+				// What a full lake cannot hold has run off, and a dry one owes nothing.
+				if (wanted > balance.OverflowLevel || wanted < lowest)
+					ledger->PendingMetres = level - water.Settings.Level;
+				if (std::fabs(ledger->PendingMetres) < LEVEL_STEP) continue;
+				ledger->PendingMetres = 0.0;
+				scene::WaterBody next = *store.Get<scene::WaterBody>(water.Body);
+				next.Level = level;
+				store.Set(water.Body, next);
+			}
+		}
+	}
+
+	WaterState *EnsureWaterState(ecs::Store &store) {
+		if (!ecs::Components::Find(core::Name(STATE_COMPONENT)).IsValid()) return nullptr;
+		if (!store.HasResource<WaterState>()) store.SetResource(WaterState{});
+		return store.ResourceMutable<WaterState>();
+	}
+
+	void RegisterWaterTypes() {
+		RegisterRegionTypes();
+		RegisterShoreTypes();
+		ecs::Components::Register<WaterState>(
+			STATE_COMPONENT,
+			[](core::ByteWriter &, const void *, size_t) {},
+			[](core::ByteReader &, void *destination, size_t count) {
+				auto *states = static_cast<WaterState *>(destination);
+				for (size_t index = 0; index < count; index++)
+					states[index] = {};
+			}
+		);
+		constexpr ecs::ComponentDoc DOCS[] = {
+			{"water.State",
+			 "Resource: which parts the last water step found in the water, the water it asked and the "
+			 "channels of its rivers. "
+			 "Derived on each machine; never saved or sent.",
+			 true},
+		};
+		ecs::Components::Document(DOCS);
+	}
+
+	const WaterField &CurrentWater(ecs::Store &store) {
+		WaterState *state = EnsureWaterState(store);
+		if (state != nullptr && state->Ready && state->Tick == store.Time().Tick) return state->Field;
+		if (state == nullptr) {
+			// A tool that registered no water types still gets an answer.
+			static thread_local WaterField field;
+			field = CompileWater(store, WaterSeconds(store));
+			return field;
+		}
+		WaterField field = CompileWater(store, WaterSeconds(store));
+		// The compile may have made weather's own resources, so look again.
+		state = store.ResourceMutable<WaterState>();
+		state->Field = std::move(field);
+		state->Tick = store.Time().Tick;
+		state->Ready = true;
+		return state->Field;
+	}
+
+	const WaterState *WaterStateOf(const ecs::Store &store) {
+		// Asking for a type nobody registered would register it.
+		if (!ecs::Components::Find(core::Name(STATE_COMPONENT)).IsValid()) return nullptr;
+		return store.Resource<WaterState>();
+	}
+
+	const WetBody *WetBodyOf(const ecs::Store &store, ecs::Entity part) {
+		const WaterState *state = WaterStateOf(store);
+		if (state == nullptr) return nullptr;
+		const auto found =
+			std::ranges::lower_bound(state->Wet, part.Id, {}, [](const WetBody &wet) { return wet.Part.Id; });
+		return found != state->Wet.end() && found->Part == part ? &*found : nullptr;
+	}
+
+	bool
+	AddWater(ecs::Store &store, ecs::Entity body, float cubicMetres, const Vector3 &place, float radius) {
+		if (store.AdoptOnly() || !std::isfinite(cubicMetres + place.X + place.Y + place.Z) ||
+			!(radius > 0.0f) || !std::isfinite(radius))
+			return false;
+		const WaterField &field = CurrentWater(store);
+		const CompiledWater *water = field.Of(body);
+		if (water == nullptr || water->OfGround) return false;
+		if (water->Settings.Shape == scene::WaterShape::Simulated)
+			return PourInRegion(store, body, cubicMetres, place, radius);
+		const float area = water->SurfaceArea();
+		if (!(area > 0.0f)) return false;
+		scene::WaterBody next = *store.Get<scene::WaterBody>(body);
+		next.Level += cubicMetres / area;
+		if (const auto *balance = store.Get<scene::WaterBalance>(body);
+			balance != nullptr && balance->Dynamic)
+			next.Level = std::max(
+				std::min(next.Level, balance->OverflowLevel),
+				std::min(balance->LowestLevel, balance->OverflowLevel)
+			);
+		store.Set(body, next);
+		return true;
+	}
+
+	void StepWater(ecs::Store &store) {
+		ENGINE_PROFILE_CAT("water.step", core::ProfileCategory::Physics);
+		// First, so that a world that was just loaded has its shores back for this tick.
+		StepShores(store, store.Time().Delta);
+		if (store.CountMatching<scene::WaterBody>() == 0) {
+			// The last body is gone, so what it held is dry.
+			if (WaterState *state = EnsureWaterState(store); state != nullptr && state->Ready) {
+				for (const WetBody &wet : state->Wet)
+					if (store.Alive(wet.Part) && !store.AdoptOnly() && !store.Has<scene::Motion>(wet.Part))
+						(void)physics::SetSleeping(store, wet.Part, false);
+				*store.ResourceMutable<WaterState>() = {};
+				StepRegions(store, {}, {}, 0.0f);
+			}
+			return;
+		}
+		WaterState *held = EnsureWaterState(store);
+		if (held == nullptr) return;
+		const bool authority = !store.AdoptOnly();
+		const float seconds = store.Time().Delta;
+		WaterField field = CompileWater(store, WaterSeconds(store));
+
+		std::vector<WetBody> before = std::move(store.ResourceMutable<WaterState>()->Wet);
+		std::vector<WetBody> wet = before;
+		if (authority)
+			WakeSleepers(store, field, wet);
+		else
+			wet.clear();
+
+		static thread_local std::vector<Candidate> candidates;
+		Gather(store, field, candidates);
+		const auto *weight = store.Resource<scene::Gravity>();
+		const float gravity = weight == nullptr ? 0.0f : std::max(-weight->Acceleration.Y, 0.0f);
+		const scene::ColliderShapes shapes(store);
+
+		std::vector<float> volumes(field.Bodies.size(), 0.0f);
+		const auto displace = [&](const WetBody &row) {
+			if (const CompiledWater *pool = field.Of(row.Body))
+				volumes[static_cast<size_t>(pool - field.Bodies.data())] += row.Displaced;
+		};
+		// A sleeper still pushes its water aside.
+		for (const WetBody &asleep : wet)
+			displace(asleep);
+		std::vector<Loaded> loads;
+		// The load of each body, by its root. Looked up and never walked.
+		std::unordered_map<uint64_t, size_t> loadOf;
+		// Each part only reads the field, so the workers take them in any order. Two or
+		// three microseconds a part make a few dozen worth a worker.
+		constexpr size_t PARTS_A_WORKER = 32;
+		std::vector<WetPart> parts(candidates.size());
+		parallel::Jobs::For(
+			candidates.size(),
+			PARTS_A_WORKER,
+			[&, near = std::span<const Candidate>(candidates)](size_t begin, size_t end) {
+				std::vector<FloatCell> cells;
+				for (size_t index = begin; index < end; index++) {
+					CutIntoCells(near[index].Collider, shapes, near[index].Part, cells);
+					parts[index] = Submerge(field, near[index].Frame, cells);
+				}
+			},
+			PARTS_A_WORKER * 2
+		);
+		for (size_t index = 0; index < candidates.size(); index++) {
+			Candidate &candidate = candidates[index];
+			const WetPart &part = parts[index];
+			// Gravity has already pulled this tick, which is not motion yet.
+			if (authority && candidate.Moving) candidate.Velocity.Y += gravity * seconds;
+			if (!(part.Submerged > 0.0f)) continue;
+			const float height = std::max(part.SurfaceY - part.Centre.Y, 0.0f) * 2.0f;
+			WetBody row{
+				.Part = candidate.Part,
+				.Body = part.Body,
+				.Position =
+					{part.Centre.X,
+					 std::min(part.SurfaceY, candidate.Frame.Position.Y + height),
+					 part.Centre.Z},
+				.Velocity = candidate.Velocity,
+				.Radius = std::max(candidate.Collider.Extent.X, candidate.Collider.Extent.Z),
+				.Submerged = std::min(part.Submerged / std::max(part.Volume, 1.0e-9f), 1.0f),
+				.Displaced = part.Submerged * candidate.VolumeScale,
+				.SurfaceY = part.SurfaceY
+			};
+			if (candidate.Collider.Shape != scene::ShapeKind::Box &&
+				candidate.Collider.Shape != scene::ShapeKind::Mesh)
+				row.Radius = candidate.Collider.Extent.X;
+			const auto known =
+				std::ranges::lower_bound(before, candidate.Part.Id, {}, [](const WetBody &old) {
+					return old.Part.Id;
+				});
+			const float meeting = (candidate.Velocity - part.WaterVelocity).Magnitude();
+			if ((known == before.end() || known->Part != candidate.Part) && meeting > SPLASH_SPEED) {
+				row.Impact = meeting;
+				WetSurface(store, row, std::max(height, row.Radius));
+			}
+			const bool still = candidate.Velocity.Magnitude() < STILL_SPEED &&
+							   candidate.Spin.Magnitude() < STILL_SPEED &&
+							   part.WaterVelocity.Magnitude() < STILL_SPEED;
+			if (still && known != before.end() && known->Part == candidate.Part &&
+				std::fabs(known->SurfaceY - part.SurfaceY) < WAKE_RISE)
+				row.StillSeconds = known->StillSeconds + seconds;
+			wet.push_back(row);
+
+			displace(row);
+			if (!authority || !candidate.Moving) continue;
+			const auto body = physics::MovingBodyOf(store, candidate.Part);
+			const CompiledWater *water = field.Of(part.Body);
+			if (!body || water == nullptr) continue;
+			const auto [at, fresh] = loadOf.try_emplace(body->Root.Id, loads.size());
+			if (fresh) loads.push_back({*body, {}, 0.0f, STILL_SECONDS});
+			Loaded &load = loads[at->second];
+			load.StillSeconds = std::min(load.StillSeconds, wet.back().StillSeconds);
+			AddPart(candidate, part, water->Settings, gravity, load.Body, load.Load, load.Dragged);
+		}
+
+		for (Loaded &loaded : loads) {
+			WaterLoad &load = loaded.Load;
+			if (loaded.Dragged > 0.0f) load.WaterVelocity = load.WaterVelocity / loaded.Dragged;
+			if (load.Drag > 0.0f) load.DragArm = load.DragArm / load.Drag;
+			const MotionChange change = IntegrateLoad(
+				load,
+				loaded.Body.Mass,
+				loaded.Body.InverseInertia,
+				loaded.Body.Linear,
+				loaded.Body.Angular,
+				seconds
+			);
+			(void)physics::PushBody(store, loaded.Body, change.Linear, change.Angular);
+			if (loaded.StillSeconds >= STILL_SECONDS)
+				(void)physics::SetSleeping(store, loaded.Body.Root, true);
+		}
+		if (authority) {
+			WriteDisplaced(store, field, volumes);
+			StepLevels(store, field, seconds);
+		}
+		std::ranges::sort(wet, {}, [](const WetBody &row) { return row.Part.Id; });
+		StepRegions(store, field, wet, seconds);
+		core::Metrics::SetGauge("water.bodies", static_cast<double>(field.Bodies.size()));
+		core::Metrics::SetGauge("water.wet_parts", static_cast<double>(wet.size()));
+		WaterState *state = store.ResourceMutable<WaterState>();
+		state->Wet = std::move(wet);
+		state->Field = std::move(field);
+		state->Tick = store.Time().Tick;
+		state->Ready = true;
+	}
+
+	void RegisterWaterSystem(ecs::Scheduler &scheduler) {
+		scheduler.Add(
+			WATER_SYSTEM,
+			ecs::Phase::PreSimulation,
+			StepWater,
+			ecs::SystemOrder{{}, {}, {}, {"scene.gravity"}}
+		);
+		scheduler.SetCategory(WATER_SYSTEM, core::ProfileCategory::Physics);
+	}
+}

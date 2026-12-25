@@ -44,6 +44,7 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/gui/Registration.hpp>
+#include <engine/inputactions/World.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/scene/Part.hpp>
@@ -59,6 +60,8 @@
 #include <engine/scene/materials/MaterialLayers.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/water/WaterStep.hpp>
 #include <engine/weather/Runtime.hpp>
 #include <engine/world/Postbox.hpp>
 
@@ -157,7 +160,9 @@ namespace {
 		engine::weather::RegisterWeatherRuntimeComponents();
 		engine::gui::RegisterGuiComponents();
 		engine::physics::RegisterPhysicsComponents();
+		engine::water::RegisterWaterTypes();
 		engine::effects::RegisterEffectComponents();
+		engine::vegetation::RegisterVegetationComponents();
 		engine::graph::RegisterPipelineComponents();
 		engine::script::RegisterScriptComponents();
 		engine::replication::RegisterReplicationComponents();
@@ -168,6 +173,8 @@ namespace {
 		// what a system reads and not what a world can hold.
 		engine::scene::RegisterSceneClasses();
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
+		engine::vegetation::RegisterVegetationClasses();
 
 		// The classes `RegisterSceneClasses` does not reach, as `bindings`
 		// lists them, so `--missing` walks every property a script can name.

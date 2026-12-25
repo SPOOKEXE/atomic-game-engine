@@ -14,6 +14,7 @@ layout(location = 4) in vec4 inWeights;
 #include "instance.glsl"
 #include "editable-attributes.glsl"
 #include "deformed-mesh.glsl"
+#include "eye-place.glsl"
 
 // SDL's GPU API puts vertex uniform buffers in set 1 for SPIR-V.
 layout(set = 1, binding = 0) uniform Frame {
@@ -24,6 +25,8 @@ layout(set = 1, binding = 0) uniform Frame {
 
 	// Surface-camera projection, or identity for ordinary geometry.
 	mat4 SurfaceViewProjection;
+
+	PassAnchor Anchor;
 } frame;
 
 layout(location = 0) out vec3 outNormal;
@@ -74,9 +77,12 @@ void main() {
 	outFeaturePolicy = uvec2(InstanceFeatureEnable(instance), InstanceFeatureDisable(instance));
 	outLabels = uvec3(InstanceObjectLabel(instance), InstanceSemanticLabel(instance), InstancePartLabel(instance));
 
-	vec4 world = vec4(InstanceWorldPosition(rotation, scale, position, meshPosition), 1.0);
+	vec3 offset = InstanceVertexOffset(rotation, scale, meshPosition);
+	vec4 world = vec4(offset + position, 1.0);
 #ifdef AUTHORED_VERTEX
+	vec3 still = world.xyz;
 	EngineAuthoredVertex(world.xyz, outNormal, outTexCoord, channels, position, rotation);
+	offset += world.xyz - still;
 #endif
 	outAttribute0 = channels[0];
 	outAttribute1 = channels[1];
@@ -88,5 +94,5 @@ void main() {
 	outLightPosition = frame.LightViewProjection * world;
 	outSurfacePosition = frame.SurfaceViewProjection * world;
 
-	gl_Position = frame.ViewProjection * world;
+	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, SeenFrom(frame.Anchor, position, offset));
 }

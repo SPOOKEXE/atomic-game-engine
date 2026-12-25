@@ -9,6 +9,7 @@
 #include <engine/script/DataCaptureDriver.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/script/DataSceneService.hpp>
+#include <engine/script/DeviceActions.hpp>
 #include <engine/script/EventNarratives.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/LocalizationService.hpp>
@@ -19,6 +20,8 @@
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/script/UpdateCadenceService.hpp>
+#include <engine/script/VirtualDeviceService.hpp>
+#include <engine/script/WebSockets.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -313,6 +316,10 @@ namespace engine::script {
 		 "Per-world singleton script clock: the update rate, simulated time owed but not yet spent, and "
 		 "which world tick was last observed.",
 		 true},
+		{"script.ShardCalls",
+		 "Per-world singleton remote calls of a split world on their way to another shard, and how many of "
+		 "each other shard's were heard. Never saved, so a shard that dies loses the ones it held.",
+		 true},
 		{"script.SourceCache",
 		 "Per-world singleton table of script text keyed by asset path, in the order programs were first "
 		 "set, with a write counter that makes noticing a change cheap.",
@@ -363,9 +370,23 @@ namespace engine::script {
 		 "Per-world singleton FIFO of local teleport requests waiting for the client to send, with the next "
 		 "monotonic request id. Transient, because an old request must not send after a world is restored.",
 		 true},
+		{"script.VirtualDeviceActions",
+		 "Resource: which source of the named input actions each virtual device is, and what the actions "
+		 "were last told. Local to the client, and never saved or sent.",
+		 true},
+		{"script.VirtualDeviceIngress",
+		 "Resource: raw samples scripts and host bridges pushed to virtual devices, waiting for the next "
+		 "tick of the script runtime that owns the device. Bounded, and never saved or sent.",
+		 true},
 		{"script.Translator",
 		 "The locale a `Translator` answers in. One row for each locale a script asked for. Transient and "
 		 "never replicated, because each run and each client makes its own."},
+		{"script.WebSocket",
+		 "What a `WebSocket` instance shows: its state, URL and peer. Transient and never replicated, "
+		 "because the connection belongs to one running script host. A restored one reads closed."},
+		{"script.WebSocketServer",
+		 "The port a `WebSocketServer` listens on, zero once closed. Transient and never replicated, as "
+		 "`script.WebSocket` is."},
 		{"script.PortalObservationLog",
 		 "Resource: bounded rings of portal arrival, input and handoff records, stamped with each subject's "
 		 "trace id. Hooks and the server observation sink read them; the oldest rows are overwritten and "
@@ -424,7 +445,10 @@ namespace engine::script {
 		RegisterCharacterControllerComponents();
 		RegisterTeleportComponents();
 		RegisterLocalizationServiceComponents();
+		RegisterVirtualDeviceComponents();
+		RegisterDeviceActionComponents();
 		RegisterDataModelComponents();
+		RegisterWebSocketComponents();
 	}
 
 	namespace {

@@ -1,6 +1,7 @@
 #include "BeamGeometry.hpp"
 
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Ownership.hpp>
@@ -101,9 +102,11 @@ namespace engine::effects::beam_geometry {
 		if (!store.Observed<Beam>()) store.Observe<Beam>();
 		const size_t capacity = std::min(cache->MaximumBeams, BeamCadenceCache::MAXIMUM_BEAMS);
 		if (cache->Beams.size() > capacity) cache->Beams.clear();
+		const EffectRuns *const effects = store.Resource<EffectRuns>();
 		std::erase_if(cache->Beams, [&](const auto &entry) {
 			const auto *beam = store.Get<Beam>(entry.first);
-			if (beam == nullptr || !beam->Enabled) return true;
+			if (beam == nullptr || (!beam->Enabled && !(EffectLevel(effects, entry.first) > 0.0f)))
+				return true;
 			const auto *policy = BeamPolicy(store, entry.first);
 			return policy == nullptr || !scene::ValidUpdateCadence(*policy);
 		});
@@ -210,8 +213,8 @@ namespace engine::effects::beam_geometry {
 		float elapsed,
 		std::vector<RibbonVertex> &out
 	) {
-		const CFrame start = scene::ResolveAttachment(store, beam.Attachment0);
-		const CFrame finish = scene::ResolveAttachment(store, beam.Attachment1);
+		const CFrame start = scene::DrawnAttachment(store, beam.Attachment0);
+		const CFrame finish = scene::DrawnAttachment(store, beam.Attachment1);
 		const auto samples = SampleBeam(beam, start, finish);
 		AppendBeam(samples, beam, start.VectorToWorldSpace(Vector3{1, 0, 0}), eye, elapsed, out);
 	}
@@ -253,8 +256,8 @@ namespace engine::effects::beam_geometry {
 		float elapsed,
 		std::vector<RibbonVertex> &out
 	) {
-		const CFrame start = scene::ResolveAttachment(store, beam.Attachment0);
-		const CFrame finish = scene::ResolveAttachment(store, beam.Attachment1);
+		const CFrame start = scene::DrawnAttachment(store, beam.Attachment0);
+		const CFrame finish = scene::DrawnAttachment(store, beam.Attachment1);
 		if (store.Get<scene::Attachment>(beam.Attachment0) == nullptr ||
 			store.Get<scene::Attachment>(beam.Attachment1) == nullptr ||
 			!ValidBeamSource(beam, start, finish) || !Finite(eye) || !std::isfinite(elapsed)) {

@@ -1,6 +1,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/Random.hpp>
 #include <engine/net/quic/Connection.hpp>
 #include <engine/net/quic/Crypto.hpp>
 
@@ -148,10 +149,20 @@ namespace engine::net::quic {
 
 	// Everything ngtcp2-shaped, so that no vendor type reaches a public header.
 	// `net/AGENTS.md`'s rule for asio, kept for this.
+	namespace {
+		// Counted draws under one seed, for `ConnectionSettings::ScheduleSeed`.
+		struct ScheduleDraws {
+			uint32_t Seed = 0;
+			uint32_t Drawn = 0;
+		};
+	}
+
 	struct Connection::Internals {
 		ngtcp2_conn *Conn = nullptr;
 		ngtcp2_callbacks Callbacks{};
 		ngtcp2_settings Options{};
+		// What `Options.rand_ctx` points at when the schedule is seeded.
+		ScheduleDraws Schedule;
 		ngtcp2_transport_params Params{};
 		ngtcp2_path_storage Path{};
 		ngtcp2_crypto_ctx InitialContext{};
@@ -171,6 +182,8 @@ namespace engine::net::quic {
 		// from a timeout without parsing a string.
 		bool Turned = false;
 		ngtcp2_tstamp Last = STAMP_BASE;
+		// Whether packets went out at `Last` that ngtcp2 does not pace yet.
+		bool BurstOpen = false;
 
 		// One outbound stream per channel, opened lazily.
 		//
@@ -227,6 +240,7 @@ namespace engine::net::quic {
 		// Unreliable messages waiting for a packet with room.
 		std::deque<std::vector<std::byte>> PendingDatagrams;
 		uint64_t NextDatagramId = 1;
+		size_t DroppedAtFlush = 0;
 
 		// Handshake bytes handed to ngtcp2, kept alive for the connection.
 		//
@@ -248,6 +262,22 @@ namespace engine::net::quic {
 			}
 		}
 
+		// Moves the connection's clock on, never back, because ngtcp2 takes no
+		// earlier time than the last.
+		//
+		// **All that is sent at one instant is one burst**, and the next packet's
+		// time is set when the clock leaves it. Set after each flush, it held back
+		// a later flush of the same tick: a client that acknowledges when it polls
+		// sent its input a tick late, and dropped what was unreliable beside it.
+		void MoveTo(double nowSeconds) {
+			const ngtcp2_tstamp now = std::max(Last, Stamp(nowSeconds));
+			if (BurstOpen && now > Last) {
+				ngtcp2_conn_update_pkt_tx_time(Conn, Last);
+				BurstOpen = false;
+			}
+			Last = now;
+		}
+
 		void Fail(const char *reason) {
 			if (Phase != ConnectionState::Closed) {
 				Phase = ConnectionState::Closed;
@@ -260,6 +290,22 @@ namespace engine::net::quic {
 				// spoke the wrong version, or handed ngtcp2 something fatal.
 				ENGINE_WARN("connection failed: {}", reason);
 			}
+		}
+
+		// Sends the peer one CONNECTION_CLOSE that says why.
+		//
+		// **A goodbye is not a formality.** Skipping it makes a peer that left
+		// politely indistinguishable from one that crashed, and costs the other end
+		// a full idle timeout.
+		void SendClose(const ngtcp2_ccerr &error, Transport &wire, const Endpoint &to) {
+			std::vector<std::byte> packet(Transport::MAXIMUM_DATAGRAM_BYTES);
+			ngtcp2_pkt_info info{};
+			const ngtcp2_ssize written = ngtcp2_conn_write_connection_close(
+				Conn, nullptr, &info, reinterpret_cast<uint8_t *>(packet.data()), packet.size(), &error, Last
+			);
+			if (written <= 0) return;
+			wire.Send(to, {packet.data(), static_cast<size_t>(written)});
+			Counters.Sent++;
 		}
 
 		// Installs one direction's keys at one level.
@@ -374,7 +420,14 @@ namespace engine::net::quic {
 		}
 
 		void OnRandom(uint8_t *dest, size_t length, const ngtcp2_rand_ctx *context) {
-			(void)context;
+			// ngtcp2 asks for these in a non-cryptographic context only, so a
+			// lab may repeat them.
+			if (auto *draws = static_cast<ScheduleDraws *>(context->native_handle)) {
+				for (size_t index = 0; index < length; index++)
+					dest[index] =
+						static_cast<uint8_t>(core::Random::Bits(draws->Drawn++, draws->Seed) >> 24u);
+				return;
+			}
 			if (!RandomBytes({reinterpret_cast<std::byte *>(dest), length})) {
 				// There is no way to refuse from here - the signature returns
 				// void - and returning predictable bytes would be worse than
@@ -1012,6 +1065,10 @@ namespace engine::net::quic {
 		FillCallbacks(inside.Callbacks, false);
 		FillParameters(inside.Params, inside.Config);
 		FillOptions(inside.Options, nowSeconds);
+		if (inside.Config.ScheduleSeed != 0) {
+			inside.Schedule.Seed = inside.Config.ScheduleSeed;
+			inside.Options.rand_ctx.native_handle = &inside.Schedule;
+		}
 
 		ngtcp2_sockaddr_union localAddress{};
 		ngtcp2_sockaddr_union remoteAddress{};
@@ -1093,6 +1150,10 @@ namespace engine::net::quic {
 		FillCallbacks(inside.Callbacks, true);
 		FillParameters(inside.Params, inside.Config);
 		FillOptions(inside.Options, nowSeconds);
+		if (inside.Config.ScheduleSeed != 0) {
+			inside.Schedule.Seed = inside.Config.ScheduleSeed;
+			inside.Options.rand_ctx.native_handle = &inside.Schedule;
+		}
 
 		// **The client's original destination connection id goes in the
 		// parameters and is checked by the client.** It is what binds the
@@ -1176,7 +1237,7 @@ namespace engine::net::quic {
 		// tick's time gives one - the clamp is here so that a caller which
 		// receives twice inside one tick, or hands over a slightly older number,
 		// gets a refusal from nothing.
-		inside.Last = std::max(inside.Last, Stamp(nowSeconds));
+		inside.MoveTo(nowSeconds);
 
 		ngtcp2_pkt_info info{};
 		const int result = ngtcp2_conn_read_pkt(
@@ -1195,10 +1256,25 @@ namespace engine::net::quic {
 		switch (result) {
 		case NGTCP2_ERR_DRAINING:
 		case NGTCP2_ERR_DROP_CONN:
+			if (const ngtcp2_ccerr *said = ngtcp2_conn_get_ccerr(inside.Conn);
+				said->type == NGTCP2_CCERR_TYPE_TRANSPORT &&
+				said->error_code == (NGTCP2_CRYPTO_ERROR | Tls::ALERT_NO_APPLICATION_PROTOCOL)) {
+				inside.Turned = true;
+				inside.Fail("the peer speaks another version of the protocol");
+				break;
+			}
 			inside.Phase = ConnectionState::Closed;
 			inside.Reason = "the peer closed the connection";
 			ENGINE_INFO("the peer closed the connection");
 			break;
+		case NGTCP2_ERR_CRYPTO: {
+			// `OnRecvCrypto` has failed this connection. The peer hears of it here,
+			// because nothing may be sent from inside a callback.
+			ngtcp2_ccerr error{};
+			ngtcp2_ccerr_set_tls_alert(&error, inside.Handshake.Alert(), nullptr, 0);
+			inside.SendClose(error, *Wire, Address);
+			break;
+		}
 		case NGTCP2_ERR_RETRY:
 			// A server asking for address validation. Handled by the layer that
 			// owns the socket, which is the only one that can answer without
@@ -1302,10 +1378,11 @@ namespace engine::net::quic {
 		ENGINE_PROFILE_CAT("quic::Connection::Flush", core::ProfileCategory::Network);
 
 		Internals &inside = *Inside;
+		inside.DroppedAtFlush = 0;
 		if (inside.Conn == nullptr || inside.Phase == ConnectionState::Closed) {
 			return 0;
 		}
-		inside.Last = std::max(inside.Last, Stamp(nowSeconds));
+		inside.MoveTo(nowSeconds);
 
 		// The expiry timer is driven off the tick rather than off a thread, which
 		// is the whole reason ngtcp2 was the library.
@@ -1502,15 +1579,20 @@ namespace engine::net::quic {
 		// for - which is the same sentence `net/AGENTS.md` writes about the
 		// stale rule, arriving here as a queue that never carries over.
 		if (!inside.PendingDatagrams.empty()) {
+			inside.DroppedAtFlush = inside.PendingDatagrams.size();
 			inside.Counters.DatagramsRefused += static_cast<uint64_t>(inside.PendingDatagrams.size());
 			inside.PendingDatagrams.clear();
 		}
 
-		ngtcp2_conn_update_pkt_tx_time(inside.Conn, inside.Last);
+		inside.BurstOpen = true;
 		if (inside.Phase == ConnectionState::Closing && ngtcp2_conn_in_draining_period(inside.Conn)) {
 			inside.Phase = ConnectionState::Closed;
 		}
 		return sent;
+	}
+
+	size_t Connection::DroppedAtFlush() const {
+		return Inside->DroppedAtFlush;
 	}
 
 	double Connection::ExpirySeconds() const {
@@ -1531,28 +1613,11 @@ namespace engine::net::quic {
 			inside.Phase == ConnectionState::Closed) {
 			return;
 		}
-		inside.Last = std::max(inside.Last, Stamp(nowSeconds));
+		inside.MoveTo(nowSeconds);
 
-		std::vector<std::byte> packet(Transport::MAXIMUM_DATAGRAM_BYTES);
 		ngtcp2_ccerr error{};
 		ngtcp2_ccerr_default(&error);
-		ngtcp2_pkt_info info{};
-		const ngtcp2_ssize written = ngtcp2_conn_write_connection_close(
-			inside.Conn,
-			nullptr,
-			&info,
-			reinterpret_cast<uint8_t *>(packet.data()),
-			packet.size(),
-			&error,
-			inside.Last
-		);
-		if (written > 0) {
-			// **A goodbye is not a formality.** Skipping it makes a peer that
-			// left politely indistinguishable from one that crashed, and every
-			// clean exit then costs the other end a full idle timeout.
-			Wire->Send(Address, {packet.data(), static_cast<size_t>(written)});
-			inside.Counters.Sent++;
-		}
+		inside.SendClose(error, *Wire, Address);
 		inside.Phase = ConnectionState::Closing;
 	}
 
@@ -1594,8 +1659,17 @@ namespace engine::net::quic {
 			ngtcp2_conn_info info{};
 			ngtcp2_conn_get_conn_info(const_cast<ngtcp2_conn *>(Inside->Conn), &info);
 			stats.RoundTripMilliseconds = static_cast<double>(info.smoothed_rtt) / 1e6;
+			// Before the first sample the least is ngtcp2's largest number.
+			if (info.smoothed_rtt > 0 && info.min_rtt <= info.smoothed_rtt) {
+				stats.RoundTripVarianceMilliseconds = static_cast<double>(info.rttvar) / 1e6;
+				stats.LeastRoundTripMilliseconds = static_cast<double>(info.min_rtt) / 1e6;
+			}
 			stats.CongestionWindow = info.cwnd;
+			stats.BytesInFlight = info.bytes_in_flight;
 			stats.PacketsLost = info.pkt_lost;
+			stats.Received = info.pkt_recv;
+			stats.BytesSent = info.bytes_sent;
+			stats.BytesReceived = info.bytes_recv;
 		}
 		return stats;
 	}

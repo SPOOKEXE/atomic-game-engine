@@ -68,3 +68,42 @@ TEST_CASE("invalid and unmatched benchmark selections fail before running", "[be
 	RequireNoBenchmarkRan(RunFixture({"--benchmark", "share"}));
 	RequireNoBenchmarkRan(RunFixture({"--suite", "fixture.beta", "--benchmark", "shared extended"}));
 }
+
+TEST_CASE("an option or suite that is not known runs nothing and says what is", "[benchrunner]") {
+	for (const std::vector<std::string> &arguments : std::vector<std::vector<std::string>>{
+			 {"--lists"},
+			 {"--suite=fixture.beta"},
+			 {"fixture.beta"},
+			 {"--suite", "fixture.beta", "--uncapped"},
+			 {"--list", "--what"},
+			 {""}
+		 }) {
+		const auto result = RunFixture(arguments);
+		INFO(arguments.back());
+		RequireNoBenchmarkRan(result);
+		CHECK(result.Output.find("--benchmark NAME") != std::string::npos);
+	}
+	for (const std::string suite : {"", "fixture", "fixture.bet", "fixture.gamma"}) {
+		INFO(suite);
+		const auto result = RunFixture({"--suite", suite});
+		RequireNoBenchmarkRan(result);
+		CHECK(result.Output.find("fixture.alpha") != std::string::npos);
+		CHECK(result.Output.find("fixture.beta") != std::string::npos);
+	}
+	RequireNoBenchmarkRan(RunFixture({"--suite"}));
+	RequireNoBenchmarkRan(RunFixture({"--samples"}));
+	RequireNoBenchmarkRan(RunFixture({"--samples", "many"}));
+	RequireNoBenchmarkRan(RunFixture({"--samples", "-1"}));
+	RequireNoBenchmarkRan(RunFixture({"--warmup-samples", "2x"}));
+}
+
+TEST_CASE("listing names the selected benchmarks and runs none", "[benchrunner]") {
+	const auto all = RunFixture({"--list"});
+	CHECK(all.ExitCode == 0);
+	CHECK(all.Output.find("BODY_") == std::string::npos);
+	CHECK(all.Output.find("fixture.alpha\tshared extended\n") != std::string::npos);
+	CHECK(all.Output.find("fixture.beta\tshared\n") != std::string::npos);
+	const auto beta = RunFixture({"--list", "--suite", "fixture.beta"});
+	CHECK(beta.ExitCode == 0);
+	CHECK(beta.Output == "fixture.beta\tshared\n");
+}

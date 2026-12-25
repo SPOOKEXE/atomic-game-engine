@@ -71,6 +71,8 @@ null publish is refused.
 - An affinity is never split, even over `GroupPolicy::MaximumBytes`: neither half would make anything appear. Oversized
   groups are counted.
 - Affinity zero means "belongs with nothing", so each such asset is its own cluster.
+- `GroupCandidate::Partition` keeps the copies for one kind of machine out of every other group. A whole group travels,
+  so a phone would otherwise download desktop textures with its own.
 - `GroupCandidate::Alone` keeps streaming cells out of the packing, or the first cell somebody nears brings the world.
   A video is alone too, because a client asks for one only when something plays it.
 - The result must be deterministic, with an ordered map and the asset root as the last tiebreak. Origins that group
@@ -92,6 +94,12 @@ fails on a missing root so that a bad deployment does not look like many missing
 - `ServedBytes` is the group payload and `SentBytes` is everything that left the socket. Keep both.
 - It holds no clock. `app/main.cpp` gives it `steady_clock`, and gives grants wall time.
 - Raw mode swallows Ctrl-C on purpose and decodes it as `Key::Quit`. With the signal on, the shell is left in raw mode.
+
+## Work
+
+- `/work` names assets, so it is off unless configured, needs the ingest key and answers 404 while off. Keep all three.
+- A request for `/work` records nothing, or a reader measures itself.
+- A group's cost stays under one name. Dividing it between its assets would be a number nobody measured.
 
 ## Not here
 

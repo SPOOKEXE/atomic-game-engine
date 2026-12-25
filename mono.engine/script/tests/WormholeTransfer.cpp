@@ -43,6 +43,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -76,6 +77,11 @@ namespace {
 		int LossPercent = 0;
 		bool Duplicate = false;
 		bool Reorder = false;
+		// Moves which messages are lost.
+		uint64_t Seed = 0;
+		// When nothing gets through at all, in either direction. Set by `Worlds::Cut`.
+		double CutFrom = 0.0;
+		double CutUntil = 0.0;
 
 		// Delay for one message, half the round trip plus jitter on alternate ones.
 		double Delay(uint64_t sequence) const {
@@ -85,7 +91,8 @@ namespace {
 		}
 
 		bool Lost(uint64_t sequence) const {
-			return LossPercent > 0 && (sequence * 37 + 11) % 100 < static_cast<uint64_t>(LossPercent);
+			return LossPercent > 0 &&
+				   ((sequence + Seed) * 37 + 11) % 100 < static_cast<uint64_t>(LossPercent);
 		}
 	};
 
@@ -265,9 +272,15 @@ namespace {
 
 		// Moves this tick's taken messages onto the link and delivers the due ones.
 		void Carry() {
+			// The worlds put them there as each ran, which on worker lanes is a race.
+			// A message's number decides what the link does to it, so they are
+			// numbered by world, and a run is the same however busy the machine is.
+			std::ranges::stable_sort(Taken, {}, [](const world::Envelope &envelope) {
+				return envelope.From.Text();
+			});
 			for (const world::Envelope &envelope : Taken) {
 				const uint64_t sequence = Sent++;
-				if (Link.Lost(sequence)) {
+				if (Link.Lost(sequence) || (Seconds >= Link.CutFrom && Seconds < Link.CutUntil)) {
 					++Dropped;
 					continue;
 				}
@@ -296,6 +309,14 @@ namespace {
 			}
 			for (const InFlight &message : due)
 				REQUIRE(Universe.Deliver(message.Target, message.Message));
+		}
+
+		// Cuts the link from now on. What is on its way is lost too.
+		void Cut(double seconds) {
+			Link.CutFrom = Seconds;
+			Link.CutUntil = Seconds + seconds;
+			Dropped += Flight.size();
+			Flight.clear();
 		}
 
 		void Tick(int count = 1) {
@@ -748,6 +769,78 @@ namespace {
 	};
 }
 
+namespace {
+	// Where a walker's inputs were applied, and those far skipped as already done.
+	struct Routed {
+		size_t Near = 0;
+		size_t Far = 0;
+		size_t Included = 0;
+	};
+
+	// Every input through `lastSent` was applied by one world, once.
+	Routed CheckEachInputOnce(Walker &walker, uint64_t lastSent) {
+		CHECK(walker.Lost == 0);
+		Routed routed;
+		for (uint64_t tick = 1; tick <= lastSent; ++tick) {
+			std::string routes;
+			for (const auto route : walker.RoutesFar[tick])
+				routes += std::string(script::Describe(route)) + " ";
+			INFO("input tick " << tick << " near " << walker.AppliedNear.count(tick) << " far " << routes);
+			size_t applied = walker.AppliedNear.count(tick);
+			routed.Near += applied;
+			for (const auto route : walker.RoutesFar[tick]) {
+				if (route == script::PortalInputRoute::Included) {
+					// Skipped by far because the sealed baseline already holds it.
+					CHECK(walker.AppliedNear.count(tick) == 1);
+					++routed.Included;
+					continue;
+				}
+				++applied;
+				++routed.Far;
+			}
+			CHECK(applied == 1);
+		}
+		CHECK(routed.Near > 0);
+		CHECK(routed.Far > 0);
+		return routed;
+	}
+
+	// Walks a player through the wormhole and on for two seconds, then counts what
+	// each world made of every input tick.
+	void WalkThrough(int framesPerSecond, const Impairment &link, bool threaded) {
+		const Lanes lanes(threaded);
+		Worlds worlds(
+			framesPerSecond,
+			link,
+			false,
+			script::PortalTransferDurability::InMemoryOnly,
+			Threading(threaded),
+			true
+		);
+		Walker walker(worlds);
+		bool through = false;
+		for (int tick = 0; tick < framesPerSecond * 8 && !through; ++tick) {
+			walker.Step(link.RoundTripMilliseconds);
+			const auto copies = worlds.Copies(walker.Identity);
+			REQUIRE(copies.size() <= 1);
+			// Through once the client walks on far and far's body has left its mouth.
+			if (walker.OnFar && copies.size() == 1 && copies.front().World == worlds.Far)
+				through = !Look(worlds, copies.front()).Riding;
+		}
+		REQUIRE(through);
+		// The client walks on for two seconds, so every input sent until now lands.
+		const uint64_t lastSent = walker.NextTick - 1;
+		for (int tick = 0; tick < framesPerSecond * 2; ++tick)
+			walker.Step(link.RoundTripMilliseconds);
+		const Routed routed = CheckEachInputOnce(walker, lastSent);
+		std::cout << "wormhole player fps=" << framesPerSecond << " rtt_ms=" << link.RoundTripMilliseconds
+				  << " jitter_ms=" << link.JitterMilliseconds << " loss=" << link.LossPercent
+				  << " disorder=" << link.Reorder << " seed=" << link.Seed << " threaded=" << threaded
+				  << " inputs=" << lastSent << " near=" << routed.Near << " far=" << routed.Far
+				  << " included=" << routed.Included << '\n';
+	}
+}
+
 TEST_CASE(
 	"a player walks through a cross-world wormhole and each input tick is applied once",
 	"[script][wormhole][slow]"
@@ -762,59 +855,121 @@ TEST_CASE(
 		"fps " << framesPerSecond << " rtt " << roundTrip << " jitter " << jitter << " loss " << loss
 			   << " duplicate and reorder " << disorder << " threaded " << threaded
 	);
-	const Lanes lanes(threaded);
+	WalkThrough(framesPerSecond, {roundTrip, jitter, loss, disorder, disorder}, threaded);
+}
+
+TEST_CASE(
+	"no input is lost at the wormhole whichever messages a slow link drops", "[script][wormhole][slow]"
+) {
+	// More inputs are on the way here than one message holds.
+	const int framesPerSecond = GENERATE(144, 240);
+	const uint64_t seed = GENERATE(range(uint64_t{0}, uint64_t{32}));
+	INFO("fps " << framesPerSecond << " seed " << seed);
+	WalkThrough(framesPerSecond, {300, 30, 5, false, false, seed}, false);
+}
+
+TEST_CASE(
+	"input made while the link is cut during a handoff is applied once when it comes back",
+	"[script][wormhole]"
+) {
+	// At this rate and distance the rows of several segments are on their way, and
+	// the cut loses the first sending of them.
+	constexpr int FRAMES = 240;
+	constexpr int ROUND_TRIP = 300;
+	const int cutMilliseconds = GENERATE(100, 300);
+	const bool jitter = GENERATE(false, true);
+	CAPTURE(cutMilliseconds, jitter);
 	Worlds worlds(
-		framesPerSecond,
-		{roundTrip, jitter, loss, disorder, disorder},
+		FRAMES,
+		{.RoundTripMilliseconds = ROUND_TRIP, .JitterMilliseconds = jitter ? 30 : 0},
 		false,
 		script::PortalTransferDurability::InMemoryOnly,
-		Threading(threaded),
+		Threading(false),
 		true
 	);
 	Walker walker(worlds);
 	bool through = false;
-	for (int tick = 0; tick < framesPerSecond * 8 && !through; ++tick) {
-		walker.Step(roundTrip);
+	for (int tick = 0; tick < FRAMES * 8 && !through; ++tick) {
+		walker.Step(ROUND_TRIP);
+		if (worlds.Link.CutUntil == 0.0) {
+			const auto receipts = worlds.Receipts(worlds.Near);
+			if (Count(receipts, script::PortalTransferStage::Committing) != 0)
+				worlds.Cut(cutMilliseconds / 1000.0);
+		}
 		const auto copies = worlds.Copies(walker.Identity);
 		REQUIRE(copies.size() <= 1);
-		// Through once the client walks on far and far's body has left its mouth.
 		if (walker.OnFar && copies.size() == 1 && copies.front().World == worlds.Far)
 			through = !Look(worlds, copies.front()).Riding;
 	}
 	REQUIRE(through);
-	// The client walks on for two seconds, so every input sent until now lands.
+	REQUIRE(worlds.Dropped > 0);
 	const uint64_t lastSent = walker.NextTick - 1;
-	for (int tick = 0; tick < framesPerSecond * 2; ++tick)
+	for (int tick = 0; tick < FRAMES * 2; ++tick)
+		walker.Step(ROUND_TRIP);
+	(void)CheckEachInputOnce(walker, lastSent);
+}
+
+TEST_CASE(
+	"a player who walked against a slow doorway comes out of it and not far past it", "[script][wormhole]"
+) {
+	const int framesPerSecond = GENERATE(30, 60, 240);
+	// How long the handoff hangs after the body is sealed.
+	const double hung = GENERATE(0.0, 0.3, 6.0);
+	const int roundTrip = GENERATE(0, 300);
+	CAPTURE(framesPerSecond, hung, roundTrip);
+	Worlds worlds(
+		framesPerSecond,
+		{.RoundTripMilliseconds = roundTrip},
+		false,
+		script::PortalTransferDurability::RequirePrepareCommit,
+		Threading(false),
+		true
+	);
+	Walker walker(worlds);
+	std::optional<double> sealedAt, outAt;
+	float last = 0.0f, longest = 0.0f, furthest = 0.0f, speed = 0.0f;
+	uint64_t lastSent = 0;
+	for (int tick = 0; tick < framesPerSecond * 16 && (!outAt || worlds.Seconds < *outAt + 3.0); ++tick) {
 		walker.Step(roundTrip);
-	CHECK(walker.Lost == 0);
-	size_t near = 0;
-	size_t far = 0;
-	size_t included = 0;
-	for (uint64_t tick = 1; tick <= lastSent; ++tick) {
-		std::string routes;
-		for (const auto route : walker.RoutesFar[tick])
-			routes += std::string(script::Describe(route)) + " ";
-		INFO("input tick " << tick << " near " << walker.AppliedNear.count(tick) << " far " << routes);
-		size_t applied = walker.AppliedNear.count(tick);
-		near += applied;
-		for (const auto route : walker.RoutesFar[tick]) {
-			if (route == script::PortalInputRoute::Included) {
-				// Skipped by far because the sealed baseline already holds it.
-				CHECK(walker.AppliedNear.count(tick) == 1);
-				++included;
-				continue;
+		worlds.Universe.Enter(worlds.Near, [&](ecs::Store &store) {
+			for (const auto &decision : script::PortalTransferPendingDecisions(store)) {
+				if (!sealedAt) sealedAt = worlds.Seconds;
+				if (worlds.Seconds >= *sealedAt + hung)
+					(void)script::MarkPortalTransferDurable(
+						store, decision.Receipt.Id, decision.Receipt.Fence.BaselineHash
+					);
 			}
-			++applied;
-			++far;
+		});
+		const auto copies = worlds.Copies(walker.Identity);
+		if (copies.size() != 1 || copies.front().World != worlds.Far) continue;
+		const Seen seen = Look(worlds, copies.front());
+		if (seen.Riding && !outAt) continue;
+		const float z = seen.Position.Z;
+		if (!outAt) {
+			outAt = worlds.Seconds;
+			lastSent = walker.NextTick - 1;
+			last = 0.0f;
+			worlds.Universe.Enter(worlds.Far, [&](ecs::Store &store) {
+				store.Each<const scene::Humanoid>([&](ecs::Entity, const scene::Humanoid &one) {
+					speed = one.WalkSpeed;
+				});
+			});
 		}
-		CHECK(applied == 1);
+		longest = std::max(longest, z - last);
+		last = z;
+		// Never further than it can have walked since it came out, but for the half
+		// second that hides an ordinary handoff.
+		const float walked = speed * static_cast<float>(worlds.Seconds - *outAt + 0.5);
+		furthest = std::max(furthest, z - walked);
 	}
-	CHECK(near > 0);
-	CHECK(far > 0);
-	std::cout << "wormhole player fps=" << framesPerSecond << " rtt_ms=" << roundTrip
-			  << " jitter_ms=" << jitter << " loss=" << loss << " disorder=" << disorder
-			  << " threaded=" << threaded << " inputs=" << lastSent << " near=" << near << " far=" << far
-			  << " included=" << included << '\n';
+	REQUIRE(outAt);
+	CAPTURE(last, longest, furthest, speed);
+	CHECK(last > 2.0f * speed);
+	// The doorway is 1.5 deep on this side and the body leaves its edge.
+	CHECK(longest < 0.5f * speed + 4.0f);
+	CHECK(furthest < 4.0f);
+	// A handoff holds 1024 inputs (`MAXIMUM_FORWARDED_INPUTS`) and refuses the rest.
+	if (framesPerSecond * hung < 1000.0) (void)CheckEachInputOnce(walker, lastSent);
 }
 
 TEST_CASE("a player hurt in a doorway is still hurt when it steps back out", "[script][wormhole]") {

@@ -1,9 +1,11 @@
 #version 450
 
 // Writes each body as the instance row the mesh shaders draw, between the last
-// two steps by `Extra[0].x`.
+// two steps by `Extra[0].x`. `Extra[1]` on holds the ring ranges that took new
+// bodies since the rows were last written, two to a vector: first slot, count.
 #extension GL_GOOGLE_include_directive : require
 #include "body-common.glsl"
+#include "body-row.glsl"
 #define BODY_SHAPES_BINDING 0
 #include "body-shapes.glsl"
 #include "body-active.glsl"
@@ -12,7 +14,8 @@ layout(set = 0, binding = 1, std430) readonly buffer States { uint words[]; } st
 layout(set = 0, binding = 2, std430) readonly buffer ActiveOf { uint words[]; } activeOf;
 layout(set = 0, binding = 3, std430) readonly buffer Bodies { ActiveBody rows[]; } bodies;
 // `GpuInstance` in InstancePacking.hpp. The last word, which no mesh shader
-// reads, is the body's shape and one, or zero for no body.
+// reads, is the body's shape and one, or zero for no body, with `BODY_ARRIVED`
+// on a body its slot did not hold in the rows before these.
 struct BodyRow {
 	vec3 Position;
 	uint Colour;
@@ -25,6 +28,16 @@ struct BodyRow {
 layout(set = 1, binding = 0, std430) buffer Rows { BodyRow rows[]; } rows;
 #define BODY_STATE_WORDS states.words
 #include "body-state.glsl"
+
+// Whether a burst has filled the slot since the rows were last written.
+bool Arrived(uint slot) {
+	for (uint at = 2u; at < 16u; at++) {
+		vec4 ranges = body.Extra[at >> 1u];
+		uvec2 range = floatBitsToUint((at & 1u) == 0u ? ranges.xy : ranges.zw);
+		if ((slot + body.Limits.x - range.x) % body.Limits.x < range.y) return true;
+	}
+	return false;
+}
 
 void main() {
 	uint slot = gl_GlobalInvocationID.x;
@@ -51,6 +64,6 @@ void main() {
 	row.Emission = 0x00FFFFFFu;
 	row.FeatureEnable = row.FeatureDisable = 0u;
 	row.ObjectLabel = row.SemanticLabel = row.PartLabel = 0u;
-	row.Shape = s.Shape + 1u;
+	row.Shape = s.Shape + 1u | (Arrived(slot) ? BODY_ARRIVED : 0u);
 	rows.rows[slot] = row;
 }

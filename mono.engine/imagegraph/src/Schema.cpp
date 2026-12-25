@@ -61,6 +61,11 @@ namespace engine::imagegraph {
 			Declare(NODE_KIND_IDS[19], {}),
 			Declare(NODE_KIND_IDS[20], {"Image", "Vector"}),
 			Declare(NODE_KIND_IDS[21], {}),
+			Declare(NODE_KIND_IDS[22], {}),
+			Declare(NODE_KIND_IDS[23], {"Image", "Position"}, {"Normal"}),
+			Declare(NODE_KIND_IDS[24], {"Image"}),
+			Declare(NODE_KIND_IDS[25], {"Base"}, {"Detail"}),
+			Declare(NODE_KIND_IDS[26], {"Image"}, {"Normal"}),
 		};
 		return schemas;
 	}

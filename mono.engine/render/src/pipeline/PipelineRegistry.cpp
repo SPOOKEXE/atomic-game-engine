@@ -5,6 +5,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 
 #include <algorithm>
 #include <utility>
@@ -31,7 +32,8 @@ namespace engine::render {
 			const graph::PipelineDocument &document,
 			const graph::PipelineSet *library,
 			graph::RenderGraph &pipeline,
-			PipelineAdmissionResult &failure
+			PipelineAdmissionResult &failure,
+			graph::PipelineExpansion &expansion
 		) {
 			if (graph::IsSubgraph(document)) {
 				failure = Refused(
@@ -42,7 +44,7 @@ namespace engine::render {
 				return false;
 			}
 			graph::PipelineDocumentError error;
-			if (graph::ReplayDocument(document, library, pipeline, error) ==
+			if (graph::ReplayDocument(document, library, pipeline, error, &expansion) ==
 				graph::PipelineDocumentStatus::Ok) {
 				return true;
 			}
@@ -89,6 +91,8 @@ namespace engine::render {
 			return result;
 		}
 
+		// Nothing above touched what is installed, so a refusal leaves the last working
+		// frame. The replacement is one step from here.
 		for (const InstalledPipeline &installed : State->InstalledPipelines) {
 			if (installed.Name != name) {
 				continue;
@@ -96,11 +100,11 @@ namespace engine::render {
 			if (State->Device != nullptr) {
 				(void)WaitForFrame();
 			}
-			(void)State->RetireNamed(name);
-			State->InstallNamed(std::move(*compilation.Package));
-			return {};
+			State->ReleaseGraphState(name, Impl::KeptAcross(installed, *compilation.Package));
+			// A retained picture was drawn by the frame that just left.
+			++State->ResourceEpoch;
+			break;
 		}
-
 		State->InstallNamed(std::move(*compilation.Package));
 		return {};
 	}
@@ -118,14 +122,17 @@ namespace engine::render {
 		}
 
 		graph::RenderGraph pipeline;
+		graph::PipelineExpansion expansion;
 		PipelineAdmissionResult failure;
-		if (!BuildPipelineDocument(document, library, pipeline, failure)) {
+		if (!BuildPipelineDocument(document, library, pipeline, failure, expansion)) {
 			LogPipelineFailure(name, *failure.Failure);
 			return failure;
 		}
 
 		// Admission validates and schedules the replayed graph after preparing the backend.
-		return SetPipelineWithResult(name, pipeline);
+		PipelineAdmissionResult result = SetPipelineWithResult(name, pipeline);
+		if (!result) result.Failure->Reason += graph::SourceText(expansion, result.Failure->Offender);
+		return result;
 	}
 
 	PipelineAdmissionResult Renderer::ValidatePipelineDocument(
@@ -133,8 +140,9 @@ namespace engine::render {
 	) const {
 		RequireOwningThread("ValidatePipelineDocument");
 		graph::RenderGraph pipeline;
+		graph::PipelineExpansion expansion;
 		PipelineAdmissionResult failure;
-		if (!BuildPipelineDocument(document, library, pipeline, failure)) return failure;
+		if (!BuildPipelineDocument(document, library, pipeline, failure, expansion)) return failure;
 
 		std::vector<core::Name> customKinds;
 		customKinds.reserve(CustomNodeHandlers.size());
@@ -143,7 +151,10 @@ namespace engine::render {
 		const DeviceCaps *caps = State->Device != nullptr ? &State->Caps : nullptr;
 		PipelineCompilation compilation =
 			CompilePipeline(core::Name("pipeline document validation"), pipeline, caps, customKinds);
-		if (!compilation) return {.Failure = std::move(compilation.Failure)};
+		if (!compilation) {
+			compilation.Failure.Reason += graph::SourceText(expansion, compilation.Failure.Offender);
+			return {.Failure = std::move(compilation.Failure)};
+		}
 		return {};
 	}
 
@@ -232,6 +243,18 @@ namespace engine::render {
 		return names;
 	}
 
+	graph::FrameRecursion Renderer::RecursionOf(core::Name name) const {
+		const Impl::InstalledPipeline *installed = State == nullptr ? nullptr : State->PipelineFor(name);
+		return installed == nullptr ? graph::FrameRecursion{} : installed->Recursion;
+	}
+
+	core::Name Renderer::InnerPipeline(core::Name name, graph::RecursionSource source) const {
+		const core::Name frame = RecursionOf(name)[static_cast<size_t>(source)].Graph;
+		if (!frame.IsValid()) return {};
+		const core::Name key = InnerPipelineKey(name, source, frame);
+		return State->Installed(key) != nullptr ? key : core::Name{};
+	}
+
 	void Renderer::ResetPipelines() {
 		RequireOwningThread("ResetPipelines");
 		if (State->Device != nullptr && !State->InstalledPipelines.empty()) {
@@ -242,8 +265,9 @@ namespace engine::render {
 
 	bool Renderer::InstallEngineDefault(const graph::PipelineDocument &document) {
 		graph::RenderGraph pipeline;
+		graph::PipelineExpansion expansion;
 		PipelineAdmissionResult failure;
-		if (!BuildPipelineDocument(document, nullptr, pipeline, failure)) {
+		if (!BuildPipelineDocument(document, nullptr, pipeline, failure, expansion)) {
 			ENGINE_ERROR("engine default render graph {}", FormatPipelineFailure(*failure.Failure));
 			return false;
 		}

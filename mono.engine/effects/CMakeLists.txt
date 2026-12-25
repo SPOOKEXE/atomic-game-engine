@@ -16,6 +16,9 @@
 # the pool - contiguous blocks, a swap-with-last retirement, no atomics - is what
 # makes that dispatch safe.
 #
+# `gui` is here for `ParticleEmitter2D`, which hangs off `UIComponent` and takes its
+# place from a compiled `gui::DrawList`. `gui` knows only that something paints there.
+#
 # Deliberately does not depend on: render, assets, or physics. A particle names
 # its texture with a `core::Name` exactly as `scene::Visual` names a mesh, so
 # nothing here learns what an image is; and particle collision is not implemented,
@@ -26,7 +29,15 @@ mono_add_library(effects
 	DEPS
 		Engine::core
 		Engine::ecs
+		Engine::gui
 		Engine::parallel
 		Engine::scene
 		Engine::spatial
 )
+
+if(MONO_FUZZ_SCENE)
+	mono_add_fuzzer(fuzz_component_rows
+		SOURCES fuzz/Rows.cpp
+		INSTRUMENT engine_core engine_ecs engine_scene engine_effects
+	)
+endif()

@@ -76,13 +76,13 @@ namespace engine::graph {
 			visible.clear();
 			visible.reserve(instances.size());
 			core::AABB total = BoundsOf(instances[0]);
-			if (frustum.Intersects(total)) {
+			if (MaySee(frustum, instances[0], total)) {
 				visible.push_back(0);
 			}
 			for (size_t index = 1; index < instances.size(); index++) {
 				const core::AABB box = BoundsOf(instances[index]);
 				total = total.Union(box);
-				if (frustum.Intersects(box)) {
+				if (MaySee(frustum, instances[index], box)) {
 					visible.push_back(static_cast<uint32_t>(index));
 				}
 			}
@@ -115,13 +115,13 @@ namespace engine::graph {
 						chunk.Visible.clear();
 						chunk.Visible.reserve(end - begin);
 						chunk.Bounds = BoundsOf(instances[begin]);
-						if (frustum.Intersects(chunk.Bounds)) {
+						if (MaySee(frustum, instances[begin], chunk.Bounds)) {
 							chunk.Visible.push_back(static_cast<uint32_t>(begin));
 						}
 						for (size_t index = begin + 1; index < end; index++) {
 							const core::AABB box = BoundsOf(instances[index]);
 							chunk.Bounds = chunk.Bounds.Union(box);
-							if (frustum.Intersects(box)) {
+							if (MaySee(frustum, instances[index], box)) {
 								chunk.Visible.push_back(static_cast<uint32_t>(index));
 							}
 						}
@@ -213,6 +213,30 @@ namespace engine::graph {
 		const glm::mat4 projection = glm::orthoZO(-radius, radius, -radius, radius, 0.0f, radius * 2.0f);
 
 		return projection * view;
+	}
+
+	ShadowCasterTest::ShadowCasterTest(const glm::mat4 &light, uint32_t texels, float least)
+		: Least(texels == 0 ? 0.0f : least / float(texels)) {
+		const auto axis = [&](int row) {
+			const core::Vector3 way{light[0][row], light[1][row], light[2][row]};
+			return Axis{way, way.Magnitude(), light[3][row]};
+		};
+		Across = axis(0);
+		Up = axis(1);
+		Shortest = std::min(Across.Length, Up.Length);
+		Longest = std::max(Across.Length, Up.Length);
+	}
+
+	bool ShadowCasterTest::Casts(const scene::DrawInstance &instance) const {
+		return Casts(instance.Frame, instance.HalfExtent, instance.HalfExtent.Magnitude());
+	}
+
+	bool ShadowCasterTest::Spans(const core::CFrame &frame, const core::Vector3 &half) const {
+		const auto width = [&](const Axis &axis) {
+			const core::Vector3 way = frame.VectorToObjectSpace(axis.Way);
+			return std::abs(way.X) * half.X + std::abs(way.Y) * half.Y + std::abs(way.Z) * half.Z;
+		};
+		return width(Across) >= Least || width(Up) >= Least;
 	}
 
 	core::AABB DirectionalShadowDomain(const core::AABB &world, const core::Vector3 &eye, float reach) {

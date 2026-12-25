@@ -3,12 +3,14 @@
 #include "RayScene.hpp"
 #include "ReferencePicture.hpp"
 #include "RendererState.hpp"
+#include "TraceInputs.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 
+#include <SDL3/SDL_timer.h>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -16,47 +18,23 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <numeric>
+#include <utility>
 
 namespace engine::render {
 	namespace {
-		// Matches `path-trace.comp`.
-		struct TraceUniforms {
-			glm::vec4 Eye{0.0f}, Right{0.0f}, Up{0.0f}, Forward{0.0f};
-			glm::vec4 ToSun{0.0f}, Sun{0.0f}, Ambient{0.0f}, Outdoor{0.0f};
-			glm::uvec4 Size{0u}, Counts{0u};
-			glm::vec4 Values{0.0f};
-		};
-		// Matches `ray-environment.glsl`: each row's shares, the rows', the whole.
-		constexpr uint32_t SHARES_ACROSS = 64, SHARES_DOWN = 32;
-		constexpr uint32_t SHARE_BYTES = (SHARES_ACROSS * SHARES_DOWN + SHARES_DOWN + 1) * 4;
-
 		constexpr uint32_t FIRST_MEASURE = 16;
 		// A pixel dimmer than this is measured as if it were this bright, so black
 		// corners do not keep a picture from settling.
 		constexpr float DARKEST = 0.01f;
+		// Its rays see the ground first hand, so it is close to the drawn one.
+		constexpr RayGroundRules REFERENCE_GROUND{2.0f, 4, 1u << 21};
 		// Paths one submission traces, so no single one holds the device for long.
 		constexpr uint64_t MOST_PATHS = uint64_t(1) << 22;
-		// Pixels a picture may have, sixteen bytes each in one buffer.
-		constexpr uint64_t MOST_PIXELS = uint64_t(1) << 26;
+		// Tiles a frame traces where the device has no clock to learn from.
+		constexpr uint32_t UNTIMED_TILES = 16;
 		// Pictures kept; the one drawn longest ago gives way.
 		constexpr size_t MOST_PICTURES = 8;
-
-		uint64_t Mix(uint64_t hash, uint64_t value) {
-			hash ^= value + 0x9E3779B97F4A7C15ull + (hash << 6) + (hash >> 2);
-			return hash * 0xBF58476D1CE4E5B9ull;
-		}
-		uint64_t Mix(uint64_t hash, const glm::vec4 &value) {
-			for (int axis = 0; axis < 4; ++axis)
-				hash = Mix(hash, std::bit_cast<uint32_t>(value[axis]));
-			return hash;
-		}
-
-		glm::vec3 Vector(const core::Vector3 &value) {
-			return {value.X, value.Y, value.Z};
-		}
-		glm::vec4 Light(const core::Color3 &colour) {
-			return {std::max(colour.R, 0.0f), std::max(colour.G, 0.0f), std::max(colour.B, 0.0f), 0.0f};
-		}
 
 		SDL_GPUBuffer *Buffer(SDL_GPUDevice *device, uint32_t size, SDL_GPUBufferUsageFlags usage) {
 			SDL_GPUBufferCreateInfo info{};
@@ -70,45 +48,6 @@ namespace engine::render {
 			info.size = size;
 			info.usage = usage;
 			return gpu::CreateTransferBuffer(device, &info);
-		}
-
-		// The camera rays and the light every surface gets. False for a camera
-		// that is not a perspective one, or a picture past any sensible size.
-		bool Describe(const View &view, uint32_t width, uint32_t height, TraceUniforms &out) {
-			if (width == 0 || height == 0 || uint64_t(width) * height > MOST_PIXELS) return false;
-			const glm::vec3 right = Vector(view.CameraFrame.RightVector());
-			const glm::vec3 up = Vector(view.CameraFrame.UpVector());
-			const glm::vec3 look = Vector(view.CameraFrame.LookVector());
-			const float tall = std::tan(view.Camera.FieldOfViewRadians * 0.5f);
-			glm::vec2 half(tall * float(width) / float(height), tall), middle(0.0f);
-			if (view.Projection) {
-				const glm::mat4 &projection = *view.Projection;
-				if (projection[2][3] == 0.0f || projection[0][0] == 0.0f || projection[1][1] == 0.0f)
-					return false;
-				// A point at depth one lands at `P00 x - P20`, so solve for `x`.
-				half = 1.0f / glm::vec2(projection[0][0], projection[1][1]);
-				middle = glm::vec2(projection[2][0], projection[2][1]) * half;
-			}
-			out.Eye = glm::vec4(Vector(view.CameraFrame.Position), 1.0f);
-			out.Right = glm::vec4(right * half.x, 0.0f);
-			out.Up = glm::vec4(up * half.y, 0.0f);
-			out.Forward = glm::vec4(look + right * middle.x + up * middle.y, 0.0f);
-
-			const scene::WorldLighting &lighting = view.Lighting;
-			const glm::vec3 towards = -Vector(lighting.Direction);
-			const float length = glm::length(towards);
-			if (length > 0.0f) {
-				out.ToSun = glm::vec4(towards / length, 0.0f);
-				out.Sun = Light(lighting.Direct);
-			}
-			out.Ambient = Light(lighting.Ambient);
-			out.Outdoor = Light(lighting.OutdoorAmbient);
-			out.Size.x = width;
-			out.Size.y = height;
-			for (const glm::vec4 &value :
-				 {out.Eye, out.Right, out.Up, out.Forward, out.ToSun, out.Sun, out.Ambient, out.Outdoor})
-				if (!std::isfinite(glm::dot(value, value))) return false;
-			return true;
 		}
 
 		// The running picture of a view slot and node, made on first use.
@@ -133,20 +72,18 @@ namespace engine::render {
 
 		bool LoadPipelines(RendererAccess::Impl &state, RayTraceState &rays) {
 			if (rays.TracePipeline == nullptr)
-				rays.TracePipeline = state.LoadComputePipeline("path-trace.comp", 3, 8, 0, 1, 8, 8);
+				rays.TracePipeline = state.LoadComputePipeline("path-trace.comp", 3, 8, 0, 1, 8, 8, 2);
 			if (rays.ResolvePipeline == nullptr)
-				rays.ResolvePipeline = state.LoadComputePipeline("path-resolve.comp", 0, 1, 1, 1, 8, 8);
-			if (rays.SharesPipeline == nullptr)
-				rays.SharesPipeline = state.LoadComputePipeline("ray-environment.comp", 1, 0, 0, 1, 64, 1);
+				rays.ResolvePipeline = state.LoadComputePipeline("path-resolve.comp", 0, 1, 1, 1, 8, 8, 2);
 			return rays.TracePipeline != nullptr && rays.ResolvePipeline != nullptr &&
-				   rays.SharesPipeline != nullptr && rays.Sampler != nullptr;
+				   LoadSkyShares(state, rays);
 		}
 
 		bool SizePicture(SDL_GPUDevice *device, ReferencePicture &picture, uint32_t width, uint32_t height) {
 			if (picture.Shares == nullptr)
 				picture.Shares = Buffer(
 					device,
-					SHARE_BYTES,
+					SKY_SHARE_BYTES,
 					SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE
 				);
 			if (picture.Noise == nullptr)
@@ -177,20 +114,6 @@ namespace engine::render {
 				   picture.Sums != nullptr;
 		}
 
-		// What the sky image shows this frame. The sky and cloud passes keep a
-		// signature with each image they draw.
-		uint64_t SkySignatureOf(const RendererAccess::Impl &state, const ReferenceFrame &frame) {
-			if (frame.Environment == nullptr) return 1;
-			uint64_t signature = Mix(2, uint64_t(reinterpret_cast<uintptr_t>(frame.Environment)));
-			for (const auto &held : state.Environments) {
-				if (held.SkyTarget == frame.Environment)
-					signature = Mix(signature, held.Sky.SignatureFor(frame.Command));
-				if (held.CloudTarget == frame.Environment)
-					signature = Mix(signature, held.Cloud.SignatureFor(frame.Command));
-			}
-			return signature;
-		}
-
 		// Starts the picture again when anything it shows changed.
 		void Match(
 			ReferencePicture &picture,
@@ -199,7 +122,7 @@ namespace engine::render {
 			const ReferenceSettings &settings,
 			uint64_t sky
 		) {
-			uint64_t signature = Mix(Mix(Mix(0, uniforms.Size.x), uniforms.Size.y), sky);
+			uint64_t signature = MixTrace(MixTrace(MixTrace(0, uniforms.Size.x), uniforms.Size.y), sky);
 			for (const glm::vec4 &value :
 				 {uniforms.Eye,
 				  uniforms.Right,
@@ -209,14 +132,109 @@ namespace engine::render {
 				  uniforms.Sun,
 				  uniforms.Ambient,
 				  uniforms.Outdoor})
-				signature = Mix(signature, value);
-			signature = Mix(Mix(signature, scene.Serial), scene.Revision());
-			signature = Mix(Mix(signature, settings.Bounces), settings.Seed) | 1;
+				signature = MixTrace(signature, value);
+			signature = MixTrace(MixTrace(signature, scene.Serial), scene.Revision());
+			signature = MixTrace(signature, uint64_t(uniforms.Values.w > 0.5f));
+			signature = MixTrace(MixTrace(signature, settings.Bounces), settings.Seed) | 1;
 			if (signature == picture.Signature) return;
 			if (picture.Progress.Samples > 0) ++picture.Progress.Restarts;
 			picture.Signature = signature;
-			picture.Progress.Samples = picture.Progress.NoiseSamples = 0;
+			picture.Progress.Samples = picture.Progress.NoiseSamples = picture.Progress.Tiles = 0;
 			picture.Progress.Noise = 1.0f;
+			picture.Spent = 0.0;
+			picture.SpentTiles = 0;
+		}
+
+		// Takes what `traced` tiles cost the device.
+		void LearnRate(ReferencePicture &picture, double milliseconds, uint32_t traced, double most) {
+			picture.Rate.Learn(milliseconds, traced, most);
+			ReferenceState &progress = picture.Progress;
+			picture.Spent += milliseconds;
+			picture.SpentTiles += traced;
+			progress.SampleMilliseconds = float(
+				picture.Spent / double(picture.SpentTiles) * PathTiles::Of(picture.Width, picture.Height).All
+			);
+			progress.LongestMilliseconds = std::max(progress.LongestMilliseconds, float(milliseconds));
+		}
+
+		// Whether the scene can be traced as it is. One on its way starts the picture again
+		// with whatever comes next, and until its tree is built anew for what has come and
+		// moved, a few rays alone may take a tenth of a second.
+		bool Arriving(const RayScene &scene) {
+			return scene.Working() || scene.Geometry.Rebuilding();
+		}
+
+		// Forgets how fast the picture went when it is about to show something else: many
+		// more things, another place, or another way, or while it is not all there. A sky costs next to
+		// nothing, and a frame of a wood traced at its rate would hold the device for seconds.
+		void MatchRate(ReferencePicture &picture, const TraceUniforms &uniforms, const RayScene &scene) {
+			constexpr float FAR_OFF = 4.0f, TURNED = 0.995f;
+			const size_t instances = scene.Geometry.InstanceCount();
+			const glm::vec3 eye(uniforms.Eye), forward = glm::normalize(glm::vec3(uniforms.Forward));
+			const bool same = !Arriving(scene) &&
+							  instances <= picture.RateInstances + picture.RateInstances / 4 &&
+							  glm::distance(eye, glm::vec3(picture.RateEye)) < FAR_OFF &&
+							  glm::dot(forward, glm::vec3(picture.RateForward)) > TURNED;
+			if (!same) {
+				picture.Rate.Restart();
+				// What is still on its way was traced of the other thing.
+				picture.Timed.fill(0);
+				picture.RateInstances = instances;
+			}
+			// A slow turn is followed, and the rate with it.
+			picture.RateEye = glm::vec4(eye, 0.0f);
+			picture.RateForward = glm::vec4(forward, 0.0f);
+		}
+
+		uint32_t PiecesWaiting(const ReferencePicture &picture) {
+			uint32_t waiting = 0;
+			for (uint32_t slot = 0; slot < VulkanTimestamps::SLOTS; ++slot)
+				waiting += picture.Clock->Pending(slot) ? 1 : 0;
+			return waiting;
+		}
+
+		// Says once that a picture was given up.
+		void TellStopped(const ReferencePicture &picture, const RayScene &scene, const View &view) {
+			ENGINE_ERROR(
+				"reference picture of '{}' stopped: one tile of {} x {} pixels held the device for {:.1f} "
+				"ms, more "
+				"than the {:.0f} allowed. The scene holds {} instances and {} triangles, and its tree costs "
+				"{:.2f} "
+				"times what it did when built",
+				view.WorldName.IsValid() ? view.WorldName.Text() : "the world",
+				PathTiles::SIZE,
+				PathTiles::SIZE,
+				picture.Progress.LongestMilliseconds,
+				TraceRate::BRAKE,
+				scene.Geometry.InstanceCount(),
+				scene.Geometry.TriangleCount(),
+				scene.Geometry.InstanceTreeWear()
+			);
+		}
+
+		// Reads what past frames' tiles took.
+		void CollectRate(SDL_GPUDevice *device, ReferencePicture &picture, double most) {
+			if (picture.Clock == nullptr) {
+				picture.Clock = std::make_unique<VulkanTimestamps>();
+				(void)picture.Clock->Probe(device);
+			}
+			for (uint32_t slot = 0; slot < VulkanTimestamps::SLOTS; ++slot) {
+				double times[VulkanTimestamps::MARKS];
+				uint32_t count = 0;
+				if (!picture.Clock->Collect(slot, times, count)) continue;
+				const uint32_t traced = std::exchange(picture.Timed[slot], 0);
+				if (count < 2 || traced == 0) continue;
+				LearnRate(picture, VulkanTimestamps::Between(times, 0, 1) / 1e6, traced, most);
+			}
+		}
+
+		// The scene the picture is traced in, told what to hold.
+		RayScene &SceneOf(RendererAccess::Impl &state, const View &view) {
+			RayScene &scene = RaySceneFor(state, view, RayUse::Reference);
+			scene.MeetGround(REFERENCE_GROUND);
+			const core::Vector3 eye = view.SeenFrom().Position;
+			scene.GrowPlants({eye.X, eye.Y, eye.Z});
+			return scene;
 		}
 
 		// The sample count at which the noise is measured next.
@@ -233,6 +251,23 @@ namespace engine::render {
 					progress.Noise <= settings.NoiseTarget);
 		}
 
+		// Says what a picture cost. A heavy one is told by its samples, a harmful one by its
+		// longest piece.
+		void Tell(const ReferencePicture &picture) {
+			const ReferenceState &progress = picture.Progress;
+			if (picture.SpentTiles == 0) return;
+			ENGINE_INFO(
+				"reference picture {} x {}: {} samples and {} tiles, {:.3f} ms a sample, longest piece "
+				"{:.2f} ms",
+				picture.Width,
+				picture.Height,
+				progress.Samples,
+				progress.Tiles,
+				progress.SampleMilliseconds,
+				progress.LongestMilliseconds
+			);
+		}
+
 		ReferenceSettings Bounded(ReferenceSettings settings) {
 			settings.SamplesPerFrame =
 				std::clamp(settings.SamplesPerFrame, 1u, MAXIMUM_REFERENCE_SAMPLES_PER_FRAME);
@@ -240,28 +275,22 @@ namespace engine::render {
 			settings.SampleTarget = std::clamp(settings.SampleTarget, 1u, MAXIMUM_REFERENCE_SAMPLES);
 			if (!std::isfinite(settings.NoiseTarget) || settings.NoiseTarget < 0.0f)
 				settings.NoiseTarget = 0.0f;
+			settings.MostMilliseconds =
+				std::isfinite(settings.MostMilliseconds)
+					? std::clamp(settings.MostMilliseconds, 0.001f, float(TraceRate::BRAKE))
+					: ReferenceSettings{}.MostMilliseconds;
 			return settings;
 		}
 
-		// Measures the sky image's brightness for `path-trace.comp` to aim by.
-		void RecordShares(
-			RayTraceState &rays, SDL_GPUCommandBuffer *command, SDL_GPUTexture *sky, SDL_GPUBuffer *shares
-		) {
-			for (const uint32_t whole : {0u, 1u}) {
-				SDL_GPUStorageBufferReadWriteBinding write{};
-				write.buffer = shares;
-				SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(command, nullptr, 0, &write, 1);
-				SDL_BindGPUComputePipeline(pass, rays.SharesPipeline);
-				const SDL_GPUTextureSamplerBinding image{sky, rays.Sampler};
-				SDL_BindGPUComputeSamplers(pass, 0, &image, 1);
-				const glm::uvec4 values(whole, 0u, 0u, 0u);
-				SDL_PushGPUComputeUniformData(command, 0, &values, sizeof(values));
-				SDL_DispatchGPUCompute(pass, 1, whole != 0 ? 1 : SHARES_DOWN, 1);
-				SDL_EndGPUComputePass(pass);
-			}
+		void DispatchTiles(SDL_GPUCommandBuffer *command, SDL_GPUComputePass *pass, const PathTiles &tiles) {
+			SDL_PushGPUComputeUniformData(command, 1, &tiles, sizeof(tiles));
+			const uint32_t across = std::min(tiles.Count, PathTiles::ACROSS);
+			SDL_DispatchGPUCompute(
+				pass, across, (tiles.Count + PathTiles::ACROSS - 1) / PathTiles::ACROSS, 1
+			);
 		}
 
-		// Traces `uniforms.Counts.x` more samples into the sums.
+		// Traces `uniforms.Counts.x` more samples of the tiles in `tiles` into the sums.
 		void RecordTrace(
 			RendererAccess::Impl &state,
 			RayTraceState &rays,
@@ -269,7 +298,8 @@ namespace engine::render {
 			const ReferencePicture &picture,
 			SDL_GPUCommandBuffer *command,
 			SDL_GPUTexture *sky,
-			const TraceUniforms &uniforms
+			const TraceUniforms &uniforms,
+			const PathTiles &tiles
 		) {
 			SDL_GPUStorageBufferReadWriteBinding write{};
 			write.buffer = picture.Sums;
@@ -285,14 +315,45 @@ namespace engine::render {
 			SDL_GPUBuffer *const lights[] = {scene.LightRows.Handle, picture.Shares};
 			SDL_BindGPUComputeStorageBuffers(pass, 6, lights, uint32_t(std::size(lights)));
 			SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
-			SDL_DispatchGPUCompute(pass, (uniforms.Size.x + 7) / 8, (uniforms.Size.y + 7) / 8, 1);
+			DispatchTiles(command, pass, tiles);
 			SDL_EndGPUComputePass(pass);
 		}
 
-		void CountScene(TraceUniforms &uniforms, const RayScene &scene, const ReferenceSettings &settings) {
-			uniforms.Size.w = settings.Seed;
-			uniforms.Counts = {0u, settings.Bounces, scene.LightCount, scene.EmitterCount};
-			uniforms.Values.x = scene.EmitterPower;
+		// Traces `units` tiles, one sample each, in as few dispatches as that takes, and
+		// stops at `target` whole samples. Returns how many there were left to trace.
+		uint32_t RecordTiles(
+			RendererAccess::Impl &state,
+			RayTraceState &rays,
+			const RayScene &scene,
+			ReferencePicture &picture,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUTexture *sky,
+			TraceUniforms &uniforms,
+			uint64_t units,
+			uint32_t target,
+			uint32_t &dispatches
+		) {
+			ReferenceState &progress = picture.Progress;
+			PathTiles tiles = PathTiles::Of(uniforms.Size.x, uniforms.Size.y);
+			uint32_t traced = 0;
+			while (units > 0 && progress.Samples < target) {
+				uniforms.Counts.x = 1;
+				tiles.First = progress.Tiles;
+				tiles.Count = uint32_t(std::min<uint64_t>(units, tiles.All - progress.Tiles));
+				if (tiles.Count == tiles.All)
+					uniforms.Counts.x =
+						uint32_t(std::min<uint64_t>(units / tiles.All, target - progress.Samples));
+				uniforms.Size.z = progress.Samples;
+				RecordTrace(state, rays, scene, picture, command, sky, uniforms, tiles);
+				++dispatches;
+				units -= uint64_t(tiles.Count) * uniforms.Counts.x;
+				traced += tiles.Count * uniforms.Counts.x;
+				progress.Tiles += tiles.Count;
+				if (progress.Tiles < tiles.All) continue;
+				progress.Tiles = 0;
+				progress.Samples += uniforms.Counts.x;
+			}
+			return traced;
 		}
 
 		// Takes a measurement that has arrived, or sends for one a past frame made.
@@ -325,6 +386,39 @@ namespace engine::render {
 		}
 	}
 
+	PathTiles PathTiles::Of(uint32_t width, uint32_t height) {
+		PathTiles tiles;
+		tiles.Across = (width + SIZE - 1) / SIZE;
+		const uint32_t down = (height + SIZE - 1) / SIZE;
+		tiles.All = tiles.Across * down;
+		// About a third of the picture down and two thirds across each time, but no more
+		// than the shader can multiply, and a step that meets every tile.
+		const uint32_t most = UINT32_MAX / tiles.All;
+		const uint64_t wanted =
+			uint64_t(double(down) * 0.382) * tiles.Across + uint64_t(tiles.Across * 0.618);
+		uint32_t step = uint32_t(std::clamp<uint64_t>(wanted, 1, std::min(tiles.All, most)));
+		while (std::gcd(step, tiles.All) != 1)
+			--step;
+		tiles.Step = step;
+		return tiles;
+	}
+
+	void TraceRate::Learn(double milliseconds, uint32_t traced, double most) {
+		if (traced == 0) return;
+		const double fit = most / std::max(milliseconds, 1e-4);
+		if (milliseconds > BRAKE) {
+			// Once a tile was quick here, another program may have had the device meanwhile.
+			Stopped = Stopped || (traced == 1 && Proven == 0);
+			Proven = 0;
+			Tiles = std::max(uint32_t(double(traced) * std::min(fit, 0.5)), 1u);
+			return;
+		}
+		Proven = std::max(Proven, traced);
+		// Between seven tenths and all of the time is well.
+		const double grown = fit < 1.0 ? fit : fit < 1.4 ? 1.0 : std::min(0.8 * fit, 4.0);
+		Tiles = uint32_t(std::clamp(std::ceil(double(traced) * grown), 1.0, double(1u << 30)));
+	}
+
 	bool RecordReference(
 		RendererAccess::Impl &state,
 		const View &view,
@@ -336,44 +430,72 @@ namespace engine::render {
 		const ReferenceSettings settings = Bounded(asked);
 		RayTraceState &rays = RaysOf(state);
 		ReferencePicture &picture = PictureFor(state, view.Slot, frame.Node);
-		picture.Progress.Phase = ReferencePhase::Unavailable;
+		const bool lifted = state.Pace.Lifted();
+		const ReferencePhase was = std::exchange(picture.Progress.Phase, ReferencePhase::Unavailable);
 		TraceUniforms uniforms;
-		if (frame.Output == nullptr || !Describe(view, frame.Width, frame.Height, uniforms) ||
+		if (frame.Output == nullptr || !DescribeTrace(view, frame.Width, frame.Height, uniforms) ||
 			!LoadPipelines(state, rays) ||
 			!SizePicture(state.Device, picture, uniforms.Size.x, uniforms.Size.y))
 			return false;
-		RayScene &scene = RaySceneFor(state, view);
+		RayScene &scene = SceneOf(state, view);
 		scene.Sync(state, view, {});
 		if (!scene.Upload(state, frame.Command)) return false;
+		scene.AskMeans(state, frame.Command);
 
-		const uint64_t sky = SkySignatureOf(state, frame);
+		const uint64_t sky = SkySignatureOf(state, frame.Command, frame.Environment);
 		uniforms.Outdoor.w = frame.Environment != nullptr ? 1.0f : 0.0f;
 		Match(picture, uniforms, scene, settings, sky);
+		MatchRate(picture, uniforms, scene);
+		CollectRate(state.Device, picture, double(settings.MostMilliseconds));
 		CollectNoise(state.Device, picture);
 		if (frame.Environment != nullptr && picture.SkySignature != sky) {
-			RecordShares(rays, frame.Command, frame.Environment, picture.Shares);
+			RecordSkyShares(rays, frame.Command, frame.Environment, picture.Shares);
 			dispatches += 2;
 		}
 		picture.SkySignature = sky;
 
 		ReferenceState &progress = picture.Progress;
 		const uint32_t measure = NextMeasure(progress, settings.SampleTarget);
-		uint32_t samples = 0;
-		if (!Converged(progress, settings)) {
-			samples = std::min(settings.SamplesPerFrame, settings.SampleTarget - progress.Samples);
+		uint32_t target = progress.Samples;
+		const bool arriving = Arriving(scene);
+		if (!arriving && !picture.Rate.Stopped && !Converged(progress, settings)) {
 			// Stops at each measurement, and stays there while its answer decides.
 			if (progress.Samples < measure)
-				samples = std::min(samples, measure - progress.Samples);
-			else if (settings.NoiseTarget > 0.0f)
-				samples = 0;
+				target = measure;
+			else if (settings.NoiseTarget <= 0.0f)
+				target = settings.SampleTarget;
 		}
-		if (samples > 0) {
-			CountScene(uniforms, scene, settings);
-			uniforms.Size.z = progress.Samples;
-			uniforms.Counts.x = samples;
-			RecordTrace(state, rays, scene, picture, frame.Command, frame.Environment, uniforms);
-			progress.Samples += samples;
-			++dispatches;
+		const PathTiles order = PathTiles::Of(uniforms.Size.x, uniforms.Size.y);
+		if (target > progress.Samples) {
+			uint64_t units = uint64_t(order.All) * settings.SamplesPerFrame;
+			const bool timed = picture.Clock->Ready();
+			if (!lifted) units = std::min<uint64_t>(units, timed ? picture.Rate.Tiles : UNTIMED_TILES);
+			if (!lifted && timed && !picture.Rate.Ready(PiecesWaiting(picture))) units = 0;
+			const uint32_t slot =
+				units > 0 ? picture.Clock->Begin(frame.Command) : uint32_t(VulkanTimestamps::NO_SLOT);
+			if (slot != VulkanTimestamps::NO_SLOT)
+				(void)picture.Clock->Mark(frame.Command);
+			else if (!lifted && timed)
+				// Nothing goes unmeasured.
+				units = 0;
+			CountTraceLights(uniforms, scene, settings.Bounces, settings.Seed);
+			const uint32_t traced = RecordTiles(
+				state,
+				rays,
+				scene,
+				picture,
+				frame.Command,
+				frame.Environment,
+				uniforms,
+				units,
+				target,
+				dispatches
+			);
+			if (slot != VulkanTimestamps::NO_SLOT) {
+				(void)picture.Clock->Mark(frame.Command);
+				picture.Clock->Submitted(slot);
+				picture.Timed[slot] = traced;
+			}
 		}
 
 		const bool measuring =
@@ -403,13 +525,29 @@ namespace engine::render {
 			{uniforms.Size.x, uniforms.Size.y, progress.Samples, measuring ? 1u : 0u}, glm::vec4(DARKEST)
 		};
 		SDL_PushGPUComputeUniformData(frame.Command, 0, &resolve, sizeof(resolve));
-		SDL_DispatchGPUCompute(pass, (uniforms.Size.x + 7) / 8, (uniforms.Size.y + 7) / 8, 1);
+		PathTiles whole = order;
+		whole.Count = whole.All;
+		whole.Ahead = progress.Tiles;
+		DispatchTiles(frame.Command, pass, whole);
 		SDL_EndGPUComputePass(pass);
 		++dispatches;
 
-		progress.Phase = scene.Working()				 ? ReferencePhase::Building
-						 : Converged(progress, settings) ? ReferencePhase::Converged
-														 : ReferencePhase::Accumulating;
+		progress.Phase = Converged(progress, settings) && !arriving ? ReferencePhase::Converged
+						 : picture.Rate.Stopped						? ReferencePhase::Stopped
+						 : arriving									? ReferencePhase::Building
+																	: ReferencePhase::Accumulating;
+		if (progress.Phase == ReferencePhase::Stopped && was != ReferencePhase::Stopped)
+			TellStopped(picture, scene, view);
+		if (was == ReferencePhase::Building && !arriving)
+			ENGINE_INFO(
+				"reference picture: the scene has arrived with {} instances and {} triangles, its tree at "
+				"{:.2f} "
+				"times its cost when built",
+				scene.Geometry.InstanceCount(),
+				scene.Geometry.TriangleCount(),
+				scene.Geometry.InstanceTreeWear()
+			);
+		if (progress.Phase == ReferencePhase::Converged && was != ReferencePhase::Converged) Tell(picture);
 		return true;
 	}
 
@@ -432,21 +570,30 @@ namespace engine::render {
 		ReferenceState &progress = picture.Progress;
 		progress.Phase = ReferencePhase::Unavailable;
 		TraceUniforms uniforms;
-		if (!Describe(view, view.Target->Width, view.Target->Height, uniforms) ||
+		if (!DescribeTrace(view, view.Target->Width, view.Target->Height, uniforms) ||
 			!LoadPipelines(*State, rays) || !SizePicture(device, picture, uniforms.Size.x, uniforms.Size.y))
 			return false;
-		RayScene &scene = RaySceneFor(*State, view);
+		RayScene &scene = SceneOf(*State, view);
 		scene.Settle(*State, view);
 
 		const uint32_t bytes = uniforms.Size.x * uniforms.Size.y * 16;
 		SDL_GPUTransferBuffer *const readback = Transfer(device, bytes, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
 		if (readback == nullptr) return false;
 		const uint64_t pixels = uint64_t(uniforms.Size.x) * uniforms.Size.y;
-		const uint32_t most = uint32_t(std::clamp<uint64_t>(MOST_PATHS / pixels, 1, 4096));
+		const uint32_t tiles = PathTiles::Of(uniforms.Size.x, uniforms.Size.y).All;
+		// Whole samples, or as many tiles as the last submissions show there is time for.
+		const uint64_t most = uint64_t(tiles) * std::clamp<uint64_t>(MOST_PATHS / pixels, 1, 4096);
+		const double budget = double(settings.MostMilliseconds);
+		const bool lifted = State->Pace.Lifted();
+		if (picture.Rate.Stopped && !lifted) return false;
+		if (picture.Clock == nullptr) {
+			picture.Clock = std::make_unique<VulkanTimestamps>();
+			(void)picture.Clock->Probe(device);
+		}
 		SDL_GPUFence *fence = nullptr;
 		bool sound = true;
-		uint32_t left = 0;
-		for (bool first = true; sound && (first || left > 0); first = false) {
+		uint32_t target = 0, dispatches = 0;
+		for (bool first = true; sound && (first || progress.Samples < target); first = false) {
 			SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(device);
 			if (command == nullptr) {
 				sound = false;
@@ -456,17 +603,32 @@ namespace engine::render {
 				// Textures are scaled into the scene here, which may start it again.
 				sound = scene.Upload(*State, command);
 				Match(picture, uniforms, scene, settings, 1);
-				CountScene(uniforms, scene, settings);
-				left = std::min(samples, MAXIMUM_REFERENCE_SAMPLES - progress.Samples);
+				MatchRate(picture, uniforms, scene);
+				CountTraceLights(uniforms, scene, settings.Bounces, settings.Seed);
+				target = progress.Samples + std::min(samples, MAXIMUM_REFERENCE_SAMPLES - progress.Samples);
 			}
-			if (sound && left > 0) {
-				uniforms.Size.z = progress.Samples;
-				uniforms.Counts.x = std::min(left, most);
-				RecordTrace(*State, rays, scene, picture, command, nullptr, uniforms);
-				progress.Samples += uniforms.Counts.x;
-				left -= uniforms.Counts.x;
+			uint32_t traced = 0;
+			const uint32_t slot = picture.Clock->Begin(command);
+			if (slot != VulkanTimestamps::NO_SLOT) (void)picture.Clock->Mark(command);
+			if (sound && progress.Samples < target)
+				traced = RecordTiles(
+					*State,
+					rays,
+					scene,
+					picture,
+					command,
+					nullptr,
+					uniforms,
+					lifted ? most : std::min<uint64_t>(most, picture.Rate.Tiles),
+					target,
+					dispatches
+				);
+			if (slot != VulkanTimestamps::NO_SLOT) {
+				(void)picture.Clock->Mark(command);
+				picture.Clock->Submitted(slot);
+				picture.Timed[slot] = traced;
 			}
-			if (sound && left == 0) {
+			if (sound && progress.Samples >= target) {
 				SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
 				const SDL_GPUBufferRegion source{picture.Sums, 0, bytes};
 				const SDL_GPUTransferBufferLocation into{readback, 0};
@@ -479,8 +641,23 @@ namespace engine::render {
 				break;
 			}
 			// One at a time, so a long trace leaves the device room for others.
+			const uint64_t from = SDL_GetTicksNS();
 			gpu::WaitForFences(device, true, &fence, 1, "path tracer readback");
 			SDL_ReleaseGPUFence(device, fence);
+			if (traced == 0) continue;
+			const uint64_t took = SDL_GetTicksNS() - from;
+			if (slot != VulkanTimestamps::NO_SLOT)
+				CollectRate(device, picture, budget);
+			else
+				LearnRate(picture, double(took) / 1e6, traced, budget);
+			if (lifted) continue;
+			if (picture.Rate.Stopped) {
+				TellStopped(picture, scene, view);
+				progress.Phase = ReferencePhase::Stopped;
+				gpu::ReleaseTransferBuffer(device, readback);
+				return false;
+			}
+			if (progress.Samples < target) SDL_DelayNS(took / 4);
 		}
 		const auto *sums =
 			sound ? static_cast<const glm::vec4 *>(SDL_MapGPUTransferBuffer(device, readback, false))
@@ -537,11 +714,13 @@ namespace engine::render {
 	}
 
 	void ReleasePicture(SDL_GPUDevice *device, ReferencePicture &picture) {
+		if (picture.Progress.Phase != ReferencePhase::Converged) Tell(picture);
 		if (picture.Fence != nullptr) SDL_ReleaseGPUFence(device, picture.Fence);
 		for (SDL_GPUBuffer *buffer : {picture.Sums, picture.Shares, picture.Noise})
 			if (buffer != nullptr) gpu::ReleaseBuffer(device, buffer);
 		for (SDL_GPUTransferBuffer *buffer : {picture.Cleared, picture.Readback})
 			if (buffer != nullptr) gpu::ReleaseTransferBuffer(device, buffer);
+		if (picture.Clock != nullptr) picture.Clock->Shutdown();
 		picture = {};
 	}
 }

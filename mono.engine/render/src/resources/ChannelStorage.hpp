@@ -12,6 +12,8 @@
 
 #include <SDL3/SDL_gpu.h>
 
+#include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -24,6 +26,23 @@ namespace engine::render {
 		uint32_t BytesPerPixel = 0;
 		// Four plain channels when the format stores four.
 		core::ChannelLayout Layout;
+		// Set instead of `BytesPerPixel` for a format of four by four blocks.
+		uint32_t BytesPerBlock = 0;
+
+		// What one level takes on the device.
+		uint64_t LevelBytes(uint32_t width, uint32_t height) const {
+			if (BytesPerBlock != 0)
+				return (uint64_t{width} + 3) / 4 * ((uint64_t{height} + 3) / 4) * BytesPerBlock;
+			return uint64_t{width} * height * BytesPerPixel;
+		}
+
+		// What the first `levels` levels take together.
+		uint64_t ChainBytes(uint32_t width, uint32_t height, uint32_t levels) const {
+			uint64_t bytes = 0;
+			for (uint32_t level = 0; level < levels; ++level)
+				bytes += LevelBytes(assets::MipExtent(width, level), assets::MipExtent(height, level));
+			return bytes;
+		}
 
 		bool operator==(const ChannelStorage &) const = default;
 
@@ -41,6 +60,13 @@ namespace engine::render {
 			return packed;
 		}
 	};
+
+	// How many levels `SDL_GenerateMipmapsForGPUTexture` fills. It halves both sides without
+	// stopping at one, so past the level where the short side is one it writes nothing, and a
+	// sampler would read what the memory held before.
+	inline uint32_t GeneratedLevels(uint32_t width, uint32_t height) {
+		return std::max(1u, static_cast<uint32_t>(std::bit_width(std::min(width, height))));
+	}
 
 	// The smallest storage for an image of `layout` that would otherwise use `full`.
 	//

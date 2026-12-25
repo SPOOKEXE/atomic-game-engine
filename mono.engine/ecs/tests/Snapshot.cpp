@@ -805,6 +805,55 @@ TEST_CASE("snapshot names retain old views and preserve load failure semantics",
 	CHECK(original == "original name");
 }
 
+TEST_CASE(
+	"an authoritative snapshot reports what it brings, moves and takes in the tree",
+	"[ecs][snapshot][changes]"
+) {
+	const auto instance = engine::ecs::Classes::RegisterInstanceRoot();
+	Store authority("authority");
+	const Entity here = authority.CreateInstance(instance, "Here");
+	const Entity there = authority.CreateInstance(instance, "There");
+	const Entity still = authority.CreateInstance(instance, "Still");
+	const Entity moving = authority.CreateInstance(instance, "Moving");
+	const Entity going = authority.CreateInstance(instance, "Going");
+	for (const Entity child : {still, moving, going})
+		REQUIRE(authority.SetParent(child, here));
+
+	Store receiver("receiver");
+	receiver.ObserveTree();
+	const auto applied = [&] {
+		ByteWriter writer;
+		REQUIRE(authority.Save(writer));
+		ByteReader reader(writer.Bytes());
+		REQUIRE(receiver.Apply(reader, engine::ecs::ApplyMode::Authoritative));
+		std::vector<engine::ecs::TreeChange> changes;
+		receiver.TakeTreeChanges(changes);
+		return changes;
+	};
+	const auto told =
+		[](const std::vector<engine::ecs::TreeChange> &changes, Entity which, Entity from, Entity to) {
+			return std::count_if(changes.begin(), changes.end(), [&](const auto &change) {
+				return change.Instance == which && change.From == from && change.To == to;
+			});
+		};
+
+	const auto first = applied();
+	for (const Entity child : {still, moving, going})
+		CHECK(told(first, child, NULL_ENTITY, here) == 1);
+	CHECK(applied().empty());
+
+	const Entity coming = authority.CreateInstance(instance, "Coming");
+	REQUIRE(authority.SetParent(coming, there));
+	REQUIRE(authority.SetParent(moving, there));
+	authority.DestroyInstance(going);
+	const auto second = applied();
+	CHECK(second.size() == 3);
+	CHECK(told(second, coming, NULL_ENTITY, there) == 1);
+	CHECK(told(second, moving, here, there) == 1);
+	CHECK(told(second, going, here, NULL_ENTITY) == 1);
+	CHECK(applied().empty());
+}
+
 TEST_CASE("a tree survives a snapshot, links and order and all", "[ecs]") {
 	// **The guard on `ecs.Hierarchy` having a wire format.** Replication sends
 	// only the parent handle and the far side rebuilds its own child lists from

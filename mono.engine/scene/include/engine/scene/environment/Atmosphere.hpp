@@ -266,11 +266,14 @@ namespace engine::scene {
 		ecs::Entity Source;
 	};
 
-	// Sun shadows cast by a cloud body, authored on a `CloudShadows` child of
-	// the drawn cloud. Present, it replaces the shadow settings of the weather
-	// the cloud draws; with `Enabled` false the clouds cast no shadow. Absent,
-	// the weather's own shadow settings apply, or these defaults when the cloud
-	// draws no weather.
+	// Sun shadows cast by a cloud body. A `CloudCompute` gets this row when one of
+	// its shadow properties is first written. Present, it replaces the shadow
+	// settings of the weather the cloud draws; with `Enabled` false the clouds
+	// cast no shadow. Absent, the weather's own settings apply, or these defaults
+	// when the cloud draws no weather.
+	//
+	// It was an instance of its own once, a child of the cloud. That class loads
+	// still; see `FoldCloudShadows`.
 	//
 	// @since v0.26
 	struct CloudShadows {
@@ -283,6 +286,8 @@ namespace engine::scene {
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
 		uint8_t Reserved[3] = {};
+
+		bool operator==(const CloudShadows &) const = default;
 	};
 
 	// Extra scattering controls carried by an `AtmosphereProcedural` instance.
@@ -388,6 +393,21 @@ namespace engine::scene {
 	// @param store The world.
 	// @return The selected authored environment, clamped into range.
 	Environment EnvironmentOf(const ecs::Store &store);
+
+	// The nearest settings that mean something: what a file, a peer or a script gave may
+	// be out of range or no number at all, and a value that is none becomes the default.
+	CloudShadows Clamped(CloudShadows shadows);
+
+	// Copies the settings of a retired `CloudShadows` instance onto the cloud it hangs
+	// under, where they are read. A document is folded as it loads, and the instance
+	// goes.
+	//
+	// @param shadows The retired instance.
+	// @return Whether it hangs under a cloud.
+	bool FoldCloudShadows(ecs::Store &store, ecs::Entity shadows);
+
+	// `FoldCloudShadows` for each instance a script made and may still write.
+	void FoldCloudShadows(ecs::Store &store);
 
 	// The `Atmosphere` class id, registering the scene tree on first call.
 	//

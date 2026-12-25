@@ -1,12 +1,14 @@
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/Manifest.hpp>
+#include <engine/assets/WorkLog.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
 #include <cdn/Service.hpp>
+#include <cdn/WorkPage.hpp>
 #include <fstream>
 #include <span>
 #include <string>
@@ -29,6 +31,9 @@ namespace cdn {
 		namespace http = engine::net::http;
 		using engine::assets::ChunkStore;
 		using engine::assets::ContentHash;
+		using engine::assets::WorkLog;
+		using engine::assets::WorkScope;
+		using engine::assets::WorkStage;
 
 		std::vector<std::byte> AsBytes(std::string_view text) {
 			return {
@@ -102,7 +107,8 @@ namespace cdn {
 				const ServiceSettings &settings
 			)
 				: Serving(origin), Store(std::move(store)), Listener(std::move(listener)),
-				  Writes(settings.Ingest), Listing(settings.Catalogue), Enumerates(settings.Lists()) {
+				  Writes(settings.Ingest), Listing(settings.Catalogue), Enumerates(settings.Lists()),
+				  SharesWork(settings.SharesWork()) {
 				// Read once at start-up rather than per request. The published
 				// file is the bytes that were signed, so serving it verbatim is
 				// what lets a client verify what the publisher actually signed
@@ -166,6 +172,9 @@ namespace cdn {
 				// unauthenticated caller that something answers near that word.
 				if (request.Target == "/catalogue" || request.Target.starts_with("/catalogue/")) {
 					return CatalogueOf(request);
+				}
+				if (request.Target == "/work" || request.Target.starts_with("/work/")) {
+					return WorkOf(request);
 				}
 				if (request.Target.starts_with("/ingest/")) {
 					return IngestOf(request);
@@ -256,7 +265,7 @@ namespace cdn {
 					return Refuse(http::Status::NotFound);
 				}
 
-				const std::optional<uint64_t> cursor = CatalogueCursor(request.Target);
+				const std::optional<uint64_t> cursor = CursorAfter("/catalogue", request.Target);
 				if (!cursor) {
 					++Tally.Rejected;
 					return Refuse(http::Status::BadRequest);
@@ -320,15 +329,48 @@ namespace cdn {
 				return Body(encoded, request, std::move(response));
 			}
 
-			// The offset a listing page starts at.
+			// `GET` and `HEAD` at `/work`, and at `/work/<cursor>`.
+			//
+			// What each piece of work cost, newer than the cursor. Refused on the
+			// same terms as a listing, because it names assets. Reading it is not
+			// itself recorded, or watching an origin would fill its record.
+			http::Response WorkOf(const http::Request &request) {
+				if (!SharesWork) {
+					++Tally.WorkRefused;
+					return Refuse(http::Status::NotFound);
+				}
+				if (!SameSecret(request.Find("x-atomic-ingest").value_or(std::string_view{}), Writes.Key)) {
+					++Tally.WorkRefused;
+					return Refuse(http::Status::Forbidden);
+				}
+				if (request.Verb != http::Method::Get && request.Verb != http::Method::Head) {
+					++Tally.Rejected;
+					return Refuse(http::Status::NotFound);
+				}
+				const std::optional<uint64_t> cursor = CursorAfter("/work", request.Target);
+				if (!cursor) {
+					++Tally.Rejected;
+					return Refuse(http::Status::BadRequest);
+				}
+
+				++Tally.WorkPages;
+				WorkLog::Process().ReadMemory();
+				http::Response response;
+				response.Code = http::Status::Ok;
+				response.Set("content-type", "text/plain");
+				response.Body = AsBytes(WriteWorkPage(WorkLog::Process().Read(*cursor, WORK_PAGE_ENTRIES)));
+				return response;
+			}
+
+			// Where a paged route continues from.
 			//
 			// Decimal digits or nothing at all: a cursor is this origin's own
 			// number handed back to it, so anything else is a caller that made
 			// one up rather than a caller that has to be understood.
 			//
 			// @return The offset, or nothing when the target is not one.
-			static std::optional<uint64_t> CatalogueCursor(std::string_view target) {
-				const std::string_view rest = target.substr(std::string_view("/catalogue").size());
+			static std::optional<uint64_t> CursorAfter(std::string_view route, std::string_view target) {
+				const std::string_view rest = target.substr(route.size());
 				if (rest.empty()) {
 					return uint64_t{0};
 				}
@@ -435,6 +477,9 @@ namespace cdn {
 					return Refuse(http::Status::BadRequest);
 				}
 
+				// An upload has no name yet but its address.
+				WorkScope work(named->ToHex() + *suffix, WorkStage::Hash);
+				work.In(request.Body.size());
 				const ContentHash actual = engine::assets::Hasher::Of(request.Body);
 				if (!(actual == *named)) {
 					// **The check that lets the key be a shared secret.** Bytes
@@ -551,6 +596,9 @@ namespace cdn {
 					++Tally.Refused;
 					return Refuse(http::Status::Forbidden);
 				}
+				// After the gate, so that nobody without a grant writes a name here.
+				// Admitted means published, so there is a publication to ask.
+				WorkScope work(Serving.Current()->NameOf(*bundle), WorkStage::Serve);
 
 				// Prepared inline. CPU work with a known end, which is what
 				// `Origin::Pump` is for - and the payload is resolved before
@@ -577,6 +625,7 @@ namespace cdn {
 				response = Body(*frame, request, std::move(response));
 				// What this answer carries, which for a range is not the frame.
 				Tally.ServedBytes += response.Body.size();
+				work.Out(response.Body.size());
 				return response;
 			}
 
@@ -659,6 +708,7 @@ namespace cdn {
 			// is a second place for the two halves of "on, and keyed" to
 			// disagree.
 			bool Enumerates = false;
+			bool SharesWork = false;
 
 			std::optional<std::vector<std::byte>> Published;
 			std::optional<std::vector<std::byte>> Codebook;
@@ -682,6 +732,10 @@ namespace cdn {
 		// and leaves `Inbox` empty - `IngestSettings::Accepts` needs both, so
 		// that origin still refuses every write.
 		return Catalogue.Enabled && !Ingest.Key.empty();
+	}
+
+	bool ServiceSettings::SharesWork() const {
+		return ShareWork && !Ingest.Key.empty();
 	}
 
 	std::unique_ptr<Service> Serve(Origin &origin, ChunkStore store, const ServiceSettings &settings) {
@@ -733,6 +787,12 @@ namespace cdn {
 			);
 		} else if (settings.Catalogue.Enabled) {
 			ENGINE_WARN("cdn: /catalogue is switched on and has no key to admit it - it stays closed");
+		}
+
+		if (settings.SharesWork()) {
+			ENGINE_INFO("cdn: answering what processing cost at /work, against the ingest key");
+		} else if (settings.ShareWork) {
+			ENGINE_WARN("cdn: /work is switched on and has no key to admit it - it stays closed");
 		}
 
 		ENGINE_INFO("cdn: serving on {}", listener->Local().Text());

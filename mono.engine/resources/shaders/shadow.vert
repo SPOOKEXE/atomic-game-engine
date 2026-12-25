@@ -35,20 +35,21 @@ void main() {
 	if (InstanceDeformed(InstanceSkinWord()))
 		deformed = LoadDeformedVertex(uint(gl_VertexIndex), meshPosition, meshNormal, channels);
 	if (!deformed) ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
-	vec4 world = vec4(
-		InstanceWorldPosition(rotation, InstanceScale(instance), InstancePosition(instance), meshPosition),
-		1.0
-	);
+	vec3 position = InstancePosition(instance);
+	vec3 offset = InstanceVertexOffset(rotation, InstanceScale(instance), meshPosition);
+	vec3 world = offset + position;
 
 	outTexCoord = inTexCoord;
 #ifdef AUTHORED_VERTEX
 	// The colour pass's displacement, so the shadow follows the surface.
 	if (!deformed) LoadEditableAttributes(uint(gl_VertexIndex), channels);
 	vec3 normal = InstanceWorldNormal(rotation, InstanceScale(instance), meshNormal);
-	EngineAuthoredVertex(world.xyz, normal, outTexCoord, channels, InstancePosition(instance), rotation);
+	vec3 still = world;
+	EngineAuthoredVertex(world, normal, outTexCoord, channels, position, rotation);
+	offset += world - still;
 #endif
-	outWorldPosition = world.xyz;
+	outWorldPosition = world;
 	outAppearance = InstanceAppearance(instance);
 	outInstanceAlpha = InstanceColour(instance).a;
-	gl_Position = CasterPosition(world.xyz, InstancePosition(instance));
+	gl_Position = CasterPosition(position, offset);
 }

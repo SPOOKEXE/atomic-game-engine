@@ -1,4 +1,5 @@
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/environment/LocalLight.hpp>
@@ -9,7 +10,11 @@
 
 namespace engine::scene {
 	LocalLightRejection ResolveLocalLight(
-		const ecs::Store &store, ecs::Entity entity, const Light &light, ResolvedLocalLight &resolved
+		const ecs::Store &store,
+		ecs::Entity entity,
+		const Light &light,
+		ResolvedLocalLight &resolved,
+		LightPlace place
 	) {
 		if (!light.Enabled) return LocalLightRejection::Disabled;
 		if (light.Brightness <= 0.0f) return LocalLightRejection::NonPositiveBrightness;
@@ -20,7 +25,9 @@ namespace engine::scene {
 		if (parent == ecs::NULL_ENTITY) return LocalLightRejection::MissingParent;
 
 		core::CFrame frame;
-		if (const auto *attachment = store.Get<Attachment>(parent))
+		if (place == LightPlace::AsDrawn) {
+			if (!DrawnParent(store, parent, frame)) return LocalLightRejection::ParentHasNoPlacement;
+		} else if (const auto *attachment = store.Get<Attachment>(parent))
 			frame = attachment->WorldFrame;
 		else if (const auto *transform = store.Get<Transform>(parent))
 			frame = transform->Frame;

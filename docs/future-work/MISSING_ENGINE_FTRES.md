@@ -433,35 +433,42 @@ Extend the existing compiler/library rather than adding another shader path.
 
 ### R04. Projected decals and mesh-particle effect authoring
 
-P2. Extension and planned: [VFX system](../system-plans/vfx-system.md). Face-bound
+P2. Built, with a graph editor still planned: [VFX system](../system-plans/vfx-system.md). Face-bound
 decals, tiled textures, particles, beams, trails, and GPU fields already exist.
 
-Add pooled world-projected decals with receiver layers, depth/normal fading,
-bounded lifetime, and PBR channels where supported. These support bullet holes,
-scorches, footprints, puddles, and MOBA area indicators. Extend effect authoring
-with mesh-particle outputs and coordinated events as separate useful slices.
+Projected decals are built: `ProjectedDecal` and its `Stamp` pool, with the rules
+for transparent receivers, mirrors, portals, moving parts and characters in the
+[guide](../engine/PROJECTED_DECALS.md). They were studied against Godot's
+[projected decals](https://docs.godotengine.org/en/stable/tutorials/3d/using_decals.html).
 
-First useful slice: repeated impacts on curved geometry with a hard pool limit;
-transparent receivers and portals have an explicit policy. Godot documents
-[projected decals](https://docs.godotengine.org/en/stable/tutorials/3d/using_decals.html);
-Unity's [VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
+Mesh particles and coordinated events are built: `ParticleEmitter.Mesh`, and
+`VisualEffect` with its `EffectEvent` rows and Studio's Effect Timeline. See
+[Effects](../engine/EFFECTS.md). `ParticleEmitter2D` does the same for the
+[interface](../engine/INTERFACE_PARTICLES.md).
+
+What remains is authoring by graph, which the plan describes. Unity's
+[VFX Graph](https://docs.unity3d.com/Packages/com.unity.visualeffectgraph@17.0/manual/index.html)
 is an authoring reference, not evidence that Atomic lacks GPU particles.
 
 ### R05. HLOD, impostors, and foliage authoring
 
-P2. Extension. Automatic mesh LOD, resident cluster pages, GPU selection, and
-occlusion already exist. The remaining workflow is aggregation and residency
-across large authored regions, plus vegetation authoring.
+P2. Extension. Foliage, its brush, impostors and proxies for unloaded cells are built:
 
-Generate region proxies, merged material atlases or impostors, foliage
-placements, and stable transitions. Keep distant visual proxies separate from
-collision, AI, and replication fidelity. Add wind and interaction only through
-the existing field inputs where they fit.
+- `FoliageField` draws plants by the hundred thousand with wind, culled on the GPU,
+  and Studio paints them. See [Foliage](../engine/FOLIAGE.md).
+- Bake proxies merges each streamed cell, and each block of 64, into one coarse mesh
+  with one picture that shows while the cells are not loaded. Collision, AI and
+  replication do not read it. See [HLOD](../engine/HLOD.md), which has the forest
+  and village measured: triangles, draws, memory and popping.
+- Past their simplest mesh, plants and parts with automatic LOD are drawn as one
+  square made on the device, which turns with the viewer. A mesh it does not look
+  like keeps its simplest level. See [Impostors](../engine/IMPOSTORS.md).
 
-First useful slice: a forest and village remain visible when their detailed
-cells are unloaded. Measure draw/instance work, residency, and visible popping.
-Unreal's [World Partition HLOD](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine)
-shows a distinct benefit beyond per-mesh triangle reduction.
+The comparison was Unreal's
+[World Partition HLOD](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition---hierarchical-level-of-detail-in-unreal-engine).
+
+What remains is a smaller proxy: it is about 1 MiB a cell without block compressed
+pictures.
 
 ### R06. View-driven mip residency before virtual texturing
 
@@ -475,6 +482,10 @@ bounded uploads, eviction, and prewarming. Begin with ordinary mip streaming.
 Introduce sparse tiled virtual textures only if terrain/material scale needs
 them and backend support justifies the added machinery.
 
+For the ground this was measured on 2026-12-23, and virtual texturing was not built.
+The numbers, and when to look again, are in
+[Terrain system plan](../system-plans/terrain-system.md#virtual-texturing-was-measured-and-not-built).
+
 Prove rapid travel through a textured town under a fixed GPU memory budget,
 including a second camera and a teleport. Inspect requested versus resident
 detail and upload spikes. References: Unity's [mipmap streaming](https://docs.unity3d.com/Manual/TextureStreaming.html)
@@ -482,20 +493,21 @@ and Unreal's [virtual texturing](https://dev.epicgames.com/documentation/en-us/u
 
 ### R07. Temporal upscaling and frame-budget quality control
 
-P2. Extension. Temporal AA, motion-vector features, history, reduced-size
-resources, and GPU measurements already provide parts of the foundation.
+P2. Upscaling is done; the frame-budget control is not.
 
-Add separate render/display resolutions, deliberate history invalidation,
-disocclusion handling, reactive treatment of transparent effects, and an
-upscaler adapter. Dynamic resolution needs a stable GPU-time controller and
-minimum quality bounds. Keep UI at display resolution and handle portal and
-multi-viewport histories independently.
+The `upscale` node splits a view into a drawn size and a shown size, with the
+engine's own temporal upscaler, FSR 1 or FSR 2.2.1. The `velocity` node gives it
+the motion of the camera and of parts that moved, posed or deformed. Each view
+keeps its own history, which starts over after a cut, a teleport or a resize.
+Translucent effects count as reactive, and the interface stays at display size.
+[RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
+errors, and why NVIDIA DLSS and Intel XeSS cannot run on SDL_GPU. The shipped
+frames `Raster Upscaled`, `Ray Traced Performance`, `Ray Traced Quality` and `Path
+Traced` all use it.
 
-First useful slice: moving foliage, thin geometry, particles, a camera cut,
-and a resize. Compare image sequences, latency, and frame time against native
-resolution. Unreal's [Temporal Super Resolution](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)
-documents this as a complete temporal workflow. No particular vendor upscaler
-or licensing arrangement is assumed here.
+Still missing: a controller that picks the scale from measured device time, with a
+smallest allowed quality. It needs a time that does not follow the card's power
+saving, which moves the same pass by up to fifteen times.
 
 ### R08. Real geometry ray queries and reference path tracing
 
@@ -515,13 +527,29 @@ same arrays and find the same hit.
 - `TraceReference` (`raytrace/PathTracer.hpp`) and the `reference-trace` node draw
   the reference picture: diffuse and GGX surfaces under the sun, point, spot,
   emissive and sky light. Emissive and sky light are sampled both from the light and
-  from the surface and weighed together. It starts again only when
+  from the surface and weighed together. Plants are in it leaf by leaf, in a scene that
+  lasts as long as the picture is drawn. It starts again only when
   something it shows changed, and stops at a noise or sample target that
   `ReferenceStateOf` reports. One seed gives one picture.
+- The reference is drawn in pieces, so that it never holds the device for long. A piece
+  is some of the picture's 8 by 8 tiles, scattered over it. The first piece is one tile,
+  and later ones grow while the device's own clocks say they stay under
+  `most-milliseconds` (4 by default, 15 at most). A piece over 15 ms makes the next one
+  smaller. When the smallest piece takes that long, the picture stops with an error that
+  names the time and the scene. However it is cut, a picture of as many samples is the
+  same to the bit. Nothing is traced while the scene is still arriving.
 - The `PathTracedRoom` demo shows an object behind the camera in a mirror, a shadow
   cast from outside the view and colour carried between walls. Tests hold each of
   these, a white furnace, the trees against brute force, and the picture against
   the rasteriser where light arrives straight.
+
+- The `ray-trace` and `path-trace` nodes (`raytrace/RayLighting.hpp`) use the same
+  trees and paths in real time. Four frames ship with the engine and are picked with
+  `Lighting.RenderingProfile`, `--rendering-profile` or Studio. What they trace is
+  thinned by distance and held to a budget of triangles, and foliage enters as boxes of
+  haze, which holds over 131,072 things on sixteen kilometres.
+  [RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
+  errors against the reference.
 
 `just ray-trace-bench 25`, Ryzen 9 9900X and RTX 4090, the fastest of 25 samples in
 each of two runs on a machine busy with other builds:
@@ -539,7 +567,9 @@ What it leaves out: portals, particles, fog, bending through glass, authored
 surface shaders, device-only deformers and parallax are not traced. It samples at
 most 64 local lights and 65,536 emissive triangles. Smooth normals lose a little
 energy at grazing angles. The rasteriser's highlights are not energy conserving,
-so only its diffuse light is comparable. A Nanite-like geometry system stays a
+so only its diffuse light is comparable. The real-time nodes light opaque surfaces
+alone, reuse no paths between pixels (ReSTIR), and do not see the shadows of clouds in
+`path-trace`. A Nanite-like geometry system stays a
 separate program: Unreal's
 [Nanite description](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
 includes hierarchical clusters, fine-grained streaming, and a specialised draw
@@ -586,20 +616,16 @@ and [characters/animation.md](../system-plans/characters/animation.md#animation-
 
 ### C03. Reusable graph assets, versioning, and live replacement
 
-P2. Extension. Typed documents, validation, execution, and graph editors already
-exist. A complete cross-asset subgraph/version/override workflow was not found.
+P2. Extension. Render graphs have it since v0.28: typed ports, parameters,
+versions with migrations, content revisions, published copies, errors at the
+source node, and replacement that keeps the last working frame. See
+[the render graph plan](../system-plans/render-graph.md#subgraphs-as-assets).
 
-Add reusable subgraphs with named typed ports, immutable asset revisions,
-instance parameters, migrations, diagnostics mapped to the source node, and
-transactional replacement. Define retained-state/history compatibility before
-swapping a live graph. Reuse existing document, validation, and editor
-infrastructure where compatible. Keep domain execution and timing rules
-explicit; audio, image baking, and frame scheduling need different contracts.
-
-First useful slice: two effects use one authored subgraph. Update it, show the
-affected instances, and reject an incompatible update without losing the
-previous working output. Do not turn this into a universal gameplay language
-before material/VFX/behaviour users establish their actual common needs.
+Material, image and audio graphs do not. Give them the same words once two of
+their users need one shared subgraph. Keep domain execution and timing rules
+explicit; audio, image baking, and frame scheduling need different contracts. Do
+not turn this into a universal gameplay language before material/VFX/behaviour
+users establish their actual common needs.
 
 ### C04. Physical GPU queue overlap and parallel recording
 

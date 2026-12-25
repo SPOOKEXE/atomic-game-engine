@@ -88,4 +88,13 @@ namespace engine::scene {
 
 		return snapped.size();
 	}
+
+	PictureAtTick::PictureAtTick(ecs::Store &store)
+		: World(store), FrameDelta(store.Time().FrameDelta), Alpha(store.Time().Alpha) {
+		World.SetFrame(FrameDelta, 1.0f);
+	}
+
+	PictureAtTick::~PictureAtTick() {
+		World.SetFrame(FrameDelta, Alpha);
+	}
 }

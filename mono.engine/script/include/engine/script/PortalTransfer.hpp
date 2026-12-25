@@ -67,6 +67,11 @@ namespace engine::script {
 		bool operator==(const PortalTransferFence &) const = default;
 	};
 
+	// The longest step one row of player input may state, in seconds. A longer one
+	// counts as this. No client that steps at least once a second loses by it, and
+	// what limits how far input may carry a body is the time that passed.
+	inline constexpr double MAXIMUM_PLAYER_INPUT_STEP = 1.0;
+
 	// A portal transfer stage value.
 	enum class PortalTransferStage : uint8_t {
 		Preparing,

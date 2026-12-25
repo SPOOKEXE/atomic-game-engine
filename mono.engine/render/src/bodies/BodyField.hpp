@@ -97,6 +97,9 @@ namespace engine::render {
 	inline constexpr uint32_t BODY_WAKE_ALL = 32;
 	inline constexpr uint32_t BODY_EVENTS_TAKEN = 64;
 
+	// Ranges of new bodies one run of `body-pose.comp` takes.
+	inline constexpr size_t BODY_ARRIVAL_RANGES = 14;
+
 	inline constexpr uint32_t BODY_COUNTERS = 80;
 	inline constexpr uint32_t BODY_TOTALS_AT = 48;
 	inline constexpr uint32_t BODY_BOUNDS_AT = 64;
@@ -189,7 +192,7 @@ namespace engine::render {
 			std::span<SDL_GPUComputePipeline *const> kernels,
 			SDL_GPUCommandBuffer *command,
 			const glm::mat4 &viewProjection,
-			const core::Vector3 &eye
+			const scene::Viewer &viewer
 		);
 
 		// What a draw of shape `shape` binds. A list of the argument buffer is a
@@ -198,6 +201,10 @@ namespace engine::render {
 		SDL_GPUBuffer *DrawRows() const {
 			return Buffers[InstanceRows];
 		}
+		// The rows as `frame` drew them, a renderer's frame, for the motion of what
+		// is drawn now. Null when nothing moved since or it is not known any more,
+		// as it is the first time a field is asked.
+		SDL_GPUBuffer *DrawRowsAt(uint64_t frame);
 		SDL_GPUBuffer *DrawIndices() const {
 			return Buffers[DrawSlots];
 		}
@@ -252,6 +259,9 @@ namespace engine::render {
 			DrawSlots,
 			DrawLists,
 			DrawCommands,
+			// Made when a view first asks where the bodies were: `InstanceRows` as
+			// written before.
+			InstanceRowsBefore,
 			// Made when a shape first asks for contact events.
 			EventList,
 			// Made when the field is first cast at: the box round its bodies, and
@@ -274,7 +284,7 @@ namespace engine::render {
 			BufferCount,
 		};
 		static constexpr uint32_t SIMULATION_BUFFERS = InstanceRows;
-		static constexpr uint32_t DRAW_BUFFERS_END = EventList;
+		static constexpr uint32_t DRAW_BUFFERS_END = InstanceRowsBefore;
 		static constexpr uint32_t BORROWED_BUFFERS = WorldNodes;
 
 		struct PendingReport {
@@ -430,6 +440,13 @@ namespace engine::render {
 		uint64_t PosedSteps = 0;
 		float PosedShare = 0.0f;
 		core::CFrame PosedFrame;
+		// The renderer's frames the rows and the ones before them were written in,
+		// zero for never, and whether anything asks for the latter.
+		uint64_t PosedAt = 0, PosedBefore = 0;
+		bool KeepsBefore = false;
+		// The ring's ranges that took new bodies since the rows were written: first
+		// slot and count. More than the kernel takes become one of the whole ring.
+		std::vector<std::pair<uint32_t, uint32_t>> Arrivals;
 		//@}
 	};
 
@@ -533,7 +550,7 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye
+		const scene::Viewer &viewer
 	);
 
 	// Changes while any body may be moving, so a retained picture is drawn again.

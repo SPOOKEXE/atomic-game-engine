@@ -10,6 +10,7 @@
 #include <engine/scene/Volume.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -780,5 +781,9 @@ namespace engine::weather {
 			"weather.volumes", ecs::Phase::Animation, UpdateWeatherVolumes, {{}, {}, {}, {"weather.runtime"}}
 		);
 		scheduler.SetCategory("weather.volumes", core::ProfileCategory::Weather);
+		scheduler.Add("weather.cloud-shadows", ecs::Phase::Animation, [](ecs::Store &store) {
+			scene::FoldCloudShadows(store);
+		});
+		scheduler.SetCategory("weather.cloud-shadows", core::ProfileCategory::Weather);
 	}
 }

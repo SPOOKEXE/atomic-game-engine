@@ -25,6 +25,10 @@ Two things that share a folder and no code:
   that module: `examples/tests/e2e`, `scripthost/tests`, `render/tests`.
 - `sims` compiles with -O3 and `dev` with -O0. A simulation test must pass on
   both.
+- `ClothSystem.cpp` runs its cases at their whole size only when optimised
+  (`WHOLE`): on `dev` a case has less cloth and fewer combinations of solver, tick
+  rate and settings. Its long cases (`SIMS_CASE`) run in `just sims-test` alone, so
+  run that before you commit a cloth change.
 
 ## What the lab is
 

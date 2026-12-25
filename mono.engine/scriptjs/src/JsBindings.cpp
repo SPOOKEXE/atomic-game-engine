@@ -12,6 +12,7 @@
 #include <engine/script/DataModel.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Teleport.hpp>
 #include <engine/world/Postbox.hpp>
@@ -587,6 +588,8 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "'%s' is read-only", property->Name.Text().data());
 			}
 			if (!JsPropertyAccess(context, *property)) return JS_EXCEPTION;
+			if (const std::string refusal = ShardCopyRefusal(*bound.World, instance); !refusal.empty())
+				return JS_ThrowTypeError(context, "%s", refusal.c_str());
 
 			// The write half of the same exception - see the getter above.
 			if (property->Type == PropertyType::String) {
@@ -699,6 +702,7 @@ namespace engine::script {
 				InstallJsVideoFrameMembers(context, proto);
 			if (bound.World->IsA(sample, ecs::Classes::Find(Name("Sound"))))
 				InstallJsSoundMembers(context, proto);
+			InstallJsWebSocketMembers(context, proto, sample);
 
 			const auto properties = sample == ecs::NULL_ENTITY && id.IsValid()
 										? ecs::Classes::Describe(id).Properties
@@ -921,7 +925,10 @@ namespace engine::script {
 				return JS_ThrowTypeError(context, "could not create the instance");
 			}
 			if (created.Failure == InstanceCreateFailure::ParentRefused) {
-				return JS_ThrowTypeError(context, "could not parent the new instance");
+				const std::string refusal = ShardCopyRefusal(*bound.World, parent);
+				return JS_ThrowTypeError(
+					context, "%s", refusal.empty() ? "could not parent the new instance" : refusal.c_str()
+				);
 			}
 
 			// **The second argument, which Roblox has and v0.5 did not.**
@@ -1972,6 +1979,11 @@ namespace engine::script {
 		return bound.HasClientSource ? bound.ClientFallback : bound.Role;
 	}
 
+	ecs::Entity JsExecutionSource(JSContext *context) {
+		const auto *origin = ExecutingJsSource(context);
+		return origin != nullptr ? origin->Source : JsOf(context).RetainingSource;
+	}
+
 	JSValue MakeJsInstanceConstructor(JSContext *context, bool clientExecution) {
 		JSValue table = JS_NewObject(context);
 		JSValue side = JS_NewBool(context, clientExecution);
@@ -1988,8 +2000,7 @@ namespace engine::script {
 
 	CallbackRef Retain(JSContext *context, JSValueConst value) {
 		JsContext &bound = JsOf(context);
-		const auto *origin = ExecutingJsSource(context);
-		const auto source = origin != nullptr ? origin->Source : bound.RetainingSource;
+		const ecs::Entity source = JsExecutionSource(context);
 
 		// A recycled slot when there is one. Without this a game that connects
 		// and disconnects every frame grows `Callables` by one index per frame
@@ -2068,6 +2079,11 @@ namespace engine::script {
 			return;
 		bound.ReapedIdentity = identity;
 		bound.ReapedLayout = layout;
+		const auto gone = [&](ecs::Entity source) {
+			return source != ecs::NULL_ENTITY && (source == stopped || !bound.World->Alive(source));
+		};
+		bound.Sockets.CloseOwned(*bound.World, gone);
+		bound.Requests.CancelOwned(gone);
 		for (size_t slot = 0; slot < bound.Callables.size(); ++slot) {
 			const auto callable = bound.Callables[slot];
 			if (JS_IsUndefined(callable.Value) || callable.Source == ecs::NULL_ENTITY ||
@@ -2081,9 +2097,13 @@ namespace engine::script {
 				ForgetRemoteQuestion(*bound.World, entry.first);
 				return true;
 			});
+			std::erase_if(bound.AwaitedRequests, [reference](const auto &entry) {
+				return entry.second.Resolve == reference || entry.second.Reject == reference;
+			});
 			bound.Signals.DropCallback(reference);
 			bound.Tasks.Cancel(reference);
 			bound.Actions.DropCallback(reference);
+			bound.Devices.DropCallback(reference);
 			bound.Subscriptions.DropCallback(reference);
 			bound.Scopes.DropCallback(static_cast<uint64_t>(reference));
 			bound.WaitTicks.erase(reference);

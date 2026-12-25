@@ -38,6 +38,7 @@ namespace engine::render {
 	struct alignas(16) GpuLodSelection {
 		glm::vec4 CentreTarget;
 		glm::vec4 ExtentLevels;
+		// w: 1 for a row that is drawn wherever it stands, not for the camera alone.
 		glm::vec4 MinimumDistances;
 		glm::uvec4 Triangles;
 		glm::uvec4 FirstArguments;
@@ -57,6 +58,7 @@ namespace engine::render {
 	// already transformed into world space because the selection pass has no
 	// access to the graphics instance buffer.
 	struct alignas(16) GpuLodCluster {
+		// w: the surface, 0 for a range that has no box of its own to be hidden by.
 		glm::vec4 CentreArea;
 		glm::vec4 ExtentLevel;
 		glm::uvec4 Draw;
@@ -108,7 +110,8 @@ namespace engine::render {
 		core::Vector3 eye,
 		std::array<float, 3> minimumDistances,
 		uint32_t width,
-		uint32_t height
+		uint32_t height,
+		float distanceScale = 1.0f
 	) {
 		const uint32_t levelCount = std::clamp(
 			static_cast<uint32_t>(selection.ExtentLevels.w), 1u, static_cast<uint32_t>(scene::LOD_LEVELS)
@@ -145,7 +148,7 @@ namespace engine::render {
 			return static_cast<uint8_t>(chosen);
 		}
 		const float distance =
-			glm::length(glm::vec3(selection.CentreTarget) - glm::vec3(eye.X, eye.Y, eye.Z));
+			glm::length(glm::vec3(selection.CentreTarget) - glm::vec3(eye.X, eye.Y, eye.Z)) * distanceScale;
 		uint32_t floor = 0;
 		if (distance >= minimumDistances[0]) floor = 1;
 		if (distance >= minimumDistances[1]) floor = 2;
@@ -159,6 +162,8 @@ namespace engine::render {
 		uint32_t ArgumentCount = 0;
 		uint32_t Row = 0;
 		core::Name Texture;
+		// Whether it is the picture that turns to the eye, not a mesh turned with the part.
+		bool Billboard = false;
 	};
 
 	struct LodDrawRange {
@@ -336,7 +341,9 @@ namespace engine::render {
 			}
 
 			const uint32_t argumentCount = static_cast<uint32_t>(plan.Commands.size()) - firstArgument;
-			draw.Levels[level] = {&mesh, firstArgument, argumentCount, row, levelInstance.Texture};
+			draw.Levels[level] = {
+				&mesh, firstArgument, argumentCount, row, levelInstance.Texture, isBillboard
+			};
 			selection.Triangles[level] = std::max(mesh.Whole.IndexCount / 3u, 1u);
 			selection.FirstArguments[level] = firstArgument;
 			selection.ArgumentCounts[level] = argumentCount;

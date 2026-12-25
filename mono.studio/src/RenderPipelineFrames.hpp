@@ -13,6 +13,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/pipeline/PipelineReaders.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -47,8 +48,24 @@ namespace studio {
 		void Time(engine::graph::PipelineProfile &profile) const;
 		void Time(engine::graph::ProfilePass &pass) const;
 
+		// The mirror captures of the last frame that drew any, by how many mirrors
+		// they were seen through, over every view of the pipeline.
+		struct CaptureDepth {
+			uint64_t Views = 0;
+			uint64_t Pixels = 0;
+			// Device milliseconds, or zero until the frame is timed.
+			double Gpu = 0.0;
+		};
+		using CaptureDepths = std::array<CaptureDepth, engine::render::MAX_PORTAL_DEPTH>;
+		//
+		// @param node The capture node, whose own time is what the deeper ones leave.
+		CaptureDepths Captures(engine::core::Name node) const;
+		// Takes stage records in order, oldest first, as `Add` does node records.
+		void Add(std::span<const engine::render::RenderStageRecord> records);
+
 	  private:
 		void Forget();
+		void TimeDepth(const engine::render::RenderNodeRecord &record);
 
 		engine::render::Renderer &Renderer;
 		std::optional<engine::render::RenderHookScope> Scope;
@@ -60,5 +77,8 @@ namespace studio {
 		std::vector<engine::render::RenderNodeRecord> Ran;
 		// Device milliseconds by pass name.
 		std::unordered_map<uint32_t, double> Gpu;
+		CaptureDepths Depths{};
+		uint64_t LastStage = 0;
+		uint64_t CaptureFrame = 0;
 	};
 }

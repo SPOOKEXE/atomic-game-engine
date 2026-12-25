@@ -1,4 +1,5 @@
 #include "LuauBindings.hpp"
+#include "LuauBreakpoints.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
@@ -42,6 +43,7 @@ namespace engine::script {
 			context.ThreadSources.erase(thread);
 			context.InvocationSources.erase(thread);
 			context.Labels.Drop(thread);
+			if (context.Breaks != nullptr) context.Breaks->ThreadDropped(thread);
 		} else {
 			context.ThreadSources.insert_or_assign(thread, ExecutionSource(parent));
 		}
@@ -139,7 +141,7 @@ namespace engine::script {
 	}
 
 	void RequireSuspendable(lua_State *state) {
-		if (lua_isyieldable(state) == 0)
+		if (lua_isyieldable(state) == 0 || ContextOf(state).AnswersNow == state)
 			luaL_errorL(state, "this callback has to answer at once and cannot wait; use task.spawn");
 	}
 
@@ -155,6 +157,8 @@ namespace engine::script {
 		const auto gone = [&](ecs::Entity source) {
 			return source != ecs::NULL_ENTITY && (source == stopped || !context.World->Alive(source));
 		};
+		context.Sockets.CloseOwned(*context.World, gone);
+		context.Requests.CancelOwned(gone);
 		if (std::ranges::none_of(context.RetainedSources, [&](const auto &entry) {
 				return gone(entry.first);
 			}))
@@ -165,6 +169,7 @@ namespace engine::script {
 		for (const CallbackRef reference : dead) {
 			context.Signals.DropCallback(reference);
 			context.Actions.DropCallback(reference);
+			context.Devices.DropCallback(reference);
 			context.RenderSteps.DropCallback(reference);
 			context.Subscriptions.DropCallback(reference);
 			context.Callbacks.DropCallback(reference);
@@ -189,6 +194,9 @@ namespace engine::script {
 					return true;
 				});
 				DropLuauInvocation(context, thread);
+				std::erase_if(context.AwaitedRequests, [thread](const auto &entry) {
+					return entry.second == thread;
+				});
 				std::erase_if(context.AwaitedTickets, [thread](const auto &entry) {
 					return entry.second == thread;
 				});

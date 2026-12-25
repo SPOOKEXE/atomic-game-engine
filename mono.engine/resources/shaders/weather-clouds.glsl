@@ -4,6 +4,7 @@
 // The cloud march and its bake variant share every field read. The march
 // is `weather-clouds.comp`; `weather-bake.comp` defines WEATHER_BAKE.
 
+#include "projection.glsl"
 #include "weather-common.glsl"
 // The bake variant (`weather-bake.comp`) has no samplers, so its buffers
 // start at binding 0.
@@ -378,7 +379,8 @@ float BakedDensity(vec3 world, uint profile) {
 	if (profile != PROFILE_VOXEL && all(greaterThanEqual(voxel, vec3(1.5))) &&
 		all(lessThanEqual(voxel, pass.BakeVoxels.xyz - 2.5)))
 		return max(WeatherSmoothDensity(bakedDensity, voxel + 0.5, pass.BakeVoxels.xyz), 0.0);
-	return texture(bakedDensity, (voxel + 0.5) / vec3(textureSize(bakedDensity, 0))).r;
+	vec3 at = min(voxel + 0.5, WeatherLastTexel(pass.BakeVoxels.xyz));
+	return texture(bakedDensity, at / vec3(textureSize(bakedDensity, 0))).r;
 }
 
 // Finished density from one clipmap level, and how much of it to use: one
@@ -396,7 +398,7 @@ vec2 DetailSample(uint level, vec3 world) {
 	vec3 fraction = voxel / counts.xyz;
 	if (any(lessThan(fraction, vec3(0.0))) || any(greaterThan(fraction, vec3(1.0)))) return vec2(0.0);
 	float density = level == 0u
-		? texture(detailDensity0, min(voxel, counts.xyz - 0.5) / vec3(textureSize(detailDensity0, 0))).r
+		? texture(detailDensity0, min(voxel, WeatherLastTexel(counts.xyz)) / vec3(textureSize(detailDensity0, 0))).r
 		: level == 1u ? WeatherSmoothDensity(detailDensity1, voxel, counts.xyz)
 					  : WeatherSmoothDensity(detailDensity2, voxel, counts.xyz);
 	if (density < 0.0) return vec2(0.0);
@@ -519,8 +521,8 @@ void main() {
 	float sceneDepth = texelFetch(depthImage, depthPixel, 0).r;
 	vec3 delta = FromEye(uv, sceneDepth);
 	float rayLength = length(delta);
-	float maximum = sceneDepth >= 0.9999995 ? max(pass.Maximum.w, rayLength) : rayLength;
-	vec4 metadata = vec4(sceneDepth >= .9999995 ? 1.0 : 0.0, 0.0, min(rayLength, 65504.0), 0.0);
+	float maximum = NothingDrawn(sceneDepth) ? max(pass.Maximum.w, rayLength) : rayLength;
+	vec4 metadata = vec4(NothingDrawn(sceneDepth) ? 1.0 : 0.0, 0.0, min(rayLength, 65504.0), 0.0);
 	imageStore(outputImage, pixel, vec4(0.0, 0.0, 0.0, 1.0));
 	imageStore(cloudDepthImage, pixel, metadata);
 	// A stateful replay awaiting validation publishes a neutral initialized layer.
@@ -537,7 +539,7 @@ void main() {
 	if (!Interval(canonicalEye, canonicalRay, maximum, enter, exit)) return;
 	// An oblique capture starts at its arrival aperture, not its virtual eye.
 	// Ordinary views use their near plane through this same inverse projection.
-	enter = max(enter, max(0.0, dot(FromEye(uv, 0.0), ray)));
+	enter = max(enter, max(0.0, dot(FromEye(uv, DEPTH_NEAR), ray)));
 	if (!(exit > enter)) return;
 	allowedDensityError = max(0.0, uintBitsToFloat(pass.Quality.y)) /
 		max(pass.ColourExtinction.w * (exit - enter), .000001);

@@ -15,6 +15,7 @@ TEST_CASE("captured lighting prepares a view without partial updates", "[render]
 	light.FogColour = {.7f, .8f, .9f};
 	light.FogStart = 5;
 	light.FogEnd = 20;
+	light.HazeDistance = 90;
 	light.LightCount = 2;
 	light.Lights[0].Position = {1, 2, 3};
 	light.Lights[0].Colour = {4, 5, 6};
@@ -39,6 +40,7 @@ TEST_CASE("captured lighting prepares a view without partial updates", "[render]
 	CHECK(view.Lighting.FogColor == core::Color3{.7f, .8f, .9f});
 	CHECK(view.Lighting.FogStart == 5);
 	CHECK(view.Lighting.FogEnd == 20);
+	CHECK(view.Lighting.HazeDistance == 90);
 	REQUIRE(view.Lights.size() == 2);
 	CHECK(view.Lights.data() == storage.data());
 	CHECK(view.Lights[0].Position == core::Vector3{1, 2, 3});

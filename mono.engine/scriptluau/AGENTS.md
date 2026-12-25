@@ -54,8 +54,13 @@ reads. A second name there needs its own argument.
   a script has filled the heap. A new entry runs its body under `Guarded`.
 - **A script holds every thread it queued.** It can close or resume one first, so
   measure `lua_gettop` before a resume that counts on arguments left there.
-- `LuauTraceback.cpp` alone includes the VM's private headers. It keeps a frame's
-  mark in the high bits of `CallInfo::flags`, so check them when you bump Luau.
+- `LuauTraceback.cpp`, `LuauBreakpoints.cpp` and `LuauFrames.hpp` alone include the
+  VM's private headers. Check two things when you bump Luau. A traceback keeps a
+  frame's mark in the high bits of `CallInfo::flags`. A breakpoint writes `LOP_BREAK`
+  into `Proto::code` and keeps the true opcode in `Proto::debuginsn`.
+- A breakpoint goes into every loaded copy of a line's function, and comes out of all
+  of them. Native code cannot carry one, so a chunk with a breakpoint is not compiled
+  to native code and does not enter the shared chunk cache.
 - A field on a constant global table is resolved once (`GETIMPORT`), so a live
   value there reads as frozen. A service with live properties is a userdata.
 

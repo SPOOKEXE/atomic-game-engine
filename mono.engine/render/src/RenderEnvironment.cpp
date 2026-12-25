@@ -473,6 +473,15 @@ namespace engine::render {
 		return false;
 	}
 
+	uint64_t Renderer::Impl::EnvironmentSignature(const void *command, SDL_GPUTexture *texture) const {
+		if (texture == nullptr) return 0;
+		for (const EnvironmentTarget &target : Environments) {
+			if (target.CloudTarget == texture) return target.Cloud.SignatureFor(command);
+			if (target.SkyTarget == texture) return target.Sky.SignatureFor(command);
+		}
+		return 0;
+	}
+
 	void Renderer::Impl::ForgetEnvironmentTexture(SDL_GPUTexture *texture) {
 		if (texture == nullptr) return;
 		std::erase_if(Environments, [texture](const EnvironmentTarget &target) {
@@ -494,12 +503,15 @@ namespace engine::render {
 		WeatherGenerations.clear();
 	}
 
-	void Renderer::Impl::ForgetWeatherPipeline(core::Name pipeline) {
+	void Renderer::Impl::ForgetWeatherTemporalPipeline(core::Name pipeline) {
 		std::erase_if(WeatherTemporalTargets, [this, pipeline](auto &target) {
 			if (target.Pipeline != pipeline) return false;
 			ReleaseWeatherTemporalHistory(Device, target.History);
 			return true;
 		});
+	}
+
+	void Renderer::Impl::ForgetWeatherPipeline(core::Name pipeline) {
 		std::erase_if(WeatherGenerations, [this, pipeline](WeatherGpuGeneration &generation) {
 			if (generation.Pipeline != pipeline) return false;
 			ReleaseWeatherGpuClock(Device, generation.Clock);
@@ -575,6 +587,8 @@ namespace engine::render {
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			CommitWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Commit(command);
+			for (WeatherShadowCache &map : generation.OtherShadows)
+				map.Commit(command);
 			generation.Bake.Commit(command);
 			generation.Residency.Commit(command);
 			if (generation.Field.Pending && generation.Field.PendingCommand == GpuCommandIdentity(command) &&
@@ -624,6 +638,8 @@ namespace engine::render {
 		for (WeatherGpuGeneration &generation : WeatherGenerations) {
 			DiscardWeatherGpuClock(generation.Clock, command);
 			generation.Shadows.Discard(command);
+			for (WeatherShadowCache &map : generation.OtherShadows)
+				map.Discard(command);
 			generation.Bake.Discard(command);
 			for (auto *content : {&generation.Residency, &generation.Field, &generation.Summary}) {
 				if (content->Pending &&

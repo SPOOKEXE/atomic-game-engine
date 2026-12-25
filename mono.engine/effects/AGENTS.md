@@ -1,7 +1,7 @@
 # effects - module invariants
 
-L8, `shared` tier. Particles, beams and trails, sized for 100,000 emitters of five
-particles. Read the header of `Particles.hpp` first: it lists the arrangements that
+L8, `shared` tier. Particles, beams, trails and projected decals. Particles are sized
+for 100,000 emitters of five. Read the header of `Particles.hpp` first: it lists the arrangements that
 number rules out.
 
 ## Particles
@@ -17,12 +17,34 @@ number rules out.
 - Particles never leave their block. Retirement swaps with the last live one in the
   block, so `StepParticles` needs no lock. A global compaction would end the
   parallel step.
+- A block is sized when it is claimed and gets more rows, with its particles, when `Rate`
+  or `Lifetime` later asks for them. It keeps its index and generation. A device fetches
+  the particles itself on its next step (`Rehouse` in `particle-emission.comp`), so the
+  old rows wait in `ParticleSystem::Vacated` for one lifetime before anyone gets them.
 - Randomness is a pure function of emitter, spawn index and purpose, so a recording
   replays. `core::Random` is too slow here.
 - Seed from `EmitterBlock::Spawned`, never from the slot. Slots are reused, and the
   emitter would settle into a loop.
 - `particle-step.comp` in `render` steps the drawn pool on the device, and the step
   here is its CPU form. Change both.
+
+- An emitter with a `ParticleMesh` uses the same rows. `RotationAndCell` holds the
+  attitude or the velocity where a quad has its flipbook cell, see
+  `ParticleInstance`, and `render` picks near or far mesh for the whole emitter. A
+  field for meshes goes on `ParticleMesh`, so emitters without one pay nothing.
+
+## Particles of the interface
+
+- A `ParticleEmitter2D` is a `ParticleEmitter` with an `InterfaceEmitter` beside it, which
+  keeps it out of `RefreshEmitters`. `InterfaceParticles.hpp` has its pool, and
+  `StepPool` in `ParticlePool.hpp` is the one step both pools take.
+- It is stepped by whoever compiled the interface, with the list. It is no scheduler
+  system: only a compile knows where the parent is, and a server compiles nothing.
+- A world can have several lists in a frame, and each step sees one. Whether an emitter is
+  still drawn is told in stepped time, which a slow frame moves by a tenth of a second at
+  most, or one list would release what the other draws.
+- Stepping writes no row the interface's signature folds. If it did, a moving particle
+  would lay out and upload the interface each frame.
 
 ## Beams and trails
 
@@ -32,6 +54,30 @@ number rules out.
   `ReadTrails` restores it empty, which `engine.effects.ribbon` checks. Do not split
   the component to shrink the file.
 
+## Projected decals
+
+- `ProjectedDecals.hpp` states the pool's two limits and its one eviction rule. A
+  stamp is a row in `DecalPool`, never an instance, and reads its look from its
+  `ProjectedDecal`.
+- `CollectDecals` runs once a frame for each world a view shows, and leaves
+  `DecalFrame::Revision` at zero with nothing to paint. The renderer's cache relies
+  on equal revisions meaning equal rows.
+- `DecalInstance` has no padding, because its bytes are compared.
+
+## Effects made of parts
+
+- `VisualEffects.hpp` states the rules: what an event does follows from its target's
+  class, the authored parts are never written, and playing is a replicated row anchored
+  to a tick. Everything else is `EffectRuns`, which belongs to one machine.
+- `StepEffects` runs before `RefreshEmitters` on each machine that draws. A server does
+  not run it.
+- Births and deaths are of particles the host follows itself, by `FollowBirth` and
+  `FollowStep`, which call what the pool's own step calls. Nothing is read back from the
+  device. Change how a particle is born or moves and the followed ones follow.
+- A burst with a place of its own is a `ParticleBirths` row, read by the host step and by
+  `particle-emission.comp`. A particle finds its row by its number among those asked for,
+  so both count births in one order: the rate's first, then those asked for.
+
 ## Absent on purpose
 
 Particle collision and `WindAffectsDrag` are not declared. A property nothing reads
@@ -40,16 +86,19 @@ the world.
 
 ## Links
 
+`gui`, for the class an interface emitter derives from and the list it is drawn in.
 Not `render`, `assets` or `physics`. The host turns the stream into a
 `render::ParticleBatch`, and a texture is a `core::Name`.
 
 ## What replicates
 
-`ParticleEmitter`, `Beam`, `Trail`, `Decal` and `Texture` cross to clients, and only the authored half:
+`ParticleEmitter`, `ParticleMesh`, `Beam`, `Trail`, `Decal`, `Texture`, `ProjectedDecal`,
+`InterfaceEmitter`, `VisualEffect`, `EffectEvent` and `EffectPlayback` cross to clients, and only what is authored:
 
 - They are observed, never signed: they are the widest rows in the engine and are written about once.
-- The particle pool, `EmitterSlot`, `TrailHistory` and `RibbonBuffer` belong to one process. A client adds its own when
-  an effect arrives, so a new per-run field goes in one of those and not in an authored row.
+- The particle pool, `EmitterSlot`, `TrailHistory`, `RibbonBuffer`, `DecalPool` and
+  `DecalFade`, `InterfaceEmitterSlot` and `InterfaceParticles` belong to one process. A client adds its own when an effect arrives, so a
+  new per-run field goes in one of those and not in an authored row.
 
 ## Measuring
 

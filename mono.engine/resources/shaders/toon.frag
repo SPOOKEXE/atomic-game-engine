@@ -1,8 +1,10 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
+#include "reveal.glsl"
 #include "udim.glsl"
 #include "surface-effect.glsl"
+#include "fog.glsl"
 
 // The engine's cel shader: the same light, quantised into bands.
 //
@@ -64,9 +66,27 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 MaterialExtra;
 } lighting;
 
+// Bound for every surface shader and not read here. Every graphics API but Vulkan finds the
+// crowns below by counting what is declared before them, so all of it has to be.
+layout(set = 2, binding = 4) uniform sampler2D reservedMap4;
+layout(set = 2, binding = 5) uniform sampler2D reservedMap5;
+layout(set = 2, binding = 6) uniform sampler2D reservedMap6;
+layout(set = 2, binding = 7) uniform sampler2D reservedMap7;
+layout(set = 2, binding = 8) uniform sampler2D reservedMap8;
+layout(set = 2, binding = 9) uniform sampler2D reservedMap9;
+layout(set = 2, binding = 10) uniform sampler2D reservedMap10;
+layout(set = 2, binding = 11) uniform sampler2D reservedMap11;
+layout(set = 2, binding = 12) uniform sampler2D reservedMap12;
+layout(set = 2, binding = 13) uniform sampler2D reservedMap13;
+layout(set = 2, binding = 14) uniform sampler2D reservedMap14;
+layout(set = 2, binding = 15) uniform sampler2D reservedMap15;
+layout(set = 3, binding = 1) uniform ReservedLights { vec4 Unread; } reservedLights;
+layout(set = 3, binding = 2) uniform ReservedBeams { vec4 Unread; } reservedBeams;
+#define CROWN_ROWS_BINDING 16
+#include "crown-sky.glsl"
+
 float FogFactor() {
-	float interval = max(lighting.Fog.y - lighting.Fog.x, 0.0001);
-	return clamp((distance(inWorldPosition, lighting.Eye.xyz) - lighting.Fog.x) / interval, 0.0, 1.0);
+	return FogShare(lighting.Fog.xy, distance(inWorldPosition, lighting.Eye.xyz));
 }
 
 // How many steps the diffuse term is cut into.
@@ -79,6 +99,7 @@ float FogFactor() {
 
 void main() {
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	const vec2 cellUv = fract(inTexCoord) * lighting.Flipbook.x + lighting.Flipbook.yz;
 
 	vec4 sampled = lighting.Surface.x > 0.5 ? texture(colourMap, cellUv) : vec4(1.0);
@@ -126,7 +147,7 @@ void main() {
 	float rim = 1.0 - abs(dot(normal, facing));
 	float edge = smoothstep(0.62, 0.92, rim);
 
-	float sky = max(normal.y, 0.0);
+	float sky = max(normal.y, 0.0) * CrownSky(inWorldPosition);
 	vec3 lit = albedo *
 		(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * sky + lighting.Direct.rgb * banded);
 	vec3 colour = mix(lit, albedo, edge);

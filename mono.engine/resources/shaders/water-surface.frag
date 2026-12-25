@@ -1,0 +1,312 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// One water pixel, from above or from below.
+//
+// The scene drawn so far is copied before this runs, colour and linear depth, so
+// the water bends and absorbs what is behind it, mirrors what is beside it, and
+// foams where its bed is close. It writes its own depth over the scene's: sky,
+// fog, particles and lenses after it treat it as the solid thing they see.
+
+#include "projection.glsl"
+#include "water-common.glsl"
+#include "water-micro-normal.glsl"
+
+layout(location = 0) in vec3 inWorld;
+layout(location = 1) in vec2 inRest;
+layout(location = 2) in vec4 inFlow;
+layout(location = 3) in vec3 inWater;
+layout(location = 4) in vec3 inNormal;
+layout(location = 5) in vec4 inChannel;
+layout(location = 6) in float inWidth;
+
+// Alpha is how much of it covers the water a river has run into.
+layout(location = 0) out vec4 outColour;
+// The distance in x and one in w: Mesa's processor driver blends this target like the first one.
+layout(location = 1) out vec4 outDepth;
+
+layout(set = 2, binding = 0) uniform sampler2D sceneImage;
+layout(set = 2, binding = 1) uniform sampler2D sceneDepth;
+layout(set = 2, binding = 2) uniform sampler2D environmentImage;
+layout(set = 2, binding = 3) uniform sampler2D shadowImage;
+layout(set = 2, binding = 4) uniform sampler2DArray shoreNow;
+layout(set = 2, binding = 5) uniform sampler2DArray shoreLast;
+layout(set = 2, binding = 6) uniform sampler2D shoreMemory;
+layout(set = 2, binding = 7) uniform sampler2D shoreDrift;
+
+layout(set = 3, binding = 0) uniform View {
+	WaterView Row;
+} view;
+layout(set = 3, binding = 1) uniform Body {
+	WaterBodyRow Row;
+} body;
+layout(set = 3, binding = 2) uniform Waves {
+	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
+} waves;
+layout(set = 3, binding = 3) uniform Wakes {
+	WaterWake Row[WATER_MAXIMUM_WAKES];
+} wakes;
+
+#include "water-lighting.glsl"
+#include "water-shore-memory.glsl"
+
+// The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
+vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
+	if (!over.IsShore) return vec3(0.0);
+	vec2 at = WaterShorePlace(body.Row.Shore, rest);
+	return vec3(textureLod(shoreMemory, at, 0.0).r, rest - textureLod(shoreDrift, at, 0.0).rg);
+}
+
+// The furthest any solid is taken to be behind the water, in metres.
+const float DEEPEST = 400.0;
+// Metres of water over the bed that show in full. A flood spreads in a thinner film.
+const float FILM = 0.04, FLOOD_FILM = 0.01;
+// Steps a mirrored ray takes over the picture, each 1.4 times the last.
+const int REFLECTED_STEPS = 20;
+// How steeply a mirrored ray climbs before what it meets is taken at its word.
+const float REFLECTED_RISE = 0.06;
+
+float AxialDepth(vec3 world) {
+	return dot(view.Row.CameraDepth, vec4(world, 1.0));
+}
+
+vec2 ScreenUv(vec3 world) {
+	vec4 clip = view.Row.ViewProjection * vec4(world, 1.0);
+	vec2 ndc = clip.xy / max(clip.w, 1e-6);
+	return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+float SceneDepthAt(vec2 uv) {
+	return textureLod(sceneDepth, uv, 0.0).r;
+}
+
+// What a ray leaving the water meets on screen, over the sky it meets otherwise.
+// How sure it is runs smoothly to nothing wherever the picture has no answer, so
+// two pixels side by side never switch between the two. Returns the sky's share of
+// the light and adds the picture's to `seen`, with how much of it there is.
+vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, inout vec4 seen) {
+	// A wave's back turns the ray down into the next wave, which mirrors much the
+	// same sky. Nothing on the shore is down there.
+	vec3 lifted = normalize(vec3(ray.x, max(abs(ray.y), 0.004), ray.z));
+	vec3 sky = SkyAlong(lifted);
+	float up = smoothstep(0.0, REFLECTED_RISE, ray.y);
+	if (up <= 0.0) return sky;
+	float reach = 0.15 + distance * 0.01;
+	float before = 0.0;
+	for (int index = 0; index < REFLECTED_STEPS; index++) {
+		float travelled = before + reach;
+		vec3 at = from + lifted * travelled;
+		float axial = AxialDepth(at);
+		if (axial <= view.Row.Screen.w) break;
+		vec2 uv = ScreenUv(at);
+		if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) break;
+		float solid = SceneDepthAt(uv);
+		// A long last step can pass the far plane, which is still open sky.
+		if (solid < axial && solid < view.Row.Screen.z * 0.99) {
+			// Halve the last step to find where it went behind.
+			float near = before, far = travelled;
+			for (int turn = 0; turn < 5; turn++) {
+				float middle = (near + far) * 0.5;
+				vec3 place = from + lifted * middle;
+				if (SceneDepthAt(ScreenUv(place)) < AxialDepth(place)) far = middle;
+				else near = middle;
+			}
+			vec3 place = from + lifted * far;
+			uv = ScreenUv(place);
+			// Further behind than a step is the gap under something, not a face.
+			float gap = (AxialDepth(place) - SceneDepthAt(uv)) / (reach * 0.5 + 0.3);
+			if (gap < 1.0) {
+				vec2 edge = min(uv, 1.0 - uv);
+				float sure = up * smoothstep(0.0, 0.12, min(edge.x, edge.y)) * (1.0 - smoothstep(0.5, 1.0, gap));
+				// A solid under the surface is seen through it, not in it.
+				sure *= smoothstep(-0.05, 0.05, place.y - from.y);
+				seen += vec4(textureLod(sceneImage, uv, 0.0).rgb, 1.0) * sure;
+				return sky * (1.0 - sure);
+			}
+		}
+		before = travelled;
+		reach *= 1.4;
+	}
+	return sky;
+}
+
+// What the slopes inside one pixel mirror between them. `spread` is how far those
+// slopes stray, as a standard deviation: a pixel far off holds whole ripples, and
+// they draw a reflection out up and down.
+vec3 Reflected(vec3 from, vec3 mirror, float distance, float spread, out vec4 seen) {
+	vec3 total = vec3(0.0);
+	seen = vec4(0.0);
+	for (int index = 0; index < 4; index++) {
+		// The middles of four equal shares of the slopes. A slope turns a ray twice as far.
+		float share = index == 0 ? -1.15 : index == 1 ? -0.32 : index == 2 ? 0.32 : 1.15;
+		total += ReflectedAlong(from, normalize(mirror + vec3(0.0, share * spread * 2.0, 0.0)), distance, seen);
+	}
+	seen *= 0.25;
+	return total * 0.25;
+}
+
+// Metres of water straight up from a place on the bed that is seen through this pixel.
+// Water that climbs away from the eye has that place further up its slope, often higher
+// than the pixel itself, so the surface goes on at its slope from here.
+float WaterOverBed(vec3 bed) {
+	return dot(inWorld - bed, inNormal) / max(inNormal.y, 0.1);
+}
+
+void main() {
+	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
+	float shown = WaterShown(inRest, inWater, inWidth);
+	if (shown < 0.004) discard;
+
+	vec3 toEye = view.Row.Eye.xyz - inWorld;
+	float distance_ = length(toEye);
+	vec3 eye = toEye / max(distance_, 1e-4);
+	float axial = AxialDepth(inWorld);
+	float footprint = WaterFootprint(distance_, eye), rippled = WaterRippleFootprint(distance_, eye);
+
+	vec4 grain = WaterGrain(distance_, eye, footprint);
+	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
+	vec3 waveNormal = WaterWaveNormal(inNormal, over.Wave.Normal);
+	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y);
+	shown *= sheet.Cover;
+	if (shown < 0.004) discard;
+	bool under = WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
+
+	vec2 flow = inFlow.xz;
+	vec3 channel = WaterChannel(inChannel, inWater);
+	vec3 normal = WaterMicroNormal(inWorld, waveNormal, flow, channel, body.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
+		rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0));
+
+	vec3 toSun = -normalize(view.Row.Sun.xyz);
+	vec3 sunlight = WaterSunlight(inWorld, toSun);
+	vec3 within = WaterWithin(sunlight, toSun);
+
+	// The light the water sends itself, which the fog in front of it lies over.
+	vec3 colour;
+	// What the finished picture shows through it and mirrored in it, and its share of the
+	// pixel. That has the fog of its whole way already.
+	vec3 pictured = vec3(0.0), clear = vec3(0.0);
+	if (under) {
+		vec3 inwards = -normal;
+		vec3 leaving = refract(-eye, inwards, WATER_INDEX);
+		float cosine = clamp(dot(eye, inwards), 0.0, 1.0);
+		if (dot(leaving, leaving) < 0.5) {
+			// Past the critical angle the surface is a mirror of the deep.
+			colour = within * mix(0.6, 1.0, cosine);
+		} else {
+			float bend = pow(1.0 - clamp(dot(leaving, normal), 0.0, 1.0), 5.0);
+			vec2 seen = clamp(uv + normal.xz * 0.06 * body.Row.Look.x, vec2(0.0), vec2(1.0));
+			float solid = SceneDepthAt(seen);
+			float mirrored = 0.02 + 0.98 * bend;
+			colour = within * mirrored;
+			if (solid < view.Row.Screen.z * 0.99 && solid > axial) {
+				clear = vec3(1.0 - mirrored);
+				pictured = textureLod(sceneImage, seen, 0.0).rgb * clear;
+			} else {
+				colour += SkyAlong(leaving) * (1.0 - mirrored);
+			}
+		}
+	} else {
+		float stirred = WaterStirred(footprint);
+		// The ripples a pixel cannot hold, on top of what else is in it.
+		float ripples = WaterMicroSpread(inWorld.xz, flow, channel, body.Row.Wind.xy, view.Row.Eye.w, rippled,
+			body.Row.Look.z * (1.0 + inFlow.w * 2.0));
+		float spread = clamp(0.03 + 0.25 * body.Row.Look.y + 0.05 * sqrt(footprint) + 0.06 * stirred, 0.0, 0.18);
+		spread = min(sqrt(spread * spread + 0.5 * ripples * ripples), 0.3);
+		float lit = max(dot(normal, eye), 0.03);
+		float fresnel = WaterFresnel(lit, spread);
+
+		// What is behind, unbent first to know how far the bend may go.
+		float straight = SceneDepthAt(uv);
+		float behind = max(straight - axial, 0.0);
+		// A wave bends the bed as a whole. A ripple shifts it as light bends, by a quarter of its
+		// slope and the water behind it, but by no more than a hand of water would: a ripple is
+		// that short, and shifted further than its length the bed is torn into teeth. 0.18 is
+		// that quarter for a view 70 degrees high. A longer lens gets too little bend, not too much.
+		float bends = 0.12 * min(behind, 2.0) / (1.0 + WaterAway(axial) * 0.12);
+		float shifts = min(bends, 0.18 * min(behind, 0.25) / max(WaterAway(axial), 0.5));
+		vec2 bend = (waveNormal.xz * bends + (normal.xz - waveNormal.xz) * shifts) * body.Row.Look.x;
+		vec2 seen = clamp(uv + bend, vec2(0.001), vec2(0.999));
+		float solid = SceneDepthAt(seen);
+		if (solid < axial) {
+			// The bend reached something in front of the water.
+			seen = uv;
+			solid = straight;
+		}
+		bool open = solid >= view.Row.Screen.z * 0.99;
+		// Tens of kilometres off the depth image is hundreds of metres coarse, and a bed can
+		// read as before the water over it.
+		float thickness =
+			open ? DEEPEST : max(solid - axial, 0.0) / max(dot(view.Row.CameraDepth.xyz, -eye), 1e-4);
+		vec2 middle = LensMiddle(view.Row.ViewProjection);
+		vec3 bed =
+			WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, seen, solid);
+		float below = open ? DEEPEST : max(WaterOverBed(bed), 0.0);
+		// The straight line to what is behind a river runs on far longer than its light does, and
+		// what is much further off is past the edge of its bed, with air before it.
+		bool river = int(body.Row.Extent.w) == WATER_RIVER;
+		bool past = river && thickness > 6.0 * inWater.y + 1.0;
+		if (river) {
+			thickness = min(thickness, WaterSightLength(inWater.y, lit));
+			below = past ? inWater.y : min(below, inWater.y);
+		}
+		// Past the back of a fall there is air up to the rock.
+		thickness = mix(thickness, min(thickness, sheet.Thickness), sheet.Share);
+		below *= 1.0 - sheet.Share;
+		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below));
+		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
+		vec3 sky = vec3(0.0);
+		if (open && past) sky = SkyAlong(-eye) * passed * (1.0 - scattered) * (1.0 - fresnel);
+		if (!open) {
+			clear = passed * (1.0 - scattered) * (1.0 - fresnel);
+			pictured = textureLod(sceneImage, seen, 0.0).rgb * clear;
+		}
+
+		vec4 mirrored;
+		sky += Reflected(inWorld, reflect(-eye, normal), WaterAway(distance_), spread, mirrored) * fresnel;
+		colour = within * scattered * (1.0 - fresnel) + sky;
+		pictured += mirrored.rgb * fresnel;
+		clear += mirrored.a * fresnel;
+
+		// The sun's glitter: ripples and waves a pixel cannot hold spread it instead.
+		float roughness = WaterRoughness(inFlow.w, footprint, stirred,
+			ripples * ripples + WaterLostSlope(over, int(body.Row.Flow.w), inWater.x, grain));
+		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
+
+		float shoreDepth = DEEPEST;
+		if (straight < view.Row.Screen.z * 0.99)
+			shoreDepth = WaterOverBed(
+				WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, straight)
+			);
+		// The bed of a river that `Terrain` dug has the same section all along. Stones and mud
+		// lie on it, and the rim of the water winds between them: in bends of some metres, with
+		// smaller ones on them. They go by the way along the river, which stays the same when the
+		// world's zero moves. Foam thins out before it gets there. A fall keeps its own edge.
+		float foamy = 1.0;
+		float near = (1.0 - smoothstep(40.0, 60.0, distance_)) * (1.0 - sheet.Share);
+		if (river && inWidth > 0.0 && near > 0.0) {
+			float side = min(abs(inChannel.y) * 2.0 / inWidth, 1.0);
+			float deep = inWater.y / max(1.0 - side * side, 0.05);
+			float lies = 0.62 * LookNoise(vec3(inChannel.xy * 0.17, 3.0)) +
+						 0.28 * LookNoise(vec3(inChannel.xy * 0.55, 7.0)) +
+						 0.1 * LookNoise(vec3(inChannel.xy * 2.6, 11.0));
+			// Past its last edge the sight goes on to lower ground, which is not under this water.
+			shoreDepth = min(shoreDepth, inWater.y);
+			shoreDepth -= near * min(0.25, 0.5 * deep) * smoothstep(0.25, 0.75, lies) * smoothstep(0.5, 0.8, side);
+			foamy = mix(1.0, smoothstep(0.1, 0.8, shoreDepth / clamp(0.5 * deep, 0.02, 0.2)), near);
+		}
+		// A film of water ends in no line. Far off the bed is not known that well, and the
+		// film is under a pixel wide.
+		float film = int(body.Row.Extent.w) == WATER_CELLS ? FLOOD_FILM : FILM;
+		shown *= mix(smoothstep(0.0, film, shoreDepth), 1.0,
+			max(smoothstep(20.0, 60.0, WaterAway(distance_)), max(sheet.Share, sheet.Bent)));
+		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
+			WaterLeft(over, inRest), footprint, shoreDepth, sunlight, toSun);
+		foam.a *= foamy;
+		colour = mix(colour, foam.rgb, foam.a);
+		pictured *= 1.0 - foam.a;
+		clear *= 1.0 - foam.a;
+	}
+
+	outColour = vec4(mix(colour, view.Row.FogColour.rgb * (1.0 - clear), WaterHaze(distance_)) + pictured, shown);
+	outDepth = vec4(axial, 0.0, 0.0, 1.0);
+}

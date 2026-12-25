@@ -1,3 +1,5 @@
+#include "presentation/PresentationSourceRows.hpp"
+
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -6,16 +8,82 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
 namespace engine::render {
-	void CollectSkinPalettes(ecs::Store &store, DrawList &drawList) {
+	namespace {
+		// Takes `joints`, the pose of `tick`, into `pose` and turns them into the
+		// ones to draw at `alpha`.
+		//
+		// @return Whether the next picture of the same tick may look different.
+		bool BlendSkinPose(SkinPose &pose, std::span<core::CFrame> joints, uint64_t tick, float alpha) {
+			const auto take = [&joints](std::vector<core::CFrame> &into) {
+				into.assign(joints.begin(), joints.end());
+			};
+			if (pose.Now.size() != joints.size() || tick < pose.Tick) {
+				take(pose.Now);
+				pose.Last = pose.Now;
+				pose.Tick = tick;
+				pose.Gap = 1;
+				pose.EveryPicture = pose.Repeated = pose.Moved = false;
+				return false;
+			}
+			if (tick == pose.Tick) {
+				pose.Repeated = true;
+				if (!std::ranges::equal(joints, pose.Now, SamePresentedFrame)) {
+					pose.Moved = pose.EveryPicture = true;
+					take(pose.Now);
+				}
+			} else {
+				// Nobody writes it for every picture any more once it was the same in
+				// two pictures of a tick or on two ticks.
+				if ((pose.Repeated && !pose.Moved) ||
+					std::ranges::equal(joints, pose.Now, SamePresentedFrame))
+					pose.EveryPicture = false;
+				// A pose that stood still was the same on the ticks nobody drew.
+				const bool still = std::ranges::equal(pose.Last, pose.Now, SamePresentedFrame);
+				pose.Gap = still ? 1 : tick - pose.Tick;
+				std::swap(pose.Last, pose.Now);
+				take(pose.Now);
+				pose.Tick = tick;
+				pose.Repeated = pose.Moved = false;
+			}
+			if (pose.EveryPicture) return true;
+			const float gap = static_cast<float>(pose.Gap);
+			const float along = (gap - 1.0f + alpha) / gap;
+			bool moving = false;
+			for (size_t joint = 0; joint < joints.size(); joint++) {
+				if (SamePresentedFrame(pose.Last[joint], pose.Now[joint])) continue;
+				moving = true;
+				joints[joint] = pose.Last[joint].NLerp(pose.Now[joint], along);
+			}
+			return moving;
+		}
+	}
+
+	void CollectSkinPalettes(ecs::Store &store, DrawList &drawList, float alpha, bool sameRows) {
 		ENGINE_PROFILE_CAT("build skin palettes", engine::core::ProfileCategory::Bones);
 		drawList.JointFrames.clear();
+		drawList.PosesMove = false;
+		const uint64_t tick = store.Time().Tick;
+		const uint64_t collection = ++drawList.SkinCollections;
+		size_t worn = 0;
 		// An editor's previewed bones are skinned from the preview's frames.
 		const auto *preview = store.Resource<scene::AnimationPreview>();
-		for (scene::DrawInstance &instance : drawList.Instances) {
+		if (!sameRows) {
+			drawList.SkinnedRows.clear();
+			for (uint32_t row = 0; row < drawList.Instances.size(); row++) {
+				scene::DrawInstance &instance = drawList.Instances[row];
+				instance.SkinFirst = 0;
+				instance.SkinCount = 0;
+				if (store.Get<scene::Skeleton>(ecs::Entity(instance.Source)) != nullptr)
+					drawList.SkinnedRows.push_back(row);
+			}
+		}
+		for (const uint32_t row : drawList.SkinnedRows) {
+			scene::DrawInstance &instance = drawList.Instances[row];
 			instance.SkinFirst = 0;
 			instance.SkinCount = 0;
 			const ecs::Entity source(instance.Source);
@@ -35,24 +103,50 @@ namespace engine::render {
 			if (skeleton == nullptr || skeleton->JointCount == 0 ||
 				skeleton->JointCount > scene::MAX_JOINTS || !std::isfinite(poseScale) || poseScale <= 0)
 				continue;
+			SkinPose &pose = drawList.SkinPoses[source.Id];
+			if (pose.Collection == collection) {
+				instance.SkinFirst = pose.First;
+				instance.SkinCount = skeleton->JointCount;
+				continue;
+			}
+			if (pose.Collection + 1 != collection || pose.Cuts != instance.Cuts) pose = {};
+			// Bones stand where the part is on this tick, and the row is drawn
+			// between ticks or where a client predicts it. A palette taken from the
+			// tick's own frame lets the row carry its bones along.
+			const scene::Transform *stands = store.Get<scene::Transform>(source);
+			const core::CFrame placed = stands == nullptr ? core::CFrame() : stands->Frame;
 			instance.SkinFirst = static_cast<uint32_t>(drawList.JointFrames.size());
 			instance.SkinCount = skeleton->JointCount;
 			drawList.JointFrames.resize(drawList.JointFrames.size() + skeleton->JointCount);
 			store.EachDescendant(rig, [&](ecs::Entity descendant) {
 				const scene::Bone *bone = store.Get<scene::Bone>(descendant);
 				if (bone != nullptr && bone->Joint < skeleton->JointCount) {
-					core::CFrame skinning = scene::SkinningFrameOf(*bone);
+					core::CFrame posed = bone->WorldFrame;
 					if (preview != nullptr) {
 						const auto previewed = preview->WorldFrames.find(descendant);
-						if (previewed != preview->WorldFrames.end())
-							skinning = previewed->second * bone->InverseBind;
+						if (previewed != preview->WorldFrames.end()) posed = previewed->second;
 					}
-					auto frame = instance.Frame.Inverse() * skinning * ride;
+					// The part's place comes off before anything is turned. Far from the world's
+					// zero every other order rounds each bone by itself, by millimetres at 8 km.
+					core::CFrame held = placed.ToObjectSpace(posed);
+					held.Position = placed.PointToObjectSpace(posed.Position);
+					auto frame = held * bone->InverseBind * ride;
 					frame.Position = frame.Position * (1.0f / poseScale);
 					drawList.JointFrames[instance.SkinFirst + bone->Joint] = frame;
 				}
 			});
+			pose.Collection = collection;
+			pose.First = instance.SkinFirst;
+			pose.Cuts = instance.Cuts;
+			worn++;
+			const auto joints =
+				std::span(drawList.JointFrames).subspan(instance.SkinFirst, instance.SkinCount);
+			if (BlendSkinPose(pose, joints, tick, alpha)) drawList.PosesMove = true;
 		}
+		if (drawList.SkinPoses.size() != worn)
+			std::erase_if(drawList.SkinPoses, [collection](const auto &entry) {
+				return entry.second.Collection != collection;
+			});
 		core::FrameGraph::Count(
 			"skin joints", core::ProfileCategory::Bones, static_cast<double>(drawList.JointFrames.size())
 		);

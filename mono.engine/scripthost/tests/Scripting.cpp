@@ -2774,7 +2774,7 @@ TEST_CASE("a bound action can say what it claimed, in both languages", "[scripti
 			assert(vehicle.priorityLevel == 10, 'the priority was lost')
 			assert(#vehicle.inputTypes == 2, 'the keys were lost')
 			assert(vehicle.inputTypes[1] == Enum.KeyCode.E, 'the keys came back in another order')
-			assert(not vehicle.createTouchButton, 'there is no touch surface to have made a button on')
+			assert(not vehicle.createTouchButton, 'a button nobody asked for was made')
 
 			-- **Higher wins, which is Roblox's direction.** The engine's own list
 			-- is sorted highest-priority-first, so reporting our index under
@@ -2815,7 +2815,7 @@ TEST_CASE("a bound action can say what it claimed, in both languages", "[scripti
 			if (!vehicle.inputTypes[0].Equals(Enum.KeyCode.E)) {
 				throw new Error('the keys came back in another order');
 			}
-			if (vehicle.createTouchButton) throw new Error('there is no touch surface');
+			if (vehicle.createTouchButton) throw new Error('a button nobody asked for was made');
 
 			const door = CAS.GetBoundActionInfo('door');
 			if (!(door.stackOrder < vehicle.stackOrder)) {

@@ -70,12 +70,31 @@ namespace engine::assets {
 
 		// Packed 4-bit channels expanded for sRGB sampling.
 		RGBA4_SRGB = 8,
+
+		// Blocks of four by four pixels a GPU samples as they are. `bake` writes
+		// them and `DecodeBlocks` reads them back, which covers only the block
+		// kinds `bake` writes. A width or height that is not a multiple of four
+		// ends in a partly used block.
+		//
+		// BC1 is opaque colour in 8 bytes, BC4 one channel in 8, BC7 colour and
+		// alpha in 16. ASTC is what a phone samples, 16 bytes for anything.
+		BC1_SRGB = 9,
+		BC1_UNORM = 10,
+		BC4_UNORM = 11,
+		BC7_SRGB = 12,
+		BC7_UNORM = 13,
+		ASTC4X4_SRGB = 14,
+		ASTC4X4_UNORM = 15,
 	};
+
+	// The last ordinal a file may hold.
+	inline constexpr TextureFormat LAST_TEXTURE_FORMAT = TextureFormat::ASTC4X4_UNORM;
 
 	// How many bytes one pixel of a format takes.
 	//
 	// @param format The layout.
-	// @return The stride of a single pixel.
+	// @return The stride of a single pixel, or zero for a block format, which
+	//         has none. `LevelBytes` sizes both kinds.
 	constexpr uint32_t BytesPerPixel(TextureFormat format) {
 		switch (format) {
 		case TextureFormat::R8:
@@ -95,13 +114,49 @@ namespace engine::assets {
 			return 8;
 		case TextureFormat::RGBA32_FLOAT:
 			return 16;
+		case TextureFormat::BC1_SRGB:
+		case TextureFormat::BC1_UNORM:
+		case TextureFormat::BC4_UNORM:
+		case TextureFormat::BC7_SRGB:
+		case TextureFormat::BC7_UNORM:
+		case TextureFormat::ASTC4X4_SRGB:
+		case TextureFormat::ASTC4X4_UNORM:
+			break;
 		}
 		return 0;
 	}
 
+	// How many bytes one four by four block takes, or zero for a format that
+	// stores pixels.
+	constexpr uint32_t BytesPerBlock(TextureFormat format) {
+		switch (format) {
+		case TextureFormat::BC1_SRGB:
+		case TextureFormat::BC1_UNORM:
+		case TextureFormat::BC4_UNORM:
+			return 8;
+		case TextureFormat::BC7_SRGB:
+		case TextureFormat::BC7_UNORM:
+		case TextureFormat::ASTC4X4_SRGB:
+		case TextureFormat::ASTC4X4_UNORM:
+			return 16;
+		default:
+			return 0;
+		}
+	}
+
+	// How many bytes an image of this size takes, in pixels or in whole blocks.
+	// Cannot overflow for sides up to `Texture::MAXIMUM_DIMENSION`.
+	constexpr uint64_t LevelBytes(TextureFormat format, uint32_t width, uint32_t height) {
+		if (const uint32_t block = BytesPerBlock(format); block != 0)
+			return (uint64_t{width} + 3) / 4 * ((uint64_t{height} + 3) / 4) * block;
+		return uint64_t{width} * height * BytesPerPixel(format);
+	}
+
 	// Whether the device sampler must decode this texture from sRGB.
 	constexpr bool IsSRGB(TextureFormat format) {
-		return format == TextureFormat::RGBA8 || format == TextureFormat::RGBA4_SRGB;
+		return format == TextureFormat::RGBA8 || format == TextureFormat::RGBA4_SRGB ||
+			   format == TextureFormat::BC1_SRGB || format == TextureFormat::BC7_SRGB ||
+			   format == TextureFormat::ASTC4X4_SRGB;
 	}
 
 	// One axis of a mip level, halving and stopping at one.

@@ -17,10 +17,9 @@
 #include <engine/physics/NarrowPhase.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Shapes.hpp>
-#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
-#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/spatial/HashGrid.hpp>
 
 #include <algorithm>
@@ -44,7 +43,7 @@ namespace engine::physics {
 			const auto count = [&](ecs::Entity entity) {
 				ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 1);
 				if (!store.Has<scene::Transform>(entity) || !store.Has<scene::Collider>(entity) ||
-					!InScope(store, entity, scope) || store.Has<scene::TerrainChunk>(entity))
+					!InScope(store, entity, scope) || store.Has<scene::HostDerived>(entity))
 					return;
 				counts.Total++;
 				counts.Dynamic += store.Has<scene::Motion>(entity);
@@ -135,7 +134,7 @@ namespace engine::physics {
 
 		// Resolved once for the walk rather than per collider, which is the same
 		// decision the solver makes about `scene::SurfaceTable`.
-		const scene::CollisionShapes *baked = scene::CollisionShapesOf(store);
+		const scene::ColliderShapes baked(store);
 		const LocalColliderCounts localCounts = CountLocalColliders(store, scope);
 		// A ViewportFrame root's walks also visit other such roots' rows, so it
 		// admits row by row and never takes the positional parallel fill.

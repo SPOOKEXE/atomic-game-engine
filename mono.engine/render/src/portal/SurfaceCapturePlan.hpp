@@ -65,6 +65,13 @@ namespace engine::render {
 		// slot; zero or a missing entry means none. A root mirror keeps a held
 		// size while it still covers more than a quarter of it on screen.
 		std::span<const uint32_t> Held;
+		// The size of each level's captures on the picture that shows them, in (0, 1].
+		float Scale = 1.0f;
+		// The pixels a frame would like to stay inside, or zero for no such wish.
+		// Unlike `PixelBudget`, whose excess refuses the plan, a plan over it is
+		// made again smaller: a level shallower at a time, then at half the scale up
+		// to three times, then with half the root mirrors.
+		uint64_t PixelGoal = 0;
 	};
 
 	struct CaptureBlendSlot {

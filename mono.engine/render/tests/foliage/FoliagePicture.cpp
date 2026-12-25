@@ -1,4 +1,11 @@
+#include "../PictureScenes.hpp"
 #include "../RenderFixture.hpp"
+#include "FoliageShapes.hpp"
+#include "GrownSpecies.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+#include "foliage/FoliageDevice.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -8,11 +15,15 @@
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <numbers>
+#include <numeric>
 #include <vector>
 
 using namespace engine;
@@ -75,6 +86,44 @@ namespace {
 		return count;
 	}
 
+	// Flat leaves with the normals of their own triangles, with one winding, or with both over
+	// the same corners. One of them is a square that stands at the origin and faces along z.
+	// More fill a cube with `side` along each edge, half as wide again as their places and
+	// turned out of z, so that the cube has an outline from every side.
+	assets::MeshData FlatLeaves(bool both, int side = 1) {
+		assets::MeshData leaves;
+		const float place = 1.0f / float(side), half = side == 1 ? 0.5f : 0.75f * place;
+		const float turn = side == 1 ? 0.0f : 0.7f;
+		for (int leaf = 0; leaf < side * side * side; ++leaf) {
+			const int x = leaf % side, y = leaf / side % side, z = leaf / side / side;
+			const core::CFrame at =
+				core::CFrame(
+					core::Vector3{
+						(float(x) + 0.5f) * place - 0.5f,
+						(float(y) + 0.5f) * place,
+						(float(z) + 0.5f) * place - 0.5f
+					}
+				) *
+				core::CFrame::Angles((x + y) % 2 == 0 ? turn : -turn, (y + z) % 2 == 0 ? turn : -turn, 0.0f);
+			const core::Vector3 normal = at.VectorToWorldSpace({0.0f, 0.0f, 1.0f});
+			const auto base = uint32_t(leaves.Vertices.size());
+			for (const auto &[right, up] :
+				 {std::pair{-1.0f, -1.0f}, {1.0f, -1.0f}, {1.0f, 1.0f}, {-1.0f, 1.0f}}) {
+				const core::Vector3 corner = at.PointToWorldSpace({right * half, up * half, 0.0f});
+				leaves.Vertices.push_back(
+					{{corner.X, corner.Y, corner.Z}, {normal.X, normal.Y, normal.Z}, {}}
+				);
+			}
+			for (const uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u})
+				leaves.Indices.push_back(base + index);
+			if (both)
+				for (const uint32_t index : {0u, 2u, 1u, 0u, 3u, 2u})
+					leaves.Indices.push_back(base + index);
+		}
+		leaves.ComputeBounds();
+		return leaves;
+	}
+
 	// A world with one field and its species, seen through the collector.
 	struct FoliageWorld {
 		ecs::Store Store{"foliage-picture"};
@@ -88,7 +137,7 @@ namespace {
 			Species = Store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
 			Store.SetParent(Species, Field);
 			auto &look = *Store.GetMutable<scene::FoliageSpecies>(Species);
-			look.WindStrength = look.WindFlutter = 0.0f;
+			look.WindStrength = look.WindFlutter = look.Translucency = 0.0f;
 			look.Roughness = 0.65f;
 			look.AlphaCutoff = 0.0f;
 		}
@@ -102,6 +151,32 @@ namespace {
 			return Views;
 		}
 	};
+}
+
+TEST_CASE("fewer lines bring plant levels nearer but never past half", "[render][foliage]") {
+	struct Shown {
+		uint32_t Lines;
+		float Scale, Detail;
+	};
+	constexpr Shown SHOWN[]{
+		{270, 1.0f, 0.5f},
+		{270, 0.25f, 0.5f},
+		{360, 1.0f, 0.5f},
+		{360, 0.25f, 0.5f},
+		{720, 1.0f, 0.5f},
+		{720, 0.25f, 0.5f},
+		{1080, 1.0f, 0.75f},
+		{1080, 0.25f, 0.5f},
+		{1440, 1.0f, 1.0f},
+		{1440, 0.5625f, 0.75f},
+		{1440, 0.25f, 0.5f},
+		{2160, 1.0f, 1.0f},
+		{2160, 0.25f, 0.75f}
+	};
+	for (const Shown &shown : SHOWN) {
+		INFO(shown.Lines << " lines of which " << shown.Scale << " are drawn");
+		CHECK(FoliageDetail(shown.Lines, shown.Scale) == shown.Detail);
+	}
 }
 
 TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliage][gpu]") {
@@ -179,6 +254,22 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		view.Foliage = world.Collect();
 		const auto coarse = pictures.Take(view, 2, "coarse.bmp");
 		CHECK(FoliageDiffering(unshadowed, coarse, 12) > 300);
+		// Distances are meant for 1440 lines. One that lies behind the plants there has them
+		// past it in this small picture.
+		const float lines = FoliageDetail(pictures.Target.Height, 1.0f);
+		const auto differ = [&](const char *name) {
+			std::array<std::vector<uint8_t>, 2> taken;
+			for (const bool distant : {false, true}) {
+				world.Look().LodDistances[0] = distant ? 5000.0f : 9.0f;
+				view.Foliage = world.Collect();
+				taken[distant] = pictures.Take(view, 2, name);
+			}
+			return FoliageDiffering(taken[0], taken[1], 12);
+		};
+		CHECK(differ("few-lines.bmp") > 300);
+		pictures.Target = {960, 1440};
+		CHECK(differ("many-lines.bmp") == 0);
+		pictures.Target = {320, 240};
 		// The first level again, by asking for it from further away.
 		world.Look().LodDistances[0] = 500.0f;
 		view.Foliage = world.Collect();
@@ -188,13 +279,34 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		world.Look().Meshes[1] = cube;
 		for (const float start : {3.0f, 5.0f, 7.0f, 9.0f, 11.0f, 13.0f, 17.0f, 23.0f}) {
 			INFO("second level from " << start);
-			world.Look().LodDistances[0] = start;
+			world.Look().LodDistances[0] = start / lines;
 			view.Foliage = world.Collect();
 			CHECK(FoliageDiffering(unshadowed, pictures.Take(view, 2, "between.bmp"), 2) == 0);
 		}
 		world.Look().CullDistance = 0.5f;
 		view.Foliage = world.Collect();
 		CHECK(FoliageDiffering(bare, pictures.Take(view, 2, "culled.bmp"), 2) == 0);
+
+		// Its shadow is whole while anything of it is drawn, and ends with it.
+		REQUIRE(scene::EraseFoliage(world.Store, world.Field, parts[2].Frame.Position, 0.1f) == 1);
+		const auto ending = [&](float at, bool casts, const char *name) {
+			world.Look().CullDistance = at;
+			world.Look().CastShadow = casts;
+			view.Foliage = world.Collect();
+			return pictures.Take(view, 2, name);
+		};
+		const auto plant = ending(0.0f, false, "plant.bmp");
+		const size_t shadow = FoliageDiffering(plant, ending(0.0f, true, "plant-shadow.bmp"), 12);
+		REQUIRE(shadow > 300);
+		// A plant counts its distance in its own size.
+		const float away = (view.CameraFrame.Position - parts[1].Frame.Position).Magnitude() *
+						   view.SeenFrom().DetailScale() / (parts[1].HalfExtent.X * 2.0f);
+		const auto last = ending(away * 1.005f, false, "plant-last.bmp");
+		CHECK(FoliageDiffering(bare, last, 12) < FoliageDiffering(bare, plant, 12) / 4);
+		const size_t left = FoliageDiffering(last, ending(away * 1.005f, true, "plant-last-shadow.bmp"), 12);
+		INFO("of a shadow of " << shadow << " pixels " << left << " are left");
+		CHECK(left > shadow * 9 / 10);
+		CHECK(FoliageDiffering(bare, ending(away * 0.995f, true, "plant-ended.bmp"), 2) == 0);
 	}
 
 	SECTION("erased plants go, and a world without a field draws none") {
@@ -210,6 +322,481 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		view.CameraFrame = core::CFrame::LookAt({0.0f, 5.0f, 9.0f}, {0.0f, 5.0f, 30.0f});
 		(void)pictures.Take(view, 2, "behind.bmp");
 	}
+}
+
+TEST_CASE(
+	"no species the engine grows lies flat, and a leaf with its own normals does", "[render][foliage]"
+) {
+	const assets::MeshData leaf = FlatLeaves(false), both = FlatLeaves(true);
+	CHECK(FoliageLiesFlat(leaf.Vertices, leaf.Indices));
+	CHECK_FALSE(FoliageLiesFlat(both.Vertices, both.Indices));
+	assets::MeshData grass = leaf;
+	for (assets::MeshVertex &vertex : grass.Vertices)
+		std::swap(vertex.Normal[1], vertex.Normal[2]);
+	CHECK_FALSE(FoliageLiesFlat(grass.Vertices, grass.Indices));
+	CHECK_FALSE(FoliageLiesFlat({}, {}));
+
+	for (const vegetation::SpeciesRecipe &recipe : vegetation::BuiltInSpecies()) {
+		INFO(recipe.Name);
+		size_t flat = 0;
+		for (size_t level = 0; level < scene::FOLIAGE_LODS; ++level) {
+			const assets::MeshData grown = test::GrownSpecies(recipe.Name.c_str(), level);
+			flat += FoliageLiesFlat(grown.Vertices, grown.Indices) ? 1 : 0;
+		}
+		CHECK(flat < scene::FOLIAGE_LODS);
+	}
+}
+
+TEST_CASE("a flat leaf is lit on the side one sees, as a mesh and as an impostor", "[render][foliage][gpu]") {
+	FoliagePictures pictures;
+	Renderer &renderer = pictures.Device.Render;
+	RendererAccess::Impl &state = *RendererAccess::State(renderer);
+	FoliageWorld world;
+	world.Look().CastShadow = false;
+	const auto plant = [&](float x, float turn) {
+		core::CFrame at = core::CFrame::Angles(0.0f, turn, 0.0f);
+		at.Position = {x, 0.0f, 0.0f};
+		return scene::MakeFoliageInstance(at, 1.0f);
+	};
+	// The front of the left one is seen, and the back of the right one.
+	const std::vector<scene::FoliageInstance> plants{
+		plant(-1.0f, 0.0f), plant(1.0f, std::numbers::pi_v<float>)
+	};
+	REQUIRE(scene::AddFoliage(world.Store, world.Field, core::Name("Tree"), plants));
+	View view = pictures.Look();
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 0.6f, 3.0f}, {0.0f, 0.5f, 0.0f});
+	view.OverrideLighting = true;
+	view.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	view.Lighting.Ambient = {0.05f, 0.05f, 0.05f};
+	view.Lighting.Direction = core::Vector3{0.0f, -0.2f, -1.0f}.Unit();
+	const auto bare = pictures.Take(view, 3, "leaf-bare.bmp");
+	// The same two behind the eye, in a mirror before it, with the sun behind the mirror's
+	// eye again. A mirror's picture draws plants with a shader of its own. It shows the back
+	// of the left one and the front of the right one.
+	View behind = view;
+	behind.CameraFrame = core::CFrame::LookAt({0.0f, 0.6f, -1.5f}, {0.0f, 0.6f, -3.0f});
+	behind.Lighting.Direction = core::Vector3{0.0f, -0.2f, 1.0f}.Unit();
+	test::MirrorScene mirror(behind.CameraFrame, {0.0f, 0.6f, -3.0f}, 4.0f, 2.0f, 640, 320);
+	// It stands between them and the sun.
+	mirror.Part.CastShadow = false;
+	behind.Instances = {&mirror.Part, 1};
+	behind.Surfaces = {&mirror.Surface, 1};
+	const auto blank = pictures.Take(behind, 3, "leaf-blank.bmp");
+
+	// How bright the left and the right half of the picture are where a plant is.
+	const auto halves = [&](const std::vector<uint8_t> &picture, const std::vector<uint8_t> &without) {
+		std::array<double, 2> sum{}, count{};
+		for (size_t pixel = 0; pixel + 3 < picture.size(); pixel += 4) {
+			if (std::abs(int(picture[pixel + 1]) - int(without[pixel + 1])) <= 12) continue;
+			const size_t side = pixel / 4 % pictures.Target.Width >= pictures.Target.Width / 2 ? 1 : 0;
+			sum[side] += picture[pixel + 1], ++count[side];
+		}
+		REQUIRE(count[0] > 300);
+		REQUIRE(count[1] > 300);
+		return std::array{sum[0] / count[0], sum[1] / count[1]};
+	};
+	// One leaf alone has no outline from its side, so its impostor is refused.
+	constexpr int SIDE = 5;
+	for (const bool sheet : {true, false}) {
+		// Both windings over the same corners, as a grown leaf has: which one is seen says
+		// nothing, so its stored normal holds on either side.
+		const core::Name name(sheet ? "foliage-picture.sheet" : "foliage-picture.both");
+		REQUIRE(renderer.AddMesh(name, FlatLeaves(!sheet, SIDE)));
+		world.Look().Meshes[0] = name;
+		view.Foliage = world.Collect();
+		const auto mesh = halves(pictures.Take(view, 3, sheet ? "leaf-sheet.bmp" : "leaf-both.bmp"), bare);
+		INFO((sheet ? "a sheet" : "both windings") << ", front " << mesh[0] << ", back " << mesh[1]);
+		const auto sides = [&](double front, double back) {
+			CHECK(front > 100.0);
+			if (sheet)
+				CHECK(std::abs(front - back) < 4.0);
+			else
+				CHECK(back < front * 0.6);
+		};
+		sides(mesh[0], mesh[1]);
+
+		behind.Foliage = view.Foliage;
+		const auto shown =
+			halves(pictures.Take(behind, 4, sheet ? "leaf-sheet-mirror.bmp" : "leaf-both-mirror.bmp"), blank);
+		INFO("in a mirror " << shown[1] << " and " << shown[0]);
+		sides(shown[1], shown[0]);
+
+		renderer.SetImpostorView(false, true);
+		for (int frame = 0; frame < 900 && state.Foliage->Counts().Impostors == 0; ++frame) {
+			REQUIRE(renderer.Render({&view, 1}, pictures.Overlay, nullptr, false).Submitted);
+			SDL_Delay(1);
+			if (state.Impostors->Refused() != 0) break;
+		}
+		REQUIRE(state.Impostors->Refused() == 0);
+		REQUIRE(state.Foliage->Counts().Impostors == 1);
+		const auto far =
+			halves(pictures.Take(view, 2, sheet ? "leaf-sheet-far.bmp" : "leaf-both-far.bmp"), bare);
+		INFO("as impostors " << far[0] << " and " << far[1]);
+		CHECK(std::abs(far[0] - mesh[0]) < 12.0);
+		CHECK(std::abs(far[1] - mesh[1]) < 12.0);
+		renderer.SetImpostorView(false, false);
+	}
+}
+
+TEST_CASE("a plant is painted, tinted and swayed by its vertices", "[render][foliage][gpu]") {
+	FoliagePictures pictures;
+	const std::array<float, 4> paint{0.3f, 0.5f, 0.2f, 1.0f};
+	const auto cube = [&](const char *name, std::array<float, 4> sway) {
+		assets::MeshData mesh = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+		mesh.Attributes[0].assign(mesh.Vertices.size(), paint);
+		mesh.Attributes[1].assign(mesh.Vertices.size(), sway);
+		REQUIRE(pictures.Device.Render.AddMesh(core::Name(name), mesh));
+		return core::Name(name);
+	};
+	const core::Name leaf = cube("foliage-picture.leaf", {0.0f, 0.0f, 0.0f, 1.0f});
+	const core::Name bark = cube("foliage-picture.bark", {0.0f, 0.0f, 0.0f, 0.5f});
+	const core::Name loose = cube("foliage-picture.loose", {0.8f, 0.0f, 0.0f, 0.5f});
+
+	scene::DrawInstance floor;
+	floor.Source = 1;
+	floor.Frame.Position = {0.0f, -0.5f, 0.0f};
+	floor.HalfExtent = {8.0f, 0.5f, 8.0f};
+	std::vector<scene::DrawInstance> parts{floor, floor};
+	parts[1].Source = 2;
+	parts[1].Mesh = core::Name(assets::BuiltinName(assets::BuiltinMesh::Cube));
+	parts[1].Frame.Position = {0.0f, 1.5f, 0.0f};
+	parts[1].HalfExtent = {1.5f, 1.5f, 1.5f};
+
+	FoliageWorld world;
+	const core::Color3 tint{0.5f, 1.0f, 0.25f};
+	REQUIRE(
+		scene::AddFoliage(
+			world.Store,
+			world.Field,
+			core::Name("Tree"),
+			{scene::MakeFoliageInstance(parts[1].Frame, 3.0f, tint)}
+		)
+	);
+	View view = pictures.Look();
+	const auto asPart = [&](const core::Color3 &colour, const char *name) {
+		view.Foliage = {};
+		view.Instances = parts;
+		parts[1].Tint = colour;
+		return pictures.Take(view, 3, name);
+	};
+	const auto asPlant = [&](const core::Name &mesh, const char *name) {
+		world.Look().Meshes[0] = mesh;
+		view.Instances = std::span(parts).first(1);
+		view.Foliage = world.Collect();
+		return pictures.Take(view, 3, name);
+	};
+	const core::Color3 painted{paint[0], paint[1], paint[2]};
+	const auto untinted = asPart(painted, "part-untinted.bmp");
+	const auto tinted = asPart({paint[0] * tint.R, paint[1] * tint.G, paint[2] * tint.B}, "part-tinted.bmp");
+	CHECK(FoliageDiffering(untinted, tinted, 12) > 1000);
+	CHECK(FoliageDiffering(tinted, asPlant(leaf, "leaf.bmp"), 12) < 100);
+	const auto still = asPlant(bark, "bark.bmp");
+	CHECK(FoliageDiffering(untinted, still, 12) < 100);
+
+	// Seen from the side the sun does not reach, a leaf glows and bark does not.
+	const core::CFrame front = view.CameraFrame;
+	const core::Vector3 back = core::Vector3{scene::SUN_DIRECTION.X, 0.0f, scene::SUN_DIRECTION.Z}.Unit();
+	const auto sheet = [&](const char *name, bool leafy) {
+		const core::Vector3 side = core::Vector3::YAxis.Cross(back) * 0.5f, up{0.0f, 0.5f, 0.0f};
+		test::FoliageShape shape;
+		shape.Quad({-side - up, side - up, side + up, up - side}, {0.3f, 0.5f, 0.2f}, leafy);
+		shape.Finish();
+		REQUIRE(pictures.Device.Render.AddMesh(core::Name(name), shape.Mesh));
+		return core::Name(name);
+	};
+	const core::Name blade = sheet("foliage-picture.blade", true);
+	const core::Name board = sheet("foliage-picture.board", false);
+	view.CameraFrame = core::CFrame::LookAt(parts[1].Frame.Position + back * 9.0f, parts[1].Frame.Position);
+	const auto light = [](const std::vector<uint8_t> &pixels) {
+		uint64_t total = 0;
+		for (size_t pixel = 0; pixel < pixels.size(); pixel += 4)
+			total += pixels[pixel + 1];
+		return double(total);
+	};
+	const auto dark = asPlant(blade, "leaf-dark.bmp"), wood = asPlant(board, "bark-dark.bmp");
+	world.Look().Translucency = 1.0f;
+	const auto glowing = asPlant(blade, "leaf-glowing.bmp");
+	CHECK(FoliageDiffering(dark, glowing, 12) > 500);
+	CHECK(light(glowing) > light(dark));
+	CHECK(FoliageDiffering(wood, asPlant(board, "bark-glowing.bmp"), 2) == 0);
+	view.CameraFrame = front;
+
+	// The wind moves what the vertices say and not what the species says.
+	world.Look().WindStrength = 2.0f;
+	view.Wind = core::Vector3{12.0f, 0.0f, 0.0f};
+	CHECK(FoliageDiffering(still, asPlant(bark, "bark-wind.bmp"), 2) == 0);
+	world.Look().WindStrength = 0.0f;
+	CHECK(FoliageDiffering(still, asPlant(loose, "loose-wind.bmp"), 12) > 500);
+}
+
+TEST_CASE("plants give way to who walks through them and stand up after", "[render][foliage][bend][gpu]") {
+	FoliagePictures pictures;
+	Renderer &renderer = pictures.Device.Render;
+	const auto mesh = [&](const char *name, test::FoliageShape shape) {
+		REQUIRE(renderer.AddMesh(core::Name(name), shape.Mesh));
+		return core::Name(name);
+	};
+	scene::DrawInstance floor;
+	floor.Source = 1;
+	floor.Frame.Position = {0.0f, -0.5f, 0.0f};
+	floor.HalfExtent = {12.0f, 0.5f, 12.0f};
+
+	FoliageWorld world;
+	world.Look().Meshes[0] = mesh("foliage-bend.grass", test::FoliageGrassShape(14));
+	world.Look().BendStrength = 1.0f;
+	std::vector<scene::FoliageInstance> plants;
+	test::FoliageChance chance{7};
+	for (int plant = 0; plant < 900; ++plant)
+		plants.push_back(
+			scene::MakeFoliageInstance(
+				core::CFrame(core::Vector3{chance(-6.0f, 6.0f), 0.0f, chance(-5.0f, 5.0f)}) *
+					core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f),
+				chance(0.8f, 1.2f),
+				{0.4f, 0.8f, 0.3f}
+			)
+		);
+	REQUIRE(scene::AddFoliage(world.Store, world.Field, core::Name("Tree"), plants));
+
+	View view = pictures.Look();
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 7.0f, 7.0f}, {0.0f, 0.0f, 0.0f});
+	view.Instances = {&floor, 1};
+	view.Foliage = world.Collect();
+	view.Wind = core::Vector3{};
+	double seconds = 10.0;
+	const auto take = [&](uint32_t frames, const char *name) {
+		std::vector<uint8_t> pixels;
+		for (uint32_t frame = 0; frame < frames; ++frame) {
+			renderer.SetAnimationTime(seconds += 1.0 / 60.0);
+			if (frame + 1 == frames)
+				pixels = pictures.Take(view, 1, name);
+			else
+				REQUIRE(renderer.Render({&view, 1}, pictures.Overlay, nullptr, false).Submitted);
+		}
+		return pixels;
+	};
+	const auto quiet = [&] {
+		return renderer.TextureAnimationSignature(1.0) == renderer.TextureAnimationSignature(2.0);
+	};
+	const auto still = take(3, "bend-still.bmp");
+	CHECK(quiet());
+
+	std::vector<FoliageBender> walkers{{ecs::Entity{77}, {-4.0f, 0.0f, 0.0f}, 1.7f}};
+	const auto walk = [&](float to, uint32_t frames, const char *name) {
+		const float from = walkers[0].Feet.X;
+		std::vector<uint8_t> pixels;
+		for (uint32_t frame = 1; frame <= frames; ++frame) {
+			walkers[0].Feet.X = from + (to - from) * float(frame) / float(frames);
+			view.FoliageBenders = walkers;
+			pixels = take(1, name);
+		}
+		return pixels;
+	};
+	// How many pixels changed in each column.
+	const auto columns = [&](const std::vector<uint8_t> &pixels) {
+		std::vector<size_t> count(pictures.Target.Width);
+		for (size_t pixel = 0; pixel < still.size() / 4; ++pixel) {
+			bool differs = false;
+			for (size_t channel = 0; channel < 3; ++channel)
+				differs |= std::abs(int(still[pixel * 4 + channel]) - int(pixels[pixel * 4 + channel])) > 12;
+			count[pixel % count.size()] += differs;
+		}
+		return count;
+	};
+	// And left and right of the middle.
+	const auto sides = [&](const std::vector<uint8_t> &pixels) {
+		const std::vector<size_t> count = columns(pixels);
+		const auto middle = count.begin() + std::ptrdiff_t(count.size() / 2);
+		return std::array{
+			std::accumulate(count.begin(), middle, size_t(0)), std::accumulate(middle, count.end(), size_t(0))
+		};
+	};
+
+	SECTION("only round the feet, and rising in their own time") {
+		// Every frame is a new picture while the feet move, and the plants far off
+		// stand as they did.
+		const auto left = sides(walk(-3.0f, 24, "bend-left.bmp"));
+		CHECK(left[0] > 800);
+		CHECK(left[1] == 0);
+		CHECK_FALSE(quiet());
+		const auto walked = walk(3.0f, 60, "bend-right.bmp");
+		CHECK(sides(walked)[1] > 800);
+		// The trail behind is still down, and gone when they rest. So it is what lies left of
+		// all that the resting feet bend.
+		const auto resting = take(300, "bend-rested.bmp");
+		const auto rested = sides(resting);
+		CHECK(rested[1] > 800);
+		const std::vector<size_t> bent = columns(resting), before = columns(walked);
+		const auto feet = std::ranges::find_if(bent, [](size_t count) { return count != 0; }) - bent.begin();
+		const size_t trail = std::accumulate(before.begin(), before.begin() + feet, size_t(0));
+		INFO(trail << " pixels of the trail are left of column " << feet);
+		CHECK(trail > 40);
+		CHECK(quiet());
+		// They are gone. The plants rise, and stand exactly as before.
+		view.FoliageBenders = {};
+		const auto rising = sides(take(12, "bend-rising.bmp"));
+		CHECK_FALSE(quiet());
+		CHECK(rising[1] > 100);
+		CHECK(rising[1] < rested[1]);
+		CHECK(FoliageDiffering(still, take(120, "bend-risen.bmp"), 0) == 0);
+		CHECK(quiet());
+	}
+
+	SECTION("behind a slow walker as much as ahead of one") {
+		walkers[0].Feet.X = -0.15f;
+		const auto count = sides(walk(0.0f, 30, "bend-slow.bmp"));
+		INFO(count[0] << " behind, " << count[1] << " ahead");
+		CHECK(float(count[0]) > 0.75f * float(count[1]));
+	}
+
+	SECTION("not for a species that does not bend, nor for feet above or below") {
+		walkers[0].Feet = {0.0f, 30.0f, 0.0f};
+		view.FoliageBenders = walkers;
+		CHECK(FoliageDiffering(still, take(30, "bend-above.bmp"), 0) == 0);
+		walkers[0].Feet = {0.0f, -6.0f, 0.0f};
+		CHECK(FoliageDiffering(still, take(30, "bend-below.bmp"), 0) == 0);
+		walkers[0].Feet = {};
+		const size_t whole = FoliageDiffering(still, take(30, "bend-middle.bmp"), 12);
+		CHECK(whole > 800);
+		world.Look().BendStrength = 0.4f;
+		view.Foliage = world.Collect();
+		const size_t less = FoliageDiffering(still, take(2, "bend-less.bmp"), 12);
+		CHECK(less > 200);
+		world.Look().BendStrength = 0.0f;
+		view.Foliage = world.Collect();
+		CHECK(FoliageDiffering(still, take(2, "bend-none.bmp"), 0) == 0);
+	}
+
+	SECTION("a crowd costs no more than the nearest, and nobody leaves with a jump") {
+		walkers.clear();
+		for (uint32_t body = 0; body < 200; ++body)
+			walkers.push_back({ecs::Entity{100 + body}, {float(body) * 0.9f - 5.0f, 0.0f, 0.0f}, 1.7f});
+		view.FoliageBenders = walkers;
+		const auto crowd = take(30, "bend-crowd.bmp");
+		const auto pressed = sides(crowd);
+		CHECK(pressed[0] > 800);
+		CHECK(pressed[1] > 800);
+		// In whatever order they are listed.
+		std::ranges::reverse(walkers);
+		CHECK(FoliageDiffering(crowd, take(2, "bend-reversed.bmp"), 0) == 0);
+	}
+}
+
+// An impostor does not bend. A plant that still did as it faded into one would
+// jump up there.
+TEST_CASE("a plant stands up before it becomes an impostor", "[render][foliage][bend][gpu]") {
+	FoliagePictures pictures;
+	Renderer &renderer = pictures.Device.Render;
+	scene::DrawInstance floor;
+	floor.Source = 1;
+	floor.Frame.Position = {0.0f, -0.5f, 0.0f};
+	floor.HalfExtent = {12.0f, 0.5f, 12.0f};
+	// A tree as low as a bush: blades of grass are too thin to get an impostor.
+	const core::Name bush("foliage-upright.bush");
+	assets::MeshData mesh = test::FoliageTreeShape(48).Mesh;
+	for (assets::MeshVertex &vertex : mesh.Vertices)
+		for (float &along : vertex.Position)
+			along *= 0.12f;
+	mesh.ComputeBounds();
+	REQUIRE(renderer.AddMesh(bush, mesh));
+	View view = pictures.Look();
+	const core::Vector3 eye{0.0f, 2.0f, 6.0f};
+	view.CameraFrame = core::CFrame::LookAt(eye, {0.0f, 0.3f, 0.0f});
+	view.Instances = {&floor, 1};
+	view.Wind = core::Vector3{};
+
+	struct Case {
+		float Scale, FieldOfView;
+	};
+	// As large as authored, twice that, and through a long lens.
+	for (const Case &at : {Case{1.0f, 1.22f}, Case{2.0f, 1.22f}, Case{1.0f, 0.5f}}) {
+		INFO("scale " << at.Scale << ", field of view " << at.FieldOfView);
+		view.Camera.FieldOfViewRadians = at.FieldOfView;
+		// One clump, narrow enough to be all as far away.
+		FoliageWorld world;
+		world.Look().Meshes[0] = bush;
+		world.Look().BendStrength = 1.0f;
+		std::vector<scene::FoliageInstance> plants;
+		test::FoliageChance chance{5};
+		for (int plant = 0; plant < 24; ++plant)
+			plants.push_back(
+				scene::MakeFoliageInstance(
+					core::CFrame(core::Vector3{chance(-0.8f, 0.8f), 0.0f, chance(-0.05f, 0.05f)}), at.Scale
+				)
+			);
+		REQUIRE(scene::AddFoliage(world.Store, world.Field, core::Name("Tree"), plants));
+		const float lens = std::tan(at.FieldOfView * 0.5f) / std::tan(0.61f);
+		const float away = eye.Magnitude() * lens / at.Scale;
+
+		double seconds = 10.0;
+		const std::vector<FoliageBender> walker{{ecs::Entity{77}, {0.5f, 0.0f, 0.3f}, 1.7f}};
+		const auto pushed = [&](float impostors, const char *name) {
+			world.Look().ImpostorDistance = impostors;
+			view.Foliage = world.Collect();
+			view.FoliageBenders = {};
+			REQUIRE(renderer.Render({&view, 1}, pictures.Overlay, nullptr, false).Submitted);
+			const RendererAccess::Impl &state = *RendererAccess::State(renderer);
+			for (int tries = 0; tries < 900 && state.Foliage->Counts().Impostors == 0; ++tries) {
+				REQUIRE(renderer.Render({&view, 1}, pictures.Overlay, nullptr, false).Submitted);
+				SDL_Delay(1);
+			}
+			REQUIRE(state.Impostors->Refused() == 0);
+			std::vector<uint8_t> seen[2];
+			for (int walked = 0; walked < 2; ++walked) {
+				if (walked == 1) view.FoliageBenders = walker;
+				for (int frame = 0; frame < 40; ++frame) {
+					renderer.SetAnimationTime(seconds += 1.0 / 60.0);
+					if (frame < 39)
+						REQUIRE(renderer.Render({&view, 1}, pictures.Overlay, nullptr, false).Submitted);
+					else
+						seen[walked] = pictures.Take(view, 1, name);
+				}
+			}
+			REQUIRE(state.Foliage->Counts().Impostors == 1);
+			return FoliageDiffering(seen[0], seen[1], 12);
+		};
+		// The impostor is baked once a plant is far enough to want it, so that comes
+		// first. Then half way into the fade, and a long way before it.
+		const size_t past = pushed(away * 0.5f, "upright-past.bmp");
+		const size_t fading = pushed(away / (1.0f - 0.5f * scene::IMPOSTOR_FADE), "upright-fading.bmp");
+		const size_t near = pushed(away * 4.0f, "upright-near.bmp");
+		INFO(near << " near, " << fading << " fading, " << past << " past");
+		CHECK(near > 100);
+		CHECK(fading == 0);
+		CHECK(past == 0);
+	}
+}
+
+TEST_CASE("a world's characters are who its plants bend away from", "[render][foliage][bend]") {
+	FoliageWorld world;
+	scene::InstallServices(world.Store);
+	std::vector<FoliageBender> benders;
+	CollectFoliageBenders(world.Store, benders);
+	CHECK(benders.empty());
+	scene::CharacterDesc desc;
+	desc.Frame = core::CFrame(core::Vector3{3.0f, 1.5f, -2.0f});
+	const ecs::Entity model = scene::MakeCharacter(world.Store, desc);
+	REQUIRE(model != ecs::NULL_ENTITY);
+	CollectFoliageBenders(world.Store, benders);
+	REQUIRE(benders.size() == 1);
+	CHECK((benders[0].Feet - desc.Frame.Position).Magnitude() < 0.05f);
+	CHECK(benders[0].Reach > scene::R6_CAPSULE_RADIUS);
+	CHECK(benders[0].Reach < 2.5f);
+
+	// The picture is another one when they move, if there are plants at all.
+	View view;
+	view.WorldName = core::Name("foliage-benders");
+	view.FoliageBenders = benders;
+	const uint64_t bare = ScenePresentationSignature(view, {});
+	benders[0].Feet.X += 0.1f;
+	CHECK(ScenePresentationSignature(view, {}) == bare);
+	view.Foliage = world.Collect();
+	const uint64_t planted = ScenePresentationSignature(view, {});
+	benders[0].Feet.X += 0.1f;
+	CHECK(ScenePresentationSignature(view, {}) != planted);
+
+	world.Store.DestroyInstance(model);
+	CollectFoliageBenders(world.Store, benders);
+	CHECK(benders.empty());
 }
 
 TEST_CASE("a world's plants reach its view, read again only when they change", "[render][foliage]") {
@@ -265,6 +852,16 @@ TEST_CASE("a world's plants reach its view, read again only when they change", "
 	const auto both = world.Collect();
 	REQUIRE(both.size() == 2);
 	CHECK(both[1].Batches.size() == 4);
+
+	// One field that changes leaves the other's copy alone.
+	const uint64_t quiet = both[1].Revision, moved = both[0].Revision;
+	const scene::FoliageBatch *const kept = both[1].Batches.data();
+	world.Store.GetMutable<scene::FoliageField>(made)->Batches.clear();
+	REQUIRE(scene::AddFoliage(world.Store, world.Field, tree, {scene::MakeFoliageInstance({})}));
+	REQUIRE(world.Collect().size() == 2);
+	CHECK(world.Views[0].Revision != moved);
+	CHECK(world.Views[1].Revision == quiet);
+	CHECK(world.Views[1].Batches.data() == kept);
 	scene::RegisterFoliageGenerator(core::Name("foliage-picture-row"), {});
 
 	world.Store.GetMutable<scene::FoliageField>(world.Field)->Enabled = false;

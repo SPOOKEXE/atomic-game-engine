@@ -323,6 +323,12 @@ patched-imgui-check:
 shader-cache-check:
     cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/ShaderCache.cmake
 
+# Bake a small tree of packs with the built assetc, then edit, relink and remove.
+[group('build-check')]
+[doc("Check that DemoAssets bakes only what changed and removes only its own files.")]
+demo-assets-check: (build "assetc")
+    cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/DemoAssets.cmake
+
 # Configure the client-only product and verify its publishing-tool dependencies.
 [group('build-check')]
 [doc("Configure the client-only product and verify its publishing-tool dependencies.")]
@@ -384,10 +390,12 @@ test-pr *args: (test "--gpu-tests" "--slow" "skip" args)
 [group('test')]
 [doc("Run only the `[slow]` cases, GPU included.")]
 test-slow *args: (test "--gpu-tests" "--slow" "only" args)
+    @echo "Left out here: the long cloth cases of engine.deform.clothsystem. \`just sims-test deform\` runs them, optimised."
 
 # Physics and deform suites without the rest of the engine.
 #
 #   just sims-test                        # both, without [slow] cases
+#   just sims-test deform "[sims]"        # the long cloth cases, which no `dev` test runs
 #   just sims-test deform "[tear]"        # one suite, any Catch2 filter
 #   just sims-test physics "[slow]"
 #
@@ -480,7 +488,7 @@ weather-metal:
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check demo-frame-rates-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
     @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
@@ -583,9 +591,9 @@ source-check: (build "sourcecheck")
         code=$?
         set -e
 
-        # The open findings on the three rules that gate, which is what the exit
+        # The open findings on the rules that gate, which is what the exit
         # status has to agree with.
-        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id) - / { total += $3 } END { print total + 0 }')
+        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id|depth-sense) - / { total += $3 } END { print total + 0 }')
 
         if [ -z "$want" ]; then
             if [ "$code" -ne 0 ] || printf '%s\n' "$out" | grep -q '^  open '; then
@@ -613,8 +621,8 @@ source-check: (build "sourcecheck")
     # A glob that matched nothing would leave `failures` at zero and print a
     # tick, which is the exact failure this recipe exists to refuse.
     count=$(find mono.tools/sourcecheck/tests/fixtures -mindepth 1 -maxdepth 1 -type d | wc -l)
-    if [ "$count" -lt 13 ]; then
-        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are thirteen."
+    if [ "$count" -lt 14 ]; then
+        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are fourteen."
         exit 1
     fi
     echo "-- sourcecheck fixtures ok - $count fixture(s)"
@@ -706,6 +714,25 @@ orphan-check: build
         exit 1
     fi
     echo "orphans ok - every output in {{build}} is still produced by the build"
+
+# What this standard library has and Apple's lacks: reading a decimal number with
+# `std::from_chars`, and `std::jthread`.
+#
+# The first is told by the symbol in each object, because the source line looks
+# the same for a whole number. `core/Chars.hpp` is the one place that may use it.
+[group('check')]
+[doc("Check for standard library calls that Apple does not have.")]
+apple-library-check: build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    decimals=$(grep -rlE --include='*.o' '_ZSt10from_charsPKcS0_R[fde]' {{build}}/mono.* | grep -v '/src/Chars\.cpp\.o$' || true)
+    threads=$(git grep -nE '^[^/]*std::(jthread|stop_token)' -- 'mono.*' ':!mono.vendor' || true)
+    if [ -n "$decimals$threads" ]; then
+        [ -z "$decimals" ] || printf 'use engine::core::FromChars in:\n%s\n' "$decimals"
+        [ -z "$threads" ] || printf 'use std::thread and join it, or engine::testing::JoiningThread:\n%s\n' "$threads"
+        exit 1
+    fi
+    echo "apple library ok - nothing calls what Apple's standard library lacks"
 
 # First-party functions that no program can reach.
 #
@@ -1205,6 +1232,23 @@ materials count="100": (build "contentimport")
         --out ~/Documents/atomic-game-engine/cdn/raw --count {{count}}
     ./{{build}}/tools/contentimport --publish
 
+# Cooks a folder of source art into a folder of assets. Only what changed is
+# cooked again when a cache is named. See docs/engine/ASSET_PIPELINE.md.
+#
+#   just cook ~/art baked --cache .cache/cook --profiles all --mesh-lods
+[group('run')]
+[doc("Cook a folder of source art into engine assets.")]
+cook input output *options: (build "assetc")
+    ./{{build}}/tools/assetc --input "{{input}}" --output "{{output}}" {{options}}
+
+# Brings files into the local content store, cooks what changed and publishes it.
+#
+#   just content-cook ~/art --profiles all --mesh-lods
+[group('run')]
+[doc("Import, cook and publish into the local content store.")]
+content-cook *options: (build "contentimport")
+    ./{{build}}/tools/contentimport --publish {{options}}
+
 # The editor, with its control surface open for a Model Context Protocol client.
 #
 # **Two processes and one port.** This starts the editor listening on loopback;
@@ -1319,6 +1363,12 @@ luau-bump ref="latest": (_luau-pin ref) && typecheck-editor typecheck check-pr
 _luau-pin ref:
     @scripts/luau-bump.sh {{quote(ref)}}
 
+# The Python side of the device bridge against a small host, with no engine.
+[group('check')]
+[doc("Check the Python producer for virtual devices and its recorded hands.")]
+device-feed-check:
+    python3 scripts/tests/device_feed_test.py
+
 # Check the bump against local repositories, with no network.
 [group('build-check')]
 [doc("Check that a Luau bump moves both pins or neither.")]
@@ -1371,6 +1421,31 @@ demo-check frames="120": (build "client")
 demo-profile seconds="10" interval="1" only="":
     cmake --build --preset release --target client -j 4
     nice -n 19 python3 scripts/demos/profile-demos.py --build .cache/build/release --seconds "{{seconds}}" --interval "{{interval}}" {{ if only == "" { "" } else { "--only '" + only + "'" } }}
+
+# How close every demo comes to 240 frames a second, and what costs the most
+# where one does not: the release client, no window, 2560x1440, capped at 240.
+# A report about this machine and never a gate. Results stay in
+# `.cache/demo-frame-rates/`, so a report that was stopped goes on where it was.
+#
+#   just demo-frame-rates                 the main list, about half an hour
+#   just demo-frame-rates Island          one demo
+#   just demo-frame-rates "" --minutes 5  as many as five minutes allow
+[group('integration')]
+[doc("Report the frame rate of each demo at a cap of 240, and the costliest parts of those below 238.")]
+[positional-arguments]
+demo-frame-rates demo="" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset release > /dev/null
+    cmake --build --preset release --target client -j 4
+    demo="$1"; shift
+    exec python3 scripts/demos/demo-frame-rates.py ${demo:+--only "$demo"} "$@"
+
+# The reading and judging of that report, on made-up files.
+[group('integration')]
+[doc("Check how the demo frame rate report reads its files. Needs no GPU.")]
+demo-frame-rates-check:
+    python3 scripts/tests/demo_frame_rates_test.py
 
 # The editor, driven with no display at all.
 #
@@ -1797,8 +1872,29 @@ integrated-stress seconds="45" port="45100": (build "server") (build "cdn") (bui
 # WormholeLoop four times round. Reports land in .cache/portal-crowd/.
 [group('stress')]
 [doc("Walk clients through the doors between four worlds, then four times round a loop of two.")]
-portal-crowd clients="64" crossings="6" seconds="300": (build "server") (build "loadtest")
-    ./scripts/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}}
+portal-crowd clients="64" crossings="6" seconds="300" networks="": (build "server") (build "loadtest")
+    ./scripts/portal-crowd-test.sh {{build}} {{clients}} {{crossings}} {{seconds}} "{{networks}}"
+
+# Whole games on simulated bad networks: prediction, congestion, streaming,
+# interruptions, a crowd of clients on every kind of link, teleports between
+# servers and a host that dies. Each one checks what must still be true. The
+# report lands in the build's network-lab/ folder. See
+# docs/engine/NETWORK_SIMULATION.md.
+#
+#   just network-lab
+#   just preset=release-tests network-lab 500
+[group('stress')]
+[doc("Run the multiplayer scenarios on simulated bad networks and write a report.")]
+network-lab clients="200" seed="1": (build "server") (build "loadtest") (build "netlab") (build "test_unified_tests")
+    ./scripts/network-lab.sh {{build}} {{clients}} {{seed}}
+
+# One scenario of the lab on any network, for finding out why.
+#
+#   just network-scenario streaming poor,loss-percent=20
+[group('stress')]
+[doc("Run one network lab scenario on one simulated network.")]
+network-scenario scenario network seed="1": (build "netlab")
+    ./{{build}}/tools/netlab --scenario {{scenario}} --net-profile {{network}} --net-seed {{seed}}
 
 # Loads the authored high-count point, spot, fog and environment course, then
 # proves its sixteen-volume GPU budget. The light collector's receiver-aware
@@ -1897,6 +1993,20 @@ presentation-fuzz runs="10000" compiler="clang++-21":
     "$fuzz_build/fuzz/fuzz_presentation" --write-seeds "$fuzz_build/fuzz/presentation-corpus"
     "$fuzz_build/fuzz/fuzz_presentation" "$fuzz_build/fuzz/presentation-corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/presentation-artifacts/"
 
+# Coverage-guided hostile messages between the shards of a split world: questions and
+# answers of every channel, offers, transfers, cells and the driver's control frames.
+[group('fuzz')]
+[doc("Fuzz the messages between the shards of a split world with libFuzzer, AddressSanitizer, and UBSan.")]
+shard-fuzz runs="10000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/shard-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DCMAKE_CXX_FLAGS="-fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_SHARDS=ON
+    cmake --build "$fuzz_build" --target fuzz_shard_messages -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_shard_messages" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_shard_messages" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=131072 -timeout=20 -rss_limit_mb=4096 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
 # Coverage-guided hostile GUI parsing under AddressSanitizer and UBSan. The
 # targets generate deterministic canonical documents, markup, a font package,
 # binding paths, and a bounded SVG before their bounded smoke run.
@@ -1916,6 +2026,36 @@ fuzz-ui runs="1000" compiler="clang++-21":
         "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$artifacts/"
     done
 
+# Coverage-guided input action maps, profiles and event orders, without a window.
+[group('fuzz')]
+[doc("Fuzz input action maps, their canonical bytes, profiles and evaluation with libFuzzer, AddressSanitizer, and UBSan.")]
+input-fuzz runs="10000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/input-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_INPUT_ACTIONS=ON
+    cmake --build "$fuzz_build" --target fuzz_input_actions_map fuzz_input_actions_evaluate -j 4
+    for target in fuzz_input_actions_map fuzz_input_actions_evaluate; do
+        corpus="$fuzz_build/fuzz/$target-corpus"
+        artifacts="$fuzz_build/fuzz/$target-artifacts"
+        mkdir -p "$corpus" "$artifacts"
+        "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
+        "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=8192 -timeout=20 -rss_limit_mb=2048 -artifact_prefix="$artifacts/"
+    done
+
+# Coverage-guided hostile lines from a device producer, without a socket.
+[group('fuzz')]
+[doc("Fuzz the device bridge's message reader and its queue with libFuzzer, AddressSanitizer, and UBSan.")]
+device-feed-fuzz runs="10000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/device-feed-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_DEVICE_FEED=ON
+    cmake --build "$fuzz_build" --target fuzz_device_feed -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_device_feed" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_device_feed" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=66000 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
 # Coverage-guided hostile weather checkpoint decoding, without graphics.
 [group('fuzz')]
 [doc("Fuzz complete weather checkpoint decoding with AddressSanitizer and UBSan.")]
@@ -1928,6 +2068,46 @@ weather-fuzz runs="10000" compiler="clang++-21":
     mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
     "$fuzz_build/fuzz/fuzz_weather_checkpoint" --write-seeds "$fuzz_build/fuzz/corpus"
     "$fuzz_build/fuzz/fuzz_weather_checkpoint" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=2097152 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
+# Coverage-guided reading of the saved grids of simulated water. What the reader
+# takes is stepped once, so a number that would spread through the water is found.
+[group('fuzz')]
+[doc("Fuzz the saved water region reader with AddressSanitizer and UBSan.")]
+water-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/water-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_WATER=ON
+    cmake --build "$fuzz_build" --target fuzz_water_region -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_water_region" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_water_region" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
+# Coverage-guided reading of painted surface masks, as saved and as sent.
+[group('fuzz')]
+[doc("Fuzz the painted surface mask reader with AddressSanitizer and UBSan.")]
+surface-mask-fuzz runs="100000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/surface-mask-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_SURFACE_MASKS=ON
+    cmake --build "$fuzz_build" --target fuzz_surface_masks -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_surface_masks" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_surface_masks" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
+# Coverage-guided hostile species recipes, without graphics.
+[group('fuzz')]
+[doc("Fuzz the vegetation species recipe reader with AddressSanitizer and UBSan.")]
+vegetation-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/vegetation-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_VEGETATION=ON
+    cmake --build "$fuzz_build" --target fuzz_vegetation_species -j 4
+    mkdir -p "$fuzz_build/fuzz/species-corpus" "$fuzz_build/fuzz/species-artifacts"
+    "$fuzz_build/fuzz/fuzz_vegetation_species" --write-seeds "$fuzz_build/fuzz/species-corpus"
+    "$fuzz_build/fuzz/fuzz_vegetation_species" "$fuzz_build/fuzz/species-corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/species-artifacts/"
 
 # Coverage-guided parsing of procedural inputs, descriptions, and script state.
 [group('fuzz')]
@@ -1960,6 +2140,27 @@ cell-fuzz runs="20000" compiler="clang++-21":
     "$fuzz_build/fuzz/fuzz_cell_bundle" --write-seeds "$fuzz_build/fuzz/corpus"
     "$fuzz_build/fuzz/fuzz_cell_bundle" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
 
+# Coverage-guided reading of what content brings in: FBX, Blender and Photoshop
+# files, then cooked clips, pose libraries, meshes and block textures. The seeds
+# come from the builders the suites read back.
+[group('fuzz')]
+[doc("Fuzz the FBX, Blender and Photoshop importers and the clip, pose, mesh and texture readers with AddressSanitizer and UBSan.")]
+content-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/content-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_BAKE=ON -DMONO_FUZZ_ASSETS=ON
+    cmake --build "$fuzz_build" --target fuzz_bake_importers fuzz_asset_formats -j 4
+    # A small stack, so a chain that fits in one input shows a reader that recurses on it.
+    ulimit -s 512
+    for target in fuzz_bake_importers fuzz_asset_formats; do
+        corpus="$fuzz_build/fuzz/$target-corpus"
+        artifacts="$fuzz_build/fuzz/$target-artifacts"
+        mkdir -p "$corpus" "$artifacts"
+        "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
+        "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=131072 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$artifacts/"
+    done
+
 # Coverage-guided decoding of hostile video files. Wrapping arithmetic is what
 # the module builds the vendored decoder with, so signed overflow is not a find.
 [group('fuzz')]
@@ -1973,6 +2174,27 @@ video-fuzz runs="20000" compiler="clang++-21":
     mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
     "$fuzz_build/fuzz/fuzz_video" --write-seeds "$fuzz_build/fuzz/corpus"
     "$fuzz_build/fuzz/fuzz_video" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
+# Coverage-guided rows, pipelines, material graphs and compiled programs, as a server
+# or a downloaded game holds them. One tree for the four: most of it is the scene.
+[group('fuzz')]
+[doc("Fuzz the readers of component rows, pipeline and material graphs, and baked shader programs.")]
+scene-fuzz runs="20000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/scene-fuzz"
+    cmake --preset dev -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_SCENE=ON
+    targets="fuzz_component_rows fuzz_pipeline_document fuzz_material_graph fuzz_baked_programs"
+    cmake --build "$fuzz_build" --target $targets -j 4
+    # A small stack, so a chain that fits in one input shows a reader that recurses on it.
+    ulimit -s 512
+    for target in $targets; do
+        corpus="$fuzz_build/fuzz/$target-corpus"
+        artifacts="$fuzz_build/fuzz/$target-artifacts"
+        mkdir -p "$corpus" "$artifacts"
+        "$fuzz_build/fuzz/$target" --write-seeds "$corpus"
+        "$fuzz_build/fuzz/$target" "$corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=2048 -artifact_prefix="$artifacts/"
+    done
 
 # Documentation and schemas.
 
@@ -2102,6 +2324,8 @@ cachemiss *args: (build "cachemiss")
 # between every pair of trees, with the flags that keep their ccache keys
 # apart. No arguments compares every configured tree under .cache/build.
 # `--target NAME` narrows the walk; `--causes N` and `--examples N` the report.
+# `--check` lists what repeats inside each tree and fails if anything does,
+# which a build of `all` also runs on its own tree.
 [group('build-check')]
 [doc("Find sources compiled more than once, within or across build trees, without building.")]
 build-overlap *args: (build "buildoverlap")
@@ -2171,6 +2395,22 @@ sims-bench suite *args:
     cmake --build --preset sims-bench --target bench_{{suite}}
     ./.cache/build/sims-bench/bench/bench_{{suite}} {{args}}
 
+#   just water-bench                    # floating boxes, a river, a simulated body
+#
+# The `bench` preset, building only what water links.
+[group('bench-physics')]
+[doc("Measure the water step, a river and a simulated body.")]
+water-bench *args:
+    cmake --preset bench > /dev/null
+    nice -n 19 cmake --build --preset bench -j 4 --target bench_water
+    ./.cache/build/bench/bench/bench_water {{args}}
+
+# Painting named masks on a 32,768-triangle hill, sampling them, scattering over
+# them and collecting the Studio overlay's cells.
+[group('bench')]
+[doc("Measure surface masks: painting, sampling, scattering and the overlay.")]
+surface-mask-bench samples="15": (sims-bench "scene" "--suite engine.scene.bench.surfacemasks --samples" samples)
+
 #   just ab-bench --pairs 4 --a 'old/server --ticks 300 ...' --b 'new/server --ticks 300 ...'
 #
 # Two commands in interleaved pairs: wall time, user-mode instructions, cycles
@@ -2180,6 +2420,14 @@ sims-bench suite *args:
 [positional-arguments]
 ab-bench *args:
     @python3 scripts/ab-bench.py "$@"
+
+# What named input actions add to a tick and to a frame, quiet and busy.
+[group('bench')]
+[doc("Build and run the input action benchmark.")]
+input-bench *args:
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_inputactions
+    ./.cache/build/bench/bench/bench_inputactions {{args}}
 
 # Make what was just measured the numbers everything is compared against.
 #
@@ -2324,6 +2572,53 @@ ray-trace-bench samples="5":
         echo "ray-trace-bench failed or exceeded its 180s device deadline" >&2
         exit 1
     fi
+
+# Finding the rows that moved among 100,000, then each upscaling method from half
+# size on a headless device.
+[group('bench-render')]
+[doc("Measure motion vectors and the upscalers.")]
+upscale-bench samples="5":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.upscale --samples {{samples}}; then
+        echo "upscale-bench failed or exceeded its 180s device deadline" >&2
+        exit 1
+    fi
+
+[group('bench-render')]
+[doc("Measure the ray traced frames against the raster one.")]
+ray-lighting-bench samples="5":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.raylighting --samples {{samples}}; then
+        echo "ray-lighting-bench failed or exceeded its 180s device deadline" >&2
+        exit 1
+    fi
+
+[group('bench-render')]
+[doc("Measure what a changing world costs the scene that rays meet.")]
+ray-arrival-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    if ! SDL_VIDEO_DRIVER=offscreen timeout --foreground --kill-after=10s 180s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.rayarrival --samples {{samples}}; then
+        echo "ray-arrival-bench failed or exceeded its 180s device deadline" >&2
+        exit 1
+    fi
+
+[group('bench-render')]
+[doc("Measure building trees and posing meshes for rays, without a device.")]
+ray-build-bench samples="20":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    ./.cache/build/bench/bench/bench_render --suite engine.render.bench.raybuild --samples {{samples}}
 
 # Builds the device-owning benchmark without running it, then proves every
 # compiled resource shader was staged beside that benchmark.
@@ -2593,6 +2888,62 @@ ordinary-particle-bench samples="1":
         echo "ordinary-particle-bench failed or exceeded its 300s device deadline" >&2
         exit 1
     fi
+# What a cook costs: a generated tree from nothing, the same tree with nothing
+# changed, and each texture encoder by pixel. Also prints the bytes each machine
+# is given.
+[group('bench')]
+[doc("Measure cold and warm asset cooks and the texture encoders.")]
+bench-asset-cook samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_assetc
+    ./.cache/build/bench/bench/bench_assetc --suite tool.assetc.bench.asset-cook --samples {{samples}}
+
+# What the content work log costs a piece of work, and what an open panel costs
+# by reading it.
+[group('bench')]
+[doc("Measure recording and reading content work.")]
+bench-work-log samples="11":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_assets
+    ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.work-log --samples {{samples}}
+
+# What a simulated network costs a socket: nothing chosen, a delay, and every
+# condition at once, by datagram.
+[group('bench')]
+[doc("Measure the simulated network's cost for each datagram.")]
+bench-network-conditions samples="11":
+    cmake --build --preset bench --target bench_net
+    ./.cache/build/bench/bench/bench_net --suite engine.net.bench.conditions --samples {{samples}}
+
+# Projected decals: CPU recording and delayed Vulkan pass timings, from none to a full pool.
+[group('bench-render')]
+[doc("Measure projected decals in view.")]
+projected-decal-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    MONO_DECAL_REPORT=1 timeout --foreground --kill-after=10s 300s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.decals --samples {{samples}}
+
+# Smooth ground: a table of its passes while it loads, is walked on, flown over and dug.
+[group('bench-render')]
+[doc("Measure smooth ground and the maps of its layers.")]
+terrain-cost-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.terraincost --samples {{samples}} --warmup-samples 0
+
+# Impostors: a table of the passes of far woods and towns, of their shadows and of each bake.
+[group('bench-render')]
+[doc("Measure impostors, far trees and the shadows of a wide land.")]
+impostor-cost-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.impostorcost --samples {{samples}} --warmup-samples 0
 
 # PBR demo-sized automatic LOD build latency.
 [group('bench-render')]
@@ -2600,6 +2951,17 @@ ordinary-particle-bench samples="1":
 bench-mesh-lod samples="5":
     cmake --build --preset bench --target bench_assets
     ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.mesh-decimate --samples {{samples}}
+
+# What a motion matched character costs: finding its next frame in the built-in
+# clips and in eight times as many frames, and reading joints out of a
+# compressed clip. Also prints the rows compared and the bytes saved.
+[group('bench')]
+[doc("Measure pose search and compressed clip reads.")]
+bench-motion samples="7":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_assets bench_render
+    ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.motion --samples {{samples}}
+    ./.cache/build/bench/bench/bench_render --suite engine.render.bench.animators --samples {{samples}}
 
 # What giving 50,000 parts their Material costs a frame: still, after one factor
 # write, after one part is pointed at another, and resolved on demand.
@@ -2827,6 +3189,14 @@ portal-ambient-profile samples="5":
     MONO_PORTAL_CODEC_PROFILE=1 ./.cache/build/bench/bench/bench_render --suite engine.render.bench.portal-ambient --samples {{samples}}
 
 # Weather benchmarks.
+
+# Growing plants, placing a chunk, meshing it, and a settled layer's tick.
+[group('bench')]
+[doc("Measure growing, placing, meshing and streaming vegetation without graphics.")]
+vegetation-bench samples="5" build_preset="bench":
+    cmake --preset {{build_preset}} > /dev/null
+    cmake --build --preset {{build_preset}} --target bench_vegetation
+    ./.cache/build/{{build_preset}}/bench/bench_vegetation --samples {{samples}}
 
 # Seeded samples, packing, clocks, assemblies, residency, events and solver costs.
 [group('bench-weather')]
@@ -3352,6 +3722,23 @@ script-input-dispatch-bench samples="5":
     cmake --build --preset bench --target benchrunner bench_scripthost
     ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.input-dispatch --all --samples {{samples}}
 
+# What a breakpoint costs a running script: none, one in another script, one that
+# measures and one that captures.
+[group('bench-script')]
+[doc("Cost of a script loop with and without breakpoints and iteration profiling.")]
+script-breakpoint-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target benchrunner bench_scripthost
+    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.breakpoints --all --samples {{samples}}
+
+# The largest burst of device samples one runtime may have waiting, with and without callbacks.
+[group('bench-script')]
+[doc("Virtual device pump under a full burst through both VMs, with and without script callbacks.")]
+virtual-device-bench samples="5":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target benchrunner bench_scripthost
+    ./.cache/build/bench/tools/benchrunner --build .cache/build/bench --filter engine.scripthost.bench.virtual-devices --all --samples {{samples}}
+
 # Real Luau and JavaScript submission through GPU completion, result conversion and release.
 # Memory mode enables heap hooks and emits diagnostics separately from latency evidence.
 [group('bench-script')]
@@ -3467,6 +3854,24 @@ shard-tick-bench samples="31":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_server server
     ./.cache/build/bench/bench/bench_server --suite server.bench.shardtick --samples {{samples}}
+
+# What a thousand moving bodies near a border between two shards cost a tick, and how
+# many bytes they are.
+[group('bench-engine')]
+[doc("What a thousand moving bodies near a border between two shards cost a tick.")]
+shard-ghosts-bench samples="31":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_game
+    ./.cache/build/bench/bench/bench_game --suite engine.game.bench.shardghosts --samples {{samples}}
+
+# One busy town on one host, and cut over two. Every host has `workers` threads for its
+# work, so two hosts have twice as many, as two machines have.
+[group('bench-engine')]
+[doc("What a tick of one busy town costs on one host, and cut over two.")]
+shard-town-bench samples="31" workers="4":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_server server
+    ATOMIC_ENGINE_JOBS_WORKERS={{workers}} ./.cache/build/bench/bench/bench_server --suite server.bench.shardtown --samples {{samples}}
 
 # What 63 thousand, 250 thousand and a million instances in streaming cells cost a
 # server each tick while its players are in a few of them.

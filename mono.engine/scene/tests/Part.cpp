@@ -4,9 +4,11 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/RenderFeatures.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
@@ -19,6 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 #include <string_view>
 #include <utility>
 
@@ -667,6 +670,99 @@ TEST_CASE("a pivot is a handle that PivotTo places and a part's offset moves", "
 	const Entity folder = MakeInstance(store, "Instance", "Folder");
 	CHECK(engine::scene::PivotOf(store, folder).Position == Vector3(0.0f, 0.0f, 0.0f));
 	CHECK_FALSE(engine::scene::PivotTo(store, folder, CFrame(Vector3(5.0f, 0.0f, 0.0f))));
+}
+
+TEST_CASE("a cut puts all that is held together elsewhere with no way between", "[scene][part][cut]") {
+	using engine::scene::Bone;
+	using engine::scene::PlacementCut;
+	using engine::scene::PreviousTransform;
+	using engine::scene::WeldConstraint;
+
+	// A ship with a hull and a rigged pilot. Outside it a crate is welded to the hull,
+	// a lamp to the crate, a hat hangs off the pilot, and a dock that is anchored is
+	// welded too.
+	Store store("cut_test");
+	const auto part = [&](std::string_view name, const Vector3 &at, bool anchored) {
+		const Entity made = MakeInstance(store, "Part", name);
+		REQUIRE(Write(store, made, "Anchored", anchored));
+		REQUIRE(Write(store, made, "Position", at));
+		return made;
+	};
+	const Entity ship = MakeInstance(store, "Model", "Ship");
+	const Entity deck = MakeInstance(store, "Folder", "Deck");
+	REQUIRE(store.SetParent(deck, ship));
+	const Entity hull = part("Hull", {0, 0, 0}, true), pilot = part("Pilot", {1, 0, 0}, true);
+	REQUIRE(store.SetParent(hull, deck));
+	REQUIRE(store.SetParent(pilot, deck));
+	const Entity crate = part("Crate", {0, 2, 0}, false), lamp = part("Lamp", {0, 3, 0}, false);
+	const Entity hat = part("Hat", {1, 1, 0}, true), dock = part("Dock", {0, -2, 0}, true);
+	const Entity loose = part("Loose", {5, 0, 0}, false);
+	store.Set(MakeInstance(store, "WeldConstraint", "Lashing"), WeldConstraint{crate, hull});
+	store.Set(MakeInstance(store, "WeldConstraint", "Mooring"), WeldConstraint{hull, dock});
+	engine::scene::JointInstance weld;
+	weld.Part0 = lamp, weld.Part1 = crate;
+	store.Set(MakeInstance(store, "Weld", "Hook"), weld);
+	engine::scene::CharacterLimb worn;
+	worn.Root = pilot;
+	store.Set(hat, worn);
+	store.Set(pilot, engine::scene::Skeleton{Name("cut_test.Pilot"), 1, {}});
+	const Entity head = store.CreateInstance(engine::scene::BoneClass(), "Head");
+	REQUIRE(store.SetParent(head, pilot));
+	Bone neck;
+	neck.Rest = CFrame(Vector3(0, 1, 0));
+	neck.Joint = 0;
+	store.Set(head, neck);
+	(void)engine::scene::ResolveBones(store);
+
+	const Vector3 speed{3, 0, 0};
+	REQUIRE(store.Has<Motion>(crate));
+	store.GetMutable<Motion>(crate)->Linear = speed;
+
+	const auto placed = [&](Entity entity, const Vector3 &at) {
+		INFO(store.InstanceNameOf(entity).Text());
+		CHECK((store.Get<Transform>(entity)->Frame.Position - at).Magnitude() < 1e-4f);
+		CHECK((store.Get<PreviousTransform>(entity)->Frame.Position - at).Magnitude() < 1e-4f);
+	};
+	const auto cuts = [&](Entity entity) {
+		const auto *row = store.Get<PlacementCut>(entity);
+		return row == nullptr ? 0u : row->Count;
+	};
+
+	// A hundred metres off and a quarter turn, so +X becomes -Z.
+	const CFrame there = CFrame(Vector3(100, 0, 0)) * CFrame::FromAxisAngle({0.0f, 1.0f, 0.0f}, 1.57079633f);
+	REQUIRE(engine::scene::CutTo(store, ship, there));
+	placed(hull, {100, 0, 0});
+	placed(pilot, {100, 0, -1});
+	placed(crate, {100, 2, 0});
+	placed(lamp, {100, 3, 0});
+	placed(hat, {100, 1, -1});
+	for (const Entity moved : {hull, pilot, crate, lamp, hat})
+		CHECK(cuts(moved) == 1);
+	CHECK(store.Get<Motion>(crate)->Linear == speed);
+	(void)engine::scene::ResolveBones(store);
+	CHECK((store.Get<Bone>(head)->WorldFrame.Position - Vector3(100, 1, -1)).Magnitude() < 1e-4f);
+
+	// What is anchored or not held stays, and still has its own way to go.
+	CHECK(store.Get<Transform>(dock)->Frame.Position == Vector3(0, -2, 0));
+	CHECK(store.Get<Transform>(loose)->Frame.Position == Vector3(5, 0, 0));
+	CHECK(cuts(dock) + cuts(loose) == 0);
+
+	// One anchored part on its own, by its handle, and once more to where it is.
+	REQUIRE(Write(store, dock, "PivotOffset", CFrame(Vector3(-2, 0, 0))));
+	REQUIRE(engine::scene::CutTo(store, dock, CFrame(Vector3(0, 0, 50))));
+	placed(dock, {2, 0, 50});
+	REQUIRE(engine::scene::CutTo(store, dock, CFrame(Vector3(0, 0, 50))));
+	placed(dock, {2, 0, 50});
+	CHECK(cuts(dock) == 2);
+	// The hull it is welded to is anchored as well.
+	placed(hull, {100, 0, 0});
+
+	// A pose that is none, and something with no place, change nothing.
+	CHECK_FALSE(engine::scene::CutTo(store, dock, CFrame(Vector3(std::nanf(""), 0, 0))));
+	CHECK_FALSE(engine::scene::CutTo(store, dock, CFrame({0, 0, 0}, glm::quat(2, 0, 0, 0))));
+	CHECK_FALSE(engine::scene::CutTo(store, MakeInstance(store, "Instance", "Nowhere"), there));
+	placed(dock, {2, 0, 50});
+	CHECK(cuts(dock) == 2);
 }
 
 TEST_CASE("BulkMoveTo and BulkPivotTo leave the world a per-part write would leave", "[scene][part]") {

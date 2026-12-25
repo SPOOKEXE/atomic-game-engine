@@ -1054,6 +1054,23 @@ namespace engine::ecs {
 		for (const LocalBranch branch : localBranches)
 			IsolateLocalBranch(state, branch, hierarchy);
 
+		// Whole rows are written below, links and all, so who watches the tree is told
+		// afterwards what has another parent than it had.
+		std::vector<std::pair<Entity, Entity>> parents;
+		if (mode == ApplyMode::Authoritative && state.WatchTree && hierarchy.IsValid()) {
+			parents.reserve(incoming.size());
+			for (const Entity entity : incoming) {
+				const EntityId key = EntityId::Of(entity);
+				const Hierarchy *node = state.Directory.Alive(key.Index, key.Generation)
+											? HierarchyOf(state, entity, hierarchy)
+											: nullptr;
+				parents.emplace_back(entity, node == nullptr ? NULL_ENTITY : node->Parent);
+			}
+			std::sort(parents.begin(), parents.end(), [](const auto &left, const auto &right) {
+				return left.first.Id < right.first.Id;
+			});
+		}
+
 		// --- entities here that the snapshot does not mention ---
 		if (mode == ApplyMode::Authoritative) {
 			std::vector<Entity> stale;
@@ -1077,6 +1094,14 @@ namespace engine::ecs {
 					}
 				}
 			}
+			// An entity without a component is in no table. A replica has one when
+			// its creation arrived and none of its rows did.
+			EachLive(state.Directory, [&](Entity entity) {
+				const EntityId key = EntityId::Of(entity);
+				if (state.Directory.Locate(key.Index)->Archetype == EntityLocation::NO_ARCHETYPE &&
+					!SparseSet::IsPredicted(key.Index) && !scratch.Directory.Alive(key.Index, key.Generation))
+					stale.push_back(entity);
+			});
 			for (const Entity entity : stale) {
 				// Out of the tree before out of the directory, exactly as
 				// `Store::Destroy` does it. See `DetachFromTree`: freeing a row
@@ -1219,6 +1244,13 @@ namespace engine::ecs {
 
 		for (const LocalBranch branch : localBranches)
 			RestoreLocalBranch(state, branch, hierarchy);
+
+		for (const auto &[entity, was] : parents) {
+			const Hierarchy *node = HierarchyOf(state, entity, hierarchy);
+			const Entity now = node == nullptr ? NULL_ENTITY : node->Parent;
+			if (now == was) continue;
+			state.EachTreeList([&](std::vector<TreeChange> &list) { list.push_back({entity, was, now}); });
+		}
 
 		// --- resources and the clock ---
 		PreserveLocalAttributes(state, scratch);

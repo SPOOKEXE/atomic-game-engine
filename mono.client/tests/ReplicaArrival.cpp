@@ -23,6 +23,7 @@
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/gui/Animation.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
@@ -41,18 +42,22 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <client/Replicated.hpp>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -114,6 +119,7 @@ namespace {
 			engine::physics::RegisterPhysicsComponents();
 			(void)engine::gui::RegisterGuiClasses();
 			engine::effects::RegisterEffectClasses();
+			engine::vegetation::RegisterVegetationClasses();
 			(void)engine::script::ScriptClass();
 
 			REQUIRE(engine::scene::InstallServices(World) != NULL_ENTITY);
@@ -448,8 +454,13 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 		// `Translator` is made by each run and each client for itself.
 		// Chat state is per connection: a message crosses as a user-lane copy
 		// addressed to its recipients, never as the authority's whole log.
-		// `RemoteEvent` calls wait in queues that belong to one end of one link.
+		// `RemoteEvent` calls wait in queues that belong to one end of one link, and so do
+		// those for another shard.
 		// `game` has no entity to replicate, so its attributes are each world's own.
+		// Raw device samples wait in the process whose scripts or bridge pushed them, and
+		// a virtual device's place among the input actions is that machine's player's.
+		// A socket belongs to the runtime that opened it, and its address is not a
+		// client's business.
 		const bool excluded =
 			name == "gui.Canvas" || name == "gui.CanvasTransform" || name == "gui.Resolved" ||
 			name == "gui.SpatialCanvas" || name == "gui.GuiServiceState" || name == "gui.ScrollState" ||
@@ -473,11 +484,16 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "script.SourceRoot" || name == "script.TextChatState" ||
 			name == "script.CharacterControllerHost" || name == "gui.LocalizationCache" ||
 			name == "gui.LayoutMemory" || name == "gui.ScreenAreas" || name == "script.Translator" ||
-			name == "script.RemoteTraffic" || name == "script.DataModelAttributes" ||
+			name == "script.RemoteTraffic" || name == "script.ShardCalls" ||
+			name == "script.DataModelAttributes" || name == "script.VirtualDeviceIngress" ||
+			name == "script.VirtualDeviceActions" || name == "script.WebSocket" ||
+			name == "script.WebSocketServer" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
 			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
-			name == "effects.TrailHistory";
+			name == "effects.TrailHistory" || name == "effects.DecalFade" || name == "effects.DecalPool" ||
+			name == "effects.EffectRuns" || name == "effects.InterfaceEmitterSlot" ||
+			name == "effects.InterfaceParticles";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}
@@ -639,6 +655,14 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	link.World.GetMutable<engine::effects::Decal>(decal)->Image = Name("sign.atex");
 	const Entity emitter = make("ParticleEmitter", "Smoke");
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 7.0f;
+	const auto shard = Name("shard.amesh");
+	REQUIRE(link.World.SetProperty(emitter, Name("Mesh"), &shard, sizeof(shard)));
+	const Entity effect = make("VisualEffect", "Blast");
+	link.World.GetMutable<engine::effects::VisualEffect>(effect)->Duration = 3.0f;
+	const Entity event = make("EffectEvent", "Smoke");
+	REQUIRE(link.World.SetParent(event, effect));
+	link.World.GetMutable<engine::effects::EffectEvent>(event)->Target = emitter;
+	link.World.GetMutable<engine::effects::EffectEvent>(event)->Count = 12;
 
 	REQUIRE(link.Join());
 	link.Settle();
@@ -651,15 +675,132 @@ TEST_CASE("an effect authored on the authority arrives with its settings", "[cli
 	REQUIRE(sign != nullptr);
 	CHECK(sign->Image == Name("sign.atex"));
 	REQUIRE(link.Replica.Get<engine::effects::ParticleEmitter>(emitter) != nullptr);
+	REQUIRE(link.Replica.Get<engine::effects::ParticleMesh>(emitter) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh == shard);
+	REQUIRE(link.Replica.Get<engine::effects::VisualEffect>(effect) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::VisualEffect>(effect)->Duration == 3.0f);
+	REQUIRE(link.Replica.Get<engine::effects::EffectEvent>(event) != nullptr);
+	CHECK(link.Replica.Get<engine::effects::EffectEvent>(event)->Target == emitter);
+	CHECK(link.Replica.Get<engine::effects::EffectEvent>(event)->Count == 12);
+
+	// Playing is a row like any other, so a watching client is told of it.
+	REQUIRE(engine::effects::PlayEffect(link.World, effect));
+	link.Settle();
+	const auto *play = link.Replica.Get<engine::effects::EffectPlayback>(effect);
+	REQUIRE(play != nullptr);
+	CHECK(play->Playing);
+	CHECK(play->Revision == link.World.Get<engine::effects::EffectPlayback>(effect)->Revision);
+	REQUIRE(engine::effects::StopEffect(link.World, effect));
+	link.Settle();
+	CHECK_FALSE(link.Replica.Get<engine::effects::EffectPlayback>(effect)->Playing);
 
 	// One switched while a client watches, and one made then.
 	link.World.GetMutable<engine::effects::ParticleEmitter>(emitter)->Rate = 30.0f;
+	const Name none;
+	REQUIRE(link.World.SetProperty(emitter, Name("Mesh"), &none, sizeof(none)));
 	const Entity late = make("Decal", "Late");
 	link.World.GetMutable<engine::effects::Decal>(late)->Image = Name("late.atex");
 	link.Settle();
 	CHECK(link.Replica.Get<engine::effects::ParticleEmitter>(emitter)->Rate == 30.0f);
+	CHECK_FALSE(link.Replica.Get<engine::effects::ParticleMesh>(emitter)->Mesh.IsValid());
 	REQUIRE(link.Replica.Get<engine::effects::Decal>(late) != nullptr);
 	CHECK(link.Replica.Get<engine::effects::Decal>(late)->Image == Name("late.atex"));
+}
+
+TEST_CASE("a 2D emitter of a hostile server arrives with values in range", "[client][replication][effects]") {
+	Link link;
+	const Entity emitter =
+		link.World.CreateInstance(engine::ecs::Classes::Find(Name("ParticleEmitter2D")), "Sparks");
+	REQUIRE(link.World.SetParent(emitter, engine::scene::WorkspaceOf(link.World)));
+	auto &sent = *link.World.GetMutable<engine::effects::InterfaceEmitter>(emitter);
+	sent.Shape = static_cast<engine::effects::InterfaceEmitterShape>(200);
+	sent.Aim = static_cast<engine::effects::InterfaceEmitterAim>(200);
+	sent.Blend = static_cast<engine::effects::ParticleBlend>(200);
+	sent.EmissionAngle = std::numeric_limits<float>::quiet_NaN();
+	sent.Spread = 40.0f;
+	REQUIRE(link.Join());
+	link.Settle();
+
+	const auto *arrived = link.Replica.Get<engine::effects::InterfaceEmitter>(emitter);
+	REQUIRE(arrived != nullptr);
+	CHECK(arrived->Spread == 40.0f);
+	CHECK(arrived->EmissionAngle == 0.0f);
+	CHECK(arrived->Shape == engine::effects::InterfaceEmitterShape::Point);
+	CHECK(arrived->Aim == engine::effects::InterfaceEmitterAim::Angle);
+	CHECK(arrived->Blend == engine::effects::ParticleBlend::Normal);
+
+	// As a change to one that is there already, too.
+	link.World.GetMutable<engine::effects::InterfaceEmitter>(emitter)->Blend =
+		static_cast<engine::effects::ParticleBlend>(255);
+	link.World.GetMutable<engine::effects::InterfaceEmitter>(emitter)->Spread = 50.0f;
+	link.Settle();
+	arrived = link.Replica.Get<engine::effects::InterfaceEmitter>(emitter);
+	CHECK(arrived->Spread == 50.0f);
+	CHECK(arrived->Blend == engine::effects::ParticleBlend::Normal);
+}
+
+// Plants never cross: the recipe does, and a harvest does.
+TEST_CASE(
+	"a planted layer arrives as its recipe and a harvest follows it", "[client][replication][vegetation]"
+) {
+	using namespace engine::vegetation;
+	Link link;
+	const Entity workspace = engine::scene::WorkspaceOf(link.World);
+	const Entity layer = link.World.CreateInstance(VegetationLayerClass(), "Copse");
+	REQUIRE(link.World.SetParent(layer, workspace));
+	link.World.GetMutable<VegetationLayer>(layer)->Species = "Garden Birch";
+	link.World.GetMutable<VegetationLayer>(layer)->Seed = 12;
+	SpeciesRecipe birch = *FindBuiltInSpecies("Birch");
+	birch.Name = "Garden Birch";
+	birch.Height = 7.5f;
+	REQUIRE(StoreSpecies(link.World, birch) != NULL_ENTITY);
+	// What the authority streams for itself must stay there.
+	const Entity trunk = link.World.Create();
+	link.World.Set(trunk, VegetationRow{layer, 77});
+	const Entity field = link.World.CreateInstance(engine::ecs::Classes::Find(Name("VegetationField")));
+	REQUIRE(field != NULL_ENTITY);
+	REQUIRE(
+		engine::scene::SetFoliageBatches(
+			link.World,
+			field,
+			engine::scene::BatchFoliage(Name("Vegetation.1"), {engine::scene::FoliageInstance{}})
+		)
+	);
+	REQUIRE(link.World.SetParent(field, layer));
+
+	REQUIRE(link.Join());
+	link.Settle();
+	REQUIRE(link.Replica.Get<VegetationLayer>(layer) != nullptr);
+	CHECK(*link.Replica.Get<VegetationLayer>(layer) == *link.World.Get<VegetationLayer>(layer));
+	SpeciesRecipe held;
+	REQUIRE(FindSpecies(link.Replica, "Garden Birch", held));
+	CHECK(held.Height == 7.5f);
+	const auto nothing = [&] {
+		CHECK(link.Replica.Query<const VegetationRow>().Count() == 0);
+		CHECK(link.Replica.Query<const engine::scene::FoliageField>().Count() == 0);
+		CHECK(Mirrored(link.Replica, layer, "VegetationField") == NULL_ENTITY);
+	};
+	nothing();
+
+	const engine::core::Vector3 taken{4.0f, 1.0f, -3.0f};
+	REQUIRE(ClearVegetation(link.World, layer, taken, 5.0f));
+	link.World.GetMutable<VegetationLayer>(layer)->Season = 0.5f;
+	// A field that changes while somebody watches is no more theirs than before.
+	REQUIRE(
+		engine::scene::SetFoliageBatches(
+			link.World,
+			field,
+			engine::scene::BatchFoliage(Name("Vegetation.2"), {engine::scene::FoliageInstance{}})
+		)
+	);
+	link.Settle();
+	nothing();
+	REQUIRE(link.Replica.Get<VegetationClearings>(layer) != nullptr);
+	CHECK(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
+	CHECK(link.Replica.Get<VegetationLayer>(layer)->Season == 0.5f);
+	REQUIRE(RestoreVegetation(link.World, layer) == 1);
+	link.Settle();
+	CHECK_FALSE(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
 }
 
 TEST_CASE("a ScreenGui authored on the authority arrives drawable", "[client][replication][gui]") {
@@ -1116,6 +1257,7 @@ TEST_CASE("every row a class holds crosses or is declared local", "[client][repl
 	engine::scene::RegisterSceneClasses();
 	(void)engine::gui::RegisterGuiClasses();
 	engine::effects::RegisterEffectClasses();
+	engine::vegetation::RegisterVegetationClasses();
 	(void)engine::script::ScriptClass();
 	std::vector<std::string_view> crossing;
 	for (const engine::replication::ReplicatedComponent &row :
@@ -1136,12 +1278,18 @@ TEST_CASE("every row a class holds crosses or is declared local", "[client][repl
 		}
 	}
 	std::ranges::sort(forgotten);
-	// Each machine's own particle block and trail points, and two objects one
-	// script makes and nobody else is told of.
+	// Each machine's own particle blocks, trail points and decal fade, and the objects
+	// one script makes and nobody else is told of.
 	CHECK(
-		forgotten ==
-		std::vector<std::string_view>{
-			"effects.EmitterSlot", "effects.TrailHistory", "script.TeleportOptions", "script.Translator"
-		}
+		forgotten == std::vector<std::string_view>{
+						 "effects.DecalFade",
+						 "effects.EmitterSlot",
+						 "effects.InterfaceEmitterSlot",
+						 "effects.TrailHistory",
+						 "script.TeleportOptions",
+						 "script.Translator",
+						 "script.WebSocket",
+						 "script.WebSocketServer"
+					 }
 	);
 }

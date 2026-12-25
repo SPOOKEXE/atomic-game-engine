@@ -1,0 +1,1312 @@
+// A world's layers grown around its viewers: on generated ground and on paint,
+// followed through edits, and the same whatever the machine.
+
+#include "../src/Publisher.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Instance.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/vegetation/Layer.hpp>
+#include <engine/vegetation/Streaming.hpp>
+#include <engine/world/WorldOrigin.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <map>
+#include <set>
+#include <thread>
+#include <utility>
+#include <vector>
+
+TEST_SUITE_ID("engine.vegetation.streaming")
+TEST_DEPENDS("engine.vegetation.placement")
+TEST_DEPENDS("engine.vegetation.growth")
+
+using namespace engine::vegetation;
+using namespace engine::scene;
+using engine::core::CFrame;
+using engine::core::Name;
+using engine::core::Vector3;
+using engine::ecs::Entity;
+using engine::ecs::NULL_ENTITY;
+using engine::ecs::Store;
+
+namespace {
+	const Name RED("vegetation_streaming_test.Red");
+	const Vector3 UP{0.0f, 1.0f, 0.0f};
+	// Everything at once, so a test waits for work and not for budgets.
+	constexpr VegetationBudget AMPLE{.Chunks = 400, .Individuals = 64, .Plants = 1u << 24};
+
+	struct Garden {
+		Store World;
+		Entity Eye;
+		Entity Layer;
+
+		explicit Garden(const char *name, const VegetationLayer &layer = Small()) : World(name) {
+			RegisterVegetationClasses();
+			InstallServices(World);
+			Eye = World.Create();
+			World.Set(Eye, Transform{CFrame(Vector3{0.0f, 2.0f, 0.0f})});
+			World.SetResource(ActiveCamera{Eye});
+			Layer = World.CreateInstance(VegetationLayerClass(), "Layer");
+			World.Set(Layer, layer);
+			World.SetParent(Layer, Workspace());
+		}
+
+		// Few species and a short reach, so a test grows a handful of trees.
+		static VegetationLayer Small() {
+			VegetationLayer layer;
+			layer.Species = "Birch, Meadow Grass, Daisy";
+			layer.ViewDistance = 24.0f;
+			layer.GroundDistance = 12.0f;
+			layer.TemperatureVariation = layer.MoistureVariation = 0.0f;
+			return layer;
+		}
+
+		Entity Workspace() const {
+			return ServiceOf(World, engine::ecs::Classes::Find(Name("Workspace")));
+		}
+		void Hills() {
+			Terrain &recipe = TerrainOf(World);
+			recipe.Seed = 3;
+			recipe.Generator = Name("Hills");
+			recipe.ChunkExtent = 64.0f;
+			recipe.ChunkResolution = 16;
+			recipe.VerticalExtent = 20.0f;
+			recipe.ViewDistance = 100.0f;
+			recipe.Enabled = true;
+		}
+		Entity Block(const Vector3 &size, const Vector3 &at) {
+			PartDesc desc;
+			desc.Size = size;
+			desc.Frame = CFrame(at);
+			const Entity block = MakePart(World, desc);
+			World.SetParent(block, Workspace());
+			return block;
+		}
+		template <class Edit> void Change(Edit edit) {
+			VegetationLayer layer = *World.Get<VegetationLayer>(Layer);
+			edit(layer);
+			World.Set(Layer, layer);
+		}
+
+		void Tick(VegetationRole role = VegetationRole::Presented, const VegetationBudget &budget = AMPLE) {
+			World.AdvanceTick(1.0f / 60.0f);
+			StreamVegetation(World, role, budget);
+		}
+		// Ticks until nothing waits.
+		void Settle(VegetationRole role = VegetationRole::Presented, const VegetationBudget &budget = AMPLE) {
+			for (int tick = 0; tick < 4000; ++tick) {
+				Tick(role, budget);
+				if (tick > 12 && StatsOf(World, Layer).Waiting == 0) return;
+				std::this_thread::sleep_for(std::chrono::microseconds(200));
+			}
+			FAIL("the layer never finished growing");
+		}
+
+		std::map<uint64_t, Entity> Rows(std::string_view klass) {
+			std::map<uint64_t, Entity> rows;
+			const engine::ecs::ClassId id = engine::ecs::Classes::Find(Name(klass));
+			World.Each<const VegetationRow>([&](Entity entity, const VegetationRow &row) {
+				if (World.IsA(entity, id) && row.Key != 0) rows.emplace(row.Key, entity);
+			});
+			return rows;
+		}
+		// One plant as the renderer is told of it, in the world.
+		struct Drawn {
+			Vector3 At;
+			FoliageInstance Plant;
+			FoliageSpecies Kind;
+		};
+		std::vector<Drawn> Plants(bool woody) {
+			std::vector<Drawn> out;
+			World.Each<const FoliageField, const VegetationRow>(
+				[&](Entity entity, const FoliageField &field, const VegetationRow &) {
+					const CFrame frame = World.Get<Transform>(entity)->Frame;
+					for (const FoliageBatch &batch : field.Batches) {
+						const FoliageSpecies *kind = FindFoliageSpecies(World, entity, batch.Species);
+						REQUIRE(kind != nullptr);
+						if (kind->CastShadow != woody) continue;
+						for (const FoliageInstance &plant : *batch.Instances)
+							out.push_back({frame.PointToWorldSpace(plant.Position), plant, *kind});
+					}
+				}
+			);
+			return out;
+		}
+		// Where trees and shrubs are drawn, to a centimetre.
+		std::set<std::array<int, 3>> Trees() {
+			std::set<std::array<int, 3>> out;
+			for (const Drawn &tree : Plants(true))
+				out.insert(Place(tree.At));
+			return out;
+		}
+		static std::array<int, 3> Place(const Vector3 &at) {
+			const auto rounded = [](float value) { return static_cast<int>(std::lround(value * 100.0f)); };
+			return {rounded(at.X), rounded(at.Y), rounded(at.Z)};
+		}
+		// Everything drawn, by where its field stands and what its finest mesh holds.
+		// Which name an individual got depends on which worker was first.
+		std::map<std::pair<float, float>, std::map<uint64_t, uint64_t>> Picture() {
+			std::map<uint32_t, uint64_t> meshes;
+			World.Each<const EditableMesh>([&](Entity entity, const EditableMesh &mesh) {
+				meshes[EditableMeshContentName(World, entity).Id()] = mesh.Signature;
+			});
+			std::map<std::pair<float, float>, std::map<uint64_t, uint64_t>> picture;
+			World.Each<const FoliageField, const VegetationRow>(
+				[&](Entity entity, const FoliageField &field, const VegetationRow &) {
+					const Vector3 at = World.Get<Transform>(entity)->Frame.Position;
+					for (const FoliageBatch &batch : field.Batches) {
+						const FoliageSpecies *kind = FindFoliageSpecies(World, entity, batch.Species);
+						REQUIRE(kind != nullptr);
+						uint64_t content = 0;
+						for (const std::byte byte : PackFoliageInstances(*batch.Instances))
+							content = content * 1099511628211u + static_cast<uint64_t>(byte) + 1;
+						picture[{at.X, at.Z}][meshes.at(kind->Meshes[0].Id())] += content;
+					}
+				}
+			);
+			return picture;
+		}
+	};
+}
+
+TEST_CASE("a layer grows trees, trunks and ground cover around the viewer", "[vegetation][streaming]") {
+	Garden garden("vegetation_streaming.grows");
+	Store &store = garden.World;
+	garden.Hills();
+	garden.Settle();
+
+	const VegetationStats stats = StatsOf(store, garden.Layer);
+	CHECK(stats.Chunks >= 9);
+	CHECK(stats.Trees > 5);
+	CHECK(stats.Trunks == stats.Trees);
+	CHECK(stats.GroundPlants > 500);
+	CHECK(stats.Fields > 1);
+	CHECK(stats.Batches > stats.Fields);
+	CHECK(stats.Undrawn == 0);
+	CHECK(stats.Triangles > 1000);
+	CHECK(stats.PlantBytes > stats.GroundPlants * sizeof(FoliageInstance));
+	CHECK(stats.MeshBytes > 0);
+	CHECK(stats.MeanPlaceMilliseconds > 0.0);
+
+	const auto trees = garden.Plants(true);
+	const auto trunks = garden.Rows("VegetationTrunk");
+	REQUIRE(trees.size() == stats.Trees);
+	CHECK(garden.Plants(false).size() == stats.GroundPlants);
+	const Terrain recipe = TerrainSettings(store);
+	std::set<std::array<int, 3>> feet;
+	for (const auto &[key, trunk] : trunks) {
+		// Its trunk stands in it, with its foot at the ground.
+		CHECK(store.Get<Collider>(trunk)->Shape == ShapeKind::Cylinder);
+		Vector3 at = store.Get<Transform>(trunk)->Frame.Position;
+		at.Y -= store.Get<Collider>(trunk)->Extent.Y;
+		const float ground =
+			FindTerrainGenerator(recipe.Generator)(recipe.Seed, at.X, at.Z) * recipe.VerticalExtent;
+		CHECK(std::abs(at.Y - ground) < 0.6f);
+		feet.insert(Garden::Place(at));
+	}
+	for (const Garden::Drawn &tree : trees) {
+		// Four levels that take over in turn, and gone where the chunks end.
+		for (const Name &mesh : tree.Kind.Meshes)
+			CHECK(mesh.IsValid());
+		CHECK(tree.Kind.LodDistances[0] < tree.Kind.LodDistances[1]);
+		CHECK(tree.Kind.LodDistances[1] < tree.Kind.LodDistances[2]);
+		CHECK(tree.Kind.CullDistance * tree.Plant.Scale <= 24.0f);
+		CHECK(tree.Plant.WindWeight > 0);
+		CHECK(tree.Kind.Translucency == FindBuiltInSpecies("Birch")->Translucency);
+		const std::array<int, 3> at = Garden::Place(tree.At);
+		CHECK(std::ranges::any_of(feet, [&](const std::array<int, 3> &foot) {
+			return std::abs(foot[0] - at[0]) < 3 && std::abs(foot[1] - at[1]) < 3 &&
+				   std::abs(foot[2] - at[2]) < 3;
+		}));
+	}
+	// Grass is drawn no further than it grows, thins on the way and has no shadow.
+	std::set<float> ends;
+	for (const Garden::Drawn &plant : garden.Plants(false)) {
+		CHECK(plant.Kind.CullDistance * plant.Plant.Scale <= 12.0f);
+		ends.insert(plant.Kind.CullDistance);
+	}
+	CHECK(ends.size() >= 3);
+	store.Each<const FoliageField, const VegetationRow>(
+		[&](Entity field, const FoliageField &, const VegetationRow &row) {
+			CHECK(row.Layer == garden.Layer);
+			CHECK(store.ParentOf(field) == garden.Layer);
+			CHECK(engine::ecs::Classes::Describe(store.ClassOf(field)).RuntimeLocal);
+			CHECK_FALSE(store.Has<Collider>(field));
+		}
+	);
+
+	// Standing still builds nothing.
+	const auto same = garden.Picture();
+	store.Observe<FoliageField>();
+	store.Observe<EditableMesh>();
+	const uint64_t fields = store.ComponentChangeVersion<FoliageField>();
+	const uint64_t meshes = store.ComponentChangeVersion<EditableMesh>();
+	for (int tick = 0; tick < 20; ++tick)
+		garden.Tick();
+	CHECK(garden.Picture() == same);
+	CHECK(store.ComponentChangeVersion<FoliageField>() == fields);
+	CHECK(store.ComponentChangeVersion<EditableMesh>() == meshes);
+
+	// Walking away takes the old chunks down.
+	store.Set(garden.Eye, Transform{CFrame(Vector3{300.0f, 2.0f, 0.0f})});
+	garden.Settle();
+	for (const Garden::Drawn &tree : garden.Plants(true))
+		CHECK(tree.At.X > 200.0f);
+	CHECK(StatsOf(store, garden.Layer).Chunks <= stats.Chunks + 8);
+
+	// Off is gone, and so is a layer that was destroyed.
+	garden.Change([](VegetationLayer &layer) { layer.Enabled = false; });
+	garden.Tick();
+	CHECK(garden.Trees().empty());
+	CHECK(garden.Picture().empty());
+	CHECK(StatsOf(store, garden.Layer).Chunks == 0);
+	garden.Change([](VegetationLayer &layer) { layer.Enabled = true; });
+	garden.Settle();
+	CHECK_FALSE(garden.Trees().empty());
+	store.DestroyInstance(garden.Layer);
+	garden.Tick();
+	CHECK(garden.Trees().empty());
+	CHECK(garden.Rows("VegetationTrunk").empty());
+}
+
+TEST_CASE("a server stands the same trunks its clients see trees on", "[vegetation][streaming]") {
+	Garden client("vegetation_streaming.client");
+	client.Hills();
+	client.Settle();
+
+	Garden server("vegetation_streaming.server");
+	server.Hills();
+	server.Settle(VegetationRole::Colliders);
+	CHECK(StatsOf(server.World, server.Layer).Fields == 0);
+	CHECK(StatsOf(server.World, server.Layer).GroundPlants == 0);
+	CHECK(server.Trees().empty());
+	size_t meshes = 0;
+	server.World.Each<const EditableMesh>([&](Entity, const EditableMesh &) { ++meshes; });
+	CHECK(meshes == 0);
+
+	const auto seen = client.Rows("VegetationTrunk");
+	const auto solid = server.Rows("VegetationTrunk");
+	REQUIRE(seen.size() > 5);
+	// The server reaches further than this client looks.
+	for (const auto &[key, trunk] : seen) {
+		REQUIRE(solid.contains(key));
+		const Entity other = solid.at(key);
+		CHECK(
+			client.World.Get<Transform>(trunk)->Frame.Position ==
+			server.World.Get<Transform>(other)->Frame.Position
+		);
+		CHECK(client.World.Get<Collider>(trunk)->Extent == server.World.Get<Collider>(other)->Extent);
+	}
+
+	// A small budget changes when, never what.
+	Garden slow("vegetation_streaming.slow");
+	slow.Hills();
+	slow.Settle(VegetationRole::Presented, {});
+	CHECK(slow.Picture() == client.Picture());
+	const auto late = slow.Rows("VegetationTrunk");
+	CHECK(late.size() == seen.size());
+	for (const auto &[key, trunk] : seen)
+		CHECK(late.contains(key));
+
+	// And asking near a point answers what stands there, on either.
+	const auto asked = PlantsNear(client.World, {0.0f, 0.0f, 0.0f}, 20.0f, client.Layer, false);
+	const auto told = PlantsNear(server.World, {0.0f, 0.0f, 0.0f}, 20.0f, NULL_ENTITY, false);
+	REQUIRE(asked.size() == told.size());
+	CHECK_FALSE(asked.empty());
+	for (size_t index = 0; index < asked.size(); ++index) {
+		CHECK(asked[index].Plant.Key == told[index].Plant.Key);
+		CHECK(asked[index].Species == "Birch");
+		if (index > 0) CHECK(asked[index].Distance >= asked[index - 1].Distance);
+		if (std::abs(asked[index].Plant.Position.X) < 16.0f &&
+			std::abs(asked[index].Plant.Position.Z) < 16.0f)
+			CHECK(seen.contains(asked[index].Plant.Key));
+	}
+}
+
+TEST_CASE(
+	"the workers decide when a picture arrives, and never a trunk", "[vegetation][streaming][threads]"
+) {
+	struct Workers {
+		explicit Workers(unsigned count) {
+			engine::parallel::Jobs::Stop();
+			if (count > 0) engine::parallel::Jobs::Start(count);
+		}
+		~Workers() {
+			engine::parallel::Jobs::Stop();
+		}
+	};
+	// The tick each trunk stood up on, over a fixed walk.
+	const auto walk = [](const char *name) {
+		Garden garden(name);
+		garden.Hills();
+		std::map<uint64_t, int> stood;
+		for (int tick = 0; tick < 60; ++tick) {
+			garden.World.Set(garden.Eye, Transform{CFrame(Vector3{static_cast<float>(tick), 2.0f, 0.0f})});
+			garden.Tick();
+			for (const auto &[key, trunk] : garden.Rows("VegetationTrunk"))
+				stood.emplace(key, tick);
+		}
+		return stood;
+	};
+	const auto grown = [](const char *name) {
+		Garden garden(name);
+		garden.Hills();
+		garden.Settle();
+		return garden.Picture();
+	};
+
+	std::map<uint64_t, int> alone;
+	std::map<std::pair<float, float>, std::map<uint64_t, uint64_t>> picture;
+	{
+		const Workers none(0);
+		alone = walk("vegetation_streaming.alone");
+		picture = grown("vegetation_streaming.grown_alone");
+	}
+	REQUIRE(alone.size() > 5);
+	REQUIRE_FALSE(picture.empty());
+	for (const unsigned count : {1u, 4u, 9u}) {
+		INFO(count << " workers");
+		const Workers workers(count);
+		CHECK(walk("vegetation_streaming.threaded") == alone);
+		CHECK(grown("vegetation_streaming.grown_threaded") == picture);
+	}
+
+	// Every background worker is held, so nothing finishes unless it is waited for.
+	const Workers workers(6);
+	std::atomic<bool> release{false};
+	std::atomic<unsigned> held{0};
+	engine::parallel::TaskScope busy("busy", engine::parallel::TaskLane::Background);
+	for (int index = 0; index < 2; ++index)
+		busy.Start("hold", [&] {
+			held.fetch_add(1);
+			while (!release.load())
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		});
+	while (held.load() < 2)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	const auto late = walk("vegetation_streaming.held");
+	release.store(true);
+	busy.Join();
+	CHECK(late == alone);
+}
+
+TEST_CASE("only what an edit touched is grown again", "[vegetation][streaming]") {
+	Garden garden("vegetation_streaming.edits");
+	Store &store = garden.World;
+	garden.Hills();
+	garden.Settle();
+	const auto trees = garden.Trees();
+	const auto picture = garden.Picture();
+
+	// Harvest around one tree: it goes with its trunk, the rest stay where they were.
+	const auto near = PlantsNear(store, {0.0f, 0.0f, 0.0f}, 20.0f, garden.Layer, false);
+	REQUIRE(near.size() > 1);
+	uint64_t heard = NextVegetationEvent(store);
+	REQUIRE(ClearVegetation(store, garden.Layer, near[0].Plant.Position, 0.5f));
+	garden.Settle();
+	const auto left = garden.Trees();
+	CHECK(left.size() == trees.size() - 1);
+	CHECK_FALSE(left.contains(Garden::Place(near[0].Plant.Position)));
+	CHECK_FALSE(garden.Rows("VegetationTrunk").contains(near[0].Plant.Key));
+	CHECK(std::ranges::includes(trees, left));
+	CHECK(PlantsNear(store, {0.0f, 0.0f, 0.0f}, 20.0f, garden.Layer, false).size() == near.size() - 1);
+	const auto events = TakeVegetationEvents(store, heard);
+	REQUIRE(events.size() == 2);
+	CHECK(events[0].What == VegetationEvent::Kind::Cleared);
+	CHECK(events[0].Layer == garden.Layer);
+	CHECK(events[1].What == VegetationEvent::Kind::Grown);
+	CHECK(TakeVegetationEvents(store, heard).empty());
+
+	RestoreVegetation(store, garden.Layer);
+	garden.Settle();
+	CHECK(garden.Trees().size() == trees.size());
+	CHECK(garden.Picture() == picture);
+
+	// Colours change the ground's bytes and leave every tree where it was.
+	garden.Change([](VegetationLayer &layer) { layer.LushColour = {0.5f, 0.05f, 0.05f}; });
+	garden.Settle();
+	CHECK(garden.Picture() != picture);
+	CHECK(garden.Trees() == trees);
+
+	// Wind and distances are told to the plants that stand.
+	garden.Change([](VegetationLayer &layer) {
+		layer.Wind = 0.0f;
+		layer.ViewDistance = 23.0f;
+	});
+	garden.Settle();
+	CHECK(garden.Trees() == trees);
+	for (const Garden::Drawn &tree : garden.Plants(true)) {
+		CHECK(tree.Plant.WindWeight == 0);
+		CHECK(tree.Kind.CullDistance * tree.Plant.Scale <= 23.0f);
+	}
+	garden.Change([](VegetationLayer &layer) { layer.ViewDistance = 24.0f; });
+
+	// Grass gives way to characters as far as its layer lets it, and trees do not.
+	const auto bends = [&](bool woody) {
+		garden.Tick();
+		std::set<float> strengths;
+		for (const Garden::Drawn &plant : garden.Plants(woody))
+			strengths.insert(plant.Kind.BendStrength);
+		return strengths;
+	};
+	REQUIRE_FALSE(bends(false).empty());
+	const float most = *bends(false).rbegin();
+	CHECK(*bends(false).begin() > 0.5f);
+	CHECK(bends(true) == std::set<float>{0.0f});
+	const auto standing = garden.Picture();
+	garden.Change([](VegetationLayer &layer) { layer.BendStrength = 0.5f; });
+	CHECK(*bends(false).rbegin() == most * 0.5f);
+	garden.Change([](VegetationLayer &layer) { layer.Bend = false; });
+	CHECK(bends(false) == std::set<float>{0.0f});
+	CHECK(garden.Picture() == standing);
+
+	// So is how much their leaves shade each other, and nothing is grown for it.
+	garden.Settle();
+	const auto grownBefore = StatsOf(store, garden.Layer).Individuals;
+	const auto lit = garden.Picture();
+	for (const auto &[given, told] : std::initializer_list<std::pair<float, float>>{
+			 {1.0f, 1.0f},
+			 {0.5f, 0.5f},
+			 {7.0f, 1.0f},
+			 {std::numeric_limits<float>::infinity(), 0.0f},
+			 {0.0f, 0.0f}
+		 }) {
+		INFO("given " << given);
+		garden.Change([given](VegetationLayer &layer) { layer.CrownShade = given; });
+		garden.Settle();
+		CHECK(garden.Trees() == trees);
+		CHECK(garden.Picture() == lit);
+		CHECK(StatsOf(store, garden.Layer).Individuals == grownBefore);
+		size_t seen = 0;
+		for (const bool woody : {true, false})
+			for (const Garden::Drawn &plant : garden.Plants(woody)) {
+				CHECK(plant.Kind.CrownShade == told);
+				++seen;
+			}
+		CHECK(seen > 0);
+	}
+
+	// A species edited in the world is grown by the layers that use it.
+	const size_t individuals = StatsOf(store, garden.Layer).Individuals;
+	SpeciesRecipe tall = *FindBuiltInSpecies("Birch");
+	tall.Height *= 1.5f;
+	REQUIRE(StoreSpecies(store, tall) != NULL_ENTITY);
+	garden.Settle();
+	const auto taller = PlantsNear(store, near[0].Plant.Position, 0.5f, garden.Layer, false);
+	REQUIRE(taller.size() == 1);
+	CHECK(taller[0].Height > near[0].Height * 1.4f);
+	// The old individuals went with the last tree that was one.
+	CHECK(StatsOf(store, garden.Layer).Individuals <= individuals);
+
+	garden.Change([](VegetationLayer &layer) { layer.Seed = 99; });
+	garden.Settle();
+	size_t kept = 0;
+	for (const std::array<int, 3> &tree : garden.Trees())
+		kept += trees.contains(tree) ? 1 : 0;
+	CHECK(kept == 0);
+	garden.Change([](VegetationLayer &layer) { layer.Density = 0.0f; });
+	garden.Settle();
+	CHECK(garden.Trees().empty());
+	CHECK(garden.Picture().empty());
+}
+
+TEST_CASE("plants follow the paint", "[vegetation][streaming][paint]") {
+	VegetationLayer layer = Garden::Small();
+	layer.Mask = RED;
+	Garden garden("vegetation_streaming.paint", layer);
+	Store &store = garden.World;
+	const Entity floor = garden.Block({40.0f, 2.0f, 40.0f}, {0.0f, -1.0f, 0.0f});
+	// No paint, no plants.
+	garden.Settle();
+	CHECK(StatsOf(store, garden.Layer).Trees == 0);
+	CHECK(StatsOf(store, garden.Layer).GroundPlants == 0);
+
+	REQUIRE(FillSurface(store, floor, RED, 1.0f, UP).Surfaces == 1);
+	garden.Settle();
+	const auto trees = garden.Trees();
+	const auto picture = garden.Picture();
+	REQUIRE(trees.size() > 3);
+	REQUIRE(picture.size() > 1);
+	for (const std::array<int, 3> &tree : trees)
+		CHECK(std::abs(tree[0]) <= 2000);
+
+	// Erasing a corner takes only that corner's plants.
+	MaskBrush brush;
+	brush.Mask = RED;
+	brush.Radius = 5.0f;
+	brush.Hardness = 1.0f;
+	brush.Mode = MaskBrushMode::Erase;
+	const MaskStamp stamp{{-6.0f, 0.0f, -6.0f}, UP};
+	REQUIRE(PaintSurfaces(store, brush, {&stamp, 1}).Surfaces == 1);
+	garden.Settle();
+	const auto after = garden.Picture();
+	size_t changed = 0;
+	for (const auto &[at, content] : picture) {
+		const auto now = after.find(at);
+		changed += now == after.end() || now->second != content ? 1 : 0;
+	}
+	CHECK(changed > 0);
+	CHECK(changed < picture.size());
+	for (const PlantNear &plant : PlantsNear(store, {-6.0f, 0.0f, -6.0f}, 4.0f, garden.Layer))
+		CHECK(plant.Distance > 3.5f);
+
+	// A surface that is moved keeps its plants once it rests.
+	Transform moved = *store.Get<Transform>(floor);
+	moved.Frame.Position.Y += 6.0f;
+	store.Set(floor, moved);
+	for (int tick = 0; tick < 40; ++tick)
+		garden.Tick();
+	garden.Settle();
+	const auto raised = garden.Rows("VegetationTrunk");
+	REQUIRE(raised.size() > 2);
+	for (const auto &[key, trunk] : raised)
+		CHECK(store.Get<Transform>(trunk)->Frame.Position.Y > 5.0f);
+
+	store.DestroyInstance(floor);
+	garden.Settle();
+	CHECK(garden.Trees().empty());
+	CHECK(garden.Picture().empty());
+}
+
+// Where a script puts the ground decides where plants stand, without `Refresh`.
+TEST_CASE("plants follow painted ground that a script moves", "[vegetation][streaming][paint][motion]") {
+	for (const VegetationRole role : {VegetationRole::Presented, VegetationRole::Colliders}) {
+		INFO("role " << static_cast<int>(role));
+		const bool drawn = role == VegetationRole::Presented;
+		VegetationLayer layer = Garden::Small();
+		layer.Mask = RED;
+		layer.ViewDistance = 48.0f;
+		Garden garden("vegetation_streaming.moved", layer);
+		Store &store = garden.World;
+		const Entity floor = garden.Block({16.0f, 2.0f, 16.0f}, {-14.0f, -1.0f, 0.0f});
+		const Entity rest = garden.Block({12.0f, 2.0f, 12.0f}, {22.0f, -1.0f, 0.0f});
+		REQUIRE(FillSurface(store, floor, RED, 1.0f, UP).Surfaces == 1);
+		REQUIRE(FillSurface(store, rest, RED, 1.0f, UP).Surfaces == 1);
+		garden.Settle(role);
+
+		// How many trunks have their foot on a part.
+		const auto on = [&](Entity part) {
+			const CFrame frame = store.Get<Transform>(part)->Frame;
+			const Vector3 half = store.Get<Bounds>(part)->HalfExtent;
+			size_t count = 0;
+			for (const auto &[key, trunk] : garden.Rows("VegetationTrunk")) {
+				const float height = store.Get<Collider>(trunk)->Extent.Y;
+				const Vector3 foot =
+					store.Get<Transform>(trunk)->Frame.Position - Vector3{0.0f, height, 0.0f};
+				const Vector3 at = frame.PointToObjectSpace(foot);
+				count += std::abs(at.X) <= half.X + 0.5f && std::abs(at.Z) <= half.Z + 0.5f &&
+								 std::abs(at.Y - half.Y) < 0.8f
+							 ? 1
+							 : 0;
+			}
+			return count;
+		};
+		const auto all = [&] { return garden.Rows("VegetationTrunk"); };
+		const auto undisturbed = on(rest);
+		REQUIRE(on(floor) > 1);
+		REQUIRE(undisturbed > 1);
+		CHECK(all().size() == on(floor) + undisturbed);
+		const auto standing = all();
+
+		const auto place = [&](const CFrame &frame) {
+			Transform moved = *store.Get<Transform>(floor);
+			moved.Frame = frame;
+			store.Set(floor, moved);
+		};
+		const auto settled = [&] {
+			for (int tick = 0; tick < 30; ++tick)
+				garden.Tick(role);
+			garden.Settle(role);
+			CHECK(on(floor) > 1);
+			CHECK(on(rest) == undisturbed);
+			CHECK(all().size() == on(floor) + undisturbed);
+			if (drawn)
+				for (const Garden::Drawn &plant : garden.Plants(false)) {
+					const bool stands = std::ranges::any_of(std::array{floor, rest}, [&](Entity part) {
+						const Vector3 at = store.Get<Transform>(part)->Frame.PointToObjectSpace(plant.At);
+						const Vector3 half = store.Get<Bounds>(part)->HalfExtent;
+						return std::abs(at.X) <= half.X + 0.1f && std::abs(at.Z) <= half.Z + 0.1f &&
+							   std::abs(at.Y - half.Y) < 0.5f;
+					});
+					CHECK(stands);
+				}
+		};
+
+		// Moved, turned, resized. A step leaves the old plants until it rests.
+		place(CFrame(Vector3{-14.0f, 5.0f, 9.0f}));
+		garden.Tick(role);
+		CHECK(all().size() == standing.size());
+		settled();
+		place(CFrame(Vector3{-14.0f, 5.0f, 9.0f}) * CFrame::Angles(0.0f, 0.6f, 0.0f));
+		settled();
+		place(CFrame(Vector3{-14.0f, 5.0f, 9.0f}) * CFrame::Angles(0.0f, 0.6f, 0.3f));
+		settled();
+		Bounds wide = *store.Get<Bounds>(floor);
+		wide.HalfExtent = {8.0f, 1.0f, 3.0f};
+		store.Set(floor, wide);
+		settled();
+
+		// A raft that rocks: its plants go once, and nothing is worked on while it
+		// rocks on, also when it is in the same place at every look.
+		for (const int period : {112, 16, 61}) {
+			INFO("a period of " << period << " ticks");
+			const auto rock = [&](int tick) {
+				const float turn = 6.2831853f * static_cast<float>(tick) / static_cast<float>(period);
+				place(CFrame(Vector3{-14.0f, 5.0f + std::sin(turn), 0.0f}));
+				garden.Tick(role);
+			};
+			int tick = 0;
+			for (; tick < 90; ++tick)
+				rock(tick);
+			for (; tick < 4000 && StatsOf(store, garden.Layer).Waiting > 0; ++tick)
+				rock(tick);
+			const uint64_t before = NextVegetationEvent(store);
+			for (const int end = tick + 300; tick < end; ++tick) {
+				rock(tick);
+				REQUIRE(StatsOf(store, garden.Layer).Waiting == 0);
+			}
+			CHECK(NextVegetationEvent(store) == before);
+			CHECK(all().size() == undisturbed);
+			CHECK(on(rest) == undisturbed);
+			// Asked meanwhile, the ground has no plants to pick either.
+			CHECK(PlantsNear(store, {-14.0f, 6.0f, 0.0f}, 6.0f, garden.Layer).empty());
+
+			// A viewer who comes by finds nothing left behind where it once was.
+			garden.World.Set(garden.Eye, Transform{CFrame(Vector3{300.0f, 2.0f, 0.0f})});
+			for (int step = 0; step < 20; ++step)
+				rock(tick++);
+			garden.World.Set(garden.Eye, Transform{CFrame(Vector3{0.0f, 2.0f, 0.0f})});
+			for (int step = 0; step < 5; ++step)
+				rock(tick++);
+			settled();
+		}
+
+		// Moved off and back between two looks, and by hand.
+		const auto whole = all().size();
+		const CFrame home = store.Get<Transform>(floor)->Frame;
+		RefreshVegetation(store, garden.Layer);
+		place(home * CFrame(Vector3{0.0f, 9.0f, 0.0f}));
+		garden.Tick(role);
+		place(home);
+		settled();
+		CHECK(all().size() == whole);
+	}
+}
+
+TEST_CASE(
+	"paint that changes while a wood is growing leaves a server and its clients the same trunks",
+	"[vegetation][streaming][paint]"
+) {
+	VegetationLayer layer = Garden::Small();
+	layer.Mask = RED;
+	const auto brush = [](MaskBrushMode mode) {
+		MaskBrush made;
+		made.Mask = RED;
+		made.Radius = 7.0f;
+		made.Hardness = 1.0f;
+		made.Mode = mode;
+		return made;
+	};
+	const MaskStamp erased{{-6.0f, 0.0f, -6.0f}, UP};
+	const MaskStamp added{{9.0f, 0.0f, 9.0f}, UP};
+	const MaskStamp start{{-4.0f, 0.0f, 2.0f}, UP};
+	const auto floor = [](Garden &garden) { return garden.Block({40.0f, 2.0f, 40.0f}, {0.0f, -1.0f, 0.0f}); };
+	const auto trunks = [](Garden &garden) {
+		std::map<uint64_t, std::pair<Vector3, Vector3>> out;
+		for (const auto &[key, trunk] : garden.Rows("VegetationTrunk"))
+			out[key] = {
+				garden.World.Get<Transform>(trunk)->Frame.Position, garden.World.Get<Collider>(trunk)->Extent
+			};
+		return out;
+	};
+
+	// One that knew the paint from the start.
+	Garden still("vegetation_streaming.still", layer);
+	(void)floor(still);
+	MaskBrush wide = brush(MaskBrushMode::Paint);
+	wide.Radius = 12.0f;
+	REQUIRE(PaintSurfaces(still.World, wide, {&start, 1}).Surfaces == 1);
+	REQUIRE(PaintSurfaces(still.World, brush(MaskBrushMode::Erase), {&erased, 1}).Surfaces == 1);
+	REQUIRE(PaintSurfaces(still.World, brush(MaskBrushMode::Paint), {&added, 1}).Surfaces == 1);
+	still.Settle(VegetationRole::Colliders);
+	const auto expected = trunks(still);
+	REQUIRE(expected.size() > 5);
+
+	// Others that saw it change, with work in flight, on different ticks.
+	for (const VegetationRole role : {VegetationRole::Colliders, VegetationRole::Presented})
+		for (const int wait : {1, 3, 5, 9}) {
+			INFO("strokes " << wait << " ticks apart, role " << static_cast<int>(role));
+			Garden moving("vegetation_streaming.moving", layer);
+			(void)floor(moving);
+			constexpr VegetationBudget LITTLE{.Chunks = 2};
+			REQUIRE(PaintSurfaces(moving.World, wide, {&start, 1}).Surfaces == 1);
+			for (int tick = 0; tick < wait; ++tick)
+				moving.Tick(role, LITTLE);
+			REQUIRE(PaintSurfaces(moving.World, brush(MaskBrushMode::Erase), {&erased, 1}).Surfaces == 1);
+			for (int tick = 0; tick < wait; ++tick)
+				moving.Tick(role, LITTLE);
+			REQUIRE(PaintSurfaces(moving.World, brush(MaskBrushMode::Paint), {&added, 1}).Surfaces == 1);
+			moving.Settle(role, LITTLE);
+			CHECK(trunks(moving) == expected);
+		}
+}
+
+TEST_CASE("the world's origin moves under a wood and nothing in it changes", "[vegetation][streaming]") {
+	VegetationLayer layer = Garden::Small();
+	layer.Mask = RED;
+	Garden garden("vegetation_streaming.origin", layer);
+	Store &store = garden.World;
+	const Entity floor = garden.Block({40.0f, 2.0f, 40.0f}, {0.0f, -1.0f, 0.0f});
+	REQUIRE(FillSurface(store, floor, RED, 1.0f, UP).Surfaces == 1);
+	REQUIRE(ClearVegetation(store, garden.Layer, {5.0f, 0.0f, 5.0f}, 3.0f));
+	garden.Settle();
+	const auto before = garden.Rows("VegetationTrunk");
+	std::map<uint64_t, Vector3> places;
+	for (const auto &[key, trunk] : before)
+		places[key] = store.Get<Transform>(trunk)->Frame.Position;
+	REQUIRE(places.size() > 2);
+
+	// In the middle of work, which is the hard moment.
+	garden.Change([](VegetationLayer &changed) { changed.Season = 0.3f; });
+	garden.Tick();
+	REQUIRE(engine::world::ShiftWorldOrigin(store, {1, 0, -2}));
+	garden.Settle();
+	const Vector3 step{-1024.0f, 0.0f, 2048.0f};
+	const auto after = garden.Rows("VegetationTrunk");
+	CHECK(after.size() == before.size());
+	for (const auto &[key, trunk] : after) {
+		REQUIRE(places.contains(key));
+		CHECK((store.Get<Transform>(trunk)->Frame.Position - places.at(key) - step).Magnitude() < 0.01f);
+	}
+	CHECK(
+		store.Get<VegetationClearings>(garden.Layer)->Spheres[0].Centre == Vector3{-1019.0f, 0.0f, 2053.0f}
+	);
+}
+
+// Ground that is worked out is asked for by its place in the world, and the plants
+// on it are written down from the world's zero, wherever that has gone.
+TEST_CASE("plants on generated ground stay on it when the origin moves", "[vegetation][streaming]") {
+	RegisterSceneClasses();
+	for (const bool smooth : {false, true}) {
+		INFO((smooth ? "smooth" : "a grid"));
+		Garden garden(smooth ? "vegetation_streaming.moved-smooth" : "vegetation_streaming.moved-grid");
+		Store &store = garden.World;
+		garden.Hills();
+		if (smooth) {
+			SmoothTerrain settings = SmoothTerrainSettings(store);
+			settings.Smooth = true;
+			store.Set(TerrainInstanceOf(store), settings);
+		}
+		// Every plant by where it is in the world, and how far off the ground.
+		const auto look = [&](float &off) {
+			const Terrain recipe = TerrainSettings(store);
+			const auto height = FindTerrainGenerator(recipe.Generator);
+			std::set<std::array<int64_t, 3>> places;
+			off = 0.0f;
+			for (const bool woody : {true, false})
+				for (const Garden::Drawn &plant : garden.Plants(woody)) {
+					const auto at = engine::world::WorldPointOf(store, plant.At);
+					const double ground = height(recipe.Seed, at.X, at.Z) * recipe.VerticalExtent;
+					off = std::max(off, static_cast<float>(std::abs(at.Y - ground)));
+					places.insert(
+						{std::llround(at.X * 20.0), std::llround(at.Y * 20.0), std::llround(at.Z * 20.0)}
+					);
+				}
+			return places;
+		};
+		garden.Settle();
+		float off = 0.0f;
+		const auto before = look(off);
+		REQUIRE(before.size() > 500);
+		CHECK(off < 1.0f);
+
+		REQUIRE(engine::world::ShiftWorldOrigin(store, {1, 0, -2}));
+		garden.Settle();
+		const auto after = look(off);
+		CHECK(off < 1.0f);
+		// A place on the edge between two of the numbers may round to the other.
+		size_t missing = 0;
+		for (const auto &place : before)
+			missing += after.contains(place) ? 0 : 1;
+		CHECK(missing < before.size() / 50);
+		// Two that stand exactly as close as they may can go either way.
+		CHECK(std::abs(static_cast<int>(after.size()) - static_cast<int>(before.size())) <= 5);
+	}
+}
+
+TEST_CASE("trees gather in the gullies of a hillside and leave its ribs", "[vegetation][streaming]") {
+	// A steep hillside with a gully every 128 metres, a rib at zero.
+	RegisterTerrainGenerator(Name("vegetation_streaming_test.Furrows"), [](uint64_t, double x, double z) {
+		return static_cast<float>((z * 0.45 + 12.0 * std::cos(x * 6.283185307 / 128.0)) / 256.0);
+	});
+	RegisterSceneClasses();
+	VegetationLayer layer = Garden::Small();
+	layer.Species = "Beech";
+	layer.Temperature = 12.0f;
+	layer.TemperatureVariation = layer.MoistureVariation = layer.FertilityVariation = 0.0f;
+	layer.Fertility = 0.5f;
+	Garden garden("vegetation_streaming.furrows", layer);
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("vegetation_streaming_test.Furrows");
+	recipe.Enabled = true;
+	for (const bool smooth : {false, true}) {
+		INFO("smooth ground " << smooth);
+		SmoothTerrain settings = SmoothTerrainSettings(store);
+		settings.Smooth = smooth;
+		store.Set(TerrainInstanceOf(store), settings);
+		const auto trees = [&] {
+			std::map<uint64_t, Vector3> found;
+			for (float x = -96.0f; x <= 96.0f; x += 64.0f)
+				for (float z = -96.0f; z <= 96.0f; z += 64.0f)
+					for (const PlantNear &near :
+						 PlantsNear(store, {x, z * 0.45f, z}, 60.0f, garden.Layer, false))
+						if (near.Plant.Layer == Stratum::Canopy)
+							found.emplace(near.Plant.Key, near.Plant.Position);
+			return found;
+		};
+		const auto stand = trees();
+		std::array<size_t, 2> grew{};
+		for (const auto &[key, at] : stand) {
+			const float from = std::abs(at.X) / 64.0f;
+			if (from < 0.4f) ++grew[0];
+			if (from > 0.6f && from < 1.4f) ++grew[1];
+		}
+		// Two gullies to one rib, so an even wood has twice as many in them.
+		INFO(grew[0] << " trees on the rib, " << grew[1] << " in the gullies");
+		CHECK(grew[1] > 100);
+		CHECK(grew[1] > grew[0] * 8);
+
+		// A script asks about the same climate the plants had.
+		const ClimateSample rib = ClimateAt(store, garden.Layer, {0.0f, 12.0f, 0.0f}, UP);
+		const ClimateSample gully = ClimateAt(store, garden.Layer, {64.0f, -12.0f, 0.0f}, UP);
+		CHECK(gully.Fertility > rib.Fertility + 0.3f);
+		CHECK(gully.Moisture > rib.Moisture + 0.1f);
+
+		// A pit takes the trees in it down and leaves the climate around it alone.
+		if (!smooth) continue;
+		TerrainEdit pit;
+		pit.Kind = TerrainEditKind::Subtract;
+		pit.Centre = {64.0, -12.0, 0.0};
+		REQUIRE(EditTerrain(store, pit));
+		CHECK(ClimateAt(store, garden.Layer, {64.0f, -12.0f, 0.0f}, UP).Fertility == gully.Fertility);
+		size_t moved = 0;
+		const auto after = trees();
+		for (const auto &[key, at] : stand) {
+			if (std::hypot(at.X - 64.0f, at.Z) < 24.0f) continue;
+			const auto now = after.find(key);
+			moved += now == after.end() || (now->second - at).Magnitude() > 0.01f ? 1 : 0;
+		}
+		CHECK(moved == 0);
+	}
+}
+
+TEST_CASE("plants go down with smooth ground that is dug and no others move", "[vegetation][streaming]") {
+	RegisterSceneClasses();
+	Garden garden("vegetation_streaming.dug");
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("Flat");
+	recipe.Enabled = true;
+	SmoothTerrain settings = SmoothTerrainSettings(store);
+	settings.Smooth = true;
+	store.Set(TerrainInstanceOf(store), settings);
+	garden.Settle();
+	const auto count = [&](float low, float high) {
+		size_t plants = 0;
+		for (const Garden::Drawn &plant : garden.Plants(false))
+			plants += plant.At.Y >= low && plant.At.Y < high ? 1 : 0;
+		return plants;
+	};
+	const size_t level = count(-0.5f, 0.5f);
+	REQUIRE(level > 200);
+	REQUIRE(count(-50.0f, -0.5f) == 0);
+
+	TerrainEdit hole;
+	hole.Kind = TerrainEditKind::Subtract;
+	hole.Centre = {3.0, 0.0, 2.0};
+	REQUIRE(EditTerrain(store, hole));
+	garden.Settle();
+	const size_t sunk = count(-50.0f, -0.5f);
+	CHECK(sunk > 10);
+	CHECK(count(-0.5f, 0.5f) + sunk > level * 8 / 10);
+	CHECK(count(0.5f, 50.0f) == 0);
+	// None hangs where the ground was.
+	for (const Garden::Drawn &plant : garden.Plants(false)) {
+		TerrainFooting footing;
+		REQUIRE(TerrainFootingAt(TerrainSnapshotOf(store), plant.At.X, plant.At.Z, footing));
+		CHECK(std::abs(plant.At.Y - footing.Height) < 0.5);
+	}
+	garden.World.AdvanceTick(1.0f / 60.0f);
+	const auto same = garden.Picture();
+	garden.Settle();
+	CHECK(garden.Picture() == same);
+}
+
+TEST_CASE("reeds stand in a river and everything else beside it", "[vegetation][streaming]") {
+	RegisterSceneClasses();
+	VegetationLayer layer = Garden::Small();
+	layer.Temperature = 20.0f;
+	layer.Moisture = 0.65f;
+	layer.LapseRate = 0.65f;
+	layer.GroundDistance = 24.0f;
+	Garden garden("vegetation_streaming.river", layer);
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("Island");
+	recipe.Seed = 7;
+	recipe.VerticalExtent = 2400.0f;
+	recipe.Enabled = true;
+	SmoothTerrain settings = SmoothTerrainSettings(store);
+	settings.Smooth = true;
+	settings.RiverCatchment = 16.0f;
+	store.Set(TerrainInstanceOf(store), settings);
+	const TerrainSnapshot ground = TerrainSnapshotOf(store);
+	REQUIRE(ground.Rivers != nullptr);
+	// A quiet reach in the lowlands, for reeds want level ground.
+	const auto points = ground.Rivers->Points();
+	size_t at = 1;
+	while (at < points.size() && !(points[at].Width > 5.0f && points[at].Y > 30.0f && points[at].Y < 300.0f &&
+								   std::abs(points[at - 1].Y - points[at].Y) < 0.1f))
+		++at;
+	REQUIRE(at < points.size());
+	store.Set(garden.Eye, Transform{CFrame(Vector3{points[at].X, points[at].Y + 2.0f, points[at].Z})});
+	garden.Settle();
+
+	// All plants, and those of them that stand in the water.
+	const auto census = [&]() {
+		std::pair<size_t, size_t> count;
+		for (const bool woody : {false, true})
+			for (const Garden::Drawn &plant : garden.Plants(woody)) {
+				RiverShore shore;
+				++count.first;
+				if (ground.Rivers->ShoreAt(plant.At.X, plant.At.Z, shore) && shore.Away < 0.0f)
+					++count.second;
+			}
+		return count;
+	};
+	const auto [plants, drowned] = census();
+	CHECK(plants > 200);
+	CHECK(drowned == 0);
+	garden.Change([](VegetationLayer &row) { row.Species = "Bulrush"; });
+	garden.Settle();
+	const auto [reeds, standing] = census();
+	INFO(reeds << " reeds, " << standing << " of them in the water");
+	CHECK(standing > 10);
+}
+
+TEST_CASE("what a foliage field cannot hold is left out and counted", "[vegetation][streaming][limits]") {
+	const Name kind("vegetation_streaming_test.Kind");
+	const auto row = [](size_t count) {
+		std::vector<FoliageInstance> plants(count);
+		for (size_t index = 0; index < count; ++index)
+			plants[index].Position.X = static_cast<float>(index) * 0.001f;
+		return plants;
+	};
+	// A batch is cut where it is full, and no plant is lost.
+	std::vector<FoliageBatch> batches;
+	AppendBatches(kind, row(MAX_FOLIAGE_BATCH_INSTANCES), {}, 1.0f, batches);
+	REQUIRE(batches.size() == 1);
+	batches.clear();
+	AppendBatches(kind, row(MAX_FOLIAGE_BATCH_INSTANCES * 2 + 5), {}, 1.0f, batches);
+	REQUIRE(batches.size() == 3);
+	CHECK(batches[0].Count() == MAX_FOLIAGE_BATCH_INSTANCES);
+	CHECK(batches[2].Count() == 5);
+	// Cleared plants leave no hole and no empty batch.
+	batches.clear();
+	const VegetationClearing all{{0.0f, 0.0f, 0.0f}, 100.0f};
+	AppendBatches(kind, row(50), {&all, 1}, 1.0f, batches);
+	CHECK(batches.empty());
+	// Numbers no field takes are not passed on, and harder wind stops at its room.
+	std::vector<FoliageInstance> broken = row(1);
+	broken[0].Scale = std::nanf("");
+	AppendBatches(kind, broken, {}, 1.0f, batches);
+	CHECK(batches.empty());
+	AppendBatches(kind, row(1), {}, 1000.0f, batches);
+	CHECK(batches.at(0).Instances->at(0).WindWeight == 65535);
+
+	// More batches than a field takes: the first ones stay.
+	const FoliageBatch single = batches[0];
+	batches.assign(MAX_FOLIAGE_BATCHES, single);
+	CHECK(FitField(batches) == 0);
+	CHECK(batches.size() == MAX_FOLIAGE_BATCHES);
+	batches.assign(MAX_FOLIAGE_BATCHES + 3, single);
+	CHECK(FitField(batches) == 3);
+	CHECK(batches.size() == MAX_FOLIAGE_BATCHES);
+	// More plants.
+	batches.clear();
+	AppendBatches(kind, row(MAX_FOLIAGE_BATCH_INSTANCES), {}, 1.0f, batches);
+	const FoliageBatch full = batches[0];
+	batches.assign(MAX_FOLIAGE_INSTANCES / MAX_FOLIAGE_BATCH_INSTANCES, full);
+	CHECK(FitField(batches) == 0);
+	batches.push_back(single);
+	CHECK(FitField(batches) == 1);
+
+	// What fits, a field takes.
+	Garden garden("vegetation_streaming.limits");
+	Store &store = garden.World;
+	const Entity field = store.CreateInstance(FoliageFieldClass());
+	CHECK(SetFoliageBatches(store, field, batches));
+	batches.push_back(single);
+	CHECK_FALSE(SetFoliageBatches(store, field, batches));
+	store.DestroyInstance(field);
+
+	// A world with one field left draws the nearest region and says what it did not.
+	garden.Hills();
+	VegetationBudget tight = AMPLE;
+	tight.Fields = 1;
+	garden.Settle(VegetationRole::Presented, tight);
+	const VegetationStats few = StatsOf(store, garden.Layer);
+	CHECK(few.Fields == 1);
+	CHECK(few.Undrawn > 0);
+	CHECK(
+		garden.Plants(true).size() + garden.Plants(false).size() + few.Undrawn == few.Trees + few.GroundPlants
+	);
+	CHECK(garden.Rows("VegetationTrunk").size() == few.Trees);
+	garden.Tick();
+	const VegetationStats most = StatsOf(store, garden.Layer);
+	CHECK(most.Undrawn == 0);
+	CHECK(most.Fields > 1);
+	CHECK(garden.Plants(true).size() == most.Trees);
+	// And a layer that goes gives all of them back.
+	store.DestroyInstance(garden.Layer);
+	garden.Tick();
+	CHECK(store.CountMatching<FoliageField>() == 0);
+}
+
+TEST_CASE("a replica grows a layer it may not write", "[vegetation][streaming]") {
+	Garden garden("vegetation_streaming.replica");
+	garden.Hills();
+	garden.World.SetAdoptOnly(true);
+	garden.Settle();
+	const VegetationStats stats = StatsOf(garden.World, garden.Layer);
+	CHECK(stats.Undrawn == 0);
+	CHECK(stats.Trees > 5);
+	CHECK(garden.Plants(true).size() == stats.Trees);
+	CHECK(garden.Plants(false).size() == stats.GroundPlants);
+}
+
+namespace {
+	// One drawn plant, all of it, where it stands in the world.
+	using Whole = std::pair<std::array<int64_t, 3>, uint64_t>;
+	Whole WholeOf(const Store &store, const Garden::Drawn &plant) {
+		const auto at = engine::world::WorldPointOf(store, plant.At);
+		FoliageInstance look = plant.Plant;
+		look.Position = {};
+		uint64_t content = 0;
+		for (const std::byte byte : PackFoliageInstances({&look, 1}))
+			content = content * 1099511628211u + static_cast<uint64_t>(byte) + 1;
+		return {{std::llround(at.X * 20.0), std::llround(at.Y * 20.0), std::llround(at.Z * 20.0)}, content};
+	}
+	// Spruces, told from hazels by how little light their needles let through.
+	bool IsSpruce(const FoliageSpecies &kind) {
+		return kind.Translucency == FindBuiltInSpecies("Spruce")->Translucency;
+	}
+	std::multiset<Whole> SprucesOf(Garden &garden) {
+		std::multiset<Whole> out;
+		for (const Garden::Drawn &plant : garden.Plants(true))
+			if (IsSpruce(plant.Kind)) out.insert(WholeOf(garden.World, plant));
+		return out;
+	}
+}
+
+// A layer that reaches far draws its trees from large squares and the rest from
+// small ones. Nobody may be able to tell: it is the wood that chunks would draw.
+TEST_CASE("far trees are the trees chunks would grow, each drawn once", "[vegetation][streaming][far]") {
+	constexpr float FAR_AWAY = 160.0f;
+	constexpr float NEAR_BY = 64.0f;
+	VegetationLayer layer = Garden::Small();
+	layer.Species = "Spruce, Hazel, Meadow Grass";
+	layer.Temperature = 8.0f;
+	layer.GroundDistance = 8.0f;
+	layer.ViewDistance = FAR_AWAY;
+	Garden chunks("vegetation_streaming.far-chunks", layer);
+	chunks.Hills();
+	chunks.Settle();
+	CHECK(StatsOf(chunks.World, chunks.Layer).Tiles == 0);
+
+	layer.ViewDistance = NEAR_BY;
+	layer.FarDistance = FAR_AWAY;
+	Garden garden("vegetation_streaming.far", layer);
+	Store &store = garden.World;
+	garden.Hills();
+	garden.Settle();
+	const auto settle = [&] {
+		garden.Settle();
+		// The chunks give their trees up a tick after the tiles have them.
+		for (int tick = 0; tick < 4; ++tick)
+			garden.Tick();
+	};
+	settle();
+	const VegetationStats stats = StatsOf(store, garden.Layer);
+	CHECK(stats.Tiles >= 4);
+	CHECK(stats.Undrawn == 0);
+	CHECK(stats.MeanTileMilliseconds > 0.0);
+	CHECK(stats.Trees == garden.Plants(true).size());
+
+	const std::multiset<Whole> expected = SprucesOf(chunks);
+	const std::multiset<Whole> trees = SprucesOf(garden);
+	REQUIRE(expected.size() > 100);
+	size_t missing = 0;
+	for (const Whole &tree : expected)
+		missing += trees.count(tree) == 1 ? 0 : 1;
+	CHECK(missing == 0);
+	CHECK(std::set<Whole>(trees.begin(), trees.end()).size() == trees.size());
+	// Shrubs stay near, and a tree is gone where the ring ends.
+	size_t shrubs = 0;
+	for (const Garden::Drawn &plant : garden.Plants(true)) {
+		const bool tree = IsSpruce(plant.Kind);
+		CHECK(plant.Kind.CullDistance * plant.Plant.Scale <= (tree ? FAR_AWAY : NEAR_BY) * 1.001f);
+		shrubs += tree ? 0 : 1;
+	}
+	CHECK(shrubs > 0);
+	// What one collides with did not change.
+	const auto solid = chunks.Rows("VegetationTrunk");
+	CHECK(garden.Rows("VegetationTrunk").size() == solid.size());
+
+	// Ticks in which one of these trees is not drawn.
+	const auto gapsIn = [&](const std::set<Whole> &wanted) {
+		size_t gaps = 0;
+		for (int tick = 0; tick < 200; ++tick) {
+			garden.Tick();
+			const std::multiset<Whole> now = SprucesOf(garden);
+			gaps +=
+				std::ranges::all_of(wanted, [&](const Whole &tree) { return now.contains(tree); }) ? 0 : 1;
+			std::this_thread::sleep_for(std::chrono::microseconds(200));
+		}
+		return gaps;
+	};
+	// Walking makes no gap, in any tick, where both places see the wood.
+	std::set<Whole> both;
+	for (const Garden::Drawn &plant : garden.Plants(true))
+		if (IsSpruce(plant.Kind) && plant.At.X > -80.0f && plant.At.X < 160.0f &&
+			std::abs(plant.At.Z) < 80.0f)
+			both.insert(WholeOf(store, plant));
+	REQUIRE(both.size() > 40);
+	store.Set(garden.Eye, Transform{CFrame(Vector3{80.0f, 2.0f, 0.0f})});
+	CHECK(gapsIn(both) == 0);
+
+	// A clearing takes far trees too, and they come back as they were.
+	settle();
+	const std::multiset<Whole> whole = SprucesOf(garden);
+	const Vector3 bare{80.0f, 0.0f, 100.0f};
+	REQUIRE(ClearVegetation(store, garden.Layer, bare, 40.0f));
+	settle();
+	CHECK(SprucesOf(garden).size() < whole.size());
+	for (const Garden::Drawn &plant : garden.Plants(true))
+		CHECK((plant.At - bare).Magnitude() > 40.0f);
+	REQUIRE(RestoreVegetation(store, garden.Layer) == 1);
+	settle();
+	CHECK(SprucesOf(garden) == whole);
+
+	// Moving the world's zero places none of them again.
+	const auto held = [&] {
+		std::set<const void *> out;
+		store.Each<const FoliageField, const VegetationRow>(
+			[&](Entity entity, const FoliageField &field, const VegetationRow &) {
+				for (const FoliageBatch &batch : field.Batches)
+					if (const auto *kind = FindFoliageSpecies(store, entity, batch.Species);
+						kind != nullptr && IsSpruce(*kind))
+						out.insert(batch.Instances.get());
+			}
+		);
+		return out;
+	};
+	const auto before = held();
+	REQUIRE(engine::world::ShiftWorldOrigin(store, {1, 0, -2}));
+	settle();
+	CHECK(held() == before);
+	CHECK(SprucesOf(garden).size() == whole.size());
+
+	// Without a far distance the chunks have their trees back and no others stand.
+	garden.Change([](VegetationLayer &changed) { changed.FarDistance = 0.0f; });
+	settle();
+	CHECK(StatsOf(store, garden.Layer).Tiles == 0);
+	const Vector3 eye = store.Get<Transform>(garden.Eye)->Frame.Position;
+	const auto near = garden.Plants(true);
+	CHECK(near.size() > shrubs);
+	for (const Garden::Drawn &plant : near)
+		CHECK(std::hypot(plant.At.X - eye.X, plant.At.Z - eye.Z) < NEAR_BY + 64.0f);
+	// Asked for again, the chunks keep theirs until the tiles have them.
+	const std::multiset<Whole> own = SprucesOf(garden);
+	REQUIRE(own.size() > 20);
+	garden.Change([](VegetationLayer &changed) { changed.FarDistance = FAR_AWAY; });
+	CHECK(gapsIn({own.begin(), own.end()}) == 0);
+	CHECK(StatsOf(store, garden.Layer).Tiles > 0);
+
+	// A server has no picture, and paint has no tiles.
+	Garden server("vegetation_streaming.far-server", layer);
+	server.Hills();
+	server.Settle(VegetationRole::Colliders);
+	CHECK(StatsOf(server.World, server.Layer).Tiles == 0);
+	CHECK(StatsOf(server.World, server.Layer).Fields == 0);
+	layer.Mask = RED;
+	Garden painted("vegetation_streaming.far-paint", layer);
+	const Entity floor = painted.Block({60.0f, 2.0f, 60.0f}, {0.0f, -1.0f, 0.0f});
+	REQUIRE(FillSurface(painted.World, floor, RED, 1.0f, UP).Surfaces == 1);
+	painted.Settle();
+	CHECK(StatsOf(painted.World, painted.Layer).Tiles == 0);
+	CHECK_FALSE(painted.Plants(true).empty());
+	for (const Garden::Drawn &plant : painted.Plants(true))
+		CHECK(plant.Kind.CullDistance * plant.Plant.Scale <= NEAR_BY * 1.001f);
+}
+
+TEST_CASE("far trees go down with smooth ground that is dug", "[vegetation][streaming][far]") {
+	RegisterSceneClasses();
+	VegetationLayer layer = Garden::Small();
+	layer.Species = "Birch";
+	layer.FarDistance = 160.0f;
+	Garden garden("vegetation_streaming.far-dug", layer);
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("Flat");
+	recipe.Enabled = true;
+	SmoothTerrain settings = SmoothTerrainSettings(store);
+	settings.Smooth = true;
+	store.Set(TerrainInstanceOf(store), settings);
+	garden.Settle();
+	const auto trees = garden.Plants(true);
+	const auto far =
+		std::ranges::find_if(trees, [](const Garden::Drawn &tree) { return tree.At.X > 100.0f; });
+	REQUIRE(far != trees.end());
+
+	TerrainEdit hole;
+	hole.Kind = TerrainEditKind::Subtract;
+	hole.Centre = {far->At.X, 0.0, far->At.Z};
+	REQUIRE(EditTerrain(store, hole));
+	garden.Settle();
+	for (int tick = 0; tick < 4; ++tick)
+		garden.Tick();
+	size_t sunk = 0;
+	for (const Garden::Drawn &tree : garden.Plants(true)) {
+		TerrainFooting footing;
+		REQUIRE(TerrainFootingAt(TerrainSnapshotOf(store), tree.At.X, tree.At.Z, footing));
+		CHECK(std::abs(tree.At.Y - footing.Height) < 1.0);
+		sunk += footing.Height < -1.0 ? 1 : 0;
+	}
+	CHECK(sunk > 0);
+}

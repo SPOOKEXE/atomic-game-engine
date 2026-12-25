@@ -13,6 +13,8 @@ layout(location = 1) in vec4 inColour;
 layout(location = 2) in vec3 inWorldPosition;
 
 layout(set = 2, binding = 0) uniform sampler2D particleTexture;
+// Metres along the lens to the solid scene and its water.
+layout(set = 2, binding = 2) uniform sampler2D sceneBehind;
 
 layout(set = 3, binding = 0) uniform Material {
 	// x: whether `particleTexture` holds this emitter's texture. An untextured
@@ -25,6 +27,11 @@ layout(set = 3, binding = 0) uniform Material {
 	vec4 Fog;
 	// xyz: the eye. w: a capture atlas cell's corner, packed for `CapturePixel`.
 	vec4 Eye;
+	// The plane that gives a point's depth along the lens.
+	vec4 Ahead;
+	// x: one over the metres the quad fades over in front of a surface, or 0.
+	// yz: texels of `sceneBehind` to a pixel.
+	vec4 Fade;
 } material;
 
 #define MEDIUM_LIGHTS_BINDING 1
@@ -33,8 +40,16 @@ layout(set = 3, binding = 0) uniform Material {
 #include "medium-lighting.glsl"
 #include "surface-effect.glsl"
 #include "content-hook.glsl"
+#include "fog.glsl"
 
 layout(location = 0) out vec4 outColour;
+
+// The one place a particle reads the depth of the scene.
+//
+// @return Metres along the lens to the solid thing or the water behind this pixel.
+float MetresBehind() {
+	return texelFetch(sceneBehind, ivec2(gl_FragCoord.xy * material.Fade.yz), 0).r;
+}
 
 void main() {
 	// Fog z is the emitter's grade and w its clock. Swirl warps the lookup,
@@ -52,8 +67,13 @@ void main() {
 		result, inTexCoord, inWorldPosition, normalize(inWorldPosition - material.Eye.xyz), material.Fog.w
 	);
 
-	float fogInterval = max(material.Fog.y - material.Fog.x, 0.0001);
-	float fog = clamp((distance(inWorldPosition, material.Eye.xyz) - material.Fog.x) / fogInterval, 0.0, 1.0);
+	// After the hook, which may set a coverage of its own.
+	if (material.Fade.x > 0.0) {
+		float gap = MetresBehind() - dot(material.Ahead, vec4(inWorldPosition, 1.0));
+		result.a *= smoothstep(0.0, 1.0, gap * material.Fade.x);
+	}
+
+	float fog = FogShare(material.Fog.xy, distance(inWorldPosition, material.Eye.xyz));
 	result.rgb = mix(result.rgb, material.FogColour.rgb, fog);
 	result.rgb = ContentGrade(result.rgb, CapturePixel(gl_FragCoord.xy, material.Eye.w), material.Fog.z, material.Fog.w);
 

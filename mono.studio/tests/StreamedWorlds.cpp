@@ -238,7 +238,9 @@ TEST_CASE("a rebake keeps the last good bundles until every cell can be baked", 
 		return out;
 	};
 	const auto fileOf = [&](int x) {
-		std::ifstream file(folder / ("cells/Town/" + std::to_string(x) + "_0_0.acell"), std::ios::binary);
+		const Name &named = store.Get<StreamingCellDeclaration>(row(x))->Bundle;
+		if (!named.IsValid()) return std::string{};
+		std::ifstream file(folder / named.Text(), std::ios::binary);
 		return std::string(std::istreambuf_iterator<char>(file), {});
 	};
 	const auto states = [&] {
@@ -256,6 +258,8 @@ TEST_CASE("a rebake keeps the last good bundles until every cell can be baked", 
 	REQUIRE(bake(true) == WorldBakeStep::Done);
 	const auto good = roots();
 	const std::string goodFile = fileOf(1);
+	const std::filesystem::path goodPath =
+		folder / store.Get<StreamingCellDeclaration>(row(1))->Bundle.Text();
 	REQUIRE_FALSE(goodFile.empty());
 
 	// One house is edited, one goes, and one cell may only hold scenery.
@@ -280,6 +284,8 @@ TEST_CASE("a rebake keeps the last good bundles until every cell can be baked", 
 	CHECK(roots()[1] != good[1]);
 	CHECK(roots()[2] == std::array<uint8_t, 32>{});
 	CHECK(fileOf(1) != goodFile);
+	// Undo and the last save still name the one before.
+	CHECK(std::filesystem::exists(goodPath));
 	CHECK(fileOf(2).empty());
 
 	// An edit while it runs ends it.

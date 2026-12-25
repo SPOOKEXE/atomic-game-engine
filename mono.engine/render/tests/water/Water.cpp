@@ -1,0 +1,743 @@
+// The water nodes on a real device: a lake, a river and a sea over a lit floor,
+// from above and from below, and what a still or dry world costs.
+
+#include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+#include "water/WaterGpu.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
+#include <engine/render/water/Water.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/environment/WeatherVortex.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/water/WaterStep.hpp>
+#include <engine/weather/Runtime.hpp>
+
+#include <SDL3/SDL_gpu.h>
+
+#include <array>
+#include <cstdlib>
+#include <string>
+
+TEST_SUITE_ID("engine.render.water")
+TEST_DEPENDS("engine.water.waterfield")
+TEST_DEPENDS("engine.render.water-waves-gpu")
+
+namespace {
+	using namespace engine;
+	using namespace engine::render;
+	using core::Vector3;
+
+	constexpr uint32_t WIDTH = 320, HEIGHT = 180;
+	const core::Name WORLD("water-gpu-world"), PIPELINE("water-gpu-pipeline");
+
+	struct Mean {
+		double Red = 0, Green = 0, Blue = 0;
+		double Sum() const {
+			return Red + Green + Blue;
+		}
+	};
+
+	// The mean colour of a box of pixels, in shares of the image.
+	Mean MeanOf(const test::CapturedImage &image, double left, double top, double right, double bottom) {
+		Mean mean;
+		size_t count = 0;
+		for (auto y = static_cast<uint32_t>(top * image.Height); y < bottom * image.Height; y++)
+			for (auto x = static_cast<uint32_t>(left * image.Width); x < right * image.Width; x++) {
+				const auto *pixel =
+					reinterpret_cast<const uint8_t *>(image.Bytes.data() + y * image.RowStrideBytes + x * 4);
+				mean.Red += pixel[0];
+				mean.Green += pixel[1];
+				mean.Blue += pixel[2];
+				count++;
+			}
+		mean.Red /= static_cast<double>(count);
+		mean.Green /= static_cast<double>(count);
+		mean.Blue /= static_cast<double>(count);
+		return mean;
+	}
+
+	// How far two pictures are apart, a byte a channel at most.
+	double Apart(const test::CapturedImage &a, const test::CapturedImage &b) {
+		double total = 0;
+		for (uint32_t y = 0; y < a.Height; y++)
+			for (uint32_t x = 0; x < a.Width * 4; x++)
+				total += std::abs(
+					std::to_integer<int>(a.Bytes[y * a.RowStrideBytes + x]) -
+					std::to_integer<int>(b.Bytes[y * b.RowStrideBytes + x])
+				);
+		return total / (static_cast<double>(a.Width) * a.Height * 3.0);
+	}
+
+	struct Scene {
+		test::FixtureDevice Fixture;
+		ecs::Store Store{"water-gpu"};
+		ecs::Entity Workspace;
+		SceneTarget Target{WIDTH, HEIGHT};
+		View Seen;
+		std::array<scene::DrawInstance, 2> Rows;
+		OverlayImage Overlay;
+		size_t Shot = 0;
+
+		Scene() {
+			Fixture.Initialise();
+			graph::RenderGraph pipeline;
+			core::Name offender;
+			REQUIRE(
+				graph::Build(graph::DefaultPbrDocument(), pipeline, offender) ==
+				graph::PipelineDocumentStatus::Ok
+			);
+			REQUIRE(Fixture.Render.SetPipeline(PIPELINE, pipeline));
+			scene::RegisterSceneClasses();
+			water::RegisterWaterTypes();
+			Workspace = scene::InstallServices(Store);
+			// A pale floor 3 m down, and a pale post that stands out of the water.
+			Rows[0].Source = 1;
+			Rows[0].Frame.Position = {0, -3.5f, 0};
+			Rows[0].HalfExtent = {200, 0.5f, 200};
+			Rows[0].Tint = {.8f, .8f, .8f};
+			Rows[1].Source = 2;
+			Rows[1].Frame.Position = {0, 0, -8};
+			Rows[1].HalfExtent = {0.6f, 4, 0.6f};
+			Rows[1].Tint = {.9f, .3f, .1f};
+			Seen.World = 733;
+			Seen.WorldName = WORLD;
+			Seen.Target = &Target;
+			Seen.Pipeline = PIPELINE;
+			Seen.Instances = Rows;
+			Seen.Camera.NearPlane = .1f;
+			Seen.Camera.FarPlane = 600;
+			Seen.Camera.FieldOfViewRadians = 1.0f;
+			Seen.CameraFrame = core::CFrame::LookAt({0, 3, 6}, {0, 0, -8});
+			Seen.OverrideLighting = true;
+			Seen.Lighting.Ambient = {.35f, .35f, .35f};
+			Seen.Lighting.OutdoorAmbient = Seen.Lighting.Ambient;
+		}
+
+		ecs::Entity Add(scene::WaterShape shape, const Vector3 &size) {
+			const ecs::Entity body = Store.CreateInstance(scene::WaterBodyClass(), "Water");
+			auto *settings = Store.GetMutable<scene::WaterBody>(body);
+			settings->Shape = shape;
+			settings->Size = size;
+			Store.GetMutable<scene::WaterWaves>(body)->Height = 0.1f;
+			Store.GetMutable<scene::WaterWaves>(body)->Length = 5.0f;
+			REQUIRE(Store.SetParent(body, Workspace));
+			return body;
+		}
+
+		// Syncs and draws one frame.
+		test::CapturedImage Draw(const char *name) {
+			SyncWater(Fixture.Render, Store, WORLD);
+			REQUIRE(Fixture.Render.Render(std::span(&Seen, 1), Overlay, nullptr, false).Submitted);
+			// The slot's image is published once its frame is finished.
+			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(Fixture.Render.Backend().Device)));
+			Fixture.Render.PumpCompute();
+			auto image = test::CaptureSlot(Fixture.Render, Seen.Slot, WIDTH, HEIGHT);
+			// Set to a folder, each picture is kept there to look at.
+			if (const char *folder = std::getenv("MONO_WATER_IMAGES"))
+				test::WriteImagePreview(
+					std::filesystem::path(folder) / (std::to_string(Shot++) + "-" + name + ".ppm"),
+					image.View()
+				);
+			return image;
+		}
+	};
+}
+
+TEST_CASE("a water grid is fine by the eye and reaches the shore", "[render][water]") {
+	WaterBodyRow row;
+	row.Place = {100.0f, 5.0f, -40.0f, 3.0f};
+	row.Axes = {1.0f, 0.0f, 0.0f, 1.0f};
+	row.Extent = {600.0f, 20.0f, 4.0f, 1.0f};
+	const auto placeAt = [&](size_t grid, float unit, bool alongX) {
+		const float a = alongX ? row.Stretch.x : row.Stretch.z, b = alongX ? row.Stretch.y : row.Stretch.w;
+		REQUIRE(row.Grid.z == static_cast<float>(WATER_GRID_SIDES[grid]));
+		return b < 1e-3f ? unit * a : std::copysign(a * std::expm1(std::fabs(unit) * b), unit);
+	};
+	const size_t grid = PlaceWaterGrid(row, WaterKind::Rectangle, {350.0f, 9.0f, -45.0f});
+	CHECK(std::fabs(row.Grid.x - 250.0f) < 0.26f);
+	CHECK(std::fabs(row.Grid.y + 5.0f) < 0.26f);
+	// Both shores along X, at least the far one along Z, and a quad near the eye
+	// no wider than twice what was asked for.
+	CHECK(row.Grid.x + placeAt(grid, 1.0f, true) >= 599.9f);
+	CHECK(row.Grid.x + placeAt(grid, -1.0f, true) <= -599.9f);
+	CHECK(row.Grid.y + placeAt(grid, 1.0f, false) >= 19.9f);
+	CHECK(row.Grid.y + placeAt(grid, -1.0f, false) <= -19.9f);
+	CHECK(placeAt(grid, 2.0f / row.Grid.z, true) < 0.3f);
+	// A sea reaches as far as it is drawn, whatever its size says, round the eye.
+	PlaceWaterGrid(row, WaterKind::Ocean, {5000.0f, 40.0f, 0.0f});
+	CHECK(std::fabs(row.Grid.x - 4900.0f) < 2.0f);
+	CHECK(std::fabs(row.Stretch.x * std::expm1(row.Stretch.y) - OCEAN_REACH_METRES) < 4.0f);
+}
+
+TEST_CASE("a flat camera has its water grid under the picture", "[render][water]") {
+	scene::Camera lens;
+	lens.FarPlane = 6000.0f;
+	const Vector3 eye{3.0f, 40.0f, 900.0f};
+	const auto matrix = [&](const core::CFrame &frame) {
+		return scene::ResolveCamera(frame, lens, 1.6f).ViewProjection;
+	};
+	core::CFrame frame = core::CFrame::LookAt(eye, {3.0f, 0.0f, 0.0f});
+	CHECK(HasEye(matrix(frame)));
+	CHECK(WaterEye(matrix(frame), eye, 2.0f, false) == eye);
+	lens.OrthographicSize = 24.0f;
+	const core::AABB sea{{-1e9f, -20.0f, -1e9f}, {1e9f, 1.0f, 1e9f}};
+	for (const auto projection : {scene::CameraProjection::Orthographic, scene::CameraProjection::Oblique}) {
+		lens.Projection = projection;
+		for (const float slope : {20.0f, 45.0f, 90.0f})
+			for (const float away : {50.0f, 2000.0f}) {
+				INFO(slope << " degrees down from " << away);
+				const float turn = slope * 0.01745329f;
+				const Vector3 at{70.0f, std::sin(turn) * away, std::cos(turn) * away};
+				const Vector3 up = slope < 89.0f ? Vector3{0, 1, 0} : Vector3{0, 0, -1};
+				frame = core::CFrame::LookAt(at, {70.0f, 0.0f, 0.0f}, up);
+				lens.ObliqueDistance = away;
+				CHECK_FALSE(HasEye(matrix(frame)));
+				const Vector3 far = scene::ViewerOf(frame, lens).Position;
+				const Vector3 over = WaterEye(matrix(frame), far, 0.0f, true);
+				CHECK(std::hypot(over.X - 70.0f, over.Z) < 0.5f);
+				CHECK(over.Y > 5.0f);
+				CHECK(over.Y < 18.0f);
+				CHECK(WaterInView(sea, matrix(frame), far, true));
+			}
+	}
+}
+
+TEST_CASE("a river knows the water its ends run into", "[render][water]") {
+	water::WaterField field;
+	std::vector<WaterDraw> bodies;
+	const auto add = [&](scene::WaterShape shape, WaterKind kind, Vector3 place, Vector3 size) {
+		water::CompiledWater body;
+		body.Settings.Shape = shape;
+		body.Settings.Size = size;
+		body.Position = place;
+		body.SurfaceY = place.Y;
+		body.Bounds = {place - size * 0.5f, place + size * 0.5f};
+		field.Bodies.push_back(body);
+		WaterDraw draw;
+		draw.Kind = kind;
+		draw.Row.Place = {place.X, place.Y, place.Z, size.Y};
+		draw.Row.Axes = {1, 0, 0, 1};
+		draw.Row.Extent = {size.X * 0.5f, size.Z * 0.5f, 4, static_cast<float>(kind)};
+		bodies.push_back(draw);
+	};
+	add(scene::WaterShape::Ellipse, WaterKind::Ellipse, {0, 0, 0}, {40, 4, 20});
+	// Right under the spring, but far below it.
+	add(scene::WaterShape::Rectangle, WaterKind::Rectangle, {60, -3, 0}, {20, 4, 20});
+	add(scene::WaterShape::River, WaterKind::River, {}, {1, 1, 1});
+	const std::array points{
+		water::ChannelPoint{{60, 5, 0}, {}},
+		water::ChannelPoint{{30, 1, 0}, {}},
+		water::ChannelPoint{{12, 0.1f, 0}, {}}
+	};
+	const water::RiverStretch whole{0, 3};
+	WaterRiver river;
+	river.Body = 2;
+	river.Channels = std::make_shared<const water::RiverChannels>(points, std::span(&whole, 1), 0.0f);
+	const auto joins = JoinsOf(bodies, field, river, 0);
+	CHECK(joins[0].Shape.z == 0.0f);
+	CHECK(joins[1].Shape.z == 1.0f);
+	CHECK(joins[1].Shape.x == static_cast<float>(WaterKind::Ellipse));
+	CHECK(joins[1].Place == glm::vec4{0, 0, 20, 10});
+
+	// A stream into the middle of a wider river that runs along X, whose zero is not the
+	// world's. A run too short to be one, and a point that is no number, are left out before
+	// them, and they still know theirs.
+	const std::array waters{
+		water::ChannelPoint{{0, 0, 0}, {}},
+		water::ChannelPoint{{0, 0.1f, 40}, {2, 0.3f, 1}},
+		water::ChannelPoint{{0, std::nanf(""), 20}, {2, 0.3f, 1}},
+		water::ChannelPoint{{0, 0, 0}, {2, 0.3f, 1}},
+		water::ChannelPoint{{-50, 0, 0}, {12, 1, 1}},
+		water::ChannelPoint{{0, 0, 0}, {12, 1, 1}},
+		water::ChannelPoint{{50, 0, 0}, {12, 1, 1}}
+	};
+	const std::array<water::RiverStretch, 3> stretches{{{0, 1, 5}, {1, 3, 5}, {4, 3, 2}}};
+	WaterRiver both;
+	both.Body = 2;
+	both.Zero = {1000, 30, 0};
+	both.Channels = std::make_shared<const water::RiverChannels>(waters, stretches, 0.5f);
+	REQUIRE(both.Channels->Stretches().size() == 2);
+	CHECK(both.Channels->Stretches()[0] == water::RiverStretch{0, 2, 3});
+	CHECK(both.Channels->Stretches()[1] == water::RiverStretch{2, 3});
+	const auto stream = JoinsOf(bodies, field, both, 0), wide = JoinsOf(bodies, field, both, 1);
+	CHECK(stream[0].Shape.z == 0.0f);
+	CHECK(stream[1].Shape == glm::vec4{static_cast<float>(WaterKind::Rectangle), 30.5f, 1, 0});
+	CHECK(stream[1].Place == glm::vec4{1000, 0, 6, 12});
+	CHECK(glm::length(stream[1].Axes - glm::vec4{0, 1, 1, 0}) < 1.0e-5f);
+	CHECK(wide[1].Shape.z == 0.0f);
+
+	// The wider one is drawn first, or its surface would hide the end of the stream.
+	WaterSet set;
+	set.Field = field;
+	set.Bodies = bodies;
+	uint32_t row = 0;
+	for (const water::RiverPiece &piece : both.Channels->Pieces()) {
+		both.Rows.push_back(row);
+		row += piece.Steps + 1;
+	}
+	const core::CFrame above = core::CFrame::LookAt({1000, 130, 60}, {1000, 30, 0});
+	const glm::mat4 view = scene::ResolveCamera(above, {}, 1.6f).ViewProjection;
+	std::vector<uint32_t> order;
+	for (const RiverRun &run : RunsInView(set, both, view, above.Position, false))
+		if (order.empty() || order.back() != run.Stretch) order.push_back(run.Stretch);
+	CHECK(order == std::vector<uint32_t>{1, 0});
+}
+
+TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
+	Scene scene;
+	RenderCounterReader work(scene.Fixture.Render);
+	const test::CapturedImage dry = scene.Draw("dry");
+	CHECK(work[RenderCounter::WaterSurfaces] == 0);
+	CHECK_FALSE(WaterMoving(scene.Fixture.Render, WORLD));
+
+	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {24, 3, 24});
+	scene.Store.GetMutable<scene::Transform>(lake)->Frame.Position = {0, 0, -4};
+	const test::CapturedImage wet = scene.Draw("lake");
+	CHECK(work[RenderCounter::WaterSurfaces] == 1);
+	CHECK(work[RenderCounter::WaterTriangles] > 1000);
+	CHECK(WaterMoving(scene.Fixture.Render, WORLD));
+	// The floor under the water has lost red and is darker; the post above the
+	// water line has not.
+	const Mean floorDry = MeanOf(dry, .1, .75, .4, .95), floorWet = MeanOf(wet, .1, .75, .4, .95);
+	CHECK(floorWet.Sum() < floorDry.Sum() * 0.95);
+	CHECK(floorWet.Red / floorWet.Blue < floorDry.Red / floorDry.Blue * 0.85);
+	const Mean postDry = MeanOf(dry, .49, .15, .51, .25), postWet = MeanOf(wet, .49, .15, .51, .25);
+	CHECK(std::fabs(postDry.Sum() - postWet.Sum()) < 6.0);
+
+	// Nothing moved, so nothing is drawn again and the picture stands.
+	scene.Seen.Damage = {};
+	const uint64_t drawn = work[RenderCounter::WaterSurfaces];
+	const test::CapturedImage still = scene.Draw("still");
+	CHECK_FALSE(WaterMoving(scene.Fixture.Render, WORLD));
+	CHECK(work[RenderCounter::WaterSurfaces] == drawn);
+	CHECK(Apart(wet, still) == 0.0);
+	// The clock moves the waves, which a host that saw no other change still shows.
+	for (int tick = 0; tick < 30; tick++)
+		scene.Store.AdvanceTick(1.0f / 30.0f);
+	const test::CapturedImage later = scene.Draw("later");
+	CHECK(work[RenderCounter::WaterSurfaces] == drawn + 1);
+	CHECK(Apart(wet, later) > 0.2);
+
+	// Under the surface everything is bluer, and more so further off.
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, -1.5f, 6}, {0, -1.5f, -8});
+	scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+	const test::CapturedImage below = scene.Draw("below");
+	CHECK(work[RenderCounter::WaterUnderwaterViews] == 1);
+	const Mean near = MeanOf(below, .1, .93, .9, 1.0), far = MeanOf(below, .1, .52, .4, .58);
+	CHECK(far.Red / std::max(far.Blue, 1.0) < near.Red / std::max(near.Blue, 1.0));
+	// The post in it is as far just over the height of the eye as just under it, and so is
+	// the water before it.
+	const Mean over = MeanOf(below, .485, .43, .515, .48), under = MeanOf(below, .485, .52, .515, .57);
+	CHECK(std::fabs(over.Red - under.Red) < 8.0);
+	CHECK(std::fabs(over.Sum() - under.Sum()) < 24.0);
+
+	// Rain is in front of an eye above the water, and never in front of one in it.
+	GpuParticleFieldView rain;
+	rain.Source = ecs::Entity{6};
+	rain.DefinitionRevision = 1;
+	rain.Field.RequestedCount = 4096;
+	rain.Field.Layers = 1;
+	rain.Field.HalfExtent = {32, 32, 32};
+	rain.Field.VelocityResponse = 0;
+	rain.Field.Styles[0] = {{1, 1, 1}, 1, 0.3f, {}};
+	for (uint32_t index = 0; index < 96; ++index)
+		rain.Field.SpawnSamples.push_back(
+			{{float(index % 12) - 5.5f, 3.0f - float(index / 12) * 0.75f, -2}, 2, {0, -9, 0}, 0}
+		);
+	scene.Seen.Lighting.EnvironmentState.Clock.WorldPaused = true;
+	scene.Seen.WeatherParticles = std::span<const GpuParticleFieldView>(&rain, 1);
+	CHECK(Apart(below, scene.Draw("below-rain")) < 0.05);
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 3, 6}, {0, 0, -8});
+	const test::CapturedImage raining = scene.Draw("above-rain");
+	scene.Seen.WeatherParticles = {};
+	CHECK(Apart(raining, scene.Draw("above-dry")) > 0.2);
+
+	// A sea to the horizon, and a river with a fall in it.
+	scene.Store.DestroyInstance(lake);
+	scene.Add(scene::WaterShape::Ocean, {1, 3, 1});
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 6, 20}, {0, 2, -30});
+	const test::CapturedImage sea = scene.Draw("sea");
+	CHECK(Apart(dry, sea) > 1.0);
+	const ecs::Entity river = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	const std::array points{
+		Vector3{-18, 6, -20}, Vector3{-6, 5, -14}, Vector3{2, 1, -10}, Vector3{12, .4f, -4}
+	};
+	for (const Vector3 &place : points) {
+		const ecs::Entity point = scene.Store.CreateInstance(scene::WaterPointClass(), "Point");
+		scene.Store.GetMutable<scene::Transform>(point)->Frame.Position = place;
+		scene.Store.GetMutable<scene::WaterPoint>(point)->Width = 5;
+		REQUIRE(scene.Store.SetParent(point, river));
+	}
+	const uint64_t before = work[RenderCounter::WaterSurfaces];
+	const test::CapturedImage falls = scene.Draw("river");
+	CHECK(work[RenderCounter::WaterSurfaces] == before + 2);
+	CHECK(work[RenderCounter::WaterUploadBytes] > 0);
+	CHECK(Apart(sea, falls) > 0.5);
+}
+
+TEST_CASE("a long river is sent and drawn by the pieces an eye is near", "[render][gpu][water][.]") {
+	Scene scene;
+	RenderCounterReader work(scene.Fixture.Render);
+	scene.Rows[0].HalfExtent = {13000, 0.5f, 200};
+	// Twelve kilometres along X, past both ends of what one eye sees.
+	const ecs::Entity river = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	std::vector<ecs::Entity> points;
+	for (int point = 0; point <= 40; point++) {
+		points.push_back(scene.Store.CreateInstance(scene::WaterPointClass(), "Point"));
+		scene.Store.GetMutable<scene::Transform>(points.back())->Frame.Position = {
+			static_cast<float>(point) * 300.0f, 0.0f, 0.0f
+		};
+		scene.Store.GetMutable<scene::WaterPoint>(points.back())->Width = 12;
+		REQUIRE(scene.Store.SetParent(points.back(), river));
+	}
+	const auto look = [&](float x) {
+		scene.Seen.CameraFrame = core::CFrame::LookAt({x, 3, 16}, {x, 0, -8});
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+	};
+	// The first frame with any water sends the indices of the lakes' grids too.
+	uint64_t grids = sizeof(WaterSectionRow);
+	for (const uint32_t side : WATER_GRID_SIDES)
+		grids += uint64_t{side} * side * 6 * sizeof(uint32_t);
+	const auto sent = [&] { return work[RenderCounter::WaterUploadBytes] - grids; };
+	constexpr uint64_t WHOLE = 6000 * sizeof(WaterSectionRow);
+	look(100);
+	const test::CapturedImage spring = scene.Draw("spring");
+	const uint64_t first = sent();
+	CHECK(first > WHOLE / 4);
+	CHECK(first < WHOLE / 2);
+	CHECK(work[RenderCounter::WaterSurfaces] == 1);
+	// What is off to the sides is not drawn, and what is drawn is fine only near by.
+	const uint64_t triangles = work[RenderCounter::WaterTriangles];
+	CHECK(triangles > 1000);
+	CHECK(triangles < 40000);
+
+	// The same water from the same place costs nothing to send.
+	(void)scene.Draw("again");
+	CHECK(sent() == first);
+	look(11900);
+	const test::CapturedImage mouth = scene.Draw("mouth");
+	CHECK(sent() > first + WHOLE / 4);
+	CHECK(Apart(spring, mouth) < 4.0);
+	// Two eyes this far apart fill the room there was once. After that both are kept.
+	look(100);
+	const test::CapturedImage back = scene.Draw("back");
+	CHECK(Apart(spring, back) < 1.0);
+	const uint64_t both = sent();
+	look(11900);
+	(void)scene.Draw("mouth again");
+	look(100);
+	(void)scene.Draw("back again");
+	CHECK(sent() == both);
+
+	// The bed of the river shows between the banks and the floor beside them.
+	const Mean middle = MeanOf(spring, .4, .55, .6, .6), beside = MeanOf(spring, .4, .9, .6, 1.0);
+	CHECK(std::fabs(middle.Sum() - beside.Sum()) > 10.0);
+
+	// One point moved: another river, sent again.
+	scene.Store.GetMutable<scene::Transform>(points[1])->Frame.Position.Z = 2.0f;
+	(void)scene.Draw("moved");
+	CHECK(sent() > both);
+	CHECK(work[RenderCounter::WaterSurfaces] == 7);
+}
+
+TEST_CASE("a shore foams as far as its waves and current wash", "[render][gpu][water][.]") {
+	Scene scene;
+	// A beach that rises one in five away from the eye and leaves the water at Z -8.
+	scene.Rows[0].Frame = core::CFrame{Vector3{0, -0.5f, -8}} * core::CFrame::Angles(0.1974f, 0, 0);
+	scene.Rows[0].Tint = {.2f, .2f, .2f};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 3, 0}, {0, 0, -7});
+	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {60, 6, 60});
+	auto *waves = scene.Store.GetMutable<scene::WaterWaves>(lake);
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(lake);
+	const auto white = [&](const char *name) {
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		const test::CapturedImage image = scene.Draw(name);
+		size_t count = 0;
+		for (uint32_t y = 0; y < image.Height; y++)
+			for (uint32_t x = 0; x < image.Width; x++) {
+				const std::byte *pixel = image.Bytes.data() + y * image.RowStrideBytes + x * 4;
+				count += std::to_integer<int>(pixel[0]) > 200 ? 1 : 0;
+			}
+		return count;
+	};
+	waves->Model = scene::WaterWaveModel::Calm;
+	look->ShoreFoamDepth = 0.0f;
+	const size_t none = white("no foam");
+	look->ShoreFoamDepth = 0.35f;
+	const size_t calm = white("calm");
+	scene.Store.GetMutable<scene::WaterBody>(lake)->Flow = {2.0f, 0, 0};
+	const size_t running = white("running");
+	scene.Store.GetMutable<scene::WaterBody>(lake)->Flow = {};
+	waves->Model = scene::WaterWaveModel::Swell;
+	waves->Height = 0.1f;
+	const size_t ripple = white("ripple");
+	waves->Height = 0.3f;
+	const size_t swell = white("swell");
+	CAPTURE(none, calm, running, ripple, swell);
+	CHECK(calm == none);
+	CHECK(running > none + 100);
+	CHECK(ripple > none);
+	CHECK(swell > ripple * 2);
+}
+
+TEST_CASE("a creek that climbs past the eye goes on above its height", "[render][gpu][water][.]") {
+	Scene scene;
+	// A red bed that rises one in five away from the eye, and thick green water along it.
+	scene.Rows[0].Frame = core::CFrame{Vector3{0, -0.5f, -8}} * core::CFrame::Angles(0.1974f, 0, 0);
+	scene.Rows[0].Tint = {.9f, .05f, .02f};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	const ecs::Entity creek = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	for (const float along : {10.0f, -20.0f, -50.0f, -80.0f}) {
+		const ecs::Entity point = scene.Store.CreateInstance(scene::WaterPointClass(), "Point");
+		scene.Store.GetMutable<scene::Transform>(point)->Frame.Position = {0, -0.2f * along - 1.0f, along};
+		auto *shape = scene.Store.GetMutable<scene::WaterPoint>(point);
+		shape->Width = 12;
+		shape->Depth = 0.6f;
+		REQUIRE(scene.Store.SetParent(point, creek));
+	}
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(creek);
+	look->Foam = 0;
+	look->Turbidity = 1;
+	look->Colour = {0.05f, 0.9f, 0.1f};
+	// Level with the water 15 m off, which stands in the middle of the picture.
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 1, 5}, {0, 1, -20});
+	const test::CapturedImage image = scene.Draw("uphill");
+	const Mean below = MeanOf(image, .45, .52, .55, .56), above = MeanOf(image, .45, .44, .55, .48);
+	CAPTURE(below.Red, below.Green, above.Red, above.Green);
+	CHECK(below.Green > below.Red);
+	CHECK(above.Green > above.Red);
+}
+
+TEST_CASE("a river clouds evenly from the feet to a flat glance", "[render][gpu][water][.]") {
+	Scene scene;
+	// A pale bed one metre under wide, still, tinted water.
+	scene.Rows[0].Frame.Position = {0, -1.5f, 0};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	const ecs::Entity river = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	std::vector<ecs::Entity> points;
+	for (const float along : {40.0f, 0.0f, -40.0f, -80.0f}) {
+		const ecs::Entity point = scene.Store.CreateInstance(scene::WaterPointClass(), "Point");
+		scene.Store.GetMutable<scene::Transform>(point)->Frame.Position = {0, 0, along};
+		auto *shape = scene.Store.GetMutable<scene::WaterPoint>(point);
+		shape->Width = 60;
+		shape->Depth = 1;
+		REQUIRE(scene.Store.SetParent(point, river));
+		points.push_back(point);
+	}
+	scene.Store.GetMutable<scene::WaterWaves>(river)->Height = 0;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(river);
+	look->Foam = 0;
+	look->Turbidity = 0.3f;
+	look->Colour = {0.02f, 0.3f, 0.3f};
+	// The straight line to the bed is seven metres long in the water 10.5 m off, and longer
+	// beyond. The light that comes from there is bent and has at most one and a half to go.
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 1.5f, 0}, {0, 0, -9});
+	const test::CapturedImage image = scene.Draw("glance");
+	double steepest = 0, before = -1;
+	uint32_t where = 0;
+	for (uint32_t row = HEIGHT * 2 / 5; row < HEIGHT * 4 / 5; row++) {
+		const double red = MeanOf(image, .3, (row + .01) / HEIGHT, .7, (row + .99) / HEIGHT).Red;
+		if (before >= 0 && std::fabs(red - before) > steepest) {
+			steepest = std::fabs(red - before);
+			where = row;
+		}
+		before = red;
+	}
+	CAPTURE(steepest, where);
+	CHECK(steepest < 5.0);
+
+	// Six metres of the same water do hide the bed.
+	const double shallow = MeanOf(image, .3, .5, .7, .6).Red;
+	scene.Rows[0].Frame.Position = {0, -6.5f, 0};
+	for (const ecs::Entity point : points)
+		scene.Store.GetMutable<scene::WaterPoint>(point)->Depth = 6;
+	scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+	const double deep = MeanOf(scene.Draw("deep glance"), .3, .5, .7, .6).Red;
+	CAPTURE(shallow, deep);
+	CHECK(deep < shallow * 0.6);
+}
+
+TEST_CASE(
+	"a fall leaves its lip clear, whitens as it tears and foams at the foot", "[render][gpu][water][.]"
+) {
+	Scene scene;
+	scene.Rows[0].Frame.Position = {0, -0.5f, 0};
+	scene.Rows[0].HalfExtent = {200, 0.5f, 200};
+	scene.Rows[0].Tint = {.25f, .25f, .25f};
+	// The rock behind it, two metres from the water, bright red.
+	scene.Rows[1].Frame.Position = {0, 4, -23};
+	scene.Rows[1].HalfExtent = {12, 4, 1};
+	scene.Rows[1].Tint = {.9f, .1f, .05f};
+	const ecs::Entity river = scene.Add(scene::WaterShape::River, {1, 1, 1});
+	for (const Vector3 &place :
+		 {Vector3{0, 9.01f, -40},
+		  Vector3{0, 9, -20},
+		  Vector3{0, 1, -19},
+		  Vector3{0, 1, -9},
+		  Vector3{0, 1, 60}}) {
+		const ecs::Entity point = scene.Store.CreateInstance(scene::WaterPointClass(), "Point");
+		scene.Store.GetMutable<scene::Transform>(point)->Frame.Position = place;
+		auto *shape = scene.Store.GetMutable<scene::WaterPoint>(point);
+		shape->Width = 10;
+		shape->Depth = 0.4f;
+		REQUIRE(scene.Store.SetParent(point, river));
+	}
+	const auto look = [&](const Vector3 &eye, const Vector3 &at, float foam, const char *name) {
+		scene.Seen.CameraFrame = core::CFrame::LookAt(eye, at);
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		scene.Store.GetMutable<scene::WaterAppearance>(river)->Foam = foam;
+		return scene.Draw(name);
+	};
+	// Level with the middle of the fall, 19 m off it, so a metre is a share of 0.048.
+	const Vector3 eye{0, 5, 0}, middle{0, 5, -19};
+	const test::CapturedImage fall = look(eye, middle, 1.0f, "fall"),
+							  clear = look(eye, middle, 0.0f, "fall without foam");
+	const auto whitened = [&](float y) {
+		const double row = 0.5 - (y - 5.0) * 0.048;
+		return MeanOf(fall, .42, row - .02, .58, row + .02).Blue -
+			   MeanOf(clear, .42, row - .02, .58, row + .02).Blue;
+	};
+	const double lip = whitened(8.75f), half = whitened(5.0f), low = whitened(2.5f);
+	CAPTURE(lip, half, low);
+	CHECK(lip < half * 0.2);
+	CHECK(half > 60.0);
+	// Further down it is in strands, with gaps.
+	CHECK(low < half);
+	CHECK(low > 30.0);
+	// The rock shows between the strands, so the sheet is not one white.
+	double least = 255, most = 0;
+	for (int column = 0; column < 40; column++) {
+		const double left = .40 + .005 * column;
+		const double blue = MeanOf(fall, left, .58, left + .005, .62).Blue;
+		least = std::min(least, blue);
+		most = std::max(most, blue);
+	}
+	CAPTURE(least, most);
+	CHECK(most > least + 25.0);
+
+	// Rock right behind it, at the same height as the water in front of it, does not make a
+	// thin film of the sheet.
+	scene.Rows[1].Frame.Position = {0, 4, -20.8f};
+	const test::CapturedImage close = look(eye, middle, 1.0f, "fall close to its rock");
+	for (const float y : {6.5f, 5.0f, 3.5f}) {
+		const double row = 0.5 - (y - 5.0) * 0.048;
+		const double there = MeanOf(close, .42, row - .02, .58, row + .02).Blue,
+					 before = MeanOf(fall, .42, row - .02, .58, row + .02).Blue;
+		CAPTURE(y, there, before);
+		CHECK(there > before * 0.8);
+	}
+
+	// From below the lip the bending water is seen from outside, against what lies far behind
+	// it: neither the mirror a diver sees overhead nor as deep as the way to the far side.
+	const scene::DrawInstance rock = scene.Rows[1];
+	const float opening = scene.Seen.Camera.FieldOfViewRadians;
+	scene.Rows[1].Frame.Position = {0, 0, -80};
+	scene.Rows[1].HalfExtent = {90, 60, 1};
+	scene.Rows[1].Tint = {.9f, .9f, .9f};
+	scene.Seen.Camera.FieldOfViewRadians = 0.25f;
+	const test::CapturedImage below = look({0, 6, -12}, {0, 8.6f, -19.8f}, 0.0f, "lip from below");
+	const double behind = MeanOf(below, .3, .05, .7, .2).Sum();
+	double darkest = 765;
+	for (double row = .36; row < .55; row += .02)
+		darkest = std::min(darkest, MeanOf(below, .3, row, .7, row + .02).Sum());
+	CAPTURE(behind, darkest);
+	CHECK(behind > 200.0);
+	CHECK(darkest > behind * 0.6);
+	scene.Rows[1] = rock;
+	scene.Seen.Camera.FieldOfViewRadians = opening;
+
+	// Straight down on the water, just past the foot and further on.
+	const auto foamAt = [&](float z, const char *name) {
+		const Vector3 above{0, 9, z}, below{0, 1, z - 0.5f};
+		const test::CapturedImage with = look(above, below, 1.0f, name),
+								  without = look(above, below, 0.0f, name);
+		return MeanOf(with, .4, .4, .6, .6).Sum() - MeanOf(without, .4, .4, .6, .6).Sum();
+	};
+	const double foot = foamAt(-15, "foot"), further = foamAt(-3, "further"), gone = foamAt(40, "gone");
+	CAPTURE(foot, further, gone);
+	CHECK(foot > further + 20.0);
+	CHECK(further > gone);
+	CHECK(std::fabs(gone) < 3.0);
+
+	// From under the lip, against a wall far behind, the top edge of the water hangs lower in
+	// the middle than at the banks: 0.21 m by the depth of 0.4 m, seen from 14 m.
+	scene.Rows[1].Frame.Position = {0, 0, -80};
+	scene.Rows[1].HalfExtent = {90, 60, 1};
+	scene.Rows[1].Tint = {.9f, .9f, .9f};
+	scene.Seen.Camera.FieldOfViewRadians = 0.42f;
+	scene.Store.GetMutable<scene::WaterWaves>(river)->Height = 0;
+	const test::CapturedImage hung = look({0, 5, -6}, {0, 8.6f, -20}, 1.0f, "top edge");
+	scene.Store.DestroyInstance(river);
+	scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+	const test::CapturedImage bare = scene.Draw("no water");
+	// Rows of pixels from the top to the first that the water changed.
+	const auto topOf = [&](double column) {
+		const auto x = static_cast<uint32_t>(column * WIDTH);
+		for (uint32_t y = 0; y < HEIGHT; y++) {
+			int apart = 0;
+			for (uint32_t channel = 0; channel < 3; channel++)
+				apart += std::abs(
+					std::to_integer<int>(hung.Bytes[y * hung.RowStrideBytes + x * 4 + channel]) -
+					std::to_integer<int>(bare.Bytes[y * bare.RowStrideBytes + x * 4 + channel])
+				);
+			if (apart > 9) return static_cast<double>(y);
+		}
+		return static_cast<double>(HEIGHT);
+	};
+	// 29 pixels a metre there, so 4.9 from the middle to 4.5 m beside it.
+	const double inMiddle = topOf(.5), atLeft = topOf(.5 - 4.5 / 10.9), atRight = topOf(.5 + 4.5 / 10.9);
+	CAPTURE(inMiddle, atLeft, atRight);
+	CHECK(inMiddle < HEIGHT * 0.8);
+	CHECK(std::fabs(atLeft - atRight) <= 1.0);
+	CHECK(inMiddle - 0.5 * (atLeft + atRight) > 3.0);
+	CHECK(inMiddle - 0.5 * (atLeft + atRight) < 7.0);
+}
+
+TEST_CASE("each body of water has the wind over it", "[render][gpu][water][.]") {
+	Scene scene;
+	const auto pond = [&](float x, float heading) {
+		const ecs::Entity body = scene.Add(scene::WaterShape::Rectangle, {24, 3, 24});
+		scene.Store.GetMutable<scene::Transform>(body)->Frame.Position = {x, 0, 0};
+		auto *waves = scene.Store.GetMutable<scene::WaterWaves>(body);
+		waves->Model = scene::WaterWaveModel::WindSea;
+		waves->WindSpeed = 8.0f;
+		waves->Direction = heading;
+	};
+	pond(-40, 0);
+	pond(40, 90);
+	const auto winds = [&] {
+		REQUIRE(SyncWater(scene.Fixture.Render, scene.Store, WORLD) == 2);
+		const auto &bodies = RendererAccess::State(scene.Fixture.Render)->Water->Find(WORLD)->Bodies;
+		return std::array{glm::vec2{bodies[0].Row.Wind}, glm::vec2{bodies[1].Row.Wind}};
+	};
+	// Without weather, the wind each sea is authored with.
+	const auto authored = winds();
+	CHECK(glm::length(authored[0] - glm::vec2{8, 0}) < 0.001f);
+	CHECK(glm::length(authored[1] - glm::vec2{0, 8}) < 0.001f);
+
+	// A tornado between the two blows opposite ways over them.
+	weather::RegisterWeatherRuntimeComponents();
+	const ecs::Entity layer =
+		scene.Store.CreateInstance(ecs::Classes::Find(core::Name("WeatherCompute")), "Weather");
+	REQUIRE(scene.Store.SetParent(
+		layer, scene::ServiceOf(scene.Store, ecs::Classes::Find(core::Name("Lighting")))
+	));
+	scene.Store.Set(layer, scene::WeatherClock{});
+	const ecs::Entity tornado =
+		scene.Store.CreateInstance(ecs::Classes::Find(core::Name("WeatherVortex")), "Tornado");
+	REQUIRE(scene.Store.SetParent(tornado, layer));
+	scene::WeatherVortex vortex;
+	vortex.TranslationMetresPerSecond = {};
+	scene.Store.Set(tornado, vortex);
+	const auto blown = winds();
+	INFO("west " << blown[0].x << ", " << blown[0].y << ", east " << blown[1].x << ", " << blown[1].y);
+	CHECK(blown[0].y * blown[1].y < 0.0f);
+	CHECK(std::fabs(blown[0].y - blown[1].y) > 20.0f);
+}

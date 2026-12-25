@@ -1,0 +1,110 @@
+// `Terrain`'s methods through a real VM of each language.
+
+#include <engine/ecs/Store.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scripthost/Runtime.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+TEST_SUITE_ID("engine.scripthost.terrain")
+TEST_TIER("fast")
+
+using namespace engine;
+using script::Language;
+
+TEST_CASE("ground is built, dug, painted and found alike from both languages", "[script][terrain]") {
+	for (const Language language : {Language::Luau, Language::JavaScript}) {
+		scene::RegisterSceneClasses();
+		ecs::Store store("terrain-methods");
+		scene::InstallServices(store);
+		const auto runtime = script::MakeRuntime(store, language);
+		const char *source = language == Language::Luau ? R"(
+local ground = workspace.Terrain
+assert(not ground:FillBall(Vector3.new(0, 0, 0), 8), 'the grid takes no edit')
+ground.Smooth = true
+assert(ground:FindGround(Vector3.new(0, 50, 0), Vector3.new(0, -100, 0)) == nil)
+assert(ground:FillBlock(Vector3.new(0, 0, 0), Vector3.new(40, 8, 40), 3))
+local top = ground:FindGround(Vector3.new(0, 50, 0), Vector3.new(0, -100, 0))
+assert(math.abs(top.Y - 4) < 0.1)
+assert(ground:GetDistance(Vector3.new(0, 1, 0)) < 0)
+assert(ground:DigBall(Vector3.new(0, 4, 0), 3))
+assert(math.abs(ground:FindGround(Vector3.new(0, 50, 0), Vector3.new(0, -100, 0)).Y - 1) < 0.3)
+assert(ground:PaintBall(Vector3.new(12, 4, 0), 4, 5))
+assert(ground:SmoothBall(Vector3.new(12, 4, 0), 4, 0.5))
+assert(ground:FlattenBall(Vector3.new(12, 4, 0), 4))
+local heights = buffer.create(3 * 2 * 4)
+for index, metres in {2, 6, 2, 2, 6, 2} do buffer.writef32(heights, (index - 1) * 4, metres) end
+assert(ground:FillHeights(Vector3.new(60, 0, 0), 10, 3, heights, 7))
+local function top(x) return ground:FindGround(Vector3.new(x, 50, 5), Vector3.new(0, -100, 0)) end
+assert(math.abs(top(70).Y - 6) < 0.1 and math.abs(top(65).Y - 4) < 0.1)
+assert(top(85) == nil, 'past the last column')
+assert(not ground:FillHeights(Vector3.new(60, 0, 0), 4000, 3, heights), 'too wide')
+assert(not pcall(function() ground:FillHeights(Vector3.zero, 10, 4, heights) end), 'half a row')
+assert(not pcall(function() ground:FillHeights(Vector3.zero, 10, 6, heights) end), 'one row')
+buffer.writef32(heights, 0, 0 / 0)
+assert(not pcall(function() ground:FillHeights(Vector3.zero, 10, 3, heights) end), 'no number')
+assert(not ground:FillBall(Vector3.zero, 4000), 'too large')
+assert(not pcall(function() ground:FillBall(Vector3.zero, -1) end))
+assert(not pcall(function() ground:FillBall(Vector3.zero, 4, 99) end))
+assert(not pcall(function() workspace:DigBall(Vector3.zero, 4) end))
+)"
+														: R"(
+const check = (good, what) => { if (!good) throw new Error(what); };
+const raises = (body) => { try { body(); } catch (_) { return true; } return false; };
+const down = Vector3.new(0, -100, 0);
+const ground = workspace.Terrain;
+check(!ground.FillBall(Vector3.new(0, 0, 0), 8), 'the grid takes no edit');
+ground.Smooth = true;
+check(ground.FindGround(Vector3.new(0, 50, 0), down) == null, 'empty');
+check(ground.FillBlock(Vector3.new(0, 0, 0), Vector3.new(40, 8, 40), 3), 'block');
+check(Math.abs(ground.FindGround(Vector3.new(0, 50, 0), down).Y - 4) < 0.1, 'top');
+check(ground.GetDistance(Vector3.new(0, 1, 0)) < 0, 'inside');
+check(ground.DigBall(Vector3.new(0, 4, 0), 3), 'dig');
+check(Math.abs(ground.FindGround(Vector3.new(0, 50, 0), down).Y - 1) < 0.3, 'hole');
+check(ground.PaintBall(Vector3.new(12, 4, 0), 4, 5), 'paint');
+check(ground.SmoothBall(Vector3.new(12, 4, 0), 4, 0.5), 'smooth');
+check(ground.FlattenBall(Vector3.new(12, 4, 0), 4), 'flatten');
+const heights = new Float32Array([2, 6, 2, 2, 6, 2]);
+check(ground.FillHeights(Vector3.new(60, 0, 0), 10, 3, heights.buffer, 7), 'heights');
+const top = (x) => ground.FindGround(Vector3.new(x, 50, 5), down);
+check(Math.abs(top(70).Y - 6) < 0.1 && Math.abs(top(65).Y - 4) < 0.1, 'top of heights');
+check(top(85) == null, 'past the last column');
+check(!ground.FillHeights(Vector3.new(60, 0, 0), 4000, 3, heights.buffer), 'too wide');
+check(raises(() => ground.FillHeights(Vector3.zero, 10, 4, heights.buffer)), 'half a row');
+check(raises(() => ground.FillHeights(Vector3.zero, 10, 6, heights.buffer)), 'one row');
+heights[0] = NaN;
+check(raises(() => ground.FillHeights(Vector3.zero, 10, 3, heights.buffer)), 'no number');
+check(!ground.FillBall(Vector3.zero, 4000), 'too large');
+check(raises(() => ground.FillBall(Vector3.zero, -1)), 'radius');
+check(raises(() => ground.FillBall(Vector3.zero, 4, 99)), 'layer');
+check(raises(() => workspace.DigBall(Vector3.zero, 4)), 'class');
+)";
+		const bool ran = runtime->Run(source, "terrain");
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+
+		const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(store);
+		CHECK(ground.Field().MaterialAt(-12, 3, 0) == 3);
+		CHECK(ground.Field().MaterialAt(12, 3, 0) == 5);
+		CHECK(ground.Field().MaterialAt(70, 5, 4) == 7);
+
+		store.SetAdoptOnly(true);
+		CHECK_FALSE(runtime->Run(
+			language == Language::Luau ? "workspace.Terrain:Clear()" : "workspace.Terrain.Clear();",
+			"terrain-replica"
+		));
+		CHECK_FALSE(ground.Volume->Empty());
+		store.SetAdoptOnly(false);
+		REQUIRE(runtime->Run(
+			language == Language::Luau
+				? "assert(workspace.Terrain:Clear() == true) assert(workspace.Terrain:Clear() == false)"
+				: "if (workspace.Terrain.Clear() !== true || workspace.Terrain.Clear() !== false) throw new "
+				  "Error('Clear');",
+			"terrain-clear"
+		));
+		CHECK(scene::TerrainSnapshotOf(store).Volume->Empty());
+	}
+}

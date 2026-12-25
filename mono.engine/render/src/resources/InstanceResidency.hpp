@@ -24,6 +24,9 @@ namespace engine::render {
 		uint64_t Source = 0;
 		uint64_t Variant = 0;
 		uint32_t Fallback = 0;
+		// `DrawInstance::Cuts`: what was put elsewhere is another thing, so nothing
+		// a view remembers of its slot is taken for where it was.
+		uint32_t Cuts = 0;
 
 		bool operator==(const InstanceKey &) const = default;
 	};
@@ -141,6 +144,11 @@ namespace engine::render {
 			return slot < Entries.size() && Entries[slot].Occupied && Entries[slot].Key == key;
 		}
 
+		// What occupies `slot`, or an empty key.
+		InstanceKey KeyOf(uint32_t slot) const {
+			return slot < Entries.size() && Entries[slot].Occupied ? Entries[slot].Key : InstanceKey{};
+		}
+
 		// Changes whenever a slot is released, and differs between instances.
 		// Slots a caller recorded under an equal generation are all still held.
 		uint64_t Generation() const {
@@ -197,6 +205,7 @@ namespace engine::render {
 			PackingSource Source;
 			float Transparency = 0.0f;
 			float AlphaCutoff = 0.5f;
+			float Reveal = 0.0f;
 			uint32_t FeatureEnable = 0;
 			uint32_t FeatureDisable = 0;
 			uint32_t ObjectLabel = 0;

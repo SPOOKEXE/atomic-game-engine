@@ -1,6 +1,8 @@
 #include "Execution.hpp"
 #include "Patterns.hpp"
 #include "Pixels.hpp"
+#include "Reduce.hpp"
+#include "Surface.hpp"
 
 #include <engine/ang/Runner.hpp>
 #include <engine/core/Float16.hpp>
@@ -255,6 +257,14 @@ namespace engine::imagegraph {
 						BlurInto(*input, value.Radius, value.Seamless, output);
 						return;
 					}
+					if constexpr (std::is_same_v<T, Reduce>) {
+						detail::ReduceImage(*input, inputs[1], value, output);
+						return;
+					}
+					Projector projector;
+					if constexpr (std::is_same_v<T, Project>) projector = ProjectorOf(value);
+					std::vector<std::array<double, 3>> knots;
+					if constexpr (std::is_same_v<T, Curves>) knots = CurveKnots(value);
 					double cosine = 1, sine = 0;
 					if constexpr (std::is_same_v<T, Transform>) {
 						const double radians =
@@ -439,6 +449,26 @@ namespace engine::imagegraph {
 										Unit255(vector[1]) * value.ScaleY + value.OffsetY,
 										value
 									);
+							} else if constexpr (std::is_same_v<T, Project>) {
+								const Pixel normal = inputs[2] ? detail::At(*inputs[2], x, y) : Pixel{};
+								pixel = detail::ProjectAt(
+									*input,
+									value,
+									projector,
+									detail::At(*inputs[1], x, y),
+									inputs[2] ? &normal : nullptr
+								);
+							} else if constexpr (std::is_same_v<T, Curves>) {
+								pixel = detail::At(*input, x, y);
+								for (size_t channel = 0; channel < 4; ++channel)
+									if (value.Channels & (1u << channel))
+										pixel[channel] =
+											detail::CurveAt(knots, Unit255(pixel[channel])) * 255.0;
+							} else if constexpr (std::is_same_v<T, NormalBlend>) {
+								const Pixel over = inputs[1] ? detail::At(*inputs[1], x, y) : Pixel{};
+								pixel = detail::BlendNormals(
+									detail::At(*input, x, y), inputs[1] ? &over : nullptr, value.Strength
+								);
 							}
 							detail::Put(output, x, y, pixel);
 						}

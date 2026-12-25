@@ -14,6 +14,10 @@
 // Everything here runs on the tick thread, inside `Server::Pump`, and reads
 // counters that are already there. None of it walks a world.
 
+#include "FrameProfiler.hpp"
+
+#include <engine/core/FrameGraph.hpp>
+#include <engine/core/HeapProfile.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/replication/Listener.hpp>
 
@@ -180,6 +184,112 @@ namespace server {
 
 		registration.Add(
 			Tool{
+				"frame_statistics",
+				"This server's last ten ticks as one flame graph. `raw` is the newest tick; `q50`, `q90` "
+				"and `max` pick each span's own figure across the ten, so the spans of a `max` reading "
+				"need not add up to its tick. `save` also writes all four, with systems, counters and the "
+				"heap, to a Markdown file on the server's machine and answers with its path. Collection "
+				"is switched on by the first call, so the first reply holds no ticks.",
+				[] {
+					return json{
+						{"type", "object"},
+						{"properties",
+						 json{
+							 {"statistic",
+							  json{
+								  {"type", "string"},
+								  {"enum", json::array({"raw", "q50", "q90", "max"})},
+								  {"description", "raw when left out"},
+							  }},
+							 {"limit",
+							  json{
+								  {"type", "integer"},
+								  {"minimum", 1},
+								  {"description", "Spans to answer with, 200 when left out"},
+							  }},
+							 {"save", json{{"type", "boolean"}, {"description", "Write the report as well"}}},
+						 }},
+					};
+				},
+				[host](const json &arguments, std::string &failure) -> json {
+					using engine::core::FrameStatistic;
+					const json asked = arguments.value("statistic", json("raw"));
+					FrameStatistic statistic = FrameStatistic::Count;
+					for (int index = 0; index < static_cast<int>(FrameStatistic::Count); index++) {
+						const auto known = static_cast<FrameStatistic>(index);
+						if (asked.is_string() &&
+							asked.get<std::string>() == engine::core::GetFrameStatisticName(known))
+							statistic = known;
+					}
+					if (statistic == FrameStatistic::Count) {
+						failure = "statistic must be raw, q50, q90 or max.";
+						return nullptr;
+					}
+					const json limitAsked = arguments.value("limit", json(200));
+					const json saveAsked = arguments.value("save", json(false));
+					if (!limitAsked.is_number_integer() || limitAsked.get<int64_t>() < 1) {
+						failure = "limit must be a whole number of at least 1.";
+						return nullptr;
+					}
+					if (!saveAsked.is_boolean()) {
+						failure = "save must be true or false.";
+						return nullptr;
+					}
+
+					const bool started = !host->Profiler->IsRunning();
+					// No keys: whoever asks over the port is not at the terminal.
+					host->Profiler->Start(false);
+					const engine::core::FrameReading reading =
+						engine::core::FrameGraph::ReadRecent(statistic);
+
+					const auto limit = static_cast<size_t>(limitAsked.get<int64_t>());
+					json spans = json::array();
+					for (size_t index = 0; index < reading.Spans.size() && index < limit; index++) {
+						const engine::core::FrameSpan &span = reading.Spans[index];
+						spans.push_back(
+							json{
+								{"name", std::string(span.Name)},
+								{"category", engine::core::GetCategoryName(span.Category)},
+								{"depth", span.Depth},
+								{"parent", span.Parent},
+								{"ms", span.Milliseconds},
+								{"selfMs", span.SelfMilliseconds},
+								{"idleMs", span.IdleMilliseconds},
+							}
+						);
+					}
+					json categories = json::object();
+					for (size_t index = 0; index < reading.Categories.size(); index++) {
+						const auto category = static_cast<engine::core::ProfileCategory>(index);
+						categories[std::string(engine::core::GetCategoryName(category))] =
+							reading.Categories[index];
+					}
+					json answer{
+						{"statistic", engine::core::GetFrameStatisticName(statistic)},
+						{"ticks", reading.Frames},
+						{"tickMs", reading.FrameMilliseconds},
+						{"busyMs", reading.BusyMilliseconds},
+						{"idleMs", reading.IdleMilliseconds},
+						{"unmarkedMs", reading.UnmarkedMilliseconds},
+						{"dropped", reading.Dropped},
+						{"categories", std::move(categories)},
+						{"spans", std::move(spans)},
+						{"truncated", reading.Spans.size() > limit},
+					};
+					if (started)
+						answer["note"] = "collection was off and is now on - call again once ticks have run";
+					if (saveAsked.get<bool>()) {
+						std::filesystem::path saved;
+						if (!host->Profiler->Save(saved, failure)) return nullptr;
+						answer["saved"] = saved.string();
+					}
+					return answer;
+				},
+			}
+		);
+
+		registration.Add(
+			Tool{
 				"admission_list",
 				"Lists the client public keys allowed to start new sessions. `restricted` false means "
 				"identity is optional and every client is admitted; true with no keys denies every new "
@@ -293,5 +403,6 @@ namespace server {
 				},
 			}
 		);
+		RegisterShardTools(registration);
 	}
 }

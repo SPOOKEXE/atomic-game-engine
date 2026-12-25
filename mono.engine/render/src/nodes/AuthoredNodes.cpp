@@ -66,6 +66,7 @@ namespace engine::render {
 			double animationSeconds,
 			const scene::CameraMatrices &matrices,
 			const core::CFrame &cameraFrame,
+			const scene::Viewer &viewer,
 			const scene::Camera &camera,
 			const scene::WorldLighting &lighting,
 			uint32_t width,
@@ -75,7 +76,8 @@ namespace engine::render {
 		) {
 			GraphPassUniforms uniforms;
 			uniforms.ViewProjection = matrices.ViewProjection;
-			uniforms.InverseViewProjection = glm::inverse(matrices.ViewProjection);
+			// A plain inverse: a game's shader reads depth that is 0 at the near plane.
+			uniforms.InverseViewProjection = glm::mat4(glm::inverse(glm::dmat4(matrices.ViewProjection)));
 			uniforms.Target = glm::vec4{
 				static_cast<float>(width),
 				static_cast<float>(height),
@@ -84,12 +86,12 @@ namespace engine::render {
 			};
 			uniforms.View = glm::vec4{
 				static_cast<float>(animationSeconds),
-				camera.FieldOfViewRadians,
+				// Zero says the rays are parallel.
+				viewer.Back > 0.0f ? 0.0f : camera.FieldOfViewRadians,
 				static_cast<float>(width) / static_cast<float>(height),
 				static_cast<float>(instanceCount),
 			};
-			uniforms.Eye =
-				glm::vec4{cameraFrame.Position.X, cameraFrame.Position.Y, cameraFrame.Position.Z, 1.0f};
+			uniforms.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f};
 			const core::Vector3 forward = cameraFrame.LookVector();
 			uniforms.CameraDepth =
 				glm::vec4{forward.X, forward.Y, forward.Z, -forward.Dot(cameraFrame.Position)};
@@ -208,6 +210,7 @@ namespace engine::render {
 			State->AnimationSeconds,
 			Prepared.Matrices,
 			Input.VisibilityCameraFrame,
+			Input.VisibilityViewer,
 			Prepared.DrawCamera,
 			Prepared.CurrentLighting,
 			targets.front().Width,
@@ -428,6 +431,7 @@ namespace engine::render {
 				State->AnimationSeconds,
 				Prepared.Matrices,
 				Input.VisibilityCameraFrame,
+				Input.VisibilityViewer,
 				Prepared.DrawCamera,
 				Prepared.CurrentLighting,
 				firstTarget.Width,

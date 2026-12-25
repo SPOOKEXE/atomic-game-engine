@@ -2,11 +2,14 @@
 #include "RendererState.hpp"
 #include "compute/ImageGraphGpu.hpp"
 
+#include <engine/assets/WorkLog.hpp>
+#include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/imagegraph/Channels.hpp>
+#include <engine/imagegraph/Kernels.hpp>
 #include <engine/render/compute/ImageGraph.hpp>
 
 #include <algorithm>
@@ -150,7 +153,8 @@ namespace engine::render {
 					if constexpr (std::is_same_v<T, imagegraph::Resize> ||
 								  std::is_same_v<T, imagegraph::Transform> ||
 								  std::is_same_v<T, imagegraph::Warp> ||
-								  std::is_same_v<T, imagegraph::Lookup>)
+								  std::is_same_v<T, imagegraph::Lookup> ||
+								  std::is_same_v<T, imagegraph::Project>)
 						out.Control[1] = value.Filter == imagegraph::Sampling::Bilinear;
 					// Generators read an optional Vector input of any size.
 					const auto generator = [&](uint32_t seed) {
@@ -271,8 +275,51 @@ namespace engine::render {
 							static_cast<float>(value.OffsetY)
 						};
 					}
+					if constexpr (std::is_same_v<T, imagegraph::Project>) {
+						const auto projector = imagegraph::ProjectorOf(value);
+						out.Control[3] = static_cast<uint32_t>(value.Wrap);
+						out.Region = {static_cast<int32_t>(value.Shape), node.Inputs.size() == 3, 0, 0};
+						out.Values[0] = {
+							static_cast<float>(value.Minimum),
+							static_cast<float>(value.Maximum),
+							static_cast<float>(value.SizeX),
+							static_cast<float>(value.SizeY)
+						};
+						out.Values[1] = {
+							static_cast<float>(value.Sharpness),
+							static_cast<float>(value.Facing),
+							static_cast<float>(projector.Reach),
+							0
+						};
+						const std::array<double, 3> centre{value.CentreX, value.CentreY, value.CentreZ};
+						for (size_t row = 0; row < 3; ++row)
+							out.StopColours[row] = {
+								static_cast<float>(projector.Rows[row][0]),
+								static_cast<float>(projector.Rows[row][1]),
+								static_cast<float>(projector.Rows[row][2]),
+								static_cast<float>(centre[row])
+							};
+					}
+					if constexpr (std::is_same_v<T, imagegraph::Curves>) {
+						const auto knots = imagegraph::CurveKnots(value);
+						out.Control[3] = value.Channels;
+						out.Region = {static_cast<int32_t>(knots.size()), 0, 0, 0};
+						for (size_t knot = 0; knot < knots.size(); ++knot)
+							for (size_t part = 0; part < 3; ++part)
+								out.StopColours[knot][part] = static_cast<float>(knots[knot][part]);
+					}
+					if constexpr (std::is_same_v<T, imagegraph::NormalBlend>) {
+						out.Region = {0, node.Inputs.size() == 2, 0, 0};
+						out.Values[0][0] = static_cast<float>(value.Strength);
+					}
+					if constexpr (std::is_same_v<T, imagegraph::Reduce>) {
+						out.Control[3] = static_cast<uint32_t>(value.Map) | uint32_t(value.Channels) << 4;
+						out.Region = {0, node.Inputs.size() == 2, 0, 0};
+						out.Values[0][0] = static_cast<float>(value.Threshold);
+					}
 					if constexpr (std::is_same_v<T, imagegraph::MeshAttribute> ||
-								  std::is_same_v<T, imagegraph::MeshCapsules>)
+								  std::is_same_v<T, imagegraph::MeshCapsules> ||
+								  std::is_same_v<T, imagegraph::MeshMap>)
 						return Refuse(
 							diagnostic, node.Id, "mesh attributes must be lowered to data sources by the host"
 						);
@@ -324,7 +371,8 @@ namespace engine::render {
 			description.usage = usage;
 			description.width = image.Extent.Width;
 			description.height = image.Extent.Height;
-			description.layer_count_or_depth = description.num_levels = 1;
+			description.layer_count_or_depth = 1;
+			description.num_levels = image.Levels;
 			description.sample_count = SDL_GPU_SAMPLECOUNT_1;
 			SDL_GPUTexture *texture = gpu::CreateTexture(device, &description, image.Storage.Layout);
 			if (texture) {
@@ -386,10 +434,14 @@ namespace engine::render {
 			const size_t slot = FormatSlot(formats, narrow.Format);
 			return slot < Count && usable[slot] ? narrow : StoreChannels(full, {});
 		}
-		ImageGraphGpuImage Image(const imagegraph::ImageExtent &extent, const ChannelStorage &storage) {
+		ImageGraphGpuImage
+		Image(const imagegraph::ImageExtent &extent, const ChannelStorage &storage, uint32_t levels = 1) {
 			return {
-				{extent.Width, extent.Height, size_t(extent.Width) * extent.Height * storage.BytesPerPixel},
-				storage
+				{extent.Width,
+				 extent.Height,
+				 static_cast<size_t>(storage.ChainBytes(extent.Width, extent.Height, levels))},
+				storage,
+				levels
 			};
 		}
 		// What a node's result needs. `full` is BYTE_FORMAT or WIDE_FORMAT.
@@ -408,7 +460,11 @@ namespace engine::render {
 			SDL_GPUTextureFormat full,
 			const core::ChannelLayout &layout
 		) {
-			return Image(extent, Stored(PUBLICATIONS, state.Drawable, full, layout));
+			return Image(
+				extent,
+				Stored(PUBLICATIONS, state.Drawable, full, layout),
+				GeneratedLevels(extent.Width, extent.Height)
+			);
 		}
 		// The row pass behind a blur: the blurred image's channels, always wide.
 		ImageGraphGpuImage ScratchImage(const ImageGraphGpuState &state, const ImageGraphGpuImage &output) {
@@ -437,7 +493,8 @@ namespace engine::render {
 			return space == imagegraph::OutputSpace::SRGB ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
 														  : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		}
-		// Puts a finished image into its publication. `full` is the output's PublicationFormat.
+		// Puts a finished image into its publication and fills the smaller levels. `full` is the output's
+		// PublicationFormat.
 		bool Publish(
 			SDL_GPUCommandBuffer *command,
 			const ImageGraphGpuState &state,
@@ -449,25 +506,29 @@ namespace engine::render {
 			SDL_GPUTextureFormat full
 		) {
 			const bool decode = full == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
-			if (decode || stored.Storage != published.Storage)
-				return RecordImageGraphPublication(
-					command,
-					state.Publish[FormatSlot(PUBLICATIONS, published.Storage.Format)],
-					sampler,
-					source,
-					target,
-					decode,
-					{.Stored = published.Storage.Selection()}
+			if (decode || stored.Storage != published.Storage) {
+				if (!RecordImageGraphPublication(
+						command,
+						state.Publish[FormatSlot(PUBLICATIONS, published.Storage.Format)],
+						sampler,
+						source,
+						target,
+						decode,
+						{.Stored = published.Storage.Selection()}
+					))
+					return false;
+			} else {
+				auto *pass = SDL_BeginGPUCopyPass(command);
+				if (!pass) return false;
+				SDL_GPUTextureLocation from{}, to{};
+				from.texture = source;
+				to.texture = target;
+				SDL_CopyGPUTextureToTexture(
+					pass, &from, &to, published.Extent.Width, published.Extent.Height, 1, false
 				);
-			auto *pass = SDL_BeginGPUCopyPass(command);
-			if (!pass) return false;
-			SDL_GPUTextureLocation from{}, to{};
-			from.texture = source;
-			to.texture = target;
-			SDL_CopyGPUTextureToTexture(
-				pass, &from, &to, published.Extent.Width, published.Extent.Height, 1, false
-			);
-			SDL_EndGPUCopyPass(pass);
+				SDL_EndGPUCopyPass(pass);
+			}
+			if (published.Levels > 1) SDL_GenerateMipmapsForGPUTexture(command, target);
 			return true;
 		}
 		void
@@ -535,7 +596,7 @@ namespace engine::render {
 		}
 		const auto now = std::chrono::steady_clock::now();
 		std::erase_if(Scratches, [&](const Scratch &scratch) {
-			if (now - scratch.Used < JOB_IDLE) return false;
+			if (now - scratch.Used < Bound.Idle) return false;
 			imagegraph_gpu_detail::Release(device, scratch.Texture, scratch.Image.Extent.Bytes, *this);
 			return true;
 		});
@@ -551,6 +612,17 @@ namespace engine::render {
 					Profile.GpuTimingSequence = TimingSequences[slot];
 					Profile.GpuMicroseconds = microseconds;
 				}
+				// The passes ran somewhere between the submission and this reading of
+				// their timestamps, which is all the processor's clock knows.
+				const TimedWork &timed = TimedWorks[slot];
+				assets::WorkSample work;
+				work.Asset = timed.Asset.Text();
+				work.Stage = assets::WorkStage::GpuGraph;
+				work.StartNanoseconds = timed.SubmittedNanoseconds;
+				work.EndNanoseconds = core::Clock::Nanoseconds();
+				work.GpuNanoseconds = static_cast<uint64_t>(microseconds * 1000.0);
+				work.BytesOut = timed.Bytes;
+				assets::WorkLog::Process().Record(std::move(work));
 			}
 			TimingSequences[slot] = 0;
 		}
@@ -585,14 +657,14 @@ namespace engine::render {
 		SDL_GPUDevice *device, const ImageGraphGpuDocument &keep, size_t wanted
 	) {
 		const auto fits = [&] {
-			return Profile.ResidentBytes <= imagegraph::Limits::MaximumRetainedBytes &&
-				   wanted <= imagegraph::Limits::MaximumRetainedBytes - Profile.ResidentBytes;
+			return Profile.ResidentBytes <= Bound.Resident &&
+				   wanted <= Bound.Resident - Profile.ResidentBytes;
 		};
 		if (fits()) return;
 		const auto now = std::chrono::steady_clock::now();
 		std::vector<std::pair<uint64_t, ImageGraphGpuDocument *>> resting;
 		for (auto &[key, graph] : Documents) {
-			if (&graph == &keep || now - graph.Changed < JOB_IDLE) continue;
+			if (&graph == &keep || now - graph.Changed < Bound.Idle) continue;
 			if (std::any_of(graph.Nodes.begin(), graph.Nodes.end(), [](const auto &node) {
 					return node.Texture != nullptr;
 				}))
@@ -842,14 +914,14 @@ namespace engine::render {
 		const auto now = std::chrono::steady_clock::now();
 		const auto fail = [&](std::string_view node, std::string_view message) {
 			state.AbandonJob(Device);
-			state.JobRetryAt = now + ImageGraphGpuState::JOB_IDLE;
+			state.JobRetryAt = now + state.Bound.Idle;
 			Refuse(diagnostic, node, message);
 			return ImageGraphEvaluation::Refused;
 		};
 		const bool mine = job.Graph == &graph && job.Published == request.Published;
 		if (mine) job.Touched = now;
 		if (job.Graph && !mine) {
-			if (now - job.Touched < ImageGraphGpuState::JOB_IDLE) return ImageGraphEvaluation::Pending;
+			if (now - job.Touched < state.Bound.Idle) return ImageGraphEvaluation::Pending;
 			state.AbandonJob(Device);
 		}
 		if (state.JobFence) {
@@ -917,7 +989,7 @@ namespace engine::render {
 			SDL_CancelGPUCommandBuffer(command);
 			return fail(node, message);
 		};
-		uint64_t budget = ImageGraphGpuState::JOB_SLICE_WORK, dispatches = 0;
+		uint64_t budget = state.Bound.SliceWork, dispatches = 0;
 		while (budget > 0 && job.Position < job.Execution.Order.size()) {
 			const size_t index = job.Execution.Order[job.Position];
 			const auto &node = graph.Document.Nodes[index];
@@ -1357,11 +1429,11 @@ namespace engine::render {
 			}
 			// A graph that keeps changing stays resident and redraws only its moving cone, rather
 			// than being sliced from nothing every frame, while a still one holds the budget.
-			if (execution.PixelWork <= ImageGraphGpuState::RESIDENT_WORK)
+			if (execution.PixelWork <= state.Bound.ResidentWork)
 				state.EvictResting(State->Device, graph, newBytes);
-			if (execution.PixelWork > ImageGraphGpuState::RESIDENT_WORK ||
-				state.Profile.ResidentBytes > imagegraph::Limits::MaximumRetainedBytes ||
-				newBytes > imagegraph::Limits::MaximumRetainedBytes - state.Profile.ResidentBytes) {
+			if (execution.PixelWork > state.Bound.ResidentWork ||
+				state.Profile.ResidentBytes > state.Bound.Resident ||
+				newBytes > state.Bound.Resident - state.Profile.ResidentBytes) {
 				const uint64_t signature = Fold(publicationSignature, executionSignature);
 				const auto result = State->AdvanceImageGraphJob(
 					{graph, publishedTexture, signature, publicationSignature, outputIndex},
@@ -1485,7 +1557,12 @@ namespace engine::render {
 			}
 			pending->Fence = fence;
 			state.Timestamps.Submitted(timingSlot);
-			if (timingSlot < VulkanTimestamps::SLOTS) state.TimingSequences[timingSlot] = ++state.Sequence;
+			if (timingSlot < VulkanTimestamps::SLOTS) {
+				state.TimingSequences[timingSlot] = ++state.Sequence;
+				state.TimedWorks[timingSlot] = {
+					publishedTexture, core::Clock::Nanoseconds(), published.Extent.Bytes
+				};
+			}
 			const auto retire = [&](SDL_GPUTexture *texture, size_t bytes) {
 				if (!texture) return;
 				pending->Retired[pending->Count] = texture;

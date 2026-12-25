@@ -1,0 +1,456 @@
+# Rendering profiles, traced light and upscaling
+
+## Choosing a frame
+
+Four of the frames the engine ships draw their world small and build it back up, three
+of them with traced light. A world names the one it is drawn with, and a universe's own
+document of the same name takes its place. The frames for flat and orthographic games are
+in [View modes](VIEW_MODES.md).
+
+| Profile | Drawn part of each side | Sun shadows | Light off the surroundings | Reflections | Bounces |
+|---|---|---|---|---|---|
+| `Default PBR` | 1 | maps | even ambient | screen space, if asked | |
+| `Raster Upscaled` | 0.667 | maps | even ambient | screen space, if asked | |
+| `Ray Traced Performance` | 0.5 | rays, every pixel | rays, one in sixteen | rays, one in four | 4 |
+| `Ray Traced Quality` | 0.75 | rays, every pixel | rays, one in four | rays, every pixel | 4 |
+| `Path Traced` | 0.667 | rays, every pixel | one path a pixel | the same paths | 5 |
+
+All four build the picture back up with `fsr2`. Ways to choose:
+
+```lua
+game:GetService("Lighting").RenderingProfile = "Ray Traced Quality"
+```
+
+- `Lighting.RenderingProfile` is saved with the world and replicated. An empty name
+  leaves the world its own setting. A name nothing answers to is warned about in the log.
+  The world is then drawn with the game's own `Default PBR`, or without one the first of
+  the game's frames by name, or without any the engine's `Default PBR`.
+- A `LocalScript` sets it for its own player alone, as a graphics menu does. The choice
+  stands whatever the server says later, until the script sets an empty name.
+- `client --rendering-profile "Path Traced"` draws every world that way on one machine.
+- Studio lists the shipped frames beside the universe's own in the viewport's pipeline
+  picker and in the render pipeline panel, where one can be opened and copied.
+
+They have the layers of the default frame, and `upscale` between `world-transparent` and
+`post`. Each is a short main graph over subgraphs. `engine.lighting.rays` and
+`engine.lighting.paths` take the place of `engine.lighting`, so a frame of your own can
+hold either. A setting for a node inside a subgraph names the node last:
+
+```
+set "indirect" "off" "ray-trace"
+```
+
+A part that shows a camera's picture is a view of its own, so in `Ray Traced Quality`
+and `Path Traced` those are drawn with `Ray Traced Performance`. `camera-graph` on the
+`geometry` node names another frame for them. Portals, doorways and mirrors that are
+drawn as views of their own use the raster frame.
+
+`RayTracedCourtyard` is a yard to compare them in: E steps to the next.
+
+What they cost on an RTX 4090, all passes at 1280 by 720, measured on the device:
+
+| Profile | 4,001 parts, a quarter moving: median, 95th percentile | 131,072 things: fastest frame, medians |
+|---|---|---|
+| `Raster Upscaled` | 0.26 ms, 0.27 ms | 13.8 ms, 14.4 to 14.5 ms |
+| `Ray Traced Performance` | 0.55 ms, 0.57 ms | 13.9 ms, 14.5 ms |
+| `Ray Traced Quality` | 0.89 ms, 0.92 ms | 14.9 ms, 15.4 to 15.5 ms |
+| `Path Traced` | 1.17 ms, 1.20 ms | 16.9 ms, 17.6 to 17.8 ms |
+
+These are from a machine that was also building for other programs, so a range is what
+several runs gave, and the fastest frame is the better guide to what the card needs. `just ray-lighting-bench` has every pass.
+
+How far each picture is from `reference-trace` at 1280 by 720, with the camera at rest
+and sliding (root mean square of the displayed value, one is white):
+
+| Profile | `PathTracedRoom` | `RayTracedCourtyard` |
+|---|---|---|
+| `Raster Upscaled` | 0.427, 0.428 | 0.075, 0.077 |
+| `Ray Traced Performance` | 0.042, 0.041 | 0.019, 0.020 |
+| `Ray Traced Quality` | 0.039, 0.037 | 0.016, 0.017 |
+| `Path Traced` | 0.044, 0.041 | 0.018, 0.017 |
+
+Light off the surroundings is all that lights most of the room, so raster leaves it
+nearly black. Most of what is left in the room is brightness: the traced pictures are 2 to 4
+percent darker than the reference, which follows light over more bounces.
+
+The images kept for traced light, for each view that uses it:
+
+| Profile | A pixel of the scene | Shown at 1920 by 1080 | Shown at 3840 by 2160 |
+|---|---|---|---|
+| `Ray Traced Performance` | 65 bytes | 34 MB | 135 MB |
+| `Ray Traced Quality` | 104 bytes | 121 MB | 485 MB |
+| `Path Traced` | 140 bytes | 129 MB | 516 MB |
+
+A view that changes to another profile gives them back.
+
+## The `ray-trace` node
+
+The rasteriser still draws every surface. From there, rays answer three questions for
+the lighting: what of the sun is seen, what light comes off the surroundings, and what
+a reflection shows. Lamps and local lights keep their raster shadows on the surface the
+camera sees; bounced light counts them all.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `shadows`, `indirect`, `reflections` | `off`, or the size traced at: `full`, `half`, `quarter` | `full`, `half`, `half` |
+| `shadow-rays`, `indirect-rays`, `reflection-rays` | rays a traced pixel | 1 |
+| `indirect-kind` | `bounce` finds the light, `occlusion` only what blocks the ambient | `bounce` |
+| `occlusion-distance` | how far away something still occludes, in metres | 3 |
+| `bounces` | surfaces after the one seen that light may come off | 1 |
+| `reflection-roughness` | rougher surfaces reflect their bounced light and send no ray | 0.6 |
+
+## The `path-trace` node
+
+It finds all of a surface's light by following paths, with the same shaders as
+[`reference-trace`](../future-work/MISSING_ENGINE_FTRES.md): one path tracer, two
+uses. The sun has a shadow ray of its own at full size, so its edge stays sharp.
+
+| Setting | What it does | Default |
+|---|---|---|
+| `scale` | `full`, `half` or `quarter` of the scene's size | `full` |
+| `rays` | paths a pixel | 1 |
+| `bounces` | surfaces light may come off, counting the one seen | 3 |
+
+## Settings both have
+
+| Setting | What it does | Default |
+|---|---|---|
+| `sun-size` | degrees across the sun, which sets how soft shadows get | 0.53 |
+| `distance` | metres past which the raster light stands, 0 for never | 0 |
+| `rest-distance` | metres past which a rough pixel sends its rays every other frame, 0 for never | 100 |
+| `far-detail` | 2 keeps things twice as detailed as they need to be far off, 0.5 half | 1 |
+| `most-triangles` | triangles rays may meet at a time | 1,048,576 |
+| `brightest-ray` | the most light one ray may bring; lower has fewer specks and less light | 32 |
+| `history` | frames averaged while things move, four times as many at rest | 32 |
+| `blur` | passes of the blur, each twice as wide | 5 |
+
+A ray or two a pixel is mostly noise. Each answer is averaged with the frames before
+and blurred along surfaces, the more the less is known of a pixel. This is
+[SVGF](https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf), with three
+changes: a shadow is never blurred wider than its own soft edge, where a dozen frames
+are known the history of a shadow or a mirror stays unblurred, and old light is scaled
+when the light changes. The averages are
+kept in few bits and rounded up or down by chance, so that a slow change is not lost.
+Light off the surroundings that changes by less than its own noise shows in the pixels
+around as two averages, one of 8 frames and one of them all, that move apart. The old
+light is then scaled to the new, so a view at rest follows a lamp in about 32 frames.
+Changes under 4 percent of the light, and mirrors, take as long as `history` does.
+[ReBLUR](https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s22699-fast-denoising-with-self-stabilizing-recurrent-blurs.pdf)
+and [ReSTIR GI](https://research.nvidia.com/publication/2021-06_restir-gi-path-resampling-real-time-path-tracing)
+were read and not built.
+
+## Large views
+
+What rays meet is thinned by how large it looks from the camera:
+
+- a mesh is swapped for a coarser copy whose surface is off by less than a pixel
+- a thing less than 24 pixels across wears the average colour of its textures, but for
+  cutouts, tile sets and images drawn on the device
+- a thing less than a pixel across is left out, unless it glows
+- past `most-triangles`, everything gets coarser by steps until it fits. Skinned things
+  cannot, so a crowd takes at most half of the budget from the rest
+- each batch of foliage is a box of haze, as thick as its crowns on average, over a thinner
+  one in the colour of its stems. A leaf in it is hidden by its own plant as much as the
+  mesh hides itself, and lets light through as its species does. Within 512 metres plants'
+  shadows come from the sun's maps, leaf by leaf in the near one and from
+  [impostors](IMPOSTORS.md#shade-alone) where a map is coarse
+- a camera with parallel rays sees everything at one size, so there all of this goes by
+  how much its picture holds
+- where rays see the sun, the sun's middle and far maps hold plants alone. Glass,
+  particles and mirrors past the near map, about 96 metres, get no shadow from parts there
+
+Smooth ground has a copy of its own for rays, with half the detail of the drawn one or
+less. Its cells get wider with their distance from the eye, so ground out to 120
+kilometres takes the same order of triangles as a few. Rays meet 524,288 triangles of
+it at most, beside `most-triangles`: past that it gets coarser, and then ends nearer. While
+a new set is on its way in, both together may be twice that. Light that comes from below
+the horizon past its end is that of level ground under the sun and the sky. In every profile but
+`reference-trace` the ground the camera sees is the drawn one, and rays only light it, so
+the coarse copy shows in shadows, bounced light and mirrors alone. A place of the drawn
+ground that is under the copy starts its rays above it. `reference-trace` sees the ground
+with rays, so its copy is finer and holds up to 2,097,152 triangles.
+
+On an island 120 kilometres across, seen from eye height and from 1,500 metres up, rays
+hold 436,356 and 260,152 triangles of ground in 48 megabytes, and up to 100 while it is
+dug. The tracing pass takes 1.2, 2.3 and 6.6 ms there, on the card and at the size
+of the table above, from `Ray Traced Performance` to
+`Path Traced`, and 0.7, 0.9 and 1.7 ms from above. While the eye moves or somebody digs,
+workers make the pieces of the copy, and the drawing thread only takes in a few finished
+ones a frame: 0.1 ms in the middle frame and half a millisecond at worst, on a Ryzen 9
+9900X. The
+drawn ground goes first, and dug ground is in the rays at most a few frames after it.
+What only the traced presets hold is let go 240 frames after the last of them was drawn.
+From then on they cost nothing.
+
+The wide scene above is 131,072 things on sixteen kilometres of ground. About a third of
+them are left out, and rays meet 715,559 triangles for the rest. From `Ray Traced
+Performance` to `Path Traced` the tracing pass takes 1.0, 1.7 and 3.8 ms in its fastest
+frame, and its blur 0.15 to 0.4 ms. Drawing the things takes 10 ms or more in every
+profile, and `Raster Upscaled` also draws them into the three shadow maps of the sun. At 640 by 360 the picture of `Ray Traced Quality` is about 0.08 from
+the reference, still or moving: more than in the yard, as most things are a few pixels.
+
+`just ray-arrival-bench` measures a world that streams in, 1,024 things a frame. Bringing
+the traced scene up to date then took 19 ms in the middle frame, 60 ms in one of fifty
+and 177 ms at worst, in a development build on a busy machine. One thing that comes or
+goes takes 30 ms there.
+
+Things that come, go and jump change the rays' tree where it stands, up to 256 of them a
+frame, those that rays do not meet yet first. An eye that walks, runs or flies over the
+island demo changes up to 720 boxes of plants a frame, most of them only in size. That
+takes 0.03 to 0.4 ms in the middle frame and 1.5 ms at worst, on one thread of a Ryzen 9
+9900X. A cut to another place takes one frame of 5 ms.
+
+A skinned thing takes a new pose for rays once the last one looks wrong: when a corner could
+be more than half a pixel from where the picture has it, or more than an eighth of one after
+four frames. One that only walks keeps its pose. Past 32,768 triangles a frame
+
+- the nearest that move, as many as fit together in half of that and at least one, are never
+  more than half a pixel behind their picture
+- the largest errors come next
+- nothing waits longer than four frames and then `4 * W / 32768` more, where W is the
+  triangles of all that have been due as long as it has, its own among them. A crowd of 200
+  with 2,592 triangles each takes its turn within 68 frames
+
+## What a world, a camera or a part refuses
+
+`Lighting`, a `Camera` and a part each have a `RenderFeatureEnableMask` and a
+`RenderFeatureDisableMask`, sums of the bits below. Every feature starts on. The world's
+word is taken first, then the camera's, then the part's, and a later one goes over an
+earlier one: a camera that requests what the world refuses gets it. Within one object a
+refusal beats a request.
+
+| Bit | Feature | Read from | Without it |
+|---|---|---|---|
+| 1 | `Shadows` | world, camera | the sun, lamps, plants, terrain and clouds cast none, with maps and with rays |
+| 2 | `AmbientOcclusion` | world, camera | corners are as bright as open ground |
+| 4 | `Emission` | world, camera, part | the surface does not glow |
+| 8 | `Reflections` | world, camera | no screen-space or traced reflections, and mirrors draw no picture; the sky still shines on smooth surfaces |
+| 16 | `Refraction` | world, camera | glass is seen straight through, and what is behind it does not bend |
+| 512 | `Displacement` | world, camera, part | height maps give the surface no depth |
+| 1024 | `ComputeEffects` | world, camera, part | the node that `ComputeEffectNode` names does not run for it |
+| 2048 | `PostProcessing` | world, camera, part | see below |
+
+`MotionVectors` (32), `RayTracing` (64), `OcclusionCulling` (128) and `TwoSided` (256) are
+not used. Saved worlds hold them, so the bits stay.
+
+- `PostProcessing` refused by the world or the camera takes away bloom, depth of field,
+  god rays, lenses, a script's `RenderPass`es and `Lighting.PostProcessShader`, in whose
+  place the engine's own last step runs. Exposure, tone mapping, antialiasing and
+  upscaling stay. A part's bit is about its `PostProcessEffectNode` alone.
+- A mirror, a portal or a doorway shows its picture under the policy of the camera that
+  looks and of the world it shows. The masks of a `SurfaceCamera` are not used.
+- `CrownShade`, which darkens the inside of a tree's crown, is part of how a crown is
+  shaded and stays without `Shadows`, as ambient occlusion does.
+- Water keeps its own reflection and refraction whatever is refused.
+- `Path Traced` carries reflections and glass in its paths, so `Reflections` does not
+  apply to its surfaces, nor `Refraction` to what its paths go through. `Shadows` does.
+
+## Known limits
+
+- How wrong a pose looks is taken straight from the eye. A mirror that enlarges, and the long
+  shadow of a far crowd that ends close by, can show one that is a few frames old.
+- A world too large for one map of the sun has a near map, 96 metres each way from the
+  eye, and a far one over all of it. A world of more than 4 kilometres from corner to
+  corner has a middle map between them, 1,000 metres each way. Each is 2,048 texels wide,
+  so a texel of the middle map is about a metre, and one of the far map 11 metres in a
+  world of 16 kilometres. A thing narrower than a texel of a map casts no shadow into it. Past the
+  middle map a tree or a house has no shadow, and a hill has one.
+- In the middle and the far map a heavy mesh a few texels wide casts a coarse copy of
+  itself, of about the same outline.
+- Under a sun 5 to 15 degrees high, a strip of ground about two and a half texels of the
+  middle or the far map wide stays lit behind a ball, between it and its shadow.
+- `fsr2` loses posts and wires thinner than a pixel while the lens zooms, most of all with
+  parallel rays. They come back when it holds still. `temporal` softens them and keeps them.
+- Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
+- When more things come than can be hung into the rays' tree one by one, a new tree is
+  built beside it over some frames and then put on show in one. With 300 things jumping far
+  away in every frame, that frame takes 17 ms among 21,000 things and 50 to 70 ms among
+  100,000. With 100 a frame no new tree is built and the worst frame is 1 to 4 ms.
+- A part with a shader or a ground material is one plain colour to a ray: the average of
+  what it shows from its six sides. The light it throws on other things is right on the
+  whole, but in a traced mirror and in the `reference-trace` frame its pattern is missing.
+  Seen by the camera it looks as in the raster frame.
+- That colour is found some frames after the part appears, and is middle grey until then.
+  It is taken once, so a shader that changes with time keeps the colour it had.
+- A shader that glows gives rays no light. One that cuts holes, or is a whole program of
+  its own, leaves the part the colour it has without the shader.
+- A plain window, smoke or a particle is drawn over the traced picture as in the raster
+  frame, and is not lit by rays.
+- Water is drawn over the traced picture as in the raster frame. It mirrors what is in
+  the picture and the sky, not what rays would find. Rays do not meet it: a traced mirror
+  shows the bed of a lake without its water, and light reaches the bed as through air.
+- Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
+- The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
+  as the boxes of haze rays meet: a band the colour of its leaves over one the colour of
+  its trunks, about as light as the wood is, with no tree in it to be seen. Plants leaf by
+  leaf cost too much there. In a mirror that fills a 2560x1440 view, five metres before a
+  wood of 7,200 trees over 40,000 tufts of grass, haze takes the rays of
+  `Ray Traced Quality` from 0.7 to 5.1 ms and those of `Ray Traced Performance` from 0.2 to
+  0.8 ms, on an RTX 4090 with no game running. Its clock was not read, so a card at
+  full clock may be faster. Real trunks alone took `Ray Traced Quality` 32 ms, and real
+  plants over 50 ms.
+- Under a closed wood haze lets in too much light: `Ray Traced Quality` has the leaves there
+  about four times as light as `reference-trace`, which is dark green for almost black.
+- `reference-trace` has every plant itself, in the finest mesh of its species, as it stands
+  without wind. Compare a profile with it in still air. It has no distance past which a
+  species is hidden, and a leaf's light through is even on all sides, where the raster one is
+  brighter against the sun.
+- It holds up to 196,608 plants, in whole batches and the nearest first. The rest are boxes of haze
+  there too, and the log says once how many. The plants are held only while such a frame is
+  drawn, and for 240 frames after.
+- Smooth ground shows a ray the average colour of each layer's images, with the layers in
+  the same places as the drawn ground has them. Two views of one world share one copy,
+  which is finest around the first of them.
+- Far off, the copy may be a cell off the drawn ground, about a sixteenth of the way from
+  the eye. A ridge or a pit smaller than that casts a rough shadow or none, and a lamp
+  closer to a surface than that is not blocked by ground.
+- `reference-trace` shows that copy itself, so far slopes that the sun only grazes have
+  single dark triangles in it. The other profiles do not show them.
+- Fast camera motion leaves mirrors a little grainy: they keep eight frames then. In
+  `Ray Traced Performance` the edges in a curved mirror are also jagged, as reflections
+  are traced at half size.
+- An orthographic or oblique camera works in every profile. Its mirrors show one direction,
+  as a real one seen from very far away would.
+- `ray-trace` cannot feed the capture outputs of `deferred-lighting`; the frame is
+  refused with that reason.
+
+## Drawing small and building back up
+
+A view can draw its scene smaller than it shows it. The interface, adornments and
+everything after the `upscale` node are still drawn at the size of the view.
+
+## The `upscale` node
+
+Every image a view node draws before `upscale` is held at `scale` times the view's
+size. Every node after it works at the full size. A frame has at most one.
+
+| Setting | Values | Default |
+|---|---|---|
+| `method` | `temporal`, `fsr1`, `fsr2` | `temporal` |
+| `scale` | the drawn part of each side, 0.25 to 1 | 0.667 |
+| `sharpness` | 0 to 1 | 0.2 |
+
+A scale of 0.5 draws a quarter of the pixels. A scale of 1 with `temporal` is
+antialiasing.
+
+| Method | What it is | Good for |
+|---|---|---|
+| `temporal` | The engine's own. It moves the camera inside a pixel each frame and adds the frames up. | Most games. It is the default. |
+| `fsr2` | AMD FidelityFX Super Resolution 2.2.1. It works the same way with more passes. | Fine wires and patterns that hardly move. |
+| `fsr1` | AMD FidelityFX Super Resolution 1. It enlarges one frame by its edges. | Where the picture may not lag at all. Thin things flicker. |
+
+The subgraph `engine.upscale` holds the node with the motion it needs. Put it
+between the finished scene and the post effects of a frame:
+
+```
+node "temporal" "composite" view
+set "graph" "engine.upscale"
+reads "wormholed" "colour"
+reads "volume-lit" "opaque"
+reads "depth"
+reads "ordered-entities"
+reads "lod-instances"
+writes "upscaled" "result"
+set "scale" "0.5" "upscale"
+```
+
+`opaque` is the scene before anything translucent. Where the two differ, such as
+in smoke and particles, old frames count for less, because a particle has no
+motion of its own to follow.
+
+`mark` is an optional image that says the same outright, for `temporal` and `fsr2`:
+0 where old frames count as always, 1 where next to nothing is left of them. A pass
+that draws something whose surface moves without motion vectors can write it.
+`water-motion` writes it for [water](WATER.md).
+
+A script's pass that draws on the screen and not in the world has neither a motion nor a
+mark. With [`ScreenFixed`](RENDER_CAMERAS.md#what-stays-with-the-screen) it is drawn after
+`temporal` and `fsr2` and never meets their history.
+
+## The `velocity` node
+
+`velocity` writes how far each pixel moved since the last frame, as a part of the
+image. The camera's motion comes from the depth. Opaque parts that moved, posed
+their joints or deformed are drawn over it with where they were. It does nothing
+when no node reads its image.
+
+The bodies of a `GpuBodyField` are drawn over it too, while any of them moves. The
+field then keeps the places they were last drawn at, 80 bytes a body. A body in its
+first frame has the camera's motion alone.
+
+## Depth in a frame of your own
+
+- Read `linear-depth`. It holds metres straight ahead of the camera, and is right to a centimetre tens of kilometres
+  off. A `Pass` gets the same as `i.Depth` and `Depth(uv)`.
+- A `raster` or `dispatch` node with a shader of its own may read `depth` too. It gets a copy that runs from 0 at the
+  near plane to 1 at the far one, and matrices that agree with it. The copy costs an image and a pass, and it is
+  coarse far off: with a near plane of 0.1 m a step of it is 0.6 m at 1 km and 190 m at 18 km.
+- The engine itself keeps the depth of a scene the other way round, 1 at the near plane and 0 at the far one. The
+  Studio's preview of `depth` turns that into a grey that gets lighter with distance, black at the near plane. No
+  script meets the engine's way round: in a `ShaderScript`, `gl_FragCoord.z` and `gl_FragDepth` are 0 at the near
+  plane and 1 at the far one, as they always were. A `layout(depth_less)` or `layout(depth_greater)` is about these
+  values too.
+
+## What each view remembers
+
+Each view, portal, viewport and render camera keeps its own history. It starts over
+after any of these:
+
+- the camera jumps more than 10 metres or turns more than 45 degrees in one frame
+- a script reports a camera cut
+- the world, the pipeline, the size or the camera's kind of projection changes
+- the picture grows or shrinks by more than 1.5 times in one frame, or its middle slides by more than half a picture.
+  A smaller change, as in a zoom, keeps the history, and so do near and far planes that move
+- the view was not drawn for 240 frames, which also frees its images
+
+Inside a view, a pixel starts over when something else stood there last frame, or
+when the thing it was following has gone by.
+
+A still scene keeps drawing until its picture has settled, two rounds of the
+camera's jitter, and then rests: 64 frames at a scale of 0.5. A traced frame draws
+twice its `history` after the last change.
+
+## What each costs
+
+`just upscale-bench`, on an RTX 4090 and a Ryzen 9 9900X: 4,001 parts at 1280 by
+720, a quarter of them moving, drawn at half of each side. Device time of the
+fastest of 60 frames with the card at full clocks. The same passes take up to
+fifteen times as long while the card saves power, so compare the rows, not a
+row with another machine's.
+
+| Frame | All its passes | `velocity` | `upscale` |
+|---|---|---|---|
+| Full size, no upscaling | 0.17 ms | | |
+| `fsr1` | 0.18 ms | 0.015 ms | 0.030 ms |
+| `temporal` | 0.19 ms | 0.015 ms | 0.042 ms |
+| `fsr2` | 0.22 ms | 0.015 ms | 0.075 ms |
+
+The scene in that table is so cheap that drawing it small saves nothing. Upscaling
+pays when a pixel costs more, as it does with traced light.
+
+Finding the rows that moved takes the processor 0.5 ms for 100,000 rows that
+stand still and 2.4 ms when all of them move.
+
+The error against the same scene drawn at 16 samples a pixel, from half of each
+side at 256 by 160 (root mean square of the displayed value, one is white):
+
+| Picture | Still for 96 frames | While a part crosses it |
+|---|---|---|
+| Full size, no antialiasing | 0.022 | |
+| `fsr1` | 0.035 | |
+| `temporal` | 0.015 | 0.015 |
+| `fsr2` | 0.010 | 0.018 |
+
+`UpscaleGpu.cpp` holds these and the histories to limits.
+
+## What cannot run here
+
+`render::UpscalerCapabilityOf` answers for every method, with a reason for those
+that cannot run, and a frame that names one is refused with the same reason. Studio
+lists them under a selected `upscale` node.
+
+| Upscaler | Why not |
+|---|---|
+| NVIDIA DLSS | Closed libraries that need the Vulkan or D3D12 device itself, made with NVIDIA's extensions on. SDL_GPU gives out neither. The [licence](https://developer.download.nvidia.com/gameworks/NVIDIA-RTX-SDKs-License-23Jan2023.pdf) also forbids passing the libraries on by themselves or under an open source licence. ([programming guide](https://docs.nvidia.com/rtx/ngx/programming-guide/)) |
+| Intel XeSS | Closed libraries for Windows that need the device itself. ([developer guide](https://www.intel.com/content/www/us/en/developer/articles/technical/xess-sr-developer-guide.html)) |
+| AMD FSR 3 and later | The current [kit](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) ships its upscalers in binary form only. No FSR 3 code was ported. |

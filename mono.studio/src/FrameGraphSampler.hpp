@@ -1,6 +1,7 @@
 #pragma once
 
 #include <engine/core/FrameGraph.hpp>
+#include <engine/core/FrameWindow.hpp>
 
 #include <mutex>
 #include <optional>
@@ -42,6 +43,19 @@ namespace studio {
 		// @return Whether there was one.
 		bool Take(FrameGraphDisplay &shown, bool &dirty, std::optional<engine::core::FrameTriggerHit> &fired);
 
+		// Fills `shown` with one statistic of the last ten frames, which are kept
+		// while sampling is paused. `BuildFrameGraphDisplay` has to follow.
+		//
+		// @return Whether there was a frame.
+		bool ReadRecent(engine::core::FrameStatistic statistic, FrameGraphDisplay &shown);
+
+		// A copy of those frames, for a report.
+		engine::core::FrameWindow CopyRecent();
+
+		// Seconds between readings of the last ten frames, at the least. Merging
+		// them for every frame would put the analysis behind on a big tree.
+		static constexpr double RECENT_INTERVAL = 0.05;
+
 	  private:
 		void Publish(std::optional<engine::core::FrameTriggerHit> fired);
 		static void Copy(const engine::core::AnalysedFrame &frame, FrameGraphDisplay &into);
@@ -56,6 +70,10 @@ namespace studio {
 		std::optional<engine::core::FrameTriggerHit> Fired;
 		FrameGraphDisplay Published;
 		//@}
+
+		std::mutex RecentGuard;
+		// Under `RecentGuard`, which is not held while waiting for `Guard`.
+		engine::core::FrameWindow Recent;
 
 		// Touched only by the thread calling `Add`.
 		//@{

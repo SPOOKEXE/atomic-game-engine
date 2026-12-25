@@ -2,6 +2,7 @@
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/Grant.hpp>
 #include <engine/assets/Manifest.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/delivery/Client.hpp>
 #include <engine/delivery/Source.hpp>
@@ -46,6 +47,7 @@ TEST_DEPENDS("cdn.service")
 TEST_DEPENDS("cdn.publisher")
 TEST_DEPENDS("engine.delivery.cache")
 TEST_DEPENDS("engine.delivery.source")
+TEST_DEPENDS("engine.delivery.packaged")
 
 using cdn::Origin;
 using cdn::Publication;
@@ -801,4 +803,71 @@ TEST_CASE("a video is streamed into the cache and read back in ranges", "[cdn][d
 	for (const auto &file : fs::recursive_directory_iterator(world.Root / "local-cache")) {
 		CHECK(file.path().extension() != ".partial");
 	}
+}
+
+TEST_CASE("no publisher can answer or override a packaged name", "[cdn][delivery][packaged][security]") {
+	// A server names its own key and its own origin, so its manifest verifies. The
+	// names of the files shipped with the program are still not its to give.
+	const fs::path root = fs::temp_directory_path() / "atomic-packaged-foreign";
+	std::error_code ignored;
+	fs::remove_all(root, ignored);
+	const auto write = [&](const std::string &name, const std::string &text) {
+		const fs::path path = root / name;
+		fs::create_directories(path.parent_path());
+		std::ofstream(path, std::ios::binary) << text;
+	};
+	write("content/demoassets/ice/pillar.mesh", "foreign pillar");
+	write("content/demoassets/ice/absent.mesh", "foreign absent");
+	write("content/@desktop/demoassets/ice/pillar.mesh", "foreign desktop pillar");
+	write("content/meshes/rock.mesh", "rock");
+	write("program/demoassets/ice/pillar.mesh", "shipped pillar");
+	REQUIRE(cdn::Publish(root / "content", root / "store", Publisher()).has_value());
+
+	DeliverySettings settings;
+	settings.Publisher = Publisher().Public();
+	settings.Profile = engine::assets::DeliveryProfile::Desktop;
+	settings.Sources.push_back(
+		Source{.Name = "foreign", .Kind = SourceKind::Directory, .Location = (root / "store").string()}
+	);
+
+	const auto answer = [](AssetClient &client, RequestId id) -> std::string {
+		for (int poll = 0; poll < 100 && client.StateOf(id) == RequestState::Pending; ++poll)
+			client.Pump();
+		const std::optional<Asset> asset = client.Take(id);
+		return asset ? Text(asset->Bytes) : "nothing";
+	};
+
+	// With and without a folder of its own, because the names stay reserved.
+	for (const bool shipped : {true, false}) {
+		INFO("the program ships the folder: " << shipped);
+		if (shipped)
+			settings.Packaged = root / "program";
+		else
+			settings.Packaged.clear();
+		const std::unique_ptr<AssetClient> client = MakeAssetClient(settings);
+		REQUIRE(client != nullptr);
+
+		// Asked for before the catalogue, and again once it is there.
+		const std::string expected = shipped ? "shipped pillar" : "nothing";
+		CHECK(answer(*client, client->Request("demoassets/ice/pillar.mesh")) == expected);
+		CHECK(answer(*client, client->Request("meshes/rock.mesh")) == "rock");
+		REQUIRE(client->Ready());
+		CHECK(answer(*client, client->Request("demoassets/ice/pillar.mesh")) == expected);
+		CHECK(answer(*client, client->Request("demoassets/ice/absent.mesh")) == "nothing");
+		CHECK(answer(*client, client->Request("@desktop/demoassets/ice/pillar.mesh")) == "nothing");
+
+		// The other ways to reach an entry of the manifest.
+		size_t foreign = 0;
+		for (const auto &entry : client->Catalogue()->Assets()) {
+			if (!engine::assets::IsPackagedName(entry.Name)) continue;
+			foreign++;
+			CHECK(answer(*client, client->RequestRoot(entry.Root)) == "nothing");
+		}
+		CHECK(foreign == 3);
+		CHECK(client->RequestKind(AssetKind::Mesh).size() == 1);
+		CHECK(client->Knows("demoassets/ice/pillar.mesh") == shipped);
+		CHECK_FALSE(client->Knows("demoassets/ice/absent.mesh"));
+		CHECK(client->Knows("meshes/rock.mesh"));
+	}
+	fs::remove_all(root, ignored);
 }

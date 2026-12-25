@@ -22,6 +22,8 @@ mono_add_library(assets
 	TIER shared
 	DEPS
 		Engine::core
+		# The work log reads a thread's processor time and the process's memory.
+		Engine::parallel
 		# Cooked placement records share exact coordinates and stable domain names.
 		Engine::procedural
 	VENDOR
@@ -78,5 +80,26 @@ if(MONO_FUZZ_CELL_BUNDLE)
 		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
 	target_link_options(fuzz_cell_bundle PRIVATE -fsanitize=fuzzer,address,undefined)
 	set_target_properties(fuzz_cell_bundle PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()
+
+option(MONO_FUZZ_ASSETS "Build the clip, pose, mesh and texture readers with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_ASSETS)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "MONO_FUZZ_ASSETS requires Clang with libFuzzer")
+	endif()
+	# Instrument the readers and the byte helpers under them.
+	set_target_properties(engine_assets engine_core PROPERTIES UNITY_BUILD OFF)
+	add_executable(fuzz_asset_formats
+		fuzz/AssetFormats.cpp src/Animation.cpp src/AnimationPose.cpp src/CompressedAnimation.cpp
+		src/Mesh.cpp src/MeshPacking.cpp src/PoseDatabase.cpp src/Texture.cpp src/TextureBlocks.cpp
+		../core/src/Bytes.cpp)
+	target_include_directories(fuzz_asset_formats PRIVATE include src)
+	target_link_libraries(fuzz_asset_formats PRIVATE Engine::assets)
+	target_compile_options(fuzz_asset_formats PRIVATE
+		-fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined
+		-fno-omit-frame-pointer -O1 -g)
+	target_link_options(fuzz_asset_formats PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_asset_formats PROPERTIES
 		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
 endif()

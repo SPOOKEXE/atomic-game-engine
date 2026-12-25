@@ -132,6 +132,7 @@ namespace engine::replication {
 		const net::Endpoint &Peer() const override;
 		bool Send(std::span<const std::byte> message, double nowSeconds) override;
 		size_t Flush(double nowSeconds) override;
+		size_t DroppedAtFlush() const override;
 		bool Receive(std::span<const std::byte> datagram, double nowSeconds) override;
 		void ClearInbound() override;
 		void Advance(double nowSeconds) override;
@@ -139,6 +140,7 @@ namespace engine::replication {
 		bool Live() const override;
 		void Disconnect(double nowSeconds) override;
 		float RoundTripMilliseconds() const override;
+		net::ConnectionStats LinkStats() const override;
 		size_t SendAllowanceBytes() const override;
 
 		// What the path has room for, without the operator's ceiling: see
@@ -211,5 +213,11 @@ namespace engine::replication {
 		};
 
 		std::deque<Delayed> Waiting;
+
+		// Puts the newest acknowledgement on its stream when nothing waits there.
+		void StateApplied(double nowSeconds);
+
+		// The newest acknowledgement not yet on its stream.
+		std::vector<std::byte> LatestApplied;
 	};
 }

@@ -15,10 +15,12 @@
 // @tier L13 · client
 
 #include "GraphHistory.hpp"
+#include "RenderPipelineLayers.hpp"
 #include "RenderPipelineStructure.hpp"
 
 #include <engine/ang/Graph.hpp>
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/graph/SubgraphAssets.hpp>
 
 #include <functional>
 #include <optional>
@@ -33,10 +35,6 @@ namespace studio {
 
 	class RenderPipelineWorkspace {
 	  public:
-		// Whether a document can run, and why not. A subgraph only has to expand.
-		using Admission = std::function<
-			bool(const engine::graph::PipelineDocument &, const engine::graph::PipelineSet &, std::string &)>;
-
 		struct Level {
 			engine::core::Name Document;
 			// The composite that led here. Invalid on the first level.
@@ -138,6 +136,54 @@ namespace studio {
 		// Replaces a composite with the nodes of its subgraph.
 		bool Expand(const std::string &node);
 
+		// A setting of the shown subgraph that its composites may give a value.
+		struct Exposed {
+			engine::core::Name Name;
+			// The node it drives, as the document calls it, and which setting of it.
+			engine::core::Name Node;
+			engine::core::Name Setting;
+		};
+		// In line order. A name that drives several settings is there once for each.
+		std::vector<Exposed> Parameters() const;
+		// Each one is refused, with `Status` saying why, when the subgraph cannot have
+		// that parameter. Composites of it follow a rename.
+		//@{
+		bool Expose(const std::string &node, engine::core::Name setting, engine::core::Name name);
+		bool RenameParameter(engine::core::Name name, engine::core::Name now);
+		bool RemoveParameter(engine::core::Name name);
+		//@}
+
+		// A change to the layers of a frame, which knows the set it is in. Returns false
+		// with a reason to leave the frame alone.
+		using LayerChange = std::function<
+			bool(engine::graph::PipelineDocument &, const engine::graph::PipelineSet &, std::string &)>;
+		// Makes one as a step of its own. Refused, with `Status` saying why, when the
+		// layers would not run in that order. `done` is the status when it went in.
+		bool EditLayers(const LayerChange &change, std::string done);
+		// Which layer every canvas node draws in.
+		const RenderLayerCaptions &LayerCaptions() const {
+			return Captions;
+		}
+		// The canvas node that shows a node of the document. Empty for none.
+		std::string CanvasNode(engine::core::Name node) const;
+		// A name no node of the frame has yet.
+		engine::core::Name FreeNodeName(std::string base) const;
+
+		// The composites that name the shown document, in every frame of the set.
+		const std::vector<engine::graph::SubgraphInstance> &Users() const {
+			return Used;
+		}
+		// The revisions a composite can be pointed at: the subgraph and its published
+		// versions, whichever of them it names now.
+		std::vector<engine::core::Name> RevisionsOf(engine::core::Name graph) const;
+
+		// Starts the next version of the shown subgraph. What is renamed from here on is
+		// noted for composites wired for the one before.
+		bool RaiseVersion();
+		// Points a composite at another revision of its subgraph, a published one for
+		// example, and binds it to what that one has.
+		bool UseRevision(const std::string &node, engine::core::Name graph);
+
 		// Whether the canvas changed since the last `Save`.
 		bool Changed() const {
 			return Pending;
@@ -148,8 +194,8 @@ namespace studio {
 		}
 		// Writes the canvas into the set when every frame it changes can run.
 		//
-		// See `render_pipeline::AdmitsChange` for which frames those are.
-		SaveResult Save(engine::graph::PipelineSet &profiles, const Admission &admit);
+		// See `graph::PlanReplacement` for which frames those are.
+		SaveResult Save(engine::graph::PipelineSet &profiles, const engine::graph::PipelineAdmission &admit);
 
 		// What the canvas nodes are in the last frame that was accepted, or null when
 		// it does not run.
@@ -193,6 +239,10 @@ namespace studio {
 		void Edited();
 		std::string TypesText() const;
 		bool HasBoundary() const;
+		void Replace(engine::graph::PipelineSet drafts);
+		bool SetParameters(
+			engine::graph::PipelineDocument document, std::span<const engine::graph::Renamed> renames
+		);
 		bool SetPorts(
 			bool input,
 			const std::vector<RenderPipelineBoundaryPort> &ports,
@@ -218,6 +268,7 @@ namespace studio {
 		engine::graph::PipelineSet Drafts;
 		engine::graph::PipelineDocument Current;
 		RenderPipelineNames Names;
+		RenderLayerCaptions Captions;
 		// The profile set as last seen or saved.
 		// arch-waiver ecs-copy: what to compare with to see that others changed it.
 		engine::graph::PipelineSet Published;
@@ -227,25 +278,9 @@ namespace studio {
 		std::vector<Snapshot> Future;
 
 		std::optional<RenderPipelineTrace> Traced;
+		std::vector<engine::graph::SubgraphInstance> Used;
 		bool Pending = false;
 		bool Held = false;
 		uint64_t Generations = 0;
 	};
-
-	namespace render_pipeline {
-
-		// Whether every frame a change to the set reaches can run, and every subgraph
-		// it edits expands. A frame that was edited has to run; one that only uses
-		// what was edited is let through when it did not run before either.
-		//
-		// @param refused The first document that stops the change.
-		// @param reason  Why it does.
-		bool AdmitsChange(
-			const engine::graph::PipelineSet &before,
-			const engine::graph::PipelineSet &after,
-			const RenderPipelineWorkspace::Admission &admit,
-			engine::core::Name &refused,
-			std::string &reason
-		);
-	}
 }

@@ -1,6 +1,6 @@
 #include "PartInternal.hpp"
 
-#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 #include <algorithm>
 #include <array>
@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -50,6 +51,60 @@ namespace engine::scene {
 		});
 		for (const auto &[child, frame] : inside)
 			part_detail::PlaceInstance(store, child, frame);
+		return true;
+	}
+
+	std::vector<ecs::Entity> HeldTogether(ecs::Store &store, ecs::Entity instance) {
+		if (!store.Has<Transform>(instance)) return {};
+		std::vector<ecs::Entity> moved{instance};
+		std::unordered_set<uint64_t> held{instance.Id};
+		const auto take = [&](ecs::Entity entity) {
+			if (store.Has<Transform>(entity) && held.insert(entity.Id).second) moved.push_back(entity);
+		};
+		store.EachDescendant(instance, take);
+
+		// What is held to it from outside. A chain of welds is found a link a round.
+		const auto along = [&](ecs::Entity a, ecs::Entity b) {
+			const bool first = held.contains(a.Id), second = held.contains(b.Id);
+			if (first != second && store.Has<Simulated>(first ? b : a)) take(first ? b : a);
+		};
+		for (size_t known = 0; known != moved.size();) {
+			known = moved.size();
+			store.Each<const WeldConstraint>([&](ecs::Entity, const WeldConstraint &weld) {
+				if (weld.Enabled) along(weld.Part0, weld.Part1);
+			});
+			store.Each<const JointInstance>([&](ecs::Entity, const JointInstance &weld) {
+				if (weld.Enabled) along(weld.Part0, weld.Part1);
+			});
+			store.Each<const CharacterLimb>([&](ecs::Entity limb, const CharacterLimb &row) {
+				if (held.contains(row.Root.Id)) take(limb);
+			});
+		}
+		return moved;
+	}
+
+	bool CutTo(ecs::Store &store, ecs::Entity instance, const core::CFrame &target) {
+		const auto &rotation = target.Rotation();
+		const float norm = glm::dot(rotation, rotation);
+		const core::Vector3 &place = target.Position;
+		const Transform *transform = store.Get<Transform>(instance);
+		if (transform == nullptr || !std::isfinite(place.X) || !std::isfinite(place.Y) ||
+			!std::isfinite(place.Z) || !(std::abs(norm - 1.0f) <= .001f))
+			return false;
+
+		const Pivot *pivot = store.Get<Pivot>(instance);
+		const core::CFrame placement = pivot == nullptr ? target : target * pivot->Offset.Inverse();
+		const core::CFrame carry = placement * transform->Frame.Inverse();
+		for (const ecs::Entity entity : HeldTogether(store, instance)) {
+			part_detail::PlaceInstance(
+				store, entity, entity == instance ? placement : carry * store.Get<Transform>(entity)->Frame
+			);
+			if (auto *previous = store.GetMutable<PreviousTransform>(entity))
+				previous->Frame = store.Get<Transform>(entity)->Frame;
+			if (!store.Has<Visual>(entity)) continue;
+			const auto *cut = store.Get<PlacementCut>(entity);
+			store.Set(entity, PlacementCut{cut == nullptr ? 1u : cut->Count + 1u});
+		}
 		return true;
 	}
 
@@ -105,7 +160,34 @@ namespace engine::scene {
 		return true;
 	}
 
-	float VolumeOf(const Collider &collider, const CollisionShapes *shapes) {
+	bool SetLocalReveal(ecs::Store &store, ecs::Entity instance, float share) {
+		const ecs::ClassId basePart = ecs::Classes::Find(core::Name("BasePart"));
+		if (!store.Alive(instance) || !basePart.IsValid() ||
+			!ecs::Classes::IsA(store.ClassOf(instance), basePart))
+			return false;
+		const LocalReveal *row = store.Get<LocalReveal>(instance);
+		if (share == 0.0f || !std::isfinite(share)) {
+			if (row != nullptr) store.Remove<LocalReveal>(instance);
+			return true;
+		}
+		share = std::clamp(share, -1.0f, 1.0f);
+		// What is drawn follows the row's arrival, so one that says 0 is made again.
+		if (row != nullptr && row->Share == 0.0f) {
+			store.Remove<LocalReveal>(instance);
+			row = nullptr;
+		}
+		if (row == nullptr)
+			store.Set(instance, LocalReveal{share});
+		else if (row->Share != share)
+			store.GetMutable<LocalReveal>(instance)->Share = share;
+		return true;
+	}
+
+	float VolumeOf(const Collider &collider) {
+		return VolumeOf(collider, ColliderShapes{}, ecs::NULL_ENTITY);
+	}
+
+	float VolumeOf(const Collider &collider, const ColliderShapes &shapes, ecs::Entity owner) {
 		// Half-extents, as everywhere else in this module - `InverseInertiaOf`
 		// reads the same field the same way.
 		const float x = std::max(collider.Extent.X, 0.0f);
@@ -130,8 +212,7 @@ namespace engine::scene {
 		case ShapeKind::Compound:
 			// The box of a bowl or a ring is mostly air, so a compound weighs
 			// what its hulls do.
-			if (const collision::CompoundHull *compound =
-					shapes == nullptr ? nullptr : shapes->FindCompound(collider.Geometry))
+			if (const collision::CompoundHull *compound = shapes.Of(owner, collider).Compound)
 				return compound->Mass.Volume;
 			return 8.0f * x * y * z;
 
@@ -151,11 +232,16 @@ namespace engine::scene {
 		return 0.0f;
 	}
 
+	float MassOf(const Collider &collider, const RigidBody &body, const PhysicsProperties *properties) {
+		return MassOf(collider, body, properties, ColliderShapes{}, ecs::NULL_ENTITY);
+	}
+
 	float MassOf(
 		const Collider &collider,
 		const RigidBody &body,
 		const PhysicsProperties *properties,
-		const CollisionShapes *shapes
+		const ColliderShapes &shapes,
+		ecs::Entity owner
 	) {
 		if (properties == nullptr || !properties->Custom) {
 			return std::max(body.Mass, 0.0f);
@@ -165,7 +251,7 @@ namespace engine::scene {
 		// weightless.** A part with no extent is a scene being built rather than
 		// a thing with no substance, and a mass of zero is what the solver reads
 		// as immovable - the opposite of what a density of nearly nothing means.
-		const float volume = VolumeOf(collider, shapes);
+		const float volume = VolumeOf(collider, shapes, owner);
 		if (!(volume > 0.0f) || !(properties->Density > 0.0f)) {
 			return std::max(body.Mass, 0.0f);
 		}

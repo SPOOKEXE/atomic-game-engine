@@ -12,6 +12,7 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/CellBake.hpp>
+#include <engine/game/CellProxies.hpp>
 #include <engine/game/CellStreamer.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -102,6 +103,16 @@ namespace cellstreaming_bench {
 			}
 	}
 
+	// Bakes every proxy, changed or not.
+	void BakeProxies(ecs::Store &store, game::CellProxyReport &report) {
+		game::CellProxyBaker baker(store, "Town", {}, {.All = true});
+		while (baker.Done() < baker.Total())
+			baker.Advance(64);
+		std::string error;
+		if (!baker.Finish(store, {}, error)) Refuse(error);
+		report = baker.Report();
+	}
+
 	// The town baked, its documents, and its bundles on a shelf that answers at
 	// once, so what is timed is the engine's work and not a disk.
 	struct Town {
@@ -110,6 +121,9 @@ namespace cellstreaming_bench {
 		game::CellBakeReport Report;
 		std::string Whole;
 		std::string Partitioned;
+		// The partitioned document with a baked proxy for every cell and block.
+		std::string StandIns;
+		game::CellProxyReport Proxies;
 		std::map<std::string, const game::BakedCell *, std::less<>> Shelf;
 		std::map<uint64_t, const game::BakedCell *> Open;
 		uint64_t Next = 1;
@@ -140,6 +154,8 @@ namespace cellstreaming_bench {
 			const size_t most = std::numeric_limits<size_t>::max();
 			Partitioned = game::WriteWorldDocument(Universe, Id, error, nullptr, most, true);
 			Whole = game::WriteWorldDocument(Universe, Id, error, nullptr, most, false);
+			Universe.Enter(Id, [&](ecs::Store &store) { BakeProxies(store, Proxies); });
+			StandIns = game::WriteWorldDocument(Universe, Id, error, nullptr, most, true);
 			Source = {
 				[this](std::string_view name) { return Shelf.contains(name); },
 				[this](std::string_view name) {
@@ -159,7 +175,7 @@ namespace cellstreaming_bench {
 			std::cout << "detail\tcell-streaming\tcells=" << Report.Cells.size()
 					  << "\tinstances=" << Report.Instances << "\twhole_bytes=" << Whole.size()
 					  << "\tpartitioned_bytes=" << Partitioned.size() << "\tbundle_bytes=" << Report.Bytes
-					  << '\n';
+					  << "\tproxies=" << Proxies.Baked.size() << "\tproxy_bytes=" << Proxies.Bytes << '\n';
 		}
 	};
 
@@ -184,7 +200,7 @@ namespace cellstreaming_bench {
 	}
 
 	// A client holding the always-loaded part, with an eye to move about.
-	struct Walker {
+	template <bool STAND_INS> struct Walker {
 		Town &Home = TownOf();
 		world::Universe Universe;
 		world::WorldId Id;
@@ -192,12 +208,13 @@ namespace cellstreaming_bench {
 		uint64_t Steps = 0;
 
 		Walker() {
-			Id = Read(Universe, Home.Partitioned);
+			Id = Read(Universe, STAND_INS ? Home.StandIns : Home.Partitioned);
 			Universe.Enter(Id, [&](ecs::Store &store) {
 				store.RemoveResource<game::CellPartition>();
 				const Entity service = scene::WorldStreamingServiceOf(store);
 				auto settings = *store.Get<scene::StreamingSettings>(service);
 				settings.SceneryFromBundles = true;
+				settings.FarPlaceholderRange = 384.0f;
 				store.Set(service, settings);
 				store.SetAdoptOnly(true);
 			});
@@ -262,6 +279,25 @@ BENCH_PER_ITEM("BakeCells · 1,024 cells", CELLS) {
 	});
 }
 
+BENCH_PER_ITEM("CellProxyBaker · 1,024 cells", CELLS) {
+	Town &town = TownOf();
+	town.Universe.Enter(town.Id, [](ecs::Store &store) {
+		game::CellProxyBaker baker(store, "Town", {}, {.All = true});
+		while (baker.Done() < baker.Total())
+			baker.Advance(64);
+		Consume(baker.Report().Bytes);
+	});
+}
+
+BENCH_PER_ITEM("CellProxyBaker · 1,024 cells · nothing changed", CELLS) {
+	Town &town = TownOf();
+	town.Universe.Enter(town.Id, [](ecs::Store &store) {
+		game::CellProxyBaker baker(store, "Town", {});
+		if (baker.Total() != 0) Refuse("a proxy was out of date");
+		Consume(baker.Report().Unchanged);
+	});
+}
+
 BENCH_PER_ITEM("Save · 17k instances · whole", INSTANCES) {
 	Town &town = TownOf();
 	std::string error;
@@ -314,13 +350,25 @@ BENCH_PER_ITEM("PrepareCell · 64 cells · lanes", 64) {
 }
 
 BENCH("CellStreamer::Tick · standing · 1,024 cells declared", 64) {
-	Walker &walker = KeptUntilExit<Walker>();
+	Walker<false> &walker = KeptUntilExit<Walker<false>>();
 	for (int tick = 0; tick < 64; tick++)
 		walker.Look(0.0f);
 }
 
 BENCH("CellStreamer::Tick · walking a metre a tick", 64) {
-	Walker &walker = KeptUntilExit<Walker>();
+	Walker<false> &walker = KeptUntilExit<Walker<false>>();
+	for (int tick = 0; tick < 64; tick++)
+		walker.Look(1.0f);
+}
+
+BENCH("CellStreamer::Tick · standing · 1,024 cells with proxies", 64) {
+	Walker<true> &walker = KeptUntilExit<Walker<true>>();
+	for (int tick = 0; tick < 64; tick++)
+		walker.Look(0.0f);
+}
+
+BENCH("CellStreamer::Tick · walking a metre a tick with proxies", 64) {
+	Walker<true> &walker = KeptUntilExit<Walker<true>>();
 	for (int tick = 0; tick < 64; tick++)
 		walker.Look(1.0f);
 }

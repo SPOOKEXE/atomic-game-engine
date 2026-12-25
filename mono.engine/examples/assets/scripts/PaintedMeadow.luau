@@ -1,0 +1,257 @@
+--!strict
+-- A hill meadow painted by hand: one red mask says where plants may grow, and the
+-- climate of each spot says which.
+--
+-- `Workspace.PaintedMeadow` is the hill. The script paints the mask `Vegetation`
+-- on it in wide strokes, erases a winding path and an outcrop, and puts one
+-- `VegetationLayer` over it. The far side of the hill stays unpainted and bare.
+-- Nothing says "flowers here": the hill is warm and dry on its sunny
+-- side and cool and damp in the dip behind it, so grass turns from straw to
+-- green to moss on the way across, and flowers gather in patches between.
+--
+-- Try it while it runs:
+--
+--   * Click the ground to paint, or hold Shift and click to erase. Only the ground
+--     under the brush grows again.
+--   * Walk through it, or watch who does: grass and flowers bend away and rise
+--     again behind. `BendStrength` on `Workspace.Meadow` says how far.
+--   * Set `ShowMask` on the hill to see the paint in red.
+--   * Change `Temperature`, `Season` or `Density` on `Workspace.Meadow`.
+--
+-- Run it: `client --script PaintedMeadow.luau`
+
+local masks = game:GetService("MaskService")
+local vegetation = game:GetService("VegetationService")
+local Lighting = game:GetService("Lighting")
+
+local MASK = "Vegetation"
+local SIDE = 120
+local CELLS = 120
+local UP = Vector3.new(0, 1, 0)
+
+Lighting.ClockTime = 15.5
+Lighting.GeographicLatitude = 48
+Lighting.Brightness = 1.4
+Lighting.OutdoorAmbient = Color3.fromRGB(172, 184, 198)
+-- Light off the ground, for what faces down.
+Lighting.Ambient = Color3.fromRGB(84, 88, 78)
+
+local haze = Instance.new("FogEffect")
+haze.Name = "Meadow Haze"
+haze.Enabled = true
+haze.Color = Color3.fromRGB(186, 204, 222)
+haze.Start = 60
+haze.End = 420
+haze.Parent = Lighting
+
+local sky = Instance.new("SkyboxCompute")
+sky.Name = "Meadow Sky"
+sky.Shader = Enum.SkyboxComputeShader.Gradient
+sky.SunSize = 0.04
+sky.Parent = Lighting
+
+local air = Instance.new("AtmosphereProcedural")
+air.Name = "Meadow Air"
+air.Density = 0.2
+air.Haze = 0.7
+air.Samples = 12
+air.Parent = Lighting
+
+-- --- the hill ----------------------------------------------------------------
+
+local function Height(x: number, z: number): number
+	local crown = 15 * math.exp(-((x + 8) ^ 2 + (z + 12) ^ 2) / 1100)
+	local shoulder = 6 * math.exp(-((x - 34) ^ 2 + (z + 30) ^ 2) / 500)
+	local dip = -3.5 * math.exp(-((x - 26) ^ 2 + (z - 18) ^ 2) / 260)
+	return crown + shoulder + dip + 0.7 * math.noise(x * 0.06, 3.5, z * 0.06)
+end
+
+local function NormalAt(x: number, z: number): Vector3
+	local reach = 0.2
+	return Vector3.new(
+		Height(x - reach, z) - Height(x + reach, z),
+		2 * reach,
+		Height(x, z - reach) - Height(x, z + reach)
+	).Unit
+end
+
+local mesh = Instance.new("EditableMesh")
+mesh.Name = "HillMesh"
+mesh.Parent = workspace
+
+local ids: { number } = {}
+local places: { Vector3 } = {}
+local low: number, high: number = math.huge, -math.huge
+for row = 0, CELLS do
+	for column = 0, CELLS do
+		local x, z = (column / CELLS - 0.5) * SIDE, (row / CELLS - 0.5) * SIDE
+		local place = Vector3.new(x, Height(x, z), z)
+		low = math.min(low, place.Y)
+		high = math.max(high, place.Y)
+		table.insert(places, place)
+	end
+end
+for _, place in places do
+	table.insert(ids, mesh:AddVertex(place, NormalAt(place.X, place.Z)))
+end
+for row = 0, CELLS - 1 do
+	for column = 1, CELLS do
+		local at = row * (CELLS + 1) + column
+		local below = at + CELLS + 1
+		mesh:AddTriangle(ids[at], ids[below], ids[at + 1])
+		mesh:AddTriangle(ids[at + 1], ids[below], ids[below + 1])
+	end
+end
+
+-- The mesh is fitted to the part's size with its middle on the part, drawn and
+-- solid alike, so a part of the mesh's own size in the middle of it leaves every
+-- vertex where it was made.
+local hill = Instance.new("MeshPart")
+hill.Name = "PaintedMeadow"
+hill.Anchored = true
+hill.Size = Vector3.new(SIDE, high - low, SIDE)
+hill.Position = Vector3.new(0, (low + high) / 2, 0)
+hill.MeshId = mesh.ContentId
+-- People and the brush meet the slope and not the box round it.
+hill.CollisionShape = Enum.ShapeKind.Mesh
+hill.CollisionGeometry = mesh.ContentId
+hill.Parent = workspace
+
+-- --- the paint ---------------------------------------------------------------
+
+masks:SetMaskColor(MASK, Color3.new(1, 0, 0))
+
+-- Overlapping strokes along the hill, as a person would lay them, with an edge
+-- that wanders because each stroke ends somewhere else.
+for lane = 0, 11 do
+	local x = -SIDE / 2 + lane * 7
+	local stroke: { Vector3 } = {}
+	local reach = 0.5 - 0.04 * (1 + math.sin(lane * 1.9))
+	for step = 0, 40 do
+		local z = SIDE * reach * (1 - step / 20)
+		local sway = x + 1.6 * math.sin(z * 0.11 + lane)
+		table.insert(stroke, Vector3.new(sway, Height(sway, z), z))
+	end
+	masks:PaintStroke(hill, stroke, 5.5, 1, MASK, { Hardness = 0.7 })
+end
+
+local path: { Vector3 } = {}
+for step = 0, 90 do
+	local z = SIDE * (0.5 - step / 90)
+	local x = 11 * math.sin(z * 0.075) + 15 + 5 * math.sin(z * 0.19)
+	table.insert(path, Vector3.new(x, Height(x, z), z))
+end
+masks:PaintStroke(hill, path, 1.7, 1, MASK, { Erase = true, Hardness = 0.55 })
+masks:Erase(hill, Vector3.new(-12, Height(-12, 14), 14), 4, 1, MASK, { Hardness = 0.5 })
+
+-- --- what grows --------------------------------------------------------------
+
+local layer = Instance.new("VegetationLayer")
+layer.Name = "Meadow"
+layer.Mask = MASK
+layer.Biome = "Meadow"
+layer.Seed = 11
+layer.Temperature = 15
+layer.TemperatureVariation = 9
+layer.Moisture = 0.56
+layer.MoistureVariation = 0.32
+layer.ClimateScale = 70
+layer.ViewDistance = 150
+layer.GroundDistance = 72
+layer.Parent = workspace
+
+-- The ground takes the colour its plants have, and earth where nobody painted.
+local EARTH = Color3.fromRGB(104, 84, 62)
+local RED = masks:GetMaskColor(MASK)
+
+local function Colour()
+	local weights = masks:SamplePoints(hill, MASK, places, UP)
+	local shown = hill:GetAttribute("ShowMask") == true
+	for index, id in ids do
+		local place = places[index]
+		local weight = buffer.readf32(weights, (index - 1) * 4)
+		local grown = vegetation:GetGroundColor(layer, place, NormalAt(place.X, place.Z)):Lerp(EARTH, 0.35)
+		mesh:SetVertexColor(id, EARTH:Lerp(if shown then RED else grown, weight))
+	end
+end
+hill:SetAttribute("ShowMask", false)
+hill:GetAttributeChangedSignal("ShowMask"):Connect(Colour)
+Colour()
+
+for index = 1, 5 do
+	local rock = Instance.new("Part")
+	rock.Name = "Rock"
+	rock.Shape = Enum.PartType.Ball
+	rock.Anchored = true
+	local turn, size = index * 2.4, 1.1 + (index % 3) * 0.7
+	local x, z = -12 + math.cos(turn) * index * 0.5, 14 + math.sin(turn) * index * 0.5
+	rock.Size = UP * size * 0.8 + Vector3.new(size * 1.3, 0, size)
+	rock.CFrame = CFrame.new(x, Height(x, z) + size * 0.15, z) * CFrame.Angles(index, turn, index * 0.7)
+	rock.Color = Color3.fromRGB(126, 122, 116)
+	rock.Parent = workspace
+end
+
+-- Somebody out for a walk, in a ring over the near slope.
+local RING = Vector3.new(8, 0, 26)
+local REACH = 7
+-- The slope is solid once its mesh has been read, a tick after it was made.
+task.delay(0.5, function()
+	local start = RING + Vector3.new(REACH, 0, 0)
+	local walker = game:GetService("CharacterService"):CreateCharacter({
+		Name = "Walker",
+		CFrame = CFrame.new(start + UP * (Height(start.X, start.Z) + 0.3)),
+	})
+	local humanoid = walker and walker:FindFirstChildOfClass("Humanoid") :: Humanoid?
+	local root = humanoid and humanoid.RootPart :: BasePart?
+	if humanoid == nil or root == nil then
+		return
+	end
+	humanoid.WalkSpeed = 4
+	game:GetService("RunService").Heartbeat:Connect(function()
+		local out = root.Position - RING
+		local radius = Vector3.new(out.X, 0, out.Z)
+		local along = radius.Unit:Cross(UP)
+		humanoid:Move((along + radius.Unit * (REACH - radius.Magnitude) * 0.5).Unit)
+	end)
+end)
+
+local UserInputService = game:GetService("UserInputService")
+UserInputService.InputBegan:Connect(function(input, handled)
+	local camera = workspace.CurrentCamera
+	if handled or camera == nil or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+		return
+	end
+	local at = UserInputService:GetMouseLocation()
+	local ray = camera:ViewportPointToRay(at.X, at.Y)
+	local hit = workspace:Raycast(ray.Origin, ray.Direction * 200)
+	if hit == nil or hit.Instance ~= (hill :: Instance) then
+		return
+	end
+	local erase = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+	masks:Paint(hill, hit.Position, 4, 1, MASK, { Erase = erase, Hardness = 0.6 })
+	Colour()
+end)
+
+vegetation.LayerGrown:Connect(function(event)
+	if event.Layer ~= (layer :: Instance) then
+		return
+	end
+	local stats = vegetation:GetStats(layer)
+	print(
+		string.format(
+			"meadow: %d ground plants, %d triangles, %.1f MB",
+			stats.GroundPlants,
+			stats.Triangles,
+			(stats.MeshBytes + stats.PlantBytes) / 1048576
+		)
+	)
+end)
+
+-- The view before there is a character to follow.
+local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
+local shot = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")
+if shot then
+	shot:SetAttribute("Name", "PaintedMeadow Camera")
+	shot:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(26, 7.5, 47), Vector3.new(-4, 9, -10)))
+	shot:SetAttribute("FieldOfView", 58)
+end

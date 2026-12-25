@@ -98,6 +98,17 @@ namespace engine::scene {
 		core::CFrame Frame;
 	};
 
+	// On something `CutTo` put elsewhere: a view keeps nothing of what it was before.
+	//
+	// `PreviousTransform` says where a drawing between two ticks starts from. A view
+	// that blurs or gathers frames also remembers where it drew a thing last, and that
+	// place says nothing after a cut. Optional, so what is never cut costs nothing.
+	// Never sent: each machine draws its own frames.
+	struct PlacementCut {
+		// How many cuts there were. Another count than last frame's is one.
+		uint32_t Count = 0;
+	};
+
 	// That this body went through a wormhole, and how far the crossing turned it.
 	//
 	// **A record rather than a movement, and the difference is which machine
@@ -407,6 +418,12 @@ namespace engine::scene {
 		// 4 of the root `AGENTS.md` says anything crossing a boundary is
 		// identified by its string. Whoever loads content resolves it once,
 		// into `scene::CollisionShapes`.
+		//
+		// **Placed as the part draws its mesh.** The shape gets the centre and the
+		// stretch of the part's `Visual::Mesh`, so what is hit is what is seen at
+		// any size. A simpler mesh named here is authored over the drawn one, in
+		// its space. A part that draws no mesh keeps the shape as authored. See
+		// `scene::FittedShapes`.
 		//
 		// **A name nothing has baked collides as the part's bound**, which is
 		// the fallback `physics` applies and is stated here because it is the
@@ -736,6 +753,19 @@ namespace engine::scene {
 		float Value = 0.0f;
 	};
 
+	// On a part whose `Visible` is off: this machine draws it all the same.
+	//
+	// What stands in for something that is not loaded is hidden in the world and
+	// shown by whichever viewer needs it. Optional, so a part nobody reveals costs
+	// nothing. Never saved or sent, and written through `scene::SetLocalReveal`.
+	struct LocalReveal {
+		// How much of it is drawn: 1 is all of it, and less leaves pixels out in a
+		// fixed pattern, so it stays opaque and needs no sorting. Below 0 draws the
+		// pixels the positive share would leave: `s` and `s - 1` cover each pixel
+		// once between them.
+		float Share = 1.0f;
+	};
+
 	// The text a `StringValue` or a `LocalizationTable` carries.
 	//
 	// One component serves both because both are instances whose whole content
@@ -909,6 +939,23 @@ namespace engine::scene {
 		Scriptable = 6,
 	};
 
+	// How a camera flattens the world onto its image.
+	//
+	// An isometric or top-down picture is `Orthographic` seen from the matching
+	// angle, so it needs no mode of its own.
+	//
+	// @since v0.28
+	enum class CameraProjection : uint8_t {
+		// Far things are smaller. `FieldOfView` sets how much is seen.
+		Perspective = 0,
+		// Everything keeps its size at any distance. `OrthographicSize` sets how much
+		// is seen.
+		Orthographic = 1,
+		// Orthographic, with depth drawn as a slant: the front of a thing keeps its
+		// true shape and its sides lean away. The `Oblique` fields set the slant.
+		Oblique = 2,
+	};
+
 	// A point of view on a world.
 	//
 	// **A component, and there may be several** - a spectator, a cutscene, a
@@ -953,6 +1000,31 @@ namespace engine::scene {
 
 		// Explicit padding, so a snapshot carries no unwritten bytes.
 		uint8_t Reserved[3] = {};
+
+		// Instances this camera draws, by tag, and instances it leaves out. No shown
+		// tags means every instance; a hidden tag wins. See `CameraDraws`.
+		//@{
+		TagBits ShowTags = 0;
+		TagBits HideTags = 0;
+		//@}
+
+		// Height of the image in metres, for the projections without a vanishing point.
+		float OrthographicSize = 20.0f;
+
+		// The slant of `Oblique`: the way depth leans on the image in radians from its
+		// right edge, how long a metre of depth is drawn, and how far ahead of the
+		// camera nothing leans at all.
+		//@{
+		float ObliqueAngleRadians = 0.78539816f; // 45 degrees
+		float ObliqueDepth = 0.5f;
+		float ObliqueDistance = 20.0f;
+		//@}
+
+		// How the world is flattened.
+		CameraProjection Projection = CameraProjection::Perspective;
+
+		// Explicit padding, as above.
+		uint8_t ReservedLens[7] = {};
 	};
 
 	// A camera's authored follow target. Automatic cameras follow the local

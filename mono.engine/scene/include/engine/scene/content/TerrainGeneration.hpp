@@ -11,9 +11,9 @@
 // and replication never sends them: each machine derives the same ground from
 // the replicated recipe instead.
 //
-// `Terrain::Generator` names a height function registered here. Three ship
-// built in (`Flat`, `Hills`, `Ridges`); a game may register more before its
-// worlds tick. An unregistered name generates nothing, like an invalid one.
+// `Terrain::Generator` names a height function registered here. Four ship
+// built in (`Flat`, `Hills`, `Ridges`, `Island`); a game may register more before
+// its worlds tick. An unregistered name generates nothing, like an invalid one.
 //
 // @tier L7 · shared
 
@@ -41,10 +41,17 @@ namespace engine::scene {
 	//
 	// @param name     What `Terrain::Generator` spells.
 	// @param function The height function; null removes the entry.
-	void RegisterTerrainGenerator(core::Name name, TerrainHeightFunction function);
+	// @param island   Whether it is a land round the world's zero with sea, below zero,
+	//                 all about it inside `RIVER_LAND`. Only such a land has rivers. It
+	//                 must then give the same bits on every machine: no `sin`, `exp` or
+	//                 `pow`, and no product fused with a sum.
+	void RegisterTerrainGenerator(core::Name name, TerrainHeightFunction function, bool island = false);
 
 	// The height function `name` selects, or null when none is registered.
 	TerrainHeightFunction FindTerrainGenerator(core::Name name);
+
+	// Whether `name` was registered as an island.
+	bool IsIslandGenerator(core::Name name);
 
 	// Most chunks one tick builds. Fixed rather than timed, so the set of chunks
 	// present after tick N is the same on every machine.
@@ -95,8 +102,9 @@ namespace engine::scene {
 	// horizontal plane is wanted; a present chunk is kept until it is half a
 	// chunk further than that, so a viewer on a border does not rebuild it every
 	// tick. Missing chunks are built nearest first, at most `maxBuilds` per
-	// call. When the recipe does not `GeneratesGround`, or names no registered
-	// generator, every chunk is removed and nothing is built.
+	// call. Smooth ground costs two of them for a square and one more for each
+	// height of 32 voxels somebody edited there. When the recipe does not `GeneratesGround`, or names no
+	// registered generator, every chunk is removed and nothing is built.
 	//
 	// @param store     The world.
 	// @param maxBuilds Most chunks built by this call.

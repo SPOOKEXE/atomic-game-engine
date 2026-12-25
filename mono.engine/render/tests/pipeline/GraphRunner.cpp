@@ -147,13 +147,19 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "local-shadows@0",
 				   "surface-capture@0",
 				   "gbuffer@0",
+				   "terrain@0",
 				   "foliage@0",
+				   "impostors@0",
+				   "particle-meshes@0",
 				   "depth-linearise@0",
+				   "decals@0",
 				   "ssao@0",
 				   "ssao-upsample@0",
 				   "deferred-lighting@0",
 				   "screen-space-reflections@0",
 				   "lighting-passes@0",
+				   "water-simulate@0",
+				   "water-surface@0",
 				   "sky@0",
 				   "weather-integrate@0",
 				   "weather-history@0",
@@ -162,6 +168,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "mirror-overlay@0",
 				   "transparent@0",
 				   "highlights@0",
+				   "water-underwater@0",
 				   "transparent-passes@0",
 				   "wormholes@0",
 				   "shader-lenses@0",
@@ -176,7 +183,7 @@ TEST_CASE("the default graph is dispatched in authored order", "[render][graph]"
 				   "output-image",
 			   }
 	);
-	CHECK(runner.Submitted() == 48);
+	CHECK(runner.Submitted() == 55);
 	CHECK_FALSE(runner.Unhandled().IsValid());
 }
 

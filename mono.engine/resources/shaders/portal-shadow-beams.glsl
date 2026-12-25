@@ -1,4 +1,4 @@
-// The far sun cascade, read from the shared shadow atlas.
+// The sun's wide maps, read from the shared shadow atlas.
 //
 // The caller selects its sampler slot because forward materials and deferred
 // lighting use different material layouts. The `Beams` block keeps its layout
@@ -9,11 +9,18 @@
 	#error "PORTAL_BEAM_SAMPLER_BINDING must name the portal beam sampler slot"
 #endif
 
+// A compute shader names its own sets.
+#ifndef PORTAL_BEAM_SAMPLER_SET
+	#define PORTAL_BEAM_SAMPLER_SET 2
+	#define PORTAL_BEAM_UNIFORM_SET 3
+	#define PORTAL_BEAM_UNIFORM_BINDING 2
+#endif
+
 #define MAX_BEAMS 6
 
-layout(set = 2, binding = PORTAL_BEAM_SAMPLER_BINDING) uniform sampler2D beamMap;
+layout(set = PORTAL_BEAM_SAMPLER_SET, binding = PORTAL_BEAM_SAMPLER_BINDING) uniform sampler2D beamMap;
 
-layout(set = 3, binding = 2) uniform Beams {
+layout(set = PORTAL_BEAM_UNIFORM_SET, binding = PORTAL_BEAM_UNIFORM_BINDING) uniform Beams {
 	mat4 Light[MAX_BEAMS];
 	mat4 Back[MAX_BEAMS];
 	// xyz the near pane normal, w its offset along that normal.
@@ -26,24 +33,50 @@ layout(set = 3, binding = 2) uniform Beams {
 	mat4 SunFar;
 	// xy the atlas scale, zw the atlas offset.
 	vec4 SunFarRegion;
-	// x 1 while the cascade is live. y one far-map texel in its own 0..1.
+	// x 1 while the cascade is live. y one texel of a wide map in its own 0..1.
+	// z 1 while the middle map is live.
 	vec4 SunCascade;
+	// The middle map, and where it sits like `SunFarRegion`.
+	mat4 SunMiddle;
+	vec4 SunMiddleRegion;
 } beams;
 
 #include "sun-cascade-coverage.glsl"
+#include "sun-margin.glsl"
 
-// The sun's visibility once the far cascade is folded in.
+// What one of the wide maps says of a receiver, 1 where it does not reach.
 //
-// While the cascade is live the world's own map is the near cascade, fitted to
-// a cube around the eye. A receiver outside it reads the whole-world far map
-// instead, with a short blend across the near map's edge. Without a cascade the
-// near answer is the whole answer.
+// Four reads side by side blend three texels each way. A texel is a metre and more, and
+// meets a crown of small leaves at one point: of four texels the shade would be patches of
+// chance, which show where the near map takes over.
+//
+// @param normal The receiver's, of either side.
+float SunWideLit(mat4 light, vec4 region, vec3 world, vec3 normal) {
+	vec3 projected = (light * vec4(world, 1.0)).xyz;
+	if (any(greaterThan(abs(projected.xy), vec2(1.0))) || projected.z > 1.0) return 1.0;
+	float texel = beams.SunCascade.y;
+	vec3 at = SunReceiver(light, projected, normal, texel);
+	vec3 facing = SunFacing(light, normal);
+	float lit = 0.0;
+	for (int index = 0; index < 4; index++) {
+		vec2 aside = vec2((index & 1) == 0 ? -0.5 : 0.5, (index & 2) == 0 ? -0.5 : 0.5);
+		lit += SunTexelsLit(beamMap, region, at, facing, texel, aside);
+	}
+	return lit * 0.25;
+}
+
+// The sun's visibility once the wide maps are folded in.
+//
+// While the cascade is live the world's own map is the near one, fitted to a cube
+// around the eye. A receiver outside it reads the middle map, and outside that the
+// whole-world far map, with a short blend across each edge. Without a cascade the near
+// answer is the whole answer, and a world with fine enough a far map has no middle one.
 //
 // @param nearVisibility What the near map answered, 1 outside it.
 // @param nearProjected  The receiver in the near map's clip space.
 // @param world          The receiver.
-// @param slope          1 - N.L, for the same bias the near lookup uses.
-float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, float slope) {
+// @param normal         Its normal, of either side.
+float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, vec3 normal) {
 	if (beams.SunCascade.x < 0.5) {
 		return nearVisibility;
 	}
@@ -51,25 +84,14 @@ float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, float slo
 	if (coverage >= 1.0) {
 		return nearVisibility;
 	}
-
-	vec4 lightPosition = beams.SunFar * vec4(world, 1.0);
-	vec3 projected = lightPosition.xyz / max(lightPosition.w, 1e-6);
-	vec2 uv = vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
-	float far = 1.0;
-	if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0 && projected.z <= 1.0) {
-		float bias = 0.0015 + 0.0045 * slope;
-		float texel = beams.SunCascade.y;
-		// Taps stay inside the cascade's own block.
-		vec2 lowest = vec2(texel);
-		vec2 highest = vec2(1.0 - texel);
-		float lit = 0.0;
-		for (int index = 0; index < 4; index++) {
-			vec2 offset = vec2((index & 1) == 0 ? -0.5 : 0.5, (index & 2) == 0 ? -0.5 : 0.5) * texel;
-			vec2 tap = clamp(uv + offset, lowest, highest);
-			float closest = texture(beamMap, tap * beams.SunFarRegion.xy + beams.SunFarRegion.zw).r;
-			lit += (projected.z - bias) <= closest ? 1.0 : 0.0;
-		}
-		far = lit * 0.25;
+	float middle = 1.0, held = 0.0;
+	if (beams.SunCascade.z > 0.5) {
+		vec3 projected = (beams.SunMiddle * vec4(world, 1.0)).xyz;
+		held = SunNearCoverage(projected);
+		if (held > 0.0) middle = SunWideLit(beams.SunMiddle, beams.SunMiddleRegion, world, normal);
 	}
-	return mix(far, nearVisibility, coverage);
+	float beyond = middle;
+	if (held < 1.0)
+		beyond = mix(SunWideLit(beams.SunFar, beams.SunFarRegion, world, normal), middle, held);
+	return mix(beyond, nearVisibility, coverage);
 }

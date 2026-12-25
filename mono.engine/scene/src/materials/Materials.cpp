@@ -144,33 +144,6 @@ namespace engine::scene {
 			body(&Row::Thickness, &Ref::Thickness, &Maps::Thickness);
 		}
 
-		// What one `Material` gives: only the derived fields are read. The default
-		// is a part wearing none.
-		SurfaceAppearance
-		LookOf(const ecs::Store &store, const MaterialCatalogue *catalogue, ecs::Entity entity) {
-			const MaterialRef &material = *store.Get<MaterialRef>(entity);
-			const MaterialMaps asset =
-				catalogue == nullptr ? MaterialMaps{} : catalogue->Find(material.Asset);
-			const MaterialRef unset;
-			SurfaceAppearance look;
-			look.Dressed = true;
-			EachMap([&](auto row, auto own, auto shared) {
-				look.*row = material.*own == unset.*own ? asset.*shared : material.*own;
-			});
-			look.Shader = material.Shader.IsValid() ? material.Shader : asset.Shader;
-			look.Effect = ContentEffectOf(store, entity);
-			look.SharedTexture0 =
-				material.MaterialTexture0.IsValid() ? material.MaterialTexture0 : asset.Texture0;
-			look.SharedTexture1 =
-				material.MaterialTexture1.IsValid() ? material.MaterialTexture1 : asset.Texture1;
-			for (size_t index = 0; index < asset.Parameters.size(); ++index)
-				look.SharedParameters[index] = (material.ParameterMask >> index & 1u) != 0
-												   ? material.Parameters[index]
-												   : asset.Parameters[index];
-			look.SharedParameterMask = static_cast<uint16_t>(material.ParameterMask | asset.ParameterMask);
-			return look;
-		}
-
 		bool SameLook(const SurfaceAppearance &row, const SurfaceAppearance &look) {
 			bool same = row.Dressed == look.Dressed && row.Shader == look.Shader &&
 						row.Effect == look.Effect && row.SharedTexture0 == look.SharedTexture0 &&
@@ -210,7 +183,6 @@ namespace engine::scene {
 		}
 
 		size_t ResolveBaseMaterials(ecs::Store &store) {
-			const MaterialCatalogue *known = store.Resource<MaterialCatalogue>();
 			const LayeredShaders *layered = store.Resource<LayeredShaders>();
 			size_t worn = 0;
 
@@ -223,7 +195,7 @@ namespace engine::scene {
 					if (look == nullptr || binding.Material != last) {
 						if (store.Get<MaterialRef>(binding.Material) == nullptr) return;
 						const auto [held, added] = looks.try_emplace(binding.Material.Id);
-						if (added) held->second = LookOf(store, known, binding.Material);
+						if (added) held->second = MaterialLook(store, binding.Material);
 						last = binding.Material;
 						look = &held->second;
 					}
@@ -240,7 +212,7 @@ namespace engine::scene {
 				const SurfaceAppearance *row = store.Get<SurfaceAppearance>(part);
 				if (row == nullptr || MaterialOf(store, part) != entity) return;
 				worn++;
-				Wear(store, layered, part, *row, LookOf(store, known, entity));
+				Wear(store, layered, part, *row, MaterialLook(store, entity));
 			});
 
 			// More dressed rows than parts wearing something means some stopped.
@@ -295,13 +267,39 @@ namespace engine::scene {
 		}
 	}
 
+	SurfaceAppearance MaterialLook(const ecs::Store &store, ecs::Entity entity) {
+		const MaterialRef *held = store.Get<MaterialRef>(entity);
+		if (held == nullptr) return {};
+		const MaterialRef &material = *held;
+		const MaterialCatalogue *catalogue = store.Resource<MaterialCatalogue>();
+		const MaterialMaps asset = catalogue == nullptr ? MaterialMaps{} : catalogue->Find(material.Asset);
+		const MaterialRef unset;
+		SurfaceAppearance look;
+		look.Dressed = true;
+		EachMap([&](auto row, auto own, auto shared) {
+			look.*row = material.*own == unset.*own ? asset.*shared : material.*own;
+		});
+		look.Shader = material.Shader.IsValid() ? material.Shader : asset.Shader;
+		look.Effect = ContentEffectOf(store, entity);
+		look.SharedTexture0 =
+			material.MaterialTexture0.IsValid() ? material.MaterialTexture0 : asset.Texture0;
+		look.SharedTexture1 =
+			material.MaterialTexture1.IsValid() ? material.MaterialTexture1 : asset.Texture1;
+		for (size_t index = 0; index < asset.Parameters.size(); ++index)
+			look.SharedParameters[index] = (material.ParameterMask >> index & 1u) != 0
+											   ? material.Parameters[index]
+											   : asset.Parameters[index];
+		look.SharedParameterMask = static_cast<uint16_t>(material.ParameterMask | asset.ParameterMask);
+		return look;
+	}
+
 	SurfaceAppearance ResolvedAppearance(const ecs::Store &store, ecs::Entity part) {
 		const SurfaceAppearance *row = store.Get<SurfaceAppearance>(part);
 		if (row == nullptr) return {};
 		SurfaceAppearance out = *row;
 		const ecs::Entity material = MaterialOf(store, part);
 		if (material != ecs::NULL_ENTITY)
-			CopyLook(out, LookOf(store, store.Resource<MaterialCatalogue>(), material));
+			CopyLook(out, MaterialLook(store, material));
 		else if (row->Dressed)
 			CopyLook(out, {});
 		return out;

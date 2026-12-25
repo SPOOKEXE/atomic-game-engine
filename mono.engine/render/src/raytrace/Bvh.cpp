@@ -1,6 +1,8 @@
 
 #include "raytrace/Bvh.hpp"
 
+#include <engine/core/math/Four.hpp>
+
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 
@@ -8,15 +10,83 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <numeric>
 #include <utility>
 
 namespace engine::render {
 	namespace {
+		using core::Four;
+
 		constexpr int BINS = 12;
 
-		int BinOf(float centre, float low, float high) {
-			return std::min(BINS - 1, int((centre - low) / (high - low) * float(BINS)));
+		// A box grown four floats at a time. The fourth lane means nothing.
+		struct Bounds {
+			Four Low = Four::Of(std::numeric_limits<float>::infinity());
+			Four High = Four::Of(-std::numeric_limits<float>::infinity());
+
+			void Grow(Four low, Four high) {
+				Low = Four::Lower(low, Low);
+				High = Four::Higher(high, High);
+			}
+		};
+
+		// `BvhBox::Area` of three boxes at once, in the first three lanes.
+		Four Areas(const Bounds &a, const Bounds &b, const Bounds &c) {
+			const Four zero = Four::Of(0.0f);
+			Four x = Four::Higher(zero, a.High - a.Low), y = Four::Higher(zero, b.High - b.Low),
+				 z = Four::Higher(zero, c.High - c.Low), none = zero;
+			Four::Transpose(x, y, z, none);
+			return Four::Of(2.0f) * (x * y + y * z + z * x);
+		}
+
+		// The bins of one node's items along all three axes, and what each holds.
+		struct Bins {
+			std::array<std::array<Bounds, 3>, BINS> Boxes;
+			std::array<std::array<uint32_t, 4>, BINS> Counts{};
+		};
+
+		Four Floats(const std::array<uint32_t, 4> &counts) {
+			return Four::From(float(counts[0]), float(counts[1]), float(counts[2]), 0.0f);
+		}
+
+		// The cheapest place to split along each axis: its cost, and the first bin on the
+		// right. Infinite where all items share a bin.
+		struct Cuts {
+			float Cost[4], Split[4];
+		};
+		Cuts CheapestCuts(const Bins &bins) {
+			const Four zero = Four::Of(0.0f), never = Four::Of(std::numeric_limits<float>::infinity());
+			// Boxes left of each split, then right of each in a backwards sweep.
+			std::array<Four, BINS> leftCost;
+			std::array<Bounds, 3> side;
+			std::array<uint32_t, 4> count{};
+			const auto add = [&](int bin) {
+				for (int axis = 0; axis < 3; ++axis) {
+					side[axis].Grow(bins.Boxes[bin][axis].Low, bins.Boxes[bin][axis].High);
+					count[axis] += bins.Counts[bin][axis];
+				}
+			};
+			for (int split = 1; split < BINS; ++split) {
+				add(split - 1);
+				const Four counts = Floats(count);
+				leftCost[split] =
+					Four::WhereOver(counts, zero, Areas(side[0], side[1], side[2]) * counts, never);
+			}
+			side = {};
+			count = {};
+			Four best = never, bestSplit = zero;
+			for (int split = BINS - 1; split > 0; --split) {
+				add(split);
+				const Four counts = Floats(count);
+				const Four right =
+					Four::WhereOver(counts, zero, Areas(side[0], side[1], side[2]) * counts, never);
+				const Four cost = leftCost[split] + right;
+				bestSplit = Four::WhereOver(best, cost, Four::Of(float(split)), bestSplit);
+				best = Four::WhereOver(best, cost, cost, best);
+			}
+			Cuts cuts;
+			best.Store(cuts.Cost);
+			bestSplit.Store(cuts.Split);
+			return cuts;
 		}
 
 		// Levels halving needs before every leaf of `count` items fits.
@@ -42,21 +112,26 @@ namespace engine::render {
 	}
 
 	void BvhBuilder::Begin(std::vector<BvhBox> boxes, uint32_t leafSize) {
-		Boxes = std::move(boxes);
 		LeafSize = std::max(leafSize, 1u);
 		Order.clear();
-		Order.reserve(Boxes.size());
-		Centres.resize(Boxes.size());
-		for (uint32_t index = 0; index < Boxes.size(); ++index) {
-			if (Boxes[index].Empty()) continue;
-			Centres[index] = Boxes[index].Minimum * 0.5f + Boxes[index].Maximum * 0.5f;
-			Order.push_back(index);
+		Items.clear();
+		Items.reserve(boxes.size());
+		for (uint32_t index = 0; index < boxes.size(); ++index) {
+			const BvhBox &box = boxes[index];
+			if (box.Empty()) continue;
+			const glm::vec3 &low = box.Minimum, &high = box.Maximum;
+			const glm::vec3 centre = low * 0.5f + high * 0.5f;
+			Items.push_back({
+				{low.x, low.y, low.z, std::bit_cast<float>(index)},
+				{high.x, high.y, high.z, 0.0f},
+				{centre.x, centre.y, centre.z, 0.0f},
+			});
 		}
 		Nodes.clear();
-		Nodes.reserve(Order.size() * 2 / LeafSize + 1);
+		Nodes.reserve(Items.size() * 2 / LeafSize + 1);
 		Nodes.push_back({});
 		Tasks.clear();
-		if (!Order.empty()) Tasks.push_back({0, 0, uint32_t(Order.size()), 0});
+		if (!Items.empty()) Tasks.push_back({0, 0, uint32_t(Items.size()), 0});
 	}
 
 	bool BvhBuilder::Step(uint64_t &work) {
@@ -67,74 +142,84 @@ namespace engine::render {
 			work -= std::min<uint64_t>(work, task.Count);
 			Split(task);
 		}
-		Boxes = {};
-		Centres = {};
+		Order.reserve(Items.size());
+		for (const Item &item : Items)
+			Order.push_back(std::bit_cast<uint32_t>(item.Low[3]));
+		Items = {};
 		return true;
 	}
 
 	void BvhBuilder::Split(const Task &task) {
-		const auto first = Order.begin() + task.First, last = first + task.Count;
-		BvhBox bounds, centroid;
+		const auto first = Items.begin() + task.First, last = first + task.Count;
+		// In the order of the items, which decides the sign of a zero.
+		Bounds bounds, centroid;
 		for (auto item = first; item != last; ++item) {
-			bounds.Grow(Boxes[*item]);
-			centroid.Grow(Centres[*item]);
+			bounds.Grow(Four::Load(item->Low), Four::Load(item->High));
+			const Four centre = Four::Load(item->Centre);
+			centroid.Grow(centre, centre);
 		}
-		Nodes[task.Node].Minimum = bounds.Minimum;
-		Nodes[task.Node].Maximum = bounds.Maximum;
+		float low[4], high[4];
+		bounds.Low.Store(low);
+		bounds.High.Store(high);
+		Nodes[task.Node].Minimum = {low[0], low[1], low[2]};
+		Nodes[task.Node].Maximum = {high[0], high[1], high[2]};
 		if (task.Count <= LeafSize) {
 			Nodes[task.Node].First = task.First;
 			Nodes[task.Node].Count = task.Count;
 			return;
 		}
 
-		const glm::vec3 spread = centroid.Maximum - centroid.Minimum;
-		int bestAxis = -1, bestSplit = 0;
+		const Four across = centroid.High - centroid.Low;
+		float spread[4];
+		across.Store(spread);
+		int bestAxis = -1;
+		uint32_t bestSplit = 0;
 		if (task.Depth + HalvingLevels(task.Count, LeafSize) < BVH_MAX_DEPTH) {
+			// All three axes in one pass. One that is too flat to split gets bins too,
+			// which nothing reads.
+			Bins bins;
+			const Four zero = Four::Of(0.0f), most = Four::Of(float(BINS - 1)), scale = Four::Of(float(BINS));
+			for (auto item = first; item != last; ++item) {
+				const Four itemLow = Four::Load(item->Low), itemHigh = Four::Load(item->High);
+				const Four along = (Four::Load(item->Centre) - centroid.Low) / across * scale;
+				float at[4];
+				Four::Lower(Four::Higher(along, zero), most).Store(at);
+				uint32_t packed = 0;
+				for (int axis = 0; axis < 3; ++axis) {
+					const uint32_t bin = uint32_t(int(at[axis]));
+					bins.Boxes[bin][axis].Grow(itemLow, itemHigh);
+					++bins.Counts[bin][axis];
+					packed |= bin << axis * 8;
+				}
+				item->High[3] = std::bit_cast<float>(packed);
+			}
+			const Cuts cuts = CheapestCuts(bins);
 			float bestCost = std::numeric_limits<float>::infinity();
 			for (int axis = 0; axis < 3; ++axis) {
 				if (!(spread[axis] > 1e-12f) || !std::isfinite(spread[axis])) continue;
-				std::array<BvhBox, BINS> bins;
-				std::array<uint32_t, BINS> counts{};
-				for (auto item = first; item != last; ++item) {
-					const int bin =
-						BinOf(Centres[*item][axis], centroid.Minimum[axis], centroid.Maximum[axis]);
-					bins[bin].Grow(Boxes[*item]);
-					++counts[bin];
-				}
-				// Boxes left of each split, then right of each in a backwards sweep.
-				std::array<float, BINS> leftCost{};
-				BvhBox side;
-				uint32_t count = 0;
-				for (int split = 1; split < BINS; ++split) {
-					if (counts[split - 1] > 0) side.Grow(bins[split - 1]);
-					count += counts[split - 1];
-					leftCost[split] = count > 0 ? side.Area() * float(count) : -1.0f;
-				}
-				side = {};
-				count = 0;
-				for (int split = BINS - 1; split > 0; --split) {
-					if (counts[split] > 0) side.Grow(bins[split]);
-					count += counts[split];
-					if (count == 0 || leftCost[split] < 0.0f) continue;
-					const float cost = leftCost[split] + side.Area() * float(count);
-					if (cost < bestCost) bestCost = cost, bestAxis = axis, bestSplit = split;
-				}
+				if (!(cuts.Cost[axis] < bestCost)) continue;
+				bestCost = cuts.Cost[axis];
+				bestAxis = axis;
+				bestSplit = uint32_t(cuts.Split[axis]);
 			}
 		}
 
 		uint32_t leftCount = task.Count / 2;
 		if (bestAxis >= 0) {
-			const float low = centroid.Minimum[bestAxis], high = centroid.Maximum[bestAxis];
-			const auto middle = std::partition(first, last, [&](uint32_t item) {
-				return BinOf(Centres[item][bestAxis], low, high) < bestSplit;
+			const auto middle = std::partition(first, last, [&](const Item &item) {
+				return (std::bit_cast<uint32_t>(item.High[3]) >> bestAxis * 8 & 255u) < bestSplit;
 			});
 			leftCount = uint32_t(middle - first);
 		} else {
 			// Halve along the widest axis; the index breaks ties, so coincident
 			// items still split one way.
-			const int axis = spread.x >= spread.y && spread.x >= spread.z ? 0 : spread.y >= spread.z ? 1 : 2;
-			std::nth_element(first, first + leftCount, last, [&](uint32_t a, uint32_t b) {
-				return Centres[a][axis] != Centres[b][axis] ? Centres[a][axis] < Centres[b][axis] : a < b;
+			const int axis = spread[0] >= spread[1] && spread[0] >= spread[2] ? 0
+							 : spread[1] >= spread[2]						  ? 1
+																			  : 2;
+			std::nth_element(first, first + leftCount, last, [&](const Item &a, const Item &b) {
+				return a.Centre[axis] != b.Centre[axis]
+						   ? a.Centre[axis] < b.Centre[axis]
+						   : std::bit_cast<uint32_t>(a.Low[3]) < std::bit_cast<uint32_t>(b.Low[3]);
 			});
 		}
 

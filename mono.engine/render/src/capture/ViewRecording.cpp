@@ -7,12 +7,19 @@
 // a value to forget to publish.
 
 #include "DisplayColour.hpp"
+#include "FogRange.hpp"
+#include "SceneDepth.hpp"
 #include "bodies/BodyField.hpp"
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "pipeline/RefusedFeatures.hpp"
 #include "portal/WormholeLens.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "raytrace/RayScene.hpp"
+#include "terrain/TerrainDevice.hpp"
+#include "upscale/TemporalViews.hpp"
+#include "water/WaterGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -30,9 +37,12 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -143,6 +153,8 @@ namespace engine::render {
 			Result.SpatialSnapshot = SpatialSnapshotStatus::Unavailable;
 		Prepared.Damage = Input.Damage;
 		Prepared.Instances = Input.Instances;
+		Prepared.RefusedFeatures =
+			RefusedRenderFeatures(Owner.CurrentLighting().RenderFeatures, Input.Camera.RenderFeatures);
 		if (Input.Source->Projection) {
 			const glm::mat4 &projection = *Input.Source->Projection;
 			bool finite = true;
@@ -160,6 +172,9 @@ namespace engine::render {
 
 		SignContent();
 		if (!OpenTarget()) return ViewStart::Abandoned;
+		// Before the history opens: a camera that only moved inside a pixel has not moved.
+		SnapCamera();
+		OpenTemporalView();
 		SelectRows();
 		if (!AcceptSurfaces()) return ViewStart::Abandoned;
 		const core::AABB worldBounds = RunEntityNodes();
@@ -214,6 +229,105 @@ namespace engine::render {
 			Prepared.Damage.Portals = true;
 			State->SlotAt(Input.TargetSlot).InstanceSourcesReady = false;
 		}
+		// Moving water changes the picture with nothing else in it changing.
+		const WaterSet *water = Recording.WaterOf();
+		const uint64_t revision = water != nullptr ? water->Revision : 0;
+		if (std::exchange(State->SlotAt(Input.TargetSlot).WaterRevision, revision) != revision) {
+			Prepared.Damage.Scene = true;
+			Prepared.Damage.Environment = true;
+		}
+	}
+
+	glm::mat4 ViewPreparation::Lens() const {
+		return Input.Source->Projection
+				   ? *Input.Source->Projection
+				   : scene::ResolveCamera(Input.CameraFrame, Prepared.DrawCamera, CameraAspect()).Projection;
+	}
+
+	void ViewPreparation::OpenTemporalView() {
+		// The one place that judges a lens, so that a client's view, a Studio panel and a capture
+		// go by the same rule.
+		const std::optional<glm::mat4> &before = State->SlotAt(Input.TargetSlot).Lens;
+		Prepared.CameraCut = Input.Source->CameraCut || (before && IsLensCut(*before, Lens()));
+		const UpscalePlan &plan = Prepared.Pipeline->Upscale;
+		if (!plan.History) {
+			if (State->Temporal) {
+				State->Temporal->Release(Input.TargetSlot);
+				State->Temporal->ReleaseIdle();
+			}
+			return;
+		}
+		if (!State->Temporal) State->Temporal = std::make_shared<TemporalResources>(*State);
+		State->Temporal->ReleaseIdle();
+		// Another graph may keep other images, so none of the last one's stay.
+		if (const TemporalIdentity &last = State->Temporal->At(Input.TargetSlot).Identity;
+			last.Pipeline != Prepared.Pipeline->Name || last.PipelineRevision != Prepared.Pipeline->Revision)
+			State->Temporal->Release(Input.TargetSlot);
+		TemporalView &view = State->Temporal->At(Input.TargetSlot);
+		const TemporalIdentity identity{
+			.World = Input.World,
+			.WorldName = Input.Source->WorldName,
+			.Pipeline = Prepared.Pipeline->Name,
+			.PipelineRevision = Prepared.Pipeline->Revision,
+			.Camera = Input.Source->CameraTemporalId,
+			.Projection = Input.Camera.Projection,
+			.SceneWidth = Prepared.SceneWidth,
+			.SceneHeight = Prepared.SceneHeight,
+			.OutputWidth = Prepared.OutputWidth,
+			.OutputHeight = Prepared.OutputHeight,
+		};
+		// A frame that was recorded and never submitted left nothing to go on from.
+		if (view.Recording || view.Identity != identity || Prepared.CameraCut ||
+			IsCameraCut(view.Camera, Input.CameraFrame))
+			view.Ready = false;
+		if (view.Identity != identity) view.SunTraced = false;
+		Prepared.SunTraced = plan.SunTraced && view.SunTraced;
+		view.Recording = false;
+		view.Identity = identity;
+		view.LastFrame = State->FrameCounter;
+		Prepared.Temporal = &view;
+
+		// Twice round the jitter after the last change, and then the picture rests.
+		const uint32_t settle = std::max(plan.Temporal ? 2 * JitterPhases(plan.Scale) : 1, plan.Settle);
+		if (Prepared.Damage.Scene || !view.Ready) {
+			Prepared.Damage.Scene = true;
+			view.Settle = settle;
+		} else if (view.Settle > 0) {
+			Prepared.Damage.Scene = true;
+			view.Settle--;
+		}
+	}
+
+	void ViewPreparation::JitterCamera() {
+		Prepared.OutputMatrices = Prepared.Matrices;
+		if (Prepared.Damage.Scene) State->SlotAt(Input.TargetSlot).Lens = Lens();
+		TemporalView *const view = Prepared.Temporal;
+		if (view == nullptr || !Prepared.Damage.Scene) return;
+		if (!view->Ready) view->Phase = 0;
+		view->Recording = true;
+		view->Command = GpuCommandIdentity(Live.Command);
+		view->Phase++;
+		view->PreviousViewProjection = view->Ready ? view->ViewProjection : Prepared.Matrices.ViewProjection;
+		view->PreviousProjection = view->Ready ? view->Projection : Prepared.Matrices.Projection;
+		view->PreviousCamera = view->Ready ? view->Camera : Input.CameraFrame;
+		view->PreviousJitter = view->Jitter;
+		view->SinceLast = std::clamp(static_cast<float>(State->AnimationSeconds - view->Seconds), 0.0f, 1.0f);
+		view->Seconds = State->AnimationSeconds;
+		view->ViewProjection = Prepared.Matrices.ViewProjection;
+		view->Projection = Prepared.Matrices.Projection;
+		view->Camera = Input.CameraFrame;
+		view->Jitter = glm::vec2{0.0f};
+		const UpscalePlan &plan = Prepared.Pipeline->Upscale;
+		if (!plan.Temporal) return;
+		view->Jitter = JitterOf(view->Phase % JitterPhases(plan.Scale));
+		Prepared.Matrices.Projection = JitterProjection(
+			Prepared.Matrices.Projection, view->Jitter, Prepared.SceneWidth, Prepared.SceneHeight
+		);
+		Prepared.Matrices.ViewProjection = Prepared.Matrices.Projection * Prepared.Matrices.View;
+		// The step works on whatever gives a clip position, a projection or more.
+		Prepared.SkyViewProjection = JitterProjection(
+			Prepared.SkyViewProjection, view->Jitter, Prepared.SceneWidth, Prepared.SceneHeight
+		);
 	}
 
 	bool ViewPreparation::OpenTarget() {
@@ -274,6 +388,7 @@ namespace engine::render {
 		}
 		if (State->BatchFirst || !State->BatchActive) {
 			State->FrameCounter++;
+			RestRays(*State);
 			State->PreviewSubmitted = false;
 			State->PollPreview();
 		}
@@ -332,8 +447,11 @@ namespace engine::render {
 			State->EnsureScene(0, 0);
 		}
 
-		Prepared.SceneWidth = Prepared.Offscreen ? Input.Target->Width : Prepared.Width;
-		Prepared.SceneHeight = Prepared.Offscreen ? Input.Target->Height : Prepared.Height;
+		Prepared.OutputWidth = Prepared.Offscreen ? Input.Target->Width : Prepared.Width;
+		Prepared.OutputHeight = Prepared.Offscreen ? Input.Target->Height : Prepared.Height;
+		const float viewScale = Prepared.Pipeline->Upscale.Scale;
+		Prepared.SceneWidth = graph::ScaledExtent(Prepared.OutputWidth, viewScale);
+		Prepared.SceneHeight = graph::ScaledExtent(Prepared.OutputHeight, viewScale);
 
 		// **What the pass is drawing *onto*, which is not what it draws.** An
 		// offscreen target is allocated in blocks, so the attachment is at least
@@ -342,6 +460,11 @@ namespace engine::render {
 		// `SCENE_TARGET_BLOCK`.
 		Prepared.TargetWidth = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Width : Prepared.Width;
 		Prepared.TargetHeight = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Height : Prepared.Height;
+		// A smaller scene has attachments of its own, block-rounded in proportion.
+		Prepared.TargetWidth =
+			std::max(Prepared.SceneWidth, graph::ScaledExtent(Prepared.TargetWidth, viewScale));
+		Prepared.TargetHeight =
+			std::max(Prepared.SceneHeight, graph::ScaledExtent(Prepared.TargetHeight, viewScale));
 
 		{
 			// Nothing at all on a steady window, and a texture allocation on the
@@ -385,8 +508,20 @@ namespace engine::render {
 		return true;
 	}
 
+	void ViewPreparation::SnapCamera() {
+		if (!Prepared.Pipeline->SnapsToPixels || Input.Source->Projection) return;
+		const core::CFrame snapped =
+			scene::SnapToPixels(Input.CameraFrame, Input.Camera, Prepared.SceneHeight);
+		const core::Vector3 moved = snapped.Position - Input.CameraFrame.Position;
+		Given.CameraFrame = snapped;
+		for (core::Vector3 *position :
+			 {&Given.VisibilityCameraFrame.Position,
+			  &Given.Viewer.Position,
+			  &Given.VisibilityViewer.Position})
+			*position = *position + moved;
+	}
+
 	void ViewPreparation::SelectRows() {
-		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
 		const View &source = *Input.Source;
 
 		// --- what is ready to be drawn ---------------------------------------
@@ -445,12 +580,14 @@ namespace engine::render {
 			// Hide distances are per view: each view measures from its own eye.
 			if (scene::AnyLodHider(Prepared.Instances)) {
 				ENGINE_PROFILE_CAT("hide by distance", core::ProfileCategory::Render);
+				const scene::Viewer afar = Input.VisibilityViewer.Afar();
 				scene::HideByDistance(
 					Prepared.Instances,
-					behaviourFrame.Position,
+					afar.Position,
 					State->DrawableNear,
 					State->DrawableHidden,
-					&State->DrawableNearHidden
+					&State->DrawableNearHidden,
+					afar.DistanceScale()
 				);
 				State->DrawableHidden.swap(State->DrawableNearHidden);
 				Prepared.Instances = State->DrawableNear;
@@ -509,8 +646,13 @@ namespace engine::render {
 
 		// A pipeline with no capture node draws no mirror pictures, so its panes
 		// show as plain glass and no surface is accepted.
+		// The same for a view that refuses reflections, whose capture node still brings in
+		// what portals show.
 		CaptureSurfaces = Recording.GraphEnabled(core::Name("surface-capture"));
-		for (const SurfaceView &view : Input.Surfaces) {
+		const std::span<const SurfaceView> mirrors = Prepared.Refuses(scene::RenderFeature::Reflections)
+														 ? std::span<const SurfaceView>{}
+														 : Input.Surfaces;
+		for (const SurfaceView &view : mirrors) {
 			if (view.Index < 0 || static_cast<size_t>(view.Index) >= scene::MAX_SURFACES) {
 				ENGINE_WARN(
 					"surface camera index {} is outside 0..{}, so it renders nothing",
@@ -551,9 +693,19 @@ namespace engine::render {
 									 : source.Projection
 										 ? scene::ResolveSurfaceCamera(behaviourFrame, *source.Projection)
 										 : scene::ResolveCamera(behaviourFrame, Input.Camera, cameraAspect);
+		Prepared.CameraEye = {
+			behaviourFrame.Position.X, behaviourFrame.Position.Y, behaviourFrame.Position.Z, 1
+		};
+		Prepared.SkyViewProjection = Prepared.Matrices.ViewProjection;
+		if (Input.Viewer.Back > 0.0f) {
+			scene::Camera lens = Prepared.DrawCamera;
+			lens.Projection = scene::CameraProjection::Perspective;
+			Prepared.SkyViewProjection =
+				scene::ResolveCamera(Input.CameraFrame, lens, cameraAspect).ViewProjection;
+		}
 		State->ActiveDataCaptureSource.ProjectionAvailable = true;
-		State->ActiveDataCaptureSource.Width = Prepared.SceneWidth;
-		State->ActiveDataCaptureSource.Height = Prepared.SceneHeight;
+		State->ActiveDataCaptureSource.Width = Prepared.OutputWidth;
+		State->ActiveDataCaptureSource.Height = Prepared.OutputHeight;
 		for (size_t column = 0; column < 4; ++column)
 			for (size_t row = 0; row < 4; ++row)
 				State->ActiveDataCaptureSource.Projection[column * 4 + row] =
@@ -562,17 +714,27 @@ namespace engine::render {
 			State->DataCaptureSources.resize(Input.TargetSlot + 1);
 		}
 		State->DataCaptureSources[Input.TargetSlot] = State->ActiveDataCaptureSource;
+		JitterCamera();
 		if (CaptureSurfaces) {
+			// What the frame's document says of the pictures this view needs: a view
+			// with a capture budget is drawn for a portal.
+			const graph::RecursionSettings &stated = Prepared.Pipeline->Recursion[static_cast<size_t>(
+				source.SurfaceBudget ? graph::RecursionSource::Portal : graph::RecursionSource::Mirror
+			)];
+			const uint32_t bounces = stated.Depth != 0 ? stated.Depth : State->SurfaceBounces;
 			const auto budget = source.SurfaceBudget.value_or(
 				View::SurfaceCaptureBudget{
-					std::max(Prepared.CaptureLevels, std::max(1u, State->SurfaceBounces)), UINT64_MAX
+					std::max(Prepared.CaptureLevels, std::max(1u, bounces)), UINT64_MAX
 				}
 			);
 			Prepared.CaptureLevels = budget.Depth;
-			// An explicit capture budget owns the whole path. Otherwise the
-			// authored mirror count must not inherit the default capture depth.
-			MirrorDepth = source.SurfaceBudget || State->SurfaceBounces == 0 ? MAX_CAPTURE_DEPTH
-																			 : State->SurfaceBounces;
+			// An explicit capture budget owns the whole path unless the document
+			// stops it sooner. Otherwise the authored mirror count must not inherit
+			// the default capture depth.
+			const uint32_t levels = source.SurfaceBudget ? stated.Depth : bounces;
+			MirrorDepth = levels == 0 ? MAX_CAPTURE_DEPTH : levels;
+			CaptureScale = stated.Scale;
+			CapturePixels = stated.Pixels;
 			const uint64_t capturePixels = budget.Pixels;
 			// What each root slot holds now, so a mirror's screen-sized capture
 			// keeps its size inside the hysteresis band instead of reallocating.
@@ -581,16 +743,18 @@ namespace engine::render {
 				heldExtents[slot] = std::max(bank.Surfaces[slot].Width, bank.Surfaces[slot].Height);
 			}
 			const SurfaceCaptureRequest keyedCaptureRequest{
-				.Mirrors = Input.Surfaces,
+				.Mirrors = mirrors,
 				.Frame = behaviourFrame,
 				.Projection = Prepared.BehaviourMatrices.Projection,
 				.PixelBudget = capturePixels,
-				.Width = Prepared.SceneWidth,
-				.Height = Prepared.SceneHeight,
+				.Width = Prepared.OutputWidth,
+				.Height = Prepared.OutputHeight,
 				.Depth = budget.Depth,
 				.MirrorDepth = MirrorDepth,
 				.RootLimit = State->SurfaceLimit,
-				.Held = heldExtents
+				.Held = heldExtents,
+				.Scale = CaptureScale,
+				.PixelGoal = CapturePixels,
 			};
 			const uint64_t captureSignature = SurfaceCaptureSignature(keyedCaptureRequest);
 			if (bank.CaptureCache.NeedsRefresh(captureSignature)) {
@@ -739,15 +903,46 @@ namespace engine::render {
 			State->DrawOrder.resize(kept);
 			Prepared.OpaqueCount = opaqueKept;
 		}
+		ChoosePartImpostors();
 		Prepared.InstanceCount = static_cast<uint32_t>(State->DrawOrder.size());
 		return worldBounds;
+	}
+
+	float ViewPreparation::AimFocus() {
+		Prepared.Focus = Input.CameraFrame.Position;
+		if (!(Input.Viewer.Back > 0.0f)) return 0.0f;
+		// A camera with parallel rays may stand any distance from what it shows, so
+		// follow the middle ray to where it crosses the world.
+		const glm::mat4 inverse = glm::inverse(Prepared.Matrices.ViewProjection);
+		const core::Vector3 along = core::Vector3{inverse[2].x, inverse[2].y, inverse[2].z}.Unit();
+		const core::Vector3 from = Input.Viewer.Position + along * Input.Viewer.Back;
+		const core::AABB &world = Prepared.DirectionalShadowBounds;
+		float enter = 0.0f, leave = std::numeric_limits<float>::max();
+		const auto clip = [&](float at, float step, float low, float high) {
+			if (std::abs(step) < 1e-6f) {
+				if (at < low || at > high) leave = -1.0f;
+				return;
+			}
+			const float first = (low - at) / step, second = (high - at) / step;
+			enter = std::max(enter, std::min(first, second));
+			leave = std::min(leave, std::max(first, second));
+		};
+		clip(from.X, along.X, world.Minimum.X, world.Maximum.X);
+		clip(from.Y, along.Y, world.Minimum.Y, world.Maximum.Y);
+		clip(from.Z, along.Z, world.Minimum.Z, world.Maximum.Z);
+		const glm::mat4 &lens = Prepared.Matrices.Projection;
+		const float corner = glm::length(1.0f / glm::vec2(lens[0][0], lens[1][1]));
+		if (!(leave > enter)) return corner;
+		Prepared.Focus = from + along * ((enter + leave) * 0.5f);
+		return corner + (leave - enter) * 0.5f;
 	}
 
 	void ViewPreparation::FitSunShadow(const core::AABB &worldBounds) {
 		const View &source = *Input.Source;
 
 		Prepared.DirectionalShadowBounds = worldBounds;
-		if (source.EyeRig != 0 || !source.EyeHiddenRows.empty()) {
+		const bool shadowed = Recording.GraphEnabled(core::Name("shadow"));
+		if (shadowed && (source.EyeRig != 0 || !source.EyeHiddenRows.empty())) {
 			// The first-person body does not draw or cast in its own view. Keeping
 			// it in the fitted domain still moves the shadow raster with the eye,
 			// which is visible as fast crawling in an otherwise static world.
@@ -766,7 +961,11 @@ namespace engine::render {
 				haveCaster = true;
 			}
 		}
-		FitFoliageShadow();
+		const float seen = AimFocus();
+		if (shadowed) {
+			FitFoliageShadow();
+			FitTerrainShadow();
+		}
 		// **Fitted to the whole draw list, not to what survived culling.** A
 		// caster outside the camera's frustum still shadows into it, so the
 		// light has to see everything - and fitting to the culled set is the
@@ -781,16 +980,25 @@ namespace engine::render {
 			graph::FitDirectionalLight(Prepared.DirectionalShadowBounds, sun, SHADOW_RESOLUTION);
 		Prepared.FarLightViewProjection = Prepared.LightViewProjection;
 		Prepared.SunCascade = false;
+		Prepared.SunMiddle = false;
 		static_assert(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION == SHADOW_RESOLUTION);
 
 		// Focuses the fit on the eye in a large world: a near cascade around the
 		// eye, with the whole-world fit as the far one.
-		const core::AABB focus =
-			graph::DirectionalShadowDomain(Prepared.DirectionalShadowBounds, Input.CameraFrame.Position);
+		const core::AABB focus = graph::DirectionalShadowDomain(
+			Prepared.DirectionalShadowBounds, Prepared.Focus, std::max(graph::DIRECTIONAL_SHADOW_REACH, seen)
+		);
 		if (focus.Minimum != Prepared.DirectionalShadowBounds.Minimum ||
 			focus.Maximum != Prepared.DirectionalShadowBounds.Maximum) {
 			Prepared.LightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
 			Prepared.SunCascade = true;
+			const core::AABB &world = Prepared.DirectionalShadowBounds;
+			const core::AABB about = graph::DirectionalShadowDomain(world, Prepared.Focus, SUN_MIDDLE_REACH);
+			Prepared.SunMiddle = seen < SUN_MIDDLE_REACH * 0.5f &&
+								 (about.Minimum != world.Minimum || about.Maximum != world.Maximum);
+			if (Prepared.SunMiddle)
+				Prepared.MiddleLightViewProjection =
+					graph::FitDirectionalLight(about, sun, SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION);
 		}
 	}
 
@@ -906,9 +1114,9 @@ namespace engine::render {
 		// Capture weather runs compute passes over a whole capture texture
 		// after its render pass (`RecordCaptureWeather`), so while it shows,
 		// every capture keeps a texture of its own.
-		Prepared.AtlasCaptures = CaptureSurfaces &&
-								 !ViewRecording::CaptureWeatherVisible(Owner.CurrentLighting()) &&
-								 State->EnsureCaptureClearPipeline();
+		Prepared.AtlasCaptures =
+			CaptureSurfaces && !ViewRecording::CaptureWeatherVisible(Owner.CurrentLighting()) &&
+			!Recording.CaptureSkyFallback(Owner.CurrentLighting()) && State->EnsureCaptureClearPipeline();
 		{
 			ENGINE_PROFILE_CAT("ensure surfaces", core::ProfileCategory::Portals);
 
@@ -939,7 +1147,8 @@ namespace engine::render {
 		// the wrong eye, which is a compositing error confined to the second
 		// bounce and cheaper than an ordering pass per surface.
 		const bool wantSurface = Prepared.AcceptedCount > 0;
-		Prepared.SceneEye = wantSurface ? Prepared.Accepted[0].View->Frame.Position : behaviourFrame.Position;
+		Prepared.SceneEye =
+			wantSurface ? Prepared.Accepted[0].View->Frame.Position : Input.VisibilityViewer.Position;
 
 		// **One signature shared by every surface, and that is not a shortcut.**
 		// Each camera's matrix is in it because a surface pass draws the *other*
@@ -985,6 +1194,27 @@ namespace engine::render {
 			Prepared.SurfaceSignature =
 				scene::MixSignature(Prepared.SurfaceSignature, Prepared.CaptureLevels);
 			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, MirrorDepth);
+			// A mirror is drawn under the policy of the view that looks into it.
+			Prepared.SurfaceSignature =
+				scene::MixSignature(Prepared.SurfaceSignature, Prepared.RefusedFeatures);
+			Prepared.SurfaceSignature = MixFloat(Prepared.SurfaceSignature, CaptureScale);
+			Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, CapturePixels);
+
+			// Water moves with nothing else changing, so it counts where a capture sees it.
+			const WaterSet *water =
+				Recording.GraphEnabled(core::Name("water-surface")) ? Recording.WaterOf() : nullptr;
+			if (water != nullptr &&
+				std::ranges::any_of(bank.CapturePlan.Entries, [&](const SurfaceCaptureEntry &capture) {
+					return std::ranges::any_of(water->Bodies, [&](const WaterDraw &draw) {
+						return WaterInView(
+							draw.Bounds,
+							capture.Matrices.ViewProjection,
+							capture.Frame.Position,
+							!HasEye(Prepared.Matrices.ViewProjection)
+						);
+					});
+				}))
+				Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, water->Revision);
 
 			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
 				Prepared.SurfaceSignature =
@@ -995,6 +1225,8 @@ namespace engine::render {
 					MixFloat(Prepared.SurfaceSignature, Prepared.Accepted[index].ImageOpacity);
 			}
 
+			// The sky is made after this, so a changed one is seen a frame later.
+			const uint64_t sky = State->EnvironmentSignature(Live.Command, bank.Sky);
 			for (size_t index = 0; index < Prepared.AcceptedCount; index++) {
 				Impl::SurfaceSlotState &state = bank.Surfaces[Prepared.Accepted[index].Index];
 
@@ -1021,8 +1253,8 @@ namespace engine::render {
 				// A present stream must refresh even while geometry and camera are still.
 				const bool liveStream = Input.GameInterfaceHook != nullptr || !Input.Particles.empty() ||
 										!Input.RibbonRuns.empty();
-				const bool changed =
-					!state.Ready || state.Signature != Prepared.SurfaceSignature || liveStream;
+				const bool changed = !state.Ready || state.Signature != Prepared.SurfaceSignature ||
+									 state.Sky != sky || liveStream;
 				const bool due =
 					DueToDraw(state.Drawn, Prepared.Accepted[index].View->FPS, Prepared.FrameSeconds);
 
@@ -1228,7 +1460,10 @@ namespace engine::render {
 		Prepared.SceneLightShadowNear.fill(0.05f);
 		for (size_t index = 0; index < std::min(Input.Lights.size(), MAX_SCENE_LIGHTS); ++index) {
 			Prepared.SceneLightIds[index] = Input.Lights[index].DataFactoryId;
-			Prepared.SceneLightShadows[index] = Input.Lights[index].Shadows;
+			Prepared.SceneLightShadows[index] =
+				Input.Lights[index].Shadows && !Prepared.Refuses(scene::RenderFeature::Shadows);
+			// The shine of a lamp with a shadow is left to the pass that draws the shadow.
+			if (Prepared.SceneLightShadows[index]) Prepared.SceneLights.Colour[index].w *= -1.0f;
 			const SceneLight &light = Input.Lights[index];
 			// Depth resolves in proportion to the near plane, so a far-reaching lamp
 			// starts further out. Casters before it still land in the map.
@@ -1284,23 +1519,22 @@ namespace engine::render {
 		// exists for, stated in that header in the same words.
 		Prepared.ParticleCount = 0;
 		Prepared.RibbonCount = 0;
-		CullBodies(
-			*State,
-			Live.Command,
-			Prepared.BehaviourMatrices.ViewProjection,
-			Input.VisibilityCameraFrame.Position
-		);
+		CullBodies(*State, Live.Command, Prepared.BehaviourMatrices.ViewProjection, Input.VisibilityViewer);
 		PrepareFoliage();
+		PrepareTerrain();
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Particles);
 			State->Recorder.BeginStage();
-			const bool effectsVisible = Recording.GraphEnabled(core::Name("transparent")) ||
+			const bool effectsVisible = Recording.GraphEnabled(core::Name("particle-meshes")) ||
+										Recording.GraphEnabled(core::Name("transparent")) ||
 										Recording.GraphEnabled(core::Name("transparent-layer"));
 			const Impl::ParticlePreparation prepared =
 				effectsVisible ? State->PrepareParticles(source, Live.Command, Live.TimingSlot)
 							   : Impl::ParticlePreparation{};
 			const Impl::GpuParticleFieldPreparation fieldPrepared =
-				effectsVisible ? State->PrepareGpuParticleFields(source, Live.Command, Live.TimingSlot)
+				effectsVisible ? State->PrepareGpuParticleFields(
+									 source, Owner.CurrentLighting(), Live.Command, Live.TimingSlot
+								 )
 							   : Impl::GpuParticleFieldPreparation{};
 			Prepared.ParticleCount = prepared.Count + fieldPrepared.Count;
 			Result.ComputeDispatches += prepared.Dispatches + fieldPrepared.Dispatches;
@@ -1317,6 +1551,7 @@ namespace engine::render {
 		State->LocalShadows = LocalShadowUniforms{};
 		State->LocalShadowReads = LocalShadowUniforms{};
 		Live.PassImagesCleared = false;
+		Live.LatePasses.clear();
 
 		// Only when something is actually waiting to go across. A panel redrawn
 		// ten times a second and presented a thousand times has nothing to
@@ -1337,10 +1572,16 @@ namespace engine::render {
 							   (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
 		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
 															  State->Foliage->Draws(FoliageEye::SunFar));
-		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) && (partsCast || plantsCast) &&
+		const bool groundCasts = State->Terrain != nullptr && (State->Terrain->Draws(TerrainEye::SunNear) ||
+															   State->Terrain->Draws(TerrainEye::SunFar));
+		const bool particlesCast = Prepared.ParticleCount > 0 && State->HasMeshParticles(true);
+		Prepared.HaveShadow = Recording.GraphEnabled(core::Name("shadow")) &&
+							  (partsCast || plantsCast || groundCasts || particlesCast) &&
 							  State->EnsureShadow(Prepared.Pipeline->Formats.Shadow);
 
 		Prepared.CurrentLighting = Owner.CurrentLighting();
+		if (Prepared.Refuses(scene::RenderFeature::Shadows))
+			Prepared.CurrentLighting.EnvironmentState.Weather.ShadowsEnabled = false;
 
 		State->Beams = BeamUniforms{};
 
@@ -1426,7 +1667,7 @@ namespace engine::render {
 			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
 		Live.DepthTarget.texture = depth.Texture;
 		Live.DepthFormat = depth.Format;
-		Live.DepthTarget.clear_depth = 1.0f;
+		Live.DepthTarget.clear_depth = SceneDepth::EMPTY;
 		Live.DepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
 		// Graph consumers sample the completed opaque depth after the gbuffer pass.
 		Live.DepthTarget.store_op = SDL_GPU_STOREOP_STORE;
@@ -1458,7 +1699,7 @@ namespace engine::render {
 			const graph::ResourceDesc *resource =
 				Prepared.Pipeline->Graph.FindResourceDesc(node->Writes[output]);
 			if (resource != nullptr) {
-				resource->Resolve(Prepared.SceneWidth, Prepared.SceneHeight, outWidth, outHeight);
+				resource->Resolve(Prepared.OutputWidth, Prepared.OutputHeight, outWidth, outHeight);
 			}
 		};
 		Impl::PbrDimensions &sizes = Prepared.PbrDimensions;
@@ -1520,14 +1761,11 @@ namespace engine::render {
 		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
 		const View &source = *Input.Source;
 
-		Prepared.Frame = FrameUniforms{
-			Prepared.Matrices.ViewProjection,
-			Prepared.LightViewProjection,
-			glm::mat4{1.0f},
-		};
-		Prepared.Lighting = Recording.LightingAt(behaviourFrame.Position, 0.0f, 0.0f);
+		Prepared.Frame =
+			FrameUniforms::OfScene(Prepared.Matrices.ViewProjection, Prepared.LightViewProjection);
+		Prepared.Lighting = Recording.LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 
-		Prepared.Uniforms.InverseViewProjection = glm::inverse(Prepared.Matrices.ViewProjection);
+		Prepared.Uniforms.InverseViewProjection = PassUnclip::OfScene(Prepared.Matrices.ViewProjection);
 		Prepared.Uniforms.LightViewProjection = Prepared.LightViewProjection;
 		Prepared.Uniforms.Planes = glm::vec4{
 			Prepared.DrawCamera.NearPlane,
@@ -1544,9 +1782,10 @@ namespace engine::render {
 		Prepared.Uniforms.Direction = glm::vec4{State->Sun, 0.0f};
 		Prepared.Uniforms.Ambient = State->Ambient;
 		Prepared.Uniforms.OutdoorAmbient = State->OutdoorAmbient;
+		if (State->Foliage != nullptr) Prepared.Uniforms.Crowns = State->Foliage->Crowned().Window;
 		Prepared.Uniforms.Direct = State->Direct;
-		Prepared.Uniforms.Eye =
-			glm::vec4{behaviourFrame.Position.X, behaviourFrame.Position.Y, behaviourFrame.Position.Z, 1.0f};
+		const scene::Viewer &viewer = Input.VisibilityViewer;
+		Prepared.Uniforms.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, 1.0f};
 		const core::Vector3 forward = behaviourFrame.LookVector();
 		Prepared.Uniforms.CameraDepth =
 			glm::vec4{forward.X, forward.Y, forward.Z, -forward.Dot(behaviourFrame.Position)};
@@ -1556,12 +1795,26 @@ namespace engine::render {
 			WorkingFromDisplay(State->FogColour.b),
 			1.0f,
 		};
-		Prepared.Uniforms.Fog = glm::vec4{State->FogStart, State->FogEnd, 0.0f, 0.0f};
+		const glm::vec2 middle = LensMiddle(Prepared.Matrices.ViewProjection);
+		Prepared.Uniforms.Fog = glm::vec4{
+			FogRangeOf(State->FogStart, State->FogEnd, State->HazeDistance, viewer.Back), middle.x, middle.y
+		};
+		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
+															  State->Foliage->Draws(FoliageEye::SunFar));
+		// The maps have the plants around the eye, or around what a camera with parallel
+		// rays looks at. One that shows more than they hold gets none of them.
+		float plantsReach = plantsCast ? FOLIAGE_SHADOW_REACH : 0.0f, plantsAt = 0.0f;
+		if (viewer.Back > 0.0f) {
+			const glm::mat4 &lens = Prepared.OutputMatrices.Projection;
+			if (glm::length(1.0f / glm::vec2(lens[0][0], lens[1][1])) > 0.6f * FOLIAGE_SHADOW_REACH)
+				plantsReach = 0.0f;
+			plantsAt = forward.Dot(Prepared.Focus - behaviourFrame.Position);
+		}
 		Prepared.Uniforms.Shadow = glm::vec4{
 			Prepared.HaveShadow ? 1.0f : 0.0f,
 			1.0f / static_cast<float>(SHADOW_RESOLUTION),
-			0.0f,
-			0.0f,
+			plantsAt,
+			plantsReach,
 		};
 		Prepared.Uniforms.VolumeCount =
 			glm::vec4{static_cast<float>(Prepared.CurrentLighting.VolumeCount), 0.0f, 0.0f, 0.0f};
@@ -1620,12 +1873,15 @@ namespace engine::render {
 
 	void ViewPreparation::GroupLenses() {
 		Prepared.LensGroupCount = 0;
+		if (Prepared.Refuses(scene::RenderFeature::PostProcessing)) return;
 		size_t lensCount = 0;
 		Prepared.LensPassData = {};
-		Prepared.LensPassData.ViewProjection = Prepared.Matrices.ViewProjection;
-		Prepared.LensPassData.InverseViewProjection = Prepared.Uniforms.InverseViewProjection;
+		// Lenses bend the finished scene, after any upscale.
+		Prepared.LensPassData.ViewProjection = PassClip::OfScene(Prepared.OutputMatrices.ViewProjection);
+		Prepared.LensPassData.InverseViewProjection =
+			PassUnclip::OfScene(Prepared.OutputMatrices.ViewProjection);
 		Prepared.LensPassData.Target = Prepared.Uniforms.Target;
-		Prepared.LensPassData.Eye = Prepared.Uniforms.Eye;
+		Prepared.LensPassData.Eye = Prepared.CameraEye;
 		Prepared.LensPassData.CameraDepth = Prepared.Uniforms.CameraDepth;
 		Prepared.LensPassData.TimeCount.x =
 			Input.Source->LensTimeSeconds.value_or(static_cast<float>(Prepared.FrameSeconds));
@@ -1673,6 +1929,11 @@ namespace engine::render {
 		};
 		Prepared.SceneScissor =
 			SDL_Rect{0, 0, static_cast<int>(Prepared.SceneWidth), static_cast<int>(Prepared.SceneHeight)};
+
+		// Half a level past the drawn size, because the frames that are added up
+		// hold more detail than the view's own size does.
+		const UpscalePlan &upscale = Prepared.Pipeline->Upscale;
+		State->MaterialMipBias = upscale.Temporal ? std::log2(upscale.Scale) - 0.5f : 0.0f;
 
 		Live.Sampler = State->SurfaceSampler;
 		Prepared.DepthBindings = {SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler}};

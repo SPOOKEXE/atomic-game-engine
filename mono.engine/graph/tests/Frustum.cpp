@@ -1,4 +1,5 @@
 #include <engine/graph/Cull.hpp>
+#include <engine/graph/EntityFlow.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -152,6 +153,27 @@ TEST_CASE("culling keeps what is in front, in the order it was given", "[graph][
 	for (uint32_t index = 0; index < visible.size(); index++) {
 		CHECK(visible[index] == index);
 	}
+}
+
+TEST_CASE("a skinned part is seen while a limb of it may reach into the view", "[graph][frustum]") {
+	// Looking down -Z, the first two boxes lie just past the left edge, and the last far past.
+	const Frustum frustum = Looking();
+	float edge = 0.0f;
+	while (frustum.Intersects(engine::graph::BoundsOf(At(Vector3{edge, 0.0f, -10.0f}))))
+		edge -= 0.05f;
+	std::vector<DrawInstance> instances{
+		At(Vector3{edge, 0.0f, -10.0f}),
+		At(Vector3{edge, 0.0f, -10.0f}),
+		At(Vector3{edge - 50.0f, 0.0f, -10.0f}),
+	};
+	instances[1].SkinCount = instances[2].SkinCount = 3;
+
+	std::vector<uint32_t> visible;
+	CHECK(Cull(instances, frustum, visible) == 1);
+	CHECK(visible == std::vector<uint32_t>{1});
+	const std::vector<uint32_t> all{0, 1, 2};
+	engine::graph::FilterByFrustum(instances, all, frustum, visible);
+	CHECK(visible == std::vector<uint32_t>{1});
 }
 
 TEST_CASE("a parallel camera whitelist preserves entity order across chunks", "[graph][frustum]") {

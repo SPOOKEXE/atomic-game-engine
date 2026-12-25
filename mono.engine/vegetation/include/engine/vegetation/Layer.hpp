@@ -1,0 +1,205 @@
+#pragma once
+
+// `VegetationLayer`: what grows on one painted mask, as an instance in the world.
+//
+// The instance holds a recipe, never plants. Saving or replicating a layer costs
+// a few hundred bytes, and every machine that holds it grows the same plants
+// around its own viewers; `Streaming.hpp` does that.
+//
+// @tier L8 · shared
+
+#include <engine/core/Name.hpp>
+#include <engine/core/types/Color3.hpp>
+#include <engine/core/types/Vector3.hpp>
+#include <engine/ecs/ClassId.hpp>
+#include <engine/ecs/Entity.hpp>
+#include <engine/vegetation/Placement.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace engine::ecs {
+	class Store;
+}
+
+namespace engine::vegetation {
+
+	// What grows, where, and how far it is drawn.
+	//
+	// @since v0.28
+	struct VegetationLayer {
+		// The surface mask it grows on. Empty grows on the generated ground of
+		// `Workspace.Terrain`.
+		core::Name Mask;
+		// A built-in biome's name. Empty is Temperate Forest.
+		core::Name Biome;
+		// Species by name, separated by commas, in place of the biome's.
+		std::string Species;
+		int32_t Seed = 1;
+		// 1 is the density the species were made for; more moves plants closer.
+		float Density = 1.0f;
+
+		// How far trees and shrubs, and ground cover, are grown from a viewer.
+		//@{
+		float ViewDistance = 180.0f;
+		float GroundDistance = 56.0f;
+		//@}
+		// How far the trees of the canopy are grown on generated ground, when that is
+		// further than `ViewDistance`. Shrubs, cover and trunks stay near.
+		float FarDistance = 0.0f;
+		// Scales the distances at which coarser meshes take over.
+		float DetailScale = 1.0f;
+		// How much light a plant's leaves stop, 0 to 1. See `FoliageSpecies`.
+		float CrownShade = 0.0f;
+
+		// The climate, as `ClimateSettings` names it.
+		//@{
+		float Temperature = 14.0f;
+		float TemperatureVariation = 7.0f;
+		float Moisture = 0.55f;
+		float MoistureVariation = 0.3f;
+		float Fertility = 0.55f;
+		float FertilityVariation = 0.3f;
+		float ClimateScale = 220.0f;
+		float LapseRate = 0.65f;
+		float WaterLevel = -10000.0f;
+		//@}
+
+		// 0 spring, 0.25 summer, 0.5 autumn, 0.75 winter.
+		float Season = 0.25f;
+		// How far the world's wind moves it. 1 is what a species is made for.
+		float Wind = 1.0f;
+		// Whether grass, ferns, flowers and small shrubs give way to characters, and
+		// how far, 0 to 1.
+		//@{
+		bool Bend = true;
+		float BendStrength = 1.0f;
+		//@}
+
+		// The ground cover's colours at the corners of the climate.
+		//@{
+		core::Color3 LushColour = GroundPalette{}.Lush;
+		core::Color3 DryColour = GroundPalette{}.Dry;
+		core::Color3 MossColour = GroundPalette{}.Moss;
+		core::Color3 ColdColour = GroundPalette{}.Cold;
+		//@}
+
+		// Whether trunks stop characters and rays.
+		bool Collide = true;
+		bool Enabled = true;
+
+		bool operator==(const VegetationLayer &) const = default;
+	};
+
+	// One place plants were taken from.
+	struct VegetationClearing {
+		core::Vector3 Centre;
+		float Radius = 0.0f;
+
+		bool operator==(const VegetationClearing &) const = default;
+	};
+
+	// The most clearings one layer remembers.
+	inline constexpr size_t MAXIMUM_CLEARINGS = 1024;
+	// The widest one clearing may be.
+	inline constexpr float MAXIMUM_CLEARING_RADIUS = 256.0f;
+	// The longest text `ReadClearingText` looks at.
+	inline constexpr size_t MAXIMUM_CLEARING_TEXT = 128 * 1024;
+
+	// Where a layer's plants were removed: harvested, burnt or bulldozed. Apart
+	// from the layer, so taking a flower does not send the whole recipe again.
+	//
+	// @since v0.28
+	struct VegetationClearings {
+		std::vector<VegetationClearing> Spheres;
+
+		bool operator==(const VegetationClearings &) const = default;
+	};
+
+	// A species recipe held by the world, by its instance's name.
+	//
+	// @since v0.28
+	struct VegetationSpecies {
+		// JSON, as `ReadSpecies` takes it. Fields it leaves out come from the
+		// built-in species of the same name, or from the defaults.
+		std::string Recipe;
+	};
+
+	// Registers this module's components, once.
+	void RegisterVegetationComponents();
+	// Registers `VegetationLayer`, `VegetationSpecies` and the runtime classes,
+	// and the components they need. Idempotent.
+	void RegisterVegetationClasses();
+
+	ecs::ClassId VegetationLayerClass();
+	ecs::ClassId VegetationSpeciesClass();
+
+	// Puts every number of a layer in the range its property has, and its default in
+	// the place of one that is no number. A row from a file or a peer is held to it.
+	void ClampLayer(VegetationLayer &layer);
+
+	// The settings `PlacePlants` takes, with every number in its range.
+	PlacementSettings PlacementOf(const VegetationLayer &layer);
+
+	// The recipe a name means in this world: a `VegetationSpecies` instance of
+	// that name, over the built-in one. A held recipe that does not parse is
+	// reported once and the built-in one is used.
+	//
+	// @param out     Filled on success.
+	// @param problem Why a held recipe was refused, when not null.
+	// @return False when the name means nothing.
+	bool FindSpecies(
+		const ecs::Store &store, std::string_view name, SpeciesRecipe &out, std::string *problem = nullptr
+	);
+
+	// The `VegetationSpecies` instance of that name, or null. The lowest entity
+	// wins, so two of one name mean the same thing everywhere it is asked.
+	ecs::Entity SpeciesInstance(const ecs::Store &store, std::string_view name);
+
+	// Every species name the world knows: built in, and held by an instance.
+	std::vector<std::string> SpeciesNames(const ecs::Store &store);
+
+	// Stores a recipe in the world under its own name, under `ReplicatedStorage`.
+	// An instance of that name is overwritten.
+	//
+	// @return The instance, or null when the world has no place for it.
+	ecs::Entity StoreSpecies(ecs::Store &store, const SpeciesRecipe &recipe);
+
+	// The recipes a layer grows, in a fixed order, at most
+	// `MAXIMUM_LAYER_SPECIES`. Names that mean nothing are skipped.
+	std::vector<SpeciesRecipe> SpeciesOfLayer(const ecs::Store &store, const VegetationLayer &layer);
+
+	// Splits a layer's comma separated names, trimmed, without repeats: the first
+	// `MAXIMUM_LAYER_SPECIES` of them, which are all it grows.
+	std::vector<std::string> SplitSpecies(std::string_view text);
+
+	// Removes the plants whose roots are within `radius` of `centre`.
+	//
+	// A clearing inside one already there is dropped, and one that covers others
+	// replaces them.
+	//
+	// @return False when the layer is not one, the sphere is not finite or empty,
+	//         or the layer already remembers `MAXIMUM_CLEARINGS`.
+	bool ClearVegetation(ecs::Store &store, ecs::Entity layer, const core::Vector3 &centre, float radius);
+
+	// Lets everything grow back.
+	//
+	// @return How many clearings were forgotten.
+	size_t RestoreVegetation(ecs::Store &store, ecs::Entity layer);
+
+	// Clearings as text, `[[x,y,z,radius],...]`: how a saved document, a clone and
+	// an undo record carry them.
+	std::string WriteClearingText(const VegetationClearings &clearings);
+
+	// Reads that back.
+	//
+	// @return False, changing nothing, for text that is not such a list, holds a
+	//         number `ClearVegetation` refuses or more than `MAXIMUM_CLEARINGS`.
+	bool ReadClearingText(std::string_view text, VegetationClearings &out);
+
+	// Whether a root position was cleared.
+	bool IsCleared(const VegetationClearings &clearings, const core::Vector3 &position);
+}

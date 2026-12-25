@@ -30,16 +30,19 @@ namespace engine::render {
 		const auto hash = assets::Hasher::Of(std::as_bytes(spirv));
 		auto &held = BakePipelines[ShaderVariantKey(name, owner)];
 		if (held.Pipeline != nullptr && held.CodeHash == hash) return true;
-		if (!ReachesOnlyItsSlots(name.Text(), spirv, {.Samplers = SURFACE_FRAGMENT_SAMPLERS, .Uniforms = 3}))
+		if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS)) {
+			ENGINE_ERROR("bake '{}': {}", name.Text(), *refused);
 			return false;
+		}
 		SDL_GPUShaderCreateInfo info{};
 		info.code = reinterpret_cast<const Uint8 *>(spirv.data());
 		info.code_size = spirv.size() * sizeof(uint32_t);
 		info.entrypoint = Binary.EntryPoint;
 		info.format = Binary.Format;
 		info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-		info.num_samplers = SURFACE_FRAGMENT_SAMPLERS;
-		info.num_uniform_buffers = 3;
+		info.num_samplers = SURFACE_FRAGMENT_SLOTS.Samplers;
+		info.num_storage_buffers = SURFACE_FRAGMENT_SLOTS.StorageBuffers;
+		info.num_uniform_buffers = SURFACE_FRAGMENT_SLOTS.Uniforms;
 		SDL_GPUShader *fragment =
 			Binary.Form == resources::ShaderForm::Msl ? nullptr : SDL_CreateGPUShader(Device, &info);
 		if (fragment == nullptr) {
@@ -148,6 +151,7 @@ namespace engine::render {
 				// A baked wet layer reads no state: the `SurfaceWetness` slot is an array.
 				if (SDL_GPUTexture *array = EnsureFallbackArrayTexture()) samplers[13].texture = array;
 				SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<Uint32>(samplers.size()));
+				SDL_BindGPUFragmentStorageBuffers(pass, 0, &NoCrowns, 1);
 
 				LightingUniforms uniforms{};
 				std::memcpy(uniforms.Parameters, bake.Parameters.data(), sizeof(uniforms.Parameters));
@@ -182,7 +186,7 @@ namespace engine::render {
 					const core::Name name(std::string(bake.Output.Text()) + "/" + std::to_string(index));
 					SDL_GPUTexture *retired = nullptr;
 					const size_t bytes = size_t(size) * size * 8;
-					const bool placed = Textures.Find(name, bake.Owner) != nullptr
+					const bool placed = Textures.Peek(name, bake.Owner) != nullptr
 											? Textures.ReplaceAdopt(
 												  name,
 												  outputs[index],
@@ -209,65 +213,6 @@ namespace engine::render {
 				BakedRevisions[key] = bake.Revision;
 				Count(RenderCounter::SurfaceBakes, 1);
 			}
-		}
-	}
-
-	void Renderer::Impl::RequestTextureDetail(const View &view) {
-		if (view.Target == nullptr || view.Target->Height == 0 || view.Instances.empty()) return;
-		// Pixels across per unit of size at distance one.
-		const float focal =
-			float(view.Target->Height) / (2.0f * std::tan(view.Camera.FieldOfViewRadians * 0.5f));
-		std::vector<core::Vector3> eyes{view.CameraFrame.Position};
-		for (const SurfaceView &surface : view.Surfaces)
-			eyes.push_back(surface.Frame.Position);
-		for (const scene::DrawInstance &instance : view.Instances) {
-			const std::array<const core::Name *, 10> names{
-				&instance.Texture,
-				&instance.NormalMap,
-				&instance.RoughnessMap,
-				&instance.OcclusionMap,
-				&instance.HeightMap,
-				&instance.MetalnessMap,
-				&instance.EmissiveMap,
-				&instance.PackedPbrMap,
-				&instance.MaterialTexture0,
-				&instance.MaterialTexture1,
-			};
-			// Most rows of a busy scene name no texture; they skip the distance work.
-			if (std::none_of(names.begin(), names.end(), [](const core::Name *name) {
-					return name->IsValid();
-				}))
-				continue;
-			const core::Vector3 &half = instance.HalfExtent;
-			const float radius = std::sqrt(half.X * half.X + half.Y * half.Y + half.Z * half.Z);
-			float nearest = 1e30f;
-			for (const core::Vector3 &eye : eyes) {
-				const core::Vector3 offset = instance.Frame.Position - eye;
-				nearest = std::min(
-					nearest, std::sqrt(offset.X * offset.X + offset.Y * offset.Y + offset.Z * offset.Z)
-				);
-			}
-			const float projected = 2.0f * radius * focal / std::max(nearest - radius, 0.05f);
-			const core::Name owner = view.ContentOwnerOf(instance.SourceWorld);
-			const auto ask = [&](const core::Name &name) {
-				if (!name.IsValid() || scene::IsLayerSet(name.Text())) return;
-				const auto one = [&](const core::Name &texture) {
-					uint32_t width = 0, height = 0;
-					if (!Textures.SizeOf(texture, width, height, owner)) return;
-					const float ratio = float(std::max(width, height)) / std::max(projected, 1.0f);
-					const uint32_t level =
-						ratio <= 1.0f ? 0u : static_cast<uint32_t>(std::floor(std::log2(ratio)));
-					Textures.RequestDetail(texture, owner, level, projected);
-				};
-				if (scene::IsTileSet(name.Text())) {
-					for (const auto &tile : scene::ExpandTileSet(name.Text()))
-						one(tile.Texture);
-				} else {
-					one(name);
-				}
-			};
-			for (const core::Name *name : names)
-				ask(*name);
 		}
 	}
 }

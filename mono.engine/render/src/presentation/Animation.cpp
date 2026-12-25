@@ -1,3 +1,4 @@
+#include <engine/assets/AnimationPose.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -7,6 +8,7 @@
 #include <engine/scene/UpdateCadence.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/AnimatorSamples.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Fidelity.hpp>
 #include <engine/scene/characters/RootMotion.hpp>
@@ -26,7 +28,7 @@ namespace engine::render {
 
 		struct PlayingTrack {
 			const scene::AnimationTrack *State = nullptr;
-			const assets::AnimationData *Clip = nullptr;
+			const assets::PlayableClip *Clip = nullptr;
 			// Joints the track reaches, or null for every joint.
 			const scene::AnimationJointMask *Mask = nullptr;
 			// A track this client loaded itself (`scene::LocalAnimationTrack`).
@@ -153,45 +155,19 @@ namespace engine::render {
 				   left.QuaternionW == right.QuaternionW;
 		}
 
-		float ClipTime(const scene::AnimationTrack &track, const assets::AnimationData &clip) {
-			if (!std::isfinite(track.TimePosition)) {
+		// The clip time a track shows, or showed `back` seconds ago.
+		float
+		ClipTime(const scene::AnimationTrack &track, const assets::PlayableClip &clip, float back = 0.0f) {
+			const float position =
+				track.TimePosition - (std::isfinite(track.Speed) ? track.Speed * back : 0.0f);
+			if (!std::isfinite(position)) {
 				return 0.0f;
 			}
 			if (!track.Looped) {
-				return std::clamp(track.TimePosition, 0.0f, clip.Duration);
+				return std::clamp(position, 0.0f, clip.Duration());
 			}
-			float time = std::fmod(track.TimePosition, clip.Duration);
-			return time < 0.0f ? time + clip.Duration : time;
-		}
-
-		const assets::AnimationChannel *ChannelFor(const assets::AnimationData &clip, uint16_t joint) {
-			const auto found = std::lower_bound(
-				clip.Channels.begin(),
-				clip.Channels.end(),
-				joint,
-				[](const assets::AnimationChannel &channel, uint16_t wanted) {
-					return channel.Joint < wanted;
-				}
-			);
-			return found != clip.Channels.end() && found->Joint == joint ? &*found : nullptr;
-		}
-
-		core::CFrame Sample(const assets::AnimationChannel &channel, float time) {
-			const auto after = std::upper_bound(
-				channel.Keys.begin(),
-				channel.Keys.end(),
-				time,
-				[](float wanted, const assets::AnimationKeyframe &key) { return wanted < key.Time; }
-			);
-			if (after == channel.Keys.begin()) {
-				return after->Transform;
-			}
-			if (after == channel.Keys.end()) {
-				return channel.Keys.back().Transform;
-			}
-			const assets::AnimationKeyframe &first = *(after - 1);
-			const float alpha = (time - first.Time) / (after->Time - first.Time);
-			return first.Transform.Lerp(after->Transform, alpha);
+			float time = std::fmod(position, clip.Duration());
+			return time < 0.0f ? time + clip.Duration() : time;
 		}
 
 		void Accumulate(Layer &layer, const core::CFrame &sample, float weight) {
@@ -211,24 +187,33 @@ namespace engine::render {
 
 		// Blends one joint's channel across the playing tracks. On joint 0,
 		// `rootMotion` of each sample's planar movement since the clip's start is
-		// removed, because `game::ApplyRootMotion` moved the body by that much.
-		core::CFrame PoseOf(uint16_t joint, const std::vector<PlayingTrack> &tracks, float rootMotion) {
+		// removed, because `game::ApplyRootMotion` moved the body by that much. A
+		// track in place loses all of it. `back` asks for the pose the same
+		// tracks gave that many seconds ago.
+		core::CFrame
+		PoseOf(uint16_t joint, const std::vector<PlayingTrack> &tracks, float rootMotion, float back = 0.0f) {
 			std::array<Layer, PRIORITIES> layers{};
 			bool additive = false;
 			for (const PlayingTrack &playing : tracks) {
-				const assets::AnimationChannel *channel = ChannelFor(*playing.Clip, joint);
 				const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
-				if (channel == nullptr || weight <= 0.0f ||
-					(playing.Mask != nullptr && !playing.Mask->test(joint))) {
+				if (weight <= 0.0f || (playing.Mask != nullptr && !playing.Mask->test(joint))) {
 					continue;
 				}
 				if (playing.State->BlendMode == scene::AnimationBlendMode::Additive) {
 					additive = true;
 					continue;
 				}
-				core::CFrame sample = Sample(*channel, ClipTime(*playing.State, *playing.Clip));
-				if (joint == 0 && rootMotion > 0.0f) {
-					sample = scene::RemoveRootMotion(sample, Sample(*channel, 0.0f), rootMotion);
+				core::CFrame sample;
+				if (!playing.Clip->SampleJoint(
+						joint, ClipTime(*playing.State, *playing.Clip, back), sample
+					)) {
+					continue;
+				}
+				const float travel = playing.State->InPlace ? 1.0f : rootMotion;
+				if (joint == 0 && travel > 0.0f) {
+					core::CFrame start;
+					(void)playing.Clip->SampleJoint(joint, 0.0f, start);
+					sample = scene::RemoveRootMotion(sample, start, travel);
 				}
 				// A replicated row is the server's bytes, so the number may name no layer.
 				const size_t priority = static_cast<size_t>(playing.State->Priority);
@@ -259,20 +244,286 @@ namespace engine::render {
 				if (playing.State->BlendMode != scene::AnimationBlendMode::Additive) {
 					continue;
 				}
-				const assets::AnimationChannel *channel = ChannelFor(*playing.Clip, joint);
 				const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
-				if (channel == nullptr || weight <= 0.0f ||
-					(playing.Mask != nullptr && !playing.Mask->test(joint))) {
+				core::CFrame sample, start;
+				if (weight <= 0.0f || (playing.Mask != nullptr && !playing.Mask->test(joint)) ||
+					!playing.Clip->SampleJoint(
+						joint, ClipTime(*playing.State, *playing.Clip, back), sample
+					)) {
 					continue;
 				}
-				const core::CFrame sample = Sample(*channel, ClipTime(*playing.State, *playing.Clip));
-				const core::CFrame delta = channel->Keys.front().Transform.Inverse() * sample;
+				(void)playing.Clip->SampleJoint(joint, 0.0f, start);
+				const core::CFrame delta = start.Inverse() * sample;
 				pose = pose * core::CFrame().Lerp(delta, weight);
 			}
 			return pose;
 		}
 
-		const assets::AnimationData *FindBufferedAnimation(ecs::Store &store, ecs::Entity entity) {
+		// A pause longer than this many seconds has no motion to carry over.
+		constexpr double LONGEST_CARRY = 0.25;
+
+		// A turn as its axis times its angle, the short way round.
+		core::Vector3 TurnVector(const glm::quat &turn) {
+			const glm::quat near = turn.w < 0.0f ? -turn : turn;
+			const glm::vec3 axis{near.x, near.y, near.z};
+			const float sine = glm::length(axis);
+			const float scale = sine > 1e-6f ? 2.0f * std::atan2(sine, near.w) / sine : 2.0f;
+			return core::Vector3{axis.x * scale, axis.y * scale, axis.z * scale};
+		}
+
+		glm::quat TurnOf(const core::Vector3 &vector) {
+			const float angle = vector.Magnitude();
+			const float scale = angle > 1e-6f ? std::sin(angle * 0.5f) / angle : 0.5f;
+			return glm::normalize(
+				glm::quat(std::cos(angle * 0.5f), vector.X * scale, vector.Y * scale, vector.Z * scale)
+			);
+		}
+
+		// How much of a difference and of its speed is left `share` of the way
+		// through a transition: the fifth degree curves that start at one with no
+		// acceleration, and end with no value, speed or acceleration.
+		std::pair<float, float> CarriedAt(float share) {
+			const float t = std::clamp(share, 0.0f, 1.0f);
+			const float cube = t * t * t;
+			return {
+				1.0f - cube * (10.0f - t * (15.0f - 6.0f * t)), t - cube * (6.0f - t * (8.0f - 3.0f * t))
+			};
+		}
+
+		using InertialPose = AnimationCatalogue::InertialPose;
+
+		// Whether any of these tracks fades by inertia, and so needs its poses kept.
+		bool CarriesInertia(const ecs::Store &store, const std::vector<ecs::Entity> &tracks) {
+			return std::ranges::any_of(tracks, [&](ecs::Entity entity) {
+				const auto *track = store.Get<scene::AnimationTrack>(entity);
+				return track != nullptr && (track->Inertial || track->TransitionSerial != 0);
+			});
+		}
+
+		// Notes each track's serial and returns the longest transition asked for
+		// since they were last noted, in seconds, or zero.
+		float
+		TransitionAsked(const ecs::Store &store, InertialPose &pose, const std::vector<ecs::Entity> &tracks) {
+			float asked = 0.0f;
+			std::vector<std::pair<ecs::Entity, uint8_t>> now;
+			now.reserve(tracks.size());
+			for (const ecs::Entity entity : tracks) {
+				const auto *track = store.Get<scene::AnimationTrack>(entity);
+				if (track == nullptr) continue;
+				now.emplace_back(entity, track->TransitionSerial);
+				const auto held =
+					std::ranges::find(pose.Serials, entity, &std::pair<ecs::Entity, uint8_t>::first);
+				const uint8_t before = held != pose.Serials.end() ? held->second : uint8_t{0};
+				if (before != track->TransitionSerial)
+					asked = std::max(asked, static_cast<float>(track->TransitionHundredths) * 0.01f);
+			}
+			pose.Serials = std::move(now);
+			return asked;
+		}
+
+		// Turns `posed`, what the tracks give at `now`, into what is drawn. A
+		// change of tracks starts from the pose and speed drawn before it;
+		// `before(bone, seconds)` is what the new tracks would have given then.
+		template <class Before>
+		void ApplyInertia(
+			InertialPose &pose,
+			const std::vector<ecs::Entity> &bones,
+			std::vector<core::CFrame> &posed,
+			double now,
+			float asked,
+			Before &&before
+		) {
+			if (pose.Bones != bones) {
+				pose.Bones = bones;
+				pose.Held = 0;
+				pose.Duration = 0.0f;
+			}
+			const double gap = now - pose.LatestAt;
+			if (pose.Held > 0 && (gap < 0.0 || gap > LONGEST_CARRY)) {
+				pose.Held = 0;
+				pose.Duration = 0.0f;
+			}
+			// Within one tick nothing moves, so there is nothing to measure a
+			// speed over; the change is measured from the tick before.
+			const bool same = pose.Held > 0 && gap <= 1e-6;
+			const std::vector<core::CFrame> &last = same ? pose.Earlier : pose.Latest;
+			const double lastAt = same ? pose.EarlierAt : pose.LatestAt;
+			const double step = now - lastAt;
+			if (asked > 0.0f && pose.Held > (same ? 1u : 0u) && step > 1e-6) {
+				const float over = static_cast<float>(1.0 / step);
+				const bool moving = !same && pose.Held > 1 && pose.LatestAt - pose.EarlierAt > 1e-6;
+				const float ahead =
+					moving ? static_cast<float>(step / (pose.LatestAt - pose.EarlierAt)) : 0.0f;
+				pose.Offsets.resize(bones.size());
+				for (size_t bone = 0; bone < bones.size(); bone++) {
+					const core::CFrame earlier = before(bone, static_cast<float>(step));
+					// Where the old motion would have been by now.
+					const core::CFrame &drawn = pose.Latest[bone];
+					core::Vector3 place = drawn.Position;
+					glm::quat turn = drawn.Rotation();
+					if (moving) {
+						place = place + (place - pose.Earlier[bone].Position) * ahead;
+						turn =
+							TurnOf(TurnVector(turn * glm::inverse(pose.Earlier[bone].Rotation())) * ahead) *
+							turn;
+					}
+					InertialPose::Offset &offset = pose.Offsets[bone];
+					offset.Move = place - posed[bone].Position;
+					offset.Turn = TurnVector(turn * glm::inverse(posed[bone].Rotation()));
+					offset.MoveRate = (offset.Move - (last[bone].Position - earlier.Position)) * over;
+					offset.TurnRate =
+						(offset.Turn - TurnVector(last[bone].Rotation() * glm::inverse(earlier.Rotation()))) *
+						over;
+				}
+				pose.Started = now;
+				pose.Duration = asked;
+			}
+			const float since = static_cast<float>(now - pose.Started);
+			if (pose.Duration > 0.0f && since < pose.Duration) {
+				const auto [part, rate] = CarriedAt(since / pose.Duration);
+				for (size_t bone = 0; bone < bones.size(); bone++) {
+					const InertialPose::Offset &offset = pose.Offsets[bone];
+					const core::Vector3 move = offset.Move * part + offset.MoveRate * (rate * pose.Duration);
+					const core::Vector3 turn = offset.Turn * part + offset.TurnRate * (rate * pose.Duration);
+					posed[bone] = core::CFrame(
+						posed[bone].Position + move, glm::normalize(TurnOf(turn) * posed[bone].Rotation())
+					);
+				}
+			} else {
+				pose.Duration = 0.0f;
+			}
+			if (!same) {
+				std::swap(pose.Earlier, pose.Latest);
+				pose.EarlierAt = pose.LatestAt;
+				pose.LatestAt = now;
+				pose.Held = std::min(pose.Held + 1u, 2u);
+			}
+			pose.Latest = posed;
+		}
+
+		// The same for curves, so what they shape, such as a face, does not jump
+		// either. `Now` stays what the clips say. Runs after
+		// `ApplyInertia`, which says whether a transition began at `now`.
+		void CarryCurves(InertialPose &pose, std::vector<scene::AnimatorCurve> &curves, double now) {
+			const auto find = [](auto &list, core::Name name) {
+				return std::ranges::find_if(list, [&](const auto &entry) { return entry.Name == name; });
+			};
+			if (pose.Duration > 0.0f && pose.Started == now) {
+				pose.CurveOffsets.clear();
+				for (const scene::AnimatorCurve &old : pose.Curves) {
+					const auto held = find(curves, old.Name);
+					if (held == curves.end())
+						pose.CurveOffsets.push_back({old.Name, old.Value, old.Weight});
+					else
+						pose.CurveOffsets.push_back(
+							{old.Name, old.Value - held->Value, old.Weight - held->Weight}
+						);
+				}
+				for (const scene::AnimatorCurve &curve : curves)
+					if (find(pose.Curves, curve.Name) == pose.Curves.end())
+						pose.CurveOffsets.push_back({curve.Name, 0.0f, -curve.Weight});
+			}
+			if (pose.Duration > 0.0f) {
+				const float part = CarriedAt(static_cast<float>(now - pose.Started) / pose.Duration).first;
+				for (const InertialPose::CurveOffset &offset : pose.CurveOffsets) {
+					const auto held = find(curves, offset.Name);
+					if (held == curves.end()) {
+						// Gone from the clips: its last value fades out by weight.
+						curves.push_back({offset.Name, offset.Value, offset.Weight * part});
+						continue;
+					}
+					held->Value += offset.Value * part;
+					held->Weight = std::clamp(held->Weight + offset.Weight * part, 0.0f, 1.0f);
+				}
+			} else {
+				pose.CurveOffsets.clear();
+			}
+			pose.Curves = curves;
+		}
+
+		// What the playing clips say besides bones. Each priority covers the ones
+		// below it by its weight, as poses do; within one, a curve counts by the
+		// share of the tracks that carry it.
+		void
+		SampleCurves(const std::vector<PlayingTrack> &tracks, float poseScale, scene::AnimatorSample &out) {
+			out.Curves.clear();
+			out.RootVelocity = {};
+			const bool any = std::ranges::any_of(tracks, [](const PlayingTrack &playing) {
+				return !playing.Clip->Data().Curves.empty();
+			});
+			if (!any) return;
+			const auto cover = [](float &value, float &weight, float sum, float carrying, float total) {
+				const float share = std::min(total, 1.0f);
+				const float added = total > 0.0f ? share * carrying / total : 0.0f;
+				const float kept = weight * (1.0f - share);
+				if (kept + added > 0.0f)
+					value =
+						(value * kept + (carrying > 0.0f ? sum / carrying : 0.0f) * added) / (kept + added);
+				weight = kept + added;
+			};
+			float travelWeight = 0.0f;
+			for (size_t priority = 0; priority < PRIORITIES; priority++) {
+				// Every name met so far takes part, so a layer without a curve
+				// covers what a lower one said about it.
+				struct Sum {
+					float Value = 0.0f, Weight = 0.0f, Masked = 0.0f;
+				};
+				std::vector<Sum> sums(out.Curves.size());
+				float total = 0.0f, travelTotal = 0.0f;
+				core::Vector3 travel;
+				for (const PlayingTrack &playing : tracks) {
+					const float weight = std::clamp(playing.State->Weight, 0.0f, 1.0f);
+					if (static_cast<size_t>(playing.State->Priority) != priority || weight <= 0.0f ||
+						playing.State->BlendMode == scene::AnimationBlendMode::Additive)
+						continue;
+					const float time = ClipTime(*playing.State, *playing.Clip);
+					if (playing.Mask == nullptr) total += weight;
+					for (const assets::AnimationCurve &curve : playing.Clip->Data().Curves) {
+						const core::Name name(curve.Name);
+						size_t at = 0;
+						while (at < out.Curves.size() && out.Curves[at].Name != name)
+							at++;
+						if (at == out.Curves.size()) {
+							out.Curves.push_back({name, 0.0f, 0.0f});
+							sums.emplace_back();
+						}
+						sums[at].Value += assets::SampleCurve(curve, time) * weight;
+						sums[at].Weight += weight;
+						if (playing.Mask != nullptr) sums[at].Masked += weight;
+					}
+					if (playing.Mask != nullptr && !playing.Mask->test(0)) continue;
+					// The clip's own pace over the ground, read a hundredth of a
+					// second either way and never across the seam of a loop.
+					constexpr float REACH = 0.01f;
+					const float from = std::max(time - REACH, 0.0f);
+					const float to = std::min(time + REACH, playing.Clip->Duration());
+					core::CFrame start, end;
+					travelTotal += weight;
+					if (to - from > 1e-4f && playing.Clip->SampleJoint(0, from, start) &&
+						playing.Clip->SampleJoint(0, to, end)) {
+						const core::CFrame moved =
+							scene::RootMotionPlanar(start).Inverse() * scene::RootMotionPlanar(end);
+						travel = travel +
+								 moved.Position * (weight * playing.State->Speed * poseScale / (to - from));
+					}
+				}
+				for (size_t at = 0; at < sums.size(); at++)
+					cover(
+						out.Curves[at].Value,
+						out.Curves[at].Weight,
+						sums[at].Value,
+						sums[at].Weight,
+						total + sums[at].Masked
+					);
+				float ignored = travelWeight;
+				cover(out.RootVelocity.X, ignored, travel.X, travelTotal, travelTotal);
+				cover(out.RootVelocity.Z, travelWeight, travel.Z, travelTotal, travelTotal);
+			}
+			for (scene::AnimatorCurve &curve : out.Curves)
+				curve.Now = curve.Value * curve.Weight;
+		}
+
+		const assets::PlayableClip *FindBufferedAnimation(ecs::Store &store, ecs::Entity entity) {
 			const scene::AnimationBuffer *source = store.Get<scene::AnimationBuffer>(entity);
 			if (source == nullptr || source->Data.empty()) {
 				return nullptr;
@@ -288,8 +539,8 @@ namespace engine::render {
 				cached.Loaded = true;
 				cached.Clip.reset();
 				core::ByteReader reader(source->Data);
-				assets::AnimationData decoded;
-				if (assets::Animation::Read(reader, decoded) && reader.AtEnd()) {
+				assets::PlayableClip decoded;
+				if (assets::PlayableClip::Read(reader, decoded) && reader.AtEnd()) {
 					cached.Clip = std::move(decoded);
 				}
 			}
@@ -298,27 +549,43 @@ namespace engine::render {
 	}
 
 	bool RecordAnimation(ecs::Store &store, const core::Name &name, const assets::AnimationData &clip) {
-		if (!name.IsValid() || !clip.IsValid()) {
+		return clip.IsValid() && RecordAnimation(store, name, assets::PlayableClip(clip));
+	}
+
+	bool RecordAnimation(ecs::Store &store, const core::Name &name, assets::PlayableClip clip) {
+		if (!name.IsValid() || !(clip.Duration() > 0.0f)) {
 			return false;
 		}
 		if (!store.HasResource<AnimationCatalogue>()) {
 			store.SetResource(AnimationCatalogue{});
 		}
-		store.ResourceMutable<AnimationCatalogue>()->Clips[name.Id()] = clip;
 		// The simulation samples joint 0 for root motion and cannot see this catalogue.
 		scene::RootMotionCurve root;
-		for (const assets::AnimationChannel &channel : clip.Channels) {
+		for (const assets::AnimationChannel &channel : clip.Data().Channels) {
 			if (channel.Joint == 0) {
-				root = scene::RootMotionCurveOf(clip.Duration, channel.Keys);
+				root = scene::RootMotionCurveOf(clip.Duration(), channel.Keys);
+			}
+		}
+		if (core::CFrame sample; clip.Compressed() && clip.SampleJoint(0, 0.0f, sample)) {
+			constexpr float KEYS_A_SECOND = 60.0f;
+			root.Duration = clip.Duration();
+			const auto keys = static_cast<uint32_t>(std::ceil(clip.Duration() * KEYS_A_SECOND));
+			for (uint32_t key = 0; key <= keys; key++) {
+				const float time = clip.Duration() * static_cast<float>(key) / static_cast<float>(keys);
+				(void)clip.SampleJoint(0, time, sample);
+				root.Keys.push_back({time, sample});
 			}
 		}
 		scene::RecordRootMotion(store, name, std::move(root));
 		// The track clock reads length and markers, also without this catalogue.
-		scene::RecordClipTimeline(store, name, scene::ClipTimelineFromMarkers(clip.Duration, clip.Markers));
+		scene::RecordClipTimeline(
+			store, name, scene::ClipTimelineFromMarkers(clip.Duration(), clip.Data().Markers)
+		);
+		store.ResourceMutable<AnimationCatalogue>()->Clips.insert_or_assign(name.Id(), std::move(clip));
 		return true;
 	}
 
-	const assets::AnimationData *FindAnimation(const ecs::Store &store, const core::Name &name) {
+	const assets::PlayableClip *FindAnimation(const ecs::Store &store, const core::Name &name) {
 		const AnimationCatalogue *catalogue = store.Resource<AnimationCatalogue>();
 		if (catalogue == nullptr || !name.IsValid()) {
 			return nullptr;
@@ -348,7 +615,14 @@ namespace engine::render {
 			std::erase_if(catalogue->Masks, [&](const auto &entry) {
 				return store.Get<scene::AnimationTrackLayer>(entry.first) == nullptr;
 			});
+			std::erase_if(catalogue->Inertial, [&](const auto &entry) {
+				return store.Get<scene::Animator>(entry.first) == nullptr;
+			});
 		}
+		if (store.Resource<scene::AnimatorSamples>() == nullptr) store.SetResource(scene::AnimatorSamples{});
+		std::erase_if(store.ResourceMutable<scene::AnimatorSamples>()->Animators, [&](const auto &entry) {
+			return store.Get<scene::Animator>(entry.first) == nullptr;
+		});
 		auto *preview = store.ResourceMutable<scene::AnimationPreview>();
 		if (preview != nullptr) {
 			preview->Poses.clear();
@@ -363,6 +637,10 @@ namespace engine::render {
 		std::vector<PlayingTrack> tracks;
 		// Clips this client's own tracks hold under the animator being posed.
 		std::vector<ecs::Entity> localClips;
+		// The bones being posed, in walk order, and the pose each is given.
+		std::vector<ecs::Entity> bones;
+		std::vector<core::CFrame> posed;
+		std::vector<ecs::Entity> trackRows;
 		// A rig in storage, neither in Workspace nor in a ViewportFrame, is
 		// never shown, so its tracks are not sampled.
 		store.Query<const scene::Animator>().Without<scene::Unpresented>().Each([&](ecs::Entity animator,
@@ -449,9 +727,9 @@ namespace engine::render {
 				if (reference == nullptr || !scene::ClipFitsRig(*reference, *skeleton)) {
 					return;
 				}
-				const assets::AnimationData *clip = reference->Buffer != ecs::NULL_ENTITY
-														? FindBufferedAnimation(store, reference->Buffer)
-														: FindAnimation(store, reference->Asset);
+				const assets::PlayableClip *clip = reference->Buffer != ecs::NULL_ENTITY
+													   ? FindBufferedAnimation(store, reference->Buffer)
+													   : FindAnimation(store, reference->Asset);
 				if (clip != nullptr) {
 					tracks.push_back(PlayingTrack{track, clip, CompiledTrackMask(store, entity, rig), local});
 				} else {
@@ -481,13 +759,51 @@ namespace engine::render {
 			sampled += tracks.size();
 			const float rootMotion =
 				driver.RootMotion ? std::clamp(driver.RootMotionWeight, 0.0f, 1.0f) : 0.0f;
+			bones.clear();
 			const auto eachBone = [&](ecs::Entity entity) {
 				const scene::Bone *bone = store.Get<scene::Bone>(entity);
-				if (bone == nullptr || bone->Joint >= skeleton->JointCount) {
-					return;
-				}
-				core::CFrame pose = PoseOf(bone->Joint, tracks, rootMotion);
+				if (bone != nullptr && bone->Joint < skeleton->JointCount) bones.push_back(entity);
+			};
+			if (members != nullptr) {
+				for (const ecs::Entity entity : members->Bones)
+					eachBone(entity);
+			} else {
+				store.EachDescendant(rig, eachBone);
+			}
+			const auto poseAt = [&](size_t bone, float back) {
+				core::CFrame pose =
+					PoseOf(store.Get<scene::Bone>(bones[bone])->Joint, tracks, rootMotion, back);
 				pose.Position = pose.Position * skeleton->PoseScale;
+				return pose;
+			};
+			posed.resize(bones.size());
+			for (size_t bone = 0; bone < bones.size(); bone++)
+				posed[bone] = poseAt(bone, 0.0f);
+
+			auto &samples = store.ResourceMutable<scene::AnimatorSamples>()->Animators[animator];
+			SampleCurves(tracks, skeleton->PoseScale, samples);
+
+			// Every track is asked, playing or not: a stop is a transition too.
+			auto *catalogue = store.ResourceMutable<AnimationCatalogue>();
+			trackRows.clear();
+			if (members != nullptr)
+				trackRows = members->Tracks;
+			else
+				store.EachDescendant(animator, [&](ecs::Entity entity) {
+					if (store.Has<scene::AnimationTrack>(entity)) trackRows.push_back(entity);
+				});
+			if (!previewed && CarriesInertia(store, trackRows)) {
+				InertialPose &carried = catalogue->Inertial[animator];
+				const float asked = TransitionAsked(store, carried, trackRows);
+				ApplyInertia(carried, bones, posed, store.Time().Elapsed, asked, poseAt);
+				CarryCurves(carried, samples.Curves, store.Time().Elapsed);
+			} else {
+				catalogue->Inertial.erase(animator);
+			}
+
+			for (size_t bone = 0; bone < bones.size(); bone++) {
+				const ecs::Entity entity = bones[bone];
+				const core::CFrame &pose = posed[bone];
 				// A pose a script wrote covers the animation until the next tick.
 				const auto covered = scripted->Bones.find(entity);
 				if (covered != scripted->Bones.end() && !previewed) {
@@ -497,23 +813,17 @@ namespace engine::render {
 					if (over.Tick == tick) {
 						over.Animated = pose;
 						over.Evaluated = true;
-						return;
+						continue;
 					}
 					scripted->Bones.erase(covered);
 				}
 				if (previewed) {
 					preview->Poses.insert_or_assign(entity, pose);
 					written++;
-				} else if (!Same(pose, bone->Transform)) {
+				} else if (!Same(pose, store.Get<scene::Bone>(entity)->Transform)) {
 					store.GetMutable<scene::Bone>(entity)->Transform = pose;
 					written++;
 				}
-			};
-			if (members != nullptr) {
-				for (const ecs::Entity entity : members->Bones)
-					eachBone(entity);
-			} else {
-				store.EachDescendant(rig, eachBone);
 			}
 			evaluated++;
 			// A pose short of a clip is not a finished update.

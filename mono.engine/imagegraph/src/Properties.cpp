@@ -40,6 +40,15 @@ namespace engine::imagegraph {
 		constexpr std::array<std::string_view, 7> MATH_OPERATIONS{
 			"add", "subtract", "multiply", "divide", "minimum", "maximum", "power"
 		};
+		constexpr std::array<std::string_view, 6> MESH_MAPS{
+			"position", "normal", "curvature", "occlusion", "id", "visible"
+		};
+		constexpr std::array<std::string_view, 5> PROJECTION_SHAPES{
+			"planar", "box", "cylinder", "sphere", "camera"
+		};
+		constexpr std::array<std::string_view, 5> REDUCE_MAPS{
+			"colour", "data", "normal", "roughness", "cutout"
+		};
 		constexpr std::string_view CHANNEL_LETTERS = "rgba";
 
 		bool PortableText(std::string_view text) {
@@ -436,6 +445,62 @@ namespace engine::imagegraph {
 			v.Number("scale_y", value.ScaleY, -1e4, 1e4);
 			v.Number("offset_x", value.OffsetX, -1e4, 1e4);
 			v.Number("offset_y", value.OffsetY, -1e4, 1e4);
+		}
+		template <class V> void Describe(MeshMap &value, V &v) {
+			Extent(value.Width, value.Height, v);
+			v.Text("mesh", value.Mesh);
+			v.Choice("map", value.Map, MESH_MAPS);
+			v.Offset("tile_u", value.TileU, -1024, 1024);
+			v.Offset("tile_v", value.TileV, -1024, 1024);
+			v.Number("minimum", value.Minimum, -1e9, 1e9);
+			v.Number("maximum", value.Maximum, -1e9, 1e9);
+			v.Count("samples", value.Samples, 1, 256);
+			v.Number("distance", value.Distance, 0, 1e9);
+			v.Number("eye_x", value.EyeX, -1e9, 1e9);
+			v.Number("eye_y", value.EyeY, -1e9, 1e9);
+			v.Number("eye_z", value.EyeZ, -1e9, 1e9);
+			v.Count("padding", value.Padding, 0, Limits::MaximumPadding);
+			v.Check(!value.Mesh.empty() && PortableText(value.Mesh), "mesh reference is empty or invalid");
+			v.Check(value.Minimum != value.Maximum, "mesh map range must not be empty");
+		}
+		template <class V> void Describe(Project &value, V &v) {
+			v.Choice("shape", value.Shape, PROJECTION_SHAPES);
+			v.Number("minimum", value.Minimum, -1e9, 1e9);
+			v.Number("maximum", value.Maximum, -1e9, 1e9);
+			v.Number("centre_x", value.CentreX, -1e9, 1e9);
+			v.Number("centre_y", value.CentreY, -1e9, 1e9);
+			v.Number("centre_z", value.CentreZ, -1e9, 1e9);
+			v.Number("rotate_x", value.RotateX, -1e6, 1e6);
+			v.Number("rotate_y", value.RotateY, -1e6, 1e6);
+			v.Number("rotate_z", value.RotateZ, -1e6, 1e6);
+			v.Number("size_x", value.SizeX, 1e-6, 1e9);
+			v.Number("size_y", value.SizeY, 1e-6, 1e9);
+			v.Number("field_of_view", value.FieldOfView, 1, 170);
+			v.Number("sharpness", value.Sharpness, 0, 64);
+			v.Number("facing", value.Facing, -1, 1);
+			v.Choice("filter", value.Filter, FILTERS);
+			v.Choice("wrap", value.Wrap, LOOKUP_WRAPS);
+			v.Check(value.Minimum != value.Maximum, "position range must not be empty");
+		}
+		template <class V> void Describe(Curves &value, V &v) {
+			v.Rows("points", value.Points, Limits::MaximumCurvePoints);
+			v.Mask("channels", value.Channels);
+			bool ordered = value.Points.size() >= 2 && value.Points.size() <= Limits::MaximumCurvePoints;
+			for (size_t index = 0; ordered && index < value.Points.size(); ++index)
+				ordered = value.Points[index][0] >= 0 && value.Points[index][0] <= 1 &&
+						  value.Points[index][1] >= 0 && value.Points[index][1] <= 1 &&
+						  // The shader reads single precision, where closer inputs would meet.
+						  (index == 0 || value.Points[index][0] - value.Points[index - 1][0] >= 1e-4);
+			v.Check(ordered, "curves need 2 to 16 points within [0,1], inputs rising by 0.0001 or more");
+		}
+		template <class V> void Describe(NormalBlend &value, V &v) {
+			v.Number("strength", value.Strength, -16, 16);
+		}
+		template <class V> void Describe(Reduce &value, V &v) {
+			v.Count("levels", value.Levels, 1, Limits::MaximumReduceLevels);
+			v.Choice("map", value.Map, REDUCE_MAPS);
+			v.Mask("channels", value.Channels);
+			v.Number("threshold", value.Threshold, 0.01, 1);
 		}
 		template <class V> void Visit(Operation &operation, V &v) {
 			std::visit([&](auto &value) { Describe(value, v); }, operation);

@@ -26,6 +26,7 @@ namespace engine::ecs {
 }
 namespace engine::game {
 	class CellBaker;
+	class CellProxyBaker;
 }
 namespace engine::delivery {
 	class AssetClient;
@@ -42,9 +43,10 @@ namespace studio {
 		engine::ecs::Store &store,
 		engine::game::CellBaker &baker,
 		const std::filesystem::path &baked,
-		std::string_view world,
 		std::string &error
 	);
+
+	class CommandLog;
 
 	// One world's bake, a few cells a frame, so the editor keeps drawing.
 	struct WorldBake {
@@ -85,6 +87,60 @@ namespace studio {
 		uint64_t history,
 		const std::filesystem::path &baked,
 		double seconds,
+		std::string &error
+	);
+
+	// Whether this machine's content store has a file.
+	bool IsStored(std::string_view name);
+
+	// One world's proxies being baked (`game::CellProxyBaker`), a few a frame, out
+	// of what this machine's content store holds.
+	struct WorldProxyBake {
+		struct Content;
+		// What the bake reads, which has to outlast it.
+		std::unique_ptr<Content> Source;
+		std::unique_ptr<engine::game::CellProxyBaker> Baker;
+		// As `WorldBake` has them.
+		uint64_t World = 0;
+		uint64_t History = 0;
+
+		WorldProxyBake();
+		~WorldProxyBake();
+		WorldProxyBake(WorldProxyBake &&) noexcept;
+		WorldProxyBake &operator=(WorldProxyBake &&) noexcept;
+	};
+
+	// Starts a bake of what is in the cells declared now.
+	//
+	// @param baked The folder the proxies are written below. One whose files are
+	//              neither there nor in the content store is made again.
+	// @param all   Makes the proxies that still match their cells again too.
+	WorldProxyBake BeginProxyBake(
+		engine::ecs::Store &store,
+		std::string_view place,
+		uint64_t history,
+		const std::filesystem::path &baked,
+		bool all
+	);
+
+	// Goes on with a bake for about `seconds`, and once every proxy is made writes
+	// them below `baked/`. The world is only read.
+	WorldBakeStep StepProxyBake(
+		WorldProxyBake &bake,
+		engine::ecs::Store &store,
+		uint64_t history,
+		const std::filesystem::path &baked,
+		double seconds,
+		std::string &error
+	);
+
+	// Puts the proxies of a bake that is done in the world and names them by their
+	// cells. Run it inside a recording: each edit is recorded.
+	bool FinishProxyBake(
+		WorldProxyBake &bake,
+		engine::ecs::Store &store,
+		engine::world::WorldId world,
+		CommandLog &commands,
 		std::string &error
 	);
 

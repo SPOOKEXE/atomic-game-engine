@@ -54,6 +54,8 @@ namespace client {
 		SettingsDown,
 		// Activates the selected settings menu row.
 		SettingsActivate,
+		// Puts the selected control back to the game's own.
+		SettingsClear,
 
 		// Toggles the statistics panel.
 		ToggleStatistics,
@@ -75,12 +77,20 @@ namespace client {
 		IncreaseProfilerDepth,
 		// Writes the retained profiler history to a snapshot.
 		WriteProfilerSnapshot,
+		// Shows the next of raw, q50, q90 and max over the last ten frames.
+		NextProfilerStatistic,
+		// Shows the one before.
+		PreviousProfilerStatistic,
+		// Saves all four as Markdown.
+		WriteProfilerReport,
 		// Toggles wireframe rendering.
 		ToggleWireframe,
 		// Toggles the interactive F9 debug panel.
 		ToggleDebugPanel,
 		// Saves a 1920x1080 PNG of the shown camera. See `client/Screenshot.hpp`.
 		TakeScreenshot,
+		// Stops the input a script makes, or allows it again.
+		ToggleScriptInput,
 
 		// Counts actions and is not itself an action.
 		Count,
@@ -125,6 +135,13 @@ namespace client {
 		// @client
 		bool HandleSyntheticEvent(const SDL_Event &event);
 
+		// Lets Q, E and F1 act on the frame graph. Off, they are the game's keys
+		// alone and no action sees them go down. Set before each event.
+		//
+		// @param enabled Whether the frame graph is open and nobody is typing.
+		// @client
+		void SetProfilerKeys(bool enabled);
+
 		// Clears synthetic action holds and edges without changing physical input.
 		// @client
 		void CancelSyntheticInput();
@@ -154,6 +171,7 @@ namespace client {
 
 	  private:
 		bool HandleEventFrom(const SDL_Event &event, bool synthetic);
+		bool ProfilerKeys = false;
 		bool PhysicalFired[static_cast<size_t>(Action::Count)] = {};
 		bool SyntheticFired[static_cast<size_t>(Action::Count)] = {};
 		bool PhysicalHeld[static_cast<size_t>(Action::Count)] = {};

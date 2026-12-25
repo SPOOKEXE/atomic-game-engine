@@ -15,6 +15,7 @@
 #include <engine/control/Surface.hpp>
 #include <engine/control/features/DataCapture.hpp>
 #include <engine/control/features/DataScene.hpp>
+#include <engine/control/features/Network.hpp>
 #include <engine/control/features/PhysicsObservation.hpp>
 #include <engine/control/features/RenderGraph.hpp>
 #include <engine/control/features/Script.hpp>
@@ -361,6 +362,21 @@ namespace client {
 					);
 				}
 			},
+			PermanentHook{
+				"client.network",
+				[this] {
+					engine::control::AddNetworkTools(
+						ControlSurface,
+						{.History = [this] { return Connection == nullptr ? nullptr : &LinkRecord; },
+						 .Clients = {},
+						 .Network = [this]() -> const engine::net::NetworkSetup & {
+							 return Settings.Network;
+						 },
+						 .Change = [this](const engine::net::NetworkProfile &to) { SimulateNetwork(to); },
+						 .Interrupt = [this](double seconds) { InterruptNetwork(seconds); }}
+					);
+				}
+			},
 			PermanentHook{"builtin.discovery", [this] { ControlSurface.AddDiscoveryTools(); }},
 		};
 		PermanentControlHooks.reserve(manifest.size());
@@ -401,8 +417,7 @@ namespace client {
 							return nullptr;
 						}
 						if (event.Kind == engine::control::InputAutomationKind::Key &&
-							SDL_GetKeyFromName(event.Key.c_str()) == SDLK_UNKNOWN &&
-							SDL_GetScancodeFromName(event.Key.c_str()) == SDL_SCANCODE_UNKNOWN) {
+							!engine::input::KnowsKey(event.Key)) {
 							failure = "key is not a recognized SDL key name";
 							return nullptr;
 						}

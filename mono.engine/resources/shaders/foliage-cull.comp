@@ -17,12 +17,16 @@ layout(set = 0, binding = 3, std430) readonly buffer Plants { FoliagePlant rows[
 layout(set = 1, binding = 0, std430) buffer Buckets { uvec4 rows[]; } buckets;
 layout(set = 1, binding = 1, std430) writeonly buffer Visible { uvec2 rows[]; } visible;
 layout(set = 2, binding = 0) uniform Cull {
+	// The near plane is the fifth.
 	vec4 Planes[6];
-	// The eye, and what its lens multiplies distances by.
+	// The eye, and what its lens multiplies distances by. Below zero the rays are
+	// parallel, and it is minus the distance of every plant.
 	vec4 Eye;
 	// How many chunks, groups in a row of the dispatch, levels to skip, and
 	// whether levels fade.
 	uvec4 Counts;
+	// How far from the eye a plant may stand, in metres.
+	vec4 Limits;
 } cull;
 
 void File(uint bucket, uint plant, uint word) {
@@ -45,15 +49,21 @@ void main() {
 	float scale = plant.PositionScale.w;
 	vec3 centre = plant.PositionScale.xyz + FoliageTurn(FoliageRotation(plant.Packed), kind.Centre.xyz * scale);
 	centre = batch.Position.xyz + FoliageTurn(batch.Rotation, centre);
-	// The lean of a strong wind takes the crown out of its still sphere.
-	float radius = (kind.Centre.w + kind.Wind.x + kind.Wind.y) * scale;
+	// A strong wind and a character take the crown out of its still sphere.
+	float radius = (kind.Centre.w + kind.Wind.x + kind.Wind.y + kind.Wind.w) * scale;
 	for (uint plane = 0u; plane < 6u; plane++)
 		if (dot(cull.Planes[plane].xyz, centre) + cull.Planes[plane].w < -radius) return;
 
-	float away = distance(centre, cull.Eye.xyz) * cull.Eye.w / scale;
+	float from = distance(centre, cull.Eye.xyz);
+	if (cull.Eye.w >= 0.0 && from > cull.Limits.x) return;
+	float away = (cull.Eye.w < 0.0 ? -cull.Eye.w : from * cull.Eye.w) / scale;
 	float hidden = kind.Shape.z;
 	if (away >= hidden) return;
-	uint levels = kind.Levels.x;
+	// An impostor holds only the side that faces the eye. Where a mirror or a doorway
+	// cuts that away, a mesh still shows what is behind it.
+	uint meshes = kind.Levels.z;
+	bool cut = dot(cull.Planes[4].xyz, centre) + cull.Planes[4].w < radius;
+	uint levels = cut ? min(kind.Levels.x, meshes) : kind.Levels.x;
 	uint level = 0u;
 	while (level + 1u < levels && away >= kind.Starts[level]) level++;
 	// The nearer of the two ends this level can fade at.
@@ -63,7 +73,10 @@ void main() {
 	uint fade = 0u;
 	if (cull.Counts.w != 0u && away > end - band)
 		fade = uint(clamp((away - end + band) / band, 0.0, 1.0) * float(FOLIAGE_FADE_STEPS) + 0.5);
-	uint bucket = kind.Levels.y + min(level + cull.Counts.z, levels - 1u);
+	// An eye that skips levels skips meshes, and takes the impostor for a mesh
+	// only when it skips them all.
+	uint drawn = level >= meshes ? level : min(level + cull.Counts.z, (cull.Counts.z >= 4u ? levels : meshes) - 1u);
+	uint bucket = kind.Levels.y + drawn;
 	if (fade < FOLIAGE_FADE_STEPS) File(bucket, slot, work.x | fade << 20u);
 	if (fade != 0u && !last && end < hidden) File(bucket + 1u, slot, work.x | fade << 20u | 1u << 26u);
 }

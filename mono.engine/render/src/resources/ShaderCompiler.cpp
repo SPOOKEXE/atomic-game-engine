@@ -363,10 +363,10 @@ namespace engine::render {
 		}
 		// The optimiser and the driver both take the words on trust, and a source
 		// can turn on extensions whose words neither should see.
-		if (const auto refused = AdmitShaderModule(result.SpirV, stage, "main")) {
+		if (const auto refused = AdmitShaderModule(result.SpirV, stage)) {
 			result.Failed = true;
 			result.SpirV.clear();
-			result.Error = label + ": error: " + *refused;
+			result.Error = label + ": error: the compiled module " + *refused;
 			return result;
 		}
 		if (State->Optimise) {

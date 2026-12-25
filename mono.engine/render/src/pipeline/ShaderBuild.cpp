@@ -1,0 +1,138 @@
+#include "pipeline/ShaderBuild.hpp"
+
+#include "resources/MaterialSamplerAdmission.hpp"
+
+#include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/msl/Translate.hpp>
+#include <engine/parallel/Jobs.hpp>
+
+#include <algorithm>
+#include <utility>
+
+namespace engine::render {
+	size_t ShaderBuild::AddProgram(Program program) {
+		Programs.push_back(std::move(program));
+		return Programs.size() - 1;
+	}
+
+	void ShaderBuild::AddPipeline(
+		TargetPipeline &slot, const SDL_GPUGraphicsPipelineCreateInfo &info, size_t vertex, size_t fragment
+	) {
+		Pipelines.push_back({&slot, vertex, fragment, PipelineRecipe(info), nullptr, {}});
+	}
+
+	void ShaderBuild::Make(Program &program) const {
+		if (program.Shader != nullptr || !program.Error.empty()) return;
+		if (program.Material)
+			if (auto failure = AdmitMaterialSamplers(program.Words)) {
+				program.Error = std::move(*failure);
+				return;
+			}
+		// **The counts are the interface.** A shader object carries its sampler and
+		// buffer counts rather than the pipeline doing so, so a module declaring
+		// others binds and silently reads nothing.
+		if (auto refused = AdmitShaderSlots(program.Words, program.Stage, program.Slots)) {
+			program.Error = std::move(*refused);
+			return;
+		}
+		// **The runtime half of the translation, and it is the half a build step
+		// cannot do.** A `ShaderScript` does not exist when the engine's shaders are
+		// compiled, so a device that takes MSL gets nothing unless this translates one
+		// while the engine runs, with the function `mono.tools/shadercross` calls.
+		const bool toMsl = Binary.Form == resources::ShaderForm::Msl;
+		std::string translated;
+		if (toMsl) {
+			msl::Translation result = msl::Translate(program.Words);
+			if (result.Failed) {
+				program.Error = "cannot be translated to MSL: " + result.Error;
+				return;
+			}
+			translated = std::move(result.Source);
+		}
+		SDL_GPUShaderCreateInfo info{};
+		// Metal's backend reads the source with `initWithBytes:length:`, so the
+		// length is the text and not the text plus its terminator.
+		info.code = toMsl ? reinterpret_cast<const Uint8 *>(translated.data())
+						  : reinterpret_cast<const Uint8 *>(program.Words.data());
+		info.code_size = toMsl ? translated.size() : program.Words.size_bytes();
+		info.entrypoint = Binary.EntryPoint;
+		info.format = Binary.Format;
+		info.stage =
+			program.Stage == ShaderStage::Vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
+		info.num_samplers = program.Slots.Samplers;
+		info.num_storage_buffers = program.Slots.StorageBuffers;
+		info.num_uniform_buffers = program.Slots.Uniforms;
+		program.Shader = SDL_CreateGPUShader(Device, &info);
+		// SDL's error string is per thread, so each failure keeps its own.
+		if (program.Shader == nullptr) program.Error = SDL_GetError();
+	}
+
+	void ShaderBuild::Make(Pipeline &pipeline) const {
+		pipeline.Recipe.Info.vertex_shader = Programs[pipeline.Vertex].Shader;
+		pipeline.Recipe.Info.fragment_shader = Programs[pipeline.Fragment].Shader;
+		pipeline.Built = SDL_CreateGPUGraphicsPipeline(Device, &pipeline.Recipe.Info);
+		if (pipeline.Built == nullptr) pipeline.Error = SDL_GetError();
+	}
+
+	bool ShaderBuild::Refused() const {
+		return std::ranges::any_of(Programs, [](const Program &program) {
+			return program.Shader == nullptr;
+		});
+	}
+
+	void ShaderBuild::RunAll(std::span<ShaderBuild *const> builds) {
+		if (builds.empty()) return;
+		ENGINE_PROFILE_CAT("shader builds", core::ProfileCategory::Render);
+		// **One batch for every shader, not one each.** Each pipeline is a driver
+		// compile, and a batch waits for its slowest: a cold driver cache costs that
+		// wait once instead of once per shader. The Metal path keeps one thread.
+		const auto context = builds.front()->Binary.Form == resources::ShaderForm::Msl
+								 ? parallel::JobContext::Serial
+								 : parallel::JobContext::Threaded;
+		const auto each = [&]<class Row>(const std::vector<std::pair<ShaderBuild *, Row *>> &rows) {
+			const auto make = [&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index)
+					rows[index].first->Make(*rows[index].second);
+			};
+			parallel::Jobs::For(context, rows.size(), 1, make, 2);
+		};
+		std::vector<std::pair<ShaderBuild *, Program *>> programs;
+		for (ShaderBuild *build : builds)
+			for (Program &program : build->Programs)
+				programs.emplace_back(build, &program);
+		each(programs);
+		std::vector<std::pair<ShaderBuild *, Pipeline *>> pipelines;
+		for (ShaderBuild *build : builds)
+			for (Pipeline &pipeline : build->Pipelines)
+				if (!build->Refused()) pipelines.emplace_back(build, &pipeline);
+		each(pipelines);
+	}
+
+	bool ShaderBuild::Accepted() const {
+		for (const Program &program : Programs)
+			if (program.Shader == nullptr) {
+				ENGINE_ERROR("{}{}: {}", Subject, program.Suffix, program.Error);
+				return false;
+			}
+		for (const Pipeline &pipeline : Pipelines)
+			if (pipeline.Built == nullptr) {
+				ENGINE_ERROR("{} pipeline: {}", Subject, pipeline.Error);
+				return false;
+			}
+		return true;
+	}
+
+	bool ShaderBuild::Take(TargetPipelines &graphics) {
+		const bool accepted = Accepted();
+		for (Pipeline &pipeline : Pipelines)
+			if (accepted)
+				*pipeline.Slot = graphics.Keep(pipeline.Built, std::move(pipeline.Recipe));
+			else if (pipeline.Built != nullptr)
+				SDL_ReleaseGPUGraphicsPipeline(Device, pipeline.Built);
+		// The kept recipes hold on to the shaders they were made of.
+		for (const Program &program : Programs)
+			if (!program.Shared) graphics.ReleaseShader(program.Shader);
+		return accepted;
+	}
+}

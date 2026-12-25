@@ -244,6 +244,8 @@ TEST_CASE("a client's delta reaches no reader it may not write through", "[repli
 	delta.WriteUInt16(0);
 	delta.WriteBool(true);
 	delta.WriteUInt64(0);
+	delta.WriteUInt32(0);
+	delta.WriteUInt64(0);
 	delta.WriteBool(false);
 	delta.WriteUInt32(1);
 	delta.WriteString("hostile_test.never interned by anybody");
@@ -272,8 +274,9 @@ TEST_CASE("a client's delta reaches no reader it may not write through", "[repli
 	}
 	CHECK(inputs == pair.Authority_.Inputs(pair.Handle).size());
 	CHECK(inputs < 5000);
-	CHECK(submissions < 5000);
-	CHECK(pair.Authority_.Stats().Refused == refused + 2 + (5000 - inputs) + (5000 - submissions));
+	// A submission is a client's whole answer, so the oldest one makes room.
+	CHECK(submissions == 5000);
+	CHECK(pair.Authority_.Stats().Refused == refused + 2 + (5000 - inputs));
 	// A tick that does come makes room again.
 	CHECK(pair.Authority_.ApplySubmitted(pair.Handle, pair.Server) == ApplyStatus::Ok);
 	CHECK(submit(Naming("hostile_test.Spot", {mine}, SpotBytes(1.0f))));

@@ -17,6 +17,7 @@
 #include <engine/graph/EngineGraph.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/graph/PipelineProfile.hpp>
+#include <engine/graph/Recursion.hpp>
 #include <engine/graph/RenderGraph.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/imagegraph/Document.hpp>
@@ -389,6 +390,17 @@ namespace engine::render {
 		// Every installed graph key, sorted by text.
 		std::vector<core::Name> Pipelines() const;
 
+		// What an installed graph allows mirrors, portals, doorways and render
+		// cameras (`graph::RecursionOf`). A name nothing is installed under answers
+		// for the engine default graph, which is what a view naming it draws with.
+		//
+		// @param name The graph's key, as in `View::Pipeline`.
+		graph::FrameRecursion RecursionOf(core::Name name) const;
+
+		// The installed graph that the inner views of `name` draw with, or invalid
+		// when it names none or the one it names is not installed.
+		core::Name InnerPipeline(core::Name name, graph::RecursionSource source) const;
+
 		// Copies an installed graph, its compiled schedule, and its device-free
 		// dimensioned profile for a read-only host diagnostic.
 		std::optional<RenderGraphSnapshot>
@@ -591,6 +603,14 @@ namespace engine::render {
 		// @since v0.19
 		void SetUntextured(bool enabled);
 
+		// Shows where impostors are, or what every mesh would look like as one,
+		// from here on. Both are off until asked for.
+		//
+		// @param tinted     Whether what is drawn as an impostor is coloured.
+		// @param everywhere Whether every mesh that has one is drawn as it at any
+		//                   distance. A mesh an author keeps from having one stays.
+		void SetImpostorView(bool tinted, bool everywhere);
+
 		// Default mesh LOD distance floors and offscreen cluster culling for
 		// every view this renderer draws, including surface, portal and
 		// viewport-frame captures.
@@ -779,8 +799,8 @@ namespace engine::render {
 		// the build. Neither is this class's concern - it builds the pipelines a
 		// `scene::DrawInstance::Shader` naming this resolves to.
 		//
-		// **The module must declare what `opaque.frag` declares**: ten fragment
-		// samplers and three uniform buffers, in those slots. A shader object
+		// **The module may declare what `opaque.frag` declares**: sixteen fragment
+		// samplers, one storage buffer and three uniform buffers, in those slots. A shader object
 		// carries those counts rather than the pipeline doing so, so a module
 		// that declares different ones binds and silently samples nothing - the
 		// same trap the built-in pipeline's own comments record. That interface

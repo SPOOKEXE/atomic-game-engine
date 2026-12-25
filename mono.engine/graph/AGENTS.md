@@ -18,6 +18,8 @@ publishes, so this module cannot be `client`.
   view and aspect ratio kept apart.
 - The near plane is `z >= 0`, because `core` pins `GLM_FORCE_DEPTH_ZERO_TO_ONE`. The
   OpenGL form clips the whole scene, so check this first when nothing draws.
+- `order-draw` orders what is see-through by `scene::OrderAlong` when rays are
+  parallel, and by distance from the eye when they are not.
 
 ## Order is authored
 
@@ -50,6 +52,34 @@ starts from `FlatDocument`. The order is fixed:
 3. Declare resources: `resource` lines, then the output port that first writes an
    undeclared name.
 4. Resolve precision onto those resources.
+
+Parameters are applied by step 1, versions before it: a composite's lines are renamed
+first and never looked up under an old name after that. Settings that name an inner
+node are the more exact line and win over a parameter.
+
+`SubgraphAssets.hpp` is the one place that decides whether an edited set may replace
+another. A host brings the check of one document (`PipelineAdmission`) and adds no rule
+of its own. `UnchangedResources` decides which history survives; a node property that
+changes what a pass draws has to be in its fingerprint.
+
+## Layers are lines, and expansion takes them away
+
+`FrameLayers.hpp` has the rules and the edits, `src/LayerExpansion.cpp` the work.
+`PlanLayers` runs before the steps above and settles what every layer takes, so the
+composites are wired once. `PlaceEffects` runs after them, on flat nodes, because an
+effect may stand beside a node inside a composite. A new `EditKind` that can stand in a
+node's block has to be moved with it in `MoveLayer`. Only frames have layers.
+
+The picture is found by port name (`colour`, `source`, `image`, `scene`) and kind. A
+node that calls its picture something else cannot be an effect.
+
+## Recursion is settings, not edges
+
+`Recursion.hpp` is the one place that says which node takes inner views, what its
+settings are called and what range they have. The graph has no edge back to itself. A
+new source is a row there, a planner that reads it, and the depth limit asserted
+against the renderer's in `PipelineCompiler.cpp`. A setting that names a document has
+to be visited by `MergePipelines` and checked by `PlanReplacement`.
 
 ## Golden frames
 

@@ -12,6 +12,7 @@
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Enums.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/Intent.hpp>
@@ -236,11 +237,12 @@ namespace engine::script {
 				result.Reason = "camera_has_no_explicit_image_size";
 				return result;
 			}
-			const double tangent = std::tan(static_cast<double>(camera.FieldOfViewRadians) * 0.5);
 			const double aspect = static_cast<double>(camera.ImageWidth) / camera.ImageHeight;
-			if (!Finite(object.Frame) || !std::isfinite(tangent) || tangent <= 0.0f ||
-				!Finite(bounds.HalfExtent) || bounds.HalfExtent.X < 0.0f || bounds.HalfExtent.Y < 0.0f ||
-				bounds.HalfExtent.Z < 0.0f) {
+			const glm::dmat4 projection(
+				scene::ResolveCamera(core::CFrame{}, camera, static_cast<float>(aspect)).Projection
+			);
+			if (!Finite(object.Frame) || !scene::ValidLens(camera) || !Finite(bounds.HalfExtent) ||
+				bounds.HalfExtent.X < 0.0f || bounds.HalfExtent.Y < 0.0f || bounds.HalfExtent.Z < 0.0f) {
 				result.Reason = "invalid_authored_spatial_data";
 				return result;
 			}
@@ -331,8 +333,9 @@ namespace engine::script {
 					result.Reason = "invalid_authored_spatial_data";
 					return result;
 				}
-				const double x = static_cast<double>(point.X) / (depth * tangent * aspect);
-				const double y = static_cast<double>(point.Y) / (depth * tangent);
+				const glm::dvec4 clip = projection * glm::dvec4(point.X, point.Y, point.Z, 1.0);
+				const double x = clip.x / clip.w;
+				const double y = clip.y / clip.w;
 				if (!std::isfinite(x) || !std::isfinite(y)) {
 					result.Reason = "invalid_authored_spatial_data";
 					return result;
@@ -2902,6 +2905,7 @@ namespace engine::script {
 					  {"fog_color_rgb", Colour(lighting.FogColor)},
 					  {"fog_start_metres", Number(lighting.FogStart)},
 					  {"fog_end_metres", Number(lighting.FogEnd)},
+					  {"haze_distance_metres", Number(lighting.HazeDistance)},
 					  {"provenance",
 					   Map({
 						   {"lighting_service", String(serviceSource)},
@@ -3069,10 +3073,7 @@ namespace engine::script {
 		);
 		if (!std::isfinite(worldFromCamera.Position.X) || !std::isfinite(worldFromCamera.Position.Y) ||
 			!std::isfinite(worldFromCamera.Position.Z) || !std::isfinite(rotationLength) ||
-			std::abs(rotationLength - 1.0) > 0.001 || !std::isfinite(camera->FieldOfViewRadians) ||
-			camera->FieldOfViewRadians <= 0.0f || camera->FieldOfViewRadians >= std::numbers::pi_v<float> ||
-			!std::isfinite(camera->NearPlane) || !std::isfinite(camera->FarPlane) ||
-			camera->NearPlane <= 0.0f || camera->FarPlane <= camera->NearPlane ||
+			std::abs(rotationLength - 1.0) > 0.001 || !scene::ValidLens(*camera) ||
 			((camera->ImageWidth == 0) != (camera->ImageHeight == 0))) {
 			return {"invalid_argument", Map({{"status", String("invalid_camera_calibration")}})};
 		}
@@ -3184,7 +3185,9 @@ namespace engine::script {
 				{"id", String(id)},
 				{"world_from_camera", Frame(worldFromCamera)},
 				{"camera_from_world", Frame(worldFromCamera.Inverse())},
+				{"projection", String(scene::Describe(camera->Projection))},
 				{"vertical_fov_radians", Number(camera->FieldOfViewRadians)},
+				{"orthographic_size_metres", Number(camera->OrthographicSize)},
 				{"near_metres", Number(camera->NearPlane)},
 				{"far_metres", Number(camera->FarPlane)},
 				{"requested_width", Number(camera->ImageWidth)},

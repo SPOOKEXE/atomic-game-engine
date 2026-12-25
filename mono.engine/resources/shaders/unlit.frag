@@ -1,8 +1,10 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
+#include "reveal.glsl"
 #include "udim.glsl"
 #include "surface-effect.glsl"
+#include "fog.glsl"
 
 // The engine's flat shader: albedo, and nothing done to it.
 //
@@ -68,14 +70,14 @@ layout(set = 3, binding = 0) uniform Lighting {
 } lighting;
 
 float FogFactor() {
-	float interval = max(lighting.Fog.y - lighting.Fog.x, 0.0001);
-	return clamp((distance(inWorldPosition, lighting.Eye.xyz) - lighting.Fog.x) / interval, 0.0, 1.0);
+	return FogShare(lighting.Fog.xy, distance(inWorldPosition, lighting.Eye.xyz));
 }
 
 void main() {
 	// `fract` before the cell transform, so a tiled coordinate stays inside its
 	// cell - `opaque.frag` records what happens without it.
 	if (OutsideUdimTile(inTexCoord, lighting.Flipbook.w)) discard;
+	if (RevealHides(inAppearance)) discard;
 	const vec2 cellUv = fract(inTexCoord) * lighting.Flipbook.x + lighting.Flipbook.yz;
 
 	vec4 sampled = lighting.Surface.x > 0.5 ? texture(colourMap, cellUv) : vec4(1.0);

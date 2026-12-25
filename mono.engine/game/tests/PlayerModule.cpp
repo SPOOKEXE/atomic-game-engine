@@ -13,7 +13,9 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/Play.hpp>
+#include <engine/gui/Components.hpp>
 #include <engine/gui/Layout.hpp>
+#include <engine/gui/Services.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/Pipeline.hpp>
 #include <engine/physics/Wormholes.hpp>
@@ -28,6 +30,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/InstanceShim.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -148,7 +151,10 @@ namespace game_player_module_test {
 			event.Position = at;
 			event.StartPosition = start;
 			event.Delta = delta;
-			Store.ResourceMutable<scene::TouchState>()->Push(event);
+			auto &touches = *Store.ResourceMutable<scene::TouchState>();
+			touches.Push(event);
+			if (kind == scene::TouchEventKind::Started) touches.Active++;
+			if (kind == scene::TouchEventKind::Ended) touches.Active--;
 		}
 
 		CFrame Eye() const {
@@ -578,6 +584,21 @@ TEST_CASE(
 	client.Touch(scene::TouchEventKind::Ended, 6, {200.0f, 540.0f}, {200.0f, 600.0f});
 	client.Frames(1);
 	CHECK(game::ReadLocalMove(client.Store, client.Player).Direction.Magnitude() == 0.0f);
+
+	// The jump button is pressed where the game put it, and not where it was.
+	const Entity button = client.Store.FindFirstChild(touchGui, "JumpButton");
+	const core::UDim2 middle{0.5f, 0.0f, 0.5f, 0.0f};
+	REQUIRE(client.Store.SetProperty(button, core::Name("Position"), &middle, sizeof(middle)));
+	client.Frames(2);
+	client.Touch(scene::TouchEventKind::Started, 10, {800.0f, 450.0f}, {800.0f, 450.0f});
+	client.Frames(1);
+	CHECK(game::ReadLocalMove(client.Store, client.Player).Jump);
+	client.Touch(scene::TouchEventKind::Ended, 10, {800.0f, 450.0f}, {800.0f, 450.0f});
+	client.Frames(1);
+	scene::ConsumeLocalJump(client.Store);
+	client.Touch(scene::TouchEventKind::Started, 11, jump, jump);
+	client.Frames(1);
+	CHECK_FALSE(game::ReadLocalMove(client.Store, client.Player).Jump);
 }
 
 TEST_CASE("WASD relative to the camera reaches the server's intent as a move input", "[game][playermodule]") {
@@ -614,6 +635,54 @@ TEST_CASE("WASD relative to the camera reaches the server's intent as a move inp
 	CHECK(unfocused.Direction.Magnitude() == 0.0f);
 	scene::ConsumeLocalJump(client.Store);
 	CHECK_FALSE(scene::LocalJumpWanted(client.Store));
+}
+
+TEST_CASE("Tab shows and hides the chat window, except while somebody types", "[game][playermodule]") {
+	using namespace game_player_module_test;
+	Client client;
+	REQUIRE(gui::InstallGuiServices(client.Store) != ecs::NULL_ENTITY);
+	const auto tab = [&client] {
+		client.Input().Down.Set(scene::KeyCode::Tab, true);
+		client.Frames(2);
+		client.Input().Down.Set(scene::KeyCode::Tab, false);
+		client.Frames(2);
+	};
+	// Without a chat window the key does nothing and raises nothing.
+	tab();
+
+	// The shape `client::InstallDefaultChat`'s script builds, made as a client script
+	// makes it. A server's row would be projected, and the scripts would change its copy.
+	const auto make = [&client](const char *className, const char *name, Entity parent) {
+		const Entity made = script::CreateScriptInstance(client.Store, className, parent, true).Instance;
+		REQUIRE(made != ecs::NULL_ENTITY);
+		REQUIRE(client.Store.SetInstanceName(made, name));
+		return made;
+	};
+	const Entity playerGui = client.Store.FindFirstChild(client.Player, "PlayerGui");
+	REQUIRE(playerGui != ecs::NULL_ENTITY);
+	const Entity window = make("Frame", "Window", make("ScreenGui", "Chat", playerGui));
+	const Entity entry = make("TextBox", "Entry", window);
+	const auto shown = [&] { return client.Store.Get<gui::Element>(window)->Visible; };
+	REQUIRE(shown());
+
+	// One press is one change, however long it is held.
+	client.Input().Down.Set(scene::KeyCode::Tab, true);
+	client.Frames(30);
+	CHECK_FALSE(shown());
+	client.Input().Down.Set(scene::KeyCode::Tab, false);
+	client.Frames(2);
+	CHECK_FALSE(shown());
+	tab();
+	CHECK(shown());
+
+	// The text box has the keyboard, so its Tab is not the game's.
+	REQUIRE(gui::Focus(client.Store, entry));
+	tab();
+	CHECK(shown());
+	REQUIRE(gui::Focus(client.Store, ecs::NULL_ENTITY));
+	client.Frames(1);
+	tab();
+	CHECK_FALSE(shown());
 }
 
 TEST_CASE("Player:Move on the server drives the active character", "[game][playermodule]") {

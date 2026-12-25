@@ -1,3 +1,4 @@
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/TargetPipelines.hpp"
 #include "resources/GpuHeap.hpp"
@@ -13,10 +14,12 @@
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/resources/Shaders.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <SDL3/SDL_gpu.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -175,131 +178,11 @@ namespace engine::render {
 		Glyphs.Build(pixelSize);
 		ShapedGlyphs.emplace(pixelSize);
 
-		SDL_GPUShader *vertex = Load(gpu, "interface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		SDL_GPUShader *spatialVertex = Load(gpu, "interface_spatial.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		SDL_GPUShader *fragment = Load(gpu, "interface.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-		if (vertex == nullptr || spatialVertex == nullptr || fragment == nullptr) {
-			for (SDL_GPUShader *shader : {vertex, spatialVertex, fragment})
-				if (shader != nullptr) SDL_ReleaseGPUShader(gpu, shader);
-			return false;
-		}
-
-		// The vertex layout, matching `InterfaceVertex` field for field. A
-		// mismatch here is a shader reading a colour as a position, which draws
-		// a spray of triangles across the screen rather than failing.
-		SDL_GPUVertexBufferDescription buffer{};
-		buffer.slot = 0;
-		buffer.pitch = sizeof(InterfaceVertex);
-		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-
-		SDL_GPUVertexAttribute attributes[5]{};
-		attributes[0].location = 0;
-		attributes[0].buffer_slot = 0;
-		attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-		attributes[0].offset = offsetof(InterfaceVertex, X);
-
-		attributes[1].location = 1;
-		attributes[1].buffer_slot = 0;
-		attributes[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-		attributes[1].offset = offsetof(InterfaceVertex, U);
-
-		// **Normalised bytes, so the shader reads 0..1 without a divide.** The
-		// vertex holds eight-bit channels because a full-screen interface is
-		// tens of thousands of vertices and colour is the one attribute that
-		// loses nothing to eight bits.
-		attributes[2].location = 2;
-		attributes[2].buffer_slot = 0;
-		attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM;
-		attributes[2].offset = offsetof(InterfaceVertex, R);
-		attributes[3].location = 3;
-		attributes[3].buffer_slot = 0;
-		attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT;
-		attributes[3].offset = offsetof(InterfaceVertex, Inside);
-		attributes[4].location = 4;
-		attributes[4].buffer_slot = 0;
-		attributes[4].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
-		attributes[4].offset = offsetof(InterfaceVertex, ClipMinX);
-
-		SDL_GPUColorTargetDescription target{};
-		target.format = static_cast<SDL_GPUTextureFormat>(swapchainFormat);
-		target.blend_state.enable_blend = true;
-		target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-		target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-
-		// **Straight alpha, not premultiplied**, which is the opposite of the
-		// overlay pipeline beside it and is deliberate: `gui::DrawCommand`
-		// carries a tint and a transparency as separate numbers, so the vertex
-		// colour reaching this blend has never had alpha folded into it.
-		// Premultiplying would mean doing it somewhere, and the only somewhere
-		// is a per-vertex multiply on the CPU for no gain.
-		target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-		target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-		target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-
-		SDL_GPUGraphicsPipelineCreateInfo info{};
-		info.vertex_shader = vertex;
-		info.fragment_shader = fragment;
-		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-		info.vertex_input_state.num_vertex_buffers = 1;
-		info.vertex_input_state.vertex_attributes = attributes;
-		info.vertex_input_state.num_vertex_attributes = 5;
-		info.target_info.color_target_descriptions = &target;
-		info.target_info.num_color_targets = 1;
-
-		// **No depth and no culling.** The interface is drawn back to front in
-		// the order the compile produced, so a depth test would hide a panel
-		// behind a wall - and a quad wound the other way is invisible under
-		// culling, which looks exactly like an element that failed to lay out.
-		info.target_info.has_depth_stencil_target = false;
-		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-
-		Pipeline = Graphics->Create(info).Handle;
-
-		SDL_GPUGraphicsPipelineCreateInfo spatialInfo = info;
-		spatialInfo.vertex_shader = spatialVertex;
-		// Spatial canvases share the world's oblique near plane rather than clamping to it.
-		spatialInfo.rasterizer_state.enable_depth_clip = true;
-		spatialInfo.vertex_input_state.vertex_buffer_descriptions = &buffer;
-		spatialInfo.vertex_input_state.num_vertex_buffers = 1;
-		spatialInfo.vertex_input_state.vertex_attributes = attributes;
-		spatialInfo.vertex_input_state.num_vertex_attributes = 5;
-		spatialInfo.target_info.color_target_descriptions = &target;
-		spatialInfo.target_info.num_color_targets = 1;
-		spatialInfo.target_info.has_depth_stencil_target = true;
-		spatialInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-		spatialInfo.depth_stencil_state.enable_depth_test = true;
-		spatialInfo.depth_stencil_state.enable_depth_write = false;
-		spatialInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-		SpatialPipeline = Graphics->Create(spatialInfo).Handle;
-
-		spatialInfo.depth_stencil_state.enable_depth_test = false;
-		SpatialTopPipeline = Graphics->Create(spatialInfo).Handle;
-		const bool hdrSupported = SDL_GPUTextureSupportsFormat(
-			gpu,
-			SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
-			SDL_GPU_TEXTURETYPE_2D,
-			SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
-		);
-		if (hdrSupported) {
-			SDL_GPUColorTargetDescription hdrTarget = target;
-			hdrTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			spatialInfo.target_info.color_target_descriptions = &hdrTarget;
-			HdrSpatialTopPipeline = Graphics->Create(spatialInfo).Handle;
-			spatialInfo.depth_stencil_state.enable_depth_test = true;
-			HdrSpatialPipeline = Graphics->Create(spatialInfo).Handle;
-			spatialInfo.depth_stencil_state.enable_depth_write = true;
-			HdrCapturePipeline = Graphics->Create(spatialInfo).Handle;
-		}
-
-		Graphics->ReleaseShader(vertex);
-		Graphics->ReleaseShader(spatialVertex);
+		if (fragment == nullptr) return false;
+		const bool built = BuildPipelines(fragment, effects::ParticleBlend::Normal, Blends[0]);
 		Graphics->ReleaseShader(fragment);
-
-		if (Pipeline == nullptr || SpatialPipeline == nullptr || SpatialTopPipeline == nullptr ||
-			(hdrSupported && (HdrSpatialPipeline == nullptr || HdrSpatialTopPipeline == nullptr ||
-							  HdrCapturePipeline == nullptr))) {
+		if (!built) {
 			ENGINE_ERROR("interface pass: pipeline: {}", SDL_GetError());
 			return false;
 		}
@@ -377,7 +260,116 @@ namespace engine::render {
 			AtlasTransferBuffer = nullptr;
 		}
 
-		return Pipeline != nullptr;
+		return true;
+	}
+
+	bool InterfacePass::BuildPipelines(void *fragment, effects::ParticleBlend blend, PipelineSet &out) {
+		auto *gpu = static_cast<SDL_GPUDevice *>(Device);
+		SDL_GPUShader *vertex = Load(gpu, "interface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+		SDL_GPUShader *spatialVertex = Load(gpu, "interface_spatial.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
+		if (vertex == nullptr || spatialVertex == nullptr) {
+			for (SDL_GPUShader *shader : {vertex, spatialVertex})
+				if (shader != nullptr) SDL_ReleaseGPUShader(gpu, shader);
+			return false;
+		}
+
+		// The vertex layout, matching `InterfaceVertex` field for field. A
+		// mismatch here is a shader reading a colour as a position, which draws
+		// a spray of triangles across the screen rather than failing.
+		SDL_GPUVertexBufferDescription buffer{};
+		buffer.slot = 0;
+		buffer.pitch = sizeof(InterfaceVertex);
+		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+		// **The colour is normalised bytes, so the shader reads 0..1 without a
+		// divide.** A full-screen interface is tens of thousands of vertices, and
+		// colour is the one attribute that loses nothing to eight bits.
+		const SDL_GPUVertexAttribute attributes[]{
+			{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(InterfaceVertex, X)},
+			{1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, offsetof(InterfaceVertex, U)},
+			{2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, offsetof(InterfaceVertex, R)},
+			{3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, offsetof(InterfaceVertex, Inside)},
+			{4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, offsetof(InterfaceVertex, ClipMinX)},
+		};
+
+		SDL_GPUColorTargetDescription target{};
+		target.format = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
+		SDL_GPUColorTargetBlendState &blending = target.blend_state;
+		blending.enable_blend = true;
+		blending.color_blend_op = SDL_GPU_BLENDOP_ADD;
+		blending.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+		// **Straight alpha, not premultiplied**, which is the opposite of the
+		// overlay pipeline beside it and is deliberate: `gui::DrawCommand`
+		// carries a tint and a transparency as separate numbers, so the vertex
+		// colour reaching this blend has never had alpha folded into it.
+		// Premultiplying would mean doing it somewhere, and the only somewhere
+		// is a per-vertex multiply on the CPU for no gain.
+		blending.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+		blending.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+		blending.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		blending.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+		if (blend == effects::ParticleBlend::Additive) {
+			blending.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		} else if (blend == effects::ParticleBlend::Multiply) {
+			// The fragment has its alpha mixed in already, see `interface.frag`. What
+			// is behind keeps its own cover.
+			blending.src_color_blendfactor = SDL_GPU_BLENDFACTOR_DST_COLOR;
+			blending.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+			blending.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+			blending.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		}
+
+		SDL_GPUGraphicsPipelineCreateInfo info{};
+		info.vertex_shader = vertex;
+		info.fragment_shader = static_cast<SDL_GPUShader *>(fragment);
+		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
+		info.vertex_input_state.num_vertex_buffers = 1;
+		info.vertex_input_state.vertex_attributes = attributes;
+		info.vertex_input_state.num_vertex_attributes = std::size(attributes);
+		info.target_info.color_target_descriptions = &target;
+		info.target_info.num_color_targets = 1;
+
+		// **No depth and no culling.** The interface is drawn back to front in
+		// the order the compile produced, so a depth test would hide a panel
+		// behind a wall - and a quad wound the other way is invisible under
+		// culling, which looks exactly like an element that failed to lay out.
+		info.target_info.has_depth_stencil_target = false;
+		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		out.Screen = Graphics->Create(info).Handle;
+
+		info.vertex_shader = spatialVertex;
+		// Spatial canvases share the world's oblique near plane rather than clamping to it.
+		info.rasterizer_state.enable_depth_clip = true;
+		info.target_info.has_depth_stencil_target = true;
+		info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+		info.depth_stencil_state.enable_depth_test = true;
+		info.depth_stencil_state.enable_depth_write = false;
+		info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
+		out.Spatial = Graphics->Create(info).Handle;
+		info.depth_stencil_state.enable_depth_test = false;
+		out.SpatialTop = Graphics->Create(info).Handle;
+
+		const bool hdr = SDL_GPUTextureSupportsFormat(
+			gpu,
+			SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+			SDL_GPU_TEXTURETYPE_2D,
+			SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER
+		);
+		if (hdr) {
+			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			out.HdrSpatialTop = Graphics->Create(info).Handle;
+			info.depth_stencil_state.enable_depth_test = true;
+			out.HdrSpatial = Graphics->Create(info).Handle;
+			info.depth_stencil_state.enable_depth_write = true;
+			out.HdrCapture = Graphics->Create(info).Handle;
+		}
+		Graphics->ReleaseShader(vertex);
+		Graphics->ReleaseShader(spatialVertex);
+		return out.Screen != nullptr && out.Spatial != nullptr && out.SpatialTop != nullptr &&
+			   (!hdr ||
+				(out.HdrSpatial != nullptr && out.HdrSpatialTop != nullptr && out.HdrCapture != nullptr));
 	}
 
 	void InterfacePass::Shutdown() {
@@ -407,6 +399,7 @@ namespace engine::render {
 		if (VertexBuffer != nullptr) {
 			gpu::ReleaseBuffer(gpu, static_cast<SDL_GPUBuffer *>(VertexBuffer));
 		}
+		ReleaseParticleBuffers();
 		if (CompositeTransferBuffer != nullptr) {
 			gpu::ReleaseTransferBuffer(gpu, static_cast<SDL_GPUTransferBuffer *>(CompositeTransferBuffer));
 		}
@@ -458,12 +451,14 @@ namespace engine::render {
 		ShapedUse = 0;
 		Sampler = nullptr;
 		PixelSampler = nullptr;
-		Pipeline = nullptr;
-		SpatialPipeline = nullptr;
-		SpatialTopPipeline = nullptr;
-		HdrSpatialPipeline = nullptr;
-		HdrCapturePipeline = nullptr;
-		HdrSpatialTopPipeline = nullptr;
+		Blends = {};
+		Particles = {};
+		ParticleDraws.clear();
+		ParticleVertices.clear();
+		ParticleVertexBuffer = nullptr;
+		ParticleIndexBuffer = nullptr;
+		ParticleTransferBuffer = nullptr;
+		ParticleCapacity = 0;
 		Device = nullptr;
 		SwapchainFormat = 0;
 
@@ -523,6 +518,11 @@ namespace engine::render {
 		PendingDamage.clear();
 		PendingDamageValid = false;
 		SpatialCollectors = frame.SpatialCollectors;
+		Particles = frame.InterfaceParticles;
+	}
+
+	void InterfacePass::SubmitParticles(const effects::InterfaceParticleFrame &particles) {
+		Particles = particles;
 	}
 
 	void InterfacePass::SubmitCommands(
@@ -544,15 +544,20 @@ namespace engine::render {
 	bool InterfacePass::AddShaderVariant(
 		const core::Name &name, std::span<const uint32_t> spirv, core::Name owner
 	) {
-		if (!name.IsValid() || spirv.empty() || Device == nullptr || Pipeline == nullptr) {
+		if (!name.IsValid() || spirv.empty() || Device == nullptr || Blends[0].Screen == nullptr) {
 			return false;
 		}
 
-		// Checked against the counts the shader object declares below.
-		if (!ReachesOnlyItsSlots(name.Text(), spirv, {.Samplers = 1, .Uniforms = 1})) return false;
-
 		auto *gpu = static_cast<SDL_GPUDevice *>(Device);
 		const ShaderBinary binary = ShaderBinaryFor(gpu);
+
+		// The fragment samples one image and reads the collector-space clip block.
+		// SDL's pushed uniform data still needs a declared shader buffer slot.
+		constexpr ShaderSlots SLOTS{.Samplers = 1, .Uniforms = 1};
+		if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, SLOTS)) {
+			ENGINE_ERROR("interface shader '{}': {}", name.Text(), *refused);
+			return false;
+		}
 
 		// **The runtime translation `Renderer::Impl::AddShaderVariant` does,
 		// for its own reason**: a `ShaderScript` does not exist when the
@@ -579,10 +584,8 @@ namespace engine::render {
 		fragmentInfo.format = binary.Format;
 		fragmentInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
 
-		// The fragment samples one image and reads the collector-space clip block.
-		// SDL's pushed uniform data still needs a declared shader buffer slot.
-		fragmentInfo.num_samplers = 1;
-		fragmentInfo.num_uniform_buffers = 1;
+		fragmentInfo.num_samplers = SLOTS.Samplers;
+		fragmentInfo.num_uniform_buffers = SLOTS.Uniforms;
 
 		SDL_GPUShader *fragment = SDL_CreateGPUShader(gpu, &fragmentInfo);
 		if (fragment == nullptr) {
@@ -590,98 +593,12 @@ namespace engine::render {
 			return false;
 		}
 
-		// Reloaded rather than kept, because SDL_GPU pipelines own what they
-		// need from the shader objects that built them - `Initialise`
-		// releases its own vertex shader the same way, right after the
-		// pipeline that consumes it exists.
-		SDL_GPUShader *vertex = Load(gpu, "interface.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		if (vertex == nullptr) {
-			SDL_ReleaseGPUShader(gpu, fragment);
-			return false;
-		}
-
-		SDL_GPUVertexBufferDescription buffer{};
-		buffer.slot = 0;
-		buffer.pitch = sizeof(InterfaceVertex);
-		buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-
-		SDL_GPUVertexAttribute attributes[5]{};
-		attributes[0].location = 0;
-		attributes[0].buffer_slot = 0;
-		attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-		attributes[0].offset = offsetof(InterfaceVertex, X);
-		attributes[1].location = 1;
-		attributes[1].buffer_slot = 0;
-		attributes[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-		attributes[1].offset = offsetof(InterfaceVertex, U);
-		attributes[2].location = 2;
-		attributes[2].buffer_slot = 0;
-		attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM;
-		attributes[2].offset = offsetof(InterfaceVertex, R);
-		attributes[3].location = 3;
-		attributes[3].buffer_slot = 0;
-		attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT;
-		attributes[3].offset = offsetof(InterfaceVertex, Inside);
-		attributes[4].location = 4;
-		attributes[4].buffer_slot = 0;
-		attributes[4].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
-		attributes[4].offset = offsetof(InterfaceVertex, ClipMinX);
-
-		SDL_GPUColorTargetDescription target{};
-		target.format = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
-		target.blend_state.enable_blend = true;
-		target.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
-		target.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
-		target.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
-		target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-		target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-		target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-
-		SDL_GPUGraphicsPipelineCreateInfo info{};
-		info.vertex_shader = vertex;
-		info.fragment_shader = fragment;
-		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		info.vertex_input_state.vertex_buffer_descriptions = &buffer;
-		info.vertex_input_state.num_vertex_buffers = 1;
-		info.vertex_input_state.vertex_attributes = attributes;
-		info.vertex_input_state.num_vertex_attributes = 5;
-		info.target_info.color_target_descriptions = &target;
-		info.target_info.num_color_targets = 1;
-		info.target_info.has_depth_stencil_target = false;
-		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-
 		ShaderVariant variant;
-		variant.Screen = Graphics->Create(info).Handle;
-		SDL_GPUShader *spatialVertex = Load(gpu, "interface_spatial.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		if (spatialVertex != nullptr) {
-			info.vertex_shader = spatialVertex;
-			info.rasterizer_state.enable_depth_clip = true;
-			info.target_info.has_depth_stencil_target = true;
-			info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
-			info.depth_stencil_state.enable_depth_test = true;
-			info.depth_stencil_state.enable_depth_write = false;
-			info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
-			variant.Spatial = Graphics->Create(info).Handle;
-			info.depth_stencil_state.enable_depth_test = false;
-			variant.SpatialTop = Graphics->Create(info).Handle;
-			if (HdrSpatialPipeline != nullptr) {
-				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				variant.HdrSpatialTop = Graphics->Create(info).Handle;
-				info.depth_stencil_state.enable_depth_test = true;
-				variant.HdrSpatial = Graphics->Create(info).Handle;
-				info.depth_stencil_state.enable_depth_write = true;
-				variant.HdrCapture = Graphics->Create(info).Handle;
-			}
-			Graphics->ReleaseShader(spatialVertex);
-		}
-		Graphics->ReleaseShader(vertex);
+		const bool built = BuildPipelines(fragment, effects::ParticleBlend::Normal, variant);
 		Graphics->ReleaseShader(fragment);
-		if (variant.Screen == nullptr || variant.Spatial == nullptr || variant.SpatialTop == nullptr ||
-			(HdrSpatialPipeline != nullptr &&
-			 (variant.HdrSpatial == nullptr || variant.HdrSpatialTop == nullptr ||
-			  variant.HdrCapture == nullptr))) {
+		if (!built) {
 			ENGINE_ERROR("interface shader '{}' pipelines: {}", name.Text(), SDL_GetError());
-			ReleaseShaderVariant(variant);
+			ReleasePipelines(variant);
 			return false;
 		}
 		DropShaderVariant(name, owner);
@@ -691,15 +608,10 @@ namespace engine::render {
 		return true;
 	}
 
-	void InterfacePass::ReleaseShaderVariant(const ShaderVariant &variant) {
+	void InterfacePass::ReleasePipelines(const PipelineSet &set) {
 		if (Device == nullptr) return;
 		for (void *pipeline :
-			 {variant.Screen,
-			  variant.Spatial,
-			  variant.SpatialTop,
-			  variant.HdrSpatial,
-			  variant.HdrSpatialTop,
-			  variant.HdrCapture}) {
+			 {set.Screen, set.Spatial, set.SpatialTop, set.HdrSpatial, set.HdrSpatialTop, set.HdrCapture}) {
 			TargetPipeline owned{static_cast<SDL_GPUGraphicsPipeline *>(pipeline)};
 			Graphics->Release(owned);
 		}
@@ -711,7 +623,7 @@ namespace engine::render {
 			return false;
 		}
 		const bool held = found->second.Screen != nullptr;
-		ReleaseShaderVariant(found->second);
+		ReleasePipelines(found->second);
 		ShaderVariants.erase(found);
 		return held;
 	}
@@ -724,7 +636,7 @@ namespace engine::render {
 	size_t InterfacePass::RefreshShaders(
 		std::span<const core::Name> demanded, const ShaderLibrary &library, core::Name owner
 	) {
-		if (Device == nullptr || Pipeline == nullptr) return 0;
+		if (Device == nullptr || Blends[0].Screen == nullptr) return 0;
 		size_t changed = 0;
 		for (auto entry = ShaderVariants.begin(); entry != ShaderVariants.end();) {
 			const auto key = (entry++)->first;
@@ -982,7 +894,8 @@ namespace engine::render {
 		LastPreparation = OverlayRecordStatus::Failed;
 		EmptyPrepared = false;
 		LastUploadBytes = 0;
-		if (Pipeline == nullptr || commandBuffer == nullptr) {
+		LastParticleBytes = 0;
+		if (Blends[0].Screen == nullptr || commandBuffer == nullptr) {
 			return false;
 		}
 
@@ -1035,9 +948,9 @@ namespace engine::render {
 			MeshDirty = true;
 		}
 
-		if (!MeshDirty && VertexBuffer != nullptr && IndexBuffer != nullptr) {
+		if (!MeshDirty && (Mesh.Indices().empty() || (VertexBuffer != nullptr && IndexBuffer != nullptr))) {
 			Reuses++;
-			const bool drawable = !Mesh.Vertices().empty() && !Mesh.Indices().empty();
+			const bool drawable = PrepareParticles(commandBuffer) || !Mesh.Indices().empty();
 			EmptyPrepared = !drawable;
 			const bool ready =
 				drawable && PrepareGroups(commandBuffer) && PrepareRetainedTargets(commandBuffer);
@@ -1089,11 +1002,14 @@ namespace engine::render {
 
 		const auto vertices = static_cast<uint32_t>(Mesh.Vertices().size());
 		const auto indices = static_cast<uint32_t>(Mesh.Indices().size());
+		const bool particles = PrepareParticles(commandBuffer);
 		if (vertices == 0 || indices == 0) {
 			MeshDirty = false;
-			EmptyPrepared = true;
-			LastPreparation = OverlayRecordStatus::Complete;
-			return false;
+			EmptyPrepared = !particles;
+			const bool ready =
+				particles && PrepareGroups(commandBuffer) && PrepareRetainedTargets(commandBuffer);
+			if (ready || EmptyPrepared) LastPreparation = OverlayRecordStatus::Complete;
+			return ready;
 		}
 
 		const uint32_t vertexBytes = vertices * sizeof(InterfaceVertex);
@@ -1185,6 +1101,164 @@ namespace engine::render {
 		return ready;
 	}
 
+	void InterfacePass::ReleaseParticleBuffers() {
+		auto *gpu = static_cast<SDL_GPUDevice *>(Device);
+		if (ParticleTransferBuffer != nullptr)
+			gpu::ReleaseTransferBuffer(gpu, static_cast<SDL_GPUTransferBuffer *>(ParticleTransferBuffer));
+		for (void *buffer : {ParticleIndexBuffer, ParticleVertexBuffer})
+			if (buffer != nullptr) gpu::ReleaseBuffer(gpu, static_cast<SDL_GPUBuffer *>(buffer));
+		ParticleTransferBuffer = ParticleIndexBuffer = ParticleVertexBuffer = nullptr;
+		ParticleCapacity = 0;
+	}
+
+	bool InterfacePass::PrepareParticles(void *commandBuffer) {
+		ParticleDraws.clear();
+		ParticleVertices.clear();
+		if (Particles.Runs.empty()) return false;
+		ENGINE_PROFILE_CAT("interface particles", core::ProfileCategory::Interface);
+
+		RunsByEmitter.clear();
+		for (const effects::InterfaceParticleRun &run : Particles.Runs)
+			RunsByEmitter.push_back({run.Emitter.Id, &run});
+		std::ranges::sort(RunsByEmitter, {}, &EmitterRun::Emitter);
+
+		const std::vector<InterfaceBatch> &batches = Mesh.Batches();
+		for (size_t index = 0; index < batches.size(); index++) {
+			const InterfaceBatch &batch = batches[index];
+			if (batch.Particles == ecs::NULL_ENTITY) continue;
+			const auto found =
+				std::ranges::lower_bound(RunsByEmitter, batch.Particles.Id, {}, &EmitterRun::Emitter);
+			if (found == RunsByEmitter.end() || found->Emitter != batch.Particles.Id) continue;
+			const effects::InterfaceParticleRun *const run = found->Run;
+			// One whose texture is missing or still loading waits for it, as a
+			// picture does. A flash of plain squares would be the worse of the two.
+			InterfaceImage image;
+			if (run->Texture.IsValid()) {
+				image = Images ? Images(run->Texture) : InterfaceImage{};
+				if (image.Texture == nullptr) continue;
+			}
+			// Every index into `Blends` is this one, so a value that is no mode stops here.
+			const effects::ParticleBlend blend =
+				static_cast<size_t>(run->Blend) < Blends.size() ? run->Blend : effects::ParticleBlend::Normal;
+			PipelineSet &set = Blends[static_cast<size_t>(blend)];
+			if (set.Screen == nullptr) {
+				auto *gpu = static_cast<SDL_GPUDevice *>(Device);
+				SDL_GPUShader *fragment = Load(gpu, "interface.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+				const bool built = fragment != nullptr && BuildPipelines(fragment, blend, set);
+				if (fragment != nullptr) Graphics->ReleaseShader(fragment);
+				if (!built) {
+					ENGINE_WARN_EVERY(5.0, "interface particles: pipeline: {}", SDL_GetError());
+					ReleasePipelines(set);
+					set = {};
+					continue;
+				}
+			}
+
+			ParticleDraw draw;
+			draw.Batch = index;
+			draw.FirstIndex = static_cast<uint32_t>(ParticleVertices.size() / 4 * 6);
+			draw.Texture = image.Texture;
+			draw.SampledSRGB = image.SampledSRGB;
+			draw.Blend = blend;
+			const bool square = image.Texture == nullptr && !run->Soft;
+			if (image.Texture == nullptr) draw.Shape = square ? ParticleDraw::SQUARE : ParticleDraw::DOT;
+			AppendParticleQuads(
+				std::span(Particles.Particles).subspan(run->First, run->Count),
+				run->Side,
+				image.Cell,
+				image.UVMax,
+				square,
+				batch,
+				ParticleVertices
+			);
+			draw.IndexCount = static_cast<uint32_t>(ParticleVertices.size() / 4 * 6) - draw.FirstIndex;
+			if (draw.IndexCount > 0) ParticleDraws.push_back(draw);
+		}
+		if (ParticleDraws.empty()) return false;
+		if (UploadParticles(commandBuffer)) return true;
+		ParticleDraws.clear();
+		return false;
+	}
+
+	bool InterfacePass::UploadParticles(void *commandBuffer) {
+		auto *gpu = static_cast<SDL_GPUDevice *>(Device);
+		const auto quads = static_cast<uint32_t>(ParticleVertices.size() / 4);
+		const auto vertexBytes = static_cast<uint32_t>(ParticleVertices.size() * sizeof(InterfaceVertex));
+		// Every quad has the same six indices, so they go up only when the buffers grow.
+		const bool grown = ParticleCapacity < quads;
+		if (grown) {
+			ReleaseParticleBuffers();
+			ParticleCapacity = std::bit_ceil(std::max(quads, 256u));
+			SDL_GPUBufferCreateInfo info{};
+			info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+			info.size = ParticleCapacity * 4 * sizeof(InterfaceVertex);
+			ParticleVertexBuffer = gpu::CreateBuffer(gpu, &info);
+			info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
+			info.size = ParticleCapacity * 6 * sizeof(uint32_t);
+			ParticleIndexBuffer = gpu::CreateBuffer(gpu, &info);
+			SDL_GPUTransferBufferCreateInfo staging{};
+			staging.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			staging.size = ParticleCapacity * (4 * sizeof(InterfaceVertex) + 6 * sizeof(uint32_t));
+			ParticleTransferBuffer = gpu::CreateTransferBuffer(gpu, &staging);
+			if (ParticleVertexBuffer == nullptr || ParticleIndexBuffer == nullptr ||
+				ParticleTransferBuffer == nullptr) {
+				ReleaseParticleBuffers();
+				return false;
+			}
+		}
+
+		auto *staging = static_cast<SDL_GPUTransferBuffer *>(ParticleTransferBuffer);
+		auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(gpu, staging, true));
+		if (mapped == nullptr) {
+			// The indices are not up yet either, so the next frame starts over.
+			ReleaseParticleBuffers();
+			return false;
+		}
+		std::memcpy(mapped, ParticleVertices.data(), vertexBytes);
+		const uint32_t indexBytes = grown ? ParticleCapacity * 6 * sizeof(uint32_t) : 0;
+		if (grown) {
+			auto *indices = reinterpret_cast<uint32_t *>(mapped + vertexBytes);
+			for (uint32_t quad = 0; quad < ParticleCapacity; quad++)
+				for (const uint32_t corner : {0u, 1u, 2u, 0u, 2u, 3u})
+					*indices++ = quad * 4 + corner;
+		}
+		SDL_UnmapGPUTransferBuffer(gpu, staging);
+
+		SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(static_cast<SDL_GPUCommandBuffer *>(commandBuffer));
+		SDL_GPUTransferBufferLocation from{};
+		from.transfer_buffer = staging;
+		SDL_GPUBufferRegion to{};
+		to.buffer = static_cast<SDL_GPUBuffer *>(ParticleVertexBuffer);
+		to.size = vertexBytes;
+		gpu::UploadBuffer(copy, &from, &to, true, "interface particles");
+		if (grown) {
+			from.offset = vertexBytes;
+			to.buffer = static_cast<SDL_GPUBuffer *>(ParticleIndexBuffer);
+			to.size = indexBytes;
+			gpu::UploadBuffer(copy, &from, &to, true, "interface particles");
+		}
+		SDL_EndGPUCopyPass(copy);
+		LastParticleBytes = vertexBytes + indexBytes;
+		return true;
+	}
+
+	const InterfacePass::ParticleDraw *InterfacePass::ParticlesOf(size_t batch) const {
+		const auto found = std::lower_bound(
+			ParticleDraws.begin(), ParticleDraws.end(), batch, [](const ParticleDraw &draw, size_t wanted) {
+				return draw.Batch < wanted;
+			}
+		);
+		return found != ParticleDraws.end() && found->Batch == batch ? &*found : nullptr;
+	}
+
+	void InterfacePass::BindGeometry(void *renderPass, void *vertices, void *indices) {
+		auto *pass = static_cast<SDL_GPURenderPass *>(renderPass);
+		const SDL_GPUBufferBinding vertex{static_cast<SDL_GPUBuffer *>(vertices), 0};
+		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
+		const SDL_GPUBufferBinding index{static_cast<SDL_GPUBuffer *>(indices), 0};
+		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+	}
+
 	OverlayRecordStatus InterfacePass::PreparationStatus() const {
 		return typeid(*this) == typeid(InterfacePass) ? LastPreparation : OverlayRecordStatus::Unknown;
 	}
@@ -1231,27 +1305,20 @@ namespace engine::render {
 	) {
 		auto *command = static_cast<SDL_GPUCommandBuffer *>(commandBuffer);
 		auto *pass = static_cast<SDL_GPURenderPass *>(renderPass);
-		if (command == nullptr || pass == nullptr || Pipeline == nullptr) {
+		if (command == nullptr || pass == nullptr || Blends[0].Screen == nullptr) {
 			if (ScreenCheck) *ScreenCheck = false;
 			return;
 		}
 		if (Mesh.Batches().empty()) return;
-		if (VertexBuffer == nullptr || IndexBuffer == nullptr) {
+		if (!Mesh.Indices().empty() && (VertexBuffer == nullptr || IndexBuffer == nullptr)) {
 			if (ScreenCheck) *ScreenCheck = false;
 			return;
 		}
 
-		auto *defaultPipeline = static_cast<SDL_GPUGraphicsPipeline *>(Pipeline);
+		auto *defaultPipeline = static_cast<SDL_GPUGraphicsPipeline *>(Blends[0].Screen);
 		BindScreen(pass, defaultPipeline);
 		SDL_GPUGraphicsPipeline *boundPipeline = defaultPipeline;
-
-		SDL_GPUBufferBinding vertex{};
-		vertex.buffer = static_cast<SDL_GPUBuffer *>(VertexBuffer);
-		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
-
-		SDL_GPUBufferBinding index{};
-		index.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
-		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+		void *boundVertices = nullptr;
 
 		auto *atlas = static_cast<SDL_GPUTexture *>(AtlasTexture);
 		const auto targetFormat = static_cast<SDL_GPUTextureFormat>(SwapchainFormat);
@@ -1277,9 +1344,16 @@ namespace engine::render {
 			targetBounds != nullptr ? localBounds.Max - localBounds.Min : Canvas;
 		const core::Vector2 localPixels = targetPixels != nullptr ? *targetPixels : TargetPixels;
 		const size_t endCommand = firstCommand + commandCount;
-		for (const InterfaceBatch &batch : Mesh.Batches()) {
+		const std::vector<InterfaceBatch> &batches = Mesh.Batches();
+		for (size_t batchIndex = 0; batchIndex < batches.size(); batchIndex++) {
+			const InterfaceBatch &batch = batches[batchIndex];
 			if (batch.FirstCommand < firstCommand || batch.FirstCommand >= endCommand) {
 				continue;
+			}
+			const ParticleDraw *particles = nullptr;
+			if (batch.Particles != ecs::NULL_ENTITY) {
+				particles = ParticlesOf(batchIndex);
+				if (particles == nullptr) continue;
 			}
 			const bool spatial = std::any_of(
 				SpatialCollectors.begin(), SpatialCollectors.end(), [&](const SpatialCollector &entry) {
@@ -1328,6 +1402,11 @@ namespace engine::render {
 					wanted = static_cast<SDL_GPUGraphicsPipeline *>(found->second.Screen);
 				}
 			}
+			if (particles != nullptr) {
+				wanted = static_cast<SDL_GPUGraphicsPipeline *>(
+					Blends[static_cast<size_t>(particles->Blend)].Screen
+				);
+			}
 			if (wanted == nullptr) {
 				if (ScreenCheck) *ScreenCheck = false;
 				continue;
@@ -1343,6 +1422,10 @@ namespace engine::render {
 				texture = static_cast<SDL_GPUTexture *>(ShapedAtlasTextures[batch.ShapedPage]);
 			}
 
+			if (particles != nullptr && particles->Texture != nullptr) {
+				texture = static_cast<SDL_GPUTexture *>(particles->Texture);
+				sampledSRGB = particles->SampledSRGB;
+			}
 			if (batch.Image.IsValid() || batch.Viewport != ecs::NULL_ENTITY) {
 				const auto found = std::find_if(
 					ResolvedImages.begin(), ResolvedImages.end(), [&](const ResolvedImage &entry) {
@@ -1385,6 +1468,7 @@ namespace engine::render {
 			}
 
 			FragmentUniforms uniforms = FragmentUniformsFor(batch);
+			if (particles != nullptr) particles->Mark(uniforms.MaskData[0]);
 			uniforms.MaskCount[2] = encodedTarget && sampledSRGB ? 1.0f : 0.0f;
 			SDL_PushGPUFragmentUniformData(
 				static_cast<SDL_GPUCommandBuffer *>(commandBuffer), 0, &uniforms, sizeof(uniforms)
@@ -1412,7 +1496,19 @@ namespace engine::render {
 			const SDL_Rect scissor{clipped.X, clipped.Y, clipped.Width, clipped.Height};
 			SDL_SetGPUScissor(pass, &scissor);
 
-			SDL_DrawGPUIndexedPrimitives(pass, batch.IndexCount, 1, batch.FirstIndex, 0, 0);
+			void *vertices = particles != nullptr ? ParticleVertexBuffer : VertexBuffer;
+			if (boundVertices != vertices) {
+				BindGeometry(pass, vertices, particles != nullptr ? ParticleIndexBuffer : IndexBuffer);
+				boundVertices = vertices;
+			}
+			SDL_DrawGPUIndexedPrimitives(
+				pass,
+				particles != nullptr ? particles->IndexCount : batch.IndexCount,
+				1,
+				particles != nullptr ? particles->FirstIndex : batch.FirstIndex,
+				0,
+				0
+			);
 		}
 	}
 
@@ -1427,12 +1523,12 @@ namespace engine::render {
 	) {
 		auto *command = static_cast<SDL_GPUCommandBuffer *>(commandBuffer);
 		auto *pass = static_cast<SDL_GPURenderPass *>(renderPass);
-		if (command == nullptr || pass == nullptr || texture == nullptr || Pipeline == nullptr ||
+		if (command == nullptr || pass == nullptr || texture == nullptr || Blends[0].Screen == nullptr ||
 			CompositeVertexBuffer == nullptr || CompositeIndexBuffer == nullptr || Sampler == nullptr) {
 			if (ScreenCheck) *ScreenCheck = false;
 			return;
 		}
-		BindScreen(pass, Pipeline);
+		BindScreen(pass, Blends[0].Screen);
 		SDL_GPUBufferBinding vertex{};
 		vertex.buffer = static_cast<SDL_GPUBuffer *>(CompositeVertexBuffer);
 		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
@@ -1707,7 +1803,8 @@ namespace engine::render {
 				Pending.Commands.begin() + std::min(range.First, Pending.Commands.size()),
 				Pending.Commands.begin() + end,
 				[](const gui::DrawCommand &command) {
-					return command.Kind == gui::DrawKind::Image || command.Kind == gui::DrawKind::Viewport;
+					return command.Kind == gui::DrawKind::Image || command.Kind == gui::DrawKind::Viewport ||
+						   command.Kind == gui::DrawKind::Particles;
 				}
 			);
 		};
@@ -1794,7 +1891,7 @@ namespace engine::render {
 	}
 
 	void InterfacePass::Record(void *commandBuffer, void *renderPass) {
-		if (commandBuffer == nullptr || renderPass == nullptr || Pipeline == nullptr) return;
+		if (commandBuffer == nullptr || renderPass == nullptr || Blends[0].Screen == nullptr) return;
 		PassFormat = ScreenFormat;
 		struct RestoreFormat {
 			InterfacePass &Pass;
@@ -1872,7 +1969,7 @@ namespace engine::render {
 	}
 
 	bool InterfacePass::SupportsWorldLayers() const {
-		return HdrCapturePipeline != nullptr;
+		return Blends[0].HdrCapture != nullptr;
 	}
 	bool InterfacePass::HasWorldOverlay() const {
 		return std::any_of(SpatialCollectors.begin(), SpatialCollectors.end(), [](const auto &placed) {
@@ -1898,12 +1995,14 @@ namespace engine::render {
 		auto *pass = static_cast<SDL_GPURenderPass *>(capture.Pass);
 		const glm::mat4 &viewProjection = capture.ViewProjection;
 		const core::CFrame &camera = capture.Camera;
+		const scene::Viewer viewer = scene::ViewerOf(camera, viewProjection * camera.ToMatrix());
+		const scene::Viewer afar = viewer.Afar();
 		const core::Color3 &ambient = capture.Ambient;
 		const core::Vector3 &sun = capture.Sun;
 		const uint32_t height = capture.Height;
-		void *spatialPipeline = target == WorldColourTarget::Hdr ? HdrSpatialPipeline : SpatialPipeline;
+		void *spatialPipeline = target == WorldColourTarget::Hdr ? Blends[0].HdrSpatial : Blends[0].Spatial;
 		void *spatialTopPipeline =
-			target == WorldColourTarget::Hdr ? HdrSpatialTopPipeline : SpatialTopPipeline;
+			target == WorldColourTarget::Hdr ? Blends[0].HdrSpatialTop : Blends[0].SpatialTop;
 		const TargetFormats builtFormats = PackTargetFormats(
 			target == WorldColourTarget::Hdr ? SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
 											 : static_cast<SDL_GPUTextureFormat>(SwapchainFormat),
@@ -1912,18 +2011,12 @@ namespace engine::render {
 		const TargetFormats formats = capture.Formats != 0 ? capture.Formats : builtFormats;
 		if (SpatialCollectors.empty() || Mesh.Batches().empty()) return 0;
 		if (command == nullptr || pass == nullptr || spatialPipeline == nullptr ||
-			spatialTopPipeline == nullptr || VertexBuffer == nullptr || IndexBuffer == nullptr) {
+			spatialTopPipeline == nullptr ||
+			(!Mesh.Indices().empty() && (VertexBuffer == nullptr || IndexBuffer == nullptr))) {
 			if (complete) *complete = false;
 			return 0;
 		}
-
-		SDL_GPUBufferBinding vertex{};
-		vertex.buffer = static_cast<SDL_GPUBuffer *>(VertexBuffer);
-		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
-
-		SDL_GPUBufferBinding index{};
-		index.buffer = static_cast<SDL_GPUBuffer *>(IndexBuffer);
-		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+		void *boundVertices = nullptr;
 
 		// The capture's own rectangle: a cell of a shared atlas page must not
 		// spill into its neighbours.
@@ -1946,6 +2039,11 @@ namespace engine::render {
 		const auto endBatch = firstBatch + std::min(batchCount, batches.size() - firstBatch);
 		for (size_t batchIndex = firstBatch; batchIndex < endBatch; ++batchIndex) {
 			const auto &batch = batches[batchIndex];
+			const ParticleDraw *particles = nullptr;
+			if (batch.Particles != ecs::NULL_ENTITY) {
+				particles = ParticlesOf(batchIndex);
+				if (particles == nullptr) continue;
+			}
 			const auto placed = std::find_if(
 				SpatialCollectors.begin(), SpatialCollectors.end(), [&](const SpatialCollector &entry) {
 					return entry.Collector == batch.Collector;
@@ -1971,8 +2069,8 @@ namespace engine::render {
 			core::Vector3 axisX = spatial.AxisX;
 			core::Vector3 axisY = spatial.AxisY;
 			core::Vector3 normal = spatial.Normal;
-			const core::Vector3 toCamera = camera.Position - spatial.Origin;
-			const float distance = toCamera.Magnitude();
+			const core::Vector3 toCamera = viewer.Position - spatial.Origin;
+			const float distance = (afar.Position - spatial.Origin).Magnitude() * afar.DistanceScale();
 
 			if (spatial.MaxDistance > 0.0f && distance > spatial.MaxDistance) {
 				continue;
@@ -2007,25 +2105,22 @@ namespace engine::render {
 				normal = quad.Normal;
 			}
 
-			const void *wantedPipeline = captureDepth
-											 ? HdrCapturePipeline
-											 : (spatial.AlwaysOnTop ? spatialTopPipeline : spatialPipeline);
+			const PipelineSet *set =
+				&Blends[particles != nullptr ? static_cast<size_t>(particles->Blend) : 0];
 			if (batch.Shader.IsValid()) {
 				const auto shader = ShaderVariants.find(ShaderKey(batch.Shader, ContentOwner));
-				if (shader != ShaderVariants.end()) {
-					const auto &variant = shader->second;
-					wantedPipeline = captureDepth ? variant.HdrCapture
-									 : target == WorldColourTarget::Hdr
-										 ? (spatial.AlwaysOnTop ? variant.HdrSpatialTop : variant.HdrSpatial)
-										 : (spatial.AlwaysOnTop ? variant.SpatialTop : variant.Spatial);
-				}
+				if (shader != ShaderVariants.end()) set = &shader->second;
 			}
+			void *wantedPipeline = captureDepth ? set->HdrCapture
+								   : target == WorldColourTarget::Hdr
+									   ? (spatial.AlwaysOnTop ? set->HdrSpatialTop : set->HdrSpatial)
+									   : (spatial.AlwaysOnTop ? set->SpatialTop : set->Spatial);
 			if (wantedPipeline == nullptr) {
 				if (complete) *complete = false;
 				continue;
 			}
 			if (boundPipeline != wantedPipeline) {
-				auto *handle = static_cast<SDL_GPUGraphicsPipeline *>(const_cast<void *>(wantedPipeline));
+				auto *handle = static_cast<SDL_GPUGraphicsPipeline *>(wantedPipeline);
 				Graphics->Bind(pass, {handle, builtFormats}, formats);
 				boundPipeline = handle;
 			}
@@ -2037,9 +2132,12 @@ namespace engine::render {
 			const float influence = std::clamp(spatial.LightInfluence, 0.0f, 1.0f);
 			const float fullbright = spatial.Brightness * (1.0f - influence);
 			const float scene = influence * (direct + bounce);
+			// Multiply is a filter over a picture that is lit already, and lighting the
+			// filter too would make white darken.
+			const bool filter = particles != nullptr && particles->Blend == effects::ParticleBlend::Multiply;
 
 			struct SpatialUniforms {
-				glm::mat4 ViewProjection;
+				PassClip ViewProjection;
 				glm::vec4 Origin;
 				glm::vec4 AxisX;
 				glm::vec4 AxisY;
@@ -2049,16 +2147,17 @@ namespace engine::render {
 			};
 
 			const SpatialUniforms uniforms{
-				viewProjection,
+				PassClip::OfScene(viewProjection),
 				glm::vec4{origin.X, origin.Y, origin.Z, 1.0f},
 				glm::vec4{axisX.X, axisX.Y, axisX.Z, 0.0f},
 				glm::vec4{axisY.X, axisY.Y, axisY.Z, 0.0f},
-				glm::vec4{
-					fullbright + influence * ambient.R + scene,
-					fullbright + influence * ambient.G + scene,
-					fullbright + influence * ambient.B + scene,
-					1.0f,
-				},
+				filter ? glm::vec4{1.0f}
+					   : glm::vec4{
+							 fullbright + influence * ambient.R + scene,
+							 fullbright + influence * ambient.G + scene,
+							 fullbright + influence * ambient.B + scene,
+							 1.0f,
+						 },
 				glm::vec4{spatial.Size.X, spatial.Size.Y, 0.0f, 0.0f},
 				glm::vec4{transformOrigin.X, transformOrigin.Y, transformScale.X, transformScale.Y},
 			};
@@ -2067,6 +2166,9 @@ namespace engine::render {
 			SDL_GPUTexture *texture = atlas;
 			if (batch.ShapedPage != UINT16_MAX && batch.ShapedPage < ShapedAtlasTextures.size()) {
 				texture = static_cast<SDL_GPUTexture *>(ShapedAtlasTextures[batch.ShapedPage]);
+			}
+			if (particles != nullptr && particles->Texture != nullptr) {
+				texture = static_cast<SDL_GPUTexture *>(particles->Texture);
 			}
 			if (batch.Image.IsValid() || batch.Viewport != ecs::NULL_ENTITY) {
 				const auto found = std::find_if(
@@ -2103,9 +2205,22 @@ namespace engine::render {
 				boundSampler = sampler;
 			}
 
-			const FragmentUniforms fragmentUniforms = FragmentUniformsFor(batch);
+			FragmentUniforms fragmentUniforms = FragmentUniformsFor(batch);
+			if (particles != nullptr) particles->Mark(fragmentUniforms.MaskData[0]);
 			SDL_PushGPUFragmentUniformData(command, 0, &fragmentUniforms, sizeof(fragmentUniforms));
-			SDL_DrawGPUIndexedPrimitives(pass, batch.IndexCount, 1, batch.FirstIndex, 0, 0);
+			void *vertices = particles != nullptr ? ParticleVertexBuffer : VertexBuffer;
+			if (boundVertices != vertices) {
+				BindGeometry(pass, vertices, particles != nullptr ? ParticleIndexBuffer : IndexBuffer);
+				boundVertices = vertices;
+			}
+			SDL_DrawGPUIndexedPrimitives(
+				pass,
+				particles != nullptr ? particles->IndexCount : batch.IndexCount,
+				1,
+				particles != nullptr ? particles->FirstIndex : batch.FirstIndex,
+				0,
+				0
+			);
 			drawn++;
 		}
 

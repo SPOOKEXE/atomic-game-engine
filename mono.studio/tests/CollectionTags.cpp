@@ -16,6 +16,7 @@
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -51,7 +52,7 @@ namespace {
 			std::filesystem::remove_all(Root);
 			std::filesystem::create_directories(Root / "bundled");
 			std::filesystem::copy(
-				std::filesystem::path(STUDIO_EXAMPLE_PLUGINS) / "collection-tags",
+				engine::testing::SourceRoot() / "mono.studio/plugins/collection-tags",
 				Root / "bundled" / "collection-tags",
 				std::filesystem::copy_options::recursive
 			);
@@ -284,12 +285,13 @@ TEST_CASE(
 		const Entity a = store.FindFirstChild(engine::scene::WorkspaceOf(store), "A");
 		store.GetMutable<engine::scene::Transform>(a)->Frame =
 			engine::core::CFrame(engine::core::Vector3{100, 0, 0});
-		const float fieldOfView = 70.0f * 3.14159265f / 180.0f;
+		engine::scene::Camera lens;
+		lens.FieldOfViewRadians = 70.0f * 3.14159265f / 180.0f;
 		store.SetResource(
 			engine::scene::PresentedView{
 				camera,
 				engine::core::CFrame(engine::core::Vector3{100, 0, 20}),
-				fieldOfView,
+				lens,
 				engine::core::Vector2{200, 100}
 			}
 		);

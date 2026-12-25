@@ -92,6 +92,39 @@ namespace engine::assets {
 		static constexpr uint16_t NO_PARENT = 0xFFFFu;
 	};
 
+	// How one vertex moves when a morph target is fully on.
+	struct MorphDelta {
+		// Which entry of `MeshData::Vertices` this moves.
+		uint32_t Vertex = 0;
+
+		// Added to the vertex's position, scaled by the target's weight.
+		float Position[3] = {};
+
+		// Added to the vertex's normal, scaled by the target's weight. The sum is
+		// normalised by whoever deforms.
+		float Normal[3] = {};
+	};
+
+	// One named shape a mesh can lean toward: a blend shape, a shape key.
+	//
+	// Sparse, because a face target moves a few hundred vertices of a body that
+	// has tens of thousands. Deltas apply before skinning, in mesh space.
+	struct MorphTarget {
+		// What drives it: a clip curve or a script weight of the same name. At
+		// most `Mesh::MAXIMUM_MORPH_NAME_BYTES` bytes, unique in the mesh.
+		std::string Name;
+
+		// The weight the mesh rests at when nothing drives the target.
+		//
+		// **`Vertices` already hold the shape at this weight**, so a mesh nobody
+		// drives is drawn right by a reader that ignores targets. A deformer adds
+		// each delta `weight - DefaultWeight` times.
+		float DefaultWeight = 0.0f;
+
+		// The vertices that move, in strictly increasing `Vertex` order.
+		std::vector<MorphDelta> Deltas;
+	};
+
 	// A mesh ready to upload.
 	struct MeshData {
 		// Number of entries the runtime palette must provide. Zero means the
@@ -111,6 +144,9 @@ namespace engine::assets {
 		// The skin's joints in palette order, or empty when the source carried
 		// none. When present there is exactly one per palette slot.
 		std::vector<MeshJoint> Skeleton;
+
+		// The shapes a face or a body can lean toward, or empty.
+		std::vector<MorphTarget> Morphs;
 
 		// Up to four free float4 shader channels, each empty or one per vertex.
 		// Upload-only: `Mesh::Write` does not store them, because only a mesh a
@@ -135,11 +171,11 @@ namespace engine::assets {
 		//
 		// Checks what a consumer would otherwise crash on: a triangle list
 		// whose length is not a multiple of three, an index past the end of the
-		// vertices, a submesh run reaching past the end of the indices, and a
-		// non-finite coordinate. It deliberately does not check that normals
-		// are unit length or that the submeshes cover every index - both are
-		// authoring quality rather than safety, and refusing them would mean
-		// refusing real models over something a consumer handles fine.
+		// vertices, a submesh run reaching past the end of the indices, a morph
+		// delta naming a missing vertex, and a non-finite coordinate. It deliberately does not check that
+		// normals are unit length or that the submeshes cover every index - both are authoring quality rather
+		// than safety, and refusing them would mean refusing real models over something a consumer handles
+		// fine.
 		//
 		// @return `true` when every index and every run is in range and no
 		//         coordinate is a NaN or an infinity.
@@ -164,9 +200,18 @@ namespace engine::assets {
 		// format" rather than as a plausible count of nine hundred million.
 		static constexpr uint32_t MAGIC = 0x31534D41;
 
-		// The version. Bumped when the layout changes, never reused. Version 3
-		// appends the skeleton after the submeshes.
-		static constexpr uint16_t VERSION = 3;
+		// The version. Bumped when the layout changes, never reused. Version 4
+		// appends the morph targets after the skeleton.
+		static constexpr uint16_t VERSION = 4;
+
+		// Version 4 with its vertices and indices packed: `WritePacked`.
+		static constexpr uint16_t PACKED_VERSION = 5;
+
+		// The coarsest step `WritePacked` puts a position on, a millimetre.
+		static constexpr float MAXIMUM_PACKED_STEP = 0.001f;
+
+		// The skeleton without morph targets, still read.
+		static constexpr uint16_t SKELETON_VERSION = 3;
 
 		// The skinned vertex format without a skeleton, still read.
 		static constexpr uint16_t SKINNED_VERSION = 2;
@@ -202,9 +247,21 @@ namespace engine::assets {
 		// The longest material or texture name this will read, in bytes.
 		static constexpr uint32_t MAXIMUM_MATERIAL_BYTES = 128;
 
+		// The most morph targets one mesh may carry. A face rig built for speech
+		// and expression uses fifty to a hundred.
+		static constexpr uint32_t MAXIMUM_MORPH_TARGETS = 256;
+
+		// The most deltas over all of a mesh's targets. At 28 bytes each this is
+		// 224 MB, past any face and below what a corrupt count could cost.
+		static constexpr uint32_t MAXIMUM_MORPH_DELTAS = 8u * 1024u * 1024u;
+
+		// The longest morph target name, in bytes: what a clip's curve name holds,
+		// so every target can be driven by a clip.
+		static constexpr uint32_t MAXIMUM_MORPH_NAME_BYTES = 64;
+
 		// Whether a header version is one `Read` accepts.
 		static constexpr bool Readable(uint16_t version) {
-			return version == VERSION || version == SKINNED_VERSION || version == LEGACY_VERSION;
+			return version >= LEGACY_VERSION && version <= PACKED_VERSION;
 		}
 
 		// Writes a mesh.
@@ -214,15 +271,26 @@ namespace engine::assets {
 		// @return `false` when `data` is not a valid mesh or is past a ceiling.
 		static bool Write(core::ByteWriter &writer, const MeshData &data);
 
+		// Writes a mesh in about a third of the bytes, for a store or a wire.
+		//
+		// Positions and texture coordinates land on 65536 steps across the mesh's
+		// own box and normals on as many directions a side. Joints, weights,
+		// indices and everything after them are exact. A mesh so large that a
+		// step would pass `MAXIMUM_PACKED_STEP` is written as `Write` does, so a
+		// caller never trades more than that away.
+		//
+		// @return As `Write`.
+		static bool WritePacked(core::ByteWriter &writer, const MeshData &data);
+
 		// Reads a mesh, refusing anything that is not one.
 		//
 		// Refuses a wrong magic, an unknown version, a count past a ceiling, a
 		// count that does not fit in the bytes actually present, an index past
 		// the vertices, a submesh run past the indices, an index count that is
-		// not a multiple of three, an over-long material name, and any
-		// non-finite coordinate. **Every count is checked against what remains
-		// before anything is allocated**, which is the difference between a
-		// refusal and a decompression bomb.
+		// not a multiple of three, an over-long material name, morph deltas out
+		// of order or past the vertices, and any non-finite coordinate. **Every count is checked against what
+		// remains before anything is allocated**, which is the difference between a refusal and a
+		// decompression bomb.
 		//
 		// @param reader The bytes to parse.
 		// @param out    Filled in on success, left alone otherwise - so a

@@ -1,14 +1,25 @@
 #include <engine/assets/Mesh.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/Particles.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/resources/EditableMeshes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/scene/foliage/FoliageField.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/meshes/MorphTargets.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iterator>
+#include <string>
+#include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -78,8 +89,11 @@ namespace engine::render {
 		}
 	}
 
-	engine::assets::MeshData
-	BuildMeshData(const engine::scene::EditableMesh &mesh, const engine::scene::EditableMeshFit *fit) {
+	engine::assets::MeshData BuildMeshData(
+		const engine::scene::EditableMesh &mesh,
+		const engine::scene::EditableMeshFit *fit,
+		const engine::scene::MorphTargets *morphs
+	) {
 		// **Built once per semantic revision rather than maintained beside the
 		// scene arrays.** `EditableMeshUploader` records both drawable and
 		// incomplete revisions, and bulk transactions advance one revision for a
@@ -147,6 +161,21 @@ namespace engine::render {
 			if (mesh.Attributes[channel].size() == mesh.Positions.size())
 				built.Attributes[channel] = mesh.Attributes[channel];
 		built.Indices = mesh.Indices;
+		if (morphs != nullptr)
+			for (const engine::scene::MorphShape &shape : morphs->Shapes) {
+				engine::assets::MorphTarget target;
+				target.Name = shape.Name.Text();
+				target.DefaultWeight = shape.DefaultWeight;
+				// The mesh may have lost vertices since the target was made.
+				for (const engine::scene::MorphVertex &vertex : shape.Vertices)
+					if (vertex.Vertex < built.Vertices.size())
+						target.Deltas.push_back(
+							{vertex.Vertex,
+							 {vertex.Position.X, vertex.Position.Y, vertex.Position.Z},
+							 {vertex.Normal.X, vertex.Normal.Y, vertex.Normal.Z}}
+						);
+				if (!target.Deltas.empty()) built.Morphs.push_back(std::move(target));
+			}
 
 		// **One submesh run per distinct triangle colour, rather than one run
 		// carrying the average of the whole mesh.**
@@ -360,6 +389,40 @@ namespace engine::render {
 	}
 
 	namespace {
+		// Why a mesh that has triangles is refused: which vertices hold a value nothing
+		// can be drawn from, such as the root of a negative number. Asked only after a
+		// refusal, so an accepted mesh pays nothing.
+		std::string WhyRefused(const engine::scene::EditableMesh &mesh) {
+			const auto broken = [&](size_t vertex) -> const char * {
+				const auto finite = [](auto... values) { return (std::isfinite(values) && ...); };
+				const engine::core::Vector3 &position = mesh.Positions[vertex];
+				if (!finite(position.X, position.Y, position.Z)) return "position";
+				if (vertex < mesh.Normals.size()) {
+					const engine::core::Vector3 &normal = mesh.Normals[vertex];
+					if (!finite(normal.X, normal.Y, normal.Z)) return "normal";
+				}
+				if (vertex < mesh.UVs.size() && !finite(mesh.UVs[vertex].X, mesh.UVs[vertex].Y)) return "UV";
+				if (vertex < mesh.Colours.size()) {
+					const engine::core::Color3 &colour = mesh.Colours[vertex];
+					if (!finite(colour.R, colour.G, colour.B) || std::min({colour.R, colour.G, colour.B}) < 0)
+						return "colour";
+				}
+				if (vertex < mesh.Alphas.size() && !(mesh.Alphas[vertex] <= 1.0f)) return "transparency";
+				return nullptr;
+			};
+			size_t count = 0, first = 0;
+			const char *field = nullptr;
+			for (size_t vertex = 0; vertex < mesh.Positions.size(); vertex++)
+				if (const char *what = broken(vertex); what != nullptr && count++ == 0) {
+					first = vertex;
+					field = what;
+				}
+			if (count == 0) return "its arrays do not fit together";
+			return std::to_string(count) + " of " + std::to_string(mesh.Positions.size()) +
+				   " vertices hold a number that is not finite or out of range, first the " + field +
+				   " of vertex " + std::to_string(first);
+		}
+
 		// Sends the streams `mesh.StreamChanges` names, over its vertex range,
 		// to the resident copy.
 		bool PatchResident(
@@ -379,6 +442,9 @@ namespace engine::render {
 			std::vector<float> normals;
 			std::vector<float> texCoords;
 			std::array<std::vector<float>, engine::scene::EDITABLE_ATTRIBUTE_CHANNELS> channels;
+			// A number less itself is zero unless it is not finite. Such a patch is left to
+			// the rebuild, which refuses it and says so.
+			bool finite = true;
 			// Raw pointers: a drawn cloth's mesh is patched whole every frame.
 			const auto vector3 = [&](const std::vector<engine::core::Vector3> &from,
 									 std::vector<float> &into) {
@@ -389,6 +455,8 @@ namespace engine::render {
 					target[record * 3] = source[record].X;
 					target[record * 3 + 1] = source[record].Y;
 					target[record * 3 + 2] = source[record].Z;
+					const float sum = target[record * 3] + target[record * 3 + 1] + target[record * 3 + 2];
+					finite &= sum - sum == 0.0f;
 				}
 			};
 			MeshVertexPatch patch;
@@ -408,9 +476,12 @@ namespace engine::render {
 				for (size_t record = 0; record < count; record++) {
 					texCoords[record * 2] = mesh.UVs[first + record].X;
 					texCoords[record * 2 + 1] = mesh.UVs[first + record].Y;
+					const float sum = texCoords[record * 2] + texCoords[record * 2 + 1];
+					finite &= sum - sum == 0.0f;
 				}
 				patch.TexCoords = texCoords;
 			}
+			if (!finite) return false;
 			for (size_t channel = 0; channel < channels.size(); channel++) {
 				const auto stream = static_cast<EditableVertexStream>(
 					static_cast<uint8_t>(EditableVertexStream::Attribute0) + channel
@@ -428,6 +499,80 @@ namespace engine::render {
 			}
 			return renderer.PatchMesh(name, patch, owner);
 		}
+
+		// Calls `visit` with every mesh name a row of the world draws.
+		template <class Visit> void EachDrawnMesh(engine::ecs::Store &store, Visit &&visit) {
+			using engine::ecs::Entity;
+			store.Each<const engine::scene::Visual>([&](Entity, const engine::scene::Visual &row) {
+				visit(row.Mesh);
+			});
+			store.Each<const engine::scene::LODAuto>([&](Entity, const engine::scene::LODAuto &row) {
+				std::ranges::for_each(row.Meshes, visit);
+			});
+			store.Each<const engine::scene::LODCustom>([&](Entity, const engine::scene::LODCustom &row) {
+				std::ranges::for_each(row.Meshes, visit);
+			});
+			store.Each<const engine::scene::FoliageSpecies>([&](Entity,
+																const engine::scene::FoliageSpecies &row) {
+				std::ranges::for_each(row.Meshes, visit);
+			});
+			store.Each<const engine::effects::ParticleMesh>([&](Entity,
+																const engine::effects::ParticleMesh &row) {
+				visit(row.Mesh);
+				visit(row.FarMesh);
+			});
+		}
+
+		// Changes whenever a row `EachDrawnMesh` reads does. Never zero.
+		uint64_t DrawnMeshesVersion(engine::ecs::Store &store) {
+			uint64_t version = 1;
+			const auto fold = [&]<class Row>(std::type_identity<Row>) {
+				store.Observe<Row>();
+				version = engine::scene::MixSignature(version, store.ComponentChangeVersion<Row>());
+				version = engine::scene::MixSignature(version, store.ComponentMembershipVersion<Row>());
+			};
+			fold(std::type_identity<engine::scene::Visual>{});
+			fold(std::type_identity<engine::scene::LODAuto>{});
+			fold(std::type_identity<engine::scene::LODCustom>{});
+			fold(std::type_identity<engine::scene::FoliageSpecies>{});
+			fold(std::type_identity<engine::effects::ParticleMesh>{});
+			return version == 0 ? 1 : version;
+		}
+	}
+
+	void EditableMeshUploader::ReleaseGone(
+		UploadScope &scope, engine::ecs::Store &store, Renderer &renderer, size_t live
+	) {
+		// The rows are watched only for a mesh that is gone and still drawn, which few
+		// worlds ever have: watching moves every row there is once.
+		if (!scope.Gone.empty() && (scope.Naming == 0 || scope.Naming != DrawnMeshesVersion(store))) {
+			std::unordered_set<uint32_t> spare;
+			for (const auto &[entity, name] : scope.Gone)
+				spare.insert(name.Id());
+			EachDrawnMesh(store, [&](core::Name name) { spare.erase(name.Id()); });
+			std::erase_if(scope.Gone, [&](const auto &gone) {
+				if (!spare.contains(gone.second.Id())) return false;
+				// Two worlds of one owner that count their entities alike share the mesh.
+				if (std::ranges::none_of(Scopes, [&](const UploadScope &other) {
+						return &other != &scope && other.Owner == scope.Owner &&
+							   other.Revisions.contains(gone.first);
+					})) {
+					(void)renderer.DropMesh(gone.second, scope.Owner);
+					(void)scene::ForgetMesh(store, gone.second);
+				}
+				return true;
+			});
+			scope.Naming = scope.Gone.empty() ? 0 : DrawnMeshesVersion(store);
+		}
+		if (live == scope.Revisions.size()) return;
+		// Not before the next refresh: this frame's view may be collected already.
+		std::erase_if(scope.Revisions, [&](const auto &held) {
+			if (store.Get<engine::scene::EditableMesh>(engine::ecs::Entity(held.first)) != nullptr)
+				return false;
+			scope.Gone.emplace_back(held.first, held.second.Name);
+			scope.Naming = 0;
+			return true;
+		});
 	}
 
 	size_t EditableMeshUploader::Refresh(
@@ -437,19 +582,28 @@ namespace engine::render {
 			return scope.World == store.Identity() && scope.Owner == owner;
 		});
 		if (foundScope == Scopes.end()) {
-			Scopes.push_back({store.Identity(), owner, {}});
+			Scopes.push_back({store.Identity(), owner, {}, {}, 0});
 			foundScope = std::prev(Scopes.end());
 		}
 		auto &uploadedRevisions = foundScope->Revisions;
 		size_t uploaded = 0;
+		const size_t held = uploadedRevisions.size();
+		size_t live = 0;
 
 		store.Each<const engine::scene::EditableMesh>([&](engine::ecs::Entity entity,
 														  const engine::scene::EditableMesh &mesh) {
 			// A split collision cell is a piece of its owner's mesh for physics
 			// only: positions and indices, never drawn.
 			if (store.Has<engine::scene::SplitCollisionCell>(entity)) return;
-			const UploadScope::Revision revision{mesh.Revision, mesh.Packing.Revision};
 			const auto found = uploadedRevisions.find(entity.Id);
+			if (found != uploadedRevisions.end()) ++live;
+			// Smooth ground is drawn from its own chunks, and these only stop things. A
+			// table that took them would grow for as long as somebody travels.
+			if (store.Has<engine::scene::TerrainChunk>(entity)) {
+				const auto *visual = store.Get<engine::scene::Visual>(entity);
+				if (visual != nullptr && !visual->Visible) return;
+			}
+			UploadScope::Revision revision{mesh.Revision, mesh.Packing.Revision, {}, false};
 			if (found != uploadedRevisions.end() && found->second == revision) {
 				// The steady state: an integer compare, for
 				// `ShaderLibrary::Refresh`'s exact reason.
@@ -457,7 +611,9 @@ namespace engine::render {
 			}
 
 			const engine::core::Name name = engine::scene::EditableMeshContentName(store, entity);
+			revision.Name = name;
 			const engine::scene::EditableMeshFit *fit = store.Get<engine::scene::EditableMeshFit>(entity);
+			const engine::scene::MorphTargets *morphs = store.Get<engine::scene::MorphTargets>(entity);
 			if (found != uploadedRevisions.end() && found->second.Patchable &&
 				found->second.Packing == mesh.Packing.Revision && !mesh.Packing.Enabled() &&
 				mesh.StreamChanges.Covers(found->second.Mesh, mesh.Revision) &&
@@ -471,12 +627,13 @@ namespace engine::render {
 				// A level that cannot follow is rebuilt from the patched mesh.
 				found->second.Mesh = mesh.Revision;
 				uploaded++;
-				uploaded +=
-					Lods.RefreshSource(store, renderer, name, BuildMeshData(mesh, fit), owner, mesh.Welds);
+				uploaded += Lods.RefreshSource(
+					store, renderer, name, BuildMeshData(mesh, fit, morphs), owner, mesh.Welds
+				);
 				return;
 			}
 
-			engine::assets::MeshData built = BuildMeshData(mesh, fit);
+			engine::assets::MeshData built = BuildMeshData(mesh, fit, morphs);
 			if (!built.IsValid()) {
 				// An author mid-edit - vertices added, no triangle yet -
 				// is the ordinary state right after `Instance.
@@ -484,14 +641,28 @@ namespace engine::render {
 				// failure. Remembering the revision is important: otherwise an
 				// unchanged half-built mesh pays the full conversion every presented
 				// frame. The next edit advances the revision and retries it.
+				//
+				// One that has its triangles is not half-built: it is said once, until
+				// an edit mends it, since an animated mesh has a revision a frame.
+				revision.Refused = !mesh.Indices.empty();
+				if (revision.Refused && (found == uploadedRevisions.end() || !found->second.Refused)) {
+					const engine::ecs::Entity parent = store.ParentOf(entity);
+					ENGINE_WARN(
+						"mesh '{}' in '{}' is not drawn: {}",
+						store.InstanceNameOf(entity).Text(),
+						parent == engine::ecs::NULL_ENTITY ? std::string_view("nothing")
+														   : store.InstanceNameOf(parent).Text(),
+						WhyRefused(mesh)
+					);
+				}
 				uploadedRevisions[entity.Id] = revision;
 				return;
 			}
 
-			// The packed format carries no skin or shader channels, so such a mesh
+			// The packed format carries no skin, morphs or shader channels, so such a mesh
 			// uploads in the full vertex format even when packing is on.
 			const bool extras =
-				built.JointCount != 0 ||
+				built.JointCount != 0 || !built.Morphs.empty() ||
 				std::any_of(built.Attributes.begin(), built.Attributes.end(), [](const auto &channel) {
 					return !channel.empty();
 				});
@@ -515,6 +686,8 @@ namespace engine::render {
 			}
 		});
 
+		// Those added just now are not among the ones held before.
+		ReleaseGone(*foundScope, store, renderer, live + (uploadedRevisions.size() - held));
 		return uploaded + Lods.Refresh(store, renderer, owner);
 	}
 

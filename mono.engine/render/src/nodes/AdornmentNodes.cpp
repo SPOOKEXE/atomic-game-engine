@@ -12,10 +12,9 @@
 
 #include "RendererAccess.hpp"
 #include "capture/ViewRecording.hpp"
-#include "diagnostics/GpuTransfers.hpp"
 #include "interface/AdornmentBatch.hpp"
 #include "pipeline/RenderCounters.hpp"
-#include "resources/GpuHeap.hpp"
+#include "resources/RowBuffer.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -24,11 +23,10 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
-#include <cstring>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -36,8 +34,9 @@ namespace engine::render {
 	namespace {
 		// `adornment.vert`'s uniform block.
 		struct AdornmentFrame {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 Eye;
+			glm::vec4 Pull;
 		};
 
 		// `adornment.frag`'s.
@@ -50,17 +49,15 @@ namespace engine::render {
 	// the pipelines.
 	struct AdornmentResources {
 		struct Slot {
-			SDL_GPUBuffer *Buffer = nullptr;
-			uint32_t Capacity = 0;
+			RowBuffer Rows;
 			uint32_t Count = 0;
-			// The `AdornmentGeometry::Revision` the buffer holds.
+			// The `AdornmentGeometry::Revision` the rows hold.
 			uint64_t Revision = 0;
 		};
 
 		SDL_GPUDevice *Device = nullptr;
 		std::vector<Slot> Slots;
-		SDL_GPUTransferBuffer *Transfer = nullptr;
-		uint32_t TransferCapacity = 0;
+		RowStaging Staging;
 		TargetPipeline Pipeline;
 		bool PipelineTried = false;
 		std::vector<AdornmentRecord> Records;
@@ -71,8 +68,8 @@ namespace engine::render {
 		~AdornmentResources() {
 			if (Device == nullptr) return;
 			for (Slot &slot : Slots)
-				if (slot.Buffer != nullptr) gpu::ReleaseBuffer(Device, slot.Buffer);
-			if (Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, Transfer);
+				slot.Rows.Release(Device);
+			Staging.Release(Device);
 		}
 
 		// @param image The format of the image the adornments go over.
@@ -117,52 +114,21 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("upload adornments", core::ProfileCategory::Render);
 			const size_t dropped = PackAdornments(geometry.Lines(), geometry.Faces(), Records);
 			Count(RenderCounter::AdornmentsDropped, dropped);
-			const uint32_t bytes = static_cast<uint32_t>(Records.size() * sizeof(AdornmentRecord));
-			if (bytes != 0) {
-				// Doubling, so a selection that grows by one does not rebuild each time.
-				const uint32_t capacity = std::bit_ceil(std::max(bytes, 4096u));
-				if (slot.Capacity < bytes) {
-					if (slot.Buffer != nullptr) gpu::ReleaseBuffer(Device, slot.Buffer);
-					slot = {};
-					SDL_GPUBufferCreateInfo info{};
-					info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-					info.size = capacity;
-					slot.Buffer = gpu::CreateBuffer(Device, &info);
-					if (slot.Buffer == nullptr) return std::nullopt;
-					slot.Capacity = capacity;
-				}
-				if (TransferCapacity < bytes) {
-					if (Transfer != nullptr) gpu::ReleaseTransferBuffer(Device, Transfer);
-					TransferCapacity = 0;
-					SDL_GPUTransferBufferCreateInfo info{};
-					info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-					info.size = capacity;
-					Transfer = gpu::CreateTransferBuffer(Device, &info);
-					if (Transfer == nullptr) return std::nullopt;
-					TransferCapacity = capacity;
-				}
-				// Cycled: an earlier view of this frame may still be copying out of it.
-				void *mapped = SDL_MapGPUTransferBuffer(Device, Transfer, true);
-				if (mapped == nullptr) return std::nullopt;
-				std::memcpy(mapped, Records.data(), bytes);
-				SDL_UnmapGPUTransferBuffer(Device, Transfer);
-				SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
-				if (copy == nullptr) return std::nullopt;
-				const SDL_GPUTransferBufferLocation source{Transfer, 0};
-				const SDL_GPUBufferRegion destination{slot.Buffer, 0, bytes};
-				gpu::UploadBuffer(copy, &source, &destination, true, "adornments");
-				SDL_EndGPUCopyPass(copy);
-			}
+			const std::span<const std::byte> bytes = std::as_bytes(std::span<const AdornmentRecord>(Records));
+			if (!bytes.empty() && !Staging.Upload(Device, command, slot.Rows, bytes, "adornments"))
+				return std::nullopt;
 			slot.Count = static_cast<uint32_t>(Records.size());
 			slot.Revision = geometry.Revision();
-			return bytes;
+			return static_cast<uint32_t>(bytes.size());
 		}
 	};
 
 	bool ViewRecording::RecordNodeAdornments(const graph::RunContext &context) {
 		const AdornmentGeometry *const geometry = Input.Source->Adornments;
 		if (context.Reads.empty() || context.Writes.empty()) return false;
-		const Impl::NamedTexture target = GraphTexture(context.Writes.front(), context, true);
+		// The image it reads and not the one it writes. They are one image, and asking to
+		// write it drops what an idle pass before handed on under this name.
+		const Impl::NamedTexture target = GraphTexture(context.Reads.front(), context, false);
 		// The display image passes through, drawn on or not.
 		Live.SnapshotNodeOutput = target.Texture;
 		if (geometry == nullptr || geometry->Empty()) return true;
@@ -193,10 +159,13 @@ namespace engine::render {
 			context.Reads.size() > 1 ? GraphTexture(context.Reads[1], context, false) : Impl::NamedTexture{};
 		const float width = static_cast<float>(target.Width);
 		const float height = static_cast<float>(target.Height);
-		const core::Vector3 eye = Input.CameraFrame.Position;
+		const core::Vector3 eye = Input.Viewer.Position;
 		const AdornmentFrame frame{
-			Prepared.Matrices.ViewProjection,
-			glm::vec4{eye.X, eye.Y, eye.Z, 2.0f / (height * std::abs(Prepared.Matrices.Projection[1][1]))},
+			PassClip::OfScene(Prepared.OutputMatrices.ViewProjection),
+			glm::vec4{
+				eye.X, eye.Y, eye.Z, 2.0f / (height * std::abs(Prepared.OutputMatrices.Projection[1][1]))
+			},
+			glm::vec4{Input.Viewer.DistanceScale(), 0.0f, 0.0f, 0.0f},
 		};
 		AdornmentPass pass{glm::vec4{0.0f}};
 		if (depth.IsValid())
@@ -215,7 +184,7 @@ namespace engine::render {
 		SDL_SetGPUViewport(opened, &viewport);
 		SDL_SetGPUScissor(opened, &scissor);
 		State->Graphics.Bind(opened, resources.Pipeline, PackTargetFormats(target.Format));
-		SDL_BindGPUVertexStorageBuffers(opened, 0, &slot.Buffer, 1);
+		SDL_BindGPUVertexStorageBuffers(opened, 0, &slot.Rows.Buffer, 1);
 		const SDL_GPUTextureSamplerBinding binding{
 			depth.IsValid() ? depth.Texture : State->FallbackTexture, sampler
 		};

@@ -6,6 +6,8 @@
 //
 // @tier L12 · client
 
+#include <engine/effects/InterfaceParticles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
@@ -167,6 +169,8 @@ namespace engine::render {
 		scene::MeshDeformRows MeshDeformers;
 		// Detached particle data owned by this packet.
 		ParticleFrame Particles;
+		// The world's projected decals.
+		effects::DecalFrame Decals;
 		// Device-local generic particles. This is a copied request and field,
 		// never a borrowed ECS row.
 		std::optional<GpuParticleFieldView> GpuParticles;
@@ -176,6 +180,9 @@ namespace engine::render {
 		GpuBodyObstacles BodyObstacles;
 		// The world's plants, as handles to batches that never change.
 		std::vector<FoliageFieldView> Foliage;
+		std::vector<FoliageBender> FoliageBenders;
+		// The world's smooth ground, as handles to bricks that never change.
+		std::optional<TerrainView> Terrain;
 		// Bytes this packet has copied out of the store since it was made. A quiet
 		// collection adds none.
 		//@{
@@ -205,6 +212,8 @@ namespace engine::render {
 		gui::DrawList SpatialCommands;
 		// Collectors that own spatial interface resources.
 		std::vector<SpatialCollector> SpatialCollectors;
+		// Particles of the emitters in `SpatialCommands`.
+		effects::InterfaceParticleFrame InterfaceParticles;
 	};
 
 	// The live presentation owner authorizes a retained packet by name and store identity.

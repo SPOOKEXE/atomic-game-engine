@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/types/SequenceBytes.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
@@ -714,33 +715,21 @@ namespace engine::ecs {
 				value.NumberRange = core::NumberRange{minimum, reader.ReadFloat()};
 				break;
 			}
-			case PropertyType::NumberSequence: {
-				const uint32_t count = reader.ReadUInt32();
-				for (uint32_t index = 0; index < count && !reader.Failed(); index++) {
+			case PropertyType::NumberSequence:
+				core::ReadKeypoints(reader, value.NumberSequence, 3 * sizeof(float), [&reader] {
 					const float time = reader.ReadFloat();
 					const float number = reader.ReadFloat();
-					const float envelope = reader.ReadFloat();
-
-					// Dropped past capacity rather than refused, for
-					// `effects::ReadSequence`'s reason: a file holding twenty-one
-					// keypoints was written by a build whose cap was higher, and
-					// refusing would make the whole world unloadable over one
-					// gradient.
-					(void)value.NumberSequence.Add(core::NumberKeypoint{time, number, envelope});
-				}
+					return core::NumberKeypoint{time, number, reader.ReadFloat()};
+				});
 				break;
-			}
-			case PropertyType::ColorSequence: {
-				const uint32_t count = reader.ReadUInt32();
-				for (uint32_t index = 0; index < count && !reader.Failed(); index++) {
+			case PropertyType::ColorSequence:
+				core::ReadKeypoints(reader, value.ColorSequence, 4 * sizeof(float), [&reader] {
 					const float time = reader.ReadFloat();
 					const float red = reader.ReadFloat();
 					const float green = reader.ReadFloat();
-					const float blue = reader.ReadFloat();
-					(void)value.ColorSequence.Add(core::ColorKeypoint{time, core::Color3{red, green, blue}});
-				}
+					return core::ColorKeypoint{time, core::Color3{red, green, reader.ReadFloat()}};
+				});
 				break;
-			}
 			case PropertyType::Reference:
 			case PropertyType::Ray:
 			case PropertyType::Opaque:

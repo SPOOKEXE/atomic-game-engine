@@ -6,12 +6,15 @@
 // worth of globbed sources cannot be driven by one.
 
 #include <engine/assets/ContentPolicy.hpp>
+#include <engine/control/DeviceBridge.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/game/ScriptNetwork.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -46,6 +49,8 @@ int main(int argc, char **argv) {
 
 	engine::core::Arguments arguments("studio", "atomic studio - builds a game.");
 	engine::core::Config::DeclareOptions(arguments);
+
+	engine::game::DeclareScriptNetworkOptions(arguments);
 
 	arguments.Flag("verbose", "Log at trace level");
 	arguments.Flag(
@@ -95,6 +100,7 @@ int main(int argc, char **argv) {
 	arguments.Value("height", "PX", "Window height (default 900)");
 	arguments.Value("scale", "FACTOR", "Interface scale (default 1.0)");
 	arguments.Value("tick-rate", "HZ", "Simulation ticks per second while running (default 60)");
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("frames", "N", "Exit after N presented frames");
 	arguments.Value("viewports", "N", "Open N viewport panels at startup (default 1)");
 	arguments.Value("capture", "PATH", "Write the viewport's world to a BMP and carry on");
@@ -134,6 +140,15 @@ int main(int argc, char **argv) {
 		"PORT",
 		"Listen for Model Context Protocol on 127.0.0.1:PORT (conventionally " +
 			std::to_string(engine::control::DEFAULT_PORT) + ")"
+	);
+	arguments.Value(
+		"device-bridge",
+		"PORT",
+		"Let programs on this machine feed virtual devices through 127.0.0.1:PORT (conventionally " +
+			std::to_string(engine::control::DEFAULT_DEVICE_BRIDGE_PORT) + ")"
+	);
+	arguments.Value(
+		"device-bridge-token", "FILE", "Where the device bridge's token is (default: a private one)"
 	);
 	arguments.Value("override-assets-directory", "DIR", "Read shaders and data from here");
 
@@ -179,6 +194,8 @@ int main(int argc, char **argv) {
 	if (arguments.Has("verbose")) {
 		engine::core::Log::SetLevel(engine::core::LogLevel::Trace);
 	}
+
+	engine::game::ApplyScriptNetworkOptions(arguments);
 
 	const engine::core::ConfigReport settings = engine::core::Config::Apply(arguments);
 	if (!settings.Ok) {
@@ -257,6 +274,17 @@ int main(int argc, char **argv) {
 	options.ScaleAuthored = arguments.Has("scale");
 	options.TickRate = arguments.GetNumber("tick-rate", options.TickRate);
 	options.TickRateAuthored = arguments.Has("tick-rate");
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error, true)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
+	std::string refused;
+	if (auto network = engine::game::ScriptNetwork::FromFlags(refused)) {
+		options.ScriptAccess = std::move(*network);
+	} else {
+		std::fprintf(stderr, "%s\n", refused.c_str());
+		return 2;
+	}
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	// **`Has` then `GetInteger`, and the two-step is the opt-in.** A bare
 	// `GetInteger` with a fallback would open the port on every run, because a
@@ -270,6 +298,14 @@ int main(int argc, char **argv) {
 	options.ControlPort = arguments.Has("mcp-port")
 							  ? static_cast<int>(arguments.GetInteger("mcp-port", preferences.ControlPort))
 							  : -1;
+	if (arguments.Has("device-bridge")) {
+		options.DeviceBridgePort = static_cast<int>(arguments.GetInteger("device-bridge", -1));
+		if (options.DeviceBridgePort < 0 || options.DeviceBridgePort > 65535) {
+			std::fprintf(stderr, "--device-bridge must be a port from 0 to 65535.\n");
+			return 2;
+		}
+	}
+	if (auto token = arguments.Get("device-bridge-token")) options.DeviceBridgeToken = *token;
 	options.SurfaceBounces = static_cast<int>(arguments.GetInteger("surface-bounces", 0));
 	options.Headless = arguments.Has("headless");
 	options.DataFactory = arguments.Has("data-factory");

@@ -49,6 +49,16 @@ mono_add_library(scene
 		Vendor::zstd
 )
 
+# Each machine works the island and its rivers out for itself and must get the same bits,
+# so no product may be fused with a sum. See the top of both files.
+set(same_bits "${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/IslandGround.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/RiverNetwork.cpp")
+if(MSVC)
+	set_source_files_properties(${same_bits} PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+	set_source_files_properties(${same_bits} PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
 # The surface shaders the engine ships, embedded because a headless server reads
 # their parameters too. See `content/StockShaders.hpp`.
 set(stock_shader_dir "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
@@ -73,3 +83,28 @@ add_custom_command(
 	VERBATIM
 )
 target_sources(engine_scene PRIVATE "${stock_shaders}")
+
+if(MONO_FUZZ_SCENE)
+	mono_add_fuzzer(fuzz_material_graph
+		SOURCES fuzz/MaterialGraph.cpp
+		INSTRUMENT engine_core engine_scene
+	)
+endif()
+
+option(MONO_FUZZ_SURFACE_MASKS "Build the painted mask reader with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_SURFACE_MASKS)
+	if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+		message(FATAL_ERROR "MONO_FUZZ_SURFACE_MASKS requires Clang with libFuzzer")
+	endif()
+	# Keep archive extraction separate from the instrumented reader.
+	set_target_properties(engine_scene PROPERTIES UNITY_BUILD OFF)
+	add_executable(fuzz_surface_masks
+		fuzz/SurfaceMasks.cpp src/SurfaceMaskCodec.cpp src/SurfaceMaskGrid.cpp)
+	target_include_directories(fuzz_surface_masks PRIVATE include src)
+	target_link_libraries(fuzz_surface_masks PRIVATE Engine::scene)
+	target_compile_options(fuzz_surface_masks PRIVATE
+		-fsanitize=fuzzer,address,undefined -fno-omit-frame-pointer -O1 -g)
+	target_link_options(fuzz_surface_masks PRIVATE -fsanitize=fuzzer,address,undefined)
+	set_target_properties(fuzz_surface_masks PROPERTIES
+		UNITY_BUILD OFF RUNTIME_OUTPUT_DIRECTORY "${MONO_STAGE_ROOT}/fuzz")
+endif()

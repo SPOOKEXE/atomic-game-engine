@@ -24,13 +24,16 @@ call `Enter` from a tree node.
   subtree out, rebuilds it, and destroys the original last. The handle changes: repoint the selection and close script
   tabs inside the moved subtree. A Material the subtree wears from outside is matched or copied by `AdmitMaterial`.
 - The class picker walks `ecs::Classes`, and the Demos menu lists what `examples::DemosLoader` found. Neither names
-  entries by hand. `DrawExampleSceneItems` is the only drawer of demo rows. The worlds a new place opens with are a
-  separate list. Keep stress scenes out of it.
+  entries by hand. `DrawExampleSceneItems` is the only drawer of demo rows. Its last section, Games, holds the scripts
+  that `GAME_SCRIPT_DEMOS` in `DemosLoader.cpp` names. The worlds a new place opens with are a separate list. Keep
+  stress scenes out of it.
 - Every change to what is selected goes through `ClearRootSelection`, because the universe, a world row and an
   instance are three exclusive selections. `SelectedWorldRow` is not `SelectionWorld`, which says where an instance
   selection lives.
 - Editor code that sets a part's maps writes them on the Material from `scene::MaterialOf`. One it has to make goes in
   ReplicatedStorage's `PartMaterials` folder (`src/PartMaterials.hpp`), shared by the parts with the same maps.
+- `MaterialGraphCanvas` turns a graph's text into canvas nodes and back, keeping comments and order. Nothing else in
+  Studio parses or writes that text.
 - An undo document holds no reference out of its subtree. `Command::DocumentReferences` and `IncomingReferences` carry
   those, and `EditRecord` sends them by path.
 - A locked part is left out of the proxy list before the raycast in `PickInViewport`. Filtering the hit afterwards
@@ -43,6 +46,9 @@ call `Enter` from a tree node.
 - The authority has the server role only, in Play and in Run. Play's clients are replicas with their own runtimes.
 - Each Play client is its own `PlayLink` and its own world, with its own name. Two views of one store cannot show a
   replication bug. Only the first is pinned to a viewport. The count is fixed at `BeginRun`.
+- A Play client hands messages straight to the authority until a network profile is chosen. Then they cross two real
+  sessions in `PlayWire`, on the play's own clock, until Stop. Every new message kind must take both ways: `PlayLink`
+  is the only place that knows which one is in use.
 - Undo commands hold entity handles, and Stop replaces the world's store. `BeginRun` calls `CommandLog::Forget(world)`,
   destroying a world does too, and opening another game calls `Clear`. Walk history with `Undo` and `Redo` only.
 - `HostRole::Studio` is true only for editor-hosted runtimes (runs, the command bar, plugins, control automation). It
@@ -68,6 +74,8 @@ call `Enter` from a tree node.
 - Feed no raw per-frame counter into always-visible text. It turns an idle window into a write every frame. Report an
   inactive source as `n/a`, not as a hit.
 - Content demand uses the client's revision gate and name deduplication. Never walk every open world per frame.
+- `demoassets/` names resolve with no source open. Code that lists, exports or previews a store asks
+  `SourcedContentClient()`, which is null then.
 
 ## ImGui traps
 
@@ -90,6 +98,11 @@ call `Enter` from a tree node.
 - A flag beats a preference and is never written back. One `--headless` run must not make the editor headless forever.
 - A missing file is not an error. Every `Load` then leaves the defaults alone.
 
+- A document kept as an instance's `Value` (a localization table, an input action map) is written with
+  `WriteTextValue`, which records it whole. Do not write the property beside it.
+- An input action map is edited as a decoded copy (`EditInputActionMap`), so what is saved is always a map the engine
+  accepts. The live tabs of the Input Actions panel only read, but for the trace switch, a profile reset and test input.
+
 ## Scripts, Rojo and models
 
 - `X.server.luau` is a `Script`, `X.client.luau` a `LocalScript`, and `X.luau` or `init.luau` a `ModuleScript`. A
@@ -103,14 +116,33 @@ call `Enter` from a tree node.
   and says so. A script's `Source` is staged into the world's `SourceCache`, or the script never runs. Properties this
   engine does not have are counted, not listed.
 
+## Asset imports
+
+- `AssetImports` runs `assetc::Bake` as one task on the background lane. The panel, the picker and the `asset_import`
+  tools share that one queue. Do not call `Bake` from the UI thread.
+- The worker reads, decodes and builds collision shapes. `PumpAssetImports` only registers, a bounded number of bytes a
+  frame, so it is the only half that touches the renderer or a world.
+
+## Content Processing
+
+- `WorkTimeline.hpp` holds the arithmetic of the graph, the moment and the pin, without ImGui or a clock. Its times are
+  the source's own, and an origin's clock is another clock.
+- A pinned moment is a copy. Do not work it out again from the history, which goes on changing.
+- The panel reads the work log and asks an origin only while it is drawn.
+
 ## Debugger
 
 - A breakpoint captures the stack and locals and carries on. It never pauses: the VM runs on the editor's frame loop,
   and a held tick does not replay.
 - Breakpoints live on the `Editor`, and are handed to a runtime before its scripts run, because a top level has run by
-  the time `StartWorldScripts` returns.
-- While anything is armed, chunks compile at level 0. Higher levels drop the instructions a breakpoint needs. Keep that
-  cost out of unarmed runs.
+  the time `StartWorldScripts` returns. A Play client's runtime gets them too, so a breakpoint in a `LocalScript` fires.
+- Edit breakpoints through `Editor::BreakpointsHost()` only. It writes the list and every live run in one call.
+- A chunk that a capture or a stop names compiles at level 0, because higher levels drop the instructions it needs. A
+  chunk that is only measured keeps its level. Every other chunk is untouched.
+- `EndedRuns` keeps what a run saw after Stop, marked as ended, until the next run of that world that records something
+  has ended. Call `KeepHistory` before you destroy a runtime.
+- Put what the breakpoint panels compute in `studio/BreakpointView.hpp` or `script/BreakHistory.hpp`, where a test
+  reaches it without a window.
 
 ## Plugins
 
@@ -128,7 +160,13 @@ call `Enter` from a tree node.
 - The Render Pipeline canvas shows the document as written, and an untouched canvas saves it back byte for byte. A save
   takes the document and every frame that uses it, or nothing.
 - An edit inside a built-in subgraph puts a copy of that name in the profile set. Revert removes the copy.
+- A saved rename of a port or parameter also rewrites the composites in the set, and from version 2 on writes the
+  `migrate` line for those that are not in it (`SaveRenderPipelineGraph`). Edit a boundary through the workspace.
 - The renderer knows flat nodes. Map a canvas node with `RenderPipelineTrace`, never by position.
+- Inner views are arcs painted over a node (`RenderPipelineRecursion`), never links: the document has no such edge.
+- Layers are not nodes. The canvas shows them as captions (`RenderPipelineLayers`), and an effect's place is the
+  node's `place` parameter, which a save writes back as its `at` line. Change layers through
+  `RenderPipelineWorkspace::EditLayers`, which refuses an order the frame cannot run in.
 - Undo stores the `ang::EditRecord`s the graph returns (`src/GraphHistory.hpp`): one gesture or one field edit is one
   step.
 - `RenderPipelineWorkspace` needs no window. Test there.

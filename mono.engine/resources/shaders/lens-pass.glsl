@@ -35,7 +35,7 @@ layout(set = 3, binding = 0) uniform LensPass {
 
 bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
 	vec2 clip = ClipCoordinates(uv);
-	vec4 nearPoint = pass.InverseViewProjection * vec4(clip, 0.0, 1.0);
+	vec4 nearPoint = pass.InverseViewProjection * vec4(clip, DEPTH_NEAR, 1.0);
 	if (!(abs(nearPoint.w) > 1e-6) || any(isnan(nearPoint)) || any(isinf(nearPoint))) {
 		return false;
 	}
@@ -44,12 +44,10 @@ bool RayAt(vec2 uv, out vec3 origin, out vec3 ray) {
 		return false;
 	}
 	// Orthographic pixels start on the near plane; perspective rays start at Eye.
-	bool orthographic = abs(pass.InverseViewProjection[2].w) < 1e-6;
-	origin = orthographic ? nearWorld : pass.Eye.xyz;
-	float originDepth = dot(pass.CameraDepth, vec4(origin, 1.0));
-	// An oblique far plane can cross infinity, so aim at a finite forward-depth target.
-	vec3 target = WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, uv, originDepth + 1.0);
-	vec3 direction = target - origin;
+	origin = ParallelRays(pass.InverseViewProjection) ? nearWorld : pass.Eye.xyz;
+	vec3 direction = PixelDirection(
+		pass.InverseViewProjection, pass.CameraDepth, LensMiddle(pass.ViewProjection), uv
+	);
 	if (any(isnan(direction)) || any(isinf(direction))) {
 		return false;
 	}

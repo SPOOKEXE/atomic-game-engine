@@ -1,6 +1,8 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Clock.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/Registration.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/gui/Components.hpp>
@@ -8,6 +10,7 @@
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/scene/Attachments.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -16,6 +19,7 @@
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/LocalLight.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/weather/Runtime.hpp>
@@ -28,6 +32,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <thread>
 
 TEST_SUITE_ID("engine.render.worldview")
 TEST_DEPENDS("engine.render.worldpresentation")
@@ -141,6 +146,11 @@ TEST_CASE(
 	exercise("FogEffect", "End", 50.0f, scene::FogEffect{.Start = 5.0f, .End = 40.0f}, [](const auto &state) {
 		return state.FogEnd;
 	});
+	exercise(
+		"FogEffect", "HazeDistance", 900.0f, scene::FogEffect{.HazeDistance = 400.0f}, [](const auto &state) {
+			return state.HazeDistance;
+		}
+	);
 }
 
 TEST_CASE(
@@ -858,6 +868,81 @@ TEST_CASE("camera GUI collection skips a world with no spatial collector", "[ren
 	CHECK(frame.Compiled.Rebuilds() == 0);
 }
 
+// The canvases in the world are stepped here and the screen by its host, out of one
+// pool. In frames as slow as these, neither may take the other's emitters for gone.
+TEST_CASE("canvases in the world and the screen keep their 2D particles", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("camera-gui-particles");
+	const auto workspace = scene::InstallServices(store);
+	const auto part = PartAt(store, {0, 0, -10});
+	REQUIRE(store.SetParent(part, workspace));
+	const auto make = [&](const char *name, ecs::Entity parent) {
+		const auto made = store.CreateInstance(ecs::Classes::Find(core::Name(name)), name);
+		REQUIRE(store.SetParent(made, parent));
+		return made;
+	};
+	const auto emitterIn = [&](ecs::Entity screen) {
+		const auto panel = make("Frame", screen);
+		gui::Element element;
+		element.Size = {1, 0, 1, 0};
+		store.Set(panel, element);
+		const auto emitter = make("ParticleEmitter2D", panel);
+		auto &settings = *store.GetMutable<effects::ParticleEmitter>(emitter);
+		settings.Enabled = false;
+		settings.Lifetime = {60.0f, 60.0f};
+		REQUIRE(effects::EmitParticles(store, emitter, 7));
+		return emitter;
+	};
+	const auto billboard = make("BillboardGui", part);
+	gui::Billboard label;
+	label.Size = {2, 0, 2, 0};
+	store.Set(billboard, label);
+	const auto inWorld = emitterIn(billboard);
+	const auto onScreen =
+		emitterIn(make("ScreenGui", scene::ServiceOf(store, ecs::Classes::Find(core::Name("StarterGui")))));
+
+	render::View eye;
+	render::WorldCameraFrame frame;
+	gui::Compiled screen;
+	gui::CompileRequest request;
+	request.Display.Width = request.Display.Height = 200.0f;
+	effects::InterfaceParticleFrame drawn;
+	for (int slow = 0; slow < 4; slow++) {
+		screen.Rebuild(store, request);
+		effects::AdvanceInterfaceParticles(
+			store, screen.Commands(), screen.Signature(), core::Clock::Seconds(), drawn
+		);
+		render::CollectWorldCamera(store, eye, {200, 200}, frame);
+		std::this_thread::sleep_for(std::chrono::milliseconds(300));
+	}
+	// The list of a screen has the canvases in the world too, which its pass leaves out.
+	const auto shown = [&](ecs::Entity emitter) {
+		uint32_t count = 0;
+		for (const effects::InterfaceParticleRun &run : drawn.Runs)
+			if (run.Emitter == emitter) count += run.Count;
+		return count;
+	};
+	CHECK(shown(onScreen) == 7);
+	REQUIRE(frame.InterfaceParticles.Runs.size() == 1);
+	CHECK(frame.InterfaceParticles.Runs[0].Emitter == inWorld);
+	CHECK(frame.InterfaceParticles.Particles.size() == 7);
+
+	// A picture of a frozen world has them where they were.
+	render::WorldCameraFrame still;
+	render::CollectWorldCamera(store, eye, {200, 200}, still, true);
+	REQUIRE(still.InterfaceParticles.Particles.size() == 7);
+	for (size_t index = 0; index < 7; index++)
+		CHECK(
+			still.InterfaceParticles.Particles[index].Position ==
+			frame.InterfaceParticles.Particles[index].Position
+		);
+
+	// The canvas goes, and its particles are not drawn again.
+	store.DestroyInstance(billboard);
+	render::CollectWorldCamera(store, eye, {200, 200}, frame);
+	CHECK(frame.InterfaceParticles.Runs.empty());
+}
+
 TEST_CASE(
 	"light collection keeps an offscreen light that reaches visible receivers", "[render][world-view]"
 ) {
@@ -1149,6 +1234,126 @@ TEST_CASE(
 	CHECK(frame.WeatherTerrainRevision == 0);
 }
 
+TEST_CASE("a lamp lights the world from where its part is drawn", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("lamps-between-ticks");
+	store.SetResource(render::DrawList{});
+	const auto workspace = scene::InstallServices(store);
+	const auto carrier = PartAt(store, {10.0f, 2.0f, 0.0f});
+	REQUIRE(store.SetParent(carrier, workspace));
+	const auto under = [&](const char *className, ecs::Entity parent) {
+		const auto child = store.CreateInstance(ecs::Classes::Find(core::Name(className)), className);
+		REQUIRE(store.SetParent(child, parent));
+		return child;
+	};
+	const auto socket = under("Attachment", carrier);
+	const core::CFrame inside(core::Vector3{0.0f, 0.0f, 0.25f});
+	store.GetMutable<scene::Attachment>(socket)->Frame = inside;
+	const auto bulb = under("PointLight", carrier), torch = under("SpotLight", socket);
+	const auto glow = under("LightEmitter", carrier);
+	// One range each tells them apart in the collected rows.
+	store.GetMutable<scene::Light>(bulb)->Range = 11.0f;
+	store.GetMutable<scene::Light>(torch)->Range = 12.0f;
+	store.GetMutable<scene::LightEmitter>(glow)->Range = 13.0f;
+	// A part shown for the first time starts where it is, so it is shown first.
+	REQUIRE(scene::SyncRendered(store) == 1);
+
+	const core::CFrame before(core::Vector3{10.0f, 2.0f, 0.0f});
+	const core::CFrame now =
+		core::CFrame(core::Vector3{12.0f, 2.0f, 0.0f}) * core::CFrame::Angles(0.0f, 0.8f, 0.0f);
+	store.AdvanceTick(1.0f / 60.0f);
+	store.Set(carrier, scene::PreviousTransform{before});
+	store.Set(carrier, scene::Transform{now});
+	(void)scene::ResolveAttachments(store);
+
+	const auto check = [&](const core::CFrame &wanted) {
+		std::vector<render::SceneLight> lights;
+		REQUIRE(render::CollectLights(store, {}, lights) == 3);
+		const auto at = [&](float range) -> const render::SceneLight & {
+			const auto found = std::ranges::find(lights, range, &render::SceneLight::Range);
+			REQUIRE(found != lights.end());
+			return *found;
+		};
+		const core::Vector3 held = (wanted * inside).Position;
+		CHECK((at(11.0f).Position - wanted.Position).Magnitude() < 1e-4f);
+		CHECK((at(12.0f).Position - held).Magnitude() < 1e-4f);
+		CHECK((at(13.0f).Position - wanted.Position).Magnitude() < 1e-4f);
+		const auto face = scene::NormalOf(store.Get<scene::Light>(torch)->Face);
+		CHECK((at(12.0f).Direction - wanted.VectorToWorldSpace(face)).Magnitude() < 1e-4f);
+		// The part that is kept from shadowing its lamp is the drawn one too.
+		for (const float range : {11.0f, 12.0f, 13.0f}) {
+			CHECK(at(range).HousingReach > 0.0f);
+			CHECK((at(range).Housing - wanted.Position).Magnitude() < 1e-4f);
+		}
+	};
+	const auto drawn = [&] {
+		const auto *list = store.Resource<render::DrawList>();
+		REQUIRE(list->Instances.size() == 1);
+		return list->Instances[0].Frame;
+	};
+	for (const float alpha : {0.0f, 0.25f, 0.5f, 1.0f}) {
+		INFO("alpha " << alpha);
+		store.SetFrame(1.0f / 240.0f, alpha);
+		render::CollectInstances(store);
+		REQUIRE(std::abs(drawn().Position.X - (10.0f + 2.0f * alpha)) < 1e-4f);
+		check(drawn());
+	}
+
+	// A record of the world has the light at the tick, whatever is drawn.
+	store.SetFrame(1.0f / 240.0f, 0.25f);
+	scene::ResolvedLocalLight resolved;
+	REQUIRE(
+		scene::ResolveLocalLight(store, torch, *store.Get<scene::Light>(torch), resolved) ==
+		scene::LocalLightRejection::None
+	);
+	CHECK((resolved.Position - (now * inside).Position).Magnitude() < 1e-4f);
+
+	// A picture of the tick itself has its lamps there as well.
+	{
+		const scene::PictureAtTick still(store);
+		render::CollectInstances(store, render::DrawCollectionTime::CurrentTick);
+		REQUIRE(std::abs(drawn().Position.X - 12.0f) < 1e-4f);
+		check(drawn());
+	}
+	CHECK(store.Time().Alpha == 0.25f);
+
+	// A hidden part has no sure last tick, so its lamps stay at this one.
+	store.SetFrame(1.0f / 240.0f, 0.25f);
+	store.Remove<scene::Rendered>(carrier);
+	check(now);
+	store.Set(carrier, scene::Rendered{});
+
+	// A cut has no way between its two places, so nothing is lit there.
+	const core::CFrame there(
+		core::Vector3{-40.0f, 6.0f, 9.0f}, core::CFrame::Angles(0.0f, 2.0f, 0.0f).Rotation()
+	);
+	REQUIRE(scene::CutTo(store, carrier, there));
+	render::CollectInstances(store);
+	CHECK((drawn().Position - there.Position).Magnitude() < 1e-4f);
+	check(there);
+
+	// What is at rest is lit by the same bits in every picture, also from an
+	// attachment on an attachment.
+	const auto tip = under("Attachment", socket);
+	store.GetMutable<scene::Attachment>(tip)->Frame = inside;
+	store.GetMutable<scene::Light>(under("PointLight", tip))->Range = 14.0f;
+	std::vector<render::SceneLight> first, later;
+	REQUIRE(render::CollectLights(store, {}, first) == 4);
+	const auto nested = std::ranges::find(first, 14.0f, &render::SceneLight::Range);
+	REQUIRE(nested != first.end());
+	CHECK((nested->Position - (there * inside * inside).Position).Magnitude() < 1e-4f);
+	for (const float alpha : {0.0f, 0.3f, 0.7f, 1.0f}) {
+		store.SetFrame(1.0f / 240.0f, alpha);
+		render::CollectInstances(store);
+		REQUIRE(render::CollectLights(store, {}, later) == 4);
+		for (size_t index = 0; index < first.size(); ++index) {
+			CHECK(later[index].Position == first[index].Position);
+			CHECK(later[index].Direction == first[index].Direction);
+			CHECK(later[index].Housing == first[index].Housing);
+		}
+	}
+}
+
 TEST_CASE("a light field is collected as a shadow-casting light past its own part", "[render][world-view]") {
 	RegisterViewClasses();
 	ecs::Store store("light-field-collection");
@@ -1172,6 +1377,17 @@ TEST_CASE("a light field is collected as a shadow-casting light past its own par
 	CHECK(lights[0].ShadowNear > store.Get<scene::Bounds>(anchor)->HalfExtent.Magnitude());
 	CHECK(lights[0].Housing == lights[0].Position);
 	CHECK(lights[0].HousingReach > 0.0f);
+	// A lamp is as big as its part, but no wall and no speck.
+	const auto sizeIn = [&](const core::Vector3 &half) {
+		store.GetMutable<scene::Bounds>(anchor)->HalfExtent = half;
+		REQUIRE(render::CollectLights(store, {}, lights) == 1);
+		return lights[0].Radius;
+	};
+	const core::Vector3 was = store.Get<scene::Bounds>(anchor)->HalfExtent;
+	CHECK(std::abs(sizeIn({0.1f, 0.1f, 0.1f}) - 0.138f) < 0.001f);
+	CHECK(sizeIn({0.01f, 0.01f, 0.01f}) == render::SceneLight{}.Radius);
+	CHECK(sizeIn({20.0f, 20.0f, 0.1f}) == 0.5f);
+	sizeIn(was);
 
 	// A lamp on an attachment is housed only while the attachment is in the part.
 	const auto socket = store.CreateInstance(ecs::Classes::Find(core::Name("Attachment")), "socket");
@@ -1179,9 +1395,12 @@ TEST_CASE("a light field is collected as a shadow-casting light past its own par
 	const auto lamp = store.CreateInstance(ecs::Classes::Find(core::Name("PointLight")), "lamp");
 	REQUIRE(store.SetParent(lamp, socket));
 	const auto housedAt = [&](core::Vector3 position) {
-		store.GetMutable<scene::Attachment>(socket)->WorldFrame.Position = position;
+		store.GetMutable<scene::Attachment>(socket)->Frame.Position =
+			position - core::Vector3{3.0f, 1.0f, -2.0f};
 		REQUIRE(render::CollectLights(store, {}, lights) == 2);
-		const auto found = std::ranges::find(lights, position, &render::SceneLight::Position);
+		const auto found = std::ranges::find_if(lights, [&](const render::SceneLight &light) {
+			return (light.Position - position).Magnitude() < 1e-4f;
+		});
 		REQUIRE(found != lights.end());
 		return found->HousingReach > 0.0f;
 	};

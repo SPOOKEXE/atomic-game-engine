@@ -36,6 +36,8 @@ mono_add_library(examples
 		# "'ParticleEmitter' is not a registered class" out of its heartbeat in
 		# every program but the client, which registered them on its own path.
 		Engine::effects
+		Engine::inputactions
+		Engine::vegetation
 
 		# Synchronize authored colliders before startup Heartbeat when physics is prepared.
 		Engine::physics
@@ -151,6 +153,15 @@ endforeach()
 # `<scene>/<library>`, one pair per line. A script demo with no modules is
 # absent.
 set(scene_libraries
+	Derelict/DerelictAstronaut
+	Derelict/DerelictKit
+	Derelict/DerelictSetBays
+	Derelict/DerelictSetBreach
+	Derelict/DerelictSetExterior
+	Derelict/DerelictSetPassage
+	Derelict/DerelictShow
+	Derelict/DerelictSpace
+	Island/DemoViews
 	Magic/MagicCore
 	Magic/MagicRuntime
 	Magic/TerrainCore
@@ -160,6 +171,7 @@ set(scene_libraries
 	MagicTests/TerrainCore
 	MagicTests/TerrainRuntime
 	Mirrors-1-world/MirrorFacets
+	Oasis/DemoViews
 	StressMirrors/MirrorFacets)
 
 foreach(pair IN LISTS scene_libraries)
@@ -301,6 +313,16 @@ add_custom_command(
 	COMMENT "Baking packaged particle flipbook"
 	VERBATIM)
 list(APPEND staged_scenes "${flipbook_staged}")
+
+# What the built-in demos show and the engine itself does not need. The cache is
+# outside the build tree, so every preset shares one cook.
+include("${CMAKE_SOURCE_DIR}/mono.build/DemoAssets.cmake")
+mono_stage_demo_assets(demo_assets_stamp
+	SOURCE "${CMAKE_SOURCE_DIR}/DemoAssets"
+	STAGE "${MONO_STAGE_ROOT}/assets"
+	WORK "${CMAKE_BINARY_DIR}/demoassets"
+	CACHE "${CMAKE_SOURCE_DIR}/.cache/assetc")
+list(APPEND staged_scenes "${demo_assets_stamp}")
 
 file(GLOB example_pipelines CONFIGURE_DEPENDS
 	"${CMAKE_CURRENT_SOURCE_DIR}/assets/pipelines/*.pipeline")

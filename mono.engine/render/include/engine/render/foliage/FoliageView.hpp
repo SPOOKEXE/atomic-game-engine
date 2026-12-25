@@ -48,12 +48,29 @@ namespace engine::render {
 		bool Casts = false;
 		// A signature of everything above but `Frame` and `Source`. Never zero.
 		uint64_t Revision = 0;
-		// The change versions this was read at, for the collector alone.
+		// The change versions this was read at and which batches those were, for the
+		// collector alone.
 		//@{
 		uint64_t BatchesRead = 0;
 		uint64_t SpeciesRead = 0;
+		uint64_t BatchesKey = 0;
 		//@}
 	};
+
+	// The most characters that push plants aside in one view, nearest first.
+	inline constexpr size_t MAXIMUM_FOLIAGE_TREADS = 16;
+
+	// Somebody plants bend away from, for a species with a `BendStrength`.
+	struct FoliageBender {
+		ecs::Entity Source = ecs::NULL_ENTITY;
+		core::Vector3 Feet;
+		// Metres from the feet to the last plant that gives way.
+		float Reach = 0.0f;
+	};
+
+	// Lists the characters of a world. Only the picture: nothing remembers here
+	// who walked where.
+	void CollectFoliageBenders(ecs::Store &store, std::vector<FoliageBender> &benders);
 
 	// Builds what a generator owes, then lists a world's drawn fields into a list
 	// kept between frames. A field nobody changed copies nothing.

@@ -1,0 +1,377 @@
+#include "Seeds.hpp"
+
+#include <engine/core/Profiling.hpp>
+#include <engine/vegetation/Placement.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <tuple>
+
+namespace engine::vegetation {
+
+	namespace {
+		using core::Color3;
+		using core::Vector3;
+
+		// Closest two sites may be, so a recipe cannot ask for millions.
+		constexpr std::array<float, STRATUM_COUNT> CLOSEST{1.0f, 0.5f, 0.28f};
+		// A crown's shade fades out just past its edge.
+		constexpr float SHADE_REACH = 1.15f;
+		constexpr size_t POLL_EVERY = 256;
+		// Metres from one tall stretch of ground cover to the next, and its map.
+		constexpr double SWARD = 9.0;
+		constexpr uint64_t HEIGHTS = 0x5357415244;
+
+		// One site with a species chosen, before spacing thins them.
+		struct Candidate {
+			const PlantSite *Site = nullptr;
+			uint64_t Hash = 0;
+			uint64_t Priority = 0;
+			uint16_t Species = 0;
+			uint8_t Variant = 0;
+			float Scale = 1.0f;
+			float Health = 1.0f;
+			float Light = 1.0f;
+			float Spacing = 0.0f;
+			float Crown = 0.0f;
+			ClimateSample Climate;
+		};
+
+		float Distance2(const Vector3 &a, const Vector3 &b) {
+			const float x = a.X - b.X;
+			const float z = a.Z - b.Z;
+			return x * x + z * z;
+		}
+
+		// Candidates by square cell. The cells are aligned to the world, so two
+		// overlapping regions visit the ones they share in the same order.
+		class Grid {
+		  public:
+			Grid(std::span<const Candidate> candidates, float reach)
+				: All(candidates), Cell(std::max(reach, 0.05f)) {
+				Entries.reserve(candidates.size());
+				for (uint32_t index = 0; index < candidates.size(); ++index) {
+					const Vector3 &at = candidates[index].Site->Position;
+					Entries.push_back({Of(at.Z), Of(at.X), index});
+				}
+				// `candidates` come sorted by key, which a stable order keeps.
+				std::ranges::sort(Entries, [](const Entry &a, const Entry &b) {
+					return std::tie(a.Z, a.X, a.Index) < std::tie(b.Z, b.X, b.Index);
+				});
+			}
+
+			// Calls `visit` for every candidate within a cell of `at` until it
+			// returns false.
+			template <class Visit> void Near(const Vector3 &at, Visit visit) const {
+				const int64_t x = Of(at.X);
+				const int64_t z = Of(at.Z);
+				for (int64_t row = z - 1; row <= z + 1; ++row) {
+					auto entry =
+						std::ranges::lower_bound(Entries, std::pair{row, x - 1}, {}, [](const Entry &e) {
+							return std::pair{e.Z, e.X};
+						});
+					for (; entry != Entries.end() && entry->Z == row && entry->X <= x + 1; ++entry)
+						if (!visit(All[entry->Index])) return;
+				}
+			}
+
+		  private:
+			struct Entry {
+				int64_t Z;
+				int64_t X;
+				uint32_t Index;
+			};
+			int64_t Of(float value) const {
+				return static_cast<int64_t>(std::floor(value / Cell));
+			}
+
+			std::span<const Candidate> All;
+			float Cell;
+			std::vector<Entry> Entries;
+		};
+
+		// The numbers of one stratum that bound how far its plants reach.
+		struct Reach {
+			float Spacing = 0.0f;
+			float Closest = 0.0f;
+			float Crown = 0.0f;
+			bool Any = false;
+		};
+
+		std::array<Reach, STRATUM_COUNT> ReachOf(std::span<const SpeciesRecipe> species) {
+			std::array<Reach, STRATUM_COUNT> reaches;
+			for (const SpeciesRecipe &recipe : species) {
+				Reach &reach = reaches[static_cast<size_t>(recipe.Layer)];
+				reach.Closest = reach.Any ? std::min(reach.Closest, recipe.Spacing) : recipe.Spacing;
+				reach.Any = true;
+				reach.Spacing = std::max(reach.Spacing, recipe.Spacing);
+				reach.Crown =
+					std::max(reach.Crown, recipe.Spread * (1.0f + recipe.SizeVariation) * SHADE_REACH);
+			}
+			return reaches;
+		}
+
+		// The share of sites to offer so that `share` of a full stand is left once
+		// spacing has thinned it. `rivals` is how many candidates a full stand has
+		// within one plant's spacing: a plant stands when it outranks them all, so of
+		// `n` rivals `(1 - e^-n) / n` stand, and this is that turned around.
+		float OfferFor(float share, float rivals) {
+			if (share >= 1.0f || rivals < 0.01f) return share;
+			return -std::log1p(-share * (1.0f - std::exp(-rivals))) / rivals;
+		}
+
+		// How strongly a species gathers at a place: around 1 on average, near
+		// zero between its patches.
+		float PatchOf(const SpeciesRecipe &recipe, uint64_t seed, const world::WorldPoint &at) {
+			if (recipe.PatchStrength <= 0.0f) return 1.0f;
+			const float map = core::math::noise::Fractal(
+				Combine(seed, HashText(recipe.Name)), at.X / recipe.PatchSize, at.Z / recipe.PatchSize, 2
+			);
+			return 1.0f + (Ramp(-0.25f, 0.45f, map) * 2.2f - 1.0f) * recipe.PatchStrength;
+		}
+
+		// How a plant's size leans, from -1 to 1. Trees and shrubs each have their own.
+		// Ground cover mostly follows its neighbours, tall in one place and low in the
+		// next, or a meadow ends at one height like a lawn.
+		float SizeOf(Stratum stratum, uint64_t seed, const world::WorldPoint &at, float own) {
+			if (stratum != Stratum::Ground) return own;
+			const float map =
+				core::math::noise::Fractal(Combine(seed, HEIGHTS), at.X / SWARD, at.Z / SWARD, 3);
+			return (Ramp(-0.5f, 0.5f, map) * 2.0f - 1.0f) * 0.7f + own * 0.3f;
+		}
+
+		float SuitabilityOf(const SpeciesRecipe &recipe, const ClimateSample &climate, float light) {
+			// Cheapest to fail first.
+			float suits = Suitability(recipe.Light, light);
+			if (suits > 0.0f) suits *= Suitability(recipe.Slope, climate.Slope);
+			if (suits > 0.0f) suits *= Suitability(recipe.WaterDistance, climate.WaterDistance);
+			if (suits > 0.0f) suits *= Suitability(recipe.Temperature, climate.Temperature);
+			if (suits > 0.0f) suits *= Suitability(recipe.Moisture, climate.Moisture);
+			if (suits > 0.0f) suits *= Suitability(recipe.Fertility, climate.Fertility);
+			return suits;
+		}
+
+		Color3 TintOf(
+			const SpeciesRecipe &recipe,
+			const PlacementSettings &settings,
+			const Candidate &plant,
+			Stream &random
+		) {
+			const Color3 ground = GroundColour(
+				settings.Palette,
+				plant.Climate,
+				plant.Light,
+				PlaceOf(settings.Zero, plant.Site->Position),
+				settings.Seed
+			);
+			Color3 target = MixPerceptual(recipe.LeafColour, ground, recipe.GroundTint);
+			// A plant at the edge of what it bears looks it, and no two trees turn on
+			// the same day.
+			const float failing = (1.0f - plant.Health) * 0.35f;
+			const float autumn = AutumnInSeason(recipe, settings.Season) * random.Range(0.6f, 1.0f);
+			target = MixPerceptual(target, recipe.AutumnColour, std::max(failing, autumn));
+			const float bright = random.Range(0.88f, 1.12f);
+			const auto ratio = [&](float wanted, float own) {
+				return std::clamp(wanted * bright / std::max(own, 0.004f), 0.0f, 8.0f);
+			};
+			return {
+				ratio(target.R, recipe.LeafColour.R),
+				ratio(target.G, recipe.LeafColour.G),
+				ratio(target.B, recipe.LeafColour.B)
+			};
+		}
+	}
+
+	float LeavesInSeason(const SpeciesRecipe &recipe, float season) {
+		const float bare = Ramp(0.6f, 0.74f, season) * (1.0f - Ramp(0.9f, 1.0f, season));
+		return 1.0f - bare * (1.0f - recipe.Evergreen);
+	}
+
+	float AutumnInSeason(const SpeciesRecipe &recipe, float season) {
+		return Ramp(0.44f, 0.6f, season) * (1.0f - Ramp(0.88f, 0.98f, season)) * (1.0f - recipe.Evergreen);
+	}
+
+	bool BloomsInSeason(const SpeciesRecipe &recipe, float season) {
+		if (recipe.BloomStart <= recipe.BloomEnd)
+			return season >= recipe.BloomStart && season <= recipe.BloomEnd;
+		return season >= recipe.BloomStart || season <= recipe.BloomEnd;
+	}
+
+	float VariantAge(const SpeciesRecipe &recipe, uint32_t variant) {
+		const float t =
+			(static_cast<float>(variant % PLANT_VARIANTS) + 1.0f) / static_cast<float>(PLANT_VARIANTS);
+		// Woods hold saplings among the grown trees; ground cover grows back each
+		// year and is nearly even.
+		const float youngest = recipe.Layer == Stratum::Ground ? 0.8f : 0.45f;
+		return youngest + (1.0f - youngest) * t;
+	}
+
+	GrowthRequest VariantRequest(const SpeciesRecipe &recipe, uint64_t seed, uint32_t variant, float season) {
+		GrowthRequest request;
+		request.Seed = Combine(Combine(seed, HashText(recipe.Name)), variant);
+		request.Age = VariantAge(recipe, variant);
+		request.Leaves = LeavesInSeason(recipe, season);
+		request.Blooming = BloomsInSeason(recipe, season);
+		return request;
+	}
+
+	float CrownRadius(const SpeciesRecipe &recipe, uint32_t variant, float scale) {
+		return recipe.Spread * AgeScale(VariantAge(recipe, variant)) * scale;
+	}
+
+	std::array<StratumDemand, STRATUM_COUNT>
+	DemandOf(std::span<const SpeciesRecipe> species, float density, bool ground) {
+		const std::array<Reach, STRATUM_COUNT> reaches = ReachOf(species);
+		std::array<StratumDemand, STRATUM_COUNT> demands;
+		// Above full density the sites themselves move closer.
+		const float crowd = std::sqrt(std::clamp(density, 1.0f, 4.0f));
+		// Ground cover reads the shade of both strata above it, and each stratum
+		// reads the neighbours that may push its plants out.
+		float margin = 0.0f;
+		for (size_t stratum = ground ? STRATUM_COUNT : static_cast<size_t>(Stratum::Ground); stratum-- > 0;) {
+			const Reach &reach = reaches[stratum];
+			if (!reach.Any) continue;
+			// Its own shade counts only when something below it is placed.
+			margin += (margin > 0.0f ? reach.Crown : 0.0f) + reach.Spacing;
+			demands[stratum] = {std::max(reach.Closest * 0.7f, CLOSEST[stratum]) / crowd, margin};
+		}
+		return demands;
+	}
+
+	void PlacePlants(
+		std::span<const SpeciesRecipe> species,
+		const PlacementSettings &settings,
+		const StratumSites &sites,
+		const PlacementArea &area,
+		std::vector<PlantInstance> &out,
+		bool ground,
+		const std::atomic<bool> *cancelled
+	) {
+		ENGINE_PROFILE("vegetation.place");
+		species = species.first(std::min(species.size(), MAXIMUM_LAYER_SPECIES));
+		const std::array<Reach, STRATUM_COUNT> reaches = ReachOf(species);
+		const std::array<StratumDemand, STRATUM_COUNT> demands = DemandOf(species, settings.Density, ground);
+		const float chance = std::clamp(settings.Density, 0.0f, 1.0f);
+
+		// Plants that stand, tallest stratum first: what shades the next one.
+		std::array<std::vector<Candidate>, STRATUM_COUNT> standing;
+		std::vector<Grid> shades;
+		shades.reserve(STRATUM_COUNT);
+		std::vector<Candidate> candidates;
+		std::vector<std::pair<uint16_t, float>> weights;
+
+		for (size_t stratum = 0; stratum < STRATUM_COUNT; ++stratum) {
+			if (!reaches[stratum].Any) continue;
+			if (stratum == static_cast<size_t>(Stratum::Ground) && !ground) break;
+			candidates.clear();
+			const PlacementArea reach = area.Grown(demands[stratum].Margin);
+			size_t polled = 0;
+			for (const PlantSite &site : sites[stratum]) {
+				if (++polled % POLL_EVERY == 0 && cancelled != nullptr &&
+					cancelled->load(std::memory_order_relaxed))
+					return;
+				if (!reach.Contains(site.Position)) continue;
+				Candidate plant;
+				plant.Site = &site;
+				plant.Hash = Combine(Combine(settings.Seed, site.Key), stratum);
+				Stream random(plant.Hash);
+				// Drawn first, so a thin layer costs no climate.
+				const float draw = random.Unit();
+				if (draw >= chance || !(site.Weight > 0.0f)) continue;
+				const world::WorldPoint place = PlaceOf(settings.Zero, site.Position);
+				plant.Climate = SampleClimate(settings.Climate, place, site.Normal, site.Water, site.Hollow);
+				bool blocked = false;
+				for (const Grid &shade : shades)
+					shade.Near(site.Position, [&](const Candidate &above) {
+						const float distance2 = Distance2(above.Site->Position, site.Position);
+						const float edge = above.Crown * SHADE_REACH;
+						if (distance2 >= edge * edge) return true;
+						const SpeciesRecipe &over = species[above.Species];
+						// Nothing grows out of a trunk.
+						const float stem = over.StemRadius * (1.0f + over.RootFlare) * above.Scale;
+						blocked = distance2 < stem * stem;
+						const float distance = std::sqrt(distance2);
+						plant.Light *= 1.0f - over.Shade * (1.0f - Ramp(above.Crown * 0.7f, edge, distance));
+						return !blocked;
+					});
+				if (blocked) continue;
+
+				weights.clear();
+				float total = 0.0f;
+				for (uint16_t index = 0; index < species.size(); ++index) {
+					const SpeciesRecipe &recipe = species[index];
+					if (static_cast<size_t>(recipe.Layer) != stratum || recipe.Abundance <= 0.0f) continue;
+					const float suits = SuitabilityOf(recipe, plant.Climate, plant.Light);
+					if (suits <= 0.0f) continue;
+					total += suits * recipe.Abundance * PatchOf(recipe, settings.Seed, place);
+					weights.emplace_back(index, total);
+				}
+				// Below one, part of the ground stays bare; above, species share it.
+				const float pick = random.Unit() * std::max(total, 1.0f);
+				const auto chosen =
+					std::ranges::find_if(weights, [&](const auto &entry) { return pick < entry.second; });
+				if (chosen == weights.end()) continue;
+				const SpeciesRecipe &recipe = species[chosen->first];
+				// Never above `chance`, so the test before the climate lost no plant.
+				const float reachOver = recipe.Spacing / demands[stratum].Spacing;
+				const float rivals =
+					std::numbers::pi_v<float> * reachOver * reachOver * std::min(total, 1.0f);
+				const float paint = std::min(site.Weight, 1.0f);
+				if (draw >= OfferFor(paint * chance, rivals) / paint) continue;
+				plant.Species = chosen->first;
+				plant.Health = SuitabilityOf(recipe, plant.Climate, plant.Light);
+				plant.Variant = static_cast<uint8_t>(random.Unit() * static_cast<float>(PLANT_VARIANTS));
+				const float size = SizeOf(recipe.Layer, settings.Seed, place, random.Signed());
+				plant.Scale = (1.0f + size * recipe.SizeVariation) * (0.75f + 0.25f * plant.Health);
+				plant.Spacing = recipe.Spacing;
+				plant.Crown = CrownRadius(recipe, plant.Variant, plant.Scale);
+				plant.Priority = core::math::noise::Mix(plant.Hash);
+				candidates.push_back(plant);
+			}
+
+			std::ranges::sort(candidates, [](const Candidate &a, const Candidate &b) {
+				return std::tie(a.Site->Key, a.Site->Position.X, a.Site->Position.Z) <
+					   std::tie(b.Site->Key, b.Site->Position.X, b.Site->Position.Z);
+			});
+			// One pass: a plant falls to any candidate that outranks it, standing or
+			// not. A second pass would let the edge of the region decide.
+			const Grid neighbours(candidates, reaches[stratum].Spacing);
+			std::vector<Candidate> &stand = standing[stratum];
+			for (const Candidate &plant : candidates) {
+				if (++polled % POLL_EVERY == 0 && cancelled != nullptr &&
+					cancelled->load(std::memory_order_relaxed))
+					return;
+				bool stands = true;
+				neighbours.Near(plant.Site->Position, [&](const Candidate &other) {
+					if (&other == &plant) return true;
+					const float apart = (plant.Spacing + other.Spacing) * 0.5f;
+					if (Distance2(other.Site->Position, plant.Site->Position) >= apart * apart) return true;
+					stands =
+						std::tie(other.Priority, other.Site->Key) < std::tie(plant.Priority, plant.Site->Key);
+					return stands;
+				});
+				if (stands) stand.push_back(plant);
+			}
+			if (stratum + 1 < STRATUM_COUNT) shades.emplace_back(stand, reaches[stratum].Crown);
+
+			for (const Candidate &plant : stand) {
+				if (!area.Contains(plant.Site->Position)) continue;
+				const SpeciesRecipe &recipe = species[plant.Species];
+				// Its own stream, so a new draw above does not change every colour.
+				Stream random = Stream(plant.Hash).Fork(1);
+				PlantInstance instance;
+				instance.Key = Combine(plant.Site->Key, stratum);
+				instance.Species = plant.Species;
+				instance.Variant = plant.Variant;
+				instance.Layer = recipe.Layer;
+				instance.Up = Vector3{0.0f, 1.0f, 0.0f}.Lerp(plant.Site->Normal, recipe.SlopeAlign).Unit();
+				instance.Position = plant.Site->Position - instance.Up * (recipe.Sink * plant.Scale);
+				instance.Turn = random.Unit();
+				instance.Scale = plant.Scale;
+				instance.Tint = TintOf(recipe, settings, plant, random);
+				out.push_back(instance);
+			}
+		}
+	}
+}

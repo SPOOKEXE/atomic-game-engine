@@ -1,0 +1,124 @@
+# water - module invariants
+
+L9, `shared` tier. Waves, bodies of water, buoyancy, levels and shallow water.
+[`docs/system-plans/native-water-and-fluid-sim.md`](../../docs/system-plans/native-water-and-fluid-sim.md)
+has the decisions and [`docs/engine/WATER.md`](../../docs/engine/WATER.md) is the
+guide.
+
+## Ownership
+
+- It may link `core`, `ecs`, `parallel`, `physics`, `scene`, `spatial` and
+  `weather`. Not `render`, `graph`, `script`, `effects` or `replication`. Definitions live in
+  `scene`, because a server that never steps water still replicates them.
+- `script` reaches it laterally to bind methods. Refuse a script type here.
+- Weather is read through `WaterWeather.hpp` and nowhere else. Refuse a second
+  wind, rain or temperature.
+
+## One surface
+
+- `EvaluateWaves` and `WaterWaves` in `engine-water.glsl` are one function in two
+  languages. A change to one without the other is a boat floating beside the
+  water. `engine.render.water-waves-gpu` compares them.
+- A tick never reads a device value. A picture never writes a row.
+- Phases are reduced in double before either side sees them. Refuse a raw time or
+  a world-sized coordinate passed to a sine.
+- Wind changes amplitudes. Refuse a wavelength, direction or phase that depends on
+  weather: the surface would jump when it changes.
+- The sum of slopes stays under one. Past it the surface folds and the height over
+  a place has more than one answer.
+
+## Shores
+
+- `EvaluateShore` and `WaterShoreWaves` in `engine-water-shore.glsl` are one function in
+  two languages, as `EvaluateWaves` is. The same GPU test compares them.
+- A `ShoreMap` has the same bits on every machine. Its bake uses sums, products, division
+  and the square root, and its file is built with `-ffp-contract=off`. Refuse a sine, an
+  `exp` or a `pow` there. `engine.water.shore-map` holds a hash of one map.
+- Only the authority looks at the ground. Every machine, the authority too, bakes from the
+  `WaterTile` rows, and a replica only once it has all that `WaterShore` counts. Refuse a
+  bake from ground a client happens to have.
+- Looking and sending go by a budget a tick. The bake is a task on a copy of the ground,
+  and the map is taken after a number of ticks that only its size decides. Refuse to take
+  it when the task happens to be done: machines would differ.
+- The outer cells of a map are the open sea exactly, so the sides of the box never show.
+- A map is never changed. The next one takes over by a share, and the fields of the two are
+  blended before the surface is worked out once. Refuse a blend of two surfaces: between two
+  phases it lies flat, and a boat drops into it.
+- With `ShoreWaves` off nothing of this runs, and `At` is what it was.
+
+## Rivers
+
+- `RiverChannels` never changes once made, and holds the only cross-sections there
+  are. The renderer and `At` read the same ones. Refuse a second way to make them.
+- The line through the points is `core::CatmullRomPoint` in plan, and height, width
+  and depth run straight between two points by the same share. Whoever digs a bed
+  uses the same. With heights in the curve a fall runs out past its foot and back.
+- Only the surface of a fall leaves that line. It follows the arc of falling water,
+  which is over the straight line everywhere, so a bed dug on the line stays behind it.
+- Water sinks toward the lip of a fall by `ChannelSection::Dip`, most in the middle and
+  not at all at the banks. `At` and `water-surface.vert` take it off in the same way.
+  `Centre` and `Depth` stay as they came, so what goes over the edge in a second is still
+  `Speed` times `Depth`.
+- `Way`, `Fallen`, `Foam` and `Dip` are the same in both pieces that share a cross-section.
+  Refuse one that is counted from the start of a piece.
+- A piece makes its sections when it is first asked, on any thread. They depend on
+  the points alone, so two threads that make them at once make the same. Refuse
+  anything there that depends on who asked, when, or on the length of the whole.
+- A stream that ends in a larger one names the point it meets in `RiverStretch::Into`, and
+  comes before it. The renderer draws them from the last up and fades the stream out
+  between the larger one's banks. Refuse another order.
+- `CompileWater` keeps a river's channels in `water.State` until its points or its
+  `Level` change. Points are kept from a zero in whole metres, so a world whose own
+  zero moves finds the same river again.
+
+## Pushing
+
+- Pushes go through `physics::PushBody`, once for each assembly. Refuse a push per
+  part: welds would share it out a tick late and the boat would shiver.
+- Drag and stiffness are integrated implicitly. Refuse an explicit force, however
+  small the step: a body of one kilogram and one cubic metre leaves the lake.
+- Only the authority pushes and moves levels. `Store::AdoptOnly` is the test.
+- Bodies are pushed in entity order. The hash map of loads is looked up and never
+  walked.
+- A sleeping floater still counts toward `Displaced`, or a lake would drop as its
+  boats settled and wake them again.
+
+## Shallow water
+
+- `StepShallow` and `water-simulate.comp` are one scheme in two languages, and
+  `engine.render.water-cells-gpu` compares them. `PieceOf`, `MoundOf` and `PourOf`
+  are shared through the header so that the shader is handed numbers and works
+  none of them out.
+- Rain and soaking go in as lumps of at least 0.02 mm. Refuse adding a tick's rain
+  to a cell: beside a metre of water a float loses it.
+- A held cell belongs to a lake or a river. Its water is never counted as the
+  region's, and what flows out of it is paid through `WaterLedger`.
+- A floater's mound is wider than the floater and holds a third of what it pushes
+  aside. At its true size crates in a pool drive each other's bobbing for ever.
+- Ground is `Simulated`-free colliders seen from above. Refuse a loose part as
+  ground: the water would push it and stand on it at once.
+- `water.Regions` is saved whole and never sent. `WaterTile` rows are sent, and
+  only the step makes them.
+- A saved region with a number that is none is refused. One NaN spreads to every
+  cell, and leaves through `WaterLedger` as a lake's level on every machine.
+  `just water-fuzz` covers the reader and one step of what it takes.
+
+## Spray
+
+- `SprayCollector` belongs to a machine that draws. Refuse one on a server, and refuse
+  a particle type here: `water` does not link `effects`.
+- It moves nothing and is read by nothing that moves. Its sources may differ from one
+  machine to the next.
+- A strike is found by how fast the water rises at the face and by the way the wave
+  runs a little further out. The forward speed at the face is no test: it is a quarter
+  of a period off where a wall stands.
+- A new wave has to grow from its low point. Without that the tail of one wave counts
+  as the next.
+- `ShoreMap::Sheet` says how steep the ground is and misses rocks a cell or two wide.
+  Depth of water close in front of the still line finds both.
+- `Asked` stays zero for a calm pond and a slow river. The tests hold it to that,
+  because `Spray` is 1 for every body.
+
+## Not here
+
+Swimming, and water carried inside a moving body.

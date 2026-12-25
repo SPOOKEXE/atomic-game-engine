@@ -12,6 +12,7 @@
 #include "WorldSystems.hpp"
 
 #include <engine/assets/ContentHash.hpp>
+#include <engine/assets/LocalStore.hpp>
 #include <engine/audio/Wav.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Assert.hpp>
@@ -24,6 +25,7 @@
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/examples/DemosLoader.hpp>
 #include <engine/game/Game.hpp>
@@ -43,7 +45,10 @@
 #include <engine/gui/Typing.hpp>
 #include <engine/gui/WorldLocalization.hpp>
 #include <engine/input/Translate.hpp>
-#include <engine/net/LossyTransport.hpp>
+#include <engine/inputactions/Names.hpp>
+#include <engine/inputactions/ProfileKeeper.hpp>
+#include <engine/inputactions/World.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
@@ -58,8 +63,10 @@
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
 #include <engine/render/resources/TextureTable.hpp>
+#include <engine/render/water/Water.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/replication/Submission.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -107,6 +114,7 @@
 #include <network/SessionKey.hpp>
 #include <new>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <span>
 #include <thread>
 #include <type_traits>
@@ -209,30 +217,6 @@ namespace client {
 				if (!engine::ecs::SetAttribute(store, instance.Entity, key, value)) return false;
 			}
 			return true;
-		}
-
-		uint64_t MixCameraTemporal(uint64_t state, uint64_t value) {
-			return (state ^ value) * 1099511628211ull;
-		}
-
-		uint64_t CameraProjectionSignature(const engine::render::View &view) {
-			uint64_t signature = 1469598103934665603ull;
-			const auto addFloat = [&signature](float value) {
-				signature = MixCameraTemporal(signature, std::bit_cast<uint32_t>(value));
-			};
-			addFloat(view.Camera.FieldOfViewRadians);
-			addFloat(view.Camera.NearPlane);
-			addFloat(view.Camera.FarPlane);
-			signature = MixCameraTemporal(signature, view.Camera.ImageWidth);
-			signature = MixCameraTemporal(signature, view.Camera.ImageHeight);
-			signature = MixCameraTemporal(signature, view.Target == nullptr ? 0 : view.Target->Width);
-			signature = MixCameraTemporal(signature, view.Target == nullptr ? 0 : view.Target->Height);
-			if (!view.Projection) return MixCameraTemporal(signature, 0);
-			signature = MixCameraTemporal(signature, 1);
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
-					addFloat((*view.Projection)[column][row]);
-			return signature;
 		}
 
 		// Parses an exact-length hexadecimal value into `out`.
@@ -362,6 +346,8 @@ namespace client {
 		}
 	}
 
+	Client::Client() = default;
+
 	Client::~Client() {
 		// Destroying the owner from its own callback would invalidate the active call.
 		if (InterfaceDeliveryDepth != 0) std::terminate();
@@ -390,9 +376,15 @@ namespace client {
 		if (!BeginClientFrameObservation(*this)) return false;
 		BundledFontsAttempted = false;
 		Settings = options;
+		ScriptInput.Allowed = Settings.AllowScriptInput;
 		if (Settings.ParentProcess != 0 && !engine::parallel::WatchParent(Settings.ParentProcess)) {
 			ENGINE_ERROR("the process this client was told to follow has already ended");
 			return false;
+		}
+		if (!Settings.InputProfiles.empty()) {
+			InputProfiles = std::make_unique<engine::inputactions::ProfileKeeper>(Settings.InputProfiles);
+			// Before SDL names the first pad, so that the machine knows it again.
+			Input.SaltDevices(InputProfiles->Salt());
 		}
 		Input.EnablePresentationInput();
 		SubmittedMoveTick = SubmittedPoseTick = 0;
@@ -525,6 +517,9 @@ namespace client {
 			)) {
 			return false;
 		}
+
+		if (Settings.TextureAnisotropy != 0)
+			engine::render::SetTextureAnisotropy(Renderer, Settings.TextureAnisotropy);
 
 		// **Mips stream to what the views need.** Every view already requests
 		// detail each frame; this is the switch that makes those requests
@@ -1053,6 +1048,20 @@ namespace client {
 				return false;
 			}
 		}
+		if (!Settings.RenderingProfile.empty()) {
+			const engine::core::Name wanted(Settings.RenderingProfile);
+			if (engine::graph::FindFrame(RenderingProfiles, wanted) == nullptr) {
+				std::string names;
+				for (const engine::core::Name name : engine::graph::BuiltinFrames())
+					names += (names.empty() ? "" : ", ") + std::string(name.Text());
+				ENGINE_ERROR(
+					"--rendering-profile '{}' is not one of the game's profiles or a built-in: {}",
+					Settings.RenderingProfile,
+					names
+				);
+				return false;
+			}
+		}
 
 		// The first is the one the panels report on and the one the composed
 		// camera comes from. A client draws one world's worth of camera however
@@ -1080,10 +1089,8 @@ namespace client {
 		// `--profile-snapshot` and nothing else recorded nothing, then reported
 		// that it could not write the document.
 		if (Settings.ShowDebugPanel && Window != nullptr) (void)Debug.Toggle(Renderer, Window);
-		FrameGraph::SetEnabled(
-			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
-			!Settings.BenchmarkReport.empty()
-		);
+		FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
+		FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
 
 		// **Sampled from the start of the run rather than from when the panel
 		// opens, whenever a report was asked for.** A slope is only as good as
@@ -1457,6 +1464,14 @@ namespace client {
 			}
 		}
 
+		if (Settings.DeviceBridgePort >= 0) {
+			std::string failure;
+			if (!Devices.Start(
+					{static_cast<uint16_t>(Settings.DeviceBridgePort), Settings.DeviceBridgeToken}, failure
+				))
+				ENGINE_ERROR("devices: {}", failure);
+		}
+
 		Running = true;
 		return true;
 	}
@@ -1474,8 +1489,8 @@ namespace client {
 		// missing key here is "not yet" rather than "never". Refusing to start
 		// would make redirect mode unreachable for exactly the deployment it is
 		// for: a player who was given an address and nothing else. Nothing is
-		// fetched in the meantime - `ContentState->Client` stays null until a key exists -
-		// so the trust boundary is unchanged.
+		// fetched in the meantime - `PumpContent` makes a client with no source, which
+		// reads only what ships with the program - so the trust boundary is unchanged.
 		if (Settings.ContentPublisherKey.empty() && ExpectsServerContent()) {
 			ENGINE_INFO("content: waiting for the server to name a publisher key");
 			return true;
@@ -1752,12 +1767,14 @@ namespace client {
 			decoded = std::make_shared<const engine::audio::SampleBuffer>(*samples);
 		}
 
-		// Opened whether or not a sound was asked for: a world's own scripts
-		// will want one, and a device that is only opened when a flag is passed
-		// is a device nothing exercises.
-		Sound = Settings.DataFactory
-					? std::unique_ptr<engine::audio::Device>(engine::audio::OpenNullDevice({}))
-					: engine::audio::OpenDevice({});
+		// A window opens one whether or not a sound was asked for: a world's own
+		// scripts will want it. Nobody listens to a headless run, and SDL waits
+		// without a limit for a sound server that does not answer, so only
+		// `--sound` opens one there.
+		if (Settings.DataFactory)
+			Sound = engine::audio::OpenNullDevice({});
+		else if (!Settings.Headless || decoded)
+			Sound = engine::audio::OpenDevice({});
 		if (Sound == nullptr) {
 			// Not a failure. A CI container has no sound server and a laptop
 			// may have its output disabled; a game that refused to start
@@ -1850,9 +1867,11 @@ namespace client {
 			return;
 		}
 		InterfaceShutdownPending = false;
+		InputProfiles.reset();
 		CloseClientFrameObservation(*this, Renderer);
 		// Stop dependants before renderer and SDL teardown.
 		ControlServer.Stop();
+		Devices.Stop();
 		InputControlHook.reset();
 		VisibilityObservationHook.reset();
 		PhysicsObservationHook.reset();
@@ -1959,6 +1978,7 @@ namespace client {
 		DisplayedInterfaceStatus = engine::render::SpatialSnapshotStatus::NotRequested;
 		Debug.Shutdown();
 		Renderer.Shutdown();
+		Rumble.Stop();
 		for (SDL_Gamepad *gamepad : Gamepads) {
 			SDL_CloseGamepad(gamepad);
 		}
@@ -2339,6 +2359,7 @@ namespace client {
 
 	void Client::ReceiveServerMessage(std::span<const std::byte> message) {
 		if (ReceivePlayPresentation(message)) return;
+		if (Settings.PresentationSession == 0 && Shards.Hear(message, engine::core::Clock::Seconds())) return;
 		engine::game::PlayerMotion motion;
 		if (engine::game::DecodePlayerMotion(message, motion)) {
 			Universe_->Enter(Replicated, [&](engine::ecs::Store &store) {
@@ -2478,6 +2499,35 @@ namespace client {
 		return true;
 	}
 
+	void Client::SyncControls(const engine::world::WorldId world, const bool navigates) {
+		const bool shown = Controls.IsOpen();
+		if (!shown && InputProfiles == nullptr) return;
+		bool found = false;
+		if (world.IsValid()) {
+			Universe_->Enter(world, [&](engine::ecs::Store &store) {
+				auto *actions = engine::inputactions::ActionsOf(store);
+				if (actions == nullptr) return;
+				found = true;
+				if (shown) {
+					Controls.Speak(engine::inputactions::InputNames(store));
+					if (navigates) {
+						if (Actions.Fired(Action::ToggleSettings)) Controls.Leave(*actions);
+						if (Actions.Fired(Action::SettingsUp)) Controls.Move(-1);
+						if (Actions.Fired(Action::SettingsDown)) Controls.Move(1);
+						if (Actions.Fired(Action::SettingsActivate)) Controls.Activate(*actions);
+						if (Actions.Fired(Action::SettingsClear)) Controls.Reset(*actions);
+					}
+					Controls.Follow(*actions, !Input.State().Down.Any());
+				}
+				if (InputProfiles != nullptr)
+					InputProfiles->Follow(store.Identity(), *actions, engine::core::Clock::Seconds());
+			});
+		}
+		// The world went while its page was open.
+		if (shown && !found) Controls.Close();
+		if (shown) PresentationInvalidated = true;
+	}
+
 	void Client::WriteInput(engine::ecs::Store &store) {
 		// Before the input, so a script that asks on its first frame reads the
 		// emulated device.
@@ -2560,6 +2610,7 @@ namespace client {
 		if (auto *touches = store.ResourceMutable<engine::scene::TouchState>(); touches != nullptr) {
 			*touches = Input.Touches();
 		}
+		bool movable = true;
 		if (WaitingForPortalViews() && store.Resource<engine::world::Replica>()) {
 			// Both prediction and network input read this state. Camera look and zoom remain live.
 			using engine::scene::KeyCode;
@@ -2583,7 +2634,31 @@ namespace client {
 					slot.PressedButtons &= ~(1u << static_cast<uint8_t>(engine::scene::ControllerButton::A));
 				}
 			}
+			// The rows above are what may be held, so nothing else may say otherwise.
+			movable = false;
 		}
+
+		engine::inputactions::HardwareInput hardware;
+		hardware.Sources[0].Devices = &Input.Devices().Devices();
+		hardware.Sources[0].Events = Input.Devices().Events();
+		hardware.Keyboard = movable;
+		hardware.Gamepads = movable;
+		hardware.Nanoseconds = SDL_GetTicksNS();
+		engine::inputactions::FeedInputActions(store, hardware);
+	}
+
+	void Client::DriveRumble() {
+		engine::inputactions::RumbleOrder order;
+		if (const engine::world::WorldId world = InterfaceWorld(); world.IsValid()) {
+			Universe_->Enter(world, [&](engine::ecs::Store &store) {
+				auto *actions = engine::inputactions::ActionsOf(store);
+				if (actions == nullptr) return;
+				// Nobody plays behind the menu.
+				if (Menu.IsOpen()) actions->StopRumbles();
+				order = actions->Rumble();
+			});
+		}
+		Rumble.Drive(Input.Devices(), order, SDL_GetTicksNS());
 	}
 
 	std::optional<uint64_t> Client::InputTickAt(uint64_t localTick) const {
@@ -2739,6 +2814,7 @@ namespace client {
 			// ran when a frame was drawn would miss a received tick whenever
 			// the frame rate dipped below the tick rate, and the buffer would
 			// then be interpolating across gaps the network never produced.
+			LandInShard(store);
 			const uint64_t applied = Connection->Applied();
 			RecordReplicatedTick(store, applied, Connection->PublicationRevision());
 			if (const auto *native = store.Resource<NativePlayerPrediction>();
@@ -2750,6 +2826,7 @@ namespace client {
 			} else {
 				ReconcileLocalPlayerPrediction(store, applied, Connection->Unconfirmed());
 			}
+			RecordLink(store, nowSeconds);
 		});
 
 		if (Settings.PresentationSession == 0 && !FreshAdmissionSent && Connection->Admitted()) {
@@ -2810,7 +2887,7 @@ namespace client {
 				}
 			});
 
-		Connection->Advance(nowSeconds);
+		if (PumpShards(nowSeconds)) return;
 		PumpPortalSuccessor(nowSeconds, presentationReady);
 		PumpPortalCopies(nowSeconds);
 
@@ -2942,7 +3019,7 @@ namespace client {
 		fresh.swap(PendingControlInput);
 		for (auto &event : fresh)
 			automated.push_back(std::move(event));
-		const uint32_t windowId = Window == nullptr ? 0 : SDL_GetWindowID(Window);
+		const engine::input::AutomationSurface surface = AutomationSurface();
 		struct ClickPress {
 			engine::control::InputAutomationKind Kind;
 			std::string Name;
@@ -2951,64 +3028,9 @@ namespace client {
 		std::vector<ClickPress> clicksThisPump;
 		for (const auto &input : automated) {
 			SDL_Event event{};
-			event.common.timestamp = SDL_GetTicksNS();
-			switch (input.Kind) {
-			case engine::control::InputAutomationKind::MouseMove:
-				event.type = SDL_EVENT_MOUSE_MOTION;
-				event.motion.windowID = windowId;
-				event.motion.x = input.X;
-				event.motion.y = input.Y;
-				if (ControlPointer.has_value()) {
-					event.motion.xrel = input.X - ControlPointer->X;
-					event.motion.yrel = input.Y - ControlPointer->Y;
-				}
-				ControlPointer = engine::core::Vector2{input.X, input.Y};
-				break;
-			case engine::control::InputAutomationKind::MouseButton:
-				event.type = input.State == engine::control::InputAutomationState::Up
-								 ? SDL_EVENT_MOUSE_BUTTON_UP
-								 : SDL_EVENT_MOUSE_BUTTON_DOWN;
-				event.button.windowID = windowId;
-				event.button.button = input.Button == "right"	 ? SDL_BUTTON_RIGHT
-									  : input.Button == "middle" ? SDL_BUTTON_MIDDLE
-																 : SDL_BUTTON_LEFT;
-				event.button.down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-				event.button.clicks = 1;
-				event.button.x = input.X;
-				event.button.y = input.Y;
-				break;
-			case engine::control::InputAutomationKind::MouseWheel:
-				event.type = SDL_EVENT_MOUSE_WHEEL;
-				event.wheel.windowID = windowId;
-				event.wheel.y = input.Wheel;
-				break;
-			case engine::control::InputAutomationKind::Key: {
-				event.type = input.State == engine::control::InputAutomationState::Up ? SDL_EVENT_KEY_UP
-																					  : SDL_EVENT_KEY_DOWN;
-				event.key.windowID = windowId;
-				event.key.key = SDL_GetKeyFromName(input.Key.c_str());
-				event.key.scancode = SDL_GetScancodeFromName(input.Key.c_str());
-				SDL_Keymod modifiers = SDL_KMOD_NONE;
-				for (const std::string &name : input.Modifiers) {
-					if (name == "shift") modifiers = static_cast<SDL_Keymod>(modifiers | SDL_KMOD_SHIFT);
-					if (name == "control") modifiers = static_cast<SDL_Keymod>(modifiers | SDL_KMOD_CTRL);
-					if (name == "alt") modifiers = static_cast<SDL_Keymod>(modifiers | SDL_KMOD_ALT);
-					if (name == "gui") modifiers = static_cast<SDL_Keymod>(modifiers | SDL_KMOD_GUI);
-				}
-				if (event.key.scancode == SDL_SCANCODE_UNKNOWN)
-					event.key.scancode = SDL_GetScancodeFromKey(event.key.key, &modifiers);
-				if (event.key.key == SDLK_UNKNOWN)
-					event.key.key = SDL_GetKeyFromScancode(event.key.scancode, modifiers, true);
-				event.key.mod = event.type == SDL_EVENT_KEY_UP ? SDL_KMOD_NONE : modifiers;
-				event.key.down = event.type == SDL_EVENT_KEY_DOWN;
-				break;
-			}
-			case engine::control::InputAutomationKind::Text:
-				event.type = SDL_EVENT_TEXT_INPUT;
-				event.text.windowID = windowId;
-				event.text.text = input.Text.c_str();
-				break;
-			}
+			engine::core::Vector2 pointer = ControlPointer.value_or(engine::core::Vector2{input.X, input.Y});
+			if (!engine::input::BuildAutomationEvent(input, surface, pointer, event)) continue;
+			if (input.Kind == engine::control::InputAutomationKind::MouseMove) ControlPointer = pointer;
 			const bool click = input.State == engine::control::InputAutomationState::Click &&
 							   (input.Kind == engine::control::InputAutomationKind::MouseButton ||
 								input.Kind == engine::control::InputAutomationKind::Key);
@@ -3069,30 +3091,9 @@ namespace client {
 			for (auto &touch : PendingControlTouch)
 				touches.push_back(touch);
 			PendingControlTouch.clear();
-			int width = Settings.Width;
-			int height = Settings.Height;
-			if (Window != nullptr) (void)SDL_GetWindowSize(Window, &width, &height);
 			for (const auto &touch : touches) {
 				SDL_Event event{};
-				event.common.timestamp = SDL_GetTicksNS();
-				switch (touch.Phase) {
-				case engine::control::TouchAutomationPhase::Tap:
-				case engine::control::TouchAutomationPhase::Down:
-					event.type = SDL_EVENT_FINGER_DOWN;
-					break;
-				case engine::control::TouchAutomationPhase::Move:
-					event.type = SDL_EVENT_FINGER_MOTION;
-					break;
-				case engine::control::TouchAutomationPhase::Up:
-					event.type = SDL_EVENT_FINGER_UP;
-					break;
-				}
-				event.tfinger.touchID = 1;
-				event.tfinger.fingerID = touch.Finger + 1;
-				event.tfinger.x = width > 0 ? touch.X / static_cast<float>(width) : 0.0f;
-				event.tfinger.y = height > 0 ? touch.Y / static_cast<float>(height) : 0.0f;
-				event.tfinger.pressure = event.type == SDL_EVENT_FINGER_UP ? 0.0f : 1.0f;
-				event.tfinger.windowID = windowId;
+				engine::input::BuildAutomationTouch(touch, surface, event);
 				if (!SDL_PushEvent(&event)) {
 					ENGINE_ERROR("control: could not queue touch: {}", SDL_GetError());
 					continue;
@@ -3106,14 +3107,15 @@ namespace client {
 		}
 
 		const auto refreshFrameGraphCollection = [this]() {
-			FrameGraph::SetEnabled(
-				Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
-				!Settings.BenchmarkReport.empty()
-			);
+			FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
 			HeapProfile::SetSamplingEnabled(
 				Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.HeapReport.empty() ||
 				Settings.HeapGrowthLimit > 0.0
 			);
+			FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
+			SystemWindow.Clear();
+			CounterWindow.Clear();
+			HeapSamples.Clear();
 			ProfilerScroll = 0;
 		};
 
@@ -3254,6 +3256,9 @@ namespace client {
 					continue;
 				}
 
+				Actions.SetProfilerKeys(
+					Settings.ShowFrameGraph && !TextInputActive && !debugPanelConsumedEvent
+				);
 				Actions.HandleEvent(event);
 
 				// Host close controls own their pointer gesture. Every other event
@@ -3346,7 +3351,9 @@ namespace client {
 			AppliedPointerIcon = pointerIcon;
 		}
 
-		if (Actions.Fired(Action::ToggleSettings)) {
+		// The controls page has the menu's keys while it is shown.
+		const bool controlsShown = Controls.IsOpen();
+		if (!controlsShown && Actions.Fired(Action::ToggleSettings)) {
 			Menu.Toggle();
 			PresentationInvalidated = true;
 		}
@@ -3362,25 +3369,28 @@ namespace client {
 			});
 		}
 
-		if (Menu.IsOpen() && Actions.Fired(Action::SettingsUp)) {
+		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsUp)) {
 			Menu.Move(-1, MenuActions.size());
 			PresentationInvalidated = true;
 		}
-		if (Menu.IsOpen() && Actions.Fired(Action::SettingsDown)) {
+		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsDown)) {
 			Menu.Move(1, MenuActions.size());
 			PresentationInvalidated = true;
 		}
-		if (Menu.IsOpen() && Actions.Fired(Action::SettingsActivate)) {
+		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsActivate)) {
 			const SettingsMenuActivation activated = Menu.Activate(Settings, MenuActions);
 			if (activated.Result == SettingsMenuResult::Action) {
 				if (engine::script::Runtime *runtime = RuntimeOf(menuWorld); runtime != nullptr) {
 					runtime->DeliverSettingsMenuAction(activated.Action);
 				}
+			} else if (activated.Result == SettingsMenuResult::Controls) {
+				Controls.Open();
 			} else if (activated.Result == SettingsMenuResult::Quit) {
 				Running = false;
 			}
 			PresentationInvalidated = true;
 		}
+		SyncControls(menuWorld, controlsShown);
 
 		SyncLocale(engine::core::Clock::Seconds());
 
@@ -3398,10 +3408,15 @@ namespace client {
 
 		// A settings key is a host command, not game input. Releasing the raw
 		// state also prevents a key held before opening the menu from continuing
-		// to drive a character behind it.
-		if (Menu.IsOpen()) {
+		// to drive a character behind it. The page that waits for a new control has to
+		// hear it.
+		if (Menu.IsOpen() && !Controls.Listening()) {
 			Input.ReleaseAll();
 		}
+
+		if (Actions.Fired(Action::ToggleScriptInput)) ScriptInput.Toggle(Clock.Now());
+		DriveScriptInput();
+		Devices.Serve(*Universe_, InterfaceWorld(), Clock.Now());
 
 		if (Actions.Fired(Action::Quit)) {
 			Running = false;
@@ -3480,8 +3495,18 @@ namespace client {
 			ProfilerDepth++;
 		}
 
+		if (Actions.Fired(Action::NextProfilerStatistic)) {
+			ProfilerStatistic = engine::core::StepFrameStatistic(ProfilerStatistic, 1);
+		}
+		if (Actions.Fired(Action::PreviousProfilerStatistic)) {
+			ProfilerStatistic = engine::core::StepFrameStatistic(ProfilerStatistic, -1);
+		}
+
 		if (Actions.Fired(Action::WriteProfilerSnapshot)) {
 			WriteSnapshot();
+		}
+		if (Actions.Fired(Action::WriteProfilerReport)) {
+			WriteProfilerReport();
 		}
 	}
 
@@ -3556,32 +3581,57 @@ namespace client {
 				GpuHeapHistory.begin(), GpuHeapHistory.begin() + (GpuHeapHistory.size() - HeapHistory.size())
 			);
 		}
+		if (Settings.ShowFrameGraph) {
+			HeapSamples.Add({HeapTotals, engine::render::HeapFiguresOf(GpuHeapTotals), HeapRows});
+		}
 	}
 
 	std::unique_ptr<engine::net::Transport> Client::OpenSocket(uint32_t salt) {
-		auto socket = engine::net::MakeUdpTransport(0);
-		const Options::NetworkImpairment &impairment = Settings.Impairment;
-		if (socket == nullptr || !impairment.Active()) return socket;
-		engine::net::LossSettings loss;
-		loss.DelaySeconds = impairment.RoundTripSeconds;
-		loss.JitterSeconds = impairment.JitterSeconds;
-		loss.LossChance = impairment.LossChance;
-		loss.DuplicateChance = impairment.DuplicateChance;
-		loss.ReorderChance = impairment.ReorderChance;
-		loss.Seed = impairment.Seed ^ salt;
-		ENGINE_INFO(
-			"network impairment on socket {}: rtt {:.0f} ms, jitter {:.0f} ms, loss {:.1f}%, duplicate "
-			"{:.1f}%, "
-			"reorder {:.1f}%, seed {}",
-			salt,
-			impairment.RoundTripSeconds * 1000.0,
-			impairment.JitterSeconds * 1000.0,
-			impairment.LossChance * 100.0f,
-			impairment.DuplicateChance * 100.0f,
-			impairment.ReorderChance * 100.0f,
-			loss.Seed
+		return engine::net::Condition(
+			engine::net::MakeUdpTransport(0), Settings.Network, engine::net::LinkEnd::Client, salt
 		);
-		return std::make_unique<engine::net::LossyTransport>(std::move(socket), loss);
+	}
+
+	void Client::EachSocket(const std::function<void(engine::net::Transport *)> &visit) {
+		visit(Socket.get());
+		if (PortalNext) visit(PortalNext->Socket.get());
+		if (PortalPrevious) visit(PortalPrevious->Socket.get());
+		for (const auto &copy : PortalCopies)
+			visit(copy->Socket.get());
+		for (const auto &beside : ShardsBeside)
+			visit(beside.Connection->Wire());
+	}
+
+	void Client::SimulateNetwork(const engine::net::NetworkProfile &profile) {
+		Settings.Network.Profile = profile;
+		ENGINE_INFO(
+			"simulated network '{}': up {}; down {}",
+			profile.Name,
+			engine::net::Summarise(profile.Up),
+			engine::net::Summarise(profile.Down)
+		);
+		EachSocket([&](engine::net::Transport *socket) {
+			if (auto *conditions = engine::net::ConditionsOf(socket))
+				conditions->SetProfile(profile, engine::net::LinkEnd::Client);
+		});
+	}
+
+	void Client::InterruptNetwork(double seconds) {
+		EachSocket([&](engine::net::Transport *socket) {
+			if (auto *conditions = engine::net::ConditionsOf(socket)) conditions->Interrupt(seconds);
+		});
+	}
+
+	void Client::RecordLink(const engine::ecs::Store &store, double nowSeconds) {
+		if (!LinkRecord.Due(nowSeconds)) return;
+		engine::replication::LinkSample sample = engine::replication::SampleOf(*Connection, nowSeconds);
+		if (const auto *conditions = engine::net::ConditionsOf(Socket.get())) {
+			sample.Arriving = conditions->Stats();
+			sample.Leaving = conditions->OutboundStats();
+		}
+		if (const auto *prediction = store.Resource<LocalPlayerPrediction>())
+			sample.Prediction = prediction->Totals;
+		LinkRecord.Add(sample);
 	}
 
 	void Client::RecordFrameTiming(engine::render::PresentationSchedule::TimePoint stepStarted) {
@@ -3649,37 +3699,45 @@ namespace client {
 		);
 	}
 
-	void Client::StampCameraTemporalSamples(std::span<engine::render::View> views) {
-		for (engine::render::View &view : views) {
-			if (view.CameraTemporalId.empty()) {
-				view.CameraTemporalSequence = 0;
-				view.CameraCut = true;
-				continue;
-			}
+	void Client::ShowToast(std::string text) {
+		ToastText = std::move(text);
+		ToastUntil = Clock.Now() + SCREENSHOT_TOAST_SECONDS;
+	}
 
-			uint64_t worldEpoch = 0;
-			if (DataFactory && view.WorldName.IsValid()) {
-				const auto current = DataFactory->Inspect(view.WorldName.Text());
-				if (current.Status == engine::world::DataFactoryStatus::Ok) worldEpoch = current.WorldEpoch;
-			}
-			const uint64_t projection = CameraProjectionSignature(view);
-			// Each output slot retains its own history. A capture and the displayed
-			// view can sample one camera in one renderer batch without skipping each
-			// other's sequence.
-			const std::string sampleId = view.CameraTemporalId + "/" + std::to_string(view.Slot);
-			auto [found, inserted] = CameraTemporalSamples.try_emplace(sampleId);
-			CameraTemporalSample &sample = found->second;
-			const auto source = CameraTemporalSources.find(view.Slot);
-			const bool rebound =
-				source == CameraTemporalSources.end() || source->second != view.CameraTemporalId;
-			const bool discontinuity = inserted || rebound || sample.WorldEpoch != worldEpoch ||
-									   sample.Projection != projection || sample.Sequence == UINT64_MAX;
-			if (discontinuity) sample.Sequence = 0;
-			view.CameraTemporalSequence = ++sample.Sequence;
-			view.CameraCut = view.CameraCut || discontinuity;
-			sample.WorldEpoch = worldEpoch;
-			sample.Projection = projection;
-			CameraTemporalSources[view.Slot] = view.CameraTemporalId;
+	void Client::KeepFrameRows(std::span<const engine::core::Counter> counters) {
+		std::vector<engine::core::FrameRow> systems;
+		Universe_->Enter(Rendered, [&systems](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
+			for (const auto &timing : scheduler.Timings())
+				systems.push_back(
+					{.Name = std::string(timing.Name), .Value = timing.Milliseconds, .IsTime = true}
+				);
+		});
+		SystemWindow.Add(std::move(systems));
+		CounterWindow.Add(counters);
+	}
+
+	void Client::WriteProfilerReport() {
+		FrameGraph::Flush();
+		const engine::core::FrameWindow frames = FrameGraph::CopyRecent();
+		const std::filesystem::path path = engine::core::NextFrameReportPath(
+			engine::assets::ProfileDirectory(), "client", std::chrono::system_clock::now()
+		);
+		std::string failure;
+		const bool saved = engine::core::WriteFrameReport(
+			path,
+			{.Program = "client",
+			 .Frames = &frames,
+			 .Systems = &SystemWindow,
+			 .Counters = &CounterWindow,
+			 .Heap = HeapProfile::IsCompiledIn() ? &HeapSamples : nullptr},
+			failure
+		);
+		if (saved) {
+			ENGINE_INFO("frame report of {} frame(s) written to {}", frames.Frames(), path.string());
+			ShowToast("Saved " + path.string());
+		} else {
+			ENGINE_ERROR("frame report not saved: {}", failure);
+			ShowToast("Frame report not saved, see the log");
 		}
 	}
 
@@ -3854,6 +3912,7 @@ namespace client {
 			ENGINE_PROFILE_CAT("simulation", engine::core::ProfileCategory::Simulation);
 			Universe_->Tick(delta);
 		}
+		DriveRumble();
 		// A replica's runtime starts before the server's scripts say which
 		// language they are in; switch it, between ticks, once they have.
 		AdoptReplicaLanguages();
@@ -4065,6 +4124,8 @@ namespace client {
 				SubmitTextChat(engine::core::Clock::Seconds());
 				SubmitToolActivations(engine::core::Clock::Seconds());
 			}
+			// Last, so that all of this frame leaves in this frame.
+			if (Connection != nullptr) Connection->Advance(engine::core::Clock::Seconds());
 		}
 
 		// After the tick and the replica's apply, so what a script set this
@@ -4113,9 +4174,11 @@ namespace client {
 						std::this_thread::sleep_for(idle);
 				}
 			}
-			FrameGraph::EndFrame();
+			// While images are shown this pass is part of the next one, and so are
+			// its counters where F5 lists them.
+			FrameGraph::EndFrame(!renderingActive);
 			ENGINE_PROFILE_FRAME();
-			Metrics::Clear();
+			if (!renderingActive || !Settings.ShowFrameGraph) Metrics::Clear();
 			return;
 		}
 		const float presentationDelta = PresentationDeltaSeconds;
@@ -4199,7 +4262,14 @@ namespace client {
 			RibbonRuns = {};
 
 			const auto installWorldPipeline = [&](engine::world::WorldId id) {
-				const engine::core::Name selectedProfile = Universe_->SettingsOf(id).RenderingProfile;
+				// The command line's, then what the world's `Lighting` says, then the
+				// world's own setting.
+				engine::core::Name selectedProfile(Settings.RenderingProfile);
+				if (!selectedProfile.IsValid())
+					Universe_->Enter(id, [&selectedProfile](engine::ecs::Store &store) {
+						selectedProfile = engine::scene::RenderingProfileOf(store);
+					});
+				if (!selectedProfile.IsValid()) selectedProfile = Universe_->SettingsOf(id).RenderingProfile;
 				auto installed = std::find_if(
 					InstalledWorldPipelines.begin(),
 					InstalledWorldPipelines.end(),
@@ -4355,6 +4425,8 @@ namespace client {
 					engine::core::CFrame frame = ComposedFrame;
 					engine::scene::Camera camera = ComposedCamera;
 					bool hasCamera = false;
+					std::optional<engine::scene::PictureAtTick> still;
+					if (factoryPaused) still.emplace(store);
 					const std::optional<PausedDataFactoryPresentation> paused =
 						factoryPaused ? PublishPausedDataFactoryPresentation(store, Views, Rendered)
 									  : std::nullopt;
@@ -4558,8 +4630,10 @@ namespace client {
 			const bool settingsChanged =
 				PanelsShown != (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph) ||
 				SettingsMenuDrawn != Menu.IsOpen() || PanelTab != Settings.Tab ||
-				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth || PanelWidth != pixelWidth ||
-				PanelHeight != pixelHeight || ScreenshotToastDrawn != (Clock.Now() < ScreenshotToastUntil);
+				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth ||
+				PanelStatistic != ProfilerStatistic || PanelWidth != pixelWidth ||
+				PanelHeight != pixelHeight || ToastDrawn != (Clock.Now() < ToastUntil) ||
+				ScriptInputDrawn != ScriptInput.Text();
 
 			const bool redraw =
 				Menu.IsOpen() || settingsChanged || Clock.Now() - PanelsDrawn >= PANEL_UPDATE_SECONDS;
@@ -4571,28 +4645,47 @@ namespace client {
 				PanelTab = Settings.Tab;
 				PanelScroll = ProfilerScroll;
 				PanelDepth = ProfilerDepth;
+				PanelStatistic = ProfilerStatistic;
 				PanelWidth = pixelWidth;
 				PanelHeight = pixelHeight;
-				ScreenshotToastDrawn = Clock.Now() < ScreenshotToastUntil;
+				ToastDrawn = Clock.Now() < ToastUntil;
+				ScriptInputDrawn = ScriptInput.Text();
 			}
 
-			if (!redraw) {
-				// Counters accumulate whether or not anyone is looking, and a
-				// frame that does not draw them still has to drain them or the
-				// next panel shows several frames added together.
+			// Counters accumulate whether or not anyone is looking, and a frame
+			// that does not draw them still has to drain them or the next panel
+			// shows several frames added together.
+			if (Settings.ShowFrameGraph)
+				KeepFrameRows(Metrics::Drain());
+			else
 				Metrics::Clear();
+
+			if (!redraw) {
+				// The last drawing is still on show.
 			} else if (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph ||
 					   Menu.IsOpen()) {
+				// Everything F5 shows is one statistic over the last ten drawn
+				// frames, and the newest of them for `Raw`.
+				engine::core::FrameReading reading;
+				std::vector<engine::core::FrameRow> systemRows;
+				std::vector<engine::core::Counter> counterRows;
+				engine::core::HeapFigures heap;
 				SystemTimings.clear();
-				Universe_->Enter(Rendered, [this](engine::ecs::Store &, engine::ecs::Scheduler &systems) {
-					for (const auto &timing : systems.Timings()) {
-						SystemTimings.push_back(
-							engine::render::SystemTiming{timing.Name, timing.Milliseconds}
+				if (Settings.ShowFrameGraph) {
+					ENGINE_PROFILE_CAT("frame statistic", engine::core::ProfileCategory::Render);
+					reading = FrameGraph::ReadRecent(ProfilerStatistic);
+					systemRows = SystemWindow.Read(ProfilerStatistic);
+					for (const engine::core::FrameRow &row : systemRows)
+						SystemTimings.push_back({row.Name, static_cast<float>(row.Value)});
+					for (const engine::core::FrameRow &row : CounterWindow.Read(ProfilerStatistic))
+						counterRows.push_back(
+							{engine::core::Name(row.Name),
+							 row.IsTime ? row.Value * 1'000'000.0 : row.Value,
+							 row.Samples,
+							 row.IsTime}
 						);
-					}
-				});
-
-				const auto counters = Metrics::Drain();
+					heap = HeapSamples.Read(ProfilerStatistic);
+				}
 
 				engine::render::DebugPanelData panels;
 				panels.ShowStatistics = Settings.ShowStatistics;
@@ -4604,31 +4697,32 @@ namespace client {
 				panels.HistorySeconds = FrameGraph::HistorySeconds();
 				panels.TracyAttached = ENGINE_PROFILE_ATTACHED();
 				panels.Statistics = &Statistics;
-				panels.Spans = FrameGraph::Spans();
-				panels.FrameMilliseconds = FrameGraph::FrameMilliseconds();
-				panels.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
-				panels.IdleMilliseconds =
-					FrameGraph::CategoryMilliseconds(engine::core::ProfileCategory::Idle);
-				panels.DroppedSpans = FrameGraph::Dropped();
+				panels.Statistic = ProfilerStatistic;
+				panels.Reading = &reading;
+				panels.Spans = reading.Spans;
+				panels.FrameMilliseconds = reading.FrameMilliseconds;
+				panels.UnmarkedMilliseconds = reading.UnmarkedMilliseconds;
+				panels.IdleMilliseconds = reading.IdleMilliseconds;
+				panels.DroppedSpans = reading.Dropped;
 				panels.DroppedGpuMarks = Renderer.DroppedProfileMarks();
 				panels.Systems = SystemTimings;
-				panels.Counters = counters;
+				panels.Counters = counterRows;
 				panels.HeapCompiledIn = HeapProfile::IsCompiledIn();
-				panels.Heap = HeapTotals;
-				panels.HeapRows = HeapRows;
+				panels.Heap = heap.Totals;
+				panels.HeapRows = heap.Rows;
 				panels.HeapGrowth = HeapGrowth;
 				panels.HeapHistory = HeapHistory;
 				panels.HeapHistorySeconds = HeapProfile::HistorySeconds();
-				panels.GpuHeapLiveBytes = GpuHeapTotals.LiveBytes;
-				panels.GpuHeapPeakBytes = GpuHeapTotals.PeakBytes;
-				panels.GpuAllocatedBytes = GpuHeapTotals.AllocatedBytes;
-				panels.GpuReleasedBytes = GpuHeapTotals.ReleasedBytes;
-				panels.GpuBufferAllocations = GpuHeapTotals.BufferAllocations;
-				panels.GpuTransferBufferAllocations = GpuHeapTotals.TransferBufferAllocations;
-				panels.GpuTextureAllocations = GpuHeapTotals.TextureAllocations;
-				panels.GpuBufferBytes = GpuHeapTotals.BufferBytes;
-				panels.GpuTransferBufferBytes = GpuHeapTotals.TransferBufferBytes;
-				panels.GpuTextureBytes = GpuHeapTotals.TextureBytes;
+				panels.GpuHeapLiveBytes = heap.Gpu.LiveBytes;
+				panels.GpuHeapPeakBytes = heap.Gpu.PeakBytes;
+				panels.GpuAllocatedBytes = heap.Gpu.AllocatedBytes;
+				panels.GpuReleasedBytes = heap.Gpu.ReleasedBytes;
+				panels.GpuBufferAllocations = heap.Gpu.BufferAllocations;
+				panels.GpuTransferBufferAllocations = heap.Gpu.TransferBufferAllocations;
+				panels.GpuTextureAllocations = heap.Gpu.TextureAllocations;
+				panels.GpuBufferBytes = heap.Gpu.BufferBytes;
+				panels.GpuTransferBufferBytes = heap.Gpu.TransferBufferBytes;
+				panels.GpuTextureBytes = heap.Gpu.TextureBytes;
 				panels.GpuHeapHistory = GpuHeapHistory;
 				// Asked of the world, not read back off the command line. The
 				// number that matters is what the world actually holds, and
@@ -4663,14 +4757,14 @@ namespace client {
 				Overlay.Resize(pixelWidth, pixelHeight);
 				engine::render::DrawDebugPanels(Overlay, panels);
 				if (Menu.IsOpen()) {
-					DrawSettingsMenu(Overlay, Settings, Menu, MenuActions);
+					if (Controls.IsOpen())
+						DrawControlsMenu(Overlay, Controls);
+					else
+						DrawSettingsMenu(Overlay, Settings, Menu, MenuActions);
 				}
 			} else {
 				// Nothing drawn means nothing uploaded and no overlay pass.
 				Overlay.Clear();
-				// Counters accumulate whether or not anyone is looking, so
-				// they still have to be drained.
-				Metrics::Clear();
 			}
 			if (redraw && WaitingForPortalViews()) {
 				Overlay.Resize(pixelWidth, pixelHeight);
@@ -4678,20 +4772,32 @@ namespace client {
 				engine::render::DebugText::Draw(Overlay, 4, 4, "Loading portals", 255, 255, 255, 1);
 			}
 
-			// The toast is host overlay, drawn after the scene capture reads
-			// its target, so it never appears in a screenshot.
-			if (redraw && ScreenshotToastDrawn && pixelWidth > 0 && pixelHeight > 0) {
+			// Said for as long as a script plays, whatever the game draws.
+			if (redraw && !ScriptInputDrawn.empty() && pixelWidth > 0 && pixelHeight > 0) {
 				const int scale = pixelWidth >= 2400 ? 3 : 2;
 				const int pad = 4 * scale;
-				const int width = engine::render::DebugText::Measure(SCREENSHOT_TOAST_TEXT, scale) + pad * 2;
+				const int width = engine::render::DebugText::Measure(ScriptInputDrawn, scale) + pad * 2;
+				const int height = engine::render::DebugText::LineHeight(scale) + pad * 2;
+				const int y = pixelHeight - height - pad;
+				Overlay.Resize(pixelWidth, pixelHeight);
+				Overlay.Fill(pad, y, width, height, 0, 0, 0, 255);
+				engine::render::DebugText::Draw(
+					Overlay, pad * 2, y + pad, ScriptInputDrawn, 255, 255, 255, scale
+				);
+			}
+
+			// The toast is host overlay, drawn after the scene capture reads
+			// its target, so it never appears in a screenshot.
+			if (redraw && ToastDrawn && pixelWidth > 0 && pixelHeight > 0) {
+				const int scale = pixelWidth >= 2400 ? 3 : 2;
+				const int pad = 4 * scale;
+				const int width = engine::render::DebugText::Measure(ToastText, scale) + pad * 2;
 				const int height = engine::render::DebugText::LineHeight(scale) + pad * 2;
 				const int x = pixelWidth - width - pad;
 				const int y = pixelHeight - height - pad;
 				Overlay.Resize(pixelWidth, pixelHeight);
 				Overlay.Fill(x, y, width, height, 0, 0, 0, 255);
-				engine::render::DebugText::Draw(
-					Overlay, x + pad, y + pad, SCREENSHOT_TOAST_TEXT, 255, 255, 255, scale
-				);
+				engine::render::DebugText::Draw(Overlay, x + pad, y + pad, ToastText, 255, 255, 255, scale);
 			}
 		}
 
@@ -4750,16 +4856,18 @@ namespace client {
 			});
 		}
 
-		if (Debug.IsOpen()) Debug.Draw(SampleDebugPanel());
+		if (Debug.IsOpen()) {
+			const NetworkPanelChoice choice = Debug.Draw(SampleDebugPanel());
+			if (choice.Change) SimulateNetwork(*choice.Change);
+			if (choice.InterruptSeconds > 0.0) InterruptNetwork(choice.InterruptSeconds);
+		}
 
 		// **Recording follows what F9 shows, frame by frame.** The CPU graph
 		// records while its tab (or F5, or a report) reads it; the GPU graph,
 		// and with it every renderer timestamp, only while its tab is on show
 		// and enabled. A frame-timings file still needs device totals.
-		FrameGraph::SetEnabled(
-			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
-			!Settings.BenchmarkReport.empty()
-		);
+		FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
+		FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
 		engine::core::GpuFrameGraph::SetEnabled(Debug.RecordsGpu());
 		engine::core::GpuFrameGraph::SetPrecise(Debug.GpuPrecise());
 		Renderer.SetProfiling(
@@ -4857,6 +4965,7 @@ namespace client {
 				const bool videos = UploadVideos(world, owner);
 				VisualResourcesChanged = meshes > 0 || images > 0 || videos || VisualResourcesChanged;
 				engine::render::SyncSurfaceWetness(Renderer, store, owner);
+				engine::render::SyncWater(Renderer, store, owner);
 			});
 		};
 		{
@@ -5158,16 +5267,13 @@ namespace client {
 					  !Input.State().IsButtonDown(engine::scene::MouseButton::Right))) &&
 					request.Display.Width > 0.0f && request.Display.Height > 0.0f) {
 					const float aspect = request.Display.Width / request.Display.Height;
-					const float slope = std::tan(Views.Camera().FieldOfViewRadians * 0.5f);
-					const float x = (2.0f * Input.State().MousePosition.X / request.Display.Width - 1.0f) *
-									aspect * slope;
-					const float y =
-						(1.0f - 2.0f * Input.State().MousePosition.Y / request.Display.Height) * slope;
-					engine::render::AdornmentPointer adornment;
-					adornment.Ray = engine::core::Ray{
-						Views.CameraFrame().Position,
-						Views.CameraFrame().VectorToWorldSpace(engine::core::Vector3{x, y, -1.0f}).Unit(),
+					const engine::core::Vector2 point{
+						2.0f * Input.State().MousePosition.X / request.Display.Width - 1.0f,
+						1.0f - 2.0f * Input.State().MousePosition.Y / request.Display.Height
 					};
+					engine::render::AdornmentPointer adornment;
+					adornment.Ray =
+						engine::scene::CameraRay(Views.CameraFrame(), Views.Camera(), aspect, point);
 					adornment.Position = Input.State().MousePosition;
 					adornment.PrimaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Left);
 					adornment.SecondaryDown = Input.State().IsButtonDown(engine::scene::MouseButton::Right);
@@ -5198,6 +5304,17 @@ namespace client {
 										   );
 				}
 				interfaceContinuous = InterfaceHasViewport;
+				// The frame after the last particle draws too, to be rid of it.
+				if (engine::effects::AdvanceInterfaceParticles(
+						store,
+						InterfaceList.Commands(),
+						InterfaceList.Signature(),
+						request.Seconds,
+						InterfaceParticles
+					)) {
+					Interface.SubmitParticles(InterfaceParticles);
+					interfaceContinuous = true;
+				}
 				if (hasInterfaceCommands) {
 					// A retained viewport still observes its scene and update policy on
 					// a list cache hit. Its renderer owns that narrower cache, while the
@@ -5345,9 +5462,11 @@ namespace client {
 		uint32_t visualSurfaceLimit = 0;
 		Universe_->Enter(
 			presentationWorld,
-			[this, &visualLighting, &visualSurfaceBounces, &visualSurfaceLimit](
+			[this, factoryPaused, &visualLighting, &visualSurfaceBounces, &visualSurfaceLimit](
 				engine::ecs::Store &lit, engine::ecs::Scheduler &
 			) {
+				std::optional<engine::scene::PictureAtTick> still;
+				if (factoryPaused) still.emplace(lit);
 				visualLighting = engine::scene::LightingOf(lit);
 				Renderer.SetLighting(visualLighting);
 
@@ -5390,6 +5509,7 @@ namespace client {
 			deformSeconds = store.Time().Elapsed;
 			// Rows of this world carry no `SourceWorld`, so the sources name none.
 			engine::gui::CollectHighlights(store, {}, Highlights);
+			engine::effects::CollectDecals(store, Decals);
 			ClientAdornments.Build(store);
 		});
 		if (!deformRows.Rows.empty()) {
@@ -5422,6 +5542,7 @@ namespace client {
 		view.DeformSeconds = deformSeconds;
 		view.Highlights = Highlights.Styles;
 		view.HighlightSources = Highlights.Sources;
+		view.Decals = &Decals;
 		view.Adornments = &ClientAdornments;
 		if (Settings.EnableParticles) {
 			const auto &particles =
@@ -5433,6 +5554,7 @@ namespace client {
 			view.ParticlePool = particles.Pool;
 			view.ParticleBlocks = particles.BlockCount;
 			view.ParticleOrigin = particles.Origin;
+			view.ParticleBirths = particles.Births;
 		}
 		// The collected scene packet owns the storm's device-local field request.
 		// Omitting it here leaves the normal game view with only authored puffs.
@@ -5633,10 +5755,11 @@ namespace client {
 		damage.Objects = damage.Objects || VisualResourcesChanged;
 		const bool portalUploadsPending = PortalImages && PortalImages->HasPendingUploads();
 		const bool weatherWorkPending = Renderer.HasPendingWeatherWork(view.World);
-		damage.Environment = damage.Environment || weatherWorkPending;
+		const bool waterMoving = engine::render::WaterMoving(Renderer, view.WorldName);
+		damage.Environment = damage.Environment || weatherWorkPending || waterMoving;
 		damage.Portals = damage.Portals || portalUploadsPending;
 		damage.Scene = damage.Scene || damage.Objects || portalUploadsPending || weatherWorkPending ||
-					   diagnosticFrame || PresentedImages < 2;
+					   waterMoving || diagnosticFrame || PresentedImages < 2;
 		damage.GameInterface =
 			damage.GameInterface || diagnosticFrame || interfaceContinuous || PresentedImages < 2;
 		damage.Overlay = Overlay.IsDirty();
@@ -5757,7 +5880,12 @@ namespace client {
 					return true;
 				},
 				[&](std::span<engine::render::View> cameraBatch) {
-					StampCameraTemporalSamples(cameraBatch);
+					CameraSamples.Stamp(cameraBatch, [this](engine::core::Name world) -> uint64_t {
+						if (!DataFactory) return 0;
+						const auto current = DataFactory->Inspect(world.Text());
+						return current.Status == engine::world::DataFactoryStatus::Ok ? current.WorldEpoch
+																					  : 0;
+					});
 					if (const size_t slot = ActiveScenes.ScreenshotSlot(); slot != 0) {
 						ScreenshotToken = engine::render::RequestSceneCapture(
 							Renderer, engine::render::SceneCaptureRequest{.ViewSlot = slot}
@@ -5799,7 +5927,7 @@ namespace client {
 					ScreenshotToken = 0;
 					std::string failure;
 					if (SaveScreenshot(std::move(*shot), failure)) {
-						ScreenshotToastUntil = Clock.Now() + SCREENSHOT_TOAST_SECONDS;
+						ShowToast(std::string(SCREENSHOT_TOAST_TEXT));
 					} else {
 						ENGINE_ERROR("screenshot not saved: {}", failure);
 					}
@@ -6033,6 +6161,8 @@ namespace client {
 		// `--profile-snapshot-interval`: the next interval snapshot's number and due time.
 		int intervalSnapshot = 1;
 		double nextIntervalSnapshot = Settings.ProfileSnapshotInterval;
+		// The frames drawn when folding began, for `--profile-folded`.
+		int64_t foldedFrom = -1;
 
 		while (Running) {
 			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
@@ -6041,6 +6171,11 @@ namespace client {
 			}
 			if (!PumpPresentationHost()) break;
 			if (benchmarking) LastFrame = {};
+			if (!Settings.ProfileFolded.empty() && foldedFrom < 0 &&
+				FramesDrawn >= Settings.ProfileFoldedFrom) {
+				foldedFrom = FramesDrawn;
+				FrameGraph::SetFoldingEnabled(true);
+			}
 			Step();
 			if (benchmarking && !benchmarkMeasurementStarted) {
 				// The joining frame contains bootstrap work. Start after it and
@@ -6244,6 +6379,19 @@ namespace client {
 			}
 		}
 
+		if (!Settings.ProfileFolded.empty()) {
+			if (foldedFrom >= 0 && FrameGraph::WriteFolded(Settings.ProfileFolded)) {
+				ENGINE_INFO(
+					"folded frame graph of {} drawn frames written to {}",
+					FramesDrawn - foldedFrom,
+					Settings.ProfileFolded.string()
+				);
+			} else {
+				ENGINE_ERROR("could not write {}", Settings.ProfileFolded.string());
+				profileArtifactsWritten = false;
+			}
+		}
+
 		// Beside the frame graph and for the same reason: the tag tree describes
 		// what the world was holding, and a report written after teardown
 		// describes an empty one.
@@ -6300,9 +6448,10 @@ namespace client {
 		sample.Connected = Connection != nullptr;
 		if (Connection != nullptr) {
 			sample.Link = SampleNetwork();
-			sample.Received = Connection->Stats().Received;
-			sample.Sent = Connection->Stats().Sent;
+			sample.Network = NetworkPanelSampleOf(LinkRecord);
 		}
+		DescribeNetwork(sample.Network, Settings.Network, engine::core::TEST_HOOKS_COMPILED);
+		sample.Profiles = Settings.Network.Extra;
 		sample.HeapCompiledIn = HeapProfile::IsCompiledIn();
 		sample.Heap = HeapProfile::Totals();
 		sample.Gpu = Renderer.MemoryStatistics();
@@ -6342,39 +6491,18 @@ namespace client {
 		network.ReceivedBytes = link.BytesReceived;
 		network.SentBytes = link.BytesSent;
 		network.RoundTripMilliseconds = link.RoundTripMilliseconds;
-		network.PacketsLost = link.PacketsLost;
+		network.PacketsLost = link.PacketsLost + link.SendsLost;
 		network.PacketsStale = link.PacketsStale;
 		network.SendsOverBudget = link.SendsOverBudget;
 
-		// **Rates are a derivative and `net` only keeps the integral.** Every
-		// counter above is cumulative over the connection's life, so a rate has
-		// to come from two readings and the time between them. Taken here
-		// rather than in `net` because a counter that had to be sampled on a
-		// clock would be a counter that read one, and this module's whole
-		// discipline is that it does not.
-		//
-		// The window is however long it has been since the last panel redraw -
-		// a twentieth of a second at the panel's own rate. Short enough to
-		// follow a stream that starts and stops, long enough that it is not one
-		// packet's worth of noise.
-		const double now = Clock.Now();
-		const double elapsed = now - NetworkSampledAt;
-		if (NetworkSampled && elapsed > 0.0) {
-			network.ReceivedBytesPerSecond =
-				static_cast<double>(link.BytesReceived - NetworkLastReceivedBytes) / elapsed;
-			network.SentBytesPerSecond = static_cast<double>(link.BytesSent - NetworkLastSentBytes) / elapsed;
-			network.ReceivedPacketsPerSecond =
-				static_cast<double>(link.PacketsReceived - NetworkLastReceivedPackets) / elapsed;
-			network.SentPacketsPerSecond =
-				static_cast<double>(link.PacketsSent - NetworkLastSentPackets) / elapsed;
+		const engine::replication::LinkSample recent = LinkRecord.Over(1.0);
+		if (recent.AtSeconds > 0.0) {
+			const auto rate = [&](uint64_t change) { return static_cast<double>(change) / recent.AtSeconds; };
+			network.ReceivedBytesPerSecond = rate(recent.Link.BytesReceived);
+			network.SentBytesPerSecond = rate(recent.Link.BytesSent);
+			network.ReceivedPacketsPerSecond = rate(recent.Link.PacketsReceived);
+			network.SentPacketsPerSecond = rate(recent.Link.PacketsSent);
 		}
-
-		NetworkSampled = true;
-		NetworkSampledAt = now;
-		NetworkLastReceivedBytes = link.BytesReceived;
-		NetworkLastSentBytes = link.BytesSent;
-		NetworkLastReceivedPackets = link.PacketsReceived;
-		NetworkLastSentPackets = link.PacketsSent;
 
 		const engine::replication::Replica::Statistics &replica = Connection->ReplicaStats();
 		network.Snapshots = replica.Snapshots;

@@ -189,6 +189,7 @@ if(MONO_BUILD_CLIENT)
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-texture-cancellation.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-defrag-source-layout.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-fence-release.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-queues.patch"
 		"${CMAKE_SOURCE_DIR}/mono.build/private/AtomicGpuQueues.h")
@@ -1300,6 +1301,97 @@ mono_vendor_system(ngtcp2_static)
 # Vendor:: to match the rest. `ngtcp2_static` is upstream's own target name and
 # keeps working; this is the spelling the rest of the tree should use.
 add_library(Vendor::ngtcp2 ALIAS ngtcp2_static)
+
+# --- mbedTLS ----------------------------------------------------------------
+# TLS with public servers, for scripts' `https://` and `wss://`. `quic/Tls` pins
+# one game server's key and cannot check a certificate chain.
+#
+# **Upstream's CMake is not used.** Its Git tree leaves out files that a Python
+# script with two packages writes, and a server build may ask for no Python. Two
+# of them are needed: a patch carries them, and the sources are listed here.
+#
+# `mono.build/mbedtls/` has the configuration. Portable C and not gated on a
+# tier: who may link it is `Engine::net`'s business alone.
+set(MONO_MBEDTLS "${MONO_VENDOR}/mbedtls")
+set(MONO_MBEDTLS_PATCH "${MONO_VENDOR}/patches/mbedtls/generated-driver-wrappers.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+	"${MONO_MBEDTLS_PATCH}" "${MONO_MBEDTLS}/include/mbedtls/build_info.h")
+if(NOT EXISTS "${MONO_MBEDTLS}/tf-psa-crypto/core/psa_crypto.c")
+	message(FATAL_ERROR "mono.vendor/mbedtls is missing. Run `just setup`.")
+endif()
+file(STRINGS "${MONO_MBEDTLS}/include/mbedtls/build_info.h" version_line
+	REGEX "define MBEDTLS_VERSION_STRING ")
+if(NOT version_line MATCHES "\"4[.]1[.]2\"")
+	message(FATAL_ERROR "mono.vendor/mbedtls moved. Make its generated files again: "
+		"mono.vendor/patches/mbedtls/generated-driver-wrappers.patch says how.")
+endif()
+unset(version_line)
+
+# Unpack the generated files once per patch, into a folder named by its hash.
+function(mono_prepare_mbedtls_generated output)
+	find_package(Git REQUIRED)
+	file(SHA256 "${MONO_MBEDTLS_PATCH}" key)
+	set(relative ".cache/vendor/mbedtls/${key}")
+	set(destination "${CMAKE_SOURCE_DIR}/${relative}")
+	file(MAKE_DIRECTORY "${CMAKE_SOURCE_DIR}/.cache/vendor/mbedtls")
+	file(LOCK "${CMAKE_SOURCE_DIR}/.cache/vendor/mbedtls/prepare.lock" GUARD FUNCTION TIMEOUT 120)
+	if(NOT EXISTS "${destination}")
+		file(REMOVE_RECURSE "${destination}.tmp")
+		file(MAKE_DIRECTORY "${destination}.tmp")
+		# A Git hook exports its repository, and an export of this tree may sit
+		# inside another one. Neither may move the paths.
+		execute_process(COMMAND "${CMAKE_COMMAND}" -E env
+				--unset=GIT_DIR --unset=GIT_WORK_TREE --unset=GIT_INDEX_FILE --unset=GIT_PREFIX
+				"GIT_CEILING_DIRECTORIES=${CMAKE_SOURCE_DIR}/.cache/vendor"
+				"${GIT_EXECUTABLE}" apply --whitespace=nowarn "${MONO_MBEDTLS_PATCH}"
+			WORKING_DIRECTORY "${destination}.tmp" RESULT_VARIABLE result)
+		if(NOT result EQUAL 0 OR NOT EXISTS "${destination}.tmp/psa_crypto_driver_wrappers.h")
+			message(FATAL_ERROR "Could not unpack mbedTLS's generated files.")
+		endif()
+		file(RENAME "${destination}.tmp" "${destination}")
+	endif()
+	set(${output} "${destination}" PARENT_SCOPE)
+endfunction()
+mono_prepare_mbedtls_generated(MONO_MBEDTLS_GENERATED)
+
+file(GLOB MONO_MBEDTLS_SOURCES
+	"${MONO_MBEDTLS}/library/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/core/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/extras/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/platform/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/utilities/*.c"
+	"${MONO_MBEDTLS}/tf-psa-crypto/drivers/builtin/src/*.c")
+# These two only check the configuration, with more generated headers. Compile
+# them by hand against a release archive after changing `mono.build/mbedtls/`.
+list(FILTER MONO_MBEDTLS_SOURCES EXCLUDE REGEX "/(mbedtls|tf_psa_crypto)_config[.]c$")
+add_library(vendor_mbedtls STATIC EXCLUDE_FROM_ALL
+	${MONO_MBEDTLS_SOURCES}
+	"${MONO_MBEDTLS_GENERATED}/psa_crypto_driver_wrappers_no_static.c")
+unset(MONO_MBEDTLS_SOURCES)
+target_include_directories(vendor_mbedtls
+	SYSTEM PUBLIC
+		"${CMAKE_SOURCE_DIR}/mono.build/mbedtls"
+		"${MONO_MBEDTLS}/include"
+		"${MONO_MBEDTLS}/tf-psa-crypto/include"
+		"${MONO_MBEDTLS}/tf-psa-crypto/drivers/builtin/include"
+	PRIVATE
+		"${MONO_MBEDTLS}/library"
+		"${MONO_MBEDTLS}/tf-psa-crypto/core"
+		"${MONO_MBEDTLS}/tf-psa-crypto/dispatch"
+		"${MONO_MBEDTLS}/tf-psa-crypto/extras"
+		"${MONO_MBEDTLS}/tf-psa-crypto/platform"
+		"${MONO_MBEDTLS}/tf-psa-crypto/utilities"
+		"${MONO_MBEDTLS}/tf-psa-crypto/drivers/builtin/src"
+		"${MONO_MBEDTLS_GENERATED}")
+# Every reader must see the configuration the library was built with.
+target_compile_definitions(vendor_mbedtls PUBLIC
+	"MBEDTLS_CONFIG_FILE=<mbedtls_config.h>"
+	"TF_PSA_CRYPTO_CONFIG_FILE=<crypto_config.h>")
+target_compile_features(vendor_mbedtls PRIVATE c_std_99)
+if(WIN32)
+	target_link_libraries(vendor_mbedtls PUBLIC bcrypt ws2_32)
+endif()
+add_library(Vendor::mbedtls ALIAS vendor_mbedtls)
 
 # --- vendor sources compile without warnings --------------------------------
 # SYSTEM includes keep vendored headers quiet in our code; this keeps vendored

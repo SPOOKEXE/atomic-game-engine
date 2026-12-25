@@ -1,0 +1,354 @@
+#pragma once
+
+// What one view remembers from the frame before: where its camera was, where its
+// moving rows were, and the images a temporal pass builds up.
+//
+// A view keeps one only while its pipeline asks for it (`UpscalePlan::History`),
+// so portals, viewports and render cameras each have their own and an ordinary
+// frame has none. A camera cut, a teleport, another world, another pipeline or
+// another size starts it over.
+//
+// @tier L12 · client
+
+#include "RendererAccess.hpp"
+#include "SceneDepth.hpp"
+#include "foliage/FoliageDevice.hpp"
+#include "pipeline/TargetPipelines.hpp"
+#include "presentation/InstancePacking.hpp"
+#include "resources/InstanceResidency.hpp"
+
+#include <engine/core/Name.hpp>
+#include <engine/core/types/CFrame.hpp>
+
+#include <SDL3/SDL_gpu.h>
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace engine::render {
+	// The offset of frame `phase` inside a pixel, each axis in [-0.5, 0.5): the
+	// Halton sequence in bases 2 and 3.
+	glm::vec2 JitterOf(uint32_t phase);
+
+	// How many jittered frames cover every output pixel about eight times when each
+	// side is drawn at `scale`.
+	uint32_t JitterPhases(float scale);
+
+	// A projection that moves the whole picture by `offset` pixels, right and down.
+	glm::mat4
+	JitterProjection(const glm::mat4 &projection, glm::vec2 offset, uint32_t width, uint32_t height);
+
+	// Whether a camera moved further in one frame than play does, so what the frame
+	// before showed says nothing about this one.
+	bool IsCameraCut(const core::CFrame &before, const core::CFrame &after);
+
+	// Whether a lens changed further in one frame than its last picture carries: a scope
+	// put to the eye, and not a zoom, a lens that widens with speed or a script's own
+	// projection that creeps. Those are reprojected with last frame's matrix.
+	//
+	// @param before Last frame's projection, unjittered, and `after` this frame's.
+	bool IsLensCut(const glm::mat4 &before, const glm::mat4 &after);
+
+	// What a depth that one projection wrote is under another: x plus y times it. Both have
+	// to be of one kind. It is 0 and 1 while the near and far planes stay.
+	glm::vec2 DepthUnder(const glm::mat4 &before, const glm::mat4 &now);
+
+	// What a history belongs to. Any difference starts it over.
+	struct TemporalIdentity {
+		uint64_t World = 0;
+		core::Name WorldName;
+		core::Name Pipeline;
+		uint64_t PipelineRevision = 0;
+		std::string Camera;
+		scene::CameraProjection Projection = scene::CameraProjection::Perspective;
+		uint32_t SceneWidth = 0, SceneHeight = 0;
+		uint32_t OutputWidth = 0, OutputHeight = 0;
+
+		bool operator==(const TemporalIdentity &) const = default;
+	};
+
+	// One row that moved, bent or deformed, as `motion-rows.glsl` reads it: where it
+	// was. Words, because the buffer holds the lookup table and joints beside it.
+	struct MotionRow {
+		glm::vec3 Position{0.0f};
+		// The first word of its joints from last frame, or `NONE`.
+		uint32_t Joints = NONE;
+		glm::vec3 Scale{1.0f};
+		// Its record in last frame's deformed vertices, or `NONE`.
+		uint32_t Deformed = NONE;
+		PackedRotation Rotation;
+
+		static constexpr uint32_t NONE = UINT32_MAX;
+	};
+	static_assert(sizeof(MotionRow) == 48, "twelve words a row in motion-rows.glsl");
+
+	// Which of a motion buffer's two tables a draw looks its rows up in: the one of
+	// the slots `InstanceSlot` gives it. The first word of the table's header.
+	enum class MotionTable : uint32_t {
+		Resident = 0,
+		LevelPlan = 3,
+		// No table: the buffer is the rows a field's bodies were last drawn from.
+		Bodies = UINT32_MAX,
+	};
+
+	// The views of a motion pass, as `motion-rows.glsl` reads them.
+	struct MotionViews {
+		PassClip Drawn;
+		glm::mat4 Current{1.0f}, Previous{1.0f};
+		glm::uvec4 Table{static_cast<uint32_t>(MotionTable::Resident), 0, 0, 0};
+		PassAnchor DrawnAnchor, CurrentAnchor, PreviousAnchor;
+
+		MotionViews(const glm::mat4 &drawn, const glm::mat4 &current, const glm::mat4 &previous)
+			: Drawn(PassClip::OfScene(drawn)), Current(current), Previous(previous),
+			  DrawnAnchor(PassAnchor::OfScene(drawn)), CurrentAnchor(PassAnchor::OfMatrix(current)),
+			  PreviousAnchor(PassAnchor::OfMatrix(previous)) {}
+	};
+	static_assert(
+		sizeof(MotionViews) == 304, "three matrices, a table and three anchors in motion-rows.glsl"
+	);
+
+	// Finds the rows of a view that are not where they were last frame.
+	class RowMotion {
+	  public:
+		// Starts a frame. `keep` is whether last frame's rows are worth comparing with.
+		void Begin(bool keep);
+
+		// Compares one drawn row with last frame's and remembers it for the next.
+		//
+		// @param slot      Its resident slot.
+		// @param key       What the slot holds, so a reused slot is not a move.
+		// @param skin      Its skin word; see `InstanceSkinWord` in instance.glsl.
+		// @param joints    How many joints it poses, 0 for none.
+		// @param pose      This frame's joint words.
+		// @return Whether it moved.
+		bool Visit(
+			uint32_t slot,
+			const InstanceKey &key,
+			const GpuInstance &row,
+			uint32_t skin,
+			uint32_t joints,
+			std::span<const uint32_t> pose
+		);
+
+		// Gives a level of the row `Visit` just said has moved the same motion. A
+		// level is drawn from its own row of the level plan, fitted to its own mesh.
+		//
+		// @param at        The level's row in the plan.
+		// @param base      The row that was visited.
+		// @param level     The level's row.
+		// @param skinned   Whether the level poses the part's joints.
+		// @param billboard Whether it turns to the eye and not with the part.
+		void
+		Follow(uint32_t at, const GpuInstance &base, const GpuInstance &level, bool skinned, bool billboard);
+
+		// Ends the frame, keeping this frame's joints for the next. The words of
+		// this frame's motion buffer stay readable until the next `Begin`.
+		void End(std::span<const uint32_t> pose);
+
+		// The motion buffer: a header, a row index for each resident slot, one for
+		// each row of the level plan, the rows and last frame's joints. Empty when
+		// nothing moved.
+		std::span<const uint32_t> Words() const {
+			return Packed;
+		}
+		uint32_t Moved() const {
+			return static_cast<uint32_t>(Rows.size());
+		}
+		// Whether a row's shape came from the deform stage this frame, so its
+		// vertices are worth keeping for the next.
+		bool DrewDeformed() const {
+			return Deformed;
+		}
+
+	  private:
+		struct Held {
+			InstanceKey Key;
+			uint64_t Frame = 0;
+			glm::vec3 Position{0.0f};
+			glm::vec3 Scale{1.0f};
+			PackedRotation Rotation;
+			uint32_t Skin = UINT32_MAX;
+		};
+		std::vector<Held> Slots;
+		std::vector<MotionRow> Rows;
+		// The resident slot of each of `Rows`.
+		std::vector<uint32_t> RowSlots;
+		// The levels that follow one of them: rows of the level plan and their motion.
+		std::vector<uint32_t> LevelSlots;
+		std::vector<MotionRow> LevelRows;
+		std::vector<uint32_t> Pose;
+		std::vector<uint32_t> Packed;
+		uint64_t Frame = 1;
+		bool Compare = false;
+		bool Deformed = false;
+	};
+
+	// One image a view keeps between frames.
+	struct TemporalImage {
+		SDL_GPUTexture *Texture = nullptr;
+		uint32_t Width = 0, Height = 0;
+		SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
+	};
+
+	// What `upscale/Fsr2.cpp` keeps beside `TemporalView::Colour`. The pairs hold
+	// the frame before in the other half.
+	struct Fsr2Images {
+		std::array<TemporalImage, 2> Exposure, Velocity, LockStatus, LumaHistory;
+		TemporalImage Luminance, Depth, LockLuma, Locks, Reactive, Prepared;
+		// A word a drawn pixel: the nearest depth thrown back onto it.
+		SDL_GPUBuffer *PreviousDepth = nullptr;
+		uint32_t PreviousDepthCapacity = 0;
+	};
+
+	// What passes drawn over the upscaled picture read: a copy of that picture, and the
+	// small one's surfaces. Made only while a pass asks for it; see `scene::RenderPass`.
+	struct LatePassImages {
+		TemporalImage Colour, Depth, Normal, Albedo, Emissive;
+	};
+
+	// What `raytrace/RayLighting` keeps for one node.
+	struct RayLightingImages;
+
+	struct TemporalView {
+		TemporalIdentity Identity;
+		// Whether the frame before was drawn to the end, so its images and rows hold.
+		bool Ready = false;
+		// Whether a frame is being recorded that has not been submitted yet, and into what.
+		bool Recording = false;
+		SDL_GPUCommandBuffer *Command = nullptr;
+		// Frames drawn since the history started, which is also the jitter's phase.
+		uint32_t Phase = 0;
+		// The phase an upscaler last kept its images in, which says whether they
+		// hold the frame before.
+		uint32_t KeptPhase = 0;
+		// How many more frames to draw after the scene last changed.
+		uint32_t Settle = 0;
+		// `Renderer::Impl::FrameCounter` when the view last opened.
+		uint64_t LastFrame = 0;
+
+		// Seconds since the frame before.
+		float SinceLast = 0.0f;
+		// `Renderer::Impl::AnimationSeconds` when it was drawn.
+		double Seconds = 0.0;
+
+		// This frame's camera, and the one before it. Neither is jittered.
+		glm::mat4 ViewProjection{1.0f}, PreviousViewProjection{1.0f};
+		glm::mat4 Projection{1.0f}, PreviousProjection{1.0f};
+		core::CFrame Camera, PreviousCamera;
+		// In drawn pixels, right and down.
+		glm::vec2 Jitter{0.0f}, PreviousJitter{0.0f};
+
+		// The wind the last frame's plants stood in and who walked through them. No
+		// clock runs below zero, so that is a frame without plants.
+		FoliageBreeze Breeze{.Clock = glm::vec4(-1.0f)};
+
+		RowMotion Motion;
+		// `Renderer::Impl::FrameCounter` of the frame its images hold, once one had motion.
+		uint64_t MotionFrame = 0;
+		SDL_GPUBuffer *MotionRows = nullptr;
+		uint32_t MotionCapacity = 0;
+		SDL_GPUBuffer *DeformedVertices = nullptr;
+		uint32_t DeformedCapacity = 0;
+		// Whether `DeformedVertices` holds the frame before.
+		bool DeformedReady = false;
+
+		// The built-in upscaler: colour with its weight in alpha; distance from the
+		// eye, each surface's own motion and the nearest depth around it; and the
+		// colours each pixel took lately.
+		// Which of each pair holds the frame before is `Phase & 1`.
+		std::array<TemporalImage, 2> Colour, Surface, Range;
+		TemporalImage Hints;
+		Fsr2Images Fsr;
+		LatePassImages Late;
+		// By the name of the node that traces them.
+		std::map<uint32_t, std::shared_ptr<RayLightingImages>> Rays;
+		// Whether rays saw the sun for the whole of the last picture, so the next
+		// one's shadow map need not hold what is far off.
+		bool SunTraced = false;
+
+		// Maps this frame's clip space to last frame's.
+		glm::mat4 Reprojection() const;
+	};
+
+	// Every view's history and the pipelines they share.
+	struct TemporalResources {
+		explicit TemporalResources(RendererAccess::Impl &state) : State(state) {}
+		TemporalResources(const TemporalResources &) = delete;
+		TemporalResources &operator=(const TemporalResources &) = delete;
+		~TemporalResources();
+
+		// The history of the view drawing into a target slot, made on first use.
+		TemporalView &At(size_t slot);
+
+		// Whether a slot has a history at all.
+		bool Holds(size_t slot) const {
+			return slot < Views.size() && Views[slot] != nullptr;
+		}
+
+		// Forgets a slot's history and gives its images back.
+		void Release(size_t slot);
+
+		// Gives back what views that stopped being drawn hold. Called as a view opens.
+		void ReleaseIdle();
+
+		// Marks the views recorded into `command` finished, or forgets them.
+		void Submitted(SDL_GPUCommandBuffer *command, bool completed);
+
+		// Makes `image` this size and format, storage and sampled.
+		// @param target  Also a render target.
+		// @param storage Whether compute writes it, which not every format allows.
+		// @return False when the device refuses; a changed image holds nothing.
+		bool Ensure(
+			TemporalImage &image,
+			uint32_t width,
+			uint32_t height,
+			SDL_GPUTextureFormat format,
+			bool target = false,
+			bool storage = true
+		);
+
+		// Gives back a view's images for late passes.
+		void ReleaseLate(TemporalView &view);
+
+		// Makes a storage buffer hold at least `bytes`, doubling so growth settles.
+		bool
+		Reserve(SDL_GPUBuffer *&buffer, uint32_t &capacity, uint32_t bytes, SDL_GPUBufferUsageFlags usage);
+
+		// Copies words into a view's motion buffer.
+		bool UploadMotion(SDL_GPUCommandBuffer *command, TemporalView &view);
+
+		// Keeps this frame's deformed vertices for the next one's motion.
+		bool KeepDeformed(SDL_GPUCommandBuffer *command, TemporalView &view);
+
+		// The pipelines, each built when a frame first needs it.
+		bool EnsureVelocity(SDL_GPUTextureFormat target);
+		bool EnsureUpscale();
+		bool EnsureFsr2();
+
+		// The one-frame upscaler's image before it is sharpened. Every view draws
+		// it afresh, so they share one as big as the biggest.
+		TemporalImage Enlarged;
+
+		TargetPipeline Rows, PackedRows, CameraVelocity, Sharpen, Enlarge;
+		SDL_GPUComputePipeline *Hints = nullptr;
+		SDL_GPUComputePipeline *Accumulate = nullptr;
+		// The passes of FSR 2, in the order they run.
+		std::array<SDL_GPUComputePipeline *, 6> Fsr2{};
+		bool RowsTried = false, UpscaleTried = false, Fsr2Tried = false;
+
+	  private:
+		RendererAccess::Impl &State;
+		std::vector<std::unique_ptr<TemporalView>> Views;
+		SDL_GPUTransferBuffer *Transfer = nullptr;
+		uint32_t TransferCapacity = 0;
+	};
+}

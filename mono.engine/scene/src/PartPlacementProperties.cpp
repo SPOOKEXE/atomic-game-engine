@@ -3,7 +3,7 @@
 
 #include "PartInternal.hpp"
 
-#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 
 namespace engine::scene::part_detail {
 
@@ -347,8 +347,9 @@ namespace engine::scene::part_detail {
 				*static_cast<float *>(out) = 0.0f;
 				return true;
 			}
-			*static_cast<float *>(out) =
-				MassOf(*collider, *body, store.Get<PhysicsProperties>(instance), CollisionShapesOf(store));
+			*static_cast<float *>(out) = MassOf(
+				*collider, *body, store.Get<PhysicsProperties>(instance), ColliderShapes(store), instance
+			);
 			return true;
 		};
 
@@ -697,39 +698,51 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
+	namespace {
+		// One stored enum of a camera, read by name.
+		template <auto Member> PropertyDescriptor CameraEnumProperty(const char *name, const char *members) {
+			static const core::Name MEMBERS(members);
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.PredictedWritable = true;
+			property.Type = PropertyType::Enum;
+			property.EnumName = MEMBERS;
+			property.Kind = PropertyKind::Computed;
+			property.Size = sizeof(core::Name);
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
+			property.Writes = property.Reads;
+			property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
+				const Camera *lens = store.Get<Camera>(camera);
+				if (lens == nullptr) return false;
+				const core::Name member =
+					ecs::EnumTable::MemberAt(MEMBERS, static_cast<size_t>(lens->*Member));
+				if (!member.IsValid()) return false;
+				*static_cast<core::Name *>(out) = member;
+				return true;
+			};
+			property.Set = [](ecs::Store &store, ecs::Entity camera, const void *value) -> bool {
+				size_t ordinal = 0;
+				if (!store.Has<Camera>(camera) ||
+					!ecs::EnumTable::OrdinalOf(MEMBERS, *static_cast<const core::Name *>(value), ordinal))
+					return false;
+				const auto chosen =
+					static_cast<std::remove_cvref_t<decltype(std::declval<Camera &>().*Member)>>(ordinal);
+				if (store.Get<Camera>(camera)->*Member != chosen)
+					store.GetMutable<Camera>(camera)->*Member = chosen;
+				return true;
+			};
+			return property;
+		}
+	}
+
 	// `Camera.CameraType`: a plain stored mode on the camera's lens, read by the
 	// camera script and by hosts that leave a `Scriptable` pose alone.
 	PropertyDescriptor CameraTypeProperty() {
-		PropertyDescriptor property;
-		property.Name = core::Name("CameraType");
-		property.PredictedWritable = true;
-		property.Type = PropertyType::Enum;
-		property.EnumName = core::Name("CameraType");
-		property.Kind = PropertyKind::Computed;
-		property.Size = sizeof(core::Name);
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
-		property.Writes = property.Reads;
-		property.Get = [](const ecs::Store &store, ecs::Entity camera, void *out) -> bool {
-			const Camera *lens = store.Get<Camera>(camera);
-			if (lens == nullptr) return false;
-			const core::Name member =
-				ecs::EnumTable::MemberAt(core::Name("CameraType"), static_cast<size_t>(lens->Type));
-			if (!member.IsValid()) return false;
-			*static_cast<core::Name *>(out) = member;
-			return true;
-		};
-		property.Set = [](ecs::Store &store, ecs::Entity camera, const void *value) -> bool {
-			size_t ordinal = 0;
-			if (!store.Has<Camera>(camera) ||
-				!ecs::EnumTable::OrdinalOf(
-					core::Name("CameraType"), *static_cast<const core::Name *>(value), ordinal
-				))
-				return false;
-			const auto type = static_cast<CameraType>(ordinal);
-			if (store.Get<Camera>(camera)->Type != type) store.GetMutable<Camera>(camera)->Type = type;
-			return true;
-		};
-		return property;
+		return CameraEnumProperty<&Camera::Type>("CameraType", "CameraType");
+	}
+
+	PropertyDescriptor CameraProjectionProperty() {
+		return CameraEnumProperty<&Camera::Projection>("Projection", "CameraProjection");
 	}
 
 	// `Camera.ViewportSize`: the image this camera maps pointer pixels against,
@@ -753,39 +766,40 @@ namespace engine::scene::part_detail {
 		return property;
 	}
 
-	// FieldOfView: the camera's vertical angle, in degrees.
-	//
-	// Degrees out, radians stored - Roblox's `Camera.FieldOfView` is
-	// degrees and every trigonometric consumer wants radians, so the
-	// conversion is exactly what a computed property is for. `Orientation`
-	// makes the same trade one file up.
+	namespace {
+		// One angle of a camera, in degrees out and radians stored. Roblox's
+		// `Camera.FieldOfView` is degrees and every trigonometric consumer wants
+		// radians, so the conversion is what a computed property is for.
+		template <auto Member> PropertyDescriptor CameraAngleProperty(std::string_view name) {
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = PropertyType::Float;
+			property.Size = sizeof(float);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
+			property.Writes = property.Reads;
+			property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
+				const Camera *camera = store.Get<Camera>(instance);
+				if (camera == nullptr) return false;
+				*static_cast<float *>(out) = camera->*Member * DEGREES_PER_RADIAN;
+				return true;
+			};
+			property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
+				Camera *camera = store.GetMutable<Camera>(instance);
+				if (camera == nullptr) return false;
+				camera->*Member = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
+				return true;
+			};
+			return property;
+		}
+	}
+
 	PropertyDescriptor FieldOfViewProperty() {
-		PropertyDescriptor property;
-		property.Name = core::Name("FieldOfView");
-		property.Type = PropertyType::Float;
-		property.Size = sizeof(float);
-		property.Kind = PropertyKind::Computed;
-		property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<Camera>()});
-		property.Writes = property.Reads;
+		return CameraAngleProperty<&Camera::FieldOfViewRadians>("FieldOfView");
+	}
 
-		property.Get = [](const ecs::Store &store, ecs::Entity instance, void *out) -> bool {
-			const Camera *camera = store.Get<Camera>(instance);
-			if (camera == nullptr) {
-				return false;
-			}
-			*static_cast<float *>(out) = camera->FieldOfViewRadians * DEGREES_PER_RADIAN;
-			return true;
-		};
-
-		property.Set = [](ecs::Store &store, ecs::Entity instance, const void *value) -> bool {
-			Camera *camera = store.GetMutable<Camera>(instance);
-			if (camera == nullptr) {
-				return false;
-			}
-			camera->FieldOfViewRadians = *static_cast<const float *>(value) * RADIANS_PER_DEGREE;
-			return true;
-		};
-		return property;
+	PropertyDescriptor ObliqueAngleProperty() {
+		return CameraAngleProperty<&Camera::ObliqueAngleRadians>("ObliqueAngle");
 	}
 
 }

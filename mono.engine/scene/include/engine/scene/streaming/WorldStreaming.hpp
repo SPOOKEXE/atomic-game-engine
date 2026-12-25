@@ -59,12 +59,18 @@ namespace engine::scene {
 		// How far the middle of everybody may get from the world's origin before
 		// the origin moves there, in metres. Zero leaves it to
 		// `world::WorldOrigin::RebaseDistance`, and less than one step counts as
-		// one.
+		// one. Two parts laid on each other need a gap of about 0.15 mm at 1.3 km from the
+		// origin and 0.6 mm at 5 km.
 		float OriginDistance = 0.0f;
 		// How far ahead a moving viewer is followed, in seconds.
 		float LookaheadSeconds = 1.5f;
 		// How long a cell nobody wants is kept, in seconds.
 		float GraceSeconds = 5.0f;
+		// How long a hidden placeholder takes to appear or go, in seconds.
+		float PlaceholderFade = 0.5f;
+		// Beyond this far a cell's `FarPlaceholder` is shown in place of its
+		// `Placeholder`, in metres.
+		float FarPlaceholderRange = 2'048.0f;
 		// Cells live at once, before the least wanted is let go.
 		int32_t MaximumActiveCells = 4'096;
 		// Cells published in one tick.
@@ -104,8 +110,13 @@ namespace engine::scene {
 		core::Name Bundle;
 		// That bundle's content root. Zero before a bake.
 		std::array<uint8_t, 32> Root{};
-		// An always-loaded instance shown while the cell is not.
+		// An always-loaded instance shown while the cell is not. Its parts with
+		// `Visible` off fade in and out and are drawn nowhere else; the others
+		// are switched.
 		ecs::Entity Placeholder;
+		// One that several cells share, shown instead while a viewer is past
+		// `StreamingSettings::FarPlaceholderRange` and none of them is loaded.
+		ecs::Entity FarPlaceholder;
 
 		// Whether a bundle has been baked for it.
 		bool IsBaked() const {

@@ -232,6 +232,11 @@ boundary = "The lens pass: mouths, pixels, cube texels and table uploads"
 
 [[hook]]
 family = "render"
+name = "render.water"
+boundary = "Water surfaces and the view under them: draws, triangles and uploads"
+
+[[hook]]
+family = "render"
 name = "render.weather"
 boundary = "Weather fields, rays, history, wetness and rain maps"
 
@@ -248,7 +253,7 @@ boundary = "The stateful weather cells stepped on the device"
 [[hook]]
 family = "render"
 name = "render.particles"
-boundary = "Particle emission and integration, and the bytes they uploaded"
+boundary = "Particle emission and integration, the bytes they uploaded, and the mesh particles over the limit"
 
 [[hook]]
 family = "render"

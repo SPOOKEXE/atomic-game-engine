@@ -25,11 +25,12 @@
 // contiguous bytes per particle instead of striding over the twenty-eight it does
 // not want, and the step never pulls a colour into cache to ignore it.
 //
-// ## Blocks, and why a particle never moves between them
+// ## Blocks, and why no particle goes to another emitter's
 //
-// Each emitter owns a **contiguous capacity block**, sized when it first emits
-// and never resized. Inside a block the live particles are a prefix; a particle
-// that dies is swapped with the last live one and the count drops.
+// Each emitter owns a **contiguous capacity block**, sized when it first emits. One
+// that comes to need more rows moves to a larger block and takes its particles along.
+// Inside a block the live particles are a prefix; a particle that dies is swapped with the
+// last live one and the count drops.
 //
 // **A swap inside a block rather than a global compaction**, and that is the
 // decision the whole parallel step rests on: a global compaction is a data
@@ -70,6 +71,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -133,7 +135,8 @@ namespace engine::effects {
 	//
 	// @param emitter The authored emitter.
 	// @param out     Filled in.
-	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out);
+	// @param solid   For a mesh, whose glow is lit apart: the colour is not brightened.
+	void SampleCurves(const ParticleEmitter &emitter, ParticleCurves &out, bool solid = false);
 
 	// Reads a sampled curve at a normalised age, interpolating between samples.
 	//
@@ -346,6 +349,17 @@ namespace engine::effects {
 		// Whether particles are recomputed from the parent's frame each step.
 		bool Locked = false;
 
+		// Whether they live on a canvas, where nothing moves along Z. Only an
+		// `InterfaceParticles` pool has such a block, and no device steps one.
+		bool Flat = false;
+
+		// Whether the particles are meshes, whose cell bits are a direction, and
+		// whether they follow their velocity. See `ParticleInstance::RotationAndCell`.
+		//@{
+		bool Solid = false;
+		bool AlongVelocity = false;
+		//@}
+
 		// Which refresh last saw the emitter that owns this block.
 		//
 		// A generation stamp avoids a separate strided write over all blocks just
@@ -445,6 +459,16 @@ namespace engine::effects {
 		ParticleShape Shape = ParticleShape::Box;
 		ParticleShapeStyle ShapeStyle = ParticleShapeStyle::Volume;
 		ParticleShapeDirection ShapeDirection = ParticleShapeDirection::Outward;
+		//@}
+
+		// What a flat emitter has instead of the three above, and the radius of its
+		// parent's corners. Its `Half`, `Emission` and `SpreadX` are on the canvas: X is
+		// right and Z is up.
+		//@{
+		InterfaceEmitterShape FlatShape = InterfaceEmitterShape::Point;
+		InterfaceEmitterAim FlatAim = InterfaceEmitterAim::Angle;
+		bool Flat = false;
+		float Corner = 0.0f;
 		//@}
 	};
 
@@ -565,6 +589,54 @@ namespace engine::effects {
 		uint32_t SpawnsDropped = 0;
 	};
 
+	// Where a burst starts instead of at its emitter.
+	//
+	// @since v0.28
+	struct ParticleStart {
+		// The point in the world the emitter's shape is laid around, when `Placed`.
+		core::Vector3 Position;
+		// Added to what each particle starts with, in the world.
+		core::Vector3 Velocity;
+		// The `VisualEffect` that wants to know of each birth and death.
+		ecs::Entity Follower = ecs::NULL_ENTITY;
+		bool Placed = false;
+	};
+
+	// A burst with a `ParticleStart`, from the ask until every machine that steps the
+	// pool has had time to see it.
+	//
+	// The particles are told from the block's others by their place among those asked
+	// for, which both the host and the device count.
+	//
+	// @since v0.28
+	struct ParticleBirths {
+		ecs::Entity Emitter = ecs::NULL_ENTITY;
+		ParticleStart Start;
+		uint32_t Count = 0;
+		// Asked for before these: on the emitter's row, and once `Resolved` of the
+		// block's whole tenancy.
+		uint32_t First = 0;
+		// Whose block they went to. Meaningless until `Resolved`.
+		//@{
+		uint32_t Block = 0;
+		uint32_t Generation = 0;
+		//@}
+		// The number of the first one, as `ParticleState::Seed` has it. A device pool
+		// knows it only for an emitter with no rate of its own.
+		uint32_t Index = 0;
+		// Seconds since the block took them.
+		float Age = 0.0f;
+		bool Resolved = false;
+		// Whether `Index` is known, which on a host pool is once they are born.
+		bool Numbered = false;
+	};
+
+	// The most bursts with a start in flight in one world.
+	inline constexpr size_t MAX_PARTICLE_BIRTHS = 1024;
+	// How long one is kept, in seconds: longer than a renderer goes without looking at
+	// a world it draws.
+	inline constexpr float PARTICLE_BIRTH_SECONDS = 0.5f;
+
 	// The pool, the blocks, and the two passes' scratch.
 	//
 	// @since v0.10
@@ -595,12 +667,23 @@ namespace engine::effects {
 		// are actually stopping instead of restoring an all-emitter CPU step.
 		std::vector<uint32_t> RetiringBlocks;
 
+		// Bursts that start somewhere else than their emitter. See `EmitParticlesAt`.
+		std::vector<ParticleBirths> Births;
+
+		// The particles each emitter is about to be asked for, by its id. See
+		// `ReserveParticles`.
+		std::unordered_map<uint64_t, uint32_t> Reserved;
+
 		// The immediate parent used to resolve each block's cached frame.
 		//
 		// Kept beside rather than inside `EmitterBlock`: the device and particle
 		// step never read it, and growing their hot row made the earlier cached
 		// spawn-plan experiment slower. The index is the block index.
 		std::vector<ecs::Entity> FrameParents;
+
+		// The cuts of the part under that parent when the frame was cached, by
+		// block index. At another count the emitter has gone no way.
+		std::vector<uint32_t> FrameCuts;
 
 		// A fold of the authored fields `render::CollectParticleBatches` copies
 		// into each batch, by block index. An authored edit moves
@@ -617,6 +700,7 @@ namespace engine::effects {
 		//@{
 		uint64_t EmitterChangeVersion = 0;
 		uint64_t ContentEffectChangeVersion = 0;
+		uint64_t ParticleMeshChangeVersion = 0;
 		uint64_t EmitterSlotChangeVersion = 0;
 		uint64_t TransformChangeVersion = 0;
 		uint64_t AttachmentChangeVersion = 0;
@@ -741,14 +825,21 @@ namespace engine::effects {
 
 		// How far the pool has been handed out, in slots.
 		//
-		// **A bump allocator with a free list and not a general one**, because
-		// blocks are all that is allocated and they are never resized. Freeing a
-		// block pushes its range here; allocating takes an exact-fit range if
-		// there is one and bumps otherwise.
+		// Falls again when the last of them comes back, so an empty pool is as new.
 		uint32_t Used = 0;
 
-		// Ranges freed by dead emitters, as `(first, capacity)` pairs.
+		// Ranges below `Used` that no block has, as `(first, count)` pairs in order.
+		// No two touch: a range given back joins its neighbours.
 		std::vector<std::pair<uint32_t, uint32_t>> Free;
+
+		// Rows a device block has left for more of them. The device fetches its particles
+		// from there on its next step, so nobody gets them while one can be alive.
+		struct VacatedRows {
+			uint32_t First = 0;
+			uint32_t Count = 0;
+			float Seconds = 0.0f;
+		};
+		std::vector<VacatedRows> Vacated;
 	};
 
 	// Gives a world a pool with an initial size and an optional growth ceiling.
@@ -770,6 +861,31 @@ namespace engine::effects {
 	// @param count   How many particles to request.
 	// @return False when the entity is not a ParticleEmitter.
 	bool EmitParticles(ecs::Store &store, ecs::Entity emitter, uint32_t count);
+
+	// Asks for a burst that starts somewhere else, or whose particles an effect
+	// follows. They are `EmitParticles`' in every other way: one block, one pool.
+	//
+	// @return `false` for anything but an emitter, and when `MAX_PARTICLE_BIRTHS` are
+	//         already in flight.
+	bool EmitParticlesAt(ecs::Store &store, ecs::Entity emitter, uint32_t count, const ParticleStart &start);
+
+	// Says how many particles an emitter will be asked for before the first of them
+	// dies, so that the block it is given holds them all. Zero forgets it.
+	void ReserveParticles(ecs::Store &store, ecs::Entity emitter, uint32_t count);
+
+	// Makes on the host the state one of a burst's particles was born with, exactly as
+	// the pool does. For whoever wants to know where it goes without asking a device.
+	//
+	// @param at Which of the burst's.
+	// @return `false` when its block has gone to another emitter.
+	bool
+	FollowBirth(const ParticleSystem &system, const ParticleBirths &births, uint32_t at, ParticleState &out);
+
+	// Moves such a particle on.
+	//
+	// @return `false` when it has died, or when its block was cleared, in which case its
+	//         `Lifetime` is zero. A block given back unasked has outlived its particles.
+	bool FollowStep(const ParticleSystem &system, uint32_t block, float delta, ParticleState &state);
 
 	// Clears every live particle owned by an emitter on the next refresh.
 	//

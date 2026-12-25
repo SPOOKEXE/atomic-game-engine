@@ -108,17 +108,17 @@ vec4 CubeStripSample(sampler2D strip, vec3 direction) {
 }
 
 // Distance from the mouth centre to what a cube saw toward `direction`,
-// from its hardware depth (0 to 1, near CUBE_NEAR to far, `Parallax.zw`).
+// from its hardware depth between CUBE_NEAR and the far plane, `Parallax.zw`.
 float CubeStripDistance(sampler2D depthStrip, vec3 direction) {
 	float along;
 	vec2 uv = CubeStripUv(direction, vec2(textureSize(depthStrip, 0)), along);
 	float raw = textureLod(depthStrip, uv, 0.0).r;
 	float nearPlane = pass.Parallax.z;
 	float farPlane = pass.Parallax.w;
-	if (raw >= 0.999999) {
+	if (NothingDrawn(raw)) {
 		return farPlane;
 	}
-	float viewDistance = nearPlane * farPlane / (farPlane - raw * (farPlane - nearPlane));
+	float viewDistance = nearPlane * farPlane / (nearPlane + raw * (farPlane - nearPlane));
 	return viewDistance / max(along, 1e-3);
 }
 
@@ -130,16 +130,26 @@ float CubeGap(bool own, vec3 point) {
 	return (own ? CubeStripDistance(ownDepth, toward) : CubeStripDistance(otherDepth, toward)) - distanceToPoint;
 }
 
+// The two arcs through `atan`. Some drivers take `asin` and `acos` from a short
+// polynomial, and the lens magnifies its error to a fifth of a degree.
+float FineAsin(float x) {
+	return atan(x, sqrt((1.0 - x) * (1.0 + x)));
+}
+
+float FineAcos(float x) {
+	return atan(sqrt((1.0 - x) * (1.0 + x)), x);
+}
+
 // `CoordinateFromAngle` in LensTable.cpp, with the critical angle from rho.
 float CoordinateFromAngle(float radius, float theta) {
-	float critical = asin(clamp(pass.Bounds.w / radius, 0.0, 1.0));
+	float critical = FineAsin(clamp(pass.Bounds.w / radius, 0.0, 1.0));
 	theta = clamp(theta, 0.0, PI);
 	if (theta <= critical) {
 		float t = sqrt(max(1.0 - theta / critical, 0.0));
 		return (1.0 - t) / 3.0;
 	}
 	if (theta < PI - critical) {
-		float t = acos(clamp(1.0 - 2.0 * (theta - critical) / (PI - 2.0 * critical), -1.0, 1.0)) / PI;
+		float t = FineAcos(clamp(1.0 - 2.0 * (theta - critical) / (PI - 2.0 * critical), -1.0, 1.0)) / PI;
 		return (1.0 + t) / 3.0;
 	}
 	float t = sqrt(max((theta - (PI - critical)) / critical, 0.0));

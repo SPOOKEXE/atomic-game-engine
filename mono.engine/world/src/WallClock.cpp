@@ -1,8 +1,10 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/world/WallClock.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -47,6 +49,16 @@ namespace engine::world {
 		ecs::Components::Register<WallClock>("world.WallClock", WriteWallClocks, ReadWallClocks);
 		ecs::Components::Register<ServerClock>("world.ServerClock");
 		ecs::Components::Register<AuthorityTick>("world.AuthorityTick");
+	}
+
+	double SecondsSinceTick(const ecs::Store &store, uint64_t tick, double step, bool ownTick) {
+		const auto since = [&](uint64_t now) {
+			return (static_cast<double>(now) - static_cast<double>(tick)) * step;
+		};
+		if (ownTick) return std::max(0.0, since(store.Time().Tick));
+		const auto *authority = store.Resource<AuthorityTick>();
+		if (authority == nullptr) return 0.0;
+		return std::max(0.0, since(authority->Tick) + (store.Time().Elapsed - authority->LocalElapsed));
 	}
 
 	double SampleUnixSeconds() {

@@ -156,11 +156,18 @@ TEST_CASE("an edge joins a reader to the node that wrote what it reads", "[graph
 	CHECK(Joined(graph, layout, "shadow", "surface-capture", "shadow"));
 	CHECK(Joined(graph, layout, "shadow", "deferred-lighting", "shadow"));
 	CHECK(Joined(graph, layout, "surface-capture", "mirror-overlay", "mirror-views"));
-	CHECK(Joined(graph, layout, "foliage", "depth-linearise", "depth"));
+	CHECK(Joined(graph, layout, "foliage", "impostors", "albedo"));
+	CHECK(Joined(graph, layout, "impostors", "particle-meshes", "albedo"));
+	CHECK(Joined(graph, layout, "particle-meshes", "depth-linearise", "depth"));
+	CHECK(Joined(graph, layout, "particle-meshes", "decals", "normal"));
+	CHECK(Joined(graph, layout, "decals", "deferred-lighting", "normal"));
 	CHECK(Joined(graph, layout, "fog", "mirror-overlay", "volume-lit"));
 	CHECK(Joined(graph, layout, "mirror-overlay", "transparent", "mirrored"));
+	// Particles fade in front of water too, so it is the depth with the water in it.
+	CHECK(Joined(graph, layout, "water-surface", "transparent", "linear-depth"));
 	CHECK(Joined(graph, layout, "transparent", "highlights", "display"));
-	CHECK(Joined(graph, layout, "highlights", "transparent-passes", "display"));
+	CHECK(Joined(graph, layout, "highlights", "water-underwater", "display"));
+	CHECK(Joined(graph, layout, "water-underwater", "transparent-passes", "display"));
 	CHECK(Joined(graph, layout, "transparent-passes", "wormholes", "display"));
 	CHECK(Joined(graph, layout, "wormholes", "shader-lenses", "wormholed"));
 	CHECK(Joined(graph, layout, "shader-lenses", "dof", "lens-b"));
@@ -168,7 +175,8 @@ TEST_CASE("an edge joins a reader to the node that wrote what it reads", "[graph
 	CHECK(Joined(graph, layout, "god-rays", "bloom", "god-rays"));
 	CHECK(Joined(graph, layout, "bloom", "tonemap", "bloom"));
 	CHECK(Joined(graph, layout, "tonemap", "adornments", "tonemapped"));
-	CHECK(Joined(graph, layout, "foliage", "adornments", "depth"));
+	CHECK(Joined(graph, layout, "particle-meshes", "water-surface", "depth"));
+	CHECK(Joined(graph, layout, "water-surface", "adornments", "depth"));
 	CHECK(Joined(graph, layout, "adornments", "present", "tonemapped"));
 	CHECK(Joined(graph, layout, "interface", "overlay", "interface-image"));
 	CHECK(Joined(graph, layout, "overlay", "output-image", "composed-image"));

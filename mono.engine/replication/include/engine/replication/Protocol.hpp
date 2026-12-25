@@ -85,6 +85,11 @@ namespace engine::replication {
 
 		// A bounded script-defined component schema, sent before its values.
 		Schemas,
+
+		// The last few inputs once more, on a channel that does not wait.
+		//
+		// @since v0.28
+		InputsAgain,
 	};
 
 	// Returns a stable, human-readable name for a message kind.
@@ -135,7 +140,24 @@ namespace engine::replication {
 	// a sound's group.
 	// Version 28 sends `gui.Layer`'s `ScreenInsets`, `ClipToDeviceSafeArea` and
 	// `SafeAreaCompatibility` in place of `IgnoreGuiInset`.
-	inline constexpr uint16_t PROTOCOL_VERSION = 28;
+	// Version 29 says up to which publication a client holds everything
+	// (`Delta::Settled`), and which one a message goes after (`User::After`).
+	// Version 30 numbers inputs (`Input::Sequence`) and repeats them
+	// (`InputsAgain`).
+	inline constexpr uint16_t PROTOCOL_VERSION = 30;
+
+	// How many messages that go after the world one client may have been sent and
+	// not said it got to, and their size. The sender keeps the rest back.
+	//
+	// A receiver holds twice as many, because a client that changes shard brings
+	// those it holds along. Past that the sender does not keep to the rule, and
+	// the connection is closed. See `User::After`.
+	//
+	// @since v0.28
+	//@{
+	inline constexpr size_t MAXIMUM_STAMPED_MESSAGES = 2048;
+	inline constexpr size_t MAXIMUM_STAMPED_BYTES = size_t{4} * 1024 * 1024;
+	//@}
 
 	// The world origin a message's positions are relative to, in
 	// `world::WorldOrigin`'s terms. One byte on the wire at zero.
@@ -245,6 +267,10 @@ namespace engine::replication {
 		// The origin when the snapshot was taken, which may be older than the
 		// one its last chunk is sent under.
 		MessageOrigin Origin;
+
+		// How many `Structure` messages were sent before this was taken. What
+		// they said is in it.
+		uint32_t Structures = 0;
 	};
 
 	// One component's changed rows, for one publication.
@@ -317,6 +343,16 @@ namespace engine::replication {
 
 		// What every position in `Components` is relative to.
 		MessageOrigin Origin;
+
+		// How many `Structure` messages this client was sent before this. They
+		// travel on another channel, and a tick is not whole without them.
+		uint32_t Structures = 0;
+
+		// The newest publication whose changes a client holds all of once this
+		// tick is whole, positions and velocities of what it already had left
+		// out. Older than `Revision` when the budget left rows for later. Read
+		// from the final part alone.
+		uint64_t Settled = 0;
 	};
 
 	// Which entities a client holds, and the three ways that changes.
@@ -341,6 +377,9 @@ namespace engine::replication {
 		//
 		// @since v0.27
 		std::vector<std::byte> Owed = {};
+
+		// The publication these changes belong to, or zero when unsaid.
+		uint64_t Revision = 0;
 
 		// Entities that no longer exist anywhere.
 		std::vector<ecs::Entity> Destroyed;
@@ -368,6 +407,35 @@ namespace engine::replication {
 		// would be `replication` knowing what a component means - the same line
 		// `ComponentDelta::Values` is on.
 		std::vector<std::byte> Bytes;
+
+		// Which input of this connection it is, counted from one, so one that
+		// arrives twice counts once. Two inputs may carry the same tick, so the
+		// tick cannot say that. Zero for one that is never repeated.
+		//
+		// @since v0.28
+		uint64_t Sequence = 0;
+	};
+
+	// What `InputsAgain` may hold. Eight ticks at 60 a second is 133 ms, longer
+	// than most bursts of loss, and all of it at its largest is one datagram.
+	//@{
+	inline constexpr size_t MAXIMUM_REPEATED_INPUTS = 8;
+	inline constexpr size_t MAXIMUM_REPEATED_INPUT_BYTES = 96;
+	//@}
+
+	// The newest inputs, each of which was also sent as an `Input`.
+	//
+	// **It adds no input and removes none.** `Input` is reliable, so a lost one
+	// comes again, but a round trip late and with every later one behind it. This
+	// is what fills that gap from the next datagram that does arrive.
+	//
+	// @since v0.28
+	struct InputsAgain {
+		// `Input::Sequence` of the first. The rest follow without a gap.
+		uint64_t First = 0;
+
+		// Two to `MAXIMUM_REPEATED_INPUTS`, oldest first, ticks not descending.
+		std::vector<Input> Inputs;
 	};
 
 	// Something this module carries and does not read.
@@ -381,6 +449,12 @@ namespace engine::replication {
 		// would be a feature every caller has to re-implement the recovery for,
 		// and this module already has a reliable channel.
 		std::vector<std::byte> Bytes;
+
+		// The publication this goes after, or zero for a message that waits for
+		// nothing. State travels on other channels, so without this a message
+		// could be read before the instances it names were there.
+		// See `Authority::MessageStamp` and `Replica::Await`.
+		uint64_t After = 0;
 	};
 
 	// One group of replicated state, and the digest over it.
@@ -466,6 +540,9 @@ namespace engine::replication {
 		//
 		// @since v0.26
 		uint8_t Lanes = 0;
+
+		// The newest `Delta::Settled` this client reached.
+		uint64_t Settled = 0;
 	};
 
 	// Writes an identity claim.
@@ -491,12 +568,14 @@ namespace engine::replication {
 	// @since v0.3
 	void WriteMessage(core::ByteWriter &writer, const Delta &delta);
 
-	// Sets `Delta::Final` in a delta `WriteMessage` has already encoded, for a
-	// sender that learns which part is the last one only after writing it.
+	// Sets `Delta::Final` and `Delta::Settled` in a delta `WriteMessage` has
+	// already encoded, for a sender that learns which part is the last one, and
+	// what it left out, only after writing it.
 	//
 	// @param message An encoded delta.
+	// @param settled What `Delta::Settled` says.
 	// @since v0.27
-	void MarkFinal(std::span<std::byte> message);
+	void MarkFinal(std::span<std::byte> message, uint64_t settled);
 
 	// Writes a structural change.
 	//
@@ -511,6 +590,13 @@ namespace engine::replication {
 	// @param input  The input to write.
 	// @since v0.3
 	void WriteMessage(core::ByteWriter &writer, const Input &input);
+
+	// Writes inputs that were sent before, each as what differs from the last.
+	//
+	// @param writer Where the bytes go.
+	// @param again  The run to write, within the bounds of its fields.
+	// @since v0.28
+	void WriteMessage(core::ByteWriter &writer, const InputsAgain &again);
 
 	// Writes an acknowledgement.
 	//
@@ -565,6 +651,7 @@ namespace engine::replication {
 		replication::Delta Delta;
 		replication::Structure Structure;
 		replication::Input Input;
+		replication::InputsAgain InputsAgain;
 		replication::Applied Applied;
 		replication::Identify Identify;
 		replication::User User;
@@ -573,25 +660,23 @@ namespace engine::replication {
 		//@}
 	};
 
-	// Whether reading a message may intern the names in it.
-	//
-	// An interned name is never freed, so a client that could intern text of its
-	// own choosing would grow the server for as long as it stayed connected.
-	enum class WireNames : uint8_t {
-		// From the authority, whose components this process may not have met yet.
-		Intern,
-		// From a client. A name nothing here has interned names nothing here.
-		KnownOnly,
+	// Whose names a message may bring.
+	enum class MessageNames : uint8_t {
+		// Any. An authority says what exists, a replica learns it.
+		Any,
+		// Only those this process already has. A name is kept as long as the
+		// process, so a client that could add one could add them for ever.
+		Known,
 	};
 
 	// Reads a message, refusing anything that is not one.
 	//
 	// @param reader  The bytes to parse.
 	// @param message Filled in on success; untouched otherwise.
-	// @param names   What to do with a component name this process has not met.
+	// @param names   Whose names it may bring. One it may not is malformed.
 	// @return `false` on anything malformed. Drop it and count it.
 	// @since v0.3
-	bool ReadMessage(core::ByteReader &reader, Message &message, WireNames names = WireNames::Intern);
+	bool ReadMessage(core::ByteReader &reader, Message &message, MessageNames names = MessageNames::Any);
 
 	// What kind a message is, without parsing the rest of it.
 	//
@@ -607,7 +692,7 @@ namespace engine::replication {
 	std::optional<MessageKind> PeekMessageKind(std::span<const std::byte> message);
 
 	// How many message kinds `MessageKind` declares.
-	inline constexpr size_t MESSAGE_KINDS = static_cast<size_t>(MessageKind::Schemas) + 1;
+	inline constexpr size_t MESSAGE_KINDS = static_cast<size_t>(MessageKind::InputsAgain) + 1;
 
 	// Messages and bytes counted by message kind, for a network panel's traffic
 	// breakdown. Bytes are whole messages as handed to or taken from a port,

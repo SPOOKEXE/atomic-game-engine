@@ -228,6 +228,9 @@ TEST_CASE(
 	batch.SoftParticles = !batch.SoftParticles;
 	CHECK_FALSE(matches());
 	batch = prepared[0];
+	batch.DepthFade = 0.5f;
+	CHECK_FALSE(matches());
+	batch = prepared[0];
 	REQUIRE(matches());
 
 	// Block ranges and membership change work destinations.

@@ -364,6 +364,44 @@ TEST_CASE("authored entity nodes execute as one composable flow", "[graph][entit
 	CHECK_FALSE(filteredCull.BoundedAll);
 	CHECK_FALSE(entities.IsWholeDrawList(Name("culled")));
 
+	// A camera's own tags narrow what it draws and nothing else: the bounds its
+	// shadows are fitted to still hold the whole world.
+	frustum.Name = Name("camera-tags");
+	frustum.Reads = {all};
+	const std::vector<uint32_t> everything = [&] {
+		RunEntityNode(graph, frustum, instances, fallback, 1.0f, entities, viewpoints);
+		return Vec(entities.Get(Name("culled")));
+	}();
+	const auto drawnWith = [&](uint32_t show, uint32_t hide, bool cull) {
+		Viewpoint viewpoint;
+		viewpoint.Lens.ShowTags = show;
+		viewpoint.Lens.HideTags = hide;
+		frustum.Parameters.clear();
+		if (!cull) frustum.Parameters = {NodeParameter{Name("culling"), "none"}};
+		const auto run = RunEntityNode(graph, frustum, instances, viewpoint, 1.0f, entities, viewpoints);
+		CHECK(run.BoundedAll == cull);
+		if (cull) CHECK(run.Bounds == engine::graph::BoundsOfAll(instances));
+		CHECK_FALSE(entities.IsWholeDrawList(Name("culled")));
+		return Vec(entities.Get(Name("culled")));
+	};
+	for (const bool cull : {true, false}) {
+		std::vector<uint32_t> source(4);
+		for (uint32_t index = 0; index < 4; ++index)
+			source[index] = index;
+		if (cull) source = everything;
+		const auto keeping = [&](auto keep) {
+			std::vector<uint32_t> kept;
+			for (const uint32_t index : source)
+				if (keep(instances[index].TagMask)) kept.push_back(index);
+			return kept;
+		};
+		CHECK(drawnWith(0b10, 0, cull) == keeping([](uint32_t tags) { return (tags & 0b10) != 0; }));
+		CHECK(drawnWith(0, 0b10, cull) == keeping([](uint32_t tags) { return (tags & 0b10) == 0; }));
+		// A hidden tag wins over a shown one.
+		CHECK(drawnWith(0b11, 0b01, cull) == keeping([](uint32_t tags) { return (tags & 0b01) == 0; }));
+	}
+	frustum.Parameters.clear();
+
 	// Reading and writing one list is legal and must not clear the source before
 	// the filter sees it.
 	tag.Name = Name("characters-again");
@@ -394,6 +432,97 @@ TEST_CASE("authored entity nodes execute as one composable flow", "[graph][entit
 	CHECK(result.Opaque == 1);
 	CHECK(result.Count == 2);
 	CHECK(Vec(entities.Get(Name("ordered"))) == std::vector<uint32_t>{0, 3});
+}
+
+TEST_CASE(
+	"blended rows sort by depth for every projection, or by height when asked", "[graph][entity-flow]"
+) {
+	using engine::scene::CameraProjection;
+	RenderGraph graph;
+	const auto all = graph.AddResource({.Name = Name("all"), .Kind = ResourceKind::Entities});
+	const auto ordered = graph.AddResource({.Name = Name("ordered"), .Kind = ResourceKind::Entities});
+	Node order{.Name = Name("order"), .Kind = Name("order-draw"), .Reads = {all}, .Writes = {ordered}};
+	const auto drawn = [&](const std::vector<DrawInstance> &instances, const Viewpoint &from) {
+		EntityFlow entities;
+		Viewpoints viewpoints;
+		std::vector<uint32_t> &source = entities.Open(Name("all"), true);
+		for (uint32_t index = 0; index < instances.size(); ++index)
+			source.push_back(index);
+		CHECK(RunEntityNode(graph, order, instances, from, 1.0f, entities, viewpoints).Ordered);
+		return Vec(entities.Get(Name("ordered")));
+	};
+	const auto pane = [](Vector3 at) {
+		DrawInstance instance = At(0.0f, 0, 0.5f);
+		instance.Frame.Position = at;
+		return instance;
+	};
+
+	// Layers a hundredth apart, the front one far off to the side: only the depth
+	// along the parallel rays may count, however far away their viewer stands.
+	const std::vector<DrawInstance> layers{
+		pane({40.0f, 3.0f, 0.02f}), pane({0.0f, 5.0f, 0.0f}), pane({-30.0f, -4.0f, 0.01f})
+	};
+	Viewpoint viewpoint;
+	viewpoint.Frame.Position = {0.0f, 0.0f, 10.0f};
+	viewpoint.Lens.OrthographicSize = 60.0f;
+	for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Oblique}) {
+		viewpoint.Lens.Projection = projection;
+		CHECK(drawn(layers, viewpoint) == std::vector<uint32_t>{1, 2, 0});
+	}
+	// Through one eye the one off to the side is farther.
+	viewpoint.Lens.Projection = CameraProjection::Perspective;
+	CHECK(drawn(layers, viewpoint) == std::vector<uint32_t>{0, 2, 1});
+
+	// Higher on the screen first. Rows at one height keep their order, and what is
+	// opaque stays ahead of every blended row.
+	order.Parameters = {NodeParameter{Name("sort"), "y"}};
+	std::vector<DrawInstance> yard = layers;
+	yard.push_back(pane({9.0f, 5.0f, 3.0f}));
+	yard.push_back(At(0.0f));
+	for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Perspective}) {
+		viewpoint.Lens.Projection = projection;
+		CHECK(drawn(yard, viewpoint) == std::vector<uint32_t>{4, 1, 3, 0, 2});
+	}
+	// Seen from above, up the screen is away along the ground.
+	viewpoint.Frame = engine::core::CFrame::LookAt({0, 50, 0}, {0, 0, 0}, {0, 0, -1});
+	CHECK(
+		drawn({pane({0, 9, 2}), pane({0, 0, -5}), pane({0, 4, 0})}, viewpoint) ==
+		std::vector<uint32_t>{1, 2, 0}
+	);
+}
+
+TEST_CASE("a flat camera keeps by distance the same rows wherever it stands", "[graph][entity-flow]") {
+	using engine::scene::CameraProjection;
+	RenderGraph graph;
+	const auto all = graph.AddResource({.Name = Name("all"), .Kind = ResourceKind::Entities});
+	const auto near = graph.AddResource({.Name = Name("near"), .Kind = ResourceKind::Entities});
+	Node keep{.Name = Name("keep"), .Kind = Name("cull-distance"), .Reads = {all}, .Writes = {near}};
+	const auto kept = [&](const char *radius, const Viewpoint &from) {
+		keep.Parameters = {NodeParameter{Name("radius"), radius}};
+		EntityFlow entities;
+		Viewpoints viewpoints;
+		std::vector<uint32_t> &source = entities.Open(Name("all"), true);
+		source = {0, 1};
+		const std::vector<DrawInstance> instances{At(0.0f), At(9.0f)};
+		CHECK(RunEntityNode(graph, keep, instances, from, 1.0f, entities, viewpoints).Handled);
+		return entities.Get(Name("near")).size();
+	};
+	// 24 metres of picture are what a lens of 70 degrees sees from 17.1.
+	Viewpoint viewpoint;
+	viewpoint.Lens.OrthographicSize = 24.0f;
+	for (const auto projection : {CameraProjection::Orthographic, CameraProjection::Oblique}) {
+		viewpoint.Lens.Projection = projection;
+		for (const float stand : {50.0f, 2000.0f}) {
+			INFO("camera " << stand << " metres away");
+			viewpoint.Frame.Position = {0.0f, 0.0f, stand};
+			CHECK(kept("18.5", viewpoint) == 2);
+			CHECK(kept("16", viewpoint) == 0);
+		}
+	}
+	// Through one eye it is the way to each.
+	viewpoint.Lens.Projection = CameraProjection::Perspective;
+	viewpoint.Frame.Position = {0.0f, 0.0f, 18.0f};
+	CHECK(kept("18.5", viewpoint) == 1);
 }
 
 TEST_CASE("a GPU-only node is outside the entity flow", "[graph][entity-flow]") {

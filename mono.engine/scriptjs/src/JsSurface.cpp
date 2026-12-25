@@ -263,7 +263,7 @@ namespace engine::script {
 					// The Luau side's reason, unchanged: `PlayerRemoving` rides
 					// this hook because a game saving somebody's progress on the
 					// way out needs the player still there to read.
-					if (IsPlayerOfService(*world, ancestor, leaving)) {
+					if (IsPlayerLeaving(*world, ancestor, leaving)) {
 						const std::string left =
 							FireJsSignal(context, SignalKind::PlayerRemoving, ancestor, 1, &subject);
 						if (!left.empty()) {
@@ -1503,7 +1503,7 @@ namespace engine::script {
 				// The Luau pump's reason, unchanged: a player joining *is* a
 				// reparent, so this is that arrival filtered rather than a
 				// second recording of the same fact.
-				if (IsPlayerOfService(*bound.World, change.To, change.Instance)) {
+				if (HasPlayerJoined(*bound.World, change.To, change.Instance)) {
 					fire(SignalKind::PlayerAdded, change.To, change.Instance);
 				}
 
@@ -1571,8 +1571,10 @@ namespace engine::script {
 			// what every other lookup on this surface answers with - see
 			// `ReturnInstance`. A promise resolving to `undefined` would read as
 			// one nobody gave a value to.
-			JSValue child =
-				resumption.Child == ecs::NULL_ENTITY ? JS_NULL : MakeJsInstance(context, resumption.Child);
+			JSValue child = resumption.Met ? JS_NewBool(context, *resumption.Met)
+							: resumption.Child == ecs::NULL_ENTITY
+								? JS_NULL
+								: MakeJsInstance(context, resumption.Child);
 
 			// **Taken off the context whether or not it is reported**, which is
 			// what `ExceptionOf` does: a pending exception left there would
@@ -2078,6 +2080,27 @@ namespace engine::script {
 		);
 	}
 
+	void InstallJsWebSocketMembers(JSContext *context, JSValueConst prototype, ecs::Entity sample) {
+		static const JSCFunctionListEntry SOCKET[] = {
+			JS_CGETSET_DEF("Opened", InstanceTreeSignal<SignalKind::WebSocketOpened>, nullptr),
+			JS_CGETSET_DEF(
+				"MessageReceived", InstanceTreeSignal<SignalKind::WebSocketMessageReceived>, nullptr
+			),
+			JS_CGETSET_DEF("Closed", InstanceTreeSignal<SignalKind::WebSocketClosed>, nullptr),
+			JS_CGETSET_DEF("Error", InstanceTreeSignal<SignalKind::WebSocketError>, nullptr),
+		};
+		static const JSCFunctionListEntry SERVER[] = {
+			JS_CGETSET_DEF(
+				"ClientConnected", InstanceTreeSignal<SignalKind::WebSocketClientConnected>, nullptr
+			),
+		};
+		const ecs::Store &store = *JsOf(context).World;
+		if (store.IsA(sample, ecs::Classes::Find(core::Name("WebSocket"))))
+			JS_SetPropertyFunctionList(context, prototype, SOCKET, static_cast<int>(std::size(SOCKET)));
+		if (store.IsA(sample, ecs::Classes::Find(core::Name("WebSocketServer"))))
+			JS_SetPropertyFunctionList(context, prototype, SERVER, static_cast<int>(std::size(SERVER)));
+	}
+
 	void InstallJsVideoFrameMembers(JSContext *context, JSValueConst prototype) {
 		static const JSCFunctionListEntry entries[] = {
 			JS_CGETSET_DEF("Loaded", InstanceTreeSignal<SignalKind::VideoLoaded>, nullptr),
@@ -2297,6 +2320,7 @@ namespace engine::script {
 		// `Tween`, and a class registered after the service that answers with one
 		// would be a class id of zero at the first call.
 		OpenJsTweenHandle(context);
+		OpenJsVirtualDeviceHandles(context);
 
 		// **The services, from the catalogue.** `ServiceCatalogue.hpp` carries
 		// the argument: which services exist is one fact and it was two lists,

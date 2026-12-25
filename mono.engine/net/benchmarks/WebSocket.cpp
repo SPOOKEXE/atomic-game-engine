@@ -33,7 +33,10 @@ namespace {
 BENCH_PER_ITEM("async accept and handshake, 10k peers", CONNECTIONS) {
 	std::atomic<size_t> opened = 0;
 	engine::net::websocket::Callbacks callbacks;
-	callbacks.Open = [&](auto, const auto &) { opened.fetch_add(1); };
+	callbacks.Open = [&](auto, const auto &) {
+		opened.fetch_add(1);
+		return true;
+	};
 	engine::net::websocket::ServerSettings settings;
 	settings.MaximumConnections = CONNECTIONS;
 	const auto server = engine::net::websocket::Listen(

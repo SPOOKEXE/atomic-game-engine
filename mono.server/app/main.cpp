@@ -11,6 +11,8 @@
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/game/ScriptNetwork.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/script/ComputeJobs.hpp>
@@ -66,7 +68,11 @@ int main(int argc, char **argv) {
 	engine::core::Config::DeclareOptions(arguments);
 
 	arguments.Flag("unpaced", "Tick back to back instead of pacing to the tick rate");
-	arguments.Flag("graph", "Collect the frame graph (for a Tracy capture)");
+	arguments.Flag(
+		"graph",
+		"Collect the frame graph. In a terminal, Q and E print the last ten ticks as raw, q50, q90 or max, "
+		"and F1 saves all four"
+	);
 	arguments.Flag("verbose", "Log at trace level");
 	arguments.Flag(
 		"force-serial-compute",
@@ -120,8 +126,14 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"split-world",
 		"WORLD=AXIS:CELLS",
-		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 (experimental, "
-		"without players)"
+		"Run one world of a saved game as several, cut before these cells, such as Town=x:0 "
+		"(experimental)"
+	);
+	arguments.Value(
+		"shard-budget",
+		"MS",
+		"Move cells of a split world to a neighbouring shard while one costs more than this a tick "
+		"(default 0: never)"
 	);
 	arguments.Value(
 		"reserved-servers", "N", "How many TeleportService reserved servers may run at once (default 0)"
@@ -214,6 +226,7 @@ int main(int argc, char **argv) {
 		"metrics-every", "SECONDS", "Report the engine's counters every SECONDS (0: only at shutdown)"
 	);
 	arguments.Value("listen", "PORT", "Serve the world to clients on this UDP port (0 for ephemeral)");
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("max-clients", "N", "The hard cap on connected clients (default 64)");
 	arguments.Value(
 		"max-viewers", "N", "How many more may look in through a wormhole in another world (default 64)"
@@ -250,6 +263,7 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"admit-key", "HEX", "Admit a client Ed25519 public key. Repeatable; clients prove the matching secret"
 	);
+	engine::game::DeclareScriptNetworkOptions(arguments);
 	arguments.Value(
 		"parent-pid", "PID", "Stop when this process ends. Set by a program that launched this one"
 	);
@@ -281,6 +295,8 @@ int main(int argc, char **argv) {
 	if (arguments.Has("force-serial-compute")) {
 		engine::core::Flags::Set("engine.serial-compute", "true", engine::core::FlagSource::CommandLine);
 	}
+
+	engine::game::ApplyScriptNetworkOptions(arguments);
 
 	const engine::core::ConfigReport settings = engine::core::Config::Apply(arguments);
 	if (!settings.Ok) {
@@ -379,6 +395,13 @@ int main(int argc, char **argv) {
 	for (const std::string_view key : arguments.GetAll("admit-key")) {
 		options.AdmittedKeys.emplace_back(key);
 	}
+	std::string refused;
+	if (auto network = engine::game::ScriptNetwork::FromFlags(refused)) {
+		options.ScriptAccess = std::move(*network);
+	} else {
+		std::fprintf(stderr, "%s\n", refused.c_str());
+		return 2;
+	}
 	options.ParentProcess = static_cast<uint64_t>(arguments.GetInteger("parent-pid", 0));
 	if (auto transport = arguments.Get("transport")) {
 		if (const std::optional<engine::net::WireMode> mode = engine::net::ParseWireMode(*transport)) {
@@ -451,6 +474,8 @@ int main(int argc, char **argv) {
 		options.RemoteWorlds.emplace_back(world);
 	}
 	if (const auto split = arguments.Get("split-world")) options.SplitWorld = std::string(*split);
+	options.ShardBudgetMilliseconds =
+		std::max(0.0, arguments.GetNumber("shard-budget", options.ShardBudgetMilliseconds));
 	options.WorldsPerHost =
 		static_cast<uint32_t>(arguments.GetInteger("worlds-per-host", options.WorldsPerHost));
 	options.AcceptHostsPort = static_cast<int>(arguments.GetInteger("accept-hosts", options.AcceptHostsPort));
@@ -502,6 +527,10 @@ int main(int argc, char **argv) {
 			static_cast<uint32_t>(arguments.GetInteger("physical-core", options.PhysicalCore));
 	}
 
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	if (arguments.Has("listen")) {
 		const int64_t port = arguments.GetInteger("listen", 0);
 		if (port < 0 || port > 65535) {
@@ -543,7 +572,9 @@ int main(int argc, char **argv) {
 		return 2;
 	}
 
-	engine::core::FrameGraph::SetEnabled(arguments.Has("graph"));
+	options.WatchFrames = arguments.Has("graph");
+	// Before startup, whose spans a Tracy capture wants as well.
+	engine::core::FrameGraph::SetEnabled(options.WatchFrames);
 
 	server::Server host;
 	if (!host.Initialise(options)) {

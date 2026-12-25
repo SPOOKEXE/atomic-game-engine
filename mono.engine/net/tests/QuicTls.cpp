@@ -593,10 +593,9 @@ TEST_CASE("a server refuses a client that speaks another protocol", "[net][quic]
 	REQUIRE(client.Stack->Begin());
 	client.Drain();
 	CHECK_FALSE(server.Stack->Receive(Level::Initial, client.Outbound[0].second));
-	// `handshake_failure`. Two protocols sharing a port and a key schedule and
-	// differing only in what the first byte after the handshake means is what
-	// ALPN exists to prevent.
-	CHECK(server.Stack->Alert() == 40);
+	// Two protocols sharing a port and a key schedule and differing only in what
+	// the first byte after the handshake means is what ALPN exists to prevent.
+	CHECK(server.Stack->Alert() == Tls::ALERT_NO_APPLICATION_PROTOCOL);
 }
 
 TEST_CASE("a handshake with no transport parameters refuses to start", "[net][quic][tls]") {

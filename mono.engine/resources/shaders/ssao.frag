@@ -21,6 +21,7 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Eye;
 	vec4 CameraDepth;
 	vec4 FogColour;
+	// xy: where the fog starts and ends. zw: `LensMiddle`.
 	vec4 Fog;
 	vec4 Shadow;
 } pass;
@@ -30,7 +31,7 @@ float Hash(vec2 value) {
 }
 
 vec3 WorldAt(vec2 uv, float distance) {
-	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, uv, distance);
+	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, uv, distance);
 }
 
 void main() {
@@ -49,12 +50,17 @@ void main() {
 
 	normal = normalize(normal);
 	vec3 origin = WorldAt(inUv, centre);
+	// What a metre covers of the picture falls with distance, except with parallel rays:
+	// there it is as if every surface stood where a lens of 70 degrees shows the same.
+	float away = ParallelRays(pass.InverseViewProjection)
+		? 1.428 * length(pass.InverseViewProjection[1].xyz)
+		: centre;
 	float turn = Hash(gl_FragCoord.xy) * 6.2831853;
 	float blocked = 0.0;
 	for (int index = 0; index < SSAO_SAMPLE_COUNT; index++) {
 		float along = (float(index) + 0.5) / float(SSAO_SAMPLE_COUNT);
 		float angle = turn + along * 12.5663706;
-		vec2 at = inUv + vec2(cos(angle), sin(angle)) * along * SSAO_RADIUS_WORLD_UNITS / max(centre, 1.0);
+		vec2 at = inUv + vec2(cos(angle), sin(angle)) * along * SSAO_RADIUS_WORLD_UNITS / max(away, 1.0);
 		float around = texture(depthImage, at).r;
 		if (around >= pass.Planes.y) {
 			continue;

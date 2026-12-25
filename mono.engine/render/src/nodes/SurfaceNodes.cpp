@@ -1,6 +1,9 @@
 #include "capture/ViewRecording.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "foliage/FoliageDevice.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/effects/Ribbon.hpp>
@@ -11,11 +14,53 @@
 #include <cmath>
 #include <limits>
 #include <span>
+#include <string>
 
 namespace engine::render {
+	namespace {
+		// What a capture draws into: its own textures, or an atlas page.
+		struct CaptureImages {
+			RendererAccess::Impl::NamedTexture Colour;
+			RendererAccess::Impl::NamedTexture Depth;
+		};
+	}
 
 	void ViewRecording::RegisterSurfaceNodes(ContextNodeTable<ViewRecording> &nodes) {
 		nodes.Set(core::Name("surface-capture"), &ViewRecording::RecordNodeSurfaceCapture);
+	}
+
+	void ViewRecording::DrawCaptureSky(
+		SDL_GPURenderPass *pass,
+		const Impl::NamedTexture &environment,
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &eye,
+		uint32_t width,
+		uint32_t height
+	) {
+		// As the view does it: an image nothing wrote, or a black one without stars, leaves
+		// the background it was cleared to.
+		if (!environment.IsValid() || State->EnvironmentSignature(Live.Command, environment.Texture) == 0 ||
+			(!State->Stars.Enabled &&
+			 State->IsBlackEnvironment(
+				 Prepared.CurrentLighting.EnvironmentState, Live.Command, environment.Texture
+			 )) ||
+			!State->EnsureCaptureSkyPipeline())
+			return;
+		SkyUniforms sky = SkyUniformsOf(
+			Prepared.Uniforms,
+			PassUnclip::OfScene(viewProjection, glm::vec3{eye.X, eye.Y, eye.Z}),
+			State->Stars,
+			State->AnimationSeconds
+		);
+		sky.Target = {float(width), float(height), 1.0f, 1.0f};
+		State->Graphics.Bind(pass, State->CaptureSkyPipeline, State->ActiveFormats);
+		const SDL_GPUTextureSamplerBinding binding{environment.Texture, Live.Sampler};
+		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &sky, sizeof(sky));
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		++Result.DrawCalls;
+		// What draws next binds its own pipeline and image again.
+		State->ActivePipeline = {};
 	}
 
 	bool ViewRecording::RecordNodeSurfaceCapture(const graph::RunContext &context) {
@@ -31,6 +76,8 @@ namespace engine::render {
 			return false;
 		}
 		const auto &captures = bank.CapturePlan;
+		const Impl::NamedTexture environment = ReadPort(context, core::Name("environment"));
+		bank.Sky = environment.Texture;
 		uint64_t surfaceLookupProbes = 0;
 		std::array<const SurfaceView *, scene::MAX_SURFACES> surfaceOf{};
 		{
@@ -91,6 +138,54 @@ namespace engine::render {
 						unseen[entry.Parent] != 0u || !reaches(captures.Entries[entry.Parent], entry.Slot);
 				}
 			}
+		}
+		PrepareWaterPictures();
+		// Whether a capture is drawn now and shows everything. A surface with a filter
+		// keeps the meshes of its parts.
+		const auto showsAll = [&](size_t index) {
+			const SurfaceCaptureEntry &entry = captures.Entries[index];
+			return refresh[entry.RootSlot] && unseen[index] == 0u &&
+				   Input.Surfaces[entry.Source].TagFilter == 0;
+		};
+		{
+			static thread_local std::vector<PartPictureLook> looks;
+			looks.assign(captures.Entries.size(), {});
+			for (size_t index = 0; index < looks.size(); ++index) {
+				const SurfaceCaptureEntry &entry = captures.Entries[index];
+				if (showsAll(index))
+					looks[index] = PartPictureLookOf(
+						entry.Matrices.ViewProjection,
+						entry.Frame.Position,
+						entry.Matrices.Projection[1][1],
+						entry.Height
+					);
+			}
+			PreparePartPictures(looks);
+		}
+		// Plants have no tags, so a surface that shows only some shows none of them.
+		if (!Input.Source->Foliage.empty()) {
+			static thread_local std::vector<FoliageLook> looks;
+			looks.assign(captures.Entries.size(), {});
+			for (size_t index = 0; index < looks.size(); ++index) {
+				const SurfaceCaptureEntry &entry = captures.Entries[index];
+				if (!showsAll(index)) continue;
+				looks[index] = FoliagePictureLook(
+					entry.Matrices.ViewProjection,
+					entry.Frame.Position,
+					entry.Matrices.Projection[1][1],
+					entry.Height
+				);
+			}
+			PrepareFoliagePictures(looks);
+		}
+		// Nor has the ground.
+		if (Input.Source->Terrain != nullptr) {
+			static thread_local std::vector<TerrainLook> looks;
+			looks.assign(captures.Entries.size(), {});
+			for (size_t index = 0; index < looks.size(); ++index) {
+				looks[index] = {showsAll(index), captures.Entries[index].Matrices.ViewProjection};
+			}
+			PrepareTerrainPictures(looks);
 		}
 		bool captureUploadedRibbons = false;
 		const auto uploadRibbons = [&](std::span<const effects::RibbonVertex> vertices) {
@@ -246,12 +341,17 @@ namespace engine::render {
 			}
 			return false;
 		};
+		// Captures that see projected decals leave their pass to paint them and come
+		// back to it, so the pass has to keep its depth.
+		const bool decals = ShowsDecals();
 		// Everything one capture draws, into an open pass whose viewport is
 		// already its rectangle. `cornerX`, `cornerY` is where that rectangle
 		// starts in the target, for the shaders that read pixel positions, and
 		// `ribbonFirst` where its faced ribbon vertices start in the buffer.
+		// `target` is what the pass draws into; `pass` may be another on return.
 		const auto drawCapture = [&](const SurfaceCaptureEntry &entry,
-									 SDL_GPURenderPass *pass,
+									 SDL_GPURenderPass *&pass,
+									 const CaptureImages &target,
 									 uint32_t cornerX = 0,
 									 uint32_t cornerY = 0,
 									 uint32_t ribbonFirst = 0) {
@@ -266,19 +366,27 @@ namespace engine::render {
 				return false;
 			}
 			const uint64_t filter = Input.Surfaces[entry.Source].TagFilter;
-			const FrameUniforms frame{
-				entry.Matrices.ViewProjection, Prepared.LightViewProjection, glm::mat4{1}
-			};
+			const auto frame =
+				FrameUniforms::OfScene(entry.Matrices.ViewProjection, Prepared.LightViewProjection);
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
-			auto lighting = LightingAt(entry.Frame.Position, 0, 1);
+			// The reflection of a far viewer is as far behind its picture.
+			scene::Viewer seen = Input.VisibilityViewer;
+			seen.Position = entry.Frame.Position;
+			auto lighting = LightingAt(seen, 0, 1);
 			lighting.Mirror.w = float(cornerX + cornerY * 4096);
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(entry.Matrices.ViewProjection);
-			if (cullWorld) {
+			const size_t place = size_t(&entry - captures.Entries.data());
+			if (cullWorld)
 				CullCaptureSlots(worldBounds, frustum, worldMask);
-				State->SecondarySlotMask = worldMask;
-			}
+			else
+				worldMask.clear();
+			HidePartPicture(place, worldMask);
+			State->SecondarySlotMask = worldMask;
 			DrawWorldInto(pass, lighting, filter);
 			State->SecondarySlotMask = {};
+			DrawTerrainPicture(pass, place, lighting, frame);
+			DrawFoliagePicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
+			DrawPartPicture(pass, place, lighting, frame, entry.Matrices.ViewProjection);
 			const auto shadow = ShadowBindings();
 			// Terminal mirror panes share every uniform but their effect, and plain
 			// geometry in pane slots shares the capture's own, so the opaque
@@ -459,6 +567,33 @@ namespace engine::render {
 					begin = end;
 				}
 			}
+			const ForwardPicture picture{
+				.Rows =
+					{.Depth = target.Depth,
+					 .Area = {int(cornerX), int(cornerY), int(entry.Width), int(entry.Height)},
+					 .ViewProjection = entry.Matrices.ViewProjection,
+					 .TagFilter = filter,
+					 .GroundLook = place},
+				.Colour = target.Colour,
+				.Viewer = seen
+			};
+			DrawPictureMeshParticles(picture, lighting, pass);
+			if (decals && !PaintCaptureDecals(picture, lighting, pass)) {
+				return false;
+			}
+			// Water has no tags either.
+			if (filter == 0)
+				DrawWaterPicture(
+					pass, frame, entry.Matrices.ViewProjection, lighting, environment, entry.Height
+				);
+			DrawCaptureSky(
+				pass,
+				environment,
+				entry.Matrices.ViewProjection,
+				entry.Frame.Position,
+				entry.Width,
+				entry.Height
+			);
 			// Each recursive capture owns its reflected eye and oblique pane clip.
 			DrawGroundGrid(
 				pass, entry.Matrices.ViewProjection, entry.Frame, WorldColourTarget::Hdr, State->ActiveFormats
@@ -536,6 +671,7 @@ namespace engine::render {
 					pass,
 					entry.Matrices.ViewProjection,
 					entry.Frame,
+					seen,
 					Result.Triangles,
 					Result.ParticlesDrawn,
 					Result.Culled,
@@ -551,6 +687,7 @@ namespace engine::render {
 					pass,
 					entry.Matrices.ViewProjection,
 					entry.Frame,
+					seen,
 					Input.RibbonRuns,
 					Result.Triangles,
 					WorldColourTarget::Hdr,
@@ -569,14 +706,34 @@ namespace engine::render {
 				root->ViewProjection = entry.Matrices.ViewProjection;
 				root->Ready = true;
 				root->Signature = Prepared.SurfaceSignature;
+				root->Sky = State->EnvironmentSignature(Live.Command, environment.Texture);
 				root->Drawn = Prepared.FrameSeconds;
 			}
 			++Result.SurfacePasses;
+			const size_t level = std::min<size_t>(entry.Depth, Result.SurfacePassesByDepth.size()) - 1;
+			++Result.SurfacePassesByDepth[level];
+			Result.SurfacePixelsByDepth[level] += uint64_t(entry.Width) * entry.Height;
+		};
+		// While the frame is timed, the captures of each depth get a time of their
+		// own once some are deeper than the view's: `surface-capture.depth-2`. The
+		// first depth keeps the node's name.
+		uint32_t timedDepth = 1;
+		const auto timeDepth = [&](uint32_t depth) {
+			if (!Live.NodeProfileActive || depth == timedDepth) return;
+			timedDepth = depth;
+			EnterNamedPass(
+				depth == 1 ? context.Name
+						   : core::Name(
+								 std::string(context.Name.Text()) + std::string(CAPTURE_DEPTH_PASS) +
+								 std::to_string(depth)
+							 )
+			);
 		};
 		const TargetFormats formats = PackTargetFormats(bank.Format, State->DepthFormat);
 		// One capture inside an open atlas page pass, at `x`, `y` of the page.
 		const auto captureInto = [&](const SurfaceCaptureEntry &entry,
-									 SDL_GPURenderPass *pass,
+									 SDL_GPURenderPass *&pass,
+									 const CaptureImages &target,
 									 uint32_t x,
 									 uint32_t y,
 									 uint32_t ribbonFirst) {
@@ -585,7 +742,7 @@ namespace engine::render {
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_SetGPUScissor(pass, &scissor);
 			PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
-			if (!drawCapture(entry, pass, x, y, ribbonFirst)) {
+			if (!drawCapture(entry, pass, target, x, y, ribbonFirst)) {
 				return false;
 			}
 			finishCapture(entry);
@@ -593,6 +750,12 @@ namespace engine::render {
 		};
 		// Opens a pass on a root atlas page. The page keeps its other cells'
 		// pictures, so each cell about to be drawn is cleared on its own.
+		const auto pageImages = [&](SDL_GPUTexture *page) {
+			return CaptureImages{
+				{page, CAPTURE_ATLAS_PAGE, CAPTURE_ATLAS_PAGE, bank.Format},
+				{bank.AtlasDepth, CAPTURE_ATLAS_PAGE, CAPTURE_ATLAS_PAGE, State->DepthFormat}
+			};
+		};
 		const auto openPage = [&](SDL_GPUTexture *page, std::span<const SDL_Rect> cleared) {
 			auto *pass = OpenScenePass(
 				page,
@@ -603,7 +766,7 @@ namespace engine::render {
 				Prepared.SceneLights,
 				nullptr,
 				WorldColourTarget::Hdr,
-				false,
+				decals,
 				true
 			);
 			if (pass == nullptr) {
@@ -629,6 +792,7 @@ namespace engine::render {
 		// in `Postorder`, which is what lets one mirror target per level and
 		// slot serve every parent in turn.
 		const auto captureAlone = [&](const SurfaceCaptureEntry &entry) {
+			timeDepth(entry.Depth);
 			if (Prepared.RibbonCount > 0) {
 				if (!effects::FaceRibbonVertices(
 						Input.RibbonVertices, Input.RibbonRuns, entry.Frame.Position, bank.CaptureRibbons
@@ -644,8 +808,9 @@ namespace engine::render {
 				if (pass == nullptr) {
 					return false;
 				}
-				const bool drawn = captureInto(entry, pass, cell.X, cell.Y, 0);
-				SDL_EndGPURenderPass(pass);
+				const bool drawn =
+					captureInto(entry, pass, pageImages(bank.RootPages[cell.Page]), cell.X, cell.Y, 0);
+				if (pass != nullptr) SDL_EndGPURenderPass(pass);
 				return drawn;
 			}
 			const uint32_t level = Prepared.CaptureLevels - entry.Depth;
@@ -679,8 +844,13 @@ namespace engine::render {
 			if (pass == nullptr) {
 				return false;
 			}
-			const bool drawn = drawCapture(entry, pass);
-			SDL_EndGPURenderPass(pass);
+			const bool drawn = drawCapture(
+				entry,
+				pass,
+				{{colour, entry.Width, entry.Height, bank.Format},
+				 {depth, entry.Width, entry.Height, State->DepthFormat}}
+			);
+			if (pass != nullptr) SDL_EndGPURenderPass(pass);
 			if (!drawn || !RecordCaptureWeather(
 							  context,
 							  colour,
@@ -744,6 +914,7 @@ namespace engine::render {
 									  ? std::max<size_t>(1, RIBBON_BATCH_VERTICES / ribbonVertices)
 									  : rootOrder.size();
 		static thread_local std::vector<effects::RibbonVertex> batchRibbons;
+		if (!rootOrder.empty()) timeDepth(1);
 		for (size_t begin = 0; begin < rootOrder.size();) {
 			const uint32_t page = pageOf(rootOrder[begin]);
 			size_t end = begin;
@@ -776,8 +947,10 @@ namespace engine::render {
 				const auto &entry = captures.Entries[rootOrder[at]];
 				const CaptureCells::Cell &cell = *bank.Surfaces[entry.Slot].Atlas;
 				const auto ribbonFirst = uint32_t((at - begin) * ribbonVertices);
-				if (!captureInto(entry, pass, cell.X, cell.Y, ribbonFirst)) {
-					SDL_EndGPURenderPass(pass);
+				if (!captureInto(
+						entry, pass, pageImages(bank.RootPages[page]), cell.X, cell.Y, ribbonFirst
+					)) {
+					if (pass != nullptr) SDL_EndGPURenderPass(pass);
 					return false;
 				}
 			}
@@ -786,6 +959,13 @@ namespace engine::render {
 		}
 		// Count actual lookup reads: the slot index replaces per-candidate scan comparisons.
 		Count(RenderCounter::SurfaceLookupProbes, surfaceLookupProbes);
+		for (size_t level = 0; level < Result.SurfacePassesByDepth.size(); ++level) {
+			const auto from = [level](RenderCounter first) {
+				return static_cast<RenderCounter>(static_cast<size_t>(first) + level);
+			};
+			Count(from(RenderCounter::SurfaceCapturesDepth1), Result.SurfacePassesByDepth[level]);
+			Count(from(RenderCounter::SurfacePixelsDepth1), Result.SurfacePixelsByDepth[level]);
+		}
 		// The initial source upload remains valid when no capture replaced the shared buffer.
 		if (captureUploadedRibbons && !uploadRibbons(Input.RibbonVertices)) {
 			return false;

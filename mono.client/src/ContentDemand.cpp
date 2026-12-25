@@ -1,5 +1,6 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Particles.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/imagegraph/Content.hpp>
@@ -7,13 +8,16 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 
 #include <array>
 #include <client/ContentDemand.hpp>
@@ -85,6 +89,7 @@ namespace client {
 		uint64_t revision = 0xcbf29ce484222325ull;
 		ObserveRevision<engine::scene::Visual>(store, revision);
 		ObserveRevision<engine::scene::MaterialRef>(store, revision);
+		ObserveRevision<engine::scene::BakedShader>(store, revision);
 		ObserveRevision<engine::scene::Sound>(store, revision);
 		ObserveRevision<engine::scene::LocalSound>(store, revision);
 		ObserveRevision<engine::scene::SurfaceAppearance>(store, revision);
@@ -96,13 +101,21 @@ namespace client {
 		ObserveRevision<engine::scene::ImageGraph>(store, revision);
 		ObserveRevision<engine::scene::FoliageSpecies>(store, revision);
 		ObserveRevision<engine::effects::ParticleEmitter>(store, revision);
+		ObserveRevision<engine::effects::ParticleMesh>(store, revision);
 		ObserveRevision<engine::effects::Beam>(store, revision);
 		ObserveRevision<engine::effects::Trail>(store, revision);
 		ObserveRevision<engine::effects::Decal>(store, revision);
+		ObserveRevision<engine::effects::ProjectedDecal>(store, revision);
 		ObserveRevision<engine::effects::Texture>(store, revision);
 		ObserveRevision<engine::scene::SkyboxTextures>(store, revision);
 		ObserveRevision<engine::scene::AnimationClip>(store, revision);
 		ObserveRevision<engine::ecs::Hierarchy>(store, revision);
+		ObserveRevision<engine::scene::TerrainLayer>(store, revision);
+		// What a layer's material is made of is known once the material has arrived.
+		// Other materials write what they name into their part.
+		if (store.CountMatching<engine::scene::TerrainLayer>() != 0)
+			if (const auto *materials = store.Resource<engine::scene::MaterialCatalogue>())
+				revision = Fold(revision, materials->Revision);
 		return revision;
 	}
 
@@ -162,6 +175,29 @@ namespace client {
 			}
 		);
 
+		// So do an emitter's particles, near and far.
+		store.Each<const engine::effects::ParticleMesh>(
+			[&out, &seen, meshes](engine::ecs::Entity, const engine::effects::ParticleMesh &particle) {
+				for (const engine::core::Name &mesh : {particle.Mesh, particle.FarMesh}) {
+					Want(out, seen, mesh);
+					if (meshes)
+						for (const auto texture : meshes->Sheets(mesh))
+							Want(out, seen, texture);
+				}
+			}
+		);
+
+		// The ground's layers name their materials without a part that wears them.
+		store.Each<const engine::scene::TerrainLayer>([&](engine::ecs::Entity,
+														  const engine::scene::TerrainLayer &layer) {
+			if (!layer.Material.IsValid()) return;
+			Want(out, seen, layer.Material);
+			const engine::scene::MaterialMaps maps = engine::scene::ColourMapOf(store, layer.Material);
+			for (const engine::core::Name &name :
+				 {maps.Colour, maps.Normal, maps.Roughness, maps.Occlusion, maps.Height, maps.PackedPbr})
+				Want(out, seen, name);
+		});
+
 		RepeatFilter<12> materials;
 		store.Each<const engine::scene::MaterialRef>(
 			[&out, &seen, &materials](engine::ecs::Entity, const engine::scene::MaterialRef &material) {
@@ -182,6 +218,13 @@ namespace client {
 				if (materials.Repeat(names)) return;
 				for (const engine::core::Name &name : names)
 					if (name != material.Shader || name.Text().ends_with(".ashader")) Want(out, seen, name);
+			}
+		);
+
+		// What a material graph's shaders were compiled into.
+		store.Each<const engine::scene::BakedShader>(
+			[&out, &seen](engine::ecs::Entity, const engine::scene::BakedShader &baked) {
+				Want(out, seen, baked.Asset);
 			}
 		);
 
@@ -283,6 +326,16 @@ namespace client {
 		store.Each<const engine::effects::Decal>([&out, &seen](
 													 engine::ecs::Entity, const engine::effects::Decal &decal
 												 ) { Want(out, seen, decal.Image); });
+
+		store.Each<const engine::effects::ProjectedDecal>(
+			[&out, &seen](engine::ecs::Entity, const engine::effects::ProjectedDecal &decal) {
+				Want(out, seen, decal.ColourMap);
+				Want(out, seen, decal.NormalMap);
+				Want(out, seen, decal.RoughnessMap);
+				Want(out, seen, decal.MetalnessMap);
+				Want(out, seen, decal.EmissiveMap);
+			}
+		);
 
 		store.Each<const engine::effects::Texture>(
 			[&out, &seen](engine::ecs::Entity, const engine::effects::Texture &texture) {

@@ -1,5 +1,6 @@
 #include <engine/assets/ChunkStore.hpp>
 #include <engine/assets/HashTree.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -16,6 +17,7 @@
 #include <cstring>
 #include <filesystem>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 
 // The fetch path, and the order of its checks.
@@ -88,6 +90,10 @@ namespace engine::delivery {
 		// How much one pump reads back from the cache, all of it hashed on the
 		// caller's thread. The first read is always allowed.
 		constexpr uint64_t MAXIMUM_CACHE_BYTES_PER_PUMP = 32ull * 1024 * 1024;
+
+		// How much of the packaged folder one pump reads, for the reason above. The
+		// first file is always read, however large.
+		constexpr size_t MAXIMUM_PACKAGED_BYTES_PER_PUMP = 8 * 1024 * 1024;
 
 		std::string ToHex(std::span<const std::byte> bytes) {
 			static constexpr char DIGITS[] = "0123456789abcdef";
@@ -188,6 +194,8 @@ namespace engine::delivery {
 					}
 					Sources.push_back(std::move(resolved));
 				}
+				// Nothing was configured, so there is nothing to report as empty.
+				CatalogueExhausted = Config.Sources.empty();
 			}
 
 			void UseGrant(std::span<const std::byte> token) override {
@@ -214,6 +222,12 @@ namespace engine::delivery {
 				return Known ? &KnownSignature : nullptr;
 			}
 
+			bool Knows(std::string_view name) const override {
+				if (assets::IsPackagedName(name))
+					return assets::FindPackaged(Config.Packaged, name, Config.Profile).has_value();
+				return Known && FindFor(std::string(name)) != nullptr;
+			}
+
 			RequestId Request(std::string_view name) override {
 				Pending pending;
 				pending.Name = std::string(name);
@@ -237,6 +251,9 @@ namespace engine::delivery {
 					return issued;
 				}
 				for (const assets::AssetEntry *asset : Known->OfKind(kind)) {
+					// Somebody who wants every texture wants each one once, in
+					// the form this machine uses.
+					if (!assets::IsAuthored(asset->Name) || assets::IsPackagedName(asset->Name)) continue;
 					issued.push_back(Request(asset->Name));
 				}
 				return issued;
@@ -245,7 +262,7 @@ namespace engine::delivery {
 			size_t Pump() override {
 				ENGINE_PROFILE_CAT("delivery::AssetClient::Pump", core::ProfileCategory::Assets);
 
-				size_t finished = 0;
+				size_t finished = ReadPackagedFiles();
 				if (!Known) {
 					AcquireCatalogue();
 				}
@@ -261,7 +278,7 @@ namespace engine::delivery {
 					// verified. Every outstanding request fails rather than
 					// waiting for ever on something that is not coming.
 					for (auto &entry : Requests) {
-						if (entry.second.State == RequestState::Pending) {
+						if (entry.second.State == RequestState::Pending && !Packaged(entry.second)) {
 							entry.second.State = RequestState::Failed;
 							++finished;
 						}
@@ -494,6 +511,44 @@ namespace engine::delivery {
 				return id;
 			}
 
+			// --- packaged files --------------------------------------------
+
+			static bool Packaged(const Pending &pending) {
+				return pending.ByName && assets::IsPackagedName(pending.Name);
+			}
+
+			// Answers the packaged names, before and whether or not there is a
+			// catalogue. Nothing else ever answers one.
+			//
+			// @return How many requests finished.
+			size_t ReadPackagedFiles() {
+				size_t finished = 0;
+				size_t read = 0;
+				for (auto &entry : Requests) {
+					Pending &pending = entry.second;
+					if (pending.State != RequestState::Pending || !Packaged(pending)) continue;
+					if (read >= MAXIMUM_PACKAGED_BYTES_PER_PUMP) break;
+					++finished;
+					std::optional<std::vector<std::byte>> bytes =
+						assets::ReadPackaged(Config.Packaged, pending.Name, Config.Profile);
+					if (!bytes) {
+						pending.State = RequestState::Failed;
+						if (MissingPackaged.insert(pending.Name).second)
+							ENGINE_WARN("delivery: this program ships no '{}'", pending.Name);
+						continue;
+					}
+					read += bytes->size();
+					pending.Result.Name = pending.Name;
+					pending.Result.Kind = assets::KindOfName(pending.Name);
+					// No manifest says how a packaged file is cut, so this names the
+					// bytes and is not an address in a store.
+					pending.Result.Root = assets::Hasher::Of(*bytes);
+					pending.Result.Bytes = std::move(*bytes);
+					pending.State = RequestState::Ready;
+				}
+				return finished;
+			}
+
 			// --- the manifest ---------------------------------------------
 
 			void AcquireCatalogue() {
@@ -709,6 +764,17 @@ namespace engine::delivery {
 
 			// Turns names into roots, answers from the cache, and queues the
 			// bundles that are still needed.
+			// The entry this machine should be given for a name.
+			const assets::AssetEntry *FindFor(const std::string &name) const {
+				if (Config.Profile != assets::DeliveryProfile::Base &&
+					assets::SplitVariant(name).Profile == assets::DeliveryProfile::Base) {
+					if (const assets::AssetEntry *variant =
+							Known->Find(assets::VariantName(Config.Profile, name)))
+						return variant;
+				}
+				return Known->Find(name);
+			}
+
 			size_t Resolve() {
 				size_t finished = 0;
 				uint64_t read = 0;
@@ -718,13 +784,15 @@ namespace engine::delivery {
 				}
 				for (auto &entry : Requests) {
 					Pending &pending = entry.second;
-					if (pending.State != RequestState::Pending || pending.Located) {
+					if (pending.State != RequestState::Pending || pending.Located || Packaged(pending)) {
 						continue;
 					}
 
 					const assets::AssetEntry *asset =
-						pending.ByName ? Known->Find(pending.Name) : Known->FindByRoot(pending.Root);
-					if (asset == nullptr) {
+						pending.ByName ? FindFor(pending.Name) : Known->FindByRoot(pending.Root);
+					// A publisher may write a packaged name into its manifest, and that
+					// name is not the publisher's to give.
+					if (asset == nullptr || assets::IsPackagedName(asset->Name)) {
 						// Failed here rather than refused at `Request`, so a
 						// request made before the manifest arrived behaves the
 						// same as one made after.
@@ -745,8 +813,10 @@ namespace engine::delivery {
 
 					pending.Located = true;
 					pending.Root = asset->Root;
-					pending.Name = asset->Name;
-					pending.Result.Name = asset->Name;
+					// The plain name, because that is what a scene, a mesh and a
+					// material call it. A variant is only where the bytes are.
+					if (!pending.ByName) pending.Name = assets::SplitVariant(asset->Name).Name;
+					pending.Result.Name = pending.Name;
 					pending.Result.Kind = asset->Kind;
 					pending.Result.Root = asset->Root;
 
@@ -1376,13 +1446,17 @@ namespace engine::delivery {
 			// Finished bytes nobody has taken, as `Resolve` last counted them.
 			uint64_t HeldBytes = 0;
 
+			// Packaged names already reported as absent.
+			std::unordered_set<std::string> MissingPackaged;
+
 			uint64_t NextRequest = 1;
 			DeliveryCounters Tally;
 		};
 	}
 
 	std::unique_ptr<AssetClient> MakeAssetClient(const DeliverySettings &settings, RelayChannel *relay) {
-		if (!settings.IsValid()) {
+		const bool packagedOnly = settings.Sources.empty() && !settings.Packaged.empty();
+		if (!packagedOnly && !settings.IsValid()) {
 			// Refused rather than half-applied. A client with no publisher key
 			// verifies nothing and one with no source fetches nothing, and
 			// neither should look like a working client.

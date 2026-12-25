@@ -51,7 +51,11 @@
 // @tier L12 · client
 
 #include <engine/ecs/Entity.hpp>
+#include <engine/game/Play.hpp>
+#include <engine/net/Conditions.hpp>
 #include <engine/replication/Authority.hpp>
+#include <engine/replication/InputRepeats.hpp>
+#include <engine/replication/LinkHistory.hpp>
 #include <engine/replication/Prediction.hpp>
 #include <engine/replication/Protocol.hpp>
 #include <engine/replication/Replica.hpp>
@@ -64,12 +68,14 @@
 #include <engine/world/World.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <studio/PlayWire.hpp>
 #include <utility>
 #include <vector>
 
@@ -79,6 +85,7 @@ namespace engine::world {
 
 namespace engine::script {
 	struct NodeGraphHost;
+	class Debugger;
 	class Runtime;
 }
 
@@ -184,6 +191,22 @@ namespace studio {
 		// Engine graphs the replica's scripts can open.
 		void SetNodeGraphHost(std::shared_ptr<const engine::script::NodeGraphHost> host) {
 			NodeGraphs = std::move(host);
+		}
+
+		// Sets the breakpoints the client's runtime starts with. Its scripts
+		// arrive after `Start`, so none runs before they are in place.
+		//
+		// @param list Borrowed for the life of this link, or null.
+		// @since v0.28
+		void SetBreakpoints(const engine::script::Debugger *list) {
+			Breakpoints = list;
+		}
+
+		// The runtime of the client's own scripts, or null when none runs.
+		//
+		// @since v0.28
+		std::shared_ptr<engine::script::Runtime> ReplicaRuntime() const {
+			return ReplicaRuntime_.lock();
 		}
 
 		// Creates the replica world beside `authority` and admits a client.
@@ -293,6 +316,38 @@ namespace studio {
 			const RuntimeLookup &runtimeOf = {}
 		);
 
+		// Puts this client on a simulated network, or takes it off one.
+		//
+		// The first profile that does anything stands a `PlayWire` up, and the
+		// link stays on it until it stops: going back to handing messages across
+		// would let a new one pass those still on the way.
+		//
+		// Called again with other conditions, it changes them on the spot. Before
+		// `Start` it is remembered and applied there.
+		// @since v0.28
+		void SetNetwork(const engine::net::NetworkSetup &network);
+
+		// Loses everything both ways for this long. Does nothing on a direct
+		// link.
+		//
+		// @since v0.28
+		void InterruptNetwork(double seconds);
+
+		// Moves the link's clock on. Once a frame, before `StepMany` or
+		// `FlushPausedMany`.
+		//
+		// @since v0.28
+		void AdvanceNetwork(double seconds);
+
+		// What this client's connection did over the last minute. A direct link
+		// has no datagrams, so its bytes are those of the messages and its other
+		// link counters are zero.
+		//
+		// @since v0.28
+		const engine::replication::LinkHistory &History() const {
+			return History_;
+		}
+
 		// Copies viewport input into this replica's local script queue.
 		// The replica scheduler owns the runtime; this link never prolongs its lifetime.
 		//
@@ -356,6 +411,7 @@ namespace studio {
 	  private:
 		engine::script::ComputeWorldBridgeFactory ComputeHost{};
 		std::shared_ptr<const engine::script::NodeGraphHost> NodeGraphs{};
+		const engine::script::Debugger *Breakpoints = nullptr;
 		engine::world::WorldId Authority_;
 		engine::world::WorldId Replica_;
 		uint64_t ReplicaIdentity_ = 0;
@@ -367,16 +423,19 @@ namespace studio {
 		uint64_t WeatherPublication_ = 0;
 		std::weak_ptr<engine::script::Runtime> ReplicaRuntime_;
 
-		// RemoteEvent envelopes crossing this link, copied out of one world and
-		// accepted into the other within the same step.
+		// RemoteEvent envelopes on the way to the authority, copied out of the
+		// replica and accepted there within the same step.
 		std::vector<std::vector<std::byte>> RemoteRequests_;
-		std::vector<std::vector<std::byte>> RemotePushes_;
+
+		// What the authority has for this player alone, in order: RemoteEvents,
+		// chat and teleport messages. Sent after a publish, to be heard after it.
+		std::deque<std::vector<std::byte>> Pushes_;
+		// Those the replica may hear now.
+		std::vector<std::vector<std::byte>> Heard_;
 
 		// Chat crossing this link: the replica's queued sends, submitted at the
-		// authority as `Player_`, and the messages addressed to `Player_`,
-		// accepted into the replica. Copies, never handles.
+		// authority as `Player_`. Copies, never handles.
 		std::vector<engine::script::TextChatSendRequest> ChatSends_;
-		std::vector<engine::script::TextChatMessage> ChatInbox_;
 
 		// The locale the replica shows, told to the authority as `Player_`'s.
 		std::string Locale_;
@@ -385,16 +444,78 @@ namespace studio {
 		// as `Player_`.
 		std::vector<engine::scene::ToolActivationRequest> ToolUses_;
 
-		// The replica's teleport requests, and the answers and progress reports
-		// coming back, framed by `game/TeleportFollow.hpp` as a socket would
-		// carry them.
+		// The replica's teleport requests, framed by `game/TeleportFollow.hpp` as a
+		// socket would carry them.
 		std::vector<std::vector<std::byte>> TeleportRequests_;
-		std::vector<std::vector<std::byte>> TeleportInbox_;
 		// How far into the authority's teleport log this client has been told.
 		uint64_t TeleportCursor_ = 1;
 
 		// The player this client was given, in the authority's world.
 		engine::ecs::Entity Player_;
+
+		// The simulated network, once one was chosen, and what this link keeps to
+		// use it: the setup, the move messages that arrived and wait for the
+		// authority, the tick the last of them was applied on, and the locale the
+		// authority was last told.
+		//@{
+		engine::net::NetworkSetup Network_;
+		std::unique_ptr<PlayWire> Wire_;
+		std::vector<PlayWire::Message> MovesArrived_;
+		uint64_t MovesArrivedAt_ = 0;
+		std::string LocaleSent_;
+		std::vector<std::byte> AcknowledgementSent_;
+		double TickRate_ = 0.0;
+		//@}
+
+		// The link's own clock, and its record. A direct link counts replication
+		// messages alone, and a simulated one everything it carries.
+		//@{
+		double NetworkSeconds_ = 0.0;
+		engine::replication::LinkHistory History_;
+		engine::replication::TrafficBreakdown Up_;
+		engine::replication::TrafficBreakdown Down_;
+		//@}
+
+		// Queues one message for the authority on the simulated network.
+		void SendUp(std::span<const std::byte> message);
+
+		// Sends what the replica produced, and sorts what reached the authority
+		// into the same lists a direct link fills. Does nothing on a direct link.
+		void CrossUp();
+
+		// Applies the moves that arrived over a simulated network.
+		void ApplyArrivedMoves(engine::ecs::Store &authority);
+
+		// Sends `Pushes_` as far as the authority lets it, each to be heard after
+		// the publish that was just made. The rest goes with a later one.
+		void Push();
+
+		// Holds one message for this player until the replica has the world it goes
+		// after, or puts it in `Heard_`.
+		void Await(engine::replication::User &&message);
+
+		// Moves the messages whose world is there to `Heard_`.
+		void TakeReady();
+
+		// Sends one publish and what was addressed to this player alone, and
+		// takes in what reached the replica. Messages to this player come back in
+		// `Heard_` once their world is there, whatever they are.
+		//
+		// @return The replication messages that arrived, for the replica to apply.
+		std::vector<PlayWire::Message> CrossDown(std::vector<std::vector<std::byte>> &clockAnchors);
+
+		// Applies replication messages and whatever else came for this player.
+		void
+		Deliver(engine::ecs::Store &replica, std::span<const PlayWire::Message> messages, LinkReport &report);
+
+		// Tells the authority what the replica holds.
+		void Acknowledge(LinkReport &report);
+
+		// How far the client may walk ahead of the authority's last word.
+		size_t PredictedMoves() const;
+
+		// Adds to the record when it is due.
+		void Record(const engine::ecs::Store &replica);
 
 		// The owning client's moves the authority has not simulated yet. The
 		// replica draws its own character from `client::LocalPlayerPrediction`,
@@ -403,6 +524,8 @@ namespace studio {
 		engine::replication::Prediction Moves_;
 		// Sequence number of the newest move, one per replica tick.
 		uint64_t MoveSequence_ = 0;
+		// What a simulated network carries of them twice.
+		engine::replication::InputRepeats Repeats_;
 		// Replica tick the newest move was read on.
 		uint64_t MoveReadTick_ = 0;
 		// Each move applied to the authority and the authority tick it was

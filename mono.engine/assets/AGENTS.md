@@ -86,11 +86,38 @@ own, so update it in the same call that changes the list.
 - A container may be `Texture::MAXIMUM_DIMENSION` a side, but an image a game gets is at most
   `core::MAXIMUM_GAME_IMAGE_SIDE`. `Renderer::AddTexture` applies that with `FitGameImage`. A loader on the frame thread
   calls `DropOversizedMips` first, which never filters.
+- `LevelBytes` sizes every level. `BytesPerPixel` is zero for a block format, so code that reads pixels calls
+  `DecodeBlocks` first or refuses.
+
+## Meshes
+
+- `Write` is exact and `WritePacked` is for a store: 16-bit positions in the mesh's box. Never write a mesh packed twice
+  in one pipeline, or the rounding adds up. `Read` takes both.
+- Collision reads the same mesh on every machine. A `DeliveryProfile` copy may hold a texture or a generated level,
+  never a changed base mesh.
+- `OptimizeMesh` keeps the triangles of each submesh and changes only their order. It moves morph deltas with their
+  vertices.
 
 ## Built-in meshes
 
 Each is a unit shape about its origin, from -0.5 to +0.5, since the renderer folds `HalfExtent` into the model matrix.
 `tests/Builtin.cpp` checks winding and that closed shapes are manifold.
+
+## Clips and poses
+
+- A clip holds each joint's change from rest and not the rest itself. Code that places a joint takes the rig beside it.
+- `Animation::Read` accepts a compressed clip and returns ordinary keys. Only a reader that must stay small uses
+  `PlayableClip`.
+- The compression bound is on placed joints, measured. Do not replace the measurement with a per-channel estimate.
+- `PoseDatabase` sums a distance and its bound through the same eight lanes in the same order. Change both or neither:
+  the search is exact only because rounding cannot reorder them.
+- `LocomotionSet` is authored in code. A change to it changes baked databases, so bump nothing, but expect new bytes.
+
+## Packaged names
+
+- `Packaged.hpp` is the only rule for `demoassets/` names and the only place that turns one into a path. The name can come
+  from a server, so it is checked before it touches the disk.
+- `IsPackagedName` also answers for `@profile/demoassets/`. Code that refuses the prefix must use it, never a compare.
 
 ## Forms, kinds and policy
 
@@ -103,4 +130,14 @@ Each is a unit shape about its origin, from -0.5 to +0.5, since the renderer fol
 - Everything is allowed by default, `Unknown` too. An undeclared flag reads `false`, so a program that forgot to
   register the table must not refuse its whole bake.
 
-The parsers for shaders, procedural descriptions and cell bundles have libFuzzer targets in `fuzz/` (`MONO_FUZZ_*`).
+## Work log
+
+- `WorkLog` is always on. A `WorkScope` is one file or one stage of it, never a row, a pixel or a chunk: each takes the
+  log's lock twice and reads the thread's clock twice.
+- Every number in it was measured. A GPU time comes from timestamps, and work that has none says zero. Processor time
+  is the thread's own, so work given to other threads opens a scope there.
+- Only the outermost scope of an asset counts bytes, or its stages add up to more than went in.
+- `Describe(WorkStage)` crosses a wire. Append stages, and never rename one.
+
+The parsers for shaders, procedural descriptions, cell bundles and the clip, pose, mesh and texture formats have libFuzzer
+targets in `fuzz/` (`MONO_FUZZ_*`).

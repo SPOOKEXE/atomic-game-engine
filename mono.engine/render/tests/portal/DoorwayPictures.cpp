@@ -6,7 +6,10 @@
 #include "portal/DoorwayImage.hpp"
 #include "portal/WormholeLens.hpp"
 
+#include <engine/effects/ProjectedDecals.hpp>
+#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/portal/DoorwayPictures.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -17,6 +20,7 @@
 #include <cmath>
 #include <iostream>
 #include <numbers>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.doorwaypictures")
@@ -124,6 +128,36 @@ TEST_CASE("every doorway in sight or behind another gets one picture", "[render]
 	REQUIRE(PlanDoorways(frame, huge, shots) == 2);
 	CHECK(shots[0].Width == width);
 
+	// What the eye's frame allows: how many doors deep, how sharp each level is, and
+	// how many pixels in all, spent from the screen inward.
+	REQUIRE(plan() == 2);
+	const std::array full{shots[0], shots[1]};
+	CHECK(full[0].DrawnWidth == full[0].Width);
+	frame.Recursion.Depth = 1;
+	CHECK(plan() == 1);
+	frame.Recursion = {};
+	frame.Recursion.Scale = 0.5f;
+	REQUIRE(plan() == 2);
+	CHECK(shots[0].DrawnWidth == full[0].Width / 2);
+	CHECK(shots[1].DrawnWidth == full[1].Width / 4);
+	CHECK(shots[0].Width == full[0].Width);
+	CHECK(shots[0].FromWorld == full[0].FromWorld);
+	const auto area = [](const DoorwayShot &shot) { return uint64_t(shot.DrawnWidth) * shot.DrawnHeight; };
+	frame.Recursion = {};
+	frame.Recursion.Pixels = area(full[0]);
+	REQUIRE(plan() == 1);
+	CHECK(shots[0].DrawnWidth == full[0].Width);
+	frame.Recursion.Pixels = area(full[0]) + area(full[1]) / 2;
+	REQUIRE(plan() == 2);
+	CHECK(shots[1].DrawnWidth == full[1].Width / 2);
+	frame.Recursion.Pixels = area(full[0]) / 2;
+	REQUIRE(plan() >= 1);
+	CHECK(shots[0].DrawnWidth == full[0].Width / 2);
+	CHECK(area(shots[0]) <= frame.Recursion.Pixels);
+	frame.Recursion.Pixels = area(full[0]) / 100;
+	CHECK(plan() == 0);
+	frame.Recursion = {};
+
 	// Looking away sees none, a full list keeps the nearest, an unheld far
 	// world gives nothing to draw, and a bent door has no picture.
 	CHECK(PlanDoorways(frame, {}, std::span(shots).first(1)) == 1);
@@ -147,11 +181,14 @@ namespace {
 		DoorwayPictures Doors;
 		std::array<std::vector<scene::DrawInstance>, 2> Rows;
 		std::array<std::vector<scene::WormholeState>, 2> Pairs;
+		std::array<effects::DecalFrame, 2> Paint;
 		View Display;
 		SceneTarget Target;
 		size_t Drawn = 0;
 		// How much of world two is held.
 		float Reach = 0.0f;
+		graph::RecursionSettings Recursion;
+		core::Name Inner;
 
 		Rooms(WormholeDevice &device, uint32_t width, uint32_t height)
 			: Device(device), Target{width, height} {
@@ -185,10 +222,13 @@ namespace {
 			frame.Width = Target.Width;
 			frame.Height = Target.Height;
 			frame.Projection = Lens(Display.Camera, float(Target.Width) / float(Target.Height));
+			frame.Recursion = Recursion;
+			frame.Pipeline = Inner;
 			Drawn = Doors.Draw(Device.Fixture.Render, frame, [&](size_t world, View &view) {
 				view.World = 9100 + world;
 				view.WorldName = world == 0 ? ONE : TWO;
 				view.Instances = Rows[world];
+				view.Decals = &Paint[world];
 				Light(view, world);
 				return DoorwayPictures::Bound{true, nullptr, 0.0};
 			});
@@ -197,6 +237,7 @@ namespace {
 		std::vector<glm::vec4> Shown(const core::CFrame &eye) {
 			Display.CameraFrame = eye;
 			Display.Instances = Rows[0];
+			Display.Decals = &Paint[0];
 			Display.DoorwayPictures = Doors.In(ONE);
 			Light(Display, 0);
 			OverlayImage overlay;
@@ -212,6 +253,7 @@ namespace {
 			view.CameraFrame = eye;
 			view.Projection = projection;
 			view.Instances = Rows[world];
+			view.Decals = &Paint[world];
 			view.DoorwayPictures = {};
 			Light(view, world, false);
 			OverlayImage overlay;
@@ -367,6 +409,92 @@ TEST_CASE("doorways inside a picture show pictures, round a loop", "[render][gpu
 	CHECK(DefectsOf(settled).Garbage == 0);
 }
 
+TEST_CASE(
+	"a doorway shows the far world's decals, and no decal reaches through it",
+	"[render][gpu][wormhole][doorway][decal][.]"
+) {
+	WormholeDevice device;
+	Rooms rooms(device, 320, 192);
+	// Both doors stand at the same place of their worlds, so a decal's box covers the
+	// same metres on either side and only the opening keeps it out.
+	const core::CFrame door = At(0, 3, 0);
+	rooms.Pairs[0] = {Door(1, door, TWO, door)};
+	rooms.Pairs[1] = {Door(2, door, ONE, door)};
+	const auto floor = [&](uint64_t id) {
+		return Block(device.Box, id, {0, -0.1f, 0}, {30, 0.1f, 30}, {0.4f, 0.4f, 0.4f});
+	};
+	rooms.Rows[0] = {floor(1)};
+	rooms.Rows[1] = {floor(2), Block(device.Box, 3, {0, 3, -8}, {10, 3, 0.2f}, {0.4f, 0.4f, 0.4f})};
+	const core::CFrame eye = core::CFrame::LookAt({0, 3, 7}, {0, 2.4f, 0});
+	const auto red = [](const glm::vec4 &p) { return p.r > 0.05f && p.r > 3.0f * p.g; };
+
+	const auto mark = [](const core::CFrame &frame, const core::Vector3 &half) {
+		effects::DecalFrame paint;
+		paint.Revision = 1;
+		effects::DecalInstance &row = paint.Instances.emplace_back();
+		row.Id = 1;
+		row.Frame = frame;
+		row.HalfExtent = half;
+		row.Colour = {1, 0, 0};
+		row.Emission = {0, 0, 0};
+		row.DepthFade = 0;
+		return paint;
+	};
+	// One lies on the floor from five metres before the door to five behind it. The
+	// other hangs upright and is as deep, so the pane of the door is inside it too.
+	const effects::DecalFrame lying =
+		mark(core::CFrame::LookAt({0, 0, 0}, {0, 1, 0}, {0, 0, -1}), {1.5f, 5.0f, 0.5f});
+	const effects::DecalFrame upright =
+		mark(core::CFrame::LookAt({0, 3, 0}, {0, 3, 1}, {0, 1, 0}), {1.5f, 2.0f, 5.0f});
+	const effects::DecalFrame onWall =
+		mark(core::CFrame::LookAt({0, 3, -7.8f}, {0, 3, 0}, {0, 1, 0}), {1, 1, 0.5f});
+	const effects::DecalFrame none;
+
+	struct Seen {
+		size_t Before = 0, Behind = 0;
+	};
+	// Red pixels of the near floor and of what the opening shows. Its lower edge is half
+	// a metre up, so the floor before the door lies under it.
+	const auto look = [&](const effects::DecalFrame &near, const effects::DecalFrame &far) {
+		rooms.Paint = {near, far};
+		const auto pixels = rooms.Frame(eye);
+		REQUIRE(rooms.Drawn == 1);
+		CHECK(DefectsOf(pixels).Garbage == 0);
+		const glm::mat4 projection = Lens(rooms.Display.Camera, 320.0f / 192.0f);
+		const glm::mat4 seen = scene::ResolveSurfaceCamera(eye, projection).ViewProjection;
+		const auto edge = [&](float x, float y) {
+			const glm::vec4 at = seen * glm::vec4(x, y, 0, 1);
+			return glm::vec2((0.5f + 0.5f * at.x / at.w) * 320.0f, (0.5f - 0.5f * at.y / at.w) * 192.0f);
+		};
+		const glm::vec2 low = edge(-2.0f, 5.5f), high = edge(2.0f, 0.5f);
+		Seen counted;
+		for (size_t index = 0; index < pixels.size(); ++index) {
+			const float x = float(index % 320) + 0.5f, y = float(index / 320) + 0.5f;
+			const bool inside = x > low.x && x < high.x && y > low.y && y < high.y;
+			(inside ? counted.Behind : counted.Before) += red(pixels[index]);
+		}
+		return counted;
+	};
+
+	const Seen bare = look(none, none);
+	CHECK(bare.Before == 0);
+	CHECK(bare.Behind == 0);
+	const Seen wall = look(none, onWall);
+	CHECK(wall.Before == 0);
+	CHECK(wall.Behind > 100);
+	const Seen near = look(lying, none);
+	CHECK(near.Before > 100);
+	CHECK(near.Behind == 0);
+	const Seen far = look(none, lying);
+	CHECK(far.Before == 0);
+	CHECK(far.Behind > 100);
+	const Seen pane = look(upright, none);
+	CHECK(pane.Before == 0);
+	CHECK(pane.Behind == 0);
+	std::cout << "doorway decals: wall " << wall.Behind << ", near floor " << near.Before << ", far floor "
+			  << far.Behind << " red pixels\n";
+}
+
 TEST_CASE("the edge of a world held in part fades into its sky", "[render][gpu][wormhole][doorway][.]") {
 	WormholeDevice device;
 	Rooms rooms(device, 320, 192);
@@ -398,4 +526,78 @@ TEST_CASE("the edge of a world held in part fades into its sky", "[render][gpu][
 	CHECK(part[1] < whole[1] * 0.8f);
 	CHECK(part[1] > whole[1] * 0.2f);
 	CHECK(part[2] == Catch::Approx(0.0f).margin(0.01));
+}
+
+TEST_CASE("a doorway draws with the frame its document names", "[render][gpu][wormhole][doorway][.]") {
+	WormholeDevice device;
+	Renderer &renderer = device.Fixture.Render;
+	Rooms rooms(device, 320, 192);
+	const core::CFrame here = At(0, 3, 0);
+	const core::CFrame there = At(300, 3, 40);
+	rooms.Pairs[0] = {Door(1, here, TWO, there)};
+	rooms.Pairs[1] = {Door(2, there, ONE, here)};
+	rooms.Rows[0] = {Block(device.Box, 1, {0, -0.1f, 0}, {30, 0.1f, 30}, {0.6f, 0.6f, 0.2f})};
+	rooms.Rows[1] = {
+		Block(device.Box, 2, {300, -0.1f, 40}, {60, 0.1f, 60}, {0.2f, 0.4f, 0.7f}),
+		Block(device.Box, 3, {300, 3.0f, 30}, {1.0f, 1.0f, 1.0f}, {0.9f, 0.1f, 0.1f}),
+	};
+	const core::CFrame eye = core::CFrame::LookAt({0.5f, 3, 6}, {0, 3, 0});
+	const auto usual = rooms.Frame(eye);
+	REQUIRE(rooms.Drawn == 1);
+
+	// The forward frame is the cheap one. It has no lens pass, so the picture is what
+	// its tone mapper reads.
+	const core::Name main("Main"), inner("Inner");
+	graph::PipelineDocument outer = graph::DefaultPbrDocument();
+	const auto set = [&](const char *part, const char *value) {
+		outer.Record(
+			{.Kind = graph::EditKind::Set,
+			 .Name = core::Name("wormholes"),
+			 .Key = core::Name(std::string("recursion.doorway.") + part),
+			 .Value = value}
+		);
+	};
+	set("graph", "Inner");
+	set("scale", "0.5");
+	graph::PipelineSet documents;
+	REQUIRE(documents.Set(main, outer));
+	REQUIRE(documents.Set(inner, graph::DefaultPbrTierBDocument()));
+	const core::Name key = InstallWorldPipeline(documents, renderer, 9100, main);
+	REQUIRE(key == WorldPipelineKey(main, 9100));
+	constexpr auto DOORWAY = graph::RecursionSource::Doorway;
+	rooms.Recursion = renderer.RecursionOf(key)[size_t(DOORWAY)];
+	rooms.Inner = renderer.InnerPipeline(key, DOORWAY);
+	CHECK(rooms.Recursion.Scale == 0.5f);
+	REQUIRE(rooms.Inner == InnerPipelineKey(key, DOORWAY, inner));
+
+	RenderHookScope hooks(renderer);
+	const uint64_t before = LatestRenderRecord(renderer);
+	const auto cheap = rooms.Frame(eye);
+	CHECK(rooms.Drawn == 1);
+	size_t drewInner = 0;
+	for (const RenderNodeRecord &record : RenderNodeRecords(renderer, before))
+		drewInner += record.Source.Pipeline == rooms.Inner;
+	CHECK(drewInner > 0);
+	// The red block beyond the door is where it was.
+	const auto red = [](const glm::vec4 &pixel) { return pixel.r > 2.0f * pixel.g && pixel.r > 0.1f; };
+	const size_t sharp = Count(usual, red), soft = Count(cheap, red);
+	INFO("red pixels " << sharp << " then " << soft);
+	CHECK(sharp > 200);
+	CHECK(soft > sharp * 8 / 10);
+	CHECK(soft < sharp * 12 / 10);
+
+	// A still picture is kept until the frame it draws with is edited.
+	rooms.Frame(eye);
+	CHECK(rooms.Drawn == 0);
+	graph::PipelineDocument edited = *documents.Find(inner);
+	edited.Record({.Kind = graph::EditKind::Enable, .Name = core::Name("fog"), .Enabled = false});
+	REQUIRE(documents.Set(inner, edited));
+	REQUIRE(InstallWorldPipeline(documents, renderer, 9100, main) == key);
+	rooms.Frame(eye);
+	CHECK(rooms.Drawn == 1);
+
+	// A frame that is gone leaves the picture to the engine's own.
+	documents.Remove(inner);
+	REQUIRE(InstallWorldPipeline(documents, renderer, 9100, main) == key);
+	CHECK_FALSE(renderer.InnerPipeline(key, DOORWAY).IsValid());
 }

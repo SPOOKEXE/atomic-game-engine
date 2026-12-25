@@ -8,6 +8,7 @@
 // is deliberately not here: `ViewRecording::Finish` records it after this node,
 // so a graph preview or an authored capture holds only the game image.
 
+#include "SceneDepth.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "portal/DoorwayImage.hpp"
@@ -62,7 +63,7 @@ namespace engine::render {
 		target.cycle = true;
 		SDL_GPUDepthStencilTargetInfo z{};
 		z.texture = depth.Texture;
-		z.clear_depth = 1;
+		z.clear_depth = SceneDepth::EMPTY;
 		z.load_op = SDL_GPU_LOADOP_CLEAR;
 		z.store_op = SDL_GPU_STOREOP_DONT_CARE;
 		z.cycle = true;
@@ -71,7 +72,7 @@ namespace engine::render {
 		const SDL_GPUViewport viewport{0, 0, float(colour.Width), float(colour.Height), 0, 1};
 		SDL_SetGPUViewport(pass, &viewport);
 		if (Prepared.DrawInterface && Input.GameInterfaceHook) {
-			const auto lighting = LightingAt(Input.VisibilityCameraFrame.Position, 0, 0);
+			const auto lighting = LightingAt(Input.VisibilityViewer, 0, 0);
 			Result.DrawCalls += Input.GameInterfaceHook->RecordWorld(
 				WorldInterfaceCapture{
 					Live.Command,
@@ -674,7 +675,13 @@ namespace engine::render {
 				preview.Slots.Made(writeSlot, previewWidth, previewHeight);
 			}
 			const Impl::NamedTexture target{writeTexture, previewWidth, previewHeight, State->ColourFormat()};
-			if (DrawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum)) {
+			// As it is stored, a scene's depth is black but for what is close to the camera.
+			const scene::Camera &lens = Prepared.DrawCamera;
+			const float depthShare =
+				!IsSceneDepth(*Prepared.Pipeline->Graph.FindResourceDesc(resource), source) ? 0.0f
+				: lens.Projection == scene::CameraProjection::Perspective ? lens.NearPlane / lens.FarPlane
+																		  : -1.0f;
+			if (DrawImage(source, target, SDL_GPU_LOADOP_CLEAR, preview.ReverseSpectrum, depthShare)) {
 				preview.Slots.Publish(writeSlot);
 				preview.Refresh = false;
 			}
@@ -692,14 +699,14 @@ namespace engine::render {
 		const Impl::NamedTexture target =
 			Prepared.Offscreen
 				? Impl::
-					  NamedTexture{Prepared.ViewTarget, Prepared.SceneWidth, Prepared.SceneHeight, State->ColourFormat()}
+					  NamedTexture{Prepared.ViewTarget, Prepared.OutputWidth, Prepared.OutputHeight, State->ColourFormat()}
 				: Impl::NamedTexture{swapchain, Prepared.Width, Prepared.Height, State->ColourFormat()};
 		if (!DrawImage(source, target, SDL_GPU_LOADOP_CLEAR)) {
 			ENGINE_WARN("'{}' has no image wired into it", context.Name.Text());
 			return true;
 		}
 		Live.SnapshotOutputValid = source.Width == target.Width && source.Height == target.Height;
-		if (State->EnsureHistory(Input.TargetSlot, Prepared.SceneWidth, Prepared.SceneHeight)) {
+		if (State->EnsureHistory(Input.TargetSlot, Prepared.OutputWidth, Prepared.OutputHeight)) {
 			Impl::SceneSlot &history = State->SlotAt(Input.TargetSlot);
 			const Impl::NamedTexture historyTarget{
 				history.History,

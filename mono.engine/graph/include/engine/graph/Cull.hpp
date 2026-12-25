@@ -37,6 +37,13 @@ namespace engine::graph {
 	// @return Its world-space box.
 	core::AABB BoundsOf(const scene::DrawInstance &instance);
 
+	// Whether a frustum may see an instance whose `BoundsOf` is `box`.
+	//
+	// The box of a skinned one is that of its mesh at rest, and bones move it out of that:
+	// a raised arm is above it. A limb turned about any joint in the box stays within twice
+	// the box's own half diagonal of its middle, so that is the room it gets.
+	bool MaySee(const Frustum &frustum, const scene::DrawInstance &instance, const core::AABB &box);
+
 	// Fills `visible` with the indices of the instances a frustum may see.
 	//
 	// **The ascending order of `visible` is part of the contract.** It is the

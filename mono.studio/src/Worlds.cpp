@@ -64,20 +64,24 @@ namespace studio {
 		}
 
 		ImGui::BeginChild("##example-list", ImVec2(EXAMPLE_LIST_WIDTH, EXAMPLE_LIST_HEIGHT));
-		for (const engine::examples::DemoKind kind :
-			 {engine::examples::DemoKind::World, engine::examples::DemoKind::Script}) {
-			ImGui::SeparatorText(
-				kind == engine::examples::DemoKind::World ? "Authored worlds" : "Script demos"
-			);
+		const auto section = [&](const char *title, const auto &belongs) {
+			if (std::none_of(demos.begin(), demos.end(), belongs)) {
+				return;
+			}
+			ImGui::SeparatorText(title);
 			for (const engine::examples::DemoEntry &demo : demos) {
-				if (demo.Kind != kind) {
-					continue;
-				}
-				if (ImGui::MenuItem(demo.Name.c_str())) {
+				if (belongs(demo) && ImGui::MenuItem(demo.Name.c_str())) {
 					AddExampleWorld(demo);
 				}
 			}
-		}
+		};
+		using engine::examples::DemoEntry;
+		using engine::examples::DemoKind;
+		section("Authored worlds", [](const DemoEntry &demo) { return demo.Kind == DemoKind::World; });
+		section("Script demos", [](const DemoEntry &demo) {
+			return demo.Kind == DemoKind::Script && !demo.Game;
+		});
+		section("Games", [](const DemoEntry &demo) { return demo.Game; });
 		ImGui::EndChild();
 	}
 

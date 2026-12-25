@@ -1,8 +1,10 @@
 #include "CellInterest.hpp"
 #include "CellOpening.hpp"
+#include "FrameProfiler.hpp"
 #include "ObservationSink.hpp"
 #include "PortalApproach.hpp"
 #include "ProjectWorlds.hpp"
+#include "ShardClients.hpp"
 #include "ViewerRegion.hpp"
 
 #include <engine/assets/ChunkStore.hpp>
@@ -41,6 +43,8 @@
 #include <engine/game/ViewerLocale.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/gui/Services.hpp>
+#include <engine/inputactions/World.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/net/Endpoint.hpp>
 #include <engine/orchestration/Join.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -68,6 +72,10 @@
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/scene/streaming/ShardBirths.hpp>
+#include <engine/scene/streaming/ShardCrossing.hpp>
+#include <engine/scene/streaming/ShardPassenger.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/DataScriptPackageTransaction.hpp>
@@ -80,6 +88,7 @@
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/TextChatService.hpp>
 #include <engine/scripthost/Runtime.hpp>
+#include <engine/vegetation/Layer.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/DataStore.hpp>
 #include <engine/world/Lifecycle.hpp>
@@ -397,7 +406,7 @@ namespace server {
 		}
 	}
 
-	Server::Server() = default;
+	Server::Server() : Profiler(std::make_unique<FrameProfiler>()) {}
 
 	// Out of line so CDN types remain incomplete in the public header.
 	Server::~Server() {
@@ -412,6 +421,7 @@ namespace server {
 		ContentOrigin.reset();
 		ContentGrantSecret.reset();
 		ReplicationObservationControlHook.Close();
+		NetworkControlHook.Close();
 		FactoryPackageControlHook.Close();
 		FactoryCameraRenderingControlHook.Close();
 		FactoryPhysicsControlHook.Close();
@@ -462,6 +472,8 @@ namespace server {
 		// bootstrap runs no source and releases its VM before its store.
 		engine::scene::RegisterSceneClasses();
 		engine::effects::RegisterEffectClasses();
+		engine::inputactions::RegisterInputActionClasses();
+		engine::vegetation::RegisterVegetationClasses();
 		(void)engine::script::ScriptClass();
 		engine::world::WorldSettings bootstrap;
 		bootstrap.Name = engine::core::Name("server.bootstrap");
@@ -703,6 +715,17 @@ namespace server {
 
 		if (Settings.ContentDelivery != ContentMode::Relay) {
 			ENGINE_INFO("server: content mode {}", Describe(Settings.ContentDelivery));
+			// A grant covers the bundles of a publication this server has read, so
+			// the key alone issues none and an origin refuses every bundle.
+			const std::vector<engine::delivery::Source> named = ConfiguredContentSources();
+			const bool namesOrigin = std::any_of(named.begin(), named.end(), [](const auto &source) {
+				return source.Kind == engine::delivery::SourceKind::Http;
+			});
+			if (namesOrigin && !IssueContentGrant(RELAY_SESSION, WallSeconds()))
+				ENGINE_WARN(
+					"server: sending clients to an origin needs --content-store and --content-grant-key so "
+					"this server can issue them a grant - bundles will be refused without one"
+				);
 			return true;
 		}
 
@@ -952,6 +975,7 @@ namespace server {
 		driver.Universe = universe;
 		driver.CoordinateHostTicks =
 			!IsHost() && (!Settings.RemoteWorlds.empty() || Settings.ReservedServers > 0 || Split);
+		if (Split) driver.Balance.BudgetMilliseconds = static_cast<float>(Settings.ShardBudgetMilliseconds);
 		// A listening host is one replication authority and one UDP endpoint.
 		// Keeping one world in it makes the process, physics state, ECS store,
 		// and listener share the same failure and restart boundary.
@@ -1037,7 +1061,15 @@ namespace server {
 				 "--max-viewers",
 				 std::to_string(Settings.MaximumViewers)}
 			);
+			driver.Hosts.Arguments.insert(
+				driver.Hosts.Arguments.end(),
+				Settings.Network.Arguments.begin(),
+				Settings.Network.Arguments.end()
+			);
 		}
+		// A script reaches the same places whichever process its world is in.
+		for (std::string &word : Settings.ScriptAccess.CommandLine())
+			driver.Hosts.Arguments.push_back(std::move(word));
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
 		if (Split) {
 			driver.Hosts.Arguments.emplace_back("--split-world");
@@ -1276,6 +1308,8 @@ namespace server {
 			engine::scene::RegisterSceneClasses();
 			engine::gui::RegisterGuiClasses();
 			engine::effects::RegisterEffectClasses();
+			engine::inputactions::RegisterInputActionClasses();
+			engine::vegetation::RegisterVegetationClasses();
 			(void)engine::script::ScriptClass();
 			std::vector<std::byte> bytes;
 			if (!ReadFile(Settings.ReplayPath, bytes)) {
@@ -1310,8 +1344,19 @@ namespace server {
 
 			PrimaryWorld = Worlds().Find(engine::core::Name(PRIMARY));
 
-			// The same order as a live start: snapshot, then scripts.
-			if (!BeginRecording() || !StartScripts()) {
+			if (Replayer_->OfHost()) {
+				// Its scripts start when the first command opens its shards.
+				if (!Settings.RecordPath.empty()) {
+					ENGINE_ERROR("the replay of a host cannot be recorded again");
+					return false;
+				}
+				HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
+				HostExchange->SetShardOpener(ShardOpening());
+				HostExchange->SetShardTransfers(engine::scene::ShardTransfers());
+				if (!PrimaryWorld.IsValid() && !Worlds().Worlds().empty())
+					PrimaryWorld = Worlds().Worlds().front();
+			} else if (!BeginRecording() || !StartScripts()) {
+				// The same order as a live start: snapshot, then scripts.
 				return false;
 			}
 
@@ -1320,6 +1365,11 @@ namespace server {
 			ENGINE_INFO(
 				"replaying {} barrier(s) from {}", Replayer_->Barriers(), Settings.ReplayPath.string()
 			);
+			if (!Settings.ScriptAccess.IsEmpty())
+				ENGINE_WARN(
+					"a replay makes no requests and opens no WebSockets, so the ones allowed to scripts are "
+					"ignored"
+				);
 			return true;
 		}
 
@@ -1886,6 +1936,9 @@ namespace server {
 		const bool scene = HostedProject == nullptr && Replayer_ == nullptr;
 		engine::script::RuntimeLimits limits;
 		limits.Role = engine::script::HostRole::OfServer();
+		// What came from outside is not in a recording, so a replay's scripts are
+		// told the host allows nothing.
+		if (Replayer_ == nullptr) Settings.ScriptAccess.Allow(limits);
 
 		const double scriptTickRate = Worlds().SettingsOf(id).ScriptTickRate;
 		std::string failure;
@@ -1960,7 +2013,9 @@ namespace server {
 			return true;
 		}
 
-		Socket = engine::net::MakeUdpTransport(Settings.ListenPort);
+		Socket = engine::net::Condition(
+			engine::net::MakeUdpTransport(Settings.ListenPort), Settings.Network, engine::net::LinkEnd::Server
+		);
 		if (Socket == nullptr) {
 			ENGINE_ERROR("could not bind UDP port {}", Settings.ListenPort);
 			return false;
@@ -2356,7 +2411,8 @@ namespace server {
 					store.Get<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
 				if (settings != nullptr && !settings->CharacterAutoLoads) {
 					ENGINE_INFO("server: {} joined without a body - CharacterAutoLoads is off", name);
-				} else if (engine::scene::LoadCharacter(store, player) == engine::ecs::NULL_ENTITY) {
+				} else if (engine::scene::LoadCharacter(store, player) == engine::ecs::NULL_ENTITY &&
+						   !store.Has<engine::scene::ShardBirth>(player)) {
 					ENGINE_WARN("server: '{}' has no character - the world has no Workspace", name);
 				}
 
@@ -2373,6 +2429,8 @@ namespace server {
 									   engine::replication::ClientId client,
 									   std::span<const std::byte> payload
 								   ) {
+			// One that stands by for a player has to go on without a world.
+			if (ReceiveShardFollow(client, payload)) return;
 			// The first thing a client says is who it plays, if anybody. Whatever it
 			// is gets its answer below, before the next publish.
 			AwaitingPlayer.insert_or_assign(client.Index, PlayerWait{client.Generation, 0.0});
@@ -2516,6 +2574,7 @@ namespace server {
 		// somebody who has gone.
 		Replication->OnDropped([this](engine::replication::ClientId client) {
 			AwaitingPlayer.erase(client.Index);
+			if (Following) Following->Forget(client);
 			Viewers.erase(client.Index);
 			std::erase_if(PlayerPresentations, [client](const auto &peer) { return peer->Client == client; });
 			const auto departure = PortalDepartures.find(client.Index);
@@ -2562,6 +2621,8 @@ namespace server {
 			ForgetClientViewpoint(client);
 
 			Worlds().Enter(PrimaryWorld, [player](engine::ecs::Store &store) {
+				// It is on its way to another shard, which lets it go in time.
+				if (!engine::scene::IsHere(store, player)) return;
 				// A neutral move under the current possession, which also stops
 				// any portal forwarding this player still had open.
 				engine::game::MoveInput stop;
@@ -2723,6 +2784,7 @@ namespace server {
 				Worlds().OpenPresentation(PrimaryWorld, engine::core::Name("portal-sessions"));
 			if (endpoint.Status != engine::world::PresentationStatus::Ok) return false;
 			PortalSessionEndpoint = endpoint.Address;
+			if (!OpenShardClients()) return false;
 			bool configured = false;
 			Worlds().Enter(PrimaryWorld, [&](engine::ecs::Store &store, engine::ecs::Scheduler &scheduler) {
 				configured = engine::script::ConfigurePortalTransfers(
@@ -2884,7 +2946,8 @@ namespace server {
 		// move from a `PlayLink` with no socket in the middle - two copies of
 		// "which field does a move touch" is the shape that drifts, and drifts
 		// first in the editor.
-		Worlds().Enter(PrimaryWorld, [player, &move, inputTick](engine::ecs::Store &store) {
+		Worlds().Enter(PrimaryWorld, [this, player, &move, inputTick](engine::ecs::Store &store) {
+			if (Following && !TakesInput(store, player, inputTick)) return;
 			(void)engine::game::ApplyMoveInput(store, player, move, inputTick);
 		});
 	}
@@ -3764,7 +3827,9 @@ namespace server {
 				if (occupant == Players.end()) continue;
 				const replication::ClientId client{occupant->first, occupant->second.Generation};
 				const game::TeleportHandoff answer = *std::exchange(waiting.Answer, std::nullopt);
-				if (!Replication->SendTo(client, game::EncodeTeleportHandoff(answer), nowSeconds)) {
+				// Behind the events already on their way, which go with the
+				// connection the client drops on this.
+				if (!Replication->SendAfterWorld(client, game::EncodeTeleportHandoff(answer), nowSeconds)) {
 					(void)script::FailTeleport(
 						store, waiting.Player, script::TeleportOutcome::Failure, "the client is not reachable"
 					);
@@ -3996,6 +4061,7 @@ namespace server {
 		PollNow = nowSeconds;
 		PumpPortalSessions(nowSeconds);
 		PumpTeleportHandoffs(nowSeconds);
+		PumpShardClients(nowSeconds);
 		RetireWhenEmpty(nowSeconds);
 
 		// Inbound first, so an acknowledgement that arrived this tick is counted
@@ -4152,20 +4218,19 @@ namespace server {
 					occupant.MotionSentTick = store.Time().Tick;
 					engine::core::Metrics::Count("server.player.motion.bytes", bytes.size());
 				}
-				// RemoteEvent pushes, after this tick's delta for the same reason as
-				// chat below: an event never outruns the instances it names.
+				// RemoteEvent pushes, after this tick's delta and heard only after
+				// the client has it: an event never outruns the instances it names.
 				for (const auto &[index, occupant] : Players) {
 					const engine::replication::ClientId client{index, occupant.Generation};
 					engine::script::DeliverRemoteEvents(
 						store,
 						occupant.Instance,
 						[this, client, nowSeconds](std::span<const std::byte> message) {
-							return Replication->SendTo(client, message, nowSeconds);
+							return Replication->SendAfterWorld(client, message, nowSeconds);
 						}
 					);
 				}
-				// Chat for each connected player, after this tick's delta so a
-				// message never outruns the world it was said in. A link with no
+				// Chat for each connected player, by the same rule. A link with no
 				// room keeps the rest for the next tick, in order.
 				engine::script::ReachTextChat(store).Fanout = true;
 				for (const auto &[index, occupant] : Players) {
@@ -4175,7 +4240,7 @@ namespace server {
 						occupant.Instance,
 						[this, client, nowSeconds](const engine::script::TextChatMessage &message) {
 							const std::vector<std::byte> bytes = engine::game::EncodeTextChatMessage(message);
-							return bytes.empty() || Replication->SendTo(client, bytes, nowSeconds);
+							return bytes.empty() || Replication->SendAfterWorld(client, bytes, nowSeconds);
 						}
 					);
 				}
@@ -4210,6 +4275,18 @@ namespace server {
 		Replication->ClearInputs();
 
 		Replication->Advance(nowSeconds);
+		// Only for a server somebody can ask: a sample reads every client.
+		if (Settings.ControlPort >= 0 && LinkRecord.Due(nowSeconds)) {
+			uint64_t tick = 0;
+			Worlds().Enter(PrimaryWorld, [&tick](engine::ecs::Store &store) { tick = store.Time().Tick; });
+			engine::replication::LinkSample sample =
+				engine::replication::SampleOf(*Replication, tick, nowSeconds);
+			if (const auto *conditions = engine::net::ConditionsOf(Socket.get())) {
+				sample.Arriving = conditions->Stats();
+				sample.Leaving = conditions->OutboundStats();
+			}
+			LinkRecord.Add(sample);
+		}
 		// Advance frees the next send allowance.
 		sendReplies();
 	}
@@ -4428,7 +4505,10 @@ namespace server {
 		engine::world::HostFrame ready;
 		if (Settings.HostTickExchange) {
 			HostExchange = std::make_unique<engine::world::TickExchangeHost>(Worlds());
-			if (Split) HostExchange->SetShardOpener(ShardOpening());
+			if (Split) {
+				HostExchange->SetShardOpener(ShardOpening());
+				HostExchange->SetShardTransfers(engine::scene::ShardTransfers());
+			}
 			PublishedHostFrame = 0;
 		}
 		ready.Signal = engine::world::HostSignal::Ready;
@@ -4484,10 +4564,18 @@ namespace server {
 					asked = true;
 					break;
 				}
+				// Its worlds are built by now, and no script of a shard has run.
+				if (Split && !Recorder_ && !BeginRecording()) {
+					asked = true;
+					break;
+				}
 				engine::world::HostFrame response;
 				response.Signal = engine::world::HostSignal::TickExchangeResult;
 				response.ExchangeResult = HostExchange->Handle(frame.ExchangeCommand);
+				if (Recorder_) Recorder_->NoteCommand(frame.ExchangeCommand, response.ExchangeResult.Success);
 				const auto operation = frame.ExchangeCommand.Operation;
+				if (operation == engine::world::TickExchangeOperation::Begin)
+					BegunAt = engine::core::Clock::Seconds();
 				if (response.ExchangeResult.Success && PublishedHostFrame != frame.ExchangeCommand.Frame &&
 					(operation == engine::world::TickExchangeOperation::End ||
 					 operation == engine::world::TickExchangeOperation::Cancel)) {
@@ -4515,6 +4603,7 @@ namespace server {
 
 			case engine::world::HostSignal::Deliveries:
 				for (const engine::world::HostDelivery &delivery : frame.Deliveries) {
+					if (Recorder_) Recorder_->NoteDelivery({{}, delivery.World, delivery.Message});
 					if (!Worlds().Deliver(delivery.World, delivery.Message)) {
 						ENGINE_WARN(
 							"host '{}': a delivery for '{}', which is not one of mine.",
@@ -4655,6 +4744,11 @@ namespace server {
 		}
 
 		ENGINE_INFO("recording to {}", Settings.RecordPath.string());
+		if (Replayer_ == nullptr && !Settings.ScriptAccess.IsEmpty())
+			ENGINE_WARN(
+				"scripts may reach other machines and what those answer is not recorded, so a replay of this "
+				"run reaches none and is not checked against how it ended"
+			);
 		return true;
 	}
 
@@ -4667,9 +4761,12 @@ namespace server {
 		}
 
 		if (Recorder_ && Recorder_->Recording_() && !Settings.RecordPath.empty()) {
-			// No end state for a server that listens: what its clients sent is
-			// not recorded, and serving them leaves rows a replay never has.
-			if (!Settings.Listening && (!Replayer_ || Replayer_->RecordedEnd())) {
+			// No end state for a server that listens, or whose scripts reach
+			// other machines: what arrived is not recorded, and serving it leaves rows a
+			// replay never has.
+			const bool heardOutside =
+				Settings.Listening || (Replayer_ == nullptr && !Settings.ScriptAccess.IsEmpty());
+			if (!heardOutside && (!Replayer_ || Replayer_->RecordedEnd())) {
 				Recorder_->End(Worlds());
 			}
 			engine::core::ByteWriter writer;
@@ -4706,6 +4803,7 @@ namespace server {
 		// dangling reference in a destructor, which is the least debuggable
 		// place for one.
 		Replication.reset();
+		Following.reset();
 		AdmissionReplies.clear();
 		PortalLeases = {};
 		PortalDepartures.clear();
@@ -4719,6 +4817,7 @@ namespace server {
 		}
 
 		ReplicationObservationControlHook.Close();
+		NetworkControlHook.Close();
 		FactoryPackageControlHook.Close();
 		FactoryCameraRenderingControlHook.Close();
 		FactoryPhysicsControlHook.Close();
@@ -4829,6 +4928,10 @@ namespace server {
 			engine::core::FrameGraph::SetEnabled(true);
 			engine::core::FrameGraph::SetFoldingEnabled(true);
 		}
+
+		// A child host shares its driver's terminal, and two readers would each
+		// get half of the keys.
+		if (Settings.WatchFrames) Profiler->Start(!IsHost());
 
 		// From the first tick rather than from when somebody asks, because a
 		// slope is only as good as the window under it and a host's first
@@ -4986,7 +5089,8 @@ namespace server {
 				// The recording decides the frame time as well as the traffic:
 				// replaying with a different one would run a different number
 				// of ticks and stop being the same run.
-				if (!Replayer_->Step(Worlds())) {
+				if (!(HostExchange ? Replayer_->Step(Worlds(), *HostExchange) : Replayer_->Step(Worlds()))) {
+					summary.Failed = summary.Failed || Replayer_->Diverged();
 					const auto recorded = Replayer_->RecordedEnd();
 					if (recorded && engine::world::FingerprintOf(Worlds()) != recorded) {
 						ENGINE_ERROR("the replay did not reach the state the recorded run ended in");
@@ -5017,6 +5121,7 @@ namespace server {
 						linked = false;
 						break;
 					}
+					(void)StopServingWithoutDriver(engine::core::Clock::Seconds());
 					ENGINE_PROFILE_CAT("host driver phase wait", engine::core::ProfileCategory::Idle);
 					Link->Wait(std::chrono::milliseconds(1));
 				} while (true);
@@ -5168,6 +5273,7 @@ namespace server {
 
 			engine::core::FrameGraph::EndFrame();
 			ENGINE_PROFILE_FRAME();
+			Profiler->AfterTick(Worlds());
 
 			// **Counted, because a partial flamegraph must not look complete.**
 			// The collector's per-frame budgets are `MAXIMUM_SPANS` and
@@ -5224,7 +5330,7 @@ namespace server {
 			// After the tick, so a reading covers whole ticks. Sampling inside
 			// one would catch every scratch buffer the simulation holds for the
 			// length of a tick and report the sawtooth as the shape of the heap.
-			engine::core::HeapProfile::SampleIfDue();
+			if (engine::core::HeapProfile::SampleIfDue()) Profiler->AfterHeapSample();
 
 			// **Against wall time rather than against a tick count**, because
 			// the interval somebody typed is in seconds and an unpaced run does

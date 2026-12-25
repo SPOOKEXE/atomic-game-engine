@@ -1,0 +1,568 @@
+// What an impostor looks like beside the mesh it stands for, which meshes are
+// refused one, and what an atlas is made of. The meshes are drawn as plants, whose
+// distance to their impostor can be set so near that every picture is one.
+
+#include "../RenderFixture.hpp"
+#include "../foliage/FoliageShapes.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+#include "impostor/ImpostorLibrary.hpp"
+
+#include <engine/core/Log.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <glm/ext/matrix_clip_space.hpp>
+#include <glm/ext/matrix_transform.hpp>
+#include <glm/geometric.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <format>
+#include <numbers>
+#include <vector>
+
+using namespace engine;
+using namespace engine::render;
+
+TEST_SUITE_ID("engine.render.impostorpicture");
+
+namespace {
+	// How well one way of drawing impostors matches the mesh.
+	struct ImpostorScore {
+		// Shared area of the outlines over their joined area: over all directions,
+		// and in the worst one.
+		double Overlap = 0.0, WorstOverlap = 1.0;
+		// Mean difference of 4 by 4 blocks, over the blocks either covers.
+		double Colour = 0.0;
+		// Covered area and mean brightness, against the mesh's.
+		double Area = 0.0, Brightness = 0.0;
+		// How strongly brightness changes inside 4 by 4 blocks both fill, against
+		// the mesh: the light and dark between leaves.
+		double Detail = 0.0;
+	};
+
+	// Plants of one mesh in a grid, each turned to be seen from its own direction.
+	struct ImpostorStage {
+		static constexpr int COLUMNS = 12, ROWS = 8;
+
+		test::FixtureDevice Device;
+		core::Name Pipeline{"impostor-picture"};
+		SceneTarget Target;
+		OverlayImage Overlay;
+		ecs::Store Store{"impostor-picture"};
+		ecs::Entity Field, Species;
+		std::vector<FoliageFieldView> Views;
+		// Pixels a metre covers one metre away. This one is a lens of 70 degrees over
+		// 768 rows, of which a picture is the middle.
+		static constexpr float WIDE = 548.4f, FLAT = 22000.0f;
+		float Focal = WIDE;
+
+		ImpostorStage() {
+			// Says how each check went.
+			if (std::getenv("IMPOSTOR_PICTURES") != nullptr) core::Log::SetLevel(core::LogLevel::Debug);
+			Device.Initialise();
+			graph::RenderGraph graph;
+			core::Name offender;
+			REQUIRE(
+				graph::Build(graph::DefaultPbrDocument(), graph, offender) ==
+				graph::PipelineDocumentStatus::Ok
+			);
+			REQUIRE(Device.Render.SetPipeline(Pipeline, graph));
+			scene::RegisterSceneClasses();
+			Field = Store.CreateInstance(scene::FoliageFieldClass(), "Field");
+			Store.Set(Field, scene::Transform{});
+			Species = Store.CreateInstance(scene::FoliageSpeciesClass(), "Thing");
+			Store.SetParent(Species, Field);
+			auto &look = *Store.GetMutable<scene::FoliageSpecies>(Species);
+			look.WindStrength = look.WindFlutter = look.Translucency = look.AlphaCutoff = 0.0f;
+			look.CastShadow = false;
+		}
+
+		void Show(const core::Name &mesh, bool impostor) {
+			auto &look = *Store.GetMutable<scene::FoliageSpecies>(Species);
+			look.Meshes[0] = mesh;
+			look.ImpostorDistance = impostor ? 0.001f : -1.0f;
+		}
+
+		ImpostorLibrary &Library() {
+			const auto &library = RendererAccess::State(Device.Render)->Impostors;
+			REQUIRE(library != nullptr);
+			return *library;
+		}
+
+		// A plant whose sphere is `size` pixels wide round a place on the picture,
+		// seen from `azimuth` and `elevation` in its own frame.
+		scene::FoliageInstance Stand(
+			const test::FoliageShape &shape, float x, float y, float size, float azimuth, float elevation
+		) const {
+			constexpr float DEGREES = std::numbers::pi_v<float> / 180.0f;
+			const float away = 2.0f * Focal / size;
+			const core::Vector3 at{
+				(x - float(Target.Width) * 0.5f) / Focal * away,
+				(float(Target.Height) * 0.5f - y) / Focal * away,
+				-away
+			};
+			const auto basis = [](const core::Vector3 &forward) {
+				const core::Vector3 right = core::Vector3::YAxis.Cross(forward).Unit();
+				return core::CFrame::FromMatrix({}, right, forward.Cross(right));
+			};
+			const core::Vector3 seen{
+				std::cos(elevation * DEGREES) * std::cos(azimuth * DEGREES),
+				std::sin(elevation * DEGREES),
+				std::cos(elevation * DEGREES) * std::sin(azimuth * DEGREES)
+			};
+			core::CFrame frame = basis((-at).Unit()) * basis(seen).Inverse();
+			const float scale = 1.0f / shape.Radius;
+			frame.Position = at - frame.VectorToWorldSpace(shape.Centre * scale);
+			return scene::MakeFoliageInstance(frame, scale);
+		}
+
+		// The picture of some plants, as colour with coverage in alpha.
+		std::vector<uint8_t> Take(std::vector<scene::FoliageInstance> plants, uint32_t frames) {
+			REQUIRE(
+				scene::SetFoliageBatches(
+					Store, Field, scene::BatchFoliage(core::Name("Thing"), std::move(plants))
+				)
+			);
+			CollectFoliage(Store, Views);
+			View view;
+			view.World = 41;
+			view.WorldName = core::Name("impostor-picture-world");
+			view.Pipeline = Pipeline;
+			view.Target = &Target;
+			view.Camera.FieldOfViewRadians = 2.0f * std::atan(float(Target.Height) * 0.5f / Focal);
+			view.Camera.FarPlane = 20000.0f;
+			view.TransparentBackground = true;
+			view.OverrideLighting = true;
+			view.Lighting.Direct = {};
+			view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+			view.Lighting.RenderFeatures.Disable = scene::FeatureBit(scene::RenderFeature::AmbientOcclusion) |
+												   scene::FeatureBit(scene::RenderFeature::Shadows);
+			view.Foliage = Views;
+			for (uint32_t frame = 0; frame + 1 < frames; ++frame)
+				REQUIRE(Device.Render.Render({&view, 1}, Overlay, nullptr, false).Submitted);
+			const uint64_t token = RequestSceneCapture(Device.Render, SceneCaptureRequest{.ViewSlot = 0});
+			REQUIRE(Device.Render.Render({&view, 1}, Overlay, nullptr, true).Submitted);
+			auto taken = TakeSceneCapture(Device.Render, token);
+			REQUIRE(taken);
+			REQUIRE(taken->Pixels.size() == size_t(Target.Width) * Target.Height * 4);
+			return std::move(taken->Pixels);
+		}
+
+		// Draws the mesh on show until its impostor is accepted or refused, and says
+		// which. The answer comes a while after the last frame that worked on it.
+		bool Settle(const test::FoliageShape &shape) {
+			Sweep(shape, 16.0f);
+			const size_t before = Library().Ready() + Library().Refused(), ready = Library().Ready();
+			for (int frame = 0; frame < 400 && Library().Ready() + Library().Refused() == before; ++frame) {
+				Sweep(shape, 16.0f);
+				SDL_Delay(1);
+			}
+			REQUIRE(Library().Ready() + Library().Refused() == before + 1);
+			return Library().Ready() == ready + 1;
+		}
+
+		// Sixteen directions round at six heights, none of them a baked one.
+		std::vector<uint8_t> Sweep(const test::FoliageShape &shape, float size, float nudge = 0.0f) {
+			constexpr std::array<float, 6> HEIGHTS{-60.0f, -20.0f, 0.0f, 20.0f, 50.0f, 85.0f};
+			Target = SceneTarget(uint32_t(Pitch(size)) * COLUMNS, uint32_t(Pitch(size)) * ROWS);
+			std::vector<scene::FoliageInstance> plants;
+			for (int cell = 0; cell < COLUMNS * ROWS; ++cell) {
+				const auto [x, y] = Place(cell, size);
+				plants.push_back(Stand(
+					shape,
+					x + nudge,
+					y + nudge,
+					size,
+					float(cell % 16) * 22.5f + 7.0f,
+					HEIGHTS[size_t(cell / 16)]
+				));
+			}
+			return Take(std::move(plants), 2);
+		}
+
+		static float Pitch(float size) {
+			return size * 1.5f;
+		}
+
+		// The middle of a cell of the grid.
+		static std::array<float, 2> Place(int cell, float size) {
+			return {
+				(float(cell % COLUMNS) + 0.5f) * Pitch(size), (float(cell / COLUMNS) + 0.5f) * Pitch(size)
+			};
+		}
+	};
+
+	double ImpostorLuminance(const uint8_t *pixel) {
+		return (0.2126 * pixel[0] + 0.7152 * pixel[1] + 0.0722 * pixel[2]) / 255.0;
+	}
+
+	ImpostorScore
+	CompareImpostors(const std::vector<uint8_t> &mesh, const std::vector<uint8_t> &other, float size) {
+		const auto pitch = uint32_t(ImpostorStage::Pitch(size));
+		const uint32_t width = pitch * ImpostorStage::COLUMNS;
+		size_t shared = 0, joined = 0, blocks = 0;
+		std::array<size_t, 2> covered{};
+		std::array<double, 2> light{}, spread{};
+		ImpostorScore score;
+		for (int cell = 0; cell < ImpostorStage::COLUMNS * ImpostorStage::ROWS; ++cell) {
+			const auto [x, y] = ImpostorStage::Place(cell, size);
+			const auto left = uint32_t(x - float(pitch) * 0.5f), top = uint32_t(y - float(pitch) * 0.5f);
+			size_t cellShared = 0, cellJoined = 0;
+			for (uint32_t blockY = top; blockY < top + pitch; blockY += 4)
+				for (uint32_t blockX = left; blockX < left + pitch; blockX += 4) {
+					std::array<std::array<double, 3>, 2> sum{};
+					std::array<double, 2> first{}, second{};
+					size_t both = 0;
+					size_t either = 0;
+					for (uint32_t row = blockY; row < std::min(blockY + 4, top + pitch); ++row)
+						for (uint32_t column = blockX; column < std::min(blockX + 4, left + pitch);
+							 ++column) {
+							const size_t at = (size_t(row) * width + column) * 4;
+							const std::array<const uint8_t *, 2> pixels{&mesh[at], &other[at]};
+							std::array<bool, 2> there{};
+							for (size_t side = 0; side < 2; ++side) {
+								there[side] = pixels[side][3] > 127;
+								if (!there[side]) continue;
+								++covered[side];
+								light[side] += ImpostorLuminance(pixels[side]);
+								for (size_t channel = 0; channel < 3; ++channel)
+									sum[side][channel] += pixels[side][channel] / 255.0 / 16.0;
+							}
+							if (there[0] && there[1]) {
+								++both;
+								for (size_t side = 0; side < 2; ++side) {
+									const double value = ImpostorLuminance(pixels[side]);
+									first[side] += value, second[side] += value * value;
+								}
+							}
+							cellShared += there[0] && there[1] ? 1 : 0;
+							cellJoined += there[0] || there[1] ? 1 : 0;
+							either += there[0] || there[1] ? 1 : 0;
+						}
+					if (both == 16)
+						for (size_t side = 0; side < 2; ++side)
+							spread[side] += std::sqrt(
+								std::max(second[side] / 16.0 - first[side] * first[side] / 256.0, 0.0)
+							);
+					if (either == 0) continue;
+					++blocks;
+					for (size_t channel = 0; channel < 3; ++channel)
+						score.Colour += std::abs(sum[0][channel] - sum[1][channel]) / 3.0;
+				}
+			shared += cellShared, joined += cellJoined;
+			if (cellJoined > 0)
+				score.WorstOverlap = std::min(score.WorstOverlap, double(cellShared) / double(cellJoined));
+		}
+		REQUIRE(covered[0] > 0);
+		REQUIRE(covered[1] > 0);
+		score.Overlap = double(shared) / double(joined);
+		score.Colour /= double(blocks);
+		score.Area = double(covered[1]) / double(covered[0]);
+		score.Detail = spread[0] > 0.0 ? spread[1] / spread[0] : 1.0;
+		score.Brightness = light[1] / double(covered[1]) / (light[0] / double(covered[0]));
+		return score;
+	}
+
+	// How much a picture of still-standing plants changes as they turn by half a
+	// degree a frame, for `STEPS` frames.
+	std::vector<double>
+	ImpostorTurn(ImpostorStage &stage, const test::FoliageShape &shape, std::span<const float> sizes) {
+		constexpr int STEPS = 48;
+		constexpr std::array<float, 4> HEIGHTS{-20.0f, 5.0f, 20.0f, 50.0f};
+		constexpr uint32_t WIDTH = 400, CELL = 100;
+		stage.Target = SceneTarget(WIDTH, CELL * uint32_t(sizes.size()));
+		std::vector<double> change(sizes.size());
+		std::vector<uint8_t> before;
+		for (int step = 0; step <= STEPS; ++step) {
+			std::vector<scene::FoliageInstance> plants;
+			for (size_t size = 0; size < sizes.size(); ++size)
+				for (size_t height = 0; height < HEIGHTS.size(); ++height)
+					plants.push_back(stage.Stand(
+						shape,
+						(float(height) + 0.5f) * float(CELL),
+						(float(size) + 0.5f) * float(CELL),
+						sizes[size],
+						33.0f + float(step) * 0.5f,
+						HEIGHTS[height]
+					));
+			std::vector<uint8_t> now = stage.Take(std::move(plants), step == 0 ? 2 : 1);
+			if (!before.empty())
+				for (size_t size = 0; size < sizes.size(); ++size) {
+					const uint32_t top = uint32_t(size) * CELL;
+					for (uint32_t row = top; row < top + CELL; ++row)
+						for (uint32_t column = 0; column < WIDTH; ++column) {
+							const size_t at = (size_t(row) * WIDTH + column) * 4;
+							for (size_t channel = 0; channel < 3; ++channel) {
+								const int a = before[at + 3] > 127 ? before[at + channel] : 0;
+								const int b = now[at + 3] > 127 ? now[at + channel] : 0;
+								change[size] += std::abs(a - b) / 255.0;
+							}
+						}
+				}
+			before = std::move(now);
+		}
+		return change;
+	}
+
+	// Writes a picture where `IMPOSTOR_PICTURES` says, when it is set.
+	void KeepImpostor(const ImpostorStage &stage, const std::string &name, std::vector<uint8_t> pixels) {
+		const char *folder = std::getenv("IMPOSTOR_PICTURES");
+		if (folder == nullptr) return;
+		SDL_Surface *const surface = SDL_CreateSurfaceFrom(
+			int(stage.Target.Width),
+			int(stage.Target.Height),
+			SDL_PIXELFORMAT_RGBA32,
+			pixels.data(),
+			int(stage.Target.Width) * 4
+		);
+		REQUIRE(surface != nullptr);
+		SDL_SaveBMP(surface, (std::filesystem::path(folder) / (name + ".bmp")).string().c_str());
+		SDL_DestroySurface(surface);
+	}
+}
+
+TEST_CASE("an atlas covers every direction, and an eye is read from its matrix", "[render][impostor]") {
+	// Every tile looks along a unit way with its own right and up, and the tiles
+	// reach the zenith, the nadir and the four sides.
+	std::array<float, 6> reach{};
+	const std::array<glm::vec3, 6> ways{
+		{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
+	};
+	for (uint32_t row = 0; row < IMPOSTOR_VIEWS; ++row)
+		for (uint32_t column = 0; column < IMPOSTOR_VIEWS; ++column) {
+			const ImpostorAxes axes = ImpostorAxesAt({float(column), float(row)});
+			CHECK(std::abs(glm::length(axes.Direction) - 1.0f) < 1e-5f);
+			CHECK(glm::length(glm::cross(axes.Right, axes.Up) - axes.Direction) < 1e-5f);
+			for (size_t way = 0; way < ways.size(); ++way)
+				reach[way] = std::max(reach[way], glm::dot(ways[way], axes.Direction));
+		}
+	for (const float nearest : reach)
+		CHECK(nearest > 0.99f);
+
+	// A box's clip space holds the box from any side, near and far.
+	const ImpostorBox box{{4.0f, -2.0f, 1.0f}, {3.0f, 0.5f, 7.0f}};
+	for (const glm::vec2 place : {glm::vec2(0.0f), glm::vec2(7.5f), glm::vec2(3.0f, 11.0f)}) {
+		const glm::mat4 clip = ImpostorClip(box, ImpostorAxesAt(place));
+		for (const glm::vec3 &way : ways) {
+			const glm::vec4 at = clip * glm::vec4(box.Centre + way * box.Half, 1.0f);
+			CHECK(std::abs(at.x) <= 1.0001f);
+			CHECK(std::abs(at.y) <= 1.0001f);
+			CHECK(at.z >= -0.0001f);
+			CHECK(at.z <= 1.0001f);
+		}
+	}
+
+	const glm::vec3 from(120.0f, 35.0f, -60.0f), to(100.0f, 0.0f, 20.0f);
+	const glm::mat4 view = glm::lookAtRH(from, to, glm::vec3(0.0f, 1.0f, 0.0f));
+	const glm::vec4 eye = ImpostorEye(glm::perspectiveRH_ZO(1.0f, 1.7f, 0.1f, 5000.0f) * view);
+	INFO(eye.x << " " << eye.y << " " << eye.z);
+	CHECK(eye.w == 1.0f);
+	CHECK(glm::length(glm::vec3(eye) - from) < 0.05f);
+	const glm::vec4 sun = ImpostorEye(glm::orthoRH_ZO(-50.0f, 50.0f, -50.0f, 50.0f, 0.0f, 900.0f) * view);
+	CHECK(sun.w == 0.0f);
+	CHECK(glm::length(glm::vec3(sun) - glm::normalize(from - to)) < 1e-3f);
+}
+
+TEST_CASE("a check measures outline and colour apart", "[render][impostor]") {
+	// Eight pixels square, whose left half is covered. Colour is stored at half
+	// brightness with full coverage, as an atlas does.
+	constexpr uint32_t SIDE = 8;
+	const auto picture = [](uint32_t covered, uint8_t red) {
+		std::vector<uint8_t> pixels(size_t(SIDE) * SIDE * 4);
+		for (uint32_t pixel = 0; pixel < SIDE * SIDE; ++pixel)
+			if (pixel % SIDE < covered) pixels[pixel * 4] = red, pixels[pixel * 4 + 3] = 255;
+		return pixels;
+	};
+	const auto mesh = picture(4, 100);
+	const ImpostorMatch same = CompareImpostor(mesh, mesh, SIDE, SIDE);
+	CHECK(same.Outline == 1.0f);
+	CHECK(same.Worst == 1.0f);
+	CHECK(same.Colour == 0.0f);
+	CHECK(same.Shade == 0.0f);
+	CHECK(same.WorstShade == 0.0f);
+	CHECK(AcceptsImpostor(same));
+	CHECK(AcceptsImpostorShade(same));
+	// Half the outline missing says nothing good about either.
+	const ImpostorMatch thin = CompareImpostor(mesh, picture(2, 100), SIDE, SIDE);
+	CHECK(thin.Outline == 0.5f);
+	CHECK(thin.Shade == 0.5f);
+	CHECK_FALSE(AcceptsImpostor(thin));
+	CHECK_FALSE(AcceptsImpostorShade(thin));
+	// The same outline in another colour fails by colour alone.
+	const ImpostorMatch faded = CompareImpostor(mesh, picture(4, 10), SIDE, SIDE);
+	CHECK(faded.Outline == 1.0f);
+	CHECK(faded.Colour > 0.05f);
+	CHECK_FALSE(AcceptsImpostor(faded));
+	// Which a shadow does not show.
+	CHECK(faded.Shade == 0.0f);
+	CHECK(AcceptsImpostorShade(faded));
+	// Nor does it show twigs that moved by a pixel, of which there are as many.
+	const auto twigs = [&](uint32_t moved) {
+		std::vector<uint8_t> pixels(size_t(SIDE) * SIDE * 4);
+		for (uint32_t pixel = 0; pixel < SIDE * SIDE; ++pixel)
+			if (const uint32_t column = pixel % 4; column == moved || column == moved + 1)
+				pixels[pixel * 4] = 100, pixels[pixel * 4 + 3] = 255;
+		return pixels;
+	};
+	const ImpostorMatch shifted = CompareImpostor(twigs(0), twigs(1), SIDE, SIDE);
+	CHECK(shifted.Outline < 0.5f);
+	CHECK(shifted.Shade == 0.0f);
+	CHECK_FALSE(AcceptsImpostor(shifted));
+	CHECK(AcceptsImpostorShade(shifted));
+	// A picture is as good as its worst view: here a whole one beside a thin one
+	// that misses half.
+	const auto pair = [](uint32_t thinnest) {
+		std::vector<uint8_t> pixels(size_t(SIDE) * SIDE * 8);
+		for (uint32_t pixel = 0; pixel < SIDE * SIDE * 2; ++pixel)
+			if (pixel % (SIDE * 2) < SIDE + thinnest) pixels[pixel * 4] = 100, pixels[pixel * 4 + 3] = 255;
+		return pixels;
+	};
+	const ImpostorMatch uneven = CompareImpostor(pair(2), pair(1), SIDE * 2, SIDE);
+	CHECK(uneven.Outline == 0.9f);
+	CHECK(uneven.Worst == 0.5f);
+	CHECK(uneven.Shade == 0.1f);
+	CHECK(uneven.WorstShade == 0.5f);
+	CHECK_FALSE(AcceptsImpostor(uneven));
+	CHECK_FALSE(AcceptsImpostorShade(uneven));
+	// Nothing drawn is no match.
+	const ImpostorMatch nothing = CompareImpostor(picture(0, 0), picture(0, 0), SIDE, SIDE);
+	CHECK_FALSE(AcceptsImpostor(nothing));
+	CHECK_FALSE(AcceptsImpostorShade(nothing));
+}
+
+TEST_CASE(
+	"a mesh keeps an impostor that looks like it, and thin ones are refused", "[render][impostor][gpu]"
+) {
+	ImpostorStage stage;
+	struct Subject {
+		const char *Name;
+		test::FoliageShape Shape;
+		bool Accepted;
+		// What an accepted one has to reach: a crown is held to less than a solid.
+		double Overlap = 0.0, Slack = 0.0;
+	};
+	std::vector<Subject> subjects;
+	subjects.push_back({"leafy-tree", test::FoliageTreeShape(9), true, 0.85, 0.10});
+	subjects.push_back({"ring", test::FoliageRingShape(), true, 0.95, 0.07});
+	subjects.push_back({"crate", test::FoliageCrateShape(), true, 0.95, 0.07});
+	subjects.push_back({"bare-tree", test::FoliageTreeShape(0), false});
+	subjects.push_back({"tower", test::FoliageTowerShape(), false});
+	for (const Subject &subject : subjects)
+		REQUIRE(stage.Device.Render.AddMesh(core::Name(subject.Name), subject.Shape.Mesh));
+
+	constexpr std::array<float, 5> SIZES{64.0f, 48.0f, 32.0f, 16.0f, 8.0f};
+	constexpr std::array<float, 3> TURNED{64.0f, 48.0f, 32.0f};
+	for (const Subject &subject : subjects) {
+		stage.Focal = ImpostorStage::WIDE;
+		stage.Show(core::Name(subject.Name), true);
+		const bool accepted = stage.Settle(subject.Shape);
+		INFO(subject.Name);
+		CHECK(accepted == subject.Accepted);
+		if (!accepted) {
+			// It is drawn as it would be without impostors, and holds no memory.
+			const auto kept = stage.Sweep(subject.Shape, 32.0f);
+			stage.Show(core::Name(subject.Name), false);
+			CHECK(kept == stage.Sweep(subject.Shape, 32.0f));
+			CHECK(stage.Library().Held() == stage.Library().Ready());
+			continue;
+		}
+		for (const bool flat : {false, true})
+			for (const float size : SIZES) {
+				stage.Focal = flat ? ImpostorStage::FLAT : ImpostorStage::WIDE;
+				stage.Show(core::Name(subject.Name), false);
+				const auto mesh = stage.Sweep(subject.Shape, size);
+				stage.Show(core::Name(subject.Name), true);
+				const auto drawn = stage.Sweep(subject.Shape, size);
+				const std::string label = std::format("{}-{}-{}", flat ? "flat" : "wide", subject.Name, size);
+				KeepImpostor(stage, label + "-mesh", mesh);
+				KeepImpostor(stage, label + "-impostor", drawn);
+				const ImpostorScore score = CompareImpostors(mesh, drawn, size);
+				const std::string line = std::format(
+					"{}: overlap {:.3f}, worst {:.3f}, colour {:.4f}, area {:.3f}, brightness {:.3f}, "
+					"detail {:.3f}",
+					label,
+					score.Overlap,
+					score.WorstOverlap,
+					score.Colour,
+					score.Area,
+					score.Brightness,
+					score.Detail
+				);
+				INFO(line);
+				if (std::getenv("IMPOSTOR_PICTURES") != nullptr) std::puts(line.c_str());
+				// The square must be what was drawn.
+				CHECK(mesh != drawn);
+				if (size >= 32.0f) CHECK(score.Overlap >= subject.Overlap);
+				CHECK(score.Colour <= 0.06);
+				CHECK(std::abs(score.Area - 1.0) <= subject.Slack);
+				CHECK(std::abs(score.Brightness - 1.0) <= subject.Slack);
+			}
+		// Turning past one, its picture may not crawl much more than the mesh's. A
+		// crate's own hardly does, its faces being plain.
+		stage.Focal = ImpostorStage::WIDE;
+		stage.Show(core::Name(subject.Name), false);
+		const auto mesh = ImpostorTurn(stage, subject.Shape, TURNED);
+		stage.Show(core::Name(subject.Name), true);
+		const auto drawn = ImpostorTurn(stage, subject.Shape, TURNED);
+		for (size_t size = 0; size < TURNED.size(); ++size) {
+			INFO("turning at " << TURNED[size] << " px: " << drawn[size] / mesh[size]);
+			if (std::getenv("IMPOSTOR_PICTURES") != nullptr)
+				std::printf(
+					"%s turning at %.0f px: %.2f\n", subject.Name, TURNED[size], drawn[size] / mesh[size]
+				);
+			CHECK(drawn[size] <= 1.5 * mesh[size]);
+		}
+	}
+	CHECK(stage.Library().Ready() == 3);
+	CHECK(stage.Library().Refused() == 2);
+}
+
+TEST_CASE("a heavy mesh is baked a few views a frame and looks the same", "[render][impostor][gpu]") {
+	CHECK(ImpostorViewsAFrame(0, IMPOSTOR_VIEWS) == IMPOSTOR_VIEWS);
+	CHECK(ImpostorViewsAFrame(1'000, IMPOSTOR_VIEWS) == IMPOSTOR_VIEWS);
+	CHECK(ImpostorViewsAFrame(1'000, 3) == 3);
+	CHECK(ImpostorViewsAFrame(IMPOSTOR_FRAME_TRIANGLES / 5, IMPOSTOR_VIEWS) == 5);
+	CHECK(ImpostorViewsAFrame(IMPOSTOR_FRAME_TRIANGLES * 40, IMPOSTOR_VIEWS) == 1);
+
+	// The heavy one is the light one drawn over itself many times, so their pictures
+	// have to be the same to the bit.
+	ImpostorStage stage;
+	const test::FoliageShape light = test::FoliageRingShape();
+	test::FoliageShape heavy = light;
+	const auto indices = light.Mesh.Indices;
+	heavy.Mesh.Submeshes.clear();
+	while (heavy.Mesh.Indices.size() / 3 < IMPOSTOR_FRAME_TRIANGLES / 7)
+		heavy.Mesh.Indices.insert(heavy.Mesh.Indices.end(), indices.begin(), indices.end());
+	std::array<std::vector<uint8_t>, 2> pictures;
+	std::array<uint32_t, 2> frames{};
+	for (size_t which = 0; which < 2; ++which) {
+		const test::FoliageShape &shape = which == 0 ? light : heavy;
+		const core::Name name(which == 0 ? "light-ring" : "heavy-ring");
+		REQUIRE(stage.Device.Render.AddMesh(name, shape.Mesh));
+		stage.Show(name, true);
+		const size_t before = which;
+		uint64_t most = 0;
+		stage.Sweep(shape, 16.0f);
+		for (int tries = 0; tries < 600 && stage.Library().Ready() == before; ++tries) {
+			stage.Sweep(shape, 16.0f);
+			most = std::max(most, stage.Library().WorkTriangles());
+			++frames[which];
+			SDL_Delay(1);
+		}
+		REQUIRE(stage.Library().Ready() == before + 1);
+		CHECK(most > 0);
+		CHECK(most <= IMPOSTOR_FRAME_TRIANGLES);
+		pictures[which] = stage.Sweep(shape, 48.0f);
+	}
+	CHECK(frames[1] > frames[0]);
+	CHECK(pictures[0] == pictures[1]);
+}

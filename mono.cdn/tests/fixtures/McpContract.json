@@ -567,6 +567,12 @@
       "name": "AGENTS.md (engine/input)",
       "uri": "atomic://agents/engine/input"
     },
+    "atomic://agents/engine/inputactions": {
+      "description": "The invariants specific to engine/inputactions. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/inputactions)",
+      "uri": "atomic://agents/engine/inputactions"
+    },
     "atomic://agents/engine/msl": {
       "description": "The invariants specific to engine/msl. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
@@ -669,11 +675,23 @@
       "name": "AGENTS.md (engine/ui)",
       "uri": "atomic://agents/engine/ui"
     },
+    "atomic://agents/engine/vegetation": {
+      "description": "The invariants specific to engine/vegetation. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/vegetation)",
+      "uri": "atomic://agents/engine/vegetation"
+    },
     "atomic://agents/engine/videocodec": {
       "description": "The invariants specific to engine/videocodec. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
       "name": "AGENTS.md (engine/videocodec)",
       "uri": "atomic://agents/engine/videocodec"
+    },
+    "atomic://agents/engine/water": {
+      "description": "The invariants specific to engine/water. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (engine/water)",
+      "uri": "atomic://agents/engine/water"
     },
     "atomic://agents/engine/weather": {
       "description": "The invariants specific to engine/weather. AGENTS.md rule: read this before changing anything in it.",

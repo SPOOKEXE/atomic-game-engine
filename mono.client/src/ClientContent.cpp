@@ -1,10 +1,12 @@
 #include "ContentSequence.hpp"
 #include "FrameObservation.hpp"
 
-#include <engine/assets/Animation.hpp>
+#include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/ContentForm.hpp>
+#include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/assets/Resample.hpp>
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
@@ -18,6 +20,7 @@
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/presentation/Animation.hpp>
 #include <engine/render/resources/AutomaticMeshLod.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/cameras/RenderCameras.hpp>
@@ -28,6 +31,7 @@
 #include <engine/script/MeshSource.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <client/Client.hpp>
 #include <client/ContentDemand.hpp>
 #include <filesystem>
@@ -100,11 +104,34 @@ namespace client {
 				PumpContent(*copy->Content, std::span(&copy->World, 1));
 	}
 
+	engine::assets::DeliveryProfile Client::ChosenContentProfile() const {
+		if (Settings.ContentProfile == "auto") {
+#if defined(__ANDROID__) || (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+			return engine::assets::DeliveryProfile::Mobile;
+#else
+			return engine::assets::DeliveryProfile::Desktop;
+#endif
+		}
+		if (const auto profile = engine::assets::DeliveryProfileOf(Settings.ContentProfile)) return *profile;
+		ENGINE_WARN("content: '{}' is no content profile, so plain assets are used", Settings.ContentProfile);
+		return engine::assets::DeliveryProfile::Base;
+	}
+
+	void Client::BuildPackagedClient(ContentSession &content) {
+		engine::delivery::DeliverySettings settings;
+		settings.Profile = ChosenContentProfile();
+		settings.Packaged = engine::assets::PackagedRoot();
+		InstallContentClient(content, engine::delivery::MakeAssetClient(settings));
+		content.PackagedOnly = true;
+	}
+
 	bool Client::BuildContentClient(ContentSession &content) {
 		engine::delivery::DeliverySettings settings;
 		settings.CachePath = Settings.ContentCache;
 		settings.AllowedHosts = Settings.ContentAllowedHosts;
 		settings.StreamVideos = true;
+		settings.Profile = ChosenContentProfile();
+		settings.Packaged = engine::assets::PackagedRoot();
 		// **A key pinned here is kept and a server's is only ever a fallback.** A
 		// pinned client refuses rather than downgrades, which is the same position
 		// `ConnectorSettings::ServerIdentity` takes one module along. The
@@ -144,7 +171,18 @@ namespace client {
 			built->UseGrant(content.Grant);
 		}
 
+		InstallContentClient(content, std::move(built));
+		ENGINE_INFO(
+			"content: {} source(s), first is '{}'", settings.Usable().size(), settings.Usable().front().Name
+		);
+		return true;
+	}
+
+	void Client::InstallContentClient(
+		ContentSession &content, std::unique_ptr<engine::delivery::AssetClient> built
+	) {
 		content.Client = std::move(built);
+		content.PackagedOnly = false;
 		content.Procedural = std::make_unique<ProceduralContent>();
 
 		// **Everything asked for is asked for again.** A rebuilt client holds none
@@ -157,13 +195,9 @@ namespace client {
 		content.Issued.clear();
 		content.Asked.clear();
 		content.ScannedAtRevision.clear();
+		content.GraphScannedAtRevision.clear();
 		for (auto &[world, view] : content.Cells)
 			view->Streamer.ForgetFetches();
-
-		ENGINE_INFO(
-			"content: {} source(s), first is '{}'", settings.Usable().size(), settings.Usable().front().Name
-		);
-		return true;
 	}
 
 	void Client::EachContentSession(const std::function<void(ContentSession &)> &visit) {
@@ -277,6 +311,7 @@ namespace client {
 	}
 
 	void Client::PumpContent(ContentSession &content, std::span<const engine::world::WorldId> worlds) {
+		if (!content.Client) BuildPackagedClient(content);
 		std::vector<engine::world::WorldId> addedWorlds;
 		for (const auto world : worlds) {
 			const auto owner = Universe_->NameOf(world);
@@ -324,8 +359,10 @@ namespace client {
 		}
 		if (!addedWorlds.empty()) {
 			// New worlds request their own missing names without replaying existing worlds.
-			for (const auto world : addedWorlds)
+			for (const auto world : addedWorlds) {
 				content.ScannedAtRevision.erase(world.Index);
+				content.GraphScannedAtRevision.erase(world.Index);
+			}
 			if (content.Requested) OfferPublishedContent(content, addedWorlds);
 			if (content.Client) {
 				const auto keepPending = [&](engine::delivery::RequestId id) {
@@ -342,14 +379,6 @@ namespace client {
 			}
 		}
 		StreamCells(content, worlds);
-		if (!content.Client) {
-			// No origin to fetch from, but script-authored graphs still need the image
-			// slots that name them; the scan records only graph references here.
-			RequestWantedContent(content, worlds);
-			RefreshImageGraphs(content, worlds);
-			return;
-		}
-
 		// **Named in pieces rather than as one bar, because "content costs
 		// 3 seconds" is not an answer.** The three things under here are a
 		// delivery client resolving and verifying bundles, a demand scan over
@@ -385,14 +414,16 @@ namespace client {
 
 		// Transform and clock updates leave the content-reference revision unchanged.
 
-		if (content.Requested) {
+		// Without a source there is no catalogue to wait for. What is not packaged
+		// fails at once, and is asked for again when a source is named.
+		if (content.Requested || content.PackagedOnly) {
 			ENGINE_PROFILE_CAT("content.demand", engine::core::ProfileCategory::Assets);
 			{
 				ENGINE_PROFILE_CAT("content.demand.references", engine::core::ProfileCategory::Assets);
 				RequestWantedContent(content, worlds);
 			}
 		} else
-			RecordGraphReferences(content, worlds);
+			RequestOriginFreeContent(content, worlds);
 
 		{
 			// Apply completions between frames, outside render passes.
@@ -409,12 +440,14 @@ namespace client {
 		// admitted.
 
 		ENGINE_PROFILE_CAT("content.intake", engine::core::ProfileCategory::Assets);
-		content.Procedural->BeginFrame();
-		for (const engine::world::WorldId id : worlds)
-			Universe_->Enter(id, [&](engine::ecs::Store &store) {
-				content.Procedural->PumpWorld(store, *content.Client, ContentBudget);
-			});
-		content.Procedural->EndFrame(*content.Client);
+		if (!content.PackagedOnly) {
+			content.Procedural->BeginFrame();
+			for (const engine::world::WorldId id : worlds)
+				Universe_->Enter(id, [&](engine::ecs::Store &store) {
+					content.Procedural->PumpWorld(store, *content.Client, ContentBudget);
+				});
+			content.Procedural->EndFrame(*content.Client);
+		}
 
 		size_t kept = 0;
 		for (const engine::delivery::RequestId id : content.Pending) {
@@ -501,9 +534,18 @@ namespace client {
 					ContentMeshes++;
 					// Newly admitted submesh references must join the next ECS demand scan.
 					content.ScannedAtRevision.clear();
+					content.GraphScannedAtRevision.clear();
 
+					// **A level the publisher already cooked is fetched, not
+					// built.** It arrives through this same branch under the name
+					// an automatic ladder looks for.
+					const auto cooked = [&](const engine::core::Name &level) {
+						if (!content.Client->Knows(level.Text())) return false;
+						RequestAsset(content, level);
+						return true;
+					};
 					const auto generated =
-						engine::render::BuildAutomaticMeshLods(*Universe_, worlds, name, mesh);
+						engine::render::BuildAutomaticMeshLods(*Universe_, worlds, name, mesh, cooked);
 					if (engine::render::PublishAutomaticMeshLods(
 							*Universe_, Renderer, content.Owners, generated
 						) > 0) {
@@ -554,7 +596,8 @@ namespace client {
 					// client and a server disagreeing about where a player is
 					// standing.
 					engine::scene::CollisionShapes arrived;
-					{
+					// Nothing collides with a level of detail.
+					if (engine::assets::IsAuthored(asset->Name)) {
 						ENGINE_PROFILE_CAT("mesh collision", engine::core::ProfileCategory::Assets);
 						engine::game::AddCollisionShapes(arrived, name, mesh);
 					}
@@ -699,6 +742,13 @@ namespace client {
 					ENGINE_WARN("content: {} is not a cooked shader this engine reads", asset->Name);
 					continue;
 				}
+				// A material graph's bake serves the shaders its text still matches.
+				if (shader.ShaderAbi == engine::render::BAKED_SURFACE_ABI) {
+					for (const auto owner : content.Owners)
+						if (const auto error = Shaders.InstallBaked(name, shader, owner))
+							ENGINE_WARN("content: baked shaders {} refused: {}", asset->Name, *error);
+					continue;
+				}
 				// Material names select the declared material variant, never collection order.
 				for (const auto owner : content.Owners) {
 					if (const auto error = Shaders.InstallCooked(name, shader, "material", owner))
@@ -735,8 +785,8 @@ namespace client {
 					ContentTextures++;
 					continue;
 				}
-				engine::assets::AnimationData animation;
-				if (!engine::assets::Animation::Read(reader, animation)) {
+				engine::assets::PlayableClip animation;
+				if (!engine::assets::PlayableClip::Read(reader, animation)) {
 					ENGINE_WARN("content: {} is not an animation this engine reads", asset->Name);
 					continue;
 				}
@@ -803,7 +853,9 @@ namespace client {
 				ContentVideos++;
 			}
 		}
-		RefreshImageGraphs(content, worlds);
+		if (content.GraphPacing.Due(FramesDrawn, std::chrono::steady_clock::now())) {
+			RefreshImageGraphs(content, worlds);
+		}
 		content.Pending.resize(kept);
 
 		// Appended after the walk, never during it. See `RequestTexture`.
@@ -859,7 +911,7 @@ namespace client {
 		std::vector<engine::core::Name> meshes;
 		for (const engine::assets::AssetEntry *entry : catalogue->OfKind(engine::assets::AssetKind::Mesh)) {
 			if (entry != nullptr && engine::assets::IsRuntimeReadable(entry->Name) &&
-				allowed.AllowsName(entry->Name)) {
+				allowed.AllowsName(entry->Name) && engine::assets::IsAuthored(entry->Name)) {
 				meshes.emplace_back(entry->Name);
 			}
 		}
@@ -906,9 +958,10 @@ namespace client {
 		return changed;
 	}
 
-	void
-	Client::RecordGraphReferences(ContentSession &content, std::span<const engine::world::WorldId> worlds) {
-		ENGINE_PROFILE_CAT("content.graph-references", engine::core::ProfileCategory::Images);
+	void Client::RequestOriginFreeContent(
+		ContentSession &content, std::span<const engine::world::WorldId> worlds
+	) {
+		ENGINE_PROFILE_CAT("content.origin-free", engine::core::ProfileCategory::Assets);
 		std::vector<engine::core::Name> wanted;
 		for (const engine::world::WorldId world : worlds) {
 			if (!world.IsValid()) continue;
@@ -925,9 +978,11 @@ namespace client {
 			});
 			if (!changed) continue;
 			content.GraphReferences[owner.Id()].clear();
-			// Only references: a plain asset name waits for the catalogue.
+			// Every other name waits for the catalogue.
 			for (const engine::core::Name &name : wanted)
-				if (engine::imagegraph::IsReference(name.Text())) RequestAsset(content, name, owner);
+				if (engine::imagegraph::IsReference(name.Text()) ||
+					engine::assets::IsPackagedName(name.Text()))
+					RequestAsset(content, name, owner);
 		}
 	}
 

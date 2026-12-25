@@ -38,6 +38,7 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/gui/Event.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/CharacterState.hpp>
 #include <engine/scene/streaming/StreamingEventCursor.hpp>
@@ -47,12 +48,15 @@
 #include <engine/script/DataLifecycleBridge.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
+#include <engine/script/HttpRequestBridge.hpp>
+#include <engine/script/InputActionSignals.hpp>
 #include <engine/script/Language.hpp>
 #include <engine/script/RemoteEvent.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Teleport.hpp>
 #include <engine/script/TeleportRequest.hpp>
 #include <engine/script/Vocabulary.hpp>
+#include <engine/script/WebSocketBridge.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <cstddef>
@@ -145,6 +149,8 @@ namespace engine::script {
 		Audio = 1u << 5,
 		StudioDebug = 1u << 6,
 		PluginHost = 1u << 7,
+		// Playing the game through the player's own input. See `AutomationService.hpp`.
+		Automation = 1u << 8,
 
 		// Ask `RuntimeLimits` to derive the profile. This bit is never present in
 		// the effective set exposed by a runtime.
@@ -187,6 +193,8 @@ namespace engine::script {
 			return "studio-debug";
 		case ScriptCapabilities::PluginHost:
 			return "plugin-host";
+		case ScriptCapabilities::Automation:
+			return "automation";
 		case ScriptCapabilities::None:
 			return "none";
 		case ScriptCapabilities::Automatic:
@@ -204,6 +212,11 @@ namespace engine::script {
 			ScriptCapabilities::World | ScriptCapabilities::Input | ScriptCapabilities::Audio;
 		if (role.Server || role.Client) {
 			granted |= ScriptCapabilities::Teleport;
+		}
+		// A game's own client scripts. A plugin works beside the editor's input, and a
+		// server has no player to be.
+		if (role.Client && origin == ScriptOrigin::Game) {
+			granted |= ScriptCapabilities::Automation;
 		}
 		if (role.Server) {
 			granted |= ScriptCapabilities::Messaging;
@@ -243,6 +256,7 @@ namespace engine::script {
 	};
 
 	struct NodeGraphHost;
+	class BreakpointHost;
 
 	// What bounds a script, and what a host may change about it.
 	//
@@ -265,6 +279,12 @@ namespace engine::script {
 		std::shared_ptr<const NodeGraphHost> NodeGraphs{};
 		// Host-bound typed GPU work. Empty on hosts without a renderer.
 		ComputeBridgeFactory Compute{};
+		// Opens sockets for `WebSocketService`, within what the host allows. Empty
+		// on a host that allows none and in every replay, and unused unless `Role`
+		// is a server alone.
+		WebSocketBridgeFactory WebSockets{};
+		// Makes `HttpService`'s requests, under the same rule.
+		HttpRequestBridgeFactory HttpRequests{};
 		// The most memory one VM may hold, in bytes.
 		//
 		// Allocation past this fails inside the VM, which surfaces as an
@@ -1137,6 +1157,22 @@ namespace engine::script {
 			return Breakpoints;
 		}
 
+		// Ends every open measurement and hands the debugger over, so what it saw
+		// can be read after this runtime is gone. The runtime keeps an empty one
+		// and never breaks again.
+		//
+		// @since v0.28
+		virtual Debugger TakeDebugger();
+
+		// Gives `BreakpointService` here an editor's list and runs to work on,
+		// beside this runtime's own. For a plugin's runtime.
+		//
+		// @param host Borrowed, and null to take it back. Must outlive its use.
+		// @since v0.28
+		void SetBreakpointHost(BreakpointHost *host) {
+			BreakHost = host;
+		}
+
 		// Returns the typed compute endpoint bound to this VM and storage incarnation.
 		const std::shared_ptr<ComputeBridge> &ComputeEndpoint() const {
 			return Compute;
@@ -1250,6 +1286,9 @@ namespace engine::script {
 		// The next `scene::AffordanceInteractionLog` sequence this runtime has
 		// not delivered. Starts at the log's end when the runtime is made.
 		uint64_t AffordanceInteractionCursor = 1;
+		// The next vegetation event this runtime has not delivered. Starts at the
+		// log's end when the runtime is made.
+		uint64_t VegetationEventCursor = 1;
 		// The next `TextChatState::Log` sequence this runtime has not
 		// delivered. Starts at the log's end when the runtime is made.
 		uint64_t TextChatCursor = 1;
@@ -1262,6 +1301,8 @@ namespace engine::script {
 		// The next `scene::AnimationEvents` sequence this runtime has not
 		// delivered. The log holds one tick, so a new runtime sees at most that.
 		uint64_t AnimationEventCursor = 0;
+		// How far this runtime has heard the world's named input actions.
+		InputActionCursor InputCursor;
 		// The next `scene::CharacterChanges` sequence this runtime has not
 		// delivered. Starts at the log's end when the runtime is made.
 		uint64_t CharacterCursor = 1;
@@ -1282,11 +1323,16 @@ namespace engine::script {
 		// What this runtime has heard of the world's tags. Starts at now when
 		// the runtime is made.
 		scene::TagCursor TagChangeCursor;
+		// What this runtime has heard of painted surface masks.
+		scene::MaskCursor MaskChangeCursor;
 		// True until a world swap makes this runtime's state non-discardable.
 		bool WorldSwapDiscardable = true;
 
 		// Where execution should be reported from. Read through `Debug`.
 		Debugger Breakpoints;
+
+		// The editor `BreakpointService` speaks for, or null.
+		BreakpointHost *BreakHost = nullptr;
 
 		// What `MirrorSourcePrograms` remembered, for the beat to hand back.
 		//

@@ -122,7 +122,8 @@ Windows, Engine, Localization opens the active world's tables as a grid of
 messages by locales. Empty cells are red, and each locale's heading counts what
 is translated. Every edit is one undo step.
 
-- Capture label text adds a row for each label the table does not have yet.
+- Capture label text adds a row for each label the table does not have yet, and for the
+  display names and categories in the project's [input action maps](INPUT_ACTIONS.md).
 - Import CSV replaces the table. Export CSV writes it.
 - Preview sets the language of the focused viewport. In Play it is that client's
   language, so a script that changes it moves the picker too.

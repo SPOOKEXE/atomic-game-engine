@@ -29,6 +29,7 @@
 // this editor already use. Keeping a text field beside a browser would be two
 // places to say the same thing.
 
+#include "AssetImport.hpp"
 #include "AssetPublication.hpp"
 #include "EditorState.hpp"
 #include "StreamedWorlds.hpp"
@@ -36,12 +37,14 @@
 #include <engine/assets/AssetKind.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Shader.hpp>
 #include <engine/assets/Texture.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/game/CollisionContent.hpp>
 #include <engine/render/Renderer.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
+#include <engine/render/resources/ShaderBake.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -67,6 +70,16 @@
 namespace studio {
 
 	namespace {
+		// Keeps the next item on this line when `label` and its box fit there, and
+		// starts another line when they do not: the panel docks narrow.
+		void SameLineIfRoom(const char *label, bool checkbox = false) {
+			const ImGuiStyle &style = ImGui::GetStyle();
+			const float box =
+				checkbox ? ImGui::GetFrameHeight() + style.ItemInnerSpacing.x : style.FramePadding.x * 2.0f;
+			ImGui::SameLine();
+			if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(label).x + box) ImGui::NewLine();
+		}
+
 		// Seconds since the Unix epoch, for the log.
 		//
 		// Read here and passed down, because `cdn::LocalStore` holds no notion of
@@ -142,7 +155,10 @@ namespace studio {
 			if (narrow) {
 				flags |= ImGuiTableFlags_ScrollX;
 			}
-			const ImVec2 outer(0.0f, footer ? -ImGui::GetFrameHeightWithSpacing() : 0.0f);
+			// The rest of the panel, but never under a few rows: a short dock scrolls.
+			const float rest =
+				ImGui::GetContentRegionAvail().y - (footer ? ImGui::GetFrameHeightWithSpacing() : 0.0f);
+			const ImVec2 outer(0.0f, std::max(rest, engine::ui::Scaled(160.0f)));
 			return ImGui::BeginTable(id, columns, flags, outer, narrow ? minimum : 0.0f);
 		}
 
@@ -188,11 +204,11 @@ namespace studio {
 			AssetRootText = paths.Root.string();
 		}
 		ImGui::TextUnformatted(AssetRootText.c_str());
-		ImGui::SameLine();
+		SameLineIfRoom("Refresh");
 		if (ImGui::SmallButton("Refresh")) {
 			RefreshStoreContents();
 		}
-		ImGui::SameLine();
+		SameLineIfRoom("Configure CDN");
 		if (ImGui::SmallButton("Configure CDN")) {
 			ShowCdn = true;
 			ImGui::SetWindowFocus("CDN");
@@ -215,9 +231,10 @@ namespace studio {
 			ImGui::OpenPopup(ADD_FOLDER);
 		}
 
-		ImGui::SameLine();
+		const char *const drop = "or drop files and folders onto the window";
+		SameLineIfRoom(drop);
 		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-		ImGui::TextUnformatted("or drop files and folders onto the window");
+		ImGui::TextUnformatted(drop);
 		ImGui::PopStyleColor();
 
 		// **No extension filter.** A content store takes whatever somebody has -
@@ -230,6 +247,8 @@ namespace studio {
 		if (engine::ui::FolderPrompt(ADD_FOLDER, AssetBrowsePath, "Import all")) {
 			ImportAssetPath(AssetBrowsePath);
 		}
+
+		DrawAssetImport();
 
 		if (!AssetStatus.empty()) {
 			ImGui::TextWrapped("%s", AssetStatus.c_str());
@@ -449,192 +468,211 @@ namespace studio {
 		}
 	}
 
-	bool Editor::BakeRawAsset(const std::string &relative, std::string &baked) {
-		const engine::assets::LocalPaths paths = engine::assets::DefaultLocalPaths();
-
-		// **One source, through the whole baker.** `assetc::Settings::Only`
-		// filters the walk rather than skipping it, so a material picked here
-		// gets its colour map rewritten through `BakedName` exactly as a
-		// whole-tree bake would - two spellings of that rule is a material that
-		// resolves to nothing on a machine nobody tested.
-		assetc::Settings settings;
-		settings.Input = paths.Raw;
-		settings.Output = paths.Baked;
-		settings.Only = relative;
-
-		// **A unit box, matching `contentimport` exactly.** The two bake into the
-		// same store and a mesh has to behave the same whichever produced it -
-		// one baked at authored scale would draw at a different size and, worse,
-		// be culled against a `Bounds` ten times too small. `contentimport`
-		// carries the whole argument.
-		settings.ModelSize = 1.0f;
-
-		// **The log, for the same reason `contentimport` passes it**: `raw/` is
-		// flat, so a model's `tex/skin.png` cannot be followed through the folder
-		// and only the import record still knows where the two came from. A bake
-		// without this produces a mesh whose sheets nothing can fetch.
-		settings.ResolveTexture = engine::assets::StoreTextureResolver(paths);
-
-		std::string failure;
-		const assetc::Report report = assetc::Bake(settings, failure);
-		if (!failure.empty() || report.Assets.empty()) {
-			AssetStatus = failure.empty() ? "nothing to bake" : failure;
-			ENGINE_WARN("assets: bake {}: {}", relative, AssetStatus);
-			return false;
-		}
-
-		const assetc::Baked &one = report.Assets.front();
-		if (!one.Failure.empty()) {
-			AssetStatus = one.Failure;
-			ENGINE_WARN("assets: bake {}: {}", relative, one.Failure);
-			return false;
-		}
-
-		baked = one.Output;
-
-		// **Registered into this editor's own renderer immediately.** The point
-		// of baking on demand is that the thing appears now; waiting for a
-		// publish would make the picker's whole reason for existing a four-minute
-		// round trip. What a publish is still needed for is a *client* - nothing
-		// outside this process can fetch an asset no manifest names, and the tab
-		// says so.
-		RegisterBakedAsset(paths.Baked / baked, baked);
-
-		AssetStatus = "baked " + baked + " - publish to share it";
-		ENGINE_INFO("assets: {}", AssetStatus);
-
-		// The picker lists the manifest, and this file is not in one yet. Its
-		// row appears under Published after the next publish.
-		return true;
+	uint64_t Editor::CookRawAssets(std::vector<std::string> sources) {
+		AssetImportRequest request;
+		request.Sources = std::move(sources);
+		request.Profiles = Content.CookProfiles;
+		request.MeshLods = Content.CookMeshLods;
+		return State->Imports.Start(std::move(request));
 	}
 
-	bool Editor::LoadRawAsset(const std::filesystem::path &folder, const std::string &relative) {
-		// **The tree is the truth here, so no resolver is passed.** A model in a
-		// raw folder still sits beside its `tex/` directory - the flattening
-		// that made `engine::assets::StoreTextureResolver` necessary is what `ImportFile`
-		// does, and nothing has imported this.
-		assetc::Settings settings;
-		settings.Input = folder;
-		settings.Only = relative;
-
-		// **A unit box, matching `contentimport` and `BakeRawAsset` exactly.**
-		// The three feed one renderer and a mesh has to be the same size
-		// whichever produced it - one baked at authored scale would draw
-		// differently and be culled against the wrong bounds.
-		settings.ModelSize = 1.0f;
-
-		// **Empty output is the memory-only case**, which is the default and
-		// the reason this exists: looking at somebody's art folder must not
-		// write a baked copy of it anywhere.
-		const engine::assets::LocalPaths paths = engine::assets::DefaultLocalPaths();
-		if (!Content.MemoryOnly) {
-			settings.Output = paths.Baked;
-		}
-
-		std::string failure;
-		const assetc::Report report = assetc::Bake(settings, failure);
-		if (!failure.empty() || report.Assets.empty()) {
-			AssetStatus = failure.empty() ? "nothing to bake" : failure;
-			ENGINE_WARN("assets: raw bake {}: {}", relative, AssetStatus);
-			return false;
-		}
-
-		const assetc::Baked &one = report.Assets.front();
-		if (!one.Failure.empty()) {
-			AssetStatus = one.Failure;
-			ENGINE_WARN("assets: raw bake {}: {}", relative, one.Failure);
-			return false;
-		}
-
-		if (Content.MemoryOnly) {
-			RegisterBakedAsset(one.Payload, one.Output);
-			AssetStatus = "loaded " + one.Output + " - in this editor only, nothing was written";
-		} else {
-			RegisterBakedAsset(paths.Baked / one.Output, one.Output);
-			AssetStatus = "baked " + one.Output + " into the store - publish to share it";
-		}
-
-		ENGINE_INFO("assets: {}", AssetStatus);
-		return true;
+	void Editor::LoadRawAssets(const std::filesystem::path &folder, std::vector<std::string> sources) {
+		AssetImportRequest request;
+		request.Folder = folder;
+		request.Sources = std::move(sources);
+		request.MemoryOnly = Content.MemoryOnly;
+		request.Profiles = Content.CookProfiles;
+		request.MeshLods = Content.CookMeshLods;
+		(void)State->Imports.Start(std::move(request));
 	}
 
-	void Editor::RegisterBakedAsset(const std::filesystem::path &path, const std::string &name) {
-		std::ifstream file(path, std::ios::binary);
-		if (!file) {
+	void Editor::PumpAssetImports() {
+		if (!State->Imports.Busy()) return;
+		ENGINE_PROFILE_CAT("content.import", engine::core::ProfileCategory::Assets);
+		// Uploading is the only part of an import a frame pays for. One texture
+		// of this size at 2048 with its levels is about 22 MB, so this is one
+		// such texture or many small ones a frame.
+		constexpr size_t FRAME_BYTES = 16u * 1024 * 1024;
+		if (!State->Imports.Poll(FRAME_BYTES, [this](ReadyAsset &asset) { RegisterReadyAsset(asset); }))
 			return;
-		}
-		const std::vector<char> raw((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-		if (raw.empty()) {
-			return;
-		}
 
-		RegisterBakedAsset({reinterpret_cast<const std::byte *>(raw.data()), raw.size()}, name);
+		const AssetImportResult &result = *State->Imports.Last();
+		AssetStatus = Summary(result);
+		if (result.Stage == AssetImportStage::Done && result.Loaded > 0) {
+			AssetStatus += Content.MemoryOnly && result.Report.Written + result.Report.Unchanged == 0
+							   ? " - in this editor only, nothing was written"
+							   : " - publish to share";
+		}
+		if (result.Stage == AssetImportStage::Failed || result.Report.Failures > 0)
+			ENGINE_WARN("assets: {}", AssetStatus);
+		else
+			ENGINE_INFO("assets: {}", AssetStatus);
+		assetc::LogNotes(result.Report);
+		// The worker read the folder, so the list on screen is right again
+		// without this frame touching the disk.
+		if (!result.Raw.empty()) PickerRaw = result.Raw;
 	}
 
 	void Editor::RegisterBakedAsset(std::span<const std::byte> bytes, const std::string &name) {
-		if (bytes.empty()) {
+		// A script made on demand is a real thing to have done and there is
+		// nothing here to hand it to: the publish is what delivers it.
+		if (ReadyAsset asset; ReadCookedAsset(name, bytes, asset)) RegisterReadyAsset(asset);
+	}
+
+	void Editor::RegisterReadyAsset(ReadyAsset &asset) {
+		const engine::core::Name interned(asset.Name);
+		switch (asset.Kind) {
+		case engine::assets::AssetKind::Audio:
+			(void)State->Sounds.Add(interned, asset.Audio);
+			return;
+		case engine::assets::AssetKind::Texture: {
+			const engine::assets::TextureData &image = asset.Texture;
+			if (Renderer.AddTexture(interned, image)) VisualResourceRevision++;
+			const engine::scene::FlipbookFacts facts{
+				.Side = image.FlipbookSide,
+				.Frames = image.FlipbookFrames,
+				.FrameRate = image.FlipbookFrameRate,
+				.FrameDurations = image.FlipbookFrameDurations,
+				.CumulativeEnds = {},
+			};
+			ContentTextureFacts[interned.Id()] = facts;
+			if (Universe != nullptr)
+				EachOpenWorld([&](engine::ecs::Store &store) {
+					(void)engine::scene::RecordTexture(store, interned, facts);
+				});
 			return;
 		}
-
-		engine::core::ByteReader reader(bytes);
-		const engine::core::Name interned(name);
-
-		if (engine::assets::KindOfName(name) == engine::assets::AssetKind::Audio) {
-			(void)State->Sounds.Add(interned, bytes);
+		case engine::assets::AssetKind::Material:
+			if (Universe != nullptr)
+				EachOpenWorld([&](engine::ecs::Store &store) {
+					(void)engine::scene::RecordMaterial(store, interned, asset.Material);
+				});
+			return;
+		case engine::assets::AssetKind::Mesh: {
+			const engine::assets::MeshData &mesh = asset.Mesh;
+			if (Renderer.AddMesh(interned, mesh)) VisualResourceRevision++;
+			std::vector<engine::core::Name> sheets;
+			sheets.reserve(mesh.Submeshes.size());
+			for (const engine::assets::Submesh &submesh : mesh.Submeshes)
+				sheets.emplace_back(submesh.Texture);
+			ContentMeshFacts[interned.Id()] = {
+				.Triangles = static_cast<uint32_t>(mesh.Indices.size() / 3),
+				.Sheets = std::move(sheets),
+				.Source = {}
+			};
+			engine::game::MergeCollisionShapes(ContentShapes, asset.Shapes);
+			if (Universe != nullptr)
+				EachOpenWorld([this](engine::ecs::Store &store) { ApplyKnownContentFacts(store); });
 			return;
 		}
+		case engine::assets::AssetKind::Shader:
+			if (const auto error = Shaders.InstallBaked(interned, asset.Shader))
+				ENGINE_WARN("baked shaders {} refused: {}", asset.Name, *error);
+			return;
+		default:
+			return;
+		}
+	}
 
-		// **And the two kinds this editor can show.** A script baked on demand is
-		// a real thing to have done and there is nothing here to hand it to - the
-		// publish is what delivers it, and pretending otherwise would be a status
-		// line that lied.
-		if (engine::assets::KindOfName(name) == engine::assets::AssetKind::Texture) {
-			engine::assets::TextureData image;
-			if (engine::assets::Texture::Read(reader, image)) {
-				if (Renderer.AddTexture(interned, image)) {
-					VisualResourceRevision++;
-				}
-				const engine::scene::FlipbookFacts facts{
-					.Side = image.FlipbookSide,
-					.Frames = image.FlipbookFrames,
-					.FrameRate = image.FlipbookFrameRate,
-					.FrameDurations = image.FlipbookFrameDurations,
-					.CumulativeEnds = {},
-				};
-				ContentTextureFacts[interned.Id()] = facts;
-				if (Universe != nullptr) {
-					EachOpenWorld([&](engine::ecs::Store &store) {
-						(void)engine::scene::RecordTexture(store, interned, facts);
-					});
-				}
+	void Editor::DrawAssetImport() {
+		bool changed = false;
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextDisabled("copies");
+		for (const engine::assets::DeliveryProfile profile : engine::assets::VariantProfiles()) {
+			auto &wanted = Content.CookProfiles;
+			const auto held = std::find(wanted.begin(), wanted.end(), profile);
+			bool on = held != wanted.end();
+			const std::string name(engine::assets::Describe(profile));
+			SameLineIfRoom(name.c_str(), true);
+			if (ImGui::Checkbox(name.c_str(), &on)) {
+				if (on)
+					wanted.push_back(profile);
+				else
+					wanted.erase(held);
+				std::sort(wanted.begin(), wanted.end());
+				changed = true;
 			}
+		}
+		ImGui::SetItemTooltip("Texture copies each kind of machine downloads instead of the plain one");
+		SameLineIfRoom("levels of detail", true);
+		changed |= ImGui::Checkbox("levels of detail", &Content.CookMeshLods);
+		ImGui::SetItemTooltip(
+			"Write the meshes an automatic LODAuto asks for, so clients need not build them"
+		);
+		if (changed && !ContentSourcesPath.empty()) (void)Content.Save(ContentSourcesPath);
+
+		SameLineIfRoom("Cook changed");
+		ImGui::BeginDisabled(State->Imports.Busy());
+		if (ImGui::Button("Cook changed")) {
+			AssetImportRequest request;
+			request.Everything = true;
+			request.Profiles = Content.CookProfiles;
+			request.MeshLods = Content.CookMeshLods;
+			(void)State->Imports.Start(std::move(request));
+		}
+		ImGui::EndDisabled();
+		ImGui::SetItemTooltip("Cook every source in the store that changed, and remove what no source gives");
+
+		if (State->Imports.Busy()) {
+			const AssetImportProgress now = State->Imports.Progress();
+			if (ImGui::Button("Stop")) State->Imports.Cancel();
+			ImGui::SameLine();
+			char text[96];
+			std::snprintf(text, sizeof(text), "%s %zu/%zu", Describe(now.Stage), now.Done, now.Total);
+			ImGui::ProgressBar(
+				now.Total == 0 ? 0.0f : static_cast<float>(now.Done) / static_cast<float>(now.Total),
+				ImVec2(engine::ui::Scaled(180.0f), 0.0f),
+				text
+			);
+			ImGui::SameLine();
+			if (now.Queued > 0)
+				ImGui::Text("%s, %zu waiting", now.Source.c_str(), now.Queued);
+			else
+				ImGui::TextUnformatted(now.Source.c_str());
 			return;
 		}
 
-		if (engine::assets::KindOfName(name) == engine::assets::AssetKind::Mesh) {
-			engine::assets::MeshData mesh;
-			if (engine::assets::Mesh::Read(reader, mesh)) {
-				if (Renderer.AddMesh(interned, mesh)) {
-					VisualResourceRevision++;
-				}
-				std::vector<engine::core::Name> sheets;
-				sheets.reserve(mesh.Submeshes.size());
-				for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
-					sheets.emplace_back(submesh.Texture);
-				}
-				ContentMeshFacts[interned.Id()] = {
-					.Triangles = static_cast<uint32_t>(mesh.Indices.size() / 3),
-					.Sheets = std::move(sheets),
-					.Source = {}
-				};
-				engine::scene::CollisionShapes arrived;
-				engine::game::AddCollisionShapes(arrived, interned, mesh);
-				engine::game::MergeCollisionShapes(ContentShapes, arrived);
-				if (Universe != nullptr) {
-					EachOpenWorld([this](engine::ecs::Store &store) { ApplyKnownContentFacts(store); });
-				}
+		const AssetImportResult *last = State->Imports.Last();
+		if (last == nullptr || last->Report.Notes.empty()) return;
+		const std::vector<assetc::Note> &notes = last->Report.Notes;
+		ImGui::PushID(static_cast<int>(last->Ticket));
+		const std::string title = std::to_string(notes.size()) + " finding(s)###findings";
+		if (ImGui::CollapsingHeader(
+				title.c_str(),
+				last->Report.Failures > 0 ? ImGuiTreeNodeFlags_DefaultOpen : ImGuiTreeNodeFlags_None
+			)) {
+			const float rows = static_cast<float>(std::min<size_t>(notes.size(), 8) + 1);
+			if (ImGui::BeginTable(
+					"notes",
+					4,
+					ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY,
+					ImVec2(0.0f, rows * ImGui::GetTextLineHeightWithSpacing())
+				)) {
+				ImGui::TableSetupScrollFreeze(0, 1);
+				ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, engine::ui::Scaled(56.0f));
+				ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthStretch, 0.3f);
+				ImGui::TableSetupColumn("In", ImGuiTableColumnFlags_WidthStretch, 0.2f);
+				ImGui::TableSetupColumn("Reason", ImGuiTableColumnFlags_WidthStretch, 0.5f);
+				ImGui::TableHeadersRow();
+				ImGuiListClipper clipper;
+				clipper.Begin(static_cast<int>(notes.size()));
+				while (clipper.Step())
+					for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++) {
+						const assetc::Note &note = notes[static_cast<size_t>(row)];
+						ImGui::TableNextRow();
+						ImGui::TableNextColumn();
+						CellText(engine::bake::Describe(note.Severity));
+						ImGui::TableNextColumn();
+						CellText(note.File.c_str());
+						ImGui::TableNextColumn();
+						CellText(note.Node.c_str());
+						ImGui::TableNextColumn();
+						CellText(note.Reason.c_str());
+					}
+				ImGui::EndTable();
 			}
 		}
+		ImGui::PopID();
 	}
 
 	void Editor::DrawCatalogueList(const CatalogueTab &tab) {
@@ -666,12 +704,11 @@ namespace studio {
 		if (tab.Origin == CatalogueOrigin::Raw) {
 			const std::string all = "Bake and load all " + std::to_string(tab.Entries.size());
 			if (ImGui::Button(all.c_str())) {
-				size_t loaded = 0;
-				for (const CatalogueEntry &entry : tab.Entries) {
-					loaded += LoadRawAsset(tab.Location, entry.Unbaked) ? 1 : 0;
-				}
-				AssetStatus = std::to_string(loaded) + " of " + std::to_string(tab.Entries.size()) +
-							  " loaded from " + tab.Title;
+				std::vector<std::string> sources;
+				sources.reserve(tab.Entries.size());
+				for (const CatalogueEntry &entry : tab.Entries)
+					sources.push_back(entry.Unbaked);
+				LoadRawAssets(tab.Location, std::move(sources));
 			}
 
 			ImGui::SameLine();
@@ -852,7 +889,7 @@ namespace studio {
 
 					ImGui::PushID(row);
 					if (ImGui::SmallButton("Load")) {
-						LoadRawAsset(tab.Location, entry.Unbaked);
+						LoadRawAssets(tab.Location, {entry.Unbaked});
 					}
 					ImGui::PopID();
 					if (ImGui::IsItemHovered()) {
@@ -1109,89 +1146,13 @@ namespace studio {
 	}
 
 	void Editor::ImportAssetPath(const std::string &given) {
-		const engine::assets::LocalPaths paths = engine::assets::DefaultLocalPaths();
-		if (!engine::assets::EnsureLocalStore(paths)) {
-			AssetStatus = "could not create the content store";
-			return;
-		}
-
-		const std::filesystem::path source(given);
-		std::error_code failure;
-
-		size_t imported = 0;
-		size_t duplicates = 0;
-		size_t failures = 0;
-		size_t baked = 0;
-		const uint64_t now = NowSeconds();
-
-		const auto take = [&](const std::filesystem::path &file) {
-			const auto report = engine::assets::ImportFile(paths, file, now);
-			if (!report.has_value()) {
-				failures++;
-				return;
-			}
-			if (report->Duplicate) {
-				duplicates++;
-				return;
-			}
-			imported++;
-
-			// **Baked as well as copied, because an import that stops at `raw/`
-			// puts nothing in the store anything can read.** This did three
-			// things - ensure the store, copy the bytes, refresh the list - and
-			// baking was not one of them, so a dropped file was invisible in the
-			// viewport, silently absent from the next Publish, and on a fresh
-			// store made `PublishLocal` refuse the whole thing. That refusal's
-			// own message reads "bake before publishing - `contentimport
-			// --publish` and the studio both do", which was true of one of them.
-			//
-			// `BakeRawAsset` is the same one-file bake the asset picker's per-row
-			// button uses: the same `assetc` settings, the same unit-box scale,
-			// the same `StoreTextureResolver`, and it registers the result with
-			// this editor's renderer on the way out.
-			//
-			// **Not fatal when it fails.** Plenty of what a person drags into a
-			// content store is not bakeable - a licence, a `.txt`, a source file
-			// beside the model it belongs to - and `ImportFile` accepted those
-			// deliberately. A count is the honest report; a failure here would
-			// make dragging a folder in an error.
-			std::string name;
-			if (BakeRawAsset(report->Stored.filename().generic_string(), name)) {
-				baked++;
-			}
-		};
-
-		if (std::filesystem::is_directory(source, failure)) {
-			// **A folder is walked**, because that is what a person drags and
-			// what "Add folder" is for. Skipping what cannot be read rather than
-			// stopping, for `contentimport`'s reason: a real content directory
-			// has a broken symlink in it eventually.
-			for (std::filesystem::recursive_directory_iterator walk(
-					 source, std::filesystem::directory_options::skip_permission_denied, failure
-				 );
-				 walk != std::filesystem::recursive_directory_iterator();
-				 walk.increment(failure)) {
-				if (failure) {
-					break;
-				}
-				if (walk->is_regular_file(failure)) {
-					take(walk->path());
-				}
-			}
-		} else if (std::filesystem::is_regular_file(source, failure)) {
-			take(source);
-		} else {
-			AssetStatus = "not a file or a folder: " + given;
-			return;
-		}
-
-		AssetStatus = std::to_string(imported) + " imported, " + std::to_string(baked) + " baked, " +
-					  std::to_string(duplicates) + " already there, " + std::to_string(failures) + " failed";
-		ENGINE_INFO("assets: {}", AssetStatus);
-
-		// The list on screen is now wrong, and this is the only place that knows
-		// it changed.
-		RefreshStoreContents();
+		// Cooked as well as copied: an import that stops at `raw/` puts nothing
+		// in the store that anything can read.
+		AssetImportRequest request;
+		request.Files = {std::filesystem::path(given)};
+		request.Profiles = Content.CookProfiles;
+		request.MeshLods = Content.CookMeshLods;
+		(void)State->Imports.Start(std::move(request));
 	}
 
 	void Editor::DropAssetPath(const std::string &path) {
@@ -1205,6 +1166,12 @@ namespace studio {
 	bool Editor::PublishAssets(const std::string &hexSeed) {
 		const auto signing = ReadAssetPublishingKey(hexSeed, Content, AssetStatus);
 		if (!signing) return false;
+		// A manifest of a store that is still being written names a mix of old
+		// and new assets.
+		if (State->Imports.Busy()) {
+			AssetStatus = "nothing was published: an import is still running";
+			return false;
+		}
 
 		const engine::assets::LocalPaths paths = engine::assets::DefaultLocalPaths();
 		size_t cells = 0;

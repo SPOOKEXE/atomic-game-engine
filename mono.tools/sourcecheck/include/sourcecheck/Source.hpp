@@ -196,6 +196,10 @@ namespace sourcecheck {
 		// In directory-walk order, made deterministic by sorting on `Path`.
 		std::vector<File> Files;
 
+		// Every GLSL source under a directory named `shaders`, sorted the same way. Apart from
+		// `Files`, because the rules about C++ declarations have nothing to say about them.
+		std::vector<File> Shaders;
+
 		// Module directories whose `CMakeLists.txt` calls `mono_add_library`,
 		// which is what makes their `src/**/*.cpp` one unity target.
 		std::vector<std::string> UnityTargets;
@@ -203,6 +207,10 @@ namespace sourcecheck {
 		// Sources a module's `NO_UNITY` list keeps out of the concatenation,
 		// relative to the root.
 		std::vector<std::string> NoUnity;
+
+		// Module directories whose `tests/` the test runner builds: their
+		// `CMakeLists.txt` calls `mono_add_library` or `mono_add_tests`.
+		std::vector<std::string> TestTargets;
 
 		// `MONO_UNITY_BATCH` from the root `CMakeLists.txt`: sources per
 		// concatenated translation unit.
@@ -277,7 +285,8 @@ namespace sourcecheck {
 	// @return The parsed file, with `Module` and `IncludePath` left empty.
 	File Parse(std::string_view path, std::string_view text);
 
-	// Walks `root` and reads every first-party `.hpp`, `.cpp`, `.h` and `.inl`.
+	// Walks `root` and reads every first-party `.hpp`, `.cpp`, `.h` and `.inl`, and every `.glsl`,
+	// `.vert`, `.frag` and `.comp` under a directory named `shaders`.
 	//
 	// Skips `mono.vendor`, `.git`, `.cache`, `node_modules`, anything beginning
 	// with a dot, and any directory named `fixtures` - the last of those is what
@@ -286,7 +295,8 @@ namespace sourcecheck {
 	//
 	// Also reads the root `CMakeLists.txt` for the unity batch size, and each
 	// `CMakeLists.txt` beside a `src/` for whether it is a unity target and what
-	// it keeps out of the batches.
+	// it keeps out of the batches, and each one beside a `tests/` for whether
+	// the test runner builds it.
 	//
 	// @param root The tree to read.
 	// @return Every file, sorted by path, and the unity layout.

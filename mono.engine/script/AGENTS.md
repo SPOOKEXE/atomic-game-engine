@@ -67,8 +67,8 @@ presents.
 - **A signal, binding or service that exists and never fires is worse than an absent
   one.** Add the pump in both VMs in the same commit, and assert that it fired, as
   `engine.scripthost.guisurface` does.
-- An absent member is better than one that does nothing. `HttpService.cpp` and
-  `SoundService.cpp` list what is absent and why.
+- An absent member is better than one that does nothing. `SoundService.cpp` lists
+  what is absent and why.
 - A `Traceback` is one class here, with the text, `insert` and the labels. An adapter
   reads its VM's frames and wraps it: see
   [`SCRIPT_TRACEBACKS.md`](../../docs/engine/SCRIPT_TRACEBACKS.md).
@@ -80,6 +80,32 @@ presents.
 - **A service over a client subsystem is a resource in `scene`.** A script writes
   it and the device's owner reads it, as `scene::AudioState` does. This module may
   not name `audio` or `input`.
+- `InputActionService` reads `inputactions::InputActions` directly, which is shared
+  code. What a runtime added to it (a map layer, contexts, on-screen controls) hangs
+  on that runtime's life, so a reload or a stopped script leaves nothing held.
+- **A script reaches the network only through a factory its host put in
+  `RuntimeLimits`, and only on a server.** No factory means no sockets and no
+  requests, and a runtime with the client role drops the ones it is given. What a
+  script may reach is the host's list in `game::ScriptNetwork`, never a value from a
+  script or the store. `HttpService.cpp` and `WebSocketService.cpp` have the
+  decision, `HttpRequests` and `WebSockets` the delivery both VMs share.
+- A script that waits for a request resumes in `Heartbeat`, after the sockets and
+  before the tasks, in the order the requests ended. Every request ends within the
+  host's time limit, so no script waits forever.
+
+## Virtual devices
+
+- `QueueDeviceSample` is the one way in, for `PushData` and for a bridge. Nothing is
+  run there: the owner's next pump does the work.
+- `PumpVirtualDevices` runs once a tick in each VM. What a handler queues waits for
+  the next tick, and a handler that replaces a callback changes the next pump.
+- A runtime may die on another thread. `ReapEndedRuntimes` takes its devices away on
+  the world's thread, so call it before reading who owns a source.
+- `SyncDeviceActions` runs before `input-actions` and names a control
+  `virtual/<definition>/<instance>/<field>`. A script's local player counts from 1
+  and an action's slot from 0: `ActionSlotOf` is the one conversion.
+- `ReadDeviceFeedLine` reads bytes from another process. Change it with
+  `just device-feed-fuzz`.
 
 ## Determinism
 
@@ -132,9 +158,20 @@ not.
 
 ## Breakpoints
 
-- `BreakpointService` writes the runtime's own `Debugger` and keeps no list.
-- It is installed only for the Studio role and is absent elsewhere, because arming a
-  breakpoint slows the whole runtime.
+- The guide is [`BREAKPOINTS.md`](../../docs/engine/BREAKPOINTS.md).
+- `BreakpointService` keeps no list. It writes the runtime's own `Debugger`, and the
+  editor's list and live runs through `BreakpointHost` when the runtime has one.
+- It is installed only for the Studio role and is absent elsewhere, because a capture
+  copies another script's values.
+- **A runtime with nothing armed pays nothing.** Only a chunk that an armed
+  breakpoint names compiles differently. `Debugger::NeedsOf` says how.
+- Every history is bounded: a ring for each breakpoint, and one byte limit for all of
+  them. Count what a limit drops. A silent gap reads as a loop that ran less often.
+- `BreakProfiler` reads no clock and no heap. The adapter passes readings in, so a
+  test can choose them. Time inside a hook goes to `ProfilerNanoseconds`, never to
+  the script.
+- Never give a script the engine's own heap numbers as zero when the build does not
+  measure them. Ask `CostMeasured`.
 - `BreakpointsRefused` decides which chunks can carry one. A breakpoint that looks
   armed and never fires reads as a broken debugger.
 
@@ -180,8 +217,17 @@ The destination must stay on the client's input clock, or the player is pulled b
 - While frozen, the source reports consumed input only up to the seal
   (`FrozenPortalPlayerInput`).
 - Forwarded rows drain one world step of input time per tick, not one row.
+- The destination drops rows past a gap. A resend is the oldest segment and one behind it, in turn: the oldest alone
+  moves one segment a round trip, and forwarding can close before the rest is there.
 - Forwarding closes when the first native move is applied, not when it is queued.
 - `MAXIMUM_FORWARDED_INPUTS` bounds how long a seal may last before input drops.
+- A step is the client's own word. The source lets rows use one second, plus the time that passed, and never more than
+  four in hand (`MoveSeconds`). A row past that counts and may jump, and moves nothing. The destination has a limit of
+  its own for what it moves at once (`CatchUpSeconds`).
+- That limit is half a second out of a wormhole, whatever the handoff took. The client held its body in the throat, so
+  the input of that time leads nowhere. Later it grows only by ticks in which the body stood still for want of input.
+- The source lets go of the body when it sends the commit. A destination that restarted answers `Unknown`; the source
+  then keeps a body it still has, or offers the sealed baseline to the new process until that one takes it.
 
 For a wormhole, authority moves at the band and not at the middle:
 
@@ -192,6 +238,13 @@ For a wormhole, authority moves at the band and not at the middle:
 
 Read `CopyPortalObservations` before you guess at a race. Trace logs change the
 timing.
+
+## Split worlds
+
+`ShardRemotes` carries remotes between shards through the home shard, a tick for each step. A call is dropped only over a
+limit, and counted. A signal that says a player came or went asks `scene::WasPlaying` and `IsHandingOver` first.
+Text chat goes the same way. Only the home shard filters, numbers and logs a message (`AcceptShardChat`); the others
+show what it tells them.
 
 ## Checking a change
 

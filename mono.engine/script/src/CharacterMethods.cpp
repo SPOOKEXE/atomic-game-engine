@@ -16,6 +16,7 @@
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/script/Codec.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/ShardCopies.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -391,6 +392,7 @@ namespace engine::script {
 	void CharacterServiceSetFidelitySettings(ScriptCall &call) {
 		RequireClass(call, "CharacterService", "SetFidelitySettings");
 		RequireAuthority(call, "CharacterService:SetFidelitySettings");
+		RaiseUnlessHome(call, "character fidelity settings are");
 		ScriptValue given;
 		CodecStatus why = CodecStatus::Ok;
 		if (!call.ReadValue(0, given, why) || given.Tag != ValueTag::Map)

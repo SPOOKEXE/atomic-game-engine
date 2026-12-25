@@ -70,6 +70,8 @@ namespace engine::script {
 	// Host-labelled bytecode retains creation and write authority across delayed invocation.
 	std::string RegisterJsSource(JSContext *, std::string_view name, const HostRole &, ecs::Entity source);
 	const HostRole &JsExecutionRole(JSContext *);
+	// The script instance running now, or the one a host is calling for.
+	ecs::Entity JsExecutionSource(JSContext *);
 
 	// Rewrites the compiled chunk names `RegisterJsSource` made, and the lines a
 	// source map covers, into script paths an author can open.
@@ -175,6 +177,9 @@ namespace engine::script {
 	// Settles the promise of whoever asked.
 	void ResumeJsAnswer(JSContext *context, const RemoteEventArrival &answer);
 
+	// Settles the promise of whoever waits for a request.
+	void ResumeJsRequest(JSContext *context, const HttpDelivery &delivery);
+
 	// Ends every waiting callback of a script that is gone.
 	void DropJsInvocations(JSContext *context, ecs::Entity source);
 
@@ -184,6 +189,10 @@ namespace engine::script {
 
 	// The same for a `Sound`'s seven.
 	void InstallJsSoundMembers(JSContext *context, JSValueConst prototype);
+
+	// The same for a `WebSocket`'s four or a `WebSocketServer`'s one, whichever
+	// `sample` is.
+	void InstallJsWebSocketMembers(JSContext *context, JSValueConst prototype, ecs::Entity sample);
 
 	// Adds every neutral instance method to the shared method object.
 	//
@@ -572,6 +581,21 @@ namespace engine::script {
 	//
 	// @since v0.16
 	void OpenJsTweenHandle(JSContext *context);
+
+	// Registers the classes of the device and definition handles, the twin of
+	// `OpenVirtualDeviceHandles`.
+	//
+	// @since v0.28
+	void OpenJsVirtualDeviceHandles(JSContext *context);
+
+	// Runs this VM's share of the tick's device work, and of its emulated input. See
+	// `PumpVirtualDevices` and `PumpAutomation`.
+	//
+	// @return An error message when a handler threw, or empty.
+	std::string PumpJsDevices(JSContext *context);
+
+	// Ends the devices of a script that stopped, and lets go of the input it holds.
+	void StopJsDevices(JSContext *context, ecs::Entity script);
 
 	// One `Tween` object for a tween's entity.
 	//

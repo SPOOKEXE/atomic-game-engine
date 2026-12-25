@@ -666,6 +666,65 @@ TEST_CASE("a hidden or clipped element is not under the point either", "[gui][in
 	CHECK(ElementsAt(world.Data, screen, Vector2{250.0f, 250.0f}, found) == 0);
 }
 
+TEST_CASE(
+	"the screen's visible elements are listed front to back with what is left of them", "[gui][input]"
+) {
+	World world("gui_input.screen_elements");
+	const Entity screen = world.Make("ScreenGui");
+	const Entity window = world.Make("Frame", screen);
+	const Entity button = world.Make("TextButton", window);
+	const Entity off = world.Make("TextButton", screen);
+	const Entity hidden = world.Make("TextButton", screen);
+	const Entity spatial = world.Make("ScreenGui");
+	const Entity sign = world.Make("TextButton", spatial);
+
+	world.Box(window, 100.0f, 100.0f, 100.0f, 100.0f);
+	world.Data.GetMutable<Element>(window)->ClipsDescendants = true;
+	world.Box(button, 50.0f, 20.0f, 100.0f, 40.0f);
+	world.Box(off, 0.0f, 0.0f, 40.0f, 40.0f);
+	world.Data.GetMutable<Element>(off)->Interactable = false;
+	world.Box(hidden, 0.0f, 0.0f, 400.0f, 400.0f);
+	world.Data.GetMutable<Element>(hidden)->Visible = false;
+	world.Box(sign, 0.0f, 0.0f, 400.0f, 400.0f);
+	SpatialCanvas canvas;
+	canvas.Size = Vector2{200.0f, 100.0f};
+	world.Data.Set(spatial, canvas);
+	world.Compile();
+
+	std::vector<ScreenElement> found;
+	ScreenElements(world.Data, NULL_ENTITY, found);
+	REQUIRE(found.size() == 3);
+	CHECK(found[0].Order > found[1].Order);
+	CHECK(found[1].Order > found[2].Order);
+
+	ScreenElement seen;
+	REQUIRE(ScreenElementOf(world.Data, button, seen));
+	CHECK(seen.Interactive);
+	// Half of it is cut off by the window it is in.
+	CHECK(seen.Visible.Min == Vector2{150.0f, 120.0f});
+	CHECK(seen.Visible.Max == Vector2{200.0f, 160.0f});
+	REQUIRE(ScreenElementOf(world.Data, off, seen));
+	CHECK_FALSE(seen.Interactive);
+	CHECK_FALSE(ScreenElementOf(world.Data, hidden, seen));
+	CHECK_FALSE(ScreenElementOf(world.Data, sign, seen));
+	CHECK_FALSE(ScreenElementOf(world.Data, screen, seen));
+
+	ScreenElements(world.Data, window, found);
+	REQUIRE(found.size() == 1);
+	CHECK(found[0].Instance == button);
+
+	CHECK(ScreenTargetAt(world.Data, Vector2{170.0f, 130.0f}) == button);
+	CHECK(ScreenTargetAt(world.Data, Vector2{170.0f, 180.0f}) == NULL_ENTITY);
+	// A button that is switched off still takes the press.
+	CHECK(ScreenTargetAt(world.Data, Vector2{20.0f, 20.0f}) == off);
+
+	// A canvas drawn at another scale answers in window pixels.
+	world.Data.Set(screen, CanvasTransform{.Origin = Vector2{10.0f, 0.0f}, .Scale = Vector2{2.0f, 2.0f}});
+	REQUIRE(ScreenElementOf(world.Data, button, seen));
+	CHECK(seen.Visible.Min == Vector2{310.0f, 240.0f});
+	CHECK(ScreenTargetAt(world.Data, Vector2{350.0f, 260.0f}) == button);
+}
+
 TEST_CASE("screen and spatial picks stay inside their collector", "[gui][input]") {
 	World world("gui_input.collector_filter");
 	const Entity screen = world.Make("ScreenGui");

@@ -154,6 +154,10 @@ namespace engine::script {
 		// calls it before draining; a value this VM wrote itself was already
 		// recorded and the queue's dedup keeps it to one call.
 		//
+		// On a client it also queues each watched reference that read as nil while
+		// what it names was arriving, once that is there. No component is written
+		// then, and a script waiting for the value would never wake.
+		//
 		// @param store The world.
 		void Poll(const ecs::Store &store);
 
@@ -248,12 +252,25 @@ namespace engine::script {
 			ecs::Entity Instance;
 			core::Name Property;
 			bool (*Get)(const ecs::Store &, ecs::Entity, void *) = nullptr;
+			// Whether it names an instance, which reads as nil while that arrives.
+			bool Reference = false;
 			std::array<std::byte, BYTES> Last{};
 
 			// The value now, all zero when the instance cannot answer.
 			std::array<std::byte, BYTES> Read(const ecs::Store &store) const;
 		};
 		std::unordered_map<uint64_t, std::vector<WatchedValue>> Values;
+
+		// Watched references to an instance that is still arriving. See `Poll`.
+		struct AwaitedReference {
+			ecs::Entity Instance;
+			core::Name Property;
+			bool (*Get)(const ecs::Store &, ecs::Entity, void *) = nullptr;
+		};
+		std::vector<AwaitedReference> Awaited;
+
+		// Adds `property` of `instance` to those when it is one.
+		void Await(const ecs::Store &store, ecs::Entity instance, const ecs::PropertyDescriptor &property);
 
 		// Whether `property` of `instance` is one `Poll` compares.
 		bool Compared(ecs::Entity instance, core::Name property) const;

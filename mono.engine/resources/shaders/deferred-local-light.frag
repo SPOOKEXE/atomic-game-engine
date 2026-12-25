@@ -21,7 +21,7 @@ float LocalShadowVisibility(vec3 world, vec3 normal, vec3 direction, vec3 lightP
 	if (!LocalShadowFace(world - lightPosition)) return 0.0;
 	// The local map is rasterized from a separate view. Offset its receiver along
 	// the geometric normal before the shared depth comparison to avoid acne.
-	return DirectionalShadowVisibility(
+	return LocalShadowMapVisibility(
 		shadowImage, pass.LightViewProjection, pass.Shadow, world + normal * 0.005, normal, direction
 	);
 }
@@ -38,14 +38,7 @@ void main() {
 	}
 	vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
 	vec4 material = texture(materialImage, geometryUv);
-	float metalness = clamp(material.g, 0.0, 1.0);
 	vec3 world = WorldAt(inUv, depth);
-	vec3 viewDirection = normalize(pass.Eye.xyz - world);
-	vec3 toLight = -normalize(pass.Direction.xyz);
-	vec3 halfway = normalize(viewDirection + toLight);
-	vec3 baseReflectance = mix(vec3(0.04), albedo.rgb, metalness);
-	vec3 fresnel = FresnelSchlick(max(dot(halfway, viewDirection), 0.0), baseReflectance);
-	vec3 diffuse = albedo.rgb * (1.0 - fresnel) * (1.0 - metalness);
 	vec3 offset = lights.Position[0].xyz - world;
 	float distanceToLight = length(offset);
 	float range = lights.Position[0].w;
@@ -55,17 +48,9 @@ void main() {
 		return;
 	}
 	vec3 direction = offset / max(distanceToLight, 1e-4);
-	float lambert = max(dot(normal, direction), 0.0);
-	float ratio = distanceToLight / range;
-	float window = max(1.0 - ratio * ratio, 0.0);
-	float falloff = window * window / (1.0 + distanceToLight * distanceToLight);
-	float cone = lights.Direction[0].w;
-	if (cone > -1.0) {
-		float aligned = dot(-direction, normalize(lights.Direction[0].xyz));
-		falloff *= smoothstep(cone, mix(cone, 1.0, 0.1), aligned);
-	}
+	LampLight lamp = LampOnto(0, world, normalize(pass.Eye.xyz - world), normal, albedo.rgb, packed, material);
 	float visibility = LocalShadowVisibility(world, normal, direction, lights.Position[0].xyz);
 	// One selected light is bound by the capture path. Alpha remains zero so planes add as radiance.
-	outContribution = vec4(diffuse * lights.Colour[0].rgb * lambert * falloff * visibility, 0.0);
+	outContribution = vec4((lamp.Matte + lamp.Shine) * visibility, 0.0);
 	outVisibility = visibility;
 }

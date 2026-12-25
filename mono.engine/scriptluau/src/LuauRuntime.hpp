@@ -35,6 +35,8 @@ namespace engine::script {
 
 		bool NativeCode() const override;
 
+		Debugger TakeDebugger() override;
+
 		ScriptSurface Surface() const override;
 
 		// The interrupt counter the step budget already maintains.

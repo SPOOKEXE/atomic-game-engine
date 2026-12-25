@@ -8,6 +8,7 @@
 #include <engine/scene/environment/Atmosphere.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace engine::scene {
@@ -62,6 +63,15 @@ namespace engine::scene {
 			air.Mie = std::max(air.Mie, 0.0f);
 			air.Samples = std::clamp(air.Samples, 1u, 64u);
 			return air;
+		}
+
+		void PutShadows(const CloudShadows &shadows, WeatherCompute &weather) {
+			weather.ShadowsEnabled = shadows.Enabled;
+			weather.ShadowStrength = shadows.Strength;
+			weather.ShadowDistanceMetres = shadows.DistanceMetres;
+			weather.ShadowResolution = shadows.Resolution;
+			weather.ShadowCascades = shadows.Cascades;
+			weather.ShadowUpdateSeconds = shadows.UpdateSeconds;
 		}
 	}
 
@@ -230,27 +240,61 @@ namespace engine::scene {
 						if (const auto *estimate = store.Get<WeatherClockEstimate>(weatherSource))
 							environment.WeatherHistoryRevision = estimate->HistoryRevision;
 					}
-					// A `CloudShadows` child of the drawing cloud replaces the
-					// weather's own shadow settings, or the defaults.
-					WeatherCompute &drawn = environment.Weather;
-					bool shadowsFound = false;
-					store.EachChild(descendant, [&](ecs::Entity child) {
-						if (shadowsFound) return;
-						if (const CloudShadows *shadows = store.Get<CloudShadows>(child)) {
-							shadowsFound = true;
-							drawn.ShadowsEnabled = shadows->Enabled;
-							drawn.ShadowStrength = shadows->Strength;
-							drawn.ShadowDistanceMetres = shadows->DistanceMetres;
-							drawn.ShadowResolution = shadows->Resolution;
-							drawn.ShadowCascades = shadows->Cascades;
-							drawn.ShadowUpdateSeconds = shadows->UpdateSeconds;
-						}
-					});
-					drawn = ClampedWeatherCompute(drawn);
+					// The drawing cloud's own shadow settings replace the weather's, or
+					// the defaults.
+					if (const CloudShadows *shadows = store.Get<CloudShadows>(descendant))
+						PutShadows(*shadows, environment.Weather);
+					environment.Weather = ClampedWeatherCompute(environment.Weather);
 				}
 			}
 		});
 		return environment;
+	}
+
+	CloudShadows Clamped(CloudShadows shadows) {
+		// The bounds of the weather they end up in, see `ClampedWeatherCompute`.
+		const CloudShadows defaults;
+		const auto within = [](float value, float least, float most, float otherwise) {
+			return std::isfinite(value) ? std::clamp(value, least, most) : otherwise;
+		};
+		shadows.Strength = within(shadows.Strength, 0.0f, 1.0f, defaults.Strength);
+		shadows.DistanceMetres = within(shadows.DistanceMetres, 0.0f, 1048576.0f, defaults.DistanceMetres);
+		shadows.UpdateSeconds = within(shadows.UpdateSeconds, 0.01f, 30.0f, defaults.UpdateSeconds);
+		shadows.Resolution = std::clamp(shadows.Resolution, 32u, 2048u);
+		shadows.Cascades = std::clamp(shadows.Cascades, 1u, 4u);
+		return shadows;
+	}
+
+	bool FoldCloudShadows(ecs::Store &store, ecs::Entity shadows) {
+		const CloudShadows *settings = store.Get<CloudShadows>(shadows);
+		const ecs::Entity cloud = store.ParentOf(shadows);
+		if (settings == nullptr || cloud == ecs::NULL_ENTITY || !store.Has<Clouds>(cloud)) return false;
+		// A weather that draws itself has had these in its own row all along.
+		if (const WeatherCompute *weather = store.Get<WeatherCompute>(cloud)) {
+			WeatherCompute wanted = *weather;
+			PutShadows(*settings, wanted);
+			wanted = ClampedWeatherCompute(wanted);
+			if (wanted == *weather) return true;
+			// As its properties do, so that caches see a new definition.
+			wanted.DefinitionRevision =
+				weather->DefinitionRevision == UINT32_MAX ? 1 : weather->DefinitionRevision + 1;
+			store.Set(cloud, wanted);
+			return true;
+		}
+		const CloudShadows wanted = Clamped(*settings);
+		if (const CloudShadows *held = store.Get<CloudShadows>(cloud); held == nullptr || *held != wanted)
+			store.Set(cloud, wanted);
+		return true;
+	}
+
+	void FoldCloudShadows(ecs::Store &store) {
+		if (store.CountMatching<CloudShadows>() == 0) return;
+		std::vector<ecs::Entity> retired;
+		store.Each<const CloudShadows>([&](ecs::Entity entity, const CloudShadows &) {
+			if (!store.Has<Clouds>(entity)) retired.push_back(entity);
+		});
+		for (const ecs::Entity entity : retired)
+			(void)FoldCloudShadows(store, entity);
 	}
 
 	ecs::ClassId AtmosphereClass() {

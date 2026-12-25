@@ -3,6 +3,8 @@
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/effects/ProjectedDecals.hpp>
+#include <engine/effects/Registration.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/PlayerGui.hpp>
 #include <engine/gui/Registration.hpp>
@@ -11,13 +13,17 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/world/Postbox.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
 
 TEST_SUITE_ID("engine.scripthost.clientinstances")
 TEST_DEPENDS("engine.script.instanceshim")
@@ -221,6 +227,50 @@ game.GetService('RunService').Heartbeat.Connect(() => {
 	const auto mine = replica.FindFirstChild(service, "Mine");
 	REQUIRE(mine != ecs::NULL_ENTITY);
 	CHECK(replica.Has<ecs::ClientLocal>(mine));
+}
+
+// What a graphics menu does: each player's own, whatever the server says later.
+TEST_CASE("a client script picks its own rendering profile", "[scripting][client]") {
+	using namespace engine;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	scene::RegisterSceneClasses();
+	const core::Name lit("Default PBR"), traced("Path Traced");
+	ecs::Store authority("profile.authority"), replica("profile.replica");
+	scene::InstallServices(authority);
+	const ecs::ClassId lighting = ecs::Classes::Find(core::Name("Lighting"));
+	const auto say = [&](const char *name) {
+		authority.Set(
+			scene::ServiceOf(authority, lighting), scene::RenderingProfileSettings{core::Name(name)}
+		);
+		core::ByteWriter writer;
+		REQUIRE(authority.Save(writer));
+		core::ByteReader reader(writer.Bytes());
+		REQUIRE(replica.Apply(reader, ecs::ApplyMode::Authoritative, ecs::ApplyClock::PreserveLocal));
+	};
+	replica.SetAdoptOnly(true);
+	say("Default PBR");
+	CHECK(scene::RenderingProfileOf(replica) == lit);
+	const auto runtime = script::MakeRuntime(replica, language, {.Role = script::HostRole::OfClient()});
+	const auto run = [&](const char *luau, const char *js) {
+		const bool ran = runtime->Run(language == script::Language::Luau ? luau : js);
+		INFO(runtime->LastError());
+		CHECK(ran);
+	};
+	run("local l = game:GetService('Lighting') l.RenderingProfile = 'Path Traced' "
+		"assert(l.RenderingProfile == 'Path Traced')",
+		"const l = game.GetService('Lighting'); l.RenderingProfile = 'Path Traced'; "
+		"if (l.RenderingProfile !== 'Path Traced') throw new Error('kept');");
+	CHECK(scene::RenderingProfileOf(replica) == traced);
+	// The server's row is as it was, and what it says next does not take the choice away.
+	const auto *sent = replica.Get<scene::RenderingProfileSettings>(scene::ServiceOf(replica, lighting));
+	REQUIRE(sent != nullptr);
+	CHECK(sent->Profile == lit);
+	say("Raster Upscaled");
+	CHECK(scene::RenderingProfileOf(replica) == traced);
+	// Until it is given back.
+	run("game:GetService('Lighting').RenderingProfile = ''",
+		"game.GetService('Lighting').RenderingProfile = '';");
+	CHECK(scene::RenderingProfileOf(replica) == core::Name("Raster Upscaled"));
 }
 
 TEST_CASE("script ownership survives callbacks sharing one VM and source path", "[scripting][client]") {
@@ -484,4 +534,170 @@ probe.SetAttribute('method_write', methodWrite);
 		REQUIRE(value.Type == ecs::PropertyType::Bool);
 		CHECK_FALSE(value.Bool);
 	}
+}
+
+// A stamp is a row of the process that made it, so stamping is the one thing a
+// client script does to a decal the server owns.
+TEST_CASE("a client script stamps and clears a decal the server made", "[scripting][client][decal]") {
+	using namespace engine;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	scene::RegisterSceneClasses();
+	effects::RegisterEffectClasses();
+	ecs::Store store("script.client-stamps");
+	scene::InstallServices(store);
+	const auto decal = store.CreateInstance(ecs::Classes::Find(core::Name("ProjectedDecal")), "Hole");
+	REQUIRE(store.SetParent(decal, scene::WorkspaceOf(store)));
+
+	const auto runtime = script::MakeRuntime(store, language, {.Role = script::HostRole::OfBoth()});
+	const auto run = [&](std::string_view source, bool local) {
+		const bool ran = runtime->RunInstance(StageScript(store, source, language, local));
+		INFO(runtime->LastError());
+		CHECK(ran);
+	};
+	const auto stamps = [&]() -> size_t {
+		const auto *pool = store.Resource<effects::DecalPool>();
+		return pool == nullptr ? 0 : pool->Stamps.size();
+	};
+	const bool luau = language == script::Language::Luau;
+
+	run(luau ? R"(
+local hole = workspace.Hole
+assert(hole:Stamp(CFrame.new(1, 2, 3)))
+assert(hole:Stamp(CFrame.new(4, 5, 6)))
+assert(not pcall(function() hole.Enabled = false end))
+local mine = Instance.new('ProjectedDecal', workspace)
+mine.Name = 'Mine'
+assert(mine:Stamp(CFrame.new(7, 8, 9)))
+)"
+			 : R"(
+const hole = workspace.FindFirstChild('Hole');
+if (!hole.Stamp(CFrame.new(1, 2, 3)) || !hole.Stamp(CFrame.new(4, 5, 6))) throw new Error('stamp refused');
+let wrote = true;
+try { hole.Enabled = false; } catch (_) { wrote = false; }
+if (wrote) throw new Error('a client wrote a server decal');
+const mine = Instance.new('ProjectedDecal', workspace);
+mine.Name = 'Mine';
+if (!mine.Stamp(CFrame.new(7, 8, 9))) throw new Error('own stamp refused');
+)",
+		true);
+	CHECK(stamps() == 3);
+	CHECK(store.Get<effects::ProjectedDecal>(decal)->Enabled);
+
+	run(luau ? "assert(workspace.Hole:Clear())"
+			 : "if (!workspace.FindFirstChild('Hole').Clear()) throw new Error('nothing cleared');",
+		true);
+	CHECK(stamps() == 1);
+
+	run(luau ? "assert(workspace.Hole:Stamp(CFrame.new(0, 1, 0))) assert(workspace:FindFirstChild('Mine') == "
+			   "nil)"
+			 : "if (!workspace.FindFirstChild('Hole').Stamp(CFrame.new(0, 1, 0)) || "
+			   "workspace.FindFirstChild('Mine') !== null) throw new Error('server stamp');",
+		false);
+	CHECK(stamps() == 2);
+}
+
+TEST_CASE(
+	"a reference to an instance that is still arriving reads as nil and changes when it is there",
+	"[scripting][client][arriving]"
+) {
+	using namespace engine;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	scene::RegisterSceneClasses();
+	ecs::Store authority("arriving.authority");
+	const auto workspace = scene::InstallServices(authority);
+	const auto link = authority.CreateInstance(ecs::Classes::Find(core::Name("ObjectValue")), "Link");
+	REQUIRE(authority.SetParent(link, workspace));
+	const auto model = authority.CreateInstance(ecs::Classes::Find(core::Name("Model")), "House");
+	REQUIRE(authority.SetParent(model, workspace));
+	const auto door = authority.CreateInstance(scene::PartClass(), "Door");
+	REQUIRE(authority.SetParent(door, model));
+	const auto player = scene::AddPlayer(authority, "Ada");
+	REQUIRE(scene::LoadCharacter(authority, player) != ecs::NULL_ENTITY);
+	const auto body = scene::CharacterOf(authority, player);
+
+	ecs::Store replica("arriving.replica");
+	replica.SetAdoptOnly(true);
+	core::ByteWriter writer;
+	REQUIRE(authority.Save(writer));
+	core::ByteReader reader(writer.Bytes());
+	REQUIRE(replica.Apply(reader, ecs::ApplyMode::Authoritative, ecs::ApplyClock::PreserveLocal));
+	replica.SetResource(world::Replica{});
+	replica.ResourceMutable<world::Replica>()->Arriving = {body.Id};
+
+	const auto runtime = script::MakeRuntime(replica, language, {.Role = script::HostRole::OfClient()});
+	REQUIRE(runtime != nullptr);
+	const bool opened = runtime->Run(
+		language == script::Language::Luau ? R"(
+local function say(what) Instance.new('Folder', workspace).Name = what end
+local link = workspace.Link
+assert(link.Value == nil)
+link.Changed:Connect(function() if link.Value then say('woke') end end)
+link:GetPropertyChangedSignal('Value'):Connect(function()
+	local value = link.Value
+	say(if value then value.Name .. ' in ' .. value.Parent.Name else 'nothing')
+end)
+local ada = game:GetService('Players').Ada
+assert(ada.Character == nil)
+ada.CharacterAdded:Connect(function(character)
+	assert(ada.Character == character and character.Parent == workspace)
+	say('body')
+end)
+)"
+										   : R"(
+const say = (what) => { Instance.new('Folder', workspace).Name = what; };
+const link = workspace.FindFirstChild('Link');
+if (link.Value) throw new Error('read too early');
+link.Changed.Connect(() => { if (link.Value) say('woke'); });
+link.GetPropertyChangedSignal('Value').Connect(() => {
+	const value = link.Value;
+	say(value ? value.Name + ' in ' + value.Parent.Name : 'nothing');
+});
+const ada = game.GetService('Players').FindFirstChild('Ada');
+if (ada.Character) throw new Error('character read too early');
+ada.CharacterAdded.Connect((character) => {
+	if (!ada.Character.Equals(character) || !character.Parent.Equals(workspace)) throw new Error('body');
+	say('body');
+});
+)"
+	);
+	INFO(runtime->LastError());
+	REQUIRE(opened);
+	const auto beat = [&] {
+		replica.FlushSignals();
+		const bool ran = runtime->Heartbeat(1.0f / 60.0f);
+		INFO(runtime->LastError());
+		REQUIRE(ran);
+		// A write is told once, as in a client's frame.
+		replica.ClearChanges();
+	};
+	const auto said = [&](std::string_view what) {
+		size_t count = 0;
+		replica.EachChild(workspace, [&](ecs::Entity child) {
+			count += replica.InstanceNameOf(child).Text() == what;
+		});
+		return count;
+	};
+	beat();
+	CHECK(said("body") == 0);
+
+	// The reference comes first. What it names is inside something that is not there.
+	replica.ResourceMutable<world::Replica>()->Arriving = {
+		std::min(model.Id, body.Id), std::max(model.Id, body.Id)
+	};
+	CHECK(world::IsArriving(replica, door));
+	CHECK_FALSE(world::IsArriving(replica, link));
+	replica.Set(link, scene::ObjectValue{door});
+	beat();
+	beat();
+	CHECK(said("woke") == 0);
+	CHECK(said("Door in House") == 0);
+	CHECK(said("nothing") == 1);
+
+	// Then it is there. Nobody writes the reference again.
+	replica.ResourceMutable<world::Replica>()->Arriving.clear();
+	beat();
+	beat();
+	CHECK(said("woke") == 1);
+	CHECK(said("Door in House") == 1);
+	CHECK(said("body") == 1);
 }

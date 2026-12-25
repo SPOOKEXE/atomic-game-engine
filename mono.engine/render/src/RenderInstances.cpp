@@ -13,6 +13,7 @@
 #include "bodies/BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "impostor/PartImpostors.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "weather/RainGpu.hpp"
 
@@ -59,6 +60,16 @@ namespace engine::render {
 		for (const scene::DrawInstance &instance : instances)
 			VisibilityWorking.GpuIndirectCandidate(instance);
 	}
+	SDL_GPUBuffer *Renderer::Impl::EnsureEmptyStorage() {
+		if (EmptyStorageBuffer != nullptr) return EmptyStorageBuffer;
+		SDL_GPUBufferCreateInfo info{};
+		info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+		info.size = 256;
+		EmptyStorageBuffer = gpu::CreateBuffer(Device, &info);
+		if (EmptyStorageBuffer == nullptr) ENGINE_ERROR("empty instance storage buffer: {}", SDL_GetError());
+		return EmptyStorageBuffer;
+	}
+
 	void Renderer::Impl::BindInstanceBuffers(
 		SDL_GPURenderPass *pass, SDL_GPUBuffer *indices, SDL_GPUBuffer *instances, SDL_GPUBuffer *skinOffsets
 	) {
@@ -68,7 +79,9 @@ namespace engine::render {
 
 		SDL_GPUBuffer *storage[] = {
 			instances != nullptr ? instances : InstanceBuffer,
-			indices != nullptr ? indices : InstanceIndexBuffer,
+			indices != nullptr				? indices
+			: SecondarySlotPicks != nullptr ? SecondarySlotPicks->Indices
+											: InstanceIndexBuffer,
 			skinOffsets != nullptr ? skinOffsets : SkinOffsetBuffer,
 			JointBuffer,
 			Meshes.Attributes(),
@@ -76,18 +89,9 @@ namespace engine::render {
 		};
 		for (SDL_GPUBuffer *&buffer : storage) {
 			if (buffer != nullptr) continue;
-			if (EmptyStorageBuffer == nullptr) {
-				SDL_GPUBufferCreateInfo info{};
-				info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
-				info.size = 256;
-				EmptyStorageBuffer = gpu::CreateBuffer(Device, &info);
-				// Without a buffer to stand in, binding a null one would fault in
-				// the backend; drawing nothing this pass is the safe answer.
-				if (EmptyStorageBuffer == nullptr) {
-					ENGINE_ERROR("empty instance storage buffer: {}", SDL_GetError());
-					return;
-				}
-			}
+			// Without a buffer to stand in, binding a null one would fault in
+			// the backend; drawing nothing this pass is the safe answer.
+			if (EnsureEmptyStorage() == nullptr) return;
 			buffer = EmptyStorageBuffer;
 		}
 		encoder.VertexStorage(0, storage, 6);
@@ -122,6 +126,13 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("draw slots", core::ProfileCategory::Render);
 		DrawEncoder encoder(command, pass, DrawPacketCapture);
 
+		const SlotPicks *const picks = indirect == nullptr ? SecondarySlotPicks : nullptr;
+		if (picks != nullptr && first + count >= picks->Before.size()) return 0;
+		// How many rows of the bound index stream some slots draw.
+		const auto rowsOf = [&](uint32_t slot, uint32_t run) {
+			return picks == nullptr ? run : picks->Before[slot + run] - picks->Before[slot];
+		};
+
 		uint32_t calls = 0;
 
 		// Which slot-run and which draw argument the walk is at, for the
@@ -152,6 +163,8 @@ namespace engine::render {
 			WeatherSampler
 		};
 		encoder.FragmentSamplers(15, &cloudMap, 1);
+		SDL_GPUBuffer *const crowns = CrownRowsBound();
+		encoder.FragmentStorage(0, &crowns, 1);
 		const bool layerPass = base == TransparentLayerPipeline || base == TransparentLayerColourPipeline ||
 							   base == PackedTransparentLayerPipeline ||
 							   base == PackedTransparentLayerColourPipeline;
@@ -198,9 +211,12 @@ namespace engine::render {
 				return EnsureDeferredPipeline(PackedMeshShadowPipeline, ActiveFormats);
 			if (native == TransparentLayerPipeline) return PackedTransparentLayerPipeline;
 			if (native == TransparentLayerColourPipeline) return PackedTransparentLayerColourPipeline;
-			for (size_t mode = 0; mode < HighlightMaskPipelines.size(); ++mode)
-				if (native != nullptr && native == HighlightMaskPipelines[mode])
-					return PackedHighlightMaskPipelines[mode];
+			for (size_t mode = 0; mode < InstanceMaskPipelines.size(); ++mode)
+				if (native != nullptr && native == InstanceMaskPipelines[mode])
+					return PackedInstanceMaskPipelines[mode];
+			if (native != nullptr && native == VelocityPipeline) return PackedVelocityPipeline;
+			if (native != nullptr && PartImpostorDraws != nullptr && native == PartImpostorDraws->Bake())
+				return PartImpostorDraws->PackedBake();
 			return TargetPipeline{};
 		};
 		struct PackedDescriptor {
@@ -378,7 +394,7 @@ namespace engine::render {
 				// coming*. `ChooseTexture` is the rule and carries the argument;
 				// it is a free function so a suite can state it without a
 				// device.
-				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
+				SDL_GPUTexture *const found = Textures.FindWorn(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
 				);
@@ -409,7 +425,7 @@ namespace engine::render {
 						SlotImageGraphWorld[slot],
 						SlotImageGraphFallbackWorld[slot]
 					);
-					SDL_GPUTexture *foundMap = Textures.Find(name, mapOwner);
+					SDL_GPUTexture *foundMap = Textures.FindWorn(name, mapOwner);
 					if (foundMap != nullptr) {
 						return foundMap;
 					}
@@ -447,7 +463,7 @@ namespace engine::render {
 				// A missing packed map must leave each semantic on its legacy map or
 				// scalar. Treating the missing marker as data would overwrite all of
 				// them with magenta-channel values.
-				SDL_GPUTexture *const packedPbr = Textures.Find(
+				SDL_GPUTexture *const packedPbr = Textures.FindWorn(
 					names.PackedPbr,
 					TextureContentOwnerWithFallback(
 						names.PackedPbr,
@@ -456,9 +472,13 @@ namespace engine::render {
 						SlotImageGraphFallbackWorld[slot]
 					)
 				);
-				SDL_GPUSampler *const materialSampler =
-					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated ? Textures.PixelSampler()
-																				: Textures.Sampler();
+				const bool pixelated = SlotResample[slot] == scene::SurfaceResampleMode::Pixelated;
+				const auto worn = [&](SDL_GPUTexture *map) -> SDL_GPUTextureSamplerBinding {
+					return {
+						map != nullptr ? map : FallbackTexture,
+						pixelated ? Textures.PixelSampler() : Textures.SamplerFor(map, MaterialMipBias),
+					};
+				};
 				SDL_GPUSampler *const fallbackSampler =
 					surfaceSampler != nullptr ? surfaceSampler : Textures.Sampler();
 				SDL_GPUSampler *const sampledShadowSampler =
@@ -479,15 +499,15 @@ namespace engine::render {
 				const SDL_GPUTextureSamplerBinding samplers[] = {
 					{shadow != nullptr ? shadow : FallbackTexture, sampledShadowSampler},
 					{surface != nullptr ? surface : FallbackTexture, fallbackSampler},
-					{sampled != nullptr ? sampled : FallbackTexture, materialSampler},
+					worn(sampled),
 					{BeamTexture != nullptr ? BeamTexture : FallbackTexture, sampledBeamSampler},
-					{normal != nullptr ? normal : FallbackTexture, materialSampler},
-					{roughness != nullptr ? roughness : FallbackTexture, materialSampler},
-					{occlusion != nullptr ? occlusion : FallbackTexture, materialSampler},
-					{emissive != nullptr ? emissive : FallbackTexture, materialSampler},
-					{height != nullptr ? height : FallbackTexture, materialSampler},
-					{metalness != nullptr ? metalness : FallbackTexture, materialSampler},
-					{packedPbr != nullptr ? packedPbr : FallbackTexture, materialSampler},
+					worn(normal),
+					worn(roughness),
+					worn(occlusion),
+					worn(emissive),
+					worn(height),
+					worn(metalness),
+					worn(packedPbr),
 					{RefractionTexture != nullptr ? RefractionTexture : FallbackTexture,
 					 RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
 					{RefractionGuardTexture != nullptr ? RefractionGuardTexture : FallbackTexture,
@@ -501,8 +521,8 @@ namespace engine::render {
 							(arraySlots & bit) != 0 ? EnsureFallbackArrayTexture() : nullptr;
 						return array != nullptr ? array : FallbackTexture;
 					};
-					authored[11] = {material0 != nullptr ? material0 : standIn(1), materialSampler};
-					authored[12] = {material1 != nullptr ? material1 : standIn(2), materialSampler};
+					authored[11] = worn(material0 != nullptr ? material0 : standIn(1));
+					authored[12] = worn(material1 != nullptr ? material1 : standIn(2));
 					encoder.FragmentSamplers(0, authored, 13);
 					if (!layerPass) {
 						SDL_GPUTexture *array = EnsureFallbackArrayTexture();
@@ -570,7 +590,7 @@ namespace engine::render {
 					SlotIndexOfRefraction[slot],
 					SlotThickness[slot],
 					RefractionGuardTexture != nullptr ? 1.0f : 0.0f,
-					0.0f
+					RefractionTexture != nullptr ? 0.0f : 1.0f
 				};
 				if (rain != nullptr) {
 					uniforms.RainMapX = rain->Rows[0];
@@ -617,7 +637,7 @@ namespace engine::render {
 				// Depth only, with the colour map bound so a clipped surface casts
 				// its authored silhouette. Needs only the compact shadow block
 				// rather than all lighting.
-				SDL_GPUTexture *const found = Textures.Find(texture, textureOwner);
+				SDL_GPUTexture *const found = Textures.FindWorn(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
 				);
@@ -626,8 +646,9 @@ namespace engine::render {
 																				   : Textures.Default();
 				const SDL_GPUTextureSamplerBinding sampler{
 					sampled != nullptr ? sampled : FallbackTexture,
-					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated ? Textures.PixelSampler()
-																				: Textures.Sampler(),
+					SlotResample[slot] == scene::SurfaceResampleMode::Pixelated
+						? Textures.PixelSampler()
+						: Textures.SamplerFor(sampled),
 				};
 				encoder.FragmentSamplers(0, &sampler, 1);
 
@@ -659,7 +680,13 @@ namespace engine::render {
 					1
 				);
 			} else {
-				encoder.Indexed(range.IndexCount, run, range.FirstIndex, range.VertexOffset, slot);
+				encoder.Indexed(
+					range.IndexCount,
+					run,
+					range.FirstIndex,
+					range.VertexOffset,
+					picks == nullptr ? slot : picks->Before[slot]
+				);
 				if (firstTile && visibilityPass == VisibilityPass::MainCamera)
 					RecordVisibilityDraw(slot, run);
 			}
@@ -809,7 +836,7 @@ namespace engine::render {
 		const std::span<const uint8_t> mask =
 			indirect == nullptr ? SecondarySlotMask : std::span<const uint8_t>{};
 		const auto selected = [&](uint32_t candidate) {
-			return candidate >= mask.size() || mask[candidate] != 0;
+			return (candidate >= mask.size() || mask[candidate] != 0) && rowsOf(candidate, 1) != 0;
 		};
 		while (slot < first + count) {
 			// **A filtered-out slot ends the run and is stepped over.** The draw
@@ -824,9 +851,8 @@ namespace engine::render {
 				continue;
 			}
 
-			const uint32_t lodIndex = slot < SlotLod.size() ? SlotLod[slot] : NO_LOD_DRAW;
-			const bool lod =
-				Lod.Ready && lodIndex < LodFrame.Draws.size() && LodFrame.Draws[lodIndex].Slot == slot;
+			const LodDraw *const levels = LevelsAt(slot);
+			const bool lod = levels != nullptr;
 			if (const BodyDevice::Carrier *const bodies = Bodies ? Bodies->CarrierAt(slot) : nullptr) {
 				// Counts come from the device, so like a level of detail these wait
 				// until both occlusion phases are done.
@@ -900,7 +926,8 @@ namespace engine::render {
 				const TargetPipeline native = wanted != nullptr ? wanted : base;
 
 				BindInstanceBuffers(pass, Lod.Indices, Lod.Instances, Lod.SkinOffsets);
-				const LodDraw &draw = LodFrame.Draws[lodIndex];
+				const LodDraw &draw = *levels;
+				const uint32_t lodIndex = SlotLod[slot];
 				const uint32_t selectedLevel =
 					lodIndex < Lod.SelectedLevels.size() ? Lod.SelectedLevels[lodIndex] : 0;
 				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
@@ -978,9 +1005,14 @@ namespace engine::render {
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
 			const bool plainShadow = simpleShadow && (base == ShadowPipeline || base == RainCasterPipeline) &&
 									 indirect == nullptr && !shader.IsValid() && SlotLod[slot] == NO_LOD_DRAW;
-			while (slot + run < first + count && scene::MatchesTags(SlotTags[slot + run], tagFilter) &&
-				   selected(slot + run)) {
+			while (slot + run < first + count) {
 				const uint32_t next = slot + run;
+				// A slot with no row in the stream draws nothing, so it ends no run.
+				if (rowsOf(next, 1) == 0) {
+					run++;
+					continue;
+				}
+				if (!scene::MatchesTags(SlotTags[next], tagFilter) || !selected(next)) break;
 				const bool samePlainShadow = plainShadow && SlotShadowDetail[next] == 0 &&
 											 !SlotShader[next].IsValid() && SlotLod[next] == NO_LOD_DRAW &&
 											 SlotMesh[next] == mesh &&
@@ -999,7 +1031,7 @@ namespace engine::render {
 			const uint32_t phaseInstances =
 				indirect != nullptr
 					? (slotRun < indirect->RunDraws->size() ? (*indirect->RunDraws)[slotRun] : 0u)
-					: run;
+					: rowsOf(slot, run);
 			bool resolvedBeforeGBuffer = false;
 			if (!mesh->Packed && ActiveFamily == PipelineFamily::GBuffer && shader.IsValid()) {
 				const auto authored = ShaderVariants.find(ShaderVariantKey(shader, SlotShaderOwner[slot]));
@@ -1106,11 +1138,24 @@ namespace engine::render {
 			}
 		}
 
-		// One texel, and the transfer buffer is temporary because nothing
-		// rewrites it.
+		// A window of no size and no texels.
+		constexpr uint32_t NO_CROWNS_BYTES = sizeof(glm::vec4) * 3;
+		{
+			SDL_GPUBufferCreateInfo info{};
+			info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+			info.size = NO_CROWNS_BYTES;
+			NoCrowns = gpu::CreateBuffer(Device, &info);
+			if (NoCrowns == nullptr) {
+				ENGINE_ERROR("no crowns buffer: {}", SDL_GetError());
+				return false;
+			}
+		}
+
+		// One texel and the empty rows, and the transfer buffer is temporary because
+		// nothing rewrites them.
 		SDL_GPUTransferBufferCreateInfo transferInfo{};
 		transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-		transferInfo.size = OverlayImage::BYTES_PER_PIXEL;
+		transferInfo.size = NO_CROWNS_BYTES + OverlayImage::BYTES_PER_PIXEL;
 
 		SDL_GPUTransferBuffer *transfer = gpu::CreateTransferBuffer(Device, &transferInfo);
 		if (!transfer) {
@@ -1125,7 +1170,8 @@ namespace engine::render {
 		constexpr uint8_t FALLBACK_TEXEL[OverlayImage::BYTES_PER_PIXEL] = {255, 255, 255, 255};
 
 		auto *mapped = static_cast<uint8_t *>(SDL_MapGPUTransferBuffer(Device, transfer, false));
-		std::memcpy(mapped, FALLBACK_TEXEL, sizeof(FALLBACK_TEXEL));
+		std::memset(mapped, 0, NO_CROWNS_BYTES);
+		std::memcpy(mapped + NO_CROWNS_BYTES, FALLBACK_TEXEL, sizeof(FALLBACK_TEXEL));
 		SDL_UnmapGPUTransferBuffer(Device, transfer);
 
 		SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(Device);
@@ -1133,7 +1179,7 @@ namespace engine::render {
 
 		SDL_GPUTextureTransferInfo texel{};
 		texel.transfer_buffer = transfer;
-		texel.offset = 0;
+		texel.offset = NO_CROWNS_BYTES;
 		texel.pixels_per_row = 1;
 		texel.rows_per_layer = 1;
 
@@ -1143,6 +1189,9 @@ namespace engine::render {
 		texelTarget.h = 1;
 		texelTarget.d = 1;
 		gpu::UploadTexture(copy, &texel, &texelTarget, false, sizeof(FALLBACK_TEXEL), "fallback texture");
+		const SDL_GPUTransferBufferLocation empty{transfer, 0};
+		const SDL_GPUBufferRegion rows{NoCrowns, 0, NO_CROWNS_BYTES};
+		gpu::UploadBuffer(copy, &empty, &rows, false, "no crowns");
 
 		SDL_EndGPUCopyPass(copy);
 		SDL_SubmitGPUCommandBuffer(command);
@@ -1317,9 +1366,7 @@ namespace engine::render {
 		info.width = width;
 		info.height = height;
 		info.layer_count_or_depth = static_cast<Uint32>(layers.size());
-		info.num_levels = 1;
-		for (uint32_t side = std::max(width, height); side > 1; side /= 2)
-			++info.num_levels;
+		info.num_levels = GeneratedLevels(width, height);
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 		SDL_GPUTexture *texture = gpu::CreateTexture(Device, &info);
 		if (texture == nullptr) return nullptr;

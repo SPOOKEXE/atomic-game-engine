@@ -7,6 +7,7 @@
 #include <engine/core/Paths.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/characters/ToolActivation.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
@@ -20,7 +21,9 @@
 #include <engine/script/RequirePath.hpp>
 #include <engine/script/SkinContactEvents.hpp>
 #include <engine/script/SourceCache.hpp>
+#include <engine/script/Subtree.hpp>
 #include <engine/script/TextChatService.hpp>
+#include <engine/script/VegetationService.hpp>
 #include <engine/scriptjs/Runtime.hpp>
 
 #include <QuickJsFrames.h>
@@ -368,6 +371,8 @@ namespace engine::script {
 		JsOf(Context).NodeGraphSource = limits.NodeGraphs;
 		JsOf(Context).Compute = ComputeEndpoint();
 		JsOf(Context).DataLifecycle = limits.DataLifecycle;
+		JsOf(Context).Sockets.SetFactory(limits.WebSockets, limits.Role);
+		JsOf(Context).Requests.SetFactory(limits.HttpRequests, limits.Role);
 		JsOf(Context).ModuleHost = limits.Modules;
 		OpenJsSurface(Context);
 		OpenJsScopes(Context);
@@ -871,7 +876,9 @@ namespace engine::script {
 	}
 
 	void JavaScriptRuntime::StopScript(ecs::Entity instance) {
-		if (instance != ecs::NULL_ENTITY) ReapJsScripts(Context, instance);
+		if (instance == ecs::NULL_ENTITY) return;
+		StopJsDevices(Context, instance);
+		ReapJsScripts(Context, instance);
 	}
 
 	bool JavaScriptRuntime::RenderStepped(float delta) {
@@ -1026,6 +1033,9 @@ namespace engine::script {
 		note(PumpJsTweens(Context, delta));
 		PumpDebris(Store, JsOf(Context).Debris, JsOf(Context).Clock);
 
+		// Device samples first, where the Luau side takes them.
+		note(PumpJsDevices(Context));
+
 		// **Input first, and that ordering is the useful one** - the same place
 		// `LuauRuntime::Heartbeat` puts it, and for its reason: a bound action's
 		// handler writes properties, and those writes should reach their
@@ -1041,6 +1051,22 @@ namespace engine::script {
 		const size_t presses = PressesBeforeInput(interfaceSpan);
 		note(PumpJsGuiEvents(Context, interfaceSpan.first(presses)));
 		note(PumpJsInput(Context, interfaceEvents));
+
+		for (const InputActionNews &news : TakeInputActionNews(Store, JsOf(Context).Signals, InputCursor)) {
+			std::vector<JSValue> arguments;
+			for (const ScriptValue &argument : news.Arguments)
+				arguments.push_back(FromScriptValue(Context, argument));
+			note(FireJsSignal(
+				Context,
+				SignalKind::InputAction,
+				ecs::NULL_ENTITY,
+				static_cast<int>(arguments.size()),
+				arguments.data(),
+				news.Signal
+			));
+			for (const JSValue argument : arguments)
+				JS_FreeValue(Context, argument);
+		}
 
 		{
 			std::vector<core::Name> actions;
@@ -1120,6 +1146,23 @@ namespace engine::script {
 			JS_FreeValue(Context, payload);
 		}
 
+		// Plants cleared, put back and grown, beside the interactions.
+		for (const vegetation::VegetationEvent &event :
+			 vegetation::TakeVegetationEvents(Store, VegetationEventCursor)) {
+			if (!Store.Alive(event.Layer)) continue;
+			JSValue payload = FromScriptValue(Context, VegetationEventPayload(event));
+			DefineJsField(Context, payload, "Layer", MakeJsInstance(Context, event.Layer));
+			note(FireJsSignal(
+				Context,
+				SignalKind::Vegetation,
+				ecs::NULL_ENTITY,
+				1,
+				&payload,
+				VegetationSignalName(event.What)
+			));
+			JS_FreeValue(Context, payload);
+		}
+
 		// Uses of held tools, beside the interactions.
 		for (const scene::ToolActivation &use : scene::TakeToolActivations(Store, ToolActivationCursor)) {
 			const SignalKind kind = use.Active ? SignalKind::GuiActivated : SignalKind::ToolDeactivated;
@@ -1168,6 +1211,16 @@ namespace engine::script {
 
 		// Streaming cells that came and went, where the Luau side delivers them.
 		note(PumpJsStreamingEvents(Context, StreamingCursor));
+
+		// Painted masks, where the Luau side delivers them.
+		for (const scene::MaskChange &change : scene::TakeMaskChanges(Store, MaskChangeCursor)) {
+			const bool there = change.Surface != ecs::NULL_ENTITY && Store.Alive(change.Surface);
+			JSValue argument = there ? MakeJsInstance(Context, change.Surface) : JS_NULL;
+			note(FireJsSignal(
+				Context, SignalKind::SurfaceMaskChanged, ecs::NULL_ENTITY, 1, &argument, change.Mask
+			));
+			JS_FreeValue(Context, argument);
+		}
 
 		// `CollectionService`'s tag edges, where the Luau side delivers them.
 		for (const scene::TagChange &change : scene::TakeTagChanges(Store, TagChangeCursor)) {
@@ -1245,6 +1298,40 @@ namespace engine::script {
 			));
 			for (JSValue &argument : arguments)
 				JS_FreeValue(Context, argument);
+		}
+
+		// What the sockets heard, where the Luau side delivers it.
+		WebSockets &sockets = JsOf(Context).Sockets;
+		sockets.Begin(Store);
+		WebSocketDelivery event;
+		while (sockets.Next(Store, event)) {
+			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+				budget->Base = budget->Taken;
+			std::vector<JSValue> arguments;
+			arguments.reserve(event.Arguments.size());
+			for (const ScriptValue &argument : event.Arguments)
+				arguments.push_back(FromScriptValue(Context, argument));
+			note(FireJsSignal(
+				Context, event.Kind, event.Subject, static_cast<int>(arguments.size()), arguments.data()
+			));
+			for (JSValue &argument : arguments)
+				JS_FreeValue(Context, argument);
+		}
+		for (const ecs::Entity retired : sockets.TakeRetired(Store)) {
+			ForgetSubtree(
+				Store, JsOf(Context).Signals, JsOf(Context).Changes, retired, [this](CallbackRef reference) {
+					script::Release(Context, reference);
+				}
+			);
+			Store.DestroyInstance(retired);
+		}
+
+		// The requests that ended, where the Luau side resumes them.
+		HttpDelivery delivery;
+		while (JsOf(Context).Requests.Next(delivery)) {
+			if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr)
+				budget->Base = budget->Taken;
+			ResumeJsRequest(Context, delivery);
 		}
 
 		note(PumpJsTasks(Context));

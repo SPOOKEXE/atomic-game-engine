@@ -426,7 +426,7 @@ static void CheckStatefulMap(test::FixtureDevice &fixture) {
 		));
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
 		while (physical.Fence && std::chrono::steady_clock::now() < deadline) {
-			(void)PollWeatherSimulationGpu(gpu.Device, physical);
+			(void)PollWeatherSimulationGpu(gpu.Device, evolve, physical);
 			SDL_Delay(1);
 		}
 		REQUIRE(physical.Published);

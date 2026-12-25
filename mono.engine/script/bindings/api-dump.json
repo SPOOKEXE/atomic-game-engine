@@ -13,6 +13,7 @@
 				{"kind":"method","name":"AddTag","parameters":[{"name":"tag","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"AddTriangle","parameters":[{"name":"a","type":"number"},{"name":"b","type":"number"},{"name":"c","type":"number"}],"returns":"number?"},
 				{"kind":"method","name":"AddVertex","parameters":[{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"},{"name":"uv","type":"Vector2?"}],"returns":"number"},
+				{"kind":"method","name":"AddWater","parameters":[{"name":"cubicMetres","type":"number"},{"name":"position","type":"Vector3?"},{"name":"radius","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"AdjustSpeed","parameters":[{"name":"speed","type":"number"}],"returns":"()"},
 				{"kind":"method","name":"AdjustWeight","parameters":[{"name":"weight","type":"number"},{"name":"fadeTime","type":"number?"}],"returns":"()"},
 				{"kind":"event","name":"AncestryChanged","type":"AncestrySignal","parameters":[{"name":"instance","type":"Instance"},{"name":"parent","type":"Instance"}]},
@@ -23,6 +24,8 @@
 				{"kind":"method","name":"BakePieces","parameters":[{"name":"part","type":"Instance"},{"name":"divisions","type":"Vector3"},{"name":"foundation","type":"Instance?"}],"returns":"number"},
 				{"kind":"method","name":"Break","parameters":[],"returns":"number"},
 				{"kind":"method","name":"BreakPiece","parameters":[{"name":"piece","type":"Instance"}],"returns":"number"},
+				{"kind":"method","name":"BuildFromClips","parameters":[{"name":"rig","type":"Instance?"},{"name":"options","type":"MotionBuildOptions?"}],"returns":"()"},
+				{"kind":"method","name":"BuildLocomotion","parameters":[{"name":"rig","type":"Instance?"},{"name":"maximumError","type":"number?"}],"returns":"()"},
 				{"kind":"method","name":"BulkMoveTo","parameters":[{"name":"parts","type":"{Instance}"},{"name":"placements","type":"{CFrame}"}],"returns":"()"},
 				{"kind":"method","name":"BulkPivotTo","parameters":[{"name":"parts","type":"{Instance}"},{"name":"targets","type":"{CFrame}"}],"returns":"()"},
 				{"kind":"event","name":"Changed","type":"ChangedSignal","parameters":[{"name":"property","type":"string"}]},
@@ -37,6 +40,7 @@
 				{"kind":"method","name":"ClearCache","parameters":[],"returns":"()"},
 				{"kind":"method","name":"ClearChain","parameters":[],"returns":"()"},
 				{"kind":"method","name":"Clone","parameters":[],"returns":"Instance"},
+				{"kind":"method","name":"CompressClip","parameters":[{"name":"rig","type":"Instance?"},{"name":"maximumError","type":"number?"}],"returns":"number"},
 				{"kind":"method","name":"CutTo","parameters":[{"name":"frame","type":"CFrame"}],"returns":"boolean"},
 				{"kind":"event","name":"DescendantAdded","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
 				{"kind":"event","name":"DescendantRemoving","type":"InstanceSignal","parameters":[{"name":"instance","type":"Instance"}]},
@@ -75,8 +79,10 @@
 				{"kind":"method","name":"GetAttributeChangedSignal","parameters":[{"name":"name","type":"string"}],"returns":"PropertyChangedSignal"},
 				{"kind":"method","name":"GetAttributes","parameters":[],"returns":"{ [string]: CFrame | Color3 | ColorSequence | EnumItem | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string }"},
 				{"kind":"method","name":"GetBoneInterpolations","parameters":[{"name":"alpha","type":"number?"}],"returns":"{{ Current: CFrame, Index: number, Interpolated: CFrame?, Previous: CFrame }}"},
+				{"kind":"method","name":"GetBones","parameters":[],"returns":"{{ Adjust: CFrame, Source: string, Target: string }}"},
 				{"kind":"method","name":"GetChain","parameters":[],"returns":"{Instance}"},
 				{"kind":"method","name":"GetChildren","parameters":[],"returns":"{Instance}"},
+				{"kind":"method","name":"GetClips","parameters":[],"returns":"{{ Duration: number, Frames: number, Looped: boolean, Name: string }}"},
 				{"kind":"method","name":"GetComponent","parameters":[{"name":"component","type":"string"}],"returns":"{ [string]: any }?"},
 				{"kind":"method","name":"GetComponents","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetConstraintForce","parameters":[],"returns":"number"},
@@ -96,9 +102,13 @@
 				{"kind":"method","name":"GetInput","parameters":[{"name":"name","type":"string"}],"returns":"(Color3 | boolean | number | string)?"},
 				{"kind":"method","name":"GetLatticeNodes","parameters":[{"name":"region","type":"number"}],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetLinearVelocity","parameters":[],"returns":"Vector3"},
+				{"kind":"method","name":"GetLocomotionRig","parameters":[],"returns":"{{ Name: string, Parent: number, Rest: CFrame }}"},
 				{"kind":"method","name":"GetMarkerReachedSignal","parameters":[{"name":"name","type":"string"}],"returns":"MarkerReachedSignal"},
 				{"kind":"method","name":"GetMarkers","parameters":[],"returns":"{{ Name: string, Time: number }}"},
 				{"kind":"method","name":"GetMask","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetMatchInfo","parameters":[],"returns":"MotionMatchInfo"},
+				{"kind":"method","name":"GetMorphTargets","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetMorphWeight","parameters":[{"name":"target","type":"string"}],"returns":"number"},
 				{"kind":"method","name":"GetNetworkOwner","parameters":[],"returns":"Instance?"},
 				{"kind":"method","name":"GetParticle","parameters":[{"name":"column","type":"number"},{"name":"row","type":"number"}],"returns":"Vector3?"},
 				{"kind":"method","name":"GetParticlePieces","parameters":[],"returns":"{number}"},
@@ -112,9 +122,12 @@
 				{"kind":"method","name":"GetPlayers","parameters":[],"returns":"{Instance}"},
 				{"kind":"method","name":"GetPoints","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetPortalTransit","parameters":[],"returns":"(number, CFrame, number)"},
+				{"kind":"method","name":"GetPose","parameters":[{"name":"name","type":"string"}],"returns":"{ [string]: number }"},
+				{"kind":"method","name":"GetPoses","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetPropertyChangedSignal","parameters":[{"name":"property","type":"string"}],"returns":"PropertyChangedSignal"},
 				{"kind":"method","name":"GetRenderCFrame","parameters":[],"returns":"CFrame"},
 				{"kind":"method","name":"GetStretch","parameters":[],"returns":"{number}"},
+				{"kind":"method","name":"GetSurfaceAt","parameters":[{"name":"position","type":"Vector3"}],"returns":"WaterSample?"},
 				{"kind":"method","name":"GetTags","parameters":[],"returns":"{string}"},
 				{"kind":"method","name":"GetTargetError","parameters":[],"returns":"number?"},
 				{"kind":"method","name":"GetTornCount","parameters":[],"returns":"number"},
@@ -123,7 +136,9 @@
 				{"kind":"method","name":"GetVertexPositions","parameters":[],"returns":"{Vector3}"},
 				{"kind":"method","name":"GetVertexSkin","parameters":[{"name":"vertex","type":"number"}],"returns":"{ Joints: {number}, Weights: {number} }?"},
 				{"kind":"method","name":"GetVertexVelocity","parameters":[{"name":"vertex","type":"number"}],"returns":"Vector3?"},
+				{"kind":"method","name":"GetVolume","parameters":[],"returns":"number"},
 				{"kind":"method","name":"GetVolumeRatio","parameters":[],"returns":"number?"},
+				{"kind":"method","name":"GetWaterContact","parameters":[],"returns":"{ Body: Instance, Impact: number, Submerged: number, SurfaceHeight: number }?"},
 				{"kind":"method","name":"GetWetness","parameters":[{"name":"at","type":"(Vector2 | Vector3)?"}],"returns":"{ Covered: number, Drops: number, Film: number, Readings: number, Soak: number }"},
 				{"kind":"method","name":"HasComponent","parameters":[{"name":"component","type":"string"}],"returns":"boolean"},
 				{"kind":"method","name":"HasTag","parameters":[{"name":"tag","type":"string"}],"returns":"boolean"},
@@ -134,10 +149,13 @@
 				{"kind":"method","name":"IsAncestorOf","parameters":[{"name":"descendant","type":"Instance"}],"returns":"boolean"},
 				{"kind":"method","name":"IsDescendantOf","parameters":[{"name":"ancestor","type":"Instance"}],"returns":"boolean"},
 				{"kind":"method","name":"IsKeepingWorldAwake","parameters":[],"returns":"boolean"},
+				{"kind":"method","name":"IsSpeaking","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"KeepWorldAwake","parameters":[{"name":"reason","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"LetWorldSleep","parameters":[],"returns":"()"},
 				{"kind":"method","name":"LoadAnimation","parameters":[{"name":"animation","type":"Instance"}],"returns":"Instance"},
 				{"kind":"method","name":"LoadCharacter","parameters":[],"returns":"Instance?"},
+				{"kind":"method","name":"LoadMotionMatcher","parameters":[{"name":"database","type":"Instance"}],"returns":"Instance"},
+				{"kind":"method","name":"MatchRigs","parameters":[{"name":"source","type":"Instance?"},{"name":"target","type":"Instance?"}],"returns":"number"},
 				{"kind":"method","name":"Mend","parameters":[],"returns":"number"},
 				{"kind":"event","name":"MouseButton1Click","type":"GuiSignal","parameters":[]},
 				{"kind":"event","name":"MouseButton1Down","type":"GuiSignal","parameters":[]},
@@ -176,13 +194,16 @@
 				{"kind":"property","name":"Replicates","type":"boolean","writable":true,"valueType":"bool","storage":"computed"},
 				{"kind":"method","name":"Reset","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"Resize","parameters":[{"name":"width","type":"number"},{"name":"height","type":"number"}],"returns":"boolean"},
+				{"kind":"method","name":"RetargetClip","parameters":[{"name":"animation","type":"Instance"},{"name":"parent","type":"Instance?"}],"returns":"Instance"},
 				{"kind":"method","name":"Sample","parameters":[{"name":"positionMetres","type":"Vector3"},{"name":"groundHeightMetres","type":"number?"}],"returns":"WeatherSample?"},
 				{"kind":"method","name":"SampleVortex","parameters":[{"name":"positionMetres","type":"Vector3"}],"returns":"WeatherVortexSample?"},
+				{"kind":"method","name":"SayLine","parameters":[{"name":"cues","type":"{{ Time: number, Viseme: string, Weight: number? }}?"},{"name":"duration","type":"number?"}],"returns":"()"},
 				{"kind":"method","name":"SetAngularVelocity","parameters":[{"name":"velocity","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"SetAnimationData","parameters":[{"name":"data","type":"buffer"}],"returns":"boolean"},
 				{"kind":"method","name":"SetAppliedForce","parameters":[{"name":"force","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"SetAppliedTorque","parameters":[{"name":"torque","type":"Vector3"}],"returns":"()"},
 				{"kind":"method","name":"SetAttribute","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(CFrame | Color3 | ColorSequence | EnumItem | NumberRange | NumberSequence | Rect | UDim | UDim2 | Vector2 | Vector3 | boolean | number | string)?"}],"returns":"()"},
+				{"kind":"method","name":"SetBone","parameters":[{"name":"source","type":"string"},{"name":"target","type":"string?"},{"name":"adjust","type":"CFrame?"}],"returns":"()"},
 				{"kind":"method","name":"SetBones","parameters":[{"name":"bones","type":"{Instance}"}],"returns":"()"},
 				{"kind":"method","name":"SetChain","parameters":[{"name":"bones","type":"{Instance}"}],"returns":"boolean"},
 				{"kind":"method","name":"SetComponent","parameters":[{"name":"component","type":"string"},{"name":"values","type":"{ [string]: any }?"}],"returns":"()"},
@@ -200,8 +221,11 @@
 				{"kind":"method","name":"SetMask","parameters":[{"name":"bones","type":"{string}?"},{"name":"includeDescendants","type":"boolean?"}],"returns":"()"},
 				{"kind":"method","name":"SetMaterialParameter","parameters":[{"name":"name","type":"string"},{"name":"value","type":"(Color3 | Rect | Vector2 | Vector3 | number)?"}],"returns":"()"},
 				{"kind":"method","name":"SetMaterialTexture","parameters":[{"name":"name","type":"string"},{"name":"content","type":"(string | {string})?"}],"returns":"()"},
+				{"kind":"method","name":"SetMorphTarget","parameters":[{"name":"name","type":"string"},{"name":"vertices","type":"{number}?"},{"name":"positions","type":"{Vector3}?"},{"name":"normals","type":"{Vector3}?"}],"returns":"()"},
+				{"kind":"method","name":"SetMorphWeight","parameters":[{"name":"target","type":"string"},{"name":"weight","type":"number?"}],"returns":"()"},
 				{"kind":"method","name":"SetNetworkOwner","parameters":[{"name":"player","type":"Instance?"}],"returns":"()"},
 				{"kind":"method","name":"SetPoints","parameters":[{"name":"points","type":"{Vector3}"}],"returns":"()"},
+				{"kind":"method","name":"SetPose","parameters":[{"name":"name","type":"string"},{"name":"weights","type":"{ [string]: number }?"}],"returns":"()"},
 				{"kind":"method","name":"SetRestOffsets","parameters":[{"name":"region","type":"number"},{"name":"direction","type":"Vector3"},{"name":"offsets","type":"{Vector3}"}],"returns":"boolean"},
 				{"kind":"method","name":"SetSpawnSamples","parameters":[{"name":"samples","type":"buffer"}],"returns":"boolean"},
 				{"kind":"method","name":"SetTileTextures","parameters":[{"name":"slot","type":"string"},{"name":"tiles","type":"{string}?"}],"returns":"()"},
@@ -214,6 +238,7 @@
 				{"kind":"method","name":"SetVertexUV","parameters":[{"name":"vertex","type":"number"},{"name":"uv","type":"Vector2"}],"returns":"boolean"},
 				{"kind":"method","name":"Solve","parameters":[],"returns":"boolean"},
 				{"kind":"method","name":"Splash","parameters":[{"name":"point","type":"Vector3"},{"name":"radius","type":"number"},{"name":"amount","type":"number?"}],"returns":"()"},
+				{"kind":"method","name":"Stamp","parameters":[{"name":"place","type":"CFrame"},{"name":"part","type":"Instance?"}],"returns":"boolean"},
 				{"kind":"method","name":"Stop","parameters":[{"name":"fadeTime","type":"number?"}],"returns":"()"},
 				{"kind":"event","name":"Stopped","type":"AnimationTrackSignal","parameters":[]},
 				{"kind":"method","name":"ToBase64","parameters":[],"returns":"string"},
@@ -243,6 +268,7 @@
 				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"AutoLodImpostorDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
 				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
 				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
@@ -331,6 +357,7 @@
 				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"AutoLodImpostorDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
 				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
 				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
@@ -361,6 +388,7 @@
 				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod2Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Lod3Distance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MaskCellSize","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"Mass","type":"number","writable":false,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Material","type":"Enum.Material","writable":true,"valueType":"Enum.Material","storage":"computed"},
 				{"kind":"property","name":"MaterialInstance","type":"Material?","writable":true,"valueType":"Material","storage":"structural"},
@@ -370,6 +398,7 @@
 				{"kind":"property","name":"ResampleMode","type":"Enum.ResamplerMode","writable":true,"valueType":"Enum.ResamplerMode","storage":"field"},
 				{"kind":"property","name":"Size","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
 				{"kind":"property","name":"SurfaceColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"SurfaceMaskNames","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"SurfaceName","type":"string","writable":true,"valueType":"Name","storage":"computed"},
 				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Visible","type":"boolean","writable":true,"valueType":"bool","storage":"field"}
@@ -403,6 +432,7 @@
 				{"kind":"property","name":"AutoLod2Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLod3Ratio","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"AutoLodImpostorDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"property","name":"AutoLodLevels","type":"number","writable":true,"valueType":"int32","storage":"structural"},
 				{"kind":"property","name":"AutoLodStrategy","type":"Enum.AutoMeshLODStrategy","writable":true,"valueType":"Enum.AutoMeshLODStrategy","storage":"structural"},
 				{"kind":"property","name":"AutoLodTargetQuadArea","type":"number","writable":true,"valueType":"float","storage":"structural"},
@@ -507,13 +537,20 @@
 				{"kind":"property","name":"CameraType","type":"Enum.CameraType","writable":true,"valueType":"Enum.CameraType","storage":"computed"},
 				{"kind":"property","name":"FarPlaneZ","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"FieldOfView","type":"number","writable":true,"valueType":"float","storage":"computed"},
+				{"kind":"property","name":"HideTags","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"ImageHeight","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"ImageWidth","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"MaxImageHeight","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"MaxImageWidth","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"NearPlaneZ","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ObliqueAngle","type":"number","writable":true,"valueType":"float","storage":"computed"},
+				{"kind":"property","name":"ObliqueDepth","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ObliqueDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"OrthographicSize","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Projection","type":"Enum.CameraProjection","writable":true,"valueType":"Enum.CameraProjection","storage":"computed"},
 				{"kind":"property","name":"RenderFeatureDisableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"RenderFeatureEnableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"ShowTags","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"SurfaceSize","type":"Vector3","writable":true,"valueType":"Vector3","storage":"structural"},
 				{"kind":"property","name":"ViewportSize","type":"Vector2","writable":false,"valueType":"Vector2","storage":"computed"}
 			]
@@ -844,6 +881,8 @@
 				{"kind":"property","name":"Animation","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"BlendMode","type":"Enum.AnimationBlendMode","writable":true,"valueType":"Enum.AnimationBlendMode","storage":"field"},
 				{"kind":"property","name":"FadeTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"InPlace","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Inertial","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"IsPlaying","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Length","type":"number","writable":false,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"Looped","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
@@ -904,6 +943,12 @@
 				{"kind":"property","name":"Height","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Shader","type":"Enum.CloudComputeShader","writable":true,"valueType":"Enum.CloudComputeShader","storage":"field"},
+				{"kind":"property","name":"ShadowCascades","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"ShadowDistanceMetres","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"ShadowResolution","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"ShadowStrength","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"ShadowUpdateSeconds","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"ShadowsEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
 				{"kind":"property","name":"Source","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Steps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Thickness","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -914,7 +959,7 @@
 		{
 			"name": "CloudShadows",
 			"superclass": "Instance",
-			"tags": [],
+			"tags": ["NotBrowsable","Deprecated"],
 			"members": [
 				{"kind":"property","name":"Cascades","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"DistanceMetres","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1171,6 +1216,7 @@
 				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"End","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"HazeDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Start","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
@@ -1243,12 +1289,6 @@
 				{"kind":"property","name":"PressureVariationHectopascals","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"RainEvaporation","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"RainFallSpeedMetresPerSecond","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"ShadowCascades","type":"number","writable":true,"valueType":"int32","storage":"field"},
-				{"kind":"property","name":"ShadowDistanceMetres","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"ShadowResolution","type":"number","writable":true,"valueType":"int32","storage":"field"},
-				{"kind":"property","name":"ShadowStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"ShadowUpdateSeconds","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"ShadowsEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ShearMetresPerSecond","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"SoundingLevels","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"StormIntensity","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1866,8 +1906,10 @@
 			"members": [
 				{"kind":"property","name":"AlignToGround","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"AlphaCutoff","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"BendStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CastShadow","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"ColourVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CrownShade","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"CullDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ImpostorDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Lod1Distance","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -1886,6 +1928,161 @@
 				{"kind":"property","name":"Translucency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"WindFlutter","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"WindStrength","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "WaterBody",
+			"superclass": "PVInstance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Absorption","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"AngularDrag","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"BedRoughness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Calming","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Catchment","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"CellSize","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Density","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"DynamicLevel","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Evaporation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Fetch","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Filled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Flow","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"Foam","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"FoamColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"FormDrag","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Headroom","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Inflow","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Level","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LinearDrag","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LowestLevel","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"OpenEdges","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"OverflowLevel","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RainScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Refraction","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Ripples","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Shape","type":"Enum.WaterShape","writable":true,"valueType":"Enum.WaterShape","storage":"field"},
+				{"kind":"property","name":"ShoreFade","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShoreFoamDepth","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShoreWaves","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Size","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"Soak","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Spray","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Turbidity","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveCount","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"WaveDirection","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveLength","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveModel","type":"Enum.WaterWaveModel","writable":true,"valueType":"Enum.WaterWaveModel","storage":"field"},
+				{"kind":"property","name":"WaveSeed","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"WaveSpread","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaveSteepness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WetShore","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WindInfluence","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WindSpeed","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "WaterPoint",
+			"superclass": "PVInstance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Depth","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Speed","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Width","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "WaterSource",
+			"superclass": "PVInstance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Radius","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Rate","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "WaterTile",
+			"superclass": "Instance",
+			"tags": ["NotCreatable"],
+			"members": []
+		},
+		{
+			"name": "Buoyancy",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"DragScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"VolumeScale","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "MotionDatabase",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"DataSize","type":"number","writable":false,"valueType":"int32","storage":"computed"}
+			]
+		},
+		{
+			"name": "MotionMatcher",
+			"superclass": "AnimationTrack",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"ChangeThreshold","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Database","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"DesiredFacing","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"DesiredVelocity","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"FollowCharacter","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Responsiveness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SearchInterval","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TransitionTime","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "RetargetProfile",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"DataSize","type":"number","writable":false,"valueType":"int32","storage":"computed"}
+			]
+		},
+		{
+			"name": "FaceController",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"BlinkRate","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"BlinkSeed","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Expression","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"ExpressionTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ExpressionWeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Viseme","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"VisemeTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"VisemeWeight","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "FootLockController",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"BallOffset","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"BlendTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"LeftContact","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"LeftFoot","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"LockFeet","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ReleaseDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RightContact","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"RightFoot","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"StrideWarp","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Weight","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
 		{
@@ -1926,6 +2123,7 @@
 			"superclass": "Instance",
 			"tags": [],
 			"members": [
+				{"kind":"property","name":"BakedShader","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"CompileError","type":"string","writable":false,"valueType":"String","storage":"field"},
 				{"kind":"property","name":"Revision","type":"number","writable":false,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Source","type":"string","writable":true,"valueType":"String","storage":"field"}
@@ -1943,6 +2141,7 @@
 				{"kind":"property","name":"Output","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Parameters","type":"string","writable":true,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"Scale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ScreenFixed","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Shader","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Stage","type":"Enum.PassStage","writable":true,"valueType":"Enum.PassStage","storage":"computed"}
 			]
@@ -2096,6 +2295,32 @@
 			]
 		},
 		{
+			"name": "WebSocket",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","NotBrowsable"],
+			"members": [
+				{"kind":"method","name":"Close","parameters":[{"name":"code","type":"number?"},{"name":"reason","type":"string?"}],"returns":"()"},
+				{"kind":"event","name":"Closed","type":"WebSocketClosedSignal","parameters":[{"name":"code","type":"number"},{"name":"reason","type":"string"},{"name":"clean","type":"boolean"}]},
+				{"kind":"event","name":"Error","type":"WebSocketErrorSignal","parameters":[{"name":"message","type":"string"}]},
+				{"kind":"event","name":"MessageReceived","type":"WebSocketMessageSignal","parameters":[{"name":"data","type":"buffer | string"},{"name":"binary","type":"boolean"}]},
+				{"kind":"event","name":"Opened","type":"WebSocketOpenedSignal","parameters":[]},
+				{"kind":"property","name":"RemoteAddress","type":"string","writable":false,"valueType":"String","storage":"computed"},
+				{"kind":"method","name":"Send","parameters":[{"name":"data","type":"buffer | string"},{"name":"binary","type":"boolean?"}],"returns":"boolean"},
+				{"kind":"property","name":"State","type":"Enum.WebSocketState","writable":false,"valueType":"Enum.WebSocketState","storage":"computed"},
+				{"kind":"property","name":"Url","type":"string","writable":false,"valueType":"String","storage":"computed"}
+			]
+		},
+		{
+			"name": "WebSocketServer",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","NotBrowsable"],
+			"members": [
+				{"kind":"event","name":"ClientConnected","type":"WebSocketClientSignal","parameters":[{"name":"client","type":"WebSocket"}]},
+				{"kind":"method","name":"Close","parameters":[],"returns":"()"},
+				{"kind":"property","name":"Port","type":"number","writable":false,"valueType":"int32","storage":"computed"}
+			]
+		},
+		{
 			"name": "PluginGuiService",
 			"superclass": "Instance",
 			"tags": ["NotCreatable","PluginSecurity"],
@@ -2208,10 +2433,12 @@
 				{"kind":"property","name":"Brightness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Color","type":"ColorSequence","writable":true,"valueType":"ColorSequence","storage":"field"},
 				{"kind":"property","name":"ContentShader","type":"string","writable":true,"valueType":"Name","storage":"structural"},
+				{"kind":"property","name":"DepthFade","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Drag","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"EmissionDirection","type":"Enum.NormalId","writable":true,"valueType":"Enum.NormalId","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"FarMesh","type":"string","writable":true,"valueType":"Name","storage":"structural"},
 				{"kind":"property","name":"FlipbookFramerate","type":"NumberRange","writable":true,"valueType":"NumberRange","storage":"field"},
 				{"kind":"property","name":"FlipbookFrames","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"FlipbookLayout","type":"Enum.ParticleFlipbookLayout","writable":true,"valueType":"Enum.ParticleFlipbookLayout","storage":"field"},
@@ -2223,6 +2450,13 @@
 				{"kind":"property","name":"LockedToPart","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"MaxParticles","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"MaxSpeed","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Mesh","type":"string","writable":true,"valueType":"Name","storage":"structural"},
+				{"kind":"property","name":"MeshCastShadow","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"MeshFarDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MeshMaxDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MeshMetalness","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MeshRoughness","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"MeshSpinAxis","type":"Vector3","writable":true,"valueType":"Vector3","storage":"structural"},
 				{"kind":"property","name":"NoiseFrequency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"NoiseScrollSpeed","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"NoiseStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -2322,6 +2556,81 @@
 				{"kind":"property","name":"Texture","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ZIndex","type":"number","writable":true,"valueType":"int32","storage":"computed"}
+			]
+		},
+		{
+			"name": "ProjectedDecal",
+			"superclass": "Attachment",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"AngleFadeEnd","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"AngleFadeStart","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"ColorMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"ColorWeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"DepthFade","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"EdgeFade","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"EmissiveMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"EmissiveStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"EmissiveTint","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"FadeDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"FadeInTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"FadeOutTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Flatness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"IgnoreTag","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Lifetime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MaxStamps","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"Metalness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MetalnessMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"NormalMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"NormalWeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RandomSpin","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"ReceiverTag","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Receivers","type":"Enum.DecalReceivers","writable":true,"valueType":"Enum.DecalReceivers","storage":"field"},
+				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RoughnessMap","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Shape","type":"Enum.DecalShape","writable":true,"valueType":"Enum.DecalShape","storage":"field"},
+				{"kind":"property","name":"Size","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
+				{"kind":"property","name":"SizeVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SortOrder","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"SurfaceWeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Transparency","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "VisualEffect",
+			"superclass": "Attachment",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"AutoPlay","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Duration","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Looped","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"Play","parameters":[],"returns":"()"},
+				{"kind":"property","name":"Playing","type":"boolean","writable":false,"valueType":"bool","storage":"computed"},
+				{"kind":"method","name":"Stop","parameters":[{"name":"clear","type":"boolean?"}],"returns":"()"},
+				{"kind":"property","name":"TimeLength","type":"number","writable":false,"valueType":"double","storage":"computed"},
+				{"kind":"property","name":"TimePosition","type":"number","writable":false,"valueType":"double","storage":"computed"},
+				{"kind":"property","name":"TimeScale","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "EffectEvent",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Chance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Count","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"Duration","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"FadeTime","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Interval","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Repeat","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"Source","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"Target","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
+				{"kind":"property","name":"Time","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Trigger","type":"Enum.EffectTrigger","writable":true,"valueType":"Enum.EffectTrigger","storage":"field"},
+				{"kind":"property","name":"VelocityInheritance","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
 		{
@@ -3288,6 +3597,129 @@
 			]
 		},
 		{
+			"name": "ParticleEmitter2D",
+			"superclass": "UIComponent",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Acceleration","type":"Vector2","writable":true,"valueType":"Vector2","storage":"field"},
+				{"kind":"property","name":"AlignToVelocity","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"BlendMode","type":"Enum.ParticleBlendMode","writable":true,"valueType":"Enum.ParticleBlendMode","storage":"field"},
+				{"kind":"property","name":"Color","type":"ColorSequence","writable":true,"valueType":"ColorSequence","storage":"field"},
+				{"kind":"property","name":"Drag","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"EmissionAngle","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"EmissionMode","type":"Enum.ParticleEmitter2DMode","writable":true,"valueType":"Enum.ParticleEmitter2DMode","storage":"field"},
+				{"kind":"property","name":"EmitterSize","type":"UDim2","writable":true,"valueType":"UDim2","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"FlipbookFramerate","type":"NumberRange","writable":true,"valueType":"NumberRange","storage":"field"},
+				{"kind":"property","name":"FlipbookFrames","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"FlipbookLayout","type":"Enum.ParticleFlipbookLayout","writable":true,"valueType":"Enum.ParticleFlipbookLayout","storage":"field"},
+				{"kind":"property","name":"FlipbookMode","type":"Enum.ParticleFlipbookMode","writable":true,"valueType":"Enum.ParticleFlipbookMode","storage":"field"},
+				{"kind":"property","name":"FlipbookStartRandom","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Lifetime","type":"NumberRange","writable":true,"valueType":"NumberRange","storage":"field"},
+				{"kind":"property","name":"LockedToParent","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"MaxParticles","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"MaxSpeed","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"NoiseFrequency","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"NoiseScrollSpeed","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"NoiseStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Position","type":"UDim2","writable":true,"valueType":"UDim2","storage":"field"},
+				{"kind":"property","name":"RadialAcceleration","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Rate","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RateOverDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"RotSpeed","type":"NumberRange","writable":true,"valueType":"NumberRange","storage":"field"},
+				{"kind":"property","name":"Rotation","type":"NumberRange","writable":true,"valueType":"NumberRange","storage":"field"},
+				{"kind":"property","name":"Shape","type":"Enum.ParticleEmitter2DShape","writable":true,"valueType":"Enum.ParticleEmitter2DShape","storage":"field"},
+				{"kind":"property","name":"Size","type":"NumberSequence","writable":true,"valueType":"NumberSequence","storage":"field"},
+				{"kind":"property","name":"SoftParticles","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"Speed","type":"NumberRange","writable":true,"valueType":"NumberRange","storage":"field"},
+				{"kind":"property","name":"Spread","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Squash","type":"NumberSequence","writable":true,"valueType":"NumberSequence","storage":"field"},
+				{"kind":"property","name":"TangentialAcceleration","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Texture","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"TimeScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Transparency","type":"NumberSequence","writable":true,"valueType":"NumberSequence","storage":"field"},
+				{"kind":"property","name":"VelocityInheritance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ZIndex","type":"number","writable":true,"valueType":"int32","storage":"field"}
+			]
+		},
+		{
+			"name": "InputActionMap",
+			"superclass": "ValueBase",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Value","type":"string","writable":true,"valueType":"String","storage":"field"}
+			]
+		},
+		{
+			"name": "VegetationLayer",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Bend","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"BendStrength","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Biome","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Clearings","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"ClimateScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ColdColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Collide","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"CrownShade","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Density","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"DetailScale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"DryColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"FarDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Fertility","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"FertilityVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"GroundDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LapseRate","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"LushColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Mask","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"Moisture","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MoistureVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MossColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"Season","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"Species","type":"string","writable":true,"valueType":"String","storage":"field"},
+				{"kind":"property","name":"Temperature","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TemperatureVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ViewDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"WaterLevel","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Wind","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
+			"name": "VegetationSpecies",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Recipe","type":"string","writable":true,"valueType":"String","storage":"field"}
+			]
+		},
+		{
+			"name": "VegetationMesh",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
+			"members": []
+		},
+		{
+			"name": "VegetationKind",
+			"superclass": "FoliageSpecies",
+			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
+			"members": []
+		},
+		{
+			"name": "VegetationField",
+			"superclass": "FoliageField",
+			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
+			"members": []
+		},
+		{
+			"name": "VegetationTrunk",
+			"superclass": "Part",
+			"tags": ["NotCreatable","NotBrowsable","RuntimeLocal"],
+			"members": []
+		},
+		{
 			"name": "Service",
 			"superclass": "Instance",
 			"tags": ["NotCreatable"],
@@ -3313,6 +3745,7 @@
 				{"kind":"method","name":"GetPartsInPart","parameters":[{"name":"part","type":"Instance"},{"name":"params","type":"RaycastParams?"}],"returns":"{Instance}"},
 				{"kind":"method","name":"GetRainExposure","parameters":[{"name":"position","type":"Vector3"}],"returns":"number"},
 				{"kind":"method","name":"GetServerTimeNow","parameters":[],"returns":"number"},
+				{"kind":"method","name":"GetWaterAt","parameters":[{"name":"position","type":"Vector3"}],"returns":"WaterSample?"},
 				{"kind":"method","name":"GetWormholeArm","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"}],"returns":"{ EntryDistance: number, ExitDirection: Vector3?, ExitLength: number?, ExitPosition: Vector3?, ExitWorld: string?, Exits: boolean, FarDistance: number? }?"},
 				{"kind":"property","name":"Gravity","type":"number","writable":true,"valueType":"float","storage":"resource"},
 				{"kind":"property","name":"MaxSurfaces","type":"number","writable":true,"valueType":"int32","storage":"resource"},
@@ -3347,6 +3780,7 @@
 				{"kind":"property","name":"PostProcessShader","type":"string","writable":true,"valueType":"Name","storage":"resource"},
 				{"kind":"property","name":"RenderFeatureDisableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"RenderFeatureEnableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"property","name":"RenderingProfile","type":"string","writable":true,"valueType":"Name","storage":"computed"},
 				{"kind":"property","name":"ScreenSpaceReflections","type":"Enum.ScreenSpaceReflectionsQuality","writable":true,"valueType":"Enum.ScreenSpaceReflectionsQuality","storage":"computed"}
 			]
 		},
@@ -3509,6 +3943,7 @@
 				{"kind":"property","name":"CellSize","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
 				{"kind":"event","name":"CellSuspended","type":"CellSignal","parameters":[{"name":"cell","type":"string"}]},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"FarPlaceholderRange","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"method","name":"FromAbsolute","parameters":[{"name":"point","type":"{ X: number, Y: number, Z: number }"}],"returns":"Vector3"},
 				{"kind":"method","name":"GetCellInfo","parameters":[{"name":"name","type":"string"}],"returns":"{ Attempts: number, Bytes: number, Distance: number, Failure: string, Instances: number, Name: string, Policy: string, Priority: string, Revision: number, Simulation: string, State: string, Wanted: boolean }?"},
 				{"kind":"method","name":"GetCellName","parameters":[{"name":"position","type":"Vector3"}],"returns":"string?"},
@@ -3528,6 +3963,7 @@
 				{"kind":"property","name":"NearRange","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"OriginDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"event","name":"OriginMoved","type":"OriginMovedSignal","parameters":[{"name":"shift","type":"Vector3"}]},
+				{"kind":"property","name":"PlaceholderFade","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"event","name":"PlayerEnteredRegion","type":"RegionVisitSignal","parameters":[{"name":"player","type":"Player"},{"name":"region","type":"StreamingRegion?"}]},
 				{"kind":"event","name":"PlayerLeftRegion","type":"RegionVisitSignal","parameters":[{"name":"player","type":"Player"},{"name":"region","type":"StreamingRegion?"}]},
 				{"kind":"event","name":"RegionLeaving","type":"RegionSignal","parameters":[{"name":"region","type":"StreamingRegion?"}]},
@@ -3623,11 +4059,29 @@
 			"members": [
 				{"kind":"property","name":"ChunkExtent","type":"number","writable":true,"valueType":"float","storage":"computed"},
 				{"kind":"property","name":"ChunkResolution","type":"number","writable":true,"valueType":"int32","storage":"computed"},
+				{"kind":"method","name":"Clear","parameters":[],"returns":"boolean"},
+				{"kind":"property","name":"Detail","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"method","name":"DigBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"blend","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"DigBlock","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"blend","type":"number?"}],"returns":"boolean"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"FillBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"number?"},{"name":"blend","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"FillBlock","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"layer","type":"number?"},{"name":"blend","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"FillHeights","parameters":[{"name":"corner","type":"Vector3"},{"name":"spacing","type":"number"},{"name":"columns","type":"number"},{"name":"heights","type":"buffer"},{"name":"layer","type":"number?"},{"name":"blend","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"FindGround","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"}],"returns":"Vector3?"},
+				{"kind":"method","name":"FlattenBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number?"}],"returns":"boolean"},
 				{"kind":"property","name":"Generator","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"method","name":"GetDistance","parameters":[{"name":"position","type":"Vector3"}],"returns":"number"},
+				{"kind":"property","name":"Horizon","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MaskCellSize","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"method","name":"PaintBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"number?"}],"returns":"boolean"},
+				{"kind":"property","name":"RiverCatchment","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int64","storage":"field"},
+				{"kind":"property","name":"Smooth","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"method","name":"SmoothBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number?"}],"returns":"boolean"},
+				{"kind":"property","name":"SurfaceMaskNames","type":"string","writable":false,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"VerticalExtent","type":"number","writable":true,"valueType":"float","storage":"computed"},
-				{"kind":"property","name":"ViewDistance","type":"number","writable":true,"valueType":"float","storage":"computed"}
+				{"kind":"property","name":"ViewDistance","type":"number","writable":true,"valueType":"float","storage":"computed"},
+				{"kind":"property","name":"VoxelSize","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
 		{
@@ -3644,6 +4098,7 @@
 				{"kind":"property","name":"Bundle","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"BundleRoot","type":"string","writable":true,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"Coordinate","type":"Vector3","writable":true,"valueType":"Vector3","storage":"computed"},
+				{"kind":"property","name":"FarPlaceholder","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Placeholder","type":"Instance","writable":true,"valueType":"Instance","storage":"field"},
 				{"kind":"property","name":"Policy","type":"Enum.StreamingCellPolicy","writable":true,"valueType":"Enum.StreamingCellPolicy","storage":"computed"},
 				{"kind":"property","name":"PriorityBias","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -3781,11 +4236,39 @@
 			]
 		},
 		{
+			"name": "TerrainRegion",
+			"superclass": "Instance",
+			"tags": ["NotCreatable","NotBrowsable"],
+			"members": []
+		},
+		{
+			"name": "TerrainLayer",
+			"superclass": "Instance",
+			"tags": [],
+			"members": [
+				{"kind":"property","name":"Color","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"CrownSize","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"From","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Grows","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"HeightBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Index","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"property","name":"MaterialId","type":"string","writable":true,"valueType":"Name","storage":"field"},
+				{"kind":"property","name":"MaximumHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MaximumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MinimumHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"MinimumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"NearWater","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"SlopeBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TileSize","type":"number","writable":true,"valueType":"float","storage":"field"}
+			]
+		},
+		{
 			"name": "DataModel",
 			"superclass": "Instance",
 			"tags": ["NotCreatable","DeclarationOnly"],
 			"members": [
-				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
+				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"WebSocketService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
 				{"kind":"property","name":"JobId","type":"string","writable":false},
 				{"kind":"property","name":"PlaceId","type":"string","writable":false},
 				{"kind":"property","name":"PrivateServerId","type":"string","writable":false},
@@ -3821,12 +4304,59 @@
 			]
 		},
 		{
+			"name": "AutomationService",
+			"members": [
+				{"kind":"method","name":"Click","parameters":[{"name":"target","type":"(GuiObject | Vector2)?"},{"name":"button","type":"Enum.UserInputType?"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"FindAllGui","parameters":[{"name":"query","type":"GuiQuery | string"},{"name":"root","type":"Instance?"}],"returns":"{GuiObject}"},
+				{"kind":"method","name":"FindGui","parameters":[{"name":"query","type":"GuiQuery | string"},{"name":"root","type":"Instance?"}],"returns":"GuiObject?"},
+				{"kind":"method","name":"GetCharacterState","parameters":[],"returns":"CharacterReport?"},
+				{"kind":"method","name":"GetGuiAtPoint","parameters":[{"name":"point","type":"Vector2"}],"returns":"GuiObject?"},
+				{"kind":"method","name":"GetGuiPoint","parameters":[{"name":"gui","type":"GuiObject"}],"returns":"Vector2?"},
+				{"kind":"method","name":"GetHeldInput","parameters":[],"returns":"HeldInput"},
+				{"kind":"method","name":"GetInteractiveGui","parameters":[{"name":"root","type":"Instance?"}],"returns":"{GuiObject}"},
+				{"kind":"method","name":"GetStatus","parameters":[],"returns":"AutomationStatus"},
+				{"kind":"method","name":"GetViewportSize","parameters":[],"returns":"Vector2"},
+				{"kind":"method","name":"GetVisibleParts","parameters":[{"name":"options","type":"{ MaxDistance: number?, MaxParts: number?, Unobstructed: boolean? }?"},{"name":"root","type":"Instance?"}],"returns":"({BasePart}, {number})"},
+				{"kind":"method","name":"GetWorldAtPoint","parameters":[{"name":"point","type":"Vector2"},{"name":"distance","type":"number?"}],"returns":"RaycastResult?"},
+				{"kind":"method","name":"HoldKey","parameters":[{"name":"key","type":"Enum.KeyCode"},{"name":"seconds","type":"number"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"KeyDown","parameters":[{"name":"key","type":"Enum.KeyCode"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"KeyUp","parameters":[{"name":"key","type":"Enum.KeyCode"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"MouseDown","parameters":[{"name":"button","type":"Enum.UserInputType?"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"MouseUp","parameters":[{"name":"button","type":"Enum.UserInputType?"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"MoveMouse","parameters":[{"name":"point","type":"Vector2"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"MoveMouseBy","parameters":[{"name":"delta","type":"Vector2"}],"returns":"(boolean, string?)"},
+				{"kind":"event","name":"OnStopped","type":"AutomationStoppedSignal","parameters":[{"name":"reason","type":"string"}]},
+				{"kind":"method","name":"ReleaseAll","parameters":[],"returns":"()"},
+				{"kind":"method","name":"Scroll","parameters":[{"name":"notches","type":"number"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"SetThumbstick","parameters":[{"name":"stick","type":"Enum.KeyCode"},{"name":"value","type":"Vector2"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"TapKey","parameters":[{"name":"key","type":"Enum.KeyCode"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"TouchDrag","parameters":[{"name":"from","type":"Vector2"},{"name":"to","type":"Vector2"},{"name":"seconds","type":"number"},{"name":"finger","type":"number?"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"TouchTap","parameters":[{"name":"point","type":"Vector2"},{"name":"finger","type":"number?"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"TypeText","parameters":[{"name":"text","type":"string"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"WaitForGui","parameters":[{"name":"query","type":"GuiQuery | string"},{"name":"seconds","type":"number"},{"name":"root","type":"Instance?"}],"returns":"GuiObject?"},
+				{"kind":"method","name":"WaitUntilIdle","parameters":[{"name":"seconds","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"WorldToScreen","parameters":[{"name":"position","type":"Vector3"}],"returns":"(Vector2, boolean, number)"}
+			],
+			"tags": ["Service"]
+		},
+		{
+			"name": "AutomationStoppedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(reason: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(reason: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "BoundActionInfo",
 			"members": [
 				{"kind":"property","name":"createTouchButton","type":"boolean","writable":false},
+				{"kind":"property","name":"description","type":"string?","writable":false},
+				{"kind":"property","name":"image","type":"string?","writable":false},
 				{"kind":"property","name":"inputTypes","type":"{Enum.KeyCode | Enum.UserInputType}","writable":false},
 				{"kind":"property","name":"priorityLevel","type":"number","writable":false},
-				{"kind":"property","name":"stackOrder","type":"number","writable":false}
+				{"kind":"property","name":"stackOrder","type":"number","writable":false},
+				{"kind":"property","name":"title","type":"string?","writable":false}
 			]
 		},
 		{
@@ -4046,6 +4576,11 @@
 				{"kind":"method","name":"BindActionAtPriority","parameters":[{"name":"name","type":"string"},{"name":"handler","type":"(string, Enum.UserInputState, InputObject) -> Enum.ContextActionResult?"},{"name":"createTouchButton","type":"boolean"},{"name":"priority","type":"number"},{"name":"...","type":"Enum.KeyCode | Enum.UserInputType"}],"returns":"()"},
 				{"kind":"method","name":"GetAllBoundActionInfo","parameters":[],"returns":"{ [string]: BoundActionInfo }"},
 				{"kind":"method","name":"GetBoundActionInfo","parameters":[{"name":"name","type":"string"}],"returns":"BoundActionInfo?"},
+				{"kind":"method","name":"GetButton","parameters":[{"name":"name","type":"string"}],"returns":"ImageButton?"},
+				{"kind":"method","name":"SetDescription","parameters":[{"name":"name","type":"string"},{"name":"description","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"SetImage","parameters":[{"name":"name","type":"string"},{"name":"image","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"SetPosition","parameters":[{"name":"name","type":"string"},{"name":"position","type":"UDim2"}],"returns":"()"},
+				{"kind":"method","name":"SetTitle","parameters":[{"name":"name","type":"string"},{"name":"title","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"UnbindAction","parameters":[{"name":"name","type":"string"}],"returns":"()"},
 				{"kind":"method","name":"UnbindAllActions","parameters":[],"returns":"()"}
 			],
@@ -4228,11 +4763,95 @@
 			"name": "HttpService",
 			"members": [
 				{"kind":"method","name":"GenerateGUID","parameters":[{"name":"wrapInCurlyBraces","type":"boolean?"}],"returns":"string"},
+				{"kind":"method","name":"GetAsync","parameters":[{"name":"url","type":"string"}],"returns":"string"},
 				{"kind":"method","name":"JSONDecode","parameters":[{"name":"text","type":"string"}],"returns":"any"},
 				{"kind":"method","name":"JSONEncode","parameters":[{"name":"value","type":"any"}],"returns":"string"},
+				{"kind":"method","name":"PostAsync","parameters":[{"name":"url","type":"string"},{"name":"data","type":"buffer | string"},{"name":"contentType","type":"string?"}],"returns":"string"},
+				{"kind":"method","name":"RequestAsync","parameters":[{"name":"options","type":"HttpRequestOptions"}],"returns":"HttpResponse"},
 				{"kind":"method","name":"UrlEncode","parameters":[{"name":"text","type":"string"}],"returns":"string"}
 			],
 			"tags": ["Service"]
+		},
+		{
+			"name": "InputActionServiceType",
+			"members": [
+				{"kind":"event","name":"ActionCancelled","type":"InputActionSignal","parameters":[{"name":"action","type":"string"},{"name":"value","type":"any"},{"name":"player","type":"number"}]},
+				{"kind":"event","name":"ActionChanged","type":"InputActionSignal","parameters":[{"name":"action","type":"string"},{"name":"value","type":"any"},{"name":"player","type":"number"}]},
+				{"kind":"event","name":"ActionCompleted","type":"InputActionSignal","parameters":[{"name":"action","type":"string"},{"name":"value","type":"any"},{"name":"player","type":"number"}]},
+				{"kind":"event","name":"ActionPerformed","type":"InputActionSignal","parameters":[{"name":"action","type":"string"},{"name":"value","type":"any"},{"name":"player","type":"number"}]},
+				{"kind":"event","name":"ActionStarted","type":"InputActionSignal","parameters":[{"name":"action","type":"string"},{"name":"value","type":"any"},{"name":"player","type":"number"}]},
+				{"kind":"method","name":"AddBinding","parameters":[{"name":"action","type":"string"},{"name":"binding","type":"InputBindingDefinition | string"}],"returns":"string"},
+				{"kind":"method","name":"AddLocalPlayer","parameters":[],"returns":"number"},
+				{"kind":"method","name":"AddMap","parameters":[{"name":"map","type":"InputMapDefinition"}],"returns":"()"},
+				{"kind":"method","name":"AssignDevice","parameters":[{"name":"device","type":"number"},{"name":"player","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"BeginRebind","parameters":[{"name":"action","type":"string"},{"name":"options","type":"{ Binding: string?, Devices: {string}?, EscapeCancels: boolean?, Model: string?, Part: (number | string)?, Player: number?, Timeout: number? }?"}],"returns":"()"},
+				{"kind":"event","name":"BindingsChanged","type":"InputBindingsSignal","parameters":[]},
+				{"kind":"method","name":"CancelRebind","parameters":[{"name":"player","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"CloseControls","parameters":[{"name":"controls","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"CreateAction","parameters":[{"name":"action","type":"InputActionDefinition"}],"returns":"()"},
+				{"kind":"method","name":"CreateContext","parameters":[{"name":"context","type":"InputContextDefinition"}],"returns":"()"},
+				{"kind":"event","name":"DeviceActivated","type":"InputDeviceSignal","parameters":[{"name":"device","type":"InputDevice"},{"name":"player","type":"number?"}]},
+				{"kind":"event","name":"DeviceAssigned","type":"InputDeviceSignal","parameters":[{"name":"device","type":"InputDevice"},{"name":"player","type":"number?"}]},
+				{"kind":"event","name":"DeviceUnassigned","type":"InputDeviceSignal","parameters":[{"name":"device","type":"InputDevice"},{"name":"player","type":"number?"}]},
+				{"kind":"method","name":"EnableContext","parameters":[{"name":"context","type":"string"},{"name":"enabled","type":"boolean"},{"name":"player","type":"number?"}],"returns":"()"},
+				{"kind":"method","name":"GetAccessibility","parameters":[{"name":"player","type":"number?"},{"name":"model","type":"string?"}],"returns":"InputAccessibility"},
+				{"kind":"method","name":"GetActionSignal","parameters":[{"name":"action","type":"string"},{"name":"transition","type":"\"Cancelled\" | \"Changed\" | \"Completed\" | \"Performed\" | \"Started\""}],"returns":"InputValueSignal"},
+				{"kind":"method","name":"GetActionState","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"}],"returns":"InputActionState"},
+				{"kind":"method","name":"GetActionValue","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"}],"returns":"any"},
+				{"kind":"method","name":"GetActions","parameters":[],"returns":"{InputActionInfo}"},
+				{"kind":"method","name":"GetActiveContexts","parameters":[{"name":"player","type":"number?"}],"returns":"{InputActiveContext}"},
+				{"kind":"method","name":"GetBindingDisplay","parameters":[{"name":"action","type":"string"},{"name":"scheme","type":"string?"},{"name":"player","type":"number?"}],"returns":"string?"},
+				{"kind":"method","name":"GetBindings","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"},{"name":"model","type":"string?"}],"returns":"{InputBindingInfo}"},
+				{"kind":"method","name":"GetConflicts","parameters":[{"name":"action","type":"string?"},{"name":"player","type":"number?"}],"returns":"{InputBindingConflict}"},
+				{"kind":"method","name":"GetDevices","parameters":[],"returns":"{InputDevice}"},
+				{"kind":"method","name":"GetLocalPlayers","parameters":[],"returns":"{number}"},
+				{"kind":"method","name":"GetRebind","parameters":[{"name":"player","type":"number?"}],"returns":"InputRebind"},
+				{"kind":"method","name":"GetTouchControls","parameters":[],"returns":"{InputTouchControl}"},
+				{"kind":"method","name":"IsActionActive","parameters":[{"name":"action","type":"string"},{"name":"player","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"IsTouchControl","parameters":[{"name":"input","type":"InputObject"}],"returns":"boolean"},
+				{"kind":"method","name":"OpenControls","parameters":[{"name":"definition","type":"string"},{"name":"instance","type":"string"},{"name":"fields","type":"{ [string]: \"Boolean\" | \"Pose\" | \"Scalar\" | \"Vector2\" | \"Vector3\" }"},{"name":"options","type":"{ Player: number? }?"}],"returns":"number"},
+				{"kind":"method","name":"PlayRumble","parameters":[{"name":"effect","type":"InputRumble"}],"returns":"number?"},
+				{"kind":"method","name":"PopContext","parameters":[{"name":"token","type":"number"}],"returns":"boolean"},
+				{"kind":"method","name":"PushContext","parameters":[{"name":"context","type":"string"},{"name":"options","type":"{ Player: number?, Priority: number? }?"},{"name":"owner","type":"Instance?"}],"returns":"number"},
+				{"kind":"event","name":"RebindChanged","type":"InputRebindSignal","parameters":[{"name":"rebind","type":"InputRebind"},{"name":"player","type":"number"}]},
+				{"kind":"method","name":"ReleaseControls","parameters":[{"name":"controls","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"RemoveAction","parameters":[{"name":"action","type":"string"}],"returns":"boolean"},
+				{"kind":"method","name":"RemoveBinding","parameters":[{"name":"action","type":"string"},{"name":"binding","type":"string"}],"returns":"boolean"},
+				{"kind":"method","name":"RemoveContext","parameters":[{"name":"context","type":"string"}],"returns":"boolean"},
+				{"kind":"method","name":"RemoveLocalPlayer","parameters":[{"name":"player","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"ResetBindings","parameters":[{"name":"action","type":"string?"},{"name":"binding","type":"string?"},{"name":"player","type":"number?"},{"name":"model","type":"string?"}],"returns":"()"},
+				{"kind":"method","name":"ResolveRebind","parameters":[{"name":"policy","type":"\"Cancel\" | \"KeepBoth\" | \"Replace\" | \"Swap\""},{"name":"player","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"SetAccessibility","parameters":[{"name":"changed","type":"InputAccessibility & { Model: string?, Player: number?, Reset: {string}? }"}],"returns":"()"},
+				{"kind":"method","name":"SetBinding","parameters":[{"name":"action","type":"string"},{"name":"binding","type":"string"},{"name":"changed","type":"{ Controls: {string}?, Model: string?, Modifiers: {string}?, Player: number? }"}],"returns":"()"},
+				{"kind":"method","name":"SetControl","parameters":[{"name":"controls","type":"number"},{"name":"field","type":"string"},{"name":"value","type":"(CFrame | Vector2 | Vector3 | boolean | number)?"}],"returns":"()"},
+				{"kind":"method","name":"SetTouchControls","parameters":[{"name":"changed","type":"{ Enabled: boolean?, FixedSticks: boolean?, Hidden: {string}? }"}],"returns":"()"},
+				{"kind":"method","name":"StopRumble","parameters":[{"name":"token","type":"number?"},{"name":"player","type":"number?"}],"returns":"()"}
+			],
+			"tags": ["Service"]
+		},
+		{
+			"name": "InputActionSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(action: string, value: any, player: number) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(action: string, value: any, player: number) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "InputBindingsSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "InputDeviceSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(device: InputDevice, player: number?) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(device: InputDevice, player: number?) -> ()"}],"returns":"RBXScriptConnection"}
+			]
 		},
 		{
 			"name": "InputObject",
@@ -4253,11 +4872,27 @@
 			]
 		},
 		{
+			"name": "InputRebindSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(rebind: InputRebind, player: number) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(rebind: InputRebind, player: number) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
 			"name": "InputSignal",
 			"tags": ["Signal"],
 			"members": [
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(input: InputObject, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(input: InputObject, gameProcessedEvent: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "InputValueSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(value: any, player: number) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(value: any, player: number) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{
@@ -4283,6 +4918,35 @@
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(name: string) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(name: string) -> ()"}],"returns":"RBXScriptConnection"}
 			]
+		},
+		{
+			"name": "MaskChangedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(instance: Instance?) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(instance: Instance?) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "MaskService",
+			"members": [
+				{"kind":"method","name":"Clear","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string?"}],"returns":"boolean"},
+				{"kind":"method","name":"Erase","parameters":[{"name":"instance","type":"Instance?"},{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number"},{"name":"mask","type":"string"},{"name":"options","type":"MaskBrushOptions?"}],"returns":"number"},
+				{"kind":"method","name":"Fill","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string"},{"name":"weight","type":"number?"},{"name":"normal","type":"Vector3?"}],"returns":"boolean"},
+				{"kind":"method","name":"GetArea","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string"}],"returns":"number"},
+				{"kind":"method","name":"GetMaskChangedSignal","parameters":[{"name":"mask","type":"string"}],"returns":"MaskChangedSignal"},
+				{"kind":"method","name":"GetMaskColor","parameters":[{"name":"mask","type":"string"}],"returns":"Color3"},
+				{"kind":"method","name":"GetMasks","parameters":[{"name":"instance","type":"Instance?"}],"returns":"{string}"},
+				{"kind":"method","name":"GetPainted","parameters":[{"name":"mask","type":"string"}],"returns":"{Instance}"},
+				{"kind":"method","name":"Paint","parameters":[{"name":"instance","type":"Instance?"},{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number"},{"name":"mask","type":"string"},{"name":"options","type":"MaskBrushOptions?"}],"returns":"number"},
+				{"kind":"method","name":"PaintStroke","parameters":[{"name":"instance","type":"Instance?"},{"name":"positions","type":"{Vector3}"},{"name":"radius","type":"number"},{"name":"strength","type":"number"},{"name":"mask","type":"string"},{"name":"options","type":"MaskBrushOptions?"}],"returns":"number"},
+				{"kind":"method","name":"Sample","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string"},{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"}],"returns":"number"},
+				{"kind":"method","name":"SamplePoints","parameters":[{"name":"instance","type":"Instance"},{"name":"mask","type":"string"},{"name":"positions","type":"{Vector3}"},{"name":"normal","type":"Vector3?"}],"returns":"buffer"},
+				{"kind":"method","name":"Scatter","parameters":[{"name":"mask","type":"string"},{"name":"options","type":"MaskScatterOptions?"},{"name":"instance","type":"Instance?"}],"returns":"{MaskPoint}"},
+				{"kind":"method","name":"ScatterBuffer","parameters":[{"name":"mask","type":"string"},{"name":"options","type":"MaskScatterOptions?"},{"name":"instance","type":"Instance?"}],"returns":"{ Count: number, Points: buffer }"},
+				{"kind":"method","name":"SetMaskColor","parameters":[{"name":"mask","type":"string"},{"name":"color","type":"Color3"}],"returns":"boolean"}
+			],
+			"tags": ["Service"]
 		},
 		{
 			"name": "MemoryStoreService",
@@ -4641,14 +5305,23 @@
 		{
 			"name": "RenderPipelineService",
 			"members": [
+				{"kind":"method","name":"AddEffect","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"subgraph","type":"string"},{"name":"layer","type":"string"},{"name":"point","type":"string?"},{"name":"node","type":"string?"}],"returns":"()"},
+				{"kind":"method","name":"AddLayer","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"before","type":"string?"}],"returns":"()"},
 				{"kind":"method","name":"AddNode","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"kind","type":"string"},{"name":"x","type":"number?"},{"name":"y","type":"number?"}],"returns":"()"},
 				{"kind":"method","name":"ConnectPorts","parameters":[{"name":"profile","type":"string"},{"name":"from","type":"string"},{"name":"output","type":"string"},{"name":"to","type":"string"},{"name":"input","type":"string"}],"returns":"string"},
 				{"kind":"method","name":"DisconnectPort","parameters":[{"name":"profile","type":"string"},{"name":"node","type":"string"},{"name":"port","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"GetInstances","parameters":[{"name":"subgraph","type":"string"}],"returns":"{RenderPipelineInstance}"},
+				{"kind":"method","name":"GetLayers","parameters":[{"name":"profile","type":"string"}],"returns":"{RenderPipelineLayer}?"},
 				{"kind":"method","name":"GetNodeKinds","parameters":[],"returns":"{RenderPipelineNodeKind}"},
 				{"kind":"method","name":"GetNodePositions","parameters":[{"name":"profile","type":"string"}],"returns":"{ [string]: { X: number, Y: number } }?"},
 				{"kind":"method","name":"GetNodes","parameters":[{"name":"profile","type":"string"}],"returns":"{RenderPipelineNode}?"},
 				{"kind":"method","name":"GetProfiles","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"MoveEffect","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"layer","type":"string"},{"name":"point","type":"string?"},{"name":"node","type":"string?"}],"returns":"()"},
+				{"kind":"method","name":"MoveLayer","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"before","type":"string?"}],"returns":"()"},
 				{"kind":"method","name":"MoveNode","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"x","type":"number"},{"name":"y","type":"number"}],"returns":"()"},
+				{"kind":"method","name":"PublishSubgraph","parameters":[{"name":"subgraph","type":"string"}],"returns":"string"},
+				{"kind":"method","name":"RemoveLayer","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"}],"returns":"()"},
+				{"kind":"method","name":"SetLayerHidden","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"hidden","type":"boolean"}],"returns":"()"},
 				{"kind":"method","name":"SetNodeEnabled","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"enabled","type":"boolean"}],"returns":"()"},
 				{"kind":"method","name":"SetNodeParameter","parameters":[{"name":"profile","type":"string"},{"name":"name","type":"string"},{"name":"parameter","type":"string"},{"name":"value","type":"(boolean | number | string)?"}],"returns":"()"},
 				{"kind":"method","name":"WhatIsLost","parameters":[{"name":"from","type":"string"},{"name":"to","type":"string"}],"returns":"string?"}
@@ -5146,11 +5819,144 @@
 			]
 		},
 		{
+			"name": "VegetationAreaSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(area: VegetationArea) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(area: VegetationArea) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VegetationLayerSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(grown: { Layer: Instance }) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(grown: { Layer: Instance }) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VegetationService",
+			"members": [
+				{"kind":"method","name":"Clear","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"Instance?"}],"returns":"boolean"},
+				{"kind":"method","name":"CreatePlant","parameters":[{"name":"species","type":"string"},{"name":"options","type":"VegetationPlantOptions?"}],"returns":"Model"},
+				{"kind":"method","name":"CreatePlantMesh","parameters":[{"name":"species","type":"string"},{"name":"options","type":"VegetationMeshOptions?"}],"returns":"EditableMesh"},
+				{"kind":"method","name":"GetBiomes","parameters":[],"returns":"{ [string]: {string} }"},
+				{"kind":"method","name":"GetGroundColor","parameters":[{"name":"layer","type":"Instance"},{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"}],"returns":"Color3"},
+				{"kind":"method","name":"GetPlantsNear","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"Instance?"},{"name":"options","type":"VegetationQueryOptions?"}],"returns":"{VegetationPlant}"},
+				{"kind":"method","name":"GetRecipe","parameters":[{"name":"species","type":"string"}],"returns":"VegetationRecipe"},
+				{"kind":"method","name":"GetSpecies","parameters":[],"returns":"{string}"},
+				{"kind":"method","name":"GetStats","parameters":[{"name":"layer","type":"Instance"}],"returns":"VegetationStats"},
+				{"kind":"method","name":"Harvest","parameters":[{"name":"position","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"Instance?"},{"name":"options","type":"VegetationQueryOptions?"}],"returns":"{VegetationPlant}"},
+				{"kind":"event","name":"LayerGrown","type":"VegetationLayerSignal","parameters":[{"name":"grown","type":"{ Layer: Instance }"}]},
+				{"kind":"event","name":"PlantsCleared","type":"VegetationAreaSignal","parameters":[{"name":"area","type":"VegetationArea"}]},
+				{"kind":"event","name":"PlantsRestored","type":"VegetationAreaSignal","parameters":[{"name":"area","type":"VegetationArea"}]},
+				{"kind":"method","name":"Refresh","parameters":[{"name":"layer","type":"Instance?"}],"returns":"()"},
+				{"kind":"method","name":"Restore","parameters":[{"name":"layer","type":"Instance?"}],"returns":"number"},
+				{"kind":"method","name":"SampleClimate","parameters":[{"name":"layer","type":"Instance"},{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"}],"returns":"VegetationClimate"},
+				{"kind":"method","name":"SetRecipe","parameters":[{"name":"species","type":"string"},{"name":"recipe","type":"VegetationRecipe"}],"returns":"Instance"}
+			],
+			"tags": ["Service"]
+		},
+		{
 			"name": "VideoSignal",
 			"tags": ["Signal"],
 			"members": [
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(video: string) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(video: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDevice",
+			"members": [
+				{"kind":"property","name":"DefinitionName","type":"string","writable":true},
+				{"kind":"method","name":"Destroy","parameters":[],"returns":"()"},
+				{"kind":"method","name":"Disconnect","parameters":[{"name":"reason","type":"string?"}],"returns":"()"},
+				{"kind":"method","name":"GetDiagnostics","parameters":[],"returns":"VirtualDeviceDiagnostics"},
+				{"kind":"method","name":"GetLatestSample","parameters":[],"returns":"{ [string]: any }?"},
+				{"kind":"method","name":"GetStatus","parameters":[],"returns":"VirtualDeviceStatusSnapshot"},
+				{"kind":"method","name":"GetValue","parameters":[{"name":"field","type":"string"}],"returns":"any"},
+				{"kind":"property","name":"IsProducer","type":"boolean","writable":true},
+				{"kind":"property","name":"LocalPlayer","type":"number","writable":true},
+				{"kind":"property","name":"Name","type":"string","writable":true},
+				{"kind":"event","name":"OnDataReceived","type":"VirtualDeviceDataSignal","parameters":[{"name":"sample","type":"{ [string]: any }"},{"name":"info","type":"VirtualDeviceEventInfo"}]},
+				{"kind":"event","name":"OnError","type":"VirtualDeviceErrorSignal","parameters":[{"name":"problem","type":"VirtualDeviceError"}]},
+				{"kind":"event","name":"OnStatusChanged","type":"VirtualDeviceStatusSignal","parameters":[{"name":"status","type":"Enum.VirtualDeviceStatus"},{"name":"reason","type":"string"},{"name":"info","type":"VirtualDeviceEventInfo"}]},
+				{"kind":"event","name":"OnValueChanged","type":"VirtualDeviceValueSignal","parameters":[{"name":"field","type":"string"},{"name":"value","type":"any"},{"name":"previous","type":"any"},{"name":"info","type":"VirtualDeviceEventInfo"}]},
+				{"kind":"property","name":"PreprocessData","type":"((raw: any, source: VirtualDeviceSource) -> { [string]: any }?)?","writable":true},
+				{"kind":"method","name":"PushData","parameters":[{"name":"raw","type":"any"},{"name":"source","type":"VirtualDeviceSource?"}],"returns":"(boolean, string?)"},
+				{"kind":"method","name":"SetProfile","parameters":[{"name":"profile","type":"VirtualDeviceProfile?"}],"returns":"()"}
+			]
+		},
+		{
+			"name": "VirtualDeviceConnectedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(device: VirtualDevice, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceDataSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(sample: { [string]: any }, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceDefinition",
+			"members": [
+				{"kind":"method","name":"CreateDevice","parameters":[{"name":"name","type":"string?"},{"name":"options","type":"VirtualDeviceCreateOptions?"}],"returns":"VirtualDevice"},
+				{"kind":"method","name":"Destroy","parameters":[],"returns":"()"},
+				{"kind":"property","name":"Fields","type":"{VirtualDeviceFieldInfo}","writable":true},
+				{"kind":"property","name":"Multiplicity","type":"Enum.VirtualDeviceDefinitions","writable":true},
+				{"kind":"property","name":"Name","type":"string","writable":true},
+				{"kind":"property","name":"Revision","type":"number","writable":true}
+			]
+		},
+		{
+			"name": "VirtualDeviceDisconnectedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(device: VirtualDevice, reason: string, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceErrorSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(problem: VirtualDeviceError) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(problem: VirtualDeviceError) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceService",
+			"members": [
+				{"kind":"method","name":"DefineDevice","parameters":[{"name":"name","type":"string"},{"name":"multiplicity","type":"Enum.VirtualDeviceDefinitions"},{"name":"schema","type":"{ [string]: VirtualDeviceFieldSchema }"},{"name":"options","type":"{ Revision: number? }?"}],"returns":"VirtualDeviceDefinition"},
+				{"kind":"method","name":"GetDefinition","parameters":[{"name":"name","type":"string"}],"returns":"VirtualDeviceDefinition?"},
+				{"kind":"method","name":"GetDefinitions","parameters":[],"returns":"{VirtualDeviceDefinition}"},
+				{"kind":"method","name":"GetDevice","parameters":[{"name":"definition","type":"string"},{"name":"name","type":"string?"},{"name":"localPlayer","type":"number?"}],"returns":"VirtualDevice?"},
+				{"kind":"method","name":"GetDevices","parameters":[{"name":"filter","type":"{ Definition: string?, LocalPlayer: number?, Status: Enum.VirtualDeviceStatus? }?"}],"returns":"{VirtualDevice}"},
+				{"kind":"event","name":"OnDeviceConnected","type":"VirtualDeviceConnectedSignal","parameters":[{"name":"device","type":"VirtualDevice"},{"name":"info","type":"VirtualDeviceEventInfo"}]},
+				{"kind":"event","name":"OnDeviceDisconnected","type":"VirtualDeviceDisconnectedSignal","parameters":[{"name":"device","type":"VirtualDevice"},{"name":"reason","type":"string"},{"name":"info","type":"VirtualDeviceEventInfo"}]}
+			],
+			"tags": ["Service"]
+		},
+		{
+			"name": "VirtualDeviceStatusSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(status: Enum.VirtualDeviceStatus, reason: string, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "VirtualDeviceValueSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(field: string, value: any, previous: any, info: VirtualDeviceEventInfo) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{
@@ -5193,6 +5999,54 @@
 				{"kind":"property","name":"Influence","type":"number","writable":true},
 				{"kind":"property","name":"PressureDeficitHectopascals","type":"number","writable":true},
 				{"kind":"property","name":"WindMetresPerSecond","type":"Vector3","writable":true}
+			]
+		},
+		{
+			"name": "WebSocketClientSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(client: WebSocket) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(client: WebSocket) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketClosedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(code: number, reason: string, clean: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(code: number, reason: string, clean: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketErrorSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(message: string) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(message: string) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketMessageSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(data: buffer | string, binary: boolean) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(data: buffer | string, binary: boolean) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketOpenedSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"() -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "WebSocketService",
+			"tags": ["Signal","Service"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"url","type":"string"},{"name":"options","type":"{ ConnectTimeout: number?, MaximumMessageBytes: number? }?"}],"returns":"WebSocket"},
+				{"kind":"method","name":"Listen","parameters":[{"name":"port","type":"number"},{"name":"options","type":"{ MaximumClients: number?, MaximumMessageBytes: number? }?"}],"returns":"WebSocketServer"}
 			]
 		}
 	],
@@ -5328,6 +6182,14 @@
 			]
 		},
 		{
+			"name": "CameraProjection",
+			"items": [
+				{"name":"Perspective","value":0},
+				{"name":"Orthographic","value":1},
+				{"name":"Oblique","value":2}
+			]
+		},
+		{
 			"name": "CameraType",
 			"items": [
 				{"name":"Fixed","value":0},
@@ -5446,6 +6308,22 @@
 			]
 		},
 		{
+			"name": "DecalReceivers",
+			"items": [
+				{"name":"Scenery","value":0},
+				{"name":"Everything","value":1},
+				{"name":"Characters","value":2},
+				{"name":"ParentOnly","value":3}
+			]
+		},
+		{
+			"name": "DecalShape",
+			"items": [
+				{"name":"Box","value":0},
+				{"name":"Ellipse","value":1}
+			]
+		},
+		{
 			"name": "DeformColliderShape",
 			"items": [
 				{"name":"Sphere","value":0},
@@ -5510,6 +6388,14 @@
 				{"name":"Back","value":8},
 				{"name":"Elastic","value":9},
 				{"name":"Bounce","value":10}
+			]
+		},
+		{
+			"name": "EffectTrigger",
+			"items": [
+				{"name":"Time","value":0},
+				{"name":"ParticleBorn","value":1},
+				{"name":"ParticleDied","value":2}
 			]
 		},
 		{
@@ -5953,6 +6839,14 @@
 			]
 		},
 		{
+			"name": "ParticleBlendMode",
+			"items": [
+				{"name":"Normal","value":0},
+				{"name":"Additive","value":1},
+				{"name":"Multiply","value":2}
+			]
+		},
+		{
 			"name": "ParticleChannel",
 			"items": [
 				{"name":"Rain","value":0},
@@ -5960,6 +6854,25 @@
 				{"name":"Hail","value":2},
 				{"name":"All","value":3},
 				{"name":"Debris","value":4}
+			]
+		},
+		{
+			"name": "ParticleEmitter2DMode",
+			"items": [
+				{"name":"Angle","value":0},
+				{"name":"Outward","value":1},
+				{"name":"Inward","value":2}
+			]
+		},
+		{
+			"name": "ParticleEmitter2DShape",
+			"items": [
+				{"name":"Point","value":0},
+				{"name":"Line","value":1},
+				{"name":"Rectangle","value":2},
+				{"name":"Circle","value":3},
+				{"name":"Ring","value":4},
+				{"name":"Border","value":5}
 			]
 		},
 		{
@@ -6463,6 +7376,33 @@
 			]
 		},
 		{
+			"name": "VirtualDeviceDefinitions",
+			"items": [
+				{"name":"Singleton","value":0},
+				{"name":"Multiple","value":1}
+			]
+		},
+		{
+			"name": "VirtualDeviceStatus",
+			"items": [
+				{"name":"Created","value":0},
+				{"name":"Connected","value":1},
+				{"name":"Stale","value":2},
+				{"name":"Disconnected","value":3},
+				{"name":"Destroyed","value":4}
+			]
+		},
+		{
+			"name": "VirtualDeviceValueType",
+			"items": [
+				{"name":"Boolean","value":0},
+				{"name":"Scalar","value":1},
+				{"name":"Vector2","value":2},
+				{"name":"Vector3","value":3},
+				{"name":"Pose","value":4}
+			]
+		},
+		{
 			"name": "VolumeChannel",
 			"items": [
 				{"name":"Fog","value":0},
@@ -6477,6 +7417,25 @@
 			"items": [
 				{"name":"Box","value":0},
 				{"name":"Ellipsoid","value":1}
+			]
+		},
+		{
+			"name": "WaterShape",
+			"items": [
+				{"name":"Ocean","value":0},
+				{"name":"Rectangle","value":1},
+				{"name":"Ellipse","value":2},
+				{"name":"River","value":3},
+				{"name":"Simulated","value":4},
+				{"name":"Terrain","value":5}
+			]
+		},
+		{
+			"name": "WaterWaveModel",
+			"items": [
+				{"name":"Calm","value":0},
+				{"name":"Swell","value":1},
+				{"name":"WindSea","value":2}
 			]
 		},
 		{
@@ -6509,6 +7468,15 @@
 			]
 		},
 		{
+			"name": "WebSocketState",
+			"items": [
+				{"name":"Connecting","value":0},
+				{"name":"Open","value":1},
+				{"name":"Closing","value":2},
+				{"name":"Closed","value":3}
+			]
+		},
+		{
 			"name": "WormholeShape",
 			"items": [
 				{"name":"Sphere","value":0},
@@ -6532,6 +7500,13 @@
 			"name": "AffordanceService",
 			"type": "AffordanceService",
 			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
+			"name": "AutomationService",
+			"type": "AutomationService",
+			"capabilities": ["automation"],
 			"availability": "always",
 			"languages": ["luau","javascript"]
 		},
@@ -6620,6 +7595,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "InputActionService",
+			"type": "InputActionServiceType",
+			"capabilities": ["input"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "Lighting",
 			"type": "Lighting",
 			"capabilities": [],
@@ -6630,6 +7612,13 @@
 			"name": "LocalizationService",
 			"type": "LocalizationService",
 			"capabilities": [],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
+			"name": "MaskService",
+			"type": "MaskService",
+			"capabilities": ["world"],
 			"availability": "always",
 			"languages": ["luau","javascript"]
 		},
@@ -6816,6 +7805,27 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "VegetationService",
+			"type": "VegetationService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
+			"name": "VirtualDeviceService",
+			"type": "VirtualDeviceService",
+			"capabilities": ["input"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
+			"name": "WebSocketService",
+			"type": "WebSocketService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "Workspace",
 			"type": "Workspace",
 			"capabilities": [],
@@ -6849,6 +7859,11 @@
 			"name": "AffordanceService",
 			"kind": "value",
 			"type": "AffordanceService"
+		},
+		{
+			"name": "AutomationService",
+			"kind": "value",
+			"type": "AutomationService"
 		},
 		{
 			"name": "CFrame",
@@ -6950,12 +7965,22 @@
 			"type": "HttpService"
 		},
 		{
+			"name": "InputActionService",
+			"kind": "value",
+			"type": "InputActionServiceType"
+		},
+		{
 			"name": "Instance",
 			"kind": "library",
 			"functions": [
-				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BindableFunction\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"FoliageField\" | \"FoliageSpecies\" | \"Frame\" | \"GodRaysEffect\" | \"GpuBodyField\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"Motor6D\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"RagdollController\" | \"RagdollLimb\" | \"RayValue\" | \"RemoteEvent\" | \"RemoteFunction\" | \"RenderCamera\" | \"RenderPass\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"Seat\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StreamingRegion\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VehicleController\" | \"VideoFrame\" | \"ViewportFrame\" | \"Volume\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WheelConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
+				{"name":"new","parameters":[{"name":"className","type":"(\"Accessory\" | \"Animation\" | \"AnimationBuffer\" | \"AnimationTrack\" | \"Animator\" | \"ArcHandles\" | \"Atmosphere\" | \"AtmosphereComponent\" | \"AtmosphereProcedural\" | \"Attachment\" | \"BallSocketConstraint\" | \"Beam\" | \"BillboardGui\" | \"BindableEvent\" | \"BindableFunction\" | \"BloomEffect\" | \"Bone\" | \"BoolValue\" | \"BoxHandleAdornment\" | \"BreakGroup\" | \"Buoyancy\" | \"CFrameValue\" | \"Camera\" | \"CanvasGroup\" | \"ChatChannel\" | \"ChatMember\" | \"ClothAnchor\" | \"ClothGroup\" | \"ClothLattice\" | \"ClothPin\" | \"ClothSeam\" | \"ClothStrand\" | \"CloudCompute\" | \"CloudShadows\" | \"Color3Value\" | \"ConeHandleAdornment\" | \"Configuration\" | \"CylinderHandleAdornment\" | \"CylindricalConstraint\" | \"Decal\" | \"DeformCollider\" | \"DepthOfFieldEffect\" | \"DockWidgetPluginGui\" | \"EditableImage\" | \"EditableMesh\" | \"EffectEvent\" | \"FaceController\" | \"FaceInstance\" | \"FogEffect\" | \"Folder\" | \"FoliageField\" | \"FoliageSpecies\" | \"FootLockController\" | \"Frame\" | \"GodRaysEffect\" | \"GpuBodyField\" | \"GpuParticleField\" | \"GravitationalLens\" | \"Handles\" | \"Highlight\" | \"HingeConstraint\" | \"Humanoid\" | \"IKCustomBoneController\" | \"IKHierarchyBoneController\" | \"ImageButton\" | \"ImageGraph\" | \"ImageLabel\" | \"InputActionMap\" | \"IntValue\" | \"LensShader\" | \"Light\" | \"LightEmitter\" | \"LineHandleAdornment\" | \"LocalScript\" | \"LocalizationTable\" | \"Material\" | \"MaterialGraph\" | \"MaterialLayer\" | \"MeshCloth\" | \"MeshDeformer\" | \"MeshPart\" | \"MeshSoftBody\" | \"MeshTracker\" | \"Model\" | \"ModuleScript\" | \"MotionDatabase\" | \"MotionMatcher\" | \"Motor6D\" | \"NodeCanvas\" | \"NodeCanvasGroup\" | \"NodeCanvasLink\" | \"NodeCanvasNode\" | \"NodeCanvasPort\" | \"NodeCanvasWaypoint\" | \"NodeCanvasWidget\" | \"NumberValue\" | \"ObjectValue\" | \"Part\" | \"ParticleEmitter\" | \"ParticleEmitter2D\" | \"PhysicalParticleField\" | \"Player\" | \"PointLight\" | \"PrismaticConstraint\" | \"ProjectedDecal\" | \"RagdollController\" | \"RagdollLimb\" | \"RayValue\" | \"RemoteEvent\" | \"RemoteFunction\" | \"RenderCamera\" | \"RenderPass\" | \"RetargetProfile\" | \"RigKeypoint\" | \"RopeConstraint\" | \"ScreenGui\" | \"Script\" | \"ScrollingFrame\" | \"Seat\" | \"SelectionBox\" | \"SelectionSphere\" | \"ShaderLens\" | \"ShaderModule\" | \"ShaderScript\" | \"SkinContact\" | \"SkinnedMeshPart\" | \"SkyboxCompute\" | \"SkyboxTextures\" | \"SoftBody\" | \"SoftBodyLayer\" | \"SoftTissue\" | \"SoftTissueRegion\" | \"Sound\" | \"SoundGroup\" | \"SpawnLocation\" | \"SphereHandleAdornment\" | \"SpotLight\" | \"SpringBoneController\" | \"SpringConstraint\" | \"StarsEffect\" | \"StreamingCell\" | \"StreamingRegion\" | \"StringValue\" | \"SurfaceCamera\" | \"SurfaceGui\" | \"SurfaceLight\" | \"SurfaceWetness\" | \"Team\" | \"TeleportOptions\" | \"Tension\" | \"TerrainLayer\" | \"TextBox\" | \"TextButton\" | \"TextLabel\" | \"Texture\" | \"Tool\" | \"TrackedTriangle\" | \"TrackedVertex\" | \"Trail\" | \"UIAnimation\" | \"UIAspectRatioConstraint\" | \"UIBinding\" | \"UICorner\" | \"UIDragDetector\" | \"UIFlexItem\" | \"UIGradient\" | \"UIGridLayout\" | \"UIListLayout\" | \"UIMask\" | \"UIModalScope\" | \"UIPadding\" | \"UIPageLayout\" | \"UIScale\" | \"UISizeConstraint\" | \"UIStroke\" | \"UIStyle\" | \"UITableLayout\" | \"UITextSizeConstraint\" | \"UITheme\" | \"UIVirtualCollection\" | \"Vector3Value\" | \"VectorField2D\" | \"VectorField3D\" | \"VegetationLayer\" | \"VegetationSpecies\" | \"VehicleController\" | \"VideoFrame\" | \"ViewportFrame\" | \"VisualEffect\" | \"Volume\" | \"WaterBody\" | \"WaterPoint\" | \"WaterSource\" | \"WeatherCompute\" | \"WeatherVortex\" | \"Weld\" | \"WeldConstraint\" | \"WheelConstraint\" | \"WorldModel\" | \"Wormhole\" | \"WrinkleMesh\") & T"},{"name":"parent","type":"Instance?"}],"returns":"index<CreatableInstances, T>"}
 			],
 			"values": []
+		},
+		{
+			"name": "MaskService",
+			"kind": "value",
+			"type": "MaskService"
 		},
 		{
 			"name": "MemoryStoreService",
@@ -7126,6 +8151,21 @@
 			"name": "Vector3",
 			"kind": "library",
 			"datatype": "Vector3"
+		},
+		{
+			"name": "VegetationService",
+			"kind": "value",
+			"type": "VegetationService"
+		},
+		{
+			"name": "VirtualDeviceService",
+			"kind": "value",
+			"type": "VirtualDeviceService"
+		},
+		{
+			"name": "WebSocketService",
+			"kind": "value",
+			"type": "WebSocketService"
 		},
 		{
 			"name": "World",
@@ -7321,6 +8361,17 @@
 			]
 		},
 		{
+			"name": "AutomationStatus",
+			"fields": [
+				{"name":"Available","type":"boolean"},
+				{"name":"Fed","type":"number"},
+				{"name":"Held","type":"number"},
+				{"name":"Reason","type":"string?"},
+				{"name":"Refused","type":"number"},
+				{"name":"Waiting","type":"number"}
+			]
+		},
+		{
 			"name": "BusStatus",
 			"type": "\"Conflict\" | \"NoSuchChannel\" | \"NoSuchWorld\" | \"NotFound\" | \"Ok\" | \"OverBudget\" | \"Overflow\" | \"TooManyChannels\" | \"Unknown\" | \"Unsupported\" | \"WorldNotReady\""
 		},
@@ -7331,6 +8382,21 @@
 				{"name":"MaxBend","type":"{number}?"},
 				{"name":"Pole","type":"Vector3?"},
 				{"name":"Tolerance","type":"number?"}
+			]
+		},
+		{
+			"name": "CharacterReport",
+			"fields": [
+				{"name":"Grounded","type":"boolean"},
+				{"name":"Health","type":"number"},
+				{"name":"JumpSpeed","type":"number"},
+				{"name":"LookVector","type":"Vector3"},
+				{"name":"MaxHealth","type":"number"},
+				{"name":"MoveDirection","type":"Vector3"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"State","type":"string"},
+				{"name":"Velocity","type":"Vector3"},
+				{"name":"WalkSpeed","type":"number"}
 			]
 		},
 		{
@@ -7537,6 +8603,7 @@
 				{"name":"BoolValue","type":"BoolValue"},
 				{"name":"BoxHandleAdornment","type":"BoxHandleAdornment"},
 				{"name":"BreakGroup","type":"BreakGroup"},
+				{"name":"Buoyancy","type":"Buoyancy"},
 				{"name":"CFrameValue","type":"CFrameValue"},
 				{"name":"Camera","type":"Camera"},
 				{"name":"CanvasGroup","type":"CanvasGroup"},
@@ -7561,11 +8628,14 @@
 				{"name":"DockWidgetPluginGui","type":"DockWidgetPluginGui"},
 				{"name":"EditableImage","type":"EditableImage"},
 				{"name":"EditableMesh","type":"EditableMesh"},
+				{"name":"EffectEvent","type":"EffectEvent"},
+				{"name":"FaceController","type":"FaceController"},
 				{"name":"FaceInstance","type":"FaceInstance"},
 				{"name":"FogEffect","type":"FogEffect"},
 				{"name":"Folder","type":"Folder"},
 				{"name":"FoliageField","type":"FoliageField"},
 				{"name":"FoliageSpecies","type":"FoliageSpecies"},
+				{"name":"FootLockController","type":"FootLockController"},
 				{"name":"Frame","type":"Frame"},
 				{"name":"GodRaysEffect","type":"GodRaysEffect"},
 				{"name":"GpuBodyField","type":"GpuBodyField"},
@@ -7580,6 +8650,7 @@
 				{"name":"ImageButton","type":"ImageButton"},
 				{"name":"ImageGraph","type":"ImageGraph"},
 				{"name":"ImageLabel","type":"ImageLabel"},
+				{"name":"InputActionMap","type":"InputActionMap"},
 				{"name":"IntValue","type":"IntValue"},
 				{"name":"LensShader","type":"LensShader"},
 				{"name":"Light","type":"Light"},
@@ -7597,6 +8668,8 @@
 				{"name":"MeshTracker","type":"MeshTracker"},
 				{"name":"Model","type":"Model"},
 				{"name":"ModuleScript","type":"ModuleScript"},
+				{"name":"MotionDatabase","type":"MotionDatabase"},
+				{"name":"MotionMatcher","type":"MotionMatcher"},
 				{"name":"Motor6D","type":"Motor6D"},
 				{"name":"NodeCanvas","type":"NodeCanvas"},
 				{"name":"NodeCanvasGroup","type":"NodeCanvasGroup"},
@@ -7609,10 +8682,12 @@
 				{"name":"ObjectValue","type":"ObjectValue"},
 				{"name":"Part","type":"Part"},
 				{"name":"ParticleEmitter","type":"ParticleEmitter"},
+				{"name":"ParticleEmitter2D","type":"ParticleEmitter2D"},
 				{"name":"PhysicalParticleField","type":"PhysicalParticleField"},
 				{"name":"Player","type":"Player"},
 				{"name":"PointLight","type":"PointLight"},
 				{"name":"PrismaticConstraint","type":"PrismaticConstraint"},
+				{"name":"ProjectedDecal","type":"ProjectedDecal"},
 				{"name":"RagdollController","type":"RagdollController"},
 				{"name":"RagdollLimb","type":"RagdollLimb"},
 				{"name":"RayValue","type":"RayValue"},
@@ -7620,6 +8695,7 @@
 				{"name":"RemoteFunction","type":"RemoteFunction"},
 				{"name":"RenderCamera","type":"RenderCamera"},
 				{"name":"RenderPass","type":"RenderPass"},
+				{"name":"RetargetProfile","type":"RetargetProfile"},
 				{"name":"RigKeypoint","type":"RigKeypoint"},
 				{"name":"RopeConstraint","type":"RopeConstraint"},
 				{"name":"ScreenGui","type":"ScreenGui"},
@@ -7657,6 +8733,7 @@
 				{"name":"Team","type":"Team"},
 				{"name":"TeleportOptions","type":"TeleportOptions"},
 				{"name":"Tension","type":"Tension"},
+				{"name":"TerrainLayer","type":"TerrainLayer"},
 				{"name":"TextBox","type":"TextBox"},
 				{"name":"TextButton","type":"TextButton"},
 				{"name":"TextLabel","type":"TextLabel"},
@@ -7689,10 +8766,16 @@
 				{"name":"Vector3Value","type":"Vector3Value"},
 				{"name":"VectorField2D","type":"VectorField2D"},
 				{"name":"VectorField3D","type":"VectorField3D"},
+				{"name":"VegetationLayer","type":"VegetationLayer"},
+				{"name":"VegetationSpecies","type":"VegetationSpecies"},
 				{"name":"VehicleController","type":"VehicleController"},
 				{"name":"VideoFrame","type":"VideoFrame"},
 				{"name":"ViewportFrame","type":"ViewportFrame"},
+				{"name":"VisualEffect","type":"VisualEffect"},
 				{"name":"Volume","type":"Volume"},
+				{"name":"WaterBody","type":"WaterBody"},
+				{"name":"WaterPoint","type":"WaterPoint"},
+				{"name":"WaterSource","type":"WaterSource"},
 				{"name":"WeatherCompute","type":"WeatherCompute"},
 				{"name":"WeatherVortex","type":"WeatherVortex"},
 				{"name":"Weld","type":"Weld"},
@@ -7795,7 +8878,302 @@
 		},
 		{
 			"name": "GetServiceMethod",
-			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"Lighting\" | \"LocalizationService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
+			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"WebSocketService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
+		},
+		{
+			"name": "GuiQuery",
+			"fields": [
+				{"name":"Class","type":"string?"},
+				{"name":"Interactive","type":"boolean?"},
+				{"name":"Name","type":"string?"},
+				{"name":"Text","type":"string?"},
+				{"name":"TextContains","type":"string?"}
+			]
+		},
+		{
+			"name": "HeldInput",
+			"fields": [
+				{"name":"Keys","type":"{string}"},
+				{"name":"MouseButtons","type":"{string}"},
+				{"name":"MousePosition","type":"Vector2"},
+				{"name":"Thumbstick1","type":"Vector2"},
+				{"name":"Thumbstick2","type":"Vector2"}
+			]
+		},
+		{
+			"name": "HttpRequestOptions",
+			"fields": [
+				{"name":"Binary","type":"boolean?"},
+				{"name":"Body","type":"(buffer | string)?"},
+				{"name":"Headers","type":"{ [string]: string }?"},
+				{"name":"Method","type":"string?"},
+				{"name":"Timeout","type":"number?"},
+				{"name":"Url","type":"string"}
+			]
+		},
+		{
+			"name": "HttpResponse",
+			"fields": [
+				{"name":"Body","type":"any"},
+				{"name":"Headers","type":"{ [string]: string }"},
+				{"name":"StatusCode","type":"number"},
+				{"name":"StatusMessage","type":"string"},
+				{"name":"Success","type":"boolean"}
+			]
+		},
+		{
+			"name": "InputAccessibility",
+			"fields": [
+				{"name":"ChordSeconds","type":"number?"},
+				{"name":"HoldScale","type":"number?"},
+				{"name":"InvertMouseY","type":"boolean?"},
+				{"name":"InvertStickY","type":"boolean?"},
+				{"name":"MouseSensitivity","type":"number?"},
+				{"name":"RepeatScale","type":"number?"},
+				{"name":"RumbleStrength","type":"number?"},
+				{"name":"StickDeadzone","type":"number?"},
+				{"name":"StickSensitivity","type":"number?"},
+				{"name":"StickyModifiers","type":"boolean?"},
+				{"name":"SwapSticks","type":"boolean?"},
+				{"name":"Toggles","type":"{string}?"},
+				{"name":"TouchMirrored","type":"boolean?"},
+				{"name":"TouchOpacity","type":"number?"},
+				{"name":"TouchScale","type":"number?"}
+			]
+		},
+		{
+			"name": "InputActionDefinition",
+			"fields": [
+				{"name":"aggregation","type":"(\"Highest\" | \"Latest\" | \"Sum\")?"},
+				{"name":"aliases","type":"{string}?"},
+				{"name":"bindings","type":"{InputBindingDefinition | string}?"},
+				{"name":"category","type":"string?"},
+				{"name":"consume","type":"(\"Active\" | \"Never\" | \"Performed\")?"},
+				{"name":"contexts","type":"{string}?"},
+				{"name":"displayName","type":"string?"},
+				{"name":"name","type":"string"},
+				{"name":"rebindable","type":"boolean?"},
+				{"name":"toggleable","type":"boolean?"},
+				{"name":"type","type":"(\"Boolean\" | \"Pose\" | \"Scalar\" | \"Vector2\" | \"Vector3\")?"}
+			]
+		},
+		{
+			"name": "InputActionInfo",
+			"fields": [
+				{"name":"Category","type":"string"},
+				{"name":"Contexts","type":"{string}"},
+				{"name":"DisplayName","type":"string"},
+				{"name":"Name","type":"string"},
+				{"name":"Rebindable","type":"boolean"},
+				{"name":"Toggleable","type":"boolean"},
+				{"name":"Type","type":"\"Boolean\" | \"Pose\" | \"Scalar\" | \"Vector2\" | \"Vector3\""}
+			]
+		},
+		{
+			"name": "InputActionState",
+			"fields": [
+				{"name":"Binding","type":"string"},
+				{"name":"Completed","type":"number"},
+				{"name":"Control","type":"string"},
+				{"name":"OrientationValid","type":"boolean?"},
+				{"name":"Performed","type":"number"},
+				{"name":"Phase","type":"\"Performed\" | \"Started\" | \"Waiting\""},
+				{"name":"PositionValid","type":"boolean?"},
+				{"name":"Type","type":"\"Boolean\" | \"Pose\" | \"Scalar\" | \"Vector2\" | \"Vector3\""},
+				{"name":"Value","type":"(CFrame | Vector2 | Vector3 | boolean | number)?"}
+			]
+		},
+		{
+			"name": "InputActionTransition",
+			"type": "\"Cancelled\" | \"Changed\" | \"Completed\" | \"Performed\" | \"Started\""
+		},
+		{
+			"name": "InputActiveContext",
+			"fields": [
+				{"name":"Name","type":"string"},
+				{"name":"Owner","type":"string"},
+				{"name":"Priority","type":"number"},
+				{"name":"Token","type":"number?"}
+			]
+		},
+		{
+			"name": "InputBindingConflict",
+			"fields": [
+				{"name":"Action","type":"string"},
+				{"name":"Binding","type":"string"},
+				{"name":"Control","type":"string"},
+				{"name":"Hard","type":"boolean"},
+				{"name":"OtherAction","type":"string"},
+				{"name":"OtherBinding","type":"string"}
+			]
+		},
+		{
+			"name": "InputBindingDefinition",
+			"fields": [
+				{"name":"action","type":"string?"},
+				{"name":"backward","type":"string?"},
+				{"name":"control","type":"string?"},
+				{"name":"down","type":"string?"},
+				{"name":"exact","type":"boolean?"},
+				{"name":"forward","type":"string?"},
+				{"name":"id","type":"string?"},
+				{"name":"interaction","type":"InputInteractionDefinition?"},
+				{"name":"left","type":"string?"},
+				{"name":"modifiers","type":"{string}?"},
+				{"name":"negative","type":"string?"},
+				{"name":"normalize","type":"boolean?"},
+				{"name":"opposing","type":"string?"},
+				{"name":"positive","type":"string?"},
+				{"name":"processors","type":"{InputProcessorDefinition}?"},
+				{"name":"right","type":"string?"},
+				{"name":"scheme","type":"string?"},
+				{"name":"sequence","type":"{string}?"},
+				{"name":"stepTicks","type":"number?"},
+				{"name":"up","type":"string?"},
+				{"name":"whileProcessed","type":"boolean?"}
+			]
+		},
+		{
+			"name": "InputBindingInfo",
+			"fields": [
+				{"name":"Changed","type":"boolean"},
+				{"name":"Controls","type":"{string}"},
+				{"name":"Display","type":"string"},
+				{"name":"Id","type":"string"},
+				{"name":"Modifiers","type":"{string}"},
+				{"name":"Parts","type":"{string}"},
+				{"name":"Scheme","type":"string"}
+			]
+		},
+		{
+			"name": "InputContextDefinition",
+			"fields": [
+				{"name":"active","type":"boolean?"},
+				{"name":"modal","type":"boolean?"},
+				{"name":"name","type":"string"},
+				{"name":"priority","type":"number?"}
+			]
+		},
+		{
+			"name": "InputDevice",
+			"fields": [
+				{"name":"Axes","type":"number"},
+				{"name":"Battery","type":"number?"},
+				{"name":"Buttons","type":"number"},
+				{"name":"Hats","type":"number"},
+				{"name":"Id","type":"number"},
+				{"name":"Kind","type":"\"Gamepad\" | \"Joystick\" | \"Keyboard\" | \"Mouse\" | \"Pen\" | \"Touch\" | \"Virtual\""},
+				{"name":"Model","type":"string"},
+				{"name":"Name","type":"string"},
+				{"name":"Player","type":"number?"},
+				{"name":"Rumble","type":"boolean"},
+				{"name":"TriggerRumble","type":"boolean"}
+			]
+		},
+		{
+			"name": "InputInteractionDefinition",
+			"fields": [
+				{"name":"count","type":"number?"},
+				{"name":"interval","type":"number?"},
+				{"name":"ticks","type":"number?"},
+				{"name":"type","type":"string"}
+			]
+		},
+		{
+			"name": "InputJoinDefinition",
+			"fields": [
+				{"name":"action","type":"string"},
+				{"name":"firstPadWaits","type":"boolean?"},
+				{"name":"players","type":"number?"}
+			]
+		},
+		{
+			"name": "InputMapDefinition",
+			"fields": [
+				{"name":"actions","type":"{InputActionDefinition}?"},
+				{"name":"contexts","type":"{InputContextDefinition}?"},
+				{"name":"join","type":"InputJoinDefinition?"},
+				{"name":"name","type":"string?"},
+				{"name":"touch","type":"{InputTouchPlacement & { action: string?, hidden: boolean?, icon: string?, label: string?, large: InputTouchPlacement?, name: string, portrait: InputTouchPlacement?, type: (\"Button\" | \"Stick\")? }}?"},
+				{"name":"version","type":"number?"}
+			]
+		},
+		{
+			"name": "InputProcessorDefinition",
+			"fields": [
+				{"name":"max","type":"number?"},
+				{"name":"min","type":"number?"},
+				{"name":"points","type":"{{number}}?"},
+				{"name":"power","type":"number?"},
+				{"name":"rescale","type":"boolean?"},
+				{"name":"type","type":"string"},
+				{"name":"x","type":"(boolean | number)?"},
+				{"name":"y","type":"(boolean | number)?"},
+				{"name":"z","type":"(boolean | number)?"}
+			]
+		},
+		{
+			"name": "InputRebind",
+			"fields": [
+				{"name":"Action","type":"string"},
+				{"name":"Binding","type":"string"},
+				{"name":"Conflicts","type":"{{ Action: string, Binding: string, Control: string }}"},
+				{"name":"Control","type":"string"},
+				{"name":"Model","type":"string"},
+				{"name":"Modifiers","type":"{string}"},
+				{"name":"Part","type":"number"},
+				{"name":"State","type":"\"Cancelled\" | \"Capturing\" | \"Committed\" | \"Conflicted\" | \"None\" | \"TimedOut\""}
+			]
+		},
+		{
+			"name": "InputRumble",
+			"fields": [
+				{"name":"Device","type":"number?"},
+				{"name":"High","type":"number?"},
+				{"name":"LeftTrigger","type":"number?"},
+				{"name":"Low","type":"number?"},
+				{"name":"Player","type":"number?"},
+				{"name":"RightTrigger","type":"number?"},
+				{"name":"Seconds","type":"number"}
+			]
+		},
+		{
+			"name": "InputTouchControl",
+			"fields": [
+				{"name":"Action","type":"string"},
+				{"name":"Floating","type":"boolean"},
+				{"name":"Held","type":"boolean"},
+				{"name":"Icon","type":"string"},
+				{"name":"Label","type":"string"},
+				{"name":"Name","type":"string"},
+				{"name":"Opacity","type":"number"},
+				{"name":"Position","type":"Vector2"},
+				{"name":"Shown","type":"boolean"},
+				{"name":"Size","type":"number"},
+				{"name":"Type","type":"\"Button\" | \"Stick\""},
+				{"name":"Value","type":"Vector2"}
+			]
+		},
+		{
+			"name": "InputTouchControlDefinition",
+			"type": "InputTouchPlacement & { action: string?, hidden: boolean?, icon: string?, label: string?, large: InputTouchPlacement?, name: string, portrait: InputTouchPlacement?, type: (\"Button\" | \"Stick\")? }"
+		},
+		{
+			"name": "InputTouchPlacement",
+			"fields": [
+				{"name":"anchor","type":"{number}?"},
+				{"name":"area","type":"{number}?"},
+				{"name":"offset","type":"{number}?"},
+				{"name":"size","type":"number?"}
+			]
+		},
+		{
+			"name": "InputValue",
+			"type": "CFrame | Vector2 | Vector3 | boolean | number"
+		},
+		{
+			"name": "InputValueType",
+			"type": "\"Boolean\" | \"Pose\" | \"Scalar\" | \"Vector2\" | \"Vector3\""
 		},
 		{
 			"name": "LocalizationEntry",
@@ -7805,6 +9183,38 @@
 				{"name":"Key","type":"string?"},
 				{"name":"Source","type":"string?"},
 				{"name":"Values","type":"{ [string]: string }?"}
+			]
+		},
+		{
+			"name": "MaskBrushOptions",
+			"fields": [
+				{"name":"AllSides","type":"boolean?"},
+				{"name":"Erase","type":"boolean?"},
+				{"name":"Hardness","type":"number?"},
+				{"name":"Normal","type":"Vector3?"}
+			]
+		},
+		{
+			"name": "MaskPoint",
+			"fields": [
+				{"name":"Instance","type":"Instance"},
+				{"name":"Key","type":"string"},
+				{"name":"Normal","type":"Vector3"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"Weight","type":"number"}
+			]
+		},
+		{
+			"name": "MaskScatterOptions",
+			"fields": [
+				{"name":"Frame","type":"CFrame?"},
+				{"name":"Max","type":"Vector3?"},
+				{"name":"MaxPoints","type":"number?"},
+				{"name":"MaxSlope","type":"number?"},
+				{"name":"Min","type":"Vector3?"},
+				{"name":"MinSlope","type":"number?"},
+				{"name":"Seed","type":"number?"},
+				{"name":"Spacing","type":"number?"}
 			]
 		},
 		{
@@ -7847,6 +9257,38 @@
 				{"name":"Submeshes","type":"{{ FirstIndex: number, IndexCount: number }}"},
 				{"name":"VertexCount","type":"number"},
 				{"name":"Vertices","type":"buffer"}
+			]
+		},
+		{
+			"name": "MotionBuildOptions",
+			"fields": [
+				{"name":"ContactWeight","type":"number?"},
+				{"name":"EndingWeight","type":"number?"},
+				{"name":"FootPositionWeight","type":"number?"},
+				{"name":"FootVelocityWeight","type":"number?"},
+				{"name":"HipVelocityWeight","type":"number?"},
+				{"name":"Hips","type":"string?"},
+				{"name":"LeftContact","type":"string?"},
+				{"name":"LeftFoot","type":"string?"},
+				{"name":"Looped","type":"{string}?"},
+				{"name":"RightContact","type":"string?"},
+				{"name":"RightFoot","type":"string?"},
+				{"name":"SampleRate","type":"number?"},
+				{"name":"TrajectoryDirectionWeight","type":"number?"},
+				{"name":"TrajectoryPositionWeight","type":"number?"}
+			]
+		},
+		{
+			"name": "MotionMatchInfo",
+			"fields": [
+				{"name":"Changes","type":"number"},
+				{"name":"Clip","type":"string"},
+				{"name":"Compared","type":"number"},
+				{"name":"Cost","type":"number"},
+				{"name":"Searches","type":"number"},
+				{"name":"Speed","type":"number"},
+				{"name":"Time","type":"number"},
+				{"name":"Velocity","type":"Vector3"}
 			]
 		},
 		{
@@ -8269,6 +9711,26 @@
 			]
 		},
 		{
+			"name": "RenderPipelineInstance",
+			"fields": [
+				{"name":"Path","type":"string"},
+				{"name":"Profile","type":"string"},
+				{"name":"Version","type":"number?"}
+			]
+		},
+		{
+			"name": "RenderPipelineLayer",
+			"fields": [
+				{"name":"Closed","type":"boolean"},
+				{"name":"Effects","type":"{{ Anchor: string?, Node: string, Point: string }}"},
+				{"name":"Hidden","type":"boolean"},
+				{"name":"Makes","type":"string?"},
+				{"name":"Name","type":"string"},
+				{"name":"Nodes","type":"{string}"},
+				{"name":"Takes","type":"string?"}
+			]
+		},
+		{
 			"name": "RenderPipelineNode",
 			"fields": [
 				{"name":"Composite","type":"string?"},
@@ -8279,6 +9741,8 @@
 				{"name":"Parameters","type":"{ [string]: string }"},
 				{"name":"Reads","type":"{RenderPipelineBinding}"},
 				{"name":"Scope","type":"string"},
+				{"name":"Subgraph","type":"string?"},
+				{"name":"SubgraphNode","type":"string?"},
 				{"name":"Writes","type":"{RenderPipelineBinding}"},
 				{"name":"X","type":"number"},
 				{"name":"Y","type":"number"}
@@ -8292,9 +9756,20 @@
 				{"name":"Kind","type":"string"},
 				{"name":"Label","type":"string"},
 				{"name":"Outputs","type":"{RenderPipelinePort}"},
+				{"name":"Parameters","type":"{RenderPipelineParameter}?"},
 				{"name":"Repeatable","type":"boolean"},
+				{"name":"Revision","type":"string?"},
 				{"name":"Source","type":"boolean"},
-				{"name":"Summary","type":"string"}
+				{"name":"Summary","type":"string"},
+				{"name":"Version","type":"number?"}
+			]
+		},
+		{
+			"name": "RenderPipelineParameter",
+			"fields": [
+				{"name":"Default","type":"string"},
+				{"name":"Name","type":"string"},
+				{"name":"Targets","type":"{{ Node: string, Setting: string }}"}
 			]
 		},
 		{
@@ -8312,6 +9787,7 @@
 			"name": "Services",
 			"fields": [
 				{"name":"AffordanceService","type":"AffordanceService"},
+				{"name":"AutomationService","type":"AutomationService"},
 				{"name":"ChangeHistoryService","type":"ChangeHistoryService"},
 				{"name":"CharacterService","type":"CharacterService"},
 				{"name":"ChatService","type":"ChatService"},
@@ -8324,8 +9800,10 @@
 				{"name":"DataStoreService","type":"DataStoreService"},
 				{"name":"Debris","type":"Debris"},
 				{"name":"HttpService","type":"HttpService"},
+				{"name":"InputActionService","type":"InputActionServiceType"},
 				{"name":"Lighting","type":"Lighting"},
 				{"name":"LocalizationService","type":"LocalizationService"},
+				{"name":"MaskService","type":"MaskService"},
 				{"name":"MemoryStoreService","type":"MemoryStoreService"},
 				{"name":"MessagingService","type":"MessagingService"},
 				{"name":"NodeGraphService","type":"NodeGraphService"},
@@ -8352,6 +9830,9 @@
 				{"name":"UpdateCadenceService","type":"UpdateCadenceService"},
 				{"name":"UserInputService","type":"UserInputServiceType"},
 				{"name":"VRService","type":"VRService"},
+				{"name":"VegetationService","type":"VegetationService"},
+				{"name":"VirtualDeviceService","type":"VirtualDeviceService"},
+				{"name":"WebSocketService","type":"WebSocketService"},
 				{"name":"Workspace","type":"Workspace"},
 				{"name":"WorldStreamingService","type":"WorldStreamingService"}
 			]
@@ -8393,6 +9874,231 @@
 				{"name":"Distance","type":"number"},
 				{"name":"Position","type":"Vector3"},
 				{"name":"Triangle","type":"number"}
+			]
+		},
+		{
+			"name": "VegetationArea",
+			"fields": [
+				{"name":"Layer","type":"Instance"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"Radius","type":"number"}
+			]
+		},
+		{
+			"name": "VegetationClimate",
+			"fields": [
+				{"name":"Fertility","type":"number"},
+				{"name":"Moisture","type":"number"},
+				{"name":"Slope","type":"number"},
+				{"name":"Temperature","type":"number"},
+				{"name":"WaterDistance","type":"number"}
+			]
+		},
+		{
+			"name": "VegetationMeshOptions",
+			"fields": [
+				{"name":"Age","type":"number?"},
+				{"name":"Level","type":"number?"},
+				{"name":"Season","type":"number?"},
+				{"name":"Seed","type":"number?"}
+			]
+		},
+		{
+			"name": "VegetationPlant",
+			"fields": [
+				{"name":"Distance","type":"number"},
+				{"name":"Height","type":"number"},
+				{"name":"Layer","type":"Instance"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"Species","type":"string"},
+				{"name":"Up","type":"Vector3"}
+			]
+		},
+		{
+			"name": "VegetationPlantOptions",
+			"fields": [
+				{"name":"Age","type":"number?"},
+				{"name":"CFrame","type":"CFrame?"},
+				{"name":"Collide","type":"boolean?"},
+				{"name":"Season","type":"number?"},
+				{"name":"Seed","type":"number?"}
+			]
+		},
+		{
+			"name": "VegetationQueryOptions",
+			"fields": [
+				{"name":"Ground","type":"boolean?"},
+				{"name":"MaxPlants","type":"number?"},
+				{"name":"Species","type":"string?"}
+			]
+		},
+		{
+			"name": "VegetationRecipe",
+			"fields": []
+		},
+		{
+			"name": "VegetationStats",
+			"fields": [
+				{"name":"Chunks","type":"number"},
+				{"name":"GroundPlants","type":"number"},
+				{"name":"GrowMilliseconds","type":"number"},
+				{"name":"Individuals","type":"number"},
+				{"name":"MeshBytes","type":"number"},
+				{"name":"PlaceMilliseconds","type":"number"},
+				{"name":"PlantBytes","type":"number"},
+				{"name":"Tiles","type":"number"},
+				{"name":"Trees","type":"number"},
+				{"name":"Triangles","type":"number"},
+				{"name":"Trunks","type":"number"},
+				{"name":"Undrawn","type":"number"},
+				{"name":"Waiting","type":"number"}
+			]
+		},
+		{
+			"name": "VirtualDeviceCreateOptions",
+			"fields": [
+				{"name":"ExternalSource","type":"string?"},
+				{"name":"LocalPlayer","type":"number?"},
+				{"name":"Profile","type":"VirtualDeviceProfile?"},
+				{"name":"ServerLocal","type":"boolean?"},
+				{"name":"StaleAfterTicks","type":"number?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceDiagnostics",
+			"fields": [
+				{"name":"Accepted","type":"number"},
+				{"name":"Cancellations","type":"number"},
+				{"name":"Dropped","type":"number"},
+				{"name":"LastMessage","type":"string?"},
+				{"name":"LastRefusal","type":"string?"},
+				{"name":"Pending","type":"number"},
+				{"name":"PendingBytes","type":"number"},
+				{"name":"Ranges","type":"{ [string]: { Max: number, Min: number } }"},
+				{"name":"Refused","type":"number"},
+				{"name":"Rejected","type":"number"},
+				{"name":"Reordered","type":"number"}
+			]
+		},
+		{
+			"name": "VirtualDeviceError",
+			"fields": [
+				{"name":"Message","type":"string"},
+				{"name":"Reason","type":"string"},
+				{"name":"Tick","type":"number"}
+			]
+		},
+		{
+			"name": "VirtualDeviceEventInfo",
+			"fields": [
+				{"name":"Admission","type":"number?"},
+				{"name":"Cancelled","type":"boolean"},
+				{"name":"Definition","type":"string"},
+				{"name":"Device","type":"string"},
+				{"name":"LocalPlayer","type":"number"},
+				{"name":"Reason","type":"string?"},
+				{"name":"SchemaRevision","type":"number"},
+				{"name":"Sequence","type":"number"},
+				{"name":"Session","type":"number"},
+				{"name":"SourceSequence","type":"number?"},
+				{"name":"SourceSession","type":"string?"},
+				{"name":"SourceTimestamp","type":"number?"},
+				{"name":"Tick","type":"number"}
+			]
+		},
+		{
+			"name": "VirtualDeviceFieldInfo",
+			"fields": [
+				{"name":"Default","type":"any"},
+				{"name":"Max","type":"number?"},
+				{"name":"Min","type":"number?"},
+				{"name":"Name","type":"string"},
+				{"name":"Optional","type":"boolean"},
+				{"name":"Space","type":"string?"},
+				{"name":"Type","type":"Enum.VirtualDeviceValueType"},
+				{"name":"Units","type":"string?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceFieldProfile",
+			"fields": [
+				{"name":"Deadzone","type":"number?"},
+				{"name":"DebounceTicks","type":"number?"},
+				{"name":"From","type":"string?"},
+				{"name":"Offset","type":"(Vector2 | Vector3 | number)?"},
+				{"name":"Press","type":"number?"},
+				{"name":"Release","type":"number?"},
+				{"name":"Scale","type":"(Vector2 | Vector3 | number)?"},
+				{"name":"Transform","type":"CFrame?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceFieldSchema",
+			"fields": [
+				{"name":"Default","type":"(CFrame | Vector2 | Vector3 | VirtualDevicePose | boolean | number)?"},
+				{"name":"Max","type":"number?"},
+				{"name":"Min","type":"number?"},
+				{"name":"Optional","type":"boolean?"},
+				{"name":"Space","type":"string?"},
+				{"name":"Type","type":"Enum.VirtualDeviceValueType"},
+				{"name":"Units","type":"string?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceFieldValue",
+			"type": "CFrame | Vector2 | Vector3 | VirtualDevicePose | boolean | number"
+		},
+		{
+			"name": "VirtualDevicePose",
+			"fields": [
+				{"name":"CFrame","type":"CFrame"},
+				{"name":"OrientationValid","type":"boolean?"},
+				{"name":"PositionValid","type":"boolean?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceProfile",
+			"fields": [
+				{"name":"Fields","type":"{ [string]: VirtualDeviceFieldProfile }?"},
+				{"name":"Name","type":"string"}
+			]
+		},
+		{
+			"name": "VirtualDeviceSource",
+			"fields": [
+				{"name":"SourceSequence","type":"number?"},
+				{"name":"SourceSession","type":"string?"},
+				{"name":"SourceTimestamp","type":"number?"}
+			]
+		},
+		{
+			"name": "VirtualDeviceStatusSnapshot",
+			"fields": [
+				{"name":"ExternalSource","type":"string?"},
+				{"name":"LastDataAgeTicks","type":"number?"},
+				{"name":"LastDataTick","type":"number?"},
+				{"name":"Profile","type":"string?"},
+				{"name":"Reason","type":"string"},
+				{"name":"Sequence","type":"number?"},
+				{"name":"ServerLocal","type":"boolean?"},
+				{"name":"Session","type":"number?"},
+				{"name":"SourceSequence","type":"number?"},
+				{"name":"SourceSession","type":"string?"},
+				{"name":"StaleAfterTicks","type":"number?"},
+				{"name":"Status","type":"Enum.VirtualDeviceStatus"},
+				{"name":"StatusTick","type":"number?"}
+			]
+		},
+		{
+			"name": "WaterSample",
+			"fields": [
+				{"name":"Body","type":"Instance"},
+				{"name":"Depth","type":"number"},
+				{"name":"Height","type":"number"},
+				{"name":"Normal","type":"Vector3"},
+				{"name":"Rapids","type":"number"},
+				{"name":"RestHeight","type":"number"},
+				{"name":"Velocity","type":"Vector3"}
 			]
 		}
 	]

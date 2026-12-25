@@ -5,6 +5,7 @@
 // recovered as world * (Rest * Transform)^-1.
 
 #include "../PropertyTags.hpp"
+#include "../characters/BakedBytes.hpp"
 #include "EnumField.hpp"
 #include "SpringBones.hpp"
 
@@ -19,9 +20,12 @@
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Animation.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/deform/DeformCollider.hpp>
+#include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/InertiaShaping.hpp>
 #include <engine/scene/deform/MeshTracker.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
@@ -34,7 +38,6 @@
 #include <array>
 #include <cmath>
 #include <map>
-#include <mutex>
 
 namespace engine::scene {
 
@@ -43,22 +46,20 @@ namespace engine::scene {
 		using core::CFrame;
 		using core::Vector3;
 
-		std::mutex &Lock() {
-			static std::mutex lock;
-			return lock;
-		}
+		// Each controller's last solve, as a world resource that is never saved.
+		struct BoneSolves {
+			struct Solve {
+				// How far the chain's tip ended from its target.
+				float Error = 0.0f;
+				std::vector<BoneInterpolation> Bones;
+			};
+			std::map<uint64_t, Solve> Controllers;
+		};
 
-		// How far each controller's tip ended from its target, by (world,
-		// controller).
-		std::map<std::pair<uint64_t, uint64_t>, float> &Errors() {
-			static std::map<std::pair<uint64_t, uint64_t>, float> errors;
-			return errors;
-		}
-
-		// Last solve per (world, controller).
-		std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> &Solves() {
-			static std::map<std::pair<uint64_t, uint64_t>, std::vector<BoneInterpolation>> solves;
-			return solves;
+		// The world's `T`, set empty the first time it is asked for.
+		template <class T> T &StateOf(ecs::Store &store) {
+			if (!store.HasResource<T>()) store.SetResource(T{});
+			return *store.ResourceMutable<T>();
 		}
 
 		bool Finite(const Vector3 &point) {
@@ -194,9 +195,12 @@ namespace engine::scene {
 		}
 		const float error =
 			std::sqrt((ResolveBone(store, chain.back()).Position - target->Position).MagnitudeSquared());
-		std::lock_guard guard(Lock());
-		Solves()[{store.Identity(), controller.Id}] = std::move(record);
-		Errors()[{store.Identity(), controller.Id}] = error;
+		auto &solves = StateOf<BoneSolves>(store).Controllers;
+		// A new controller sweeps out the destroyed ones, so a world that keeps
+		// making and destroying them holds no more than live at once.
+		if (!solves.contains(controller.Id))
+			std::erase_if(solves, [&](const auto &entry) { return !store.Alive(ecs::Entity{entry.first}); });
+		solves[controller.Id] = {error, std::move(record)};
 		return true;
 	}
 
@@ -247,7 +251,7 @@ namespace engine::scene {
 		}
 
 		// A spring chain's simulated joints, its clock, and the animated pose it
-		// last started from and wrote, by (world, controller).
+		// last started from and wrote.
 		struct SpringState {
 			std::vector<Vector3> Position, Previous;
 			// The joints one substep before Position, and where the animation
@@ -255,6 +259,8 @@ namespace engine::scene {
 			// animated pose now plus the joints' offset from theirs, taken
 			// between the two substeps.
 			std::vector<Vector3> Before, BeforeTarget, LastTarget;
+			// The root bone's frame at those two substeps.
+			CFrame BeforeFrame, LastFrame;
 			// Each joint's animated place, the root bone's frame and each
 			// DeformCollider's frame (by entity) at the last step, which this
 			// step's substeps move from.
@@ -271,10 +277,10 @@ namespace engine::scene {
 			bool SkinWritten = false, AddedFit = false;
 		};
 
-		std::map<std::pair<uint64_t, uint64_t>, SpringState> &Springs() {
-			static std::map<std::pair<uint64_t, uint64_t>, SpringState> springs;
-			return springs;
-		}
+		// Each spring controller's state, as a world resource that is never saved.
+		struct SpringBones {
+			std::map<uint64_t, SpringState> Controllers;
+		};
 
 		bool Same(const CFrame &a, const CFrame &b) {
 			return a.Position == b.Position && a.QuaternionW == b.QuaternionW &&
@@ -486,6 +492,9 @@ namespace engine::scene {
 		// Steps one frame may run before the rest of a long frame is dropped,
 		// so a hitch does not stall the next frame on a backlog.
 		constexpr int SPRING_MOST_STEPS = 8;
+		// Rounds of pushing a joint out of what it touches and putting its bone's
+		// length back.
+		constexpr int SPRING_MOST_PUSHES = 8;
 
 		// A share `S` of a 60th of a second, over a substep of `h` seconds.
 		float ShareOver(float share, float h) {
@@ -542,29 +551,22 @@ namespace engine::scene {
 		std::sort(controllers.begin(), controllers.end(), [](ecs::Entity a, ecs::Entity b) {
 			return a.Id < b.Id;
 		});
-		{
-			// A destroyed controller's state goes, and a destroyed, disabled or
-			// unskinned one gives its SkinMesh back its shape.
-			std::lock_guard guard(Lock());
-			auto &springs = Springs();
-			for (auto it = springs.lower_bound({store.Identity(), 0});
-				 it != springs.end() && it->first.first == store.Identity();) {
-				const auto found = present.find(it->first.second);
-				if (found == present.end() || !found->second) RestoreSkin(store, it->second);
-				it = found == present.end() ? springs.erase(it) : std::next(it);
-			}
-		}
-		if (!(dt > 0.0f)) return 0;
+		// A destroyed controller's state goes, and a destroyed, disabled or
+		// unskinned one gives its SkinMesh back its shape.
+		if (SpringBones *springs = store.ResourceMutable<SpringBones>())
+			std::erase_if(springs->Controllers, [&](auto &entry) {
+				const auto found = present.find(entry.first);
+				if (found == present.end() || !found->second) RestoreSkin(store, entry.second);
+				return found == present.end();
+			});
+		if (!(dt > 0.0f) || controllers.empty()) return 0;
+		auto &springs = StateOf<SpringBones>(store).Controllers;
 		size_t stepped = 0;
 		for (const ecs::Entity controller : controllers) {
 			const SpringBoneChain row = *store.Get<SpringBoneChain>(controller);
 			const std::vector<ecs::Entity> chain = BoneChainOf(store, controller);
 			if (chain.size() < 2) continue;
-			SpringState *state = nullptr;
-			{
-				std::lock_guard guard(Lock());
-				state = &Springs()[{store.Identity(), controller.Id}];
-			}
+			SpringState *state = &springs[controller.Id];
 			const size_t n = chain.size();
 			const bool fresh = state->Base.size() != n;
 			if (fresh) {
@@ -595,7 +597,7 @@ namespace engine::scene {
 			if (fresh || state->Position.size() != n) {
 				state->Position = state->Previous = state->Before = state->LastAnimated = animated;
 				state->BeforeTarget = state->LastTarget = animated;
-				state->LastReference = reference;
+				state->LastReference = state->BeforeFrame = state->LastFrame = reference;
 				state->LastColliders.clear();
 				state->Clock = 0.0f;
 			}
@@ -634,6 +636,12 @@ namespace engine::scene {
 				}
 				for (ChainCollider &collider : colliders)
 					collider.From = collider.To;
+				if (inertia.TeleportMode == DeformTeleportMode::Keep) {
+					state->BeforeFrame = motion.Delta * state->BeforeFrame;
+					state->LastFrame = motion.Delta * state->LastFrame;
+				} else {
+					state->BeforeFrame = state->LastFrame = reference;
+				}
 				state->LastReference = reference;
 				motion = ShapeInertia(inertia, reference, reference, dt);
 			}
@@ -657,23 +665,41 @@ namespace engine::scene {
 			const float limit = row.AngleLimit > 0.0f ? row.AngleLimit * 3.14159265f / 180.0f : 0.0f;
 			const float radius = std::max(0.0f, row.Radius);
 			const float local = 1.0f - std::clamp(inertia.LocalInertia, 0.0f, 1.0f);
-			std::vector<Vector3> target(n);
+			std::vector<Vector3> target(n), targetFrom(n);
 			for (int j = 1; j <= count; ++j) {
 				const float from = ending(j - 1), to = ending(j);
 				state->Before = p;
+				const CFrame frameFrom = state->LastReference.Lerp(reference, from);
+				const CFrame frameTo = state->LastReference.Lerp(reference, to);
 				state->BeforeTarget = state->LastTarget;
-				for (size_t i = 0; i < n; ++i)
-					target[i] = state->LastAnimated[i].Lerp(animated[i], to);
+				state->BeforeFrame = state->LastFrame;
+				state->LastFrame = frameTo;
+				// Part way between two poses, each bone at its length: a straight
+				// line between two places of a joint cuts across the turn its bone
+				// makes, and would shorten it.
+				const auto between = [&](float at, std::vector<Vector3> &pose) {
+					for (size_t i = 0; i < n; ++i) {
+						pose[i] = state->LastAnimated[i].Lerp(animated[i], at);
+						if (i == 0) continue;
+						const Vector3 link = pose[i] - pose[i - 1];
+						const float length = std::lerp(
+							(state->LastAnimated[i] - state->LastAnimated[i - 1]).Magnitude(),
+							(animated[i] - animated[i - 1]).Magnitude(),
+							at
+						);
+						if (link.Magnitude() > 1e-6f) pose[i] = pose[i - 1] + Unit(link) * length;
+					}
+				};
+				if (local > 0.0f) between(from, targetFrom);
+				between(to, target);
 				state->LastTarget = target;
 				// The root's motion carried, and each joint's animated motion
 				// relative to the root by its LocalInertia share.
-				const CFrame frameFrom = state->LastReference.Lerp(reference, from);
-				const CFrame frameTo = state->LastReference.Lerp(reference, to);
 				for (size_t i = 1; i < n; ++i) {
 					p[i] = CarryPoint(motion, p[i], from, to);
 					prev[i] = CarryPoint(motion, prev[i], from, to);
 					if (local > 0.0f) {
-						const Vector3 was = state->LastAnimated[i].Lerp(animated[i], from);
+						const Vector3 was = targetFrom[i];
 						const Vector3 moved =
 							(target[i] - frameTo.PointToWorldSpace(frameFrom.PointToObjectSpace(was))) *
 							local;
@@ -714,13 +740,17 @@ namespace engine::scene {
 					p[i] = p[i - 1] + direction * length;
 					if (!colliders.empty()) {
 						// Out of each shape as a sphere and as a bone, at its
-						// length again, and a last push so no joint ends inside.
-						for (int pass = 0; pass < 2; ++pass) {
+						// length again, until both hold, and a last push so no
+						// joint ends inside. A joint clear of everything takes
+						// one round.
+						for (int pass = 0; pass < SPRING_MOST_PUSHES; ++pass) {
+							const Vector3 clear = p[i];
 							for (size_t c = 0; c < colliders.size(); ++c) {
 								PushJoint(p[i], colliders[c].Row, shapes[c], radius);
 								PushBone(p[i - 1], p[i], colliders[c].Row, shapes[c], radius);
 							}
 							p[i] = p[i - 1] + Unit(p[i] - p[i - 1]) * length;
+							if ((p[i] - clear).MagnitudeSquared() < 1e-10f) break;
 						}
 						for (size_t c = 0; c < colliders.size(); ++c)
 							PushJoint(p[i], colliders[c].Row, shapes[c], radius);
@@ -732,13 +762,30 @@ namespace engine::scene {
 			state->LastReference = reference;
 
 			// Drawn on the animated pose now, each joint off its animated place
-			// by its offset between the clock's last two substeps.
+			// by its offset between the clock's last two substeps. An offset turns
+			// with the root from when it was taken until now, so a joint resting
+			// on the body is not drawn inside it as the body turns.
 			const float alpha = std::clamp(state->Clock / h, 0.0f, 1.0f);
+			const auto sinceThen = [&](const CFrame &frame, const Vector3 &offset) {
+				return reference.VectorToWorldSpace(frame.VectorToObjectSpace(offset));
+			};
 			std::vector<Vector3> drawn(n);
-			for (size_t i = 0; i < n; ++i)
-				drawn[i] =
-					animated[i] +
-					(state->Before[i] - state->BeforeTarget[i]).Lerp(p[i] - state->LastTarget[i], alpha);
+			for (size_t i = 0; i < n; ++i) {
+				const Vector3 before =
+					sinceThen(state->BeforeFrame, state->Before[i] - state->BeforeTarget[i]);
+				const Vector3 after = sinceThen(state->LastFrame, p[i] - state->LastTarget[i]);
+				drawn[i] = animated[i] + before.Lerp(after, alpha);
+				if (i == 0) continue;
+				// A bone that whips round between two substeps would be drawn
+				// across the arc, and short. It keeps the length the solve gave it.
+				const float length = std::lerp(
+					(state->Before[i] - state->Before[i - 1]).Magnitude(),
+					(p[i] - p[i - 1]).Magnitude(),
+					alpha
+				);
+				const Vector3 link = drawn[i] - drawn[i - 1];
+				if (link.Magnitude() > 1e-6f) drawn[i] = drawn[i - 1] + Unit(link) * length;
+			}
 
 			// The bones turned onto the drawn joints, blended by Weight.
 			const std::vector<CFrame> solved = kin::Aim(worlds, drawn);
@@ -756,10 +803,11 @@ namespace engine::scene {
 		return stepped;
 	}
 
-	void MoveSpringBones(const ecs::Store &store, const Vector3 &delta) {
-		std::lock_guard guard(Lock());
-		for (auto &[key, state] : Springs()) {
-			if (key.first != store.Identity() || HasOwnSpace(store, ecs::Entity{key.second})) continue;
+	void MoveSpringBones(ecs::Store &store, const Vector3 &delta) {
+		SpringBones *springs = store.ResourceMutable<SpringBones>();
+		if (springs == nullptr) return;
+		for (auto &[controller, state] : springs->Controllers) {
+			if (HasOwnSpace(store, ecs::Entity{controller})) continue;
 			for (std::vector<Vector3> *joints :
 				 {&state.Position,
 				  &state.Previous,
@@ -793,12 +841,30 @@ namespace engine::scene {
 		return solved;
 	}
 
+	namespace {
+		// A rig a character wears is placed by `character.pose`, after this
+		// system. What is solved in the world needs its place now, or feet and
+		// springs answer to where the body was a frame ago.
+		void PlaceWornRigs(ecs::Store &store) {
+			store.Query<const CharacterLimb, const Skeleton, Transform>().Without<Unpresented>().Each(
+				[&](ecs::Entity, const CharacterLimb &limb, const Skeleton &, Transform &placement) {
+					if (const Transform *root = std::as_const(store).Get<Transform>(limb.Root))
+						placement.Frame = root->Frame * CharacterLimbFrame(store, limb);
+				}
+			);
+		}
+	}
+
 	void RegisterBoneControllerSystem(ecs::Scheduler &scheduler) {
 		if (scheduler.HasSystem("scene.ik", ecs::Phase::PreRender)) return;
 		scheduler.Add(
 			"scene.ik",
 			ecs::Phase::PreRender,
 			[](ecs::Store &store) {
+				PlaceWornRigs(store);
+				// Feet first: a script's own controllers see the legs as drawn,
+				// and springs hang from where everything ended.
+				(void)SolveFootLocks(store);
 				(void)SolveBoneControllers(store);
 				(void)StepSpringBones(store, store.Time().Delta);
 			},
@@ -808,9 +874,10 @@ namespace engine::scene {
 	}
 
 	std::vector<BoneInterpolation> BoneInterpolations(const ecs::Store &store, ecs::Entity controller) {
-		std::lock_guard guard(Lock());
-		const auto found = Solves().find({store.Identity(), controller.Id});
-		return found == Solves().end() ? std::vector<BoneInterpolation>{} : found->second;
+		const BoneSolves *solves = store.Resource<BoneSolves>();
+		if (solves == nullptr) return {};
+		const auto found = solves->Controllers.find(controller.Id);
+		return found == solves->Controllers.end() ? std::vector<BoneInterpolation>{} : found->second.Bones;
 	}
 
 	void RegisterBoneControllerComponents() {
@@ -818,6 +885,8 @@ namespace engine::scene {
 		ecs::Components::Register<IKHierarchyChain>("scene.IKHierarchyChain");
 		ecs::Components::Register<IKCustomChain>("scene.IKCustomChain");
 		ecs::Components::Register<SpringBoneChain>("scene.SpringBoneChain");
+		detail::RegisterUnsavedRow<BoneSolves>("scene.BoneSolves");
+		detail::RegisterUnsavedRow<SpringBones>("scene.SpringBones");
 	}
 
 	void RegisterBoneControllerClasses(ecs::ClassId instance) {
@@ -919,9 +988,10 @@ namespace engine::scene {
 	}
 
 	std::optional<float> BoneControllerError(const ecs::Store &store, ecs::Entity controller) {
-		std::lock_guard guard(Lock());
-		const auto found = Errors().find({store.Identity(), controller.Id});
-		if (found == Errors().end()) return std::nullopt;
-		return found->second;
+		const BoneSolves *solves = store.Resource<BoneSolves>();
+		if (solves == nullptr) return std::nullopt;
+		const auto found = solves->Controllers.find(controller.Id);
+		if (found == solves->Controllers.end()) return std::nullopt;
+		return found->second.Error;
 	}
 }

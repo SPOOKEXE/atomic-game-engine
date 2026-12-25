@@ -6,6 +6,7 @@
 #include <engine/render/capture/SceneTextures.hpp>
 
 #include <algorithm>
+#include <format>
 #include <imgui.h>
 #include <studio/Editor.hpp>
 #include <studio/RenderPipelineGraph.hpp>
@@ -172,6 +173,18 @@ namespace studio {
 					const engine::graph::ProfilePass &pass = profile.Passes[index];
 					const std::string indent(group.Composite.IsValid() ? "    " : "");
 					row(indent + std::string(pass.Name.Text()), pass.Elapsed, pass.Wall);
+					if (pass.Kind != engine::core::Name("surface-capture")) continue;
+					const auto depths = State->RenderPipelineFrames.Captures(pass.Name);
+					for (size_t level = 0; level < depths.size() && depths[level].Views != 0; level++)
+						row(std::format(
+								"{}    depth {}  {} views  {} px",
+								indent,
+								level + 1,
+								depths[level].Views,
+								depths[level].Pixels
+							),
+							depths[level].Gpu * 1000.0,
+							0.0);
 				}
 			}
 			ImGui::EndTable();

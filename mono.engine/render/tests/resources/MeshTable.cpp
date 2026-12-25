@@ -367,6 +367,48 @@ TEST_CASE("a mesh rewritten forever stops growing the table", "[render][meshtabl
 	CHECK(static_cast<size_t>(entry.Whole.VertexOffset) + entry.VertexCount <= table.HostVertexCount());
 }
 
+TEST_CASE("meshes of many sizes that come and go stop growing the table", "[render][meshtable]") {
+	// Ground that is dug into: no chunk is as large as the one it follows, so what one
+	// leaves is of use only joined with what its neighbours left.
+	MeshTable table;
+	const MeshData cube = MakeBuiltin(BuiltinMesh::Cube);
+	const size_t step = cube.Vertices.size();
+	constexpr size_t KEPT = 60;
+	uint32_t luck = 7;
+	size_t most = 0, half = 0;
+	std::vector<std::pair<Name, size_t>> held;
+	size_t live = 0;
+	for (size_t made = 0; made < 6000; ++made) {
+		luck = luck * 1664525u + 1013904223u;
+		const size_t copies = 4 + (luck >> 16) % 29;
+		MeshData mesh;
+		for (size_t copy = 0; copy < copies; ++copy) {
+			for (const uint32_t index : cube.Indices)
+				mesh.Indices.push_back(index + uint32_t(mesh.Vertices.size()));
+			mesh.Vertices.insert(mesh.Vertices.end(), cube.Vertices.begin(), cube.Vertices.end());
+		}
+		mesh.ComputeBounds();
+		held.emplace_back(Name("test.Dug" + std::to_string(made)), copies * step);
+		REQUIRE(table.Add(held.back().first, mesh));
+		live += copies * step;
+		if (held.size() > KEPT) {
+			// Any of them, as somebody turns about.
+			const size_t gone = (luck >> 8) % held.size();
+			REQUIRE(table.Drop(held[gone].first, {}));
+			live -= held[gone].second;
+			held.erase(held.begin() + ptrdiff_t(gone));
+		}
+		most = std::max(most, live);
+		table.Flush();
+		if (made == 3000) half = table.HostVertexCount();
+	}
+	INFO(
+		"at most " << most << " in use, " << half << " held half way, " << table.HostVertexCount() << " last"
+	);
+	CHECK(table.HostVertexCount() < most * 3 / 2);
+	CHECK(table.HostVertexCount() <= half * 11 / 10);
+}
+
 TEST_CASE("only meshes with shader channels enter the attribute table", "[render][meshtable]") {
 	MeshTable table;
 	REQUIRE(table.Add(Name("plain"), MakeBuiltin(BuiltinMesh::Cube)));

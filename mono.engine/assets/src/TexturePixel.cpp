@@ -35,6 +35,15 @@ namespace engine::assets {
 				return PixelLayout{4, 16, 8, true};
 			case TextureFormat::RGBA32_FLOAT:
 				return PixelLayout{4, 32, 16, true};
+			// A block has no pixel to read by itself. `DecodeBlocks` first.
+			case TextureFormat::BC1_SRGB:
+			case TextureFormat::BC1_UNORM:
+			case TextureFormat::BC4_UNORM:
+			case TextureFormat::BC7_SRGB:
+			case TextureFormat::BC7_UNORM:
+			case TextureFormat::ASTC4X4_SRGB:
+			case TextureFormat::ASTC4X4_UNORM:
+				break;
 			}
 			return std::nullopt;
 		}

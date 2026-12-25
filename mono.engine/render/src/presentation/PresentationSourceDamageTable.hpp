@@ -127,6 +127,16 @@ namespace engine::render {
 				DamageClass::Full,
 				ChangePolicy::ChangedRows>{},
 			Source<
+				scene::LocalReveal,
+				&DrawList::SourceRevisions::LocalReveal,
+				DamageClass::Full,
+				ChangePolicy::ChangedRows>{},
+			Source<
+				scene::PlacementCut,
+				&DrawList::SourceRevisions::PlacementCut,
+				DamageClass::Full,
+				ChangePolicy::ChangedRows>{},
+			Source<
 				scene::CharacterLimb,
 				&DrawList::SourceRevisions::CharacterLimb,
 				DamageClass::Full,
@@ -164,6 +174,11 @@ namespace engine::render {
 			Source<
 				scene::LODHider,
 				&DrawList::SourceRevisions::LODHider,
+				DamageClass::Full,
+				ChangePolicy::RevisionOnly>{},
+			Source<
+				scene::LODImpostor,
+				&DrawList::SourceRevisions::LODImpostor,
 				DamageClass::Full,
 				ChangePolicy::RevisionOnly>{},
 			Source<

@@ -24,7 +24,9 @@ mono_add_library(studio
 		Engine::world
 		Engine::datastore
 		Engine::scene
+		Engine::water
 		Engine::weather
+		Engine::vegetation
 		# The focused Play viewport consumes listener-local weather thunder.
 		Engine::audio
 		Engine::effects
@@ -189,8 +191,6 @@ mono_add_program(studio
 # The product MCP contract suite speaks the loopback wire directly.
 if(TARGET test_studio)
 	target_link_libraries(test_studio PRIVATE Vendor::asio Vendor::json)
-	# The example plugins are loaded by `studio.plugins` straight from the tree.
-	target_compile_definitions(test_studio PRIVATE STUDIO_EXAMPLE_PLUGINS="${CMAKE_CURRENT_SOURCE_DIR}/plugins")
 endif()
 
 # --- plugins that ship with Studio ---------------------------------------------

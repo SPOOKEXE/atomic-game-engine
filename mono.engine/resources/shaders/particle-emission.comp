@@ -46,21 +46,31 @@ const uint PARAM_SHAPE_STYLE = 48u;
 const uint PARAM_SHAPE_DIRECTION = 49u;
 
 // generation, monotonic spawn index, fractional rate debt, consumed explicit
-// request total, and whether the guaranteed first birth still owes its phase.
-const uint EMITTER_WORDS = 5u;
+// request total, whether the guaranteed first birth still owes its phase, and the
+// rows the block had when it was last stepped.
+const uint EMITTER_WORDS = 7u;
 const uint EMITTER_GENERATION = 0u;
 const uint EMITTER_SPAWNED = 1u;
 const uint EMITTER_PENDING = 2u;
 const uint EMITTER_REQUESTED = 3u;
 const uint EMITTER_PHASE_PENDING = 4u;
+const uint EMITTER_FIRST = 5u;
+const uint EMITTER_CAPACITY = 6u;
+
+const uint BIRTH_WORDS = 10u;
+const uint BIRTH_PLACED = 1u << 31u;
 
 layout(set = 0, binding = 0) readonly buffer Work { uint words[]; } work_;
 layout(set = 0, binding = 1) readonly buffer Params { uint words[]; } params;
+// A burst that starts somewhere else than its emitter: block, generation, the first
+// of its requests, how many with `BIRTH_PLACED` when the point counts, the point, and
+// the velocity it adds.
+layout(set = 0, binding = 2) readonly buffer Births { uint words[]; } births;
 layout(set = 1, binding = 0) buffer States { uint words[]; } states;
 layout(set = 1, binding = 1) buffer Emitters { uint words[]; } emitters;
 
 layout(set = 2, binding = 0) uniform Step {
-	// x: elapsed simulation seconds. y: flat work item count.
+	// x: elapsed simulation seconds. y: flat work item count. z: births with a start.
 	vec4 Delta;
 } step_;
 
@@ -246,7 +256,10 @@ void Spawn(uint base, uint row, uint emitter, uint particle, uint generation) {
 	float degrees = Between(base, PARAM_ROTATION_RANGE, emitter, particle, 12u);
 	uint rotation = uint(fract(degrees / 360.0 + 1.0) * 65535.0) & 0xFFFFu;
 	uint flags = ParamUint(base, PARAM_FLAGS);
-	if ((flags & 6u) != 0u) {
+	if ((flags & 16u) != 0u) {
+		// A mesh's cell is the attitude it is born with.
+		rotation |= uint(Unit(emitter, particle, 15u) * 65536.0) << 16u;
+	} else if ((flags & 6u) != 0u) {
 		uint cells = ParamUint(base, PARAM_CELLS);
 		uint phase = 0u;
 		if (cells > 1u) {
@@ -256,6 +269,55 @@ void Spawn(uint base, uint row, uint emitter, uint particle, uint generation) {
 		rotation |= phase << 16u;
 	}
 	states.words[stateAt + STATE_ROTATION] = rotation;
+}
+
+// Moves a newborn to where its burst starts. `PlaceBirth` is the host's copy.
+void Place(uint base, uint row, uint burst) {
+	uint stateAt = row * STATE_WORDS;
+	vec3 velocity = vec3(
+		uintBitsToFloat(births.words[burst + 7u]),
+		uintBitsToFloat(births.words[burst + 8u]),
+		uintBitsToFloat(births.words[burst + 9u])
+	);
+	vec3 moved = vec3(0.0);
+	if ((births.words[burst + 3u] & BIRTH_PLACED) != 0u) {
+		moved = vec3(
+			uintBitsToFloat(births.words[burst + 4u]),
+			uintBitsToFloat(births.words[burst + 5u]),
+			uintBitsToFloat(births.words[burst + 6u])
+		) - ParamVector(base, PARAM_POSITION);
+	}
+	vec4 turn = ParamTurn(base);
+	vec3 offset = TurnedBy(vec4(-turn.xyz, turn.w), moved);
+	for (uint axis = 0u; axis < 3u; axis++) {
+		uint at = stateAt + STATE_VELOCITY + axis;
+		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + velocity[axis]);
+		at = stateAt + STATE_POSITION + axis;
+		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + moved[axis]);
+		at = stateAt + STATE_OFFSET + axis;
+		states.words[at] = floatBitsToUint(uintBitsToFloat(states.words[at]) + offset[axis]);
+	}
+}
+
+// Brings a block's living particles to the rows the host moved it to. Each goes where its
+// number puts it in the longer ring, so the next births find the free rows. What an
+// earlier block left in the new rows is emptied first.
+void Rehouse(uint from, uint held, uint first, uint capacity, uint generation) {
+	for (uint row = 0u; row < capacity; row++) {
+		states.words[(first + row) * STATE_WORDS + STATE_GENERATION] = 0u;
+	}
+	for (uint row = 0u; row < held; row++) {
+		uint source = (from + row) * STATE_WORDS;
+		float age = uintBitsToFloat(states.words[source + STATE_AGE]);
+		float lifetime = uintBitsToFloat(states.words[source + STATE_LIFETIME]);
+		if (states.words[source + STATE_GENERATION] != generation || age >= lifetime) {
+			continue;
+		}
+		uint target = (first + states.words[source + STATE_SEED] % capacity) * STATE_WORDS;
+		for (uint word = 0u; word < STATE_WORDS; word++) {
+			states.words[target + word] = states.words[source + word];
+		}
+	}
 }
 
 void main() {
@@ -289,6 +351,14 @@ void main() {
 		pending = uintBitsToFloat(emitters.words[runtimeAt + EMITTER_PENDING]);
 		handledRequests = emitters.words[runtimeAt + EMITTER_REQUESTED];
 		phasePending = emitters.words[runtimeAt + EMITTER_PHASE_PENDING];
+		uint from = emitters.words[runtimeAt + EMITTER_FIRST];
+		uint held = emitters.words[runtimeAt + EMITTER_CAPACITY];
+		// After a step longer than a life nothing in the old rows is alive, and the host
+		// may have given them to another block.
+		if (from != first || held != capacity) {
+			bool lost = step_.Delta.x >= ParamFloat(base, PARAM_LIFETIME + 1u);
+			Rehouse(from, lost ? 0u : held, first, capacity, generation);
+		}
 	}
 
 	pending += max(ParamFloat(base, PARAM_CONTINUOUS_RATE), 0.0) * step_.Delta.x;
@@ -312,9 +382,26 @@ void main() {
 		Spawn(base, first + particle % capacity, owner, particle, generation);
 	}
 
+	// The requested ones are the last born, in the order they were asked for. A burst is
+	// listed for a while and its requests are new only once.
+	uint bursts = uint(step_.Delta.z);
+	for (uint at = 0u; at < bursts; at++) {
+		uint burst = at * BIRTH_WORDS;
+		if (births.words[burst] != block || births.words[burst + 1u] != generation) continue;
+		uint from = max(births.words[burst + 2u], handledRequests);
+		uint count = births.words[burst + 3u] & ~BIRTH_PLACED;
+		uint to = min(births.words[burst + 2u] + count, requestedTotal);
+		for (uint request = from; request < to; request++) {
+			uint back = requestedTotal - request;
+			if (back <= capacity) Place(base, first + (spawned - back) % capacity, burst);
+		}
+	}
+
 	emitters.words[runtimeAt + EMITTER_GENERATION] = generation;
 	emitters.words[runtimeAt + EMITTER_SPAWNED] = spawned;
 	emitters.words[runtimeAt + EMITTER_PENDING] = floatBitsToUint(pending);
 	emitters.words[runtimeAt + EMITTER_REQUESTED] = requestedTotal;
 	emitters.words[runtimeAt + EMITTER_PHASE_PENDING] = phasePending;
+	emitters.words[runtimeAt + EMITTER_FIRST] = first;
+	emitters.words[runtimeAt + EMITTER_CAPACITY] = capacity;
 }

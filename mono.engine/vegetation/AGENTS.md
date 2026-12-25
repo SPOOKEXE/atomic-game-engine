@@ -1,0 +1,80 @@
+# vegetation - module invariants
+
+L8, `shared` tier. Species recipes, the plants grown from them, and which plant
+stands where. [`docs/engine/VEGETATION.md`](../../docs/engine/VEGETATION.md) is the
+guide for someone using it.
+
+## Ownership
+
+- It may link `core`, `ecs`, `parallel`, `scene` and `world`. Not `render`,
+  `script`, `replication` or `physics`. How a leaf is lit and which level is drawn
+  belong to the renderer and, for a plant made with `MakePlant`, the authored
+  `engine.Vegetation` shader.
+- A saved or replicated world holds recipes and never plants. Each machine grows
+  its own from them.
+
+## The same plants everywhere
+
+- Which plant stands where, how big it is and how thick its trunk is use integer
+  hashes and `+ - * / sqrt` only. A server's trunks stand inside its clients'
+  trees because of it, and `sin`, `cos` and `cbrt` differ between C libraries.
+  Those are for looks: leaves, bends and colours.
+- The module compiles without floating-point contraction. Keep it so.
+- A chunk is placed alone. Everything that can reach into it must be inside the
+  margin `DemandOf` asks for, or two chunks disagree along their edge.
+- Everything random about a plant comes from its site's key. Fork a new stream for
+  a new property, because a draw added to an old one changes every plant after it.
+- Climate, patches and ground colour are functions of a place in the world, not of
+  a position relative to its origin, so moving the origin changes nothing.
+
+## Growing
+
+- Every level of a plant stays inside `PLANT_TRIANGLES` for any recipe
+  `ClampSpecies` passes. A new form checks its own budget, and the test that draws
+  recipes from the corners of their ranges covers it.
+- A coarser level keeps the crown's leaf area by drawing fewer, larger leaves. A
+  crown that thins with distance is a bug.
+- All values in a vertex are finite and its shares lie in 0 to 1. `PlantBuilder`
+  bounds them in one place.
+
+## Streaming
+
+- Trunks are colliders, so everything about them is published at the tick fixed when
+  the work began, `PUBLISH_TICKS` later. Ground cover and meshes are only looked at
+  and come when a worker finishes them. Keep the two queues apart, or a slow blade of
+  grass delays a trunk on one host and not on another.
+- Workers get copies: sites, recipes, clearings. Only the owner's thread touches the
+  store, and it publishes at most a `VegetationBudget` a tick.
+- What streaming makes is of a runtime-local class and carries `VegetationRow`. A
+  trunk also carries `scene.HostDerived`, which is what lets an authority collide
+  with it.
+- What is drawn is `scene::FoliageField`s that hold batches and name no generator,
+  because a generator runs on the owner's thread. A field belongs to one machine:
+  never put a plant in a field that saves or replicates.
+- A region's field stays inside every limit of `FoliageField.hpp`, and a plant left
+  out is counted in `VegetationStats::Undrawn`.
+- With a `FarDistance` the canopy's trees are drawn from tiles, near ones too, and a
+  chunk draws them only until its tile shows (`FarTrees.cpp`). A tree drawn twice for a
+  tick cannot be seen and one drawn by nobody can, so a tile shows after its field
+  holds it. Trunks are always the chunk's.
+- What is kept for tiles is in their field's frame and compared by `Generation::Rules`,
+  which leaves the world's zero out. Compare it with `Signature` and every move of the
+  origin places half a million trees again.
+- `Publisher.cpp` is the only file that knows how a plant reaches the renderer.
+- A paint edit dirties the chunks its tiles touch and no others. `PaintWatch.cpp`
+  finds them by comparing tiles with the copy it kept.
+- Generated ground is asked for by its place in the world, and a site is written down
+  from the world's zero. Sampling it at a local position works until the origin moves.
+- Digging smooth ground dirties the chunks it reaches. It is no part of a
+  `Generation`, or every stroke would grow the whole layer again.
+
+## Recipes
+
+- A recipe is text somebody else may have written. `ReadSpecies` refuses it whole
+  or returns numbers in range. A new number is one row in `SpeciesFields`, which
+  the reader, the writer, the bounds and the Studio panel all follow.
+
+## Checks
+
+Suites are `engine.vegetation.*`. `just vegetation-fuzz` covers the recipe parser
+and `just vegetation-bench` the cost.

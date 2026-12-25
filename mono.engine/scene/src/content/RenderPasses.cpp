@@ -94,6 +94,7 @@ namespace engine::scene {
 			ecs::Classes::Property<&RenderPass::Output>(pass, "Output");
 			ecs::EnumTable::Register("PassStage", STAGES);
 			ecs::Classes::Computed(pass, PassStageProperty());
+			ecs::Classes::Property<&RenderPass::ScreenFixed>(pass, "ScreenFixed");
 			ecs::Classes::ClampedProperty<&RenderPass::Scale, 0.125f, 1.0f>(pass, "Scale");
 			ecs::Classes::Property<&RenderPass::Order>(pass, "Order");
 			ecs::Classes::Property<&RenderPass::Composite>(pass, "Composite");
@@ -104,6 +105,7 @@ namespace engine::scene {
 				  "Demand",
 				  "Output",
 				  "Stage",
+				  "ScreenFixed",
 				  "Scale",
 				  "Order",
 				  "Composite",
@@ -119,6 +121,9 @@ namespace engine::scene {
 				{"Stage",
 				 "Lighting runs after deferred lighting; Transparent runs after transparent draws, before "
 				 "tone mapping."},
+				{"ScreenFixed",
+				 "What the pass draws belongs to the screen and not to the world, such as drops on a "
+				 "windscreen; it is then drawn at full size after a temporal upscaler."},
 				{"Scale",
 				 "Resolution of a non-composite pass's image, as a share of the screen, 0.125 to 1."},
 				{"Order", "Run order within the stage; lower runs first."},
@@ -162,6 +167,7 @@ namespace engine::scene {
 				.Demand = pass.Demand,
 				.Output = pass.Output,
 				.Stage = pass.Stage,
+				.ScreenFixed = pass.ScreenFixed,
 				.Scale = pass.Scale,
 				.Composite = pass.Composite
 			};

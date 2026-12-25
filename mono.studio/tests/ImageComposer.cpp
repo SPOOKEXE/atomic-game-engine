@@ -669,12 +669,14 @@ TEST_CASE(
 namespace {
 	// Every node kind the composer offers. A kind added to the registry without
 	// a row here fails the coverage check below, so new nodes get exercised.
-	constexpr std::array<std::string_view, 22> EVERY_KIND{
-		"image.source", "image.solid",		  "image.resize", "image.crop",	   "image.transform",
-		"image.flip",	"image.blend",		  "image.noise",  "image.voronoi", "image.gradient",
-		"image.wave",	"image.ramp",		  "image.levels", "image.math",	   "image.channels",
-		"image.invert", "image.blur",		  "image.normal", "image.warp",	   "image.mesh_attribute",
-		"image.lookup", "image.mesh_capsules"
+	constexpr std::array<std::string_view, 27> EVERY_KIND{
+		"image.source",	   "image.solid",		  "image.resize",	"image.crop",
+		"image.transform", "image.flip",		  "image.blend",	"image.noise",
+		"image.voronoi",   "image.gradient",	  "image.wave",		"image.ramp",
+		"image.levels",	   "image.math",		  "image.channels", "image.invert",
+		"image.blur",	   "image.normal",		  "image.warp",		"image.mesh_attribute",
+		"image.lookup",	   "image.mesh_capsules", "image.mesh_map", "image.project",
+		"image.curves",	   "image.normal_blend",  "image.reduce"
 	};
 	constexpr double SIDE = 16;
 
@@ -728,6 +730,37 @@ namespace {
 		out.Indices = {0, 1, 2, 0, 2, 3};
 		return true;
 	}
+}
+
+TEST_CASE("fitting levels stretches the measured input as one undo point", "[studio][imagecomposer]") {
+	studio::ImageComposerState state;
+	studio::InitialiseImageComposer(state);
+	Document document;
+	document.Nodes = {
+		{"ramp", Gradient{64, 1}, {}, {0, 0}},
+		{"dim", Levels{0, 1, 0.2, 0.6}, {"ramp"}, {0, 0}},
+		{"fit", Levels{}, {"dim"}, {0, 0}},
+		{"alone", Levels{}, {"dim"}, {0, 0}}
+	};
+	document.Outputs = {{"image", "fit", OutputSpace::Linear}};
+	Diagnostic diagnostic;
+	REQUIRE(studio::LoadImageComposerDocument(state, document, diagnostic));
+	const studio::ImageComposerHost host;
+	REQUIRE(studio::MeasureImageComposerInput(state, host, "fit"));
+	CHECK(state.Measured.Node == "fit");
+	CHECK(state.Measured.Values.Pixels == 64);
+	REQUIRE(studio::FitImageComposerLevels(state, host, "fit"));
+	REQUIRE(studio::RefreshImageComposer(state, host));
+	const auto red = [&](size_t x) { return std::to_integer<int>(state.Preview.Pixels[x * 4]); };
+	CHECK(red(0) <= 2);
+	CHECK(red(63) >= 253);
+	CHECK_FALSE(studio::FitImageComposerLevels(state, host, "ramp"));
+	CHECK_FALSE(studio::MeasureImageComposerInput(state, host, "ramp"));
+	CHECK(state.Error == "connect an input to measure");
+	REQUIRE(studio::UndoImageComposer(state));
+	REQUIRE(studio::RefreshImageComposer(state, host));
+	CHECK(red(0) > 40);
+	CHECK_FALSE(studio::UndoImageComposer(state));
 }
 
 TEST_CASE("every composer node evaluates in the materials hall graphs", "[studio][imagecomposer]") {

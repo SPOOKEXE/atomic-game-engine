@@ -75,6 +75,8 @@ namespace engine::render {
 
 		// The frame's deformed draw buffer, or null before any part was deformed.
 		SDL_GPUBuffer *DrawBuffer() const;
+		// How much of it the frame's parts fill.
+		uint32_t DrawBytes() const;
 
 		// Writes completed readbacks of `world` into its parts' `DeformReadback`
 		// and SkinContacts' `SkinContactState`.

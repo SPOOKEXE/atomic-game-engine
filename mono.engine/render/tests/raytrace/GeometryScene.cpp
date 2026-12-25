@@ -1,5 +1,8 @@
 #include "raytrace/GeometryScene.hpp"
 
+#include "raytrace/RayMesh.hpp"
+
+#include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -7,8 +10,11 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <numbers>
+#include <numeric>
 #include <random>
 
 TEST_SUITE_ID("engine.render.raytrace.scene")
@@ -17,7 +23,7 @@ using namespace engine;
 using namespace engine::render;
 
 namespace {
-	constexpr GeometryBudget UNBOUNDED{~0ull, ~0ull, ~0u, ~0ull};
+	constexpr GeometryBudget UNBOUNDED{~0ull, ~0ull, ~0u, ~0ull, 1.7f, ~0u};
 
 	// Random small triangles in a 20 unit cube.
 	GeometryMesh Triangles(uint32_t count, uint32_t seed) {
@@ -216,8 +222,8 @@ TEST_CASE(
 	CHECK(scene.Update(UNBOUNDED).MeshesBuilt == 1);
 	CHECK(Compare(scene, placed, 1000, 50.0f).Wrong == 0);
 
-	// Removing a mesh takes its placements out of sight at once, before any
-	// update, and their rows can serve what comes next.
+	// Removing a mesh takes its placements out of sight at once, before any update. Their
+	// rows serve what comes next once the tree has let go of them.
 	scene.RemoveMesh(meshes[1]);
 	std::vector<Placement> kept = placed;
 	const GeometryMesh nothing;
@@ -230,14 +236,15 @@ TEST_CASE(
 		placed[slot].Instance.Mesh = again;
 		placed[slot].Mesh = &second;
 	}
-	for (uint32_t slot = uint32_t(placed.size()) - 1; slot < placed.size(); slot -= 2)
+	CHECK(scene.Update(UNBOUNDED).PendingLinks == 0);
+	for (uint32_t slot = 1; slot < placed.size(); slot += 2)
 		CHECK(scene.AddInstance(placed[slot].Instance) == slot);
 	CHECK(scene.Update(UNBOUNDED).Complete());
 	CHECK(Compare(scene, placed, 1500, 50.0f).Wrong == 0);
 }
 
 TEST_CASE("a small geometry budget spreads the work and ends in the same scene", "[render][raytrace]") {
-	const GeometryMesh large = Triangles(1500, 21), small = Triangles(50, 22);
+	const GeometryMesh large = Triangles(6000, 21), small = Triangles(50, 22);
 	const auto fill = [&](GeometryScene &scene, std::vector<Placement> &placed) {
 		const uint32_t meshes[2] = {scene.AddMesh(small), scene.AddMesh(large)};
 		std::mt19937 random(8);
@@ -253,7 +260,7 @@ TEST_CASE("a small geometry budget spreads the work and ends in the same scene",
 	fill(sliced, same);
 	whole.Update(UNBOUNDED);
 
-	const GeometryBudget tight{1500, 100, 20, 150};
+	const GeometryBudget tight{600, 100, 20, 150};
 	uint32_t updates = 0;
 	bool early = false;
 	GeometryUpdate report;
@@ -301,6 +308,456 @@ TEST_CASE("a small geometry budget spreads the work and ends in the same scene",
 	}
 	for (size_t index = 0; index < walkers.size(); ++index)
 		CHECK(sliced.MeshRevision(walkers[index]) > before[index]);
+}
+
+TEST_CASE("trees made by any number of workers show in the order asked for", "[render][raytrace]") {
+	struct Workers {
+		explicit Workers(unsigned count) {
+			parallel::Jobs::Stop();
+			if (count > 0) parallel::Jobs::Start(count);
+		}
+		~Workers() {
+			parallel::Jobs::Stop();
+		}
+	};
+	constexpr std::array<uint32_t, 10> SIZES{40, 6'000, 0, 300, 3'000, 20, 700, 8'000, 60, 1'500};
+	constexpr uint32_t WALKER = uint32_t(SIZES.size());
+	std::vector<GeometryMesh> shapes;
+	for (uint32_t index = 0; index < SIZES.size(); ++index)
+		shapes.push_back(Triangles(SIZES[index], 100 + index));
+	const auto moved = [&](uint32_t shape, float by) {
+		std::vector<glm::vec3> pose = shapes[shape].Positions;
+		for (glm::vec3 &point : pose)
+			point = {point.x, point.y + by * std::sin(point.x), point.z * 1.1f};
+		return pose;
+	};
+	const auto fill = [&](GeometryScene &scene) {
+		for (const GeometryMesh &shape : shapes)
+			scene.AddMesh(shape);
+		CHECK(scene.AddDeforming(4) == WALKER);
+		CHECK(scene.Pose(WALKER, moved(4, 0.5f), {}));
+	};
+	// Whether a mesh's rows and boxes are those of `shape`, with its corners at `points`.
+	const auto holds = [](const GeometryScene &scene,
+						  uint32_t mesh,
+						  const GeometryMesh &shape,
+						  const std::vector<glm::vec3> &points) {
+		const std::span<const TracedTriangle> rows = scene.TrianglesOf(mesh);
+		std::vector<bool> seen(shape.Indices.size() / 3);
+		for (const TracedTriangle &row : rows) {
+			const uint32_t *const corner = &shape.Indices[size_t(row.Source) * 3];
+			if (seen[row.Source] || row.A != points[corner[0]] || row.B != points[corner[1]] ||
+				row.C != points[corner[2]] || row.Run != shape.Runs[row.Source])
+				return false;
+			seen[row.Source] = true;
+		}
+		return rows.size() == seen.size();
+	};
+	const auto same = [](const auto &a, const auto &b) {
+		return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0;
+	};
+
+	GeometryScene whole;
+	fill(whole);
+	const GeometryUpdate at = whole.Update(UNBOUNDED);
+	CHECK(at.MeshesBuilt == SIZES.size() + 1);
+	CHECK(at.Complete());
+	GeometryScene swayed;
+	const auto sway = [&](GeometryScene &scene) {
+		for (uint32_t mesh = 0; mesh < SIZES.size(); ++mesh)
+			CHECK(scene.Pose(mesh, moved(mesh, 0.1f), {}));
+		return scene.Update(UNBOUNDED).MeshesRefitted;
+	};
+	fill(swayed);
+	swayed.Update(UNBOUNDED);
+	// The one without triangles has no pose to take.
+	CHECK(sway(swayed) == SIZES.size() - 1);
+
+	const GeometryBudget tight{2'000, 1u << 15, 1u << 13, 1u << 17};
+	for (const unsigned count : {0u, 1u, 4u}) {
+		const Workers workers(count);
+		INFO(count << " workers");
+		GeometryScene scene;
+		fill(scene);
+		uint32_t shown = 0, updates = 0, most = 0;
+		bool ordered = true;
+		while (!scene.Update(tight).Complete()) {
+			uint32_t ready = 0;
+			while (ready <= WALKER && scene.MeshReady(ready))
+				++ready;
+			for (uint32_t mesh = ready; mesh <= WALKER; ++mesh)
+				ordered = ordered && !scene.MeshReady(mesh);
+			// What the first update has time for is there after it.
+			if (updates++ == 0) CHECK(ready == 1);
+			uint32_t rows = 0;
+			for (const GeometryRange &range : scene.TakeChanges().Triangles)
+				rows += range.Count;
+			// Rows of the mesh that ends an update may have been copied by those before it.
+			most = std::max(most, rows);
+			shown = ready;
+		}
+		CHECK(ordered);
+		CHECK(shown <= WALKER);
+		// Two thousand rows an update of about twenty thousand.
+		CHECK(updates >= 9);
+		CHECK(most <= 8'000 + 2'000);
+		CHECK(same(scene.MeshNodes(), whole.MeshNodes()));
+		CHECK(same(scene.Triangles(), whole.Triangles()));
+		CHECK(same(scene.Corners(), whole.Corners()));
+
+		const uint32_t placed = scene.AddInstance({1});
+		scene.Update(UNBOUNDED);
+		scene.TakeChanges();
+		CHECK(sway(scene) == SIZES.size() - 1);
+		// What was refitted is sent to the device, and what stands there has its new size.
+		const GeometryChanges sent = scene.TakeChanges();
+		uint32_t rows = 0;
+		for (const GeometryRange &range : sent.Triangles)
+			rows += range.Count;
+		CHECK(rows >= std::accumulate(SIZES.begin(), SIZES.end(), 0u));
+		CHECK_FALSE(sent.MeshNodes.empty());
+		float top = 0.0f;
+		for (const glm::vec3 &point : moved(1, 0.1f))
+			top = std::max(top, point.z);
+		CHECK(std::abs(scene.InstanceNodes()[0].Maximum.z - top) < 1e-3f);
+		scene.RemoveInstance(placed);
+		CHECK(same(scene.MeshNodes(), swayed.MeshNodes()));
+		CHECK(same(scene.Triangles(), swayed.Triangles()));
+		CHECK(same(scene.Corners(), swayed.Corners()));
+
+		// Meshes that go, change and move while their trees are on the way: the last word
+		// counts, and a slot that is used again never shows what was in it.
+		std::mt19937 random(count);
+		std::vector<uint32_t> slots(SIZES.size());
+		std::vector<uint32_t> shape(SIZES.size());
+		std::vector<std::vector<glm::vec3>> points(SIZES.size());
+		for (uint32_t slot = 0; slot < slots.size(); ++slot) {
+			slots[slot] = shape[slot] = slot;
+			points[slot] = moved(slot, 0.1f);
+		}
+		for (int step = 0; step < 90; ++step) {
+			const uint32_t slot = random() % uint32_t(slots.size()),
+						   next = random() % uint32_t(shapes.size());
+			switch (random() % 4) {
+			case 0:
+				scene.RemoveMesh(slots[slot]);
+				slots[slot] = scene.AddMesh(shapes[next]);
+				shape[slot] = next;
+				points[slot] = shapes[next].Positions;
+				break;
+			case 1:
+				CHECK(scene.ReplaceMesh(slots[slot], shapes[next]));
+				shape[slot] = next;
+				points[slot] = shapes[next].Positions;
+				break;
+			case 2: {
+				// The same triangles elsewhere.
+				GeometryMesh turned = shapes[shape[slot]];
+				turned.Positions = moved(shape[slot], 0.25f);
+				points[slot] = turned.Positions;
+				CHECK(scene.ReplaceMesh(slots[slot], std::move(turned)));
+				break;
+			}
+			default:
+				points[slot] = moved(shape[slot], float(step % 7) * 0.2f);
+				CHECK(scene.Pose(slots[slot], points[slot], {}));
+			}
+			const bool waits = step % 30 == 29;
+			const GeometryUpdate report = scene.Update(waits ? UNBOUNDED : tight);
+			CHECK((!waits || report.PendingMeshes == 0));
+		}
+		while (!scene.Update(tight).Complete()) {}
+		for (uint32_t slot = 0; slot < slots.size(); ++slot) {
+			INFO("mesh " << slot << " of shape " << shape[slot]);
+			CHECK(holds(scene, slots[slot], shapes[shape[slot]], points[slot]));
+		}
+		CHECK(holds(scene, WALKER, shapes[4], moved(4, 0.5f)));
+
+		// One that is changed twice and then goes leaves nothing behind it, and one that copies
+		// a mesh has the shape that had when it was asked for.
+		const size_t before = scene.Triangles().size();
+		for (int round = 0; round < 12; ++round) {
+			const uint32_t mesh = scene.AddMesh(shapes[7]);
+			for (const uint32_t next : {1u, 4u, 9u}) {
+				while (!scene.MeshReady(mesh) && round % 2 == 0)
+					scene.Update(tight);
+				scene.Update(tight);
+				CHECK(scene.ReplaceMesh(mesh, shapes[next]));
+				scene.Update(tight);
+			}
+			const uint32_t copy = scene.AddDeforming(mesh);
+			CHECK(scene.ReplaceMesh(mesh, shapes[3]));
+			for (int step = 0; step < round; ++step)
+				scene.Update(tight);
+			scene.RemoveMesh(mesh);
+			if (round % 3 == 0) scene.Update(UNBOUNDED);
+			const uint32_t again = scene.AddMesh(shapes[6]);
+			CHECK(again == mesh);
+			const uint32_t late = scene.AddDeforming(again);
+			CHECK(scene.ReplaceMesh(again, shapes[7]));
+			// The copy has to build a tree of its own, and is another thing when it gets to it.
+			uint32_t is = 6;
+			std::vector<glm::vec3> stands = shapes[is].Positions;
+			if (round % 4 != 0) {
+				scene.Update(tight);
+				is = round % 4 == 1 ? 6 : round % 4 == 2 ? 0 : 9;
+				if (is != 6) CHECK(scene.ReplaceMesh(late, shapes[is]));
+				stands = moved(is, 0.75f);
+				CHECK(scene.Pose(late, stands, {}));
+			}
+			uint32_t taken = 1;
+			while (!scene.Update(round % 2 == 0 ? UNBOUNDED : tight).Complete())
+				++taken;
+			CHECK((round % 2 == 1 || taken == 1));
+			CHECK(holds(scene, late, shapes[is], stands));
+			scene.RemoveMesh(late);
+			CHECK(holds(scene, again, shapes[7], shapes[7].Positions));
+			CHECK(holds(scene, copy, shapes[9], shapes[9].Positions));
+			scene.RemoveMesh(again);
+			scene.RemoveMesh(copy);
+		}
+		CHECK(scene.Triangles().size() <= before + 40'000);
+
+		// One that goes with trees on the way takes them with it.
+		GeometryScene brief;
+		fill(brief);
+		brief.Update(tight);
+	}
+}
+
+TEST_CASE(
+	"an instance no ray sees is out of the way and comes back without a new tree", "[render][raytrace]"
+) {
+	const GeometryMesh mesh = Triangles(40, 31);
+	GeometryScene scene;
+	const uint32_t held = scene.AddMesh(mesh);
+	std::mt19937 random(12);
+	std::vector<Placement> placed;
+	for (uint32_t index = 0; index < 200; ++index) {
+		placed.push_back({RandomPlace(random, held, index), &mesh});
+		REQUIRE(scene.AddInstance(placed.back().Instance) == index);
+	}
+	while (!scene.Update({}).Complete()) {}
+	const auto boxOf = [&scene](uint32_t slot) {
+		return std::find_if(
+				   scene.InstanceNodes().begin(), scene.InstanceNodes().end(), [&](const BvhNode &node) {
+					   return node.Count > 0 && node.First == slot;
+				   }
+		)->Minimum;
+	};
+	for (uint32_t index = 0; index < 200; index += 3) {
+		GeometryInstance off = placed[index].Instance;
+		off.Mask = 0;
+		scene.SetInstance(index, off);
+	}
+	GeometryUpdate report = scene.Update({});
+	CHECK(report.Complete());
+	CHECK_FALSE(report.InstanceTreeRebuilt);
+	CHECK(boxOf(3).x > 1e29f);
+	CHECK(boxOf(4).x < 1e3f);
+	uint32_t wrong = 0;
+	for (uint32_t index = 0; index < 400; ++index) {
+		const GeometryHit hit = scene.Closest(RandomRay(random, 50.0f));
+		wrong += hit.Found && hit.Instance % 3 == 0 ? 1 : 0;
+	}
+	CHECK(wrong == 0);
+	const uint64_t asked = scene.AskedMoves();
+	for (uint32_t index = 0; index < 200; index += 3) {
+		placed[index].Instance.Frame.Position.X += 5.0f;
+		scene.SetInstance(index, placed[index].Instance);
+	}
+	CHECK(scene.AskedMoves() == asked + 67);
+	CHECK(scene.MadeMoves() == asked);
+	report = scene.Update({});
+	CHECK(report.Complete());
+	CHECK_FALSE(report.InstanceTreeRebuilt);
+	CHECK(scene.MadeMoves() == scene.AskedMoves());
+	CHECK(Compare(scene, placed, 500, 50.0f).Wrong == 0);
+}
+
+// A world that streams takes things away and puts others elsewhere in their slots. Until
+// the tree over them is built again it must stay about as good as a new one, since every
+// ray pays for it.
+TEST_CASE("a streaming world keeps a tree that rays get through fast", "[render][raytrace]") {
+	constexpr uint32_t THINGS = 6'000, CHANGED = 90;
+	constexpr float REACH = 250.0f;
+	GeometryScene scene;
+	const uint32_t square = scene.AddMesh(Square());
+	std::mt19937 random(3);
+	std::uniform_real_distribution<float> where(-REACH, REACH);
+	const auto somewhere = [&] {
+		GeometryInstance instance;
+		instance.Mesh = square;
+		const float x = where(random), z = where(random);
+		instance.Frame = core::CFrame(core::Vector3{x, 0.0f, z});
+		return instance;
+	};
+	std::vector<uint32_t> slots;
+	std::vector<GeometryInstance> placed;
+	for (uint32_t thing = 0; thing < THINGS; ++thing) {
+		placed.push_back(somewhere());
+		slots.push_back(scene.AddInstance(placed.back()));
+	}
+	scene.Update(UNBOUNDED);
+
+	// The cost beside that of a tree built now over the same things, in a tree no deeper than
+	// a ray can follow.
+	float worst = 0.0f, last = 0.0f;
+	uint32_t deepest = 0;
+	const auto measure = [&] {
+		const std::span<const BvhNode> nodes = scene.InstanceNodes();
+		std::vector<BvhBox> boxes;
+		std::vector<std::pair<uint32_t, uint32_t>> stack{{0, 0}};
+		while (!stack.empty()) {
+			const auto [index, depth] = stack.back();
+			stack.pop_back();
+			const BvhNode &node = nodes[index];
+			deepest = std::max(deepest, depth);
+			if (node.Count == 0) {
+				stack.push_back({node.First, depth + 1});
+				stack.push_back({node.First + 1, depth + 1});
+			} else if (node.Minimum.x < 1e29f) {
+				boxes.push_back({node.Minimum, node.Maximum});
+			}
+		}
+		BvhBuilder builder;
+		const size_t count = boxes.size();
+		builder.Begin(std::move(boxes), 1);
+		uint64_t work = ~0ull;
+		REQUIRE(builder.Step(work));
+		last = BvhCost(nodes) / BvhCost(builder.Nodes);
+		worst = std::max(worst, last);
+		return count;
+	};
+	const auto wrong = [&] {
+		uint32_t missed = 0;
+		for (uint32_t thing = 0; thing < placed.size(); thing += 37) {
+			const core::Vector3 at = placed[thing].Frame.Position;
+			Ray ray;
+			ray.Origin = {at.X + 0.1f, 0.2f, at.Z + 1.0f};
+			ray.Direction = {0.0f, 0.0f, -1.0f};
+			const GeometryHit hit = scene.Closest(ray);
+			missed += hit.Found && hit.Distance <= 1.0001f ? 0 : 1;
+		}
+		return missed;
+	};
+	CHECK(measure() == THINGS);
+	CHECK(worst < 1.01f);
+	CHECK(wrong() == 0);
+
+	// Things leave and others come in their slots for a second, then all stand still for one.
+	for (uint32_t frame = 0; frame < 120; ++frame) {
+		if (frame < 60) {
+			for (uint32_t change = 0; change < CHANGED; ++change)
+				scene.RemoveInstance(slots[(frame * 7919 + change * 67) % THINGS]);
+			for (uint32_t change = 0; change < CHANGED; ++change) {
+				const uint32_t thing = (frame * 7919 + change * 67) % THINGS;
+				placed[thing] = somewhere();
+				slots[thing] = scene.AddInstance(placed[thing]);
+			}
+		}
+		CHECK(scene.Update({}).PendingInstances == 0);
+		if (frame % 7 == 0 || frame == 119) measure();
+	}
+	INFO("replaced: at worst " << worst << ", at rest " << last << ", " << deepest << " deep");
+	CHECK(worst < 1.3f);
+	CHECK(last < 1.3f);
+	CHECK(wrong() == 0);
+
+	// A road grows out of the world thing by thing, which is the order that makes the deepest
+	// tree, and a troop crosses the world faster than its own length in a frame. The scene
+	// lets its tree become 1.7 times as dear as when it was built (`RebuildCost`), and a new
+	// one takes some frames.
+	worst = 0.0f;
+	uint32_t rebuilt = 0;
+	for (uint32_t frame = 0; frame < 300; ++frame) {
+		for (uint32_t next = 0; next < 4; ++next) {
+			GeometryInstance instance = placed[0];
+			instance.Frame = core::CFrame(core::Vector3{REACH + float(frame * 4 + next) * 2.0f, 0.0f, 0.0f});
+			placed.push_back(instance);
+			slots.push_back(scene.AddInstance(instance));
+		}
+		for (uint32_t one = 0; one < CHANGED; ++one) {
+			placed[one].Frame =
+				core::CFrame(core::Vector3{-REACH + float(frame) * 1.7f, 0.0f, float(one) * 1.5f});
+			scene.SetInstance(slots[one], placed[one]);
+		}
+		const GeometryUpdate report = scene.Update({});
+		CHECK(report.PendingInstances == 0);
+		rebuilt += report.InstanceTreeRebuilt ? 1 : 0;
+		if (frame % 23 == 0 || frame == 299) measure();
+	}
+	INFO("grown and crossed: at worst " << worst << ", last " << last << ", " << deepest << " deep");
+	CHECK(worst < 2.5f);
+	CHECK(rebuilt < 10);
+	CHECK(deepest <= BVH_MAX_DEPTH);
+	CHECK(wrong() == 0);
+
+	// All but a few are gone at once, and come back.
+	for (uint32_t thing = 10; thing < slots.size(); ++thing)
+		scene.RemoveInstance(slots[thing]);
+	const auto tidy = [&] {
+		uint32_t updates = 0;
+		for (GeometryUpdate report = scene.Update({}); report.PendingLinks > 0 && updates < 200; ++updates)
+			report = scene.Update({});
+		return updates;
+	};
+	CHECK(tidy() < 60);
+	CHECK(measure() == 10);
+	for (uint32_t thing = 10; thing < slots.size(); ++thing)
+		slots[thing] = scene.AddInstance(placed[thing]);
+	uint32_t frames = 0;
+	while (scene.Update({}).PendingInstances > 0 && frames < 100)
+		++frames;
+	CHECK(frames < 10);
+	CHECK(measure() == placed.size());
+	CHECK(last < 1.3f);
+	CHECK(wrong() == 0);
+
+	// With next to no time for the tree what is gone is never met, and what is new is met in
+	// turn, a bounded number an update.
+	GeometryBudget tight;
+	tight.InstanceLinks = 8;
+	std::vector<uint32_t> gone;
+	for (uint32_t change = 0; change < 400; ++change) {
+		const uint32_t thing = change * 11;
+		gone.push_back(thing);
+		scene.RemoveInstance(slots[thing]);
+	}
+	const std::vector<GeometryInstance> before = placed;
+	for (const uint32_t thing : gone) {
+		placed[thing] = somewhere();
+		slots[thing] = scene.AddInstance(placed[thing]);
+	}
+	uint32_t ghosts = 0, most = 0, updates = 0, waiting = 0;
+	do {
+		const GeometryUpdate report = scene.Update(tight);
+		most = std::max(most, report.InstancesLinked);
+		waiting = report.PendingInstances;
+		if (updates++ % 10 != 0) continue;
+		for (const uint32_t thing : gone) {
+			const core::Vector3 at = before[thing].Frame.Position;
+			Ray ray;
+			ray.Origin = {at.X, 0.0f, at.Z + 0.25f};
+			ray.Direction = {0.0f, 0.0f, -1.0f};
+			const GeometryHit hit = scene.Closest(ray);
+			// The one that is met stands where it says, and is one of those there now.
+			const auto now = std::ranges::find(slots, hit.Instance);
+			if (hit.Found && (now == slots.end() || std::abs(
+														placed[size_t(now - slots.begin())].Frame.Position.Z -
+														(ray.Origin.z - hit.Distance)
+													) > 0.001f))
+				++ghosts;
+		}
+	} while (waiting > 0 && updates < 1000);
+	CHECK(ghosts == 0);
+	CHECK(most == 8);
+	CHECK(updates >= 400 / 8);
+	CHECK(updates < 100);
+	CHECK(wrong() == 0);
+	tidy();
+	CHECK(measure() == placed.size());
+	CHECK(last < 1.3f);
 }
 
 TEST_CASE("scene rays see cutouts, masks, skewed meshes and refuse bad input", "[render][raytrace]") {
@@ -433,4 +890,66 @@ TEST_CASE("no ray slips between two triangles that share an edge", "[render][ray
 	// Normals survive packing.
 	for (const glm::vec3 normal : {glm::vec3(0, 0, 1), glm::vec3(0, 0, -1), glm::vec3(0.6f, -0.8f, 0)})
 		CHECK(glm::dot(UnpackNormal(PackNormal(normal)), normal) > 0.9999f);
+}
+
+TEST_CASE("a coarser mesh stays within a cell of the surface and keeps its runs", "[render][raytrace]") {
+	// A ball of two runs, one for each half.
+	GeometryMesh ball;
+	constexpr uint32_t AROUND = 96, DOWN = 48;
+	for (uint32_t y = 0; y <= DOWN; ++y)
+		for (uint32_t x = 0; x <= AROUND; ++x) {
+			const float turn = float(x % AROUND) / AROUND * 6.2831853f, fall = float(y) / DOWN * 3.1415927f;
+			const glm::vec3 way(
+				std::sin(fall) * std::cos(turn), std::cos(fall), std::sin(fall) * std::sin(turn)
+			);
+			ball.Positions.push_back(way * 2.0f);
+			ball.Normals.push_back(way);
+			ball.TexCoords.push_back({float(x) / AROUND, float(y) / DOWN});
+		}
+	for (uint32_t y = 0; y < DOWN; ++y)
+		for (uint32_t x = 0; x < AROUND; ++x) {
+			const uint32_t a = y * (AROUND + 1) + x, b = a + AROUND + 1;
+			for (const uint32_t corner : {a, a + 1, b, a + 1, b + 1, b})
+				ball.Indices.push_back(corner);
+			ball.Runs.insert(ball.Runs.end(), 2, y < DOWN / 2 ? 0u : 1u);
+		}
+	size_t before = ball.Indices.size();
+	for (const uint32_t cells : {64u, 16u, 4u}) {
+		GeometryMesh coarse = ball;
+		CoarsenMesh(coarse, cells);
+		INFO(cells << " cells leave " << coarse.Indices.size() / 3 << " of " << ball.Indices.size() / 3);
+		CHECK(coarse.Indices.size() < before);
+		before = coarse.Indices.size();
+		REQUIRE(coarse.Runs.size() == coarse.Indices.size() / 3);
+		REQUIRE(coarse.Normals.size() == coarse.Positions.size());
+		REQUIRE(coarse.TexCoords.size() == coarse.Positions.size());
+		CHECK(std::count(coarse.Runs.begin(), coarse.Runs.end(), 0u) > 0);
+		CHECK(std::count(coarse.Runs.begin(), coarse.Runs.end(), 1u) > 0);
+		const float cell = 4.0f / float(cells);
+		float most = 0.0f, turned = 1.0f;
+		for (size_t index = 0; index < coarse.Positions.size(); ++index) {
+			most = std::max(most, std::abs(glm::length(coarse.Positions[index]) - 2.0f));
+			turned =
+				std::min(turned, glm::dot(coarse.Normals[index], glm::normalize(coarse.Positions[index])));
+		}
+		CHECK(most < cell);
+		CHECK(turned > 0.5f);
+
+		// No ray from the middle finds a way out, so it lets no light through.
+		GeometryScene scene;
+		scene.AddInstance({.Mesh = scene.AddMesh(coarse)});
+		scene.Update(UNBOUNDED);
+		std::mt19937 random(5);
+		uint32_t out = 0;
+		for (int ray = 0; ray < 500; ++ray)
+			out += scene.Any({glm::vec3(0.0f), glm::normalize(RandomRay(random, 1.0f).Direction)}) ? 0 : 1;
+		CHECK(out == 0);
+	}
+	GeometryMesh nothing, dot;
+	CoarsenMesh(nothing, 16);
+	CHECK(nothing.Indices.empty());
+	dot.Positions = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
+	dot.Indices = {0, 1, 2};
+	CoarsenMesh(dot, 16);
+	CHECK(dot.Indices.size() == 3);
 }

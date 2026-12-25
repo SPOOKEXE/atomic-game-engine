@@ -95,6 +95,43 @@ namespace studio {
 			}
 		}
 
+		// The control a declared setting gets.
+		ang::ParamDef AuthoredParam(const ParameterSpec &parameter) {
+			const std::string key(parameter.Name.Text());
+			switch (parameter.Widget) {
+			case ParameterWidget::Text:
+				break;
+			case ParameterWidget::Number: {
+				double fallback = 0.0;
+				engine::core::FromChars(
+					parameter.Default.data(), parameter.Default.data() + parameter.Default.size(), fallback
+				);
+				if (parameter.HasRange) fallback = std::clamp(fallback, parameter.Minimum, parameter.Maximum);
+				ang::ParamDef made = NumberParam(key, parameter.Label, fallback);
+				if (parameter.HasRange) {
+					made.Minimum = parameter.Minimum;
+					made.Maximum = parameter.Maximum;
+				}
+				return made;
+			}
+			case ParameterWidget::Toggle:
+				return ToggleParam(key, parameter.Label, parameter.Default == "true");
+			case ParameterWidget::Select: {
+				const auto selected =
+					std::find(parameter.Options.begin(), parameter.Options.end(), parameter.Default);
+				return SelectParam(
+					key,
+					parameter.Label,
+					parameter.Options,
+					selected == parameter.Options.end()
+						? 0
+						: static_cast<size_t>(selected - parameter.Options.begin())
+				);
+			}
+			}
+			return TextParam(key, parameter.Label, parameter.Default);
+		}
+
 		ang::NodeDef PassType(const NodeKindSpec &spec) {
 			ang::NodeDef def;
 			def.Id = std::string(RENDER_PASS_PREFIX) + spec.Declaration.Id;
@@ -131,46 +168,8 @@ namespace studio {
 				SelectParam("queue", "Queue", {"auto", "cpu", "graphics", "compute", "transfer"}, 0)
 			);
 			def.Params.push_back(SelectParam("async", "Async", {"auto", "allow", "serial"}, 0));
-			for (const ParameterSpec &parameter : spec.Params) {
-				const std::string key(parameter.Name.Text());
-				switch (parameter.Widget) {
-				case ParameterWidget::Text:
-					def.Params.push_back(TextParam(key, parameter.Label, parameter.Default));
-					break;
-				case ParameterWidget::Number: {
-					double fallback = 0.0;
-					engine::core::FromChars(
-						parameter.Default.data(),
-						parameter.Default.data() + parameter.Default.size(),
-						fallback
-					);
-					if (parameter.HasRange)
-						fallback = std::clamp(fallback, parameter.Minimum, parameter.Maximum);
-					def.Params.push_back(NumberParam(key, parameter.Label, fallback));
-					if (parameter.HasRange) {
-						def.Params.back().Minimum = parameter.Minimum;
-						def.Params.back().Maximum = parameter.Maximum;
-					}
-					break;
-				}
-				case ParameterWidget::Toggle:
-					def.Params.push_back(ToggleParam(key, parameter.Label, parameter.Default == "true"));
-					break;
-				case ParameterWidget::Select: {
-					const auto selected =
-						std::find(parameter.Options.begin(), parameter.Options.end(), parameter.Default);
-					def.Params.push_back(SelectParam(
-						key,
-						parameter.Label,
-						parameter.Options,
-						selected == parameter.Options.end()
-							? 0
-							: static_cast<size_t>(selected - parameter.Options.begin())
-					));
-					break;
-				}
-				}
-			}
+			for (const ParameterSpec &parameter : spec.Params)
+				def.Params.push_back(AuthoredParam(parameter));
 			for (const PortSpec &port : spec.Outputs) {
 				const std::string output(port.Name.Text());
 				const auto setting = [&](std::string_view name) {
@@ -259,6 +258,13 @@ namespace studio {
 				.push_back(
 					{.Name = port.Name, .Kind = port.Kind, .Format = port.Format, .Required = port.Required}
 				);
+		made.Parameters = ParametersOf(document, &library);
+		made.Version = VersionOf(document);
+		made.StatesVersion =
+			std::any_of(document.Edits().begin(), document.Edits().end(), [](const Edit &edit) {
+				return edit.Kind == EditKind::Version;
+			});
+		made.Revision = RevisionOf(document, &library);
 		return made;
 	}
 
@@ -300,6 +306,8 @@ namespace studio {
 			def.Inputs = CanvasPorts(graph.Inputs, ang::Direction::Input);
 			def.Outputs = CanvasPorts(graph.Outputs, ang::Direction::Output);
 			def.Params.push_back(ToggleParam("enabled", "Enabled", true));
+			for (const SubgraphParameter &parameter : graph.Parameters)
+				def.Params.push_back(AuthoredParam(parameter.Spec));
 			Base.DefineNode(std::move(def));
 		}
 		ShowTypes();
@@ -319,7 +327,7 @@ namespace studio {
 
 	const PipelineDocument *RenderPipelineCatalogue::Document(Name name) const {
 		const PipelineDocument *held = Set.Find(name);
-		return held != nullptr ? held : BuiltinSubgraph(name);
+		return held != nullptr ? held : BuiltinDocument(name);
 	}
 
 	bool RenderPipelineCatalogue::ShowBoundary(const ang::Graph &graph) {

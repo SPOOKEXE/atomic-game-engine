@@ -77,6 +77,12 @@ needs it too. These stay out of a replica:
   `input::KeyOf`. Do not branch on `event.key.key` elsewhere. Escape releasing a focused text box is the exception.
   `tests/Actions.cpp` checks that every action has a name and a binding.
 
+- The controls page (`ControlsMenu`) edits the interface world's `InputActions` and nothing else, and
+  `ProfileKeeper` saves what changed. `Input.ReleaseAll()` runs while the menu is open, but not while the page
+  listens for a control: the capture has to hear the press.
+- A run with `--headless`, `--frames` or `--profile-seconds` reads no profile, so a capture or a benchmark does not
+  depend on whose machine it runs on.
+
 ## Order in the frame
 
 1. The swapchain wait comes before input is read, or every frame is drawn from input one frame old.
@@ -105,6 +111,8 @@ needs it too. These stay out of a replica:
 - Ask for a mesh's own textures and a material's colour map when they become readable. The walk does not find them.
 - One request and one GPU texture per content name, whatever the number of users. Rebuilding the delivery client
   clears the request memo and the revision baselines together.
+- A session with no content source still gets a delivery client, for `demoassets/` names only
+  (`ContentSession::PackagedOnly`). Code that asks "is there a source" must ask for that flag too.
 - `ContentResidency` releases names only in a world that streams.
 
 ## Sound and video
@@ -115,6 +123,8 @@ needs it too. These stay out of a replica:
 - Write a last-posted value only after `Post` returned true. Build a voice all at once after `CommandQueue::Free`, or
   not at all. Keep a teardown in `PendingCloses()` until it lands. A dropped command taken as sent is a fault for the
   life of the world.
+- A headless run opens no sound device unless `--sound` names a file. SDL waits without a limit for a sound server that
+  does not answer.
 - Schedule a start against the sample clock. Decode and resample once, at delivery. `DecodeAudio` picks the decoder
   from the bytes, not the name.
 - Videos decode on `VideoWorker`, and a late picture is dropped. The audio clock corrects the picture, never the
@@ -123,6 +133,11 @@ needs it too. These stay out of a replica:
 - A game names videos and sounds without a limit, so each has one byte budget for the client: `MAXIMUM_VIDEO_HELD_BYTES`
   and `MAXIMUM_SOUND_HELD_BYTES`. What no world uses goes first, and what still does not fit is refused. Only so many
   pixels decode at once. A new way to load either must count against the same budget.
+
+## A split world
+
+`ClientShards.cpp` changes the host that serves this client and keeps the replica, its scripts and its content.
+Anything new that holds on to `Connection` or `Socket` has to be handed over in `Client::AdoptShard` too.
 
 ## Rooms seen through a portal
 

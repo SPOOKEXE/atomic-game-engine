@@ -7,11 +7,13 @@
 #include <engine/scene/Sounds.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/streaming/ShardGhosts.hpp>
 #include <engine/scene/streaming/StreamingLeases.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DataModel.hpp>
 #include <engine/script/InstanceShim.hpp>
+#include <engine/script/ShardCopies.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/script/Subtree.hpp>
 #include <engine/world/CellGrid.hpp>
@@ -303,7 +305,7 @@ namespace engine::script {
 				return true;
 			if (name.starts_with("On") && name.ends_with("Invoke")) return true;
 			return VideoSignalNamed(name).has_value() || SoundSignalNamed(name).has_value() ||
-				   FindSignal(name);
+				   IsWebSocketSignalName(name) || FindSignal(name);
 		}
 
 		// The registry ref of the method closure `atom` names, or `LUA_NOREF`.
@@ -414,6 +416,12 @@ namespace engine::script {
 			return 1;
 		}
 
+		// Raises for what another shard owns, with its name.
+		void RaiseForShardCopy(lua_State *state, const Store &store, Entity instance) {
+			if (const std::string refusal = ShardCopyRefusal(store, instance); !refusal.empty())
+				luaL_errorL(state, "%s", refusal.c_str());
+		}
+
 		// Writes the value at index three to a property `InstanceNewIndex`
 		// has found on a live instance.
 		void WriteInstancePropertyFrom(
@@ -428,6 +436,7 @@ namespace engine::script {
 				luaL_errorL(state, "'%s' is read-only", field);
 			}
 			RequirePropertyAccess(state, property);
+			RaiseForShardCopy(state, store, instance);
 
 			// The write half of the same exception - see the getter above.
 			// `luaL_checklstring` rather than `luaL_checkstring`, so an embedded
@@ -536,6 +545,10 @@ namespace engine::script {
 			if (const std::optional<SignalKind> sound = SoundSignalNamed(name);
 				sound.has_value() && store.Has<scene::Sound>(instance)) {
 				PushSignal(state, *sound, instance);
+				return 1;
+			}
+			if (const std::optional<SignalKind> socket = WebSocketSignalNamed(store, instance, name)) {
+				PushSignal(state, *socket, instance);
 				return 1;
 			}
 			if (const SignalMember *signal = FindSignal(name)) {
@@ -773,6 +786,7 @@ namespace engine::script {
 				luaL_errorL(state, "could not create a '%s'", className);
 			}
 			if (created.Failure == InstanceCreateFailure::ParentRefused) {
+				RaiseForShardCopy(state, store, parent);
 				luaL_errorL(state, "could not parent the new '%s'", className);
 			}
 
@@ -1217,7 +1231,7 @@ namespace engine::script {
 				// same fact lived, and the two would come apart the first time
 				// something parented a player by hand.
 				if (listened(SignalKind::PlayerAdded, change.To) &&
-					IsPlayerOfService(*context.World, change.To, change.Instance)) {
+					HasPlayerJoined(*context.World, change.To, change.Instance)) {
 					PushInstance(state, change.Instance);
 					note(FireSignal(state, SignalKind::PlayerAdded, change.To, 1, {}, change.Instance));
 				}
@@ -1293,7 +1307,9 @@ namespace engine::script {
 
 			// One value, and nil for a wait that ran out - which is what Roblox's
 			// timeout form answers and what `if child then` reads.
-			if (resumption.Child == ecs::NULL_ENTITY) {
+			if (resumption.Met) {
+				lua_pushboolean(thread, *resumption.Met ? 1 : 0);
+			} else if (resumption.Child == ecs::NULL_ENTITY) {
 				lua_pushnil(thread);
 			} else {
 				PushInstanceValue(thread, resumption.Child);

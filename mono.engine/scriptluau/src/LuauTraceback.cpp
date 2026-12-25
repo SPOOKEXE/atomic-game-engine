@@ -1,4 +1,4 @@
-#include "LuauBindings.hpp"
+#include "LuauFrames.hpp"
 
 #include <engine/script/Traceback.hpp>
 
@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstring>
 #include <lgc.h>
-#include <lstate.h>
 #include <lualib.h>
 #include <new>
 #include <optional>
@@ -15,28 +14,14 @@
 #include <utility>
 #include <vector>
 
-// The one file here that reads the VM's own frames. Luau's public interface can
-// describe a frame and cannot tell two calls at the same depth apart, which a
-// label and an insert both need.
+// This reads the VM's own frames. Luau's public interface can describe a frame
+// and cannot tell two calls at the same depth apart, which a label and an insert
+// both need.
 
 namespace engine::script {
 	namespace {
-		// A frame's mark is the high 24 bits of its `CallInfo::flags`. The VM
-		// uses the low ones and sets the whole field on every call.
-		constexpr unsigned int MARK_SHIFT = 8;
-		static_assert(LUA_CALLINFO_PCALL < (1 << MARK_SHIFT));
-
 		// The bytes of tracebacks one runtime may hold.
 		constexpr size_t MAXIMUM_BYTES = 16 * 1024 * 1024;
-
-		uint32_t MarkOf(const CallInfo *frame) {
-			return frame->flags >> MARK_SHIFT;
-		}
-
-		uint32_t EnsureMark(LuauContext &context, CallInfo *frame) {
-			if (MarkOf(frame) == 0) frame->flags |= context.Labels.NextMark() << MARK_SHIFT;
-			return MarkOf(frame);
-		}
 
 		uint64_t PlaceOf(const lua_State *thread, const CallInfo *frame) {
 			return static_cast<uint64_t>(frame - thread->base_ci);
@@ -88,7 +73,7 @@ namespace engine::script {
 				if (info.name != nullptr) step.Name = info.name;
 				step.Thread = name;
 				step.Line = std::max(info.currentline, 0);
-				step.Mark = EnsureMark(context, frame);
+				step.Mark = EnsureFrameMark(context, frame);
 				const auto *labels = context.Labels.Of(thread, PlaceOf(thread, frame), step.Mark);
 				AddFrame(trace, std::move(step), labels);
 			}
@@ -165,7 +150,7 @@ namespace engine::script {
 			context.Labels.Add(
 				state,
 				PlaceOf(state, frame),
-				EnsureMark(context, frame),
+				EnsureFrameMark(context, frame),
 				{name, length},
 				std::max(info.currentline, 0)
 			);
@@ -205,7 +190,7 @@ namespace engine::script {
 				} else {
 					refusal = target.Insert(
 						other,
-						frame != nullptr ? MarkOf(frame) : 0,
+						frame != nullptr ? FrameMark(frame) : 0,
 						at,
 						OptionalText(state, 4),
 						OptionalText(state, 5)

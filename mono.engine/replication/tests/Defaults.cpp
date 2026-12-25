@@ -210,6 +210,14 @@ TEST_CASE("the client chooses its own eye, and lenses still cross", "[replicatio
 	// A wormhole's pairing is a fact about the scene rather than about the
 	// viewer, so it crosses like any other authored thing.
 	CHECK_FALSE(LocalToTheClient("scene.Wormhole"));
+
+	// Water crosses, with the tiles of a simulated body. What the authority still
+	// owes a lake is paid into a `Level` that does.
+	CHECK_FALSE(LocalToTheClient("scene.WaterBody"));
+	CHECK_FALSE(LocalToTheClient("scene.WaterTile"));
+	CHECK_FALSE(LocalToTheClient("scene.WaterShore"));
+	CHECK_FALSE(LocalToTheClient("scene.WaterSource"));
+	CHECK(LocalToTheClient("scene.WaterLedger"));
 }
 
 TEST_CASE("what a machine works out for itself is not sent", "[replication][defaults]") {
@@ -218,9 +226,11 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	// Each of these is rebuilt by whichever machine draws, so sending it is wire
 	// spent on a value the far side is about to overwrite.
 	CHECK(LocalToTheClient("scene.PreviousTransform"));
+	CHECK(LocalToTheClient("scene.PlacementCut"));
 	CHECK(LocalToTheClient("scene.Rendered"));
 	CHECK(LocalToTheClient("scene.Transient"));
 	CHECK(LocalToTheClient("scene.OutsideWorld"));
+	CHECK(LocalToTheClient("scene.HostDerived"));
 	CHECK(LocalToTheClient("scene.InsideWorld"));
 
 	// A client's own input and its own identity. Sending the server's copy would
@@ -232,6 +242,11 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.DeviceProfile"));
 	CHECK(LocalToTheClient("scene.HeadsetState"));
 
+	// Input a script or a bridge makes belongs to the machine that runs it.
+	CHECK(LocalToTheClient("scene.AutomationState"));
+	CHECK(LocalToTheClient("scene.VirtualDeviceRegistry"));
+	CHECK(LocalToTheClient("scene.VirtualDevicePlayback"));
+
 	// A viewer's own occlusion fade. Sending it would put one client's
 	// poppercam on every other client's screen.
 	CHECK(LocalToTheClient("scene.LocalTransparency"));
@@ -242,6 +257,12 @@ TEST_CASE("what a machine works out for itself is not sent", "[replication][defa
 	CHECK(LocalToTheClient("scene.SurfaceWetnessDrops"));
 	CHECK(LocalToTheClient("scene.SurfaceWetnessReading"));
 	CHECK_FALSE(LocalToTheClient("scene.SurfaceWetness"));
+
+	// A layer of plants crosses as its recipe and each machine grows its own.
+	for (const char *authored :
+		 {"vegetation.VegetationLayer", "vegetation.VegetationClearings", "vegetation.VegetationSpecies"})
+		CHECK_FALSE(LocalToTheClient(authored));
+	CHECK(LocalToTheClient("vegetation.VegetationRow"));
 
 	// **The interface half of the same rule, and `gui.Canvas` is the row that
 	// was missing from it.** `gui::Layout` writes the canvas rectangle and
@@ -358,6 +379,7 @@ TEST_CASE("a serialiser is not enough to cross, and the two that say so", "[repl
 	CHECK(engine::replication::CannotBeSigned("scene.GpuParticleField"));
 	CHECK(engine::replication::CannotBeSigned("scene.GpuBodyField"));
 	CHECK(engine::replication::CannotBeSigned("scene.FoliageField"));
+	CHECK(engine::replication::CannotBeSigned("scene.TerrainRegion"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNode"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNodeStatus"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasGroup"));
@@ -449,7 +471,7 @@ TEST_CASE("the set is derived, and never contradicts the exclusions", "[replicat
 			component.Name == "scene.CharacterFidelitySettings" ||
 			component.Name == "scene.CollisionGroups" || component.Name == "scene.SurfaceTable" ||
 			component.Name == "scene.TagTable" || component.Name == "world.WorldOrigin" ||
-			component.Name == "scene.FallHeight";
+			component.Name == "scene.FallHeight" || component.Name == "scene.SurfaceMaskTable";
 		CHECK((prefixed || instance || scripted || attributes || worldResource));
 		CHECK(component.Resource == (attributes || worldResource));
 	}
@@ -648,23 +670,28 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			(component.Name == "scene.Transform" || component.Name == "scene.Motion" ||
 			 component.Name == "scene.TextContent" || component.Name == "scene.ShaderSource" ||
 			 component.Name == "scene.AnimationBuffer" || component.Name == "scene.AnimationTrackLayer" ||
+			 component.Name == "scene.MorphTargets" || component.Name == "scene.MorphWeights" ||
+			 component.Name == "scene.FaceController" || component.Name == "scene.FacePoses" ||
+			 component.Name == "scene.FaceSpeech" || component.Name == "scene.FootLockController" ||
 			 component.Name == "scene.EditableMesh" || component.Name == "scene.EditableImage" ||
 			 component.Name == "scene.ImageGraph" || component.Name == "scene.GpuParticleField" ||
 			 component.Name == "scene.GpuBodyField" || component.Name == "scene.FoliageField" ||
-			 component.Name == "scene.WeatherClock" || component.Name == "scene.WeatherAcceptedDefinition" ||
-			 component.Name == "weather.Events" || component.Name == "weather.RuntimeState" ||
-			 component.Name == "weather.StatefulCheckpoint" || component.Name == "scene.SurfaceBounces" ||
-			 component.Name == "scene.SurfaceLimit" || component.Name == "scene.Gravity" ||
-			 component.Name == "scene.CharacterFidelitySettings" || component.Name == "world.ServerClock" ||
-			 component.Name == "scene.CollisionGroups" || component.Name == "scene.SurfaceTable" ||
-			 component.Name == "world.WorldOrigin" || component.Name == "scene.TagTable" ||
-			 component.Name == "scene.FallHeight" || component.Name == "gui.Label" ||
-			 component.Name == "gui.Entry" || component.Name == "scene.LocalizationSource" ||
-			 component.Name == "gui.LabelShaping" || component.Name == "gui.NodeCanvasNode" ||
-			 component.Name == "gui.NodeCanvasNodeStatus" || component.Name == "gui.NodeCanvasGroup" ||
-			 component.Name == "gui.NodeCanvasNodeStyle" || component.Name == "gui.NodeCanvasPortStyle" ||
-			 component.Name == "gui.NodeCanvasLinkStyle" || component.Name == "gui.NodeCanvasWidget" ||
-			 component.Name == "script.Program" || component.Name == "ecs.AttributeTable")
+			 component.Name == "scene.TerrainRegion" || component.Name == "scene.WeatherClock" ||
+			 component.Name == "scene.WeatherAcceptedDefinition" || component.Name == "weather.Events" ||
+			 component.Name == "weather.RuntimeState" || component.Name == "weather.StatefulCheckpoint" ||
+			 component.Name == "scene.SurfaceBounces" || component.Name == "scene.SurfaceLimit" ||
+			 component.Name == "scene.Gravity" || component.Name == "scene.CharacterFidelitySettings" ||
+			 component.Name == "world.ServerClock" || component.Name == "scene.CollisionGroups" ||
+			 component.Name == "scene.SurfaceTable" || component.Name == "world.WorldOrigin" ||
+			 component.Name == "scene.TagTable" || component.Name == "scene.FallHeight" ||
+			 component.Name == "scene.SurfaceMasks" || component.Name == "scene.SurfaceMaskTable" ||
+			 component.Name == "gui.Label" || component.Name == "gui.Entry" ||
+			 component.Name == "scene.LocalizationSource" || component.Name == "gui.LabelShaping" ||
+			 component.Name == "gui.NodeCanvasNode" || component.Name == "gui.NodeCanvasNodeStatus" ||
+			 component.Name == "gui.NodeCanvasGroup" || component.Name == "gui.NodeCanvasNodeStyle" ||
+			 component.Name == "gui.NodeCanvasPortStyle" || component.Name == "gui.NodeCanvasLinkStyle" ||
+			 component.Name == "gui.NodeCanvasWidget" || component.Name == "script.Program" ||
+			 component.Name == "ecs.AttributeTable")
 		);
 	}
 }

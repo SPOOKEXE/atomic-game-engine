@@ -97,12 +97,18 @@
         "assets",
         "bake",
         "bakegraph",
+        "collision",
         "core",
+        "ecs",
         "graphcore",
         "imagecodec",
         "imagegraph",
         "parallel",
-        "procedural"
+        "procedural",
+        "scene",
+        "spatial",
+        "world",
+        "wormhole"
       ]
     },
     "assets": {
@@ -194,6 +200,7 @@
         "imagecodec",
         "imagegraph",
         "input",
+        "inputactions",
         "msl",
         "net",
         "network",
@@ -210,7 +217,9 @@
         "scriptluau",
         "spatial",
         "ui",
+        "vegetation",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -254,12 +263,15 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "parallel",
         "physics",
         "procedural",
         "scene",
         "script",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -272,7 +284,9 @@
     },
     "buildoverlap": {
       "tier": "shared",
-      "links": []
+      "links": [
+        "sourcecheck"
+      ]
     },
     "cachemiss": {
       "tier": "shared",
@@ -353,9 +367,13 @@
       "tier": "shared",
       "layer": 8,
       "links": [
+        "ang",
+        "angview",
         "collision",
         "core",
         "ecs",
+        "graphcore",
+        "gui",
         "parallel",
         "scene",
         "spatial",
@@ -381,6 +399,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "parallel",
         "physics",
         "procedural",
@@ -390,6 +409,8 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -415,6 +436,8 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
+        "net",
         "parallel",
         "physics",
         "procedural",
@@ -424,6 +447,8 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -468,9 +493,14 @@
       "tier": "client",
       "layer": 12,
       "links": [
+        "ang",
+        "angview",
         "collision",
         "core",
         "ecs",
+        "graphcore",
+        "gui",
+        "inputactions",
         "parallel",
         "scene",
         "spatial",
@@ -478,6 +508,24 @@
         "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
+    },
+    "inputactions": {
+      "tier": "shared",
+      "layer": 8,
+      "links": [
+        "ang",
+        "angview",
+        "collision",
+        "core",
+        "ecs",
+        "graphcore",
+        "gui",
+        "parallel",
+        "scene",
+        "spatial",
+        "world",
+        "wormhole"
+      ]
     },
     "launcher": {
       "tier": "client",
@@ -497,6 +545,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "msl",
         "parallel",
         "physics",
@@ -507,6 +556,8 @@
         "script",
         "spatial",
         "ui",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -539,6 +590,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "net",
         "parallel",
         "physics",
@@ -550,6 +602,8 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -648,6 +702,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "msl",
         "parallel",
         "physics",
@@ -656,6 +711,8 @@
         "scene",
         "script",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -703,7 +760,8 @@
       "layer": 9,
       "lateral": [
         "deform",
-        "imagegraph"
+        "imagegraph",
+        "water"
       ],
       "links": [
         "ang",
@@ -719,11 +777,14 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "parallel",
         "physics",
         "procedural",
         "scene",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -746,6 +807,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "parallel",
         "physics",
         "procedural",
@@ -754,6 +816,8 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -776,12 +840,15 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "parallel",
         "physics",
         "procedural",
         "scene",
         "script",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -810,12 +877,15 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "parallel",
         "physics",
         "procedural",
         "scene",
         "script",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -847,6 +917,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "net",
         "network",
         "orchestration",
@@ -860,6 +931,8 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -916,6 +989,7 @@
         "imagecodec",
         "imagegraph",
         "input",
+        "inputactions",
         "msl",
         "net",
         "network",
@@ -934,7 +1008,9 @@
         "server",
         "spatial",
         "ui",
+        "vegetation",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -968,6 +1044,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "msl",
         "parallel",
         "physics",
@@ -977,6 +1054,8 @@
         "scene",
         "script",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1012,6 +1091,8 @@
         "imagecodec",
         "imagegraph",
         "input",
+        "inputactions",
+        "loadtest",
         "msl",
         "net",
         "network",
@@ -1030,12 +1111,28 @@
         "server",
         "spatial",
         "ui",
+        "vegetation",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
       ],
       "requires": "MONO_BUILD_CLIENT"
+    },
+    "vegetation": {
+      "tier": "shared",
+      "layer": 8,
+      "links": [
+        "collision",
+        "core",
+        "ecs",
+        "parallel",
+        "scene",
+        "spatial",
+        "world",
+        "wormhole"
+      ]
     },
     "weather": {
       "tier": "shared",
@@ -1097,6 +1194,22 @@
         "graphcore",
         "parallel"
       ]
+    },
+    "water": {
+      "tier": "shared",
+      "layer": 9,
+      "links": [
+        "collision",
+        "core",
+        "ecs",
+        "parallel",
+        "physics",
+        "scene",
+        "spatial",
+        "weather",
+        "world",
+        "wormhole"
+      ]
     }
   },
   "programs": {
@@ -1119,6 +1232,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "net",
         "network",
         "parallel",
@@ -1127,6 +1241,8 @@
         "scene",
         "script",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1159,6 +1275,7 @@
         "imagecodec",
         "imagegraph",
         "input",
+        "inputactions",
         "msl",
         "net",
         "network",
@@ -1175,7 +1292,9 @@
         "scriptluau",
         "spatial",
         "ui",
+        "vegetation",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1200,6 +1319,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "msl",
         "parallel",
         "physics",
@@ -1210,6 +1330,8 @@
         "script",
         "spatial",
         "ui",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1242,6 +1364,7 @@
         "gui",
         "imagecodec",
         "imagegraph",
+        "inputactions",
         "net",
         "network",
         "orchestration",
@@ -1255,6 +1378,8 @@
         "scriptjs",
         "scriptluau",
         "spatial",
+        "vegetation",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1292,6 +1417,7 @@
         "imagecodec",
         "imagegraph",
         "input",
+        "inputactions",
         "msl",
         "net",
         "network",
@@ -1310,7 +1436,9 @@
         "server",
         "spatial",
         "ui",
+        "vegetation",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"
@@ -1346,6 +1474,8 @@
         "imagecodec",
         "imagegraph",
         "input",
+        "inputactions",
+        "loadtest",
         "msl",
         "net",
         "network",
@@ -1364,7 +1494,9 @@
         "server",
         "spatial",
         "ui",
+        "vegetation",
         "videocodec",
+        "water",
         "weather",
         "world",
         "wormhole"

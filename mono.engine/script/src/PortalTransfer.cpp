@@ -22,6 +22,7 @@
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Intent.hpp>
+#include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/PortalTransfer.hpp>
@@ -61,20 +62,41 @@ namespace engine::script {
 		// (the horizon in `SchedulePortalPlayerMove`), so this holds one second of
 		// input at 240 Hz.
 		constexpr size_t MAXIMUM_NATIVE_INPUTS = 256;
+		// How much longer than at first queued moves may come to wait, in seconds.
+		constexpr double NATIVE_DRIFT_SECONDS = 0.1;
+		// The furthest ahead of its world an input clock is believed, in seconds. A world
+		// that stood still longer than this has lost its clients, so a move past it comes
+		// from a corrupt or hostile clock.
+		constexpr double NATIVE_LEAP_SECONDS = 60.0;
 		// Forwarded input is held from the offer until the destination commits and
 		// acknowledges it, so this bounds how long a handoff may last before input
 		// is refused: about four seconds at 240 Hz, past a 300 ms round trip.
 		constexpr size_t MAXIMUM_FORWARDED_INPUTS = 1024;
-		// The longest frozen window walked through at once: the handoff above. A
-		// row's step is the client's own word, so without this one row claiming an
-		// hour walks its body anywhere it likes on arrival.
-		constexpr double MAXIMUM_CATCH_UP_SECONDS = 4;
 		// Rows in one Move message. New rows go out as they come; the destination
-		// takes rows only in order, so a resend starts at the oldest unacknowledged.
+		// takes rows only in order, so a resend walks the unacknowledged rows from
+		// the oldest, one message at a time.
 		constexpr size_t MAXIMUM_MOVE_SEGMENT = 64;
 		// Ticks between resends of unacknowledged rows: short, because a lost row
-		// holds back every row after it.
+		// holds back every row after it. Each resend is the oldest segment and one
+		// of those behind it.
 		constexpr uint64_t MOVE_RETRY_TICKS = 4;
+		// How much forwarded walking time a client may have in hand: this at the
+		// offer, one second more for each second that passes, and never above the
+		// cap. A step is the client's own word, so without it one row could carry a
+		// body any distance. The start covers input already on its way, and the cap
+		// an outage whose rows then arrive together.
+		constexpr double STARTING_MOVE_SECONDS = 1.0;
+		constexpr double MAXIMUM_MOVE_SECONDS = 4.0;
+		// How far a body may be moved at once as it comes out of a wormhole, in
+		// seconds of walking. Until the commit it stood in the throat and its client
+		// showed it there, so what the player held meanwhile leads nowhere: played
+		// in full, it throws the body across the far world. This much hides an
+		// ordinary handoff.
+		constexpr double THROAT_CATCH_UP_SECONDS = 0.5;
+		// The step of a row past that allowance. It counts and may jump, but moves
+		// nothing. Not zero, which says that the client gave no time: such a row
+		// takes a whole world step of its own.
+		constexpr double SPENT_STEP_SECONDS = 1e-9;
 		struct ScheduledMove {
 			uint64_t InputTick = 0;
 			uint64_t PhysicsTick = 0;
@@ -90,6 +112,12 @@ namespace engine::script {
 			double WorldStep = 0;
 			uint64_t AppliedInputTick = 0;
 			uint64_t LastQueuedInputTick = 0;
+			// How many moves were queued since the queue was last looked over, and the
+			// fewest world ticks any of them had to wait.
+			uint64_t Heard = 0;
+			uint64_t LeastWait = 0;
+			// That fewest for the first second of moves, or 0 before it is over.
+			uint64_t FirstWait = 0;
 			bool Native = false;
 			size_t Begin = 0;
 			size_t Count = 0;
@@ -113,7 +141,9 @@ namespace engine::script {
 			Prepare,
 			Prepared,
 			SealBaseline,
-			Sealed
+			Sealed,
+			// This incarnation of the destination has never seen the receipt.
+			Unknown
 		};
 		struct ForwardMove {
 			uint64_t Sequence = 0;
@@ -148,6 +178,9 @@ namespace engine::script {
 			bool WasSleeping = false;
 			bool HadOwner = false;
 			scene::NetworkOwner OriginalOwner;
+			// The destination process this handoff is with, or zero while the body is
+			// only offered. A committing record goes back to zero when that process is
+			// gone, and its sealed baseline is offered to the next one.
 			uint64_t DestinationIncarnation = 0;
 			// Newest input the source applied to this body itself before H. The sealed
 			// baseline states it so the destination does not replay those rows.
@@ -161,6 +194,13 @@ namespace engine::script {
 			// Newest row sent, and when the unacknowledged rows go again.
 			uint64_t SentMove = 0;
 			uint64_t MoveRetryAt = 0;
+			// Where the next resend goes on after, or zero for the oldest row. Not
+			// saved: a loaded record starts at the oldest.
+			uint64_t ResentMove = 0;
+			// Forwarded walking time the client may still use, and the tick it was
+			// last added to. Not saved: a loaded record starts at the cap.
+			double MoveSeconds = STARTING_MOVE_SECONDS;
+			uint64_t MoveSecondsAt = 0;
 			bool InputClosed = false;
 			std::vector<std::byte> Body;
 			std::optional<scene::PortalBodySweep> Sweep;
@@ -202,6 +242,13 @@ namespace engine::script {
 			bool MotionReplyPending = false;
 			bool InputClosed = false;
 			PortalTransferFence Fence;
+			// Seconds this record may still move its body through at once. Only time in
+			// which the body stood still adds to it: between the seal and the commit,
+			// or, for one out of a wormhole, after the commit while no input came.
+			// None of the three is saved: a loaded record starts at the cap.
+			double CatchUpSeconds = MAXIMUM_MOVE_SECONDS;
+			uint64_t SealedAt = 0;
+			bool FromThroat = false;
 		};
 		struct Peer {
 			std::string World;
@@ -381,6 +428,7 @@ namespace engine::script {
 			if (move.JumpSequence > move.Sequence || !ValidDirection(move.Direction) ||
 				!std::isfinite(move.StepSeconds) || move.StepSeconds < 0)
 				reader.Fail();
+			move.StepSeconds = std::min(move.StepSeconds, MAXIMUM_PLAYER_INPUT_STEP);
 			return move;
 		}
 		void WriteMoveSegment(ByteWriter &writer, std::span<const ForwardMove> moves) {
@@ -420,7 +468,7 @@ namespace engine::script {
 			ByteReader reader(bytes);
 			if (reader.ReadUInt32() != MAGIC) return false;
 			const auto kind = reader.ReadUInt8();
-			if (kind > static_cast<uint8_t>(MessageKind::Sealed)) return false;
+			if (kind > static_cast<uint8_t>(MessageKind::Unknown)) return false;
 			Message message;
 			message.Kind = static_cast<MessageKind>(kind);
 			message.Id = ReadId(reader);
@@ -758,6 +806,67 @@ namespace engine::script {
 			return true;
 		}
 
+		// The body in this world that a sealed baseline already became, or none. An
+		// arrival takes the next generation of its identity, so a live body with the
+		// baseline's key and a later generation is that body.
+		Entity LandedBody(ecs::Store &store, std::span<const std::byte> baseline) {
+			scene::PortalBodyCopy body;
+			ByteReader sealed(baseline);
+			if (baseline.empty() || !scene::ReadPortalBody(sealed, body) || !sealed.AtEnd())
+				return NULL_ENTITY;
+			for (const auto &node : body.Nodes)
+				for (const auto &component : node.Components) {
+					if (component.Type != "scene.BodyIdentity") continue;
+					scene::BodyIdentity identity;
+					ByteReader reader(component.Bytes);
+					ecs::Components::Describe(ecs::Components::Of<scene::BodyIdentity>())
+						.Read(reader, &identity, 1);
+					if (reader.Failed() || !identity.Key.IsValid()) return NULL_ENTITY;
+					Entity landed = NULL_ENTITY;
+					store.Each<const scene::BodyIdentity>([&](Entity entity,
+															  const scene::BodyIdentity &live) {
+						if (live.Key == identity.Key && live.Generation > identity.Generation)
+							landed = entity;
+					});
+					return landed;
+				}
+			return NULL_ENTITY;
+		}
+
+		// Ends or renews a handoff whose destination restarted and has no record of
+		// it. While the body is still here it goes on here, and may cross again.
+		// After the commit the sealed baseline is the only copy: it is offered to the
+		// new incarnation until that one takes it, and no refusal ends that. The same
+		// goes for a decision replayed from a journal whose body is gone.
+		void OutliveDestination(ecs::Store &store, Outgoing &record) {
+			if (record.Receipt.Stage != PortalTransferStage::Committing &&
+				(!record.BaselineSealed || store.Alive(record.Root))) {
+				Restore(store, record, "portal destination restarted during the handoff");
+				return;
+			}
+			if (record.DestinationIncarnation == 0) return;
+			core::Metrics::Count("world.portal.reoffered", 1);
+			if (LandedBody(store, record.Body) != NULL_ENTITY) {
+				// It crossed, and has come back here since.
+				record.Receipt.Stage = PortalTransferStage::Committed;
+				record.Body.clear();
+				return;
+			}
+			ENGINE_WARN(
+				"{} restarted before it took transfer {}; the body is offered again",
+				record.Receipt.DestinationWorld,
+				record.Receipt.Id.Sequence
+			);
+			if (record.Receipt.Stage != PortalTransferStage::Committing)
+				record.Receipt.Stage = PortalTransferStage::Preparing;
+			record.RetryAt = store.Time().Tick;
+			record.DestinationIncarnation = 0;
+			record.Receipt.Motion.reset();
+			// Rows the last incarnation took are gone from here, and the next one
+			// takes rows only from the first.
+			record.InputClosed |= record.AcknowledgedMove != 0;
+		}
+
 		// The generic body codec preserves identity bytes, so admission checks the destination's
 		// live key set before it creates any transferred entities.
 		bool BodyIdentityAvailable(
@@ -810,6 +919,7 @@ namespace engine::script {
 		SlideResult SlideCollider(
 			const ecs::Store &store,
 			const scene::Collider &collider,
+			const scene::ColliderGeometry &geometry,
 			const core::CFrame &from,
 			core::Vector3 remaining,
 			core::Vector3 angular,
@@ -818,8 +928,9 @@ namespace engine::script {
 			SlideResult result;
 			result.End = from;
 			for (int slide = 0; slide < 4 && remaining.MagnitudeSquared() > 1e-12f; ++slide) {
-				const auto hit =
-					physics::SweepPlacement(store, collider, result.End, remaining, angular, ignore, true);
+				const auto hit = physics::SweepPlacement(
+					store, collider, geometry, result.End, remaining, angular, ignore, true
+				);
 				if (!hit.Complete) {
 					result.Complete = false;
 					return result;
@@ -846,7 +957,9 @@ namespace engine::script {
 			if (!body.Sweep) return true;
 			scene::Collider collider;
 			scene::Transform root;
-			bool hasCollider = false, hasRoot = false;
+			scene::Visual drawn;
+			scene::Bounds size;
+			bool hasCollider = false, hasRoot = false, sized = false;
 			for (const auto &node : body.Nodes) {
 				if (node.Key != body.Root) continue;
 				for (const auto &component : node.Components) {
@@ -861,6 +974,14 @@ namespace engine::script {
 							.Read(reader, &root, 1);
 						hasRoot = !reader.Failed();
 					}
+					if (component.Type == "scene.Visual")
+						ecs::Components::Describe(ecs::Components::Of<scene::Visual>())
+							.Read(reader, &drawn, 1);
+					if (component.Type == "scene.Bounds") {
+						ecs::Components::Describe(ecs::Components::Of<scene::Bounds>())
+							.Read(reader, &size, 1);
+						sized = !reader.Failed();
+					}
 				}
 			}
 			const auto &sweep = *body.Sweep;
@@ -870,8 +991,21 @@ namespace engine::script {
 				return false;
 			}
 			physics::SyncBroadphase(store);
+			// The body is not a part of this world yet, so its shape is placed here.
+			scene::FittedCopy copy;
+			scene::ColliderGeometry geometry = scene::ColliderShapes(store).Of(ecs::NULL_ENTITY, collider);
+			if (sized)
+				geometry = scene::FitGeometry(
+					geometry, scene::DrawnFitOf(store, drawn.Mesh, size.HalfExtent * 2.0f), copy
+				);
 			const auto slid = SlideCollider(
-				store, collider, sweep.From, sweep.Displacement, sweep.AngularDisplacement, ecs::NULL_ENTITY
+				store,
+				collider,
+				geometry,
+				sweep.From,
+				sweep.Displacement,
+				sweep.AngularDisplacement,
+				ecs::NULL_ENTITY
 			);
 			if (!slid.Complete) {
 				failure = "destination suffix collision query is unavailable or exceeds its candidate bound";
@@ -922,6 +1056,15 @@ namespace engine::script {
 		// newest applied forwarded row. Native input queued later is timed from here.
 		void AnchorForwardClock(ecs::Store &store, const Incoming &record, const scene::Character &rig) {
 			if (record.Move.InputTick == 0 || record.Move.StepSeconds <= 0 || store.Time().Delta <= 0) return;
+			if (record.Move.StepSeconds <= SPENT_STEP_SECONDS) {
+				// It counts as applied, but its step says nothing about the clock.
+				auto *spent = store.GetMutable<PlayerInputClock>(record.Subject);
+				if (spent && spent->Root == rig.Root && spent->Humanoid == rig.Humanoid) {
+					spent->AppliedInputTick = std::max(spent->AppliedInputTick, record.Move.InputTick);
+					spent->LastQueuedInputTick = std::max(spent->LastQueuedInputTick, record.Move.InputTick);
+				}
+				return;
+			}
 			if (!store.Has<PlayerInputClock>(record.Subject)) store.Set(record.Subject, PlayerInputClock{});
 			auto *clock = store.GetMutable<PlayerInputClock>(record.Subject);
 			if (clock->Root != rig.Root || clock->Humanoid != rig.Humanoid) *clock = {};
@@ -989,9 +1132,10 @@ namespace engine::script {
 		}
 		// Moves the body through its first `count` pending rows at once, the way the
 		// client predicted them: walk speed along each direction for its step, with
-		// sliding contacts. Logs each row as caught up. False, with nothing moved,
-		// when the body or the collision index cannot support it.
-		bool MoveThroughRows(ecs::Store &store, const Incoming &record, size_t count) {
+		// sliding contacts, for as long as `CatchUpSeconds` lasts. Logs each row as
+		// caught up. False, with nothing moved, when the body or the collision index
+		// cannot support it.
+		bool MoveThroughRows(ecs::Store &store, Incoming &record, size_t count) {
 			if (!store.Alive(record.Subject)) return false;
 			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, record.Subject));
 			if (!rig) return false;
@@ -1000,20 +1144,24 @@ namespace engine::script {
 			const auto *transform = store.Get<scene::Transform>(rig->Root);
 			if (!humanoid || !collider || !transform) return false;
 			core::Vector3 displacement;
+			double left = record.CatchUpSeconds;
 			for (size_t index = 0; index < count; ++index) {
 				const auto &move = record.PendingMoves[index];
-				displacement =
-					displacement + record.Through.Rotate(move.Direction) *
-									   (humanoid->WalkSpeed * static_cast<float>(move.StepSeconds));
+				const double seconds = std::min(move.StepSeconds, left);
+				left -= seconds;
+				displacement = displacement + record.Through.Rotate(move.Direction) *
+												  (humanoid->WalkSpeed * static_cast<float>(seconds));
 			}
 			// Height belongs to gravity and ground contact, which the solver keeps.
 			displacement.Y = 0;
 			if (!store.HasResource<physics::PhysicsWorld>()) return false;
 			const core::CFrame from = transform->Frame;
 			physics::SyncBroadphase(store);
-			const auto slid = SlideCollider(store, *collider, from, displacement, {}, rig->Root);
+			const scene::ColliderGeometry geometry = scene::ColliderShapes(store).Of(rig->Root, *collider);
+			const auto slid = SlideCollider(store, *collider, geometry, from, displacement, {}, rig->Root);
 			if (!slid.Complete) return false;
 			store.Set(rig->Root, scene::Transform{slid.End});
+			record.CatchUpSeconds = left;
 			for (size_t index = 0; index < count; ++index) {
 				const auto &move = record.PendingMoves[index];
 				portal_observation::Input(
@@ -1034,12 +1182,13 @@ namespace engine::script {
 		// newest step's worth are moved through at once: the client's prediction
 		// model (walk speed along each direction for its step), resolved against this
 		// world with sliding contacts. Returns false and leaves the rows when the
-		// body or the collision index cannot support it, or when they claim more
-		// time than a handoff may take; they then replay in time.
+		// body or the collision index cannot support it; they then replay in time.
 		//
 		// The source holds its consumed input at H while frozen
 		// (`FrozenPortalPlayerInput`), so the client predicted every one of these
-		// rows and this lands the body where the client showed it.
+		// rows and this lands the body where the client showed it. A client keeps a
+		// body in a wormhole's throat instead, so there the rows past a short
+		// allowance count and move nothing (`THROAT_CATCH_UP_SECONDS`).
 		bool CatchUpForwardedMoves(ecs::Store &store, Incoming &record, double step) {
 			if (!record.Committed || record.InputClosed || record.PendingMoves.empty() || step <= 0)
 				return false;
@@ -1049,7 +1198,7 @@ namespace engine::script {
 				backlog += move.StepSeconds;
 			}
 			// Up to two steps is ordinary arrival jitter, not a frozen window.
-			if (backlog <= 2 * step + 1e-6 || backlog > MAXIMUM_CATCH_UP_SECONDS) return false;
+			if (backlog <= 2 * step + 1e-6) return false;
 			size_t overdue = 0;
 			for (double left = backlog; overdue < record.PendingMoves.size() &&
 										left - record.PendingMoves[overdue].StepSeconds >= step - 1e-6;
@@ -1075,6 +1224,18 @@ namespace engine::script {
 			return true;
 		}
 
+		// Lets a body that came out of a wormhole make up for a tick it stood still
+		// in, because none of its input had arrived. One still in the throat, or
+		// walking on with its last input, has nothing to make up for.
+		void AllowCatchUp(const ecs::Store &store, Incoming &record, double step) {
+			if (!record.FromThroat || record.InputClosed || !store.Alive(record.Subject)) return;
+			const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, record.Subject));
+			if (!rig || !store.Has<scene::Collider>(rig->Root)) return;
+			const auto *intent = store.Get<scene::CharacterIntent>(rig->Humanoid);
+			if (intent && intent->MoveDirection != core::Vector3{}) return;
+			record.CatchUpSeconds = std::min(record.CatchUpSeconds + step, MAXIMUM_MOVE_SECONDS);
+		}
+
 		bool AcknowledgeMove(ecs::Store &store, const TransferState &state, const Incoming &record) {
 			if (record.Move.Sequence == 0 && !record.InputClosed) return false;
 			Message ack;
@@ -1096,12 +1257,33 @@ namespace engine::script {
 		// after that tick is native control's and is dropped. Forwarding closes after
 		// one second of native control, which is the reject-through fence: a row that
 		// had not arrived by then is never applied.
+		//
+		// A long move can pass more colliders than one sweep takes, where a shorter
+		// one does not, so as many rows as fit go at once and the rest stay for the
+		// next tick. A row is acknowledged only when it was moved through.
 		void ApplyLateForwardedRows(ecs::Store &store, TransferState &state, Incoming &record) {
 			const auto patience = static_cast<uint64_t>(
 				std::ceil(1.0 / std::max(static_cast<double>(store.Time().Delta), 1e-3))
 			);
+			const auto late = static_cast<size_t>(
+				std::ranges::find_if(
+					record.PendingMoves,
+					[&](const ForwardMove &move) {
+						return move.InputTick == 0 || move.InputTick >= record.NativeFrom;
+					}
+				) -
+				record.PendingMoves.begin()
+			);
 			if (store.Time().Tick >= record.NativeSince + patience) {
 				record.InputClosed = true;
+				if (late != 0) {
+					core::Metrics::Count("world.portal.move.unapplied", late);
+					ENGINE_WARN(
+						"{} inputs from {} were not applied: the body could not be moved through them",
+						late,
+						record.Id.SourceWorld
+					);
+				}
 				AcknowledgeMove(store, state, record);
 				portal_observation::Handoff(
 					store,
@@ -1115,21 +1297,26 @@ namespace engine::script {
 				return;
 			}
 			if (record.PendingMoves.empty()) return;
-			size_t late = 0;
-			while (late < record.PendingMoves.size() && record.PendingMoves[late].InputTick != 0 &&
-				   record.PendingMoves[late].InputTick < record.NativeFrom)
-				++late;
-			// Rows that cannot be moved through now are dropped like the rest: native
-			// control owns the body.
-			if (late != 0) (void)MoveThroughRows(store, record, late);
-			const auto &last = record.PendingMoves.back();
+			size_t moved = late;
+			while (moved != 0 && !MoveThroughRows(store, record, moved))
+				moved /= 2;
+			if (late != 0 && moved == 0) return;
+			// With every late row moved through, those behind them are native control's.
+			const size_t taken = moved == late ? record.PendingMoves.size() : moved;
+			if (moved != 0 && record.PendingMoves[moved - 1].JumpSequence > record.AppliedJump) {
+				const auto *rig = store.Get<scene::Character>(scene::CharacterOf(store, record.Subject));
+				auto *intent = store.GetMutable<scene::CharacterIntent>(rig->Humanoid);
+				if (intent != nullptr && scene::PlayerDriverOf(store, rig->Humanoid, record.Subject) != 0)
+					intent->Jump = true;
+			}
+			const auto last = record.PendingMoves[taken - 1];
 			record.Move = last;
 			record.AppliedMove = last.Sequence;
 			record.AppliedJump = last.JumpSequence;
 			record.AppliedInputTick = std::max(record.AppliedInputTick, last.InputTick);
-			core::Metrics::Count("world.portal.move.late", late);
-			core::Metrics::Count("world.portal.move.rejected", record.PendingMoves.size() - late);
-			record.PendingMoves.clear();
+			core::Metrics::Count("world.portal.move.late", moved);
+			core::Metrics::Count("world.portal.move.rejected", taken - moved);
+			record.PendingMoves.erase(record.PendingMoves.begin(), record.PendingMoves.begin() + taken);
 			AcknowledgeMove(store, state, record);
 		}
 		// Whether this world has a cross-world wormhole pair to `world`.
@@ -1222,7 +1409,8 @@ namespace engine::script {
 			}
 			if (message.Kind == MessageKind::Ready || message.Kind == MessageKind::Prepared ||
 				message.Kind == MessageKind::Sealed || message.Kind == MessageKind::Done ||
-				message.Kind == MessageKind::Refuse || message.Kind == MessageKind::Cancelled) {
+				message.Kind == MessageKind::Refuse || message.Kind == MessageKind::Cancelled ||
+				message.Kind == MessageKind::Unknown) {
 				const auto found = std::find_if(state.Out.begin(), state.Out.end(), [&](const auto &record) {
 					return record.Receipt.Id == message.Id && record.Receipt.DestinationWorld == from;
 				});
@@ -1234,13 +1422,21 @@ namespace engine::script {
 					return;
 				}
 				if (record.Receipt.Stage == PortalTransferStage::Cancelling) return;
+				if (message.Kind == MessageKind::Unknown) {
+					if (message.Fence == record.Receipt.Fence &&
+						message.DestinationIncarnation != record.DestinationIncarnation)
+						OutliveDestination(store, record);
+					return;
+				}
 				if (message.Kind == MessageKind::Refuse) {
 					Restore(store, record, message.Diagnostic);
 					return;
 				}
 				if (message.Kind == MessageKind::Done) {
 					if (record.Receipt.Stage == PortalTransferStage::Committing &&
-						message.DestinationIncarnation == record.DestinationIncarnation) {
+						(record.DestinationIncarnation == 0 ||
+						 message.DestinationIncarnation == record.DestinationIncarnation)) {
+						record.DestinationIncarnation = message.DestinationIncarnation;
 						record.Receipt.Stage = PortalTransferStage::Committed;
 						record.Body.clear();
 					} else if (record.BaselineSealed && message.DestinationIncarnation != 0 &&
@@ -1262,6 +1458,14 @@ namespace engine::script {
 					message.Fence.PrepareRevision != record.Receipt.Fence.PrepareRevision)
 					return;
 				if (message.Kind == MessageKind::Ready) {
+					if (record.Receipt.Stage == PortalTransferStage::Committing &&
+						record.DestinationIncarnation == 0) {
+						// The offer held the sealed baseline and its whole fence, so the
+						// new incarnation needs nothing more before the commit.
+						record.DestinationIncarnation = message.DestinationIncarnation;
+						record.RetryAt = store.Time().Tick;
+						return;
+					}
 					if (record.Receipt.Stage != PortalTransferStage::Preparing) return;
 					Message prepare = message;
 					prepare.Kind = MessageKind::Prepare;
@@ -1460,6 +1664,17 @@ namespace engine::script {
 			});
 			if (peer == state.Peers.end()) {
 				if (state.Peers.size() == MAXIMUM_RECORDS) {
+					// The one heard from longest ago makes room, unless something it sent
+					// is still open here.
+					const auto idle =
+						std::find_if(state.Peers.begin(), state.Peers.end(), [&](const auto &p) {
+							return std::none_of(state.In.begin(), state.In.end(), [&](const auto &r) {
+								return r.Id.SourceWorld == p.World && !r.Committed && !r.Cancelled;
+							});
+						});
+					if (idle != state.Peers.end()) state.Peers.erase(idle);
+				}
+				if (state.Peers.size() == MAXIMUM_RECORDS) {
 					Send(
 						store,
 						from,
@@ -1468,8 +1683,11 @@ namespace engine::script {
 					return;
 				}
 				state.Peers.push_back({std::string(from), message.Id.SourceIncarnation, 0, {}});
-				peer = state.Peers.end() - 1;
+			} else {
+				// Kept in the order they were last heard from.
+				std::rotate(peer, peer + 1, state.Peers.end());
 			}
+			peer = state.Peers.end() - 1;
 			if (message.Id.SourceIncarnation != peer->Incarnation) {
 				// A retired incarnation, or a sealed fence from one never current here, is a
 				// journal replay from an earlier process of that world. It may not retire the
@@ -1495,16 +1713,10 @@ namespace engine::script {
 						);
 					return;
 				}
-				if (peer->RetiredIncarnations.size() == MAXIMUM_RECORDS) {
-					Send(
-						store,
-						from,
-						Response(
-							state, message, MessageKind::Refuse, "portal incarnation history bound reached"
-						)
-					);
-					return;
-				}
+				// The oldest is forgotten: nothing that process sent is still on its way
+				// after the world restarted this many times.
+				if (peer->RetiredIncarnations.size() == MAXIMUM_RECORDS)
+					peer->RetiredIncarnations.erase(peer->RetiredIncarnations.begin());
 				peer->RetiredIncarnations.push_back(peer->Incarnation);
 				state.In.erase(
 					std::remove_if(
@@ -1603,6 +1815,7 @@ namespace engine::script {
 					}
 					found->Body = message.Body;
 					found->Fence = message.Fence;
+					if (found->SealedAt == 0) found->SealedAt = store.Time().Tick;
 					Send(store, from, Response(state, message, MessageKind::Sealed));
 					return;
 				}
@@ -1619,6 +1832,15 @@ namespace engine::script {
 				std::string failure;
 				scene::PortalBodyArrival arrival;
 				scene::BodyKey key;
+				if (LandedBody(store, found->Body) != NULL_ENTITY) {
+					// This world took the body before it was brought back from a
+					// checkpoint, and the answer was lost. Its input is native by now.
+					found->Committed = true;
+					found->InputClosed = true;
+					found->Body.clear();
+					Send(store, from, Response(state, message, MessageKind::Done));
+					return;
+				}
 				if (!scene::ReadPortalBody(reader, body) || !reader.AtEnd() ||
 					!ResolveSuffix(store, body, failure) ||
 					!BodyIdentityAvailable(store, body, key, failure) ||
@@ -1686,14 +1908,27 @@ namespace engine::script {
 				}
 				found->Committed = true;
 				found->Body.clear();
+				if (body.Wormhole) {
+					found->FromThroat = true;
+					found->CatchUpSeconds = THROAT_CATCH_UP_SECONDS;
+				} else if (found->SealedAt != 0)
+					found->CatchUpSeconds +=
+						static_cast<double>(store.Time().Tick - found->SealedAt) * store.Time().Delta;
 				ApplyForwardMove(store, *found);
 				AcknowledgeMove(store, state, *found);
 				Send(store, from, Response(state, message, MessageKind::Done));
 				return;
 			}
-			if (message.Kind != MessageKind::Offer || !ValidFence(message.Fence) ||
-				message.Id.Sequence <= peer->RetiredThrough)
+			if (message.Id.Sequence <= peer->RetiredThrough) return;
+			if ((message.Kind == MessageKind::Prepare || message.Kind == MessageKind::SealBaseline ||
+				 message.Kind == MessageKind::Commit) &&
+				message.DestinationIncarnation != state.Incarnation) {
+				// Sent to an earlier process of this world, which took what it knew of
+				// the receipt with it. Without an answer the source would wait forever.
+				Send(store, from, Response(state, message, MessageKind::Unknown));
 				return;
+			}
+			if (message.Kind != MessageKind::Offer || !ValidFence(message.Fence)) return;
 			if (std::count_if(
 					state.In.begin(),
 					state.In.end(),
@@ -1822,6 +2057,27 @@ namespace engine::script {
 				ClosePortalPlayerMoveForwarding(store, applied.Player, applied.InputTick);
 		}
 
+		// Makes every queued move play `ticks` world ticks sooner, the next tick at the
+		// soonest. Moves that then share a tick become one, as when they are queued.
+		void PlaySooner(PlayerInputClock &clock, uint64_t now, uint64_t ticks) {
+			std::array<ScheduledMove, MAXIMUM_NATIVE_INPUTS> kept{};
+			size_t count = 0;
+			for (size_t index = 0; index < clock.Count; ++index) {
+				ScheduledMove move = clock.Pending[(clock.Begin + index) % MAXIMUM_NATIVE_INPUTS];
+				move.PhysicsTick = std::max(now + 1, move.PhysicsTick - std::min(move.PhysicsTick, ticks));
+				if (count != 0 && kept[count - 1].PhysicsTick == move.PhysicsTick) {
+					move.Jump |= kept[count - 1].Jump;
+					kept[count - 1] = move;
+					core::Metrics::Count("world.portal.native.coalesced", 1);
+				} else {
+					kept[count++] = move;
+				}
+			}
+			clock.Pending = kept;
+			clock.Begin = 0;
+			clock.Count = count;
+		}
+
 		void WriteInputClocks(ByteWriter &writer, const void *values, size_t count) {
 			const auto *clocks = static_cast<const PlayerInputClock *>(values);
 			for (size_t index = 0; index < count; ++index) {
@@ -1834,6 +2090,9 @@ namespace engine::script {
 				writer.WriteDouble(clock.WorldStep);
 				writer.WriteUInt64(clock.AppliedInputTick);
 				writer.WriteUInt64(clock.LastQueuedInputTick);
+				writer.WriteUInt64(clock.Heard);
+				writer.WriteUInt64(clock.LeastWait);
+				writer.WriteUInt64(clock.FirstWait);
 				writer.WriteBool(clock.Native);
 				writer.WriteUInt32(static_cast<uint32_t>(clock.Count));
 				for (size_t offset = 0; offset < clock.Count; ++offset) {
@@ -1859,6 +2118,9 @@ namespace engine::script {
 				clock.WorldStep = reader.ReadDouble();
 				clock.AppliedInputTick = reader.ReadUInt64();
 				clock.LastQueuedInputTick = reader.ReadUInt64();
+				clock.Heard = reader.ReadUInt64();
+				clock.LeastWait = reader.ReadUInt64();
+				clock.FirstWait = reader.ReadUInt64();
 				clock.Native = StrictBool(reader);
 				clock.Count = reader.ReadUInt32();
 				if (clock.Count > MAXIMUM_NATIVE_INPUTS || !std::isfinite(clock.InputStep) ||
@@ -2240,7 +2502,11 @@ namespace engine::script {
 			decision.Body.Generation == 0 || decision.Baseline.empty() ||
 			assets::Hasher::Of(decision.Baseline) != decision.Receipt.Fence.BaselineHash)
 			return false;
-		if (decision.Body.Key.Low == std::numeric_limits<uint64_t>::max() ||
+		if (decision.Body.Key.Low == std::numeric_limits<uint64_t>::max()) return false;
+		// A body keeps the key of the world that named it first. Only a key of this
+		// world's own namespace could be given again.
+		const auto *names = store.Resource<scene::BodyIdentityAuthority>();
+		if (names != nullptr && names->Namespace == decision.Body.Key.High &&
 			!scene::ConfigureBodyIdentityAuthority(store, decision.Body.Key.High, decision.Body.Key.Low + 1))
 			return false;
 		for (const auto &record : state->Out)
@@ -2535,6 +2801,7 @@ namespace engine::script {
 				return false;
 			}
 			record.RetryAt = store.Time().Tick + RETRY_TICKS;
+			record.MoveSecondsAt = store.Time().Tick;
 			if (state->Out.size() == MAXIMUM_RECORDS) {
 				const auto old = std::find_if(state->Out.begin(), state->Out.end(), Retired);
 				state->Out.erase(old);
@@ -2834,7 +3101,10 @@ namespace engine::script {
 			}
 			const bool caughtUp = CatchUpForwardedMoves(store, record, step);
 			if (record.PendingMoves.empty()) {
-				if (caughtUp) AcknowledgeMove(store, *state, record);
+				if (caughtUp)
+					AcknowledgeMove(store, *state, record);
+				else
+					AllowCatchUp(store, record, step);
 				continue;
 			}
 			size_t consumed = 0;
@@ -2868,7 +3138,8 @@ namespace engine::script {
 						   ? (record.DestinationIncarnation == 0 ? MessageKind::Offer : MessageKind::Prepare)
 						   : (record.Receipt.Stage == PortalTransferStage::Prepared
 								  ? MessageKind::SealBaseline
-								  : MessageKind::Commit));
+								  : (record.DestinationIncarnation == 0 ? MessageKind::Offer
+																		: MessageKind::Commit)));
 			if (message.Kind == MessageKind::Offer || message.Kind == MessageKind::Prepare ||
 				message.Kind == MessageKind::SealBaseline)
 				message.Body = record.Body;
@@ -2889,11 +3160,13 @@ namespace engine::script {
 			message.Id = record.Receipt.Id;
 			message.DestinationIncarnation = record.DestinationIncarnation;
 			ByteWriter writer;
-			// New rows go out once as they come. Every retry period the oldest
-			// unacknowledged rows go again, which fills any gap a lost message left.
+			// New rows go out once as they come. Every retry period the next stretch of
+			// unacknowledged rows goes again, back to the oldest after the newest. An
+			// acknowledgement takes a round trip, so sending only the oldest stretch
+			// until it comes would move fewer rows than a fast client makes.
 			const bool retry = store.Time().Tick >= record.MoveRetryAt;
 			const uint64_t from =
-				retry ? record.AcknowledgedMove : std::max(record.AcknowledgedMove, record.SentMove);
+				std::max(record.AcknowledgedMove, retry ? record.ResentMove : record.SentMove);
 			if (retry) record.MoveRetryAt = store.Time().Tick + MOVE_RETRY_TICKS;
 			const auto first = std::lower_bound(
 				record.PendingMoves.begin(),
@@ -2906,6 +3179,7 @@ namespace engine::script {
 				first + std::min<std::ptrdiff_t>(record.PendingMoves.end() - first, MAXIMUM_MOVE_SEGMENT);
 			WriteMoveSegment(writer, std::span(first, last));
 			record.SentMove = std::max(record.SentMove, (last - 1)->Sequence);
+			if (retry) record.ResentMove = last == record.PendingMoves.end() ? 0 : (last - 1)->Sequence;
 			message.Body.assign(writer.Bytes().begin(), writer.Bytes().end());
 			Send(store, record.Receipt.DestinationWorld, message);
 		}
@@ -3023,7 +3297,22 @@ namespace engine::script {
 			it->Move.JumpSequence += jump;
 			it->Move.Direction = direction;
 			it->Move.InputTick = std::max(it->Move.InputTick, inputTick);
-			it->Move.StepSeconds = stepSeconds;
+			const auto now = store.Time().Tick;
+			it->MoveSeconds = std::min(
+				it->MoveSeconds + static_cast<double>(now - std::min(now, it->MoveSecondsAt)) *
+									  static_cast<double>(store.Time().Delta),
+				MAXIMUM_MOVE_SECONDS
+			);
+			it->MoveSecondsAt = now;
+			it->Move.StepSeconds = std::min(stepSeconds, MAXIMUM_PLAYER_INPUT_STEP);
+			// Whole or not at all: the step also sets the clock native input is timed
+			// by, and a part of one would set a wrong clock.
+			if (it->Move.StepSeconds > it->MoveSeconds) {
+				it->Move.StepSeconds = SPENT_STEP_SECONDS;
+				core::Metrics::Count("world.portal.move.overspent", 1);
+			} else {
+				it->MoveSeconds -= it->Move.StepSeconds;
+			}
 			it->PendingMoves.push_back(it->Move);
 			return true;
 		}
@@ -3072,15 +3361,38 @@ namespace engine::script {
 			offset >= static_cast<long double>(std::numeric_limits<uint64_t>::max() - clock->AnchorWorldTick))
 			return refuse("world.portal.native.refused.offset");
 		uint64_t due = std::max(now + 1, clock->AnchorWorldTick + static_cast<uint64_t>(offset));
-		// A corrupt or incompatible input clock cannot reserve an unbounded future.
+		// Taken, it would be the last input tick heard, and every honest move after it stale.
+		if (static_cast<long double>(due - now) * clock->WorldStep > NATIVE_LEAP_SECONDS)
+			return refuse("world.portal.native.refused.leap");
+		// The two clocks drift: a world that loses ticks on a busy machine falls behind
+		// a client that does not, so each move would wait longer than the last. A second
+		// of moves that all waited longer than those of the first shows it, and half of
+		// what was added is taken off. The first wait stays: it is how much sooner the
+		// client reaches this world than the forwarded moves did.
+		uint64_t sooner = 0;
+		clock->LeastWait = clock->Heard == 0 ? due - now : std::min(clock->LeastWait, due - now);
+		if (static_cast<double>(++clock->Heard) * clock->InputStep >= 1.0) {
+			if (clock->FirstWait == 0) clock->FirstWait = clock->LeastWait;
+			const uint64_t added = clock->LeastWait - std::min(clock->LeastWait, clock->FirstWait);
+			if (static_cast<double>(added) * clock->WorldStep > NATIVE_DRIFT_SECONDS)
+				sooner = (added + 1) / 2;
+			clock->Heard = 0;
+		}
+		// No input clock reserves more than a second of the future. A move past that
+		// plays next tick: refused, every later one would be too, and the body would
+		// walk on with the last it took. Forwarded input that lags the client's own
+		// clock at takeover ends here as well.
 		if (static_cast<long double>(due - now) * clock->WorldStep >
 			std::max(1.0L, static_cast<long double>(clock->WorldStep)) + 1e-6L) {
-			if (clock->Native) return refuse("world.portal.native.refused.horizon");
-			// Forwarded input can lag the authenticated client's clock at takeover.
-			// Re-anchor once, then keep the ordinary horizon for every native move.
-			clock->AnchorWorldTick = now;
+			sooner = due - now - 1;
+			clock->FirstWait = 1;
+		}
+		if (sooner != 0) {
+			due -= sooner;
+			PlaySooner(*clock, now, sooner);
+			clock->Heard = 0;
+			clock->AnchorWorldTick = due;
 			clock->AnchorInputTick = inputTick;
-			due = now + 1;
 			core::Metrics::Count("world.portal.native.reanchored", 1);
 		}
 		if (clock->Count != 0 &&

@@ -17,7 +17,9 @@
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Teams.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/characters/CharacterOutfits.hpp>
@@ -30,7 +32,9 @@
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -1055,6 +1059,44 @@ namespace engine::scene {
 			return property;
 		}
 
+		core::Name ProfileOn(const Store &store, Entity lighting) {
+			if (const auto *own = store.Resource<LocalRenderingProfile>(); own && own->Profile.IsValid())
+				return own->Profile;
+			const auto *settings = store.Get<RenderingProfileSettings>(lighting);
+			return settings == nullptr ? core::Name{} : settings->Profile;
+		}
+
+		// `Lighting.RenderingProfile`. Any name is kept: which frames exist is the
+		// drawing host's to know, and a server has none of them. A joined machine may pick
+		// its own, as a graphics menu does, which leaves the server's row alone.
+		PropertyDescriptor RenderingProfileProperty() {
+			PropertyDescriptor property;
+			property.Name = core::Name("RenderingProfile");
+			property.Type = PropertyType::Name;
+			property.Size = sizeof(core::Name);
+			property.Kind = PropertyKind::Computed;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<RenderingProfileSettings>()});
+			property.Writes = property.Reads;
+			property.ReplicaLocalWrite = true;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				*static_cast<core::Name *>(out) = ProfileOn(store, instance);
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const RenderingProfileSettings chosen{*static_cast<const core::Name *>(value)};
+				if (store.AdoptOnly()) {
+					store.SetResource(LocalRenderingProfile{chosen.Profile});
+					return true;
+				}
+				if (auto *settings = store.GetMutable<RenderingProfileSettings>(instance))
+					*settings = chosen;
+				else
+					store.Set(instance, chosen);
+				return true;
+			};
+			return property;
+		}
+
 		// **`Lighting`'s reach, and `SurfaceBouncesProperty`'s exact shape** -
 		// `scene::PostProcessing` is a resource for `ActiveCamera`'s reason,
 		// so `instance` is unread here too.
@@ -1106,7 +1148,7 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc TERRAIN_PROPERTY_DOCS[] = {
 			{"Seed", "Seed that makes two runs generate the same ground."},
 			{"Generator",
-			 "The height function by name, such as Flat, Hills or Ridges; unknown names give none."},
+			 "The height function by name, such as Flat, Hills, Ridges or Island; unknown names give none."},
 			{"Enabled", "Whether the world has generated terrain; off keeps the other settings."},
 			{"ChunkExtent", "Width of one chunk, in metres, at most 1024."},
 			{"VerticalExtent", "How far above and below the origin the ground may reach, in metres."},
@@ -1183,12 +1225,18 @@ namespace engine::scene {
 			{"ClockTime", "Time of day in hours, 0 to 24, which places the sun."},
 			{"GeographicLatitude", "Latitude the sun's arc is computed for, in degrees."},
 			{"RenderFeatureEnableMask",
-			 "Render feature bits the world requests; cameras and parts may override."},
-			{"RenderFeatureDisableMask", "Render feature bits the world refuses; these win over requests."},
+			 "Render feature bits the world requests; all are on unless something refuses them."},
+			{"RenderFeatureDisableMask",
+			 "Render feature bits the world is drawn without, unless a camera or a part requests them. A "
+			 "refusal beats a request of the same object. MotionVectors, RayTracing, OcclusionCulling and "
+			 "TwoSided are not used."},
 			{"PostProcessShader", "Shader that draws the final frame; empty uses the engine's tonemap."},
 			{"AmbientOcclusionQuality",
 			 "Full traces every pixel; Half traces a quarter and upsamples by depth."},
 			{"ScreenSpaceReflections", "Screen-space reflection quality: Off, Half or Full."},
+			{"RenderingProfile",
+			 "Frame this world is drawn with, such as Ray Traced Quality; empty uses the world's setting. "
+			 "A LocalScript sets it for its own player."},
 		};
 
 		ClassId RegisterServiceTree() {
@@ -1353,8 +1401,11 @@ namespace engine::scene {
 
 			Classes::Computed(workspace, WorkspaceTerrainProperty());
 
-			const ClassId terrain =
-				Classes::Register("Terrain", instance, std::array{ecs::Components::Of<Terrain>()});
+			const ClassId terrain = Classes::Register(
+				"Terrain",
+				instance,
+				std::array{ecs::Components::Of<Terrain>(), ecs::Components::Of<SmoothTerrain>()}
+			);
 			Classes::SetCreatable(terrain, false);
 			Classes::Property<&Terrain::Seed>(terrain, "Seed");
 			Classes::Property<&Terrain::Generator>(terrain, "Generator");
@@ -1372,7 +1423,8 @@ namespace engine::scene {
 				std::array{
 					ecs::Components::Of<EditableMesh>(),
 					ecs::Components::Of<EditableMeshFit>(),
-					ecs::Components::Of<TerrainChunk>()
+					ecs::Components::Of<TerrainChunk>(),
+					ecs::Components::Of<HostDerived>()
 				}
 			);
 			Classes::SetCreatable(terrainChunk, false);
@@ -1445,6 +1497,7 @@ namespace engine::scene {
 				LightingRenderFeatureMaskProperty<&RenderFeaturePolicy::Disable>("RenderFeatureDisableMask")
 			);
 			Classes::Computed(lighting, PostProcessShaderProperty());
+			Classes::Computed(lighting, RenderingProfileProperty());
 			ecs::EnumTable::Register("AmbientOcclusionQuality", AMBIENT_OCCLUSION_QUALITIES);
 			Classes::Computed(lighting, AmbientOcclusionQualityProperty());
 			ecs::EnumTable::Register("ScreenSpaceReflectionsQuality", SCREEN_SPACE_REFLECTION_QUALITIES);
@@ -1487,13 +1540,15 @@ namespace engine::scene {
 				  "RenderFeatureDisableMask",
 				  "PostProcessShader",
 				  "AmbientOcclusionQuality",
-				  "ScreenSpaceReflections"})
+				  "ScreenSpaceReflections",
+				  "RenderingProfile"})
 				TagProperty(lighting, property, "Rendering");
 			for (const std::string_view property :
 				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
 
 			RegisterLocalizationProperties(player);
+			RegisterSurfaceMaskProperties(Classes::Find(core::Name("BasePart")), terrain, workspace);
 			RegisterStreamingClasses(Classes::Find(core::Name("WorldStreamingService")));
 			RegisterVehicleClasses();
 			RegisterSeatClass();
@@ -1513,6 +1568,8 @@ namespace engine::scene {
 			Classes::Document(chatMember, CHAT_MEMBER_PROPERTY_DOCS);
 			Classes::Document(lighting, LIGHTING_PROPERTY_DOCS);
 			Classes::Document(soundService, SOUND_SERVICE_PROPERTY_DOCS);
+			// Appended to keep existing class ids.
+			RegisterTerrainClasses(instance, terrain);
 
 			return service;
 		}
@@ -1636,6 +1693,11 @@ namespace engine::scene {
 
 	Entity StarterPlayerOf(const Store &store) {
 		return ServiceOf(store, Classes::Find(core::Name("StarterPlayer")));
+	}
+
+	core::Name RenderingProfileOf(const Store &store) {
+		static const core::Name LIGHTING("Lighting");
+		return ProfileOn(store, ServiceOf(store, Classes::Find(LIGHTING)));
 	}
 
 	Entity SoundServiceOf(const Store &store) {
@@ -2334,6 +2396,9 @@ namespace engine::scene {
 			identity.UserId = userId;
 		} else if (settings != nullptr) {
 			identity.UserId = settings->NextUserId++;
+			// Each shard counts for itself, in numbers no other one gives.
+			if (const auto *shard = store.Resource<WorldShard>())
+				identity.UserId += static_cast<int64_t>(shard->Shard) << 40;
 		}
 		store.Set(player, identity);
 

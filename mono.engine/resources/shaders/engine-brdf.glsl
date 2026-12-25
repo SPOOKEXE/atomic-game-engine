@@ -14,7 +14,7 @@ float BrdfGgx(vec3 normal, vec3 view, vec3 toLight, float roughness) {
 }
 
 vec3 BrdfFresnel(vec3 view, vec3 toLight, vec3 reflectance) {
-	return FresnelSchlick(max(dot(normalize(view + toLight), view), 0.0), reflectance);
+	return FresnelWhiteEdge(max(dot(normalize(view + toLight), view), 0.0), reflectance);
 }
 
 // Lambert widened past the terminator by `wrap` (0 none, 1 half the sphere).

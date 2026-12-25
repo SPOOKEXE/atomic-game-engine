@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -26,6 +27,16 @@ namespace engine::replication {
 		// How much of a join may wait on the stream of a path whose window is
 		// still small: about one tick's offer.
 		constexpr uint64_t MINIMUM_BULK_BACKLOG = 64 * 1024;
+
+		// Input is repeated only while no more than this is in flight. BBR measures
+		// the round trip every five seconds, and for a fifth of a second it lets
+		// only a small window be in flight, four packets at the least. With more
+		// than that sent already, the inputs themselves would wait.
+		constexpr uint64_t REPEATS_IN_FLIGHT = 4 * net::Transport::MAXIMUM_DATAGRAM_BYTES;
+
+		// What a repeat leaves free of the window as it is now. Without it the
+		// repeats fill a small window, and the next tick's input waits.
+		constexpr uint64_t ROOM_FOR_INPUTS = net::Transport::MAXIMUM_DATAGRAM_BYTES;
 	}
 
 	QuicRoute QuicRouteFor(MessageKind kind) {
@@ -56,6 +67,10 @@ namespace engine::replication {
 			return {9, false};
 		case MessageKind::Disputed:
 			return {10, false};
+		case MessageKind::InputsAgain:
+			// Not beside `Input`: a stream would keep it behind the very loss
+			// it is there to fill.
+			return {11, false};
 		}
 		return {1, true};
 	}
@@ -66,6 +81,9 @@ namespace engine::replication {
 		// ahead of deltas while the snapshot takes turns with them.
 		net::quic::ConnectionSettings ConnectionSettingsOf(const QuicSessionSettings &settings) {
 			net::quic::ConnectionSettings connection = settings.Connection;
+			// The handshake ends between two versions of `PROTOCOL_VERSION`. Past it
+			// each end would drop every message of the other one, and say nothing.
+			connection.Tls.Protocol += '.' + std::to_string(PROTOCOL_VERSION);
 			connection.BulkChannels = static_cast<uint16_t>(
 				connection.BulkChannels | (1u << QuicRouteFor(MessageKind::SnapshotChunk).Channel)
 			);
@@ -156,6 +174,25 @@ namespace engine::replication {
 			return true;
 		}
 
+		// **An acknowledgement goes at once as a datagram, and the stream repeats
+		// the newest once the one before it is through.** Each one covers all before it, so a lost one is
+		// answered by the next. On the stream alone a lost one holds back all
+		// that follow it, and on a link that loses a quarter the server heard
+		// nothing for seconds and sent the whole world again.
+		if (*kind == MessageKind::Applied &&
+			Connection_->SendUnreliable(route.Channel, message, nowSeconds)) {
+			LatestApplied.assign(message.begin(), message.end());
+			StateApplied(nowSeconds);
+			Remaining -= size;
+			return true;
+		}
+
+		if (*kind == MessageKind::InputsAgain) {
+			const net::quic::Connection::Statistics link = Connection_->Stats();
+			const uint64_t flight = link.BytesInFlight + message.size();
+			if (flight > REPEATS_IN_FLIGHT || flight + ROOM_FOR_INPUTS > link.CongestionWindow) return false;
+		}
+
 		const bool taken = route.Reliable ? Connection_->Send(route.Channel, message, nowSeconds)
 										  : Connection_->SendUnreliable(route.Channel, message, nowSeconds);
 		if (taken) {
@@ -164,8 +201,15 @@ namespace engine::replication {
 		return taken;
 	}
 
+	void QuicSession::StateApplied(double nowSeconds) {
+		const uint8_t channel = QuicRouteFor(MessageKind::Applied).Channel;
+		if (LatestApplied.empty() || Connection_->QueuedBytes(channel) != 0) return;
+		if (Connection_->Send(channel, LatestApplied, nowSeconds)) LatestApplied.clear();
+	}
+
 	size_t QuicSession::Flush(double nowSeconds) {
 		ENGINE_PROFILE_CAT("QuicSession::Flush", core::ProfileCategory::Network);
+		StateApplied(nowSeconds);
 
 		while (!Waiting.empty() && Waiting.front().ReadyAtSeconds <= nowSeconds) {
 			const Delayed &next = Waiting.front();
@@ -180,6 +224,11 @@ namespace engine::replication {
 		}
 
 		return Connection_->Flush(nowSeconds);
+	}
+
+	size_t QuicSession::DroppedAtFlush() const {
+		// What a simulated delay held back is not what was sent last.
+		return SimulatedLatencySeconds > 0.0 ? 0 : Connection_->DroppedAtFlush();
 	}
 
 	bool QuicSession::Receive(std::span<const std::byte> datagram, double nowSeconds) {
@@ -209,7 +258,7 @@ namespace engine::replication {
 		// The transport's own timers are driven off the tick rather than off a
 		// thread, so a session that is not otherwise sending still has to be
 		// turned over or nothing retransmits and nothing times out.
-		Connection_->Flush(nowSeconds);
+		(void)Flush(nowSeconds);
 		Take();
 	}
 
@@ -227,6 +276,29 @@ namespace engine::replication {
 
 	float QuicSession::RoundTripMilliseconds() const {
 		return static_cast<float>(Connection_->Stats().RoundTripMilliseconds);
+	}
+
+	net::ConnectionStats QuicSession::LinkStats() const {
+		const net::quic::Connection::Statistics stats = Connection_->Stats();
+		net::ConnectionStats out;
+		out.BytesSent = stats.BytesSent;
+		out.BytesReceived = stats.BytesReceived;
+		out.PacketsSent = stats.Sent;
+		out.PacketsReceived = stats.Received;
+		out.PacketsRefused = stats.Refused;
+		// What ngtcp2 gives up on is what this end sent. It cannot see what never
+		// arrived from the far side, so `PacketsLost` stays zero.
+		out.SendsLost = stats.PacketsLost;
+		// A number somebody configured being enforced. The path refusing is
+		// `SendsOverAllowance`, and the two want different answers.
+		out.SendsOverBudget = stats.DatagramsRefused;
+		out.SendAllowanceBytes = static_cast<uint32_t>(SendAllowanceBytes());
+		out.RoundTripMilliseconds = static_cast<float>(stats.RoundTripMilliseconds);
+		out.RoundTripVarianceMilliseconds = static_cast<float>(stats.RoundTripVarianceMilliseconds);
+		if (stats.LeastRoundTripMilliseconds > 0.0)
+			out.QueueMilliseconds =
+				static_cast<float>(stats.RoundTripMilliseconds - stats.LeastRoundTripMilliseconds);
+		return out;
 	}
 
 	size_t QuicSession::SendAllowanceBytes() const {

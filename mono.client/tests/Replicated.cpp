@@ -364,6 +364,25 @@ TEST_CASE(
 	CHECK(store.Get<Transform>(root)->Frame.Position == authority.Position);
 }
 
+TEST_CASE("a client's own part in a joined world is read where it is drawn", "[client][replica][camera]") {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity part = replica.Spawn();
+	// As `Instance.new("Part")` makes it: with a last tick nobody writes here.
+	store.Set(part, engine::scene::PreviousTransform{});
+	store.GetMutable<Transform>(part)->Frame = CFrame(Vector3{8, 0, 0});
+	// Every world a client joins.
+	store.SetAdoptOnly(true);
+	for (const float alpha : {0.0f, 0.5f, 1.0f}) {
+		INFO("alpha " << alpha);
+		store.SetFrame(1.0f / 240.0f, alpha);
+		replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
+		CFrame frame;
+		REQUIRE(engine::scene::RenderFrameOf(store, part, frame));
+		CHECK(frame.Position.X == Approx(replica.Drawn()));
+	}
+}
+
 TEST_CASE("a character that is carried is not predicted until it is let go", "[client][prediction]") {
 	Replica replica;
 	auto &store = replica.World;
@@ -436,6 +455,41 @@ TEST_CASE("prediction correction shares one bounded body and drawn root", "[clie
 	client::ReconcileLocalPlayerPrediction(store, 5, {});
 	CHECK(client::PresentedPlayerPrediction(store)->Position.X == Approx(-.1f));
 	CHECK(store.Resource<client::LocalPlayerPrediction>()->CorrectionSeconds == 0);
+}
+
+TEST_CASE(
+	"a correction ends while each published pose is a rounding off", "[client][replication][prediction]"
+) {
+	Replica replica;
+	auto &store = replica.World;
+	const Entity root = replica.SpawnLocalCharacter();
+	constexpr float step = 1.f / 240;
+	constexpr float rounding = engine::scene::WIRE_POSITION_ERROR_METRES * .9f;
+	uint64_t tick = 0;
+	client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+
+	// A real misprediction is still taken, and drawn as a blend.
+	store.Set(root, Transform{CFrame(Vector3{0, 1, 0})});
+	client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+	const auto *prediction = store.Resource<client::LocalPlayerPrediction>();
+	REQUIRE(prediction->Frame.Position.Y == Approx(1));
+	REQUIRE(prediction->CorrectionSeconds > 0);
+
+	// The step of each tick lifts the character by what the pose was rounded.
+	for (int frame = 0; frame < 120; ++frame) {
+		store.ResourceMutable<client::LocalPlayerPrediction>()->Frame.Position.Y = 1 + rounding;
+		client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+		store.SetFrame(step, 0);
+		replica.Systems.RunPhases(store, Phase::PreRender, Phase::PreRender);
+	}
+	CHECK(prediction->CorrectionSeconds == 0);
+	CHECK(prediction->PositionCorrection == Vector3::Zero);
+	CHECK(prediction->Frame.Position.Y == Approx(1 + rounding));
+
+	// Past the rounding the published pose is right.
+	store.ResourceMutable<client::LocalPlayerPrediction>()->Frame.Position.Y = 1 + rounding * 1.3f;
+	client::ReconcileLocalPlayerPrediction(store, ++tick, {});
+	CHECK(prediction->Frame.Position.Y == Approx(1));
 }
 
 TEST_CASE("replica fallback keeps edited camera settings until a handoff", "[client][camera]") {
@@ -1527,11 +1581,18 @@ TEST_CASE(
 	native.Motion.Frame.Position.Y = 0;
 	native.Motion.Linear.Y = 0;
 	REQUIRE(client::AcceptNativePlayerMotion(arrived, native, 4));
-	const std::array<engine::replication::Input, 1> overflowDuration{
+	// A step no client has counts as the longest one an input may state.
+	const float longestStep = static_cast<float>(engine::script::MAXIMUM_PLAYER_INPUT_STEP);
+	const std::array<engine::replication::Input, 1> endlessDuration{
 		{{4, engine::game::EncodeMoveInput({{1, 0, 0}, false, std::numeric_limits<double>::max()})}}
 	};
-	CHECK_FALSE(client::ReconcileNativePlayerPrediction(arrived, overflowDuration, 3));
-	CHECK(arrived.Resource<client::NativePlayerPrediction>()->AppliedPoseTick == 54);
+	CHECK(client::ReconcileNativePlayerPrediction(arrived, endlessDuration, 3));
+	CHECK(arrived.Resource<client::NativePlayerPrediction>()->AppliedPoseTick == 56);
+	CHECK(
+		arrived.Resource<client::LocalPlayerPrediction>()->Frame.Position.X -
+			native.Motion.Frame.Position.X <=
+		16 * (longestStep + phaseOffset) + .01f
+	);
 	for (uint64_t tick = 103; tick <= 1127; ++tick)
 		recorded &= client::RecordPortalPredictionInput(store, tick, {{1, 0, 0}, false}, .01f);
 	REQUIRE(recorded);

@@ -1,4 +1,6 @@
 #include "BeamGeometry.hpp"
+#include "PlacementCuts.hpp"
+#include "RowReading.hpp"
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
@@ -6,6 +8,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Ribbon.hpp>
+#include <engine/effects/VisualEffects.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
@@ -21,6 +24,11 @@ namespace engine::effects {
 		using core::CFrame;
 		using core::Vector2;
 		using core::Vector3;
+
+		// The cuts of both ends of a trail, together.
+		uint32_t CutsOf(const ecs::Store &store, const Trail &trail) {
+			return effects::CutsOf(store, trail.Attachment0) + effects::CutsOf(store, trail.Attachment1);
+		}
 	}
 
 	// --- trails ---------------------------------------------------------------
@@ -48,8 +56,17 @@ namespace engine::effects {
 		for (const ecs::Entity entity : stale)
 			store.Set(entity, TrailHistory{});
 
+		const EffectRuns *const effects = store.Resource<EffectRuns>();
 		store.Query<const Trail, TrailHistory>().Without<scene::OutsideWorld>().Each(
-			[&store, delta, &recorded](ecs::Entity, const Trail &trail, TrailHistory &history) {
+			[&store, delta, &recorded, effects](
+				ecs::Entity entity, const Trail &trail, TrailHistory &history
+			) {
+				// No streak from the place a cut has left.
+				if (const uint32_t cuts = CutsOf(store, trail); history.Cuts != cuts) {
+					history.Recorded = 0;
+					history.Cuts = cuts;
+				}
+
 				// Ageing happens whether or not the trail is enabled, so a disabled
 				// trail fades out rather than freezing. That is the other half of
 				// "disabling does not clear": it stops recording and lets what is
@@ -71,7 +88,7 @@ namespace engine::effects {
 					history.Recorded--;
 				}
 
-				if (!trail.Enabled) {
+				if (!trail.Enabled && !(EffectLevel(effects, entity) > 0.0f)) {
 					return;
 				}
 
@@ -111,9 +128,14 @@ namespace engine::effects {
 			out.push_back(RibbonVertex{bottom, Vector2{along, 1.0f}, colour});
 		}
 
+		// @param recording Whether the trail still follows its attachments. Its
+		//                  newest point is where they are drawn then, not where
+		//                  the last tick recorded them.
 		void BuildTrail(
+			const ecs::Store &store,
 			const Trail &trail,
 			const TrailHistory &history,
+			bool recording,
 			const Vector3 &eye,
 			std::vector<RibbonVertex> &out
 		) {
@@ -133,8 +155,11 @@ namespace engine::effects {
 
 			for (uint32_t index = 0; index < history.Recorded; index++) {
 				const uint32_t at = (history.Head + index) % TRAIL_POINTS;
-				const Vector3 top = history.Top[at];
-				const Vector3 bottom = history.Bottom[at];
+				const bool newest = index == 0 && recording;
+				const Vector3 top =
+					newest ? scene::DrawnAttachment(store, trail.Attachment0).Position : history.Top[at];
+				const Vector3 bottom =
+					newest ? scene::DrawnAttachment(store, trail.Attachment1).Position : history.Bottom[at];
 				const Vector3 centre = (top + bottom) * 0.5f;
 
 				if (index + 1 < history.Recorded) {
@@ -219,16 +244,17 @@ namespace engine::effects {
 			std::vector<RibbonVertex> &out
 		) {
 			const ecs::Entity parent = store.ParentOf(instance);
-			const auto *transform = store.Get<scene::Transform>(parent);
+			CFrame drawn;
 			const auto *bounds = store.Get<scene::Bounds>(parent);
-			if (transform == nullptr || bounds == nullptr || image.Transparency >= 1.0f) {
+			if (bounds == nullptr || image.Transparency >= 1.0f ||
+				!scene::DrawnCarrier(store, parent, drawn)) {
 				return false;
 			}
 
 			const FaceBasis basis = BasisOf(image.Face, *bounds);
-			const Vector3 centre = transform->Frame.PointToWorldSpace(basis.Normal * basis.Depth);
-			const Vector3 right = transform->Frame.VectorToWorldSpace(basis.Right) * basis.HalfWidth;
-			const Vector3 up = transform->Frame.VectorToWorldSpace(basis.Up) * basis.HalfHeight;
+			const Vector3 centre = drawn.PointToWorldSpace(basis.Normal * basis.Depth);
+			const Vector3 right = drawn.VectorToWorldSpace(basis.Right) * basis.HalfWidth;
+			const Vector3 up = drawn.VectorToWorldSpace(basis.Up) * basis.HalfHeight;
 			const uint32_t colour = beam_geometry::PackRibbonRgba(image.Colour, 1.0f - image.Transparency);
 
 			out.push_back(RibbonVertex{centre - right + up, Vector2{u0, v0}, colour});
@@ -258,11 +284,13 @@ namespace engine::effects {
 		buffer->Vertices.clear();
 		buffer->Runs.clear();
 
+		const EffectRuns *const effects = store.Resource<EffectRuns>();
 		// Beams, trails, decals and textures in storage are not drawn; see
 		// `scene/WorldMembership.hpp`.
 		store.Query<const Beam>().Without<scene::OutsideWorld>().Each([&](ecs::Entity entity,
 																		  const Beam &beam) {
-			if (!beam.Enabled) {
+			const float level = beam.Enabled ? 1.0f : EffectLevel(effects, entity);
+			if (!(level > 0.0f)) {
 				return;
 			}
 
@@ -272,6 +300,12 @@ namespace engine::effects {
 				))
 				return;
 			if (beamCache == nullptr) uncachedRebuilt++;
+			if (level < 1.0f)
+				for (size_t at = first; at < buffer->Vertices.size(); ++at) {
+					uint32_t &colour = buffer->Vertices[at].Colour;
+					const float alpha = static_cast<float>(colour >> 24) * level;
+					colour = (colour & 0x00FFFFFFu) | (static_cast<uint32_t>(alpha + 0.5f) << 24);
+				}
 
 			RibbonRun run;
 			run.First = first;
@@ -294,7 +328,10 @@ namespace engine::effects {
 		store.Query<const Trail, const TrailHistory>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity entity, const Trail &trail, const TrailHistory &history) {
 				const auto first = static_cast<uint32_t>(buffer->Vertices.size());
-				BuildTrail(trail, history, eye, buffer->Vertices);
+				const bool recording = trail.Enabled || EffectLevel(effects, entity) > 0.0f;
+				// A cut since the last tick has nothing recorded behind it yet.
+				if (history.Cuts == CutsOf(store, trail))
+					BuildTrail(store, trail, history, recording, eye, buffer->Vertices);
 
 				RibbonRun run;
 				run.First = first;
@@ -461,35 +498,12 @@ namespace engine::effects {
 			}
 		}
 
-		void ReadRibbonGradient(core::ByteReader &reader, core::ColorSequence &sequence) {
-			sequence = core::ColorSequence{};
-			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count && !reader.Failed(); index++) {
-				const float time = reader.ReadFloat();
-				const float red = reader.ReadFloat();
-				const float green = reader.ReadFloat();
-				const float blue = reader.ReadFloat();
-				(void)sequence.Add(core::ColorKeypoint{time, core::Color3{red, green, blue}});
-			}
-		}
-
 		void WriteCurve(core::ByteWriter &writer, const core::NumberSequence &sequence) {
 			writer.WriteUInt32(sequence.Count);
 			for (uint32_t index = 0; index < sequence.Count; index++) {
 				writer.WriteFloat(sequence.Keypoints[index].Time);
 				writer.WriteFloat(sequence.Keypoints[index].Value);
 				writer.WriteFloat(sequence.Keypoints[index].Envelope);
-			}
-		}
-
-		void ReadCurve(core::ByteReader &reader, core::NumberSequence &sequence) {
-			sequence = core::NumberSequence{};
-			const uint32_t count = reader.ReadUInt32();
-			for (uint32_t index = 0; index < count && !reader.Failed(); index++) {
-				const float time = reader.ReadFloat();
-				const float value = reader.ReadFloat();
-				const float envelope = reader.ReadFloat();
-				(void)sequence.Add(core::NumberKeypoint{time, value, envelope});
 			}
 		}
 	}
@@ -540,18 +554,20 @@ namespace engine::effects {
 		auto *beams = static_cast<Beam *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Beam &beam = beams[index];
+			beam = {};
+			const NumberReader number{reader};
 			ReadRibbonEnds(reader, beam.Attachment0, beam.Attachment1);
-			ReadRibbonGradient(reader, beam.Colour);
-			ReadCurve(reader, beam.Transparency);
+			ReadGradient(reader, beam.Colour);
+			ReadSequence(reader, beam.Transparency);
 			beam.Texture = reader.ReadName();
 
-			beam.CurveSize0 = reader.ReadFloat();
-			beam.CurveSize1 = reader.ReadFloat();
-			beam.Width0 = reader.ReadFloat();
-			beam.Width1 = reader.ReadFloat();
-			beam.TextureSpeed = reader.ReadFloat();
-			beam.TextureLength = reader.ReadFloat();
-			beam.ZOffset = reader.ReadFloat();
+			number(beam.CurveSize0);
+			number(beam.CurveSize1);
+			number(beam.Width0);
+			number(beam.Width1);
+			number(beam.TextureSpeed);
+			number(beam.TextureLength);
+			number(beam.ZOffset);
 			beam.FaceCamera = reader.ReadBool();
 			beam.Additive = reader.ReadBool();
 			beam.Enabled = reader.ReadBool();
@@ -578,13 +594,15 @@ namespace engine::effects {
 		auto *trails = static_cast<Trail *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Trail &trail = trails[index];
+			trail = {};
+			const NumberReader number{reader};
 			ReadRibbonEnds(reader, trail.Attachment0, trail.Attachment1);
-			ReadRibbonGradient(reader, trail.Colour);
-			ReadCurve(reader, trail.Transparency);
+			ReadGradient(reader, trail.Colour);
+			ReadSequence(reader, trail.Transparency);
 			trail.Texture = reader.ReadName();
-			trail.Lifetime = reader.ReadFloat();
-			trail.MinimumAngle = reader.ReadFloat();
-			trail.TextureLength = reader.ReadFloat();
+			number(trail.Lifetime, 0.0f, 60.0f);
+			number(trail.MinimumAngle, 0.0f, 180.0f);
+			number(trail.TextureLength);
 			trail.Enabled = reader.ReadBool();
 			trail.Additive = reader.ReadBool();
 		}
@@ -608,11 +626,13 @@ namespace engine::effects {
 		auto *decals = static_cast<Decal *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Decal &decal = decals[index];
-			decal.Colour = core::Color3{reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+			decal = {};
+			const NumberReader number{reader};
+			ReadColour(reader, decal.Colour);
 			decal.Image = reader.ReadName();
-			decal.Transparency = reader.ReadFloat();
-			decal.ZIndex = reader.ReadInt32();
-			decal.Face = static_cast<scene::NormalId>(reader.ReadUInt8());
+			number(decal.Transparency, 0.0f, 1.0f);
+			decal.ZIndex = std::clamp(reader.ReadInt32(), 0, 10);
+			ReadOrdinal(reader, decal.Face, scene::NormalId::Front);
 		}
 	}
 
@@ -638,15 +658,17 @@ namespace engine::effects {
 		auto *textures = static_cast<Texture *>(destination);
 		for (size_t index = 0; index < count; index++) {
 			Texture &texture = textures[index];
-			texture.Colour = core::Color3{reader.ReadFloat(), reader.ReadFloat(), reader.ReadFloat()};
+			texture = {};
+			const NumberReader number{reader};
+			ReadColour(reader, texture.Colour);
 			texture.Image = reader.ReadName();
-			texture.Transparency = reader.ReadFloat();
-			texture.StudsPerTileU = reader.ReadFloat();
-			texture.StudsPerTileV = reader.ReadFloat();
-			texture.OffsetStudsU = reader.ReadFloat();
-			texture.OffsetStudsV = reader.ReadFloat();
-			texture.ZIndex = reader.ReadInt32();
-			texture.Face = static_cast<scene::NormalId>(reader.ReadUInt8());
+			number(texture.Transparency, 0.0f, 1.0f);
+			number(texture.StudsPerTileU, 0.001f, 100000.0f);
+			number(texture.StudsPerTileV, 0.001f, 100000.0f);
+			number(texture.OffsetStudsU);
+			number(texture.OffsetStudsV);
+			texture.ZIndex = std::clamp(reader.ReadInt32(), 0, 10);
+			ReadOrdinal(reader, texture.Face, scene::NormalId::Front);
 		}
 	}
 }

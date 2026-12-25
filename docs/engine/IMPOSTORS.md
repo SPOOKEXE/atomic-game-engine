@@ -1,0 +1,226 @@
+# Impostors
+
+An impostor is one flat square that looks, lights and turns like the mesh it
+stands for. A mesh far away is drawn as it once its simplest level would still
+have more triangles than its size on the screen is worth. It is the last step of
+the LOD ladder, after the four meshes.
+
+It works for the plants of a `FoliageField` and for every part with a static mesh,
+at any size, turn, stretch and tint, seen from any side.
+
+## Using it
+
+There is nothing to bake, save or ship.
+
+| What | When it ends in an impostor | Property |
+|---|---|---|
+| A plant | Always, past the last mesh of its species | `FoliageSpecies.ImpostorDistance` |
+| A part | Where automatic LOD is on for it | `AutoLodImpostorDistance`, on parts, models and folders |
+
+Both properties are read the same way. 0 works the distance out, a number above it
+is metres, and -1 never does it. A distance on a part works without automatic LOD
+too.
+
+Worked out, a mesh changes over when it is no wider on the screen than 48 pixels
+and than the square whose pixels are four for each triangle of its simplest level.
+So a crate of 156 triangles waits until it is 25 pixels wide.
+
+A part gets one by itself only when that saves a view 8,192 triangles, all parts
+that share the look together. With a distance of its own it gets one regardless.
+
+Studio's View menu has two switches under Viewport Diagnostics. `Tint Impostors`
+colours everything that is drawn as one. `Draw All As Impostors` shows every mesh
+that has one as it, from near, to look for faults.
+
+## In mirrors and doorways
+
+A mirror, a surface camera, a flat doorway and the pictures inside a wormhole's mouth
+choose by the same rule, each with its own eye and its own pixels. So one tree may be a
+mesh where you look at it and an impostor in a small mirror. They use the atlases the
+camera uses. One that only a mirror wants is asked for and kept like any other, and until
+it is there the mirror shows the simplest mesh.
+
+These pictures light a thing where they draw it, impostors with the same code as plants.
+What the plane of a mirror or a doorway cuts stays a mesh at any distance: an
+impostor knows only the side that faces the eye, which is the side that is cut away.
+
+A surface that shows only parts with some tag draws their meshes. A doorway to another
+world is a view of its own and works as the camera does.
+
+Rays never meet an impostor. A traced reflection shows parts as meshes and plants as
+[Large views](RENDERING_PRESETS.md#large-views) says.
+
+## Which meshes have none
+
+- **Thin, open shapes**: a bare tree, a lattice tower, a cable. When an atlas is
+  finished it is compared with its mesh from 16 directions it was not baked from.
+  The atlas is thrown away, and the simplest mesh is drawn at every distance, when
+  one of these is true:
+  - Over all views, the two outlines share less than 0.85 of their joined area.
+  - In any one view they share less than 0.78 of it.
+  - Where both cover the picture, their colours are more than 0.05 apart, out of 1.
+
+  Nobody lists such meshes, and a changed mesh is tried again. The debug log names
+  the numbers of every mesh that was tried. A plant that is refused may still
+  [cast its shade](#shade-alone) from its atlas.
+- Meshes of fewer than 24 triangles, which cost no more than a square.
+- Parts that glow, are transparent, are skinned or deformed, carry a surface of
+  another view, a shader of their own, a surface effect or a playing sheet of
+  pictures.
+
+## Shade alone
+
+In the sun's middle map a texel is about a metre, so a tree's shade there needs less
+than its picture does. A plant whose impostor is refused keeps its atlas for those maps
+when the shade is right:
+
+- Over all views, no more than 0.15 of the mesh's shade is missing or lies elsewhere,
+  counted in blocks of 4 by 4 pixels of the atlas.
+- In any one view, no more than 0.3 of it.
+
+The camera and the sun's near map draw its meshes as before. A birch is such a plant. A
+bare tree misses the first limit. A board as thin as paper misses the second: from most
+sides its shade is right, and from its edge it is a wall where there should be a line.
+
+There is no property for it. `ImpostorDistance` at -1 switches it off with the rest. The
+atlas is kept only while the middle or the far map draws the plant, and goes back 240
+frames after they stop, or when the species no longer casts shadows. It has a place among
+the same 16 as the others, and leaves it when something that can be shown wants one.
+Parts do not do this: a refused part casts its mesh or a coarse copy.
+
+## How it is made
+
+The first time something far wants one, the device draws the mesh from 256
+directions into one set of three images, one row of 16 views a frame. A mesh of more
+than 62,500 triangles gets fewer views a frame, so that no frame draws over a million
+triangles for it; one over a million draws one view a frame. A view is 64 pixels wide. The directions are the points of a square folded into an octahedron,
+so neighbours in the image are neighbours in angle and the whole sphere is covered.
+The images hold colour, normal and depth, and roughness, metalness and how open a
+place is to the sky.
+
+The mesh is squeezed into a cube first and the square is looked into in the same
+space, so one atlas serves every size and stretch. A tint is applied when it is
+drawn.
+
+Drawing finds the three views nearest to the eye's direction. Each says where its
+surface is along the pixel's own line of sight, the answers are averaged into one
+point, and that point is read in all three. The square writes the planes and the
+depth the mesh would have, so sun, lamps, fog, reflections, decals and picking treat
+both alike.
+
+A picture under a dozen pixels wide is read from one of the three alone, five reads in place
+of fifteen. Which one is drawn by lot from its place in the world, with their shares as the
+odds, so when the eye goes round a wood its trees turn one at a time and not all at once.
+
+While a mesh and its impostor change over, for the last 12 % of the distance, both
+are drawn and a pattern of pixels fades the impostor in.
+
+A bake starts again when the mesh or one of its textures changes. After a texture the
+old atlas stays in use and its views change over a row at a time. After another mesh the
+simplest level is drawn until the new one is done. Textures that are still arriving hold it
+back.
+
+## What it costs
+
+One atlas is 16 MiB of video memory, and there are at most 16 of them. When a
+seventeenth is wanted the one longest unused goes, but never one the frame draws,
+so a mesh without a place keeps its simplest level. While something is baked, 21
+MiB more are held, and given back 240 frames later.
+
+Measured by `mono.engine/render/tests/impostor/ImpostorCost.cpp`: `dev` preset with
+the renderer optimised (`-O2`), RTX 4090, 1920 by 1080, on a machine busy with other
+builds (load average 45). The same view is drawn without impostors and with them by turns, 180 frames each. Triangles
+and draws are exact. Times are the median, and the worst frame in brackets.
+
+| Camera view | without impostors | with them |
+|---|---|---|
+| **100,000 trees of one kind** | | |
+| Triangles | 67,342,572 | 1,231,720 |
+| Draws | 16 | 18 |
+| Plants, GPU | 6.13 ms (6.16) | 0.73 ms (0.75) |
+| The sun's near map, GPU | 0.28 ms (0.29) | 0.23 ms (0.24) |
+| The sun's middle map, GPU | 2.99 ms (3.21) | 0.30 ms (0.32) |
+| The sun's far map, GPU | 5.69 ms (5.71) | 0.11 ms (0.12) |
+| All passes, GPU | 15.2 ms (15.8) | 1.5 ms (1.8) |
+| Atlases | none | 16 MiB |
+| **10,000 parts of 20 meshes** | | |
+| Triangles | 6,681,564 | 335,450 |
+| Draws | 71 | 84 |
+| Camera passes, GPU | 2.23 ms (2.48) | 1.07 ms (2.54 at most) |
+| Camera passes, CPU | 0.55 ms | 0.29 ms |
+| The sun's middle map, GPU | 0.30 ms (0.33) | 0.35 ms (0.87) |
+| The sun's far map, GPU | 0.09 ms (0.10) | 0.16 ms (0.38) |
+| All passes, GPU | 3.13 ms (3.52) | 2.15 ms (4.49) |
+| Atlases | none | 256 MiB |
+
+The GPU's clock moves with its load. Compare the columns and not the numbers with other
+pages. In the shadow maps of the second scene the meshes cast coarse copies of themselves,
+which cost no more than impostors.
+
+In the second scene 7,027 of the parts are impostors, in 16 draws. Only 16 of its 20
+meshes can have an atlas at a time, so the others stay meshes, in the shadow too.
+
+**Shade alone**, for 100,000 birches whose simplest mesh has 624 triangles. The camera
+draws the same meshes in both columns, and the atlas is 15 MiB:
+
+| | Meshes cast | Impostors cast |
+|---|---|---|
+| From above: middle map, GPU | 2.61 ms (3.60) | 0.51 ms (0.53) |
+| From above: far map, GPU | 4.63 ms (4.68) | 0.12 ms (0.13) |
+| From above: all passes, GPU | 13.4 ms (14.6) | 5.8 ms (6.7) |
+| Inside the wood: middle map, GPU | 4.50 ms (5.40) | 0.90 ms (0.91) |
+| Inside the wood: far map, GPU | 4.62 ms (4.65) | 0.12 ms (0.12) |
+| Inside the wood: all passes, GPU | 12.7 ms (14.9) | 3.4 ms (5.8) |
+
+**One bake** of a tree with 8,986 triangles takes 19 frames, 124 ms when nothing waits
+between them. While it runs a frame takes 5.5 ms where it took 4.9 ms, and the worst frame
+18.5 ms where it was 16.5 ms. The bake itself is 0.08 ms on the GPU (0.68) and 0.09 ms on
+the CPU. The first bake after a start is no slower: its longest frame was 14.6 ms.
+
+A mesh of a million triangles takes 293 frames of 0.25 ms on the GPU (0.32). When a frame
+drew 16 views of any mesh it was 19 frames of 3.97 ms. Its two million vertices are read
+first, 100,000 a frame.
+
+**From how many triangles it pays**, counted in the simplest level, with ten thousand on
+the screen and the time of the camera passes on the GPU:
+
+| Triangles | Where it changes over: mesh, impostor | Three times as far: mesh, impostor |
+|---|---|---|
+| 24 | 0.13 ms, 0.14 ms | 0.10 ms, 0.02 ms |
+| 100 | 0.29 ms, 0.56 ms | 0.17 ms, 0.06 ms |
+| 196 | 0.64 ms, 0.78 ms | 0.32 ms, 0.14 ms |
+| 288 | 0.76 ms, 0.72 ms | 0.51 ms, 0.21 ms |
+| 784 | 1.59 ms, 0.59 ms | 1.05 ms, 0.27 ms |
+| 3,192 | 4.26 ms, 0.59 ms | 2.68 ms, 0.28 ms |
+
+So an impostor pays at once from about 300 triangles. Below that the mesh is as cheap or
+cheaper where they change over, by up to 0.03 ms a thousand, and the impostor is cheaper
+further out. For a mesh that is already coarse the gain is small, and `-1` keeps the
+place in memory for another.
+
+## What is not there
+
+- The light and dark between leaves is softer than the mesh's. At 48 pixels a
+  leafy tree keeps about half of the contrast its mesh has inside a block of 4 by 4
+  pixels, a plain ring 0.7 to 0.9 of it. Mixing three views is the smaller part of
+  that: the nearest view alone brings half up to 0.57, but it lets a crate crawl 1.7
+  times as much as its mesh when one turns past it. Giving that view more weight does
+  the same, so the plain mix stays.
+- The sun's near map and the shadows of lamps draw the mesh.
+- A plant whose impostor is refused casts its simplest mesh into the sun's middle and far
+  maps until its atlas is there, and always when even its shade would be wrong.
+- A part casts its impostor into the sun's middle and far maps once the camera has an
+  atlas for its look. Until then it casts its mesh, or a coarse copy of a heavy one.
+- Leaves do not flutter in an impostor. The plant still leans.
+- A pipeline without the `impostors` node, and one whose scene pass is the
+  `forward` node, draws meshes only.
+- Anything the mesh does not show from outside, such as a room seen through a
+  window, flattens onto the nearest surface.
+
+## From C++
+
+`scene/lod/LevelOfDetail.hpp` has the rule: `ImpostorPixels`, `ImpostorDistance`
+and `ImpostorShare`. In the renderer `ImpostorLibrary` bakes, checks and holds
+atlases for anyone who can draw a mesh, `PartImpostors` chooses the parts and
+`FoliageDevice` the plants.
+[The plan](../system-plans/impostors.md) has the reasons and what was tried.

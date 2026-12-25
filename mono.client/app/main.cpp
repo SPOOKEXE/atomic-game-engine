@@ -4,6 +4,7 @@
 
 #include <engine/assets/ContentPolicy.hpp>
 #include <engine/assets/LocalStore.hpp>
+#include <engine/control/DeviceBridge.hpp>
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
@@ -13,6 +14,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
@@ -94,6 +96,11 @@ int main(int argc, char **argv) {
 		"N",
 		"GPU bytes in MiB for streamed texture mips. Default 384; 0 keeps every texture fully resident"
 	);
+	arguments.Value(
+		"texture-anisotropy",
+		"N",
+		"Texture reads along a surface seen at a low angle, 1 to 16. Default 4; 1 is plain filtering"
+	);
 	arguments.Flag("headless", "Run with no window (needs --frames except for --data-factory)");
 	arguments.Flag(
 		"data-factory",
@@ -119,6 +126,16 @@ int main(int argc, char **argv) {
 		"Listen for Model Context Protocol on 127.0.0.1:PORT (conventionally " +
 			std::to_string(engine::control::DEFAULT_CLIENT_PORT) + ")"
 	);
+	arguments.Value(
+		"device-bridge",
+		"PORT",
+		"Let programs on this machine feed virtual devices through 127.0.0.1:PORT (conventionally " +
+			std::to_string(engine::control::DEFAULT_DEVICE_BRIDGE_PORT) + ")"
+	);
+	arguments.Value(
+		"device-bridge-token", "FILE", "Where the device bridge's token is (default: a private one)"
+	);
+	arguments.Flag("no-script-input", "Refuse input made by AutomationService scripts until F11 allows it");
 	arguments.Flag(
 		"force-serial-compute",
 		"Run every parallel dispatch on one thread, so the frame graph keeps every span"
@@ -146,12 +163,25 @@ int main(int argc, char **argv) {
 	arguments.Flag("landscape", "Hold --device sideways");
 	arguments.Value("interface-scale", "FACTOR", "Screen interface scale (default 1.0)");
 	arguments.Value("text-scale", "FACTOR", "Screen text accessibility scale (default 1.0)");
+	arguments.Value(
+		"input-profiles",
+		"DIR",
+		"Folder of this person's own controls, or none (default: input beside the content store, and none "
+		"with --headless, --frames or --profile-seconds)"
+	);
 	arguments.Value("profiler-tab", "NAME", "frame, categories, systems, counters or heap");
 
 	arguments.Value("script", "PATH", "Luau script to run at startup (v0.6)");
 	arguments.Value("game", "PATH", "Game or world file to play single-player (.agame or .aworld)");
 	arguments.Value(
-		"render-pipeline", "FILE", "Pipeline document for every demo world; incompatible with --game"
+		"render-pipeline",
+		"FILE",
+		"Pipeline document, or the name of a built-in frame, for every demo world; incompatible with --game"
+	);
+	arguments.Value(
+		"rendering-profile",
+		"NAME",
+		"Draw every world with this profile: one of the game's or a built-in, such as \"Raster Upscaled\""
 	);
 	arguments.Value("enable-profiler", "SECONDS", "Wait for a Tracy profiler before starting");
 	arguments.Value("profile-seconds", "SECONDS", "Run for this long, then exit");
@@ -167,6 +197,8 @@ int main(int argc, char **argv) {
 		"SECONDS",
 		"Also write a numbered frame-graph snapshot every SECONDS, each covering only its interval"
 	);
+	arguments.Value("profile-folded", "PATH", "Write folded frame-graph stacks when the run ends");
+	arguments.Value("profile-folded-from", "FRAME", "Leave the frames before this one out of profile-folded");
 	arguments.Value(
 		"heap-report", "PATH", "Write a heap profile when the run ends, and sample while running"
 	);
@@ -209,6 +241,7 @@ int main(int argc, char **argv) {
 		"HOST",
 		"Permit a server-named content origin on this host. Repeatable; empty allows any"
 	);
+	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("content-cache", "DIR", "Keep verified content here between runs");
 	arguments.Value("publisher-key", "HEX", "64 hex characters - the key whose manifests this client trusts");
 	arguments.Value("sound", "PATH", "Play this .wav or .mp3 on a loop - proves audio runs in-game");
@@ -299,6 +332,10 @@ int main(int argc, char **argv) {
 	options.Height = static_cast<int>(arguments.GetInteger("height", options.Height));
 	if (auto device = arguments.Get("device")) options.Device = *device;
 	options.DeviceLandscape = arguments.Has("landscape");
+	if (std::string error; !engine::net::ReadConditionOptions(arguments, options.Network, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	options.InterfaceScale =
 		static_cast<float>(arguments.GetNumber("interface-scale", options.InterfaceScale));
 	options.TextScale = static_cast<float>(arguments.GetNumber("text-scale", options.TextScale));
@@ -312,12 +349,21 @@ int main(int argc, char **argv) {
 	options.EnablePostProcessing = options.EnablePostProcessing && !arguments.Has("disable-post-processing");
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	options.DataFactory = arguments.Has("data-factory");
+	options.AllowScriptInput = !arguments.Has("no-script-input");
 	if (auto locale = arguments.Get("locale")) {
 		options.Locale = engine::core::NormalizeLocale(*locale);
 		if (options.Locale.empty()) {
 			std::fprintf(stderr, "--locale must be a locale tag such as fr or pt-BR.\n");
 			return 2;
 		}
+	}
+	// A run without a window, or of a set length, has nobody to change a control and
+	// must play the same on every machine.
+	if (auto profiles = arguments.Get("input-profiles")) {
+		if (*profiles != "none") options.InputProfiles = *profiles;
+	} else if (!arguments.Has("headless") && !arguments.Has("data-factory") && !arguments.Has("frames") &&
+			   !arguments.Has("profile-seconds")) {
+		options.InputProfiles = engine::assets::DefaultLocalPaths().Root.parent_path() / "input";
 	}
 	if (auto world = arguments.Get("presentation-world")) options.PresentationWorld = *world;
 	if (arguments.Has("presentation-session")) {
@@ -332,6 +378,14 @@ int main(int argc, char **argv) {
 		options.ControlPort =
 			static_cast<int>(arguments.GetInteger("mcp-port", engine::control::DEFAULT_CLIENT_PORT));
 	}
+	if (arguments.Has("device-bridge")) {
+		options.DeviceBridgePort = static_cast<int>(arguments.GetInteger("device-bridge", -1));
+		if (options.DeviceBridgePort < 0 || options.DeviceBridgePort > 65535) {
+			std::fprintf(stderr, "--device-bridge must be a port from 0 to 65535.\n");
+			return 2;
+		}
+	}
+	if (auto token = arguments.Get("device-bridge-token")) options.DeviceBridgeToken = *token;
 	options.SurfaceBounces =
 		static_cast<int>(arguments.GetInteger("surface-bounces", options.SurfaceBounces));
 
@@ -365,6 +419,14 @@ int main(int argc, char **argv) {
 			}
 			options.TextureStreamingBytes = *streaming;
 		}
+	}
+	if (arguments.Has("texture-anisotropy")) {
+		const int64_t places = arguments.GetInteger("texture-anisotropy", 0);
+		if (places < 1 || places > 16) {
+			std::fprintf(stderr, "--texture-anisotropy must be from 1 to 16.\n");
+			return 2;
+		}
+		options.TextureAnisotropy = static_cast<uint32_t>(places);
 	}
 	options.Headless = arguments.Has("headless");
 
@@ -402,6 +464,10 @@ int main(int argc, char **argv) {
 		std::fprintf(stderr, "--profile-snapshot-interval needs a positive number and --profile-snapshot\n");
 		return 2;
 	}
+	if (auto folded = arguments.Get("profile-folded")) {
+		options.ProfileFolded = std::filesystem::path(*folded);
+	}
+	options.ProfileFoldedFrom = arguments.GetInteger("profile-folded-from", 0);
 	if (auto report = arguments.Get("heap-report")) {
 		options.HeapReport = std::filesystem::path(*report);
 	}
@@ -469,6 +535,9 @@ int main(int argc, char **argv) {
 	}
 	if (auto pipeline = arguments.Get("render-pipeline")) {
 		options.RenderPipelineFile = std::filesystem::path(*pipeline);
+	}
+	if (auto profile = arguments.Get("rendering-profile")) {
+		options.RenderingProfile = std::string(*profile);
 	}
 	if (auto assets = arguments.Get("override-assets-directory")) {
 		options.AssetsDirectory = std::filesystem::path(*assets);

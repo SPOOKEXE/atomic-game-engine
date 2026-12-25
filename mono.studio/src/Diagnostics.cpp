@@ -23,11 +23,13 @@
 #include "ProfilerFlame.hpp"
 #include "SimulationInspection.hpp"
 
+#include <engine/assets/LocalStore.hpp>
 #include <engine/core/Clock.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/core/HeapProfile.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
@@ -68,6 +70,38 @@ namespace studio {
 			}
 			return {.Value = duration, .Precision = 3, .Unit = "ms"};
 		}
+	}
+
+	engine::core::FrameStatistic RecentStatisticOf(DiagnosticAggregation mode) {
+		switch (mode) {
+		case DiagnosticAggregation::RecentMedian:
+			return engine::core::FrameStatistic::Median;
+		case DiagnosticAggregation::RecentNinetieth:
+			return engine::core::FrameStatistic::Ninetieth;
+		case DiagnosticAggregation::RecentMaximum:
+			return engine::core::FrameStatistic::Maximum;
+		case DiagnosticAggregation::Latest:
+		case DiagnosticAggregation::Average:
+		case DiagnosticAggregation::Maximum:
+		case DiagnosticAggregation::Minimum:
+			break;
+		}
+		return engine::core::FrameStatistic::Raw;
+	}
+
+	DiagnosticAggregation ModeShowing(engine::core::FrameStatistic statistic) {
+		switch (statistic) {
+		case engine::core::FrameStatistic::Median:
+			return DiagnosticAggregation::RecentMedian;
+		case engine::core::FrameStatistic::Ninetieth:
+			return DiagnosticAggregation::RecentNinetieth;
+		case engine::core::FrameStatistic::Maximum:
+			return DiagnosticAggregation::RecentMaximum;
+		case engine::core::FrameStatistic::Raw:
+		case engine::core::FrameStatistic::Count:
+			break;
+		}
+		return DiagnosticAggregation::Latest;
 	}
 
 	bool ShouldReplaceDiagnosticSnapshot(
@@ -1226,6 +1260,91 @@ namespace studio {
 		DrawFrameGraphPanel(true);
 	}
 
+	void Editor::SetFrameGraphMode(bool gpu, DiagnosticAggregation mode) {
+		FrameGraphView &view = gpu ? GpuFrameGraphState : FrameGraphState;
+		view.Mode = mode;
+		// A running graph shows the mode with its next reading. A paused one still
+		// has its last ten frames, and an interval's average, max or min needs
+		// frames it no longer has.
+		const bool kept = mode == DiagnosticAggregation::Latest ||
+						  RecentStatisticOf(mode) != engine::core::FrameStatistic::Raw;
+		if (view.Paused && kept && view.Sampler && view.Sampler->ReadRecent(RecentStatisticOf(mode), view))
+			view.DisplayDirty = true;
+	}
+
+	void Editor::FrameGraphKeys(bool gpu) {
+		// Elsewhere Q and E fly the camera or are typed.
+		if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || ImGui::GetIO().WantTextInput) return;
+		const int step = (ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1 : 0) -
+						 (ImGui::IsKeyPressed(ImGuiKey_Q, false) ? 1 : 0);
+		if (step != 0) {
+			const auto shown = RecentStatisticOf((gpu ? GpuFrameGraphState : FrameGraphState).Mode);
+			SetFrameGraphMode(gpu, ModeShowing(engine::core::StepFrameStatistic(shown, step)));
+		}
+		if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) SaveFrameReport();
+	}
+
+	void Editor::SampleFrameRows() {
+		const bool running = (FrameGraphVisible && !FrameGraphState.Paused) ||
+							 (GpuFrameGraphVisible && GpuFrameGraphEnabled && !GpuFrameGraphState.Paused);
+		if (!running) {
+			// A pause keeps its rows beside its frames. A closed panel keeps none.
+			if (!FrameGraphVisible && !GpuFrameGraphVisible) {
+				ReportSystems.Clear();
+				ReportCounters.Clear();
+				ReportHeap.Clear();
+			}
+			return;
+		}
+		std::vector<engine::core::FrameRow> systems;
+		if (const WorldId world = ViewportWorld(FocusedViewport); world.IsValid()) {
+			Universe->Enter(world, [&systems](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
+				for (const auto &timing : scheduler.Timings())
+					systems.push_back(
+						{.Name = std::string(timing.Name), .Value = timing.Milliseconds, .IsTime = true}
+					);
+			});
+		}
+		ReportSystems.Add(std::move(systems));
+		// Nothing drains the counters in the editor.
+		ReportCounters.AddTotals(engine::core::Metrics::Counters());
+	}
+
+	void Editor::SaveFrameReport() {
+		const auto framesOf = [](const FrameGraphView &view) {
+			return view.Sampler ? view.Sampler->CopyRecent() : engine::core::FrameWindow{};
+		};
+		const engine::core::FrameWindow frames = framesOf(FrameGraphState);
+		const engine::core::FrameWindow device = framesOf(GpuFrameGraphState);
+		const std::filesystem::path path = engine::core::NextFrameReportPath(
+			engine::assets::ProfileDirectory(), "studio", std::chrono::system_clock::now()
+		);
+		std::string failure;
+		const bool saved = engine::core::WriteFrameReport(
+			path,
+			{.Program = "studio",
+			 .Frames = frames.Frames() > 0 ? &frames : nullptr,
+			 .Gpu = device.Frames() > 0 ? &device : nullptr,
+			 .Systems = &ReportSystems,
+			 .Counters = &ReportCounters,
+			 .Heap = engine::core::HeapProfile::IsCompiledIn() ? &ReportHeap : nullptr},
+			failure
+		);
+		if (saved) {
+			ENGINE_INFO(
+				"frame report of {} CPU and {} GPU frame(s) written to {}",
+				frames.Frames(),
+				device.Frames(),
+				path.string()
+			);
+			FrameReportNote = "saved " + path.string();
+		} else {
+			ENGINE_ERROR("frame report not saved: {}", failure);
+			FrameReportNote = failure;
+		}
+		FrameReportNoteUntil = ImGui::GetTime() + 6.0;
+	}
+
 	// The CPU and GPU frame graphs share every control: the update interval,
 	// latest/average/max/min, pause, the flame graph and the table. Only where
 	// a frame's spans come from differs. The CPU panel reads `FrameGraph`; the
@@ -1679,6 +1798,7 @@ namespace studio {
 			}
 		}
 
+		FrameGraphKeys(gpu);
 		if (view.DisplayDirty) {
 			ENGINE_PROFILE_CAT("frame graph layout", engine::core::ProfileCategory::Engine);
 			BuildFrameGraphDisplay(view);
@@ -1874,29 +1994,49 @@ namespace studio {
 
 			ImGui::SameLine();
 
-			// **Disabled at "every frame", because there is no interval to select
-			// from.** Greyed rather than hidden: a control that disappears when a
-			// neighbouring one changes is a control nobody finds again.
-			ImGui::BeginDisabled(interval <= 0.0f);
 			ImGui::SetNextItemWidth(engine::ui::Scaled(92.0f));
-			constexpr std::array<const char *, 4> MODE_NAMES{"latest", "average", "max", "min"};
+			constexpr std::array<const char *, 7> MODE_NAMES{
+				"latest", "average", "max", "min", "q50 of 10", "q90 of 10", "max of 10"
+			};
+			// Average, max and min choose from an interval, and "every frame" has
+			// none: they are greyed there and act as the latest frame.
+			const auto needsInterval = [](size_t index) {
+				return index >= static_cast<size_t>(DiagnosticAggregation::Average) &&
+					   index <= static_cast<size_t>(DiagnosticAggregation::Minimum);
+			};
 			const auto mode = static_cast<size_t>(view.Mode);
-			if (ImGui::BeginCombo("mode", MODE_NAMES[mode])) {
+			const bool idle = interval <= 0.0f && needsInterval(mode);
+			if (ImGui::BeginCombo("mode", MODE_NAMES[idle ? 0 : mode])) {
 				for (size_t index = 0; index < MODE_NAMES.size(); index++) {
-					if (ImGui::Selectable(MODE_NAMES[index], index == mode)) {
-						view.Mode = static_cast<DiagnosticAggregation>(index);
-					}
+					ImGui::BeginDisabled(interval <= 0.0f && needsInterval(index));
+					if (ImGui::Selectable(MODE_NAMES[index], index == mode))
+						SetFrameGraphMode(gpu, static_cast<DiagnosticAggregation>(index));
+					ImGui::EndDisabled();
 				}
 				ImGui::EndCombo();
 			}
-			ImGui::EndDisabled();
 
 			if (ImGui::IsItemHovered()) {
 				ImGui::SetTooltip(
 					"Latest takes the current frame. Average builds a structural mean.\n"
-					"Max and Min select one complete frame by total frame time, preserving\n"
-					"the actual hierarchy instead of combining unrelated bars."
+					"Max and Min select one complete frame of the interval by total frame\n"
+					"time, preserving the actual hierarchy.\n"
+					"q50, q90 and max of 10 pick each figure on its own from the last ten\n"
+					"frames. Q and E step through latest and these three."
 				);
+			}
+
+			ImGui::SameLine();
+			if (ImGui::Button("Save report")) SaveFrameReport();
+			if (ImGui::IsItemHovered()) {
+				ImGui::SetTooltip(
+					"F1. Writes latest, q50, q90 and max of the last ten frames to one\n"
+					"Markdown file: both graphs, categories, systems, counters and heap."
+				);
+			}
+			if (ImGui::GetTime() < FrameReportNoteUntil) {
+				ImGui::SameLine();
+				ImGui::TextUnformatted(FrameReportNote.c_str());
 			}
 
 			if (view.Paused) {
@@ -2193,9 +2333,10 @@ namespace studio {
 			const uint32_t gpuRowCount = flame.GpuRows;
 			const float gpuMaximumMilliseconds = flame.GpuMaximumMilliseconds;
 			const uint32_t gpuMaximumSamples = flame.GpuMaximumSamples;
-			const bool hasAverageOverlap = view.Mode == DiagnosticAggregation::Average && flame.HasOverlap;
-			if (hasAverageOverlap) {
-				ImGui::TextDisabled("overlap in a structural mean does not prove parallel CPU work");
+			const bool merged = view.Mode == DiagnosticAggregation::Average ||
+								RecentStatisticOf(view.Mode) != engine::core::FrameStatistic::Raw;
+			if (merged && flame.HasOverlap) {
+				ImGui::TextDisabled("overlap in figures of several frames does not prove parallel CPU work");
 			}
 			// A focused CPU root spans the whole width, so its children can be read.
 			const bool zoomed = focused && !visibleSpans.empty() &&
@@ -2998,7 +3139,15 @@ namespace studio {
 
 	void Editor::SampleHeaps() {
 		// The allocator's own sampler; a no-op unless its sampling is on.
-		(void)engine::core::HeapProfile::SampleIfDue();
+		const bool graphs = FrameGraphVisible || GpuFrameGraphVisible;
+		if (engine::core::HeapProfile::SampleIfDue() && graphs && !FrameGraphState.Paused) {
+			constexpr int64_t TREE_FLOOR = 16 * 1024;
+			ReportHeap.Add(
+				{engine::core::HeapProfile::Totals(),
+				 engine::render::HeapFiguresOf(Renderer.MemoryStatistics()),
+				 engine::core::HeapProfile::TreeRows(TREE_FLOOR)}
+			);
+		}
 
 		constexpr size_t RETAINED = 600;
 		const auto keep = [](std::vector<float> &plot) {

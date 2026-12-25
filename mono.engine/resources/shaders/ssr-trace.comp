@@ -57,6 +57,12 @@ vec2 ScreenUv(vec3 world) {
 	return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 }
 
+// What is linear across the screen: reciprocal depth through one eye, depth itself
+// where the rays are parallel. Its own inverse.
+float Across(bool parallel, float value) {
+	return parallel ? value : 1.0 / value;
+}
+
 vec3 Environment(vec3 direction) {
 	if (trace.Options.z < 0.5) return vec3(0.0);
 	// The sky pass's equirect lookup.
@@ -84,21 +90,23 @@ void main() {
 		return;
 	}
 	vec3 normal = normalize(packed.xyz * 2.0 - 1.0);
-	vec3 world = WorldAtLinearDepth(trace.InverseViewProjection, trace.CameraDepth, uv, depth);
+	vec3 world = WorldAtLinearDepth(
+		trace.InverseViewProjection, trace.CameraDepth, LensMiddle(trace.ViewProjection), uv, depth
+	);
 	vec3 view = normalize(world - trace.Eye.xyz);
 	vec3 ray = reflect(view, normal);
 
-	// The segment in screen space, interpolating reciprocal depth, which is
-	// linear across the screen. It ends at the near plane or far enough to
-	// cross the view.
+	// The segment in screen space, interpolating what is linear across it. It ends
+	// at the near plane or far enough to cross the view.
+	bool parallel = ParallelRays(trace.InverseViewProjection);
 	float reach = max(depth, 4.0) * 2.0;
 	float along = dot(trace.CameraDepth.xyz, ray);
 	if (along < 0.0) reach = min(reach, (depth - trace.Options.w * 2.0) / -along);
 	vec3 end = world + ray * reach;
 	vec2 start = uv;
 	vec2 finish = ScreenUv(end);
-	float startInverse = 1.0 / depth;
-	float finishInverse = 1.0 / max(AxialDepth(end), trace.Options.w);
+	float startAcross = Across(parallel, depth);
+	float finishAcross = Across(parallel, max(AxialDepth(end), trace.Options.w));
 	// Clip to the screen, so the walk never leaves the pyramid.
 	vec2 span = finish - start;
 	float limit = 1.0;
@@ -128,8 +136,8 @@ void main() {
 			span.y > 0.0 ? (high.y - start.y) / span.y : span.y < 0.0 ? (low.y - start.y) / span.y : 1e9
 		);
 		float exit = min(min(exits.x, exits.y), limit) + 0.02 * texel;
-		float entering = 1.0 / mix(startInverse, finishInverse, t);
-		float leaving = 1.0 / mix(startInverse, finishInverse, min(exit, 1.0));
+		float entering = Across(parallel, mix(startAcross, finishAcross, t));
+		float leaving = Across(parallel, mix(startAcross, finishAcross, min(exit, 1.0)));
 		float closest = min(entering, leaving), farthest = max(entering, leaving);
 		float surface = texelFetch(nearestDepth, ivec2(cell), level).r;
 		if (farthest < surface) {
@@ -142,8 +150,10 @@ void main() {
 			// Its depths across the texel meet the surface's thin shell.
 			float thickness = trace.Options.y * surface + 0.05;
 			if (closest <= surface + thickness) {
-				// Where reciprocal depth meets the surface, inside this texel.
-				float crossing = (1.0 / surface - startInverse) / (finishInverse - startInverse);
+				// Where it meets the surface, inside this texel.
+				// A ray that runs level with the screen has no such place: it is on it all the way.
+				float change = finishAcross - startAcross;
+				float crossing = abs(change) > 1e-6 ? (Across(parallel, surface) - startAcross) / change : t;
 				hitT = clamp(crossing, t, exit);
 				hit = true;
 				break;

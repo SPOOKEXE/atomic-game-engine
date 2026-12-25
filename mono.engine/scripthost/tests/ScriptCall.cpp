@@ -31,6 +31,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Audio.hpp>
+#include <engine/scene/Constraints.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -2625,9 +2626,16 @@ TEST_CASE(
 		const auto source =
 			Let(language, "camera", "Instance.new('Camera')") +
 			"camera.Name = 'CutCamera'\ncamera.Parent = workspace\n" +
+			Let(language, "ship", "Instance.new('Model')") +
+			"ship.Name = 'CutShip'\nship.Parent = workspace\n" +
+			Let(language, "hull", "Instance.new('Part')") + "hull.Name = 'Hull'\nhull.Parent = ship\n" +
+			Let(language, "folder", "Instance.new('Folder')") +
 			(language == Language::Luau
-				 ? "assert(camera:CutTo(CFrame.new(7, 8, 9)))\n"
-				 : "if (!camera.CutTo(CFrame.new(7, 8, 9))) throw new Error('cut refused');\n");
+				 ? "assert(camera:CutTo(CFrame.new(7, 8, 9)))\nassert(ship:CutTo(CFrame.new(7, 8, 9)))\n"
+				   "assert(not folder:CutTo(CFrame.new()))\n"
+				 : "if (!camera.CutTo(CFrame.new(7, 8, 9))) throw new Error('cut refused');\n"
+				   "if (!ship.CutTo(CFrame.new(7, 8, 9))) throw new Error('ship refused');\n"
+				   "if (folder.CutTo(CFrame.new())) throw new Error('folder cut');\n");
 		const bool ran = runtime->Run(source.c_str());
 		INFO(runtime->LastError());
 		REQUIRE(ran);
@@ -2644,6 +2652,37 @@ TEST_CASE(
 			store.Get<engine::scene::PreviousTransform>(camera)->Frame.Position ==
 			engine::core::Vector3(7, 8, 9)
 		);
+
+		// A model goes the same way, with what is in it.
+		const auto hull = store.FindFirstChild(store.FindFirstChild(workspace, "CutShip"), "Hull");
+		REQUIRE(hull != engine::ecs::NULL_ENTITY);
+		CHECK(store.Get<engine::scene::Transform>(hull)->Frame.Position == engine::core::Vector3(7, 8, 9));
+		CHECK(
+			store.Get<engine::scene::PreviousTransform>(hull)->Frame.Position ==
+			engine::core::Vector3(7, 8, 9)
+		);
+		REQUIRE(store.Has<engine::scene::PlacementCut>(hull));
+		CHECK(store.Get<engine::scene::PlacementCut>(hull)->Count == 1);
+
+		// Welded to a part of the server's, it is refused before anything moves.
+		engine::scene::PartDesc towed;
+		towed.Simulated = true;
+		const auto owned = engine::scene::MakePart(store, towed);
+		store.Set(
+			store.CreateInstance(engine::ecs::Classes::Find(engine::core::Name("WeldConstraint")), "Tow"),
+			engine::scene::WeldConstraint{hull, owned}
+		);
+		REQUIRE(engine::scene::HeldTogether(store, hull).size() == 2);
+		const auto tow = Call(
+							 language,
+							 Call(language, "workspace", "FindFirstChild('CutShip')"),
+							 "CutTo(CFrame.new(1, 1, 1))"
+						 ) +
+						 "\n";
+		CHECK_FALSE(runtime->Run(tow.c_str()));
+		CHECK(std::string_view(runtime->LastError()).find("own local instances") != std::string_view::npos);
+		CHECK(store.Get<engine::scene::Transform>(hull)->Frame.Position == engine::core::Vector3(7, 8, 9));
+		CHECK(store.Get<engine::scene::PlacementCut>(hull)->Count == 1);
 	}
 }
 
@@ -2702,7 +2741,7 @@ TEST_CASE("both VMs map a viewport pixel through a camera", "[scripting][scriptc
 			engine::scene::PresentedView{
 				camera,
 				engine::core::CFrame(engine::core::Vector3{0, 0, 10}),
-				2.0f * std::atan(1.0f),
+				*store.Get<engine::scene::Camera>(camera),
 				engine::core::Vector2{200, 100}
 			}
 		);

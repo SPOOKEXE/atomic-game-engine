@@ -128,7 +128,7 @@ namespace engine::world {
 		});
 		if (found != Channels.end())
 			return found->Collect == channel.Collect && found->Serve == channel.Serve &&
-				   found->Apply == channel.Apply;
+				   found->Apply == channel.Apply && found->Repeats == channel.Repeats;
 		Channels.push_back(channel);
 		return true;
 	}
@@ -153,6 +153,13 @@ namespace engine::world {
 		if (store.AdoptOnly()) return false;
 		const auto *value = store.Resource<Endpoints>();
 		return value && !value->Open.empty();
+	}
+	bool NeedsTickExchangeAnswer(const ecs::Store &store) {
+		if (!HasTickExchanges(store)) return false;
+		const auto &open = store.Resource<Endpoints>()->Open;
+		return std::any_of(open.begin(), open.end(), [](const auto &value) {
+			return !Channel(value.Name).Repeats;
+		});
 	}
 	bool
 	CollectTickExchanges(ecs::Store &store, std::string_view world, std::vector<TickExchangeRequest> &out) {

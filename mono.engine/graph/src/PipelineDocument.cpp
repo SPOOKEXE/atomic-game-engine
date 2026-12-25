@@ -1,6 +1,7 @@
 #include "PipelineInternal.hpp"
 
 #include <engine/ecs/Components.hpp>
+#include <engine/graph/FrameLayers.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/graph/Schedule.hpp>
 
@@ -148,6 +149,16 @@ namespace engine::graph {
 			return "input";
 		case EditKind::Output:
 			return "output";
+		case EditKind::Version:
+			return "version";
+		case EditKind::Parameter:
+			return "parameter";
+		case EditKind::Migrate:
+			return "migrate";
+		case EditKind::Layer:
+			return "layer";
+		case EditKind::At:
+			return "at";
 		}
 		return "unknown";
 	}
@@ -186,6 +197,12 @@ namespace engine::graph {
 			return "a node cannot take a setting it is given";
 		case PipelineDocumentStatus::PrecisionConflict:
 			return "two nodes ask for different precisions of one resource";
+		case PipelineDocumentStatus::NewerVersion:
+			return "a composite is wired for a newer version of its subgraph";
+		case PipelineDocumentStatus::BadParameter:
+			return "a parameter or migration line cannot be what it says";
+		case PipelineDocumentStatus::BadLayer:
+			return "a layer or a place in one cannot be what it says";
 		}
 		return "unknown";
 	}
@@ -559,6 +576,11 @@ namespace engine::graph {
 				case EditKind::Preview:
 					// Authoring records survive text replay but cannot alter runtime work.
 				case EditKind::Output:
+				case EditKind::Version:
+				case EditKind::Parameter:
+				case EditKind::Migrate:
+				case EditKind::Layer:
+				case EditKind::At:
 					break;
 				case EditKind::Input:
 					// Handled once every resource is known.
@@ -590,19 +612,10 @@ namespace engine::graph {
 		};
 	}
 
-	PipelineDocumentStatus ReplayDocument(
-		const PipelineDocument &document,
-		const PipelineSet *library,
-		RenderGraph &graph,
-		PipelineDocumentError &error
-	) {
-		PipelineExpansion expansion;
-		if (const auto expanded = ExpandDocument(document, library, expansion, error);
-			expanded != PipelineDocumentStatus::Ok)
-			return expanded;
+	static PipelineDocumentStatus
+	ReplayFlat(const PipelineDocument &flat, RenderGraph &graph, PipelineDocumentError &error) {
 		Replayed replayed;
-		if (const auto collected = Collect(expansion.Flat, replayed, error);
-			collected != PipelineDocumentStatus::Ok)
+		if (const auto collected = Collect(flat, replayed, error); collected != PipelineDocumentStatus::Ok)
 			return collected;
 		if (const auto resolved = ResolvePrecision(replayed, error); resolved != PipelineDocumentStatus::Ok)
 			return resolved;
@@ -615,7 +628,8 @@ namespace engine::graph {
 					resource.Name,
 					"the graph refused resource " + Quoted(resource.Name) + ": it holds at most " +
 						std::to_string(RenderGraph::MAXIMUM_RESOURCES) +
-						", and samples, depth, layers and mips start at one"
+						", samples, depth, layers and mips start at one, and an image is at most " +
+						std::to_string(RenderGraph::MAXIMUM_IMAGE_EXTENT) + " on a side"
 				);
 		for (Node &node : replayed.Nodes) {
 			const core::Name name = node.Name;
@@ -633,6 +647,25 @@ namespace engine::graph {
 			graph.SetEnabled(added, enabled);
 		}
 		return PipelineDocumentStatus::Ok;
+	}
+
+	PipelineDocumentStatus ReplayDocument(
+		const PipelineDocument &document,
+		const PipelineSet *library,
+		RenderGraph &graph,
+		PipelineDocumentError &error,
+		PipelineExpansion *expanded
+	) {
+		PipelineExpansion own;
+		PipelineExpansion &expansion = expanded != nullptr ? *expanded : own;
+		if (const auto status = ExpandDocument(document, library, expansion, error);
+			status != PipelineDocumentStatus::Ok)
+			return status;
+		// Past here a refusal names a flat node or resource, which the author may never
+		// have written under that name.
+		const PipelineDocumentStatus status = ReplayFlat(expansion.Flat, graph, error);
+		if (status != PipelineDocumentStatus::Ok) error.Reason += SourceText(expansion, error.Offender);
+		return status;
 	}
 
 	PipelineDocumentStatus
@@ -657,7 +690,8 @@ namespace engine::graph {
 				"this pipeline has `input` or `output` lines, so it is a part to place in a frame and "
 				"not a frame"
 			);
-		const PipelineDocumentStatus replay = ReplayDocument(document, library, graph, error);
+		PipelineExpansion expansion;
+		const PipelineDocumentStatus replay = ReplayDocument(document, library, graph, error, &expansion);
 		if (replay != PipelineDocumentStatus::Ok) return replay;
 
 		// **Compiled here rather than left to the caller.** A document that
@@ -667,7 +701,8 @@ namespace engine::graph {
 		ExecutionSchedule schedule;
 		const ScheduleStatus compiled = CompileSchedule(graph, schedule, error.Offender);
 		if (compiled != ScheduleStatus::Ok) {
-			error.Reason = Quoted(error.Offender) + ": " + Describe(compiled);
+			error.Reason =
+				Quoted(error.Offender) + ": " + Describe(compiled) + SourceText(expansion, error.Offender);
 			return PipelineDocumentStatus::Invalid;
 		}
 		error = {};
@@ -789,6 +824,36 @@ namespace engine::graph {
 					break;
 				case EditKind::Output:
 					name(edit.Name);
+					break;
+				case EditKind::Version:
+					out += ' ' + std::to_string(edit.Number);
+					break;
+				case EditKind::Parameter:
+					name(edit.Name);
+					name(edit.Target);
+					name(edit.Key);
+					break;
+				case EditKind::Migrate:
+					out += ' ' + std::to_string(edit.Number) + ' ' + std::string(edit.Key.Text());
+					name(edit.Name);
+					if (edit.Target.IsValid()) name(edit.Target);
+					break;
+				case EditKind::Layer:
+					name(edit.Name);
+					if (edit.Key.IsValid() || edit.Target.IsValid()) {
+						name(edit.Key);
+						name(edit.Target);
+					}
+					if (!edit.Enabled) out += " hidden";
+					if (edit.Optional) out += " closed";
+					break;
+				case EditKind::At:
+					name(edit.Target);
+					out += ' ' + std::string(edit.Key.Text());
+					if (!edit.Value.empty()) {
+						out.push_back(' ');
+						AppendQuoted(out, edit.Value);
+					}
 					break;
 				}
 
@@ -1020,12 +1085,54 @@ namespace engine::graph {
 				if (parsed && word == "input" && line.More())
 					parsed = edit.Optional =
 						line.Need(line.Word() == "optional", "`optional` or nothing after the input's name");
+			} else if (version >= 4 && word == "version") {
+				edit.Kind = EditKind::Version;
+				parsed = line.Number(edit.Number, "a version number");
+			} else if (version >= 4 && word == "parameter") {
+				edit.Kind = EditKind::Parameter;
+				parsed = line.Name(edit.Name, "the parameter's name in quotes") &&
+						 line.Name(edit.Target, NODE) &&
+						 line.Name(edit.Key, "the setting it drives in quotes");
+			} else if (version >= 4 && word == "migrate") {
+				edit.Kind = EditKind::Migrate;
+				parsed = line.Number(edit.Number, "the version it starts from");
+				const std::string_view side = parsed ? line.Word() : std::string_view{};
+				parsed = parsed &&
+						 line.Need(
+							 side == "input" || side == "output" || side == "parameter",
+							 "`input`, `output` or `parameter`"
+						 ) &&
+						 line.Name(edit.Name, "the old name in quotes") &&
+						 (!line.More() || line.Name(edit.Target, "the new name in quotes"));
+				if (parsed) edit.Key = core::Name(side);
+			} else if (version >= 4 && word == "layer") {
+				edit.Kind = EditKind::Layer;
+				parsed = line.Name(edit.Name, "the layer's name in quotes") &&
+						 (!line.AtName() || (line.Name(edit.Key, "the image it takes in quotes") &&
+											 line.Name(edit.Target, "the image it makes in quotes")));
+				while (parsed && line.More()) {
+					const std::string_view flag = line.Word();
+					parsed = line.Need(flag == "hidden" || flag == "closed", "`hidden`, `closed` or the end");
+					if (flag == "hidden") edit.Enabled = false;
+					if (flag == "closed") edit.Optional = true;
+				}
+			} else if (version >= 4 && word == "at") {
+				edit.Kind = EditKind::At;
+				parsed = line.Name(edit.Target, "the layer's name in quotes");
+				const std::string_view point = parsed ? line.Word() : std::string_view{};
+				LayerPoint known{};
+				parsed = parsed && line.Need(
+									   ParseLayerPoint(point, known),
+									   "`start`, `end`, `before \"node\"` or `after \"node\"`"
+								   );
+				if (parsed && (known == LayerPoint::Before || known == LayerPoint::After))
+					parsed = line.Text(edit.Value, NODE);
+				if (parsed) edit.Key = core::Name(point);
 			} else {
 				line.Need(
 					false,
 					"a line that starts with resource, node, reads, writes, set, enable, input, output, "
-					"move, "
-					"group, comment, mute or preview"
+					"version, parameter, migrate, layer, at, move, group, comment, mute or preview"
 				);
 			}
 

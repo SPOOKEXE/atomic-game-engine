@@ -136,6 +136,74 @@ TEST_CASE("a billboard texture's top edge faces the camera up direction", "[rend
 	}
 }
 
+TEST_CASE("a skinned mesh is one draw for each level and material and never in pieces", "[render][lod]") {
+	// Two materials share a strip of `triangles`.
+	const auto strip = [](uint32_t triangles, uint16_t joints) {
+		engine::assets::MeshData mesh;
+		mesh.JointCount = joints;
+		for (uint32_t index = 0; index < triangles + 2; ++index) {
+			engine::assets::MeshVertex vertex{
+				{float(index) * 0.01f, float(index % 2), 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}
+			};
+			if (joints != 0) vertex.Weights[0] = 65535;
+			mesh.Vertices.push_back(vertex);
+		}
+		for (uint32_t index = 0; index < triangles; ++index)
+			mesh.Indices.insert(mesh.Indices.end(), {index, index + 1, index + 2});
+		const uint32_t half = triangles / 2 * 3;
+		engine::assets::Submesh first, second;
+		first.IndexCount = half;
+		first.BaseColour[0] = 0.25f;
+		second.FirstIndex = half;
+		second.IndexCount = triangles * 3 - half;
+		second.BaseColour[0] = 0.75f;
+		mesh.Submeshes = {first, second};
+		mesh.ComputeBounds();
+		return mesh;
+	};
+	engine::render::MeshTable table;
+	const std::array names{
+		engine::core::Name("lod.skin.near"),
+		engine::core::Name("lod.skin.far"),
+		engine::core::Name("lod.still.near"),
+		engine::core::Name("lod.still.far"),
+	};
+	REQUIRE(table.Add(names[0], strip(6400, 2)));
+	REQUIRE(table.Add(names[1], strip(640, 2)));
+	REQUIRE(table.Add(names[2], strip(6400, 0)));
+	REQUIRE(table.Add(names[3], strip(640, 0)));
+
+	DrawInstance instance;
+	instance.LodStrategyMode = LodStrategy::Authored;
+	instance.LodLevels = 2;
+	instance.SkinCount = 2;
+	LodPlan plan;
+	const std::array<const MeshEntry *, 2> skinned{&table.Resolve(names[0]), &table.Resolve(names[1])};
+	REQUIRE(AppendAuthoredLod(plan, 0, instance, skinned));
+	REQUIRE(plan.Commands.size() == 4);
+	CHECK(plan.Commands[0].num_indices == 9600);
+	CHECK(plan.Commands[2].num_indices == 960);
+	CHECK(plan.Selections[0].Triangles.x == 6400);
+	CHECK(plan.Selections[0].FirstArguments.y == 2);
+	for (size_t level = 0; level < 2; ++level) {
+		REQUIRE(plan.Draws[0].Clusters[level].size() == 2);
+		for (uint32_t material = 0; material < 2; ++material)
+			CHECK(plan.Draws[0].Clusters[level][material].Material == material);
+		CHECK(skinned[level]->Colours[1][0] == 0.75f);
+	}
+	// None has a box of its own, which would be the one it has at rest.
+	for (const auto &cluster : plan.Clusters)
+		CHECK(cluster.CentreArea.w == 0.0f);
+
+	// One that stands still keeps its pieces, each hidden on its own.
+	plan.Clear();
+	instance.SkinCount = 0;
+	const std::array<const MeshEntry *, 2> still{&table.Resolve(names[2]), &table.Resolve(names[3])};
+	REQUIRE(AppendAuthoredLod(plan, 0, instance, still));
+	CHECK(plan.Commands.size() == 110);
+	CHECK(plan.Clusters.front().CentreArea.w > 0.0f);
+}
+
 TEST_CASE("material runs become consecutive indirect arguments per level", "[render][lod]") {
 	DrawInstance instance;
 	instance.LodStrategyMode = LodStrategy::Authored;

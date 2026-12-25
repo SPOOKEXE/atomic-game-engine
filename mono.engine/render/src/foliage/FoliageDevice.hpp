@@ -10,25 +10,35 @@
 //   arguments  gives each draw the count of its bucket
 //   draw       one indirect draw a material run, in the foliage and shadow nodes
 //
-// The eyes are the camera and the sun's two maps. An eye's buckets are sized on
-// the CPU from the levels a batch's box can reach, so the device never runs out
-// and never reads a count back.
+// A view's own eyes are the camera and the sun's two maps. The pictures inside it,
+// mirrors and doorways, are eyes too: their node asks for them just before it
+// draws them, in tables of their own. An eye's buckets are sized on the CPU from
+// the levels a batch's box can reach, so the device never runs out and never
+// reads a count back.
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
+#include "capture/PictureLighting.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 
 #include <engine/render/foliage/FoliageView.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/mat4x4.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <span>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -37,6 +47,17 @@ namespace engine::render {
 	// The most plants one frame uploads. The rest follow in the next frames, so a
 	// forest that appears whole costs several frames a little and none a lot.
 	inline constexpr uint32_t MAXIMUM_PLANTS_UPLOADED = 1u << 20;
+	// How far from the eye plants cast into the sun's maps and widen its fit, in
+	// metres. The near map reaches 96; past this the far map's texels are coarser than
+	// a crown.
+	inline constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
+	// Texels a side of the map of crowns, metres a texel, and the smallest crown it shows, as
+	// a radius in texels.
+	inline constexpr uint32_t CROWN_SIDE = 512;
+	inline constexpr float CROWN_TEXEL = 1.0f;
+	inline constexpr float CROWN_LEAST = 0.5f;
+	// Texels of the map one of the first copied level is across.
+	inline constexpr uint32_t CROWN_ROWS_SKIP = 2;
 	// Plants one group of `foliage-cull.comp` looks at.
 	inline constexpr uint32_t FOLIAGE_CHUNK = 64;
 
@@ -55,14 +76,72 @@ namespace engine::render {
 		glm::vec4 Shape{0.0f};
 		glm::vec4 Wind{0.0f};
 		std::array<uint32_t, 4> Levels{};
+		glm::vec4 Crown{0.0f};
+		glm::vec4 Shrink{1.0f};
 	};
-	static_assert(sizeof(FoliageSpeciesRow) == 80);
+	static_assert(sizeof(FoliageSpeciesRow) == 112);
 	//@}
 
-	// Who looks at the plants. An index of `FoliageDevice`'s eyes.
+	// The ball a plant's leaves fill.
+	struct FoliageCrown {
+		glm::vec3 Centre{0.0f};
+		glm::vec3 Half{1.0f};
+		// How fast light fades in it, for a metre at scale one.
+		float Density = 0.0f;
+		// `FoliageCoversOf`.
+		std::array<glm::vec2, 2> Covers{};
+	};
+
+	struct GeometryMesh;
+
+	// Whether a mesh's leaves are flat: nearly all of its area stores the normals of its own
+	// triangles, so what is seen from behind is lit from behind. A leaf modelled with both
+	// windings over the same corners is not, and neither is a crown with bent normals.
+	bool FoliageLiesFlat(std::span<const assets::MeshVertex> vertices, std::span<const uint32_t> indices);
+
+	// The ball that has the middle and the spread of a mesh's triangles, wood and leaves,
+	// and how fast light fades in it.
+	//
+	// @param solid The share of each material run that is no hole, or all of it for a
+	//              run past the end.
+	FoliageCrown FoliageCrownOf(const GeometryMesh &mesh, std::span<const float> solid);
+
+	// The disc a crown shades on level ground, straight down and on a slant: its radius, and
+	// how thick a ball of that radius has to be to stop as much light as the triangles do.
+	// Leaves in clumps leave gaps, so this is less than their area says.
+	//
+	// @param triangles Which of the mesh's count, each leaf once.
+	// @param middle    What the discs lie round.
+	std::array<glm::vec2, 2> FoliageCoversOf(
+		const GeometryMesh &mesh,
+		std::span<const uint32_t> triangles,
+		std::span<const float> solid,
+		const glm::vec3 &middle
+	);
+
+	// What `crown-sky.glsl` reads: how much light crowns stop, from above.
+	struct CrownMap {
+		SDL_GPUTexture *Image = nullptr;
+		SDL_GPUSampler *Sampler = nullptr;
+		// Its coarser levels, for a shader that has no sampler left.
+		SDL_GPUBuffer *Rows = nullptr;
+		// xz of its low corner, one over its side in metres, and the height its heights
+		// count from. A side of zero is a view no crown shades.
+		glm::vec4 Window{0.0f};
+	};
+
+	// The world whose plants a view shows.
+	std::pair<uint64_t, core::Name> FoliageWorldOf(const View &view);
+	uint64_t FoliageFieldKey(uint64_t world, const core::Name &name, ecs::Entity source);
+	inline glm::vec3 FoliageVector(const core::Vector3 &v) {
+		return {v.X, v.Y, v.Z};
+	}
+
+	// Who looks at the plants for the view itself. An index of its eyes.
 	enum class FoliageEye : uint8_t {
 		Camera,
 		SunNear,
+		SunMiddle,
 		SunFar,
 		Count,
 	};
@@ -71,24 +150,55 @@ namespace engine::render {
 	struct FoliageLook {
 		bool Used = false;
 		glm::mat4 ViewProjection{1.0f};
+		// Levels are chosen by the distance from here, times the lens: one for a
+		// vertical field of view of 70 degrees at the view's own height.
+		core::Vector3 Eye;
+		float Lens = 1.0f;
+		// With parallel rays, how far away every plant counts as, wherever the camera
+		// stands: only its size on the screen matters. Zero with a vanishing point.
+		float Away = 0.0f;
+		// Whether it draws a shadow, which plants may opt out of.
+		bool Casts = false;
+		// Metres from the eye past which it draws no plant. Zero is no end, and with
+		// parallel rays there is none.
+		float Reach = 0.0f;
 		// Whether the near and far planes cut. A sun map clamps depth instead.
 		bool Ends = true;
-		// Levels coarser than the camera would draw.
+		// Mesh levels coarser than the camera would draw. `scene::FOLIAGE_LODS`
+		// takes the impostor of everything that has one.
 		uint32_t Skip = 0;
 		// Whether plants fade between levels.
 		bool Fades = true;
 	};
 
+	// How much nearer coarser levels start in a picture of fewer lines than their
+	// distances are meant for. More lines keep those, so 4K draws no more triangles. Half the
+	// distance is the least: a small picture is cheap, and with less a bush right before
+	// the camera takes its coarsest mesh.
+	//
+	// @param shown Lines of the finished picture.
+	// @param scale The share of them the profile draws. The finished picture is built up
+	//        from several frames and shows more than one, so the lines that count lie
+	//        between the two.
+	inline float FoliageDetail(uint32_t shown, float scale) {
+		constexpr float MEANT_FOR = 1440.0f, LEAST = 0.5f;
+		const float lines = float(shown) * std::sqrt(std::clamp(scale, 0.0f, 1.0f));
+		return std::clamp(lines / MEANT_FOR, LEAST, 1.0f);
+	}
+
 	// Everything a frame's foliage is prepared from.
 	struct FoliageFrame {
 		std::array<FoliageLook, size_t(FoliageEye::Count)> Looks;
-		// Levels are chosen from here for every eye.
-		core::Vector3 Eye;
-		// Multiplies distances: one for a vertical field of view of 70 degrees.
-		float Lens = 1.0f;
 		// Metres a second.
 		core::Vector3 Wind;
+		// A unit vector to the sun.
+		core::Vector3 ToSun{0.0f, 1.0f, 0.0f};
 		double Seconds = 0.0;
+		// Whether far plants may be impostors, which takes the `impostors` node.
+		bool Impostors = false;
+		// What every mesh level's distance is multiplied by, and that of an impostor whose
+		// species leaves it to the engine. They are meant for a picture 1440 lines high.
+		float Detail = 1.0f;
 	};
 
 	// What the last prepared view asked of the device, for panels and tests.
@@ -99,6 +209,40 @@ namespace engine::render {
 		// Plants the device culled, for each eye.
 		std::array<uint32_t, size_t(FoliageEye::Count)> Candidates{};
 		std::array<uint32_t, size_t(FoliageEye::Count)> Draws{};
+		// Species whose far plants are impostors.
+		uint32_t Impostors = 0;
+		// Species that are never shown as one, and cast its shade far away.
+		uint32_t ImpostorShades = 0;
+		// The same for all of its pictures together, and how many saw a plant.
+		uint32_t Pictures = 0;
+		uint32_t PictureCandidates = 0;
+		uint32_t PictureDraws = 0;
+		// Species whose far plants are impostors in them.
+		uint32_t PictureImpostors = 0;
+		// Draws and plants of the map of crowns, in a frame that drew it again.
+		uint32_t CrownDraws = 0;
+		uint32_t Crowns = 0;
+	};
+
+	// What bends the plants in one frame, as `foliage-plant.glsl` has it.
+	struct FoliageBreeze {
+		glm::vec4 Wind{0.0f};
+		glm::vec4 Clock{0.0f};
+		// `Eye` of `foliage-cull.comp`, which the camera and the sun maps share.
+		glm::vec4 Eye{0.0f};
+		std::array<glm::vec4, 2 * MAXIMUM_FOLIAGE_TREADS> Treads{};
+	};
+
+	// How the plants' own motion is drawn for the `velocity` node.
+	struct FoliageMotion {
+		// What the depth was drawn with, jitter and all.
+		glm::mat4 Drawn{1.0f};
+		// This frame's camera and the last one's, neither jittered.
+		glm::mat4 Current{1.0f}, Previous{1.0f};
+		// Last frame's.
+		FoliageBreeze Before;
+		// Pixels one metre covers at a distance of one.
+		float Focal = 1.0f;
 	};
 
 	class FoliageDevice {
@@ -112,9 +256,38 @@ namespace engine::render {
 			const FoliageFrame &frame
 		);
 
+		// Culls the plants `Prepare` brought for some pictures inside the view,
+		// outside any pass. Replaces the pictures asked for before, whose draws must
+		// be recorded by then.
+		void PreparePictures(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const View &view,
+			std::span<const FoliageLook> looks
+		);
+
+		// Whether the map of the crowns round an eye has to be drawn again. Call it once
+		// after `Prepare`, and `RecordCrowns` when it says so.
+		//
+		// @param wanted Whether this view reads the map at all.
+		bool CrownsDue(const View &view, const core::Vector3 &eye, bool wanted);
+
+		// Draws the map, outside any pass.
+		void RecordCrowns(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view);
+
+		// The map of the last prepared view.
+		const CrownMap &Crowned() const {
+			return Shade;
+		}
+
 		// Whether an eye has anything to draw.
 		bool Draws(FoliageEye eye) const {
-			return !Eyes[size_t(eye)].Draws.empty();
+			return !Own.Eyes.empty() && !Own.Eyes[size_t(eye)].Draws.empty();
+		}
+
+		// Whether a picture has.
+		bool DrawsPicture(size_t picture) const {
+			return picture < Inner.Eyes.size() && !Inner.Eyes[picture].Draws.empty();
 		}
 
 		// Draws an eye's plants in the open pass.
@@ -129,11 +302,70 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
-		// Whether the wind moved a plant in the frame last recorded.
+		// Draws how far the wind moved the camera's plants since the last frame,
+		// over the depth they were drawn into. Plants too far off to move a pixel's
+		// twentieth are left out.
+		//
+		// @return How many draw calls that took.
+		uint32_t DrawMotion(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const FoliageMotion &motion,
+			TargetFormats formats
+		);
+
+		// What bends the last prepared view's plants.
+		const FoliageBreeze &Breeze() const {
+			return Bent;
+		}
+
+		// Draws the plants of one picture, lit, in the open pass. Leaves the pass's
+		// pipeline, buffers and uniforms to be set again.
+		//
+		// @param picture An index of the looks last given to `PreparePictures`.
+		// @return How many draw calls that took.
+		uint32_t DrawPicture(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			const PictureLighting &light,
+			TargetFormats formats
+		);
+
+		// Draws the plants of one picture that is a map of depth alone, such as the
+		// sun's. Leaves the pass's pipeline, buffers and uniforms to be set again.
+		uint32_t DrawPictureDepth(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			TargetFormats formats
+		);
+
+		// Batches whose plants are still on their way to the device.
+		size_t Waiting() const {
+			return Arriving.size();
+		}
+
+		// Whether the wind or a character moved a plant in the frame last recorded.
 		bool Moving(uint64_t frame) const {
 			return MovedFrame != 0 && MovedFrame + 1 >= frame;
 		}
 
+		// The draws the device wrote for an eye of the last prepared view, as
+		// `SDL_GPUIndexedIndirectDrawCommand`, and how many. For tests.
+		std::pair<SDL_GPUBuffer *, uint32_t> DrawsOf(FoliageEye eye) const {
+			const Eye &own = Own.Eyes[size_t(eye)];
+			return {own.Arguments.Handle, uint32_t(own.Draws.size())};
+		}
+		// The same for one of the pictures last prepared.
+		std::pair<SDL_GPUBuffer *, uint32_t> DrawsOfPicture(size_t picture) const {
+			if (!DrawsPicture(picture)) return {nullptr, 0};
+			const Eye &inner = Inner.Eyes[picture];
+			return {inner.Arguments.Handle, uint32_t(inner.Draws.size())};
+		}
 		const FoliageCounts &Counts() const {
 			return Last;
 		}
@@ -176,17 +408,38 @@ namespace engine::render {
 		// A species as this frame draws it.
 		struct Ladder {
 			std::array<const MeshEntry *, scene::FOLIAGE_LODS> Meshes{};
+			// Levels that are meshes, and with the impostor after them.
+			uint32_t MeshCount = 0;
 			uint32_t Count = 0;
+			const ImpostorAtlas *Impostor = nullptr;
+			// Tells its impostor from others, or zero when it may have none.
+			uint64_t ImpostorKey = 0;
+			// Where the impostor takes over, and the camera's plants past it.
+			float ImpostorStart = 0.0f;
+			uint64_t Beyond = 0;
+			// Plants the sun's middle and far maps draw.
+			uint64_t Shading = 0;
+			// The world that asked, for its textures.
+			core::Name ContentOwner;
 			FoliageSpeciesRow Row;
 			scene::FoliageSpecies Look;
 			// Where the nearest drawn plant is, for texture detail.
 			float Nearest = 0.0f;
+			// Whether every level lies flat, so that no switch between them turns a leaf.
+			bool Flat = false;
 		};
 
 		struct DrawCall {
 			SDL_GPUTexture *Texture = nullptr;
+			// Set for an impostor, which has no texture of its own.
+			const ImpostorAtlas *Impostor = nullptr;
 			glm::vec4 Colour{1.0f};
 			glm::vec4 Surface{0.0f};
+			// How far its nearest plant is, over that plant's scale.
+			float Nearest = 0.0f;
+			// How far it leans and shakes at scale one, and how far its top goes when
+			// a character pushes it over.
+			glm::vec3 Sway{0.0f};
 		};
 
 		struct Eye {
@@ -196,6 +449,48 @@ namespace engine::render {
 			std::vector<std::array<uint32_t, 4>> TableRows;
 			std::vector<DrawCall> Draws;
 			uint32_t Capacity = 0;
+			// Plants the device culls for it.
+			uint32_t Candidates = 0;
+			glm::mat4 ViewProjection{1.0f};
+		};
+
+		// What some eyes that are drawn together share.
+		struct Tables {
+			Buffer Batches, Species;
+			std::vector<FoliageBatchRow> BatchRows;
+			std::vector<FoliageSpeciesRow> SpeciesRows;
+			std::vector<Ladder> Ladders;
+			std::unordered_map<uint64_t, uint32_t> LadderRows;
+			// Never fewer than were asked for, so their buffers are kept.
+			std::vector<Eye> Eyes;
+			uint32_t BucketCount = 0;
+
+			void Clear(size_t eyes);
+		};
+
+		// One character's way through the plants.
+		struct Tread {
+			ecs::Entity Source;
+			glm::vec3 Feet{0.0f};
+			// Follows the feet, so what they left rises again in its own time.
+			glm::vec3 End{0.0f};
+			float Reach = 0.0f;
+			// Runs to one while it is there and to zero after.
+			float Force = 0.0f;
+			bool Here = false;
+			// Whether the feet moved at the trail's `Seconds`.
+			bool Walks = false;
+		};
+		// Those of one world. It is the picture's alone: the world never hears of it.
+		struct Trail {
+			uint64_t World = 0;
+			core::Name Name;
+			std::vector<Tread> Treads;
+			double Seconds = 0.0;
+			world::WorldOrigin Origin;
+			uint64_t Seen = 0;
+			// Whether anything of them changed at `Seconds`.
+			bool Moved = false;
 		};
 
 		struct Upload {
@@ -207,7 +502,13 @@ namespace engine::render {
 			bool Whole = true;
 		};
 
+		// Follows a view's characters and picks the ones that bend its plants.
+		//
+		// @return Whether a plant may stand elsewhere than last frame for them.
+		bool FollowCharacters(const View &view, const core::Vector3 &eye, double seconds);
 		bool Load(RendererAccess::Impl &state);
+		bool LoadCrowns(RendererAccess::Impl &state);
+		void ReleaseCrowns(SDL_GPUDevice *device);
 		bool Reserve(SDL_GPUDevice *device, Buffer &buffer, uint64_t bytes, SDL_GPUBufferUsageFlags usage);
 		// Finds or makes the runs of a field's batches.
 		Held &Hold(const FoliageFieldView &field, uint64_t world, const core::Name &name);
@@ -216,26 +517,87 @@ namespace engine::render {
 		void DropField(const Held &held);
 		bool Allocate(uint32_t count, uint32_t &first);
 		void Free(uint32_t first, uint32_t count);
+		glm::vec2 SwayOf(const MeshTable &meshes, const MeshEntry &mesh);
+		bool LiesFlat(const MeshTable &meshes, const MeshEntry &mesh);
+		const FoliageCrown &CrownOf(RendererAccess::Impl &state, const View &view, const Ladder &ladder);
 		uint32_t LadderOf(
-			RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species, uint64_t key
+			RendererAccess::Impl &state,
+			const View &view,
+			const scene::FoliageSpecies &species,
+			uint64_t key,
+			Tables &tables
 		);
 		void Gather(
-			RendererAccess::Impl &state,
 			const FoliageFieldView &field,
 			const Held &held,
-			const FoliageFrame &frame
+			std::span<const FoliageLook> looks,
+			Tables &tables
 		);
-		void ListDraws(RendererAccess::Impl &state, const View &view);
+		void ListDraws(
+			RendererAccess::Impl &state, const View &view, std::span<const FoliageLook> looks, Tables &tables
+		);
+		// Asks for the impostors the far plants of the camera, or of the pictures, would use.
+		void WantImpostors(RendererAccess::Impl &state, const View &view, const Tables &tables);
+		// Draws the calls `counts` picks of an eye. Meshes and impostors take turns,
+		// and `turn` binds a pipeline and its buffers at each, told whether
+		// impostors are next.
+		//
+		// @param viewProjection The matrix `clip` was made of.
+		// @param picture Whether they are lit where they are drawn, so that the light has
+		//                the first blocks, and seen past a near plane that stands anywhere.
+		uint32_t DrawCalls(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const Eye &eye,
+			const glm::mat4 &viewProjection,
+			const PassClip &clip,
+			const std::function<void(bool)> &turn,
+			const std::function<bool(const DrawCall &)> &counts,
+			bool picture = false
+		);
 		bool Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
-		bool Cull(SDL_GPUCommandBuffer *command, const FoliageFrame &frame);
+		bool Cull(SDL_GPUCommandBuffer *command, std::span<const FoliageLook> looks, Tables &tables);
+		// Everything after `Gather`: the draws, the tables' upload and the cull.
+		bool Finish(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const View &view,
+			std::span<const FoliageLook> looks,
+			Tables &tables
+		);
+		// Binds what the vertex stage of every plant pass reads.
+		void BindPlants(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const Tables &tables,
+			const Eye &eye,
+			const PassClip &clip,
+			const PassAnchor &anchor,
+			bool impostors
+		);
+		// Builds what lights plants where they are drawn, from what draws their surface.
+		void LoadPicture(RendererAccess::Impl &state, SDL_GPUGraphicsPipelineCreateInfo surface);
+		// Builds the impostors' pipelines from the meshes', or leaves them null.
+		void LoadImpostors(
+			RendererAccess::Impl &state,
+			SDL_GPUGraphicsPipelineCreateInfo surface,
+			SDL_GPUGraphicsPipelineCreateInfo shadow
+		);
 
-		bool Tried = false;
+		bool Tried = false, MotionTried = false;
 		bool Ready = false;
 		SDL_GPUComputePipeline *CullPipeline = nullptr;
 		SDL_GPUComputePipeline *ArgumentsPipeline = nullptr;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr;
-		TargetPipeline Surface, Shadow;
+		TargetPipeline Surface, Shadow, Motion, Picture;
+		TargetPipeline ImpostorSurface, ImpostorShadow, ImpostorMotion, ImpostorPicture;
+		SDL_GPUGraphicsPipeline *ImpostorBake = nullptr;
+		// The six vertices of an impostor's square, counted off.
+		Buffer Square;
+		bool SquareSent = false;
 
 		Buffer Arena;
 		uint32_t ArenaPlants = 0;
@@ -244,23 +606,39 @@ namespace engine::render {
 		std::unordered_map<uint64_t, Run> Runs;
 		std::vector<Run *> Arriving;
 		std::unordered_map<uint64_t, Held> Fields;
+		// By mesh revision.
+		std::unordered_map<uint64_t, glm::vec2> Sways;
+		// `FoliageLiesFlat`, by the same.
+		std::unordered_map<uint64_t, bool> Flats;
+		// By mesh and texture revisions.
+		std::unordered_map<uint64_t, FoliageCrown> Crowns;
 		bool Full = false;
 
-		// This frame's.
-		//@{
-		Buffer BatchTable, SpeciesTable;
-		std::vector<FoliageBatchRow> BatchRows;
-		std::vector<FoliageSpeciesRow> SpeciesRows;
-		std::vector<Ladder> Ladders;
-		std::unordered_map<uint64_t, uint32_t> LadderRows;
-		std::array<Eye, size_t(FoliageEye::Count)> Eyes;
+		// The map of crowns, what it was made from, and what is drawn into on the way.
+		CrownMap Shade;
+		glm::vec4 CrownWindow{0.0f};
+		uint64_t CrownKey = 0;
+		SDL_GPUTexture *Thick = nullptr;
+		SDL_GPUGraphicsPipeline *CrownCover = nullptr;
+		TargetPipeline CrownClosed;
+		SDL_GPUComputePipeline *CrownCopy = nullptr;
+		bool CrownsTried = false;
+
+		// The view's own eyes, and its pictures'.
+		Tables Own, Inner;
 		std::vector<Upload> Uploads;
-		uint32_t BucketCount = 0;
-		//@}
+		// `Gather`'s, by eye: the planes and the eye in the field's own frame.
+		std::vector<std::array<glm::vec4, 6>> Planes;
+		std::vector<glm::vec3> Froms;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;
-		glm::vec4 Wind{0.0f};
-		glm::vec4 Clock{0.0f};
+		glm::vec4 Sun{0.0f, 1.0f, 0.0f, 0.0f};
+		FoliageBreeze Bent;
+		// What `FollowCharacters` answered.
+		bool Trodden = false;
+		std::vector<Trail> Trails;
+		bool Impostors = false;
+		float Detail = 1.0f;
 		uint64_t Serial = 0;
 		uint64_t MovedFrame = 0;
 		FoliageCounts Last;

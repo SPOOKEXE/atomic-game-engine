@@ -45,6 +45,7 @@ or the short commit where upstream has no tag at that commit.
 | [minimp3](https://github.com/lieff/minimp3) | `ea99364` | CC0-1.0 | MP3 decoding in `Engine::audiocodec` | client, Studio and server, through `Engine::audio` and `Engine::game` |
 | [pl_mpeg](https://github.com/phoboslab/pl_mpeg) | `c871f2b` | MIT | MPEG-1 picture decoding in `Engine::videocodec` | client and Studio |
 | [ngtcp2](https://github.com/ngtcp2/ngtcp2) | `v1.25.0-102-g4822893` | MIT | QUIC transport under `engine::net::quic` | yes, where `net` is linked |
+| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) | `v4.1.2` | **Apache-2.0** (dual-licensed; we do not take GPL-2.0-or-later) | TLS 1.2 and 1.3 client and certificate checks for scripts' `https://` and `wss://` in `net`; nested TF-PSA-Crypto `v1.1.2` | yes, where `net` is linked and dead-stripping keeps it |
 | [SQLiteCpp](https://github.com/SRombauts/SQLiteCpp) | `3.4.0` | MIT; bundled SQLite is public domain | durable DataStore files; only the bundled SQLite amalgamation is compiled | server and Studio |
 | [FreeType](https://github.com/freetype/freetype) | `VER-2-13-3` | FreeType License | TrueType and OpenType table access for GUI shaping | yes, where `Engine::gui` is linked |
 | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | `11.5.1` | MIT ("Old MIT") | OpenType shaping for GUI text | as above |
@@ -84,6 +85,7 @@ opens with why it exists and when it stops applying.
 | `sdl/vulkan-texture-cancellation.patch` | SDL | When a command buffer is cancelled, re-records the `UNDEFINED`-to-default layout transitions of freshly cycled texture backings, so they are not left `UNDEFINED` | same |
 | `sdl/vulkan-defrag-source-layout.patch` | SDL | Returns the old backing from `COPY_SOURCE` to its default layout after a defragmentation copy, for commands that still pin it | same |
 | `sdl/vulkan-defrag-off.patch` | SDL | Turns Vulkan defragmentation off unless `SDL_GPU_VULKAN_DEFRAGMENT` asks for it, because it corrupts live textures | same |
+| `sdl/vulkan-fence-release.patch` | SDL | A fence released before its command completed stays with that command, so the pool does not hand it to the next submission, which would then seem complete too early | same |
 | `sdl/vulkan-sampled-swizzle.patch` | SDL | A texture create property says which stored component each sampled channel reads, so an image with repeated channels stores them once | same |
 | `sdl/vulkan-queues.patch` | SDL | Project-private compute and transfer queue submissions on the same `VkDevice` (`ATOMIC_GPU_QUEUE_EXTENSION`, header `mono.build/private/AtomicGpuQueues.h`). Not for upstream | same, when `MONO_SDL_VULKAN_QUEUES=ON` (the default) |
 | `tracy/defer-linux-kernel-symbols.patch` | Tracy | Defers the `/proc/kallsyms` scan from startup until a profiler connects | `scripts/vendor-tree.sh tracy` from `MonoVendor.cmake`, Linux with `MONO_TRACY` only |
@@ -133,9 +135,14 @@ Build-configuration choices that are not source patches (options forced in
   Rust crate is not compiled. It ships wherever `assets` is linked, which is
   every program.
 - **ngtcp2 is transport only.** Its crypto is a callback table filled in from
-  `net/quic/Crypto.hpp` over Crypto++, so no TLS library is linked.
+  `net/quic/Crypto.hpp` over Crypto++, so QUIC links no TLS library.
   `ENABLE_LIB_ONLY` is forced on: upstream's OpenSSL, GnuTLS, wolfSSL,
   picotls and BoringSSL helpers and its examples are never configured.
+- **Mbed TLS is taken under Apache-2.0**, with its nested TF-PSA-Crypto. Only
+  the library sources are built, listed in `MonoVendor.cmake`, with the
+  configuration in `mono.build/mbedtls/`: no programs, no tests, and neither
+  `everest` nor `p256-m`, which carry other notices. The patch in
+  `mono.vendor/patches/mbedtls/` adds two files upstream generates.
 - **Zstandard is taken under BSD-3-Clause.** Upstream ships `LICENSE`
   (BSD-3-Clause) and `COPYING` (GPLv2); the GPLv2 option would be
   incompatible with shipping inside a game binary. Only the library is built
@@ -192,6 +199,16 @@ the repository:
 | [Poly Haven](https://polyhaven.com/) | CC0-1.0 | PBR material sets |
 | [cgbookcase](https://www.cgbookcase.com/) | CC0-1.0 | PBR material sets |
 
+The `BlockValley` demo wears three resource packs that a person downloads by the
+commands in `docs/engine/TEXTURE_PACKS.md`. They are not in the repository or in a
+release:
+
+| Source | Licence | What comes from it |
+|---|---|---|
+| [Mosque v0.7](https://github.com/Null-MC/Mosque) | CC0-1.0 | Stone, brick, tile and glass blocks with LabPBR maps |
+| [Chronos v11](https://github.com/Null-MC/Chronos-RP) | CC0-1.0 | Copper blocks with LabPBR maps |
+| [Material Test v0.2](https://github.com/Null-MC/Material-Test) | CC0-1.0 | Metal test blocks with LabPBR maps |
+
 **`mono.engine/examples/assets/audio/tornado-*.wav`** (five files) ship in
 `client/audio/` and `studio/audio/` of every release archive. They are the
 project author's own recordings, under the MIT licence.
@@ -218,6 +235,25 @@ Only the maths was kept: Atlas's samplers depend on Roblox types. Its shuffled
 256-entry permutation table was deliberately not ported, because it repeats the
 field every 256 units; the kernels use `Noise.luau`'s arithmetic hash instead,
 and a test asserts the difference.
+
+**The `fsr1` and `fsr2` upscaling methods are AMD's FidelityFX Super Resolution
+shaders**, from [FidelityFX-FSR2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2)
+2.2.1 (commit `1680d1e`), which carries FSR 1 as well. Copyright (c) 2022-2023
+Advanced Micro Devices, Inc., MIT; each file keeps its own notice.
+
+| Source | Licence | What came from it | In a shipped game |
+|---|---|---|---|
+| FSR 1 and FSR 2.2.1 | MIT | the 16 headers in `mono.engine/resources/shaders/fidelityfx/` | yes, compiled into the client's shaders |
+
+The headers are upstream's bytes but for one line: `ffx_fsr1.h` declared the
+result of a comparison (`zro`) as `FfxUInt32`, which GLSL refuses, and it is
+`FfxBoolean` here. `fsr2-callbacks.glsl` and the `fsr2-*.comp` and
+`upscale-easu.frag` passes that call them are the engine's own. They keep the
+reconstructed depth in a buffer, because SDL_GPU has no atomic images, and work
+out brightness and exposure in passes of their own. AMD's later FSR kits ship
+signed Windows libraries, and NVIDIA DLSS and Intel XeSS are closed libraries that
+ask for the Vulkan device, which SDL_GPU does not hand out, so none of them is
+here.
 
 ---
 

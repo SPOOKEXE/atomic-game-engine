@@ -2,6 +2,7 @@
 #include <cctype>
 #include <cstddef>
 #include <fstream>
+#include <set>
 #include <sourcecheck/Source.hpp>
 #include <sstream>
 #include <string>
@@ -1226,6 +1227,7 @@ namespace sourcecheck {
 	Tree Scan(const fs::path &root) {
 		Tree tree;
 		std::vector<fs::path> paths;
+		std::vector<fs::path> shaders;
 
 		std::error_code error;
 		fs::recursive_directory_iterator walk(root, fs::directory_options::skip_permission_denied, error);
@@ -1243,12 +1245,33 @@ namespace sourcecheck {
 				continue;
 			}
 			const std::string extension = entry->path().extension().string();
+			if (extension == ".glsl" || extension == ".vert" || extension == ".frag" ||
+				extension == ".comp") {
+				if (Normalise(entry->path()).find("/shaders/") != std::string::npos) {
+					shaders.push_back(entry->path());
+				}
+				continue;
+			}
 			if (extension != ".hpp" && extension != ".cpp" && extension != ".h" && extension != ".inl") {
 				continue;
 			}
 			paths.push_back(entry->path());
 		}
 		std::sort(paths.begin(), paths.end());
+		std::sort(shaders.begin(), shaders.end());
+
+		for (const fs::path &path : shaders) {
+			std::ifstream stream(path, std::ios::binary);
+			std::ostringstream buffer;
+			buffer << stream.rdbuf();
+			File file;
+			file.Path = Normalise(fs::relative(path, root));
+			file.Raw = buffer.str();
+			file.Stripped = Strip(file.Raw);
+			file.Includes = Includes(file.Raw);
+			file.Waivers = Waivers(file.Raw);
+			tree.Shaders.push_back(std::move(file));
+		}
 
 		for (const fs::path &path : paths) {
 			std::ifstream stream(path, std::ios::binary);
@@ -1323,6 +1346,22 @@ namespace sourcecheck {
 			tree.UnityTargets.push_back(module);
 			for (const std::string &source : NoUnitySources(cmake)) {
 				tree.NoUnity.push_back(module + "/" + source);
+			}
+		}
+
+		// Every directory holding a `tests/`, the same way.
+		std::set<std::string> tested;
+		for (const File &file : tree.Files) {
+			const size_t tests = file.Path.find("/tests/");
+			if (tests != std::string::npos) {
+				tested.insert(file.Path.substr(0, tests));
+			}
+		}
+		for (const std::string &module : tested) {
+			const std::string cmake = readText(root / module / "CMakeLists.txt");
+			if (cmake.find("mono_add_library(") != std::string::npos ||
+				cmake.find("mono_add_tests(") != std::string::npos) {
+				tree.TestTargets.push_back(module);
 			}
 		}
 

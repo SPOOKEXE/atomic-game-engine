@@ -17,6 +17,35 @@ Two profilers, and they are not the same thing:
 - **The F5 overlay** - the in-game frame graph, from the same macros. It has to
   work with nothing attached, on a machine that is not yours.
 
+## The last ten frames
+
+One frame says what is happening, not whether it is usual. The client, Studio
+and the server all keep the last ten frames and read them four ways:
+
+| Reading | What it shows |
+| --- | --- |
+| `raw` | The newest frame, as it was. |
+| `q50` | Half of the ten cost this or less. |
+| `q90` | Nine of the ten cost this or less. |
+| `max` | The worst of the ten. |
+
+| Program | Where |
+| --- | --- |
+| Client | The F5 overlay. `E` and `Q` step to the next and previous reading, and `F1` saves the report. The keys belong to the overlay only while it is open, and the game still sees them. |
+| Studio | The frame graph panels, client and server. The same keys work while the panel has the keyboard, and the mode list and Save report button do the same. |
+| Server | `server --graph` in a terminal. `E` and `Q` print the next and previous reading, and `F1` saves the report. Without a terminal, call the control tool `frame_statistics`. |
+
+- `F1` writes one Markdown file with a section for each reading: categories,
+  counts, spans, systems, counters and the heap. It goes to
+  `~/Documents/atomic-game-engine/profiles/`.
+- Every figure is picked on its own by nearest rank, so each is one that some
+  frame really had. The spans of a `max` reading need not come from one frame,
+  and need not add up to its total. Use `raw` or a snapshot to follow one frame.
+- A span that did not run in a frame counts as zero there. Work done in fewer
+  than half of the frames reads zero at `q50` and shows at `max`.
+- Counters and systems are read over ten frames as well. The heap is sampled
+  about once a second, so its ten readings cover about ten seconds.
+
 ## Flame graphs
 
 - Put `ENGINE_PROFILE` or `ENGINE_PROFILE_CAT` around a meaningful unit of
@@ -30,6 +59,9 @@ Two profilers, and they are not the same thing:
   Use the retained history, an event-scheduler rule or a written snapshot for
   intermittent spikes. An interval average is useful for steady cost and can
   hide the single bad frame.
+- `client --profile-folded PATH` writes every span under the ones around it, as Studio
+  does, for `scripts/flamegraph.py`. `--profile-folded-from FRAME` leaves the frames out
+  in which a scene still loads.
 - Separate inclusive duration, self time and idle time. Category totals use
   self time, while the actionable share of a frame is busy time. Adding nested
   inclusive spans double-counts work.
@@ -50,6 +82,19 @@ Two profilers, and they are not the same thing:
   click to show it alone. Hidden self time leaves the tree, its ancestors, the
   frame total and the shares. Worker time never was part of the frame total, so
   hiding it only removes its spans.
+
+## Do the demos hold 240 frames a second
+
+`just demo-frame-rates` runs the demos one after another in the `release` client: no window, 2560x1440,
+`--max-fps 240`, each from its own camera or flight. It leaves out ten seconds, measures ten, and ends with a list
+of the demos below 238, slowest first, each with what to make faster. `just demo-frame-rates Island` runs one.
+
+- It is a report about one machine. Do not put it in a gate, and give the card, the clock and the load with its numbers.
+- `Empty` runs first and last. When it does not reach 239 itself, the line for a finding moves down with it.
+- A card with little to do lowers its clock and its times grow. So no time is called a cause while the rate holds.
+- Another program on the card or on the processors makes a run void. It is tried once more. The limits are options.
+- A demo named after stress is made to be too much. `--heavy` runs those, in a table of their own.
+- Nothing is presented without a window, so the cost of that is not in the numbers.
 
 ## What the profiler costs
 

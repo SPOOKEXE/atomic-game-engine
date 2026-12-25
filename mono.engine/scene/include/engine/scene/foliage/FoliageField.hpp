@@ -37,6 +37,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -73,8 +74,9 @@ namespace engine::scene {
 		float Scale = 1.0f;
 		// A unit quaternion as signed normalised 16 bit x, y, z, w.
 		std::array<int16_t, 4> Rotation{0, 0, 0, 32767};
-		// RGBA8, red in the lowest byte. Multiplies the species' colour. Alpha is
-		// unused and 255.
+		// RGBA8 in linear light, 0 to 1, red in the lowest byte. Multiplies the
+		// leaves' colour, or every colour of a mesh that does not say what is leaf.
+		// Alpha is unused and 255.
 		uint32_t Tint = 0xFFFFFFFFu;
 		// How far wind moves this plant, 0 to 65535 for none to all of the species'
 		// `WindStrength`.
@@ -163,13 +165,27 @@ namespace engine::scene {
 	// Meshes hold their own textures. A texture with alpha is cut out at
 	// `AlphaCutoff`, which is how leaf cards work.
 	//
+	// A mesh can be painted and moved by its vertices instead, through the float4
+	// `Attributes` of `EditableMesh` and `assets::Mesh`:
+	//
+	//   0  linear colour, which may pass one to outshine a tint, and in w how open
+	//      the vertex is to the sky, 0 to 1
+	//   1  x metres it leans and y metres it shakes, for a plant of scale one in a
+	//      wind of 10 m/s; z where its shake starts, in turns; w its tissue: below
+	//      0.95 bark, 1 leaf, 2 petal
+	//
+	// With channel one, `WindStrength` and `WindFlutter` are not read, only leaves
+	// take a plant's tint, and only they let light through.
+	//
 	// @since v0.28
 	struct FoliageSpecies {
 		// Mesh names, finest first: a published mesh or an `EditableMesh`'s content
 		// name. The first invalid name ends the ladder.
 		std::array<core::Name, FOLIAGE_LODS> Meshes{};
-		// Metres at which levels one to three take over for a plant of scale one.
-		// Zero derives the distance from the plant's size on screen.
+		// Metres at which levels one to three take over for a plant of scale one, seen
+		// through a lens of 70 degrees in a picture of 1440 lines or more. Fewer lines
+		// bring them nearer: at 1080 to three quarters, at 720 and below to half. Zero
+		// derives the distance from the plant's size on screen.
 		std::array<float, FOLIAGE_LODS - 1> LodDistances{};
 		// Metres at which the impostor takes over. Zero derives it, below zero never.
 		float ImpostorDistance = 0.0f;
@@ -179,11 +195,19 @@ namespace engine::scene {
 		float WindStrength = 0.35f;
 		// Metres its leaves shake in the same wind.
 		float WindFlutter = 0.03f;
+		// How far a character who walks through pushes it over, 0 to 1. Zero stands
+		// like a tree.
+		float BendStrength = 0.0f;
 		// Texture alpha below this is a hole.
 		float AlphaCutoff = 0.4f;
 		// How much light passes through a leaf from behind, 0 to 1.
 		float Translucency = 0.5f;
 		float Roughness = 0.75f;
+		// How much light its leaves stop, 0 to 1, for each other and for what is under
+		// them: 1 as much as they do, 0 none. Leaves packed in clumps may want about 0.5.
+		//
+		// @since v0.28
+		float CrownShade = 0.0f;
 		// Whether it casts sun shadows.
 		bool CastShadow = true;
 
@@ -218,7 +242,29 @@ namespace engine::scene {
 	// How many plants that is.
 	size_t FoliageCount(const ecs::Store &store, ecs::Entity field);
 
-	// The species a batch of `field` means by `name`, or null.
+	// Every species of a world by name, for a caller with many names to look up.
+	// Good until the world changes.
+	//
+	// @since v0.28
+	class FoliageSpeciesTable {
+	  public:
+		explicit FoliageSpeciesTable(ecs::Store &store);
+
+		// The species a batch of `field` means by `name`, or null: a child of the
+		// field before any other, and the oldest of equals.
+		const FoliageSpecies *Find(ecs::Entity field, const core::Name &name) const;
+
+	  private:
+		struct Entry {
+			ecs::Entity Instance = ecs::NULL_ENTITY;
+			ecs::Entity Parent = ecs::NULL_ENTITY;
+			const FoliageSpecies *Species = nullptr;
+		};
+		// By name, oldest first.
+		std::unordered_map<uint64_t, std::vector<Entry>> Entries;
+	};
+
+	// One lookup in a `FoliageSpeciesTable` made for it.
 	const FoliageSpecies *FindFoliageSpecies(ecs::Store &store, ecs::Entity field, const core::Name &name);
 
 	// Replaces every authored batch. False, changing nothing, when the instance is
