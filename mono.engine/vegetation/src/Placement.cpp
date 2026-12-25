@@ -192,13 +192,15 @@ namespace engine::vegetation {
 					? 1.0f + 0.13f * ClumpOf(settings.Seed, PlaceOf(settings.Zero, plant.Site->Position))
 					: 1.0f;
 			const float bright = random.Range(0.88f, 1.12f) * clump;
+			// No two trees or shrubs are the same green: one is yellower, the next bluer.
+			const float warm = recipe.Layer == Stratum::Ground ? 0.0f : random.Range(-0.13f, 0.13f);
 			const auto ratio = [&](float wanted, float own) {
 				return std::clamp(wanted * bright / std::max(own, 0.004f), 0.0f, 8.0f);
 			};
 			return {
-				ratio(target.R, recipe.LeafColour.R),
+				ratio(target.R * (1.0f + warm), recipe.LeafColour.R),
 				ratio(target.G, recipe.LeafColour.G),
-				ratio(target.B, recipe.LeafColour.B)
+				ratio(target.B * (1.0f - warm), recipe.LeafColour.B)
 			};
 		}
 	}

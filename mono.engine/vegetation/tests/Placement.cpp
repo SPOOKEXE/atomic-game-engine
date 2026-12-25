@@ -129,6 +129,21 @@ TEST_CASE("chunks placed alone make the same wood as one placed whole", "[vegeta
 	}
 	CHECK(different == 0);
 
+	// No two shrubs are the same green.
+	float count = 0.0f, sum = 0.0f, square = 0.0f;
+	for (const auto &[key, plant] : all) {
+		const float hue = std::log(
+			plant.Tint.R * species[plant.Species].LeafColour.R /
+			(plant.Tint.B * species[plant.Species].LeafColour.B)
+		);
+		if (species[plant.Species].Name != "Hazel") continue;
+		++count, sum += hue, square += hue * hue;
+	}
+	const float spread = std::sqrt(square / count - sum / count * (sum / count));
+	INFO("the hues of " << count << " hazels spread by " << spread);
+	REQUIRE(count > 10.0f);
+	CHECK(spread > 0.18f);
+
 	// Without ground cover, the trees are the same trees, chunk by chunk too: a
 	// server's trunks stand in what its clients draw.
 	std::vector<PlantInstance> woody;
