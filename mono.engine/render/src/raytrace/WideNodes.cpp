@@ -25,23 +25,6 @@ namespace engine::render {
 				++power;
 			return power;
 		}
-
-		// The last step at or below `side`, and the first at or above it, as they come out
-		// when a device adds them up. `each` is one over the scale.
-		uint32_t StepBelow(float origin, float scale, float each, float side) {
-			uint32_t step = uint32_t(int(std::clamp((side - origin) * each, 0.0f, STEPS)));
-			while (step > 0 && origin + scale * float(step) > side)
-				--step;
-			return step;
-		}
-		uint32_t StepAbove(float origin, float scale, float each, float side) {
-			const float exact = std::clamp((side - origin) * each, 0.0f, STEPS);
-			uint32_t step = uint32_t(int(exact));
-			step += float(step) < exact ? 1 : 0;
-			while (step < uint32_t(STEPS) && origin + scale * float(step) < side)
-				++step;
-			return step;
-		}
 	}
 
 	BvhBox WideNode::Box(uint32_t child) const {
@@ -55,30 +38,55 @@ namespace engine::render {
 	}
 
 	void FitWide(WideNode &wide, std::span<const BvhNode> nodes, const WideSources &sources) {
-		BvhBox bounds;
-		uint32_t count = 0;
-		for (; count < WIDE_CHILDREN && sources[count] != NO_WIDE_CHILD; ++count)
-			bounds.Grow(BvhBox{nodes[sources[count]].Minimum, nodes[sources[count]].Maximum});
-		if (count == 0) return;
-		// Powers of two, so that one over the scale is exact as well.
-		glm::vec3 scale, each;
-		for (int axis = 0; axis < 3; ++axis) {
-			const int power = WidePower(bounds.Minimum[axis], bounds.Maximum[axis]);
-			scale[axis] = PowerOfTwo(power);
-			each[axis] = PowerOfTwo(-power);
-		}
-		wide.Origin = bounds.Minimum;
-		wide.ScaleX = scale.x, wide.ScaleY = scale.y, wide.ScaleZ = scale.z;
-		wide.Low = wide.High = {};
-		for (uint32_t child = 0; child < count; ++child) {
-			const BvhNode &node = nodes[sources[child]];
+		if (sources[0] == NO_WIDE_CHILD) return;
+		// The sides of all four along one axis, then the next. One that is not there has the
+		// first's, so that every loop has a fixed length and becomes vectors, and drops out of
+		// the bytes at the end.
+		float low[3][WIDE_CHILDREN], high[3][WIDE_CHILDREN];
+		uint32_t there = 0;
+		for (uint32_t child = 0; child < WIDE_CHILDREN; ++child) {
+			const bool held = sources[child] != NO_WIDE_CHILD;
+			const BvhNode &node = nodes[held ? sources[child] : sources[0]];
+			there |= held ? 255u << child * 8 : 0u;
 			for (int axis = 0; axis < 3; ++axis) {
-				const float origin = wide.Origin[axis];
-				wide.Low[axis] |= StepBelow(origin, scale[axis], each[axis], node.Minimum[axis]) << child * 8;
-				wide.High[axis] |= StepAbove(origin, scale[axis], each[axis], node.Maximum[axis])
-								   << child * 8;
+				low[axis][child] = node.Minimum[axis];
+				high[axis][child] = node.Maximum[axis];
 			}
 		}
+		glm::vec3 scales;
+		for (int axis = 0; axis < 3; ++axis) {
+			const float *lows = low[axis], *highs = high[axis];
+			const float origin = std::min(std::min(lows[0], lows[1]), std::min(lows[2], lows[3]));
+			const float top = std::max(std::max(highs[0], highs[1]), std::max(highs[2], highs[3]));
+			// Powers of two, so that one over the scale is exact as well.
+			const int power = WidePower(origin, top);
+			const float scale = PowerOfTwo(power), each = PowerOfTwo(-power);
+			// The last step at or below a low side and the first at or above a high one, as
+			// they come out when a device adds them up. Only the subtraction rounds, so a step
+			// is at most one off.
+			std::array<int32_t, WIDE_CHILDREN> below, above;
+			for (uint32_t child = 0; child < WIDE_CHILDREN; ++child) {
+				const int32_t step = int32_t(std::min((lows[child] - origin) * each, STEPS));
+				below[child] = step - int32_t(origin + scale * float(step) > lows[child]);
+			}
+			for (uint32_t child = 0; child < WIDE_CHILDREN; ++child) {
+				const float exact = std::min((highs[child] - origin) * each, STEPS);
+				int32_t step = int32_t(exact);
+				step += int32_t(float(step) < exact);
+				step += int32_t(origin + scale * float(step) < highs[child]);
+				above[child] = std::min(step, int32_t(STEPS));
+			}
+			uint32_t lowest = 0, highest = 0;
+			for (uint32_t child = 0; child < WIDE_CHILDREN; ++child) {
+				lowest |= uint32_t(below[child]) << child * 8;
+				highest |= uint32_t(above[child]) << child * 8;
+			}
+			wide.Origin[axis] = origin;
+			scales[axis] = scale;
+			wide.Low[axis] = lowest & there;
+			wide.High[axis] = highest & there;
+		}
+		wide.ScaleX = scales.x, wide.ScaleY = scales.y, wide.ScaleZ = scales.z;
 	}
 
 	void WideBuilder::Begin(std::span<const BvhNode> nodes) {
