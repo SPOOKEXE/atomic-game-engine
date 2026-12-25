@@ -581,9 +581,10 @@ static void CheckDistinctResidentImages(render::test::FixtureDevice &fixture) {
 	host.Clear();
 }
 
-// Resident portal images stay bounded through world replacement.
-static void
-CheckBoundedThroughReplacement(render::test::FixtureDevice &fixture, bool reuseName, bool retireSourceFirst) {
+// Resident portal images stay bounded through `generations` world replacements.
+static void CheckBoundedThroughReplacement(
+	render::test::FixtureDevice &fixture, bool reuseName, bool retireSourceFirst, size_t generations
+) {
 	CAPTURE(reuseName, retireSourceFirst);
 	Worlds worlds;
 	scene::RegisterSceneClasses();
@@ -593,7 +594,7 @@ CheckBoundedThroughReplacement(render::test::FixtureDevice &fixture, bool reuseN
 	eye.Target = &target;
 	uint64_t previousImage = 0;
 	std::optional<GpuMemoryStatistics> warmMemory;
-	for (size_t generation = 0; generation < 2 * MAX_IMPORTED_PORTAL_IMAGES; ++generation) {
+	for (size_t generation = 0; generation < generations; ++generation) {
 		CAPTURE(generation);
 		worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
 			const auto workspace = scene::InstallServices(store);
@@ -1377,9 +1378,18 @@ TEST_CASE("portal host delivers, renews and retires resident images", "[render][
 	render::test::FixtureDevice fixture;
 	fixture.Initialise();
 	CheckDistinctResidentImages(fixture);
+	// Each way for a dozen worlds shows a leak in what a retired one leaves behind. One
+	// way goes on for more worlds than the renderer has room for images (145 when this was
+	// written, and `MAX_IMPORTED_PORTAL_IMAGES` whatever it becomes), so a retired world
+	// that kept its place would leave none for the last ones.
 	for (const bool reuseName : {false, true})
 		for (const bool retireSourceFirst : {false, true})
-			CheckBoundedThroughReplacement(fixture, reuseName, retireSourceFirst);
+			CheckBoundedThroughReplacement(
+				fixture,
+				reuseName,
+				retireSourceFirst,
+				reuseName || retireSourceFirst ? 12 : MAX_IMPORTED_PORTAL_IMAGES + 2
+			);
 	CheckSpeculativeReplica(fixture);
 	for (const bool wholeEye : {false, true})
 		CheckRealProcess(fixture, wholeEye);

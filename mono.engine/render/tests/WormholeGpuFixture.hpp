@@ -22,6 +22,8 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/portals/WormholeRider.hpp>
+#include <engine/wormhole/LensTable.hpp>
+#include <engine/wormhole/March.hpp>
 #include <engine/wormhole/Traverse.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -32,9 +34,11 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::render::test {
@@ -226,6 +230,14 @@ namespace engine::render::test {
 		}
 	};
 
+	// Where a ray through a mouth ends in the room beyond: the mouth it left by, 0 for A,
+	// the point on the room's wall from that mouth, and the wall's axis.
+	struct Landing {
+		int Mouth = 0;
+		glm::dvec3 At{0.0};
+		int Wall = 0;
+	};
+
 	// A world holding a real mouth pair (A at the origin facing +Z, B 200 m
 	// along X), so the eye is carried by `physics` and the renderer is handed
 	// the pairs and eye state `scene::LightingOf` resolves, as Studio and the
@@ -351,6 +363,23 @@ namespace engine::render::test {
 			return wall;
 		}
 
+		// Whether a pixel is of the tile a ray lands on, told by its hue, which its light does
+		// not change. Nothing at the tiles' edges.
+		static std::optional<bool> ShowsTile(const Landing &landing, const glm::vec4 &pixel) {
+			constexpr double TILE = 24.0 / 7.0, EDGE = 0.25;
+			glm::vec3 out(0.0f);
+			out[landing.Wall] = landing.At[landing.Wall] > 0.0 ? 1.0f : -1.0f;
+			const glm::dquat turn(glm::rotation(glm::vec3(0, 0, 1), -out));
+			const glm::dvec3 on = glm::conjugate(turn) * landing.At / TILE;
+			const glm::dvec2 tile = glm::round(glm::dvec2(on));
+			const glm::dvec2 off = glm::abs(glm::dvec2(on) - tile);
+			if (std::max(off.x, off.y) > 0.5 - EDGE) return std::nullopt;
+			const double hue = ((tile.y + 3.0) * 7.0 + tile.x + 3.0) / 49.0;
+			const double sum = double(pixel.r) + double(pixel.g);
+			return std::abs(double(pixel.r) / sum - (0.2 + 0.8 * hue) / 1.2) < 0.03 &&
+				   (double(pixel.b) / sum > 0.5) == (landing.Mouth == 0);
+		}
+
 		// Renders from `eye` with the world's resolved pairs. `throat` is the
 		// eye's own rider, if it has one and no entity carries it; otherwise
 		// the active camera's rider is used. `wormholes` off draws the plain
@@ -379,6 +408,85 @@ namespace engine::render::test {
 			return CaptureHalf(Gpu, OUTPUT, Frame.Target->Width, Frame.Target->Height);
 		}
 	};
+
+	// Every `apart`th pixel of a `CarriedFlight` view against the CPU library, whose ray
+	// from the same eye says what the pixel shows. The mouths stand in rooms from `low` to
+	// `high` round them. `shows` answers whether a pixel holds what is at a landing, or
+	// nothing where that is too close to call.
+	//
+	// @return How many pixels were judged, and how many of those were right.
+	template <class Shows>
+	std::pair<size_t, size_t> AgainstLibrary(
+		const View &view,
+		const ShapeCase &shapeCase,
+		const std::vector<glm::vec4> &pixels,
+		size_t apart,
+		glm::dvec3 low,
+		glm::dvec3 high,
+		const Shows &shows
+	) {
+		const wormhole::WormholeShape shape = wormhole::Sanitized(LibraryShapeOf(shapeCase));
+		const double lens = wormhole::DefaultLensRadius(shape);
+		const wormhole::MarchSettings settings = wormhole::RenderSettings(shape);
+		const scene::WormholeEyeState &inside = view.Lighting.WormholeEye;
+		const core::CFrame &eye = view.CameraFrame;
+		const auto width = view.Target->Width, height = view.Target->Height;
+		const auto wide = [](const core::Vector3 &v) { return glm::dvec3{v.X, v.Y, v.Z}; };
+		const double reach = std::tan(double(view.Camera.FieldOfViewRadians) * 0.5);
+		const glm::dvec3 across = wide(eye.RightVector()) * (reach * double(width) / double(height));
+		const glm::dvec3 above = wide(eye.UpVector()) * reach, ahead = wide(eye.LookVector());
+		std::pair<size_t, size_t> count{0, 0};
+		for (size_t index = apart / 2; index < pixels.size(); index += apart) {
+			const double x = (double(index % width) + 0.5) / width * 2.0 - 1.0;
+			const double y = 1.0 - (double(index / width) + 0.5) / height * 2.0;
+			const glm::dvec3 ray = glm::normalize(ahead + across * x + above * y);
+			wormhole::MarchExit exit;
+			if (inside.Inside) {
+				// The eye's own axes on the surface carry the ray there.
+				double along[4] = {};
+				for (int axis = 0; axis < 3; ++axis)
+					for (int part = 0; part < 4; ++part)
+						along[part] += ray[axis] * double(inside.Axes[axis * 4 + part]);
+				const float *const at = inside.Position;
+				const auto start = wormhole::Settle(
+					shape, {at[0], at[1], at[2], at[3]}, {along[0], along[1], along[2], along[3]}
+				);
+				if (!start) continue;
+				exit = wormhole::MarchFrom(shape, lens, *start, settings);
+			} else {
+				exit = wormhole::March(
+					shape,
+					lens,
+					{wormhole::MouthSide::A,
+					 {eye.Position.X, eye.Position.Y, eye.Position.Z},
+					 {ray.x, ray.y, ray.z}},
+					settings
+				);
+			}
+			if (exit.Lost) continue;
+			Landing landing{.Mouth = exit.Side == wormhole::MouthSide::A ? 0 : 1};
+			// The far side's chart is its mouth's frame reflected.
+			const wormhole::Double3 mirror = wormhole::ChartReflection(shape.Kind);
+			const glm::dvec3 chart =
+				landing.Mouth == 0 ? glm::dvec3(1.0) : glm::dvec3{mirror.X, mirror.Y, mirror.Z};
+			const glm::dvec3 from = chart * glm::dvec3{exit.Position.X, exit.Position.Y, exit.Position.Z};
+			const glm::dvec3 way = chart * glm::dvec3{exit.Direction.X, exit.Direction.Y, exit.Direction.Z};
+			double nearest = std::numeric_limits<double>::infinity();
+			for (int axis = 0; axis < 3; ++axis) {
+				if (way[axis] == 0.0) continue;
+				const double run = ((way[axis] > 0.0 ? high : low)[axis] - from[axis]) / way[axis];
+				if (run >= nearest) continue;
+				nearest = run;
+				landing.Wall = axis;
+			}
+			landing.At = from + way * nearest;
+			if (const std::optional<bool> right = shows(landing, pixels[index])) {
+				++count.first;
+				count.second += *right ? 1 : 0;
+			}
+		}
+		return count;
+	}
 
 	// What a frame must not hold: a non-finite or negative channel (garbage),
 	// or a black pixel. Every view in these tests is filled by cards, a wall or

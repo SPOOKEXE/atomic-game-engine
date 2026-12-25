@@ -231,8 +231,7 @@ TEST_CASE(
 		CHECK(throughListed == 0);
 	}
 
-	for (const int rate : RATES) {
-		CAPTURE(rate);
+	{
 		INFO("an observer sees one copy of a throat rider, shrinking as it sinks");
 		// Grey walls behind both mouths and a green card riding mouth A's throat,
 		// facing an observer outside the lens.
@@ -248,7 +247,7 @@ TEST_CASE(
 		}
 		SceneTarget target{EXTENT, EXTENT};
 		View view;
-		view.World = 4330 + uint64_t(rate);
+		view.World = 4330;
 		view.WorldName = core::Name("wormhole.gpu.apparent.world");
 		view.Pipeline = device.Pipeline;
 		view.Target = &target;
@@ -318,23 +317,24 @@ TEST_CASE(
 			}
 			return std::pair{count, blobs};
 		};
-		// The rider sinks from w = -0.25 to -0.04 in half a second, one render a
-		// frame: never two blobs, never larger than the frame before.
-		const int frames = rate / 2;
+		// The rider sinks from w = -0.25 to -0.04: never two blobs, never larger
+		// than the step before. What is drawn depends on where it is, not on how
+		// long it took, so one row of steps stands for every frame rate.
+		constexpr int STEPS = 30;
 		size_t first = 0;
 		size_t previous = std::numeric_limits<size_t>::max();
-		for (int frame = 0; frame <= frames; ++frame) {
-			const float w = -0.25f * (1.0f - (5.0f / 6.0f) * float(frame) / float(frames));
+		for (int step = 0; step <= STEPS; ++step) {
+			const float w = -0.25f * (1.0f - (5.0f / 6.0f) * float(step) / float(STEPS));
 			const auto [count, blobs] = look(w);
 			INFO("w " << w);
 			CHECK(count > 0);
 			CHECK(blobs == 1);
 			CHECK(count <= previous);
-			if (frame == 0) first = count;
+			if (step == 0) first = count;
 			previous = count;
 		}
-		std::cout << "wormhole apparent rider at " << rate << " FPS: green " << first << " to " << previous
-				  << " over " << frames << " frames\n";
+		std::cout << "wormhole apparent rider: green " << first << " to " << previous << " over " << STEPS
+				  << " steps\n";
 		CHECK(previous * 2 < first);
 	}
 
@@ -396,10 +396,12 @@ TEST_CASE(
 		flight.World.GetMutable<scene::Camera>(eye)->Type = scene::CameraType::Scriptable;
 		flight.World.SetResource(scene::ActiveCamera{eye});
 		// The demo client's pose: in along -Z at 4 m/s to the throat's middle,
-		// then a quarter turn about up over 2.5 s, eased.
-		const core::Vector3 start{0.0f, 0.0f, 18.0f};
+		// then a quarter turn about up, eased. It starts a little before the mouth
+		// takes it in, turns in half the demo's time and then stands still a moment.
+		constexpr float START = 6.0f, TURN_SECONDS = 1.25f;
+		const core::Vector3 start{0.0f, 0.0f, START};
 		const float capture = 3.0f + 0.3f;
-		const float stop = 18.0f - capture + (capture - 3.0f * 0.6f) + 0.3f * 0.75f;
+		const float stop = START - capture + (capture - 3.0f * 0.6f) + 0.3f * 0.75f;
 		float travelled = 0.0f;
 		float turned = 0.0f;
 		const auto pose = [&] {
@@ -422,16 +424,15 @@ TEST_CASE(
 		// two views is not.
 		const auto blended = [&](const std::vector<glm::vec4> &pixels) {
 			std::vector<uint8_t> off(pixels.size());
-			for (size_t index = 0; index < pixels.size(); ++index) {
-				float nearest = std::numeric_limits<float>::max();
-				for (const glm::vec3 &colour : palette)
-					nearest = std::min(nearest, glm::distance(glm::vec3(pixels[index]), colour));
-				off[index] = nearest > 0.12f ? 1 : 0;
-			}
+			for (size_t index = 0; index < pixels.size(); ++index)
+				off[index] = std::none_of(palette.begin(), palette.end(), [&](const glm::vec3 &colour) {
+					const glm::vec3 apart = glm::vec3(pixels[index]) - colour;
+					return glm::dot(apart, apart) <= 0.12f * 0.12f;
+				});
 			size_t count = 0;
 			for (uint32_t y = 1; y + 1 < HIGH; ++y) {
 				for (uint32_t x = 1; x + 1 < WIDE; ++x) {
-					bool core = true;
+					bool core = off[y * WIDE + x] != 0;
 					for (int dy = -1; dy <= 1 && core; ++dy)
 						for (int dx = -1; dx <= 1 && core; ++dx)
 							core = off[(y + dy) * WIDE + (x + dx)] != 0;
@@ -441,18 +442,38 @@ TEST_CASE(
 			return double(count) / double(pixels.size());
 		};
 
+		// Whether a pixel has the colour of the tile a ray lands on, as `tile` above laid
+		// them out. Nothing at the tiles' edges.
+		const auto showsTile = [&](const Landing &landing, const glm::vec4 &pixel) -> std::optional<bool> {
+			const glm::dvec3 at = (landing.At + glm::dvec3(20.0, 8.0, 20.0)) / 5.0;
+			const glm::dvec2 on = landing.Wall == 0	  ? glm::dvec2(at.y, at.z)
+								  : landing.Wall == 1 ? glm::dvec2(at.x, at.z)
+													  : glm::dvec2(at.y, at.x);
+			const glm::dvec2 tile = glm::floor(on), off = glm::abs(on - tile - 0.5);
+			if (std::max(off.x, off.y) > 0.3) return std::nullopt;
+			const bool low = landing.At[landing.Wall] < 0.0;
+			const bool dark = (int(tile.x + tile.y) % 2 == 0) == low;
+			const glm::vec3 colour = palette[size_t(landing.Mouth) * 2 + (dark ? 0 : 1)];
+			return glm::distance(glm::vec3(pixel), colour) < 0.2f;
+		};
+
 		constexpr int RATE = 60;
 		std::vector<glm::vec4> previous;
 		std::vector<double> changes;
 		double worst = 0.0;
 		int worstFrame = 0;
 		bool rode = false;
-		for (int frame = 0; frame < RATE * 9; ++frame) {
+		double leastRight = 1.0;
+		size_t held = 0;
+		constexpr int STILL = 5;
+		for (int frame = 0, still = 0; still < STILL; ++frame) {
 			const float seconds = 1.0f / float(RATE);
 			if (travelled < stop)
 				travelled = std::min(travelled + 4.0f * seconds, stop);
 			else if (turned < 1.0f)
-				turned = std::min(turned + seconds / 2.5f, 1.0f);
+				turned = std::min(turned + seconds / TURN_SECONDS, 1.0f);
+			else
+				++still;
 			flight.World.Set(eye, scene::Transform{pose()});
 			rode = physics::TraverseWormholeCameras(flight.World) || rode;
 			const scene::WorldLighting lighting = scene::LightingOf(flight.World);
@@ -466,6 +487,17 @@ TEST_CASE(
 			(void)device.Fixture.Render.Render(std::span(&flight.Frame, 1), overlay, nullptr, false);
 			std::vector<glm::vec4> pixels = CaptureHalf(device.Fixture.Render, OUTPUT, WIDE, HIGH);
 			const double share = blended(pixels);
+			// While the eye flies in and while it turns, and from both sides of the middle.
+			if (rode && flight.Frame.Lighting.WormholeEye.Inside && frame % 8 == 0) {
+				const auto [judged, right] = AgainstLibrary(
+					flight.Frame, shape, pixels, 101, {-20.0, -8.0, -20.0}, {20.0, 12.0, 20.0}, showsTile
+				);
+				INFO("frame " << frame << ": " << right << " of " << judged << " tiles");
+				CHECK(judged >= 15);
+				CHECK(right * 2 >= judged);
+				leastRight = std::min(leastRight, double(right) / double(std::max<size_t>(judged, 1)));
+				++held;
+			}
 			if (share > worst) {
 				worst = share;
 				worstFrame = frame;
@@ -477,7 +509,8 @@ TEST_CASE(
 		REQUIRE(flight.World.Has<scene::WormholeRider>(eye));
 		const double pop = WorstPop(changes, FLIGHT_POP_FLOOR);
 		std::cout << "wormhole flythrough: worst blended share=" << worst << " at frame " << worstFrame
-				  << " pop=" << pop << '\n';
+				  << " pop=" << pop << " right=" << leastRight << " in " << held << " frames\n";
+		CHECK(held >= 8);
 		// 0.14 when the lens blended the frame under the pixel with the cube's
 		// view of another point; 0.03 at the blurred capture frame since.
 		CHECK(worst < 0.06);
