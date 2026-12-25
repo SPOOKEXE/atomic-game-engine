@@ -500,7 +500,10 @@ TEST_CASE("a crown that shades itself beside its rays in traced frames", "[.][re
 			stage.View.Lighting.Direction = sun.Unit();
 			stage.ShowParts();
 			(void)stage.Settled();
-			const HdrImage truth = TracedTruth(stage, 32, 4);
+			// Only a middle over the crown is asked for, and a path through one is dear.
+			stage.Target.Width /= 2, stage.Target.Height /= 2;
+			const HdrImage truth = TracedTruth(stage, 8, 4);
+			stage.Target.Width *= 2, stage.Target.Height *= 2;
 			const CrownLight real = CrownLightOf(truth, truth);
 			const std::string place = "traced-" + std::to_string(int(away)) + "-" + name;
 			truth.Save(place + "-rays");

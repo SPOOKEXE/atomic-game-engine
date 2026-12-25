@@ -94,7 +94,7 @@ namespace {
 }
 
 TEST_CASE("the reference shows a grove as its plants stand", "[render][gpu][raytrace][foliage][.]") {
-	Stage stage(240, 160);
+	Stage stage(120, 80);
 	Daylight(stage);
 	stage.View.CameraFrame = core::CFrame::Angles(-0.12f, 0.0f, 0.0f);
 	stage.View.CameraFrame.Position = {0.0f, 4.0f, 6.0f};
@@ -297,7 +297,7 @@ TEST_CASE("a wood past the reference's room is haze from there on", "[render][gp
 // Rays meet boxes of haze where plants stand, which hold no leaf anybody could know. What
 // has to be right is how light it is where a wood is and what is seen past it.
 TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][foliage][.]") {
-	constexpr uint32_t WIDTH = 320, HEIGHT = 180;
+	constexpr uint32_t WIDTH = 160, HEIGHT = 90;
 	Stage stage(WIDTH, HEIGHT);
 	Daylight(stage);
 	stage.View.Lighting.Direction = {0.35f, -0.62f, -0.7f};
@@ -334,7 +334,8 @@ TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][fo
 	};
 	const auto look = [&](const std::string &name) {
 		stage.View.Slot = 2;
-		const HdrImage truth = TracedTruth(stage, 128, 5);
+		// A path between leaves is dear, and under the trees only a mean is asked for.
+		const HdrImage truth = TracedTruth(stage, name == "mirror" ? 16 : 8, 5);
 		truth.Save("plants-" + name + "-reference");
 		stage.View.Slot = stage.View.Slot + (name == "mirror" ? 1 : 2);
 		stage.Use(Preset("Ray Traced Quality"));

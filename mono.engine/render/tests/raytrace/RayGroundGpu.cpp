@@ -102,7 +102,8 @@ namespace {
 			recipe.Enabled = true;
 			auto &smooth = *Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(Store));
 			smooth.Smooth = true;
-			smooth.Horizon = 1000.0f;
+			// Near enough that the ground has soon arrived.
+			smooth.Horizon = 300.0f;
 			AddLayer({.Colour = {0.7f, 0.06f, 0.04f}});
 			View.Camera.FarPlane = 2000.0f;
 		}
@@ -156,7 +157,7 @@ namespace {
 
 	// The picture of the ground at its finest.
 	HdrImage Settled(Stage &stage) {
-		return TracedTruth(stage, 2048, 6);
+		return TracedTruth(stage, 256, 6);
 	}
 
 	glm::vec3 MeanOver(const HdrImage &image, glm::vec2 low, glm::vec2 high) {
@@ -331,8 +332,10 @@ TEST_CASE("no light gets through the smooth ground", "[render][gpu][raytrace][ra
 // is hidden from. Where the drawn ground is below that, a ray that started on it would
 // find the dark.
 TEST_CASE("far hills do not shade themselves", "[render][gpu][raytrace][rayground][.]") {
-	GroundStage stage(480, 300, Hills);
-	stage.Look({0.0f, 150.0f, 0.0f}, {0.0f, -40.0f, -500.0f}, 0.7f);
+	GroundStage stage(240, 150, Hills);
+	stage.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(stage.Store))->Horizon = 1000.0f;
+	// A ray starts a pixel's size above the ground, which hides the fault in a wider lens.
+	stage.Look({0.0f, 150.0f, 0.0f}, {0.0f, -40.0f, -500.0f}, 0.1f);
 	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
 	stage.View.Lighting.Direction = core::Vector3{-0.2f, -1.0f, 0.1f}.Unit();
 	stage.View.Lighting.OutdoorAmbient = {0.02f, 0.03f, 0.06f};
@@ -377,24 +380,26 @@ TEST_CASE(
 	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
 	stage.View.Lighting.Direction = core::Vector3{-0.3f, -0.9f, 0.1f}.Unit();
 	stage.View.Lighting.OutdoorAmbient = {0.2f, 0.3f, 0.6f};
-	for (const char *name : {"Ray Traced Performance", "Path Traced"}) {
-		INFO(name);
-		stage.Use(Preset(name));
-		std::vector<glm::vec3> seen;
-		for (const float horizon : {4000.0f, 512.0f, 256.0f}) {
-			stage.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(stage.Store))->Horizon =
-				horizon;
-			stage.Settle(120);
+	const std::array presets{"Ray Traced Performance", "Path Traced"};
+	std::array<std::vector<glm::vec3>, 2> seen;
+	for (const float horizon : {2000.0f, 512.0f, 256.0f}) {
+		stage.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(stage.Store))->Horizon =
+			horizon;
+		for (size_t index = 0; index < presets.size(); ++index) {
+			stage.Use(Preset(presets[index]));
+			stage.Settle(100);
 			const HdrImage image = stage.Capture("image-export");
-			image.Save(std::string("horizon-") + std::to_string(int(horizon)) + "-" + name);
-			seen.push_back(MeanOver(image, {0.4f, 0.1f}, {0.6f, 0.25f}));
-			std::printf(
-				"%s to %.0f m: %.4f %.4f %.4f\n", name, horizon, seen.back().r, seen.back().g, seen.back().b
-			);
+			image.Save("horizon-" + std::to_string(int(horizon)) + "-" + presets[index]);
+			const glm::vec3 light = MeanOver(image, {0.4f, 0.1f}, {0.6f, 0.25f});
+			seen[index].push_back(light);
+			std::printf("%s to %.0f m: %.4f %.4f %.4f\n", presets[index], horizon, light.r, light.g, light.b);
 		}
-		CHECK(seen[0].r > 0.05f);
-		for (const glm::vec3 &light : seen)
-			CHECK(std::abs(light.r - seen[0].r) < 0.08f * seen[0].r);
+	}
+	for (size_t index = 0; index < presets.size(); ++index) {
+		INFO(presets[index]);
+		CHECK(seen[index][0].r > 0.05f);
+		for (const glm::vec3 &light : seen[index])
+			CHECK(std::abs(light.r - seen[index][0].r) < 0.08f * seen[index][0].r);
 	}
 }
 

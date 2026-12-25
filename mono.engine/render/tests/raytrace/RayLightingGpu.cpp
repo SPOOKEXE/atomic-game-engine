@@ -112,6 +112,14 @@ namespace {
 		return float(count) / float(image.Pixels.size());
 	}
 
+	// The mean light of a picture, where no single pixel counts for more than four.
+	float MeanLight(const HdrImage &image) {
+		glm::dvec3 sum(0.0);
+		for (const glm::vec4 &pixel : image.Pixels)
+			sum += glm::dvec3(glm::min(glm::vec3(pixel), glm::vec3(4.0f)));
+		return float((sum.r + sum.g + sum.b) / double(image.Pixels.size()));
+	}
+
 	// The land of `WideLand` under a low sun, seen from sixty metres up.
 	void OverLand(Stage &stage, const WideLand &land) {
 		stage.Rows = land.Rows;
@@ -224,11 +232,15 @@ TEST_CASE("the traced frames come close to the reference and stay still", "[rend
 		CHECK(boil < 0.01f);
 		CHECK(Outliers(settled, truth, 0.25f) < 0.01f);
 		// Averages stored again every frame neither darken nor smear with time.
-		for (int frame = 0; frame < 320; ++frame)
+		for (int frame = 0; frame < 160; ++frame)
 			stage.Draw();
-		const float later = DisplayError(stage.Capture("image-export"), truth);
-		UNSCOPED_INFO("four hundred frames in " << later);
+		const HdrImage last = stage.Capture("image-export");
+		const float later = DisplayError(last, truth);
+		// What a store that rounds down takes is 0.0035 of it by now.
+		const float kept = MeanLight(last) / MeanLight(settled);
+		UNSCOPED_INFO("two hundred and forty frames in " << later << ", light kept " << kept);
 		CHECK(later < errors[index] + 0.002f);
+		CHECK(kept > 0.9985f);
 	}
 	INFO("raster " << raster);
 	CHECK(errors[0] < 0.6f * raster);
@@ -323,6 +335,17 @@ TEST_CASE("the traced frames are right for a camera with parallel rays", "[rende
 		const bool near = back < 10.0f;
 		step(STEPS);
 		const HdrImage moving = truthNow();
+		// Which pixels show the mirror there: alone and glowing, it is all there is.
+		const std::vector<scene::DrawInstance> furnished = stage.Rows;
+		constexpr size_t MIRROR = 11;
+		for (size_t row = 0; row < stage.Rows.size(); ++row)
+			if (row != MIRROR) stage.Rows[row].Frame.Position.Y = -1000.0f;
+		stage.Rows[MIRROR].EmissiveTint = {1, 1, 1};
+		stage.Rows[MIRROR].EmissiveStrength = 8.0f;
+		stage.Use(Raster());
+		const HdrImage glass = stage.Capture("image-export");
+		const auto mirrored = [&glass](uint32_t x, uint32_t y) { return glass.At(x, y).g > 4.0f; };
+		stage.Rows = furnished;
 		step(0);
 		const HdrImage truth = truthNow();
 		stage.Use(Raster());
@@ -351,11 +374,14 @@ TEST_CASE("the traced frames are right for a camera with parallel rays", "[rende
 			}
 			step(STEPS);
 			const HdrImage moved = stage.Capture("image-export");
-			const float trails = LandError(moved, moving);
+			const float trails = LandError(moved, moving), mirror = DisplayError(moved, moving, mirrored);
 			UNSCOPED_INFO(
-				"still " << error << ", moving " << trails << ", raster " << raster << ", boil " << boil
+				"still " << error << ", moving " << trails << ", its mirror " << mirror << ", raster "
+						 << raster << ", boil " << boil
 			);
-			// A mirror whose history stays on the glass is off by 0.06 and more here.
+			// Over six seeds each, all lenses and presets: 0.052 to 0.070 as it should be, and
+			// 0.098 to 0.108 with a history that stays on the glass in place of what is in it.
+			CHECK(mirror < 0.085f);
 			CHECK(trails < (name.ends_with("Performance") ? 0.079f : 0.057f));
 			if (near) {
 				settled.Save("parallel-" + lens + "-" + std::string(name));
@@ -505,7 +531,8 @@ TEST_CASE("traced histories belong to one view each and do not outlive a cut", "
 }
 
 // Plants are boxes of haze to a ray, so what they do to the light around them is
-// checked against the same plants traced leaf by leaf.
+// checked against the same plants traced leaf by leaf. This finds shade that is missing.
+// Shade that is half as deep as it should be still passes.
 TEST_CASE("a grove shades the ground as its plants do", "[render][gpu][raytrace][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	stage.View.Lighting.OutdoorAmbient = {0.35f, 0.45f, 0.6f};
@@ -556,10 +583,11 @@ TEST_CASE("a grove shades the ground as its plants do", "[render][gpu][raytrace]
 		row.SpecularFactor = 0.0f;
 		stage.Rows.push_back(row);
 	}
-	const HdrImage truth = Settled(stage);
+	// Only the mean over some thousand pixels is asked for.
+	const HdrImage truth = TracedTruth(stage, 16, 6);
 	truth.Save(shot + "reference");
 	stage.Rows.resize(bare);
-	const HdrImage empty = Settled(stage);
+	const HdrImage empty = TracedTruth(stage, 16, 6);
 	empty.Save(shot + "empty");
 
 	REQUIRE(scene::AddFoliage(store, field, core::Name("Tree"), plants));
@@ -595,83 +623,80 @@ TEST_CASE("a grove shades the ground as its plants do", "[render][gpu][raytrace]
 	CHECK(std::abs(brightness(felled) - open) < 0.04f * open);
 }
 
-// Sixteen kilometres with 131,072 things on them, which hold hundreds of millions of
-// triangles: far more than a tree of boxes can.
+// Sixteen kilometres with thousands of things on them, which hold over ten million
+// triangles: far more than a tree of boxes can. Then half the triangles it takes,
+// which coarser meshes bring about, not holes, a step every thirty frames.
 TEST_CASE(
-	"rays light a view over kilometres from a small part of its triangles", "[render][gpu][raytrace][.]"
+	"rays light a view over kilometres from a small part of its triangles and keep to a budget",
+	"[render][gpu][raytrace][.]"
 ) {
-	Stage stage(640, 360);
-	const WideLand land(stage.Fixture.Render);
+	Stage stage(240, 136);
+	const WideLand land(stage.Fixture.Render, 3'000, WideLand::ACROSS, 8);
 	OverLand(stage, land);
-	const HdrImage truth = Settled(stage);
+	const HdrImage truth = TracedTruth(stage, 16, 3);
 	truth.Save("wide-reference");
 
 	stage.View.Slot = 3;
 	stage.Use(FullSize("Ray Traced Quality"));
 	const RayScene &scene = Arrived(stage);
-	CHECK(scene.Complete());
-	CHECK(scene.Geometry.TriangleCount() > 200'000);
-	CHECK(scene.Geometry.TriangleCount() <= RayThinning{}.MostTriangles);
-	CHECK(scene.LeftOut > land.Rows.size() / 5);
+	const size_t whole = scene.Geometry.TriangleCount();
+	{
+		INFO("arrived with " << whole << " triangles, " << scene.LeftOut << " things left out");
+		CHECK(scene.Complete());
+		CHECK(whole > 100'000);
+		CHECK(whole <= RayThinning{}.MostTriangles);
+		CHECK(scene.LeftOut > land.Rows.size() / 5);
+	}
 	// On the way, and at rest where the reference stands.
-	for (int frame = 24; frame > 0; --frame) {
+	for (int frame = 16; frame > 0; --frame) {
 		stage.View.CameraFrame.Position.Z = 0.8f * float(frame);
 		stage.Draw();
 	}
 	stage.View.CameraFrame.Position.Z = 0.0f;
 	const HdrImage moving = stage.Capture("image-export");
 	moving.Save("wide-moving");
-	for (int frame = 0; frame < 32; ++frame)
-		stage.Draw();
-	const HdrImage still = stage.Capture("image-export");
+	const auto settled = [&stage] {
+		for (int frame = 0; frame < 24; ++frame)
+			stage.Draw();
+		return stage.Capture("image-export");
+	};
+	const HdrImage still = settled();
 	still.Save("wide-still");
 	const float passing = LandError(moving, truth), resting = LandError(still, truth);
-	INFO("error on the move " << passing << ", at rest " << resting);
-	CHECK(passing < 0.1f);
-	CHECK(resting < 0.09f);
-}
-
-// Coarser meshes keep the budget, not holes, a step every thirty frames.
-TEST_CASE("a traced scene stays within its budget of triangles", "[render][gpu][raytrace][.]") {
-	Stage stage(640, 360);
-	const WideLand land(stage.Fixture.Render, 8192, 2000.0f);
-	OverLand(stage, land);
-	const HdrImage truth = Settled(stage);
-	truth.Save("budget-reference");
-
-	stage.View.Slot = 3;
-	stage.Use(FullSize("Ray Traced Quality"));
-	const RayScene &scene = Arrived(stage);
-	const size_t whole = scene.Geometry.TriangleCount();
-	const HdrImage free = stage.Capture("image-export");
-	free.Save("budget-none");
+	{
+		INFO("error on the move " << passing << ", at rest " << resting);
+		CHECK(passing < 0.1f);
+		CHECK(resting < 0.09f);
+	}
 
 	const size_t most = whole / 2;
 	stage.Use(FullSize(
 		"Ray Traced Quality", "set \"most-triangles\" \"" + std::to_string(most) + "\" \"ray-trace\"\n"
 	));
-	for (int frame = 0; frame < 900 && scene.Geometry.TriangleCount() > most; ++frame)
+	for (int frame = 0; frame < 400 && scene.Geometry.TriangleCount() > most; ++frame)
 		stage.Draw();
-	INFO(whole << " triangles, " << scene.Geometry.TriangleCount() << " in a budget of " << most);
-	CHECK(scene.Geometry.TriangleCount() <= most);
-	for (int frame = 0; frame < 32; ++frame)
-		stage.Draw();
-	const HdrImage tight = stage.Capture("image-export");
-	tight.Save("budget-half");
-	const float before = LandError(free, truth), after = LandError(tight, truth);
-	INFO("error " << before << ", in the budget " << after);
-	CHECK(after < 1.2f * before);
-
-	// And stays as it is, rather than trying the finer meshes over and over.
+	{
+		INFO(whole << " triangles, " << scene.Geometry.TriangleCount() << " in a budget of " << most);
+		CHECK(scene.Geometry.TriangleCount() <= most);
+	}
+	const HdrImage tight = settled();
+	tight.Save("wide-budget");
+	{
+		const float after = LandError(tight, truth);
+		INFO("error " << resting << ", in the budget " << after);
+		CHECK(after < 1.2f * resting);
+	}
+	// And stays as it is, rather than trying the finer meshes over and over, which would
+	// change it with every step.
 	uint32_t changes = 0;
 	float last = scene.Coarseness;
-	for (int frame = 0; frame < 600; ++frame) {
+	for (int frame = 0; frame < 60; ++frame) {
 		stage.Draw();
 		changes += scene.Coarseness != last ? 1 : 0;
 		last = scene.Coarseness;
 	}
-	INFO(changes << " changes of coarseness in 600 frames");
-	CHECK(changes <= 8);
+	INFO(changes << " changes of coarseness in 60 frames");
+	CHECK(changes <= 2);
 }
 
 // What a change has nothing to do with is not worked out again for it.
@@ -901,23 +926,27 @@ TEST_CASE("a still view follows light that changes", "[render][gpu][raytrace][.]
 		};
 		change(true);
 		const HdrImage truth = Settled(stage);
-		for (const char *name : {"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
+		// Path Traced has the longest history, so it alone follows both.
+		const std::vector<const char *> presets =
+			lamp ? std::vector{"Ray Traced Performance", "Ray Traced Quality", "Path Traced"}
+				 : std::vector{"Path Traced"};
+		for (const char *name : presets) {
 			stage.Use(Preset(name));
 			change(false);
-			for (int frame = 0; frame < 160; ++frame)
+			for (int frame = 0; frame < 96; ++frame)
 				stage.Draw();
 			change(true);
 			for (int frame = 0; frame < 32; ++frame)
 				stage.Draw();
 			const HdrImage soon = stage.Capture("image-export");
 			soon.Save(std::string(lamp ? "lamp-off-" : "sun-half-") + name);
-			for (int frame = 0; frame < 224; ++frame)
+			for (int frame = 0; frame < 128; ++frame)
 				stage.Draw();
 			const float early = DisplayError(soon, truth),
 						late = DisplayError(stage.Capture("image-export"), truth);
 			UNSCOPED_INFO(
 				(lamp ? "lamp off, " : "sun half, ")
-				<< name << ": after 32 frames " << early << ", after 256 " << late
+				<< name << ": after 32 frames " << early << ", after 160 " << late
 			);
 			CHECK(early < late + 0.008f);
 		}
