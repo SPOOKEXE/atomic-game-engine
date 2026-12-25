@@ -294,6 +294,110 @@ TEST_CASE("a wood past the reference's room is haze from there on", "[render][gp
 	rests(*scene, -1025.0f);
 }
 
+// Leaves with holes, of plants and of a part, on ground eight kilometres from the world's
+// origin, where a place in a float steps by half a millimetre, and the same at the origin.
+TEST_CASE(
+	"leaves with holes far from the world's origin take the light they take at it",
+	"[render][gpu][raytrace][foliage][.]"
+) {
+	Stage stage(160, 100);
+	Daylight(stage);
+	stage.View.Camera.FarPlane = 500.0f;
+	stage.View.Camera.FieldOfViewRadians = 0.9f;
+	assets::TextureData holes;
+	holes.Width = holes.Height = 8;
+	holes.Format = assets::TextureFormat::RGBA8;
+	for (uint32_t texel = 0; texel < 64; ++texel) {
+		const bool hole = (texel % 8 / 2 + texel / 16) % 2 == 0;
+		for (const uint8_t value : {255, 255, 255, hole ? 0 : 255})
+			holes.Pixels.push_back(std::byte{value});
+	}
+	const core::Name cut("ray-plants.holes"), mesh("ray-plants.cut-bush");
+	REQUIRE(stage.Fixture.Render.AddTexture(cut, holes));
+	// Three sheets through one another, each with a face to either side.
+	FoliageShape bush;
+	for (int face = 0; face < 6; ++face) {
+		const float turn = float(face) * 1.0471976f;
+		const core::Vector3 out{0.5f * std::cos(turn), 0.0f, 0.5f * std::sin(turn)}, up{0.0f, 1.0f, 0.0f};
+		const core::Vector3 off = out.Cross(up) * 0.01f;
+		bush.Quad({off - out, off + out, off + out + up, off - out + up}, {0.2f, 0.5f, 0.1f}, true);
+	}
+	constexpr float CORNERS[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+	for (size_t vertex = 0; vertex < bush.Mesh.Vertices.size(); ++vertex) {
+		// The back of a sheet has its holes where the front has them.
+		const float across = CORNERS[vertex % 4][0];
+		bush.Mesh.Vertices[vertex].TexCoord[0] = vertex < 12 ? across : 1.0f - across;
+		bush.Mesh.Vertices[vertex].TexCoord[1] = CORNERS[vertex % 4][1];
+	}
+	assets::Submesh &run = bush.Mesh.Submeshes.emplace_back();
+	run.IndexCount = uint32_t(bush.Mesh.Indices.size());
+	run.Texture = cut.Text();
+	bush.Mesh.ComputeBounds();
+	REQUIRE(stage.Fixture.Render.AddMesh(mesh, bush.Mesh));
+
+	Wood wood(mesh);
+	wood.Look().AlphaCutoff = 0.5f;
+	wood.Look().WindStrength = wood.Look().WindFlutter = 0.0f;
+	std::vector<scene::FoliageInstance> plants;
+	for (int plant = 0; plant < 5; ++plant) {
+		core::CFrame frame = core::CFrame::Angles(0.0f, float(plant) * 0.9f, 0.0f);
+		frame.Position = {float(plant) * 1.1f - 1.4f, 0.0f, plant % 2 == 0 ? -5.0f : -6.2f};
+		plants.push_back(scene::MakeFoliageInstance(frame, 1.4f));
+	}
+	wood.Plant(plants);
+	stage.Add({0, 0, -10}, UPWARDS, {60, 60}, {0.6f, 0.6f, 0.6f});
+	scene::DrawInstance &board = stage.Add(
+		{-2.6f, 1.0f, -5.5f}, glm::angleAxis(0.5f, glm::vec3(0, 1, 0)), {1.6f, 2.0f}, {0.7f, 0.2f, 0.1f}
+	);
+	board.Texture = cut;
+	board.Alpha = scene::AlphaMode::Transparency;
+	board.AlphaCutoff = 0.5f;
+	const std::vector<scene::DrawInstance> rows = stage.Rows;
+
+	struct Seen {
+		HdrImage Truth;
+		std::vector<HdrImage> Traced;
+	};
+	const std::array presets{"Ray Traced Performance", "Ray Traced Quality", "Path Traced"};
+	const auto look = [&](const core::Vector3 &origin, const std::string &name) {
+		for (size_t row = 0; row < rows.size(); ++row)
+			stage.Rows[row].Frame.Position = rows[row].Frame.Position + origin;
+		stage.View.CameraFrame = core::CFrame::Angles(-0.2f, 0.0f, 0.0f);
+		stage.View.CameraFrame.Position = core::Vector3{0.0f, 2.0f, 0.0f} + origin;
+		wood.Store.Set(wood.Field, scene::Transform{core::CFrame(origin)});
+		wood.Show(stage);
+		Seen seen{TracedTruth(stage, 64, 4), {}};
+		seen.Truth.Save("far-leaves-reference-" + name);
+		for (const char *preset : presets) {
+			++stage.View.Slot;
+			stage.Use(Preset(preset));
+			for (int frame = 0; frame < 48; ++frame)
+				stage.Draw();
+			seen.Traced.push_back(stage.Capture("image-export"));
+			seen.Traced.back().Save("far-leaves-" + std::string(preset) + "-" + name);
+		}
+		return seen;
+	};
+	const Seen near = look({}, "near"), far = look({5800.0f, 0.0f, -5600.0f}, "far");
+	// What is leaf: green, or red on the board.
+	const auto leaf = [&](uint32_t x, uint32_t y) {
+		const glm::vec3 light = near.Truth.At(x, y);
+		return light.g > 1.6f * light.b || light.r > 1.6f * light.b;
+	};
+	const auto ground = [&](uint32_t x, uint32_t y) { return y > 55 && !leaf(x, y); };
+	CHECK(DisplayError(far.Truth, near.Truth, leaf) < 0.02f);
+	for (size_t index = 0; index < presets.size(); ++index) {
+		INFO(presets[index]);
+		// The edges of shadows alone are off, by a pixel.
+		CHECK(DisplayError(far.Traced[index], near.Traced[index]) < 0.025f);
+		// Without the holes, or with leaves in their own shade, 0.15 and more.
+		CHECK(DisplayError(near.Traced[index], near.Truth, leaf) < 0.09f);
+		CHECK(DisplayError(far.Traced[index], far.Truth, leaf) < 0.09f);
+		CHECK(DisplayError(near.Traced[index], near.Truth, ground) < 0.08f);
+		CHECK(DisplayError(far.Traced[index], far.Truth, ground) < 0.08f);
+	}
+}
+
 // Rays meet boxes of haze where plants stand, which hold no leaf anybody could know. What
 // has to be right is how light it is where a wood is and what is seen past it.
 TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][foliage][.]") {
