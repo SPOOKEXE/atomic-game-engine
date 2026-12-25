@@ -126,6 +126,7 @@ namespace engine::render {
 			{RenderBoundary::Particles, "render.gpu_particle_field.sample_upload_bytes"},
 			{RenderBoundary::Particles, "render.particles.mesh_cut"},
 			{RenderBoundary::Particles, "render.particles.mesh_made_far"},
+			{RenderBoundary::Particles, "render.particles.thinned"},
 			{RenderBoundary::Composite, "render.colour_clear.commands"},
 			{RenderBoundary::Composite, "render.colour_clear.bytes"},
 			{RenderBoundary::Composite, "render.occlusion_clear.commands"},

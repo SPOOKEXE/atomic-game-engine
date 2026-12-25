@@ -960,6 +960,7 @@ namespace engine::render {
 		for (ParticleCullRecord &record : ActiveParticleWorld->Pool.CullRecords) {
 			record.Bounds.Minimum = record.Bounds.Minimum + *moved;
 			record.Bounds.Maximum = record.Bounds.Maximum + *moved;
+			record.Cloud.Place = record.Cloud.Place + *moved;
 		}
 	}
 
@@ -1669,14 +1670,17 @@ namespace engine::render {
 						batch.Spawn->Lifetime.Maximum,
 						Particles.SimulatedSeconds
 					);
+					record.Cloud = CloudOf(block, *batch.Spawn);
 					// The bounds are the emitter's, and these are not born there.
 					for (const effects::ParticleBirths &burst : view.ParticleBirths)
 						if (burst.Resolved && burst.Block == batch.Index &&
-							burst.Generation == block.Generation)
-							record.CullableAfter = std::max(
-								record.CullableAfter,
-								Particles.SimulatedSeconds + double{batch.Spawn->Lifetime.Maximum}
-							);
+							burst.Generation == block.Generation) {
+							const double gone =
+								Particles.SimulatedSeconds + double{batch.Spawn->Lifetime.Maximum};
+							record.CullableAfter = std::max(record.CullableAfter, gone);
+							// One that is only followed starts where the emitter is.
+							if (burst.Start.Placed) record.ElsewhereUntil = gone;
+						}
 				}
 
 				if (rebuildLayout) {
@@ -1716,6 +1720,7 @@ namespace engine::render {
 				group.HasBounds = false;
 				group.Cullable = true;
 				group.CullableAfter = 0.0;
+				group.Area = group.Density = 0.0f;
 			}
 			for (ParticleCullSpan &span : ParticleSpans) {
 				const render::ParticleBatch &batch = batches[span.Batch];
@@ -1727,6 +1732,11 @@ namespace engine::render {
 			for (ParticleGroup &group : ParticleGroups) {
 				for (uint32_t offset = 0; offset < group.SpanCount; offset++) {
 					const ParticleCullSpan &span = ParticleSpans[group.FirstSpan + offset];
+					const ParticleCloud &cloud = Particles.CullRecords[batches[span.Batch].Index].Cloud;
+					if (cloud.Known) {
+						group.Area += cloud.Area * static_cast<float>(span.Count);
+						group.Density += cloud.Density * static_cast<float>(span.Count);
+					}
 					if (!span.Cullable) {
 						group.Cullable = false;
 						continue;
@@ -1817,6 +1827,16 @@ namespace engine::render {
 			live ? LocalShadowAtlas.Texture : FallbackTexture,
 			ShadowSampler != nullptr ? ShadowSampler : Textures.Sampler()
 		};
+	}
+
+	void Renderer::Impl::TellOfThinning(ParticleWorld &world) {
+		if (std::exchange(world.ToldOfThinning, true)) return;
+		ENGINE_WARN(
+			"particles: a view of '{}' covers itself with more than {} screens of mesh particles; those that "
+			"cover the most are thinned out",
+			world.Name.Text(),
+			MAXIMUM_MESH_PARTICLE_SCREENS
+		);
 	}
 
 	uint32_t Renderer::Impl::DrawParticles(

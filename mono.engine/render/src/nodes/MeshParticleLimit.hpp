@@ -1,6 +1,7 @@
 #pragma once
 
-// Which mesh particles a picture leaves out when all of them are too many triangles.
+// Which mesh particles a picture leaves out when all of them are too many triangles, or
+// cover it too often.
 // Free of the device, so it is tested without one.
 
 #include <cstdint>
@@ -26,6 +27,10 @@ namespace engine::render {
 		bool Far = false;
 		uint32_t Count = 0;
 		//@}
+		// Screens one of its particles covers. See `presentation/ParticleCover.hpp`.
+		float Screens = 0.0f;
+		// The share of `Count` that is thinned out, told by `ThinMeshParticles`.
+		float Gone = 0.0f;
 	};
 
 	// What a picture over its limit did without.
@@ -43,4 +48,16 @@ namespace engine::render {
 	// @param order Scratch, kept by the caller so that a busy view allocates nothing.
 	MeshParticleCut
 	LimitMeshParticles(std::span<MeshParticleShare> shares, uint64_t limit, std::vector<uint32_t> &order);
+
+	// Thins out the emitters that cover the most, so that all of them cover `limit` screens at
+	// most. Those that cover little keep all they have. After `LimitMeshParticles`.
+	//
+	// @param screens, scratch Kept by the caller for the same reason.
+	// @return Particles not drawn.
+	uint64_t ThinMeshParticles(
+		std::span<MeshParticleShare> shares,
+		float limit,
+		std::vector<float> &screens,
+		std::vector<float> &scratch
+	);
 }

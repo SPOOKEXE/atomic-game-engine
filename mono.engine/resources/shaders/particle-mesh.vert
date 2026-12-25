@@ -20,6 +20,8 @@ layout(set = 1, binding = 0) uniform Frame {
 	// xyz: the axis it turns about. w: 0 each particle's own attitude, 1 that axis,
 	// 2 its up along the velocity, 3 its front along the velocity.
 	vec4 Spin;
+	// x: the share of all particles that is thinned out.
+	vec4 Thin;
 } frame;
 
 layout(location = 0) out vec3 outNormal;
@@ -28,6 +30,7 @@ layout(location = 2) out vec3 outWorld;
 layout(location = 3) flat out vec4 outColour;
 
 #include "particle-direction.glsl"
+#include "particle-thinning.glsl"
 
 vec4 About(vec3 axis, float angle) {
 	return vec4(axis * sin(angle * 0.5), cos(angle * 0.5));
@@ -53,7 +56,8 @@ vec3 Turned(vec4 turn, vec3 value) {
 
 void main() {
 	const float SIZE_SCALE = 64.0 / 65535.0;
-	vec2 size = vec2(float(inSize & 0xFFFFu), float(inSize >> 16u)) * SIZE_SCALE;
+	vec2 size = vec2(float(inSize & 0xFFFFu), float(inSize >> 16u)) * SIZE_SCALE
+		* ParticleKept(uint(gl_InstanceIndex), frame.Thin.x);
 	vec3 stretch = max(size.xyx, vec3(1e-6));
 	float angle = float(inRotationAndCell & 0xFFFFu) * (6.2831853 / 65536.0);
 	uint cell = inRotationAndCell >> 16u;

@@ -221,6 +221,10 @@ mirror are a picture each. Past that the furthest emitters take their `FarMesh` 
 whatever `MeshFarDistance` says. If that is not enough, the furthest lose particles, and
 the nearest are the last to lose any. The `Effects` demo draws 146,952 with its shadows.
 
+A picture also draws at most 32 screens of them over each other. Past that the emitters that
+cover the most are thinned out, so pieces are missing only inside a dense cloud of large
+ones, and an emitter that covers little keeps all it has.
+
 The log says once that a picture went over. How much was lost stands beside the other
 particle numbers, each frame it happens:
 
@@ -228,6 +232,7 @@ particle numbers, each frame it happens:
 |---|---|---|
 | `mesh particles cut` | `render.particles.mesh_cut` | Particles that were not drawn |
 | `mesh particles made far` | `render.particles.mesh_made_far` | Particles whose emitter took its `FarMesh` early |
+| `particles thinned` | `render.particles.thinned` | Particles, flat ones too, left out because the picture was covered too often |
 
 Each picture over its limit adds its own, so a particle lost in the view and in the
 shadow counts twice. The MCP tool `metrics_read` reads the metrics.

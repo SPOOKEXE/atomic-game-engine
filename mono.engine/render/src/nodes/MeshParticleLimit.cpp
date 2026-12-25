@@ -1,5 +1,7 @@
 #include "nodes/MeshParticleLimit.hpp"
 
+#include "presentation/ParticleCover.hpp"
+
 #include <algorithm>
 #include <numeric>
 
@@ -42,5 +44,23 @@ namespace engine::render {
 			if (total <= limit) break;
 		}
 		return cut;
+	}
+
+	uint64_t ThinMeshParticles(
+		std::span<MeshParticleShare> shares,
+		float limit,
+		std::vector<float> &screens,
+		std::vector<float> &scratch
+	) {
+		screens.clear();
+		for (const MeshParticleShare &share : shares)
+			screens.push_back(share.Screens * static_cast<float>(share.Count));
+		const float ceiling = CoverCeiling(screens, limit, scratch);
+		uint64_t gone = 0;
+		for (size_t index = 0; index < shares.size(); index++) {
+			shares[index].Gone = ThinnedShare(screens[index], ceiling);
+			gone += ThinnedCount(shares[index].Count, shares[index].Gone);
+		}
+		return gone;
 	}
 }

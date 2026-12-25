@@ -425,6 +425,47 @@ TEST_CASE("an emitter with a mesh draws solids", "[render][gpu][particles][parti
 		CHECK(counted("render.particles.mesh_made_far") >= farBefore + EACH);
 	}
 
+	SECTION("too many over each other are drawn with fewer") {
+		// A speck in the middle of a large box, which counts as if it filled it. So the picture
+		// says how many there are where large solids would only hide each other.
+		assets::MeshData speck = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
+		for (auto &vertex : speck.Vertices)
+			for (float &along : vertex.Position)
+				along *= 0.05f;
+		for (const float corner : {-0.5f, 0.5f}) {
+			const auto last = uint32_t(speck.Vertices.size());
+			speck.Vertices.push_back(speck.Vertices.front());
+			std::ranges::fill(speck.Vertices.back().Position, corner);
+			speck.Indices.insert(speck.Indices.end(), 3, last);
+		}
+		const core::Name wide("particle-mesh-test.Speck");
+		REQUIRE(fixture.Render.AddMesh(wide, speck));
+		write("Mesh", wide);
+		store.GetMutable<scene::Bounds>(part)->HalfExtent = {6, 6, 1};
+		const auto counted = [] {
+			const auto counter = core::Metrics::Get("render.particles.thinned");
+			return counter ? uint64_t(counter->Value) : uint64_t(0);
+		};
+		const uint64_t before = counted();
+		const auto specks = [&](uint32_t count) {
+			effects::ClearParticles(store, emitter);
+			(void)draw("albedo");
+			REQUIRE(effects::EmitParticles(store, emitter, count));
+			(void)draw("albedo", 1.0f / 60.0f);
+			return Find(draw("albedo"), Red).Count;
+		};
+		const size_t few = specks(200), within = specks(400);
+		CHECK(counted() == before);
+		const size_t crowd = specks(2400);
+		INFO(few << ", " << within << " and " << crowd << " pixels, " << frame.ParticlesDrawn << " drawn");
+		CHECK(within > few * 3 / 2);
+		// Six times as many look like the most that are allowed, neither like all of them nor
+		// like a handful.
+		CHECK(crowd > within);
+		CHECK(crowd < within * 3 / 2);
+		CHECK(counted() > before);
+	}
+
 	SECTION("it shades the wall behind it") {
 		view.Lighting.Direct = {1, 1, 1};
 		view.Lighting.Direction = core::Vector3{0.4f, 0, -1}.Unit();

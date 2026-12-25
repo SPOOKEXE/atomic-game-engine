@@ -2488,6 +2488,13 @@ namespace engine::render {
 			bool Cullable = false;
 			double CullableAfter = 0.0;
 
+			// The areas and the densities of the clouds, summed over its particles. See
+			// `CoverView::MostOf`.
+			//@{
+			float Area = 0.0f;
+			float Density = 0.0f;
+			//@}
+
 			// The emitter-sized spans folded into this material run. They let a
 			// camera reject particles behind it even when the aggregate box surrounds
 			// the eye, while adjacent visible spans still collapse into one draw.
@@ -2719,6 +2726,8 @@ namespace engine::render {
 			ParticleDrawPlanStamp DrawPlanStamp;
 			std::vector<ParticleDrawGroup> DrawGroups;
 			std::vector<ParticleDrawRun> DrawRuns;
+			// Whether the log has said that a picture of it was thinned.
+			bool ToldOfThinning = false;
 
 			// Time recorded into the command currently owned by the host. A submit
 			// failure carries it into the next device step instead of losing time.
@@ -2843,6 +2852,9 @@ namespace engine::render {
 			// The plane that gives a point's depth along the lens.
 			glm::vec4 Ahead;
 		};
+
+		// Says once for each world that a picture of it was thinned.
+		static void TellOfThinning(ParticleWorld &world);
 
 		// Draws what the step wrote.
 		//

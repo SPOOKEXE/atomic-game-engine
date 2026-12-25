@@ -6,6 +6,8 @@
 // shader dispatches these entries as ordinary 64-wide lanes, so thousands of
 // six-particle emitters do not each consume a mostly empty workgroup.
 
+#include "presentation/ParticleCover.hpp"
+
 #include <engine/core/types/AABB.hpp>
 #include <engine/effects/ParticleSystem.hpp>
 #include <engine/graph/Frustum.hpp>
@@ -62,6 +64,17 @@ namespace engine::render {
 		uint32_t CurveRevision = 0;
 		double CullableAfter = 0.0;
 		bool Cullable = false;
+		// Where its particles are, and until when some of them were placed somewhere else, so
+		// that nobody here knows what they cover.
+		//@{
+		ParticleCloud Cloud;
+		double ElsewhereUntil = 0.0;
+		//@}
+
+		// Its cloud, or null while that says nothing.
+		const ParticleCloud *CloudAt(double simulatedSeconds) const {
+			return Cloud.Known && simulatedSeconds >= ElsewhereUntil ? &Cloud : nullptr;
+		}
 
 		void Observe(
 			const ParticleDrawBounds &candidate,

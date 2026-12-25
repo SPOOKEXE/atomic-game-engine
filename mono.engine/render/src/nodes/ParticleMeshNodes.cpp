@@ -17,6 +17,7 @@
 #include "nodes/MeshParticleLimit.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "pipeline/TargetPipelines.hpp"
+#include "presentation/ParticleCover.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
@@ -38,8 +39,10 @@ namespace engine::render {
 			PassClip ViewProjection;
 			glm::vec4 Mesh{};
 			glm::vec4 Spin{};
+			// x: the share that is thinned out.
+			glm::vec4 Thin{};
 		};
-		static_assert(sizeof(MeshParticleUniforms) == 96);
+		static_assert(sizeof(MeshParticleUniforms) == 112);
 
 		// The fragment shaders' `Material`.
 		struct MeshParticleMaterial {
@@ -86,6 +89,8 @@ namespace engine::render {
 			uint32_t First = 0;
 			uint32_t Count = 0;
 			bool Far = false;
+			// The share of them that is thinned out.
+			float Gone = 0.0f;
 		};
 		// A group a picture sees, and its runs in `Runs`.
 		struct Seen {
@@ -100,6 +105,7 @@ namespace engine::render {
 		// One for each run while a picture is over its limit.
 		std::vector<MeshParticleShare> Shares;
 		std::vector<uint32_t> Order;
+		std::vector<float> Screens, Scratch;
 		bool ToldOfMore = false;
 
 		static ParticleMeshResources &Of(RendererAccess::Impl &state) {
@@ -227,7 +233,8 @@ namespace engine::render {
 		ParticleMeshResources &resources = ParticleMeshResources::Of(*this);
 		if (!resources.Load(*this)) return;
 		ENGINE_PROFILE_CAT("draw mesh particles", core::ProfileCategory::Particles);
-		const ParticleWorld &world = *ActiveParticleWorld;
+		ParticleWorld &world = *ActiveParticleWorld;
+		const CoverView cover(viewProjection);
 		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
 		const double seconds = world.Pool.SimulatedSeconds;
 		const scene::Viewer afar = viewer.Afar();
@@ -241,9 +248,12 @@ namespace engine::render {
 
 		// Fills `Groups` and `Runs` with what is in view and returns its triangles. With
 		// `apart` every emitter is a run of its own, and has a share.
+		// `most` is the screens they could cover if the eye stood in the middle of each.
 		uint64_t offered = 0;
+		float most = 0.0f;
 		const auto collect = [&](bool apart) {
 			offered = 0;
+			most = 0.0f;
 			resources.Groups.clear();
 			resources.Runs.clear();
 			resources.Shares.clear();
@@ -272,6 +282,9 @@ namespace engine::render {
 				// Emitters that look alike are asked about together before one by one.
 				const bool settledGroup = group.Cullable && seconds >= group.CullableAfter;
 				if (!ParticleDrawVisible(group.Bounds, settledGroup, frustum)) continue;
+				// The one for afar is taken to have the shape of the other.
+				const float shape = MeshCover((close != nullptr ? close : distant)->Extent);
+				most += cover.MostOf(float(group.Count), group.Area * shape, group.Density * shape);
 				ParticleMeshResources::Seen seen{&group, close, distant, resources.Runs.size(), 0};
 				const auto add = [&](uint32_t first, uint32_t count, bool far, bool join) {
 					triangles += uint64_t(far ? farTriangles : nearTriangles) * count;
@@ -300,32 +313,49 @@ namespace engine::render {
 					add(span.First, span.Count, far, !apart);
 					// The box says well enough who is further, trusted or not. One that has
 					// none counts as near.
-					if (apart)
-						resources.Shares.push_back(
-							{.Distance = span.Cullable ? DistanceTo(span.Bounds, afar.Position) : 0.0f,
-							 .NearTriangles = nearTriangles,
-							 .FarTriangles = farTriangles,
-							 .Far = far,
-							 .Count = span.Count}
-						);
+					if (!apart) continue;
+					const ParticleCloud *const cloud =
+						world.Pool.CullRecords[world.PreparedBatches[span.Batch].Index].CloudAt(seconds);
+					resources.Shares.push_back(
+						{.Distance = span.Cullable ? DistanceTo(span.Bounds, afar.Position) : 0.0f,
+						 .NearTriangles = nearTriangles,
+						 .FarTriangles = farTriangles,
+						 .Far = far,
+						 .Count = span.Count,
+						 .Screens = cloud != nullptr ? cover.ShareOf(*cloud) * shape : 0.0f}
+					);
 				}
 				seen.RunCount = resources.Runs.size() - seen.FirstRun;
 				if (seen.RunCount > 0) resources.Groups.push_back(seen);
 			}
 			return triangles;
 		};
-		if (collect(false) > MAXIMUM_MESH_PARTICLE_TRIANGLES) {
+		const bool triangles = collect(false) > MAXIMUM_MESH_PARTICLE_TRIANGLES;
+		if (triangles || most > MAXIMUM_MESH_PARTICLE_SCREENS) {
 			ENGINE_PROFILE_CAT("limit mesh particles", core::ProfileCategory::Particles);
 			(void)collect(true);
-			const MeshParticleCut cut =
-				LimitMeshParticles(resources.Shares, MAXIMUM_MESH_PARTICLE_TRIANGLES, resources.Order);
 			// Each picture over its limit adds its own, so a shadow counts beside the view.
-			Count(RenderCounter::MeshParticlesCut, cut.Gone);
-			Count(RenderCounter::MeshParticlesMadeFar, cut.MadeFar);
-			core::FrameGraph::Count("mesh particles cut", core::ProfileCategory::Particles, double(cut.Gone));
-			core::FrameGraph::Count(
-				"mesh particles made far", core::ProfileCategory::Particles, double(cut.MadeFar)
-			);
+			if (triangles) {
+				const MeshParticleCut cut =
+					LimitMeshParticles(resources.Shares, MAXIMUM_MESH_PARTICLE_TRIANGLES, resources.Order);
+				Count(RenderCounter::MeshParticlesCut, cut.Gone);
+				Count(RenderCounter::MeshParticlesMadeFar, cut.MadeFar);
+				core::FrameGraph::Count(
+					"mesh particles cut", core::ProfileCategory::Particles, double(cut.Gone)
+				);
+				core::FrameGraph::Count(
+					"mesh particles made far", core::ProfileCategory::Particles, double(cut.MadeFar)
+				);
+			}
+			if (const uint64_t thinned = ThinMeshParticles(
+					resources.Shares, MAXIMUM_MESH_PARTICLE_SCREENS, resources.Screens, resources.Scratch
+				)) {
+				Count(RenderCounter::ParticlesThinned, thinned);
+				core::FrameGraph::Count(
+					"particles thinned", core::ProfileCategory::Particles, double(thinned)
+				);
+				TellOfThinning(world);
+			}
 			// Neighbours that kept all they had are one draw again.
 			size_t kept = 0;
 			for (ParticleMeshResources::Seen &seen : resources.Groups) {
@@ -336,18 +366,19 @@ namespace engine::render {
 					const uint32_t start = resources.Runs[at].First;
 					if (kept > first) {
 						ParticleMeshResources::Run &last = resources.Runs[kept - 1];
-						if (last.Far == share.Far && last.First + last.Count == start) {
+						if (last.Far == share.Far && last.Gone == share.Gone &&
+							last.First + last.Count == start) {
 							last.Count += share.Count;
 							continue;
 						}
 					}
-					resources.Runs[kept++] = {start, share.Count, share.Far};
+					resources.Runs[kept++] = {start, share.Count, share.Far, share.Gone};
 				}
 				seen.FirstRun = first;
 				seen.RunCount = kept - first;
 			}
 			resources.Runs.resize(kept);
-			if (!std::exchange(resources.ToldOfMore, true))
+			if (triangles && !std::exchange(resources.ToldOfMore, true))
 				ENGINE_WARN(
 					"mesh particles: a view has more than {} triangles of them; the furthest emitters take "
 					"their FarMesh, then lose particles",
@@ -357,7 +388,7 @@ namespace engine::render {
 		if (!casting) {
 			uint64_t drawn = 0;
 			for (const auto &run : resources.Runs)
-				drawn += run.Count;
+				drawn += run.Count - ThinnedCount(run.Count, run.Gone);
 			result.ParticlesDrawn += uint32_t(drawn);
 			result.Culled += uint32_t(offered - drawn);
 		}
@@ -391,7 +422,7 @@ namespace engine::render {
 				const MeshEntry &entry = far ? *distant : *close;
 				const float longest =
 					2.0f * std::max({entry.Extent.X, entry.Extent.Y, entry.Extent.Z, 1e-5f});
-				const MeshParticleUniforms uniforms{
+				MeshParticleUniforms uniforms{
 					casting ? PassClip::OfOwnDepth(viewProjection) : PassClip::OfScene(viewProjection),
 					{entry.Centre.X, entry.Centre.Y, entry.Centre.Z, 1.0f / longest},
 					SpinOf(batch)
@@ -426,6 +457,10 @@ namespace engine::render {
 					);
 					for (const auto &run : runs) {
 						if (run.Far != far) continue;
+						if (run.Gone != uniforms.Thin.x) {
+							uniforms.Thin.x = run.Gone;
+							SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+						}
 						SDL_DrawGPUIndexedPrimitives(
 							pass, range.IndexCount, run.Count, range.FirstIndex, range.VertexOffset, run.First
 						);
