@@ -280,7 +280,7 @@ namespace engine::vegetation {
 				const float draw = random.Unit();
 				if (draw >= chance || !(site.Weight > 0.0f)) continue;
 				const world::WorldPoint place = PlaceOf(settings.Zero, site.Position);
-				plant.Climate = SampleClimate(settings.Climate, place, site.Normal, site.Water);
+				plant.Climate = SampleClimate(settings.Climate, place, site.Normal, site.Water, site.Hollow);
 				bool blocked = false;
 				for (const Grid &shade : shades)
 					shade.Near(site.Position, [&](const Candidate &above) {

@@ -858,6 +858,73 @@ TEST_CASE("plants on generated ground stay on it when the origin moves", "[veget
 	}
 }
 
+TEST_CASE("trees gather in the gullies of a hillside and leave its ribs", "[vegetation][streaming]") {
+	// A steep hillside with a gully every 128 metres, a rib at zero.
+	RegisterTerrainGenerator(Name("vegetation_streaming_test.Furrows"), [](uint64_t, double x, double z) {
+		return static_cast<float>((z * 0.45 + 12.0 * std::cos(x * 6.283185307 / 128.0)) / 256.0);
+	});
+	RegisterSceneClasses();
+	VegetationLayer layer = Garden::Small();
+	layer.Species = "Beech";
+	layer.Temperature = 12.0f;
+	layer.TemperatureVariation = layer.MoistureVariation = layer.FertilityVariation = 0.0f;
+	layer.Fertility = 0.5f;
+	Garden garden("vegetation_streaming.furrows", layer);
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("vegetation_streaming_test.Furrows");
+	recipe.Enabled = true;
+	for (const bool smooth : {false, true}) {
+		INFO("smooth ground " << smooth);
+		SmoothTerrain settings = SmoothTerrainSettings(store);
+		settings.Smooth = smooth;
+		store.Set(TerrainInstanceOf(store), settings);
+		const auto trees = [&] {
+			std::map<uint64_t, Vector3> found;
+			for (float x = -96.0f; x <= 96.0f; x += 64.0f)
+				for (float z = -96.0f; z <= 96.0f; z += 64.0f)
+					for (const PlantNear &near :
+						 PlantsNear(store, {x, z * 0.45f, z}, 60.0f, garden.Layer, false))
+						if (near.Plant.Layer == Stratum::Canopy)
+							found.emplace(near.Plant.Key, near.Plant.Position);
+			return found;
+		};
+		const auto stand = trees();
+		std::array<size_t, 2> grew{};
+		for (const auto &[key, at] : stand) {
+			const float from = std::abs(at.X) / 64.0f;
+			if (from < 0.4f) ++grew[0];
+			if (from > 0.6f && from < 1.4f) ++grew[1];
+		}
+		// Two gullies to one rib, so an even wood has twice as many in them.
+		INFO(grew[0] << " trees on the rib, " << grew[1] << " in the gullies");
+		CHECK(grew[1] > 100);
+		CHECK(grew[1] > grew[0] * 8);
+
+		// A script asks about the same climate the plants had.
+		const ClimateSample rib = ClimateAt(store, garden.Layer, {0.0f, 12.0f, 0.0f}, UP);
+		const ClimateSample gully = ClimateAt(store, garden.Layer, {64.0f, -12.0f, 0.0f}, UP);
+		CHECK(gully.Fertility > rib.Fertility + 0.3f);
+		CHECK(gully.Moisture > rib.Moisture + 0.1f);
+
+		// A pit takes the trees in it down and leaves the climate around it alone.
+		if (!smooth) continue;
+		TerrainEdit pit;
+		pit.Kind = TerrainEditKind::Subtract;
+		pit.Centre = {64.0, -12.0, 0.0};
+		REQUIRE(EditTerrain(store, pit));
+		CHECK(ClimateAt(store, garden.Layer, {64.0f, -12.0f, 0.0f}, UP).Fertility == gully.Fertility);
+		size_t moved = 0;
+		const auto after = trees();
+		for (const auto &[key, at] : stand) {
+			if (std::hypot(at.X - 64.0f, at.Z) < 24.0f) continue;
+			const auto now = after.find(key);
+			moved += now == after.end() || (now->second - at).Magnitude() > 0.01f ? 1 : 0;
+		}
+		CHECK(moved == 0);
+	}
+}
+
 TEST_CASE("plants go down with smooth ground that is dug and no others move", "[vegetation][streaming]") {
 	RegisterSceneClasses();
 	Garden garden("vegetation_streaming.dug");

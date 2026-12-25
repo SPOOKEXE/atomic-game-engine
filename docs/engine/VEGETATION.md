@@ -64,7 +64,9 @@ are (`ClimateScale`). Then the ground changes them:
   0.65, is that of real air. Raise it to give a small hill a tree line.
 - A slope that faces +Z, which is south, is warmer and drier. One that faces away
   is cooler and damper.
-- Steep ground loses soil and water.
+- Steep ground loses soil and water. On generated ground a gully gathers what the
+  ribs beside it lose, so a mountain's trees stand in its gullies and leave bare rock
+  between. Digging does not change this.
 - Ground just above `WaterLevel` is wet. Nothing but water plants grows below it. The
   same holds beside and in the rivers and ponds of a smooth terrain.
 

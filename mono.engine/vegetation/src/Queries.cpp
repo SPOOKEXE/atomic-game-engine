@@ -76,13 +76,21 @@ namespace engine::vegetation {
 	}
 
 	namespace {
-		// The same for a place of the world, for a question from outside.
-		float WaterNear(const ecs::Store &store, const world::WorldPoint &place) {
-			if (!scene::HasSmoothTerrain(store)) return NO_WATER;
+		// The climate a plant of the layer would have there, for a question from outside.
+		ClimateSample SampleNear(
+			const ecs::Store &store,
+			const VegetationLayer *layer,
+			const ClimateSettings &climate,
+			const world::WorldPoint &place,
+			const Vector3 &normal
+		) {
 			// To ask for the ground may begin its rivers, which changes nothing that is seen.
-			const scene::TerrainSnapshot ground =
-				scene::TerrainSnapshotOf(const_cast<ecs::Store &>(store), scene::TerrainWait::Never);
-			return WaterBeside(ground, place.X, place.Z);
+			const GeneratedGround ground = GroundOf(const_cast<ecs::Store &>(store));
+			const float water = ground.Smooth ? WaterBeside(*ground.Smooth, place.X, place.Z) : NO_WATER;
+			// A painted mask need not lie on the generated ground, so its plants ignore it.
+			const bool generated = layer == nullptr || !layer->Mask.IsValid();
+			const float hollow = generated ? HollowAt(ground, place.X, place.Z) : 0.0f;
+			return SampleClimate(climate, place, normal, water, hollow);
 		}
 	}
 
@@ -90,11 +98,8 @@ namespace engine::vegetation {
 	ClimateAt(const ecs::Store &store, ecs::Entity layer, const Vector3 &position, const Vector3 &normal) {
 		const VegetationLayer *held = store.Get<VegetationLayer>(layer);
 		const world::WorldPoint place = world::WorldPointOf(store, position);
-		return SampleClimate(
-			PlacementOf(held != nullptr ? *held : VegetationLayer{}).Climate,
-			place,
-			normal,
-			WaterNear(store, place)
+		return SampleNear(
+			store, held, PlacementOf(held != nullptr ? *held : VegetationLayer{}).Climate, place, normal
 		);
 	}
 
@@ -106,7 +111,7 @@ namespace engine::vegetation {
 		const world::WorldPoint place = world::WorldPointOf(store, position);
 		return GroundColour(
 			settings.Palette,
-			SampleClimate(settings.Climate, place, normal, WaterNear(store, place)),
+			SampleNear(store, held, settings.Climate, place, normal),
 			1.0f,
 			place,
 			settings.Seed
