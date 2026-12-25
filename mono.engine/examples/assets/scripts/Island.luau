@@ -103,20 +103,20 @@ local function Layer(index: number, name: string, material: string, tile: number
 end
 
 -- Later layers lie over earlier ones.
-Layer(0, "Grass", "leafy_grass", 2, Color3.new(0.17, 0.255, 0.15), {})
+Layer(0, "Grass", "leafy_grass", 3.4, Color3.new(0.187, 0.255, 0.147), {})
 -- Too steep to stay a meadow, and wet enough to be green all the same.
 Layer(1, "Wood floor", "forest_ground_04", 3.2, Color3.new(0.42, 0.59, 0.30), { MinimumSlope = 24, SlopeBlend = 8 })
 Layer(2, "Sand", "coast_sand_01", 15, Color3.new(1, 1, 1), { MaximumHeight = 3, HeightBlend = 2 })
 -- The beds of the rivers and the stones along them.
 Layer(3, "River stones", "river_small_rocks", 2.9, Color3.new(1, 1, 1), { NearWater = 1.2 })
 Layer(4, "Rock", "aerial_rocks_02", 30, Color3.new(0.46, 0.62, 0.95), { MinimumSlope = 42, SlopeBlend = 9 })
--- The wood where no single tree is drawn any more: the tops of its crowns, from the
--- distance at which the plants thin out to the horizon. It keeps to the slopes and
+-- The wood where a tree is a pixel or two and no longer closes over the next: the tops of its
+-- crowns, under the trees that are still drawn and on to the horizon. It keeps to the slopes and
 -- heights the trees below bear: whole to 23 degrees and 1230 metres, gone at 35 degrees
 -- and 2000 metres. Two layers, for it ends sharply at the beach and slowly at the top.
 local function Canopy(index: number, name: string, lowest: number, highest: number, blend: number)
-	Layer(index, name, "leafy_grass", 48, Color3.new(0.12, 0.27, 0.13), {
-		From = TREE_REACH * 0.6,
+	Layer(index, name, "leafy_grass", 48, Color3.new(0.15, 0.25, 0.11), {
+		From = TREE_REACH * 0.2,
 		CrownSize = 7,
 		MaximumSlope = 23,
 		SlopeBlend = 12,
@@ -199,11 +199,18 @@ vegetation:SetRecipe("Leaf Litter", {
 	Stratum = "Ground",
 	Leaf = "Lobed",
 	Size = { Height = 0.045, Spread = 0.55, SizeVariation = 0.5 },
-	Blades = { BladeCount = 11, BladeWidth = 0.05 },
-	Leaves = { LeafColor = "#544830", LeafAccent = "#6f6043", AutumnColor = "#544830", Evergreen = 1, Translucency = 0.1 },
-	Niche = { Temperature = { 0, 8, 28, 36 }, Moisture = { 0, 0, 1, 1 }, Slope = { 0, 0, 28, 38 }, Light = { 0, 0, 0.25, 0.6 } },
-	Placement = { Abundance = 3.5, Spacing = 0.2, PatchSize = 3, PatchStrength = 0.8, SlopeAlign = 1, Sink = 0 },
+	Blades = { BladeCount = 18, BladeWidth = 0.055 },
+	Leaves = { LeafColor = "#66502f", LeafAccent = "#94794a", AutumnColor = "#66502f", Evergreen = 1, Translucency = 0.1 },
+	Niche = { Temperature = { 0, 8, 28, 36 }, Moisture = { 0, 0, 1, 1 }, Slope = { 0, 0, 28, 38 }, Light = { 0, 0, 0.35, 0.75 } },
+	Placement = { Abundance = 2.6, Spacing = 0.2, PatchSize = 3, PatchStrength = 0.8, SlopeAlign = 1, Sink = 0 },
 	Wind = { Flexibility = 0 },
+})
+-- And moss between it, where the shade keeps the ground damp.
+vegetation:SetRecipe("Moss", {
+	Size = { Height = 0.03, Spread = 0.15, SizeVariation = 0.7 },
+	Leaves = { LeafColor = "#28301a", LeafAccent = "#3a4420", AutumnColor = "#33351c" },
+	Niche = { Temperature = { 0, 8, 28, 36 }, Moisture = { 0.3, 0.45, 1, 1 }, Light = { 0, 0, 0.5, 0.9 } },
+	Placement = { Abundance = 3.5, Spacing = 0.12, PatchSize = 1.6, PatchStrength = 0.95 },
 })
 vegetation:SetRecipe("Palm", {
 	Leaves = { LeafColor = "#2f401f", LeafAccent = "#4d5a30", AutumnColor = "#6a6838" },
@@ -212,6 +219,7 @@ vegetation:SetRecipe("Palm", {
 vegetation:SetRecipe("Hazel", {
 	Leaves = { LeafColor = "#324322", LeafAccent = "#525f32", AutumnColor = "#4f5a2c" },
 	Niche = { Temperature = { 8, 13, 28, 36 }, WaterDistance = { 1, 2.4, 10000, 10000 } },
+	Placement = { Abundance = 0.95 },
 })
 -- Reeds in stands with open bank between them, not a hedge along every creek.
 vegetation:SetRecipe("Bulrush", {
@@ -222,7 +230,8 @@ vegetation:SetRecipe("Bulrush", {
 })
 vegetation:SetRecipe("Short Grass", {
 	Leaves = { LeafColor = "#414822", LeafAccent = "#535a2e", AutumnColor = "#6a683a" },
-	Niche = { Temperature = { 0, 8, 28, 36 } },
+	-- Thin in deep shade, but there: no floor of the wood is bare, nor a meadow that lost its trees.
+	Niche = { Temperature = { 0, 8, 28, 36 }, Light = { -0.2, 0.12, 1, 1 } },
 })
 
 -- Ferns of the meadow stand where the view has lost its trees: no brighter than the grass.
@@ -237,7 +246,7 @@ vegetation:SetRecipe("Daisy", {
 
 local wood = Instance.new("VegetationLayer")
 wood.Name = "Island wood"
-wood.Species = "Beech, Palm, Hazel, Fern, Short Grass, Meadow Grass, Coltsfoot, Daisy, Buttercup, Bulrush, Young Beech, Fallen Log, Dead Twigs, Leaf Litter"
+wood.Species = "Beech, Palm, Hazel, Fern, Short Grass, Meadow Grass, Coltsfoot, Daisy, Buttercup, Bulrush, Young Beech, Fallen Log, Dead Twigs, Leaf Litter, Moss"
 wood.Seed = 11
 wood.Temperature = 21
 wood.TemperatureVariation = 4
