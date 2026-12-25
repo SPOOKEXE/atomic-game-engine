@@ -783,6 +783,26 @@ namespace engine::render {
 		bool RecordNodeTransparent(const graph::RunContext &context);
 		// Draws the world's `RenderPass`es of the node's stage over the image it reads.
 		bool RecordNodeAuthoredPasses(const graph::RunContext &context);
+		// The images of a frame that authored passes read, all but the one they draw on.
+		struct PassSurfaces {
+			Impl::NamedTexture Depth, Normal, Albedo, Emissive;
+		};
+		// Draws passes over `image`.
+		//
+		// @param late Whether the picture is already at the view's full size, and the
+		//             surfaces are still those of the small one.
+		bool DrawAuthoredPasses(
+			const graph::RunContext &context,
+			std::span<const RecordingState::AuthoredPass> passes,
+			const Impl::NamedTexture &image,
+			const PassSurfaces &surfaces,
+			bool late
+		);
+		// Keeps the surfaces for `Live.LatePasses`, because the graph may give their
+		// memory to another image before the upscaler runs.
+		bool KeepPassSurfaces(const graph::RunContext &context, const PassSurfaces &surfaces);
+		// Draws `Live.LatePasses` over the upscaled picture.
+		bool DrawLatePasses(const graph::RunContext &context, const Impl::NamedTexture &image);
 		static scene::PassStage StageOf(const graph::Node &node);
 		bool RecordNodeMirrorOverlay(const graph::RunContext &context);
 		bool RecordNodeSpatialOverlay(const graph::RunContext &context);

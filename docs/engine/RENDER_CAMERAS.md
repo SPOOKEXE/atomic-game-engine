@@ -57,6 +57,36 @@ pass.Parent = camera
 The passes under `Lighting` run first. `WorldPasses = false` leaves them out.
 Both sets together are at most eight.
 
+### What stays with the screen
+
+Drops on a windscreen, frost on a visor and the marks of a scope stand still on the
+screen while the world behind them moves. Say so:
+
+```luau
+pass.ScreenFixed = true
+```
+
+The same line works in TypeScript. A frame that draws its scene small and builds it back
+up over several pictures would drag such a thing along with the world and tear it. A pass
+with `ScreenFixed` waits for that and then draws over the finished picture at full size.
+Without such a frame it changes nothing.
+
+- `Colour` reads the finished picture, so a pass that covers the whole screen and changes
+  a part of it leaves the rest as sharp as it was.
+- It reads and writes light before exposure and the tone map, as any other pass does. The
+  same colour looks the same with and without `ScreenFixed`.
+- The upscaler's sharpening comes before it and leaves it alone. `ShaderLens`, depth of
+  field, light shafts, bloom and the tone map come after it and take it in. Depth of field
+  blurs it as much as the world behind it, whose depth that pixel has. The engine has no
+  motion blur or film grain of its own.
+- `Depth`, `Normal`, `Albedo` and `User` still read the small scene. Where a drop ends at
+  something near, the edge is as rough as that scene's pixels.
+- It draws after every pass without `ScreenFixed`, whatever their `Order`. A pass whose
+  image it reads through `Previous` needs `ScreenFixed` too. One it reads by name does not.
+- It runs for every pixel of the view and not of the small scene, so at half the size it
+  costs about four times as much as without. The copies it reads take 8 bytes a pixel of
+  the view and about 20 a pixel of the small scene.
+
 ## Other settings
 
 - `ImageWidth` and `ImageHeight` set the size. With either at zero the camera

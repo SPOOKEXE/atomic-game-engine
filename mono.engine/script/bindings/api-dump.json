@@ -2141,6 +2141,7 @@
 				{"kind":"property","name":"Output","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Parameters","type":"string","writable":true,"valueType":"String","storage":"computed"},
 				{"kind":"property","name":"Scale","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ScreenFixed","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Shader","type":"string","writable":true,"valueType":"Name","storage":"field"},
 				{"kind":"property","name":"Stage","type":"Enum.PassStage","writable":true,"valueType":"Enum.PassStage","storage":"computed"}
 			]

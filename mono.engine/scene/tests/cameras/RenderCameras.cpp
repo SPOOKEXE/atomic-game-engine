@@ -101,6 +101,7 @@ TEST_CASE("a snapshot keeps every field of a render pass", "[scene][render-camer
 	held->Shader = Name("grain");
 	held->Output = Name("mask");
 	held->Stage = PassStage::Transparent;
+	held->ScreenFixed = true;
 	held->Scale = 0.5f;
 	held->Order = 7;
 	held->Parameters[3] = 2.5f;
@@ -116,6 +117,7 @@ TEST_CASE("a snapshot keeps every field of a render pass", "[scene][render-camer
 	CHECK(back->Shader == Name("grain"));
 	CHECK(back->Output == Name("mask"));
 	CHECK(back->Stage == PassStage::Transparent);
+	CHECK(back->ScreenFixed);
 	CHECK(back->Scale == 0.5f);
 	CHECK(back->Order == 7);
 	CHECK(back->Parameters[3] == 2.5f);

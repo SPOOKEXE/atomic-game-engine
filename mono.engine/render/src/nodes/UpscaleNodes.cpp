@@ -427,6 +427,7 @@ namespace engine::render {
 			&sharpen,
 			sizeof(sharpen)
 		);
+		if (Prepared.Temporal != nullptr && !DrawLatePasses(context, target)) return false;
 		StageHistoryWrites(context, Live.Command);
 		return true;
 	}

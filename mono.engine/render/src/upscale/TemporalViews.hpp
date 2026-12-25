@@ -199,6 +199,12 @@ namespace engine::render {
 		uint32_t PreviousDepthCapacity = 0;
 	};
 
+	// What passes drawn over the upscaled picture read: a copy of that picture, and the
+	// small one's surfaces. Made only while a pass asks for it; see `scene::RenderPass`.
+	struct LatePassImages {
+		TemporalImage Colour, Depth, Normal, Albedo, Emissive;
+	};
+
 	// What `raytrace/RayLighting` keeps for one node.
 	struct RayLightingImages;
 
@@ -250,6 +256,7 @@ namespace engine::render {
 		std::array<TemporalImage, 2> Colour, Surface, Range;
 		TemporalImage Hints;
 		Fsr2Images Fsr;
+		LatePassImages Late;
 		// By the name of the node that traces them.
 		std::map<uint32_t, std::shared_ptr<RayLightingImages>> Rays;
 		// Whether rays saw the sun for the whole of the last picture, so the next
@@ -285,15 +292,20 @@ namespace engine::render {
 		void Submitted(SDL_GPUCommandBuffer *command, bool completed);
 
 		// Makes `image` this size and format, storage and sampled.
-		// @param target Also a render target.
+		// @param target  Also a render target.
+		// @param storage Whether compute writes it, which not every format allows.
 		// @return False when the device refuses; a changed image holds nothing.
 		bool Ensure(
 			TemporalImage &image,
 			uint32_t width,
 			uint32_t height,
 			SDL_GPUTextureFormat format,
-			bool target = false
+			bool target = false,
+			bool storage = true
 		);
+
+		// Gives back a view's images for late passes.
+		void ReleaseLate(TemporalView &view);
 
 		// Makes a storage buffer hold at least `bytes`, doubling so growth settles.
 		bool

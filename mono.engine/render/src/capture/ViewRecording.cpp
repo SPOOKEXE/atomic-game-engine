@@ -1534,6 +1534,7 @@ namespace engine::render {
 		State->LocalShadows = LocalShadowUniforms{};
 		State->LocalShadowReads = LocalShadowUniforms{};
 		Live.PassImagesCleared = false;
+		Live.LatePasses.clear();
 
 		// Only when something is actually waiting to go across. A panel redrawn
 		// ten times a second and presented a thousand times has nothing to

@@ -4748,6 +4748,7 @@ declare extern type RenderPass extends Instance with
 	write Output: string?
 	Parameters: string
 	Scale: number
+	ScreenFixed: boolean
 	read Shader: string
 	write Shader: string?
 	Stage: Enum_PassStage

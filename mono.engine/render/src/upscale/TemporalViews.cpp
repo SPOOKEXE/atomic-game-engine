@@ -263,7 +263,14 @@ namespace engine::render {
 			image = {};
 		}
 
+		void ReleaseImages(SDL_GPUDevice *device, LatePassImages &late) {
+			for (TemporalImage *image :
+				 {&late.Colour, &late.Depth, &late.Normal, &late.Albedo, &late.Emissive})
+				ReleaseImage(device, *image);
+		}
+
 		void ReleaseView(SDL_GPUDevice *device, TemporalView &view) {
+			ReleaseImages(device, view.Late);
 			for (TemporalImage *image :
 				 {&view.Colour[0],
 				  &view.Colour[1],
@@ -326,7 +333,12 @@ namespace engine::render {
 	}
 
 	bool TemporalResources::Ensure(
-		TemporalImage &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format, bool target
+		TemporalImage &image,
+		uint32_t width,
+		uint32_t height,
+		SDL_GPUTextureFormat format,
+		bool target,
+		bool storage
 	) {
 		if (image.Texture != nullptr && image.Width == width && image.Height == height &&
 			image.Format == format)
@@ -335,7 +347,8 @@ namespace engine::render {
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = format;
-		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		if (storage) info.usage |= SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
 		if (target) info.usage |= SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
 		info.width = width;
 		info.height = height;
@@ -351,6 +364,10 @@ namespace engine::render {
 		image.Height = height;
 		image.Format = format;
 		return true;
+	}
+
+	void TemporalResources::ReleaseLate(TemporalView &view) {
+		ReleaseImages(State.Device, view.Late);
 	}
 
 	bool TemporalResources::Reserve(

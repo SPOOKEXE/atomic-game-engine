@@ -329,6 +329,10 @@ motion of its own to follow.
 that draws something whose surface moves without motion vectors can write it.
 `water-motion` writes it for [water](WATER.md).
 
+A script's pass that draws on the screen and not in the world has neither a motion nor a
+mark. With [`ScreenFixed`](RENDER_CAMERAS.md#what-stays-with-the-screen) it is drawn after
+`temporal` and `fsr2` and never meets their history.
+
 ## The `velocity` node
 
 `velocity` writes how far each pixel moved since the last frame, as a part of the

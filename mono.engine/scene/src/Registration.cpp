@@ -1626,6 +1626,7 @@ namespace engine::scene {
 				writer.WriteUInt16(passes[index].ParameterMask);
 				writer.WriteBool(passes[index].Composite);
 				writer.WriteBool(passes[index].Enabled);
+				writer.WriteBool(passes[index].ScreenFixed);
 			}
 		}
 
@@ -1643,6 +1644,7 @@ namespace engine::scene {
 				passes[index].ParameterMask = reader.ReadUInt16();
 				passes[index].Composite = reader.ReadBool();
 				passes[index].Enabled = reader.ReadBool();
+				passes[index].ScreenFixed = reader.ReadBool();
 			}
 		}
 

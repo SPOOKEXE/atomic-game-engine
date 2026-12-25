@@ -4398,6 +4398,7 @@ declare interface RenderPass extends Instance {
 	Output: string;
 	Parameters: string;
 	Scale: number;
+	ScreenFixed: boolean;
 	Shader: string;
 	Stage: Enum.PassStage;
 }

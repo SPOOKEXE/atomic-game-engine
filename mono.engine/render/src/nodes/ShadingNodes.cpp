@@ -14,6 +14,7 @@
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
+#include "upscale/TemporalViews.hpp"
 #include "weather/DomeCloudShadows.hpp"
 #include "weather/WeatherFallback.hpp"
 
@@ -34,6 +35,7 @@
 #include <cmath>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace engine::render {
 
@@ -2689,17 +2691,7 @@ namespace engine::render {
 		const Impl::NamedTexture image = ReadPort(context, core::Name("colour"));
 		const Impl::NamedTexture depth = ReadPort(context, core::Name("depth"));
 		if (!image.IsValid() || !depth.IsValid()) return true;
-		// A plane the document leaves out reads as the fallback texture.
-		const auto surface = [&](const char *port) {
-			const Impl::NamedTexture plane = ReadPort(context, core::Name(port));
-			return plane.IsValid() ? plane.Texture : State->FallbackTexture;
-		};
-		SDL_GPUTexture *const normal = surface("normal");
-		SDL_GPUTexture *const albedo = surface("albedo");
-		SDL_GPUTexture *const emissive = surface("emissive");
-		const uint32_t width = image.Width, height = image.Height;
 		Impl::PbrSlot &pbr = *Prepared.Pbr;
-		SDL_GPUSampler *const sampler = Live.Sampler;
 		const size_t count =
 			std::min(Prepared.CurrentLighting.PassCount, Prepared.CurrentLighting.Passes.size());
 		// Named images belong to the frame: its first pass starts them over.
@@ -2719,20 +2711,79 @@ namespace engine::render {
 			}
 			return false;
 		};
-		struct Run {
-			const scene::ResolvedPass *Pass;
-			const Impl::PassVariant *Variant;
-		};
-		std::vector<Run> runs;
+		// What stays with the screen waits for the upscaler, if one is still to run on
+		// this image: its history would drag such a thing along with the world behind.
+		const TemporalView *const temporal = Prepared.Temporal;
+		const bool upscaled = temporal != nullptr && Prepared.Pipeline->Upscale.Temporal &&
+							  temporal->KeptPhase != temporal->Phase && image.Width == Prepared.SceneWidth &&
+							  image.Height == Prepared.SceneHeight;
+		std::vector<RecordingState::AuthoredPass> runs;
+		const size_t waiting = Live.LatePasses.size();
 		for (size_t index = 0; index < count; ++index) {
 			const scene::ResolvedPass &pass = Prepared.CurrentLighting.Passes[index];
 			if (pass.Stage != stage) continue;
 			const auto found = State->PassPipelines.find(Impl::ShaderVariantKey(pass.Shader, owner));
 			if (found != State->PassPipelines.end() && drawn(pass.Demand))
-				runs.push_back({&pass, &found->second});
+				(upscaled && pass.ScreenFixed ? Live.LatePasses : runs).push_back({&pass, &found->second});
 		}
-		if (runs.empty()) return true;
+		// A plane the document leaves out reads as the fallback texture.
+		const PassSurfaces surfaces{
+			depth,
+			ReadPort(context, core::Name("normal")),
+			ReadPort(context, core::Name("albedo")),
+			ReadPort(context, core::Name("emissive"))
+		};
+		if (Live.LatePasses.size() > waiting && !KeepPassSurfaces(context, surfaces)) return false;
+		return runs.empty() || DrawAuthoredPasses(context, runs, image, surfaces, false);
+	}
+
+	bool ViewRecording::KeepPassSurfaces(const graph::RunContext &context, const PassSurfaces &surfaces) {
+		LatePassImages &late = Prepared.Temporal->Late;
+		for (const auto &[from, into] :
+			 {std::pair(&surfaces.Depth, &late.Depth),
+			  {&surfaces.Normal, &late.Normal},
+			  {&surfaces.Albedo, &late.Albedo},
+			  {&surfaces.Emissive, &late.Emissive}}) {
+			if (!from->IsValid()) continue;
+			if (!State->Temporal->Ensure(*into, from->Width, from->Height, from->Format, false, false) ||
+				!CopyImage(context.Name, *from, {into->Texture, into->Width, into->Height, into->Format}))
+				return false;
+		}
+		return true;
+	}
+
+	bool ViewRecording::DrawLatePasses(const graph::RunContext &context, const Impl::NamedTexture &image) {
+		LatePassImages &late = Prepared.Temporal->Late;
+		if (Live.LatePasses.empty()) {
+			if (late.Colour.Texture != nullptr) State->Temporal->ReleaseLate(*Prepared.Temporal);
+			return true;
+		}
+		const auto held = [](const TemporalImage &kept) {
+			return Impl::NamedTexture{kept.Texture, kept.Width, kept.Height, kept.Format};
+		};
+		return DrawAuthoredPasses(
+			context,
+			Live.LatePasses,
+			image,
+			{held(late.Depth), held(late.Normal), held(late.Albedo), held(late.Emissive)},
+			true
+		);
+	}
+
+	bool ViewRecording::DrawAuthoredPasses(
+		const graph::RunContext &context,
+		std::span<const RecordingState::AuthoredPass> passes,
+		const Impl::NamedTexture &image,
+		const PassSurfaces &surfaces,
+		bool late
+	) {
 		ENGINE_PROFILE_CAT("authored passes", core::ProfileCategory::Render);
+		const auto plane = [&](const Impl::NamedTexture &surface) {
+			return surface.IsValid() ? surface.Texture : State->FallbackTexture;
+		};
+		const uint32_t width = image.Width, height = image.Height;
+		Impl::PbrSlot &pbr = *Prepared.Pbr;
+		SDL_GPUSampler *const sampler = Live.Sampler;
 		InvalidateBackgroundTexture(image.Texture, context.Kind);
 		// Pass images are kept at the lit size; a stage over a larger scene
 		// image is sampled into them.
@@ -2755,6 +2806,15 @@ namespace engine::render {
 		};
 		for (SDL_GPUTexture **texture : {&pbr.PassColour, &pbr.PassScratch[0], &pbr.PassScratch[1]})
 			if (!make(*texture)) return true;
+		// What `Colour` reads. Over the upscaled picture it is as large as that one.
+		Impl::NamedTexture before{
+			pbr.PassColour, litWidth, litHeight, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+		};
+		if (late) {
+			TemporalImage &kept = Prepared.Temporal->Late.Colour;
+			if (!State->Temporal->Ensure(kept, width, height, before.Format, true, false)) return false;
+			before = {kept.Texture, width, height, kept.Format};
+		}
 		struct PassUniforms {
 			glm::vec4 Target;
 			glm::vec4 Scale;
@@ -2775,18 +2835,18 @@ namespace engine::render {
 		bool colourCurrent = false;
 		size_t previous = 0;
 		bool havePrevious = false;
-		for (const Run &run : runs) {
+		for (const RecordingState::AuthoredPass &run : passes) {
 			if (!colourCurrent) {
 				SDL_GPUBlitInfo copy{};
 				copy.source.texture = image.Texture;
 				copy.source.w = width;
 				copy.source.h = height;
-				copy.destination.texture = pbr.PassColour;
-				copy.destination.w = litWidth;
-				copy.destination.h = litHeight;
+				copy.destination.texture = before.Texture;
+				copy.destination.w = before.Width;
+				copy.destination.h = before.Height;
 				copy.load_op = SDL_GPU_LOADOP_DONT_CARE;
-				copy.filter =
-					width == litWidth && height == litHeight ? SDL_GPU_FILTER_NEAREST : SDL_GPU_FILTER_LINEAR;
+				copy.filter = width == before.Width && height == before.Height ? SDL_GPU_FILTER_NEAREST
+																			   : SDL_GPU_FILTER_LINEAR;
 				SDL_BlitGPUTexture(Live.Command, &copy);
 				colourCurrent = true;
 			}
@@ -2832,12 +2892,12 @@ namespace engine::render {
 										   : output != nullptr ? output->Texture
 															   : pbr.PassScratch[next];
 			const SDL_GPUTextureSamplerBinding bindings[]{
-				{pbr.PassColour, sampler},
+				{before.Texture, sampler},
 				{havePrevious ? pbr.PassScratch[previous] : State->FallbackTexture, sampler},
-				{depth.Texture, sampler},
-				{normal, sampler},
-				{albedo, sampler},
-				{emissive, sampler},
+				{surfaces.Depth.Texture, sampler},
+				{plane(surfaces.Normal), sampler},
+				{plane(surfaces.Albedo), sampler},
+				{plane(surfaces.Emissive), sampler},
 				{images[0], sampler},
 				{images[1], sampler},
 				{images[2], sampler},

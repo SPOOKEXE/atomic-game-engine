@@ -3307,6 +3307,7 @@
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Scale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RenderPass"], "writes": ["scene.RenderPass"]},
+				{"name": "ScreenFixed", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.RenderPass"], "writes": ["scene.RenderPass"]},
 				{"name": "Shader", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.RenderPass"], "writes": ["scene.RenderPass"]},
 				{"name": "Stage", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "PassStage", "reads": ["scene.RenderPass"], "writes": ["scene.RenderPass"]}
 			]
