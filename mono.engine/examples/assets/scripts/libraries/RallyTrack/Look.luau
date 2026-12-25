@@ -108,10 +108,17 @@ local ROAD = [==[
 #pragma parameter vec4 wakeA = 0, 0, 0, 0
 #pragma parameter vec4 wakeB = 0, 0, 0, 0
 #pragma parameter vec4 wakeC = 0, 0, 0, 0
-#pragma parameter vec4 wakeHead = 0, 0, 0, 0 // metres along and aside now, how strong, and 0 or how the car lies and brakes (see Mirrored)
+#pragma parameter vec4 wakeHead = 0, 0, 0, 0 // metres along and aside now, how strong and 2 more for a low eye, and 0 or how the car lies and brakes (see Mirrored)
 const float WAKE_STEP = ROAD_LENGTH / floor(ROAD_LENGTH / 3.0 + 0.5);
 // Metres from the car's middle back to its rear axle.
 const float REAR = 1.27;
+
+// How strong the car's track in the water is, 0 to 1. `seat` is 1 when the eye is as low as the driver's, from where the road
+// is seen along and not from above. A material has room for 16 numbers, so the two share one.
+float Strength(out float seat) {
+	seat = wakeHead.z > 1.5 ? 1.0 : 0.0;
+	return wakeHead.z - 2.0 * seat;
+}
 
 // The sine of the car's turn to the road's right, and in `eighths` how bright its brake lamps are.
 float CarTurned(out float eighths) {
@@ -121,7 +128,8 @@ float CarTurned(out float eighths) {
 
 // How much of the water two tyres have just thrown out of here, 0 to 1.
 float Wake(float along, float aside) {
-	if (wakeHead.z <= 0.0) return 0.0;
+	float seat, strong = Strength(seat);
+	if (strong <= 0.0) return 0.0;
 	float behind = mod(wakeHead.x - along + 0.5 * ROAD_LENGTH, ROAD_LENGTH) - 0.5 * ROAD_LENGTH;
 	if (behind <= 0.0 || behind >= 33.0) return 0.0;
 	// Metres from the car back to the newest of the kept places.
@@ -138,7 +146,7 @@ float Wake(float along, float aside) {
 	}
 	// A tyre that slides wipes a wider track, for it lies across its way.
 	float from = (abs(aside - middle) - 0.76) / (0.125 + 0.16 * abs(turned) * smoothstep(12.0, 5.0, behind));
-	return exp(-from * from * from * from) * wakeHead.z * smoothstep(33.0, 4.0, behind);
+	return exp(-from * from * from * from) * strong * smoothstep(33.0, 4.0, behind);
 }
 
 // How much of a pixel `wide` across a line covers whose middle is `from` away and which is `line` wide.
@@ -209,6 +217,8 @@ const vec3 OVERHEAD = vec3(0.012, 0.013, 0.0138);
 const vec3 SHEEN = vec3(1.75, 1.84, 1.89);
 // How much more of the car than of the day the wet road shows. The film is thin, and a true share of it would not be seen.
 const float TAIL_SHINES = 4.5;
+// And how much of it even tar shows that the tyres have just wiped or mud lies on, or the car would hang over the road at speed.
+const float CAR_SHEET = 0.6;
 // Nothing on the road is brighter than the sky in the picture, so what it gives back ends softly here.
 const float BRIGHTEST = 1.15;
 // Metres ahead at which every vertex knows how far the road has bent aside. `Ground.luau` measures there.
@@ -311,14 +321,14 @@ vec4 Mirrored(vec3 way, vec2 right, vec2 ahead, float along, float aside, float 
 	// Waves in the film draw what is bright out towards the eye, far more than to the side.
 	float drawnOut = 0.04 + 0.08 * far * (1.0 - 0.5 * still);
 	float off = abs(at.x);
-	// The floor and what is under it, then the tyres, the bumper, the paint and the glass above it.
+	// The floor and what is under it, then the tyres, the bumper with its skirt, the paint and the glass above it.
 	vec3 tail = mix(vec3(0.045, 0.047, 0.050), vec3(0.002), Within(off, 0.645, 0.875, soft.x));
-	tail = mix(tail, vec3(0.155, 0.052, 0.040), smoothstep(0.33 - soft.y, 0.33 + soft.y, at.y));
+	tail = mix(tail, vec3(0.160, 0.042, 0.032), smoothstep(0.24 - soft.y, 0.24 + soft.y, at.y));
 	tail = mix(tail, vec3(0.012, 0.011, 0.011), smoothstep(0.50 - soft.y, 0.50 + soft.y, at.y));
-	tail = mix(tail, vec3(0.155, 0.052, 0.040), smoothstep(0.56 - soft.y, 0.56 + soft.y, at.y));
+	tail = mix(tail, vec3(0.205, 0.054, 0.040), smoothstep(0.56 - soft.y, 0.56 + soft.y, at.y));
 	tail = mix(tail, vec3(0.020, 0.022, 0.023), smoothstep(0.95 - soft.y, 0.95 + soft.y, at.y));
-	tail = mix(tail, vec3(0.27, 0.275, 0.275), Within(off, -1.0, 0.22, soft.x) * exp(-pow((at.y - 0.63) / (0.03 + drawnOut), 2.0)) * (0.5 + 0.9 * strand));
-	tail = mix(tail, vec3(0.18, 0.185, 0.185), Within(off, -1.0, 0.38, soft.x) * exp(-pow((at.y - 0.80) / (0.05 + drawnOut), 2.0)) * (0.5 + 0.9 * strand));
+	tail = mix(tail, vec3(0.22, 0.225, 0.225), Within(off, -1.0, 0.22, soft.x) * exp(-pow((at.y - 0.63) / (0.03 + drawnOut), 2.0)) * (0.5 + 0.9 * strand));
+	tail = mix(tail, vec3(0.13, 0.134, 0.134), Within(off, -1.0, 0.38, soft.x) * exp(-pow((at.y - 0.80) / (0.05 + drawnOut), 2.0)) * (0.5 + 0.9 * strand));
 	tail += vec3(1.0, 0.060, 0.030) * ((0.25 + 0.032 * eighths) * Within(off, 0.49, 0.71, 0.7 * soft.x) * exp(-pow((at.y - 0.79) / (0.06 + drawnOut), 2.0)) * (0.3 + 1.4 * strand));
 	float half_ = mix(0.86, 0.56, smoothstep(0.90, 1.15, at.y));
 	float hides = (1.0 - smoothstep(half_ - 0.08 - 1.6 * soft.x, half_ + 0.04 + 1.6 * soft.x, off)) * (1.0 - smoothstep(1.36 - soft.y, 1.36 + soft.y, at.y));
@@ -346,7 +356,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		return;
 	}
 	float along = i.Attributes[0].x, aside = i.Attributes[0].y;
-	float off = abs(aside);
+	float off = abs(aside), seat;
+	Strength(seat);
 	vec2 at = i.WorldPosition.xz, atX = dFdx(at), atY = dFdy(at);
 	vec2 right = normalize(i.Attributes[0].zw), ahead = vec2(right.y, -right.x);
 	// The road's own measure, turned out of the world's steps so that nothing breaks where the loop closes.
@@ -374,9 +385,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 	// What stands in the direction in which the road mirrors here, before any stone leans.
 	// Ripples a hand to a stride long turn the ray a little, which tears the edges of the bright streak.
-	vec2 ripple = vec2(near.g - 0.5, near.b - 0.5) * 0.016;
-	// Shorter ones, of a hand's length, break them into dashes across the road.
-	float shiver = (textureGrad(skins, vec3(at / 1.1, MACRO), atX / 1.1, atY / 1.1).g - 0.5) * smoothstep(3.0, 14.0, eye);
+	vec2 ripple = vec2(near.g - 0.5, near.b - 0.5) * 0.016 * (1.0 - 0.8 * seat);
+	// Shorter ones, of a hand's length, break them into dashes across the road. Along a road seen flat, dashes are rags.
+	float shiver = (textureGrad(skins, vec3(at / 1.1, MACRO), atX / 1.1, atY / 1.1).g - 0.5) * smoothstep(3.0, 14.0, eye) * (1.0 - seat);
 	vec3 around = reflect(-i.View, normalize(i.Normal + vec3(ripple.x, 0.0, ripple.y))), wood;
 	float tips;
 	float tops = Tops(i, around, right, ahead, eye, 0.04 * (near.r - 0.5) + 0.22 * shiver, wood, tips);
@@ -513,20 +524,23 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// middle of the stones, in the measure of their relief. `Puddle.luau` reckons the same.
 		// Read from a blurred picture, so that a pool is one calm shape and not a hundred scraps.
 		vec2 lie = vec2(aside / 13.0 + along * 20.0 / ROAD_LENGTH, along * laps);
-		float basin = textureLod(skins, vec3(lie, MACRO), 5.0).b, country = textureLod(skins, vec3(at / 61.0, MACRO), 5.0).r;
+		vec4 basins = textureLod(skins, vec3(lie, MACRO), 5.0);
+		float basin = basins.b, country = textureLod(skins, vec3(at / 61.0, MACRO), 5.0).r;
 		float hollow = country * 0.30 + basin * 0.52 + near.g * 0.10 + 0.30 * track + 0.07 * smoothstep(4.6, 6.9, off) - 0.08 * fresh * middle.a;
 		// A lane stands up between its wheel tracks, and the two inner ones are drained best: tar and lines stay in sight there.
 		hollow -= 0.075 * (1.0 - smoothstep(0.12, 0.42, abs(inLane))) + 0.015 * (1.0 - smoothstep(3.0, 4.0, off));
 		float level = (hollow - 0.74) * 11.0;
 		// A pool thins out over the stones, but not so softly that nothing of its edge is left once the shutter has smeared it.
 		float shore = clamp(wide.x * 1.2 + wide.y * 0.35, 0.22, 0.8);
+		// Seen flat, a pool is a thin bar across the road, and a hard edge makes a rag of it. There it melts into the film.
+		shore = mix(shore, 2.6, seat);
 		// The white lines are thick, and stand out of shallow water.
 		water = smoothstep(-shore, shore, level - (m.Height - 0.5) * 0.7 - 1.6 * lines);
 		// Round it lies a wide band of tar that is soaked and shines a little.
 		float damp = smoothstep(-2.4, 0.2, level) * (1.0 - 0.8 * lines);
 		// Far off only the film is left: single pools would be a field of dashes there, and hide the lines. Where they
 		// mirror the wood they are kept faint, as dark shapes with an edge look like holes.
-		if (SCREEN_MIRROR_VALUE > 0.5) water *= (1.0 - smoothstep(12.0, 34.0, eye)) * mix(0.55, 1.0, sky);
+		if (SCREEN_MIRROR_VALUE > 0.5) water *= (1.0 - smoothstep(mix(12.0, 6.0, seat), 34.0, eye)) * mix(0.55, 1.0, sky);
 		// Between the pools the stones carry a film that drains off their tops.
 		float wake = Wake(along, aside);
 		water *= 1.0 - 0.85 * wake;
@@ -542,6 +556,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// is drawn out along the road curls. There only patches without a direction are left, wide and soft. Between them the tar
 		// hardly shines: a sheen over all of it outshines the stones, and the road looks like milk.
 		soaked = smoothstep(0.455, 0.50, 0.40 * middle.r + 0.30 * broad.a + 0.30 * near.g + 0.04 * track);
+		// The driver sees it so flat that a patch must be ten times as long as it is wide to look round, and the shutter tears
+		// any clear edge. So there it is drawn out along the road and swells and ebbs without one.
+		soaked = mix(soaked, smoothstep(0.34, 0.66, 0.55 * basins.r + 0.25 * basins.g + 0.20 * broad.a), seat);
 		gloss = mix(mix(0.015, 0.045, soaked), gloss, high);
 		gloss *= (1.0 - 0.5 * lines) * (1.0 - 0.6 * crack) * (1.0 - 0.7 * silted) * (1.0 - 0.5 * fresh) * (1.0 - 0.5 * wake);
 		sheet = film * mix(1.0, 1.35 * smoothstep(0.8, 0.3, m.Height), 0.65 * grain * (1.0 - 0.75 * silted)) * (1.0 - 0.1 * lines) * (1.0 - 0.6 * crack) * (1.0 - 0.35 * silted);
@@ -658,7 +675,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		}
 		// Water gives back a fiftieth of what stands straight above it, so a pool at one's feet shows its floor and only a far one
 		// the sky. More than that makes white tongues beside the chase camera. The car's tail would be lost in it, and gets more.
-		o.Emissive = day * GivesBack(vec3(mix(0.035, mix(0.02, 0.11, car.a), water)), mix(0.16, 0.05, water), facing) * mix(sheet, 1.0 - 0.9 * lines, water);
+		o.Emissive = day * GivesBack(vec3(mix(0.035, mix(0.02, 0.11, car.a), water)), mix(0.16, 0.05, water), facing) * mix(max(sheet, CAR_SHEET * car.a), 1.0 - 0.9 * lines, water);
 		// Wet stones turn every way, so a little of the whole sky comes back from them wherever one stands.
 		o.Emissive += OVERHEAD * sheet * (1.0 - water) * (1.0 - 0.8 * car.a);
 		// And far down the road a broad sheen, less of it where the wood ahead stands high. It lies over a pool that mirrors
@@ -666,12 +683,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Seen flat, the gap in the wood ahead draws one wide streak through it, from the horizon to the eye. How high the wood
 		// stands is reckoned from the eye there, so the streak keeps its place all the way down.
 		// Tar that is soaked shows it whole and the rest hardly, so it stands in patches with clear edges. The patches have no
-		// direction, or they would curl along a bend. Where the mirror above shows the sky already, it adds little.
-		float over = WOOD_HIGH / (WOOD_HIGH / tops + eye) - 0.30 * streak - 0.05 * shiver - 0.05 * (near.g - 0.5) - 0.05 * (middle.g - 0.5);
-		float gap = smoothstep(0.46, 0.20, over) * (1.0 - 0.6 * silted) * mix(0.16, 1.0, soaked) * mix(1.0, 0.7, high);
+		// direction, or they would curl along a bend. Where the mirror above shows the sky already, it adds little. At the chase
+		// camera's feet it is weaker, for the car's pale spray hangs before it there.
+		float over = WOOD_HIGH / (WOOD_HIGH / tops + eye) - 0.30 * streak - 0.05 * shiver - 0.05 * (1.0 - seat) * (near.g - 0.5) - 0.05 * (middle.g - 0.5);
+		float gap = smoothstep(mix(0.46, 0.55, seat), mix(0.20, 0.10, seat), over) * (1.0 - mix(0.6, 0.35, seat) * silted) * mix(mix(0.16, 0.42, seat), mix(1.0, 0.85, seat), soaked) * mix(1.0, mix(0.7, 0.6, smoothstep(9.0, 5.0, eye)), high);
 		float broadly = gloss * exp(-2.5 * max(tops - steep, 0.0)) + 0.65 * gap * (1.0 - 0.9 * sky) * (1.0 - 0.5 * lines) * paved;
 		o.Emissive += SHEEN * ((1.0 - 0.9 * car.a) * broadly * (1.0 - water * max(sky, smoothstep(14.0, 7.0, eye))) * pow(1.0 - facing, 5.0));
-		float most = max(o.Emissive.r, max(o.Emissive.g, o.Emissive.b)), knee = 0.7 * BRIGHTEST, rest = BRIGHTEST - knee;
+		float most = max(o.Emissive.r, max(o.Emissive.g, o.Emissive.b)), brightest = mix(BRIGHTEST, 0.75, seat), knee = 0.7 * brightest, rest = brightest - knee;
 		if (most > knee) o.Emissive *= (knee + rest * (1.0 - exp((knee - most) / rest))) / most;
 		// The tail stands before most of the sky that lights the road close behind it.
 		o.Albedo = m.Colour * mix(1.0, 0.7, water) * (1.0 - 0.72 * car.a);

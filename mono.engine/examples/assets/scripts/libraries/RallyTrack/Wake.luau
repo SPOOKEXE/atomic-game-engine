@@ -36,6 +36,7 @@ export type Wake = {
 	Aside: number,
 	Rear: number, -- the same for the rear axle
 	Strength: number,
+	Low: number, -- 2 when the eye is as low as the driver's, from where the wet road needs another shape, else 0
 	Turn: number, -- how the car lies on the road and brakes, see `TurnOf`
 	Frame: CFrame, -- the car's at the last tick
 	Told: boolean, -- `Tail` was called since the last tick, and does the sending
@@ -56,6 +57,7 @@ function Wake.new(material: Material, plain: Material, parts: { [number]: MeshPa
 		Aside = 0,
 		Rear = 0,
 		Strength = 0,
+		Low = 0,
 		Turn = 0,
 		Frame = CFrame.identity,
 		Told = false,
@@ -111,10 +113,11 @@ local function Send(wake: Wake, along: number, aside: number, anew: boolean)
 		material:SetMaterialParameter("wakeC", Four(9))
 		sent[5] = place
 	end
+	local strong = wake.Strength + wake.Low
 	local still = math.abs(sent[1] - along) < 0.001 and math.abs(sent[2] - aside) < 0.001
-	if anew or not still or sent[3] ~= wake.Strength or math.abs(sent[4] - wake.Turn) > 0.002 then
-		material:SetMaterialParameter("wakeHead", Rect.new(along, aside, wake.Strength, wake.Turn))
-		sent[1], sent[2], sent[3], sent[4] = along, aside, wake.Strength, wake.Turn
+	if anew or not still or sent[3] ~= strong or math.abs(sent[4] - wake.Turn) > 0.002 then
+		material:SetMaterialParameter("wakeHead", Rect.new(along, aside, strong, wake.Turn))
+		sent[1], sent[2], sent[3], sent[4] = along, aside, strong, wake.Turn
 	end
 end
 
@@ -161,6 +164,12 @@ function Wake.Step(wake: Wake, state: Types.CarState)
 	wake.Rear, wake.Frame = rear, state.Frame
 	local told = wake.Told
 	wake.Told = false
+	local low = if state.View == "Chase" then 0 else 2
+	if low ~= wake.Low then
+		-- The rest of the road is told as well, but only now: it has no car on it.
+		wake.Low = low
+		wake.Plain:SetMaterialParameter("wakeHead", Rect.new(0, 0, low, 0))
+	end
 	if not told then
 		wake.Turn = TurnOf(state.Along, state.Frame, if state.Handbrake then 1 else state.Brake)
 	end

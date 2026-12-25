@@ -53,7 +53,7 @@ function Track.Build(parent: Instance): Folder
 	return folder
 end
 
--- The car's tracks in the water of the road. Call it once a tick with the car's state.
+-- The car's tracks in the water of the road, and whether it is seen from as low as the driver's seat. Call it once a tick with the car's state.
 function Track.Step(state: Types.CarState, _: number)
 	if wake then
 		Wake.Step(wake, state)
