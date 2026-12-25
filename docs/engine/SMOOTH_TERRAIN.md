@@ -66,6 +66,7 @@ the channels of a packed one. Its own shader or graph, metalness and glow are no
 Its `SpecularFactor` says how strongly the ground reflects. At 1, the usual, that is half as
 strongly as a part with the same material. Grass is not one smooth sheet and wants about 0.5.
 Below 1 the ground also reflects less where it is seen flat on.
+Rays find it as strong as it is drawn.
 The maps lie on the ground from three sides, so a cliff is not smeared. No copy lies
 beside itself: patches of the ground read the maps from different places, and on top
 also turned. Where a copy is less than about 96 pixels wide on the screen, copies 8 times

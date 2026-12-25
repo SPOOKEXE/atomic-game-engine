@@ -382,8 +382,9 @@ vec3 FarGround(vec3 origin, vec3 direction) {
 	uint head = uint(trace.Values.z) - 1u;
 	float down = max(origin.y - rayMaterials.Data[head].Emission.x, 1.0) / max(-direction.y, 1e-4);
 	vec3 place = origin + direction * down;
+	float strength;
 	vec3 colour = GroundCover(head, place, vec3(0.0, 1.0, 0.0), vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0)),
-		length(place - trace.Eye.xyz), down).rgb;
+		length(place - trace.Eye.xyz), down, strength).rgb;
 	return colour * (trace.Sun.rgb * max(trace.ToSun.y, 0.0) + SkyTowards(vec3(0.0, 1.0, 0.0)));
 }
 

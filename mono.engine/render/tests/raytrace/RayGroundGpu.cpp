@@ -16,6 +16,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -41,6 +42,10 @@ namespace {
 	using namespace engine;
 	using namespace engine::render;
 	using namespace engine::render::test;
+
+	float Plain(uint64_t, double, double) {
+		return 0.0f;
+	}
 
 	// A plain, and over it a long bank across the sun, from x = 6 on.
 	float Bank(uint64_t, double x, double) {
@@ -227,6 +232,99 @@ TEST_CASE("rays meet the smooth ground", "[render][gpu][raytrace][rayground][.]"
 		std::printf("%s is %.4f from the reference\n", name, apart);
 		// Most of it is the hard edges against the sky and the sheen of ground seen flat on.
 		CHECK(apart < 0.1f);
+	}
+}
+
+// A mirror shows what rays find, and the same view past where it hung is drawn. The ground is
+// black, so all there is to see is a lamp's highlight on it, from high enough that ground
+// seen flat on does not hide how strongly it reflects.
+TEST_CASE("ground in a mirror shines as strongly as drawn ground", "[render][gpu][raytrace][rayground][.]") {
+	GroundStage stage(96, 60, Plain);
+	stage.Lights.push_back(
+		{.Position = {0.0f, 12.0f, 16.0f}, .Range = 60.0f, .Colour = {300.0f, 300.0f, 300.0f}}
+	);
+	const core::Name floor("ray_ground.floor"), distant("ray_ground.distant");
+	const scene::TerrainLayer black{.Colour = {0.0f, 0.0f, 0.0f}, .Roughness = 0.4f};
+	scene::TerrainLayer over = black;
+	over.Material = distant;
+	over.From = 2.0f;
+	// A closed wood and not one in patches, whose crowns are too small to show.
+	over.CrownSize = 0.05f;
+	over.Index = 5;
+	stage.AddLayer(over);
+
+	struct Round {
+		const char *Name;
+		// The factor of the ground's material, or no material, and that of a layer over it
+		// which shows from two metres on, or no such layer.
+		std::optional<float> Floor, Distant;
+	};
+	const std::array rounds{
+		Round{"no material", {}, {}},
+		Round{"the usual material", 1.0f, {}},
+		Round{"half as strong", 0.5f, {}},
+		Round{"half as strong from afar", 1.0f, 0.5f},
+		Round{"no reflection", 0.0f, {}},
+	};
+	const auto lay = [&](const Round &round) {
+		const auto record = [&](const core::Name &material, float factor) {
+			scene::MaterialMaps maps;
+			maps.SpecularFactor = factor;
+			scene::RecordMaterial(stage.Store, material, maps);
+		};
+		record(floor, round.Floor.value_or(1.0f));
+		record(distant, round.Distant.value_or(1.0f));
+		stage.Store.Each<const scene::TerrainLayer>([&](ecs::Entity entity, const scene::TerrainLayer &held) {
+			auto &layer = *stage.Store.GetMutable<scene::TerrainLayer>(entity);
+			if (held.Index == over.Index) {
+				layer.Grows = round.Distant.has_value();
+				return;
+			}
+			layer = black;
+			if (round.Floor) layer.Material = floor;
+		});
+	};
+	const auto shine = [&](const std::string &name) {
+		const HdrImage image = stage.Capture("image-export");
+		image.Save(name);
+		return MeanOver(image, {0.3f, 0.3f}, {0.7f, 0.7f}).g;
+	};
+
+	std::array<float, rounds.size()> drawn{};
+	stage.Use(Raster());
+	stage.Look({0.0f, 12.0f, -8.0f}, {0.0f, 0.0f, 4.0f}, 0.7f);
+	for (size_t index = 0; index < rounds.size(); ++index) {
+		lay(rounds[index]);
+		stage.Settle(4);
+		drawn[index] = shine(std::string("shine-drawn-") + rounds[index].Name);
+	}
+	CHECK(drawn[0] > 0.05f);
+	for (const size_t half : {2, 3})
+		CHECK(drawn[half] == Catch::Approx(0.5f * drawn[0]).epsilon(0.05));
+
+	scene::DrawInstance &mirror =
+		stage.Add({0.0f, 4.0f, 0.0f}, glm::quat(1, 0, 0, 0), {16.0f, 8.0f}, {1.0f, 1.0f, 1.0f});
+	mirror.RoughnessMap = core::Name("stage.black");
+	mirror.MetalnessMap = core::Name("stage.white");
+	mirror.SpecularFactor = 1.0f;
+	stage.Use(Preset("Ray Traced Performance"));
+	stage.Look({0.0f, 12.0f, 8.0f}, {0.0f, 0.0f, -4.0f}, 0.7f);
+	// Only the factors change from one round to the next, which has to reach the rays too.
+	for (size_t index = 0; index < rounds.size(); ++index) {
+		lay(rounds[index]);
+		// Rays keep the light of earlier frames for a while, and at first they have none.
+		stage.Settle(index == 0 ? 120 : 12);
+		const std::string name = std::string("shine-mirrored-") + rounds[index].Name;
+		float mirrored = shine(name), before = -1.0f;
+		for (int tries = 0; tries < 20 && std::abs(mirrored - before) > 0.005f * drawn[0]; ++tries) {
+			before = mirrored;
+			for (int frame = 0; frame < 12; ++frame)
+				stage.Draw();
+			mirrored = shine(name);
+		}
+		std::printf("%s: %.4f drawn, %.4f in the mirror\n", rounds[index].Name, drawn[index], mirrored);
+		INFO(rounds[index].Name);
+		CHECK(mirrored == Catch::Approx(drawn[index]).epsilon(0.15).margin(0.005));
 	}
 }
 

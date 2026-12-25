@@ -441,6 +441,7 @@ namespace engine::render {
 			row.Base = rules.Rows[index].Height;
 			row.Surface = glm::vec3(colours.Rows[index]);
 			row.Opacity = colours.Rows[index].a;
+			row.Specular = 1.0f - colours.Dullness[index / 4][int(index % 4)];
 			if (held >= ground.Maps.size()) continue;
 			const scene::MaterialMaps &maps = ground.Maps[held];
 			const std::optional<glm::vec4> mean =

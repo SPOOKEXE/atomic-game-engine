@@ -17,6 +17,9 @@ struct TerrainRule {
 	vec4 Height;
 };
 
+// How strongly ground reflects whose material leaves nothing out: half as strongly as a part.
+const float TERRAIN_SPECULAR = 0.5;
+
 #ifdef TERRAIN_RULES
 layout(set = 3, binding = TERRAIN_RULES) uniform TerrainRules {
 	// xz: the anchor in the noise's repeat of 65536 m. y: its metres above the

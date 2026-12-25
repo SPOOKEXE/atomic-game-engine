@@ -46,9 +46,6 @@ vec3 GroundWrapsOf(uint id) {
 	return terrainColours.Wraps[id].xyz;
 }
 
-// How strongly ground reflects whose material leaves nothing out: half as strongly as a part.
-const float TERRAIN_SPECULAR = 0.5;
-
 struct TerrainSurface {
 	vec3 Colour;
 	float Roughness;
