@@ -62,7 +62,9 @@ namespace {
 			: Stage(width, height) {
 			scene::RegisterSceneClasses();
 			scene::InstallServices(Store);
-			REQUIRE(Fixture.Render.AddMesh(core::Name("crown-sky.tree"), FoliageTreeShape(60).Mesh));
+			// One leaf in four, each four times as large: the whole wood is drawn by one submission,
+			// for the camera and for every sun map, and must not hold the device for long.
+			REQUIRE(Fixture.Render.AddMesh(core::Name("crown-sky.tree"), FoliageTreeShape(60, 4).Mesh));
 			Field = Store.CreateInstance(scene::FoliageFieldClass(), "Field");
 			Store.Set(Field, scene::Transform{});
 			Species = Store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
@@ -196,20 +198,25 @@ TEST_CASE("a crown stops the light its leaves stand in", "[render][foliage]") {
 }
 
 TEST_CASE("a wood takes the light of the sky from its ground as rays do", "[render][foliage][gpu]") {
-	Wood wood(480, 270, 100, [](const core::Vector3 &at) { return at.X < 0.0f; });
+	Wood wood(480, 270, 40, [](const core::Vector3 &at) { return at.X < 0.0f; });
 	const auto ground = [](const HdrImage &image) {
 		double sum = 0.0;
-		// The lowest third is ground alone.
-		for (uint32_t y = image.Height * 2 / 3; y < image.Height; ++y)
-			for (uint32_t x = 0; x < image.Width; ++x)
-				sum += image.At(x, y).g;
-		return sum / double(image.Width * (image.Height - image.Height * 2 / 3));
+		for (const glm::vec4 &pixel : image.Pixels)
+			sum += pixel.g;
+		return sum / double(image.Pixels.size());
 	};
-	wood.View.CameraFrame = core::CFrame::LookAt({-80, 1.7f, 0}, {-90, 0.2f, 0});
+	// Down at the ground, which fills the picture: no ray is spent on what does not count.
+	wood.View.Camera.FieldOfViewRadians = 0.9f;
+	wood.View.CameraFrame = core::CFrame::LookAt({-60, 1.7f, 0}, {-62, 0.0f, 0});
 	const double bright = ground(wood.Shaded(0.0f));
 	CHECK(wood.Plants().Crowned().Window.z == 0.0f);
 	const double halfway = ground(wood.Shaded(0.4f)), dark = ground(wood.Shaded(1.0f));
-	const double rays = ground(TracedTruth(wood, 128, 4));
+	// Only a mean over some thousand pixels is asked for, and a path through a wood is dear.
+	wood.Target.Width = 64;
+	wood.Target.Height = 36;
+	const double rays = ground(TracedTruth(wood, 16, 4));
+	wood.Target.Width = 480;
+	wood.Target.Height = 270;
 	INFO("ground " << bright << ", at 0.4 " << halfway << ", at 1 " << dark << ", by rays " << rays);
 	CHECK(bright > rays * 10.0);
 	CHECK(dark > rays * 0.7);
@@ -218,9 +225,9 @@ TEST_CASE("a wood takes the light of the sky from its ground as rays do", "[rend
 	CHECK(halfway < bright * 0.7);
 
 	// Out in the open nothing changes, and at the wood's edge some of the sky is gone.
-	wood.View.CameraFrame = core::CFrame::LookAt({60, 1.7f, 0}, {70, 0.2f, 0});
+	wood.View.CameraFrame = core::CFrame::LookAt({60, 1.7f, 0}, {62, 0.0f, 0});
 	CHECK(ground(wood.Shaded(1.0f)) == Catch::Approx(ground(wood.Shaded(0.0f))).epsilon(0.02));
-	wood.View.CameraFrame = core::CFrame::LookAt({4, 1.7f, 0}, {4, 0.2f, 10});
+	wood.View.CameraFrame = core::CFrame::LookAt({4, 1.7f, 0}, {4, 0.0f, 2});
 	const double open = ground(wood.Shaded(0.0f)), edge = ground(wood.Shaded(1.0f));
 	INFO("edge " << edge << " of " << open);
 	CHECK(edge < open * 0.9);
@@ -305,15 +312,23 @@ TEST_CASE("crowns of a turned field shade where they stand", "[render][foliage][
 		if (turned) wood.Store.Set(wood.Field, scene::Transform{field});
 		wood.View.CameraFrame = core::CFrame::LookAt({7, 60, -4}, {7, 0, -4.01f});
 		wood.View.Camera.FieldOfViewRadians = 0.6f;
-		return wood.Shaded(1.0f);
+		return std::pair(wood.Shaded(0.0f), wood.Shaded(1.0f));
 	};
-	const HdrImage placed = standing(false), turned = standing(true);
-	CHECK(DisplayError(turned, placed) < 0.01f);
-	// Not because there is no shade.
-	float least = 1.0f, most = 0.0f;
-	for (const glm::vec4 &pixel : placed.Pixels)
-		least = std::min(least, pixel.g), most = std::max(most, pixel.g);
-	CHECK(least < most * 0.8f);
+	const auto placed = standing(false), turned = standing(true);
+	CHECK(DisplayError(turned.second, placed.second) < 0.01f);
+	// The shade is a small part of the picture, so it is compared with itself.
+	double light = 0.0, shade = 0.0, apart = 0.0;
+	for (size_t pixel = 0; pixel < placed.first.Pixels.size(); ++pixel) {
+		const auto taken = [&](const std::pair<HdrImage, HdrImage> &pair) {
+			return double(pair.first.Pixels[pixel].g) - double(pair.second.Pixels[pixel].g);
+		};
+		light += placed.first.Pixels[pixel].g;
+		shade += std::abs(taken(placed));
+		apart += std::abs(taken(placed) - taken(turned));
+	}
+	INFO("shade " << shade / light << " of the light, apart by " << apart / shade << " of the shade");
+	CHECK(shade > light * 0.02);
+	CHECK(apart < shade * 0.02);
 }
 
 // Level tiles in a clearing, lit by the sky alone, each drawn by a shader of its own: how
@@ -321,7 +336,7 @@ TEST_CASE("crowns of a turned field shade where they stand", "[render][foliage][
 // is drawn by the shaders that light a surface as they draw it.
 TEST_CASE("every shader takes the same light from a surface under crowns", "[render][foliage][gpu]") {
 	constexpr float TILES_AT = 4.0f;
-	Wood wood(960, 540, 40, [](const core::Vector3 &at) {
+	Wood wood(960, 540, 25, [](const core::Vector3 &at) {
 		return std::hypot(at.X - 1.0f, at.Z - 2.0f) > 11.0f;
 	});
 	enum Tile { Plain, Toon, Authored, Glass, Plant, Leaf, Painted, Smooth, COUNT };
