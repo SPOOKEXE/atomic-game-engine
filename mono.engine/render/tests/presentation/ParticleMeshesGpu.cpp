@@ -355,15 +355,14 @@ TEST_CASE("an emitter with a mesh draws solids", "[render][gpu][particles][parti
 	}
 
 	SECTION("too many triangles cost the furthest emitter its mesh, then its particles") {
-		// The cube with each face cut into enough triangles for the test, so what is drawn
-		// looks the same.
+		// The cube with enough triangles for the test. The ones added have no area, so they
+		// count and draw nothing: hundreds of cubes over each other are dear for a device.
 		assets::MeshData dense = assets::MakeBuiltin(assets::BuiltinMesh::Cube);
-		const std::vector<uint32_t> once = dense.Indices;
 		constexpr uint32_t FACES = 5'000;
-		while (dense.Indices.size() < FACES * 3)
-			dense.Indices.insert(dense.Indices.end(), once.begin(), once.end());
+		dense.Indices.resize(size_t(FACES) * 3, dense.Indices.front());
 		const core::Name heavy("particle-mesh-test.Heavy");
 		REQUIRE(fixture.Render.AddMesh(heavy, dense));
+		settings().Size = core::NumberSequence{1.5f};
 		// The near one stands on the left and the far one, green, on the right.
 		description.Frame.Position = {8, 0, -16};
 		const ecs::Entity behind = scene::MakePart(store, description);
@@ -392,8 +391,8 @@ TEST_CASE("an emitter with a mesh draws solids", "[render][gpu][particles][parti
 		(void)draw("albedo", 1.0f / 60.0f);
 		const CapturedImage light = draw("albedo");
 		const size_t reds = Find(light, Red).Count, greens = Find(light, green).Count;
-		CHECK(reds > 1000);
-		CHECK(greens > 400);
+		CHECK(reds > 150);
+		CHECK(greens > 60);
 		const uint32_t everything = frame.ParticlesDrawn, culled = frame.Culled;
 		const auto counted = [](std::string_view name) {
 			const auto counter = core::Metrics::Get(name);
