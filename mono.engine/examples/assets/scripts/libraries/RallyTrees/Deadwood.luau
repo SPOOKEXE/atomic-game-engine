@@ -83,6 +83,24 @@ function Deadwood.Log(seed: number, long: number, thick: number, level: number):
 	return w
 end
 
+-- Boughs that broke off and lie over each other in the moss, some with an end in the air.
+function Deadwood.Brush(seed: number, level: number): Weave.Weave
+	local w = Weave.New(3, 0, 1024)
+	local dice = Random.new(seed)
+	for bough = 1, 11 do
+		local angle, long = bough * 2.39996 + dice:NextNumber(-0.8, 0.8), dice:NextNumber(0.6, 1.9)
+		local foot = Vector3.new(dice:NextNumber(-0.9, 0.9), dice:NextNumber(0, 0.12), dice:NextNumber(-0.7, 0.7))
+		local way = (Flat(angle) + UP * dice:NextNumber(0.02, 0.42)).Unit
+		local grey = GREY * dice:NextNumber(0.5, 1.3)
+		Weave.Splinter(w, foot, way * long, ({ 0.022, 0.022, 0.03, 0.04 })[level + 1], grey, 0.75)
+		for spur = 1, ({ 7, 5, 2, 1 })[level + 1] do
+			local out = Flat(angle + (if spur % 2 == 0 then 0.8 else -0.8)) + UP * dice:NextNumber(-0.05, 0.7)
+			Weave.Splinter(w, foot + way * (long * (0.15 + 0.11 * spur)), out.Unit * (long * dice:NextNumber(0.2, 0.42)), ({ 0.011, 0.011, 0.018, 0.03 })[level + 1], grey, 0.75)
+		end
+	end
+	return w
+end
+
 function Deadwood.Stump(seed: number, thick: number, level: number): Weave.Weave
 	local w = Weave.New(3, 0, 1024)
 	local bark = Barks.Dead(seed, 2)

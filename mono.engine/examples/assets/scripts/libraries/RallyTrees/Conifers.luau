@@ -37,6 +37,8 @@ export type Spruce = {
 	-- Share of the height where the top broke off. A side branch has turned up since and stands beside the stump.
 	Snapped: number?,
 	Fork: number?, -- share of the height where the stem parts into two tops
+	-- Long dead boughs under the crown, a metre of stem holds five times this many: broken, and caught in each other.
+	Snarl: number?,
 	Bald: number?, -- how much shorter the branches of one side are, where a neighbour took the light; 1 leaves none
 	Dies: number?, -- share of the height from which the branches have no needles left; 0 is a dead tree
 }
@@ -144,6 +146,28 @@ function Conifers.Spruce(seed: number, shape: Spruce, level: number): Weave.Weav
 					local side = Flat(angle + (if fork % 2 == 0 then 0.75 else -0.75))
 					Weave.Splinter(w, from + way * long * t, (side + UP * dip * 1.4).Unit * long * 0.45 * (1.15 - t), 0.009, DRY * grey, 0.52)
 				end
+			end
+		end
+	end
+
+	if shape.Snarl then
+		local brittle = Random.new(seed + 700)
+		for index = 1, math.round((shape.Foot - shape.Bare) * 5 * shape.Snarl) do
+			local y = brittle:NextNumber(shape.Bare + 0.4, shape.Foot + 0.8)
+			local angle, long = index * 2.39996 + brittle:NextNumber(-0.6, 0.6), brittle:NextNumber(1.2, 2.5)
+			local grey, knee = DRY * brittle:NextNumber(0.6, 1.25), brittle:NextNumber(0.45, 0.8)
+			local twist, dip = brittle:NextNumber(-0.7, 0.7), brittle:NextNumber(0.5, 1.6)
+			-- Out to the knee, and from there the broken end hangs.
+			local from, way = Middle(seed, y, 0.35), (Flat(angle) + UP * brittle:NextNumber(-0.4, 0.15)).Unit
+			local bent = from + way * (long * knee)
+			local down = (Flat(angle + twist) - UP * dip).Unit
+			local wide = ({ 0.02, 0.02, 0.028, 0.04 })[level + 1]
+			Weave.Splinter(w, from, way * (long * (knee + 0.12)), wide, grey, 0.55)
+			Weave.Splinter(w, bent, down * (long * (1.05 - knee)), wide * 0.75, grey, 0.6)
+			for spur = 1, ({ 9, 7, 3, 0 })[level + 1] do
+				local s, hand = brittle:NextNumber(0.2, 1), if spur % 2 == 0 then 1 else -1
+				local out = Flat(angle + hand * brittle:NextNumber(0.5, 1.3)) - UP * brittle:NextNumber(0.1, 1.1)
+				Weave.Splinter(w, from + way * (long * knee * s), out.Unit * (long * brittle:NextNumber(0.22, 0.5)), wide * 0.55, grey, 0.55)
 			end
 		end
 	end

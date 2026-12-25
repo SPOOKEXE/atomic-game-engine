@@ -71,8 +71,8 @@ local SCREEN: Mix = { { "Deep1", 20 }, { "Deep2", 18 }, { "Deep4", 14 }, { "Deep
 local FAR: Mix = { { "Deep1", 36 }, { "Edge1", 18 }, { "Deep3", 20 }, { "Birch3", 8 }, { "Pine2", 8 } }
 local RULES: { [Stand]: { Rule } } = {
 	Wall = {
-		{ Till = 16.5, Gap = 2.5, Mix = { { "Deep1", 21 }, { "Deep2", 18 }, { "Deep4", 18 }, { "Deep3", 15 }, { "Edge2", 14 }, { "Birch1", 4 }, { "Rowan1", 4 }, { "Young1", 3 }, { "Shoot1", 3 } } },
-		{ Till = 21, Gap = 2.7, Mix = { { "Edge1", 8 }, { "Edge2", 19 }, { "Deep2", 15 }, { "Deep4", 12 }, { "Deep3", 12 }, { "Deep1", 16 }, { "Young1", 8 }, { "Rowan1", 3 }, { "Birch1", 4 }, { "Shoot1", 3 } } },
+		{ Till = 16.5, Gap = 2.3, Mix = { { "Deep1", 21 }, { "Deep2", 18 }, { "Deep4", 18 }, { "Deep3", 15 }, { "Edge2", 14 }, { "Birch1", 4 }, { "Rowan1", 4 }, { "Young1", 3 }, { "Young2", 9 }, { "Brush1", 6 }, { "Shoot1", 3 } } },
+		{ Till = 21, Gap = 2.5, Mix = { { "Edge1", 8 }, { "Edge2", 19 }, { "Deep2", 15 }, { "Deep4", 12 }, { "Deep3", 12 }, { "Deep1", 16 }, { "Young1", 6 }, { "Young2", 12 }, { "Brush1", 6 }, { "Rowan1", 3 }, { "Birch1", 4 }, { "Shoot1", 3 } } },
 		{ Till = 42, Gap = 3.15, Mix = SCREEN, Under = true },
 		{ Till = 75, Gap = 3.9, Mix = WOOD, Under = true },
 		{ Till = 150, Gap = 5.8, Mix = WOOD },
@@ -94,7 +94,7 @@ local RULES: { [Stand]: { Rule } } = {
 		{ Till = 150, Gap = 4, Mix = WOOD },
 	},
 	Pines = {
-		{ Till = 16.5, Gap = 3, Mix = { { "Pine1", 34 }, { "Pine2", 26 }, { "Birch2", 10 }, { "Edge2", 12 }, { "Rowan1", 6 }, { "Shoot1", 6 }, { "Young1", 6 } } },
+		{ Till = 16.5, Gap = 3, Mix = { { "Pine1", 34 }, { "Pine2", 26 }, { "Birch2", 10 }, { "Edge2", 12 }, { "Rowan1", 6 }, { "Shoot1", 6 }, { "Young1", 4 }, { "Young2", 6 }, { "Brush1", 6 } } },
 		{ Till = 26, Gap = 2.5, Mix = { { "Pine1", 13 }, { "Pine2", 9 }, { "Birch2", 9 }, { "Shoot1", 19 }, { "Young1", 22 }, { "Young2", 13 }, { "Rowan1", 7 }, { "Edge2", 8 } } },
 		{ Till = 62, Gap = 3, Mix = { { "Pine1", 24 }, { "Pine2", 23 }, { "Young2", 24 }, { "Edge2", 13 }, { "Birch1", 8 }, { "Snag1", 2 }, { "Deep2", 6 } }, Under = true },
 		{ Till = 150, Gap = 5.8, Mix = { { "Pine1", 40 }, { "Pine2", 40 }, { "Deep1", 20 } } },
@@ -141,10 +141,10 @@ for _, rules in RULES do
 end
 
 -- What stands lower than a car's roof, and may stand at the ditch.
-local SMALL: { [string]: boolean } = { Log1 = true, Stump1 = true, Young1 = true, Young2 = true, Shoot1 = true }
+local SMALL: { [string]: boolean } = { Log1 = true, Brush1 = true, Stump1 = true, Young1 = true, Young2 = true, Shoot1 = true }
 -- Past this many metres from the road every tile of 64 metres holds two kinds only. To the renderer each kind in a
 -- tile is a batch to look at and a box for its rays to go through, and nobody can tell trees apart that far in.
-local PLAIN = 62
+local PLAIN = 110
 local TILE = 64
 local PAIRS = { { "Deep2", "Pine1" }, { "Deep3", "Deep1" }, { "Pine2", "Deep4" }, { "Deep4", "Edge1" }, { "Deep1", "Edge2" }, { "Deep3", "Birch3" }, { "Deep2", "Pine2" }, { "Edge2", "Deep4" } }
 
@@ -159,6 +159,11 @@ local WAVER = 2.2
 -- How much the wood is bunched, for conifers and for the rest: in a bunch the crowns grow into each other, and between two
 -- bunches is a gap. Metres across one bunch and gap are twice `BUNCH`.
 local BUNCH, TIGHTLY, LOOSELY = 9, 2.3, 0.55
+-- And within a bunch the trees of a wall or a pine wood stand close in twos and threes. Every square of `CLUMP` metres
+-- draws its trees towards a place of its own, by up to `DRAWN` of the way: some hardly, some until their roots cross.
+local CLUMP, DRAWN = 4.7, 0.85
+-- Metres by which the edge of such a wood steps back in places, and how far a single tree may stand behind the edge.
+local INDENT, BEHIND = 7, 5
 -- Radians a tall tree may stand off the plumb line, most of them by far less. Of those further in than `HUNG` metres,
 -- where none can reach over the road, one in `HANGS` was half blown over and hangs in its neighbours.
 local LEAN = 0.05
@@ -167,7 +172,7 @@ local HUNG, HANGS = 26, 90
 local BROAD: { [string]: boolean } = { Birch1 = true, Birch2 = true, Birch3 = true, Aspen1 = true, Rowan1 = true, Rowan2 = true }
 -- The conifers are not. Of the tall ones some stand low between the others and a few rise over them: the share of
 -- each up to and with it, its smallest scale, and what the largest has more.
-local AGES = { { 0.2, 0.5, 0.16 }, { 0.84, 0.86, 0.22 }, { 1, 1.2, 0.18 } }
+local AGES = { { 0.22, 0.56, 0.16 }, { 0.82, 0.82, 0.26 }, { 1, 1.18, 0.21 } }
 -- Here and there wind has taken the tall conifers of the front rows and the sky shows through, up to this far from the road.
 local WINDFALL, OPENING = 48, -0.4
 
@@ -176,6 +181,14 @@ local WINDFALL, OPENING = 48, -0.4
 -- one twice on a side.
 local ODDS: { string } = { "Odd1", "Odd4", "Odd2", "Odd3" }
 local APART, ODD_TILL = 52, 24
+-- One small dead spruce in so many metres has gone over: in turn two hang in their neighbours, and one lies along the edge
+-- beside its stump. They are lower than the crowns, so none shows against the sky.
+local FALLEN, FALLEN_APART = "Odd4", 34
+
+-- A number from 0 to 1 that belongs to a square of the plain.
+local function Lot(x: number, z: number, salt: number): number
+	return (x * 7919 + z * 104729 + salt * 611953) % 1013 / 1013
+end
 
 local function Aged(girth: number): number
 	local from = 0
@@ -264,6 +277,8 @@ function Stands.Each(
 		end
 		local steps = math.ceil(CELL / tight)
 		local size = CELL / steps
+		-- Kinds are dealt out in steps of the golden section, so that neighbours in a wall are seldom of one shape.
+		local dealt = Lot(cell.X, cell.Z, 5)
 		for place = 0, steps * steps - 1 do
 			local luck = dice:NextNumber()
 			local x = left + (place % steps + 0.12 + 0.76 * dice:NextNumber()) * size
@@ -284,18 +299,32 @@ function Stands.Each(
 			-- Trees gather in groups and leave small gaps.
 			local group = math.noise(x / 13, z / 13, 0.5)
 			local bunched = LOOSELY * group
-			if mine == RULES.Wall or mine == RULES.Pines then
+			local dense = mine == RULES.Wall or mine == RULES.Pines
+			if dense then
 				bunched = TIGHTLY * math.noise(x / BUNCH, z / BUNCH, 4.5)
 			end
 			if off < NEAREST - 2 or luck > (size / rule.Gap) ^ 2 * (1 + bunched) then
 				continue
+			end
+			if dense then
+				local clumpX, clumpZ = x // CLUMP, z // CLUMP
+				local pull = DRAWN * Lot(clumpX, clumpZ, 1)
+				local toX = (clumpX + 0.2 + 0.6 * Lot(clumpX, clumpZ, 2)) * CLUMP - x
+				local toZ = (clumpZ + 0.2 + 0.6 * Lot(clumpX, clumpZ, 3)) * CLUMP - z
+				x += toX * pull
+				z += toZ * pull
 			end
 			if off < SEEN then
 				along, aside = Path.Nearest(x, z)
 				off = math.abs(aside)
 			end
 			local kind = "Deep1"
-			local want = dice:NextNumber() * (rule.Mix[#rule.Mix][2] :: number)
+			local want = dice:NextNumber()
+			if dense then
+				dealt = (dealt + 0.618034) % 1
+				want = dealt
+			end
+			want *= rule.Mix[#rule.Mix][2] :: number
 			for _, entry in rule.Mix do
 				if want <= (entry[2] :: number) then
 					kind = entry[1] :: string
@@ -309,11 +338,19 @@ function Stands.Each(
 			local girth, turn, hue, dry = dice:NextNumber(), dice:NextNumber(), dice:NextNumber(), dice:NextNumber()
 			local small = SMALL[kind]
 			-- A crown that begins above a car's roof may reach over the ditch. One that is green to the ground keeps back.
-			if off > Stands.Reach or off < NEAREST and small then
+			if off > Stands.Reach or small and off < (if kind == "Brush1" then Stands.Front(along, aside) else NEAREST) then
 				continue
 			end
-			if off < SEEN and not small and off < Stands.Front(along, aside) + (if kind == "Edge1" then 4.4 else 0) + (if BROAD[kind] then 1.6 * hue else 4 * hue * hue) then
-				continue
+			if off < SEEN and not small then
+				local edge = Stands.Front(along, aside) + (if kind == "Edge1" then 4.4 else 0)
+				if BROAD[kind] then
+					edge += 1.6 * hue
+				else
+					edge += BEHIND * hue * hue + (if dense then INDENT * math.max(math.noise(along / 13, aside // 100, 2.5), 0) else 0)
+				end
+				if off < edge then
+					continue
+				end
 			end
 			if off < WINDFALL and not small and not BROAD[kind] and math.noise(x / 30, z / 30, 7.5) < OPENING then
 				continue
@@ -324,13 +361,20 @@ function Stands.Each(
 			end
 			-- Trees of one group are of one age, so the tops of the wood go up and down with the groups.
 			local scale = if small then 0.6 + 0.75 * girth else (if BROAD[kind] then 0.71 + 0.56 * girth else Aged(girth)) * (1 + 0.24 * group)
-			if off < ODD_TILL and not small and not BROAD[kind] and girth > AGES[1][1] and (mine == RULES.Wall or mine == RULES.Pines) then
+			local fallen = 0
+			if off < ODD_TILL and not small and not BROAD[kind] and girth > AGES[1][1] and dense then
 				-- Only in the middle of its stretch, so that two are never neighbours.
 				local stretch = along // APART
 				local key = stretch * 2 + (if aside < 0 then 1 else 0)
+				local part = along // FALLEN_APART
+				local other = -1 - part * 2 - (if aside < 0 then 1 else 0)
 				if not taken[key] and math.abs(along % APART - APART / 2) < APART / 5 then
 					taken[key] = true
 					kind = ODDS[(stretch + (if aside < 0 then 2 else 0)) % #ODDS + 1]
+				elseif not taken[other] and math.abs(along % FALLEN_APART - FALLEN_APART / 2) < FALLEN_APART / 4 then
+					taken[other] = true
+					fallen = if (part + (if aside < 0 then 1 else 0)) % 3 == 0 then 2 else 1
+					kind, scale = FALLEN, (if fallen == 1 then 0.58 else 0.46) + 0.22 * hue
 				end
 			end
 			-- Between bluish and yellowish, and between dull and fresh.
@@ -357,6 +401,17 @@ function Stands.Each(
 					half = 0.06 + 0.07 * (much * HANGS)
 				end
 				leanX, leanZ = math.cos(way * 2 * math.pi) * half, math.sin(way * 2 * math.pi) * half
+			end
+			if fallen > 0 then
+				-- Along the road one way or the other and a little into the wood, never over the asphalt.
+				local way = if turn < 0.5 then 1 else -1
+				local toX, toZ = -out.Z * way - 0.45 * out.X, out.X * way - 0.45 * out.Z
+				local half = (if fallen == 1 then 0.14 + 0.17 * dry else 0.7) / math.sqrt(toX * toX + toZ * toZ)
+				leanX, leanZ = toZ * half, -toX * half
+				if fallen == 2 then
+					plant("Stump1", Vector3.new(x, y, z), 0.75, yaw, tint, aside, 0, 0)
+					y += 0.45
+				end
 			end
 			plant(kind, Vector3.new(x, y, z), scale, yaw, tint, aside, leanX, leanZ)
 		end

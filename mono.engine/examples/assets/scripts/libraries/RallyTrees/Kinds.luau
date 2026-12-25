@@ -117,12 +117,12 @@ Kinds.All = {
 	-- Only the first is green to the ground. The others grew among trees: bare below, with dead twigs.
 	-- They are straight and full to the tip, and differ in height, breadth, density and age.
 	Spruce("Edge1", 3, 1.25, { Height = 21, Foot = 0.7, Bare = 1, Spread = 3.2, Full = 0.9, Hang = 1, Blunt = 0.1, Ragged = 0.2 }),
-	Spruce("Edge2", 29, 0.89, { Height = 18, Foot = 5.2, Bare = 0.7, Spread = 2.8, Full = 1, Hang = 0.8, Ragged = 0.25, Bald = 0.3 }),
-	Spruce("Deep1", 5, 0.9, { Height = 24, Foot = 7, Bare = 0.8, Spread = 2, Full = 1, Hang = 1.2, Ragged = 0.15 }),
+	Spruce("Edge2", 29, 0.89, { Height = 18, Foot = 5.2, Bare = 0.7, Spread = 2.8, Full = 1, Hang = 0.8, Ragged = 0.25, Bald = 0.3, Snarl = 0.9 }),
+	Spruce("Deep1", 5, 0.9, { Height = 24, Foot = 7, Bare = 0.8, Spread = 2, Full = 1, Hang = 1.2, Ragged = 0.15, Snarl = 1 }),
 	Spruce("Deep2", 37, 0.92, { Height = 19.5, Foot = 5.5, Bare = 0.6, Spread = 2.3, Full = 1, Hang = 1.1, Blunt = 0.2, Ragged = 0.2 }),
-	Spruce("Deep3", 83, 1.2, { Height = 22, Foot = 5, Bare = 0.8, Spread = 3.1, Full = 0.9, Hang = 1.15, Blunt = 0.15, Ragged = 0.3 }),
-	Spruce("Deep4", 43, 0.98, { Height = 25, Foot = 9.5, Bare = 1.2, Spread = 2.5, Full = 1, Hang = 0.9, Ragged = 0.35 }),
-	-- And the odd ones, which `Stands` puts one at a time and far apart.
+	Spruce("Deep3", 83, 1.2, { Height = 22, Foot = 5, Bare = 0.8, Spread = 3.1, Full = 0.9, Hang = 1.15, Blunt = 0.15, Ragged = 0.3, Snarl = 0.7 }),
+	Spruce("Deep4", 43, 0.98, { Height = 25, Foot = 9.5, Bare = 1.2, Spread = 2.5, Full = 1, Hang = 0.9, Ragged = 0.35, Snarl = 1 }),
+	-- And the odd ones, which `Stands` puts one at a time and far apart. Small ones of the last also hang and lie there.
 	Odd("Odd1", 31, { Height = 22, Foot = 8, Bare = 0.9, Spread = 2.6, Full = 1, Hang = 1, Ragged = 0.4, Crook = 1.7, Bald = 0.4 }),
 	Odd("Odd2", 61, { Height = 21, Foot = 6, Bare = 0.7, Spread = 2.5, Full = 1.05, Hang = 1.1, Ragged = 0.25, Fork = 0.58 }),
 	Odd("Odd3", 71, { Height = 23, Foot = 6, Bare = 0.9, Spread = 2.8, Full = 1, Hang = 1.05, Ragged = 0.35, Snapped = 0.76 }),
@@ -147,11 +147,15 @@ Kinds.All = {
 		Make = function(level) return Deadwood.Snag(73, 7.5, level) end,
 	},
 	{
-		Name = "Log1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 10, 30 }, Steps = DEAD_STEPS, Ends = 90,
+		Name = "Log1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 10, 30 }, Steps = DEAD_STEPS, Ends = 130,
 		Make = function(level) return Deadwood.Log(79, 5.2, 0.17, level) end,
 	},
 	{
-		Name = "Stump1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 8, 24 }, Steps = DEAD_STEPS, Ends = 70,
+		Name = "Brush1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 14, 34 }, Ends = 130,
+		Make = function(level) return Deadwood.Brush(89, level) end,
+	},
+	{
+		Name = "Stump1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 8, 24 }, Steps = DEAD_STEPS, Ends = 130,
 		Make = function(level) return Deadwood.Stump(83, 0.21, level) end,
 	},
 } :: { Kind }
