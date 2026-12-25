@@ -8,7 +8,6 @@ layout(local_size_x = 64) in;
 
 #define RAY_SCENE_COLOUR 0
 #define RAY_SCENE_BUFFER 1
-#define RAY_STEPS
 #include "ray-scene.glsl"
 
 struct Request {

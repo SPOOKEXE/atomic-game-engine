@@ -461,6 +461,22 @@ TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][fo
 		INFO("under the trees " << real << ", by haze " << hazed);
 		CHECK(hazed < 5.3f * real);
 	}
+	// A path in there reads the most nodes, and `Ray Traced Performance` ends it early. The
+	// wood stays as light as with whole paths.
+	{
+		const auto lit = [&](const std::string &steps) {
+			++stage.View.Slot;
+			stage.Use(
+				Preset("Ray Traced Performance", "set \"bounce-steps\" \"" + steps + "\" \"ray-trace\"\n")
+			);
+			for (int frame = 0; frame < 48; ++frame)
+				stage.Draw();
+			return shade(stage.Capture("image-export"), 0, HEIGHT);
+		};
+		const float whole = lit("0"), ended = lit("384");
+		INFO("whole paths " << whole << ", ended ones " << ended);
+		CHECK(std::abs(ended - whole) < 0.05f * whole);
+	}
 
 	// And from outside, in a mirror as large as the view.
 	stage.View.CameraFrame = core::CFrame::Angles(0.0f, 0.0f, 0.0f);

@@ -370,7 +370,7 @@ namespace engine::render {
 						 2.0f * glm::length(glm::vec3(trace.Up)) / float(frame.Height)},
 						{settings.OcclusionReach,
 						 settings.BrightestRay,
-						 settings.Reach * 0.8f,
+						 question.Job == RayJob::Bounce ? float(settings.Steps) : 0.0f,
 						 settings.Reach},
 						{settings.RoughestReflection, rests ? resting : 0.0f, frame.PlantsMapped}
 					};

@@ -48,6 +48,7 @@ namespace engine::render {
 				if (kind != nullptr && *kind == "occlusion") settings.Gathers = RayIndirect::Occlusion;
 				// Counted there past the surface seen.
 				settings.Bounces = CountOf(node, "bounces", 1, 8) + 1;
+				settings.Steps = uint32_t(LevelOf(node, "bounce-steps", 0.0f, 0.0f, 65'536.0f));
 				settings.OcclusionReach = LevelOf(node, "occlusion-distance", 3.0f, 0.01f, 1000.0f);
 				settings.RoughestReflection = LevelOf(node, "reflection-roughness", 0.6f, 0.1f, 1.0f);
 			}

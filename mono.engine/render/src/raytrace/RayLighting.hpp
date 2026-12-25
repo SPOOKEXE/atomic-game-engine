@@ -58,6 +58,9 @@ namespace engine::render {
 		// Metres past which a rough surface's pixel sends its rays every other frame, the
 		// sun's shadow apart, or 0 for never.
 		float Rests = 100.0f;
+		// Nodes of the trees a pixel's bounced light may read before its path ends, or 0 for
+		// no end. The card waits for its longest path, so this bounds the time.
+		uint32_t Steps = 0;
 		// Rougher surfaces reflect their bounced light instead of a ray's.
 		float RoughestReflection = 0.6f;
 		// The most light one ray may bring.

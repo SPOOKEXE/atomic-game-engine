@@ -414,6 +414,9 @@ namespace engine::graph {
 				);
 				spec.Params.push_back(NumberParam("indirect-rays", "Indirect rays", "1", 1.0, 16.0));
 				spec.Params.push_back(NumberParam("bounces", "Bounces", "1", 1.0, 8.0));
+				spec.Params.push_back(NumberParam(
+					"bounce-steps", "Most tree nodes a bounced path reads, 0 for all", "0", 0.0, 65'536.0
+				));
 				spec.Params.push_back(
 					NumberParam("occlusion-distance", "Occlusion distance", "3", 0.01, 1000.0)
 				);

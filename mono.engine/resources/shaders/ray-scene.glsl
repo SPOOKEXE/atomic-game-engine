@@ -98,10 +98,10 @@ const float HAZE_DARK = 6.9078;
 // Whether a ray came by a box of something light can shine through. A ray with `any` that
 // met nothing has come by all of them, so only then is there a reason to look for them.
 bool blendedNear = false;
-#ifdef RAY_STEPS
-// How many nodes `TraceScene` has read.
-uint raySteps = 0u;
-#endif
+// How many nodes `TraceScene` has read, and how many it may. A ray that would read more
+// stops with what it has found so far, and `raySpent` says so.
+uint raySteps = 0u, rayStepsMost = 0xffffffffu;
+bool raySpent = false;
 
 // That part, where plants hide `hides` of themselves. It is what lies in the dark of the
 // side one sees of a ball, lit from where the ray goes.
@@ -264,9 +264,10 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 	// Where that mesh's entries on the stack begin, or below zero in the scene's tree.
 	int meshBegins = -1;
 	while (true) {
-#ifdef RAY_STEPS
-		++raySteps;
-#endif
+		if (++raySteps > rayStepsMost) {
+			raySpent = true;
+			return found;
+		}
 		uint first = word & RAY_FIRST, count = word >> RAY_COUNT_SHIFT;
 		bool goesOn = false;
 		if (count == 0u && meshBegins >= 0) {

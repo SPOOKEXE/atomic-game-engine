@@ -36,7 +36,7 @@ layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D mirrorImage;
 layout(set = 2, binding = 1) uniform LightingValues {
 	uvec4 Job;	  // x always 0, y the scale, zw the scene's width and height
 	vec4 Jitter;  // xy the camera's in scene pixels, z the sky's distance, w a pixel's size at distance one
-	vec4 Limits;  // x occlusion's reach, y most light one ray may bring, z where rays start to fade, w where they end
+	vec4 Limits;  // x occlusion's reach, y most light one ray may bring, z most nodes a path may read or 0 for all, w where rays end
 	// x roughness past which a reflection is the bounced light, y the depth past which a
 	// pixel rests every other frame, or 0 for none, z how far around a depth of w the sun's
 	// shadow maps have the plants
@@ -138,6 +138,7 @@ void main() {
 	vec3 first = vec3(0.0), second = vec3(0.0);
 	float firstReached = 0.0, secondReached = 0.0;
 	uint shone = 0u, shaded = 0u;
+	if (job.Limits.z > 0.0) rayStepsMost = uint(job.Limits.z);
 	uint count = max(trace.Counts.x, 1u);
 	bool leaf = SurfaceLetsThrough(packed_.a);
 	bool shadows = RAY_JOB == JOB_SHADOW;
@@ -145,6 +146,8 @@ void main() {
 	for (uint ray = 0u; ray < count; ++ray) {
 		sampleIndex = trace.Size.z * count + ray;
 		float reached = 0.0;
+		raySteps = 0u;
+		raySpent = false;
 		// Set again for every ray, as a path changes it on its way.
 		hazeSeen = leaf ? view : vec3(0.0);
 		if (shadows) {
@@ -168,6 +171,12 @@ void main() {
 		} else if (RAY_JOB == JOB_BOUNCE) {
 			Lobes aimed = DirectLobes(surface, view, 1u, AIM_EMITTER | AIM_SKY, true);
 			first += Bounded(aimed.Diffuse + Gather(surface, view, false, true, reached));
+			if (reached < 0.0) {
+				// The way it went is not known, and to count it as dark or bright would show.
+				// The frames before and the pixels around answer for it.
+				Store(pixel, vec4(0.0, 0.0, 0.0, NO_RAY), vec4(0.0, 0.0, 0.0, NO_RAY));
+				return;
+			}
 			firstReached += min(reached, FAR_AWAY);
 		} else if (RAY_JOB == JOB_REFLECT) {
 			// A near mirror finds its lights by itself, better than aiming does.

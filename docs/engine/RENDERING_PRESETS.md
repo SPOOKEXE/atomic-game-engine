@@ -15,8 +15,7 @@ in [View modes](VIEW_MODES.md).
 | `Ray Traced Quality` | 0.75 | rays, every pixel | rays, one in four | rays, every pixel | 4 |
 | `Path Traced` | 0.667 | rays, every pixel | one path a pixel | the same paths | 5 |
 
-`Ray Traced Performance` traces out to 400 m from the camera, and the raster light stands
-past that. All four build the picture back up with `fsr2`. Ways to choose:
+All four build the picture back up with `fsr2`. Ways to choose:
 
 ```lua
 game:GetService("Lighting").RenderingProfile = "Ray Traced Quality"
@@ -77,6 +76,20 @@ takes the surface it ends at to be lit as the one before it was. In a model of a
 white room two bounces with that find 0.89 of the whole light, four without it 0.87. The
 pictures have not been measured again.
 
+The card is done with a frame's bounced light when its longest path is, and among leaves a
+few paths read many times more of the trees than the rest. `bounce-steps` ends those. One
+that has met nothing yet is left out, and the frames before and the pixels around answer for
+it; a later one takes what it did not reach to shine as its last surface did. On an RTX 4090 at
+1920 by 1080, in the meadow of the Island demo:
+
+| `bounce-steps` | tracing pass | mean light of the picture below the sky, of 255 |
+|---|---|---|
+| 0 | 1.7 to 1.9 ms | 77.2 |
+| 384 | 1.06 ms | 77.6 |
+| 192 | 0.72 ms | 74.3 |
+
+To let an ended path see the sky instead makes the wood far too light, 87.4 at 256.
+
 The images kept for traced light, for each view that uses it:
 
 | Profile | A pixel of the scene | Shown at 1920 by 1080 | Shown at 3840 by 2160 |
@@ -101,6 +114,7 @@ camera sees; bounced light counts them all.
 | `indirect-kind` | `bounce` finds the light, `occlusion` only what blocks the ambient | `bounce` |
 | `occlusion-distance` | how far away something still occludes, in metres | 3 |
 | `bounces` | surfaces after the one seen that light may come off | 1 |
+| `bounce-steps` | tree nodes one path of bounced light may read, 0 for all; `Ray Traced Performance` has 384 | 0 |
 | `reflection-roughness` | rougher surfaces reflect their bounced light and send no ray | 0.6 |
 
 ## The `path-trace` node
@@ -120,7 +134,7 @@ uses. The sun has a shadow ray of its own at full size, so its edge stays sharp.
 | Setting | What it does | Default |
 |---|---|---|
 | `sun-size` | degrees across the sun, which sets how soft shadows get | 0.53 |
-| `distance` | metres past which the raster light stands, 0 for never; a camera with parallel rays has no such end | 0 |
+| `distance` | metres past which the raster light stands, 0 for never; it is flat, so hills past it lose their shade; a camera with parallel rays has no such end | 0 |
 | `rest-distance` | metres past which a rough pixel sends its rays every other frame, 0 for never | 100 |
 | `far-detail` | 2 keeps things twice as detailed as they need to be far off, 0.5 half | 1 |
 | `most-triangles` | triangles rays may meet at a time | 1,048,576 |

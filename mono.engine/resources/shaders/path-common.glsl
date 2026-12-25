@@ -560,13 +560,14 @@ Lobes DirectLobes(Surface surface, vec3 view, uint pairs, uint aims, bool apart)
 // `scattered` is where it last scattered, and `likely` how likely it was to come
 // this way: below zero when no light could have been aimed at from there.
 // `bounce` counts the surfaces it has scattered at, and `trace.Counts.y` ends it.
-// `reached` takes how far the first surface was, or a great distance for the sky.
+// `reached` takes how far the first surface was, a great distance for the sky, or less than
+// zero for a path cut short before it met anything.
 vec3 Follow(
 	vec3 origin, vec3 direction, uint mask, vec3 carried, vec3 scattered, float likely, uint bounce, out float reached
 ) {
 	vec3 gathered = vec3(0.0);
-	// The light that fell on the last surface, where it scatters.
-	vec3 fell = vec3(0.0);
+	// The light that fell on the last surface, where it scatters, and what of it came back.
+	vec3 fell = vec3(0.0), gave = vec3(0.0);
 	reached = 1e30;
 	bool first = true;
 	int passes = 0;
@@ -595,6 +596,11 @@ vec3 Follow(
 			if (++passes > MOST_PASSES) return gathered;
 			if (tinted) carried *= surface.Albedo;
 			nearest = hit.Distance * 1.00001 + 1e-5;
+		}
+		// A path cut short on its way takes what it did not reach to shine as the last surface did.
+		if (!found && raySpent) {
+			if (first) reached = -1.0;
+			return gathered + carried * gave;
 		}
 		// The eye sees the ground end where the rasteriser draws it to.
 		if (!found && bounce > 0u && MeetsFarGround(direction)) return gathered + carried * FarGround(origin, direction);
@@ -641,6 +647,7 @@ vec3 Follow(
 			if (dot(surface.Facing, view) < 0.0) view = -view;
 			Lobes direct = DirectLobes(surface, view, pairs, AIM_ALL, false);
 			gathered += carried * (direct.Diffuse + direct.Specular);
+			gave = direct.Diffuse;
 			fell = direct.Diffuse / max(surface.Albedo, vec3(0.05));
 			direction = Scatter(surface, view, lobe.x, Sample(pairs + PAIR_DIRECTION));
 			vec3 value = Evaluate(surface, view, direction, likely);
