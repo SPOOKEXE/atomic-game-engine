@@ -160,13 +160,16 @@ fresh.Parent = workspace
 -- wet in the next, so no two stands are the same green. Neither stands on beach sand,
 -- which is for palms: they want some metres of height over the sea. Nor do trees hold on
 -- to rock that is too steep for a wood floor.
+-- The beeches stand in clumps some seventy metres wide whose crowns touch, with open
+-- meadow between them. Palms keep to the first metres over the water, or they would fill
+-- every clearing.
 local vegetation = game:GetService("VegetationService")
 vegetation:SetRecipe("Beech", {
 	Size = { Height = 18, Spread = 5.2, SizeVariation = 0.36 },
 	Stem = { Lean = 8, Crook = 0.34 },
 	Leaves = { LeafColor = "#27381a", LeafAccent = "#46562a", AutumnColor = "#4e5a2a", Translucency = 0.85 },
 	Niche = { Temperature = { 8, 13, 28, 36 }, Moisture = { 0.2, 0.35, 1, 1 }, WaterDistance = { 1.8, 3.6, 10000, 10000 }, Slope = { 0, 0, 24, 35 } },
-	Placement = { Spacing = 5.5, GroundTint = 0.2, PatchSize = 24, PatchStrength = 0.6 },
+	Placement = { Spacing = 3.4, Abundance = 1.8, GroundTint = 0.2, PatchSize = 70, PatchStrength = 0.93 },
 })
 -- Its young ones stand where a gap or the edge of the wood gives them light, branched to
 -- the ground, so one does not look in between bare trunks from the meadow.
@@ -219,7 +222,7 @@ vegetation:SetRecipe("Moss", {
 })
 vegetation:SetRecipe("Palm", {
 	Leaves = { LeafColor = "#2f401f", LeafAccent = "#4d5a30", AutumnColor = "#6a6838" },
-	Niche = { Slope = { 0, 0, 22, 33 } },
+	Niche = { WaterDistance = { 0.2, 1, 12, 40 }, Slope = { 0, 0, 22, 33 } },
 })
 vegetation:SetRecipe("Hazel", {
 	Leaves = { LeafColor = "#324322", LeafAccent = "#525f32", AutumnColor = "#4f5a2c" },
