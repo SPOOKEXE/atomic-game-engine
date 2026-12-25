@@ -24,6 +24,7 @@
 #include <engine/game/CollisionContent.hpp>
 #include <engine/game/PhysicalParticles.hpp>
 #include <engine/game/RootMotion.hpp>
+#include <engine/game/WaterSpray.hpp>
 #include <engine/game/WeatherGround.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineGraph.hpp>
@@ -678,6 +679,7 @@ namespace client {
 				}
 			);
 			scheduler.SetCategory("step-effects", engine::core::ProfileCategory::Particles);
+			engine::game::RegisterWaterSpraySystem(scheduler);
 			scheduler.Add(
 				"refresh-emitters-after-scripts",
 				Phase::Simulation,
@@ -1212,6 +1214,8 @@ namespace client {
 		// v0.7, one component earlier.
 		engine::physics::RegisterPhysicsComponents();
 		engine::water::RegisterWaterTypes();
+		// A world from a script registers no game classes before the table closes.
+		engine::game::RegisterWaterSpray();
 
 		// **A `DrawList` is derived state, and its serialisation says so by
 		// writing nothing.**

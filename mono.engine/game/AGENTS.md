@@ -83,6 +83,19 @@ certificates and the options. `HttpRequests.cpp` stands behind `HttpService` and
 client confirms input through these samples, so a player at rest would otherwise
 collect unconfirmed input for as long as they stood still.
 
+## Spray
+
+- `StepWaterSpray` runs only in a world with an `effects::ParticleSystem`, which only a
+  machine that draws installs. A test holds a server to no emitter and no look at a fall.
+- Its emitters are entities without a `Hierarchy`, out of the predicted range. So no
+  script finds them, no game file holds them and no authority sends them. Do not make
+  them instances.
+- `Store::Save` does take them along. What a user saves is a document and never that; a
+  copy in memory, for a rollback or a frozen view, may hold them. The first step after a
+  load removes them.
+- Two emitters for each body of water, and none before it first sprays. Bursts say where,
+  with `effects::EmitParticlesAt`; an emitter for each fall would be a batch for each.
+
 ## Motion matching
 
 `MatchMotion` runs before the body steps and asks from the library's own frame,
