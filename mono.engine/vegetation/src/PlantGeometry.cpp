@@ -36,7 +36,23 @@ namespace engine::vegetation {
 			float Banding = 0.0f;
 			float LeafGain = 1.0f;
 			float Widen = 1.0f;
+			// Leaves a leaf's second winding out, for a pass that draws both faces.
+			bool OneWinding = false;
 		};
+
+		// The triangles without those that are only the one before seen from behind, as
+		// `PlantBuilder::Both` writes them.
+		std::vector<uint32_t> OneWindingOf(const std::vector<uint32_t> &indices) {
+			std::vector<uint32_t> out;
+			out.reserve(indices.size());
+			for (size_t at = 0; at + 2 < indices.size(); at += 3) {
+				out.insert(out.end(), {indices[at], indices[at + 1], indices[at + 2]});
+				if (at + 5 < indices.size() && indices[at + 3] == indices[at] &&
+					indices[at + 4] == indices[at + 2] && indices[at + 5] == indices[at + 1])
+					at += 3;
+			}
+			return out;
+		}
 
 		Styling StyleOf(const SpeciesRecipe &recipe) {
 			return {
@@ -80,7 +96,7 @@ namespace engine::vegetation {
 				box.Low = box.Low.Min(at);
 				box.High = box.High.Max(at);
 			}
-			out.Indices = mesh.Indices;
+			out.Indices = style.OneWinding ? OneWindingOf(mesh.Indices) : mesh.Indices;
 			out.Colours.assign(vertices, Color3{1.0f, 1.0f, 1.0f});
 			out.Alphas.assign(vertices, 0.0f);
 			return out;
@@ -138,6 +154,7 @@ namespace engine::vegetation {
 		const bool ground = recipe.Layer == Stratum::Ground;
 		Styling style = StyleOf(recipe);
 		style.LeafGain = TINT_ROOM;
+		style.OneWinding = true;
 		if (ground) {
 			style.Sway *= GROUND_SWAY;
 			style.Flutter = FLUTTER * recipe.Flexibility * GROUND_FLUTTER;

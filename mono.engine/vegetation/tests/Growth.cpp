@@ -1,6 +1,8 @@
 // Grown plants: the same everywhere, sound geometry, and inside their budgets
 // whatever the recipe asks.
 
+#include "../src/PlantGeometry.hpp"
+
 #include <engine/testing/Suite.hpp>
 #include <engine/vegetation/Growth.hpp>
 
@@ -11,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <random>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -340,4 +343,28 @@ TEST_CASE("only woody plants have a trunk, and it grows with them", "[vegetation
 	CHECK(old.Height < oak.Height);
 	for (const SpeciesRecipe &recipe : BuiltInSpecies())
 		if (recipe.Layer == Stratum::Ground) CHECK(TrunkOf(recipe, 1.0f, 1.0f).Radius == 0.0f);
+}
+
+TEST_CASE("a foliage field draws a leaf once", "[vegetation][growth]") {
+	for (const char *name : {"Meadow Grass", "Daisy", "Fern", "Oak", "Spruce"}) {
+		INFO(name);
+		const SpeciesRecipe &recipe = *FindBuiltInSpecies(name);
+		const Plant plant = GrowPlant(recipe, {.Seed = 3});
+		const FoliageMeshes drawn = FoliageMeshesOf(recipe, plant);
+		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
+			// Three corners in any turn are one triangle: the pass draws both its faces.
+			const auto apart = [](const std::vector<uint32_t> &indices) {
+				std::set<std::array<uint32_t, 3>> out;
+				for (size_t at = 0; at + 2 < indices.size(); at += 3) {
+					std::array<uint32_t, 3> corners{indices[at], indices[at + 1], indices[at + 2]};
+					std::ranges::sort(corners);
+					out.insert(corners);
+				}
+				return out.size();
+			};
+			CHECK(drawn.Triangles[level] == apart(plant.Levels[level].Indices));
+		}
+		// A plant placed as a part is drawn by a pass that culls, and keeps both.
+		CHECK(plant.Levels[0].Triangles() > drawn.Triangles[0]);
+	}
 }

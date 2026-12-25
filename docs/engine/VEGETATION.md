@@ -221,6 +221,8 @@ kept to 56 metres from a viewer.
 ## Cost
 
 - A plant has at most 36000, 10000, 2600 and 640 triangles at its four levels.
+  A layer draws each leaf once and shows both its faces. A plant from `CreatePlant` keeps
+  a front and a back for each leaf, so it has more triangles than the same one in a layer.
 - The two coarsest levels of a tree or shrub have a few large leaves that lie flat on
   the crown. Needles stay needles there: each spray is two long spikes. The fronds of
   palms and ferns keep a few pointed leaflets. Crown leaves are lit as they grew, so the
