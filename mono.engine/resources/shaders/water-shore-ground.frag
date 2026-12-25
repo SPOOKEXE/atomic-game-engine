@@ -98,7 +98,11 @@ void main() {
 		}
 	// Never one straight line: it wanders as the last wave left it.
 	float wander = LookNoise(vec3(world.xz * 1.1, height * 0.7)) - 0.5;
-	float reached = beside.a + 0.12 * wander;
+	// No two splashes climb a wall equally high.
+	float splashed = 0.0;
+	if (steep > 0.0)
+		splashed = LookNoise(vec3(world.xz * 0.7, 3.0)) + 0.5 * LookNoise(vec3(world.xz * 2.6, 5.0)) - 0.75;
+	float reached = beside.a + 0.12 * wander + 0.8 * splashed * steep;
 	float wall = (1.0 - smoothstep(-0.05, 0.25, height - reached)) * step(NEVER_WET * 0.5, beside.a);
 	float wet = max(here.b * mix(1.0, wall, steep), wall * steep);
 	wet = smoothstep(0.1, 0.9, wet + 0.6 * wander * smoothstep(0.0, 0.3, wet));
@@ -119,6 +123,9 @@ void main() {
 	here.rg *= lies;
 	float standing = max(clamp(film, 0.0, SHEET), here.g);
 	float running = beside.g * steep * wall;
+	// It runs down a wall in threads, with bare rock between them.
+	if (steep > 0.0)
+		running *= mix(1.0, smoothstep(0.45, 0.7, LookNoise(vec3(world.xz * 3.1, height * 0.35))), steep);
 	float shines = smoothstep(0.0004, 0.004, max(standing, running));
 	if (max(wet, shines) <= 0.003 && here.r <= 0.003) discard;
 
@@ -139,8 +146,9 @@ void main() {
 	vec3 sunlight = WaterSunlight(world, toSun);
 	float lit = max(dot(bent, eye), 0.03);
 	float mirrors = 0.02 + 0.98 * pow(1.0 - lit, 5.0);
-	// Wet ground without water on it still has a dull shine.
-	mirrors *= mix(0.22 * wet, 1.0, shines);
+	// Wet ground without water on it still has a dull shine. The face of a rock is too rough
+	// for one: wet, it is only darker.
+	mirrors *= mix(mix(0.22, 0.04, steep) * wet, 1.0, shines);
 	vec3 ray = reflect(-eye, bent);
 	vec3 light = SkyAlong(normalize(vec3(ray.x, max(ray.y, 0.004), ray.z))) * mirrors;
 	light += sunlight * SunGlitter(bent, eye, toSun, lit, mix(0.45, 0.16, shines)) * mix(0.25 * wet, 1.0, shines);

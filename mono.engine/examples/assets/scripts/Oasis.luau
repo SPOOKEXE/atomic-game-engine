@@ -290,9 +290,15 @@ end
 
 -- Later layers lie over earlier ones. No height bears those with 900: they are painted.
 -- Fine sand at one's feet. Further off, where the sea comes, the ripples it leaves. They
--- lie under every other cover, so that no sand hangs on a cliff or a rock.
+-- lie under every other cover and on no steep ground, so that no sand hangs on a cliff.
 Layer(0, "Sand", "sand_03", 2.6, Color3.new(2.5, 2.4, 2.6), {})
-Layer(1, "Rippled sand", "aerial_beach_01", 21, Color3.new(1.25, 1.12, 0.98), { From = 9, MaximumHeight = 1.7, HeightBlend = 0.6 })
+Layer(1, "Rippled sand", "aerial_beach_01", 21, Color3.new(1.25, 1.12, 0.98), {
+	From = 9,
+	MaximumHeight = 1.7,
+	HeightBlend = 0.6,
+	MaximumSlope = 24,
+	SlopeBlend = 8,
+})
 Layer(COVERS.Grass.Layer, "Grass", "leafy_grass", 2.4, Color3.new(0.42, 0.57, 0.3), { MinimumHeight = 900 })
 Layer(3, "Cliff", "marble_cliff_04", 12, Color3.new(0.86, 0.86, 0.86), { MinimumSlope = 36, SlopeBlend = 8 })
 Layer(COVERS.Shingle.Layer, "Shingle", "ganges_river_pebbles", 2.2, Color3.new(1, 1, 1), { MinimumHeight = 900 })
