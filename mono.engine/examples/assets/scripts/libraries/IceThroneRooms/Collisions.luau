@@ -20,6 +20,15 @@ local function post(parent: Instance, name: string, x: number, y: number, z: num
 	Place.Solid(parent, name, v(2 * radius, high, 2 * radius), Layout.At(x, y + high / 2, z), ROUND, small)
 end
 
+-- A round floor with its top at `y`: four square slabs turned into a disc of sixteen corners. On the lid of a cylinder this
+-- wide a walking body is in the air for a tick now and then, and its legs jump.
+local function disc(parent: Instance, name: string, y: number, z: number, radius: number, high: number)
+	local side = radius * math.sqrt(2)
+	for index = 0, 3 do
+		Place.Solid(parent, name, v(side, high, side), Layout.At(0, y - high / 2, z, index * 22.5))
+	end
+end
+
 -- A board whose top goes from one place to another, `wide` across.
 local function ramp(parent: Instance, name: string, from: Vector3, to: Vector3, wide: number)
 	local THICK = 0.5
@@ -111,8 +120,8 @@ local function hall(parent: Instance)
 	box(parent, "Floor", v(-16, Room.Nave - 1, 19), v(16, Room.Nave, 92))
 	box(parent, "WallSouth", v(-16, Room.Nave, Room.South - 0.6), v(16, 9, 92))
 	box(parent, "Beam", v(-16, 12, 19), v(16, 13, 20))
-	Place.Solid(parent, "Landing", v(2 * Room.LandingRadius, 3.2, 2 * Room.LandingRadius), Layout.At(0, -1.6, Room.North), ROUND)
-	Place.Solid(parent, "Platform", v(2 * Room.MedallionRadius, 1.6, 2 * Room.MedallionRadius), Layout.At(0, -2.4, Room.MedallionZ), ROUND)
+	disc(parent, "Landing", Room.Landing, Room.North, Room.LandingRadius, 3.2)
+	disc(parent, "Platform", Room.Platform, Room.MedallionZ, Room.MedallionRadius, 1.6)
 	local half = Room.StairWide / 2
 	for _, stair in { v(0, Room.Landing, Room.NorthStairs), v(0, Room.Platform, Room.SouthStairs) } do
 		ramp(parent, "Stair", stair, stair + v(0, -1.6, Room.StairLong), Room.StairWide)
