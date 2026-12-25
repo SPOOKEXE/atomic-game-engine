@@ -42,6 +42,7 @@ namespace engine::render {
 	struct WeatherShadowLightingUniforms;
 	struct AtlasQuadrant;
 	class SunCasters;
+	class LampCasters;
 	enum class SunMap : uint32_t;
 	class DecalReceiverPlan;
 	struct FoliageLook;
@@ -705,12 +706,18 @@ namespace engine::render {
 		// `shadow`, which is the sun's map and the portal beam atlas beside it.
 		static void RegisterShadowNodes(ContextNodeTable<ViewRecording> &nodes);
 		// Draws the shadow map of one face of a local light, leaving out `housing`.
-		bool RecordLocalLightShadow(const glm::mat4 &viewProjection, const glm::vec4 &housing);
+		// @param casters What that light reaches.
+		bool RecordLocalLightShadow(
+			const glm::mat4 &viewProjection, const glm::vec4 &housing, LampCasters &casters
+		);
+		// What a local light reaches of this view's casters.
+		LampCasters CastersOf(const glm::vec4 &positionAndRange) const;
 		// Clears `target`, held in `format`, and draws every shadow caster into it with
 		// `viewProjection`, confined to `region` when one is given.
 		// @param clear Clears the whole target first; later tiles of one atlas load it.
 		// @param housing `ShadowCasterUniforms::Housing`.
 		// @param casters Whether there is more to the pass than its clear.
+		// @param lamp The casters to choose from for a local light's face, or null for all.
 		bool RecordCasterDepth(
 			SDL_GPUTexture *target,
 			SDL_GPUTextureFormat format,
@@ -719,7 +726,8 @@ namespace engine::render {
 			bool clear = true,
 			const TargetPipeline &pipeline = {},
 			const glm::vec4 &housing = {},
-			bool casters = true
+			bool casters = true,
+			LampCasters *lamp = nullptr
 		);
 
 		// Draws a map of the sun about a place away from the camera, as fine as the near

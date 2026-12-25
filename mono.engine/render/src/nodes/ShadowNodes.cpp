@@ -7,6 +7,7 @@
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "nodes/LampCasters.hpp"
 #include "nodes/SunCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/Primitives.hpp"
@@ -24,10 +25,30 @@
 
 namespace engine::render {
 
-	bool ViewRecording::RecordLocalLightShadow(const glm::mat4 &viewProjection, const glm::vec4 &housing) {
+	LampCasters ViewRecording::CastersOf(const glm::vec4 &positionAndRange) const {
+		return {
+			*State,
+			Prepared.ReflectedCasters,
+			Prepared.SceneReflected,
+			Prepared.SurfaceCasters,
+			positionAndRange
+		};
+	}
+
+	bool ViewRecording::RecordLocalLightShadow(
+		const glm::mat4 &viewProjection, const glm::vec4 &housing, LampCasters &casters
+	) {
 		if (!State->EnsureShadow(Prepared.Pipeline->Formats.Shadow)) return false;
 		return RecordCasterDepth(
-			State->ShadowTexture, State->ShadowFormat, viewProjection, nullptr, true, {}, housing
+			State->ShadowTexture,
+			State->ShadowFormat,
+			viewProjection,
+			nullptr,
+			true,
+			{},
+			housing,
+			true,
+			&casters
 		);
 	}
 
@@ -67,6 +88,7 @@ namespace engine::render {
 		for (uint32_t row = 0; row < static_cast<uint32_t>(Prepared.SceneLights.Count.x); ++row) {
 			if (!Prepared.SceneLightShadows[row]) continue;
 			const float tile = static_cast<float>(LOCAL_SHADOW_TILE);
+			LampCasters casters = CastersOf(Prepared.SceneLights.Position[row]);
 			for (uint32_t face = 0; face < LocalShadowFaceCount(Prepared.SceneLights, row); ++face) {
 				const AtlasQuadrant region{float(face) * tile, float(row) * tile, tile, tile, {}};
 				if (!RecordCasterDepth(
@@ -76,7 +98,9 @@ namespace engine::render {
 						&region,
 						first,
 						{},
-						Prepared.SceneLightHousing[row]
+						Prepared.SceneLightHousing[row],
+						true,
+						&casters
 					))
 					return false;
 				first = false;
@@ -100,7 +124,8 @@ namespace engine::render {
 		bool clear,
 		const TargetPipeline &pipeline,
 		const glm::vec4 &housing,
-		bool casters
+		bool casters,
+		LampCasters *lamp
 	) {
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
@@ -136,34 +161,18 @@ namespace engine::render {
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
 		}
 		uint64_t triangles = 0;
-		if (casters && Prepared.ReflectedCasters > 0)
+		const auto draw = [&](uint32_t first, uint32_t count) {
 			Result.DrawCalls += State->DrawSlots(
-				Live.Command,
-				pass,
-				0,
-				Prepared.ReflectedCasters,
-				nullptr,
-				nullptr,
-				nullptr,
-				nullptr,
-				nullptr,
-				0,
-				triangles
+				Live.Command, pass, first, count, nullptr, nullptr, nullptr, nullptr, nullptr, 0, triangles
 			);
-		if (casters && Prepared.SurfaceCasters > 0)
-			Result.DrawCalls += State->DrawSlots(
-				Live.Command,
-				pass,
-				Prepared.SceneReflected,
-				Prepared.SurfaceCasters,
-				nullptr,
-				nullptr,
-				nullptr,
-				nullptr,
-				nullptr,
-				0,
-				triangles
-			);
+		};
+		if (casters && lamp != nullptr) {
+			for (const LampCasters::Range &range : lamp->In(viewProjection))
+				draw(range.First, range.Count);
+		} else if (casters) {
+			draw(0, Prepared.ReflectedCasters);
+			draw(Prepared.SceneReflected, Prepared.SurfaceCasters);
+		}
 		SDL_EndGPURenderPass(pass);
 		return true;
 	}

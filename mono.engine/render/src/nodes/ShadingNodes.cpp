@@ -12,6 +12,7 @@
 #include "../SsaoSettings.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
+#include "nodes/LampCasters.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "upscale/TemporalViews.hpp"
@@ -1053,10 +1054,13 @@ namespace engine::render {
 				selected.Count.x = 1.0f;
 				const bool point = selected.Direction[0].w <= -1.0f;
 				const uint32_t faceCount = LocalShadowFaceCount(selected, 0);
+				LampCasters casters = CastersOf(selected.Position[0]);
 				for (uint32_t face = 0; face < faceCount; ++face) {
 					const glm::mat4 faceViewProjection =
 						LocalShadowFace(selected, 0, face, Prepared.SceneLightShadowNear[lightRow]);
-					if (!RecordLocalLightShadow(faceViewProjection, Prepared.SceneLightHousing[lightRow]))
+					if (!RecordLocalLightShadow(
+							faceViewProjection, Prepared.SceneLightHousing[lightRow], casters
+						))
 						return false;
 					PbrUniforms localUniforms = Prepared.Uniforms;
 					localUniforms.LightViewProjection = faceViewProjection;
@@ -1289,6 +1293,7 @@ namespace engine::render {
 				const bool shadows = Prepared.SceneLightShadows[lightRow];
 				const bool point = selected.Direction[0].w <= -1.0f;
 				const uint32_t faceCount = shadows && point ? 6u : 1u;
+				LampCasters casters = CastersOf(shadows ? selected.Position[0] : glm::vec4{0.0f});
 				for (uint32_t face = 0; face < faceCount; ++face) {
 					PbrUniforms localUniforms = Prepared.Uniforms;
 					localUniforms.Shadow = glm::vec4{0.0f, 0.0f, -1.0f, 0.0f};
@@ -1296,7 +1301,9 @@ namespace engine::render {
 						const glm::mat4 faceViewProjection =
 							LocalShadowFace(selected, 0, face, Prepared.SceneLightShadowNear[lightRow]);
 						if (point) localUniforms.Shadow.z = static_cast<float>(face);
-						if (!RecordLocalLightShadow(faceViewProjection, Prepared.SceneLightHousing[lightRow]))
+						if (!RecordLocalLightShadow(
+								faceViewProjection, Prepared.SceneLightHousing[lightRow], casters
+							))
 							return false;
 						localUniforms.LightViewProjection = faceViewProjection;
 						localUniforms.Shadow.x = 1.0f;
