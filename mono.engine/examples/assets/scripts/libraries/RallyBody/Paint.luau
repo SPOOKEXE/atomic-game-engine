@@ -1,0 +1,639 @@
+--!strict
+-- The car's two shaders: one for all that is solid, one for glass. Both read a vertex's colour, finish and place in the
+-- car from the mesh, so paint, dirt and water run across panels without a texture.
+--
+-- `Kind`, the fourth number of a vertex's colour, picks what is drawn over the plain finish:
+--   0 plain   1 painted panel with the livery   3 lamp dish   4 thin rubber   5 bulb   6 tail lamp
+--   7 tail and brake lamp   8 reverse lamp   9 number plate   10 tyre   11 spokes at rest   12 spokes at speed
+--   18 aerial   19 tread of a tyre at speed   20 what goes from a wheel's picture at speed: letters and nuts
+--   13 lettering   14 the rest of a wheel   15 slats of the bonnet's outlets   16 door mirror   17 turn lamp
+
+local Paint = {}
+
+Paint.Solid = "RallyCarSolid"
+Paint.Glass = "RallyCarGlass"
+
+local SHARED = [[
+// A shader holds sixteen numbers, in rows of four that none may straddle. The solid one uses them all, so mind the order.
+// `wood...` is what Woods.luau tells of the wood round the car.
+#pragma parameter vec4 woodBack = 1, 1, 0, 0
+#pragma parameter vec3 woodPlace = 0, 0, 0
+#pragma parameter float flow = 0
+#pragma parameter vec2 woodFore = 1, 1
+#pragma parameter float wind = 0
+#pragma parameter float dirt = 0.7
+
+// A direction from one space into another, given two steps along the surface as both spaces see them. It loses what
+// stands on the surface, which no lean of a drop has.
+vec3 Carry(vec3 d, vec3 fromX, vec3 fromY, vec3 toX, vec3 toY) {
+	float xx = dot(fromX, fromX), xy = dot(fromX, fromY), yy = dot(fromY, fromY);
+	float size = xx * yy - xy * xy;
+	if (size < 1e-30) return vec3(0.0);
+	float x = dot(d, fromX), y = dot(d, fromY);
+	return (toX * (x * yy - y * xy) + toY * (y * xx - x * xy)) / size;
+}
+
+float Hash(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+
+vec3 Hash3(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	q += dot(q, q.yxz + 33.33);
+	return fract((q.xxy + q.yzz) * q.zyx);
+}
+
+// Four at a time, which is less code and less work than four calls.
+vec4 Hash4(vec4 x, vec4 y) {
+	vec4 a = fract(x * 0.1031), b = fract(y * 0.1031);
+	vec4 add = a * (b + 33.33) + b * (a + 33.33) + a * (a + 33.33);
+	return fract((a + b + 2.0 * add) * (a + add));
+}
+
+vec4 Noise4(vec4 x, vec4 y) {
+	vec4 cx = floor(x), cy = floor(y), fx = x - cx, fy = y - cy;
+	fx = fx * fx * (3.0 - 2.0 * fx);
+	fy = fy * fy * (3.0 - 2.0 * fy);
+	return mix(mix(Hash4(cx, cy), Hash4(cx + 1.0, cy), fx), mix(Hash4(cx, cy + 1.0), Hash4(cx + 1.0, cy + 1.0), fx), fy);
+}
+
+// Three layers of noise at four places.
+vec4 Clouds(vec4 x, vec4 y) {
+	vec4 sum = vec4(0.0);
+	float share = 0.55;
+	for (int layer = 0; layer < 3; ++layer) {
+		sum += share * Noise4(x, y);
+		x = x * 2.17 + 7.1;
+		y = y * 2.17 + 3.3;
+		share *= 0.53;
+	}
+	return sum;
+}
+
+// Beads that sit on a surface, `cell` metres apart: xy how far the water leans, z how much of the pixel is water.
+// `turn` is the cosine and sine by which this layer's rows are turned, so that no two layers show the same rows. They fade
+// out until a pixel is `lasts` cells wide.
+vec3 Beads(vec2 at, float cell, float share, float pixel, vec2 turn, float lasts) {
+	float shown = 1.0 - smoothstep(0.3 * lasts, lasts, pixel / cell);
+	if (shown <= 0.0) return vec3(0.0);
+	vec2 p = vec2(at.x * turn.x - at.y * turn.y, at.x * turn.y + at.y * turn.x) / cell;
+	p.x += 0.37 * sin(floor(p.y) * 2.4);
+	vec2 c = floor(p);
+	vec3 seed = Hash3(c);
+	if (Hash(c + 71.0) > share) return vec3(0.0);
+	float radius = mix(0.12, 0.42, seed.z * seed.z);
+	vec2 off = (p - c - mix(vec2(radius), vec2(1.0 - radius), seed.xy)) / radius;
+	float rr = dot(off, off);
+	if (rr >= 1.0) return vec3(0.0);
+	off = vec2(off.x * turn.x + off.y * turn.y, off.y * turn.x - off.x * turn.y);
+	return vec3(off * (0.35 + 0.5 * rr), smoothstep(1.0, 0.8, rr)) * shown;
+}
+
+// Water that runs along +y of `at`, `ran` metres so far: a head with a tail that breaks up behind it.
+vec3 Runs(vec2 at, float lane, float share, float ran, float pixel) {
+	float shown = 1.0 - smoothstep(0.1, 0.35, pixel / lane);
+	if (shown <= 0.0) return vec3(0.0);
+	at.x += 0.4 * lane * sin(at.y * 21.0 + 9.0 * Hash(vec2(floor(at.x / lane), 5.0)));
+	float column = floor(at.x / lane);
+	vec3 seed = Hash3(vec2(column, 13.0));
+	if (seed.x > share) return vec3(0.0);
+	float length = mix(0.12, 0.3, seed.y);
+	float along = (at.y - ran * mix(0.6, 1.3, seed.z)) / length + seed.x * 9.0;
+	float t = fract(along);
+	float across = (fract(at.x / lane) - 0.5) * 2.0;
+	float wide = mix(0.12, 0.42, t * t);
+	float off = across / wide;
+	if (abs(off) >= 1.0) return vec3(0.0);
+	float broken = smoothstep(0.15, 0.5, 0.5 + 0.3 * sin(at.y * 310.0 + column * 4.0) + 0.2 * sin(at.y * 737.0) + t * 0.6 - 0.2);
+	return vec3(off * 0.6, 0.0, (1.0 - off * off) * smoothstep(0.0, 0.35, t) * smoothstep(1.0, 0.97, t) * broken) * shown;
+}
+
+// Metres along the road's way at which a ray meets the wood on one side: `off` metres lie between, the ray leaves the
+// middle by `leaves` a metre, and `bend` turns the road towards that side.
+float Meets(float off, float leaves, float bend) {
+	float root = leaves * leaves + 4.0 * bend * off;
+	if (root < 0.0) return 300.0;
+	float down = leaves + sqrt(root);
+	return down > 1e-3 ? min(2.0 * off / down, 300.0) : 300.0;
+}
+
+// The road as wet paint and glass mirror it, `way` in the car's own space: the wood that stands on both sides there with
+// bright cloud over it, open where the road runs, so that the sky is a wedge that points down it. `at` is a place in the
+// world.
+// `blur` softens it, in rises a metre, and takes the single trees out of the edge first.
+vec3 Lane(vec3 way, vec3 at, vec3 sky, float blur) {
+	const float ASIDE = 12.0;
+	float level = max(length(way.xz), 0.001), rise = way.y / level;
+	vec4 stand = way.z > 0.0 ? woodBack : vec4(woodFore, -woodBack.z, 0.0);
+	float leaves = way.x / max(abs(way.z), 0.004), lean = leaves - stand.z;
+	float right = Meets(ASIDE, lean, -stand.w), left = Meets(ASIDE, -lean, stand.w);
+	bool onRight = right < left;
+	float run = min(right, left), far = max(run * sqrt(1.0 + leaves * leaves), 6.0), aside = ASIDE / far;
+	// Where along the road the mirrored ray arrives, in trees of 3 m each: so they pass as the wood itself does.
+	float spot = (dot(at.xz, woodPlace.xy) + woodPlace.z + (way.z > 0.0 ? -run : run)) / 3.0 + (onRight ? 0.0 : 40.0);
+	float high = onRight ? stand.y : stand.x;
+	float tree = floor(spot), off = abs(fract(spot) - 0.5) * 2.0;
+	vec4 noise = Noise4(vec4(spot * 0.4, spot * 3.0, tree * 0.71, spot * 0.12), vec4(1.0, rise * 9.0, 4.0, rise * 1.7 + 8.0));
+	// Spires close by. Down the road they stand so close that only a soft edge is left of them.
+	float near = smoothstep(0.12, 0.5, aside);
+	float tops = aside * high * 1.1 * (0.55 + 0.45 * noise.z + 0.5 * noise.x + (0.14 * (0.5 - off) * near + 0.12 * noise.y) * (1.0 - smoothstep(0.03, 0.14, blur))), soft = clamp(max(1.5 * fwidth(rise), blur), mix(0.09, 0.035, near), 0.3);
+	float haze = exp(-aside * 6.0);
+	vec3 wood = mix(vec3(0.019, 0.025, 0.015) * (0.5 + noise.y + 0.5 * noise.x), sky * 0.42, haze);
+	// The cloud over the road is brighter than the sky behind the wood.
+	vec3 cloud = sky * (0.85 + 0.9 * smoothstep(0.05, 1.6, rise) * (0.65 + 0.7 * noise.w));
+	vec3 road = mix(vec3(0.045, 0.047, 0.046), sky * 0.55, smoothstep(-0.5, 0.0, rise) * haze);
+	return mix(road, mix(wood, cloud, smoothstep(tops - soft, tops + soft, rise)), smoothstep(-0.04, 0.03, rise));
+}
+
+// A thread of water that has found its way and keeps to it, `lane` metres from the next: it winds down +y of `at`, swells and
+// thins as it runs, and breaks off here and there. As `Runs` it gives a lean and how wet the pixel is.
+vec3 Thread(vec2 at, float lane, float share, float ran, float pixel) {
+	float shown = 1.0 - smoothstep(0.08, 0.2, pixel / lane);
+	if (shown <= 0.0) return vec3(0.0);
+	float column = floor(at.x / lane);
+	vec3 seed = Hash3(vec2(column, 29.0));
+	if (seed.x > share) return vec3(0.0);
+	float winds = 0.13 * sin(at.y * 17.0 + 20.0 * seed.y) + 0.07 * sin(at.y * 47.0 + 40.0 * seed.z);
+	float off = (fract(at.x / lane) - mix(0.36, 0.64, seed.y) - winds) * lane;
+	float swells = 0.5 + 0.5 * sin((at.y - ran * (0.5 + seed.z)) * 31.0 + 9.0 * seed.y);
+	float wide = mix(0.004, 0.0105, swells * swells) * (0.6 + 0.7 * seed.z);
+	off /= wide;
+	if (abs(off) >= 1.0) return vec3(0.0);
+	float runs = smoothstep(0.25, 0.45, 0.5 + 0.32 * sin(at.y * 6.1 - ran * 0.7 + 30.0 * seed.z) + 0.2 * sin(at.y * 14.3 + 12.0 * seed.x));
+	return vec3(off * 0.6, 0.12 * swells, (1.0 - off * off * off * off) * runs) * shown;
+}
+
+// All the water on a face: returns a lean in the car's own space, and in w how wet the pixel is.
+// `flow` is metres of water run by the wind of driving, `wind` 0 at rest to 1 at speed.
+// `pools` where water can lie, which it does not on a pane.
+vec4 Water(vec3 p, vec3 n, float pixel, float flow, float wind, bool pools) {
+	vec2 at;
+	vec3 u, v;
+	vec3 a = abs(n);
+	float lies = 0.0;
+	if (a.y > 0.62) {
+		at = p.xz; u = vec3(1, 0, 0); v = vec3(0, 0, 1); lies = 1.0;
+	} else if (a.x > a.z) {
+		// Down at rest, back at speed.
+		vec2 way = normalize(vec2(mix(0.05, 1.0, wind), mix(1.0, 0.3, wind)));
+		vec2 q = vec2(p.z, -p.y);
+		at = vec2(q.x * way.y - q.y * way.x, dot(q, way));
+		v = vec3(0.0, -way.y, way.x); u = vec3(0.0, way.x, way.y);
+	} else {
+		at = vec2(p.x, n.z < 0.0 ? p.y : -p.y); u = vec3(1, 0, 0); v = vec3(0, n.z < 0.0 ? 1 : -1, 0);
+	}
+	vec3 water = vec3(0.0);
+	for (int layer = 0; layer < 2; ++layer) {
+		bool big = layer == 0;
+		vec3 more = Beads(
+			big ? at : at + 3.7, big ? 0.0085 : 0.0045, big ? 0.6 - 0.25 * wind : 0.66, pixel,
+			big ? vec2(0.921, 0.389) : vec2(0.697, -0.717), 0.26
+		);
+		if (more.z > water.z) water = more;
+	}
+	// On what lies flat the drops run together into pools as wide as a coin, which still show from behind the car.
+	if (lies > 0.5 && pools) {
+		vec3 pool = Beads(at + 1.3, 0.052, 0.62 - 0.2 * wind, pixel, vec2(0.857, 0.515), 0.26);
+		if (pool.z > water.z) water = pool;
+	}
+	if (pools) {
+		// The largest drops and the widest runs, which are all that shows of the water from behind the car.
+		// They gather in some places and leave others bare.
+		float gather = 0.5 + 0.5 * sin(at.x * 9.0 + 2.0 * sin(at.y * 7.0)) * sin(at.y * 13.0 + 1.7 * sin(at.x * 11.0));
+		vec3 heavy = Beads(at + 9.1, 0.027, (lies > 0.5 ? 0.6 : 0.42) * gather * gather, pixel, vec2(0.788, -0.616), 0.7);
+		if (heavy.z > water.z) water = heavy;
+		vec3 wide = Runs(at + 4.4, 0.046, lies > 0.5 ? 0.16 : 0.34, flow * 0.6, pixel);
+		if (wide.z > water.z * 0.6) water = wide;
+		// Upright panels carry threads of it, down at rest and slanting back in the wind.
+		if (lies < 0.5) {
+			vec3 thread = Thread(at + 1.9, 0.062, a.x > a.z ? 0.62 - 0.4 * wind : 0.62, flow, pixel);
+			if (thread.z > water.z * 0.5) water = thread;
+		}
+	}
+	vec3 run = Runs(at, 0.014, mix(lies > 0.5 ? 0.05 : 0.2, 0.55, wind), flow, pixel);
+	if (run.z > water.z * 0.6) water = run;
+	return vec4(u * water.x + v * water.y, water.z);
+}
+]]
+
+Paint.SolidSource = SHARED
+	.. [[
+#pragma parameter float brake = 0
+#pragma parameter float reverse = 0
+#pragma parameter float turning = 0
+#pragma parameter float caked = 0
+
+const float PERIOD = 0.78539816, TYRE = 0.315;
+const vec3 SKY = vec3(0.62, 0.66, 0.68);
+
+// The way round a wheel. At its very middle there is none, and `atan` of nothing is no number.
+float Angle(vec3 p) {
+	return dot(p.yz, p.yz) > 1e-10 ? atan(p.z, p.y) : 0.0;
+}
+
+// The livery in linear colour. A pale shell, a rust wedge that climbs from the front sill to the rear shoulder with a
+// dark line ahead of it, and a dull dark bonnet so that it does not dazzle the driver.
+vec3 Livery(vec3 p, vec3 n, vec3 base, inout float rough) {
+	const vec3 RUST = vec3(0.52, 0.062, 0.012), COAL = vec3(0.02, 0.022, 0.026);
+	float line = 0.55 * (fwidth(p.z) + fwidth(p.y)) + 0.0012;
+	float x = abs(p.x);
+	bool roof = p.y > 1.0 && n.y > 0.55;
+	if (n.y > 0.6 && p.z < -0.8 && p.y > 0.6) {
+		// Bonnet.
+		float edge = 0.27 + 0.1 * smoothstep(-1.9, -0.95, p.z);
+		float inside = smoothstep(edge + line, edge, x);
+		rough = mix(rough, 0.42, inside);
+		base = mix(base, COAL, inside);
+		base = mix(base, RUST, smoothstep(line, 0.0, abs(x - edge - 0.022) - 0.011));
+	} else if (!roof) {
+		// The wedge's upper edge, and the band below it that thins forwards.
+		float rise = 0.335 + 0.215 * (p.z + 0.95) + 0.035 * smoothstep(0.4, 1.6, p.z);
+		float off = p.y - rise;
+		base = mix(base, RUST, smoothstep(line, -line, off));
+		base = mix(base, COAL, smoothstep(line, -line, abs(off - 0.026) - 0.012));
+		if (p.z < -1.787) base = mix(base, RUST, smoothstep(line, -line, p.y - 0.47));
+	} else {
+		base = mix(base, RUST, smoothstep(line, 0.0, abs(x - 0.4) - 0.028));
+		base = mix(base, COAL, smoothstep(line, 0.0, abs(x - 0.355) - 0.008));
+	}
+	return base;
+}
+
+// How much of the turn a spoke covers at `angle`, seen for the time in which it moves by `arc`.
+float Spokes(float angle, float radius, float arc) {
+	float half_ = (0.0145 + 0.013 * smoothstep(0.14, 0.189, radius)) / max(radius, 0.02);
+	float a = (mod(angle + PERIOD * 0.5, PERIOD) - PERIOD * 0.5);
+	arc = max(arc, 0.01);
+	if (arc >= PERIOD) return min(1.0, 2.0 * half_ / PERIOD);
+	float covered = 0.0;
+	for (int k = -1; k <= 1; ++k) {
+		float middle = a + float(k) * PERIOD;
+		covered += max(0.0, min(middle + arc * 0.5, half_) - max(middle - arc * 0.5, -half_));
+	}
+	return min(1.0, covered / arc);
+}
+
+// How much of a pixel a shut line `wide` metres across covers, `off` metres from its middle. Finer than a pixel it grows
+// faint instead of breaking up.
+float Cut(float off, float wide, float pixel) {
+	return clamp((0.5 * (wide + pixel) - abs(off)) / pixel, 0.0, 1.0) * min(1.0, wide / pixel);
+}
+
+// Distance from the edge of a box, negative inside.
+float Box(vec2 p, vec2 half_, float round_) {
+	vec2 q = abs(p) - half_ + round_;
+	return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - round_;
+}
+
+// Where the tail is cut open: the hatch round its glass and down to the bumper.
+float Hatch(vec3 p, float pixel) {
+	float up = (p.y - 0.955) / 0.375;
+	float above = p.y > 0.93 ? Box(vec2(p.x / max(0.62 - 0.06 * up, 0.3) * 0.6, p.y - 1.0), vec2(0.614, 0.341), 0.03) : 1.0;
+	float below = p.y < 0.722 && p.z > 1.88 ? Box(vec2(p.x, p.y - 0.8), vec2(0.672, 0.222), 0.02) : 1.0;
+	return max(Cut(above, 0.005, pixel), Cut(below, 0.005, pixel));
+}
+
+// What the mirror of a headlamp shows towards `eye`: sky, wood and road, upside down and bent by the dish. Rays would
+// answer with grain on a mirror this small and this bent.
+vec3 Dish(vec3 p, vec3 eye, float pixel) {
+	bool square = abs(p.x) > 0.385;
+	vec2 middle = square ? vec2(abs(p.x) > 0.5155 ? 0.588 : 0.443, 0.642) : vec2(abs(p.x) > 0.206 ? 0.305 : 0.107, 0.672);
+	vec2 off = vec2(abs(p.x) - middle.x, p.y - middle.y);
+	if (p.x < 0.0) off.x = -off.x;
+	// The square ones have ribs in their glass that spread the beam.
+	float ribs = square ? 0.3 * sin(off.x * 560.0) * smoothstep(0.004, 0.0015, pixel) : 0.0;
+	vec3 n = normalize(vec3(-off * 17.0 + vec2(ribs, 0.0), -1.0));
+	vec3 way = reflect(-eye, n);
+	// What does not leave by the mouth strikes the other side of the dish first.
+	float twice = smoothstep(-0.45, -0.15, way.z);
+	float rise = mix(way.y, -0.7 * way.y, twice), soft = 0.04 + 6.0 * pixel;
+	vec3 seen = mix(vec3(0.1, 0.105, 0.11), vec3(0.025, 0.03, 0.024), smoothstep(-soft, soft, rise));
+	seen = mix(seen, vec3(0.6, 0.64, 0.67), smoothstep(0.24 - soft, 0.24 + soft, rise + 0.05 * sin(way.x * 9.0)));
+	float far = length(off);
+	return seen * mix(0.85, 0.5, twice) * smoothstep(0.012, 0.03, far) * (square ? 1.0 : smoothstep(0.082, 0.07, far) * 0.6 + 0.4);
+}
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	int kind = int(i.Attributes[0].w + 0.5);
+	vec3 p = i.Attributes[2].xyz;
+	vec3 n = normalize(i.Attributes[3].xyz);
+	vec3 carX = dFdx(p), carY = dFdy(p), worldX = dFdx(i.WorldPosition), worldY = dFdy(i.WorldPosition);
+	float pixel = max(length(fwidth(p)), 1e-5);
+	vec3 base = i.Attributes[0].rgb;
+	float rough = i.Attributes[1].x, metal = i.Attributes[1].y, holds = i.Attributes[1].z;
+	vec3 lean = vec3(0.0), glow = vec3(0.0), coat = vec3(0.0); // light of its own, and what the lacquer mirrors
+	// Even over neighbours and over frames, so that the upscaler makes a smooth blur of it.
+	float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + fract(i.Time * 37.082));
+	// Tread blocks pass the eye faster than any picture is taken, so they, the letters and the nuts give way to rings.
+	float spun = smoothstep(0.05, 0.2, turning);
+	bool ring = kind == 19;
+	if (ring) {
+		if (grain >= spun) discard;
+		kind = 10;
+	} else if (kind == 20) {
+		if (grain < spun) discard;
+		kind = metal > 0.5 ? 14 : 10;
+	}
+	bool wheel = (kind >= 10 && kind <= 12) || kind == 14;
+
+	// All the noise there is, at the places where this kind of surface wants it.
+	vec2 at = abs(n.x) > 0.6 ? p.zy : (abs(n.y) > 0.6 ? p.xz : p.xy);
+	float front = p.z + 1.27, back = p.z - 1.27;
+	// Each wheel throws a fan back and up from the ground: its streaks run along the flight.
+	float after = back > -0.05 ? back : front;
+	vec2 flight = abs(n.x) > 0.6 ? vec2(after * 8.0 - at.y * 2.5, at.y * 27.5 - after * 13.0) : at * vec2(30.0, 7.0);
+	vec2 wave = p.zy * 95.0 + p.x * 60.0;
+	vec2 round = wheel ? vec2(Angle(p) * 5.0 * (1.0 - spun), length(p.yz) * 40.0) : at * 7.0;
+	vec4 clouds = Clouds(vec4(round.x, flight.x, at.x * 38.0, p.x * 11.0), vec4(round.y, flight.y, at.y * 46.0, p.y * 6.0));
+	vec4 grains = Noise4(vec4(wave.x, wave.x + 19.0, wave.x + 47.0, at.x * 210.0), vec4(wave.y, wave.y + 19.0, wave.y + 47.0, at.y * 210.0));
+
+	if (kind == 1 || kind == 13) {
+		if (kind == 1) base = Livery(p, n, base, rough);
+		// Sprayed paint is never quite flat: slow waves that bend what it mirrors.
+		float shown = 1.0 - smoothstep(0.002, 0.006, pixel);
+		lean += shown * 0.012 * (grains.xyz - 0.5);
+		rough = min(rough, 0.42);
+	} else if (kind == 3) {
+		vec3 eye = normalize(Carry(i.View, worldX, worldY, carX, carY) + n * dot(i.View, i.Normal));
+		// The beam leaves straight ahead: who stands in it sees the whole dish burn, who stands aside sees a mirror.
+		float beam = max(-eye.z, 0.0);
+		glow = Dish(p, eye, pixel) + vec3(1.0, 0.9, 0.72) * (0.05 + 0.25 * pow(beam, 8.0) + 2.5 * pow(beam, 60.0));
+	} else if (kind == 18) {
+		// Drawn thicker than it is, it hides that much less of what lies behind it, which is mostly wet road.
+		base = mix(vec3(0.17), base, i.Tint.r);
+	} else if (kind == 4) {
+		// Thinner than a pixel it would break into dashes, so it takes on what lies beside it, as a lens would mix the two.
+		base = mix(base, vec3(0.3, 0.3, 0.29), 0.85 * smoothstep(0.01, 0.028, pixel));
+	} else if (kind == 5) {
+		// No brighter: rays that meet so small a light by chance speckle all that is near it.
+		glow = vec3(1.0, 0.9, 0.72) * 3.0;
+	} else if (kind == 6 || kind == 7 || kind == 8 || kind == 17) {
+		// Four chambers behind one plastic: a bulb in a bowl a hand's breadth deep, which slides against the eye, under it a
+		// strip of reflector, and in front of both the thick level ribs that lamps of that time had.
+		vec3 eye = Carry(i.View, worldX, worldY, carX, carY);
+		vec2 cell = kind == 7 ? vec2(0.629, 0.054) : kind == 6 ? vec2(0.5355, 0.0355) : kind == 17 ? vec2(0.474, 0.022) : vec2(0.425, 0.023);
+		vec2 off = vec2(abs(p.x), p.y) - vec2(cell.x, 0.797);
+		vec2 slide = vec2(p.x < 0.0 ? -eye.x : eye.x, eye.y);
+		vec2 bowl = off - vec2(0.0, 0.014) - slide * 0.06;
+		float rib = fract(p.y / 0.0212), shown = 1.0 - smoothstep(0.35, 0.8, fwidth(p.y) / 0.0212);
+		float lens = mix(0.5, smoothstep(0.0, 0.25, rib) * smoothstep(1.0, 0.55, rib), shown);
+		float wall = min(cell.y - abs(off.x), 0.074 - abs(off.y));
+		float sunk = smoothstep(0.0, 0.011, wall) * mix(0.35, 1.0, smoothstep(0.074, 0.035, off.y));
+		float glass = smoothstep(-0.044 - pixel, -0.044 + pixel, off.y);
+		float far = dot(bowl, bowl);
+		// The bowl gathers light round its middle and is dark at its rim.
+		float dish = exp(-far * 1100.0) * (0.75 + 0.25 * sin(sqrt(far) * 330.0) * shown), bulb = exp(-far * 5200.0);
+		base *= sunk * mix(0.55, 0.3 + 1.1 * dish, glass) * (0.45 + 0.9 * lens);
+		if (kind < 8) {
+			float burns = kind == 7 ? brake : 0.0;
+			glow = vec3(1.0, 0.02, 0.007) * glass * ((0.012 + 0.3 * dish) + burns * (0.3 + 2.2 * dish));
+			glow += vec3(1.0, 0.14, 0.04) * glass * bulb * (0.8 + 7.0 * burns);
+			glow *= sunk * (0.4 + 1.1 * lens);
+		} else if (kind == 8) {
+			glow = vec3(1.0, 0.95, 0.86) * 3.0 * reverse * sunk;
+		}
+		// Each rib shows the cloud on the side that looks up.
+		glow += SKY * sunk * (0.012 + 0.09 * shown * smoothstep(0.55, 0.9, rib) * smoothstep(1.0, 0.92, rib));
+		rough = 0.65;
+	} else if (kind == 15) {
+		// Slats over a hollow, which run into one dark face before they get as fine as a pixel.
+		float each = (p.z + 1.36) / 0.0375, fine = fwidth(each);
+		float slat = smoothstep(0.25 - fine, 0.25 + fine, abs(fract(each) - 0.5));
+		base = mix(vec3(0.007), mix(vec3(0.0015), vec3(0.02), slat), 1.0 - smoothstep(0.15, 0.45, fine));
+	} else if (kind == 16) {
+		// Rays would answer with grain on so small a mirror.
+		vec3 eye = normalize(Carry(i.View, worldX, worldY, carX, carY) + n * dot(i.View, i.Normal));
+		glow = 0.5 * Lane(reflect(-eye, n), i.WorldPosition, SKY, 0.0);
+	} else if (kind == 11) {
+		if (grain < smoothstep(0.12, 0.42, turning)) discard;
+	} else if (kind == 12) {
+		float r = length(p.yz);
+		float covered = Spokes(Angle(p), r, turning);
+		if (r < 0.056) covered = 1.0;
+		if (grain > covered * smoothstep(0.12, 0.42, turning)) discard;
+	}
+
+	// Water on all of it: beads, runs and threads near the eye, a smoother and darker skin from further off.
+	vec4 water = !wheel && holds > 0.0 ? Water(p, n, pixel, flow, wind, true) : vec4(0.0);
+
+	// Dirt. A film over all that is low, thick behind the wheels and over the tail, where the car's own wake lays it down.
+	float mud = 0.0;
+	if (wheel) {
+		mud = holds * dirt * (0.32 + 0.5 * clouds.x);
+		if (kind == 10) mud *= 0.55;
+	} else {
+		float cloud = clouds.x, streak = clouds.y, fine = grains.w;
+		float low = smoothstep(0.98, 0.24, p.y);
+		float fan = smoothstep(-0.12, 0.3, front) * exp(-max(front, 0.0) * 1.3) * smoothstep(0.4 + 0.3 * front, 0.08, p.y - 0.22);
+		fan = max(fan, smoothstep(-0.12, 0.3, back) * smoothstep(0.72, 0.05, p.y - 0.22));
+		// The wake lays a film over the tail, thickest low down and behind the wheels.
+		float behind = smoothstep(0.35, 0.8, n.z);
+		float tail = behind * mix(0.3, 1.0, smoothstep(1.02, 0.5, p.y)) * (0.42 + 0.5 * smoothstep(0.3, 0.7, clouds.w) + 0.35 * smoothstep(0.3, 0.7, abs(p.x)));
+		float sill = smoothstep(0.5, 0.27, p.y) * (1.0 - behind);
+		float film = low * low * mix(0.45, 0.3, behind) + 0.6 * sill + fan * 0.95 * (1.0 - 0.6 * behind) + tail;
+		// Water from the lid and from under the lamps has washed a few crooked tracks through it.
+		float track = p.x * 13.0 + 0.35 * sin(p.y * 23.0 + 5.0 * floor(p.x * 13.0)), lane = Hash(vec2(floor(track), 3.0));
+		float ran = smoothstep(0.24, 0.1, abs(fract(track) - 0.5)) * step(0.62, lane) * smoothstep(0.5 + 0.2 * lane, 0.62 + 0.2 * lane, p.y);
+		film *= 1.0 - 0.45 * behind * ran;
+		// All of it wears a thin film, streaked back by the wind on the flanks and thicker along every joint, where water
+		// brings it and a sponge does not reach.
+		float joint = min(abs(p.z + 0.7), abs(p.z - 0.525)) + 10.0 * smoothstep(0.35, 0.6, max(behind, n.y));
+		if (behind > 0.5) joint = min(joint, min(abs(p.y - 0.575), abs(abs(p.x) - 0.68)) + 0.02 * step(0.95, p.y));
+		float veil = 0.1 + 0.2 * cloud + 0.12 * streak + 0.16 * smoothstep(0.035, 0.0, joint) * (0.4 + cloud);
+		mud = clamp(film * (0.5 + 0.35 * cloud + 0.55 * streak) + veil * (1.0 - 0.55 * smoothstep(0.6, 0.9, n.y)), 0.0, 1.0);
+		// Where it is thick it dries in grains.
+		mud = holds * dirt * mix(mud, mud * (0.82 + 0.36 * fine), smoothstep(0.0022, 0.0009, pixel)) * 1.25;
+		// Stones have chipped the paint to its primer on the nose and behind the wheels.
+		if (kind == 1) {
+			float struck = max(smoothstep(0.25, 0.8, -n.z), 0.8 * fan) * smoothstep(0.003, 0.0012, pixel);
+			base = mix(base, vec3(0.1, 0.095, 0.09), struck * smoothstep(0.915, 0.94, fine) * smoothstep(0.42, 0.55, cloud));
+		}
+		// Clods stick where the spray is thickest.
+		float clods = smoothstep(0.5, 0.76, clouds.z + 0.42 * (film - 0.72)) * smoothstep(0.3, 0.9, film);
+		mud = max(mud, min(holds, 1.2) * dirt * 1.25 * clods);
+		// Splashes flung from the wheels.
+		vec2 cell = floor(at * 85.0);
+		vec3 seed = Hash3(cell);
+		float spot = length(fract(at * 85.0) - 0.3 - 0.4 * seed.xy);
+		float spots = smoothstep(0.24 * seed.z + 0.002, 0.1 * seed.z, spot) * step(1.0 - 0.32 * film * dirt, Hash(cell + 9.0)) * smoothstep(0.0045, 0.002, pixel);
+		// Larger ones low down and round the arches, wide enough to be seen from behind.
+		vec2 wide = at * 29.0;
+		vec3 thrown = Hash3(floor(wide) + 31.0);
+		float drop = length((fract(wide) - 0.3 - 0.4 * thrown.xy) * vec2(1.0, 0.8));
+		spots = max(spots, smoothstep(0.06 + 0.17 * thrown.z * thrown.z, 0.04 + 0.1 * thrown.z * thrown.z, drop) * step(1.0 - 0.5 * film * dirt, Hash(floor(wide) + 57.0)) * smoothstep(0.012, 0.006, pixel));
+		mud = max(mud, holds > 0.0 ? spots * 0.85 : 0.0);
+	}
+	// The rear bumper's shelf and strip are wiped by the water that runs off the tail: much dirt there would only fray its edge.
+	if (!wheel && p.z > 1.8 && p.y > 0.455 && p.y < 0.56) mud = min(mud, 0.26 + 0.3 * clouds.x + 0.2 * smoothstep(0.45, 0.8, abs(p.x)));
+	// The lettering low on the car is wiped before a stage, or nobody could read it.
+	if (kind == 13 && p.y < 0.715) mud *= 0.55;
+	// What a tyre has picked up beside the road fills its grooves first and flies off again on the tar.
+	if (kind == 10) mud = max(mud, caked * (0.55 + 0.6 * clouds.x));
+	// Where water runs it takes the dirt along.
+	mud = clamp(mud, 0.0, 0.93) * (1.0 - 0.6 * water.w);
+	vec3 earth = mix(vec3(0.05, 0.039, 0.029), vec3(0.118, 0.1, 0.08), smoothstep(0.25, 0.9, p.y));
+	// Letters and numbers have faded: neither their black nor their white is whole any more.
+	if (kind == 13 || kind == 9) base = mix(base, vec3(0.17, 0.165, 0.15), 0.1 + 0.16 * clouds.x);
+	base = mix(base, earth, mud);
+	rough = mix(rough, 0.5, smoothstep(0.1, 0.7, mud));
+	metal *= 1.0 - mud;
+	if (kind == 10) {
+		// The film of water and grit on what has just left the road. It hangs on the ground's side, not on the wheel's, so it
+		// stays there while the tyre rolls. The arch darkens the tyre above it and the road below, which makes it round.
+		float down = normalize(i.Normal).y, r = length(p.yz), side = abs(p.x);
+		float band = smoothstep(0.45, -0.1, down) * smoothstep(-1.0, -0.45, down);
+		base = mix(base, vec3(0.062, 0.057, 0.05) * (0.6 + 0.8 * clouds.x), 0.8 * band);
+		// Grooves round the tread, and across it while it turns slowly enough to be seen.
+		float soft = 0.5 * fwidth(side) + 0.0005;
+		float round_ = smoothstep(0.0045 + soft, 0.0045 - soft, side) + smoothstep(0.0075 + soft, 0.0075 - soft, abs(side - 0.0557));
+		float across = smoothstep(0.0, 0.004, TYRE - r) * smoothstep(0.6, 0.15, turning);
+		float tread = smoothstep(0.297, 0.301, r);
+		base *= 1.0 - 0.85 * tread * max(round_, across) * (1.0 - 0.6 * caked);
+		base *= 1.0 - 0.5 * smoothstep(0.075, 0.105, side) * tread;
+		// Blocks and gaps in one, with the fine rings that worn edges and grit draw.
+		if (ring) base *= 0.6 + 0.45 * Noise4(vec4(p.x * 420.0), vec4(3.0)).x;
+		glow += SKY * 0.022 * band * band * tread * (1.0 - round_) * (1.0 - across);
+	}
+
+	if (!wheel && holds > 0.0) {
+		lean += water.xyz * 0.4;
+		base *= 1.0 - 0.18 * water.w;
+		rough = mix(rough, 0.05, water.w);
+		rough = mix(rough, max(0.06, rough * 0.62), 0.8);
+		metal *= 1.0 - 0.6 * water.w;
+		if (kind == 1 || kind == 13 || kind == 9) {
+			// The lacquer and the water on it are a mirror of their own, drawn here: the raster frame has only the open sky to
+			// mirror, which would lie as chalk over all of it. Pressed steel is never flat, so panels are bent a little more
+			// than their mesh is: from top to bottom sky, the wood and the road, and the wood again to both sides.
+			float upright = 1.0 - smoothstep(0.35, 0.8, abs(n.y));
+			bool tail = n.z > 0.5 && p.z > 1.8;
+			vec3 eye = normalize(Carry(i.View, worldX, worldY, carX, carY) + n * dot(i.View, i.Normal));
+			vec3 bend = tail ? vec3(0.45 * p.x, 0.36 * smoothstep(0.55, 0.712, p.y) - 0.26 * smoothstep(0.712, 0.722, p.y) + 0.9 * smoothstep(0.915, 0.94, p.y), 0.0)
+				: vec3(0.0, 0.42 * smoothstep(0.35, 0.95, p.y) + 0.1 * sin(p.z * 3.1), 0.0);
+			vec3 bowed = normalize(n + lean * 0.7 + upright * bend);
+			float edge = 1.0 - clamp(dot(bowed, eye), 0.0, 1.0), edge2 = edge * edge;
+			// Dirt under the water dulls it a little and does not end it.
+			float mirror = (0.17 + 0.83 * edge2 * edge2 * edge) * (1.0 - 0.6 * mud);
+			// The plate hangs a little forwards and must stay legible.
+			if (tail && abs(p.x) < 0.225 && p.y < 0.685 && p.y > 0.575) mirror *= 0.45;
+			// On what looks up the water stands in sheets with bare lacquer between them, and at a flat angle each sheet is as
+			// bright as the sky.
+			float sheet = smoothstep(0.3, 0.75, n.y) * smoothstep(0.4, 0.58, clouds.x) * (1.0 - 0.5 * mud);
+			mirror = min(mirror + sheet * (0.16 + 0.5 * edge2), 0.95);
+			base *= 1.0 - 0.22 * smoothstep(0.3, 0.75, n.y) * (1.0 - sheet);
+			vec3 seen = Lane(reflect(-eye, bowed), i.WorldPosition, SKY, mix(0.03, 0.1, wind));
+			// Rain ruffles the sheets, which so throw back more of the sky than of the wood.
+			seen = mix(seen, SKY * 0.8, 0.75 * sheet);
+			// The bumper's shelf lies at the foot of the tail and mirrors that, with the lamps in it.
+			if (p.z > 1.8 && p.y < 0.56 && n.y > 0.4) {
+				float lamp = smoothstep(0.16, 0.04, abs(abs(p.x) - 0.6));
+				seen = mix(vec3(0.09, 0.013, 0.006), vec3(0.5, 0.02, 0.01), lamp * (0.35 + brake));
+			}
+			// A drop holds the bright cloud in its upper rim and shades the paint at its lower one.
+			float rim = dot(water.xyz, upright > 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)) * water.w;
+			float side = upright * abs(water.x) * water.w;
+			seen += SKY * (1.3 * smoothstep(0.2, 0.55, rim) + 0.35 * smoothstep(0.3, 0.6, side));
+			base *= 1.0 - 0.4 * smoothstep(0.1, 0.5, -rim) * (1.0 - mud);
+			coat = seen * mirror * i.Attributes[1].w;
+			base *= 1.0 - mirror;
+			// The rolled edges of the boot lid and of the roof catch the sky in one line, never thinner than a pixel.
+			float thin = fwidth(p.y), turned = fwidth(n.y);
+			float lid = step(1.895, p.z) * step(0.92, p.y) * (1.0 - smoothstep(0.12, 0.12 + turned, abs(n.y - 0.72)));
+			float roof = step(1.43, p.z) * step(p.z, 1.5) * (1.0 - smoothstep(0.007, 0.007 + 1.2 * thin, abs(p.y - 1.343)));
+			float line = 0.6 * max(lid, roof) * (0.7 + 0.6 * clouds.x);
+			coat += SKY * 1.3 * line;
+			base *= 1.0 - line;
+			rough = 0.65;
+		}
+	} else if (wheel) {
+		rough *= 0.7;
+	}
+	// Lamp dishes, tyres, hubs and what lies in the wells send no rays of their own: they are the places whose light goes
+	// from wall to wall the longest, and none of them shows a picture of anything.
+	if (kind == 3 || kind == 5 || kind == 10 || kind == 14 || i.Attributes[1].w < 0.5) rough = max(rough, 0.65);
+
+	// The shut lines are black. The cast shade knows the car alone, not the dark road that the bumper hangs over, nor that
+	// the foot of the tail and the bumper's shelf mostly see each other's dirt.
+	if ((kind == 1 || kind == 13 || kind == 9) && p.z > 1.3) {
+		float shade = n.z > 0.2 ? 1.0 - 0.92 * Hatch(p, pixel) : 1.0;
+		if (p.z > 1.85 && p.y > 0.548 && n.z > 0.4) shade *= mix(0.45, 1.0, smoothstep(0.548, 0.63, p.y));
+		if (p.z > 1.85 && p.y < 0.56 && n.y > 0.4) shade *= mix(0.4, 0.85, smoothstep(0.0, 0.1, p.z - 1.915 - 0.02 * (1.0 - p.x * p.x * 2.163)));
+		if (p.z > 1.75 && p.y < 0.46 && n.y < 0.4) shade *= mix(0.3, 0.95, smoothstep(0.33, 0.45, p.y));
+		base *= shade;
+		glow *= shade;
+		coat *= shade;
+	}
+	o.Albedo = base;
+	o.Normal = normalize(i.Normal + Carry(lean, carX, carY, worldX, worldY));
+	o.Roughness = clamp(rough, 0.05, 1.0);
+	o.Metalness = metal;
+	// The raster frame lights a flank as evenly from below as from above; the road under it is dark, and so is the wood
+	// beside it.
+	o.Occlusion = i.Attributes[1].w * (wheel ? 1.0 : mix(0.42, 0.88, smoothstep(-0.45, 0.6, n.y + 0.5 * (p.y - 0.6))));
+	o.Specular = 1.0;
+	o.Emissive = glow * (1.0 - 0.7 * mud) + coat;
+	o.Alpha = 1.0;
+}
+]]
+
+-- Glass is drawn over the picture and sees no rays, so it brings the wood and the white sky it mirrors along.
+Paint.GlassSource = SHARED
+	.. [[
+#pragma parameter vec3 sky = 0.62, 0.66, 0.68
+
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	int kind = int(i.Attributes[0].w + 0.5);
+	vec3 p = i.Attributes[2].xyz;
+	vec3 n = normalize(i.Attributes[3].xyz);
+	vec3 carX = dFdx(p), carY = dFdy(p), worldX = dFdx(i.WorldPosition), worldY = dFdy(i.WorldPosition);
+	float pixel = max(length(fwidth(p)), 1e-5);
+	vec4 water = Water(p, n, pixel, flow, wind, false);
+	vec3 normal = normalize(i.Normal + Carry(water.xyz, carX, carY, worldX, worldY) * 0.9);
+	// Panes are drawn from both sides and the engine hands over the outer face's normal, so it is turned to the eye here.
+	bool inside = dot(i.Normal, i.View) < 0.0;
+	if (inside) normal = -normal;
+	float facing = clamp(dot(normal, i.View), 0.0, 1.0);
+	float mirror = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
+	// Two faces of a pane mirror nearly twice as much as one. From the seats they mirror the dark cabin, which hides little.
+	mirror = inside ? mirror * 0.25 : min(1.0, mirror * 1.8);
+	vec2 at = abs(n.x) > 0.6 ? p.zy : p.xy;
+	vec4 clouds = Clouds(vec4(at.x * 14.0, at.x * 24.0, 0.0, 0.0), vec4(at.y * 14.0, at.y * 3.0, 0.0, 0.0));
+	float film = dirt * (0.08 + 0.3 * smoothstep(0.55, 0.8, clouds.x));
+	if (kind == 2 && n.z > 0.3) {
+		// The rear wiper keeps a fan clear in the dirt that the wake lays on the rest.
+		vec2 off = vec2(p.x, (p.y - 0.948) / 0.73);
+		float far = length(off), soft = 0.012 + pixel;
+		float fan = smoothstep(0.43 + soft, 0.43 - soft, far) * smoothstep(0.035 - soft, 0.035 + soft, off.y);
+		film = mix(dirt * (0.45 + 0.7 * clouds.y), film * 0.4, fan);
+	}
+	vec3 glare = vec3(0.015) * mirror;
+	if (!inside) {
+		// The panes mirror the road as the paint does. The rear one is bent more than its mesh is, so that the wood stands
+		// in its foot and at both sides, with the cloud between.
+		vec3 eye = normalize(Carry(i.View, worldX, worldY, carX, carY) + n * dot(i.View, i.Normal));
+		vec3 bent = n + water.xyz * 0.9;
+		if (kind == 2 && n.z > 0.3) {
+			bent += vec3(0.75 * p.x, mix(-0.48, -0.1, smoothstep(0.95, 1.3, p.y)), 0.0);
+			mirror = max(mirror, 0.17);
+		}
+		// Two bent panes with a film of dirt and water on them show it dim and without an edge, the more so the faster it goes by.
+		glare = Lane(reflect(-eye, normalize(bent)), i.WorldPosition, sky, kind == 2 ? mix(0.07, 0.17, wind) : 0.0);
+		if (kind == 2) glare = mix(glare, sky * 0.42, 0.24);
+		glare *= mirror;
+	}
+	if (kind == 4) film *= 0.4;
+	float body = kind == 4 ? 0.05 : (inside ? 0.1 : 0.28);
+	float alpha = clamp(mix(body, 1.0, mirror) + film * 0.35 + water.w * 0.12, 0.0, 1.0);
+	o.Albedo = mix(i.Attributes[0].rgb, vec3(0.1, 0.08, 0.06), min(film * 0.8, 1.0));
+	o.Emissive = glare / max(alpha, 0.05) + (kind == 4 ? vec3(1.0, 0.93, 0.8) * 0.015 : vec3(0.0));
+	o.Normal = normal;
+	o.Roughness = 0.08;
+	o.Occlusion = inside ? 0.25 : 0.6;
+	o.Specular = inside ? 0.0 : 0.5;
+	o.Alpha = alpha;
+}
+]]
+
+return Paint

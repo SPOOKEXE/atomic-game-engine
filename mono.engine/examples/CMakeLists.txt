@@ -172,6 +172,15 @@ set(scene_libraries
 	MagicTests/TerrainRuntime
 	Mirrors-1-world/MirrorFacets
 	Oasis/DemoViews
+	Rally/RallyBody
+	Rally/RallyCockpit
+	Rally/RallyDrive
+	Rally/RallyHud
+	Rally/RallyShared
+	Rally/RallyTrack
+	Rally/RallyTrees
+	Rally/RallyVerge
+	Rally/RallyWeather
 	StressMirrors/MirrorFacets)
 
 foreach(pair IN LISTS scene_libraries)

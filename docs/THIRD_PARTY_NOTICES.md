@@ -213,6 +213,11 @@ release:
 `client/audio/` and `studio/audio/` of every release archive. They are the
 project author's own recordings, under the MIT licence.
 
+**`DemoAssets/rally/*.wav`** (38 files) ship with the Rally demo's assets.
+`scripts/make-rally-audio.py` makes them out of numbers, with nothing recorded
+or downloaded, so they are the project's own work under the repository's
+licence.
+
 `assets/icon.png`, `assets/small-icon.png` and `assets/small-icon.ico` are the
 project's own icons (the AppImage icon comes from `small-icon.png`), under the
 repository's licence.

@@ -1,0 +1,269 @@
+--!strict
+-- Builds the demo out of the libraries that are there: scenery first, a part a frame behind a plain loading picture,
+-- then the car and what hangs from it. A library that is missing or fails is named, and a grey stand-in takes the
+-- place of a road, a car or a cockpit.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local Cameras = require(script.Parent.Cameras)
+local Driving = require(script.Parent.Driving)
+local Greybox = require(script.Parent.Greybox)
+
+local Show = {}
+
+-- Frames of the real view behind the loading picture: plants, shadows and the upscaler settle in them.
+local SETTLE = 16
+-- The card sleeps while the camera is blind and takes some tenths of a second to wake. So the view opens in steps, in
+-- metres, before those frames, and each lasts so many frames and so many seconds.
+local OPENING = { 60, 200, 700, Cameras.Far }
+local OPENING_FRAMES, OPENING_SECONDS = 6, 0.2
+
+-- What stands in the world, in the order it is built, and what moves with the car, in the order it steps.
+local SCENERY = { { "RallyTrack", "Track" }, { "RallyVerge", "Verge" }, { "RallyTrees", "Trees" } }
+local MOVING = {
+	{ "RallyBody", "Body" },
+	{ "RallyCockpit", "Cockpit" },
+	{ "RallyWeather", "Weather" },
+	{ "RallyHud", "Hud" },
+	{ "RallyHud", "Audio" },
+}
+
+type Loading = { Screen: ScreenGui, Note: TextLabel, Bar: Frame }
+
+local function Label(parent: Instance, text: string, size: number, at: UDim2, colour: Color3): TextLabel
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.new(0, 400, 0, size + 6)
+	label.Position = at
+	label.Text = text
+	label.TextSize = size
+	label.TextColor3 = colour
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = parent
+	return label
+end
+
+local function Screen(gui: Instance, name: string, order: number): (ScreenGui, Frame)
+	local screen = Instance.new("ScreenGui")
+	screen.Name = name
+	screen.DisplayOrder = order
+	screen.IgnoreGuiInset = true
+	screen.ResetOnSpawn = false
+	local black = Instance.new("Frame")
+	black.Size = UDim2.fromScale(1, 1)
+	black.BackgroundColor3 = Color3.new(0, 0, 0)
+	black.BorderSizePixel = 0
+	black.Parent = screen
+	screen.Parent = gui
+	return screen, black
+end
+
+local function NewLoading(gui: Instance): Loading
+	local screen, black = Screen(gui, "RallyLoading", 100)
+	Label(black, "KESTREL R4", 14, UDim2.new(0, 32, 1, -78), Color3.new(1, 1, 1))
+	local note = Label(black, "", 12, UDim2.new(0, 32, 1, -58), Color3.fromRGB(161, 161, 170))
+	local rail = Instance.new("Frame")
+	rail.Size = UDim2.new(0, 240, 0, 1)
+	rail.Position = UDim2.new(0, 32, 1, -32)
+	rail.BackgroundColor3 = Color3.fromRGB(31, 31, 35)
+	rail.BorderSizePixel = 0
+	rail.Parent = black
+	local bar = Instance.new("Frame")
+	bar.Size = UDim2.fromScale(0, 1)
+	bar.BackgroundColor3 = Color3.new(1, 1, 1)
+	bar.BorderSizePixel = 0
+	bar.Parent = rail
+	return { Screen = screen, Note = note, Bar = bar }
+end
+
+-- A library is known only when the demo runs, so nothing can check its type here.
+type Library = { [string]: (...any) -> any }
+local Load = require :: any
+
+local function Find(libraries: Instance, folder: string, entry: string): ModuleScript?
+	local library = libraries:FindFirstChild(folder)
+	return if library ~= nil then library:FindFirstChild(entry) :: ModuleScript? else nil
+end
+
+-- Waits for some drawn frames, and `least` seconds if given, and gives the longest in seconds. A client that draws none is
+-- not waited for.
+local function Frames(count: number, least: number?): number
+	local drawn, longest, waited = 0, 0, 0
+	local from = os.clock()
+	local connection = RunService.RenderStepped:Connect(function(seconds: number)
+		drawn += 1
+		longest = math.max(longest, seconds)
+	end)
+	while (drawn < count or os.clock() - from < (least or 0)) and waited < 120 do
+		task.wait()
+		waited += 1
+	end
+	connection:Disconnect()
+	return longest
+end
+
+-- Building leaves some fifty megabytes of tables nobody needs. The collector would clear them in the first second of the
+-- drive, inside the car's own steps. So rubbish pushes it through that round here, behind the loading picture.
+local function Sweep()
+	local waited = 0
+	local rubbish: buffer? = nil
+	-- The first round marks what is dead, and the second begins only once that has been cleared.
+	for _ = 1, 2 do
+		local mark: { any } = setmetatable({ {} }, { __mode = "v" }) :: any
+		while mark[1] ~= nil and waited < 90 do
+			for _ = 1, 32 do
+				rubbish = buffer.create(262144)
+			end
+			task.wait()
+			waited += 1
+		end
+	end
+	rubbish = nil
+end
+
+-- `libraries` holds the Rally folders. Gives the running drive once everything stands.
+function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driving
+	local player = assert(Players.LocalPlayer, "Rally needs a player at a screen")
+	local gui = assert(player:WaitForChild("PlayerGui", 20), "no PlayerGui")
+	local loading = NewLoading(gui)
+	-- The clock is read once a tick, and not yet in the scene's first.
+	task.wait()
+	local began = os.clock()
+	local world = Instance.new("Folder")
+	world.Name = "Rally"
+	world:SetAttribute("Faults", libraries:GetAttribute("Faults") or 0)
+	world.Parent = workspace
+	local drive = Driving.new(world, options)
+
+	-- Runs one piece of work after a frame that names it, and keeps its failure to itself. `shown` is for work that puts
+	-- something in the world: the frames after it, in which that goes to the card, are timed too.
+	local done, total = 0, #SCENERY + #MOVING + 3
+	local function Work(what: string, work: () -> any, shown: boolean?): any
+		loading.Note.Text = what
+		loading.Bar.Size = UDim2.fromScale(done / total, 1)
+		task.wait()
+		local from = os.clock()
+		-- In a thread of its own: an error out of an engine call that waits ends the thread it is in, whatever `pcall`
+		-- stands round it.
+		local fine: boolean, answer: any = false, "it stopped"
+		local thread = task.spawn(function()
+			fine, answer = pcall(work)
+		end)
+		while coroutine.status(thread) ~= "dead" do
+			task.wait()
+		end
+		-- One more tick, or work done within one would read as no time at all.
+		task.wait()
+		done += 1
+		if not fine then
+			drive:Fault(`{what} failed: {answer}`)
+			return nil
+		end
+		local took = (os.clock() - from) * 1000
+		if shown then
+			-- A frame's time is known when the next one starts.
+			print(string.format("RALLY %s %.0f ms, longest frame after it %.0f ms", what, took, Frames(2) * 1000))
+		else
+			print(string.format("RALLY %s %.0f ms", what, took))
+		end
+		return answer
+	end
+
+	-- Builds a library's part in a folder of its own. One that is missing is named, and of one that fails nothing stays.
+	local function Stand(row: { string }, build: (library: Library, folder: Folder) -> any): any
+		local module = Find(libraries, row[1], row[2])
+		if module == nil then
+			done += 1
+			drive:Fault(`{row[1]}.{row[2]} is missing`)
+			return nil
+		end
+		local folder = Instance.new("Folder")
+		folder.Name = row[2]
+		folder.Parent = world
+		local built = Work(row[2], function()
+			return build(Load(module), folder)
+		end, true)
+		if built == nil then
+			folder:Destroy()
+		end
+		return built
+	end
+
+	local standing: { [string]: boolean } = {}
+	for _, row in SCENERY do
+		local library: Library? = Stand(row, function(loaded, folder)
+			loaded.Build(folder)
+			drive.Posts:Learn(folder)
+			return loaded
+		end)
+		if library ~= nil then
+			standing[row[2]] = true
+			local colliders = library.Colliders :: ((...any) -> any)?
+			local step = library.Step :: ((...any) -> any)?
+			if colliders ~= nil then
+				Work(`{row[2]} colliders`, function()
+					drive.Car:AddColliders(colliders())
+					return true
+				end)
+			end
+			if step ~= nil then
+				drive:Add(row[2], {
+					Step = function(_, state, seconds)
+						step(state, seconds)
+					end,
+				})
+			end
+		end
+	end
+	if not standing.Track then
+		Work("Grey road", function()
+			Greybox.Road(world)
+			return true
+		end)
+	end
+
+	for _, row in MOVING do
+		local part: any = Stand(row, function(loaded, folder)
+			return assert(loaded.new(folder), "it gave nothing")
+		end)
+		local stand = (Greybox :: any)[row[2]] :: ((Instance) -> any)?
+		if part == nil and stand ~= nil then
+			part = stand(world)
+		end
+		if part ~= nil then
+			drive:Add(row[2], part)
+		end
+	end
+
+	Work("Sweep", function()
+		Sweep()
+		return true
+	end)
+	local cover = Screen(gui, "RallyCover", 90)
+	cover.Enabled = false
+	drive.Cover = cover
+	-- The camera opens its eyes here. The car waits until the player sees it too.
+	Work("View", function()
+		drive:Look(OPENING[1])
+		return true
+	end)
+	local opened = ""
+	for step, metres in OPENING do
+		if step > 1 then
+			drive.Cameras:Reach(metres)
+		end
+		-- The frames after the last step are the ones that settle.
+		if step < #OPENING then
+			opened ..= string.format(" %d m %.0f ms,", metres, Frames(OPENING_FRAMES, OPENING_SECONDS) * 1000)
+		end
+	end
+	print(`RALLY opened, longest frame at{opened} then {OPENING[#OPENING]} m`)
+	print(string.format("RALLY settled, longest frame %.0f ms", Frames(SETTLE) * 1000))
+	drive:Run()
+	loading.Screen:Destroy()
+	print(string.format("RALLY ready in %.1f s", os.clock() - began))
+	return drive
+end
+
+return Show

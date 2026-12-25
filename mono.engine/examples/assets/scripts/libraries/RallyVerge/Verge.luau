@@ -1,0 +1,75 @@
+--!strict
+-- Everything between the shoulder of the road and the trees: undergrowth, stones, fences, markers.
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Pen = require(script.Parent.Pen)
+local Plants = require(script.Parent.Plants)
+local Strew = require(script.Parent.Strew)
+local Things = require(script.Parent.Things)
+local Tread = require(script.Parent.Tread)
+local Types = require(script.Parent.Parent.RallyShared.Types)
+
+local Verge = {}
+
+export type Collider = Things.Collider
+
+local tread: Tread.Tread? = nil
+
+-- Builds it all once under `parent`, and returns when all of it can be drawn. Later only the car changes it, in `Step`.
+function Verge.Build(parent: Instance)
+	local folder = Instance.new("Folder")
+	folder.Name = "RallyVerge"
+	folder.Parent = parent
+	local store = Instance.new("Folder")
+	store.Name = "RallyVergeMeshes"
+	store.Parent = ReplicatedStorage
+
+	Strew.Prepare()
+	Things.Build(folder, store)
+	Strew.Keep(Things.Clearings())
+	local species = Plants.Make(store, folder)
+	local layers: { [string]: string } = {}
+	for _, kind in Plants.Kinds do
+		layers[kind.Name] = kind.Layer
+		local twin = Plants.Twin[kind.Name]
+		if twin then
+			layers[twin] = kind.Layer
+		end
+	end
+	-- A field for each layer of each stretch of land. A change to a field costs by its batches, one for each kind in each
+	-- square of 64 metres, and the car changes some every half metre in the grass.
+	local fields: { [number]: Tread.Fields } = {}
+	for stretch, kinds in Strew.Grow() do
+		local own: Tread.Fields = {}
+		fields[stretch] = own
+		for kind, bytes in kinds do
+			local layer = layers[kind]
+			local field = own[layer]
+			if not field then
+				field = Instance.new("FoliageField")
+				field.Name = "Undergrowth"
+				field.Parent = folder
+				own[layer] = field
+			end
+			assert(field:AddPlants(species[kind].Name, bytes), `the verge has no room for its {kind}`)
+		end
+	end
+	Pen.Settle()
+	tread = Tread.new(folder, fields)
+end
+
+-- One tick with the car where it is now: grass gives way to it, and its wheels leave ruts.
+function Verge.Step(state: Types.CarState, _seconds: number)
+	if tread ~= nil then
+		tread:Step(state)
+	end
+end
+
+-- What stops a car, after `Build`: stones, walls, log piles. In no useful order: put them into a table by square of
+-- some 8 metres once, and look in the squares round the car.
+function Verge.Colliders(): { Collider }
+	return Things.Colliders()
+end
+
+return Verge
