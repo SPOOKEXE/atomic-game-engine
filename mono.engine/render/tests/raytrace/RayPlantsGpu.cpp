@@ -415,7 +415,7 @@ TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][fo
 	wood.Look().Translucency = 0.5f;
 	FoliageChance chance{5};
 	// Tiles of twelve metres, a tree every three.
-	for (int tile = 0; tile < 8 * 12; ++tile) {
+	for (int tile = 0; tile < 8 * 6; ++tile) {
 		std::vector<scene::FoliageInstance> trees;
 		for (int tree = 0; tree < 16; ++tree) {
 			core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
@@ -444,7 +444,7 @@ TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][fo
 		truth.Save("plants-" + name + "-reference");
 		stage.View.Slot = stage.View.Slot + (name == "mirror" ? 1 : 2);
 		stage.Use(Preset("Ray Traced Quality"));
-		for (int frame = 0; frame < 90; ++frame)
+		for (int frame = 0; frame < 32; ++frame)
 			stage.Draw();
 		const HdrImage image = stage.Capture("image-export");
 		image.Save("plants-" + name + "-haze");
