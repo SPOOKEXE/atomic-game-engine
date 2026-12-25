@@ -77,8 +77,6 @@ type Worn = {
 	Root: BasePart,
 	Hidden: { BasePart },
 	Carried: { { Part: BasePart, Limb: BasePart, Joint: Vector3, Offset: CFrame } },
-	Cloak: BasePart?,
-	Skirt: BasePart?,
 	Torso: BasePart?,
 	Leans: { number },
 	Hinges: { { Bone: Bone, Slot: number } },
@@ -173,11 +171,6 @@ local function wear(self: Worn, piece: Piece, limb: BasePart, model: Model)
 				table.insert(held, { Bone = bone, Slot = slot })
 			end
 			(part :: any):SetBones(bones)
-			if skirt then
-				self.Skirt = part
-			else
-				self.Cloak = part
-			end
 		end
 		table.insert(self.Carried, { Part = part, Limb = limb, Joint = piece.Joint, Offset = offset })
 	end
@@ -225,11 +218,6 @@ local function swing(self: Worn, root: CFrame, step: number)
 	end
 end
 
--- Bones stand where a part is at this tick while the part is drawn between two, so they would run ahead of the rest.
-local function behind(part: BasePart?): CFrame
-	return if ALONE and part then part.CFrame:Inverse() * part:GetRenderCFrame() else CFrame.identity
-end
-
 -- The skirt gives way to the legs at once and falls back slowly.
 local function sway(self: Worn, seconds: number)
 	local torso = self.Torso
@@ -244,7 +232,6 @@ local function sway(self: Worn, seconds: number)
 		end
 	end
 	local rest = math.exp(-FALLS * seconds)
-	local late = behind(self.Skirt)
 	local frames: { CFrame } = {}
 	for slot, hinge in Cloth.Hinges do
 		local out = hinge.Out
@@ -255,7 +242,7 @@ local function sway(self: Worn, seconds: number)
 		push *= if out.Z > 0.1 then PUSH_BACK else PUSH
 		local lean = math.max(push, (self.Leans[slot] or 0) * rest)
 		self.Leans[slot] = lean
-		frames[slot] = late * CFrame.new(hinge.At) * CFrame.Angles(-out.Z * lean, 0, out.X * lean)
+		frames[slot] = CFrame.new(hinge.At) * CFrame.Angles(-out.Z * lean, 0, out.X * lean)
 	end
 	for _, held in self.Hinges do
 		held.Bone.Transform = frames[held.Slot]
@@ -264,10 +251,9 @@ end
 
 local function pose(self: Worn)
 	local frames: { CFrame } = {}
-	local late = behind(self.Cloak)
 	for slot, joint in Cloth.Joints do
 		if joint.Parent == 0 then
-			frames[slot] = late * CFrame.new(joint.At)
+			frames[slot] = CFrame.new(joint.At)
 			continue
 		end
 		local chain = self.Chains[(slot - 2) // 3 + 1]
@@ -349,7 +335,7 @@ function Visitor.Dress(character: Instance)
 			return
 		end
 		local under = ground(model)
-		local self: Worn = { Root = root, Hidden = {}, Carried = {}, Legs = {}, Ground = under, Boots = { shade(under, BOOT), shade(under, BOOT) }, Bones = {}, Chains = chains(), Cloak = nil, Skirt = nil, Torso = nil, Leans = {}, Hinges = {}, Before = nil, Clock = 0 }
+		local self: Worn = { Root = root, Hidden = {}, Carried = {}, Legs = {}, Ground = under, Boots = { shade(under, BOOT), shade(under, BOOT) }, Bones = {}, Chains = chains(), Torso = nil, Leans = {}, Hinges = {}, Before = nil, Clock = 0 }
 		worn[character] = self
 		for _, name in { "Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg" } do
 			task.spawn(function()
