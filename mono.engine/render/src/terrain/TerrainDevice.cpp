@@ -1,5 +1,6 @@
 #include "TerrainDevice.hpp"
 
+#include "ContentHash.hpp"
 #include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
@@ -819,6 +820,11 @@ namespace engine::render {
 			Last.Triangles += chunk->Indices / 3;
 		}
 		Shown = &held;
+		ShownContent = ContentHash()
+						   .Add(held.Chunks.ShownSerial())
+						   .AddRow(ground.Origin.Steps)
+						   .AddRow(ground.Origin.Step)
+						   .Value();
 		List(frame.Looks, Own);
 		if (!Reserve(
 				state.Device, ChunkTable, ChunkRows.size() * sizeof(glm::vec4), SDL_GPU_BUFFERUSAGE_VERTEX

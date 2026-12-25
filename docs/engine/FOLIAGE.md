@@ -232,7 +232,9 @@ wind is redrawn every frame.
 
 The wind is the weather's at the camera, or half of what drives the clouds in a
 world with no weather. It leans a plant by `WindStrength` metres at 10 m/s and
-shakes its leaves by `WindFlutter`. A plant's own wind weight scales both.
+shakes its leaves by `WindFlutter`. A plant's own wind weight scales both. A shadow sways
+with its plant up to about 90 metres from the eye. Past that it stands still, so that the
+sun's wide maps can be kept from frame to frame.
 
 A species with a `BendStrength` above zero gives way to characters: a plant near
 the feet turns about its root, away from them, and one right under them is pressed

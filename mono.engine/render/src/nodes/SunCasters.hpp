@@ -9,11 +9,16 @@
 // it as `SlotPicks`. In the middle and the far map a thing of a few texels casts its
 // impostor if the camera has one for it, or else a coarse copy of its mesh when that is
 // heavy (`CasterShapes`).
+//
+// The wide maps are kept from frame to frame while what they draw stays the same. What
+// that is, `Content` says as one number. What bends by itself and stands well inside the
+// near map is left to that one, so somebody who walks beside the eye does not end it.
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "impostor/PartImpostors.hpp"
 #include "nodes/CasterShapes.hpp"
+#include "resources/Primitives.hpp"
 
 #include <glm/mat4x4.hpp>
 
@@ -80,6 +85,23 @@ namespace engine::render {
 		const CasterShapes &Shapes() const {
 			return Copies;
 		}
+		// Tells the parts a wide map draws from others: which they are, where they stand and
+		// in what shape. Zero while one of them may look otherwise in every frame, as what is
+		// bent on the device does. Colours count only where they cut holes.
+		uint64_t Content(SunMap map) const {
+			return Contents[size_t(map)];
+		}
+		// Empties one place of a depth texture and leaves the rest, which a clear cannot.
+		// Outside any pass, and only if `Wipes`.
+		bool Wipe(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUTexture *texture,
+			SDL_GPUTextureFormat format,
+			const AtlasQuadrant &place
+		);
+		// Whether it has the pipeline for that.
+		bool Wipes(RendererAccess::Impl &state);
 		// Draws those into the open depth pass, whose viewport is the map's.
 		//
 		// @return The draw calls it took.
@@ -104,6 +126,10 @@ namespace engine::render {
 			// For each level of `CasterShapes`.
 			std::array<uint8_t, CasterShapes::CELLS.size()> Copy{};
 			uint32_t Look = PartImpostors::NO_LOOK;
+			// The maps of which it is the reason that they are not kept.
+			uint8_t Changing = 0;
+			// Of its own mesh where it stands.
+			uint64_t Content = 0;
 		};
 		// Rows of one map that lie together and cast the same copy.
 		struct Run {
@@ -122,11 +148,14 @@ namespace engine::render {
 		std::array<std::vector<uint32_t>, size_t(SunMap::Count)> Before;
 		std::array<SlotPicks, size_t(SunMap::Count)> Picked;
 		std::array<CoarseMap, size_t(SunMap::Count)> Coarse;
+		std::array<uint64_t, size_t(SunMap::Count)> Contents{};
 		CasterShapes Copies;
-		TargetPipeline Pipeline;
-		bool PipelineTried = false;
+		TargetPipeline Pipeline, Empty;
+		bool PipelineTried = false, EmptyTried = false;
 
 		bool LoadPipeline(RendererAccess::Impl &state);
 		bool Reserve(uint32_t rows);
+		// `ContentHash` of the mesh a slot casts, or zero if it may change by itself.
+		static uint64_t ContentOf(RendererAccess::Impl &state, uint32_t slot, uint32_t resident);
 	};
 }

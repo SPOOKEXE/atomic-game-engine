@@ -168,6 +168,12 @@ namespace engine::render {
 		bool Draws(TerrainEye eye) const {
 			return Shown != nullptr && Own.Counts[size_t(eye)] != 0;
 		}
+		// Tells what one of the sun's wide maps gets drawn from another, but for the map's
+		// matrix, or zero without any. Those maps draw a set of chunks the same wherever the
+		// eye stands.
+		uint64_t Content(TerrainEye eye) const {
+			return Draws(eye) ? ShownContent : 0;
+		}
 		bool DrawsPicture(size_t picture) const {
 			return Shown != nullptr && picture < Inner.Counts.size() && Inner.Counts[picture] != 0;
 		}
@@ -360,6 +366,8 @@ namespace engine::render {
 		std::unordered_map<uint64_t, Cover> Covers;
 		// The ground of the view prepared last, or null when it has none to draw.
 		Held *Shown = nullptr;
+		// Which set of chunks it shows, and from where in the world.
+		uint64_t ShownContent = 0;
 		// Of its chunks, see `TerrainChunkRow`, and their boxes in metres from `Eye`.
 		std::vector<glm::vec4> ChunkRows;
 		std::vector<std::array<glm::vec3, 2>> ChunkBoxes;

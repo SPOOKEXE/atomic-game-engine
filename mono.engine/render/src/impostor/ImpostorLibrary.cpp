@@ -491,6 +491,7 @@ namespace engine::render {
 	) {
 		Entry &entry = Entries[subject.Key];
 		ImpostorAtlas &atlas = entry.Atlas;
+		atlas.Revision = Frame;
 		if (atlas.Colour == nullptr) {
 			const std::array<SDL_GPUTexture **, 3> images{&atlas.Colour, &atlas.Surface, &atlas.Traits};
 			for (size_t image = 0; image < images.size(); ++image)

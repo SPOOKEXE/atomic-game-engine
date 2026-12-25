@@ -2,6 +2,7 @@
 // around the eye, and a second pass draws the whole-world far cascade into the
 // shared shadow atlas; `graph::DirectionalShadowDomain` decides.
 
+#include "ContentHash.hpp"
 #include "SceneDepth.hpp"
 #include "capture/LocalShadowFaces.hpp"
 #include "capture/ViewRecording.hpp"
@@ -17,6 +18,7 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <string>
 
@@ -347,21 +349,16 @@ namespace engine::render {
 		// one of the whole world goes into the cascade atlas, which every lit pass
 		// already binds at `beamMap`, and the middle one beside it when the far one is
 		// too coarse for a house. The shaders read them past the near map's edge.
+		// They are kept while nothing in them changes.
 		if (cascade) {
-			ENGINE_PROFILE_CAT("sun wide cascades", core::ProfileCategory::Render);
-			// Timed by themselves, since they cover far more than the map above.
-			const std::string name(context.Name.Text());
-			EnterNamedPass(core::Name(name + ".far"));
-			if (!RecordWideSunMap(SunMap::Far, farRegion, true, casters)) return false;
+			if (!RecordWideSunMaps(context, casters)) return false;
 			State->Beams.SunFar = Prepared.FarLightViewProjection;
 			State->Beams.SunFarRegion = farRegion.Window;
 			State->Beams.SunCascade = glm::vec4{1.0f, 1.0f / farRegion.Width, 0.0f, 0.0f};
 			if (Prepared.SunMiddle) {
-				const AtlasQuadrant region = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 1, State->BeamMaps);
-				EnterNamedPass(core::Name(name + ".middle"));
-				if (!RecordWideSunMap(SunMap::Middle, region, false, casters)) return false;
 				State->Beams.SunMiddle = Prepared.MiddleLightViewProjection;
-				State->Beams.SunMiddleRegion = region.Window;
+				State->Beams.SunMiddleRegion =
+					SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 1, State->BeamMaps).Window;
 				State->Beams.SunCascade.z = 1.0f;
 			}
 		}
@@ -422,6 +419,67 @@ namespace engine::render {
 		}
 		SDL_EndGPURenderPass(pass);
 		State->ActivePipeline = {};
+		return true;
+	}
+
+	uint64_t ViewRecording::WideSunContent(SunMap map, const SunCasters *casters) const {
+		const bool far = map == SunMap::Far;
+		ContentHash content;
+		content.AddRow(far ? Prepared.FarLightViewProjection : Prepared.MiddleLightViewProjection);
+		// Without rays for them the parts are in it too.
+		const bool parts =
+			!Prepared.SunTraced && (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
+		if (parts) {
+			const uint64_t cast = casters != nullptr ? casters->Content(map) : 0;
+			if (cast == 0) return 0;
+			content.Add(cast);
+		}
+		content.Add(parts ? 1 : 0)
+			.Add(
+				State->Foliage != nullptr
+					? State->Foliage->Content(far ? FoliageEye::SunFar : FoliageEye::SunMiddle)
+					: 0
+			)
+			.Add(
+				State->Terrain != nullptr
+					? State->Terrain->Content(far ? TerrainEye::SunFar : TerrainEye::SunMiddle)
+					: 0
+			);
+		return content.Value();
+	}
+
+	bool ViewRecording::RecordWideSunMaps(const graph::RunContext &context, SunCasters *casters) {
+		// In the order of their places.
+		constexpr std::array MAPS{SunMap::Far, SunMap::Middle};
+		const size_t count = Prepared.SunMiddle ? 2 : 1;
+		std::array<uint64_t, 2> wanted{};
+		std::array<bool, 2> owed{};
+		for (size_t at = 0; at < count; ++at) {
+			wanted[at] = WideSunContent(MAPS[at], casters);
+			owed[at] = wanted[at] == 0 || State->BeamContent[at] != wanted[at];
+		}
+		if (!owed[0] && !owed[1]) return true;
+		// A clear takes both, so one that is drawn beside a kept one wipes its own place.
+		bool whole = owed[0] && (count == 1 || owed[1]);
+		if (!whole && !State->SunPicks->Wipes(*State)) {
+			whole = true;
+			owed.fill(true);
+		}
+		if (whole) State->BeamContent = {};
+		for (size_t at = 0; at < count; ++at) {
+			if (!owed[at]) continue;
+			// Timed by themselves, since they cover far more than the near map.
+			EnterNamedPass(core::Name(std::string(context.Name.Text()) + (at == 0 ? ".far" : ".middle")));
+			// Until it is whole it holds nothing.
+			State->BeamContent[at] = 0;
+			const AtlasQuadrant region =
+				SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, uint32_t(at), State->BeamMaps);
+			if (!whole &&
+				!State->SunPicks->Wipe(*State, Live.Command, State->BeamTexture, State->DepthFormat, region))
+				return false;
+			if (!RecordWideSunMap(MAPS[at], region, whole && at == 0, casters)) return false;
+			State->BeamContent[at] = wanted[at];
+		}
 		return true;
 	}
 

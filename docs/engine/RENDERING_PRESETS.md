@@ -256,6 +256,14 @@ not used. Saved worlds hold them, so the bits stay.
   middle map a tree or a house has no shadow, and a hill has one.
 - In the middle and the far map a heavy mesh a few texels wide casts a coarse copy of
   itself, of about the same outline.
+- The middle and the far map are kept while nothing in them changes, each by itself. The
+  middle one is drawn again when the eye has gone 8 metres. Either is when a part in it
+  moves, when a plant or the ground does, and in every frame in which the sun turns. A part
+  that bones, a deformer or a shader bends, or that has levels of detail, has the maps it
+  is in drawn in every frame. One as large as a person, within some 65 metres of the eye, is
+  in the near map alone, so the shadow it throws from a high cliff into the valley is
+  missing. The near map is drawn in every frame.
+- Plants stand still in the middle and the far map. They sway in the near one.
 - Under a sun 5 to 15 degrees high, a strip of ground about two and a half texels of the
   middle or the far map wide stays lit behind a ball, between it and its shadow.
 - `fsr2` loses posts and wires thinner than a pixel while the lens zooms, most of all with

@@ -100,6 +100,11 @@ namespace engine::render {
 		std::span<const Chunk *const> Shown() const {
 			return Front ? std::span<const Chunk *const>(Front->Drawn) : std::span<const Chunk *const>();
 		}
+		// Another number for every set that was ever shown, of any world, or zero before
+		// the first.
+		uint64_t ShownSerial() const {
+			return Front ? FrontSerial : 0;
+		}
 		// The detail that set was picked with.
 		float ShownDetail() const {
 			return Front ? Front->Detail : 1.0f;
@@ -183,6 +188,7 @@ namespace engine::render {
 		std::vector<Chunk *> Ready;
 		std::vector<Chunk> Dropped;
 		std::optional<Set> Front, Back;
+		uint64_t FrontSerial = 0;
 		// Wishes of sets that are over, whose chunks may be let go.
 		std::vector<Wish> Leaving;
 		// What the picking task was asked for, with no wishes yet.

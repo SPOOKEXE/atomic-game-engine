@@ -3584,6 +3584,13 @@ namespace engine::render {
 		// `beamMap` slot, and how many it has room for. It grows and stays so.
 		SDL_GPUTexture *BeamTexture = nullptr;
 		uint32_t BeamMaps = 0;
+		// What the far and the middle map in it were drawn from (`ContentHash`), or zero for
+		// one that has to be drawn again whatever comes. They stay from frame to frame, for
+		// every view and world whose own come to the same.
+		std::array<uint64_t, 2> BeamContent{};
+		// Has them drawn from scratch: for a new texture, and after a command buffer that
+		// never ran.
+		void ForgetSunMaps();
 
 		// What every pass pushes. Only the sun cascade fields are written; the
 		// portal fields stay zero so the authored `Beams` layout keeps its shape.

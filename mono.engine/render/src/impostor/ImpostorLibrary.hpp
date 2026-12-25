@@ -129,6 +129,8 @@ namespace engine::render {
 		SDL_GPUTexture *Surface = nullptr;
 		SDL_GPUTexture *Traits = nullptr;
 		ImpostorBox Box;
+		// The library's frame that last drew into it, which may be while it is shown.
+		uint64_t Revision = 0;
 	};
 
 	// A mesh something wants an impostor of, with the look it has.

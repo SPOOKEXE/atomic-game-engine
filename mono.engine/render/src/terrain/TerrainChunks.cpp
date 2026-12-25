@@ -4,6 +4,7 @@
 #include <engine/core/Profiling.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <tuple>
@@ -354,6 +355,8 @@ namespace engine::render {
 		}
 		if (Back->Checked < Back->Wishes.size()) return;
 		std::swap(Front, Back);
+		static std::atomic<uint64_t> sets = 0;
+		FrontSerial = ++sets;
 		Leave(Back);
 	}
 

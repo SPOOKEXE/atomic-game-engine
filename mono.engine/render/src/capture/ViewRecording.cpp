@@ -993,7 +993,8 @@ namespace engine::render {
 			Prepared.LightViewProjection = graph::FitDirectionalLight(focus, sun, SHADOW_RESOLUTION);
 			Prepared.SunCascade = true;
 			const core::AABB &world = Prepared.DirectionalShadowBounds;
-			const core::AABB about = graph::DirectionalShadowDomain(world, Prepared.Focus, SUN_MIDDLE_REACH);
+			const core::AABB about =
+				graph::DirectionalShadowDomain(world, SunWideStand(Prepared.Focus), SUN_MIDDLE_REACH);
 			Prepared.SunMiddle = seen < SUN_MIDDLE_REACH * 0.5f &&
 								 (about.Minimum != world.Minimum || about.Maximum != world.Maximum);
 			if (Prepared.SunMiddle)

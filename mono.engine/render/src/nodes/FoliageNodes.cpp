@@ -210,15 +210,17 @@ namespace engine::render {
 			.Skip = 1,
 			.Fades = false,
 		};
+		// The wide maps' eye goes in steps, and their reach is longer by the most it is off, so
+		// no plant near the end is missing.
 		FoliageLook &farSun = frame.Looks[size_t(FoliageEye::SunFar)];
 		farSun = {
 			.Used = shadowed && Prepared.SunCascade,
 			.ViewProjection = Prepared.FarLightViewProjection,
-			.Eye = camera.Eye,
+			.Eye = SunWideStand(camera.Eye),
 			.Lens = camera.Lens,
 			.Away = camera.Away,
 			.Casts = true,
-			.Reach = FOLIAGE_SHADOW_REACH,
+			.Reach = FOLIAGE_SHADOW_REACH + 0.5f * std::sqrt(3.0f) * SUN_WIDE_STEP,
 			.Ends = false,
 			.Skip = scene::FOLIAGE_LODS,
 			.Fades = false,

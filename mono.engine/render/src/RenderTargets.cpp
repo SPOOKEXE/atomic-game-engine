@@ -13,6 +13,7 @@
 #include "RendererState.hpp"
 #include "SceneDepth.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "impostor/ImpostorLibrary.hpp"
 #include "pipeline/GraphBufferRoles.hpp"
 #include "pipeline/RenderCounters.hpp"
@@ -1225,7 +1226,13 @@ namespace engine::render {
 		if (BeamTexture != nullptr) gpu::ReleaseTexture(Device, BeamTexture);
 		BeamTexture = grown;
 		BeamMaps = maps;
+		ForgetSunMaps();
 		return true;
+	}
+
+	void Renderer::Impl::ForgetSunMaps() {
+		BeamContent = {};
+		if (Foliage != nullptr) Foliage->ForgetWide();
 	}
 
 	Renderer::Impl::NamedTexture Renderer::Impl::ShadowMaps::Ensure(

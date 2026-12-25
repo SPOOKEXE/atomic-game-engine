@@ -30,6 +30,7 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -460,6 +461,14 @@ namespace engine::render {
 	// is then about one, so a tree or a house still has a shape. A world that is not
 	// wider than twice this has texels as fine in its far map, and no middle one.
 	constexpr float SUN_MIDDLE_REACH = 1000.0f;
+	// The steps in which what those maps show follows the eye, in metres, so that they can
+	// be kept while it walks about. Far less than the band in which the middle map gives
+	// way to the far one.
+	constexpr float SUN_WIDE_STEP = 8.0f;
+	inline core::Vector3 SunWideStand(const core::Vector3 &eye) {
+		const auto step = [](float metres) { return std::round(metres / SUN_WIDE_STEP) * SUN_WIDE_STEP; };
+		return {step(eye.X), step(eye.Y), step(eye.Z)};
+	}
 
 	// The shadow atlas block every lit pass binds. Authored shaders declare this
 	// layout, so the portal fields remain: `Light`, `Back`, `Plane`, `Region`

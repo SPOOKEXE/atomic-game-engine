@@ -181,6 +181,10 @@ namespace engine::render {
 			const RendererAccess::Impl &state, const View &view, const scene::DrawInstance &row, float focal
 		) const;
 
+		const ImpostorAtlas &ShadowAtlas(uint32_t look) const {
+			return *Looks[look].Atlas;
+		}
+
 		// Sends the parts of every map. Outside any pass.
 		bool SendShadows(
 			RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, std::span<const ShadowRow> rows

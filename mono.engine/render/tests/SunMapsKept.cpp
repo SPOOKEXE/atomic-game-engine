@@ -1,0 +1,334 @@
+// The sun's wide maps are kept from frame to frame while nothing in them changes. Here
+// everything that may change does: the map it is in is drawn again in that very frame, the
+// other one is not, and the picture is the one that maps drawn from scratch show.
+
+#include "RendererAccess.hpp"
+#include "StageFixture.hpp"
+#include "foliage/FoliageDevice.hpp"
+#include "foliage/FoliageShapes.hpp"
+#include "terrain/GroundWorld.hpp"
+
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
+#include <engine/render/pipeline/PipelineRecords.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <functional>
+#include <ostream>
+#include <utility>
+#include <vector>
+
+using namespace engine;
+using namespace engine::render;
+
+TEST_SUITE_ID("engine.render.sunmapskept")
+TEST_DEPENDS("engine.render.suncasters")
+
+namespace {
+	// The wide maps some frames drew.
+	struct Drawn {
+		size_t Far = 0, Middle = 0;
+		bool operator==(const Drawn &) const = default;
+	};
+	std::ostream &operator<<(std::ostream &out, const Drawn &drawn) {
+		return out << "far " << drawn.Far << ", middle " << drawn.Middle;
+	}
+
+	Drawn DrawnBy(Renderer &renderer, const std::function<void()> &frames) {
+		AskRenderHooks(renderer, core::HookConsumer::Host, core::HookMask(core::HookFamily::Render));
+		const uint64_t before = LatestRenderRecord(renderer);
+		frames();
+		Drawn drawn;
+		for (const RenderNodeRecord &node : RenderNodeRecords(renderer, before)) {
+			if (node.Boundary != RenderBoundary::Pass) continue;
+			drawn.Far += node.Name == core::Name("shadow.far");
+			drawn.Middle += node.Name == core::Name("shadow.middle");
+		}
+		return drawn;
+	}
+
+	// Two boxes, or one with a step in it, of the same size on every side and too light for a
+	// coarse copy.
+	assets::MeshData House(bool stepped) {
+		test::FoliageShape shape;
+		const test::FoliageShape::Colour wall{0.8f, 0.8f, 0.8f};
+		shape.Box({-1.0f, 0.0f, -1.0f}, {1.0f, stepped ? 0.4f : 1.0f, 1.0f}, wall);
+		shape.Box({-1.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 1.0f}, wall);
+		return shape.Finish().Mesh;
+	}
+
+	// A wide land under a slanting sun, whose far map is too coarse for a house.
+	struct WideStage : test::Stage {
+		enum Thing : size_t { FLOOR, POST, HOUSE, TOWER };
+
+		WideStage() : Stage(480, 270) {
+			Use(test::Raster());
+			// In the middle of a step on every axis.
+			View.CameraFrame = core::CFrame::LookAt({0.0f, 128.0f, 504.0f}, {0.0f, 0.0f, 60.0f});
+			View.Camera.FarPlane = 6000.0f;
+			View.Camera.FieldOfViewRadians = 0.6f;
+			View.Lighting.Direct = {1.6f, 1.5f, 1.3f};
+			View.Lighting.Direction = core::Vector3{0.62f, -0.55f, -0.35f}.Unit();
+			View.Lighting.Ambient = View.Lighting.OutdoorAmbient = {0.2f, 0.22f, 0.26f};
+			REQUIRE(Fixture.Render.AddMesh(core::Name("kept.house"), House(false)));
+			Put({0.0f, -0.5f, 0.0f}, {3000.0f, 0.5f, 3000.0f});
+			// Wider than a texel of the middle map, and less than one of the far map.
+			Put({0.0f, 1.0f, 100.0f}, {0.7f, 1.0f, 0.7f});
+			Put({60.0f, 12.0f, 140.0f}, {9.0f, 12.0f, 7.0f}).Mesh = core::Name("kept.house");
+			// Past the middle map.
+			Put({700.0f, 60.0f, -2200.0f}, {60.0f, 60.0f, 60.0f});
+		}
+
+		scene::DrawInstance &Put(core::Vector3 at, core::Vector3 half) {
+			scene::DrawInstance row;
+			row.Source = Rows.size() + 1;
+			row.Texture = core::Name("stage.white");
+			row.Frame.Position = at;
+			row.HalfExtent = half;
+			row.Tint = {0.7f, 0.7f, 0.6f};
+			row.SpecularFactor = 0.0f;
+			row.LodImpostorDistance = -1.0f;
+			return Rows.emplace_back(row);
+		}
+
+		Drawn Frames(int count) {
+			return DrawnBy(Fixture.Render, [&] {
+				for (int frame = 0; frame < count; ++frame)
+					REQUIRE(Draw().Submitted);
+			});
+		}
+
+		// How far the picture is from one whose maps are drawn from scratch.
+		float Stale() {
+			for (int frame = 0; frame < 2; ++frame)
+				Draw();
+			const test::HdrImage kept = Capture("image-export");
+			RendererAccess::State(Fixture.Render)->ForgetSunMaps();
+			for (int frame = 0; frame < 2; ++frame)
+				Draw();
+			return test::DisplayError(kept, Capture("image-export"));
+		}
+	};
+}
+
+TEST_CASE("a wide map of the sun is drawn again only for what changes in it", "[render][shadow][gpu]") {
+	WideStage stage;
+	stage.Frames(4);
+	const auto &state = RendererAccess::State(stage.Fixture.Render);
+	REQUIRE(state->Beams.SunCascade.z == 1.0f);
+
+	struct Change {
+		const char *Says;
+		std::function<void()> Make;
+		Drawn Draws;
+	};
+	auto &rows = stage.Rows;
+	const std::vector<Change> changes{
+		{"nothing", [] {}, {0, 0}},
+		{"the camera turns",
+		 [&] { stage.View.CameraFrame = stage.View.CameraFrame * core::CFrame::Angles(0.0f, -0.05f, 0.0f); },
+		 {0, 0}},
+		{"it takes a step", [&] { stage.View.CameraFrame.Position.X += 0.7f; }, {0, 0}},
+		{"it walks on", [&] { stage.View.CameraFrame.Position.X += 9.0f; }, {0, 1}},
+		{"a house gets other paint", [&] { rows[WideStage::HOUSE].Tint = {0.9f, 0.3f, 0.2f}; }, {0, 0}},
+		{"a post moves", [&] { rows[WideStage::POST].Frame.Position.X += 3.0f; }, {0, 1}},
+		{"a tower far off moves", [&] { rows[WideStage::TOWER].Frame.Position.X -= 200.0f; }, {1, 0}},
+		{"a house grows", [&] { rows[WideStage::HOUSE].HalfExtent.X = 14.0f; }, {1, 1}},
+		{"a house turns",
+		 [&] {
+			 rows[WideStage::HOUSE].Frame =
+				 rows[WideStage::HOUSE].Frame * core::CFrame::Angles(0.0f, 0.7f, 0.0f);
+		 },
+		 {1, 1}},
+		{"its mesh is another",
+		 [&] { REQUIRE(stage.Fixture.Render.AddMesh(core::Name("kept.house"), House(true))); },
+		 {1, 1}},
+		{"it casts no shadow any more", [&] { rows[WideStage::HOUSE].CastShadow = false; }, {1, 1}},
+		{"it does again", [&] { rows[WideStage::HOUSE].CastShadow = true; }, {1, 1}},
+		{"a second one is built", [&] { stage.Put({-80.0f, 12.0f, 160.0f}, {9.0f, 12.0f, 7.0f}); }, {1, 1}},
+		{"it is gone", [&] { rows.pop_back(); }, {1, 1}},
+		{"the sun turns",
+		 [&] { stage.View.Lighting.Direction = core::Vector3{0.60f, -0.57f, -0.35f}.Unit(); },
+		 {1, 1}},
+	};
+	for (const Change &change : changes) {
+		INFO(change.Says);
+		change.Make();
+		CHECK(stage.Frames(1) == change.Draws);
+		CHECK(stage.Frames(2) == Drawn{0, 0});
+		CHECK(stage.Stale() < 0.001f);
+		CHECK(stage.Frames(1) == Drawn{0, 0});
+	}
+
+	// The pictures above say nothing if no shadow shows in them.
+	const test::HdrImage with = stage.Capture("image-export");
+	for (scene::DrawInstance &row : rows)
+		row.CastShadow = false;
+	stage.Frames(2);
+	CHECK(test::DisplayError(with, stage.Capture("image-export")) > 0.005f);
+}
+
+// The near map has the shadow of somebody beside the eye. Further off only the middle one does,
+// and it is drawn in every frame, for a pose may change without the row.
+TEST_CASE("somebody who walks beside the eye leaves the sun's wide maps alone", "[render][shadow][gpu]") {
+	WideStage stage;
+	assets::MeshData bent = House(true);
+	bent.JointCount = 1;
+	for (assets::MeshVertex &vertex : bent.Vertices)
+		vertex.Weights[0] = 65535;
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("kept.walker"), bent));
+	stage.View.CameraFrame = core::CFrame::LookAt({0.0f, 8.0f, 504.0f}, {0.0f, 0.0f, 460.0f});
+	scene::DrawInstance &walker = stage.Put({0.0f, 1.2f, 470.0f}, {0.7f, 1.2f, 0.7f});
+	walker.Mesh = core::Name("kept.walker");
+	walker.SkinCount = 1;
+	std::array<core::CFrame, 1> pose;
+	stage.View.JointFrames = pose;
+	const auto walk = [&] {
+		pose[0].Position.X += 0.05f;
+		return stage.Frames(1);
+	};
+	stage.Frames(4);
+	REQUIRE(RendererAccess::State(stage.Fixture.Render)->Beams.SunCascade.z == 1.0f);
+	CHECK(walk() == Drawn{0, 0});
+	CHECK(walk() == Drawn{0, 0});
+	stage.Rows.back().Frame.Position.Z = 300.0f;
+	CHECK(walk() == Drawn{0, 1});
+	CHECK(walk() == Drawn{0, 1});
+	// Gone from there, and with it its shadow.
+	stage.Rows.back().Frame.Position.Z = 470.0f;
+	CHECK(walk() == Drawn{0, 1});
+	CHECK(walk() == Drawn{0, 0});
+	CHECK(stage.Stale() < 0.001f);
+}
+
+// Plants stand still in the wide maps, so wind is no change. Growing and going is.
+TEST_CASE("the sun's wide maps keep a wood in the wind until it changes", "[render][shadow][foliage][gpu]") {
+	WideStage stage;
+	scene::RegisterSceneClasses();
+	ecs::Store store("sun-maps-kept");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Wood");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity oak = store.CreateInstance(scene::FoliageSpeciesClass(), "Oak");
+	store.SetParent(oak, field);
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("kept.oak"), test::FoliageTreeShape(24).Mesh));
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(oak);
+	look.Meshes[0] = core::Name("kept.oak");
+	look.AlphaCutoff = 0.0f;
+	look.ImpostorDistance = -1.0f;
+	look.WindStrength = 0.5f;
+	const auto rowOf = [](float z) {
+		std::vector<scene::FoliageInstance> trees;
+		for (float x = -90.0f; x <= 90.0f; x += 12.0f) {
+			core::CFrame at;
+			at.Position = {x, 0.0f, z};
+			trees.push_back(scene::MakeFoliageInstance(at, 1.6f, {1.0f, 1.0f, 1.0f}, 1.0f, 0.3f));
+		}
+		return trees;
+	};
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Oak"), rowOf(200.0f)));
+	std::vector<FoliageFieldView> fields;
+	double seconds = 0.0;
+	stage.View.Wind = core::Vector3{6.0f, 0.0f, 1.0f};
+	const auto frames = [&](int count) {
+		CollectFoliage(store, fields);
+		stage.View.Foliage = fields;
+		Drawn drawn;
+		for (int frame = 0; frame < count; ++frame) {
+			stage.Fixture.Render.SetAnimationTime(seconds += 1.0 / 30.0);
+			const Drawn one = stage.Frames(1);
+			drawn.Far += one.Far, drawn.Middle += one.Middle;
+		}
+		return drawn;
+	};
+	frames(4);
+	const auto &plants = RendererAccess::State(stage.Fixture.Render)->Foliage;
+	REQUIRE(plants != nullptr);
+	for (const FoliageEye eye : {FoliageEye::SunMiddle, FoliageEye::SunFar}) {
+		CHECK(plants->Counts().Candidates[size_t(eye)] == 16);
+		CHECK(plants->Draws(eye));
+	}
+	CHECK(frames(10) == Drawn{0, 0});
+	CHECK(stage.Stale() < 0.001f);
+	const auto changed = [&](const char *says) {
+		INFO(says);
+		CHECK(frames(1) == Drawn{1, 1});
+		CHECK(frames(3) == Drawn{0, 0});
+		CHECK(stage.Stale() < 0.001f);
+	};
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Oak"), rowOf(260.0f)));
+	changed("a second row grows");
+	REQUIRE(scene::EraseFoliage(store, field, {0.0f, 0.0f, 200.0f}, 30.0f) > 0);
+	changed("a clearing is cut");
+	store.Set(field, scene::Transform{.Frame = core::CFrame({20.0f, 0.0f, 0.0f})});
+	changed("the field moves");
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("kept.oak"), test::FoliageTreeShape(40).Mesh));
+	changed("its mesh is another");
+	// A part that moves has the map drawn, and the plants in it with what the device kept.
+	stage.Rows[WideStage::HOUSE].Frame.Position.X += 20.0f;
+	changed("a house beside it moves");
+	const test::HdrImage with = stage.Capture("image-export");
+	store.GetMutable<scene::FoliageSpecies>(oak)->CastShadow = false;
+	changed("it casts no shadow any more");
+	CHECK(test::DisplayError(with, stage.Capture("image-export")) > 0.001f);
+}
+
+TEST_CASE("the sun's wide maps keep the ground until it is another", "[render][shadow][terrain][gpu]") {
+	test::GroundWorld world(480, 270);
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 8000.0f;
+	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
+	world.Seen.Camera.FarPlane = 8000.0f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 400.0f, 904.0f}, {0.0f, 0.0f, 0.0f});
+	auto &renderer = world.Device.Render;
+	const auto frames = [&](int count) {
+		return DrawnBy(renderer, [&] {
+			for (int frame = 0; frame < count; ++frame)
+				world.Frame();
+		});
+	};
+	const auto stale = [&] {
+		const std::vector<uint8_t> kept = world.Take("sun-kept.bmp");
+		RendererAccess::State(renderer)->ForgetSunMaps();
+		const std::vector<uint8_t> fresh = world.Take("sun-fresh.bmp");
+		REQUIRE(kept.size() == fresh.size());
+		size_t apart = 0;
+		for (size_t at = 0; at < kept.size(); ++at)
+			apart += kept[at] != fresh[at];
+		return apart;
+	};
+	world.Settle();
+	REQUIRE(RendererAccess::State(renderer)->Beams.SunCascade.z == 1.0f);
+	frames(2);
+	CHECK(frames(4) == Drawn{0, 0});
+
+	const std::vector<uint8_t> flat = world.Take("sun-flat.bmp");
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store,
+			{.Shape = scene::TerrainBrushShape::Box, .Centre = {0.0, 60.0, 0.0}, .Extent = {110, 120, 110}}
+		)
+	);
+	const Drawn raised = DrawnBy(renderer, [&] { world.Settle(); });
+	CHECK(raised.Far > 0);
+	CHECK(raised.Middle > 0);
+	frames(2);
+	CHECK(frames(4) == Drawn{0, 0});
+	CHECK(stale() == 0);
+	CHECK((world.Take("sun-raised.bmp") != flat));
+
+	// Other chunks come in, and some of the old ones in another size.
+	world.Seen.CameraFrame.Position.X += 800.0f;
+	const Drawn walked = DrawnBy(renderer, [&] { world.Settle(); });
+	CHECK(walked.Far > 0);
+	CHECK(walked.Middle > 0);
+	frames(2);
+	CHECK(frames(4) == Drawn{0, 0});
+	CHECK(stale() == 0);
+}

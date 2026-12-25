@@ -214,6 +214,16 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   a scene row, copy into `SceneInstanceRows` as `OrderWorldRows` does, never
   write through the borrowed rows.
 
+## The sun's wide maps
+
+- The far and the middle map stay in `BeamTexture` from frame to frame, and
+  `RecordWideSunMaps` draws one only when `WideSunContent` differs from `BeamContent`. What
+  changes a picture in them has to change that number: `SunCasters::Content` for parts,
+  `FoliageDevice::Content` for plants, `TerrainDevice::Content` for the ground. A new kind of
+  caster adds its own, or answers zero, which draws the map every time.
+- `ForgetSunMaps` after anything that leaves the texture or the plants' tables unlike what
+  was recorded, such as a command buffer that never ran.
+
 ## Foliage
 
 - Plants of a `FoliageField` are not draw instances. `CollectFoliage` hands the

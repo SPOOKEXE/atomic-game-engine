@@ -490,6 +490,12 @@ namespace engine::render {
 		bool RecordNodeImpostors(const graph::RunContext &context);
 		// Whether that node has nothing to draw and nothing to bake.
 		bool ImpostorsIdle() const;
+		// What one of the sun's wide maps would be drawn from, or zero while something in it
+		// may change by itself, so that it is drawn in every frame.
+		uint64_t WideSunContent(SunMap map, const SunCasters *casters) const;
+		// The sun's far map and its middle one, if the view has it. One that holds what it
+		// would be drawn from already is kept.
+		bool RecordWideSunMaps(const graph::RunContext &context, SunCasters *casters);
 		// One of the sun's wide maps, into its place in the atlas.
 		// @param clear Whether to clear the atlas, all of it, first.
 		// @param casters What it draws, or null for every caster as its mesh.

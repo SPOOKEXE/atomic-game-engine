@@ -70,8 +70,11 @@ TEST_CASE("the sun's far map draws only what it can show", "[render][shadow][gpu
 	// Two shots of each, the second with everything of the frames before it settled.
 	const auto shoot = [&](float texels, uint32_t &calls) {
 		casters->FarTexels = texels;
-		for (int frame = 0; frame < 3; ++frame)
+		for (int frame = 0; frame < 3; ++frame) {
+			// A kept map takes no draws, and these are to be counted.
+			RendererAccess::State(stage.Fixture.Render)->ForgetSunMaps();
 			calls = stage.Draw().DrawCalls;
+		}
 		return stage.Capture("image-export");
 	};
 	uint32_t wholeCalls = 0, calls = 0;

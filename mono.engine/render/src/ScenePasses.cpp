@@ -155,6 +155,7 @@ namespace engine::render {
 				State->ClearSubmittedGraphHistoryWrites();
 			}
 			State->CompleteResidentUploads(submitted);
+			if (!submitted) State->ForgetSunMaps();
 			// The submission has no fence here; retain these reservations until teardown.
 			State->QuarantineSpatialDepths();
 			State->DropDownloads();

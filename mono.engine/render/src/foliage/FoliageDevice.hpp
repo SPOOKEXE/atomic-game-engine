@@ -10,9 +10,10 @@
 //   arguments  gives each draw the count of its bucket
 //   draw       one indirect draw a material run, in the foliage and shadow nodes
 //
-// A view's own eyes are the camera and the sun's two maps. The pictures inside it,
-// mirrors and doorways, are eyes too: their node asks for them just before it
-// draws them, in tables of their own. An eye's buckets are sized on the CPU from
+// A view's own eyes are the camera and the sun's maps. The two wide ones among those have
+// tables of their own, which stay on the device while nothing in them changes. The pictures
+// inside the view, mirrors and doorways, are eyes too: their node asks for them just before
+// it draws them, again in tables of their own. An eye's buckets are sized on the CPU from
 // the levels a batch's box can reach, so the device never runs out and never
 // reads a count back.
 
@@ -66,6 +67,7 @@ namespace engine::render {
 	struct FoliageBatchRow {
 		glm::vec4 Position{0.0f};
 		glm::vec4 Rotation{0.0f, 0.0f, 0.0f, 1.0f};
+		// First plant, count, species, and `Run::Serial`, which no shader reads.
 		std::array<uint32_t, 4> Range{};
 	};
 	static_assert(sizeof(FoliageBatchRow) == 48);
@@ -282,7 +284,18 @@ namespace engine::render {
 
 		// Whether an eye has anything to draw.
 		bool Draws(FoliageEye eye) const {
-			return !Own.Eyes.empty() && !Own.Eyes[size_t(eye)].Draws.empty();
+			const Tables &tables = TablesOf(eye);
+			return !tables.Eyes.empty() && !tables.Eyes[size_t(eye)].Draws.empty();
+		}
+
+		// Tells what one of the sun's wide maps gets drawn from another, or zero without
+		// any. Plants stand still in those maps, so wind and feet do not count.
+		uint64_t Content(FoliageEye eye) const {
+			return Draws(eye) ? Wide.Eyes[size_t(eye)].Content : 0;
+		}
+		// Draws the wide maps' plants from scratch, for a command buffer that never ran.
+		void ForgetWide() {
+			Wide.Sent = 0;
 		}
 
 		// Whether a picture has.
@@ -357,7 +370,7 @@ namespace engine::render {
 		// The draws the device wrote for an eye of the last prepared view, as
 		// `SDL_GPUIndexedIndirectDrawCommand`, and how many. For tests.
 		std::pair<SDL_GPUBuffer *, uint32_t> DrawsOf(FoliageEye eye) const {
-			const Eye &own = Own.Eyes[size_t(eye)];
+			const Eye &own = TablesOf(eye).Eyes[size_t(eye)];
 			return {own.Arguments.Handle, uint32_t(own.Draws.size())};
 		}
 		// The same for one of the pictures last prepared.
@@ -391,6 +404,8 @@ namespace engine::render {
 			uint32_t First = 0;
 			uint32_t Count = 0;
 			uint32_t References = 0;
+			// Another for every run, since the next one may lie in the same place.
+			uint32_t Serial = 0;
 			// Held until they are uploaded.
 			std::shared_ptr<const std::vector<scene::FoliageInstance>> Waiting;
 		};
@@ -440,6 +455,8 @@ namespace engine::render {
 			// How far it leans and shakes at scale one, and how far its top goes when
 			// a character pushes it over.
 			glm::vec3 Sway{0.0f};
+			// `ContentHash` of its shape and its holes. For the sun's maps alone.
+			uint64_t Content = 0;
 		};
 
 		struct Eye {
@@ -452,6 +469,8 @@ namespace engine::render {
 			// Plants the device culls for it.
 			uint32_t Candidates = 0;
 			glm::mat4 ViewProjection{1.0f};
+			// See `FoliageDevice::Content`.
+			uint64_t Content = 0;
 		};
 
 		// What some eyes that are drawn together share.
@@ -464,6 +483,8 @@ namespace engine::render {
 			// Never fewer than were asked for, so their buffers are kept.
 			std::vector<Eye> Eyes;
 			uint32_t BucketCount = 0;
+			// Of the wide maps' tables: what the device holds of them, or zero.
+			uint64_t Sent = 0;
 
 			void Clear(size_t eyes);
 		};
@@ -558,11 +579,23 @@ namespace engine::render {
 		);
 		bool Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 		bool Cull(SDL_GPUCommandBuffer *command, std::span<const FoliageLook> looks, Tables &tables);
-		// Everything after `Gather`: the draws, the tables' upload and the cull.
+		// Works out `Content` of the wide maps' eyes.
+		//
+		// @return The same for all that their cull reads.
+		uint64_t ContentOfWide(std::span<const FoliageLook> looks);
+		// Everything after `Gather`: the draws, the tables' upload and the cull. The wide
+		// maps' tables are left as the device has them if nothing in them changed.
 		bool Finish(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			const View &view,
+			std::span<const FoliageLook> looks,
+			Tables &tables
+		);
+		// Uploads the tables and culls.
+		bool SendTables(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
 			std::span<const FoliageLook> looks,
 			Tables &tables
 		);
@@ -624,8 +657,12 @@ namespace engine::render {
 		SDL_GPUComputePipeline *CrownCopy = nullptr;
 		bool CrownsTried = false;
 
-		// The view's own eyes, and its pictures'.
-		Tables Own, Inner;
+		// The view's own eyes but for the sun's wide maps, those maps', and its pictures'.
+		Tables Own, Wide, Inner;
+		const Tables &TablesOf(FoliageEye eye) const {
+			return eye == FoliageEye::SunMiddle || eye == FoliageEye::SunFar ? Wide : Own;
+		}
+		uint32_t RunsTaken = 0;
 		std::vector<Upload> Uploads;
 		// `Gather`'s, by eye: the planes and the eye in the field's own frame.
 		std::vector<std::array<glm::vec4, 6>> Planes;

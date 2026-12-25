@@ -613,6 +613,7 @@ namespace engine::render {
 			}
 			Render.State->ClearSubmittedGraphHistoryWrites();
 			Render.State->CompleteResidentUploads(submitted);
+			if (!submitted) Render.State->ForgetSunMaps();
 
 			outcome = completed	  ? FrameBatchOutcome::Submitted
 					  : submitted ? FrameBatchOutcome::SubmittedAfterViewFailure
