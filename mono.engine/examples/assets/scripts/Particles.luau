@@ -111,11 +111,16 @@ Block(
 -- One bay per flipbook playback mode, each across a quarter of the camera's
 -- view. The backflip lands where it began, which suits playing it forwards; the
 -- jump reads both ways and in single poses.
--- Foxes rise slowly from a strip so several read side by side. Colours
+-- Foxes rise slowly from a strip so several read side by side. A particle is
+-- placed by the middle of its picture, so they are made `FOX_LIFT` above the
+-- strip and a new fox stands on it with all of its body in sight. Colours
 -- elsewhere in the scene keep clear of the fox's orange and of the magenta a
 -- missing texture draws, which `ParticleFlipbooksRender` counts.
 
 local STAGE_Z = 0
+local FOX_SIZE = 4.25
+-- The feet lie up to 2.06 below the middle of a picture this size.
+local FOX_LIFT = 2.35
 Block("Stage", Vector3.new(76, 1, 10), Vector3.new(0, 0.5, STAGE_Z), Color3.fromRGB(46, 40, 58))
 
 local function FoxBay(
@@ -126,9 +131,9 @@ local function FoxBay(
 	colour: Color3,
 	randomStart: boolean,
 	lifetime: number
-): ParticleEmitter
+): (ParticleEmitter, Part)
 	local x = (index - 2.5) * 18
-	local host = Block(name, Vector3.new(8, 0.25, 0.8), Vector3.new(x, 1.125, STAGE_Z), colour)
+	local strip = Block(name, Vector3.new(8, 0.25, 0.8), Vector3.new(x, 1.125, STAGE_Z), colour)
 
 	local emitter = Instance.new("ParticleEmitter")
 	emitter.Name = name .. "Foxes"
@@ -144,28 +149,35 @@ local function FoxBay(
 	emitter.SpreadAngle = Vector2.new(0, 0)
 	emitter.Acceleration = Vector3.new(0, 0.25, 0)
 	emitter.Orientation = Enum.ParticleOrientation.FacingCamera
-	emitter.Size = NumberSequence.new(4.25)
+	emitter.Size = NumberSequence.new(FOX_SIZE)
 	-- Opaque, so a blank flipbook cell is not mistaken for a faded particle.
 	emitter.Transparency = NumberSequence.new(0)
 	emitter.Color = ColorSequence.new(Color3.new(1, 1, 1))
+	return emitter, strip
+end
+
+-- Makes the foxes of a bay anywhere along its strip, from an unseen part above it.
+local function AlongStrip(emitter: ParticleEmitter, strip: Part)
+	local host = Block("FoxLine", strip.Size, strip.Position + Vector3.new(0, FOX_LIFT, 0), strip.Color)
+	host.Visible = false
+	host.Parent = strip
 	emitter.Parent = host
-	return emitter
 end
 
 -- The OneShot fox hangs off an `Attachment` above its strip, and a broken
 -- attachment resolve shows as foxes at the origin. One flip lasts the whole life,
 -- so two seconds show its 48 frames at the 24 a second they were drawn at.
 do
-	local oneShot = FoxBay(1, "OneShot", BACKFLIP, Enum.ParticleFlipbookMode.OneShot, Color3.fromRGB(70, 110, 200), false, 2)
+	local oneShot, strip = FoxBay(1, "OneShot", BACKFLIP, Enum.ParticleFlipbookMode.OneShot, Color3.fromRGB(70, 110, 200), false, 2)
 	local stage = Instance.new("Attachment")
 	stage.Name = "FoxStage"
-	stage.CFrame = CFrame.new(0, 0.5, 0)
-	stage.Parent = oneShot.Parent
+	stage.CFrame = CFrame.new(0, FOX_LIFT, 0)
+	stage.Parent = strip
 	oneShot.Parent = stage
 end
-FoxBay(2, "Loop", BACKFLIP, Enum.ParticleFlipbookMode.Loop, Color3.fromRGB(46, 158, 242), true, 4)
-FoxBay(3, "PingPong", JUMP, Enum.ParticleFlipbookMode.PingPong, Color3.fromRGB(87, 230, 102), true, 4)
-FoxBay(4, "Random", JUMP, Enum.ParticleFlipbookMode.Random, Color3.fromRGB(150, 110, 235), false, 4)
+AlongStrip(FoxBay(2, "Loop", BACKFLIP, Enum.ParticleFlipbookMode.Loop, Color3.fromRGB(46, 158, 242), true, 4))
+AlongStrip(FoxBay(3, "PingPong", JUMP, Enum.ParticleFlipbookMode.PingPong, Color3.fromRGB(87, 230, 102), true, 4))
+AlongStrip(FoxBay(4, "Random", JUMP, Enum.ParticleFlipbookMode.Random, Color3.fromRGB(150, 110, 235), false, 4))
 
 -- --- the effect stalls -------------------------------------------------------
 --
