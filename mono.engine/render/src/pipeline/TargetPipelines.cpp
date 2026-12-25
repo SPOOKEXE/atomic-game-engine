@@ -4,9 +4,12 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
 #include <array>
+#include <string>
+#include <utility>
 
 namespace engine::render {
 
@@ -54,6 +57,39 @@ namespace engine::render {
 		PipelineRecipe recipe(Retarget(info, formats, targets));
 		SDL_GPUGraphicsPipeline *const built = SDL_CreateGPUGraphicsPipeline(Device, &recipe.Info);
 		return Keep(built, std::move(recipe));
+	}
+
+	TargetPipelines::Wanted::Wanted(
+		TargetPipeline &slot, const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats
+	)
+		: Slot(&slot) {
+		std::array<SDL_GPUColorTargetDescription, MAXIMUM_TARGET_COLOURS> targets;
+		Recipe = PipelineRecipe(Retarget(info, formats != 0 ? formats : TargetFormatsOf(info), targets));
+	}
+
+	bool TargetPipelines::CreateAll(std::vector<Wanted> wanted, bool serial) {
+		std::vector<SDL_GPUGraphicsPipeline *> built(wanted.size());
+		// SDL's error string is per thread.
+		std::vector<std::string> errors(wanted.size());
+		parallel::Jobs::For(
+			serial ? parallel::JobContext::Serial : parallel::JobContext::Threaded,
+			wanted.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index) {
+					built[index] = SDL_CreateGPUGraphicsPipeline(Device, &wanted[index].Recipe.Info);
+					if (built[index] == nullptr) errors[index] = SDL_GetError();
+				}
+			},
+			2
+		);
+		bool all = true;
+		for (size_t index = 0; index < wanted.size(); ++index) {
+			*wanted[index].Slot = Keep(built[index], std::move(wanted[index].Recipe));
+			if (built[index] == nullptr && std::exchange(all, false))
+				SDL_SetError("%s", errors[index].c_str());
+		}
+		return all;
 	}
 
 	PipelineRecipe::PipelineRecipe(const SDL_GPUGraphicsPipelineCreateInfo &info) : Info(info) {

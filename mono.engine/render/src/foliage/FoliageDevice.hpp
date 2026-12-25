@@ -634,11 +634,20 @@ namespace engine::render {
 			const PassAnchor &anchor,
 			bool impostors
 		);
-		// Builds what lights plants where they are drawn, from what draws their surface.
-		void LoadPicture(RendererAccess::Impl &state, SDL_GPUGraphicsPipelineCreateInfo surface);
-		// Builds the impostors' pipelines from the meshes', or leaves them null.
-		void LoadImpostors(
+		// Pipelines that are described first and then built side by side.
+		struct Loading {
+			std::vector<TargetPipelines::Wanted> Pipelines;
+			// Released once they are built.
+			std::vector<SDL_GPUShader *> Shaders;
+		};
+		// Describes what lights plants where they are drawn, from what draws their surface.
+		void DescribePicture(
+			RendererAccess::Impl &state, Loading &loading, SDL_GPUGraphicsPipelineCreateInfo surface
+		);
+		// Describes the impostors' pipelines from the meshes'.
+		void DescribeImpostors(
 			RendererAccess::Impl &state,
+			Loading &loading,
 			SDL_GPUGraphicsPipelineCreateInfo surface,
 			SDL_GPUGraphicsPipelineCreateInfo shadow
 		);
@@ -650,8 +659,7 @@ namespace engine::render {
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr;
 		TargetPipeline Surface, Shadow, Motion, Picture;
-		TargetPipeline ImpostorSurface, ImpostorShadow, ImpostorMotion, ImpostorPicture;
-		SDL_GPUGraphicsPipeline *ImpostorBake = nullptr;
+		TargetPipeline ImpostorSurface, ImpostorShadow, ImpostorMotion, ImpostorPicture, ImpostorBake;
 		// The six vertices of an impostor's square, counted off.
 		Buffer Square;
 		bool SquareSent = false;

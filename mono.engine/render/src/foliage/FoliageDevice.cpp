@@ -253,7 +253,8 @@ namespace engine::render {
 		info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
 		info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
 		info.target_info.depth_stencil_format = state.DepthFormat;
-		Surface = state.Graphics.Create(info);
+		Loading loading;
+		loading.Pipelines.emplace_back(Surface, info);
 
 		SDL_GPUGraphicsPipelineCreateInfo shadow = info;
 		shadow.vertex_shader = ShadowVertex;
@@ -264,48 +265,59 @@ namespace engine::render {
 		shadow.target_info.color_target_descriptions = nullptr;
 		shadow.target_info.num_color_targets = 0;
 		shadow.target_info.depth_stencil_format = state.ShadowFormat;
-		Shadow = state.Graphics.Create(shadow, PackDepthFormat(state.ShadowFormat));
-
-		LoadImpostors(state, info, shadow);
-
-		LoadPicture(state, info);
+		loading.Pipelines.emplace_back(Shadow, shadow, PackDepthFormat(state.ShadowFormat));
+		DescribeImpostors(state, loading, info, shadow);
+		DescribePicture(state, loading, info);
+		{
+			ENGINE_PROFILE_CAT("foliage pipelines", core::ProfileCategory::Render);
+			// A slot left out had no shader, one refused has the device's reason.
+			(void)state.Graphics.CreateAll(
+				std::move(loading.Pipelines), state.Binary.Form == resources::ShaderForm::Msl
+			);
+		}
+		for (SDL_GPUShader *const shader : loading.Shaders)
+			state.Graphics.ReleaseShader(shader);
 		Ready = Surface != nullptr && Shadow != nullptr;
 		if (!Ready) ENGINE_WARN("foliage: a pipeline was refused: {}", SDL_GetError());
+		if (ImpostorBake == nullptr || ImpostorSurface == nullptr || ImpostorShadow == nullptr)
+			ENGINE_WARN("foliage: far plants keep their coarsest mesh: {}", SDL_GetError());
+		if (Picture == nullptr)
+			ENGINE_WARN("foliage: mirrors and doorways show no plants: {}", SDL_GetError());
+		if (ImpostorPicture == nullptr)
+			ENGINE_WARN("foliage: far plants keep their mesh in mirrors and doorways: {}", SDL_GetError());
 		return Ready;
 	}
 
-	void FoliageDevice::LoadPicture(RendererAccess::Impl &state, SDL_GPUGraphicsPipelineCreateInfo surface) {
+	void FoliageDevice::DescribePicture(
+		RendererAccess::Impl &state, Loading &loading, SDL_GPUGraphicsPipelineCreateInfo surface
+	) {
 		SDL_GPUColorTargetDescription light{};
 		light.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 		surface.target_info.color_target_descriptions = &light;
 		surface.target_info.num_color_targets = 1;
-		const auto build =
-			[&](const char *vertexName, uint32_t blocks, const char *fragmentName, uint32_t images) {
-				SDL_GPUShader *const vertex =
-					state.LoadShader(vertexName, SDL_GPU_SHADERSTAGE_VERTEX, 0, blocks, 5);
-				SDL_GPUShader *const fragment =
-					state.LoadShader(fragmentName, SDL_GPU_SHADERSTAGE_FRAGMENT, images, 4, 1);
-				TargetPipeline made;
-				if (vertex != nullptr && fragment != nullptr) {
-					surface.vertex_shader = vertex;
-					surface.fragment_shader = fragment;
-					made = state.Graphics.Create(surface);
-				}
-				state.Graphics.ReleaseShader(vertex);
-				state.Graphics.ReleaseShader(fragment);
-				return made;
-			};
-		Picture = build("foliage-forward.vert", 1, "foliage-forward.frag", 4);
-		if (Picture == nullptr)
-			ENGINE_WARN("foliage: mirrors and doorways show no plants: {}", SDL_GetError());
+		const auto describe = [&](TargetPipeline &slot,
+								  const char *vertexName,
+								  uint32_t blocks,
+								  const char *fragmentName,
+								  uint32_t images) {
+			SDL_GPUShader *const vertex =
+				state.LoadShader(vertexName, SDL_GPU_SHADERSTAGE_VERTEX, 0, blocks, 5);
+			SDL_GPUShader *const fragment =
+				state.LoadShader(fragmentName, SDL_GPU_SHADERSTAGE_FRAGMENT, images, 4, 1);
+			loading.Shaders.insert(loading.Shaders.end(), {vertex, fragment});
+			if (vertex == nullptr || fragment == nullptr) return;
+			surface.vertex_shader = vertex;
+			surface.fragment_shader = fragment;
+			loading.Pipelines.emplace_back(slot, surface);
+		};
+		describe(Picture, "foliage-forward.vert", 1, "foliage-forward.frag", 4);
 		surface.vertex_input_state = {};
-		ImpostorPicture = build("foliage-impostor.vert", 2, "foliage-impostor-forward.frag", 6);
-		if (ImpostorPicture == nullptr)
-			ENGINE_WARN("foliage: far plants keep their mesh in mirrors and doorways: {}", SDL_GetError());
+		describe(ImpostorPicture, "foliage-impostor.vert", 2, "foliage-impostor-forward.frag", 6);
 	}
 
-	void FoliageDevice::LoadImpostors(
+	void FoliageDevice::DescribeImpostors(
 		RendererAccess::Impl &state,
+		Loading &loading,
 		SDL_GPUGraphicsPipelineCreateInfo surface,
 		SDL_GPUGraphicsPipelineCreateInfo shadow
 	) {
@@ -324,10 +336,8 @@ namespace engine::render {
 			info.fragment_shader = bakeFragment;
 			info.target_info.color_target_descriptions = images.data();
 			info.target_info.num_color_targets = Uint32(images.size());
-			ImpostorBake = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
+			loading.Pipelines.emplace_back(ImpostorBake, info);
 		}
-		state.Graphics.ReleaseShader(bakeVertex);
-		state.Graphics.ReleaseShader(bakeFragment);
 
 		// The square's corners come from their number, so it binds no vertices.
 		SDL_GPUShader *const vertex =
@@ -343,13 +353,12 @@ namespace engine::render {
 			}
 			surface.fragment_shader = fragment;
 			shadow.fragment_shader = shadowFragment;
-			ImpostorSurface = state.Graphics.Create(surface);
-			ImpostorShadow = state.Graphics.Create(shadow, PackDepthFormat(state.ShadowFormat));
+			loading.Pipelines.emplace_back(ImpostorSurface, surface);
+			loading.Pipelines.emplace_back(ImpostorShadow, shadow, PackDepthFormat(state.ShadowFormat));
 		}
-		for (SDL_GPUShader *const shader : {vertex, fragment, shadowFragment})
-			state.Graphics.ReleaseShader(shader);
-		if (ImpostorBake == nullptr || ImpostorSurface == nullptr || ImpostorShadow == nullptr)
-			ENGINE_WARN("foliage: far plants keep their coarsest mesh: {}", SDL_GetError());
+		loading.Shaders.insert(
+			loading.Shaders.end(), {bakeVertex, bakeFragment, vertex, fragment, shadowFragment}
+		);
 	}
 
 	bool FoliageDevice::Reserve(
@@ -1901,8 +1910,6 @@ namespace engine::render {
 		release(Square);
 		SquareSent = false;
 		ReleaseCrowns(device);
-		if (ImpostorBake != nullptr)
-			SDL_ReleaseGPUGraphicsPipeline(device, std::exchange(ImpostorBake, nullptr));
 		for (Tables *tables : {&Own, &Wide, &Inner}) {
 			tables->Sent = tables->FiledFrom = 0;
 			release(tables->Batches);

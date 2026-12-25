@@ -112,6 +112,24 @@ namespace engine::render {
 		// ones `info` states, so a pipeline made on demand is built once.
 		TargetPipeline Create(const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats);
 
+		// One pipeline of several that are built together, see `CreateAll`.
+		struct Wanted {
+			// @param formats As for `Create`; none are the ones `info` states.
+			Wanted(
+				TargetPipeline &slot, const SDL_GPUGraphicsPipelineCreateInfo &info, TargetFormats formats = 0
+			);
+
+			TargetPipeline *Slot = nullptr;
+			PipelineRecipe Recipe;
+		};
+
+		// `Create` for each of `wanted`, side by side on the job pool, for a frame that
+		// brings several: it waits for the slowest instead of for all in turn.
+		//
+		// @param serial Whether this thread builds them alone, as a Metal device needs.
+		// @return `false` when one was refused, whose slot is null, with `SDL_GetError` set.
+		bool CreateAll(std::vector<Wanted> wanted, bool serial);
+
 		// Keeps a pipeline that was built from `recipe` elsewhere.
 		TargetPipeline Keep(SDL_GPUGraphicsPipeline *built, PipelineRecipe &&recipe);
 
