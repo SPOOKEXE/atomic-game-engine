@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.water-upscale")
@@ -29,9 +30,11 @@ namespace {
 	using namespace engine::render;
 	using namespace engine::render::test;
 
-	constexpr uint32_t WIDTH = 1280, HEIGHT = 720;
-	// Frames the history gets before anything is measured.
-	constexpr int SETTLE = 40;
+	// As fine as a picture of 1280 by 720, of which this is the middle.
+	constexpr uint32_t WIDTH = 360, HEIGHT = 720;
+	// The frame of the sea every look ends at. Its waves count for more than the mark does, so
+	// two looks are only to be compared at one moment of it.
+	constexpr int END = 40;
 
 	// The luma a screen shows less that of the pixels round it: only what is finer than
 	// about four pixels is left. Rows under the horizon alone.
@@ -63,32 +66,24 @@ namespace {
 	}
 
 	struct Lake {
+		// Past those of the small pictures.
+		static constexpr size_t LARGE_SLOT = 20;
+
 		Stage Shown{WIDTH, HEIGHT};
 		ecs::Store Store{"water-upscale"};
 		ecs::Entity Body;
 		uint32_t Ticks = 0;
 		double Seconds = 0.0;
 
-		// @param wind  Metres a second.
-		// @param swell Kilometres of open water it blew over, or 0 for ripples alone.
-		Lake(float wind, float swell) {
+		// @param side  Metres of the lake each way. One of 16 has a quarter of the triangles.
+		Lake(float wind, float swell, float side = 800.0f) {
 			scene::RegisterSceneClasses();
 			water::RegisterWaterTypes();
 			Body = Store.CreateInstance(scene::WaterBodyClass(), "Lake");
 			auto *body = Store.GetMutable<scene::WaterBody>(Body);
 			body->Shape = scene::WaterShape::Rectangle;
-			body->Size = {800, 20, 800};
-			auto *waves = Store.GetMutable<scene::WaterWaves>(Body);
-			waves->Model = scene::WaterWaveModel::WindSea;
-			waves->WindSpeed = wind;
-			if (swell > 0.0f) {
-				waves->Fetch = swell;
-				waves->Length = 12;
-				waves->Count = 16;
-			} else {
-				waves->Fetch = 0.01f;
-				waves->Length = 2000;
-			}
+			body->Size = {side, 20, side};
+			Blow(wind, swell);
 			REQUIRE(Store.SetParent(Body, scene::InstallServices(Store)));
 			View &view = Shown.View;
 			view.CameraFrame = core::CFrame::LookAt({0, 2.5f, 0}, {0, 0.6f, -10});
@@ -97,6 +92,26 @@ namespace {
 			view.Lighting.Direct = {1.6f, 1.5f, 1.3f};
 			view.Lighting.Direction = core::Vector3{0.4f, -0.6f, 0.7f}.Unit();
 			view.Lighting.Ambient = view.Lighting.OutdoorAmbient = {0.25f, 0.27f, 0.3f};
+		}
+
+		// @param wind  Metres a second.
+		// @param swell Kilometres of open water it blew over, or 0 for ripples alone.
+		void Blow(float wind, float swell) {
+			scene::WaterWaves waves;
+			waves.Model = scene::WaterWaveModel::WindSea;
+			waves.WindSpeed = wind;
+			waves.Fetch = swell > 0.0f ? swell : 0.01f;
+			waves.Length = swell > 0.0f ? 12.0f : 2000.0f;
+			if (swell > 0.0f) waves.Count = 16;
+			Store.Set(Body, waves);
+		}
+
+		// Turns the clock to `frame`, so that the next step is the one after it.
+		void Turn(int frame) {
+			auto &time = *Store.ResourceMutable<ecs::WorldTime>();
+			time.Tick = uint64_t(frame);
+			time.Elapsed = frame / 60.0;
+			Ticks = 0;
 		}
 
 		// Moves the water on by one frame of 60 in a second, or leaves it as it is.
@@ -111,11 +126,11 @@ namespace {
 
 		// The same moment drawn at the full size.
 		HdrImage Large() {
-			Shown.View.Slot += 7;
+			const auto slot = std::exchange(Shown.View.Slot, LARGE_SLOT);
 			Shown.View.Pipeline = core::Name("large");
 			Shown.Use(Raster());
 			const HdrImage large = Shown.Capture("image-export");
-			Shown.View.Slot -= 7;
+			Shown.View.Slot = slot;
 			Shown.View.Pipeline = core::Name("stage");
 			return large;
 		}
@@ -140,21 +155,23 @@ TEST_CASE(
 	"an upscaler keeps the ripples of moving water and is still over still water",
 	"[render][gpu][water][upscale][.]"
 ) {
-	struct Sea {
-		float Wind, Swell;
-	};
-	const Sea sea = GENERATE(Sea{6.0f, 0.0f}, Sea{8.0f, 5.0f});
-	INFO("wind " << sea.Wind << ", swell over " << sea.Swell << " km");
 	struct Seen {
 		// How much of the fine detail of the picture drawn large is there and in its place.
 		double Share = 0.0;
 		// How far it is from that picture, and from itself a frame later.
 		float Error = 0.0f, Flicker = 0.0f;
 	};
+	// The rows looked at see the water up to eight metres off.
+	Lake lake(6.0f, 0.0f, 16.0f);
 	const auto look = [&](const char *method, bool mark, bool moves) {
-		Lake lake(sea.Wind, sea.Swell);
+		// A slot of its own remembers nothing of the look before.
+		++lake.Shown.View.Slot;
 		lake.Shown.Use(Small(method, mark));
-		for (int frame = 0; frame < SETTLE; ++frame) {
+		// FSR 1 has no history, water at rest soon has all of it, and marked water lets go of
+		// it. Without the mark it takes 40 frames to go bad.
+		const int frames = std::string_view(method) == "fsr1" ? 2 : !moves ? 12 : mark ? 16 : END;
+		lake.Turn(END - frames);
+		for (int frame = 0; frame < frames; ++frame) {
 			lake.Step(moves);
 			REQUIRE(lake.Shown.Draw().Submitted);
 		}
@@ -172,26 +189,33 @@ TEST_CASE(
 		}
 		return seen;
 	};
-	const Seen spatial = look("fsr1", true, true);
-	Seen marked[2];
-	for (const char *const method : {"fsr2", "temporal"}) {
-		INFO(method);
-		const Seen plain = look(method, false, true), moving = look(method, true, true);
-		INFO("in place " << spatial.Share << " by fsr1, " << plain.Share << ", marked " << moving.Share);
-		INFO("error " << plain.Error << ", marked " << moving.Error);
-		// A history of water that has moved on is noise: next to none of it is in place.
-		CHECK(moving.Share > 0.7 * spatial.Share);
-		CHECK(moving.Share > 4.0 * plain.Share);
-		CHECK(moving.Error < 0.8f * plain.Error);
-		marked[method[0] == 't'] = moving;
-		const Seen still = look(method, true, false), unmarked = look(method, false, false);
-		INFO("flicker " << unmarked.Flicker << ", marked " << still.Flicker);
-		CHECK(still.Flicker <= unmarked.Flicker);
-		CHECK(still.Flicker < 0.001f);
-		CHECK(still.Share == unmarked.Share);
+	// Ripples alone, and then ripples on a swell. Water at rest is the same to an upscaler
+	// whatever its waves are, so it is looked at once.
+	for (const bool swell : {false, true}) {
+		INFO((swell ? "a swell" : "ripples alone"));
+		if (swell) lake.Blow(8.0f, 5.0f);
+		const Seen spatial = look("fsr1", true, true);
+		Seen marked[2];
+		for (const char *const method : {"fsr2", "temporal"}) {
+			INFO(method);
+			const Seen plain = look(method, false, true), moving = look(method, true, true);
+			INFO("in place " << spatial.Share << " by fsr1, " << plain.Share << ", marked " << moving.Share);
+			INFO("error " << plain.Error << ", marked " << moving.Error);
+			// A history of water that has moved on is noise: next to none of it is in place.
+			CHECK(moving.Share > 0.7 * spatial.Share);
+			CHECK(moving.Share > 4.0 * plain.Share);
+			CHECK(moving.Error < 0.8f * plain.Error);
+			marked[method[0] == 't'] = moving;
+			if (!swell) continue;
+			const Seen still = look(method, true, false), unmarked = look(method, false, false);
+			INFO("flicker " << unmarked.Flicker << ", marked " << still.Flicker);
+			CHECK(still.Flicker <= unmarked.Flicker);
+			CHECK(still.Flicker < 0.001f);
+			CHECK(still.Share == unmarked.Share);
+		}
+		// So from a picture 540 lines high. At 360 it keeps 3 to 7 percent less than FSR 2.
+		CHECK(marked[1].Share > marked[0].Share);
 	}
-	// So from 960 pixels across. At 640 it keeps 3 to 7 percent less than FSR 2.
-	CHECK(marked[1].Share > marked[0].Share);
 }
 
 TEST_CASE("an upscaler hears how water moves", "[render][gpu][water][upscale][.]") {
