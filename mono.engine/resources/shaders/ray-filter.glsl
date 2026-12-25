@@ -81,6 +81,9 @@ void main() {
 	float trust = mirrored ? mix(first ? 0.3 : 0.3 + 0.7 * known, 1.0, smoothstep(0.05, 0.4, guide.z)) : 1.0;
 	float slack = trust * values.Values.x * sqrt(noise / max(noiseWeight, 1e-4)) + 1e-4;
 
+	// What each part of a tap's weight is an exponential of, so that one does for all.
+	const float DOUBLING = 1.44269504;
+	float offs = DOUBLING / off, slacks = DOUBLING / slack, wides = DOUBLING * float(spacing * spacing) / (widest * widest);
 	const float kernel[3] = float[3](0.375, 0.25, 0.0625);
 	float bright = Luminance(centre.rgb), sharpness = mirrored ? mix(256.0, 32.0, guide.z) : 48.0;
 	vec3 sum = centre.rgb * 0.140625;
@@ -93,13 +96,13 @@ void main() {
 			vec4 other = texelFetch(guideImage, at, 0);
 			if (other.w <= 0.0) continue;
 			vec4 tap = UnpackLight(texelFetch(lightImage, at, 0));
-			float weight = kernel[abs(x)] * kernel[abs(y)];
-			weight *= pow(max(dot(UnfoldNormal(other.xy), normal), 0.0), sharpness);
+			float less = -sharpness * log2(max(dot(UnfoldNormal(other.xy), normal), 1e-6));
 			// How far the tap stands off the plane this surface lies in.
-			weight *= exp(-abs(dot(Place(at, other.w) - place, normal)) / off);
-			weight *= exp(-abs(Luminance(tap.rgb) - bright) / slack);
-			if (mirrored) weight *= exp(-abs(other.z - guide.z) * 16.0);
-			weight *= exp(-float(x * x + y * y) * float(spacing * spacing) / (widest * widest));
+			less += abs(dot(Place(at, other.w) - place, normal)) * offs;
+			less += abs(Luminance(tap.rgb) - bright) * slacks;
+			if (mirrored) less += abs(other.z - guide.z) * (16.0 * DOUBLING);
+			less += float(x * x + y * y) * wides;
+			float weight = kernel[abs(x)] * kernel[abs(y)] * exp2(-less);
 			sum += tap.rgb * weight;
 			varies += tap.a * weight * weight;
 			weights += weight;
