@@ -82,8 +82,10 @@ float SceneDepthAt(vec2 uv) {
 
 // What a ray leaving the water meets on screen, over the sky it meets otherwise.
 // How sure it is runs smoothly to nothing wherever the picture has no answer, so
-// two pixels side by side never switch between the two. Returns the sky's share of
-// the light and adds the picture's to `seen`, with how much of it there is.
+// two pixels side by side never switch between the two. Past what it may have missed the
+// ray goes on: behind a thin stem stands the bank, and the sky in its place would show
+// as bright grain. Returns the sky's share of the light and adds the picture's to
+// `seen`, with how much of it there is.
 vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, inout vec4 seen) {
 	// A wave's back turns the ray down into the next wave, which mirrors much the
 	// same sky. Nothing on the shore is down there.
@@ -92,6 +94,8 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, inout vec4 seen) {
 	float up = smoothstep(0.0, REFLECTED_RISE, ray.y);
 	if (up <= 0.0 || view.Row.Wind.x > 0.0) return sky;
 	float reach = 0.15 + distance * 0.01;
+	// The share of the ray that has met nothing yet, and of what it met but shows as sky.
+	float left = 1.0, open = 0.0;
 	float before = 0.0;
 	for (int index = 0; index < REFLECTED_STEPS; index++) {
 		float travelled = before + reach;
@@ -117,17 +121,19 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, inout vec4 seen) {
 			float gap = (AxialDepth(place) - SceneDepthAt(uv)) / (reach * 0.5 + 0.3);
 			if (gap < 1.0) {
 				vec2 edge = min(uv, 1.0 - uv);
-				float sure = up * smoothstep(0.0, 0.12, min(edge.x, edge.y)) * (1.0 - smoothstep(0.5, 1.0, gap));
+				float sure = up * smoothstep(0.0, 0.12, min(edge.x, edge.y));
 				// A solid under the surface is seen through it, not in it.
-				sure *= smoothstep(-0.05, 0.05, place.y - from.y);
-				seen += vec4(textureLod(sceneImage, uv, 0.0).rgb, 1.0) * sure;
-				return sky * (1.0 - sure);
+				float met = left * (1.0 - smoothstep(0.5, 1.0, gap)) * smoothstep(-0.05, 0.05, place.y - from.y);
+				seen += vec4(textureLod(sceneImage, uv, 0.0).rgb, 1.0) * met * sure;
+				open += met * (1.0 - sure);
+				left -= met;
+				if (left < 0.02) break;
 			}
 		}
 		before = travelled;
 		reach *= 1.4;
 	}
-	return sky;
+	return sky * (open + left);
 }
 
 // What the slopes inside one pixel mirror between them. `spread` is how far those

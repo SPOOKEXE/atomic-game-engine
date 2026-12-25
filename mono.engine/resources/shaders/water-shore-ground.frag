@@ -42,6 +42,8 @@ layout(set = 3, binding = 3) uniform Wakes {
 const float WET_LIGHT = 0.52;
 // Metres of water that look like water and no more like wet ground.
 const float SHEET = 0.05;
+// Share of the ripples of open water that a sheet this thin still has.
+const float SHEET_RIPPLES = 0.6;
 
 vec3 PlaceAt(ivec2 pixel) {
 	pixel = clamp(pixel, ivec2(0), textureSize(sceneDepth, 0) - 1);
@@ -145,6 +147,15 @@ void main() {
 	vec3 bent = facing;
 	bent.xz -= wrinkle * mix(0.16, 0.6, steep) * near * shines;
 	bent = normalize(bent);
+	// The wind ripples the sheet like the water it came from. A smooth one would show the sun
+	// as a white blot.
+	float rippling = body.Row.Look.z * SHEET_RIPPLES * shines * (1.0 - steep), hidden = 0.0;
+	if (rippling > 0.0) {
+		float rippled = WaterRippleFootprint(distance_, eye);
+		bent = WaterMicroNormal(world, bent, vec2(0.0), vec3(0.0), body.Row.Wind.xy, view.Row.Images.y, view.Row.Eye.w,
+			rippled, rippling);
+		hidden = WaterMicroSpread(world.xz, vec2(0.0), vec3(0.0), body.Row.Wind.xy, view.Row.Eye.w, rippled, rippling);
+	}
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 sunlight = WaterSunlight(world, toSun);
@@ -155,7 +166,9 @@ void main() {
 	mirrors *= mix(mix(0.22, 0.04, steep) * wet, 1.0, shines);
 	vec3 ray = reflect(-eye, bent);
 	vec3 light = SkyAlong(normalize(vec3(ray.x, max(ray.y, 0.004), ray.z))) * mirrors;
-	light += sunlight * SunGlitter(bent, eye, toSun, lit, mix(0.45, 0.16, shines)) * mix(0.25 * wet, 1.0, shines);
+	float rough = mix(0.45, 0.16, shines);
+	rough = sqrt(sqrt(rough * rough * rough * rough + hidden * hidden));
+	light += sunlight * SunGlitter(bent, eye, toSun, lit, rough) * mix(0.25 * wet, 1.0, shines);
 
 	float heaped;
 	float foam = WaterLace(world.xz - drifted, clamp(here.r * body.Row.Absorption.a, 0.0, 1.0),
