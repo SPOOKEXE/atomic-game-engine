@@ -86,6 +86,7 @@
 #include <client/DebugPanel.hpp>
 #include <client/EmulatedDevice.hpp>
 #include <client/GraphRefusals.hpp>
+#include <client/ImageGraphPacing.hpp>
 #include <client/Options.hpp>
 #include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
@@ -1324,6 +1325,7 @@ namespace client {
 			// collected at while the catalogue was not ready yet. Kept apart from ScannedAtRevision so
 			// the full demand scan still runs once the catalogue is ready.
 			std::unordered_map<uint32_t, uint64_t> GraphScannedAtRevision;
+			ImageGraphPacing GraphPacing;
 			std::vector<engine::core::Name> Wanted;
 			std::vector<engine::core::Name> Owners;
 			// The streaming cells of each world that has them, by world index.

@@ -29,6 +29,7 @@
 #include <engine/script/MeshSource.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <client/Client.hpp>
 #include <client/ContentDemand.hpp>
 #include <filesystem>
@@ -739,7 +740,9 @@ namespace client {
 				ContentVideos++;
 			}
 		}
-		RefreshImageGraphs(content, worlds);
+		if (content.GraphPacing.Due(FramesDrawn, std::chrono::steady_clock::now())) {
+			RefreshImageGraphs(content, worlds);
+		}
 		content.Pending.resize(kept);
 
 		// Appended after the walk, never during it. See `RequestTexture`.
