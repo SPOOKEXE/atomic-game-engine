@@ -254,8 +254,10 @@ def floor_round():
         add(sweep(turned([(0.10 + 1.20 * t / 6, 0) for t in range(7)], turn, at), rounded(0.055, 0.014, foot=-0.02), "Silver", lift=lambda t: -0.03))
         b = turn + math.pi / 6
         add(facet(turned(lens(0.62, 0.20, 8), b, (1.22 * math.cos(b), 1.22 * math.sin(b))), "Rune", -0.055, 0.020))
-    add(sweep(circle(0.30, 36), rounded(0.06, 0.055, 0.5, foot=0), "Silver", True, lift=lambda t: -0.055))
-    add(facet(circle(0.26, 6), "Rune", -0.045, 0.04, shoulder=0.45))
+    # A stone laid over the middle, where the weave and the petals all run together at one height: it stands clear of them.
+    add(plate(circle(0.50, 48), "IceDark", 0.010, 0.07, 0.004))
+    add(sweep(circle(0.50, 48), rounded(0.12, 0.078, 0.8, foot=0), "Silver", True, lift=lambda t: -0.060))
+    add(plate(turned(flake(0.41, 0.10, ((0.56, 0.24),)), math.pi / 6), "Ice", 0.024, 0.018, 0.006))
     return made
 
 

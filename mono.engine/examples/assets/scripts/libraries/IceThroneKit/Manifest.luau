@@ -257,12 +257,12 @@ local Manifest: { [string]: { Piece } } = {
 	},
 	["ice/floor-round"] = {
 		{ Mesh = "demoassets/ice/floor-round__Deep.amesh", Material = "Deep", Middle = Vector3.new(0, -0.096008, 0), Size = Vector3.new(12.4, 0.0001, 12.392), Triangles = 268, Skinned = false },
-		{ Mesh = "demoassets/ice/floor-round__Ice.amesh", Material = "Ice", Middle = Vector3.new(0, -0.043213, 0), Size = Vector3.new(16.907, 0.063599, 16.907), Triangles = 19493, Skinned = false },
+		{ Mesh = "demoassets/ice/floor-round__Ice.amesh", Material = "Ice", Middle = Vector3.new(0, -0.025513, 0), Size = Vector3.new(16.907, 0.098999, 16.907), Triangles = 19971, Skinned = false },
 		{ Mesh = "demoassets/ice/floor-round__IceClear.amesh", Material = "IceClear", Middle = Vector3.new(0, -0.072479, 0), Size = Vector3.new(9.353, 0.054993, 10.8), Triangles = 360, Skinned = false },
-		{ Mesh = "demoassets/ice/floor-round__IceDark.amesh", Material = "IceDark", Middle = Vector3.new(0, -0.066498, 0), Size = Vector3.new(19.8, 0.066956, 19.8), Triangles = 4834, Skinned = false },
+		{ Mesh = "demoassets/ice/floor-round__IceDark.amesh", Material = "IceDark", Middle = Vector3.new(0, -0.044983, 0), Size = Vector3.new(19.8, 0.10999, 19.8), Triangles = 5072, Skinned = false },
 		{ Mesh = "demoassets/ice/floor-round__Marble.amesh", Material = "Marble", Middle = Vector3.new(0, -0.065521, 0), Size = Vector3.new(20, 0.133, 20), Triangles = 22848, Skinned = false },
-		{ Mesh = "demoassets/ice/floor-round__Rune.amesh", Material = "Rune", Middle = Vector3.new(0, -0.029999, 0), Size = Vector3.new(10.847, 0.049988, 10.847), Triangles = 176, Skinned = false },
-		{ Mesh = "demoassets/ice/floor-round__Silver.amesh", Material = "Silver", Middle = Vector3.new(0, -0.031708, 0), Size = Vector3.new(19.262, 0.076599, 19.262), Triangles = 12296, Skinned = false },
+		{ Mesh = "demoassets/ice/floor-round__Rune.amesh", Material = "Rune", Middle = Vector3.new(0, -0.031494, 0), Size = Vector3.new(10.847, 0.046997, 10.847), Triangles = 160, Skinned = false },
+		{ Mesh = "demoassets/ice/floor-round__Silver.amesh", Material = "Silver", Middle = Vector3.new(0, -0.021332, 0), Size = Vector3.new(19.262, 0.097351, 19.262), Triangles = 12440, Skinned = false },
 		{ Mesh = "demoassets/ice/floor-round__Slab.amesh", Material = "Slab", Middle = Vector3.new(0, -0.072479, 0), Size = Vector3.new(17.351, 0.065002, 17.351), Triangles = 3248, Skinned = false },
 	},
 	["ice/floor-slab-a"] = {
