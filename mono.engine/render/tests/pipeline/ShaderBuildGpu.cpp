@@ -490,9 +490,25 @@ TEST_CASE(
 		CHECK(has(words));
 		(void)world.Material(pipelines.c_str(), EditedWorld::Surface(from + 2), false);
 		CHECK(world.Until([&] { return !world.State().SurfaceEdits.empty() || has(pipelines); }));
+		// Other work behind the frame is not waited for.
+		std::atomic<bool> enough = false;
+		std::atomic<int> busy = 0;
+		if (workers) {
+			REQUIRE(world.State().ShaderTasks != nullptr);
+			++busy;
+			(void)world.State().ShaderTasks->Start("test.long-shader", [&] {
+				const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+				while (!enough && std::chrono::steady_clock::now() < end)
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				--busy;
+			});
+		}
 		world.Wear(pipelines.c_str());
 		(void)world.Prepare();
 		CHECK(has(pipelines));
+		CHECK(busy == int(workers));
+		enough = true;
+		if (workers) world.State().ShaderTasks->Join();
 
 		// They are the ones that waiting for them leaves.
 		(void)PrepareWorldShaders(world.Store, OWNER, world.Library, waited.Render, nullptr, false);

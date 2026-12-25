@@ -8,6 +8,7 @@
 #include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
+#include <exception>
 #include <utility>
 
 namespace engine::render {
@@ -25,6 +26,7 @@ namespace engine::render {
 		std::swap(Subject, other.Subject);
 		std::swap(Programs, other.Programs);
 		std::swap(Pipelines, other.Pipelines);
+		std::swap(Behind, other.Behind);
 		return *this;
 	}
 
@@ -146,19 +148,63 @@ namespace engine::render {
 		each(pipelines);
 	}
 
-	parallel::Arrival<>
-	ShaderBuild::RunBehind(parallel::TaskScope &scope, const std::shared_ptr<ShaderBuild> &build) {
-		return scope.Start("render.shader-programs", [&scope, build]() -> parallel::Task<void> {
-			for (Program &program : build->Programs)
-				build->Make(program);
-			if (build->Refused()) co_return;
-			std::vector<parallel::Arrival<>> made;
-			for (Pipeline &pipeline : build->Pipelines)
-				made.push_back(scope.Start("render.shader-pipeline", [build, &pipeline] {
-					build->Make(pipeline);
-				}));
-			co_await parallel::WhenAll(std::move(made));
+	void ShaderBuild::MakePiece(size_t piece) {
+		std::string *error = nullptr;
+		try {
+			if (piece < Programs.size()) {
+				error = &Programs[piece].Error;
+				Make(Programs[piece]);
+			} else if (!Refused()) {
+				Pipeline &pipeline = Pipelines[piece - Programs.size()];
+				error = &pipeline.Error;
+				Make(pipeline);
+			}
+		} catch (const std::exception &failure) {
+			// A piece that is never finished would be waited for without end.
+			if (error != nullptr) *error = failure.what();
+		}
+		Behind.Finish(piece);
+	}
+
+	void ShaderBuild::RunBehind(parallel::TaskScope &scope, const std::shared_ptr<ShaderBuild> &build) {
+		const size_t programs = build->Programs.size();
+		build->Behind = SharedWork(programs + build->Pipelines.size());
+		// **A task reads the rows only under a piece it took**, as the renderer's thread
+		// empties them once every piece is done, whoever did it.
+		(void)scope.Start("render.shader-programs", [&scope, build, programs] {
+			for (size_t piece = 0; piece < programs; ++piece)
+				if (build->Behind.Take(piece)) build->MakePiece(piece);
+			// Whoever has the others goes on to the pipelines, see `Finish`.
+			if (!build->Behind.Done(0, programs)) return;
+			for (size_t piece = programs; piece < build->Behind.Size(); ++piece)
+				(void)scope.Start("render.shader-pipeline", [build, piece] {
+					if (build->Behind.Take(piece)) build->MakePiece(piece);
+				});
 		});
+	}
+
+	void ShaderBuild::Finish(std::span<const std::shared_ptr<ShaderBuild>> builds) {
+		if (builds.empty()) return;
+		ENGINE_PROFILE_CAT("shader builds left", core::ProfileCategory::Render);
+		using Piece = std::pair<ShaderBuild *, size_t>;
+		std::vector<Piece> mine, others;
+		for (const bool pipelines : {false, true}) {
+			mine.clear();
+			others.clear();
+			for (const std::shared_ptr<ShaderBuild> &build : builds) {
+				const size_t programs = build->Programs.size();
+				const size_t last = pipelines ? build->Behind.Size() : programs;
+				for (size_t piece = pipelines ? programs : 0; piece < last; ++piece)
+					(build->Behind.Take(piece) ? mine : others).emplace_back(build.get(), piece);
+			}
+			const auto make = [&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index)
+					mine[index].first->MakePiece(mine[index].second);
+			};
+			parallel::Jobs::For(mine.size(), 1, make, 2);
+			for (const auto &[build, piece] : others)
+				build->Behind.Wait(piece);
+		}
 	}
 
 	bool ShaderBuild::Accepted() const {

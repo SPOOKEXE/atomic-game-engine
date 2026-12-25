@@ -1,3 +1,4 @@
+#include "pipeline/SharedWork.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderPlan.hpp"
@@ -21,7 +22,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -206,22 +206,11 @@ namespace engine::render {
 		// time. Whoever takes a stage first compiles it, so a call that cannot wait any longer
 		// does the stages no task has begun.
 		struct EditCompile {
-			enum : uint8_t { FREE, TAKEN, DONE };
 			PendingCompile Work;
 			std::vector<CompileTask> Tasks;
-			std::unique_ptr<std::atomic<uint8_t>[]> Stages;
+			SharedWork Stages;
 			// The stages that tasks had begun when a call took the rest.
 			std::vector<size_t> Others;
-
-			bool Take(size_t index) {
-				uint8_t free = FREE;
-				return Stages[index].compare_exchange_strong(free, TAKEN);
-			}
-			bool Ready() const {
-				for (size_t index = 0; index < Tasks.size(); ++index)
-					if (Stages[index].load(std::memory_order_acquire) != DONE) return false;
-				return true;
-			}
 		};
 
 		// Compiles one stage that was taken, and never leaves it taken.
@@ -233,8 +222,7 @@ namespace engine::render {
 				task.Out->Failed = true;
 				task.Out->Error = failure.what();
 			}
-			edit.Stages[index].store(EditCompile::DONE, std::memory_order_release);
-			edit.Stages[index].notify_all();
+			edit.Stages.Finish(index);
 		}
 		std::unordered_map<uint64_t, std::shared_ptr<EditCompile>> Edits;
 
@@ -269,7 +257,7 @@ namespace engine::render {
 			const uint64_t key = ModuleKey(pending.Name, owner);
 			std::shared_ptr<EditCompile> &edit = Edits[key];
 			if (edit != nullptr) {
-				if (!edit->Ready()) return false;
+				if (!edit->Stages.Done()) return false;
 				const std::shared_ptr<EditCompile> done = std::move(edit);
 				Edits.erase(key);
 				// A text that moved on meanwhile is waited for this once. Whoever drags a value
@@ -281,10 +269,10 @@ namespace engine::render {
 			edit = std::make_shared<EditCompile>();
 			edit->Work = pending;
 			Plan(edit->Work, owner, edit->Tasks);
-			edit->Stages = std::make_unique<std::atomic<uint8_t>[]>(edit->Tasks.size());
+			edit->Stages = SharedWork(edit->Tasks.size());
 			for (size_t index = 0; index < edit->Tasks.size(); ++index)
 				(void)Behind.Start("render.shader-edit", [this, edit, index] {
-					if (edit->Take(index)) Make(*edit, index);
+					if (edit->Stages.Take(index)) Make(*edit, index);
 				});
 			return false;
 		}
@@ -577,7 +565,7 @@ namespace engine::render {
 		for (auto &pending : State->Pending)
 			if (pending.Begun) {
 				for (size_t index = 0; index < pending.Begun->Tasks.size(); ++index)
-					if (pending.Begun->Take(index))
+					if (pending.Begun->Stages.Take(index))
 						State->Tasks.push_back(pending.Begun->Tasks[index]);
 					else
 						pending.Begun->Others.push_back(index);
@@ -599,7 +587,7 @@ namespace engine::render {
 			if (!pending.Begun) continue;
 			ENGINE_PROFILE_CAT("shader compile left", core::ProfileCategory::Idle);
 			for (const size_t taken : pending.Begun->Others)
-				pending.Begun->Stages[taken].wait(Impl::EditCompile::TAKEN);
+				pending.Begun->Stages.Wait(taken);
 			pending.Output = std::move(pending.Begun->Work.Output);
 		}
 

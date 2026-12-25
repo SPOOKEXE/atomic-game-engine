@@ -1219,6 +1219,14 @@ namespace engine::render {
 		return found == State->LensPipelines.end() ? assets::ContentHash{} : found->second.CodeHash;
 	}
 
+	struct Renderer::Impl::ShaderEdit {
+		// Its own copy, because the library's words go with the next edit.
+		ShaderModule Module;
+		ShaderVariant Surface;
+		PassVariant Pass;
+		std::optional<ShaderBuild> Build;
+	};
+
 	bool Renderer::PrepareShaders(
 		const ShaderLibrary &library,
 		std::span<const core::Name> materials,
@@ -1279,15 +1287,23 @@ namespace engine::render {
 		};
 		forget(State->SurfaceEdits, State->ShaderVariants, materials, &ShaderModule::Content);
 		forget(State->PassEdits, State->PassPipelines, passes, &ShaderModule::Compute);
-		// Whether the pipelines of a name are made behind. One that is drawn with before they
-		// were ready waits for what is left of them.
-		const auto aside = [&](Impl::ShaderEditTable &table, uint64_t key, core::Name name, bool drawn) {
-			if (!behind) return false;
-			if (drawn || wanted(idle, name)) return true;
-			if (!table.contains(key)) return false;
-			State->ShaderTasks->Join();
-			return true;
+		// First pipelines that are drawn with before they were ready: only what is left of
+		// them is waited for, all together.
+		std::vector<std::shared_ptr<ShaderBuild>> due;
+		const auto late = [&](const Impl::ShaderEditTable &table, const auto &drawn) {
+			for (const auto &[key, edit] : table)
+				if (static_cast<uint32_t>(key >> 32) == owner.Id() && !drawn.contains(key) &&
+					!wanted(idle, core::Name::FromId(static_cast<uint32_t>(key))))
+					due.emplace_back(edit, &*edit->Build);
 		};
+		late(State->SurfaceEdits, State->ShaderVariants);
+		late(State->PassEdits, State->PassPipelines);
+		ShaderBuild::Finish(due);
+		due.clear();
+		// Whether the pipelines of a name are made behind.
+		const auto aside = [&](
+							   const Impl::ShaderEditTable &table, uint64_t key, core::Name name, bool drawn
+						   ) { return behind && (drawn || wanted(idle, name) || table.contains(key)); };
 		// **Every new material and pass of the frame in one batch.** They are installed
 		// below, where each would have been built, so the order and the refusals are the
 		// same as one after the other. Nothing else runs on this thread meanwhile, so no
@@ -1437,15 +1453,6 @@ namespace engine::render {
 		return State->ResourceEpoch != before;
 	}
 
-	struct Renderer::Impl::ShaderEdit {
-		// Its own copy, because the library's words go with the next edit.
-		ShaderModule Module;
-		ShaderVariant Surface;
-		PassVariant Pass;
-		std::optional<ShaderBuild> Build;
-		std::optional<parallel::Arrival<>> Made;
-	};
-
 	void Renderer::Impl::MakeBehind(
 		Renderer &renderer,
 		ShaderEditTable &edits,
@@ -1458,10 +1465,8 @@ namespace engine::render {
 		const bool pass = &edits == &PassEdits;
 		std::shared_ptr<ShaderEdit> &edit = edits[key];
 		if (edit != nullptr) {
-			if (!edit->Made->Ready()) return;
+			if (!edit->Build->Tried()) return;
 			const std::shared_ptr<ShaderEdit> done = std::move(edit);
-			// Rethrows what stopped the task.
-			(void)done->Made->Value();
 			// One the text has moved on from is drawn all the same: whoever drags a value makes
 			// a text every frame, and would see none of them until they stop.
 			if (pass ? InstallPass(renderer, key, done->Pass, *done->Build)
@@ -1496,7 +1501,7 @@ namespace engine::render {
 			ShaderTasks = std::make_unique<parallel::TaskScope>(
 				"render.shader-pipelines", parallel::TaskLane::Background, core::ProfileCategory::Render
 			);
-		edit->Made = ShaderBuild::RunBehind(*ShaderTasks, {edit, &*edit->Build});
+		ShaderBuild::RunBehind(*ShaderTasks, {edit, &*edit->Build});
 	}
 
 	void Renderer::Impl::ReleasePass(PassVariant &variant) {

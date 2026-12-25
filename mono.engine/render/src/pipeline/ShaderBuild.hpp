@@ -15,6 +15,7 @@
 //
 // @tier L12 · client
 
+#include "pipeline/SharedWork.hpp"
 #include "pipeline/TargetPipelines.hpp"
 #include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -81,10 +82,18 @@ namespace engine::render {
 		// Does the same on tasks of `scope`, a pipeline each. The scope has to end before the
 		// device does, and before any shader of the engine's own that the build names.
 		//
-		// @param build Kept by the tasks, with whatever owns it.
-		// @return Ready once all of it was tried, for `Take`.
-		static parallel::Arrival<>
-		RunBehind(parallel::TaskScope &scope, const std::shared_ptr<ShaderBuild> &build);
+		// @param build Kept by the tasks, with whatever owns it. `Tried` says when it is
+		//              ready for `Take`, and nothing else of it is touched before.
+		static void RunBehind(parallel::TaskScope &scope, const std::shared_ptr<ShaderBuild> &build);
+
+		// Whether all of a build that runs behind was tried.
+		bool Tried() const {
+			return Behind.Done();
+		}
+
+		// Returns once every one of `builds`, which run behind, was tried. The job pool does
+		// what no task has begun, so other work behind the frame is not waited for.
+		static void Finish(std::span<const std::shared_ptr<ShaderBuild>> builds);
 
 		// Leaves every pipeline in its slot, or none, and is done with the shaders.
 		//
@@ -105,6 +114,8 @@ namespace engine::render {
 
 		void Make(Program &program) const;
 		void Make(Pipeline &pipeline) const;
+		// One piece of `Behind` that the caller took: a program, or after them a pipeline.
+		void MakePiece(size_t piece);
 		bool Refused() const;
 		bool Accepted() const;
 
@@ -113,5 +124,7 @@ namespace engine::render {
 		std::string Subject;
 		std::vector<Program> Programs;
 		std::vector<Pipeline> Pipelines;
+		// The programs and then the pipelines, once this runs behind.
+		SharedWork Behind;
 	};
 }
