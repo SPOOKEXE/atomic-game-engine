@@ -13,7 +13,9 @@ Worn.__index = Worn
 
 local PACK = "demoassets/rally/"
 -- How far the left thumb lies down round the rim from where the mesh has it, in radians. 0 leaves it stretched out past the rim.
-local CLASP = 0.55
+local CLASP = 0.62
+-- How far the right one lies up along the rim, the same way: no two hands hold alike.
+local RESTS = 0.40
 -- How far the elbow is bent in the sleeve's mesh.
 local ELBOW = math.rad(75)
 -- Where in the car the parts stand, the wheel's middle. Only their bones move, in the drawn frame; the engine leaves a part out
@@ -62,6 +64,12 @@ type Piece = {
 type Fields = { Pieces: { Piece }, Ready: boolean }
 export type Worn = typeof(setmetatable({} :: Fields, Worn))
 
+-- How the right thumb lies when the hand is so far open and tucked.
+local function Thumb(open: number, tuck: number): CFrame
+	local up = math.max(tuck, RESTS * (1 - math.clamp(open * 4, 0, 1)))
+	return CFrame.Angles(0, 0.7 * math.max(open, 0) - 0.25 * up, 0) * CFrame.Angles(0, 0, -0.75 * up)
+end
+
 function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()): Worn
 	local pieces: { Piece } = {}
 	local function Add(kind: Kind, stem: string, side: number, upper: number, lower: number, rest: CFrame)
@@ -84,8 +92,8 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 			bones[index] = bone
 		end
 		part:SetBones(bones :: { any })
-		if kind == GLOVE and side < 0 then
-			bones[THUMB].Transform = CFrame.Angles(0, CLASP, 0)
+		if kind == GLOVE then
+			bones[THUMB].Transform = if side < 0 then CFrame.Angles(0, CLASP, 0) else Thumb(0, 0)
 		end
 		part.MeshId = `{PACK}{stem}-{hand}.amesh`
 		local paint = Instance.new("Material")
@@ -95,6 +103,7 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 		paint:SetMaterialTexture("cloth", `{PACK}{stem}-cloth.atex`)
 		paint:SetMaterialTexture("light", `{PACK}{stem}-light-{hand}.atex`)
 		paint:SetMaterialParameter("carAt", Worn.Stand.Position)
+		paint:SetMaterialParameter("ownWear", if side > 0 then 0 else 1)
 		part.Parent = parent
 		table.insert(pieces, {
 			Mesh = part.MeshId,
@@ -165,7 +174,7 @@ function Worn.Pose(self: Worn, frames: { [number]: CFrame }, open: number, tuck:
 			piece.Open, piece.Tuck = opened, tucked
 			piece.Bones[KNUCKLES].Transform = CFrame.Angles(0, -0.8 * opened, 0)
 			piece.Bones[OUTER].Transform = CFrame.Angles(0, -1.1 * opened, 0)
-			piece.Bones[THUMB].Transform = CFrame.Angles(0, 0.7 * math.max(opened, 0) - 0.25 * tucked, 0) * CFrame.Angles(0, 0, -0.75 * tucked)
+			piece.Bones[THUMB].Transform = Thumb(opened, tucked)
 		end
 	end
 end

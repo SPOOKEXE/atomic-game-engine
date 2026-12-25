@@ -413,7 +413,9 @@ export type Driver = {
 
 -- Where each hand holds the rim, in radians from its own side of the wheel, up: a quarter to three. There they stay, for
 -- what turns under a glove looks like slipping.
-Driver.Held = { math.rad(9), math.rad(-9) }
+Driver.Held = { math.rad(4), math.rad(-15) }
+-- And how far each palm is rolled round the rim: the left one hangs on it, the right one lies on it.
+local ROLLED = { 0.22, 0.02 }
 function Driver.new(): Driver
 	local function Grip(side: number): Grip
 		return { Side = side, Wants = 0, Lever = 0, Haste = 0, Pull = 0 }
@@ -510,7 +512,8 @@ function Driver.Pose(self: Driver, state: Types.CarState, clock: number, turn: n
 		* CFrame.new(-nod.X * 0.018, jolt.Y * 0.002 - nod.Y * 0.012, -nod.Z * 0.018)
 		* CFrame.Angles(math.rad(-3 + nod.Z * 8 - nod.Y * 4 + jolt.X * 0.9), self.Look, math.rad(-state.Steer * 4 + nod.X * 9 + jolt.Z * 0.8))
 
-	local flat = Slots.WheelFrame
+	-- The hands hum with the wheel.
+	local flat = frames[Slots.Wheel] * CFrame.Angles(0, 0, -turn)
 	for index, grip in self.Grips do
 		local side = grip.Side
 		local base = if side > 0 then Slots.HandRight else Slots.HandLeft
@@ -528,7 +531,7 @@ function Driver.Pose(self: Driver, state: Types.CarState, clock: number, turn: n
 		local up = (Driver.Held[index] + turn) * side
 		local held = flat * CFrame.Angles(0, 0, up * side) * CFrame.new(side * Slots.RimRadius, 0, 0)
 		-- The palm rolls round the rim towards the elbow as the hand goes over the top or under.
-		held *= CFrame.Angles(0, -side * (0.10 + (if up > 0 then 0.48 else 0.20) * math.sin(math.clamp(up, -1.6, 1.6))), 0)
+		held *= CFrame.Angles(0, -side * (ROLLED[index] + (if up > 0 then 0.48 else 0.20) * math.sin(math.clamp(up, -1.6, 1.6))), 0)
 		local open, tuck = 0, 0
 		if grip.Lever > 0.005 then
 			-- The fingers let go only as far as the rim is thick, hang half closed on the way and open again before the lever.

@@ -33,6 +33,8 @@ local SOURCE = [[
 #pragma parameter vec4 road = 3, 0, 0, 0
 #pragma parameter vec4 wood = 1, 1, 1, 0
 #pragma parameter float gap = 1
+// The drive's seconds, and how the glass shakes in its housing, in radians across and up.
+#pragma parameter vec3 wet = 0, 0, 0
 const vec3 AT = vec3(%.4f, %.4f, %.4f), SET = vec3(%.5f, %.5f, %.5f);
 const vec2 HALF = vec2(%.4f, %.4f);
 const float ROUND = %.4f, WRAP = %.1f;
@@ -190,18 +192,26 @@ vec3 Behind(vec3 m, vec3 way, float spread) {
 	return seen;
 }
 
-// Water on the glass, in metres on it: xy bends what is seen, z how much of the pixel is water, w its bright foot.
-vec4 Drops(vec2 at, float cell, float share, float least, float most, float pixel) {
+// Water on the glass, in metres on it: xy bends what is seen, z how much of the pixel is water, w its bright foot. Each cell of
+// the grid holds at most one drop. It lands, grows a little, is dried or blown off, and another lands elsewhere in the cell.
+vec4 Drops(vec2 at, float cell, float share, float least, float most, float lives, float pixel) {
 	vec2 p = at / cell;
 	p.x += 0.4 * sin(floor(p.y) * 2.4);
 	vec2 c = floor(p);
-	vec4 own = Hash(c + 11.0);
+	float life = wet.x / lives + 7.0 * Hash(c + 3.0).x, age = fract(life);
+	vec4 own = Hash(c + 11.0 + 5.3 * mod(floor(life), 64.0));
 	if (own.w > share * (0.25 + 1.5 * Noise(at * 62.0 + 5.0))) return vec4(0.0);
-	float radius = mix(least, most, own.z * own.z);
+	float grown = smoothstep(0.0, 0.03, age) * (0.80 + 0.20 * age) * smoothstep(1.0, 0.94, age);
+	// Most are small and a few are much larger.
+	float radius = mix(least, most, own.z * own.z * own.z) * grown;
+	if (radius < 1e-5) return vec4(0.0);
 	vec2 off = (p - c - mix(vec2(0.3), vec2(0.7), own.xy)) * cell;
-	off.y *= off.y > 0.0 ? 0.75 : 1.05;
-	off.x += 0.25 * radius * sin(off.y / radius * 2.0 + own.x * 9.0);
-	float far = length(off) / radius;
+	// Large ones hang lower and are pushed out of the round, each its own way.
+	float big = smoothstep(0.0008, 0.0035, radius);
+	off.y *= off.y > 0.0 ? mix(0.95, 0.55 + 0.35 * own.x, big) : 1.05;
+	off.x += big * 0.45 * (own.y - 0.5) * off.y + 0.22 * radius * sin(off.y / radius * 2.0 + own.x * 9.0);
+	float lump = 1.0 + 0.30 * (own.x - 0.5) + big * 0.34 * (Noise(off / radius * 1.3 + 20.0 * own.xy) - 0.5);
+	float far = length(off) / (radius * lump);
 	return vec4(off / radius, smoothstep(1.0 + pixel / radius, 1.0 - pixel / radius, far), smoothstep(-0.1, -0.8, off.y / radius) * step(far, 1.0));
 }
 
@@ -215,7 +225,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 	// Fine beads between large drops, and two tracks where drops have run down and wiped the rest away.
 	float run = 0.0;
-	vec4 water = Drops(at, 0.0052, 0.26, 0.0005, 0.0014, pixel), big = Drops(at + 0.31, 0.0150, 0.34, 0.0014, 0.0044, pixel);
+	way = normalize(way + vec3(wet.yz, 0.0));
+	vec4 water = Drops(at, 0.0046, 0.30, 0.0003, 0.0016, 9.0, pixel), big = Drops(at + 0.31, 0.0180, 0.42, 0.0010, 0.0062, 14.0, pixel);
+	vec4 middling = Drops(at + 0.73, 0.0092, 0.24, 0.0007, 0.0034, 6.0, pixel);
+	if (middling.z > 0.05) water = middling;
 	for (int k = 0; k < 3; ++k) {
 		vec4 own = Hash(vec2(float(k), 8.0));
 		float x = at.x - mix(-0.9, 0.9, own.x) * HALF.x - 0.0016 * sin(at.y * 260.0 + 9.0 * own.y) - 0.0011 * sin(at.y * 700.0 + 5.0 * own.z);
@@ -359,7 +372,7 @@ function Mirror.Step(self: Mirror, state: Types.CarState, dt: number)
 end
 
 -- One drawn frame: the picture goes by with the car, not with the ticks.
-function Mirror.Draw(self: Mirror, gap: number, dt: number)
+function Mirror.Draw(self: Mirror, gap: number, clock: number, rattle: number, dt: number)
 	local woods = self.Woods
 	if not self.Shown or woods == nil then
 		return
@@ -373,6 +386,8 @@ function Mirror.Draw(self: Mirror, gap: number, dt: number)
 	paint:SetMaterialParameter("road", Rect.new(self.Course.X, self.Course.Y, self.Course.Z, self.Along % WRAP))
 	paint:SetMaterialParameter("wood", Rect.new(woods.Back.Min.X, woods.Back.Min.Y, self.Points, math.abs(self.Speed)))
 	paint:SetMaterialParameter("gap", gap)
+	-- The glass hangs in rubber and trembles.
+	paint:SetMaterialParameter("wet", Vector3.new(clock % 4032, math.noise(clock * 19, 3.5) * 0.004 * rattle, math.noise(clock * 21, 13.5) * 0.004 * rattle))
 end
 
 return Mirror

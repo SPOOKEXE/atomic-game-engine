@@ -32,6 +32,8 @@ const float MIRROR_LIGHT = 0.28; // how bright the glass of the door mirrors is;
 const float NO_DOTS = 1.0; // lamps no brighter than the film shader can bear
 const float CALM_RIMS = 1.0; // rubber strips seen edge-on do not break into dots along the car's outline
 const float ROAD_FILM = 1.0; // grey road dirt climbs the flanks behind the wheels and the tail, ragged at its upper edge
+const float WASHED = 1.0; // the rain wets the dirt, dark and brown, and keeps the paint between it deep and shining; 0 is a dry pale film
+const float TREE_LINE = 1.0; // roof, shoulder, flank and panes show one clear line between the dark wood and the sky; 0 is an even grey
 const float TORN = 1.0; // the sky's bars on the tail are torn, with bare paint between
 const float SIDES = 1.0; // the flanks look at the wood and are darker than the roof, most of all low down
 const float SMOOTH_SPIN = 1.0; // spokes at speed are one even blur and no pattern of dots
@@ -598,6 +600,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Only where it lies thick: a thin veil of it would turn the red paint pink. Bare trim has no shade of its own below.
 	float thick = ROAD_FILM * smoothstep(0.35, 0.8, mud);
 	if (!wheel) earth = mix(earth, mix(vec3(0.13, 0.109, 0.083), vec3(0.18, 0.156, 0.124), smoothstep(0.25, 0.8, p.y)) * (kind == 1 || kind == 13 || kind == 9 ? 1.0 : 0.4), thick);
+	// Wet earth is darker than dry, and nothing dries here.
+	if (!wheel) earth = mix(earth, mix(vec3(0.05, 0.032, 0.018), vec3(0.085, 0.057, 0.034), smoothstep(0.25, 0.8, p.y)) * (0.75 + 0.5 * clouds.w), WASHED);
 	// Letters and numbers have faded: neither their black nor their white is whole any more.
 	if (kind == 13 || kind == 9) base = mix(base, vec3(0.17, 0.165, 0.15), 0.05 + 0.1 * clouds.x);
 	// What is written on the tail is worn at its edges down to what lies below, and too fine to stay crisp from afar.
@@ -620,7 +624,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float dirty = smoothstep(0.3, 0.8, 0.35 * stain.x + 0.3 * stain.y + 0.15 * stain.z + 0.2 * stain.w + 0.22 * edges);
 		base = mix(base, base * vec3(0.5, 0.46, 0.4) + 0.012, (0.25 + 0.6 * dirty) * (kind == 13 ? 0.5 : 1.0));
 	}
-	base = mix(base, earth, mud);
+	// A thin wet film only stains what it lies on. It hides the paint where it is thick.
+	float hides = mix(mud, mud * smoothstep(0.3, 0.72, mud), wheel ? 0.0 : WASHED);
+	base = mix(base * mix(vec3(1.0), vec3(0.72, 0.62, 0.52), clamp(mud - hides, 0.0, 1.0)), earth, hides);
 	rough = mix(rough, 0.5, smoothstep(0.1, 0.7, mud));
 	metal *= 1.0 - mud;
 	if (kind == 10) {
@@ -666,9 +672,17 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			// The cabin's sides roll in towards the roof, so that the tops of the trees and the sky lie along their upper edge.
 			bool blister = !tail && abs(p.x) > 0.8 && p.y < 0.8;
 			bend.y = blister ? 0.25 * bend.y : bend.y + (tail ? 0.0 : 0.5 * smoothstep(1.08, 1.32, p.y));
+			// Along the shoulder the panel turns up to the sky and right under the windows back to the wood, and the cant rail
+			// turns up again: so the tree line runs the length of the car twice.
+			bool flank = !tail && !blister && abs(n.x) > 0.6 && (p.z < 1.47 || p.y < 1.15); // not the wing's ends
+			if (flank) {
+				float turns = 0.3 * smoothstep(0.35, 0.8, p.y) + 0.7 * smoothstep(0.78, 0.89, p.y);
+				turns = mix(turns, 0.08, smoothstep(0.93, 0.975, p.y)) + 0.8 * smoothstep(1.12, 1.3, p.y);
+				bend.y = mix(bend.y, turns + 0.05 * sin(p.z * 3.1) + 0.025 * sin(p.z * 9.7 + 4.0 * p.y), TREE_LINE);
+			}
 			// The roof is bowed more than its mesh is, so that the wood lies dark along both its sides and the sky between.
 			float roofed = smoothstep(1.02, 1.1, p.y) * smoothstep(0.35, 0.75, n.y);
-			vec3 bowed = normalize(n + lean * 0.7 + upright * bend + roofed * vec3(0.22 * p.x, 0.0, 0.0));
+			vec3 bowed = normalize(n + lean * 0.7 + upright * bend + roofed * vec3(mix(0.22, 0.85, TREE_LINE) * p.x, 0.0, 0.0));
 			float edge = 1.0 - clamp(dot(bowed, eye), 0.0, 1.0), edge2 = edge * edge;
 			// The film of water lies over the dirt too, so that dulls the mirror a little and does not end it.
 			// The bonnet lies before the driver's eyes and stays dull.
@@ -705,11 +719,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 				mirror += (0.34 - 0.3 * mirror) * sheet;
 				rill = RILLS * Rills(p.xy, pixel, flow) * (kind == 1 ? smoothstep(0.42, 0.56, p.y) : plate ? 0.0 : 0.3);
 			}
+			if (flank) {
+				// Water runs down the flank and is driven back as it goes.
+				rill = TREE_LINE * RILLS * Rills(vec2(p.z - mix(0.05, 0.7, wind) * p.y, p.y), pixel, flow) * (kind == 1 ? smoothstep(0.3, 0.45, p.y) * smoothstep(1.0, 0.9, p.y) : 0.3) * vec2(0.8, 0.4);
+				mirror = max(mirror, 0.3 * TREE_LINE * (1.0 - 0.6 * mud));
+			}
 			vec3 way = reflect(-eye, bowed);
-			vec3 seen = Lane(way, i.WorldPosition, SKY, roofed > 0.0 ? mix(0.17, 0.13, GLOSS) : tail ? mix(0.05, 0.12, wind) * (1.0 - 0.7 * sheet) : bonnet ? mix(0.03, 0.1, wind) : mix(0.02, 0.045, wind));
+			vec3 seen = Lane(way, i.WorldPosition, SKY, roofed > 0.0 ? mix(mix(0.17, 0.13, GLOSS), 0.06, TREE_LINE) : tail ? mix(0.05, mix(0.12, 0.06, WASHED), wind) * (1.0 - 0.7 * sheet) : bonnet ? mix(0.03, 0.1, wind) : mix(mix(0.02, 0.045, wind), 0.075, TREE_LINE));
 			// Fresh water shows the bright brighter and the dark darker than a film of dust would.
 			if (!bonnet) seen *= mix(mix(0.3, tail ? 1.15 : 1.45, smoothstep(0.1, 0.5, seen.g)), 0.85, 0.6 * roofed);
 			seen = mix(seen, SKY * mix(0.7, 1.3, run), top * mix(0.15 * (1.0 - roofed), 0.9, run));
+			// Haze between the trunks would lie on the red as chalk: there the mirror shows cloud or dark wood and little between.
+			if (tail || blister) seen *= mix(1.0, mix(0.35, 1.15, smoothstep(0.16, 0.5, seen.g)), WASHED);
+			// White paint shows a mirror only where the mirrored thing is dark: there it is grey, and under the sky it is white.
+			if (!tail && !bonnet && !blister) base *= mix(1.0, mix(kind == 1 ? 0.58 : 0.85, 1.0, smoothstep(0.1, 0.42, seen.g)), TREE_LINE * max(roofed, flank ? 1.0 : 0.0));
 			// The lid lies at the foot of the rear glass and shows that, dark, to an eye behind it. Only what stands up from it,
 			// beads and runs, reaches the sky.
 			float foot = top * step(1.4, p.z) * step(p.y, 1.1) * smoothstep(0.75, 0.9, n.y) * smoothstep(0.1, 0.5, eye.z);
@@ -725,7 +748,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			seen += SKY * (0.85 * smoothstep(0.2, 0.55, rim) + 0.35 * smoothstep(0.3, 0.6, side));
 			base *= 1.0 - 0.4 * smoothstep(0.1, 0.5, -rim) * (1.0 - mud);
 			coat = seen * mirror * i.Attributes[1].w;
-			if (blister) coat *= 0.36;
+			// The arches lean back under the whole cloud: a full mirror of it would hide their red.
+			if (blister) coat *= mix(0.36, 0.1 + 0.2 * smoothstep(0.45, 0.65, 0.6 * clouds.x + 0.4 * clouds.w), WASHED);
+			else if (p.z > 1.4 && p.y < 1.1) coat *= mix(1.0, 0.75, WASHED * top);
 			// Dirt under the water and the wind that tears it leave no bar whole from side to side.
 			float torn = 1.0;
 			if (p.z > 1.75) {
@@ -780,7 +805,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float flank = SIDES * smoothstep(0.6, 0.85, abs(n.x)) * smoothstep(0.75, 0.4, abs(n.y));
 		light *= mix(1.0, mix(0.62, 0.82, smoothstep(0.45, 1.25, p.y)), flank);
 		// A dull film scatters light to all sides, so dirt stays in sight where wet paint is all but black.
-		light *= 1.0 + 0.9 * thick * smoothstep(0.7, 0.3, n.y);
+		light *= 1.0 + 0.9 * thick * (1.0 - WASHED) * smoothstep(0.7, 0.3, n.y);
 		coat *= mix(1.0, mix(0.3, 1.0, smoothstep(0.24, 0.48, p.y)), FACES);
 		base *= light;
 		coat *= mix(0.6, 1.0, smoothstep(0.15, 0.95, clear));
@@ -808,9 +833,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	}
 	// Some metres of rain lie before the car, and no black behind them is quite black.
 	if (p.y > 0.55 && !wheel && kind != 3 && kind != 5) coat += SKY * (kind == 0 || kind == 4 || kind == 18 ? 0.028 : 0.006) * (0.5 + 0.5 * wind);
-	// The wheels' mist hangs behind the tail, thickest low down.
+	// The wheels' mist hangs behind the tail, thickest low down. RallyWeather draws most of it.
 	if (n.z > -0.2 && p.z > 1.4) {
-		float mist = 0.035 * wind * smoothstep(0.95, 0.3, p.y);
+		float mist = mix(0.035, 0.01, WASHED) * wind * smoothstep(0.95, 0.3, p.y);
 		base *= 1.0 - mist;
 		coat = mix(coat, SKY * 0.5, mist);
 	}
@@ -873,8 +898,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			bent += vec3(0.5 * p.x, mix(-0.62, -0.1, smoothstep(0.95, 1.3, p.y)), 0.0);
 			mirror = max(mirror, 0.17);
 		}
+		// The side panes lean in, and more so to their upper edge, where they reach the sky over the trees.
+		if (kind == 2 && abs(n.x) > 0.6) {
+			bent.y += TREE_LINE * 0.75 * smoothstep(1.02, 1.3, p.y);
+			mirror = max(mirror, 0.2 * TREE_LINE);
+		}
 		// Two bent panes with a film of dirt and water on them show it dim and without an edge, the more so the faster it goes by.
-		glare = Lane(reflect(-eye, normalize(bent)), i.WorldPosition, sky, kind == 2 ? mix(0.06, 0.12, wind) : 0.0);
+		glare = Lane(reflect(-eye, normalize(bent)), i.WorldPosition, sky, kind == 2 ? mix(mix(0.06, 0.12, wind), 0.045, TREE_LINE) : 0.0);
 		if (kind == 2) glare = mix(glare, sky * 0.42, 0.1);
 		glare *= mirror;
 		if (kind == 2 && n.z > 0.3) {

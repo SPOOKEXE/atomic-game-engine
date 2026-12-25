@@ -27,6 +27,9 @@ local STREAK = 1 / 110
 -- softly (`Shutter`), so that 1/40 smears as much as a hard one of 1/50 s. From the seat the whole world has to rush by.
 -- From behind, a smear that long tears the trees beside the road into steps and grain.
 local SEAT_SHUTTER, CHASE_SHUTTER = 1 / 40, 1 / 65
+-- The share of that time for the road round the car, seen from outside. Tar, leaves and cracks smeared as long as the wood
+-- beside them run together into a cloudy marble.
+local CHASE_ROAD = 0.25
 -- Share of the rain in the air that is seen. All of it, white and evenly long, reads as scratches on the picture.
 local RAIN_SEEN = 0.35
 -- Metres from the lens to the first drop, from the seat (outside the glass) and from outside, and the longest streak in
@@ -228,8 +231,9 @@ local function DrawShutter(self: Weather, state: CarState, frame: CFrame, dt: nu
 	end
 	local seat = frame:ToObjectSpace(eye)
 	for _, pass in { self.LowShutter, self.Shutter } do
-		pass:SetMaterialParameter("back", went)
-		pass:SetMaterialParameter("swing", swing)
+		local share = if pass == self.LowShutter and state.View ~= "Cockpit" then CHASE_ROAD else 1
+		pass:SetMaterialParameter("back", went * share)
+		pass:SetMaterialParameter("swing", swing * share)
 		pass:SetMaterialParameter("seat", seat.Position)
 		pass:SetMaterialParameter("facing", Turn(seat))
 		pass:SetMaterialParameter("ground", if pass == self.LowShutter then 1 else 0)

@@ -14,7 +14,7 @@ layout(set = 2, binding = 0) uniform sampler2D sceneImage;
 const float EXPOSURE = 1.5;
 // How far the wheel, the hands and the dash are out of focus from the driver's eye, in pixels of a picture 1080 high. The
 // figures on the display must stay readable.
-const float NEAR = 0.9;
+const float NEAR = 1.5;
 
 float Hash(vec3 p) {
 	p = fract(p * vec3(0.1031, 0.1030, 0.0973));

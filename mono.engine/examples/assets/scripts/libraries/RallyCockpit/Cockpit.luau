@@ -421,7 +421,9 @@ function Cockpit.Draw(self: Cockpit, _state: Types.CarState, dt: number)
 		return
 	end
 	local frames = self.Frames
-	local brake = Moving.Pose(self.Clock, self.Since, self.Turn, self.Brake, frames)
+	local rough = 1 + 1.2 * math.clamp((math.abs(state.Aside) - 6) / 2, 0, 1)
+	local rattle = 0.25 * math.clamp(state.Rpm / math.max(state.MaxRpm, 1), 0, 1) + 0.75 * math.clamp(math.abs(state.Speed) / 30, 0, 1) * rough
+	local brake = Moving.Pose(self.Clock, self.Since, self.Turn, self.Brake, rattle, frames)
 	Driver.Pose(self.Driver, state, self.Clock, self.Turn, brake, dt, frames)
 	for _, piece in self.Pieces do
 		if piece.Shown then
@@ -431,7 +433,7 @@ function Cockpit.Draw(self: Cockpit, _state: Types.CarState, dt: number)
 	if self.View == "Cockpit" and self.Worn.Ready then
 		self.Worn:Pose(frames, self.Driver.Open, self.Driver.Tuck)
 	end
-	self.Mirror:Draw(self.Sky, dt)
+	self.Mirror:Draw(self.Sky, self.Clock, rattle, dt)
 end
 
 return Cockpit

@@ -131,16 +131,19 @@ function Moving.Rest(rest: { [number]: CFrame })
 end
 
 -- Places the machinery and returns where a hand holds the handbrake. `seconds` is the drive's clock in the drawn frame and
--- `since` how long ago the gear changed there.
-function Moving.Pose(seconds: number, since: number, turn: number, brake: number, frames: { [number]: CFrame }): CFrame
+-- `since` how long ago the gear changed there. `rattle`, 0 at rest to about 1, is how much the road and the engine shake what
+-- stands on a long foot: column and levers hum against the dash, a pixel or less.
+function Moving.Pose(seconds: number, since: number, turn: number, brake: number, rattle: number, frames: { [number]: CFrame }): CFrame
 	frames[Slots.Root] = CFrame.identity
-	frames[Slots.Wheel] = Slots.WheelFrame * CFrame.Angles(0, 0, turn)
+	local hum = seconds * 23
+	local x, y, z = math.noise(hum, 2.5) * rattle, math.noise(hum, 12.5) * rattle, math.noise(hum * 0.8, 22.5) * rattle
+	frames[Slots.Wheel] = Slots.WheelFrame * CFrame.new(x * 0.0009, y * 0.0013, 0) * CFrame.Angles(y * 0.0020, x * 0.0020, turn + z * 0.0030)
 	frames[Slots.Wiper] = ArmFrame(seconds)
-	local lever = CFrame.new(Slots.BrakeFoot) * CFrame.Angles(math.rad(-6 + 15 * brake), 0, 0)
+	local lever = CFrame.new(Slots.BrakeFoot) * CFrame.Angles(math.rad(-6 + 15 * brake) + z * 0.0040, 0, x * 0.0040)
 	frames[Slots.Brake] = lever
 	-- The box shifts itself, so its lever is thrown with every change of gear.
 	local thrown = if since < 0.35 then math.sin(math.clamp(since / 0.35, 0, 1) * math.pi) ^ 2 else 0
-	frames[Slots.Shift] = CFrame.new(Slots.ShiftFoot) * CFrame.Angles(math.rad(thrown * 7), 0, 0)
+	frames[Slots.Shift] = CFrame.new(Slots.ShiftFoot) * CFrame.Angles(math.rad(thrown * 7) + y * 0.0060, 0, z * 0.0060)
 	return lever * CFrame.new(0, GRIP, 0)
 end
 

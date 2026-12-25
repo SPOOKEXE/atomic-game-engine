@@ -101,7 +101,10 @@ local PATCH_THROWN, PATCH_NEW, PATCH_RAIN = 2.2, 0.7, 0.03
 -- for it begins behind the tail and rises only as it falls back to the camera. Metres a second at which it begins and at
 -- which it is whole, how much one puff covers, metres behind the tail at which it starts, metres a second it climbs, and
 -- the share of the car's speed it keeps.
-local WALL_FROM, WALL_WHOLE, WALL_THICK, WALL_BACK, WALL_CLIMBS, WALL_KEEPS = 14, 27, 0.075, 0.85, 3.3, 0.65
+local WALL_FROM, WALL_WHOLE, WALL_THICK, WALL_BACK, WALL_CLIMBS, WALL_KEEPS = 14, 27, 0.1, 1.15, 3.0, 0.65
+-- It comes in gusts and not as an even tube: gusts a second, and how much a weak one lacks, 0 for none. And the two rear tyres'
+-- walls meet behind the car: the share of the way to its middle that each is moved.
+local GUSTS, GUSTY, WALL_MEETS = 5, 0.8, 0.45
 -- Half the car's length and width, for where its tail ends however it stands to its way.
 local HALF_LONG, HALF_WIDE = 2.0, 0.85
 -- Metres behind the contact at which the mist of a slide begins, as the car sees it: water that is thrown ahead but slower
@@ -315,6 +318,41 @@ local function Dust(parent: Instance): string
 	return image.ContentId
 end
 
+-- Spray that tears, four pictures of it: a soft foot, and a top that ends at another height at each place and runs out into
+-- strands. The way it flies is up in the picture. White, its shape in the alpha.
+local function Spume(parent: Instance): string
+	local side = 96
+	local size = side * 2
+	local pixels = buffer.create(size * size * 4)
+	buffer.fill(pixels, 0, 0xFF)
+	for cell = 0, 3 do
+		local seed = cell * 13.1 + 2.7
+		for row = 0, side - 1 do
+			for column = 0, side - 1 do
+				local x, up = (column + 0.5) / side * 2 - 1, 1 - (row + 0.5) / side
+				local bent = x + 0.14 * math.noise(up * 2.1, x * 1.3, seed + 6.1)
+				local top = 0.52 + 0.34 * math.noise(bent * 2.3, seed, 0.5) + 0.2 * math.noise(bent * 5.2, seed, 3.5)
+				local strand = math.clamp(0.55 + 1.1 * math.noise(bent * 4.4, up * 1.5, seed + 1.9), 0, 1)
+				-- Over the ragged edge only the strands go on, and they thin out.
+				local over = math.clamp((up - top) / 0.46, 0, 1)
+				local water = (1 - over) * (1 - over) * (1 - math.min(over * 3, 1) * (1 - strand))
+				local foot = math.clamp(up / 0.4, 0, 1)
+				local flank = math.clamp(1 - x * x, 0, 1)
+				local holes = math.clamp(0.8 + 0.9 * math.noise(bent * 2.7, up * 1.9, seed + 8.2) + 0.2 * (strand - 0.5), 0, 1)
+				local rim = math.clamp((1 - up) * 8, 0, 1)
+				local alpha = water * foot * foot * (3 - 2 * foot) * flank * flank * holes * rim
+				buffer.writeu8(pixels, ((cell // 2 * side + row) * size + cell % 2 * side + column) * 4 + 3, math.round(255 * alpha))
+			end
+		end
+	end
+	local image = Instance.new("EditableImage")
+	image.Name = "RallySpume"
+	image:Resize(size, size)
+	assert(image:FromBuffer(pixels), "the spume's picture was refused")
+	image.Parent = parent
+	return image.ContentId
+end
+
 -- One stretch of track: two ribs of tread, soft at the ends so that stretches run into each other.
 local function Tread(parent: Instance): string
 	local wide, long = 32, 64
@@ -406,6 +444,7 @@ end
 
 function Tyres.new(holder: Instance): Tyres
 	local puff, dust, torn, threads, hook = Puff(holder), Dust(holder), Torn(holder), Threads(holder), Hook()
+	local spume = Spume(holder)
 
 	local water = ColorSequence.new({
 		ColorSequenceKeypoint.new(0, CORE),
@@ -456,7 +495,7 @@ function Tyres.new(holder: Instance): Tyres
 		plume.Orientation = Enum.ParticleOrientation.VelocityParallel
 		plume.Rotation = NumberRange.new(0)
 		plume.Squash = Fade(0, 0.8, 1, 1.6)
-		plume.Lifetime = if rear then NumberRange.new(0.38, 0.62) else NumberRange.new(0.26, 0.42)
+		plume.Lifetime = if rear then NumberRange.new(0.38, 0.62) else NumberRange.new(0.16, 0.28)
 		-- Flat: it must neither hide the car nor hang before the wood as a cloud without one.
 		plume.SpreadAngle = Vector2.new(FAN_UP, FAN_SIDE)
 		plume.Drag = 0.5
@@ -469,14 +508,14 @@ function Tyres.new(holder: Instance): Tyres
 		drops.Texture = puff
 		drops.Orientation = Enum.ParticleOrientation.VelocityParallel
 		drops.Rotation = NumberRange.new(0)
-		drops.Size = Fade(0, 0.014, 0.3, 0.026, 1, 0.018)
+		drops.Size = if rear then Fade(0, 0.016, 0.3, 0.034, 1, 0.022) else Fade(0, 0.014, 0.3, 0.026, 1, 0.018)
 		drops.Squash = Fade(0, 2.6, 1, 1.8)
 		drops.Color = ColorSequence.new(CORE:Lerp(MIST, 0.4))
-		drops.Transparency = Fade(0, 0.45, 0.5, 0.65, 1, 1)
-		drops.Lifetime = NumberRange.new(0.12, 0.34)
-		drops.SpreadAngle = Vector2.new(8, 11)
+		drops.Transparency = Fade(0, 1, 0.12, 0.35, 0.6, 0.55, 1, 1)
+		drops.Lifetime = if rear then NumberRange.new(0.2, 0.55) else NumberRange.new(0.12, 0.34)
+		drops.SpreadAngle = Vector2.new(9, 14)
 		drops.Acceleration = Vector3.new(0, -9.8, 0)
-		drops.MaxParticles = 60
+		drops.MaxParticles = if rear then 95 else 60
 
 		local splash = Sheet(beside, "Splash")
 		splash.Size = Fade(0, 0.16, 0.3, 0.45, 1, 0.75)
@@ -576,18 +615,20 @@ function Tyres.new(holder: Instance): Tyres
 			smoke.MaxParticles = 30
 
 			local tail = Nozzle(holder, `RallyTail{index}`)
-			tail.Size = Vector3.new(0.9, 0.12, 0.5)
+			tail.Size = Vector3.new(1.1, 0.12, 0.6)
 			local wall = Thrown(tail, "Wall")
+			wall.Texture = spume
 			wall.FlipbookLayout = Enum.ParticleFlipbookLayout.Grid2x2
 			wall.FlipbookMode = Enum.ParticleFlipbookMode.Random
 			wall.Orientation = Enum.ParticleOrientation.VelocityParallel
 			wall.Rotation = NumberRange.new(0)
 			wall.Color = ColorSequence.new(MIST)
-			wall.Size = Fade(0, 0.5, 0.25, 1.1, 0.6, 1.8, 1, 2.4)
-			wall.Squash = Fade(0, 1.4, 1, 0.8)
+			wall.Size = Fade(0, 0.4, 0.25, 1, 0.6, 1.7, 1, 2.3)
+			wall.Squash = Fade(0, 0.7, 1, 0.25)
 			wall.Transparency = Fade(0, 1, 0.2, 1 - WALL_THICK, 0.6, 1 - 0.8 * WALL_THICK, 1, 1)
-			wall.Lifetime = NumberRange.new(0.4, 0.75)
-			wall.SpreadAngle = Vector2.new(3, 7)
+			wall.Lifetime = NumberRange.new(0.32, 0.8)
+			wall.Rotation = NumberRange.new(-14, 14)
+			wall.SpreadAngle = Vector2.new(5, 9)
 			wall.Drag = 0.6
 			wall.Acceleration = Vector3.new(0.4, -1.5, 0.2)
 			wall.MaxParticles = 48
@@ -854,15 +895,19 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 			local digging = math.clamp(math.max(sliding * 1.3, spins * 0.4) + thrown * 0.5, 0, 1) * math.clamp(math.max(pace, spun) / 9, 0, 1)
 			local dug = if grounded then digging else 0
 			local walled = if hard and grounded then math.clamp((pace - WALL_FROM) / (WALL_WHOLE - WALL_FROM), 0, 1) else 0
-			Rate(only.Wall, only.Wall.Most * walled * (0.6 + 0.4 * wet))
+			-- Each tyre has its own gusts, a slow one with a quick one on it.
+			local beat = state.Seconds * GUSTS
+			local gust = math.clamp(0.5 + 0.9 * math.noise(beat, index * 7.7, 0.3) + 0.6 * math.noise(beat * 2.7, index * 3.1, 5.9), 0, 1)
+			Rate(only.Wall, only.Wall.Most * walled * (0.6 + 0.4 * wet) * math.round((1 - GUSTY + 2 * GUSTY * gust) * 5) / 5)
 			if walled > 0 then
 				local nose = state.Frame.LookVector
 				local long = HALF_LONG * math.abs(nose:Dot(ahead)) + HALF_WIDE * math.abs(state.Frame.RightVector:Dot(ahead))
 				local off = wheel.Contact - state.Frame.Position
-				local place = wheel.Contact - ahead * (off:Dot(ahead) + long + WALL_BACK) + Vector3.new(0, 0.15, 0)
-				local goes = velocity * WALL_KEEPS + Vector3.new(0, WALL_CLIMBS, 0)
+				local along = off:Dot(ahead)
+				local place = wheel.Contact - ahead * (along + long + WALL_BACK) - (off - ahead * along) * Vector3.new(WALL_MEETS, 0, WALL_MEETS) + Vector3.new(0, 0.12, 0)
+				local goes = velocity * WALL_KEEPS + Vector3.new(0, WALL_CLIMBS * (0.6 + 0.8 * gust), 0)
 				only.Tail.CFrame = CFrame.lookAt(place, place + goes)
-				only.Wall.Emitter.Speed = NumberRange.new(goes.Magnitude * 0.92, goes.Magnitude * 1.06)
+				only.Wall.Emitter.Speed = NumberRange.new(goes.Magnitude * 0.88, goes.Magnitude * 1.08)
 			end
 			Rate(only.Core, if hard then only.Core.Most * thrown * much else 0)
 			Rate(only.Jets, if hard then only.Jets.Most * thrown * math.max(much - DAMP, 0) else 0)
