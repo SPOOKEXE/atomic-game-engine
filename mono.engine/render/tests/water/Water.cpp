@@ -20,6 +20,7 @@
 
 #include <SDL3/SDL_gpu.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <string>
@@ -379,6 +380,49 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	CHECK(work[RenderCounter::WaterSurfaces] == before + 2);
 	CHECK(work[RenderCounter::WaterUploadBytes] > 0);
 	CHECK(Apart(sea, falls) > 0.5);
+}
+
+TEST_CASE("a shade on murky water has a soft edge", "[render][gpu][water][.]") {
+	Scene scene;
+	scene.Rows[0].Frame.Position = {0, -20.5f, 0};
+	// It hangs left of the middle, over the picture, and shades the water below.
+	scene.Rows[1].Frame.Position = {-30, 14, -6};
+	scene.Rows[1].HalfExtent = {30, 0.2f, 60};
+	scene.Seen.Lighting.Ambient = scene.Seen.Lighting.OutdoorAmbient = {.05f, .05f, .05f};
+	scene.Seen.Lighting.Direct = {.8f, .8f, .8f};
+	scene.Seen.Lighting.Direction = Vector3{-0.5f, -1.0f, 0.0f}.Unit();
+	scene.Seen.CameraFrame = core::CFrame::LookAt({-7, 12, 0}, {-7, 0, -1});
+	const ecs::Entity lake = scene.Add(scene::WaterShape::Rectangle, {120, 20, 120});
+	scene.Store.GetMutable<scene::WaterWaves>(lake)->Model = scene::WaterWaveModel::Calm;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(lake);
+	look->Colour = {.6f, .7f, .7f};
+	look->Absorption = {.02f, .02f, .02f};
+	look->Ripples = 0.0f;
+	// How bright the picture is from left to right, and how many of the strips lie between
+	// the shade and the sun.
+	const auto edge = [&](const char *name, float turbidity, double &shade, double &sun) {
+		scene.Store.GetMutable<scene::WaterAppearance>(lake)->Turbidity = turbidity;
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		const test::CapturedImage image = scene.Draw(name);
+		constexpr int STRIPS = 64;
+		std::array<double, STRIPS> bright{};
+		for (int strip = 0; strip < STRIPS; strip++)
+			bright[strip] = MeanOf(image, double(strip) / STRIPS, .3, double(strip + 1) / STRIPS, .7).Sum();
+		shade = bright.front();
+		sun = bright.back();
+		return std::count_if(bright.begin(), bright.end(), [&](double value) {
+			return value > shade + 0.1 * (sun - shade) && value < sun - 0.1 * (sun - shade);
+		});
+	};
+	double shade = 0.0, sun = 0.0;
+	const auto hard = edge("like milk", 8.0f, shade, sun);
+	INFO("like milk: " << shade << " to " << sun << " over " << hard << " strips");
+	CHECK(sun > shade * 1.5);
+	const auto soft = edge("murky", 0.25f, shade, sun);
+	INFO("murky: " << shade << " to " << sun << " over " << soft << " strips");
+	CHECK(sun > shade * 1.5);
+	CHECK(hard <= 3);
+	CHECK(soft >= hard + 4);
 }
 
 TEST_CASE("water mirrors and bends nothing where that is refused", "[render][gpu][water][.]") {

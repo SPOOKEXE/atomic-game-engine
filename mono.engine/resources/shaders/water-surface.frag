@@ -255,6 +255,7 @@ void main() {
 		below *= 1.0 - sheet.Share;
 		vec3 passed = exp(-body.Row.Absorption.rgb * (thickness + 0.5 * below));
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
+		within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
 		vec3 sky = vec3(0.0);
 		if (open && past) sky = SkyAlong(-eye) * passed * (1.0 - scattered) * (1.0 - fresnel);
 		if (!open) {

@@ -49,6 +49,32 @@ vec3 WaterSunlight(vec3 world, vec3 toSun) {
 		view.Row.Shadow, world, vec3(0.0, 1.0, 0.0));
 }
 
+// The sunlight on the way of a pixel through `thickness` metres of water, on average. What
+// the eye sees in murky water is lit at every depth, so a shade on it has soft edges, and
+// the softer the clearer the water is.
+//
+// @param eye From the water to the eye.
+vec3 WaterSunlightWithin(vec3 world, vec3 eye, vec3 toSun, float thickness, vec2 pixel) {
+	const int STEPS = 6;
+	if (toSun.y <= 0.0) return vec3(0.0);
+	const vec3 up = vec3(0.0, 1.0, 0.0);
+	vec3 ray = refract(-normalize(vec3(eye.x, max(eye.y, 1e-3), eye.z)), up, 1.0 / WATER_INDEX);
+	vec3 toLight = -refract(-toSun, up, 1.0 / WATER_INDEX);
+	// How far aside the light went in that the eye sees a metre along its way.
+	vec2 aside = ray.xz - toLight.xz * ray.y / toLight.y;
+	float lost = max(body.Row.Colour.a + dot(body.Row.Absorption.rgb, vec3(1.0 / 3.0)), 1e-3);
+	float hidden = min(1.0 - exp(-lost * thickness), 0.9999);
+	// Each pixel asks at another place of its steps, so that they leave no edges.
+	float jitter = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+	vec3 sunlight = vec3(0.0);
+	// Steps that each send back the same share.
+	for (int index = 0; index < STEPS; index++) {
+		float way = -log(1.0 - hidden * (float(index) + jitter) / float(STEPS)) / lost;
+		sunlight += WaterSunlight(world + vec3(aside.x, 0.0, aside.y) * way, toSun);
+	}
+	return sunlight / float(STEPS);
+}
+
 // Light that has gone into the water and is on its way out again.
 vec3 WaterWithin(vec3 sunlight, vec3 toSun) {
 	return body.Row.Colour.rgb * (view.Row.Ambient.rgb + sunlight * max(toSun.y, 0.0));

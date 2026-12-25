@@ -167,7 +167,7 @@ The box stands level with the world's axes. A change of its size, cell size or p
 | Property | What it does |
 |---|---|
 | `Absorption` | Share of red, green and blue lost for each metre of water. High red makes deep water blue. |
-| `Color`, `Turbidity` | The light deep water scatters back, and how soon it hides the bed. |
+| `Color`, `Turbidity` | The light deep water scatters back, and how soon it hides the bed. A shade that falls on turbid water has a soft edge, and a harder one the more turbid the water is. |
 | `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. `ShoreFoamDepth` is the most metres of water that foam at a shore. Waves wash up it no further than one and a half times their height, and a current no further than it could climb, so a calm pond and the banks of a creek stay clear. |
 | `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
 | `WetShore` | Metres above the water line the ground stays dark and wet. |
