@@ -4,10 +4,13 @@
 #include "WaterRegions.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/scene/Components.hpp>
@@ -20,7 +23,9 @@
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -30,19 +35,24 @@ namespace engine::water {
 
 		constexpr std::string_view SHORES_COMPONENT = "water.Shores";
 
-		// What one tick may do for a shore. While it has no map yet, the sea is wrong and
+		// What one tick does for a shore. While it has no map yet, the sea is wrong and
 		// everybody waits for it, so that may cost a couple of milliseconds.
 		struct ShoreBudget {
 			// Cells whose ground is looked for.
 			uint32_t Cells;
 			size_t Tiles;
-			// Rows of the bake, see `ShoreBake::Step`.
+			// Rows a worker is given time for, see `ShoreBake::Rows`. An idle core bakes about
+			// 8,000 in a sixtieth of a second.
 			size_t Rows;
 			// Seconds a map takes to fade in.
 			float Fade;
 		};
-		constexpr ShoreBudget FIRST{2048, 16, 512, 1.5f};
-		constexpr ShoreBudget LATER{512, 4, 128, 4.0f};
+		constexpr ShoreBudget FIRST{2048, 16, 5120, 1.0f};
+		// A bake of the widest grid takes three seconds, so that ground which keeps changing
+		// is looked at more seldom than it is baked.
+		constexpr ShoreBudget LATER{512, 4, 2048, 4.0f};
+		// Rows a worker bakes before it lets other work in.
+		constexpr size_t ROWS_AT_ONCE = 512;
 
 		// Seconds between two looks at ground that keeps changing.
 		constexpr float LOOK_PAUSE = 5.0f;
@@ -96,6 +106,66 @@ namespace engine::water {
 			}
 		};
 
+		// A map baked beside the ticks. Its owner takes it after a number of ticks that only
+		// the size of the grid decides, so that every machine has it at the same tick.
+		class ShoreBaking {
+		  public:
+			ShoreBaking(const ShoreGround &ground, const ShoreSea &sea) {
+				auto whole = std::make_unique<ShoreBake>(ground, sea);
+				Total = whole->Rows();
+				const unsigned workers = parallel::ForceSerialCompute() ? 0 : parallel::Jobs::WorkerCount();
+				IsShared = workers > 0;
+				if (sea.Headings > 1 && workers >= WORKERS_TO_SPLIT)
+					for (int32_t heading = 0; heading < sea.Headings; heading++)
+						Parts.push_back(std::make_unique<ShoreBake>(ground, sea, heading));
+				else
+					Parts.push_back(std::move(whole));
+				if (!IsShared) return;
+				for (const std::unique_ptr<ShoreBake> &part : Parts)
+					(void)Work.Start("water.shore-bake", [&bake = *part]() -> parallel::Task<void> {
+						while (!bake.Step(ROWS_AT_ONCE))
+							co_await parallel::Yield();
+					});
+			}
+
+			// The map once `rows` are over, and nothing before that. Waits for workers that are
+			// late, and lends them a hand.
+			std::shared_ptr<const ShoreMap> After(uint64_t rows) {
+				const bool isDue = rows >= Total;
+				if (!IsShared) {
+					// Each tick its share, or the last one would stand still for all of it.
+					(void)Parts.front()->Step(isDue ? static_cast<size_t>(-1) : rows - Baked);
+					Baked = rows;
+				}
+				if (!isDue) return nullptr;
+				if (Work.Outstanding() > 0) {
+					const auto begun = std::chrono::steady_clock::now();
+					Work.Join();
+					const std::chrono::duration<double, std::milli> waited =
+						std::chrono::steady_clock::now() - begun;
+					core::Metrics::Count("water.shore_waits", 1.0);
+					ENGINE_INFO("a tick waited {:.1f} ms for the bake of a shore", waited.count());
+				}
+				// Also hands on what a bake may have thrown.
+				Work.Join();
+				return ShoreBake::Join(Parts);
+			}
+
+		  private:
+			// A third of the workers take work that lasts longer than a tick. One alone would be
+			// slower with parts, as each bakes the ground again.
+			static constexpr unsigned WORKERS_TO_SPLIT = 6;
+
+			// Only the tasks touch these until they are joined.
+			std::vector<std::unique_ptr<ShoreBake>> Parts;
+			uint64_t Total = 0;
+			uint64_t Baked = 0;
+			bool IsShared = false;
+			parallel::TaskScope Work{
+				"water shores", parallel::TaskLane::Background, core::ProfileCategory::Physics
+			};
+		};
+
 		struct ShoreState {
 			ecs::Entity Body;
 			ShoreBox Box;
@@ -119,9 +189,13 @@ namespace engine::water {
 
 			ShoreMade Now, Before, Next;
 			float Share = 1.0f;
-			std::unique_ptr<ShoreBake> Bake;
-			// Rows asked of the bake so far, so that a loaded world goes on from there.
+			std::unique_ptr<ShoreBaking> Bake;
+			// Rows the bake had time for so far, so that a loaded world has its map at the same
+			// tick.
 			uint64_t Rows = 0;
+			// Whether the bake before this one was dropped for it. Then this one runs to its
+			// end whatever changes, or a sea that always changes would never have a map.
+			bool Restarted = false;
 
 			const ShoreBudget &Budget() const {
 				return Now.Map == nullptr ? FIRST : LATER;
@@ -377,11 +451,20 @@ namespace engine::water {
 				if (shore.Share < 1.0f) return;
 				shore.Before = {};
 			}
+			const float floor = shore.Box.Floor + level;
+			const bool isPossible = sea && shore.Signature != 0 && floor > 0.0f;
+			if (shore.Bake != nullptr && !shore.Restarted && isPossible &&
+				!shore.Next.IsFor(shore.Signature, floor, *sea)) {
+				shore.Bake.reset();
+				shore.Restarted = true;
+			}
 			if (shore.Bake == nullptr) {
-				const float floor = shore.Box.Floor + level;
-				if (!sea || shore.Signature == 0 || !(floor > 0.0f) ||
-					(shore.Now.Map != nullptr && shore.Now.IsFor(shore.Signature, floor, *sea)))
+				if (!isPossible ||
+					(shore.Now.Map != nullptr && shore.Now.IsFor(shore.Signature, floor, *sea))) {
+					shore.Next = {};
+					shore.Restarted = false;
 					return;
+				}
 				const ShoreBox &box = shore.Box;
 				shore.Next = {
 					shore.Signature,
@@ -389,15 +472,15 @@ namespace engine::water {
 					*sea,
 					nullptr
 				};
-				shore.Bake = std::make_unique<ShoreBake>(shore.Next.Ground, *sea);
+				shore.Bake = std::make_unique<ShoreBaking>(shore.Next.Ground, *sea);
 				shore.Rows = 0;
 				return;
 			}
-			const size_t rows = shore.Budget().Rows;
-			shore.Rows += rows;
-			if (!shore.Bake->Step(rows)) return;
-			shore.Next.Map = shore.Bake->Map();
+			shore.Rows += shore.Budget().Rows;
+			shore.Next.Map = shore.Bake->After(shore.Rows);
+			if (shore.Next.Map == nullptr) return;
 			shore.Bake.reset();
+			shore.Restarted = false;
 			shore.Before = std::exchange(shore.Now, std::exchange(shore.Next, {}));
 			shore.Share = 0.0f;
 			core::Metrics::Count("water.shore_maps", 1.0);
@@ -412,10 +495,7 @@ namespace engine::water {
 				made->Map = bake.Map();
 			}
 			if (shore.Next.Signature == 0 || shore.Bake != nullptr) return;
-			shore.Bake = std::make_unique<ShoreBake>(shore.Next.Ground, shore.Next.Sea);
-			const size_t rows = shore.Budget().Rows;
-			for (uint64_t done = 0; done < shore.Rows; done += rows)
-				(void)shore.Bake->Step(rows);
+			shore.Bake = std::make_unique<ShoreBaking>(shore.Next.Ground, shore.Next.Sea);
 		}
 
 		// Lets go of the rows of a body that has no shore any more.
@@ -534,6 +614,7 @@ namespace engine::water {
 			writer.WriteUInt64(shore.Key);
 			writer.WriteUInt64(shore.Signature);
 			writer.WriteUInt64(shore.Bake == nullptr ? 0 : shore.Rows);
+			writer.WriteBool(shore.Restarted);
 			WriteAll(writer, shore.Looked);
 			WriteAll(writer, shore.Known);
 			for (const ShoreMade *made : {&shore.Now, &shore.Before, &shore.Next})
@@ -554,6 +635,7 @@ namespace engine::water {
 			shore->Key = reader.ReadUInt64();
 			shore->Signature = reader.ReadUInt64();
 			shore->Rows = reader.ReadUInt64();
+			shore->Restarted = reader.ReadBool();
 			if (reader.Failed() || box.CellsX < 3 || box.CellsZ < 3 || box.CellsX > MAX_SHORE_CELLS ||
 				box.CellsZ > MAX_SHORE_CELLS) {
 				reader.Fail();
@@ -561,7 +643,7 @@ namespace engine::water {
 			}
 			shore->Share = std::clamp(shore->Share, 0.0f, 1.0f);
 			shore->Cursor = std::min(shore->Cursor, static_cast<uint32_t>(box.Count()));
-			// More than the longest bake has, and few enough to run through.
+			// More than the longest bake has.
 			shore->Rows = std::min<uint64_t>(shore->Rows, 1u << 22);
 			for (std::vector<uint16_t> *steps : {&shore->Looked, &shore->Known}) {
 				steps->resize(box.Count());

@@ -4,9 +4,12 @@
 #include "WaterWorld.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
+#include <engine/water/ShoreMap.hpp>
 #include <engine/water/Shores.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/water/WaterStep.hpp>
@@ -227,6 +230,132 @@ TEST_CASE(
 	CHECK(water::ShoreOf(world.Store, body).Map == nullptr);
 	REQUIRE(Settle(world, body, 10.0f));
 	CHECK(GroundAt(water::ShoreOf(world.Store, body), 10.0f, 0.0f) == Approx(-8.5f).margin(0.02f));
+}
+
+TEST_CASE("a shore has the same map at the same tick with any number of workers", "[water][shore]") {
+	constexpr int MOST_TICKS = 240;
+	std::shared_ptr<const water::ShoreMap> alone;
+	int tick = 0;
+	for (const unsigned workers : {0u, 1u, 8u}) {
+		parallel::Jobs::Stop();
+		if (workers > 0) parallel::Jobs::Start(workers);
+		parallel::SetForceSerialCompute(workers == 0);
+		WaterWorld world;
+		Block(world, {10.0f, -3.0f, 0.0f}, {20.0f, 8.0f, 20.0f});
+		const ecs::Entity body = Ocean(world);
+		// Its four headings are baked apart where there are workers for it.
+		auto *waves = world.Store.GetMutable<scene::WaterWaves>(body);
+		waves->Model = scene::WaterWaveModel::WindSea;
+		waves->WindSpeed = 9.0f;
+		int ticks = 0;
+		while (water::ShoreOf(world.Store, body).Map == nullptr && ticks < MOST_TICKS) {
+			world.Run(TICK);
+			ticks++;
+		}
+		const auto map = water::ShoreOf(world.Store, body).Map;
+		REQUIRE(map != nullptr);
+		if (alone == nullptr) {
+			alone = map;
+			tick = ticks;
+		}
+		CHECK(ticks == tick);
+		CHECK(map->Signature() == alone->Signature());
+	}
+	parallel::SetForceSerialCompute(false);
+	parallel::Jobs::Stop();
+	parallel::Jobs::Start();
+
+	// And it is the one a plain bake of that rock gives.
+	water::ShoreGround ground{96, 80, 1.0f, 8.0f, {}};
+	for (int32_t z = 0; z < 80; z++)
+		for (int32_t x = 0; x < 96; x++) {
+			const bool isRock = x >= 48 && x < 68 && z >= 30 && z < 50;
+			ground.Steps.push_back(
+				static_cast<uint16_t>(isRock ? 9.0f / scene::WATER_TILE_STEP + 0.5f : 0.0f)
+			);
+		}
+	water::ShoreBake bake(ground, alone->Sea);
+	REQUIRE(bake.Step(bake.Rows()));
+	CHECK(bake.Map()->Signature() == alone->Signature());
+}
+
+TEST_CASE("a change of the sea during a bake begins it anew, and only once", "[water][shore]") {
+	parallel::Jobs::Start();
+	WaterWorld world;
+	Block(world, {10.0f, -3.0f, 0.0f}, {20.0f, 8.0f, 20.0f});
+	const ecs::Entity body = Ocean(world);
+	// So fine a grid that a bake takes many ticks.
+	world.Store.GetMutable<scene::WaterCells>(body)->CellSize = 0.4f;
+	const auto turn = [&](float direction) {
+		world.Store.GetMutable<scene::WaterWaves>(body)->Direction = direction;
+	};
+	const auto untilNew = [&](const std::shared_ptr<const water::ShoreMap> &old, const auto &each) {
+		int ticks = 0;
+		while (water::ShoreOf(world.Store, body).Map == old && ticks < 600) {
+			each(ticks);
+			world.Run(TICK);
+			ticks++;
+		}
+		return ticks;
+	};
+	REQUIRE(Settle(world, body, 10.0f));
+	const auto first = water::ShoreOf(world.Store, body).Map;
+	turn(20.0f);
+	const int whole = untilNew(first, [](int) {});
+	REQUIRE(whole > 20);
+	REQUIRE(Settle(world, body, 10.0f));
+
+	// Half way there it is dropped, and nobody sees a map of the sea in between.
+	const auto second = water::ShoreOf(world.Store, body).Map;
+	turn(40.0f);
+	const int late = untilNew(second, [&](int tick) {
+		if (tick == whole / 2) turn(60.0f);
+	});
+	CHECK(water::ShoreOf(world.Store, body).Map->Sea.Direction == 60.0f);
+	CHECK(late > whole);
+	CHECK(late <= whole * 3 / 2 + 2);
+	REQUIRE(Settle(world, body, 10.0f));
+
+	// A new rock begins a bake as a new sea does, and the old map stays until that is done.
+	const auto level = water::ShoreOf(world.Store, body).Map;
+	Block(world, {-25.0f, -3.0f, 10.0f}, {12.0f, 8.0f, 12.0f});
+	int begun = 0;
+	const uint64_t tasks = parallel::ReadTaskStatistics().Started;
+	(void)untilNew(level, [&](int tick) {
+		if (parallel::ReadTaskStatistics().Started == tasks || begun > 0) return;
+		begun = tick;
+		// The old map stays while the next is made.
+		CHECK(water::ShoreOf(world.Store, body).Share == 1.0f);
+	});
+	CHECK(begun > 0);
+	// The look that was under way may have passed half of the rock. The next one has it all.
+	const auto half = water::ShoreOf(world.Store, body).Map;
+	if (GroundAt(water::ShoreOf(world.Store, body), -25.0f, 10.0f) < 0.9f) (void)untilNew(half, [](int) {});
+	CHECK(GroundAt(water::ShoreOf(world.Store, body), -25.0f, 10.0f) == Approx(1.0f).margin(0.02f));
+	REQUIRE(Settle(world, body, 10.0f));
+
+	// A sea that never rests has a map all the same.
+	const auto third = water::ShoreOf(world.Store, body).Map;
+	const int restless = untilNew(third, [&](int tick) { turn(60.0f + static_cast<float>(tick + 1)); });
+	CHECK(restless <= whole + 4);
+}
+
+TEST_CASE("a world that ends during a bake takes the bake with it", "[water][shore]") {
+	parallel::Jobs::Start();
+	{
+		WaterWorld world;
+		Block(world, {10.0f, -3.0f, 0.0f}, {20.0f, 8.0f, 20.0f});
+		const ecs::Entity body = Ocean(world);
+		world.Store.GetMutable<scene::WaterCells>(body)->CellSize = 0.2f;
+		const uint64_t before = parallel::ReadTaskStatistics().Started;
+		for (int tick = 0; tick < 240 && parallel::ReadTaskStatistics().Started == before; tick++)
+			world.Run(TICK);
+		REQUIRE(parallel::ReadTaskStatistics().Started > before);
+		REQUIRE(water::ShoreOf(world.Store, body).Map == nullptr);
+	}
+	const parallel::TaskStatistics after = parallel::ReadTaskStatistics();
+	CHECK(after.Finished == after.Started);
+	CHECK(after.Ready == 0);
 }
 
 TEST_CASE("the sea of a shore map is about as high as the waves of the wind", "[water][shore]") {

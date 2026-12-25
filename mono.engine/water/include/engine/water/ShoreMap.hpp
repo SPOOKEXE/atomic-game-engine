@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace engine::water {
@@ -120,6 +121,11 @@ namespace engine::water {
 		// `ground.Steps` must hold a step for each cell. Settings that are no number, or
 		// out of range, are brought into it.
 		ShoreBake(const ShoreGround &ground, const ShoreSea &sea);
+		// Bakes one heading of the map alone, for a thread of its own. `Join` makes the map
+		// of the parts.
+		//
+		// @param heading From zero to one less than the headings of the sea.
+		ShoreBake(const ShoreGround &ground, const ShoreSea &sea, int32_t heading);
 		~ShoreBake();
 		ShoreBake(const ShoreBake &) = delete;
 		ShoreBake &operator=(const ShoreBake &) = delete;
@@ -130,14 +136,25 @@ namespace engine::water {
 		// @return True once the map is done.
 		bool Step(size_t rows);
 
+		// Rows of the whole work, by the size of the grid and the number of headings alone.
+		[[nodiscard]] size_t Rows() const;
+
 		// Share of the work that is done, 0 to 1.
 		[[nodiscard]] float Progress() const;
 
 		// The map, or null while it is not done.
 		[[nodiscard]] std::shared_ptr<const ShoreMap> Map() const;
 
+		// The map of parts that are all done, one for each heading in turn: the same bits as
+		// of one bake for all. Empties the parts.
+		[[nodiscard]] static std::shared_ptr<const ShoreMap>
+		Join(std::span<const std::unique_ptr<ShoreBake>> parts);
+
 	  private:
 		struct Work;
 		std::unique_ptr<Work> State;
+
+		// The headings from `first` to before `last`.
+		void Plan(const ShoreGround &ground, const ShoreSea &sea, int32_t first, int32_t last);
 	};
 }
