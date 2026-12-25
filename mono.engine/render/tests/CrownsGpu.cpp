@@ -498,7 +498,9 @@ TEST_CASE("a crown that shades itself beside its rays in traced frames", "[.][re
 			CrownStage stage(640, 360, plant, away);
 			stage.Light(true, true);
 			stage.View.Lighting.Direction = sun.Unit();
-			stage.ShowParts();
+			// The same plants for the reference, which meets them leaf by leaf: a part's leaves
+			// would let no light through.
+			stage.ShowPlants(0.5f);
 			(void)stage.Settled();
 			// Only a middle over the crown is asked for, and a path through one is dear.
 			stage.Target.Width /= 2, stage.Target.Height /= 2;
@@ -554,6 +556,10 @@ TEST_CASE("a crown that shades itself beside its rays in traced frames", "[.][re
 				CHECK(left < 0.95f);
 				CHECK(left > 1.1f * rasterLeft);
 				CHECK(std::abs(beside[1] - 1.0f) < std::abs(beside[0] - 1.0f));
+				// 1.26 and 1.28 near by, where too much of the sky gets into a crown, and 0.86
+				// and 0.89 far off with the sun behind the eye, where its shade is too deep.
+				CHECK(beside[1] < 1.33f);
+				CHECK(beside[1] > 0.79f);
 			}
 			std::printf("\n");
 		}
