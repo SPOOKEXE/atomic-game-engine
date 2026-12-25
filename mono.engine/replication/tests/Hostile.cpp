@@ -327,6 +327,31 @@ TEST_CASE("a server cannot name its way into a client's memory", "[replication][
 	CHECK(pair.Client.Alive(pair.Children[3]));
 	CHECK(create(5000) == ApplyStatus::Ok);
 
+	// A world of several shards has handles in many blocks, and the last of one is
+	// legal. The last of all of them would be 40 GiB of pages.
+	REQUIRE(pair.Client.SplitHandles(0));
+	engine::replication::Structure ends;
+	engine::replication::Structure starts;
+	for (uint32_t block = 1; block < engine::ecs::SparseSet::BLOCKS; block++) {
+		const uint32_t start = block * engine::ecs::SparseSet::BLOCK_INDICES;
+		starts.Created.push_back(Entity{(uint64_t{1} << 32) | start});
+		ends.Created.push_back(
+			Entity{(uint64_t{1} << 32) | (start + engine::ecs::SparseSet::BLOCK_INDICES - 1)}
+		);
+	}
+	const auto alive = [&](const engine::replication::Structure &structure) {
+		size_t count = 0;
+		for (const Entity entity : structure.Created)
+			count += pair.Client.Alive(entity) ? 1 : 0;
+		return count;
+	};
+	ends.Tick = ++tick;
+	CHECK(pair.Replica_.Receive(pair.Client, Encode(ends)) == ApplyStatus::Malformed);
+	CHECK(alive(ends) == 0);
+	starts.Tick = ++tick;
+	CHECK(pair.Replica_.Receive(pair.Client, Encode(starts)) == ApplyStatus::Ok);
+	CHECK(alive(starts) == starts.Created.size());
+
 	// A total is what the client allocates, whatever the chunk holds.
 	engine::replication::SnapshotChunk chunk;
 	chunk.Tick = chunk.Revision = tick + 10;

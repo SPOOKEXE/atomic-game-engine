@@ -24,6 +24,7 @@
 #include <engine/replication/Admission.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Listener.hpp>
+#include <engine/replication/QuicSession.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/testing/Suite.hpp>
@@ -875,7 +876,8 @@ TEST_CASE("invented addresses cannot fill a quic server", "[replication][negotia
 
 	double now = 0.0;
 	for (size_t index = 0; index < STRANGERS; ++index) {
-		const auto spoofed = engine::net::quic::Connection::Connect(*ends[index + 2], home, now, {});
+		// A session's own opening, so the server refuses it for nothing but room.
+		const auto spoofed = engine::replication::QuicSession::Connect(*ends[index + 2], home, now, {});
 		REQUIRE(spoofed != nullptr);
 		spoofed->Flush(now);
 		server.Poll(now);

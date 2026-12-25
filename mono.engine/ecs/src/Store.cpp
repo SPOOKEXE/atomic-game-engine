@@ -472,9 +472,15 @@ namespace engine::ecs {
 		for (const Entity entity : entities) {
 			const uint32_t index = EntityId::Of(entity).Index;
 			if (SparseSet::IsPredicted(index)) return false;
+			// Without blocks the range is one list of pages, and this handle would
+			// bring all of those below it.
+			if (!State->Directory.IsSplit() && index >= SparseSet::BLOCK_INDICES) return false;
 			indices.push_back(index);
 		}
-		return State->Directory.CoveredWith(indices) <= MAXIMUM_ADOPTED_SLOTS;
+		const size_t covered = State->Directory.CoveredWith(indices);
+		// A snapshot may have brought more than the limit. What fits in the pages
+		// that are here must still arrive.
+		return covered <= MAXIMUM_ADOPTED_SLOTS || covered == State->Directory.CoveredWith({});
 	}
 
 	bool Store::Reserve(Entity entity) {

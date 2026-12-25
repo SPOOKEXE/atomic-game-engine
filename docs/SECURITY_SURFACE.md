@@ -225,7 +225,7 @@ program or write to another world on the client.
 |---|---|---|
 | Snapshot | 1 GiB unpacked | `MAXIMUM_SNAPSHOT_BYTES` |
 | List in one message | 1,048,576 entries, and never more than the bytes left | `MAXIMUM_ENTRIES` |
-| Directory of entities | 16,777,216 slots | `Store::MAXIMUM_ADOPTED_SLOTS` |
+| Directory of entities | 50,331,648 slots, up to 960 MiB. One handle can take 320 MiB | `Store::MAXIMUM_ADOPTED_SLOTS` |
 | Component schemas | 2048 in one process | `MAX_SCHEMAS` |
 | Rows that wait for a parent | 4096 | `MAXIMUM_DEFERRED` |
 | Remote push | 64 KiB, depth 16 | `REMOTE_EVENT_MAXIMUM_PUSH_BYTES` |
@@ -413,6 +413,7 @@ These are open. Each says what would close it.
 | Medium | A server does not ask for the session key when a client connects | A proof of the key in the join messages, which is a wire change |
 | Medium | One address can take all client slots | A limit for each address, which must allow for shared routers |
 | Medium | A small snapshot can unpack to 1 GiB on a client | A decision on the largest world |
+| Low | A server can fill 960 MiB of a client's entity directory with three handles, because a handle brings every page below it in its block | A directory that holds only the pages in use |
 | Medium | Owned bodies are only checked for plausible motion. There is no anticheat for aim, reach or timing | Game rules on the server |
 | Medium | An origin can serve an old manifest that the publisher signed | A signed version number, which is a format change |
 | Medium | Content travels without TLS. Somebody on the path sees what is fetched | TLS in `net::http`, or a proxy |

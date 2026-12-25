@@ -431,17 +431,22 @@ namespace engine::ecs {
 
 		// Whether `CreateAt` may be given handles this process was sent.
 		//
-		// The directory is memory up to the highest index in it, so a sender
-		// that names one entity near the end of the range would have a receiver
-		// allocate gigabytes. The predicted range is the receiver's own, and an
-		// authority never names an index from it.
+		// The directory is memory from the start of a block up to the highest
+		// index in it: 16 bytes a slot, and 4 more for each free one. So the last
+		// handle of a block, which another shard may mint, costs 320 MiB, and the
+		// first one costs a page of 8 KiB. A sender that names the last of every
+		// block would take 40 GiB. The predicted range is the receiver's own, and
+		// an authority never names an index from it.
 		//
-		// @return `false` for a predicted index, and for a batch that would leave
-		//         the directory covering more than `MAXIMUM_ADOPTED_SLOTS`.
+		// @return `false` for a predicted index, for one past the first block in a
+		//         store that is not split, and for a batch that would grow the
+		//         directory past `MAXIMUM_ADOPTED_SLOTS`. One that needs no new
+		//         page is taken however large the directory is.
 		bool CanCreateAt(std::span<const Entity> entities) const;
 
-		// The most directory slots handles from a peer may bring into being.
-		static constexpr size_t MAXIMUM_ADOPTED_SLOTS = size_t{1} << 24;
+		// The most directory slots handles from a peer may bring into being, over
+		// all blocks: three full ones, which is 960 MiB with every slot free.
+		static constexpr size_t MAXIMUM_ADOPTED_SLOTS = size_t{3} << 24;
 
 		// Brings a handle into being with no components, when nothing lives at
 		// its index.
