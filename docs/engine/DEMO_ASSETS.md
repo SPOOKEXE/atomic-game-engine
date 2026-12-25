@@ -60,6 +60,11 @@ wind.SoundId = "demoassets/ice/wind.wav"
 Models keep the size they were made at. A model with pictures inside gives those
 and its materials too, as [ASSET_PIPELINE.md](ASSET_PIPELINE.md) lists.
 
+A map in a `.mat` is a picture near it, such as `tex-ice.png`. It can also be a texture
+of the content store, by its whole name there with folder and `.atex`:
+`colour = materials/polyhaven/leafy_grass_Color.atex`. The build cannot check such a
+name, and without the store the map draws as if absent.
+
 ## Sheets of frames
 
 A still picture cannot say that it is a flipbook, so a file beside it does.

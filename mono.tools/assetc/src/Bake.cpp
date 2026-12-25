@@ -110,6 +110,20 @@ namespace assetc {
 			return extension == ".mat";
 		}
 
+		// Whether a map is a texture of the content store, by the whole name it has there:
+		// `materials/grass.atex`. A name without a folder, or one that steps with `.` or `..`,
+		// means a file near the material.
+		bool IsStoreTexture(std::string_view name) {
+			if (!name.ends_with(TEXTURE_EXTENSION) || name.find('/') == std::string_view::npos) return false;
+			while (!name.empty()) {
+				const size_t slash = std::min(name.find('/'), name.size());
+				const std::string_view part = name.substr(0, slash);
+				if (part.empty() || part == "." || part == "..") return false;
+				name.remove_prefix(std::min(slash + 1, name.size()));
+			}
+			return true;
+		}
+
 		const engine::bake::ImporterRegistry &RegistryOf(const Settings &settings) {
 			return settings.Importers != nullptr ? *settings.Importers
 												 : engine::bake::ImporterRegistry::BuiltIn();
@@ -694,6 +708,10 @@ namespace assetc {
 				std::string reason;
 				for (const Map &map : maps) {
 					if (map.Named.empty()) continue;
+					if (IsStoreTexture(map.Named)) {
+						map.Into = map.Named;
+						continue;
+					}
 					std::string resolved;
 					if (!Locate(Options, Relative, map.Named, resolved)) {
 						reason = "a map is outside the input tree";

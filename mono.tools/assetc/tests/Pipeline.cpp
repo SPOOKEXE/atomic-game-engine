@@ -615,6 +615,39 @@ TEST_CASE("a material that its shader cannot use says which key and why", "[asse
 	CHECK(assetc::Describe(Note{ImportSeverity::Error, "a.glb", "Body", "why"}) == "error: a.glb: Body: why");
 }
 
+TEST_CASE("a material can name a texture of the content store", "[assetc][material]") {
+	const Tree tree;
+	tree.Write("ground/wet.bmp", Bitmap(8, 8, 1));
+	tree.Write(
+		"ground/grass.mat",
+		"colour = materials/polyhaven/grass_Color.atex\nroughness = wet.bmp\nspecular = 0.5\n"
+	);
+	// Each of these means a file near the material, and there is none.
+	tree.Write(
+		"ground/lost.mat",
+		"colour = grass_Color.atex\nnormal = ../stone/grass_Normal.atex\nheight = stone/grass_Height.png\n"
+	);
+	const Settings settings = tree.Cooked("out");
+	const Report report = Run(settings);
+	CHECK(report.Failures == 0);
+
+	const auto grass = LoadMaterial(Read(settings.Output / "ground/grass.amat"));
+	CHECK(grass.ColourMap == "materials/polyhaven/grass_Color.atex");
+	CHECK(grass.RoughnessMap == "ground/wet.atex");
+	CHECK(grass.SpecularFactor == 0.5f);
+	const auto lost = LoadMaterial(Read(settings.Output / "ground/lost.amat"));
+	CHECK(lost.ColourMap == "ground/grass_Color.atex");
+	CHECK(lost.NormalMap == "stone/grass_Normal.atex");
+	CHECK(lost.HeightMap == "ground/stone/grass_Height.atex");
+
+	// Three warnings, and all of them of the material whose pictures are missing.
+	CHECK(report.Notes.size() == 3);
+	for (const char *map : {"colour", "normal", "height"})
+		CHECK(Says(report, ImportSeverity::Warning, map, "is not in the input"));
+	for (const Note &note : report.Notes)
+		CHECK(note.File == "ground/lost.mat");
+}
+
 TEST_CASE("each machine is given copies it can use", "[assetc][variants]") {
 	const Tree tree;
 	tree.Write("wall.bmp", Bitmap(32, 16, 1));
