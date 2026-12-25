@@ -267,7 +267,7 @@ namespace engine::render {
 		state.BindInstanceBuffers(pass, Buffer);
 		const SDL_GPUBufferBinding corners{Copies.Corners(), 0};
 		SDL_BindGPUVertexBuffers(pass, 0, &corners, 1);
-		const ShadowCasterUniforms uniforms{PassClip::OfOwnDepth(light), {}};
+		const auto uniforms = ShadowCasterUniforms::OfMap(light);
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 		for (const Run &run : runs)
 			SDL_DrawGPUPrimitives(pass, run.Shape.Count, run.Count, run.Shape.First, run.First);

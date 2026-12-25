@@ -1332,9 +1332,7 @@ namespace engine::render {
 					const SDL_Rect scissor{int(face * cube->Face), 0, int(cube->Face), int(cube->Face)};
 					SDL_SetGPUViewport(pass, &viewportRect);
 					SDL_SetGPUScissor(pass, &scissor);
-					const FrameUniforms faceFrame{
-						PassClip::OfScene(viewProjection), PictureSun(), glm::mat4{1}
-					};
+					const auto faceFrame = FrameUniforms::OfScene(viewProjection, PictureSun());
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &faceFrame, sizeof(faceFrame));
 					if (cullWorld) {
 						CullCaptureSlots(
@@ -1486,11 +1484,9 @@ namespace engine::render {
 				false
 			);
 			if (!pass) return false;
-			const FrameUniforms through{
-				PassClip::OfScene(Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner)),
-				PictureSun(),
-				glm::mat4{1}
-			};
+			const auto through = FrameUniforms::OfScene(
+				Prepared.Matrices.ViewProjection * ThroughDoorway(pair, partner), PictureSun()
+			);
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &through, sizeof(through));
 			const std::vector<uint8_t> &marked = doorway[planIndex][partner];
 			const LightingUniforms lighting = LightingAt({.Position = {beyond.x, beyond.y, beyond.z}}, 0, 1);
@@ -1633,7 +1629,7 @@ namespace engine::render {
 				);
 				if (!pass) return false;
 				SDL_SetGPUScissor(pass, &opening);
-				const FrameUniforms camera{PassClip::OfScene(viewProjection), PictureSun(), glm::mat4{1}};
+				const auto camera = FrameUniforms::OfScene(viewProjection, PictureSun());
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &camera, sizeof(camera));
 				State->SecondarySlotMask = mask;
 				DrawWorldInto(pass, lighting, 0);

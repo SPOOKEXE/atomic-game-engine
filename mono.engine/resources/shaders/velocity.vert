@@ -30,13 +30,9 @@ void main() {
 	if (InstanceDeformed(InstanceSkinWord()))
 		deformed = LoadDeformedVertex(uint(gl_VertexIndex), meshPosition, meshNormal, channels);
 	if (!deformed) ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
-	vec4 world = vec4(
-		InstanceWorldPosition(
-			InstanceRotation(instance), InstanceScale(instance), InstancePosition(instance), meshPosition
-		),
-		1.0
-	);
-	vec4 before = world;
+	vec3 position = InstancePosition(instance), before = position;
+	vec3 offset = InstanceVertexOffset(InstanceRotation(instance), InstanceScale(instance), meshPosition);
+	vec3 offsetBefore = offset;
 	PreviousRow previous;
 	if (LoadPreviousRow(InstanceSlot(), instance.Labels.w, previous)) {
 		vec3 was = inPosition;
@@ -46,12 +42,16 @@ void main() {
 		} else {
 			was = PreviousSkin(previous, inJoints, inWeights, was);
 		}
-		before.xyz = InstanceWorldPosition(previous.Rotation, previous.Scale, previous.Position, was);
+		before = previous.Position;
+		offsetBefore = InstanceVertexOffset(previous.Rotation, previous.Scale, was);
 	}
-	outCurrent = motion.Current * world;
-	outPrevious = motion.Previous * before;
+	outCurrent =
+		ClipOfSeen(motion.Current, motion.CurrentAnchor, SeenFrom(motion.CurrentAnchor, position, offset));
+	outPrevious = ClipOfSeen(
+		motion.Previous, motion.PreviousAnchor, SeenFrom(motion.PreviousAnchor, before, offsetBefore)
+	);
 	outTexCoord = inTexCoord;
 	outAppearance = InstanceAppearance(instance);
 	outInstanceAlpha = InstanceColour(instance).a;
-	gl_Position = motion.Drawn * world;
+	gl_Position = ClipOfSeen(motion.Drawn, motion.DrawnAnchor, SeenFrom(motion.DrawnAnchor, position, offset));
 }

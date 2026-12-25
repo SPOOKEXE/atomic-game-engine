@@ -366,9 +366,8 @@ namespace engine::render {
 				return false;
 			}
 			const uint64_t filter = Input.Surfaces[entry.Source].TagFilter;
-			const FrameUniforms frame{
-				PassClip::OfScene(entry.Matrices.ViewProjection), Prepared.LightViewProjection, glm::mat4{1}
-			};
+			const auto frame =
+				FrameUniforms::OfScene(entry.Matrices.ViewProjection, Prepared.LightViewProjection);
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 			// The reflection of a far viewer is as far behind its picture.
 			scene::Viewer seen = Input.VisibilityViewer;

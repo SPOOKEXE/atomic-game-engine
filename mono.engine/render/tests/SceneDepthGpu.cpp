@@ -5,6 +5,7 @@
 #include "SceneDepth.hpp"
 #include "StageFixture.hpp"
 #include "capture/SpatialDepth.hpp"
+#include "upscale/UpscaleFrame.hpp"
 
 #include <engine/ecs/Store.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
@@ -807,6 +808,145 @@ TEST_CASE("sheets two millimetres apart stay whole kilometres from the origin", 
 	}
 	INFO("pixels of the lower sheets through the upper ones, in three pictures" << told);
 	CHECK(torn == 0);
+}
+
+// Five kilometres out a world place has steps of half a millimetre. The vertices of one thing are placed
+// finer than that, so the layers of one mesh keep their order, a thing drawn a second time for its motion
+// covers itself, and a lamp close by lights and shades as it does at the origin.
+TEST_CASE("one mesh keeps its layers, motion and lamp light five kilometres out", "[render][gpu]") {
+	constexpr uint32_t WIDTH = 256, HEIGHT = 160;
+	constexpr float LENS = 0.87f;
+	// Places on a grid of 1/1024 are as exact here as at the origin.
+	const glm::vec3 far(4608.0f, 32.0f, -2048.0f);
+	test::Stage stage(WIDTH, HEIGHT);
+	stage.Use(
+		test::UpscaledFrame("temporal", 1.0f) + test::ExportNode("velocity-export", "velocity") +
+		test::ExportNode("image-export", "wormholed")
+	);
+	stage.View.Camera.NearPlane = 0.1f, stage.View.Camera.FarPlane = 100'000.0f;
+	stage.View.Camera.FieldOfViewRadians = LENS;
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.2f, 0.2f, 0.2f};
+	const auto counted = [&](const test::HdrImage &image, const auto &of) {
+		return size_t(std::ranges::count_if(image.Pixels, of));
+	};
+	const auto red = [](const glm::vec4 &light) { return light.r > 3 * light.g && light.r > 3 * light.b; };
+	const auto green = [](const glm::vec4 &light) { return light.g > 3 * light.r && light.g > 3 * light.b; };
+
+	// Two sheets in one mesh: a red one and a smaller green one under it. Vertices of their own, so
+	// they are rounded apart from each other.
+	assets::TextureData colours;
+	colours.Width = 2, colours.Height = 1;
+	colours.Format = assets::TextureFormat::RGBA8;
+	for (const int channel : {204, 13, 13, 255, 13, 204, 13, 255})
+		colours.Pixels.push_back(std::byte(channel));
+	REQUIRE(stage.Fixture.Render.AddTexture(core::Name("far.colours"), colours));
+	assets::MeshData sheets;
+	for (const bool upper : {true, false}) {
+		const float half = upper ? 0.5f : 0.31f, high = upper ? 0.5f : -0.5f, across = upper ? 0.25f : 0.75f;
+		const auto first = uint32_t(sheets.Vertices.size());
+		for (const glm::vec2 corner : {glm::vec2(-1, -1), {1, -1}, {1, 1}, {-1, 1}})
+			sheets.Vertices.push_back({{corner.x * half, corner.y * half, high}, {0, 0, 1}, {across, 0.5f}});
+		for (const uint32_t index : {0, 1, 2, 0, 2, 3})
+			sheets.Indices.push_back(first + index);
+	}
+	sheets.ComputeBounds();
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("far.sheets"), sheets));
+
+	// A field of them over the whole picture, no two leaning alike.
+	constexpr int ACROSS = 10, DOWN = 6;
+	constexpr float AWAY = 1.2f, GAP = 0.0003f;
+	const auto field = [&](glm::vec3 towards, float gap, float moved) {
+		const glm::quat turn = glm::quatLookAt(glm::normalize(towards), glm::vec3(0, 1, 0));
+		stage.View.CameraFrame = core::CFrame({far.x, far.y, far.z}, turn);
+		stage.Rows.clear();
+		const float high = 2.0f * AWAY * std::tan(LENS / 2), wide = high * float(WIDTH) / float(HEIGHT);
+		for (int at = 0; at < ACROSS * DOWN; ++at) {
+			const glm::vec3 middle(
+				(float(at % ACROSS) + 0.5f) / float(ACROSS) * wide - wide / 2 + moved,
+				(float(at / ACROSS) + 0.5f) / float(DOWN) * high - high / 2,
+				-AWAY
+			);
+			const float way = 2.4f * float(at), much = 0.6f * glm::fract(0.618f * float(at));
+			const glm::quat leans =
+				turn * glm::angleAxis(much, glm::vec3(std::cos(way), std::sin(way), 0.0f));
+			scene::DrawInstance &row =
+				stage.Add(far + turn * middle, leans, {0.15f, 0.15f}, {1.0f, 1.0f, 1.0f});
+			row.Mesh = core::Name("far.sheets");
+			row.Texture = core::Name("far.colours");
+			row.HalfExtent.Z = gap / 2;
+		}
+	};
+	std::string told;
+	size_t torn = 0, holes = 0;
+	for (const glm::vec3 &towards :
+		 {glm::vec3(1, -0.2f, 0.3f), glm::vec3(0.3f, -0.4f, -1), glm::vec3(1, 1, 1)}) {
+		// The lower sheets are there: from behind they are what one sees.
+		field(towards, -GAP, 0.0f);
+		REQUIRE(stage.Draw().Submitted);
+		CHECK(counted(stage.Capture("image-export"), green) > 1000);
+		field(towards, GAP, 0.0f);
+		REQUIRE(stage.Draw().Submitted);
+		const test::HdrImage image = stage.Capture("image-export");
+		image.Save("far-sheets-" + std::to_string(int(towards.x * 10)));
+		CHECK(counted(image, red) > 6000);
+		const size_t lower = counted(image, green);
+		torn += lower;
+		// Every pixel of a thing that moves is drawn again with its motion, or it tears there too.
+		field(towards, GAP, 0.02f);
+		const test::HdrImage motion = stage.Capture("velocity-export");
+		field(towards, GAP, 0.02f);
+		const test::HdrImage moved = stage.Capture("image-export");
+		size_t still = 0;
+		// Inside the things only: their edges are blended with what lies behind.
+		const auto coloured = [&](uint32_t x, uint32_t y) { return red(moved.Pixels[y * WIDTH + x]); };
+		for (uint32_t y = 2; y + 2 < HEIGHT; ++y)
+			for (uint32_t x = 2; x + 2 < WIDTH; ++x) {
+				bool inside = true;
+				for (uint32_t near = 0; near < 25 && inside; ++near)
+					inside = coloured(x + near % 5 - 2, y + near / 5 - 2);
+				still += inside && glm::length(glm::vec2(motion.Pixels[y * WIDTH + x])) < 1e-4f;
+			}
+		holes += still;
+		told += "\n" + std::to_string(lower) + " pixels of a lower sheet, " + std::to_string(still) +
+				" without their motion";
+	}
+	INFO("in three directions" << told);
+	CHECK(torn == 0);
+	CHECK(holes == 0);
+
+	// A lamp a metre off with its own shadow map, once at the origin and once out here.
+	const auto lit = [&](glm::vec3 place) {
+		stage.Rows.clear();
+		stage.Lights = {SceneLight{
+			.Position = {place.x + 0.75f, place.y + 1.0f, place.z - 1.5f},
+			.Range = 8.0f,
+			.Colour = {3, 3, 3},
+			.Shadows = true
+		}};
+		stage.View.CameraFrame = core::CFrame({place.x, place.y + 0.5f, place.z}, glm::quat(1, 0, 0, 0));
+		stage.Add(place + glm::vec3(0, -0.5f, -2.5f), test::UPWARDS, {6, 6}, {0.7f, 0.7f, 0.7f});
+		stage.Add(place + glm::vec3(0, 0, -3.0f), glm::quat(1, 0, 0, 0), {6, 4}, {0.7f, 0.7f, 0.7f});
+		stage.Add(
+			place + glm::vec3(0.25f, 0.125f, -2.0f),
+			glm::angleAxis(0.7f, glm::normalize(glm::vec3(1, 2, 0))),
+			{0.5f, 0.5f},
+			{0.7f, 0.3f, 0.2f}
+		);
+		for (int frame = 0; frame < 3; ++frame)
+			REQUIRE(stage.Draw().Submitted);
+		return stage.Capture("image-export");
+	};
+	const test::HdrImage near = lit(glm::vec3(0)), away = lit(far);
+	near.Save("far-lamp-origin");
+	away.Save("far-lamp-away");
+	size_t apart = 0;
+	for (size_t pixel = 0; pixel < near.Pixels.size(); ++pixel)
+		apart += glm::length(glm::vec3(near.Pixels[pixel] - away.Pixels[pixel])) >
+				 0.02f + 0.1f * glm::length(glm::vec3(near.Pixels[pixel]));
+	INFO(apart << " pixels under the lamp are another colour than at the origin");
+	CHECK(test::DisplayError(away, near) < 0.01f);
+	// The edges of the shadow and of the things.
+	CHECK(apart < near.Pixels.size() / 200);
 }
 
 // A `ShaderScript` from before the engine turned its depth round draws the picture it always drew.

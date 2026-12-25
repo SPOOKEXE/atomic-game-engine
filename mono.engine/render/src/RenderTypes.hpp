@@ -47,6 +47,29 @@ namespace engine::render {
 
 		// Surface-camera projection, or identity for ordinary geometry.
 		glm::mat4 SurfaceViewProjection;
+
+		// Of `ViewProjection`. Last, so a vertex program compiled before there was one reads
+		// the rest where it was.
+		PassAnchor Anchor;
+
+		// For a pass that draws into the depth of a scene.
+		static FrameUniforms OfScene(
+			const glm::mat4 &viewProjection,
+			const glm::mat4 &light = glm::mat4{1.0f},
+			const glm::mat4 &surface = glm::mat4{1.0f}
+		) {
+			return {PassClip::OfScene(viewProjection), light, surface, PassAnchor::OfScene(viewProjection)};
+		}
+
+		// For a pass with a depth image of its own.
+		static FrameUniforms OfOwnDepth(const glm::mat4 &viewProjection) {
+			return {
+				PassClip::OfOwnDepth(viewProjection),
+				glm::mat4{1.0f},
+				glm::mat4{1.0f},
+				PassAnchor::OfMatrix(viewProjection)
+			};
+		}
 	};
 
 	// The local light set, pushed once per pass rather than per draw.
@@ -77,6 +100,17 @@ namespace engine::render {
 		// The centre of a lamp's own part, left out of the map, and how near an
 		// instance's centre must be to it. Zero reach leaves nothing out.
 		glm::vec4 Housing{};
+		PassAnchor Anchor;
+
+		// For a shadow map.
+		static ShadowCasterUniforms OfMap(const glm::mat4 &light, const glm::vec4 &housing = {}) {
+			return {PassClip::OfOwnDepth(light), housing, PassAnchor::AtOrigin(light)};
+		}
+
+		// For a mask that is compared with the depth of a scene.
+		static ShadowCasterUniforms OfScene(const glm::mat4 &viewProjection) {
+			return {PassClip::OfScene(viewProjection), {}, PassAnchor::OfScene(viewProjection)};
+		}
 	};
 
 	// The local shadow atlas: one 256-texel tile per cube face (columns)

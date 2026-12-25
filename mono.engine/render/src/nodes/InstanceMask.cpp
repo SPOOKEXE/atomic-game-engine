@@ -137,7 +137,7 @@ namespace engine::render {
 		};
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_SetGPUScissor(pass, &picture.Area);
-		const ShadowCasterUniforms casters{PassClip::OfScene(picture.ViewProjection)};
+		const auto casters = ShadowCasterUniforms::OfScene(picture.ViewProjection);
 		SDL_PushGPUVertexUniformData(Live.Command, 0, &casters, sizeof(casters));
 		return pass;
 	}

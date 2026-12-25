@@ -144,9 +144,14 @@ vec3 RotateByQuaternion(vec4 quaternion, vec3 point) {
 	return point + quaternion.w * twice + cross(quaternion.xyz, twice);
 }
 
+// From the instance's place to one of its vertices.
+vec3 InstanceVertexOffset(vec4 quaternion, vec3 scale, vec3 meshPosition) {
+	return RotateByQuaternion(quaternion, meshPosition * scale);
+}
+
 // The world position of one mesh vertex under this instance.
 vec3 InstanceWorldPosition(vec4 quaternion, vec3 scale, vec3 position, vec3 meshPosition) {
-	return RotateByQuaternion(quaternion, meshPosition * scale) + position;
+	return InstanceVertexOffset(quaternion, scale, meshPosition) + position;
 }
 
 // The world-space normal, corrected for the instance's non-uniform scale.

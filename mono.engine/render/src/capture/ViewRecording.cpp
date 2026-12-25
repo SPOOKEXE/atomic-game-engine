@@ -1761,11 +1761,8 @@ namespace engine::render {
 		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
 		const View &source = *Input.Source;
 
-		Prepared.Frame = FrameUniforms{
-			PassClip::OfScene(Prepared.Matrices.ViewProjection),
-			Prepared.LightViewProjection,
-			glm::mat4{1.0f},
-		};
+		Prepared.Frame =
+			FrameUniforms::OfScene(Prepared.Matrices.ViewProjection, Prepared.LightViewProjection);
 		Prepared.Lighting = Recording.LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 
 		Prepared.Uniforms.InverseViewProjection = PassUnclip::OfScene(Prepared.Matrices.ViewProjection);

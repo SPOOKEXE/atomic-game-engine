@@ -11,8 +11,8 @@ layout(location = 0) in vec3 inPosition;
 
 void main() {
 	InstanceRow instance = LoadInstance();
-	vec3 centre = InstancePosition(instance);
 	gl_Position = CasterPosition(
-		InstanceWorldPosition(InstanceRotation(instance), InstanceScale(instance), centre, inPosition), centre
+		InstancePosition(instance),
+		InstanceVertexOffset(InstanceRotation(instance), InstanceScale(instance), inPosition)
 	);
 }

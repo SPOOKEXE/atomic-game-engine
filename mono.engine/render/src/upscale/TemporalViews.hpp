@@ -105,8 +105,16 @@ namespace engine::render {
 		PassClip Drawn;
 		glm::mat4 Current{1.0f}, Previous{1.0f};
 		glm::uvec4 Table{static_cast<uint32_t>(MotionTable::Resident), 0, 0, 0};
+		PassAnchor DrawnAnchor, CurrentAnchor, PreviousAnchor;
+
+		MotionViews(const glm::mat4 &drawn, const glm::mat4 &current, const glm::mat4 &previous)
+			: Drawn(PassClip::OfScene(drawn)), Current(current), Previous(previous),
+			  DrawnAnchor(PassAnchor::OfScene(drawn)), CurrentAnchor(PassAnchor::OfMatrix(current)),
+			  PreviousAnchor(PassAnchor::OfMatrix(previous)) {}
 	};
-	static_assert(sizeof(MotionViews) == 208, "three matrices and a table in motion-rows.glsl");
+	static_assert(
+		sizeof(MotionViews) == 304, "three matrices, a table and three anchors in motion-rows.glsl"
+	);
 
 	// Finds the rows of a view that are not where they were last frame.
 	class RowMotion {

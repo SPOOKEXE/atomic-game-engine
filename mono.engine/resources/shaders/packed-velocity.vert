@@ -23,21 +23,21 @@ layout(location = 4) out vec4 outPrevious;
 void main() {
 	InstanceRow instance = LoadInstance();
 	vec3 meshPosition = PackedPosition(uint(gl_VertexIndex));
-	vec4 world = vec4(
-		InstanceWorldPosition(
-			InstanceRotation(instance), InstanceScale(instance), InstancePosition(instance), meshPosition
-		),
-		1.0
-	);
-	vec4 before = world;
+	vec3 position = InstancePosition(instance), before = position;
+	vec3 offset = InstanceVertexOffset(InstanceRotation(instance), InstanceScale(instance), meshPosition);
+	vec3 offsetBefore = offset;
 	PreviousRow previous;
-	if (LoadPreviousRow(InstanceSlot(), instance.Labels.w, previous))
-		before.xyz =
-			InstanceWorldPosition(previous.Rotation, previous.Scale, previous.Position, meshPosition);
-	outCurrent = motion.Current * world;
-	outPrevious = motion.Previous * before;
+	if (LoadPreviousRow(InstanceSlot(), instance.Labels.w, previous)) {
+		before = previous.Position;
+		offsetBefore = InstanceVertexOffset(previous.Rotation, previous.Scale, meshPosition);
+	}
+	outCurrent =
+		ClipOfSeen(motion.Current, motion.CurrentAnchor, SeenFrom(motion.CurrentAnchor, position, offset));
+	outPrevious = ClipOfSeen(
+		motion.Previous, motion.PreviousAnchor, SeenFrom(motion.PreviousAnchor, before, offsetBefore)
+	);
 	outTexCoord = PackedUV(uint(gl_VertexIndex));
 	outAppearance = InstanceAppearance(instance);
 	outInstanceAlpha = InstanceColour(instance).a;
-	gl_Position = motion.Drawn * world;
+	gl_Position = ClipOfSeen(motion.Drawn, motion.DrawnAnchor, SeenFrom(motion.DrawnAnchor, position, offset));
 }

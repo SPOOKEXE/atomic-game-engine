@@ -10,6 +10,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <span>
 #include <vector>
@@ -155,6 +156,27 @@ TEST_CASE("highlights fill and outline their rows in both depth modes", "[render
 	rows[0].Reveal = 0.0f;
 	CHECK(fading.Fill == top.Fill);
 	CHECK(fading.Outline == top.Outline);
+	// The same leaning box five kilometres out: the mask is drawn where the picture is. Half a millimetre
+	// of rounding does not show here, the mask is pulled further than that towards the eye.
+	const auto standAt = [&](core::Vector3 place) {
+		view.CameraFrame = core::CFrame::LookAt(place, place + core::Vector3{0, 0, -1});
+		rows[0].Frame =
+			core::CFrame(place + core::Vector3{0, 0, -6}, core::CFrame::Angles(.5f, .7f, .3f).Rotation());
+	};
+	standAt({0, 0, 0});
+	const Counts leaning = render(false, true, gui::HighlightDepthMode::Occluded);
+	standAt({4608, 32, -2048});
+	const Counts away = render(false, true, gui::HighlightDepthMode::Occluded);
+	INFO(
+		"a leaning box, fill/outline " << leaning.Fill << '/' << leaning.Outline << " five kilometres out "
+									   << away.Fill << '/' << away.Outline
+	);
+	CHECK(leaning.Fill > 400);
+	CHECK(leaning.Outline > 60);
+	CHECK(std::max(away.Fill, leaning.Fill) - std::min(away.Fill, leaning.Fill) < 10);
+	CHECK(std::max(away.Outline, leaning.Outline) - std::min(away.Outline, leaning.Outline) < 10);
+	standAt({0, 0, 0});
+	rows[0].Frame = core::CFrame(core::Vector3{0, 0, -6});
 	// Behind the wall only AlwaysOnTop shows.
 	CHECK(topWalled.Fill > 400);
 	CHECK(topWalled.Outline > 60);

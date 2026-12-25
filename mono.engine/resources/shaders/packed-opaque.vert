@@ -3,11 +3,13 @@
 
 #include "instance.glsl"
 #include "packed-mesh.glsl"
+#include "eye-place.glsl"
 
 layout(set = 1, binding = 0) uniform Frame {
 	mat4 ViewProjection;
 	mat4 LightViewProjection;
 	mat4 SurfaceViewProjection;
+	PassAnchor Anchor;
 }
 frame;
 
@@ -47,10 +49,13 @@ void main() {
 	outAttribute1 = vec4(0.0);
 	outAttribute2 = vec4(0.0);
 	outAttribute3 = vec4(0.0);
-	vec4 world = vec4(InstanceWorldPosition(rotation, scale, position, meshPosition), 1.0);
+	vec3 offset = InstanceVertexOffset(rotation, scale, meshPosition);
+	vec4 world = vec4(offset + position, 1.0);
 #ifdef AUTHORED_VERTEX
 	vec4 channels[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+	vec3 still = world.xyz;
 	EngineAuthoredVertex(world.xyz, outNormal, outTexCoord, channels, position, rotation);
+	offset += world.xyz - still;
 	outAttribute0 = channels[0];
 	outAttribute1 = channels[1];
 	outAttribute2 = channels[2];
@@ -59,5 +64,5 @@ void main() {
 	outWorldPosition = world.xyz;
 	outLightPosition = frame.LightViewProjection * world;
 	outSurfacePosition = frame.SurfaceViewProjection * world;
-	gl_Position = frame.ViewProjection * world;
+	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, SeenFrom(frame.Anchor, position, offset));
 }

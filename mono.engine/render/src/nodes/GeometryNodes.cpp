@@ -1126,11 +1126,8 @@ namespace engine::render {
 				State->BindInstanceBuffers(pass);
 				const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 				SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-				const FrameUniforms frame{
-					PassClip::OfScene(Prepared.Matrices.ViewProjection),
-					Prepared.LightViewProjection,
-					glm::mat4{1}
-				};
+				const auto frame =
+					FrameUniforms::OfScene(Prepared.Matrices.ViewProjection, Prepared.LightViewProjection);
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 				SDL_PushGPUFragmentUniformData(
 					Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights)
@@ -1392,11 +1389,9 @@ namespace engine::render {
 					guardProjection[column][0] *= static_cast<float>(Prepared.SceneWidth) / guardWidth;
 					guardProjection[column][1] *= static_cast<float>(Prepared.SceneHeight) / guardHeight;
 				}
-				const FrameUniforms guardFrame{
-					PassClip::OfScene(guardProjection * Prepared.Matrices.View),
-					Prepared.LightViewProjection,
-					glm::mat4{1.0f}
-				};
+				const auto guardFrame = FrameUniforms::OfScene(
+					guardProjection * Prepared.Matrices.View, Prepared.LightViewProjection
+				);
 				SDL_PushGPUVertexUniformData(Live.Command, 0, &guardFrame, sizeof(guardFrame));
 				const LightingUniforms guardLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 				Result.DrawCalls += State->DrawSlots(
@@ -1508,11 +1503,7 @@ namespace engine::render {
 			Prepared.RibbonCount > 0) {
 			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 
-			const FrameUniforms frameUniforms{
-				PassClip::OfScene(viewProjection),
-				Prepared.LightViewProjection,
-				glm::mat4{1.0f},
-			};
+			const auto frameUniforms = FrameUniforms::OfScene(viewProjection, Prepared.LightViewProjection);
 
 			// **The surface flag is off for the opaque range and on for a
 			// second draw over the instances that carry one.** Whether an
@@ -1728,11 +1719,9 @@ namespace engine::render {
 					State->BindInstanceBuffers(metadataPass);
 					const SDL_GPUBufferBinding indexBinding{State->Meshes.Indices(), 0};
 					SDL_BindGPUIndexBuffer(metadataPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-					const FrameUniforms frame{
-						PassClip::OfScene(Prepared.Matrices.ViewProjection),
-						Prepared.LightViewProjection,
-						glm::mat4{1.0f}
-					};
+					const auto frame = FrameUniforms::OfScene(
+						Prepared.Matrices.ViewProjection, Prepared.LightViewProjection
+					);
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
 					const auto metadataLighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 					Result.DrawCalls += State->DrawSlots(

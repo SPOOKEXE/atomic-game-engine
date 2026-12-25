@@ -11,6 +11,7 @@
 // from, slot by slot, and `motion.Table` is `MOTION_BODIES`.
 
 #include "body-row.glsl"
+#include "eye-place.glsl"
 
 const uint MOTION_BODIES = 0xFFFFFFFFu;
 
@@ -59,6 +60,9 @@ layout(set = 1, binding = 0) uniform Motion {
 	// x: the word the header of this draw's table starts at, or `MOTION_BODIES`; a
 	// `MotionTable`.
 	uvec4 Table;
+	PassAnchor DrawnAnchor;
+	PassAnchor CurrentAnchor;
+	PassAnchor PreviousAnchor;
 } motion;
 
 // @param slot A slot of the table `motion.Table` names.

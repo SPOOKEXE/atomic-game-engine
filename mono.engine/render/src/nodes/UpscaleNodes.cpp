@@ -199,9 +199,7 @@ namespace engine::render {
 				);
 			if (rows || !fields.empty()) {
 				MotionViews motion{
-					PassClip::OfScene(Prepared.Matrices.ViewProjection),
-					view.ViewProjection,
-					view.PreviousViewProjection
+					Prepared.Matrices.ViewProjection, view.ViewProjection, view.PreviousViewProjection
 				};
 				State->BindPipeline(
 					pass,

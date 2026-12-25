@@ -115,6 +115,11 @@ origin for each island would have given `Transform` two meanings in one store.
 
 - One origin serves 8.2 km: 4,096 m to each side, where a position still holds
   half a millimetre. Keep everybody who is in the world at one time inside that.
+- The picture is finer than that inside one thing: the vertices of a part or a
+  mesh are placed from the eye, so its own layers keep their order at any
+  distance. Two things of their own each stand at a rounded place. Between a
+  poster and its wall leave about 0.15 mm at 1.3 km and 0.6 mm at 5 km, or keep
+  the origin near by with `OriginDistance`.
 - The world itself may be far larger when its players travel together, since the
   origin goes with them. Cells reach 65,536 m of range and any distance in name.
 - Players who part for good, such as two planets or two ends of a continent, get

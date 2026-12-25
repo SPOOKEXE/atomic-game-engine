@@ -2,9 +2,12 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/mat3x3.hpp>
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
+#include <cmath>
 #include <type_traits>
 
 namespace engine::render {
@@ -112,4 +115,50 @@ namespace engine::render {
 		glm::mat4 Rows{1.0f};
 	};
 	static_assert(sizeof(PassUnclip) == sizeof(glm::mat4) && std::is_trivially_copyable_v<PassUnclip>);
+
+	// A place near the eye and where a matrix puts it, for `eye-place.glsl` to place vertices from.
+	//
+	// It is found from the matrix itself, whose floats hold the place of an eye kilometres out to a
+	// fraction of a millimetre only. What they lost moves the whole picture alike, so it opens no
+	// gap between two things in it.
+	class PassAnchor {
+	  public:
+		// The origin, under a matrix that leaves everything in its place.
+		PassAnchor() = default;
+
+		// Beside `PassClip::OfScene` of the same matrix.
+		static PassAnchor OfScene(const glm::mat4 &viewProjection) {
+			return PassAnchor(SceneDepth::Turned(viewProjection), NearEye(viewProjection));
+		}
+
+		// Beside a matrix as it is.
+		static PassAnchor OfMatrix(const glm::mat4 &viewProjection) {
+			return PassAnchor(glm::dmat4(viewProjection), NearEye(viewProjection));
+		}
+
+		// The origin of the world, as in a shadow map: there vertices keep the rounding of
+		// their world places, which its texels are far too wide to show.
+		static PassAnchor AtOrigin(const glm::mat4 &viewProjection) {
+			return PassAnchor(glm::dmat4(viewProjection), glm::vec3(0.0f));
+		}
+
+	  private:
+		PassAnchor(const glm::dmat4 &clip, const glm::vec3 &place)
+			: Place(place, 0.0f), Clip(clip * glm::dvec4(glm::dvec3(place), 1.0)) {}
+
+		// The eye, or the middle of the near plane where there is none, as under a flat camera.
+		static glm::vec3 NearEye(const glm::mat4 &viewProjection) {
+			const glm::dmat4 rows = glm::transpose(glm::dmat4(viewProjection));
+			const glm::dvec4 &third = glm::length(glm::dvec3(rows[3])) > 1e-6 ? rows[3] : rows[2];
+			const glm::dmat3 planes =
+				glm::transpose(glm::dmat3(glm::dvec3(rows[0]), glm::dvec3(rows[1]), glm::dvec3(third)));
+			const glm::dvec3 found = glm::inverse(planes) * -glm::dvec3(rows[0].w, rows[1].w, third.w);
+			const double away = glm::length(found);
+			return std::isfinite(away) && away < 1e9 ? glm::vec3(found) : glm::vec3(0.0f);
+		}
+
+		glm::vec4 Place{0.0f};
+		glm::vec4 Clip{0.0f, 0.0f, 0.0f, 1.0f};
+	};
+	static_assert(sizeof(PassAnchor) == 2 * sizeof(glm::vec4) && std::is_trivially_copyable_v<PassAnchor>);
 }
