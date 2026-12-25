@@ -464,3 +464,69 @@ TEST_CASE("a refused shadow is not traced either", "[render][gpu][raytrace][feat
 		CHECK(squares > 20);
 	}
 }
+
+TEST_CASE("the render features demo shows all three layers of its policy", "[render][gpu][features]") {
+	const std::filesystem::path assets = core::Paths::Assets();
+	core::Paths::SetAssetsOverride(core::Paths::Base().parent_path() / "assets");
+	ecs::Store store("render.features.demo");
+	ecs::Scheduler systems;
+	script::RuntimeLimits limits;
+	limits.Role = script::HostRole::OfBoth();
+	std::string error;
+	const bool loaded = examples::LoadScene(
+		store, systems, examples::ExamplePath("RenderFeaturesDemo.luau"), error, nullptr, &limits
+	);
+	std::ifstream input(
+		core::Paths::Assets() / "examples" / "pipelines" / "RenderFeatures.pipeline", std::ios::binary
+	);
+	const std::string pipeline(std::istreambuf_iterator<char>(input), {});
+	core::Paths::SetAssetsOverride(assets);
+	INFO(error);
+	REQUIRE(loaded);
+	RegisterPresentationComponents();
+	REQUIRE(scene::SyncRendered(store) > 0);
+	REQUIRE(scene::AimSurfaceCameras(store) == 1);
+	store.SetResource(DrawList{});
+	CollectInstances(store);
+	const auto *active = store.Resource<scene::ActiveCamera>();
+	REQUIRE(active != nullptr);
+
+	test::Stage stage(WIDTH, HEIGHT);
+	stage.Use(pipeline);
+	View &view = stage.View;
+	view.CameraFrame = store.Get<scene::Transform>(active->Entity)->Frame;
+	view.Camera = *store.Get<scene::Camera>(active->Entity);
+	view.Lighting = scene::LightingOf(store);
+	stage.Rows = store.Resource<DrawList>()->Instances;
+	view.Instances = stage.Rows;
+	WorldCameraFrame collected;
+	CollectWorldCamera(store, view, {float(WIDTH), float(HEIGHT)}, collected);
+	BindWorldCameraScene(collected, 0.0, view);
+	stage.Lights = collected.Lights;
+
+	const auto take = [&](const std::string &name) {
+		Seen seen;
+		for (int frame = 0; frame < 2; ++frame)
+			stage.Draw();
+		const uint64_t token = RequestSceneCapture(stage.Fixture.Render, SceneCaptureRequest{.ViewSlot = 0});
+		seen.Frame = stage.Draw();
+		seen.Pixels = Await(stage.Fixture.Render, token, name);
+		return seen;
+	};
+	const Seen authored = take("demo");
+	CHECK(authored.Frame.SurfaceInstances == 1);
+	CHECK(authored.Frame.Ran(core::Name("demo-compute")));
+	const auto parts = stage.Rows;
+	for (scene::DrawInstance &row : stage.Rows)
+		row.RenderFeatures.Disable = 0;
+	CHECK(Apart(take("demo-lit-sphere"), authored, 12) > 20);
+	stage.Rows = parts;
+	view.Camera.RenderFeatures = {};
+	const Seen unmirrored = take("demo-no-mirror");
+	CHECK(unmirrored.Frame.SurfaceInstances == 0);
+	CHECK(Apart(unmirrored, authored, 12) > 150);
+	for (scene::DrawInstance &row : stage.Rows)
+		row.RenderFeatures.Enable = 0;
+	// The node still hands its image on, and no longer darkens the corners.
+	CHECK(Apart(take("demo-no-compute"), unmirrored, 12) > 1000);
+}

@@ -662,8 +662,12 @@ namespace engine::scene::part_detail {
 		{"Kinematic", "Moved by scripts or animation and pushes bodies without being pushed back."},
 		{"Color", "Colour multiplied over whatever the surface produces."},
 		{"Visible", "Whether the part is drawn at all; a hidden part still collides."},
-		{"RenderFeatureEnableMask", "Render feature bits this part requests over the world and camera."},
-		{"RenderFeatureDisableMask", "Render feature bits this part refuses; a refusal beats any request."},
+		{"RenderFeatureEnableMask",
+		 "Render feature bits this part requests over the world and camera. A part honours Emission, "
+		 "Displacement, and ComputeEffects and PostProcessing for its own effect nodes; no other bit."},
+		{"RenderFeatureDisableMask",
+		 "Render feature bits this part refuses over the world and camera, of those a part honours; a "
+		 "refusal beats a request of the same part."},
 		{"ComputeEffectNode", "Render graph node run as a compute effect on this part; empty for none."},
 		{"PostProcessEffectNode", "Render graph node run as a post-process effect on this part."},
 		{"CollisionShape", "The shape the part collides as, separate from the mesh it draws."},
@@ -856,8 +860,12 @@ namespace engine::scene::part_detail {
 		{"MaxImageHeight", "Tallest image the renderer may allocate for this camera, in pixels."},
 		{"ImageWidth", "Fixed render width in pixels; 0 uses the host's width."},
 		{"ImageHeight", "Fixed render height in pixels; 0 uses the host's height."},
-		{"RenderFeatureEnableMask", "Render feature bits this view requests over the world's."},
-		{"RenderFeatureDisableMask", "Render feature bits this view refuses; a refusal beats any request."},
+		{"RenderFeatureEnableMask",
+		 "Render feature bits this view requests over a refusal of the world. A SurfaceCamera's are not "
+		 "used: a mirror is drawn as the view that looks into it."},
+		{"RenderFeatureDisableMask",
+		 "Render feature bits this view is drawn without; a refusal beats a request of the same camera. "
+		 "MotionVectors, RayTracing, OcclusionCulling and TwoSided are not used."},
 		{"SurfaceSize", "Size in pixels of the texture this camera renders into; X or Y below 1 stops it."},
 	};
 

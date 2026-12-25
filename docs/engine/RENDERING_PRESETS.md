@@ -211,6 +211,40 @@ four frames. One that only walks keeps its pose. Past 32,768 triangles a frame
   triangles of all that have been due as long as it has, its own among them. A crowd of 200
   with 2,592 triangles each takes its turn within 68 frames
 
+## What a world, a camera or a part refuses
+
+`Lighting`, a `Camera` and a part each have a `RenderFeatureEnableMask` and a
+`RenderFeatureDisableMask`, sums of the bits below. Every feature starts on. The world's
+word is taken first, then the camera's, then the part's, and a later one goes over an
+earlier one: a camera that requests what the world refuses gets it. Within one object a
+refusal beats a request.
+
+| Bit | Feature | Read from | Without it |
+|---|---|---|---|
+| 1 | `Shadows` | world, camera | the sun, lamps, plants, terrain and clouds cast none, with maps and with rays |
+| 2 | `AmbientOcclusion` | world, camera | corners are as bright as open ground |
+| 4 | `Emission` | world, camera, part | the surface does not glow |
+| 8 | `Reflections` | world, camera | no screen-space or traced reflections, and mirrors draw no picture; the sky still shines on smooth surfaces |
+| 16 | `Refraction` | world, camera | glass is seen straight through, and what is behind it does not bend |
+| 512 | `Displacement` | world, camera, part | height maps give the surface no depth |
+| 1024 | `ComputeEffects` | world, camera, part | the node that `ComputeEffectNode` names does not run for it |
+| 2048 | `PostProcessing` | world, camera, part | see below |
+
+`MotionVectors` (32), `RayTracing` (64), `OcclusionCulling` (128) and `TwoSided` (256) are
+not used. Saved worlds hold them, so the bits stay.
+
+- `PostProcessing` refused by the world or the camera takes away bloom, depth of field,
+  god rays, lenses, a script's `RenderPass`es and `Lighting.PostProcessShader`, in whose
+  place the engine's own last step runs. Exposure, tone mapping, antialiasing and
+  upscaling stay. A part's bit is about its `PostProcessEffectNode` alone.
+- A mirror, a portal or a doorway shows its picture under the policy of the camera that
+  looks and of the world it shows. The masks of a `SurfaceCamera` are not used.
+- `CrownShade`, which darkens the inside of a tree's crown, is part of how a crown is
+  shaded and stays without `Shadows`, as ambient occlusion does.
+- Water keeps its own reflection and refraction whatever is refused.
+- `Path Traced` carries reflections and glass in its paths, so `Reflections` does not
+  apply to its surfaces, nor `Refraction` to what its paths go through. `Shadows` does.
+
 ## Known limits
 
 - How wrong a pose looks is taken straight from the eye. A mirror that enlarges, and the long

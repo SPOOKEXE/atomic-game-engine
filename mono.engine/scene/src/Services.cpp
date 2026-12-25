@@ -1225,8 +1225,11 @@ namespace engine::scene {
 			{"ClockTime", "Time of day in hours, 0 to 24, which places the sun."},
 			{"GeographicLatitude", "Latitude the sun's arc is computed for, in degrees."},
 			{"RenderFeatureEnableMask",
-			 "Render feature bits the world requests; cameras and parts may override."},
-			{"RenderFeatureDisableMask", "Render feature bits the world refuses; these win over requests."},
+			 "Render feature bits the world requests; all are on unless something refuses them."},
+			{"RenderFeatureDisableMask",
+			 "Render feature bits the world is drawn without, unless a camera or a part requests them. A "
+			 "refusal beats a request of the same object. MotionVectors, RayTracing, OcclusionCulling and "
+			 "TwoSided are not used."},
 			{"PostProcessShader", "Shader that draws the final frame; empty uses the engine's tonemap."},
 			{"AmbientOcclusionQuality",
 			 "Full traces every pixel; Half traces a quarter and upsamples by depth."},

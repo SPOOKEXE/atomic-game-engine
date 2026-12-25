@@ -6,11 +6,15 @@
 --
 -- The place: a stone render courtyard on a sunny early afternoon. The LOD
 -- block stands on a plinth in the middle, the inherited sphere beside it, an
--- arch stands behind them, low walls ring the floor, and four lanterns glow
--- at the corners.
+-- arch with a mirror in it stands behind them, low walls ring the floor, and
+-- four lanterns glow at the corners.
 --
 -- Features in one frame from the demo camera:
--- - feature policy at all three layers: Lighting, the part, and the camera
+-- - feature policy at all three layers. Lighting refuses Reflections and
+--   ComputeEffects; the camera asks for Reflections, so the mirror shows the
+--   courtyard; the LOD block asks for ComputeEffects, so its node darkens the
+--   corners of the picture; and the sphere refuses Emission, so it does not
+--   glow though it is set up as the lanterns are
 -- - custom and automatic mesh LOD sources with a fallback level
 -- - the lazy `demo-compute` and `demo-post` effect nodes on the LOD block
 -- - shadows from the walls, lanterns and props; emission on the lanterns
@@ -24,25 +28,17 @@ local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
 
 local Feature = {
-	Shadows = 1,
-	AmbientOcclusion = 2,
 	Emission = 4,
 	Reflections = 8,
-	OcclusionCulling = 128,
 	ComputeEffects = 1024,
-	PostProcessing = 2048,
 }
 
 Lighting.Ambient = Color3.fromRGB(16, 20, 30)
 Lighting.OutdoorAmbient = Color3.fromRGB(48, 62, 88)
 Lighting.Brightness = 2.2
 Lighting.ClockTime = 13.5
-Lighting.RenderFeatureEnableMask = Feature.Shadows
-	+ Feature.AmbientOcclusion
-	+ Feature.Emission
-	+ Feature.Reflections
-	+ Feature.ComputeEffects
-	+ Feature.PostProcessing
+-- Every feature is on unless somebody refuses it.
+Lighting.RenderFeatureDisableMask = Feature.Reflections + Feature.ComputeEffects
 
 -- Sky and air. The first provider of each kind under Lighting is drawn.
 local sky = Instance.new("SkyboxCompute")
@@ -120,10 +116,8 @@ lod.CustomLod3MeshId = "engine.CornerWedge"
 lod.CustomLod1Ratio = 0.6
 lod.CustomLod3Ratio = 0.08
 
-lod.RenderFeatureEnableMask = Feature.Shadows
-	+ Feature.OcclusionCulling
-	+ Feature.ComputeEffects
-	+ Feature.PostProcessing
+-- A part's word goes over the camera's and the world's.
+lod.RenderFeatureEnableMask = Feature.ComputeEffects
 lod.ComputeEffectNode = "demo-compute"
 lod.PostProcessEffectNode = "demo-post"
 lod.Parent = workspace
@@ -135,7 +129,9 @@ inherited.Size = Vector3.new(3, 3, 3)
 inherited.Position = Vector3.new(7, 2, 0)
 inherited.Color = Color3.fromRGB(255, 128, 80)
 inherited.Anchored = true
-inherited.RenderFeatureDisableMask = Feature.Reflections
+inherited.EmissiveTint = Color3.fromRGB(255, 180, 90)
+inherited.EmissiveStrength = 2.5
+inherited.RenderFeatureDisableMask = Feature.Emission
 inherited.Parent = workspace
 
 -- The arch behind the block.
@@ -143,6 +139,15 @@ local STONE = Color3.fromRGB(150, 140, 126)
 block("ArchLeft", Vector3.new(1.6, 9, 1.6), Vector3.new(-5, 4.5, -9), STONE)
 block("ArchRight", Vector3.new(1.6, 9, 1.6), Vector3.new(5, 4.5, -9), STONE)
 block("ArchLintel", Vector3.new(12, 1.6, 1.8), Vector3.new(0, 9.8, -9), STONE)
+
+-- The mirror in the arch, which looks at the courtyard.
+local mirror = block("ArchMirror", Vector3.new(8.4, 8.9, 0.2), Vector3.new(0, 4.5, -9), Color3.new(1, 1, 1))
+mirror.CastShadow = false
+local reflection = Instance.new("SurfaceCamera")
+reflection.Name = "Reflection"
+reflection.Face = Enum.NormalId.Back
+reflection.SurfaceSize = Vector3.new(512, 542, 0)
+reflection.Parent = mirror
 
 -- The plinth under the LOD block, and the low walls round the floor.
 block("Plinth", Vector3.new(7, 0.5, 7), Vector3.new(0, 0.25, 0), Color3.fromRGB(96, 100, 112))
@@ -171,8 +176,7 @@ demoCamera:SetAttribute('Name', 'RenderFeaturesCamera')
 demoCamera:SetAttribute('CFrame', CFrame.lookAt(Vector3.new(15, 10, 20), Vector3.new(0, 3, -2)))
 demoCamera:SetAttribute('FarPlaneZ', 1000)
 demoCamera:SetAttribute('FieldOfView', 58)
-demoCamera:SetAttribute('RenderFeatureEnableMask', Feature.OcclusionCulling)
-demoCamera:SetAttribute('RenderFeatureDisableMask', Feature.Reflections)
+demoCamera:SetAttribute('RenderFeatureEnableMask', Feature.Reflections)
 
 print("render features demo pipeline: RenderFeatures.pipeline")
 print(
