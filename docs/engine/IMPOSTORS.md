@@ -108,6 +108,12 @@ point, and that point is read in all three. The square writes the planes and the
 depth the mesh would have, so sun, lamps, fog, reflections, decals and picking treat
 both alike.
 
+A pixel of a far crown holds many leaves, and the images keep only the mean of their
+normals. One smooth leaf that faces the mean way would catch more of the sun than they do.
+The mean of unit normals is shorter the more they differ, so a plant's impostor takes from
+that length how much of the sun its leaves catch between them, and shines over a wider
+angle. An impostor of a part does not.
+
 A picture under a dozen pixels wide is read from one of the three alone, five reads in place
 of fifteen. Which one is drawn by lot from its place in the world, with their shares as the
 odds, so when the eye goes round a wood its trees turn one at a time and not all at once.

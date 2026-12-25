@@ -122,6 +122,54 @@ namespace {
 		return float(std::ranges::count(hit, uint8_t{1})) * 0.25f;
 	}
 
+	// The sun a pixel of a level sends to an eye far off at the plant's own height: from its
+	// colour, how it faces and what comes through a leaf. Without the crown's own shadow, so a
+	// level that hides what lies behind it shows by what is left in view.
+	//
+	// @param side  From the plant to the eye, level.
+	// @param toSun Where the sun stands.
+	float SunSeen(const PlantMesh &mesh, float size, const Vector3 &side, const Vector3 &toSun) {
+		constexpr int SIDE = 200;
+		const Vector3 right{side.Z, 0.0f, -side.X};
+		const float scale = SIDE * 0.6f / size;
+		std::vector<float> nearest(size_t{SIDE} * SIDE, -1e9f), light(nearest.size());
+		for (size_t index = 0; index + 2 < mesh.Indices.size(); index += 3) {
+			std::array<float, 3> x{}, y{}, z{}, shine{};
+			for (size_t corner = 0; corner < 3; ++corner) {
+				const PlantVertex &vertex = mesh.Vertices[mesh.Indices[index + corner]];
+				x[corner] = SIDE * 0.5f + vertex.Position.Dot(right) * scale;
+				y[corner] = SIDE * 0.2f + vertex.Position.Y * scale;
+				z[corner] = vertex.Position.Dot(side);
+				const float faced = vertex.Normal.Dot(toSun);
+				const float through = vertex.Tissue == PlantTissue::Wood ? 0.0f : 0.5f;
+				const auto &colour = vertex.Colour;
+				shine[corner] = (0.2126f * colour.R + 0.7152f * colour.G + 0.0722f * colour.B) *
+								std::max(faced, -through * faced);
+			}
+			const float twice = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+			if (twice == 0.0f) continue;
+			const auto [left, last] = std::ranges::minmax(x);
+			const auto [low, high] = std::ranges::minmax(y);
+			for (int row = std::max(0, int(low)); row <= std::min(SIDE - 1, int(high)); ++row)
+				for (int column = std::max(0, int(left)); column <= std::min(SIDE - 1, int(last)); ++column) {
+					const float px = float(column) + 0.5f, py = float(row) + 0.5f;
+					const float b = ((px - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (py - y[0])) / twice;
+					const float c = ((x[1] - x[0]) * (py - y[0]) - (px - x[0]) * (y[1] - y[0])) / twice;
+					const float a = 1.0f - b - c;
+					if (a < 0.0f || b < 0.0f || c < 0.0f) continue;
+					const size_t pixel = size_t(row) * SIDE + size_t(column);
+					const float depth = a * z[0] + b * z[1] + c * z[2];
+					if (depth <= nearest[pixel]) continue;
+					nearest[pixel] = depth;
+					light[pixel] = a * shine[0] + b * shine[1] + c * shine[2];
+				}
+		}
+		float sum = 0.0f, count = 0.0f;
+		for (size_t pixel = 0; pixel < light.size(); ++pixel)
+			if (nearest[pixel] > -1e8f) sum += light[pixel], ++count;
+		return sum / std::max(count, 1.0f);
+	}
+
 	void CheckSound(const Plant &plant) {
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			const PlantMesh &mesh = plant.Levels[level];
@@ -171,6 +219,9 @@ TEST_CASE("every species grows sound geometry inside its budgets", "[vegetation]
 // spray of needles made a spruce cover half as much again and look like ivy, and so did a
 // strip for each frond of a fern. A meadow that suddenly covers less has a ring around the
 // eye where it turns bald, as when a blade of one step was as narrow as one of two.
+//
+// A young palm is near the lower limit from level one to two, and not for a thin level two:
+// level one covers as much as the finest mesh, and level two 77 % of that.
 TEST_CASE("a plant covers as much where its coarser level takes over", "[vegetation][growth]") {
 	// The pixels a plant is high where levels two and three start: 1028 is the lens of a
 	// picture 1440 lines high at 70 degrees, the rest is `WOODY_LEVELS`. Plants on the
@@ -267,6 +318,54 @@ TEST_CASE("coarse crowns are lit as the finest one is", "[vegetation][growth]") 
 	pine = *FindBuiltInSpecies("Pine");
 	pine.Stems = 4.0f;
 	CHECK(dimmed(pine));
+}
+
+// Large leaves that all look out of a crown hide its far side: it is too bright with the sun
+// behind the eye and too dark against it. Leaves in the place of dropped twigs are brighter
+// than bark. A wood seen near to far showed both, as rings where a coarser level begins.
+TEST_CASE("a crown is as bright at every level, wherever the sun stands", "[vegetation][growth]") {
+	for (const char *name : {"Spruce", "Birch", "Oak", "Acacia", "Willow", "Gorse", "Palm"}) {
+		const Plant plant = GrowPlant(*FindBuiltInSpecies(name), {.Seed = 3});
+		const Vector3 box = plant.Maximum - plant.Minimum;
+		const float size = std::max({box.X, box.Y, box.Z});
+		// The sun behind the eye, beside it and before it.
+		std::array<std::array<float, 3>, PLANT_LEVELS> seen{};
+		for (size_t level = 0; level < PLANT_LEVELS; ++level)
+			for (const Vector3 &side :
+				 {Vector3{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}}) {
+				const Vector3 right{side.Z, 0.0f, -side.X}, up{0.0f, 0.55f, 0.0f};
+				const std::array suns{side * 0.8f + right * 0.2f, right * 0.8f, side * -0.8f + right * 0.2f};
+				for (size_t sun = 0; sun < suns.size(); ++sun)
+					seen[level][sun] += SunSeen(plant.Levels[level], size, side, (suns[sun] + up).Unit());
+			}
+		for (size_t level = 1; level < PLANT_LEVELS; ++level) {
+			std::array<float, 3> over{};
+			for (size_t sun = 0; sun < over.size(); ++sun)
+				over[sun] = seen[level][sun] / seen[0][sun] - 1.0f;
+			INFO(
+				name << " level " << level << " over the finest: sun behind the eye " << over[0]
+					 << ", beside " << over[1] << ", before " << over[2]
+			);
+			for (const float each : over)
+				CHECK(std::abs(each) < 0.14f);
+			CHECK(std::abs(over[0] + over[1] + over[2]) / 3.0f < 0.08f);
+		}
+	}
+}
+
+// A coarser frond has fewer leaflets, and each has to stand in for those that are gone.
+TEST_CASE("palms and ferns cover as much with fewer leaflets", "[vegetation][growth]") {
+	for (const char *name : {"Palm", "Fern"}) {
+		const Plant plant = GrowPlant(*FindBuiltInSpecies(name), {.Seed = 3});
+		const float metre = 250.0f / (plant.Maximum.Y - plant.Minimum.Y);
+		const float finest = Cover(plant.Levels[0], metre);
+		for (size_t level = 1; level < PLANT_LEVELS; ++level) {
+			const float share = Cover(plant.Levels[level], metre) / finest;
+			INFO(name << " level " << level << ": " << share << " of the finest level's cover");
+			CHECK(share > 0.83f);
+			CHECK(share < 1.17f);
+		}
+	}
 }
 
 TEST_CASE("a mushroom keeps its stem at every level", "[vegetation][growth]") {

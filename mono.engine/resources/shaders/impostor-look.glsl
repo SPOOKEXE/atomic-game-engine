@@ -46,6 +46,8 @@ struct ImpostorHit {
 	// As `impostor-common.glsl` lists them.
 	vec4 Traits;
 	float Coverage;
+	// How much the normals that were averaged into this one agree, 0 to 1.
+	float Together;
 	// Where the surface is, squeezed.
 	vec3 Point;
 };
@@ -137,6 +139,8 @@ ImpostorHit LookIntoImpostor() {
 	hit.Coverage = colour.a;
 	hit.Colour = colour.rgb / colour.a * IMPOSTOR_GAIN;
 	hit.Traits = clamp(traits / colour.a, 0.0, 1.0);
+	// The mean of unit normals is short by as much as they differ.
+	hit.Together = clamp(2.0 * length(normal) / colour.a, 0.0, 1.0);
 	hit.Normal = ImpostorTurn(inTurn, normalize((normal + vec3(0.0, 1e-5, 0.0)) * inShrink));
 	return hit;
 }

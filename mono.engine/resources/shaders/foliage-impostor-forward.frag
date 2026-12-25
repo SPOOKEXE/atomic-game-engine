@@ -28,13 +28,16 @@ void main() {
 	vec3 world = ImpostorWorld(hit);
 	gl_FragDepth = ImpostorDepth(material.ViewProjection, world);
 	vec2 light = ImpostorCrown(hit, inCrownScale, inCrownShift, inCrownShrink, inCrownSun);
+	float through = material.Surface.z * hit.Traits.y;
+	float sunlit =
+		light.x * SpreadSun(dot(hit.Normal, ImpostorTurn(inTurn, inCrownSun)), hit.Together, through);
 	ShowPlant(
 		world,
 		ImpostorSeen(hit.Colour * mix(vec3(1.0), inTint, hit.Traits.w), material.Surface.y),
 		hit.Normal,
-		material.Surface.x,
+		SpreadRoughness(material.Surface.x, hit.Together),
 		min(hit.Traits.z, light.y),
-		1.0 - light.x,
-		material.Surface.z * hit.Traits.y
+		1.0 - sunlit,
+		through
 	);
 }

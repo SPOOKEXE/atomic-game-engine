@@ -35,14 +35,15 @@ namespace engine::vegetation {
 		}
 
 		// One frond: a rib with leaflets on both sides. One-sided leaflets are the few of a
-		// far frond: a triangle each, whose broad feet are the rib. `foot` is how broad.
+		// far frond: a triangle each, whose broad feet are the rib. `fill` is how much wider
+		// one is than a leaflet of sixteen pairs, to cover as much as those that are gone.
 		void Frond(
 			PlantBuilder &builder,
 			const std::vector<Vector3> &rib,
 			const Vector3 &side,
 			float width,
 			size_t pairs,
-			float foot,
+			float fill,
 			const LeafTraits &traits,
 			float baseSway,
 			Stream random
@@ -63,8 +64,8 @@ namespace engine::vegetation {
 				// Long in the middle, short at both ends.
 				const float reach =
 					width * 0.5f * std::sin(PI * (0.12f + 0.86f * std::pow(t, 0.75f))) * 1.05f;
-				const float broad =
-					1.35f * rib.back().operator-(rib.front()).Magnitude() / static_cast<float>(pairs);
+				const float wide =
+					fill * std::min(1.35f * (rib.back() - rib.front()).Magnitude() / 16.0f, reach * 0.4f);
 				for (const float hand : {-1.0f, 1.0f}) {
 					LeafTraits leaflet = traits;
 					leaflet.Sway = baseSway + (traits.Sway - baseSway) * t;
@@ -75,17 +76,12 @@ namespace engine::vegetation {
 					const Vector3 out = (side * hand + along * (0.35f + 0.5f * t) - face * 0.28f).Unit();
 					if (traits.OneSided) {
 						const std::array<Vector3, 2> path{at, at + out * std::max(reach, width * 0.06f)};
-						builder.Blade(path, along * -hand, broad * foot, leaflet, leaflet.Sway);
+						// The foot of a blade is three quarters of its width.
+						builder.Blade(path, along * -hand, wide / 0.75f, leaflet, leaflet.Sway);
 						continue;
 					}
 					builder.Leaf(
-						LeafShape::Ovate,
-						at,
-						out,
-						face,
-						std::max(reach, width * 0.06f),
-						std::min(broad, reach * 0.4f),
-						leaflet
+						LeafShape::Ovate, at, out, face, std::max(reach, width * 0.06f), wide, leaflet
 					);
 				}
 			}
@@ -397,8 +393,6 @@ namespace engine::vegetation {
 			}
 			if (full == 0) continue;
 			constexpr std::array<size_t, PLANT_LEVELS> PAIRS{16, 8, 5, 3};
-			// Fewer and larger leaflets, broad enough that the plant covers as much.
-			constexpr std::array<float, PLANT_LEVELS> FEET{1.0f, 1.0f, 1.0f, 1.6f};
 			constexpr std::array<size_t, PLANT_LEVELS> STEPS{7, 4, 3, 2};
 			constexpr std::array<float, PLANT_LEVELS> SHARES{1.0f, 1.0f, 0.75f, 0.5f};
 			const auto count =
@@ -441,7 +435,7 @@ namespace engine::vegetation {
 					side,
 					length * recipe.LeafWidth,
 					PAIRS[level],
-					FEET[level],
+					static_cast<float>(PAIRS[0] * full) / static_cast<float>(PAIRS[level] * count),
 					traits,
 					palm ? 1.0f : 0.0f,
 					random.Fork(3)
