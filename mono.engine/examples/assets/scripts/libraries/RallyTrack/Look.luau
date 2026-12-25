@@ -126,8 +126,9 @@ float CarTurned(out float eighths) {
 	return wakeHead.w - 2.0 - 4.0 * eighths;
 }
 
-// How much of the water two tyres have just thrown out of here, 0 to 1.
-float Wake(float along, float aside) {
+// How much of the water two tyres have just thrown out of here, 0 to 1, and in `ridge` how much of it lies heaped beside them.
+float Wake(float along, float aside, out float ridge) {
+	ridge = 0.0;
 	float seat, strong = Strength(seat);
 	if (strong <= 0.0) return 0.0;
 	float behind = mod(wakeHead.x - along + 0.5 * ROAD_LENGTH, ROAD_LENGTH) - 0.5 * ROAD_LENGTH;
@@ -146,7 +147,9 @@ float Wake(float along, float aside) {
 	}
 	// A tyre that slides wipes a wider track, for it lies across its way.
 	float from = (abs(aside - middle) - 0.76) / (0.125 + 0.16 * abs(turned) * smoothstep(12.0, 5.0, behind));
-	return exp(-from * from * from * from) * strong * smoothstep(33.0, 4.0, behind);
+	float lasts = strong * smoothstep(33.0, 4.0, behind), heap = (abs(from) - 1.5) / 0.4;
+	ridge = exp(-heap * heap) * lasts;
+	return exp(-from * from * from * from) * lasts;
 }
 
 // How much of a pixel `wide` across a line covers whose middle is `from` away and which is `line` wide.
@@ -376,7 +379,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	Mat m;
 	vec3 colour;
 	vec2 lean;
-	float rough, open, silted = 0.0, water = 0.0, film = 0.0, lines = 0.0, sheet = 0.0, gloss = 0.0, soaked = 0.0, paved = 1.0;
+	float rough, open, silted = 0.0, water = 0.0, film = 0.0, lines = 0.0, sheet = 0.0, gloss = 0.0, soaked = 0.0, paved = 1.0, wake = 0.0, ridge = 0.0, combed = 1.0;
 
 	// 1 where one looks down on the road from behind the car, 0 for an eye as low as the driver's, 1.1 to 1.3 m over the
 	// road, and far off for both. A road that rises and falls hides that height beyond some 20 m.
@@ -439,7 +442,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float within = min(inside.x / wide.x, inside.y / wide.y);
 			fresh = max(fresh, clamp(within + 0.5, 0.0, 1.0));
 			float rim = min(abs(inside.x) + max(-inside.y, 0.0) * 9.0, abs(inside.y) + max(-inside.x, 0.0) * 9.0);
-			float tar = 0.03 + 0.04 * near.a;
+			float tar = 0.014 + 0.034 * near.a;
 			seam = max(seam, clamp((tar - rim) / max(pixel, 0.012) + 0.5, 0.0, 1.0) * min(tar / wide.x, 1.0));
 		}
 		if (fresh > 0.0) {
@@ -468,11 +471,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float run = smoothstep(0.2, 0.7, broken.g) * smoothstep(0.44, 0.52, broad.r);
 		float crack = max(net * 0.85, run) * (1.0 - fresh);
 		seam = max(seam, smoothstep(0.2, 0.5, broken.b) * smoothstep(0.55, 0.62, broad.b) * (1.0 - fresh));
-		m.Colour *= 1.0 - 0.8 * crack;
+		m.Colour *= 1.0 - 0.62 * crack;
 		m.Height -= 0.5 * crack;
 		m.Open *= 1.0 - 0.5 * crack;
 		m.Lean += brokenLean * crack * 0.8;
-		m.Colour = mix(m.Colour, vec3(0.022, 0.022, 0.024), seam);
+		seam *= 0.45 + 0.45 * smoothstep(0.40, 0.58, near.a);
+		m.Colour = mix(m.Colour, vec3(0.034, 0.034, 0.036), seam);
 		m.Lean *= 1.0 - 0.8 * seam;
 		m.Height = mix(m.Height, 0.62, seam);
 
@@ -503,12 +507,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			smear.x += (middle.a - 0.5) * 0.10;
 			vec4 clump = textureGrad(skins, vec3(smear, MACRO), vec2(stepX.x / 3.4, stepX.y * smears), vec2(stepY.x / 3.4, stepY.y * smears));
 			float crumbs = textureGrad(skins, vec3(at / 1.7 + 0.4, MACRO), atX / 1.7, atY / 1.7).g;
-			float lies = 0.20 + reach * 0.42 + (clump.g - 0.5) * 1.3 + (drawn.a - 0.5) * 1.2 + (near.a - 0.5) * 1.9 + (crumbs - 0.5) * 1.5 + (m.Height - 0.5) * -0.6 - 0.95 * track;
+			float lies = 0.20 + reach * 0.42 + (clump.g - 0.5) * 2.2 + (drawn.a - 0.5) * 1.6 + (near.a - 0.5) * 1.0 + (crumbs - 0.5) * 1.8 + (m.Height - 0.5) * -1.3 - 0.95 * track;
 			// It thins out over a foot or so, from mud to stained tar.
 			silt = smoothstep(-0.55, 0.75, lies) * smoothstep(0.0, 0.25, spill);
 			Mat grit = ReadWide(GRAVEL, at, atX, atY, 1.35, near.b);
 			// Three browns: soaked earth where it is deep, clay, and a paler wash where it ran out.
-			vec3 earth = mix(vec3(0.225, 0.164, 0.112), vec3(0.142, 0.096, 0.062), smoothstep(0.40, 0.60, clump.b * 0.5 + middle.g * 0.5));
+			vec3 earth = mix(vec3(0.165, 0.128, 0.094), vec3(0.118, 0.084, 0.058), smoothstep(0.40, 0.60, clump.b * 0.5 + middle.g * 0.5));
 			earth = mix(earth, vec3(0.066, 0.046, 0.032), smoothstep(0.35, 1.6, lies + (near.r - 0.5) * 1.6));
 			grit.Colour = mix(grit.Colour, earth * (0.7 + 0.6 * grit.Height), 0.86);
 			grit.Lean = vec2(dot(grit.Lean, right), dot(grit.Lean, ahead)) * 0.7;
@@ -542,7 +546,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// mirror the wood they are kept faint, as dark shapes with an edge look like holes.
 		if (SCREEN_MIRROR_VALUE > 0.5) water *= (1.0 - smoothstep(mix(12.0, 6.0, seat), 34.0, eye)) * mix(0.55, 1.0, sky);
 		// Between the pools the stones carry a film that drains off their tops.
-		float wake = Wake(along, aside);
+		wake = Wake(along, aside, ridge);
 		water *= 1.0 - 0.85 * wake;
 		film = clamp(0.42 + 0.58 * track + mix(1.1, 0.3, smoothstep(10.0, 45.0, eye)) * (drawn.g - 0.5) + 0.12 * damp, 0.1, 1.0) * (1.0 - 0.75 * wake);
 		// The film lies between the stones. Near the eye their dry tops stand out of it as grain.
@@ -555,7 +559,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Seen flat, as from the driver's seat, the tracks close up to a zebra. And in a bend all that
 		// is drawn out along the road curls. There only patches without a direction are left, wide and soft. Between them the tar
 		// hardly shines: a sheen over all of it outshines the stones, and the road looks like milk.
-		soaked = smoothstep(0.455, 0.50, 0.40 * middle.r + 0.30 * broad.a + 0.30 * near.g + 0.04 * track);
+		soaked = smoothstep(0.43, 0.54, 0.40 * middle.r + 0.30 * broad.a + 0.30 * near.g + 0.04 * track);
 		// The driver sees it so flat that a patch must be ten times as long as it is wide to look round, and the shutter tears
 		// any clear edge. So there it is drawn out along the road and swells and ebbs without one.
 		soaked = mix(soaked, smoothstep(0.34, 0.66, 0.55 * basins.r + 0.25 * basins.g + 0.20 * broad.a), seat);
@@ -570,8 +574,15 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float combs = floor(ROAD_LENGTH / 7.0 + 0.5) / ROAD_LENGTH;
 		float hairs = textureGrad(skins, vec3(aside / 0.55, along * combs, MACRO), vec2(stepX.x / 0.55, stepX.y * combs), vec2(stepY.x / 0.55, stepY.y * combs)).g;
 		m.Colour *= 1.0 + 0.35 * (hairs - 0.5) * (1.0 - paint) * (1.0 - 0.8 * silted) * (1.0 - 0.6 * water);
+		// No film is even: tyres comb it, it runs off along the road, and stones and old ruts stand out of it. Without that the
+		// sky in it is a white patch. What is drawn out along the road is still there when the shutter has smeared it.
+		// Seen flat it must be longer still, or it is a field of scales.
+		float runs = floor(ROAD_LENGTH / mix(13.0, 34.0, seat) + 0.5) / ROAD_LENGTH;
+		vec4 run_ = textureGrad(skins, vec3(aside / 1.4 + mix(0.2, 0.02, seat) * (near.r - 0.5), along * runs, MACRO), vec2(stepX.x / 1.4, stepX.y * runs), vec2(stepY.x / 1.4, stepY.y * runs));
+		combed = 1.0 + ((run_.g - 0.5) * 3.2 + (hairs - 0.5) * mix(2.0, 0.7, seat)) * mix(1.0, smoothstep(mix(26.0, 19.0, seat), 6.0, eye), 0.6 + 0.4 * seat) + (grooves - 0.5) * 1.8 + 0.9 * (0.5 - m.Height) * grain;
+		combed = clamp(combed, 0.25, 1.35);
 		// Where a tyre has just pressed the water out, the tar is dull and dark for a moment.
-		m.Colour *= 1.0 - 0.5 * wake;
+		m.Colour *= 1.0 - 0.62 * wake;
 		// Stone that drinks water is darker. Paint does not drink, so it stays bright under the film.
 		m.Colour *= mix(mix(0.80, 0.58, max(film * 0.7, water)), 0.96, paint);
 		// The film's light is drawn below, so the engine's mirror is not asked for it.
@@ -652,7 +663,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float still = water * smoothstep(9.0, 4.0, eye);
 		// Calm water shows each spruce before the sky, a film only where the wood ends.
 		float clears = steep / (tops * mix(1.0, tips, water)) + mix(0.9, 0.55, water) * streak + 0.15 * shiver;
-		sky = smoothstep(mix(0.70, 0.76, still), mix(1.10, 1.0, still), clears);
+		sky = smoothstep(mix(mix(0.70, 0.76, still), 0.50, seat), mix(mix(1.10, 1.0, still), 1.45, seat), clears);
 		// The gap glows above the tops, and rain cloud overhead is duller: under open sky the tar stays in sight. Between the
 		// trunks a little of the day comes through. Where one looks down on the road close by, the gap does not glow.
 		float glow = mix(1.9, 1.1, smoothstep(0.17, 0.42, facing));
@@ -686,11 +697,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// direction, or they would curl along a bend. Where the mirror above shows the sky already, it adds little. At the chase
 		// camera's feet it is weaker, for the car's pale spray hangs before it there.
 		float over = WOOD_HIGH / (WOOD_HIGH / tops + eye) - 0.30 * streak - 0.05 * shiver - 0.05 * (1.0 - seat) * (near.g - 0.5) - 0.05 * (middle.g - 0.5);
-		float gap = smoothstep(mix(0.46, 0.55, seat), mix(0.20, 0.10, seat), over) * (1.0 - mix(0.6, 0.35, seat) * silted) * mix(mix(0.16, 0.42, seat), mix(1.0, 0.85, seat), soaked) * mix(1.0, mix(0.7, 0.6, smoothstep(9.0, 5.0, eye)), high);
+		float gap = smoothstep(mix(0.46, 0.60, seat), mix(0.20, 0.06, seat), over) * (1.0 - mix(0.6, 0.35, seat) * silted) * mix(mix(0.16, 0.42, seat), mix(1.0, 0.85, seat), soaked) * mix(1.0, mix(0.7, 0.6, smoothstep(9.0, 5.0, eye)), high);
 		float broadly = gloss * exp(-2.5 * max(tops - steep, 0.0)) + 0.65 * gap * (1.0 - 0.9 * sky) * (1.0 - 0.5 * lines) * paved;
 		o.Emissive += SHEEN * ((1.0 - 0.9 * car.a) * broadly * (1.0 - water * max(sky, smoothstep(14.0, 7.0, eye))) * pow(1.0 - facing, 5.0));
-		float most = max(o.Emissive.r, max(o.Emissive.g, o.Emissive.b)), brightest = mix(BRIGHTEST, 0.75, seat), knee = 0.7 * brightest, rest = brightest - knee;
+		float most = max(o.Emissive.r, max(o.Emissive.g, o.Emissive.b)), brightest = mix(mix(BRIGHTEST, 0.70, water * smoothstep(32.0, 12.0, eye)), 0.75, seat), knee = 0.7 * brightest, rest = brightest - knee;
 		if (most > knee) o.Emissive *= (knee + rest * (1.0 - exp((knee - most) / rest))) / most;
+		// After the soft end, or the brightest places would be the smoothest.
+		o.Emissive *= mix(1.0, combed, (1.0 - car.a) * paved * 0.6 * mix(1.0, 0.5, smoothstep(12.0, 60.0, eye)));
+		// The car's fresh track: wiped dark, also where the car itself is mirrored, between two thin heaps of water that glint.
+		o.Emissive *= 1.0 - 0.6 * wake;
+		o.Emissive += SHEEN * (0.026 * ridge * (1.0 - 0.6 * car.a) * paved * combed * combed);
 		// The tail stands before most of the sky that lights the road close behind it.
 		o.Albedo = m.Colour * mix(1.0, 0.7, water) * (1.0 - 0.72 * car.a);
 		o.Metalness = 0.0;

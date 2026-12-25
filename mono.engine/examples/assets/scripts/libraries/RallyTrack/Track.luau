@@ -6,12 +6,14 @@ local Ground = require(script.Parent.Ground)
 local Look = require(script.Parent.Look)
 local Paint = require(script.Parent.Paint)
 local Puddle = require(script.Parent.Puddle)
+local Ruts = require(script.Parent.Ruts)
 local Types = require(script.Parent.Parent.RallyShared.Types)
 local Wake = require(script.Parent.Wake)
 
 local Track = {}
 
 local wake: Wake.Wake? = nil
+local ruts: Ruts.Ruts? = nil
 
 -- Makes the road and the land under a folder in `parent`, once.
 function Track.Build(parent: Instance): Folder
@@ -50,13 +52,18 @@ function Track.Build(parent: Instance): Folder
 	end
 	print(`rally track: {stats.Parts} parts, {stats.Vertices} vertices, {stats.Triangles} triangles`)
 	wake = Wake.new(materials.Wake, materials.Road, road, Ground.PartLength)
+	ruts = Ruts.new(folder)
 	return folder
 end
 
--- The car's tracks in the water of the road, and whether it is seen from as low as the driver's seat. Call it once a tick with the car's state.
+-- The car's tracks in the water of the road, and whether it is seen from as low as the driver's seat, and its ruts
+-- in the ground beside it. Call it once a tick with the car's state.
 function Track.Step(state: Types.CarState, _: number)
 	if wake then
 		Wake.Step(wake, state)
+	end
+	if ruts then
+		Ruts.Step(ruts, state)
 	end
 end
 
