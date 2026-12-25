@@ -7,13 +7,15 @@ layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec2 inTexCoord;
 layout(location = 2) in vec4 inPaint;
 layout(location = 3) in float inLeaf;
+layout(location = 4) flat in vec3 inSkin;
 
 #include "foliage-cutout.glsl"
 #include "impostor-planes.glsl"
 
 void main() {
+	bool hole = FoliageCutOut(inTexCoord, inSkin);
 	vec4 colour = FoliageSample(inTexCoord);
-	if (colour.a < material.Surface.y) discard;
+	if (hole) discard;
 	colour.rgb *= inPaint.rgb;
 	WriteImpostor(
 		colour.rgb,

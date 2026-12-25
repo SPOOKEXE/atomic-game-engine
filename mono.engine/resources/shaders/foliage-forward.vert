@@ -17,7 +17,7 @@ layout(location = 4) out float outLeaf;
 layout(location = 5) out float outShaded;
 layout(location = 6) out vec3 outWorld;
 layout(location = 7) out vec3 outStill;
-layout(location = 8) flat out vec2 outSkin;
+layout(location = 8) flat out vec3 outSkin;
 
 void main() {
 	FoliageVertex vertex = LoadFoliageVertex(inPosition, inNormal);

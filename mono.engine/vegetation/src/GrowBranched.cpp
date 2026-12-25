@@ -2,9 +2,12 @@
 
 #include "PlantBuilder.hpp"
 
+#include <engine/scene/foliage/FoliageSpray.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace engine::vegetation {
@@ -20,6 +23,25 @@ namespace engine::vegetation {
 		// upper end keeps limbs lighter than the stem.
 		constexpr float PIPE_EXPONENT = 2.35f;
 
+		// The leaves of the poorest branch over those of an average one. Rich branches are the
+		// clumps of a crown, and poor ones the gaps between them.
+		constexpr float BRANCH_LEAST = 0.25f;
+		// How many sprays stand for each leaf a recipe asks of a tree. They are smaller for it.
+		constexpr float SPRAYS = 2.0f;
+		// The area of all sprays over that of the leaves in their place, before holes.
+		constexpr float SPRAY_AREA = 2.0f;
+
+		// Whether a species carries sprays, as `PlantVertex::Spray` has them. Needles are sprays
+		// already, and narrow leaves hang one by one.
+		bool Sprays(const SpeciesRecipe &recipe) {
+			return recipe.Leaf != LeafShape::Needle && recipe.Leaf != LeafShape::None &&
+				   recipe.LeafWidth >= 0.4f;
+		}
+		// A bush is walked past, so what is near shows its leaves one by one, with their veins.
+		bool SpraysAt(const SpeciesRecipe &recipe, size_t level) {
+			return Sprays(recipe) && (recipe.Form == PlantForm::Tree || level >= 2);
+		}
+
 		// One stem, branch or twig as a polyline with a radius at each point.
 		struct Limb {
 			std::vector<Vector3> Points;
@@ -31,6 +53,8 @@ namespace engine::vegetation {
 			float Phase = 0.0f;
 			// Orders limbs for the coarser levels: the lowest ranks stay.
 			float Rank = 0.0f;
+			// How leafy it is against the others of its tree. One on average.
+			float Vigour = 1.0f;
 
 			float Length() const {
 				float length = 0.0f;
@@ -178,6 +202,7 @@ namespace engine::vegetation {
 									  static_cast<float>(count);
 				twig.Phase = parent.Phase;
 				twig.Rank = random.Unit();
+				twig.Vigour = parent.Vigour * random.Fork(1).Range(0.5f, 1.5f);
 				const Vector3 along = parent.DirectionAt(twig.At);
 				// Twigs of one branch lie in a flat fan, turned a little from it.
 				const Vector3 flat = UP.Cross(along).MagnitudeSquared() > 0.01f ? UP.Cross(along).Unit()
@@ -234,6 +259,7 @@ namespace engine::vegetation {
 				branch.At = bare + (0.985f - bare) * u;
 				branch.Phase = random.Unit();
 				branch.Rank = random.Unit();
+				branch.Vigour = random.Fork(10).Range(BRANCH_LEAST, 2.0f - BRANCH_LEAST);
 				const float turn =
 					whorl > 0 ? 2.0f * PI * static_cast<float>(index % whorl) / static_cast<float>(whorl) +
 									static_cast<float>(level) * 0.9f + random.Signed() * 0.22f
@@ -284,25 +310,20 @@ namespace engine::vegetation {
 			skeleton.CrownHalf = ((high - low) * 0.5f).Max({0.05f, 0.05f, 0.05f});
 		}
 
-		// 0 at the middle of the crown and 1 at its surface or beyond.
-		float CrownDepth(const Skeleton &skeleton, const Vector3 &point) {
-			const Vector3 scaled = (point - skeleton.CrownCentre) / skeleton.CrownHalf;
-			return std::min(scaled.Magnitude(), 1.0f);
-		}
-
 		void AddLeaves(
 			const SpeciesRecipe &recipe, const GrowthRequest &request, Skeleton &skeleton, const Stream &seeds
 		) {
 			if (recipe.Leaf == LeafShape::None) return;
-			const auto wanted = static_cast<size_t>(
-				std::round(recipe.LeafCount * request.Leaves * (0.15f + 0.85f * request.Age * request.Age))
-			);
+			const auto wanted = static_cast<size_t>(std::round(
+				recipe.LeafCount * request.Leaves * (0.15f + 0.85f * request.Age * request.Age) *
+				(SpraysAt(recipe, 0) ? SPRAYS : 1.0f)
+			));
 			// Leaves sit on twigs and on the outer half of branches; a stem with
 			// neither carries its own.
 			struct Carrier {
 				size_t Limb;
 				float From;
-				float Length;
+				float Weight;
 			};
 			std::vector<Carrier> carriers;
 			float total = 0.0f;
@@ -311,8 +332,9 @@ namespace engine::vegetation {
 				if (limb.Order == 0 && skeleton.Limbs.size() > static_cast<size_t>(recipe.Stems)) continue;
 				const float from = limb.Order == 2 ? 0.1f : limb.Order == 1 ? 0.45f : 0.3f;
 				const float length = limb.Length() * (1.0f - from);
-				carriers.push_back({index, from, length});
-				total += length;
+				// Its share of the leaves, for its length and how well it does.
+				carriers.push_back({index, from, length * limb.Vigour});
+				total += length * limb.Vigour;
 			}
 			if (carriers.empty() || total <= 0.0f || wanted == 0) return;
 			skeleton.Leaves.reserve(wanted + carriers.size());
@@ -322,7 +344,7 @@ namespace engine::vegetation {
 				const Carrier &from = carriers[carrier];
 				const Limb &limb = skeleton.Limbs[from.Limb];
 				Stream random = seeds.Fork(carrier + 1);
-				owed += static_cast<float>(wanted) * from.Length / total;
+				owed += static_cast<float>(wanted) * from.Weight / total;
 				const auto count = static_cast<size_t>(owed);
 				owed -= static_cast<float>(count);
 				const float turn = random.Unit() * 2.0f * PI;
@@ -359,6 +381,126 @@ namespace engine::vegetation {
 			}
 		}
 
+		// The length of a leaf that stands for `kept` of all of them.
+		float LeafLengthOf(const SpeciesRecipe &recipe, float ageScale) {
+			const float own = recipe.LeafLength * (0.55f + 0.45f * ageScale);
+			return SpraysAt(recipe, 0) ? own * std::sqrt(SPRAY_AREA / SPRAYS) : own;
+		}
+
+		// How open each place in a crown is to the sky, through the leaves that grew there. So a
+		// clump is dark within and light at its edge, and the light falls in where a gap is.
+		class CrownLight {
+		  public:
+			CrownLight(const SpeciesRecipe &recipe, const Skeleton &skeleton, float ageScale) {
+				if (skeleton.Leaves.empty()) return;
+				Half = skeleton.CrownHalf * 1.1f + Vector3{0.05f, 0.05f, 0.05f};
+				Low = skeleton.CrownCentre - Half;
+				const float length = LeafLengthOf(recipe, ageScale);
+				const Vector3 cell = Half * (2.0f / static_cast<float>(SIDE));
+				// Half of a leaf's area stands across the light on average, and an ovate leaf fills
+				// half of the box round it.
+				const float each = 0.5f * 0.5f * length * length * recipe.LeafWidth *
+								   (SpraysAt(recipe, 0) ? scene::FOLIAGE_SPRAY_FILL : 1.0f) /
+								   (cell.X * cell.Y * cell.Z);
+				std::vector<float> thick(SIDE * SIDE * SIDE);
+				for (const LeafSite &leaf : skeleton.Leaves) {
+					const auto [x, y, z] = CellOf(leaf.Base + leaf.Along * (length * 0.5f));
+					thick[Index(x, y, z)] += each * leaf.Size * leaf.Size;
+				}
+				// Most of the sky's light comes from above. `crown-shade.glsl` has the same ways.
+				Open.assign(thick.size(), 0.0f);
+				std::vector<float> depth(thick.size());
+				Cross(thick, depth, 1, 1, 0.0f, 0.2f, cell.Y);
+				Cross(thick, depth, 1, -1, 0.0f, 0.12f, cell.Y);
+				for (const int axis : {0, 2}) {
+					const float width = axis == 0 ? cell.X : cell.Z;
+					const float climb = 0.34f / 0.94f * width;
+					for (const int side : {1, -1})
+						Cross(thick, depth, axis, side, climb / cell.Y, 0.17f, std::hypot(width, climb));
+				}
+			}
+
+			// 0 to 1, between the middles of the cells round `point`.
+			float At(const Vector3 &point) const {
+				if (Open.empty()) return 1.0f;
+				const Vector3 place = (point - Low) / Half * (0.5f * SIDE) - Vector3{0.5f, 0.5f, 0.5f};
+				const auto held = [](float value) {
+					return std::clamp(value, 0.0f, static_cast<float>(SIDE - 1) - 1e-3f);
+				};
+				const float x = held(place.X), y = held(place.Y), z = held(place.Z);
+				const int i = static_cast<int>(x), j = static_cast<int>(y), k = static_cast<int>(z);
+				float open = 0.0f;
+				for (int corner = 0; corner < 8; ++corner) {
+					const int a = corner & 1, b = corner >> 1 & 1, c = corner >> 2;
+					const auto part = [](float value, int whole, int next) {
+						const float over = value - static_cast<float>(whole);
+						return next != 0 ? over : 1.0f - over;
+					};
+					open += Open[Index(i + a, j + b, k + c)] * part(x, i, a) * part(y, j, b) * part(z, k, c);
+				}
+				return open;
+			}
+
+		  private:
+			// Cells a side. A clump is a few of them.
+			static constexpr int SIDE = 14;
+
+			static size_t Index(int x, int y, int z) {
+				return static_cast<size_t>((z * SIDE + y) * SIDE + x);
+			}
+			std::array<int, 3> CellOf(const Vector3 &point) const {
+				const Vector3 place = (point - Low) / Half * (0.5f * SIDE);
+				const auto held = [](float value) {
+					return std::clamp(static_cast<int>(std::clamp(value, -1.0f, SIDE + 1.0f)), 0, SIDE - 1);
+				};
+				return {held(place.X), held(place.Y), held(place.Z)};
+			}
+
+			// Adds the sky of one way to `Open`. It goes through the cells layer by layer from where
+			// that light comes in, so each asks only the one before it.
+			//
+			// @param depth Room to work in, as large as `thick`.
+			// @param axis  Which way a layer lies, 0 to 2, and on which `side` the light comes in.
+			// @param climb Cells it comes down from one layer to the next, below one.
+			// @param share Of all the sky's light.
+			// @param step  Metres from one layer to the next.
+			void Cross(
+				const std::vector<float> &thick,
+				std::vector<float> &depth,
+				int axis,
+				int side,
+				float climb,
+				float share,
+				float step
+			) {
+				const auto lies = [axis](int layer, int height, int across) {
+					return axis == 0   ? Index(layer, height, across)
+						   : axis == 1 ? Index(height, layer, across)
+									   : Index(across, height, layer);
+				};
+				for (int count = 0; count < SIDE; ++count) {
+					const int layer = side > 0 ? SIDE - 1 - count : count;
+					for (int height = 0; height < SIDE; ++height)
+						for (int across = 0; across < SIDE; ++across) {
+							const size_t own = lies(layer, height, across);
+							// `depth` is up to a cell's far side, so half of its own leaves come off.
+							float before = 0.0f;
+							const auto add = [&](int from, float part) {
+								if (count > 0 && from < SIDE)
+									before += part * depth[lies(layer + side, from, across)];
+							};
+							add(height, 1.0f - climb);
+							add(height + 1, climb);
+							depth[own] = before + thick[own] * step;
+							Open[own] += share * std::exp(-before - 0.5f * thick[own] * step);
+						}
+				}
+			}
+
+			Vector3 Low, Half{1.0f, 1.0f, 1.0f};
+			std::vector<float> Open;
+		};
+
 		// How one level simplifies the skeleton.
 		struct LevelPlan {
 			uint32_t StemSides;
@@ -389,10 +531,17 @@ namespace engine::vegetation {
 			return recipe.LeafWidth >= OUTER_LEAF_WIDTH && recipe.Stems < 3.0f;
 		}
 
+		// The openness of a vertex from the share of the sky its place has. The outermost leaf
+		// still has half a crown behind it and counts as open.
+		float OpenOf(float sky) {
+			return std::clamp(0.06f + 1.3f * sky, 0.08f, 1.0f);
+		}
+
 		void MeshLimb(
 			const SpeciesRecipe &recipe,
 			const Skeleton &skeleton,
 			const Limb &limb,
+			const CrownLight &light,
 			const LevelPlan &plan,
 			PlantBuilder &builder
 		) {
@@ -408,10 +557,11 @@ namespace engine::vegetation {
 				ring.Centre = centre;
 				ring.Radius = radius;
 				const float height = std::clamp(centre.Y / skeleton.Height, 0.0f, 1.2f);
-				const float inside = 1.0f - CrownDepth(skeleton, centre);
-				ring.Occlusion =
-					1.0f -
-					0.45f * inside * std::min(static_cast<float>(skeleton.Leaves.size()) / 600.0f, 1.0f);
+				// Below the crown the light comes in from the sides.
+				const float within = std::clamp(
+					(centre.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y * 2.0f + 2.5f, 0.0f, 1.0f
+				);
+				ring.Occlusion = 1.0f + (OpenOf(light.At(centre)) - 1.0f) * within;
 				// Young wood is lighter than the old bark of the stem.
 				ring.Colour =
 					limb.Order == 0
@@ -454,8 +604,10 @@ namespace engine::vegetation {
 		void MeshLeaves(
 			const SpeciesRecipe &recipe,
 			const Skeleton &skeleton,
+			const CrownLight &open,
 			float ageScale,
 			const LevelPlan &plan,
+			bool sprays,
 			uint32_t budget,
 			PlantBuilder &builder
 		) {
@@ -468,10 +620,10 @@ namespace engine::vegetation {
 			// A leaf close by has more corners where all of them fit: the finest level of any
 			// plant, and the next of a bush, which one walks past.
 			const bool round =
-				shape == LeafShape::Ovate && !plan.Outer &&
+				shape == LeafShape::Ovate && !plan.Outer && !sprays &&
 				(plan.Leaves >= 1.0f || recipe.Form == PlantForm::Shrub) &&
 				static_cast<float>(skeleton.Leaves.size() * 8) * plan.Leaves < static_cast<float>(left);
-			const size_t each = plan.Outer ? 2 : shape == LeafShape::Ovate && !round ? 4 : 8;
+			const size_t each = plan.Outer ? 2 : sprays || (shape == LeafShape::Ovate && !round) ? 4 : 8;
 			const size_t room = left / each;
 			const float fit = static_cast<float>(room) / static_cast<float>(skeleton.Leaves.size());
 			const float kept = std::min(plan.Leaves, fit);
@@ -479,8 +631,10 @@ namespace engine::vegetation {
 			// Fewer leaves of the same total area, up to where one leaf would
 			// stand out from the crown.
 			const float half = std::min({skeleton.CrownHalf.X, skeleton.CrownHalf.Y, skeleton.CrownHalf.Z});
-			const float full = recipe.LeafLength * (0.55f + 0.45f * ageScale);
-			const float whole = full / std::sqrt(kept);
+			const float full = LeafLengthOf(recipe, ageScale);
+			// A bush turns its leaves into sprays on the way, and those have holes.
+			const float holes = sprays && !SpraysAt(recipe, 0) ? 1.0f / scene::FOLIAGE_SPRAY_FILL : 1.0f;
+			const float whole = full * std::sqrt(holes / kept);
 			const float length = std::min(whole, std::max(half * 0.75f, full));
 			// Needles have the room to get back in width what that limit takes off their
 			// length. A young gorse covered a quarter less at the last level without it.
@@ -490,7 +644,6 @@ namespace engine::vegetation {
 			for (const LeafSite &leaf : skeleton.Leaves) {
 				if (leaf.Rank >= kept || drawn >= room) continue;
 				++drawn;
-				const float depth = CrownDepth(skeleton, leaf.Base);
 				// Out of the crown, but never down: sky light reaches what faces up, and
 				// `Occlusion` already darkens the underside once.
 				Vector3 outward = (leaf.Base - skeleton.CrownCentre) / skeleton.CrownHalf;
@@ -499,10 +652,19 @@ namespace engine::vegetation {
 				LeafTraits traits;
 				// Crowns are dark inside and underneath, which is what gives them form.
 				const float lifted = (leaf.Base.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y;
-				traits.Occlusion = std::clamp(0.28f + 0.6f * depth * depth + 0.2f * lifted, 0.2f, 1.0f);
-				const float light = std::clamp(leaf.Shade * 0.8f + 0.25f * lifted, 0.0f, 1.0f);
+				traits.Occlusion = OpenOf(open.At(leaf.Base + leaf.Along * (full * 0.5f)));
+				traits.Spray = !sprays							 ? LeafShape::None
+							   : recipe.Leaf == LeafShape::Lobed ? LeafShape::Lobed
+																 : LeafShape::Ovate;
+				// Leaves in the sun are the lighter and yellower ones, those in the shade are thin,
+				// dark and blue.
+				const float sunny = std::clamp(traits.Occlusion * 1.5f - 0.35f, 0.0f, 1.0f);
+				const float light = std::clamp(leaf.Shade * 0.6f + 0.6f * sunny - 0.1f, 0.0f, 1.0f);
 				traits.Colour =
-					recipe.LeafColour.Lerp(recipe.LeafAccent, light * 0.75f) * (0.85f + 0.3f * leaf.Shade);
+					recipe.LeafColour.Lerp(recipe.LeafAccent, light * 0.8f) * (0.85f + 0.3f * leaf.Shade);
+				const float cool = (1.0f - sunny) * 0.22f;
+				traits.Colour.R *= 1.0f - cool;
+				traits.Colour.B *= 1.0f + cool;
 				traits.TipColour = traits.Colour.Lerp(recipe.LeafAccent, 0.3f);
 				const float height = std::clamp(leaf.Base.Y / skeleton.Height, 0.0f, 1.2f);
 				traits.Sway = height * height + 0.12f;
@@ -599,6 +761,7 @@ namespace engine::vegetation {
 						const PlantVertex &c = mesh.Vertices[mesh.Indices[at + 2]];
 						float area = 0.5f * (b.Position - a.Position).Cross(c.Position - a.Position).Dot(way);
 						if (outer && a.Tissue != PlantTissue::Wood) area = std::abs(area);
+						if (a.Spray != LeafShape::None) area *= scene::FOLIAGE_SPRAY_FILL;
 						if (area > 0.0f) visit(a, b, c, area);
 					}
 				};
@@ -703,6 +866,7 @@ namespace engine::vegetation {
 		Thicken(skeleton.Limbs, recipe.StemRadius * AgeRadiusScale(request.Age));
 		MeasureCrown(skeleton);
 		AddLeaves(recipe, request, skeleton, seeds.Fork(1000));
+		const CrownLight light(recipe, skeleton, ageScale);
 
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			const LevelPlan &plan = PLANS[level];
@@ -718,10 +882,19 @@ namespace engine::vegetation {
 					if (builder.Triangles() >= wood) break;
 					// A stem of a shrub far away is hidden by its leaves.
 					if (order == 0 && level >= 2 && limb.Rank > 0.5f) continue;
-					MeshLimb(recipe, skeleton, limb, plan, builder);
+					MeshLimb(recipe, skeleton, limb, light, plan, builder);
 				}
 			}
-			MeshLeaves(recipe, skeleton, ageScale, plan, PLANT_TRIANGLES[level], builder);
+			MeshLeaves(
+				recipe,
+				skeleton,
+				light,
+				ageScale,
+				plan,
+				SpraysAt(recipe, level),
+				PLANT_TRIANGLES[level],
+				builder
+			);
 		}
 		DimForLostTwigs(skeleton, plant);
 	}

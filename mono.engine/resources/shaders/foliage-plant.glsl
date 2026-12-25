@@ -11,6 +11,7 @@
 #include "foliage-paint.glsl"
 #include "crown-shade.glsl"
 #include "eye-place.glsl"
+#include "foliage-spray-id.glsl"
 
 layout(set = 0, binding = 0, std430) readonly buffer Visible { uvec2 rows[]; } visible;
 layout(set = 0, binding = 1, std430) readonly buffer Batches { FoliageBatch rows[]; } batches;
@@ -47,10 +48,10 @@ struct FoliageVertex {
 	// The share of the sun the rest of its plant takes. Nought at every corner is
 	// nought between them too, where one may come out a hair less.
 	float Shaded;
-	// For `foliage-detail.glsl`: where it is from the root before the wind, its tissue, and
-	// how many metres up a trunk is damp.
+	// For `foliage-detail.glsl`: where it is from the root before the wind, and its tissue,
+	// how many metres up a trunk is damp, and a number for each spray.
 	vec3 Still;
-	vec2 Skin;
+	vec3 Skin;
 	uint Fade;
 #ifdef FOLIAGE_MOTION
 	// `Arm` last frame.
@@ -203,12 +204,13 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	vertex.Colour = vec4(paint.Colour.rgb * mix(vec3(1.0), unpackUnorm4x8(plant.Packed.z).rgb, paint.Leaf), clamp(paint.Colour.a, 0.0, 1.0));
 	vertex.Leaf = paint.Leaf;
 	vertex.Still = upright;
-	vertex.Skin = vec2(paint.Tissue, 0.75 * clamp((kind.Shape.x * scale - 3.0) / 5.0, 0.0, 1.0));
+	vertex.Skin = vec3(paint.Tissue, 0.75 * clamp((kind.Shape.x * scale - 3.0) / 5.0, 0.0, 1.0), FoliageSprayId(gl_VertexIndex));
 	vertex.Shaded = 0.0;
 	if (kind.Crown.w > 0.0) {
 		vec2 light = CrownLight((position - kind.Crown.xyz) * kind.Shrink.xyz, kind.Shrink.xyz,
 			FoliageWithin(batch.Rotation, turn, frame.Sun.xyz), kind.Crown.w);
 		// Leaves shade leaves. Wood that is seen is where few of them are.
+		light.x = min(light.x * ClumpSun(vertex.Colour.a), 1.0);
 		light = mix(vec2(1.0), light, paint.Leaf);
 		vertex.Shaded = 1.0 - light.x;
 		vertex.Colour.a = min(vertex.Colour.a, light.y);

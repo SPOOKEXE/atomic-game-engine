@@ -4,6 +4,7 @@
 #include "Seeds.hpp"
 
 #include <engine/core/Profiling.hpp>
+#include <engine/scene/foliage/FoliageSpray.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +40,9 @@ namespace engine::vegetation {
 			float Widen = 1.0f;
 			// Leaves a leaf's second winding out, for a pass that draws both faces.
 			bool OneWinding = false;
+			// Whether what draws it cuts sprays out. Otherwise they become leaves that cover
+			// as much.
+			bool Sprays = false;
 		};
 
 		// The triangles without those that are only the one before seen from behind, as
@@ -53,6 +57,31 @@ namespace engine::vegetation {
 					at += 3;
 			}
 			return out;
+		}
+
+		// What `Attribute1` says of a vertex, see `foliage-paint.glsl`.
+		float TissueOf(const PlantVertex &vertex, const Styling &style) {
+			if (vertex.Tissue == PlantTissue::Wood) return style.Bark;
+			if (!style.Sprays || vertex.Spray == LeafShape::None) return static_cast<float>(vertex.Tissue);
+			return vertex.Spray == LeafShape::Lobed ? scene::FOLIAGE_LOBED_SPRAY : scene::FOLIAGE_SPRAY;
+		}
+
+		// Makes each spray a leaf that covers as much. A triangle and its back are one.
+		void NarrowSprays(const PlantMesh &mesh, std::vector<Vector3> &positions) {
+			for (size_t at = 0; at + 2 < mesh.Indices.size(); at += 3) {
+				const uint32_t *const corners = &mesh.Indices[at];
+				if (mesh.Vertices[corners[0]].Spray == LeafShape::None) continue;
+				// `PlantBuilder::Both` writes the back right behind the front.
+				if (at >= 3 && corners[0] == corners[-3] && corners[1] == corners[-1] &&
+					corners[2] == corners[-2])
+					continue;
+				Vector3 *const places[3]{
+					&positions[corners[0]], &positions[corners[1]], &positions[corners[2]]
+				};
+				const auto &a = mesh.Vertices[corners[0]].UV, &b = mesh.Vertices[corners[1]].UV,
+						   &c = mesh.Vertices[corners[2]].UV;
+				scene::NarrowFoliageSpray(places, {a.X, b.X, c.X}, {a.Y, b.Y, c.Y});
+			}
 		}
 
 		float BarkOf(const SpeciesRecipe &recipe) {
@@ -92,7 +121,6 @@ namespace engine::vegetation {
 				const Vector3 at{
 					vertex.Position.X * style.Widen, vertex.Position.Y, vertex.Position.Z * style.Widen
 				};
-				const bool wood = vertex.Tissue == PlantTissue::Wood;
 				const float gain = vertex.Tissue == PlantTissue::Leaf ? style.LeafGain : 1.0f;
 				out.Positions.push_back(at);
 				out.Normals.push_back(vertex.Normal);
@@ -104,11 +132,12 @@ namespace engine::vegetation {
 					{vertex.Sway * style.Sway,
 					 vertex.Flutter * style.Flutter,
 					 vertex.Phase,
-					 wood ? style.Bark : static_cast<float>(vertex.Tissue)}
+					 TissueOf(vertex, style)}
 				);
 				box.Low = box.Low.Min(at);
 				box.High = box.High.Max(at);
 			}
+			if (!style.Sprays) NarrowSprays(mesh, out.Positions);
 			out.Indices = style.OneWinding ? OneWindingOf(mesh.Indices) : mesh.Indices;
 			out.Colours.assign(vertices, Color3{1.0f, 1.0f, 1.0f});
 			out.Alphas.assign(vertices, 0.0f);
@@ -168,6 +197,7 @@ namespace engine::vegetation {
 		Styling style = StyleOf(recipe);
 		style.LeafGain = TINT_ROOM;
 		style.OneWinding = true;
+		style.Sprays = true;
 		if (ground) {
 			style.Sway *= GROUND_SWAY;
 			style.Flutter = FLUTTER * recipe.Flexibility * GROUND_FLUTTER;

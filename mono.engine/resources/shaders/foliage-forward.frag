@@ -11,7 +11,7 @@ layout(location = 4) in float inLeaf;
 layout(location = 5) in float inShaded;
 layout(location = 6) in vec3 inWorld;
 layout(location = 7) in vec3 inStill;
-layout(location = 8) flat in vec2 inSkin;
+layout(location = 8) flat in vec3 inSkin;
 
 #define FOLIAGE_MATERIAL_BINDING 3
 #include "foliage-cutout.glsl"
@@ -26,9 +26,9 @@ void main() {
 	vec4 colour = FoliageSample(inTexCoord);
 	FoliageClose close = FoliageDetail(
 		colour.rgb * inColour.rgb, FoliageSide(normalize(inNormal)), material.Surface.x, inColour.a,
-		inStill, FoliagePictured() ? -1.0 : inSkin.x, inSkin.y, inTexCoord
+		inStill, FoliagePictured() ? vec3(-1.0, inSkin.yz) : inSkin, inTexCoord
 	);
-	if (FoliageFaded(inFade) || colour.a < material.Surface.y) discard;
+	if (close.Hole || FoliageFaded(inFade) || colour.a < material.Surface.y) discard;
 	ShowPlant(
 		inWorld,
 		close.Albedo,

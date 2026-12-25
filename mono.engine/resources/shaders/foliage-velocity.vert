@@ -30,6 +30,7 @@ layout(location = 0) out vec4 outCurrent;
 layout(location = 1) out vec4 outPrevious;
 layout(location = 2) out vec2 outTexCoord;
 layout(location = 3) flat out uint outFade;
+layout(location = 4) flat out vec3 outSkin;
 
 void main() {
 	FoliageVertex vertex = LoadFoliageVertex(inPosition, inNormal);
@@ -37,5 +38,6 @@ void main() {
 	outPrevious = ClipOfSeen(motion.Previous, motion.PreviousAnchor, SeenFrom(motion.PreviousAnchor, vertex.Root, vertex.Before));
 	outTexCoord = inTexCoord;
 	outFade = vertex.Fade;
+	outSkin = vertex.Skin;
 	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, SeenFrom(frame.Anchor, vertex.Root, vertex.Arm));
 }

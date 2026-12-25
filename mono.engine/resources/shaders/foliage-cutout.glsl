@@ -2,6 +2,7 @@
 //
 // A pass with other blocks before this one defines FOLIAGE_MATERIAL_BINDING.
 #include "foliage-coverage.glsl"
+#include "foliage-spray.glsl"
 
 #ifndef FOLIAGE_MATERIAL_BINDING
 #define FOLIAGE_MATERIAL_BINDING 0
@@ -26,6 +27,14 @@ vec4 FoliageSample(vec2 uv) {
 	vec4 texel = texture(colourMap, uv);
 	texel.a *= FoliageAlphaGain(uv, vec2(textureSize(colourMap, 0)));
 	return texel * material.Colour;
+}
+
+// Whether a pixel is a hole, for the passes that only ask that. `skin` is
+// `FoliageVertex::Skin`. Call it before any `discard`.
+bool FoliageCutOut(vec2 uv, vec3 skin) {
+	bool pictured = FoliagePictured(), hole = false;
+	if (!pictured && IsFoliageSpray(skin.x)) hole = !FoliageSprayAt(uv, skin.x > 1.3, skin.z).Covered;
+	return hole || FoliageSample(uv).a < material.Surface.y;
 }
 
 // The normal of the side one sees. Only leaves with the normals of their own triangles

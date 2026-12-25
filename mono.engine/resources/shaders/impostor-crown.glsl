@@ -8,7 +8,9 @@
 // @return The share of the sun and of the sky the plant leaves for the point.
 vec2 ImpostorCrown(ImpostorHit hit, vec3 scale, vec4 shift, vec3 shrink, vec3 toSun) {
 	if (shift.w <= 0.0) return vec2(1.0);
-	return mix(vec2(1.0), CrownLight(hit.Point * scale + shift.xyz, shrink, toSun, shift.w), hit.Traits.w);
+	vec2 light = CrownLight(hit.Point * scale + shift.xyz, shrink, toSun, shift.w);
+	light.x = min(light.x * ClumpSun(hit.Traits.z), 1.0);
+	return mix(vec2(1.0), light, hit.Traits.w);
 }
 
 // `LeavesMirror` over the ring of leaves that `SpreadSun` takes them to stand in.

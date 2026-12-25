@@ -8,6 +8,7 @@ layout(location = 0) in vec4 inCurrent;
 layout(location = 1) in vec4 inPrevious;
 layout(location = 2) in vec2 inTexCoord;
 layout(location = 3) flat in uint inFade;
+layout(location = 4) flat in vec3 inSkin;
 
 #include "foliage-cutout.glsl"
 #include "screen-motion.glsl"
@@ -15,6 +16,7 @@ layout(location = 3) flat in uint inFade;
 layout(location = 0) out vec2 outVelocity;
 
 void main() {
-	if (FoliageFaded(inFade) || FoliageSample(inTexCoord).a < material.Surface.y) discard;
+	bool hole = FoliageCutOut(inTexCoord, inSkin);
+	if (hole || FoliageFaded(inFade)) discard;
 	outVelocity = ScreenMotion(inCurrent, inPrevious);
 }

@@ -70,6 +70,8 @@ namespace engine::vegetation {
 		// The way the leaf faces for its shading, where that is not the way it lies.
 		// Zero takes the way it lies.
 		core::Vector3 ShadedFacing;
+		// See `PlantVertex::Spray`. Such a leaf has the four corners of a plain one.
+		LeafShape Spray = LeafShape::None;
 		// Gives a plain leaf six corners where it has four, for a level seen from close by.
 		bool Round = false;
 	};

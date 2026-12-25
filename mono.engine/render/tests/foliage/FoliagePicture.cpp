@@ -17,6 +17,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/foliage/FoliageSpray.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
@@ -1009,21 +1010,29 @@ TEST_CASE("bark and veins show close by and leave a plant its light", "[render][
 	world.Look().ImpostorDistance = -1.0f;
 
 	// A sheet two metres high, turned so that it meets the pattern as a round trunk does: its mean light and
-	// how far its pixels are from it, as a share.
+	// how far its pixels are from it, as a share. Last how many pixels it covers.
 	struct Seen {
-		double Light = 0.0, Spread = 0.0;
+		double Light = 0.0, Spread = 0.0, Pixels = 0.0;
 	};
-	const auto look = [&](const char *name, float tissue, bool placed, float away) {
+	// `pieces` is how many leaves lie side by side in it, and as many one over the other.
+	const auto look = [&](const char *name, float tissue, bool placed, float away, int pieces = 1) {
 		test::FoliageShape shape;
-		shape.Quad(
-			{core::Vector3{-1.0f, 0.0f, 0.6f}, {1.0f, 0.0f, -0.6f}, {1.0f, 2.0f, -0.6f}, {-1.0f, 2.0f, 0.6f}},
-			{0.12f, 0.1f, 0.08f}
-		);
-		for (size_t corner = 0; corner < 4; ++corner) {
-			shape.Mesh.Attributes[1][corner][3] = tissue;
+		const auto at = [&](int across, int up) {
+			const float share = float(across) / float(pieces) * 2.0f - 1.0f;
+			return core::Vector3{share, 2.0f * float(up) / float(pieces), -0.6f * share};
+		};
+		for (int up = 0; up < pieces; ++up)
+			for (int across = 0; across < pieces; ++across)
+				shape.Quad(
+					{at(across, up), at(across + 1, up), at(across + 1, up + 1), at(across, up + 1)},
+					{0.12f, 0.1f, 0.08f}
+				);
+		for (size_t index = 0; index < shape.Mesh.Vertices.size(); ++index) {
+			const size_t corner = index % 4;
+			shape.Mesh.Attributes[1][index][3] = tissue;
 			if (!placed) continue;
-			shape.Mesh.Vertices[corner].TexCoord[0] = corner == 1 || corner == 2 ? 1.0f : 0.0f;
-			shape.Mesh.Vertices[corner].TexCoord[1] = corner >= 2 ? 1.0f : 0.0f;
+			shape.Mesh.Vertices[index].TexCoord[0] = corner == 1 || corner == 2 ? 1.0f : 0.0f;
+			shape.Mesh.Vertices[index].TexCoord[1] = corner >= 2 ? 1.0f : 0.0f;
 		}
 		shape.Mesh.ComputeBounds();
 		const std::string file = std::string("detail-") + name + (away > 10.0f ? "-far.bmp" : ".bmp");
@@ -1040,8 +1049,10 @@ TEST_CASE("bark and veins show close by and leave a plant its light", "[render][
 			const double light = std::pow(pixels[at + 1] / 255.0, 2.2);
 			seen.Light += light, squares += light * light, ++count;
 		}
-		REQUIRE(count > 100.0);
+		// A sheet at twenty metres is three hundred pixels, and sprays cover a third of it.
+		REQUIRE(count > 60.0);
 		seen.Light /= count;
+		seen.Pixels = count;
 		seen.Spread = std::sqrt(std::max(squares / count - seen.Light * seen.Light, 0.0)) / seen.Light;
 		return seen;
 	};
@@ -1080,5 +1091,34 @@ TEST_CASE("bark and veins show close by and leave a plant its light", "[render][
 		CHECK(std::abs(near.Light / same - 1.0) < 0.1);
 		// The pattern is gone before its pixels are too coarse for it, and takes no light along.
 		CHECK(std::abs(far.Light / near.Light * plain.Light / distant.Light - 1.0) < 0.1);
+	}
+
+	// A spray has gaps between its small leaves, and far off it is one leaf as large as all of
+	// them: the crown keeps its cover and its light. The four corners of a leaf fill half of the
+	// sheet, and the host takes this share of them.
+	constexpr double FILLED = 0.5 * scene::FOLIAGE_SPRAY_FILL;
+	for (const Kind &kind :
+		 {Kind{"spray", scene::FOLIAGE_SPRAY, 0.2}, {"lobed-spray", scene::FOLIAGE_LOBED_SPRAY, 0.2}}) {
+		// Eighty small leaves close by, or the draws of a few would be the light of all.
+		const Seen near = look(kind.Name, kind.Tissue, true, 3.0f, 3),
+				   far = look(kind.Name, kind.Tissue, true, 20.0f, 8);
+		// Edges are smoothed, by some drivers over more pixels than by others and the dimmer for it, so
+		// only the light of all pixels tells.
+		const double sends = near.Pixels * near.Light / (bare.Pixels * bare.Light);
+		const double kept = far.Pixels * far.Light / (distant.Pixels * distant.Light) / sends;
+		if (std::getenv("FOLIAGE_PICTURES") != nullptr)
+			std::printf(
+				"%s: sends %.3f of a whole sheet's light, spread %.3f; far off %.3f of that\n",
+				kind.Name,
+				sends,
+				near.Spread,
+				kept
+			);
+		INFO(
+			kind.Name << ": sends " << sends << " and should " << FILLED << ", far off " << kept << " of that"
+		);
+		CHECK(near.Spread > kind.Least);
+		CHECK(std::abs(sends / FILLED - 1.0) < 0.1);
+		CHECK(std::abs(kept - 1.0) < 0.15);
 	}
 }

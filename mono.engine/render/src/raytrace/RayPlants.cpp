@@ -167,6 +167,7 @@ namespace engine::render {
 		look = {.Revision = entry.Revision, .Stamp = stamp, .Walk = PlantCount};
 		GeometryMesh mesh;
 		if (!ReadMesh(state.Meshes, entry, mesh)) return &look;
+		NarrowSprays(state.Meshes, entry, mesh);
 
 		std::vector<glm::vec4> means(std::max<size_t>(entry.Runs.size(), 1), glm::vec4(1.0f));
 		for (size_t run = 0; run < std::min(means.size(), entry.Textures.size()); ++run) {
@@ -282,6 +283,7 @@ namespace engine::render {
 		model.Serial = ++PlantSerial;
 		GeometryMesh mesh;
 		if (!ReadMesh(state.Meshes, entry, mesh)) return ready();
+		NarrowSprays(state.Meshes, entry, mesh);
 
 		// What `foliage-paint.glsl` reads: channel zero is a colour, and in channel one w
 		// says what is leaf. Without that everything is.

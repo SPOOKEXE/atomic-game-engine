@@ -10,8 +10,11 @@ layout(location = 2) in vec2 inTexCoord;
 #include "foliage-plant.glsl"
 
 layout(location = 0) out vec2 outTexCoord;
+layout(location = 1) flat out vec3 outSkin;
 
 void main() {
 	outTexCoord = inTexCoord;
-	gl_Position = frame.ViewProjection * vec4(LoadFoliageVertex(inPosition, inNormal).World, 1.0);
+	FoliageVertex vertex = LoadFoliageVertex(inPosition, inNormal);
+	outSkin = vertex.Skin;
+	gl_Position = frame.ViewProjection * vec4(vertex.World, 1.0);
 }

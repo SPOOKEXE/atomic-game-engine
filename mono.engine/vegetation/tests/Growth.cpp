@@ -3,6 +3,7 @@
 
 #include "../src/PlantGeometry.hpp"
 
+#include <engine/scene/foliage/FoliageSpray.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/vegetation/Growth.hpp>
 
@@ -24,6 +25,21 @@ using namespace engine::vegetation;
 using engine::core::Vector3;
 
 namespace {
+	constexpr float SPRAY_FILL = engine::scene::FOLIAGE_SPRAY_FILL;
+
+	// The corners of a triangle as far as it covers what lies behind it: a spray has gaps between
+	// its leaves, so it counts as a smaller one round the same middle.
+	std::array<Vector3, 3> CoveredCorners(const PlantMesh &mesh, size_t index) {
+		std::array<Vector3, 3> corners;
+		for (size_t corner = 0; corner < 3; ++corner)
+			corners[corner] = mesh.Vertices[mesh.Indices[index + corner]].Position;
+		if (mesh.Vertices[mesh.Indices[index]].Spray == LeafShape::None) return corners;
+		const Vector3 middle = (corners[0] + corners[1] + corners[2]) / 3.0f;
+		for (Vector3 &corner : corners)
+			corner = middle + (corner - middle) * std::sqrt(SPRAY_FILL);
+		return corners;
+	}
+
 	bool Same(const Plant &a, const Plant &b) {
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			const PlantMesh &x = a.Levels[level];
@@ -34,7 +50,7 @@ namespace {
 				const PlantVertex &q = y.Vertices[index];
 				if (!(p.Position == q.Position) || !(p.Normal == q.Normal) || p.Colour.R != q.Colour.R ||
 					p.Occlusion != q.Occlusion || p.Sway != q.Sway || p.Phase != q.Phase ||
-					p.Tissue != q.Tissue)
+					p.Tissue != q.Tissue || p.Spray != q.Spray)
 					return false;
 			}
 		}
@@ -42,7 +58,7 @@ namespace {
 	}
 
 	// Half the area of every triangle that is not wood, so a leaf with both faces
-	// counts once.
+	// counts once, without the gaps between the leaves of a spray.
 	float LeafArea(const PlantMesh &mesh) {
 		float area = 0.0f;
 		for (size_t index = 0; index + 2 < mesh.Indices.size(); index += 3) {
@@ -50,7 +66,7 @@ namespace {
 			if (a.Tissue == PlantTissue::Wood) continue;
 			const Vector3 u = mesh.Vertices[mesh.Indices[index + 1]].Position - a.Position;
 			const Vector3 v = mesh.Vertices[mesh.Indices[index + 2]].Position - a.Position;
-			area += u.Cross(v).Magnitude() * 0.5f;
+			area += u.Cross(v).Magnitude() * (a.Spray != LeafShape::None ? 0.5f * SPRAY_FILL : 0.5f);
 		}
 		return area;
 	}
@@ -96,8 +112,9 @@ namespace {
 		const float scale = metre * 2.0f;
 		for (size_t index = 0; index + 2 < mesh.Indices.size(); index += 3) {
 			std::array<float, 3> x{}, y{};
+			const std::array<Vector3, 3> corners = CoveredCorners(mesh, index);
 			for (size_t corner = 0; corner < 3; ++corner) {
-				const Vector3 &at = mesh.Vertices[mesh.Indices[index + corner]].Position;
+				const Vector3 &at = corners[corner];
 				x[corner] = SIDE * 0.5f + at.X * scale;
 				y[corner] = 20.0f + at.Y * scale;
 			}
@@ -135,11 +152,12 @@ namespace {
 		std::vector<float> nearest(size_t{SIDE} * SIDE, -1e9f), light(nearest.size());
 		for (size_t index = 0; index + 2 < mesh.Indices.size(); index += 3) {
 			std::array<float, 3> x{}, y{}, z{}, shine{};
+			const std::array<Vector3, 3> corners = CoveredCorners(mesh, index);
 			for (size_t corner = 0; corner < 3; ++corner) {
 				const PlantVertex &vertex = mesh.Vertices[mesh.Indices[index + corner]];
-				x[corner] = SIDE * 0.5f + vertex.Position.Dot(right) * scale;
-				y[corner] = SIDE * 0.2f + vertex.Position.Y * scale;
-				z[corner] = vertex.Position.Dot(side);
+				x[corner] = SIDE * 0.5f + corners[corner].Dot(right) * scale;
+				y[corner] = SIDE * 0.2f + corners[corner].Y * scale;
+				z[corner] = corners[corner].Dot(side);
 				const float faced = vertex.Normal.Dot(toSun);
 				const float through = vertex.Tissue == PlantTissue::Wood ? 0.0f : 0.5f;
 				const auto &colour = vertex.Colour;
@@ -298,6 +316,33 @@ TEST_CASE("the leaves of every level lie as deep in the plant's shade", "[vegeta
 			INFO(name << " level " << level << ": open sky " << sky << ", at the finest level " << finest);
 			CHECK(std::abs(sky - finest) < 0.04f);
 		}
+	}
+
+	// A crown is dark and cool within and light at its rim, and its clumps differ at one depth.
+	for (const char *name : {"Beech", "Oak", "Birch"}) {
+		const Plant plant = GrowPlant(*FindBuiltInSpecies(name), {.Seed = 3});
+		Vector3 low{1e9f, 1e9f, 1e9f}, high = low * -1.0f;
+		for (const PlantVertex &vertex : plant.Levels[0].Vertices)
+			if (vertex.Tissue == PlantTissue::Leaf)
+				low = low.Min(vertex.Position), high = high.Max(vertex.Position);
+		// Sums of the leaves within and at the rim: how many, their sky, its square, red and blue.
+		std::array<std::array<float, 5>, 2> sums{};
+		for (const PlantVertex &vertex : plant.Levels[0].Vertices) {
+			if (vertex.Tissue != PlantTissue::Leaf) continue;
+			const float out = ((vertex.Position - (low + high) * 0.5f) / ((high - low) * 0.5f)).Magnitude();
+			if (out > 0.45f && out < 0.8f) continue;
+			const float sky = vertex.Occlusion;
+			const std::array<float, 5> own{1.0f, sky, sky * sky, vertex.Colour.R, vertex.Colour.B};
+			for (size_t at = 0; at < own.size(); ++at)
+				sums[out > 0.6f][at] += own[at];
+		}
+		const auto &[within, rim] = sums;
+		const float dark = within[1] / within[0], light = rim[1] / rim[0];
+		const float uneven = std::sqrt(rim[2] / rim[0] - light * light);
+		INFO(name << ": open sky within " << dark << ", at the rim " << light << " give or take " << uneven);
+		CHECK(dark < light * 0.75f);
+		CHECK(uneven > 0.1f);
+		CHECK(within[4] / within[3] > 1.1f * rim[4] / rim[3]);
 	}
 }
 
@@ -523,7 +568,7 @@ TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark
 	// Four corners fill half of theirs. The bush keeps it at the level one walks past it.
 	const Plant hazel = GrowPlant(*FindBuiltInSpecies("Hazel"), {.Seed = 3});
 	const Plant beech = GrowPlant(*FindBuiltInSpecies("Beech"), {.Seed = 3});
-	for (const PlantMesh *mesh : {&hazel.Levels[0], &hazel.Levels[1], &beech.Levels[0]}) {
+	for (const PlantMesh *mesh : {&hazel.Levels[0], &hazel.Levels[1]}) {
 		const auto [least, most] = filled(*mesh);
 		INFO("a leaf fills " << least << " to " << most << " of its box");
 		CHECK(least > 0.58f);
@@ -531,6 +576,26 @@ TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark
 	}
 	// It covers as much as the plainer one that takes over.
 	CHECK(std::abs(LeafArea(beech.Levels[0]) / LeafArea(beech.Levels[1]) - 1.0f) < 0.12f);
+
+	// The leaves of a tree are sprays of small ones at every level, which the shaders cut out by
+	// what a vertex says of its tissue. A bush has whole leaves where one walks past it, and
+	// needles are none.
+	const auto spraysOf = [](const char *name, const Plant &plant) {
+		const auto drawn = FoliageMeshesOf(*FindBuiltInSpecies(name), plant);
+		std::array<float, PLANT_LEVELS> out{};
+		for (size_t level = 0; level < PLANT_LEVELS; ++level)
+			for (size_t index = 0; index < plant.Levels[level].Vertices.size(); ++index)
+				if (plant.Levels[level].Vertices[index].Tissue == PlantTissue::Leaf)
+					out[level] = drawn.Levels[level].Geometry.Attributes[1][index][3];
+		return out;
+	};
+	constexpr float LEAF = 1.0f, SPRAY = engine::scene::FOLIAGE_SPRAY,
+					LOBED = engine::scene::FOLIAGE_LOBED_SPRAY;
+	const auto grown = [](const char *name) { return GrowPlant(*FindBuiltInSpecies(name), {.Seed = 3}); };
+	CHECK(spraysOf("Beech", beech) == std::array{SPRAY, SPRAY, SPRAY, SPRAY});
+	CHECK(spraysOf("Oak", grown("Oak")) == std::array{LOBED, LOBED, LOBED, LOBED});
+	CHECK(spraysOf("Hazel", hazel) == std::array{LEAF, LEAF, SPRAY, SPRAY});
+	CHECK(spraysOf("Spruce", grown("Spruce")) == std::array{LEAF, LEAF, LEAF, LEAF});
 
 	CHECK(barkOf("Oak") == 0.0f);
 	CHECK(barkOf("Birch") > 0.7f);

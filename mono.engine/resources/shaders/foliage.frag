@@ -9,7 +9,7 @@ layout(location = 3) flat in uint inFade;
 layout(location = 4) in float inLeaf;
 layout(location = 5) in float inShaded;
 layout(location = 6) in vec3 inStill;
-layout(location = 7) flat in vec2 inSkin;
+layout(location = 7) flat in vec3 inSkin;
 
 #include "foliage-surface.glsl"
 #include "foliage-cutout.glsl"
@@ -19,9 +19,9 @@ void main() {
 	vec4 colour = FoliageSample(inTexCoord);
 	FoliageClose close = FoliageDetail(
 		colour.rgb * inColour.rgb, FoliageSide(normalize(inNormal)), material.Surface.x, inColour.a,
-		inStill, FoliagePictured() ? -1.0 : inSkin.x, inSkin.y, inTexCoord
+		inStill, FoliagePictured() ? vec3(-1.0, inSkin.yz) : inSkin, inTexCoord
 	);
-	if (FoliageFaded(inFade) || colour.a < material.Surface.y) discard;
+	if (close.Hole || FoliageFaded(inFade) || colour.a < material.Surface.y) discard;
 	// What lets any light through must not round to bark.
 	float through = material.Surface.z * inLeaf;
 	if (through > 0.0) through = max(through, 1.0 / 255.0);

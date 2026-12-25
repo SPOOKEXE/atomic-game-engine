@@ -576,6 +576,7 @@ namespace engine::render {
 		if (!made) return crown;
 		GeometryMesh read;
 		if (!ReadMesh(state.Meshes, mesh, read)) return crown;
+		NarrowSprays(state.Meshes, mesh, read);
 		std::vector<float> solid(std::max<size_t>(mesh.Runs.size(), 1), 1.0f);
 		textured([&](size_t run, const core::Name &name, core::Name owner) {
 			// Half, where the host has not kept the pixels.

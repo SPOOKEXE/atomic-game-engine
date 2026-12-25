@@ -29,3 +29,14 @@ vec2 CrownLight(vec3 point, vec3 shrink, vec3 toSun, float density) {
 	sky += 0.17 * exp(-density * CrownSpan(point, vec3(0.0, 0.34, -0.94) * shrink));
 	return vec2(exp(-density * CrownSpan(point, toSun * shrink)), sky);
 }
+
+// The ball of `CrownLight` is even, and a crown is not: its leaves stand in clumps with gaps
+// between them. How open a point is to the sky was worked out from the leaves themselves when
+// the plant grew. The sun finds the open places first, so this moves light from within the
+// clumps to their edges.
+//
+// @param open How open the point is to the sky, as its vertex says.
+// @return What to multiply the sun of `CrownLight` by, before it is held to one.
+float ClumpSun(float open) {
+	return mix(0.12, 1.6, smoothstep(0.2, 0.85, open));
+}

@@ -18,6 +18,12 @@ namespace engine::render {
 	// no host copy or no triangles.
 	bool ReadMesh(const MeshTable &table, const MeshEntry &entry, GeometryMesh &out);
 
+	// Makes the sprays of a plant's mesh leaves that cover as much, for what reads its triangles
+	// and not the holes `foliage-spray.glsl` cuts into them.
+	//
+	// @param mesh What `ReadMesh` gave for `entry`.
+	void NarrowSprays(const MeshTable &table, const MeshEntry &entry, GeometryMesh &mesh);
+
 	// Merges the corners that share a cell of a grid over the mesh, `cells` along its
 	// longest side, and drops the triangles that leaves with no area. The surface
 	// moves by less than a cell, runs and texture coordinates stay, and sides that

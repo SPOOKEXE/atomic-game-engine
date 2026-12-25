@@ -112,7 +112,7 @@ channels of an `EditableMesh` or an `assets::Mesh`:
 | Channel | x, y, z | w |
 |---|---|---|
 | 0 | Linear colour. It may pass 1, to outshine a tint | How open the vertex is to the sky, 0 to 1 |
-| 1 | Metres it leans, metres it shakes, and where the shake starts in turns | Tissue: 1 leaf, 2 petal, and bark by how banded it is, 0 to 0.9, with -0.5 for the rings of a palm and -1 for a plain skin |
+| 1 | Metres it leans, metres it shakes, and where the shake starts in turns | Tissue: 1 leaf, 1.2 a leaf drawn as a spray, 1.35 a spray of lobed leaves, 2 petal, and bark by how banded it is, 0 to 0.9, with -0.5 for the rings of a palm and -1 for a plain skin |
 
 The metres are for a plant of scale one in a wind of 10 m/s. With channel 1, the
 species' `WindStrength` and `WindFlutter` are not read, only leaves take a plant's
@@ -121,6 +121,12 @@ tint, and only they let light through. A mesh without it is all leaf.
 Where the mesh has no texture, the tissue also draws what the mesh does not carry:
 bark on wood, and on leaves a rib and side veins by their `UVs`, across and along the leaf.
 A mesh without the channel, or without `UVs`, shows none.
+
+A spray is a leaf cut into a twig with nine small leaves, each with its own green. The
+pixel shader does it, so a crown shows nine times the leaves for the same triangles. A
+spray needs the root of the leaf at `UVs` (0.5, 0) and its tip at (0.5, 1). Where the
+small leaves are finer than a pixel it is one narrow leaf again, which covers as much:
+65 % of the whole. Ray tracing has no holes to cut and takes that narrow leaf always.
 
 `Tint` is linear light, 0 to 1. `Translucency` is how much of the sun passes
 through a leaf from behind.
@@ -144,6 +150,10 @@ Texture that is a hole does not count, and a leaf with a front and a back counts
 Sun and sky light fade with the way they go through that ball to a point. The mesh works
 that out for each vertex and the impostor for each pixel, by the same formula. Where one
 turns into the other a crown's brightness changes by 14% at most on the plants measured.
+
+The haze is even, and a crown has clumps with gaps between them. Channel 0 of a vertex says
+how open its place is, and the sun of the haze is up to 1.6 times as strong at the open ones
+and an eighth of it at the closed ones. The impostor keeps that number and does the same.
 
 The haze darkens leaves only. Wood and petals keep the light they have. To mark wood,
 give its vertices a `w` below 0.95 in channel 1, such as 0.5, and leaves a `w` of 1. The

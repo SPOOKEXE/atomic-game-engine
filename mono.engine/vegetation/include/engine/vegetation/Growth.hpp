@@ -63,6 +63,9 @@ namespace engine::vegetation {
 		// Where in the wind's cycle the vertex's branch is, 0 to 1.
 		float Phase = 0.0f;
 		PlantTissue Tissue = PlantTissue::Wood;
+		// The small leaves that are cut out of this leaf where it is drawn, `Ovate` or `Lobed`,
+		// so it shows as a twig of them. `None` is a leaf that is what its triangles are.
+		LeafShape Spray = LeafShape::None;
 	};
 
 	// One level of one plant: metres, Y up, the root at the origin. Triangles wind

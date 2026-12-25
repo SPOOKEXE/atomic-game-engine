@@ -3,6 +3,7 @@
 #include <engine/core/Float16.hpp>
 #include <engine/core/math/Four.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/scene/foliage/FoliageSpray.hpp>
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
@@ -129,6 +130,22 @@ namespace engine::render {
 		for (size_t run = 0; run < entry.Runs.size(); ++run)
 			add(entry.Runs[run], uint32_t(run));
 		return !out.Indices.empty();
+	}
+
+	void NarrowSprays(const MeshTable &table, const MeshEntry &entry, GeometryMesh &mesh) {
+		if ((entry.AttributeMask & 2u) == 0) return;
+		const std::span<const float> values = table.AttributeValuesOf(entry);
+		for (size_t at = 0; at + 2 < mesh.Indices.size(); at += 3) {
+			const uint32_t *const corners = &mesh.Indices[at];
+			const size_t tissue = size_t(corners[0]) * 16 + 7;
+			if (tissue >= values.size() || !scene::IsFoliageSpray(values[tissue])) continue;
+			glm::vec3 *const places[3]{
+				&mesh.Positions[corners[0]], &mesh.Positions[corners[1]], &mesh.Positions[corners[2]]
+			};
+			const glm::vec2 a = mesh.TexCoords[corners[0]], b = mesh.TexCoords[corners[1]],
+							c = mesh.TexCoords[corners[2]];
+			scene::NarrowFoliageSpray(places, {a.x, b.x, c.x}, {a.y, b.y, c.y});
+		}
 	}
 
 	void CoarsenMesh(GeometryMesh &mesh, uint32_t cells) {

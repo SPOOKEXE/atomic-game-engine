@@ -233,8 +233,15 @@ kept to 56 metres from a viewer.
   way on a crown with the shape `Cone`, where the ground would show between the branches.
   The fronds of palms and ferns keep a few pointed leaflets, as wide as all those that are
   gone.
-- Plain leaves have six corners at the finest level, and those of a bush at the next one
-  too, where all of them fit. Six corners cover as much as four, so a rounder leaf costs
+- The leaves of a tree are sprays: four corners that the shader cuts into a twig with nine
+  small leaves, at every level. Bushes have them from the third level on. Needles, and
+  leaves narrower than 0.4 of their length, such as those of a willow, stay as they are.
+  See [Painting a plant by its vertices](FOLIAGE.md#painting-a-plant-by-its-vertices).
+- Branches grow unevenly, so a crown has clumps with gaps between them. Each leaf knows how
+  much sky it sees through the others: leaves within a clump are darker and bluer, those at
+  its edge lighter and yellower.
+- No two trees or shrubs are the same green: each leans a little to yellow or to blue.
+- The plain leaves of a bush have six corners at its two finest levels, where all of them fit. Six corners cover as much as four, so a rounder leaf costs
   triangles and no pixels.
 - The ribs and veins of leaves, bark, and the damp foot of trunks are worked out in the
   shader (`foliage-detail.glsl`), without a picture or a cut-out edge. They fade into their

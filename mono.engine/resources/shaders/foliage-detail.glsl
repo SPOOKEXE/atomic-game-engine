@@ -10,6 +10,8 @@ struct FoliageClose {
 	vec3 Normal;
 	float Roughness;
 	float Open;
+	// Whether the pixel is between the small leaves of a spray.
+	bool Hole;
 };
 
 // How much is left of a feature `size` metres wide in a pixel `pixel` metres wide.
@@ -21,18 +23,30 @@ float FoliageShows(float pixel, float size) {
 // world's directions, so the wind does not move it over the bark. `tissue` is what the mesh
 // says of itself, see `foliage-paint.glsl`: 1 on a leaf, 0 to 0.9 for how banded bark is,
 // -0.5 with the scars of old fronds round the stem, and -1 for what shows none of this.
-// `foot` is how many metres up a trunk is damp and mossy, and `uv` the place across and
-// along a leaf.
+// `skin` is `FoliageVertex::Skin`: that, how many metres up a trunk is damp and mossy, and the
+// spray's own number. `uv` is the place across and along a leaf.
 //
 // It reads how things change from pixel to pixel, so call it before any `discard`.
-FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open, vec3 place, float tissue, float foot, vec2 uv) {
-	FoliageClose close = FoliageClose(albedo, normal, roughness, open);
+FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open, vec3 place, vec3 skin, vec2 uv) {
+	FoliageClose close = FoliageClose(albedo, normal, roughness, open, false);
+	float tissue = skin.x, foot = skin.y;
 	vec3 across = dFdx(place), down = dFdy(place);
 	float pixel = max(length(across), length(down));
 	float leafPixel = max(abs(dFdx(uv.x)), abs(dFdy(uv.x)));
 	// Metres the surface stands out here.
 	float height = 0.0;
-	if (tissue > 0.95 && tissue < 1.5) {
+	if (IsFoliageSpray(tissue)) {
+		FoliageLeaflet leaf = FoliageSprayAt(uv, tissue > 1.3, skin.z);
+		close.Hole = !leaf.Covered;
+		float aside = abs(leaf.Uv.x - 0.5) * 2.0;
+		// Each leaf has its own green and lies its own way. The means are those of the draws.
+		float tone = mix(0.72, 1.28, leaf.Own.x) * (0.8 + 0.36 * leaf.Uv.y) * (1.0 - 0.14 * (aside - 0.35));
+		vec3 green = mix(vec3(0.9, 1.0, 1.12), vec3(1.1, 1.0, 0.88), leaf.Own.y);
+		if (leaf.Twig) green = vec3(0.8, 0.5, 0.45);
+		close.Albedo *= mix(vec3(1.0), tone * green, leaf.Apart);
+		vec3 lies = vec3(leaf.Own, fract(leaf.Own.x * 7.3 + leaf.Own.y * 3.1)) - 0.5;
+		close.Normal = normalize(normal + lies * 0.7 * leaf.Apart);
+	} else if (tissue > 0.95 && tissue < 1.5) {
 		// A mesh without a place on its leaves has nowhere to put a rib.
 		float shows = leafPixel > 0.0 ? 1.0 - smoothstep(0.04, 0.12, leafPixel) : 0.0;
 		if (shows > 0.0) {

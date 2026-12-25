@@ -3,9 +3,10 @@
 
 // Depth alone, with the holes of the leaves.
 layout(location = 0) in vec2 inTexCoord;
+layout(location = 1) flat in vec3 inSkin;
 
 #include "foliage-cutout.glsl"
 
 void main() {
-	if (FoliageSample(inTexCoord).a < material.Surface.y) discard;
+	if (FoliageCutOut(inTexCoord, inSkin)) discard;
 }
