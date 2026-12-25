@@ -3,6 +3,7 @@
 // Counts the bodies of each list, and in a second pass files them.
 #extension GL_GOOGLE_include_directive : require
 #include "body-cull.glsl"
+#include "body-row.glsl"
 layout(local_size_x = 64) in;
 layout(set = 0, binding = 0, std430) readonly buffer Rows { uvec4 words[]; } rows;
 // Each list's count, then where its next body goes.
@@ -17,7 +18,7 @@ void File(uint list, uint slot) {
 void main() {
 	uint slot = gl_GlobalInvocationID.x;
 	if (slot >= draw.Counts.x) return;
-	uint shape = rows.words[slot * 5u + 4u].w;
+	uint shape = rows.words[slot * 5u + 4u].w & ~BODY_ARRIVED;
 	if (shape == 0u) return;
 	shape--;
 	vec3 at = uintBitsToFloat(rows.words[slot * 5u].xyz);

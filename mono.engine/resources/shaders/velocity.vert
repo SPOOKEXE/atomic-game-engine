@@ -38,7 +38,7 @@ void main() {
 	);
 	vec4 before = world;
 	PreviousRow previous;
-	if (LoadPreviousRow(InstanceSlot(), previous)) {
+	if (LoadPreviousRow(InstanceSlot(), instance.Labels.w, previous)) {
 		vec3 was = inPosition;
 		if (deformed) {
 			// A shape the stage has no last frame of only moved with its row.

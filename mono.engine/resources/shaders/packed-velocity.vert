@@ -31,7 +31,7 @@ void main() {
 	);
 	vec4 before = world;
 	PreviousRow previous;
-	if (LoadPreviousRow(InstanceSlot(), previous))
+	if (LoadPreviousRow(InstanceSlot(), instance.Labels.w, previous))
 		before.xyz =
 			InstanceWorldPosition(previous.Rotation, previous.Scale, previous.Position, meshPosition);
 	outCurrent = motion.Current * world;

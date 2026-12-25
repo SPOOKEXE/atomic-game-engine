@@ -96,6 +96,8 @@ namespace engine::render {
 	enum class MotionTable : uint32_t {
 		Resident = 0,
 		LevelPlan = 3,
+		// No table: the buffer is the rows a field's bodies were last drawn from.
+		Bodies = UINT32_MAX,
 	};
 
 	// The views of a motion pass, as `motion-rows.glsl` reads them.
@@ -242,6 +244,8 @@ namespace engine::render {
 		FoliageBreeze Breeze{.Clock = glm::vec4(-1.0f)};
 
 		RowMotion Motion;
+		// `Renderer::Impl::FrameCounter` of the frame its images hold, once one had motion.
+		uint64_t MotionFrame = 0;
 		SDL_GPUBuffer *MotionRows = nullptr;
 		uint32_t MotionCapacity = 0;
 		SDL_GPUBuffer *DeformedVertices = nullptr;

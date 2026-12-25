@@ -374,8 +374,9 @@ image. The camera's motion comes from the depth. Opaque parts that moved, posed
 their joints or deformed are drawn over it with where they were. It does nothing
 when no node reads its image.
 
-The bodies of a `GpuBodyField` have no motion of their own yet, because the device
-moves them and keeps no last place. They may smear while they move.
+The bodies of a `GpuBodyField` are drawn over it too, while any of them moves. The
+field then keeps the places they were last drawn at, 80 bytes a body. A body in its
+first frame has the camera's motion alone.
 
 ## Depth in a frame of your own
 

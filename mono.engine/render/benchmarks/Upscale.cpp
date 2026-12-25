@@ -1,11 +1,12 @@
 // Drawing a scene small and building it back up (R07): what finding the moved rows
-// costs the CPU, and what each upscaling method costs the device. Run with
-// `just upscale-bench`.
+// costs the CPU, what each upscaling method costs the device, and what the motion of
+// device bodies does. Run with `just upscale-bench`.
 
 #include "FrameDevice.hpp"
 #include "upscale/TemporalViews.hpp"
 
 #include <engine/graph/PipelineDocument.hpp>
+#include <engine/render/bodies/GpuBodies.hpp>
 #include <engine/testing/Bench.hpp>
 
 #include <cstdint>
@@ -85,4 +86,35 @@ BENCH("Frame · 1280x720 from half, fsr1", 1) {
 
 BENCH("Frame · 1280x720 from half, fsr2", 1) {
 	Gpu().Frames({"velocity", "upscale"}, "fsr2", Upscaled("fsr2", "0.5"), 1);
+}
+
+// The bodies drift on their own. Standing still they have no motion to draw, so the
+// difference is what their motion costs.
+BENCH("Frame · 1280x720 temporal, 20,000 device bodies", 1) {
+	static bench::Device device;
+	static GpuBodyFieldView field;
+	if (field.DefinitionRevision == 0) {
+		field.Source = ecs::Entity{9000};
+		field.DefinitionRevision = 1;
+		field.Field.MaxBodies = 20'000;
+		field.Field.HalfExtent = {200.0f, 60.0f, 200.0f};
+		field.Field.LinearDamping = field.Field.AngularDamping = 0.0f;
+		field.Field.CanSleep = field.Field.CollideWithWorld = false;
+		field.Field.Shapes[0].Kind = scene::GpuBodyShapeKind::Box;
+		field.Field.Shapes[0].HalfExtent = {0.15f, 0.15f, 0.15f};
+		scene::GpuBodyCommand burst;
+		burst.Count = 20'000;
+		burst.Sequence = field.Field.NextCommand++;
+		burst.Frame.Position = {0.0f, 12.0f, 0.0f};
+		burst.Region = {60.0f, 10.0f, 40.0f};
+		burst.Velocity = {0.5f, 0.0f, 0.0f};
+		burst.AngularVelocity = {0.0f, 1.0f, 0.0f};
+		field.Field.Commands.push_back(burst);
+		device.Seen.Bodies = {&field, 1};
+		device.Step = [](bench::Device &) {};
+	}
+	device.Seen.ParticleDelta = GPU_BODY_STEP_SECONDS;
+	device.Frames({"velocity", "opaque"}, "bodies in flight", Upscaled("temporal", "1"), 1);
+	device.Seen.ParticleDelta = 0.0f;
+	device.Frames({"velocity", "opaque"}, "bodies held still", Upscaled("temporal", "1"), 1);
 }

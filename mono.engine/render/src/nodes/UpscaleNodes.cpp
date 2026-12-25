@@ -2,9 +2,9 @@
 // frame, and a scene drawn small built back up to the view's full size.
 //
 // `velocity` writes the camera's own motion over the whole image from depth and
-// then redraws only the rows that moved, bent or deformed and the plants the wind
-// moves. `upscale` runs the method its node names; see `upscale/Upscaler.hpp` for
-// what each needs.
+// then redraws only the rows that moved, bent or deformed, the device's bodies while
+// any moves and the plants the wind moves. `upscale` runs the method its node names;
+// see `upscale/Upscaler.hpp` for what each needs.
 //
 // What a view remembers between frames is its `TemporalView`, which
 // `ViewPreparation::OpenTemporalView` starts over after a cut.
@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -83,8 +84,8 @@ namespace engine::render {
 			for (uint32_t index = 0; index < opaque; ++index) {
 				const uint32_t draw = Prepared.SceneCount + index;
 				if (draw >= moved.size() || draw >= slot.InstanceIndices.size()) break;
-				// A carrier stands for bodies the device moves. Nothing keeps where
-				// they were, and the carrier's own row says nothing about it.
+				// A carrier stands for bodies the device moves. Its own row says nothing
+				// about where they were; the field's rows do.
 				if (State->Bodies && State->Bodies->CarrierAt(draw) != nullptr) continue;
 				const uint32_t resident = slot.InstanceIndices[draw];
 				const MeshEntry *const mesh = State->SlotMesh[draw];
@@ -127,8 +128,20 @@ namespace engine::render {
 		view.Motion.End(slot.JointWords);
 		SDL_GPUBuffer *const deformed =
 			view.DeformedReady ? view.DeformedVertices : State->EnsureEmptyStorage();
-		const bool rows = deformed != nullptr && view.Motion.Moved() > 0 && temporal.Rows != nullptr &&
-						  temporal.PackedRows != nullptr && temporal.UploadMotion(Live.Command, view);
+		const bool drawable =
+			deformed != nullptr && temporal.Rows != nullptr && temporal.PackedRows != nullptr;
+		const bool rows = drawable && view.Motion.Moved() > 0 && temporal.UploadMotion(Live.Command, view);
+		// The fields whose bodies moved since the picture the view keeps, and their
+		// rows of then.
+		std::vector<std::pair<BodyField *, SDL_GPUBuffer *>> fields;
+		if (drawable && State->Bodies) {
+			BodyField *last = nullptr;
+			for (const BodyDevice::Carrier &carrier : State->Bodies->Carriers) {
+				if (carrier.Field == std::exchange(last, carrier.Field)) continue;
+				if (SDL_GPUBuffer *const then = carrier.Field->DrawRowsAt(view.Ready ? view.MotionFrame : 0))
+					fields.emplace_back(carrier.Field, then);
+			}
+		}
 
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo colour{};
@@ -159,7 +172,7 @@ namespace engine::render {
 
 		const bool swaying = State->Foliage != nullptr && State->Foliage->Draws(FoliageEye::Camera);
 		const bool plants = swaying && view.Ready && view.Breeze.Clock.x >= 0.0f;
-		if (rows || plants) {
+		if (rows || plants || !fields.empty()) {
 			colour.load_op = SDL_GPU_LOADOP_LOAD;
 			colour.cycle = false;
 			SDL_GPUDepthStencilTargetInfo sceneDepth{};
@@ -184,7 +197,7 @@ namespace engine::render {
 					 .Focal = 0.5f * height * Input.VisibilityViewer.Zoom},
 					PackTargetFormats(target.Format, depth.Format)
 				);
-			if (rows) {
+			if (rows || !fields.empty()) {
 				MotionViews motion{
 					PassClip::OfScene(Prepared.Matrices.ViewProjection),
 					view.ViewProjection,
@@ -197,36 +210,46 @@ namespace engine::render {
 					PackTargetFormats(target.Format, depth.Format)
 				);
 				State->BindInstanceBuffers(pass);
-				SDL_GPUBuffer *const before[] = {view.MotionRows, deformed};
-				SDL_BindGPUVertexStorageBuffers(pass, 6, before, 2);
 				const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 				SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-				const auto drawMoved = [&](std::span<const uint8_t> rowsOf, MotionTable table) {
-					motion.Table.x = static_cast<uint32_t>(table);
-					SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
-					State->SecondarySlotMask = rowsOf;
-					Result.DrawCalls += State->DrawSlots(
-						Live.Command,
-						pass,
-						Prepared.SceneCount,
-						opaque,
-						nullptr,
-						nullptr,
-						nullptr,
-						nullptr,
-						nullptr,
-						0,
-						Result.Triangles,
-						nullptr,
-						Impl::SlotSelection::All,
-						Impl::VisibilityPass::Secondary,
-						Prepared.Pipeline->Name
-					);
-					State->SecondarySlotMask = {};
-				};
-				if (!leveled.empty()) drawMoved(leveled, MotionTable::LevelPlan);
-				drawMoved(moved, MotionTable::Resident);
-				if (movedImpostors)
+				const auto drawMoved =
+					[&](std::span<const uint8_t> rowsOf, MotionTable table, SDL_GPUBuffer *was) {
+						SDL_GPUBuffer *const before[] = {was, deformed};
+						SDL_BindGPUVertexStorageBuffers(pass, 6, before, 2);
+						motion.Table.x = static_cast<uint32_t>(table);
+						SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
+						State->SecondarySlotMask = rowsOf;
+						Result.DrawCalls += State->DrawSlots(
+							Live.Command,
+							pass,
+							Prepared.SceneCount,
+							opaque,
+							nullptr,
+							nullptr,
+							nullptr,
+							nullptr,
+							nullptr,
+							0,
+							Result.Triangles,
+							nullptr,
+							Impl::SlotSelection::All,
+							Impl::VisibilityPass::Secondary,
+							Prepared.Pipeline->Name
+						);
+						State->SecondarySlotMask = {};
+					};
+				for (const auto &[field, then] : fields) {
+					std::vector<uint8_t> bodies(moved.size(), 0);
+					for (uint32_t draw = Prepared.SceneCount; draw < bodies.size(); ++draw) {
+						const BodyDevice::Carrier *const carrier = State->Bodies->CarrierAt(draw);
+						bodies[draw] = carrier != nullptr && carrier->Field == field;
+					}
+					drawMoved(bodies, MotionTable::Bodies, then);
+				}
+				if (rows && !leveled.empty()) drawMoved(leveled, MotionTable::LevelPlan, view.MotionRows);
+				if (rows) drawMoved(moved, MotionTable::Resident, view.MotionRows);
+				SDL_GPUBuffer *const before[] = {view.MotionRows, deformed};
+				if (rows && movedImpostors)
 					Result.DrawCalls += State->PartImpostorDraws->DrawMotion(
 						*State,
 						Live.Command,
@@ -240,6 +263,7 @@ namespace engine::render {
 			SDL_EndGPURenderPass(pass);
 		}
 		view.Breeze = swaying ? State->Foliage->Breeze() : FoliageBreeze{.Clock = glm::vec4(-1.0f)};
+		view.MotionFrame = State->FrameCounter;
 		view.DeformedReady = false;
 		if (view.Motion.DrewDeformed() && !temporal.KeepDeformed(Live.Command, view)) return false;
 		StageHistoryWrites(context, Live.Command);

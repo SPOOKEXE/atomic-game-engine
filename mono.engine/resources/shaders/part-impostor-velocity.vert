@@ -22,7 +22,7 @@ void main() {
 	outLean = vec3(0.0);
 	outBeforeLean = vec3(0.0);
 	PreviousRow previous;
-	bool moved = LoadPreviousRow(row.x, previous);
+	bool moved = LoadPreviousRow(row.x, 0u, previous);
 	if (moved) PlaceImpostorBefore(previous.Position, previous.Rotation, previous.Scale);
 	else PlaceImpostorBefore(InstancePosition(instance), outTurn, InstanceScale(instance));
 	outLabels = uvec3(InstanceObjectLabel(instance), InstanceSemanticLabel(instance), InstancePartLabel(instance));

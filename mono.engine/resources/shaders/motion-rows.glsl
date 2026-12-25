@@ -6,6 +6,13 @@
 // joints start at. Then the tables, one row index a slot, ~0 for a row that stood
 // still; then twelve words a row. The first table is by resident slot and the
 // second by row of the level plan, and `motion.Table` says which a draw's slots are.
+//
+// For device bodies the buffer is instead the instance rows they were last drawn
+// from, slot by slot, and `motion.Table` is `MOTION_BODIES`.
+
+#include "body-row.glsl"
+
+const uint MOTION_BODIES = 0xFFFFFFFFu;
 
 layout(set = 0, binding = 6, std430) readonly buffer MotionRows {
 	uint words[];
@@ -49,14 +56,25 @@ layout(set = 1, binding = 0) uniform Motion {
 	// This frame's camera and the last one's, neither jittered.
 	mat4 Current;
 	mat4 Previous;
-	// x: the word the header of this draw's table starts at, a `MotionTable`.
+	// x: the word the header of this draw's table starts at, or `MOTION_BODIES`; a
+	// `MotionTable`.
 	uvec4 Table;
 } motion;
 
 // @param slot A slot of the table `motion.Table` names.
-// @return False for a row that has not moved.
-bool LoadPreviousRow(uint slot, out PreviousRow previous) {
+// @param last The last word of the row drawn now, read for a device body.
+// @return False for a row that has not moved, or was not there.
+bool LoadPreviousRow(uint slot, uint last, out PreviousRow previous) {
 	uint table = motion.Table.x;
+	if (table == MOTION_BODIES) {
+		uint body = slot * GPU_INSTANCE_WORDS;
+		if ((last & BODY_ARRIVED) != 0u || motionRows.words[body + 19u] == 0u) return false;
+		previous.Position = MotionVector(body);
+		previous.Rotation = MotionQuaternion(body + 4u);
+		previous.Scale = MotionVector(body + 8u);
+		previous.Joints = previous.Deformed = 0xFFFFFFFFu;
+		return true;
+	}
 	uint first = motionRows.words[table];
 	uint entry = slot - first;
 	if (slot < first || entry >= motionRows.words[table + 1u]) return false;
