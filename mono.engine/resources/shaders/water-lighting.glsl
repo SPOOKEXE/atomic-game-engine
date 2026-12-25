@@ -207,7 +207,8 @@ struct WaterSheet {
 
 // @param channel The fall's place in its river, as `water-surface.vert` hands it over.
 // @param depth Metres of water in the river there.
-WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth) {
+// @param pixel Metres a pixel is wide there.
+WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixel) {
 	WaterSheet sheet = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
 	if (int(body.Row.Extent.w) != WATER_RIVER) return sheet;
 	sheet.Share = 1.0 - smoothstep(0.35, 0.75, normal.y);
@@ -223,14 +224,27 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth) {
 	// pattern is drawn out as the water gains speed. The rates come out even when the
 	// clock wraps.
 	float left = view.Row.Eye.w - (falling - speed) / 9.81;
-	sheet.Strands = StrandNoise(vec2(channel.y * 2.3, left * 3.0), 3072.0, 200u).x * 0.55 +
-					StrandNoise(vec2(channel.y * 7.1, left * 7.0), 7168.0, 201u).y * 0.45;
+	// Bodies that hold from the lip to the foot, strands in them, threads in those.
+	float strands = StrandNoise(vec2(channel.y * 1.3, left * 0.75), 768.0, 200u).x * 0.4 +
+					StrandNoise(vec2(channel.y * 4.1, left * 2.5), 2560.0, 201u).y * 0.35 +
+					mix(0.5, StrandNoise(vec2(channel.y * 13.0, left * 9.0), 9216.0, 202u).z,
+						1.0 - smoothstep(0.03, 0.08, pixel)) * 0.25;
 	// A sheet has broken up after 6 q^0.32 metres (Horeni 1956, measured up to a
 	// quarter of a cubic metre a second for each metre, as Castillo and Carrillo cite it).
 	float torn = fallen / (6.0 * pow(over, 0.32));
-	sheet.White = smoothstep(0.08, 0.6, torn + (sheet.Strands - 0.5) * 0.3);
-	float gap = 0.62 * smoothstep(0.3, 1.5, torn);
-	sheet.Cover = mix(1.0, smoothstep(gap - 0.14, gap + 0.14, sheet.Strands + 0.02), sheet.Share);
+	float broken = smoothstep(0.2, 1.6, torn);
+	// Near by the threads fall apart into drops.
+	float drops = broken * (1.0 - smoothstep(0.02, 0.045, pixel));
+	if (drops > 0.0)
+		strands += (StrandNoise(vec2(channel.y * 33.0, left * 28.0), 28672.0, 203u).w - 0.5) * 0.4 * drops;
+	sheet.Strands = clamp(0.5 + (strands - 0.5) * 1.8, 0.0, 1.0);
+	sheet.White = smoothstep(0.08, 0.6, torn + (strands - 0.5) * 0.5);
+	// The water draws together into strands and is thin between them, but nowhere quite gone,
+	// so no strand ends in the air. The thinner it is, the more shows through.
+	float dense = mix(6.0, 0.7, broken) * exp((strands - 0.5) * 16.0 * broken);
+	// Its sides have the least water and fray first.
+	dense *= sheet.Thickness / (sheet.Thickness + mix(0.002, 0.02, broken));
+	sheet.Cover = mix(1.0, 1.0 - exp(-dense), sheet.Share);
 	return sheet;
 }
 
@@ -319,7 +333,9 @@ vec4 WaterFoam(
 		foam = max(foam, FoamOver(clamp(flow.w * body.Row.Absorption.a * 0.72, 0.0, 1.0), grain));
 		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0), max(sheet.Share, sheet.Bent));
 		grain = mix(grain, sheet.Strands, sheet.Share);
-		white *= mix(1.0, smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, flow.w);
+		// The strands of a sheet stand out by their shade once all of it is white.
+		float lit = mix(smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, smoothstep(0.2, 0.9, grain) * 0.65 + 0.35, sheet.Share);
+		white *= mix(1.0, lit, flow.w);
 	}
 	return vec4(white, clamp(foam, 0.0, 1.0) * 0.92);
 }

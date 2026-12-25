@@ -722,7 +722,7 @@ TEST_CASE(
 	CAPTURE(lip, half, low);
 	CHECK(lip < half * 0.2);
 	CHECK(half > 60.0);
-	// Further down it is in strands, with gaps.
+	// Further down it is in strands, and thin between them.
 	CHECK(low < half);
 	CHECK(low > 30.0);
 	// The rock shows between the strands, so the sheet is not one white.
@@ -735,6 +735,17 @@ TEST_CASE(
 	}
 	CAPTURE(least, most);
 	CHECK(most > least + 25.0);
+	// None of them ends in the air: low down there is some water in every part of the sheet.
+	double thinnest = 255;
+	for (int column = 0; column < 40; column++) {
+		const double left = .40 + .005 * column;
+		thinnest = std::min(
+			thinnest,
+			MeanOf(fall, left, .61, left + .005, .63).Blue - MeanOf(clear, left, .61, left + .005, .63).Blue
+		);
+	}
+	CAPTURE(thinnest);
+	CHECK(thinnest > 15.0);
 
 	// Rock right behind it, at the same height as the water in front of it, does not make a
 	// thin film of the sheet.
