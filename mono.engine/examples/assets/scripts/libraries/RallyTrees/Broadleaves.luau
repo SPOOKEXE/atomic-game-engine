@@ -8,6 +8,12 @@ local Broadleaves = {}
 
 local UP = Vector3.yAxis
 
+-- Most trees with leaves are still in the dull green of late summer, and what has turned is ochre. Without it the wood is
+-- in full autumn colour.
+local LATE_GREEN = true
+-- Leaves of one twig are nearly as light as each other. Without it two of five glow, which before a dark wood are specks.
+local QUIET_LEAVES = true
+
 export type Kind = {
 	Height: number,
 	Thick: number, -- radius of the stem at the foot
@@ -74,7 +80,7 @@ function Broadleaves.Tree(seed: number, kind: Kind, level: number): Weave.Weave
 		local rise = kind.Rise * dice:NextNumber(0.6, 1.3) + 0.5 * up
 		local hang = kind.Hang * dice:NextNumber(0.5, 1.3)
 		local own = Random.new(dice:NextInteger(1, 1000000))
-		local gold = math.clamp(kind.Turned + own:NextNumber(-0.42, 0.42) + 0.15 * (up - 0.5), 0, 1)
+		local gold = math.clamp(kind.Turned + own:NextNumber(-0.42, 0.42) * (if LATE_GREEN then 0.3 + kind.Turned else 1) + 0.15 * (up - 0.5), 0, 1)
 		local function Along(s: number): Vector3
 			return from + flat * (long * s) + UP * (long * rise * (s - 0.32 * s * s))
 		end
@@ -104,7 +110,7 @@ function Broadleaves.Tree(seed: number, kind: Kind, level: number): Weave.Weave
 				Weave.Splinter(w, root, way * 0.9 - UP * drop * 0.6, ({ 0.006, 0.01, 0.022 })[level + 1], kind.Wood, 0.55)
 			end
 			local shade = math.clamp(0.36 + 0.34 * up + 0.4 * puff.Y + 0.3 * (s - 0.4), 0.14, 1)
-			local turned = math.clamp(gold + own:NextNumber(-0.3, 0.3), 0, 1)
+			local turned = math.clamp(gold + own:NextNumber(-0.3, 0.3) * (if LATE_GREEN then 0.5 else 1), 0, 1)
 			local colour = kind.Green:Lerp(kind.Gold, turned)
 			local bright = own:NextNumber(0.78, 1.18)
 			local phase = own:NextNumber(0, 1)
@@ -122,9 +128,12 @@ function Broadleaves.Tree(seed: number, kind: Kind, level: number): Weave.Weave
 					Weave.Reserve(w, 4, 6)
 					local tip = (stray:Cross(face) - UP * 0.7).Unit
 					-- No two leaves of a twig have turned as far as each other.
-					local hue = kind.Green:Lerp(kind.Gold, math.clamp(turned + 0.32 * stray.X, 0, 1))
+					local hue = kind.Green:Lerp(kind.Gold, math.clamp(turned + (if LATE_GREEN then 0.16 else 0.32) * stray.X, 0, 1))
 					local light, up, open = own:NextNumber(0.72, 1.28), (face + UP * 0.4).Unit, shade
-					if level < 2 then
+					if QUIET_LEAVES then
+						-- The outermost leaves have nothing but the wood behind them, and shine least.
+						light = (0.76 + 0.24 * light) * (if f > 0.8 then 0.86 else 1)
+					elseif level < 2 then
 						-- The day has no sun that could shine through a leaf, so it is painted: two leaves of five have the
 						-- sky behind them and glow, also low in the crown. The others hang in front of them, and the crown as a
 						-- whole is as light as from afar.
@@ -149,13 +158,19 @@ function Broadleaves.Tree(seed: number, kind: Kind, level: number): Weave.Weave
 	return w
 end
 
-local BIRCH_GREEN = Vector3.new(0.1, 0.15, 0.032)
-local BIRCH_GOLD = Vector3.new(0.46, 0.31, 0.045)
+local BIRCH_GREEN = if LATE_GREEN then Vector3.new(0.082, 0.114, 0.042) else Vector3.new(0.1, 0.15, 0.032)
+local BIRCH_GOLD = if LATE_GREEN then Vector3.new(0.27, 0.2, 0.052) else Vector3.new(0.46, 0.31, 0.045)
+
+-- `turned` is the share in full autumn. In late summer a third as many leaves have changed, all of them on the trees that
+-- turn first.
+local function Turned(turned: number): number
+	return if LATE_GREEN then math.max((turned - 0.48) * 1.7, 0.05) else turned
+end
 
 function Broadleaves.Birch(height: number, turned: number): Kind
 	return {
 		Height = height, Thick = 0.0072 * height + 0.01, Foot = 0.24, Spread = 0.21, Limbs = 34, Rise = 1.05, Hang = 0.075 * height,
-		Leaves = 26000, Long = 0.058, Wide = 0.043, Broad = 0.3, Green = BIRCH_GREEN, Gold = BIRCH_GOLD, Turned = turned, Sprays = false,
+		Leaves = 26000, Long = 0.058, Wide = 0.043, Broad = 0.3, Green = BIRCH_GREEN, Gold = BIRCH_GOLD, Turned = Turned(turned), Sprays = false,
 		Bark = Barks.Birch, Wood = Vector3.new(0.042, 0.022, 0.018),
 	}
 end
@@ -172,16 +187,18 @@ end
 function Broadleaves.Aspen(height: number, turned: number): Kind
 	return {
 		Height = height, Thick = 0.0095 * height, Foot = 0.2, Spread = 0.2, Limbs = 28, Rise = 0.75, Hang = 0.12,
-		Leaves = 17500, Long = 0.053, Wide = 0.055, Broad = 0.45, Green = Vector3.new(0.115, 0.155, 0.045), Gold = Vector3.new(0.46, 0.265, 0.03),
-		Turned = turned, Sprays = false, Bark = Barks.Aspen, Wood = Vector3.new(0.09, 0.085, 0.06),
+		Leaves = 17500, Long = 0.053, Wide = 0.055, Broad = 0.45, Green = if LATE_GREEN then Vector3.new(0.09, 0.122, 0.044) else Vector3.new(0.115, 0.155, 0.045),
+		Gold = if LATE_GREEN then Vector3.new(0.25, 0.175, 0.045) else Vector3.new(0.46, 0.265, 0.03),
+		Turned = Turned(turned), Sprays = false, Bark = Barks.Aspen, Wood = Vector3.new(0.09, 0.085, 0.06),
 	}
 end
 
 function Broadleaves.Rowan(height: number, turned: number): Kind
 	return {
 		Height = height, Thick = 0.0105 * height, Foot = 0.14, Spread = 0.3, Limbs = 24, Rise = 0.95, Hang = 0.15,
-		Leaves = 2300, Long = 0.19, Wide = 0.06, Broad = 0.5, Green = Vector3.new(0.095, 0.13, 0.036), Gold = Vector3.new(0.4, 0.13, 0.025),
-		Turned = turned, Sprays = true, Bark = Barks.Rowan, Wood = Vector3.new(0.06, 0.05, 0.042),
+		Leaves = 2300, Long = 0.19, Wide = 0.06, Broad = 0.5, Green = if LATE_GREEN then Vector3.new(0.078, 0.108, 0.036) else Vector3.new(0.095, 0.13, 0.036),
+		Gold = if LATE_GREEN then Vector3.new(0.22, 0.1, 0.034) else Vector3.new(0.4, 0.13, 0.025),
+		Turned = Turned(turned), Sprays = true, Bark = Barks.Rowan, Wood = Vector3.new(0.06, 0.05, 0.042),
 	}
 end
 

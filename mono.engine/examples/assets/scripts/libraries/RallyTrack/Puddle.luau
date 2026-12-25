@@ -6,6 +6,13 @@ local Path = require(script.Parent.Path)
 
 local Puddle = {}
 
+-- How much of the water lies in few wide sheets, 0 to 1. At 0 there are only the small pools of the wheel tracks. The
+-- shader is given the same number.
+Puddle.Sheets = 1
+-- Where in the pattern of patches such a sheet begins, and where it is full.
+Puddle.SheetFrom = 0.55
+Puddle.SheetFull = 0.64
+
 local pattern: buffer? = nil
 local side = 0
 -- The pattern blurred to blocks of this many texels a side, as the shader reads it for the shape of a pool: the red
@@ -78,7 +85,11 @@ function Puddle.At(along: number, aside: number): number
 		+ 0.30 * track
 		+ 0.07 * Smooth(4.6, 6.9, off)
 	hollow -= 0.075 * (1 - Smooth(0.12, 0.42, math.abs(inLane))) + 0.015 * (1 - Smooth(3, 4, off))
-	return math.clamp((hollow - 0.74) * 11 + 0.4, 0, 1)
+	local spans = math.floor(Path.Length / 94 + 0.5) / Path.Length
+	local lieX, lieY = aside / 17 + along * 10 / Path.Length + 0.31, along * spans
+	local broad = 0.62 * Calm(1, lieX, lieY) + 0.20 * Calm(2, lieX, lieY) + 0.18 * Calm(1, at.X / 61, at.Z / 61)
+	local spread = Puddle.Sheets * 3.2 * Smooth(Puddle.SheetFrom, Puddle.SheetFull, broad)
+	return math.clamp((hollow - 0.74) * 11 + spread + 0.4, 0, 1)
 end
 
 return Puddle

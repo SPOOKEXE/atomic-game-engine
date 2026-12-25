@@ -8,6 +8,10 @@ local Weave = require(script.Parent.Weave)
 
 local Kinds = {}
 
+-- Four of the six tall spruces have outlines that are no cones, and the second pine is old and open. Without it all six
+-- are cones that differ by height and breadth.
+local SHAPES = true
+
 export type Kind = {
 	Name: string,
 	Make: (level: number) -> Weave.Weave,
@@ -76,7 +80,7 @@ local function Odd(name: string, seed: number, shape: Conifers.Spruce): Kind
 	return kind
 end
 
-local function Pine(name: string, seed: number, heft: number, height: number): Kind
+local function Pine(name: string, seed: number, heft: number, height: number, open: boolean?): Kind
 	return {
 		Name = name,
 		Flat = true,
@@ -86,7 +90,7 @@ local function Pine(name: string, seed: number, heft: number, height: number): K
 		Shade = 0.35,
 		Levels = TALL,
 		Make = function(level)
-			return Conifers.Pine(seed, height, level)
+			return Conifers.Pine(seed, height, level, open)
 		end,
 	}
 end
@@ -113,7 +117,7 @@ local shoot = Leafy("Shoot1", 23, 0.32, Broadleaves.YoungBirch(3.2, 0.4))
 shoot.Flat = false
 shoot.Ends = 200
 
-Kinds.All = {
+local ALIKE: { Kind } = {
 	-- Only the first is green to the ground. The others grew among trees: bare below, with dead twigs.
 	-- They are straight and full to the tip, and differ in height, breadth, density and age.
 	Spruce("Edge1", 3, 1.25, { Height = 21, Foot = 0.7, Bare = 1, Spread = 3.2, Full = 0.9, Hang = 1, Blunt = 0.1, Ragged = 0.2 }),
@@ -122,13 +126,27 @@ Kinds.All = {
 	Spruce("Deep2", 37, 0.92, { Height = 19.5, Foot = 5.5, Bare = 0.6, Spread = 2.3, Full = 1, Hang = 1.1, Blunt = 0.2, Ragged = 0.2 }),
 	Spruce("Deep3", 83, 1.2, { Height = 22, Foot = 5, Bare = 0.8, Spread = 3.1, Full = 0.9, Hang = 1.15, Blunt = 0.15, Ragged = 0.3, Snarl = 0.7 }),
 	Spruce("Deep4", 43, 0.98, { Height = 25, Foot = 9.5, Bare = 1.2, Spread = 2.5, Full = 1, Hang = 0.9, Ragged = 0.35, Snarl = 1 }),
+}
+
+-- The second and third are cones as above. The others are not: a broad old one, a thin one that swings from side to side, one
+-- with a rough round head on a long bare stem, and a tall one with holes in its crown.
+local UNLIKE: { Kind } = {
+	Spruce("Deep1", 5, 1.2, { Height = 19, Foot = 3.4, Bare = 0.7, Spread = 4.4, Full = 1.1, Hang = 1.25, Blunt = 0.7, Ragged = 0.5, Gaps = 0.3, Snarl = 1 }),
+	ALIKE[1],
+	ALIKE[2],
+	Spruce("Deep2", 37, 0.7, { Height = 17.5, Foot = 5, Bare = 0.6, Spread = 2.2, Full = 1.05, Hang = 1.1, Blunt = 0.35, Ragged = 0.45, Gaps = 0.2, Bow = 0.85, Snarl = 0.8 }),
+	Spruce("Deep3", 83, 1, { Height = 22, Foot = 9.5, Bare = 0.8, Spread = 3.5, Full = 1.2, Hang = 1, Blunt = 0.6, Ragged = 0.55, Gaps = 0.3, Snarl = 1 }),
+	Spruce("Deep4", 43, 0.98, { Height = 25, Foot = 8.5, Bare = 1.2, Spread = 3, Full = 1.1, Hang = 0.9, Blunt = 0.25, Ragged = 0.55, Gaps = 0.38, Bow = 0.35, Snarl = 1 }),
+}
+
+Kinds.All = {
 	-- And the odd ones, which `Stands` puts one at a time and far apart. Small ones of the last also hang and lie there.
 	Odd("Odd1", 31, { Height = 22, Foot = 8, Bare = 0.9, Spread = 2.6, Full = 1, Hang = 1, Ragged = 0.4, Crook = 1.7, Bald = 0.4 }),
 	Odd("Odd2", 61, { Height = 21, Foot = 6, Bare = 0.7, Spread = 2.5, Full = 1.05, Hang = 1.1, Ragged = 0.25, Fork = 0.58 }),
 	Odd("Odd3", 71, { Height = 23, Foot = 6, Bare = 0.9, Spread = 2.8, Full = 1, Hang = 1.05, Ragged = 0.35, Snapped = 0.76 }),
 	Odd("Odd4", 97, { Height = 18, Foot = 4.5, Bare = 0.8, Spread = 1.7, Full = 0.7, Hang = 0.9, Ragged = 0.5, Dies = 0 }),
 	Pine("Pine1", 7, 0.93, 19),
-	Pine("Pine2", 47, 1, 22),
+	Pine("Pine2", 47, 1, if SHAPES then 20 else 22, SHAPES),
 	Leafy("Birch1", 11, 0.87, Broadleaves.Birch(15, 0.22)),
 	Leafy("Birch2", 53, 0.81, Broadleaves.Birch(12.5, 0.5)),
 	Leafy("Birch3", 59, 0.97, Broadleaves.Birch(16.5, 0.72)),
@@ -159,6 +177,7 @@ Kinds.All = {
 		Make = function(level) return Deadwood.Stump(83, 0.21, level) end,
 	},
 } :: { Kind }
+table.move(if SHAPES then UNLIKE else ALIKE, 1, 6, #Kinds.All + 1, Kinds.All)
 
 -- Makes the species and their meshes under `parent`, for a day with rays or without. Answers each kind by name.
 function Kinds.Build(parent: Instance, traced: boolean): { [string]: Kind }
@@ -183,7 +202,7 @@ function Kinds.Build(parent: Instance, traced: boolean): { [string]: Kind }
 			species.Lod1Distance = NEAR
 		end
 		species.Lod2Distance, species.Lod3Distance = kind.Levels[1], kind.Levels[2]
-		if kind.Name == "Deep2" then
+		if kind.Name == "Edge2" then
 			coarse = ids[2]
 		end
 		-- The engine's own pictures of far plants are 64 pixels wide, so they wait until a tree is no larger in the haze.

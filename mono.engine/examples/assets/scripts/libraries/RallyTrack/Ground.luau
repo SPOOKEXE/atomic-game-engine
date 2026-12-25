@@ -89,6 +89,21 @@ function Ground.WoodAt(along: number, side: number): number
 	return sum / 3
 end
 
+-- How far the asphalt's end wanders off its straight line, as a share of what the shader is drawn for. 0 is a clean edge.
+Ground.Broken = 1
+
+-- Metres from the road's middle at which the asphalt ends on the left (`side` -1) or the right (1): frost and wheels have
+-- bitten pieces out of it. The road's shader reckons the same and lays crumbs of up to a quarter of a metre over it. The waves
+-- go round the loop a whole number of times.
+function Ground.TarEdge(along: number, side: number): number
+	local turn, shift = along * 2 * math.pi / Path.Length, side * 1.7
+	local wave = 0.42 * math.sin(311 * turn + shift)
+		+ 0.33 * math.sin(803 * turn + 2.3 * shift + 1.1 * math.sin(97 * turn))
+		+ 0.25 * math.sin(1987 * turn + 5.1 * shift + 1.3 * math.sin(311 * turn))
+	local bite = math.max(0.5 + 0.62 * wave, 0)
+	return Path.HalfWidth + Ground.Broken * (0.12 - 0.80 * bite * bite)
+end
+
 local function Smooth(low: number, high: number, value: number): number
 	local share = math.clamp((value - low) / (high - low), 0, 1)
 	return share * share * (3 - 2 * share)

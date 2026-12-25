@@ -9,6 +9,11 @@ local Stands = {}
 export type Stand = "Wall" | "Birches" | "Clearing" | "Plantation" | "Pines"
 
 local SEED = 20260924
+-- Pines stand among the spruces of a wall and in the wood behind. Without it only in stands of their own.
+local PINES_IN_WALLS = true
+-- Tops go up and down over the length of a view and the edge of a wall goes back in bays, so that what the haze parts are no
+-- even rows. Without it every wall has one height and an edge along the road.
+local LAYERS_MIXED = true
 local CELL = 16
 Stands.Reach = 400 -- metres from the road that carry trees
 local NEAREST = Path.HalfWidth + 5.4 -- metres from the middle of the road at which small trees begin
@@ -124,6 +129,20 @@ function Stands.Front(along: number, aside: number): number
 	return math.max(FRONT, INNER_LANE + SIGHT * SIGHT / 8 * bend)
 end
 
+if PINES_IN_WALLS then
+	for _, mix in { RULES.Wall[1].Mix, RULES.Wall[2].Mix, SCREEN, WOOD, FAR } do
+		-- About one tall conifer of four, by the weight that these have in the mix.
+		local tall = 0
+		for _, entry in mix do
+			if string.find(entry[1] :: string, "Deep") then
+				tall += entry[2] :: number
+			end
+		end
+		table.insert(mix, { "Pine2", 0.24 * tall })
+		table.insert(mix, { "Pine1", 0.1 * tall })
+	end
+end
+
 local TIGHTEST, LOOSEST = 1.9, 9
 for _, rules in RULES do
 	table.insert(rules, { Till = 240, Gap = 7, Mix = FAR })
@@ -163,7 +182,9 @@ local BUNCH, TIGHTLY, LOOSELY = 9, 2.3, 0.55
 -- draws its trees towards a place of its own, by up to `DRAWN` of the way: some hardly, some until their roots cross.
 local CLUMP, DRAWN = 4.7, 0.85
 -- Metres by which the edge of such a wood steps back in places, and how far a single tree may stand behind the edge.
-local INDENT, BEHIND = 7, 5
+local INDENT, BEHIND = if LAYERS_MIXED then 10 else 7, if LAYERS_MIXED then 7 else 5
+-- Metres from one bay to the next, and by how much of their height the tops rise and fall over some 70 metres.
+local BAY, ROLL = if LAYERS_MIXED then 21 else 13, if LAYERS_MIXED then 0.5 else 0
 -- Radians a tall tree may stand off the plumb line, most of them by far less. Of those further in than `HUNG` metres,
 -- where none can reach over the road, one in `HANGS` was half blown over and hangs in its neighbours.
 local LEAN = 0.05
@@ -346,7 +367,7 @@ function Stands.Each(
 				if BROAD[kind] then
 					edge += 1.6 * hue
 				else
-					edge += BEHIND * hue * hue + (if dense then INDENT * math.max(math.noise(along / 13, aside // 100, 2.5), 0) else 0)
+					edge += BEHIND * hue * hue + (if dense then INDENT * math.max(math.noise(along / BAY, aside // 100, 2.5), 0) else 0)
 				end
 				if off < edge then
 					continue
@@ -360,7 +381,7 @@ function Stands.Each(
 				y -= 0.5
 			end
 			-- Trees of one group are of one age, so the tops of the wood go up and down with the groups.
-			local scale = if small then 0.6 + 0.75 * girth else (if BROAD[kind] then 0.71 + 0.56 * girth else Aged(girth)) * (1 + 0.24 * group)
+			local scale = if small then 0.6 + 0.75 * girth else (if BROAD[kind] then 0.71 + 0.56 * girth else Aged(girth) * (1 + ROLL * math.noise(x / 37, z / 37, 11.5))) * (1 + 0.24 * group)
 			local fallen = 0
 			if off < ODD_TILL and not small and not BROAD[kind] and girth > AGES[1][1] and dense then
 				-- Only in the middle of its stretch, so that two are never neighbours.

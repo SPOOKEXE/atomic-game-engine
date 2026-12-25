@@ -37,6 +37,7 @@ export type Wake = {
 	Rear: number, -- the same for the rear axle
 	Strength: number,
 	Low: number, -- 2 when the eye is as low as the driver's, from where the wet road needs another shape, else 0
+	Fast: number, -- how fast it goes, in sixteenths: 0 up to 30 km/h, 16 from 70 on
 	Turn: number, -- how the car lies on the road and brakes, see `TurnOf`
 	Frame: CFrame, -- the car's at the last tick
 	Told: boolean, -- `Tail` was called since the last tick, and does the sending
@@ -58,6 +59,7 @@ function Wake.new(material: Material, plain: Material, parts: { [number]: MeshPa
 		Rear = 0,
 		Strength = 0,
 		Low = 0,
+		Fast = 0,
 		Turn = 0,
 		Frame = CFrame.identity,
 		Told = false,
@@ -113,7 +115,7 @@ local function Send(wake: Wake, along: number, aside: number, anew: boolean)
 		material:SetMaterialParameter("wakeC", Four(9))
 		sent[5] = place
 	end
-	local strong = wake.Strength + wake.Low
+	local strong = wake.Strength + wake.Low + 4 * wake.Fast
 	local still = math.abs(sent[1] - along) < 0.001 and math.abs(sent[2] - aside) < 0.001
 	if anew or not still or sent[3] ~= strong or math.abs(sent[4] - wake.Turn) > 0.002 then
 		material:SetMaterialParameter("wakeHead", Rect.new(along, aside, strong, wake.Turn))
@@ -162,6 +164,8 @@ function Wake.Step(wake: Wake, state: Types.CarState)
 	wake.Along, wake.Aside, wake.Resets = state.Along, state.Aside, state.Resets
 	local rear = state.Aside - REAR * SineOf(state.Along, state.Frame)
 	wake.Rear, wake.Frame = rear, state.Frame
+	-- In steps, so that the number seldom changes at an even speed.
+	wake.Fast = math.round(math.clamp((state.Speed - 8.3) / 11.1, 0, 1) * 16)
 	local told = wake.Told
 	wake.Told = false
 	local low = if state.View == "Chase" then 0 else 2
