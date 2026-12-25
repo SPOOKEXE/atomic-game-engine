@@ -130,16 +130,26 @@ float CubeGap(bool own, vec3 point) {
 	return (own ? CubeStripDistance(ownDepth, toward) : CubeStripDistance(otherDepth, toward)) - distanceToPoint;
 }
 
+// The two arcs through `atan`. Some drivers take `asin` and `acos` from a short
+// polynomial, and the lens magnifies its error to a fifth of a degree.
+float FineAsin(float x) {
+	return atan(x, sqrt((1.0 - x) * (1.0 + x)));
+}
+
+float FineAcos(float x) {
+	return atan(sqrt((1.0 - x) * (1.0 + x)), x);
+}
+
 // `CoordinateFromAngle` in LensTable.cpp, with the critical angle from rho.
 float CoordinateFromAngle(float radius, float theta) {
-	float critical = asin(clamp(pass.Bounds.w / radius, 0.0, 1.0));
+	float critical = FineAsin(clamp(pass.Bounds.w / radius, 0.0, 1.0));
 	theta = clamp(theta, 0.0, PI);
 	if (theta <= critical) {
 		float t = sqrt(max(1.0 - theta / critical, 0.0));
 		return (1.0 - t) / 3.0;
 	}
 	if (theta < PI - critical) {
-		float t = acos(clamp(1.0 - 2.0 * (theta - critical) / (PI - 2.0 * critical), -1.0, 1.0)) / PI;
+		float t = FineAcos(clamp(1.0 - 2.0 * (theta - critical) / (PI - 2.0 * critical), -1.0, 1.0)) / PI;
 		return (1.0 + t) / 3.0;
 	}
 	float t = sqrt(max((theta - (PI - critical)) / critical, 0.0));

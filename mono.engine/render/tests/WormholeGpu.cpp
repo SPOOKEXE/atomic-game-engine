@@ -2402,8 +2402,9 @@ TEST_CASE("the wormhole shader matches the CPU library per pixel", "[render][gpu
 			CHECK(parity.Off <= 1 + parity.Compared / 200);
 			// Chaotic rays are a thin set: the photon ring and the sharp edges.
 			// The torus measures up to 1.2 percent and every other mouth under 0.2.
-			// With the longest throat the torus measures 8.3 and the cylinder 4.6.
-			CHECK(parity.IllConditioned * 100 <= parity.Lensed * (longest ? 12 : 2));
+			// With the longest throat the torus measures 8.3 and the cylinder 4.6. One more is
+			// allowed where a mouth covers few pixels.
+			CHECK(parity.IllConditioned <= 1 + parity.Lensed * (longest ? 12 : 2) / 100);
 			// Nearly every ray gets through, however long the throat. One is allowed where a
 			// mouth covers few pixels.
 			CHECK(parity.Lost <= 1 + parity.Lensed * (longest ? 8 : 1) / 100);
