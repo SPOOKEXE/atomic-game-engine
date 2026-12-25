@@ -38,7 +38,7 @@ namespace engine::game {
 		constexpr int STRIKE_PLACES = 14;
 		constexpr float STRIKE_WHITE = 9.0f;
 		constexpr float STRIKE_DROPS = 18.0f;
-		constexpr float STRIKE_MIST = 1.8f;
+		constexpr float STRIKE_MIST = 2.4f;
 		//@}
 		// Particles alive at a time for everything one machine shows, whatever sprays. The
 		// nearest sources take of it first. A sea on a cliff wants 3,400 when the most waves
@@ -96,27 +96,33 @@ namespace engine::game {
 		}
 
 		// The body of a burst: water so full of air that it is white and hardly lets light
-		// through. It comes apart as it falls.
+		// through. Each picture is drawn out along its way, so that neighbours close up to one
+		// sheet with spires on it. Turned any way instead, they are balls beside each other.
 		effects::ParticleEmitter WhiteOf(const core::Color3 &colour) {
 			effects::ParticleEmitter white;
 			white.Rate = 0.0f;
 			white.Colour = core::ColorSequence{colour};
 			SplashOf(white);
-			// Clumps of all sizes, the largest four times the smallest.
-			white.Size.Keypoints[0] = {0.0f, 0.6f, 0.36f};
-			white.Size.Keypoints[1] = {1.0f, 1.5f, 0.9f};
-			// Solid at first, then all of it goes at once, as it comes apart.
-			white.Transparency.Keypoints[0] = {0.0f, 0.05f};
-			white.Transparency.Keypoints[1] = {0.6f, 0.3f};
+			// Of all sizes, the largest three times the smallest.
+			white.Size.Keypoints[0] = {0.0f, 0.55f, 0.3f};
+			white.Size.Keypoints[1] = {0.5f, 1.15f, 0.6f};
+			white.Size.Keypoints[2] = {1.0f, 1.7f, 0.8f};
+			white.Size.Count = 3;
+			white.Squash.Keypoints[0] = {0.0f, 1.3f};
+			white.Squash.Keypoints[1] = {0.5f, 0.9f};
+			white.Squash.Keypoints[2] = {1.0f, 0.3f};
+			white.Squash.Count = 3;
+			white.Orientation = effects::ParticleOrientation::VelocityParallel;
+			// It thins as it spreads, or its last pieces would stand in the air as clumps.
+			white.Transparency.Keypoints[0] = {0.0f, 0.15f};
+			white.Transparency.Keypoints[1] = {0.45f, 0.5f};
 			white.Transparency.Keypoints[2] = {1.0f, 1.0f};
 			white.Transparency.Count = 3;
-			white.Lifetime = {0.5f, 1.1f};
-			white.Speed = {0.0f, 2.5f};
-			white.SpreadAngle = {35.0f, 35.0f};
-			white.Rotation = {0.0f, 360.0f};
+			white.Lifetime = {0.6f, 1.4f};
+			white.Speed = {0.0f, 2.2f};
+			white.SpreadAngle = {24.0f, 24.0f};
 			white.Acceleration = {0.0f, -9.81f, 0.0f};
-			white.Drag = 0.8f;
-			white.RotationSpeed = {-40.0f, 40.0f};
+			white.Drag = 0.6f;
 			white.LightInfluence = 1.0f;
 			white.DepthFade = 0.2f;
 			return white;
@@ -128,19 +134,22 @@ namespace engine::game {
 			drops.Rate = 0.0f;
 			drops.Colour = core::ColorSequence{colour};
 			SplashOf(drops);
-			// Thrown so fast that each is a finger of water, and rounder as it slows.
-			drops.Size.Keypoints[0] = {0.0f, 0.25f, 0.15f};
-			drops.Size.Keypoints[1] = {1.0f, 0.6f, 0.35f};
-			drops.Squash = core::NumberSequence{1.1f};
-			drops.Squash.Keypoints[1].Value = 0.3f;
+			// Short streaks, and rounder as they slow. Larger, one would see that they are all
+			// one picture.
+			drops.Size.Keypoints[0] = {0.0f, 0.16f, 0.1f};
+			drops.Size.Keypoints[1] = {1.0f, 0.3f, 0.2f};
+			drops.Squash = core::NumberSequence{1.6f};
+			drops.Squash.Keypoints[1].Value = 0.8f;
 			drops.Orientation = effects::ParticleOrientation::VelocityParallel;
-			drops.Transparency = core::NumberSequence{0.25f};
-			drops.Transparency.Keypoints[1].Value = 1.0f;
-			drops.Lifetime = {0.6f, 1.3f};
-			drops.Speed = {0.0f, 4.0f};
-			drops.SpreadAngle = {28.0f, 28.0f};
+			drops.Transparency.Keypoints[0] = {0.0f, 0.1f};
+			drops.Transparency.Keypoints[1] = {0.6f, 0.4f};
+			drops.Transparency.Keypoints[2] = {1.0f, 1.0f};
+			drops.Transparency.Count = 3;
+			drops.Lifetime = {0.5f, 1.4f};
+			drops.Speed = {0.0f, 3.2f};
+			drops.SpreadAngle = {26.0f, 26.0f};
 			drops.Acceleration = {0.0f, -9.81f, 0.0f};
-			drops.Drag = 0.4f;
+			drops.Drag = 0.3f;
 			drops.LightInfluence = 1.0f;
 			drops.DepthFade = 0.2f;
 			return drops;
@@ -151,20 +160,21 @@ namespace engine::game {
 			SplashOf(mist);
 			mist.Rate = 0.0f;
 			mist.Colour = core::ColorSequence{colour};
-			mist.Size = core::NumberSequence{0.8f};
-			mist.Size.Keypoints[1].Value = 3.2f;
+			mist.Size.Keypoints[0] = {0.0f, 0.9f, 0.3f};
+			mist.Size.Keypoints[1] = {1.0f, 3.6f, 1.0f};
 			// It comes in as it goes out, or each puff would show its birth. Quickly, or a puff
 			// that is thrown up would first be seen in the air.
 			mist.Transparency.Keypoints[0] = {0.0f, 1.0f};
-			mist.Transparency.Keypoints[1] = {0.1f, 0.5f};
-			mist.Transparency.Keypoints[2] = {1.0f, 1.0f};
-			mist.Transparency.Count = 3;
-			mist.Lifetime = {1.6f, 3.0f};
-			mist.Speed = {0.1f, 0.7f};
-			mist.SpreadAngle = {60.0f, 60.0f};
+			mist.Transparency.Keypoints[1] = {0.1f, 0.62f};
+			mist.Transparency.Keypoints[2] = {0.5f, 0.8f};
+			mist.Transparency.Keypoints[3] = {1.0f, 1.0f};
+			mist.Transparency.Count = 4;
+			mist.Lifetime = {1.2f, 2.6f};
+			mist.Speed = {0.1f, 0.9f};
+			mist.SpreadAngle = {50.0f, 50.0f};
 			mist.Rotation = {0.0f, 360.0f};
 			mist.Drag = 1.2f;
-			mist.Acceleration = {0.0f, -0.4f, 0.0f};
+			mist.Acceleration = {0.0f, -0.8f, 0.0f};
 			mist.RotationSpeed = {-12.0f, 12.0f};
 			mist.LightInfluence = 1.0f;
 			mist.DepthFade = 1.0f;
@@ -293,7 +303,7 @@ namespace engine::game {
 				const float rise =
 					(2.0f + 5.5f * std::min(force, 1.0f)) * share * (0.75f + 0.25f * Roll(spray));
 				const Vector3 velocity = Vector3{0.0f, rise, 0.0f} + source.Out * (rise * 0.2f);
-				Burst(store, spray, cloud.White, Whole(spray, STRIKE_WHITE * force), at, velocity * 0.6f);
+				Burst(store, spray, cloud.White, Whole(spray, STRIKE_WHITE * force), at, velocity * 0.8f);
 				// The finest are thrown furthest.
 				Burst(store, spray, cloud.Drops, Whole(spray, STRIKE_DROPS * force), at, velocity);
 				Burst(store, spray, cloud.Mist, Whole(spray, STRIKE_MIST * force), at, velocity * 0.45f);
