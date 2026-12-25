@@ -114,6 +114,7 @@ local a = graph:AddNode("value.number", { value = 3 }, Vector2.new(24, 24), "a")
 local b = graph:AddNode("value.number", { value = 4 }, Vector2.new(24, 190), "b")
 local add = graph:AddNode("math.add", nil, Vector2.new(320, 110), "add")
 local scale = graph:AddNode("math.scale", nil, Vector2.new(620, 24), "scale")
+-- Nothing feeds its `b`, so it divides by zero: this is how a node that failed looks.
 local divide = graph:AddNode("math.divide", nil, Vector2.new(620, 190), "divide")
 local format = graph:AddNode("text.format", nil, Vector2.new(960, 24), "format")
 local bake = graph:AddNode("work.bake", nil, Vector2.new(620, 350), "bake")
