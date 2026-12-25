@@ -121,6 +121,12 @@ TEST_CASE("the screens an emitter covers are told from its settings", "[render][
 	smoke.Block.Drag = 1.0f;
 	CHECK(smoke.Cloud().Balls[3].Middle.X > -2.1f);
 
+	// Its acceleration does not turn, whether or not the particles are locked to it.
+	smoke.Block.Acceleration = {0, -3, 0};
+	const Vector3 loose = smoke.Cloud().Balls[3].Middle;
+	smoke.Block.Locked = true;
+	CHECK((smoke.Cloud().Balls[3].Middle - loose).Magnitude() < 1.0e-3f);
+
 	// The sun sees the same at every distance, and nothing beside its map.
 	const auto sun = [](float aside) {
 		return glm::ortho(-20.0f, 20.0f, -20.0f, 20.0f, 0.0f, 100.0f) *

@@ -11,6 +11,7 @@
 #include <engine/render/Renderer.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Attachments.hpp>
+#include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/testing/Suite.hpp>
@@ -240,6 +241,49 @@ TEST_CASE("a burst placed in the world is born there on the device", "[render][g
 }
 
 // The block moves to more rows, twice with the whole pool, and its particles go along.
+TEST_CASE(
+	"a turned part keeps its locked particles on the device as on the host", "[render][gpu][particles]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	Puffs device(fixture, true, 193), host(fixture, false, 194);
+	const CapturedImage empty = Draw(fixture, device.View);
+	// A jet out of the part's own top, which points right and a little up.
+	const auto place = [](Puffs &world, float turn, const core::Vector3 &at) {
+		core::CFrame frame = core::CFrame::Angles(0.0f, 0.0f, turn);
+		frame.Position = at;
+		world.Store.GetMutable<scene::Transform>(world.Store.ParentOf(world.Emitter))->Frame = frame;
+	};
+	for (Puffs *world : {&device, &host}) {
+		auto &settings = *world->Store.GetMutable<effects::ParticleEmitter>(world->Emitter);
+		settings.Speed = core::NumberRange{4.0f, 5.0f};
+		settings.SpreadAngle = {8.0f, 8.0f};
+		settings.Acceleration = {0.0f, 1.0f, 0.0f};
+		settings.LockedToPart = true;
+		place(*world, -1.3f, {-5.0f, -2.0f, -8.0f});
+	}
+	const auto step = [&](int ticks) {
+		std::vector<bool> drawn;
+		for (int tick = 0; tick < ticks; ++tick) {
+			drawn = Covered(empty, device.Step(STEP));
+			host.Simulate(STEP);
+		}
+		const auto expected =
+			Expected(*host.Store.Resource<effects::ParticleSystem>(), device.View.Camera, 0.6f);
+		INFO("drawn " << Count(drawn) << ", expected " << Count(expected));
+		CHECK(Count(expected) > 1'000);
+		CHECK(Apart(drawn, expected) * 6 < Count(expected));
+		return drawn;
+	};
+	CHECK(Count(RightHalf(step(75))) > 100);
+	// The part turns over and all of the jet with it.
+	for (Puffs *world : {&device, &host})
+		place(*world, 1.3f, {5.0f, 1.0f, -8.0f});
+	step(2);
+}
+
 TEST_CASE(
 	"an emitter whose rate rises keeps its particles and makes all of the new ones on the device",
 	"[render][gpu][particles][births]"

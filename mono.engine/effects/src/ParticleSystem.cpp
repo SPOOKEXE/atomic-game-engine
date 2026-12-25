@@ -2021,23 +2021,15 @@ namespace engine::effects {
 			state.Velocity = state.Velocity * damping;
 			state.Velocity = state.Velocity + (push + ProceduralForce(block, state) * seconds);
 			state.Velocity = LimitedVelocity(state.Velocity, block.MaxSpeed);
-			if (block.Flat) {
-				// Noise pushes along every axis, and the canvas has two.
-				state.Velocity.Z = 0.0f;
-				if (block.Locked) {
-					state.LocalOffset =
-						state.LocalOffset + block.Frame.VectorToObjectSpace(state.Velocity * seconds);
-					state.Position = block.Frame.PointToWorldSpace(state.LocalOffset);
-				} else {
-					state.Position = state.Position + state.Velocity * seconds;
-				}
-				return;
-			}
+			// Noise pushes along every axis, and the canvas has two.
+			if (block.Flat) state.Velocity.Z = 0.0f;
 			if (block.Locked) {
 				// A locked particle's offset from its parent is what is preserved, so
-				// it is recomputed rather than integrated. That is what makes an engine
-				// glow stay on the engine.
-				state.LocalOffset = state.LocalOffset + state.Velocity * seconds;
+				// its place is worked out from that. That is what makes an engine glow
+				// stay on the engine. The offset is in the parent's directions, and the
+				// velocity in the world's like every force on it.
+				state.LocalOffset =
+					state.LocalOffset + block.Frame.VectorToObjectSpace(state.Velocity * seconds);
 				state.Position = block.Frame.PointToWorldSpace(state.LocalOffset);
 			} else {
 				state.Position = state.Position + state.Velocity * seconds;

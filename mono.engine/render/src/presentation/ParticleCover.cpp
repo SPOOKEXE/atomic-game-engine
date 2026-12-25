@@ -42,8 +42,7 @@ namespace engine::render {
 			slow = std::clamp(slow, -block.MaxSpeed, block.MaxSpeed);
 			fast = std::clamp(fast, -block.MaxSpeed, block.MaxSpeed);
 		}
-		const Vector3 acceleration =
-			block.Locked ? block.Frame.VectorToWorldSpace(block.Acceleration) : block.Acceleration;
+		const Vector3 &acceleration = block.Acceleration;
 		const float jostle = std::abs(block.RadialAcceleration) + std::abs(block.TangentialAcceleration) +
 							 std::abs(block.NoiseStrength);
 		if (!(life >= 0.0f) || !std::isfinite(life) || !std::isfinite(slow) || !std::isfinite(fast) ||

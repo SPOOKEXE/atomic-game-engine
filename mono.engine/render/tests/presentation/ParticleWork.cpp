@@ -93,6 +93,15 @@ TEST_CASE(
 	CHECK(bound.Bounds.Maximum.Y == Approx(20.0f + symmetric).margin(1e-4f));
 	CHECK(bound.Bounds.Minimum.Y == Approx(20.0f - symmetric - 8.0f).margin(1e-4f));
 
+	// It falls the same way in the world from a turned emitter that keeps its particles.
+	block.Locked = true;
+	block.Frame = engine::core::CFrame::Angles(0.0f, 0.0f, 1.5f);
+	block.Frame.Position = Vector3{10.0f, 20.0f, 30.0f};
+	const auto locked = BoundsForParticleDraw(block, spawn, 0.5f);
+	REQUIRE(locked.Cullable);
+	CHECK(locked.Bounds.Size().X == Approx(symmetric * 2.0f).margin(1e-4f));
+	CHECK(locked.Bounds.Minimum.Y == Approx(20.0f - symmetric - 8.0f).margin(1e-4f));
+
 	// Negative drag or non-finite noise has no safe reach.
 	engine::effects::EmitterBlock unsafe;
 	engine::effects::EmitterSpawnState fixed;

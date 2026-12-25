@@ -455,13 +455,14 @@ void main() {
 	vec3 position;
 	if (locked) {
 		// A locked particle's offset from its parent is what is preserved, so
-		// it is recomputed rather than integrated. That is what makes an
-		// engine glow stay on the engine.
+		// its place is worked out from that. That is what makes an engine glow
+		// stay on the engine. The offset is in the parent's directions, and the
+		// velocity in the world's like every force on it.
 		vec3 offset = vec3(
 			uintBitsToFloat(states.words[stateAt + STATE_OFFSET]),
 			uintBitsToFloat(states.words[stateAt + STATE_OFFSET + 1u]),
 			uintBitsToFloat(states.words[stateAt + STATE_OFFSET + 2u])
-		) + velocity * delta;
+		) + TurnedBy(vec4(-turn.xyz, turn.w), velocity * delta);
 
 		states.words[stateAt + STATE_OFFSET] = floatBitsToUint(offset.x);
 		states.words[stateAt + STATE_OFFSET + 1u] = floatBitsToUint(offset.y);

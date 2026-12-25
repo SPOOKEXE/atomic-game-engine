@@ -412,6 +412,10 @@ namespace engine::effects {
 		// every frame, so a trail of smoke behind a moving rocket becomes a rigid
 		// column stuck to it - which is right for an engine glow and wrong for
 		// almost everything else.
+		//
+		// Only its place goes with the parent. Its velocity, `Acceleration` and
+		// every other push stay in the world's directions, so a parent that turns
+		// carries it round and does not turn the way it flies.
 		bool LockedToPart = false;
 
 		// Whether the emitter is producing particles.

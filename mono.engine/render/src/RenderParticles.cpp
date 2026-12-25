@@ -110,15 +110,13 @@ namespace engine::render {
 										  ? block.MaxSpeed * lifetime
 										  : initialSpeed * lifetime + proceduralForce * lifetimeSquared;
 		const float symmetric = spawn.Half.Magnitude() + symmetricTravel + billboard + std::abs(zOffset);
-		const core::Vector3 acceleration =
-			block.Locked ? block.Frame.VectorToWorldSpace(block.Acceleration) : block.Acceleration;
-		if (!std::isfinite(symmetric) || !Finite(acceleration)) {
+		if (!std::isfinite(symmetric)) {
 			return {};
 		}
 
 		const core::Vector3 base{symmetric, symmetric, symmetric};
 		const core::Vector3 accelerationReach =
-			block.MaxSpeed > 0.0f ? core::Vector3::Zero : acceleration * lifetimeSquared;
+			block.MaxSpeed > 0.0f ? core::Vector3::Zero : block.Acceleration * lifetimeSquared;
 		return {
 			core::AABB{
 				block.Frame.Position - base + accelerationReach.Min(core::Vector3::Zero),

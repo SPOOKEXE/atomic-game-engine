@@ -808,6 +808,71 @@ TEST_CASE("an emitter's cached frame follows reparenting and a moved attachment"
 	CHECK(store.Resource<ParticleSystem>()->Blocks[moved].Frame.Position == Vector3{9.0f, 2.0f, 0.0f});
 }
 
+TEST_CASE("a locked particle flies as a loose one does and goes with its part", "[effects]") {
+	constexpr float STEP = 1.0f / 60.0f;
+	// Turned every way, so no two axes can be mistaken for each other.
+	CFrame turned = CFrame::Angles(0.4f, 1.1f, -0.7f);
+	turned.Position = Vector3{30.0f, 5.0f, -12.0f};
+
+	const auto world = [&](Store &store, bool locked) {
+		const Entity emitter = MakeEmitter(store);
+		auto &settings = Settings(store, emitter);
+		settings.Rate = 60.0f;
+		settings.Lifetime = NumberRange{5.0f, 5.0f};
+		settings.Speed = NumberRange{2.0f, 6.0f};
+		settings.SpreadAngle = {30.0f, 30.0f};
+		settings.Acceleration = Vector3{1.0f, -4.0f, 0.5f};
+		settings.Drag = 0.2f;
+		settings.NoiseStrength = 2.0f;
+		settings.LockedToPart = locked;
+		store.GetMutable<engine::scene::Transform>(store.ParentOf(emitter))->Frame = turned;
+		return store.ParentOf(emitter);
+	};
+	Store lockedStore("effects_locked"), looseStore("effects_loose");
+	const Entity part = world(lockedStore, true);
+	(void)world(looseStore, false);
+	const auto &locked = *lockedStore.Resource<ParticleSystem>();
+	const auto &loose = *looseStore.Resource<ParticleSystem>();
+	const auto live = [](const ParticleSystem &system) { return system.RuntimeStates[0].Live; };
+
+	// While the part stands still, being locked to it changes nothing.
+	for (int step = 0; step < 60; ++step) {
+		Frame(lockedStore, STEP);
+		Frame(looseStore, STEP);
+	}
+	REQUIRE(live(locked) > 50);
+	REQUIRE(live(locked) == live(loose));
+	float apart = 0.0f, flown = 0.0f;
+	for (uint32_t row = 0; row < live(locked); ++row) {
+		const auto &one = locked.States[locked.Blocks[0].First + row];
+		const auto &other = loose.States[loose.Blocks[0].First + row];
+		REQUIRE(one.Seed == other.Seed);
+		apart = std::max(apart, (one.Position - other.Position).Magnitude());
+		flown = std::max(flown, (one.Position - turned.Position).Magnitude());
+	}
+	CHECK(flown > 3.0f);
+	CHECK(apart < 1.0e-2f);
+
+	// Then the part is somewhere else and turned another way, and they are where they were on it.
+	std::map<uint32_t, Vector3> before;
+	for (uint32_t row = 0; row < live(locked); ++row) {
+		const auto &state = locked.States[locked.Blocks[0].First + row];
+		before[state.Seed] = turned.PointToObjectSpace(state.Position);
+	}
+	CFrame moved = CFrame::Angles(-1.2f, 0.3f, 2.0f);
+	moved.Position = Vector3{-8.0f, 40.0f, 3.0f};
+	lockedStore.GetMutable<engine::scene::Transform>(part)->Frame = moved;
+	Frame(lockedStore, 1.0e-4f);
+	size_t followed = 0;
+	for (uint32_t row = 0; row < live(locked); ++row) {
+		const auto &state = locked.States[locked.Blocks[0].First + row];
+		const auto was = before.find(state.Seed);
+		if (was == before.end()) continue;
+		followed += (moved.PointToObjectSpace(state.Position) - was->second).Magnitude() < 1.0e-2f;
+	}
+	CHECK(followed == before.size());
+}
+
 TEST_CASE("a disabled emitter accepts a burst and clear invalidates its block", "[effects]") {
 	Store store("effects_test");
 	const Entity emitter = MakeEmitter(store);
