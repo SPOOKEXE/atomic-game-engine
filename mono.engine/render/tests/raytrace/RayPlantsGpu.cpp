@@ -334,7 +334,7 @@ TEST_CASE("a wood is as light to rays as it stands", "[render][gpu][raytrace][fo
 	};
 	const auto look = [&](const std::string &name) {
 		stage.View.Slot = 2;
-		const HdrImage truth = TracedTruth(stage, 128, 5, 8, 1, 4000);
+		const HdrImage truth = TracedTruth(stage, 128, 5);
 		truth.Save("plants-" + name + "-reference");
 		stage.View.Slot = stage.View.Slot + (name == "mirror" ? 1 : 2);
 		stage.Use(Preset("Ray Traced Quality"));

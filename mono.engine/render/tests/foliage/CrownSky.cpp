@@ -209,7 +209,7 @@ TEST_CASE("a wood takes the light of the sky from its ground as rays do", "[rend
 	const double bright = ground(wood.Shaded(0.0f));
 	CHECK(wood.Plants().Crowned().Window.z == 0.0f);
 	const double halfway = ground(wood.Shaded(0.4f)), dark = ground(wood.Shaded(1.0f));
-	const double rays = ground(TracedTruth(wood, 128, 4, 8));
+	const double rays = ground(TracedTruth(wood, 128, 4));
 	INFO("ground " << bright << ", at 0.4 " << halfway << ", at 1 " << dark << ", by rays " << rays);
 	CHECK(bright > rays * 10.0);
 	CHECK(dark > rays * 0.7);

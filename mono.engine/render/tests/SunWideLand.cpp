@@ -120,7 +120,7 @@ namespace {
 
 		// The same view with a ray for every shadow.
 		HdrImage Truth() {
-			return TracedTruth(*this, 128, 2, 16);
+			return TracedTruth(*this, 128, 2);
 		}
 
 		float &FarTexels() {

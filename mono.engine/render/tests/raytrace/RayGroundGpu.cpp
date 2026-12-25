@@ -154,9 +154,9 @@ namespace {
 		}
 	};
 
-	// The settled picture of the ground, which gets finer a while after it has arrived.
-	HdrImage Settled(Stage &stage, int most = 1000) {
-		return TracedTruth(stage, 2048, 6, 64, 40, most);
+	// The picture of the ground at its finest.
+	HdrImage Settled(Stage &stage) {
+		return TracedTruth(stage, 2048, 6);
 	}
 
 	glm::vec3 MeanOver(const HdrImage &image, glm::vec2 low, glm::vec2 high) {
