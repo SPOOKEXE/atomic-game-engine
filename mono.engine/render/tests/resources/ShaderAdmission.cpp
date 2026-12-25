@@ -262,7 +262,7 @@ TEST_CASE(
 		"void main() { gl_Position = bent.A; }\n",
 		ShaderStage::Vertex
 	);
-	const std::vector<Words> straight(4, vertex), three(3, vertex);
+	const std::vector<Words> straight(VERTEX_STAGE_COUNT, vertex), three(3, vertex);
 	std::vector<Words> bent = straight;
 	bent[2] = farVertex;
 	const std::string fragmentRefused =
@@ -286,7 +286,7 @@ TEST_CASE(
 		Refusal{"fragment before vertex", far, plain, bent, fragmentRefused},
 		Refusal{"fragment before a short hook", far, plain, three, fragmentRefused},
 		Refusal{
-			"a short hook", plain, far, three, "shader 'beyond': a Vertex hook needs all four SPIR-V stages"
+			"a short hook", plain, far, three, "shader 'beyond': a Vertex hook needs all its SPIR-V stages"
 		},
 	};
 

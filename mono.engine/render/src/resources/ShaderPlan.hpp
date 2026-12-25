@@ -19,7 +19,7 @@ namespace engine::render {
 		ShaderCompilation Bake;
 		// `ContentPrograms[index]` lands at `Content[index - 1]`.
 		std::array<ShaderCompilation, CONTENT_PROGRAM_COUNT - 1> Content;
-		std::array<ShaderCompilation, 4> Vertex;
+		std::array<ShaderCompilation, VERTEX_STAGE_COUNT> Vertex;
 	};
 
 	// One compile of one script; `Out` points into its `CompiledAssembly`.

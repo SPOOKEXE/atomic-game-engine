@@ -253,6 +253,18 @@ namespace engine::render {
 		glm::vec4 SurfaceRect{0.0f, 0.0f, 1.0f, 1.0f};
 	};
 
+	// What a surface's own `Vertex` reads, as `engine-vertex.glsl` declares it: its
+	// material's values and the clock.
+	struct VertexValues {
+		glm::vec4 Parameters[4]{};
+		// x: which of the values were set.
+		glm::vec4 ParameterState{0.0f};
+		// x: seconds.
+		glm::vec4 View{0.0f};
+		bool operator==(const VertexValues &) const = default;
+	};
+	static_assert(sizeof(VertexValues) == 96, "twenty-four words in motion-rows.glsl");
+
 	struct ShadowUniforms {
 		glm::vec4 Material{1.0f, 0.0f, 0.0f, 0.0f};
 		// xyz the flipbook cell, w the UDIM tile as in `LightingUniforms`.

@@ -24,19 +24,38 @@ void main() {
 	InstanceRow instance = LoadInstance();
 	vec3 meshPosition = PackedPosition(uint(gl_VertexIndex));
 	vec3 position = InstancePosition(instance), before = position;
-	vec3 offset = InstanceVertexOffset(InstanceRotation(instance), InstanceScale(instance), meshPosition);
+	vec4 rotation = InstanceRotation(instance);
+	vec3 scale = InstanceScale(instance);
+	vec3 offset = InstanceVertexOffset(rotation, scale, meshPosition);
 	vec3 offsetBefore = offset;
 	PreviousRow previous;
-	if (LoadPreviousRow(InstanceSlot(), instance.Labels.w, previous)) {
+	bool known = LoadPreviousRow(InstanceSlot(), instance.Labels.w, previous);
+	if (known) {
 		before = previous.Position;
 		offsetBefore = InstanceVertexOffset(previous.Rotation, previous.Scale, meshPosition);
 	}
+	outTexCoord = PackedUV(uint(gl_VertexIndex));
+#ifdef AUTHORED_VERTEX
+	// The colour pass's displacement, now and with what it read last frame. Last
+	// frame's normal is this one's, turned as the row was.
+	vec3 meshNormal = PackedNormal(uint(gl_VertexIndex));
+	vec4 channels[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+	vec2 uvBefore = outTexCoord;
+	ReadVertexParameters();
+	offset = AuthoredOffset(position, rotation, offset, InstanceWorldNormal(rotation, scale, meshNormal), outTexCoord, channels);
+	if (known) {
+		LoadPreviousValues(previous);
+		vec3 normal = InstanceWorldNormal(previous.Rotation, previous.Scale, meshNormal);
+		offsetBefore = AuthoredOffset(before, previous.Rotation, offsetBefore, normal, uvBefore, channels);
+	} else {
+		offsetBefore = offset;
+	}
+#endif
 	outCurrent =
 		ClipOfSeen(motion.Current, motion.CurrentAnchor, SeenFrom(motion.CurrentAnchor, position, offset));
 	outPrevious = ClipOfSeen(
 		motion.Previous, motion.PreviousAnchor, SeenFrom(motion.PreviousAnchor, before, offsetBefore)
 	);
-	outTexCoord = PackedUV(uint(gl_VertexIndex));
 	outAppearance = InstanceAppearance(instance);
 	outInstanceAlpha = InstanceColour(instance).a;
 	gl_Position = ClipOfSeen(motion.Drawn, motion.DrawnAnchor, SeenFrom(motion.DrawnAnchor, position, offset));

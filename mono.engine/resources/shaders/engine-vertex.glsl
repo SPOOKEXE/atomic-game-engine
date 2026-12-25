@@ -1,7 +1,7 @@
 // engine/vertex: what an authored `void Vertex(inout VertexInput v)` is written
-// against. It runs in every pass that draws the surface, shadows included, after
-// skinning and in world space, so wind, inflation and contact move the shadow
-// with the body.
+// against. It runs in every pass that draws the surface, shadows and the motion
+// image included, after skinning and in world space, so wind, inflation and
+// contact move the shadow with the body.
 //
 // What it leaves in `Attribute` is what the Surface reads in `Attributes`.
 
@@ -19,6 +19,25 @@ struct VertexInput {
 };
 
 // The material's values, under the name a surface's parameters read.
+#ifdef VERTEX_MOTION
+// A motion stage runs the author's Vertex twice, the second time with what it read
+// last frame, so it reads a copy that can be exchanged; see `LoadPreviousValues`.
+struct VertexState {
+	vec4 Parameter0;
+	vec4 Parameter1;
+	vec4 Parameter2;
+	vec4 Parameter3;
+	vec4 ParameterState;
+	vec4 View;
+};
+layout(set = 1, binding = VERTEX_VALUES_BINDING) uniform VertexValues {
+	VertexState Drawn;
+} vertexValues;
+VertexState lighting = vertexValues.Drawn;
+
+// Takes the author's parameters out of `lighting`.
+void ReadVertexParameters();
+#else
 layout(set = 1, binding = VERTEX_VALUES_BINDING) uniform VertexValues {
 	vec4 Parameter0;
 	vec4 Parameter1;
@@ -28,6 +47,7 @@ layout(set = 1, binding = VERTEX_VALUES_BINDING) uniform VertexValues {
 	// x seconds.
 	vec4 View;
 } lighting;
+#endif
 
 void Vertex(inout VertexInput v);
 
@@ -73,3 +93,12 @@ void EngineAuthoredVertex(
 	uv = v.UV;
 	attributes = v.Attribute;
 }
+
+#ifdef VERTEX_MOTION
+// Where the author's Vertex puts a vertex, from its instance's origin as `offset` is.
+vec3 AuthoredOffset(vec3 origin, vec4 rotation, vec3 offset, vec3 normal, inout vec2 uv, vec4 attributes[4]) {
+	vec3 still = origin + offset, moved = still;
+	EngineAuthoredVertex(moved, normal, uv, attributes, origin, rotation);
+	return offset + moved - still;
+}
+#endif

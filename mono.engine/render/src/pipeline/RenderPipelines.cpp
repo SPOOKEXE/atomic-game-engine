@@ -18,6 +18,7 @@
 #include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
+#include "upscale/TemporalViews.hpp"
 
 #include <engine/core/Assert.hpp>
 #include <engine/core/Log.hpp>
@@ -27,6 +28,7 @@
 #include <engine/graph/SubgraphAssets.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/capture/DataFactoryHookBind.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/resources/Shaders.hpp>
@@ -1691,11 +1693,17 @@ namespace engine::render {
 		}
 		// A `Vertex` hook replaces the engine's vertex stages. Each keeps the
 		// storage it reads and adds the material's values after its own uniforms.
-		constexpr std::array<uint32_t, 4> UNIFORMS{2, 3, 2, 3};
-		// The full-format stages also read the post-skin stage's rows.
-		constexpr std::array<uint32_t, 4> STORAGE{6, 5, 6, 5};
-		constexpr std::array<const char *, 4> PROGRAMS{
-			" vertex stage", " packed vertex stage", " shadow vertex stage", " packed shadow vertex stage"
+		constexpr std::array<uint32_t, VERTEX_STAGE_COUNT> UNIFORMS{2, 3, 2, 3, 2, 3};
+		// The full-format stages also read the post-skin stage's rows, and the motion
+		// stages where everything was.
+		constexpr std::array<uint32_t, VERTEX_STAGE_COUNT> STORAGE{6, 5, 6, 5, 8, 8};
+		constexpr std::array<const char *, VERTEX_STAGE_COUNT> PROGRAMS{
+			" vertex stage",
+			" packed vertex stage",
+			" shadow vertex stage",
+			" packed shadow vertex stage",
+			" motion vertex stage",
+			" packed motion vertex stage"
 		};
 		const bool hookFits = vertexWords.empty() || (vertexWords.size() == PROGRAMS.size() &&
 													  Binary.Form != resources::ShaderForm::Msl);
@@ -1714,9 +1722,12 @@ namespace engine::render {
 		const size_t fragment = fragmentProgram(spirv);
 		variant.ArraySlots = MaterialArraySlots(spirv);
 		variant.Moves = !vertexWords.empty();
-		std::array<size_t, 4> vertex{};
-		if (!hookFits) vertex.fill(made.AddProgram({.Error = "a Vertex hook needs all four SPIR-V stages"}));
-		for (size_t stage = 0; hookFits && stage < vertexWords.size(); ++stage)
+		constexpr auto MOTION = size_t(VertexStage::Velocity);
+		const bool moves = hookFits && variant.Moves && !vertexWords[MOTION].empty();
+		std::array<size_t, VERTEX_STAGE_COUNT> vertex{};
+		if (!hookFits) vertex.fill(made.AddProgram({.Error = "a Vertex hook needs all its SPIR-V stages"}));
+		const size_t stages = moves ? vertexWords.size() : hookFits && variant.Moves ? MOTION : 0;
+		for (size_t stage = 0; stage < stages; ++stage)
 			vertex[stage] = made.AddProgram(
 				{.Words = vertexWords[stage],
 				 .Stage = ShaderStage::Vertex,
@@ -1766,6 +1777,15 @@ namespace engine::render {
 				VariantShadowInfo,
 				{vertex[2], vertex[3]},
 				engine(ShadowFragmentShader));
+		if (moves) {
+			if (!Temporal) Temporal = std::make_shared<TemporalResources>(*this);
+			if (const SDL_GPUGraphicsPipelineCreateInfo *const rows = Temporal->RowsInfo())
+				add(variant.Velocity,
+					variant.PackedVelocity,
+					*rows,
+					{vertex[MOTION], vertex[MOTION + 1]},
+					engine(rows->fragment_shader));
+		}
 		return made;
 	}
 
@@ -1852,6 +1872,8 @@ namespace engine::render {
 		case PipelineFamily::Shadow:
 			// Only a surface that moves its vertices casts with its own pipeline.
 			return found->second.Shadow;
+		case PipelineFamily::Velocity:
+			return found->second.Velocity;
 		case PipelineFamily::Other:
 		case PipelineFamily::DepthPeel:
 			break;
@@ -1876,6 +1898,8 @@ namespace engine::render {
 			return found->second.PackedGBuffer;
 		case PipelineFamily::Shadow:
 			return found->second.PackedShadow;
+		case PipelineFamily::Velocity:
+			return found->second.PackedVelocity;
 		case PipelineFamily::Other:
 		case PipelineFamily::DepthPeel:
 			return {};

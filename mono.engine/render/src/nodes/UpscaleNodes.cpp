@@ -81,6 +81,9 @@ namespace engine::render {
 		bool movedImpostors = false;
 		if (Prepared.HaveInstances && State->ActiveInstanceWorld != nullptr) {
 			const InstanceResidency &instances = State->ActiveInstanceWorld->Instances;
+			// Whether the surface of the last row looked at puts vertices elsewhere.
+			core::Name shader, shaderOwner;
+			bool authored = false;
 			for (uint32_t index = 0; index < opaque; ++index) {
 				const uint32_t draw = Prepared.SceneCount + index;
 				if (draw >= moved.size() || draw >= slot.InstanceIndices.size()) break;
@@ -89,13 +92,23 @@ namespace engine::render {
 				if (State->Bodies && State->Bodies->CarrierAt(draw) != nullptr) continue;
 				const uint32_t resident = slot.InstanceIndices[draw];
 				const MeshEntry *const mesh = State->SlotMesh[draw];
+				if (State->SlotShader[draw] != shader || State->SlotShaderOwner[draw] != shaderOwner) {
+					shader = State->SlotShader[draw];
+					shaderOwner = State->SlotShaderOwner[draw];
+					const auto variant =
+						State->ShaderVariants.find(Impl::ShaderVariantKey(shader, shaderOwner));
+					authored = shader.IsValid() && variant != State->ShaderVariants.end() &&
+							   variant->second.Velocity != nullptr;
+				}
+				const VertexValues values = authored ? State->VertexValuesOf(draw) : VertexValues{};
 				moved[draw] = view.Motion.Visit(
 					resident,
 					instances.KeyOf(resident),
 					instances.Row(resident),
 					resident < slot.SkinOffsets.size() ? slot.SkinOffsets[resident] : UINT32_MAX,
 					mesh != nullptr ? mesh->JointCount : 0,
-					slot.JointWords
+					slot.JointWords,
+					authored ? &values : nullptr
 				);
 				const LodDraw *const levels = moved[draw] != 0 ? State->LevelsAt(draw) : nullptr;
 				if (levels == nullptr) continue;
@@ -204,7 +217,7 @@ namespace engine::render {
 				State->BindPipeline(
 					pass,
 					temporal.Rows,
-					Impl::PipelineFamily::Other,
+					Impl::PipelineFamily::Velocity,
 					PackTargetFormats(target.Format, depth.Format)
 				);
 				State->BindInstanceBuffers(pass);

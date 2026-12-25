@@ -482,7 +482,7 @@ namespace engine::render {
 			// failed script keeps none of its stages.
 			ShaderCompilation result;
 			std::vector<uint32_t> gbuffer, bake;
-			std::array<std::vector<uint32_t>, 4> vertex;
+			std::array<std::vector<uint32_t>, VERTEX_STAGE_COUNT> vertex;
 			std::array<std::vector<uint32_t>, CONTENT_PROGRAM_COUNT - 1> content;
 			const auto take = [&](ShaderCompilation &compiled, std::vector<uint32_t> &words) {
 				if (result.Failed) return;

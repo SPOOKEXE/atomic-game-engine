@@ -43,6 +43,7 @@ namespace engine::render {
 		// Three words a table, where the rows start and where the joints do.
 		constexpr uint32_t HEADER_WORDS = 8;
 		constexpr uint32_t ROW_WORDS = sizeof(MotionRow) / sizeof(uint32_t);
+		constexpr uint32_t VALUE_WORDS = sizeof(VertexValues) / sizeof(uint32_t);
 		constexpr uint32_t DEFORMED = 0x80000000u;
 	}
 
@@ -122,6 +123,8 @@ namespace engine::render {
 		LevelRows.clear();
 		LevelSlots.clear();
 		Packed.clear();
+		std::swap(Values, ValuesBefore);
+		Values.clear();
 	}
 
 	bool RowMotion::Visit(
@@ -130,7 +133,8 @@ namespace engine::render {
 		const GpuInstance &row,
 		uint32_t skin,
 		uint32_t joints,
-		std::span<const uint32_t> pose
+		std::span<const uint32_t> pose,
+		const VertexValues *values
 	) {
 		if (slot >= Slots.size()) Slots.resize(slot + 1);
 		Held &held = Slots[slot];
@@ -141,13 +145,20 @@ namespace engine::render {
 							std::memcmp(&held.Rotation, &row.Rotation, sizeof(PackedRotation)) == 0;
 		held.Frame = Frame;
 		// Most rows of most frames end here, with nothing but the frame written.
-		if (known && placed && skin == UINT32_MAX && held.Skin == UINT32_MAX) return false;
+		if (known && placed && skin == UINT32_MAX && held.Skin == UINT32_MAX && values == nullptr &&
+			held.Values == MotionRow::NONE)
+			return false;
 		const Held before = held;
 		held.Key = key;
 		held.Position = row.Position;
 		held.Scale = row.Scale;
 		held.Rotation = row.Rotation;
 		held.Skin = skin;
+		held.Values = MotionRow::NONE;
+		if (values != nullptr) {
+			if (Values.empty() || Values.back() != *values) Values.push_back(*values);
+			held.Values = static_cast<uint32_t>(Values.size() - 1);
+		}
 		if (!known) return false;
 
 		MotionRow motion{
@@ -156,8 +167,9 @@ namespace engine::render {
 			.Scale = before.Scale,
 			.Deformed = MotionRow::NONE,
 			.Rotation = before.Rotation,
+			.Values = values != nullptr ? before.Values : MotionRow::NONE,
 		};
-		bool moved = !placed;
+		bool moved = !placed || motion.Values != MotionRow::NONE;
 		if (deformed) {
 			// The stage writes a part's vertices only while it bends, so any
 			// deformed part is taken to have changed shape.
@@ -204,6 +216,7 @@ namespace engine::render {
 			.Rotation = billboard
 							? level.Rotation
 							: PackRotation(before * (glm::conjugate(now) * UnpackRotation(level.Rotation))),
+			.Values = was.Values,
 		});
 		LevelSlots.push_back(at);
 	}
@@ -227,7 +240,15 @@ namespace engine::render {
 			const bool posed = std::any_of(Rows.begin(), Rows.end(), [](const MotionRow &row) {
 				return row.Joints != MotionRow::NONE;
 			});
-			Packed.assign(poseAt + (posed ? Pose.size() : 0), MotionRow::NONE);
+			const auto valuesAt = static_cast<uint32_t>(poseAt + (posed ? Pose.size() : 0));
+			bool authored = false;
+			for (std::vector<MotionRow> *const list : {&Rows, &LevelRows})
+				for (MotionRow &row : *list) {
+					if (row.Values == MotionRow::NONE) continue;
+					row.Values = valuesAt + row.Values * VALUE_WORDS;
+					authored = true;
+				}
+			Packed.assign(valuesAt + (authored ? ValuesBefore.size() * VALUE_WORDS : 0), MotionRow::NONE);
 			const std::array<uint32_t, HEADER_WORDS> header{
 				slots.First, slots.Count, HEADER_WORDS, levels.First, levels.Count, levelsAt, rowsAt, poseAt
 			};
@@ -244,6 +265,10 @@ namespace engine::render {
 					LevelRows.size() * sizeof(MotionRow)
 				);
 			if (posed) std::copy(Pose.begin(), Pose.end(), Packed.begin() + poseAt);
+			if (authored)
+				std::memcpy(
+					Packed.data() + valuesAt, ValuesBefore.data(), ValuesBefore.size() * sizeof(VertexValues)
+				);
 		}
 		Pose.assign(pose.begin(), pose.end());
 	}
@@ -298,6 +323,7 @@ namespace engine::render {
 	TemporalResources::~TemporalResources() {
 		for (const auto &view : Views)
 			if (view) ReleaseView(State.Device, *view);
+		State.Graphics.ReleaseShader(RowsFragment);
 		ReleaseImage(State.Device, Enlarged);
 		if (Transfer != nullptr) gpu::ReleaseTransferBuffer(State.Device, Transfer);
 		for (SDL_GPUComputePipeline *pipeline : {Hints, Accumulate})
@@ -432,6 +458,26 @@ namespace engine::render {
 	// The row pipelines take the opaque one's vertex layout and depth format. Their
 	// depth is pulled toward the eye a touch, so a surface passes the test against
 	// the depth the opaque pass wrote for it.
+	const SDL_GPUGraphicsPipelineCreateInfo *TemporalResources::RowsInfo() {
+		if (!RowsFragmentTried) {
+			RowsFragmentTried = true;
+			RowsFragment = State.LoadShader("velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+			SDL_GPUGraphicsPipelineCreateInfo &info = RowsDescription;
+			info = State.VariantOpaqueInfo;
+			info.fragment_shader = RowsFragment;
+			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+			SceneDepth::PullNearer(info.rasterizer_state);
+			info.depth_stencil_state.enable_depth_test = true;
+			info.depth_stencil_state.enable_depth_write = false;
+			info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
+			RowsTarget.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
+			info.target_info.color_target_descriptions = &RowsTarget;
+			info.target_info.num_color_targets = 1;
+		}
+		return RowsFragment != nullptr ? &RowsDescription : nullptr;
+	}
+
 	bool TemporalResources::EnsureVelocity(SDL_GPUTextureFormat target) {
 		if (!State.EnsureFullscreen(CameraVelocity, "velocity-camera.frag", 1, 1, std::array{target}))
 			return false;
@@ -439,21 +485,10 @@ namespace engine::render {
 		RowsTried = true;
 		SDL_GPUShader *vertex = State.LoadShader("velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 8);
 		SDL_GPUShader *packed = State.LoadShader("packed-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 8);
-		SDL_GPUShader *fragment = State.LoadShader("velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
-		if (vertex != nullptr && packed != nullptr && fragment != nullptr) {
-			SDL_GPUColorTargetDescription colour{};
-			colour.format = target;
-			SDL_GPUGraphicsPipelineCreateInfo info = State.VariantOpaqueInfo;
+		if (const auto *const rows = RowsInfo(); vertex != nullptr && packed != nullptr && rows != nullptr) {
+			RowsTarget.format = target;
+			SDL_GPUGraphicsPipelineCreateInfo info = *rows;
 			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			SceneDepth::PullNearer(info.rasterizer_state);
-			info.depth_stencil_state.enable_depth_test = true;
-			info.depth_stencil_state.enable_depth_write = false;
-			info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
-			info.target_info.color_target_descriptions = &colour;
-			info.target_info.num_color_targets = 1;
 			Rows = State.Graphics.Create(info);
 			info.vertex_shader = packed;
 			info.vertex_input_state = SDL_GPUVertexInputState{};
@@ -463,7 +498,6 @@ namespace engine::render {
 		}
 		State.Graphics.ReleaseShader(vertex);
 		State.Graphics.ReleaseShader(packed);
-		State.Graphics.ReleaseShader(fragment);
 		State.VelocityPipeline = Rows;
 		State.PackedVelocityPipeline = PackedRows;
 		return true;

@@ -2211,7 +2211,10 @@ TEST_CASE("a surface's Vertex moves what it draws and the shadow it casts", "[re
 		const auto gbuffer = compiler.Compile(assembled.GBuffer, render::ShaderStage::Fragment, name);
 		std::vector<std::vector<uint32_t>> vertex;
 		for (const auto &stage : assembled.Vertex) {
-			if (stage.empty()) continue;
+			if (stage.empty()) {
+				vertex.emplace_back();
+				continue;
+			}
 			auto compiled = compiler.Compile(stage, render::ShaderStage::Vertex, name);
 			INFO(compiled.Error);
 			REQUIRE_FALSE(compiled.Failed);

@@ -7,13 +7,19 @@
 #include "RendererState.hpp"
 #include "UpscaleFrame.hpp"
 #include "impostor/PartImpostors.hpp"
+#include "upscale/TemporalViews.hpp"
 
 #include <engine/render/bodies/GpuBodies.hpp>
+#include <engine/render/resources/MeshTable.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
+#include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <string>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.movingparts")
@@ -208,6 +214,171 @@ TEST_CASE("parts that move alike have one motion however they are drawn", "[rend
 	for (const glm::vec4 &pixel : still.Pixels)
 		worst = std::max({worst, std::abs(pixel.x), std::abs(pixel.y)});
 	CHECK(worst < 1e-4f);
+}
+
+TEST_CASE(
+	"a part bent by its own shader moves in the motion image as it is seen to", "[render][upscale][gpu]"
+) {
+	Stage stage(WIDTH, HEIGHT);
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("moving.level"), Panel({0.7f, -0.3f}, 2.0f, false)));
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("moving.skin"), Panel({0, 0}, 1.0f, true)));
+	const std::array<float, 12> corners{-0.5f, -0.5f, 0, 0.5f, -0.5f, 0, 0.5f, 0.5f, 0, -0.5f, 0.5f, 0};
+	const std::array<float, 12> normals{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1};
+	const std::array<float, 8> places{0, 1, 1, 1, 1, 0, 0, 0};
+	PackedMeshData packed;
+	packed.VertexCount = 4;
+	packed.Indices = {0, 1, 2, 0, 2, 3};
+	packed.Vertices.resize(128);
+	std::memcpy(packed.Vertices.data(), corners.data(), 48);
+	std::memcpy(packed.Vertices.data() + 48, normals.data(), 48);
+	std::memcpy(packed.Vertices.data() + 96, places.data(), 32);
+	packed.Streams[0] = PackedMeshStream{0, 48, 12, 3, PackedMeshFormat::Float32};
+	packed.Streams[1] = PackedMeshStream{48, 48, 12, 3, PackedMeshFormat::Float32};
+	packed.Streams[2] = PackedMeshStream{96, 32, 8, 2, PackedMeshFormat::Float32};
+	packed.Minimum = {-0.5f, -0.5f, 0.0f};
+	packed.Maximum = {0.5f, 0.5f, 0.0f};
+	REQUIRE(stage.Fixture.Render.AddPackedMesh(core::Name("moving.packed"), packed));
+
+	const auto install = [&](const char *name, const std::string &vertex) {
+		const ShaderAssembly assembled = AssembleShader(
+			name,
+			"#pragma parameter float shift = 0\nvoid Vertex(inout VertexInput v) { " + vertex +
+				" }\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n",
+			{}
+		);
+		INFO(name << ": " << assembled.Error);
+		REQUIRE(assembled.Error.empty());
+		ShaderCompiler compiler;
+		const auto words = [&](const std::string &text, ShaderStage stageOf) {
+			if (text.empty()) return std::vector<uint32_t>{};
+			ShaderCompilation compiled = compiler.Compile(text, stageOf, name);
+			INFO(compiled.Error);
+			REQUIRE_FALSE(compiled.Failed);
+			return std::move(compiled.SpirV);
+		};
+		std::vector<std::vector<uint32_t>> stages;
+		for (const std::string &text : assembled.Vertex)
+			stages.push_back(words(text, ShaderStage::Vertex));
+		REQUIRE(stage.Fixture.Render.AddMaterialShader(
+			core::Name(name),
+			words(assembled.Forward, ShaderStage::Fragment),
+			{},
+			words(assembled.GBuffer, ShaderStage::Fragment),
+			stages
+		));
+	};
+	install("moving.slid", "v.Position.x += shift;");
+	install("moving.turned", "MoveLocal(v, vec3(shift, 0.0, 0.0));");
+	install("moving.clocked", "v.Position.y += 0.2 * v.Time;");
+	install("moving.painted", "PassObjectSpace(v);");
+
+	enum Part : size_t { Backdrop, Still, Moving, Packed, Far, Skinned, Turning, Clocked, Painted, COUNT };
+	constexpr std::array<const char *, COUNT> NAMES{
+		"the backdrop",
+		"a part that stands still",
+		"a part that moves",
+		"a packed mesh",
+		"a part with levels, far",
+		"a skinned part",
+		"a part that turns with what bends it",
+		"a part bent by the clock",
+		"a part whose shader moves nothing"
+	};
+	stage.Add({0, 0, -9}, glm::quat(1, 0, 0, 0), {60, 40}, {0.5f, 0.5f, 0.5f});
+	for (size_t part = Still; part < COUNT; ++part) {
+		const size_t spot = part - 1;
+		scene::DrawInstance &row = stage.Add(
+			{float(spot % 4) * 3.0f - 4.5f, spot < 4 ? 1.6f : -1.6f, -AWAY},
+			glm::quat(1, 0, 0, 0),
+			{1.6f, 1.6f},
+			{0.9f, 0.3f, 0.2f}
+		);
+		row.Shader = core::Name(
+			part == Turning	  ? "moving.turned"
+			: part == Clocked ? "moving.clocked"
+			: part == Painted ? "moving.painted"
+							  : "moving.slid"
+		);
+		row.MaterialParameterMask = 1;
+	}
+	stage.Rows[Packed].Mesh = core::Name("moving.packed");
+	stage.Rows[Far].LodStrategyMode = scene::LodStrategy::Authored;
+	stage.Rows[Far].LodLevels = 2;
+	stage.Rows[Far].LodMeshes[0] = core::Name("moving.level");
+	for (int level = 0; level < 3; ++level)
+		stage.Rows[Far].LodMinimumDistances[level] = float(level + 1);
+	std::vector<core::CFrame> joints(1);
+	stage.Rows[Skinned].Mesh = core::Name("moving.skin");
+	stage.Rows[Skinned].SkinFirst = 0;
+	stage.Rows[Skinned].SkinCount = 1;
+	stage.View.JointFrames = joints;
+
+	stage.Use(UpscaledFrame("temporal", 1.0f) + ExportNode("velocity-export", "velocity"));
+	double seconds = 0.25;
+	stage.Fixture.Render.SetAnimationTime(seconds);
+	stage.Draw();
+	stage.Draw();
+
+	// Where the eye sees a part: its own frame, and what its shader adds to it.
+	const auto poseOf = [&](Part part) {
+		Pose pose{stage.Rows[part].Frame, stage.Rows[part].HalfExtent};
+		const float shift = stage.Rows[part].MaterialParameters[0];
+		if (part == Turning) {
+			const glm::vec3 along = pose.Frame.Rotation() * glm::vec3(shift, 0, 0);
+			pose.Frame.Position = pose.Frame.Position + core::Vector3{along.x, along.y, along.z};
+		} else if (part == Clocked) {
+			pose.Frame.Position.Y += 0.2f * float(seconds);
+		} else if (part != Painted) {
+			pose.Frame.Position.X += shift;
+		}
+		if (part == Skinned) pose.Joint = {joints[0].Position.X, joints[0].Position.Y, joints[0].Position.Z};
+		return pose;
+	};
+	const auto step = [&](const char *what, float shift, double passed) {
+		std::array<Pose, COUNT> before;
+		for (size_t part = 0; part < COUNT; ++part)
+			before[part] = poseOf(Part(part));
+		seconds += passed;
+		stage.Fixture.Render.SetAnimationTime(seconds);
+		for (size_t part = Still; part < COUNT; ++part)
+			stage.Rows[part].MaterialParameters[0] = shift * (part % 2 == 0 ? 1.0f : 0.5f);
+		stage.Rows[Moving].Frame.Position.Y += 0.1f;
+		stage.Rows[Skinned].Frame.Position.X -= 0.1f;
+		joints[0].Position.Y += 0.05f;
+		core::CFrame &turning = stage.Rows[Turning].Frame;
+		turning =
+			core::CFrame(turning.Position, glm::angleAxis(0.1f, glm::vec3(0, 0, 1)) * turning.Rotation());
+		const HdrImage motion = stage.Capture("velocity-export");
+		for (size_t part = Still; part < COUNT; ++part) {
+			const Pose now = poseOf(Part(part));
+			for (const glm::vec2 off : {glm::vec2(0, 0), {-0.35f, 0.3f}, {0.35f, -0.25f}}) {
+				const glm::vec2 at(now.Frame.Position.X + off.x, now.Frame.Position.Y + off.y);
+				const auto x = uint32_t((0.5f + at.x / (2 * AWAY * ASPECT)) * float(WIDTH));
+				const auto y = uint32_t((0.5f - at.y / (2 * AWAY)) * float(HEIGHT));
+				const glm::vec2 found = glm::vec2(motion.At(x, y)) * glm::vec2(float(WIDTH), float(HEIGHT));
+				const glm::vec2 expected = MotionAt(x, y, now, before[part]);
+				INFO(
+					what << ", " << NAMES[part] << ", pixel " << x << ", " << y << ": " << found.x << ", "
+						 << found.y << " pixels for " << expected.x << ", " << expected.y
+				);
+				CHECK(glm::length(found - expected) < 0.15f);
+			}
+		}
+	};
+	step("bending", 0.3f, 0.5);
+	step("bending further", 0.6f, 0.4);
+	step("bending back", -0.2f, 0.3);
+
+	// One whose shader leaves its vertices alone costs the motion image nothing.
+	RendererAccess::Impl &state = *RendererAccess::State(stage.Fixture.Render);
+	CHECK(state.Temporal->At(stage.View.Slot).Motion.Moved() == COUNT - 2);
+
+	// What reads the same as last frame has no motion.
+	stage.Draw();
+	const HdrImage still = stage.Capture("velocity-export");
+	CHECK(std::ranges::all_of(still.Pixels, [](const glm::vec4 &pixel) {
+		return std::max(std::abs(pixel.x), std::abs(pixel.y)) < 1e-4f;
+	}));
 }
 
 TEST_CASE("a device body has its own motion from its second frame on", "[render][upscale][bodies][gpu]") {

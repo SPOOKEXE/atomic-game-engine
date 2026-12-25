@@ -48,13 +48,15 @@ namespace {
 	}
 
 	// The inputs the renderer binds for a fragment that shades a surface, and for
-	// the four vertex stages a `Vertex` hook replaces.
+	// the vertex stages a `Vertex` hook replaces.
 	constexpr ShaderSlots SURFACE_SLOTS{.Samplers = 16, .StorageBuffers = 1, .Uniforms = 3};
-	constexpr std::array<ShaderSlots, 4> VERTEX_SLOTS{{
+	constexpr std::array<ShaderSlots, VERTEX_STAGE_COUNT> VERTEX_SLOTS{{
 		{.StorageBuffers = 6, .Uniforms = 2},
 		{.StorageBuffers = 5, .Uniforms = 3},
 		{.StorageBuffers = 6, .Uniforms = 2},
 		{.StorageBuffers = 5, .Uniforms = 3},
+		{.StorageBuffers = 8, .Uniforms = 2},
+		{.StorageBuffers = 8, .Uniforms = 3},
 	}};
 
 	// Every program the engine assembles has to pass the check a game's has to.
@@ -518,6 +520,8 @@ TEST_CASE("every surface shader the engine ships compiles for each stage it draw
 		CHECK(assembled.Surface);
 		Compiles(assembled);
 		for (size_t stage = 0; stage < assembled.Vertex.size(); ++stage) {
+			// The motion image draws one that moves nothing with the engine's own stage.
+			if (stage >= size_t(VertexStage::Velocity) && assembled.Vertex[stage].empty()) continue;
 			REQUIRE_FALSE(assembled.Vertex[stage].empty());
 			const auto compiled = compiler.Compile(assembled.Vertex[stage], ShaderStage::Vertex, file.Name());
 			INFO(compiled.Error);
@@ -588,6 +592,22 @@ TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shad
 		INFO(compiled.Error);
 		CHECK_FALSE(compiled.Failed);
 	}
+	// One that leaves the vertices where they are needs no motion of its own.
+	const auto placing = [](const std::string &body) {
+		const auto one = AssembleShader(
+			"placing",
+			"void Vertex(inout VertexInput v) { " + body +
+				"\n}\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n",
+			{}
+		);
+		REQUIRE_FALSE(one.Vertex[size_t(VertexStage::PackedShadow)].empty());
+		const bool moves = !one.Vertex[size_t(VertexStage::Velocity)].empty();
+		CHECK(moves == !one.Vertex[size_t(VertexStage::PackedVelocity)].empty());
+		return moves;
+	};
+	CHECK(placing("Inflate(v, 0.1);"));
+	CHECK(placing("MoveLocal(v, vec3(1.0));"));
+	CHECK_FALSE(placing("PassObjectSpace(v); // not its Position"));
 	// The fragment stages are untouched by it.
 	Compiles(assembled);
 	// A mistake in Vertex names the author's line.

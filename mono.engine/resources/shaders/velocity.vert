@@ -26,15 +26,21 @@ void main() {
 	vec3 meshPosition = inPosition;
 	vec3 meshNormal = inNormal;
 	vec4 channels[4];
+#ifdef AUTHORED_VERTEX
+	LoadEditableAttributes(uint(gl_VertexIndex), channels);
+#endif
 	bool deformed = false;
 	if (InstanceDeformed(InstanceSkinWord()))
 		deformed = LoadDeformedVertex(uint(gl_VertexIndex), meshPosition, meshNormal, channels);
 	if (!deformed) ApplySkin(inJoints, inWeights, meshPosition, meshNormal);
 	vec3 position = InstancePosition(instance), before = position;
-	vec3 offset = InstanceVertexOffset(InstanceRotation(instance), InstanceScale(instance), meshPosition);
+	vec4 rotation = InstanceRotation(instance);
+	vec3 scale = InstanceScale(instance);
+	vec3 offset = InstanceVertexOffset(rotation, scale, meshPosition);
 	vec3 offsetBefore = offset;
 	PreviousRow previous;
-	if (LoadPreviousRow(InstanceSlot(), instance.Labels.w, previous)) {
+	bool known = LoadPreviousRow(InstanceSlot(), instance.Labels.w, previous);
+	if (known) {
 		vec3 was = inPosition;
 		if (deformed) {
 			// A shape the stage has no last frame of only moved with its row.
@@ -45,12 +51,26 @@ void main() {
 		before = previous.Position;
 		offsetBefore = InstanceVertexOffset(previous.Rotation, previous.Scale, was);
 	}
+	outTexCoord = inTexCoord;
+#ifdef AUTHORED_VERTEX
+	// The colour pass's displacement, now and with what it read last frame. Last
+	// frame's normal is this one's, turned as the row was.
+	vec2 uvBefore = outTexCoord;
+	ReadVertexParameters();
+	offset = AuthoredOffset(position, rotation, offset, InstanceWorldNormal(rotation, scale, meshNormal), outTexCoord, channels);
+	if (known) {
+		LoadPreviousValues(previous);
+		vec3 normal = InstanceWorldNormal(previous.Rotation, previous.Scale, meshNormal);
+		offsetBefore = AuthoredOffset(before, previous.Rotation, offsetBefore, normal, uvBefore, channels);
+	} else {
+		offsetBefore = offset;
+	}
+#endif
 	outCurrent =
 		ClipOfSeen(motion.Current, motion.CurrentAnchor, SeenFrom(motion.CurrentAnchor, position, offset));
 	outPrevious = ClipOfSeen(
 		motion.Previous, motion.PreviousAnchor, SeenFrom(motion.PreviousAnchor, before, offsetBefore)
 	);
-	outTexCoord = inTexCoord;
 	outAppearance = InstanceAppearance(instance);
 	outInstanceAlpha = InstanceColour(instance).a;
 	gl_Position = ClipOfSeen(motion.Drawn, motion.DrawnAnchor, SeenFrom(motion.DrawnAnchor, position, offset));

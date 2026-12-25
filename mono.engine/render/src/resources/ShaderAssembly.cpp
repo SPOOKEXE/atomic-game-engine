@@ -190,6 +190,19 @@ namespace engine::render {
 			return out;
 		}
 
+		// Whether an authored `Vertex` may put a vertex elsewhere. It reaches no function
+		// but the engine's, so a name in its own text says it.
+		bool PlacesVertices(std::string_view hook) {
+			for (const std::string_view name : {"Position", "MoveLocal", "Inflate"})
+				for (size_t at = hook.find(name); at != std::string_view::npos;
+					 at = hook.find(name, at + 1)) {
+					const size_t end = at + name.size();
+					if ((at == 0 || !IsWord(hook[at - 1])) && (end == hook.size() || !IsWord(hook[end])))
+						return true;
+				}
+			return false;
+		}
+
 		struct Expansion {
 			const ShaderModuleResolver &Modules;
 			bool Surface = false;
@@ -463,8 +476,9 @@ namespace engine::render {
 			if (at != std::string::npos)
 				for (size_t index = at; index < at + body.size(); ++index)
 					if (expansion.Out[index] != '\n') expansion.Out[index] = ' ';
-			// Parameters only: a vertex stage samples no material texture.
-			std::string values;
+			// Parameters only: a vertex stage samples no material texture. A motion stage
+			// takes them twice, so there they are declared apart from being read.
+			std::string values, names, reads;
 			for (const scene::MaterialParameter &parameter : layout.Parameters) {
 				const size_t at = declared.find(" " + parameter.Name + " = (int(lighting.ParameterState");
 				const size_t start = declared.rfind('\n', at);
@@ -473,21 +487,32 @@ namespace engine::render {
 					start == std::string::npos ? 0 : start + 1,
 					end - (start == std::string::npos ? 0 : start + 1) + 1
 				);
+				const std::string_view line = std::string_view(declared).substr(at, end - at);
+				names += declared.substr(start == std::string::npos ? 0 : start + 1, at - start - 1) + " " +
+						 parameter.Name + ";\n";
+				reads += "	" + std::string(Trim(line)) + "\n";
 			}
-			const std::array<std::pair<std::string_view, int>, 4> stages{{
+			const bool places = PlacesVertices(WithoutComments(vertex));
+			const std::array<std::pair<std::string_view, int>, VERTEX_STAGE_COUNT> stages{{
 				{OPAQUE_VERTEX_GLSL, 1},
 				{PACKED_OPAQUE_VERTEX_GLSL, 2},
 				{SHADOW_VERTEX_GLSL, 1},
 				{PACKED_SHADOW_VERTEX_GLSL, 2},
+				{VELOCITY_VERTEX_GLSL, 1},
+				{PACKED_VELOCITY_VERTEX_GLSL, 2},
 			}};
 			for (size_t index = 0; index < stages.size(); ++index) {
+				const bool motion = index >= size_t(VertexStage::Velocity);
+				if (motion && !places) break;
 				std::string text = "#version 450\n#extension GL_GOOGLE_cpp_style_line_directive : require\n";
+				if (motion) text += "#define VERTEX_MOTION\n";
 				text += "#define AUTHORED_VERTEX\n#define VERTEX_VALUES_BINDING " +
 						std::to_string(stages[index].second) + "\n#line 1 \"engine/vertex\"\n";
 				text += ENGINE_VERTEX_GLSL;
 				text += '\n';
-				text += values;
+				text += motion ? names : values;
 				text += vertex;
+				if (motion) text += "void ReadVertexParameters() {\n" + reads + "}\n";
 				text += "#line 1 \"engine/vertex-main\"\n";
 				text += VertexBody(stages[index].first);
 				result.Vertex[index] = std::move(text);

@@ -192,6 +192,7 @@ TEST_CASE("only rows that changed since the last frame are motion", "[render][up
 	row.Scale = {1, 1, 1};
 	std::vector<uint32_t> pose(size_t(GPU_JOINT_WORDS) * 4, 7);
 	constexpr uint32_t NONE = MotionRow::NONE;
+	constexpr size_t ROW = sizeof(MotionRow) / sizeof(uint32_t);
 	RowMotion motion;
 
 	motion.Begin(false);
@@ -218,7 +219,7 @@ TEST_CASE("only rows that changed since the last frame are motion", "[render][up
 	motion.End(bent);
 	CHECK(motion.Moved() == 2);
 	const std::span<const uint32_t> words = motion.Words();
-	REQUIRE(words.size() == 8 + 5 + 2 * 12 + pose.size());
+	REQUIRE(words.size() == 8 + 5 + 2 * ROW + pose.size());
 	CHECK(words[0] == 5);
 	CHECK(words[1] == 5);
 	CHECK(words[2] == 8);
@@ -228,7 +229,7 @@ TEST_CASE("only rows that changed since the last frame are motion", "[render][up
 	CHECK(words[12] == 1);
 	const auto rowAt = [](std::span<const uint32_t> packed, uint32_t row) {
 		MotionRow kept;
-		std::memcpy(static_cast<void *>(&kept), &packed[packed[6] + row * 12], sizeof(kept));
+		std::memcpy(static_cast<void *>(&kept), &packed[packed[6] + row * ROW], sizeof(kept));
 		return kept;
 	};
 	MotionRow kept = rowAt(words, 0);
@@ -271,6 +272,33 @@ TEST_CASE("only rows that changed since the last frame are motion", "[render][up
 	motion.End(bent);
 	kept = rowAt(motion.Words(), 0);
 	CHECK(kept.Deformed == 3);
+
+	// A row whose surface has a `Vertex` of its own always counts from its second frame
+	// on, with what that read last frame behind the joints. Two alike share it.
+	VertexValues read;
+	read.View.x = 1.0f;
+	const auto visitBoth = [&](const VertexValues *values, bool keep = true) {
+		motion.Begin(keep);
+		const bool one = motion.Visit(5, first, row, NONE, 0, pose, values);
+		const bool other = motion.Visit(9, second, row, NONE, 0, pose, values);
+		CHECK(one == other);
+		motion.End(pose);
+		return one;
+	};
+	CHECK_FALSE(visitBoth(&read, false));
+	read.View.x = 2.0f;
+	read.Parameters[3].w = 5.0f;
+	CHECK(visitBoth(&read));
+	kept = rowAt(motion.Words(), 1);
+	CHECK(kept.Values == rowAt(motion.Words(), 0).Values);
+	REQUIRE(motion.Words().size() == kept.Values + sizeof(VertexValues) / sizeof(uint32_t));
+	VertexValues before;
+	std::memcpy(static_cast<void *>(&before), &motion.Words()[kept.Values], sizeof(before));
+	CHECK(before.View.x == 1.0f);
+	CHECK(before.Parameters[3].w == 0.0f);
+	// Without one it stands still again.
+	CHECK_FALSE(visitBoth(nullptr));
+	CHECK_FALSE(visitBoth(nullptr));
 
 	// A frame that keeps nothing compares with nothing.
 	motion.Begin(false);
@@ -320,7 +348,11 @@ TEST_CASE("a level of a part was where the part's own frame had it", "[render][u
 		MotionRow kept;
 		const uint32_t index = words[words[table + 2] + slot - words[table]];
 		REQUIRE(index != NONE);
-		std::memcpy(static_cast<void *>(&kept), &words[words[6] + index * 12], sizeof(kept));
+		std::memcpy(
+			static_cast<void *>(&kept),
+			&words[words[6] + index * (sizeof(MotionRow) / sizeof(uint32_t))],
+			sizeof(kept)
+		);
 		return kept;
 	};
 	constexpr auto LEVELS = static_cast<uint32_t>(MotionTable::LevelPlan);

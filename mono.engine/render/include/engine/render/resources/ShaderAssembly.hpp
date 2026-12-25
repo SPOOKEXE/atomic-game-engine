@@ -19,7 +19,7 @@
 //   engine/brdf      lobes for a Light function (always present in a surface)
 //   engine/vertex    VertexInput for an optional `void Vertex(inout VertexInput v)`,
 //                    which runs after skinning in world space in every pass the
-//                    surface draws through, shadows included
+//                    surface draws through, shadows and the motion image included
 //   engine/look      noise, tiles, shells and sprites in the part's own space, for
 //                    a script whose Vertex calls `PassObjectSpace`
 //   engine/ground    GroundMaterial: ground of up to four materials at a point, read from two
@@ -77,7 +77,16 @@ namespace engine::render {
 	}
 
 	// The engine vertex stages a surface's `Vertex` hook is placed in.
-	enum class VertexStage : uint8_t { Opaque, PackedOpaque, Shadow, PackedShadow };
+	// `Velocity` draws where a surface is and was, for the motion image.
+	enum class VertexStage : uint8_t {
+		Opaque,
+		PackedOpaque,
+		Shadow,
+		PackedShadow,
+		Velocity,
+		PackedVelocity,
+	};
+	inline constexpr size_t VERTEX_STAGE_COUNT = 6;
 
 	// What assembly produced.
 	struct ShaderAssembly {
@@ -93,8 +102,9 @@ namespace engine::render {
 		// Whether it declared a Pass, which is drawn over the lit image.
 		bool Pass = false;
 		// A surface's `void Vertex(inout VertexInput v)` inside each engine vertex
-		// stage it draws through, in `VertexStage` order; empty without one.
-		std::array<std::string, 4> Vertex;
+		// stage it draws through, in `VertexStage` order; empty without one. The motion
+		// stages are empty as well for one that leaves `Position` alone.
+		std::array<std::string, VERTEX_STAGE_COUNT> Vertex;
 		// Whether the pass is `void Compute(PassInput i, ivec2 pixel)`, compiled
 		// for the compute stage.
 		bool Compute = false;

@@ -1596,6 +1596,10 @@ namespace engine::render {
 			bool Moves = false;
 			TargetPipeline Shadow;
 			TargetPipeline PackedShadow;
+			// The motion image's, of a hook that puts vertices elsewhere; see
+			// `VertexStage`.
+			TargetPipeline Velocity;
+			TargetPipeline PackedVelocity;
 			bool Deformed() const {
 				return Moves;
 			}
@@ -1606,7 +1610,7 @@ namespace engine::render {
 				return HdrOpaque != nullptr && GBuffer == nullptr;
 			}
 			// Every pipeline the variant may hold, some of them null.
-			std::array<TargetPipeline *, 12> Pipelines() {
+			std::array<TargetPipeline *, 14> Pipelines() {
 				return {
 					&Opaque,
 					&Transparent,
@@ -1619,7 +1623,9 @@ namespace engine::render {
 					&GBuffer,
 					&PackedGBuffer,
 					&Shadow,
-					&PackedShadow
+					&PackedShadow,
+					&Velocity,
+					&PackedVelocity
 				};
 			}
 		};
@@ -1751,6 +1757,8 @@ namespace engine::render {
 			Transparent,
 			HdrOpaque,
 			HdrTransparent,
+			// The motion image: the engine's pipeline, or a deforming surface's own.
+			Velocity,
 		};
 
 		PipelineFamily ActiveFamily = PipelineFamily::Other;
@@ -2035,6 +2043,8 @@ namespace engine::render {
 		std::vector<core::Name> SlotMaterialTexture0;
 		std::vector<core::Name> SlotMaterialTexture1;
 		std::vector<MaterialValues> SlotMaterialValues;
+		// What the `Vertex` of a slot's surface reads this frame.
+		VertexValues VertexValuesOf(uint32_t slot) const;
 		std::vector<scene::SurfaceResampleMode> SlotResample;
 		// Whether a shadow run needs per-material alpha state.
 		std::vector<uint8_t> SlotShadowDetail;

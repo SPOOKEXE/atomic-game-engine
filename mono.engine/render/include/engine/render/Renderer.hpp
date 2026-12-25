@@ -830,7 +830,8 @@ namespace engine::render {
 		// Identical owner, name and words reuse the pipeline without a frame wait or invalidation.
 		// @param gbuffer The same surface for the G-buffer pass, or empty.
 		// @param vertex  The surface's `Vertex` hook in each engine vertex stage,
-		//                in `VertexStage` order, or empty for the engine's own.
+		//                in `VertexStage` order, or empty for the engine's own. The
+		//                motion stages may be empty words; see `ShaderAssembly::Vertex`.
 		bool AddShader(
 			const core::Name &name,
 			std::span<const uint32_t> spirv,

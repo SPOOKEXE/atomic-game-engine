@@ -10,6 +10,7 @@
 //
 // @tier L12 · client
 
+#include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "SceneDepth.hpp"
 #include "foliage/FoliageDevice.hpp"
@@ -86,10 +87,13 @@ namespace engine::render {
 		// Its record in last frame's deformed vertices, or `NONE`.
 		uint32_t Deformed = NONE;
 		PackedRotation Rotation;
+		// What its surface's own `Vertex` read last frame, or `NONE`: one of the values
+		// `RowMotion` kept, and in its words the word they start at.
+		uint32_t Values = NONE;
 
 		static constexpr uint32_t NONE = UINT32_MAX;
 	};
-	static_assert(sizeof(MotionRow) == 48, "twelve words a row in motion-rows.glsl");
+	static_assert(sizeof(MotionRow) == 52, "thirteen words a row in motion-rows.glsl");
 
 	// Which of a motion buffer's two tables a draw looks its rows up in: the one of
 	// the slots `InstanceSlot` gives it. The first word of the table's header.
@@ -129,6 +133,9 @@ namespace engine::render {
 		// @param skin      Its skin word; see `InstanceSkinWord` in instance.glsl.
 		// @param joints    How many joints it poses, 0 for none.
 		// @param pose      This frame's joint words.
+		// @param values    What the `Vertex` of its surface reads this frame, or null
+		//                  for one that leaves the vertices where they are. It may do
+		//                  anything with the clock, so a row with one always moves.
 		// @return Whether it moved.
 		bool Visit(
 			uint32_t slot,
@@ -136,7 +143,8 @@ namespace engine::render {
 			const GpuInstance &row,
 			uint32_t skin,
 			uint32_t joints,
-			std::span<const uint32_t> pose
+			std::span<const uint32_t> pose,
+			const VertexValues *values = nullptr
 		);
 
 		// Gives a level of the row `Visit` just said has moved the same motion. A
@@ -155,8 +163,8 @@ namespace engine::render {
 		void End(std::span<const uint32_t> pose);
 
 		// The motion buffer: a header, a row index for each resident slot, one for
-		// each row of the level plan, the rows and last frame's joints. Empty when
-		// nothing moved.
+		// each row of the level plan, the rows, last frame's joints and what the
+		// authored `Vertex` of the rows read. Empty when nothing moved.
 		std::span<const uint32_t> Words() const {
 			return Packed;
 		}
@@ -177,6 +185,8 @@ namespace engine::render {
 			glm::vec3 Scale{1.0f};
 			PackedRotation Rotation;
 			uint32_t Skin = UINT32_MAX;
+			// Its place in `Values`, or `MotionRow::NONE`.
+			uint32_t Values = MotionRow::NONE;
 		};
 		std::vector<Held> Slots;
 		std::vector<MotionRow> Rows;
@@ -186,6 +196,9 @@ namespace engine::render {
 		std::vector<uint32_t> LevelSlots;
 		std::vector<MotionRow> LevelRows;
 		std::vector<uint32_t> Pose;
+		// What the `Vertex` of this frame's rows reads and of last frame's read. Rows
+		// that follow each other with the same share one.
+		std::vector<VertexValues> Values, ValuesBefore;
 		std::vector<uint32_t> Packed;
 		uint64_t Frame = 1;
 		bool Compare = false;
@@ -331,6 +344,9 @@ namespace engine::render {
 
 		// The pipelines, each built when a frame first needs it.
 		bool EnsureVelocity(SDL_GPUTextureFormat target);
+		// What the pipelines that draw moved rows are made from, a surface's own with
+		// them. Valid while this lives; null when its fragment stage does not load.
+		const SDL_GPUGraphicsPipelineCreateInfo *RowsInfo();
 		bool EnsureUpscale();
 		bool EnsureFsr2();
 
@@ -350,5 +366,9 @@ namespace engine::render {
 		std::vector<std::unique_ptr<TemporalView>> Views;
 		SDL_GPUTransferBuffer *Transfer = nullptr;
 		uint32_t TransferCapacity = 0;
+		SDL_GPUShader *RowsFragment = nullptr;
+		SDL_GPUColorTargetDescription RowsTarget{};
+		SDL_GPUGraphicsPipelineCreateInfo RowsDescription{};
+		bool RowsFragmentTried = false;
 	};
 }

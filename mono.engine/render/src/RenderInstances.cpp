@@ -97,6 +97,15 @@ namespace engine::render {
 		encoder.VertexStorage(0, storage, 6);
 	}
 
+	VertexValues Renderer::Impl::VertexValuesOf(uint32_t slot) const {
+		VertexValues values;
+		const MaterialValues &material = SlotMaterialValues[slot];
+		std::memcpy(values.Parameters, material.Values, sizeof(material.Values));
+		values.ParameterState.x = static_cast<float>(material.Mask);
+		values.View.x = static_cast<float>(std::fmod(AnimationSeconds, 1000.0));
+		return values;
+	}
+
 	uint32_t Renderer::Impl::DrawSlots(
 		SDL_GPUCommandBuffer *command,
 		SDL_GPURenderPass *pass,
@@ -356,16 +365,7 @@ namespace engine::render {
 				shadowUniformsDirty = false;
 			}
 			if (vertexValuesSlot >= 0) {
-				// What `engine/vertex` reads: the material's values and the clock.
-				struct VertexValues {
-					glm::vec4 Parameters[4];
-					glm::vec4 ParameterState;
-					glm::vec4 View;
-				} values{};
-				const auto &material = SlotMaterialValues[slot];
-				std::memcpy(values.Parameters, material.Values, sizeof(material.Values));
-				values.ParameterState.x = static_cast<float>(material.Mask);
-				values.View.x = static_cast<float>(std::fmod(AnimationSeconds, 1000.0));
+				const VertexValues values = VertexValuesOf(slot);
 				encoder.VertexUniform(static_cast<uint32_t>(vertexValuesSlot), &values, sizeof(values));
 			}
 			const core::Name &texture = names.Colour;

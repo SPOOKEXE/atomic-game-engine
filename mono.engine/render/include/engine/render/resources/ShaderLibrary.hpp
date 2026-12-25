@@ -48,6 +48,7 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 
 #include <array>
@@ -84,8 +85,8 @@ namespace engine::render {
 		std::vector<uint32_t> GBufferSpirV;
 
 		// A surface's `Vertex` hook in each engine vertex stage, in
-		// `VertexStage` order; all empty without one.
-		std::array<std::vector<uint32_t>, 4> VertexSpirV;
+		// `VertexStage` order; empty where `ShaderAssembly::Vertex` is.
+		std::array<std::vector<uint32_t>, VERTEX_STAGE_COUNT> VertexSpirV;
 
 		// A `bake/` surface written into UV space; see `ShaderAssembly::Bake`.
 		std::vector<uint32_t> BakeSpirV;
