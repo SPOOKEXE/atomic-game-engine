@@ -218,10 +218,12 @@ void main() {
 		// What is behind, unbent first to know how far the bend may go.
 		float straight = SceneDepthAt(uv);
 		float behind = max(straight - axial, 0.0);
-		// A wave bends the bed as a whole. A ripple shifts it by a quarter of its slope and the
-		// depth, no further, or what is behind it would be torn into teeth.
+		// A wave bends the bed as a whole. A ripple shifts it as light bends, by a quarter of its
+		// slope and the water behind it, but by no more than a hand of water would: a ripple is
+		// that short, and shifted further than its length the bed is torn into teeth. 0.18 is
+		// that quarter for a view 70 degrees high. A longer lens gets too little bend, not too much.
 		float bends = 0.12 * min(behind, 2.0) / (1.0 + WaterAway(axial) * 0.12);
-		float shifts = min(bends, 0.18 * behind / max(WaterAway(axial), 0.5));
+		float shifts = min(bends, 0.18 * min(behind, 0.25) / max(WaterAway(axial), 0.5));
 		vec2 bend = (waveNormal.xz * bends + (normal.xz - waveNormal.xz) * shifts) * body.Row.Look.x;
 		vec2 seen = clamp(uv + bend, vec2(0.001), vec2(0.999));
 		float solid = SceneDepthAt(seen);
