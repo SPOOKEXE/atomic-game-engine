@@ -113,6 +113,10 @@ for the water lies where the ground was cut. Rain and floating parts do not rais
 water of a `Simulated` box runs off into it. When a frame meets new rivers it does not stop for them: they fill some
 frames later. `Rectangle`, `Ellipse` and `River` bodies of your own work beside it.
 
+The ground cuts such a bed with one cross-section all along, so the edge of the water would be a drawn line. Up to 60 m from
+the eye its rim winds a little, as if stones and mud lay there, and foam thins out before it. It only draws back from the
+bank, never over it, and changes nothing about what floats.
+
 ## What floats
 
 Every moving part floats or sinks by its density and shape. The water pushes a welded assembly as one body, so a keel is

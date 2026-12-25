@@ -277,6 +277,23 @@ void main() {
 			shoreDepth = WaterOverBed(
 				WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, straight)
 			);
+		// The bed of a river that `Terrain` dug has the same section all along. Stones and mud
+		// lie on it, and the rim of the water winds between them: in bends of some metres, with
+		// smaller ones on them. They go by the way along the river, which stays the same when the
+		// world's zero moves. Foam thins out before it gets there. A fall keeps its own edge.
+		float foamy = 1.0;
+		float near = (1.0 - smoothstep(40.0, 60.0, distance_)) * (1.0 - sheet.Share);
+		if (river && inWidth > 0.0 && near > 0.0) {
+			float side = min(abs(inChannel.y) * 2.0 / inWidth, 1.0);
+			float deep = inWater.y / max(1.0 - side * side, 0.05);
+			float lies = 0.62 * LookNoise(vec3(inChannel.xy * 0.17, 3.0)) +
+						 0.28 * LookNoise(vec3(inChannel.xy * 0.55, 7.0)) +
+						 0.1 * LookNoise(vec3(inChannel.xy * 2.6, 11.0));
+			// Past its last edge the sight goes on to lower ground, which is not under this water.
+			shoreDepth = min(shoreDepth, inWater.y);
+			shoreDepth -= near * min(0.25, 0.5 * deep) * smoothstep(0.25, 0.75, lies) * smoothstep(0.5, 0.8, side);
+			foamy = mix(1.0, smoothstep(0.1, 0.8, shoreDepth / clamp(0.5 * deep, 0.02, 0.2)), near);
+		}
 		// A film of water ends in no line. Far off the bed is not known that well, and the
 		// film is under a pixel wide.
 		float film = int(body.Row.Extent.w) == WATER_CELLS ? FLOOD_FILM : FILM;
@@ -284,6 +301,7 @@ void main() {
 			max(smoothstep(20.0, 60.0, WaterAway(distance_)), max(sheet.Share, sheet.Bent)));
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			WaterLeft(over, inRest), footprint, shoreDepth, sunlight, toSun);
+		foam.a *= foamy;
 		colour = mix(colour, foam.rgb, foam.a);
 		pictured *= 1.0 - foam.a;
 		clear *= 1.0 - foam.a;
