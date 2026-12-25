@@ -3,13 +3,15 @@
 // and the one in a mirror's or a portal's picture both take these from here.
 //
 // Before this, declare the uniform blocks `view`, `body`, `waves` and `wakes`, and the
-// samplers `environmentImage` and `shadowImage`.
+// samplers `environmentImage`, `shadowImage`, `shoreNow` and `shoreLast`.
 
 #ifndef WATER_LIGHTING_GLSL
 #define WATER_LIGHTING_GLSL
 
 #include "engine-noise.glsl"
 #include "fog.glsl"
+#include "rain-common.glsl"
+#include "water-lace.glsl"
 #include "directional-shadow.glsl"
 
 #include "water-shape.glsl"
@@ -22,7 +24,8 @@ const float WAKE_SLOPE = 0.3535534;
 
 // The slopes of waves too short for the pixel, squared and summed over X and Z: what
 // `WaterWaves` leaves out of the normal, a highlight has to be spread by instead.
-float WaterLostSlope(int count, float fade, vec4 grain) {
+float WaterLostSlope(WaterShoreSurface over, int count, float fade, vec4 grain) {
+	if (over.IsShore) return over.Lost;
 	float lost = 0.0;
 	for (int index = 0; index < count; index++) {
 		vec4 shape = waves.Row[index].Shape;
@@ -100,6 +103,20 @@ float Carried(vec2 place, vec2 flow, float scale) {
 	return total;
 }
 
+// The same along a channel, drawn out by the current. `channel` as `WaterChannel` has it.
+float CarriedDown(vec3 channel, float speed) {
+	float total = 0.0;
+	for (int layer = 0; layer < 2; layer++) {
+		float age = fract(view.Row.Eye.w * 0.375 + 0.5 * float(layer));
+		vec2 at = vec2(channel.y * 4.5, (channel.x - speed * (age - 0.5) * 2.6666667) * 0.5);
+		uint salt = 210u + uint(layer) * 2u;
+		float grain = StrandNoise(at, CHANNEL_TURN * 0.5, salt).x * 0.6 +
+					  StrandNoise(at * vec2(2.7, 3.0), CHANNEL_TURN * 1.5, salt + 1u).y * 0.4;
+		total += grain * (1.0 - abs(2.0 * age - 1.0));
+	}
+	return total;
+}
+
 // White where `cover`, 0 to 1, says foam should be, broken up by `grain`.
 float FoamOver(float cover, float grain) {
 	return smoothstep(1.0 - cover, 1.35 - cover, grain + 0.18) * smoothstep(0.0, 0.12, cover);
@@ -137,32 +154,128 @@ float WakeCover(vec2 place) {
 	return cover;
 }
 
+// Water in the air, where a river goes over an edge.
+struct WaterSheet {
+	// How much of the surface here is that, 0 none to 1.
+	float Share;
+	// The same for water that bends over the lip of a fall.
+	float Bent;
+	// Metres of water from its front to its back.
+	float Thickness;
+	// Drawn out down the fall and falling with it, 0 to 1.
+	float Strands;
+	// How white it has become, 0 clear to 1.
+	float White;
+	// How much of the view behind it is covered.
+	float Cover;
+};
+
+// @param channel The fall's place in its river, as `water-surface.vert` hands it over.
+// @param depth Metres of water in the river there.
+WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth) {
+	WaterSheet sheet = WaterSheet(0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+	if (int(body.Row.Extent.w) != WATER_RIVER) return sheet;
+	sheet.Share = 1.0 - smoothstep(0.35, 0.75, normal.y);
+	// Over the lip it bends down as clear as it came, before it is a sheet.
+	sheet.Bent = channel.z > 0.0 ? 1.0 - smoothstep(0.75, 0.98, normal.y) : 0.0;
+	if (max(sheet.Share, sheet.Bent) <= 0.0) return sheet;
+	float speed = length(flow.xyz), fallen = max(channel.z, 0.0);
+	float falling = sqrt(speed * speed + 19.62 * fallen);
+	// What goes over the edge in a second, for each metre of it.
+	float over = max(speed * depth, 1e-3);
+	sheet.Thickness = over / max(falling, 0.1);
+	// Every drop leaves the lip at one moment and falls for so many seconds, so the
+	// pattern is drawn out as the water gains speed. The rates come out even when the
+	// clock wraps.
+	float left = view.Row.Eye.w - (falling - speed) / 9.81;
+	sheet.Strands = StrandNoise(vec2(channel.y * 2.3, left * 3.0), 3072.0, 200u).x * 0.55 +
+					StrandNoise(vec2(channel.y * 7.1, left * 7.0), 7168.0, 201u).y * 0.45;
+	// A sheet has broken up after 6 q^0.32 metres (Horeni 1956, measured up to a
+	// quarter of a cubic metre a second for each metre, as Castillo and Carrillo cite it).
+	float torn = fallen / (6.0 * pow(over, 0.32));
+	sheet.White = smoothstep(0.08, 0.6, torn + (sheet.Strands - 0.5) * 0.3);
+	float gap = 0.62 * smoothstep(0.3, 1.5, torn);
+	sheet.Cover = mix(1.0, smoothstep(gap - 0.14, gap + 0.14, sheet.Strands + 0.02), sheet.Share);
+	return sheet;
+}
+
+// Whether the eye is in the water and sees its surface from inside. A river may also hang
+// over an eye that stands in the air under its lip or behind its fall. That sees the other
+// side of it, and `normal` is turned to the eye.
+//
+// @param depth Metres of water there.
+bool WaterFromInside(inout vec3 normal, vec3 eye, vec3 world, float depth, WaterSheet sheet) {
+	if (dot(normal, eye) >= 0.0) return false;
+	float over = world.y - view.Row.Eye.y;
+	if (int(body.Row.Extent.w) != WATER_RIVER || (sheet.Share <= 0.5 && over < 4.0 * depth + 1.0))
+		return over > -0.02;
+	normal = -normal;
+	return false;
+}
+
+// Metres of water over the bed that still foam at the shore. Water washes up no
+// further than its waves are high and its current can climb, so a still pond and
+// the bank of a creek stay clear while a rock in a race does not.
+float WashedMetres(vec2 flow) {
+	return min(body.Row.Foam.a, body.Row.Wind.z + dot(flow, flow) / 19.62);
+}
+
 // How white the water is, in `a`, and the colour of that white: where the bed is close,
 // where crests crowd, where it runs steep, and round what moves in it.
 //
 // @param share The wave share there.
 // @param flow The current, and white water.
+// @param channel The place in a river, as `water-surface.vert` hands it over.
+// @param sheet The fall there.
+// @param over The waves there.
+// @param left The foam waves have left there, 0 to 1, and the place of its pattern.
 // @param shoreDepth Metres straight down to the bed.
 vec4 WaterFoam(
-	vec3 world, float share, vec4 flow, vec3 waveNormal, float crowding, float shoreDepth, vec3 sunlight,
-	vec3 toSun
+	vec3 world, float share, vec4 flow, vec4 channel, WaterSheet sheet, vec3 waveNormal, WaterShoreSurface over,
+	vec3 left, float footprint, float shoreDepth, vec3 sunlight, vec3 toSun
 ) {
 	float lap = 0.75 + 0.25 * sin(view.Row.Eye.w * 1.1780972 + world.x * 0.35 + world.z * 0.27);
-	float shore = body.Row.Foam.a > 0.0
-					  ? (1.0 - smoothstep(0.0, body.Row.Foam.a * lap, shoreDepth)) * step(0.0, shoreDepth) * 0.6
+	float washed = WashedMetres(flow.xz);
+	float shore = washed > 0.0
+					  ? (1.0 - smoothstep(0.0, washed * lap, shoreDepth)) * step(0.0, shoreDepth) * 0.6 *
+							smoothstep(0.03, 0.15, washed)
 					  : 0.0;
-	float crest = smoothstep(0.32, 0.7, crowding) * share;
-	float cover = max(max(shore, crest), WakeCover(world.xz));
+	// A shore the waves break on foams where they do, and not all along its edge.
+	float broken = over.IsShore ? max(WaterBreakerFoam(over), left.x) : 0.0;
+	if (over.IsShore) shore = 0.0;
+	float crest = smoothstep(0.32, 0.7, over.Wave.Crowding) * share;
+	// What was beaten into the water at the foot of a fall floats off and thins out.
+	float cover = max(max(shore * (1.0 - sheet.Share), crest), max(WakeCover(world.xz), channel.w * 0.8));
 	float foam = FoamOver(clamp(cover * body.Row.Absorption.a, 0.0, 1.0), Carried(world.xz, flow.xz, 2.2));
-	vec3 white = body.Row.Foam.rgb * (view.Row.Ambient.rgb + sunlight * max(dot(waveNormal, toSun), 0.0));
+	vec3 facing = waveNormal;
+	float open = 1.0;
+	if (broken > 0.01) {
+		foam = max(foam, WaterLace(left.yz, clamp(broken * body.Row.Absorption.a, 0.0, 1.0), footprint));
+		// A front that tumbles is all lumps, and dark at its foot, under the lip.
+		float tumbles = over.Broken * step(0.0, over.Phase.y);
+		if (tumbles > 0.01 && footprint < 0.6) {
+			vec3 lump = vec3(world.xz * 1.7, view.Row.Eye.w * 0.75 + world.y * 2.0);
+			float here = LookNoise(lump) + 0.5 * LookNoise(lump * 2.3);
+			vec2 beside = vec2(LookNoise(lump + vec3(0.25, 0.0, 0.0)) + 0.5 * LookNoise((lump + vec3(0.25, 0.0, 0.0)) * 2.3),
+				LookNoise(lump + vec3(0.0, 0.25, 0.0)) + 0.5 * LookNoise((lump + vec3(0.0, 0.25, 0.0)) * 2.3));
+			facing.xz -= (beside - here) * 2.2 * tumbles * (1.0 - smoothstep(0.2, 0.6, footprint));
+			facing = normalize(facing);
+		}
+		open = 1.0 - 0.45 * tumbles * (1.0 - smoothstep(-0.9, 0.7, over.Phase.x));
+	}
+	vec3 white = body.Row.Foam.rgb * (view.Row.Ambient.rgb * open + sunlight * max(dot(facing, toSun), 0.0));
 	if (flow.w > 0.0) {
 		// Streaks drawn out along the fall, thin enough between them to see
 		// the water behind, and shaded so the sheet is not one flat white.
 		vec3 along = normalize(flow.xyz + vec3(1e-5, 0.0, 0.0));
 		vec2 level = normalize(vec2(-along.z, along.x) + vec2(1e-6, 0.0));
 		vec2 streak = vec2(dot(world, along) * 0.35, dot(world.xz, level) * 3.0);
-		float grain = Carried(streak, vec2(length(flow.xyz) * 0.35, 0.0), 1.5);
+		float grain = int(body.Row.Extent.w) == WATER_RIVER
+						  ? CarriedDown(vec3(channel.xy, 0.0), length(flow.xyz))
+						  : Carried(streak, vec2(length(flow.xyz) * 0.35, 0.0), 1.5);
 		foam = max(foam, FoamOver(clamp(flow.w * body.Row.Absorption.a * 0.72, 0.0, 1.0), grain));
+		foam = mix(foam, sheet.White * min(body.Row.Absorption.a, 1.0), max(sheet.Share, sheet.Bent));
+		grain = mix(grain, sheet.Strands, sheet.Share);
 		white *= mix(1.0, smoothstep(0.15, 0.7, grain) * 0.45 + 0.55, flow.w);
 	}
 	return vec4(white, clamp(foam, 0.0, 1.0) * 0.92);

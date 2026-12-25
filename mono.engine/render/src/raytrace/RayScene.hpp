@@ -13,7 +13,9 @@
 #include "RendererAccess.hpp"
 #include "raytrace/GeometryScene.hpp"
 #include "raytrace/RayGround.hpp"
+#include "raytrace/RayPoses.hpp"
 #include "raytrace/RowMatcher.hpp"
+#include "raytrace/SentRows.hpp"
 #include "raytrace/SurfaceMeans.hpp"
 
 #include <engine/parallel/Tasks.hpp>
@@ -245,12 +247,19 @@ namespace engine::render {
 		float Coarseness = 1.0f;
 		// Whether another `Sync` would get further.
 		bool Working() const {
-			return Lost ? false
-						: Behind || Regrading || PosesWaiting > 0 || AwaitsMeans || Ground.Working() ||
-							  !Progress.Complete();
+			return !Lost && (AwaitsMeans || Placing());
+		}
+		// The same but for the colours of surface shaders, which only a drawn frame brings.
+		bool Placing() const {
+			return !Lost &&
+				   (Behind || Regrading || Turns.Waiting() > 0 || Ground.Working() || !Progress.Complete());
 		}
 		bool Complete() const {
 			return !Working() && MissingRows == 0;
+		}
+		// Whether rays meet everything where it is, whatever colour it has.
+		bool Placed() const {
+			return !Placing() && MissingRows == 0;
 		}
 
 		RayLayers Colours{SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB};
@@ -274,7 +283,11 @@ namespace engine::render {
 			uint64_t Means = 0;		// Images averaged for flat materials.
 			uint64_t Plants = 0;	// Walks over every batch of plants.
 			uint64_t Emitters = 0;	// Lists of emissive triangles.
-			uint64_t Materials = 0; // Uploads of the material rows.
+			uint64_t Materials = 0; // Looks for changed material rows.
+			uint64_t Poses = 0;	 // Bodies that moved enough to see, and whose corners were worked out again.
+			uint64_t Refits = 0; // Meshes that took a new pose.
+			uint64_t Refitted = 0; // The triangles of those.
+			uint64_t Bytes = 0;	   // Sent to the device's buffers.
 		};
 		Tally Done;
 
@@ -302,6 +315,9 @@ namespace engine::render {
 			// Emissive triangles are listed by run: how many each has, of which tree.
 			std::vector<uint32_t> RunTriangles;
 			uint64_t RunsOf = ~0ull;
+			// What each joint of a skinned mesh moves, and the revision of the mesh it is of.
+			std::vector<JointReach> Reaches;
+			uint64_t ReachesOf = ~0ull;
 		};
 		// The material rows of one look on one mesh, shared by every part with both.
 		struct HeldLook {
@@ -329,9 +345,13 @@ namespace engine::render {
 			// The mesh on show, and a coarser or finer one on its way in to take over.
 			HeldMesh *Wears = nullptr, *Awaits = nullptr;
 			HeldLook *Look = nullptr;
-			// A skinned part's own mesh, what it was copied from, and its last pose.
+			// A skinned part's own mesh and what it was copied from.
 			uint32_t Posed = NO_GEOMETRY, PosedFrom = NO_GEOMETRY;
-			uint64_t PosedRevision = 0, PoseHash = 0, LastPosed = 0;
+			uint64_t PosedRevision = 0;
+			// The joints of its last pose, the `Sync` that took it or zero, and the one since
+			// which it is due again or zero.
+			std::vector<core::CFrame> PosedWith;
+			uint64_t LastPosed = 0, PoseDue = 0;
 			// Some row has it.
 			bool Used = false;
 		};
@@ -380,6 +400,8 @@ namespace engine::render {
 			uint32_t level,
 			size_t &read
 		);
+		// Poses the bodies that moved enough to see, as `PoseTurns` chooses. All that moved at all
+		// without an eye or a budget.
 		void PoseParts(RendererAccess::Impl &state, const View &view, uint64_t budget);
 		void DropPart(uint32_t part);
 		// Gives back a skinned part's own mesh.
@@ -396,8 +418,8 @@ namespace engine::render {
 		static void Resolve(RendererAccess::Impl &state, Source &source);
 		// How a part looks from the nearest eye, and until when it does.
 		Grade GradeOf(uint32_t levels, bool shines, Band &band) const;
-		// How far the nearest eye is, as `Band` has it.
-		float ReachOf(const Band &band) const;
+		// How far the nearest eye is, as `Band` has it. None is taken to be nearer than `least`.
+		float ReachOf(const Band &band, float least = 0.0f) const;
 		// Drops meshes nothing wears, and takes everything coarser or finer when the
 		// triangles call for it.
 		void KeepInBudget();
@@ -534,7 +556,12 @@ namespace engine::render {
 		size_t RefusedAt = 0;
 		bool Crowded = false;
 		std::shared_ptr<const std::vector<Identity>> Named;
-		uint32_t PosesWaiting = 0;
+		PoseTurns Turns;
+		// Parts with a mesh of their own, in the order of their rows, and how far each is from
+		// its last pose. `PosedDirty` when some part got such a mesh or lost it.
+		std::vector<uint32_t> PosedParts;
+		std::vector<PoseWait> PoseWaits;
+		bool PosedDirty = false;
 		// By owner and name, and how coarse.
 		std::map<std::pair<uint64_t, uint32_t>, HeldMesh> Meshes;
 		// Some mesh is worn by nobody.
@@ -630,8 +657,15 @@ namespace engine::render {
 		bool MaterialsDirty = true, LightsDirty = true, CutoutsDirty = true;
 
 		RayBuffer InstanceNodes, Instances, MeshNodes, Triangles, Corners, MaterialRows;
+		// What `MaterialRows` and `LightRows` have.
+		SentRows<RayMaterial> SentMaterials;
+		SentRows<RayEmitter> SentLights;
 		// What uploads of an ordinary size go through, made once.
 		SDL_GPUTransferBuffer *Staging = nullptr;
+		uint32_t StagingBytes = 0;
+		// Whether an upload was lately larger than ordinary, and at which use the last one was.
+		bool Large = false;
+		uint64_t LargeAt = 0;
 		uint64_t Count = 0, Version = 1, GeometryVersion = 0;
 
 		// Makes coarser copies of meshes. Last, so it is gone before what it writes.

@@ -8,6 +8,7 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/BodyMotion.hpp>
 #include <engine/physics/BodyPush.hpp>
 #include <engine/scene/Components.hpp>
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <unordered_map>
 
 namespace engine::water {
@@ -82,14 +84,6 @@ namespace engine::water {
 			return core::AABB::FromCentre(candidate.Frame.Position, {reach, reach, reach});
 		}
 
-		bool NearWater(const WaterField &field, const core::AABB &box) {
-			return std::ranges::any_of(field.Bodies, [&](const CompiledWater &water) {
-				return box.Minimum.X <= water.Bounds.Maximum.X && box.Maximum.X >= water.Bounds.Minimum.X &&
-					   box.Minimum.Y <= water.Bounds.Maximum.Y && box.Maximum.Y >= water.Bounds.Minimum.Y &&
-					   box.Minimum.Z <= water.Bounds.Maximum.Z && box.Maximum.Z >= water.Bounds.Minimum.Z;
-			});
-		}
-
 		void Gather(ecs::Store &store, const WaterField &field, std::vector<Candidate> &candidates) {
 			candidates.clear();
 			const auto take = [&](ecs::Entity entity,
@@ -105,7 +99,7 @@ namespace engine::water {
 					.Spin = motion.Angular,
 					.Moving = moving
 				};
-				if (NearWater(field, BoxOf(candidate)) && ReadBuoyancy(store, candidate))
+				if (field.Reaches(BoxOf(candidate)) && ReadBuoyancy(store, candidate))
 					candidates.push_back(candidate);
 			};
 			store
@@ -196,11 +190,6 @@ namespace engine::water {
 			float StillSeconds = 0.0f;
 		};
 
-		const scene::WaterBody *SettingsOf(const WaterField &field, ecs::Entity body) {
-			const auto found = std::ranges::find(field.Bodies, body, &CompiledWater::Body);
-			return found == field.Bodies.end() ? nullptr : &found->Settings;
-		}
-
 		// Tells the picture where a part got wet, through the wetness it already has.
 		void WetSurface(ecs::Store &store, const WetBody &wet, float height) {
 			std::vector<ecs::Entity> surfaces;
@@ -221,8 +210,9 @@ namespace engine::water {
 		void WriteDisplaced(ecs::Store &store, const WaterField &field, const std::vector<float> &volumes) {
 			for (size_t index = 0; index < field.Bodies.size(); index++) {
 				const CompiledWater &water = field.Bodies[index];
+				if (water.Settings.Shape == scene::WaterShape::River || water.OfGround) continue;
 				const float area = water.SurfaceArea();
-				if (!(area > 0.0f) || water.Settings.Shape == scene::WaterShape::River) continue;
+				if (!(area > 0.0f)) continue;
 				// A load bigger than the lake cannot push the water higher than it
 				// was deep.
 				const float rise =
@@ -261,8 +251,7 @@ namespace engine::water {
 					continue;
 				const auto water = field.At(row.Place);
 				if (!water) continue;
-				const auto body = std::ranges::find(field.Bodies, water->Body, &CompiledWater::Body);
-				rates[static_cast<size_t>(body - field.Bodies.begin())] += row.Rate;
+				rates[static_cast<size_t>(field.Of(water->Body) - field.Bodies.data())] += row.Rate;
 			}
 			return rates;
 		}
@@ -272,7 +261,7 @@ namespace engine::water {
 			const std::vector<double> springs = SourceRates(store, field);
 			for (size_t index = 0; index < field.Bodies.size(); index++) {
 				const CompiledWater &water = field.Bodies[index];
-				if (water.Cells != nullptr) continue;
+				if (water.Cells != nullptr || water.OfGround) continue;
 				const scene::WaterBalance *authored = store.Get<scene::WaterBalance>(water.Body);
 				if (authored == nullptr || !authored->Dynamic) continue;
 				const scene::WaterBalance balance = *authored;
@@ -307,16 +296,17 @@ namespace engine::water {
 				store.Set(water.Body, next);
 			}
 		}
+	}
 
-		WaterState *StateOf(ecs::Store &store) {
-			if (!ecs::Components::Find(core::Name(STATE_COMPONENT)).IsValid()) return nullptr;
-			if (!store.HasResource<WaterState>()) store.SetResource(WaterState{});
-			return store.ResourceMutable<WaterState>();
-		}
+	WaterState *EnsureWaterState(ecs::Store &store) {
+		if (!ecs::Components::Find(core::Name(STATE_COMPONENT)).IsValid()) return nullptr;
+		if (!store.HasResource<WaterState>()) store.SetResource(WaterState{});
+		return store.ResourceMutable<WaterState>();
 	}
 
 	void RegisterWaterTypes() {
 		RegisterRegionTypes();
+		RegisterShoreTypes();
 		ecs::Components::Register<WaterState>(
 			STATE_COMPONENT,
 			[](core::ByteWriter &, const void *, size_t) {},
@@ -328,7 +318,8 @@ namespace engine::water {
 		);
 		constexpr ecs::ComponentDoc DOCS[] = {
 			{"water.State",
-			 "Resource: which parts the last water step found in the water, and the water it asked. "
+			 "Resource: which parts the last water step found in the water, the water it asked and the "
+			 "channels of its rivers. "
 			 "Derived on each machine; never saved or sent.",
 			 true},
 		};
@@ -336,7 +327,7 @@ namespace engine::water {
 	}
 
 	const WaterField &CurrentWater(ecs::Store &store) {
-		WaterState *state = StateOf(store);
+		WaterState *state = EnsureWaterState(store);
 		if (state != nullptr && state->Ready && state->Tick == store.Time().Tick) return state->Field;
 		if (state == nullptr) {
 			// A tool that registered no water types still gets an answer.
@@ -373,8 +364,8 @@ namespace engine::water {
 			!(radius > 0.0f) || !std::isfinite(radius))
 			return false;
 		const WaterField &field = CurrentWater(store);
-		const auto water = std::ranges::find(field.Bodies, body, &CompiledWater::Body);
-		if (water == field.Bodies.end()) return false;
+		const CompiledWater *water = field.Of(body);
+		if (water == nullptr || water->OfGround) return false;
 		if (water->Settings.Shape == scene::WaterShape::Simulated)
 			return PourInRegion(store, body, cubicMetres, place, radius);
 		const float area = water->SurfaceArea();
@@ -393,9 +384,11 @@ namespace engine::water {
 
 	void StepWater(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("water.step", core::ProfileCategory::Physics);
+		// First, so that a world that was just loaded has its shores back for this tick.
+		StepShores(store, store.Time().Delta);
 		if (store.CountMatching<scene::WaterBody>() == 0) {
 			// The last body is gone, so what it held is dry.
-			if (WaterState *state = StateOf(store); state != nullptr && state->Ready) {
+			if (WaterState *state = EnsureWaterState(store); state != nullptr && state->Ready) {
 				for (const WetBody &wet : state->Wet)
 					if (store.Alive(wet.Part) && !store.AdoptOnly() && !store.Has<scene::Motion>(wet.Part))
 						(void)physics::SetSleeping(store, wet.Part, false);
@@ -404,7 +397,7 @@ namespace engine::water {
 			}
 			return;
 		}
-		WaterState *held = StateOf(store);
+		WaterState *held = EnsureWaterState(store);
 		if (held == nullptr) return;
 		const bool authority = !store.AdoptOnly();
 		const float seconds = store.Time().Delta;
@@ -425,9 +418,8 @@ namespace engine::water {
 
 		std::vector<float> volumes(field.Bodies.size(), 0.0f);
 		const auto displace = [&](const WetBody &row) {
-			const auto pool = std::ranges::find(field.Bodies, row.Body, &CompiledWater::Body);
-			if (pool != field.Bodies.end())
-				volumes[static_cast<size_t>(pool - field.Bodies.begin())] += row.Displaced;
+			if (const CompiledWater *pool = field.Of(row.Body))
+				volumes[static_cast<size_t>(pool - field.Bodies.data())] += row.Displaced;
 		};
 		// A sleeper still pushes its water aside.
 		for (const WetBody &asleep : wet)
@@ -435,12 +427,27 @@ namespace engine::water {
 		std::vector<Loaded> loads;
 		// The load of each body, by its root. Looked up and never walked.
 		std::unordered_map<uint64_t, size_t> loadOf;
-		std::vector<FloatCell> cells;
-		for (Candidate &candidate : candidates) {
+		// Each part only reads the field, so the workers take them in any order. Two or
+		// three microseconds a part make a few dozen worth a worker.
+		constexpr size_t PARTS_A_WORKER = 32;
+		std::vector<WetPart> parts(candidates.size());
+		parallel::Jobs::For(
+			candidates.size(),
+			PARTS_A_WORKER,
+			[&, near = std::span<const Candidate>(candidates)](size_t begin, size_t end) {
+				std::vector<FloatCell> cells;
+				for (size_t index = begin; index < end; index++) {
+					CutIntoCells(near[index].Collider, shapes, near[index].Part, cells);
+					parts[index] = Submerge(field, near[index].Frame, cells);
+				}
+			},
+			PARTS_A_WORKER * 2
+		);
+		for (size_t index = 0; index < candidates.size(); index++) {
+			Candidate &candidate = candidates[index];
+			const WetPart &part = parts[index];
 			// Gravity has already pulled this tick, which is not motion yet.
 			if (authority && candidate.Moving) candidate.Velocity.Y += gravity * seconds;
-			CutIntoCells(candidate.Collider, shapes, candidate.Part, cells);
-			const WetPart part = Submerge(field, candidate.Frame, cells);
 			if (!(part.Submerged > 0.0f)) continue;
 			const float height = std::max(part.SurfaceY - part.Centre.Y, 0.0f) * 2.0f;
 			WetBody row{
@@ -479,13 +486,13 @@ namespace engine::water {
 			displace(row);
 			if (!authority || !candidate.Moving) continue;
 			const auto body = physics::MovingBodyOf(store, candidate.Part);
-			const scene::WaterBody *water = SettingsOf(field, part.Body);
+			const CompiledWater *water = field.Of(part.Body);
 			if (!body || water == nullptr) continue;
 			const auto [at, fresh] = loadOf.try_emplace(body->Root.Id, loads.size());
 			if (fresh) loads.push_back({*body, {}, 0.0f, STILL_SECONDS});
 			Loaded &load = loads[at->second];
 			load.StillSeconds = std::min(load.StillSeconds, wet.back().StillSeconds);
-			AddPart(candidate, part, *water, gravity, load.Body, load.Load, load.Dragged);
+			AddPart(candidate, part, water->Settings, gravity, load.Body, load.Load, load.Dragged);
 		}
 
 		for (Loaded &loaded : loads) {

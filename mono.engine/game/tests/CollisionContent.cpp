@@ -398,6 +398,80 @@ TEST_CASE("merging keeps what a world or table already had, and the newer name w
 		CHECK(held->FindHull(Name("props/crate.amesh")) != nullptr);
 	}
 
+	// A world takes its meshes one at a time, as a client's content arrives, and keeps every one of them.
+	{
+		engine::scene::RegisterSceneComponents();
+		engine::ecs::Store store("collision.arrivals");
+		CHECK(CollisionShapesOf(store) == nullptr);
+
+		// A box as wide as its number, so each shape can be told from the others.
+		const auto box = [](size_t width) {
+			MeshData mesh = Box();
+			for (MeshVertex &vertex : mesh.Vertices)
+				vertex.Position[0] *= static_cast<float>(width);
+			mesh.ComputeBounds();
+			return mesh;
+		};
+		const auto arrive = [&](Name name, size_t width, bool split) {
+			CollisionShapes arrived;
+			AddCollisionShapes(arrived, name, box(width));
+			if (split) {
+				const auto *mesh = arrived.FindMesh(name);
+				REQUIRE(mesh != nullptr);
+				arrived.SetCompound(
+					name, engine::collision::BuildCompoundHull(mesh->Vertices, mesh->Indices)
+				);
+			}
+			MergeCollisionShapes(store, arrived);
+		};
+
+		constexpr size_t COUNT = 40;
+		std::vector<Name> names;
+		for (size_t index = 0; index < COUNT; ++index) {
+			names.emplace_back("arrivals/" + std::to_string(index) + ".amesh");
+			arrive(names.back(), index + 1, index % 2 == 0);
+		}
+
+		const CollisionShapes *held = CollisionShapesOf(store);
+		REQUIRE(held != nullptr);
+		CHECK(held->HullCount() == COUNT);
+		CHECK(held->MeshCount() == COUNT);
+		CHECK(held->CompoundCount() == COUNT / 2);
+		for (size_t index = 0; index < COUNT; ++index) {
+			CAPTURE(index);
+			const auto *hull = held->FindHull(names[index]);
+			const auto *mesh = held->FindMesh(names[index]);
+			REQUIRE(hull != nullptr);
+			REQUIRE(mesh != nullptr);
+			CHECK(hull->Bounds.Maximum.X == static_cast<float>(index + 1));
+			CHECK(mesh->Bounds.Maximum.X == static_cast<float>(index + 1));
+			CHECK(mesh->TriangleCount() == 12);
+			CHECK((held->FindCompound(names[index]) != nullptr) == (index % 2 == 0));
+		}
+
+		// The newer mesh of a name replaces the older, and one that comes without a compound drops the old
+		// one.
+		const uint64_t before = held->Edition();
+		arrive(names[4], 100, false);
+		held = CollisionShapesOf(store);
+		REQUIRE(held != nullptr);
+		CHECK(held->HullCount() == COUNT);
+		CHECK(held->MeshCount() == COUNT);
+		CHECK(held->CompoundCount() == COUNT / 2 - 1);
+		REQUIRE(held->FindHull(names[4]) != nullptr);
+		REQUIRE(held->FindMesh(names[4]) != nullptr);
+		CHECK(held->FindHull(names[4])->Bounds.Maximum.X == 100.0f);
+		CHECK(held->FindMesh(names[4])->Bounds.Maximum.X == 100.0f);
+		CHECK(held->FindCompound(names[4]) == nullptr);
+		CHECK(held->FindCompound(names[6]) != nullptr);
+
+		// Whoever read the table before that learns which name changed, and no other.
+		std::vector<Name> changed;
+		REQUIRE(held->ChangedSince(before, changed));
+		REQUIRE_FALSE(changed.empty());
+		CHECK(std::all_of(changed.begin(), changed.end(), [&](Name name) { return name == names[4]; }));
+	}
+
 	// Merging two tables keeps both, and the newer name wins.
 	{
 		CollisionShapes session;

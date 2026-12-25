@@ -5,6 +5,7 @@
 //
 // @tier L12 · client
 
+#include "../SceneDepth.hpp"
 #include "../pipeline/TargetPipelines.hpp"
 
 #include <engine/core/Name.hpp>
@@ -20,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -31,10 +33,13 @@ namespace engine::render {
 
 	// Moving bodies one frame draws foam round; the strongest are kept.
 	inline constexpr size_t WATER_MAXIMUM_WAKES = 16;
-	// Quads along a river between two cross-sections, and across it, as
-	// `water-surface.vert` has them.
-	inline constexpr uint32_t RIVER_QUADS_ALONG = 4;
-	inline constexpr uint32_t RIVER_QUADS_ACROSS = 16;
+	// Quads along a river between two cross-sections, and across it: near the eye, and
+	// past `RIVER_FINE_METRES` of it.
+	//@{
+	inline constexpr std::array<uint32_t, 2> RIVER_QUADS_NEAR{4, 16};
+	inline constexpr std::array<uint32_t, 2> RIVER_QUADS_FAR{1, 4};
+	inline constexpr float RIVER_FINE_METRES = 160.0f;
+	//@}
 	// Metres from the eye a surface has waves to. No bounded one is drawn further.
 	inline constexpr float OCEAN_REACH_METRES = 4096.0f;
 	// Metres from the eye an ocean ends at, flat from where its waves do. From five
@@ -44,8 +49,8 @@ namespace engine::render {
 	inline constexpr std::array<uint32_t, 4> WATER_GRID_SIDES{32, 64, 128, 256};
 
 	struct WaterViewRow {
-		glm::mat4 ViewProjection{1.0f};
-		glm::mat4 InverseViewProjection{1.0f};
+		PassClip ViewProjection;
+		PassUnclip InverseViewProjection;
 		glm::mat4 LightViewProjection{1.0f};
 		glm::vec4 Eye{};
 		glm::vec4 CameraDepth{};
@@ -58,6 +63,7 @@ namespace engine::render {
 		glm::vec4 FogColour{};
 		glm::vec4 Fog{};
 		glm::vec4 Wind{};
+		glm::vec4 Paint{};
 	};
 
 	// What `water-motion.frag` reads beside the view.
@@ -67,11 +73,20 @@ namespace engine::render {
 		glm::vec4 Clock{};
 	};
 
-	// Still water one end of a river runs into.
+	// Water one end of a river runs into. A larger river is a rectangle as wide as it is
+	// there.
 	struct WaterJoin {
 		glm::vec4 Place{};
 		glm::vec4 Axes{};
 		glm::vec4 Shape{};
+	};
+
+	// The shore of a body, `WaterShoreRow` in `water-common.glsl`.
+	struct WaterShoreRow {
+		// xy the low corner over X and Z, z metres a cell, w how far the map took over.
+		glm::vec4 Box{};
+		// xy cells, z headings of the map and w of the one before it. None is the open sea.
+		glm::vec4 Maps{};
 	};
 
 	struct WaterBodyRow {
@@ -91,6 +106,8 @@ namespace engine::render {
 		glm::vec4 Rows{};
 		glm::vec4 Wind{};
 		std::array<WaterJoin, 2> Joins{};
+		// Filled where it is drawn, by `ShoreRowOf`.
+		WaterShoreRow Shore{};
 	};
 
 	struct WaterWaveRow {
@@ -109,6 +126,7 @@ namespace engine::render {
 		glm::vec4 Centre{};
 		glm::vec4 Right{};
 		glm::vec4 Along{};
+		glm::vec4 Way{};
 	};
 
 	// One body, packed.
@@ -118,6 +136,27 @@ namespace engine::render {
 		WaterWaveRows Waves{};
 		// Everything drawn of it, wet shore included. An ocean's has no sides.
 		core::AABB Bounds;
+	};
+
+	// The channels of one river body, and which of their pieces are on the device.
+	struct WaterRiver {
+		// Its index in `WaterSet::Bodies`.
+		size_t Body = 0;
+		std::shared_ptr<const water::RiverChannels> Channels;
+		core::Vector3 Zero;
+		// The first row of each piece in `WaterSet::SectionRows`, or `ABSENT`.
+		std::vector<uint32_t> Rows;
+
+		static constexpr uint32_t ABSENT = UINT32_MAX;
+	};
+
+	// Pieces of one river that lie one after another on the device and are drawn as one.
+	struct RiverRun {
+		uint32_t Stretch = 0;
+		uint32_t FirstRow = 0;
+		// Cross-sections after the first.
+		uint32_t Steps = 0;
+		std::array<uint32_t, 2> Quads{};
 	};
 
 	// One simulated body on the device.
@@ -152,15 +191,49 @@ namespace engine::render {
 		uint64_t StepFrame = 0;
 	};
 
+	// Texels along a side of the pieces an image of a shore is worked on in, the group of
+	// `water-shore-memory.comp`.
+	inline constexpr uint32_t SHORE_PIECE = 8;
+
+	// The two images of `water-shore-memory.glsl`.
+	using ShoreLeft = std::array<SDL_GPUTexture *, 2>;
+
+	// What the waves of one shore left behind, for the picture alone: foam and how far it
+	// drifted, water that runs off the ground and how wet it is.
+	struct WaterShoreMemory {
+		ecs::Entity Body;
+		uint32_t Width = 0;
+		uint32_t Height = 0;
+		// One read while the other is written, and which was written last.
+		//@{
+		std::array<ShoreLeft, 2> Images{};
+		uint32_t Latest = 0;
+		//@}
+		// Every piece of the images, the `Reached` that waves come to first, for these maps.
+		//@{
+		SDL_GPUBuffer *Pieces = nullptr;
+		uint32_t Count = 0;
+		uint32_t Reached = 0;
+		std::shared_ptr<const water::ShoreMap> Map;
+		std::shared_ptr<const water::ShoreMap> Last;
+		//@}
+		// The low corner of the box, and the water clock it stands at.
+		glm::vec2 Corner{};
+		double Seconds = 0.0;
+	};
+
 	// One world's water, as the last `SyncWater` found it.
 	struct WaterSet {
 		// The field the rows were packed from, which says when an eye is under.
 		water::WaterField Field;
 		// In the order of `Field.Bodies`.
 		std::vector<WaterDraw> Bodies;
-		std::vector<WaterSectionRow> Sections;
+		// One for each river, in the order of `Field.Bodies`.
+		std::vector<WaterRiver> Rivers;
 		// One for each simulated body, in the order of `Field.Bodies`.
 		std::vector<WaterCells> Cells;
+		// One for each body with a shore on the device.
+		std::vector<WaterShoreMemory> Memories;
 		WaterWakes Wakes{};
 		uint32_t WakeCount = 0;
 		// The water clock, wrapped at 1024 s.
@@ -175,9 +248,28 @@ namespace engine::render {
 		// The frame its rows were last made ready for pictures on, else zero.
 		uint64_t PicturesFrame = 0;
 
+		// Cross-sections of the pieces some eye was near, in world places. New ones go
+		// behind the last until there is no room, and then it is filled anew.
+		//@{
 		SDL_GPUBuffer *SectionRows = nullptr;
-		uint32_t SectionBytes = 0;
-		bool SectionsUploaded = false;
+		uint32_t SectionCapacity = 0;
+		uint32_t SectionsUsed = 0;
+		uint64_t SectionsBegunFrame = 0;
+		//@}
+	};
+
+	// One shore map on the device: an array of images, first its cells and then its ways
+	// for each heading.
+	struct WaterShoreImage {
+		std::shared_ptr<const water::ShoreMap> Map;
+		SDL_GPUTexture *Rows = nullptr;
+		// How many of the images have been filled.
+		uint32_t Filled = 0;
+		uint64_t UsedFrame = 0;
+
+		[[nodiscard]] bool IsWhole() const {
+			return Filled == Map->Ways.size() + 1;
+		}
 	};
 
 	// Copies of the lit image and of linear depth, which the surface reads while
@@ -198,6 +290,13 @@ namespace engine::render {
 		std::unordered_map<uint32_t, WaterSet> Worlds;
 		uint64_t Revisions = 0;
 		std::vector<WaterScratch> Scratch;
+		std::vector<WaterShoreImage> Shores;
+		// Bound where a surface has no shore; never read.
+		SDL_GPUTexture *NoShore = nullptr;
+		// Bound where nothing remembers a shore; dry and without foam.
+		SDL_GPUTexture *NoMemory = nullptr;
+		// The last frame that filled an image.
+		uint64_t ShoreFilledFrame = UINT64_MAX;
 		// One range of indices for each of `WATER_GRID_SIDES`.
 		SDL_GPUBuffer *GridIndices = nullptr;
 		std::array<uint32_t, WATER_GRID_SIDES.size()> GridFirst{};
@@ -207,11 +306,15 @@ namespace engine::render {
 		// The plainer surface of a mirror's or a doorway's picture.
 		TargetPipeline Picture;
 		TargetPipeline Shore;
+		// The ground waves run up, wet or under a thin sheet.
+		TargetPipeline ShoreGround;
 		TargetPipeline Motion;
 		TargetPipeline Absorb;
 		TargetPipeline Scatter;
 		SDL_GPUComputePipeline *Simulate = nullptr;
+		SDL_GPUComputePipeline *Remember = nullptr;
 		bool SimulateTried = false;
+		bool RememberTried = false;
 		bool SurfaceTried = false;
 		bool PictureTried = false;
 		bool MotionTried = false;
@@ -229,14 +332,44 @@ namespace engine::render {
 		// Its rows; `ReleaseWorld` takes its cells too.
 		void Release(WaterSet &set);
 		void Release(WaterCells &cells);
+		void Release(WaterShoreMemory &memory);
 		void ReleaseWorld(WaterSet &set);
 		// Copies for a view of this size, or null when the device refuses.
 		WaterScratch *
 		EnsureScratch(uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame);
 		// The grid indices and the empty row buffer, uploaded on first use.
 		bool EnsureBuffers(SDL_GPUCommandBuffer *command);
-		// `set`'s cross-sections on the device.
-		bool UploadSections(SDL_GPUCommandBuffer *command, WaterSet &set);
+		// Puts the pieces of `set`'s rivers a view can see on the device, where they are
+		// not there already.
+		bool UploadSections(
+			SDL_GPUCommandBuffer *command,
+			WaterSet &set,
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			uint64_t frame
+		);
+		// Fills one more image a frame of the maps `field` has, so that a new map costs no
+		// frame more than that, and lets go of those no frame asked for lately.
+		bool UploadShores(SDL_GPUCommandBuffer *command, const water::WaterField &field, uint64_t frame);
+		// Whether a map `field` has is still on its way to the device.
+		[[nodiscard]] bool IsFillingShores(const water::WaterField &field, uint64_t frame) const;
+		// What to draw `shore` with: its row, and the images of the map and of the one
+		// before it. A map that is not whole yet is left out.
+		WaterShoreRow
+		ShoreRowOf(const water::ShoreView &shore, std::array<SDL_GPUTexture *, 2> &images) const;
+		// Carries what waves left on every shore of `set` on to its water clock, with
+		// `Remember`, where the view sees it. Returns the dispatches recorded.
+		uint32_t StepShoreMemory(
+			SDL_GPUCommandBuffer *command,
+			WaterSet &set,
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			SDL_GPUSampler *nearest,
+			SDL_GPUSampler *smooth
+		);
+		[[nodiscard]] bool RemembersShore(const WaterSet &set, ecs::Entity body) const;
+		// What is left on the shore of `body`, dry and without foam while nothing remembers it.
+		[[nodiscard]] ShoreLeft ShoreLeftOf(const WaterSet &set, ecs::Entity body) const;
 		// `region`'s ground, targets and first state on the device, where they are
 		// not there already.
 		bool UploadCells(SDL_GPUCommandBuffer *command, WaterCells &cells, const water::WaterRegion &region);
@@ -259,22 +392,61 @@ namespace engine::render {
 		);
 	};
 
+	// The pieces of an image of `width` by `height` texels over the box of `maps`, all of
+	// them, those that the waves of any map reach first. Row in the high half.
+	//
+	// @param maps Of one box, or null.
+	// @return How many waves reach.
+	size_t ShorePiecesOf(
+		std::span<const water::ShoreMap *const> maps,
+		uint32_t width,
+		uint32_t height,
+		std::vector<uint32_t> &pieces
+	);
+
+	// What the waves of a shore reach, in the world.
+	//
+	// @param row A body's, with its shore filled in from `map`.
+	core::AABB ShoreBoundsOf(const WaterBodyRow &row, const water::ShoreMap &map);
+
 	// A buffer holding `bytes`, uploaded now: `into`, or a new one when that is null.
 	// Null when the device refuses.
+	//
+	// @param room   Bytes a new one holds, when that is more.
+	// @param offset Where in it they go. What lies elsewhere stays when it is not zero.
 	SDL_GPUBuffer *UploadWaterRows(
 		SDL_GPUDevice *device,
 		SDL_GPUCommandBuffer *command,
 		SDL_GPUBufferUsageFlags usage,
 		std::span<const std::byte> bytes,
 		SDL_GPUBuffer *into,
-		std::string_view label
+		std::string_view label,
+		uint32_t room = 0,
+		uint32_t offset = 0
 	);
 
-	// Finds the lake or sea each end of a river runs into, if any, and writes it to
-	// `Joins`: inside that shore the river's surface fades into the other's.
+	// The lake or sea each end of one stretch of a river runs into, or the larger stream its
+	// last one does, if any: inside that shore its surface fades into the other's.
 	//
 	// @param bodies `field.Bodies` packed, in their order.
-	void JoinRivers(std::span<WaterDraw> bodies, const water::WaterField &field);
+	std::array<WaterJoin, 2> JoinsOf(
+		std::span<const WaterDraw> bodies,
+		const water::WaterField &field,
+		const WaterRiver &river,
+		uint32_t stretch
+	);
+
+	// The pieces of `river` on the device that can be on screen, from spring to mouth, each
+	// stretch after the one it runs into.
+	//
+	// @param flat As `WaterEye` takes it.
+	std::vector<RiverRun> RunsInView(
+		const WaterSet &set,
+		const WaterRiver &river,
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &eye,
+		bool flat
+	);
 
 	// Whether all rays of a view start in one place.
 	bool HasEye(const glm::mat4 &viewProjection);

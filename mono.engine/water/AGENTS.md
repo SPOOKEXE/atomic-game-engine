@@ -7,8 +7,8 @@ guide.
 
 ## Ownership
 
-- It may link `core`, `ecs`, `parallel`, `physics`, `scene` and `weather`. Not
-  `render`, `graph`, `script`, `effects` or `replication`. Definitions live in
+- It may link `core`, `ecs`, `parallel`, `physics`, `scene`, `spatial` and
+  `weather`. Not `render`, `graph`, `script`, `effects` or `replication`. Definitions live in
   `scene`, because a server that never steps water still replicates them.
 - `script` reaches it laterally to bind methods. Refuse a script type here.
 - Weather is read through `WaterWeather.hpp` and nowhere else. Refuse a second
@@ -26,6 +26,48 @@ guide.
   weather: the surface would jump when it changes.
 - The sum of slopes stays under one. Past it the surface folds and the height over
   a place has more than one answer.
+
+## Shores
+
+- `EvaluateShore` and `WaterShoreWaves` in `engine-water-shore.glsl` are one function in
+  two languages, as `EvaluateWaves` is. The same GPU test compares them.
+- A `ShoreMap` has the same bits on every machine. Its bake uses sums, products, division
+  and the square root, and its file is built with `-ffp-contract=off`. Refuse a sine, an
+  `exp` or a `pow` there. `engine.water.shore-map` holds a hash of one map.
+- Only the authority looks at the ground. Every machine, the authority too, bakes from the
+  `WaterTile` rows, and a replica only once it has all that `WaterShore` counts. Refuse a
+  bake from ground a client happens to have.
+- Looking, sending and baking go by a budget a tick. Refuse a whole map in one.
+- The outer cells of a map are the open sea exactly, so the sides of the box never show.
+- A map is never changed. The next one takes over by a share, and the fields of the two are
+  blended before the surface is worked out once. Refuse a blend of two surfaces: between two
+  phases it lies flat, and a boat drops into it.
+- With `ShoreWaves` off nothing of this runs, and `At` is what it was.
+
+## Rivers
+
+- `RiverChannels` never changes once made, and holds the only cross-sections there
+  are. The renderer and `At` read the same ones. Refuse a second way to make them.
+- The line through the points is `core::CatmullRomPoint` in plan, and height, width
+  and depth run straight between two points by the same share. Whoever digs a bed
+  uses the same. With heights in the curve a fall runs out past its foot and back.
+- Only the surface of a fall leaves that line. It follows the arc of falling water,
+  which is over the straight line everywhere, so a bed dug on the line stays behind it.
+- Water sinks toward the lip of a fall by `ChannelSection::Dip`, most in the middle and
+  not at all at the banks. `At` and `water-surface.vert` take it off in the same way.
+  `Centre` and `Depth` stay as they came, so what goes over the edge in a second is still
+  `Speed` times `Depth`.
+- `Way`, `Fallen`, `Foam` and `Dip` are the same in both pieces that share a cross-section.
+  Refuse one that is counted from the start of a piece.
+- A piece makes its sections when it is first asked, on any thread. They depend on
+  the points alone, so two threads that make them at once make the same. Refuse
+  anything there that depends on who asked, when, or on the length of the whole.
+- A stream that ends in a larger one names the point it meets in `RiverStretch::Into`, and
+  comes before it. The renderer draws them from the last up and fades the stream out
+  between the larger one's banks. Refuse another order.
+- `CompileWater` keeps a river's channels in `water.State` until its points or its
+  `Level` change. Points are kept from a zero in whole metres, so a world whose own
+  zero moves finds the same river again.
 
 ## Pushing
 
@@ -58,6 +100,22 @@ guide.
 - A saved region with a number that is none is refused. One NaN spreads to every
   cell, and leaves through `WaterLedger` as a lake's level on every machine.
   `just water-fuzz` covers the reader and one step of what it takes.
+
+## Spray
+
+- `SprayCollector` belongs to a machine that draws. Refuse one on a server, and refuse
+  a particle type here: `water` does not link `effects`.
+- It moves nothing and is read by nothing that moves. Its sources may differ from one
+  machine to the next.
+- A strike is found by how fast the water rises at the face and by the way the wave
+  runs a little further out. The forward speed at the face is no test: it is a quarter
+  of a period off where a wall stands.
+- A new wave has to grow from its low point. Without that the tail of one wave counts
+  as the next.
+- `ShoreMap::Sheet` says how steep the ground is and misses rocks a cell or two wide.
+  Depth of water close in front of the still line finds both.
+- `Asked` stays zero for a calm pond and a slow river. The tests hold it to that,
+  because `Spray` is 1 for every body.
 
 ## Not here
 

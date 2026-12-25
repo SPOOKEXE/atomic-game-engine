@@ -1,0 +1,46 @@
+Keep the fence of a command that has not completed out of the pool.
+
+WHY THIS IS A PATCH
+    SDL_ReleaseGPUFence may be called at any time, but the reference it gives up is
+    the only one: SDL_SubmitGPUCommandBufferAndAcquireFence takes none for the
+    command. A fence released early goes back to the pool while the device still has
+    to signal it, the next submission resets and gets the same one, and the older
+    command then marks the newer as completed. Whoever waits for that reads a
+    transfer buffer the device has not written, and SDL may clean a command that
+    still runs. The Vulkan specification forbids both the reset and the second use.
+    A released fence now passes its reference to the command that still holds it.
+    SDL's main branch had the same code on 2026-12-25. The D3D12 backend of the
+    pinned commit has it too, but this engine only asks for Vulkan.
+
+WHEN IT STOPS APPLYING
+    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Re-point VULKAN_ReleaseFence. Remove this patch once a submission that hands its
+    fence out keeps a reference of its own. Applies with private queues on or off. Do
+    not edit the SDL submodule. GPU test: "geometry ray batches are refused, bounded,
+    late and spent".
+
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -9823,8 +9823,22 @@
+     SDL_GPURenderer *driverData,
+     SDL_GPUFence *fence)
+ {
++    VulkanRenderer *renderer = (VulkanRenderer *)driverData;
+     VulkanFenceHandle *handle = (VulkanFenceHandle *)fence;
+ 
++    // A command that has not completed still needs its fence. It takes over the
++    // reference that is given up here and drops it when it is cleaned.
++    SDL_LockMutex(renderer->submitLock);
++    for (Uint32 i = 0; i < renderer->submittedCommandBufferCount; i += 1) {
++        VulkanCommandBuffer *commandBuffer = renderer->submittedCommandBuffers[i];
++        if (commandBuffer->inFlightFence == handle && !commandBuffer->autoReleaseFence) {
++            commandBuffer->autoReleaseFence = true;
++            SDL_UnlockMutex(renderer->submitLock);
++            return;
++        }
++    }
++    SDL_UnlockMutex(renderer->submitLock);
++
+     if (SDL_AtomicDecRef(&handle->referenceCount)) {
+         VULKAN_INTERNAL_ReturnFenceToPool((VulkanRenderer *)driverData, handle);
+     }

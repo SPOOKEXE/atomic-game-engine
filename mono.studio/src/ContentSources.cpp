@@ -1,4 +1,5 @@
 #include <engine/assets/LocalStore.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/assets/Signature.hpp>
 #include <engine/core/Log.hpp>
 
@@ -117,6 +118,7 @@ namespace studio {
 		if (const auto key = engine::assets::PublicKey::FromHex(publisher)) {
 			settings.Publisher = *key;
 		}
+		settings.Packaged = engine::assets::PackagedRoot();
 		// **`AllowedHosts` is deliberately left empty here.** That check exists
 		// for a source list a *server* sent, where fetching from a hostile host
 		// is a request-forgery primitive - and this list is one a person typed

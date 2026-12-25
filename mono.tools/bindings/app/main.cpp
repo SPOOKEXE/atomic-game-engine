@@ -2351,7 +2351,7 @@ export type VegetationPlant = { Layer: Instance, Species: string, Position: Vect
 export type VegetationClimate = { Temperature: number, Moisture: number, Fertility: number, Slope: number,
 	WaterDistance: number }
 export type VegetationArea = { Layer: Instance, Position: Vector3, Radius: number }
-export type VegetationStats = { Chunks: number, Waiting: number, Trees: number, GroundPlants: number,
+export type VegetationStats = { Chunks: number, Tiles: number, Waiting: number, Trees: number, GroundPlants: number,
 	Trunks: number, Undrawn: number, Individuals: number, Triangles: number, MeshBytes: number,
 	PlantBytes: number, PlaceMilliseconds: number, GrowMilliseconds: number }
 
@@ -5235,6 +5235,11 @@ declare task: {
 					   "number?): boolean\n";
 				out << "\tfunction FillBlock(self, centre: Vector3, size: Vector3, layer: number?, blend: "
 					   "number?): boolean\n";
+				out << "\t-- `heights` are float32, metres over `corner`, `spacing` apart: `columns` along "
+					   "X, "
+					   "then row after row along Z.\n";
+				out << "\tfunction FillHeights(self, corner: Vector3, spacing: number, columns: number, "
+					   "heights: buffer, layer: number?, blend: number?): boolean\n";
 				out << "\tfunction DigBall(self, centre: Vector3, radius: number, blend: number?): boolean\n";
 				out << "\tfunction DigBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean\n";
 				out << "\tfunction SmoothBall(self, centre: Vector3, radius: number, strength: number?): "
@@ -7360,7 +7365,7 @@ interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3;
 interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
 	WaterDistance: number; }
 interface VegetationArea { Layer: Instance; Position: Vector3; Radius: number; }
-interface VegetationStats { Chunks: number; Waiting: number; Trees: number; GroundPlants: number;
+interface VegetationStats { Chunks: number; Tiles: number; Waiting: number; Trees: number; GroundPlants: number;
 	Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
 	PlantBytes: number; PlaceMilliseconds: number; GrowMilliseconds: number; }
 )TS"
@@ -9566,6 +9571,12 @@ declare const task: {
 					   "boolean;\n";
 				out << "\tFillBlock(centre: Vector3, size: Vector3, layer?: number, blend?: number): "
 					   "boolean;\n";
+				out << "\t// `heights` are float32, metres over `corner`, `spacing` apart: `columns` along "
+					   "X, "
+					   "then row after row along Z.\n";
+				out << "\tFillHeights(corner: Vector3, spacing: number, columns: number, heights: "
+					   "ArrayBuffer, "
+					   "layer?: number, blend?: number): boolean;\n";
 				out << "\tDigBall(centre: Vector3, radius: number, blend?: number): boolean;\n";
 				out << "\tDigBlock(centre: Vector3, size: Vector3, blend?: number): boolean;\n";
 				out << "\tSmoothBall(centre: Vector3, radius: number, strength?: number): boolean;\n";

@@ -1258,7 +1258,7 @@ namespace studio {
 		Store &store, WorldId world, const engine::scene::TerrainVolume &before, std::string description
 	) {
 		const std::shared_ptr<const engine::scene::TerrainVolume> now =
-			engine::scene::TerrainSnapshotOf(store).Volume;
+			engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never).Volume;
 		std::vector<engine::scene::TerrainBrickKey> changed;
 		engine::scene::ChangedTerrainBricks(before, *now, changed);
 		if (changed.empty()) return 0;

@@ -24,7 +24,8 @@ namespace engine::ecs {
 namespace engine::scene {
 	// What the surface covers.
 	enum class WaterShape : uint8_t {
-		// Everywhere. `Size` X and Z are not read.
+		// Everywhere. `Size` X and Z are the box `ShoreWaves` looks for a shore in, and
+		// nothing else reads them.
 		Ocean,
 		// `Size` X by Z, turned with the body.
 		Rectangle,
@@ -35,6 +36,10 @@ namespace engine::scene {
 		// Whatever is let into a box of `Size`, stepped as shallow water over the
 		// ground there. `WaterCells` has its settings.
 		Simulated,
+		// Every river and pond of the smooth ground, as `SmoothTerrain::RiverCatchment`
+		// makes them. The ground says where they are and how high they stand, so
+		// `Size`, `Level` and the body's own place are not read.
+		Terrain,
 	};
 
 	// Where the waves come from.
@@ -86,8 +91,11 @@ namespace engine::scene {
 		float ShoreFade = 4.0f;
 		WaterShape Shape = WaterShape::Rectangle;
 		bool Enabled = true;
+		// Whether the ground in an `Ocean`'s box of `Size` X by Z bends, slows and breaks
+		// its waves, and they run up the shore.
+		bool ShoreWaves = false;
 		// Explicit padding, for the reason `Components.hpp` opens with.
-		uint8_t Reserved[2] = {};
+		uint8_t Reserved[1] = {};
 	};
 
 	// The waves on a `WaterBody`.
@@ -157,7 +165,7 @@ namespace engine::scene {
 	// @since v0.28
 	struct WaterCells {
 		// Metres along the side of a cell. A box more than 256 cells across gets
-		// bigger ones.
+		// bigger ones, and a shore's more than 512.
 		float CellSize = 0.5f;
 		// Metres above the position the ground is looked for from. What stands
 		// higher, a bridge or a roof, is not ground.
@@ -198,8 +206,9 @@ namespace engine::scene {
 	//@}
 
 	// The depth of water in a square of a simulated body's cells, as the authority
-	// last sent it. The water step makes these as children of the body and nothing
-	// else should.
+	// last sent it. Under an `Ocean` with `ShoreWaves` it is the height of the ground
+	// over the floor of the box instead. The water step makes these as children of the
+	// body and nothing else should.
 	//
 	// @since v0.28
 	struct WaterTile {
@@ -210,6 +219,15 @@ namespace engine::scene {
 		//@}
 		// In steps of `WATER_TILE_STEP`, row after row along Z.
 		uint16_t Depth[WATER_TILE_CELLS * WATER_TILE_CELLS] = {};
+	};
+
+	// On an `Ocean` with `ShoreWaves` whose ground has been found: a number of every
+	// height in its tiles. A replica that has not got them all gets another number, and
+	// waits. The water step writes it and nothing else should.
+	//
+	// @since v0.28
+	struct WaterShore {
+		uint64_t Ground = 0;
 	};
 
 	// How a `WaterBody` looks.
@@ -235,6 +253,9 @@ namespace engine::scene {
 		float Ripples = 1.0f;
 		// Metres above the water line the shore stays wet.
 		float WetShore = 0.25f;
+		// Drops and mist where the water falls or its waves strike rock, 0 to 2. Each machine
+		// that draws makes them for itself.
+		float Spray = 1.0f;
 	};
 
 	// One point a `River` runs through, a child of the body. Its position is the

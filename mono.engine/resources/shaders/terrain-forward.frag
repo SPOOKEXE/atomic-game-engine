@@ -6,6 +6,7 @@
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec3 inPlace;
 layout(location = 2) in vec4 inPainted[4];
+layout(location = 6) in float inShore;
 
 layout(location = 0) out vec4 outColour;
 
@@ -13,6 +14,7 @@ layout(location = 0) out vec4 outColour;
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 1
+#define TERRAIN_RIVERS 4
 #include "terrain-cover.glsl"
 #include "fog.glsl"
 #include "directional-shadow.glsl"
@@ -44,7 +46,7 @@ float SunShare(vec3 normal) {
 }
 
 void main() {
-	TerrainSurface surface = TerrainAt(inPlace, normalize(inNormal), inPainted);
+	TerrainSurface surface = TerrainAt(inPlace, normalize(inNormal), inPainted, inShore);
 	vec3 normal = surface.Normal;
 	vec3 toLight = -normalize(light.Direction.xyz);
 	float lambert = max(dot(normal, toLight), 0.0);

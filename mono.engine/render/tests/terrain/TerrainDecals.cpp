@@ -35,26 +35,29 @@ namespace {
 
 // Far ground has wide cells and lies some way off its true place, more than a shallow
 // decal is deep. The lens gets longer with the distance, so a decal that stays whole
-// covers as many pixels from everywhere.
+// covers as many pixels from everywhere. The ground is at a third of its usual detail, so
+// each coarser one starts at a third of the distance, and all marks lie close together:
+// most of the time goes to meshing ground.
 TEST_CASE("a decal stays whole on ground of every detail", "[render][terrain][gpu]") {
 	GroundWorld world(256, 256);
 	scene::RegisterTerrainGenerator(core::Name("terrain_decals.Hills"), DecalHills);
 	world.Recipe().Generator = core::Name("terrain_decals.Hills");
 	world.Recipe().Enabled = true;
 	world.Recipe().VerticalExtent = 20.0f;
-	world.Seen.Camera.FarPlane = 8000.0f;
+	world.Settings().Detail = 1.0f;
+	world.Seen.Camera.FarPlane = 2000.0f;
 	world.AddLayer("Ground", {.Colour = {0.3f, 0.3f, 0.3f}, .Index = 0});
 	// A dug bowl and a cliff.
 	REQUIRE(
 		scene::EditTerrain(
 			world.Store,
-			{.Kind = scene::TerrainEditKind::Subtract, .Centre = {40, 12, 100}, .Extent = {12, 12, 12}}
+			{.Kind = scene::TerrainEditKind::Subtract, .Centre = {40, 12, 45}, .Extent = {12, 12, 12}}
 		)
 	);
 	REQUIRE(
 		scene::EditTerrain(
 			world.Store,
-			{.Shape = scene::TerrainBrushShape::Box, .Centre = {-120, 20, 0}, .Extent = {30, 25, 30}}
+			{.Shape = scene::TerrainBrushShape::Box, .Centre = {-45, 20, -15}, .Extent = {30, 25, 30}}
 		)
 	);
 	const auto hit = [&](const std::array<double, 3> &from, const core::Vector3 &way) {
@@ -62,68 +65,60 @@ TEST_CASE("a decal stays whole on ground of every detail", "[render][terrain][gp
 		REQUIRE(scene::TerrainHit(scene::TerrainSnapshotOf(world.Store), from, way.Unit(), 400.0, spot));
 		return core::Vector3{float(spot[0]), float(spot[1]), float(spot[2])};
 	};
-	effects::DecalInstance paint;
-	paint.Shape = effects::DecalShape::Ellipse;
-	paint.Colour = {0.9f, 0.02f, 0.02f};
-	paint.Emission = {0, 0, 0};
 	effects::DecalFrame decals;
 	world.Seen.Decals = &decals;
-	core::Vector3 middle, towards;
-	const auto place = [&](const core::Vector3 &at, const core::Vector3 &out, const core::Vector3 &size) {
-		middle = at;
-		towards = (out + core::Vector3{0.05f, 0.35f, 0.1f}).Unit();
-		paint.Frame = core::CFrame::LookAt(at, at + out + core::Vector3{0.001f, 0.0f, 0.0f});
-		paint.HalfExtent = size * 0.5f;
+	struct Mark {
+		const char *Name;
+		core::Vector3 Middle, Out, Size;
+		size_t Near = 0;
+	};
+	const auto place = [&](const Mark &mark) {
+		effects::DecalInstance paint;
+		paint.Shape = effects::DecalShape::Ellipse;
+		paint.Colour = {0.9f, 0.02f, 0.02f};
+		paint.Emission = {0, 0, 0};
+		paint.Frame =
+			core::CFrame::LookAt(mark.Middle, mark.Middle + mark.Out + core::Vector3{0.001f, 0.0f, 0.0f});
+		paint.HalfExtent = mark.Size * 0.5f;
 		decals.Instances = {paint};
 		++decals.Revision;
 	};
-	const auto seen = [&](float away, const char *name) {
-		world.Seen.CameraFrame = core::CFrame::LookAt(middle + towards * away, middle);
+	// Looks at a mark from a place, with a lens that shows it as large from anywhere.
+	const auto aim = [&](const Mark &mark, const core::Vector3 &from) {
+		const float away = (from - mark.Middle).Magnitude();
+		world.Seen.CameraFrame = core::CFrame::LookAt(from, mark.Middle);
 		world.Seen.Camera.NearPlane = away * 0.05f;
-		world.Seen.Camera.FieldOfViewRadians = 2.0f * std::atan(paint.HalfExtent.X * 1.6f / away);
-		return Count(
-			world.Take((std::string(name) + "-" + std::to_string(int(away)) + ".bmp").c_str()), DecalRed
-		);
+		world.Seen.Camera.FieldOfViewRadians = 2.0f * std::atan(mark.Size.X * 0.8f / away);
+		// No more ground than the look needs.
+		world.Settings().Horizon = std::max(250.0f, away * 1.3f);
 	};
-	const auto stays = [&](const char *name, std::initializer_list<float> distances) {
-		seen(20.0f, name);
+	const auto seen = [&](const Mark &mark, const core::Vector3 &from, const std::string &name) {
+		aim(mark, from);
+		return Count(world.Take((name + ".bmp").c_str()), DecalRed);
+	};
+	const core::Vector3 down{0.0f, -1.0f, 0.0f}, up{0.0f, 1.0f, 0.0f};
+	std::array<Mark, 3> marks{
+		{{"slope", hit({25, 200, 10}, down), core::Vector3{-0.12f, 1.0f, 0.0f}.Unit(), {2.0f, 2.0f, 1.0f}},
+		 {"dug", hit({40, 200, 45}, down), up, {8.0f, 8.0f, 3.0f}},
+		 {"cliff", hit({-45, 32, 60}, {0.0f, 0.0f, -1.0f}), {0.0f, 0.0f, 1.0f}, {8.0f, 8.0f, 2.0f}}}
+	};
+	// Straight at a mark, but for a little.
+	const auto before = [](const Mark &mark, float away) {
+		return mark.Middle + (mark.Out + core::Vector3{0.05f, 0.35f, 0.1f}).Unit() * away;
+	};
+	for (Mark &mark : marks) {
+		place(mark);
+		aim(mark, before(mark, 20.0f));
 		world.Settle();
-		const size_t near = seen(20.0f, name);
-		INFO(name << " near " << near);
-		CHECK(near > 18'000);
-		for (const float away : distances) {
-			seen(away, name);
-			world.Settle();
-			const size_t far = seen(away, name);
-			INFO("at " << away << " " << far);
-			CHECK(std::abs(double(far) / double(near) - 1.0) < 0.12);
-		}
-		return near;
-	};
-	const core::Vector3 down{0.0f, -1.0f, 0.0f};
-	const core::Vector3 slope = hit({25, 200, 10}, down);
-	place(slope, core::Vector3{-0.12f, 1.0f, 0.0f}.Unit(), {2.0f, 2.0f, 1.0f});
-	(void)stays("decal-slope", {250.0f, 2000.0f});
-	place(hit({40, 200, 100}, down), {0.0f, 1.0f, 0.0f}, {8.0f, 8.0f, 3.0f});
-	(void)stays("decal-dug", {250.0f, 2000.0f});
-	place(hit({-120, 32, 100}, {0.0f, 0.0f, -1.0f}), {0.0f, 0.0f, 1.0f}, {8.0f, 8.0f, 2.0f});
-	const size_t near = stays("decal-cliff", {250.0f, 1000.0f});
-
-	// Walking away over the first two changes of detail, with new ground taking the
-	// place of old at any moment, nothing of it blinks.
-	double least = 1e9, most = 0.0;
-	for (float away = 110.0f; away < 420.0f; away += 10.0f) {
-		const double share = double(seen(away, "decal-walk")) / double(near);
-		least = std::min(least, share), most = std::max(most, share);
+		mark.Near = seen(mark, before(mark, 20.0f), std::string("decal-near-") + mark.Name);
+		INFO(mark.Name << " near " << mark.Near);
+		CHECK(mark.Near > 18'000);
 	}
-	INFO("from " << least << " to " << most << " of the near one");
-	CHECK(least > 0.94);
-	CHECK(most < 1.06);
 
 	// A mark so wide that three details meet under it has no seam: all of the ground
 	// under it is painted.
-	place({600.0f, 0.0f, 600.0f}, {0.0f, 1.0f, 0.0f}, {440.0f, 440.0f, 64.0f});
-	world.Seen.CameraFrame = core::CFrame::LookAt({600.0f, 130.0f, 370.0f}, {600.0f, 0.0f, 560.0f});
+	place({"wide", {0.0f, 0.0f, 135.0f}, up, {150.0f, 150.0f, 64.0f}});
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 45.0f, 58.0f}, {0.0f, 0.0f, 122.0f});
 	world.Seen.Camera.NearPlane = 1.0f;
 	world.Seen.Camera.FieldOfViewRadians = 1.3f;
 	world.Settle();
@@ -138,17 +133,44 @@ TEST_CASE("a decal stays whole on ground of every detail", "[render][terrain][gp
 		return DecalRed(pixel[0], pixel[1], pixel[2]);
 	};
 	size_t looked = 0, bare = 0;
-	for (int x = -200; x <= 200; x += 5)
-		for (int z = -200; z <= 200; z += 5) {
-			if (x * x + z * z > 200 * 200) continue;
-			const double east = 600.0 + x, north = 600.0 + z;
+	for (int x = -68; x <= 68; x += 2)
+		for (int z = -68; z <= 68; z += 2) {
+			if (x * x + z * z > 68 * 68) continue;
+			const double east = x, north = 135.0 + z;
 			const auto shown = painted({float(east), DecalHills(0, east, north) * 20.0f, float(north)});
 			looked += shown ? 1 : 0;
 			bare += shown && !*shown ? 1 : 0;
 		}
-	CHECK(looked > 3'000);
+	CAPTURE(looked, bare);
+	CHECK(looked > 2'000);
 	// A place just over a hilltop has the ground behind it in its pixel.
 	CHECK(bare < 5);
+
+	// Four and five details off, from one eye for the two marks that lie.
+	for (const Mark &mark : marks) {
+		const bool lies = mark.Out.Y > 0.5f;
+		const core::Vector3 from = before(lies ? marks[0] : mark, lies ? 667.0f : 334.0f);
+		place(mark);
+		aim(mark, from);
+		world.Settle();
+		const size_t far = seen(mark, from, std::string("decal-far-") + mark.Name);
+		INFO(mark.Name << " far " << far << ", near " << mark.Near);
+		CHECK(std::abs(double(far) / double(mark.Near) - 1.0) < 0.12);
+	}
+
+	// Walking away over the first two changes of detail, with new ground taking the
+	// place of old at any moment, nothing of it blinks.
+	const Mark &cliff = marks[2];
+	double least = 1e9, most = 0.0;
+	for (float away = 37.0f; away < 140.0f; away += 4.0f) {
+		const double share =
+			double(seen(cliff, before(cliff, away), "decal-walk" + std::to_string(int(away)))) /
+			double(cliff.Near);
+		least = std::min(least, share), most = std::max(most, share);
+	}
+	INFO("from " << least << " to " << most << " of the near one");
+	CHECK(least > 0.94);
+	CHECK(most < 1.06);
 }
 
 // Smooth ground is in no draw list, so what a decal may paint has to be told to it apart.

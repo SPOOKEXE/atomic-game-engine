@@ -22,6 +22,7 @@ and a client read. Studio does the same in the background from its Assets panel.
 | `.obj` with `.mtl`, `.pmx` | meshes, colour maps |
 | `.png` `.jpg` `.bmp` `.gif` `.svg` `.psd` `.psb` | pictures. Photoshop files give their saved composite |
 | `.mat`, `.imagegraph`, `.rga` | materials, image graphs, procedural scenes |
+| `.flipbook` | how the picture of the same name is cut into frames. See [demo assets](DEMO_ASSETS.md#sheets-of-frames) |
 
 A `.blend` holds the mesh before its modifiers. Each modifier that would change
 it is a warning that names the object, so apply it or export glTF. Animation
@@ -110,6 +111,37 @@ picture. Copy the built-in table, add a row, and point
 `Version` when it gives other output, and the cache cooks its sources again.
 
 ## Cost
+
+### What it cost over time
+
+Studio's Profilers > Content Processing panel graphs what content work cost, here
+or at an origin that shares its own
+([mono.cdn](../../mono.cdn/docs/index.md#what-the-work-cost)).
+
+- Point at the graph: a line marks that moment, and the table lists what each asset
+  cost in it, by stage. With the pointer elsewhere the table is the whole graph.
+- Left click on the graph pins the moment. New work scrolls in, and neither the
+  pointer nor that work changes the table. Left click on the graph again to free it.
+
+| Line | Measures | Does not |
+|---|---|---|
+| CPU busy | processor time of the threads that did the work, for each second; 1.00 is one core | time spent waiting, or by a driver's own threads |
+| GPU busy | time between two GPU timestamps around an image graph's passes, for each second | cooking, which uses no GPU, and surface and impostor bakes, which are timed by pass and not by asset |
+| Process memory | what the whole process has resident, on Linux | what one asset holds |
+
+There is no line for FLOPS. Nothing in the engine counts them, and a processor's
+own counters usually need a permission, so a number would be a guess.
+
+A piece of work is recorded when it ends, and its cost counts as spread evenly from
+its start to its end. The graph shades time it has no whole record of: older than
+what is kept, or later than the start of work that is still running.
+
+`just cook` is a process of its own, so Studio cannot graph it. It logs the five
+sources that took the most processor time.
+
+### Benchmarks
+
+`just bench-work-log` prints what recording one piece costs.
 
 `just bench-asset-cook` prints the time of a cold cook, of a cook with nothing to
 do, and of each texture encoder by pixel, and the bytes each machine is given.

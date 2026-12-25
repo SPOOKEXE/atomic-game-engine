@@ -2062,6 +2062,7 @@ declare namespace Enum {
 		readonly Ellipse: WaterShape;
 		readonly River: WaterShape;
 		readonly Simulated: WaterShape;
+		readonly Terrain: WaterShape;
 	};
 	const WaterWaveModel: {
 		readonly Calm: WaterWaveModel;
@@ -4277,8 +4278,10 @@ declare interface WaterBody extends PVInstance {
 	Shape: Enum.WaterShape;
 	ShoreFade: number;
 	ShoreFoamDepth: number;
+	ShoreWaves: boolean;
 	Size: Vector3;
 	Soak: number;
+	Spray: number;
 	Turbidity: number;
 	WaveCount: number;
 	WaveDirection: number;
@@ -4598,6 +4601,7 @@ declare interface ParticleEmitter extends Instance {
 	Brightness: number;
 	Color: ColorSequence;
 	ContentShader: string;
+	DepthFade: number;
 	Drag: number;
 	Effect: Enum.SurfaceEffect;
 	EmissionDirection: Enum.NormalId;
@@ -5532,6 +5536,7 @@ declare interface VegetationLayer extends Instance {
 	DetailScale: number;
 	DryColor: Color3;
 	Enabled: boolean;
+	FarDistance: number;
 	Fertility: number;
 	FertilityVariation: number;
 	GroundDistance: number;
@@ -5829,6 +5834,7 @@ declare interface Terrain extends Instance {
 	Generator: string;
 	Horizon: number;
 	MaskCellSize: number;
+	RiverCatchment: number;
 	Seed: number;
 	Smooth: boolean;
 	readonly SurfaceMaskNames: string;
@@ -5839,6 +5845,8 @@ declare interface Terrain extends Instance {
 	// without one the ground keeps to the layers' own rules. False when refused.
 	FillBall(centre: Vector3, radius: number, layer?: number, blend?: number): boolean;
 	FillBlock(centre: Vector3, size: Vector3, layer?: number, blend?: number): boolean;
+	// `heights` are float32, metres over `corner`, `spacing` apart: `columns` along X, then row after row along Z.
+	FillHeights(corner: Vector3, spacing: number, columns: number, heights: ArrayBuffer, layer?: number, blend?: number): boolean;
 	DigBall(centre: Vector3, radius: number, blend?: number): boolean;
 	DigBlock(centre: Vector3, size: Vector3, blend?: number): boolean;
 	SmoothBall(centre: Vector3, radius: number, strength?: number): boolean;
@@ -5984,6 +5992,7 @@ declare interface TerrainLayer extends Instance {
 	MaximumSlope: number;
 	MinimumHeight: number;
 	MinimumSlope: number;
+	NearWater: number;
 	Roughness: number;
 	SlopeBlend: number;
 	TileSize: number;
@@ -6393,7 +6402,7 @@ interface VegetationPlant { Layer: Instance; Species: string; Position: Vector3;
 interface VegetationClimate { Temperature: number; Moisture: number; Fertility: number; Slope: number;
 	WaterDistance: number; }
 interface VegetationArea { Layer: Instance; Position: Vector3; Radius: number; }
-interface VegetationStats { Chunks: number; Waiting: number; Trees: number; GroundPlants: number;
+interface VegetationStats { Chunks: number; Tiles: number; Waiting: number; Trees: number; GroundPlants: number;
 	Trunks: number; Undrawn: number; Individuals: number; Triangles: number; MeshBytes: number;
 	PlantBytes: number; PlaceMilliseconds: number; GrowMilliseconds: number; }
 

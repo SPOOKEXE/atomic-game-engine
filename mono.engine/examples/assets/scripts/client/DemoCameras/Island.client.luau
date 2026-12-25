@@ -1,57 +1,38 @@
 --!strict
--- The demo's framed view, for a viewer with no character yet. It reads
--- the `DemoCamera` attributes Island.luau sets, and the moment the local
--- player has a character it follows that character instead, so play is never
--- stuck behind a fixed camera.
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
+-- The views and the flight of Island.luau, to look at the island and to measure it.
+-- `DemoViews`, which the demo hangs under this script, says how they are shown.
+local DemoViews = require((script :: any).DemoViews)
 
-local frame = script:GetAttribute("CFrame")
-if typeof(frame) ~= "CFrame" then
-	return
-end
+-- Where the eye is and what it looks at, in metres from the world's zero. The height of
+-- an eye is over the ground or the sea under it, that of an aim is over the sea.
+local VIEWS = {
+	{ Name = "Pond", Eye = Vector3.new(3266, 1.7, -18566), Aim = Vector3.new(3294, 384, -18423) },
+	{ Name = "Fall", Eye = Vector3.new(3312, 1.7, -18452), Aim = Vector3.new(3296, 392, -18423) },
+	{ Name = "Meadow", Eye = Vector3.new(9765, 1.7, -17170), Aim = Vector3.new(9830, 163, -17250) },
+	{ Name = "Deep wood", Eye = Vector3.new(9842, 1.7, -17092), Aim = Vector3.new(9950, 157, -17040) },
+	{ Name = "River", Eye = Vector3.new(9803, 1.7, -17074), Aim = Vector3.new(9862, 154, -17130) },
+	{ Name = "Coast", Eye = Vector3.new(47110, 1.7, -43400), Aim = Vector3.new(47343, 12, -42944) },
+	{ Name = "Ridge", Eye = Vector3.new(-10500, 30, 13500), Aim = Vector3.new(-9550, 840, 13850) },
+	{ Name = "From above", Eye = Vector3.new(26000, 5200, 46000), Aim = Vector3.new(21000, 3600, 37400) },
+	{ Name = "Creek", Eye = Vector3.new(3322, 1.7, -18470), Aim = Vector3.new(3290, 386, -18425) },
+}
 
-local camera = Instance.new("Camera")
-local name = script:GetAttribute("Name")
-camera.Name = if type(name) == "string" then name else "Camera"
-camera.CFrame = frame
-local fieldOfView = script:GetAttribute("FieldOfView")
-if type(fieldOfView) == "number" then
-	camera.FieldOfView = fieldOfView
-end
-local nearPlaneZ = script:GetAttribute("NearPlaneZ")
-if type(nearPlaneZ) == "number" then
-	camera.NearPlaneZ = nearPlaneZ
-end
-local farPlaneZ = script:GetAttribute("FarPlaneZ")
-if type(farPlaneZ) == "number" then
-	camera.FarPlaneZ = farPlaneZ
-end
-camera.CameraSubject = nil
-camera.Parent = workspace
-workspace.CurrentCamera = camera
-camera.CameraType = Enum.CameraType.Scriptable
+-- The flight: places it goes over, in the same measure, each reached in the same time.
+-- Low along the creek, over the wood, along the mountain and down to the river.
+local FLIGHT = {
+	Vector3.new(3240, 4, -18640),
+	Vector3.new(3290, 12, -18480),
+	Vector3.new(3330, 30, -18330),
+	Vector3.new(3420, 35, -18050),
+	Vector3.new(3640, 45, -17650),
+	Vector3.new(4300, 90, -17300),
+	Vector3.new(5300, 160, -17000),
+	Vector3.new(6500, 200, -16850),
+	Vector3.new(7800, 160, -16850),
+	Vector3.new(8900, 90, -16950),
+	Vector3.new(9600, 40, -17020),
+	Vector3.new(9850, 12, -17110),
+}
+local SECONDS_BETWEEN = 5
 
-local published = Instance.new("ObjectValue")
-published.Name = "PublishedCamera"
-published.Value = camera
-published.Parent = script
-
-local following = false
-RunService.Heartbeat:Connect(function()
-	if following then
-		return
-	end
-	local player = Players.LocalPlayer :: Player?
-	local character = if player ~= nil then player.Character else nil
-	local humanoid = if character ~= nil then character:FindFirstChild("Humanoid") else nil
-	if humanoid == nil then
-		return
-	end
-	following = true
-	local current = workspace.CurrentCamera :: Camera?
-	if current ~= nil and current:Equals(camera) then
-		camera.CameraSubject = humanoid
-		camera.CameraType = Enum.CameraType.Custom
-	end
-end)
+DemoViews.Show(script, VIEWS, FLIGHT, SECONDS_BETWEEN)

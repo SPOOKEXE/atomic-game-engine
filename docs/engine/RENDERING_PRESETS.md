@@ -194,8 +194,27 @@ the traced scene up to date then took 19 ms in the middle frame, 60 ms in one of
 and 177 ms at worst, in a development build on a busy machine. One thing that comes or
 goes takes 30 ms there.
 
+Things that come, go and jump change the rays' tree where it stands, up to 256 of them a
+frame, those that rays do not meet yet first. An eye that walks, runs or flies over the
+island demo changes up to 720 boxes of plants a frame, most of them only in size. That
+takes 0.03 to 0.4 ms in the middle frame and 1.5 ms at worst, on one thread of a Ryzen 9
+9900X. A cut to another place takes one frame of 5 ms.
+
+A skinned thing takes a new pose for rays once the last one looks wrong: when a corner could
+be more than half a pixel from where the picture has it, or more than an eighth of one after
+four frames. One that only walks keeps its pose. Past 32,768 triangles a frame
+
+- the nearest that move, as many as fit together in half of that and at least one, are never
+  more than half a pixel behind their picture
+- the largest errors come next
+- nothing waits longer than four frames and then `4 * W / 32768` more, where W is the
+  triangles of all that have been due as long as it has, its own among them. A crowd of 200
+  with 2,592 triangles each takes its turn within 68 frames
+
 ## Known limits
 
+- How wrong a pose looks is taken straight from the eye. A mirror that enlarges, and the long
+  shadow of a far crowd that ends close by, can show one that is a few frames old.
 - A world too large for one map of the sun has a near map, 96 metres each way from the
   eye, and a far one over all of it. A world of more than 4 kilometres from corner to
   corner has a middle map between them, 1,000 metres each way. Each is 2,048 texels wide,
@@ -204,7 +223,15 @@ goes takes 30 ms there.
   middle map a tree or a house has no shadow, and a hill has one.
 - In the middle and the far map a heavy mesh a few texels wide casts a coarse copy of
   itself, of about the same outline.
+- Under a sun 5 to 15 degrees high, a strip of ground about two and a half texels of the
+  middle or the far map wide stays lit behind a ball, between it and its shadow.
+- `fsr2` loses posts and wires thinner than a pixel while the lens zooms, most of all with
+  parallel rays. They come back when it holds still. `temporal` softens them and keeps them.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
+- When more things come than can be hung into the rays' tree one by one, a new tree is
+  built beside it over some frames and then put on show in one. With 300 things jumping far
+  away in every frame, that frame takes 17 ms among 21,000 things and 50 to 70 ms among
+  100,000. With 100 a frame no new tree is built and the worst frame is 1 to 4 ms.
 - A part with a shader or a ground material is one plain colour to a ray: the average of
   what it shows from its six sides. The light it throws on other things is right on the
   whole, but in a traced mirror and in the `reference-trace` frame its pattern is missing.
@@ -222,9 +249,12 @@ goes takes 30 ms there.
 - The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
   as the boxes of haze rays meet: a band the colour of its leaves over one the colour of
   its trunks, about as light as the wood is, with no tree in it to be seen. Plants leaf by
-  leaf cost too much there. A mirror that fills a 2560x1440 view beside a wood takes
-  `Ray Traced Quality` about 6 ms with haze on an RTX 4090, 32 ms with real trunks alone
-  and over 50 ms with real plants.
+  leaf cost too much there. In a mirror that fills a 2560x1440 view, five metres before a
+  wood of 7,200 trees over 40,000 tufts of grass, haze takes the rays of
+  `Ray Traced Quality` from 0.7 to 5.1 ms and those of `Ray Traced Performance` from 0.2 to
+  0.8 ms, on an RTX 4090 with no game running. Its clock was not read, so a card at
+  full clock may be faster. Real trunks alone took `Ray Traced Quality` 32 ms, and real
+  plants over 50 ms.
 - Under a closed wood haze lets in too much light: `Ray Traced Quality` has the leaves there
   about four times as light as `reference-trace`, which is dark green for almost black.
 - `reference-trace` has every plant itself, in the finest mesh of its species, as it stands
@@ -306,6 +336,22 @@ image. The camera's motion comes from the depth. Opaque parts that moved, posed
 their joints or deformed are drawn over it with where they were. It does nothing
 when no node reads its image.
 
+The bodies of a `GpuBodyField` have no motion of their own yet, because the device
+moves them and keeps no last place. They may smear while they move.
+
+## Depth in a frame of your own
+
+- Read `linear-depth`. It holds metres straight ahead of the camera, and is right to a centimetre tens of kilometres
+  off. A `Pass` gets the same as `i.Depth` and `Depth(uv)`.
+- A `raster` or `dispatch` node with a shader of its own may read `depth` too. It gets a copy that runs from 0 at the
+  near plane to 1 at the far one, and matrices that agree with it. The copy costs an image and a pass, and it is
+  coarse far off: with a near plane of 0.1 m a step of it is 0.6 m at 1 km and 190 m at 18 km.
+- The engine itself keeps the depth of a scene the other way round, 1 at the near plane and 0 at the far one. The
+  Studio's preview of `depth` turns that into a grey that gets lighter with distance, black at the near plane. No
+  script meets the engine's way round: in a `ShaderScript`, `gl_FragCoord.z` and `gl_FragDepth` are 0 at the near
+  plane and 1 at the far one, as they always were. A `layout(depth_less)` or `layout(depth_greater)` is about these
+  values too.
+
 ## What each view remembers
 
 Each view, portal, viewport and render camera keeps its own history. It starts over
@@ -313,7 +359,9 @@ after any of these:
 
 - the camera jumps more than 10 metres or turns more than 45 degrees in one frame
 - a script reports a camera cut
-- the world, the pipeline, the size or the camera's projection changes
+- the world, the pipeline, the size or the camera's kind of projection changes
+- the picture grows or shrinks by more than 1.5 times in one frame, or its middle slides by more than half a picture.
+  A smaller change, as in a zoom, keeps the history, and so do near and far planes that move
 - the view was not drawn for 240 frames, which also frees its images
 
 Inside a view, a pixel starts over when something else stood there last frame, or

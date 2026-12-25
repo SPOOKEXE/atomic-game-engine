@@ -78,6 +78,10 @@ shares no code with this.
 - **Recording and analysis are separate.** The frame thread only appends. Anything
   worked out from the spans belongs in the analysis, which may run on its own thread
   and must not read what the frame thread is still writing.
+- **`FrameWindow` is the one place that turns ten frames into raw, q50, q90 and max**,
+  for the client, Studio and the server, and `FrameReport` writes the Markdown of
+  all four. It picks figures by rank, so each is one a frame really had. The graph
+  fills its own only between `SetRecentKept` calls, because it copies every frame.
 - Depth still moves past `MAXIMUM_DEPTH`. Skip that and every later sibling is
   recorded too deep.
 - Every tracked span gets a slot every frame, with zero when it did not run, or one

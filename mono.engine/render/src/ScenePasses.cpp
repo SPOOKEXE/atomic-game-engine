@@ -769,9 +769,10 @@ namespace engine::render {
 		// parallel rays has no near and far on the ground, so the grid fades from the
 		// middle of the picture and reaches past its corners.
 		std::pair<core::Vector3, float>
-		GridFade(const glm::mat4 &viewProjection, const glm::mat4 &inverse, const core::CFrame &camera) {
+		GridFade(const glm::mat4 &viewProjection, const core::CFrame &camera) {
 			if (viewProjection[0][3] != 0.0f || viewProjection[1][3] != 0.0f || viewProjection[2][3] != 0.0f)
 				return {camera.Position, 0.0f};
+			const glm::mat4 inverse = glm::inverse(viewProjection);
 			const auto ground = [&](float x, float y) {
 				const glm::vec4 from = inverse * glm::vec4(x, y, 0.0f, 1.0f);
 				const glm::vec4 along = inverse[2];
@@ -801,11 +802,9 @@ namespace engine::render {
 		const auto &grid = Input.Source->Grid;
 		if (!grid.Enabled || grid.Strength == 0.0f) return false;
 		GridUniforms uniforms;
-		uniforms.ViewProjection = Prepared.Matrices.ViewProjection;
-		uniforms.InverseViewProjection = glm::inverse(Prepared.Matrices.ViewProjection);
-		const auto [centre, reach] = GridFade(
-			Prepared.Matrices.ViewProjection, uniforms.InverseViewProjection, Input.VisibilityCameraFrame
-		);
+		uniforms.ViewProjection = PassClip::OfScene(Prepared.Matrices.ViewProjection);
+		uniforms.InverseViewProjection = PassUnclip::OfScene(Prepared.Matrices.ViewProjection);
+		const auto [centre, reach] = GridFade(Prepared.Matrices.ViewProjection, Input.VisibilityCameraFrame);
 		uniforms.Eye = {centre.X, centre.Y, centre.Z, 0};
 		uniforms.Params = {grid.Step, grid.Major, std::max(grid.Reach, reach), grid.Strength};
 		uniforms.Offset = {grid.Offset.X, grid.Offset.Z, 0, 0};
@@ -861,9 +860,9 @@ namespace engine::render {
 		if (pipeline == nullptr) return;
 		ENGINE_PROFILE_CAT("ground grid", core::ProfileCategory::Render);
 		GridUniforms uniforms;
-		uniforms.ViewProjection = viewProjection;
-		uniforms.InverseViewProjection = glm::inverse(viewProjection);
-		const auto [centre, reach] = GridFade(viewProjection, uniforms.InverseViewProjection, cameraFrame);
+		uniforms.ViewProjection = PassClip::OfScene(viewProjection);
+		uniforms.InverseViewProjection = PassUnclip::OfScene(viewProjection);
+		const auto [centre, reach] = GridFade(viewProjection, cameraFrame);
 		uniforms.Eye = {centre.X, centre.Y, centre.Z, 0};
 		uniforms.Params = {grid.Step, grid.Major, std::max(grid.Reach, reach), grid.Strength};
 		uniforms.Offset = {grid.Offset.X, grid.Offset.Z, 0, 0};
@@ -916,7 +915,8 @@ namespace engine::render {
 		size_t rawUniformBytes,
 		const BeamUniforms *passBeams,
 		SDL_GPUBuffer *fragmentStorage,
-		const WeatherShadowLightingUniforms *weatherShadows
+		const WeatherShadowLightingUniforms *weatherShadows,
+		float depth
 	) {
 
 		EnterNamedPass(name);
@@ -949,7 +949,7 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, weatherShadows, sizeof(*weatherShadows));
 		}
 		const SDL_GPUViewport viewport{
-			0.0f, 0.0f, static_cast<float>(target.Width), static_cast<float>(target.Height), 0.0f, 1.0f
+			0.0f, 0.0f, static_cast<float>(target.Width), static_cast<float>(target.Height), depth, 1.0f
 		};
 		const SDL_Rect scissor{0, 0, static_cast<int>(target.Width), static_cast<int>(target.Height)};
 		SDL_SetGPUViewport(pass, &viewport);
@@ -1214,10 +1214,49 @@ namespace engine::render {
 		return ResourceBuffer(resource, GraphTextureSlot(context), make, actualBytes);
 	}
 
+	bool ViewRecording::IsSceneDepth(const graph::ResourceDesc &desc, const Impl::NamedTexture &image) const {
+		return image.IsValid() && desc.Kind == graph::ResourceKind::Depth &&
+			   image.Texture != State->ShadowTexture && image.Texture != State->LocalShadowAtlas.Texture;
+	}
+
+	Renderer::Impl::NamedTexture
+	ViewRecording::AuthorDepth(const Impl::NamedTexture &depth, size_t index, SDL_GPUCommandBuffer *command) {
+		constexpr SDL_GPUTextureFormat FORMAT = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+		// All of the image and not only the picture in it, so that a place in one is the same
+		// place in the other.
+		const Impl::NamedTexture &own =
+			Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Depth : State->WindowDepth;
+		const Impl::NamedTexture &whole = own.Texture == depth.Texture ? own : depth;
+		auto &images = Prepared.Pbr->AuthorDepths;
+		if (images.size() <= index) images.resize(index + 1);
+		Impl::NamedTexture &image = images[index];
+		if (!State->EnsureFullscreen(
+				State->AuthorDepthPipeline, "author-depth.frag", 1, 0, std::array{FORMAT}
+			) ||
+			!State->EnsureNodeImage(image, whole.Width, whole.Height, FORMAT))
+			return {};
+		SDL_GPUColorTargetInfo colour{};
+		colour.texture = image.Texture;
+		colour.load_op = SDL_GPU_LOADOP_DONT_CARE;
+		colour.store_op = SDL_GPU_STOREOP_STORE;
+		// The node before may have been given the same image.
+		colour.cycle = true;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(command, &colour, 1, nullptr);
+		if (pass == nullptr) return {};
+		State->Graphics.Bind(pass, State->AuthorDepthPipeline, PackTargetFormats(FORMAT));
+		const SDL_GPUTextureSamplerBinding binding{depth.Texture, State->Textures.PixelSampler()};
+		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		SDL_EndGPURenderPass(pass);
+		++Result.DrawCalls;
+		return {image.Texture, depth.Width, depth.Height, FORMAT};
+	}
+
 	std::vector<SDL_GPUTextureSamplerBinding>
 	ViewRecording::TextureBindings(const graph::RunContext &context, SDL_GPUCommandBuffer *readCommand) {
 
 		std::vector<SDL_GPUTextureSamplerBinding> bindings;
+		size_t depths = 0;
 		for (const graph::ResourceId resource : context.Reads) {
 			const graph::ResourceDesc *desc = Prepared.Pipeline->Graph.FindResourceDesc(resource);
 			if (desc == nullptr || desc->Kind == graph::ResourceKind::Buffer ||
@@ -1229,6 +1268,8 @@ namespace engine::render {
 				return bindings;
 			}
 			Impl::NamedTexture source = GraphTexture(resource, context, false, readCommand);
+			if (IsSceneDepth(*desc, source))
+				source = AuthorDepth(source, depths++, readCommand != nullptr ? readCommand : Live.Command);
 			bindings.push_back(
 				SDL_GPUTextureSamplerBinding{
 					source.IsValid() ? source.Texture : State->FallbackTexture,
@@ -1534,7 +1575,8 @@ namespace engine::render {
 		const Impl::NamedTexture &source,
 		const Impl::NamedTexture &target,
 		SDL_GPULoadOp load,
-		bool reverseSpectrum
+		bool reverseSpectrum,
+		float depthShare
 	) {
 
 		if (!source.IsValid() || !target.IsValid()) {
@@ -1555,7 +1597,7 @@ namespace engine::render {
 		SetImageTargetArea(pass, target);
 		const SDL_GPUTextureSamplerBinding binding{source.Texture, State->SurfaceSampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
-		const ImageUniformMode mode = ImageMode(HoldsOneChannel(source.Format), reverseSpectrum);
+		const ImageUniformMode mode = ImageMode(HoldsOneChannel(source.Format), reverseSpectrum, depthShare);
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &mode, sizeof(mode));
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);

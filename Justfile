@@ -323,6 +323,12 @@ patched-imgui-check:
 shader-cache-check:
     cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/ShaderCache.cmake
 
+# Bake a small tree of packs with the built assetc, then edit, relink and remove.
+[group('build-check')]
+[doc("Check that DemoAssets bakes only what changed and removes only its own files.")]
+demo-assets-check: (build "assetc")
+    cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/DemoAssets.cmake
+
 # Configure the client-only product and verify its publishing-tool dependencies.
 [group('build-check')]
 [doc("Configure the client-only product and verify its publishing-tool dependencies.")]
@@ -384,10 +390,12 @@ test-pr *args: (test "--gpu-tests" "--slow" "skip" args)
 [group('test')]
 [doc("Run only the `[slow]` cases, GPU included.")]
 test-slow *args: (test "--gpu-tests" "--slow" "only" args)
+    @echo "Left out here: the long cloth cases of engine.deform.clothsystem. \`just sims-test deform\` runs them, optimised."
 
 # Physics and deform suites without the rest of the engine.
 #
 #   just sims-test                        # both, without [slow] cases
+#   just sims-test deform "[sims]"        # the long cloth cases, which no `dev` test runs
 #   just sims-test deform "[tear]"        # one suite, any Catch2 filter
 #   just sims-test physics "[slow]"
 #
@@ -480,7 +488,7 @@ weather-metal:
 # Every check except the [slow] cases. Run before a pull request; pre-push runs it.
 [group('check')]
 [doc("Run the pull-request gate: static checks and `test-pr`. The pre-push hook runs it.")]
-check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
+check-pr: format-check em-dash-check build-profile-check clean-build-check linker-check ninja-lock-check compiler-cache-check header-batching-check patched-imgui-check luau-bump-check device-feed-check demo-frame-rates-check shader-cache-check client-only-configuration-check build test-pr test-architecture source-check docs-pages-check hooks-check shader-check check-one-node-graph bindings-check components-check typecheck typecheck-editor determinism replay-check client-smoke orphan-check apple-library-check
     @echo "check-pr ok - format, em dashes, build profile, build cleanup, compiler cache, header batching, Luau bump, shader cache, client-only configuration, build, tests without [slow], architecture, source rules, shaders, bindings, typecheck, editor, determinism, replay, orphans"
 
 # Every check there is: `check-pr`, then the [slow] cases it leaves out.
@@ -585,7 +593,7 @@ source-check: (build "sourcecheck")
 
         # The open findings on the rules that gate, which is what the exit
         # status has to agree with.
-        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id) - / { total += $3 } END { print total + 0 }')
+        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id|depth-sense) - / { total += $3 } END { print total + 0 }')
 
         if [ -z "$want" ]; then
             if [ "$code" -ne 0 ] || printf '%s\n' "$out" | grep -q '^  open '; then
@@ -1413,6 +1421,31 @@ demo-check frames="120": (build "client")
 demo-profile seconds="10" interval="1" only="":
     cmake --build --preset release --target client -j 4
     nice -n 19 python3 scripts/demos/profile-demos.py --build .cache/build/release --seconds "{{seconds}}" --interval "{{interval}}" {{ if only == "" { "" } else { "--only '" + only + "'" } }}
+
+# How close every demo comes to 240 frames a second, and what costs the most
+# where one does not: the release client, no window, 2560x1440, capped at 240.
+# A report about this machine and never a gate. Results stay in
+# `.cache/demo-frame-rates/`, so a report that was stopped goes on where it was.
+#
+#   just demo-frame-rates                 the main list, about half an hour
+#   just demo-frame-rates Island          one demo
+#   just demo-frame-rates "" --minutes 5  as many as five minutes allow
+[group('integration')]
+[doc("Report the frame rate of each demo at a cap of 240, and the costliest parts of those below 238.")]
+[positional-arguments]
+demo-frame-rates demo="" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset release > /dev/null
+    cmake --build --preset release --target client -j 4
+    demo="$1"; shift
+    exec python3 scripts/demos/demo-frame-rates.py ${demo:+--only "$demo"} "$@"
+
+# The reading and judging of that report, on made-up files.
+[group('integration')]
+[doc("Check how the demo frame rate report reads its files. Needs no GPU.")]
+demo-frame-rates-check:
+    python3 scripts/tests/demo_frame_rates_test.py
 
 # The editor, driven with no display at all.
 #
@@ -2578,6 +2611,15 @@ ray-arrival-bench samples="1":
         exit 1
     fi
 
+[group('bench-render')]
+[doc("Measure building trees and posing meshes for rays, without a device.")]
+ray-build-bench samples="20":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    ./.cache/build/bench/bench/bench_render --suite engine.render.bench.raybuild --samples {{samples}}
+
 # Builds the device-owning benchmark without running it, then proves every
 # compiled resource shader was staged beside that benchmark.
 [group('bench-render')]
@@ -2856,6 +2898,15 @@ bench-asset-cook samples="5":
     cmake --build --preset bench --target bench_assetc
     ./.cache/build/bench/bench/bench_assetc --suite tool.assetc.bench.asset-cook --samples {{samples}}
 
+# What the content work log costs a piece of work, and what an open panel costs
+# by reading it.
+[group('bench')]
+[doc("Measure recording and reading content work.")]
+bench-work-log samples="11":
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_assets
+    ./.cache/build/bench/bench/bench_assets --suite engine.assets.bench.work-log --samples {{samples}}
+
 # What a simulated network costs a socket: nothing chosen, a delay, and every
 # condition at once, by datagram.
 [group('bench')]
@@ -2873,6 +2924,26 @@ projected-decal-bench samples="1":
     cmake --preset bench > /dev/null
     cmake --build --preset bench --target bench_render
     MONO_DECAL_REPORT=1 timeout --foreground --kill-after=10s 300s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.decals --samples {{samples}}
+
+# Smooth ground: a table of its passes while it loads, is walked on, flown over and dug.
+[group('bench-render')]
+[doc("Measure smooth ground and the maps of its layers.")]
+terrain-cost-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.terraincost --samples {{samples}} --warmup-samples 0
+
+# Impostors: a table of the passes of far woods and towns, of their shadows and of each bake.
+[group('bench-render')]
+[doc("Measure impostors, far trees and the shadows of a wide land.")]
+impostor-cost-bench samples="1":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cmake --preset bench > /dev/null
+    cmake --build --preset bench --target bench_render
+    timeout --foreground --kill-after=10s 600s ./.cache/build/bench/bench/bench_render --suite engine.render.bench.impostorcost --samples {{samples}} --warmup-samples 0
 
 # PBR demo-sized automatic LOD build latency.
 [group('bench-render')]

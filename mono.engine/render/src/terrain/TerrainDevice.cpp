@@ -235,14 +235,15 @@ namespace engine::render {
 		if (Tried) return Ready;
 		Tried = true;
 		Vertex = state.LoadShader("terrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2);
+		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 2, 1);
 		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
-		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
+		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 2);
 		MaskFragment = state.LoadShader("terrain-mask.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 1);
 		Whole = state.LoadShader("overlay.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 0);
 		LayerFragment =
 			state.LoadShader("terrain-layer.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, TERRAIN_LAYER_MAPS, 1);
+		ReliefFragment = state.LoadShader("terrain-relief.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
 		if (!Vertex || !Fragment || !ShadowVertex || !ShadowFragment) {
 			ENGINE_WARN("terrain: its shaders did not load, so no smooth ground is drawn");
 			return false;
@@ -321,7 +322,12 @@ namespace engine::render {
 		layer.target_info.num_color_targets = uint32_t(baked.size());
 		if (Whole != nullptr && LayerFragment != nullptr)
 			LayerPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
-		if (LayerPipeline == nullptr)
+		layer.fragment_shader = ReliefFragment;
+		layer.target_info.color_target_descriptions = &baked[1];
+		layer.target_info.num_color_targets = 1;
+		if (LayerPipeline != nullptr && ReliefFragment != nullptr)
+			ReliefPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &layer);
+		if (ReliefPipeline == nullptr)
 			ENGINE_WARN("terrain: layers show their colour and no maps: {}", SDL_GetError());
 
 		SDL_GPUSamplerCreateInfo tiled{};
@@ -449,9 +455,11 @@ namespace engine::render {
 		uint32_t count = 0;
 		for (const scene::TerrainLayer &layer : layers) {
 			const float grows = !layer.Grows ? 0.0f : layer.CrownSize > 0.0f ? 2.0f : 1.0f;
+			// A layer far off has no bank to lie on, so one number is enough for both.
+			const float from = layer.From > 0.0f ? layer.From : -layer.NearWater;
 			rules.Rows[layer.Index] = {
 				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, grows},
-				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, layer.From}
+				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, from}
 			};
 			count = std::max(count, uint32_t(layer.Index) + 1);
 		}
@@ -485,11 +493,61 @@ namespace engine::render {
 		return colours;
 	}
 
+	bool HasGroundMaps(const scene::MaterialMaps &maps) {
+		return maps.Colour.IsValid() || maps.Normal.IsValid() || maps.Roughness.IsValid() ||
+			   maps.Occlusion.IsValid() || maps.Height.IsValid() || maps.PackedPbr.IsValid();
+	}
+
+	bool LacksGroundColour(const scene::TerrainLayer &layer, const scene::MaterialMaps &maps, bool here) {
+		return layer.Material.IsValid() && !here && (maps.Colour.IsValid() || !HasGroundMaps(maps));
+	}
+
 	void TerrainDevice::DropCover(RendererAccess::Impl &state, Cover &cover) {
 		for (SDL_GPUTexture **const texture : {&cover.Colours, &cover.Reliefs})
 			if (*texture != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(*texture, nullptr));
 		cover.Side = 0;
 		cover.Slices.clear();
+	}
+
+	void TerrainDevice::ShrinkReliefs(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		const Cover &cover,
+		std::span<const uint32_t> slices
+	) {
+		// A level is drawn beside the array and copied in, since a pass may not write to
+		// what it reads.
+		SDL_GPUTexture *const aside =
+			MakeTerrainArray(state.Device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, cover.Side / 2, 1);
+		if (aside == nullptr) return;
+		for (const uint32_t slice : slices)
+			for (uint32_t level = 1, side = cover.Side / 2; side > 0; ++level, side /= 2) {
+				SDL_GPUColorTargetInfo target{};
+				target.texture = aside;
+				target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+				target.store_op = SDL_GPU_STOREOP_STORE;
+				SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+				if (pass == nullptr) break;
+				SDL_BindGPUGraphicsPipeline(pass, ReliefPipeline);
+				const SDL_GPUViewport part{0.0f, 0.0f, float(side), float(side), 0.0f, 1.0f};
+				SDL_SetGPUViewport(pass, &part);
+				const SDL_GPUTextureSamplerBinding from{cover.Reliefs, Tiled};
+				SDL_BindGPUFragmentSamplers(pass, 0, &from, 1);
+				const glm::ivec4 above{int32_t(slice), int32_t(level) - 1, 0, 0};
+				SDL_PushGPUFragmentUniformData(command, 0, &above, sizeof(above));
+				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				SDL_EndGPURenderPass(pass);
+				SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+				if (copy == nullptr) break;
+				SDL_GPUTextureLocation source{}, place{};
+				source.texture = aside;
+				place.texture = cover.Reliefs;
+				place.mip_level = level;
+				place.layer = slice;
+				SDL_CopyGPUTextureToTexture(copy, &source, &place, side, side, 1, false);
+				SDL_EndGPUCopyPass(copy);
+			}
+		gpu::ReleaseTexture(state.Device, aside);
 	}
 
 	void
@@ -498,10 +556,18 @@ namespace engine::render {
 		Maps = {Blank, Blank};
 		const auto [world, name] = TerrainWorldOf(view);
 		const uint64_t key = scene::TerrainMix(world, name.Id());
-		if (LayerPipeline == nullptr || std::ranges::all_of(ground.Maps, [](const scene::MaterialMaps &maps) {
-				return !maps.Colour.IsValid() && !maps.Normal.IsValid() && !maps.Roughness.IsValid() &&
-					   !maps.Occlusion.IsValid() && !maps.Height.IsValid() && !maps.PackedPbr.IsValid();
-			})) {
+		// An index without a layer has what the one before it has, as in `TerrainColoursFor`.
+		const auto standIn = [&](uint32_t index, size_t held, bool here) {
+			if (LacksGroundColour(ground.Layers[held], ground.Maps[held], here))
+				Colours.Rows[index] *= glm::vec4(UNMAPPED_GROUND, 1.0f);
+		};
+		if (ReliefPipeline == nullptr || std::ranges::none_of(ground.Maps, HasGroundMaps)) {
+			for (uint32_t index = 0, held = 0; !ground.Layers.empty() && index < Colours.Rows.size();
+				 ++index) {
+				while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= index)
+					++held;
+				standIn(index, held, false);
+			}
 			if (const auto held = Covers.find(key); held != Covers.end()) {
 				DropCover(state, held->second);
 				Covers.erase(held);
@@ -528,6 +594,7 @@ namespace engine::render {
 		if (cover.Colours == nullptr || cover.Reliefs == nullptr) return;
 
 		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
+		std::vector<uint32_t> written;
 		for (uint32_t slice = 0, held = 0; slice < count; ++slice) {
 			while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= slice)
 				++held;
@@ -558,6 +625,7 @@ namespace engine::render {
 				made = scene::TerrainMix(made, map << 32 | names[map].Id());
 				made = scene::TerrainMix(made, state.Textures.RevisionOf(names[map], owner));
 			}
+			standIn(slice, held, found[0] != nullptr);
 			TerrainMapsUniforms uniforms;
 			const auto has = [&](size_t map) { return found[map] != nullptr ? 1.0f : 0.0f; };
 			uniforms.Has = {has(0), has(1), has(2), has(3)};
@@ -591,16 +659,42 @@ namespace engine::render {
 			SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 			SDL_EndGPURenderPass(pass);
 			cover.Slices[slice] = made;
-			++Last.SlicesWritten;
+			written.push_back(slice);
 		}
-		if (Last.SlicesWritten != 0) {
+		Last.SlicesWritten += uint32_t(written.size());
+		if (!written.empty()) {
 			SDL_GenerateMipmapsForGPUTexture(command, cover.Colours);
-			SDL_GenerateMipmapsForGPUTexture(command, cover.Reliefs);
+			ShrinkReliefs(state, command, cover, written);
 			ArrivedFrame = state.FrameCounter;
 		}
 		Last.MapBytes = uint64_t(count) * side * side * 32 / 3;
 		Maps = {cover.Colours, cover.Reliefs};
 		Colours.Kind.x = 1.0f;
+	}
+
+	void TerrainDevice::CoverRivers(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		const TerrainView &ground,
+		const std::array<double, 3> &eye,
+		float detail
+	) {
+		const TerrainRivers::Bound bound = Rivers.Get(
+			state.Device, command, ground.Rivers.has_value() ? ground.Ground.Rivers : nullptr, Serial
+		);
+		RiverRows = bound.Rows;
+		RiverMetres = 0.0f;
+		if (bound.FirstRow == 0) return;
+		const scene::WaterAppearance &look = *ground.Rivers;
+		RiverMetres = scene::RiverSwitchMetres(detail);
+		// Where `RiverSwitch` begins to paint the narrowest.
+		const float first = 0.8f * std::min(bound.Narrowest * RiverMetres, RIVER_SWITCH_LAST);
+		Colours.Rivers = {float(eye[0]), float(eye[2]), first, RiverMetres};
+		Colours.RiverRows = {bound.FirstEntry, bound.FirstRow, 0u, 0u};
+		Colours.RiverColour = {look.Colour.R, look.Colour.G, look.Colour.B, look.Turbidity};
+		Colours.RiverClear = {
+			1.0f - look.Absorption.R, 1.0f - look.Absorption.G, 1.0f - look.Absorption.B, 0.0f
+		};
 	}
 
 	// --- One frame ------------------------------------------------------------
@@ -643,6 +737,8 @@ namespace engine::render {
 		++Serial;
 		Last = {};
 		Shown = nullptr;
+		// Nobody asks for pictures of the ground where the graph draws none.
+		Inner.Counts.clear();
 		if (Ends.Outstanding() != 0) Ends.Poll();
 		// Quiet frames keep no staging of the last burst.
 		if (Burst != nullptr && Serial - BurstUsed > TERRAIN_KEPT_FRAMES) {
@@ -660,17 +756,23 @@ namespace engine::render {
 				LetGo(state, std::move(entry.second));
 				return true;
 			});
+			Rivers.Sweep(state.Device, Serial, TERRAIN_KEPT_FRAMES);
 		}
 		if (view.Terrain == nullptr || !Load(state)) return;
 		const TerrainView &ground = *view.Terrain;
 		Held &held = HoldOf(view, frame.Slot);
 		const world::WorldPoint at = world::WorldPointOf(ground.Origin, frame.Eye);
-		const std::array<double, 3> eye{at.X, at.Y, at.Z};
+		const float voxel = ground.Ground.VoxelSize;
+		const std::array<double, 3> anchor = TerrainAnchorOf({at.X, at.Y, at.Z}, voxel);
+		const std::array<double, 3> eye{anchor[0] * voxel, anchor[1] * voxel, anchor[2] * voxel};
 		held.Chunks.Update({ground.Ground, eye, ground.Horizon, ground.Detail});
 		SendChunks(state, command, held);
 		Rules = TerrainRulesFor(ground.Layers, eye);
 		Colours = TerrainColoursFor(ground.Layers, eye);
 		CoverGround(state, command, view);
+		const float detail = held.Chunks.ShownDetail();
+		CoverRivers(state, command, ground, eye, detail);
+		if (RiverRows == nullptr) return;
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
 		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
 		Last.Settled = held.Chunks.Settled();
@@ -679,18 +781,17 @@ namespace engine::render {
 		if (!Last.Settled) ArrivedFrame = state.FrameCounter;
 		if (chunks.empty()) return;
 
-		Eye = TerrainVector(frame.Eye);
-		const float detail = held.Chunks.ShownDetail();
-		Morph = {2.0f * detail * float(scene::TERRAIN_CHUNK_CELLS), TerrainMorphStart(detail), 0.0f, 0.0f};
+		Eye = TerrainVector(frame.Eye) + glm::vec3(eye[0] - at.X, eye[1] - at.Y, eye[2] - at.Z);
+		Morph = {2.0f * detail * float(scene::TERRAIN_CHUNK_CELLS), TerrainMorphStart(detail), voxel, 0.0f};
 		ChunkRows.clear();
 		ChunkBoxes.clear();
 		for (const TerrainChunks::Chunk *const chunk : chunks) {
-			const std::array<double, 3> corner =
-				scene::TerrainChunkCorner(chunk->Key, ground.Ground.VoxelSize);
+			const std::array<double, 3> corner = scene::TerrainChunkCorner(chunk->Key, voxel);
 			const glm::vec3 low(
 				float(corner[0] - eye[0]), float(corner[1] - eye[1]), float(corner[2] - eye[2])
 			);
-			ChunkRows.emplace_back(low, scene::TerrainCellSize(ground.Ground.VoxelSize, chunk->Key.Level));
+			const std::array<float, 4> row = TerrainChunkRow(chunk->Key, anchor);
+			ChunkRows.emplace_back(row[0], row[1], row[2], row[3]);
 			ChunkBoxes.push_back(
 				{low + TerrainVector(chunk->Surface.Bounds.Minimum),
 				 low + TerrainVector(chunk->Surface.Bounds.Maximum)}
@@ -742,7 +843,7 @@ namespace engine::render {
 	// --- Drawing --------------------------------------------------------------
 
 	void TerrainDevice::BindChunks(
-		SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const glm::mat4 &fromEye
+		SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const PassClip &fromEye
 	) {
 		const SDL_GPUBufferBinding vertices[]{{Shown->Vertices.Store.Handle, 0}, {ChunkTable.Handle, 0}};
 		SDL_BindGPUVertexBuffers(pass, 0, vertices, uint32_t(std::size(vertices)));
@@ -757,7 +858,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		const Calls &calls,
 		size_t look,
-		const glm::mat4 &fromEye
+		const PassClip &fromEye
 	) {
 		BindChunks(command, pass, fromEye);
 		SDL_DrawGPUIndexedPrimitivesIndirect(
@@ -782,11 +883,19 @@ namespace engine::render {
 			state.Graphics.Bind(pass, Surface, formats);
 			const SDL_GPUTextureSamplerBinding maps[]{{Maps[0], Tiled}, {Maps[1], Tiled}};
 			SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
+			SDL_BindGPUFragmentStorageBuffers(pass, 0, &RiverRows, 1);
 			SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
 			SDL_PushGPUFragmentUniformData(command, 1, &Colours, sizeof(Colours));
 		} else
 			state.Graphics.Bind(pass, Shadow, formats);
-		return DrawCalls(command, pass, Own, size_t(eye), FromEye(viewProjection));
+		const glm::mat4 fromEye = FromEye(viewProjection);
+		return DrawCalls(
+			command,
+			pass,
+			Own,
+			size_t(eye),
+			eye == TerrainEye::Camera ? PassClip::OfScene(fromEye) : PassClip::OfOwnDepth(fromEye)
+		);
 	}
 
 	uint32_t TerrainDevice::DrawPicture(
@@ -815,10 +924,22 @@ namespace engine::render {
 		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
 		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
 		light.Origin = glm::vec4(glm::vec3(Eye), 0.0f);
-		SDL_GPUBuffer *const crowns = state.CrownRowsBound();
-		SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
+		SDL_GPUBuffer *const rows[]{state.CrownRowsBound(), RiverRows};
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows, uint32_t(std::size(rows)));
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
-		return DrawCalls(command, pass, Inner, picture, Inner.Views[picture]);
+		return DrawCalls(command, pass, Inner, picture, PassClip::OfScene(Inner.Views[picture]));
+	}
+
+	uint32_t TerrainDevice::DrawPictureDepth(
+		RendererAccess::Impl &state,
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		size_t picture,
+		TargetFormats formats
+	) {
+		if (!DrawsPicture(picture)) return 0;
+		state.Graphics.Bind(pass, Shadow, formats);
+		return DrawCalls(command, pass, Inner, picture, PassClip::OfOwnDepth(Inner.Views[picture]));
 	}
 
 	DecalGround TerrainDevice::DetailOf(const TerrainView &ground) const {
@@ -848,7 +969,7 @@ namespace engine::render {
 		SDL_PushGPUFragmentUniformData(command, 0, &value, sizeof(value));
 		const Calls &calls = picture ? Inner : Own;
 		const size_t look = picture ? *picture : size_t(TerrainEye::Camera);
-		const glm::mat4 fromEye = picture ? Inner.Views[look] : FromEye(viewProjection);
+		const PassClip fromEye = PassClip::OfScene(picture ? Inner.Views[look] : FromEye(viewProjection));
 		// Marks lie on a few chunks out of thousands. Those are drawn one by one, or all
 		// at once when they are many.
 		constexpr size_t MOST_ALONE = 64;
@@ -897,10 +1018,12 @@ namespace engine::render {
 			DropCover(state, cover);
 		Covers.clear();
 		if (Blank != nullptr) gpu::ReleaseTexture(state.Device, std::exchange(Blank, nullptr));
-		if (LayerPipeline != nullptr)
-			SDL_ReleaseGPUGraphicsPipeline(state.Device, std::exchange(LayerPipeline, nullptr));
+		Rivers.Release(state.Device);
+		for (SDL_GPUGraphicsPipeline **const pipeline : {&LayerPipeline, &ReliefPipeline})
+			if (*pipeline != nullptr)
+				SDL_ReleaseGPUGraphicsPipeline(state.Device, std::exchange(*pipeline, nullptr));
 		// The other shaders go with the pipelines' recipes.
-		for (SDL_GPUShader **const shader : {&Whole, &LayerFragment})
+		for (SDL_GPUShader **const shader : {&Whole, &LayerFragment, &ReliefFragment})
 			if (*shader != nullptr) SDL_ReleaseGPUShader(state.Device, std::exchange(*shader, nullptr));
 		if (Tiled != nullptr) SDL_ReleaseGPUSampler(state.Device, std::exchange(Tiled, nullptr));
 		for (Buffer *const buffer : {&ChunkTable, &Own.Arguments, &Inner.Arguments})

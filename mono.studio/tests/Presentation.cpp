@@ -20,6 +20,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -32,6 +33,7 @@
 
 TEST_SUITE_ID("studio.presentation")
 
+using engine::core::CFrame;
 using engine::core::Name;
 using engine::core::Vector3;
 using engine::ecs::Entity;
@@ -154,6 +156,31 @@ TEST_CASE(
 		REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true));
 		CHECK(engine::render::CollectParticleBatches(store, frame, StudioParticleSelection(store)) == 0);
 		CHECK_FALSE(ParticleEmitterVisibleInStudio(store, emitter, *settings));
+	}
+
+	SECTION("the falls of an edited river throw the spray that the panel's camera sees") {
+		Store store("studio-fall");
+		Scheduler systems;
+		client::InstallPresentation(store, systems, 8192);
+		const Entity river = store.CreateInstance(engine::scene::WaterBodyClass(), "River");
+		store.GetMutable<engine::scene::WaterBody>(river)->Shape = engine::scene::WaterShape::River;
+		const Vector3 places[] = {
+			{-40.0f, 8.1f, 0.0f}, {0.0f, 8.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {60.0f, -0.1f, 0.0f}
+		};
+		for (const Vector3 &place : places) {
+			const Entity point = store.CreateInstance(engine::scene::WaterPointClass(), "Point");
+			REQUIRE(store.SetParent(point, river));
+			store.Set(point, engine::scene::Transform{CFrame{place}});
+			store.Set(point, engine::scene::WaterPoint{6.0f, 0.6f, 2.0f});
+		}
+		const engine::game::SprayView view{
+			CFrame::LookAt(Vector3{20.0f, 6.0f, 30.0f}, Vector3{0.0f, 0.0f, 0.0f}), {}, 1.7f, true
+		};
+		for (int step = 0; step < 30; step++)
+			REQUIRE(AdvanceStudioParticlePreview(store, 1.0f / 60.0f, false, true, &view));
+		engine::render::ParticleFrame frame;
+		CHECK(CollectStudioParticleBatches(store, frame, true) == 2);
+		CHECK(CollectStudioParticleBatches(store, frame, true, true) == 2);
 	}
 
 	SECTION("hidden or running Studio particles are not advanced by the preview") {

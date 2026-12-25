@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <numeric>
 #include <vector>
 
 using namespace engine;
@@ -111,6 +112,32 @@ namespace {
 	};
 }
 
+TEST_CASE("fewer lines bring plant levels nearer but never past half", "[render][foliage]") {
+	struct Shown {
+		uint32_t Lines;
+		float Scale, Detail;
+	};
+	constexpr Shown SHOWN[]{
+		{270, 1.0f, 0.5f},
+		{270, 0.25f, 0.5f},
+		{360, 1.0f, 0.5f},
+		{360, 0.25f, 0.5f},
+		{720, 1.0f, 0.5f},
+		{720, 0.25f, 0.5f},
+		{1080, 1.0f, 0.75f},
+		{1080, 0.25f, 0.5f},
+		{1440, 1.0f, 1.0f},
+		{1440, 0.5625f, 0.75f},
+		{1440, 0.25f, 0.5f},
+		{2160, 1.0f, 1.0f},
+		{2160, 0.25f, 0.75f}
+	};
+	for (const Shown &shown : SHOWN) {
+		INFO(shown.Lines << " lines of which " << shown.Scale << " are drawn");
+		CHECK(FoliageDetail(shown.Lines, shown.Scale) == shown.Detail);
+	}
+}
+
 TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliage][gpu]") {
 	FoliagePictures pictures;
 	const core::Name cube(assets::BuiltinName(assets::BuiltinMesh::Cube));
@@ -186,6 +213,22 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		view.Foliage = world.Collect();
 		const auto coarse = pictures.Take(view, 2, "coarse.bmp");
 		CHECK(FoliageDiffering(unshadowed, coarse, 12) > 300);
+		// Distances are meant for 1440 lines. One that lies behind the plants there has them
+		// past it in this small picture.
+		const float lines = FoliageDetail(pictures.Target.Height, 1.0f);
+		const auto differ = [&](const char *name) {
+			std::array<std::vector<uint8_t>, 2> taken;
+			for (const bool distant : {false, true}) {
+				world.Look().LodDistances[0] = distant ? 5000.0f : 9.0f;
+				view.Foliage = world.Collect();
+				taken[distant] = pictures.Take(view, 2, name);
+			}
+			return FoliageDiffering(taken[0], taken[1], 12);
+		};
+		CHECK(differ("few-lines.bmp") > 300);
+		pictures.Target = {960, 1440};
+		CHECK(differ("many-lines.bmp") == 0);
+		pictures.Target = {320, 240};
 		// The first level again, by asking for it from further away.
 		world.Look().LodDistances[0] = 500.0f;
 		view.Foliage = world.Collect();
@@ -195,13 +238,34 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 		world.Look().Meshes[1] = cube;
 		for (const float start : {3.0f, 5.0f, 7.0f, 9.0f, 11.0f, 13.0f, 17.0f, 23.0f}) {
 			INFO("second level from " << start);
-			world.Look().LodDistances[0] = start;
+			world.Look().LodDistances[0] = start / lines;
 			view.Foliage = world.Collect();
 			CHECK(FoliageDiffering(unshadowed, pictures.Take(view, 2, "between.bmp"), 2) == 0);
 		}
 		world.Look().CullDistance = 0.5f;
 		view.Foliage = world.Collect();
 		CHECK(FoliageDiffering(bare, pictures.Take(view, 2, "culled.bmp"), 2) == 0);
+
+		// Its shadow is whole while anything of it is drawn, and ends with it.
+		REQUIRE(scene::EraseFoliage(world.Store, world.Field, parts[2].Frame.Position, 0.1f) == 1);
+		const auto ending = [&](float at, bool casts, const char *name) {
+			world.Look().CullDistance = at;
+			world.Look().CastShadow = casts;
+			view.Foliage = world.Collect();
+			return pictures.Take(view, 2, name);
+		};
+		const auto plant = ending(0.0f, false, "plant.bmp");
+		const size_t shadow = FoliageDiffering(plant, ending(0.0f, true, "plant-shadow.bmp"), 12);
+		REQUIRE(shadow > 300);
+		// A plant counts its distance in its own size.
+		const float away = (view.CameraFrame.Position - parts[1].Frame.Position).Magnitude() *
+						   view.SeenFrom().DetailScale() / (parts[1].HalfExtent.X * 2.0f);
+		const auto last = ending(away * 1.005f, false, "plant-last.bmp");
+		CHECK(FoliageDiffering(bare, last, 12) < FoliageDiffering(bare, plant, 12) / 4);
+		const size_t left = FoliageDiffering(last, ending(away * 1.005f, true, "plant-last-shadow.bmp"), 12);
+		INFO("of a shadow of " << shadow << " pixels " << left << " are left");
+		CHECK(left > shadow * 9 / 10);
+		CHECK(FoliageDiffering(bare, ending(away * 0.995f, true, "plant-ended.bmp"), 2) == 0);
 	}
 
 	SECTION("erased plants go, and a world without a field draws none") {
@@ -372,16 +436,24 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 		}
 		return pixels;
 	};
-	// How many pixels changed left and right of the middle.
-	const auto sides = [&](const std::vector<uint8_t> &pixels) {
-		std::array<size_t, 2> count{};
+	// How many pixels changed in each column.
+	const auto columns = [&](const std::vector<uint8_t> &pixels) {
+		std::vector<size_t> count(pictures.Target.Width);
 		for (size_t pixel = 0; pixel < still.size() / 4; ++pixel) {
 			bool differs = false;
 			for (size_t channel = 0; channel < 3; ++channel)
 				differs |= std::abs(int(still[pixel * 4 + channel]) - int(pixels[pixel * 4 + channel])) > 12;
-			count[pixel % pictures.Target.Width >= pictures.Target.Width / 2] += differs;
+			count[pixel % count.size()] += differs;
 		}
 		return count;
+	};
+	// And left and right of the middle.
+	const auto sides = [&](const std::vector<uint8_t> &pixels) {
+		const std::vector<size_t> count = columns(pixels);
+		const auto middle = count.begin() + std::ptrdiff_t(count.size() / 2);
+		return std::array{
+			std::accumulate(count.begin(), middle, size_t(0)), std::accumulate(middle, count.end(), size_t(0))
+		};
 	};
 
 	SECTION("only round the feet, and rising in their own time") {
@@ -391,12 +463,18 @@ TEST_CASE("plants give way to who walks through them and stand up after", "[rend
 		CHECK(left[0] > 800);
 		CHECK(left[1] == 0);
 		CHECK_FALSE(quiet());
-		const auto right = sides(walk(3.0f, 60, "bend-right.bmp"));
-		CHECK(right[1] > 800);
-		// The trail behind is still down, and gone when they rest.
-		const auto rested = sides(take(300, "bend-rested.bmp"));
+		const auto walked = walk(3.0f, 60, "bend-right.bmp");
+		CHECK(sides(walked)[1] > 800);
+		// The trail behind is still down, and gone when they rest. So it is what lies left of
+		// all that the resting feet bend.
+		const auto resting = take(300, "bend-rested.bmp");
+		const auto rested = sides(resting);
 		CHECK(rested[1] > 800);
-		CHECK(rested[0] < right[0]);
+		const std::vector<size_t> bent = columns(resting), before = columns(walked);
+		const auto feet = std::ranges::find_if(bent, [](size_t count) { return count != 0; }) - bent.begin();
+		const size_t trail = std::accumulate(before.begin(), before.begin() + feet, size_t(0));
+		INFO(trail << " pixels of the trail are left of column " << feet);
+		CHECK(trail > 40);
 		CHECK(quiet());
 		// They are gone. The plants rise, and stand exactly as before.
 		view.FoliageBenders = {};

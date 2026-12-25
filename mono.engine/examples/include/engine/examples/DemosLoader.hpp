@@ -30,6 +30,8 @@ namespace engine::examples {
 		DemoKind Kind = DemoKind::Script;
 		// Staged file to load when this demo is selected.
 		std::filesystem::path Path;
+		// True for a script that menus list under games, apart from the other scripts.
+		bool Game = false;
 	};
 
 	// One view of the staged demo tree.

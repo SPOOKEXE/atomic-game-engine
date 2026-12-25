@@ -18,7 +18,7 @@
 #define FFX_FSR2_OPTION_HDR_COLOR_INPUT 1
 #define FFX_FSR2_OPTION_LOW_RESOLUTION_MOTION_VECTORS 1
 #define FFX_FSR2_OPTION_JITTERED_MOTION_VECTORS 0
-#define FFX_FSR2_OPTION_INVERTED_DEPTH 0
+#define FFX_FSR2_OPTION_INVERTED_DEPTH 1
 // Sharpening is `upscale-sharpen.frag`, shared by every method.
 #define FFX_FSR2_OPTION_APPLY_SHARPENING 1
 #define FFX_FSR2_OPTION_UPSAMPLE_USE_LANCZOS_TYPE 2
@@ -250,7 +250,7 @@ layout(set = 1, binding = FSR2_WRITE_PREVIOUS_DEPTH, std430) buffer PreviousDept
 }
 previousDepth;
 void StoreReconstructedDepth(ivec2 pixel, float depth) {
-	atomicMin(previousDepth.depths[pixel.y * RenderSize().x + pixel.x], floatBitsToUint(depth));
+	atomicMax(previousDepth.depths[pixel.y * RenderSize().x + pixel.x], floatBitsToUint(depth));
 }
 void SetReconstructedDepth(ivec2 pixel, uint value) {
 	previousDepth.depths[pixel.y * RenderSize().x + pixel.x] = value;

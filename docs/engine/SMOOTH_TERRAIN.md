@@ -36,6 +36,7 @@ One drag is one undo step. Strokes are not sent to others in a team session.
 | `VoxelSize` | 1 | Metres between two samples. Edits are kept at it, so a change stretches them. |
 | `Horizon` | 4096 | Metres from the camera the ground is drawn. At most 500000. |
 | `Detail` | 3 | How many of its own widths away a chunk is still drawn at full detail. |
+| `RiverCatchment` | 0 | Square kilometres of land that make a stream. 0 is no rivers. See Rivers and ponds. |
 
 ## Layers
 
@@ -54,6 +55,7 @@ most 16. They lie over each other in the order of `Index`.
 | `SlopeBlend`, `HeightBlend` | How wide the ends of those ranges are. |
 | `From` | Metres from the camera at which it starts to show. |
 | `CrownSize` | Metres between the tree tops drawn on a layer with a `From`. 0 is an even cover. |
+| `NearWater` | Metres from the edge of a river or pond that it covers, with the bed. The strip is narrower in some places and wider in others. At most 5. 0 is everywhere. |
 | `Grows` | Off leaves the layer to brushes and scripts. |
 
 The edges of a layer wander by some metres, so no contour line shows. Its colour is a
@@ -65,32 +67,68 @@ The maps lie on the ground from three sides, so a cliff is not smeared. No copy 
 beside itself: patches of the ground read the maps from different places, and on top
 also turned. Where a copy is less than about 96 pixels wide on the screen, copies 8 times
 as large take over from it, and 8 times larger ones from those, so a mountain far off
-does not show the same stone again and again. The larger copies are paler, and on level
-ground softer. Where two layers meet, the height maps decide which one shows, so grass
-fills the gaps between stones first.
+does not show the same stone again and again. On level ground the larger copies are paler
+and softer. Bumps too small to see far off make the ground rougher there instead, so
+it has no bright patch towards the sun. Where two layers meet, the height maps decide
+which one shows, so grass fills the gaps between stones first.
 
-Until the maps arrive, a layer is its plain colour.
+A layer without a material is its plain `Color`. Until the maps of a named material arrive,
+and where it was never published, the `Color` tints a plain brown of the usual brightness
+of ground instead.
 
-The `Island` demo names four materials of Poly Haven, which are in the public domain.
+The `Island` demo names five materials of Poly Haven, which are in the public domain.
 This downloads them and puts them into your content store:
 
 ```sh
 just build contentimport
 python3 scripts/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw \
 	--sources polyhaven \
-	--names leafy_grass,forest_ground_04,coast_sand_01,aerial_rocks_02
+	--names leafy_grass,forest_ground_04,coast_sand_01,aerial_rocks_02,river_small_rocks
 .cache/build/dev/tools/contentimport --publish
 ```
 
 `From` is for what is a thing near by and only a colour far off. A forest of
 `FoliageField` plants with a dark green layer behind it, `From` the distance where the
-plants end, goes on to the horizon. Set `CrownSize` to about the distance between two
+plants thin out, goes on to the horizon. A `VegetationLayer` with a `FarDistance` carries
+the single trees out to four kilometres. Set `CrownSize` to about the distance between two
 trees, and the layer is a closed wood of tree tops with dark gaps between them, without
 the bare patches other far layers have. Give it the slopes and heights the plants grow
 at, or it paints a wood where none is. The tops are shading only, so the edge of a hill
 stays smooth. They fade to their mean brightness before one is as small as two pixels,
 and close by where the eye looks along the ground and not down on it.
 Stands some hundred metres wide differ in their green and in how dark they are.
+
+## Rivers and ponds
+
+`RiverCatchment` digs beds into the `Island` recipe: where the rain on that many square
+kilometres comes together, a stream begins. With 2 the island of seed 7 has about 4,800
+km of them, from the mountains to the sea, and 390 ponds. Fewer square kilometres are
+more and smaller streams. A stream gets wider with the land it drains and joins larger
+ones. It runs downhill everywhere, falls where the land is steep, and ends in the sea or
+in a pond. Along its way it is wider here and narrower there, with high banks where it is
+narrow, and the valley under a fall opens downstream. On level land it swings from side to
+side, about once in eleven of its widths. Other recipes have no sea all round, so they have
+no rivers.
+
+The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
+`docs/engine/WATER.md` has its settings. Far off the ground is drawn too coarsely to hold a
+bed, so there the river is painted on it in the colour of that body, until a pixel covers a
+hundred metres of ground and it fades out. The change is at 34 times `Detail` times the
+width of the river, so a creek of 4 metres has real water for about 400 metres with a
+`Detail` of 3, and the widest rivers have it for 3.7 km.
+
+A `TerrainLayer` with `NearWater` puts gravel or sand in the beds and along the banks.
+Plants of a `VegetationLayer` keep out of the water, all but those that like it, such as
+`Bulrush`. Rays of the ray traced looks do not know the banks: a mirror shows the layers
+that would be there without a river.
+
+The network is worked out from the recipe when it is first needed, on worker threads, and
+kept as long as anything uses it. Every machine makes the same one, whatever its
+processor or its build, so nothing of it is sent. A world that opens waits for it. With
+a new `Seed` the old ground stays until the new one is ready.
+
+Measured 2026-12-24 on a busy 12-core desktop, engine sources at `-O2`, seed 7 with a
+`RiverCatchment` of 2: 0.9 s on 6 workers, and 24 MB kept. In a `dev` build it is 4 to 6 s.
 
 ## From a script
 
@@ -111,6 +149,7 @@ local place = ground:FindGround(above, Vector3.new(0, -1000, 0))
 |---|---|
 | `FillBall(centre, radius, layer?, blend?)` | Adds a ball. `blend` is the metres over which it melts into the ground. |
 | `FillBlock(centre, size, layer?, blend?)` | Adds a box along the world's axes. |
+| `FillHeights(corner, spacing, columns, heights, layer?, blend?)` | Adds ground with a top of your own. `heights` is a buffer of float32: metres over `corner`, `spacing` metres apart, `columns` along X and then row after row along Z. It only adds; a height of zero or less leaves the ground there as it is. Two grids side by side must overlap by one step, or a crack stays between them. |
 | `DigBall(centre, radius, blend?)`, `DigBlock(centre, size, blend?)` | Take ground away. |
 | `SmoothBall(centre, radius, strength?)` | Evens out bumps. |
 | `FlattenBall(centre, radius, strength?)` | Pulls the ground to the centre's height. |
@@ -120,8 +159,12 @@ local place = ground:FindGround(above, Vector3.new(0, -1000, 0))
 | `FindGround(origin, direction)` | Where a line as long as `direction` meets the ground, or nil. |
 
 A change answers false when the ground did not take it: `Smooth` is off, or the shape
-is more than 256 voxels wide. `FindGround` reads the field, so it finds ground no
+is more than 256 voxels wide, or 1024 for `FillHeights`. `FindGround` reads the field, so it finds ground no
 player is near, where a raycast finds nothing.
+
+One `FillHeights` over 512 by 512 voxels takes about a third of a second on a server and adds some 3 MB to the place file
+and to what a joining client is sent. A thousand by a thousand takes about a second and 12 MB, so call it while a place
+loads, not in play. Put `corner` only as far down as the ground has to reach: what is solid far below is kept too.
 
 A ball or block with no `blend` has an edge as sharp as a voxel is wide, a metre to
 begin with. A `blend` of one voxel or more makes the rim round.
@@ -203,7 +246,9 @@ to 70 ms for one tick in twenty. Use a smaller brush while others play.
   stored depth, which gets coarser with the distance. In a test with a thin roof and a
   thin wall 2 km off and a `NearPlane` of 0.1, 11% of their shadow was missing. With 0.5
   it was 2.4%, and at 500 m under 1% with either.
-- Water. A Terrain is ground only.
+- Water. A Terrain is ground only, and its beds are dry until something fills them.
+- Rivers under or through what brushes build. A bed is cut into the recipe's ground, and
+  edits lie over that.
 - Colliders for ground no viewer is near. Use `FindGround`.
 - The shader or graph of a layer's material. Only its maps are read.
 - The `Hills` and `Ridges` recipes are made on a square grid, and from high up `Ridges`

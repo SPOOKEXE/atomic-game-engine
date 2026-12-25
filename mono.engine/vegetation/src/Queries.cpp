@@ -75,13 +75,31 @@ namespace engine::vegetation {
 		return out;
 	}
 
+	namespace {
+		// The climate a plant of the layer would have there, for a question from outside.
+		ClimateSample SampleNear(
+			const ecs::Store &store,
+			const VegetationLayer *layer,
+			const ClimateSettings &climate,
+			const world::WorldPoint &place,
+			const Vector3 &normal
+		) {
+			// To ask for the ground may begin its rivers, which changes nothing that is seen.
+			const GeneratedGround ground = GroundOf(const_cast<ecs::Store &>(store));
+			const float water = ground.Smooth ? WaterBeside(*ground.Smooth, place.X, place.Z) : NO_WATER;
+			// A painted mask need not lie on the generated ground, so its plants ignore it.
+			const bool generated = layer == nullptr || !layer->Mask.IsValid();
+			const float hollow = generated ? HollowAt(ground, place.X, place.Z) : 0.0f;
+			return SampleClimate(climate, place, normal, water, hollow);
+		}
+	}
+
 	ClimateSample
 	ClimateAt(const ecs::Store &store, ecs::Entity layer, const Vector3 &position, const Vector3 &normal) {
 		const VegetationLayer *held = store.Get<VegetationLayer>(layer);
-		return SampleClimate(
-			PlacementOf(held != nullptr ? *held : VegetationLayer{}).Climate,
-			world::WorldPointOf(store, position),
-			normal
+		const world::WorldPoint place = world::WorldPointOf(store, position);
+		return SampleNear(
+			store, held, PlacementOf(held != nullptr ? *held : VegetationLayer{}).Climate, place, normal
 		);
 	}
 
@@ -92,7 +110,11 @@ namespace engine::vegetation {
 		const PlacementSettings settings = PlacementOf(held != nullptr ? *held : VegetationLayer{});
 		const world::WorldPoint place = world::WorldPointOf(store, position);
 		return GroundColour(
-			settings.Palette, SampleClimate(settings.Climate, place, normal), 1.0f, place, settings.Seed
+			settings.Palette,
+			SampleNear(store, held, settings.Climate, place, normal),
+			1.0f,
+			place,
+			settings.Seed
 		);
 	}
 }

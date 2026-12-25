@@ -1,5 +1,6 @@
 // `water-micro-normal.glsl` on a real device: what the wind does to the ripples, what
 // is left of them far off and when the clock wraps, and the picture a lake makes of them.
+// And that foam has no edge where the cells of its noise meet.
 
 #include "../RenderFixture.hpp"
 
@@ -22,9 +23,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <span>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.water-ripples")
@@ -41,6 +45,9 @@ namespace {
 		glm::vec4 Moving{};
 		// Rain, seconds, the footprint of a pixel and the strength.
 		glm::vec4 Setup{0, 0, 0.005f, 1};
+		// Metres every place is moved along a channel that runs along X and across it, and
+		// how deep it is, 0 for open water.
+		glm::vec4 Channel{};
 	};
 
 	std::string ShaderText(const char *name) {
@@ -50,37 +57,85 @@ namespace {
 		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 	}
 
-	// Both functions at 64 by 64 places over 240 m of flat water: the normal, and the
-	// slope a pixel cannot show in w.
-	std::string ProbeSource() {
-		std::string ripples = ShaderText("water-micro-normal.glsl");
-		const std::string include = "#include \"rain-common.glsl\"";
-		const size_t at = ripples.find(include);
-		REQUIRE(at != std::string::npos);
-		ripples.replace(at, include.size(), ShaderText("rain-common.glsl"));
-		return R"(#version 450
+	// The text of a shader with the text of each include in its place, once.
+	std::string Joined(const char *name, std::vector<std::string> &seen) {
+		std::istringstream lines(ShaderText(name));
+		std::string text, line;
+		while (std::getline(lines, line)) {
+			constexpr std::string_view INCLUDE = "#include \"";
+			if (!line.starts_with(INCLUDE)) {
+				text += line + "\n";
+				continue;
+			}
+			const std::string other = line.substr(INCLUDE.size(), line.rfind('"') - INCLUDE.size());
+			if (std::ranges::find(seen, other) != seen.end()) continue;
+			seen.push_back(other);
+			text += Joined(other.c_str(), seen);
+		}
+		return text;
+	}
+
+	// The text of one function of a shader, `opening` being how it starts.
+	std::string FunctionOf(const char *name, std::string_view opening) {
+		const std::string text = ShaderText(name);
+		const size_t from = text.find(opening), to = text.find("\n}\n", from);
+		REQUIRE(from != std::string::npos);
+		REQUIRE(to != std::string::npos);
+		return text.substr(from, to + 3 - from);
+	}
+
+	std::string ProbeSource(std::initializer_list<const char *> shaders, const std::string &rest) {
+		std::string source = R"(#version 450
 layout(local_size_x = 64) in;
 layout(std430, set = 1, binding = 0) writeonly buffer Results { vec4 Values[]; } results;
-layout(set = 2, binding = 0) uniform Inputs { vec4 Moving; vec4 Setup; } inputs;
-)" + ripples +
-			   R"(
+layout(set = 2, binding = 0) uniform Inputs { vec4 Moving; vec4 Setup; vec4 Channel; } inputs;
+)";
+		std::vector<std::string> seen;
+		for (const char *shader : shaders)
+			source += Joined(shader, seen);
+		return source + rest;
+	}
+
+	// The normal and the slope a pixel cannot show in w, at 64 by 64 places over 240 m of
+	// flat water.
+	constexpr const char *RIPPLE_MAIN = R"(
 void main() {
 	uint index = gl_GlobalInvocationID.x;
 	vec3 place = vec3(float(index % 64u), 0.0, float(index / 64u)) * 3.77 - vec3(120.0, 0.0, 120.0);
+	vec3 channel = inputs.Channel.z > 0.0 ? vec3(place.xz + inputs.Channel.xy, inputs.Channel.z) : vec3(0.0);
 	results.Values[index] = vec4(
-		WaterMicroNormal(place, vec3(0.0, 1.0, 0.0), inputs.Moving.zw, inputs.Moving.xy, inputs.Setup.x,
-			inputs.Setup.y, inputs.Setup.z, inputs.Setup.w),
-		WaterMicroSpread(place.xz, inputs.Moving.xy, inputs.Setup.y, inputs.Setup.z, inputs.Setup.w));
+		WaterMicroNormal(place, vec3(0.0, 1.0, 0.0), inputs.Moving.zw, channel, inputs.Moving.xy,
+			inputs.Setup.x, inputs.Setup.y, inputs.Setup.z, inputs.Setup.w),
+		WaterMicroSpread(place.xz, inputs.Moving.zw, channel, inputs.Moving.xy, inputs.Setup.y,
+			inputs.Setup.z, inputs.Setup.w));
 }
 )";
-	}
 
-	SDL_GPUComputePipeline *RipplePipeline(SDL_GPUDevice *device) {
+	// How much the lace, the foam a current carries and the bare noise differ between two
+	// places a hair apart, one on either side of a line between two cells of noise, and how
+	// strong the carried foam is there. `Moving` has the cells a metre and the seconds. Every
+	// other line runs across.
+	constexpr const char *FOAM_MAIN = R"(
+void main() {
+	uint index = gl_GlobalInvocationID.x;
+	float line = (float(index % 64u) - 32.0) / inputs.Moving.x, along = float(index / 64u) * 0.3711 - 11.3;
+	bool across = (index & 1u) != 0u;
+	vec2 place = across ? vec2(along, line) : vec2(line, along);
+	vec2 hair = across ? vec2(0.0, 2e-5) : vec2(2e-5, 0.0);
+	float grain = Carried(place - hair, vec2(0.0), 2.2), deep = inputs.Moving.y;
+	results.Values[index] = vec4(
+		abs(WaterLace(place - hair, 0.5, 0.002) - WaterLace(place + hair, 0.5, 0.002)),
+		abs(grain - Carried(place + hair, vec2(0.0), 2.2)),
+		abs(LookNoise(vec3(place - hair, deep)) - LookNoise(vec3(place + hair, deep))), grain);
+}
+)";
+
+	SDL_GPUComputePipeline *RipplePipeline(SDL_GPUDevice *device, const std::string &source) {
 		const auto formats = SDL_GetGPUShaderFormats(device);
 		if (!(formats & (SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL)))
 			SKIP("the ripple probe needs SPIR-V or translated MSL");
 		ShaderCompiler compiler;
-		const auto compiled = compiler.Compile(ProbeSource(), ShaderStage::Compute, "ripple-probe.comp");
+		const auto compiled = compiler.Compile(source, ShaderStage::Compute, "ripple-probe.comp");
 		INFO(compiled.Error);
 		REQUIRE_FALSE(compiled.Failed);
 		SDL_GPUComputePipelineCreateInfo info{};
@@ -161,6 +216,47 @@ void main() {
 	}
 }
 
+TEST_CASE("foam has no edge where two cells of its noise meet", "[render][gpu][water][.]") {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
+	const auto release = [device](SDL_GPUComputePipeline *made) {
+		SDL_ReleaseGPUComputePipeline(device, made);
+	};
+	std::string carried = FunctionOf("water-lighting.glsl", "float Carried(");
+	constexpr std::string_view CLOCK = "view.Row.Eye.w";
+	for (size_t at = carried.find(CLOCK); at != std::string::npos; at = carried.find(CLOCK))
+		carried.replace(at, CLOCK.size(), "inputs.Moving.y");
+	const std::string source =
+		ProbeSource({"engine-noise.glsl", "rain-common.glsl", "water-lace.glsl"}, carried + FOAM_MAIN);
+	std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(
+		RipplePipeline(device, source), release
+	);
+	INFO(SDL_GetError());
+	REQUIRE(pipeline);
+	// The cells a metre of every noise in the lace, the carried foam and the lumps of a front.
+	for (const float cells : {0.8f, 1.0f, 2.2f, 2.3f, 2.9f, 3.1f, 5.94f, 6.0f, 11.0f, 31.0f}) {
+		glm::vec4 most{};
+		float least = 1;
+		for (const float seconds : {0.4f, 7.9f, 1020.7f})
+			for (const glm::vec4 &row :
+				 ProbeRipples(device, pipeline.get(), {{cells, seconds, 0, 0}, {}, {}})) {
+				most = glm::max(most, row);
+				least = std::min(least, row.w);
+			}
+		INFO(
+			cells << " cells a metre: lace " << most.x << ", carried " << most.y << ", bare noise " << most.z
+		);
+		CHECK(most.x < 0.03f);
+		CHECK(most.y < 0.01f);
+		CHECK(most.z < 0.01f);
+		// The pattern is there at all.
+		CHECK(least < 0.35f);
+		CHECK(most.w > 0.65f);
+	}
+}
+
 TEST_CASE("ripples follow the wind, wrap with the clock and fade into roughness", "[render][gpu][water][.]") {
 	test::FixtureDevice fixture;
 	fixture.Initialise();
@@ -169,11 +265,13 @@ TEST_CASE("ripples follow the wind, wrap with the clock and fade into roughness"
 	const auto release = [device](SDL_GPUComputePipeline *made) {
 		SDL_ReleaseGPUComputePipeline(device, made);
 	};
-	std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(RipplePipeline(device), release);
+	std::unique_ptr<SDL_GPUComputePipeline, decltype(release)> pipeline(
+		RipplePipeline(device, ProbeSource({"water-micro-normal.glsl"}, RIPPLE_MAIN)), release
+	);
 	INFO(SDL_GetError());
 	REQUIRE(pipeline);
-	const auto probe = [&](glm::vec4 moving, glm::vec4 setup) {
-		return ProbeRipples(device, pipeline.get(), {moving, setup});
+	const auto probe = [&](glm::vec4 moving, glm::vec4 setup, glm::vec4 channel = {}) {
+		return ProbeRipples(device, pipeline.get(), {moving, setup, channel});
 	};
 	// Mean square slopes: along X, along Z, and those a pixel cannot show.
 	const auto slopes = [](const std::vector<glm::vec4> &rows) {
@@ -234,6 +332,37 @@ TEST_CASE("ripples follow the wind, wrap with the clock and fade into roughness"
 		CHECK(wrapped < frame * 0.1f);
 		CHECK(later > frame);
 	}
+
+	// A creek stirs itself: the faster and shallower the rougher, and a deep slow river
+	// next to not at all.
+	const auto channel = [&](float speed, float depth, float footprint = 0.002f) {
+		const glm::dvec3 found = slopes(probe({0, 0, speed, 0}, {0, 77, footprint, 1}, {0, 0, depth, 0}));
+		INFO(speed << " m/s in " << depth << " m: " << found.x << ", " << found.y << ", " << found.z);
+		return found.x + found.y + found.z;
+	};
+	const double creek = channel(1.0f, 0.2f), pool = channel(0.4f, 0.6f), deep = channel(0.3f, 4.0f);
+	CAPTURE(creek, pool, deep);
+	CHECK(creek > pool * 2.0);
+	CHECK(pool > deep);
+	CHECK(deep < 0.001);
+	// As rough from far off, where no wave of it is left to see.
+	for (const float footprint : {0.05f, 0.3f, 2.0f})
+		CHECK(channel(1.0f, 0.2f, footprint) == Catch::Approx(creek).epsilon(0.12));
+
+	const auto run = [&](float along, float across, float seconds, glm::vec4 moving = {0, 0, 1.2f, 0}) {
+		return probe(moving, {0, seconds, 0.002f, 1}, {along, across, 0.25f, 0});
+	};
+	const auto here = run(0, 0, 0);
+	// The metres along it start over at 1024, and the clock too, and neither shows.
+	const float step = apart(here, run(0.002f, 0, 0)), frame = apart(here, run(0, 0, 1.0f / 60.0f));
+	CAPTURE(step, frame);
+	CHECK(apart(here, run(1024, 0, 0)) < step * 0.1f);
+	CHECK(apart(here, run(0, 0, 1024)) < frame * 0.1f);
+	// Nowhere is there an edge: two millimetres on it is the same water, also over the
+	// seams between its patches, and a current a little faster is a little different.
+	CHECK(step < 0.05f);
+	CHECK(apart(here, run(0, 0.002f, 0)) < 0.05f);
+	CHECK(apart(here, run(0, 0, 0, {0, 0, 1.201f, 0})) < 0.02f);
 }
 
 TEST_CASE("a lake shows its wind and one unbroken path of sun", "[render][gpu][water][.]") {

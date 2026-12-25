@@ -1,5 +1,6 @@
 #include "diagnostics/RenderStageProbe.hpp"
 
+#include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -191,6 +192,10 @@ namespace engine::render {
 		std::ofstream manifest(stem.string() + ".json");
 		manifest << "{" << metadata << ",\"renderer_frame\":" << frame << ",\"format\":" << int(format)
 				 << ",\"width\":" << width << ",\"height\":" << height << ",\"row_pitch\":" << pitch;
+		// The image holds the depth of a scene as it is stored.
+		if (format >= SDL_GPU_TEXTUREFORMAT_D16_UNORM && format <= SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT)
+			manifest << ",\"near_plane_is\":" << 1.0f - SceneDepth::EMPTY
+					 << ",\"far_plane_is\":" << SceneDepth::EMPTY;
 		const char *reason = !texture	   ? "no texture output"
 							 : !pixelBytes ? "unsupported format"
 							 : !bytes || bytes > 256 * 1024 * 1024 - PendingBytes || Pending.size() >= 256

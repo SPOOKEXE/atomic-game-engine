@@ -987,7 +987,7 @@ namespace engine::render {
 		// name one buffer where the opaque pipeline names two.
 
 		SDL_GPUShader *particleVertex = LoadShader("particle.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		SDL_GPUShader *particleFragment = LoadShader("particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 3);
+		SDL_GPUShader *particleFragment = LoadShader("particle.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3);
 
 		if (particleVertex != nullptr && particleFragment != nullptr) {
 			const SDL_GPUVertexBufferDescription particleBuffers[] = {

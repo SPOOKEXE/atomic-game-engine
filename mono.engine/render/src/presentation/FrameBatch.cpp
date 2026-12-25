@@ -416,8 +416,10 @@ namespace engine::render {
 			WeatherResidencyView demand;
 			demand.View.Key = view.Slot;
 			demand.View.CameraPositionMetres = view.VisibilityCameraFrame().Position;
-			demand.View.PortalRevision = view.CameraCut ? view.CameraTemporalSequence : 0;
 			demand.ProjectionPixelsPerRadian = static_cast<float>(viewHeight) * 0.5f * projection;
+			demand.View.PortalRevision = WeatherViewRevision(
+				view.CameraCut ? view.CameraTemporalSequence : 0, demand.ProjectionPixelsPerRadian
+			);
 			demand.MaximumDistanceMetres = std::max(
 				view.Camera.FarPlane,
 				std::max(environment.Weather.ExtentMetres.X, environment.Weather.ExtentMetres.Z)

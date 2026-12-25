@@ -43,7 +43,21 @@ namespace engine::vegetation {
 	};
 	GeneratedGround GroundOf(ecs::Store &store);
 
-	// The same on the ground a world generates: on the very triangles its chunks
+	// How high the water of a stream or a pond beside a place stands for a plant there:
+	// its surface, and less the further away it is. `NO_WATER` without any.
+	//
+	// @param x,z Metres from the world's zero.
+	// @threadsafe
+	float WaterBeside(const scene::TerrainSnapshot &ground, double x, double z);
+
+	// How hollow the ground lies about a place, as `SampleClimate` takes it. Read off the
+	// ground as it was made, so digging moves no tree around the hole.
+	//
+	// @param x,z Metres from the world's zero.
+	// @threadsafe
+	float HollowAt(const GeneratedGround &ground, double x, double z);
+
+	// The sites on the ground a world generates: on the very triangles its chunks
 	// are built of, or on its surface when it is smooth.
 	//
 	// @param zero Where the zero of `area` and of the sites is in the world.

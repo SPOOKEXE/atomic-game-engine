@@ -117,28 +117,15 @@ namespace engine::render {
 	}
 
 	void ViewRecording::DrawFoliagePicture(
-		SDL_GPURenderPass *pass, size_t picture, const LightingUniforms &lighting, const FrameUniforms &frame
+		SDL_GPURenderPass *pass,
+		size_t picture,
+		const LightingUniforms &lighting,
+		const FrameUniforms &frame,
+		const glm::mat4 &viewProjection
 	) {
 		if (State->Foliage == nullptr || !State->Foliage->DrawsPicture(picture)) return;
 		const TargetFormats formats = State->ActiveFormats;
-		const auto *const clouds = State->WeatherFieldOf(Input.World, Prepared.Pipeline->Name);
-		const auto *const cloudLight = clouds != nullptr && lighting.CloudShadow.Receiver.w != 0.0f
-										   ? clouds->Shadows.LightingFor(Live.Command)
-										   : nullptr;
-		LightingUniforms lit = lighting;
-		lit.CloudShadow = cloudLight != nullptr ? *cloudLight : WeatherShadowLightingUniforms{};
-		FoliagePictureLight light;
-		light.SunViewProjection = Prepared.LightViewProjection;
-		light.Lighting = &lit;
-		light.Samplers.fill({State->FallbackTexture, State->SurfaceSampler});
-		const ShadowBinding shadow = ShadowBindings();
-		light.Samplers[0] = {shadow.Texture, shadow.Sampler};
-		if (State->BeamTexture != nullptr) light.Samplers[3] = {State->BeamTexture, shadow.Sampler};
-		light.Samplers[15] = {
-			cloudLight != nullptr && clouds->Shadows.Texture != nullptr ? clouds->Shadows.Texture
-																		: State->FallbackTexture,
-			State->WeatherSampler
-		};
+		const PictureLighting light = LightForwardPicture(viewProjection, lighting);
 		Result.DrawCalls += State->Foliage->DrawPicture(*State, Live.Command, pass, picture, light, formats);
 		State->ActivePipeline = {};
 		PrimeScenePass(pass, Prepared.SceneLights, WorldColourTarget::Hdr, formats);
@@ -218,6 +205,7 @@ namespace engine::render {
 			.Lens = camera.Lens,
 			.Away = camera.Away,
 			.Casts = true,
+			.Reach = FOLIAGE_SHADOW_REACH,
 			.Ends = false,
 			.Skip = 1,
 			.Fades = false,
@@ -230,6 +218,7 @@ namespace engine::render {
 			.Lens = camera.Lens,
 			.Away = camera.Away,
 			.Casts = true,
+			.Reach = FOLIAGE_SHADOW_REACH,
 			.Ends = false,
 			.Skip = scene::FOLIAGE_LODS,
 			.Fades = false,
@@ -250,6 +239,7 @@ namespace engine::render {
 		frame.ToSun = Owner.CurrentLighting().Direction.Unit() * -1.0f;
 		frame.Seconds = State->AnimationSeconds;
 		frame.Impostors = Recording.GraphEnabled(core::Name("impostors"));
+		frame.Detail = FoliageDetail(Prepared.OutputHeight, Prepared.Pipeline->Upscale.Scale);
 		State->Foliage->Prepare(*State, Live.Command, source, frame);
 		// Rays find the light of the sky themselves, crowns and all.
 		const bool shaded = drawn && !Recording.GraphEnabled(core::Name("ray-trace")) &&

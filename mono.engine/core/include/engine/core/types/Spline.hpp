@@ -80,4 +80,11 @@ namespace engine::core {
 
 		bool operator==(const Spline &other) const;
 	};
+
+	// One segment of a `CatmullRom` spline, from `from` at `u` 0 to `to` at `u` 1. It depends on these
+	// four points only, so a curve too long for one `Spline` can be asked piece by piece. An open end is
+	// mirrored: `2 * from - to` before the first point, and the same after the last.
+	Vector3 CatmullRomPoint(
+		const Vector3 &before, const Vector3 &from, const Vector3 &to, const Vector3 &after, float u
+	);
 }

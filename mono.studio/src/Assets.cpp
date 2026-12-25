@@ -70,6 +70,16 @@
 namespace studio {
 
 	namespace {
+		// Keeps the next item on this line when `label` and its box fit there, and
+		// starts another line when they do not: the panel docks narrow.
+		void SameLineIfRoom(const char *label, bool checkbox = false) {
+			const ImGuiStyle &style = ImGui::GetStyle();
+			const float box =
+				checkbox ? ImGui::GetFrameHeight() + style.ItemInnerSpacing.x : style.FramePadding.x * 2.0f;
+			ImGui::SameLine();
+			if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(label).x + box) ImGui::NewLine();
+		}
+
 		// Seconds since the Unix epoch, for the log.
 		//
 		// Read here and passed down, because `cdn::LocalStore` holds no notion of
@@ -145,7 +155,10 @@ namespace studio {
 			if (narrow) {
 				flags |= ImGuiTableFlags_ScrollX;
 			}
-			const ImVec2 outer(0.0f, footer ? -ImGui::GetFrameHeightWithSpacing() : 0.0f);
+			// The rest of the panel, but never under a few rows: a short dock scrolls.
+			const float rest =
+				ImGui::GetContentRegionAvail().y - (footer ? ImGui::GetFrameHeightWithSpacing() : 0.0f);
+			const ImVec2 outer(0.0f, std::max(rest, engine::ui::Scaled(160.0f)));
 			return ImGui::BeginTable(id, columns, flags, outer, narrow ? minimum : 0.0f);
 		}
 
@@ -191,11 +204,11 @@ namespace studio {
 			AssetRootText = paths.Root.string();
 		}
 		ImGui::TextUnformatted(AssetRootText.c_str());
-		ImGui::SameLine();
+		SameLineIfRoom("Refresh");
 		if (ImGui::SmallButton("Refresh")) {
 			RefreshStoreContents();
 		}
-		ImGui::SameLine();
+		SameLineIfRoom("Configure CDN");
 		if (ImGui::SmallButton("Configure CDN")) {
 			ShowCdn = true;
 			ImGui::SetWindowFocus("CDN");
@@ -218,9 +231,10 @@ namespace studio {
 			ImGui::OpenPopup(ADD_FOLDER);
 		}
 
-		ImGui::SameLine();
+		const char *const drop = "or drop files and folders onto the window";
+		SameLineIfRoom(drop);
 		ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-		ImGui::TextUnformatted("or drop files and folders onto the window");
+		ImGui::TextUnformatted(drop);
 		ImGui::PopStyleColor();
 
 		// **No extension filter.** A content store takes whatever somebody has -
@@ -562,13 +576,15 @@ namespace studio {
 
 	void Editor::DrawAssetImport() {
 		bool changed = false;
+		ImGui::AlignTextToFramePadding();
 		ImGui::TextDisabled("copies");
 		for (const engine::assets::DeliveryProfile profile : engine::assets::VariantProfiles()) {
 			auto &wanted = Content.CookProfiles;
 			const auto held = std::find(wanted.begin(), wanted.end(), profile);
 			bool on = held != wanted.end();
-			ImGui::SameLine();
-			if (ImGui::Checkbox(std::string(engine::assets::Describe(profile)).c_str(), &on)) {
+			const std::string name(engine::assets::Describe(profile));
+			SameLineIfRoom(name.c_str(), true);
+			if (ImGui::Checkbox(name.c_str(), &on)) {
 				if (on)
 					wanted.push_back(profile);
 				else
@@ -578,14 +594,14 @@ namespace studio {
 			}
 		}
 		ImGui::SetItemTooltip("Texture copies each kind of machine downloads instead of the plain one");
-		ImGui::SameLine();
+		SameLineIfRoom("levels of detail", true);
 		changed |= ImGui::Checkbox("levels of detail", &Content.CookMeshLods);
 		ImGui::SetItemTooltip(
 			"Write the meshes an automatic LODAuto asks for, so clients need not build them"
 		);
 		if (changed && !ContentSourcesPath.empty()) (void)Content.Save(ContentSourcesPath);
 
-		ImGui::SameLine();
+		SameLineIfRoom("Cook changed");
 		ImGui::BeginDisabled(State->Imports.Busy());
 		if (ImGui::Button("Cook changed")) {
 			AssetImportRequest request;

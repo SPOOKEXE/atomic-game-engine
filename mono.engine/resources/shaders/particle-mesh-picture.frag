@@ -35,7 +35,8 @@ void main() {
 	float away = max(length(toEye), 1e-4);
 	vec3 normal = normalize(inNormal);
 	vec3 lit = PictureLight(
-		inWorld, normal, normal, toEye / away, colour, clamp(material.Surface.x, 0.045, 1.0), material.Surface.y
+		inWorld, normal, normal, toEye / away, colour, clamp(material.Surface.x, 0.045, 1.0), material.Surface.y,
+		1.0, 1.0
 	);
 	lit += colour * material.Surface.z;
 	outColour = vec4(mix(lit, pass.FogColour.rgb, PictureFog(away)), 1.0);

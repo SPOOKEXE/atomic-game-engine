@@ -2361,6 +2361,7 @@ declare Enum: {
 		Ellipse: Enum_WaterShape,
 		River: Enum_WaterShape,
 		Simulated: Enum_WaterShape,
+		Terrain: Enum_WaterShape,
 	},
 	WaterWaveModel: {
 		Calm: Enum_WaterWaveModel,
@@ -4618,8 +4619,10 @@ declare extern type WaterBody extends PVInstance with
 	Shape: Enum_WaterShape
 	ShoreFade: number
 	ShoreFoamDepth: number
+	ShoreWaves: boolean
 	Size: Vector3
 	Soak: number
+	Spray: number
 	Turbidity: number
 	WaveCount: number
 	WaveDirection: number
@@ -4956,6 +4959,7 @@ declare extern type ParticleEmitter extends Instance with
 	Color: ColorSequence
 	read ContentShader: string
 	write ContentShader: string?
+	DepthFade: number
 	Drag: number
 	Effect: Enum_SurfaceEffect
 	EmissionDirection: Enum_NormalId
@@ -5935,6 +5939,7 @@ declare extern type VegetationLayer extends Instance with
 	DetailScale: number
 	DryColor: Color3
 	Enabled: boolean
+	FarDistance: number
 	Fertility: number
 	FertilityVariation: number
 	GroundDistance: number
@@ -6276,6 +6281,7 @@ declare extern type Terrain extends Instance with
 	write Generator: string?
 	Horizon: number
 	MaskCellSize: number
+	RiverCatchment: number
 	Seed: number
 	Smooth: boolean
 	read SurfaceMaskNames: string
@@ -6286,6 +6292,8 @@ declare extern type Terrain extends Instance with
 	-- without one the ground keeps to the layers' own rules. False when refused.
 	function FillBall(self, centre: Vector3, radius: number, layer: number?, blend: number?): boolean
 	function FillBlock(self, centre: Vector3, size: Vector3, layer: number?, blend: number?): boolean
+	-- `heights` are float32, metres over `corner`, `spacing` apart: `columns` along X, then row after row along Z.
+	function FillHeights(self, corner: Vector3, spacing: number, columns: number, heights: buffer, layer: number?, blend: number?): boolean
 	function DigBall(self, centre: Vector3, radius: number, blend: number?): boolean
 	function DigBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean
 	function SmoothBall(self, centre: Vector3, radius: number, strength: number?): boolean
@@ -6436,6 +6444,7 @@ declare extern type TerrainLayer extends Instance with
 	MaximumSlope: number
 	MinimumHeight: number
 	MinimumSlope: number
+	NearWater: number
 	Roughness: number
 	SlopeBlend: number
 	TileSize: number
@@ -6841,7 +6850,7 @@ export type VegetationPlant = { Layer: Instance, Species: string, Position: Vect
 export type VegetationClimate = { Temperature: number, Moisture: number, Fertility: number, Slope: number,
 	WaterDistance: number }
 export type VegetationArea = { Layer: Instance, Position: Vector3, Radius: number }
-export type VegetationStats = { Chunks: number, Waiting: number, Trees: number, GroundPlants: number,
+export type VegetationStats = { Chunks: number, Tiles: number, Waiting: number, Trees: number, GroundPlants: number,
 	Trunks: number, Undrawn: number, Individuals: number, Triangles: number, MeshBytes: number,
 	PlantBytes: number, PlaceMilliseconds: number, GrowMilliseconds: number }
 

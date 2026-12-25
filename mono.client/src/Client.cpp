@@ -12,6 +12,7 @@
 #include "WorldSystems.hpp"
 
 #include <engine/assets/ContentHash.hpp>
+#include <engine/assets/LocalStore.hpp>
 #include <engine/audio/Wav.hpp>
 #include <engine/control/Surface.hpp>
 #include <engine/core/Assert.hpp>
@@ -65,6 +66,7 @@
 #include <engine/render/water/Water.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/replication/Submission.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Localization.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -112,6 +114,7 @@
 #include <network/SessionKey.hpp>
 #include <new>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <span>
 #include <thread>
 #include <type_traits>
@@ -214,35 +217,6 @@ namespace client {
 				if (!engine::ecs::SetAttribute(store, instance.Entity, key, value)) return false;
 			}
 			return true;
-		}
-
-		uint64_t MixCameraTemporal(uint64_t state, uint64_t value) {
-			return (state ^ value) * 1099511628211ull;
-		}
-
-		uint64_t CameraProjectionSignature(const engine::render::View &view) {
-			uint64_t signature = 1469598103934665603ull;
-			const auto addFloat = [&signature](float value) {
-				signature = MixCameraTemporal(signature, std::bit_cast<uint32_t>(value));
-			};
-			addFloat(view.Camera.FieldOfViewRadians);
-			addFloat(view.Camera.NearPlane);
-			addFloat(view.Camera.FarPlane);
-			signature = MixCameraTemporal(signature, static_cast<uint64_t>(view.Camera.Projection));
-			addFloat(view.Camera.OrthographicSize);
-			addFloat(view.Camera.ObliqueAngleRadians);
-			addFloat(view.Camera.ObliqueDepth);
-			addFloat(view.Camera.ObliqueDistance);
-			signature = MixCameraTemporal(signature, view.Camera.ImageWidth);
-			signature = MixCameraTemporal(signature, view.Camera.ImageHeight);
-			signature = MixCameraTemporal(signature, view.Target == nullptr ? 0 : view.Target->Width);
-			signature = MixCameraTemporal(signature, view.Target == nullptr ? 0 : view.Target->Height);
-			if (!view.Projection) return MixCameraTemporal(signature, 0);
-			signature = MixCameraTemporal(signature, 1);
-			for (size_t column = 0; column < 4; ++column)
-				for (size_t row = 0; row < 4; ++row)
-					addFloat((*view.Projection)[column][row]);
-			return signature;
 		}
 
 		// Parses an exact-length hexadecimal value into `out`.
@@ -1115,10 +1089,8 @@ namespace client {
 		// `--profile-snapshot` and nothing else recorded nothing, then reported
 		// that it could not write the document.
 		if (Settings.ShowDebugPanel && Window != nullptr) (void)Debug.Toggle(Renderer, Window);
-		FrameGraph::SetEnabled(
-			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
-			!Settings.BenchmarkReport.empty()
-		);
+		FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
+		FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
 
 		// **Sampled from the start of the run rather than from when the panel
 		// opens, whenever a report was asked for.** A slope is only as good as
@@ -1517,8 +1489,8 @@ namespace client {
 		// missing key here is "not yet" rather than "never". Refusing to start
 		// would make redirect mode unreachable for exactly the deployment it is
 		// for: a player who was given an address and nothing else. Nothing is
-		// fetched in the meantime - `ContentState->Client` stays null until a key exists -
-		// so the trust boundary is unchanged.
+		// fetched in the meantime - `PumpContent` makes a client with no source, which
+		// reads only what ships with the program - so the trust boundary is unchanged.
 		if (Settings.ContentPublisherKey.empty() && ExpectsServerContent()) {
 			ENGINE_INFO("content: waiting for the server to name a publisher key");
 			return true;
@@ -3128,14 +3100,15 @@ namespace client {
 		}
 
 		const auto refreshFrameGraphCollection = [this]() {
-			FrameGraph::SetEnabled(
-				Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
-				!Settings.BenchmarkReport.empty()
-			);
+			FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
 			HeapProfile::SetSamplingEnabled(
 				Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.HeapReport.empty() ||
 				Settings.HeapGrowthLimit > 0.0
 			);
+			FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
+			SystemWindow.Clear();
+			CounterWindow.Clear();
+			HeapSamples.Clear();
 			ProfilerScroll = 0;
 		};
 
@@ -3276,6 +3249,9 @@ namespace client {
 					continue;
 				}
 
+				Actions.SetProfilerKeys(
+					Settings.ShowFrameGraph && !TextInputActive && !debugPanelConsumedEvent
+				);
 				Actions.HandleEvent(event);
 
 				// Host close controls own their pointer gesture. Every other event
@@ -3512,8 +3488,18 @@ namespace client {
 			ProfilerDepth++;
 		}
 
+		if (Actions.Fired(Action::NextProfilerStatistic)) {
+			ProfilerStatistic = engine::core::StepFrameStatistic(ProfilerStatistic, 1);
+		}
+		if (Actions.Fired(Action::PreviousProfilerStatistic)) {
+			ProfilerStatistic = engine::core::StepFrameStatistic(ProfilerStatistic, -1);
+		}
+
 		if (Actions.Fired(Action::WriteProfilerSnapshot)) {
 			WriteSnapshot();
+		}
+		if (Actions.Fired(Action::WriteProfilerReport)) {
+			WriteProfilerReport();
 		}
 	}
 
@@ -3587,6 +3573,9 @@ namespace client {
 			GpuHeapHistory.erase(
 				GpuHeapHistory.begin(), GpuHeapHistory.begin() + (GpuHeapHistory.size() - HeapHistory.size())
 			);
+		}
+		if (Settings.ShowFrameGraph) {
+			HeapSamples.Add({HeapTotals, engine::render::HeapFiguresOf(GpuHeapTotals), HeapRows});
 		}
 	}
 
@@ -3703,37 +3692,45 @@ namespace client {
 		);
 	}
 
-	void Client::StampCameraTemporalSamples(std::span<engine::render::View> views) {
-		for (engine::render::View &view : views) {
-			if (view.CameraTemporalId.empty()) {
-				view.CameraTemporalSequence = 0;
-				view.CameraCut = true;
-				continue;
-			}
+	void Client::ShowToast(std::string text) {
+		ToastText = std::move(text);
+		ToastUntil = Clock.Now() + SCREENSHOT_TOAST_SECONDS;
+	}
 
-			uint64_t worldEpoch = 0;
-			if (DataFactory && view.WorldName.IsValid()) {
-				const auto current = DataFactory->Inspect(view.WorldName.Text());
-				if (current.Status == engine::world::DataFactoryStatus::Ok) worldEpoch = current.WorldEpoch;
-			}
-			const uint64_t projection = CameraProjectionSignature(view);
-			// Each output slot retains its own history. A capture and the displayed
-			// view can sample one camera in one renderer batch without skipping each
-			// other's sequence.
-			const std::string sampleId = view.CameraTemporalId + "/" + std::to_string(view.Slot);
-			auto [found, inserted] = CameraTemporalSamples.try_emplace(sampleId);
-			CameraTemporalSample &sample = found->second;
-			const auto source = CameraTemporalSources.find(view.Slot);
-			const bool rebound =
-				source == CameraTemporalSources.end() || source->second != view.CameraTemporalId;
-			const bool discontinuity = inserted || rebound || sample.WorldEpoch != worldEpoch ||
-									   sample.Projection != projection || sample.Sequence == UINT64_MAX;
-			if (discontinuity) sample.Sequence = 0;
-			view.CameraTemporalSequence = ++sample.Sequence;
-			view.CameraCut = view.CameraCut || discontinuity;
-			sample.WorldEpoch = worldEpoch;
-			sample.Projection = projection;
-			CameraTemporalSources[view.Slot] = view.CameraTemporalId;
+	void Client::KeepFrameRows(std::span<const engine::core::Counter> counters) {
+		std::vector<engine::core::FrameRow> systems;
+		Universe_->Enter(Rendered, [&systems](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
+			for (const auto &timing : scheduler.Timings())
+				systems.push_back(
+					{.Name = std::string(timing.Name), .Value = timing.Milliseconds, .IsTime = true}
+				);
+		});
+		SystemWindow.Add(std::move(systems));
+		CounterWindow.Add(counters);
+	}
+
+	void Client::WriteProfilerReport() {
+		FrameGraph::Flush();
+		const engine::core::FrameWindow frames = FrameGraph::CopyRecent();
+		const std::filesystem::path path = engine::core::NextFrameReportPath(
+			engine::assets::ProfileDirectory(), "client", std::chrono::system_clock::now()
+		);
+		std::string failure;
+		const bool saved = engine::core::WriteFrameReport(
+			path,
+			{.Program = "client",
+			 .Frames = &frames,
+			 .Systems = &SystemWindow,
+			 .Counters = &CounterWindow,
+			 .Heap = HeapProfile::IsCompiledIn() ? &HeapSamples : nullptr},
+			failure
+		);
+		if (saved) {
+			ENGINE_INFO("frame report of {} frame(s) written to {}", frames.Frames(), path.string());
+			ShowToast("Saved " + path.string());
+		} else {
+			ENGINE_ERROR("frame report not saved: {}", failure);
+			ShowToast("Frame report not saved, see the log");
 		}
 	}
 
@@ -4170,9 +4167,11 @@ namespace client {
 						std::this_thread::sleep_for(idle);
 				}
 			}
-			FrameGraph::EndFrame();
+			// While images are shown this pass is part of the next one, and so are
+			// its counters where F5 lists them.
+			FrameGraph::EndFrame(!renderingActive);
 			ENGINE_PROFILE_FRAME();
-			Metrics::Clear();
+			if (!renderingActive || !Settings.ShowFrameGraph) Metrics::Clear();
 			return;
 		}
 		const float presentationDelta = PresentationDeltaSeconds;
@@ -4419,6 +4418,8 @@ namespace client {
 					engine::core::CFrame frame = ComposedFrame;
 					engine::scene::Camera camera = ComposedCamera;
 					bool hasCamera = false;
+					std::optional<engine::scene::PictureAtTick> still;
+					if (factoryPaused) still.emplace(store);
 					const std::optional<PausedDataFactoryPresentation> paused =
 						factoryPaused ? PublishPausedDataFactoryPresentation(store, Views, Rendered)
 									  : std::nullopt;
@@ -4622,8 +4623,9 @@ namespace client {
 			const bool settingsChanged =
 				PanelsShown != (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph) ||
 				SettingsMenuDrawn != Menu.IsOpen() || PanelTab != Settings.Tab ||
-				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth || PanelWidth != pixelWidth ||
-				PanelHeight != pixelHeight || ScreenshotToastDrawn != (Clock.Now() < ScreenshotToastUntil) ||
+				PanelScroll != ProfilerScroll || PanelDepth != ProfilerDepth ||
+				PanelStatistic != ProfilerStatistic || PanelWidth != pixelWidth ||
+				PanelHeight != pixelHeight || ToastDrawn != (Clock.Now() < ToastUntil) ||
 				ScriptInputDrawn != ScriptInput.Text();
 
 			const bool redraw =
@@ -4636,29 +4638,47 @@ namespace client {
 				PanelTab = Settings.Tab;
 				PanelScroll = ProfilerScroll;
 				PanelDepth = ProfilerDepth;
+				PanelStatistic = ProfilerStatistic;
 				PanelWidth = pixelWidth;
 				PanelHeight = pixelHeight;
-				ScreenshotToastDrawn = Clock.Now() < ScreenshotToastUntil;
+				ToastDrawn = Clock.Now() < ToastUntil;
 				ScriptInputDrawn = ScriptInput.Text();
 			}
 
-			if (!redraw) {
-				// Counters accumulate whether or not anyone is looking, and a
-				// frame that does not draw them still has to drain them or the
-				// next panel shows several frames added together.
+			// Counters accumulate whether or not anyone is looking, and a frame
+			// that does not draw them still has to drain them or the next panel
+			// shows several frames added together.
+			if (Settings.ShowFrameGraph)
+				KeepFrameRows(Metrics::Drain());
+			else
 				Metrics::Clear();
+
+			if (!redraw) {
+				// The last drawing is still on show.
 			} else if (Settings.ShowStatistics || Settings.ShowNetwork || Settings.ShowFrameGraph ||
 					   Menu.IsOpen()) {
+				// Everything F5 shows is one statistic over the last ten drawn
+				// frames, and the newest of them for `Raw`.
+				engine::core::FrameReading reading;
+				std::vector<engine::core::FrameRow> systemRows;
+				std::vector<engine::core::Counter> counterRows;
+				engine::core::HeapFigures heap;
 				SystemTimings.clear();
-				Universe_->Enter(Rendered, [this](engine::ecs::Store &, engine::ecs::Scheduler &systems) {
-					for (const auto &timing : systems.Timings()) {
-						SystemTimings.push_back(
-							engine::render::SystemTiming{timing.Name, timing.Milliseconds}
+				if (Settings.ShowFrameGraph) {
+					ENGINE_PROFILE_CAT("frame statistic", engine::core::ProfileCategory::Render);
+					reading = FrameGraph::ReadRecent(ProfilerStatistic);
+					systemRows = SystemWindow.Read(ProfilerStatistic);
+					for (const engine::core::FrameRow &row : systemRows)
+						SystemTimings.push_back({row.Name, static_cast<float>(row.Value)});
+					for (const engine::core::FrameRow &row : CounterWindow.Read(ProfilerStatistic))
+						counterRows.push_back(
+							{engine::core::Name(row.Name),
+							 row.IsTime ? row.Value * 1'000'000.0 : row.Value,
+							 row.Samples,
+							 row.IsTime}
 						);
-					}
-				});
-
-				const auto counters = Metrics::Drain();
+					heap = HeapSamples.Read(ProfilerStatistic);
+				}
 
 				engine::render::DebugPanelData panels;
 				panels.ShowStatistics = Settings.ShowStatistics;
@@ -4670,31 +4690,32 @@ namespace client {
 				panels.HistorySeconds = FrameGraph::HistorySeconds();
 				panels.TracyAttached = ENGINE_PROFILE_ATTACHED();
 				panels.Statistics = &Statistics;
-				panels.Spans = FrameGraph::Spans();
-				panels.FrameMilliseconds = FrameGraph::FrameMilliseconds();
-				panels.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds();
-				panels.IdleMilliseconds =
-					FrameGraph::CategoryMilliseconds(engine::core::ProfileCategory::Idle);
-				panels.DroppedSpans = FrameGraph::Dropped();
+				panels.Statistic = ProfilerStatistic;
+				panels.Reading = &reading;
+				panels.Spans = reading.Spans;
+				panels.FrameMilliseconds = reading.FrameMilliseconds;
+				panels.UnmarkedMilliseconds = reading.UnmarkedMilliseconds;
+				panels.IdleMilliseconds = reading.IdleMilliseconds;
+				panels.DroppedSpans = reading.Dropped;
 				panels.DroppedGpuMarks = Renderer.DroppedProfileMarks();
 				panels.Systems = SystemTimings;
-				panels.Counters = counters;
+				panels.Counters = counterRows;
 				panels.HeapCompiledIn = HeapProfile::IsCompiledIn();
-				panels.Heap = HeapTotals;
-				panels.HeapRows = HeapRows;
+				panels.Heap = heap.Totals;
+				panels.HeapRows = heap.Rows;
 				panels.HeapGrowth = HeapGrowth;
 				panels.HeapHistory = HeapHistory;
 				panels.HeapHistorySeconds = HeapProfile::HistorySeconds();
-				panels.GpuHeapLiveBytes = GpuHeapTotals.LiveBytes;
-				panels.GpuHeapPeakBytes = GpuHeapTotals.PeakBytes;
-				panels.GpuAllocatedBytes = GpuHeapTotals.AllocatedBytes;
-				panels.GpuReleasedBytes = GpuHeapTotals.ReleasedBytes;
-				panels.GpuBufferAllocations = GpuHeapTotals.BufferAllocations;
-				panels.GpuTransferBufferAllocations = GpuHeapTotals.TransferBufferAllocations;
-				panels.GpuTextureAllocations = GpuHeapTotals.TextureAllocations;
-				panels.GpuBufferBytes = GpuHeapTotals.BufferBytes;
-				panels.GpuTransferBufferBytes = GpuHeapTotals.TransferBufferBytes;
-				panels.GpuTextureBytes = GpuHeapTotals.TextureBytes;
+				panels.GpuHeapLiveBytes = heap.Gpu.LiveBytes;
+				panels.GpuHeapPeakBytes = heap.Gpu.PeakBytes;
+				panels.GpuAllocatedBytes = heap.Gpu.AllocatedBytes;
+				panels.GpuReleasedBytes = heap.Gpu.ReleasedBytes;
+				panels.GpuBufferAllocations = heap.Gpu.BufferAllocations;
+				panels.GpuTransferBufferAllocations = heap.Gpu.TransferBufferAllocations;
+				panels.GpuTextureAllocations = heap.Gpu.TextureAllocations;
+				panels.GpuBufferBytes = heap.Gpu.BufferBytes;
+				panels.GpuTransferBufferBytes = heap.Gpu.TransferBufferBytes;
+				panels.GpuTextureBytes = heap.Gpu.TextureBytes;
 				panels.GpuHeapHistory = GpuHeapHistory;
 				// Asked of the world, not read back off the command line. The
 				// number that matters is what the world actually holds, and
@@ -4737,9 +4758,6 @@ namespace client {
 			} else {
 				// Nothing drawn means nothing uploaded and no overlay pass.
 				Overlay.Clear();
-				// Counters accumulate whether or not anyone is looking, so
-				// they still have to be drained.
-				Metrics::Clear();
 			}
 			if (redraw && WaitingForPortalViews()) {
 				Overlay.Resize(pixelWidth, pixelHeight);
@@ -4763,18 +4781,16 @@ namespace client {
 
 			// The toast is host overlay, drawn after the scene capture reads
 			// its target, so it never appears in a screenshot.
-			if (redraw && ScreenshotToastDrawn && pixelWidth > 0 && pixelHeight > 0) {
+			if (redraw && ToastDrawn && pixelWidth > 0 && pixelHeight > 0) {
 				const int scale = pixelWidth >= 2400 ? 3 : 2;
 				const int pad = 4 * scale;
-				const int width = engine::render::DebugText::Measure(SCREENSHOT_TOAST_TEXT, scale) + pad * 2;
+				const int width = engine::render::DebugText::Measure(ToastText, scale) + pad * 2;
 				const int height = engine::render::DebugText::LineHeight(scale) + pad * 2;
 				const int x = pixelWidth - width - pad;
 				const int y = pixelHeight - height - pad;
 				Overlay.Resize(pixelWidth, pixelHeight);
 				Overlay.Fill(x, y, width, height, 0, 0, 0, 255);
-				engine::render::DebugText::Draw(
-					Overlay, x + pad, y + pad, SCREENSHOT_TOAST_TEXT, 255, 255, 255, scale
-				);
+				engine::render::DebugText::Draw(Overlay, x + pad, y + pad, ToastText, 255, 255, 255, scale);
 			}
 		}
 
@@ -4843,10 +4859,8 @@ namespace client {
 		// records while its tab (or F5, or a report) reads it; the GPU graph,
 		// and with it every renderer timestamp, only while its tab is on show
 		// and enabled. A frame-timings file still needs device totals.
-		FrameGraph::SetEnabled(
-			Settings.ShowFrameGraph || Debug.RecordsCpu() || !Settings.ProfileSnapshot.empty() ||
-			!Settings.BenchmarkReport.empty()
-		);
+		FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
+		FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
 		engine::core::GpuFrameGraph::SetEnabled(Debug.RecordsGpu());
 		engine::core::GpuFrameGraph::SetPrecise(Debug.GpuPrecise());
 		Renderer.SetProfiling(
@@ -5441,9 +5455,11 @@ namespace client {
 		uint32_t visualSurfaceLimit = 0;
 		Universe_->Enter(
 			presentationWorld,
-			[this, &visualLighting, &visualSurfaceBounces, &visualSurfaceLimit](
+			[this, factoryPaused, &visualLighting, &visualSurfaceBounces, &visualSurfaceLimit](
 				engine::ecs::Store &lit, engine::ecs::Scheduler &
 			) {
+				std::optional<engine::scene::PictureAtTick> still;
+				if (factoryPaused) still.emplace(lit);
 				visualLighting = engine::scene::LightingOf(lit);
 				Renderer.SetLighting(visualLighting);
 
@@ -5857,7 +5873,12 @@ namespace client {
 					return true;
 				},
 				[&](std::span<engine::render::View> cameraBatch) {
-					StampCameraTemporalSamples(cameraBatch);
+					CameraSamples.Stamp(cameraBatch, [this](engine::core::Name world) -> uint64_t {
+						if (!DataFactory) return 0;
+						const auto current = DataFactory->Inspect(world.Text());
+						return current.Status == engine::world::DataFactoryStatus::Ok ? current.WorldEpoch
+																					  : 0;
+					});
 					if (const size_t slot = ActiveScenes.ScreenshotSlot(); slot != 0) {
 						ScreenshotToken = engine::render::RequestSceneCapture(
 							Renderer, engine::render::SceneCaptureRequest{.ViewSlot = slot}
@@ -5899,7 +5920,7 @@ namespace client {
 					ScreenshotToken = 0;
 					std::string failure;
 					if (SaveScreenshot(std::move(*shot), failure)) {
-						ScreenshotToastUntil = Clock.Now() + SCREENSHOT_TOAST_SECONDS;
+						ShowToast(std::string(SCREENSHOT_TOAST_TEXT));
 					} else {
 						ENGINE_ERROR("screenshot not saved: {}", failure);
 					}
@@ -6133,6 +6154,8 @@ namespace client {
 		// `--profile-snapshot-interval`: the next interval snapshot's number and due time.
 		int intervalSnapshot = 1;
 		double nextIntervalSnapshot = Settings.ProfileSnapshotInterval;
+		// The frames drawn when folding began, for `--profile-folded`.
+		int64_t foldedFrom = -1;
 
 		while (Running) {
 			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
@@ -6141,6 +6164,11 @@ namespace client {
 			}
 			if (!PumpPresentationHost()) break;
 			if (benchmarking) LastFrame = {};
+			if (!Settings.ProfileFolded.empty() && foldedFrom < 0 &&
+				FramesDrawn >= Settings.ProfileFoldedFrom) {
+				foldedFrom = FramesDrawn;
+				FrameGraph::SetFoldingEnabled(true);
+			}
 			Step();
 			if (benchmarking && !benchmarkMeasurementStarted) {
 				// The joining frame contains bootstrap work. Start after it and
@@ -6340,6 +6368,19 @@ namespace client {
 				ENGINE_INFO("frame graph written to {}", Settings.ProfileSnapshot.string());
 			} else {
 				ENGINE_ERROR("could not write {}", Settings.ProfileSnapshot.string());
+				profileArtifactsWritten = false;
+			}
+		}
+
+		if (!Settings.ProfileFolded.empty()) {
+			if (foldedFrom >= 0 && FrameGraph::WriteFolded(Settings.ProfileFolded)) {
+				ENGINE_INFO(
+					"folded frame graph of {} drawn frames written to {}",
+					FramesDrawn - foldedFrom,
+					Settings.ProfileFolded.string()
+				);
+			} else {
+				ENGINE_ERROR("could not write {}", Settings.ProfileFolded.string());
 				profileArtifactsWritten = false;
 			}
 		}

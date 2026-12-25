@@ -14,11 +14,13 @@
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/water/RiverChannels.hpp>
+#include <engine/water/Shores.hpp>
 #include <engine/water/Waves.hpp>
 
 #include <memory>
 #include <optional>
-#include <span>
 #include <vector>
 
 namespace engine::ecs {
@@ -27,24 +29,6 @@ namespace engine::ecs {
 
 namespace engine::water {
 	struct WaterRegion;
-
-	// One cross-section of a river. The renderer's ribbon has the same ones.
-	struct ChannelSection {
-		// Middle of the surface, `Level` included.
-		core::Vector3 Centre;
-		// Unit, level, from the left bank to the right.
-		core::Vector3 Right;
-		// Unit, the way the water runs, falling with the channel.
-		core::Vector3 Along;
-		float HalfWidth = 0.0f;
-		float Depth = 0.0f;
-		// Metres per second along `Along`, before `WaterBody::Flow`.
-		float Speed = 0.0f;
-		// Metres from the first section, along the channel.
-		float Distance = 0.0f;
-		// White water, 0 calm to 1 a waterfall, from how steep and fast it is.
-		float Rapids = 0.0f;
-	};
 
 	// What the water is like over or under one place.
 	struct WaterSample {
@@ -86,17 +70,30 @@ namespace engine::water {
 		// has it per section instead.
 		float SurfaceY = 0.0f;
 		WaveSet Waves;
-		// Empty for everything but a river.
-		std::vector<ChannelSection> Channel;
+		// Null for everything but a river, and the same object for as long as its
+		// points and its level are.
+		std::shared_ptr<const RiverChannels> Rivers;
+		// What the places in `Rivers` are measured from.
+		core::Vector3 RiversZero;
+		// Whether it is part of a `Terrain` body. Its rivers are one of these with the shape
+		// `River` and each pond is one with the shape `Ellipse`, all with the same `Body`.
+		// None has a level of its own.
+		bool OfGround = false;
 		// Null for everything but a simulated body.
 		std::shared_ptr<const WaterRegion> Cells;
+		// The shore of an ocean, with a null `Map` for one without `ShoreWaves`.
+		ShoreView Shore;
 		// Everything the water can touch, waves included. Endless in X and Z
 		// for an ocean.
 		core::AABB Bounds;
 
-		// The water over `place`, or nothing outside the shore. `place.Y`
+		// The water over `place`, or nothing outside the shore and where a shore is dry now. `place.Y`
 		// matters only to how fast the water moves there.
 		[[nodiscard]] std::optional<WaterSample> At(const core::Vector3 &place) const;
+
+		// Whether any of the water can reach into `box`. Loose, and never wrong when
+		// it says no.
+		[[nodiscard]] bool Reaches(const core::AABB &box) const;
 
 		// World Y of the surface at rest over a level place, `Level` and displaced
 		// water included, or nothing outside the shore and for a simulated body.
@@ -110,17 +107,29 @@ namespace engine::water {
 		[[nodiscard]] float Volume() const;
 	};
 
-	// Metres between a point's cross-section samples along a river, at most.
-	inline constexpr float CHANNEL_STEP_METRES = 2.0f;
-	// Cross-sections one river may have.
-	inline constexpr size_t MAX_CHANNEL_SECTIONS = 1024;
-
 	// Every body of water in a world, ready to be asked about places at one moment.
 	struct WaterField {
+		// The ponds of one ground: a run of `Bodies` in the order of the network's own.
+		struct GroundPonds {
+			size_t First = 0, Count = 0;
+			std::shared_ptr<const scene::RiverNetwork> Network;
+			// Where the world's zero is from the origin.
+			core::Vector3 Zero;
+		};
+
 		// In entity order.
 		std::vector<CompiledWater> Bodies;
+		// In the order of `Bodies`.
+		std::vector<GroundPonds> Ponds;
 		// The clock the waves were taken at, in seconds.
 		double Seconds = 0.0;
+
+		// The authored body `body`, which for the ground is its rivers and not a pond. Null when
+		// it is not here.
+		[[nodiscard]] const CompiledWater *Of(ecs::Entity body) const;
+
+		// Whether any of the water can reach into `box`, as `CompiledWater::Reaches` says.
+		[[nodiscard]] bool Reaches(const core::AABB &box) const;
 
 		// The water at `place`: of the bodies that reach it, the one whose
 		// surface stands highest. Nothing when `place` is under every bed or no
@@ -136,8 +145,12 @@ namespace engine::water {
 	// Prepares every enabled body in `Workspace` at `seconds`. Reads the wind of
 	// the world's weather for each `WindSea`.
 	//
-	// @param store Mutable because a weather query prepares its layers.
-	[[nodiscard]] WaterField CompileWater(ecs::Store &store, double seconds);
+	// @param store Mutable because a weather query prepares its layers, and because
+	//              the channels of each river are kept in it until its points change.
+	// @param wait  `Never` where a frame must not stop for the first channels of the ground's
+	//              rivers. They are there some frames later, as later ones always are.
+	[[nodiscard]] WaterField
+	CompileWater(ecs::Store &store, double seconds, scene::TerrainWait wait = scene::TerrainWait::Start);
 
 	// Metres per second the world's weather blows over `place`, or nothing in a
 	// world without any.
@@ -146,12 +159,4 @@ namespace engine::water {
 	// The share of the authored wave height at a place `edge` metres from the
 	// shore. The shader has the same curve.
 	[[nodiscard]] float ShoreFadeAt(float edge, float fadeMetres);
-
-	// Cross-sections of a river through `points`, each a surface middle with its
-	// width, depth and speed.
-	struct ChannelPoint {
-		core::Vector3 Position;
-		scene::WaterPoint Shape;
-	};
-	[[nodiscard]] std::vector<ChannelSection> BuildChannel(std::span<const ChannelPoint> points, float level);
 }

@@ -14,11 +14,13 @@
 // | `unity-name` | none | two sources in one unity batch defining the same private name |
 // | `suite-id` | none | a test file the test runner would refuse: no `TEST_SUITE_ID`, or one another file has
 // |
+// | `depth-sense` | none | a shader that writes a bare 0 or 1 where a stored depth belongs |
 //
 // `unity-name` is a build rule rather than an architecture one: it guards the
 // `release` and `ci` presets, which concatenate sources, from a name that
 // only collides once they do. `suite-id` is a test rule: one such file stops
-// `just test` at discovery, before it has run anything.
+// `just test` at discovery, before it has run anything. `depth-sense` is a rule
+// for shaders: such a number is right for one direction of the depth only.
 //
 // Each rule documents its limits. Fixtures cover both a named refusal and a
 // permitted input.
@@ -59,7 +61,7 @@ namespace sourcecheck {
 	// build log.
 	struct Finding {
 		// `ecs-copy`, `world-pointer`, `name-id`, `public-header`,
-		// `unity-name` or `suite-id`.
+		// `unity-name`, `suite-id` or `depth-sense`.
 		std::string Rule;
 
 		// Relative to the scanned root.
@@ -85,6 +87,9 @@ namespace sourcecheck {
 
 		// First-party files read.
 		size_t Scanned = 0;
+
+		// GLSL sources read, for `depth-sense`.
+		size_t Shaders = 0;
 
 		// Distinct types passed to `ecs::Components::Register`.
 		size_t Components = 0;
@@ -223,8 +228,32 @@ namespace sourcecheck {
 	// @return Findings, all open.
 	std::vector<Finding> CheckSuiteId(const Tree &tree);
 
+	// A shader names the near and the far plane. It does not write what they are stored as.
+	//
+	// The depth of a scene is stored with its near plane at one and its far plane at nought, and
+	// `scene-depth.glsl` holds that. A bare number beside a stored depth is right for one direction
+	// only, compiles for both, and shows as a fault in one effect.
+	//
+	// **Catches**, in a GLSL source under a `shaders` directory, a bare `0` or `1`
+	// - as the depth of a clip position that an inverse projection is multiplied with, which is a
+	//   matrix whose name holds `Inverse` and `Projection`, or `ClipTo`;
+	// - as the depth argument of a function that puts it in such a place or hands it to another
+	//   that does, and of `Nearer`, `NothingDrawn` and the rest of `scene-depth.glsl`;
+	// - compared with, given to, or put into a `min` or `max` with a variable that the same function
+	//   hands to one of those, or with `gl_FragCoord.z` and `gl_FragDepth` where
+	//   `scene-depth.glsl` is included.
+	//
+	// **Does not catch** a stored depth that reaches none of those functions, and a number that
+	// first goes through a variable of its own. Linear depth, in metres, reaches none of them, and
+	// so gives no false alarm. A number that is no depth, as the start of a line that is solved,
+	// takes a waiver.
+	//
+	// @param tree The scanned tree.
+	// @return Findings, waived or open.
+	std::vector<Finding> CheckDepthSense(const Tree &tree);
+
 	// Every rule: §11's four in the order `docs/CODE_ARCH.md` lists them, then
-	// `unity-name` and `suite-id`.
+	// `unity-name`, `suite-id` and `depth-sense`.
 	//
 	// @param tree The scanned tree.
 	// @return The findings and what the scan had to work with.
@@ -238,8 +267,8 @@ namespace sourcecheck {
 	// @return `true` when an open finding is fatal.
 	bool Gating(std::string_view rule);
 
-	// The rule names, in §11's order, then `unity-name` and `suite-id`.
+	// The rule names, in §11's order, then `unity-name`, `suite-id` and `depth-sense`.
 	//
-	// @return Six names.
+	// @return Seven names.
 	std::vector<std::string> RuleNames();
 }

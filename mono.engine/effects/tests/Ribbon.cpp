@@ -14,6 +14,8 @@
 #include <engine/effects/Registration.hpp>
 #include <engine/effects/Ribbon.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/UpdateCadence.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -219,6 +221,79 @@ TEST_CASE("face images become one quad on their parent part", "[effects][ribbon]
 	// three times respectively.
 	CHECK(vertices[6].Coordinate.X - vertices[4].Coordinate.X == Approx(2.0f));
 	CHECK(vertices[5].Coordinate.Y - vertices[4].Coordinate.Y == Approx(3.0f));
+}
+
+TEST_CASE("ribbons and face images hang on the part where it is drawn", "[effects][ribbon]") {
+	using namespace engine;
+	effects::RegisterEffectClasses();
+	ecs::Store store("ribbon.between-ticks");
+	const Entity part = scene::MakePart(store, scene::PartDesc{});
+	store.Set(part, scene::Rendered{});
+	const auto point = [&](float y) {
+		const Entity made = store.CreateInstance(Classes::Find(Name("Attachment")), "Point");
+		REQUIRE(store.SetParent(made, part));
+		scene::Attachment row;
+		row.Frame.Position = {0, y, 0};
+		store.Set(made, row);
+		return made;
+	};
+	const Entity low = point(0), high = point(1);
+	const Entity beam = store.CreateInstance(Classes::Find(Name("Beam")), "Beam");
+	Beam strand;
+	strand.Attachment0 = low;
+	strand.Attachment1 = high;
+	store.Set(beam, strand);
+	const Entity trail = store.CreateInstance(Classes::Find(Name("Trail")), "Trail");
+	Trail streak;
+	streak.Attachment0 = high;
+	streak.Attachment1 = low;
+	store.Set(trail, streak);
+	const Entity decal = store.CreateInstance(Classes::Find(Name("Decal")), "Sign");
+	REQUIRE(store.SetParent(decal, part));
+
+	// Two metres a tick along X.
+	for (int tick = 1; tick <= 3; ++tick) {
+		store.AdvanceTick(1.0f / 60.0f);
+		store.Set(part, scene::PreviousTransform{store.Get<scene::Transform>(part)->Frame});
+		store.Set(part, scene::Transform{core::CFrame(core::Vector3(2.0f * static_cast<float>(tick), 0, 0))});
+		REQUIRE(effects::RecordTrails(store, 1.0f / 60.0f) == 1);
+	}
+	RibbonBuffer ribbons;
+	const auto built = [&](float alpha) {
+		store.SetFrame(1.0f / 240.0f, alpha);
+		// Far along X, so the beam's width lies across it.
+		REQUIRE(effects::BuildRibbons(store, {1000, 0, 0}, 0, ribbons) == 3);
+	};
+	const auto place = [&](size_t run, size_t pair) {
+		const size_t at = ribbons.Runs[run].First + pair * 2;
+		return (ribbons.Vertices[at].Position.X + ribbons.Vertices[at + 1].Position.X) * 0.5f;
+	};
+	// A beam that is worked out only now and then still follows its ends.
+	scene::UpdateCadence rare;
+	rare.Identity = Name("ribbon.rare-beam");
+	rare.Domains[static_cast<size_t>(scene::UpdateDomain::CosmeticEffects)] = {8, 12};
+	store.Set(beam, rare);
+	for (const float alpha : {0.0f, 0.25f, 0.75f, 1.0f}) {
+		INFO("alpha " << alpha);
+		built(alpha);
+		const float drawn = 4.0f + 2.0f * alpha;
+		CHECK(place(0, 0) == Catch::Approx(drawn));
+		CHECK(place(1, 0) == Catch::Approx(drawn));
+		// The points behind the newest stay where they were recorded.
+		CHECK(place(1, 1) == Catch::Approx(4.0f));
+		CHECK((place(2, 0) + place(2, 1)) * 0.5f == Catch::Approx(drawn));
+	}
+	// A hidden part has no sure last tick: a new one's is the world's origin.
+	store.Remove<scene::Rendered>(part);
+	built(0.25f);
+	for (const size_t run : {0, 1})
+		CHECK(place(run, 0) == Catch::Approx(6.0f));
+	CHECK((place(2, 0) + place(2, 1)) * 0.5f == Catch::Approx(6.0f));
+	store.Set(part, scene::Rendered{});
+	// A trail that has stopped stays where it stopped.
+	store.GetMutable<Trail>(trail)->Enabled = false;
+	built(0.25f);
+	CHECK(place(1, 0) == Catch::Approx(6.0f));
 }
 
 TEST_CASE(

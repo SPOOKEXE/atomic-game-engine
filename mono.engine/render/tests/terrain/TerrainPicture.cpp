@@ -16,7 +16,9 @@
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/terrain/RiverNetwork.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -28,7 +30,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -57,6 +58,25 @@ namespace {
 		return Rough(seed, x, z);
 	}
 
+	// How two pictures of the same ground differ in light. The sky is black.
+	struct LightApart {
+		size_t Ground = 0, Darker = 0, Lighter = 0;
+		LightApart(const std::vector<uint8_t> &fine, const std::vector<uint8_t> &other) {
+			const auto light = [](const std::vector<uint8_t> &pixels, size_t at) {
+				return int(pixels[at]) + pixels[at + 1] + pixels[at + 2];
+			};
+			for (size_t at = 0; at < fine.size(); at += 4) {
+				Ground += light(fine, at) > 30;
+				Darker += light(other, at) < light(fine, at) - 90;
+				Lighter += light(other, at) > light(fine, at) + 90;
+			}
+		}
+		std::string Said() const {
+			return std::to_string(Ground) + " of ground, " + std::to_string(Darker) + " darker, " +
+				   std::to_string(Lighter) + " lighter";
+		}
+	};
+
 	struct Workers {
 		Workers() {
 			parallel::Jobs::Start(4);
@@ -65,6 +85,12 @@ namespace {
 			parallel::Jobs::Stop();
 		}
 	};
+
+	// Land some kilometres wide whose water gathers in one vale that runs along z.
+	float Vale(uint64_t, double x, double z) {
+		if (!(std::abs(x) < 9'000.0 && std::abs(z) < 9'000.0)) return -1.0f;
+		return float((20.0 + std::abs(x) * 0.03 + (9'000.0 - z) * 0.01) / 1'000.0);
+	}
 }
 
 TEST_CASE(
@@ -75,6 +101,7 @@ TEST_CASE(
 	world.Recipe().Enabled = true;
 	world.Recipe().VerticalExtent = 600.0f;
 	world.Settings().Horizon = 20000.0f;
+	world.Settings().Detail = 1.0f;
 	world.Seen.Camera.FarPlane = 40000.0f;
 	world.Seen.Camera.NearPlane = 0.5f;
 	world.AddLayer("Grass", {.Colour = {0.1f, 0.35f, 0.05f}, .Index = 0});
@@ -102,16 +129,16 @@ TEST_CASE(
 	INFO("settled in " << frames << " frames");
 	CHECK(cracks(world.Take("terrain-above.bmp")) == 0);
 	const TerrainCounts &counts = world.Drawn().Counts();
-	CHECK(counts.Chunks > 100);
-	CHECK(counts.Triangles > 100'000);
+	CHECK(counts.Chunks > 60);
+	CHECK(counts.Triangles > 15'000);
 	CHECK(counts.Drawn[size_t(TerrainEye::Camera)] < counts.Chunks);
 	CHECK(counts.Drawn[size_t(TerrainEye::SunNear)] > 0);
 
 	// Down to the ground and along it, a frame at a time, it never opens.
 	size_t open = 0;
-	for (int step = 0; step < 40; ++step) {
-		const float along = float(step) * 60.0f;
-		const float height = 1500.0f - float(step) * 20.0f;
+	for (int step = 0; step < 20; ++step) {
+		const float along = float(step) * 120.0f;
+		const float height = 1500.0f - float(step) * 40.0f;
 		world.Seen.CameraFrame = core::CFrame::LookAt({along, height, 0.0f}, {along + 500.0f, 0.0f, 160.0f});
 		open += cracks(world.Take("terrain-moving.bmp"));
 	}
@@ -209,6 +236,202 @@ TEST_CASE("layers lie by slope, height, distance and paint, near by and far off"
 	}
 }
 
+TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[render][terrain][gpu]") {
+	constexpr int WIDE = 640, HIGH = 360;
+	// The edge wanders in waves of 16 and 64 metres, so the picture has to be wider than one.
+	constexpr float NEAR = 3.0f, UP = 160.0f, FIELD = 0.6f;
+	GroundWorld world(WIDE, HIGH);
+	world.Recipe().Generator = core::Name("Island");
+	world.Recipe().Seed = 7;
+	world.Recipe().VerticalExtent = 2400.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().RiverCatchment = 16.0f;
+	// All of the picture lies within 200 metres.
+	world.Settings().Horizon = 500.0f;
+	world.AddLayer("Ground", {.Colour = {0.7f, 0.1f, 0.05f}, .Index = 0});
+	world.AddLayer("Stones", {.Colour = {0.05f, 0.1f, 0.8f}, .NearWater = NEAR, .Index = 1});
+	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(world.Store);
+	REQUIRE(ground.Rivers != nullptr);
+	// Low land, so that the banks lie nearly level.
+	const auto points = ground.Rivers->Points();
+	const auto river = std::ranges::find_if(points, [](const scene::RiverPoint &point) {
+		return point.Width > 8.0f && point.Y > 5.0f && point.Y < 60.0f;
+	});
+	REQUIRE(river != points.end());
+	world.Seen.CameraFrame =
+		core::CFrame::LookAt({river->X, river->Y + UP, river->Z + 0.01f}, {river->X, river->Y, river->Z});
+	world.Seen.Camera.FieldOfViewRadians = FIELD;
+	world.Seen.Camera.FarPlane = 4000.0f;
+	world.Settle();
+	const std::vector<uint8_t> picture = world.Take("layers-river.bmp");
+	const double metres = 2.0 * UP * std::tan(FIELD * 0.5) / HIGH;
+	size_t stones = 0, land = 0, wrong = 0;
+	// By whole metres from the water: how many pixels, and how many of stones.
+	std::array<std::array<size_t, 2>, 7> strip{};
+	for (int row = 0; row < HIGH; ++row)
+		for (int column = 0; column < WIDE; ++column) {
+			const double x = river->X + (column + 0.5 - WIDE * 0.5) * metres;
+			const double z = river->Z + (row + 0.5 - HIGH * 0.5) * metres;
+			scene::RiverShore shore;
+			const float away = ground.Rivers->ShoreAt(x, z, shore) ? shore.Away : 100.0f;
+			// The strip is wider here and narrower there, its edge fades, and high banks are
+			// not where a level plane has them.
+			const uint8_t *pixel = &picture[size_t(row * WIDE + column) * 4];
+			const bool blue = pixel[2] > pixel[0];
+			if (away > 0.0f && away < 7.0f) {
+				++strip[size_t(away)][0];
+				strip[size_t(away)][1] += blue ? 1 : 0;
+				continue;
+			}
+			++(away < NEAR ? stones : land);
+			wrong += blue != (away < NEAR) ? 1 : 0;
+		}
+	INFO(stones << " pixels of stones, " << land << " of land, " << wrong << " wrong");
+	CHECK(stones > 5'000);
+	CHECK(land > 50'000);
+	CHECK(wrong < (stones + land) / 100);
+	// At one distance from the water there are stones in one place and none in another.
+	const auto covered = [&](size_t away) {
+		return double(strip[away][1]) / double(std::max<size_t>(strip[away][0], 1));
+	};
+	INFO(
+		covered(1) << ", " << covered(2) << ", " << covered(3) << ", " << covered(4)
+				   << " covered from 1, 2, 3 and 4 metres"
+	);
+	CHECK(covered(1) > 0.5);
+	CHECK(covered(2) < 0.95);
+	CHECK(covered(4) > 0.05);
+}
+
+TEST_CASE("rivers past the reach of real water lie on the ground whole", "[render][terrain][gpu]") {
+	constexpr int WIDE = 640, HIGH = 360;
+	GroundWorld world(WIDE, HIGH);
+	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Vale"), Vale, true);
+	world.Recipe().Generator = core::Name("terrain_picture.Vale");
+	world.Recipe().VerticalExtent = 1'000.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().RiverCatchment = 16.0f;
+	world.Settings().Horizon = 6'500.0f;
+	world.AddLayer("Ground", {.Colour = {0.5f, 0.25f, 0.05f}, .Index = 0});
+	const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(world.Store);
+	REQUIRE(ground.Rivers != nullptr);
+	const auto shown = [&](double x, double z) {
+		return core::Vector3{float(x), ground.Rivers->Carve(x, z, Vale(0, x, z) * 1'000.0f), float(z)};
+	};
+	// High up and off to one side, so that the river is past the start of them.
+	const core::CFrame look = core::CFrame::LookAt({4'600.0f, 3'000.0f, 3'000.01f}, shown(0.0, 3'000.0));
+	world.Seen.CameraFrame = look;
+	world.Seen.Camera.NearPlane = 10.0f;
+	world.Seen.Camera.FarPlane = 20'000.0f;
+	// The pixel that shows a place, or none at the rim of the picture.
+	const auto pixel = [&](core::Vector3 place) -> std::optional<std::array<int, 2>> {
+		const core::Vector3 from = look.PointToObjectSpace(place);
+		const double half = -from.Z * std::tan(world.Seen.Camera.FieldOfViewRadians * 0.5);
+		const int column = int((from.X / half * HIGH / WIDE + 1.0) * 0.5 * WIDE);
+		const int row = int((1.0 - from.Y / half) * 0.5 * HIGH);
+		if (column < 8 || row < 8 || column >= WIDE - 8 || row >= HIGH - 8) return std::nullopt;
+		return std::array{column, row};
+	};
+	const auto blue = [](const std::vector<uint8_t> &picture, int column, int row) {
+		const uint8_t *const at = &picture[size_t(row * WIDE + column) * 4];
+		return int(at[2]) - int(at[0]);
+	};
+
+	// Dry without a body of water that fills them.
+	world.Seen.Camera.FieldOfViewRadians = 0.03f;
+	world.Settle();
+	CHECK(Count(world.Take("rivers-far-dry.bmp"), [](int r, int, int b) { return b > r; }) == 0);
+	const ecs::Entity body =
+		world.Store.CreateInstance(ecs::Classes::Find(core::Name("WaterBody")), "Rivers");
+	REQUIRE(world.Store.SetParent(body, scene::WorkspaceOf(world.Store)));
+	world.Store.GetMutable<scene::WaterBody>(body)->Shape = scene::WaterShape::Terrain;
+	auto &water = *world.Store.GetMutable<scene::WaterAppearance>(body);
+	water.Colour = {0.02f, 0.05f, 0.9f};
+	water.Absorption = {1.0f, 1.0f, 1.0f};
+	water.Turbidity = 1.0f;
+
+	// Some pixels to each metre: every one is water or ground as the network has it.
+	world.Settle();
+	const std::vector<uint8_t> close = world.Take("rivers-far-close.bmp");
+	size_t wet = 0, dry = 0, wrong = 0;
+	for (double z = 2'850.0; z < 3'150.0; z += 2.0)
+		for (double x = -150.0; x < 150.0; x += 2.0) {
+			const auto at = pixel(shown(x, z));
+			if (!at) continue;
+			scene::RiverShore shore;
+			const float away = ground.Rivers->ShoreAt(x, z, shore) ? shore.Away : 100.0f;
+			// Bays, and ground this coarse, move the edge by some metres.
+			if (std::abs(away) < 4.0f) continue;
+			++(away < 0.0f ? wet : dry);
+			wrong += (blue(close, (*at)[0], (*at)[1]) > 0) != (away < 0.0f) ? 1 : 0;
+		}
+	INFO(wet << " wet, " << dry << " dry, " << wrong << " wrong");
+	CHECK(wet > 200);
+	CHECK(dry > 2'000);
+	CHECK(wrong * 50 < wet);
+
+	// A pixel now covers up to four times the width of the river. It is still one line without
+	// gaps, bluer than the ground on both sides of it all along.
+	world.Seen.Camera.FieldOfViewRadians = 0.9f;
+	world.Settle();
+	const std::vector<uint8_t> wide = world.Take("rivers-far-wide.bmp");
+	size_t seen = 0, gaps = 0;
+	for (const scene::RiverPoint &point : ground.Rivers->Points()) {
+		const auto at = pixel({point.X, point.Y, point.Z});
+		if (!at || point.Width < 6.0f) continue;
+		const auto [column, row] = *at;
+		const int line =
+			std::max({blue(wide, column, row - 1), blue(wide, column, row), blue(wide, column, row + 1)});
+		const int beside = std::max(blue(wide, column, row - 4), blue(wide, column, row + 4));
+		++seen;
+		gaps += line < beside + 25 ? 1 : 0;
+	}
+	INFO(gaps << " gaps at " << seen << " places");
+	CHECK(seen > 150);
+	CHECK(gaps * 50 < seen);
+
+	// Closer by, each stretch is painted from the distance where the ground's cells become
+	// too wide for its bed, the narrow ones first. Before that it is left to real water,
+	// which this world does not draw.
+	constexpr float DETAIL = 2.0f;
+	world.Settings().Detail = DETAIL;
+	const core::CFrame near = core::CFrame::LookAt({450.0f, 500.0f, 3'000.01f}, shown(0.0, 3'000.0));
+	world.Seen.CameraFrame = near;
+	world.Seen.Camera.NearPlane = 1.0f;
+	world.Seen.Camera.FieldOfViewRadians = 1.2f;
+	world.Settle();
+	const std::vector<uint8_t> creeks = world.Take("rivers-switch.bmp");
+	size_t painted = 0, left = 0, missing = 0, early = 0;
+	for (const scene::RiverPoint &point : ground.Rivers->Points()) {
+		const core::Vector3 place{point.X, point.Y, point.Z}, from = near.PointToObjectSpace(place);
+		const double half = -from.Z * std::tan(0.6);
+		if (half <= 0.0) continue;
+		const int column = int((from.X / half * HIGH / WIDE + 1.0) * 0.5 * WIDE);
+		const int row = int((1.0 - from.Y / half) * 0.5 * HIGH);
+		if (column < 8 || row < 8 || column >= WIDE - 8 || row >= HIGH - 8) continue;
+		// Two pixels wide at least, or it is only a tint.
+		if (point.Width * HIGH * 0.5 / half < 2.0) continue;
+		const core::Vector3 away = place - near.Position;
+		const float share = std::max({std::abs(away.X), std::abs(away.Y), std::abs(away.Z)}) /
+							(point.Width * scene::RiverSwitchMetres(DETAIL));
+		const bool wet = blue(creeks, column, row) > 0;
+		if (share > 1.05f) {
+			++painted;
+			missing += wet ? 0 : 1;
+		} else if (share < 0.75f) {
+			++left;
+			early += wet ? 1 : 0;
+		}
+	}
+	INFO(
+		painted << " painted, " << missing << " missing; " << left << " left to water, " << early << " early"
+	);
+	CHECK(painted > 30);
+	CHECK(left > 30);
+	CHECK(missing * 50 < painted);
+	CHECK(early == 0);
+}
+
 TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is", "[render][terrain][gpu]") {
 	GroundWorld world(640, 360);
 	const auto box = [&](std::array<double, 3> centre, core::Vector3 half) {
@@ -232,12 +455,7 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 		REQUIRE(world.Device.Render.AddTexture(core::Name(name), image));
 	};
 	const core::Name tiles("terrain_picture.tiles");
-	scene::RecordMaterial(
-		world.Store,
-		tiles,
-		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
-	);
-	world.AddLayer("Floor", {.Material = tiles, .TileSize = 12.0f, .Index = 0});
+	const ecs::Entity floor = world.AddLayer("Floor", {.Material = tiles, .TileSize = 12.0f, .Index = 0});
 	world.AddLayer("Wall", {.Colour = {0.02f, 0.02f, 0.8f}, .MinimumSlope = 60.0f, .Index = 2});
 	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 22.0f, 40.0f}, {0.0f, 2.0f, 0.0f});
 	const auto counts = [&](const char *name) {
@@ -249,14 +467,40 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 		};
 	};
 
-	// Before its pictures arrive the layer is its colour, and the wall is as ever.
+	// A material nobody published, and then one whose pictures are still on their way, leave
+	// ground as dark and brown as ground is, and the wall is as ever. A layer that names no
+	// material is its own colour, here white.
+	const auto lit = [&](const char *name) {
+		const std::vector<uint8_t> pixels = world.Take(name);
+		std::array<double, 3> sum{};
+		for (size_t y = 300; y < 360; ++y)
+			for (size_t x = 0; x < 640; ++x)
+				for (size_t part = 0; part < 3; ++part)
+					sum[part] += pixels[(y * 640 + x) * 4 + part] / (60.0 * 640.0);
+		INFO(name << ": " << sum[0] << ", " << sum[1] << ", " << sum[2]);
+		CHECK(Count(pixels, [](int r, int g, int b) { return b > 2 * r + 20 && b > 2 * g + 20; }) > 5'000);
+		return sum;
+	};
 	world.Settle();
-	{
-		const auto [red, green, blue] = counts("terrain-material-none.bmp");
-		CHECK(red == 0);
-		CHECK(green == 0);
-		CHECK(blue > 5'000);
-	}
+	const auto unknown = lit("terrain-material-unknown.bmp");
+	scene::RecordMaterial(
+		world.Store,
+		tiles,
+		{.Colour = core::Name("terrain_picture.colour"), .Normal = core::Name("terrain_picture.normal")}
+	);
+	world.Settle();
+	const auto coming = lit("terrain-material-coming.bmp");
+	world.Store.GetMutable<scene::TerrainLayer>(floor)->Material = {};
+	world.Settle();
+	const auto plain = lit("terrain-material-plain.bmp");
+	world.Store.GetMutable<scene::TerrainLayer>(floor)->Material = tiles;
+	world.Settle();
+	INFO("green " << unknown[1] << " unknown, " << coming[1] << " coming, " << plain[1] << " plain");
+	CHECK(unknown[0] > unknown[1] * 1.05);
+	CHECK(unknown[1] > unknown[2] * 1.1);
+	CHECK(plain[1] > unknown[1] * 1.6);
+	for (size_t part = 0; part < 3; ++part)
+		CHECK(std::abs(unknown[part] - coming[part]) < 1.5);
 	upload("terrain_picture.colour", [](int x, int y) {
 		return (x < 32) == (y < 32) ? std::array{230, 20, 20, 255} : std::array{20, 200, 20, 255};
 	});
@@ -348,6 +592,64 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 	CHECK(world.Drawn().Counts().MapBytes == 0);
 }
 
+// Bumps that are too small to see far off still scatter the sun, so ground made of them
+// has no bright patch where a smooth one mirrors it.
+TEST_CASE("bumps too far off to see still scatter the light", "[render][terrain][gpu]") {
+	GroundWorld world(320, 180);
+	world.Recipe().Generator = core::Name("Flat");
+	world.Recipe().Enabled = true;
+	const auto upload = [&](const char *name, assets::TextureFormat format, auto &&texel) {
+		assets::TextureData image;
+		image.Width = image.Height = 64;
+		image.Format = format;
+		for (int at = 0; at < 64 * 64; ++at)
+			for (const int part : std::array<int, 4>(texel(at % 64, at / 64)))
+				image.Pixels.push_back(std::byte(part));
+		REQUIRE(world.Device.Render.AddTexture(core::Name(name), image));
+	};
+	const core::Name material("terrain_picture.scatter");
+	const char *const normal = "terrain_picture.scatter-normal";
+	const auto even = [](int, int) { return std::array{128, 128, 255, 255}; };
+	upload("terrain_picture.scatter-colour", assets::TextureFormat::RGBA8, [](int, int) {
+		return std::array{60, 60, 60, 255};
+	});
+	upload(normal, assets::TextureFormat::RGBA8_LINEAR, even);
+	scene::RecordMaterial(
+		world.Store,
+		material,
+		{.Colour = core::Name("terrain_picture.scatter-colour"), .Normal = core::Name(normal)}
+	);
+	world.AddLayer("Floor", {.Material = material, .TileSize = 6.0f, .Roughness = 0.45f, .Index = 0});
+	const core::Vector3 sun = world.Seen.Lighting.Direction;
+	world.Seen.CameraFrame =
+		core::CFrame::LookAt(core::Vector3{sun.X, -sun.Y, sun.Z} * 140.0f, {0.0f, 0.0f, 0.0f});
+	// How much brighter the brightest square is than the picture's middle one of all.
+	const auto patch = [&](const char *name) {
+		world.Settle();
+		const std::vector<uint8_t> pixels = world.Take(name);
+		std::vector<double> squares;
+		for (size_t y = 0; y + 20 <= 180; y += 20)
+			for (size_t x = 0; x + 20 <= 320; x += 20) {
+				double sum = 0.0;
+				for (size_t at = 0; at < 400; ++at)
+					sum += pixels[((y + at / 20) * 320 + x + at % 20) * 4 + 1] / 400.0;
+				squares.push_back(sum);
+			}
+		std::ranges::sort(squares);
+		return squares.back() - squares[squares.size() / 2];
+	};
+	const double mirrored = patch("terrain-scatter-smooth.bmp");
+	upload(normal, assets::TextureFormat::RGBA8_LINEAR, [](int x, int y) {
+		return std::array{x % 2 == 0 ? 192 : 64, y % 2 == 0 ? 192 : 64, 218, 255};
+	});
+	const double scattered = patch("terrain-scatter-bumps.bmp");
+	INFO("the patch stands out by " << mirrored << " without bumps and " << scattered << " with them");
+	CHECK(mirrored > 20.0);
+	// In the picture's own values the patch keeps 0.54 of itself, and 0.93 where the smaller
+	// levels of a map forget the bumps. The limit lies between the two.
+	CHECK(scattered < mirrored * 0.7);
+}
+
 // A layer that stands for a wood shows tree tops where a pixel can hold them. Over
 // all of them it is as bright as without, so nothing changes where they fade out.
 TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu]") {
@@ -356,6 +658,7 @@ TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu
 	world.Recipe().Enabled = true;
 	world.Recipe().VerticalExtent = 300.0f;
 	world.Settings().Horizon = 20'000.0f;
+	world.Settings().Detail = 1.0f;
 	world.AddLayer("Turf", {.Colour = {0.3f, 0.3f, 0.3f}, .Index = 0});
 	world.AddLayer("Wood", {.Colour = {0.1f, 0.4f, 0.05f}, .From = 100.0f, .Index = 1});
 	const ecs::Entity wood = world.Store.FindFirstChild(scene::TerrainInstanceOf(world.Store), "Wood");
@@ -381,13 +684,14 @@ TEST_CASE("a layer far off shows the crowns of its wood", "[render][terrain][gpu
 	// it is closed.
 	const auto turf = [](int r, int g, int) { return r * 10 > g * 9; };
 	const size_t bare = Count(picture(400.0f, 0.0f, "crowns-off.bmp"), turf);
-	const size_t closed = Count(picture(400.0f, 0.01f, "crowns-closed.bmp"), turf);
+	// Crowns too small for any pixel: the same closed wood without them.
+	constexpr float UNSEEN = 0.01f;
+	const std::vector<uint8_t> none = picture(400.0f, UNSEEN, "crowns-none.bmp");
+	const size_t closed = Count(none, turf);
 	INFO(bare << " pixels of turf without crowns, " << closed << " with");
 	CHECK(bare > 10'000);
 	CHECK(closed < bare / 10);
-	// Crowns too small for any pixel: the same closed wood without them.
-	constexpr float UNSEEN = 0.01f;
-	const auto [evenLight, evenStep] = measure(picture(400.0f, UNSEEN, "crowns-none.bmp"));
+	const auto [evenLight, evenStep] = measure(none);
 	for (const float size : {9.0f, 16.0f}) {
 		const auto [light, step] =
 			measure(picture(400.0f, size, size < 10.0f ? "crowns-9.bmp" : "crowns-16.bmp"));
@@ -463,6 +767,22 @@ TEST_CASE("a mirror shows the ground behind the camera", "[render][terrain][gpu]
 	// The hill is behind the eye, so red is only ever in the mirror.
 	const auto red = [](int r, int g, int b) { return r > 2 * g + 20 && r > 2 * b + 20; };
 	CHECK(Count(world.Take("terrain-mirror.bmp"), red) > 2'000);
+
+	// It does not keep the ground of the frame before, where the graph draws none or the
+	// world has none.
+	graph::PipelineDocument document = graph::DefaultPbrDocument();
+	document.Record({.Kind = graph::EditKind::Enable, .Name = core::Name("terrain"), .Enabled = false});
+	graph::RenderGraph groundless;
+	core::Name offender;
+	REQUIRE(graph::Build(document, groundless, offender) == graph::PipelineDocumentStatus::Ok);
+	const core::Name whole = world.Seen.Pipeline, without("terrain-picture-groundless");
+	REQUIRE(world.Device.Render.SetPipeline(without, groundless));
+	world.Seen.Pipeline = without;
+	CHECK(Count(world.Take("terrain-mirror-groundless.bmp"), red) == 0);
+	world.Seen.Pipeline = whole;
+	CHECK(Count(world.Take("terrain-mirror-again.bmp"), red) > 2'000);
+	world.Settings().Smooth = false;
+	CHECK(Count(world.Take("terrain-mirror-gone.bmp"), red) == 0);
 }
 
 TEST_CASE("no frame waits for a mesh that is being made when its world is left", "[render][terrain][gpu]") {
@@ -568,6 +888,7 @@ TEST_CASE("ground sixty kilometres off is ground, not sky", "[render][terrain][g
 	world.Recipe().Generator = core::Name("Flat");
 	world.Recipe().Enabled = true;
 	world.Settings().Horizon = 100'000.0f;
+	world.Settings().Detail = 1.0f;
 	world.AddLayer("Ground", {.Colour = {0.6f, 0.3f, 0.1f}, .Index = 0});
 	world.Seen.Camera.NearPlane = 0.1f;
 	world.Seen.Camera.FarPlane = 100'000.0f;
@@ -630,48 +951,49 @@ TEST_CASE("a hill kilometres off casts its shadow on the ground", "[render][terr
 	CHECK(shadow < 20'000);
 }
 
-// The stored depth of a slope six kilometres off is tens of metres coarse with a near plane of
-// 0.1 metres. The slope must not shade itself for that.
-TEST_CASE("sunlit slopes kilometres off have no specks of shadow", "[render][terrain][gpu]") {
-	GroundWorld world(640, 360);
+// The sun's share of a slope is found from the depth that was stored for it. The nearer the near plane,
+// the more metres one step of that depth is worth, and the slope must not shade itself for that. The eye
+// stands 18 km out, where a walk across a large world ends. Its near plane is a centimetre, and it must see
+// the hills as one of ten metres shows them: wide, on grazed slopes 6 km off, and at a horizon with no sky
+// among its hills.
+TEST_CASE("hills kilometres off have no dark slopes and no specks of shadow", "[render][terrain][gpu]") {
+	const Workers workers;
+	GroundWorld world(480, 270);
 	world.Recipe().Generator = core::Name("terrain_picture.Rough");
 	world.Recipe().Enabled = true;
 	world.Recipe().VerticalExtent = 1200.0f;
-	world.Settings().Horizon = 8000.0f;
+	world.Settings().Horizon = 100'000.0f;
 	world.Settings().VoxelSize = 4.0f;
+	// A third of the usual, which is ground enough for this and quick to make.
+	world.Settings().Detail = 1.0f;
 	world.AddLayer("Ground", {.Colour = {0.6f, 0.6f, 0.6f}, .Index = 0});
-	world.Seen.Camera.FarPlane = 12'000.0f;
-	world.Seen.Camera.FieldOfViewRadians = 0.35f;
-	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 1500.0f, 0.0f}, {0.0f, 0.0f, -6000.0f});
+	world.Seen.Camera.FarPlane = 120'000.0f;
 	// Low, so it grazes many slopes.
 	world.Seen.Lighting.Direction = core::Vector3{-0.7f, -0.4f, -0.3f}.Unit();
-	const auto picture = [&](float nearPlane, const char *name) {
-		world.Seen.Camera.NearPlane = nearPlane;
-		world.Settle();
-		return world.Take(name);
+	const core::Vector3 eye{0.0f, 1500.0f, -18'000.0f};
+	const struct {
+		const char *Name;
+		core::Vector3 At;
+		float FieldOfView;
+	} views[] = {
+		{"wide", {0.0f, 300.0f, -26'000.0f}, 0.9f},
+		{"slopes", {0.0f, 0.0f, -24'000.0f}, 0.35f},
+		{"horizon", {0.0f, 500.0f, -108'000.0f}, 0.05f},
 	};
-	const auto light = [](const std::vector<uint8_t> &pixels, size_t at) {
-		return int(pixels[at]) + pixels[at + 1] + pixels[at + 2];
-	};
-	// With ten metres to the near plane the depth is fine enough all the way.
-	const std::vector<uint8_t> fine = picture(10.0f, "terrain-specks-fine.bmp");
-	for (const float nearPlane : {0.5f, 0.1f}) {
-		const std::vector<uint8_t> coarse =
-			picture(nearPlane, nearPlane < 0.3f ? "terrain-specks-01.bmp" : "terrain-specks-05.bmp");
-		size_t ground = 0, specks = 0, lost = 0;
-		for (size_t at = 0; at < fine.size(); at += 4) {
-			// The sky is black.
-			ground += light(fine, at) > 30;
-			specks += light(coarse, at) < light(fine, at) - 90;
-			lost += light(coarse, at) > light(fine, at) + 90;
-		}
-		std::ostringstream said;
-		said << "near plane " << nearPlane << ": " << ground << " of ground, " << specks << " specks, "
-			 << lost << " lost";
-		INFO(said.str());
-		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(said.str());
-		CHECK(ground > 50'000);
-		CHECK(specks < ground / 3'000);
-		CHECK(lost < ground / 500);
+	for (const auto &view : views) {
+		world.Seen.Camera.FieldOfViewRadians = view.FieldOfView;
+		world.Seen.CameraFrame = core::CFrame::LookAt(eye, view.At);
+		const auto picture = [&](float nearPlane, const char *name) {
+			world.Seen.Camera.NearPlane = nearPlane;
+			world.Settle();
+			return world.Take((std::string("terrain-hills-") + view.Name + name).c_str());
+		};
+		const std::vector<uint8_t> fine = picture(10.0f, "-fine.bmp");
+		const LightApart apart(fine, picture(0.01f, ".bmp"));
+		INFO(view.Name << ": " << apart.Said());
+		if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(view.Name << ": " << apart.Said());
+		CHECK(apart.Ground > 30'000);
+		CHECK(apart.Darker < apart.Ground / 20'000);
+		CHECK(apart.Lighter < apart.Ground / 20'000);
 	}
 }

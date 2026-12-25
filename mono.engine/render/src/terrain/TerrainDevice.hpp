@@ -14,7 +14,9 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "SceneDepth.hpp"
 #include "TerrainChunks.hpp"
+#include "TerrainRivers.hpp"
 #include "nodes/DecalPack.hpp"
 
 #include <engine/render/terrain/TerrainView.hpp>
@@ -59,9 +61,13 @@ namespace engine::render {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Places{};
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Wraps{};
 		glm::vec4 Kind{0.0f};
+		glm::vec4 Rivers{0.0f};
+		glm::uvec4 RiverRows{0u};
+		glm::vec4 RiverColour{0.0f};
+		glm::vec4 RiverClear{1.0f};
 	};
 	struct TerrainDrawUniforms {
-		glm::mat4 ViewProjection{1.0f};
+		PassClip ViewProjection;
 		glm::vec4 Morph{0.0f};
 	};
 	//@}
@@ -76,6 +82,21 @@ namespace engine::render {
 	// has what the one before it has, and bare ground what the lowest has.
 	TerrainColoursUniforms
 	TerrainColoursFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor);
+
+	// What the colour map of a layer counts as while it is not here: about the mean of
+	// photographed grass, wood floor, sand, stones and rock. A layer's own colour is a tint of
+	// its map, so over plain white the ground would lie there like snow.
+	inline constexpr glm::vec3 UNMAPPED_GROUND{0.21f, 0.16f, 0.09f};
+
+	// Whether a material has any map that ground can use.
+	bool HasGroundMaps(const scene::MaterialMaps &maps);
+
+	// Whether a layer stands without the colour of the material it names, because that was
+	// never published here or has not arrived. A material that has other maps and no colour
+	// is whole without one.
+	//
+	// @param here Whether the pixels of its colour map are.
+	bool LacksGroundColour(const scene::TerrainLayer &layer, const scene::MaterialMaps &maps, bool here);
 
 	// Who looks at the ground for the view itself. An index of its eyes.
 	enum class TerrainEye : uint8_t {
@@ -165,9 +186,23 @@ namespace engine::render {
 			TargetFormats formats
 		);
 
+		// The same for a picture that is a map of depth alone, such as the sun's.
+		uint32_t DrawPictureDepth(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			TargetFormats formats
+		);
+
 		// How the view prepared last draws its ground, for decals on it. The handle and
 		// the tags are the caller's.
 		DecalGround DetailOf(const TerrainView &ground) const;
+		// Where the view prepared last changes rivers for paint, as `RiverSwitch` takes it:
+		// xyz the place its ground is drawn from, w `perMetre`. Zero without painted rivers.
+		glm::vec4 RiverSwitch() const {
+			return Shown != nullptr ? glm::vec4(Eye, RiverMetres) : glm::vec4(0.0f);
+		}
 		// Writes one mark where an `InstanceMask`'s pass shows the ground.
 		//
 		// @param picture One of the pictures prepared last, or none for the camera.
@@ -256,6 +291,14 @@ namespace engine::render {
 		// Brings the arrays up to what the layers' materials are now, and picks what the
 		// passes read. Between passes.
 		void CoverGround(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view);
+		// Says in `Colours` how the rivers far off look, and picks their table. Between passes.
+		void CoverRivers(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const TerrainView &ground,
+			const std::array<double, 3> &eye,
+			float detail
+		);
 		void DropCover(RendererAccess::Impl &state, Cover &cover);
 		// A clip matrix of places relative to the world's origin, for ones relative to
 		// the eye.
@@ -273,29 +316,41 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			const Calls &calls,
 			size_t look,
-			const glm::mat4 &fromEye
+			const PassClip &fromEye
 		);
-		void BindChunks(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const glm::mat4 &fromEye);
+		// Makes the smaller levels of some slices of `cover.Reliefs`.
+		void ShrinkReliefs(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			const Cover &cover,
+			std::span<const uint32_t> slices
+		);
+		void BindChunks(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const PassClip &fromEye);
 		bool Tried = false, Ready = false;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,
-					  *LayerFragment = nullptr, *MaskFragment = nullptr;
+					  *LayerFragment = nullptr, *ReliefFragment = nullptr, *MaskFragment = nullptr;
 		TargetPipeline Surface, Shadow, Picture, Mask;
-		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr;
+		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr, *ReliefPipeline = nullptr;
 		SDL_GPUSampler *Tiled = nullptr;
 		// For ground without maps, which reads neither.
 		SDL_GPUTexture *Blank = nullptr;
 		// What the passes of the view prepared last read.
 		std::array<SDL_GPUTexture *, 2> Maps{};
+		SDL_GPUBuffer *RiverRows = nullptr;
+		// `scene::RiverSwitchMetres` of the ground prepared last, or zero without rivers.
+		float RiverMetres = 0.0f;
+		TerrainRivers Rivers;
 
 		std::unordered_map<uint64_t, std::unique_ptr<Held>> Grounds;
 		std::unordered_map<uint64_t, Cover> Covers;
 		// The ground of the view prepared last, or null when it has none to draw.
 		Held *Shown = nullptr;
-		// Of its chunks from the eye, and their boxes.
+		// Of its chunks, see `TerrainChunkRow`, and their boxes in metres from `Eye`.
 		std::vector<glm::vec4> ChunkRows;
 		std::vector<std::array<glm::vec3, 2>> ChunkBoxes;
 		Buffer ChunkTable;
+		// Where the chunks are drawn from, see `TerrainAnchorOf`, in the view's own metres.
 		glm::vec3 Eye{0.0f};
 		glm::vec4 Morph{0.0f};
 		TerrainRulesUniforms Rules;

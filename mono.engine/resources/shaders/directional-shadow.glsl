@@ -1,5 +1,5 @@
-// The sun's own map and those of local lights, read with four taps. Shared by shading and
-// retained radiance correction.
+// The sun's own map and those of local lights. Shared by shading and retained radiance
+// correction.
 
 #include "sun-margin.glsl"
 
@@ -26,7 +26,8 @@ float DirectionalShadowVisibility(sampler2D shadowImage, mat4 lightViewProjectio
 	if (shadow.x < 0.5) return 1.0;
 	vec3 projected = (lightViewProjection * vec4(world, 1.0)).xyz;
 	if (OutsideShadowMap(projected)) return 1.0;
-	return ShadowTaps(shadowImage, SunReceiver(lightViewProjection, projected, normal, shadow.y), shadow.y);
+	return SunTexelsLit(shadowImage, vec4(1.0, 1.0, 0.0, 0.0), SunReceiver(lightViewProjection, projected, normal, shadow.y),
+		SunFacing(lightViewProjection, normal), shadow.y, vec2(0.0));
 }
 
 // The same for one face of a local light, whose map widens with the distance.

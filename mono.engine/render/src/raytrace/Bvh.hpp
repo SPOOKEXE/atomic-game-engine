@@ -57,9 +57,10 @@ namespace engine::render {
 
 	// The deepest any node sits below the root. Traversal keeps at most one
 	// pending sibling per level, so this bounds the stack: `ray-scene.glsl`
-	// holds 48 entries. Splitting by area over a skewed input (centres spaced
-	// geometrically) peels one item a level; the builder switches to halving
-	// while enough levels remain, so no leaf is ever over size.
+	// holds 96 entries for the scene's tree and a mesh's together. Splitting by
+	// area over a skewed input (centres spaced geometrically) peels one item a
+	// level; the builder switches to halving while enough levels remain, so no
+	// leaf is ever over size.
 	inline constexpr uint32_t BVH_MAX_DEPTH = 45;
 
 	// Builds a tree with binned surface-area splits, a bounded amount of work
@@ -86,10 +87,15 @@ namespace engine::render {
 		struct Task {
 			uint32_t Node, First, Count, Depth;
 		};
+		// What is being sorted into the tree, moved about whole so that a node's own are
+		// next to each other. The fourth lanes carry the box's index and the item's bins,
+		// one to a byte.
+		struct Item {
+			float Low[4], High[4], Centre[4];
+		};
 		void Split(const Task &task);
 
-		std::vector<BvhBox> Boxes;
-		std::vector<glm::vec3> Centres;
+		std::vector<Item> Items;
 		std::vector<Task> Tasks;
 		uint32_t LeafSize = BVH_LEAF_SIZE;
 	};

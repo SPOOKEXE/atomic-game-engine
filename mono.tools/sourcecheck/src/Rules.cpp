@@ -835,8 +835,452 @@ namespace sourcecheck {
 		return findings;
 	}
 
+	namespace {
+
+		std::string_view Trimmed(std::string_view text) {
+			while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())) != 0) {
+				text.remove_prefix(1);
+			}
+			while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0) {
+				text.remove_suffix(1);
+			}
+			return text;
+		}
+
+		// One `name(a, b)` in a shader: a call, a constructor or the head of a function.
+		struct ShaderCall {
+			std::string Name;
+			size_t At = 0;
+			// One past the closing bracket.
+			size_t End = 0;
+			// Trimmed. Views into the stripped text.
+			std::vector<std::string_view> Arguments;
+		};
+
+		// A function with a body. Its parameters are the arguments of its head.
+		struct ShaderFunction {
+			ShaderCall Head;
+			size_t BodyEnd = 0;
+
+			// The name of a parameter, without its type.
+			std::string Parameter(size_t index) const {
+				const std::string_view text = Head.Arguments[index];
+				size_t start = text.size();
+				while (start > 0 && IsIdentifierChar(text[start - 1])) {
+					start--;
+				}
+				return std::string(text.substr(start));
+			}
+		};
+
+		struct ShaderText {
+			const File *Source = nullptr;
+			std::vector<ShaderCall> Calls;
+			std::vector<ShaderFunction> Functions;
+			// This file and everything it includes, by index.
+			std::vector<size_t> Seen;
+		};
+
+		// The functions of one file that take a stored depth: name and number of arguments, and
+		// which of the arguments it is.
+		using DepthTakers = std::map<std::pair<std::string, size_t>, std::set<size_t>>;
+
+		std::vector<ShaderCall> ShaderCalls(std::string_view text) {
+			std::vector<ShaderCall> calls;
+			for (size_t index = 0; index < text.size();) {
+				if (!IsIdentifierChar(text[index])) {
+					index++;
+					continue;
+				}
+				ShaderCall call;
+				call.At = index;
+				while (index < text.size() && IsIdentifierChar(text[index])) {
+					index++;
+				}
+				call.Name = std::string(text.substr(call.At, index - call.At));
+				size_t open = index;
+				while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open])) != 0) {
+					open++;
+				}
+				if (open >= text.size() || text[open] != '(') {
+					continue;
+				}
+				size_t depth = 0;
+				size_t start = open + 1;
+				for (size_t cursor = open; cursor < text.size(); cursor++) {
+					const char c = text[cursor];
+					if (c == '(' || c == '[') {
+						depth++;
+					} else if (c == ')' || c == ']') {
+						depth--;
+						if (depth == 0) {
+							call.Arguments.push_back(Trimmed(text.substr(start, cursor - start)));
+							call.End = cursor + 1;
+							break;
+						}
+					} else if (c == ',' && depth == 1) {
+						call.Arguments.push_back(Trimmed(text.substr(start, cursor - start)));
+						start = cursor + 1;
+					}
+				}
+				if (call.End != 0) {
+					calls.push_back(std::move(call));
+				}
+			}
+			return calls;
+		}
+
+		std::vector<ShaderFunction>
+		ShaderFunctions(std::string_view text, const std::vector<ShaderCall> &calls) {
+			std::vector<ShaderFunction> functions;
+			size_t after = 0;
+			for (const ShaderCall &call : calls) {
+				if (call.At < after) {
+					continue;
+				}
+				size_t open = call.End;
+				while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open])) != 0) {
+					open++;
+				}
+				if (open >= text.size() || text[open] != '{') {
+					continue;
+				}
+				size_t depth = 0;
+				size_t end = open;
+				for (; end < text.size(); end++) {
+					if (text[end] == '{') {
+						depth++;
+					} else if (text[end] == '}' && --depth == 0) {
+						break;
+					}
+				}
+				functions.push_back({call, end});
+				after = end;
+			}
+			return functions;
+		}
+
+		// `0`, `1.`, `.0`, `1.0f`: nought or one with nothing beside it.
+		bool PlaneNumber(std::string_view text) {
+			if (text.ends_with('f') || text.ends_with('F')) {
+				text.remove_suffix(1);
+			}
+			if (text == "0" || text == "1") {
+				return true;
+			}
+			const size_t point = text.find('.');
+			if (point == std::string_view::npos || text.size() == 1) {
+				return false;
+			}
+			const std::string_view whole = text.substr(0, point);
+			return (whole.empty() || whole == "0" || whole == "1") &&
+				   text.find_first_not_of('0', point + 1) == std::string_view::npos;
+		}
+
+		// Whether what a call is multiplied with turns a clip position into a place.
+		bool Unprojected(std::string_view text, const ShaderCall &call) {
+			std::string_view before = Trimmed(text.substr(0, call.At));
+			if (!before.ends_with('*')) {
+				return false;
+			}
+			before.remove_suffix(1);
+			before = Trimmed(before);
+			if (before.ends_with(')')) {
+				// `inverse(viewProjection)`: the text back to its opening bracket and name.
+				size_t start = before.size();
+				size_t depth = 0;
+				while (start > 0) {
+					start--;
+					if (before[start] == ')') {
+						depth++;
+					} else if (before[start] == '(' && --depth == 0) {
+						break;
+					}
+				}
+				const std::string_view inside = before.substr(start);
+				before = before.substr(0, start);
+				return before.ends_with("inverse") && inside.find("rojection") != std::string_view::npos &&
+					   inside.find("nverse") == std::string_view::npos;
+			}
+			size_t start = before.size();
+			while (start > 0 && IsIdentifierChar(before[start - 1])) {
+				start--;
+			}
+			const std::string_view name = before.substr(start);
+			return (name.find("nverse") != std::string_view::npos &&
+					name.find("rojection") != std::string_view::npos) ||
+				   name.find("ClipTo") != std::string_view::npos || name.starts_with("clipTo");
+		}
+
+		// Which argument of a call is a stored depth. Empty for most calls.
+		std::set<size_t>
+		DepthArguments(std::string_view text, const ShaderCall &call, const DepthTakers &takers) {
+			const size_t count = call.Arguments.size();
+			if (call.Name == "vec4" && count >= 3) {
+				const std::string_view last = call.Arguments.back();
+				if (PlaneNumber(last) && last.starts_with('1') && Unprojected(text, call)) {
+					return {count - 2};
+				}
+				return {};
+			}
+			const auto found = takers.find({call.Name, count});
+			return found == takers.end() ? std::set<size_t>{} : found->second;
+		}
+
+		bool Identifier(std::string_view text) {
+			return !text.empty() && std::isdigit(static_cast<unsigned char>(text.front())) == 0 &&
+				   std::all_of(text.begin(), text.end(), IsIdentifierChar);
+		}
+
+		// The bare number that `text`, a stored depth at `at`, is compared with or given, or empty.
+		std::string_view NumberBeside(std::string_view text, size_t at, size_t length) {
+			const auto number = [&](size_t start, bool forward) {
+				const auto part = [&](size_t index) {
+					return IsIdentifierChar(text[index]) || text[index] == '.';
+				};
+				size_t from = start;
+				size_t to = start;
+				if (forward) {
+					while (to < text.size() && part(to)) {
+						to++;
+					}
+				} else {
+					while (from > 0 && part(from - 1)) {
+						from--;
+					}
+				}
+				// `1.0 - raw` and `1.0 * x` are sums, not a plane.
+				const std::string_view rest =
+					forward ? Trimmed(text.substr(to, std::min<size_t>(text.size() - to, 40)))
+							: Trimmed(text.substr(0, from));
+				const char beside = rest.empty() ? ';' : (forward ? rest.front() : rest.back());
+				const bool sum = beside == '*' || beside == '/' || beside == '+' || beside == '-';
+				const std::string_view found = text.substr(from, to - from);
+				return !sum && PlaneNumber(found) ? found : std::string_view();
+			};
+			const auto space = [&](size_t index) {
+				return std::isspace(static_cast<unsigned char>(text[index])) != 0;
+			};
+
+			size_t after = at + length;
+			while (after < text.size() && space(after)) {
+				after++;
+			}
+			const std::string_view next = text.substr(after, 2);
+			size_t skip = 0;
+			if (next == "<=" || next == ">=" || next == "==" || next == "!=") {
+				skip = 2;
+			} else if (!next.empty() && (next.front() == '<' || next.front() == '>' || next.front() == '=')) {
+				skip = 1;
+			}
+			if (skip != 0) {
+				after += skip;
+				while (after < text.size() && space(after)) {
+					after++;
+				}
+				if (const std::string_view found = number(after, true); !found.empty()) {
+					return found;
+				}
+			}
+
+			size_t before = at;
+			while (before > 0 && space(before - 1)) {
+				before--;
+			}
+			const size_t signs = before;
+			while (before > 0 && std::string_view("<>=!").find(text[before - 1]) != std::string_view::npos) {
+				before--;
+			}
+			// A single `=` before the depth gives it to something else.
+			if (signs == before || text.substr(before, signs - before) == "=") {
+				return {};
+			}
+			while (before > 0 && space(before - 1)) {
+				before--;
+			}
+			return number(before, false);
+		}
+	}
+
+	std::vector<Finding> CheckDepthSense(const Tree &tree) {
+		std::vector<ShaderText> shaders(tree.Shaders.size());
+		std::map<std::string, size_t> byPath;
+		for (size_t index = 0; index < shaders.size(); index++) {
+			const File &file = tree.Shaders[index];
+			shaders[index].Source = &file;
+			shaders[index].Calls = ShaderCalls(file.Stripped);
+			shaders[index].Functions = ShaderFunctions(file.Stripped, shaders[index].Calls);
+			byPath[file.Path] = index;
+		}
+		// An include names a file beside the one that includes it.
+		for (size_t index = 0; index < shaders.size(); index++) {
+			std::vector<size_t> &seen = shaders[index].Seen;
+			seen.push_back(index);
+			for (size_t next = 0; next < seen.size(); next++) {
+				const File &file = tree.Shaders[seen[next]];
+				const std::string folder = file.Path.substr(0, file.Path.rfind('/') + 1);
+				for (const std::string &target : file.Includes) {
+					const auto found = byPath.find(folder + target);
+					if (found != byPath.end() &&
+						std::find(seen.begin(), seen.end(), found->second) == seen.end()) {
+						seen.push_back(found->second);
+					}
+				}
+			}
+		}
+
+		// What each file's own functions take. A parameter handed on makes its function one that
+		// takes a stored depth too, so this goes round until nothing is added.
+		std::vector<DepthTakers> own(shaders.size());
+		for (size_t index = 0; index < shaders.size(); index++) {
+			if (!shaders[index].Source->Path.ends_with("/scene-depth.glsl")) {
+				continue;
+			}
+			own[index] = {
+				{{"NothingDrawn", 1}, {0}},
+				{{"Nearer", 2}, {0, 1}},
+				{{"NearerOf", 2}, {0, 1}},
+				{{"FartherOf", 2}, {0, 1}},
+				{{"PulledNearer", 1}, {0}},
+				{{"NextFarther", 3}, {0}},
+				{{"DepthFromNear", 1}, {0}},
+			};
+		}
+		const auto visible = [&](size_t index) {
+			DepthTakers takers;
+			for (const size_t seen : shaders[index].Seen) {
+				for (const auto &[key, places] : own[seen]) {
+					takers[key].insert(places.begin(), places.end());
+				}
+			}
+			return takers;
+		};
+		for (bool grew = true; grew;) {
+			grew = false;
+			for (size_t index = 0; index < shaders.size(); index++) {
+				const ShaderText &shader = shaders[index];
+				const DepthTakers takers = visible(index);
+				for (const ShaderFunction &function : shader.Functions) {
+					const size_t count = function.Head.Arguments.size();
+					for (const ShaderCall &call : shader.Calls) {
+						if (call.At <= function.Head.At || call.At >= function.BodyEnd) {
+							continue;
+						}
+						for (const size_t place : DepthArguments(shader.Source->Stripped, call, takers)) {
+							for (size_t parameter = 0; parameter < count; parameter++) {
+								if (Identifier(call.Arguments[place]) &&
+									function.Parameter(parameter) == call.Arguments[place]) {
+									grew |= own[index][{function.Head.Name, count}].insert(parameter).second;
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		std::vector<Finding> findings;
+		for (size_t index = 0; index < shaders.size(); index++) {
+			const ShaderText &shader = shaders[index];
+			const File &file = *shader.Source;
+			// The one place that says what the planes are stored as.
+			if (file.Path.ends_with("/scene-depth.glsl")) {
+				continue;
+			}
+			const std::string_view text = file.Stripped;
+			const DepthTakers takers = visible(index);
+			std::set<size_t> lines;
+			const auto report = [&](size_t at, std::string_view number, const std::string &beside) {
+				Finding finding;
+				finding.Rule = "depth-sense";
+				finding.Path = file.Path;
+				finding.Line = LineAt(text, at);
+				if (!lines.insert(finding.Line).second) {
+					return;
+				}
+				finding.Message =
+					"`" + std::string(number) + "` " + beside +
+					". Which plane that is depends on the way the depth runs. Write DEPTH_NEAR or "
+					"DEPTH_FAR from scene-depth.glsl, or ask NothingDrawn.";
+				Apply(finding, WaiverFor(file, "depth-sense", finding.Line));
+				findings.push_back(finding);
+			};
+
+			const bool named = std::any_of(shader.Seen.begin(), shader.Seen.end(), [&](size_t seen) {
+				return shaders[seen].Source->Path.ends_with("/scene-depth.glsl");
+			});
+			for (const ShaderFunction &function : shader.Functions) {
+				std::set<std::string> depths;
+				if (named) {
+					depths = {"gl_FragCoord.z", "gl_FragDepth"};
+				}
+				const auto taken = own[index].find({function.Head.Name, function.Head.Arguments.size()});
+				if (taken != own[index].end()) {
+					for (const size_t place : taken->second) {
+						depths.insert(function.Parameter(place));
+					}
+				}
+				for (const ShaderCall &call : shader.Calls) {
+					if (call.At <= function.Head.At || call.At >= function.BodyEnd) {
+						continue;
+					}
+					for (const size_t place : DepthArguments(text, call, takers)) {
+						const std::string_view argument = call.Arguments[place];
+						if (PlaneNumber(argument)) {
+							report(
+								static_cast<size_t>(argument.data() - text.data()),
+								argument,
+								"is the stored depth given to `" + call.Name + "`"
+							);
+						} else if (Identifier(argument)) {
+							depths.insert(std::string(argument));
+						}
+					}
+				}
+				for (const ShaderCall &call : shader.Calls) {
+					if (call.At <= function.Head.At || call.At >= function.BodyEnd ||
+						call.Arguments.size() != 2 || (call.Name != "min" && call.Name != "max")) {
+						continue;
+					}
+					for (const size_t place : {size_t{0}, size_t{1}}) {
+						if (PlaneNumber(call.Arguments[place]) &&
+							depths.contains(std::string(call.Arguments[1 - place]))) {
+							report(
+								call.At,
+								call.Arguments[place],
+								"is in a `" + call.Name + "` with the stored depth `" +
+									std::string(call.Arguments[1 - place]) + "`"
+							);
+						}
+					}
+				}
+				for (const std::string &name : depths) {
+					for (size_t at = text.find(name, function.Head.At);
+						 at != std::string_view::npos && at < function.BodyEnd;
+						 at = text.find(name, at + 1)) {
+						const size_t end = at + name.size();
+						if ((at > 0 && (IsIdentifierChar(text[at - 1]) || text[at - 1] == '.')) ||
+							(end < text.size() && (IsIdentifierChar(text[end]) || text[end] == '.'))) {
+							continue;
+						}
+						if (const std::string_view number = NumberBeside(text, at, name.size());
+							!number.empty()) {
+							report(at, number, "stands beside the stored depth `" + name + "`");
+						}
+					}
+				}
+			}
+		}
+		std::sort(findings.begin(), findings.end(), [](const Finding &a, const Finding &b) {
+			return std::tie(a.Path, a.Line) < std::tie(b.Path, b.Line);
+		});
+		return findings;
+	}
+
 	std::vector<std::string> RuleNames() {
-		return {"ecs-copy", "world-pointer", "name-id", "public-header", "unity-name", "suite-id"};
+		return {
+			"ecs-copy", "world-pointer", "name-id", "public-header", "unity-name", "suite-id", "depth-sense"
+		};
 	}
 
 	bool Gating(std::string_view rule) {
@@ -846,6 +1290,7 @@ namespace sourcecheck {
 	Report Check(const Tree &tree) {
 		Report report;
 		report.Scanned = tree.Files.size();
+		report.Shaders = tree.Shaders.size();
 
 		const Index index = Build(tree);
 		report.Components = index.Components.size();
@@ -876,6 +1321,9 @@ namespace sourcecheck {
 			report.Findings.push_back(finding);
 		}
 		for (const Finding &finding : CheckSuiteId(tree)) {
+			report.Findings.push_back(finding);
+		}
+		for (const Finding &finding : CheckDepthSense(tree)) {
 			report.Findings.push_back(finding);
 		}
 

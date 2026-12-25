@@ -122,13 +122,14 @@ namespace engine::vegetation {
 		const Vector3 side = along.Cross(facing).Unit();
 		const Vector3 up = side.Cross(along).Unit();
 		const bool shaded = traits.Outward.MagnitudeSquared() > 0.0f;
+		const Vector3 faced = traits.ShadedFacing.MagnitudeSquared() > 0.0f ? traits.ShadedFacing : up;
 		const auto corner = [&](float across, float reach, float raise, float tip) {
 			PlantVertex vertex;
 			vertex.Position =
 				base + along * (reach * length) + side * (across * width) + up * (raise * length);
 			// Leaves shade as one crown, with a little of their own plane so they
 			// still glitter apart.
-			const Vector3 own = (up + side * (across * 0.6f)).Unit();
+			const Vector3 own = (faced + side * (across * 0.6f)).Unit();
 			vertex.Normal = shaded ? (traits.Outward + own * 0.45f).Unit() : own;
 			vertex.UV = {across + 0.5f, reach};
 			vertex.Colour = traits.Colour.Lerp(traits.TipColour, tip);
@@ -175,6 +176,17 @@ namespace engine::vegetation {
 			constexpr std::array<Vector2, 4> SPIKES{
 				{{-0.5f, 0.72f}, {-0.17f, 1.0f}, {0.2f, 0.94f}, {0.5f, 0.66f}}
 			};
+			// One-sided sprays are the few large ones of a far crown. Two spikes of the same
+			// width keep its outline and cover as much of the sky as the finer sprays do.
+			if (traits.OneSided) {
+				for (const float way : {-1.0f, 1.0f}) {
+					const uint32_t left = corner(way * 0.12f - 0.13f, 0.0f, 0.0f, 0.0f);
+					const uint32_t right = corner(way * 0.12f + 0.13f, 0.0f, 0.0f, 0.0f);
+					const uint32_t tip = corner(way * 0.42f, way > 0.0f ? 1.0f : 0.8f, 0.05f, 1.0f);
+					Triangle(left, right, tip);
+				}
+				return;
+			}
 			for (size_t spike = 0; spike < SPIKES.size(); ++spike) {
 				const Vector2 &end = SPIKES[spike];
 				const float raise = spike % 2 == 0 ? 0.1f : -0.05f;
@@ -241,7 +253,10 @@ namespace engine::vegetation {
 			vertex.Normal =
 				traits.Outward.MagnitudeSquared() > 0.0f ? (traits.Outward + face * 0.5f).Unit() : face;
 			vertex.Colour = traits.Colour.Lerp(traits.TipColour, t * t);
-			vertex.Occlusion = traits.Occlusion + (1.0f - traits.Occlusion) * t;
+			// A blade reaches out into the open. A one-sided one is a leaflet, as deep in the
+			// plant's shade as `Leaf` makes it.
+			vertex.Occlusion = traits.OneSided ? traits.Occlusion * (0.8f + 0.2f * t)
+											   : traits.Occlusion + (1.0f - traits.Occlusion) * t;
 			vertex.Sway = baseSway + (traits.Sway - baseSway) * t * t;
 			vertex.Phase = traits.Phase;
 			vertex.Flutter = traits.Flutter * t * t;
@@ -250,7 +265,10 @@ namespace engine::vegetation {
 				vertex.Position = path[index];
 				vertex.UV = {0.5f, 1.0f};
 				const uint32_t tip = Vertex(vertex);
-				Both(previous, previous + 1, tip);
+				if (traits.OneSided)
+					Triangle(previous, previous + 1, tip);
+				else
+					Both(previous, previous + 1, tip);
 				return;
 			}
 			// Widest a third of the way up, as a grass blade is.

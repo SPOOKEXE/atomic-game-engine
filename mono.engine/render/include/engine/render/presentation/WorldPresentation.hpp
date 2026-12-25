@@ -57,6 +57,32 @@ namespace engine::render {
 	// A fresh nonzero `DrawList::RowsRevision`, unique across every list in the process.
 	uint64_t NextDrawRowsRevision();
 
+	// The pose one skinned row wore on the last tick and on this one, relative to
+	// its part, so that it can be drawn between the two as a plain part is.
+	struct SkinPose {
+		// Joint transforms of the last tick that was drawn.
+		std::vector<core::CFrame> Last;
+		// Joint transforms of the tick being drawn.
+		std::vector<core::CFrame> Now;
+		// The tick `Now` belongs to.
+		uint64_t Tick = 0;
+		// Ticks from `Last` to `Now`. More than one when ticks pass undrawn.
+		uint64_t Gap = 1;
+		// The collection that used this pose last. A row that was away for one
+		// starts anew.
+		uint64_t Collection = 0;
+		// Where that collection put its joints, for another row of the same source.
+		uint32_t First = 0;
+		// Whether the pose moves from picture to picture, as `RenderStepped`
+		// writes it. It is drawn as it is.
+		bool EveryPicture = false;
+		// Whether the pose of this tick was drawn twice, and whether it moved.
+		//@{
+		bool Repeated = false;
+		bool Moved = false;
+		//@}
+	};
+
 	// What one world publishes for a presentation host to draw.
 	//
 	// This is derived state in the ECS. Its capacity survives between frames,
@@ -149,6 +175,15 @@ namespace engine::render {
 		// Joint transforms for those instances, flattened into one allocation.
 		std::vector<core::CFrame> JointFrames;
 
+		// What the skinned rows wore on their last ticks, by source entity.
+		std::unordered_map<uint64_t, SkinPose> SkinPoses;
+		// The rows whose source has a `Skeleton`, found by the last collection
+		// that looked at every row. A `Skeleton` added or taken off moves
+		// `Revisions.Skeleton.Membership`, and that makes the next one look again.
+		std::vector<uint32_t> SkinnedRows;
+		// Counts palette collections, to find the poses no row wears any more.
+		uint64_t SkinCollections = 0;
+
 		// The source-built prefix excludes portal clones and face markers. Keeping
 		// it lets a quiet object layer reuse interpolation and palette work while
 		// those view-derived rows are rebuilt independently.
@@ -170,6 +205,9 @@ namespace engine::render {
 		bool DrawableSourcesReady = false;
 		// Whether the draw list was built from interpolated tick state.
 		bool HasInterpolation = false;
+		// Whether a skinned pose may look different in the next picture of the
+		// same tick. The rows stand, and only the palettes are built again.
+		bool PosesMove = false;
 		// Whether any source rows use a visibility filter.
 		bool HasFilteredSources = false;
 	};
@@ -305,12 +343,24 @@ namespace engine::render {
 	//
 	// @param store The world being presented.
 	void CollectInstances(ecs::Store &store);
-	// Rebuilds the draw list using the requested completed-tick time policy.
+	// Rebuilds the draw list using the requested completed-tick time policy. What
+	// is collected beside the rows of `CurrentTick` needs a `scene::PictureAtTick`.
 	void CollectInstances(ecs::Store &store, DrawCollectionTime time);
 
 	// Rebuilds the flat joint palette and assigns each skinned draw row its run.
 	// Useful to both the live-world and replicated collectors.
-	void CollectSkinPalettes(ecs::Store &store, DrawList &drawList);
+	//
+	// The bones stand where their part is on this tick, and the palette is taken
+	// relative to that, so they follow the row to wherever it is drawn. The pose
+	// itself goes from the last tick's to this one's by `alpha`. A row that was
+	// not drawn before, and a pose written anew for every picture, are drawn as
+	// they are.
+	//
+	// @param alpha    How far the picture is from the last tick to this one.
+	// @param sameRows Whether the rows and who has a `Skeleton` are as they were
+	//                 at the last collection. Only the skinned ones are visited then.
+	void
+	CollectSkinPalettes(ecs::Store &store, DrawList &drawList, float alpha = 1.0f, bool sameRows = false);
 
 	// Copies the palettes referenced by copied rows into their destination and
 	// rewrites every offset. An invalid source range becomes an unskinned row.
@@ -335,7 +385,8 @@ namespace engine::render {
 
 	// Collects and orders the lights relevant to one camera.
 	//
-	// Lights without a parent transform, and lights marked scene::OutsideWorld,
+	// A light stands where its part is drawn in this picture. Lights without a
+	// parent transform, and lights marked scene::OutsideWorld,
 	// are skipped, then the result is capped by distance from their influence
 	// volume to visible receiver bounds. Portal
 	// transport is captured as a bounded seam light field by the render graph,

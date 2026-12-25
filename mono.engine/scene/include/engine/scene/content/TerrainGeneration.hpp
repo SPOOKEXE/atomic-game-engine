@@ -41,10 +41,17 @@ namespace engine::scene {
 	//
 	// @param name     What `Terrain::Generator` spells.
 	// @param function The height function; null removes the entry.
-	void RegisterTerrainGenerator(core::Name name, TerrainHeightFunction function);
+	// @param island   Whether it is a land round the world's zero with sea, below zero,
+	//                 all about it inside `RIVER_LAND`. Only such a land has rivers. It
+	//                 must then give the same bits on every machine: no `sin`, `exp` or
+	//                 `pow`, and no product fused with a sum.
+	void RegisterTerrainGenerator(core::Name name, TerrainHeightFunction function, bool island = false);
 
 	// The height function `name` selects, or null when none is registered.
 	TerrainHeightFunction FindTerrainGenerator(core::Name name);
+
+	// Whether `name` was registered as an island.
+	bool IsIslandGenerator(core::Name name);
 
 	// Most chunks one tick builds. Fixed rather than timed, so the set of chunks
 	// present after tick N is the same on every machine.

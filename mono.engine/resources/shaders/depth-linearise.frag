@@ -11,7 +11,6 @@ layout(set = 2, binding = 0) uniform sampler2D depthImage;
 layout(set = 3, binding = 0) uniform Pass {
 	mat4 InverseViewProjection;
 	mat4 LightViewProjection;
-	// w: one over the distance straight ahead where the depth is the farthest.
 	vec4 Planes;
 	// xy: output pixels; zw: active depth rectangle within its allocation.
 	vec4 Target;
@@ -40,6 +39,6 @@ void main() {
 	float farPlane = pass.Planes.y;
 	float linear = NothingDrawn(raw)
 		? (pass.Direction.w > 0.5 ? 0.0 : farPlane)
-		: CameraDepthAt(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, pass.Planes.w, inUv, raw);
+		: CameraDepthAt(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, inUv, raw);
 	outLinear = vec4(linear);
 }

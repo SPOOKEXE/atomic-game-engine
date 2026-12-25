@@ -2137,7 +2137,7 @@ namespace engine::render {
 			const bool filter = particles != nullptr && particles->Blend == effects::ParticleBlend::Multiply;
 
 			struct SpatialUniforms {
-				glm::mat4 ViewProjection;
+				PassClip ViewProjection;
 				glm::vec4 Origin;
 				glm::vec4 AxisX;
 				glm::vec4 AxisY;
@@ -2147,7 +2147,7 @@ namespace engine::render {
 			};
 
 			const SpatialUniforms uniforms{
-				viewProjection,
+				PassClip::OfScene(viewProjection),
 				glm::vec4{origin.X, origin.Y, origin.Z, 1.0f},
 				glm::vec4{axisX.X, axisX.Y, axisX.Z, 0.0f},
 				glm::vec4{axisY.X, axisY.Y, axisY.Z, 0.0f},

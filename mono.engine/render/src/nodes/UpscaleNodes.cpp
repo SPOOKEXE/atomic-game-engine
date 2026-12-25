@@ -11,6 +11,7 @@
 
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
+#include "bodies/BodyField.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "impostor/PartImpostors.hpp"
@@ -33,11 +34,6 @@ namespace engine::render {
 		struct CameraVelocityUniforms {
 			glm::mat4 Reprojection{1.0f};
 			glm::vec4 Jitter{0.0f};
-		};
-
-		// `motion-rows.glsl`.
-		struct MotionUniforms {
-			glm::mat4 Drawn{1.0f}, Current{1.0f}, Previous{1.0f};
 		};
 
 		// `temporal-hints.comp`.
@@ -74,9 +70,11 @@ namespace engine::render {
 		TemporalResources &temporal = *State->Temporal;
 		if (!temporal.EnsureVelocity(target.Format)) return false;
 
-		// Which rows moved, before any pass opens.
 		const Impl::SceneSlot &slot = State->SlotAt(State->ActiveSlot);
-		std::vector<uint8_t> moved(State->SlotMesh.size(), 0);
+		// Which rows moved, before any pass opens, and which of those are drawn from
+		// the level plan. Its slots are not resident ones, so their motion has a table
+		// of its own.
+		std::vector<uint8_t> moved(State->SlotMesh.size(), 0), leveled;
 		const auto opaque = static_cast<uint32_t>(Prepared.OpaqueCount);
 		view.Motion.Begin(view.Ready);
 		bool movedImpostors = false;
@@ -85,6 +83,9 @@ namespace engine::render {
 			for (uint32_t index = 0; index < opaque; ++index) {
 				const uint32_t draw = Prepared.SceneCount + index;
 				if (draw >= moved.size() || draw >= slot.InstanceIndices.size()) break;
+				// A carrier stands for bodies the device moves. Nothing keeps where
+				// they were, and the carrier's own row says nothing about it.
+				if (State->Bodies && State->Bodies->CarrierAt(draw) != nullptr) continue;
 				const uint32_t resident = slot.InstanceIndices[draw];
 				const MeshEntry *const mesh = State->SlotMesh[draw];
 				moved[draw] = view.Motion.Visit(
@@ -95,6 +96,20 @@ namespace engine::render {
 					mesh != nullptr ? mesh->JointCount : 0,
 					slot.JointWords
 				);
+				const LodDraw *const levels = moved[draw] != 0 ? State->LevelsAt(draw) : nullptr;
+				if (levels == nullptr) continue;
+				for (uint32_t level = 0; level < levels->LevelCount; ++level) {
+					const LodDrawLevel &drawn = levels->Levels[level];
+					view.Motion.Follow(
+						drawn.Row,
+						instances.Row(resident),
+						State->LodFrame.Instances[drawn.Row],
+						State->LodFrame.SkinOffsets[drawn.Row] != UINT32_MAX,
+						drawn.Billboard
+					);
+				}
+				leveled.resize(moved.size(), 0);
+				std::swap(moved[draw], leveled[draw]);
 			}
 			// Parts that are impostors left the camera's list and may move as well.
 			if (State->PartImpostorDraws != nullptr)
@@ -170,10 +185,11 @@ namespace engine::render {
 					PackTargetFormats(target.Format, depth.Format)
 				);
 			if (rows) {
-				const MotionUniforms motion{
-					Prepared.Matrices.ViewProjection, view.ViewProjection, view.PreviousViewProjection
+				MotionViews motion{
+					PassClip::OfScene(Prepared.Matrices.ViewProjection),
+					view.ViewProjection,
+					view.PreviousViewProjection
 				};
-				SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
 				State->BindPipeline(
 					pass,
 					temporal.Rows,
@@ -185,31 +201,38 @@ namespace engine::render {
 				SDL_BindGPUVertexStorageBuffers(pass, 6, before, 2);
 				const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 				SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
-				State->SecondarySlotMask = moved;
-				Result.DrawCalls += State->DrawSlots(
-					Live.Command,
-					pass,
-					Prepared.SceneCount,
-					opaque,
-					nullptr,
-					nullptr,
-					nullptr,
-					nullptr,
-					nullptr,
-					0,
-					Result.Triangles,
-					nullptr,
-					Impl::SlotSelection::All,
-					Impl::VisibilityPass::Secondary,
-					Prepared.Pipeline->Name
-				);
-				State->SecondarySlotMask = {};
+				const auto drawMoved = [&](std::span<const uint8_t> rowsOf, MotionTable table) {
+					motion.Table.x = static_cast<uint32_t>(table);
+					SDL_PushGPUVertexUniformData(Live.Command, 0, &motion, sizeof(motion));
+					State->SecondarySlotMask = rowsOf;
+					Result.DrawCalls += State->DrawSlots(
+						Live.Command,
+						pass,
+						Prepared.SceneCount,
+						opaque,
+						nullptr,
+						nullptr,
+						nullptr,
+						nullptr,
+						nullptr,
+						0,
+						Result.Triangles,
+						nullptr,
+						Impl::SlotSelection::All,
+						Impl::VisibilityPass::Secondary,
+						Prepared.Pipeline->Name
+					);
+					State->SecondarySlotMask = {};
+				};
+				if (!leveled.empty()) drawMoved(leveled, MotionTable::LevelPlan);
+				drawMoved(moved, MotionTable::Resident);
 				if (movedImpostors)
 					Result.DrawCalls += State->PartImpostorDraws->DrawMotion(
 						*State,
 						Live.Command,
 						pass,
-						{motion.Drawn, motion.Current, motion.Previous},
+						Prepared.Matrices.ViewProjection,
+						motion,
 						before,
 						PackTargetFormats(target.Format, depth.Format)
 					);
@@ -255,13 +278,18 @@ namespace engine::render {
 			return false;
 
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
-		const glm::mat4 fromClip = glm::inverse(Prepared.OutputMatrices.Projection);
+		const glm::mat4 fromClip = PassUnclip::OfScene(Prepared.OutputMatrices.Projection).Matrix();
+		// Both as the scene's depth is stored.
+		const glm::vec2 depths = DepthUnder(
+			glm::mat4(SceneDepth::Turned(view.PreviousProjection)),
+			glm::mat4(SceneDepth::Turned(view.Projection))
+		);
 		const HintUniforms hints{
 			view.Reprojection(),
 			{fromClip[0][3], fromClip[1][3], fromClip[2][3], fromClip[3][3]},
 			SizeAndReciprocal(width, height),
 			{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, opaque.IsValid() ? 1.0f : 0.0f},
-			{mark.IsValid() ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}
+			{mark.IsValid() ? 1.0f : 0.0f, depths.x, depths.y, 0.0f}
 		};
 		{
 			const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{

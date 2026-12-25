@@ -1,5 +1,7 @@
 #include <engine/render/presentation/PresentationSchedule.hpp>
 
+#include <algorithm>
+
 namespace engine::render {
 
 	void PresentationSchedule::SetRate(uint32_t framesPerSecond) {
@@ -36,12 +38,12 @@ namespace engine::render {
 			Started = true;
 		}
 
-		// Advance from the old deadline, preserving phase, but go straight to the
-		// first future slot. A slow render therefore drops obsolete opportunities
-		// instead of making the update loop render a catch-up burst.
-		const auto elapsed = now >= Next ? now - Next : Clock::duration{};
-		const auto intervals = elapsed / Period + 1;
-		Next += Period * intervals;
+		// From the old deadline and not from now, so a sleep that ran a little long is
+		// made up for and the rate is held. A frame that took longer than the interval
+		// is followed at once and the count goes on from there. Nothing here waits for a
+		// display, so holding such a frame back for a later deadline would halve the rate,
+		// and keeping the missed deadlines would replay them in a burst.
+		Next = std::max(Next + Period, now);
 	}
 
 	PresentationSchedule::Clock::duration PresentationSchedule::Remaining(TimePoint now) const {

@@ -46,22 +46,21 @@ layout(set = PORTAL_BEAM_UNIFORM_SET, binding = PORTAL_BEAM_UNIFORM_BINDING) uni
 
 // What one of the wide maps says of a receiver, 1 where it does not reach.
 //
+// Four reads side by side blend three texels each way. A texel is a metre and more, and
+// meets a crown of small leaves at one point: of four texels the shade would be patches of
+// chance, which show where the near map takes over.
+//
 // @param normal The receiver's, of either side.
 float SunWideLit(mat4 light, vec4 region, vec3 world, vec3 normal) {
 	vec3 projected = (light * vec4(world, 1.0)).xyz;
 	if (any(greaterThan(abs(projected.xy), vec2(1.0))) || projected.z > 1.0) return 1.0;
 	float texel = beams.SunCascade.y;
 	vec3 at = SunReceiver(light, projected, normal, texel);
-	vec2 uv = vec2(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5);
-	// Taps stay inside the map's own block.
-	vec2 lowest = vec2(texel);
-	vec2 highest = vec2(1.0 - texel);
+	vec3 facing = SunFacing(light, normal);
 	float lit = 0.0;
 	for (int index = 0; index < 4; index++) {
-		vec2 offset = vec2((index & 1) == 0 ? -0.5 : 0.5, (index & 2) == 0 ? -0.5 : 0.5) * texel;
-		vec2 tap = clamp(uv + offset, lowest, highest);
-		float closest = texture(beamMap, tap * region.xy + region.zw).r;
-		lit += at.z <= closest ? 1.0 : 0.0;
+		vec2 aside = vec2((index & 1) == 0 ? -0.5 : 0.5, (index & 2) == 0 ? -0.5 : 0.5);
+		lit += SunTexelsLit(beamMap, region, at, facing, texel, aside);
 	}
 	return lit * 0.25;
 }

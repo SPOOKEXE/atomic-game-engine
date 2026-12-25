@@ -22,6 +22,8 @@ mono_add_library(assets
 	TIER shared
 	DEPS
 		Engine::core
+		# The work log reads a thread's processor time and the process's memory.
+		Engine::parallel
 		# Cooked placement records share exact coordinates and stable domain names.
 		Engine::procedural
 	VENDOR

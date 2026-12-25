@@ -76,6 +76,10 @@ namespace engine::render {
 	// Index of the unmarked-time bar.
 	inline constexpr size_t UNMARKED_BAR = static_cast<size_t>(core::ProfileCategory::Count);
 
+	// Each category's self time: the statistic's own totals when there is one,
+	// and otherwise the sum over the spans.
+	std::array<float, UNMARKED_BAR> CategoryTotals(const DebugPanelData &data);
+
 	// Each category's self time as a share of the frame's busy time, with the
 	// frame's unmarked time in the last slot.
 	//

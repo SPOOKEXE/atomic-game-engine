@@ -235,13 +235,16 @@ TEST_CASE("the fused cull and bound walk answers exactly what the two separate o
 		// The box is compared for **exact** equality rather than approximately: the
 		// unions run over the same instances in the same order, so the floats have
 		// to be identical, and an `Approx` here would let a reordering through.
-		const std::vector<DrawInstance> instances{
+		std::vector<DrawInstance> instances{
 			At(Vector3{0.0f, 0.0f, -5.0f}),
 			At(Vector3{0.0f, 0.0f, 5.0f}),
 			At(Vector3{2.0f, 1.0f, -20.0f}, 1.5f),
 			At(Vector3{0.0f, 0.0f, -400.0f}),
 			At(Vector3{-3.0f, -2.0f, -8.0f}),
+			At(Vector3{0.0f, 0.0f, 0.75f}),
 		};
+		// The last stands behind the eye, and has bones that may reach before it.
+		instances.back().SkinCount = 2;
 
 		const Frustum frustum = Looking();
 

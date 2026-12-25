@@ -48,6 +48,10 @@ namespace engine::assets {
 		return LocalPathsUnder(HomeDirectory() / "Documents" / "atomic-game-engine" / "cdn");
 	}
 
+	std::filesystem::path ProfileDirectory() {
+		return DefaultLocalPaths().Root.parent_path() / "profiles";
+	}
+
 	LocalPaths LocalPathsUnder(const std::filesystem::path &root) {
 		LocalPaths paths;
 		paths.Root = root;

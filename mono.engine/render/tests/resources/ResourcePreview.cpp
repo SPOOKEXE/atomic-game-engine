@@ -71,10 +71,10 @@ TEST_CASE("image preview uniforms distinguish channels from spectrum reversal", 
 	const auto ordinary = ImageMode(false, false);
 	CHECK(ordinary.SingleChannel == 0.0f);
 	CHECK(ordinary.ReverseSpectrum == 0.0f);
+	CHECK(ordinary.DepthShare == 0.0f);
 
-	const auto reversedDepth = ImageMode(true, true);
+	const auto reversedDepth = ImageMode(true, true, 0.001f);
 	CHECK(reversedDepth.SingleChannel == 1.0f);
 	CHECK(reversedDepth.ReverseSpectrum == 1.0f);
-	CHECK(reversedDepth.Reserved[0] == 0.0f);
-	CHECK(reversedDepth.Reserved[1] == 0.0f);
+	CHECK(reversedDepth.DepthShare == 0.001f);
 }

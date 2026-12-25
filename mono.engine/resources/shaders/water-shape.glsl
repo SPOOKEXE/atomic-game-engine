@@ -1,22 +1,33 @@
 // Where a surface is and what a pixel of it can show, for every pass that draws one.
 //
-// Before this, declare the uniform blocks `view`, `body` and `waves`.
+// Before this, declare the uniform block `view` and what water-waves.glsl asks for.
 
 #ifndef WATER_SHAPE_GLSL
 #define WATER_SHAPE_GLSL
 
-#define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
-#include "engine-water.glsl"
+#include "river-switch.glsl"
+#include "water-waves.glsl"
 
 // How much of the surface is there: nothing outside its shore, on dry cells and where
-// another body draws it, and less where a river fades into the water it runs into.
-float WaterShown(vec2 rest, vec3 water) {
+// another body draws it, and less where a river fades into the water it runs into or into
+// the paint on the ground far off.
+//
+// @param width Metres across a river or pond the ground is painted with, or 0.
+float WaterShown(vec2 rest, vec3 water, float width) {
 	int kind = int(body.Row.Extent.w);
 	if ((kind == WATER_RECTANGLE || kind == WATER_ELLIPSE) &&
 		WaterEdge(body.Row, WaterToLocal(body.Row, rest)) < -0.01)
 		return 0.0;
 	if (kind == WATER_CELLS && (water.y < 1e-3 || water.x > 0.999)) return 0.0;
-	return kind == WATER_RIVER ? 1.0 - WaterJoined(body.Row, vec3(rest.x, water.z, rest.y), water.x) : 1.0;
+	vec3 place = vec3(rest.x, water.z, rest.y);
+	float shown = kind == WATER_RIVER ? 1.0 - WaterJoined(body.Row, place, water.x) : 1.0;
+	return width > 0.0 ? shown * RiverSwitch(width, place - view.Row.Paint.xyz, view.Row.Paint.w).y : shown;
+}
+
+// Where in its channel water is, for its ripples, from what `water-surface.vert` hands
+// over. Zero on every other water.
+vec3 WaterChannel(vec4 channel, vec3 water) {
+	return int(body.Row.Extent.w) == WATER_RIVER ? vec3(channel.xy, max(water.y, 0.02)) : vec3(0.0);
 }
 
 // How far off water `distance_` metres from the eye counts as. With parallel rays the

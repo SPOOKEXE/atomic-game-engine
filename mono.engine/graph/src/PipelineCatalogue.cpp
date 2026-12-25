@@ -399,6 +399,9 @@ namespace engine::graph {
 				spec.Params.push_back(
 					NumberParam("sample-target", "Sample target", "4096", 1.0, 1'048'576.0)
 				);
+				spec.Params.push_back(
+					NumberParam("most-milliseconds", "Most milliseconds a frame", "4", 0.001, 15.0)
+				);
 			}
 			if (spec.Kind == core::Name("ray-trace")) {
 				// The ranges and defaults of `render::RayLightingSettings`.
@@ -1314,7 +1317,8 @@ namespace engine::graph {
 			  {"surface", K::Texture, RGBA16, false, "Mirror and portal images to project."},
 			  {"entities", K::Entities, F::R8, false, "The blended tail, already ordered back to front."},
 			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."},
-			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."}},
+			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."},
+			  {"linear-depth", K::Texture, R32, false, "What particles with a DepthFade fade in front of."}},
 			 {{"colour", K::Colour, RGBA16, true, "The blended frame."}},
 			 "The blended tail, back to front, tested against the opaque depth."},
 

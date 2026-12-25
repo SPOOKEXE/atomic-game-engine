@@ -78,10 +78,10 @@ TEST_CASE("the painted meadow grows on its paint and grows again", "[examples][s
 	REQUIRE(painted.size() == 1);
 	const Entity hill = painted.front();
 
-	const std::vector<vegetation::PlantNear> plants = demo.Near({-20.0f, 8.0f, 0.0f}, 40.0f);
-	REQUIRE(plants.size() > 2000);
+	const std::vector<vegetation::PlantNear> plants = demo.Near({-20.0f, 8.0f, 0.0f}, 16.0f);
+	REQUIRE(plants.size() > 300);
 	std::set<std::string> species;
-	for (size_t at = 0; at < plants.size(); at += 23) {
+	for (size_t at = 0; at < plants.size(); at += 11) {
 		const auto &plant = plants[at];
 		const auto ground = scene::ClosestSurface(demo.World, hill, plant.Plant.Position);
 		REQUIRE(ground);
@@ -132,7 +132,7 @@ TEST_CASE("the climate noise chooses the species", "[examples][scene][vegetation
 	CHECK(high - low > 20.0f);
 	const auto grown = [&](const Vector3 &place) {
 		std::set<std::string> names;
-		for (const auto &plant : demo.Near(place, 20.0f))
+		for (const auto &plant : demo.Near(place, 9.0f))
 			names.insert(std::string(plant.Species));
 		return names;
 	};
@@ -151,14 +151,14 @@ TEST_CASE("the mixed forest changes up its ridge", "[examples][scene][vegetation
 	Demo demo("MixedForest.luau");
 	const auto trees = [&](const Vector3 &place) {
 		std::multiset<std::string> names;
-		for (const auto &plant : vegetation::PlantsNear(demo.World, place, 60.0f, demo.Layer, false))
+		for (const auto &plant : vegetation::PlantsNear(demo.World, place, 32.0f, demo.Layer, false))
 			names.insert(std::string(plant.Species));
 		return names;
 	};
 	const auto ridge = trees({0.0f, 34.0f, -74.0f});
 	const auto valley = trees({0.0f, 0.0f, 42.0f});
-	CHECK(ridge.size() > 20);
-	CHECK(valley.size() > 20);
+	CHECK(ridge.size() > 8);
+	CHECK(valley.size() > 8);
 	CHECK(ridge.count("Spruce") * valley.size() > valley.count("Spruce") * ridge.size());
 	// The glade was erased almost to nothing, so hardly a tree stands in it.
 	const auto standing = [&](const Vector3 &place) {

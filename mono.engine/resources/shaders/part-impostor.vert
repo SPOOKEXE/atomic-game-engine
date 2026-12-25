@@ -19,5 +19,5 @@ void main() {
 	outFade = row.y >= 63u ? 0u : row.y | 64u;
 	outLean = vec3(0.0);
 	outLabels = uvec3(InstanceObjectLabel(instance), InstanceSemanticLabel(instance), InstancePartLabel(instance));
-	gl_Position = frame.ViewProjection * vec4(world, 1.0);
+	gl_Position = ProjectImpostor(frame.ViewProjection, world);
 }

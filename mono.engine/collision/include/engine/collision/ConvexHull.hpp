@@ -165,15 +165,18 @@ namespace engine::collision {
 	//   result is convex and contains every point it accepted; it does not
 	//   contain the ones it did not, so a caller wanting a *bounding* hull has
 	//   to check `Solid()` and the point count itself.
+	// - **A point close to the line of an edge** makes a sliver whose plane means
+	//   nothing. The whole hull is then built again on whole numbers, by the point
+	//   furthest outside, which leaves out much less at the cap.
 	// - **Any coordinate that is not finite**: dropped before the build, because
 	//   one infinity makes every plane test meaningless and the result would be
 	//   a hull that swallows the world.
 	//
 	// **Deterministic.** The seed points are chosen by extent with the input
-	// index breaking a tie, the remaining points are visited in input order, and
-	// nothing here reads a clock, an address or a hash. Two builds of one point
-	// cloud produce the same hull, which is what lets a baked hull be compared
-	// between machines.
+	// index breaking a tie, the remaining points are visited in input order or, on
+	// whole numbers, by distance with the index breaking a tie, and nothing here
+	// reads a clock, an address or a hash. Two builds of one point cloud produce the
+	// same hull, which is what lets a baked hull be compared between machines.
 	//
 	// @param points    The cloud, in any order.
 	// @param tolerance How far outside a face a point must be to count as

@@ -156,7 +156,8 @@ namespace engine::graph {
 			from.size(),
 			[&](size_t at) { return from[at]; },
 			[&](uint32_t index) {
-				return index < instances.size() && frustum.Intersects(BoundsOf(instances[index]));
+				return index < instances.size() &&
+					   MaySee(frustum, instances[index], BoundsOf(instances[index]));
 			},
 			into
 		);

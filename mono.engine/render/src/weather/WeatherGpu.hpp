@@ -3,6 +3,7 @@
 // Private packed weather ABI. Canonical samples remain owned by Engine::weather;
 // the graph owns the resident field and its conservative brick summaries.
 
+#include "SceneDepth.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/WeatherGpuClock.hpp"
@@ -76,7 +77,7 @@ namespace engine::render {
 	glm::uvec2 WeatherRayExtent(uint32_t width, uint32_t height);
 
 	struct WeatherRayUniforms {
-		glm::mat4 ClipToEye{1.0f};
+		PassUnclip ClipToEye;
 		glm::vec4 Eye;
 		glm::vec4 Minimum;
 		glm::vec4 Maximum;

@@ -22,6 +22,7 @@ lake.Parent = workspace
 | `Ocean` | Everywhere at the height of `Position`. `Size.Y` is its depth. It has waves to 4 km from the eye and is flat from there to the horizon. |
 | `Rectangle`, `Ellipse` | `Size.X` by `Size.Z`, turned with the body about Y. |
 | `River` | A channel through its `WaterPoint` children, in child order. |
+| `Terrain` | Every river and pond of the ground, where `Terrain.RiverCatchment` dug beds for them. See Rivers. |
 | `Simulated` | A box of water that runs where the ground lets it. See below. |
 
 Make the shape a little bigger than the hollow it stands in. The ground then cuts the shore, and the edge of the shape
@@ -46,15 +47,71 @@ Water moves in a running world. In a place that is being edited it is drawn, sta
 
 `WaveCount` is 12 for a new body. 16, the most, looks a little less regular still. 8 or 4 are the cheap choice where
 many parts float, because every one of them asks for the height of the waves, but a wide sea of them looks like ribbed
-cloth from above.
+cloth from above. A part does not feel waves shorter than itself, for they lift one side as much as they let the other
+down, so small ripples cost a boat nothing.
 
 Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `Ellipse`.
+
+## Shores
+
+An `Ocean` with `ShoreWaves` on lets the ground change its waves. `Size` X and Z are then the box, about the body's position,
+in which it looks for a shore. Outside of it the sea is as open as before, and nobody sees where the box ends.
+
+- Waves turn toward the shore as the water gets shallow, crowd together, steepen and break. A reef or a bar breaks them
+  further out, and the water behind it is calm. So is the lee side of an island.
+- On a gentle beach a thin sheet runs up and back, and a steep one is climbed higher, as measured on natural beaches
+  ([Stockdon and others, 2006](https://pubs.usgs.gov/publication/70030520)). At a cliff or a wall the water goes up and down
+  the face of it.
+- Water washes over a rock that stands a little over the still water, and leaves it dry between two waves.
+- Where a wave runs into steep ground with at least a metre of water in front, it throws spray up and back: once for each
+  wave, and more for a higher one. A beach has none. The shore's map has to show the rock, so it must be two cells wide.
+- A wave leaves things behind that outlast it. Foam drifts with the water and thins out in a few seconds, water runs off
+  rocks and down the sand, and wet ground is darker and shines, until it has dried from the top down in about a minute.
+  This works on terrain, meshes and parts alike.
+- What floats goes with the same waves, and `GetSurfaceAt` finds no water where the ground is dry at that moment. That
+  holds for a cave or a cellar under an island in the box too: it is dry. So is a hollow inland, lower than the sea, behind
+  ten metres of ground that no wave climbs.
+
+Ground is everything that stands still and collides, and the smooth terrain, seen from straight above. What moves is no
+ground. A bridge or a pier with a closed deck hides the water under it and counts as land, so switch `CanQuery` off on its
+parts. The server looks at the ground in turns, a little each tick. It finds what you build or dig within some seconds, and
+the new shore takes over from the old one in about four more. Changes under 1.5 cm are left out. A client needs no ground of
+its own: it gets the heights with the body.
+
+A map has at most 512 cells a side, of the `CellSize` of the body's `WaterCells` or larger where the box is too wide for
+that. A box of 200 m has cells of half a metre at best, and one of 2 km has cells of 4 m, which smooths rocks away. Make the
+box as large as the island and its shallows, with about a seventh of it open sea on each side.
+
+A `Swell` is made for its one direction. A `WindSea` has four, along the axes, so its waves may turn with the wind at once,
+and no boat jumps. A part that floats in the box costs about half as much again as one at sea: a water step took 29 ms for
+1,000 boxes on a shore and 19 ms for 1,000 at sea, with 12 waves, on a Ryzen 9 9900X that was busy with other work.
 
 ## Rivers
 
 Each `WaterPoint` is the middle of the surface at one place, with a `Width`, a `Depth` and a `Speed`. The channel is a
 smooth line through them. Water turns white where it is steep and fast, so a waterfall is two points close together with
-a drop between them.
+a drop between them. The water leaves the first of them level and falls in an arc to the second, however far the points
+before and after them are. Toward the lip it runs faster and sinks, by half its depth in the middle and not at the
+banks, so the edge follows the bed. It is clear at the lip, whitens as it falls and tears into strands: early where little
+water comes down, late where much does. The foam it beats up floats on for a few metres past the foot. A long slide with
+points on its way down is bent only over its lip and follows its points below that.
+
+Drops and mist stand at the foot of a fall. How much depends on the power the water brings down for each metre of width: how
+deep and fast it is, times how far it falls. A step in a creek has none, a fall of ten metres in a creek 60 cm deep about
+two thirds, and from a megawatt a metre it has all of it.
+
+To dig a bed for it from a script, take the same line: `Spline.new(places, "CatmullRom")` with every `Y` at 0, and the
+height, width and depth straight between two points by the same share. `Water.luau` does. Under a fall that bed lies behind
+the arc of the water, never in front of it.
+
+A river may be as long as you like. It is made, sent to the graphics card and drawn in pieces, and only those within 4 km of
+an eye. A part that floats finds its river through a grid, so many rivers cost it no more than one.
+
+The shape `Terrain` needs no points: one body fills the beds of the rivers and the hollows of the ponds that smooth ground
+has of its own. `docs/engine/SMOOTH_TERRAIN.md` says how to get them. `Position`, `Size` and `Level` do not matter to it,
+for the water lies where the ground was cut. Rain and floating parts do not raise it, and `AddWater` answers false. The
+water of a `Simulated` box runs off into it. When a frame meets new rivers it does not stop for them: they fill some
+frames later. `Rectangle`, `Ellipse` and `River` bodies of your own work beside it.
 
 ## What floats
 
@@ -105,9 +162,10 @@ The box stands level with the world's axes. A change of its size, cell size or p
 |---|---|
 | `Absorption` | Share of red, green and blue lost for each metre of water. High red makes deep water blue. |
 | `Color`, `Turbidity` | The light deep water scatters back, and how soon it hides the bed. |
-| `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. |
+| `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. `ShoreFoamDepth` is the most metres of water that foam at a shore. Waves wash up it no further than one and a half times their height, and a current no further than it could climb, so a calm pond and the banks of a creek stay clear. |
 | `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
 | `WetShore` | Metres above the water line the ground stays dark and wet. |
+| `Spray` | Drops and mist at the foot of falls and where waves strike rock. 1 is the usual, 2 is twice as much and 0 is none. |
 
 A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
 What is off screen is not mirrored. Put the ends of a river inside the lake or sea it runs into, at the same height: its
@@ -124,6 +182,11 @@ out. A pipeline file saved before v0.28 has none of them and draws no water unti
 Mirrors, portals and wormholes show a plainer surface on the same waves. It mirrors the sky and nothing else, bends
 nothing, and works out what shows through it from the body's depth, not from its bed. So a lake seen in one has no foam
 along its shore or round what floats in it, and no pale shallows.
+
+What waves leave on a shore is drawn over the scene of an eye, and each client keeps its own. Mirrors, portals, wormholes and
+traced rays show that ground dry. A shore no eye looks at costs nothing, and one that comes into view again begins with
+the last nine seconds of its waves. Foam and wet ground are kept in cells of 25 cm, or larger ones where the box is wider
+than 256 m.
 
 In a frame that is [drawn small and built back up](RENDERING_PRESETS.md#the-upscale-node), `water-motion` draws the surfaces
 once more for the upscaler. It writes how far the waves lifted each pixel's water since the last frame, on the clock the
@@ -143,6 +206,9 @@ drawn and never felt: nothing floats higher for them.
   along its `WaveDirection`. A `Calm` or a `Swell` is then smooth, unless it has a current.
 - With no wind the water is a mirror. The first ripples show at 1 to 2 m/s, and they grow with the wind.
 - Gusts run over the water with the wind, as patches tens of metres wide that are darker and rougher.
+- In a `River` that is fast for its depth, ripples stand against the current and stay where they are, in threads along
+  the channel. A creek 20 cm deep shows them from about 0.6 m a second, and a river a metre deep only from about 1.3. The wind has less
+  hold on such water.
 - Ripples and waves too far off to see one by one widen the sun's path instead, so far water does not flicker.
 - `Ripples` scales all of it, rain rings too. 0 takes them away.
 
@@ -158,5 +224,8 @@ An island or a wall gives no shelter. The wind blows as hard behind it, and ther
 | simulated bodies in one world | 8 |
 | parts that make waves in one simulated body | 64, the largest first. The rest still float. |
 | sources feeding one simulated body | 16 |
+| oceans with `ShoreWaves` in one world | 2 |
+| falls and rocks that throw spray at a time, on one machine | 32, the nearest and strongest first, within 150 m |
+| cells along one side of a shore's box | 512 |
 
 There is one surface over any place, so water does not curl over or stack. Characters do not swim.

@@ -63,4 +63,24 @@ namespace engine::scene {
 	// @param store The world being drawn.
 	// @return How many bodies were snapped.
 	size_t SnapPortalTransit(ecs::Store &store);
+
+	// Holds a world at its tick for a picture that is taken without a frame, as a
+	// paused capture is: while this lives, what hangs on a part and is collected
+	// stands where the tick has it, and not between it and the tick before.
+	//
+	// The frame's alpha is put back at the end, because a capture may compare the
+	// world byte by byte before and after. Made and destroyed on the thread that
+	// owns the world.
+	class PictureAtTick {
+	  public:
+		explicit PictureAtTick(ecs::Store &store);
+		~PictureAtTick();
+		PictureAtTick(const PictureAtTick &) = delete;
+		PictureAtTick &operator=(const PictureAtTick &) = delete;
+
+	  private:
+		ecs::Store &World;
+		const float FrameDelta;
+		const float Alpha;
+	};
 }

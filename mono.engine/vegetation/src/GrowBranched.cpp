@@ -380,6 +380,15 @@ namespace engine::vegetation {
 			{4, 0, 0, 6, 0.0f, 0.0f, 0.12f, true},
 		}};
 
+		// The narrowest a leaf of an `Outer` level gets, so that few of them close a crown.
+		constexpr float OUTER_LEAF_WIDTH = 0.45f;
+
+		// Whether `Outer` levels show about as much wood as the finest. Leaves made wider
+		// hide it, and a shrub loses half of its stems.
+		bool KeepsWoodInView(const SpeciesRecipe &recipe) {
+			return recipe.LeafWidth >= OUTER_LEAF_WIDTH && recipe.Stems < 3.0f;
+		}
+
 		void MeshLimb(
 			const SpeciesRecipe &recipe,
 			const Skeleton &skeleton,
@@ -451,7 +460,10 @@ namespace engine::vegetation {
 			PlantBuilder &builder
 		) {
 			if (skeleton.Leaves.empty()) return;
-			const LeafShape shape = plan.Outer ? LeafShape::Ovate : recipe.Leaf;
+			// Needles stay needles: a sheet for each spray turned a spruce into a broadleaf
+			// tree and covered half as much again.
+			const LeafShape shape =
+				plan.Outer && recipe.Leaf != LeafShape::Needle ? LeafShape::Ovate : recipe.Leaf;
 			const size_t each = plan.Outer ? 2 : shape == LeafShape::Ovate ? 4 : 8;
 			const size_t room = budget > builder.Triangles() ? (budget - builder.Triangles()) / each : 0;
 			const float fit = static_cast<float>(room) / static_cast<float>(skeleton.Leaves.size());
@@ -461,7 +473,12 @@ namespace engine::vegetation {
 			// stand out from the crown.
 			const float half = std::min({skeleton.CrownHalf.X, skeleton.CrownHalf.Y, skeleton.CrownHalf.Z});
 			const float full = recipe.LeafLength * (0.55f + 0.45f * ageScale);
-			const float length = std::min(full / std::sqrt(kept), std::max(half * 0.75f, full));
+			const float whole = full / std::sqrt(kept);
+			const float length = std::min(whole, std::max(half * 0.75f, full));
+			// Needles have the room to get back in width what that limit takes off their
+			// length. A young gorse covered a quarter less at the last level without it.
+			const bool needles = plan.Outer && shape == LeafShape::Needle;
+			const float widen = needles ? (whole * whole) / (length * length) : 1.0f;
 			size_t drawn = 0;
 			for (const LeafSite &leaf : skeleton.Leaves) {
 				if (leaf.Rank >= kept || drawn >= room) continue;
@@ -491,6 +508,11 @@ namespace engine::vegetation {
 					// Lies on the crown's surface, so its one face looks out of it. A
 					// viewer on the ground sees crowns from the side, so it leans that way.
 					traits.OneSided = true;
+					// Lit as it grew: by the way it lies, a crown loses half of its shine
+					// against the sun, and lights up where its impostor takes over. A crown
+					// with too little dark wood is too bright already and goes without.
+					if (KeepsWoodInView(recipe))
+						traits.ShadedFacing = leaf.Along.Cross(leaf.Facing).Unit().Cross(leaf.Along).Unit();
 					const Vector3 aside =
 						Vector3{
 							leaf.Base.X - skeleton.CrownCentre.X, 0.0f, leaf.Base.Z - skeleton.CrownCentre.Z
@@ -505,7 +527,7 @@ namespace engine::vegetation {
 					along,
 					facing,
 					size,
-					size * std::max(recipe.LeafWidth, plan.Outer ? 0.45f : 0.0f),
+					size * widen * std::max(recipe.LeafWidth, plan.Outer ? OUTER_LEAF_WIDTH : 0.0f),
 					traits
 				);
 			}

@@ -1,9 +1,10 @@
-// What impostors cost and save, printed for a person to read. Hidden, because times
-// say nothing on a busy machine: run it alone with `[impostorcost]`.
+// What impostors cost and save, printed for a person to read. Times say nothing on a
+// busy machine: run it alone with `just impostor-cost-bench`.
 
-#include "../RenderFixture.hpp"
-#include "../foliage/FoliageShapes.hpp"
-#include "../raytrace/WideLand.hpp"
+#include "../tests/PictureScenes.hpp"
+#include "../tests/foliage/FoliageShapes.hpp"
+#include "../tests/raytrace/WideLand.hpp"
+#include "CostDevice.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "foliage/FoliageDevice.hpp"
@@ -19,7 +20,7 @@
 #include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
-#include <engine/testing/Suite.hpp>
+#include <engine/testing/Bench.hpp>
 
 #include <algorithm>
 #include <array>
@@ -28,6 +29,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -38,7 +40,7 @@
 using namespace engine;
 using namespace engine::render;
 
-TEST_SUITE_ID("engine.render.impostorcost");
+TEST_SUITE_ID("engine.render.bench.impostorcost")
 
 namespace {
 	double MiddleOf(std::vector<double> values) {
@@ -51,8 +53,15 @@ namespace {
 		return values.empty() ? 0.0 : *std::ranges::max_element(values);
 	}
 
-	constexpr std::array<const char *, 6> PASSES{
-		"shadow", "gbuffer", "foliage", "impostors", "shadow.far", "shadow.middle"
+	constexpr std::array<const char *, 8> PASSES{
+		"shadow",
+		"gbuffer",
+		"foliage",
+		"impostors",
+		"shadow.far",
+		"shadow.middle",
+		"surface-capture",
+		"wormholes.cubes"
 	};
 
 	// What some frames took, in milliseconds.
@@ -104,22 +113,24 @@ namespace {
 				parallel::Jobs::Stop();
 			}
 		} Pool;
-		test::FixtureDevice Device;
+		bench::CostDevice Device;
 		SceneTarget Target;
 		OverlayImage Overlay;
 		View Eye;
 		core::Name Pipeline{"impostor-cost"};
 		std::optional<RenderPassTimes> Times;
+		// Called before each frame, for what is drawn again only when something changes.
+		std::function<void()> Before;
 
 		explicit CostStage(uint32_t width = 1920, uint32_t height = 1080) : Target{width, height} {
 			Device.Initialise();
 			graph::RenderGraph graph;
 			core::Name offender;
-			REQUIRE(
+			bench::Need(
 				graph::Build(graph::DefaultPbrDocument(), graph, offender) ==
 				graph::PipelineDocumentStatus::Ok
 			);
-			REQUIRE(Device.Render.SetPipeline(Pipeline, graph));
+			bench::Need(Device.Render.SetPipeline(Pipeline, graph));
 			scene::RegisterSceneClasses();
 			Times.emplace(Device.Render);
 			Eye.World = 57;
@@ -141,10 +152,11 @@ namespace {
 		}
 
 		void Frame(CostSamples *into) {
+			if (Before) Before();
 			const auto start = std::chrono::steady_clock::now();
 			const FrameResult result = Device.Render.Render({&Eye, 1}, Overlay, nullptr, false);
-			REQUIRE(result.Submitted);
-			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(Device.Render.Backend().Device)));
+			bench::Need(result.Submitted);
+			bench::Need(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(Device.Render.Backend().Device)));
 			const double took =
 				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 			const bool timed = Times->Update();
@@ -199,19 +211,19 @@ namespace {
 			if (bytes == 0) return 0;
 			const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, bytes, 0};
 			SDL_GPUTransferBuffer *const back = SDL_CreateGPUTransferBuffer(device, &info);
-			REQUIRE(back != nullptr);
+			bench::Need(back != nullptr);
 			SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(device);
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUBufferRegion from{buffer, 0, bytes};
 			const SDL_GPUTransferBufferLocation to{back, 0};
 			SDL_DownloadFromGPUBuffer(copy, &from, &to);
 			SDL_EndGPUCopyPass(copy);
-			REQUIRE(SDL_SubmitGPUCommandBuffer(command));
-			REQUIRE(SDL_WaitForGPUIdle(device));
+			bench::Need(SDL_SubmitGPUCommandBuffer(command));
+			bench::Need(SDL_WaitForGPUIdle(device));
 			const auto *const rows = static_cast<const SDL_GPUIndexedIndirectDrawCommand *>(
 				SDL_MapGPUTransferBuffer(device, back, false)
 			);
-			REQUIRE(rows != nullptr);
+			bench::Need(rows != nullptr);
 			uint64_t triangles = 0;
 			for (uint32_t draw = 0; draw < draws; ++draw)
 				triangles += uint64_t(rows[draw].num_indices / 3) * rows[draw].num_instances;
@@ -250,24 +262,24 @@ namespace {
 		scene::FoliageSpecies &Look() {
 			return *Store.GetMutable<scene::FoliageSpecies>(Species);
 		}
-		// A hundred thousand trees of three levels on two and a half kilometres.
-		void Grow(Renderer &renderer) {
+		// Trees of three levels on two and a half kilometres.
+		void Grow(Renderer &renderer, int trees = 100'000) {
 			size_t level = 0;
 			for (const int keep : {1, 3, 10}) {
 				const core::Name mesh("impostor-cost.oak" + std::to_string(level));
 				const test::FoliageShape shape = test::FoliageTreeShape(48, keep);
 				std::printf("tree level %zu: %zu triangles\n", level, shape.Mesh.Indices.size() / 3);
-				REQUIRE(renderer.AddMesh(mesh, shape.Mesh));
+				bench::Need(renderer.AddMesh(mesh, shape.Mesh));
 				Look().Meshes[level++] = mesh;
 			}
 			test::FoliageChance chance{5};
 			std::vector<scene::FoliageInstance> plants;
-			for (int at = 0; at < 100'000; ++at) {
+			for (int at = 0; at < trees; ++at) {
 				core::CFrame frame = core::CFrame::Angles(0.0f, chance(0.0f, 6.28f), 0.0f);
 				frame.Position = {chance(-1250.0f, 1250.0f), 0.0f, chance(-1250.0f, 1250.0f)};
 				plants.push_back(scene::MakeFoliageInstance(frame, chance(1.0f, 1.9f)));
 			}
-			REQUIRE(scene::AddFoliage(Store, Field, core::Name("Oak"), plants));
+			bench::Need(scene::AddFoliage(Store, Field, core::Name("Oak"), plants));
 		}
 		void Show(View &view, float impostorDistance) {
 			Look().ImpostorDistance = impostorDistance;
@@ -300,7 +312,7 @@ namespace {
 	}
 }
 
-TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]") {
+BENCH("what a far wood and a far town cost", 1) {
 	CostStage stage;
 	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 120.0f, 1300.0f}, {0.0f, 0.0f, 0.0f});
 	const scene::DrawInstance ground = CostGround();
@@ -315,7 +327,7 @@ TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]
 		cost[0].Print("100000 trees, meshes");
 		cost[1].Print("100000 trees, impostors");
 		std::printf("%llu MiB of atlases\n", static_cast<unsigned long long>(stage.AtlasMebibytes()));
-		CHECK(cost[1].Plants < cost[0].Plants);
+		bench::Need(cost[1].Plants < cost[0].Plants);
 		stage.Eye.Foliage = {};
 	}
 
@@ -324,7 +336,7 @@ TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]
 		std::vector<scene::DrawInstance> rows{ground};
 		test::FoliageChance chance{11};
 		for (int mesh = 0; mesh < 20; ++mesh)
-			REQUIRE(stage.Device.Render.AddMesh(
+			bench::Need(stage.Device.Render.AddMesh(
 				core::Name("impostor-cost.part" + std::to_string(mesh)),
 				(mesh % 2 == 0 ? test::FoliageRingShape() : test::FoliageCrateShape()).Mesh
 			));
@@ -353,14 +365,70 @@ TEST_CASE("what a far wood and a far town cost", "[.][render][impostorcost][gpu]
 			static_cast<unsigned long long>(counts.Spared),
 			static_cast<unsigned long long>(stage.AtlasMebibytes())
 		);
-		CHECK(counts.Shown > 0);
+		bench::Need(counts.Shown > 0);
+	}
+}
+
+// The camera looks away from the wood, so only the picture shows it.
+BENCH("what a wood in a mirror and in a doorway costs", 1) {
+	CostStage stage(1280, 720);
+	CostWood wood("picture-cost");
+	wood.Grow(stage.Device.Render, 20'000);
+	// Beyond the wood, with the back to it.
+	const core::Vector3 eye{0.0f, 40.0f, -1400.0f};
+	stage.Eye.CameraFrame = core::CFrame::LookAt(eye, eye + core::Vector3{0.0f, -0.05f, -1.0f});
+	const auto measure = [&](const char *what) {
+		const auto cost =
+			stage.Compare([&](bool impostors) { wood.Show(stage.Eye, impostors ? 0.0f : -1.0f); }, 4);
+		const FoliageCounts &counts = RendererAccess::State(stage.Device.Render)->Foliage->Counts();
+		std::printf("%s, %u species as impostors\n", what, counts.PictureImpostors);
+		bench::Need(counts.PictureImpostors > 0);
+		// A mouth draws its sides by turns, so a middle frame says little.
+		for (const bool impostors : {false, true}) {
+			double picture = 0.0;
+			for (const size_t pass : {size_t(6), size_t(7)})
+				for (const double spent : cost[impostors].Gpu[pass])
+					picture += spent / double(cost[impostors].Gpu[pass].size());
+			std::printf("  %s: the picture %.3f ms a frame\n", impostors ? "impostors" : "meshes", picture);
+			cost[impostors].Print(impostors ? "impostors" : "meshes");
+		}
+	};
+	const scene::DrawInstance ground = CostGround();
+	{
+		const test::MirrorScene mirror(
+			stage.Eye.CameraFrame, eye + core::Vector3{0.0f, 0.0f, -4.0f}, 5.0f, 2.8f, 1280, 720, 12000.0f
+		);
+		std::array rows{ground, mirror.Part};
+		stage.Eye.Instances = rows;
+		// A mirror whose scene stands still is not drawn again.
+		stage.Before = [&] {
+			rows[0].Tint.R = rows[0].Tint.R > 0.07f ? 0.07f : 0.071f;
+			++stage.Eye.InstanceRevision;
+		};
+		stage.Eye.Surfaces = {&mirror.Surface, 1};
+		measure("a wood in a mirror");
+		stage.Eye.Surfaces = {};
+		stage.Before = {};
+	}
+	// Both mouths look along Z, and the far one stands at the edge of the wood.
+	const core::Vector3 door = eye + core::Vector3{0.0f, 0.0f, -4.0f};
+	stage.Eye.Lighting.WormholeCount = 1;
+	stage.Eye.Instances = {&ground, 1};
+	for (const bool flat : {true, false}) {
+		stage.Eye.Lighting.Wormholes[0] = test::PassageScene(
+			flat ? scene::WormholeShape::Box : scene::WormholeShape::Sphere,
+			door,
+			{0.0f, 40.0f, 1300.0f},
+			flat ? core::Vector2{5.0f, 2.8f} : core::Vector2{1.7f, 1.7f}
+		);
+		measure(flat ? "a wood in a doorway" : "a wood in a round mouth");
 	}
 }
 
 // Every tree of a wide wood one by one, from 400 metres to 4 kilometres: 570,000 of two
 // kinds in tiles of 256 metres, four tiles a field. What they cost a frame, and what a
 // tile costs the main thread when it arrives.
-TEST_CASE("what each tree out to four kilometres costs", "[.][render][farringcost][gpu]") {
+BENCH("what each tree out to four kilometres costs", 1) {
 	constexpr float TILE = 256.0f, NEAREST = 400.0f, FARTHEST = 4'000.0f;
 	constexpr std::array<float, 2> TREES_IN_TILE{530.0f, 225.0f};
 	CostStage stage(2560, 1440);
@@ -369,7 +437,9 @@ TEST_CASE("what each tree out to four kilometres costs", "[.][render][farringcos
 	size_t level = 0;
 	for (const int keep : {1, 3, 10}) {
 		const test::FoliageShape shape = test::FoliageTreeShape(48, keep);
-		REQUIRE(stage.Device.Render.AddMesh(core::Name("far-ring." + std::to_string(level++)), shape.Mesh));
+		bench::Need(
+			stage.Device.Render.AddMesh(core::Name("far-ring." + std::to_string(level++)), shape.Mesh)
+		);
 	}
 	for (const core::Name &name : species) {
 		const ecs::Entity made = store.CreateInstance(scene::FoliageSpeciesClass(), std::string(name.Text()));
@@ -415,10 +485,10 @@ TEST_CASE("what each tree out to four kilometres costs", "[.][render][farringcos
 			store.Set(field, scene::Transform{core::CFrame{core::Vector3{x + TILE, 0.0f, z + TILE}}});
 			++fields;
 			if (batches.size() == 8 && last.size() < 40) last.emplace_back(field, batches);
-			REQUIRE(scene::SetFoliageBatches(store, field, std::move(batches)));
+			bench::Need(scene::SetFoliageBatches(store, field, std::move(batches)));
 		}
 	std::printf("%zu trees, %zu tiles, %zu fields\n", trees, tiles, fields);
-	CHECK(trees > 550'000);
+	bench::Need(trees > 550'000);
 
 	const scene::DrawInstance ground = CostGround();
 	stage.Eye.Instances = {&ground, 1};
@@ -467,19 +537,19 @@ TEST_CASE("what each tree out to four kilometres costs", "[.][render][farringcos
 	for (auto &[field, batches] : last) {
 		// Without one tile, so that putting it back is an arrival.
 		std::vector<scene::FoliageBatch> fewer(batches.begin() + 2, batches.end());
-		REQUIRE(scene::SetFoliageBatches(store, field, fewer));
+		bench::Need(scene::SetFoliageBatches(store, field, fewer));
 		show(true);
 		stage.Frame(nullptr);
 		stage.Frame(nullptr);
 		for (const bool arrives : {false, true}) {
 			auto start = std::chrono::steady_clock::now();
-			if (arrives) REQUIRE(scene::SetFoliageBatches(store, field, batches));
+			if (arrives) bench::Need(scene::SetFoliageBatches(store, field, batches));
 			const double set = since(start);
 			start = std::chrono::steady_clock::now();
 			show(true);
 			const double read = since(start);
 			start = std::chrono::steady_clock::now();
-			REQUIRE(stage.Device.Render.Render({&stage.Eye, 1}, stage.Overlay, nullptr, false).Submitted);
+			bench::Need(stage.Device.Render.Render({&stage.Eye, 1}, stage.Overlay, nullptr, false).Submitted);
 			const double recorded = since(start);
 			if (arrives) {
 				took[0].push_back(set);
@@ -488,7 +558,7 @@ TEST_CASE("what each tree out to four kilometres costs", "[.][render][farringcos
 			} else {
 				took[3].push_back(read + recorded);
 			}
-			REQUIRE(SDL_WaitForGPUIdle(device));
+			bench::Need(SDL_WaitForGPUIdle(device));
 		}
 	}
 	std::printf(
@@ -505,7 +575,7 @@ TEST_CASE("what each tree out to four kilometres costs", "[.][render][farringcos
 	);
 }
 
-TEST_CASE("what crowns that shade themselves cost", "[.][render][crowncost][gpu]") {
+BENCH("what crowns that shade themselves cost", 1) {
 	CostStage stage;
 	const scene::DrawInstance ground = CostGround();
 	CostWood wood("crown-cost");
@@ -525,7 +595,7 @@ TEST_CASE("what crowns that shade themselves cost", "[.][render][crowncost][gpu]
 
 // Which map of the sun costs what, and which things in it, by leaving kinds of
 // thing out of the casters by turns.
-TEST_CASE("what the shadows of a wide land cost", "[.][render][shadowcost][gpu]") {
+BENCH("what the shadows of a wide land cost", 1) {
 	CostStage stage;
 	test::WideLand land(stage.Device.Render);
 	stage.Eye.CameraFrame = core::CFrame::Angles(-0.12f, 0.0f, 0.0f);
@@ -573,10 +643,10 @@ TEST_CASE("what the shadows of a wide land cost", "[.][render][shadowcost][gpu]"
 		}
 	for (size_t which = 0; which < CASTERS.size(); ++which)
 		cost[which].Print(CASTERS[which].Name);
-	CHECK(cost[0].Last.Submitted);
+	bench::Need(cost[0].Last.Submitted);
 }
 
-TEST_CASE("what baking an impostor costs the frames it runs in", "[.][render][impostorcost][gpu]") {
+BENCH("what baking an impostor costs the frames it runs in", 1) {
 	CostStage stage;
 	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 40.0f, 300.0f}, {0.0f, 0.0f, 0.0f});
 	const scene::DrawInstance ground = CostGround();
@@ -589,7 +659,7 @@ TEST_CASE("what baking an impostor costs the frames it runs in", "[.][render][im
 	for (int copy = 0; copy < 9; ++copy) {
 		const std::string name = "impostor-bake.oak" + std::to_string(copy);
 		CostWood wood(name.c_str());
-		REQUIRE(stage.Device.Render.AddMesh(core::Name(name), shape.Mesh));
+		bench::Need(stage.Device.Render.AddMesh(core::Name(name), shape.Mesh));
 		wood.Look().Meshes[0] = core::Name(name);
 		test::FoliageChance chance{uint32_t(copy) + 3};
 		std::vector<scene::FoliageInstance> plants;
@@ -598,7 +668,7 @@ TEST_CASE("what baking an impostor costs the frames it runs in", "[.][render][im
 			frame.Position = {chance(-250.0f, 250.0f), 0.0f, chance(-250.0f, 100.0f)};
 			plants.push_back(scene::MakeFoliageInstance(frame));
 		}
-		REQUIRE(scene::AddFoliage(wood.Store, wood.Field, core::Name("Oak"), plants));
+		bench::Need(scene::AddFoliage(wood.Store, wood.Field, core::Name("Oak"), plants));
 		wood.Show(stage.Eye, -1.0f);
 		for (int frame = 0; frame < 40; ++frame)
 			stage.Frame(copy > 0 && frame >= 10 ? &still : nullptr);
@@ -613,7 +683,7 @@ TEST_CASE("what baking an impostor costs the frames it runs in", "[.][render][im
 			stage.Frame(&into);
 			++count;
 		}
-		REQUIRE(stage.Library().Ready() == before + 1);
+		bench::Need(stage.Library().Ready() == before + 1);
 		const double took =
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 		if (copy == 0) {
@@ -638,7 +708,7 @@ TEST_CASE("what baking an impostor costs the frames it runs in", "[.][render][im
 }
 
 // A mesh of a million triangles, which one frame must not draw sixteen times.
-TEST_CASE("what baking the impostor of a heavy mesh costs a frame", "[.][render][impostorbake][gpu]") {
+BENCH("what baking the impostor of a heavy mesh costs a frame", 1) {
 	CostStage stage;
 	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 40.0f, 300.0f}, {0.0f, 0.0f, 0.0f});
 	const scene::DrawInstance ground = CostGround();
@@ -648,18 +718,18 @@ TEST_CASE("what baking the impostor of a heavy mesh costs a frame", "[.][render]
 	for (const int asked : {2'000, 100'000, 1'000'000}) {
 		const test::FoliageShape ball = CostBall(asked);
 		const std::string name = "impostor-heavy.ball" + std::to_string(asked);
-		REQUIRE(stage.Device.Render.AddMesh(core::Name(name), ball.Mesh));
+		bench::Need(stage.Device.Render.AddMesh(core::Name(name), ball.Mesh));
 		CostWood wood(name.c_str());
 		wood.Look().Meshes[0] = core::Name(name);
 		wood.Look().CastShadow = false;
 		const std::vector plants{scene::MakeFoliageInstance(core::CFrame{})};
-		REQUIRE(scene::AddFoliage(wood.Store, wood.Field, core::Name("Oak"), plants));
+		bench::Need(scene::AddFoliage(wood.Store, wood.Field, core::Name("Oak"), plants));
 		wood.Show(stage.Eye, 60.0f);
 		CostSamples baking;
 		const size_t before = stage.Library().Ready();
 		for (int frame = 0; stage.Library().Ready() == before && frame < 1200; ++frame)
 			stage.Frame(&baking);
-		REQUIRE(stage.Library().Ready() == before + 1);
+		bench::Need(stage.Library().Ready() == before + 1);
 		std::printf("%zu triangles, %zu frames\n", ball.Mesh.Indices.size() / 3, baking.Whole.size());
 		baking.Print("baking");
 		std::printf("impostors cpu worst %.3f\n", WorstOf(baking.Cpu[3]));
@@ -667,7 +737,7 @@ TEST_CASE("what baking the impostor of a heavy mesh costs a frame", "[.][render]
 	}
 }
 
-TEST_CASE("from how many triangles an impostor pays", "[.][render][impostorcost][gpu]") {
+BENCH("from how many triangles an impostor pays", 1) {
 	CostStage stage;
 	stage.Eye.CameraFrame = core::CFrame::LookAt({}, {0.0f, 0.0f, -1.0f});
 	const float slope = std::tan(stage.Eye.Camera.FieldOfViewRadians * 0.5f);
@@ -681,7 +751,7 @@ TEST_CASE("from how many triangles an impostor pays", "[.][render][impostorcost]
 		// most pixels to fill for the triangles it spares.
 		const float pixels = scene::ImpostorPixels(triangles, 4.0f) * (1.0f - scene::IMPOSTOR_FADE);
 		const float away = 2.0f * ball.Radius * focal / pixels;
-		REQUIRE(stage.Device.Render.AddMesh(core::Name(name), ball.Mesh));
+		bench::Need(stage.Device.Render.AddMesh(core::Name(name), ball.Mesh));
 		for (const float further : {1.0f, 3.0f}) {
 			CostWood wood((name + (further > 1.0f ? ".far" : ".near")).c_str());
 			wood.Look().Meshes[0] = core::Name(name);
@@ -699,10 +769,10 @@ TEST_CASE("from how many triangles an impostor pays", "[.][render][impostorcost]
 				};
 				plants.push_back(scene::MakeFoliageInstance(frame));
 			}
-			REQUIRE(scene::AddFoliage(wood.Store, wood.Field, core::Name("Oak"), plants));
+			bench::Need(scene::AddFoliage(wood.Store, wood.Field, core::Name("Oak"), plants));
 			const auto cost =
 				stage.Compare([&](bool impostors) { wood.Show(stage.Eye, impostors ? 0.001f : -1.0f); }, 4);
-			CHECK(cost[1].Plants < cost[0].Plants);
+			bench::Need(cost[1].Plants < cost[0].Plants);
 			const double share = 10'000.0 / count;
 			std::printf(
 				"%5u triangles, %4.1f px, %5d drawn: mesh %.3f, impostor %.3f\n",

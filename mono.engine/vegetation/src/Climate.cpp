@@ -11,6 +11,9 @@ namespace engine::vegetation {
 		constexpr int CLIMATE_OCTAVES = 3;
 		// Metres above the water over which the ground dries out.
 		constexpr float SHORE = 5.0f;
+		// What the deepest gully gains over an even slope and the sharpest rib lacks.
+		constexpr float GATHERED_WATER = 0.15f;
+		constexpr float GATHERED_SOIL = 0.4f;
 
 		void Bound(float &value, float fallback, float minimum, float maximum) {
 			value = std::clamp(std::isfinite(value) ? value : fallback, minimum, maximum);
@@ -38,7 +41,11 @@ namespace engine::vegetation {
 	}
 
 	ClimateSample SampleClimate(
-		const ClimateSettings &settings, const world::WorldPoint &place, const core::Vector3 &normal
+		const ClimateSettings &settings,
+		const world::WorldPoint &place,
+		const core::Vector3 &normal,
+		float water,
+		float hollow
 	) {
 		namespace noise = core::math::noise;
 		const double x = place.X / settings.Scale;
@@ -58,14 +65,18 @@ namespace engine::vegetation {
 		const float sunny = std::clamp(normal.Z, -1.0f, 1.0f);
 		sample.Temperature = settings.Temperature + map(1) * settings.TemperatureVariation -
 							 height * 0.01f * settings.LapseRate + sunny * 5.0f;
-		sample.WaterDistance = std::clamp(height - settings.WaterLevel, -10000.0f, 10000.0f);
-		float moisture =
-			settings.Moisture + map(2) * settings.MoistureVariation - sunny * 0.14f - steep * 0.2f;
+		sample.WaterDistance = std::clamp(height - std::max(settings.WaterLevel, water), -10000.0f, 10000.0f);
+		float moisture = settings.Moisture + map(2) * settings.MoistureVariation - sunny * 0.14f -
+						 steep * 0.2f + hollow * GATHERED_WATER;
 		const float shore = std::clamp(1.0f - sample.WaterDistance * (1.0f / SHORE), 0.0f, 1.0f);
 		moisture = moisture + (1.0f - moisture) * shore * shore;
 		sample.Moisture = std::clamp(moisture, 0.0f, 1.0f);
-		sample.Fertility =
-			std::clamp(settings.Fertility + map(3) * settings.FertilityVariation - steep * 0.35f, 0.0f, 1.0f);
+		sample.Fertility = std::clamp(
+			settings.Fertility + map(3) * settings.FertilityVariation - steep * 0.35f +
+				hollow * GATHERED_SOIL,
+			0.0f,
+			1.0f
+		);
 		return sample;
 	}
 }

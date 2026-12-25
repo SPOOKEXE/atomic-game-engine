@@ -12,7 +12,8 @@ struct TerrainRule {
 	// layer grows by itself, two when it is also a closed wood.
 	vec4 Slope;
 	// Least and most metres above the world's zero, how wide the ends are, and
-	// metres from the eye at which it starts to show.
+	// metres from the eye at which it starts to show. Below zero that is how far from
+	// the edge of a river it lies.
 	vec4 Height;
 };
 
@@ -68,10 +69,11 @@ float TerrainRange(float value, float least, float most, float blend, float wand
 // `painted` has one for the layer somebody painted there, all zero for none.
 // `ids` and `weights` go from the largest down, with the fifth one's weight taken
 // from each so that a layer comes in from nothing. One weight is always above
-// zero. A layer that starts at a distance is never among them: `farId` is the
+// zero. `shore` is metres from the edge of the nearest river, below zero in it, and
+// large where none is known. A layer that starts at a distance is never among them: `farId` is the
 // largest of those and `farShare` how much it covers once it shows, zero for none.
 void TerrainWeightsWide(
-	vec3 at, vec3 normal, vec4 painted[4], float width, out uvec4 ids, out vec4 weights, out uint farId, out float farShare
+	vec3 at, vec3 normal, vec4 painted[4], float shore, float width, out uvec4 ids, out vec4 weights, out uint farId, out float farShare
 ) {
 	vec2 place = at.xz + TERRAIN_ANCHOR.xz;
 	float height = at.y + TERRAIN_ANCHOR.y, slope = degrees(acos(clamp(normal.y, -1.0, 1.0)));
@@ -88,6 +90,12 @@ void TerrainWeightsWide(
 		float cover = min(rule.Slope.w, 1.0) *
 			TerrainRange(slope, rule.Slope.x, rule.Slope.y, rule.Slope.z, wander) *
 			TerrainRange(height, rule.Height.x, rule.Height.y, rule.Height.z, wander);
+		if (rule.Height.w < 0.0) {
+			// Less than half as wide in one place and twice in another, as gravel lies. No
+			// wider than the 6 metres from a river for which `shore` is known.
+			float reach = 1.0 - rule.Height.w;
+			cover *= TerrainEnd(reach - max(shore, 0.0) * max(exp2(wander), reach / 6.0), wander);
+		}
 		shares[index] = 0.0;
 		if (rule.Height.w > 0.0) {
 			// In patches, as woods are, but for a layer that draws its own trees.
@@ -137,5 +145,5 @@ void TerrainWeightsWide(
 void TerrainWeights(
 	vec3 at, vec3 normal, vec4 painted[4], out uvec4 ids, out vec4 weights, out uint farId, out float farShare
 ) {
-	TerrainWeightsWide(at, normal, painted, 0.0, ids, weights, farId, farShare);
+	TerrainWeightsWide(at, normal, painted, 1e9, 0.0, ids, weights, farId, farShare);
 }

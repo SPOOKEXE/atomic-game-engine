@@ -256,7 +256,7 @@ namespace engine::parallel {
 		void RunBody(Batch &batch, size_t begin, uint64_t &busy, occupancy::Share &share) {
 			const size_t end = std::min(begin + batch.Grain, batch.Count);
 
-			const uint64_t ran = batch.Watched ? platform::ThreadCpuNanoseconds() : 0;
+			const uint64_t ran = batch.Watched ? ThreadCpuNanoseconds() : 0;
 			const uint64_t started = core::Clock::Nanoseconds();
 			try {
 				(*batch.Body)(begin, end);
@@ -268,7 +268,7 @@ namespace engine::parallel {
 			}
 			const uint64_t ended = core::Clock::Nanoseconds();
 			busy += ended - started;
-			if (batch.Watched) share.Add(started, ended, platform::ThreadCpuNanoseconds() - ran);
+			if (batch.Watched) share.Add(started, ended, ThreadCpuNanoseconds() - ran);
 		}
 
 		// A failed range still retires so the join cannot hang.

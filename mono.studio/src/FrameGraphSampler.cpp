@@ -11,11 +11,16 @@ namespace studio {
 	}
 
 	void FrameGraphSampler::Restart(bool publish) {
-		const std::lock_guard lock(Guard);
-		Generation++;
-		PublishNext = publish;
-		Ready = false;
-		Fired.reset();
+		{
+			const std::lock_guard lock(Guard);
+			Generation++;
+			PublishNext = publish;
+			Ready = false;
+			Fired.reset();
+		}
+		// Frames from both sides of a pause are not the last ten of anything.
+		const std::lock_guard recent(RecentGuard);
+		Recent.Clear();
 	}
 
 	void FrameGraphSampler::Copy(const engine::core::AnalysedFrame &frame, FrameGraphDisplay &into) {
@@ -63,6 +68,10 @@ namespace studio {
 			}
 		}
 		if (!Used.Active || Stopped) return;
+		{
+			const std::lock_guard recent(RecentGuard);
+			Recent.Add(frame);
+		}
 
 		// The frame a rule fired on is the whole reading: a mean with one bad
 		// frame in it is what the rule exists to replace.
@@ -73,9 +82,14 @@ namespace studio {
 			return;
 		}
 
+		const engine::core::FrameStatistic statistic = RecentStatisticOf(Used.Mode);
+		const bool recent = statistic != engine::core::FrameStatistic::Raw;
 		const bool average = Used.Interval > 0.0 && Used.Mode == DiagnosticAggregation::Average;
-		const bool publish = Due || frame.Seconds - Started >= Used.Interval;
-		if (average) {
+		const double interval = recent ? std::max(Used.Interval, RECENT_INTERVAL) : Used.Interval;
+		const bool publish = Due || frame.Seconds - Started >= interval;
+		if (recent) {
+			if (publish) (void)ReadRecent(statistic, Building);
+		} else if (average) {
 			if (Frames == 0) {
 				Building.Spans.clear();
 				Building.Counts.clear();
@@ -125,6 +139,32 @@ namespace studio {
 		Due = false;
 		Frames = 0;
 		Started = frame.Seconds;
+	}
+
+	bool FrameGraphSampler::ReadRecent(engine::core::FrameStatistic statistic, FrameGraphDisplay &shown) {
+		engine::core::FrameReading reading;
+		{
+			const std::lock_guard recent(RecentGuard);
+			reading = Recent.Read(statistic);
+		}
+		if (reading.Frames == 0) return false;
+		Copy(
+			{.Spans = reading.Spans,
+			 .Counts = reading.Counts,
+			 .Milliseconds = reading.FrameMilliseconds,
+			 // The panel shows busy time as the frame less this.
+			 .IdleMilliseconds = std::max(reading.FrameMilliseconds - reading.BusyMilliseconds, 0.0f),
+			 .UnmarkedMilliseconds = reading.UnmarkedMilliseconds,
+			 .Dropped = reading.Dropped},
+			shown
+		);
+		shown.PublishedFrames = reading.Frames;
+		return true;
+	}
+
+	engine::core::FrameWindow FrameGraphSampler::CopyRecent() {
+		const std::lock_guard recent(RecentGuard);
+		return Recent;
 	}
 
 	void FrameGraphSampler::Publish(std::optional<engine::core::FrameTriggerHit> fired) {

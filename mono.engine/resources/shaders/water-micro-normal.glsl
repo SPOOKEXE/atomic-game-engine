@@ -95,22 +95,136 @@ float RippleWind(vec2 place, vec2 wind, float seconds, float footprint) {
 	return speed * (1.0 + 1.6 * gust * seen);
 }
 
+// What running water stirs itself, wind or not, as `RippleWindStress` counts it.
+float RippleStirred(float speed) {
+	return 0.006 * clamp(speed * 0.6 - 0.1, 0.0, 1.0);
+}
+
 // How much of a ripple `metres` long a pixel of `footprint` metres can show: all of
 // it at four pixels a ripple, none at two.
 float RippleSeen(float metres, float footprint) {
 	return clamp(metres / max(footprint, 1e-4) * 0.5 - 1.0, 0.0, 1.0);
 }
 
+// The whole number `cell` counted round again after `turns`, a whole number too. Not
+// `mod`: a device may work out turns / turns as a little under one.
+float TurnedCell(float cell, float turns) {
+	int whole = int(cell), count = int(turns), left = whole - whole / count * count;
+	return float(left < 0 ? left + count : left);
+}
+
+// Four smooth random fields over `place`, 0 to 1, a new value every metre, the same
+// again after `turns` metres along Y.
+vec4 StrandNoise(vec2 place, float turns, uint salt) {
+	vec2 cell = floor(place), part = place - cell;
+	part = part * part * (3.0 - 2.0 * part);
+	float here = TurnedCell(cell.y, turns), next = TurnedCell(cell.y + 1.0, turns);
+	return mix(mix(RainHash(vec2(cell.x, here), salt), RainHash(vec2(cell.x + 1.0, here), salt), part.x),
+		mix(RainHash(vec2(cell.x, next), salt), RainHash(vec2(cell.x + 1.0, next), salt), part.x), part.y);
+}
+
+// Water in a channel, for its ripples: x metres along it, which start over at
+// `CHANNEL_TURN`, y metres across from its middle, z metres deep. Zero is no channel.
+//
+// A wave that runs against a current as fast as the current carries it stands still, and
+// those are what a shallow stream shows: Dolcetti and others, "Frequency-wavenumber
+// spectrum of the free surface of shallow turbulent flows over a rough boundary",
+// Phys. Fluids 28 (2016). How steep they are here is chosen by eye.
+const float CHANNEL_TURN = 1024.0;
+const int STANDING_BANDS = 7;
+const float STANDING_LONGEST = 1.8;
+
+// The speed of water against that of the longest waves on it. Past one it breaks.
+float ChannelFroude(float speed, float depth) {
+	return speed / sqrt(9.81 * max(depth, 0.05));
+}
+
+// The square of how fast a wave runs on still water `depth` metres deep.
+float StandingSpeed(float waveNumber, float depth) {
+	float short_ = waveNumber / 370.0;
+	return 9.81 / waveNumber * (1.0 + short_ * short_) * tanh(waveNumber * max(depth, 0.02));
+}
+
+// The mean square slope of the standing waves in one band.
+float StandingBandSlope(float waveNumber, float speed, float depth) {
+	// The length whose waves just stand has the most. Shorter ones stand at an angle to
+	// the current, and longer ones run away up it.
+	float over = log(max(speed * speed, 1e-6) / StandingSpeed(waveNumber, depth));
+	float share = 0.3 * (over > 0.0 ? exp(-0.8 * over) : exp(-4.0 * over * over));
+	// A calm river keeps its mirror. They grow fast toward the speed at which it breaks.
+	float strong = smoothstep(0.2, 1.0, ChannelFroude(speed, depth));
+	return 0.03 * strong * strong * share;
+}
+
+// How strong ripples are in one thread of the current against the next, about 1.
+float ChannelThreads(vec3 channel, float speed) {
+	if (channel.z <= 0.0) return 1.0;
+	float thread = StrandNoise(vec2(channel.y * 1.1, channel.x * 0.125), CHANNEL_TURN * 0.125, 220u).x;
+	return mix(1.0, 0.4 + 1.2 * thread, smoothstep(0.1, 0.6, speed));
+}
+
+// Wind has little hold on water that is broken already.
+float ChannelCalm(vec3 channel, float speed) {
+	return channel.z > 0.0 ? 1.0 - 0.7 * smoothstep(0.3, 0.9, ChannelFroude(speed, channel.z)) : 1.0;
+}
+
+// Slopes along and across the channel. Each patch of a band has one wave, which leans to
+// one bank or the other by as much as its length needs to stand in the current. A phase
+// that ran on through the channel instead would tear wherever the current changes.
+vec2 StandingRipples(vec3 channel, float speed, float seconds, float footprint) {
+	vec2 slope = vec2(0.0);
+	if (channel.z <= 0.0 || speed < 0.05) return slope;
+	float metres = STANDING_LONGEST;
+	for (int index = 0; index < STANDING_BANDS; index++) {
+		float seen = RippleSeen(metres, footprint);
+		if (seen <= 0.0) break;
+		float waveNumber = 6.2831853 / metres;
+		float amplitude = seen * sqrt(2.0 * StandingBandSlope(waveNumber, speed, channel.z));
+		if (amplitude > 0.002) {
+			float turns = round(CHANNEL_TURN / (2.0 * metres)), side = CHANNEL_TURN / turns;
+			vec2 at = channel.xy / side, cell = floor(at), part = at - cell;
+			vec2 near = part * part * (3.0 - 2.0 * part);
+			vec4 weights = vec4((1.0 - near.x) * (1.0 - near.y), near.x * (1.0 - near.y),
+				(1.0 - near.x) * near.y, near.x * near.y);
+			weights /= sqrt(dot(weights, weights));
+			float lean = acos(clamp(sqrt(StandingSpeed(waveNumber, channel.z)) / speed, 0.25, 1.0));
+			// Eddies push the waves about, at one pace for the whole band.
+			float pace = RippleRate(0.25 * sqrt(9.81 * waveNumber)) * seconds;
+			for (int corner = 0; corner < 4; corner++) {
+				vec2 step_ = vec2(corner & 1, corner >> 1);
+				vec4 seed = RainHash(vec2(TurnedCell(cell.x + step_.x, turns), cell.y + step_.y), uint(index + 240));
+				float turn = (seed.y < 0.5 ? -lean : lean) + (seed.w - 0.5) * 0.5;
+				vec2 heading = vec2(cos(turn), sin(turn));
+				float angle = dot(heading, part - step_) * side * waveNumber + seed.x * 6.2831853 +
+							  0.8 * sin(pace + seed.w * 40.0);
+				slope += heading * cos(angle) * weights[corner] * amplitude * (0.378 + 1.134 * seed.z);
+			}
+		}
+		metres *= RIPPLE_STEP;
+	}
+	return slope;
+}
+
 // The slopes of ripples too small for the pixel, as a standard deviation. A caller
 // spreads the light it mirrors by this much, so a gust still shows far off.
-float WaterMicroSpread(vec2 place, vec2 wind, float seconds, float footprint, float strength) {
-	float stress = RippleWindStress(RippleWind(place, wind, seconds, footprint));
+float WaterMicroSpread(
+	vec2 place, vec2 flow, vec3 channel, vec2 wind, float seconds, float footprint, float strength
+) {
+	float current = length(flow);
+	float stress = RippleWindStress(RippleWind(place, wind, seconds, footprint)) * ChannelCalm(channel, current);
 	// Ripples shorter than the last band, which are never drawn one by one.
 	float hidden = 1.1 * stress;
+	stress += RippleStirred(current);
 	float metres = RIPPLE_LONGEST;
 	for (int index = 0; index < RIPPLE_BANDS; index++) {
 		float seen = RippleSeen(metres, footprint);
 		hidden += RippleBandSlope(6.2831853 / metres, stress) * (1.0 - seen * seen);
+		metres *= RIPPLE_STEP;
+	}
+	metres = STANDING_LONGEST;
+	for (int index = 0; index < STANDING_BANDS && channel.z > 0.0; index++) {
+		float seen = RippleSeen(metres, footprint);
+		hidden += StandingBandSlope(6.2831853 / metres, current, channel.z) * (1.0 - seen * seen);
 		metres *= RIPPLE_STEP;
 	}
 	return strength * sqrt(hidden);
@@ -121,20 +235,22 @@ float WaterMicroSpread(vec2 place, vec2 wind, float seconds, float footprint, fl
 // place      World position of the pixel.
 // normal     Unit normal of the waves there.
 // flow       Metres a second the water carries its surface, over X and Z.
+// channel    Where in its channel the water is, as `StandingRipples` takes it.
 // wind       Metres a second at 10 m, over X and Z.
 // rain       Rain landing here, over 10 mm/h.
 // seconds    The water clock, wrapped at 1024.
 // footprint  Metres one pixel covers. Ripples it cannot show are left out.
 // strength   `WaterAppearance::Ripples`, 0 to 2.
 vec3 WaterMicroNormal(
-	vec3 place, vec3 normal, vec2 flow, vec2 wind, float rain, float seconds, float footprint, float strength
+	vec3 place, vec3 normal, vec2 flow, vec3 channel, vec2 wind, float rain, float seconds, float footprint,
+	float strength
 ) {
 	vec2 slope = vec2(0.0);
 	float current = length(flow);
 	if (RippleSeen(RIPPLE_LONGEST, footprint) > 0.0 && strength > 0.0) {
-		float blown = RippleWindStress(RippleWind(place.xz, wind, seconds, footprint));
-		// Running water stirs itself, wind or not.
-		float stirred = 0.006 * clamp(current * 0.6 - 0.1, 0.0, 1.0);
+		float blown =
+			RippleWindStress(RippleWind(place.xz, wind, seconds, footprint)) * ChannelCalm(channel, current);
+		float stirred = RippleStirred(current);
 		float stress = blown + stirred;
 		if (stress > 0.0) {
 			vec2 driven = wind * blown + flow * stirred * 4.0;
@@ -187,6 +303,11 @@ vec3 WaterMicroNormal(
 				metres *= RIPPLE_STEP;
 			}
 		}
+	}
+	if (channel.z > 0.0 && current > 0.0 && strength > 0.0) {
+		vec2 along = flow / current, standing = StandingRipples(channel, current, seconds, footprint);
+		slope += along * standing.x + vec2(-along.y, along.x) * standing.y;
+		slope *= ChannelThreads(channel, current);
 	}
 	slope *= strength;
 	// A ring on open water runs wider and steeper than one on a wet road, and is

@@ -37,8 +37,11 @@ namespace engine::render::test {
 		// The rows before the things: the hills.
 		uint32_t FirstThing = 0;
 
-		explicit WideLand(Renderer &render, uint32_t things = THINGS, float across = ACROSS) {
-			AddGround(render);
+		// @param tiles Pieces of ground along a side, each a mesh of 2,048 triangles.
+		explicit WideLand(
+			Renderer &render, uint32_t things = THINGS, float across = ACROSS, uint32_t tiles = 16
+		) {
+			AddGround(render, tiles);
 			FirstThing = uint32_t(Rows.size());
 			std::array<Kind, KINDS> kinds;
 			for (uint32_t index = 0; index < KINDS; ++index)
@@ -70,7 +73,7 @@ namespace engine::render::test {
 		}
 
 	  private:
-		static constexpr uint32_t KINDS = 24, TILES = 16, TILE_CELLS = 32;
+		static constexpr uint32_t KINDS = 24, TILE_CELLS = 32;
 
 		struct Kind {
 			core::Name Mesh, Texture;
@@ -86,13 +89,13 @@ namespace engine::render::test {
 			return float(State >> 8) * 0x1p-24f;
 		}
 
-		void AddGround(Renderer &render) {
+		void AddGround(Renderer &render, uint32_t tiles) {
 			const core::Name soil("wide.soil");
 			AddTexture(render, soil, {112, 124, 70}, 26);
-			const float side = ACROSS / TILES, step = side / TILE_CELLS;
-			for (uint32_t tile = 0; tile < TILES * TILES; ++tile) {
-				const float x = (float(tile % TILES) + 0.5f) * side - ACROSS * 0.5f;
-				const float z = (float(tile / TILES) + 0.5f) * side - ACROSS * 0.5f;
+			const float side = ACROSS / float(tiles), step = side / TILE_CELLS;
+			for (uint32_t tile = 0; tile < tiles * tiles; ++tile) {
+				const float x = (float(tile % tiles) + 0.5f) * side - ACROSS * 0.5f;
+				const float z = (float(tile / tiles) + 0.5f) * side - ACROSS * 0.5f;
 				assets::MeshData mesh;
 				for (uint32_t row = 0; row <= TILE_CELLS; ++row)
 					for (uint32_t column = 0; column <= TILE_CELLS; ++column) {

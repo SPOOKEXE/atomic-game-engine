@@ -1,6 +1,8 @@
 // The `bloom` node: bright parts keep their light while it spreads, as one round spot
 // that stays the same when what it belongs to moves.
 
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
 #include "StageFixture.hpp"
 #include "nodes/BloomPlan.hpp"
 
@@ -10,6 +12,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -174,4 +177,40 @@ TEST_CASE("bloom takes what is over the threshold and holds at a picture's edge"
 	const HdrImage lamp = stage.Glow(80.0f, 60.0f, 120.0f, 3.0f);
 	CHECK(lamp.At(140, 120).r == Catch::Approx(2.0).epsilon(0.01));
 	CHECK(ShapeOf(lamp).Light == Catch::Approx(2.0 * 120 * 120).epsilon(0.01));
+}
+
+TEST_CASE("bloom does not see what its images held beside the picture", "[render][gpu][bloom][.]") {
+	// Its steps work in a corner of two images and never clear them. What a maker's memory
+	// holds may be no number, which even a filter's weight of zero carries on. Whether a
+	// place lands on that filter is a matter of rounding, so many sizes are tried.
+	GlowStage stage(8.0f);
+	RendererAccess::Impl &state = *RendererAccess::State(stage.Fixture.Render);
+	constexpr float NOTHING = std::numeric_limits<float>::quiet_NaN();
+	for (const uint32_t size : {320u, 426u, 512u, 640u})
+		for (const float radius : {4.0f, 8.0f, 16.0f, 32.0f}) {
+			INFO(size << " wide with a radius of " << radius);
+			stage.Target.Width = size;
+			stage.View.Lighting.BloomRadius = radius;
+			stage.Glow(100.0f, 100.0f, 40.0f, 3.0f);
+			SDL_GPUCommandBuffer *const command = SDL_AcquireGPUCommandBuffer(state.Device);
+			REQUIRE(command != nullptr);
+			for (const auto &image : state.PbrAt(stage.View.Slot).BloomImages) {
+				REQUIRE(image.Texture != nullptr);
+				SDL_GPUColorTargetInfo colour{};
+				colour.texture = image.Texture;
+				colour.clear_color = {NOTHING, NOTHING, NOTHING, NOTHING};
+				colour.load_op = SDL_GPU_LOADOP_CLEAR;
+				colour.store_op = SDL_GPU_STOREOP_STORE;
+				SDL_EndGPURenderPass(SDL_BeginGPURenderPass(command, &colour, 1, nullptr));
+			}
+			REQUIRE(SDL_SubmitGPUCommandBuffer(command));
+			const HdrImage glow = stage.Glow(100.0f, 100.0f, 200.0f, 3.0f);
+			size_t broken = 0, lit = 0;
+			for (const glm::vec4 &pixel : glow.Pixels) {
+				lit += pixel.r > 0.1f ? 1 : 0;
+				broken += std::isfinite(pixel.r) && std::isfinite(pixel.g) && std::isfinite(pixel.b) ? 0 : 1;
+			}
+			CHECK(lit > 100);
+			CHECK(broken == 0);
+		}
 }

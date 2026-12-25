@@ -233,6 +233,28 @@ TEST_CASE("a folder cooked for this editor only writes nothing", "[studio][impor
 		CHECK(row.Payload.empty());
 }
 
+// The stop falls before the worker begins, while it looks for the files and after the first copies,
+// whichever a try hits: at each of them the author stopped it, and nothing failed.
+TEST_CASE("an import stopped before its first file is stopped and not failed", "[studio][import]") {
+	const Workers workers;
+	const Desk desk;
+	for (uint32_t index = 0; index < 60; index++)
+		desk.Write("p" + std::to_string(index) + ".bmp", Bitmap(4, index));
+	AssetImports imports(desk.Store());
+	AssetImportRequest request;
+	request.Files = {desk.Root / "art"};
+	for (int attempt = 0; attempt < 200; attempt++) {
+		const uint64_t running = imports.Start(request);
+		const auto stop = std::chrono::steady_clock::now() + std::chrono::microseconds(attempt * 4);
+		while (std::chrono::steady_clock::now() < stop) {}
+		imports.Cancel();
+		Frames frames;
+		const AssetImportResult &result = frames.Until(imports, running);
+		INFO("attempt " << attempt << ": " << result.Failure);
+		REQUIRE(result.Stage == AssetImportStage::Cancelled);
+	}
+}
+
 TEST_CASE("an import can be stopped, and the one after it runs", "[studio][import]") {
 	const Workers workers;
 	const Desk desk;

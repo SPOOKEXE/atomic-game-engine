@@ -64,6 +64,9 @@ namespace engine::vegetation {
 		// Draws only the face `facing` looks at. Coarse crowns use it: half the
 		// triangles buy twice the leaves, and the far side is behind the near one.
 		bool OneSided = false;
+		// The way the leaf faces for its shading, where that is not the way it lies.
+		// Zero takes the way it lies.
+		core::Vector3 ShadedFacing;
 	};
 
 	// Writes pieces into one mesh.
@@ -99,7 +102,7 @@ namespace engine::vegetation {
 		);
 
 		// A blade that narrows to a point along `path`. `side` is the direction
-		// of its width.
+		// of its width. A one-sided blade has a `path` of two points.
 		void Blade(
 			std::span<const core::Vector3> path,
 			const core::Vector3 &side,

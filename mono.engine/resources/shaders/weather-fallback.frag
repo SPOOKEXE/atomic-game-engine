@@ -143,6 +143,7 @@ void main() {
 	bool background = linear ? depth >= pass.Planes.y * .999 : NothingDrawn(depth);
 	float maximum = pass.Planes.y / max(dot(pass.CameraDepth.xyz, direction), 1e-6);
 	if (!background) {
+		// arch-waiver depth-sense: these are metres, from a linear depth
 		if (linear) maximum = max(0, depth) / max(dot(pass.CameraDepth.xyz, direction), 1e-6);
 		else {
 			vec4 hit = pass.ClipToEye * vec4(clip, depth, 1);

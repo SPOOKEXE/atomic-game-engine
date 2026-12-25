@@ -272,7 +272,7 @@ Render (image checks, existing `ImageChecks` harness):
 |---|---|
 | Shader vs CPU | Read back exit direction per pixel for each shape; under 0.1 degree |
 | Golden views | Checker worlds A and B, one view per shape, outside, rim and inside |
-| No seam | Square doorway with `h` 1 mm vs flat reference: no gap row, no duplicate row. Passes: 1339 seam pixels, 0 gap, 0 duplicate; 96.6% of the opening matches the reference |
+| No seam | Square doorway with `h` 1 mm vs flat reference: no gap row, no duplicate row. Passes: 1339 seam pixels, 0 gap, 0 duplicate; 98.3% of the opening matches the reference |
 | Occlusion | Object in front of the mouth stays in front |
 
 Traversal and network:
@@ -282,7 +282,7 @@ Traversal and network:
 | Walk through each shape | One authority change; eye frame has no pop (frame-to-frame diff bound) |
 | Jump or fall into a mouth | `physics` character jumping through an 8 stud wall doorway at three take-off points, character dropped into a floor-facing disc (from rest and drifting) | Pass | Pass | Pass | Pass |
 | Camera arm into a mouth | `physics` poppercam cast through the throat: a wall behind mouth A does not pull the arm in, one in front does, one past mouth B does by the length along the throat, and an eye parked in the throat behind a wall at B's face follows the wall out as it slides away | Pass | Pass | Pass | Pass |
-| Carried eye flights (GPU, real mouths, `physics` carrying the eye, closed card rooms) | `render` Studio eye through sphere, disc and box (no black or non-finite pixels, worst pop, plain-scene match after B); follow camera swept through a doorway; follow camera parked in the throat behind a wall at B, then out as it slides away | Pass, pop 0.98, 1.00, 1.05 | Pass, pop 1.08, 1.10, 1.01 | Pass, pop 1.16, 1.07, 1.19 | Pass, pop 1.22, 1.70, 1.17 |
+| Carried eye flights (GPU, real mouths, `physics` carrying the eye, closed card rooms) | `render` Studio eye through every shape (no black or non-finite pixels, worst pop, plain-scene match after B); follow camera swept through a doorway | Pass, pop 0.04 to 0.97 | Pass, no picture | Pass, no picture | Pass, pop 0.21 to 2.51 |
 | Stop at `w = 0`, turn around | One cancel before Commit, a new crossing after |
 | Fast body through a 1 mm throat | Arrives on side B, mapped velocity matches |
 | Hit the thin frame | Bounces, never becomes a rider |
@@ -401,8 +401,8 @@ its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
 | Row | Tests | 30 | 60 | 144 | 240 |
 |---|---|---|---|---|---|
 | Walk through each shape | `physics` straight pass, free camera, Studio editor eye (`RideFreeEye`), character demo doorways; `examples` WormholeDoors and doorway demo rolls; `server` WormholeWalk (Datagram and QUIC) | Pass | Pass | Pass | Pass |
-| Eye no pop (GPU, worst change over neighbours, bound 4) | `render` eye flight, per shape | 0.73 to 1.05 | 0.76 to 1.54 | 0.84 to 1.71 | 0.90 to 2.06 |
-| Eye no pop, sphere | same, sphere only | 0.83 | 0.76 | 0.84 | 0.90 |
+| Eye no pop (GPU, worst change over neighbours, bound 4) | `render` eye flight, per shape, drawn for the frames round each change between room and throat | 0.04 to 0.97 | no picture | no picture | 0.21 to 2.51 |
+| Eye no pop, sphere | same, sphere only | 0.95 | no picture | no picture | 2.51 |
 | Stop at `w = 0`, turn around | `physics` character and free camera; `script` turn back, plain and impaired | Pass | Pass | Pass | Pass |
 | Fast body through a 1 mm throat | `physics` 100 m/s ball; `wormhole` rider ridden a frame at a time | Pass | Pass | Pass | Pass |
 | Hit the thin frame | `physics` frame hit, frame shots at 2 to 120 m/s, three balls in a line against the disc, square and triangle frames, every ball in front of the frame face | Pass | Pass | Pass | Pass |
@@ -412,14 +412,14 @@ its durations in seconds. Results on 2026-12-04 (dev build, RTX 4090):
 | Client predicts its walk through a throat (0 and 100 ms RTT, square and turned mouth B, cross-world held) | `client` replica built by `BuildReplicatedWorld` alone | Pass | Pass | Pass | Pass |
 | Rider shrink (GPU, green pixels, one blob) | `render` rider sinking over half a second | 144 to 4 | 144 to 4 | 144 to 4 | 144 to 4 |
 | Cross-world, 0 to 300 ms RTT, loss and reorder | `script` matrix | Pass | Pass | Pass | Pass |
-| No seam, 512 by 512 (seam, gap, duplicate, opening matching) | `render` gate after a half-second walk | 1339, 0, 0, 97.6% | same | same | same |
-| No seam, 1920 by 1080 | same | 5983, 0, 0, 98.1% | same | same | same |
+| No seam, 512 by 512 (seam, gap, duplicate, opening matching) | `render` gate after five steps of a walk | 1339, 0, 0, 98.3% | not run | not run | not run |
+| No seam, 640 by 360 | same | 666, 0, 0, 98.4% | not run | not run | not run |
 | No streaks behind a near object (GPU, pixels not matching the room) | `render` pillar in front of a far wall through a doorway | 0 of 33536 | same | same | same |
 
 No frame rate: the Geometry table (CPU library, no time step), and Shader vs
 CPU, Golden views and Occlusion, which render fixed poses. The no-seam numbers
-are the same at every rate because cubes are captured from the mouth centre,
-not the eye.
+do not depend on the rate, because cubes are captured from the mouth centre, not
+the eye, so the walk is drawn at 30 only.
 
 The eye no-pop ratio grows with the rate because a fixed-size image step sits
 among smaller per-frame changes. The sphere's step where the eye left the lens
@@ -427,9 +427,8 @@ sphere on side B (3.65 at 240 FPS) is gone: table exits the throat barely bent
 fade to the scene, and the fade eases in from the rider release radius, where
 the eye's own throat draw hands over to the table. What is left is where a
 marched shape's eye leaves its throat: the throat draw shows the cube for every
-ray and the marched draw then sends unbent rays to the scene at once (box 2.06
-and cylinder 2.04 at 240 FPS, about 0.003 mean per pixel against neighbours
-near 0.0001). The same eased fade for marched mouths would remove it.
+ray and the marched draw then sends unbent rays to the scene at once (about 0.003
+mean per pixel at 240 FPS against neighbours near 0.0001). The same eased fade for marched mouths would remove it.
 
 A fast ball against balls at rest: a pair already touching at the start of a
 step had no closing speed in the sweep, so it was let through, and a ball
@@ -446,8 +445,10 @@ Known limits:
   smeared across it. That band is not what the eye would see. It is left in
   mouths that bend light and in doorways between two worlds; a flat doorway in
   one world uses no cube.
-- The world seen through a doorway has the shadow cascades of the near camera,
-  so far from it the sun shadows appear once the eye is through.
+- One far side a frame gets a fine map of the sun: that of the nearest mouth whose
+  partner stands outside the camera's near map (96 m) and where the next map is clearly
+  coarser than the picture. The far sides of the mouths behind it are shaded by the wide
+  maps, with texels of a metre or more.
 - The 4K lens pass measures 3.2 to 3.7 ms run to run with the sphere fade and
   the depth edge reads (3.26 ms before them in the same session).
 

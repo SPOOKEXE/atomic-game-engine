@@ -5,6 +5,8 @@
 #include "FrameGraphGeometry.hpp"
 #include "FrameGraphTable.hpp"
 
+#include <engine/assets/LocalStore.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/ui/Theme.hpp>
 
@@ -316,7 +318,97 @@ namespace studio {
 			editor.FrameGraphState.Paused = false;
 			editor.FrameGraphState.Interval = 0;
 		}
+		static void StatisticStart(Editor &editor) {
+			FlameResume(editor);
+			editor.FrameGraphState.Mode = DiagnosticAggregation::Latest;
+		}
+		static void StatisticPause(Editor &editor) {
+			editor.FrameGraphState.Paused = true;
+		}
+		static DiagnosticAggregation StatisticMode(const Editor &editor) {
+			return editor.FrameGraphState.Mode;
+		}
+		static const FrameGraphDisplay &StatisticShown(const Editor &editor) {
+			return editor.FrameGraphState;
+		}
+		static void StatisticFocus(bool panel) {
+			ImGui::SetWindowFocus(panel ? "CPU FrameGraph###Frame Graph" : nullptr);
+		}
+		// One press, over the two frames ImGui needs to see it go down and up.
+		static void StatisticPress(Editor &editor, ImGuiKey key) {
+			ImGui::GetIO().AddKeyEvent(key, true);
+			FlameDraw(editor, 1000, 700, 0);
+			ImGui::GetIO().AddKeyEvent(key, false);
+			FlameDraw(editor, 1000, 700, 0);
+		}
 	};
+}
+
+TEST_CASE("Q, E and F1 work the frame graph panel that has the keyboard", "[studio][diagnostics][input]") {
+	using engine::core::FrameGraph;
+	using studio::DiagnosticAggregation;
+	using studio::ToolsProbe;
+	studio::Editor editor;
+	REQUIRE(ToolsProbe::FlameInitialise(editor));
+	ToolsProbe::StatisticStart(editor);
+
+	FrameGraph::SetEnabled(true);
+	const auto record = [](int frames) {
+		for (int frame = 0; frame < frames; frame++) {
+			FrameGraph::BeginFrame();
+			{
+				FrameGraph::Scope tick("tick", engine::core::ProfileCategory::Simulation);
+				FrameGraph::Report(
+					"worker", engine::core::ProfileCategory::Physics, static_cast<float>(frame + 1)
+				);
+			}
+			FrameGraph::EndFrame();
+		}
+	};
+	ToolsProbe::FlameDraw(editor, 1000, 700, 0);
+	record(10);
+	ToolsProbe::StatisticPause(editor);
+	ToolsProbe::FlameDraw(editor, 1000, 700, 0);
+
+	const auto worker = [&editor] {
+		for (const studio::DiagnosticSpan &span : ToolsProbe::StatisticShown(editor).Spans)
+			if (span.Name == "worker") return span.Milliseconds;
+		return -1.0f;
+	};
+	// Paused, so each press reads the frames already kept.
+	ToolsProbe::StatisticFocus(true);
+	const std::pair<ImGuiKey, float> presses[]{
+		{ImGuiKey_E, 5.0f},	 // q50
+		{ImGuiKey_E, 9.0f},	 // q90
+		{ImGuiKey_E, 10.0f}, // max
+		{ImGuiKey_E, 10.0f}, // the newest frame, which cost the most
+		{ImGuiKey_Q, 10.0f}, // max
+		{ImGuiKey_Q, 9.0f},	 // q90
+	};
+	for (const auto &[key, milliseconds] : presses) {
+		ToolsProbe::StatisticPress(editor, key);
+		CHECK(worker() == milliseconds);
+	}
+	CHECK(ToolsProbe::StatisticMode(editor) == DiagnosticAggregation::RecentNinetieth);
+
+	const std::filesystem::path folder = engine::assets::ProfileDirectory();
+	const auto reports = [&folder] {
+		std::error_code error;
+		return std::ranges::distance(std::filesystem::directory_iterator(folder, error));
+	};
+	const auto before = reports();
+	ToolsProbe::StatisticPress(editor, ImGuiKey_F1);
+	CHECK(reports() == before + 1);
+
+	// Somebody else's keyboard.
+	ToolsProbe::StatisticFocus(false);
+	ToolsProbe::StatisticPress(editor, ImGuiKey_E);
+	ToolsProbe::StatisticPress(editor, ImGuiKey_F1);
+	CHECK(ToolsProbe::StatisticMode(editor) == DiagnosticAggregation::RecentNinetieth);
+	CHECK(reports() == before + 1);
+
+	FrameGraph::SetSink({});
+	FrameGraph::SetEnabled(false);
 }
 
 TEST_CASE(

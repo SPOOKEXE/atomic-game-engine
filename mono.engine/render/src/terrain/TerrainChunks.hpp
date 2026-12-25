@@ -37,6 +37,17 @@ namespace engine::render {
 	// level's. A level starts to slide only after it has taken over.
 	float TerrainMorphStart(float detail);
 
+	// The place chunks are drawn from, in voxels from the world's zero: the eye, moved by
+	// less than a hundredth of one onto a grid. A vertex on the border of two chunks is
+	// added up from the corner of each. From here both sums are exact in 32 bits as far as
+	// ground is drawn, so they are one place, and no pixel falls between the two.
+	std::array<double, 3> TerrainAnchorOf(const std::array<double, 3> &eye, float voxelSize);
+
+	// A chunk's row for `terrain-chunk.glsl`: its low corner from the anchor and the width
+	// of its cells, in voxels.
+	std::array<float, 4>
+	TerrainChunkRow(const scene::TerrainChunkKey &key, const std::array<double, 3> &anchor);
+
 	class TerrainChunks {
 	  public:
 		struct Chunk {

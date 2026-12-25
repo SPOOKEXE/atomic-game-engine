@@ -88,7 +88,8 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   is sky is `NothingDrawn`, never a depth compared with a number close to one.
 - Which end of the depth range is near is said in two files: `SceneDepth.hpp` for the
   pipelines and clears, `scene-depth.glsl` for the shaders. Never write a compare
-  operation, a clear value or `<` between two raw depths of the scene by hand. A target
+  operation, a clear value or `<` between two raw depths of the scene by hand, nor 0.0 or
+  1.0 for a plane: `DEPTH_NEAR`, `DEPTH_FAR` (`just source-check`, rule `depth-sense`). A target
   with a depth of its own (a sun shadow map, an impostor bake) uses `OwnDepth`.
 - Instance scale may be uneven. Normals are rotated against the reciprocal scale.
   An axis-aligned normal hides a mistake, so check a scaled sphere.
@@ -172,6 +173,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 
 - The `wormholes` node owns its cubes. Cube captures are timed as
   `wormholes.cubes`, apart from the lens.
+- `BorrowedSun` gives every picture of a far side that side's own map of the sun, by
+  putting it where `ShadowBindings` and `Prepared.LightViewProjection` find it. Take
+  the near map from those two, never from a copy made earlier in the frame. The map is
+  timed as `wormholes.sun`.
 - The lens pipeline binds every sampler `wormhole.frag` declares. The count is also
   given in `RenderPipelines.cpp`, so change both.
 - A flat doorway (`IsFlatDoorway`) is drawn as a hole by `wormhole-doorway.frag`, from
@@ -234,6 +239,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - A part shown as an impostor leaves the camera's draw list and nothing else. A pass
   that walks the camera's list and needs every surface, as `velocity` does, also
   has to visit `PartImpostors::Alone`.
+- `InstanceSlot()` is a resident slot only for a draw from the resident rows. A part
+  with levels is drawn from rows of the level plan, so a shader that looks something
+  up by slot needs a table for each, as `MotionTable` has.
 
 ## Presentation cache
 

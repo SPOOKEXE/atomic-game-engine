@@ -133,6 +133,10 @@ namespace engine::vegetation {
 		individual = {};
 	}
 
+	float FarReachOf(const VegetationLayer &layer) {
+		return !layer.Mask.IsValid() && layer.FarDistance > layer.ViewDistance ? layer.FarDistance : 0.0f;
+	}
+
 	DrawDistances
 	DistancesOf(const VegetationLayer &layer, Stratum stratum, uint8_t variant, float size, float largest) {
 		const bool ground = stratum == Stratum::Ground;
@@ -143,7 +147,8 @@ namespace engine::vegetation {
 				std::max(ground ? GROUND_LEVELS[level] : WOODY_LEVELS[level] * size, 0.01f) * detail;
 		const float reach =
 			ground ? layer.GroundDistance * GROUND_ENDS[size_t{variant} * GROUND_ENDS.size() / PLANT_VARIANTS]
-				   : layer.ViewDistance;
+			: stratum == Stratum::Canopy ? std::max(layer.ViewDistance, FarReachOf(layer))
+										 : layer.ViewDistance;
 		// The renderer scales the distance with the plant. The largest one still
 		// ends where the chunks do.
 		out.End = std::max(reach, 0.01f) / std::max(largest, 0.01f);

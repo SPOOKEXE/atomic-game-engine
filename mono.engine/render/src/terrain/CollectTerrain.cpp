@@ -28,7 +28,8 @@ namespace engine::render {
 				  layer.HeightBlend,
 				  layer.From,
 				  layer.CrownSize,
-				  layer.TileSize})
+				  layer.TileSize,
+				  layer.NearWater})
 				key = scene::TerrainMix(key, std::bit_cast<uint32_t>(value));
 			return scene::TerrainMix(
 				key,
@@ -49,7 +50,7 @@ namespace engine::render {
 		// The volume is swapped whole when an edit lands, so an unchanged handle is
 		// unchanged ground.
 		const std::shared_ptr<const scene::TerrainVolume> before = view->Ground.Volume;
-		view->Ground = scene::TerrainSnapshotOf(store);
+		view->Ground = scene::TerrainSnapshotOf(store, scene::TerrainWait::Never);
 		if (view->EditsKey == 0 || view->Ground.Volume != before) {
 			uint64_t key = 1;
 			for (const scene::TerrainPlacedBrick &brick : view->Ground.Volume->Bricks())
@@ -73,5 +74,12 @@ namespace engine::render {
 			key = LayerSignature(key, layer, view->Maps.back());
 		}
 		view->LayersKey = key == 0 ? 1 : key;
+		view->Rivers.reset();
+		if (view->Ground.Rivers != nullptr)
+			store.Each<const scene::WaterBody>([&](ecs::Entity entity, const scene::WaterBody &body) {
+				if (!body.Enabled || body.Shape != scene::WaterShape::Terrain) return;
+				const auto *const look = store.Get<scene::WaterAppearance>(entity);
+				view->Rivers = look != nullptr ? *look : scene::WaterAppearance{};
+			});
 	}
 }

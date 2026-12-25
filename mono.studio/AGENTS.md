@@ -24,8 +24,9 @@ call `Enter` from a tree node.
   subtree out, rebuilds it, and destroys the original last. The handle changes: repoint the selection and close script
   tabs inside the moved subtree. A Material the subtree wears from outside is matched or copied by `AdmitMaterial`.
 - The class picker walks `ecs::Classes`, and the Demos menu lists what `examples::DemosLoader` found. Neither names
-  entries by hand. `DrawExampleSceneItems` is the only drawer of demo rows. The worlds a new place opens with are a
-  separate list. Keep stress scenes out of it.
+  entries by hand. `DrawExampleSceneItems` is the only drawer of demo rows. Its last section, Games, holds the scripts
+  that `GAME_SCRIPT_DEMOS` in `DemosLoader.cpp` names. The worlds a new place opens with are a separate list. Keep
+  stress scenes out of it.
 - Every change to what is selected goes through `ClearRootSelection`, because the universe, a world row and an
   instance are three exclusive selections. `SelectedWorldRow` is not `SelectionWorld`, which says where an instance
   selection lives.
@@ -73,6 +74,8 @@ call `Enter` from a tree node.
 - Feed no raw per-frame counter into always-visible text. It turns an idle window into a write every frame. Report an
   inactive source as `n/a`, not as a hit.
 - Content demand uses the client's revision gate and name deduplication. Never walk every open world per frame.
+- `demoassets/` names resolve with no source open. Code that lists, exports or previews a store asks
+  `SourcedContentClient()`, which is null then.
 
 ## ImGui traps
 
@@ -119,6 +122,13 @@ call `Enter` from a tree node.
   tools share that one queue. Do not call `Bake` from the UI thread.
 - The worker reads, decodes and builds collision shapes. `PumpAssetImports` only registers, a bounded number of bytes a
   frame, so it is the only half that touches the renderer or a world.
+
+## Content Processing
+
+- `WorkTimeline.hpp` holds the arithmetic of the graph, the moment and the pin, without ImGui or a clock. Its times are
+  the source's own, and an origin's clock is another clock.
+- A pinned moment is a copy. Do not work it out again from the history, which goes on changing.
+- The panel reads the work log and asks an origin only while it is drawn.
 
 ## Debugger
 

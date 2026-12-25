@@ -46,8 +46,14 @@ namespace engine::render {
 		constexpr std::array<uint32_t, 4> COARSE_CELLS{0, 64, 16, 4};
 		// Uses of a scene before one the device refused asks it again.
 		constexpr uint64_t REFUSED_USES = 600;
-		// The size of `RayScene::Staging`: more than the ground of a frame.
+		// The least size of `RayScene::Staging`: more than the ground of a frame.
 		constexpr uint32_t STAGING_BYTES = 4u << 20;
+		// The most it grows to for bodies that send more than that each frame.
+		constexpr uint32_t MOST_STAGING_BYTES = 32u << 20;
+		// Uses of a scene without such an upload before it is small again.
+		constexpr uint64_t STAGING_REST = 240;
+		// Bytes a thread copies at a time.
+		constexpr size_t COPY_BYTES = 1u << 18;
 		// `GeometryBudget::InstanceWork` for ground: a third of a millisecond, as
 		// boxes this few cost more each.
 		constexpr uint64_t GROUND_INSTANCE_WORK = 1u << 13;
@@ -64,12 +70,18 @@ namespace engine::render {
 			return glm::clamp(glm::vec3(colour.R, colour.G, colour.B), glm::vec3(0.0f), glm::vec3(1.0f));
 		}
 
-		// FNV-1a, to tell whether a pose moved.
+		// To tell whether a pose moved: every joint of a crowd is read each frame, so it takes
+		// eight bytes at a time.
 		uint64_t HashBytes(const void *data, size_t size) {
-			uint64_t hash = 0xcbf29ce484222325ull;
+			uint64_t hash = 0xcbf29ce484222325ull ^ size;
 			const auto *bytes = static_cast<const unsigned char *>(data);
-			for (size_t index = 0; index < size; ++index)
-				hash = (hash ^ bytes[index]) * 0x100000001b3ull;
+			for (size_t at = 0; at < size; at += sizeof(uint64_t)) {
+				uint64_t word = 0;
+				std::memcpy(&word, bytes + at, std::min(size - at, sizeof(word)));
+				hash = (hash ^ word) * 0x9E3779B97F4A7C15ull;
+				// Down again, or two signs that turn would cancel out.
+				hash ^= hash >> 32;
+			}
 			return hash;
 		}
 
@@ -240,6 +252,7 @@ namespace engine::render {
 							  rows.size() == RowParts.size() && view.EyeRig == EyeRig &&
 							  view.EyeHiddenRows.size() == HiddenRows;
 		if (!sameRows) {
+			ENGINE_PROFILE_CAT("ray scene rows", core::ProfileCategory::Render);
 			++Done.Rows;
 			InstanceRevision = view.InstanceRevision;
 			RowData = rows.data();
@@ -309,10 +322,14 @@ namespace engine::render {
 		KeepInBudget();
 		PoseParts(state, view, budget.RefitTriangles);
 		GeometryBudget spent = budget;
+		// `PoseParts` has shared this out already. A second queue would only add to the wait.
+		spent.RefitTriangles = std::numeric_limits<uint64_t>::max();
 		// Ground comes by the hundred pieces while somebody walks, so its share of the tree
 		// over the instances is made over a few frames.
 		if (Ground.Arriving()) spent.InstanceWork = std::min(spent.InstanceWork, GROUND_INSTANCE_WORK);
 		Progress = Geometry.Update(spent);
+		Done.Refits += Progress.MeshesRefitted;
+		Done.Refitted += Progress.TrianglesRefitted;
 		for (HeldLook *const look : Retired)
 			if (look->Stamp == 0) look->Stamp = Geometry.AskedMoves() + 1;
 
@@ -362,6 +379,8 @@ namespace engine::render {
 			std::numeric_limits<uint64_t>::max(),
 			std::numeric_limits<uint32_t>::max(),
 			std::numeric_limits<uint64_t>::max(),
+			GeometryBudget{}.RebuildCost,
+			std::numeric_limits<uint32_t>::max(),
 		};
 		// Each pass reads a bounded share of the meshes and at least one.
 		do {
@@ -369,7 +388,7 @@ namespace engine::render {
 			Coarsening.Join();
 			// The ground's own work is on other threads and only looked at by `Sync`.
 			if (Ground.Working()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		} while (Working());
+		} while (Placing());
 	}
 
 	void RayScene::MatchRows(std::span<const scene::DrawInstance> rows) {
@@ -419,6 +438,7 @@ namespace engine::render {
 		Geometry.RemoveMesh(part.Posed);
 		PosedTriangles -= before - Geometry.TriangleCount();
 		part.Posed = NO_GEOMETRY;
+		PosedDirty = true;
 	}
 
 	void RayScene::Bare(Part &part) {
@@ -438,6 +458,7 @@ namespace engine::render {
 	// --- What looks small ------------------------------------------------------
 
 	bool RayScene::RefreshResources(RendererAccess::Impl &state) {
+		ENGINE_PROFILE_CAT("ray scene resources", core::ProfileCategory::Render);
 		bool same = true;
 		for (auto &[key, source] : Sources) {
 			Source now = source;
@@ -492,11 +513,11 @@ namespace engine::render {
 		source.Triangles = entry.Whole.IndexCount / 3;
 	}
 
-	float RayScene::ReachOf(const Band &band) const {
+	float RayScene::ReachOf(const Band &band, float nearest) const {
 		float least = std::numeric_limits<float>::infinity();
 		for (const Eye &eye : Eyes)
 			least =
-				std::min(least, std::max(glm::distance(eye.At, band.At) - band.Radius, 0.0f) / eye.Pixels);
+				std::min(least, std::max(glm::distance(eye.At, band.At) - band.Radius, nearest) / eye.Pixels);
 		return Eyes.empty() ? 0.0f : least;
 	}
 
@@ -528,6 +549,7 @@ namespace engine::render {
 	}
 
 	void RayScene::Regrade(RendererAccess::Impl &state, const View &view, size_t &read) {
+		ENGINE_PROFILE_CAT("ray scene grades", core::ProfileCategory::Render);
 		// Parts looked at again in one `Sync`, which is about a millisecond.
 		constexpr size_t MOST = 2048;
 		const size_t eyes = Eyes.size();
@@ -721,10 +743,12 @@ namespace engine::render {
 		if (skinned && part.Posed == NO_GEOMETRY) {
 			const size_t before = Geometry.TriangleCount();
 			part.Posed = Geometry.AddDeforming(held->Slot);
+			PosedDirty = true;
 			PosedTriangles += Geometry.TriangleCount() - before;
 			part.PosedFrom = held->Slot;
 			part.PosedRevision = held->Revision;
-			part.PoseHash = 0;
+			part.PosedWith.clear();
+			part.LastPosed = part.PoseDue = 0;
 		}
 
 		HeldLook *look = grade.Flat ? LookFor(state, view, row, entry, true) : nullptr;
@@ -771,46 +795,101 @@ namespace engine::render {
 	}
 
 	void RayScene::PoseParts(RendererAccess::Impl &state, const View &view, uint64_t budget) {
-		struct Waiting {
-			uint64_t LastPosed;
-			uint32_t Part;
-			uint64_t Hash;
+		if (std::exchange(PosedDirty, false)) {
+			PosedParts.clear();
+			for (const uint32_t index : RowParts)
+				if (Parts[index].Posed != NO_GEOMETRY) PosedParts.push_back(index);
+		}
+		PoseWaits.resize(PosedParts.size());
+		if (PosedParts.empty()) {
+			Turns.Take({}, Count, budget);
+			return;
+		}
+		ENGINE_PROFILE_CAT("ray scene poses", core::ProfileCategory::Render);
+		const auto jointsOf = [&](const Part &part) {
+			return size_t(part.Row.SkinFirst) + part.Row.SkinCount > view.JointFrames.size()
+					   ? std::span<const core::CFrame>{}
+					   : view.JointFrames.subspan(part.Row.SkinFirst, part.Row.SkinCount);
 		};
-		std::vector<Waiting> waiting;
-		for (const uint32_t index : RowParts) {
-			const Part &part = Parts[index];
-			if (part.Posed == NO_GEOMETRY ||
-				size_t(part.Row.SkinFirst) + part.Row.SkinCount > view.JointFrames.size())
-				continue;
-			const auto joints = view.JointFrames.subspan(part.Row.SkinFirst, part.Row.SkinCount);
-			// Never zero, which is a part not posed yet.
-			const uint64_t hash = HashBytes(joints.data(), joints.size_bytes()) | 1;
-			if (hash != part.PoseHash) waiting.push_back({part.LastPosed, index, hash});
+		const auto entryOf = [&](const Part &part) -> const MeshEntry & {
+			return state.Meshes.Resolve(part.Made->Mesh, part.Made->Owner);
+		};
+		for (const uint32_t index : PosedParts) {
+			HeldMesh &worn = *Parts[index].Wears;
+			if (worn.ReachesOf == worn.Revision) continue;
+			worn.Reaches = ReachOfJoints(state.Meshes.HostVerticesOf(entryOf(Parts[index])));
+			worn.ReachesOf = worn.Revision;
 		}
-		// Longest since its last pose first, so a crowd past the budget takes turns.
-		std::stable_sort(waiting.begin(), waiting.end(), [](const Waiting &a, const Waiting &b) {
-			return a.LastPosed < b.LastPosed;
-		});
+		// Without an eye any change counts, and without a budget nothing is put off.
+		const bool exact = Eyes.empty() || budget == std::numeric_limits<uint64_t>::max();
+		parallel::Jobs::For(
+			PosedParts.size(),
+			32,
+			[&](size_t begin, size_t end) {
+				// No eye shows what is nearer to it than this.
+				constexpr float NEAREST = 0.1f;
+				for (size_t index = begin; index < end; ++index) {
+					const Part &part = Parts[PosedParts[index]];
+					PoseWait &wait = PoseWaits[index];
+					wait = {0.0f, 0.0f, part.Made->Triangles, part.LastPosed, part.PoseDue};
+					const auto joints = jointsOf(part);
+					if (joints.empty() ||
+						(joints.size() == part.PosedWith.size() &&
+						 std::memcmp(joints.data(), part.PosedWith.data(), joints.size_bytes()) == 0))
+						continue;
+					if (exact) {
+						wait.Pixels = std::numeric_limits<float>::infinity();
+						continue;
+					}
+					const Band &band = Bands[PosedParts[index]];
+					wait.Nearness = 1.0f / ReachOf(band, NEAREST);
+					if (part.LastPosed == 0)
+						// It stands as it was modelled, which may be wrong by all of it.
+						wait.Pixels = std::max(band.Radius * wait.Nearness, pose_error::SEEN * 2.0f);
+					else {
+						const glm::vec3 scale = glm::abs(part.Scale);
+						wait.Pixels = PoseShift(part.Wears->Reaches, part.PosedWith, joints) *
+									  std::max({scale.x, scale.y, scale.z}) * wait.Nearness;
+					}
+				}
+			},
+			128
+		);
+		const std::span<const uint32_t> taken = Turns.Take(PoseWaits, Count, budget);
+		for (size_t index = 0; index < PosedParts.size(); ++index)
+			Parts[PosedParts[index]].PoseDue = PoseWaits[index].Due;
+		struct Pose {
+			uint32_t Part;
+			std::span<const assets::MeshVertex> Vertices;
+			std::vector<glm::vec3> Positions, Normals;
+		};
+		std::vector<Pose> poses;
+		poses.reserve(taken.size());
 		uint64_t spent = 0;
-		size_t done = 0;
-		std::vector<glm::vec3> positions, normals;
-		for (; done < waiting.size(); ++done) {
-			Part &part = Parts[waiting[done].Part];
-			const MeshEntry &entry = state.Meshes.Resolve(part.Made->Mesh, part.Made->Owner);
-			const uint64_t triangles = entry.Whole.IndexCount / 3;
-			if (spent > 0 && spent + triangles > budget) break;
-			spent += std::max<uint64_t>(triangles, 1);
-			SkinMesh(
-				state.Meshes.HostVerticesOf(entry),
-				view.JointFrames.subspan(part.Row.SkinFirst, part.Row.SkinCount),
-				positions,
-				normals
-			);
-			Geometry.Pose(part.Posed, std::move(positions), std::move(normals));
-			part.PoseHash = waiting[done].Hash;
-			part.LastPosed = Count;
+		for (const uint32_t index : taken) {
+			const uint32_t part = PosedParts[index];
+			poses.push_back({part, state.Meshes.HostVerticesOf(entryOf(Parts[part])), {}, {}});
+			spent += PoseWaits[index].Triangles;
 		}
-		PosesWaiting = uint32_t(waiting.size() - done);
+		parallel::Jobs::For(
+			poses.size(),
+			1,
+			[&](size_t begin, size_t end) {
+				for (Pose &pose : std::span(poses).subspan(begin, end - begin))
+					SkinMesh(pose.Vertices, jointsOf(Parts[pose.Part]), pose.Positions, pose.Normals);
+			},
+			// Fewer are done before another thread has woken.
+			spent < 2048 ? std::numeric_limits<size_t>::max() : 2
+		);
+		for (Pose &pose : poses) {
+			Part &part = Parts[pose.Part];
+			Geometry.Pose(part.Posed, std::move(pose.Positions), std::move(pose.Normals));
+			const auto joints = jointsOf(part);
+			part.PosedWith.assign(joints.begin(), joints.end());
+			part.LastPosed = Count;
+			part.PoseDue = 0;
+		}
+		Done.Poses += poses.size();
 	}
 
 	std::shared_ptr<const std::vector<RayScene::Identity>> RayScene::Identities() {
@@ -1360,6 +1439,7 @@ namespace engine::render {
 
 	bool RayScene::GatherEmitters() {
 		if (EmitterSignature() == EmittersOf) return false;
+		ENGINE_PROFILE_CAT("ray scene emitters", core::ProfileCategory::Render);
 		++Done.Emitters;
 
 		// Emissive triangles by the material row they wear, taken row by row while
@@ -1535,33 +1615,45 @@ namespace engine::render {
 		rows(MeshNodes, Geometry.MeshNodes(), changes.MeshNodes);
 		rows(Triangles, Geometry.Triangles(), changes.Triangles);
 		rows(Corners, Geometry.Corners(), changes.Triangles, 3);
-		const GeometryRange everything{0, std::numeric_limits<uint32_t>::max()};
-		const std::span<const GeometryRange> all(&everything, 1), none;
-		std::vector<RayMaterial> worn;
 		if (MaterialsDirty) {
 			++Done.Materials;
-			worn = Materials;
-			for (RayMaterial &material : worn) {
+			SentMaterials.Begin(Materials.size());
+			for (uint32_t index = 0; index < Materials.size(); ++index) {
+				RayMaterial material = Materials[index];
 				for (int32_t *map : {&material.Colour, &material.EmissiveMap})
 					*map = Colours.MapOf(*map);
 				for (int32_t *map :
 					 {&material.Normal, &material.Roughness, &material.Metalness, &material.Packed})
 					*map = Data.MapOf(*map);
+				SentMaterials.Put(index, material);
 			}
+			rows(MaterialRows, SentMaterials.Rows(), SentMaterials.Changed());
 		}
-		rows(MaterialRows, worn, MaterialsDirty ? all : none);
-		std::vector<RayEmitter> lights(Lights.size() * 3 + Emitters.size());
 		if (LightsDirty) {
-			static_assert(sizeof(RayLight) == sizeof(RayEmitter) * 3);
-			if (!Lights.empty())
-				std::memcpy(
-					static_cast<void *>(lights.data()), Lights.data(), Lights.size() * sizeof(RayLight)
-				);
-			std::copy(Emitters.begin(), Emitters.end(), lights.begin() + ptrdiff_t(Lights.size() * 3));
+			// A light takes the room of three emitters, which come after the lights.
+			using LightParts = std::array<RayEmitter, 3>;
+			static_assert(sizeof(RayLight) == sizeof(LightParts));
+			const uint32_t before = uint32_t(Lights.size() * 3);
+			SentLights.Begin(before + Emitters.size());
+			for (uint32_t light = 0; light < Lights.size(); ++light) {
+				const LightParts parts = std::bit_cast<LightParts>(Lights[light]);
+				for (uint32_t part = 0; part < 3; ++part)
+					SentLights.Put(light * 3 + part, parts[part]);
+			}
+			for (uint32_t emitter = 0; emitter < Emitters.size(); ++emitter)
+				SentLights.Put(before + emitter, Emitters[emitter]);
+			rows(LightRows, SentLights.Rows(), SentLights.Changed());
 		}
-		rows(LightRows, lights, LightsDirty ? all : none);
 		if (!sound) return refused();
 		MaterialsDirty = LightsDirty = false;
+		const auto dropStaging = [&] {
+			if (Staging != nullptr) gpu::ReleaseTransferBuffer(state.Device, std::exchange(Staging, nullptr));
+			StagingBytes = 0;
+		};
+		if (Large && Count - LargeAt > STAGING_REST) {
+			Large = false;
+			if (StagingBytes > STAGING_BYTES) dropStaging();
+		}
 		if (sends.empty() && growths.empty()) {
 			Refused = false;
 			return true;
@@ -1570,15 +1662,28 @@ namespace engine::render {
 		size_t total = 0;
 		for (const Send &part : sends)
 			total += part.Size;
-		// A buffer of its own for the few that are large, so that none of that stays.
-		const bool own = total > STAGING_BYTES;
+		Done.Bytes += total;
+		// One that is large for once has a buffer of its own, so that none of that stays. A second
+		// one soon after it says that something large moves every frame.
+		const bool large = total > STAGING_BYTES;
+		const bool own = large && total > StagingBytes && (total > MOST_STAGING_BYTES || !Large);
+		LargeAt = large ? Count : LargeAt;
+		Large = Large || large;
+		if (!own && total > StagingBytes) dropStaging();
 		SDL_GPUTransferBuffer *transfer = own ? nullptr : Staging;
 		if (transfer == nullptr && total <= std::numeric_limits<uint32_t>::max()) {
 			SDL_GPUTransferBufferCreateInfo info{};
 			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-			info.size = own ? uint32_t(total) : STAGING_BYTES;
+			info.size =
+				own ? uint32_t(total)
+					: std::max(
+						  STAGING_BYTES, uint32_t(std::min<size_t>(total + total / 4, MOST_STAGING_BYTES))
+					  );
 			transfer = gpu::CreateTransferBuffer(state.Device, &info);
-			if (!own) Staging = transfer;
+			if (!own && transfer != nullptr) {
+				Staging = transfer;
+				StagingBytes = info.size;
+			}
 		}
 		auto *mapped = transfer
 						   ? static_cast<std::byte *>(SDL_MapGPUTransferBuffer(state.Device, transfer, !own))
@@ -1587,9 +1692,17 @@ namespace engine::render {
 			if (own && transfer != nullptr) gpu::ReleaseTransferBuffer(state.Device, transfer);
 			return refused();
 		}
+		// Several threads copy a large part: this memory takes longer to write than to read.
 		uint32_t at = 0;
 		for (const Send &part : sends) {
-			std::memcpy(mapped + at, part.Bytes, part.Size);
+			parallel::Jobs::For(
+				part.Size,
+				COPY_BYTES,
+				[&](size_t begin, size_t end) {
+					std::memcpy(mapped + at + begin, part.Bytes + begin, end - begin);
+				},
+				COPY_BYTES * 4
+			);
 			at += part.Size;
 		}
 		SDL_UnmapGPUTransferBuffer(state.Device, transfer);
@@ -1631,6 +1744,7 @@ namespace engine::render {
 			*buffer = {};
 		}
 		if (Staging != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Staging, nullptr));
+		StagingBytes = 0;
 		Colours.Release(device);
 		Data.Release(device);
 	}

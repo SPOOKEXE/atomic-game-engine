@@ -100,6 +100,7 @@ TEST_CASE("inserted water carries its rows and stands in the world", "[scene][wa
 		  "scene.WaterCells",
 		  "scene.WaterSource",
 		  "scene.WaterTile",
+		  "scene.WaterShore",
 		  "scene.Buoyancy"}) {
 		INFO(name);
 		CHECK(ecs::Components::Find(core::Name(name)).IsValid());
@@ -152,7 +153,9 @@ TEST_CASE("water from a file or another machine keeps to what a script may write
 		);
 		CheckFields<WaterAppearance>(
 			WaterBodyClass(),
-			{{"Turbidity", &WaterAppearance::Turbidity}, {"WetShore", &WaterAppearance::WetShore}},
+			{{"Turbidity", &WaterAppearance::Turbidity},
+			 {"WetShore", &WaterAppearance::WetShore},
+			 {"Spray", &WaterAppearance::Spray}},
 			sent
 		);
 		CheckFields<WaterPoint>(

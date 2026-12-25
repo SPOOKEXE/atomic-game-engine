@@ -28,8 +28,8 @@
 #define GROUND_PIXELS 96.0
 // Larger sizes there are.
 #define GROUND_SIZES 5.0
-// What a larger copy keeps of its contrast, and how many pixels wide it is blurred on level
-// ground. All of it, and sharp, would show leaves as long as houses. A slope stays sharp: rock looks
+// What a larger copy keeps of its contrast on level ground, and how many pixels wide it is blurred
+// there. All of it, and sharp, would show leaves as long as houses. A slope keeps all: rock looks
 // alike at any size.
 #define GROUND_WIDE_CONTRAST 0.6
 #define GROUND_WIDE_BLUR 4.0
@@ -135,8 +135,10 @@ void GroundReadWide(
 	scale *= own ? 1.0 : blur;
 	GroundRead(slice, turns, place, placeX * scale, placeY * scale, colour, relief);
 	if (own) return;
-	colour = mix(textureLod(GROUND_COLOURS, vec3(0.5, 0.5, slice), 100.0), colour, GROUND_WIDE_CONTRAST);
-	relief = mix(textureLod(GROUND_RELIEFS, vec3(0.5, 0.5, slice), 100.0) * vec4(0.0, 0.0, 1.0, 1.0), relief, GROUND_WIDE_CONTRAST);
+	float kept = mix(1.0, GROUND_WIDE_CONTRAST, (blur - 1.0) / (GROUND_WIDE_BLUR - 1.0));
+	if (kept >= 1.0) return;
+	colour = mix(textureLod(GROUND_COLOURS, vec3(0.5, 0.5, slice), 100.0), colour, kept);
+	relief = mix(textureLod(GROUND_RELIEFS, vec3(0.5, 0.5, slice), 100.0) * vec4(0.0, 0.0, 1.0, 1.0), relief, kept);
 }
 
 // One material on one side, at the size that suits how far off it is.
@@ -151,6 +153,10 @@ void GroundSide(
 	if (over <= 0.0) return;
 	vec4 widerColour, widerRelief;
 	GroundReadWide(slice, turns, place, wraps, placeX, placeY, low + 1.0, blur, widerColour, widerRelief);
+	// Halfway between two sizes the one that stands higher shows, or both would blur. At a whole
+	// size the finer one was not read.
+	if (over < 1.0)
+		over = clamp(over + (widerColour.a - colour.a) * 6.0 * over * (1.0 - over), 0.0, 1.0);
 	colour = over < 1.0 ? mix(colour, widerColour, over) : widerColour;
 	relief = over < 1.0 ? mix(relief, widerRelief, over) : widerRelief;
 }

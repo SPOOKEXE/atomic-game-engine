@@ -37,9 +37,11 @@ struct WaterView {
 	vec4 Fog;
 	// z wakes, the rest unused. A body has the wind over it.
 	vec4 Wind;
+	// Where rivers become paint on the ground, `TerrainDevice::RiverSwitch`.
+	vec4 Paint;
 };
 
-// Still water one end of a river runs into, `render::WaterJoin`.
+// Water one end of a river runs into, `render::WaterJoin`. A larger river is a rectangle.
 struct WaterJoin {
 	// xy its middle over X and Z, zw half its size.
 	vec4 Place;
@@ -47,6 +49,15 @@ struct WaterJoin {
 	vec4 Axes;
 	// x its kind, y the height of its surface at rest, z 1 where there is one.
 	vec4 Shape;
+};
+
+// The map of a shore, `render::WaterShoreRow`.
+struct WaterShoreRow {
+	// xy the low corner over X and Z, z metres a cell, w how far the map took over from
+	// the one before it, 0 to 1.
+	vec4 Box;
+	// xy cells, z headings of the map and w of the one before it. None is the open sea.
+	vec4 Maps;
 };
 
 struct WaterBodyRow {
@@ -71,12 +82,15 @@ struct WaterBodyRow {
 	vec4 Foam;
 	// x refraction, y roughness, z ripples, w metres of wet shore.
 	vec4 Look;
-	// x sections or cells along X, y cells along Z, z metres a cell, w first row.
+	// x cells along X, y cells along Z, z metres a cell, w first row. A river: x sections,
+	// y quads along each stretch between two sections, z quads across.
 	vec4 Rows;
-	// xy the wind over it along X and Z in metres a second, zw unused.
+	// xy the wind over it along X and Z in metres a second, z metres its waves wash up a
+	// shore, w 1 where the ground is painted with it from afar, as `RiverSwitch` says.
 	vec4 Wind;
 	// A river's first end and its last.
 	WaterJoin Joins[2];
+	WaterShoreRow Shore;
 };
 
 struct WaterWaveRow {
@@ -100,6 +114,10 @@ struct WaterSection {
 	vec4 Right;
 	// xyz the way it runs, w white water.
 	vec4 Along;
+	// x metres along the river, y metres below the lip of the fall it is part of or comes
+	// from, z foam brought down from there, w metres the middle of the water stands below
+	// `Centre`, and less toward the banks as the depth is.
+	vec4 Way;
 };
 
 vec2 WaterToWorld(WaterBodyRow body, vec2 local) {
@@ -127,8 +145,8 @@ float WaterEdge(WaterBodyRow body, vec2 local) {
 	return WaterEdgeOf(int(body.Extent.w), body.Extent.xy, local);
 }
 
-// Metres from a place to the edge of the still water a river runs into,
-// negative outside.
+// Metres from a place to the edge of the water a river runs into, negative
+// outside.
 float WaterJoinEdge(WaterJoin join, vec2 place) {
 	vec2 offset = place - join.Place.xy;
 	vec2 local = vec2(dot(offset, join.Axes.xy), dot(offset, join.Axes.zw));
@@ -140,8 +158,8 @@ float WaterJoinLevel(WaterJoin join, float surface) {
 	return 1.0 - smoothstep(0.1, 0.5, abs(surface - join.Shape.y));
 }
 
-// 1 on a river within `reach` metres of the still water it runs into, or inside
-// it, 0 elsewhere.
+// 1 on a river within `reach` metres of the water it runs into, or inside it, 0
+// elsewhere.
 float WaterNearJoin(WaterBodyRow body, vec3 rest, float reach) {
 	float near = 0.0;
 	for (int end = 0; end < 2; end++) {
@@ -152,8 +170,8 @@ float WaterNearJoin(WaterBodyRow body, vec3 rest, float reach) {
 	return near;
 }
 
-// How far a river has gone over to the still water it runs into: 0 outside that
-// shore or well above its surface, 1 a little way in. `middle` is 0 at the
+// How far a river has gone over to the water it runs into: 0 outside that shore
+// or well above its surface, 1 a little way in and by the middle of a stream. `middle` is 0 at the
 // river's banks, which give way as soon as they are inside the shore.
 float WaterJoined(WaterBodyRow body, vec3 rest, float middle) {
 	float joined = 0.0;
@@ -164,7 +182,8 @@ float WaterJoined(WaterBodyRow body, vec3 rest, float middle) {
 		// one, and the bed would show between them if this gave way at once.
 		float inside = WaterJoinEdge(join, rest.xz) - 0.25;
 		float bank = smoothstep(0.0, 0.6, inside) * (1.0 - smoothstep(0.0, 0.7, middle));
-		joined = max(joined, WaterJoinLevel(join, rest.y) * max(smoothstep(0.0, 4.0, inside), bank));
+		float over = clamp(0.7 * min(join.Place.z, join.Place.w) - 0.25, 0.1, 4.0);
+		joined = max(joined, WaterJoinLevel(join, rest.y) * max(smoothstep(0.0, over, inside), bank));
 	}
 	return joined;
 }

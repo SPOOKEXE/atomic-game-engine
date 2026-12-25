@@ -23,8 +23,7 @@ namespace engine::render {
 			return false;
 		auto &images = Prepared.Pbr->BloomImages;
 		for (Impl::NamedTexture &image : images)
-			if (!State->EnsureLightImage(image, (target.Width + 1) / 2, (target.Height + 1) / 2))
-				return false;
+			if (!State->EnsureNodeImage(image, (target.Width + 1) / 2, (target.Height + 1) / 2)) return false;
 
 		// The shader's steps, in its order.
 		enum class Step { Gather, Halve, Across, Down, Enlarge };

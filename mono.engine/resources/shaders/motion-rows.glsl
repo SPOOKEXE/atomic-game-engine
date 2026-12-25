@@ -1,9 +1,11 @@
 // Where the rows that moved were last frame, for the `velocity` node's vertex
 // stages. Packed by `RowMotion::End` in TemporalViews.cpp.
 //
-// Words: the first resident slot the table covers, how many it covers, the word
-// the rows start at and the word last frame's joints start at; then one row
-// index a slot, ~0 for a row that stood still; then twelve words a row.
+// Words: for each of two tables the first slot it covers, how many it covers and
+// the word it starts at; the word the rows start at and the word last frame's
+// joints start at. Then the tables, one row index a slot, ~0 for a row that stood
+// still; then twelve words a row. The first table is by resident slot and the
+// second by row of the level plan, and `motion.Table` says which a draw's slots are.
 
 layout(set = 0, binding = 6, std430) readonly buffer MotionRows {
 	uint words[];
@@ -41,19 +43,32 @@ vec4 MotionQuaternion(uint word) {
 	));
 }
 
+layout(set = 1, binding = 0) uniform Motion {
+	// What the depth was drawn with, jitter and all.
+	mat4 Drawn;
+	// This frame's camera and the last one's, neither jittered.
+	mat4 Current;
+	mat4 Previous;
+	// x: the word the header of this draw's table starts at, a `MotionTable`.
+	uvec4 Table;
+} motion;
+
+// @param slot A slot of the table `motion.Table` names.
 // @return False for a row that has not moved.
 bool LoadPreviousRow(uint slot, out PreviousRow previous) {
-	uint entry = slot - motionRows.words[0];
-	if (slot < motionRows.words[0] || entry >= motionRows.words[1]) return false;
-	uint row = motionRows.words[4u + entry];
+	uint table = motion.Table.x;
+	uint first = motionRows.words[table];
+	uint entry = slot - first;
+	if (slot < first || entry >= motionRows.words[table + 1u]) return false;
+	uint row = motionRows.words[motionRows.words[table + 2u] + entry];
 	if (row == 0xFFFFFFFFu) return false;
-	uint at = motionRows.words[2] + row * 12u;
+	uint at = motionRows.words[6] + row * 12u;
 	previous.Position = MotionVector(at);
 	previous.Joints = motionRows.words[at + 3u];
 	previous.Scale = MotionVector(at + 4u);
 	previous.Deformed = motionRows.words[at + 7u];
 	previous.Rotation = MotionQuaternion(at + 8u);
-	if (previous.Joints != 0xFFFFFFFFu) previous.Joints += motionRows.words[3];
+	if (previous.Joints != 0xFFFFFFFFu) previous.Joints += motionRows.words[7];
 	return true;
 }
 
@@ -80,11 +95,3 @@ bool PreviousDeformedVertex(PreviousRow previous, uint vertex, inout vec3 positi
 	position = uintBitsToFloat(previousDeformedRows.rows[record.x + local * 6u].xyz);
 	return true;
 }
-
-layout(set = 1, binding = 0) uniform Motion {
-	// What the depth was drawn with, jitter and all.
-	mat4 Drawn;
-	// This frame's camera and the last one's, neither jittered.
-	mat4 Current;
-	mat4 Previous;
-} motion;

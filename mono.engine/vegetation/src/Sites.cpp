@@ -12,6 +12,8 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <utility>
 
 namespace engine::vegetation {
 
@@ -28,12 +30,82 @@ namespace engine::vegetation {
 		// The most heights of generated ground kept while one chunk is gathered.
 		constexpr double MAXIMUM_CORNERS = 1 << 18;
 
+		// How hollow generated ground lies, worked out at the corners of a wide grid of the
+		// world and even between them. Neighbouring sites share the corners.
+		class Hollows {
+		  public:
+			explicit Hollows(const GeneratedGround &ground) {
+				if (ground.Smooth) {
+					Height = ground.Smooth->Height;
+					Seed = ground.Smooth->Seed;
+					Extent = ground.Smooth->VerticalExtent;
+				} else if (scene::GeneratesGround(ground.Recipe)) {
+					Height = scene::FindTerrainGenerator(ground.Recipe.Generator);
+					Seed = ground.Recipe.Seed;
+					Extent = ground.Recipe.VerticalExtent;
+				}
+			}
+			float At(double x, double z) {
+				if (Height == nullptr) return 0.0f;
+				const auto column = static_cast<int64_t>(std::floor(x / REACH));
+				const auto row = static_cast<int64_t>(std::floor(z / REACH));
+				// Sites come row by row, so most lie in the square of the one before.
+				if (!Known || column != Column || row != Row) {
+					Known = true;
+					Column = column;
+					Row = row;
+					Corners = {
+						Corner(column, row),
+						Corner(column + 1, row),
+						Corner(column, row + 1),
+						Corner(column + 1, row + 1)
+					};
+				}
+				const auto u = static_cast<float>(x / REACH - static_cast<double>(column));
+				const auto v = static_cast<float>(z / REACH - static_cast<double>(row));
+				const float hollow = (Corners[0] * (1.0f - u) + Corners[1] * u) * (1.0f - v) +
+									 (Corners[2] * (1.0f - u) + Corners[3] * u) * v;
+				return std::clamp(hollow, -1.0f, 1.0f);
+			}
+
+		  private:
+			// Metres to the ground a place is compared with: about half the width of a gully.
+			static constexpr double REACH = 32.0;
+			// The rise over `REACH` on every side that makes a gully a deep one.
+			static constexpr float DEEP = 0.25f;
+
+			float Corner(int64_t x, int64_t z) {
+				const float around =
+					(Rise(x - 1, z) + Rise(x + 1, z) + Rise(x, z - 1) + Rise(x, z + 1)) * 0.25f;
+				return (around - Rise(x, z)) / (static_cast<float>(REACH) * DEEP);
+			}
+			float Rise(int64_t x, int64_t z) {
+				const auto [held, added] = Rises.try_emplace(std::pair{x, z}, 0.0f);
+				if (added) {
+					const float value =
+						Height(Seed, static_cast<double>(x) * REACH, static_cast<double>(z) * REACH);
+					held->second = std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) * Extent : 0.0f;
+				}
+				return held->second;
+			}
+
+			scene::TerrainHeightFunction Height = nullptr;
+			uint64_t Seed = 0;
+			float Extent = 0.0f;
+			// The square of the last place asked, and the heights worked out so far.
+			bool Known = false;
+			int64_t Column = 0;
+			int64_t Row = 0;
+			std::array<float, 4> Corners{};
+			std::map<std::pair<int64_t, int64_t>, float> Rises;
+		};
+
 		// The generated ground: heights at the corners a chunk samples, and the same
 		// two triangles between them, so roots meet the drawn surface.
 		class Ground {
 		  public:
 			Ground(const GeneratedGround &ground, const world::WorldPoint &zero)
-				: Recipe(ground.Recipe), Smooth(ground.Smooth), Zero(zero) {
+				: Recipe(ground.Recipe), Smooth(ground.Smooth), Around(ground), Zero(zero) {
 				if (Smooth) return;
 				Height =
 					scene::GeneratesGround(Recipe) ? scene::FindTerrainGenerator(Recipe.Generator) : nullptr;
@@ -65,11 +137,13 @@ namespace engine::vegetation {
 			}
 			// Puts a site on the ground at a place of the world, or says there is none.
 			bool At(double x, double z, PlantSite &site) {
+				site.Hollow = Around.At(x, z);
 				if (Smooth) {
 					scene::TerrainFooting footing;
 					if (!scene::TerrainFootingAt(*Smooth, x, z, footing)) return false;
 					Set(site, x, footing.Height, z);
 					site.Normal = footing.Normal;
+					site.Water = WaterBeside(*Smooth, x, z);
 					return true;
 				}
 				const double column = std::floor(x / Step);
@@ -119,6 +193,7 @@ namespace engine::vegetation {
 
 			scene::Terrain Recipe;
 			std::optional<scene::TerrainSnapshot> Smooth;
+			Hollows Around;
 			world::WorldPoint Zero;
 			scene::TerrainHeightFunction Height = nullptr;
 			double Step = 1.0;
@@ -228,9 +303,24 @@ namespace engine::vegetation {
 		return Smooth ? Combine(Smooth->Recipe, 1) : scene::TerrainRecipeSignature(Recipe);
 	}
 
+	float WaterBeside(const scene::TerrainSnapshot &ground, double x, double z) {
+		// Metres the water counts for less with each metre from its edge. So a bank a
+		// hand above a stream is wet beside it and dry ground some steps away, before the
+		// water is out of the network's sight.
+		constexpr float DRYING = 0.2f;
+		scene::RiverShore shore;
+		if (ground.Rivers == nullptr || !ground.Rivers->ShoreAt(x, z, shore)) return NO_WATER;
+		return shore.Surface - std::max(shore.Away, 0.0f) * DRYING;
+	}
+
+	float HollowAt(const GeneratedGround &ground, double x, double z) {
+		return Hollows(ground).At(x, z);
+	}
+
 	GeneratedGround GroundOf(ecs::Store &store) {
 		GeneratedGround ground{scene::TerrainSettings(store), {}};
-		if (scene::HasSmoothTerrain(store)) ground.Smooth = scene::TerrainSnapshotOf(store);
+		if (scene::HasSmoothTerrain(store))
+			ground.Smooth = scene::TerrainSnapshotOf(store, scene::TerrainWait::Never);
 		return ground;
 	}
 

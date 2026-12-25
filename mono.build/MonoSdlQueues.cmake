@@ -11,6 +11,7 @@ function(mono_prepare_sdl_queues root output revision_output)
 		"${root}/mono.vendor/patches/sdl/vulkan-texture-cancellation.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-defrag-source-layout.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
+		"${root}/mono.vendor/patches/sdl/vulkan-fence-release.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch")
 	if(MONO_SDL_VULKAN_QUEUES)
 		list(APPEND patches "${root}/mono.vendor/patches/sdl/vulkan-queues.patch")
@@ -24,6 +25,12 @@ function(mono_prepare_sdl_queues root output revision_output)
 		endif()
 	endforeach()
 	unset(patch)
+	# One that lies in the folder and is not named above would do nothing, unseen.
+	file(GLOB present "${root}/mono.vendor/patches/sdl/*.patch")
+	list(REMOVE_ITEM present ${patches} "${root}/mono.vendor/patches/sdl/vulkan-queues.patch")
+	if(present)
+		message(FATAL_ERROR "SDL patches that no build applies, add them to MonoSdlQueues.cmake: ${present}")
+	endif()
 
 	# Repository-local Git environment from hooks must not redirect these reads.
 	execute_process(

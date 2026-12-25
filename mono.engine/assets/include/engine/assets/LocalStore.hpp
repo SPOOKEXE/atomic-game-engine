@@ -71,6 +71,12 @@ namespace engine::assets {
 	// @return The four paths under it.
 	LocalPaths LocalPathsUnder(const std::filesystem::path &root);
 
+	// Where the programs put the frame reports F1 saves, `profiles` beside the
+	// store. Not created here.
+	//
+	// @since v0.28
+	std::filesystem::path ProfileDirectory();
+
 	// Creates the folders if they are not there.
 	//
 	// Idempotent. Creating an existing store is not an error, which is what lets

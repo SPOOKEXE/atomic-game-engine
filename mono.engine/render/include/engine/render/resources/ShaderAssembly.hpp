@@ -33,6 +33,9 @@
 //   engine/wrinkle   folds shaded from a Tension channel (`WrinkleHeight`,
 //                    `WrinkleNormal`, `TensionAxis`, `TensionDebugColour`)
 //
+// Whatever way the engine stores depth, a script's `gl_FragCoord.z` and `gl_FragDepth` are
+// 0 at the near plane and 1 at the far one.
+//
 // Text in, text out: nothing here touches a device or a store.
 //
 // @tier L12 · client

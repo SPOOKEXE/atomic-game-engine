@@ -1966,8 +1966,10 @@
 				{"kind":"property","name":"Shape","type":"Enum.WaterShape","writable":true,"valueType":"Enum.WaterShape","storage":"field"},
 				{"kind":"property","name":"ShoreFade","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"ShoreFoamDepth","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"ShoreWaves","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"property","name":"Size","type":"Vector3","writable":true,"valueType":"Vector3","storage":"field"},
 				{"kind":"property","name":"Soak","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"Spray","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Turbidity","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"WaveCount","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"WaveDirection","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -2430,6 +2432,7 @@
 				{"kind":"property","name":"Brightness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Color","type":"ColorSequence","writable":true,"valueType":"ColorSequence","storage":"field"},
 				{"kind":"property","name":"ContentShader","type":"string","writable":true,"valueType":"Name","storage":"structural"},
+				{"kind":"property","name":"DepthFade","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Drag","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Effect","type":"Enum.SurfaceEffect","writable":true,"valueType":"Enum.SurfaceEffect","storage":"structural"},
 				{"kind":"property","name":"EmissionDirection","type":"Enum.NormalId","writable":true,"valueType":"Enum.NormalId","storage":"field"},
@@ -3663,6 +3666,7 @@
 				{"kind":"property","name":"DetailScale","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"DryColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
+				{"kind":"property","name":"FarDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Fertility","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"FertilityVariation","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"GroundDistance","type":"number","writable":true,"valueType":"float","storage":"field"},
@@ -4061,6 +4065,7 @@
 				{"kind":"property","name":"Enabled","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"method","name":"FillBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"number?"},{"name":"blend","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"FillBlock","parameters":[{"name":"centre","type":"Vector3"},{"name":"size","type":"Vector3"},{"name":"layer","type":"number?"},{"name":"blend","type":"number?"}],"returns":"boolean"},
+				{"kind":"method","name":"FillHeights","parameters":[{"name":"corner","type":"Vector3"},{"name":"spacing","type":"number"},{"name":"columns","type":"number"},{"name":"heights","type":"buffer"},{"name":"layer","type":"number?"},{"name":"blend","type":"number?"}],"returns":"boolean"},
 				{"kind":"method","name":"FindGround","parameters":[{"name":"origin","type":"Vector3"},{"name":"direction","type":"Vector3"}],"returns":"Vector3?"},
 				{"kind":"method","name":"FlattenBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number?"}],"returns":"boolean"},
 				{"kind":"property","name":"Generator","type":"string","writable":true,"valueType":"Name","storage":"field"},
@@ -4068,6 +4073,7 @@
 				{"kind":"property","name":"Horizon","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaskCellSize","type":"number","writable":true,"valueType":"float","storage":"structural"},
 				{"kind":"method","name":"PaintBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"layer","type":"number?"}],"returns":"boolean"},
+				{"kind":"property","name":"RiverCatchment","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Seed","type":"number","writable":true,"valueType":"int64","storage":"field"},
 				{"kind":"property","name":"Smooth","type":"boolean","writable":true,"valueType":"bool","storage":"field"},
 				{"kind":"method","name":"SmoothBall","parameters":[{"name":"centre","type":"Vector3"},{"name":"radius","type":"number"},{"name":"strength","type":"number?"}],"returns":"boolean"},
@@ -4250,6 +4256,7 @@
 				{"kind":"property","name":"MaximumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MinimumSlope","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"NearWater","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"SlopeBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"TileSize","type":"number","writable":true,"valueType":"float","storage":"field"}
@@ -7418,7 +7425,8 @@
 				{"name":"Rectangle","value":1},
 				{"name":"Ellipse","value":2},
 				{"name":"River","value":3},
-				{"name":"Simulated","value":4}
+				{"name":"Simulated","value":4},
+				{"name":"Terrain","value":5}
 			]
 		},
 		{
@@ -9937,6 +9945,7 @@
 				{"name":"MeshBytes","type":"number"},
 				{"name":"PlaceMilliseconds","type":"number"},
 				{"name":"PlantBytes","type":"number"},
+				{"name":"Tiles","type":"number"},
 				{"name":"Trees","type":"number"},
 				{"name":"Triangles","type":"number"},
 				{"name":"Trunks","type":"number"},

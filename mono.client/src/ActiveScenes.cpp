@@ -2,11 +2,13 @@
 
 #include <engine/ecs/Store.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 
 #include <algorithm>
 #include <client/ActiveScenes.hpp>
 #include <client/Compositor.hpp>
+#include <optional>
 #include <string>
 
 namespace client {
@@ -38,6 +40,9 @@ namespace client {
 			const auto *lens = store.Get<engine::scene::Camera>(active->Entity);
 			if (placement == nullptr || lens == nullptr) return false;
 
+			// The rows of a frozen world are the tick's, so all beside them is too.
+			std::optional<engine::scene::PictureAtTick> still;
+			if (frozen) still.emplace(store);
 			if (sink != nullptr)
 				engine::render::CollectWorldView(store, scene.Name, *scene.Frame, *sink);
 			else

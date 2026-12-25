@@ -6,7 +6,7 @@
 #include "impostor-look.glsl"
 #include "foliage-fade.glsl"
 #include "foliage-surface.glsl"
-#include "crown-shade.glsl"
+#include "impostor-crown.glsl"
 
 layout(location = 10) flat in vec3 inCrownScale;
 layout(location = 11) flat in vec4 inCrownShift;
@@ -23,11 +23,7 @@ void main() {
 	if (FoliageFaded(inFade)) discard;
 	ImpostorHit hit = LookIntoImpostor();
 	gl_FragDepth = ImpostorDepth(material.ViewProjection, ImpostorWorld(hit));
-	vec2 light = vec2(1.0);
-	if (inCrownShift.w > 0.0)
-		light = mix(vec2(1.0),
-			CrownLight(hit.Point * inCrownScale + inCrownShift.xyz, inCrownShrink, inCrownSun, inCrownShift.w),
-			hit.Traits.w);
+	vec2 light = ImpostorCrown(hit, inCrownScale, inCrownShift, inCrownShrink, inCrownSun);
 	WriteFoliage(
 		ImpostorSeen(hit.Colour * mix(vec3(1.0), inTint, hit.Traits.w), material.Surface.y),
 		hit.Normal,

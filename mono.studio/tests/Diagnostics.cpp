@@ -1382,6 +1382,56 @@ TEST_CASE("the sampler builds readings from finished frames", "[studio][diagnost
 		REQUIRE(sampler.Take(shown, dirty, fired));
 		CHECK(shown.FrameMilliseconds == Catch::Approx(9));
 	}
+	SECTION("the last ten frames give q50, q90 and max at any interval") {
+		controls.Interval = 0.0;
+		const std::pair<DiagnosticAggregation, float> wanted[]{
+			{DiagnosticAggregation::RecentMedian, 7},
+			{DiagnosticAggregation::RecentNinetieth, 11},
+			{DiagnosticAggregation::RecentMaximum, 12},
+		};
+		double now = 10.0;
+		for (const auto &[mode, milliseconds] : wanted) {
+			controls.Mode = mode;
+			sampler.Configure(controls);
+			for (int frame = 1; frame <= 12; frame++)
+				add(now += 1.0, static_cast<float>(frame));
+			REQUIRE(sampler.Take(shown, dirty, fired));
+			CHECK(shown.PublishedFrames == 10);
+			CHECK(shown.FrameMilliseconds == milliseconds);
+			REQUIRE(shown.Spans.size() == 1);
+			CHECK(shown.Spans[0].Name == "work");
+			CHECK(shown.Spans[0].Milliseconds == milliseconds);
+			REQUIRE(shown.Counts.size() == 1);
+			CHECK(shown.Counts[0].Value == milliseconds);
+		}
+
+		// No more often than the panel can use.
+		add(now += studio::FrameGraphSampler::RECENT_INTERVAL / 2, 1);
+		CHECK_FALSE(sampler.Take(shown, dirty, fired));
+
+		// A pause keeps them, and starting again does not mix two runs.
+		controls.Active = false;
+		sampler.Configure(controls);
+		add(now += 1.0, 90);
+		REQUIRE(sampler.ReadRecent(engine::core::FrameStatistic::Raw, shown));
+		CHECK(shown.FrameMilliseconds == 1);
+		REQUIRE(sampler.ReadRecent(engine::core::FrameStatistic::Maximum, shown));
+		CHECK(shown.FrameMilliseconds == 12);
+		CHECK(sampler.CopyRecent().Frames() == 10);
+		sampler.Restart(true);
+		CHECK_FALSE(sampler.ReadRecent(engine::core::FrameStatistic::Raw, shown));
+	}
+	SECTION("a mode and the statistic it shows name each other") {
+		using engine::core::FrameStatistic;
+		for (const FrameStatistic statistic :
+			 {FrameStatistic::Raw,
+			  FrameStatistic::Median,
+			  FrameStatistic::Ninetieth,
+			  FrameStatistic::Maximum})
+			CHECK(studio::RecentStatisticOf(studio::ModeShowing(statistic)) == statistic);
+		CHECK(studio::RecentStatisticOf(DiagnosticAggregation::Average) == FrameStatistic::Raw);
+		CHECK(studio::RecentStatisticOf(DiagnosticAggregation::Maximum) == FrameStatistic::Raw);
+	}
 	SECTION("a frame that met a rule is shown alone and stops the sampling") {
 		sampler.Configure(controls);
 		sampler.Restart(false);

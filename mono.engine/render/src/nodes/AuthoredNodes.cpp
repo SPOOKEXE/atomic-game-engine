@@ -76,7 +76,8 @@ namespace engine::render {
 		) {
 			GraphPassUniforms uniforms;
 			uniforms.ViewProjection = matrices.ViewProjection;
-			uniforms.InverseViewProjection = ClipToWorld(matrices.ViewProjection);
+			// A plain inverse: a game's shader reads depth that is 0 at the near plane.
+			uniforms.InverseViewProjection = glm::mat4(glm::inverse(glm::dmat4(matrices.ViewProjection)));
 			uniforms.Target = glm::vec4{
 				static_cast<float>(width),
 				static_cast<float>(height),

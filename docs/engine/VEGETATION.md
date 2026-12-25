@@ -64,14 +64,18 @@ are (`ClimateScale`). Then the ground changes them:
   0.65, is that of real air. Raise it to give a small hill a tree line.
 - A slope that faces +Z, which is south, is warmer and drier. One that faces away
   is cooler and damper.
-- Steep ground loses soil and water.
-- Ground just above `WaterLevel` is wet. Nothing but water plants grows below it.
+- Steep ground loses soil and water. On generated ground a gully gathers what the
+  ribs beside it lose, so a mountain's trees stand in its gullies and leave bare rock
+  between. Digging does not change this.
+- Ground just above `WaterLevel` is wet. Nothing but water plants grows below it. The
+  same holds beside and in the rivers and ponds of a smooth terrain.
 
 Each species has a niche for temperature, moisture, fertility, slope, light and
 distance from water. A niche is four numbers: nothing grows outside the first and
 the last, and it grows best between the middle two. The place picks a species by
 how well it suits each one, how abundant each is, and a patch map that makes a
-species gather in groups.
+species gather in groups. `SizeVariation` says how much smaller or larger a plant may
+be: a tree by itself, ground cover mostly together with what grows around it.
 
 Trees are placed first, then shrubs, then ground cover. A plant too close to one
 placed before it gives way, and a crown shades what is under it, so ferns and moss
@@ -80,6 +84,33 @@ stand in a wood and grass in its clearings.
 `VegetationService:SampleClimate(layer, position, normal)` tells what a place is
 like, and `GetGroundColor` gives the colour its ground cover has. Use the second
 to tint the ground, so the grass does not end at its roots.
+
+## Trees to the horizon
+
+`ViewDistance` is for everything with a stem, and 400 metres is much for it. On
+generated ground `FarDistance` carries the trees alone further, up to 4096 metres. It
+starts at 0, which draws nothing more and costs nothing.
+
+```lua
+layer.ViewDistance = 300 -- shrubs, and the trunks one runs into
+layer.FarDistance = 4000 -- the trees of the canopy
+```
+
+```js
+layer.ViewDistance = 300;
+layer.FarDistance = 4000;
+```
+
+They are the same trees. One you see from three kilometres is the one you reach, with
+the same turn and tint, and nothing changes hands on the way. Trees are drawn as
+pictures of themselves once they are small, see [Foliage](FOLIAGE.md).
+
+- Only species whose `Stratum` is `Canopy` are drawn far off.
+- A layer with a `Mask` stays at its `ViewDistance`.
+- Small trees end first, so the wood thins out towards the end and has no edge. Behind
+  it a `TerrainLayer` with a `From` and a `CrownSize` goes on to the horizon, see
+  [Smooth terrain](SMOOTH_TERRAIN.md).
+- A clearing or a hole that is dug takes far trees too.
 
 ## Walking through it
 
@@ -190,12 +221,23 @@ kept to 56 metres from a viewer.
 ## Cost
 
 - A plant has at most 36000, 10000, 2600 and 640 triangles at its four levels.
+- The two coarsest levels of a tree or shrub have a few large leaves that lie flat on
+  the crown. Needles stay needles there: each spray is two long spikes. The fronds of
+  palms and ferns keep a few pointed leaflets. Crown leaves are lit as they grew, so the
+  crown shines against the sun as it does close by. A species with a `LeafWidth` under
+  0.45 or with three stems or more is lit by the way its leaves lie: its coarse levels
+  show less bark, and would be too bright. Where the third level takes over, oaks and
+  acacias get about a tenth brighter.
 - A plant is 32 bytes: every species has six individuals, and each plant is one of
   them, turned, scaled and tinted. The graphics device picks the plants in view and
   the level of each.
 - `GroundDistance` sets how far grass and flowers reach. They thin on the way, and
   this is the number to lower first. `DetailScale` moves the distances at which
   coarser levels take over.
+- `FarDistance` holds about 10,000 trees for each square kilometre of closed wood, 32
+  bytes each on the graphics device and twice that in memory.
+  On the `Island` demo's valley, with trees to 4 km at 2560x1440 on an RTX 4090, the
+  `foliage` pass takes about 3 ms, where without them it takes under 0.1 ms.
 - `CrownShade` darkens crowns as their own leaves would and takes the light of the sky
   from what is under them, 0 to 1, and starts at 0. A change is told to the plants that
   stand and grows nothing again. See [Foliage](FOLIAGE.md).
@@ -205,3 +247,23 @@ kept to 56 metres from a viewer.
 `GetStats(layer)` counts chunks, plants, triangles, bytes and milliseconds. Its
 `Undrawn` is above zero when a layer asks for more plants than can be drawn.
 `just vegetation-bench` measures growing and placing.
+
+How much a coarser level covers, of what the finer one covers where it takes over: the
+mean of eight plants from four sides, at age 0.54 (young) and 1 (grown).
+`a plant covers as much where its coarser level takes over` in `tests/Growth.cpp` keeps
+each of these between 78 and 122 %, with four plants from one side. It looks at the
+plants on the ground too: they keep 81 to 118 % at 20 and at 38 metres.
+
+| Species | 2 of 1, young | 2 of 1, grown | 3 of 2, young | 3 of 2, grown |
+|---------|---------------|---------------|---------------|---------------|
+| Acacia  | 107 %         | 102 %         | 107 %         | 114 %         |
+| Beech   | 106 %         | 102 %         | 102 %         | 109 %         |
+| Birch   | 108 %         | 103 %         | 104 %         | 108 %         |
+| Fern    | 94 %          | 103 %         | 102 %         | 102 %         |
+| Gorse   | 114 %         | 107 %         | 97 %          | 97 %          |
+| Hazel   | 108 %         | 102 %         | 106 %         | 111 %         |
+| Oak     | 99 %          | 94 %          | 104 %         | 106 %         |
+| Palm    | 87 %          | 97 %          | 97 %          | 95 %          |
+| Pine    | 104 %         | 100 %         | 103 %         | 106 %         |
+| Spruce  | 111 %         | 99 %          | 105 %         | 111 %         |
+| Willow  | 119 %         | 109 %         | 104 %         | 109 %         |

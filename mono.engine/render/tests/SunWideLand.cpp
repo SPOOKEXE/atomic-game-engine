@@ -120,7 +120,7 @@ namespace {
 
 		// The same view with a ray for every shadow.
 		HdrImage Truth() {
-			return TracedTruth(*this, 128, 2, 16);
+			return TracedTruth(*this, 128, 2);
 		}
 
 		float &FarTexels() {
@@ -154,7 +154,7 @@ TEST_CASE("a house some hundred metres off darkens the ground of a wide land", "
 	CHECK(last > 0.0005f);
 }
 
-TEST_CASE("pictures of a forest and a village in a wide land", "[.][render][sunline][gpu]") {
+TEST_CASE("pictures of a forest and a village in a wide land", "[.][sunline]") {
 	WideStage stage(960, 540);
 	struct Place {
 		const char *Name;
@@ -180,7 +180,7 @@ TEST_CASE("pictures of a forest and a village in a wide land", "[.][render][sunl
 	}
 }
 
-TEST_CASE("a walk through a forest in a wide land", "[.][render][sunwalk][gpu]") {
+TEST_CASE("a walk through a forest in a wide land", "[.][sunwalk]") {
 	WideStage stage(640, 360);
 	stage.Look(0.0f, 55.0f);
 	stage.Settle();

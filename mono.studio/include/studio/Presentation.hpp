@@ -38,6 +38,7 @@
 
 #include <engine/core/FixedTimestep.hpp>
 #include <engine/core/Name.hpp>
+#include <engine/game/WaterSpray.hpp>
 #include <engine/render/FrameResult.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -56,7 +57,8 @@ namespace studio {
 	// Whether one authored emitter belongs in an editor viewport.
 	//
 	// Studio previews only enabled emitters placed on a PVInstance, either
-	// directly or through an Attachment below one. This is presentation policy:
+	// directly or through an Attachment below one, and the spray of water, which has
+	// no place in the tree. This is presentation policy:
 	// runtime worlds retain the engine's normal emitter semantics.
 	bool ParticleEmitterVisibleInStudio(
 		const engine::ecs::Store &store,
@@ -86,8 +88,14 @@ namespace studio {
 	// Advances the existing resident particle system for an authored Edit-mode
 	// world. Running worlds already advance through their scheduler, and a global
 	// visibility disable owes neither simulation nor renderer submission.
+	//
+	// @param view Whose spray of falls it throws, or null for none.
 	bool AdvanceStudioParticlePreview(
-		engine::ecs::Store &store, float delta, bool worldRunning, bool renderingEnabled
+		engine::ecs::Store &store,
+		float delta,
+		bool worldRunning,
+		bool renderingEnabled,
+		const engine::game::SprayView *view = nullptr
 	);
 
 	// Carries the most recent submitted scene triangle tally across retained

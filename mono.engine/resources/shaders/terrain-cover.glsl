@@ -2,8 +2,10 @@
 // `TerrainWeightsWide`.
 //
 // Include after `terrain-weights.glsl`, with TERRAIN_COLOURS a uniform binding of
-// the fragment stage and TERRAIN_MAPS the first of two of its samplers. The anchor
-// of the weights and of the maps is the eye.
+// the fragment stage, TERRAIN_MAPS the first of two of its samplers, and TERRAIN_RIVERS
+// a storage buffer. The anchor of the weights and of the maps is the eye.
+#include "terrain-rivers.glsl"
+
 layout(set = 2, binding = TERRAIN_MAPS) uniform sampler2DArray terrainColourMaps;
 layout(set = 2, binding = TERRAIN_MAPS + 1) uniform sampler2DArray terrainReliefMaps;
 
@@ -18,6 +20,15 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	vec4 Wraps[16];
 	// x: whether any layer has maps. Without them the arrays hold nothing.
 	vec4 Kind;
+	// xy: the eye from the world's zero, in metres. z: how far from it the first river is
+	// painted on the ground. w: `perMetre` of `RiverSwitch`, zero for no rivers.
+	vec4 Rivers;
+	// Their first entry and first row.
+	uvec4 RiverRows;
+	// The colour deep water scatters back, and in w the share of that a metre adds.
+	vec4 RiverColour;
+	// What a metre of it lets through.
+	vec4 RiverClear;
 } terrainColours;
 
 #define GROUND_COLOURS terrainColourMaps
@@ -94,14 +105,15 @@ vec4 TerrainCrowns(vec2 place, vec3 way, vec3 normal, float facing, float size, 
 	return crown;
 }
 
-TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4]) {
+// @param shore Metres from the edge of the nearest river, as `TerrainWeightsWide` wants it.
+TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) {
 	vec3 placeX = dFdx(place), placeY = dFdy(place);
 	float width = max(length(placeX), length(placeY));
 	uvec4 ids;
 	vec4 weights;
 	uint farId;
 	float farShare;
-	TerrainWeightsWide(place, normal, painted, width, ids, weights, farId, farShare);
+	TerrainWeightsWide(place, normal, painted, shore, width, ids, weights, farId, farShare);
 	bool mapped = terrainColours.Kind.x > 0.5;
 	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.0, normal, 1.0);
 	if (mapped) {
@@ -163,6 +175,24 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4]) {
 		surface.Roughness = mix(surface.Roughness, far.a, share);
 		surface.Normal = normalize(mix(surface.Normal, bent, share));
 		surface.Openness = mix(surface.Openness, 1.0, share);
+	}
+	float off = max(max(abs(place.x), abs(place.y)), abs(place.z));
+	if (terrainColours.Rivers.w > 0.0 && off > terrainColours.Rivers.z) {
+		vec3 river = TerrainRiverAt(
+			place.xz + terrainColours.Rivers.xy, placeX.xz, placeY.xz, terrainColours.RiverRows.xy, place,
+			terrainColours.Rivers.w
+		);
+		float share = river.x;
+		if (share > 0.0) {
+			// Light goes down to the bed and up again.
+			vec3 water = surface.Colour * pow(terrainColours.RiverClear.rgb, vec3(river.y * 2.0)) +
+				terrainColours.RiverColour.rgb * (1.0 - pow(1.0 - terrainColours.RiverColour.w, river.y * 2.0));
+			surface.Colour = mix(surface.Colour, mix(water, vec3(0.8), river.z * 0.85), share);
+			// Ripples too small to see spread what the sky throws back.
+			surface.Roughness = mix(surface.Roughness, mix(0.16, 0.7, river.z), share);
+			surface.Normal = normalize(mix(surface.Normal, vec3(0.0, 1.0, 0.0), share));
+			surface.Openness = mix(surface.Openness, 1.0, share);
+		}
 	}
 	return surface;
 }

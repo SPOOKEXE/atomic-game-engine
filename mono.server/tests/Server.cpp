@@ -692,7 +692,9 @@ TEST_CASE("a factory exits when its required MCP port is occupied", "[server][da
 	REQUIRE(host.Initialise(options));
 	const double started = engine::core::Clock::Seconds();
 	const auto summary = host.Run();
-	CHECK(engine::core::Clock::Seconds() - started < 0.5);
+	// Without the port the run ends by itself. The limit is wide because a busy
+	// machine can hold this thread back for longer than the run itself takes.
+	CHECK(engine::core::Clock::Seconds() - started < 5.0);
 	CHECK(summary.Failed);
 	CHECK(summary.Ticks == 0);
 	CHECK(host.Worlds().Count() == 0);

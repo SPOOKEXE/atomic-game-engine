@@ -5,8 +5,10 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
 
+#include <atomic>
 #include <cstring>
 #include <fstream>
+#include <random>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -46,7 +48,17 @@ namespace engine::assets {
 			std::error_code failure;
 			fs::create_directories(path.parent_path(), failure);
 
-			const fs::path staging = path.string() + ".partial";
+			// Two programs may share a store, so each write stages under a name of
+			// its own. One name for all would let the second truncate what the
+			// first is about to publish.
+			static const std::string process = [] {
+				std::random_device device;
+				return std::to_string(device()) + "-" + std::to_string(device());
+			}();
+			static std::atomic<uint64_t> serial{0};
+			const fs::path staging =
+				path.string() + "." + process + "-" + std::to_string(serial.fetch_add(1)) + ".partial";
+			bool whole = false;
 			{
 				std::ofstream file(staging, std::ios::binary | std::ios::trunc);
 				if (!file) {
@@ -58,18 +70,16 @@ namespace engine::assets {
 						static_cast<std::streamsize>(bytes.size())
 					);
 				}
-				if (!file) {
-					return false;
-				}
+				file.close();
+				whole = file.good();
 			}
 
-			fs::rename(staging, path, failure);
-			if (failure) {
-				std::error_code ignored;
-				fs::remove(staging, ignored);
-				return false;
-			}
-			return true;
+			if (whole) fs::rename(staging, path, failure);
+			if (whole && !failure) return true;
+			// Nothing else will ever write this name again, so it cannot stay.
+			std::error_code ignored;
+			fs::remove(staging, ignored);
+			return false;
 		}
 	}
 

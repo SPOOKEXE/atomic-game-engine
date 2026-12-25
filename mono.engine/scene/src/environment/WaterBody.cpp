@@ -93,7 +93,7 @@ namespace engine::scene {
 		// Every field of each component a file or another machine may bring.
 		//@{
 		constexpr std::tuple BODY_FIELDS{
-			EnumOf<&WaterBody::Shape, WaterShapeEnum, WaterShape::Simulated>{"Shape"},
+			EnumOf<&WaterBody::Shape, WaterShapeEnum, WaterShape::Terrain>{"Shape"},
 			Field<&WaterBody::Size>{"Size"},
 			Field<&WaterBody::Flow>{"Flow"},
 			Field<&WaterBody::Level, -10000.0f, 10000.0f>{"Level"},
@@ -104,6 +104,7 @@ namespace engine::scene {
 			Field<&WaterBody::AngularDrag, 0.0f, 100.0f>{"AngularDrag"},
 			Field<&WaterBody::ShoreFade, 0.0f, 10000.0f>{"ShoreFade"},
 			Field<&WaterBody::Enabled>{"Enabled"},
+			Field<&WaterBody::ShoreWaves>{"ShoreWaves"},
 		};
 		constexpr std::tuple WAVE_FIELDS{
 			EnumOf<&WaterWaves::Model, WaterWaveModelEnum, WaterWaveModel::WindSea>{"WaveModel"},
@@ -148,6 +149,7 @@ namespace engine::scene {
 			Field<&WaterAppearance::Roughness, 0.0f, 1.0f>{"Roughness"},
 			Field<&WaterAppearance::Ripples, 0.0f, 2.0f>{"Ripples"},
 			Field<&WaterAppearance::WetShore, 0.0f, 10.0f>{"WetShore"},
+			Field<&WaterAppearance::Spray, 0.0f, 2.0f>{"Spray"},
 		};
 		constexpr std::tuple POINT_FIELDS{
 			Field<&WaterPoint::Width, 0.1f, 10000.0f>{"Width"},
@@ -209,6 +211,7 @@ namespace engine::scene {
 			TagDeclaredProperties(body, core::Name("Water"));
 			for (const std::string_view property : {"Shape", "Size", "ShoreFade"})
 				TagProperty(body, property, "Geometry");
+			TagProperty(body, "ShoreWaves", "Simulation");
 			for (const std::string_view property : {"Density", "FormDrag", "LinearDrag", "AngularDrag"})
 				TagProperty(body, property, "Physics");
 			for (const std::string_view property :
@@ -221,7 +224,8 @@ namespace engine::scene {
 				  "Refraction",
 				  "Roughness",
 				  "Ripples",
-				  "WetShore"})
+				  "WetShore",
+				  "Spray"})
 				TagProperty(body, property, "Rendering");
 			for (const std::string_view property :
 				 {"CellSize",
@@ -239,8 +243,11 @@ namespace engine::scene {
 		constexpr ecs::PropertyDoc WATER_BODY_PROPERTY_DOCS[] = {
 			{"Shape",
 			 "What the surface covers: everywhere, a rectangle or ellipse of Size, a river through the "
-			 "WaterPoint children, or whatever runs through a simulated box of Size."},
-			{"Size", "Metres across (X, Z) and from the surface at rest down to the bed (Y)."},
+			 "WaterPoint children, whatever runs through a simulated box of Size, or the rivers and ponds "
+			 "that the terrain's RiverCatchment makes."},
+			{"Size",
+			 "Metres across (X, Z) and from the surface at rest down to the bed (Y). An Ocean has no end: "
+			 "X and Z are where its ShoreWaves look for a shore."},
 			{"Flow", "Current in metres per second, in world axes; a river adds it to its own flow."},
 			{"Level",
 			 "Metres the surface stands above Position. Rain and inflow move it when DynamicLevel is on."},
@@ -250,6 +257,9 @@ namespace engine::scene {
 			{"AngularDrag", "Share of a submerged body's spin lost per second."},
 			{"ShoreFade", "Metres over which waves fade out toward the edge."},
 			{"Enabled", "Whether the water exists, for physics and for the picture."},
+			{"ShoreWaves",
+			 "Ocean: whether the ground in a box of Size bends, slows and breaks the waves, and they run up "
+			 "the shore."},
 			{"WaveModel",
 			 "Calm is flat, Swell is one authored wave train, WindSea follows the weather's wind."},
 			{"WaveHeight", "Metres from trough to crest of the highest third of a Swell's waves."},
@@ -270,8 +280,11 @@ namespace engine::scene {
 			{"Evaporation", "Millimetres an hour lost to dry air at 20 degrees Celsius."},
 			{"OverflowLevel", "The highest Level; water above it runs off."},
 			{"LowestLevel", "The lowest Level the water dries to."},
-			{"CellSize", "Simulated: metres along the side of a cell; at most 256 cells a side are made."},
-			{"Headroom", "Simulated: metres above Position the ground is looked for from."},
+			{"CellSize",
+			 "Simulated and ShoreWaves: metres along the side of a cell; at most 256 cells a side are made, "
+			 "and "
+			 "512 for a shore."},
+			{"Headroom", "Simulated and ShoreWaves: metres above Position the ground is looked for from."},
 			{"BedRoughness", "Simulated: Manning's number of the ground, 0.012 concrete to 0.1 a wood."},
 			{"Calming", "Simulated: share of the water's speed lost a second to eddies."},
 			{"Soak", "Simulated: millimetres an hour the wet ground drinks."},
@@ -283,11 +296,16 @@ namespace engine::scene {
 			{"FoamColor", "Colour of the foam."},
 			{"Turbidity", "How much of Color a metre of water adds, 0 clear to 1 murky."},
 			{"Foam", "Foam at shores, crests, rapids and round moving bodies, 0 to 2."},
-			{"ShoreFoamDepth", "Metres of water over the bed that still foam at the shore."},
+			{"ShoreFoamDepth",
+			 "The most metres of water over the bed that foam at a shore. Less where waves and current are "
+			 "too small to wash up that far."},
 			{"Refraction", "How far the bed shifts with the surface, 0 to 1."},
 			{"Roughness", "Width of the sun's glitter, 0 mirror to 1 matt."},
 			{"Ripples", "Strength of the ripples too small to be waves, 0 to 2."},
 			{"WetShore", "Metres above the water line the shore stays wet."},
+			{"Spray",
+			 "Drops and mist at the foot of a River's falls, and where the waves of an Ocean with ShoreWaves "
+			 "strike steep ground, 0 for none to 2."},
 		};
 	}
 
@@ -303,12 +321,13 @@ namespace engine::scene {
 		RegisterRow<WaterSource, SOURCE_FIELDS>("scene.WaterSource");
 		// Every byte of a tile is a depth, and the water step checks its place.
 		ecs::Components::Register<WaterTile>("scene.WaterTile");
+		ecs::Components::Register<WaterShore>("scene.WaterShore");
 	}
 
 	void RegisterWaterClasses(ecs::ClassId pvInstance, ecs::ClassId instance) {
 		ecs::EnumTable::Register(
 			WaterShapeEnum().Text(),
-			std::array<std::string_view, 5>{"Ocean", "Rectangle", "Ellipse", "River", "Simulated"}
+			std::array<std::string_view, 6>{"Ocean", "Rectangle", "Ellipse", "River", "Simulated", "Terrain"}
 		);
 		ecs::EnumTable::Register(
 			WaterWaveModelEnum().Text(), std::array<std::string_view, 3>{"Calm", "Swell", "WindSea"}

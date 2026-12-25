@@ -1,6 +1,7 @@
 #include "Common.hpp"
 
 #include <engine/wormhole/Rider.hpp>
+#include <engine/wormhole/Traverse.hpp>
 
 #include <cmath>
 
@@ -10,11 +11,42 @@ namespace engine::wormhole {
 		using detail::SETTLE_ITERATIONS;
 	}
 
+	namespace {
+		// The nearest point a body could have come in by, for one that starts inside a
+		// mouth: pushed there by others, or let go there. Neither sheet reaches in
+		// there, so a rider placed at the point itself is lost on its first step, and
+		// put back it is lost again every tick after. A doorway is come into by a
+		// face, never by its rim. From the very middle it is the way it came.
+		Double3 WhereItCameIn(const WormholeShape &shape, Double3 position, Double3 heading) {
+			constexpr int PUSHES = 16;
+			const bool thin = IsThinShape(shape);
+			const double probe = 1e-6 * BoundingRadius(shape);
+			for (int push = 0; push < PUSHES; ++push) {
+				const double inside = -CaptureDistance(shape, position);
+				if (!(inside > 0.0)) break;
+				if (thin) {
+					const double half = std::abs(position.Z) - CaptureDistance(shape, {0.0, 0.0, position.Z});
+					const bool front = position.Z != 0.0 ? position.Z > 0.0 : heading.Z <= 0.0;
+					position.Z = front ? half : -half;
+					break;
+				}
+				const auto slope = [&](Double3 along) {
+					return CaptureDistance(shape, position + along * probe) -
+						   CaptureDistance(shape, position - along * probe);
+				};
+				const Double3 out{slope({1.0, 0.0, 0.0}), slope({0.0, 1.0, 0.0}), slope({0.0, 0.0, 1.0})};
+				position = position + (out.Length() > 0.0 ? out.Unit() : heading * -1.0) * inside;
+			}
+			return position;
+		}
+	}
+
 	std::optional<WormholeRider>
 	EnterRider(const WormholeShape &shape, MouthSide side, Double3 position, Double3 velocity) {
 		const double speed = velocity.Length();
 		const Double3 heading = speed > 0.0 ? velocity * (1.0 / speed) : Double3{1.0, 0.0, 0.0};
-		const std::optional<SurfaceState> state = PlaceOnSide(shape, side, position, heading);
+		const std::optional<SurfaceState> state =
+			PlaceOnSide(shape, side, WhereItCameIn(shape, position, heading), heading);
 		if (!state) {
 			return std::nullopt;
 		}

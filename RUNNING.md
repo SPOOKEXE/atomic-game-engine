@@ -142,6 +142,7 @@ Then run `just preset=windows-cross configure` and
 | `linker-check` | Check linker selection, archive formats and object rebuilds in a standalone CMake fixture. |
 | `compiler-cache-check` | Verify GCC PCH regeneration and compiler-cache hits. |
 | `header-batching-check` | Compile small, PCH and unity targets through the shared batching helper. |
+| `demo-assets-check` | Check that `DemoAssets` bakes only what changed and removes only its own files. |
 | `shader-cache-check` | Verify shader-cache reuse, invalidation, corruption recovery and parallel publication. |
 | `build-overlap [args...]` | Find sources compiled more than once, within or across build trees, without building. |
 | `cachemiss [args...]` | Name the hashed input behind repeated ccache misses. |
@@ -234,6 +235,8 @@ tagged cases took 2,067 of the 2,519 case-seconds in the full run.
 | `materials [count]` | Fetch and publish PBR materials. Default: `100`. |
 | `demo-check [frames]` | Run staged scripts and worlds headlessly, then validate BMP captures. Default: `120`. |
 | `demo-profile [seconds] [interval] [only]` | Profile every staged demo on the release build with one frame-graph snapshot per interval, then rank the top spans per demo and across demos. Defaults: `10`, `1`, all demos. Output: `.cache/build/release/demo-profile/`. |
+| `demo-frame-rates [demo] [options]` | Report the frame rate of each demo in the release client at 2560x1440 and a cap of 240, with the costliest passes and CPU parts of every demo below 238. A report and never a gate. Goes on where it was stopped. Options: `--minutes N`, `--heavy`, `--again`, `--report-only`, `--instruments`. Output: `.cache/demo-frame-rates/`. |
+| `demo-frame-rates-check` | Check how that report reads and judges its files. Needs no GPU. |
 | `mcp [port] [args...]` | Run Studio's MCP bridge. Defaults: `8738`, `--width 1600`. |
 | `luau-lsp` | Build the vendored Luau language server. |
 | `unified [args...]` | Run unified client/server arrangements. |
@@ -351,7 +354,8 @@ directory. Use the `bench` preset for comparable measurements.
 
 Select one benchmark by its exact original name with `--benchmark`; it combines
 with `--suite`, and missing, empty or unmatched selections fail before any
-benchmark runs or report is printed. For example:
+benchmark runs or report is printed. So does an option or a suite the binary
+does not know. `--list` names the benchmarks and runs none. For example:
 
 ```sh
 .cache/build/bench/bench/bench_client --suite client.bench.update-cadence.native --benchmark 'Native complex authored cadence, whole harness' --samples 1 --warmup-samples 0
@@ -422,6 +426,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `gpu-particle-field-bench [samples]` | Measure GPU particle-field presets. Default: `1`. |
 | `ray-trace-bench [samples]` | Measure geometry trees, 65,536-ray batches and the reference path tracer. Needs a GPU. Default: `5`. |
 | `upscale-bench [samples]` | Measure the search for moved rows and each upscaling method from half size. Needs a GPU. Default: `5`. |
+| `ray-build-bench [samples]` | Measure building the trees and posing the meshes that rays meet, each beside a plain loop. No GPU. Default: `20`. |
 | `ray-arrival-bench [samples]` | Measure how long the scene that rays meet holds a frame up while a world streams in. Needs a GPU. Default: `1`. |
 | `ray-lighting-bench [samples]` | Measure each ray traced frame, pass by pass, beside the raster one it is built on. Needs a GPU. Default: `5`. |
 | `check-bench-render-shaders` | Confirm benchmark shader staging. |

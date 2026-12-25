@@ -18,7 +18,7 @@ under `patches/` are the only files that are not submodules. A fix goes upstream
 - `scripts/vendor-tree.sh <name>` builds the copy for `luau-lsp` and `tracy`, and applies every patch in the folder.
 - SDL and ImGui have their own steps: `mono.build/MonoSdlQueues.cmake` and `mono.build/PreparePatchedImgui.cmake`. Both
   name their patches one by one, and `MonoVendor.cmake` lists them again as configure inputs. A new file in those
-  folders does nothing until you add it there.
+  folders does nothing until you add it there. For SDL the configure stops and says so.
 - mbedTLS's patch only creates the two generated files its Git tree leaves out. `MonoVendor.cmake` unpacks it, and stops
   when the submodule's version is not the one it was made for.
 - `just typecheck-editor` fails if the luau-lsp patch stops working. `just patched-imgui-check` covers ImGui.

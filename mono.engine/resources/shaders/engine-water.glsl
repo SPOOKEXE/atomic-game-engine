@@ -37,8 +37,8 @@ float WaterWaveSeen(vec2 direction, float waveNumber, vec4 grain) {
 
 // The surface point that rests at `rest` (world X and Z), every amplitude scaled
 // by `fade`, for the first `count` waves, those left out that samples of `grain`
-// cannot show.
-WaterSurface WaterWaves(vec2 rest, int count, float fade, vec4 grain) {
+// cannot show, `later` seconds from now.
+WaterSurface WaterWaves(vec2 rest, int count, float fade, vec4 grain, float later) {
 	WaterSurface surface;
 	surface.Offset = vec3(0.0);
 	surface.Velocity = vec3(0.0);
@@ -48,7 +48,7 @@ WaterSurface WaterWaves(vec2 rest, int count, float fade, vec4 grain) {
 		vec2 direction = wave.Shape.xy;
 		float waveNumber = wave.Shape.z;
 		float seen = WaterWaveSeen(direction, waveNumber, grain);
-		float angle = waveNumber * dot(direction, rest) + wave.Motion.z;
+		float angle = waveNumber * dot(direction, rest) + wave.Motion.z - wave.Motion.y * later;
 		float sine = sin(angle);
 		float cosine = cos(angle);
 		float rise = wave.Shape.w * fade * seen;
@@ -74,7 +74,7 @@ WaterSurface WaterWaves(vec2 rest, int count, float fade, vec4 grain) {
 
 // The same with samples `spacing` metres apart every way.
 WaterSurface WaterWaves(vec2 rest, int count, float fade, float spacing) {
-	return WaterWaves(rest, count, fade, vec4(1.0, 0.0, spacing, spacing));
+	return WaterWaves(rest, count, fade, vec4(1.0, 0.0, spacing, spacing), 0.0);
 }
 
 // The share of the authored wave height `edge` metres from the shore, the twin

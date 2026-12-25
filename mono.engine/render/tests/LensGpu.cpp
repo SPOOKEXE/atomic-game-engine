@@ -3,6 +3,7 @@
 
 #include "RenderFixture.hpp"
 #include "RenderTypes.hpp"
+#include "SceneDepth.hpp"
 #include "upscale/TemporalViews.hpp"
 
 #include <engine/graph/PipelineDocument.hpp>
@@ -43,7 +44,7 @@ namespace {
 	struct LensUniforms {
 		glm::mat4 ViewProjection, Inverse, FloatInverse;
 		glm::vec4 CameraDepth;
-		// xy: `LensMiddle`. z: `FarthestDepth`.
+		// xy: `LensMiddle`.
 		glm::vec4 Lens;
 		// xy: where on the picture. z: the camera depth. w: the stored one.
 		std::array<glm::vec4, POINTS> Points;
@@ -85,7 +86,7 @@ void main() {
 	results.Values[row] = vec4(WorldAtLinearDepth(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, at.xy, at.z), 0.0);
 	results.Values[row + 1u] = vec4(WorldAtLinearDepth(inputs.FloatInverse, inputs.CameraDepth, at.xy, at.z), 0.0);
 	results.Values[row + 2u] = vec4(
-		CameraDepthAt(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, inputs.Lens.z, at.xy, at.w),
+		CameraDepthAt(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, at.xy, at.w),
 		dot(inputs.CameraDepth, vec4(WorldAtHardwareDepth(inputs.FloatInverse, at.xy, at.w), 1.0)), 0.0, 0.0);
 	results.Values[row + 3u] = vec4(PixelDirection(inputs.Inverse, inputs.CameraDepth, inputs.Lens.xy, at.xy), 0.0);
 	results.Values[row + 4u] = vec4(LensMiddle(inputs.ViewProjection),
@@ -239,13 +240,15 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 	for (const float nearPlane : {0.1f, 0.5f})
 		for (const Lens &lens : LensesOf(eye, nearPlane)) {
 			const glm::mat4 viewProjection = scene::ResolveSurfaceCamera(eye, lens.Projection).ViewProjection;
-			const glm::dmat4 exact = glm::inverse(glm::dmat4(viewProjection));
+			// What a pass draws the depth with, see `PassClip`.
+			const glm::mat4 drawn(SceneDepth::Turned(viewProjection));
+			const glm::dmat4 exact = glm::inverse(glm::dmat4(drawn));
 			LensUniforms uniforms{
-				.ViewProjection = viewProjection,
-				.Inverse = ClipToWorld(viewProjection),
-				.FloatInverse = glm::inverse(viewProjection),
+				.ViewProjection = drawn,
+				.Inverse = PassUnclip::OfScene(viewProjection).Matrix(),
+				.FloatInverse = glm::inverse(drawn),
 				.CameraDepth = {glm::vec3(look), -eye.LookVector().Dot(eye.Position)},
-				.Lens = {LensMiddle(viewProjection), FarthestDepth(viewProjection), 0.0f},
+				.Lens = {LensMiddle(viewProjection), 0.0f, 0.0f},
 				.Points = {},
 			};
 			const bool flat = lens.Projection[2][3] == 0.0f;
@@ -266,7 +269,7 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 					const glm::dvec3 first = at(0.0), way = at(0.5) - first;
 					places[index] =
 						first + way * ((depth - glm::dot(first - from, look)) / glm::dot(way, look));
-					const glm::dvec4 clip = glm::dmat4(viewProjection) * glm::dvec4(places[index], 1.0);
+					const glm::dvec4 clip = glm::dmat4(drawn) * glm::dvec4(places[index], 1.0);
 					uniforms.Points[index] = {uv, depth, clip.z / clip.w};
 				}
 				const std::vector<glm::vec4> found = Probe(device, pipeline.get(), uniforms);
@@ -286,7 +289,7 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 					uncovered = std::max(uncovered, std::abs(double(row[2].x) - real) - double(row[4].z));
 					slack = std::max(slack, double(row[4].z));
 					// An image of 16 bits is 256 times coarser than one of floats is at its far end.
-					if (!flat && away > 1000.0) CHECK(row[4].w > row[4].z * 200.0f);
+					if (!flat && away > 1000.0) CHECK(row[4].w > row[4].z * (lens.Cut ? 20.0f : 200.0f));
 					CHECK(glm::length(glm::vec2(row[4]) - glm::vec2(uniforms.Lens)) < 1e-6f);
 				}
 				INFO("place " << place << " m, before " << placeBefore << " m");
@@ -309,18 +312,18 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 				// A matrix of floats keeps an eye a kilometre from zero to a few hundredths of a
 				// millimetre, which turns the way to something near.
 				CHECK(turned < (lens.Cut ? 3e-5 : 1e-6) + 6e-5 / away);
-				// The stored depth itself is a step of 2^-24 fine, and no more than that is lost.
+				// The stored depth of a plain lens is as fine as a float, however far off. A pane's cut
+				// leaves the far end somewhere between nought and one, and `DepthSlack` says what is lost.
 				const double furthest = away * 1.05;
-				if (!flat && !lens.Cut)
-					CHECK(depth < 0.01 + furthest * furthest / double(nearPlane) / double(1 << 24) * 1.5);
-				CHECK(depth < depthBefore * 1.05 + 0.02);
+				if (!flat && !lens.Cut) CHECK(depth < 0.01 + furthest * 1e-6);
+				if (!lens.Cut) CHECK(depth < depthBefore * 1.05 + 0.02);
 				// What `DepthSlack` allows for is what is lost, and not much more.
 				INFO("slack " << slack << " m, not covered " << uncovered << " m");
 				CHECK(uncovered < 0.01 + away * 1e-6);
 				if (flat)
 					CHECK(slack == 0.0);
 				else
-					CHECK(slack < 0.01 + furthest * furthest / double(nearPlane) / double(1 << 24) * 2.5);
+					CHECK(slack < (lens.Cut ? 0.01 + furthest * furthest * 1e-6 : 0.01 + furthest * 2e-6));
 			}
 		}
 
@@ -333,10 +336,10 @@ TEST_CASE("a pixel's surface is where it was drawn, through every lens", "[rende
 	const glm::mat4 reversed = turnedRound * scene::ResolveCamera(eye, camera, 16.0f / 9.0f).ViewProjection;
 	LensUniforms uniforms{
 		.ViewProjection = reversed,
-		.Inverse = ClipToWorld(reversed),
+		.Inverse = glm::mat4(glm::inverse(glm::dmat4(reversed))),
 		.FloatInverse = glm::inverse(reversed),
 		.CameraDepth = {glm::vec3(look), -eye.LookVector().Dot(eye.Position)},
-		.Lens = {LensMiddle(reversed), FarthestDepth(reversed), 0.0f},
+		.Lens = {LensMiddle(reversed), 0.0f, 0.0f},
 		.Points = {},
 	};
 	uniforms.Points.fill({0.5f, 0.5f, 60'000.0f, 0.0f});
@@ -520,9 +523,8 @@ TEST_CASE("a thin roof and a thin wall keep their shadows far off", "[render][gp
 			INFO(said.str());
 			if (std::getenv("TERRAIN_PICTURES") != nullptr) WARN(said.str());
 			CHECK(shadow > 5'000);
-			// Two kilometres off a place itself is metres wrong, and so are the edges of a shadow.
-			CHECK(leaked < shadow / (away < 1000.0f ? 50 : 5));
-			CHECK(specks < shadow / (away < 1000.0f ? 50 : 20));
+			CHECK(leaked < shadow / 50);
+			CHECK(specks < shadow / 50);
 		}
 	}
 }

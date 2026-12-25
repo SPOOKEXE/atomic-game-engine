@@ -28,6 +28,7 @@
 #include <cstring>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace engine;
@@ -486,64 +487,81 @@ TEST_CASE("only what is shaded or lets light through is lit as a leaf", "[render
 	}
 }
 
-// Where rays light a plant too, its own shade must not count twice.
+// Where rays light a plant too, its own shade must not count twice: it takes less from a
+// traced frame than from a raster one, and brings it closer to what rays alone make of it.
 TEST_CASE("a crown that shades itself beside its rays in traced frames", "[.][render][crowntraced][gpu]") {
 	const CrownPlant plant{.Name = "shape", .Mesh = FoliageTreeShape(60).Mesh, .Size = 2.0f};
-	for (const float away : {20.0f, 200.0f})
+	for (const auto &[away, name, sun] :
+		 {std::tuple{20.0f, "side", core::Vector3{0.75f, -0.6f, -0.2f}},
+		  {200.0f, "behind", core::Vector3{0.2f, -0.5f, -0.8f}}})
 		DYNAMIC_SECTION("at " << away) {
 			CrownStage stage(640, 360, plant, away);
 			stage.Light(true, true);
-			for (const auto &[name, sun] :
-				 {std::pair{"side", core::Vector3{0.75f, -0.6f, -0.2f}}, {"behind", {0.2f, -0.5f, -0.8f}}}) {
-				stage.View.Lighting.Direction = sun.Unit();
-				stage.ShowParts();
-				(void)stage.Settled();
-				const HdrImage truth = TracedTruth(stage, 256, 4);
-				const CrownLight real = CrownLightOf(truth, truth);
-				const std::string place = "traced-" + std::to_string(int(away)) + "-" + name;
-				truth.Save(place + "-rays");
-				std::printf(
-					"%s rays %.4f (%.3f to %.3f)",
-					place.c_str(),
-					double(real.Middle),
-					double(real.Dark),
-					double(real.Bright)
-				);
-				for (const char *const frame :
-					 {"Raster", "Ray Traced Performance", "Ray Traced Quality", "Path Traced"}) {
-					const bool raster = frame == std::string_view("Raster");
-					const std::string document =
-						raster ? Raster() : Preset(frame, "set \"scale\" \"1\" \"upscale\"\n");
-					HdrImage mask;
-					for (const float shade : {0.0f, 1.0f}) {
-						// A history of its own for each.
-						++stage.View.Slot;
-						stage.Use(document);
-						stage.ShowPlants(0.5f, shade);
-						for (int settle = 0; settle < (raster ? 9 : 80); ++settle)
-							stage.Draw();
-						const HdrImage seen = stage.Capture("image-export");
-						if (shade == 0.0f) mask = seen;
-						const CrownLight light = CrownLightOf(seen, mask);
-						const std::string kind = std::string(frame) + (shade > 0.0f ? " shaded" : "");
-						seen.Save(place + "-" + kind);
-						std::printf(
-							", %s %.2f (%.3f to %.3f)",
-							kind.c_str(),
-							double(light.Middle / real.Middle),
-							double(light.Dark),
-							double(light.Bright)
-						);
-					}
+			stage.View.Lighting.Direction = sun.Unit();
+			stage.ShowParts();
+			(void)stage.Settled();
+			// Only a middle over the crown is asked for, and a path through one is dear.
+			stage.Target.Width /= 2, stage.Target.Height /= 2;
+			const HdrImage truth = TracedTruth(stage, 8, 4);
+			stage.Target.Width *= 2, stage.Target.Height *= 2;
+			const CrownLight real = CrownLightOf(truth, truth);
+			const std::string place = "traced-" + std::to_string(int(away)) + "-" + name;
+			truth.Save(place + "-rays");
+			std::printf(
+				"%s rays %.4f (%.3f to %.3f)",
+				place.c_str(),
+				double(real.Middle),
+				double(real.Dark),
+				double(real.Bright)
+			);
+			// What a plant's own shade leaves of its light in the raster frame.
+			float rasterLeft = 0.0f;
+			// Quality lights a crown as Performance does, to the second digit.
+			for (const char *const frame : {"Raster", "Ray Traced Performance", "Path Traced"}) {
+				const bool raster = frame == std::string_view("Raster");
+				const std::string document =
+					raster ? Raster() : Preset(frame, "set \"scale\" \"1\" \"upscale\"\n");
+				HdrImage mask;
+				std::array<float, 2> beside{};
+				for (const float shade : {0.0f, 1.0f}) {
+					// A history of its own for each.
+					++stage.View.Slot;
+					stage.Use(document);
+					stage.ShowPlants(0.5f, shade);
+					for (int settle = 0; settle < (raster ? 9 : 32); ++settle)
+						stage.Draw();
+					const HdrImage seen = stage.Capture("image-export");
+					if (shade == 0.0f) mask = seen;
+					const CrownLight light = CrownLightOf(seen, mask);
+					beside[shade > 0.0f] = light.Middle / real.Middle;
+					const std::string kind = std::string(frame) + (shade > 0.0f ? " shaded" : "");
+					seen.Save(place + "-" + kind);
+					std::printf(
+						", %s %.2f (%.3f to %.3f)",
+						kind.c_str(),
+						double(light.Middle / real.Middle),
+						double(light.Dark),
+						double(light.Bright)
+					);
 				}
-				std::printf("\n");
-				stage.Use(Raster());
-				stage.View.Slot = 0;
+				INFO(place << " " << frame << " " << beside[0] << ", shaded " << beside[1]);
+				const float left = beside[1] / beside[0];
+				if (raster) {
+					rasterLeft = left;
+					CHECK(left < 0.7f);
+					continue;
+				}
+				CHECK(left < 0.95f);
+				CHECK(left > 1.1f * rasterLeft);
+				CHECK(std::abs(beside[1] - 1.0f) < std::abs(beside[0] - 1.0f));
 			}
+			std::printf("\n");
 		}
 }
 
-TEST_CASE("what a crown is missing beside its rays", "[.][render][crowns][gpu]") {
+// Checks nothing: a table and pictures for a person, of every plant at every distance. It
+// takes minutes, so the GPU tests leave it out.
+TEST_CASE("what a crown is missing beside its rays", "[.][crownreport]") {
 	struct Lit {
 		const char *Name;
 		bool Sun, Sky;

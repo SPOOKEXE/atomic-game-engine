@@ -74,7 +74,7 @@ void main() {
 #ifdef CONTENT_HOOK
 	// An authored `Content` hook sees the cloud's own colour and coverage.
 	if (coverage > 0.0001) {
-		vec3 direction = normalize(FromEye(uv, 1.0));
+		vec3 direction = normalize(FromEye(uv, DEPTH_FAR));
 		vec4 hooked = ApplyContentHook(vec4(cloud.rgb / coverage, coverage), direction.xz, pass.Eye.xyz, direction, 0.0);
 		coverage = clamp(hooked.a, 0.0, 1.0);
 		transmittance = 1.0 - coverage;

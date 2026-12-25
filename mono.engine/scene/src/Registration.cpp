@@ -2909,7 +2909,7 @@ namespace engine::scene {
 		 true},
 		{"scene.SmoothTerrain",
 		 "On the `Terrain`: whether its ground is a field that is edited in place, the metres between two "
-		 "samples of it, and how far and how finely it is drawn."},
+		 "samples of it, how far and how finely it is drawn, and how many rivers run through it."},
 		{"scene.TerrainRegion",
 		 "On a `TerrainRegion`: the edited bricks of one cube of ground, 32 voxels a side. Everywhere else "
 		 "the ground is what the recipe makes."},
@@ -2923,6 +2923,10 @@ namespace engine::scene {
 		{"scene.TerrainHeights",
 		 "Resource: the heights of the squares of ground last made solid, kept so that an edit builds them "
 		 "again quickly. Never saved or sent.",
+		 true},
+		{"scene.TerrainRivers",
+		 "Resource: the rivers and ponds of the recipe's ground, or the work that is making them. Never "
+		 "saved or sent: every machine makes the same.",
 		 true},
 		{"scene.FoliageBuilt",
 		 "On a `FoliageField` with a generator: the batches this machine built from its settings, and the "
@@ -3609,7 +3613,8 @@ namespace engine::scene {
 		 "The authority's running account of one WaterBody: rain and inflow not yet worth a change of "
 		 "level. Saved, never sent."},
 		{"scene.WaterAppearance",
-		 "How a WaterBody looks: colour, absorption, foam, refraction and the wet band on its shore."},
+		 "How a WaterBody looks: colour, absorption, foam, spray, refraction and the wet band on its "
+		 "shore."},
 		{"scene.WaterPoint", "One point a river runs through: width, depth and speed there."},
 		{"scene.Buoyancy",
 		 "Under a part, how that part answers water: its displaced volume, its drag, or nothing at all."},
@@ -3618,7 +3623,11 @@ namespace engine::scene {
 		 "what soaks away."},
 		{"scene.WaterSource", "A spring or a drain: cubic metres a second into the water it stands in."},
 		{"scene.WaterTile",
-		 "Sixteen by sixteen cells of a Simulated WaterBody's depth, made and sent by the authority."},
+		 "Sixteen by sixteen cells of a Simulated WaterBody's depth, or of the ground of an Ocean with "
+		 "ShoreWaves, made and sent by the authority."},
+		{"scene.WaterShore",
+		 "On an Ocean with ShoreWaves whose ground was found: a number of all its heights, by which a "
+		 "replica knows it has every tile."},
 		{"scene.ScreenSpaceReflectionSettings",
 		 "`Lighting.ScreenSpaceReflections`: whether screen-space reflections trace off, at half or at "
 		 "full resolution; a service without one traces none."},
@@ -4634,6 +4643,8 @@ namespace engine::scene {
 		RegisterTerrainComponents();
 		// Appended for the same reason: baked shapes placed as their parts draw them.
 		RegisterFittedShapes();
+		// Appended for the same reason: the rivers a world's ground was last cut for.
+		RegisterTerrainRivers();
 	}
 
 	void RegisterSceneClasses() {

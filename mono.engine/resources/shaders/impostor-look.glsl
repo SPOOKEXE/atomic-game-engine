@@ -30,8 +30,15 @@ layout(set = 2, binding = 1) uniform sampler2D impostorSurface;
 layout(set = 2, binding = 2) uniform sampler2D impostorTraits;
 #endif
 
-// Between the eye and the square there is nothing, so depth only grows.
+// Between the eye and the square there is nothing, so a surface is only ever farther.
+#ifdef IMPOSTOR_SHADOW
 layout(depth_greater) out float gl_FragDepth;
+#else
+layout(depth_less) out float gl_FragDepth;
+#endif
+
+// From this level on a tile lies on under a dozen pixels, and one view does for the three.
+const float IMPOSTOR_SMALL = 1.5;
 
 struct ImpostorHit {
 	vec3 Colour;
@@ -94,13 +101,22 @@ ImpostorHit LookIntoImpostor() {
 	float texel = length(fwidth(inPoint)) * 0.7071 * 0.5 * IMPOSTOR_TILE;
 	float level = clamp(log2(max(texel, 1e-4)) - 1.0, 0.0, 4.0);
 	float margin = 0.5 * exp2(ceil(level)) / IMPOSTOR_TILE;
+	int first = 0, views = 3;
+	if (level >= IMPOSTOR_SMALL) {
+		// Each takes one of the views by its place in the world, by their weights, so a
+		// wood turns its crowns one at a time and not all together.
+		float drawn = fract(dot(inCentre, vec3(0.7549, 0.4377, 0.5698)));
+		first = drawn < near[0].Weight ? 0 : drawn < near[0].Weight + near[1].Weight ? 1 : 2;
+		near[first].Weight = 1.0;
+		views = first + 1;
+	}
 
 	// What each view has where the line passes the middle of the sphere. Looking
 	// again from the point this finds changes nothing that can be seen at the size
 	// of a tile.
 	float along = dot(inPoint, sight);
 	vec2 total = vec2(0.0);
-	for (int at = 0; at < 3; at++) {
+	for (int at = first; at < views; at++) {
 		vec2 found = ImpostorReach(near[at], inPoint - sight * along, margin, level);
 		total += vec2(found.x, 1.0) * found.y * near[at].Weight;
 	}
@@ -110,7 +126,7 @@ ImpostorHit LookIntoImpostor() {
 	hit.Point = inPoint - sight * along;
 	vec4 colour = vec4(0.0), traits = vec4(0.0);
 	vec3 normal = vec3(0.0);
-	for (int at = 0; at < 3; at++) {
+	for (int at = first; at < views; at++) {
 		vec2 uv = ImpostorUv(near[at], hit.Point, margin);
 		vec4 read = textureLod(impostorColour, uv, level);
 		colour += read * near[at].Weight;

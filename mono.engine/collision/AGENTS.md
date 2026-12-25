@@ -29,6 +29,12 @@ several shapes or has a cell size to tune belongs in `spatial` (L6), where
 - Points are taken in input order, not furthest first, and ties go to the lower
   index. Client and server each build their own copy, so two builds of one cloud
   must be identical (`tests/ConvexHull.cpp`).
+- A facet takes its winding from the edge it hangs on, never from a point inside.
+  A hull is closed at every step and has at most `2 * corners - 4` triangles.
+- A facet facing the inside, a horizon that is not one loop, or a point left
+  outside that was looked at ends that build, and `ExactHull.cpp` builds the
+  cloud again on `PointHull`'s integers, furthest first. Do not repair a sliver
+  in place: its plane sees every later point. Spiked meshes make one often.
 
 ## Triangle meshes
 

@@ -7,9 +7,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.collision.convexhull")
@@ -40,6 +42,59 @@ namespace {
 			Vector3{half, -half, -half},
 			Vector3{-half, half, half},
 		};
+	}
+
+	// The corners of a small cut crystal, in hundredths of a millimetre. Several
+	// lie close to the line of an edge, so a hull grown over them meets slivers.
+	constexpr int CRYSTAL[][3] = {
+		{5200, -153, -2271},   {5188, -232, -2283},	 {3906, -4254, -3021},	{501, -4254, -4608},
+		{61, -3076, -4773},	   {897, -153, -4279},	 {897, -79, -4266},		{2612, 12115, -1233},
+		{5762, 1776, -1660},   {794, 12183, 85},	 {-3021, 671, 1800},	{-2161, 671, 2209},
+		{-134, 3619, 2258},	   {1404, 13171, 73},	 {-4333, -5414, -781},	{-4083, -5414, -1770},
+		{-2368, -9992, -1160}, {-4181, -5157, -220}, {-1306, -11841, -769}, {-92, -13818, -763},
+		{85, -13153, -488},	   {-2258, 67, 2167},	 {-3149, 67, 1752},		{-879, -769, 1489},
+		{3656, 3009, 1147},	   {3943, 3284, 1086},	 {3955, 3302, 1068},	{4132, 3723, 732},
+		{4102, 4987, -812},	   {3833, 5133, -1239},	 {1502, 4358, -2466},	{971, 4010, -2539},
+		{-1141, 1971, -2045},  {-1575, 1416, -1776}, {-2863, -1251, 226},	{-2679, -1441, 629},
+		{-1312, -1019, 1385},  {3809, 2808, 983},	 {-726, -970, 1324},	{-1160, -1221, 1221},
+		{-2527, -1636, 464},   {-2710, -1446, 61},	 {-1416, 1215, -1941},	{-989, 1776, -2209},
+		{1123, 3815, -2704},   {1654, 4162, -2631},	 {3986, 4938, -1404},	{4254, 4785, -977},
+		{4285, 3528, 568},	   {4108, 3107, 903},	 {4095, 3088, 922},
+	};
+
+	// `count` of them, a tenth of a metre apart.
+	std::vector<Vector3> Crystals(int count) {
+		std::vector<Vector3> points;
+		for (int copy = 0; copy < count; copy++) {
+			for (const auto &corner : CRYSTAL) {
+				points.push_back(
+					Vector3{
+						static_cast<float>(corner[0]) * 1e-5f + static_cast<float>(copy) * 0.1f,
+						static_cast<float>(corner[1]) * 1e-5f,
+						static_cast<float>(corner[2]) * 1e-5f + static_cast<float>(copy * copy % 5) * 0.1f,
+					}
+				);
+			}
+		}
+		return points;
+	}
+
+	// Checks what every solid hull owes its caller: a surface with no hole, no more
+	// faces than its corners allow, and no corner in front of a face.
+	void CheckClosed(const ConvexHull &hull) {
+		REQUIRE(hull.Solid());
+		CHECK(hull.Points.size() <= MAXIMUM_HULL_POINTS);
+		CHECK(hull.Faces.size() <= 2 * hull.Points.size() - 4);
+		std::vector<std::pair<uint32_t, uint32_t>> edges;
+		for (const HullFace &face : hull.Faces)
+			for (uint32_t at = 0; at < face.IndexCount; at++)
+				edges.emplace_back(
+					hull.Loops[face.FirstIndex + at], hull.Loops[face.FirstIndex + (at + 1) % face.IndexCount]
+				);
+		const auto unmatched = std::count_if(edges.begin(), edges.end(), [&](const auto &edge) {
+			return std::count(edges.begin(), edges.end(), std::pair{edge.second, edge.first}) != 1;
+		});
+		CHECK(unmatched == 0);
 	}
 
 	// Whether every point lies on or inside every face's plane, which is the
@@ -310,6 +365,66 @@ TEST_CASE("a large distinct cloud still welds", "[convexhull]") {
 	CHECK(hull.Points.size() > 3);
 	CHECK(hull.Points.size() <= MAXIMUM_HULL_POINTS);
 	CHECK(SupportDistance(hull, Vector3{1.0f, 0.0f, 0.0f}) == Approx(1.0f).margin(0.05f));
+}
+
+TEST_CASE("slivers neither tear a hull open nor multiply its faces", "[convexhull]") {
+	// A facet used to be turned to face away from the seed's centre. A sliver's
+	// plane can face anywhere, so some were turned against their neighbours, and
+	// from there each corner added more facets than it took away: 2546 for this one
+	// crystal, and past 14000 with corners still to come for two.
+	const auto began = std::chrono::steady_clock::now();
+	for (const int count : {1, 2, 3, 8}) {
+		CAPTURE(count);
+		const std::vector<Vector3> cloud = Crystals(count);
+		const ConvexHull hull = BuildConvexHull(cloud);
+		CheckClosed(hull);
+		CHECK(Encloses(hull, hull.Points, 2e-4f));
+		// Slivers cost no reach: what the corner cap leaves out is a chip.
+		CHECK(Encloses(hull, cloud, 0.01f));
+
+		// The other machine builds the same one.
+		CHECK(hull_fixture::Canonical(BuildConvexHull(cloud)) == hull_fixture::Canonical(hull));
+	}
+	CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(2));
+
+	// Any order of the points, and any size of the model. Three crystals at the
+	// largest size reach the corner cap, which leaves points out by contract.
+	for (const float size : {0.05f, 1.0f, 40.0f}) {
+		std::vector<Vector3> cloud = Crystals(3);
+		std::reverse(cloud.begin(), cloud.end());
+		for (Vector3 &point : cloud)
+			point = point * size;
+		CAPTURE(size);
+		const ConvexHull hull = BuildConvexHull(cloud);
+		CheckClosed(hull);
+		CHECK(Encloses(hull, hull.Points, std::max(0.001f * size, 2e-4f)));
+	}
+}
+
+TEST_CASE("a sliver that tilts without turning cuts nothing off", "[convexhull]") {
+	// A shard in tenths of a millimetre, every point a corner of it. Grown in this
+	// order no facet faces the inside and the surface closes, and yet one plane
+	// tilts enough to leave a corner 11 mm outside.
+	constexpr int SHARD[][3] = {{-308, 1014, -524}, {-236, 2420, -272}, {480, 15, -323},
+								{480, 5, -325},		{-51, 5, -565},		{-950, 1011, -355},
+								{-662, 2302, -191}, {-355, 2805, -186}, {-295, 2565, -250},
+								{-374, 1016, -527}, {-375, 1011, -528}, {-413, -2385, -103},
+								{-856, -412, 154},	{-1037, 444, -7},	{-1025, 444, -272},
+								{-859, -312, -295}, {-811, -440, 203},	{-334, -2558, -73},
+								{-178, -2806, -81}, {-110, -2588, -25}, {-243, -440, 339}};
+	std::vector<Vector3> cloud;
+	for (const auto &corner : SHARD) {
+		cloud.push_back(
+			Vector3{
+				static_cast<float>(corner[0]) * 1e-4f,
+				static_cast<float>(corner[1]) * 1e-4f,
+				static_cast<float>(corner[2]) * 1e-4f,
+			}
+		);
+	}
+	const ConvexHull hull = BuildConvexHull(cloud);
+	CheckClosed(hull);
+	CHECK(Encloses(hull, cloud, 2e-4f));
 }
 
 TEST_CASE("a point that is not a number never reaches the build", "[convexhull]") {

@@ -188,6 +188,13 @@ namespace engine::delivery {
 		// @since v0.28
 		assets::DeliveryProfile Profile = assets::DeliveryProfile::Base;
 
+		// The directory that holds `demoassets/`, from `assets::PackagedRoot`. Empty
+		// when this caller has none, and then every packaged name fails: no source is
+		// ever asked for one.
+		//
+		// @since v0.28
+		std::filesystem::path Packaged;
+
 		// Polls without progress before the client tries the next source.
 		uint32_t IdlePolls = 6000;
 

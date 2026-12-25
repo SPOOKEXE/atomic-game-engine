@@ -45,6 +45,7 @@ namespace engine::render {
 	enum class SunMap : uint32_t;
 	class DecalReceiverPlan;
 	struct FoliageLook;
+	struct PartPictureLook;
 	struct TerrainLook;
 
 	// The shadow map and the sampler that reads it, or the stand-ins bound where
@@ -256,6 +257,12 @@ namespace engine::render {
 		//
 		// @return Both, never null.
 		ShadowBinding ShadowBindings() const;
+		// Where the near map of the sun lies for what a picture draws: the view's own, or
+		// that of the far side which `wormholes` has bound in its place.
+		const glm::mat4 &PictureSun() const {
+			return FarSideSun != nullptr ? *FarSideSun : Prepared.LightViewProjection;
+		}
+		const glm::mat4 *FarSideSun = nullptr;
 
 		// The map of crowns from above, or white where no crown shades this view.
 		SDL_GPUTextureSamplerBinding CrownBinding() const;
@@ -335,6 +342,33 @@ namespace engine::render {
 			const glm::mat4 &viewProjection, const core::Vector3 &eye, float scale, uint32_t height
 		) const;
 
+		// How a picture inside this view looks at the parts, of which it draws the slots
+		// that `drawn` marks. The rest as for the plants.
+		PartPictureLook PartPictureLookOf(
+			const glm::mat4 &viewProjection,
+			const core::Vector3 &eye,
+			float scale,
+			uint32_t height,
+			std::span<const uint8_t> drawn = {}
+		) const;
+
+		// Finds the parts that some pictures show as impostors, before the first of their
+		// passes opens. `HidePartPicture` takes them out of the mask `DrawWorldInto` draws
+		// a picture's meshes with, and `DrawPartPicture` draws them after the plants.
+		//@{
+		void PreparePartPictures(std::span<const PartPictureLook> looks);
+		void HidePartPicture(size_t picture, std::vector<uint8_t> &mask) const;
+		//
+		// @param viewProjection The matrix `frame` was made of.
+		void DrawPartPicture(
+			SDL_GPURenderPass *pass,
+			size_t picture,
+			const LightingUniforms &lighting,
+			const FrameUniforms &frame,
+			const glm::mat4 &viewProjection
+		);
+		//@}
+
 		// Finds the plants of some pictures, before the first of their passes opens.
 		// They replace the ones asked for before.
 		void PrepareFoliagePictures(std::span<const FoliageLook> looks);
@@ -342,11 +376,14 @@ namespace engine::render {
 		// Draws one of those pictures' plants into its open pass, after
 		// `DrawWorldInto`, and leaves the pass as `PrimeScenePass` does with `frame`
 		// pushed.
+		//
+		// @param viewProjection The matrix `frame` was made of.
 		void DrawFoliagePicture(
 			SDL_GPURenderPass *pass,
 			size_t picture,
 			const LightingUniforms &lighting,
-			const FrameUniforms &frame
+			const FrameUniforms &frame,
+			const glm::mat4 &viewProjection
 		);
 
 		// The same two steps for the smooth ground. See `nodes/TerrainNodes.cpp`.
@@ -371,6 +408,7 @@ namespace engine::render {
 		// @param passUniforms Fragment set 0, or null.
 		// @param passLights   Fragment set 1, or null.
 		// @param clear        The clear colour.
+		// @param depth        What the shader finds in `gl_FragCoord.z`.
 		void Fullscreen(
 			core::Name name,
 			const TargetPipeline &pipeline,
@@ -383,7 +421,8 @@ namespace engine::render {
 			size_t rawUniformBytes = 0,
 			const BeamUniforms *passBeams = nullptr,
 			SDL_GPUBuffer *fragmentStorage = nullptr,
-			const WeatherShadowLightingUniforms *weatherShadows = nullptr
+			const WeatherShadowLightingUniforms *weatherShadows = nullptr,
+			float depth = 0.0f
 		);
 
 		bool UploadCloudDensity();
@@ -409,12 +448,14 @@ namespace engine::render {
 		// opaque there and before anything blended. It writes depth, and leaves the pass
 		// as `PrimeScenePass` does with `frame` pushed.
 		//
+		// @param viewProjection The matrix `frame` was made of.
 		// @param lighting The picture's, whose `Eye` is where it is seen from.
 		// @param environment The sky to mirror, or an invalid image.
 		// @param height The picture's height in pixels.
 		void DrawWaterPicture(
 			SDL_GPURenderPass *pass,
 			const FrameUniforms &frame,
+			const glm::mat4 &viewProjection,
 			const LightingUniforms &lighting,
 			const Impl::NamedTexture &environment,
 			uint32_t height
@@ -440,6 +481,9 @@ namespace engine::render {
 		// @param lighting What the picture's surfaces were lit with.
 		PictureLighting
 		LightForwardPicture(const ForwardPicture &picture, const LightingUniforms &lighting) const;
+		// The same for what is drawn into an open picture, seen from the lighting's own eye.
+		PictureLighting
+		LightForwardPicture(const glm::mat4 &viewProjection, const LightingUniforms &lighting) const;
 		bool RecordNodeFoliage(const graph::RunContext &context);
 		bool RecordNodeTerrain(const graph::RunContext &context);
 		bool RecordNodeImpostors(const graph::RunContext &context);
@@ -579,13 +623,28 @@ namespace engine::render {
 			graph::ResourceId resource, const graph::RunContext &context, bool make, uint64_t actualBytes = 0
 		);
 
-		// The fragment samplers for everything a node reads, in read order. An
-		// absent image binds the fallback texel rather than nothing.
+		// The samplers for everything a node with a game's own shader reads, in read order. An
+		// absent image binds the fallback texel rather than nothing, and a depth of the scene
+		// is an `AuthorDepth`. Between passes.
 		//
 		// @param context What the graph decided this invocation is.
 		// @return The bindings.
 		std::vector<SDL_GPUTextureSamplerBinding>
 		TextureBindings(const graph::RunContext &context, SDL_GPUCommandBuffer *readCommand = nullptr);
+
+		// Whether a resource holds a depth of the scene. Shadow maps are depth images as well and
+		// run their own way.
+		bool IsSceneDepth(const graph::ResourceDesc &desc, const Impl::NamedTexture &image) const;
+
+		// Copies the depth of the scene to what a game's own shader reads: 0 at the near plane
+		// and 1 at the far one, whichever way `SceneDepth` runs. The matrices such a shader is
+		// given go with it. It is no finer than it ever was, so `linear-depth` is the better
+		// one to read far off.
+		//
+		// @param index Which of the node's depths this is. Each has an image of its own.
+		// @return The copy, or an invalid image where there is none to be had.
+		Impl::NamedTexture
+		AuthorDepth(const Impl::NamedTexture &depth, size_t index, SDL_GPUCommandBuffer *command);
 
 		// Publishes an identical image without running a fullscreen shader.
 		bool CopyImage(core::Name name, const Impl::NamedTexture &source, const Impl::NamedTexture &target);
@@ -600,12 +659,14 @@ namespace engine::render {
 		// @param load            Whether the target clears or loads first.
 		// @param reverseSpectrum Whether a single-channel source is coloured the
 		//                        other way round, for the resource previews.
+		// @param depthShare      See `ImageMode`.
 		// @return `false` when either image is absent, which the caller reports.
 		bool DrawImage(
 			const Impl::NamedTexture &source,
 			const Impl::NamedTexture &target,
 			SDL_GPULoadOp load,
-			bool reverseSpectrum = false
+			bool reverseSpectrum = false,
+			float depthShare = 0.0f
 		);
 
 		// Composites a premultiplied overlay image onto a target.
@@ -652,6 +713,16 @@ namespace engine::render {
 			const TargetPipeline &pipeline = {},
 			const glm::vec4 &housing = {},
 			bool casters = true
+		);
+
+		// Draws a map of the sun about a place away from the camera, as fine as the near
+		// map and with all that casts in it, for a picture of that place. Between passes,
+		// and before that picture's plants and ground are prepared.
+		// @param map A texture in the near map's format and size.
+		// @param light From `graph::FitDirectionalLight`.
+		// @param seen How that picture looks at the plants.
+		bool RecordPlaceSunMap(
+			SDL_GPUTexture *map, const glm::mat4 &light, const FoliageLook &seen, SunCasters &casters
 		);
 
 		// Renders every shadow-casting local light's faces into the local shadow

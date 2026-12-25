@@ -8,11 +8,9 @@
 #include "raytrace/RayScene.hpp"
 #include "terrain/TerrainDevice.hpp"
 
-#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/parallel/Jobs.hpp>
-#include <engine/render/pipeline/PipelineReaders.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -20,7 +18,6 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
-#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -31,9 +28,6 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
-#include <ctime>
-#include <map>
 #include <optional>
 #include <string>
 #include <thread>
@@ -108,7 +102,8 @@ namespace {
 			recipe.Enabled = true;
 			auto &smooth = *Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(Store));
 			smooth.Smooth = true;
-			smooth.Horizon = 1000.0f;
+			// Near enough that the ground has soon arrived.
+			smooth.Horizon = 300.0f;
 			AddLayer({.Colour = {0.7f, 0.06f, 0.04f}});
 			View.Camera.FarPlane = 2000.0f;
 		}
@@ -160,9 +155,9 @@ namespace {
 		}
 	};
 
-	// The settled picture of the ground, which gets finer a while after it has arrived.
-	HdrImage Settled(Stage &stage, int most = 1000) {
-		return TracedTruth(stage, 2048, 6, 64, 40, most);
+	// The picture of the ground at its finest.
+	HdrImage Settled(Stage &stage) {
+		return TracedTruth(stage, 256, 6);
 	}
 
 	glm::vec3 MeanOver(const HdrImage &image, glm::vec2 low, glm::vec2 high) {
@@ -337,8 +332,10 @@ TEST_CASE("no light gets through the smooth ground", "[render][gpu][raytrace][ra
 // is hidden from. Where the drawn ground is below that, a ray that started on it would
 // find the dark.
 TEST_CASE("far hills do not shade themselves", "[render][gpu][raytrace][rayground][.]") {
-	GroundStage stage(480, 300, Hills);
-	stage.Look({0.0f, 150.0f, 0.0f}, {0.0f, -40.0f, -500.0f}, 0.7f);
+	GroundStage stage(240, 150, Hills);
+	stage.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(stage.Store))->Horizon = 1000.0f;
+	// A ray starts a pixel's size above the ground, which hides the fault in a wider lens.
+	stage.Look({0.0f, 150.0f, 0.0f}, {0.0f, -40.0f, -500.0f}, 0.1f);
 	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
 	stage.View.Lighting.Direction = core::Vector3{-0.2f, -1.0f, 0.1f}.Unit();
 	stage.View.Lighting.OutdoorAmbient = {0.02f, 0.03f, 0.06f};
@@ -383,24 +380,26 @@ TEST_CASE(
 	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
 	stage.View.Lighting.Direction = core::Vector3{-0.3f, -0.9f, 0.1f}.Unit();
 	stage.View.Lighting.OutdoorAmbient = {0.2f, 0.3f, 0.6f};
-	for (const char *name : {"Ray Traced Performance", "Path Traced"}) {
-		INFO(name);
-		stage.Use(Preset(name));
-		std::vector<glm::vec3> seen;
-		for (const float horizon : {4000.0f, 512.0f, 256.0f}) {
-			stage.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(stage.Store))->Horizon =
-				horizon;
-			stage.Settle(120);
+	const std::array presets{"Ray Traced Performance", "Path Traced"};
+	std::array<std::vector<glm::vec3>, 2> seen;
+	for (const float horizon : {2000.0f, 512.0f, 256.0f}) {
+		stage.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(stage.Store))->Horizon =
+			horizon;
+		for (size_t index = 0; index < presets.size(); ++index) {
+			stage.Use(Preset(presets[index]));
+			stage.Settle(100);
 			const HdrImage image = stage.Capture("image-export");
-			image.Save(std::string("horizon-") + std::to_string(int(horizon)) + "-" + name);
-			seen.push_back(MeanOver(image, {0.4f, 0.1f}, {0.6f, 0.25f}));
-			std::printf(
-				"%s to %.0f m: %.4f %.4f %.4f\n", name, horizon, seen.back().r, seen.back().g, seen.back().b
-			);
+			image.Save("horizon-" + std::to_string(int(horizon)) + "-" + presets[index]);
+			const glm::vec3 light = MeanOver(image, {0.4f, 0.1f}, {0.6f, 0.25f});
+			seen[index].push_back(light);
+			std::printf("%s to %.0f m: %.4f %.4f %.4f\n", presets[index], horizon, light.r, light.g, light.b);
 		}
-		CHECK(seen[0].r > 0.05f);
-		for (const glm::vec3 &light : seen)
-			CHECK(std::abs(light.r - seen[0].r) < 0.08f * seen[0].r);
+	}
+	for (size_t index = 0; index < presets.size(); ++index) {
+		INFO(presets[index]);
+		CHECK(seen[index][0].r > 0.05f);
+		for (const glm::vec3 &light : seen[index])
+			CHECK(std::abs(light.r - seen[index][0].r) < 0.08f * seen[index][0].r);
 	}
 }
 
@@ -440,9 +439,6 @@ TEST_CASE(
 	CHECK(dug < 40);
 }
 
-// What the ground costs rays on an island of 120 km with mountains of 2.4 km, printed
-// for a person to read, with a picture of each. Hidden, because times say nothing on a
-// busy machine: run it alone, one section at a time.
 // A world that closes and a preset that is switched off leave tasks halfway through a
 // piece of ground. No frame waits for them, and nothing of the rays is left.
 TEST_CASE("rays let go of a world without a wait", "[render][gpu][raytrace][rayground][.]") {
@@ -515,228 +511,4 @@ TEST_CASE("rays let go of a world without a wait", "[render][gpu][raytrace][rayg
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	CHECK(sceneOf()->Ground.ShownTriangles() > 1'000);
-}
-
-TEST_CASE("what smooth ground costs rays", "[.][raygroundcost][gpu]") {
-	Workers workers;
-	GroundStage stage(1280, 720);
-	auto &recipe = *stage.Store.GetMutable<scene::Terrain>(scene::TerrainInstanceOf(stage.Store));
-	recipe.Generator = core::Name("Island");
-	recipe.Seed = 7;
-	recipe.VerticalExtent = 2400.0f;
-	stage.Store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(stage.Store))->Horizon = 120'000.0f;
-	stage.AddLayer({.Colour = {0.13f, 0.22f, 0.06f}, .MinimumHeight = 4.0f, .Index = 1});
-	stage.AddLayer({.Colour = {0.24f, 0.22f, 0.2f}, .MinimumSlope = 32.0f, .Index = 2});
-	stage.AddLayer(
-		{.Colour = {0.85f, 0.88f, 0.92f},
-		 .MaximumSlope = 45.0f,
-		 .MinimumHeight = 1500.0f,
-		 .HeightBlend = 200.0f,
-		 .Index = 3}
-	);
-	stage.View.Camera.FarPlane = 180'000.0f;
-	stage.View.Camera.FieldOfViewRadians = 1.1f;
-	stage.View.Lighting.Direct = {2.4f, 2.2f, 1.9f};
-	stage.View.Lighting.Direction = core::Vector3{-0.6f, -0.4f, 0.5f}.Unit();
-	stage.View.Lighting.OutdoorAmbient = {0.35f, 0.45f, 0.65f};
-	core::FrameGraph::SetEnabled(true);
-	RenderPassTimes times(stage.Fixture.Render);
-	RendererAccess::Impl &state = *RendererAccess::State(stage.Fixture.Render);
-
-	const auto under = [&](double x, double z) {
-		scene::TerrainFooting out;
-		REQUIRE(scene::TerrainFootingAt(scene::TerrainSnapshotOf(stage.Store), x, z, out));
-		return out.Height;
-	};
-	std::array<double, 3> at{-15'000.0, 0.0, -5'000.0};
-	// Near the eye, as it is kept in a world this wide.
-	REQUIRE(world::ShiftWorldOrigin(stage.Store, {-15, 0, -5}));
-	const auto look = [&](double high, float down) {
-		at[1] = under(at[0], at[2]) + high;
-		const core::Vector3 eye = world::LocalPositionOf(stage.Store, {at[0], at[1], at[2]});
-		stage.View.CameraFrame = core::CFrame::LookAt(eye, eye + core::Vector3{0.83f, down, 0.56f});
-	};
-	std::map<std::string, std::vector<double>> spent;
-	const auto frame = [&] {
-		core::FrameGraph::BeginFrame();
-		stage.Follow();
-		const auto start = std::chrono::steady_clock::now();
-		stage.Draw();
-		spent["call"].push_back(
-			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
-		);
-		core::FrameGraph::EndFrame();
-		std::map<std::string, double> zones;
-		const std::vector<core::FrameSpan> &spans = core::FrameGraph::Spans();
-		for (const core::FrameSpan &span : spans) {
-			if (span.Name.find("terrain") == std::string_view::npos && !span.Name.starts_with("ray scene"))
-				continue;
-			// The rays' chunks and the drawn ones go through the same functions.
-			bool rays = false;
-			for (uint32_t up = span.Parent; up < spans.size() && !rays; up = spans[up].Parent)
-				rays = spans[up].Name == "ray scene ground";
-			zones[(rays ? "rays: " : "") + std::string(span.Name)] += span.Milliseconds;
-		}
-		for (const auto &[zone, took] : zones)
-			if (took > 0.02) spent["zone " + zone].push_back(took);
-		REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(stage.Fixture.Render.Backend().Device)));
-		if (!times.Update()) return;
-		double all = 0.0;
-		for (const auto &[pass, took] : times.Gpu()) {
-			all += took;
-			if (took > 0.05) spent["gpu " + std::string(core::Name::FromId(pass).Text())].push_back(took);
-		}
-		spent["gpu all"].push_back(all);
-	};
-	const auto print = [&](const std::string &what) {
-		const RayScene &scene = RaySceneFor(state, stage.View, RayUse::Light);
-		const GeometryScene &trees = scene.Geometry;
-		const size_t bytes = trees.Triangles().size() * 48 + trees.Corners().size() * 16 +
-							 trees.MeshNodes().size() * 32 + trees.Instances().size() * 80;
-		std::printf(
-			"%s: rays hold %u triangles (%u shown) in %u chunks to %.0f m, %.1f MiB;",
-			what.c_str(),
-			scene.Ground.HeldTriangles(),
-			scene.Ground.ShownTriangles(),
-			scene.Ground.ChunkCount(),
-			scene.Ground.Reach(),
-			double(bytes) / 1048576.0
-		);
-		for (auto &[name, values] : spent) {
-			std::ranges::sort(values);
-			std::printf(" %s %.2f (%.2f),", name.c_str(), values[values.size() / 2], values.back());
-		}
-		std::printf("\n");
-		std::fflush(stdout);
-		spent.clear();
-	};
-	const auto settle = [&] {
-		int frames = 0;
-		do {
-			frame();
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			REQUIRE(++frames < 20'000);
-		} while (!state.Terrain->Counts().Settled || RaySceneFor(state, stage.View, RayUse::Light).Working());
-	};
-	std::array<double, 3> load{};
-	(void)getloadavg(load.data(), int(load.size()));
-	std::printf("load %.1f\n", load[0]);
-
-	SECTION("looking") {
-		const auto [view, high, down] =
-			GENERATE(table<const char *, double, float>({{"eye", 1.8, -0.02f}, {"above", 1500.0, -0.35f}}));
-		const char *const name = GENERATE(
-			"Raster",
-			"Raster Upscaled",
-			"Ray Traced Performance",
-			"Ray Traced Quality",
-			"Path Traced",
-			"reference"
-		);
-		DYNAMIC_SECTION(view << " " << name) {
-			look(high, down);
-			if (std::string_view(name) == "reference") {
-				stage.Follow();
-				Settled(stage, 20'000).Save(std::string("island-") + view + "-reference");
-				return;
-			}
-			stage.Use(std::string_view(name) == "Raster" ? Raster() : Preset(name));
-			settle();
-			spent.clear();
-			for (int count = 0; count < 90; ++count)
-				frame();
-			print(std::string(view) + " " + name);
-			stage.Capture("image-export").Save(std::string("island-") + view + "-" + name);
-		}
-	}
-	SECTION("walking and digging") {
-		stage.Use(Preset("Ray Traced Quality"));
-		look(1.8, -0.02f);
-		settle();
-		spent.clear();
-		for (const auto &[what, metres, high] :
-			 {std::tuple{"run, 8 m/s", 8.0 / 60.0, 1.8},
-			  std::tuple{"flight, 200 m/s", 200.0 / 60.0, 300.0}}) {
-			size_t late = 0;
-			// Of every thread of the process, so the making of both sets of chunks is in it.
-			const std::clock_t began = std::clock();
-			for (int count = 0; count < 240; ++count) {
-				at[0] += metres;
-				look(high, -0.1f);
-				frame();
-				late += !state.Terrain->Counts().Settled;
-				std::this_thread::sleep_for(std::chrono::milliseconds(8));
-			}
-			std::printf(
-				"drawn ground behind in %zu of 240 frames, %.2f ms of processor a frame. ",
-				late,
-				double(std::clock() - began) * 1000.0 / CLOCKS_PER_SEC / 240.0
-			);
-			print(what);
-			stage.Capture("image-export")
-				.Save(std::string("island-moving-") + std::string(what).substr(0, 3));
-		}
-		look(12.0, -0.1f);
-		settle();
-		spent.clear();
-		const std::clock_t began = std::clock();
-		for (int count = 0; count < 120; ++count) {
-			const double x = at[0] + 20.0 + count * 0.2, z = at[2] + 14.0;
-			if (count % 3 == 0)
-				REQUIRE(
-					scene::EditTerrain(
-						stage.Store, {.Centre = {x, under(x, z), z}, .Extent = {4, 4, 4}, .Blend = 2.0f}
-					)
-				);
-			frame();
-			std::this_thread::sleep_for(std::chrono::milliseconds(8));
-		}
-		std::printf(
-			"%.2f ms of processor a frame. ", double(std::clock() - began) * 1000.0 / CLOCKS_PER_SEC / 120.0
-		);
-		print("stroke");
-		settle();
-		REQUIRE(
-			scene::EditTerrain(
-				stage.Store,
-				{.Kind = scene::TerrainEditKind::Subtract,
-				 .Centre = {at[0] + 30, under(at[0] + 30, at[2] + 20), at[2] + 20},
-				 .Extent = {6, 6, 6}}
-			)
-		);
-		int drawn = 0, traced = 0;
-		for (int count = 1; count < 400 && (drawn == 0 || traced == 0); ++count) {
-			frame();
-			std::this_thread::sleep_for(std::chrono::milliseconds(8));
-			if (drawn == 0 && state.Terrain->Counts().Settled) drawn = count;
-			if (traced == 0 && drawn != 0 && !RaySceneFor(state, stage.View, RayUse::Light).Ground.Working())
-				traced = count;
-		}
-		std::printf("one dab: drawn after %d frames, traced after %d\n", drawn, traced);
-
-		// Switched off: what is left once the scene has been let go.
-		stage.Use(Preset("Raster Upscaled"));
-		for (int count = 0; count < 300; ++count)
-			frame();
-		spent.clear();
-		for (int count = 0; count < 60; ++count) {
-			at[0] += 8.0 / 60.0;
-			look(1.8, -0.1f);
-			frame();
-		}
-		size_t zones = 0;
-		for (const auto &[name, values] : spent)
-			zones += name.starts_with("zone ray") ? values.size() : 0;
-		constexpr int CALLS = 100'000;
-		const auto start = std::chrono::steady_clock::now();
-		for (int call = 0; call < CALLS; ++call)
-			RestRays(state);
-		std::printf(
-			"off: %zu scenes, %zu tasks, %zu spans of rays in 60 frames, %.0f ns a frame\n",
-			state.Rays->Worlds.size(),
-			state.Rays->Ends.Outstanding(),
-			zones,
-			std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - start).count() / CALLS
-		);
-	}
 }

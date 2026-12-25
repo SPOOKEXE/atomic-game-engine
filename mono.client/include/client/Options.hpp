@@ -276,6 +276,17 @@ namespace client {
 		// snapshot. Needs `ProfileSnapshot`.
 		double ProfileSnapshotInterval = 0.0;
 
+		// Write every span under the ones around it here when the run ends, summed over the
+		// frames from `ProfileFoldedFrom` on, for `scripts/flamegraph.py`. Empty writes
+		// none. A scene that loads for a while says little by its first frames.
+		std::filesystem::path ProfileFolded;
+		int64_t ProfileFoldedFrom = 0;
+
+		// Whether a file is asked for that needs every span recorded.
+		bool RecordsSpans() const {
+			return !ProfileSnapshot.empty() || !ProfileFolded.empty() || !BenchmarkReport.empty();
+		}
+
 		// Write a heap report here when the run ends. Empty writes none.
 		//
 		// Turning it on turns heap sampling on, for the reason

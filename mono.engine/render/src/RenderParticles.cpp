@@ -170,7 +170,7 @@ namespace engine::render {
 		// build instead of failing to look right.
 		constexpr uint32_t PARTICLE_STATE_WORDS = 15;
 		constexpr uint32_t PARTICLE_STATE_POSITION_WORD = 10;
-		constexpr uint32_t PARTICLE_EMITTER_WORDS = 5;
+		constexpr uint32_t PARTICLE_EMITTER_WORDS = 7;
 
 		// The block's parameters, in a table indexed by block. Forces and spawn
 		// configuration live here without widening a particle row.
@@ -457,15 +457,16 @@ namespace engine::render {
 		// allocator grows geometrically under its own hard ceiling and publishes the
 		// resulting row count. Mirroring that count here keeps absolute block ranges
 		// valid and makes one host growth exactly one resident device growth.
-		if (Particles.States != nullptr) {
-			// A changed declared capacity is exceptional, but the old pool can still
-			// be referenced by queued frames. Drain it before replacing either half.
-			gpu::WaitForIdle(Device, "particle pool growth");
-			gpu::ReleaseBuffer(Device, Particles.States);
-			if (Particles.StateStaging != nullptr) {
-				gpu::ReleaseTransferBuffer(Device, Particles.StateStaging);
-				Particles.StateStaging = nullptr;
-			}
+		// What lives in the old pool goes along. A pool whose first command was never
+		// submitted has no slots, and nothing in it to keep.
+		SDL_GPUBuffer *const old = Particles.States;
+		const uint32_t kept = Particles.Slots * static_cast<uint32_t>(sizeof(effects::ParticleState));
+		const auto releaseOld = [&] {
+			if (old != nullptr) gpu::ReleaseBuffer(Device, old);
+		};
+		if (Particles.StateStaging != nullptr) {
+			gpu::ReleaseTransferBuffer(Device, Particles.StateStaging);
+			Particles.StateStaging = nullptr;
 		}
 
 		SDL_GPUBufferCreateInfo info{};
@@ -475,6 +476,7 @@ namespace engine::render {
 		if (Particles.States == nullptr) {
 			ENGINE_ERROR("particle state pool of {} slots: {}", slots, SDL_GetError());
 			Particles.Slots = 0;
+			releaseOld();
 			return false;
 		}
 
@@ -498,6 +500,7 @@ namespace engine::render {
 			gpu::ReleaseBuffer(Device, Particles.States);
 			Particles.States = nullptr;
 			Particles.Slots = 0;
+			releaseOld();
 			return false;
 		}
 
@@ -511,6 +514,7 @@ namespace engine::render {
 			Particles.StateStaging = nullptr;
 			Particles.States = nullptr;
 			Particles.Slots = 0;
+			releaseOld();
 			return false;
 		}
 
@@ -518,6 +522,10 @@ namespace engine::render {
 			const SDL_GPUTransferBufferLocation source{Particles.StateStaging, 0};
 			const SDL_GPUBufferRegion destination{Particles.States, 0, info.size};
 			gpu::UploadBuffer(copy, &source, &destination, false, "particle states");
+			if (old != nullptr && kept > 0) {
+				const SDL_GPUBufferLocation from{old, 0}, to{Particles.States, 0};
+				SDL_CopyGPUBufferToBuffer(copy, &from, &to, kept, false);
+			}
 			SDL_EndGPUCopyPass(copy);
 		} else {
 			ENGINE_ERROR("particle state pool: could not begin clear pass: {}", SDL_GetError());
@@ -526,9 +534,11 @@ namespace engine::render {
 			Particles.StateStaging = nullptr;
 			Particles.States = nullptr;
 			Particles.Slots = 0;
+			releaseOld();
 			return false;
 		}
 
+		releaseOld();
 		Particles.Slots = slots;
 		ActiveParticleWorld->SubmissionPending = true;
 		ActiveParticleWorld->StateInitialisationPending = true;
@@ -1211,7 +1221,7 @@ namespace engine::render {
 	// layout in this file.
 	namespace {
 		struct ParticleUniforms {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 CameraRight;
 			glm::vec4 CameraUp;
 			glm::vec4 CameraForward;
@@ -1235,6 +1245,12 @@ namespace engine::render {
 			glm::vec4 FogColour;
 			glm::vec4 Fog;
 			glm::vec4 Eye;
+
+			// What the quad fades in front of. xyz and w: the plane that gives a point's depth
+			// along the lens.
+			glm::vec4 Ahead;
+			// x: one over the metres it fades over, or 0. yz: texels of the depth to a pixel.
+			glm::vec4 Fade;
 		};
 
 		// The ribbon fragment shader deliberately keeps the older one-vector
@@ -1284,7 +1300,8 @@ namespace engine::render {
 				   left.SoftParticles == right.SoftParticles && left.Texture == right.Texture &&
 				   left.FlipbookSide == right.FlipbookSide && left.ZOffset == right.ZOffset &&
 				   left.LightEmission == right.LightEmission && left.LightInfluence == right.LightInfluence &&
-				   left.Effect == right.Effect && left.Shader == right.Shader;
+				   left.DepthFade == right.DepthFade && left.Effect == right.Effect &&
+				   left.Shader == right.Shader;
 		}
 	}
 
@@ -1474,6 +1491,9 @@ namespace engine::render {
 						}
 						if (a.ZOffset != b.ZOffset) {
 							return a.ZOffset < b.ZOffset;
+						}
+						if (a.DepthFade != b.DepthFade) {
+							return a.DepthFade < b.DepthFade;
 						}
 						if (a.LightEmission != b.LightEmission) {
 							return a.LightEmission < b.LightEmission;
@@ -1811,7 +1831,9 @@ namespace engine::render {
 		const LightUniforms &lights,
 		WorldColourTarget target,
 		TransparentLayerPhase layer,
-		float captureCorner
+		float captureCorner,
+		bool underWater,
+		const SceneBehind *behind
 	) {
 		TargetPipeline selectedPipeline =
 			target == WorldColourTarget::Hdr ? HdrParticlePipeline : ParticlePipeline;
@@ -1835,7 +1857,8 @@ namespace engine::render {
 															  particlesDrawn,
 															  lights,
 															  target,
-															  captureCorner
+															  captureCorner,
+															  underWater
 														  )
 														: 0;
 		}
@@ -1853,7 +1876,7 @@ namespace engine::render {
 		};
 
 		ParticleUniforms uniforms{};
-		uniforms.ViewProjection = viewProjection;
+		uniforms.ViewProjection = PassClip::OfScene(viewProjection);
 		uniforms.CameraRight = axis(1.0f, 0.0f, 0.0f);
 		uniforms.CameraUp = axis(0.0f, 1.0f, 0.0f);
 
@@ -2032,6 +2055,10 @@ namespace engine::render {
 				static_cast<float>(std::fmod(AnimationSeconds, 1000.0))
 			};
 			material.Eye = glm::vec4{viewer.Position.X, viewer.Position.Y, viewer.Position.Z, captureCorner};
+			if (behind != nullptr && state.DepthFade > 0.0f) {
+				material.Ahead = behind->Ahead;
+				material.Fade = glm::vec4{1.0f / state.DepthFade, behind->TexelsPerPixel, 0.0f};
+			}
 			SDL_PushGPUFragmentUniformData(command, 0, &material, sizeof(material));
 			// Local lights and their shadow atlas sit after the transparent
 			// layer's capture block and samplers when those are bound.
@@ -2052,6 +2079,12 @@ namespace engine::render {
 			SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 			const SDL_GPUTextureSamplerBinding shadowAtlas = LocalShadowAtlasBinding();
 			SDL_BindGPUFragmentSamplers(pass, layer == TransparentLayerPhase::None ? 1 : 3, &shadowAtlas, 1);
+			if (layer == TransparentLayerPhase::None) {
+				const SDL_GPUTextureSamplerBinding depth{
+					behind != nullptr ? behind->LinearDepth : FallbackTexture, Textures.PixelSampler()
+				};
+				SDL_BindGPUFragmentSamplers(pass, 2, &depth, 1);
+			}
 
 			// Four vertices a particle, as a strip. `first_instance` selects each
 			// surviving contiguous slice of the shared buffer.
@@ -2083,7 +2116,8 @@ namespace engine::render {
 				particlesDrawn,
 				lights,
 				target,
-				captureCorner
+				captureCorner,
+				underWater
 			);
 		}
 		return draws;
@@ -2500,12 +2534,15 @@ namespace engine::render {
 		uint32_t &particlesDrawn,
 		const LightUniforms &lights,
 		WorldColourTarget target,
-		float captureCorner
+		float captureCorner,
+		bool underWater
 	) {
 		uint32_t draws = 0;
 		bool weather = false;
 		for (const size_t index : ActiveGpuParticleFieldIndices) {
 			ActiveGpuParticleFieldWorld = &GpuParticleFieldWorlds[index];
+			// Rain ends at the surface, and an eye below it has none in front of it.
+			if (underWater && ActiveGpuParticleFieldWorld->Weather) continue;
 			weather = weather || ActiveGpuParticleFieldWorld->Weather;
 			draws += DrawOneGpuParticleField(
 				command,
@@ -2552,7 +2589,7 @@ namespace engine::render {
 		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0}),
 				   forward = eye.VectorToWorldSpace({0, 0, -1});
 		struct FieldVertexUniforms {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 CameraRight, CameraUp, CameraForward, Centre, Options;
 			std::array<glm::vec4, 3> Colours;
 			glm::vec4 Sizes;
@@ -2564,7 +2601,7 @@ namespace engine::render {
 			return glm::vec4{style.Colour.R, style.Colour.G, style.Colour.B, style.Alpha};
 		};
 		FieldVertexUniforms uniforms{
-			viewProjection,
+			PassClip::OfScene(viewProjection),
 			vector(right, 0),
 			vector(up, 0),
 			vector(forward, 0),
@@ -2704,7 +2741,7 @@ namespace engine::render {
 
 	namespace {
 		struct RibbonUniforms {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 CameraForward;
 
 			// x: Z offset. yzw: the eye `CameraForward.w` pulls towards.
@@ -2742,7 +2779,7 @@ namespace engine::render {
 		const core::Vector3 forward = eye.VectorToWorldSpace(core::Vector3{0.0f, 0.0f, -1.0f});
 
 		RibbonUniforms uniforms{};
-		uniforms.ViewProjection = viewProjection;
+		uniforms.ViewProjection = PassClip::OfScene(viewProjection);
 		uniforms.CameraForward = glm::vec4{forward.X, forward.Y, forward.Z, 0.0f};
 
 		SDL_GPUBufferBinding vertexBinding{};
@@ -2844,10 +2881,10 @@ namespace engine::render {
 		SDL_BindGPUVertexStorageBuffers(pass, 0, &rain.Splashes, 1);
 		const auto right = eye.VectorToWorldSpace({1, 0, 0}), up = eye.VectorToWorldSpace({0, 1, 0});
 		struct SplashFrame {
-			glm::mat4 ViewProjection;
+			PassClip ViewProjection;
 			glm::vec4 CameraRight, CameraUp, Clock;
 		} frame{
-			viewProjection,
+			PassClip::OfScene(viewProjection),
 			{right.X, right.Y, right.Z, 0.0f},
 			{up.X, up.Y, up.Z, 0.0f},
 			{float(std::fmod(AnimationSeconds, 1000.0)), float(RAIN_SPLASH_CAPACITY), 0.25f, 0.7f},

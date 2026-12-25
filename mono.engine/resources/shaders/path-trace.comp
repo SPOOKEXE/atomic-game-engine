@@ -2,8 +2,9 @@
 #extension GL_GOOGLE_include_directive : require
 
 // Reference path tracing over real scene geometry (R08); see PathTracer.hpp.
-// One thread a pixel traces `Counts.y` paths and adds each to the running sums,
-// so how the samples were batched does not change them.
+// One thread a pixel traces `Counts.x` paths and adds each to the running sums, for
+// the tiles of one run. Neither how the samples were batched nor how the tiles were
+// spread over runs changes the sums.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -12,6 +13,8 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #define RAY_PLANTS
 #include "path-common.glsl"
 #include "camera-rays.glsl"
+#define PATH_TILES 1
+#include "path-tiles.glsl"
 
 // Each pixel's summed radiance, and the sum of its squared luminance.
 layout(set = 1, binding = 0, std430) buffer Sums { vec4 Data[]; } sums;
@@ -26,7 +29,9 @@ vec3 Path(uvec2 pixel) {
 }
 
 void main() {
-	uvec2 pixel = gl_GlobalInvocationID.xy;
+	uint rank = PathTileRank();
+	if (PathTileMissing(rank)) return;
+	uvec2 pixel = PathTileAt(rank) * 8u + gl_LocalInvocationID.xy;
 	if (any(greaterThanEqual(pixel, trace.Size.xy))) return;
 	uint index = pixel.y * trace.Size.x + pixel.x;
 	pixelSeed = Hash(Hash(trace.Size.w, pixel.x), pixel.y);

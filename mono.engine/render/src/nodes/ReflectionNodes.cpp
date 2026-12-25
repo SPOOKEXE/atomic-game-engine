@@ -30,7 +30,7 @@ namespace engine::render {
 
 		struct TraceUniforms {
 			glm::mat4 ViewProjection{1.0f};
-			glm::mat4 InverseViewProjection{1.0f};
+			PassUnclip InverseViewProjection;
 			glm::vec4 CameraDepth{};
 			glm::vec4 Eye{};
 			glm::vec4 Target{};
@@ -42,7 +42,7 @@ namespace engine::render {
 		};
 
 		struct CompositeUniforms {
-			glm::mat4 InverseViewProjection{1.0f};
+			PassUnclip InverseViewProjection;
 			glm::vec4 CameraDepth{};
 			glm::vec4 Eye{};
 			glm::vec4 Geometry{};

@@ -7,10 +7,12 @@
 
 #include "water-common.glsl"
 
-layout(std430, set = 0, binding = 0) readonly buffer Sections {
+layout(set = 0, binding = 0) uniform sampler2DArray shoreNow;
+layout(set = 0, binding = 1) uniform sampler2DArray shoreLast;
+layout(std430, set = 0, binding = 2) readonly buffer Sections {
 	WaterSection Row[];
 } sections;
-layout(std430, set = 0, binding = 1) readonly buffer Cells {
+layout(std430, set = 0, binding = 3) readonly buffer Cells {
 	// x the bed over the body's place, y metres of water, below zero where another
 	// body of water draws it, zw its motion over X and Z.
 	vec4 Row[];
@@ -26,8 +28,8 @@ layout(set = 1, binding = 2) uniform Waves {
 	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
 } waves;
 
-#define WATER_WAVE(index) WaterWave(waves.Row[index].Shape, waves.Row[index].Motion)
-#include "engine-water.glsl"
+#include "water-waves.glsl"
+#include "water-micro-normal.glsl"
 
 // The place itself, and where its point rests.
 layout(location = 0) out vec3 outWorld;
@@ -37,10 +39,12 @@ layout(location = 2) out vec4 outFlow;
 // x the wave share, y metres to the bed at rest, z the surface at rest.
 layout(location = 3) out vec3 outWater;
 layout(location = 4) out vec3 outNormal;
+// On a river, x metres along it and y across it from its middle, z metres fallen from a
+// lip, w foam from upstream. Zero elsewhere.
+layout(location = 5) out vec4 outChannel;
+// `WaterShown`'s width.
+layout(location = 6) out float outWidth;
 
-// Quads along a river between two cross-sections, and across it.
-const int RIVER_ALONG = 4;
-const int RIVER_ACROSS = 16;
 // Metres a river's mouth is kept over the waves of the water it opens into.
 const float MOUTH_CLEARANCE = 0.15;
 // Metres before the shore of that water at which it starts.
@@ -69,18 +73,23 @@ void main() {
 	float surface = body.Row.Place.y, depth = body.Row.Place.w, fade = 1.0, spacing = 0.0, white = 0.0;
 	vec3 flow = body.Row.Flow.xyz;
 	outNormal = vec3(0.0, 1.0, 0.0);
+	outChannel = vec4(0.0);
+	outWidth = 2.0 * min(body.Row.Extent.x, body.Row.Extent.y) * body.Row.Wind.w;
 	if (kind == WATER_RIVER) {
+		// Quads along the river between two cross-sections, and across it.
+		int alongs = int(body.Row.Rows.y), acrosses = int(body.Row.Rows.z);
 		int quad = gl_VertexIndex / 6;
 		vec2 corner = CornerOf(gl_VertexIndex % 6);
-		int across = quad % RIVER_ACROSS;
-		int along = quad / RIVER_ACROSS;
-		float share = (float(along % RIVER_ALONG) + corner.y) / float(RIVER_ALONG);
-		int first = int(body.Row.Rows.w) + along / RIVER_ALONG;
+		int across = quad % acrosses;
+		int along = quad / acrosses;
+		float share = (float(along % alongs) + corner.y) / float(alongs);
+		int first = int(body.Row.Rows.w) + along / alongs;
 		WaterSection a = sections.Row[first], b = sections.Row[first + 1];
-		float side = (float(across) + corner.x) / float(RIVER_ACROSS) * 2.0 - 1.0;
+		float side = (float(across) + corner.x) / float(acrosses) * 2.0 - 1.0;
 		vec4 centre = mix(a.Centre, b.Centre, share);
 		vec2 right = normalize(mix(a.Right.xy, b.Right.xy, share));
 		rest = centre.xz + right * side * centre.w;
+		outWidth = 2.0 * centre.w * body.Row.Wind.w;
 		surface = centre.y;
 		depth = mix(a.Right.z, b.Right.z, share) * (1.0 - side * side);
 		fade = WaterShoreFade(centre.w * (1.0 - abs(side)), min(body.Row.Extent.z, centre.w));
@@ -89,6 +98,17 @@ void main() {
 		flow += along3 *
 				(mix(a.Right.w, b.Right.w, share) * (1.0 - 0.7 * side * side));
 		white = mix(a.Along.w, b.Along.w, share);
+		// Counted from a whole turn, so that a long river keeps its last digits.
+		float turned = floor(a.Way.x / CHANNEL_TURN) * CHANNEL_TURN;
+		a.Way.x -= turned;
+		b.Way.x -= turned;
+		vec4 way = mix(a.Way, b.Way, share);
+		outChannel = vec4(way.x, side * centre.w, way.yz);
+		// `ChannelSection::DipAt`. `depth` stays what came to the lip: the water is thinner
+		// there because it runs faster, and as much of it goes over.
+		surface -= way.w * (1.0 - side * side);
+		float tilt = 2.0 * way.w * side / centre.w * outNormal.y;
+		outNormal = normalize(outNormal - vec3(right.x, 0.0, right.y) * tilt);
 	} else if (kind == WATER_CELLS) {
 		ivec2 size = ivec2(body.Row.Rows.xy);
 		int quad = gl_VertexIndex / 6;
@@ -154,8 +174,9 @@ void main() {
 		rest = WaterToWorld(body.Row, local);
 		fade = kind == WATER_OCEAN ? 1.0 : WaterShoreFade(max(WaterEdge(body.Row, local), 0.0), body.Row.Extent.z);
 	}
-	WaterSurface wave = WaterWaves(rest, int(body.Row.Flow.w), fade, spacing);
-	outWorld = vec3(rest.x, surface, rest.y) + wave.Offset;
+	WaterShoreSurface over = WaterWavesOver(rest, fade, spacing);
+	if (over.IsShore) depth = max(-over.Ground, 0.0);
+	outWorld = vec3(rest.x, surface, rest.y) + over.Wave.Offset;
 	outRest = rest;
 	outFlow = vec4(flow, white);
 	outWater = vec3(fade, depth, surface);

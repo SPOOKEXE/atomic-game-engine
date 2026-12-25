@@ -370,6 +370,7 @@ namespace engine::script {
 				out.Entries.emplace_back(name, PlainNumber(static_cast<double>(value)));
 			};
 			count("Chunks", stats.Chunks);
+			count("Tiles", stats.Tiles);
 			count("Waiting", stats.Waiting);
 			count("Trees", stats.Trees);
 			count("GroundPlants", stats.GroundPlants);

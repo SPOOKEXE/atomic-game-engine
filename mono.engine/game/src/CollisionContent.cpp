@@ -3,6 +3,7 @@
 #include <engine/assets/DeliveryProfile.hpp>
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Mesh.hpp>
+#include <engine/assets/Packaged.hpp>
 #include <engine/collision/ConvexHull.hpp>
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/Bytes.hpp>
@@ -116,6 +117,17 @@ namespace engine::game {
 		scene::BakeCollisionShapes(into, name, PositionsOf(mesh), mesh.Indices);
 	}
 
+	bool AddCollisionShapes(scene::CollisionShapes &into, core::Name name, std::span<const std::byte> bytes) {
+		core::ByteReader reader(bytes);
+		assets::MeshData mesh;
+		if (!assets::Mesh::Read(reader, mesh)) {
+			ENGINE_WARN("collision: {} is not a mesh this engine reads", name.Text());
+			return false;
+		}
+		AddCollisionShapes(into, name, mesh);
+		return !mesh.Vertices.empty();
+	}
+
 	void AddBuiltinCollisionShapes(scene::CollisionShapes &into) {
 		// **Baked once per process, not once per call.** The built-ins are generated
 		// from a description rather than read, and a studio with four viewports
@@ -166,8 +178,9 @@ namespace engine::game {
 		size_t baked = 0;
 		for (const assets::AssetEntry &entry : manifest.Assets()) {
 			// Nothing collides with a level of detail: every machine reads the
-			// one base mesh.
-			if (entry.Kind != assets::AssetKind::Mesh || !assets::IsAuthored(entry.Name)) {
+			// one base mesh. A packaged name is answered by its shipped file only.
+			if (entry.Kind != assets::AssetKind::Mesh || !assets::IsAuthored(entry.Name) ||
+				assets::IsPackagedName(entry.Name)) {
 				continue;
 			}
 
@@ -185,15 +198,7 @@ namespace engine::game {
 				continue;
 			}
 
-			core::ByteReader reader(*bytes);
-			assets::MeshData mesh;
-			if (!assets::Mesh::Read(reader, mesh)) {
-				ENGINE_WARN("collision: {} is not a mesh this engine reads", entry.Name);
-				continue;
-			}
-
-			AddCollisionShapes(into, name, mesh);
-			baked++;
+			baked += AddCollisionShapes(into, name, *bytes) ? 1 : 0;
 		}
 		return baked;
 	}
@@ -219,8 +224,8 @@ namespace engine::game {
 	}
 
 	void MergeCollisionShapes(ecs::Store &store, const scene::CollisionShapes &shapes) {
-		scene::CollisionShapes merged = Held(store);
-		MergeCollisionShapes(merged, shapes);
-		store.SetResource(std::move(merged));
+		// In place: a client calls this for each mesh that arrives, and a copy holds every mesh so far.
+		if (!store.HasResource<scene::CollisionShapes>()) store.SetResource(scene::CollisionShapes{});
+		MergeCollisionShapes(*store.ResourceMutable<scene::CollisionShapes>(), shapes);
 	}
 }

@@ -70,7 +70,11 @@ namespace engine::render {
 			return surface > 0 ? static_cast<float>(std::sqrt(covered / surface)) : 0.0f;
 		}
 
+		// Cuts a mesh into pieces a view can leave out one by one. A mesh that bones or
+		// morphs move has none: its pieces would keep the boxes they have at rest, and every
+		// piece is a draw call of its own in every level and pass.
 		void AddClusters(MeshEntry &entry, const assets::MeshData &mesh) {
+			if (mesh.JointCount != 0 || !mesh.Morphs.empty()) return;
 			const auto addRange = [&](uint32_t first, uint32_t count, uint32_t material) {
 				for (uint32_t offset = 0; offset < count; offset += CLUSTER_TRIANGLES * 3u) {
 					const uint32_t indices = std::min(count - offset, CLUSTER_TRIANGLES * 3u);

@@ -136,6 +136,9 @@ namespace engine::render {
 		// Whether an untextured quad receives the analytic soft-disc mask.
 		bool SoftParticles = false;
 
+		// Metres in front of a surface over which a quad fades away, or 0.
+		float DepthFade = 0.0f;
+
 		// The emitter's `scene::ContentEffect` grade.
 		scene::SurfaceEffect Effect = scene::SurfaceEffect::None;
 
@@ -372,7 +375,8 @@ namespace engine::render {
 		std::string SnapshotId;
 		// Identity and ordering supplied by the completed render-sample producer.
 		// Motion capture refuses history when this is empty, a sequence is skipped,
-		// or CameraCut marks a restore, rebinding, or projection discontinuity.
+		// or CameraCut marks a restore, a rebinding, another kind of projection or another
+		// size. The renderer adds a lens that jumps, and keeps the history of one that zooms.
 		std::string CameraTemporalId;
 		uint64_t CameraTemporalSequence = 0;
 		bool CameraCut = false;

@@ -43,6 +43,14 @@ read and not by a sweep, because a `&` in a CDATA script is an operator.
 - Bake once into a table, then merge it into each world. The `Plane` has a hull
   with no faces, which is correct.
 
+## Packaged content
+
+`PackagedContentReader` gives a world the collision shapes, root motion and sound
+lengths of the `demoassets/` names it holds, from the program's own files. A host
+that simulates registers `RegisterPackagedContentSystem`. It runs before the
+systems that use the tables, reads a name once, and reads no name a world does not
+hold. The store readers skip such names, so a store cannot give them.
+
 ## Dependencies
 
 - `assets` yes, `bake` never: it carries the image and model decoders, and a
@@ -74,6 +82,19 @@ certificates and the options. `HttpRequests.cpp` stands behind `HttpService` and
 `CapturePlayerMotion` gives a sleeping body zero velocity instead of no sample. A
 client confirms input through these samples, so a player at rest would otherwise
 collect unconfirmed input for as long as they stood still.
+
+## Spray
+
+- `StepWaterSpray` runs only in a world with an `effects::ParticleSystem`, which only a
+  machine that draws installs. A test holds a server to no emitter and no look at a fall.
+- Its emitters are entities without a `Hierarchy`, out of the predicted range. So no
+  script finds them, no game file holds them and no authority sends them. Do not make
+  them instances.
+- `Store::Save` does take them along. What a user saves is a document and never that; a
+  copy in memory, for a rollback or a frozen view, may hold them. The first step after a
+  load removes them.
+- Two emitters for each body of water, and none before it first sprays. Bursts say where,
+  with `effects::EmitParticlesAt`; an emitter for each fall would be a batch for each.
 
 ## Motion matching
 

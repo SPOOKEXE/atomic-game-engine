@@ -2,14 +2,17 @@
 
 #include "../RenderFixture.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/SceneLight.hpp>
 #include <engine/scene/DrawInstance.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <SDL3/SDL_gpu.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -547,5 +550,126 @@ TEST_CASE("gpu LOD selection picks authored pages on the device", "[render][gpu]
 		INFO("top red pixels: " << topRed << ", bottom blue pixels: " << bottomBlue);
 		CHECK(topRed > 20);
 		CHECK(bottomBlue > 20);
+	}
+}
+
+// Distance levels hide pieces of a mesh the picture has no place for. Neither what bones
+// move into it nor what only throws its shade there is among them.
+TEST_CASE(
+	"a mesh with levels shows raised limbs and shades from outside the picture", "[render][gpu][lod][.]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	KeepAlbedo(fixture.Render);
+	render::SceneTarget target{64, 64};
+	render::View view;
+	view.World = 947;
+	view.WorldName = core::Name("lod.outside.world");
+	view.Pipeline = core::Name("lod.gpu");
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+	view.Camera.NearPlane = 0.25f;
+	view.Camera.FarPlane = 64.0f;
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = view.Lighting.OutdoorAmbient = {.05f, .05f, .05f};
+	view.Lighting.Direct = {.8f, .8f, .8f};
+	view.Lighting.Direction = core::Vector3{0.0f, -1.0f, -1.5f}.Unit();
+	render::OverlayImage overlay;
+	const auto draw = [&](std::span<const scene::DrawInstance> rows) {
+		view.Instances = rows;
+		view.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Submitted);
+	};
+
+	{
+		// At rest the sheet lies past the left edge, and its right side is pulled into view.
+		const std::array names{core::Name("lod.arm.near"), core::Name("lod.arm.far")};
+		assets::MeshData arm = Quad();
+		arm.JointCount = 2;
+		for (assets::MeshVertex &vertex : arm.Vertices) {
+			vertex.Joints[0] = vertex.Position[0] > 0.0f ? 1 : 0;
+			vertex.Weights[0] = 65535;
+		}
+		for (const core::Name name : names)
+			REQUIRE(fixture.Render.AddMesh(name, arm));
+		const std::array pose{core::CFrame{}, core::CFrame(core::Vector3{2, 0, 0})};
+		view.JointFrames = pose;
+		scene::DrawInstance row;
+		row.Source = 1;
+		row.Frame.Position = {-5.2f, 0.0f, -4.0f};
+		row.HalfExtent = {1.0f, 1.0f, 0.01f};
+		row.Tint = {1.0f, 0.0f, 0.0f};
+		row.Mesh = names[0];
+		row.LodMeshes[0] = names[1];
+		row.LodLevels = 2;
+		row.SkinCount = 2;
+		const auto shown = [&](scene::LodStrategy strategy) {
+			row.LodStrategyMode = strategy;
+			draw(std::span(&row, 1));
+			const CapturedImage image = CaptureResource(
+				fixture.Render, core::Name("albedo"), view.Slot, 64, 64, ImageFormat::Rgba8Unorm
+			);
+			size_t count = 0;
+			for (size_t pixel = 0; pixel < 64 * 64; ++pixel) {
+				const std::byte *const at =
+					image.Bytes.data() + pixel / 64 * image.RowStrideBytes + pixel % 64 * 4;
+				count += std::to_integer<int>(at[0]) > 200 && std::to_integer<int>(at[1]) < 30;
+			}
+			return count;
+		};
+		const size_t plain = shown(scene::LodStrategy::None);
+		const size_t levels = shown(scene::LodStrategy::Authored);
+		INFO("the arm covers " << plain << " pixels, and " << levels << " with levels");
+		CHECK(plain > 100);
+		CHECK(levels == plain);
+		view.JointFrames = {};
+	}
+
+	{
+		// A ball past the right edge, whose shade from a lamp falls in the middle of the picture.
+		// It is in front of the eye, as a mesh the eye's plane cuts through counts as seen. The
+		// sun would show nothing: its map is drawn before the levels are chosen.
+		const std::array names{core::Name("lod.ball.near"), core::Name("lod.ball.far")};
+		for (const core::Name name : names)
+			REQUIRE(fixture.Render.AddMesh(name, assets::MakeBuiltin(assets::BuiltinMesh::Sphere)));
+		std::array<scene::DrawInstance, 2> rows;
+		rows[0].Source = 1;
+		rows[0].Frame.Position = {0.0f, -1.5f, -4.0f};
+		rows[0].HalfExtent = {30.0f, 0.5f, 30.0f};
+		rows[0].Tint = {.8f, .8f, .8f};
+		rows[1].Source = 2;
+		rows[1].Frame.Position = {8.0f, 7.0f, -7.0f};
+		rows[1].HalfExtent = {1.2f, 1.2f, 1.2f};
+		rows[1].Mesh = names[0];
+		rows[1].LodMeshes[0] = names[1];
+		rows[1].LodLevels = 2;
+		view.CameraFrame = core::CFrame::LookAt({0, 0, 0}, {0, -1, -3});
+		view.Lighting.Direct = {};
+		render::SceneLight lamp;
+		lamp.Position = {11.0f, 10.0f, -8.5f};
+		lamp.Range = 40.0f;
+		lamp.Colour = {60.0f, 60.0f, 60.0f};
+		lamp.Shadows = true;
+		view.Lights = std::span(&lamp, 1);
+		const auto ground = [&](scene::LodStrategy strategy, bool shade) {
+			rows[1].LodStrategyMode = strategy;
+			rows[1].CastShadow = shade;
+			draw(rows);
+			// The slot's image is published once its frame is finished.
+			REQUIRE(SDL_WaitForGPUIdle(static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device)));
+			fixture.Render.PumpCompute();
+			const CapturedImage image = CaptureSlot(fixture.Render, view.Slot, 64, 64);
+			double light = 0.0;
+			for (size_t y = 30; y < 34; ++y)
+				for (size_t x = 30; x < 34; ++x)
+					light += std::to_integer<int>(image.Bytes[y * image.RowStrideBytes + x * 4]) / 16.0;
+			return light;
+		};
+		const double open = ground(scene::LodStrategy::None, false);
+		const double plain = ground(scene::LodStrategy::None, true);
+		const double levels = ground(scene::LodStrategy::Authored, true);
+		INFO("ground " << open << " lit, " << plain << " in the shade, " << levels << " with levels");
+		CHECK(plain < open * 0.7);
+		CHECK(levels < open * 0.7);
 	}
 }

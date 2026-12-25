@@ -2,9 +2,8 @@
 
 // What `Jobs` reports to the occupancy count. See `engine/parallel/Occupancy.hpp`.
 
-#include "ThreadClock.hpp"
-
 #include <engine/core/Clock.hpp>
+#include <engine/parallel/ThreadClock.hpp>
 
 #include <atomic>
 #include <cstddef>

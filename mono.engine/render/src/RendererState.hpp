@@ -30,6 +30,7 @@
 #include "portal/PortalCaptureTreeImport.hpp"
 #include "portal/SurfaceCaptureCache.hpp"
 #include "portal/SurfaceCapturePlan.hpp"
+#include "presentation/FramePace.hpp"
 #include "presentation/GpuQueueBatch.hpp"
 #include "presentation/ParticleWork.hpp"
 #include "resources/GpuHeap.hpp"
@@ -798,6 +799,8 @@ namespace engine::render {
 		// wormhole-doorway.frag: a doorway too flat to bend a ray.
 		TargetPipeline WormholeDoorwayPipeline;
 		TargetPipeline BloomPipeline;
+		// author-depth.frag, made when a graph first needs it.
+		TargetPipeline AuthorDepthPipeline;
 		TargetPipeline DepthOfFieldPipeline;
 		TargetPipeline GodRaysPipeline;
 		// Builds a full-screen pipeline the first time a pass draws with it, for the
@@ -995,6 +998,8 @@ namespace engine::render {
 			NamedTexture FogMedium;
 			// The two half-size images bloom works in, made on the first frame it draws.
 			std::array<NamedTexture, 2> BloomImages;
+			// `ViewRecording::AuthorDepth`: one for each depth a node of a game's own reads.
+			std::vector<NamedTexture> AuthorDepths;
 			PbrDimensions Dimensions;
 
 			// Every image a graph resource may name, and the half-size occlusion.
@@ -1079,9 +1084,14 @@ namespace engine::render {
 
 		bool EnsurePbr(size_t slot, const PbrDimensions &dimensions);
 		bool EnsureRefractionGuard(PbrSlot &slot, uint32_t width, uint32_t height);
-		// Makes an image a node keeps for its own light, `PbrSlot::FogMedium` or one of
-		// `PbrSlot::BloomImages`, exactly this large.
-		bool EnsureLightImage(NamedTexture &image, uint32_t width, uint32_t height);
+		// Makes an image a node keeps for itself, such as `PbrSlot::FogMedium`, exactly this
+		// large.
+		bool EnsureNodeImage(
+			NamedTexture &image,
+			uint32_t width,
+			uint32_t height,
+			SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+		);
 		// An image in the window's format for an interface hook that draws in no
 		// other, made when a graph first asks for another. One serves every view.
 		SDL_GPUTexture *EnsureInterfaceImage(uint32_t width, uint32_t height);
@@ -2115,6 +2125,14 @@ namespace engine::render {
 		LodState Lod;
 		LodPlan LodFrame;
 
+		// The levels a slot is drawn from once this view has chosen among them, or
+		// null for one drawn from its resident row.
+		const LodDraw *LevelsAt(uint32_t slot) const {
+			const uint32_t draw = slot < SlotLod.size() ? SlotLod[slot] : NO_LOD_DRAW;
+			const bool drawn = Lod.Ready && draw < LodFrame.Draws.size() && LodFrame.Draws[draw].Slot == slot;
+			return drawn ? &LodFrame.Draws[draw] : nullptr;
+		}
+
 		bool EnsureLodResources(uint32_t selections, uint32_t instances, uint32_t arguments);
 		bool DispatchLodSelection(
 			SDL_GPUCommandBuffer *command,
@@ -2431,7 +2449,8 @@ namespace engine::render {
 			uint32_t &particlesDrawn,
 			const LightUniforms &lights,
 			WorldColourTarget target,
-			float captureCorner
+			float captureCorner,
+			bool underWater
 		);
 		void ReleaseGpuParticleField();
 		// The splashes rain left where it landed, over the weather's falling
@@ -2812,6 +2831,17 @@ namespace engine::render {
 		ParticlePreparation
 		PrepareParticles(const View &view, SDL_GPUCommandBuffer *command, uint32_t timingSlot);
 
+		// The solid scene and its water behind what is blended over them, for particles with a
+		// `DepthFade`. Null where there is no such image, and then none fades.
+		struct SceneBehind {
+			// Metres along the lens.
+			SDL_GPUTexture *LinearDepth;
+			// How many texels of it one pixel is wide and high.
+			glm::vec2 TexelsPerPixel;
+			// The plane that gives a point's depth along the lens.
+			glm::vec4 Ahead;
+		};
+
 		// Draws what the step wrote.
 		//
 		// @param triangles Added to, rather than set - `DrawSlots` takes the
@@ -2820,6 +2850,7 @@ namespace engine::render {
 		//        in its page, packed as `CapturePixel` reads it, so content
 		//        grades land where they would in a texture of the capture's
 		//        own. Zero for every other target.
+		// @param underWater Whether the eye is in water, which no rain reaches.
 		// @return How many draw calls were issued.
 		uint32_t DrawParticles(
 			SDL_GPUCommandBuffer *command,
@@ -2833,7 +2864,9 @@ namespace engine::render {
 			const LightUniforms &lights,
 			WorldColourTarget target = WorldColourTarget::Display,
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
-			float captureCorner = 0.0f
+			float captureCorner = 0.0f,
+			bool underWater = false,
+			const SceneBehind *behind = nullptr
 		);
 
 		// Whether the prepared particles hold any mesh, or any that casts a shadow.
@@ -2878,6 +2911,8 @@ namespace engine::render {
 			uint64_t ContentSignature = 0;
 			// `WaterSet::Revision` of the water this slot shows, zero for none.
 			uint64_t WaterRevision = 0;
+			// The projection its scene was last drawn with, unjittered.
+			std::optional<glm::mat4> Lens;
 			static constexpr uint32_t NO_RETAINED_FRAME = UINT32_MAX;
 			PassActivity Activity;
 			core::Name ForwardPipeline;
@@ -4176,6 +4211,7 @@ namespace engine::render {
 		//@{
 		std::deque<SDL_GPUFence *> HeadlessFrames;
 		uint32_t AllowedFramesInFlight = 1;
+		FramePace Pace;
 		void ThrottleHeadlessFrames();
 		void ReleaseHeadlessFrames();
 		//@}
