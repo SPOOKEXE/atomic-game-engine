@@ -349,9 +349,9 @@ function Motes.new(parent: Instance, seat: Vector3, stands: Vector3, scale: numb
 		Brightness = 1.3,
 		LightEmission = 0.5,
 	}, handAt)
-	-- Chips of the same cut stone as the large shards.
+	-- Chips of the same cut stone as the large shards. They stay small and dim: a large one tears to a white scrap in the picture.
 	for _, kind in { "a", "c" } do
-		burst(`Chips-{kind}`, { { 26, 0.6 }, { 10, 1.5 } }, {
+		burst(`Chips-{kind}`, { { 30, 0.6 } }, {
 			Mesh = `demoassets/ice/shard-{kind}__GemPale.amesh`,
 			MeshCastShadow = false,
 			MeshRoughness = 0.08,
@@ -362,8 +362,7 @@ function Motes.new(parent: Instance, seat: Vector3, stands: Vector3, scale: numb
 			RotSpeed = NumberRange.new(-420, 420),
 			Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(0.75, 0.2), NumberSequenceKeypoint.new(1, 0) }),
 			Color = ColorSequence.new(rgb(150, 220, 255)),
-			LightEmission = 1,
-			Brightness = 1.4,
+			LightEmission = 0.4,
 		})
 	end
 	-- Sparks that keep to the edge of the ring of light: a thing slowed by `Drag` runs by the same law as it does.
