@@ -24,8 +24,11 @@ local RINGS_BLUR, RINGS_GONE = 5, 14
 local RAIN = Vector3.new(0.9, -6.5, 0.5)
 local STREAK = 1 / 110
 -- How long the camera's shutter stays open, in the demo's seconds and never as a share of a frame. It opens and closes
--- softly (`Shutter`), so that this smears as much as a hard one of 1/50 s.
-local SHUTTER = 1 / 40
+-- softly (`Shutter`), so that 1/40 smears as much as a hard one of 1/50 s. From the seat the whole world has to rush by.
+-- From behind, a smear that long tears the trees beside the road into steps and grain.
+local SEAT_SHUTTER, CHASE_SHUTTER = 1 / 40, 1 / 65
+-- Share of the rain in the air that is seen. All of it, white and evenly long, reads as scratches on the picture.
+local RAIN_SEEN = 0.35
 -- Seconds over which the smear follows a jolt of the camera. At once, one picture on a bump would be blurred and the next
 -- one sharp.
 local SETTLE = 0.07
@@ -197,7 +200,8 @@ local function DrawShutter(self: Weather, state: CarState, frame: CFrame, dt: nu
 	self.SeenFrom = from
 	local now = if last ~= nil then last.At + dt else 0
 	table.insert(seen, { At = now, Eye = eye })
-	local opened = now - SHUTTER
+	local shutter = if state.View == "Cockpit" then SEAT_SHUTTER else CHASE_SHUTTER
+	local opened = now - shutter
 	while #seen > 2 and seen[2].At <= opened do
 		table.remove(seen, 1)
 	end
@@ -209,7 +213,7 @@ local function DrawShutter(self: Weather, state: CarState, frame: CFrame, dt: nu
 	end
 	local back = was:ToObjectSpace(eye)
 	-- Just after a cut the way back is still growing.
-	local follow = if now > SHUTTER then 1 - math.exp(-dt / SETTLE) else 1
+	local follow = if now > shutter then 1 - math.exp(-dt / SETTLE) else 1
 	local went = self.Went:Lerp(back.Position, follow)
 	local swing = self.Swung:Lerp(Turn(back), follow)
 	self.Went, self.Swung = went, swing
@@ -251,6 +255,7 @@ local function DrawAir(self: Weather, state: CarState, frame: CFrame, seconds: n
 	air:SetMaterialParameter("streak", math.clamp(pace * STREAK, 0.06, 0.16))
 	local nearest = if state.View == "Cockpit" then 1.7 else 0.5
 	air:SetMaterialParameter("nearest", nearest)
+	air:SetMaterialParameter("amount", RAIN_SEEN)
 
 	-- Mist gathers at the lowest place of the road near by.
 	local low = math.huge
