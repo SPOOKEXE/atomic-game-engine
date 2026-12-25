@@ -130,6 +130,37 @@ namespace engine::render::test {
 		}
 	};
 
+	// A tree whose impostor misses the limits and shades well all the same, by its making and
+	// not by how a species grows: its leaves are smaller than a texel of the atlas, so no
+	// impostor can hold them, and there are about as many of them from every side. With more
+	// of them the crown closes and passes, and with fewer its shade fails too.
+	//
+	// @param level 0 the finest. A coarser one has fewer leaves, as much larger.
+	inline FoliageShape FoliageOpenShape(size_t level = 0) {
+		constexpr std::array LEAVES{10'000, 1'500, 375, 60};
+		const float half = 0.04f * std::sqrt(float(LEAVES[0]) / float(LEAVES[level]));
+		FoliageShape shape;
+		FoliageChance chance{11};
+		shape.Tube({0.0f, 0.0f, 0.0f}, {0.0f, 6.0f, 0.0f}, 0.16f, 0.08f, {0.3f, 0.22f, 0.15f}, 5);
+		for (int leaf = 0; leaf < LEAVES[level]; ++leaf) {
+			const core::Vector3 at =
+				core::Vector3{0.0f, 6.0f, 0.0f} + chance.Direction() * (3.0f * std::cbrt(chance(0.0f, 1.0f)));
+			const core::Vector3 out = chance.Direction();
+			const core::Vector3 pole =
+				std::abs(out.Y) > 0.9f ? core::Vector3{1.0f, 0.0f, 0.0f} : core::Vector3{0.0f, 1.0f, 0.0f};
+			const core::Vector3 right = pole.Cross(out).Unit(), up = out.Cross(right);
+			shape.Quad(
+				{at - (right + up) * half,
+				 at + (right - up) * half,
+				 at + (right + up) * half,
+				 at - (right - up) * half},
+				{0.18f, 0.36f, 0.09f},
+				true
+			);
+		}
+		return shape.Finish();
+	}
+
 	// A branch and all that grow from it. With `leaves`, its last twigs carry them:
 	// one in `keep`, grown to cover for the others.
 	inline void GrowFoliageBranch(
