@@ -72,7 +72,8 @@ Each species has a niche for temperature, moisture, fertility, slope, light and
 distance from water. A niche is four numbers: nothing grows outside the first and
 the last, and it grows best between the middle two. The place picks a species by
 how well it suits each one, how abundant each is, and a patch map that makes a
-species gather in groups.
+species gather in groups. `SizeVariation` says how much smaller or larger a plant may
+be: a tree by itself, ground cover mostly together with what grows around it.
 
 Trees are placed first, then shrubs, then ground cover. A plant too close to one
 placed before it gives way, and a crown shades what is under it, so ferns and moss

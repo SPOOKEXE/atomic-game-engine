@@ -478,6 +478,7 @@ namespace engine::vegetation {
 			r.Layer = Stratum::Ground;
 			r.Height = 0.42f;
 			r.Spread = 0.2f;
+			r.SizeVariation = 0.4f;
 			r.BladeCount = 9.0f;
 			r.BladeWidth = 0.021f;
 			r.BladeBend = 0.55f;
