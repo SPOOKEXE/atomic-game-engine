@@ -114,6 +114,8 @@ for _, asset in {
 } do
 	CASTS[asset] = true
 end
+-- The moon has one shadow map for the whole palace, with texels of 17 centimetres, and what is not much wider falls on a
+-- cloak as square steps. So the panes cast none of their lead, and the pillars at the windows only their smooth dark core.
 local BODIES = { Ice = true, IceDark = true, Marble = true }
 
 -- Frost is white however dark the room is, so a tint reaches it as well, half as much, and it is blue in the shade.
@@ -136,8 +138,7 @@ local function set(asset: string, parts: { [string]: BasePart })
 			part.Color = times(part.Color, mood.Tint)
 		end
 		part.EmissiveStrength *= (if look == "Glass" then mood.Panes else mood.Glow) or 1
-		-- The moon falls in through the panes, and their lead breaks it on the floor.
-		part.CastShadow = CASTS[asset] == true and BODIES[look] == true or asset == "wall-window" and look == "Silver"
+		part.CastShadow = CASTS[asset] == true and BODIES[look] == true and not (asset == "pillar" and look == "Ice")
 		if look == "Glass" then
 			part.EmissiveTint = mood.GlowTint or part.EmissiveTint
 		end
