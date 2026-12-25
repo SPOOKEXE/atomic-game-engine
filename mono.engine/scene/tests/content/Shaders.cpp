@@ -265,16 +265,25 @@ TEST_CASE("a world reports the shaders its materials ask for", "[scene][shaders]
 
 	// Nobody has to wait for a shader until something is drawn with it.
 	std::vector<Name> idle;
-	REQUIRE(engine::scene::IdleSurfaceShaders(store, idle) == 2);
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 2);
 	const Entity part = engine::scene::MakePart(store, {});
 	const Entity worn = store.CreateInstance(MaterialClass(), "Material");
 	store.GetMutable<MaterialRef>(worn)->Shader = Name("Toon");
 	REQUIRE(store.SetParent(worn, part));
 	REQUIRE(ResolveMaterials(store) == 1);
-	REQUIRE(engine::scene::IdleSurfaceShaders(store, idle) == 1);
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 1);
 	REQUIRE(idle.front() == Name("Unlit"));
 	engine::scene::SetPostProcessShader(store, Name("Unlit"));
-	REQUIRE(engine::scene::IdleSurfaceShaders(store, idle) == 0);
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 0);
+
+	// So with a pass until it is switched on.
+	const Entity pass = store.CreateInstance(engine::scene::RenderPassClass(), "Pass");
+	store.GetMutable<engine::scene::RenderPass>(pass)->Shader = Name("Haze");
+	store.GetMutable<engine::scene::RenderPass>(pass)->Enabled = false;
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 1);
+	REQUIRE(idle.front() == Name("Haze"));
+	store.GetMutable<engine::scene::RenderPass>(pass)->Enabled = true;
+	REQUIRE(engine::scene::IdleShaders(store, idle) == 0);
 }
 
 TEST_CASE("a pass that is switched off keeps its shader demanded, up to a bound", "[scene][shaders]") {

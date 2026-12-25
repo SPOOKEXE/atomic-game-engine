@@ -603,6 +603,32 @@ TEST_CASE("a shader that only a material names is compiled behind", "[render][sh
 	for (int call = 0; call < 3; ++call)
 		CHECK(refresh() == 0);
 	CHECK(find("Gone") == nullptr);
+
+	// With workers, one of many stages that is drawn with a moment later: some stages are made,
+	// some begun and some not. The call has them all, as one that waits from the start.
+	engine::parallel::Jobs::Start(4);
+	ShaderLibrary waited;
+	(void)waited.Refresh(store, owner);
+	for (int round = 0; round < 6; ++round) {
+		const std::string name = "Many" + std::to_string(round);
+		const std::string text = "void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(" +
+								 std::to_string(round) +
+								 ".0e-3); }\nvoid Vertex(inout VertexInput v) { v.Position.x += 1.0; }\n";
+		material(name.c_str(), text.c_str());
+		CHECK(refresh() == 0);
+		std::this_thread::sleep_for(std::chrono::milliseconds(round * 16));
+		Wear(store, name.c_str());
+		CHECK(refresh() == 1);
+		REQUIRE(find(name.c_str()) != nullptr);
+		CHECK(waited.Refresh(store, owner) == 1);
+		const ShaderModule *const whole = waited.Find(Name(name), owner);
+		REQUIRE(whole->Error.empty());
+		CHECK(find(name.c_str())->SpirV == whole->SpirV);
+		CHECK(find(name.c_str())->GBufferSpirV == whole->GBufferSpirV);
+		CHECK(find(name.c_str())->VertexSpirV == whole->VertexSpirV);
+		CHECK(find(name.c_str())->CodeHash == whole->CodeHash);
+	}
+	engine::parallel::Jobs::Stop();
 }
 
 TEST_CASE("a broken script keeps its diagnostic and does not stop the rest", "[render][shaders]") {

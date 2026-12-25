@@ -454,7 +454,10 @@ TEST_CASE(
 	}
 }
 
-TEST_CASE("a material nothing wears has its pipelines made behind", "[render][shader][gpu][reload][.]") {
+TEST_CASE(
+	"a material nothing wears and a pass that is off have their pipelines made behind",
+	"[render][shader][gpu][reload][.]"
+) {
 	EditedWorld world;
 	CHECK(world.Prepare());
 	FixtureDevice waited;
@@ -494,6 +497,22 @@ TEST_CASE("a material nothing wears has its pipelines made behind", "[render][sh
 		// They are the ones that waiting for them leaves.
 		(void)PrepareWorldShaders(world.Store, OWNER, world.Library, waited.Render, nullptr, false);
 		CHECK(Tables(waited.Render) == Tables(world.Fixture.Render));
+
+		// So with a pass that is off: made behind, and there for the call that finds it on.
+		for (const bool sudden : {false, true}) {
+			const std::string pass = (sudden ? "IdleSudden" : "IdlePass") + tail;
+			const auto made = [&] { return world.Fixture.Render.HasPassShader(core::Name(pass), OWNER); };
+			const ecs::Entity off = world.Store.CreateInstance(scene::RenderPassClass(), "Pass");
+			*world.Store.GetMutable<scene::RenderPass>(off) = {.Shader = core::Name(pass), .Enabled = false};
+			(void)world.Author(pass.c_str(), EditedWorld::Pass(from + sudden));
+			CHECK_FALSE(world.Prepare());
+			CHECK_FALSE(made());
+			CHECK(world.Until([&] { return made() || (sudden && !world.State().PassEdits.empty()); }));
+			world.Store.GetMutable<scene::RenderPass>(off)->Enabled = true;
+			(void)world.Prepare();
+			CHECK(made());
+			CHECK(world.State().PassEdits.empty());
+		}
 
 		// Its material goes while its pipelines are made, and nothing is left of it.
 		const std::string gone = "IdleGone" + tail;

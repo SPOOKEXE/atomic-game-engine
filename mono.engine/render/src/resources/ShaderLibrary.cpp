@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -182,6 +183,8 @@ namespace engine::render {
 		// Scratch for the shaders nothing is drawn with yet.
 		std::vector<core::Name> Idle;
 
+		struct EditCompile;
+
 		// Scripts whose source changed during one `Refresh`, compiled together
 		// after the walk and then applied in demand order.
 		struct PendingCompile {
@@ -192,17 +195,47 @@ namespace engine::render {
 			CompiledAssembly Output;
 			// Whether `Output` is there already.
 			bool Compiled = false;
+			// The background compile of this text, of which this call does what is left.
+			std::shared_ptr<EditCompile> Begun;
 		};
 		std::vector<PendingCompile> Pending;
 		std::vector<CompileTask> Tasks;
 
-		// New text of a shader nobody waits for, on its way through a background task. The task
-		// holds on to it and reads nothing of a world, so it may be forgotten at any time.
+		// New text of a shader nobody waits for, on its way through background tasks, one a
+		// stage. They hold on to it and read nothing of a world, so it may be forgotten at any
+		// time. Whoever takes a stage first compiles it, so a call that cannot wait any longer
+		// does the stages no task has begun.
 		struct EditCompile {
+			enum : uint8_t { FREE, TAKEN, DONE };
 			PendingCompile Work;
 			std::vector<CompileTask> Tasks;
-			std::optional<parallel::Arrival<>> Done;
+			std::unique_ptr<std::atomic<uint8_t>[]> Stages;
+			// The stages that tasks had begun when a call took the rest.
+			std::vector<size_t> Others;
+
+			bool Take(size_t index) {
+				uint8_t free = FREE;
+				return Stages[index].compare_exchange_strong(free, TAKEN);
+			}
+			bool Ready() const {
+				for (size_t index = 0; index < Tasks.size(); ++index)
+					if (Stages[index].load(std::memory_order_acquire) != DONE) return false;
+				return true;
+			}
 		};
+
+		// Compiles one stage that was taken, and never leaves it taken.
+		void Make(EditCompile &edit, size_t index) {
+			const CompileTask &task = edit.Tasks[index];
+			try {
+				*task.Out = Compiler.Compile(task.Source, task.Stage, task.Name);
+			} catch (const std::exception &failure) {
+				task.Out->Failed = true;
+				task.Out->Error = failure.what();
+			}
+			edit.Stages[index].store(EditCompile::DONE, std::memory_order_release);
+			edit.Stages[index].notify_all();
+		}
 		std::unordered_map<uint64_t, std::shared_ptr<EditCompile>> Edits;
 
 		// The compiles `pending` needs, less those the graph's bake holds. The key is the
@@ -229,18 +262,16 @@ namespace engine::render {
 			tasks.resize(left);
 		}
 
-		// Has `pending` compiled by a background task, one text of a shader at a time.
+		// Has `pending` compiled by background tasks, one text of a shader at a time.
 		//
 		// @return Whether to go on with `pending` now. Until then the caller asks again.
 		bool GoesOn(PendingCompile &pending, core::Name owner) {
 			const uint64_t key = ModuleKey(pending.Name, owner);
 			std::shared_ptr<EditCompile> &edit = Edits[key];
 			if (edit != nullptr) {
-				if (!edit->Done->Ready()) return false;
+				if (!edit->Ready()) return false;
 				const std::shared_ptr<EditCompile> done = std::move(edit);
 				Edits.erase(key);
-				// Rethrows what stopped the task.
-				(void)done->Done->Value();
 				// A text that moved on meanwhile is waited for this once. Whoever drags a value
 				// makes one every frame, and would see none of them until they stop.
 				pending.Compiled = done->Work.CodeHash == pending.CodeHash;
@@ -250,10 +281,11 @@ namespace engine::render {
 			edit = std::make_shared<EditCompile>();
 			edit->Work = pending;
 			Plan(edit->Work, owner, edit->Tasks);
-			edit->Done = Behind.Start("render.shader-edit", [this, edit] {
-				for (const CompileTask &task : edit->Tasks)
-					*task.Out = Compiler.Compile(task.Source, task.Stage, task.Name);
-			});
+			edit->Stages = std::make_unique<std::atomic<uint8_t>[]>(edit->Tasks.size());
+			for (size_t index = 0; index < edit->Tasks.size(); ++index)
+				(void)Behind.Start("render.shader-edit", [this, edit, index] {
+					if (edit->Take(index)) Make(*edit, index);
+				});
 			return false;
 		}
 
@@ -424,7 +456,7 @@ namespace engine::render {
 		if (edits == ShaderEdits::Behind && std::ranges::any_of(State->Demanded, [&](const core::Name &name) {
 				return !State->Modules.contains(ModuleKey(name, owner));
 			})) {
-			(void)scene::IdleSurfaceShaders(store, State->Idle);
+			(void)scene::IdleShaders(store, State->Idle);
 			std::erase_if(State->Idle, [&](const core::Name &name) {
 				return names(State->GuiDemanded, name);
 			});
@@ -474,20 +506,19 @@ namespace engine::render {
 					continue;
 				}
 
-				Impl::PendingCompile pending{name, text, std::move(assembled), codeHash, {}};
+				Impl::PendingCompile pending{name, text, std::move(assembled), codeHash, {}, false, {}};
 				const bool draws =
 					held && found->second.Error.empty() && found->second.StoreIdentity == text.StoreIdentity;
 				const auto made = State->Edits.find(ModuleKey(name, owner));
 				if (edits == ShaderEdits::Behind && !held && made != State->Edits.end() &&
-					made->second->Work.CodeHash == codeHash && !names(State->Idle, name))
+					made->second->Work.CodeHash == codeHash && !names(State->Idle, name)) {
 					// Drawn with before it was ready: only what is left is waited for.
-					State->Behind.Join();
-				else if (edits == ShaderEdits::Finish || !(draws || (!held && names(State->Idle, name)))) {
+					pending.Begun = std::move(made->second);
+					State->Edits.erase(made);
+				} else if (edits == ShaderEdits::Finish || !(draws || (!held && names(State->Idle, name))))
 					State->Edits.erase(ModuleKey(name, owner));
-					State->Pending.push_back(std::move(pending));
+				else if (!State->GoesOn(pending, owner))
 					continue;
-				}
-				if (!State->GoesOn(pending, owner)) continue;
 				State->Pending.push_back(std::move(pending));
 				continue;
 			}
@@ -544,7 +575,14 @@ namespace engine::render {
 		// with several surfaces waits for the slowest compile, not their sum.
 		State->Tasks.clear();
 		for (auto &pending : State->Pending)
-			if (!pending.Compiled) State->Plan(pending, owner, State->Tasks);
+			if (pending.Begun) {
+				for (size_t index = 0; index < pending.Begun->Tasks.size(); ++index)
+					if (pending.Begun->Take(index))
+						State->Tasks.push_back(pending.Begun->Tasks[index]);
+					else
+						pending.Begun->Others.push_back(index);
+			} else if (!pending.Compiled)
+				State->Plan(pending, owner, State->Tasks);
 		parallel::Jobs::For(
 			State->Tasks.size(),
 			1,
@@ -556,6 +594,14 @@ namespace engine::render {
 			},
 			2
 		);
+		// What a background task had begun is on a thread already, so this is short.
+		for (auto &pending : State->Pending) {
+			if (!pending.Begun) continue;
+			ENGINE_PROFILE_CAT("shader compile left", core::ProfileCategory::Idle);
+			for (const size_t taken : pending.Begun->Others)
+				pending.Begun->Stages[taken].wait(Impl::EditCompile::TAKEN);
+			pending.Output = std::move(pending.Begun->Work.Output);
+		}
 
 		for (auto &pending : State->Pending) {
 			const core::Name name = pending.Name;

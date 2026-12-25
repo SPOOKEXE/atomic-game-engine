@@ -223,12 +223,6 @@ namespace engine::scene {
 	// ones `ContentEffect` names for content drawn as part rows.
 	size_t DemandedSurfaceShaders(ecs::Store &store, std::vector<core::Name> &out);
 
-	// Those of `DemandedSurfaceShaders` that only a material names: no row, effect, layer
-	// stack, pass or grade is drawn with them yet, so nobody has to wait for them.
-	//
-	// Walks every surface, so it is for a frame that brings a shader and not for each one.
-	size_t IdleSurfaceShaders(ecs::Store &store, std::vector<core::Name> &out);
-
 	// Every shader the materials in this world name, without duplicates.
 	//
 	// A mutable `Store &` for a read, for `ShaderTextOf`'s reason.
@@ -244,6 +238,12 @@ namespace engine::scene {
 	// @param out   Filled with the names, sorted by id. Cleared first.
 	// @return How many distinct shaders are named.
 	size_t DemandedShaders(ecs::Store &store, std::vector<core::Name> &out);
+
+	// Those of `DemandedShaders` that nothing is drawn with yet, so nobody has to wait for
+	// them: a material names them and no row wears it, or their pass is switched off.
+	//
+	// Walks every surface, so it is for a frame that brings a shader and not for each one.
+	size_t IdleShaders(ecs::Store &store, std::vector<core::Name> &out);
 
 	// Which fragment shader draws the final frame, replacing the engine's
 	// own tonemap.

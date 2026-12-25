@@ -870,6 +870,9 @@ namespace engine::render {
 		// @since v0.15
 		bool HasShader(const core::Name &name, core::Name owner = {}) const;
 
+		// Whether an authored pass is registered under this name.
+		bool HasPassShader(const core::Name &name, core::Name owner = {}) const;
+
 		// Registers a cooked shader asset for render graph nodes.
 		//
 		// A `raster` or `dispatch` node whose `shader` parameter names this
@@ -945,8 +948,9 @@ namespace engine::render {
 		//
 		// `edits` says whether the pipelines of a material or a drawn pass that already draws
 		// are waited for, as they are by default. Behind, the last ones draw until every new
-		// one is there, so whoever draws goes on calling. `idle` holds the materials that
-		// nothing is drawn with yet: behind, their first pipelines are not waited for either.
+		// one is there, so whoever draws goes on calling. `idle` holds the materials and
+		// passes that nothing is drawn with yet: behind, their first pipelines are not waited
+		// for either.
 		bool PrepareShaders(
 			const ShaderLibrary &library,
 			std::span<const core::Name> materials,

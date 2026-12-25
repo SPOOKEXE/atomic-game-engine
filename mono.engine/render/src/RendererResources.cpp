@@ -1203,6 +1203,11 @@ namespace engine::render {
 		return true;
 	}
 
+	bool Renderer::HasPassShader(const core::Name &name, core::Name owner) const {
+		return State != nullptr && name.IsValid() &&
+			   State->PassPipelines.contains(Impl::ShaderVariantKey(name, owner));
+	}
+
 	bool Renderer::HasLensShader(const core::Name &name, core::Name owner) const {
 		return State != nullptr && name.IsValid() &&
 			   State->LensPipelines.contains(Impl::ShaderVariantKey(name, owner));
@@ -1258,23 +1263,31 @@ namespace engine::render {
 				DropLensShader(name, owner);
 		}
 		// An edit goes with the shader it would replace, and a caller that waits begins anew.
-		// So does one whose text became `another` kind, which has pipelines of its own. A
-		// material's first pipelines replace nothing and go with its demand.
-		const auto forget =
-			[&](Impl::ShaderEditTable &table, const auto &drawn, bool ShaderModule::*another) {
-				std::erase_if(table, [&](const auto &entry) {
-					if (static_cast<uint32_t>(entry.first >> 32) != owner.Id()) return false;
-					const auto *module =
-						library.Find(core::Name::FromId(static_cast<uint32_t>(entry.first)), owner);
-					const bool stays =
-						drawn.contains(entry.first) ||
-						(&table == &State->SurfaceEdits && accepted(module) &&
-						 wanted(materials, core::Name::FromId(static_cast<uint32_t>(entry.first))));
-					return !behind || !stays || module == nullptr || module->*another;
-				});
-			};
-		forget(State->SurfaceEdits, State->ShaderVariants, &ShaderModule::Content);
-		forget(State->PassEdits, State->PassPipelines, &ShaderModule::Compute);
+		// So does one whose text became `another` kind, which has pipelines of its own. The
+		// first pipelines of a name replace nothing and go with what `asks` for it.
+		const auto forget = [&](Impl::ShaderEditTable &table,
+								const auto &drawn,
+								std::span<const core::Name> asks,
+								bool ShaderModule::*another) {
+			std::erase_if(table, [&](const auto &entry) {
+				if (static_cast<uint32_t>(entry.first >> 32) != owner.Id()) return false;
+				const auto name = core::Name::FromId(static_cast<uint32_t>(entry.first));
+				const auto *module = library.Find(name, owner);
+				const bool stays = drawn.contains(entry.first) || (accepted(module) && wanted(asks, name));
+				return !behind || !stays || module == nullptr || module->*another;
+			});
+		};
+		forget(State->SurfaceEdits, State->ShaderVariants, materials, &ShaderModule::Content);
+		forget(State->PassEdits, State->PassPipelines, passes, &ShaderModule::Compute);
+		// Whether the pipelines of a name are made behind. One that is drawn with before they
+		// were ready waits for what is left of them.
+		const auto aside = [&](Impl::ShaderEditTable &table, uint64_t key, core::Name name, bool drawn) {
+			if (!behind) return false;
+			if (drawn || wanted(idle, name)) return true;
+			if (!table.contains(key)) return false;
+			State->ShaderTasks->Join();
+			return true;
+		};
 		// **Every new material and pass of the frame in one batch.** They are installed
 		// below, where each would have been built, so the order and the refusals are the
 		// same as one after the other. Nothing else runs on this thread meanwhile, so no
@@ -1294,17 +1307,10 @@ namespace engine::render {
 				continue;
 			}
 			// A bake is drawn once, with the pipeline it finds.
-			if (behind && module->BakeSpirV.empty()) {
-				const bool waits = held == State->ShaderVariants.end() && !wanted(idle, name);
-				const bool made = State->SurfaceEdits.contains(key);
-				// Drawn with before it was ready: only what is left is waited for.
-				if (waits && made) State->ShaderTasks->Join();
-				if (!waits || made) {
-					State->MakeBehind(
-						*this, State->SurfaceEdits, State->ShaderRefusals[0], name, owner, *module
-					);
-					continue;
-				}
+			if (module->BakeSpirV.empty() &&
+				aside(State->SurfaceEdits, key, name, held != State->ShaderVariants.end())) {
+				State->MakeBehind(*this, State->SurfaceEdits, State->ShaderRefusals[0], name, owner, *module);
+				continue;
 			}
 			std::span<const std::vector<uint32_t>> vertex;
 			if (!module->VertexSpirV[0].empty()) vertex = module->VertexSpirV;
@@ -1327,7 +1333,7 @@ namespace engine::render {
 				State->PassEdits.erase(key);
 				continue;
 			}
-			if (behind && held != State->PassPipelines.end()) {
+			if (aside(State->PassEdits, key, name, held != State->PassPipelines.end())) {
 				State->MakeBehind(*this, State->PassEdits, State->PassRefusals, name, owner, *module);
 				continue;
 			}
