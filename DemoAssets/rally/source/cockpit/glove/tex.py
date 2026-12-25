@@ -15,18 +15,34 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pack import R, bent, cabin, noise, paint, paint_light, posed, quat, raster, rays, scene_of, spread, write
+import itertools
+
+from pack import (
+    R,
+    bent,
+    cabin,
+    noise,
+    paint,
+    paint_light,
+    posed,
+    quat,
+    raster,
+    rays,
+    scene_of,
+    spread,
+    write,
+)
+from shape import ACROSS as AC
+from shape import ALONG, APART, ARM, BACK, END, FINGERS, cone
+from shape import FRONT as FR
+from shape import KNUCKLES as BEHIND
+from shape import THUMB as THUMB_LINE
+from shape import WRIST as W
 
 low, folder, body, out = sys.argv[1:5]
-W = np.array([0.033, -0.031, 0.072])
-ARM = np.array([0.375, -0.783, 0.496])
-ARM /= np.linalg.norm(ARM)
-END = 0.128
-AC = np.array([0, 1, 0]) - ARM * ARM[1]
-AC /= np.linalg.norm(AC)
-FR = np.cross(AC, ARM)
 z = np.load(low)
 v, n, f, uv = z["v"], z["n"], z["f"], z["uv"]
 
@@ -52,20 +68,45 @@ def seam(d, width=0.0015, depth=0.52):
     tone = tone * (1 - depth * np.exp(-((d / width) ** 2)))
 
 
-def beside(points, out):
-    """How far every place lies beside a line laid on the glove, seen along `out`; far away for what faces elsewhere."""
+def beside(points, reach=0.006):
+    """How far every place lies from a line that is drawn over the skin near `points`; 9 beyond `reach`."""
+    points = np.array(points)
+    t = np.linspace(0, len(points) - 1, 400)
+    line = np.stack([np.interp(t, np.arange(len(points)), points[:, k]) for k in range(3)], 1)
+    # Drawn soft, then laid on the skin, twice, so that it neither jumps over a fold nor cuts a corner.
+    for _ in range(3):
+        for _ in range(60):
+            line[1:-1] = 0.5 * line[1:-1] + 0.25 * (line[2:] + line[:-2])
+        line = skin.data[skin.query(line, 12)[1]].mean(1)
+    line = np.stack([np.interp(np.linspace(0, 1, 4000), np.linspace(0, 1, 400), line[:, k]) for k in range(3)], 1)
+    away = cKDTree(line).query(p, distance_upper_bound=reach)[0]
+    return np.where(np.isfinite(away), away, 9)
+
+
+def beside_bone(joints):
+    """Of every place: how far round a finger's bones it lies from the outside, in radians and in metres, and how far along."""
     best = np.full(len(p), 9.0)
-    for a, b, o in zip(points, points[1:], out):
-        way, o = b - a, o / np.linalg.norm(o)
-        m = np.cross(way, o)
-        m /= np.linalg.norm(m)
-        way = way - o * (way @ o)
-        t = ((p - a) @ way) / (way @ way)
-        near = (t > -0.02) & (t < 1.02) & (q @ o > 0.1) & (abs((p - a) @ o) < 0.03)
-        best = np.where(near, np.minimum(best, abs((p - a) @ m)), best)
-    return best
+    turn, wide, along, before = np.zeros(len(p)), np.ones(len(p)), np.zeros(len(p)), 0.0
+    for (a, r0), (b, r1) in itertools.pairwise(joints):
+        way = b - a
+        far = np.linalg.norm(way)
+        t = np.clip(((p - a) @ way) / far**2, 0, 1)
+        off = p - a - t[:, None] * way
+        r = np.linalg.norm(off, axis=1)
+        out = (a + b) * [1, 0, 1]
+        out = out - way * (out @ way) / far**2
+        out /= np.linalg.norm(out)
+        side = np.cross(way / far, out)
+        near = r - (r0 + (r1 - r0) * t)
+        new = near < best
+        best[new] = near[new]
+        turn[new] = np.arctan2(off @ side, off @ out)[new]
+        wide[new], along[new] = r[new], (before + t * far)[new]
+        before += far
+    return best, turn, wide, along
 
 
+skin = cKDTree(p[:: max(len(p) // 200000, 1)])
 cuff = down > 0.02
 # The hem is folded over once and sewn down.
 seam(np.where(cuff, down - (END - 0.0150), 9), 0.0010, 0.45)
@@ -74,17 +115,32 @@ for y in (0.0010,):
     to = p[:, 2]
     seam(np.where(back & (to < 0.036), p[:, 1] - (y * (1 - 0.35 * R(0, 0.05, to))), 9))
 seam(np.where((q[:, 0] > 0.1) & (down < 0), p[:, 2] - (-0.013 + 0.002 * np.cos(p[:, 1] * 90)), 9), 0.0012, 0.28)
-# The pale piping, from the hem along the thumb's side of the cuff and out along the thumb.
+# Every finger is sewn of a back and a front: a seam down each side of it, and one round its root.
+hand = down < -0.004
+nearest = np.full(len(p), 9.0)
+stitch = np.zeros(len(p))
+for joints in [*FINGERS, THUMB_LINE]:
+    best, turn, wide, along = beside_bone(joints)
+    own = hand & (best < np.minimum(nearest, 0.004)) & (along > 0.016)
+    nearest = np.minimum(nearest, best)
+    side = np.where(own, abs(abs(turn) - 1.25) * wide, 9)
+    seam(side, 0.0012, 0.50)
+    stitch = np.maximum(stitch, np.exp(-(((side - 0.0017) / 0.0004) ** 2)) * (np.sin(along * 2 * np.pi / 0.0032) > -0.2))
+    seam(np.where(own, abs(along - 0.0175), 9), 0.0011, 0.35)
+tone = tone * (1 + 0.45 * stitch)
+# The pale piping: from the hem along the thumb's side of the cuff to the skin between thumb and finger, and a branch that goes
+# round the root of the thumb and out along it.
 up = AC * np.cos(0.55) + FR * np.sin(0.55)
-thumb_way = np.array([[0.020, 0.024, 0.052], [0.004, 0.030, 0.045], [-0.012, 0.036, 0.036], [-0.036, 0.040, 0.030]])
-points = [W + ARM * END + up * 0.05, W + ARM * 0.03 + up * 0.034, W + up * 0.030, *thumb_way]
-over = np.array([0.35, 0.9, 0.15])
-cord = beside(np.array(points), [up, up, up * 0.6 + over * 0.4, over, over, over])
+hem = [W + ARM * END + up * 0.055, W + ARM * 0.07 + up * 0.046, W + ARM * 0.03 + up * 0.040, W + up * 0.034]
+cord = beside([*hem, [0.024, 0.012, 0.054], [0.024, 0.030, 0.038], [0.022, 0.040, 0.020]])
+low_side = np.array([0.0, -0.80, 0.60])
+branch = [[0.026, 0.004, 0.062], [0.016, -0.010, 0.066], *(a + low_side * r for a, r in THUMB_LINE[1:])]
+cord = np.minimum(cord, beside(branch))
 # A second one crosses the back of the hand, where the cuff is sewn on.
-wrist = np.where(abs(down) < 0.02, abs(down - (0.004 + 0.004 * np.sin(ang * 2))), 9)
+wrist = np.where(abs(down) < 0.05, abs(down + 0.0285), 9)
 seam(cord, 0.0022, 0.35)
-seam(wrist, 0.0018, 0.40)
-cord = np.exp(-((cord / 0.00120) ** 4))
+seam(wrist, 0.0018, 0.45)
+cord = np.exp(-((cord / 0.00105) ** 4))
 tone = tone * (1 - cord) + cord * (0.98 - 0.12 * noise(p * 160))
 # Two slanted bars and a line under them, printed on the outer side of the cuff and half rubbed off.
 s, t = (ang - 1.25) * rad, down - 0.062
@@ -92,7 +148,12 @@ bars = np.maximum(R(0.0034, 0.0029, abs(s + 0.45 * t + 0.0052)), R(0.0034, 0.002
     0.0112, 0.0106, abs(t)
 )
 bars = np.maximum(bars, R(0.0014, 0.0010, abs(t - 0.0165)) * R(0.0125, 0.0120, abs(s)))
-bars *= cuff * R(0.22, 0.46, noise(p * 130) * 0.6 + noise(p * 420) * 0.4)
+bars *= cuff
+# A small patch on the outer edge of the hand, most of it worn off.
+s, t = (p - BEHIND) @ BACK - 0.043, (p - BEHIND) @ ALONG + 0.017
+patch = R(0.0098, 0.0092, abs(s + 0.25 * t)) * R(0.0112, 0.0106, abs(t - 0.2 * s)) * (q[:, 0] > 0.2) * (down < -0.01)
+bars = np.maximum(bars, patch * 0.8)
+bars *= R(0.22, 0.46, noise(p * 130) * 0.6 + noise(p * 420) * 0.4)
 tone = tone * (1 - bars) + bars * 0.95
 a = np.degrees(np.arctan2(-p[:, 2], p[:, 0])) % 360
 grip = np.hypot(p[:, 0], p[:, 2])
@@ -149,6 +210,12 @@ same = np.concatenate([flat[:, None], np.round(places * 16384).astype(int)], 1)
 _, first, order = np.unique(same, axis=0, return_index=True, return_inverse=True)
 v, n, uv, f = v[flat[first]], n[flat[first]], places[first] * [1, -1] + [0, 1], order.reshape(-1, 3)
 
+
+def min_over(joints):
+    """How far every point of the mesh lies from the skin of these bones."""
+    return np.min([cone(v, a, b, r0, r1) for (a, r0), (b, r1) in itertools.pairwise(joints)], 0)
+
+
 KNUCKLES, OUTER, THUMB = np.array([0.034, 0, -0.005]), np.array([0.001, 0, -0.037]), np.array([0.012, 0.004, 0.046])
 BONES = [
     ("Hand", -1, W),
@@ -162,10 +229,14 @@ down = (v - W) @ ARM
 joints, weights = bent(R(-0.012, 0.045, down), 0, 1, 2)
 hand = down < -0.015
 around = np.arctan2(-v[:, 2], v[:, 0])
-around = np.where(around < -2.7, around + 2 * np.pi, around)
-finger = R(0.060, 0.050, np.hypot(v[:, 0], v[:, 2])) * hand
+around = np.where(around < -1.8, around + 2 * np.pi, around)  # the tips come round to the near side
+# What is nearer to the thumb's bones than to a finger's goes with the thumb, wherever it lies.
+thumb = min_over(THUMB_LINE[1:])
+others = np.min([min_over(joints[1:]) for joints in FINGERS], 0)
+thumb = (thumb < np.maximum(others, APART - thumb)) * hand
+finger = R(0.060, 0.050, np.hypot(v[:, 0], v[:, 2])) * hand * (1 - thumb)
 near, far = R(0.1, 0.8, around) * finger, R(1.3, 1.9, around) * finger
-root = R(0, 0.022, (v - THUMB) @ [-0.90, 0.30, -0.31]) * (v[:, 2] > 0.020) * hand
+root = R(0, 0.022, (v - THUMB) @ [-0.90, 0.30, -0.31]) * thumb
 for on, first, last, share in ((near > 0, 0, 3, near), (far > 0, 3, 4, far), (root > 0, 0, 5, root)):
     joints[on], weights[on] = [first, last], np.stack([1 - share, share], 1)[on]
 middle = (v.max(0) + v.min(0)) / 2

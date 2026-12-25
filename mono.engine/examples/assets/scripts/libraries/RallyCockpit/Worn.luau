@@ -21,7 +21,7 @@ type Kind = { Shader: string, Middle: Vector3, Joints: { { any } } }
 local WRIST = Vector3.new(0.033, -0.031, 0.072)
 local GLOVE: Kind = {
 	Shader = "RallyGlove",
-	Middle = Vector3.new(0.040136, -0.056791, 0.065101),
+	Middle = Vector3.new(0.038893, -0.052616, 0.068484),
 	Joints = {
 		{ "Hand", 0, WRIST },
 		{ "Half", 1, WRIST },

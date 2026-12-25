@@ -1,47 +1,23 @@
-"""Smooths the cloth, rolls its hem in, thins its triangles and cuts its charts. Blender without a window; see shape.py."""
+"""Rolls the glove's hem in, thins its triangles and cuts its charts. Blender without a window; see shape.py."""
+
+import itertools
+import sys
 
 import bpy
-import sys
 import numpy as np
+from mathutils import kdtree
 
 A = sys.argv[sys.argv.index("--") + 1 :]
-shape, cloth, out, want = A[0], A[1], A[2], int(A[3]) if len(A) > 3 else 11000
+shape, out, want = A[0], A[1], int(A[2]) if len(A) > 2 else 15000
 W = np.array([0.033, -0.031, 0.072])
 ARM = np.array([0.375, -0.783, 0.496])
 ARM /= np.linalg.norm(ARM)
-END = 0.128
-z = np.load(cloth)
+z = np.load(shape)
 v = z["v"].astype(float)
 f = z["f"]
-e = np.unique(np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0)
-deg = np.bincount(e.ravel(), minlength=len(v))[:, None]
 k, c = np.unique(np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0, return_counts=True)
 rim = k[c == 1]
-isrim = np.zeros(len(v), bool)
-isrim[rim] = True
-
-
-def smooth(v, l):
-    s = np.zeros_like(v)
-    np.add.at(s, e[:, 0], v[e[:, 1]])
-    np.add.at(s, e[:, 1], v[e[:, 0]])
-    return v + l * (s / deg - v) * (~isrim)[:, None]
-
-
-# Wide soft folds all over; the narrow ones stay only at the root of the thumb and where the wrist bends.
-tight = v
-for _ in range(8):
-    tight = smooth(smooth(tight, 0.5), -0.52)
-soft = tight
-for _ in range(int(A[4]) if len(A) > 4 else 160):
-    soft = smooth(smooth(soft, 0.5), -float(A[5]) if len(A) > 5 else -0.502)
-thumb = np.linalg.norm(v - np.array([0.012, 0.006, 0.048]), axis=1)
-keep = np.maximum(np.exp(-((thumb / 0.017) ** 2)), 0.8 * np.exp(-((((v - W) @ ARM - 0.002) / 0.011) ** 2)))
-v = soft + (tight - soft) * keep[:, None]
-# The gauntlet opens towards its hem and stands off the sleeve.
-along = np.clip(((v - W) @ ARM - 0.045) / (END - 0.045), 0, 1)
-stand = v - W
-v = v + (stand - ARM * (stand @ ARM)[:, None]) * (0.06 * along * along)[:, None]
+rim = rim[((v[rim] - W) @ ARM).min(1) > 0.1]
 # the hem: its loop in order, evened out, then rolled inwards
 nb = {}
 for a, b in rim:
@@ -74,7 +50,7 @@ for down, into in (*turn_in, (-0.014, 0.0075), (-0.018, 0.018), (-0.018, 0.034))
     rows.append(np.arange(len(v), len(v) + len(loop)))
     v = np.concatenate([v, h + axis * down + inw * into])
 extra = []
-for a, b in zip(rows, rows[1:]):
+for a, b in itertools.pairwise(rows):
     a2, b2 = np.roll(a, -1), np.roll(b, -1)
     extra += [np.stack([a, a2, b2], 1), np.stack([a, b2, b], 1)]
 extra = np.concatenate(extra)
@@ -85,6 +61,16 @@ if own[(i + 1) % 3] == loop[1]:
     extra = extra[:, ::-1]
 f = np.concatenate([f, extra])
 bpy.ops.wm.read_factory_settings(use_empty=True)
+# The thinned mesh keeps the light of the full one: its directions, wherever that lies close by.
+way = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+full = np.zeros_like(v)
+for k in range(3):
+    np.add.at(full, f[:, k], way)
+full /= np.maximum(np.linalg.norm(full, axis=1, keepdims=True), 1e-12)
+tree = kdtree.KDTree(len(v))
+for k, p in enumerate(v.tolist()):
+    tree.insert(p, k)
+tree.balance()
 m = bpy.data.meshes.new("glove")
 m.from_pydata(v.tolist(), [], f.tolist())
 m.update()
@@ -129,8 +115,14 @@ a = np.empty(nv * 3)
 m.vertices.foreach_get("co", a)
 no = np.empty(nv * 3)
 m.vertices.foreach_get("normal", no)
+no = no.reshape(-1, 3)
+for k, p in enumerate(a.reshape(-1, 3).tolist()):
+    near = [(i, d) for _, i, d in tree.find_n(p, 5) if d < 0.002 and full[i] @ no[k] > 0.3]
+    if near:
+        own = sum(full[i] / (d + 0.0003) for i, d in near)
+        no[k] = own / np.linalg.norm(own)
 t = np.array([p.vertices[:] for p in m.polygons])
 uv = np.empty(len(m.loops) * 2)
 m.uv_layers.active.data.foreach_get("uv", uv)
 print("low", nv, len(t))
-np.savez(out, v=a.reshape(-1, 3), n=no.reshape(-1, 3), f=t, uv=uv.reshape(-1, 3, 2))
+np.savez(out, v=a.reshape(-1, 3), n=no, f=t, uv=uv.reshape(-1, 3, 2))
