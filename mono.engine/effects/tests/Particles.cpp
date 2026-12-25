@@ -1665,6 +1665,87 @@ TEST_CASE("unequal particle timing preserves playback modes and an explicit rate
 	checkPlayback(FlipbookMode::Loop, 30.0f, {{3, 1}, {8, 2}, {11, 0}});
 }
 
+TEST_CASE("no flipbook mode shows a cell past the last frame", "[effects]") {
+	// Both sheets leave cells of their grid clear, and those cells draw nothing. A
+	// texture that arrives late finds particles born when the whole grid counted.
+	const auto check = [](FlipbookMode mode, uint16_t frames, bool late, bool randomStart) {
+		CAPTURE(mode, frames, late, randomStart);
+		Store store("effects_test");
+		const Entity emitter = MakeEmitter(store);
+		const engine::core::Name texture("effects/partial.atex");
+		const engine::scene::FlipbookFacts facts{
+			.Side = 8, .Frames = frames, .FrameRate = 24.0f, .FrameDurations = {}, .CumulativeEnds = {}
+		};
+		auto &settings = Settings(store, emitter);
+		settings.Texture = texture;
+		settings.Rate = 60.0f;
+		settings.Lifetime = NumberRange{8.0f, 8.0f};
+		settings.Speed = NumberRange{0.0f, 0.0f};
+		settings.Flipbook = FlipbookLayout::Grid8x8;
+		settings.FlipbookPlayback = mode;
+		settings.FlipbookStartRandom = randomStart;
+
+		if (!late) REQUIRE(engine::scene::RecordTexture(store, texture, facts));
+		for (int step = 0; step < 60; step++)
+			Frame(store, 1.0f / 60.0f);
+		if (late) REQUIRE(engine::scene::RecordTexture(store, texture, facts));
+
+		const auto *system = store.Resource<ParticleSystem>();
+		std::set<uint32_t> seen;
+		for (int step = 0; step < 360; step++) {
+			Frame(store, 1.0f / 60.0f);
+			for (uint32_t index = 0; index < system->Statistics.Live; index++)
+				seen.insert(system->Instances[index].RotationAndCell >> 16);
+		}
+		CHECK(*seen.rbegin() < frames);
+		CHECK(seen.size() > frames / 2u);
+	};
+	for (const FlipbookMode mode :
+		 {FlipbookMode::OneShot, FlipbookMode::Loop, FlipbookMode::PingPong, FlipbookMode::Random})
+		for (const uint16_t frames : {uint16_t(48), uint16_t(59)})
+			for (const bool late : {false, true})
+				for (const bool randomStart : {false, true})
+					check(mode, frames, late, randomStart);
+}
+
+TEST_CASE("a random start on the way back of an unevenly timed ping-pong shows its own frame", "[effects]") {
+	Store store("effects_test");
+	const Entity emitter = MakeEmitter(store);
+	const engine::core::Name texture("effects/uneven-return.atex");
+	REQUIRE(
+		engine::scene::RecordTexture(
+			store,
+			texture,
+			engine::scene::FlipbookFacts{
+				.Side = 4,
+				.Frames = 6,
+				.FrameDurations = {0.4f, 1.0f, 0.6f, 0.8f, 0.5f, 0.7f},
+				.CumulativeEnds = {}
+			}
+		)
+	);
+	auto &settings = Settings(store, emitter);
+	settings.Texture = texture;
+	settings.Rate = 1000.0f;
+	settings.Lifetime = NumberRange{5.0f, 5.0f};
+	settings.Speed = NumberRange{0.0f, 0.0f};
+	settings.Flipbook = FlipbookLayout::Grid4x4;
+	settings.FlipbookPlayback = FlipbookMode::PingPong;
+	settings.FlipbookStartRandom = true;
+	Frame(store, 0.1f);
+
+	// Phases 0 to 5 are the way out and 6 to 9 are frames 4 to 1 on the way back.
+	const auto *system = store.Resource<ParticleSystem>();
+	std::set<uint32_t> phases;
+	for (uint32_t index = 0; index < system->Statistics.Live; index++) {
+		const uint32_t phase = system->States[index].Rotation >> 16;
+		phases.insert(phase);
+		CAPTURE(phase);
+		CHECK((system->Instances[index].RotationAndCell >> 16) == (phase < 6 ? phase : 10 - phase));
+	}
+	CHECK(phases.size() == 10);
+}
+
 // --- cleanup ------------------------------------------------------------------
 
 TEST_CASE("a destroyed emitter gives its block row back", "[effects]") {

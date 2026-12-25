@@ -87,7 +87,7 @@ const uint PARAM_CAPACITY = 12u;
 // velocity, bit 4 a mesh
 const uint PARAM_FLAGS = 13u;
 const uint PARAM_CELLS = 14u;
-const uint PARAM_PLAYBACK = 15u;  // 0 loop, 1 one-shot, 2 ping-pong
+const uint PARAM_PLAYBACK = 15u;  // 0 loop, 1 one-shot, 2 ping-pong, 3 random
 const uint PARAM_RATE = 16u;  // flipbook frames a second
 const uint PARAM_GENERATION = 17u;  // which tenancy of the pool rows this is
 const uint PARAM_MAX_SPEED = 18u;
@@ -287,20 +287,36 @@ uint PackSize(float width, float height) {
 	return w | (h << 16u);
 }
 
-// Loop, one-shot and ping-pong. Random playback keeps the phase selected at
-// spawn as its cell. The other modes consume the same phase as their offset.
+// Random playback keeps the phase selected at spawn as its cell. The other modes
+// consume the same phase as their offset.
 uint FlipbookCell(uint base, float age, float lifetime, uint cells, uint start) {
 	if (cells <= 1u) {
 		return 0u;
 	}
 
 	uint playback = BlockUint(base, PARAM_PLAYBACK);
+	// The phase was picked for the frames known at birth, and a texture that
+	// arrives later can say there are fewer.
+	uint span = playback == 2u ? cells * 2u - 2u : cells;
+	start %= span;
+	if (playback == 3u) {
+		return start;
+	}
+
 	uint offset = BlockUint(base, PARAM_TIMELINE_OFFSET);
 	if (offset != 0u) {
 		uint count = timelines.words[offset];
 		if (count != cells || count > 4096u) return 0u;
 		float total = uintBitsToFloat(timelines.words[offset + 1u]);
-		float initial = start == 0u ? 0.0 : uintBitsToFloat(timelines.words[offset + 1u + start]);
+		float initial = 0.0;
+		if (start > cells) {
+			// On the way back, where a frame begins at its end. `FlipbookCell` in
+			// `ParticleSystem.cpp` does the same.
+			initial = (total + (uintBitsToFloat(timelines.words[offset + cells]) -
+				uintBitsToFloat(timelines.words[offset + 2u + span - start]))) * 1.000001;
+		} else if (start > 0u) {
+			initial = uintBitsToFloat(timelines.words[offset + 1u + start]);
+		}
 		float position;
 		if (playback == 1u) {
 			float fraction = lifetime > 0.0 ? clamp(age / lifetime, 0.0, 1.0) : 0.0;
@@ -339,8 +355,7 @@ uint FlipbookCell(uint base, float age, float lifetime, uint cells, uint start) 
 
 	uint stepped = uint(age * BlockFloat(base, PARAM_RATE));
 	if (playback == 2u) {
-		uint span = cells * 2u - 2u;
-		uint at = span == 0u ? 0u : (start + stepped) % span;
+		uint at = (start + stepped) % span;
 		return at < cells ? at : span - at;
 	}
 	return (start + stepped) % cells;
@@ -486,8 +501,8 @@ void main() {
 	uint turned = uint(int(remembered & 0xFFFFu) + int(spin * delta * 65536.0)) & 0xFFFFu;
 	states.words[stateAt + STATE_ROTATION] = turned | (remembered & 0xFFFF0000u);
 
-	uint start = randomStart ? (remembered >> 16u) : 0u;
-	uint cell = fixedCell ? (remembered >> 16u) : FlipbookCell(base, age, lifetime, cells, start);
+	uint start = fixedCell || randomStart ? (remembered >> 16u) : 0u;
+	uint cell = FlipbookCell(base, age, lifetime, cells, start);
 	// `AttitudeOf` in `ParticleSystem.cpp` is the host's copy of this choice.
 	bool along = (flags & 8u) != 0u;
 	if ((flags & 16u) != 0u) cell = along ? PackDirection(velocity) : remembered >> 16u;

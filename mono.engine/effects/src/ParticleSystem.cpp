@@ -549,12 +549,18 @@ namespace engine::effects {
 			return rotation | (cell << 16);
 		}
 
+		// How many steps a flipbook takes before it repeats. The way back of a
+		// ping-pong shows neither end again.
+		uint32_t FlipbookSpan(const EmitterBlock &block, uint32_t cells) {
+			return block.FlipbookPlayback == FlipbookMode::PingPong ? cells * 2 - 2 : cells;
+		}
+
 		uint32_t FlipbookPhase(const EmitterBlock &block, uint32_t cells, uint64_t seed) {
 			const bool fixed = block.FlipbookPlayback == FlipbookMode::Random;
 			if (!fixed && !block.FlipbookStartRandom) {
 				return 0;
 			}
-			const uint32_t span = block.FlipbookPlayback == FlipbookMode::PingPong ? cells * 2 - 2 : cells;
+			const uint32_t span = FlipbookSpan(block, cells);
 			return span == 0
 					   ? 0
 					   : std::min(static_cast<uint32_t>(Unit(seed) * static_cast<float>(span)), span - 1);
@@ -590,13 +596,24 @@ namespace engine::effects {
 			if (block.InvalidFlipbookTiming || (block.VariableFlipbookTiming && timeline == nullptr)) {
 				return 0;
 			}
+			// The phase was picked for the frames known at birth, and a texture that
+			// arrives later can say there are fewer.
+			const uint32_t span = FlipbookSpan(block, cells);
+			start %= span;
+			if (block.FlipbookPlayback == FlipbookMode::Random) {
+				return start;
+			}
 			if (timeline != nullptr) {
-				if (block.FlipbookPlayback == FlipbookMode::Random) {
-					return start;
-				}
-				const float initial = start == 0 ? 0.0f : timeline->CumulativeEnds[start - 1];
-				double position = 0.0;
 				const std::vector<float> &ends = timeline->CumulativeEnds;
+				// A phase past the last frame is on the way back, where a frame begins at
+				// its end. A millionth further, or rounding shows the frame before it.
+				float initial = 0.0f;
+				if (start > cells) {
+					initial = (timeline->TotalDuration + (ends[cells - 2] - ends[span - start])) * 1.000001f;
+				} else if (start > 0) {
+					initial = ends[start - 1];
+				}
+				double position = 0.0;
 				if (block.FlipbookPlayback == FlipbookMode::OneShot) {
 					const double fraction =
 						lifetime > 0.0f ? std::clamp(static_cast<double>(age) / lifetime, 0.0, 1.0) : 0.0;
@@ -624,8 +641,6 @@ namespace engine::effects {
 			}
 
 			switch (block.FlipbookPlayback) {
-			case FlipbookMode::Random:
-				return start;
 			case FlipbookMode::OneShot: {
 				// Stretched over the whole life, which is what a one-shot sheet is
 				// drawn for. Clamped to the last cell rather than wrapping, so a
@@ -636,12 +651,11 @@ namespace engine::effects {
 				return std::min(start + cell, cells - 1);
 			}
 			case FlipbookMode::PingPong: {
-				const auto step = WholeParticles(age * block.FlipbookRate);
-				const uint32_t span = cells * 2 - 2;
-				const uint32_t at = span == 0 ? 0 : (start + step) % span;
+				const uint32_t at = (start + WholeParticles(age * block.FlipbookRate)) % span;
 				return at < cells ? at : span - at;
 			}
 			case FlipbookMode::Loop:
+			case FlipbookMode::Random:
 				break;
 			}
 			return (start + WholeParticles(age * block.FlipbookRate)) % cells;

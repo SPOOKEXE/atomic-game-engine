@@ -3,6 +3,7 @@
 
 #include "../RenderFixture.hpp"
 
+#include <engine/assets/Texture.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/ParticleSystem.hpp>
@@ -11,6 +12,7 @@
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Part.hpp>
+#include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -273,4 +275,106 @@ TEST_CASE(
 	CHECK(step(40.0f, 60, "a second later") == some);
 	CHECK(step(200.0f, 1, "the tick it rises again") > some);
 	step(200.0f, 60, "a second after that");
+}
+
+// Six frames on a sheet of sixteen cells, and the ten cells without a frame are clear.
+TEST_CASE("a flipbook shows the same frames from the device as from the host", "[render][gpu][particles]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	constexpr float STEP = 1.0f / 60.0f;
+	constexpr uint32_t SIDE = 64, CELL = SIDE / 4, FRAMES = 6;
+	uint32_t world = 195;
+	const auto check = [&](effects::FlipbookMode mode, bool uneven, bool late) {
+		CAPTURE(mode, uneven, late);
+		const core::Name sheet("flipbook-births-" + std::to_string(world));
+		assets::TextureData image;
+		image.Width = image.Height = SIDE;
+		image.FlipbookSide = 4;
+		image.FlipbookFrames = FRAMES;
+		if (uneven) image.FlipbookFrameDurations = {0.4f, 1.0f, 0.6f, 0.8f, 0.5f, 0.7f};
+		image.Pixels.resize(size_t(SIDE) * SIDE * 4);
+		for (uint32_t y = 0; y < SIDE; ++y)
+			for (uint32_t x = 0; x < SIDE; ++x) {
+				const uint32_t frame = y / CELL * 4 + x / CELL;
+				if (frame >= FRAMES) continue;
+				// Red, green, blue and what two of them make.
+				std::byte *pixel = image.Pixels.data() + (size_t(y) * SIDE + x) * 4;
+				for (uint32_t channel = 0; channel < 3; ++channel)
+					pixel[channel] = std::byte(((frame % 3 == channel) != (frame >= 3)) ? 255 : 0);
+				pixel[3] = std::byte{255};
+			}
+		REQUIRE(fixture.Render.AddTexture(sheet, image));
+
+		Puffs device(fixture, true, world), host(fixture, false, world + 1);
+		world += 2;
+		const CapturedImage empty = Draw(fixture, device.View);
+		const scene::FlipbookFacts facts{
+			.Side = 4,
+			.Frames = FRAMES,
+			.FrameRate = uneven ? 0.0f : 12.0f,
+			.FrameDurations = image.FlipbookFrameDurations,
+			.CumulativeEnds = {}
+		};
+		for (Puffs *one : {&device, &host}) {
+			auto &settings = *one->Store.GetMutable<effects::ParticleEmitter>(one->Emitter);
+			settings.Texture = sheet;
+			settings.Flipbook = effects::FlipbookLayout::Grid4x4;
+			settings.FlipbookPlayback = mode;
+			settings.FlipbookStartRandom = true;
+			settings.Size = core::NumberSequence{0.3f};
+			settings.Speed = core::NumberRange{2.0f, 5.0f};
+			if (!late) REQUIRE(scene::RecordTexture(one->Store, sheet, facts));
+		}
+		CapturedImage drawn;
+		for (int tick = 0; tick < 45; ++tick) {
+			if (late && tick == 30)
+				for (Puffs *one : {&device, &host})
+					REQUIRE(scene::RecordTexture(one->Store, sheet, facts));
+			drawn = device.Step(STEP);
+			host.Simulate(STEP);
+		}
+
+		// Which frame the picture shows in the middle of each of the host's particles.
+		const auto &pool = *host.Store.Resource<effects::ParticleSystem>();
+		const float metres =
+			float(BIRTH_TARGET.Height) * 0.5f / std::tan(device.View.Camera.FieldOfViewRadians * 0.5f);
+		std::vector<core::Vector3> middles;
+		for (uint32_t row = 0; row < pool.RuntimeStates[0].Live; ++row) {
+			const core::Vector3 at = pool.States[pool.Blocks[0].First + row].Position;
+			middles.push_back(
+				{float(BIRTH_TARGET.Width) * 0.5f - at.X / at.Z * metres,
+				 float(BIRTH_TARGET.Height) * 0.5f + at.Y / at.Z * metres,
+				 0.3f / -at.Z * metres}
+			);
+		}
+		size_t seen = 0, wrong = 0;
+		for (size_t row = 0; row < middles.size(); ++row) {
+			const float x = middles[row].X, y = middles[row].Y, wide = middles[row].Z;
+			const uint32_t at = pool.Blocks[0].First + static_cast<uint32_t>(row);
+			// Only what lies alone, so that its middle shows itself, and all of it in the picture.
+			bool alone = x > wide && y > wide && x + wide < float(BIRTH_TARGET.Width) &&
+						 y + wide < float(BIRTH_TARGET.Height);
+			for (size_t other = 0; other < middles.size(); ++other)
+				alone &=
+					other == row || std::max(std::abs(middles[other].X - x), std::abs(middles[other].Y - y)) >
+										middles[other].Z * 0.5f + 2.0f;
+			if (!alone) continue;
+			const std::byte *pixel = drawn.Bytes.data() + size_t(y) * drawn.RowStrideBytes + size_t(x) * 4;
+			const int most = std::to_integer<int>(std::max({pixel[0], pixel[1], pixel[2]}));
+			const uint32_t frame = pool.Instances[at].RotationAndCell >> 16;
+			bool same = most > 60 && frame < FRAMES;
+			// The picture has blue first.
+			for (uint32_t channel = 0; channel < 3; ++channel)
+				same &= (std::to_integer<int>(pixel[2 - channel]) * 2 > most) ==
+						((frame % 3 == channel) != (frame >= 3));
+			++seen;
+			wrong += !same;
+		}
+		CAPTURE(seen, wrong);
+		REQUIRE(seen >= 8);
+		CHECK(wrong == 0);
+	};
+	check(effects::FlipbookMode::PingPong, true, false);
+	check(effects::FlipbookMode::Random, false, true);
 }
