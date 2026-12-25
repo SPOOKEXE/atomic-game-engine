@@ -4,7 +4,8 @@
 
 Written in the character's own units, 5 tall, about its root: the floor is at z -2.5 and it walks toward +Y, the engine's -Z.
 The assets come out in the metres of the palace, so they are placed at the palace's scale like all others.
-`visitor-cloak` is skinned to a ring of short chains; `IceThroneVisitor/Cloth.luau`, written from here, lists them.
+`visitor-cloak` is skinned to a ring of short chains and `visitor-skirt` to a ring of hinges under the belt, which the legs
+push outward; `IceThroneVisitor/Cloth.luau`, written from here, lists them.
 """
 import math
 import os
@@ -234,48 +235,138 @@ def make_cloak():
     return {"Carpet": wool.mesh(), "Frost": fur.mesh(), "Silver": silver.mesh()}
 
 
-def write_cloak():
-    made, tree = make_cloak(), joints()
+def write_skinned(asset, made, places, low, high):
+    """Writes the meshes of a skinned asset and returns the slots of the joints each look uses, from 1. `places` are (name, parent, metres)."""
     rest = []
-    for _, _, at in tree:
+    for _, _, at in places:
         still = np.eye(4)
         still[:3, 3] = queen_rig.TO_ENGINE @ at
         rest.append(still)
-    queen_glb.rig = SimpleNamespace(JOINTS=tree, NAMES=[name for name, _, _ in tree], REST=rest, TO_ENGINE=queen_rig.TO_ENGINE)
-    # The box the engine culls by, wide enough for a cloak that flies.
-    queen_glb.LOW, queen_glb.HIGH = np.array([-0.95, -1.0, -0.75]), np.array([0.95, 0.75, 0.95])
+    names = [name for name, _, _ in places]
+    queen_glb.rig = SimpleNamespace(JOINTS=places, NAMES=names, REST=rest, TO_ENGINE=queen_rig.TO_ENGINE)
+    # The box the engine culls by holds every pose.
+    queen_glb.LOW, queen_glb.HIGH = np.array(low), np.array(high)
+    folder = os.path.join(icelib.ROOT, "queen")
+    return {look: [names.index(name) + 1 for name in queen_glb.write(look, mesh, os.path.join(folder, f"{asset}__{look}.glb"))] for look, mesh in made.items()}
+
+
+def write_cloth():
+    """The cloak, the skirt and the list of their joints for the script."""
+    tree = joints()
+    cloak_parts = write_skinned("visitor-cloak", make_cloak(), tree, [-0.95, -1.0, -0.75], [0.95, 0.75, 0.95])
+    ring = hinges()
+    skirt_parts = write_skinned("visitor-skirt", make_skirt(), [(name, parent, at * METRE) for name, parent, at, _ in ring], [-0.60, -0.75, -0.65], [0.60, 0.15, 0.65])
+
+    def vector(at):
+        return "Vector3.new({:.5g}, {:.5g}, {:.5g})".format(*(queen_rig.TO_ENGINE @ at + 0.0))
+
+    def parts(rows):
+        return [f"\t{look} = {{ {', '.join(map(str, slots))} }}," for look, slots in rows.items()] + ["} :: { [string]: { number } }", ""]
+
     lines = ["--!strict", "-- Made by DemoAssets/queen/source/regalia_visitor.py. Do not edit.", "--",
              "-- The joints of `visitor-cloak` in parent order, metres of the palace about the visitor's root; `Around` is 0 behind",
-             "-- them and 1 at the right front edge. `Parts` lists the joints of each mesh.", "",
-             "export type Joint = { Name: string, Parent: number, At: Vector3, Around: number, Row: number }", "", "local Cloth = {}", "", "Cloth.Joints = {"]
+             "-- them and 1 at the right front edge. `Parts` lists the joints of each mesh. `Hinges` and `SkirtParts` are the same for",
+             "-- `visitor-skirt`: the belt first, then the ring under it, and the way each hinge leans.", "",
+             "export type Joint = { Name: string, Parent: number, At: Vector3, Around: number, Row: number }",
+             "export type Hinge = { Name: string, At: Vector3, Out: Vector3 }", "", "local Cloth = {}", "", "Cloth.Joints = {"]
     for k, (name, parent, at) in enumerate(tree):
-        x, y, z = queen_rig.TO_ENGINE @ at
         row = (k - 1) % 3 + 1 if k else 0
-        lines.append(f'\t{{ Name = "{name}", Parent = {parent + 1}, At = Vector3.new({x:.5g}, {y:.5g}, {z:.5g}), Around = {COLUMNS[(k - 1) // 3] if k else 0:g}, Row = {row} }},')
-    lines += ["} :: { Joint }", "", "Cloth.Parts = {"]
-    folder = os.path.join(icelib.ROOT, "queen")
-    for look, mesh in made.items():
-        used = queen_glb.write(look, mesh, os.path.join(folder, f"visitor-cloak__{look}.glb"))
-        names = [name for name, _, _ in tree]
-        lines.append(f"\t{look} = {{ {', '.join(str(names.index(name) + 1) for name in used)} }},")
-    lines += ["} :: { [string]: { number } }", "", "return Cloth", ""]
+        lines.append(f'\t{{ Name = "{name}", Parent = {parent + 1}, At = {vector(at)}, Around = {COLUMNS[(k - 1) // 3] if k else 0:g}, Row = {row} }},')
+    lines += ["} :: { Joint }", "", "Cloth.Parts = {", *parts(cloak_parts), "Cloth.Hinges = {"]
+    for name, _, at, out in ring:
+        lines.append(f'\t{{ Name = "{name}", At = {vector(at * METRE)}, Out = {vector(out)} }},')
+    lines += ["} :: { Hinge }", "", "Cloth.SkirtParts = {", *parts(skirt_parts), "return Cloth", ""]
     os.makedirs(os.path.dirname(CLOTH), exist_ok=True)
     with open(CLOTH, "w") as out:
         out.write("\n".join(lines))
 
 
-def draw_cloak():
-    """Blender objects of the cloak, for pictures."""
+def draw_cloth():
+    """Blender objects of the cloak and the skirt at rest, for pictures; the cloak's three come first."""
     made = []
-    for look, mesh in make_cloak().items():
-        data = bpy.data.meshes.new(f"cloak_{look}")
+    for name, look, mesh in [("cloak", *row) for row in make_cloak().items()] + [("skirt", *row) for row in make_skirt().items()]:
+        data = bpy.data.meshes.new(f"{name}_{look}")
         data.from_pydata([Vector(p) for p in mesh.places], [], mesh.triangles.tolist())
-        data.materials.append(icelib.material(look))
+        data.materials.append(icelib.material("Tunic" if (name, look) == ("skirt", "Carpet") else look))
         data.polygons.foreach_set("use_smooth", [True] * len(data.polygons))
         data.normals_split_custom_set_from_vertices([Vector(n) for n in mesh.normals])
         made.append(bpy.data.objects.new(data.name, data))
         bpy.context.scene.collection.objects.link(made[-1])
     return made
+
+
+# ---- the skirt --------------------------------------------------------------------------------------------------
+
+# From the belt to the hem: height, half width, reach in front, reach behind.
+SKIRT = [(0.06, 0.53, 0.36, 0.31), (-0.12, 0.55, 0.38, 0.33), (-0.42, 0.63, 0.46, 0.40), (-0.80, 0.70, 0.55, 0.47), (-1.20, 0.76, 0.63, 0.54), (-1.50, 0.80, 0.69, 0.60)]
+# The hinges, by the angle round the body: 90 is before it, 0 at its right side.
+HINGES = (90, 40, 0, -50, -90, -130, 180, 140)
+HINGE_AT = -0.10
+
+
+def skirt(a, z, grow=1.0):
+    """Places on the skirt at the angle `a` in radians and the height `z`."""
+    a, z = np.broadcast_arrays(np.asarray(a, float), np.asarray(z, float))
+    rows = SKIRT[::-1]
+    wide, front, back = np.moveaxis(table(rows, z), -1, 0)
+    deep = smooth((0.06 - z) / 1.56 * 1.4 - 0.4)
+    r = grow + 0.14 * deep * (np.abs(np.cos(4 * a + 0.4 * np.sin(3 * a))) - 0.6)
+    return np.stack([np.cos(a) * wide * r, np.where(np.sin(a) > 0, front, back) * np.sin(a) * r, z], -1)
+
+
+def hinges():
+    """(name, parent, place, way it leans) of the belt and each hinge, in units."""
+    made = [("Belt", -1, np.zeros(3), np.zeros(3))]
+    for k, turn in enumerate(HINGES):
+        a = math.radians(turn)
+        made.append((f"Hinge{k + 1}", 0, skirt(a, HINGE_AT), np.array([math.cos(a), math.sin(a), 0])))
+    return made
+
+
+def hang(a, z):
+    """Four joints and their weights: the belt above, below it the two hinges beside each place."""
+    a, z = np.ravel(a), np.ravel(z)
+    held = np.zeros((len(a), 1 + len(HINGES)))
+    share = smooth((HINGE_AT + 0.05 - z) / 0.35)
+    order = np.argsort(np.mod(HINGES, 360))
+    turns = np.mod(np.asarray(HINGES, float), 360)[order]
+    turn = np.mod(np.degrees(a), 360)
+    after = np.searchsorted(turns, turn, side="right") % len(turns)
+    first, second = order[after - 1], order[after]
+    gap = np.mod(turns[after] - turns[after - 1], 360)
+    part = smooth(np.mod(turn - turns[after - 1], 360) / gap)
+    every = np.arange(len(a))
+    held[every, 0] = 1 - share
+    held[every, 1 + first] += share * (1 - part)
+    held[every, 1 + second] += share * part
+    return queen_glb.top_four(held)
+
+
+def make_skirt():
+    """The skinned meshes of the skirt by look, its seam behind."""
+    a = np.linspace(-TAU / 4, TAU * 3 / 4, 57)
+    z = np.array([0.06, -0.12, -0.32, -0.62, -0.95, -1.25, -1.50])
+    around, high = np.meshgrid(a, z)
+    places, step = skirt(around, high), 1e-3
+    normals = np.cross(skirt(around + step, high) - skirt(around - step, high), skirt(around, high + step) - skirt(around, high - step))
+    normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
+
+    def mesh(places, normals, uvs, faces, a, z):
+        faces = np.asarray([[f[0], f[k], f[k + 1]] for f in faces for k in (1, 2)])
+        return queen_glb.Mesh(places.reshape(-1, 3) * METRE, normals.reshape(-1, 3), uvs.reshape(-1, 2) * METRE, faces, *hang(a, z))
+
+    wool = mesh(places, normals, np.stack([around * 0.7, high], -1), grid(places)[1], around, high)
+    # A thin roll of fur along the hem.
+    rng, sides = np.random.default_rng(11), 5
+    mid, b = skirt(a, -1.50, 1.012), TAU * np.arange(sides) / sides
+    out = np.stack([np.cos(a), np.sin(a), 0 * a], -1)
+    size = 0.058 * rng.uniform(0.86, 1.12, (len(a), sides, 1))
+    size[-1] = size[0]
+    way = np.cos(b)[None, :, None] * out[:, None] + np.sin(b)[None, :, None] * np.array([0, 0, 1.0])
+    ring = mid[:, None] + size * way
+    wide = np.broadcast_to(a[:, None], ring.shape[:2])
+    fur_uv = np.stack([wide * 0.8, np.broadcast_to(b * 0.058, ring.shape[:2])], -1)
+    return {"Carpet": wool, "Frost": mesh(ring, way, fur_uv, grid(ring, True)[1], wide, np.full(ring.shape[:2], -1.50))}
 
 
 # ---- fur and tubes ----------------------------------------------------------------------------------------------
@@ -411,23 +502,15 @@ def hood():
 
 
 def torso():
-    """A quilted winter tunic with a belt, its skirt split before and behind by deep folds."""
+    """The upper tunic with its belt, under whose edge the skirt begins."""
     piece = lib.Piece("visitor-torso")
-    rows = [(1.36, 0.30, 0.28, 0.26, 0.0), (1.20, 0.50, 0.34, 0.30, 0.0), (0.98, 0.58, 0.39, 0.32, 0.0), (0.60, 0.57, 0.42, 0.33, 0.0), (0.22, 0.54, 0.38, 0.32, 0.0), (0.04, 0.53, 0.36, 0.31, 0.0),
-            (-0.12, 0.55, 0.38, 0.33, 0.0), (-0.42, 0.63, 0.46, 0.40, 0.0), (-0.80, 0.70, 0.55, 0.47, 0.0), (-1.20, 0.76, 0.63, 0.54, 0.0), (-1.50, 0.80, 0.69, 0.60, 0.0)]
-
-    def folds(a, t):
-        return 0.10 * float(smooth((t - 0.5) / 0.5)) * (np.abs(np.cos(4 * a + 0.4 * np.sin(3 * a))) - 0.6) * 1.4
-
-    piece.add("Carpet", loft(rows[::-1], 56, lambda a, t: folds(a, 1 - t)), SMALL, smooth=True)
+    rows = [(1.36, 0.30, 0.28, 0.26, 0.0), (1.20, 0.50, 0.34, 0.30, 0.0), (0.98, 0.58, 0.39, 0.32, 0.0), (0.60, 0.57, 0.42, 0.33, 0.0), (0.22, 0.54, 0.38, 0.32, 0.0), (0.04, 0.53, 0.36, 0.31, 0.0)]
+    piece.add("Carpet", loft(rows[::-1], 44), SMALL, smooth=True)
     belt = [(0.17, 0.575, 0.40, 0.345, 0), (0.15, 0.60, 0.425, 0.37, 0), (0.0, 0.60, 0.425, 0.37, 0), (-0.02, 0.575, 0.40, 0.345, 0)]
     piece.add("Silver", loft(belt[::-1], 40), SMALL)
-    # A placket of silver thread down the breast and a hem of it.
+    # A placket of silver thread down the breast.
     for z in (0.92, 0.70, 0.48):
         piece.add("Silver", lib.bar((-0.16, 0.445, z), (0.16, 0.445, z), 0.055, 0.02, 1.2, back=0.02), SMALL)
-    a = np.linspace(0, TAU, 57)[:-1]
-    r = 1.012 + folds(a, 1.0)
-    fur(piece, np.stack([np.cos(a) * 0.80 * r, np.where(np.sin(a) > 0, 0.69, 0.60) * np.sin(a) * r, np.full(56, -1.50)], 1), 0.058, 0, 11, sides=5)
     return piece
 
 
@@ -470,7 +553,7 @@ def main():
     if "all" in asked:
         options = dict(a.split("=", 1) for a in asked if "=" in a)
         icelib.reset()
-        shown = draw_cloak()
+        shown = draw_cloth()
         for name, make in RIGID.items():
             if "bare" in asked and name == "visitor-hood":
                 continue
@@ -491,8 +574,8 @@ def main():
         lib.show("visitor" + options.get("tag", ""), shown, views, int(options.get("size", 640)), int(options.get("samples", 32)))
         return
     names = [a for a in asked if a.startswith("visitor-")]
-    if "dry" not in asked and (not names or "visitor-cloak" in names):
-        write_cloak()
+    if "dry" not in asked and (not names or {"visitor-cloak", "visitor-skirt"} & set(names)):
+        write_cloth()
     if not names or set(names) & set(RIGID):
         lib.run(RIGID)
 

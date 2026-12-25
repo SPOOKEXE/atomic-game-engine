@@ -27,6 +27,7 @@ local PIECES: { Piece } = {
 	{ Asset = "queen/visitor-cloak", Limb = "Torso", Joint = WAIST },
 	{ Asset = "queen/visitor-hood", Limb = "Torso", Joint = WAIST },
 	{ Asset = "queen/visitor-torso", Limb = "Torso", Joint = WAIST },
+	{ Asset = "queen/visitor-skirt", Limb = "Torso", Joint = WAIST },
 	{ Asset = "queen/visitor-arms", Limb = "Torso", Joint = WAIST },
 	{ Asset = "queen/visitor-leg-left", Limb = "Left Leg", Joint = Vector3.new(-0.5, -0.5, 0) },
 	{ Asset = "queen/visitor-leg-right", Limb = "Right Leg", Joint = Vector3.new(0.5, -0.5, 0) },
@@ -42,6 +43,7 @@ local DYES: { [string]: Dye } = {
 	["queen/visitor-cloak/Carpet"] = CLOAK,
 	["queen/visitor-hood/Carpet"] = CLOAK,
 	["queen/visitor-torso/Carpet"] = TUNIC,
+	["queen/visitor-skirt/Carpet"] = TUNIC,
 	["queen/visitor-arms/Carpet"] = TUNIC,
 	["queen/visitor-leg-left/Carpet"] = { Color = Color3.fromRGB(70, 92, 122), Glow = 0.03 },
 	["queen/visitor-leg-right/Carpet"] = { Color = Color3.fromRGB(70, 92, 122), Glow = 0.03 },
@@ -61,6 +63,14 @@ local SOLE = Vector3.new(0.14, -2, -0.15)
 -- Turns a decal's picture up, so it lies on a floor.
 local UP = CFrame.Angles(math.pi / 2, 0, 0)
 
+-- How far the skirt leans for the lean of a leg, so that no leg comes through its front at the pace of the palace or in a
+-- leap. The far leg pushes less, and so does one that swings back: the cloak hides it there and must not be reached.
+local PUSH = 1.0
+local PUSH_FAR = 0.5
+local PUSH_BACK = 0.5
+-- The skirt falls back at this rate a second once the leg is gone.
+local FALLS = 14
+
 -- One of the cloak's chains: how it leans, in radians, and which way is away from the body.
 type Chain = { Out: Vector3, Reach: Vector3, Lean: Vector3, Speed: Vector3, Below: Vector3, Hem: Vector3, Side: number }
 type Worn = {
@@ -68,6 +78,10 @@ type Worn = {
 	Hidden: { BasePart },
 	Carried: { { Part: BasePart, Limb: BasePart, Joint: Vector3, Offset: CFrame } },
 	Cloak: BasePart?,
+	Skirt: BasePart?,
+	Torso: BasePart?,
+	Leans: { number },
+	Hinges: { { Bone: Bone, Slot: number } },
 	Legs: { BasePart },
 	Ground: BasePart,
 	Boots: { ProjectedDecal },
@@ -145,19 +159,25 @@ local function wear(self: Worn, piece: Piece, limb: BasePart, model: Model)
 		end
 		part.Parent = model
 		if mesh.Skinned then
+			local skirt = piece.Asset == "queen/visitor-skirt"
+			local held = if skirt then self.Hinges else self.Bones
 			local bones: { Bone } = {}
-			for index, slot in Cloth.Parts[mesh.Material] do
-				local joint = Cloth.Joints[slot]
+			for index, slot in (if skirt then Cloth.SkirtParts else Cloth.Parts)[mesh.Material] do
+				local joint: { Name: string, At: Vector3 } = if skirt then Cloth.Hinges[slot] else Cloth.Joints[slot]
 				local bone = Instance.new("Bone")
 				bone.Name = joint.Name
 				bone.InverseBindCFrame = CFrame.new(-joint.At)
 				bone.Transform = CFrame.new(joint.At)
 				bone.Parent = part
 				bones[index] = bone
-				table.insert(self.Bones, { Bone = bone, Slot = slot })
+				table.insert(held, { Bone = bone, Slot = slot })
 			end
 			(part :: any):SetBones(bones)
-			self.Cloak = part
+			if skirt then
+				self.Skirt = part
+			else
+				self.Cloak = part
+			end
 		end
 		table.insert(self.Carried, { Part = part, Limb = limb, Joint = piece.Joint, Offset = offset })
 	end
@@ -205,11 +225,46 @@ local function swing(self: Worn, root: CFrame, step: number)
 	end
 end
 
+-- Bones stand where a part is at this tick while the part is drawn between two, so they would run ahead of the rest.
+local function behind(part: BasePart?): CFrame
+	return if ALONE and part then part.CFrame:Inverse() * part:GetRenderCFrame() else CFrame.identity
+end
+
+-- The skirt gives way to the legs at once and falls back slowly.
+local function sway(self: Worn, seconds: number)
+	local torso = self.Torso
+	if torso == nil then
+		return
+	end
+	local left, right = self.Legs[1], self.Legs[2]
+	local down: { [number]: Vector3 } = {}
+	for side, leg in { [-1] = left, [1] = right } :: { [number]: BasePart? } do
+		if leg then
+			down[side] = torso.CFrame:VectorToObjectSpace(-leg.CFrame.UpVector)
+		end
+	end
+	local rest = math.exp(-FALLS * seconds)
+	local late = behind(self.Skirt)
+	local frames: { CFrame } = {}
+	for slot, hinge in Cloth.Hinges do
+		local out = hinge.Out
+		local push = 0
+		for side, way in down do
+			push = math.max(push, way:Dot(out) * if out.X * side < -0.1 then PUSH_FAR else 1)
+		end
+		push *= if out.Z > 0.1 then PUSH_BACK else PUSH
+		local lean = math.max(push, (self.Leans[slot] or 0) * rest)
+		self.Leans[slot] = lean
+		frames[slot] = late * CFrame.new(hinge.At) * CFrame.Angles(-out.Z * lean, 0, out.X * lean)
+	end
+	for _, held in self.Hinges do
+		held.Bone.Transform = frames[held.Slot]
+	end
+end
+
 local function pose(self: Worn)
 	local frames: { CFrame } = {}
-	-- Bones stand where a part is at this tick while the part is drawn between two, so they would run ahead of the rest.
-	local cloak = self.Cloak
-	local late = if ALONE and cloak then cloak.CFrame:Inverse() * cloak:GetRenderCFrame() else CFrame.identity
+	local late = behind(self.Cloak)
 	for slot, joint in Cloth.Joints do
 		if joint.Parent == 0 then
 			frames[slot] = late * CFrame.new(joint.At)
@@ -272,6 +327,7 @@ local function step(seconds: number)
 			self.Boots[index].CFrame = CFrame.new(side * 0.5 + sole.X, -2.5, sole.Z) * UP
 		end
 		pose(self)
+		sway(self, seconds)
 	end
 	debug.profileend()
 end
@@ -293,7 +349,7 @@ function Visitor.Dress(character: Instance)
 			return
 		end
 		local under = ground(model)
-		local self: Worn = { Root = root, Hidden = {}, Carried = {}, Legs = {}, Ground = under, Boots = { shade(under, BOOT), shade(under, BOOT) }, Bones = {}, Chains = chains(), Cloak = nil, Before = nil, Clock = 0 }
+		local self: Worn = { Root = root, Hidden = {}, Carried = {}, Legs = {}, Ground = under, Boots = { shade(under, BOOT), shade(under, BOOT) }, Bones = {}, Chains = chains(), Cloak = nil, Skirt = nil, Torso = nil, Leans = {}, Hinges = {}, Before = nil, Clock = 0 }
 		worn[character] = self
 		for _, name in { "Head", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg" } do
 			task.spawn(function()
@@ -306,7 +362,9 @@ function Visitor.Dress(character: Instance)
 						wear(self, piece, limb, model)
 					end
 				end
-				if name == "Left Leg" then
+				if name == "Torso" then
+					self.Torso = limb
+				elseif name == "Left Leg" then
 					self.Legs[1] = limb
 				elseif name == "Right Leg" then
 					self.Legs[2] = limb

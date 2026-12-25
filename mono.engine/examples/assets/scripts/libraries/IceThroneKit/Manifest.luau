@@ -772,9 +772,12 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "demoassets/queen/visitor-leg-right__IceDark.amesh", Material = "IceDark", Middle = Vector3.new(0.13089, -0.89456, -0.056183), Size = Vector3.new(0.14911, 0.029114, 0.29364), Triangles = 84, Skinned = false },
 		{ Mesh = "demoassets/queen/visitor-leg-right__Silver.amesh", Material = "Silver", Middle = Vector3.new(0.12726, -0.7309, 0.0072937), Size = Vector3.new(0.15637, 0.036377, 0.15399), Triangles = 140, Skinned = false },
 	},
+	["queen/visitor-skirt"] = {
+		{ Mesh = "demoassets/queen/visitor-skirt__Carpet.amesh", Material = "Carpet", Middle = Vector3.new(0, -0.29999, 0), Size = Vector3.new(1.2, 0.90002, 1.3), Triangles = 680, Skinned = true },
+		{ Mesh = "demoassets/queen/visitor-skirt__Frost.amesh", Material = "Frost", Middle = Vector3.new(0, -0.29999, 0), Size = Vector3.new(1.2, 0.90002, 1.3), Triangles = 568, Skinned = true },
+	},
 	["queen/visitor-torso"] = {
-		{ Mesh = "demoassets/queen/visitor-torso__Carpet.amesh", Material = "Carpet", Middle = Vector3.new(0, -0.025452, -0.017151), Size = Vector3.new(0.61438, 1.04, 0.49207), Triangles = 1228, Skinned = false },
-		{ Mesh = "demoassets/queen/visitor-torso__Frost.amesh", Material = "Frost", Middle = Vector3.new(-3.0518e-05, -0.54541, -0.016998), Size = Vector3.new(0.65912, 0.0448, 0.54218), Triangles = 560, Skinned = false },
+		{ Mesh = "demoassets/queen/visitor-torso__Carpet.amesh", Material = "Carpet", Middle = Vector3.new(0, 0.25455, -0.016357), Size = Vector3.new(0.42188, 0.48004, 0.27271), Triangles = 524, Skinned = false },
 		{ Mesh = "demoassets/queen/visitor-torso__Silver.amesh", Material = "Silver", Middle = Vector3.new(0, 0.16864, -0.017273), Size = Vector3.new(0.4364, 0.35181, 0.30359), Triangles = 364, Skinned = false },
 	},
 }
