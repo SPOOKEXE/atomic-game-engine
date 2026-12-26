@@ -18,6 +18,7 @@
 #include <cstdint>
 
 namespace engine::world {
+	struct PresentationMessage;
 
 	// One part of a crossing that can be traced.
 	enum class PortalTrace : uint8_t {
@@ -57,4 +58,13 @@ namespace engine::world {
 	// @param trace The part of the crossing.
 	// @return `true` when its lines are to be logged.
 	bool Traced(PortalTrace trace);
+
+	// Whether `message` answers the first picture one view of a mouth asked for.
+	//
+	// The presentation queue trace follows only that one from the server's
+	// inbox to the network, which is what keeps it short.
+	//
+	// @param message A message on its way to a client.
+	// @return `true` for the first reply of a view, whatever its world is called.
+	bool FirstPortalReply(const PresentationMessage &message);
 }

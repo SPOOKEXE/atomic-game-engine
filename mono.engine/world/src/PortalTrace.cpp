@@ -1,6 +1,7 @@
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/world/PortalTrace.hpp>
+#include <engine/world/PresentationBus.hpp>
 
 #include <array>
 #include <cstddef>
@@ -51,5 +52,10 @@ namespace engine::world {
 			return read;
 		}();
 		return asked[static_cast<size_t>(trace)];
+	}
+
+	bool FirstPortalReply(const PresentationMessage &message) {
+		// Each view opens its own channel, `portal-image-replies/<slot>`.
+		return message.Correlation == 1 && message.To.Channel.starts_with("portal-image-replies/");
 	}
 }

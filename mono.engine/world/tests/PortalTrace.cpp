@@ -1,6 +1,7 @@
 #include <engine/core/Flags.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/world/PortalTrace.hpp>
+#include <engine/world/PresentationBus.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -24,4 +25,20 @@ TEST_CASE("every part of a crossing has one trace, off by itself", "[world][flag
 	// A second program table with the same names is a mistake somebody has to hear of.
 	CHECK_FALSE(engine::world::DeclarePortalTraceFlags());
 	Flags::Reset();
+}
+
+TEST_CASE("the queue trace follows the first picture of every view in any world", "[world]") {
+	engine::world::PresentationMessage message;
+	message.From = {"a.world.of.any.name", "portal-image-requests", 1, 1};
+	message.To = {"client.world", "portal-image-replies/0", 2, 2};
+	message.Correlation = 1;
+	CHECK(engine::world::FirstPortalReply(message));
+	message.To.Channel = "portal-image-replies/67";
+	CHECK(engine::world::FirstPortalReply(message));
+
+	message.Correlation = 2;
+	CHECK_FALSE(engine::world::FirstPortalReply(message));
+	message.Correlation = 1;
+	message.To.Channel = "portal-image-requests";
+	CHECK_FALSE(engine::world::FirstPortalReply(message));
 }

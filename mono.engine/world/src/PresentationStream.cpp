@@ -18,9 +18,7 @@ namespace engine::world {
 			return Traced(PortalTrace::PresentationQueue);
 		}
 		bool FirstServerReply(const PresentationStreamFrame &frame) {
-			return frame.Kind == PresentationStreamKind::Message &&
-				   frame.Message.From.World == "server.world" &&
-				   frame.Message.To.Channel == "portal-image-replies" && frame.Message.Correlation == 1;
+			return frame.Kind == PresentationStreamKind::Message && FirstPortalReply(frame.Message);
 		}
 		bool Decode(std::span<const std::byte> bytes, PresentationStreamFrame &frame) {
 			core::ByteReader reader(bytes);

@@ -83,8 +83,7 @@ namespace server {
 			for (auto &message : peer.Grant.Take()) {
 				if (message.Priority == PresentationPriority::TransferEye)
 					engine::core::Metrics::Count("server.presentation.transfer-eye-received", 1);
-				if (diagnoseQueue && message.From.World == "server.world" &&
-					message.To.Channel == "portal-image-replies" && message.Correlation == 1) {
+				if (diagnoseQueue && FirstPortalReply(message)) {
 					const auto outgoing = peer.Stream.Outgoing();
 					ENGINE_WARN(
 						"portal presentation server reply taken world={} channel={} session={} "
