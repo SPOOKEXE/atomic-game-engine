@@ -2572,6 +2572,8 @@ TEST_CASE(
 	plane.Target = render::SceneTarget{1024, 512};
 	const size_t budget = 6 * 1024 * 1024;
 	render::SetTextureStreaming(plane.Fixture.Render, budget, 2 * 1024 * 1024, 32);
+	// The built-in sheets stream beside the street's.
+	const size_t builtins = render::TextureStreamingTotals(plane.Fixture.Render).Textures;
 	// A row of planes down the view, each with its own 512 texture.
 	std::vector<scene::DrawInstance> row;
 	for (int index = 0; index < 8; ++index) {
@@ -2628,7 +2630,7 @@ TEST_CASE(
 	travel(-60, 12);
 	CHECK(render::TextureStreaming(plane.Fixture.Render, core::Name("street.7")).Resident <= 1);
 	const auto totals = render::TextureStreamingTotals(plane.Fixture.Render);
-	CHECK(totals.Textures == 8);
+	CHECK(totals.Textures == builtins + row.size());
 	CHECK(totals.Budget == budget);
 	CHECK(totals.Peak <= budget);
 	CHECK(peak <= budget);

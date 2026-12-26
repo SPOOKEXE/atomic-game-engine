@@ -173,10 +173,28 @@ namespace engine::render {
 		// Registered as ordinary entries rather than as another special handle -
 		// `engine.Checker` is content that happens to be generated, and a part
 		// naming it takes the path every other texture takes.
-		for (uint8_t index = 0; index < assets::BUILTIN_TEXTURE_COUNT; index++) {
-			const auto builtin = static_cast<assets::BuiltinTexture>(index);
-			if (!Add(core::Name(assets::BuiltinName(builtin)), assets::MakeBuiltin(builtin))) {
-				ENGINE_ERROR("texture table: built-in {} was refused", assets::BuiltinName(builtin));
+		return AddBuiltins();
+	}
+
+	bool TextureTable::AddBuiltins() {
+		// Kept, since every table wants the same ones and some take a while to make.
+		static const auto sheets = [] {
+			std::array<assets::TextureData, assets::BUILTIN_TEXTURE_COUNT> made;
+			for (uint8_t index = 0; index < made.size(); index++)
+				made[index] = assets::MakeBuiltin(static_cast<assets::BuiltinTexture>(index));
+			return made;
+		}();
+		for (uint8_t index = 0; index < sheets.size(); index++) {
+			const std::string_view text = assets::BuiltinName(static_cast<assets::BuiltinTexture>(index));
+			const core::Name name(text);
+			// One that is here already is only added again to become a streamed one.
+			if (const auto held = Textures.find(TextureKey(name, {}));
+				held != Textures.end() &&
+				(held->second.Stream != nullptr ||
+				 std::max(sheets[index].Width, sheets[index].Height) <= StreamBaseSide))
+				continue;
+			if (!Add(name, sheets[index])) {
+				ENGINE_ERROR("texture table: built-in {} was refused", text);
 				return false;
 			}
 		}

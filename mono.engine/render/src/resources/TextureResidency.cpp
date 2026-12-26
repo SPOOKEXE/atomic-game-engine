@@ -31,6 +31,9 @@ namespace engine::render {
 		StreamBudget = budget;
 		StreamUploadPerFrame = uploadPerFrame;
 		StreamBaseSide = std::max(baseSide, 1u);
+		// The built-in sheets came with the table, before anybody could set a budget. One that
+		// is refused now stays whole.
+		if (budget > 0 && Device != nullptr) (void)AddBuiltins();
 		StreamPeak = HeldBytes();
 	}
 

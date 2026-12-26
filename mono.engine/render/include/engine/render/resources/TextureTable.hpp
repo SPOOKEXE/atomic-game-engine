@@ -171,7 +171,8 @@ namespace engine::render {
 		// always held, so they alone can pass it. A
 		// texture nobody asks for falls back to its base level. Levels blend in
 		// and out through `SamplerFor`. Zero turns it off for textures added
-		// afterwards.
+		// afterwards. The built-in sheets stream too, although they are here before
+		// any budget is.
 		void SetStreaming(size_t budget, size_t uploadPerFrame, uint32_t baseSide);
 
 		// The `uploadPerFrame` bytes while streaming is on, or zero for no limit.
@@ -729,6 +730,11 @@ namespace engine::render {
 			uint32_t firstLevel = 0,
 			uint32_t filledLevels = 1
 		);
+
+		// Registers `assets::BuiltinTexture`'s sheets, and once there is a budget
+		// makes those stream that are larger than its base side.
+		// @return `false` when the device refused one.
+		bool AddBuiltins();
 
 		// The body of `Add` and `AddBorrowed`; `base` is the base level's pixels,
 		// `layout` what is known about its channels and `filledLevels` as in `Upload`.

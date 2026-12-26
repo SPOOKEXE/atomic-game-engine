@@ -208,11 +208,33 @@ TEST_CASE(
 		table.Shutdown();
 	}
 
+	// A budget covers the built-in sheets, which are here before it is.
+	{
+		render::TextureTable table;
+		REQUIRE(table.Initialise(device));
+		const core::Name spray(assets::BuiltinName(assets::BuiltinTexture::Spray));
+		const size_t whole = table.Bytes(), count = table.Count();
+		CHECK_FALSE(table.StreamingState(spray).Streamed);
+		table.SetStreaming(64 * 1024 * 1024, 64 * 1024 * 1024, 64);
+		const auto state = table.StreamingState(spray);
+		CHECK(state.Streamed);
+		CHECK(state.Resident == state.Base);
+		CHECK(table.Bytes() < whole / 4);
+		CHECK(table.Count() == count);
+		// Something draws it without saying how large, as the spray of water does.
+		for (int frame = 0; frame < 8; ++frame) {
+			CHECK(table.Find(spray) != nullptr);
+			table.UpdateStreaming();
+		}
+		CHECK(table.StreamingState(spray).Resident == 0);
+		table.Shutdown();
+	}
+
 	// Six replacements commit together or not at all.
 	{
 		render::TextureTable defaults;
 		REQUIRE(defaults.Initialise(device));
-		const size_t capacity = defaults.Bytes() + 24;
+		const size_t capacity = defaults.Bytes() + 24, builtins = defaults.Count();
 		defaults.Shutdown();
 		render::TextureTable table;
 		REQUIRE(table.Initialise(device, true, capacity));
@@ -251,7 +273,7 @@ TEST_CASE(
 			CHECK(copied.Pixels == old.Pixels);
 		}
 		REQUIRE(table.AddBatch(batch, owner));
-		CHECK(table.Count() == 7);
+		CHECK(table.Count() == builtins + names.size());
 		CHECK(table.Bytes() == capacity);
 		for (size_t index = 0; index < names.size(); ++index) {
 			assets::TextureData copied;
