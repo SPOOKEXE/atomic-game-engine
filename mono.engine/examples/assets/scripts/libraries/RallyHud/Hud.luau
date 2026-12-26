@@ -1,32 +1,23 @@
 --!strict
--- What the driver of the Rally demo reads: the map with its compass in the bottom right corner, gear, speed and revs
--- beside it, and for the first seconds the keys, or the pad's buttons for who holds a pad.
+-- What the driver of the Rally demo reads: the map with its compass in the bottom right corner, the speedometer
+-- with gear and revs beside it, and for the first seconds the keys, or the pad's buttons for who holds a pad.
 
 local Minimap = require("./Minimap")
+local Speedometer = require("./Speedometer")
 local Types = require("../RallyShared/Types")
 
 local Hud = {}
 Hud.__index = Hud
 
 local ACCENT = Color3.fromRGB(239, 58, 44)
-local WHITE = Color3.new(1, 1, 1)
-local SOFT = Color3.fromRGB(212, 212, 216)
 local PLATE = Color3.new(0, 0, 0)
 local PLATE_CLEAR = 0.1
 
 -- Pixels at 1080 lines.
 local EDGE = 24
-local DIAL_WIDTH = 150
-local DIAL_HEIGHT = 91
-local PAD = 10
-local REVS_WIDTH = DIAL_WIDTH - 2 * PAD
-local REVS_HEIGHT = 9
-local DIGITS = 46
-local SPEED_WIDTH = 88
-local GAP = 24
--- The map leaves the verge free where the car slides, so out there it is smaller than its own size.
+local GAP = 14
+-- Map and dial leave the verge free where the car slides, so out there they are smaller than their own size.
 local OUTSIDE_SHARE = 0.8
-local MAP_WIDTH = OUTSIDE_SHARE * Minimap.Size
 local HINT_WIDTH = 382
 -- What is read as a line of text gets no smaller than this share of its size at 1080 lines.
 local LEAST_SCALE = 0.8
@@ -34,9 +25,6 @@ local LEAST_SCALE = 0.8
 -- that its letters fit into.
 local INSIDE_SHARE = 0.75
 local INSIDE_LEAST = 0.36
--- Share of the most revs where the bar turns red, and how long a new gear is marked.
-local RED_SHARE = 0.88
-local MARK_SECONDS = 0.14
 -- Seconds of driving after which the keys go, and seconds they take to go.
 local HINT_SECONDS = 7
 local HINT_FADE = 0.4
@@ -51,32 +39,6 @@ local function Line(gap: number, ...: string): string
 end
 local KEYS = Line(14, "W A S D=drive", "SPACE=drift", "R=restart", "C=camera")
 local BUTTONS = Line(3, "R2=drive", "L2=brake", "LS=steer", "RS=look", "A=drift", "Y=restart", "X=camera")
-
-local function Box(parent: Instance, name: string, position: UDim2, size: UDim2, colour: Color3, clear: number): Frame
-	local frame = Instance.new("Frame")
-	frame.Name = name
-	frame.BorderSizePixel = 0
-	frame.BackgroundColor3 = colour
-	frame.BackgroundTransparency = clear
-	frame.Position = position
-	frame.Size = size
-	frame.Parent = parent
-	return frame
-end
-
-local function Label(parent: Instance, name: string, size: number, bold: boolean, colour: Color3): TextLabel
-	local label = Instance.new("TextLabel")
-	label.Name = name
-	label.BackgroundTransparency = 1
-	label.Font = if bold then Enum.Font.Bold else Enum.Font.Regular
-	label.TextSize = size
-	label.TextColor3 = colour
-	label.BorderSizePixel = 0
-	label.OpenTypeFeatures = "tnum"
-	label.Text = ""
-	label.Parent = parent
-	return label
-end
 
 -- The engine's own chat has nobody to talk to here. Its window is turned off and not destroyed, because its script lives
 -- on and would call a dead box at "/". That key gives the keyboard to a box nobody sees too, so the box hands it back
@@ -107,18 +69,13 @@ end
 export type Hud = typeof(setmetatable(
 	{} :: {
 		Screen: ScreenGui,
-		CornerScale: UIScale,
-		MapScale: UIScale,
-		HintScale: UIScale,
-		Corner: Frame,
-		MapCorner: Frame,
 		Map: Minimap.Minimap,
-		Dial: Frame,
-		Gear: TextLabel,
-		GearScale: UIScale,
-		Speed: TextLabel,
-		Revs: Frame,
-		RevsRed: Frame,
+		MapCorner: Frame,
+		MapScale: UIScale,
+		Dial: Speedometer.Speedometer,
+		DialCorners: { Frame }, -- what moves on it, and what stands still
+		DialScales: { UIScale },
+		HintScale: UIScale,
 		Hint: TextLabel,
 		Pad: boolean, -- whose line the hint shows
 		Driven: { [boolean]: number }, -- seconds driven with the pad and with the keys: each has its line for the first of them
@@ -135,15 +92,20 @@ export type Hud = typeof(setmetatable(
 	Hud
 ))
 
--- A screen with a corner that grows from the bottom right.
-local function Screen(name: string, size: UDim2): (ScreenGui, Frame, UIScale)
+-- A screen with a square corner of the map's size that grows from the bottom right.
+local function Screen(name: string, order: number): (ScreenGui, Frame, UIScale)
 	local screen = Instance.new("ScreenGui")
 	screen.Name = name
 	screen.ResetOnSpawn = false
 	screen.ScreenInsets = Enum.ScreenInsets.DeviceSafeInsets
-	screen.DisplayOrder = 10
-	local corner = Box(screen, "Corner", UDim2.fromScale(1, 1), size, PLATE, 1)
+	screen.DisplayOrder = order
+	local corner = Instance.new("Frame")
+	corner.Name = "Corner"
+	corner.BackgroundTransparency = 1
+	corner.BorderSizePixel = 0
 	corner.AnchorPoint = Vector2.new(1, 1)
+	corner.Size = UDim2.fromOffset(Minimap.Size, Minimap.Size)
+	corner.Parent = screen
 	local scale = Instance.new("UIScale")
 	scale.Parent = corner
 	return screen, corner, scale
@@ -159,73 +121,39 @@ function Hud.new(parent: Instance): Hud
 	end
 	local home = if own ~= nil and not parent:IsA("StarterGui") then own else game:GetService("StarterGui")
 
-	-- The map turns in every frame, and the engine lays out a whole screen anew when one thing on it moves. So the map has
-	-- a screen of its own, and its `UIScale` holds its whole size.
-	local screen, corner, cornerScale = Screen("RallyHud", UDim2.fromOffset(MAP_WIDTH + GAP + DIAL_WIDTH, Minimap.Size))
-	local mapScreen, mapCorner, mapScale = Screen("RallyMap", UDim2.fromOffset(Minimap.Size, Minimap.Size))
+	-- The map and the needle turn in every frame, and the engine lays out a whole screen anew when one thing on it moves. So
+	-- each has a screen of its own, and its `UIScale` holds its whole size.
+	local screen, still, stillScale = Screen("RallyHud", 11)
+	local dialScreen, moving, movingScale = Screen("RallyDial", 10)
+	local mapScreen, mapCorner, mapScale = Screen("RallyMap", 10)
 	local map = Minimap.new(mapCorner, ACCENT)
-	local dial = Box(
-		corner,
-		"Dial",
-		UDim2.new(0, 0, 1, -DIAL_HEIGHT),
-		UDim2.fromOffset(DIAL_WIDTH, DIAL_HEIGHT),
-		PLATE,
-		PLATE_CLEAR
-	)
-	local gear = Label(dial, "Gear", DIGITS, true, WHITE)
-	gear.AnchorPoint = Vector2.new(0.5, 0.5)
-	gear.Position = UDim2.fromOffset(PAD + 14, 31)
-	gear.Size = UDim2.fromOffset(34, DIGITS)
-	local gearScale = Instance.new("UIScale")
-	gearScale.Parent = gear
+	local dial = Speedometer.new(moving, still, ACCENT)
 
-	local speed = Label(dial, "Speed", DIGITS, true, WHITE)
-	speed.TextXAlignment = Enum.TextXAlignment.Right
-	speed.Position = UDim2.fromOffset(DIAL_WIDTH - PAD - SPEED_WIDTH, 31 - DIGITS / 2)
-	speed.Size = UDim2.fromOffset(SPEED_WIDTH, DIGITS)
-	local unit = Label(dial, "Unit", 13, false, SOFT)
-	unit.Text = "km/h"
-	unit.TextXAlignment = Enum.TextXAlignment.Right
-	unit.Position = UDim2.fromOffset(DIAL_WIDTH - PAD - SPEED_WIDTH, 53)
-	unit.Size = UDim2.fromOffset(SPEED_WIDTH, 14)
-
-	local track = Box(
-		dial,
-		"Revs",
-		UDim2.fromOffset(PAD, DIAL_HEIGHT - PAD - REVS_HEIGHT),
-		UDim2.fromOffset(REVS_WIDTH, REVS_HEIGHT),
-		WHITE,
-		0.8
-	)
-	local limit = Box(track, "Limit", UDim2.fromScale(RED_SHARE, 0), UDim2.fromScale(1 - RED_SHARE, 1), ACCENT, 0.35)
-	local revs = Box(track, "Now", UDim2.fromScale(0, 0), UDim2.fromScale(0, 1), WHITE, 0)
-	local revsRed = Box(track, "NowRed", UDim2.fromScale(RED_SHARE, 0), UDim2.fromScale(0, 1), ACCENT, 0)
-	limit.ZIndex, revs.ZIndex, revsRed.ZIndex = 2, 3, 3
-
-	local hint = Label(screen, "Keys", 14, false, WHITE)
+	local hint = Instance.new("TextLabel")
+	hint.Name = "Keys"
+	hint.Font = Enum.Font.Regular
+	hint.TextSize = 14
+	hint.TextColor3 = Color3.new(1, 1, 1)
+	hint.BorderSizePixel = 0
 	hint.RichText = true
 	hint.Text = KEYS
 	hint.AnchorPoint = Vector2.new(0, 1)
 	hint.Size = UDim2.fromOffset(HINT_WIDTH, 28)
 	hint.BackgroundColor3 = PLATE
 	hint.BackgroundTransparency = PLATE_CLEAR
+	hint.Parent = screen
 	local hintScale = Instance.new("UIScale")
 	hintScale.Parent = hint
 
 	local self = setmetatable({
 		Screen = screen,
-		CornerScale = cornerScale,
-		MapScale = mapScale,
-		HintScale = hintScale,
-		Corner = corner,
-		MapCorner = mapCorner,
 		Map = map,
+		MapCorner = mapCorner,
+		MapScale = mapScale,
 		Dial = dial,
-		Gear = gear,
-		GearScale = gearScale,
-		Speed = speed,
-		Revs = revs,
-		RevsRed = revsRed,
+		DialCorners = { moving, still },
+		DialScales = { movingScale, stillScale },
+		HintScale = hintScale,
 		Hint = hint,
 		Pad = false,
 		Driven = { [true] = 0, [false] = 0 },
@@ -240,7 +168,7 @@ function Hud.new(parent: Instance): Hud
 		Resets = -1,
 	}, Hud)
 	self:Fit(false)
-	screen.Parent, mapScreen.Parent = home, home
+	screen.Parent, dialScreen.Parent, mapScreen.Parent = home, home, home
 	return self
 end
 
@@ -263,15 +191,19 @@ function Hud.Fit(self: Hud, inside: boolean)
 		return
 	end
 	self.Scale, self.Pixels, self.Inside = scale, pixels, inside
-	self.CornerScale.Scale = scale
-	local share = if inside then 1 else OUTSIDE_SHARE
-	self.MapScale.Scale = scale * share
-	self.Map:Fit(scale * share * pixels)
+	local whole = scale * (if inside then 1 else OUTSIDE_SHARE)
+	self.MapScale.Scale = whole
+	self.Map:Fit(whole * pixels)
 	local edge = math.round(EDGE * scale)
-	self.Corner.Position = UDim2.new(1, -edge, 1, -edge)
-	self.MapCorner.Position = self.Corner.Position
-	-- The car's own display shows gear and speed in there.
-	self.Dial.Visible = not inside
+	self.MapCorner.Position = UDim2.new(1, -edge, 1, -edge)
+	self.Dial:Fit(whole * pixels)
+	local beside = edge + math.round(Minimap.Size * whole + GAP * scale)
+	for index, corner in self.DialCorners do
+		self.DialScales[index].Scale = whole
+		corner.Position = UDim2.new(1, -beside, 1, -edge)
+		-- The car's own display shows gear and speed in there.
+		corner.Visible = not inside
+	end
 	-- The keys stand in the other corner, clear of the car. In the cockpit the driver's arm comes in there, so they go up to
 	-- the roof's pillar.
 	local words = math.max(even, LEAST_SCALE)
@@ -294,24 +226,17 @@ function Hud.Step(self: Hud, state: Types.CarState, dt: number)
 	-- rates that 60 does not divide.
 	self.Since -= self.Tick
 	self.Map:Step(state, dt)
+	if self.Inside then
+		-- Nobody sees it. When it comes back it stands at the speed of then, as after a restart.
+		self.Dial.Resets = -1
+	else
+		self.Dial:Step(state, dt)
+	end
 	if not self.Drawing then
 		self.Map:Draw(state.Frame)
-	end
-
-	if not self.Inside then
-		local gear = if state.Gear < 0 then "R" elseif state.Gear == 0 then "N" else tostring(state.Gear)
-		if self.Gear.Text ~= gear then
-			self.Gear.Text = gear
+		if not self.Inside then
+			self.Dial:Draw(1)
 		end
-		local mark = math.clamp(1 - state.SinceShift / MARK_SECONDS, 0, 1)
-		self.GearScale.Scale = 1 + 0.28 * mark * mark
-		local speed = tostring(math.round(math.abs(state.Speed) * 3.6))
-		if self.Speed.Text ~= speed then
-			self.Speed.Text = speed
-		end
-		local share = math.clamp(state.Rpm / math.max(state.MaxRpm, 1), 0, 1)
-		self.Revs.Size = UDim2.fromScale(math.min(share, RED_SHARE), 1)
-		self.RevsRed.Size = UDim2.fromScale(math.max(share - RED_SHARE, 0), 1)
 	end
 
 	local pad = state.Pad == true
@@ -331,12 +256,16 @@ function Hud.Step(self: Hud, state: Types.CarState, dt: number)
 	end
 end
 
--- Once a frame, if the caller has frames between ticks. The engine draws the car between its last two ticks, and the map
--- turns with what is drawn: at more frames than ticks it would go in steps otherwise.
+-- Once a frame, if the caller has frames between ticks. The engine draws the car between its last two ticks, and map
+-- and needle turn with what is drawn: at more frames than ticks they would go in steps otherwise.
 function Hud.Draw(self: Hud, _state: Types.CarState, dt: number)
 	self.Drawing = true
 	self.Since = math.clamp(self.Since + dt, 0, self.Tick)
-	self.Map:Draw(self.From:Lerp(self.To, self.Since / self.Tick))
+	local share = self.Since / self.Tick
+	self.Map:Draw(self.From:Lerp(self.To, share))
+	if not self.Inside then
+		self.Dial:Draw(share)
+	end
 end
 
 return Hud
