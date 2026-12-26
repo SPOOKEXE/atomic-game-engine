@@ -271,7 +271,7 @@ namespace engine::render {
 				if (row == Own.LadderRows.end()) continue;
 				const Ladder &ladder = Own.Ladders[row->second];
 				const float shade = scene::FoliageShadeOf(field.Species[kind].CrownShade);
-				if (ladder.Count != 0 && shade > 0.0f) crowns[kind] = {&CrownOf(state, view, ladder), shade};
+				if (ladder.Count != 0 && shade > 0.0f) crowns[kind] = {&ladder.Crown, shade};
 			}
 			for (size_t batch = 0; batch < field.Batches.size(); ++batch) {
 				const auto [crown, shade] = crowns[field.SpeciesOf[batch]];

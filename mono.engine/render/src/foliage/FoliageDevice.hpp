@@ -446,6 +446,8 @@ namespace engine::render {
 			// The world that asked, for its textures.
 			core::Name ContentOwner;
 			FoliageSpeciesRow Row;
+			// Of its finest mesh, where its species has a shade.
+			FoliageCrown Crown;
 			scene::FoliageSpecies Look;
 			// Where the nearest drawn plant is, for texture detail.
 			float Nearest = 0.0f;
@@ -550,9 +552,9 @@ namespace engine::render {
 		void DropField(const Held &held);
 		bool Allocate(uint32_t count, uint32_t &first);
 		void Free(uint32_t first, uint32_t count);
-		glm::vec2 SwayOf(const MeshTable &meshes, const MeshEntry &mesh);
 		bool LiesFlat(const MeshTable &meshes, const MeshEntry &mesh);
-		const FoliageCrown &CrownOf(RendererAccess::Impl &state, const View &view, const Ladder &ladder);
+		// Completes the ladders `LadderOf` made, before anything is gathered with them.
+		void ReadPlants(RendererAccess::Impl &state, const View &view, Tables &tables);
 		uint32_t LadderOf(
 			RendererAccess::Impl &state,
 			const View &view,
@@ -677,7 +679,7 @@ namespace engine::render {
 		std::unordered_map<uint64_t, bool> Flats;
 		// By mesh revision and what `Solid` held for it.
 		std::unordered_map<uint64_t, FoliageCrown> Crowns;
-		// `CrownOf`'s own: the share of each run that is not a hole.
+		// `ReadPlants`'s own: the share of each run that is not a hole.
 		std::vector<float> Solid;
 		bool Full = false;
 

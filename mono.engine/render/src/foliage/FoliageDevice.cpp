@@ -8,6 +8,7 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/View.hpp>
 #include <engine/scene/foliage/FoliageShade.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
@@ -25,7 +26,6 @@
 #include <iterator>
 #include <limits>
 #include <optional>
-#include <unordered_set>
 #include <utility>
 
 namespace engine::render {
@@ -480,21 +480,20 @@ namespace engine::render {
 
 	// --- One frame ------------------------------------------------------------
 
-	// The furthest any vertex of a mesh leans and shakes by its own channel, or
-	// below zero for a mesh without one. Read once for each version of a mesh.
-	glm::vec2 FoliageDevice::SwayOf(const MeshTable &meshes, const MeshEntry &mesh) {
-		constexpr uint8_t CHANNEL = 1u << 1;
-		if ((mesh.AttributeMask & CHANNEL) == 0) return glm::vec2(-1.0f);
-		// Meshes that stream leave their versions behind.
-		if (Sways.size() >= 4096) Sways.clear();
-		const auto [found, made] = Sways.try_emplace(mesh.Revision, 0.0f, 0.0f);
-		if (!made) return found->second;
-		const std::span<const float> values = meshes.AttributeValuesOf(mesh);
-		for (size_t record = 0; record + 16 <= values.size(); record += 16) {
-			const glm::vec2 sway(std::abs(values[record + 4]), std::abs(values[record + 5]));
-			if (std::isfinite(sway.x) && std::isfinite(sway.y)) found->second = glm::max(found->second, sway);
+	namespace {
+		// The furthest any vertex of a mesh leans and shakes by its own channel, or
+		// below zero for a mesh without one.
+		glm::vec2 SwayOf(const MeshTable &meshes, const MeshEntry &mesh) {
+			constexpr uint8_t CHANNEL = 1u << 1;
+			if ((mesh.AttributeMask & CHANNEL) == 0) return glm::vec2(-1.0f);
+			glm::vec2 furthest(0.0f);
+			const std::span<const float> values = meshes.AttributeValuesOf(mesh);
+			for (size_t record = 0; record + 16 <= values.size(); record += 16) {
+				const glm::vec2 sway(std::abs(values[record + 4]), std::abs(values[record + 5]));
+				if (std::isfinite(sway.x) && std::isfinite(sway.y)) furthest = glm::max(furthest, sway);
+			}
+			return furthest;
 		}
-		return found->second;
 	}
 
 	bool FoliageLiesFlat(std::span<const assets::MeshVertex> vertices, std::span<const uint32_t> indices) {
@@ -539,10 +538,16 @@ namespace engine::render {
 	FoliageCrown FoliageCrownOf(const GeometryMesh &mesh, std::span<const float> solid) {
 		FoliageCrown crown;
 		// A leaf with a front and a back is one leaf.
-		std::unordered_set<uint64_t> seen;
+		std::vector<uint64_t> seen(std::bit_ceil(mesh.Indices.size() / 3 * 2 + 1), 0);
 		std::vector<uint32_t> once;
-		seen.reserve(mesh.Indices.size() / 3);
 		once.reserve(mesh.Indices.size() / 3);
+		const auto first = [&](uint64_t key) {
+			key += key == 0;
+			size_t at = key & (seen.size() - 1);
+			while (seen[at] != 0 && seen[at] != key)
+				at = (at + 1) & (seen.size() - 1);
+			return std::exchange(seen[at], key) == 0;
+		};
 		const auto stands = [&](uint32_t vertex) {
 			// Nought and minus nought are one place.
 			const glm::vec3 at = mesh.Positions[vertex] + 0.0f;
@@ -555,7 +560,7 @@ namespace engine::render {
 		glm::dvec3 sum(0.0), squares(0.0);
 		for (size_t triangle = 0; triangle < mesh.Indices.size() / 3; ++triangle) {
 			const uint32_t *const corners = &mesh.Indices[triangle * 3];
-			if (!seen.insert(stands(corners[0]) + stands(corners[1]) + stands(corners[2])).second) continue;
+			if (!first(stands(corners[0]) + stands(corners[1]) + stands(corners[2]))) continue;
 			const glm::vec3 a = mesh.Positions[corners[0]], b = mesh.Positions[corners[1]],
 							c = mesh.Positions[corners[2]];
 			const size_t run = mesh.Runs.empty() ? 0 : mesh.Runs[triangle];
@@ -578,44 +583,87 @@ namespace engine::render {
 		return crown;
 	}
 
-	// Read once for each version of the mesh and what its textures hold on average. A texture
-	// that arrives in finer and finer versions keeps its average, and so the crown.
-	const FoliageCrown &
-	FoliageDevice::CrownOf(RendererAccess::Impl &state, const View &view, const Ladder &ladder) {
-		const MeshEntry &mesh = *ladder.Meshes[0];
-		const float cutoff = ladder.Look.AlphaCutoff;
-		// Holes are where a texture says so, and a run without one has none.
-		const auto textured = [&](const auto &each) {
-			for (size_t run = 0; cutoff > 0.0f && run < std::min(mesh.Runs.size(), mesh.Textures.size());
-				 ++run)
-				if (const core::Name &name = mesh.Textures[run]; name.IsValid())
-					each(
-						run,
-						name,
-						state.TextureContentOwnerWithFallback(name, ladder.ContentOwner, view.WorldName, {})
-					);
+	// What the ladders of `tables` need to know of their finest meshes, read once for each version
+	// of a mesh and what its textures hold on average. A texture that arrives in finer and finer
+	// versions keeps its average, and so the crown.
+	void FoliageDevice::ReadPlants(RendererAccess::Impl &state, const View &view, Tables &tables) {
+		struct Reading {
+			const MeshEntry *Mesh = nullptr;
+			// One of the two is what is asked for. The share of each run that is not a hole is
+			// the crown's.
+			glm::vec2 *Sway = nullptr;
+			FoliageCrown *Crown = nullptr;
+			std::vector<float> Solid;
 		};
-		Solid.assign(std::max<size_t>(mesh.Runs.size(), 1), 1.0f);
-		textured([&](size_t run, const core::Name &name, core::Name owner) {
-			// Half, where the host has not kept the pixels.
-			const std::optional<glm::vec4> mean = state.Textures.MeanOf(name, owner);
-			// In steps, as the average of a coarser version is a little off.
-			Solid[run] = std::round(std::clamp(mean ? mean->a : 0.5f, 0.0f, 1.0f) * 64.0f) / 64.0f;
-		});
-		uint64_t key = mesh.Revision;
-		for (const float share : Solid)
-			key = scene::MixSignature(key, std::bit_cast<uint32_t>(share));
 		// Meshes that stream leave their versions behind.
+		if (Sways.size() >= 4096) Sways.clear();
 		if (Crowns.size() >= 4096) Crowns.clear();
-		const auto [found, made] = Crowns.try_emplace(key);
-		FoliageCrown &crown = found->second;
-		if (!made) return crown;
-		ENGINE_PROFILE_CAT("foliage crown", core::ProfileCategory::Render);
-		GeometryMesh read;
-		if (!ReadMesh(state.Meshes, mesh, read)) return crown;
-		NarrowSprays(state.Meshes, mesh, read);
-		crown = FoliageCrownOf(read, Solid);
-		return crown;
+		std::vector<Reading> due;
+		std::vector<std::pair<const glm::vec2 *, const FoliageCrown *>> known(tables.Ladders.size());
+		for (size_t index = 0; index < known.size(); ++index) {
+			const Ladder &ladder = tables.Ladders[index];
+			if (ladder.Count == 0) continue;
+			const MeshEntry &mesh = *ladder.Meshes[0];
+			const auto [sway, swayMade] = Sways.try_emplace(mesh.Revision, -1.0f, -1.0f);
+			if (swayMade) due.push_back({&mesh, &sway->second});
+			known[index].first = &sway->second;
+			if (scene::FoliageShadeOf(ladder.Look.CrownShade) <= 0.0f) continue;
+			Solid.assign(std::max<size_t>(mesh.Runs.size(), 1), 1.0f);
+			// Holes are where a texture says so, and a run without one has none.
+			for (size_t run = 0;
+				 ladder.Look.AlphaCutoff > 0.0f && run < std::min(mesh.Runs.size(), mesh.Textures.size());
+				 ++run) {
+				const core::Name &name = mesh.Textures[run];
+				if (!name.IsValid()) continue;
+				// Half, where the host has not kept the pixels.
+				const std::optional<glm::vec4> mean = state.Textures.MeanOf(
+					name, state.TextureContentOwnerWithFallback(name, ladder.ContentOwner, view.WorldName, {})
+				);
+				// In steps, as the average of a coarser version is a little off.
+				Solid[run] = std::round(std::clamp(mean ? mean->a : 0.5f, 0.0f, 1.0f) * 64.0f) / 64.0f;
+			}
+			uint64_t key = mesh.Revision;
+			for (const float share : Solid)
+				key = scene::MixSignature(key, std::bit_cast<uint32_t>(share));
+			const auto [crown, crownMade] = Crowns.try_emplace(key);
+			if (crownMade) due.push_back({&mesh, nullptr, &crown->second, Solid});
+			known[index].second = &crown->second;
+		}
+		if (!due.empty()) {
+			ENGINE_PROFILE_CAT("foliage plants read", core::ProfileCategory::Render);
+			// A field brings all its species in one frame.
+			parallel::Jobs::For(
+				due.size(),
+				1,
+				[&](size_t first, size_t last) {
+					for (size_t index = first; index < last; ++index) {
+						const Reading &reading = due[index];
+						if (reading.Sway != nullptr) {
+							*reading.Sway = SwayOf(state.Meshes, *reading.Mesh);
+							continue;
+						}
+						GeometryMesh mesh;
+						if (!ReadMesh(state.Meshes, *reading.Mesh, mesh)) continue;
+						NarrowSprays(state.Meshes, *reading.Mesh, mesh);
+						*reading.Crown = FoliageCrownOf(mesh, reading.Solid);
+					}
+				},
+				2
+			);
+		}
+		for (size_t index = 0; index < known.size(); ++index) {
+			Ladder &ladder = tables.Ladders[index];
+			FoliageSpeciesRow &row = ladder.Row;
+			const auto [sway, crown] = known[index];
+			// A mesh that brings its own sway says itself how far it goes, and the cull allows
+			// for it.
+			if (sway != nullptr && sway->x >= 0.0f) row.Wind.x = sway->x, row.Wind.y = sway->y;
+			if (crown == nullptr) continue;
+			ladder.Crown = *crown;
+			row.Crown =
+				glm::vec4(crown->Centre, crown->Density * scene::FoliageShadeOf(ladder.Look.CrownShade));
+			row.Shrink = glm::vec4(1.0f / crown->Half, row.Shrink.w);
+		}
 	}
 
 	// The levels a species has on the device now. A level still on its way leaves
@@ -718,22 +766,10 @@ namespace engine::render {
 			species.CullDistance > 0.0f ? species.CullDistance : FOLIAGE_NEVER,
 			FOLIAGE_FADE_SHARE
 		};
-		// A mesh that brings its own sway says itself how far it goes, and the cull
-		// allows for it.
-		const glm::vec2 own = SwayOf(state.Meshes, *ladder.Meshes[0]);
 		row.Wind =
-			own.x >= 0.0f
-				? glm::vec4(own, 0.0f, 0.0f)
-				: glm::vec4(
-					  std::max(species.WindStrength, 0.0f), std::max(species.WindFlutter, 0.0f), 0.0f, 0.0f
-				  );
+			glm::vec4(std::max(species.WindStrength, 0.0f), std::max(species.WindFlutter, 0.0f), 0.0f, 0.0f);
 		row.Wind.z = std::clamp(species.BendStrength, 0.0f, 1.0f);
 		row.Wind.w = row.Wind.z * FOLIAGE_TREAD_LEAN * glm::length(centre);
-		if (const float shade = scene::FoliageShadeOf(species.CrownShade); shade > 0.0f) {
-			const FoliageCrown &crown = CrownOf(state, view, ladder);
-			row.Crown = glm::vec4(crown.Centre, crown.Density * shade);
-			row.Shrink = glm::vec4(1.0f / crown.Half, 0.0f);
-		}
 		// The sun's maps are too coarse for the leaves of low plants, and most cast no shadow at
 		// all. The openness in their vertices stands in for it. An impostor knows nothing of
 		// that, so it is gone where one would begin, whether its picture is ready or not.
@@ -1253,12 +1289,12 @@ namespace engine::render {
 		if (Last.WideFiled) return;
 		Wide.Clear(looks.size());
 		// In the view's own order, which walking about does not change.
-		for (size_t at = 0; at < holds.size(); ++at) {
-			const FoliageFieldView &field = view.Foliage[at];
+		for (const FoliageFieldView &field : view.Foliage)
 			for (size_t kind = 0; kind < field.Species.size(); ++kind)
 				(void)LadderOf(state, view, field.Species[kind], field.SpeciesKeys[kind], Wide);
-			Gather(field, *holds[at], looks, Wide);
-		}
+		ReadPlants(state, view, Wide);
+		for (size_t at = 0; at < holds.size(); ++at)
+			Gather(view.Foliage[at], *holds[at], looks, Wide);
 		Wide.FiledFrom = from;
 
 		// Another field coming or going moves the buckets of the rest, which does not show.
@@ -1547,14 +1583,22 @@ namespace engine::render {
 		});
 		// As the view has them.
 		std::vector<const Held *> holds(view.Foliage.size());
-		for (const FoliageFieldView *field : order) {
-			for (size_t kind = 0; kind < field->Species.size(); ++kind)
-				(void)LadderOf(state, view, field->Species[kind], field->SpeciesKeys[kind], Own);
-			holds[size_t(field - view.Foliage.data())] = &Hold(*field, world, name);
+		{
+			ENGINE_PROFILE_CAT("foliage species", core::ProfileCategory::Render);
+			for (const FoliageFieldView *field : order)
+				for (size_t kind = 0; kind < field->Species.size(); ++kind)
+					(void)LadderOf(state, view, field->Species[kind], field->SpeciesKeys[kind], Own);
+			ReadPlants(state, view, Own);
+		}
+		{
+			ENGINE_PROFILE_CAT("foliage fields", core::ProfileCategory::Render);
+			for (const FoliageFieldView *field : order)
+				holds[size_t(field - view.Foliage.data())] = &Hold(*field, world, name);
 		}
 
 		// The plants that are due, and room for them.
 		if (!Arriving.empty()) {
+			ENGINE_PROFILE_CAT("foliage arrivals", core::ProfileCategory::Render);
 			const uint64_t bytes = uint64_t(ArenaPlants) * scene::FOLIAGE_INSTANCE_BYTES;
 			if (Arena.Bytes < bytes) {
 				const Buffer old = std::exchange(Arena, Buffer{});
@@ -1601,9 +1645,15 @@ namespace engine::render {
 		std::array<FoliageLook, size_t(FoliageEye::Count)> own = frame.Looks, wide = frame.Looks;
 		for (size_t index = 0; index < own.size(); ++index)
 			(&TablesOf(FoliageEye(index)) == &Own ? wide : own)[index].Used = false;
-		for (const FoliageFieldView *field : order)
-			Gather(*field, *holds[size_t(field - view.Foliage.data())], own, Own);
-		GatherWide(state, view, holds, wide);
+		{
+			ENGINE_PROFILE_CAT("foliage gather", core::ProfileCategory::Render);
+			for (const FoliageFieldView *field : order)
+				Gather(*field, *holds[size_t(field - view.Foliage.data())], own, Own);
+		}
+		{
+			ENGINE_PROFILE_CAT("foliage gather wide", core::ProfileCategory::Render);
+			GatherWide(state, view, holds, wide);
+		}
 		Last.Fields = uint32_t(order.size());
 		Last.Batches = uint32_t(Own.BatchRows.size());
 		Last.ResidentPlants = ArenaPlants;
@@ -1614,6 +1664,7 @@ namespace engine::render {
 			WantImpostors(state, view, Wide);
 			WantImpostors(state, view, Own);
 		}
+		ENGINE_PROFILE_CAT("foliage tables", core::ProfileCategory::Render);
 		(void)Finish(state, command, view, own, Own);
 		(void)Finish(state, command, view, wide, Wide);
 		for (size_t index = 0; index < frame.Looks.size(); ++index) {
@@ -1633,13 +1684,17 @@ namespace engine::render {
 		Inner.Clear(looks.size());
 		if (looks.empty() || view.Foliage.empty() || !Ready || Picture == nullptr) return;
 		const auto [world, name] = FoliageWorldOf(view);
+		std::vector<std::pair<const FoliageFieldView *, const Held *>> shown;
 		for (const FoliageFieldView &field : view.Foliage) {
 			const auto held = Fields.find(FoliageFieldKey(world, name, field.Source));
 			if (held == Fields.end() || held->second.Revision != field.Revision) continue;
 			for (size_t kind = 0; kind < field.Species.size(); ++kind)
 				(void)LadderOf(state, view, field.Species[kind], field.SpeciesKeys[kind], Inner);
-			Gather(field, held->second, looks, Inner);
+			shown.emplace_back(&field, &held->second);
 		}
+		ReadPlants(state, view, Inner);
+		for (const auto &[field, held] : shown)
+			Gather(*field, *held, looks, Inner);
 		if (Impostors) WantImpostors(state, view, Inner);
 		(void)Finish(state, command, view, looks, Inner);
 		for (size_t index = 0; index < looks.size(); ++index) {
@@ -1798,6 +1853,7 @@ namespace engine::render {
 				state.LoadShader("foliage-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
 			SDL_GPUShader *const fragment =
 				state.LoadShader("foliage-velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1);
+			std::vector<TargetPipelines::Wanted> wanted;
 			if (vertex != nullptr && fragment != nullptr) {
 				SDL_GPUColorTargetDescription colour{};
 				colour.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
@@ -1807,7 +1863,7 @@ namespace engine::render {
 				info.target_info.color_target_descriptions = &colour;
 				info.target_info.num_color_targets = 1;
 				info.target_info.depth_stencil_format = state.DepthFormat;
-				Motion = state.Graphics.Create(info, formats);
+				wanted.emplace_back(Motion, info, formats);
 			}
 			SDL_GPUShader *const farVertex =
 				state.LoadShader("foliage-impostor-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 3, 5);
@@ -1822,8 +1878,11 @@ namespace engine::render {
 				info.target_info.color_target_descriptions = &colour;
 				info.target_info.num_color_targets = 1;
 				info.target_info.depth_stencil_format = state.DepthFormat;
-				ImpostorMotion = state.Graphics.Create(info, formats);
+				wanted.emplace_back(ImpostorMotion, info, formats);
 			}
+			(void)state.Graphics.CreateAll(
+				std::move(wanted), state.Binary.Form == resources::ShaderForm::Msl
+			);
 			if (Motion == nullptr || ImpostorMotion == nullptr)
 				ENGINE_WARN("foliage: no motion vectors: {}", SDL_GetError());
 			for (SDL_GPUShader *const shader : {vertex, fragment, farVertex, farFragment})
