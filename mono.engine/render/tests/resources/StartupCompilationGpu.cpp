@@ -3,9 +3,11 @@
 
 #include "../RenderFixture.hpp"
 
+#include <engine/parallel/Jobs.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <thread>
 
@@ -66,6 +68,17 @@ TEST_CASE(
 	"native startup reports owner-thread progress and cancellation leaves the renderer retryable",
 	"[render][gpu][startup][.]"
 ) {
+	// One by one between the owner's callbacks, then side by side behind them.
+	const bool workers = GENERATE(false, true);
+	CAPTURE(workers);
+	struct Pool {
+		explicit Pool(bool wanted) {
+			if (wanted) engine::parallel::Jobs::Start(4);
+		}
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+		}
+	} pool(workers);
 	engine::render::test::FixtureDevice fixture;
 	REQUIRE(fixture.VideoReady);
 	ProgressObservation observed;

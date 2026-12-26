@@ -3,17 +3,23 @@
 // Startup-only mailbox. Native compilation runs as one joined task while the
 // window owner pumps events. No renderer state is inspected before that join.
 // With no workers it runs on the owner, which pumps between operations.
+//
+// The work itself builds its pipelines on several threads, each of which calls
+// `Start` and `Finish`.
 
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Tasks.hpp>
 #include <engine/render/Renderer.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <exception>
 #include <functional>
 #include <mutex>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace engine::render {
 	struct StartupCompilationCancelled {};
@@ -25,29 +31,36 @@ namespace engine::render {
 			Total = total;
 		}
 
-		void BeginGroup() {
-			std::lock_guard lock(Mutex);
-			if (Cancelled) throw StartupCompilationCancelled{};
-			if (GroupOpen) ++Completed;
-			GroupOpen = true;
-		}
-
+		// Names what the calling thread does next, outside the planned count.
+		//
+		// Throws `StartupCompilationCancelled` when the owner has given up.
 		void Operation(std::string_view name) {
 			std::unique_lock lock(Mutex);
 			if (Cancelled) throw StartupCompilationCancelled{};
 			Name = name;
-			if (Pump == nullptr) return;
-			lock.unlock();
-			if (Report(*Pump)) return;
-			Cancelled = true;
-			throw StartupCompilationCancelled{};
+			PumpOwner(lock);
 		}
 
-		void Complete() {
-			std::lock_guard lock(Mutex);
+		// Begins one of the planned pieces, on any thread, and throws as above. The
+		// piece begun first of those still going is the one reported, because the rest
+		// wait for it.
+		//
+		// @param name A literal: it is kept until `Finish`.
+		void Start(std::string_view name) {
+			std::unique_lock lock(Mutex);
 			if (Cancelled) throw StartupCompilationCancelled{};
-			if (GroupOpen) ++Completed;
-			GroupOpen = false;
+			Going.push_back(name);
+			Name = Going.front();
+			PumpOwner(lock);
+		}
+
+		void Finish(std::string_view name) {
+			std::lock_guard lock(Mutex);
+			if (const auto found = std::find(Going.begin(), Going.end(), name); found != Going.end())
+				Going.erase(found);
+			if (!Going.empty()) Name = Going.front();
+			// A cancelled start never reports that it got to the end.
+			if (!Cancelled) ++Completed;
 		}
 
 		// Work exceptions cross only after joining. A callback exception also
@@ -90,7 +103,11 @@ namespace engine::render {
 					}
 				}
 				lock.lock();
-				if (!accepted) Cancelled = true;
+				if (!accepted && !Cancelled) {
+					Cancelled = true;
+					// What finished while the owner was answering does not count.
+					Completed = Reported;
+				}
 				if (done) break;
 				Changed.wait_for(lock, std::chrono::milliseconds(16), [&] { return Done; });
 			}
@@ -101,11 +118,21 @@ namespace engine::render {
 		}
 
 	  private:
+		// Lets the owner pump when the work runs on its own thread.
+		void PumpOwner(std::unique_lock<std::mutex> &lock) {
+			if (Pump == nullptr) return;
+			lock.unlock();
+			if (Report(*Pump)) return;
+			Cancelled = true;
+			throw StartupCompilationCancelled{};
+		}
+
 		bool Report(const StartupProgressCallback &callback) {
 			std::unique_lock lock(Mutex);
 			const size_t completed = Completed;
 			const size_t total = Total;
 			const std::string name = Name;
+			Reported = completed;
 			lock.unlock();
 			return callback({completed, total, name});
 		}
@@ -129,8 +156,11 @@ namespace engine::render {
 		std::condition_variable Changed;
 		size_t Completed = 0;
 		size_t Total = 0;
+		// The count the last callback was given.
+		size_t Reported = 0;
 		std::string Name;
-		bool GroupOpen = false;
+		// The pieces begun and not finished, oldest first.
+		std::vector<std::string_view> Going;
 		bool Cancelled = false;
 		bool Done = false;
 	};

@@ -55,6 +55,9 @@ The renderer runs a world's compiled pipeline document through
 - The shaders one frame brings are built in one batch, `ShaderBuild::RunAll`.
   Describe first, install after: a pipeline made on its own in between is one more
   driver compile the frame waits for. `AddTwins` is part of describing.
+- `CreatePipelines` asks `StartupPipelines` for what every start needs, the slowest
+  first, and it builds them in one batch. A program starts the job pool before
+  `Renderer::Initialise`, or they are built one by one.
 - A node that paints over an image another node finished asks `OverpaintIdle`.
   An idle one records nothing and does not count as drawing.
 

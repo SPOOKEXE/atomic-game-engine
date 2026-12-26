@@ -7,14 +7,15 @@
 #include <string_view>
 
 namespace engine::render {
-	// Completed shader compilation groups and the current native shader or pipeline.
-	// Groups include their graphics variants. Total zero denotes device setup.
+	// Finished pipelines and the shader or pipeline being compiled. Total zero
+	// denotes device setup and reading the shaders.
 	struct StartupProgress {
-		// Groups whose native compilation work has finished.
+		// Pipelines built, or refused by the device.
 		size_t Completed = 0;
-		// Planned groups, fixed once device capabilities are known.
+		// Planned pipelines, fixed once it is not zero.
 		size_t Total = 0;
-		// Current native operation. Valid only for the callback invocation.
+		// Current native operation, or of several at once the one begun first. Valid
+		// only for the callback invocation.
 		std::string_view ShaderName;
 	};
 

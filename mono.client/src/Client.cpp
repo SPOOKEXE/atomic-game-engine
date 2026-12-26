@@ -502,6 +502,14 @@ namespace client {
 			}
 		}
 
+		// Before the renderer, whose pipelines the pool builds side by side.
+		//
+		// **The configured count wins, and zero means work it out.** A machine
+		// running a client beside something else is the case that wants to say
+		// so, and `WorkersPerHost(1)` cannot know about the something else.
+		const unsigned configured = engine::parallel::ConfiguredWorkers();
+		engine::parallel::Jobs::Start(configured != 0 ? configured : engine::parallel::WorkersPerHost(1));
+
 		// Null when headless, which is what puts the renderer in that mode - the
 		// same call the editor makes, for the same reason.
 		if (Settings.TextureBudgetBytes != 0) {
@@ -589,12 +597,6 @@ namespace client {
 				"presentation: {}", Window != nullptr && !Settings.Uncapped ? "display paced" : "no FPS cap"
 			);
 		}
-
-		// **The configured count wins, and zero means work it out.** A machine
-		// running a client beside something else is the case that wants to say
-		// so, and `WorkersPerHost(1)` cannot know about the something else.
-		const unsigned configured = engine::parallel::ConfiguredWorkers();
-		engine::parallel::Jobs::Start(configured != 0 ? configured : engine::parallel::WorkersPerHost(1));
 
 		ENGINE_INFO("simulation at {:.0f} Hz, rendering unlocked from it", Settings.TickRate);
 

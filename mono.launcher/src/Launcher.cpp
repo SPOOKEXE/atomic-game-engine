@@ -1,6 +1,9 @@
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Process.hpp>
+#include <engine/parallel/Settings.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <SDL3/SDL.h>
@@ -114,7 +117,14 @@ namespace launcher {
 
 		// One frame in flight. A launcher draws a form; queueing ahead of the
 		// GPU buys nothing and costs a frame of latency on every click.
-		if (!Renderer.Initialise(Window, 1)) {
+		//
+		// The workers build the renderer's pipelines side by side, which a first
+		// launch would otherwise wait 6 s for. A form has no use for them after.
+		const unsigned configured = engine::parallel::ConfiguredWorkers();
+		engine::parallel::Jobs::Start(configured != 0 ? configured : engine::parallel::WorkersPerHost(1));
+		const bool drawable = Renderer.Initialise(Window, 1);
+		engine::parallel::Jobs::Stop();
+		if (!drawable) {
 			return false;
 		}
 

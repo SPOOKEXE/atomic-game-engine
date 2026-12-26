@@ -864,6 +864,12 @@ namespace studio {
 			}
 		}
 
+		// Before the renderer, whose pipelines the pool builds side by side. The
+		// configured count wins, and zero means work it out - see
+		// `parallel::ConfiguredWorkers`.
+		const unsigned configured = engine::parallel::ConfiguredWorkers();
+		engine::parallel::Jobs::Start(configured != 0 ? configured : engine::parallel::WorkersPerHost(1));
+
 		// Null when headless, which is what puts the renderer in that mode.
 		// Plugin dock widgets paint CanvasGroups through Dear ImGui's CPU target.
 		// Retaining source pixels gives that bounded path image samples without a
@@ -989,11 +995,6 @@ namespace studio {
 		// in the panel rather than only in a terminal nobody opened.
 		Sink = std::make_shared<PanelSink>();
 		engine::core::Log::Logger().sinks().push_back(Sink);
-
-		// The configured count wins, and zero means work it out - see
-		// `parallel::ConfiguredWorkers`.
-		const unsigned configured = engine::parallel::ConfiguredWorkers();
-		engine::parallel::Jobs::Start(configured != 0 ? configured : engine::parallel::WorkersPerHost(1));
 
 		// **Every class a game file can name, registered before one is read.**
 		// A loader that depended on somebody else having registered `Part`
