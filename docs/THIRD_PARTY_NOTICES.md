@@ -87,6 +87,7 @@ opens with why it exists and when it stops applying.
 | `sdl/vulkan-defrag-off.patch` | SDL | Turns Vulkan defragmentation off unless `SDL_GPU_VULKAN_DEFRAGMENT` asks for it, because it corrupts live textures | same |
 | `sdl/vulkan-fence-release.patch` | SDL | A fence released before its command completed stays with that command, so the pool does not hand it to the next submission, which would then seem complete too early | same |
 | `sdl/vulkan-sampled-swizzle.patch` | SDL | A texture create property says which stored component each sampled channel reads, so an image with repeated channels stores them once | same |
+| `sdl/wayland-framebuffer.patch` | SDL | Gives the Wayland driver a shared-memory window framebuffer, so `SDL_GetWindowSurface` works without `SDL_Renderer` and Studio's startup window can open | same |
 | `sdl/vulkan-queues.patch` | SDL | Project-private compute and transfer queue submissions on the same `VkDevice` (`ATOMIC_GPU_QUEUE_EXTENSION`, header `mono.build/private/AtomicGpuQueues.h`). Not for upstream | same, when `MONO_SDL_VULKAN_QUEUES=ON` (the default) |
 | `tracy/defer-linux-kernel-symbols.patch` | Tracy | Defers the `/proc/kallsyms` scan from startup until a profiler connects | `scripts/vendor-tree.sh tracy` from `MonoVendor.cmake`, Linux with `MONO_TRACY` only |
 | `tracy/rpmalloc-no-transparent-huge-pages.patch` | Tracy | `MADV_NOHUGEPAGE` on rpmalloc's queue regions, so an idle process does not keep about 8 MiB resident under `transparent_hugepage=always` | same |

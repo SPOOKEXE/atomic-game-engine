@@ -179,7 +179,7 @@ if(MONO_BUILD_CLIENT)
 	# turned the precompiled header off" while the compile line carries `/Yu` is
 	# worse than no setting at all.
 
-	# Apply Vulkan sampler and texture backing correctness patches in every client
+	# Apply the Vulkan correctness and Wayland framebuffer patches in every client
 	# build. The separate private queue extension remains optional until the
 	# renderer opts into that workload.
 	option(MONO_SDL_VULKAN_QUEUES "Build the private SDL Vulkan queue extension" ON)
@@ -191,6 +191,7 @@ if(MONO_BUILD_CLIENT)
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-fence-release.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/wayland-framebuffer.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-queues.patch"
 		"${CMAKE_SOURCE_DIR}/mono.build/private/AtomicGpuQueues.h")
 	mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)

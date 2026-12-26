@@ -1,6 +1,6 @@
 include_guard(GLOBAL)
 
-# Materialize pinned SDL sources with the required Vulkan correctness patches and,
+# Materialize pinned SDL sources with the required patches and,
 # when enabled, the private queue patch. Git archives tracked sources only; a
 # content-keyed directory keeps concurrent presets from replacing active builds.
 function(mono_prepare_sdl_queues root output revision_output)
@@ -12,7 +12,8 @@ function(mono_prepare_sdl_queues root output revision_output)
 		"${root}/mono.vendor/patches/sdl/vulkan-defrag-source-layout.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-fence-release.patch"
-		"${root}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch")
+		"${root}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch"
+		"${root}/mono.vendor/patches/sdl/wayland-framebuffer.patch")
 	if(MONO_SDL_VULKAN_QUEUES)
 		list(APPEND patches "${root}/mono.vendor/patches/sdl/vulkan-queues.patch")
 	endif()

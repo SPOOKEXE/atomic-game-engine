@@ -1,0 +1,248 @@
+Give the Wayland video driver a software window framebuffer.
+
+WHY THIS IS A PATCH
+    SDL's Wayland driver has no window framebuffer of its own. It counts on
+    SDL_Renderer to stand in for one, and this engine builds SDL without
+    SDL_Renderer. So SDL_GetWindowSurface failed on every Wayland desktop with
+    "Window framebuffer support not available", and Studio's startup window, which
+    draws on the CPU while the renderer compiles its pipelines, never appeared.
+
+WHAT IT DOES
+    The application draws into plain memory. Each SDL_UpdateWindowSurface copies it
+    into a new wl_shm buffer, through the helpers SDL has for cursors and icons, and
+    commits that. An update to a hidden window is skipped, because attaching a
+    buffer before the surface is configured is a protocol error: draw again after
+    SDL_ShowWindow.
+
+COST
+    One shared memory allocation and one full copy for each update. It suits a
+    window that changes now and then, not an animation.
+
+WHEN IT STOPS APPLYING
+    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Re-point the three function pointers in Wayland_CreateDevice and the struct in
+    SDL_WindowData. Remove this patch once upstream sets CreateWindowFramebuffer for
+    Wayland. Applies with private queues on or off. Do not edit the SDL submodule.
+
+diff --git a/src/video/wayland/SDL_waylandframebuffer.c b/src/video/wayland/SDL_waylandframebuffer.c
+new file mode 100644
+index 0000000..13c4d21
+--- /dev/null
++++ b/src/video/wayland/SDL_waylandframebuffer.c
+@@ -0,0 +1,135 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifdef SDL_VIDEO_DRIVER_WAYLAND
++
++#include "SDL_waylandframebuffer.h"
++#include "SDL_waylandshmbuffer.h"
++#include "SDL_waylandvideo.h"
++#include "SDL_waylandwindow.h"
++
++// The application draws into ordinary memory, and each update copies it into a new shared memory buffer.
++bool Wayland_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, SDL_PixelFormat *format, void **pixels, int *pitch)
++{
++    SDL_WindowData *data = window->internal;
++    int w, h;
++
++    SDL_GetWindowSizeInPixels(window, &w, &h);
++    if (w <= 0 || h <= 0 || w > SDL_MAX_SINT32 / 4 / h) {
++        return SDL_SetError("Invalid window size for a framebuffer");
++    }
++
++    void *memory = SDL_calloc((size_t)w * h, 4);
++    if (!memory) {
++        return false;
++    }
++
++    SDL_free(data->framebuffer.pixels);
++    data->framebuffer.pixels = memory;
++    data->framebuffer.w = w;
++    data->framebuffer.h = h;
++
++    *format = (window->flags & SDL_WINDOW_TRANSPARENT) ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_XRGB8888;
++    *pixels = memory;
++    *pitch = w * 4;
++    return true;
++}
++
++bool Wayland_UpdateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, const SDL_Rect *rects, int numrects)
++{
++    SDL_WindowData *data = window->internal;
++    const int w = data->framebuffer.w;
++    const int h = data->framebuffer.h;
++
++    if (!data->framebuffer.pixels) {
++        return SDL_SetError("Window has no framebuffer");
++    }
++
++    // Attaching a buffer to a surface that is hidden or not yet configured is a protocol error.
++    if (data->shell_surface_type != WAYLAND_SHELL_SURFACE_TYPE_CUSTOM &&
++        data->shell_surface_status != WAYLAND_SHELL_SURFACE_STATUS_SHOWN &&
++        data->shell_surface_status != WAYLAND_SHELL_SURFACE_STATUS_WAITING_FOR_FRAME) {
++        return true;
++    }
++
++    Wayland_SHMPool *pool = Wayland_AllocSHMPool(w * h * 4);
++    if (!pool) {
++        return false;
++    }
++
++    void *memory = NULL;
++    struct wl_buffer *buffer = Wayland_AllocBufferFromPool(pool, w, h, &memory);
++    if (!buffer) {
++        Wayland_ReleaseSHMPool(pool);
++        return SDL_SetError("Creating a framebuffer wl_buffer failed");
++    }
++
++    // The buffer format has alpha: premultiply it for a transparent window, and fill it in for an opaque one.
++    if (window->flags & SDL_WINDOW_TRANSPARENT) {
++        SDL_PremultiplyAlpha(w, h, SDL_PIXELFORMAT_ARGB8888, data->framebuffer.pixels, w * 4,
++                             SDL_PIXELFORMAT_ARGB8888, memory, w * 4, false);
++    } else {
++        const Uint32 *src = (const Uint32 *)data->framebuffer.pixels;
++        Uint32 *dst = (Uint32 *)memory;
++        const size_t count = (size_t)w * h;
++        for (size_t i = 0; i < count; ++i) {
++            dst[i] = src[i] | 0xFF000000;
++        }
++    }
++
++    // The buffer keeps its storage alive in the compositor after the pool is gone.
++    Wayland_ReleaseSHMPool(pool);
++
++    wl_surface_attach(data->surface, buffer, 0, 0);
++    if (wl_surface_get_version(data->surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
++        for (int i = 0; i < numrects; ++i) {
++            wl_surface_damage_buffer(data->surface, rects[i].x, rects[i].y, rects[i].w, rects[i].h);
++        }
++    } else {
++        wl_surface_damage(data->surface, 0, 0, SDL_MAX_SINT32, SDL_MAX_SINT32);
++    }
++    wl_surface_commit(data->surface);
++    WAYLAND_wl_display_flush(data->waylandData->display);
++
++    // The commit above replaced the previous buffer, so the compositor no longer shows it.
++    if (data->framebuffer.buffer) {
++        wl_buffer_destroy(data->framebuffer.buffer);
++    }
++    data->framebuffer.buffer = buffer;
++    return true;
++}
++
++void Wayland_DestroyWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window)
++{
++    SDL_WindowData *data = window->internal;
++    if (!data) {
++        return;
++    }
++
++    if (data->framebuffer.buffer) {
++        wl_buffer_destroy(data->framebuffer.buffer);
++    }
++    SDL_free(data->framebuffer.pixels);
++    SDL_zero(data->framebuffer);
++}
++
++#endif // SDL_VIDEO_DRIVER_WAYLAND
+diff --git a/src/video/wayland/SDL_waylandframebuffer.h b/src/video/wayland/SDL_waylandframebuffer.h
+new file mode 100644
+index 0000000..d839808
+--- /dev/null
++++ b/src/video/wayland/SDL_waylandframebuffer.h
+@@ -0,0 +1,32 @@
++/*
++  Simple DirectMedia Layer
++  Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
++
++  This software is provided 'as-is', without any express or implied
++  warranty.  In no event will the authors be held liable for any damages
++  arising from the use of this software.
++
++  Permission is granted to anyone to use this software for any purpose,
++  including commercial applications, and to alter it and redistribute it
++  freely, subject to the following restrictions:
++
++  1. The origin of this software must not be misrepresented; you must not
++     claim that you wrote the original software. If you use this software
++     in a product, an acknowledgment in the product documentation would be
++     appreciated but is not required.
++  2. Altered source versions must be plainly marked as such, and must not be
++     misrepresented as being the original software.
++  3. This notice may not be removed or altered from any source distribution.
++*/
++#include "SDL_internal.h"
++
++#ifndef SDL_waylandframebuffer_h_
++#define SDL_waylandframebuffer_h_
++
++#include "../SDL_sysvideo.h"
++
++extern bool Wayland_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, SDL_PixelFormat *format, void **pixels, int *pitch);
++extern bool Wayland_UpdateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, const SDL_Rect *rects, int numrects);
++extern void Wayland_DestroyWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window);
++
++#endif // SDL_waylandframebuffer_h_
+diff --git a/src/video/wayland/SDL_waylandvideo.c b/src/video/wayland/SDL_waylandvideo.c
+index 0a1ba82..fad58be 100644
+--- a/src/video/wayland/SDL_waylandvideo.c
++++ b/src/video/wayland/SDL_waylandvideo.c
+@@ -31,6 +31,7 @@
+ #include "SDL_waylandclipboard.h"
+ #include "SDL_waylandcolor.h"
+ #include "SDL_waylandevents_c.h"
++#include "SDL_waylandframebuffer.h"
+ #include "SDL_waylandkeyboard.h"
+ #include "SDL_waylandmessagebox.h"
+ #include "SDL_waylandmouse.h"
+@@ -646,6 +647,10 @@ static SDL_VideoDevice *Wayland_CreateDevice(bool require_preferred_protocols)
+     device->GL_GetEGLSurface = Wayland_GLES_GetEGLSurface;
+ #endif
+ 
++    device->CreateWindowFramebuffer = Wayland_CreateWindowFramebuffer;
++    device->UpdateWindowFramebuffer = Wayland_UpdateWindowFramebuffer;
++    device->DestroyWindowFramebuffer = Wayland_DestroyWindowFramebuffer;
++
+     device->CreateSDLWindow = Wayland_CreateWindow;
+     device->ShowWindow = Wayland_ShowWindow;
+     device->HideWindow = Wayland_HideWindow;
+diff --git a/src/video/wayland/SDL_waylandwindow.h b/src/video/wayland/SDL_waylandwindow.h
+index 903d666..e48bc08 100644
+--- a/src/video/wayland/SDL_waylandwindow.h
++++ b/src/video/wayland/SDL_waylandwindow.h
+@@ -132,6 +132,15 @@ struct SDL_WindowData
+     struct wl_buffer **icon_buffers;
+     int icon_buffer_count;
+ 
++    // The window surface: what the application draws into, and the buffer the compositor shows.
++    struct
++    {
++        void *pixels;
++        int w;
++        int h;
++        struct wl_buffer *buffer;
++    } framebuffer;
++
+     // Keyboard, pointer, and touch focus refcount.
+     int keyboard_focus_count;
+     int pointer_focus_count;
