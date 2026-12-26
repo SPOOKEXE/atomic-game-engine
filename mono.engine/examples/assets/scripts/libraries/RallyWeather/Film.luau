@@ -26,8 +26,9 @@ const float SOFT = 0.4, CORNER = 1.9, COLOURS = 2.2;
 // How far the brightest parts go up to white, 0 for a flat light grey.
 const float WHITE = 1.0;
 // The grain, in steps of 255 where it is strongest: in the middle greys, a third of it in the black and in the burnt sky. Tar,
-// spray and haze need it, without it their large quiet faces look painted. COLOUR is the part of it that differs in hue.
-const float GRAIN = 4.6, COLOUR = 0.35;
+// spray and haze need it, without it their large quiet faces look painted, but much of it lies on haze and blur like a layer of
+// its own. The dark plain faces of the cabin take more. COLOUR is the part of it that differs in hue.
+const float GRAIN = 2.8, GRAIN_CABIN = 4.0, COLOUR = 0.35;
 // How far the camera draws edges sharper than the lens left them.
 const float EDGE = 0.45;
 // How light the deepest black is: no sensor sees none.
@@ -135,7 +136,7 @@ void main() {
 		vec2 blot = floor(gl_FragCoord.xy / 2.0);
 		float warm = Hash(vec3(blot, seed * 131.0)) - 0.5, green = Hash(vec3(blot, seed * 173.0 + 5.0)) - 0.5;
 		float much = clamp(shownLuma, 0.0, 1.0);
-		much = GRAIN * (0.35 + 1.3 * sqrt(much) * pow(1.0 - much, 0.7));
+		much = mix(GRAIN, GRAIN_CABIN, cabin) * (0.35 + 1.3 * sqrt(much) * pow(1.0 - much, 0.7));
 		// The finest part only hides the steps between two greys.
 		shown += LENS * (much * (coarse + COLOUR * 3.0 * vec3(warm, green, -warm - green)) + 0.6 * grain) / 255.0;
 	} else shown += grain * 0.012;
