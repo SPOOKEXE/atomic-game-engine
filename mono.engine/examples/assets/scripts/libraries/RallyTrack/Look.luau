@@ -10,6 +10,7 @@ local Day = require(script.Parent.Parent.RallyWeather.Day)
 local Ground = require(script.Parent.Ground)
 local Path = require(script.Parent.Path)
 local Paint = require(script.Parent.Paint)
+local Posts = require(script.Parent.Posts)
 local Puddle = require(script.Parent.Puddle)
 
 local Look = {}
@@ -154,7 +155,7 @@ const vec3 FAN = vec3(82.0, 112.0, 2.6);
 #pragma parameter vec4 wakeA = 0, 0, 0, 0
 #pragma parameter vec4 wakeB = 0, 0, 0, 0
 #pragma parameter vec4 wakeC = 0, 0, 0, 0
-#pragma parameter vec4 wakeHead = 0, 0, 0, 0 // metres along and aside now, how strong and 2 more for a low eye, 4 more for each sixteenth of its speed, and 0 or how the car lies and brakes (see Mirrored)
+#pragma parameter vec4 wakeHead = 0, 0, 0, 0 // metres along and aside now, how strong and 2 more for a low eye, 4 more for each sixteenth of its speed and 128 times the bits of the posts that are down, and 0 or how the car lies and brakes (see Mirrored)
 const float WAKE_STEP = ROAD_LENGTH / floor(ROAD_LENGTH / 3.0 + 0.5);
 // Metres from the car's middle back to its rear axle.
 const float REAR = 1.27;
@@ -169,7 +170,7 @@ float Strength(out float seat) {
 
 // How fast the car goes: 0 up to 30 km/h, 1 from 70 on.
 float Fast() {
-	return floor(wakeHead.z / 4.0) / 16.0;
+	return floor(mod(wakeHead.z, 128.0) / 4.0) / 16.0;
 }
 
 // The sine of the car's turn to the road's right, and in `eighths` how bright its brake lamps are.
@@ -275,6 +276,39 @@ float TarEdge(float along, float side) {
 		+ 0.25 * sin(1987.0 * turn + 5.1 * shift + 1.3 * sin(311.0 * turn));
 	float bite = max(0.5 + 0.62 * wave, 0.0);
 	return HALF_WIDTH + BROKEN * (0.12 - 0.80 * bite * bite);
+}
+
+// Posts and warning signs, in the order of the road: where each stands, and 2 for a sign. FIRST finds the first one of every 32 m.
+const vec4 STAND[STANDINGS_COUNT] = vec4[STANDINGS_COUNT](STANDINGS_VALUE);
+const int FIRST[FIRSTS_COUNT] = int[FIRSTS_COUNT](FIRSTS_VALUE);
+
+// The share of the mirror picture that is a post's white, and the red of a post or sign, where the mirrored ray `way` leaves the road
+// at `from`, `eye` metres off. A film breaks a picture up the further it is from what stands there, and `torn`, 0 to 1, says where.
+vec2 Stands(vec3 from, vec3 way, vec2 ahead, float along, float eye, float torn) {
+	vec2 to = normalize(way.xz + 1e-5), shows = vec2(0.0);
+	float rises = way.y / max(length(way.xz), 1e-3);
+	bool onward = dot(to, ahead) > 0.0;
+	int cell = clamp(int(along / 32.0), 0, FIRSTS_COUNT - 2), next = onward ? FIRST[cell] : FIRST[cell + 1] - 1;
+	for (int one = 0; one < 7; one++) {
+		int place = (next + (onward ? one : -one) + STANDINGS_COUNT) % STANDINGS_COUNT;
+		vec4 stand = STAND[place];
+		vec2 away = stand.xz - from.xz;
+		float run = dot(away, to);
+		if (run > 70.0) break;
+		// One that is run down has its bit set above the car's speed.
+		if (run < 0.5 || ((int(wakeHead.z) >> (7 + place % FALLEN_BITS)) & 1) == 1) continue;
+		float side = abs(to.x * away.y - to.y * away.x), high = from.y + rises * run - stand.y, soft = 0.012 + 0.0009 * eye + 0.0010 * run;
+		float whole = smoothstep(0.28 * high - 0.18, 0.28 * high + 0.18, torn);
+		if (stand.w < 1.5) {
+			float post = whole * smoothstep(0.052 + soft, 0.052 - soft, side) * smoothstep(1.45, 0.55, high);
+			float band = smoothstep(0.76, 0.86, high) * smoothstep(1.06, 0.96, high);
+			shows = max(shows, post * vec2(1.0 - 0.6 * band, 0.65 * band));
+		} else {
+			shows.x = max(shows.x, 0.6 * whole * smoothstep(0.03 + soft, 0.03 - soft, side) * smoothstep(1.3, 0.9, high));
+			shows.y = max(shows.y, whole * smoothstep(0.42 + 2.0 * soft, 0.42 - 2.0 * soft, side) * smoothstep(0.80, 1.10, high) * smoothstep(2.15, 1.65, high));
+		}
+	}
+	return shows * smoothstep(110.0, 70.0, eye);
 }
 
 // How high the spruces stand before the sky in the direction `turn`, 0 to 1: pointed, and no two alike. `turn` is 1 for a sixth
@@ -563,7 +597,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// The stretch round the car, where the chase camera sees the tar itself. Further off the mirror picture is all there is.
 	float here = even * smoothstep(32.0, 18.0, eye), ruts = 0.0, crown = 0.0;
 	// Further out the ruts still say where water lies and mirrors, till the upright picture of the wood takes over.
-	float tied = even * smoothstep(38.0, 17.0, eye), worn_ = 0.0, ridge = 0.0, tilts = 0.0, flecked = 0.0, settles = 0.0;
+	float tied = even * smoothstep(38.0, 17.0, eye), worn_ = 0.0, ridge = 0.0, tilts = 0.0, flecked = 0.0, settles = 0.0, streams = 0.5;
 	float high = smoothstep(1.46, 1.72, Over(i, right, ahead, eye * facing)) * smoothstep(48.0, 22.0, eye);
 
 	// What stands in the direction in which the road mirrors here, before any stone leans.
@@ -902,6 +936,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Water lies in the wheel tracks and the long worn grooves, and the camber lets it run off the crowns between them. That breaks
 		// the glare from outside, most of all its edges, so they run along the road.
 		breaks = smoothstep(0.24, 0.76, 0.5 + mix(0.34 * (track - 0.36), 0.80 * (worn_ - 0.30), tied) + mix(1.10, 0.40, tied) * (grooves - 0.5) + 0.12 * (rags.b - 0.5) + 0.05 * smoothstep(0.5, 6.0, off) - 0.10 * (m.Height - 0.5) * smoothstep(0.05, 0.01, pixel));
+		// What the bright sheen far off shows of them: no two tracks are as wide, as deep or as far apart, and each dies out and comes
+		// again along the way. With one strength all along they would be drawn lines. Seen so flat, a step aside of a hand's
+		// breadth is a loop, so all of that goes slowly.
+		float one_ = Hash(vec2(lane + (aside < 0.0 ? 5.0 : 1.0), inLane < 0.0 ? 13.0 : 18.0)), round_ = 6.28318531 * along / ROAD_LENGTH;
+		float longer = sin(round_ * floor(ROAD_LENGTH / 131.0) + 6.3 * one_), shorter = sin(round_ * floor(ROAD_LENGTH / 57.0) + 40.0 * one_);
+		float narrow = (abs(inLane + 0.34 * (one_ - 0.5) + 0.10 * longer) - 0.77) / (0.15 + 0.26 * fract(7.0 * one_) + 0.07 * shorter);
+		float comes = smoothstep(-0.55, 0.85, longer * (0.6 + 0.5 * one_) + 0.55 * shorter);
+		float short_ = floor(ROAD_LENGTH / 190.0 + 0.5) / ROAD_LENGTH;
+		float runnels = textureGrad(skins, vec3(aside / 5.3 + 0.7, along * short_, MACRO), vec2(stepX.x / 5.3, stepX.y * short_), vec2(stepY.x / 5.3, stepY.y * short_)).b;
+		streams = smoothstep(0.24, 0.76, 0.5 + 0.75 * comes * (exp(-narrow * narrow) * step(off, 2.0 * LANE) - 0.36) + 0.75 * (runnels - 0.5) + 0.05 * smoothstep(0.5, 6.0, off));
 		film = clamp(film + 0.25 * (even - tied) * (grooves - drawn.g) + tied * (0.22 * worn_ - 0.16 * ridge - 0.12 * (drawn.g - 0.5)), 0.05, 1.0);
 		gloss = clamp(0.13 + 0.16 * track + (1.0 - 0.6 * tied) * (0.6 * (grooves - 0.5) + 0.4 * (drawn.g - 0.5)) + 0.1 * damp, 0.02, 0.45);
 		// Seen flat, as from the driver's seat, the tracks close up to a zebra. And in a bend all that
@@ -1226,7 +1270,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		}
 		if (seat > 0.5) {
 			// Stems of the wood ahead stand in the sheen as soft upright shades.
-			gap *= 1.0 - 0.12 * smoothstep(0.42, 0.68, textureLod(skins, vec3(turn * 1.7, 0.62, MACRO), 2.0).g);
+			gap *= 1.0 - 0.12 * smoothstep(0.42, 0.68, textureLod(skins, vec3(turn * 1.7, 0.62, MACRO), 1.0).g);
 		}
 		// The damp rim round a pool drinks the light, so the level water stands out from it without a line.
 		gap *= 1.0 - 0.4 * rim * even;
@@ -1247,15 +1291,24 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float waves = 0.55 * (rags.g - 0.5) + 0.45 * (rags.r - 0.5) + 0.35 * (near.a - 0.5);
 		o.Emissive *= mix(1.0, mix(mix(0.29, mix(0.43, 0.85, even), flat_), mix(0.40, mix(0.56, 0.85, even), flat_), water), (1.0 - seat) * (1.0 - car.a));
 		float most = max(o.Emissive.r, max(o.Emissive.g, o.Emissive.b));
-		float brightest = mix(mix(WATER_BRIGHTEST.y, mix(WATER_BRIGHTEST.x, 0.45, even), flat_), mix(0.75, 0.47, SEAT_SHEEN), seat), knee = mix(0.55, 0.7, seat) * brightest, rest = brightest - knee;
+		float brightest = mix(mix(WATER_BRIGHTEST.y, mix(WATER_BRIGHTEST.x, 0.45, even), flat_), mix(0.75, 0.46, SEAT_SHEEN), seat), knee = mix(0.55, 0.7, seat) * brightest, rest = brightest - knee;
 		if (most > knee) o.Emissive *= (knee + rest * (1.0 - exp((knee - most) / rest))) / most;
 		if (seat < 0.5) {
 			// Far off the sheen would run together to one blank white. The same ruts and grooves go on in it to the bend.
-			o.Emissive *= 1.0 - 0.31 * even * smoothstep(14.0, 38.0, eye) * paved * (1.0 - breaks) * (1.0 - car.a);
+			o.Emissive *= 1.0 - 0.36 * even * smoothstep(14.0, 38.0, eye) * paved * (1.0 - streams) * (1.0 - car.a);
 		} else {
 			// However bright the sky, worn ruts and grooves still lie in its picture along the road, and close by the stones.
-			float relief = clamp(1.3 * (1.0 - 0.55 * Fast()) * paved * flecked, -0.45, 0.60);
-			o.Emissive *= (1.0 - 0.40 * paved * (1.0 - breaks) * (1.0 - 0.2 * water)) * (1.0 + relief * (1.0 - 0.6 * water) * (1.0 - 0.7 * lines));
+			float glares = smoothstep(0.55, 0.95, max(o.Emissive.r, max(o.Emissive.g, o.Emissive.b)) / brightest);
+			// Stones that rush by flicker most in a bright sheen.
+			float relief = clamp(1.3 * (1.0 - mix(0.55, 1.0, glares) * Fast()) * paved * flecked, -0.45, 0.60);
+			// Where it is bright the uneven tracks break it, or it would be a white sheet. Elsewhere all the wear of the lane shows.
+			o.Emissive *= (1.0 - mix(0.40 * (1.0 - breaks), 0.50 * (1.0 - streams), glares) * paved * (1.0 - 0.2 * water)) * (1.0 + relief * (1.0 - 0.6 * water) * (1.0 - 0.7 * lines));
+		}
+		// Only wet tar shows them, a thin wash of mud on it hardly, and nothing thicker.
+		float mirror = paved * (1.0 - covered) * (1.0 - foam) * (1.0 - 0.4 * silted) * (1.0 - car.a);
+		if (eye < 110.0 && mirror > 0.01) {
+			vec2 stands = 0.95 * mirror * smoothstep(0.0, 0.3, film) * Stands(i.WorldPosition, normalize(mix(around, reflect(-i.View, i.Normal), 0.6)), ahead, along, eye, 0.55 * near.g + 0.45 * near.r);
+			o.Emissive = mix(mix(o.Emissive, vec3(0.195, 0.200, 0.200), stands.x), vec3(0.130, 0.040, 0.034), stands.y);
 		}
 		o.Emissive *= 1.0 + (1.0 - seat) * pooled * (1.0 - car.a) * (1.0 - 0.85 * even) * clamp(1.5 * waves - 0.06, -0.38, 0.12) * (1.0 - water);
 		// The floor of a pool is even brown silt: no stone's grain shows through, and beside the tar it is dark.
@@ -1318,6 +1371,19 @@ local function Shader(name: string, parent: Instance, source: string): ShaderScr
 	local text = string.gsub(COMMON, "LAYER_COUNT", tostring(#Paint.Layers)) .. source
 	text = string.gsub(text, "HAZE_VALUE", string.format("%.5f, %.5f, %.5f", Linear(Day.Haze.R), Linear(Day.Haze.G), Linear(Day.Haze.B)))
 	text = string.gsub(text, "NODES_VALUE", table.concat(Ground.Nodes, ".0, ") .. ".0")
+	if string.find(text, "STANDINGS_VALUE", 1, true) then
+		local stands, firsts = Posts.Shown()
+		local places: { string } = {}
+		for index, stand in stands do
+			local at = Posts.At(stand)
+			places[index] = string.format("vec4(%.2f, %.2f, %.2f, %d.0)", at.X, at.Y, at.Z, if stand.Kind == "Sign" then 2 else 1)
+		end
+		text = string.gsub(text, "STANDINGS_VALUE", table.concat(places, ", "))
+		text = string.gsub(text, "FIRSTS_VALUE", table.concat(firsts, ", "))
+		text = string.gsub(text, "STANDINGS_COUNT", tostring(#stands))
+		text = string.gsub(text, "FIRSTS_COUNT", tostring(#firsts))
+		text = string.gsub(text, "FALLEN_BITS", tostring(Posts.Bits))
+	end
 	for key, value in values do
 		text = string.gsub(text, key, string.format("%.5f", value))
 	end

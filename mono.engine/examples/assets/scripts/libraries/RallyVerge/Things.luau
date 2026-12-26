@@ -4,6 +4,7 @@
 -- `Strew.Prepare` comes first, as they stand on the ground it read.
 
 local Path = require(script.Parent.Parent.RallyTrack.Path)
+local Posts = require(script.Parent.Parent.RallyTrack.Posts)
 local Breaks = require(script.Parent.Breaks)
 local Chips = require(script.Parent.Chips)
 local Fence = require(script.Parent.Fence)
@@ -17,8 +18,6 @@ local Things = {}
 
 export type Collider = Breaks.Collider
 
--- One over the radius from which a bend gets reflectors, a warning, and chevrons.
-local BEND, WARNED, TIGHT = 1 / 330, 1 / 110, 1 / 85
 -- What casts a shadow. The sun of this day is too weak for the rest, which are thin or stand deep in grass.
 local CASTS: { [string]: boolean } = { Boulder = true, Marker = true, Logs = true, Trunk = true }
 -- The strip on the right where the filmed car runs on the grass. Nothing new stands there.
@@ -380,64 +379,24 @@ function Things.Build(parent: Instance, store: Instance)
 		Row(run, Past, 3, GateIn(run, Past))
 	end
 
-	-- Bends: white posts on the outside, white stones at a few, a warning before the sharp ones, chevrons in the tight.
-	local bending = Random.new(630)
-	local along = 0
-	while along < Path.Length do
-		local curve = Path.Curve(along)
-		if math.abs(curve) < BEND then
-			along += 4
-			continue
+	-- The bends' posts and boards. `Posts` says where, for the wet road shows them as well.
+	for _, stand in Posts.All() do
+		Pace.Spend(40)
+		local at = Facing(stand.Along, stand.Hand, stand.Past, stand.Way, stand.Turn)
+		Posts.Stand(stand, Put(stand.Kind, (set :: any)[stand.Shape], if stand.Lean then at * stand.Lean else at, stand.Scale))
+		if stand.Kind == "Marker" then
+			Stop(Place(stand.Along, stand.Hand, stand.Past), 0.4)
 		end
-		local bends = if curve > 0 then 1 else -1
-		local from, sharpest, apex = along, 0, along
-		while along < from + 600 and Path.Curve(along) * bends > BEND * 0.8 do
-			local here = math.abs(Path.Curve(along))
-			if here > sharpest then
-				sharpest, apex = here, along
-			end
-			along += 4
+		if stand.Clear then
+			table.insert(clear, { Along = stand.Clear.Along, Hand = stand.Hand, Past = stand.Past, Reach = stand.Clear.Reach })
 		end
-		local outer = if bends > 0 then 1 else 2
-		local stones = bending:NextNumber() < 0.45 and sharpest < TIGHT
-		for post = from, along, if stones then 9 else 17 do
-			Pace.Spend(40)
-			if stones then
-				Put("Marker", set.Marker, Facing(post, outer, 0.35, 1, 1.5 + 0.35 * (bending:NextNumber() - 0.5)), 0.85 + 0.35 * bending:NextNumber())
-				Stop(Place(post, outer, 0.35), 0.4)
-			else
-				local lean = CFrame.Angles(0.07 * (bending:NextNumber() - 0.5), 0, 0.12 * (bending:NextNumber() - 0.5))
-				Put("Reflector", set.Reflector, Facing(post, outer, 0.05, 1, 0) * lean, 1)
-			end
-		end
-		if sharpest > TIGHT then
-			for step = -1, 1 do
-				-- Seen from both ways, so there are two boards at each place, each turned to the road and to who comes.
-				-- They stand a little apart, or they would cut through each other.
-				for _, way in { 1, -1 } do
-					local at = Facing(apex + step * 11 - way * 0.5, outer, 1.5, way, bends * way * 0.35)
-					Put("Chevron", if bends * way > 0 then set.ChevronRight else set.ChevronLeft, at, 1)
-				end
-				table.insert(clear, { Along = apex + step * 11, Hand = outer, Past = 1.5, Reach = 1.8 })
-			end
-		end
-		if sharpest > WARNED then
-			for _, way in { 1, -1 } do
-				local before = if way > 0 then from - 75 else along + 75
-				local hand = if way > 0 then 2 else 1
-				local sign = if bending:NextNumber() < 0.2 then set.Caution elseif bends * way > 0 then set.BendRight else set.BendLeft
-				Put("Sign", sign, Facing(before, hand, 0.9, way, 0), 1)
-				table.insert(clear, { Along = before, Hand = hand, Past = 0.9, Reach = 1.4 })
-			end
-		end
-		along += 4
 	end
 
 	for hand = 1, 2 do
 		local at = 300 + 400 * random:NextNumber()
 		while at < Path.Length - 100 do
 			local spruce = Strew.Stand(at, hand)
-			if spruce > 0.35 and math.abs(Path.Curve(at)) < BEND then
+			if spruce > 0.35 and math.abs(Path.Curve(at)) < Posts.Bend then
 				StopAll(Put("Logs", set.Logs[1], Facing(at, hand, 3.3, 1, 0.06), 1), set.Logs[1], 1)
 				table.insert(clear, { Along = at, Hand = hand, Past = 3.3, Reach = 3.2 })
 				at += 500

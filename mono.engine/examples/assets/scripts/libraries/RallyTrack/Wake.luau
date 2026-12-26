@@ -10,6 +10,7 @@
 -- changes. So they are in a material of their own, which only the one or two parts of the road behind the car wear.
 
 local Path = require(script.Parent.Path)
+local Posts = require(script.Parent.Posts)
 local Types = require(script.Parent.Parent.RallyShared.Types)
 
 local Wake = {}
@@ -40,6 +41,7 @@ export type Wake = {
 	Strength: number,
 	Low: number, -- 2 when the eye is as low as the driver's, from where the wet road needs another shape, else 0
 	Fast: number, -- how fast it goes, in sixteenths: 0 up to 30 km/h, 16 from 70 on
+	Fallen: number, -- which posts near it are run down, as `Posts.Fallen` gives it
 	Turn: number, -- how the car lies on the road and brakes, see `TurnOf`
 	Frame: CFrame, -- the car's at the last tick
 	Told: boolean, -- `Tail` was called since the last tick, and does the sending
@@ -64,6 +66,7 @@ function Wake.new(material: Material, plain: Material, parts: { [number]: MeshPa
 		Strength = 0,
 		Low = 0,
 		Fast = 0,
+		Fallen = 0,
 		Turn = 0,
 		Frame = CFrame.identity,
 		Told = false,
@@ -126,7 +129,7 @@ local function Send(wake: Wake, along: number, aside: number, anew: boolean)
 		material:SetMaterialParameter("wakeC", Four(9))
 		sent[5] = place
 	end
-	local strong = wake.Strength + wake.Low + 4 * wake.Fast
+	local strong = wake.Strength + wake.Low + 4 * wake.Fast + 128 * wake.Fallen
 	local still = math.abs(sent[1] - along) < 0.001 and math.abs(sent[2] - aside) < 0.001
 	if anew or not still or sent[3] ~= strong or math.abs(sent[4] - wake.Turn) > 0.002 then
 		material:SetMaterialParameter("wakeHead", Rect.new(along, aside, strong, wake.Turn))
@@ -181,10 +184,11 @@ function Wake.Step(wake: Wake, state: Types.CarState)
 	local told = wake.Told
 	wake.Told = false
 	local low = if state.View == "Cockpit" or state.View == "Bonnet" then 2 else 0
-	if low ~= wake.Low then
+	local fallen = Posts.Fallen(state.Along, state.Frame.LookVector:Dot(Path.Point(state.Along + 1, 0) - Path.Point(state.Along, 0)) > 0)
+	if low ~= wake.Low or fallen ~= wake.Fallen then
 		-- The rest of the road is told as well, but only now: it has no car on it.
-		wake.Low = low
-		wake.Plain:SetMaterialParameter("wakeHead", Rect.new(0, 0, low, 0))
+		wake.Low, wake.Fallen = low, fallen
+		wake.Plain:SetMaterialParameter("wakeHead", Rect.new(0, 0, low + 128 * fallen, 0))
 	end
 	if not told then
 		wake.Turn = TurnOf(state.Along, state.Frame, if state.Handbrake then 1 else state.Brake)
