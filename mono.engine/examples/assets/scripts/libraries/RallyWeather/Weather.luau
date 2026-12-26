@@ -36,6 +36,8 @@ local SEAT_SLOW, SEAT_PACES = 1 / 140, Vector2.new(7, 19.5)
 local CHASE_ROAD = 0.25
 -- Share of the rain in the air that is seen. All of it, white and evenly long, reads as scratches on the picture.
 local RAIN_SEEN = 0.35
+-- From the seat the car turns fast enough to lay the streaks level over the dark trees, where each one is a white scratch.
+local SEAT_RAIN_SEEN = 0.08
 -- Metres from the lens to the first drop, from the seat (outside the glass) and from outside, and the longest streak in
 -- metres. Closer or longer ones are white scratches over the picture.
 local SEAT_NEAREST, OUTSIDE_NEAREST, LONGEST_STREAK = 1.7, 2.2, 0.12
@@ -314,7 +316,7 @@ local function DrawAir(self: Weather, state: CarState, frame: CFrame, seconds: n
 	air:SetMaterialParameter("streak", math.clamp(pace * STREAK, 0.06, LONGEST_STREAK))
 	local nearest = if state.View == "Cockpit" then SEAT_NEAREST else OUTSIDE_NEAREST
 	air:SetMaterialParameter("nearest", nearest)
-	air:SetMaterialParameter("amount", RAIN_SEEN)
+	air:SetMaterialParameter("amount", if state.View == "Cockpit" then SEAT_RAIN_SEEN else RAIN_SEEN)
 
 	-- Mist gathers at the lowest place of the road near by.
 	local low = math.huge

@@ -96,22 +96,21 @@ const float WET_BLACK = 1.0, GLINT = 0.72;
 // What the blade leaves behind it: how far the film bends the view, metres on the glass, and how milky it is.
 const float DRAG = 0.0018, MILK = 0.052;
 // Most of the rain on a glass is specks of a pixel or three, too small to be a lens: how thick they lie where the blade never
-// comes, and behind it when it is due again. And how much of the light above a speck or a tail holds.
+// comes, and behind it when it is due again. And how much of the light above a speck holds.
 const vec2 SPECKS = vec2(0.55, 0.10);
-const float THIN_LIGHT = 0.55;
-// Such water is only drawn from so many pixels on, and is whole at so many: a speck of one pixel looks like noise, and a tail as thin
-// as a hair like a scratch in the glass.
+const float THIN_LIGHT = 0.30;
+// Such water is only drawn from so many pixels on, and is whole at so many: a speck of one pixel looks like noise.
 const vec2 SEEN_FROM = vec2(0.45, 1.2);
 // Before a light sky such water hardly shows: how much of it is left there, and how light the view is where it begins to fade and
 // where no more of it goes.
 const float BEFORE_SKY = 0.22;
 const vec2 LIGHT_VIEW = vec2(0.16, 0.42);
 // Before a nearly black wood it would stand out as hard white dots: how much of it is left there, and between which lights.
-const float BEFORE_BLACK = 0.35;
+const float BEFORE_BLACK = 0.15;
 const vec2 DARK_VIEW = vec2(0.015, 0.075);
-// The air blows drops outwards from this place under the glass. Each runs a little way, hangs, and leaves a thin wavy tail.
+// The air blows drops outwards from this place under the glass. Each runs a little way and hangs. How many there are.
 const vec2 BLOWN_FROM = vec2(0.0, -0.22);
-const float TAILS = 0.55;
+const float BLOWN = 0.55;
 // The blade leaves the glass bare. Seconds after it in which the first drop has landed again, and the last: the blade is back after 1.3
 // at the latest, so that many never land and a plain fan stays behind it.
 const vec2 LANDS = vec2(0.34, 1.90);
@@ -138,11 +137,14 @@ const vec2 FOOT = vec2(0.04, 0.17);
 const float AT_FOOT = 0.10;
 // The dark edge where a drop turns the light away, and the one bright point of the sky on its skin.
 const float RING = 0.55, SPARK = 0.75;
+// Before the light sky a drop shows that sky again, upside down: clear in its middle and foot, dark in a soft rim where it turns the
+// light away, most in its crown. How dark the rim is, how dark the middle, and how dark a drop too small to show the two.
+const float SKY_RIM = 0.94, SKY_MIDDLE = 0.08, SKY_SMALL = 0.66;
 // How much of what stands behind a drop shows in its crown before the wood, and the rest is the road: with less a drop is a grey
 // pebble there. Before the sky it shows the road alone, and stands dark.
 const float SEE_THROUGH = 0.70;
 // A run is clear: how much of the view it keeps, and how much of the sky's light its one bright edge holds.
-const float RUN_CLEAR = 0.72, RUN_EDGE = 0.34;
+const float RUN_CLEAR = 0.72, RUN_EDGE = 0.16;
 const vec3 SKY = vec3(0.62, 0.66, 0.68);
 
 float Hash(vec3 at) {
@@ -271,7 +273,7 @@ void Keep(inout Drop best, vec2 away, float size, float stretch, vec2 way, float
 	best.Cover = most_;
 }
 
-// How much of a pixel is covered by water too thin to be a lens: specks and tails.
+// How much of a pixel is covered by water too thin to be a lens: specks.
 float thin = 0.0;
 
 // Specks. One hash gives all that a speck needs. `thick` is how many of the cells hold one.
@@ -297,7 +299,7 @@ void Specks(vec2 p, vec2 wiped, float cell, float large, float thick, float seed
 	thin = max(thin, (1.0 - smoothstep(size - 0.4 * soft, size + 0.6 * soft, off)) * smoothstep(0.5 * SEEN_FROM.x, SEEN_FROM.y, size) * (0.30 + 0.70 * fract(h * 3571.0)) * (1.0 - smoothstep(0.38, 0.5, max(abs(q.x - at.x - 0.5), abs(q.y - at.y - 0.5)))));
 }
 
-// Drops on the run before the air, tadpoles with a thin tail that waves and breaks into beads.
+// Drops on the run before the air. They leave no tail: before the wood one reads as a white scratch.
 void Blown(inout Drop best, vec2 p, float lanes, float cell, float large, float share, float seed, float pixel) {
 	vec2 q = p - BLOWN_FROM;
 	float r = length(q), turned = atan(q.x, q.y), own = floor(turned / lanes), rows = r / cell + 5.0 * Hash(vec3(own, 1.0, seed));
@@ -316,17 +318,10 @@ void Blown(inout Drop best, vec2 p, float lanes, float cell, float large, float 
 	if (life <= 0.0 || chance > share * Gathered(BLOWN_FROM + way * foot) * (wiped.x > 50.0 ? 1.3 : 0.30) * (0.25 + 0.75 * blow)) return;
 	float c = fract(chance * 977.0), ran = (0.12 + 0.50 * c) * cell * (1.0 - exp(-2.2 * life)) * blow, head = foot + ran;
 	float size = min(large * (0.35 + 0.65 * c * c), 0.28 * lanes * r) * smoothstep(0.0, 0.15, life);
-	// It strays from its lane the more the further it ran, so its tail lies where it went.
+	// It strays from its lane the more the further it ran.
 	float strays = 0.42 * lanes * (Smooth(vec2(head * 42.0, own + 9.0 * row), seed + 2.0) - 0.5) * min(ran / 0.012, 1.0);
 	vec2 to = vec2(sin(lane + strays), cos(lane + strays));
 	Keep(best, p - BLOWN_FROM - to * head, size, 1.25 + 0.5 * a, to, 0.35 + 0.65 * b, pixel);
-	float behind = head - r;
-	if (behind < 0.0 || r < foot) return;
-	float went = 0.42 * lanes * (Smooth(vec2(r * 42.0, own + 9.0 * row), seed + 2.0) - 0.5) * min((r - foot) / 0.012, 1.0);
-	float side = (turned - lane - went) * r / pixel, along = behind / max(ran, 1e-4);
-	float beads = Smooth(vec2(r * 560.0, own), seed + 3.0), wide = size / pixel * mix(0.42, 0.14, sqrt(along)) * (0.4 + 1.2 * beads);
-	float tail = clamp((wide - abs(side)) / 1.5 + 0.5, 0.0, 1.0) * smoothstep(SEEN_FROM.x, SEEN_FROM.y, wide) * smoothstep(0.22 + 0.40 * along, 0.47 + 0.40 * along, beads) * mix(0.90, 0.45, along);
-	if (tail > run_.x) run_ = vec2(tail, smoothstep(0.0, 0.8, side / wide));
 }
 
 // What the blade throws over the end of its arc: after each stroke a few short chains of drops, each at a place of its own. They
@@ -533,8 +528,8 @@ void Running(inout Drop best, vec2 p, float sign_, float shown, float lanes, flo
 
 // What a drop shows: the view behind it upside down, so the cloud lies as a bright edge in its foot and the dark wood and
 // road in its crown. Most of it is nearly clear and only bends the view. One too small to show that is a clear
-// dot with a little of the light from `above` it. White, many of them read as scratches.
-vec3 Bead(vec3 seen, vec3 behind, vec3 above, Drop drop, float pixels) {
+// dot with a little of the light from `above` it. White, many of them read as scratches. `sky` is 1 where the light sky stands behind.
+vec3 Bead(vec3 seen, vec3 behind, vec3 above, Drop drop, float pixels, float sky) {
 	vec3 light = max(mix(above, SKY, 0.27), behind * 1.15);
 	vec2 d = drop.Local;
 	float foot = smoothstep(0.35, -0.85, d.y + 0.15 * d.x);
@@ -550,7 +545,11 @@ vec3 Bead(vec3 seen, vec3 behind, vec3 above, Drop drop, float pixels) {
 	vec2 spark = d - vec2(0.30 * drop.Shine - 0.35, 0.36);
 	float wide = max(0.13, 0.8 / max(pixels, 1.0));
 	body += SKY * SPARK * (0.3 + 0.7 * drop.Shine) * exp(-dot(spark, spark) / (wide * wide)) * smoothstep(4.0, 8.0, pixels);
-	return mix(dot_, body, smoothstep(0.9, 2.6, pixels));
+	body = mix(dot_, body, smoothstep(0.9, 2.6, pixels));
+	if (sky <= 0.0) return body;
+	float ring = smoothstep(0.15, 0.75, length(d)) * mix(0.32, 1.0, smoothstep(-0.7, 0.6, d.y));
+	float dark = mix(SKY_SMALL * mix(0.7, 1.0, smoothstep(-0.6, 0.4, d.y)), mix(SKY_MIDDLE, SKY_RIM, ring), smoothstep(1.8, 4.0, pixels));
+	return mix(body, behind * (1.0 - dark), sky);
 }
 
 // Where on the screen a place on the glass is, and how deep in the view.
@@ -648,7 +647,7 @@ vec4 Side(PassInput i, vec3 ray) {
 	if (drop.Cover > 0.0) {
 		vec2 at = clamp(i.UV + drop.Local * vec2(-0.05, 0.07), vec2(0.002), vec2(0.998));
 		vec3 seen = Depth(at) > reach ? Colour(at).rgb : light;
-		light = mix(light, Bead(seen, light, seen, drop, drop.Size / pixel), drop.Cover * 0.95);
+		light = mix(light, Bead(seen, light, seen, drop, drop.Size / pixel, 0.0), drop.Cover * 0.95);
 	}
 	light = mix(light, SKY * 0.55, mist * 0.4 * smoothstep(0.12, 0.0, inside) * (1.0 - 0.8 * drop.Cover));
 	return vec4(light, smoothstep(0.0, 0.004, inside));
@@ -684,8 +683,8 @@ vec4 Pass(PassInput i) {
 	Creeping(drop, p, 0.0125 * LARGE, 0.021 * LARGE, 0.0008 * LARGE, 0.0052 * LARGE, 0.21 * rain, 0.055, 23.0, pixel);
 	Creeping(drop, p, 0.036 * LARGE, 0.062 * LARGE, 0.0024 * LARGE, 0.0070 * LARGE, 0.30 * rain, 0.10, 37.0, pixel);
 	Running(drop, p, 1.0, blow, 0.034, 0.0046, 0.0, 41.0, pixel);
-	Blown(drop, p, 0.040, 0.072, 0.0036, TAILS * rain, 47.0, pixel);
-	Blown(drop, p, 0.026, 0.040, 0.0022, TAILS * rain, 49.0, pixel);
+	Blown(drop, p, 0.040, 0.072, 0.0036, BLOWN * rain, 47.0, pixel);
+	Blown(drop, p, 0.026, 0.040, 0.0022, BLOWN * rain, 49.0, pixel);
 	Running(drop, p, 1.0, blow, 0.021, 0.0034, 1.0, 59.0, pixel);
 	Running(drop, p, -1.0, 1.0 - blow, 0.034, 0.0046, 0.0, 53.0, pixel);
 
@@ -795,7 +794,7 @@ vec4 Pass(PassInput i) {
 			}
 			seen = mix(seen, plain, blurred);
 		}
-		light = mix(light, Bead(seen, light, above, drop, wide), drop.Cover * 0.97);
+		light = mix(light, Bead(seen, light, above, drop, wide, smoothstep(LIGHT_VIEW.x, LIGHT_VIEW.y, view)), drop.Cover * 0.97);
 	}
 	// The blade is behind the glass, but close to it: no drop on its way outlives it.
 	vec4 wiper = Wiper(ray, pixel);
