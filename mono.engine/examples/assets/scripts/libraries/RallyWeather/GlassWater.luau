@@ -135,11 +135,16 @@ const float BETWEEN = 0.10;
 // Low on the glass hardly any lies: over the black vents before the glass it reads as noise. Up to and from which height, metres, and how much.
 const vec2 FOOT = vec2(0.04, 0.17);
 const float AT_FOOT = 0.10;
+// The small drops keep closer company still: between which heights of a finer pattern bare glass goes over into a cluster, and how many of
+// them stand on the bare glass and in a cluster.
+const vec2 CLUSTERS = vec2(0.36, 0.58), CROWDS = vec2(0.30, 2.40);
 // The dark edge where a drop turns the light away, and the one bright point of the sky on its skin.
 const float RING = 0.55, SPARK = 0.75;
 // Before the light sky a drop shows that sky again, upside down: clear in its middle and foot, dark in a soft rim where it turns the
 // light away, most in its crown. How dark the rim is, how dark the middle, and how dark a drop too small to show the two.
-const float SKY_RIM = 0.94, SKY_MIDDLE = 0.08, SKY_SMALL = 0.66;
+const float SKY_RIM = 0.94, SKY_MIDDLE = 0.08, SKY_SMALL = 0.62;
+// How much of the dark rim a small drop has, the least and the most, and from how many pixels to how many it gets all of it.
+const vec2 FAINT = vec2(0.74, 1.00), WHOLE = vec2(3.0, 7.0);
 // How much of what stands behind a drop shows in its crown before the wood, and the rest is the road: with less a drop is a grey
 // pebble there. Before the sky it shows the road alone, and stands dark.
 const float SEE_THROUGH = 0.70;
@@ -147,6 +152,13 @@ const float SEE_THROUGH = 0.70;
 // and an uneven neck behind it, or three or four beads in a row. How many of the places for one hold a string.
 const vec2 STRUNG_FROM = vec2(0.0, -0.10);
 const float STRUNG = 0.60;
+// How far a string's tail bends to one side, in widths of its lane, and how long its waves are, the shortest and the longest against the
+// middle ones: with one bend for all, two side by side look like copies.
+const float BOWS = 0.42;
+const vec2 WAVES = vec2(0.65, 1.20);
+// They are seen where the view behind is lighter than this, and whole from the second on: before the dark wood a bent string turns
+// olive like flawed glass, and there the small drops stand alone.
+const vec2 WOODS = vec2(0.07, 0.19);
 // They are made from the single drops: how many of those are left there.
 const float SINGLE = 0.72;
 // Half as wide as a string's head is, the least and the most, metres as the eye sees them, and pixels of half width under which
@@ -196,6 +208,11 @@ float Gathered(vec2 p) {
 
 // 0 while the windscreen is drawn, 1 for the windows at the sides.
 float pane = 0.0;
+
+// How closely the small drops stand at a place.
+float Crowded(vec2 p) {
+	return mix(CROWDS.x, CROWDS.y, smoothstep(CLUSTERS.x, CLUSTERS.y, 0.6 * Smooth(p * 31.0, 19.0) + 0.4 * Smooth(p * 73.0, 21.0)));
+}
 // How this pixel's ray slants over the glass: the way along it, and how much shorter things look that way.
 vec2 slant = vec2(0.0, 1.0);
 float lying = 1.0;
@@ -416,7 +433,7 @@ void Sitting(inout Drop best, vec2 p, float cell, float small, float large, floa
 	float chance = Hash(vec3(at, seed + 5.0 + stroke * 7.0));
 	if (life <= 0.0 || chance > 0.9) return;
 	// They gather: thick clusters beside nearly bare glass, large patches and small ones.
-	float held = min(share * Thick(middle) * Held(wiped) * (pane > 0.5 ? 1.6 : 2.9 * Gathered(middle)), 0.94);
+	float held = min(share * Thick(middle) * Held(wiped) * (pane > 0.5 ? 1.6 : 2.9 * Gathered(middle) * Crowded(middle)), 0.94);
 	if (chance > held) return;
 	// Air at speed drags a drop on by small jerks; it hangs between them.
 	float jerks = life * (0.8 + 1.6 * chance / held) + Hash(vec3(at, seed + 7.0));
@@ -557,7 +574,8 @@ void Strings(vec2 p, float lanes, float cell, float wide, float share, float see
 	name.z += 7.0 * floor(age) + 300.0;
 	float life = min(fract(age) * span, (1.0 - fract(age)) * span * 2.0);
 	float c = Hash(name), d = Hash(name + vec3(0, 0, 1)), e = Hash(name + vec3(0, 0, 2)), f = Hash(name + vec3(0, 0, 3));
-	float reach = mix(0.30, 0.88, d * (0.4 + 0.6 * c)), foot = 0.05 + (0.90 - reach) * e, u = (rows - row - foot) / reach;
+	float g = Hash(name + vec3(0, 0, 4)), h = Hash(name + vec3(0, 0, 5)), waves = mix(WAVES.x, WAVES.y, g);
+	float reach = mix(0.22, 0.80, d * mix(0.35, 1.0, h)), foot = 0.05 + (0.90 - reach) * e, u = (rows - row - foot) / reach;
 	if (u < 0.0 || u > 1.0 || life <= 0.0) return;
 	float mid = (own + 0.5 + 0.34 * (b - 0.5)) * lanes, from = r + (0.5 - u) * reach * cell;
 	vec2 way = vec2(sin(mid), cos(mid)), middle = STRUNG_FROM + way * from;
@@ -565,12 +583,13 @@ void Strings(vec2 p, float lanes, float cell, float wide, float share, float see
 	// The blade takes what hangs into its arc.
 	if (Wiped(p).x < 50.0) return;
 	// It wanders, least at its head.
-	float strays = 0.12 * lanes * r * (Smooth(vec2(u * 1.7, c * 900.0), seed) - 0.5) + 0.05 * lanes * r * (Smooth(vec2(u * 7.0, c * 700.0), seed) - 0.5);
+	float strays = lanes * r * (mix(0.10, 0.20, h) * (Smooth(vec2(u * 1.7 * waves + 31.0 * g, c * 900.0), seed) - 0.5) + mix(0.04, 0.08, g) * (Smooth(vec2(u * 7.0 * waves + 17.0 * h, c * 700.0), seed) - 0.5));
+	strays += BOWS * lanes * r * (h - 0.5) * (1.0 - u) * (1.0 - u);
 	vec2 across = vec2(way.y, -way.x);
 	float side = ((turned - mid) * r - strays) * length(AsSeen(across)), stands = length(AsSeen(way));
 	float tall = reach * cell * stands, full = min(wide * mix(HEAD.x, HEAD.y, f * f * f), min(0.24 * tall, 0.30 * lanes * r * length(AsSeen(across))));
 	float big = full * smoothstep(0.0, 0.25, life), half_;
-	side += big * 0.09 * sin(u * tall / full * 0.9 + 40.0 * c) * smoothstep(1.0, 0.6, u);
+	side += big * mix(0.06, 0.15, h) * sin(u * tall / full * 0.9 * waves + 40.0 * g) * smoothstep(1.0, 0.6, u);
 	if (f < 0.12 || fract(f * 7.0) < 0.72) {
 		// One piece: the head pulls a neck behind it that swells and thins.
 		float under = (1.0 - u) * tall - big, neck = mix(0.50, 0.92, u) * (0.40 + 1.20 * Smooth(vec2(u * tall / 0.0052, c * 500.0), seed + 1.0));
@@ -582,7 +601,7 @@ void Strings(vec2 p, float lanes, float cell, float wide, float share, float see
 		float off = (at - bead - 0.5 - 0.44 * (Hash(vec3(bead, c * 4096.0, seed + 3.0)) - 0.5)) * tall / many, long_ = min(size * (1.0 + 1.3 * Hash(vec3(bead, c * 4096.0, seed + 4.0))), 0.27 * tall / many);
 		half_ = size * sqrt(max(1.0 - off * off / (long_ * long_), 0.0));
 	}
-	half_ *= 1.0 + 0.16 * sin(u * tall / full * 1.7 + 30.0 * c + (side > 0.0 ? 2.0 : 0.0));
+	half_ *= 1.0 + mix(0.08, 0.22, g) * sin(u * tall / full * mix(1.1, 1.9, h) + 30.0 * g + (side > 0.0 ? 0.8 + 2.4 * h : 0.0));
 	float blurs = 0.5 * soft * pixel, cover = (1.0 - smoothstep(half_ - blurs, half_ + blurs, abs(side))) * smoothstep(LEAST.x, LEAST.y, half_ / pixel);
 	if (cover > string_.x) {
 		string_ = vec3(cover, clamp(side / max(half_, 1e-5), -1.0, 1.0), half_ / pixel);
@@ -629,7 +648,7 @@ vec3 Bead(vec3 seen, vec3 behind, vec3 above, Drop drop, float pixels, float sky
 	body = mix(dot_, body, smoothstep(0.9, 2.6, pixels));
 	if (sky <= 0.0) return body;
 	float ring = smoothstep(0.15, 0.75, length(d)) * mix(0.32, 1.0, smoothstep(-0.7, 0.6, d.y));
-	float dark = mix(SKY_SMALL * mix(0.7, 1.0, smoothstep(-0.6, 0.4, d.y)), mix(SKY_MIDDLE, SKY_RIM, ring), smoothstep(1.8, 4.0, pixels));
+	float dark = mix(SKY_SMALL * mix(0.7, 1.0, smoothstep(-0.6, 0.4, d.y)), mix(SKY_MIDDLE, SKY_RIM * mix(mix(FAINT.x, FAINT.y, drop.Shine), 1.0, smoothstep(WHOLE.x, WHOLE.y, pixels)), ring), smoothstep(1.8, 4.0, pixels));
 	return mix(body, behind * (1.0 - dark), sky);
 }
 
@@ -747,8 +766,8 @@ vec4 Pass(PassInput i) {
 	float dry = wiped.x < 50.0 ? exp(-wiped.x * 1.6) : 0.0;
 	Drop drop = Drop(vec2(0.0), 0.0, 0.0, 0.0);
 	vec2 film = vec2(0.0);
-	Sitting(drop, p, 0.0064 * LARGE, 0.0007 * LARGE, 0.0019 * LARGE, 0.42 * rain, 7.0, pixel);
-	Sitting(drop, p, 0.0098 * LARGE, 0.0007 * LARGE, 0.0036 * LARGE, 0.24 * rain, 11.0, pixel);
+	Sitting(drop, p, 0.0064 * LARGE, 0.0005 * LARGE, 0.0025 * LARGE, 0.42 * rain, 7.0, pixel);
+	Sitting(drop, p, 0.0098 * LARGE, 0.0006 * LARGE, 0.0044 * LARGE, 0.24 * rain, 11.0, pixel);
 	Creeping(drop, p, 0.0125 * LARGE, 0.021 * LARGE, 0.0008 * LARGE, 0.0052 * LARGE, 0.21 * rain, 0.055, 23.0, pixel);
 	Creeping(drop, p, 0.036 * LARGE, 0.062 * LARGE, 0.0024 * LARGE, 0.0070 * LARGE, 0.30 * rain, 0.10, 37.0, pixel);
 	Strings(p, 0.030, 0.078, 1.0, STRUNG, 41.0, pixel);
@@ -827,6 +846,13 @@ vec4 Pass(PassInput i) {
 	light = mix(light, max(light, SKY * RUN_EDGE), 0.6 * run_.x * run_.y);
 
 	if (string_.x > 0.0) {
+		// Told over a small neighbourhood: by the pixel alone a string would break up in the gaps between the leaves.
+		float view = dot(light, vec3(0.2126, 0.7152, 0.0722));
+		for (int k = 0; k < 6; ++k) {
+			float turn_ = 1.0472 * float(k);
+			view += dot(Colour(clamp(i.UV + vec2(cos(turn_), sin(turn_)) * (k % 2 == 0 ? 0.010 : 0.020) * vec2(lighting.Target.y * lighting.Target.z, 1.0), 0.001, 0.999)).rgb, vec3(0.2126, 0.7152, 0.0722));
+		}
+		string_.x *= smoothstep(WOODS.x, WOODS.y, view / 7.0);
 		light = mix(light, Strung(light, p, pixel), string_.x);
 		drop.Cover *= 1.0 - string_.x;
 		thin *= 1.0 - string_.x;
