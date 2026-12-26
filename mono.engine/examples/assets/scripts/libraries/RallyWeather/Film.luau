@@ -20,6 +20,8 @@ const float NEAR = 0.3;
 const float LENS = 1.0;
 // How far the light spreads in the middle and in the corners, and the colours everywhere, in pixels of a picture 1080 high.
 const float SOFT = 0.4, CORNER = 1.9, COLOURS = 2.2;
+// How far the brightest parts go up to white, 0 for a flat light grey.
+const float WHITE = 1.0;
 // The grain in the dark and in the light, in steps of 255, and how light the deepest black is: no sensor sees none.
 const float GRAIN_DARK = 1.5, GRAIN_LIGHT = 0.7, BLACK = 0.012;
 
@@ -98,10 +100,13 @@ void main() {
 	vec3 x = light;
 	vec3 shown = (x * (2.2 * x + 0.035)) / (x * (2.05 * x + 0.85) + 0.12);
 	shown = pow(clamp(shown, 0.0, 1.0), vec3(1.0 / 2.2)) * 0.932 + 0.009;
-	// Only the open sky and its mirror in the road go on up a little. In a dull day's film even they are a light grey.
 	float shownLuma = Luma(shown);
 	shown += mix(0.13, 0.04, LENS) * smoothstep(0.66, 0.90, shownLuma);
 	shown += LENS * BLACK * pow(1.0 - min(shownLuma, 1.0), 4.0);
+	// What is bright, the open sky, its mirror in the road and the spray, goes on up to near white and loses its colour there,
+	// as in a camera set for the wood. What is darker than 0.4 stays.
+	float bright = Luma(shown), up = bright + WHITE * 0.21 * pow(smoothstep(0.40, 0.87, bright), 0.9);
+	shown = mix(shown * (up / max(bright, 1e-3)), vec3(up), WHITE * clamp((up - 0.86) / 0.10, 0.0, 1.0));
 
 	float grain = Hash(vec3(gl_FragCoord.xy, 7.0 + 911.0 * fract(luma * 97.0))) + dither - 1.0;
 	if (LENS > 0.0) {
