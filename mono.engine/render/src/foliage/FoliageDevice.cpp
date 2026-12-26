@@ -593,7 +593,7 @@ namespace engine::render {
 			// the crown's.
 			glm::vec2 *Sway = nullptr;
 			FoliageCrown *Crown = nullptr;
-			std::vector<float> Solid;
+			std::vector<float> Solid{};
 		};
 		// Meshes that stream leave their versions behind.
 		if (Sways.size() >= 4096) Sways.clear();
