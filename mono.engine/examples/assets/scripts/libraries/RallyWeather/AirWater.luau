@@ -2,6 +2,9 @@
 -- Rain in the air, and before the open sky the uneven tone of the cloud. Where the rain lands is drawn with the ground, in
 -- `HollowHaze`. Seen from the car all drops move one way, along `axis`, so they are drawn as lines on tubes round that axis:
 -- straight down when the car stands, out of one point ahead of it at speed.
+--
+-- Under the rain it lays what the sky spills over the wood's edge and the window frame, which `SkyGlow` drew before. That
+-- comes ahead of the water on the glass, so a drop before the sky keeps its dark edge.
 
 return [[
 #pragma parameter vec3 turn = 0, 0, 0
@@ -13,6 +16,8 @@ return [[
 #pragma parameter float amount = 1
 
 const vec3 SKY = vec3(0.62, 0.66, 0.68);
+// The light of the open sky as the picture holds it.
+const vec3 OPEN_SKY = vec3(0.75, 0.77, 0.78);
 
 float Hash(vec3 at) {
 	uvec3 q = uvec3(ivec3(floor(at + 0.5)) + 1048576);
@@ -85,8 +90,8 @@ vec4 Pass(PassInput i) {
 	// Before the sky a drop is hardly to be told from it.
 	cover *= 1.0 - 0.7 * open_;
 	float shade = open_ > 0.0 ? 0.24 * open_ * Cloud(way) : 0.0;
-	float all_ = 1.0 - (1.0 - cover) * (1.0 - shade);
-	if (all_ < 0.003) return vec4(0.0);
-	return vec4(SKY * 0.92 * cover / all_, all_);
+	float spill = i.Depth < lighting.View.z ? Previous(i.UV).r : 0.0, all_ = 1.0 - (1.0 - cover) * (1.0 - shade) * (1.0 - spill);
+	if (all_ < 0.001) return vec4(0.0);
+	return vec4((SKY * 0.92 * cover + OPEN_SKY * spill * (1.0 - cover)) / all_, all_);
 }
 ]]

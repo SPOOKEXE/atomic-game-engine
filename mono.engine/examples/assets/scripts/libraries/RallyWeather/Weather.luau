@@ -8,6 +8,7 @@ local Glass = require(script.Parent.Glass)
 local GlassWater = require(script.Parent.GlassWater)
 local AirWater = require(script.Parent.AirWater)
 local HollowHaze = require(script.Parent.HollowHaze)
+local SkyGlow = require(script.Parent.SkyGlow)
 local Wake = require(script.Parent.Wake)
 local Look = require(script.Parent.Look)
 local ShutterSmear = require(script.Parent.Shutter)
@@ -66,6 +67,7 @@ export type Weather = typeof(setmetatable(
 		Glass: RenderPass,
 		Wake: RenderPass,
 		Air: RenderPass,
+		SkySpill: RenderPass,
 		Hollow: RenderPass,
 		LowShutter: RenderPass,
 		Shutter: RenderPass,
@@ -127,12 +129,20 @@ local function Ghost(parent: Instance, name: string): Part
 	return ghost
 end
 
+-- A pass that only leaves its picture, a quarter as wide and high, to a pass after it.
+local function Small(pass: RenderPass): RenderPass
+	pass.Composite = false
+	pass.Scale = 0.25
+	return pass
+end
+
 -- The passes over the picture, switched off until `Draw` wants them. Made once, whoever asks.
 local passes: {
 	Hollow: RenderPass,
 	LowShutter: RenderPass,
 	Shutter: RenderPass,
 	Air: RenderPass,
+	SkySpill: RenderPass,
 	Glass: RenderPass,
 	Wake: RenderPass,
 }?
@@ -146,6 +156,8 @@ local function Passes()
 		-- The ground's part before the spray, the rest after the sky: see `Shutter`. Rain is a streak of its own already.
 		LowShutter = Pass("RallyLowShutter", ShutterSmear, Enum.PassStage.Lighting, 8),
 		Shutter = Pass("RallyShutter", ShutterSmear, Enum.PassStage.Transparent, 3),
+		-- It needs only the depth. The rain reads what the last small pass left, so no other may come between the two.
+		SkySpill = Small(Pass("RallySkySpill", SkyGlow, Enum.PassStage.Transparent, 2)),
 		-- The rain is in the picture before the glass bends it.
 		Air = Pass("RallyAir", AirWater, Enum.PassStage.Transparent, 5),
 		-- Only the film comes after it, and that is no pass: it works on the finished picture.
@@ -176,6 +188,7 @@ function Weather.new(parent: Instance): Weather
 		LowShutter = over.LowShutter,
 		Shutter = over.Shutter,
 		Air = over.Air,
+		SkySpill = over.SkySpill,
 		Glass = over.Glass,
 		Wake = over.Wake,
 		Tyres = tyres,
@@ -298,6 +311,7 @@ end
 local function DrawAir(self: Weather, state: CarState, frame: CFrame, seconds: number, dt: number)
 	local camera = workspace.CurrentCamera :: Camera?
 	Enable(self.Air, camera ~= nil)
+	Enable(self.SkySpill, camera ~= nil)
 	Enable(self.Hollow, camera ~= nil)
 	if camera == nil then
 		return
