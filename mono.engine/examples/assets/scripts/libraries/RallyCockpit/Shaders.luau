@@ -453,7 +453,10 @@ float Touched(vec3 rest, bool rim) {
 	vec2 place = rim ? vec2(atan(lies.x, lies.y), 0.25 * atan(over, length(lies) - 0.165)) / 6.2831853 + vec2(0.5, 0.125) : vec2(0.375, 0.625) + vec2(lies.x, -lies.y) * (0.375 / 0.19);
 	vec2 left = mix(vec2(1.0), textureLod(hold, place, 0.0).rg, vec2(holdRight, holdLeft));
 	float open = left.x * left.y;
-	return mix(rim ? 0.10 : 0.22, 1.0, open * sqrt(open));
+	// Along the rim the shade of the whole hand goes on for two fingers' breadth before thumb and little finger.
+	if (rim) open *= 1.0 - 0.62 * max(holdRight * smoothstep(0.093, 0.050, abs(place.x - 0.727)), holdLeft * smoothstep(0.093, 0.050, abs(place.x - 0.291)));
+	// Squared and more, so that the shade reaches a finger's breadth past the hand and does not end in a line.
+	return mix(rim ? 0.06 : 0.10, 1.0, open * open * open);
 }
 // Noise that fades to its mean before it gets finer than the picture, or cloth and leather boil with grain.
 float Fine(vec3 p) {
@@ -1237,16 +1240,17 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		vec2 rim_ = min(uv, 1.0 - uv) * vec2(1.6, 1.0);
 		float dirty = 0.75 * smoothstep(0.42, 0.72, grease) + 0.8 * smoothstep(0.16, 0.0, min(rim_.x, rim_.y)) * (0.4 + 0.6 * dust) + 0.5 * smoothstep(0.70, 0.88, Fine(vec3(uv * vec2(80.0, 50.0), 5.0)));
 		picture = Display(uv) * (1.0 - 0.20 * min(dirty, 1.0));
+		// The figures shine through a thick pane: a little less light than their own, by place more or less of it.
+		picture *= 0.60 + 0.38 * smoothstep(0.32, 0.68, 0.65 * Noise(vec3(uv * vec2(3.2, 2.4), 31.0)) + 0.35 * grease);
 		// The housing stands over the pane and shades it along its upper edge and the one towards the window.
 		picture *= mix(0.55, 1.0, smoothstep(0.0, 0.055, uv.y)) * mix(0.70, 1.0, smoothstep(0.0, 0.030, uv.x));
-		// The sky before the car lies in the glass where it covers no figure: over the upper right corner and down between gear and
-		// speed, its far side ragged with the trees that go by. The lamps stand in the housing's shade and stay clear of it. It
-		// glides with the car but never as far as the speed.
+		// The windscreen lies in the cover glass, over the figures too: a broad slanting sheet from the upper right, its near side
+		// ragged with the trees that go by, spent towards the lower edge. It slides as the car turns. The rest of the pane keeps a
+		// thin veil, so its black is never quite black.
 		float wood_ = Noise(vec3(uv.x * 11.0 + travel * 0.05, uv.y * 5.0, 5.0)) - 0.5;
-		float near_ = uv.x - 0.455 + 0.14 * uv.y - glide - 0.035 * wood_;
-		vec2 free_ = max(vec2(0.625 + 0.6 * glide - uv.x, (0.405 - uv.y) * 0.625), 0.0);
-		float sheet_ = smoothstep(-0.060, 0.030, near_) * smoothstep(0.095, 0.145, length(free_)) * smoothstep(1.02, 0.10, uv.y) * smoothstep(0.02, 0.17, uv.y);
-		picture += sky * min(sqrt(gap), 1.1) * (0.0120 + 0.0075 * min(dirty, 1.0) + 0.080 * sheet_ * (1.0 + 0.45 * smoothstep(0.34, 0.10, uv.y)) * (0.75 + 0.45 * min(dirty, 1.0)));
+		float near_ = uv.x - 0.500 + 0.34 * uv.y - 3.0 * glide - 0.060 * wood_;
+		float sheet_ = smoothstep(-0.050, 0.045, near_) * mix(1.0, 0.38, smoothstep(0.12, 0.46, near_)) * smoothstep(1.10, 0.20, uv.y) * smoothstep(0.04, 0.20, uv.y);
+		picture += sky * min(sqrt(gap), 1.1) * (0.0200 + 0.0100 * min(dirty, 1.0) + 0.175 * sheet_ * (0.80 + 0.40 * min(dirty, 1.0)));
 		c.Colour += vec3(0.034, 0.034, 0.032) * dirty;
 		c.Rough += 0.16 * dirty;
 	} else if (kind == 37) {
@@ -1337,6 +1341,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	if (kind != 34 && kind != 6 && kind != 31 && kind != 36 && kind != 12) light += lit * EDGE * (kind == 2 || kind == 7 || (kind == 8 && free > 0.5) ? 0.30 : 1.0) * pow(1.0 - facing, 3.0) * (0.45 + 1.1 * dust) * smoothstep(0.78, 0.94, p.y);
 	// The nap of the wheel's rim stands up into the low sky: a broad soft light on what looks up, black beneath.
 	if (kind == 7) light = light * mix(0.45, 1.0, smoothstep(-0.35, 0.55, n.y)) + lit * nap_ * (0.6 + 0.8 * dust) * (0.105 * smoothstep(0.20, 0.95, n.y) + 0.110 * pow(1.0 - facing, 1.5) * smoothstep(-0.1, 0.6, n.y));
+	// The door's window lies on the wheel's plate and its letters as a dull broad light, without which no hand could throw a shade there.
+	if ((kind == 8 || kind == 15) && free > 0.5 && dot(p - HUB, p - HUB) < 0.03) light += (kind == 8 ? 1.0 : 2.8) * sky * sqrt(gap) * 0.021 * (0.55 + 0.9 * dust) * max(n.z, 0.0) * mix(0.35, 1.0, smoothstep(0.68, 0.90, p.y));
 	// Trees that pass and the wet glass let the light through in broad uneven bars.
 	if (kind == 34) light *= mix(0.93, 0.66, UNEVEN) + mix(0.0, 0.52, UNEVEN) * smoothstep(0.22, 0.78, Noise(vec3(p.x * 4.1 + p.z * 2.3 + travel * 0.020, p.x * 1.3 - p.z * 3.0, 3.0)) * 0.7 + Noise(vec3(p.x * 9.0 - travel * 0.013, p.z * 7.0, 8.0)) * 0.3);
 	// The dash's roll faces the seats: the low sky lies along it as a soft band before it turns down into the dark.
@@ -1438,18 +1444,21 @@ local GLOVE = [[// Leather, knitted wool, heavy cloth and webbing: all that sets
 	// Palm and finger insides are dark and damp from the rim.
 	colour = stuff.r * mix(hide, mix(vec3(0.185, 0.160, 0.126), hide * 0.45, woven), grips);
 	colour *= 1.0 - 0.30 * in_;
+	// Where glove and rim have rubbed on each other the hide is darker and smooth, and dirt has gathered in its seams.
+	float used_ = (1.0 - woven) * (1.0 - lever_) * max(smoothstep(0.35, 0.80, dirty), smoothstep(0.013, 0.004, off_));
+	colour *= mix(vec3(1.0), vec3(0.79, 0.75, 0.67), used_) * mix(0.62, 1.0, smoothstep(0.40, 0.82, stuff.a));
 	// Leather pressed on the rim: a tight dark line of touch that goes when the hand lets go.
-	colour *= mix(0.40, 1.0, smoothstep(0.0, 0.0055, off_));
+	colour *= mix(0.30, 1.0, smoothstep(0.0, 0.0055, off_)) * mix(0.62, 1.0, smoothstep(0.002, 0.016, off_));
 	back = 0.033 * (1.0 - 0.7 * in_);
 	// The hand lies in the light of the glass, the gauntlet behind it less and less.
 	float away = length(p - HUB - vec3(sign(p.x - HUB.x) * 0.165, 0.015, 0.0));
 	colour *= mix(0.70, 1.0, smoothstep(0.165, 0.055, away));
 	coarse = 0.0;
 	// Worn leather keeps a little of the window where it is greasy, cloth nothing.
-	shine = 0.010 * (1.0 - woven) * (0.35 + 0.65 * grips);
-	rough = 0.60;
+	shine = (0.010 * (0.35 + 0.65 * grips) + 0.018 * used_) * (1.0 - woven);
+	rough = mix(0.60, 0.42, used_);
 	// The small creases are cut into the fourth channel, 2 mm at the most.
-	height += 0.0020 * stuff.a * (1.0 - 0.5 * in_);]]
+	height += 0.0020 * stuff.a * (1.0 - 0.5 * in_) * (1.0 - 0.45 * used_);]]
 
 -- The suit is dark blue, with one coloured bar on it.
 local SLEEVE = [[colour = mix((stuff.r - 0.20 * smoothstep(0.42, 0.58, stuff.r) * smoothstep(0.70, 0.64, stuff.r)) * 0.80 * SUIT + 0.10 * smoothstep(0.64, 0.72, stuff.r), vec3(0.150, 0.026, 0.020), stuff.g);

@@ -400,7 +400,7 @@ function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
 		screen:SetMaterialParameter("kmh", math.round(math.abs(state.Speed) * 3.6))
 		screen:SetMaterialParameter("turns", math.round(math.min(revs, 1) * 76))
 	end
-	-- The sky's reflection in the pane slides as the car turns and leans, and stays between the figures.
+	-- The sky's reflection in the pane slides over the figures as the car turns and leans.
 	local ahead, aside = state.Frame.LookVector, state.Frame.RightVector
 	local glide = math.clamp(0.022 * math.sin(2 * math.atan2(ahead.X, ahead.Z)) + 0.35 * aside.Y + 0.15 * ahead.Y, -0.028, 0.028)
 	if math.abs(glide - self.Glide) > 0.001 then
