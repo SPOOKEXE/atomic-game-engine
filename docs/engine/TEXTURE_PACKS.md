@@ -23,7 +23,15 @@ material.Parent = part
 ```
 
 The importer reads `textures/block/` of every namespace in the pack, and the numbered tiles of
-connected textures. Tile 3 of `stone` is `stone_3`. Pictures of items, entities and the interface are
+connected textures. Tile 3 of `stone` is `stone_3`.
+
+A connected texture with `method=repeat` is one picture cut into tiles, 2 by 2 blocks for example. The
+importer also puts the tiles together again: `stone_repeat` is the whole picture, named after the first
+block that wears it. Use that one on a wall, with texture coordinates that run on from block to block and
+cover the picture once in those 2 by 2 blocks. Single tiles show a line at each edge, because the edge of
+a tile is blended with the other side of the same tile.
+
+Pictures of items, entities and the interface are
 left out.
 
 These files are reported and skipped:
@@ -33,6 +41,8 @@ These files are reported and skipped:
   frames together may have as many pixels as one picture of 8192 by 8192.
 - a block whose files another block of the pack already gives, such as `a/b.png` and `a_b.png`
 - a block whose name is longer than 200 letters
+- a connected texture that repeats, when a tile is missing or its tiles do not fit together. The tiles that
+  are there are still imported one by one.
 - a link in a folder. What it points to is not part of the pack, and `--publish` would serve it.
 
 Import a newer version under the same name to replace the older one. Files that the new version does not
@@ -57,10 +67,11 @@ keeps its first frame.
 
 ## The BlockValley demo
 
-`BlockValley` is a valley of blocks with four looks: `Plain`, `Golden`, `Misty` and `Night`. A button
-picks one for everybody. The looks are light, sky, bloom and two passes, all set in the scripts. Its
-grass, leaves, plants and water are shaders in the script. They move in the wind, and so do their
-shadows. The soft edges of the shadows are the engine's own.
+`BlockValley` is a valley of blocks with four looks: `Day`, `Golden`, `Misty` and `Night`. A button picks
+one for everybody. The looks are light, sky, bloom and two passes, all set in the scripts. Its rock,
+sand, grass, leaves, plants and lamps are shaders in the script, and the pond is a `WaterBody`. One wind
+moves all of them and their shadows: that of `ValleyClouds`, under `Lighting`. The soft edges of the
+shadows are the engine's own.
 
 `BlockShafts` draws the shafts of light, which show while the sun is in front of the camera: turn round
 in `Golden`, or pick `Misty`. It needs the way to the sun as one camera sees it, so each viewer's camera

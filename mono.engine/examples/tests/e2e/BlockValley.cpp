@@ -72,14 +72,18 @@ TEST_CASE("the block valley wears its packs and its looks", "[examples][scene][m
 			if (material->Asset.IsValid()) packs.insert(std::string(material->Asset.Text()));
 		});
 	});
-	CHECK(shaders == std::set<std::string>{"BlockGrass", "BlockLeaves", "BlockPlant", "BlockWater"});
-	CHECK(packs.contains("packs/mosque/stone_1.amat"));
-	CHECK(packs.contains("packs/mosque/prismarine_bricks_15.amat"));
-	CHECK(packs.contains("packs/chronos/copper_block_1.amat"));
+	CHECK(
+		shaders == std::set<std::string>{
+					   "BlockGrass", "BlockLamp", "BlockLeaves", "BlockPlant", "BlockRock", "BlockSand"
+				   }
+	);
+	CHECK(packs.contains("packs/mosque/stone_repeat.amat"));
+	CHECK(packs.contains("packs/mosque/prismarine_bricks_repeat.amat"));
+	CHECK(packs.contains("packs/chronos/copper_block_repeat.amat"));
 	CHECK(packs.contains("packs/mattest/gold_block_10.amat"));
 	CHECK(packs.contains("packs/mattest/iron_block_0.amat"));
 	CAPTURE(meshes, triangles, boxes, packs.size());
-	// One mesh a material and one each for the lamps: far fewer than there are blocks.
+	// One mesh a material and two of leaves: far fewer than there are blocks.
 	CHECK(meshes == packs.size() + shaders.size() + 1);
 	// About 46 by 38 columns up to 20 blocks tall: whole cubes would take ten times this.
 	CHECK(triangles > 10'000);
@@ -95,6 +99,10 @@ TEST_CASE("the block valley wears its packs and its looks", "[examples][scene][m
 		return engine::scene::LightingOf(store);
 	};
 	const auto golden = look("Golden");
+	// One wind: the clouds', which the plants, the leaves and the pond take their half of.
+	const engine::scene::Environment sky = engine::scene::EnvironmentOf(store);
+	CHECK(sky.HasClouds);
+	CHECK(engine::scene::BreezeOf(sky.CloudLayer).X > 3.0f);
 	// A post-process shader of its own would draw in place of the tone map, and lose the bloom.
 	CHECK_FALSE(engine::scene::PostProcessShaderOf(store).IsValid());
 	CHECK(golden.BloomIntensity > 0.0f);
@@ -110,11 +118,11 @@ TEST_CASE("the block valley wears its packs and its looks", "[examples][scene][m
 	// Ahead of the first view in the mist, behind it in the evening.
 	CHECK(misty.Passes[0].Parameters[2] < 0.0f);
 	CHECK(golden.Passes[0].Parameters[2] > 0.0f);
-	const auto plain = look("Plain");
-	CHECK(plain.BloomIntensity == 0.0f);
-	REQUIRE(plain.PassCount == 1);
-	CHECK(plain.Passes[0].Parameters != golden.Passes[1].Parameters);
-	CHECK_FALSE(plain.Direction == golden.Direction);
+	const auto day = look("Day");
+	CHECK(day.BloomIntensity < golden.BloomIntensity);
+	REQUIRE(day.PassCount == 1);
+	CHECK(day.Passes[0].Parameters != golden.Passes[1].Parameters);
+	CHECK_FALSE(day.Direction == golden.Direction);
 	const auto night = look("Night");
 	CHECK(night.BloomIntensity > golden.BloomIntensity);
 	REQUIRE(night.PassCount == 1);

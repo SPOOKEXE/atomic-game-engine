@@ -3,17 +3,19 @@
 --
 -- Press Play and walk about. The buttons at the bottom change the look:
 --
---   * `Plain`: the engine's own light and nothing over it
+--   * `Day`: a clear morning under drifting clouds
 --   * `Golden`: a low warm sun, cool shadows, bloom, and shafts from the sun
 --   * `Misty`: a pale morning that fades with distance
 --   * `Night`: moonlight, lamps and a wide bloom
 --
--- Stone, brick, tile, glass and metal are materials read from three packs with
+-- Paving, brick, tile, wood, glass and metal are materials read from three packs with
 -- LabPBR maps, all public domain. `docs/engine/TEXTURE_PACKS.md` says how to put
 -- them on your local content origin. Without them those blocks are white.
 --
--- Grass, leaves, plants and water are shaders in this file. Wind and waves move
--- the vertices, so their shadows move as well.
+-- Rock, sand, grass, leaves, plants and lamps are shaders in this file, and the pond
+-- is a `WaterBody`. One wind blows over all of it: what drives the clouds bends the
+-- plants, rustles the leaves and ripples the pond. Select `ValleyClouds` and change
+-- `WindSpeed` or `WindDirection` to see it.
 --
 -- Run it:
 --
@@ -25,6 +27,8 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local BLOCK = 2
 local ACROSS, DEEP = 46, 38
 local POND_LEVEL = 3
+-- Along world X and Z: where the clouds go, the plants lean and the waves run.
+local WIND = Vector2.new(1, 0.35)
 
 -- Camera --------------------------------------------------------------------
 
@@ -39,23 +43,24 @@ eye:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(-27, 23, 36), Vector3.new(5
 
 -- Every pattern is drawn on sixteen texels a block, like the art it stands beside.
 local HASH = [[
+uint Mix(uint value) {
+	value = value * 747796405u + 2891336453u;
+	value = ((value >> ((value >> 28u) + 4u)) ^ value) * 277803737u;
+	return (value >> 22u) ^ value;
+}
+// From 0 to 1 for each place of a whole-number grid, however far out.
 float Hash(vec2 at) {
-	return fract(sin(dot(at, vec2(127.1, 311.7))) * 43758.5453);
+	ivec2 cell = ivec2(floor(at));
+	return float(Mix(uint(cell.x) + Mix(uint(cell.y))) >> 8u) / 16777216.0;
+}
+// Soft patches one unit across, from 0 to 1.
+float Patches(vec2 at) {
+	vec2 cell = floor(at), part = at - cell;
+	part = part * part * (3.0 - 2.0 * part);
+	return mix(mix(Hash(cell), Hash(cell + vec2(1.0, 0.0)), part.x),
+		mix(Hash(cell + vec2(0.0, 1.0)), Hash(cell + vec2(1.0, 1.0)), part.x), part.y);
 }
 ]]
-
--- `Vertex` is compiled apart from the rest of a shader and sees no other function of
--- it, so what two shaders share there is text in both.
-local WIND = [[
-	vec3 at = v.Position;
-	float gust = 0.6 + 0.4 * sin(v.Time * 0.7 + at.x * 0.08);
-	vec3 wind = gust * vec3(sin(v.Time * 2.1 + at.x * 0.9 + at.z * 0.6), 0.35 * sin(v.Time * 2.9 + at.x * 1.3),
-		cos(v.Time * 1.7 + at.z * 0.8 + at.y * 0.5));
-]]
-local function Waves(at: string, time: string): string
-	return `(sin(({at}).x * 1.1 + {time} * 1.6) * 0.5 + sin(({at}).y * 1.5 - {time} * 1.2) * 0.3 + `
-		.. `sin((({at}).x + ({at}).y) * 2.3 + {time} * 2.4) * 0.2)`
-end
 
 local function Shader(name: string, parent: Instance, source: string): ShaderScript
 	local made = Instance.new("ShaderScript")
@@ -66,7 +71,7 @@ local function Shader(name: string, parent: Instance, source: string): ShaderScr
 end
 
 Shader("BlockGrass", workspace, HASH .. [[
-#pragma parameter vec3 blade = 0.13, 0.27, 0.045
+#pragma parameter vec3 blade = 0.115, 0.215, 0.045
 #pragma parameter vec3 soil = 0.16, 0.085, 0.04
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec2 texel = floor(i.UV * 16.0);
@@ -81,72 +86,113 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 }
 ]])
 
+-- Rock and sand as they lie. The packs' stone and sandstone are cut slabs with a joint round
+-- each, so those are for what is built. The patches run on from block to block.
+Shader("BlockRock", workspace, HASH .. [[
+#pragma parameter vec3 rock = 0.21, 0.2, 0.185
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec2 texel = floor(i.MeshUV * 16.0) + 0.5;
+	float layers = Patches(texel * vec2(0.035, 0.16) + 40.0);
+	float lumps = Patches(texel * 0.14) * 0.6 + Patches(texel * 0.37 + 9.0) * 0.4;
+	float crack = abs(Patches(texel * vec2(0.07, 0.11) + 70.0) - 0.5);
+	float shade = 0.55 + 0.45 * layers + 0.5 * floor(lumps * 6.0) / 6.0 + 0.12 * (Hash(texel) - 0.5);
+	if (crack < 0.022) shade *= 0.62;
+	o.Albedo = rock * shade * mix(vec3(1.08, 1.0, 0.88), vec3(0.92, 0.98, 1.08), lumps);
+	o.Roughness = 0.92;
+	o.Specular = 0.35;
+}
+]])
+Shader("BlockSand", workspace, HASH .. [[
+#pragma parameter vec3 sand = 0.52, 0.4, 0.245
+void Surface(SurfaceInput i, inout SurfaceOutput o) {
+	vec2 texel = floor(i.MeshUV * 16.0) + 0.5;
+	float drift = Patches(texel * 0.045) * 0.6 + Patches(texel * vec2(0.09, 0.3)) * 0.4;
+	float grain = Hash(texel);
+	o.Albedo = sand * (0.86 + 0.2 * drift + 0.13 * (grain - 0.5)) * (grain > 0.975 ? 0.78 : 1.0);
+	o.Roughness = 0.95;
+	o.Specular = 0.3;
+}
+]])
+
+-- A sprig: small leaves scattered over a round patch, with sky between them.
 Shader("BlockLeaves", workspace, HASH .. [[
-#pragma parameter vec3 leaf = 0.09, 0.2, 0.035
+#pragma parameter vec3 leaf = 0.075, 0.165, 0.03
+#pragma parameter float shade = 1
 void Vertex(inout VertexInput v) {
-]] .. WIND .. [[
-	v.Position += wind * 0.09;
+	// Each corner is its own root, so gusts pass through a crown and its sprigs flutter.
+	Blow(v, v.Position, 12.0, 0.45, 0.22);
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	vec2 texel = floor(i.UV * 16.0);
-	vec2 side = floor(i.MeshUV);
-	float grain = Hash(texel + side * 16.0 + floor(i.Normal.xz * 3.0));
-	if (grain < 0.2) discard;
-	o.Albedo = leaf * (0.45 + 1.1 * grain);
-	o.Roughness = 0.85;
-	o.Occlusion = 0.6 + 0.4 * grain;
+	const float SIDE = 24.0, CELL = 4.0;
+	vec2 texel = floor(i.UV * SIDE);
+	vec2 cell = floor(texel / CELL);
+	float sprig = floor(i.MeshUV.x) * 37.0;
+	// Seen along its edge a sprig is a bare line.
+	vec3 plane = normalize(cross(dFdx(i.WorldPosition), dFdy(i.WorldPosition)));
+	if (shade > 0.9 && abs(dot(plane, i.View)) < 0.24) discard;
+	float best = -1.0, lit = 0.0;
+	for (int y = -1; y <= 1; ++y)
+		for (int x = -1; x <= 1; ++x) {
+			vec2 at = cell + vec2(x, y);
+			vec2 seed = vec2(at.x + sprig, at.y * 5.0);
+			vec2 middle = (at + 0.2 + 0.6 * vec2(Hash(seed), Hash(seed + vec2(0.0, 1.0)))) * CELL;
+			if (distance(middle, vec2(SIDE * 0.5)) > SIDE * 0.44) continue;
+			float turn = Hash(seed + vec2(0.0, 2.0)) * 6.2831853, over = Hash(seed + vec2(0.0, 3.0));
+			vec2 along = vec2(cos(turn), sin(turn)), off = texel + 0.5 - middle;
+			float across = dot(off, vec2(-along.y, along.x));
+			vec2 reach = vec2(dot(off, along) / 3.1, across / 1.5);
+			if (over < 0.14 || over < best || dot(reach, reach) > 1.0) continue;
+			best = over;
+			lit = (0.55 + 0.75 * over) * (abs(across) < 0.5 ? 0.78 : 1.0);
+		}
+	if (best < 0.0) discard;
+	o.Albedo = leaf * mix(vec3(0.8, 0.95, 0.9), vec3(1.35, 1.1, 0.9), Hash(vec2(sprig, 9.0))) * lit * shade;
+	o.Roughness = 0.8;
+	o.Specular = 0.35;
 }
 ]])
 
 Shader("BlockPlant", workspace, HASH .. [[
-#pragma parameter vec3 blade = 0.16, 0.33, 0.06
-#pragma parameter vec3 flower = 0.8, 0.12, 0.08
+#pragma parameter vec3 blade = 0.13, 0.25, 0.05
 void Vertex(inout VertexInput v) {
-]] .. WIND .. [[
+	// The foot of a plant stays where it grows, in the middle of its block.
 	float held = 1.0 - v.UV.y;
-	v.Position += wind * vec3(0.3, 0.05, 0.3) * held * held;
+	Blow(v, vec3(floor(v.Position.x * 0.5) * 2.0 + 1.0, v.Position.y, floor(v.Position.z * 0.5) * 2.0 + 1.0), 1.7,
+		1.1 * held * held, 0.16 * held);
 }
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec2 texel = floor(i.UV * 16.0);
 	float plant = floor(i.MeshUV.x);
 	float height = 15.0 - texel.y;
 	float blades = Hash(vec2(texel.x, plant));
-	bool blooms = Hash(vec2(plant, 3.0)) > 0.72;
+	float kind = Hash(vec2(plant, 3.0));
+	bool blooms = kind > 0.74;
 	float middle = abs(texel.x - 7.5);
 	bool petal = blooms && height > 8.0 && height < 13.0 && middle + abs(height - 10.5) < 3.6;
-	if (!petal && (blades < 0.45 || height > 3.0 + blades * 9.0) && !(blooms && middle < 1.0 && height < 10.0)) discard;
-	o.Albedo = petal ? mix(flower, vec3(0.9, 0.7, 0.1), step(middle, 1.0) * step(abs(height - 10.5), 1.0))
-					 : blade * (0.5 + 0.07 * height);
+	float tall = 3.0 + blades * (5.0 + 7.0 * Hash(vec2(plant, 5.0)));
+	if (!petal && (blades < 0.4 || height > tall) && !(blooms && middle < 1.0 && height < 10.0)) discard;
+	vec3 flower = kind > 0.92 ? vec3(0.13, 0.2, 0.62) : (kind > 0.83 ? vec3(0.75, 0.5, 0.06) : vec3(0.62, 0.07, 0.05));
+	o.Albedo = petal ? mix(flower, vec3(0.7, 0.55, 0.1), step(middle, 1.0) * step(abs(height - 10.5), 1.0))
+					 : blade * (0.4 + 0.065 * height) * (0.8 + 0.4 * blades);
 	// Lit as the ground is, or the two sides of a blade differ.
 	o.Normal = vec3(0.0, 1.0, 0.0);
 	o.Roughness = 0.9;
+	o.Specular = 0.3;
 }
 ]])
 
-Shader("BlockWater", workspace, [[
-#pragma parameter vec3 deep = 0.01, 0.1, 0.12
-#pragma parameter vec3 sky = 0.3, 0.45, 0.6
-#pragma parameter float swell = 0.09
-float Waves(vec2 at, float time) {
-	return ]] .. Waves("at", "time") .. [[;
-}
-void Vertex(inout VertexInput v) {
-	if (v.Normal.y > 0.5) v.Position.y += ]] .. Waves("v.Position.xz", "v.Time") .. [[ * swell - swell;
-}
+-- Four panes of warm glass in a dark frame.
+Shader("BlockLamp", workspace, HASH .. [[
+#pragma parameter vec3 flame = 1.0, 0.5, 0.16
+#pragma parameter float glow = 1.0
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	// Ripples in steps of a texel, and two sizes of them.
-	vec2 at = floor(i.WorldPosition.xz * 8.0) / 8.0;
-	const float STEP = 0.125;
-	vec2 fine = at * 2.6 + 7.0, broad = at * 0.9;
-	vec2 slope = vec2(Waves(fine + vec2(STEP, 0.0), i.Time * 1.4), Waves(fine + vec2(0.0, STEP), i.Time * 1.4)) - Waves(fine, i.Time * 1.4);
-	slope += vec2(Waves(broad + vec2(STEP, 0.0), i.Time), Waves(broad + vec2(0.0, STEP), i.Time)) - Waves(broad, i.Time);
-	if (i.Normal.y > 0.5) o.Normal = normalize(vec3(-slope.x * 1.6, 1.0, -slope.y * 1.6));
-	float edge = pow(1.0 - clamp(dot(o.Normal, i.View), 0.0, 1.0), 3.0);
-	o.Albedo = deep;
-	o.Emissive = sky * edge;
-	o.Roughness = 0.12;
-	o.Specular = 1.0;
-	o.Alpha = mix(0.55, 0.95, edge);
+	vec2 texel = floor(i.UV * 16.0);
+	vec2 off = abs(texel - 7.5);
+	bool frame = max(off.x, off.y) > 6.0 || min(off.x, off.y) < 1.0;
+	float grain = Hash(texel + floor(i.MeshUV) * 16.0);
+	o.Albedo = frame ? vec3(0.035, 0.028, 0.022) * (0.7 + 0.6 * grain) : flame * 0.5;
+	o.Emissive = frame ? vec3(0.0) : flame * glow * (0.75 + 0.25 * grain) * (1.15 - 0.08 * length(off));
+	o.Roughness = frame ? 0.55 : 0.25;
 }
 ]])
 
@@ -207,34 +253,41 @@ vec4 Pass(PassInput i) {
 type Kind = {
 	-- A material from a pack, or a shader of this file.
 	Pack: string?,
-	-- Numbered tiles the pack holds. One is picked for each block.
-	Tiles: number?,
+	-- Blocks along each side of the pack's picture. Continued over the blocks beside it, so no
+	-- edge of a block shows.
+	Across: number?,
 	Shader: string?,
 	-- White unless given, which shows a pack's own colours.
 	Colour: Color3?,
 	-- Seen through, so the block behind keeps its face.
 	Open: boolean?,
 	Transparency: number?,
-	Glow: number?,
+	-- Casts no shadow.
+	Shadeless: boolean?,
 }
 
 local KINDS: { [string]: Kind } = {
-	Stone = { Pack = "mosque/stone", Tiles = 3 },
-	Sand = { Pack = "mosque/sandstone", Tiles = 3 },
-	Brick = { Pack = "mosque/bricks", Tiles = 3 },
-	Marble = { Pack = "mosque/quartz_block", Tiles = 3 },
-	Teal = { Pack = "mosque/prismarine_bricks", Tiles = 15 },
-	Mosaic = { Pack = "mosque/diorite", Tiles = 3 },
-	Frieze = { Pack = "mosque/andesite", Tiles = 3 },
-	Floor = { Pack = "mosque/granite", Tiles = 3 },
+	Rock = { Shader = "BlockRock", Colour = Color3.fromRGB(125, 122, 116) },
+	Sand = { Shader = "BlockSand", Colour = Color3.fromRGB(190, 168, 132) },
+	Stone = { Pack = "mosque/stone_repeat", Across = 2 },
+	Sandstone = { Pack = "mosque/sandstone_repeat", Across = 2, Colour = Color3.fromRGB(226, 198, 154) },
+	Brick = { Pack = "mosque/bricks_repeat", Across = 2 },
+	Marble = { Pack = "mosque/quartz_block_repeat", Across = 2, Colour = Color3.fromRGB(226, 222, 214) },
+	Teal = { Pack = "mosque/prismarine_bricks_repeat", Across = 4 },
+	Mosaic = { Pack = "mosque/diorite_repeat", Across = 2 },
+	Frieze = { Pack = "mosque/andesite_repeat", Across = 2 },
+	Floor = { Pack = "mosque/granite_repeat", Across = 2 },
 	Wood = { Pack = "mosque/acacia_wood" },
 	Door = { Pack = "mosque/acacia_trapdoor" },
-	Glass = { Pack = "mosque/black_stained_glass", Tiles = 3, Open = true, Transparency = 0.1 },
-	Copper = { Pack = "chronos/copper_block", Tiles = 16 },
+	Glass = { Pack = "mosque/black_stained_glass_repeat", Across = 2, Open = true, Transparency = 0.1 },
+	Copper = { Pack = "chronos/copper_block_repeat", Across = 4 },
 	Grass = { Shader = "BlockGrass", Colour = Color3.fromRGB(96, 140, 60) },
-	Leaves = { Shader = "BlockLeaves", Colour = Color3.fromRGB(70, 110, 45), Open = true },
-	Water = { Shader = "BlockWater", Colour = Color3.fromRGB(40, 90, 110), Open = true, Transparency = 0.3 },
-	Lamp = { Colour = Color3.fromRGB(255, 196, 120), Glow = 6 },
+	-- Drawn as sprigs, not as a block. The darker ones inside a crown cast its shadow: one that
+	-- is lit along its own plane would be ribbed with its own.
+	Leaves = { Shader = "BlockLeaves", Colour = Color3.fromRGB(70, 110, 45), Open = true, Shadeless = true },
+	Boughs = { Shader = "BlockLeaves", Colour = Color3.fromRGB(38, 60, 25), Open = true },
+	-- Its light sits inside it, which it must not shade.
+	Lamp = { Shader = "BlockLamp", Colour = Color3.fromRGB(255, 196, 120), Shadeless = true },
 }
 -- One row of smoothness from 0 to 100, in two metals.
 for step = 0, 10 do
@@ -321,7 +374,7 @@ for z = 0, DEEP - 1 do
 		local shore = pond < 1.45
 		for y = 0, height - 1 do
 			local top = y == height - 1
-			local kind = "Stone"
+			local kind = "Rock"
 			if shore then
 				kind = "Sand"
 			elseif top and (cliff < 0.75 or Hills(x, z, 3, 5) > 0.6) then
@@ -331,15 +384,16 @@ for z = 0, DEEP - 1 do
 			end
 			Put(x, y, z, kind)
 		end
-		if pond < 1 then
-			Fill(x, height, z, x, POND_LEVEL - 1, z, "Water")
-		end
 	end
 end
 
 -- The hall: brick between marble corners, a tiled frieze, a teal dome.
 local x0, x1, z0, z1 = HALL_X - 5, HALL_X + 5, HALL_Z - 5, HALL_Z + 5
 Fill(x0 - 2, GROUND - 1, z0 - 1, x1 + 2, GROUND - 1, z1 + 5, "Floor")
+for _, x in { x0 - 2, x1 + 2 } do
+	Fill(x, GROUND - 1, z0 - 1, x, GROUND - 1, z1 + 5, "Stone")
+end
+Fill(x0 - 2, GROUND - 1, z1 + 5, x1 + 2, GROUND - 1, z1 + 5, "Stone")
 for y = GROUND, GROUND + 6 do
 	for x = x0, x1 do
 		for z = z0, z1 do
@@ -382,6 +436,7 @@ Put(HALL_X, GROUND + 9, HALL_Z, "Lamp")
 for _, side in { -7, 7 } do
 	local x, z = HALL_X + side, z1 + 4
 	Fill(x, GROUND, z, x, GROUND + 9, z, "Marble")
+	Fill(x, GROUND, z, x, GROUND + 1, z, "Sandstone")
 	Put(x, GROUND + 3, z, "Frieze")
 	Fill(x - 1, GROUND + 10, z - 1, x + 1, GROUND + 10, z + 1, "Brick")
 	Put(x, GROUND + 11, z, "Lamp")
@@ -395,9 +450,15 @@ for step = 0, 10 do
 	Put(x0 + step, GROUND, z1 + 11, `Iron{step}`)
 end
 
+type Crown = { Middle: Vector3, Cells: { Vector3 } }
+local crowns: { Crown } = {}
+
 local function Tree(x: number, z: number, tall: number)
 	local ground = heights[z * ACROSS + x + 1]
-	Fill(x, ground, z, x, ground + tall - 1, z, "Wood")
+	Fill(x, ground, z, x, ground + tall, z, "Wood")
+	-- Below the crown's own middle, or its underside is lit as from below.
+	local crown: Crown = { Middle = Vector3.new(x + 0.5, ground + tall - 1.5, z + 0.5), Cells = {} }
+	table.insert(crowns, crown)
 	for y = -2, 2 do
 		local reach = if y >= 1 then 1.5 else 2.6
 		for dx = -2, 2 do
@@ -405,6 +466,7 @@ local function Tree(x: number, z: number, tall: number)
 				local far = math.sqrt(dx * dx + dz * dz)
 				if far <= reach and Random(x + dx, z + dz, y) > 0.08 and At(x + dx, ground + tall + y, z + dz) == nil then
 					Put(x + dx, ground + tall + y, z + dz, "Leaves")
+					table.insert(crown.Cells, Vector3.new(x + dx, ground + tall + y, z + dz))
 				end
 			end
 		end
@@ -428,15 +490,24 @@ end
 
 -- One mesh a material, of the faces that can be seen. Corners run from the bottom
 -- left as the face is looked at.
-type Face = { Normal: Vector3, Corners: { Vector3 } }
-local FACES: { Face } = {
-	{ Normal = Vector3.zAxis, Corners = { Vector3.new(0, 0, 1), Vector3.new(1, 0, 1), Vector3.new(1, 1, 1), Vector3.new(0, 1, 1) } },
-	{ Normal = -Vector3.zAxis, Corners = { Vector3.new(1, 0, 0), Vector3.new(0, 0, 0), Vector3.new(0, 1, 0), Vector3.new(1, 1, 0) } },
-	{ Normal = Vector3.xAxis, Corners = { Vector3.new(1, 0, 1), Vector3.new(1, 0, 0), Vector3.new(1, 1, 0), Vector3.new(1, 1, 1) } },
-	{ Normal = -Vector3.xAxis, Corners = { Vector3.new(0, 0, 0), Vector3.new(0, 0, 1), Vector3.new(0, 1, 1), Vector3.new(0, 1, 0) } },
-	{ Normal = Vector3.yAxis, Corners = { Vector3.new(0, 1, 1), Vector3.new(1, 1, 1), Vector3.new(1, 1, 0), Vector3.new(0, 1, 0) } },
-	{ Normal = -Vector3.yAxis, Corners = { Vector3.new(0, 0, 0), Vector3.new(1, 0, 0), Vector3.new(1, 0, 1), Vector3.new(0, 0, 1) } },
-}
+type Face = { Normal: Vector3, Right: Vector3, Down: Vector3, Corners: { Vector3 } }
+local FACES: { Face } = {}
+for _, normal in { Vector3.zAxis, -Vector3.zAxis, Vector3.xAxis, -Vector3.xAxis, Vector3.yAxis, -Vector3.yAxis } do
+	local down = if normal.Y > 0 then Vector3.zAxis elseif normal.Y < 0 then -Vector3.zAxis else -Vector3.yAxis
+	local right = normal:Cross(down)
+	local middle = (Vector3.one + normal) / 2
+	table.insert(FACES, {
+		Normal = normal,
+		Right = right,
+		Down = down,
+		Corners = {
+			middle + (down - right) / 2,
+			middle + (down + right) / 2,
+			middle + (right - down) / 2,
+			middle - (right + down) / 2,
+		},
+	})
+end
 local FACE_UV = { Vector2.new(0, 1), Vector2.new(1, 1), Vector2.new(1, 0), Vector2.new(0, 0) }
 
 type Shape = {
@@ -457,7 +528,7 @@ type Shape = {
 	Kind: Kind,
 	Pack: string?,
 }
-local water: Material? = nil
+local glow: Material? = nil
 local shapes: { [string]: Shape } = {}
 
 local function ShapeOf(name: string, kind: Kind, pack: string?): Shape
@@ -470,10 +541,12 @@ local function ShapeOf(name: string, kind: Kind, pack: string?): Shape
 	return shape
 end
 
-local function Quad(shape: Shape, corners: { Vector3 }, normal: Vector3, offset: Vector2)
+-- `normal` is for all four corners, or for each its own way from `from`.
+local function Quad(shape: Shape, corners: { Vector3 }, uvs: { Vector2 }, normal: Vector3?, from: Vector3?)
 	local first = #shape.Vertices
 	for index, corner in corners do
-		table.insert(shape.Vertices, { Position = corner, Normal = normal, UV = FACE_UV[index] + offset })
+		local out = normal or (corner - (from or Vector3.zero)).Unit
+		table.insert(shape.Vertices, { Position = corner, Normal = out, UV = uvs[index] })
 		shape.Low = shape.Low:Min(corner)
 		shape.High = shape.High:Max(corner)
 	end
@@ -482,20 +555,23 @@ local function Quad(shape: Shape, corners: { Vector3 }, normal: Vector3, offset:
 	end
 end
 
+-- The corners of a tile that no other quad of a shape has, so a shader can tell them apart.
+local function Tile(number: number): { Vector2 }
+	local uvs = {}
+	for index, uv in FACE_UV do
+		uvs[index] = uv + Vector2.new(number, 0)
+	end
+	return uvs
+end
+
 local ORIGIN = Vector3.new(-ACROSS / 2, 0, -DEEP / 2)
 for y = 0, TALL - 1 do
 	for z = 0, DEEP - 1 do
 		for x = 0, ACROSS - 1 do
 			local name = At(x, y, z)
-			if name ~= nil then
+			if name ~= nil and name ~= "Leaves" then
 				local kind = KINDS[name]
-				local pack = kind.Pack
-				local mesh = name
-				if pack ~= nil and kind.Tiles ~= nil then
-					local tile = 1 + math.floor(Random(x + y * 3, z - y * 5, 9) * kind.Tiles)
-					pack = `{pack}_{tile}`
-					mesh = `{name}{tile}`
-				end
+				local across = kind.Across or 1
 				for _, face in FACES do
 					local n = face.Normal
 					local beside = At(x + n.X, y + n.Y, z + n.Z)
@@ -503,15 +579,51 @@ for y = 0, TALL - 1 do
 					local hidden = (y == 0 and n.Y < 0)
 						or (beside ~= nil and (beside == name or not KINDS[beside].Open))
 					if not hidden then
-						local corners = {}
+						local corners, uvs = {}, {}
 						for index, corner in face.Corners do
-							corners[index] = (ORIGIN + Vector3.new(x, y, z) + corner) * BLOCK
+							local at = Vector3.new(x, y, z) + corner
+							corners[index] = (ORIGIN + at) * BLOCK
+							-- One picture runs on over all the blocks of a wall.
+							uvs[index] = Vector2.new(at:Dot(face.Right), at:Dot(face.Down)) / across
 						end
-						-- Whole tiles apart, so a shader can tell the blocks from each other.
-						Quad(ShapeOf(mesh, kind, pack), corners, n, Vector2.new(x + z * 7, y + z * 3))
+						Quad(ShapeOf(name, kind, kind.Pack), corners, uvs, n)
 					end
 				end
 			end
+		end
+	end
+end
+
+-- Leaves: four sprigs across each block of a crown, larger than the block and each turned
+-- its own way, so the crown is round and has sky in it. Lit as one ball, out from the middle.
+local sprigs = 0
+for _, crown in crowns do
+	local middle = (ORIGIN + crown.Middle) * BLOCK
+	for _, cell in crown.Cells do
+		local spin = Random(cell.X + cell.Y * 3, cell.Z, 21) * math.pi
+		for turn = 0, 3 do
+			sprigs += 1
+			local bough = turn >= 2
+			local function Jitter(seed: number): number
+				return Random(sprigs, turn, seed) - 0.5
+			end
+			local at = (ORIGIN + cell + Vector3.one * 0.5) * BLOCK
+			-- The lit ones stand out from the boughs.
+			at += (at - middle).Unit * (if bough then -0.55 else 0.35)
+			at += Vector3.new(Jitter(22), Jitter(23), Jitter(24)) * 1.1
+			local facing = CFrame.new(at)
+				* CFrame.Angles(0, spin + turn * math.pi / 4, 0)
+				* CFrame.Angles(Jitter(25) * 1.6, 0, Jitter(26) * 2)
+			local half = 1.45 + 0.3 * Jitter(27)
+			local a = facing:PointToWorldSpace(Vector3.new(-half, -half, 0))
+			local b = facing:PointToWorldSpace(Vector3.new(half, -half, 0))
+			local c = facing:PointToWorldSpace(Vector3.new(half, half, 0))
+			local d = facing:PointToWorldSpace(Vector3.new(-half, half, 0))
+			local uvs = Tile(sprigs)
+			local name = if bough then "Boughs" else "Leaves"
+			local shape = ShapeOf(name, KINDS[name])
+			Quad(shape, { a, b, c, d }, uvs, nil, middle)
+			Quad(shape, { b, a, d, c }, { uvs[2], uvs[1], uvs[4], uvs[3] }, nil, middle)
 		end
 	end
 end
@@ -522,15 +634,15 @@ local planted = 0
 for z = 1, DEEP - 2 do
 	for x = 1, ACROSS - 2 do
 		local ground = heights[z * ACROSS + x + 1]
-		if At(x, ground - 1, z) == "Grass" and At(x, ground, z) == nil and Random(x, z, 11) > 0.6 then
+		if At(x, ground - 1, z) == "Grass" and At(x, ground, z) == nil and Random(x, z, 11) > 0.42 then
 			planted += 1
 			local base = (ORIGIN + Vector3.new(x, ground, z)) * BLOCK
 			for _, turn in { 1, -1 } do
 				local a = base + Vector3.new(0.3, 0, if turn > 0 then 0.3 else 1.7)
 				local b = base + Vector3.new(1.7, 0, if turn > 0 then 1.7 else 0.3)
-				local up = Vector3.yAxis * 1.6
-				Quad(ShapeOf("Plants", plant), { a, b, b + up, a + up }, Vector3.yAxis, Vector2.new(planted, 0))
-				Quad(ShapeOf("Plants", plant), { b, a, a + up, b + up }, Vector3.yAxis, Vector2.new(planted, 0))
+				local up = Vector3.yAxis * 1.7
+				Quad(ShapeOf("Plants", plant), { a, b, b + up, a + up }, Tile(planted), Vector3.yAxis)
+				Quad(ShapeOf("Plants", plant), { b, a, a + up, b + up }, Tile(planted), Vector3.yAxis)
 			end
 		end
 	end
@@ -545,26 +657,22 @@ for name, shape in shapes do
 	part.Name = name
 	part.Anchored = true
 	part.CanCollide = false
-	-- The pond is all in one plane, and a part with no height has no normals.
-	part.Size = (shape.High - shape.Low):Max(Vector3.one * 0.05)
+	part.Size = shape.High - shape.Low
 	part.Position = (shape.High + shape.Low) / 2
 	part.MeshId = mesh.ContentId
 	part.Color = shape.Kind.Colour or Color3.new(1, 1, 1)
 	part.Transparency = shape.Kind.Transparency or 0
-	-- A lamp's light sits inside its block, which must not shade it.
-	part.CastShadow = name ~= "Water" and name ~= "Lamp"
-	if shape.Kind.Glow ~= nil then
-		part.EmissiveTint = part.Color
-		part.EmissiveStrength = shape.Kind.Glow
-	end
+	part.CastShadow = not shape.Kind.Shadeless
 	if shape.Pack ~= nil or shape.Kind.Shader ~= nil then
 		local material = Instance.new("Material")
 		if shape.Pack ~= nil then
 			material.MaterialId = `packs/{shape.Pack}.amat`
 		else
 			material.Shader = shape.Kind.Shader
-			if name == "Water" then
-				water = material
+			if name == "Lamp" then
+				glow = material
+			elseif name == "Boughs" then
+				material:SetMaterialParameter("shade", 0.55)
 			end
 		end
 		material.Parent = part
@@ -572,10 +680,29 @@ for name, shape in shapes do
 	part.Parent = workspace
 end
 
+-- The pond. Its box runs on under the banks, which stand higher than it.
+local pond = Instance.new("WaterBody")
+pond.Name = "Pond"
+pond.Shape = Enum.WaterShape.Rectangle
+pond.Position = (ORIGIN + Vector3.new(POND_X + 0.5, POND_LEVEL, POND_Z + 0.5)) * BLOCK - Vector3.yAxis * 0.35
+pond.Size = Vector3.new(24, 2.5, 18) * BLOCK
+-- Waves a hand high that run with the wind, and on them its ripples.
+pond.WaveModel = Enum.WaterWaveModel.Swell
+pond.WaveHeight = 0.16
+pond.WaveLength = 3.4
+pond.WaveCount = 10
+pond.WaveDirection = math.deg(math.atan2(WIND.Y, WIND.X))
+pond.Color = Color3.fromRGB(18, 56, 58)
+pond.Turbidity = 0.22
+pond.Ripples = 2
+pond.Refraction = 1
+pond.ShoreFoamDepth = 0
+pond.Parent = workspace
+
 -- What a character stands on: runs of equal blocks along x, one box each.
 local function Solid(x: number, y: number, z: number): boolean
 	local name = At(x, y, z)
-	return name ~= nil and name ~= "Water" and name ~= "Leaves"
+	return name ~= nil and name ~= "Leaves"
 end
 for y = 0, TALL - 1 do
 	for z = 0, DEEP - 1 do
@@ -637,10 +764,24 @@ end
 local sky = Instance.new("SkyboxCompute")
 sky.Name = "ValleySky"
 sky.Shader = Enum.SkyboxComputeShader.Gradient
+-- The usual 0.025 lights thirteen degrees of sky round the sun.
+sky.SunSize = 0.004
 sky.Parent = Lighting
 local air = Instance.new("Atmosphere")
 air.Name = "ValleyAir"
 air.Parent = Lighting
+-- The one wind of the valley. Near the ground it is half as fast.
+local clouds = Instance.new("CloudCompute")
+clouds.Name = "ValleyClouds"
+clouds.Shader = Enum.CloudComputeShader.Cumulus
+clouds.WindSpeed = 15
+clouds.WindDirection = WIND
+clouds.CellSize = 1.6
+clouds.Detail = 0.7
+clouds.Thickness = 0.12
+clouds.Steps = 8
+clouds.Seed = 11
+clouds.Parent = Lighting
 local bloom = Instance.new("BloomEffect")
 bloom.Parent = Lighting
 local light = Instance.new("RenderPass")
@@ -659,10 +800,14 @@ type Look = {
 	Zenith: Color3,
 	Horizon: Color3,
 	Density: number,
+	Cloud: Color3,
+	Cover: number,
 	Bloom: number,
 	Threshold: number,
 	Shafts: number,
 	Lamps: number,
+	-- How bright the glass of a lamp is.
+	Glow: number,
 	Film: number,
 	-- With the hour, where the sun stands: north of the equator behind the first view,
 	-- south of it over the hall and in the picture.
@@ -676,32 +821,38 @@ type Look = {
 
 local LOOKS: { Look } = {
 	{
-		Name = "Plain", Clock = 13.5, Brightness = 2.4,
-		Ambient = Color3.fromRGB(40, 44, 52), Outdoor = Color3.fromRGB(112, 122, 138),
-		Zenith = Color3.fromRGB(70, 124, 208), Horizon = Color3.fromRGB(176, 206, 236), Density = 0.1,
-		Bloom = 0, Threshold = 1, Shafts = 0, Lamps = 3, Film = 0, Latitude = 35, Amount = 0, Reach = 120,
+		Name = "Day", Clock = 10.2, Brightness = 2.1,
+		Ambient = Color3.fromRGB(44, 50, 60), Outdoor = Color3.fromRGB(104, 118, 140),
+		Zenith = Color3.fromRGB(44, 98, 188), Horizon = Color3.fromRGB(158, 196, 232), Density = 0.1,
+		Cloud = Color3.fromRGB(250, 251, 255), Cover = 0.46,
+		Bloom = 0.12, Threshold = 1.3, Shafts = 0, Lamps = 3, Glow = 0.9, Film = 0.7, Latitude = 38,
+		Warm = Vector3.new(1.05, 1.0, 0.92), Cool = Vector3.new(0.9, 0.98, 1.12),
+		Haze = Vector3.new(0.34, 0.5, 0.72), Amount = 0.35, Reach = 260,
 	},
 	{
-		Name = "Golden", Clock = 14.6, Brightness = 11,
-		Ambient = Color3.fromRGB(26, 30, 44), Outdoor = Color3.fromRGB(58, 70, 104),
-		Zenith = Color3.fromRGB(52, 86, 158), Horizon = Color3.fromRGB(255, 188, 120), Density = 0.08,
-		Bloom = 0.5, Threshold = 0.9, Shafts = 0.8, Lamps = 14, Film = 1, Latitude = 60,
-		Warm = Vector3.new(1.16, 1.0, 0.8), Cool = Vector3.new(0.82, 0.96, 1.28),
-		Haze = Vector3.new(0.95, 0.62, 0.36), Amount = 0.3, Reach = 220,
+		Name = "Golden", Clock = 14.6, Brightness = 4.2,
+		Ambient = Color3.fromRGB(26, 30, 44), Outdoor = Color3.fromRGB(62, 74, 106),
+		Zenith = Color3.fromRGB(52, 86, 158), Horizon = Color3.fromRGB(240, 170, 108), Density = 0.08,
+		Cloud = Color3.fromRGB(255, 196, 150), Cover = 0.42,
+		Bloom = 0.2, Threshold = 1.3, Shafts = 0.5, Lamps = 8, Glow = 1.2, Film = 1, Latitude = 60,
+		Warm = Vector3.new(1.14, 1.0, 0.82), Cool = Vector3.new(0.82, 0.96, 1.26),
+		Haze = Vector3.new(0.62, 0.42, 0.26), Amount = 0.3, Reach = 220,
 	},
 	{
-		Name = "Misty", Clock = 14, Brightness = 8,
-		Ambient = Color3.fromRGB(52, 58, 64), Outdoor = Color3.fromRGB(126, 138, 148),
-		Zenith = Color3.fromRGB(142, 164, 182), Horizon = Color3.fromRGB(212, 218, 216), Density = 0.09,
-		Bloom = 0.35, Threshold = 0.8, Shafts = 1.2, Lamps = 14, Film = 1, Latitude = -74,
+		Name = "Misty", Clock = 14, Brightness = 2,
+		Ambient = Color3.fromRGB(44, 50, 56), Outdoor = Color3.fromRGB(96, 108, 118),
+		Zenith = Color3.fromRGB(100, 120, 138), Horizon = Color3.fromRGB(146, 157, 161), Density = 0.09,
+		Cloud = Color3.fromRGB(172, 180, 186), Cover = 0.62,
+		Bloom = 0.15, Threshold = 1.3, Shafts = 0.2, Lamps = 8, Glow = 1.2, Film = 1, Latitude = -74,
 		Warm = Vector3.new(1.05, 1.02, 0.94), Cool = Vector3.new(0.92, 1.0, 1.08),
-		Haze = Vector3.new(0.4, 0.45, 0.48), Amount = 0.6, Reach = 110,
+		Haze = Vector3.new(0.27, 0.32, 0.34), Amount = 0.62, Reach = 90,
 	},
 	{
 		Name = "Night", Clock = 22.5, Brightness = 0.5,
 		Ambient = Color3.fromRGB(10, 13, 22), Outdoor = Color3.fromRGB(20, 27, 48),
 		Zenith = Color3.fromRGB(2, 3, 9), Horizon = Color3.fromRGB(12, 18, 36), Density = 0.04,
-		Bloom = 0.9, Threshold = 0.6, Shafts = 0, Lamps = 45, Film = 1, Latitude = 35,
+		Cloud = Color3.fromRGB(40, 48, 70), Cover = 0.35,
+		Bloom = 0.45, Threshold = 0.9, Shafts = 0, Lamps = 30, Glow = 1.6, Film = 1, Latitude = 35,
 		Warm = Vector3.new(1.12, 1.0, 0.86), Cool = Vector3.new(0.85, 0.95, 1.2),
 		Haze = Vector3.new(0.02, 0.035, 0.08), Amount = 0.6, Reach = 90,
 	},
@@ -729,10 +880,10 @@ local function Wear(look: Look)
 	light:SetMaterialParameter("amount", look.Amount)
 	light:SetMaterialParameter("reach", look.Reach)
 	light:SetMaterialParameter("film", look.Film)
-	if water ~= nil then
-		-- What a grazing view of the pond shows is the horizon.
-		local shown = look.Horizon
-		water:SetMaterialParameter("sky", Vector3.new(shown.R ^ 2.2, shown.G ^ 2.2, shown.B ^ 2.2) * 0.8)
+	clouds.Color = look.Cloud
+	clouds.Cover = look.Cover
+	if glow ~= nil then
+		glow:SetMaterialParameter("glow", look.Glow)
 	end
 	for _, lamp in lamps do
 		lamp.Brightness = look.Lamps
