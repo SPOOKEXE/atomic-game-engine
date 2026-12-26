@@ -166,6 +166,9 @@ PHYSICS:
 STUDIO:
 - [_] Make actual dock widget tooling to help with managing different mesh systems like LOD / Imposters / etc
 
+DEMOS:
+- [_] upgrade snow castle, rally race, astronaut cutscene, minecraft pbr, island, oasis, and tuft.
+
 ### v0.30
 
 ENGINE:
