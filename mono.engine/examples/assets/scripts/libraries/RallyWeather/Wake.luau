@@ -52,6 +52,12 @@ const vec2 FINE = vec2(0.95, 3.2);
 // camera behind the car, how deep, and metres behind the tyre in which that is over.
 const vec2 GRAIN = vec2(0.055, 0.014);
 const vec2 CRUMBLES = vec2(0.85, 1.6);
+// Further back the water is still drops and not smoke, down to a few centimetres: metres of a speck along the flight and across it, and
+// of the gatherings in which they are plenty. Long ones read as fur. How much lighter a thick place is and how much more it hides, and
+// metres behind the tyre in which they take over from what breaks up near it and in which they go under in the haze.
+const vec2 SPRAYED = vec2(0.070, 0.016), GATHERED = vec2(0.42, 0.13);
+const float GLITTERS = 0.30, STANDS = 0.40;
+const vec2 TAKES_OVER = vec2(0.25, 1.1), DROWNS = vec2(4.0, 8.5);
 // Round it hangs the finest mist, that joins the two behind the car and veils the foot of the tail: how much of the view a metre takes,
 // and how fast it ends to the sides. Between the plumes the dark of the road stays, or the car would float.
 const float VEIL = 0.22, ENDS = 0.50;
@@ -280,6 +286,14 @@ void Crumble() {
 	through = 1.0 - covers;
 }
 
+// How thick the drops lie at a place in the spray, -1 to 1: `runs` metres along the water and `aside` across the flight.
+float Drops(float runs, float aside) {
+	vec2 at = vec2(runs, aside), turned = vec2(0.94 * runs + 0.34 * aside, 0.94 * aside - 0.34 * runs);
+	float wide = Noise(turned / GATHERED + 223.0), small = Noise(at / SPRAYED + 251.0), next = Noise(turned / SPRAYED * vec2(0.55, 0.50) + 283.0);
+	// Of two sizes: all of one, they read as frosted glass.
+	return clamp((small + 0.7 * next - 0.85) * (0.30 + 1.5 * wide) + 0.5 * (wide - 0.5), -1.0, 1.0);
+}
+
 vec4 Pass(PassInput i) {
 	vec3 look = Turned(vec3(vec2(i.UV.x - 0.5, 0.5 - i.UV.y) * lighting.Target.xy / lighting.View.y, -1.0));
 	float stretch = length(look);
@@ -306,6 +320,14 @@ vec4 Pass(PassInput i) {
 	March(one, other, 1.0);
 	March(vec3(one.xy - back * BASE, course.z), vec3(other.xy - back * BASE, course.w), FRONTS);
 	Crumble();
+	if (hidden_ > 0.01 && way.y < -0.05) {
+		// Told on one level plane: the middle of the water met leaps from one pixel to the next, and a pattern hung on it curls like marble.
+		vec3 at = from + way * ((AT - from.y) / way.y);
+		float gone = -log(max(grain_.z / hidden_, 1e-4)) * CRUMBLES.y, here = smoothstep(TAKES_OVER.x, TAKES_OVER.y, gone) * (1.0 - smoothstep(DROWNS.x, DROWNS.y, gone)) * smoothstep(0.05, 0.16, -way.y);
+		float lies = here * Drops(at.x - 1.4 * axle.w, at.z), whole = 1.0 - through, covers = clamp(whole + STANDS * lies * whole * (1.0 - whole) * 2.0, 0.0, 1.0);
+		shown *= covers / max(whole, 1e-3) * (1.0 + GLITTERS * (max(lies, 0.0) + 0.5 * min(lies, 0.0)));
+		through = 1.0 - covers;
+	}
 	vec3 tail = vec3(back * TAIL, 0.5 * (rear.x + rear.y));
 	if (tail.z > 0.01) for (int k = 0; k < WAKE; ++k) {
 		float s = tail.x + WAKE_DOWN[k], high = rear.z * (1.0 + RISES * fast) * (k > 0 ? TOWERS : 1.0);
