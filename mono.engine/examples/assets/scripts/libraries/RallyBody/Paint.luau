@@ -86,6 +86,13 @@ const float ROOF_SKY = 0.16;
 const float ROOF_WOOD = 0.25;
 // How much of the paint the road's wet film covers on tail and sides, over all the dirt above; 0 leaves them as if just washed.
 const float ROAD_COAT = 0.74;
+const float WET_LID = 0.27; // how bright the sky lies in the water that stands on the lid, seen from behind the car; 0 leaves the lid's even red
+const float LID_DEEP = 0.22; // how much darker the wet paint between that water is
+const float TAIL_LIT = 1.0; // the tail is lighter under its lip and unevenly dark further down; 0 is one even red
+const float TAIL_HAZE = 0.022; // the light in the road water that hangs over the letters and the paint round them
+const float TAIL_SEAMS = 0.55; // shade under the tail's lip, under its lamps and in the tailgate's gap
+const float ARCH_WORN = 1.0; // the arches are as dirty as the paint round them, darker at their feet and in the gap to the body
+const float EDGE_BROKEN = 0.58; // the bright line along the shoulder and the pillars comes and goes
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
 // A direction from one space into another, given two steps along the surface as both spaces see them. It loses what
@@ -1074,6 +1081,20 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			gleam *= dim;
 			coat = (seen * mirror + SKY * (0.3 * smoothstep(0.2, 0.55, rim) * dim + gleam * skin.y)) * i.Attributes[1].w;
 			base *= 1.0 - mirror;
+			// Water stands on the lid in flat patches. Each is a small mirror with a lean of its own: which of them hold the cloud and
+			// which the wood depends on where the eye is and how the car lies on the road, and the lid's rear edge shows most of it.
+			if (WET_LID > 0.0 && p.z > 1.6 && p.y > 0.9 && p.y < 1.05 && n.y > 0.35) {
+				vec2 q = vec2(p.x * 5.0 + 1.5 * p.z, p.z * 24.0);
+				vec4 stands = Noise4(vec4(q.x, q.x + 0.3, q.x, p.x * 38.0), vec4(q.y, q.y, q.y + 0.3, p.z * 30.0));
+				vec2 leans = (stands.yz - stands.x) / 0.3;
+				float pools = smoothstep(0.31, 0.72, 0.58 * stands.x + 0.42 * stands.w) * smoothstep(0.35, 0.6, n.y);
+				// The gap over the road travels across the lid as the car turns to it, wider than on the lacquer: the water lies flatter.
+				float gap = (look.x - 1.5 * lid * p.x) / max(abs(look.z), 0.2) + (look.z > 0.0 ? -woodBack.z : woodBack.z) + 0.45 * leans.x;
+				float climbs = look.y / max(length(look.xz), 0.1);
+				float skyward = smoothstep(1.35, 0.15, abs(gap)) * smoothstep(-0.8, 0.7, 0.55 * leans.y + 2.7 * (climbs - 0.20));
+				base *= 1.0 - LID_DEEP * (1.0 - pools);
+				coat += SKY * WET_LID * pools * skyward * (1.0 - 0.5 * mud) * i.Attributes[1].w;
+			}
 			// Water that runs down upright panels is seen by the darker track it leaves.
 			vec2 rill = upright * RILLS * Rills(n.z > 0.5 ? p.xy : vec2(p.z - mix(0.05, 0.7, wind) * p.y, p.y), pixel, flow) * (kind == 1 ? 1.0 : 0.25);
 			base *= 1.0 - 0.4 * rill.x;
@@ -1182,6 +1203,40 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		base *= stays * shut;
 		coat = (coat * stays * (1.0 - 0.55 * dull) + road.rgb * (1.0 - stays)) * shut;
 		glow *= stays * (1.0 - 0.55 * dull);
+	}
+	// Then the large light and shade on tail, arches and edges, over paint and dirt alike.
+	if ((kind == 1 || kind == 13 || kind == 9) && p.y < 1.4) {
+		float aside = abs(p.x), lit = 1.0;
+		if (p.z > 1.86 && n.z > 0.45 && p.y > 0.55 && p.y < 0.94) {
+			// It leans to the sky at its upper edge and turns away from it at both corners. Water drains down it in soft ways.
+			vec4 wet = Noise4(vec4(p.x * 2.6 + 3.0, p.x * 7.0, p.x * 31.0 + 2.0 * clouds.x, p.x * 5.0), vec4(p.y * 3.1, p.y * 5.0, p.y * 2.6, p.y * 3.5 + 9.0));
+			float upper = smoothstep(0.76, 0.88, p.y) * smoothstep(0.45, 0.2, n.y), way = smoothstep(0.55, 0.85, wet.z) * smoothstep(0.3, 0.65, wet.w);
+			lit += TAIL_LIT * (0.55 * upper - 0.22 * smoothstep(0.80, 0.735, p.y) * smoothstep(0.70, 0.735, p.y));
+			lit *= 1.0 - 0.30 * TAIL_LIT * smoothstep(0.42, 0.84, aside) * (1.0 - 0.5 * upper);
+			lit *= 1.0 + TAIL_LIT * (0.95 * (0.6 * wet.x + 0.4 * wet.y - 0.5) + 0.30 * way - 0.20 * smoothstep(0.42, 0.15, wet.z));
+			float seams = smoothstep(0.016 + pixel, 0.0, abs(p.y - 0.888)) + 0.8 * smoothstep(0.009 + pixel, 0.0, abs(p.y - 0.710)) + Hatch(p, 1.6 * pixel);
+			lit *= 1.0 - TAIL_SEAMS * min(seams, 1.0) * (0.45 + 0.75 * wet.y);
+			coat += SKY * TAIL_HAZE * smoothstep(0.71, 0.90, p.y) * (0.55 + 0.45 * way + 0.6 * wet.x) * smoothstep(0.6, 0.2, n.y) * (1.0 - 0.4 * smoothstep(0.5, 0.84, aside));
+		} else if (aside > 0.66 && n.z < 0.8) {
+			float hub = p.z > 0.0 ? p.z - 1.27 : p.z + 1.27, around = length(vec2(hub, p.y - 0.315));
+			vec4 worn = Noise4(vec4(p.z * 3.1, p.z * 9.0, p.z * 23.0, p.z * 5.0), vec4(p.y * 4.0 + 2.0, p.y * 7.0, p.y * 9.0, p.y * 3.0));
+			if (aside > 0.765 && around < 0.56 && p.y > 0.3) {
+				// Only the top of an arch looks at the sky. Its foot behind the wheel wears the most dirt, and the body shades its root.
+				float top = smoothstep(0.15, 1.0, (p.y - 0.315) / around), on = ARCH_WORN * smoothstep(0.56, 0.51, around);
+				float stained = 0.55 * worn.y + 0.45 * worn.z, foot = smoothstep(0.75, 0.1, top + 0.5 * (worn.y - 0.5));
+				lit *= mix(1.0, mix(0.50, 0.92, top * top) * (0.55 + 0.75 * stained), on);
+				lit *= 1.0 - on * 0.62 * exp(-pow((around - 0.512) / (0.016 + pixel), 2.0)) * (0.5 + 0.8 * worn.x);
+				coat = mix(coat, coat * vec3(1.0, 0.90, 0.78), on * foot);
+			} else {
+				// The flank gets darker and more uneven towards the sill.
+				lit *= 1.0 - 0.38 * ARCH_WORN * smoothstep(0.84, 0.45, p.y) * smoothstep(0.35, 0.7, 0.6 * worn.x + 0.4 * worn.y);
+			}
+			// Not along the front wings, which the driver sees.
+			float line_ = smoothstep(-0.72, -0.55, p.z) * smoothstep(0.80, 0.88, p.y) * smoothstep(0.98, 0.85, n.y);
+			lit *= 1.0 - EDGE_BROKEN * line_ * smoothstep(0.30, 0.55, 0.6 * worn.x + 0.4 * worn.w);
+		}
+		base *= lit;
+		coat *= lit;
 	}
 	o.Albedo = base;
 	o.Normal = normalize(i.Normal + Carry(lean, carX, carY, worldX, worldY));
