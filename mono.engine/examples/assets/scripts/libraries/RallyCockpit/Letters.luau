@@ -62,8 +62,24 @@ local STROKES: { [string]: string } = {
 	["!"] = "4c44 4041",
 	["#"] = "3c3a5a5c3c 460680464a", -- fan
 	["_"] = "0080",
+	-- What the notes need, as a hand with a marker writes it: strokes that overshoot, bowls that do not close. The lower case
+	-- letter stands for its capital, and z i o q n for 2 1 0 4 9.
+	b = "1c01 0b4c7a6716 1657841100",
+	e = "1c01 0b8c 1667 0081",
+	l = "2c0081",
+	t = "0b8c 5c30",
+	s = "7b3c092765734010",
+	f = "2c00 1b8c 1667",
+	r = "1c00 0b5c7a5716 3781",
+	p = "1c00 0b5c8a6615",
+	z = "0a2c6c7a560181",
+	i = "294c30",
+	o = "5c1a052060837a3c",
+	q = "5c0484 6930",
+	n = "7a4c1a285779 7b51",
 }
-local ORDER = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-./+^*~!#_"
+local MARKER: { [string]: string } = { ["2"] = "z", ["1"] = "i", ["0"] = "o", ["4"] = "q", ["9"] = "n", ["."] = "." }
+local ORDER = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-./+^*~!#_beltsfrpzioqn"
 
 local cellOf: { [string]: number } = {}
 for index = 1, #ORDER do
@@ -83,7 +99,8 @@ function Letters.Write(builder: Builder.Builder, text: string, place: CFrame, he
 	-- A cell is the letter with a margin, as `Paint` lays it out.
 	local tall = height * TALL / (TALL - 2 * REACH)
 	local wide = tall * WIDE / TALL
-	local step = height * 0.66
+	-- The strokes are bold, so letters closer than this run into each other.
+	local step = height * 0.86
 	for index = 1, #text do
 		local letter = text:sub(index, index)
 		if letter ~= " " then
@@ -92,6 +109,12 @@ function Letters.Write(builder: Builder.Builder, text: string, place: CFrame, he
 			builder:Card(place * CFrame.new(x, 0, 0), wide, tall, from, to)
 		end
 	end
+end
+
+-- One letter of a note by hand, the `index`th of its word: each leans and stands a little otherwise, all a little to the right.
+function Letters.Note(builder: Builder.Builder, letter: string, index: number, place: CFrame, height: number)
+	local sway, lift, tall = math.sin(index * 2.3 + 0.4), math.sin(index * 4.1 + 1), math.sin(index * 3.1 + 2)
+	Letters.Write(builder, MARKER[letter] or letter:lower(), place * CFrame.new(0, height * 0.07 * lift, 0) * CFrame.Angles(0, 0, -0.13 + 0.10 * sway), height * (1.04 + 0.12 * tall))
 end
 
 -- Draws the sheet. Red is 0.5 at the edge of a stroke of ordinary weight and goes up inside it.

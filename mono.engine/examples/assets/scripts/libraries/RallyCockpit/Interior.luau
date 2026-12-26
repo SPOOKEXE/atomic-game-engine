@@ -173,10 +173,10 @@ local function Dash(builder: Builder.Builder)
 		builder.Material = K.Trim
 		builder:Tube(edge, 0.0050, 8)
 	end
-	-- What is behind and under the dash: a black wall that ends every view through a gap.
+	-- What is behind and under the dash: a black wall that ends every view through a gap, past the pedals.
 	builder.Material = K.Gap
 	builder.Open = 0.3
-	builder:Box(CFrame.new(0, 0.56, -0.72), V(1.42, 0.62, 0.10), 0.01, 1)
+	builder:Box(CFrame.new(0, 0.52, -0.83), V(1.42, 0.58, 0.10), 0.01, 1)
 	builder.Open = 1
 end
 
@@ -265,9 +265,9 @@ local function Panel(builder: Builder.Builder)
 	builder.Material = K.Print
 	builder.Free = 0.80
 	local ink = place * CFrame.new(0, 0, APART)
-	Letters.Write(builder, "IGN", ink * CFrame.new(-0.058, top - 0.026, 0), 0.0062)
-	Letters.Write(builder, "START", ink * CFrame.new(-0.002, top - 0.026, 0), 0.0062)
-	Letters.Write(builder, "MASTER", ink * CFrame.new(0.056, top - 0.026, 0), 0.0062)
+	Letters.Write(builder, "IGN", ink * CFrame.new(-0.058, top - 0.027, 0), 0.0080)
+	Letters.Write(builder, "START", ink * CFrame.new(-0.002, top - 0.027, 0), 0.0080)
+	Letters.Write(builder, "MASTER", ink * CFrame.new(0.056, top - 0.027, 0), 0.0080)
 	builder.Free = 0
 
 	-- A raised pad of eight soft buttons with a lamp over each.
@@ -280,8 +280,8 @@ local function Panel(builder: Builder.Builder)
 		builder.Material = K.Key
 		builder:Box(place * CFrame.new(x, y, 0.005), V(0.027, 0.025, 0.008), 0.0032, 2)
 		builder.Material = K.Print
-		builder.Free = 0.5
-		Letters.Write(builder, signs[index + 1], place * CFrame.new(x, y, 0.009 + APART), if #signs[index + 1] == 1 then 0.0125 else 0.0068)
+		builder.Free = 0.75
+		Letters.Write(builder, signs[index + 1], place * CFrame.new(x, y, 0.009 + APART), if #signs[index + 1] == 1 then 0.0130 else 0.0088)
 		builder.Material = K.Lamp
 		builder.Free = if lit[index + 1] then 1 else 0
 		builder:Box(place * CFrame.new(x, y + 0.0195, 0.0050), V(0.0085, 0.0046, 0.0044), 0.0012, 1)
@@ -474,13 +474,6 @@ local function Shell(builder: Builder.Builder)
 		return if v < 1 then V((u * 2 - 1) * 0.74, 0.64, 0.82 + 0.9 * v) else V((u * 2 - 1) * 0.70, 0.86, 1.74)
 	end, { Flip = true })
 	builder.Open = 1
-	-- Heel plates and pedals.
-	builder.Material = K.Metal
-	builder.Open = 0.5
-	for index, x in { -0.52, -0.40, -0.29 } do
-		builder:Box(CFrame.new(x, 0.40, -0.84) * CFrame.Angles(math.rad(-35), 0, 0), V(0.06, if index == 3 then 0.12 else 0.075, 0.008), 0.003, 1)
-	end
-	builder.Open = 1
 end
 
 -- A bucket seat round `x`: one shell with wings for shoulders and thighs.
@@ -548,7 +541,11 @@ local function Extras(builder: Builder.Builder)
 	builder:Box(front, V(0.066, 0.024, 0.0040), 0.0008, 1)
 	builder.Material = K.Print
 	builder.Free = 0.02
-	Letters.Write(builder, "P 2.4", front * CFrame.new(-0.002, 0.001, 0.002 + APART), 0.0130)
+	for index, letter in { "P", "", "2", ".", "4" } do
+		if letter ~= "" then
+			Letters.Note(builder, letter, index, front * CFrame.new(-0.002 + (index - 3) * 0.0105, 0.001, 0.002 + APART), 0.0130)
+		end
+	end
 	builder.Free = 0
 	builder.Material = K.Plastic
 	builder:Box(CFrame.new(0.368, 0.805, -0.4365), V(0.135, 0.042, 0.004), 0.0015, 1)
@@ -602,9 +599,31 @@ local function Clutter(builder: Builder.Builder)
 	for step = 0, 16 do
 		local share = 0.04 + step * 0.047
 		local slack = math.sin(share * 21) ^ 2
-		table.insert(cable, Along(share, GIRTH + 0.0035 + 0.007 * slack, 0.75 + 0.25 * math.sin(share * 11)))
+		-- It lies on the padding where there is some.
+		table.insert(cable, Along(share, GIRTH + 0.0035 + 0.0035 * math.clamp((share - 0.54) / 0.06, 0, 1) + 0.007 * slack, 0.75 + 0.25 * math.sin(share * 11)))
 	end
 	builder:Tube(Builder.Smooth(cable, 3), 0.0036, 8)
+	-- From the upper tape round the bend to the foam the tube wears a sleeve of padding, tied and knocked out of round.
+	local hoop = HOOP * V(-1, 1, 1)
+	local bent = Builder.Bend({ foot:Lerp(bend, 0.602), bend, bend:Lerp(hoop, 0.17) }, 0.09, 6)
+	local rows: Builder.Path = { bent[1] }
+	for index = 2, #bent do
+		local parts = math.max(math.ceil((bent[index] - bent[index - 1]).Magnitude / 0.014), 1)
+		for part = 1, parts do
+			table.insert(rows, bent[index - 1]:Lerp(bent[index], part / parts))
+		end
+	end
+	builder.Material = K.Foam
+	builder.Free = 1
+	builder:Tube(rows, GIRTH, 28, {
+		Side = face,
+		Bumps = function(share, angle)
+			local tie = math.min(math.abs(share - 0.24), math.abs(share - 0.58))
+			local knocked = 0.0016 * math.noise(math.cos(angle) * 1.3, math.sin(angle) * 1.3, share * 9)
+			return -0.0008 + 0.0046 * math.clamp(share / 0.05, 0, 1) - 0.0026 * math.exp(-(tie / 0.012) ^ 2) + knocked
+		end,
+	})
+	builder.Free = 0
 	-- Whatever goes round the tube lies on it, but for where the cable runs under.
 	local turn = if way:Cross(face):Dot(low) > 0 then 1 else -1
 	local function Over(angle: number): number
@@ -677,7 +696,9 @@ local function Clutter(builder: Builder.Builder)
 	local text = "FR 1.9 RE 2.0"
 	for index = 1, #text do
 		local x = (index - (#text + 1) / 2) * 0.0123
-		Letters.Write(builder, text:sub(index, index), OverDash(0.592 + x / 1.40, 0.432 + x * 0.035 / 0.72, 0.0016 + APART) * CFrame.Angles(0, 0, -0.035 + 0.05 * math.sin(index * 2.3)), 0.0155)
+		if text:sub(index, index) ~= " " then
+			Letters.Note(builder, text:sub(index, index), index, OverDash(0.592 + x / 1.40, 0.432 + x * 0.035 / 0.72, 0.0016 + APART), 0.0142)
+		end
 	end
 	builder.Free = 0
 	-- A lead laid over the dash to the co-driver's side and held by scraps of the grey tape.
@@ -712,12 +733,11 @@ local function Clutter(builder: Builder.Builder)
 	builder:Box(note, V(0.112, 0.040, 0.0030), 0.0006, 1)
 	builder.Material = K.Print
 	builder.Free = 0.02
-	-- Wide apart, as the word runs away from the eye. Two strokes of the pen: a single one is lost there.
+	-- Wide apart and with a thick pen, as the word runs away from the eye.
+	builder.Free = 0.05
 	local word = "BELTS"
-	for _, stroke in { -0.0004, 0.0004 } do
-		for index = 1, #word do
-			Letters.Write(builder, word:sub(index, index), note * CFrame.new((index - 3) * 0.0205, stroke, 0.0015 + APART), 0.0215)
-		end
+	for index = 1, #word do
+		Letters.Note(builder, word:sub(index, index), index, note * CFrame.new((index - 3) * 0.0190 - 0.0025, 0, 0.0015 + APART), 0.0205)
 	end
 	builder.Free = 0
 end
@@ -750,6 +770,50 @@ function Interior.Figures(builder: Builder.Builder)
 	builder:Card(Interior.Display * CFrame.new(0, 0, 0.0034), Interior.DisplaySize.X, Interior.DisplaySize.Y, Vector2.new(0, 0), Vector2.new(1, 1))
 end
 
+-- What shows below the dash through the wheel: the hem of its cloth, wires that hang there, pedals on their arms before a bare
+-- tread plate, and a rest for the left foot.
+local function Under(builder: Builder.Builder)
+	builder.Material = K.Seal
+	local hem: Builder.Path = {}
+	for step = 0, 40 do
+		table.insert(hem, OnDash(0.05 + 0.90 * step / 40, 1))
+	end
+	builder:Tube(hem, 0.0045, 8)
+	for index, wire in { { 0.044, 0.0056, K.Rubber }, { 0.060, 0.0042, K.Cable }, { 0.052, 0.0036, K.Webbing }, { 0.030, 0.0048, K.Rubber } } do
+		builder.Material = wire[3]
+		local path: Builder.Path = {}
+		for step = 0, 24 do
+			local share = step / 24
+			-- Clipped up at both ends and once between, slack from clip to clip.
+			local slack = math.abs(math.sin(share * math.pi * 1.7 + index * 0.13))
+			table.insert(path, V(-0.63 + 0.74 * share, 0.660 - wire[1] * slack, -0.535 + index * 0.010 + 0.010 * math.sin(share * 9 + index)))
+		end
+		builder:Tube(path, wire[2], 8)
+	end
+	builder.Material = K.Floor
+	builder.Free, builder.Open = 1, 0.8
+	builder:Grid(8, 8, function(u, v)
+		return V(-0.70 + 0.64 * u, 0.243 + 0.42 * v, -0.735 - 0.025 * v)
+	end)
+	builder:Box(CFrame.new(-0.622, 0.405, -0.712) * CFrame.Angles(math.rad(-28), 0, 0), V(0.080, 0.160, 0.012), 0.003, 1)
+	builder.Free = 0
+	for index, x in { -0.520, -0.405, -0.292 } do
+		local pad = CFrame.new(x, if index == 3 then 0.418 else 0.432, -0.700) * CFrame.Angles(math.rad(-33), 0, 0)
+		local tall = if index == 3 then 0.125 else 0.082
+		builder.Material = K.Floor
+		builder.Free = 2
+		builder:Box(pad, V(0.066, tall, 0.007), 0.0025, 1)
+		builder:Tube({ pad.Position, V(x, 0.52, -0.722), V(x, 0.70, -0.690) }, 0.0085, 8)
+		builder.Free = 0
+		-- Strips of grip across the pad.
+		builder.Material = K.Rubber
+		for strip = 1, 5 do
+			builder:Box(pad * CFrame.new(0, (strip - 3) * tall * 0.18, 0.0045), V(0.054, tall * 0.07, 0.005), 0.0015, 1)
+		end
+	end
+	builder.Open = 1
+end
+
 function Interior.Build(builder: Builder.Builder)
 	Band(builder)
 	Dash(builder)
@@ -762,6 +826,7 @@ function Interior.Build(builder: Builder.Builder)
 	Seat(builder, Slots.DriverX, V(0, -0.075, 0.03))
 	-- The co-driver sits low and far back, for the balance of the car, and out of the camera's way.
 	Seat(builder, -Slots.DriverX, V(0, -0.12, 0.24))
+	Under(builder)
 end
 
 return Interior

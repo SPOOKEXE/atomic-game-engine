@@ -75,7 +75,7 @@ local function Import(name)
 		local folder = string.match(name, "^(.*/)") or ""
 		local libraries = {
 			FindFirstChild = function() return nil end,
-			RallyShared = { Types = { Path = "" } },
+			RallyShared = { Types = { Path = "" }, Pace = { Path = "../RallyShared/Pace" }, Ask = { Path = "../RallyShared/Ask" } },
 			RallyBody = { Shape = { Path = "../RallyBody/Shape" }, Woods = { Path = "Woods" } },
 			RallyDrive = { Vehicle = { Path = "../RallyDrive/Vehicle" } },
 		}

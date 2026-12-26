@@ -154,10 +154,10 @@ function SteeringWheel.Build(builder: Builder.Builder)
 		builder:Box(CFrame.new(side * 0.044, 0.014, -0.031), Vector3.new(0.022, 0.016, 0.010), 0.002, 1)
 	end
 	builder.Material = K.Print
-	builder.Free = 0.32
-	Letters.Write(builder, "KESTREL", CFrame.new(0.0, -0.092, -0.0018) * CFrame.Angles(0, 0, math.rad(90)), 0.0105)
-	Letters.Write(builder, "R4", CFrame.new(-0.066, 0.0, -0.0018), 0.0085)
-	Letters.Write(builder, "RADIO", CFrame.new(0.074, 0.017, -0.0018), 0.0066)
+	builder.Free = 0.55
+	Letters.Write(builder, "KESTREL", CFrame.new(0.0, -0.081, -0.0018) * CFrame.Angles(0, 0, math.rad(90)), 0.0098)
+	Letters.Write(builder, "R4", CFrame.new(-0.066, 0.009, -0.0018) * CFrame.Angles(0, 0, math.rad(-8)), 0.0115)
+	Letters.Write(builder, "RADIO", CFrame.new(0.0765, 0.0108, -0.0018) * CFrame.Angles(0, 0, math.rad(8)), 0.0108)
 	builder.Free = 0
 	builder.Place = CFrame.identity
 	builder.Joint = Slots.Root

@@ -389,14 +389,15 @@ function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
 	self.Day += (open - self.Day) * (1 - math.exp(-dt / 0.6))
 	local screen = self.Screen
 	screen:SetMaterialParameter("gear", state.Gear)
+	local revs = state.Rpm / math.max(state.MaxRpm, 1)
 	-- A last figure that runs with every tick is a smear.
 	self.Told -= dt
 	if self.Told <= 0 then
 		self.Told = HOLD
 		screen:SetMaterialParameter("kmh", math.round(math.abs(state.Speed) * 3.6))
+		screen:SetMaterialParameter("turns", math.round(math.min(revs, 1) * 76))
 	end
 	-- At the shift point the whole row flashes.
-	local revs = state.Rpm / math.max(state.MaxRpm, 1)
 	screen:SetMaterialParameter("revs", if revs > 0.94 and state.Seconds * 14 % 1 > 0.5 then 2 else revs)
 
 	local places, stood = self.Places, #self.Parts - #self.Worn.Pieces
