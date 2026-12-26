@@ -15,6 +15,7 @@
 #include <cstring>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace engine::render {
 	namespace {
@@ -489,11 +490,12 @@ namespace engine::render {
 			RowsTarget.format = target;
 			SDL_GPUGraphicsPipelineCreateInfo info = *rows;
 			info.vertex_shader = vertex;
-			Rows = State.Graphics.Create(info);
+			std::vector<TargetPipelines::Wanted> wanted;
+			wanted.emplace_back(Rows, info);
 			info.vertex_shader = packed;
 			info.vertex_input_state = SDL_GPUVertexInputState{};
-			PackedRows = State.Graphics.Create(info);
-			if (Rows == nullptr || PackedRows == nullptr)
+			wanted.emplace_back(PackedRows, info);
+			if (!State.Graphics.CreateAll(std::move(wanted), State.Binary.Form == resources::ShaderForm::Msl))
 				ENGINE_ERROR("velocity pipeline: {}", SDL_GetError());
 		}
 		State.Graphics.ReleaseShader(vertex);

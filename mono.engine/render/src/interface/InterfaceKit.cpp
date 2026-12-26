@@ -425,13 +425,15 @@ namespace engine::render {
 		// culling, which looks exactly like an element that failed to lay out.
 		info.target_info.has_depth_stencil_target = false;
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-		const auto create = [&] {
-			SDL_GPUGraphicsPipeline *built = Graphics.Create(info).Handle;
-			if (built != nullptr) Count(RenderCounter::InterfacePipelineCreates, 1);
-			return built;
+		// Side by side, as a new shader is waited for by the frame that shows it.
+		std::vector<std::pair<TargetPipeline, SDL_GPUGraphicsPipeline **>> made;
+		made.reserve(6);
+		std::vector<TargetPipelines::Wanted> wanted;
+		const auto create = [&](SDL_GPUGraphicsPipeline *&slot) {
+			wanted.emplace_back(made.emplace_back(TargetPipeline{}, &slot).first, info);
 		};
 		InterfacePipelines set;
-		set.Screen = create();
+		create(set.Screen);
 
 		info.vertex_shader = spatialVertex;
 		// Spatial canvases share the world's oblique near plane rather than clamping to it.
@@ -441,9 +443,9 @@ namespace engine::render {
 		info.depth_stencil_state.enable_depth_test = true;
 		info.depth_stencil_state.enable_depth_write = false;
 		info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
-		set.Spatial = create();
+		create(set.Spatial);
 		info.depth_stencil_state.enable_depth_test = false;
-		set.SpatialTop = create();
+		create(set.SpatialTop);
 
 		const bool hdr = SDL_GPUTextureSupportsFormat(
 			Device,
@@ -453,11 +455,21 @@ namespace engine::render {
 		);
 		if (hdr) {
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			set.HdrSpatialTop = create();
+			create(set.HdrSpatialTop);
 			info.depth_stencil_state.enable_depth_test = true;
-			set.HdrSpatial = create();
+			create(set.HdrSpatial);
 			info.depth_stencil_state.enable_depth_write = true;
-			set.HdrCapture = create();
+			create(set.HdrCapture);
+		}
+		{
+			ENGINE_PROFILE_CAT("interface pipelines", core::ProfileCategory::Interface);
+			(void)Graphics.CreateAll(
+				std::move(wanted), ShaderBinaryFor(Device).Form == resources::ShaderForm::Msl
+			);
+		}
+		for (const auto &[pipeline, slot] : made) {
+			*slot = pipeline.Handle;
+			if (pipeline.Handle != nullptr) Count(RenderCounter::InterfacePipelineCreates, 1);
 		}
 		for (SDL_GPUShader *shader : {fragment, vertex, spatialVertex})
 			Graphics.ReleaseShader(shader);

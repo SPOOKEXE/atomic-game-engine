@@ -10,6 +10,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/resources/Shaders.hpp>
 
@@ -25,8 +26,10 @@
 #include <new>
 #include <spirv_cross.hpp>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace engine::render {
 	namespace computegraph_detail {
@@ -559,6 +562,8 @@ namespace engine::render {
 			package->Errors.push_back(index);
 		}
 		package->Pipelines.reserve(binaries.size());
+		std::vector<SDL_GPUComputePipelineCreateInfo> infos;
+		infos.reserve(binaries.size());
 		const auto binaryFormat = ShaderBinaryFor(Device);
 		for (const auto &binary : binaries) {
 			computegraph_detail::Pipeline pipeline;
@@ -583,10 +588,29 @@ namespace engine::render {
 			info.threadcount_x = binary.Reflection.Local[0];
 			info.threadcount_y = binary.Reflection.Local[1];
 			info.threadcount_z = binary.Reflection.Local[2];
-			pipeline.Handle = SDL_CreateGPUComputePipeline(Device, &info);
-			if (!pipeline.Handle) return Backend(diagnostic);
 			package->Pipelines.push_back(pipeline);
+			infos.push_back(info);
 		}
+		// Each is a compile of the driver, so they are made side by side. SDL's error string is
+		// per thread.
+		std::vector<std::string> errors(infos.size());
+		parallel::Jobs::For(
+			binaryFormat.Form == resources::ShaderForm::Msl ? parallel::JobContext::Serial
+															: parallel::JobContext::Threaded,
+			infos.size(),
+			1,
+			[&](size_t first, size_t last) {
+				for (size_t index = first; index < last; ++index) {
+					SDL_GPUComputePipeline *&made = package->Pipelines[index].Handle;
+					made = SDL_CreateGPUComputePipeline(Device, &infos[index]);
+					if (!made) errors[index] = SDL_GetError();
+				}
+			},
+			2
+		);
+		for (size_t index = 0; index < infos.size(); ++index)
+			if (!package->Pipelines[index].Handle)
+				return Refuse(diagnostic, computegraph::Status::DeviceFailure, {}, errors[index]);
 		Installed = std::move(package);
 		diagnostic = {};
 		Error.clear();
