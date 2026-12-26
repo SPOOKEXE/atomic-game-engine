@@ -226,6 +226,7 @@ function Cockpit.new(parent: Instance): Cockpit
 		paint.Shader = "RallyCabin"
 		paint.Parent = part
 		paint:SetMaterialTexture("letters", letters.ContentId)
+		paint:SetMaterialTexture("hold", "demoassets/rally/wheel-hold.atex")
 		return paint
 	end
 
@@ -414,7 +415,12 @@ function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
 			paint:SetMaterialParameter("gap", self.Sky)
 		end
 	end
+	-- Hands that did not come from the pack lie otherwise: they leave no shade of these.
+	local on = if self.Worn.Ready then 1 else 0
+	local grips = self.Driver.Grips
 	for _, paint in self.Moved do
+		paint:SetMaterialParameter("holdRight", on * (1 - math.clamp(grips[1].Lever * 12, 0, 1)))
+		paint:SetMaterialParameter("holdLeft", on * (1 - math.clamp(grips[2].Lever * 12, 0, 1)))
 		paint:SetMaterialParameter("travel", self.Travel)
 		paint:SetMaterialParameter("day", self.Day)
 		paint:SetMaterialParameter("gap", self.Sky)

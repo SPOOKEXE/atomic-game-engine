@@ -138,14 +138,16 @@ def paint(file, picture):
     file.with_suffix(".mat").write_text(f"# Numbers, not colour: assetc keeps them linear.\npacked_pbr = {file.name}\n")
 
 
-def paint_light(file, scene, x, m, on, sunk=None):
+def paint_light(file, scene, x, m, on, sunk=None, closed=None):
     """What every texel sees of the windscreen, the left and the right window.
 
     An arm at a turned wheel lies otherwise than here, and turns places to a window that see none now. So a place that lies
     open gets a share of every window, and shadows get soft edges: a sharp one is a black patch on the cloth elsewhere.
     What a window gives edge on is a wild number, and a pale patch elsewhere, so there is a most.
     `sunk` says how deep a place lies in what the hand holds, metres, or below 0. No light gets there now, but a hand that has
-    moved a little shows it. So it takes the light of the open skin next to it, less the deeper it lies."""
+    moved a little shows it. So it takes the light of the open skin next to it, less the deeper it lies.
+    `closed`, 0 to 1, is what a hand or an elbow hides while it is bent: when it opens that gets some light, at least a part of
+    what the rest has."""
     marks = light.marks(scene, x, m)
     marks = np.clip(marks[:, :3], 0.45 * marks[:, 3:] ** 2, 1.5)
     # Near means a few millimetres away and turned much the same way.
@@ -158,6 +160,8 @@ def paint_light(file, scene, x, m, on, sunk=None):
     marks = (marks[some][near] * share[..., None]).sum(1) / share.sum(1)[:, None]
     if sunk is not None:
         marks *= 1 - 0.5 * np.clip(sunk / 0.005, 0, 1)[:, None]
+    if closed is not None:
+        marks = np.maximum(marks, 0.55 * closed[:, None] * np.median(marks[closed == 0], axis=0))
     print(Path(file).stem, "middle and high", np.percentile(marks, [50, 90], axis=0).round(2).tolist())
     paint(file, np.sqrt(np.clip(spread(on, marks) / MOST, 0, 1)))
 

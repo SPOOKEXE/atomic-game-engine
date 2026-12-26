@@ -68,6 +68,11 @@ def fallen(cloth):
     return v, n, f, corners, uv, START, LONG
 
 
+def elbow(x):
+    """1 in the fold of the elbow, 0 away from it. It opens as the hand goes up, and black from here on it would be a hole there."""
+    return R(0.080, 0.035, abs((x - ELBOW) @ MIDWAY))
+
+
 # ---- cloth
 SIZE = 1024
 
@@ -107,6 +112,7 @@ for name, fall in zip(("right", "left"), falls, strict=True):
     turn, down = (x + 0.5) / SIZE, (y + 0.5) / SIZE * LONG + START
     own = scene_of(v[f])
     ao, fine = rays(own, p, q, 64, 0.05), rays(own, p, q, 48, 0.012)
+    ao = np.maximum(ao, 0.90 * elbow(p))
     # Matt and plain: what is to be seen of it are the folds. Half of the scale is the cloth, the rest is for what is sewn on.
     tone = 0.40 * (1 + 0.08 * (noise(p * 210) - 0.5) + 0.10 * (noise(p * 22 + 9) - 0.5))
     tone *= 0.62 + 0.38 * R(0.3, 0.95, fine)
@@ -157,7 +163,7 @@ middles = {}
 for name, side, upper, _ in ARMS:
     v, n, f, corners, uv = sleeves[name][:5]
     p, q, on = raster(v, n, f, corners, 256)
-    paint_light(f"{out}/sleeve-light-{name}.png", scene, *placed(p, q, side, upper), on)
+    paint_light(f"{out}/sleeve-light-{name}.png", scene, *placed(p, q, side, upper), on, closed=1.8 * elbow(p))
     joints, weights = bent(R(-0.05, 0.05, (v - ELBOW) @ MIDWAY), 0, 1, 2)
     middles[name] = middle = (v.max(0) + v.min(0)) / 2
     write(f"{out}/sleeve-{name}.glb", v, n, uv, f, side, middle, BONES, joints, weights)

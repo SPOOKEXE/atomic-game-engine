@@ -20,31 +20,44 @@ local ELBOW = math.rad(75)
 Worn.Stand = CFrame.new(Slots.WheelFrame.Position)
 
 -- What tex.py in the pack's source/cockpit/<kind> built the meshes with: the middle of the right one and of the left one's mirror
--- in the frame of the bone it hangs on, and its joints there as { name, parent, pivot }. "Half" turns half as far as the one
--- after it.
+-- in the frame of the bone it hangs on, and its joints there as { name, parent, pivot, the left one's pivot }. "Half" turns half
+-- as far as the one after it.
 type Kind = { Shader: string, Middle: { Vector3 }, Joints: { { any } } }
 local WRIST = Vector3.new(0.033, -0.031, 0.072)
 local GLOVE: Kind = {
 	Shader = "RallyGlove",
-	Middle = { Vector3.new(0.032741, -0.023630, 0.053877), Vector3.new(0.031851, -0.031998, 0.053400) },
+	Middle = { Vector3.new(0.022465, -0.018806, 0.042013), Vector3.new(0.02177, -0.021225, 0.042854) },
 	Joints = {
-		{ "Hand", 0, WRIST },
-		{ "Half", 1, WRIST },
-		{ "Cuff", 1, WRIST },
-		{ "Knuckles", 1, Vector3.new(0.034, 0, -0.005) },
-		{ "Outer", 4, Vector3.new(0.001, 0, -0.037) },
-		{ "Thumb", 1, Vector3.new(0.012, 0.004, 0.046) },
-		{ "Index", 1, Vector3.new(0.034, 0, -0.005) },
-		{ "IndexOuter", 7, Vector3.new(0.001, 0, -0.037) },
+		{ "Hand", 0, WRIST, WRIST },
+		{ "Half", 1, WRIST, WRIST },
+		{ "Cuff", 1, WRIST, WRIST },
+		{ "Middle", 1, Vector3.new(0.0266, 0.0112, -0.0317), Vector3.new(0.0266, 0.0116, -0.0317) },
+		{ "MiddleOuter", 4, Vector3.new(-0.0225, 0.0118, -0.0254), Vector3.new(-0.0223, 0.0122, -0.0241) },
+		{ "MiddleTip", 5, Vector3.new(-0.0324, 0.0106, 0.0039), Vector3.new(-0.031, 0.0112, 0.0057) },
+		{ "Index", 1, Vector3.new(0.0308, 0.035, -0.0258), Vector3.new(0.0269, 0.0328, -0.0299) },
+		{ "IndexOuter", 7, Vector3.new(-0.0145, 0.036, -0.0338), Vector3.new(-0.0189, 0.0326, -0.0256) },
+		{ "IndexTip", 8, Vector3.new(-0.0332, 0.035, -0.013), Vector3.new(-0.0297, 0.0308, 0.0001) },
+		{ "Ring", 1, Vector3.new(0.0176, -0.0192, -0.0349), Vector3.new(0.0211, -0.0211, -0.0329) },
+		{ "RingOuter", 10, Vector3.new(-0.0206, -0.0192, -0.0218), Vector3.new(-0.0185, -0.0223, -0.0261) },
+		{ "RingTip", 11, Vector3.new(-0.0285, -0.0191, 0.0023), Vector3.new(-0.0303, -0.0223, -0.0037) },
+		{ "Thumb", 1, Vector3.new(0.0147, -0.005, 0.0511), Vector3.new(0.0147, -0.003, 0.0511) },
+		{ "ThumbTip", 13, Vector3.new(-0.007, 0.0412, 0.0359), Vector3.new(-0.0093, 0.0398, 0.0348) },
 	},
 }
 local ELBOW_AT = Vector3.new(0, 0, -0.285)
 local SLEEVE: Kind = {
 	Shader = "RallySleeve",
 	Middle = { Vector3.new(-0.001660, 0.073772, -0.162624), Vector3.new(-0.001489, 0.075107, -0.169200) },
-	Joints = { { "Upper", 0, ELBOW_AT }, { "Half", 1, ELBOW_AT }, { "Fore", 1, ELBOW_AT } },
+	Joints = { { "Upper", 0, ELBOW_AT, ELBOW_AT }, { "Half", 1, ELBOW_AT, ELBOW_AT }, { "Fore", 1, ELBOW_AT, ELBOW_AT } },
 }
-local HALF, LOWER, KNUCKLES, OUTER, THUMB, INDEX, INDEX_OUTER = 2, 3, 4, 5, 6, 7, 8
+local HALF, LOWER, THUMB, THUMB_TIP = 2, 3, 13, 14
+-- The first bone of each finger, the next two follow it, and how much of the hand's opening it takes: in a hand that lets go the
+-- fingers lie the more bent the further they are from the thumb. `Apart` is how far it spreads from the others then, in radians
+-- about the way out from the back of the hand, in a right one.
+local FINGERS = { { First = 4, Own = 1, Apart = 0.02 }, { First = 7, Own = 1, Apart = 0.13 }, { First = 10, Own = 0.90, Apart = -0.11 } }
+-- How far the three joints of a finger turn for one of `Grip.Open`, in radians.
+local TURNS = { 0.74, 0.84, 0.36 }
+local OUTWARD = Vector3.new(0.64, 0, -0.768)
 
 type Piece = {
 	Mesh: string,
@@ -62,21 +75,27 @@ type Piece = {
 type Fields = { Pieces: { Piece }, Ready: boolean }
 export type Worn = typeof(setmetatable({} :: Fields, Worn))
 
--- From up along the rim, as the glove is made, to beside the bent first finger, as it lies in a hand that holds nothing: the axis
--- in a right hand and radians.
-local BESIDE, BESIDE_BY = Vector3.new(-0.288, 0.888, -0.358):Cross(Vector3.new(0, 0.649, -0.761)).Unit, 0.56
+-- From up along the rim, as the glove is made, towards the bent first finger, as it hangs in a hand that holds nothing, but clear of
+-- it: the axis in a right hand and radians.
+local BESIDE, BESIDE_BY = Vector3.new(-0.288, 0.888, -0.358):Cross(Vector3.new(0, 0.649, -0.761)).Unit, 0.52
+-- How far its last joint opens then: on the rim it is hooked.
+local THUMB_BENT = -0.10
+
+-- A thumb that lies round the rim shifts about the way from the rim's middle out to its last joint: about any other it would lift off
+-- the rim or go into it. The axis in a right hand.
+local ROUND = Vector3.new(-0.5, 0, 0.866)
 
 -- How a thumb lies when its hand is so far open and tucked, turned by `lies` along the rim, and `loose`, 0 to 1, off the rim.
 local function Thumb(side: number, grip: Driver.Grip): CFrame
 	local open, tuck, loose = grip.Open, grip.Tuck, grip.Loose
-	local own = CFrame.Angles(0, side * (0.7 * math.max(open, 0) * (1 - loose) - 0.12 * tuck), 0) * CFrame.Angles(0, 0, side * (-0.30 * tuck + grip.Thumb))
+	local own = CFrame.Angles(0, side * (0.7 * math.max(open, 0) * (1 - 0.5 * loose) - 0.12 * tuck), 0) * CFrame.fromAxisAngle(ROUND * Vector3.new(1, side, side), side * grip.Thumb)
 	return own * CFrame.fromAxisAngle(BESIDE * Vector3.new(1, side, side), BESIDE_BY * loose)
 end
 
 function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()): Worn
 	local pieces: { Piece } = {}
 	local function Add(kind: Kind, stem: string, side: number, upper: number, lower: number, rest: CFrame)
-		local hand = if side > 0 then "right" else "left"
+		local hand, own = if side > 0 then "right" else "left", if side > 0 then 3 else 4
 		local flip, middle = Vector3.new(side, 1, 1), kind.Middle[if side > 0 then 1 else 2]
 		local part = Instance.new("SkinnedMeshPart")
 		settle(part, `{stem}-{hand}`)
@@ -84,11 +103,11 @@ function Worn.new(parent: Instance, settle: (part: BasePart, name: string) -> ()
 		-- Real bones and not a bend in the shader: only bones tell the upscaler where a point was a picture ago.
 		local bones: { Bone } = {}
 		for index, joint in kind.Joints do
-			local pivot = (joint[3] - middle) * flip
+			local pivot = (joint[own] - middle) * flip
 			local above = kind.Joints[joint[2]]
 			local bone = Instance.new("Bone")
 			bone.Name = joint[1]
-			local offset: Vector3 = if above then (joint[3] - above[3]) * flip else pivot
+			local offset: Vector3 = if above then (joint[own] - above[own]) * flip else pivot
 			bone.RestCFrame = CFrame.new(offset)
 			bone.InverseBindCFrame = CFrame.new(-pivot :: Vector3)
 			bone.Parent = if above then bones[joint[2]] else part
@@ -176,11 +195,20 @@ function Worn.Pose(self: Worn, frames: { [number]: CFrame }, grips: { Driver.Gri
 		local side = piece.Side
 		if side ~= 0 then
 			local grip = grips[if side > 0 then 1 else 2]
-			piece.Bones[KNUCKLES].Transform = CFrame.Angles(0, side * -0.8 * grip.Open, 0)
-			piece.Bones[OUTER].Transform = CFrame.Angles(0, side * -1.1 * grip.Open, 0)
+			for which, finger in FINGERS do
+				local open = if which == 2 then grip.Index else grip.Open
+				-- Closed further than round the rim all go alike.
+				open *= if open > 0 then finger.Own else 1
+				for joint, turn in TURNS do
+					local bent = CFrame.Angles(0, side * -turn * open, 0)
+					if joint == 1 then
+						bent = CFrame.fromAxisAngle(OUTWARD * Vector3.new(1, side, side), side * finger.Apart * grip.Loose) * bent
+					end
+					piece.Bones[finger.First + joint - 1].Transform = bent
+				end
+			end
 			piece.Bones[THUMB].Transform = Thumb(side, grip)
-			piece.Bones[INDEX].Transform = CFrame.Angles(0, side * -0.8 * grip.Index, 0)
-			piece.Bones[INDEX_OUTER].Transform = CFrame.Angles(0, side * -1.1 * grip.Index, 0)
+			piece.Bones[THUMB_TIP].Transform = CFrame.fromAxisAngle(BESIDE * Vector3.new(1, side, side), THUMB_BENT * grip.Loose)
 		end
 	end
 end

@@ -99,7 +99,11 @@ local CABIN_VALUES = [[
 #pragma parameter float kmh = 88
 #pragma parameter float turns = 52
 #pragma parameter float gap = 1
+// Whether each hand holds the wheel, 1 or 0, and the light that they leave it.
+#pragma parameter float holdRight = 0
+#pragma parameter float holdLeft = 0
 #pragma texture letters
+#pragma texture hold
 ]]
 
 local LIGHT = [[
@@ -366,6 +370,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 stuff = texture(cloth, i.MeshUV);
 	vec3 seen = texture(light, i.MeshUV).rgb, colour = vec3(0.0);
 	seen *= seen * 2.6;
+	// Between the seats a hand holds no rim: its fingers lose the shade that the bake has of it.
+	float lever_ = smoothstep(-0.17, -0.03, p.x) * smoothstep(0.95, 0.84, p.y) * WRAP;
+	seen = max(seen, vec3((WRAP > 0.9 ? 0.55 : 0.0) * lever_));
 	seen = mix(seen, vec3(dot(seen, vec3(0.34, 0.33, 0.33))), 0.4 * WRAP);
 	// The rim's shadow on a finger has a soft edge and never a black bottom: hide next to it hands light on.
 	seen = mix(seen, sqrt(seen * seen + 0.05), WRAP);
@@ -412,8 +419,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Hide shows the light's side all the same: bright on knuckles and thumb towards the windscreen, dark towards the seat.
 	came *= mix(1.0, mix(0.30, 1.85, smoothstep(-0.60, 0.80, faces)), WRAP);
 	// Between the seats a hand has left the windscreen's light, and the passenger's window finds its knuckles from the other side.
-	float lever_ = smoothstep(-0.17, -0.03, p.x) * smoothstep(0.95, 0.84, p.y) * WRAP;
-	came += lever_ * sky * sqrt(gap) * mix(stuff.b, 1.0, 0.45) * (0.130 + 0.340 * pow(max(dot(n, normalize(vec3(0.38, 0.80, 0.10))), 0.0), 2.0));
+	came += lever_ * sky * sqrt(gap) * mix(stuff.b, 1.0, 0.80) * (0.150 + 0.340 * pow(max(dot(n, normalize(vec3(0.38, 0.80, 0.10))), 0.0), 2.0));
 	came *= SHARE * rim * mix(mix(0.34, 1.0, smoothstep(-0.60, 0.35, n.y - 0.20 * n.z)), 1.0, 0.7 * WRAP);
 	came += sky * back * mix(1.0, 0.55, WRAP) * sqrt(gap) * mix(max(0.35 * n.y + 0.94 * n.z, 0.0), 0.62 + 0.26 * n.y + 0.12 * n.z, WRAP) * rim * mix(stuff.b, 1.0, 0.4 * WRAP) * smoothstep(0.62, 0.80, p.y);
 	// The worn hide of an edge that turns towards the glass catches the sky as a thin bright line.
@@ -426,6 +432,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 ]]
 
 local CABIN = [[
+// How much of its light a place on the wheel keeps under the hands that hold it. wheel/hold.py in the pack's source made the picture:
+// the rim unrolled in the top quarter, the face of the spokes below it.
+float Touched(vec3 rest, bool rim) {
+	if (holdRight + holdLeft < 0.01) return 1.0;
+	vec3 at = rest - HUB;
+	vec2 lies = vec2(at.x, dot(at, HUB_UP));
+	float over = dot(at, HUB_BACK);
+	if (abs(over) > 0.045 || dot(lies, lies) > 0.036) return 1.0;
+	vec2 place = rim ? vec2(atan(lies.x, lies.y), 0.25 * atan(over, length(lies) - 0.165)) / 6.2831853 + vec2(0.5, 0.125) : vec2(0.375, 0.625) + vec2(lies.x, -lies.y) * (0.375 / 0.19);
+	vec2 left = mix(vec2(1.0), textureLod(hold, place, 0.0).rg, vec2(holdRight, holdLeft));
+	float open = left.x * left.y;
+	return mix(rim ? 0.10 : 0.22, 1.0, open * sqrt(open));
+}
 // Noise that fades to its mean before it gets finer than the picture, or cloth and leather boil with grain.
 float Fine(vec3 p) {
 	float seen = smoothstep(0.7, 0.2, length(fwidth(p)));
@@ -1334,6 +1353,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	}
 	if (kind != 36) picture *= DARK;
 	light += fresnel * Mirrored(p, reflect(-v, n), c.Rough, false) * mix(open * open, 1.0, 0.1) * GLEAM;
+	// The hands press on the rim: a dark soft line round fingers and thumb, and their shade on the spoke beside them.
+	float touched = Touched(rest, kind == 7);
+	light *= touched;
+	picture *= touched;
 	// The lit display throws a faint cold light on the hub, the spokes and the hood round it.
 	vec3 lit_ = DISPLAY - p;
 	float far_ = dot(lit_, lit_);
@@ -1365,7 +1388,7 @@ local GLOVE = [[// Leather, knitted wool, heavy cloth and webbing: all that sets
 	float off_ = length(vec2(length(vec2(hub_.x, dot(hub_, HUB_UP))) - 0.165, dot(hub_, HUB_BACK))) - 0.016;
 	float woven = smoothstep(0.46, 0.54, stuff.g);
 	float dirty = clamp(stuff.g * 2.0 - woven, 0.0, 1.0);
-	float grips = smoothstep(0.05, 0.80, dirty) * mix(1.0, 0.70, smoothstep(0.004, 0.012, off_));
+	float grips = smoothstep(0.05, 0.80, dirty) * mix(1.0, 0.70, smoothstep(0.004, 0.012, off_)) * (1.0 - 0.60 * lever_);
 	// The finger ends that come round inside the rim are in its shade and in that of the hand, the deeper behind it the darker.
 	float in_ = smoothstep(0.163, 0.149, length(vec2(hub_.x, dot(hub_, HUB_UP)))) * smoothstep(0.018, 0.000, dot(hub_, HUB_BACK));
 	// The top quarter of the third channel is how yellow the leather is, and its end the orange of a tag.
@@ -1407,7 +1430,7 @@ end
 function Shaders.Install()
 	local sources: { [string]: string } = {
 		RallyCabin = CABIN_VALUES .. MENDS .. LIGHT .. VERTEX .. CABIN,
-		RallyGlove = Worn(GLOVE, "0.26", "", "0.40", "0.0", "1.0"),
+		RallyGlove = Worn(GLOVE, "0.26", "", "0.47", "0.0", "1.0"),
 		RallySleeve = Worn(SLEEVE, "0.15", RINGS, "1.00", "0.5", "0.5"),
 	}
 	for name, source in sources do
