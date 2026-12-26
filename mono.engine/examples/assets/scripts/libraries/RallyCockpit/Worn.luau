@@ -37,11 +37,14 @@ local GLOVE: Kind = {
 		{ "Index", 1, Vector3.new(0.0308, 0.035, -0.0258), Vector3.new(0.0269, 0.0328, -0.0299) },
 		{ "IndexOuter", 7, Vector3.new(-0.0145, 0.036, -0.0338), Vector3.new(-0.0189, 0.0326, -0.0256) },
 		{ "IndexTip", 8, Vector3.new(-0.0332, 0.035, -0.013), Vector3.new(-0.0297, 0.0308, 0.0001) },
-		{ "Ring", 1, Vector3.new(0.0176, -0.0192, -0.0349), Vector3.new(0.0211, -0.0211, -0.0329) },
-		{ "RingOuter", 10, Vector3.new(-0.0206, -0.0192, -0.0218), Vector3.new(-0.0185, -0.0223, -0.0261) },
-		{ "RingTip", 11, Vector3.new(-0.0285, -0.0191, 0.0023), Vector3.new(-0.0303, -0.0223, -0.0037) },
+		{ "Ring", 1, Vector3.new(0.0233, -0.0094, -0.0333), Vector3.new(0.0266, -0.011, -0.0306) },
+		{ "RingOuter", 10, Vector3.new(-0.0221, -0.009, -0.0232), Vector3.new(-0.0198, -0.0124, -0.0292) },
+		{ "RingTip", 11, Vector3.new(-0.0306, -0.009, 0.005), Vector3.new(-0.0338, -0.013, -0.0032) },
+		{ "Little", 1, Vector3.new(0.0119, -0.029, -0.0366), Vector3.new(0.0157, -0.0312, -0.0352) },
+		{ "LittleOuter", 13, Vector3.new(-0.0191, -0.0294, -0.0204), Vector3.new(-0.0171, -0.0322, -0.023) },
+		{ "LittleTip", 14, Vector3.new(-0.0264, -0.0292, -0.0005), Vector3.new(-0.0268, -0.0316, -0.0041) },
 		{ "Thumb", 1, Vector3.new(0.0147, -0.005, 0.0511), Vector3.new(0.0147, -0.003, 0.0511) },
-		{ "ThumbTip", 13, Vector3.new(-0.007, 0.0412, 0.0359), Vector3.new(-0.0093, 0.0398, 0.0348) },
+		{ "ThumbTip", 16, Vector3.new(-0.007, 0.0412, 0.0359), Vector3.new(-0.0093, 0.0398, 0.0348) },
 	},
 }
 local ELBOW_AT = Vector3.new(0, 0, -0.285)
@@ -50,12 +53,11 @@ local SLEEVE: Kind = {
 	Middle = { Vector3.new(-0.001660, 0.073772, -0.162624), Vector3.new(-0.001489, 0.075107, -0.169200) },
 	Joints = { { "Upper", 0, ELBOW_AT, ELBOW_AT }, { "Half", 1, ELBOW_AT, ELBOW_AT }, { "Fore", 1, ELBOW_AT, ELBOW_AT } },
 }
-local HALF, LOWER, THUMB, THUMB_TIP = 2, 3, 13, 14
--- The first bone of each finger, the next two follow it, and how much of the hand's opening it takes: in a hand that lets go the
--- fingers lie the more bent the further they are from the thumb. `Apart` is how far it spreads from the others then, in radians
--- about the way out from the back of the hand, in a right one.
-local FINGERS = { { First = 4, Own = 1, Apart = 0.02 }, { First = 7, Own = 1, Apart = 0.13 }, { First = 10, Own = 0.90, Apart = -0.11 } }
--- How far the three joints of a finger turn for one of `Grip.Open`, in radians.
+local HALF, LOWER, THUMB, THUMB_TIP = 2, 3, 16, 17
+-- The first bone of each finger in the order of `Grip.Fingers`, the next two follow it. `Apart` is how far it spreads from the
+-- others in a hand that holds nothing, in radians about the way out from the back of the hand, in a right one.
+local FINGERS = { { First = 7, Apart = 0.15 }, { First = 4, Apart = -0.02 }, { First = 10, Apart = -0.01 }, { First = 13, Apart = -0.17 } }
+-- How far the three joints of a finger turn for one of `Grip.Fingers`, in radians.
 local TURNS = { 0.74, 0.84, 0.36 }
 local OUTWARD = Vector3.new(0.64, 0, -0.768)
 
@@ -196,11 +198,9 @@ function Worn.Pose(self: Worn, frames: { [number]: CFrame }, grips: { Driver.Gri
 		if side ~= 0 then
 			local grip = grips[if side > 0 then 1 else 2]
 			for which, finger in FINGERS do
-				local open = if which == 2 then grip.Index else grip.Open
-				-- Closed further than round the rim all go alike.
-				open *= if open > 0 then finger.Own else 1
+				local open, tips = grip.Fingers[which], grip.Tips[which]
 				for joint, turn in TURNS do
-					local bent = CFrame.Angles(0, side * -turn * open, 0)
+					local bent = CFrame.Angles(0, side * -turn * (if joint == 1 then open else tips), 0)
 					if joint == 1 then
 						bent = CFrame.fromAxisAngle(OUTWARD * Vector3.new(1, side, side), side * finger.Apart * grip.Loose) * bent
 					end

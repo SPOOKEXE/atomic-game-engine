@@ -412,6 +412,8 @@ export type Grip = {
 	Tuck: number, -- how far the thumb lies up along the first finger
 	Loose: number, -- 1 while the hand flies and holds nothing: the thumb falls beside the fingers
 	Index: number, -- how far the first finger alone is off the rim
+	Fingers: { number }, -- the same for each finger of the pack's glove, from the first to the little one, at its knuckle
+	Tips: { number }, -- and at its two outer joints
 	Thumb: number, -- how far the thumb is turned along the rim, radians
 	-- How he holds the rim just now, sprung, and how he is about to: radians up the rim, round it and over it, then how far the
 	-- first finger lies off it and the thumb's turn.
@@ -461,7 +463,7 @@ end
 function Driver.new(): Driver
 	local function Grip(side: number): Grip
 		return { Side = side, Wants = 0, Lever = 0, Haste = 0, Pull = 0, Hold = 0.4, HoldHaste = 0, Load = 0, LoadHaste = 0, Open = 0, Tuck = 0,
-			Loose = 0, Index = 0, Thumb = 0, Lies = Holds(side, 0), Hastes = { 0, 0, 0, 0, 0 }, Next = Holds(side, 0), Due = 1.2 - 0.5 * side, Count = 0 }
+			Loose = 0, Index = 0, Fingers = { 0, 0, 0, 0 }, Tips = { 0, 0, 0, 0 }, Thumb = 0, Lies = Holds(side, 0), Hastes = { 0, 0, 0, 0, 0 }, Next = Holds(side, 0), Due = 1.2 - 0.5 * side, Count = 0 }
 	end
 	return { Grips = { Grip(1), Grip(-1) }, Lean = Vector3.zero, Push = Vector3.zero, Nod = Vector3.zero, NodPush = Vector3.zero, Look = 0, Pull = Vector3.zero, Last = nil, Pace = nil, Resets = -1 }
 end
@@ -469,12 +471,26 @@ end
 -- How briskly the hand goes to the handbrake and back, and the seconds over which it makes up its mind. Together some half a
 -- second and 3 m a second at most: an arm is heavy.
 local REACH, DECIDE = 7.2, 0.05
--- How far its fingers are off the rim's round on the way: a hand that holds nothing is half open, thumb and fingers apart.
-local SLACK = 0.92
+-- How far the thumb is off the rim's round on the way, and how far it opens to get round a grip.
+local SLACK, OPENED = 0.92, 1.08
+-- Each finger on that way, from the first to the little one: how far it opens to get round the rim, between which places of the way
+-- it does so, how far it is open in a hand that holds nothing (`Slack`), and what the lever's grip asks for, each at the knuckle and at the
+-- outer joints. Round the rim it opens at the knuckle alone and stays hooked: a straight finger looks like a stick. The least that
+-- keeps clear of the rim. On the way back the first finger closes first and the little one last, while the palm comes down on the
+-- rim. Beyond `Loose` the hand is under way and holds nothing: there no finger is bent like the next one, or they look like a fork.
+type Finger = { Round: Vector2, From: number, To: number, Loose: number, Slack: Vector2, Grab: Vector2 }
+local FINGERS: { Finger } = {
+	{ Round = Vector2.new(1.10, 0.30), From = 0.085, To = 0.215, Loose = 0.330, Slack = Vector2.new(0.62, 0.52), Grab = Vector2.new(0.62, 0.62) },
+	{ Round = Vector2.new(1.42, 0.22), From = 0.090, To = 0.225, Loose = 0.335, Slack = Vector2.new(0.32, 0.30), Grab = Vector2.new(0.60, 0.60) },
+	{ Round = Vector2.new(1.46, 0.28), From = 0.085, To = 0.222, Loose = 0.345, Slack = Vector2.new(0.20, 0.24), Grab = Vector2.new(0.58, 0.58) },
+	{ Round = Vector2.new(1.46, 0.14), From = 0.080, To = 0.220, Loose = 0.360, Slack = Vector2.new(0.34, 0.06), Grab = Vector2.new(0.55, 0.55) },
+}
+-- Loose fingers trail behind a hand that is moved: by so much for a way a second.
+local TRAIL = 0.035
 -- And how far it is turned forward and tipped down then, in radians: the fingers point where it goes.
-local AHEAD, DOWN = 0.56, 0.58
--- How far it opens to get round a grip: a flat hand, for no finger bends backwards.
-local OPENED = 1.08
+local AHEAD, DOWN = 0.55, 0.52
+-- Held lower than this it would go through the lever. For every metre below it, it first slides so far up round the rim, in radians.
+local CLEARS, SLIDE = 0.86, 8.3
 -- How briskly each hand tightens and gives, right and left: no two muscles answer at once. Critically damped, so none swings.
 local CLASPS = { 9.0, 6.5 }
 -- How far loose fingers lie off the rim and how far a hand leans with the wheel's pull, in radians. A palm is not to slide along
@@ -490,18 +506,36 @@ end
 -- before the palm moves, it backs off and goes over the lever, they half close on the way and open again before the grip. Any shorter way
 -- drags them through the rim: then they stand on it by themselves while the hand is beside it. The numbers come from a search
 -- over all angles of the wheel for a way that keeps clear of rim and lever and is no faster than an arm.
-local function Under(held: CFrame, grab: CFrame, way: number): (CFrame, number)
-	local share = Ramp(0.17, 0.77, way)
+local function Under(held: CFrame, grab: CFrame, wheel: CFrame, way: number, haste: number): (CFrame, number)
+	-- On the way out it slides up the rim at once, loosely round it. On the way back it lands near its place.
+	local low = math.max(CLEARS - held.Position.Y, 0)
+	local leaves = Ramp(-1.2, 1.2, haste)
+	local slides = Ramp(0.10 - 0.08 * leaves, 0.27 - 0.02 * leaves, way)
+	local turned = SLIDE * low * slides
+	held = wheel * CFrame.Angles(0, 0, turned) * wheel:Inverse() * held
+	-- Off the rim the hand comes back in line with the arm.
+	local level = wheel * CFrame.Angles(0, 0, -0.8 * turned * Ramp(0.15, 0.27, way)) * wheel:Inverse()
+	local share = Ramp(0.158, 0.76, way)
 	local off = held:VectorToWorldSpace(V(0.041, 0, 0.020)) * Ramp(0.08, 0.29, way) * Ramp(0.69, 0.29, way)
-	local on = grab:VectorToWorldSpace(V(0.063, 0, -0.020)) * Ramp(0.22, 0.64, way) * Ramp(0.92, 0.69, way)
-	local at = held.Position:Lerp(grab.Position, share) + off + on + V(0, 0.140, -0.060) * math.sin(share * math.pi)
+	local on = grab:VectorToWorldSpace(V(0.068, 0, -0.020)) * Ramp(0.22, 0.64, way) * Ramp(0.92, 0.72, way)
+	local at = held.Position:Lerp(grab.Position, share) + off + on + V(0, 0.118, -0.045) * math.sin(share * math.pi)
 	local closed = Ramp(0.35, 0.465, way) * Ramp(0.74, 0.59, way)
-	local hand = CFrame.new(at) * held.Rotation:Lerp(grab.Rotation, share)
+	local hand = CFrame.new(at) * (level.Rotation * held.Rotation):Lerp(grab.Rotation, share)
 	-- It turns about the wrist, which the arm leads.
 	local wrist = CFrame.new(hand:PointToWorldSpace(Hand.Wrist))
-	local flies = Ramp(0.22, 0.42, way) * Ramp(0.80, 0.60, way)
+	local flies = Ramp(0.27, 0.47, way) * Ramp(0.80, 0.60, way)
 	hand = wrist * CFrame.Angles(0, -AHEAD * flies, 0) * CFrame.Angles(-DOWN * flies, 0, 0) * wrist:Inverse() * hand
 	return hand, OPENED * Ramp(0, 0.10, way) * Ramp(1, 0.90, way) * (1 - closed) + SLACK * closed
+end
+
+-- How far a finger is open there, at the knuckle and at the outer joints, when it lies `holds` off the rim's round in a hand that holds
+-- the rim, and `haste` is how fast the way goes.
+local function Opened(finger: Finger, holds: number, way: number, haste: number): (number, number)
+	local slack = finger.Slack + Vector2.one * (TRAIL * haste)
+	local open = finger.Round:Lerp(slack, Ramp(finger.Loose - 0.08, finger.Loose, way)):Lerp(finger.Grab, Ramp(0.62, 0.74, way))
+	local all = Vector2.one * holds
+	open = all + (open * Ramp(0.94, 0.82, way) - all) * Ramp(finger.From, finger.To, way)
+	return open.X, open.Y
 end
 
 -- Bends an arm from `shoulder` to `wrist`. Returns the frames of the upper arm and the forearm, -Z down each and X
@@ -641,17 +675,28 @@ function Driver.Pose(self: Driver, state: Types.CarState, clock: number, turn: n
 		held *= CFrame.Angles(jolt.Y * 0.010 * (1.3 - grip.Hold), jolt.X * 0.012 * (1.3 - grip.Hold), 0)
 		local open, tuck = LOOSE * (1 - math.clamp(grip.Hold, 0, 1)) + 0.07 * grip.Pull + 0.20 * eased, 0.5 * (math.clamp(grip.Hold, 0, 1) - 0.4)
 		local first, loose = open + lies[4] * (1 - 0.6 * math.clamp(grip.Hold, 0, 1)) + 0.25 * grip.Pull, 0
+		local fingers = grip.Fingers
+		fingers[1], fingers[2] = first, open
+		fingers[3] = open * (if open > 0 then 0.90 else 1)
+		fingers[4] = fingers[3]
+		local tips = grip.Tips
+		for each, holds in fingers do
+			tips[each] = holds
+		end
 		if grip.Lever > 0.005 then
 			-- The last of the way is within the grip.
 			local way = math.clamp((grip.Lever - 0.005) / 0.90, 0, 1)
 			local gone = Soft(way / 0.06)
 			local wanted
-			held, wanted = Under(held, brake * CFrame.Angles(0, math.rad(-18), 0), way)
+			held, wanted = Under(held, brake * CFrame.Angles(0, math.rad(-18), 0), frames[Slots.Wheel], way, grip.Haste)
 			open += (wanted - open) * gone
 			loose = Ramp(0.16, 0.36, way) * Ramp(0.80, 0.62, way)
 			tuck += (0.4 * Ramp(0.05, 0.25, way) - tuck) * gone
 			-- A hand that holds nothing is half closed, the first finger least.
 			first += (open + 0.22 * loose - first) * gone
+			for each, finger in FINGERS do
+				fingers[each], tips[each] = Opened(finger, fingers[each], way, grip.Haste)
+			end
 		end
 
 		local shoulder = toWorld * CFrame.new(Slots.Shoulder * V(side, 1, 1))
@@ -693,8 +738,8 @@ function Driver.Pose(self: Driver, state: Types.CarState, clock: number, turn: n
 		end
 		grip.Open, grip.Tuck, grip.Loose, grip.Index = open, tuck, loose, first
 		grip.Thumb = lies[5] * (1 - loose)
-		local fingers = Finger(Hand.Knuckles, -open * 0.8, bones.Fingers, held)
-		Finger(Hand.Middles, -open * 1.1, bones.Tips, fingers)
+		local knuckles = Finger(Hand.Knuckles, -open * 0.8, bones.Fingers, held)
+		Finger(Hand.Middles, -open * 1.1, bones.Tips, knuckles)
 		local pulled = grip.Pull
 		local indexFrame = Finger(Hand.Knuckles, if pulled > 0.01 then -math.max(open * 0.8, pulled * 0.75) else -open * 0.8, bones.Index, held)
 		Finger(Hand.Middles, if pulled > 0.01 then -math.max(open * 1.1, pulled * 0.35) else -open * 1.1, bones.IndexTip, indexFrame)

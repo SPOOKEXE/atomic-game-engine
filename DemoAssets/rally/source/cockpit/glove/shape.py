@@ -117,15 +117,11 @@ FINGERS, THUMB = bones("right")
 
 
 def joints():
-    """What bends in this hand: (name, number of the parent or -1, pivot). The ring finger and the little one bend as one."""
-
-    def middle(which, joint):
-        return np.mean([FINGERS[f][joint][0] for f in which], 0)
-
+    """What bends in this hand: (name, number of the parent or -1, pivot)."""
     out = [("Hand", -1, WRIST), ("Half", 0, WRIST), ("Cuff", 0, WRIST)]
-    for name, which in (("Middle", (1,)), ("Index", (0,)), ("Ring", (2, 3))):
+    for name, own in (("Middle", 1), ("Index", 0), ("Ring", 2), ("Little", 3)):
         first = len(out)
-        out += [(name, 0, middle(which, 0)), (name + "Outer", first, middle(which, 2)), (name + "Tip", first + 1, middle(which, 4))]
+        out += [(name, 0, FINGERS[own][0][0]), (name + "Outer", first, FINGERS[own][2][0]), (name + "Tip", first + 1, FINGERS[own][4][0])]
     return [*out, ("Thumb", 0, THUMB[0][0]), ("ThumbTip", len(out), THUMB[3][0])]
 
 

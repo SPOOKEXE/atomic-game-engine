@@ -473,7 +473,7 @@ def bend(on, share, first, last):
     joints[on], weights[on] = [first, last], np.stack([1 - share, share], 1)[on]
 
 
-for own, name in enumerate(("Index", "Middle", "Ring", "Ring")):
+for own, name in enumerate(("Index", "Middle", "Ring", "Little")):
     before = 0
     for joint, bone, half in ((0, name, 0.34), (2, name + "Outer", 0.30), (4, name + "Tip", 0.26)):
         at = round_rim(FINGERS[own][joint][0])
