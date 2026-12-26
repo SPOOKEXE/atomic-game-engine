@@ -77,6 +77,9 @@ const float DEEP_SIDES = 1.0; // white cloud lies on what looks up, and what sta
 // How much of the sky over the road behind the rear glass throws back in its upper part, added to the crew and the cage behind
 // it; 0 leaves an evenly dark pane.
 const float PANE_SKY = 0.13;
+// How much of the wood itself the rear pane throws back, up to its edges: dark trunks with a little haze between them.
+const float PANE_TRUNKS = 0.11;
+const float LID_SOFT = 1.0; // the sky on the lid ends softly along the panel; 0 leaves it the wood's ragged edge
 // How much the wet roof takes of the sky before it, also over stripes and number; 0 leaves them one strong colour, as if dry.
 const float ROOF_SKY = 0.16;
 // How much less light the roof's outer edges get where they mirror the wood. The number and the stripes keep theirs.
@@ -899,7 +902,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			vec3 seen = Lane(look, i.WorldPosition, SKY, mix(mix(mix(0.1, 0.2, wind), 0.045, SHEEN), 0.17 + 0.09 * wind, LACQUER * max(max(flat_, lid), 0.5 * flank)));
 			if (flat_ > 0.0) seen = mix(seen, Spread(look, SKY), flat_ * (1.0 - 0.55 * LACQUER));
 			// Between cloud and wood there is one soft edge and nothing half bright on either side of it.
-			float open = smoothstep(0.14, 0.74, seen.g), field = CLEAR_SKY * max(flat_, lid);
+			// The lid is one bent panel: the gap over the road lies on it as one bright field that thins out to both sides along the bend.
+			// With single tops in it its ends would look torn.
+			float cloudy = smoothstep(1.55, 0.25, abs(look.x / max(abs(look.z), 0.2) + woodBack.z) + 0.35 * (clouds.x - 0.5));
+			seen = mix(seen, mix(vec3(0.05, 0.06, 0.058), SKY * 1.1, cloudy), lid * LID_SOFT);
+			float open = mix(smoothstep(0.14, 0.74, seen.g), cloudy, lid * LID_SOFT), field = CLEAR_SKY * max(flat_, lid);
 			seen = mix(seen, mix(vec3(0.05, 0.06, 0.058), SKY * 1.2, open), 0.75 * field);
 			base *= 1.0 - 0.2 * field * (1.0 - open);
 			// A panel that looks at the wood gets that much less light, and under rain cloud what light there is has little yellow in it.
@@ -1221,9 +1228,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			// gap stands in its upper part, and in a slide, when it looks at the wood beside the road, the sky over the tops does. It
 			// only adds light: the people and the tubes go on through it.
 			float high = clamp((p.y - 0.95) / 0.36, 0.0, 1.0);
-			vec3 up = reflect(-eye, normalize(n + 0.6 * water.xyz + vec3(0.45 * p.x + 0.03 * (clouds.y - 0.5), (0.62 + min(abs(woodBack.z), 0.6)) * high * sqrt(high) - 0.80 + 0.06 * (clouds.x - 0.5), 0.0)));
-			vec3 gap = max(Lane(up, i.WorldPosition, sky, 0.07) - sky * 0.36, 0.0);
-			open_ = PANE_SKY * gap * smoothstep(0.42, 0.74, high) * mix(0.7, 1.35, high) * mix(0.65, 1.25, smoothstep(0.3, 0.7, clouds.y)) * (1.0 - 0.85 * covered);
+			vec3 up = reflect(-eye, normalize(n + 0.3 * water.xyz + vec3(0.26 * p.x + 0.03 * (clouds.y - 0.5), (0.62 + min(abs(woodBack.z), 0.6)) * high * sqrt(high) - 0.80 + 0.06 * (clouds.x - 0.5), 0.0)));
+			// Where the mirrored ray runs sideways to the car the tops would lie down and end in shards, so there the sky goes out softly.
+			float straight = smoothstep(0.20, 0.62, up.z / max(length(up.xz), 0.001));
+			vec3 mirrored = Lane(up, i.WorldPosition, sky, mix(0.16, 0.07, straight));
+			vec3 gap = max(mirrored - sky * 0.36, 0.0) * straight * smoothstep(0.42, 0.74, high) * mix(0.7, 1.35, high) * mix(0.65, 1.25, smoothstep(0.3, 0.7, clouds.y));
+			// Under the sky and out to both edges the wood goes on, very low.
+			vec3 wood = Lane(normalize(vec3(up.x * 0.8, abs(up.y) * 0.25 + 0.05, max(up.z, 0.25))), i.WorldPosition, sky, 0.045);
+			open_ = (PANE_SKY * gap + PANE_TRUNKS * max(min(wood, sky * 0.36) - sky * 0.10, 0.0) * smoothstep(0.10, 0.45, abs(p.x))) * (1.0 - 0.85 * covered);
 			// Each run has washed its way clean of dirt.
 			rill = RILLS * Rills(p.xy + vec2(0.31, 0.0), pixel, flow);
 			film *= 1.0 - 0.8 * max(rill.x, rill.y);
@@ -1257,7 +1269,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	if (screen) body = 0.2;
 	float alpha = clamp(mix(body, 1.0, mirror) + film * (kind == 2 && n.z > 0.3 ? 0.35 + 0.25 * ROAD_FILM : 0.35) + water.w * 0.12 + 0.25 * rill.x, 0.0, 1.0);
 	alpha = max(alpha, max(0.85 * covered, shut));
-	o.Albedo = mix(i.Attributes[0].rgb * (1.0 - 0.8 * step(0.01, shut)), mix(vec3(0.13, 0.112, 0.092), vec3(0.085, 0.074, 0.062), SPLASHED), min(film * 0.8, 1.0));
+	o.Albedo = mix(i.Attributes[0].rgb * (1.0 - 0.8 * step(0.01, shut)), kind == 2 && n.z > 0.3 ? vec3(0.050, 0.053, 0.052) : mix(vec3(0.13, 0.112, 0.092), vec3(0.085, 0.074, 0.062), SPLASHED), min(film * 0.8, 1.0));
 	o.Emissive = glare / max(alpha, 0.05) + (kind == 4 ? vec3(1.0, 0.93, 0.8) * 0.015 : vec3(0.0));
 	o.Normal = normal;
 	o.Roughness = 0.08;
