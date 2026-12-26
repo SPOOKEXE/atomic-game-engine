@@ -113,6 +113,10 @@ const float WAKE_DIMS[3] = float[](0.24, 0.20, 0.06);
 // and higher the far wake gets by it.
 const vec2 FAST = vec2(13.0, 15.2);
 const float HEAPS = 0.8, RISES = 0.1;
+// The road close behind the bumper stays dark at every speed, or the car would lie on the picture and not stand on the road: the haze
+// between the wheels leaves it alone up to so many metres behind the tail and is whole again at the second; and that far to each side
+// of the car's middle, in shares of half the track.
+const vec2 BARE = vec2(0.50, 2.20), BETWEEN = vec2(0.62, 1.05);
 vec3 Turned(vec3 v) {
 	float w = sqrt(max(1.0 - dot(eye.xyz, eye.xyz), 0.0));
 	vec3 twice = 2.0 * cross(eye.xyz, v);
@@ -144,6 +148,8 @@ float through = 1.0;
 vec3 shown = vec3(0.0);
 // How far the wheels slant to the water's way, to the left, and how high the plumes climb now.
 float slant = 0.0, climb = 1.0, fast = 0.0;
+// How much of the haze is seen before what lies here: none before the foot of the tail and the road under it.
+float hangs = 1.0;
 // How far each side's plume goes aside just now: the left one's, the right one's.
 vec2 parts = vec2(1.0);
 
@@ -252,7 +258,7 @@ void March(vec3 one, vec3 other, float size) {
 		float gust = smoothstep(0.15, 0.85, mix(Noise(vec2(runs / GUST.y, row + 37.0)), Noise(vec2(runs / GUST.x, row)), lefts));
 		float high = size * (RISE.x + RISE.y * (1.0 - exp(-gone / RISE.z))) * climb * mix(TALL.x, TALL.y, gust), v = at.y / high;
 		float old = 1.0 - exp(-gone / OLD), bites = mix(BITES.x, BITES.y, old), soft = SOFTER * mix(leads.y, leads.x, lefts), edge = mix(EDGE.x, EDGE.y, old) * (1.0 + soft), body = 1.0 - 0.45 * u * u - v * v;
-		float veil = max(VEIL * exp(-ENDS * u * u - 0.75 * v * v) - 0.012, 0.0) * smoothstep(0.1, 1.3, gone);
+		float veil = max(VEIL * exp(-ENDS * u * u - 0.75 * v * v) - 0.012, 0.0) * smoothstep(0.1, 1.3, gone) * hangs;
 		if (body < -bites && veil <= 0.0) continue;
 		// Told by its share of the width, so that a clump grows as the water spreads; and what is higher up was left behind sooner.
 		float across = mix(ACROSS.x, ACROSS.y, old) * (0.16 * size + wide);
@@ -314,6 +320,8 @@ vec4 Pass(PassInput i) {
 	fast = smoothstep(FAST.x, FAST.y, rear.w);
 	float now = 0.16 * axle.w;
 	parts = mix(vec2(PARTS.x), vec2(PARTS.y), vec2(Noise(vec2(now, 258.0)), Noise(vec2(now, 244.0))));
+	vec2 ground = (from + way * ends).xz;
+	hangs = max(smoothstep(BARE.x, BARE.y, dot(ground, back) - TAIL), smoothstep(BETWEEN.x, BETWEEN.y, abs(dot(ground, side)) / HALF_TRACK));
 	vec3 one = vec3(side * HALF_TRACK, rear.x), other = vec3(-side * HALF_TRACK, rear.y);
 	Strings(one, 1.0);
 	Strings(other, -1.0);
@@ -331,7 +339,7 @@ vec4 Pass(PassInput i) {
 	vec3 tail = vec3(back * TAIL, 0.5 * (rear.x + rear.y));
 	if (tail.z > 0.01) for (int k = 0; k < WAKE; ++k) {
 		float s = tail.x + WAKE_DOWN[k], high = rear.z * (1.0 + RISES * fast) * (k > 0 ? TOWERS : 1.0);
-		Meet(vec3(s, WAKE_HIGH[k] * high, tail.y + 0.5 * eye.w * s * s), WAKE_HALF[k] * vec3(1.0, high, 1.0), WAKE_DIMS[k] * tail.z * THICK * (1.0 + HEAPS * fast));
+		Meet(vec3(s, WAKE_HIGH[k] * high, tail.y + 0.5 * eye.w * s * s), WAKE_HALF[k] * vec3(1.0, high, 1.0), WAKE_DIMS[k] * tail.z * THICK * (1.0 + HEAPS * fast) * hangs);
 	}
 	if (met < 0.004 && drops < 0.02 && through > 0.99) return vec4(0.0);
 	met = max(met, 1e-4);
