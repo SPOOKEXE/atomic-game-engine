@@ -10,7 +10,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <memory>
 #include <random>
 #include <span>
@@ -144,13 +143,25 @@ TEST_CASE("assets waiting to be published or played hold no file open", "[delive
 	// Who cuts a bundle decides how many assets are in it.
 	Tree tree;
 	ContentCache cache = tree.Open();
-	const auto open = [] {
+	// How many of the cache's own files are open. Other suites of this process open files too.
+	// Only Linux lists them. Elsewhere this checks the round trip alone.
+	const std::string root = fs::canonical(tree.Root).string();
+	const auto open = [&root] {
 		std::error_code failure;
-		const fs::directory_iterator handles("/proc/self/fd", failure);
-		// Only Linux lists them. Elsewhere this checks the round trip alone.
-		return failure ? ptrdiff_t{0} : std::distance(begin(handles), end(handles));
+		size_t count = 0;
+		for (const fs::directory_entry &handle : fs::directory_iterator("/proc/self/fd", failure)) {
+			const fs::path target = fs::read_symlink(handle.path(), failure);
+			if (!failure && target.string().starts_with(root)) ++count;
+		}
+		return count;
 	};
-	const ptrdiff_t before = open();
+	{
+		std::ofstream held(tree.Root / "held");
+		std::error_code failure;
+		CHECK(open() == (fs::exists("/proc/self/fd", failure) ? 1 : 0));
+	}
+	fs::remove(tree.Root / "held");
+	CHECK(open() == 0);
 
 	std::vector<Content> contents;
 	std::vector<std::unique_ptr<engine::delivery::CacheWriter>> writers;
@@ -161,7 +172,7 @@ TEST_CASE("assets waiting to be published or played hold no file open", "[delive
 		REQUIRE(writers.back()->Append(contents.back().Whole));
 		REQUIRE(writers.back()->Complete());
 	}
-	CHECK(open() <= before);
+	CHECK(open() == 0);
 
 	std::vector<std::shared_ptr<engine::delivery::CachedAsset>> streams;
 	for (size_t index = 0; index < writers.size(); ++index) {
@@ -169,7 +180,7 @@ TEST_CASE("assets waiting to be published or played hold no file open", "[delive
 		streams.push_back(cache.OpenAsset(contents[index].Entry()));
 		REQUIRE(streams.back() != nullptr);
 	}
-	CHECK(open() <= before);
+	CHECK(open() == 0);
 	for (size_t index = 0; index < streams.size(); ++index) {
 		std::vector<std::byte> bytes(contents[index].Whole.size());
 		REQUIRE(streams[index]->Read(0, bytes));

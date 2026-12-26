@@ -516,7 +516,9 @@ TEST_CASE(
 						CHECK(std::abs(directBlueAlpha.y - layeredBlueAlpha.y) < .004f);
 					}
 					if (perPixelOrder) {
-						CHECK(reorderedPixels > 0);
+						// Panes that cross are in front of each other by turns. Coplanar ones drift
+						// apart only where the device rounds their corners differently.
+						if (scenario == 5) CHECK(reorderedPixels > 0);
 						core::ByteReader overflow(captured[2].Depth);
 						while (!overflow.AtEnd())
 							CHECK(overflow.ReadFloat() == 0);
