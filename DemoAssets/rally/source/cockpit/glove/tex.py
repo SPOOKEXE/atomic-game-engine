@@ -258,11 +258,22 @@ tone *= 1 + on_knit * (0.46 * (1 + 0.13 * ribs + 0.02 * rows) - 1)
 height -= on_knit * 0.00022 * (1 - ribs)
 # The cuff is heavy dark cloth.
 canvas = edge(down * 1000 - 3.6 + 2.0 * wobble)
-weave = np.sin((ang * 41 + down * 1000) * 2 * np.pi / 2.6) * np.sin((ang * 41 - down * 1000) * 2 * np.pi / 2.6)
-tone *= 1 + canvas * (0.56 * (1 + 0.13 * weave) - 1)
+run_, cross_ = ang * 41 + down * 1000, ang * 41 - down * 1000
+weave = np.sin(run_ * 2 * np.pi / 2.6) * np.sin(cross_ * 2 * np.pi / 2.6)
+# Its yarn is uneven: thick places run some millimetres along it, both ways, wide enough for the driver's eye.
+slub = noise(np.stack([run_ / 2.2, cross_ / 11, 0 * run_ + 2.0], 1)) + noise(np.stack([cross_ / 2.4, run_ / 10, 0 * run_ + 8.0], 1)) - 1
+tone *= 1 + canvas * (0.56 * np.clip(1 + 0.13 * weave + 0.24 * slub, 0.4, 1.6) - 1)
+# Pushed back by the wrist it lies in a few broad slanting folds, round on the back and with a steep dark side; none goes all the way
+# round.
+fan = down / 0.0235 + 0.85 * np.cos(ang - 0.6) + 1.5 * (noise(place * 13 + 6) - 0.5)
+at_ = fan % 1
+fold = R(0, 0.28, at_) * R(1, 0.28, at_)
+under = np.exp(-((np.minimum(at_, 1 - at_) / 0.10) ** 2))
+spent = canvas * R(0.012, 0.024, down) * R(0.006, 0.018, last - down) * (0.25 + 0.75 * R(0.32, 0.58, noise(np.stack([np.floor(fan) * 3.7, np.cos(ang) * 1.1, np.sin(ang) * 1.1], 1))))
+tone *= 1 + spent * ((0.84 + 0.38 * fold) * (1 - 0.30 * under) - 1)
 # Towards its hem it has the grey of the road and of the sleeve it closes on, or it ends like a pale bell.
 tone *= 1 - canvas * 0.45 * R(0.004, 0.046, down)
-height -= canvas * 0.00016 * (1 - weave)
+height -= canvas * 0.00012 * (1 - weave) + spent * 0.0016 * (1 - fold)
 # A strap of dark webbing lies round the wrist, where hand and cuff are sewn together.
 band = np.minimum(down * 1000 + 1.0, 13.0 - down * 1000) + 0.5 * wobble
 strap = edge(band)
