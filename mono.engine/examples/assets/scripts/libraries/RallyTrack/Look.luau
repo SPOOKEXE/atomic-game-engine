@@ -554,6 +554,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float facing = clamp(dot(i.Normal, i.View), 0.0, 1.0);
 	float close = (1.0 - seat) * smoothstep(26.0, 13.0, eye);
 	float even = CALM * (1.0 - seat), stains = 1.0 - 0.67 * even;
+	// The stretch round the car, where the chase camera sees the tar itself. Further off the mirror picture is all there is.
+	float here = even * smoothstep(32.0, 18.0, eye), ruts = 0.0, crown = 0.0;
 	float high = smoothstep(1.46, 1.72, Over(i, right, ahead, eye * facing)) * smoothstep(48.0, 22.0, eye);
 
 	// What stands in the direction in which the road mirrors here, before any stone leans.
@@ -597,18 +599,29 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	if (off < HALF_WIDTH + 0.8) {
 		// Even in the road's own measure, a whole number of tiles round the loop.
 		float tiles = floor(ROAD_LENGTH / 2.4 + 0.5) / ROAD_LENGTH;
-		vec2 on = vec2(aside / 2.4, along * tiles), onX = stepX / 2.4, onY = stepY / 2.4;
+		vec2 on = vec2(aside / 2.4, along * tiles);
+		float lane = floor(off / LANE);
+		float inLane = off - (lane + 0.5) * LANE;
+		if (here > 0.0) {
+			// The tracks that tyres have worn into each lane. They wander by a hand's breadth, and are deep here and shallow there, or
+			// they would look ruled. The crown between them keeps its rough stones.
+			float deep = 0.35 + 0.65 * smoothstep(0.40, 0.58, 0.5 * middle.a + 0.3 * broad.g + 0.2 * near.r);
+			float from = abs(inLane + 0.36 * (middle.g - 0.5) + 0.12 * (near.b - 0.5));
+			ruts = here * deep * exp(-pow((from - 0.77) / (0.25 + 0.12 * middle.r), 2.0)) * step(off, 2.0 * LANE);
+			crown = here * smoothstep(0.50, 0.15, from) * step(off, 2.0 * LANE);
+		}
+		// Single stones glitter like noise in a film. A coarser picture of them is read, coarsest where tyres have pressed them flat.
+		float coarse = 1.0 + here * (0.7 + 1.0 * ruts);
+		vec2 onX = stepX * coarse / 2.4, onY = stepY * coarse / 2.4;
 		Mat a = Read(ASPHALT, on, onX, onY);
 		const mat2 TURN = mat2(0.8, 0.6, -0.6, 0.8);
 		vec2 world = at / 2.7;
-		Mat b = Read(ASPHALT, TURN * world, TURN * atX / 2.7, TURN * atY / 2.7);
+		Mat b = Read(ASPHALT, TURN * world, TURN * atX * coarse / 2.7, TURN * atY * coarse / 2.7);
 		// Turned back from the world to the road.
 		b.Lean = b.Lean * TURN;
 		b.Lean = vec2(dot(b.Lean, right), dot(b.Lean, ahead));
 		m = Blend(a, b, smoothstep(0.42, 0.58, middle.b + (b.Height - a.Height) * 0.2));
 
-		float lane = floor(off / LANE);
-		float inLane = off - (lane + 0.5) * LANE;
 		float track = exp(-pow((abs(inLane) - 0.77) / 0.3, 2.0)) * step(off, 2.0 * LANE);
 		// Years of tyres press the stones flat and close.
 		m.Lean *= 1.0 - 0.45 * track;
@@ -639,7 +652,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		if (fresh > 0.0) {
 			Mat laid = Read(REPAIR, on * 1.3, onX * 1.3, onY * 1.3);
 			laid.Colour *= mix(0.55 + 0.5 * middle.r, 0.62 + 0.75 * age, PALE);
-			laid.Colour = mix(m.Colour, laid.Colour, stains);
+			laid.Colour = mix(m.Colour, laid.Colour * (1.0 - 0.20 * here), mix(stains, 0.75, here));
 			m = Blend(m, laid, fresh * 0.92);
 		}
 
@@ -653,6 +666,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		vec2 strip = vec2(lane + 4.0 * side, 21.0);
 		float tone = mix(Hash(vec2(piece, 0.0) + strip), Hash(vec2(piece + 1.0, 0.0) + strip), next);
 		m.Colour *= mix(1.0, 1.42 + stains * (0.80 * (tone - 0.5) + 0.9 * (broad.r - 0.5) + 0.5 * (middle.r - 0.5)), PALE);
+		// What tells old tar from new is its change over a foot to some strides, drawn out along the road, not its grain.
+		m.Colour *= 1.0 + here * (0.38 * (near.r - 0.5) + 0.25 * (middle.r - 0.5) + 0.55 * (rags.r - 0.5) + 0.35 * (rags.a - 0.5)) + 0.16 * crown - 0.42 * ruts;
 
 		// It lies there for years: water, paint, cracks and dirt go over it as over the road round it, and its edges crumble.
 		if (abs(aside - PALE_PATCH.x) < 2.5 && abs(along - PALE_PATCH.y) < 5.0) {
@@ -690,16 +705,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		place.x = aside / 8.0;
 		vec4 broken = textureGrad(skins, vec3(place, BREAKS), stepX / 8.0, stepY / 8.0);
 		vec2 brokenLean = textureGrad(reliefs, vec3(place, BREAKS), stepX / 8.0, stepY / 8.0).xy * 2.0 - 1.0;
-		float tired = smoothstep(0.55, 0.76, middle.r * 0.5 + near.a * 0.25 + broad.b * 0.25 + 0.10 * track + 0.22 * smoothstep(5.7, 7.0, off));
+		float tired = smoothstep(0.55, 0.76, middle.r * 0.5 + near.a * 0.25 + broad.b * 0.25 + 0.10 * track + (0.22 + 0.10 * here) * smoothstep(5.7 - 0.9 * here, 7.0, off));
 		float net = smoothstep(1.0 - tired * 0.45, 1.05 - tired * 0.2, broken.r) * step(0.01, tired);
 		float run = smoothstep(0.2, 0.7, broken.g) * smoothstep(0.44, 0.52, broad.r);
 		float crack = max(net * 0.85, run) * (1.0 - fresh);
 		seam = max(seam, smoothstep(mix(0.2, 0.55, THIN_SEAMS), mix(0.5, 0.85, THIN_SEAMS), broken.b) * smoothstep(0.55, 0.62, broad.b) * (1.0 - fresh));
 		// Old tar has gone grey and has come off in places.
 		seam *= mix(1.0, smoothstep(0.34, 0.56, 0.5 * near.g + 0.5 * middle.b), THIN_SEAMS);
-		crack *= mix(1.0, 0.55, even);
-		seam *= mix(1.0, 0.5, even);
-		m.Colour *= 1.0 - mix(0.8, 0.5, THIN_SEAMS) * crack;
+		crack *= mix(1.0, mix(0.55, 1.0, here), even);
+		seam *= mix(1.0, mix(0.5, 0.95, here), even);
+		m.Colour *= 1.0 - mix(0.8, 0.5 + 0.2 * here, THIN_SEAMS) * crack;
 		m.Height -= 0.5 * crack;
 		m.Open *= 1.0 - 0.5 * crack;
 		m.Lean += brokenLean * crack * 0.8;
@@ -862,8 +877,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			soaked = mix(soaked, mix(pond, 0.45 + 0.45 * pond, smoothstep(28.0, 85.0, eye)), SHEETS);
 		soaked = mix(soaked, 0.55, even);
 		gloss = mix(mix(0.015, 0.045, soaked), mix(gloss, 0.05 + 0.4 * gloss + 0.12 * soaked, SHEETS), high);
-		gloss *= (1.0 - 0.5 * lines) * (1.0 - 0.6 * crack) * (1.0 - 0.7 * dulls) * (1.0 - 0.5 * fresh) * (1.0 - 0.5 * wake);
-		sheet = film * mix(1.0, 1.35 * smoothstep(0.8, 0.3, m.Height), 0.65 * grain * (1.0 - 0.75 * dulls)) * (1.0 - 0.1 * lines) * (1.0 - 0.6 * crack) * (1.0 - 0.35 * dulls);
+		gloss *= (1.0 + 0.8 * ruts - 0.4 * crown) * (1.0 - 0.5 * lines) * (1.0 - 0.6 * crack) * (1.0 - 0.7 * dulls) * (1.0 - 0.5 * fresh) * (1.0 - 0.5 * wake);
+		sheet = film * (1.0 + 0.7 * ruts - 0.4 * crown) * mix(1.0, 1.35 * smoothstep(0.8, 0.3, m.Height), 0.65 * grain * (1.0 - 0.75 * dulls) * (1.0 - 0.8 * ruts)) * (1.0 - 0.1 * lines) * (1.0 - 0.6 * crack) * (1.0 - 0.35 * dulls);
 
 		// At speed the shutter smears half a metre of road into one, and all that is shorter is gone. What still tells tar from
 		// water then lies along the road: worn lanes that are darker, and hairs a finger wide that streak like grain.
@@ -873,7 +888,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float hairs = textureGrad(skins, vec3(aside / 0.55, along * combs, MACRO), vec2(stepX.x / 0.55, stepX.y * combs), vec2(stepY.x / 0.55, stepY.y * combs)).g;
 		// A shutter draws each stone out into a fine line. The smaller sizes of the picture have lost those stones, so near a fast car
 		// the lines are drawn, or the smeared tar would be left with its clouds only.
-		m.Colour *= 1.0 + (mix(0.35, 0.16, PALE) + STREAKS * Fast() * close) * (hairs - 0.5) * (1.0 - paint) * (1.0 - 0.8 * silted) * (1.0 - 0.6 * water);
+		m.Colour *= 1.0 + (mix(0.35, 0.16, PALE) + STREAKS * Fast() * close * (1.0 - 0.5 * here)) * (hairs - 0.5) * (1.0 - paint) * (1.0 - 0.8 * silted) * (1.0 - 0.6 * water);
 		// Where a tyre has just pressed the water out, the tar is dull and dark for a moment.
 		m.Colour *= 1.0 - 0.5 * wake;
 		m.Colour *= 1.0 - (0.30 * SHEETS * soaked + 0.26 * even) * (1.0 - paint);
@@ -1129,6 +1144,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			breaks = mix(breaks, 0.62, water);
 			float seen = over + 0.16 * (firs - 0.42) - 0.30 * stems * (1.0 - small * water) + 0.24 * broken * (0.5 - breaks);
 			gap = mix(gap, 0.82 * smoothstep(0.58, 0.04, seen) * mix(1.0, mix(0.68, 1.0, breaks), broken) * (1.0 - 0.5 * dulls), even);
+			// Where the wood stands open the picture would be one milky white up to the car. Crowns and stems still stand in it there, and the
+			// tar breaks it: whole in the wheel tracks, thin on the crown between them.
+			float shapes = smoothstep(0.40, 0.72, firs) * 0.5 + clamp(1.6 * stems, -0.25, 0.4);
+			gap *= 1.0 - even * smoothstep(38.0, 20.0, eye) * clamp(shapes + 0.5 * (0.6 - breaks), -0.1, 0.6);
+			gap *= 1.0 + 0.45 * ruts - 0.45 * crown - 0.35 * here * (1.0 - ruts) * smoothstep(0.45, 0.75, m.Height);
 		}
 		// The damp rim round a pool drinks the light, so the level water stands out from it without a line.
 		gap *= 1.0 - 0.4 * rim * even;
@@ -1138,7 +1158,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		gap *= 1.0 - 0.30 * pale;
 		float broadly = gloss * exp(-2.5 * max(tops - steep, 0.0)) + 0.65 * gap * (1.0 - 0.9 * sky) * (1.0 - 0.5 * lines) * paved;
 		// Seen from behind the car the tar near by is dark round its pools, or they would have no edge. A pool has no sheen on it.
-		broadly *= mix(mix(0.25, 1.0, smoothstep(16.0, 40.0, eye) + (1.0 - smoothstep(16.0, 40.0, eye)) * even) * (1.0 - water * mix(1.0, 0.5, even)), 1.0 - water * max(sky, smoothstep(14.0, 7.0, eye)), seat);
+		broadly *= mix(mix(0.25, 1.0, smoothstep(16.0, 40.0, eye) + (1.0 - smoothstep(16.0, 40.0, eye)) * even) * (1.0 - water * mix(1.0, 0.5 - 0.4 * small, even)), 1.0 - water * max(sky, smoothstep(14.0, 7.0, eye)), seat);
 		o.Emissive += SHEEN * ((1.0 - 0.9 * car.a) * broadly * pow(1.0 - facing, 5.0));
 		o.Emissive *= 1.0 - 0.6 * max(covered, foam);
 		o.Emissive += CLOUD * (0.055 * edged * paved * (1.0 - 0.8 * car.a));

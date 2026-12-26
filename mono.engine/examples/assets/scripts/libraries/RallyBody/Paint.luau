@@ -62,6 +62,10 @@ const float RIM_SMEAR = 1.0; // a wheel at speed has no lip of its own: its edge
 const float LAMP_DIRT = 1.0; // road film, drops and a dirty foot on the tail lamps; 0 is glass that has just been wiped
 const float PLATE_DIRT = 1.0; // splashes hide part of the plate's letters
 const float SOFT_FOOT = 1.0; // the tail's lower edge sinks into the dark under the car; 0 leaves a pale line there
+const float LACQUER = 1.0; // roof and flanks show wood against sky, moving as the car turns; 0 is a dull even mirror
+const float DIRECTED = 1.0; // what stands upright is clearly darker than what looks up; 0 is an even light
+const float GLINTS = 1.0; // a bead is dark with one small bright point; 0 is a pale dot
+const float PANE_WOOD = 1.0; // wood and sky pass over the rear pane
 const float DEEP_SIDES = 1.0; // white cloud lies on what looks up, and what stands upright is dark
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
@@ -185,7 +189,8 @@ vec3 Lane(vec3 way, vec3 at, vec3 sky, float blur) {
 	float more = spot * 1.63 + 0.4 * noise.x, second = floor(more);
 	float tall = Hash(vec2(tree, 4.0)), other = Hash(vec2(second, 9.0));
 	float spire = max((1.0 - off) * (0.1 + 1.1 * tall * tall), (1.0 - abs(fract(more) - 0.5) * 2.0) * (0.15 + 0.75 * other * other));
-	spire = mix(0.35, spire, near);
+	// At speed a panel shows them smeared along the wood and not one after the other, or it would flicker.
+	spire = mix(0.35, spire, near * (1.0 - 0.8 * smoothstep(0.17, 0.25, blur)));
 	float twigs = (noise.y - 0.5) * (1.0 - smoothstep(0.05, 0.16, blur));
 	float tops = aside * high * 1.1 * (0.66 + 0.26 * noise.x + 0.4 * spire + 0.3 * twigs), soft = clamp(max(1.5 * fwidth(rise), blur), mix(0.09, 0.035, near), 0.3);
 	float haze = exp(-aside * 6.0);
@@ -855,12 +860,40 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float sheet = SHEEN * smoothstep(0.15, 0.6, n.y);
 			float mirror = (mix(0.08, 0.035 + 0.045 * smoothstep(0.1, 0.5, n.y), DEPTH) + 0.09 * sheet + MIRROR * mix(edge2 * edge2, edge2 * edge, sheet)) * (1.0 - 0.75 * mud) * (1.0 - 0.7 * heap) * (p.z < -0.7 && n.y > 0.5 ? 0.45 + 0.15 * SHEEN : 1.0);
 			// Rain dimples the film, so what it shows is soft, but wood and cloud stay apart in it.
-			vec3 seen = Lane(reflect(-eye, leant), i.WorldPosition, SKY, mix(mix(0.1, 0.2, wind), 0.045, SHEEN));
 			// Not on the bonnet, whose single beads the driver sees.
 			float flat_ = WIDE_ROOF * smoothstep(0.55, 0.85, n.y) * smoothstep(1.0, 1.15, p.y);
-			if (flat_ > 0.0) seen = mix(seen, Spread(reflect(-eye, leant), SKY), flat_);
+			vec3 look = reflect(-eye, leant);
+			// A flank is rounder than its mesh, and seen from above only its bent parts show more than the road: the sky under the
+			// shoulder, the wood below that, and the same once more from the pillars' feet up to the roof.
+			float flank = LACQUER * smoothstep(0.55, 0.8, abs(n.x)) * step(p.z, 1.95) * (1.0 - step(1.45, p.z) * step(1.2, p.y));
+			if (flank > 0.0) {
+				float bends = p.y + 0.012 * sin(p.z * 5.0 + 1.0) + 0.05 * (leant.y - n.y);
+				float climbs = p.y < 0.945 ? 1.25 * smoothstep(0.7, 0.96, bends) - 0.6 * smoothstep(0.62, 0.48, bends) : mix(0.05, 1.1, smoothstep(1.02, 1.4, bends));
+				look.y = mix(look.y, climbs * max(length(look.xz), 0.05), flank);
+			}
+			// The roof is crowned more than its mesh: its middle shows the bright gap over the road ahead, its sides the trees.
+			// It falls off to the back, so there the trees reach further in and leave a wedge of sky that opens to the front.
+			float astern = smoothstep(-0.1, 1.5, p.z + 0.9 * (clouds.x - 0.5));
+			look.x += LACQUER * flat_ * p.x * (0.5 + 1.2 * abs(p.x)) * mix(0.0, 1.9, astern);
+			look.y += LACQUER * flat_ * mix(0.22, -0.02, astern);
+			vec3 seen = Lane(look, i.WorldPosition, SKY, mix(mix(mix(0.1, 0.2, wind), 0.045, SHEEN), 0.17 + 0.09 * wind, LACQUER * max(flat_, 0.5 * flank)));
+			if (flat_ > 0.0) seen = mix(seen, Spread(look, SKY), flat_ * (1.0 - 0.55 * LACQUER));
+			// A panel that looks at the wood gets that much less light, and under rain cloud what light there is has little yellow in it.
+			float woods = LACQUER * max(flank, flat_) * smoothstep(0.5, 0.06, seen.g);
+			base *= 1.0 - mix(0.3, 0.26, flat_) * woods * vec3(1.12, 1.0, 0.72);
+			// Seen along the flank it would be one white line down the car's outline.
+			mirror = mix(mirror, min(max(mirror, mix(0.06, 0.15, smoothstep(0.04, 0.25, base.g))), 0.3) * (1.0 - 0.6 * mud) * (1.0 - 0.7 * heap), flank);
 			// The lid lies at the foot of the rear glass and the bumper's shelf at that of the tail: that is what they show.
 			seen = mix(seen, vec3(0.055, 0.06, 0.06), 0.85 * step(1.4, p.z) * step(p.y, 1.1) * smoothstep(0.9, 0.985, n.y));
+			// Water stands on the lid in streaks that run back over its edge: they hold a little of the cloud, and what lies between
+			// them shows the dark pane.
+			if (LACQUER > 0.0 && p.z > 1.4 && p.y > 0.6 && p.y < 1.1 && abs(p.x) < 0.72 && n.y > 0.75) {
+				float wide = 0.04 * sin(p.z * 9.0 + 7.0 * p.x);
+				vec4 stands = Noise4(vec4((p.x + wide) * 8.0, (p.x + wide) * 24.0, (p.x + wide) * 57.0, 0.0), vec4(p.z * 2.0, p.z * 3.0 - 0.1 * flow, p.z * 5.0 - 0.2 * flow, 0.0));
+				float standing = smoothstep(0.34, 0.78, 0.5 * stands.x + 0.32 * stands.y + 0.18 * stands.z);
+				seen = mix(vec3(0.028, 0.032, 0.032), SKY * 0.36, standing);
+				base *= mix(0.8, 0.92, standing);
+			}
 			if (p.z > 1.8 && p.y < 0.56 && n.y > 0.4) seen = mix(vec3(0.06, 0.012, 0.007), vec3(0.4, 0.02, 0.01), smoothstep(0.16, 0.04, abs(abs(p.x) - 0.6)) * (0.35 + brake));
 			// Number and stripes on the roof stay readable from behind.
 			float striped = READS * smoothstep(0.065, 0.05, abs(abs(p.x) - 0.395));
@@ -899,7 +932,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			// Near the shoulder the panel shows the road far off, and there the strips would lie as thin dark wires along the car.
 			strip = mix(strip, 0.5, smoothstep(0.03, 0.09, fwidth(band)));
 			float road = WET_SIDES * smoothstep(0.55, 0.8, abs(n.x)) * smoothstep(0.98, 0.86, p.y) * smoothstep(0.3, 0.4, p.y);
-			road *= smoothstep(0.35, 1.6, off_) * mix(0.12, 1.0, smoothstep(0.34, 0.68, strip)) * (1.0 - 0.75 * mud) * (1.0 - 0.9 * heap) * (0.04 + 0.4 * edge2);
+			road *= (1.0 - 0.55 * flank) * smoothstep(0.35, 1.6, off_) * mix(0.12, 1.0, smoothstep(0.34, 0.68, strip)) * (1.0 - 0.75 * mud) * (1.0 - 0.9 * heap) * (0.04 + 0.4 * edge2);
 			// Deep colours and dark numbers keep more of their own.
 			road *= mix(0.3, 1.0, smoothstep(0.03, 0.2, base.g));
 			seen = mix(seen, SKY * 0.85, road / max(mirror + road, 0.01));
@@ -918,12 +951,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			// The bonnet keeps the drops that the driver sees.
 			float deep = p.y < 1.15 && (p.z > -0.7 || !lies) ? smoothstep(0.16, 0.06, base.g) : 0.0;
 			vec3 skin = BEADED * smoothstep(0.004, 0.009, pixel) * (1.0 - 0.7 * mud) * Skin(along, fwidth(along), share);
-			if (kind != 1 || p.y > 1.36) skin *= 0.35;
+			if (kind != 1 || p.y > 1.36) skin *= mix(0.35, kind == 1 ? 0.85 : 0.5, GLINTS);
 			// Off the lid and the shoulders water falls in a sheet.
 			if (n.z > 0.2) skin.z *= smoothstep(0.35, 0.1, n.y);
 			float bright = smoothstep(0.05, 0.4, seen.g * mirror);
 			mirror *= 1.0 - bright * (0.6 * skin.x + 0.5 * skin.z);
 			base *= 1.0 - max(0.45 * skin.x * (1.0 - skin.y), (lies ? 0.55 : 0.7) * skin.z);
+			if (GLINTS > 0.0) skin.y = mix(skin.y, 1.9 * skin.y * skin.y * skin.y, lies ? 1.0 : 0.6);
 			float gleam = lies ? 0.19 : n.z > 0.5 ? 0.16 : 0.11;
 			vec2 lamp = vec2(abs(p.x) - 0.59, p.y - 0.8);
 			float lit = step(0.5, n.z) * smoothstep(0.34, 0.2, length(lamp)) * smoothstep(0.3, 0.55, skin.x);
@@ -960,6 +994,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		light += mix(0.35, 0.18, ROOF_OVER_TAIL) * smoothstep(0.2, 1.0, n.z) * (1.0 - n.y * n.y);
 		light *= mix(ROAD_SHADE * (1.0 - 0.6 * DEPTH), 1.0, smoothstep(0.2, 0.8, p.y)) * mix(0.1, 1.0, smoothstep(0.1, 0.95, clear));
 		light *= 1.0 + 0.3 * ROOF_OVER_TAIL * smoothstep(0.7, 0.95, n.y) * smoothstep(1.0, 1.15, p.y);
+		// The white shell gives up most to the wood: a wall of dark trees stands on either side, and the road gives little back.
+		light *= mix(1.0, mix(mix(0.46, 0.7, smoothstep(0.35, 1.0, p.y)), 0.68, smoothstep(0.35, 0.9, n.y)), DIRECTED * smoothstep(0.25, 0.7, max(abs(n.x), n.y)));
 		// Dull dirt throws light back to all sides, so a caked door is not lost in the car's own shade.
 		light = max(light, 0.46 * heap * hides * smoothstep(0.1, 0.8, clear) * smoothstep(0.22, 0.42, p.y));
 		base *= 0.42 * light * (1.0 + (0.6 * SPLASHED + 1.0 * heap) * hides);
@@ -1068,7 +1104,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		vec3 bent = n + water.xyz * 0.9;
 		if (kind == 2 && n.z > 0.3) {
 			bent += vec3(0.5 * p.x, mix(-0.62, -0.1, smoothstep(0.95, 1.3, p.y)), 0.0);
-			mirror = mix(max(mirror, 0.17), clamp(0.3 * mirror, 0.015, 0.05), CABIN);
+			mirror = mix(max(mirror, 0.17), clamp((0.3 + 0.2 * PANE_WOOD) * mirror, 0.015 + 0.015 * PANE_WOOD, 0.05 + 0.03 * PANE_WOOD), CABIN);
 		}
 		// The side panes lean in, and more so to their upper edge, where they reach the sky over the trees.
 		if (kind == 2 && abs(n.x) > 0.6) {
