@@ -35,8 +35,8 @@ int main(int argc, char **argv) {
 		"a private copy of data the ECS owns, a pointer crossing a world boundary, a\n"
 		"core::Name serialised as its Id(), a header in include/ that nothing outside\n"
 		"its module includes, two sources in one unity batch defining the same private\n"
-		"name, a test file with no TEST_SUITE_ID of its own, and a shader that writes a bare\n"
-		"0 or 1 for a stored depth. Give it the repository root.\n"
+		"name, a test file with no TEST_SUITE_ID of its own, a shader that writes a bare\n"
+		"0 or 1 for a stored depth, and a setting read with getenv. Give it the repository root.\n"
 		"\n"
 		"  sourcecheck . --rule name-id\n"
 		"\n"
@@ -47,8 +47,8 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"rule",
 		"NAME",
-		"One of ecs-copy, world-pointer, name-id, public-header, unity-name, suite-id, depth-sense. May be "
-		"repeated"
+		"One of ecs-copy, world-pointer, name-id, public-header, unity-name, suite-id, depth-sense, "
+		"environment-read. May be repeated"
 	);
 	arguments.Flag("verbose", "List waived findings as well as open ones");
 

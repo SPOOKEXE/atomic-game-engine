@@ -62,10 +62,10 @@ namespace {
 	// A device that has no finer depth than `format`, while this lives.
 	struct FinestDepth {
 		explicit FinestDepth(const char *format) {
-			REQUIRE(SDL_setenv_unsafe("MONO_DEPTH_FORMAT", format, 1) == 0);
+			REQUIRE(SDL_setenv_unsafe("ATOMIC_RENDER_DEPTH_FORMAT", format, 1) == 0);
 		}
 		~FinestDepth() {
-			SDL_unsetenv_unsafe("MONO_DEPTH_FORMAT");
+			SDL_unsetenv_unsafe("ATOMIC_RENDER_DEPTH_FORMAT");
 		}
 	};
 

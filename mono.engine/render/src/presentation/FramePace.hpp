@@ -1,8 +1,8 @@
 #pragma once
 
-// How fast a renderer without a window may draw, when the environment says so.
+// How fast a renderer without a window may draw, when a setting says so.
 //
-// `MONO_FRAME_RATE` holds the most frames a second, and nothing or zero means no limit.
+// `render.frame-rate` holds the most frames a second, and zero or less means no limit.
 // Test programs set it for themselves and for every program they start (TestMain.cpp),
 // so a suite leaves the device to whoever sits at the machine. Benchmarks do not.
 //
@@ -16,13 +16,13 @@ namespace engine::render {
 	  public:
 		using Duration = PresentationSchedule::Clock::duration;
 
-		// Reads the environment.
+		// Reads the setting.
 		FramePace();
 
 		bool Active() const {
 			return Schedule.Rate() > 0;
 		}
-		// Whether the environment asked for no pace, as a run that measures time does. What
+		// Whether the setting is zero, which asks for no pace, as a run that measures time does. What
 		// else spares the device is lifted with it.
 		bool Lifted() const {
 			return NoPace;

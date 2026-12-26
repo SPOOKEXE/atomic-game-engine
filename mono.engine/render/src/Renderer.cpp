@@ -1,4 +1,5 @@
 #include "DisplayColour.hpp"
+#include "RenderSettings.hpp"
 #include "RenderTypes.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
@@ -22,6 +23,7 @@
 #include "weather/RainGpu.hpp"
 
 #include <engine/assets/Builtin.hpp>
+#include <engine/core/Config.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
@@ -772,10 +774,12 @@ namespace engine::render {
 		// shadow map is sampled as well, and a second format for the shadow map
 		// would be a second thing that has to agree with the shadow pipeline.
 		//
-		// `MONO_DEPTH_FORMAT` set to `D24` or `D16` plays a device that has nothing finer.
-		const char *finest = std::getenv("MONO_DEPTH_FORMAT");
-		const bool coarse = finest != nullptr && std::string_view(finest) == "D16";
-		const bool middling = finest != nullptr && std::string_view(finest) == "D24";
+		// `render.depth-format` set to `D24` or `D16` plays a device that has nothing finer.
+		const std::string finest = core::Config::Read(settings::DEPTH_FORMAT).Text;
+		const bool coarse = finest == "D16";
+		const bool middling = finest == "D24";
+		if (!coarse && !middling && finest != settings::DEPTH_FORMAT.Default)
+			ENGINE_WARN("render.depth-format is '{}', which is not D32, D24 or D16", finest);
 		State->DepthFormat = ChooseDepthFormat([&](SDL_GPUTextureFormat format) {
 			if (format == SDL_GPU_TEXTUREFORMAT_D32_FLOAT && (coarse || middling)) return false;
 			if (format == SDL_GPU_TEXTUREFORMAT_D24_UNORM && coarse) return false;
@@ -789,9 +793,8 @@ namespace engine::render {
 		State->Caps = ProbeCapabilities(State->Device, hasTimestamps, State->DepthFormat);
 		if (State->GpuQueues.Initialise(State->Device)) {
 			const auto *queues = State->GpuQueues.Api();
-			const char *mode = std::getenv("MONO_GPU_QUEUES");
 			State->Caps.UnifiedQueue =
-				mode == nullptr || std::string_view(mode) != "parallel" ||
+				core::Config::Read(settings::GPU_QUEUES).Text != settings::QUEUES_PARALLEL ||
 				(queues->Queue[ATOMIC_GPU_QUEUE_COMPUTE] == queues->Queue[ATOMIC_GPU_QUEUE_GRAPHICS] &&
 				 queues->Queue[ATOMIC_GPU_QUEUE_TRANSFER] == queues->Queue[ATOMIC_GPU_QUEUE_GRAPHICS]);
 		}

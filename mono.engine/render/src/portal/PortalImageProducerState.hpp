@@ -27,7 +27,7 @@ namespace engine::render {
 		std::unique_ptr<ShaderLibrary> OwnedShaders;
 		ShaderLibrary *Shaders = nullptr;
 		bool PostProcessing = true;
-		bool EyeDiagnostic = std::getenv("PORTAL_EYE_PRODUCER_DIAGNOSTIC") != nullptr;
+		bool EyeDiagnostic = world::Traced(world::PortalTrace::EyeProducer);
 		size_t EyeDiagnosticCount = 0;
 		std::vector<core::Name> GuiShaders;
 		uint64_t GuiShaderSignature = 0;

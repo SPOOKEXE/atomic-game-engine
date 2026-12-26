@@ -18,7 +18,9 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/Settings.hpp>
+#include <engine/render/Settings.hpp>
 #include <engine/script/ComputeJobs.hpp>
+#include <engine/world/PortalTrace.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -45,6 +47,8 @@ int main(int argc, char **argv) {
 	// the client it is previewing for.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::world::DeclarePortalTraceFlags();
+	engine::render::DeclareFlags();
 	engine::assets::DeclareContentFlags(engine::assets::ContentVerb::Handle);
 
 	engine::core::Arguments arguments("studio", "atomic studio - builds a game.");
@@ -346,6 +350,7 @@ int main(int argc, char **argv) {
 	// environment sticky.
 	if (auto project = arguments.Get("rojo")) {
 		options.RojoProject = std::filesystem::path(*project);
+		// arch-waiver environment-read: a second spelling of `--rojo`, named in its help
 	} else if (const char *environment = std::getenv("ATOMIC_ROJO_PROJECT");
 			   environment != nullptr && environment[0] != '\0') {
 		options.RojoProject = std::filesystem::path(environment);

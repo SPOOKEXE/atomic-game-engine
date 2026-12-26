@@ -29,6 +29,13 @@ TEST_CASE("client defaults remove presentation pacing while retaining the fixed 
 	CHECK(settings.Uncapped);
 	CHECK(settings.MaximumFrameRate == 0);
 	CHECK(settings.TickRate == 60.0);
+	CHECK_FALSE(settings.ShaderEditsBehind);
+	REQUIRE(
+		engine::core::Flags::Set(
+			"client.shader-edits-behind", "true", engine::core::FlagSource::CommandLine
+		) == engine::core::FlagStatus::Applied
+	);
+	CHECK(client::OptionsFromFlags().ShaderEditsBehind);
 }
 
 TEST_CASE("persisted frame pacing follows configuration precedence", "[client][settings]") {

@@ -1277,9 +1277,67 @@ namespace sourcecheck {
 		return findings;
 	}
 
+	std::vector<Finding> CheckEnvironmentRead(const Tree &tree) {
+		static constexpr std::string_view READERS[] = {
+			"getenv",
+			"secure_getenv",
+			"_wgetenv",
+			"_dupenv_s",
+			"SDL_getenv",
+			"SDL_getenv_unsafe",
+			"SDL_GetEnvironmentVariable",
+			"GetEnvironmentVariable",
+			"GetEnvironmentVariableA",
+			"GetEnvironmentVariableW",
+		};
+
+		std::vector<Finding> findings;
+		for (const File &file : tree.Files) {
+			// Tools and the test harness run apart from any program's settings.
+			if (file.Test || file.Path.starts_with("mono.tools/") || file.Path.starts_with("mono.build/") ||
+				file.Path.find("/fuzz/") != std::string::npos) {
+				continue;
+			}
+			const std::string_view text = file.Stripped;
+			for (const std::string_view reader : READERS) {
+				for (size_t at = text.find(reader); at != std::string_view::npos;
+					 at = text.find(reader, at + reader.size())) {
+					size_t end = at + reader.size();
+					if (at > 0 && IsIdentifierChar(text[at - 1])) {
+						continue;
+					}
+					while (end < text.size() && std::isspace(static_cast<unsigned char>(text[end])) != 0) {
+						end++;
+					}
+					if (end >= text.size() || text[end] != '(') {
+						continue;
+					}
+					Finding finding;
+					finding.Rule = "environment-read";
+					finding.Path = file.Path;
+					finding.Line = LineAt(text, at);
+					finding.Message =
+						"`" + std::string(reader) +
+						"` reads a setting that `--flags` does not list and a typo does not stop. Declare a "
+						"`core::FlagDescription` and ask `core::Config::Read`.";
+					Apply(finding, WaiverFor(file, "environment-read", finding.Line));
+					findings.push_back(finding);
+				}
+			}
+		}
+		return findings;
+	}
+
 	std::vector<std::string> RuleNames() {
 		return {
-			"ecs-copy", "world-pointer", "name-id", "public-header", "unity-name", "suite-id", "depth-sense"
+			"ecs-copy",
+			"world-pointer",
+			"name-id",
+			"public-header",
+			"unity-name",
+			"suite-id",
+			"depth-sense",
+			"environment-read"
 		};
 	}
 
@@ -1324,6 +1382,9 @@ namespace sourcecheck {
 			report.Findings.push_back(finding);
 		}
 		for (const Finding &finding : CheckDepthSense(tree)) {
+			report.Findings.push_back(finding);
+		}
+		for (const Finding &finding : CheckEnvironmentRead(tree)) {
 			report.Findings.push_back(finding);
 		}
 

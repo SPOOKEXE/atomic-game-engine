@@ -127,6 +127,9 @@ shares no code with this.
   by the linker, and the flag then silently does not exist.
 - **An unknown key is an error, so declare every table before you apply any
   source.** The build does not check that order.
+- **No `getenv` for a setting.** Declare a `FlagDescription` and ask `Config::Read`,
+  which also answers in a test binary that declares no tables. `just source-check`
+  fails on a `getenv` without a waiver.
 - A default that is derived goes through `FlagTableBuilder`, so it is not written
   down twice.
 

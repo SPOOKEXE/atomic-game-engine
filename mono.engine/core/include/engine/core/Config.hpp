@@ -101,6 +101,24 @@ namespace engine::core {
 		// @return What was applied.
 		static ConfigReport ApplyEnvironment(std::string_view prefix = "ATOMIC_");
 
+		// What one setting says, for the module that owns it.
+		//
+		// In a program that declared the setting this is its flag, and that is the
+		// normal case. A test or benchmark binary declares no tables, so there it
+		// is the environment variable `ApplyEnvironment` would have read, and then
+		// the built-in default. **This is why a module never calls `getenv`** for a
+		// setting: one row gives it a name that works in both.
+		//
+		// Text that is not a value of the setting's kind is logged and the default
+		// is used. A program refuses such text at startup.
+		//
+		// Costs a lock and a table search, so read it where a thing is built and
+		// keep the answer. Not for a `List`: use `Flag::Items`.
+		//
+		// @param setting The row the module declares, with names that outlive the call.
+		// @return The value in force.
+		static FlagValue Read(const FlagDescription &setting);
+
 		// Applies every `--flag name=value` at `FlagSource::CommandLine`.
 		//
 		// The option is declared by `DeclareOption` so a program's `--help`

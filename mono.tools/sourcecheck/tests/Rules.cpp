@@ -431,7 +431,8 @@ TEST_CASE("Only the reporting rule declines to gate", "[sourcecheck]") {
 	CHECK_FALSE(sourcecheck::Gating("public-header"));
 	CHECK(sourcecheck::Gating("unity-name"));
 	CHECK(sourcecheck::Gating("depth-sense"));
-	CHECK(sourcecheck::RuleNames().size() == 7);
+	CHECK(sourcecheck::Gating("environment-read"));
+	CHECK(sourcecheck::RuleNames().size() == 8);
 }
 
 TEST_CASE("A tests directory is read for includes and never reported against", "[sourcecheck]") {
@@ -647,4 +648,40 @@ void main() {
 		CHECK(lines().empty());
 		CHECK(sourcecheck::CheckDepthSense(tree).size() == 1);
 	}
+}
+
+TEST_CASE("a setting is declared and not read with getenv", "[tools][sourcecheck]") {
+	const auto open = [](std::string_view path, std::string_view text) {
+		Builder builder;
+		builder.Add(path, text);
+		// `Scan` marks these from the path. `Builder` does not.
+		builder.Result.Files.back().Test = path.find("/tests/") != std::string_view::npos;
+		std::vector<size_t> lines;
+		for (const Finding &finding : sourcecheck::CheckEnvironmentRead(builder.Result)) {
+			CHECK(finding.Rule == "environment-read");
+			if (finding.Status == State::Open) {
+				lines.push_back(finding.Line);
+			}
+		}
+		return lines;
+	};
+	using Lines = std::vector<size_t>;
+
+	CHECK(open("mod/src/A.cpp", "int a;\nbool On() { return std::getenv (\"ON\"); }\n") == Lines{2});
+	CHECK(open("mod/app/main.cpp", "auto a = SDL_GetEnvironmentVariable(all, \"ON\");\n") == Lines{1});
+	CHECK(open("mod/src/A.cpp", "auto a = secure_getenv(\"ON\");\n") == Lines{1});
+
+	// A name that only contains it, a mention, and an address are no reads.
+	CHECK(open("mod/src/A.cpp", "// getenv(\"ON\")\nauto a = my_getenv(b);\nauto c = &getenv;\n").empty());
+	CHECK(open("mod/tests/A.cpp", "auto a = getenv(\"ON\");\n").empty());
+	CHECK(open("mono.tools/a/src/A.cpp", "auto a = getenv(\"ON\");\n").empty());
+
+	CHECK(open(
+			  "mod/src/A.cpp",
+			  "// arch-waiver environment-read: the home folder\nauto a = getenv(\"HOME\");\n"
+	)
+			  .empty());
+	CHECK(
+		open("mod/src/A.cpp", "// arch-waiver environment-read:\nauto a = getenv(\"HOME\");\n") == Lines{2}
+	);
 }

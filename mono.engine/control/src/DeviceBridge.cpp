@@ -94,6 +94,7 @@ namespace engine::control {
 #else
 		constexpr const char *PRIVATE_FOLDER = "XDG_RUNTIME_DIR";
 #endif
+		// arch-waiver environment-read: the system's private folder for this user
 		const char *folder = std::getenv(PRIVATE_FOLDER);
 		if (folder == nullptr || *folder == '\0') return {};
 		return std::filesystem::path(folder) / ("atomic-devices-" + std::to_string(port) + ".token");

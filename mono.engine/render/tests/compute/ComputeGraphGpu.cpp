@@ -167,7 +167,7 @@ TEST_CASE(
 		if (!graph.EnableGpuTimings(true))
 			SKIP(
 				"requires Vulkan graphics timestamps and private cleanup capability; use "
-				"MONO_GPU_QUEUES=serial"
+				"ATOMIC_RENDER_GPU_QUEUES=serial"
 			);
 
 		REQUIRE(graph.Submit(request, ticket, diagnostic) == cg::Status::Ok);

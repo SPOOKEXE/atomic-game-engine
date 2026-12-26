@@ -92,6 +92,7 @@
 #include <engine/weather/Clock.hpp>
 #include <engine/world/DataStore.hpp>
 #include <engine/world/Lifecycle.hpp>
+#include <engine/world/PortalTrace.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -3452,12 +3453,11 @@ namespace server {
 		std::vector<std::pair<replication::ClientId, script::PortalTransferReceipt>> receipts;
 		Worlds().Enter(PrimaryWorld, [&](ecs::Store &store) {
 			const auto history = script::PortalTransferReceipts(store);
-			if (const char *diagnostic = std::getenv("PORTAL_RETURN_DIAGNOSTIC");
-				diagnostic && *diagnostic == '1' && store.Name() == "walk.destination" && !history.empty()) {
+			if (world::Traced(world::PortalTrace::Transfer) && !history.empty()) {
 				static std::atomic<uint32_t> emitted{0};
 				if (emitted.fetch_add(1, std::memory_order_relaxed) < 8)
 					ENGINE_INFO(
-						"portal return departure scan: tick={} players={} receipts={} pending={} "
+						"portal departure scan: tick={} players={} receipts={} pending={} "
 						"first_stage={} first_subject={}",
 						store.Time().Tick,
 						Players.size(),
@@ -3519,13 +3519,12 @@ namespace server {
 			}
 			auto &departure = found->second;
 			if (departure.Client != client || departure.Request.Claim.Transfer != receipt.Id) continue;
-			if (const char *diagnostic = std::getenv("PORTAL_RETURN_DIAGNOSTIC");
-				diagnostic && *diagnostic == '1' && receipt.Id.SourceWorld == "walk.destination" &&
-				receipt.Id.Sequence == 1 && (receipt.Fence.H.SourceTick % 10 == 0 || !departure.Route)) {
+			if (world::Traced(world::PortalTrace::Transfer) && receipt.Id.Sequence == 1 &&
+				(receipt.Fence.H.SourceTick % 10 == 0 || !departure.Route)) {
 				static std::atomic<uint32_t> emitted{0};
 				if (emitted.fetch_add(1, std::memory_order_relaxed) < 16)
 					ENGINE_INFO(
-						"portal return lease: attempt={} stage={} route={} notified={} accepted={} "
+						"portal departure lease: attempt={} stage={} route={} notified={} accepted={} "
 						"crossed={} destination_endpoint={} now={} retry={}",
 						departure.Request.Attempt,
 						static_cast<int>(receipt.Stage),

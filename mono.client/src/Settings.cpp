@@ -48,6 +48,11 @@ namespace client {
 					defaults.EnablePostProcessing,
 					"Run the world's post-processing shader"
 				);
+				built.Boolean(
+					"client.shader-edits-behind",
+					defaults.ShaderEditsBehind,
+					"Without a window, draw with the last shader while an edited one compiles"
+				);
 				built.Integer(
 					"client.surface-bounces",
 					defaults.SurfaceBounces,
@@ -193,6 +198,7 @@ namespace client {
 		options.EnableEditableImages = Flag("client.editable-images").Boolean();
 		options.EnableParticles = Flag("client.particles").Boolean();
 		options.EnablePostProcessing = Flag("client.post-processing").Boolean();
+		options.ShaderEditsBehind = Flag("client.shader-edits-behind").Boolean();
 		options.SurfaceBounces = static_cast<int>(Flag("client.surface-bounces").Integer());
 		options.MaximumFrameRate = static_cast<uint32_t>(
 			std::clamp<int64_t>(Flag("client.max-fps").Integer(), 0, std::numeric_limits<uint32_t>::max())

@@ -39,9 +39,11 @@ namespace studio {
 		// thing for a content library to offer. Four lines and a comment beats a
 		// public function named after somebody else's job.
 		std::filesystem::path HomeDirectory() {
+			// arch-waiver environment-read: the user's home folder
 			if (const char *home = std::getenv("HOME"); home != nullptr && *home != '\0') {
 				return std::filesystem::path(home);
 			}
+			// arch-waiver environment-read: the user's home folder
 			if (const char *profile = std::getenv("USERPROFILE"); profile != nullptr && *profile != '\0') {
 				return std::filesystem::path(profile);
 			}

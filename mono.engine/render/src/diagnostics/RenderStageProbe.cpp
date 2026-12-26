@@ -1,9 +1,11 @@
 #include "diagnostics/RenderStageProbe.hpp"
 
+#include "RenderSettings.hpp"
 #include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
+#include <engine/core/Config.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
@@ -13,10 +15,8 @@
 #include <glm/packing.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -104,33 +104,26 @@ namespace engine::render {
 	}
 	void RenderStageProbe::Configure() {
 		Directory.clear();
-		const char *directory = std::getenv("ATOMIC_RENDER_PROBE_DIR");
-		if (!directory || !*directory) return;
-		const char *from = std::getenv("ATOMIC_RENDER_PROBE_TRANSITION_FROM");
-		const char *to = std::getenv("ATOMIC_RENDER_PROBE_TRANSITION_TO");
-		if (bool(from && *from) != bool(to && *to)) {
+		const std::string directory = core::Config::Read(settings::PROBE_DIRECTORY).Text;
+		if (directory.empty()) return;
+		const std::string from = core::Config::Read(settings::PROBE_TRANSITION_FROM).Text;
+		const std::string to = core::Config::Read(settings::PROBE_TRANSITION_TO).Text;
+		if (from.empty() != to.empty()) {
 			ENGINE_ERROR("render probe transition requires both world names");
 			return;
 		}
-		if (from && *from) {
-			TransitionFrom = from;
-			TransitionTo = to;
+		TransitionFrom = from;
+		TransitionTo = to;
+		const int64_t first = core::Config::Read(settings::PROBE_FIRST).Integer;
+		const int64_t last = core::Config::Read(settings::PROBE_LAST).Integer;
+		const int64_t view = core::Config::Read(settings::PROBE_VIEW).Integer;
+		if (first < 0 || last < 0) {
+			ENGINE_ERROR("invalid render probe frame range");
+			return;
 		}
-		First = 0;
-		Last = 8;
-		ViewSlot = UINT64_MAX;
-		for (const auto &[name, destination] :
-			 {std::pair{"ATOMIC_RENDER_PROBE_FIRST", &First},
-			  std::pair{"ATOMIC_RENDER_PROBE_LAST", &Last},
-			  std::pair{"ATOMIC_RENDER_PROBE_VIEW", &ViewSlot}}) {
-			if (const char *value = std::getenv(name)) {
-				const auto parsed = std::from_chars(value, value + std::strlen(value), *destination);
-				if (parsed.ec != std::errc{} || parsed.ptr != value + std::strlen(value)) {
-					ENGINE_ERROR("invalid render probe frame range");
-					return;
-				}
-			}
-		}
+		First = static_cast<uint64_t>(first);
+		Last = static_cast<uint64_t>(last);
+		ViewSlot = view < 0 ? UINT64_MAX : static_cast<uint64_t>(view);
 		if (Last < First || Last - First > 1024) {
 			ENGINE_ERROR("render probe range must span at most 1025 renderer frames");
 			return;

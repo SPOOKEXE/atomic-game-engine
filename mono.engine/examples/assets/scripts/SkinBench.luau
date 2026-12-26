@@ -27,7 +27,7 @@
 --   extreme     (built only when VIEW is "extreme") a 30k-vertex head pressed
 --               deep and fast and a sleeve bending twice a second with two
 --               splits; prints the same measures. Run with
---               ENGINE_DEFORM_TIMING=1 for the stage's device time.
+--               ATOMIC_RENDER_DEFORM_TIMING=1 for the stage's device time.
 --
 -- Run with `client --script examples/scripts/SkinBench.luau`. `VIEW` picks
 -- the camera: "overview" or a station's name.

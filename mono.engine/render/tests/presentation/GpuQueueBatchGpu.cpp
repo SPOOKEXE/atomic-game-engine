@@ -65,7 +65,7 @@ namespace {
 	class ScopedQueueOptOut {
 	  public:
 		ScopedQueueOptOut() {
-			if (const char *mode = std::getenv("MONO_GPU_QUEUES")) {
+			if (const char *mode = std::getenv("ATOMIC_RENDER_GPU_QUEUES")) {
 				HadValue = true;
 				SavedValue = mode;
 			}
@@ -76,13 +76,13 @@ namespace {
 		}
 
 		bool Clear() const {
-			return SDL_unsetenv_unsafe("MONO_GPU_QUEUES") == 0;
+			return SDL_unsetenv_unsafe("ATOMIC_RENDER_GPU_QUEUES") == 0;
 		}
 
 		bool Restore() {
 			if (!Active) return true;
-			int result = SDL_unsetenv_unsafe("MONO_GPU_QUEUES");
-			if (HadValue) result = SDL_setenv_unsafe("MONO_GPU_QUEUES", SavedValue.c_str(), 1);
+			int result = SDL_unsetenv_unsafe("ATOMIC_RENDER_GPU_QUEUES");
+			if (HadValue) result = SDL_setenv_unsafe("ATOMIC_RENDER_GPU_QUEUES", SavedValue.c_str(), 1);
 			if (result == 0) Active = false;
 			return result == 0;
 		}
@@ -94,9 +94,11 @@ namespace {
 	};
 
 	QueueFixture RequireQueueFixture(FixtureDevice &fixture) {
-		const char *mode = std::getenv("MONO_GPU_QUEUES");
+		const char *mode = std::getenv("ATOMIC_RENDER_GPU_QUEUES");
 		if (mode == nullptr || (std::string_view(mode) != "serial" && std::string_view(mode) != "parallel"))
-			SKIP("Set MONO_GPU_QUEUES=serial or parallel to opt in to the private GPU queue backend.");
+			SKIP(
+				"Set ATOMIC_RENDER_GPU_QUEUES=serial or parallel to opt in to the private GPU queue backend."
+			);
 
 		auto *device = static_cast<SDL_GPUDevice *>(fixture.Render.Backend().Device);
 		const SDL_PropertiesID properties = SDL_GetGPUDeviceProperties(device);

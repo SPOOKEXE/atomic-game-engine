@@ -5496,14 +5496,9 @@ namespace client {
 		Universe_->Enter(presentationWorld, [&](engine::ecs::Store &store) {
 			const auto owner = Universe_->NameOf(presentationWorld);
 			// A picture somebody asked for shows the shaders as they are written.
-			// `MONO_SHADER_EDITS=behind` has a run without a window do as one with a window does.
-			static const bool likeWindow = [] {
-				const char *const asked = std::getenv("MONO_SHADER_EDITS");
-				return asked != nullptr && std::string_view(asked) == "behind";
-			}();
-			const bool capturing =
-				!likeWindow && (Settings.Headless || Settings.DataFactory || !Settings.Capture.empty() ||
-								ObservationEnabled(*this, Settings.CaptureSequence));
+			const bool capturing = !Settings.ShaderEditsBehind &&
+								   (Settings.Headless || Settings.DataFactory || !Settings.Capture.empty() ||
+									ObservationEnabled(*this, Settings.CaptureSequence));
 			VisualResourcesChanged =
 				engine::render::PrepareWorldShaders(
 					store,
@@ -5943,73 +5938,6 @@ namespace client {
 						ENGINE_ERROR("screenshot not saved: {}", failure);
 					}
 				}
-			}
-			if (!Settings.CaptureSequence.empty() && std::getenv("PORTAL_VISIBILITY_DIAGNOSTIC") &&
-				FramesDrawn < 600 && LastFrame.Submitted) {
-				const auto visibility = Renderer.Visibility();
-				nlohmann::json bodyRows = nlohmann::json::array();
-				if (visibility.Valid && visibility.ViewSlot == view.Slot &&
-					visibility.World == view.WorldName) {
-					for (const auto &row : view.Instances) {
-						if (row.Rig == 0 || bodyRows.size() == 64) continue;
-						const auto world = row.SourceWorld.IsValid() ? row.SourceWorld : view.WorldName;
-						const auto observed = std::find_if(
-							visibility.Observations.begin(),
-							visibility.Observations.end(),
-							[&](const auto &entry) {
-								return entry.World == world && entry.Entity == row.Source;
-							}
-						);
-						bodyRows.push_back({
-							{"world", std::string(world.Text())},
-							{"entity", row.Source},
-							{"rig", row.Rig},
-							{"body_key", {row.BodyKeyHigh, row.BodyKeyLow, row.BodyGeneration}},
-							{"variant", row.Variant},
-							{"position", {row.Frame.Position.X, row.Frame.Position.Y, row.Frame.Position.Z}},
-							{"visibility",
-							 observed == visibility.Observations.end()
-								 ? "missing"
-								 : engine::render::Describe(observed->State)},
-							{"cause",
-							 observed == visibility.Observations.end()
-								 ? "missing"
-								 : engine::render::Describe(observed->Cause)},
-						});
-					}
-				}
-				std::ofstream output(
-					Settings.CaptureSequence / (std::to_string(FramesDrawn) + ".visibility.json")
-				);
-				output << nlohmann::json{
-					{"frame", FramesDrawn},
-					{"renderer_frame", visibility.Frame},
-					{"view_world", std::string(view.WorldName.Text())},
-					{"visibility_world", std::string(visibility.World.Text())},
-					{"view_slot", view.Slot},
-					{"visibility_slot", visibility.ViewSlot},
-					{"valid", visibility.Valid},
-					{"dropped", visibility.Dropped},
-					{"body_rows", std::move(bodyRows)},
-				}.dump() << '\n';
-			}
-			if (!Settings.CaptureSequence.empty() && std::getenv("PORTAL_RENDER_FRAME_DIAGNOSTIC") &&
-				LastFrame.Submitted) {
-				const auto visibility = Renderer.Visibility();
-				const bool matched = visibility.Valid && visibility.ViewSlot == view.Slot &&
-									 visibility.World == view.WorldName;
-				std::ofstream output(
-					Settings.CaptureSequence / (std::to_string(FramesDrawn) + ".renderer.json")
-				);
-				output << nlohmann::json{
-					{"frame", FramesDrawn},
-					{"renderer_frame", matched ? nlohmann::json(visibility.Frame) : nlohmann::json(nullptr)},
-					{"view_world", std::string(view.WorldName.Text())},
-					{"visibility_world", std::string(visibility.World.Text())},
-					{"view_slot", view.Slot},
-					{"visibility_slot", visibility.ViewSlot},
-					{"matched", matched},
-				}.dump() << '\n';
 			}
 			if (sameFrameCapture && !LastFrame.Submitted)
 				DataCapture->AbortPreparedBatch(preparedCaptureBatch);

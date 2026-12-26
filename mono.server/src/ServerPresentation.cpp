@@ -9,9 +9,9 @@
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/script/PortalTransfer.hpp>
+#include <engine/world/PortalTrace.hpp>
 
 #include <algorithm>
-#include <cstdlib>
 #include <network/SessionKey.hpp>
 #include <server/Server.hpp>
 
@@ -61,7 +61,7 @@ namespace server {
 		using namespace engine::world;
 		if (!Replication) return;
 		size_t queuedPackets = 0;
-		const bool diagnoseQueue = std::getenv("PORTAL_PRESENTATION_QUEUE_DIAGNOSTIC") != nullptr;
+		const bool diagnoseQueue = Traced(PortalTrace::PresentationQueue);
 		for (const auto &entry : PlayerPresentations) {
 			auto &peer = *entry;
 			if (!peer.Stream.Open()) {

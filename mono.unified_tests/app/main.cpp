@@ -15,8 +15,10 @@
 #include <engine/core/Log.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Settings.hpp>
+#include <engine/render/Settings.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/script/ComputeJobs.hpp>
+#include <engine/world/PortalTrace.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -298,6 +300,8 @@ int main(int argc, char **argv) {
 	// ordinals to drop - and a run's shape is not a deployment's decision.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::world::DeclarePortalTraceFlags();
+	engine::render::DeclareFlags();
 
 	engine::core::Arguments arguments(
 		"unified_tests",

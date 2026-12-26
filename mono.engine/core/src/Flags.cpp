@@ -8,25 +8,21 @@
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace engine::core {
 	namespace {
 		// One declared flag and what has been said about it.
-		struct Row {
+		//
+		// **The value is read once when the text is applied rather than at every
+		// read**, because a read happens in a tick and a parse does not have to.
+		// `Flag::Boolean` is reached from a per-entity loop in the content pump;
+		// re-parsing "true" there would be a string compare per row for a value
+		// that cannot have changed since `Freeze`.
+		struct Row : FlagValue {
 			FlagDescription Description;
-			std::string Text;
 			FlagSource Source = FlagSource::Default;
-
-			// Read once when the text is applied rather than at every read.
-			//
-			// **Because a read happens in a tick and a parse does not have to.**
-			// `Flag::Boolean` is reached from a per-entity loop in the content
-			// pump; re-parsing "true" there would be a string compare per row
-			// for a value that cannot have changed since `Freeze`.
-			bool Boolean = false;
-			int64_t Integer = 0;
-			double Number = 0.0;
 
 			// A `List`'s entries, in the order they were given. `Text` holds
 			// them joined, for the listing.
@@ -126,50 +122,6 @@ namespace engine::core {
 			return true;
 		}
 
-		// Applies `text` to `row`, leaving it untouched when the text is not a
-		// value of its kind.
-		bool Interpret(Row &row, std::string_view text) {
-			switch (row.Description.Kind) {
-			case FlagKind::Boolean: {
-				bool value = false;
-				if (!ReadBoolean(text, value)) {
-					return false;
-				}
-				row.Boolean = value;
-				row.Text = value ? "true" : "false";
-				return true;
-			}
-			case FlagKind::Integer: {
-				int64_t value = 0;
-				if (!ReadInteger(text, value)) {
-					return false;
-				}
-				row.Integer = value;
-				row.Number = static_cast<double>(value);
-				row.Text.assign(text);
-				return true;
-			}
-			case FlagKind::Number: {
-				double value = 0.0;
-				if (!ReadNumber(text, value)) {
-					return false;
-				}
-				row.Number = value;
-				row.Integer = static_cast<int64_t>(value);
-				row.Text.assign(text);
-				return true;
-			}
-			case FlagKind::Text:
-				row.Text.assign(text);
-				return true;
-			case FlagKind::List:
-				// Handled by `Apply` below, which is the only thing that knows
-				// whether this is a replacement or an append.
-				return true;
-			}
-			return false;
-		}
-
 		// Rebuilds a list row's display text from its items.
 		void Joined(Row &row) {
 			row.Text.clear();
@@ -189,7 +141,7 @@ namespace engine::core {
 		// scalar rule would make the third the only one.
 		bool Apply(Row &row, std::string_view text, FlagSource source) {
 			if (row.Description.Kind != FlagKind::List) {
-				return Interpret(row, text);
+				return ReadFlagValue(row.Description.Kind, text, row);
 			}
 
 			// **An outranking source replaces**, so one `--flag` on a command
@@ -210,6 +162,37 @@ namespace engine::core {
 			Joined(row);
 			return true;
 		}
+	}
+
+	bool ReadFlagValue(FlagKind kind, std::string_view text, FlagValue &out) {
+		FlagValue read;
+		read.Text.assign(text);
+		switch (kind) {
+		case FlagKind::Boolean:
+			if (!ReadBoolean(text, read.Boolean)) {
+				return false;
+			}
+			read.Text = read.Boolean ? "true" : "false";
+			break;
+		case FlagKind::Integer:
+			if (!ReadInteger(text, read.Integer)) {
+				return false;
+			}
+			read.Number = static_cast<double>(read.Integer);
+			break;
+		case FlagKind::Number:
+			if (!ReadNumber(text, read.Number)) {
+				return false;
+			}
+			read.Integer = static_cast<int64_t>(read.Number);
+			break;
+		case FlagKind::Text:
+			break;
+		case FlagKind::List:
+			return false;
+		}
+		out = std::move(read);
+		return true;
 	}
 
 	const char *Describe(FlagSource source) {
@@ -260,7 +243,9 @@ namespace engine::core {
 
 			Row row;
 			row.Description = description;
-			if (!Interpret(row, description.Default)) {
+			// A list has no built-in items, so there is nothing to read.
+			if (description.Kind != FlagKind::List &&
+				!ReadFlagValue(description.Kind, description.Default, row)) {
 				// A default that is not a value of its own kind is a bug in the
 				// declaring table, so it is loud rather than silently zero.
 				ENGINE_ERROR(

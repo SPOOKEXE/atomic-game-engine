@@ -32,13 +32,13 @@
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
 #include <engine/world/HostLink.hpp>
+#include <engine/world/PortalTrace.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
 #include <bit>
 #include <charconv>
 #include <cmath>
-#include <cstdlib>
 #include <new>
 
 namespace engine::render {
@@ -429,7 +429,7 @@ namespace engine::render {
 		PortalImageSourceDelivery Delivery = PortalImageSourceDelivery::ImportedImages;
 		const world::PresentationBindings *EndpointBindings = nullptr;
 		std::optional<size_t> ViewSlot = ReplySlot(Replies.Channel);
-		bool EyeDiagnostic = std::getenv("PORTAL_EYE_SOURCE_DIAGNOSTIC") != nullptr;
+		bool EyeDiagnostic = world::Traced(world::PortalTrace::EyeSource);
 		size_t EyeDiagnosticCount = 0;
 		std::optional<Time> LastTime;
 		bool EndpointCurrent(PortalEndpointView endpoint) const {

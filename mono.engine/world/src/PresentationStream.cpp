@@ -1,11 +1,11 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/world/PortalTrace.hpp>
 #include <engine/world/PresentationStream.hpp>
 
 #include <algorithm>
 #include <atomic>
-#include <cstdlib>
 #include <limits>
 
 namespace engine::world {
@@ -15,7 +15,7 @@ namespace engine::world {
 		constexpr PresentationLimits LIMITS;
 		std::atomic_size_t SendRefusalTraces = 0;
 		bool EyeReplyTrace() {
-			return std::getenv("PORTAL_PRESENTATION_QUEUE_DIAGNOSTIC") != nullptr;
+			return Traced(PortalTrace::PresentationQueue);
 		}
 		bool FirstServerReply(const PresentationStreamFrame &frame) {
 			return frame.Kind == PresentationStreamKind::Message &&

@@ -10,13 +10,13 @@
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/world/HostLink.hpp>
+#include <engine/world/PortalTrace.hpp>
 #include <engine/world/Universe.hpp>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <string_view>
 
 namespace engine::render {
@@ -27,7 +27,7 @@ namespace engine::render {
 		}
 		world::Universe &Universe;
 		bool EyePipelineInstalled = false;
-		bool EyeDiagnostic = std::getenv("PORTAL_EYE_SUBMIT_DIAGNOSTIC") != nullptr;
+		bool EyeDiagnostic = world::Traced(world::PortalTrace::EyeSubmit);
 		size_t EyeDiagnosticCount = 0;
 		PortalRenderOperations Render;
 		PortalResidentImages Resident;

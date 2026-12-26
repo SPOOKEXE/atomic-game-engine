@@ -8,6 +8,7 @@
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/render/Settings.hpp>
 
 #include <cstdio>
 #include <filesystem>
@@ -19,9 +20,10 @@ int main(int argc, char **argv) {
 	// **The engine's settings and no `launcher.*` table.** This program has no
 	// simulation, no content and no jobs; the settings it would declare are the
 	// ones it is about to hand to a child, and those belong to the child's own
-	// table. What a config file adds here is the log level, which is shared by
-	// everything in the tree.
+	// table. What a config file adds here is the log level and the renderer's
+	// switches, which are shared by everything that draws.
 	engine::core::Config::DeclareEngineFlags();
+	engine::render::DeclareFlags();
 
 	engine::core::Arguments arguments("launcher", "atomic - picks what to run and runs it.");
 	engine::core::Config::DeclareOptions(arguments);

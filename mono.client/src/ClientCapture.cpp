@@ -18,7 +18,6 @@
 #include <chrono>
 #include <client/Client.hpp>
 #include <client/Replicated.hpp>
-#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -62,24 +61,6 @@ namespace client {
 				{"eye_rig", view.EyeRig},
 				{"instances", view.Instances.size()},
 			};
-			if (std::getenv("PORTAL_BODY_ROWS_DIAGNOSTIC") != nullptr) {
-				frame["eye_hidden_rows"] =
-					std::vector<uint32_t>(view.EyeHiddenRows.begin(), view.EyeHiddenRows.end());
-				json rows = json::array();
-				for (const auto &row : view.Instances)
-					rows.push_back({
-						{"source_world", std::string(row.SourceWorld.Text())},
-						{"mesh", std::string(row.Mesh.Text())},
-						{"content_owner", std::string(view.ContentOwnerOf(row.SourceWorld).Text())},
-						{"source", row.Source},
-						{"rig", row.Rig},
-						{"body_key", json::array({row.BodyKeyHigh, row.BodyKeyLow, row.BodyGeneration})},
-						{"variant", row.Variant},
-						{"position", vector(row.Frame.Position)},
-						{"tint", json::array({row.Tint.R, row.Tint.G, row.Tint.B})},
-					});
-				frame["draw_rows"] = std::move(rows);
-			}
 			const double portalCaptureNow = core::Clock::Seconds();
 			PortalCaptureCandidate approachCapture;
 			const PortalCopy *nearestCopy = NearestPortalCopy();

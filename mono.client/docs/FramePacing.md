@@ -27,14 +27,14 @@ and leaves the GPU to other programs.
 
 ## Renderers without a window
 
-`MONO_FRAME_RATE` is the most frames a second that a renderer without a window draws,
-in any program. Unset or zero means no limit. A frame that kept the device longer than
+`render.frame-rate` is the most frames a second that a renderer without a window draws,
+in any program. Zero or less means no limit. A frame that kept the device longer than
 its share is waited for and followed by a short rest. At its end the program prints how
 many frames it drew and the longest time one submission took on the device.
 
 Every test program sets it to 240 for itself and for the programs it starts, unless `CI`
-is set. `MONO_FRAME_RATE=0` lifts it for a run that measures time.
+is set, through `ATOMIC_RENDER_FRAME_RATE`. Zero lifts it for a run that measures time.
 
 A client without a window waits for an edited shader, so that its pictures show the shaders as
-they are written. `MONO_SHADER_EDITS=behind` has it go on with the last one, as a client with a
+they are written. `client.shader-edits-behind` has it go on with the last one, as a client with a
 window does, for a run that measures how long an edit holds a frame.

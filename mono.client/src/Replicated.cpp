@@ -58,6 +58,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
+#include <engine/world/PortalTrace.hpp>
 #include <engine/world/Postbox.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
@@ -1631,7 +1632,7 @@ namespace client {
 		const auto *local = store.Resource<engine::scene::LocalPlayer>();
 		static size_t diagnosticCount = 0;
 		const auto trace = [&](std::string_view status) {
-			if (native == nullptr || std::getenv("PORTAL_NATIVE_PREDICTION_DIAGNOSTIC") == nullptr ||
+			if (native == nullptr || !engine::world::Traced(engine::world::PortalTrace::NativeMotion) ||
 				diagnosticCount++ >= 64)
 				return;
 			ENGINE_WARN(
@@ -1689,7 +1690,7 @@ namespace client {
 		const auto &sample = *native->Sample;
 		static size_t diagnosticCount = 0;
 		const auto trace = [&](std::string_view status) {
-			if (std::getenv("PORTAL_NATIVE_PREDICTION_DIAGNOSTIC") == nullptr || diagnosticCount++ >= 64)
+			if (!engine::world::Traced(engine::world::PortalTrace::NativeMotion) || diagnosticCount++ >= 64)
 				return;
 			ENGINE_WARN(
 				"native reconcile {} input={} covered={} destination_tick={} applied_pose={}",

@@ -1,14 +1,17 @@
 #include "presentation/FramePace.hpp"
 
+#include "RenderSettings.hpp"
+
+#include <engine/core/Config.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
-#include <cstdlib>
 #include <thread>
 
 namespace engine::render {
 	namespace {
-		constexpr int MOST_RATE = 100'000;
+		constexpr int64_t MOST_RATE = 100'000;
 		// The longest a frame is followed by nothing.
 		constexpr std::chrono::milliseconds LONGEST_REST{50};
 
@@ -37,9 +40,9 @@ namespace engine::render {
 	}
 
 	FramePace::FramePace() {
-		const char *const asked = std::getenv("MONO_FRAME_RATE");
-		if (asked == nullptr) return;
-		const uint32_t rate = uint32_t(std::clamp(std::atoi(asked), 0, MOST_RATE));
+		const int64_t asked = core::Config::Read(settings::FRAME_RATE).Integer;
+		if (asked < 0) return;
+		const uint32_t rate = uint32_t(std::min(asked, MOST_RATE));
 		NoPace = rate == 0;
 		Schedule.SetRate(rate);
 		if (rate > 0) Tally().Rate = rate;

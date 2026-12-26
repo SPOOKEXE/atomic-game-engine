@@ -18,8 +18,10 @@
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/ProcessChannel.hpp>
 #include <engine/parallel/Settings.hpp>
+#include <engine/render/Settings.hpp>
 #include <engine/render/diagnostics/DebugPanels.hpp>
 #include <engine/script/ComputeJobs.hpp>
+#include <engine/world/PortalTrace.hpp>
 
 #include <cctype>
 #include <client/Client.hpp>
@@ -67,6 +69,8 @@ int main(int argc, char **argv) {
 	// declared its tables late would refuse its own settings.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::world::DeclarePortalTraceFlags();
+	engine::render::DeclareFlags();
 	engine::assets::DeclareContentFlags(engine::assets::ContentVerb::Handle);
 	client::DeclareFlags();
 

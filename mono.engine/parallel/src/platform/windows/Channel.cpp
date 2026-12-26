@@ -156,6 +156,7 @@ namespace engine::parallel {
 		HANDLE HandoverPipe() {
 			wchar_t text[32] = {};
 			const DWORD written =
+				// arch-waiver environment-read: a handle from the parent process, and no setting
 				GetEnvironmentVariableW(platform::INHERITED_VARIABLE, text, ARRAYSIZE(text));
 			if (written == 0 || written >= ARRAYSIZE(text)) {
 				return nullptr;

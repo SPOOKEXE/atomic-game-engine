@@ -252,8 +252,26 @@ namespace sourcecheck {
 	// @return Findings, waived or open.
 	std::vector<Finding> CheckDepthSense(const Tree &tree);
 
+	// A module or a program does not read the environment for a setting.
+	//
+	// A setting read with `getenv` is missing from `--flags`, cannot be set from a
+	// config file, and a wrong spelling of it is silence. A declared flag has
+	// none of those faults, and `core::Config::Read` answers for it in a test
+	// binary as well, which declares no flags.
+	//
+	// **Catches** a call of `getenv` and of its relatives in the C library, SDL
+	// and Windows. What the operating system says, such as a home folder, is no
+	// setting and takes a waiver. Tests, benchmarks, fuzzers, `mono.tools` and
+	// `mono.build` are left alone.
+	//
+	// **Does not catch** a walk over `environ`, or a read inside a vendored library.
+	//
+	// @param tree The scanned tree.
+	// @return Findings, waived or open.
+	std::vector<Finding> CheckEnvironmentRead(const Tree &tree);
+
 	// Every rule: §11's four in the order `docs/CODE_ARCH.md` lists them, then
-	// `unity-name`, `suite-id` and `depth-sense`.
+	// `unity-name`, `suite-id`, `depth-sense` and `environment-read`.
 	//
 	// @param tree The scanned tree.
 	// @return The findings and what the scan had to work with.
@@ -267,8 +285,9 @@ namespace sourcecheck {
 	// @return `true` when an open finding is fatal.
 	bool Gating(std::string_view rule);
 
-	// The rule names, in §11's order, then `unity-name`, `suite-id` and `depth-sense`.
+	// The rule names, in §11's order, then `unity-name`, `suite-id`, `depth-sense` and
+	// `environment-read`.
 	//
-	// @return Seven names.
+	// @return Eight names.
 	std::vector<std::string> RuleNames();
 }

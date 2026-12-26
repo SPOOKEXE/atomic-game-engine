@@ -17,6 +17,7 @@
 #include <engine/parallel/Settings.hpp>
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/world/Lifecycle.hpp>
+#include <engine/world/PortalTrace.hpp>
 
 #include <algorithm>
 #include <csignal>
@@ -50,6 +51,7 @@ int main(int argc, char **argv) {
 	// why the order matters.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::world::DeclarePortalTraceFlags();
 
 	// **Both verbs, because a server is the one program that does both.** It
 	// fetches nothing itself, but `--content-store` attaches an origin that

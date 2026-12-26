@@ -386,6 +386,33 @@ TEST_CASE("the environment is read against the declared table", "[flags][config]
 	ClearVariable("ATOMIC_TEST_LABEL");
 }
 
+TEST_CASE("a module reads its setting with or without a declared table", "[flags][config]") {
+	constexpr FlagDescription COUNT{"test.count", FlagKind::Integer, "7", "A whole number"};
+	constexpr FlagDescription ELSEWHERE{"test.else-where", FlagKind::Boolean, "false", "Nothing declares it"};
+
+	// A program declared it, so its flag answers and the environment of the moment does not.
+	Fresh();
+	CHECK(Config::Read(COUNT).Integer == 7);
+	REQUIRE(Flags::Set("test.count", "9", FlagSource::CommandLine) == FlagStatus::Applied);
+	SetVariable("ATOMIC_TEST_COUNT", "21");
+	CHECK(Config::Read(COUNT).Integer == 9);
+
+	// A test binary declares nothing, so the same name is read from the environment.
+	Flags::Reset();
+	CHECK(Config::Read(COUNT).Integer == 21);
+	CHECK(Config::Read(COUNT).Number == Approx(21.0));
+	SetVariable("ATOMIC_TEST_COUNT", "21 frames");
+	CHECK(Config::Read(COUNT).Integer == 7);
+	CHECK(Config::Read(COUNT).Text == "7");
+	ClearVariable("ATOMIC_TEST_COUNT");
+	CHECK(Config::Read(COUNT).Integer == 7);
+
+	CHECK_FALSE(Config::Read(ELSEWHERE).Boolean);
+	SetVariable("ATOMIC_TEST_ELSE_WHERE", "on");
+	CHECK(Config::Read(ELSEWHERE).Boolean);
+	ClearVariable("ATOMIC_TEST_ELSE_WHERE");
+}
+
 TEST_CASE(
 	"a list appends within a source, is replaced by an outranking one and emptied by an empty value",
 	"[flags]"

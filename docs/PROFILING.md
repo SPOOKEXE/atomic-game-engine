@@ -118,6 +118,19 @@ of the demos below 238, slowest first, each with what to make faster. `just demo
   had taken off its processor, which no split fixes. Time in no pooled dispatch
   is the serial share. `engine/parallel/Occupancy.hpp` has the same in code.
 
+## Switches of the renderer and of crossings
+
+`client --flags` lists every setting with its value and where it came from. Each is
+set with `--flag NAME=VALUE`, in a file given to `--config`, or through the
+environment, where `render.gpu-queues` is `ATOMIC_RENDER_GPU_QUEUES`. A test or
+benchmark binary reads only the environment.
+
+- `render.*` says how fast a run without a window draws, which depth format and GPU
+  queues it uses, whether mesh deformation is timed, and where `render.probe.dir`
+  writes the stages of a frame.
+- `portal.trace.*` logs one part of a crossing between worlds each
+  (`engine/world/PortalTrace.hpp`). The server has these too.
+
 ## Asynchronous work
 
 - Tracy records every thread directly. `FrameGraph` owns one thread and drops

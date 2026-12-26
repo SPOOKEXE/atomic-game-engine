@@ -593,7 +593,7 @@ source-check: (build "sourcecheck")
 
         # The open findings on the rules that gate, which is what the exit
         # status has to agree with.
-        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id|depth-sense) - / { total += $3 } END { print total + 0 }')
+        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id|depth-sense|environment-read) - / { total += $3 } END { print total + 0 }')
 
         if [ -z "$want" ]; then
             if [ "$code" -ne 0 ] || printf '%s\n' "$out" | grep -q '^  open '; then
@@ -621,8 +621,8 @@ source-check: (build "sourcecheck")
     # A glob that matched nothing would leave `failures` at zero and print a
     # tick, which is the exact failure this recipe exists to refuse.
     count=$(find mono.tools/sourcecheck/tests/fixtures -mindepth 1 -maxdepth 1 -type d | wc -l)
-    if [ "$count" -lt 14 ]; then
-        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are fourteen."
+    if [ "$count" -lt 18 ]; then
+        echo "only $count fixture(s) under mono.tools/sourcecheck/tests/fixtures - there are eighteen."
         exit 1
     fi
     echo "-- sourcecheck fixtures ok - $count fixture(s)"
@@ -2798,7 +2798,7 @@ computegraph-bench samples="1" build_preset="bench":
     set -euo pipefail
     cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON > /dev/null
     cmake --build --preset {{build_preset}} --target bench_render
-    if ! SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan MONO_GPU_QUEUES=serial MONO_COMPUTEGRAPH_REPORT=1 MONO_COMPUTEGRAPH_PRESET={{build_preset}} timeout --foreground --kill-after=10s 300s ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.computegraph --samples {{samples}} --warmup-samples 0; then
+    if ! SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan ATOMIC_RENDER_GPU_QUEUES=serial MONO_COMPUTEGRAPH_REPORT=1 MONO_COMPUTEGRAPH_PRESET={{build_preset}} timeout --foreground --kill-after=10s 300s ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.computegraph --samples {{samples}} --warmup-samples 0; then
         echo "computegraph-bench failed or exceeded its 300s device deadline" >&2
         exit 1
     fi
@@ -3010,7 +3010,7 @@ domain-render-memory-bench build_preset="bench":
     set -euo pipefail
     cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON -DMONO_HEAP_PROFILE=ON > /dev/null
     cmake --build --preset {{build_preset}} --target bench_render
-    unset MONO_B0_LATENCY MONO_GPU_QUEUES
+    unset MONO_B0_LATENCY ATOMIC_RENDER_GPU_QUEUES
     export MONO_BENCH_MEMORY=1
     SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan timeout --foreground --kill-after=10s 1800s ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.imagegraph_gpu --samples 1 --warmup-samples 0
     SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan timeout --foreground --kill-after=10s 1800s ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.grid-composite --samples 1 --warmup-samples 0
@@ -3753,7 +3753,7 @@ script-compute-bridge-bench trials="101" warmups="3" build_preset="bench" memory
     esac
     cmake --preset {{build_preset}} -DMONO_BUILD_BENCH=ON -DMONO_HEAP_PROFILE="$heap_profile" > /dev/null
     cmake --build --preset {{build_preset}} --target bench_render
-    SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan MONO_GPU_QUEUES=serial MONO_C01_GPU=1 MONO_C01_MEMORY={{memory}} MONO_C01_PRESET={{build_preset}} MONO_C01_TRIALS={{trials}} MONO_C01_WARMUPS={{warmups}} timeout --foreground --kill-after=10s 1800s ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.scriptcomputebridge --samples 1 --warmup-samples 0
+    SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan ATOMIC_RENDER_GPU_QUEUES=serial MONO_C01_GPU=1 MONO_C01_MEMORY={{memory}} MONO_C01_PRESET={{build_preset}} MONO_C01_TRIALS={{trials}} MONO_C01_WARMUPS={{warmups}} timeout --foreground --kill-after=10s 1800s ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.scriptcomputebridge --samples 1 --warmup-samples 0
 
 # Native cadence consumers, including physics, animation and curved beam geometry.
 [group('bench-script')]
@@ -3971,7 +3971,7 @@ domain-runtime-latency-bench trials="101" warmups="8" build_preset="bench":
     export MONO_BENCH_MEMORY=0
     timeout --foreground --kill-after=10s 1800s ./.cache/build/{{build_preset}}/bench/bench_audio --suite engine.audio.bench.mixing --samples 1 --warmup-samples 0
     timeout --foreground --kill-after=10s 1800s ./.cache/build/{{build_preset}}/bench/bench_imagegraph --suite engine.imagegraph.bench.evaluate --samples 1 --warmup-samples 0
-    unset MONO_GPU_QUEUES
+    unset ATOMIC_RENDER_GPU_QUEUES
     SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan timeout --foreground --kill-after=10s 1800s ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.imagegraph_gpu --samples 1 --warmup-samples 0
     SDL_VIDEO_DRIVER=offscreen SDL_GPU_DRIVER=vulkan timeout --foreground --kill-after=10s 1800s ./.cache/build/{{build_preset}}/bench/bench_render --suite engine.render.bench.grid-composite --samples 1 --warmup-samples 0
 

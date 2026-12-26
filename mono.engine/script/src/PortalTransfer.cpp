@@ -26,6 +26,7 @@
 #include <engine/scene/portals/BodyIdentity.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/PortalTransfer.hpp>
+#include <engine/world/PortalTrace.hpp>
 #include <engine/world/Postbox.hpp>
 
 #include <algorithm>
@@ -2675,8 +2676,7 @@ namespace engine::script {
 				std::any_of(state->Out.begin(), state->Out.end(), [&](const auto &r) {
 					return r.Subject == subject && Active(r);
 				})) {
-				if (const char *diagnostic = std::getenv("PORTAL_RETURN_DIAGNOSTIC");
-					diagnostic && *diagnostic == '1') {
+				if (world::Traced(world::PortalTrace::Transfer)) {
 					static std::atomic<uint32_t> emitted{0};
 					if (emitted.fetch_add(1, std::memory_order_relaxed) < 12) {
 						const auto active = std::count_if(state->Out.begin(), state->Out.end(), Active);
@@ -2685,7 +2685,7 @@ namespace engine::script {
 								return record.Subject == subject && Active(record);
 							});
 						ENGINE_INFO(
-							"portal return bound: world={} tick={} subject={} kind={} destination={} "
+							"portal transfer refused: world={} tick={} subject={} kind={} destination={} "
 							"out={} active={} next_sequence={} duplicate={} prior_destination={} stage={} "
 							"sequence={}",
 							store.Name(),
@@ -3009,11 +3009,9 @@ namespace engine::script {
 		}
 		for (const auto &delivery : deliveries) {
 			if (delivery.Reply.Expected()) {
-				if (std::getenv("PORTAL_RETURN_DIAGNOSTIC") &&
-					(std::string_view(store.Name()) == "walk.destination" ||
-					 std::string_view(store.Name()) == "server.world"))
+				if (world::Traced(world::PortalTrace::Transfer))
 					ENGINE_INFO(
-						"portal return bus reply: world={} tick={} status={} ticket={}",
+						"portal transfer bus reply: world={} tick={} status={} ticket={}",
 						store.Name(),
 						store.Time().Tick,
 						static_cast<int>(delivery.Status),
@@ -3035,10 +3033,9 @@ namespace engine::script {
 			core::Metrics::Count("world.portal.received.messages", 1);
 			core::Metrics::Count("world.portal.received.bytes", delivery.Payload.size());
 			if (Decode(delivery.Payload, message)) {
-				if (std::getenv("PORTAL_RETURN_DIAGNOSTIC") && message.Id.Sequence == 1 &&
-					message.Id.SourceWorld == "walk.destination")
+				if (world::Traced(world::PortalTrace::Transfer) && message.Id.Sequence == 1)
 					ENGINE_INFO(
-						"portal return received: world={} tick={} from={} kind={} incarnation={} "
+						"portal transfer received: world={} tick={} from={} kind={} incarnation={} "
 						"destination_incarnation={} bytes={}",
 						store.Name(),
 						store.Time().Tick,

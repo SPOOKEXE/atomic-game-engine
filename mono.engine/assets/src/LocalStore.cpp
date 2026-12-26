@@ -26,9 +26,11 @@ namespace engine::assets {
 		// current directory rather than `/`, so the store lands somewhere writable
 		// instead of failing at the first import.
 		std::filesystem::path HomeDirectory() {
+			// arch-waiver environment-read: the user's home folder
 			if (const char *home = std::getenv("HOME"); home != nullptr && *home != '\0') {
 				return std::filesystem::path(home);
 			}
+			// arch-waiver environment-read: the user's home folder
 			if (const char *profile = std::getenv("USERPROFILE"); profile != nullptr && *profile != '\0') {
 				return std::filesystem::path(profile);
 			}

@@ -538,7 +538,7 @@ void main() {
 				"oversized submission was admitted"
 			);
 		}
-		// Private Vulkan cleanup capability is optional. MONO_GPU_QUEUES=serial
+		// Private Vulkan cleanup capability is optional. ATOMIC_RENDER_GPU_QUEUES=serial
 		// enables it without turning these standalone jobs into C04 recording tasks.
 		host.Budget.Begin();
 		sample.GpuTimingsEnabled = graph.EnableGpuTimings(true);

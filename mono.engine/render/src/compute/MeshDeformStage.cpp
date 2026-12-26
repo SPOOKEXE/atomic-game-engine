@@ -3,6 +3,7 @@
 
 #include "compute/MeshDeformStage.hpp"
 
+#include "RenderSettings.hpp"
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "compute/ClothStage.hpp"
@@ -14,6 +15,7 @@
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Clock.hpp>
+#include <engine/core/Config.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -305,11 +307,11 @@ namespace engine::render {
 		MeshDeformStatistics Statistics;
 		// Device time from timestamps around the stage's work, collected when
 		// resolved (never waited for), reported to the GPU frame graph, and
-		// logged every two seconds with `ENGINE_DEFORM_TIMING` set.
+		// logged every two seconds with `render.deform-timing` on.
 		VulkanTimestamps Timestamps;
 		bool TimestampsProbed = false;
 		std::vector<uint32_t> TimedSlots;
-		bool Timing = std::getenv("ENGINE_DEFORM_TIMING") != nullptr;
+		bool Timing = core::Config::Read(settings::DEFORM_TIMING).Boolean;
 		double TimingLogged = 0.0;
 		std::vector<double> TimingSamples;
 

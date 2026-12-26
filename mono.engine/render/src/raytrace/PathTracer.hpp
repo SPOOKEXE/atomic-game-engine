@@ -51,7 +51,7 @@ namespace engine::render {
 		uint32_t SampleTarget = 4096;
 		// Milliseconds of the device's time one submission should trace for, so that a heavy
 		// scene never holds it: a frame then adds part of a sample. At most 15. The picture
-		// after so many whole samples is the same either way. `MONO_FRAME_RATE=0`, for runs
+		// after so many whole samples is the same either way. `render.frame-rate` at 0, for runs
 		// that measure time, lifts this and the brake.
 		float MostMilliseconds = 4.0f;
 

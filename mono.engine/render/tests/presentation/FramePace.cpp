@@ -27,7 +27,7 @@ namespace {
 		}
 
 	  private:
-		static constexpr const char *NAME = "MONO_FRAME_RATE";
+		static constexpr const char *NAME = "ATOMIC_RENDER_FRAME_RATE";
 		static void Set(const char *rate) {
 #ifdef _WIN32
 			(void)_putenv_s(NAME, rate != nullptr ? rate : "");
@@ -45,7 +45,7 @@ namespace {
 TEST_CASE("a renderer without a window keeps the pace the environment asks for", "[render][presentation]") {
 	{
 		// `TestMain.cpp` asks for one unless the run or a build machine says otherwise.
-		if (std::getenv("CI") == nullptr) CHECK(std::getenv("MONO_FRAME_RATE") != nullptr);
+		if (std::getenv("CI") == nullptr) CHECK(std::getenv("ATOMIC_RENDER_FRAME_RATE") != nullptr);
 	}
 	{
 		const AskedRate none(nullptr);
