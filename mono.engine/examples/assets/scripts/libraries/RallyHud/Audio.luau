@@ -36,6 +36,9 @@ local STRIKE_SECONDS = 0.06
 local SIGN_STRUCK = 1
 local HUSH_SECONDS = 0.1
 
+-- Metres a second that a tyre turns ahead of the road: from here on it is heard, and from here on it hisses all it can.
+local SPINS_FROM, SPINS_FULL = 1.5, 8
+
 type Voice = { Sound: Sound, Near: number, Volume: number, Given: number }
 type Single = { Sound: Sound, Seconds: number, Left: number, Hushed: boolean }
 
@@ -297,7 +300,9 @@ function Audio.StepRoad(self: Audio, state: Types.CarState, dt: number)
 	local pace = math.abs(state.Speed)
 	local count = math.max(#state.Wheels, 1)
 	local asphalt, stones, soil, sliding, rubbing = 0, 0, 0, 0, 0
-	for _, wheel in state.Wheels do
+	-- Of the front and the rear axle.
+	local slips, spins = { 0, 0 }, { 0, 0 }
+	for index, wheel in state.Wheels do
 		if wheel.Grounded then
 			if wheel.Surface == "Gravel" then
 				stones += 1 / count
@@ -307,21 +312,33 @@ function Audio.StepRoad(self: Audio, state: Types.CarState, dt: number)
 				asphalt += 1 / count
 			end
 			sliding += wheel.Slip / count
-			rubbing = math.max(rubbing, math.abs(wheel.SpinSpeed * Vehicle.WheelRadius - state.Speed))
+			local ahead = wheel.SpinSpeed * Vehicle.WheelRadius - state.Speed
+			rubbing = math.max(rubbing, math.abs(ahead))
+			local axle = if index <= 2 then 1 else 2
+			slips[axle] += wheel.Slip / 2
+			-- Only while it spins much more than it slides: a drift squeals as it always did.
+			local across = state.Velocity:Dot(wheel.Frame.RightVector)
+			local straight = ahead ^ 2 / math.max(ahead ^ 2 + across ^ 2, 0.01)
+			spins[axle] += Ramp(ahead, SPINS_FROM, SPINS_FULL) * Ramp(straight, 0.5, 1) / 2
 		end
 	end
+	local spin = math.max(spins[1], spins[2])
 
 	-- Cabin air takes the top off, which the mixer can not: inside, the high parts are down and everything turns slower.
 	local dull = 1 - 0.18 * cabin
 	local fast = math.clamp(pace / 50, 0, 1.2)
 	local touch = asphalt + stones + soil
 	Give(loops["road-low"], touch * fast ^ 0.8 * (0.20 + 0.20 * cabin), (0.75 + 0.5 * fast) * dull, dt)
-	Give(loops["road-wet"], asphalt * fast ^ 1.2 * (0.34 - 0.25 * cabin), (0.8 + 0.3 * fast) * dull, dt)
+	-- On a wet road a tyre that spins hisses more than it squeals.
+	local hiss = fast ^ 1.2 * (0.34 - 0.25 * cabin) + spin * (0.3 - 0.08 * cabin)
+	Give(loops["road-wet"], asphalt * hiss, (0.8 + 0.3 * fast + 0.15 * spin) * dull, dt)
 
 	-- Slip of the whole car sideways, or of wheels that spin or stand while it moves.
 	local moving = math.clamp(math.max(pace, rubbing) / 9, 0, 1)
 	local slide = Ramp(sliding, 0.22, 0.85) * moving
-	Give(loops.skid, slide * asphalt * (0.52 - 0.16 * cabin), (0.86 + 0.16 * fast + 0.1 * slide) * dull, dt)
+	-- One axle that slides or spins alone is heard as well as both.
+	local squeal = Ramp(math.max(slips[1], slips[2]), 0.22, 0.85) * moving * (1 - 0.6 * spin)
+	Give(loops.skid, squeal * asphalt * (0.38 - 0.117 * cabin), (0.86 + 0.16 * fast + 0.1 * squeal) * dull, dt)
 	local churn = math.clamp(fast ^ 0.7 + 0.6 * slide, 0, 1.3)
 	Give(loops.gravel, stones * churn * (0.62 - 0.12 * cabin), (0.78 + 0.35 * fast) * dull, dt)
 	Give(loops.grass, soil * churn * (0.55 - 0.15 * cabin), (0.8 + 0.35 * fast) * dull, dt)

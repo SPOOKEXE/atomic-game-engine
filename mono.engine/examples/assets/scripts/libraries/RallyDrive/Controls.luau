@@ -54,7 +54,6 @@ local PRESS_GO, LIFT_GO, PRESS_STOP, LIFT_STOP = 6, 12, 7, 14
 local CASTER, CASTER_FROM = 0.4, math.rad(2) -- the wheel turns towards the way the car goes, past this angle
 local DAMPING = 0.3 -- and against a turn that nobody asked for
 local BEND = 8 -- metres a second squared that a held key asks for
-local LIGHT = 0.4 -- of that help for a driver who holds a slide on purpose
 local TAIL_FROM, TAIL_OUT = math.rad(6), math.rad(14)
 local MOUSE = 0.0035 -- radians for each pixel, as the engine's own camera turns
 
@@ -234,9 +233,7 @@ local function Turn(input: Vehicle.Input, keys: Keys, seconds: number, car: Moti
 	if car.Speed > 6 and not keys.Pull then
 		local caster = math.max(0, math.abs(car.Drift) - CASTER_FROM) * math.sign(car.Drift) * CASTER
 		local calm = (wheel * BEND / speed - car.Yaw) * DAMPING
-		-- Steering into a slide, or throttle alone in one, means to keep it.
-		local kept = loose > 0 and (goal * car.Drift < 0 or (goal == 0 and keys.Go))
-		local help = (caster + calm) * math.min(1, (speed - 6) / 6) * (if kept then LIGHT else 1)
+		local help = (caster + calm) * math.min(1, (speed - 6) / 6)
 		wheel = math.clamp(wheel + help / Vehicle.Reach(car.Speed), -1, 1)
 	end
 	local further = goal ~= 0 and wheel * input.Steer >= 0 and math.abs(wheel) > math.abs(input.Steer)

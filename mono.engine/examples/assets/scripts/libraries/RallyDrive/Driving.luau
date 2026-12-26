@@ -279,11 +279,16 @@ function Driving.Step(self: Driving, seconds: number)
 		self.Sprung:Knock(lost, side)
 		self.Cameras:Knock(lost, side)
 	end
-	local slide = 0
+	-- What the rear tyres rub: over the road in a slide, and on the spot when they spin at a start.
+	local slide, rubs = 0, car.Velocity.Magnitude
 	for index = 3, 4 do
-		slide += if car.Wheels[index].Grounded then car.Wheels[index].Slip / 2 else 0
+		local wheel = car.Wheels[index]
+		if wheel.Grounded then
+			slide += wheel.Slip / 2
+			rubs = math.max(rubs, math.abs(wheel.Turning * Vehicle.WheelRadius - car.Speed))
+		end
 	end
-	self.Controls:Feel(slide * math.clamp(car.Velocity.Magnitude / 10, 0, 1), lost, seconds)
+	self.Controls:Feel(slide * math.clamp(rubs / 10, 0, 1), lost, seconds)
 	state.Pad = self.Controls.OnPad
 	Watch(self, seconds)
 	Fill(self, self.Sprung:Step(car, state.Along, state.Aside, seconds))

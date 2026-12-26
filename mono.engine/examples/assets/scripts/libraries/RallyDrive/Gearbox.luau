@@ -15,11 +15,13 @@ local RPM = 30 / math.pi -- revolutions a minute in one radian a second
 local RATIOS = { 12.9, 8.35, 6.35, 5.25, 4.6, 4.2 }
 local REVERSE = 13.0
 
--- Newton metres at full throttle, one for each thousand revs from zero: 300 hp from 5000 to 6000.
-local TORQUE = { 90, 180, 310, 430, 465, 432, 362, 292, 200 }
+-- Newton metres at full throttle, one for each thousand revs from zero: most in the middle, 370 hp from 5000 to 6000.
+local TORQUE = { 90, 200, 400, 550, 575, 520, 435, 325, 200 }
 
 local INERTIA = 0.16 -- engine and flywheel, kilogram square metres
-local CLUTCH = 620 -- the most it carries, newton metres
+local CLUTCH = 760 -- the most it carries, newton metres
+local PEDAL = 0.7 -- half a pedal gives more than half of the pull, as in any quick car
+local LAUNCH = 2200 -- revs by which a wide open throttle keeps the clutch waiting at a start
 local CUT = 0.13 -- seconds without drive in a change of gear
 local LOSS = 0.9
 
@@ -169,7 +171,7 @@ function Gearbox.Step(self: Gearbox, step: number, pedal: number, ease: number, 
 	elseif rpm < Gearbox.Limiter - 130 then
 		self.Limited = false
 	end
-	local pull = if self.Limited then 0 else throttle * FullTorque(rpm) * (0.7 + 0.3 * self.Boost)
+	local pull = if self.Limited then 0 else throttle ^ PEDAL * FullTorque(rpm) * (0.7 + 0.3 * self.Boost)
 	local drag = (18 + 0.0085 * rpm) * (1 - 0.6 * throttle)
 	if rpm < Gearbox.Idle then
 		pull += (Gearbox.Idle - rpm) * 0.9 + drag
@@ -177,7 +179,7 @@ function Gearbox.Step(self: Gearbox, step: number, pedal: number, ease: number, 
 
 	-- The clutch lets go near idle, so the car stands in gear. From a standstill with the throttle wide open it waits
 	-- for the revs where the engine pulls, and slips from there.
-	local hold = math.clamp((rpm - 1250 - 1350 * throttle * slow) / 1500, 0, 1) * (1 - (1 - ease) * slow)
+	local hold = math.clamp((rpm - 1250 - LAUNCH * throttle * slow) / 1500, 0, 1) * (1 - (1 - ease) * slow)
 	self.Bite = math.min(1, self.Bite + step / 0.05)
 	local most = if self.Gear == 0 then 0 else CLUTCH * hold * self.Bite
 	-- What makes both sides turn alike by the end of this step, within what the plates hold.
