@@ -76,6 +76,7 @@ type Fields = {
 	View: string, -- the view the parts are shown for
 	Travel: number,
 	Told: number, -- seconds until it is read again
+	Glide: number, -- how far the reflection in the display has moved, in widths of it
 	Pulled: number, -- how far the handbrake is asked up, 0 to 1
 	Brake: number, -- and how far it is
 	Asked: number, -- radians the hands are asked to turn the wheel to, after the tick's jumps are taken out
@@ -310,6 +311,7 @@ function Cockpit.new(parent: Instance): Cockpit
 		View = "", -- none yet: the first step settles what shows
 		Travel = 0,
 		Told = 0,
+		Glide = 0,
 		Pulled = 0,
 		Brake = 0,
 		Asked = 0,
@@ -397,6 +399,13 @@ function Cockpit.Step(self: Cockpit, state: Types.CarState, dt: number)
 		self.Told = HOLD
 		screen:SetMaterialParameter("kmh", math.round(math.abs(state.Speed) * 3.6))
 		screen:SetMaterialParameter("turns", math.round(math.min(revs, 1) * 76))
+	end
+	-- The sky's reflection in the pane slides as the car turns and leans, and stays between the figures.
+	local ahead, aside = state.Frame.LookVector, state.Frame.RightVector
+	local glide = math.clamp(0.022 * math.sin(2 * math.atan2(ahead.X, ahead.Z)) + 0.35 * aside.Y + 0.15 * ahead.Y, -0.028, 0.028)
+	if math.abs(glide - self.Glide) > 0.001 then
+		self.Glide = glide
+		screen:SetMaterialParameter("glide", glide)
 	end
 	-- At the shift point the whole row flashes.
 	screen:SetMaterialParameter("revs", if revs > 0.94 and state.Seconds * 14 % 1 > 0.5 then 2 else revs)

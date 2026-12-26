@@ -10,7 +10,7 @@ local Letters = {}
 Letters.Columns, Letters.Rows = 8, 8
 local WIDE, TALL = 40, 56 -- pixels of one cell
 local REACH = 8 -- pixels from the middle of a stroke to nothing in the sheet
-local LETTER = 650 -- microseconds that one costs, for `Pace`
+local LETTER = 420 -- microseconds that one costs, for `Pace`
 
 -- Every stroke is a run of points on a field 4 wide and 6 high, bottom left first. The two hex digits of a point are
 -- its place across and up, in halves: 0 to 8 and 0 to c.
@@ -81,6 +81,32 @@ local STROKES: { [string]: string } = {
 local MARKER: { [string]: string } = { ["2"] = "z", ["1"] = "i", ["0"] = "o", ["4"] = "q", ["9"] = "n", ["."] = "." }
 local ORDER = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-./+^*~!#_beltsfrpzioqn"
 
+-- The digits and the capitals stand before all other signs. They are drawn with a pen, so their blunt turns are curves; the
+-- corners of a 1, 4 or 7 stay corners.
+local DRAWN = 36
+
+local function Rounded(points: { Vector2 }): { Vector2 }
+	for _ = 1, 2 do
+		local count, out = #points, {}
+		local closed = count > 3 and (points[1] - points[count]).Magnitude < 1e-3
+		for index, here in points do
+			local before = points[index - 1] or (if closed then points[count - 1] else nil)
+			local after = points[index + 1] or (if closed then points[2] else nil)
+			local into, away = if before then here - before else Vector2.zero, if after then after - here else Vector2.zero
+			if into:Dot(away) > 0.2 * into.Magnitude * away.Magnitude then
+				table.insert(out, here - into * 0.25)
+				if index < count then
+					table.insert(out, here + away * 0.25)
+				end
+			else
+				table.insert(out, here)
+			end
+		end
+		points = out
+	end
+	return points
+end
+
 local cellOf: { [string]: number } = {}
 for index = 1, #ORDER do
 	cellOf[ORDER:sub(index, index)] = index - 1
@@ -117,6 +143,26 @@ function Letters.Note(builder: Builder.Builder, letter: string, index: number, p
 	Letters.Write(builder, MARKER[letter] or letter:lower(), place * CFrame.new(0, height * 0.07 * lift, 0) * CFrame.Angles(0, 0, -0.13 + 0.10 * sway), height * (1.04 + 0.12 * tall))
 end
 
+-- Lowers `best`, a cell's squares of the distance to the nearest stroke, by the stroke between two points. It goes only where the
+-- stroke reaches, as a curve is many short ones.
+local function Stroke(best: { number }, from: Vector2, to: Vector2)
+	local fromX, fromY, wayX, wayY = from.X, from.Y, to.X - from.X, to.Y - from.Y
+	local long = math.max(wayX * wayX + wayY * wayY, 1e-6)
+	local left, right = math.max(math.floor(math.min(from.X, to.X) - REACH), 0), math.min(math.ceil(math.max(from.X, to.X) + REACH), WIDE) - 1
+	local top, bottom = math.max(math.floor(math.min(from.Y, to.Y) - REACH), 0), math.min(math.ceil(math.max(from.Y, to.Y) + REACH), TALL) - 1
+	for y = top, bottom do
+		for x = left, right do
+			local dx, dy = x + 0.5 - fromX, y + 0.5 - fromY
+			local share = math.clamp((dx * wayX + dy * wayY) / long, 0, 1)
+			local gapX, gapY = dx - wayX * share, dy - wayY * share
+			local square, place = gapX * gapX + gapY * gapY, y * WIDE + x + 1
+			if square < best[place] then
+				best[place] = square
+			end
+		end
+	end
+end
+
 -- Draws the sheet. Red is 0.5 at the edge of a stroke of ordinary weight and goes up inside it.
 function Letters.Sheet(parent: Instance): EditableImage
 	local width, height = WIDE * Letters.Columns, TALL * Letters.Rows
@@ -125,31 +171,23 @@ function Letters.Sheet(parent: Instance): EditableImage
 		Pace.Spend(LETTER)
 		local letter = ORDER:sub(index, index)
 		local left, top = (index - 1) % Letters.Columns * WIDE, (index - 1) // Letters.Columns * TALL
-		local segments: { { number } } = {}
+		local best = table.create(WIDE * TALL, REACH * REACH)
 		for run in STROKES[letter]:gmatch("%S+") do
-			local lastX, lastY = nil :: number?, nil :: number?
+			local points: { Vector2 } = {}
 			for at = 1, #run - 1, 2 do
-				local x = REACH + (tonumber(run:sub(at, at), 16) :: number) / 8 * (WIDE - 2 * REACH)
-				local y = TALL - REACH - (tonumber(run:sub(at + 1, at + 1), 16) :: number) / 12 * (TALL - 2 * REACH)
-				if lastX ~= nil and lastY ~= nil then
-					table.insert(segments, { lastX, lastY, x - lastX, y - lastY, math.max((x - lastX) ^ 2 + (y - lastY) ^ 2, 1e-6) })
-				end
-				lastX, lastY = x, y
+				local across, up = tonumber(run:sub(at, at), 16) :: number, tonumber(run:sub(at + 1, at + 1), 16) :: number
+				table.insert(points, Vector2.new(REACH + across / 8 * (WIDE - 2 * REACH), TALL - REACH - up / 12 * (TALL - 2 * REACH)))
+			end
+			if index <= DRAWN then
+				points = Rounded(points)
+			end
+			for at = 2, #points do
+				Stroke(best, points[at - 1], points[at])
 			end
 		end
 		for y = 0, TALL - 1 do
 			for x = 0, WIDE - 1 do
-				local best = REACH * REACH
-				for _, line in segments do
-					local dx, dy = x + 0.5 - line[1], y + 0.5 - line[2]
-					local share = math.clamp((dx * line[3] + dy * line[4]) / line[5], 0, 1)
-					local gapX, gapY = dx - line[3] * share, dy - line[4] * share
-					local square = gapX * gapX + gapY * gapY
-					if square < best then
-						best = square
-					end
-				end
-				local value = math.floor((1 - math.sqrt(best) / REACH) * 255 + 0.5)
+				local value = math.floor((1 - math.sqrt(best[y * WIDE + x + 1]) / REACH) * 255 + 0.5)
 				local at = ((top + y) * width + left + x) * 4
 				buffer.writeu8(pixels, at, value)
 				buffer.writeu8(pixels, at + 1, value)

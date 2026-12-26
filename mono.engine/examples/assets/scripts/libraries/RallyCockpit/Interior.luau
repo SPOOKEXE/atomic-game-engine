@@ -730,7 +730,15 @@ local function Clutter(builder: Builder.Builder)
 	-- It reads from the seat: along the cap to the front, its head to the window.
 	local note = CFrame.fromMatrix(V(-0.5 * (0.735 + math.abs(skin.x) + 0.005), skin.y + 0.0180, z), -along, V(0.12, 0.99, 0).Unit:Cross(-along).Unit)
 	builder.Material = K.Tape
-	builder:Box(note, V(0.112, 0.040, 0.0030), 0.0006, 1)
+	-- Pressed down along its edges, in shallow waves between, and one corner has come off the door.
+	builder.Place = note
+	builder:Grid(10, 24, function(a, b)
+		local x, y = (a - 0.5) * 0.112, (b - 0.5) * 0.040
+		local edge = math.min(a, 1 - a, 2.8 * math.min(b, 1 - b)) * 9
+		local loose = math.max((x + 1.5 * y - 0.058) / 0.028, 0)
+		return V(x, y - 0.0015 * loose, 0.0010 + 0.0006 * math.sin(x * 90 + y * 60) * math.min(edge, 1) + 0.0095 * loose * loose - (if edge <= 0 and loose <= 0 then 0.0024 else 0))
+	end)
+	builder.Place = CFrame.identity
 	builder.Material = K.Print
 	builder.Free = 0.02
 	-- Wide apart and with a thick pen, as the word runs away from the eye.
