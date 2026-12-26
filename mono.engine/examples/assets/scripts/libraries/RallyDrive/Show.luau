@@ -255,6 +255,13 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 					return true
 				end)
 			end
+			local bushes = library.Bushes :: ((...any) -> any)?
+			if bushes ~= nil then
+				Work(`{row[2]} bushes`, function()
+					drive.Cameras:Learn(bushes())
+					return true
+				end)
+			end
 			-- What came to lie in the way since the last tick.
 			local fresh = library.Fresh :: ((...any) -> any)?
 			if step ~= nil then

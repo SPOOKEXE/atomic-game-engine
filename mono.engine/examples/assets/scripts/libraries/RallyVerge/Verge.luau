@@ -20,6 +20,30 @@ export type Collider = Things.Collider
 
 local tread: Tread.Tread? = nil
 
+-- Metres: a lower bush hides no car from a camera over its roof.
+local TALL = 1.3
+type Bush = { At: Vector3, Tall: number, Reach: number }
+local bushes: { Bush } = {}
+
+-- Notes the tall bushes among plants of one kind.
+local function Note(kind: string, plants: buffer)
+	local own = string.gsub(kind, "Beside$", "")
+	local tall = Plants.Tall[own]
+	if tall == nil then
+		return
+	end
+	for from = 0, buffer.len(plants) - 32, 32 do
+		local scale = buffer.readf32(plants, from + 12)
+		if tall * scale > TALL then
+			table.insert(bushes, {
+				At = Vector3.new(buffer.readf32(plants, from), buffer.readf32(plants, from + 4), buffer.readf32(plants, from + 8)),
+				Tall = tall * scale,
+				Reach = Plants.Reach[own] * scale,
+			})
+		end
+	end
+end
+
 -- Makes the material under `parent` ahead of `Build`, so that its shader is compiled with those of the other libraries.
 function Verge.Warm(parent: Instance)
 	Skin.Warm(parent)
@@ -49,6 +73,7 @@ function Verge.Build(parent: Instance)
 	-- A field for each layer of each stretch of land. A change to a field costs by its batches, one for each kind in each
 	-- square of 64 metres, and the car changes some every half metre in the grass.
 	local fields: { [number]: Tread.Fields } = {}
+	table.clear(bushes)
 	for stretch, kinds in Strew.Grow() do
 		local own: Tread.Fields = {}
 		fields[stretch] = own
@@ -64,6 +89,7 @@ function Verge.Build(parent: Instance)
 				own[layer] = field
 			end
 			assert(field:AddPlants(species[kind].Name, bytes), `the verge has no room for its {kind}`)
+			Note(kind, bytes)
 		end
 	end
 	Pen.Settle()
@@ -85,6 +111,11 @@ end
 -- some 8 metres once, and look in the squares round the car.
 function Verge.Colliders(): { Collider }
 	return Things.Colliders()
+end
+
+-- The bushes that can hide a car, after `Build`, as they stood before the car drove any down.
+function Verge.Bushes(): { Bush }
+	return bushes
 end
 
 return Verge

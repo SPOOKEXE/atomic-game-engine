@@ -1252,10 +1252,13 @@ end
 
 -- How far a bush of scale one reaches from its middle. `Strew` keeps crowns off the road by it.
 Plants.Reach = {} :: { [string]: number }
+-- And how high it stands.
+Plants.Tall = {} :: { [string]: number }
 -- `low` is for shrubs no higher than the grass. The last colour, that of the boughs that have turned, is never muted: they and the
 -- two kinds with `Turning` are the only warm spots at the edge of the wood.
 local function AddBush(name: string, seed: number, look: Bush, low: boolean?)
 	Plants.Reach[name] = look.Spread + look.Twig * 0.5
+	Plants.Tall[name] = look.Height
 	if not look.Turning then
 		for index = 1, #look.Colours - 1 do
 			look.Colours[index] = Mute(look.Colours[index])

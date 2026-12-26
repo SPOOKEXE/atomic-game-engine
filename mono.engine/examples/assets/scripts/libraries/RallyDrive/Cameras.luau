@@ -2,6 +2,7 @@
 -- The three views. Each is worked out in the drawn frame from where the car is drawn, so nothing lags behind it.
 
 local Path = require(script.Parent.Parent.RallyTrack.Path)
+local Leaves = require(script.Parent.Leaves)
 local Posts = require(script.Parent.Posts)
 local Types = require(script.Parent.Parent.RallyShared.Types)
 local Sprung = require(script.Parent.Sprung)
@@ -60,9 +61,26 @@ local HEAVE_SWING, HEAVE_CALM, HEAVE_MOST = 5, 0.8, 0.08
 -- Beside a board at the road the eye keeps this far from its edge, and starts so many seconds before.
 local BOARD_ROOM, BOARD_AHEAD = 0.45, 1.1
 -- In front of a trunk or a stone the arm is short, but as high as ever, and it looks down more to keep the car in sight: this
--- far from it, in at once and out again slowly.
-local TRUNK_ROOM, SHORTEN, LENGTHEN = 0.55, 14, 1.8
+-- far from it, in quickly and out again slowly, both as on a spring: a trunk that only passes hardly moves it.
+local TRUNK_ROOM, SHORTEN, LENGTHEN = 0.55, 7, 2.6
 local SHORT_DOWN = math.rad(26)
+-- Leaves between the eye and a car that stands or crawls: it goes where it sees more of the car, closer or higher. Each place is a
+-- share of the arm, metres up, and the share of the car that it must show more to be worth the way.
+local PLACES = {
+	{ Near = 1, Lift = 0, Costs = 0 },
+	{ Near = 1, Lift = 0.9, Costs = 0.12 },
+	{ Near = 0.78, Lift = 0.3, Costs = 0.12 },
+	{ Near = 0.6, Lift = 0.5, Costs = 0.17 },
+	{ Near = 1, Lift = 1.8, Costs = 0.24 },
+	{ Near = 0.78, Lift = 1.5, Costs = 0.26 },
+	{ Near = 0.45, Lift = 0.8, Costs = 0.28 },
+	{ Near = 0.55, Lift = 2, Costs = 0.32 },
+	{ Near = 0.32, Lift = 1.3, Costs = 0.38 },
+}
+-- Metres a second: all of it below the first and nothing from the second on, so no line of trees makes it nod.
+local CRAWLS, DRIVES = 3, 9
+-- It does not heed what is gone at once, stays unless another place is better by so much, and takes its time.
+local HEEDS, STAYS, LEAVES_SWING = 0.2, 0.1, 3.2
 
 -- The player looks round. Round the car, in radians a second at full stick, and with how much weight.
 local ORBIT, ORBIT_UP, ORBIT_LAG = math.rad(150), math.rad(70), 0.05
@@ -100,6 +118,14 @@ export type Cameras = typeof(setmetatable(
 		Boards: { Posts.Post }, -- as they stand now
 		Car: Vehicle.Vehicle, -- knows the trunks
 		Free: number, -- the share of the arm that has no trunk in it
+		FreeSpeed: number,
+		Leaves: Leaves.Leaves,
+		Hidden: { number }, -- how much of the car leaves hide from each of `PLACES`, of late
+		Place: number, -- the one it goes to
+		Near: number, -- the share of the arm and the metres up where it is on the way there
+		NearSpeed: number,
+		Lift: number,
+		LiftSpeed: number,
 		Distance: number,
 		Sway: Vector3,
 		SwaySpeed: Vector3,
@@ -150,6 +176,14 @@ function Cameras.new(boards: { Posts.Post }, car: Vehicle.Vehicle): Cameras
 		Boards = boards,
 		Car = car,
 		Free = 1,
+		FreeSpeed = 0,
+		Leaves = Leaves.new(),
+		Hidden = table.create(#PLACES, 0),
+		Place = 1,
+		Near = 1,
+		NearSpeed = 0,
+		Lift = 0,
+		LiftSpeed = 0,
 		Distance = BEHIND,
 		Sway = Vector3.zero,
 		SwaySpeed = Vector3.zero,
@@ -296,6 +330,35 @@ local function Turned(self: Cameras, seconds: number)
 	self.Pitch, self.PitchSpeed = Spring(self.Pitch, self.PitchSpeed, pitch, HEAD_SWING, HEAD_CALM, seconds)
 end
 
+-- Where the arm ends, over the car's place on the ground, when only a share of it is out. `out` is all of it, level, and `high`
+-- where that ends. A short arm ends over the roof and not in it.
+local function EndOf(out: Vector3, high: number, share: number): Vector3
+	return out * share + Vector3.new(0, math.max(high, OVER * (1 - share)), 0)
+end
+
+-- Goes round leaves. `foot` is where the arm hangs, on the ground; for the rest see `EndOf`.
+local function Peer(self: Cameras, frame: CFrame, foot: Vector3, out: Vector3, high: number, speed: number, seconds: number)
+	local heed = 1 - Smooth((speed - CRAWLS) / (DRIVES - CRAWLS))
+	local crowns = if heed > 0 then self.Leaves:Beside(self.Car, foot, foot + out) else {}
+	local follow = 1 - math.exp(-seconds / HEEDS)
+	local best, least = 1, math.huge
+	for index, place in PLACES do
+		local hidden = 0
+		if #crowns > 0 then
+			local eye = foot + EndOf(out, high, math.min(self.Free, place.Near)) + Vector3.new(0, place.Lift, 0)
+			hidden = heed * Leaves.Hide(crowns, eye, frame)
+		end
+		self.Hidden[index] += (hidden - self.Hidden[index]) * follow
+		local cost = self.Hidden[index] + place.Costs - (if index == self.Place then STAYS else 0)
+		if cost < least then
+			best, least = index, cost
+		end
+	end
+	self.Place = best
+	self.Near, self.NearSpeed = Spring(self.Near, self.NearSpeed, PLACES[best].Near, LEAVES_SWING, 1, seconds)
+	self.Lift, self.LiftSpeed = Spring(self.Lift, self.LiftSpeed, PLACES[best].Lift, LEAVES_SWING, 1, seconds)
+end
+
 local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: Vector3, seconds: number, fresh: boolean): CFrame
 	local ahead = frame.LookVector * Vector3.new(1, 0, 1)
 	ahead = if ahead.Magnitude > 0.1 then ahead.Unit else self.Heading
@@ -320,7 +383,11 @@ local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: 
 	if fresh then
 		self.Heading, self.Distance, self.Turning = way, reach, 0
 		self.Trail, self.TrailSpeed, self.Dodge, self.DodgeSpeed = 0, 0, 0, 0
-		self.Pull, self.PullSpeed, self.Free = 0, 0, 1
+		self.Pull, self.PullSpeed, self.Free, self.FreeSpeed = 0, 0, 1, 0
+		self.Place, self.Near, self.NearSpeed, self.Lift, self.LiftSpeed = 1, 1, 0, 0, 0
+		for index in PLACES do
+			self.Hidden[index] = 0
+		end
 	else
 		local behind = math.atan2(RightOf(self.Heading):Dot(way), self.Heading:Dot(way))
 		local turned
@@ -342,20 +409,22 @@ local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: 
 	over += (MIDDLE - over) * away
 	local long = self.Distance / math.cos(LOOKS_DOWN)
 	local high, back = over + long * math.sin(dip), long * math.cos(dip)
-	-- An arm cut short ends over the roof and not in it.
-	high = math.max(high, OVER * (1 - self.Free))
-	local target = frame.Position + Vector3.new(0, high + self.Heave, 0)
-	local hung = target + RightOf(self.Heading) * self.Trail
-	local eye = hung - arm * back - self.Heading * self.Pull
+	local foot = frame.Position + Vector3.new(0, self.Heave, 0)
+	local out = RightOf(self.Heading) * self.Trail - arm * back - self.Heading * self.Pull
 	-- Boards pass where it stands by itself.
-	local aside = Aside(self, target, travel, flat.Magnitude, eye) * (1 - away)
+	local aside = Aside(self, foot, travel, flat.Magnitude, foot + out) * (1 - away)
 	if not fresh then
 		self.Dodge, self.DodgeSpeed = Spring(self.Dodge, self.DodgeSpeed, aside, 6, 1, seconds)
 	end
-	eye += RightOf(travel) * self.Dodge
-	local free = self.Car:Free(target, eye, TRUNK_ROOM)
-	self.Free += (free - self.Free) * (1 - math.exp(-seconds * (if free < self.Free then SHORTEN else LENGTHEN)))
-	eye = target:Lerp(eye, self.Free)
+	out += RightOf(travel) * self.Dodge
+	local free = self.Car:Free(foot, foot + out, TRUNK_ROOM)
+	self.Free, self.FreeSpeed = Spring(self.Free, self.FreeSpeed, free, if free < self.Free then SHORTEN else LENGTHEN, 1, seconds)
+	self.Free = math.clamp(self.Free, 0, 1)
+	Peer(self, frame, foot, out, high, flat.Magnitude, seconds)
+	local share = math.min(self.Free, self.Near)
+	local eye = foot + EndOf(out, high, share)
+	local stood = eye.Y - frame.Position.Y - MIDDLE
+	eye += Vector3.new(0, self.Lift, 0)
 	local pace = math.clamp(flat.Magnitude / 25, 0, 1)
 	local shake = Vector3.new(math.noise(self.Buzz, 1.5, 0), math.noise(self.Buzz, 11.5, 0), math.noise(self.Buzz, 21.5, 0))
 		* (pace * (Sprung.Worn(frame.Position) + 3 * Rough(state)) + 7 * self.Jolt)
@@ -363,14 +432,21 @@ local function Chase(self: Cameras, frame: CFrame, state: Types.CarState, felt: 
 	-- Not into a bank behind the car.
 	local least = Path.Height(eye.X, eye.Z) + 1
 	eye = Vector3.new(eye.X, math.max(eye.Y, least) + shake.Y * 0.004, eye.Z)
-	local down = LOOKS_DOWN + SHORT_DOWN * (1 - self.Free)
+	-- Lifted, it keeps the car where it was in the picture.
+	local level = math.max(back * share, 0.5)
+	local down = LOOKS_DOWN + SHORT_DOWN * (1 - share) + math.atan2(stood + self.Lift, level) - math.atan2(stood, level)
 	if away > 0 then
-		local aim = math.atan2(eye.Y - frame.Position.Y - over, math.max(back * self.Free, 0.5))
+		local aim = math.atan2(eye.Y - frame.Position.Y - over, level)
 		down += (aim - down) * away
 	end
 	-- The dodge moves the eye alone: it goes on looking where the car goes.
 	local look = CFrame.lookAt(Vector3.zero, arm * math.cos(down) - Vector3.new(0, math.sin(down), 0))
 	return look * CFrame.Angles(wander.X + shake.X * SHAKE, wander.Y + shake.Y * SHAKE, shake.Z * SHAKE * 1.5) + eye
+end
+
+-- Takes in bushes that can hide the car. The trees it knows from the car's colliders.
+function Cameras.Learn(self: Cameras, bushes: { Leaves.Bush })
+	self.Leaves:Learn(bushes)
 end
 
 -- What the player asks of the view, before `Step`: the right stick, and radians by the mouse while it holds the view.
@@ -390,6 +466,9 @@ function Cameras.Step(self: Cameras, frame: CFrame, state: Types.CarState, felt:
 		self.Kick, self.KickSpeed = Vector3.zero, Vector3.zero
 		self.Yaw, self.Pitch, self.YawSpeed, self.PitchSpeed = 0, 0, 0, 0
 		self.Away, self.AwaySpeed, self.Dragged, self.Idle = 0, 0, Vector2.zero, 0
+	end
+	if math.abs(state.Aside) > Path.HalfWidth then
+		self.Leaves:Tread(frame)
 	end
 	Give(self, Vector3.new(math.clamp(felt.X * GIVES, -14, 14), math.clamp(felt.Y, -25, 25) * 0.7, math.clamp(felt.Z * GIVES, -14, 14)), seconds)
 
