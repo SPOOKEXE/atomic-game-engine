@@ -434,7 +434,7 @@ end
 -- The car ran something down and loses so many metres a second: the picture is kicked and shakes for a third of a second.
 function Cameras.Knock(self: Cameras, lost: number, side: number)
 	self.Jolt = math.max(self.Jolt, math.min(lost / 2, 1))
-	local hard = math.min(lost, 2.5)
+	local hard = math.min(lost, 5)
 	self.KickSpeed += Vector3.new(-KICK, 0, -KICK_ROLL * side) * hard
 	self.PullSpeed -= RUN_ON * hard
 end

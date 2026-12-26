@@ -92,7 +92,7 @@ end
 
 -- The nose dips, most on the side that was hit, when the car runs something down and loses so many metres a second.
 function Sprung.Knock(self: Sprung, lost: number, side: number)
-	self.Speed += Vector3.new(-0.08, -0.12, -0.18 * side) * math.min(lost, 2.5)
+	self.Speed += Vector3.new(-0.08, -0.12, -0.18 * side) * math.min(lost, 4)
 end
 
 -- One tick. `along` and `aside` are where the car is on the road. Gives where the drawn body is in the car's own frame.

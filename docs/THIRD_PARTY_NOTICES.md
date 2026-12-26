@@ -219,7 +219,7 @@ release:
 
 Record the origin of `test-card.mpg` before the next release, or replace it.
 
-**`DemoAssets/rally/*.wav`** (38 files) ship with the Rally demo's assets.
+**`DemoAssets/rally/*.wav`** (60 files) ship with the Rally demo's assets.
 `scripts/make-rally-audio.py` makes them out of numbers, with nothing recorded
 or downloaded, so they are the project's own work under the repository's
 licence.

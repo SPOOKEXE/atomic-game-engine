@@ -255,10 +255,16 @@ function Show.Start(libraries: Instance, options: Driving.Options): Driving.Driv
 					return true
 				end)
 			end
+			-- What came to lie in the way since the last tick.
+			local fresh = library.Fresh :: ((...any) -> any)?
 			if step ~= nil then
 				drive:Add(row[2], {
 					Step = function(_, state, seconds)
 						step(state, seconds)
+						local more = if fresh ~= nil then fresh() else nil
+						if more ~= nil then
+							drive.Car:AddColliders(more)
+						end
 					end,
 				})
 			end

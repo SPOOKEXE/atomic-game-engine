@@ -4,7 +4,10 @@
 -- `Strew.Prepare` comes first, as they stand on the ground it read.
 
 local Path = require(script.Parent.Parent.RallyTrack.Path)
+local Breaks = require(script.Parent.Breaks)
+local Chips = require(script.Parent.Chips)
 local Fence = require(script.Parent.Fence)
+local Loose = require(script.Parent.Loose)
 local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Shapes = require(script.Parent.Shapes)
 local Skin = require(script.Parent.Skin)
@@ -12,7 +15,7 @@ local Strew = require(script.Parent.Strew)
 
 local Things = {}
 
-export type Collider = { X: number, Z: number, Radius: number }
+export type Collider = Breaks.Collider
 
 -- One over the radius from which a bend gets reflectors, a warning, and chevrons.
 local BEND, WARNED, TIGHT = 1 / 330, 1 / 110, 1 / 85
@@ -20,6 +23,10 @@ local BEND, WARNED, TIGHT = 1 / 330, 1 / 110, 1 / 85
 local CASTS: { [string]: boolean } = { Boulder = true, Marker = true, Logs = true, Trunk = true }
 -- The strip on the right where the filmed car runs on the grass. Nothing new stands there.
 local FILMED = { Hand = 2, From = 125, To = 200 }
+-- Metres from the ground to the lower edge of the car's bumper, and some.
+local BUMPER = 0.3
+-- Metres from the middle of a stone to its sides from which it is rock and does not give way.
+local ROCK = 0.35
 -- Metres of road in which one thing is not seen twice.
 local VIEW = 150
 
@@ -87,8 +94,9 @@ function Things.Build(parent: Instance, store: Instance)
 		local flat = Vector3.new(ahead.X, 0, ahead.Z).Unit * way
 		return CFrame.lookAt(at, at + flat) * CFrame.Angles(0, turn, 0)
 	end
-	local function Stop(at: Vector3, radius: number)
-		table.insert(colliders, { X = at.X, Z = at.Z, Radius = radius })
+	-- Without a thing it is as solid as rock.
+	local function Stop(at: Vector3, radius: number, thing: Breaks.Thing?)
+		table.insert(colliders, { X = at.X, Z = at.Z, Radius = radius, Thing = thing })
 	end
 
 	-- What grows against wood that has lain there for years: grass that leans in over it from both sides, low bushes, dead
@@ -127,7 +135,7 @@ function Things.Build(parent: Instance, store: Instance)
 
 	-- Circles along the wood of a part that is as large as its shape, as thick as the wood and with none past its ends. Taken
 	-- from the part and not from the road, so that a car hits what is seen on either hand.
-	local function StopAlong(part: MeshPart, shape: Shapes.Shape)
+	local function StopAlong(part: MeshPart, shape: Shapes.Shape, thing: Breaks.Thing)
 		local wood = assert(shape.Wood, "only a trunk knows its wood")
 		for index = 1, #wood - 1 do
 			local a, b = wood[index], wood[index + 1]
@@ -140,8 +148,24 @@ function Things.Build(parent: Instance, store: Instance)
 				elseif index == #wood - 1 and step == count then
 					at -= (b.At - a.At).Unit * thick
 				end
-				Stop(part.CFrame:PointToWorldSpace(at - shape.Middle), thick)
+				Stop(part.CFrame:PointToWorldSpace(at - shape.Middle), thick, thing)
 			end
+		end
+	end
+
+	-- The circles that fill a part's shape, where the part stands.
+	local function StopAll(part: MeshPart, shape: Shapes.Shape, scale: number, thing: Breaks.Thing?)
+		for _, stop in assert(shape.Stops, "only what is solid has circles") do
+			Stop(part.CFrame:PointToWorldSpace((stop.At - shape.Middle) * scale), stop.Thick * scale, thing)
+		end
+	end
+	-- For a stone that lies aslant on `ground`. One lower than the bumper goes under the car.
+	local function StopStone(part: MeshPart, shape: Shapes.Shape, scale: number, ground: number)
+		local half, turned = part.Size / 2, part.CFrame
+		-- Its box leans, and it does not reach into the corners of that.
+		local tall = math.abs(turned.UpVector.Y) * half.Y + 0.5 * (math.abs(turned.RightVector.Y) * half.X + math.abs(turned.LookVector.Y) * half.Z)
+		if part.Position.Y + tall - ground > BUMPER then
+			StopAll(part, shape, scale, if (half.X + half.Z) / 2 < ROCK then Loose.Stone(part) else nil)
 		end
 	end
 
@@ -177,8 +201,8 @@ function Things.Build(parent: Instance, store: Instance)
 				if random:NextNumber() < 0.2 * (bracken + open) and past > 3.6 then
 					local scale = 0.85 + 0.7 * random:NextNumber()
 					local at = Place(along, hand, past + 1.5)
-					Put("Outcrop", set.Outcrops[random:NextInteger(1, 3)], CFrame.new(at - Vector3.yAxis * 0.25) * CFrame.Angles(0, random:NextNumber() * 6.28, 0), scale)
-					Stop(at, 1.7 * scale)
+					local shape = set.Outcrops[random:NextInteger(1, 3)]
+					StopAll(Put("Outcrop", shape, CFrame.new(at - Vector3.yAxis * 0.25) * CFrame.Angles(0, random:NextNumber() * 6.28, 0), scale), shape, scale)
 					table.insert(clear, { Along = along, Hand = hand, Past = past + 1.5, Reach = 2.2 * scale })
 				end
 				for index = 1, random:NextInteger(1, 4) do
@@ -190,9 +214,9 @@ function Things.Build(parent: Instance, store: Instance)
 					local there = math.max(past + offPast, 1.2 + scale * 0.6)
 					local at = Place(along + offAlong, hand, there)
 					local tilt = CFrame.Angles((random:NextNumber() - 0.5) * 0.5, random:NextNumber() * 6.28, (random:NextNumber() - 0.5) * 0.5)
-					Put("Boulder", set.Boulders[random:NextInteger(1, 7)], CFrame.new(at - Vector3.yAxis * 0.12 * scale) * tilt, scale)
+					local shape = set.Boulders[random:NextInteger(1, 7)]
+					StopStone(Put("Boulder", shape, CFrame.new(at - Vector3.yAxis * 0.12 * scale) * tilt, scale), shape, scale, at.Y)
 					if scale > 0.55 then
-						Stop(at, 0.55 * scale)
 						table.insert(clear, { Along = along + offAlong, Hand = hand, Past = there, Reach = 0.75 * scale })
 					end
 				end
@@ -203,7 +227,8 @@ function Things.Build(parent: Instance, store: Instance)
 
 	-- Open ground is fenced, and the longest piece of it has a wall instead.
 	type Run = { From: number, To: number, Hand: number }
-	local wire = Fence.new(store, Put)
+	Chips.Make(parent)
+	local wire = Fence.new(store, Put, Stop)
 	fences = wire
 	local lines: { Run } = {}
 	local gates: { number } = {}
@@ -222,11 +247,11 @@ function Things.Build(parent: Instance, store: Instance)
 		end
 		local way = (side * math.cos(turn) + out * math.sin(turn)).Unit
 		local back = way:Cross(Vector3.yAxis).Unit
-		Put("Gate", set.Gate, CFrame.fromMatrix(a + way * 0.1, way, back:Cross(way), back) * CFrame.Angles(0, 0, -0.012 - 0.03 * loose:NextNumber()), 1)
-		for step = 0, 4 do
-			Stop(a + way * (Shapes.GATE * step / 4), 0.28)
+		local gate = Put("Gate", set.Gate, CFrame.fromMatrix(a + way * 0.1, way, back:Cross(way), back) * CFrame.Angles(0, 0, -0.012 - 0.03 * loose:NextNumber()), 1)
+		local swings = Loose.Gate(gate, set.Gate)
+		for step = 1, 4 do
+			Stop(a + way * (Shapes.GATE * step / 4), 0.28, swings)
 		end
-		Stop(b, 0.28)
 		local heading = math.atan2(-out.Z, out.X)
 		for track = -1, 1, 2 do
 			local place = along + wide / 2 + track * 0.8
@@ -244,7 +269,9 @@ function Things.Build(parent: Instance, store: Instance)
 		table.insert(gates, along)
 		local function Stand(at: Vector3): Fence.Post
 			local lean = CFrame.Angles(0.06 * (random:NextNumber() - 0.5), random:NextNumber() * 6.28, 0.06 * (random:NextNumber() - 0.5))
-			return wire:Post(at, Put("GatePost", set.GatePost, CFrame.new(at) * lean, 1), nil, false)
+			local part = Put("GatePost", set.GatePost, CFrame.new(at) * lean, 1)
+			Stop(at, 0.28, Loose.GatePost(part, set.GatePost))
+			return wire:Post(at, part, nil, false)
 		end
 		return Stand(a), Stand(b)
 	end
@@ -340,6 +367,9 @@ function Things.Build(parent: Instance, store: Instance)
 				for step = 0, 2 do
 					Stop(from:Lerp(to, step / 3), 0.4)
 				end
+				if along + Shapes.WALL > math.min(run.To, run.From + 190) then
+					Stop(to, 0.4)
+				end
 				table.insert(clear, { Along = along + Shapes.WALL / 2, Hand = run.Hand, Past = past, Reach = 1.5 })
 			end
 			continue
@@ -408,10 +438,7 @@ function Things.Build(parent: Instance, store: Instance)
 		while at < Path.Length - 100 do
 			local spruce = Strew.Stand(at, hand)
 			if spruce > 0.35 and math.abs(Path.Curve(at)) < BEND then
-				Put("Logs", set.Logs[1], Facing(at, hand, 3.3, 1, 0.06), 1)
-				for step = -2, 2 do
-					Stop(Place(at + step, hand, 3.3), 1.1)
-				end
+				StopAll(Put("Logs", set.Logs[1], Facing(at, hand, 3.3, 1, 0.06), 1), set.Logs[1], 1)
 				table.insert(clear, { Along = at, Hand = hand, Past = 3.3, Reach = 3.2 })
 				at += 500
 			end
@@ -427,15 +454,22 @@ function Things.Build(parent: Instance, store: Instance)
 	-- brother is a pattern, and these are what one remembers of it.
 	Pace.Spend(6000)
 	local single = Shapes.Single(store)
-	local function Once(name: string, shape: Shapes.Shape, along: number, past: number, turn: number, reach: number)
-		Put(name, shape, Facing(along, 2, past, 1, turn), 1)
+	local function Once(name: string, shape: Shapes.Shape, along: number, past: number, turn: number, reach: number): MeshPart
 		table.insert(clear, { Along = along, Hand = 2, Past = past, Reach = reach })
+		return Put(name, shape, Facing(along, 2, past, 1, turn), 1)
 	end
-	Once("Slab", single.Slab, 66, 1.7, 0.5, 1.15)
-	Stop(Place(66, 2, 1.7), 0.6)
-	Once("Taped", single.Taped, 77, 1.15, 0.06, 0.5)
+	StopAll(Once("Slab", single.Slab, 66, 1.7, 0.5, 1.15), single.Slab, 1)
+	do
+		-- Its post alone stops a car: the stick breaks and the tape gives way.
+		local post = Once("Taped", single.Taped, 77, 1.15, 0.06, 0.5)
+		local tape = Put("Tape", single.Tape, Facing(77, 2, 1.15, 1, 0.06), 1)
+		Stop(Place(77, 2, 1.15), 0.09, Loose.Taped(post, single.Taped, tape, single.Tape))
+	end
 	table.insert(clear, { Along = 74.4, Hand = 2, Past = 1.15, Reach = 0.5 })
-	Once("Coil", single.Coil, 258, 0.9, 0.4, 1.5)
+	do
+		local coil = Once("Coil", single.Coil, 258, 0.9, 0.4, 1.5)
+		StopAll(coil, single.Coil, 1, Loose.Coil(coil, single.Coil))
+	end
 
 	-- Old fences at the edge of the wood, a short piece now on this side and now on that.
 	local function Crossed(hand: number, from: number, to: number): boolean
@@ -491,9 +525,9 @@ function Things.Build(parent: Instance, store: Instance)
 				local at = Place(along, side, past)
 				local tilt = CFrame.Angles((loose:NextNumber() - 0.5) * 0.5, loose:NextNumber() * 6.28, (loose:NextNumber() - 0.5) * 0.5)
 				-- The third and the sixth shape carry the most moss.
-				Put("Boulder", set.Boulders[if loose:NextNumber() < 0.6 then 3 * loose:NextInteger(1, 2) else loose:NextInteger(1, 7)], CFrame.new(at - Vector3.yAxis * 0.16 * scale) * tilt, scale)
+				local shape = set.Boulders[if loose:NextNumber() < 0.6 then 3 * loose:NextInteger(1, 2) else loose:NextInteger(1, 7)]
+				StopStone(Put("Boulder", shape, CFrame.new(at - Vector3.yAxis * 0.16 * scale) * tilt, scale), shape, scale, at.Y)
 				if scale > 0.55 then
-					Stop(at, 0.55 * scale)
 					table.insert(clear, { Along = along, Hand = side, Past = past, Reach = 0.4 * scale })
 				end
 			end
@@ -563,7 +597,7 @@ function Things.Build(parent: Instance, store: Instance)
 			table.insert(clear, { Along = place, Hand = hand, Past = past, Reach = reach * 0.3 })
 		elseif name == "Trunk" then
 			Overgrow(place, hand, past, (turn - math.pi / 2) * (3 - hand * 2), half * 0.96, 0.3)
-			StopAlong(part, card.Shape)
+			StopAlong(part, card.Shape, Loose.Trunk(part, card.Shape, Put))
 			-- Only roughly along the wood, and mirrored on the left. Every plant of the loop hangs on these places, so they stay.
 			for step = -4, 4 do
 				local off = half * 0.95 * step / 4
@@ -571,12 +605,10 @@ function Things.Build(parent: Instance, store: Instance)
 			end
 		elseif name == "OldLogs" then
 			Overgrow(place, hand, past, turn * (3 - hand * 2), half * 0.9, card.Shape.Size.X * 0.42)
-			for step = -2, 2 do
-				Stop(Place(place + step * half * 0.4, hand, past), 0.75)
-			end
+			StopAll(part, card.Shape, size, Loose.Pile(part, card.Shape, Put))
 			table.insert(clear, { Along = place, Hand = hand, Past = past, Reach = 2.1 })
 		else
-			Stop(Place(place, hand, past), 0.34)
+			Stop(Place(place, hand, past), 0.34, Loose.Stump(part, card.Shape))
 			table.insert(clear, { Along = place, Hand = hand, Past = past, Reach = 0.8 })
 		end
 		-- Two may lie close together, and then there is nothing for a while.
@@ -584,11 +616,12 @@ function Things.Build(parent: Instance, store: Instance)
 	end
 end
 
--- One tick with the car at `frame`: wires follow their posts, and boughs break under it.
-function Things.Step(frame: CFrame)
+-- One tick with the car at `frame`, which goes at `goes`: what it broke moves, and boughs break under it.
+function Things.Step(frame: CFrame, goes: Vector3, seconds: number)
 	if fences then
-		fences:Step(frame.Position)
+		fences:Step(frame.Position, seconds)
 	end
+	Breaks.Step(frame, goes, seconds)
 	for across = -1, 1 do
 		for along = -1, 1 do
 			local held = limbs[CellOf(frame.X + across * CELL, frame.Z + along * CELL)]

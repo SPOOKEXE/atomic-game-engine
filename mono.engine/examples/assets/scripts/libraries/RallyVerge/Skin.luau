@@ -7,7 +7,10 @@
 local Skin = {}
 
 -- What a vertex is made of, as the fourth number of its colour.
-Skin.STONE, Skin.TIMBER, Skin.PAINT, Skin.WHITE, Skin.FACE, Skin.CUT, Skin.WIRE = 0, 1, 2, 3, 4, 5, 6
+Skin.STONE, Skin.TIMBER, Skin.PAINT, Skin.WHITE, Skin.FACE, Skin.CUT, Skin.WIRE, Skin.BARK, Skin.CUSHION = 0, 1, 2, 3, 4, 5, 6, 7, 8
+-- Wood is measured along and round itself, not by where it stands, so it looks the same upright, felled and in the air. Its
+-- mesh coordinates are the metres from its middle line, and its picture the metres along it, plus so many for each piece.
+Skin.PIECE = 32
 -- What a sign face shows, as the fourth number of the second row.
 Skin.CHEVRON, Skin.BEND, Skin.CAUTION = 0, 1, 2
 
@@ -52,21 +55,124 @@ float StoneHeight(vec3 p, float pixel) {
 	return Rough(p, 0.32, pixel, 6) - 0.10 * smoothstep(0.045, 0.0, crack);
 }
 
+// Cushions a hand to half a stride wide, with bare bark or stone between them. With small noise alone a trunk is one smooth
+// bright stripe from twenty metres on. `lies` is how far a place looks up, 1 for level.
+void Moss(vec3 p, float lies, float mossy, float pixel, inout vec3 colour, inout float rough, out float moss) {
+	float cushion = Noise(p * 2.7 + 5.0);
+	float grown = lies * 0.55 + mossy - 1.12 + (cushion - 0.5) * 1.9 + (Noise(p * 7.0) - 0.5) * 0.9 + (Noise(p * 19.0) - 0.5) * 0.5;
+	moss = smoothstep(0.0, 0.2, grown);
+	float tuft = mix(0.5, Noise(p * 90.0), smoothstep(0.011, 0.003, pixel));
+	vec3 green = mix(vec3(0.018, 0.022, 0.007), vec3(0.066, 0.068, 0.021), clamp(tuft * 0.6 + (Noise(p * 6.1 + 2.0) - 0.25) * 0.8, 0.0, 1.0));
+	// Needles and dead moss lie in its hollows and at its rim.
+	float litter = smoothstep(0.52, 0.72, Noise(p * 9.0 + 13.0) + 0.25 * smoothstep(0.35, 0.0, grown));
+	green = mix(green, vec3(0.040, 0.027, 0.014) * (0.6 + 0.8 * tuft), litter * 0.8);
+	colour = mix(colour, green, moss);
+	rough = mix(rough, 0.92, moss);
+}
+
+// Noise drawn out along a piece of wood: `round_` and `length_` are how many bumps a metre has each way.
+float Fibre(vec3 q, float round_, float length_) { return Noise(vec3(q.xy * round_, q.z * length_)); }
+
+// Dead wood that has lain in the rain for years. `q` is the place in the wood, `lies` how far this side of it looked up while
+// it lay, `torn` where it was hit, 0 to 1.
+void Bark(vec3 q, float thick, float lies, float mossy, float torn, float pixel, inout vec3 colour, inout float rough) {
+	float fine = smoothstep(0.012, 0.004, pixel), middling = smoothstep(0.03, 0.010, pixel);
+	// Thin poles have smooth bark.
+	float coarse = smoothstep(0.03, 0.15, thick);
+	vec3 w = q + vec3((Noise(q * vec3(22.0, 22.0, 9.0)) - 0.5) * 0.016);
+	// Long cracks that part and meet again, and short ones across that make plates of what stands between them.
+	float crack = 1.0 - smoothstep(0.0, 0.11, abs(Fibre(w, mix(75.0, 48.0, coarse), 1.7) - 0.5));
+	crack = max(crack, 0.8 - smoothstep(0.0, 0.10, abs(Fibre(w + 11.0, 58.0, 3.1) - 0.52)));
+	float small = 1.0 - smoothstep(0.0, 0.13, abs(Fibre(w + 7.0, 26.0, 24.0) - 0.5));
+	float grain = mix(0.5, Fibre(q, 150.0, 22.0), fine);
+	float worn = Fibre(q + 3.0, 5.0, 0.9);
+	// Wide furrows, for a log across the road where the cracks are finer than a pixel.
+	float furrow = smoothstep(0.42, 0.68, Fibre(w + 17.0, 21.0, 0.8) * 0.65 + Fibre(w + 27.0, 33.0, 2.2) * 0.35) * smoothstep(0.07, 0.03, pixel);
+	colour = mix(colour, vec3(dot(colour, vec3(0.3, 0.5, 0.2))) * vec3(1.06, 1.0, 0.92), 0.5) * (0.30 + 0.5 * worn) * (0.62 + 0.76 * grain) * (1.0 - 0.6 * furrow * coarse);
+	// Where they fade out, the shade they give stays, or the log would turn pale with distance.
+	colour *= (1.0 - 0.78 * mix(0.35, crack, middling) * (0.4 + 0.6 * coarse)) * (1.0 - 0.45 * mix(0.3, small, fine) * coarse);
+	rough = 0.6 + 0.15 * grain;
+	// Here and there it has come off, in strips along the grain, and the wood below has gone grey.
+	float loose = Fibre(q + 21.0, 10.0, 1.3) + (Fibre(w, 52.0, 3.5) - 0.5) * 0.40 + (grain - 0.5) * 0.10;
+	float off = smoothstep(0.80, 0.86, loose);
+	float strand = mix(0.5, Fibre(q + 2.0, 170.0, 4.0), fine);
+	colour *= 1.0 - 0.45 * smoothstep(0.72, 0.80, loose) * (1.0 - off);
+	colour = mix(colour, vec3(0.046, 0.040, 0.032) * (0.45 + 1.0 * strand), off * 0.9);
+	// What lay on the ground is dark with water and earth.
+	float low = smoothstep(0.0, 0.8, -lies + (Noise(q * 6.0) - 0.5) * 0.8);
+	colour = mix(colour, vec3(0.014, 0.011, 0.008) * (0.7 + 0.6 * grain), low * 0.62);
+	rough = mix(rough, 0.36, low * 0.8);
+	// A thin green film on the other side, thickest in the cracks.
+	float film = smoothstep(-0.15, 1.1, lies + (Fibre(q + 9.0, 5.0, 1.6) - 0.5) * 1.5) * min(mossy, 0.9);
+	film *= mix(0.62, 0.3 + 0.75 * Noise(q * 60.0) + 0.3 * crack, fine) * (1.0 - 0.6 * off);
+	colour = mix(colour, vec3(0.033, 0.034, 0.015) * (0.65 + 0.7 * grain) * (1.0 - 0.35 * furrow), clamp(film, 0.0, 0.8));
+	rough = mix(rough, 0.88, film);
+	// The hit has torn strips of it off the pale wood.
+	float bared = step(0.001, torn) * smoothstep(0.0, 0.22, torn * 0.62 + (Fibre(q + 33.0, 24.0, 0.9) - 0.5) * 1.1 + (Fibre(w, 60.0, 2.6) - 0.5) * 0.6 - 0.60);
+	// Shreds of bark still hang over it, and it is wet.
+	bared *= 0.45 + 0.55 * smoothstep(0.35, 0.6, Fibre(q + 41.0, 44.0, 1.4));
+	colour = mix(colour, vec3(0.150, 0.098, 0.056) * (0.6 + 0.7 * strand), bared);
+	rough = mix(rough, 0.55, bared);
+}
+
+// The sawn end of a log. `at` is 1 at its rim, `old` 1 for one that was sawn years ago.
+void Sawn(vec2 at, float own, float old, float pixel, inout vec3 colour, inout float rough) {
+	float out_ = length(at), near = smoothstep(0.02, 0.006, pixel);
+	vec3 q = vec3(at * 1.6, own);
+	// Rings of uneven width that are not quite round.
+	float ringed = out_ + (Noise(q * 1.4) - 0.5) * 0.16;
+	float ring = mix(0.5, Noise(vec3(ringed * 24.0, own, 2.0)) * 0.6 + Noise(vec3(ringed * 52.0, own, 5.0)) * 0.4, near);
+	colour *= 0.55 + 0.85 * ring;
+	colour = mix(colour, vec3(0.056, 0.048, 0.037) * (0.4 + 1.1 * ring), old * 0.92);
+	// It has dried and split from the middle outward.
+	float split = 0.0;
+	for (int k = 0; k < 7; ++k) {
+		float turn = own * 2.4 + float(k) * 2.4 + (Noise(q * 2.0 + float(k)) - 0.5) * 0.35;
+		vec2 way = vec2(cos(turn), sin(turn));
+		// One runs from the heart to the bark, the others are short and most of them do not reach the heart.
+		float far = dot(at, way), luck = fract(own * 0.71 + float(k) * 0.414);
+		float from = k == 0 ? -0.08 : 0.12 + 0.5 * luck, to = k == 0 ? 1.0 : from + 0.18 + 0.3 * fract(luck * 7.3);
+		float wide = (k == 0 ? 0.040 : 0.017) * smoothstep(from - 0.05, to, far) + 0.004;
+		split = max(split, smoothstep(wide, wide * 0.4, abs(at.x * way.y - at.y * way.x)) * smoothstep(from, from + 0.06, far) * smoothstep(to, to - 0.10, far));
+	}
+	colour *= 1.0 - 0.8 * split * mix(0.35, 1.0, old) * near;
+	// Damp has crept in from the bark, most of it from below.
+	float damp = smoothstep(0.35, 1.0, out_ * 0.7 + 0.35 * at.y + (Noise(q * 3.0) - 0.5) * 0.7) * old;
+	colour = mix(colour, vec3(0.026, 0.024, 0.016), damp * 0.7);
+	colour = mix(colour, vec3(0.022, 0.017, 0.012), smoothstep(0.88, 0.94, out_ + (Noise(q * 5.0) - 0.5) * 0.05));
+	rough = mix(0.6, 0.5, damp);
+}
+
 float Edge(float inside, float wide) { return clamp(inside / max(wide, 1e-4) + 0.5, 0.0, 1.0); }
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 colour = i.Attributes[0].rgb;
 	float made = floor(i.Attributes[0].w + 0.5);
 	float mossy = i.Attributes[1].x;
-	vec3 here = i.Attributes[2].xyz, p = here + i.Attributes[3].xyz;
+	// A part that has broken loose brings its grain along as its colour (`Breaks.Grain`), or it would swim as the part flies.
+	bool stands = i.Tint.r + i.Tint.g + i.Tint.b > 2.99;
+	bool stone = made == 0.0 || made == 3.0;
+	vec3 ownGrain = i.Attributes[3].xyz;
+	float hit = 0.0;
+	if (stone) {
+		if (!stands) ownGrain = i.Tint.rgb * 17.0 - 4.0;
+	} else {
+		// In whole steps, so that the colour holds them without loss.
+		vec2 step_ = stands ? floor(ownGrain.xy * 32.0 / 9.0) : floor((i.Tint.rg * 255.0 - 8.0) / 7.0 + 0.5);
+		ownGrain = vec3(step_.x * 0.83, step_.x * 0.31 + step_.y * 0.67, step_.y * 0.91);
+		hit = stands ? 0.0 : floor(i.Tint.b * 255.0 + 0.5);
+	}
+	vec3 here = i.Attributes[2].xyz, p = here + ownGrain;
 	float own = i.Attributes[3].w;
 	float pixel = length(fwidth(p));
 	vec3 normal = i.Normal;
 	float rough = i.Attributes[1].z;
 	float broad = Noise(p * 1.9 + 3.0);
 	float far = 0.0;
+	float piece = floor((i.Attributes[1].w + 4.0) / 32.0), along = i.Attributes[1].w - piece * 32.0;
+	vec3 q = vec3(i.MeshUV, along) + ownGrain + piece * vec3(3.1, 1.7, 5.3);
 
-	if (made == 0.0 || made == 3.0) {
+	if (stone) {
 		bool white = made == 3.0;
 		float high = StoneHeight(p, pixel);
 		float reach = max(0.012, pixel);
@@ -87,18 +193,27 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		colour *= mix(1.0, 0.62, smoothstep(0.45, 0.75, run) * (1.0 - max(normal.y, 0.0)) * (white ? 0.55 : 0.8));
 		rough = mix(0.42, 0.72, lichen) + 0.1 * high;
 	} else if (made == 1.0) {
-		// Grain runs along the post, with cracks that hold water.
-		float grain = Noise(vec3(p.x * 55.0, p.y * 2.4, p.z * 55.0)) * smoothstep(0.02, 0.006, pixel);
-		float crack = smoothstep(0.62, 0.72, Noise(vec3(p.x * 34.0, p.y * 1.1, p.z * 34.0) + 5.0)) * smoothstep(0.02, 0.006, pixel);
-		colour *= (0.75 + 0.35 * broad + 0.3 * grain) * (1.0 - 0.6 * crack);
-		colour = mix(colour, vec3(0.13, 0.15, 0.07), smoothstep(0.5, 0.8, Noise(p * 6.0)) * 0.45);
-		rough = 0.62;
+		// Bare wood. Grain runs along it, with cracks that hold water.
+		float lies = -i.MeshUV.y / max(length(i.MeshUV), 1e-4), near = smoothstep(0.02, 0.006, pixel);
+		float grain = Fibre(q, 55.0, 2.4) * near;
+		float crack = smoothstep(0.62, 0.72, Fibre(q + 5.0, 34.0, 1.1)) * near;
+		colour *= (0.75 + 0.35 * Fibre(q + 3.0, 4.0, 1.2) + 0.3 * grain) * (1.0 - 0.6 * crack);
+		// Green has crept up the side that dries last.
+		float film = smoothstep(-0.2, 1.2, lies + (Fibre(q + 9.0, 9.0, 1.5) - 0.5) * 1.6) * min(mossy * 1.3, 0.7);
+		colour = mix(colour, vec3(0.062, 0.066, 0.030) * (0.7 + 0.6 * grain), film * (1.0 - 0.5 * crack));
+		rough = mix(0.62, 0.85, film);
+	} else if (made == 7.0) {
+		float thick = length(i.MeshUV);
+		float torn = hit > 0.0 ? smoothstep(0.65, 0.05, abs(along - (hit - 1.0) * 0.03)) * smoothstep(0.03, 0.09, thick) : 0.0;
+		Bark(q, thick, -i.MeshUV.y / max(thick, 1e-4), mossy, torn, pixel, colour, rough);
+	} else if (made == 8.0) {
+		// How open it is tells how far it looks up (`Shapes`' cushions).
+		float moss;
+		// Where no green is, dead moss and needles.
+		colour = vec3(0.032, 0.025, 0.014) * (0.6 + 0.8 * Noise(p * 40.0));
+		Moss(vec3(i.MeshUV, i.Attributes[1].w) + ownGrain, (i.Attributes[1].y - 0.55) / 0.4, mossy, pixel, colour, rough, moss);
 	} else if (made == 5.0) {
-		// The sawn end of a log: rings, and dark where the bark is.
-		float out_ = length(i.MeshUV);
-		float ring = 0.5 + 0.5 * sin(out_ * 90.0 + 4.0 * broad);
-		colour *= mix(1.0, 0.72 + 0.4 * ring, smoothstep(0.012, 0.004, pixel)) * (0.8 + 0.3 * broad);
-		colour = mix(colour, vec3(0.05, 0.035, 0.025), smoothstep(0.9, 0.95, out_));
+		Sawn(i.MeshUV, fract(i.Attributes[1].w * 0.173 + ownGrain.x * 0.29) * 19.0, clamp(mossy * 5.0, 0.0, 1.0), pixel, colour, rough);
 	} else if (made == 4.0) {
 		vec2 uv = i.MeshUV;
 		float wide = fwidth(uv.x) + fwidth(uv.y) * 0.5;
@@ -139,19 +254,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		colour *= 0.7 + 0.4 * Noise(vec3(p.x * 14.0, p.y * 3.0, p.z * 14.0)) + 0.1 * smoothstep(0.0, 0.7, here.y);
 	}
 
-	if (mossy > 0.0) {
-		// Cushions a hand to half a stride wide, with bare bark or stone between them. With small noise alone a trunk is one
-		// smooth bright stripe from twenty metres on.
-		float cushion = Noise(p * 2.7 + 5.0);
-		float grown = normal.y * 0.55 + mossy - 1.12 + (cushion - 0.5) * 1.9 + (Noise(p * 7.0) - 0.5) * 0.9 + (Noise(p * 19.0) - 0.5) * 0.5;
-		float moss = smoothstep(0.0, 0.2, grown);
-		float tuft = mix(0.5, Noise(p * 90.0), smoothstep(0.011, 0.003, pixel));
-		vec3 green = mix(vec3(0.018, 0.022, 0.007), vec3(0.066, 0.068, 0.021), clamp(tuft * 0.6 + (Noise(p * 6.1 + 2.0) - 0.25) * 0.8, 0.0, 1.0));
-		// Needles and dead moss lie in its hollows and at its rim.
-		float litter = smoothstep(0.52, 0.72, Noise(p * 9.0 + 13.0) + 0.25 * smoothstep(0.35, 0.0, grown));
-		green = mix(green, vec3(0.040, 0.027, 0.014) * (0.6 + 0.8 * tuft), litter * 0.8);
-		colour = mix(colour, green, moss);
-		rough = mix(rough, 0.92, moss);
+	if (stone && mossy > 0.0) {
+		float moss;
+		Moss(p, normal.y, mossy, pixel, colour, rough, moss);
 		normal = normalize(mix(normal, i.Normal, moss * 0.6));
 	}
 	o.Albedo = colour;

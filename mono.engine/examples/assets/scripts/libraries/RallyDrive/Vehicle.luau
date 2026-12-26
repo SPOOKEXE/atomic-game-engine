@@ -88,6 +88,11 @@ local BITE_HELD, HELD_FROM, HELD_FOR = math.rad(12), 0.3, 0.4
 local HANDS_BACK = 0.2 -- seconds, for a tail that comes back in
 local HANDS_AHEAD, HANDS_FROM = 0.15, math.rad(35) -- seconds, and the angle from which they do all of it
 local SHAKEN = 0.8 -- seconds after a blow in which nothing helps
+-- What breaks turns the car by this share of what its push would, and one that turns it by so many radians a second shakes the
+-- driver as a tree that stands does. A smaller one leaves more of the help.
+local TWISTS, SHAKES = 0.8, 2
+-- How square a thing is met, 1 for straight on: below the first it only scrapes along, from the second on the car's front has it.
+local SCRAPES, CAUGHT = 0.35, 0.6
 
 -- What standing water takes of the grip, and of the grip under the engine.
 local WATER, WATER_DRIVE = 0.08, 0.35
@@ -139,7 +144,28 @@ export type Input = { Steer: number, Throttle: number, Brake: number, Handbrake:
 -- The ground at a place: its height, the way up from it, what it is made of and how much water stands on it, 0 to 1.
 export type Ground = (x: number, z: number) -> (number, Vector3, string, number?)
 
-export type Collider = { X: number, Z: number, Radius: number }
+-- How a thing was hit: where, at the height of the car's middle, which way the car goes, level and one long, and the metres
+-- a second that counted, see `Thing.Breaks`.
+export type Hit = { At: Vector3, Way: Vector3, Speed: number }
+
+-- Something that stops the car up to a speed and breaks from there on. All circles of one thing hold the same table.
+export type Thing = {
+	-- Metres a second from which it breaks, as the car moves where it touches: all of that for what the leading side of the car
+	-- catches, less for what its last hand's breadth does, nothing for what scrapes along it.
+	Breaks: number,
+	Costs: number, -- metres a second that the car loses by it when it meets it with its middle, less and a turn at a corner
+	Sound: string, -- "Tree", "Wood", "Metal" or "Wire"
+	Size: number, -- 0 to 1, how large it is, for the sound and the shake
+	Down: boolean, -- set when it breaks and taken back before `Mend`: what is down stops nothing
+	Break: (hit: Hit) -> (), -- once, after the car's step in which it broke
+	Mend: () -> (), -- when the car is put back, for each one that is down
+}
+
+-- A circle seen from above. Without a thing it never gives way.
+export type Collider = { X: number, Z: number, Radius: number, Thing: Thing? }
+
+-- What the car broke in a step, what it lost by that, and on which side: -1 at its left edge, 1 at its right.
+export type Broken = { Thing: Thing, Hit: Hit, Lost: number, Side: number }
 
 export type Corner = {
 	Mount: Vector3, -- from the centre of mass, in the car's frame
@@ -185,6 +211,8 @@ export type Vehicle = typeof(setmetatable(
 		Standing: boolean,
 		Owed: number, -- metres a second that a blow has yet to take
 		Owing: number, -- and how many of them each second
+		Twist: number, -- radians a second that the same blow has yet to turn it by
+		Broke: { Broken }, -- in the last step, for whoever steps the car to tell the things
 		Asked: number, -- how the driver holds the wheel
 		Loose: number, -- 0 holds the road, 1 drifts
 		Side: number, -- the way it drifts round: -1 left, 1 right, 0 not yet
@@ -200,6 +228,8 @@ export type Vehicle = typeof(setmetatable(
 
 local BLOW = 0.07 -- seconds that a blow takes
 local CELL = 8
+-- Metres of radius below which a thing hides nothing from the camera: wires, thin posts and saplings.
+local SLIM = 0.07
 local function CellOf(x: number, z: number): number
 	return math.floor(x / CELL) * 65536 + math.floor(z / CELL)
 end
@@ -261,6 +291,8 @@ function Vehicle.new(ground: Ground): Vehicle
 		Standing = false,
 		Owed = 0,
 		Owing = 0,
+		Twist = 0,
+		Broke = {},
 		Asked = 0,
 		Loose = 0,
 		Side = 0,
@@ -295,8 +327,8 @@ function Vehicle.AddColliders(self: Vehicle, list: { Collider })
 	end
 end
 
--- The share of the way from one place to another, seen from above, that keeps `room` metres from all colliders. For ways
--- no longer than a square of the table.
+-- The share of the way from one place to another, seen from above, that keeps `room` metres from all colliders but slim ones.
+-- For ways no longer than a square of the table.
 function Vehicle.Free(self: Vehicle, from: Vector3, to: Vector3, room: number): number
 	local wayX, wayZ = to.X - from.X, to.Z - from.Z
 	local length = math.sqrt(wayX * wayX + wayZ * wayZ)
@@ -309,6 +341,10 @@ function Vehicle.Free(self: Vehicle, from: Vector3, to: Vector3, room: number): 
 	for across = -1, 1 do
 		for along = -1, 1 do
 			for _, collider in self.Colliders[here + across * 65536 + along] or {} do
+				local thing = collider.Thing
+				if collider.Radius < SLIM or thing ~= nil and thing.Down then
+					continue
+				end
 				local offX, offZ = collider.X - from.X, collider.Z - from.Z
 				local ahead, aside = offX * wayX + offZ * wayZ, offX * wayZ - offZ * wayX
 				local reach = collider.Radius + room
@@ -327,7 +363,7 @@ function Vehicle.Place(self: Vehicle, frame: CFrame)
 	self.Position = frame:PointToWorldSpace(CENTRE)
 	self.Velocity, self.Spin, self.Acceleration = Vector3.zero, Vector3.zero, Vector3.zero
 	self.Steer, self.Throttle, self.Brake, self.Drift, self.Speed = 0, 0, 0, 0, 0
-	self.Handbrake, self.Standing, self.Owed = false, true, 0
+	self.Handbrake, self.Standing, self.Owed, self.Twist = false, true, 0, 0
 	self.Loose, self.Side, self.Against, self.Shaken, self.Power, self.Yank, self.Out, self.Opening = 0, 0, 0, 0, 0, 0, 0, 0
 	self.Box = Gearbox.new()
 	for _, wheel in self.Wheels do
@@ -362,7 +398,32 @@ function Vehicle.Slow(self: Vehicle, lost: number)
 	self.Owing = self.Owed / BLOW
 end
 
--- Keeps the car out of the colliders near it. Seen from above it is a box with round corners that glance off a stone.
+-- Breaks a thing that was hit hard enough. `arm` is where, from the car's middle, `speed` how fast the car is there, `out` the
+-- push off the thing and `caught` 1 where the front has it whole. That is dragged against the way the car goes, for it gives
+-- way: at a corner it turns the car towards itself and costs less. One not caught whole pushes the car off, hence the high
+-- power, or a car that touches a fence would be drawn into it and take all of it.
+local function Fell(self: Vehicle, thing: Thing, arm: Vector3, speed: Vector3, out: Vector3, caught: number)
+	thing.Down = true
+	local level = Vector3.new(speed.X, 0, speed.Z)
+	local way = level.Unit
+	local lever = arm:Cross(out:Lerp(-way, caught ^ 4)).Y
+	local lost = thing.Costs / (1 + lever * lever * MASS / INERTIA.Y)
+	local owed = self.Owed
+	self:Slow(lost)
+	lost = math.max(self.Owed - owed, 0)
+	local twist = lever * lost * MASS / INERTIA.Y * TWISTS
+	self.Twist += twist
+	self.Shaken = math.max(self.Shaken, SHAKEN * math.min(math.abs(twist) / SHAKES, 1))
+	local flat = Vector3.new(self.Velocity.X, 0, self.Velocity.Z)
+	table.insert(self.Broke, {
+		Thing = thing,
+		Hit = { At = self.Position + arm, Way = if flat.Magnitude > 1 then flat.Unit else way, Speed = level.Magnitude * caught },
+		Lost = lost,
+		Side = math.clamp(arm:Dot(self.Turn.RightVector) / Vehicle.HalfWidth, -1, 1),
+	})
+end
+
+-- Keeps the car out of the colliders near it, and breaks what it hits hard enough. Seen from above it is a box with round corners that glance off a stone.
 -- Pushes are level and at the height of the centre of mass, so a tree stops or turns the car and never throws it up.
 local function Collide(self: Vehicle)
 	local here = CellOf(self.Position.X, self.Position.Z)
@@ -375,6 +436,10 @@ local function Collide(self: Vehicle)
 				continue
 			end
 			for _, collider in list do
+				local thing = collider.Thing
+				if thing ~= nil and thing.Down then
+					continue
+				end
 				local offX, offZ = collider.X - self.Position.X, collider.Z - self.Position.Z
 				local sideways = offX * right.X + offZ * right.Z
 				local forwards = offX * ahead.X + offZ * ahead.Z
@@ -402,12 +467,23 @@ local function Collide(self: Vehicle)
 				end
 				local out = -(right * apartSide + ahead * apartAhead)
 				out = Vector3.new(out.X, 0, out.Z).Unit
-				self.Position += out * math.min(deep, 0.25)
-				local at = self.Position + right * nearSide + ahead * nearAhead - out * CORNER
-				at = Vector3.new(at.X, self.Position.Y, at.Z)
-				local arm = at - self.Position
+				local arm = (right * nearSide + ahead * nearAhead - out * CORNER) * Vector3.new(1, 0, 1)
 				local speed = self.Velocity + self.Spin:Cross(arm)
 				local into = speed:Dot(out)
+				if thing ~= nil and into < 0 then
+					-- As square as it was at the first touch, however deep this small step has come.
+					local pace = math.sqrt(speed.X * speed.X + speed.Z * speed.Z)
+					local square = -into / pace
+					if apart > 1e-4 then
+						square = math.sqrt(math.max(1 - (apart / reach) ^ 2 * (1 - square * square), 0))
+					end
+					local caught = math.clamp((square - SCRAPES) / (CAUGHT - SCRAPES), 0, 1)
+					if pace * caught >= thing.Breaks then
+						Fell(self, thing, arm, speed, out, caught)
+						continue
+					end
+				end
+				self.Position += out * math.min(deep, 0.25)
 				if into >= 0 then
 					continue
 				end
@@ -420,7 +496,7 @@ local function Collide(self: Vehicle)
 				if slide.Magnitude > 0.1 then
 					impulse -= slide.Unit * math.min(stop * 0.2, slide.Magnitude * heft * 0.5)
 				end
-				Push(self, impulse, at)
+				Push(self, impulse, self.Position + arm)
 				self.Shaken = SHAKEN
 				-- A corner that catches would whirl the car round like a top: the rest of the blow stops it instead.
 				local whirl = self.Spin.Y - math.clamp(self.Spin.Y, -HIT_SPIN, HIT_SPIN)
@@ -770,7 +846,12 @@ local function SmallStep(self: Vehicle, planes: { { At: Vector3, Up: Vector3, Ty
 	if self.Owed > 0 then
 		local taken = math.min(self.Owed, self.Owing * step)
 		self.Velocity *= 1 - math.min(taken / math.max(self.Velocity.Magnitude, 0.1), 1)
+		local turned = self.Twist * taken / self.Owed
+		self.Twist -= turned
 		self.Owed -= taken
+		-- No faster round than by a tree that stands, unless it turned faster before.
+		local most = math.max(HIT_SPIN, math.abs(self.Spin.Y))
+		self.Spin = Vector3.new(self.Spin.X, math.clamp(self.Spin.Y + turned, -most, most), self.Spin.Z)
 	end
 	local bodyTorque = turn:VectorToObjectSpace(torque)
 	self.Spin += turn:VectorToWorldSpace(bodyTorque / INERTIA) * step
@@ -797,6 +878,7 @@ function Vehicle.Step(self: Vehicle, input: Input, seconds: number)
 		self.Yank = THROWN
 	end
 	self.Handbrake, self.Asked = input.Handbrake, input.Steer
+	table.clear(self.Broke)
 	self.Turn = self.Turn:Orthonormalize()
 
 	-- The pedals mean the way the car should go: the brake becomes the throttle of reverse once it has stopped.

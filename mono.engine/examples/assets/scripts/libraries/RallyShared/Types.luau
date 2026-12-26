@@ -33,6 +33,7 @@ export type CarState = {
 	View: string, -- "Cockpit", "Chase" or "Bonnet"
 	Seconds: number, -- the drive's clock
 	Struck: number, -- metres a second lost in this tick to signs and posts that it ran down, 0 in every other tick
+	Broke: { { Sound: string, Size: number, At: Vector3 } }, -- what broke against the car in this tick: `Vehicle.Thing`
 	Resets: number, -- goes up when the car is put back at the start, so trails and smoothing start afresh
 }
 

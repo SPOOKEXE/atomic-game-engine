@@ -14,6 +14,8 @@ local DEAD = Vector3.new(0.222, 0.196, 0.156)
 local MURK = Vector3.new(0.03, 0.036, 0.028)
 local MOSS = Vector3.new(0.058, 0.082, 0.02)
 local WOOD = Vector3.new(0.21, 0.15, 0.09)
+-- Wood that broke a moment ago, and the darker fibres in it.
+local FRESH, TORN = Vector3.new(0.36, 0.25, 0.14), Vector3.new(0.17, 0.105, 0.055)
 
 local function Flat(angle: number): Vector3
 	return Vector3.new(math.cos(angle), 0, math.sin(angle))
@@ -152,6 +154,48 @@ function Deadwood.Murk(seed: number, level: number): Weave.Weave
 		local reach = (Flat(angle) + UP * dice:NextNumber(-0.05, 1.3)).Unit * long
 		local shade = MURK * dice:NextNumber(0.6, 1.3)
 		Weave.Spray(w, from, reach, 0, -0.1 * long, (UP + Flat(angle) * 0.4 + Flat(angle + 1.57) * dice:NextNumber(-0.8, 0.8)).Unit, if level < 2 then 9 elseif level == 2 then 5 else 3, false, 0.34 + 0.16 * long, 0.5, shade * 0.6, shade, 1, 0.25, 0.6, 0.006, dice:NextNumber(0, 1))
+	end
+	return w
+end
+
+-- What is left in the ground of a tree that broke: a foot of its own bark, torn wood inside, and long splinters round the edge.
+-- `Fall` scales it by the stem's radius.
+function Deadwood.Broken(seed: number, thick: number, bark: Weave.Bark, level: number): Weave.Weave
+	local w = Weave.New(3, 0, 1024)
+	local dice = Random.new(seed)
+	local sides = ({ 20, 14, 8, 5 })[level + 1]
+	local high = 0.4
+	local spine, radii = {}, {}
+	for _, row in { { -0.35, 1.55 }, { 0.02, 1.5 }, { 0.12, 1.28 }, { 0.25, 1.12 }, { high, 1.03 } } do
+		table.insert(spine, UP * row[1])
+		table.insert(radii, thick * row[2])
+	end
+	Weave.Stem(w, spine, radii, sides, bark, nil, if level < 2 then Barks.Relief(seed, thick, 0.07) else nil)
+	-- The torn face: a crooked cone that starts under the edge.
+	Weave.Stem(w, { UP * high, UP * (high + 0.03), UP * (high - 0.03), UP * (high + 0.07) }, { thick * 1.03, thick * 0.9, thick * 0.55, 0.01 }, sides, function(turn, along)
+		return FRESH:Lerp(TORN, math.clamp(0.5 + 1.4 * math.noise(turn * 9, seed, along * 5), 0, 1)), 0.75
+	end)
+	for spike = 1, ({ 26, 18, 9, 5 })[level + 1] do
+		local out = Flat(spike * 2.39996)
+		local from = out * (thick * dice:NextNumber(0.45, 1)) + UP * (high - 0.05)
+		local reach = (UP + out * dice:NextNumber(-0.1, 0.3) + Flat(dice:NextNumber(0, 6.283)) * 0.12).Unit * dice:NextNumber(0.08, 0.34)
+		Weave.Splinter(w, from, reach, thick * dice:NextNumber(0.1, 0.22), FRESH:Lerp(TORN, dice:NextNumber()), 0.85)
+	end
+	return w
+end
+
+-- The broken end of the stem that fell, over its foot: it points down.
+function Deadwood.Torn(seed: number, thick: number, level: number): Weave.Weave
+	local w = Weave.New(3, 0, 1024)
+	local dice = Random.new(seed)
+	Weave.Stem(w, { UP * -0.33, UP * -0.35, UP * -0.31, UP * -0.44 }, { thick * 1.75, thick * 1.4, thick * 0.8, 0.01 }, ({ 18, 12, 7, 5 })[level + 1], function(turn, along)
+		return FRESH:Lerp(TORN, math.clamp(0.5 + 1.4 * math.noise(turn * 9, seed, along * 5), 0, 1)), 0.75
+	end)
+	for spike = 1, ({ 30, 20, 9, 5 })[level + 1] do
+		local out = Flat(spike * 2.39996)
+		local from = out * (thick * dice:NextNumber(0.5, 1.6)) - UP * 0.3
+		local reach = (out * dice:NextNumber(-0.2, 0.25) - UP).Unit * dice:NextNumber(0.1, 0.42)
+		Weave.Splinter(w, from, reach, thick * dice:NextNumber(0.1, 0.24), FRESH:Lerp(TORN, dice:NextNumber()), 0.85)
 	end
 	return w
 end

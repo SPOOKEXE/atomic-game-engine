@@ -2,6 +2,7 @@
 -- The solid shapes of the verge, each built once and shared by every copy: stones, a length of dry stone wall, posts,
 -- signs, logs, fallen wood, a gate, drains.
 
+local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Pen = require(script.Parent.Pen)
 local Skin = require(script.Parent.Skin)
 
@@ -14,7 +15,19 @@ local TURN = 2 * math.pi
 -- A place that a piece of wood goes through, and how thick it is there.
 export type Knot = { At: Vector3, Thick: number }
 -- `Wood` is what a trunk goes through, from one end to the other, in the space that `Middle` is in.
-export type Shape = { Id: string, Size: Vector3, Middle: Vector3, Wood: { Knot }? }
+-- `Stops` are the circles that a car hits, for shapes that `Fill` was asked about, in the same space.
+-- `Logs` are the pieces of a pile, each with a shape of its own that looks as it does in the pile.
+-- `Halves` are what a trunk breaks into, by the knot at which it does.
+export type Piece = { At: Vector3, Way: Vector3, Thick: number, Shape: Shape }
+export type Shape = {
+	Id: string,
+	Size: Vector3,
+	Middle: Vector3,
+	Wood: { Knot }?,
+	Stops: { Knot }?,
+	Logs: { Piece }?,
+	Halves: { [number]: { Shape } }?,
+}
 export type Sheet = {
 	Points: buffer,
 	Order: buffer,
@@ -25,12 +38,16 @@ export type Sheet = {
 	Moss: number,
 	Rough: number,
 	Picture: number,
+	-- For wood: which piece of it the next is, and how many metres of it came before.
+	Piece: number,
+	Along: number,
 }
 
 function Shapes.New(): Sheet
 	return {
 		Points = buffer.create(512 * STRIDE), Order = buffer.create(12288), Count = 0, Corners = 0,
 		Colour = Vector3.one * 0.2, Made = Skin.STONE, Moss = 0, Rough = 0.6, Picture = 0,
+		Piece = 0, Along = 0,
 	}
 end
 
@@ -87,6 +104,36 @@ local function Quad(s: Sheet, a: Vector3, b: Vector3, c: Vector3, d: Vector3)
 	Shapes.Triangle(s, first, first + 2, first + 3)
 end
 
+-- A sheet of those triangles whose middle lies on one side of `cut` along X.
+local function Half(s: Sheet, cut: number, beyond: boolean): Sheet
+	local half = Shapes.New()
+	local moved: { [number]: number } = {}
+	for corner = 0, s.Corners - 1, 3 do
+		local sum = 0
+		for at = corner, corner + 2 do
+			sum += buffer.readf32(s.Points, buffer.readu32(s.Order, at * 4) * STRIDE)
+		end
+		if (sum / 3 > cut) ~= beyond then
+			continue
+		end
+		half.Order = Room(half.Order, half.Corners * 4 + 12)
+		for at = corner, corner + 2 do
+			local index = buffer.readu32(s.Order, at * 4)
+			local new = moved[index]
+			if new == nil then
+				new = half.Count
+				moved[index] = new
+				half.Count += 1
+				half.Points = Room(half.Points, half.Count * STRIDE)
+				buffer.copy(half.Points, new * STRIDE, s.Points, index * STRIDE, STRIDE)
+			end
+			buffer.writeu32(half.Order, half.Corners * 4, new)
+			half.Corners += 1
+		end
+	end
+	return half
+end
+
 -- A box round `middle`. Its front is +Z.
 function Shapes.Box(s: Sheet, middle: CFrame, size: Vector3)
 	local half = size * 0.5
@@ -106,13 +153,24 @@ function Shapes.Rod(s: Sheet, from: Vector3, to: Vector3, thick: number, thin: n
 	local way = (to - from).Unit
 	local side = way:Cross(if math.abs(way.Y) > 0.8 then Vector3.xAxis else Vector3.yAxis).Unit
 	local other = way:Cross(side)
-	local first = s.Count
+	local first, picture = s.Count, s.Picture
+	local wood = s.Made == Skin.TIMBER or s.Made == Skin.BARK
+	local start = s.Piece * Skin.PIECE + s.Along
+	local finishes = start + (to - from).Magnitude
 	for step = 0, sides do
 		local angle = TURN * step / sides
 		local out = side * math.cos(angle) + other * math.sin(angle)
-		Shapes.Point(s, from + out * thick, out, step / sides, 0)
-		Shapes.Point(s, to + out * thin, out, step / sides, 1)
+		if wood then
+			s.Picture = start
+			Shapes.Point(s, from + out * thick, out, math.cos(angle) * thick, math.sin(angle) * thick)
+			s.Picture = finishes
+			Shapes.Point(s, to + out * thin, out, math.cos(angle) * thin, math.sin(angle) * thin)
+		else
+			Shapes.Point(s, from + out * thick, out, step / sides, 0)
+			Shapes.Point(s, to + out * thin, out, step / sides, 1)
+		end
 	end
+	s.Picture = picture
 	for step = 0, sides - 1 do
 		local a = first + step * 2
 		Shapes.Triangle(s, a, a + 2, a + 3)
@@ -126,10 +184,16 @@ function Shapes.Rod(s: Sheet, from: Vector3, to: Vector3, thick: number, thin: n
 	for finish = 0, 1 do
 		local at, radius = if finish == 0 then from else to, if finish == 0 then thick else thin
 		local normal = if finish == 0 then -way else way
+		local wide = 1
+		if s.Made == Skin.CUT then
+			s.Picture = s.Piece * 2 + finish
+		elseif wood then
+			s.Picture, wide = if finish == 0 then start else finishes, radius
+		end
 		local middle = Shapes.Point(s, at, normal, 0, 0)
 		for step = 0, sides do
 			local angle = TURN * step / sides
-			Shapes.Point(s, at + (side * math.cos(angle) + other * math.sin(angle)) * radius, normal, math.cos(angle), math.sin(angle))
+			Shapes.Point(s, at + (side * math.cos(angle) + other * math.sin(angle)) * radius, normal, math.cos(angle) * wide, math.sin(angle) * wide)
 		end
 		for step = 1, sides do
 			if finish == 0 then
@@ -139,7 +203,7 @@ function Shapes.Rod(s: Sheet, from: Vector3, to: Vector3, thick: number, thin: n
 			end
 		end
 	end
-	s.Made = made
+	s.Made, s.Picture = made, picture
 end
 
 -- A ball of triangles whose points are shared, so light runs over it without seams. Directions, then corners.
@@ -265,6 +329,99 @@ function Shapes.Finish(s: Sheet, name: string, store: Instance, smooth: boolean)
 	return { Id = mesh.ContentId, Size = high - low, Middle = (high + low) * 0.5 }
 end
 
+-- Fills what is drawn between two heights, seen from above, with circles: none goes past the shape, and no place in it is
+-- left further than a hand from one. A car that meets them meets what is seen, however the thing is built or turned.
+local FILL_CELL, FILL_ROOM = 0.1, 0.12
+local function Fill(s: Sheet, shape: Shape, low: number, high: number): { Knot }
+	local corner = shape.Middle - shape.Size / 2
+	local minX, minZ = corner.X, corner.Z
+	local function At(index: number): (number, number, number)
+		local offset = index * STRIDE
+		return buffer.readf32(s.Points, offset), buffer.readf32(s.Points, offset + 4), buffer.readf32(s.Points, offset + 8)
+	end
+	-- A rim of empty squares all round.
+	local wide, long = shape.Size.X // FILL_CELL + 4, shape.Size.Z // FILL_CELL + 4
+	local full = table.create(wide * long, false)
+	Pace.Spend(s.Corners * 0.1)
+	local function Mark(x: number, y: number, z: number)
+		if y > low and y < high then
+			local column: number, row: number = (x - minX) // FILL_CELL, (z - minZ) // FILL_CELL
+			full[(column + 1) * long + row + 2] = true
+		end
+	end
+	for index = 0, s.Corners - 1 do
+		local after = if index % 3 == 2 then index - 2 else index + 1
+		local a, b = buffer.readu32(s.Order, index * 4), buffer.readu32(s.Order, after * 4)
+		-- Two triangles share an edge and go along it in turn, and one of them is enough.
+		if a > b then
+			continue
+		end
+		local ax, ay, az = At(a)
+		local bx, by, bz = At(b)
+		local parts = math.ceil(math.max(math.abs(bx - ax), math.abs(bz - az), 0.01) / FILL_CELL)
+		for step = 0, parts do
+			local t = step / parts
+			Mark(ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t)
+		end
+	end
+	-- How far each full square is from the nearest empty one, by two sweeps. A hole of one square inside is full too.
+	local deep = table.create(wide * long, 0)
+	for index = long + 2, (wide - 1) * long - 1 do
+		if not full[index] and full[index - 1] and full[index + 1] and full[index - long] and full[index + long] then
+			full[index] = true
+		end
+	end
+	local slant = math.sqrt(2)
+	for index = long + 2, (wide - 1) * long - 1 do
+		if full[index] then
+			deep[index] = math.min(deep[index - 1] + 1, deep[index - long] + 1, deep[index - long - 1] + slant, deep[index - long + 1] + slant)
+		end
+	end
+	local cells: { { X: number, Z: number, Radius: number, Bare: number } } = {}
+	for index = (wide - 1) * long - 1, long + 2, -1 do
+		if full[index] then
+			deep[index] = math.min(deep[index], deep[index + 1] + 1, deep[index + long] + 1, deep[index + long + 1] + slant, deep[index + long - 1] + slant)
+			table.insert(cells, {
+				X = minX + ((index - 1) // long - 0.5) * FILL_CELL, Z = minZ + ((index - 1) % long - 0.5) * FILL_CELL,
+				Radius = (deep[index] - 0.5) * FILL_CELL, Bare = math.huge,
+			})
+		end
+	end
+	local stops: { Knot } = {}
+	-- Each time the barest square gets the largest circle that reaches it.
+	while #cells > 0 do
+		Pace.Spend(#cells * 0.01)
+		local barest = cells[1]
+		for _, cell in cells do
+			if cell.Bare > barest.Bare then
+				barest = cell
+			end
+		end
+		if barest.Bare < FILL_ROOM then
+			break
+		end
+		local best = barest
+		for _, cell in cells do
+			local reach = cell.Radius + 0.5 * FILL_CELL
+			if cell.Radius > best.Radius and (#stops == 0 or (cell.X - barest.X) ^ 2 + (cell.Z - barest.Z) ^ 2 < reach * reach) then
+				best = cell
+			end
+		end
+		table.insert(stops, { At = Vector3.new(best.X, low, best.Z), Thick = best.Radius })
+		for _, cell in cells do
+			cell.Bare = math.min(cell.Bare, math.sqrt((cell.X - best.X) ^ 2 + (cell.Z - best.Z) ^ 2) - best.Radius)
+		end
+	end
+	return stops
+end
+
+-- `Finish` for a thing that a car cannot drive over. `low` is how high the ground stands on it.
+local function FinishSolid(s: Sheet, name: string, store: Instance, smooth: boolean, low: number): Shape
+	local shape = Shapes.Finish(s, name, store, smooth)
+	shape.Stops = Fill(s, shape, low, low + 1.2)
+	return shape
+end
+
 local GRANITE = Pen.Colour(128, 126, 120)
 local SLATE = Pen.Colour(104, 104, 102)
 local GREY_WOOD = Pen.Colour(124, 118, 106)
@@ -308,8 +465,11 @@ local function Cushion(s: Sheet, random: Random, at: Vector3, way: Vector3, size
 	for _, point in ball.Points do
 		local lump = 1 + 0.7 * math.noise(point.X * 1.9 + seed, point.Y * 1.9, point.Z * 1.9)
 		local normal = turned:VectorToWorldSpace((point / size).Unit)
-		Shapes.Point(s, turned:PointToWorldSpace(point * size * lump), normal, 0, 0, 0.55 + 0.4 * math.max(normal.Y, 0))
+		local place = turned:PointToWorldSpace(point * size * lump)
+		s.Picture = place.Z
+		Shapes.Point(s, place, normal, place.X, place.Y, 0.55 + 0.4 * math.max(normal.Y, 0))
 	end
+	s.Picture = 0
 	for index = 1, #ball.Corners, 3 do
 		Shapes.Triangle(s, first + ball.Corners[index] - 1, first + ball.Corners[index + 1] - 1, first + ball.Corners[index + 2] - 1)
 	end
@@ -317,8 +477,8 @@ end
 
 -- Cushions along wood that goes through `knots`, in bunches with gaps, and more on its upper side.
 local function Overgrown(s: Sheet, random: Random, knots: { Knot }, count: number)
-	local colour, moss = s.Colour, s.Moss
-	s.Moss = 1.0
+	local made, moss = s.Made, s.Moss
+	s.Made, s.Moss = Skin.CUSHION, 1.0
 	local bunch = 0
 	for _ = 1, count do
 		bunch = if random:NextNumber() < 0.45 then random:NextNumber() else math.clamp(bunch + 0.1 * (random:NextNumber() - 0.3), 0, 1)
@@ -331,7 +491,7 @@ local function Overgrown(s: Sheet, random: Random, knots: { Knot }, count: numbe
 		local wide = thick * (0.55 + 0.45 * random:NextNumber())
 		Cushion(s, random, from:Lerp(to, place % 1) + side, to - from, Vector3.new(wide, thick * (0.5 + 0.35 * random:NextNumber()), 0.1 + 0.2 * random:NextNumber()))
 	end
-	s.Colour, s.Moss = colour, moss
+	s.Made, s.Moss = made, moss
 end
 
 -- Wood that bends and thins from one end to the other: a trunk, or a bough with its twigs. Broken at both ends. Gives the
@@ -348,6 +508,7 @@ local function Bough(s: Sheet, random: Random, from: Vector3, way: Vector3, thic
 		end
 		local thin = thick * (1 - 0.78 * knot / knots)
 		Shapes.Rod(s, at, to, radius, thin, sides, Skin.CUT, knot > 1 and knot < knots)
+		s.Along += (to - at).Magnitude
 		at, radius = to, thin
 		table.insert(through, { At = to, Thick = thin })
 		if knot <= twigs then
@@ -358,6 +519,7 @@ local function Bough(s: Sheet, random: Random, from: Vector3, way: Vector3, thic
 			Shapes.Rod(s, bend, at + reach + out * reach.Magnitude * 0.12, thin * 0.35, thin * 0.1, 4, nil, true)
 		end
 	end
+	s.Along = 0
 	return through
 end
 
@@ -373,7 +535,7 @@ function Shapes.Make(store: Instance): Set
 		s.Colour, s.Moss = Tone(GRANITE), if index % 3 == 0 then 0.85 else 0.45
 		local size = Vector3.new(0.55 + 0.3 * random:NextNumber(), 0.4 + 0.2 * random:NextNumber(), 0.45 + 0.2 * random:NextNumber())
 		Shapes.Stone(s, CFrame.new(0, size.Y * 0.35, 0), size, Shapes.Cuts(random, 9 + index), 3, 0.2, index * 3.7, 0)
-		boulders[index] = Shapes.Finish(s, `Boulder{index}`, store, true)
+		boulders[index] = FinishSolid(s, `Boulder{index}`, store, true, 0.08)
 	end
 	for index = 1, 3 do
 		-- Beds of rock that lean the same way out of the ground.
@@ -385,7 +547,7 @@ function Shapes.Make(store: Instance): Set
 			local at = Vector3.new((bed - 3.5) * 0.75, 0.15 + 0.75 * math.sin(math.pi * bed / 7) * random:NextNumber(), random:NextNumber() * 1.3 - 0.6)
 			Shapes.Stone(s, CFrame.new(at) * lean * CFrame.Angles(0, random:NextNumber() * 0.7, 0), size, Shapes.Cuts(random, 12), 3, 0.17, bed * 5.1 + index, 0)
 		end
-		outcrops[index] = Shapes.Finish(s, `Outcrop{index}`, store, true)
+		outcrops[index] = FinishSolid(s, `Outcrop{index}`, store, true, 0.1)
 	end
 	for index = 1, 3 do
 		-- Courses of flat stones, a row of upright ones on top, a little gone from the middle one.
@@ -474,15 +636,27 @@ function Shapes.Make(store: Instance): Set
 	local chevronLeft = Plate("ChevronLeft", 1.7, 0.52, 0.62, Skin.CHEVRON, 2, true)
 
 	-- Logs as they lie across Z, sawn at both ends.
-	local function Log(s: Sheet, at: Vector3, way: Vector3, thick: number, moss: number)
-		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.TIMBER, moss
+	local function Draw(s: Sheet, at: Vector3, way: Vector3, thick: number, moss: number, bark: Vector3, sawn: Vector3, old: number)
+		s.Colour, s.Made, s.Moss = bark, Skin.BARK, moss
 		local half = way * 0.5
 		Shapes.Rod(s, at - half, at + half, thick, thick * 0.92, 12)
 		-- The ends again just outside, sawn.
-		s.Colour, s.Made, s.Moss = Tone(SAWN), Skin.CUT, 0
+		s.Colour, s.Made, s.Moss = sawn, Skin.CUT, old
 		local out = way.Unit * 0.002
 		Shapes.Rod(s, at + half + out, at + half + out * 5, thick * 0.92, thick * 0.92, 12)
 		Shapes.Rod(s, at - half - out * 5, at - half - out, thick, thick, 12)
+	end
+	local pieces: { Piece } = {}
+	-- One of an old pile, and the same once more by itself for when the pile falls apart.
+	local function Lie(s: Sheet, name: string, at: Vector3, way: Vector3, thick: number, moss: number)
+		local bark, sawn = Tone(BARK), Tone(SAWN)
+		s.Piece = #pieces + 1
+		Draw(s, at, way, thick, moss, bark, sawn, 0.2)
+		local alone = Shapes.New()
+		alone.Piece = s.Piece
+		Draw(alone, Vector3.zero, way, thick, moss, bark, sawn, 0.2)
+		Pace.Spend(400)
+		table.insert(pieces, { At = at, Way = way, Thick = thick, Shape = Shapes.Finish(alone, `{name}Piece{s.Piece}`, store, false) })
 	end
 	local logs = {}
 	local stack = Shapes.New()
@@ -490,25 +664,30 @@ function Shapes.Make(store: Instance): Set
 		for place = 0, 6 - row do
 			local thick = 0.15 + 0.05 * random:NextNumber()
 			local at = Vector3.new((place - (6 - row) / 2) * 0.37, 0.17 + row * 0.31, 0.25 * (random:NextNumber() - 0.5))
-			Log(stack, at, Vector3.zAxis * 4, thick, if row == 4 then 0.4 else 0.1)
+			stack.Piece += 1
+			local moss = if row == 4 then 0.4 else 0.1
+			local bark = Tone(BARK)
+			Draw(stack, at, Vector3.zAxis * 4, thick, moss, bark, Tone(SAWN), 0)
 		end
 	end
-	logs[1] = Shapes.Finish(stack, "Logs1", store, false)
+	logs[1] = FinishSolid(stack, "Logs1", store, false, 0.08)
 	-- Years ago, and it has slid apart.
 	local slid = Shapes.New()
 	for _, one in { { -0.55, 0, 3.4, 0.02 }, { -0.12, 0, 3.1, -0.05 }, { 0.34, 0, 3.5, 0.06 }, { -0.3, 1, 3.2, 0.1 }, { 0.98, 0, 3.0, 0.34 }, { 1.5, 0, 2.6, -0.5 } } do
 		local thick = 0.17 + 0.05 * random:NextNumber()
-		Log(slid, Vector3.new(one[1], 0.15 + one[2] * 0.31, 0.5 * (random:NextNumber() - 0.5)), Vector3.new(math.sin(one[4]), 0.01, math.cos(one[4])) * one[3], thick, 0.75)
+		Lie(slid, "Logs2", Vector3.new(one[1], 0.15 + one[2] * 0.31, 0.5 * (random:NextNumber() - 0.5)), Vector3.new(math.sin(one[4]), 0.01, math.cos(one[4])) * one[3], thick, 0.75)
 	end
-	logs[2] = Shapes.Finish(slid, "Logs2", store, false)
+	logs[2] = FinishSolid(slid, "Logs2", store, false, 0.08)
+	logs[2].Logs, pieces = pieces, {}
 	local poles = Shapes.New()
 	for index = 1, 15 do
 		local row = if index <= 7 then 0 elseif index <= 12 then 1 else 2
 		local place = if row == 0 then index - 4 elseif row == 1 then index - 10 else index - 14
 		local turn = 0.09 * (random:NextNumber() - 0.5)
-		Log(poles, Vector3.new(place * 0.17, 0.07 + row * 0.13, 0.9 * (random:NextNumber() - 0.5)), Vector3.new(math.sin(turn), 0.004, math.cos(turn)) * (4.4 + random:NextNumber()), 0.05 + 0.03 * random:NextNumber(), 0.3)
+		Lie(poles, "Logs3", Vector3.new(place * 0.17, 0.07 + row * 0.13, 0.9 * (random:NextNumber() - 0.5)), Vector3.new(math.sin(turn), 0.004, math.cos(turn)) * (4.4 + random:NextNumber()), 0.05 + 0.03 * random:NextNumber(), 0.3)
 	end
-	logs[3] = Shapes.Finish(poles, "Logs3", store, false)
+	logs[3] = FinishSolid(poles, "Logs3", store, false, 0.08)
+	logs[3].Logs = pieces
 
 	local limbs, trunks, stumps = {}, {}, {}
 	for index = 1, 4 do
@@ -524,13 +703,13 @@ function Shapes.Make(store: Instance): Set
 	for index = 1, 2 do
 		-- The wind threw it. Dead stubs stand off it all round.
 		local s = Shapes.New()
-		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.TIMBER, 0.35 + 0.2 * index
+		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.BARK, 0.35 + 0.2 * index
 		local long = 5.2 + 1.4 * index
 		local from, way = Vector3.new(-long / 2, 0.16, 0), Vector3.new(long, 0.12, 0)
 		-- Its moss has dice of its own, so that no other shape changes with it.
 		local wood = Bough(s, random, from, way, 0.13 + 0.02 * index, 11, 7, 0)
 		Overgrown(s, Random.new(8800 + index), wood, 5 + 5 * index)
-		s.Colour = Tone(GREY_WOOD) * 0.8
+		s.Colour, s.Made = Tone(GREY_WOOD) * 0.8, Skin.TIMBER
 		for stub = 1, 16 do
 			local t = 0.12 + 0.85 * stub / 16
 			local angle = stub * 2.4
@@ -540,10 +719,31 @@ function Shapes.Make(store: Instance): Set
 		end
 		trunks[index] = Shapes.Finish(s, `Trunk{index}`, store, false)
 		trunks[index].Wood = wood
+		local halves = {}
+		for knot = 3, 6 do
+			local at, thick = wood[knot].At, wood[knot].Thick
+			Pace.Spend(3000)
+			local two = {}
+			for side = 1, 2 do
+				local half = Half(s, at.X, side == 2)
+				-- Fresh wood where it broke, in long splinters.
+				local out = if side == 1 then Vector3.xAxis else -Vector3.xAxis
+				half.Colour, half.Made, half.Moss = SAWN, Skin.TIMBER, 0
+				Shapes.Rod(half, at - out * 0.02, at + out * 0.03, thick, thick * 0.75, 11)
+				for splinter = 1, 9 do
+					local angle = splinter * 2.4 + side
+					local off = Vector3.new(0, math.cos(angle), math.sin(angle)) * thick * (0.25 + 0.55 * (splinter % 3) / 2)
+					Shapes.Rod(half, at + off, at + off * 1.1 + out * (0.08 + 0.05 * ((splinter * 5) % 7) * (0.4 + thick * 4)), thick * 0.26, 0.004, 4, nil, true)
+				end
+				two[side] = Shapes.Finish(half, `Trunk{index}Half{knot}{side}`, store, false)
+			end
+			halves[knot] = two
+		end
+		trunks[index].Halves = halves
 	end
 	for index = 1, 2 do
 		local s = Shapes.New()
-		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.TIMBER, 0.7
+		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.BARK, 0.7
 		local thick, high = 0.2 + 0.05 * index, 0.28 + 0.14 * index
 		Shapes.Rod(s, Vector3.new(0, -0.1, 0), Vector3.new(0.02, high, 0), thick * 1.25, thick, 13)
 		for root = 1, 5 do
@@ -609,7 +809,8 @@ end
 -- What stands on the road's edge once only.
 export type Single = {
 	Slab: Shape, -- a pale flat stone that has cracked in two
-	Taped: Shape, -- a post wrapped in red tape, with more of it hanging to a stick along +Z
+	Taped: Shape, -- a post wrapped in red tape
+	Tape: Shape, -- more of it, from there to a stick along +Z
 	Coil: Shape, -- a roll of old wire against its last posts
 }
 
@@ -625,7 +826,10 @@ function Shapes.Single(store: Instance): Single
 	local lean = Vector3.new(0.09, 1.22, -0.05)
 	taped.Colour, taped.Made, taped.Moss = GREY_WOOD, Skin.TIMBER, 0.2
 	Shapes.Rod(taped, Vector3.new(0, -0.35, 0), lean, 0.055, 0.05, 9)
-	Shapes.Rod(taped, Vector3.new(-0.03, -0.3, 2.6), Vector3.new(0.05, 0.86, 2.66), 0.017, 0.014, 6)
+	local hung = Shapes.New()
+	hung.Colour, hung.Made, hung.Moss = GREY_WOOD, Skin.TIMBER, 0.2
+	Shapes.Rod(hung, Vector3.new(-0.03, -0.3, 2.6), Vector3.new(0.05, 0.86, 2.66), 0.017, 0.014, 6)
+	hung.Made, hung.Moss, hung.Rough = Skin.PAINT, 0, 0.3
 	taped.Made, taped.Moss, taped.Rough = Skin.PAINT, 0, 0.3
 	local tape = Pen.Colour(172, 36, 30)
 	-- Wound on by hand, so no turn lies quite over the last.
@@ -636,13 +840,13 @@ function Shapes.Single(store: Instance): Single
 		taped.Colour = if turn == 3 then WHITE else tape
 		Shapes.Rod(taped, at, at + askew, 0.063 + 0.003 * (turn % 2), 0.062, 9, nil, true)
 	end
-	local function Ribbon(places: { Vector3 }, wide: number)
+	local function Ribbon(s: Sheet, places: { Vector3 }, wide: number)
 		for index = 2, #places do
 			local a, b = places[index - 1], places[index]
 			local twist = Vector3.new(0.02 * math.sin(index * 1.9), wide, 0.02 * math.cos(index * 1.3))
-			taped.Colour = if index % 3 == 0 then WHITE else tape
-			Quad(taped, a, b, b + twist, a + twist)
-			Quad(taped, b, a, a + twist, b + twist)
+			s.Colour = if index % 3 == 0 then WHITE else tape
+			Quad(s, a, b, b + twist, a + twist)
+			Quad(s, b, a, a + twist, b + twist)
 		end
 	end
 	local line = {}
@@ -650,9 +854,9 @@ function Shapes.Single(store: Instance): Single
 		local t = step / 9
 		table.insert(line, Vector3.new(0.06 * math.sin(t * 7), 0.98 - 0.2 * t - 1.5 * t * (1 - t), 0.05 + 2.58 * t))
 	end
-	Ribbon(line, 0.055)
+	Ribbon(hung, line, 0.055)
 	-- The torn end, which the wind has laid over the grass.
-	Ribbon({ Vector3.new(0.09, 1.0, -0.08), Vector3.new(0.16, 0.86, -0.3), Vector3.new(0.12, 0.62, -0.46), Vector3.new(0.2, 0.4, -0.62), Vector3.new(0.18, 0.3, -0.86) }, 0.06)
+	Ribbon(taped, { Vector3.new(0.09, 1.0, -0.08), Vector3.new(0.16, 0.86, -0.3), Vector3.new(0.12, 0.62, -0.46), Vector3.new(0.2, 0.4, -0.62), Vector3.new(0.18, 0.3, -0.86) }, 0.06)
 
 	local coil = Shapes.New()
 	coil.Colour, coil.Made, coil.Moss = GREY_WOOD * 0.9, Skin.TIMBER, 0.3
@@ -669,9 +873,10 @@ function Shapes.Single(store: Instance): Single
 		end
 	end
 	return {
-		Slab = Shapes.Finish(slab, "Slab", store, true),
+		Slab = FinishSolid(slab, "Slab", store, true, 0.1),
 		Taped = Shapes.Finish(taped, "Taped", store, false),
-		Coil = Shapes.Finish(coil, "Coil", store, false),
+		Tape = Shapes.Finish(hung, "Tape", store, false),
+		Coil = FinishSolid(coil, "Coil", store, false, 0.12),
 	}
 end
 

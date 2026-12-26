@@ -176,18 +176,170 @@ for _, kmh in { 60, 100, 140 } do
 end
 )luau";
 
-	// Runs a script beside the demo's libraries and hands out the numbers that it leaves on the workspace.
+	// The whole drive with one tree in its way: at 35 km/h, at 90 and, once R has put it up again, at 35.
+	constexpr const char *TREE = R"luau(local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Load = require :: any
+local drives = ReplicatedStorage:WaitForChild("RallyDrive", 30)
+local Driving, Vehicle = Load(drives:WaitForChild("Driving", 30)), Load(drives:WaitForChild("Vehicle", 30))
+
+-- A client's script may write only on what is its own.
+local numbers = Instance.new("Folder")
+numbers.Name = "Numbers"
+numbers.Parent = workspace
+
+local AHEAD = 12
+
+for _, rate in { 30, 60, 240 } do
+	local folder = Instance.new("Folder")
+	folder.Parent = workspace
+	local drive = Driving.new(folder, { Mode = "player" })
+	local car = drive.Car
+	local broke, mended, told = 0, 0, 0
+	local tree = {
+		Breaks = 50 / 3.6,
+		Costs = 4.5,
+		Sound = "Tree",
+		Size = 0.5,
+		Down = false,
+		Break = function()
+			broke += 1
+		end,
+		Mend = function()
+			mended += 1
+		end,
+	}
+	local at = car:Frame():PointToWorldSpace(Vector3.new(0, 0, -AHEAD))
+	car:AddColliders({ { X = at.X, Z = at.Z, Radius = 0.15, Thing = tree } })
+
+	-- From the start line at a speed and off the pedals. Leaves the speed, how far the tree is ahead of the car's middle,
+	-- and whether it is down.
+	local function Drive(name: string, kmh: number, seconds: number)
+		drive:Reset()
+		drive:Step(1 / rate)
+		car.Velocity = car.Turn.LookVector * (kmh / 3.6)
+		for _, wheel in car.Wheels do
+			wheel.Turning = kmh / 3.6 / Vehicle.WheelRadius
+		end
+		car.Box.Gear = if kmh > 45 then 2 else 1
+		for _ = 1, seconds * rate do
+			drive:Step(1 / rate)
+			told += #drive.State.Broke
+		end
+		local ahead = -car:Frame():PointToObjectSpace(Vector3.new(at.X, car.Position.Y, at.Z)).Z
+		numbers:SetAttribute(`{name}{rate}`, Vector3.new(car.Speed * 3.6, ahead, if tree.Down then 1 else 0))
+	end
+
+	Drive("Slow", 35, 3)
+	Drive("Fast", 90, 1)
+	numbers:SetAttribute(`Calls{rate}`, Vector3.new(broke, told, mended))
+	Drive("Again", 35, 3)
+	numbers:SetAttribute(`Mended{rate}`, mended)
+	numbers:SetAttribute(`Faults{rate}`, folder:GetAttribute("Faults") or 0)
+end
+)luau";
+
+	// What is on the lanes from one end of the road to the other, with the verge and the wood beside it. It
+	// takes many ticks.
+	constexpr const char *LANES = R"luau(local Ground = require(script.RallyTrack.Ground)
+local Path = require(script.RallyTrack.Path)
+local Terrain = require(script.RallyDrive.Terrain)
+local Trees = require(script.RallyTrees.Trees)
+local Verge = require(script.RallyVerge.Verge)
+
+local APART = 20
+
+-- The middles of the lanes, as the car's tyres feel them. `edge` is where the drawn tar ends.
+local points, tar, off, edge = 0, 0, 0, math.huge
+for along = 0, Path.Length - 1, APART do
+	for lane = 1, Path.LanesEachWay do
+		for _, side in { -1, 1 } do
+			local place = Path.Point(along, side * (lane - 0.5) * Path.LaneWidth)
+			local height, _, ground = Terrain(place.X, place.Z)
+			points += 1
+			tar += if ground == "Asphalt" then 1 else 0
+			off = math.max(off, math.abs(height - place.Y))
+			edge = math.min(edge, Ground.TarEdge(along, side))
+		end
+	end
+end
+workspace:SetAttribute("Road", Vector3.new(Path.LanesEachWay, Path.LaneWidth, Path.Length))
+workspace:SetAttribute("Points", Vector3.new(points, tar, off))
+workspace:SetAttribute("Edge", edge)
+
+local folder = Instance.new("Folder")
+folder.Parent = workspace
+
+-- Leaves how many there are, and of the one that comes nearest to the middle of the road how near, and where along it.
+local count, least, where = 0, math.huge, 0
+local function Meet(at: Vector3, reach: (right: Vector3) -> number)
+	local along, aside = Path.Nearest(at.X, at.Z)
+	local gap = math.abs(aside) - reach(Path.Frame(along).RightVector)
+	count += 1
+	if gap < least then
+		least, where = gap, along
+	end
+end
+local function Tell(name: string)
+	workspace:SetAttribute(name, Vector3.new(count, least, where))
+	count, least, where = 0, math.huge, 0
+end
+
+for name, library in { Verge = Verge :: any, Trees = Trees :: any } do
+	library.Build(folder)
+	for _, collider in library.Colliders() do
+		Meet(Vector3.new(collider.X, 0, collider.Z), function()
+			return collider.Radius
+		end)
+	end
+	Tell(name)
+end
+
+-- Signs, posts and whatever else can be seen but has no collider.
+for _, one in folder:GetDescendants() do
+	if one:IsA("BasePart") then
+		local part = one :: BasePart
+		Meet(part.Position, function(right: Vector3)
+			-- The wires of a stretch of fence are one mesh along the bent road, in a box that is not turned with it and
+			-- so lies over the lanes. Their middle counts.
+			if part.Name == "Wires" then
+				return 0
+			end
+			local frame, half = part.CFrame, part.Size / 2
+			return math.abs(frame.RightVector:Dot(right)) * half.X
+				+ math.abs(frame.UpVector:Dot(right)) * half.Y
+				+ math.abs(frame.LookVector:Dot(right)) * half.Z
+		end)
+	end
+end
+Tell("Parts")
+)luau";
+
+	// Hands the demo's libraries to the client's half of a bench.
+	constexpr const char *SHARE = R"luau(for _, library in script:GetChildren() do
+	library.Parent = game:GetService("ReplicatedStorage")
+end
+)luau";
+
+	// Runs a script beside the demo's libraries and hands out the numbers that it leaves on the workspace,
+	// or in a folder "Numbers" there.
 	struct Bench {
 		Folder Place;
 		engine::ecs::Store World{"rally.bench"};
 		engine::ecs::Scheduler Systems;
 
-		Bench(const std::string &name, const char *source) : Place(name) {
+		// `client` runs after `source`, as a player's screen, which has a camera.
+		Bench(const std::string &name, const char *source, const char *client = nullptr) : Place(name) {
 			// Named as the demo is, for a scene finds its libraries by its own name.
 			const std::filesystem::path scene = Place.Path / "Rally.luau";
 			std::ofstream(scene) << source;
+			if (client != nullptr) {
+				const std::filesystem::path half = Place.Path / "client" / "DemoCameras";
+				std::filesystem::create_directories(half);
+				std::ofstream(half / "Rally.client.luau") << client;
+			}
 			engine::script::RuntimeLimits limits;
-			limits.Role = engine::script::HostRole::OfServer();
+			limits.Role =
+				client != nullptr ? engine::script::HostRole::OfBoth() : engine::script::HostRole::OfServer();
 			std::string error;
 			const bool loaded =
 				engine::examples::LoadScene(World, Systems, scene.string(), error, nullptr, &limits);
@@ -195,12 +347,29 @@ end
 			REQUIRE(loaded);
 		}
 
+		// For a script that takes many ticks: goes on until it has left this number, or for too long.
+		void Until(const std::string &name) {
+			engine::ecs::AttributeValue value;
+			for (int tick = 0; tick < 3000; ++tick) {
+				if (engine::ecs::GetAttribute(
+						World, engine::scene::WorkspaceOf(World), engine::core::Name(name), value
+					))
+					return;
+				Systems.Tick(World, 1.0f / 60.0f);
+			}
+		}
+
 		engine::ecs::AttributeValue Of(const std::string &name) {
 			engine::ecs::AttributeValue value;
 			INFO(name);
+			const Entity place = engine::scene::WorkspaceOf(World);
+			const Entity numbers = World.FindFirstChild(place, "Numbers");
 			REQUIRE(
 				engine::ecs::GetAttribute(
-					World, engine::scene::WorkspaceOf(World), engine::core::Name(name), value
+					World,
+					numbers == engine::ecs::NULL_ENTITY ? place : numbers,
+					engine::core::Name(name),
+					value
 				)
 			);
 			return value;
@@ -397,5 +566,70 @@ TEST_CASE("the rally car drifts while the button is held and only then", "[examp
 		const Vector3 after = bench.Of("After" + speed).Vector3;
 		CHECK(after.X < 10.0f);
 		CHECK(after.Y < 5.0f);
+	}
+}
+
+TEST_CASE(
+	"a tree stops the slow rally car, breaks under the fast one and stands again after R", "[examples][rally]"
+) {
+	const RallyAssets assets;
+	Bench bench("atomic-engine-rally-tree", SHARE, TREE);
+	for (const std::string rate : {"30", "60", "240"}) {
+		INFO(rate);
+		// Its nose is two metres ahead of its middle.
+		for (const std::string name : {"Slow", "Again"}) {
+			INFO(name);
+			const Vector3 slow = bench.Of(name + rate).Vector3;
+			CHECK(slow.X < 5.0f);
+			CHECK(slow.Y > 2.0f);
+			CHECK(slow.Y < 6.0f);
+			CHECK(slow.Z == 0.0f);
+		}
+
+		const Vector3 fast = bench.Of("Fast" + rate).Vector3;
+		CHECK(fast.X > 60.0f);
+		CHECK(fast.X < 85.0f);
+		CHECK(std::abs(fast.X - bench.Of("Fast240").Vector3.X) < 1.0f);
+		CHECK(fast.Y < -2.0f);
+		CHECK(fast.Z == 1.0f);
+
+		// Told once, to its owner and to the parts of the car, and put up once.
+		const Vector3 calls = bench.Of("Calls" + rate).Vector3;
+		CHECK(calls.X == 1.0f);
+		CHECK(calls.Y == 1.0f);
+		CHECK(calls.Z == 0.0f);
+		CHECK(bench.Of("Mended" + rate).Double == 1.0);
+		CHECK(bench.Of("Faults" + rate).Double == 0.0);
+	}
+}
+
+TEST_CASE(
+	"the rally road has two free lanes of tar each way and nothing in the middle", "[slow][examples][rally]"
+) {
+	const RallyAssets assets;
+	Bench bench("atomic-engine-rally-lanes", LANES);
+	bench.Until("Parts");
+
+	const Vector3 road = bench.Of("Road").Vector3;
+	CHECK(road.X == 2.0f);
+	CHECK(road.Y > 3.0f);
+	CHECK(road.Y < 4.0f);
+	const float lanes = road.X * road.Y;
+
+	// Four lanes every 20 metres.
+	const Vector3 points = bench.Of("Points").Vector3;
+	CHECK(points.X >= std::floor(road.Z / 20.0f) * 4.0f);
+	CHECK(points.Y == points.X);
+	CHECK(points.Z < 0.01f);
+	// Frost has bitten pieces out of the edge of the tar. They reach into the outer lane, never under a car
+	// in its middle.
+	CHECK(bench.Of("Edge").Double > lanes - 0.5f * road.Y + 0.9f);
+
+	// Nothing else may be on the lanes: no trunk, no fallen branch, no post.
+	for (const std::string name : {"Verge", "Trees", "Parts"}) {
+		const Vector3 met = bench.Of(name).Vector3;
+		INFO(name << ": the nearest of " << met.X << " at " << met.Z << " metres along the road");
+		CHECK(met.X > 1000.0f);
+		CHECK(met.Y > lanes);
 	}
 }

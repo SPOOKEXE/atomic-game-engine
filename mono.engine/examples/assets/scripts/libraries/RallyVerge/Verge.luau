@@ -3,6 +3,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Breaks = require(script.Parent.Breaks)
 local Pace = require(script.Parent.Parent.RallyShared.Pace)
 local Pen = require(script.Parent.Pen)
 local Plants = require(script.Parent.Plants)
@@ -10,6 +11,7 @@ local Skin = require(script.Parent.Skin)
 local Strew = require(script.Parent.Strew)
 local Things = require(script.Parent.Things)
 local Tread = require(script.Parent.Tread)
+local Trees = require(script.Parent.Parent.RallyTrees.Trees)
 local Types = require(script.Parent.Parent.RallyShared.Types)
 
 local Verge = {}
@@ -66,13 +68,16 @@ function Verge.Build(parent: Instance)
 	end
 	Pen.Settle()
 	tread = Tread.new(folder, fields)
+	-- The trees are built before.
+	Breaks.Stand(Trees.Colliders() :: any)
+	Breaks.Stand(Things.Colliders())
 end
 
--- One tick with the car where it is now: grass gives way to it, its wheels leave ruts, wires fall with their posts.
-function Verge.Step(state: Types.CarState, _seconds: number)
+-- One tick with the car where it is now: grass gives way to it, its wheels leave ruts, what it broke flies and falls.
+function Verge.Step(state: Types.CarState, seconds: number)
 	if tread ~= nil then
 		tread:Step(state)
-		Things.Step(state.Frame)
+		Things.Step(state.Frame, state.Velocity, seconds)
 	end
 end
 

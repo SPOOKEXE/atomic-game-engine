@@ -41,7 +41,13 @@ local COVERED_FRAMES = 4 -- drawn before a new view or place is shown; the upsca
 local TOUR_FRAMES = 48 -- the upscaler needs some thirty frames of one view to draw it sharp
 local STUCK = 4 -- seconds on its roof or caught before the car is set back on the road
 local EXTRA_LOCK, MOST_LOCK = math.rad(10), math.rad(37)
+local MENDS = 8 -- broken things put up again in a tick, the nearest first, most of them behind the black picture
 local FARTHEST = 60 -- metres from the road's middle; past the first rows of the wood the trunks stop nothing
+
+type Lying = { Thing: Vehicle.Thing, At: Vector3 }
+
+-- What a state says broke in all the ticks in which nothing did.
+local NOTHING = table.freeze({} :: { { Sound: string, Size: number, At: Vector3 } })
 
 export type Driving = typeof(setmetatable(
 	{} :: {
@@ -49,6 +55,8 @@ export type Driving = typeof(setmetatable(
 		Car: Vehicle.Vehicle,
 		Sprung: Sprung.Sprung,
 		Posts: Posts.Posts,
+		Lying: { Lying }, -- what the car broke, until it is put back
+		Mending: { Lying }, -- and what is to be put up again, the next one last
 		Cameras: Cameras.Cameras,
 		Controls: Controls.Controls,
 		Pilot: Pilot.Pilot?,
@@ -102,6 +110,7 @@ local function NewState(view: string): Types.CarState
 		View = view,
 		Seconds = 0,
 		Struck = 0,
+		Broke = NOTHING,
 		Resets = 0,
 	}
 end
@@ -165,6 +174,8 @@ function Driving.new(parent: Instance, options: Options?): Driving
 		Car = car,
 		Sprung = Sprung.new(),
 		Posts = posts,
+		Lying = {},
+		Mending = {},
 		Cameras = Cameras.new(posts.Boards, car),
 		Controls = Controls.new(function()
 			self:Reset()
@@ -209,12 +220,62 @@ local function Hide(self: Driving, ticks: number)
 	end
 end
 
+-- Calls what another library gave a thing. One that fails is named, and the drive goes on.
+local function Tell(self: Driving, what: string, call: (...any) -> (), ...: any)
+	local fine, why = pcall(call, ...)
+	if not fine then
+		self:Fault(`{what} failed: {why}`)
+	end
+end
+
+-- Tells the things that the car broke in this tick, and lets the car feel it.
+local function Break(self: Driving)
+	local broke = self.Car.Broke
+	self.State.Broke = NOTHING
+	if #broke == 0 then
+		return
+	end
+	local told = {}
+	local lost, side = 0, 0
+	for _, broken in broke do
+		local thing, hit = broken.Thing, broken.Hit
+		table.insert(told, { Sound = thing.Sound, Size = thing.Size, At = hit.At })
+		table.insert(self.Lying, { Thing = thing, At = hit.At })
+		if broken.Lost >= lost then
+			side = broken.Side
+		end
+		lost += broken.Lost
+		Tell(self, `a {thing.Sound} that breaks`, thing.Break, hit)
+	end
+	self.State.Broke = told
+	self.Sprung:Knock(lost, side)
+	self.Cameras:Knock(lost, side)
+end
+
+-- Puts up some of what lay when the car was put back.
+local function Mend(self: Driving)
+	for _ = 1, MENDS do
+		local lying = table.remove(self.Mending)
+		if lying == nil then
+			return
+		end
+		lying.Thing.Down = false
+		Tell(self, `a {lying.Thing.Sound} that is mended`, lying.Thing.Mend)
+	end
+end
+
 -- Puts the car on the road at a place, at rest. The engine blends a jump over one tick, so a black picture hides it.
 local function PutAt(self: Driving, along: number)
 	self.Car:Place(Path.Frame(along, Path.LaneWidth / 2))
 	self.Sprung:Rest()
 	self.Posts:Rise()
-	self.State.Struck = 0
+	table.move(self.Lying, 1, #self.Lying, #self.Mending + 1, self.Mending)
+	table.clear(self.Lying)
+	local here = self.Car.Position
+	table.sort(self.Mending, function(one: Lying, other: Lying)
+		return (one.At - here).Magnitude > (other.At - here).Magnitude
+	end)
+	self.State.Struck, self.State.Broke = 0, NOTHING
 	self.State.Resets += 1
 	self.Trouble = 0
 	Hide(self, 2)
@@ -273,6 +334,8 @@ function Driving.Step(self: Driving, seconds: number)
 	local motion = { Speed = car.Speed, Drift = car.Drift, Yaw = -car.Turn:VectorToObjectSpace(car.Spin).Y }
 	car:Step(self.Controls:Step(seconds, motion, pad), seconds)
 	state.Seconds += seconds
+	Break(self)
+	Mend(self)
 	local lost, side = self.Posts:Step(car, self.Sprung.Stand, seconds)
 	state.Struck = lost
 	if lost > 0 then
@@ -287,6 +350,9 @@ function Driving.Step(self: Driving, seconds: number)
 			slide += wheel.Slip / 2
 			rubs = math.max(rubs, math.abs(wheel.Turning * Vehicle.WheelRadius - car.Speed))
 		end
+	end
+	for _, broken in car.Broke do
+		lost += broken.Lost
 	end
 	self.Controls:Feel(slide * math.clamp(rubs / 10, 0, 1), lost, seconds)
 	state.Pad = self.Controls.OnPad

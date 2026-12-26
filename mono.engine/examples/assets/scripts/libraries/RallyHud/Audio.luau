@@ -36,11 +36,34 @@ local STRIKE_SECONDS = 0.06
 local SIGN_STRUCK = 1
 local HUSH_SECONDS = 0.1
 
+-- What breaks: one sound of a kind at a time this far apart.
+local BREAK_SECONDS = 0.08
+-- A tree from this size on falls as a thick one. How long the two take to lie is measured on the trees' own falls, and
+-- the script puts the thud of each file there. So a fall is played as it is, and never faster or slower.
+local LARGE_FROM = 0.32
+local SMALL_LANDS, LARGE_LANDS = 1.12, 1.47
+-- Metres from the car at which a fall is half as loud: the car drives on while the tree comes down behind it.
+local FALL_HALF = 35
+
 -- Metres a second that a tyre turns ahead of the road: from here on it is heard, and from here on it hisses all it can.
 local SPINS_FROM, SPINS_FULL = 1.5, 8
 
 type Voice = { Sound: Sound, Near: number, Volume: number, Given: number }
 type Single = { Sound: Sound, Seconds: number, Left: number, Hushed: boolean }
+
+-- Things of one kind that break: the sound outside, the same inside, and how loud it is there. What broke and has not been
+-- heard yet waits here: the sum of the squares of the sizes, and the largest with its place.
+type Break = {
+	Out: { Single },
+	In: { Single },
+	OutVolume: number,
+	InVolume: number,
+	Power: number,
+	Largest: number,
+	At: Vector3,
+	Since: number,
+}
+type Fall = { Single: Single, At: Vector3, Volume: number }
 
 local function Ease(now: number, wanted: number, dt: number, seconds: number): number
 	return now + (wanted - now) * (1 - math.exp(-dt / seconds))
@@ -64,6 +87,10 @@ export type Audio = typeof(setmetatable(
 		Wipers: { Single },
 		Signs: { Single },
 		Posts: { Single },
+		Breaks: { [string]: Break }, -- by what `state.Broke` calls them
+		SmallFalls: { [string]: { Single } }, -- by place
+		LargeFalls: { [string]: { Single } },
+		Falls: { Fall }, -- the trees on their way down
 		Singles: { Single },
 		Random: Random,
 		WiperAngle: ((seconds: number) -> number)?,
@@ -119,6 +146,25 @@ function Audio.new(parent: Instance): Audio
 		return set
 	end
 
+	local function NewBreak(
+		outVolume: number,
+		inVolume: number,
+		seconds: number,
+		out: { string },
+		inside: { string }
+	): Break
+		return {
+			Out = NewSingles(seconds, table.unpack(out)),
+			In = NewSingles(seconds, table.unpack(inside)),
+			OutVolume = outVolume,
+			InVolume = inVolume,
+			Power = 0,
+			Largest = 0,
+			At = Vector3.zero,
+			Since = BREAK_SECONDS,
+		}
+	end
+
 	local engine: { [string]: { Voice } } = {}
 	for _, place in { "in", "out" } do
 		for _, load in { "load", "coast" } do
@@ -155,6 +201,46 @@ function Audio.new(parent: Instance): Audio
 		Wipers = NewSingles(0.62, "wiper", "wiper"),
 		Signs = NewSingles(0.6, "sign-1", "sign-2", "sign-1"),
 		Posts = NewSingles(0.26, "post", "post", "post", "post"),
+		Breaks = {
+			Tree = NewBreak(
+				0.95,
+				0.8,
+				0.8,
+				{ "tree-out-1", "tree-out-2", "tree-out-1" },
+				{ "tree-in-1", "tree-in-2", "tree-in-1" }
+			),
+			Wood = NewBreak(
+				0.8,
+				0.5,
+				0.75,
+				{ "wood-out-1", "wood-out-2", "wood-out-1", "wood-out-2" },
+				{ "wood-in-1", "wood-in-2", "wood-in-1", "wood-in-2" }
+			),
+			Metal = NewBreak(
+				0.7,
+				0.45,
+				0.95,
+				{ "metal-out-1", "metal-out-2", "metal-out-1" },
+				{ "metal-in-1", "metal-in-2", "metal-in-1" }
+			),
+			Stone = NewBreak(
+				0.85,
+				0.45,
+				0.3,
+				{ "stone-out-1", "stone-out-2", "stone-out-1", "stone-out-2" },
+				{ "stone-in-1", "stone-in-2", "stone-in-1", "stone-in-2" }
+			),
+			Wire = NewBreak(0.55, 0.32, 0.8, { "wire-out", "wire-out" }, { "wire-in", "wire-in" }),
+		},
+		SmallFalls = {
+			Out = NewSingles(SMALL_LANDS + 0.85, "fall-out-1", "fall-out-1", "fall-out-1"),
+			In = NewSingles(SMALL_LANDS + 0.85, "fall-in-1", "fall-in-1", "fall-in-1"),
+		},
+		LargeFalls = {
+			Out = NewSingles(LARGE_LANDS + 0.85, "fall-out-2", "fall-out-2"),
+			In = NewSingles(LARGE_LANDS + 0.85, "fall-in-2", "fall-in-2"),
+		},
+		Falls = {},
 		Singles = singles,
 		Random = Random.new(4207),
 		WiperAngle = wiperAngle,
@@ -174,8 +260,8 @@ function Audio.new(parent: Instance): Audio
 end
 
 -- Plays the one of a set that has rung out the longest. While all of them still ring there is no more: to start one over
--- would cut it, and a cut is a click.
-function Audio.Hit(_self: Audio, set: { Single }, volume: number, speed: number)
+-- would cut it, and a cut is a click. Gives the one that plays.
+function Audio.Hit(_self: Audio, set: { Single }, volume: number, speed: number): Single?
 	local single = set[1]
 	for _, other in set do
 		if other.Left < single.Left then
@@ -183,7 +269,7 @@ function Audio.Hit(_self: Audio, set: { Single }, volume: number, speed: number)
 		end
 	end
 	if single.Left > 0 then
-		return
+		return nil
 	end
 	-- Behind the others the next time, when all are quiet.
 	table.remove(set, table.find(set, single))
@@ -194,6 +280,7 @@ function Audio.Hit(_self: Audio, set: { Single }, volume: number, speed: number)
 	-- A little of the silent tail goes by before the volume does, whatever the frame's length.
 	single.Left = (single.Seconds + 0.1) / speed
 	single.Hushed = false
+	return single
 end
 
 -- Lets what still rings of a set die away at once, but not in one step.
@@ -374,6 +461,69 @@ function Audio.StepStrike(self: Audio, state: Types.CarState, dt: number)
 	self.Struck, self.SinceStrike = 0, 0
 end
 
+-- A tree of this size starts to come down.
+function Audio.Fell(self: Audio, size: number, at: Vector3, volume: number, place: string)
+	local falls = if size >= LARGE_FROM then self.LargeFalls else self.SmallFalls
+	local single = self:Hit(falls[place], volume, 1)
+	if single ~= nil then
+		table.insert(self.Falls, { Single = single, At = at, Volume = volume })
+	end
+end
+
+-- What broke in this tick. All of one kind make one sound that is louder and deeper the more it is, and what comes too
+-- soon after another waits and joins the next.
+function Audio.StepBreak(self: Audio, state: Types.CarState, dt: number)
+	for _, broken in state.Broke do
+		local kind = self.Breaks[broken.Sound]
+		if kind ~= nil then
+			local size = math.clamp(broken.Size, 0, 1)
+			-- Even the smallest thing is heard to break.
+			kind.Power += math.max(size, 0.1) ^ 2
+			if size >= kind.Largest then
+				kind.Largest, kind.At = size, broken.At
+			end
+		end
+	end
+
+	-- The car leaves a falling tree behind. Before the new ones, which may take the voice of one that is down.
+	for index = #self.Falls, 1, -1 do
+		local fall = self.Falls[index]
+		if fall.Single.Left <= 0 or fall.Single.Hushed then
+			table.remove(self.Falls, index)
+		else
+			local away = (state.Frame.Position - fall.At).Magnitude
+			fall.Single.Sound.Volume = fall.Volume / (1 + away / FALL_HALF)
+		end
+	end
+
+	local random = self.Random
+	local place = if self.Cabin > 0.6 then "In" else "Out"
+	local fast = math.clamp(math.abs(state.Speed) / 25, 0, 1)
+	-- Several kinds at once share one sound's strength.
+	local kinds = 0
+	for _, kind in self.Breaks do
+		kind.Since += dt
+		kinds += if kind.Power > 0 then 1 else 0
+	end
+	local share = 1 / math.max(kinds, 1) ^ 0.5
+	for name, kind in self.Breaks do
+		if kind.Power > 0 and kind.Since >= BREAK_SECONDS - dt / 2 then
+			local size = math.min(math.sqrt(kind.Power), 1)
+			local loud = (0.5 + 0.5 * size) * (0.65 + 0.35 * fast) * share
+			local volume = loud * (if place == "In" then kind.InVolume else kind.OutVolume)
+			self:Hit(
+				if place == "In" then kind.In else kind.Out,
+				volume,
+				random:NextNumber(0.95, 1.05) * (1.14 - 0.24 * size)
+			)
+			if name == "Tree" then
+				self:Fell(kind.Largest, kind.At, (0.65 + 0.25 * size) * share, place)
+			end
+			kind.Power, kind.Largest, kind.Since = 0, 0, 0
+		end
+	end
+end
+
 -- A stroke begins where the blade turns back.
 function Audio.StepWiper(self: Audio, state: Types.CarState)
 	local angle = self.WiperAngle
@@ -397,6 +547,14 @@ function Audio.Step(self: Audio, state: Types.CarState, dt: number)
 		self.Pressed, self.Boost, self.Crackle, self.Load, self.Struck = 0, 0, 0, 0, 0
 		Hush(self.Signs)
 		Hush(self.Posts)
+		for _, kind in self.Breaks do
+			kind.Power, kind.Largest = 0, 0
+			Hush(kind.Out)
+			Hush(kind.In)
+		end
+		for _, set in { self.SmallFalls.Out, self.SmallFalls.In, self.LargeFalls.Out, self.LargeFalls.In } do
+			Hush(set)
+		end
 		self.Rpm = state.Rpm
 	end
 	local inside = if state.View == "Cockpit" then 1 elseif state.View == "Bonnet" then 0.35 else 0
@@ -408,6 +566,7 @@ function Audio.Step(self: Audio, state: Types.CarState, dt: number)
 	self:StepRoad(state, dt)
 	self:StepWiper(state)
 	self:StepStrike(state, dt)
+	self:StepBreak(state, dt)
 
 	for _, single in self.Singles do
 		if single.Left > 0 then

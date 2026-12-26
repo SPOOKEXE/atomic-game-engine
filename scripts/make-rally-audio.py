@@ -345,6 +345,172 @@ def struck_post(rng):
     return knock + 0.4 * crack * (swell(t, 0.0008, 0.009) + 0.35 * (t > 0.021) * swell(np.maximum(t - 0.021, 0), 0.001, 0.012))
 
 
+def snap(t, at, grain, pitch, decay):
+    """One break in wood at `at`: a splinter of noise and the short knock of the stem it runs through."""
+    since = np.maximum(t - at, 0)
+    knock = sum(
+        gain * np.sin(2 * np.pi * pitch * ratio * since) * swell(since, 0.0006, decay * 2.2 / ratio**0.7)
+        for ratio, gain in ((1.0, 0.8), (2.3, 0.55), (4.1, 0.3))
+    )
+    return (t >= at) * (knock + 1.1 * grain * swell(since, 0.0004, decay))
+
+
+def tree_hit(rng, pitch, stem):
+    """The car's nose against a stem: a hard dull blow in the body, and the stem giving way in a few cracks."""
+    low, t = burst(rng, 0.8, lambda f: highpass(f, 45, 2) * lowpass(f, 330, 1.5))
+    grain, _ = burst(rng, 0.8, lambda f: highpass(f, 600, 1) * lowpass(f, 5200, 1.5))
+    blow = np.sin(2 * np.pi * (pitch * t + 1.9 * (1 - np.exp(-t / 0.016)))) * swell(t, 0.0015, 0.1)
+    shell = sum(
+        gain * np.sin(2 * np.pi * pitch * ratio * t + rng.uniform(0, 6)) * swell(t, 0.0015, decay)
+        for ratio, gain, decay in ((2.4, 0.42, 0.05), (3.9, 0.25, 0.034), (6.3, 0.13, 0.02))
+    )
+    out = 1.25 * blow + shell + 0.55 * low * swell(t, 0.002, 0.06)
+    out += 0.75 * snap(t, 0.011, grain, stem, 0.012)
+    at, level = 0.04, 0.8
+    while at < 0.36:
+        out += level * snap(t, at, grain, stem * rng.uniform(0.85, 1.5), rng.uniform(0.004, 0.01))
+        at += rng.uniform(0.018, 0.075)
+        level *= rng.uniform(0.7, 0.95)
+    return out
+
+
+def tree_fall(rng, lands, pitch, ground_pitch, weight):
+    """A tree on its way down: the last fibres creak, the crown rushes ever faster through the air, and `lands` seconds
+    in it is on the ground with a thud of `weight`."""
+    seconds = lands + 0.85
+    air, t = burst(rng, seconds, lambda f: highpass(f, 480, 1) * lowpass(f, 4200, 1) * peak_at(f, 1500, 0.8, 0.5))
+    ground, _ = burst(rng, seconds, lambda f: highpass(f, 38, 2) * lowpass(f, 190, 1.5))
+    grain, _ = burst(rng, seconds, lambda f: highpass(f, 600, 1) * lowpass(f, 4600, 1.5))
+    length = len(t)
+    part = np.minimum(t / lands, 1)
+    after = np.maximum(t - lands, 0)
+
+    # Wood that creaks sticks and slips, some dozens of times a second, and every slip knocks on the stem.
+    creak = np.zeros(length)
+    at = 0.05
+    while at < 0.72 * lands:
+        groan = 0.5 - 0.5 * np.cos(2 * np.pi * (0.15 + 2.6 * at / lands))
+        since = np.arange(int(0.05 * RATE)) / RATE
+        knock = sum(
+            gain * np.sin(2 * np.pi * pitch * ratio * since) * swell(since, 0.0005, 0.011 / ratio**0.6)
+            for ratio, gain in ((1.0, 1.0), (2.17, 0.7), (3.9, 0.45), (6.8, 0.2))
+        )
+        piece = knock[: length - int(at * RATE)] * groan**1.5 * rng.uniform(0.6, 1)
+        creak[int(at * RATE) : int(at * RATE) + len(piece)] += piece
+        at += rng.uniform(0.88, 1.12) / (34 + 26 * groan + 24 * at / lands)
+    cracks = sum(
+        rng.uniform(0.5, 1) * snap(t, rng.uniform(0.04, 0.55) * lands, grain, 1.6 * pitch, 0.006) for _ in range(5)
+    )
+
+    rush = (part**2.2) * np.exp(-after / 0.17) * np.clip(sway(rng, length, 11, 0.2), 0.4, 1.8)
+    leaves = hits(rng, length, 420, 1400, 6000, 0.0006, 0.0025, 0.6)
+    thud = np.sin(2 * np.pi * (ground_pitch * after + 1.7 * (1 - np.exp(-after / 0.02)))) * swell(after, 0.004, 0.15)
+    late = np.maximum(after - 0.19, 0)
+    again = np.sin(2 * np.pi * 1.2 * ground_pitch * late) * swell(late, 0.005, 0.09)
+    down = weight * (after > 0) * (1.05 * thud + 0.5 * ground * swell(after, 0.004, 0.13) + 0.45 * again)
+    twigs = sum(
+        rng.uniform(0.08, 0.2) * snap(t, lands + rng.uniform(0, 0.3), grain, 2.4 * pitch, 0.005) for _ in range(9)
+    )
+    return 0.5 * creak + 0.35 * cracks + rush * (0.3 * air + 0.13 * leaves) + down + twigs
+
+
+def wood_break(rng, pitch):
+    """A rail or a plank: one short crack, and its pieces clattering over the car and the ground."""
+    grain, t = burst(rng, 0.75, lambda f: highpass(f, 700, 1) * lowpass(f, 5000, 1.5))
+    thump = np.sin(2 * np.pi * (88 * t + 1.1 * (1 - np.exp(-t / 0.01)))) * swell(t, 0.0012, 0.045)
+    out = 0.8 * thump + snap(t, 0.002, grain, pitch, 0.009) + 0.7 * snap(t, 0.024, grain, 1.3 * pitch, 0.006)
+    at, level = 0.085, 1.25
+    while at < 0.62:
+        since = np.maximum(t - at, 0)
+        tone = pitch * rng.uniform(0.8, 1.7)
+        # A piece of wood that is free at both ends rings at these.
+        bar = sum(
+            gain * np.sin(2 * np.pi * tone * ratio * since) * swell(since, 0.0006, 0.034 / ratio**0.8)
+            for ratio, gain in ((1.0, 1.0), (2.76, 0.6), (5.4, 0.3))
+        )
+        out += (t >= at) * level * rng.uniform(0.5, 1) * (bar + 0.25 * grain * swell(since, 0.0005, 0.004))
+        at += rng.uniform(0.03, 0.095)
+        level *= rng.uniform(0.82, 0.98)
+    return out
+
+
+def metal_break(rng, pitch):
+    """A tube or a rail of steel torn off its foot: a clang that hangs on, and the loose end rattling after it."""
+    low, t = burst(rng, 0.95, lambda f: highpass(f, 80, 1) * lowpass(f, 600, 1.5))
+    thump = np.sin(2 * np.pi * (76 * t + 1.4 * (1 - np.exp(-t / 0.013)))) * swell(t, 0.0014, 0.06)
+    ratios = (1.0, 1.63, 2.41, 2.76, 3.9, 5.4, 7.1)
+
+    def ring(at, decay):
+        since = np.maximum(t - at, 0)
+        return (t >= at) * sum(
+            rng.uniform(0.4, 1)
+            / ratio**0.7
+            * np.sin(2 * np.pi * pitch * ratio * rng.uniform(0.99, 1.01) * since)
+            * swell(since, 0.0007, decay / ratio**0.55)
+            for ratio in ratios
+        )
+
+    out = 0.95 * thump + 0.4 * low * swell(t, 0.002, 0.045) + 0.62 * ring(0.003, 0.17)
+    at, gap, level = 0.09, 0.075, 0.95
+    while at < 0.75:
+        out += level * ring(at, 0.06)
+        at += gap * rng.uniform(0.6, 1.4)
+        gap *= 0.93
+        level *= rng.uniform(0.78, 0.95)
+    return out
+
+
+def wire_break(rng, pitch):
+    """A fence wire pulled till it parts: the twang that runs off along it, and the loose end whipping past."""
+    air, t = burst(rng, 0.8, lambda f: highpass(f, 900, 1.5) * lowpass(f, 5200, 1.5))
+    grain, _ = burst(rng, 0.8, lambda f: highpass(f, 1200, 1) * lowpass(f, 6000, 1))
+    # It sings high while it is tight and falls as it goes slack.
+    turn = np.cumsum(pitch * (0.55 + 0.75 * np.exp(-t / 0.11))) / RATE
+    twang = sum(
+        np.sin(2 * np.pi * number * np.sqrt(1 + 0.0012 * number**2) * turn + rng.uniform(0, 6))
+        / number**0.85
+        * swell(t, 0.0008, 0.19 / number**0.5)
+        for number in range(1, 13)
+    )
+    beat = 1 + 0.35 * np.sin(2 * np.pi * 23 * t)
+    parts = np.exp(-(((t - 0.13) / 0.032) ** 2)) + 0.55 * np.exp(-(((t - 0.29) / 0.045) ** 2))
+    crack = swell(t, 0.0004, 0.004) + 0.8 * (t > 0.15) * swell(np.maximum(t - 0.15, 0), 0.0004, 0.005)
+    knock = np.sin(2 * np.pi * 118 * t) * swell(t, 0.001, 0.03)
+    return 0.62 * twang * beat + 0.42 * air * parts + 0.6 * grain * crack + 0.5 * knock
+
+
+def stone_knock(rng, pitch):
+    """A small stone knocked loose by the bumper: one dull blow, a lighter touch after it, and nothing that rings."""
+    grain, t = burst(rng, 0.3, lambda f: highpass(f, 150, 1) * lowpass(f, 1300, 1.5))
+    out = np.zeros(len(t))
+    for start, level in ((0.0, 1.0), (0.068, 0.32)):
+        since = np.maximum(t - start, 0)
+        thump = np.sin(2 * np.pi * (pitch * since + 0.7 * (1 - np.exp(-since / 0.008)))) * swell(since, 0.001, 0.03)
+        # Rock is stiff and dies at once: its own tones last two or three waves.
+        rock = sum(
+            gain * np.sin(2 * np.pi * pitch * ratio * since) * swell(since, 0.0007, decay)
+            for ratio, gain, decay in ((2.7, 0.55, 0.009), (5.3, 0.4, 0.005), (8.9, 0.2, 0.003))
+        )
+        out += (t >= start) * level * (thump + rock + 0.5 * grain * swell(since, 0.0006, 0.007))
+    return out
+
+
+def heard_inside(samples):
+    """What the cab lets through of a single sound outside: its boom and its box, and little on top."""
+    length = len(samples) + RATE // 2
+    f = frequencies(length)
+
+    def hum(centre, quality, gain):
+        width = 1j * f * centre / quality
+        return gain * width / (centre**2 - f**2 + width)
+
+    shell = 0.93 / (1 + 1j * f / 520) ** 2 + 0.07 / (1 + 1j * f / 2600) ** 2
+    out = np.fft.irfft(np.fft.rfft(samples, length) * shell * (1 + hum(74, 2.0, 0.6) + hum(330, 2.0, 0.5)), length)
+    out = out[: len(samples)]
+    # The boom is rounded off, or the rest would have to be turned down for it and be lost under the engine.
+    return np.tanh(2 * out / np.max(np.abs(out)))
+
+
 # --- writing ------------------------------------------------------------------------------------
 
 
@@ -410,6 +576,24 @@ def sounds():
     yield "sign-1", single, lambda rng: struck_sign(rng, 71, 610)
     yield "sign-2", single, lambda rng: struck_sign(rng, 64, 540)
     yield "post", single, struck_post
+    # What breaks is heard from outside and, as the mixer can not dull it, once more from inside.
+    breaks = {
+        "tree-{}-1": lambda rng: tree_hit(rng, 54, 370),
+        "tree-{}-2": lambda rng: tree_hit(rng, 48, 310),
+        # A thin tree and a thick one, down as fast as the demo's trees are on average.
+        "fall-{}-1": lambda rng: tree_fall(rng, 1.12, 440, 62, 0.55),
+        "fall-{}-2": lambda rng: tree_fall(rng, 1.47, 270, 43, 1),
+        "wood-{}-1": lambda rng: wood_break(rng, 430),
+        "wood-{}-2": lambda rng: wood_break(rng, 350),
+        "metal-{}-1": lambda rng: metal_break(rng, 460),
+        "metal-{}-2": lambda rng: metal_break(rng, 390),
+        "stone-{}-1": lambda rng: stone_knock(rng, 112),
+        "stone-{}-2": lambda rng: stone_knock(rng, 94),
+        "wire-{}": lambda rng: wire_break(rng, 310),
+    }
+    for name, make in breaks.items():
+        yield name.format("out"), single, make
+        yield name.format("in"), single, lambda rng, m=make: heard_inside(m(rng))
 
 
 def main():

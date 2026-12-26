@@ -1,6 +1,7 @@
 --!strict
 -- Every individual that grows along the road: its meshes at three levels, and how the renderer treats it.
 
+local Barks = require(script.Parent.Barks)
 local Broadleaves = require(script.Parent.Broadleaves)
 local Conifers = require(script.Parent.Conifers)
 local Deadwood = require(script.Parent.Deadwood)
@@ -16,6 +17,9 @@ export type Kind = {
 	Name: string,
 	Make: (level: number) -> Weave.Weave,
 	Trunk: number, -- radius of what a car would hit, 0 for what it may drive over
+	Tall: number?, -- metres, for what falls when it is hit
+	Crown: { number }?, -- metres of its stem below the boughs, and how far these reach
+	Stump: string?, -- the species of what is left of it then
 	Glow: number, -- light that passes through a leaf
 	Shade: number, -- how much light its crown takes from what is below
 	-- The share of the rays' light it stops, as the scale of the unseen plant that does it for it. Nothing for dead wood.
@@ -60,7 +64,10 @@ local function Spruce(name: string, seed: number, heft: number, shape: Conifers.
 		Name = name,
 		Flat = true,
 		Heft = heft,
-		Trunk = if shape.Height > 7 then 0.02 + shape.Height * 0.008 else 0,
+		Trunk = if shape.Height > 7 then 0.02 + shape.Height * 0.008 else 0.022 + shape.Height * 0.005,
+		Tall = shape.Height * (shape.Snapped or 1),
+		Crown = if shape.Dies == 0 then nil else { shape.Foot, shape.Spread },
+		Stump = if shape.Dies == 0 then "RallyBroken4" else "RallyBroken1",
 		Glow = 0.12,
 		Shade = 0.45,
 		Levels = levels or TALL,
@@ -87,6 +94,9 @@ local function Pine(name: string, seed: number, heft: number, height: number, op
 		Flat = true,
 		Heft = heft,
 		Trunk = height * 0.0094,
+		Tall = height,
+		Crown = { height * 0.5, height * 0.17 },
+		Stump = "RallyBroken2",
 		Glow = 0.15,
 		Shade = 0.35,
 		Levels = TALL,
@@ -101,7 +111,10 @@ local function Leafy(name: string, seed: number, heft: number, kind: Broadleaves
 		Name = name,
 		Flat = true,
 		Heft = heft,
-		Trunk = if kind.Height > 5 then kind.Thick else 0,
+		Trunk = kind.Thick,
+		Tall = kind.Height,
+		Crown = { kind.Height * kind.Foot, kind.Height * kind.Spread },
+		Stump = if kind.Sprays then "RallyBroken1" else "RallyBroken3",
 		Glow = 0.5,
 		Shade = 0.3,
 		-- The tallest birches keep further back than a leaf can be told apart.
@@ -158,11 +171,11 @@ Kinds.All = {
 	Spruce("Young2", 67, 0.56, { Height = 6.2, Foot = 0.12, Bare = 1, Spread = 1.5, Full = 1.05, Hang = 0.6 }, SMALL),
 	shoot,
 	{
-		Name = "Snag1", Flat = false, Trunk = 0.15, Glow = 0, Shade = 0, Levels = { 11, 30 }, Steps = DEAD_STEPS,
+		Name = "Snag1", Flat = false, Trunk = 0.15, Tall = 11, Stump = "RallyBroken4", Glow = 0, Shade = 0, Levels = { 11, 30 }, Steps = DEAD_STEPS,
 		Make = function(level) return Deadwood.Snag(71, 11, level) end,
 	},
 	{
-		Name = "Snag2", Flat = false, Trunk = 0.12, Glow = 0, Shade = 0, Levels = { 11, 30 }, Steps = DEAD_STEPS,
+		Name = "Snag2", Flat = false, Trunk = 0.12, Tall = 7.5, Stump = "RallyBroken4", Glow = 0, Shade = 0, Levels = { 11, 30 }, Steps = DEAD_STEPS,
 		Make = function(level) return Deadwood.Snag(73, 7.5, level) end,
 	},
 	{
@@ -190,6 +203,18 @@ Kinds.All = {
 		Make = function(level) return Deadwood.Stump(83, 0.21, level) end,
 	},
 } :: { Kind }
+-- What is left of a tree that a car broke, by its bark, and the broken end of the stem.
+Kinds.Broken = { "RallyBroken1", "RallyBroken2", "RallyBroken3", "RallyBroken4", "RallyTorn1" }
+for index, bark in { Barks.Spruce(7, 18, 9), Barks.Pine(7, 19), Barks.Birch(7, 15), Barks.Dead(7, 18) } do
+	table.insert(Kinds.All, {
+		Name = `Broken{index}`, Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 8, 24 }, Steps = DEAD_STEPS, Ends = 130,
+		Make = function(level) return Deadwood.Broken(140 + index, 0.2, bark, level) end,
+	})
+end
+table.insert(Kinds.All, {
+	Name = "Torn1", Flat = false, Trunk = 0, Glow = 0, Shade = 0, Levels = { 8, 24 }, Steps = DEAD_STEPS, Ends = 130,
+	Make = function(level) return Deadwood.Torn(151, 0.2, level) end,
+})
 table.move(if SHAPES then UNLIKE else ALIKE, 1, 6, #Kinds.All + 1, Kinds.All)
 
 -- Makes the species and their meshes under `parent`, for a day with rays or without. Answers each kind by name.
