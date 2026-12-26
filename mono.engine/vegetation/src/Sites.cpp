@@ -113,20 +113,21 @@ namespace engine::vegetation {
 		class Ground {
 		  public:
 			Ground(const GeneratedGround &ground, const world::WorldPoint &zero)
-				: Recipe(ground.Recipe), Smooth(ground.Smooth), Around(ground), Zero(zero) {
-				if (Smooth) {
-					Step = Smooth->VoxelSize;
+				: Made(ground), Around(ground), Zero(zero) {
+				if (Made.Smooth) {
+					Step = Made.Smooth->VoxelSize;
 					return;
 				}
-				Height =
-					scene::GeneratesGround(Recipe) ? scene::FindTerrainGenerator(Recipe.Generator) : nullptr;
-				Step =
-					static_cast<double>(Recipe.ChunkExtent) / std::max<uint32_t>(Recipe.ChunkResolution, 1);
+				Height = scene::GeneratesGround(Made.Recipe)
+							 ? scene::FindTerrainGenerator(Made.Recipe.Generator)
+							 : nullptr;
+				Step = static_cast<double>(Made.Recipe.ChunkExtent) /
+					   std::max<uint32_t>(Made.Recipe.ChunkResolution, 1);
 			}
 			bool Exists() const {
-				if (Smooth)
-					return Smooth->Height != nullptr ||
-						   (Smooth->Volume != nullptr && !Smooth->Volume->Empty());
+				if (Made.Smooth)
+					return Made.Smooth->Height != nullptr ||
+						   (Made.Smooth->Volume != nullptr && !Made.Smooth->Volume->Empty());
 				return Height != nullptr && Step > 0.0;
 			}
 			// Remembers the corners under `area`. Dozens of sites share each, and
@@ -156,13 +157,13 @@ namespace engine::vegetation {
 				const float b = Sample(column + 1.0, row);
 				const float c = Sample(column, row + 1.0);
 				const float d = Sample(column + 1.0, row + 1.0);
-				if (Smooth) {
+				if (Made.Smooth) {
 					scene::TerrainFooting footing;
-					if (!scene::TerrainFootingAt(*Smooth, x, z, {a, b, c, d}, footing)) return false;
+					if (!scene::TerrainFootingAt(*Made.Smooth, x, z, {a, b, c, d}, footing)) return false;
 					Set(site, x, footing.Height, z);
 					site.Normal = footing.Normal;
 					scene::RiverShore shore;
-					if (Smooth->Rivers != nullptr && Smooth->Rivers->ShoreAt(x, z, shore)) {
+					if (Made.Smooth->Rivers != nullptr && Made.Smooth->Rivers->ShoreAt(x, z, shore)) {
 						// Nothing roots where the water falls.
 						if (shore.Falls && shore.Away < 0.0f) return false;
 						site.Water = WaterOf(shore);
@@ -206,17 +207,20 @@ namespace engine::vegetation {
 				return corner;
 			}
 			float Work(double column, double row) const {
-				if (Smooth)
-					return Smooth->Field().HeightAt(static_cast<int32_t>(column), static_cast<int32_t>(row));
-				const float value = Height(Recipe.Seed, column * Step, row * Step);
-				return std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) * Recipe.VerticalExtent : 0.0f;
+				if (Made.Smooth)
+					return Made.Smooth->Field().HeightAt(
+						static_cast<int32_t>(column), static_cast<int32_t>(row)
+					);
+				const float value = Height(Made.Recipe.Seed, column * Step, row * Step);
+				return std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) * Made.Recipe.VerticalExtent
+											: 0.0f;
 			}
 
 			// Corners from the world's zero, as `TerrainFootingAt` has it.
 			static constexpr double WIDEST = 1 << 27;
 
-			scene::Terrain Recipe;
-			std::optional<scene::TerrainSnapshot> Smooth;
+			// The caller's, who keeps it while one chunk is gathered.
+			const GeneratedGround &Made;
 			Hollows Around;
 			world::WorldPoint Zero;
 			scene::TerrainHeightFunction Height = nullptr;

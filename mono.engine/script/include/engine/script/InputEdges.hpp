@@ -97,6 +97,9 @@ namespace engine::script {
 
 		// The pads as last reported, primed on the first pump. `TakeControllerEvents`
 		// reads and writes them.
+		//
+		// arch-waiver ecs-copy: what this runtime last told scripts, which the store's
+		// pads are compared with. The two differ whenever there is something to tell.
 		scene::ControllerState SeenControllers;
 		bool ControllersPrimed = false;
 
