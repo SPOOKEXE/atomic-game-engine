@@ -826,10 +826,10 @@ local function Single(parts: Shell.Parts)
 	-- Number plate at the back, and the fuel cap on the right.
 	Mesher.Box(
 		parts.Paint,
-		create(0, 0.63, TailFace(0) + 0.004),
+		create(0, 0.634, TailFace(0) + 0.004),
 		create(1, 0, 0),
 		Y,
-		create(0.44, 0.1, 0.006),
+		create(0.38, 0.126, 0.006),
 		0.002,
 		{ Colour = Color3.new(0.72, 0.71, 0.66), Kind = 9, Roughness = 0.35, Mud = 0.75 }
 	)

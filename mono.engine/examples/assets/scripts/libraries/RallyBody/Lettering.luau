@@ -196,7 +196,7 @@ local WHITE: Finish = { Colour = Color3.new(0.74, 0.735, 0.71), Kind = 13, Rough
 -- Metres that the maker's name and the type on the tail and the name on the rear pillar are high, 0 for none. The pillar is
 -- always seen at a slant, where letters are only a smear.
 local NAME, TYPE, PILLAR = 0.09, 0.08, 0
-local PLATE = "K27 KEL"
+local PLATE, PLATE_HIGH, PLATE_SPACE = "K 27", 0.086, 0.3
 -- Metres that the number on the roof is high before it is drawn out by half along the car, 0 for none.
 local ROOF = 0.44
 
@@ -290,10 +290,10 @@ function Lettering.Build(parts: Shell.Parts)
 	Lettering.Put(paint, "KESTREL", NAME, Tail(-title / 2, 0.799 - NAME / 2, -0.0075), CUT, 0.08, 0.38)
 	-- Upright and wide apart, or the badge breaks up into other letters.
 	Lettering.Put(paint, "R4", TYPE, Tail(0.632 - Lettering.Width("R4", TYPE, 0.3), 0.655 - TYPE / 2, 0.004), METAL, 0, 0.3)
-	local plate = Lettering.Width(PLATE, 0.06, 0.24)
-	Lettering.Put(paint, PLATE, 0.06, function(across, up)
-		return create(across - plate / 2, 0.6 + up, face(0) + 0.007) -- the plate is flat, the tail is not
-	end, INK, nil, 0.24)
+	local plate = Lettering.Width(PLATE, PLATE_HIGH, PLATE_SPACE)
+	Lettering.Put(paint, PLATE, PLATE_HIGH, function(across, up)
+		return create(across - plate / 2, 0.634 - PLATE_HIGH / 2 + up, face(0) + 0.007) -- the plate is flat, the tail is not
+	end, INK, nil, PLATE_SPACE)
 end
 
 return Lettering
