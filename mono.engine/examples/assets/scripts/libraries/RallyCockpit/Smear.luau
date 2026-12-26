@@ -11,8 +11,8 @@ local Lighting = game:GetService("Lighting")
 local Smear = {}
 Smear.__index = Smear
 
--- Seconds the shutter is open: half as long as the seat's in RallyWeather/Weather.luau, or the hand is a blot and no hand.
-local OPEN = 1 / 80
+-- Seconds the shutter is open: a quarter of the seat's in RallyWeather/Weather.luau, or the hand is a blot and no hand.
+local OPEN = 1 / 160
 -- Metres the hand must go in that time before the pass is worth its cost, and the most it can go: more is a cut.
 local LEAST, MOST = 0.004, 0.25
 
@@ -34,7 +34,7 @@ const float SLOWER = 0.45;
 // as the hand is under way.
 const vec3 THICK = vec3(0.108, 0.060, 0.082);
 // Pixels from tap to tap, the most taps, and the longest smear as a share of the picture's height.
-const float APART = 1.5, LONGEST = 0.038;
+const float APART = 1.5, LONGEST = 0.022;
 const int MOST_TAPS = 28;
 
 vec2 OnScreen(vec3 at) {

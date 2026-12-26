@@ -411,6 +411,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	came *= mix(mix(0.24, 1.60, smoothstep(-0.20, 1.00, faces)), 0.88 + 0.36 * faces, WRAP);
 	// Hide shows the light's side all the same: bright on knuckles and thumb towards the windscreen, dark towards the seat.
 	came *= mix(1.0, mix(0.30, 1.85, smoothstep(-0.60, 0.80, faces)), WRAP);
+	// Between the seats a hand has left the windscreen's light, and the passenger's window finds its knuckles from the other side.
+	float lever_ = smoothstep(-0.17, -0.03, p.x) * smoothstep(0.95, 0.84, p.y) * WRAP;
+	came += lever_ * sky * sqrt(gap) * mix(stuff.b, 1.0, 0.45) * (0.130 + 0.340 * pow(max(dot(n, normalize(vec3(0.38, 0.80, 0.10))), 0.0), 2.0));
 	came *= SHARE * rim * mix(mix(0.34, 1.0, smoothstep(-0.60, 0.35, n.y - 0.20 * n.z)), 1.0, 0.7 * WRAP);
 	came += sky * back * mix(1.0, 0.55, WRAP) * sqrt(gap) * mix(max(0.35 * n.y + 0.94 * n.z, 0.0), 0.62 + 0.26 * n.y + 0.12 * n.z, WRAP) * rim * mix(stuff.b, 1.0, 0.4 * WRAP) * smoothstep(0.62, 0.80, p.y);
 	// The worn hide of an edge that turns towards the glass catches the sky as a thin bright line.
@@ -428,6 +431,8 @@ float Fine(vec3 p) {
 	float seen = smoothstep(0.7, 0.2, length(fwidth(p)));
 	return seen > 0.0 ? mix(0.5, Noise(p), seen) : 0.5;
 }
+// Where on the padded bar he pulls himself in: metres along it, and turns round it.
+const vec2 HELD_AT = vec2(0.085, 0.24);
 // Hide: small cushions with creases between them, 0 in a crease to 1.
 float Hide(vec3 p) {
 	float a = abs(Fine(p) - 0.5), b = abs(Fine(p * 1.7 + 11.0) - 0.5);
@@ -540,10 +545,12 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		if (abs(rest.x) > 0.60 && rest.y > 0.86) {
 			float in_ = abs(rest.x) - 0.652, arm = exp(-pow((rest.z + 0.17) / 0.20, 2.0));
 			float ragged = 0.45 * Fine(rest * 41.0 + 3.0) + 0.33 * Fine(rest * 118.0 + 8.0) + 0.22 * Fine(rest * 310.0);
+			// Hide wears through grain by grain: no edge of it is a line.
+			ragged += 0.12 * (Hide(rest * 210.0) - 0.6) + 0.14 * (Fine(rest * 620.0) - 0.5);
 			float lip = smoothstep(0.034, 0.002, in_ + 0.030 * (ragged - 0.5));
 			float rubbed_ = lip * (0.15 + 0.85 * arm), edge_ = smoothstep(0.013, 0.001, abs(in_ - 0.006) + 0.018 * (ragged - 0.5)) * smoothstep(-0.3, 0.3, n.y);
-			float bare = edge_ * smoothstep(0.515, 0.565, ragged + 0.06 * arm - 0.04);
-			c.Colour += HANDLED * (vec3(0.0085, 0.0083, 0.0079) * rubbed_ * smoothstep(0.35, 0.65, ragged) + vec3(0.150, 0.143, 0.128) * bare * (0.55 + 0.9 * Fine(rest * 520.0)) * (0.25 + 0.75 * arm));
+			float bare = edge_ * 0.62 * smoothstep(0.560, 0.700, ragged + 0.06 * arm - 0.04);
+			c.Colour += HANDLED * (vec3(0.0085, 0.0083, 0.0079) * rubbed_ * smoothstep(0.30, 0.80, ragged) * (0.5 + 0.7 * Hide(rest * 210.0)) + vec3(0.150, 0.143, 0.128) * bare * (0.55 + 0.9 * Fine(rest * 520.0)) * (0.25 + 0.75 * arm));
 			c.Rough = mix(c.Rough, 0.62, HANDLED * rubbed_);
 			bump *= 1.0 - 0.8 * HANDLED * bare;
 			float cuts = 0.0;
@@ -595,19 +602,46 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// A sleeve of coarse cloth is sewn round the foam: threads over and under, two seams along it, drawn in at the ties and
 		// pressed flat where helmets knock.
 		float round_ = free > 0.5 ? 0.153 : 0.226;
-		vec2 weft = vec2(uv.x * (free > 0.5 ? 44.0 : 64.0), uv.y / 0.0036), knot = fract(weft) - 0.5;
+		// No thread keeps its distance: the cloth was pulled askew when it was sewn on, and is worn flat in places.
+		vec2 weft = vec2(uv.x * (free > 0.5 ? 44.0 : 64.0) + 3.4 * (Fine(rest * vec3(21.0, 13.0, 13.0) + 9.0) - 0.5) + 1.5 * (Fine(rest * vec3(57.0, 39.0, 39.0) + 5.0) - 0.5), uv.y / 0.0036 + 2.6 * (Fine(rest * 24.0 + 1.0) - 0.5)), knot = fract(weft) - 0.5;
+		float proud_ = 0.10 + 0.95 * smoothstep(0.28, 0.72, Fine(rest * vec3(25.0, 17.0, 17.0) + 40.0) * 0.65 + 0.35 * Fine(rest * 83.0 + 3.0));
 		float over_ = mod(floor(weft.x) + floor(weft.y), 2.0), fine_ = smoothstep(0.42, 0.16, max(fwidth(weft.y), min(fwidth(weft.x), fwidth(weft.y) * 3.0)));
 		float thread = mix(1.0 - 4.0 * knot.x * knot.x, 1.0 - 4.0 * knot.y * knot.y, over_) * (1.0 - 0.8 * pow(2.0 * abs(over_ > 0.5 ? knot.x : knot.y), 4.0));
-		thread = mix(0.55, thread, fine_);
+		thread = mix(0.55, thread, fine_ * proud_);
 		float slubs = Fine(vec3(floor(weft.y) * 0.37, uv.x * 14.0, 3.0)) * 0.5 + Fine(vec3(floor(weft.x) * 0.41, uv.y * 40.0, 9.0)) * 0.5;
 		float dent = Fine(rest * vec3(17.0, 13.0, 13.0) + 4.0), gathers = Fine(vec3(uv.x * 13.0, uv.y * 8.0, 7.0));
-		float seam_ = abs(fract(uv.x * 2.0 + 0.30) - 0.5) * 0.5 * round_, lies_ = smoothstep(0.0075, 0.0055, seam_);
-		float stitch_ = smoothstep(0.0013, 0.0006, abs(seam_ - 0.0040)) * smoothstep(0.40, 0.30, abs(fract(uv.y / 0.0105) - 0.5));
+		float seam_ = abs(fract(uv.x * 2.0 + 0.30) - 0.5) * 0.5 * round_, lies_ = smoothstep(0.0115, 0.0030, seam_);
+		float stitch_ = smoothstep(0.0013, 0.0006, abs(seam_ - 0.0040)) * smoothstep(0.40, 0.30, abs(fract(uv.y / 0.0105 + 0.9 * Fine(vec3(uv.y * 31.0, 2.0, 5.0))) - 0.5)) * smoothstep(0.30, 0.42, Fine(vec3(uv.y * 47.0, 8.0, 1.0)));
 		vec3 cloth = vec3(0.062, 0.064, 0.066) * (0.55 + 0.62 * thread) * (0.65 + 0.70 * slubs) * (0.72 + 0.50 * chalk);
-		cloth *= 1.0 - 0.45 * smoothstep(0.0016, 0.0005, seam_);
-		cloth = mix(cloth, vec3(0.165, 0.160, 0.145), 0.75 * stitch_);
+		cloth *= 1.0 - 0.40 * smoothstep(0.0036, 0.0002, seam_);
+		cloth = mix(cloth, vec3(0.120, 0.116, 0.104), 0.60 * stitch_);
+		cloth *= 0.70 + 0.60 * (0.6 * Fine(rest * 190.0 + 8.0) + 0.4 * Fine(rest * 85.0 + 2.0));
+		// Fibres have come loose and lie across the threads, each bent its own way.
+		float loose_ = 0.0;
+		for (int k = 0; k < 2; k++) {
+			float from_ = float(k) * 17.0, line_ = abs(Fine(rest * (k == 0 ? vec3(41.0, 88.0, 63.0) : vec3(96.0, 37.0, 52.0)) + from_) - 0.5);
+			loose_ = max(loose_, smoothstep(0.030, 0.0, line_) * smoothstep(0.62, 0.72, Fine(rest * vec3(84.0, 77.0, 81.0) + from_ + 3.0)));
+		}
+		cloth += vec3(0.028, 0.027, 0.025) * loose_ * smoothstep(0.0024, 0.0010, grain);
+		// He pulls himself in by it: four fingers and the ball of a hand in dried mud, broken by the weave.
+		if (free > 0.5) {
+			vec2 grip_ = vec2(uv.y - HELD_AT.x, (fract(uv.x - HELD_AT.y + 0.5) - 0.5) * round_) + 0.012 * (vec2(Fine(rest * 39.0 + 2.0), Fine(rest * 39.0 + 12.0)) - 0.5);
+			float dirt_ = 0.0;
+			for (int k = 0; k < 4; k++) {
+				vec2 at_ = grip_ - vec2(0.023 * float(k) - 0.034, 0.005 * float(k * (3 - k)) - 0.004);
+				dirt_ = max(dirt_, smoothstep(0.0125, 0.0050, abs(at_.x + 0.22 * at_.y)) * smoothstep(0.034, 0.014, abs(at_.y)) * (0.65 + 0.12 * float((k * 2) % 3)));
+			}
+			dirt_ = max(dirt_, 0.8 * smoothstep(1.15, 0.45, length((grip_ - vec2(0.004, 0.046)) / vec2(0.044, 0.022))));
+			dirt_ *= smoothstep(0.22, 0.55, Fine(rest * 71.0 + 6.0) * 0.55 + 0.45 * Fine(rest * 240.0));
+			cloth = mix(cloth, vec3(0.105, 0.090, 0.067) * (0.6 + 0.6 * thread), 0.62 * dirt_);
+			// Rain blows in over the door's glass: the side towards it is damp and dark, and the sky lies on it as a faint broken line.
+			float damp_ = smoothstep(0.15, 0.75, dot(n, normalize(vec3(-0.80, 0.25, -0.55)))) * smoothstep(0.30, 0.62, Fine(rest * vec3(15.0, 11.0, 11.0) + 33.0));
+			cloth *= 1.0 - 0.35 * damp_;
+			c.Rough = mix(c.Rough, 0.62, SEWN * damp_);
+			c.Shine = 0.018 * SEWN * damp_;
+		}
 		c.Colour = mix(c.Colour, cloth, SEWN);
-		bump = mix(bump, 0.00032 * thread * fine_ + 0.0070 * dent + 0.0014 * gathers + 0.0007 * lies_ - 0.0016 * smoothstep(0.0022, 0.0, seam_), SEWN);
+		bump = mix(bump, 0.00032 * thread * fine_ + 0.0056 * dent + 0.0012 * gathers + 0.0008 * lies_ - 0.0012 * exp(-pow(seam_ / 0.0034, 2.0)) + 0.00020 * loose_, SEWN);
 	} else if (kind == 3) {
 		// Woven cloth, quilted: fine threads, soft creases and stitched lines.
 		float threads = sin(uv.x * 900.0) * sin(uv.y * 5200.0);
@@ -775,6 +809,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		if (free > 0.5) {
 			c.Colour = mix(vec3(0.0062), vec3(0.30), min(bare * (0.9 + 1.0 * smoothstep(0.35, 0.65, Fine(rest * 37.0 + 8.0))), 1.0));
 			c.Rough = max(c.Rough, 0.60);
+			// Dirt of gloves has gathered in its corners: along the rims and round the screws, thick here and none there.
+			float packed_ = smoothstep(0.80, 0.35, open) * smoothstep(0.34, 0.66, Fine(rest * 55.0 + 27.0) * 0.6 + 0.4 * Fine(rest * 230.0));
+			float film_ = smoothstep(0.50, 0.74, Fine(rest * vec3(33.0, 41.0, 33.0) + 61.0) * 0.7 + 0.3 * Fine(rest * 170.0));
+			c.Colour += vec3(0.0310, 0.0262, 0.0190) * (0.9 * packed_ + 0.35 * film_);
 		}
 		// Years of gloves: the black has gone grey in clouds and is chipped to the metal, and
 		// dust sits in it.
@@ -909,10 +947,23 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float soft = clamp(fwidth(uv.y) * 28.0, 0.02, 0.38);
 		if (free > 0.03 && free < 0.1) soft *= 0.4;
 		if (ink < edge_ - soft) discard;
+		// The wheel's letters are paint under gloves: thin in patches, the T of the name half gone, the rest scraped at one side.
+		bool painted_ = abs(free - 0.55) < 0.01;
+		float left_ = 1.0, brown_ = 0.0;
+		if (painted_) {
+			vec2 cell_ = floor(uv * 8.0), in_ = fract(uv * 8.0);
+			float ragged_ = Fine(rest * 640.0) * 0.45 + Fine(rest * 260.0 + 4.0) * 0.55;
+			float thin_ = smoothstep(0.36, 0.60, Fine(rest * 78.0 + 21.0) * 0.6 + 0.4 * ragged_);
+			left_ = mix(0.20, 1.0, thin_) * mix(0.55, 1.0, smoothstep(0.40, 0.47, ragged_ + 0.20 * thin_));
+			if (cell_.y * 8.0 + cell_.x == 29.0) left_ *= mix(0.05, 1.0, smoothstep(0.10, -0.06, in_.y - 0.46 + 0.55 * (ragged_ - 0.5) + 0.35 * (in_.x - 0.5)));
+			brown_ = smoothstep(edge_ + 0.22, edge_ - 0.02, ink) * (0.5 + 0.5 * ragged_);
+			soft *= 0.8;
+		}
 		vec3 below = free < 0.1 ? vec3(0.24, 0.22, 0.15) : vec3(0.02);
 		c.Colour = mix(below, (free < 0.1 ? vec3(0.010, 0.011, 0.017) * (0.6 + 0.8 * dust) : vec3(free) * (0.30 + 0.70 * dust) * (1.0 - 0.30 * gone)), smoothstep(edge_ - soft, edge_ + soft, ink));
+		if (painted_) c.Colour = mix(vec3(0.0090, 0.0086, 0.0078), c.Colour * mix(vec3(0.80), vec3(0.44, 0.37, 0.27), 0.65 * brown_), left_);
 		// Switches are read at night too: the legends have a weak light of their own.
-		if (free > 0.1) picture = vec3(0.92, 1.0, 0.96) * LEGEND * free * (1.0 - 0.45 * gone) * smoothstep(edge_ - soft, edge_ + soft, ink);
+		if (free > 0.1) picture = vec3(0.92, 1.0, 0.96) * LEGEND * (painted_ ? 0.42 * left_ * (1.0 - 0.5 * brown_) : 1.0) * free * (1.0 - 0.45 * gone) * smoothstep(edge_ - soft, edge_ + soft, ink);
 		c.Rough = 0.7;
 	} else if (kind == 16) {
 		c.Colour = vec3(0.30, 0.28, 0.20) * (0.75 + 0.45 * Fine(rest * 160.0));
@@ -999,6 +1050,27 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		c.Colour *= 1.0 - 0.45 * smoothstep(0.0035, 0.0008, sewn) * seen_;
 		float thread = smoothstep(max(0.0011, grain * 0.7), 0.0004, abs(sewn - 0.0055)) * min(0.0010 / max(grain, 0.0010), 1.0);
 		c.Colour += vec3(0.055, 0.054, 0.050) * thread * mix(0.6, step(0.32, fract(rest.x * 160.0)), smoothstep(0.0024, 0.0012, grain));
+		// The grain pressed into the hide. What lies flat has it longer away from the eye, or it is finer than the picture there. Dust sits between its knobs.
+		float flatly_ = smoothstep(0.80, 0.97, n.y), knob_ = mix(Hide(rest * 170.0) * 0.65 + Hide(rest * 98.0 + 7.0) * 0.35, 0.20 + 0.68 * (Hide(rest * vec3(190.0, 190.0, 74.0)) * 0.6 + Hide(rest * vec3(110.0, 110.0, 43.0) + 7.0) * 0.4), flatly_);
+		c.Colour *= 0.35 + 0.95 * knob_;
+		c.Colour += vec3(0.0130, 0.0124, 0.0108) * (1.0 - knob_) * (0.35 + 0.65 * drift) * smoothstep(-0.1, 0.6, n.y);
+		// Dust thick enough to be seen lies in the corners, and stands as a ridge where a wipe ended.
+		c.Colour += vec3(0.0260, 0.0246, 0.0212) * corner_ * smoothstep(0.30, 0.75, Fine(rest * vec3(23.0, 41.0, 41.0) + 44.0) * 0.6 + 0.4 * Fine(rest * 190.0));
+		// The roll and the face below were wiped too, in a hurry: the arm's bows are clean, a grey film stays between them.
+		float film_ = 1.0;
+		for (int k = 0; k < 4; k++) {
+			vec2 to_ = vec2(rest.x, rest.y - 0.8 * rest.z) - vec2(0.03 + 0.21 * float(k), 1.085 + 0.030 * float((k * 3) % 4));
+			float off_ = abs(length(to_) - 0.205 - 0.018 * float(k % 3)) + 0.026 * (Fine(rest * vec3(19.0, 31.0, 31.0) + float(k)) - 0.5);
+			film_ = min(film_, smoothstep(0.024, 0.040, off_));
+		}
+		c.Colour += vec3(0.0560, 0.0533, 0.0467) * film_ * smoothstep(0.98, 0.75, n.y) * (0.25 + 0.95 * smoothstep(0.30, 0.72, Fine(rest * vec3(13.0, 21.0, 21.0) + 37.0) * 0.6 + 0.4 * Fine(rest * 73.0))) * (1.2 - 0.6 * knob_);
+		float ridge_ = 0.0;
+		for (int k = 0; k < 2; k++) {
+			float bow_ = abs(length(rest.xz - (k == 0 ? vec2(0.02, -0.30) : vec2(0.40, -0.22))) - (k == 0 ? 0.335 : 0.415)) + 0.022 * (Fine(rest * vec3(24.0, 40.0, 40.0) + 3.0) - 0.5);
+			ridge_ = max(ridge_, smoothstep(0.008, 0.002, abs(bow_ - 0.042)) * smoothstep(0.22, 0.14, abs(rest.x - (k == 0 ? 0.06 : 0.42))));
+		}
+		ridge_ *= film * smoothstep(0.35, 0.60, Fine(rest * 66.0 + 19.0));
+		c.Colour += vec3(0.0560, 0.0530, 0.0470) * ridge_ + vec3(0.0110, 0.0105, 0.0092) * film * (1.0 - wiped);
 		// Rubbed smooth on top, so the low sky lies on it as a sheen that shifts with every bump.
 		c.Rough = 0.82 - 0.10 * wear - 0.06 * hide + 0.08 * drift * lies - 0.10 * polished - 0.14 * print_;
 		c.Shine = 0.030 + 0.012 * polished + 0.020 * print_;
@@ -1006,8 +1078,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		vec3 flat_ = normalize(n + 0.007 * (vec3(slack, 0.5, Fine(rest * vec3(13.0, 20.0, 20.0))) - 0.5));
 		// The low sky lies on the hide as a broad sheen, strong under the glass and spent before it reaches the driver. It shows
 		// what the dull light hides: dust kills it, a sleeve's bow and rubbed places take more of it, cuts and creases break it.
-		float clean = mix(1.0 - 0.26 * film * smoothstep(0.25, 0.75, Fine(rest * vec3(11.0, 19.0, 19.0) + 9.0)), 1.25, wiped * film);
-		clean *= (0.78 + 0.30 * polished + 0.4 * print_) * (1.0 - 0.45 * corner_) * (0.72 + 0.50 * hide) * (1.0 - 0.7 * cuts) * (0.95 + 0.10 * palm) * mix(0.14, 0.68, smoothstep(-0.44, -0.70, rest.z + 0.061 * rest.x * rest.x));
+		float clean = mix(1.0 - 0.42 * film * smoothstep(0.25, 0.75, Fine(rest * vec3(11.0, 19.0, 19.0) + 9.0)), 1.45, wiped * film) * (1.0 - 0.6 * ridge_);
+		clean *= (0.78 + 0.30 * polished + 0.4 * print_) * (1.0 - 0.45 * corner_) * (0.72 + 0.50 * hide) * (0.20 + 1.10 * knob_) * (1.0 - 0.7 * cuts) * (0.95 + 0.10 * palm) * mix(0.14, 0.68, smoothstep(-0.44, -0.70, rest.z + 0.061 * rest.x * rest.x));
 		// A cloth has left faint broad strokes, most of them along the dash. Any stronger they hide the window's shape.
 		float strokes_ = Fine(vec3(rest.x * 5.2 + rest.z * 3.0, rest.z * 21.0 - rest.x * 3.4, 83.0)) * 0.6 + Fine(vec3(rest.x * 13.0 - rest.z * 6.0, rest.z * 58.0 + rest.x * 9.0, 87.0)) * 0.4;
 		clean *= mix(0.86, 1.10, smoothstep(0.32, 0.66, strokes_));
@@ -1016,12 +1088,17 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float hairs = smoothstep(0.050, 0.0, abs(Fine(vec3(rest.x * 95.0 + rest.z * 40.0, rest.z * 21.0 - rest.x * 9.0, 61.0)) - 0.5)) * smoothstep(0.52, 0.68, Fine(rest * vec3(15.0, 21.0, 21.0) + 14.0)) * smoothstep(0.0034, 0.0014, grain);
 		clean += (0.85 * hairs + 0.60 * specks) * smoothstep(0.30, 0.80, n.y) + 0.9 * scratch * (0.25 + 0.75 * roll);
 		picture = Mirrored(p, reflect(-v, flat_), 0.40, false) * (0.004 + SHEEN * pow(1.0 - clamp(dot(flat_, v), 0.0, 1.0), 4.0)) * clean * open;
+		// Close to the glass the low part of the windscreen lies in it: the wood as a soft dark strip with its tops, going by.
+		float back_ = rest.z + 0.735 + 0.061 * rest.x * rest.x;
+		float tops_ = 0.040 + 0.040 * Noise(vec3(rest.x * 7.0 + travel * 0.045, 4.0, 1.0)) + 0.020 * Noise(vec3(rest.x * 25.0 + travel * 0.16, 9.0, 3.0));
+		picture *= 1.0 - 0.42 * smoothstep(tops_ + 0.014, tops_ - 0.014, back_) * smoothstep(0.4, 0.9, n.y);
 		// Two outlets for the glass, let into the cloth. Finer than the picture they widen and pale instead of breaking up.
 		float across_ = max(abs(rest.x - 0.015) - 0.155, 0.0), other = max(abs(rest.x - 0.415) - 0.170, 0.0);
 		float lies_ = rest.z + 0.655 + 0.061 * rest.x * rest.x, step_ = fwidth(rest.z);
 		float wide = max(0.0055, step_ * 1.2);
 		float groove = smoothstep(wide * 1.4, wide * 0.6, abs(lies_)) * min(0.0055 / wide, 1.0) * smoothstep(0.008, 0.0, min(across_, other)) * step(0.88, rest.y);
 		c.Colour *= 1.0 - 0.85 * groove;
+		c.Colour += vec3(0.0340, 0.0320, 0.0273) * groove * smoothstep(0.42, 0.70, Fine(rest * vec3(61.0, 40.0, 40.0) + 29.0));
 		c.Shine *= 1.0 - groove;
 		picture *= 1.0 - 0.92 * groove;
 		// Thin webs bridge the outlets and catch the light.
@@ -1032,7 +1109,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		c.Colour += vec3(0.030) * lip;
 		// What the outlets blow out lies round them.
 		float blown = smoothstep(0.034, 0.004, abs(lies_ + 0.004)) * smoothstep(0.030, 0.0, min(across_, other)) * step(0.88, rest.y) * (1.0 - groove);
-		c.Colour += HANDLED * vec3(0.0300, 0.0284, 0.0244) * blown * smoothstep(0.25, 0.80, Fine(rest * vec3(34.0, 60.0, 60.0) + 17.0) * 0.6 + 0.4 * Fine(rest * 170.0));
+		c.Colour += HANDLED * vec3(0.0520, 0.0492, 0.0424) * blown * smoothstep(0.25, 0.80, Fine(rest * vec3(34.0, 60.0, 60.0) + 17.0) * 0.6 + 0.4 * Fine(rest * 170.0));
 		// A paper label, yellowed and rubbed, with one corner gone. Its ink reads DEMIST over a grey line.
 		vec2 on_ = vec2(rest.x - 0.535 + 0.03 * (rest.y - 0.828), 0.828 - rest.y + 0.035 * (rest.x - 0.535)), half_ = vec2(0.0290, 0.0105);
 		vec2 tag = on_ / half_ * 0.5 + 0.5;
@@ -1205,7 +1282,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	if (kind == 1) light += c.Colour * (1.0 - 0.6 * c.Metal) * sky * gap * 1.05 * (0.55 + 0.45 * n.z) * smoothstep(0.50, 0.95, p.y);
 	// Fine dust stands out along every edge that turns away from the eye towards a window: a thin bright line on bars, sills
 	// and pillars.
-	if (kind != 34 && kind != 6 && kind != 31 && kind != 36 && kind != 12) light += lit * EDGE * pow(1.0 - facing, 3.0) * (0.45 + 1.1 * dust) * smoothstep(0.78, 0.94, p.y);
+	if (kind != 34 && kind != 6 && kind != 31 && kind != 36 && kind != 12) light += lit * EDGE * (kind == 2 ? 0.30 : 1.0) * pow(1.0 - facing, 3.0) * (0.45 + 1.1 * dust) * smoothstep(0.78, 0.94, p.y);
 	// The nap of the wheel's rim stands up into the low sky: a broad soft light on what looks up, black beneath.
 	if (kind == 7) light = light * mix(0.45, 1.0, smoothstep(-0.35, 0.55, n.y)) + lit * nap_ * (0.6 + 0.8 * dust) * (0.105 * smoothstep(0.20, 0.95, n.y) + 0.110 * pow(1.0 - facing, 1.5) * smoothstep(-0.1, 0.6, n.y));
 	// Trees that pass and the wet glass let the light through in broad uneven bars.
@@ -1240,7 +1317,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		if (kind == 34) picture *= 1.0 + SPILL * (4.2 * ahead - 0.30);
 		if (kind == 1 || kind == 2 || kind == 37 || kind == 18 || kind == 30) {
 			float open_ = max(dot(n, normalize(vec3(-0.55 * sign(p.x), 0.62, -0.55))), 0.0), aside_ = max(dot(n, vec3(0.93 * sign(p.x), 0.36, 0.0)), 0.0);
-			light += SPILL * (c.Colour * 4.0 + 0.075) * (0.45 + 0.75 * dust) * sky * gap * (open_ * open_ + 0.45 * aside_ * aside_ * aside_) * smoothstep(0.86, 1.02, p.y) * exp(-max(p.z + 0.55, 0.0) / 0.55) * mix(0.35, 1.0, open);
+			light += SPILL * (c.Colour * (kind == 2 ? 5.0 : 4.0) + (kind == 2 ? 0.026 : 0.075)) * (0.45 + 0.75 * dust) * sky * gap * (open_ * open_ + 0.45 * aside_ * aside_ * aside_) * smoothstep(0.86, 1.02, p.y) * exp(-max(p.z + 0.55, 0.0) / 0.55) * mix(0.35, 1.0, open);
 		}
 	}
 	// The dash's cloth is worn smooth: seen flat towards the glass it is pale with sky, and towards the seats it falls dark.
