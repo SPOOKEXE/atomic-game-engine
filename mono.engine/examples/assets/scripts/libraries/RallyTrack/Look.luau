@@ -691,7 +691,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 
 		// Repairs: one place in some 21 m of each lane may have been cut out and laid anew, some of them right across.
 		float side = aside < 0.0 ? 0.0 : 1.0;
-		float seam = 0.0, fresh = 0.0, age = 0.5;
+		float seam = 0.0, fresh = 0.0, age = 0.5, patched = 0.0;
 		for (int kind = 0; kind < 2; kind++) {
 			float every = ROAD_LENGTH / floor(ROAD_LENGTH / (kind == 0 ? 21.0 : 163.0) + 0.5);
 			float spot = floor(along / every);
@@ -706,6 +706,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			vec2 inside = size - abs(from);
 			float within = min(inside.x / wide.x, inside.y / wide.y);
 			fresh = max(fresh, clamp(within + 0.5, 0.0, 1.0));
+			patched = max(patched, smoothstep(-0.10, 0.30, inside.y + 0.5 * (near.g - 0.5)) * smoothstep(-0.05, 0.05, inside.x));
 			if (within > -0.5) age = Hash(key + 13.7);
 			float rim = min(abs(inside.x) + max(-inside.y, 0.0) * 9.0, abs(inside.y) + max(-inside.x, 0.0) * 9.0);
 			float tar = mix(0.03 + 0.04 * near.a, 0.015 + 0.022 * near.a, THIN_SEAMS);
@@ -798,14 +799,34 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Paint, worn off the tops of the stones by the tyres and split by every crack under it.
 		float paint = Markings(along, aside, wide);
 		if (paint > 0.0) {
-			float worn = 0.17 + 0.35 * middle.g + 0.27 * drawn.r + 0.35 * (near.r - 0.5) + 0.2 * track;
-			worn += 0.22 * BROKEN * smoothstep(5.8, 6.4, off) * smoothstep(0.42, 0.60, 0.6 * middle.g + 0.4 * near.b);
-			worn += WORN_LINES * (0.02 + 0.15 * smoothstep(0.50, 0.70, middle.a) + 0.12 * (near.g - 0.5));
-			float stays = 1.0 - smoothstep(0.42, 0.78, worn + (m.Height - 0.45) * 0.75 * smoothstep(0.03, 0.004, pixel));
-			stays = mix(stays, 0.62, smoothstep(0.02, 0.25, pixel) * 0.7);
-			paint *= stays * (1.0 - 0.9 * crack) * (1.0 - fresh * 0.9) * (1.0 - seam * 0.6);
-			vec3 white = mix(vec3(0.60, 0.595, 0.57), vec3(0.80, 0.80, 0.775), near.b) * (0.78 + 0.3 * m.Open);
-			white *= mix(vec3(1.0), vec3(0.80, 0.805, 0.80) * (0.84 + 0.32 * drawn.g), WORN_LINES);
+			// How worn a line is swells and ebbs over some strides, for each line in its own way: two that lie side by side never go at the
+			// same place. Two sizes of noise along the road alone, and what lies across the line only frays it. Far off the
+			// smaller one would be a row of beads.
+			float own = (off < 1.0 ? 0.13 : off < 5.0 ? 0.29 : 0.41) + (aside < 0.0 ? 0.0 : 0.47), dashes = off > 1.0 && off < 5.0 ? 1.0 : 0.0;
+			float longs = floor(ROAD_LENGTH / 23.0 + 0.5) / ROAD_LENGTH, shorts = floor(ROAD_LENGTH / 6.5 + 0.5) / ROAD_LENGTH, scraped = floor(ROAD_LENGTH / 5.0 + 0.5) / ROAD_LENGTH;
+			float ebbs = 0.74 * textureGrad(skins, vec3(own, along * longs, MACRO), vec2(0.0, stepX.y * longs), vec2(0.0, stepY.y * longs)).r
+				+ 0.26 * mix(textureGrad(skins, vec3(own + 0.21, along * shorts, MACRO), vec2(0.0, stepX.y * shorts), vec2(0.0, stepY.y * shorts)).b, 0.5, 0.85 * smoothstep(14.0, 38.0, eye));
+			vec4 flakes = textureGrad(skins, vec3(at / 0.27 + 0.2, MACRO), atX / 0.27, atY / 0.27);
+			vec4 scrapes = textureGrad(skins, vec3(aside / 0.5, along * scraped, MACRO), vec2(stepX.x / 0.5, stepX.y * scraped), vec2(stepY.x / 0.5, stepY.y * scraped));
+			// Flakes and scrapes far off are finer than a pixel and would only glitter.
+			float fine = 1.0 - smoothstep(14.0, 34.0, eye);
+			flakes = mix(vec4(0.5), flakes, fine);
+			scrapes = mix(vec4(0.5), scrapes, fine);
+			float bare = smoothstep(0.40, 0.58, ebbs + 0.10 * (scrapes.g - 0.5));
+			// A repair takes the paint of one of the two middle lines with it, and it was painted again only thinly.
+			bare = max(bare, patched * (off > 1.0 ? 0.7 : (Hash(vec2(floor(along / 40.0), 5.0)) > 0.5) == (aside > 0.0) ? 1.0 : 0.25));
+			bare = max(bare, 0.8 * BROKEN * smoothstep(5.8, 6.4, off) * smoothstep(0.42, 0.60, 0.6 * middle.g + 0.4 * near.b));
+			// It goes in flakes, first at its edges and its ends and off the tops of the stones. A dash is worn less, or it would be a stub. Where
+			// flakes are too small to be seen, only the share that is left counts.
+			float dashed = mod(along, ROAD_LENGTH / floor(ROAD_LENGTH / 9.0 + 0.5));
+			float beside = max(smoothstep(0.4, 1.1, min(min(abs(off - 0.15), abs(off - LANE)), abs(off - 2.0 * LANE)) / 0.065), dashes * smoothstep(0.22, 0.0, min(abs(dashed - 1.0), abs(dashed - 4.0))));
+			float loss = mix(0.37, mix(0.64, 0.48, dashes), bare) + 0.08 * beside - 0.07 * seat;
+			float holds = 0.5 + 0.45 * (flakes.g - 0.5) + 0.40 * (scrapes.r - 0.5) + 0.30 * (near.r - 0.5) - 0.9 * (m.Height - 0.45) * smoothstep(0.03, 0.004, pixel), soft = mix(0.15, 0.22, smoothstep(0.006, 0.05, pixel));
+			// The driver sees it flat, under the sheen, where thin paint is no marking any more, so it is worn less for them. Between the stones a dim rest of it stays everywhere.
+			paint *= max(smoothstep(-soft, soft, holds - loss), 0.36 * smoothstep(0.75, 0.30, m.Height + 0.6 * (scrapes.r - 0.5))) * (1.0 - 0.8 * crack) * (1.0 - seam * 0.6);
+			// Rubber and grime lie on what is left, in streaks along the road.
+			vec3 white = mix(vec3(0.60, 0.595, 0.57), vec3(0.80, 0.80, 0.775), near.b) * (0.78 + 0.3 * m.Open) * vec3(0.84, 0.84, 0.825);
+			white *= 1.0 - 0.58 * (1.0 - 0.6 * seat) * smoothstep(0.36, 0.66, 0.5 * drawn.g + 0.3 * flakes.a + 0.2 * middle.r);
 			m.Colour = mix(m.Colour, white, paint);
 			m.Rough = mix(m.Rough, 0.34, paint);
 			m.Lean *= 1.0 - 0.45 * paint;
@@ -895,7 +916,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// A rut alone would draw it as a strip with a ruler, so low spots of a stride or two count for more than the rut they lie in.
 		float fills = stands - STANDS_FROM - 2.0 * (track - 0.4) + 1.8 * (middle.g - 0.5) + 1.3 * (near.r - 0.5), stones = (m.Height - 0.5) * mix(1.5, 0.3, smoothstep(0.004, 0.03, pixel));
 		float brim = clamp(0.10 + 0.6 * wide.x + 0.2 * wide.y, 0.12, 0.6);
-		water = mix(water, smoothstep(-brim, brim, fills - stones - 1.2 * lines), even);
+		water = mix(water, smoothstep(-brim, brim, fills - stones - 0.6 * lines), even);
 		if (water > 0.0 && even > 0.0) {
 			// A pool is small where the road to either side of here is out of it, read from the broad hollows alone. A step of 0.9 m
 			// from the middle of a rut ends on dry crowns, so the next rut is asked too. It has to be deeper, for narrow pools lie side by side.
@@ -960,7 +981,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			soaked = mix(soaked, mix(pond, 0.45 + 0.45 * pond, smoothstep(28.0, 85.0, eye)), SHEETS);
 		soaked = mix(soaked, 0.55, even);
 		gloss = mix(mix(0.015, 0.045, soaked), mix(gloss, 0.05 + 0.4 * gloss + 0.12 * soaked, SHEETS), high);
-		gloss *= (1.0 + 0.8 * ruts - 0.4 * crown) * (1.0 - 0.5 * lines) * (1.0 - 0.6 * crack) * (1.0 - 0.7 * dulls) * (1.0 - 0.5 * fresh) * (1.0 - 0.5 * wake);
+		gloss *= (1.0 + 0.8 * ruts - 0.4 * crown) * (1.0 - 0.15 * lines) * (1.0 - 0.6 * crack) * (1.0 - 0.7 * dulls) * (1.0 - 0.5 * fresh) * (1.0 - 0.5 * wake);
 		sheet = film * (1.0 + 0.7 * ruts - 0.4 * crown) * mix(1.0, 1.35 * smoothstep(0.8, 0.3, m.Height), 0.65 * grain * (1.0 - 0.75 * dulls) * (1.0 - 0.8 * ruts)) * (1.0 - 0.1 * lines) * (1.0 - mix(0.6, -0.5, here * (1.0 - grits)) * crack) * (1.0 - 0.35 * dulls);
 
 		// At speed the shutter smears half a metre of road into one, and all that is shorter is gone. What still tells tar from
@@ -976,7 +997,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		m.Colour *= 1.0 - 0.5 * wake;
 		m.Colour *= 1.0 - (0.30 * SHEETS * soaked + 0.26 * even) * (1.0 - paint);
 		// Stone that drinks water is darker. Paint does not drink, so it stays bright under the film.
-		m.Colour *= mix(mix(0.80, 0.58, max(film * 0.7, water)), 0.96, paint);
+		m.Colour *= mix(mix(0.80, 0.58, max(film * 0.7, water)), mix(0.94, 0.66, water), paint);
 		// A shore drinks and is the darkest of all, and the floor of a pool lies under brown water.
 		m.Colour *= 1.0 - CLEAR_POOLS * close * (1.0 - paint) * (1.0 - 0.7 * silted) * mix(0.20 + 0.12 * damp, 0.40, water);
 		m.Colour *= 1.0 - mix(0.50, 0.30, even) * rim * (1.0 - paint);
@@ -1278,7 +1299,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		gap *= 1.0 - 0.75 * even * smoothstep(ends - 2.2, ends - 0.05, off + 0.7 * (near.a - 0.5) + 0.9 * (rags.a - 0.5));
 		// The pale patch is a little rougher, so the sheen is a little duller on it.
 		gap *= (1.0 - 0.30 * pale) * (1.0 - 0.60 * settles);
-		float broadly = gloss * exp(-2.5 * max(tops - steep, 0.0)) + 0.65 * gap * (1.0 - 0.9 * sky) * (1.0 - 0.5 * lines) * paved;
+		float broadly = gloss * exp(-2.5 * max(tops - steep, 0.0)) + 0.65 * gap * (1.0 - 0.9 * sky) * (1.0 - 0.15 * lines) * paved;
 		broadly *= 1.0 - 0.45 * barred;
 		// Seen from behind the car the tar near by is dark round its pools, or they would have no edge. A pool has no sheen on it.
 		broadly *= mix(mix(0.25, 1.0, smoothstep(16.0, 40.0, eye) + (1.0 - smoothstep(16.0, 40.0, eye)) * even) * (1.0 - water * mix(1.0, 0.5 - 0.4 * small, even)), 1.0 - water * max(sky, smoothstep(14.0, 7.0, eye)), seat);
