@@ -397,26 +397,35 @@ WormholeSurface SurfaceOf() {
 // One pixel ray's exit. Mode 1 reads the sphere table, mode 2 marches from
 // the drawn mouth's side, mode 3 marches from the eye's own point in the
 // throat, carrying the world ray onto the surface through RayToSurface.
+//
+// A driver pastes a function whole at each call, so modes 2 and 3 share one
+// march here: compile time follows the number of copies. The calls in `main`
+// stay apart, because gathering them in one loop made the lens draw half as slow
+// again.
 MarchResult Trace(int mode, vec3 eye, vec3 ray) {
-	if (mode == 3) {
-		SurfaceState start;
-		if (!Settle(SurfaceOf(), pass.EyeState, pass.RayToSurface * vec4(ray, 0.0), start)) {
-			MarchResult lost;
-			lost.Side = 0.0;
-			lost.Direction = ray;
-			lost.Steps = 0;
-			lost.LastSide = pass.EyeState.w < 0.0 ? -1.0 : 1.0;
-			lost.LastDirection = ray;
-			return lost;
-		}
-		return MarchFrom(SurfaceOf(), start, pass.Steps);
-	}
+	bool inThroat = mode == 3;
 	vec3 origin = (pass.WorldToMouth * vec4(eye, 1.0)).xyz;
-	vec3 direction = normalize(mat3(pass.WorldToMouth) * ray);
+	vec3 direction = inThroat ? ray : normalize(mat3(pass.WorldToMouth) * ray);
 	if (mode == 1) {
 		return LookupLens(pass.Mode.y, origin, direction);
 	}
-	return March(SurfaceOf(), pass.Mode.y, origin, direction, pass.Steps);
+	WormholeSurface surface = SurfaceOf();
+	vec4 position = pass.EyeState;
+	vec4 heading = inThroat ? pass.RayToSurface * vec4(ray, 0.0) : vec4(direction, 0.0);
+	SurfaceState start;
+	if ((inThroat || MarchStart(surface, pass.Mode.y, origin, direction, position)) &&
+		Settle(surface, position, heading, start)) {
+		return MarchFrom(surface, start, pass.Steps);
+	}
+	// A ray that meets only flat space, or grazes the sheet and will not
+	// settle, leaves unchanged. One from inside a throat is lost.
+	MarchResult unmarched;
+	unmarched.Side = inThroat ? 0.0 : pass.Mode.y;
+	unmarched.Direction = direction;
+	unmarched.Steps = 0;
+	unmarched.LastSide = inThroat ? (pass.EyeState.w < 0.0 ? -1.0 : 1.0) : pass.Mode.y;
+	unmarched.LastDirection = direction;
+	return unmarched;
 }
 
 // The colour a library exit shows. Side A is mouth A's chart; side B's chart

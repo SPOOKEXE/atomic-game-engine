@@ -3,7 +3,8 @@
 //
 // Every function mirrors the C++ one of the same name, except that normals and
 // the root find's slope come from analytic gradients where the library takes
-// central differences. Lengths arrive already
+// central differences, and `March` is split into `MarchStart`, `Settle` and
+// `MarchFrom` for the caller to join. Lengths arrive already
 // floored and clamped (`FillShapeUniforms`), so the shader never re-derives a
 // constant the library owns. The root find and Newton settle stop at float
 // rounding instead of the library's double tolerances; the parity test in
@@ -232,13 +233,6 @@ float SurfaceDistanceGradient(WormholeSurface surface, vec4 point, out vec4 grad
 	return tube + (sheet - tube) * weight - radius * weight * (1.0 - weight);
 }
 
-vec4 SurfaceNormal(WormholeSurface surface, vec4 point) {
-	vec4 gradient;
-	SurfaceDistanceGradient(surface, point, gradient);
-	float size = length(gradient);
-	return size > 0.0 ? gradient / size : vec4(0.0);
-}
-
 bool OnFlatSheet(WormholeSurface surface, vec4 position) {
 	return ThroatDistance(surface, position) > surface.Softness + 1e-6 * surface.Feature;
 }
@@ -247,14 +241,17 @@ bool OnFlatSheet(WormholeSurface surface, vec4 position) {
 // tangent space there.
 bool Settle(WormholeSurface surface, vec4 position, vec4 direction, out SurfaceState state) {
 	float tolerance = 1e-6 * surface.Feature;
-	for (int iteration = 0; iteration < SETTLE_ITERATIONS; ++iteration) {
-		float distance = SurfaceDistance(surface, position);
-		if (abs(distance) <= tolerance) {
+	vec4 normal;
+	for (int iteration = 0;; ++iteration) {
+		vec4 gradient;
+		float distance = SurfaceDistanceGradient(surface, position, gradient);
+		float steepness = length(gradient);
+		normal = steepness > 0.0 ? gradient / steepness : vec4(0.0);
+		if (abs(distance) <= tolerance || iteration == SETTLE_ITERATIONS) {
 			break;
 		}
-		position -= SurfaceNormal(surface, position) * distance;
+		position -= normal * distance;
 	}
-	vec4 normal = SurfaceNormal(surface, position);
 	vec4 tangent = direction - normal * dot(direction, normal);
 	state.Position = position;
 	state.Normal = normal;
@@ -297,6 +294,45 @@ float StepLength(WormholeSurface surface, SurfaceState state, float minimum, flo
 	return clamp(scale * feature, minimum, maximum);
 }
 
+// The turns between which a chord's end crosses the surface: the distance is
+// negative at `low` and positive at `high`. Each end halves toward the
+// straight chord until its sign is right, and `low` then reaches past a quarter
+// turn, over a sharp edge.
+bool Bracket(
+	WormholeSurface surface, vec4 start, vec4 velocity, vec4 normal, float stepLength, inout float low, inout float high
+) {
+	bool lowFound = false;
+	int halving = 0;
+	float reverse = EDGE_REVERSE;
+	for (int attempt = 0; attempt < 2 * BRACKET_HALVINGS + EDGE_HALVINGS + 2; ++attempt) {
+		float turn = lowFound ? high : low;
+		float value = SurfaceDistance(surface, start + (velocity * cos(turn) + normal * sin(turn)) * stepLength);
+		if (!lowFound) {
+			if (value < 0.0) {
+				lowFound = true;
+				halving = 0;
+			} else if (halving < BRACKET_HALVINGS) {
+				low *= 0.5;
+				++halving;
+			} else if (halving < BRACKET_HALVINGS + EDGE_HALVINGS) {
+				low = reverse - PI;
+				reverse *= 0.5;
+				++halving;
+			} else {
+				return false;
+			}
+		} else if (value > 0.0) {
+			return true;
+		} else if (halving < BRACKET_HALVINGS) {
+			high *= 0.5;
+			++halving;
+		} else {
+			return false;
+		}
+	}
+	return false;
+}
+
 // One chord step: rotate a chord of the given length from the velocity toward
 // the normal until its end is on the surface.
 bool Step(WormholeSurface surface, SurfaceState state, float stepLength, out SurfaceState next) {
@@ -305,58 +341,42 @@ bool Step(WormholeSurface surface, SurfaceState state, float stepLength, out Sur
 	vec4 velocity = state.Direction - normal * dot(state.Direction, normal);
 	velocity /= max(length(velocity), 1e-20);
 
+	// Starts at the straight chord. The surface is evaluated in one place here
+	// and one in `Bracket`, because a driver pastes every call in full and the
+	// time it takes to compile the shader grows with each.
 	float turn = 0.0;
+	vec4 heading = velocity;
+	float low = -HALF_PI;
+	float high = HALF_PI;
+	float change = HALF_PI;
 	// The gradient at the latest chord end: Newton's slope, then the end normal.
 	vec4 gradient;
-	float value = SurfaceDistanceGradient(surface, start + velocity * stepLength, gradient);
-	if (value != 0.0) {
-		float low = -HALF_PI;
-		float high = HALF_PI;
-		float lowValue = SurfaceDistance(surface, start + (velocity * cos(low) + normal * sin(low)) * stepLength);
-		for (int halving = 0; halving < BRACKET_HALVINGS && !(lowValue < 0.0); ++halving) {
-			low *= 0.5;
-			lowValue = SurfaceDistance(surface, start + (velocity * cos(low) + normal * sin(low)) * stepLength);
+	for (int iteration = 0;; ++iteration) {
+		float value = SurfaceDistanceGradient(surface, start + heading * stepLength, gradient);
+		if (value == 0.0 || iteration == ROOT_ITERATIONS || change <= 1e-7 || high - low <= 1e-7) {
+			break;
 		}
-		float reverse = EDGE_REVERSE;
-		for (int halving = 0; halving < EDGE_HALVINGS && !(lowValue < 0.0); ++halving) {
-			low = reverse - PI;
-			lowValue = SurfaceDistance(surface, start + (velocity * cos(low) + normal * sin(low)) * stepLength);
-			reverse *= 0.5;
-		}
-		float highValue = SurfaceDistance(surface, start + (velocity * cos(high) + normal * sin(high)) * stepLength);
-		for (int halving = 0; halving < BRACKET_HALVINGS && !(highValue > 0.0); ++halving) {
-			high *= 0.5;
-			highValue =
-				SurfaceDistance(surface, start + (velocity * cos(high) + normal * sin(high)) * stepLength);
-		}
-		if (!(lowValue < 0.0 && highValue > 0.0)) {
+		if (iteration == 0 && !Bracket(surface, start, velocity, normal, stepLength, low, high)) {
 			return false;
 		}
 		// Safeguarded Newton from the straight chord, bisecting whenever
 		// Newton leaves the bracket.
-		for (int iteration = 0; iteration < ROOT_ITERATIONS && value != 0.0; ++iteration) {
-			if (value < 0.0) {
-				low = turn;
-			} else {
-				high = turn;
-			}
-			// The chord end moves along the chord turned a quarter further.
-			float slope = dot(gradient, (normal * cos(turn) - velocity * sin(turn)) * stepLength);
-			float following = turn - value / slope;
-			if (isnan(following) || isinf(following) || following <= low || following >= high) {
-				following = 0.5 * (low + high);
-			}
-			float change = abs(following - turn);
-			turn = following;
-			value = SurfaceDistanceGradient(
-				surface, start + (velocity * cos(turn) + normal * sin(turn)) * stepLength, gradient
-			);
-			if (change <= 1e-7 || high - low <= 1e-7) {
-				break;
-			}
+		if (value < 0.0) {
+			low = turn;
+		} else {
+			high = turn;
 		}
+		// The chord end moves along the chord turned a quarter further.
+		float slope = dot(gradient, (normal * cos(turn) - velocity * sin(turn)) * stepLength);
+		float following = turn - value / slope;
+		if (isnan(following) || isinf(following) || following <= low || following >= high) {
+			following = 0.5 * (low + high);
+		}
+		change = abs(following - turn);
+		turn = following;
+		heading = velocity * cos(turn) + normal * sin(turn);
 	}
-	vec4 chord = (velocity * cos(turn) + normal * sin(turn)) * stepLength;
+	vec4 chord = heading * stepLength;
 	vec4 end = start + chord;
 	float gradientSize = length(gradient);
 	vec4 endNormal = gradientSize > 0.0 ? gradient / gradientSize : vec4(0.0);
@@ -400,10 +420,10 @@ MarchResult MarchFrom(WormholeSurface surface, SurfaceState state, vec4 steps) {
 	for (int count = 0; count < cap; ++count) {
 		float stepLength = StepLength(surface, state, steps.x, steps.y, steps.z);
 		SurfaceState next;
-		bool moved = Step(surface, state, stepLength, next);
-		for (int halving = 0; !moved && halving < STEP_HALVINGS; ++halving) {
-			stepLength *= 0.5;
+		bool moved = false;
+		for (int halving = 0; !moved && halving <= STEP_HALVINGS; ++halving) {
 			moved = Step(surface, state, stepLength, next);
+			stepLength *= 0.5;
 		}
 		if (!moved) {
 			result.Steps = count;
@@ -428,14 +448,10 @@ MarchResult MarchFrom(WormholeSurface surface, SurfaceState state, vec4 steps) {
 	return result;
 }
 
-// Marches a mouth-local 3D ray from one side; Side is -1 for A, +1 for B.
-MarchResult March(WormholeSurface surface, float side, vec3 origin, vec3 direction, vec4 steps) {
-	MarchResult unchanged;
-	unchanged.Side = side;
-	unchanged.Direction = direction;
-	unchanged.Steps = 0;
-	unchanged.LastSide = side;
-	unchanged.LastDirection = direction;
+// Where a mouth-local 3D ray from one side (-1 for A, +1 for B) starts its
+// march, before `Settle`. False for a ray that only meets flat space.
+bool MarchStart(WormholeSurface surface, float side, vec3 origin, vec3 direction, out vec4 position) {
+	position = vec4(0.0);
 	float lens = surface.LensRadius;
 	float along = dot(origin, direction);
 	// A line that never comes within the bounding radius only meets flat
@@ -443,23 +459,19 @@ MarchResult March(WormholeSurface surface, float side, vec3 origin, vec3 directi
 	// lens sphere, whose entry point settles badly, out of the march.
 	vec3 closest = origin - direction * min(along, 0.0);
 	if (along < 0.0 && dot(closest, closest) > surface.Bound * surface.Bound) {
-		return unchanged;
+		return false;
 	}
 	if (along >= 0.0 && dot(origin, origin) > surface.Bound * surface.Bound) {
-		return unchanged;
+		return false;
 	}
 	float outside = dot(origin, origin) - lens * lens;
 	if (outside > 0.0) {
 		float discriminant = along * along - outside;
 		if (along >= 0.0 || discriminant <= 0.0) {
-			return unchanged;
+			return false;
 		}
 		origin += direction * (-along - sqrt(discriminant));
 	}
-	SurfaceState start;
-	if (!Settle(surface, vec4(origin, side * surface.Depth), vec4(direction, 0.0), start)) {
-		// A start on the flat sheet that will not settle is a grazing ray: flat.
-		return unchanged;
-	}
-	return MarchFrom(surface, start, steps);
+	position = vec4(origin, side * surface.Depth);
+	return true;
 }
