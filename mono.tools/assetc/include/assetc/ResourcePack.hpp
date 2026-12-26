@@ -47,7 +47,8 @@ namespace assetc {
 
 	// One block a pack was read into.
 	struct PackBlock {
-		// The file stem: `stone`, or `stone_3` for the third tile of a connected texture.
+		// The file stem: `stone`, `stone_3` for the third tile of a connected texture, or
+		// `stone_repeat` for all the tiles of one that repeats, laid out as one picture.
 		std::string Name;
 		uint32_t Width = 0, Height = 0;
 		bool Normal = false, Specular = false, Glows = false;
@@ -73,7 +74,9 @@ namespace assetc {
 	// Reads `pack` and writes one `.mat` and its maps for each block into `output`.
 	//
 	// Block textures and connected-texture tiles are read, from every namespace in the pack. Item,
-	// entity and interface art is not. Files are never written outside `output`, whatever the
+	// entity and interface art is not. The tiles of a connected texture that repeats over several
+	// blocks are also put together as one picture, which is named after the first block that wears
+	// it. Files are never written outside `output`, whatever the
 	// archive names them, and a link in a folder is not followed. A block whose files another one
 	// already gave is skipped, in the order of their paths. Importing over an earlier import removes
 	// what that one wrote and this one did not. It knows its own materials by their first line, so a

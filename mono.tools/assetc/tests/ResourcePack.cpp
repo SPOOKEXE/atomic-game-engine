@@ -311,6 +311,68 @@ TEST_CASE("two blocks of one name are reported and the first is kept", "[assetc]
 	CHECK_FALSE(fs::exists(raw / "stone_normal.mat"));
 }
 
+TEST_CASE("tiles that repeat are laid out as one picture", "[assetc][resourcepack]") {
+	Scratch scratch;
+	const std::string root = "assets/minecraft/", tiles = root + "optifine/ctm/";
+	const auto shade = [](uint8_t value, uint32_t side = 2) {
+		return Png(Flat(side, side, {value, value, value, 255}));
+	};
+	const auto text = [](std::string_view words) {
+		const auto *first = reinterpret_cast<const std::byte *>(words.data());
+		return std::vector<std::byte>(first, first + words.size());
+	};
+	const auto flat = Png(Flat(2, 2, {128, 128, 255, 255}));
+	const fs::path zip = scratch.Root / "tiles.zip", raw = scratch.Root / "raw";
+	Zip(zip,
+		{
+			{root + "textures/block/stone.png", shade(10)},
+			{root + "textures/block/stone_n.png", flat},
+			{tiles + "stone/1.png", shade(20)},
+			{tiles + "stone/1_n.png", flat},
+			{tiles + "stone/2.png", shade(30)},
+			{tiles + "stone/2_n.png", flat},
+			// The plain block first, then its tiles, with a comment and Windows line ends.
+			{tiles + "stone/rock.properties",
+			 text(
+				 "# rock\r\nmethod = repeat\r\nwidth=3\r\nheight=1\r\nmatchTiles=stone smooth_stone\r\n"
+				 "tiles=textures/block/stone 1-2\r\n"
+			 )},
+			// Two rows, by names and by no block it says it is for.
+			{tiles + "teal/a.png", shade(40)},
+			{tiles + "teal/b.png", shade(50)},
+			{tiles + "teal/teal.properties", text("method=repeat\nwidth=1\nheight=2\ntiles=a b.png")},
+			// Not a repeat, a shape that does not fit, a tile that is not there and one of another size.
+			{tiles + "glass.properties", text("method=ctm\ntiles=1-4\nwidth=2\nheight=2")},
+			{tiles + "short.properties", text("method=repeat\nwidth=2\nheight=2\ntiles=1-3")},
+			{tiles + "huge.properties",
+			 text("method=repeat\nwidth=4294967295\nheight=4294967295\ntiles=0-4294967295")},
+			{tiles + "gone.properties", text("method=repeat\nwidth=2\nheight=1\ntiles=../../../../x 7")},
+			{tiles + "odd/1.png", shade(60)},
+			{tiles + "odd/2.png", shade(70, 4)},
+			{tiles + "odd/odd.properties", text("method=repeat\nwidth=2\nheight=1\ntiles=1-2")},
+		});
+	const auto report = Import(zip, raw);
+	const TextureData stone = Image(raw / "stone_repeat.png"), teal = Image(raw / "teal_repeat.png");
+	REQUIRE(stone.Width == 6);
+	REQUIRE(stone.Height == 2);
+	for (size_t index = 0; index < 12; ++index)
+		CHECK(At(stone, index)[0] == 10 * (index % 6 / 2 + 1));
+	REQUIRE(teal.Width == 2);
+	REQUIRE(teal.Height == 4);
+	CHECK(At(teal, 3)[0] == 40);
+	CHECK(At(teal, 4)[0] == 50);
+	// Its maps come along, and the tiles are still there one by one.
+	CHECK(Image(raw / "stone_repeat_normal.png").Width == 6);
+	CHECK(fs::exists(raw / "stone_repeat.mat"));
+	CHECK(fs::exists(raw / "stone_2.mat"));
+	CHECK(report.Blocks.size() == 9);
+	CHECK(report.Skipped.size() == 4);
+	CHECK(Said(report, "short.properties", "do not lay out") == 1);
+	CHECK(Said(report, "huge.properties", "do not lay out") == 1);
+	CHECK(Said(report, "gone.properties", "missing") == 1);
+	CHECK(Said(report, "odd.properties", "different sizes") == 1);
+}
+
 TEST_CASE("a pack's sizes and names are checked before they are used", "[assetc][resourcepack]") {
 	Scratch scratch;
 	const std::string block = "assets/minecraft/textures/block/";

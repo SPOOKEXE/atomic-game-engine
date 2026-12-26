@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <assetc/ResourcePack.hpp>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -345,19 +346,41 @@ namespace assetc {
 			return removed;
 		}
 
-		// The material name of a block's colour texture, or nothing for any other file.
-		std::optional<std::string> BlockName(std::string_view path) {
-			constexpr std::string_view PNG = ".png", ASSETS = "assets/";
+		// Appends `text` with what may not reach the disk as `_`. Only letters, digits and `_-` do,
+		// so no name can climb out of the output.
+		void AppendSafe(std::string &name, std::string_view text) {
+			for (const char letter : text)
+				name += (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') ||
+								(letter >= '0' && letter <= '9') || letter == '-'
+							? letter
+							: '_';
+		}
+
+		// A path in a pack, cut into the folder of its namespace, the namespace and the rest.
+		struct PackPath {
+			std::string_view Folder, Owner, Rest;
+		};
+		std::optional<PackPath> SplitPath(std::string_view path) {
+			constexpr std::string_view ASSETS = "assets/";
 			// An archive of a folder holds the pack one level down.
 			const size_t root = path.starts_with(ASSETS) ? 0 : path.find("/assets/");
-			if (root == std::string_view::npos || !path.ends_with(PNG)) return std::nullopt;
-			path.remove_prefix(root == 0 ? ASSETS.size() : root + 1 + ASSETS.size());
+			if (root == std::string_view::npos) return std::nullopt;
+			const size_t from = root == 0 ? ASSETS.size() : root + 1 + ASSETS.size();
+			const size_t space = path.find('/', from);
+			if (space == std::string_view::npos) return std::nullopt;
+			return PackPath{
+				path.substr(0, space + 1), path.substr(from, space - from), path.substr(space + 1)
+			};
+		}
+
+		// The material name of a block's colour texture, or nothing for any other file.
+		std::optional<std::string> BlockName(std::string_view path) {
+			constexpr std::string_view PNG = ".png";
+			const auto split = SplitPath(path);
+			if (!split || !path.ends_with(PNG)) return std::nullopt;
+			path = split->Rest;
 			path.remove_suffix(PNG.size());
 			if (path.ends_with("_n") || path.ends_with("_s")) return std::nullopt;
-			const size_t space = path.find('/');
-			if (space == std::string_view::npos) return std::nullopt;
-			const std::string_view owner = path.substr(0, space);
-			path.remove_prefix(space + 1);
 			bool found = false;
 			for (const std::string_view folder :
 				 {"textures/block/", "textures/blocks/", "optifine/ctm/", "mcpatcher/ctm/"})
@@ -366,14 +389,96 @@ namespace assetc {
 					found = true;
 				}
 			if (!found || path.empty()) return std::nullopt;
-			std::string name = owner == "minecraft" ? std::string() : std::string(owner) + "_";
-			// Only letters, digits and `_-` reach the disk, so no name can climb out of the output.
-			for (const char letter : path)
-				name += (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') ||
-								(letter >= '0' && letter <= '9') || letter == '-'
-							? letter
-							: '_';
+			std::string name = split->Owner == "minecraft" ? std::string() : std::string(split->Owner) + "_";
+			AppendSafe(name, path);
 			return name;
+		}
+
+		// A connected texture that repeats over several blocks, as a `.properties` file lists it.
+		struct Repeat {
+			std::string Name;
+			uint32_t Across = 0, Down = 0;
+			// Paths in the pack, row by row from the top left.
+			std::vector<std::string> Tiles;
+		};
+		// The most blocks one repeat may cover.
+		constexpr size_t MAXIMUM_TILES = 256;
+
+		// Reads the connected texture at `path`. Nothing when it does not repeat, and `failure` too
+		// when it does in a way that cannot be read.
+		std::optional<Repeat>
+		RepeatOf(const std::string &path, std::span<const std::byte> bytes, std::string &failure) {
+			const auto split = SplitPath(path);
+			if (!split || !path.ends_with(".properties") ||
+				!(split->Rest.starts_with("optifine/ctm/") || split->Rest.starts_with("mcpatcher/ctm/")))
+				return std::nullopt;
+			std::map<std::string, std::string, std::less<>> values;
+			std::string_view text(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+			const auto trimmed = [](std::string_view part) {
+				const size_t first = part.find_first_not_of(" \t\r");
+				if (first == std::string_view::npos) return std::string_view();
+				return part.substr(first, part.find_last_not_of(" \t\r") - first + 1);
+			};
+			while (!text.empty()) {
+				const size_t end = std::min(text.find('\n'), text.size());
+				const std::string_view line = trimmed(text.substr(0, end));
+				text.remove_prefix(std::min(end + 1, text.size()));
+				const size_t equals = line.find('=');
+				if (line.starts_with('#') || equals == std::string_view::npos) continue;
+				values.emplace(trimmed(line.substr(0, equals)), trimmed(line.substr(equals + 1)));
+			}
+			if (values["method"] != "repeat") return std::nullopt;
+
+			const auto words = [](std::string_view list) {
+				std::vector<std::string_view> out;
+				while (!list.empty()) {
+					const size_t end = std::min(list.find_first_of(" ,\t"), list.size());
+					if (end > 0) out.push_back(list.substr(0, end));
+					list.remove_prefix(std::min(end + 1, list.size()));
+				}
+				return out;
+			};
+			const auto number = [](std::string_view word) -> std::optional<uint32_t> {
+				uint32_t value = 0;
+				const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), value);
+				if (error != std::errc() || end != word.data() + word.size()) return std::nullopt;
+				return value;
+			};
+			Repeat repeat;
+			repeat.Across = number(values["width"]).value_or(0);
+			repeat.Down = number(values["height"]).value_or(0);
+			const std::string beside = path.substr(0, path.rfind('/') + 1);
+			for (const std::string_view word : words(values["tiles"])) {
+				const size_t dash = word.find('-');
+				const auto first = number(word.substr(0, dash));
+				const auto last = dash == std::string_view::npos ? first : number(word.substr(dash + 1));
+				if (first && last) {
+					for (uint64_t tile = *first; tile <= *last && repeat.Tiles.size() <= MAXIMUM_TILES;
+						 ++tile)
+						repeat.Tiles.push_back(beside + std::to_string(tile) + ".png");
+				} else {
+					std::string tile = (word.starts_with("textures/") ? std::string(split->Folder) : beside);
+					tile += word;
+					if (!tile.ends_with(".png")) tile += ".png";
+					repeat.Tiles.push_back(std::move(tile));
+				}
+				if (repeat.Tiles.size() > MAXIMUM_TILES) break;
+			}
+			if (repeat.Tiles.empty() || repeat.Tiles.size() > MAXIMUM_TILES ||
+				uint64_t(repeat.Across) * repeat.Down != repeat.Tiles.size()) {
+				failure = "its width and height do not lay out its tiles";
+				return std::nullopt;
+			}
+			// It goes by the first block that wears it.
+			const auto worn = words(values[values["matchTiles"].empty() ? "matchBlocks" : "matchTiles"]);
+			std::string_view name = split->Rest;
+			name.remove_prefix(name.rfind('/') + 1);
+			name.remove_suffix(std::string_view(".properties").size());
+			if (!worn.empty()) name = worn.front();
+			if (split->Owner != "minecraft") AppendSafe(repeat.Name, std::string(split->Owner) + "_");
+			AppendSafe(repeat.Name, name);
+			repeat.Name += "_repeat";
+			return repeat;
 		}
 
 		bool Write(const fs::path &path, std::span<const std::byte> bytes) {
@@ -434,7 +539,9 @@ namespace assetc {
 			skip(link, "a link, which is not followed");
 
 		std::vector<std::pair<std::string, std::string>> blocks;
+		std::vector<std::string> connected;
 		files.Each([&](const std::string &path) {
+			if (path.ends_with(".properties")) connected.push_back(path);
 			auto name = BlockName(path);
 			if (!name) return;
 			if (name->size() > MAXIMUM_NAME)
@@ -445,12 +552,17 @@ namespace assetc {
 		// The files written, in small letters, since some file systems do not tell the two apart.
 		std::set<std::string> written;
 		uint64_t pixels = 0;
-		for (const auto &[path, name] : blocks) {
+		struct Pictures {
+			TextureData Colour, Normal, Specular;
+			uint32_t Frames = 1;
+		};
+		// The pictures of the block whose colour is at `path`, or nothing when that cannot be read.
+		const auto load = [&](const std::string &path) -> std::optional<Pictures> {
 			const std::string stem = path.substr(0, path.size() - 4);
 			const bool animated = files.Has(path + ".mcmeta");
+			uint32_t frames = 1;
 			// Reads one picture, and keeps the first frame of an animated one. Each map may have
 			// frames of its own size.
-			uint32_t frames = 1;
 			const auto read = [&](const std::string &from, TextureData &image) {
 				const auto refuse = [&](const std::string &reason) {
 					skip(from, reason);
@@ -490,12 +602,17 @@ namespace assetc {
 				image.Pixels.resize(size_t(image.Width) * image.Height * 4);
 				return true;
 			};
-			TextureData colour, normal, specular;
-			if (!read(path, colour)) continue;
-			if (files.Has(stem + "_n.png")) (void)read(stem + "_n.png", normal);
-			if (files.Has(stem + "_s.png")) (void)read(stem + "_s.png", specular);
-
-			const BlockMaps maps = ConvertLabPbr(colour, normal, specular);
+			Pictures pictures;
+			if (!read(path, pictures.Colour)) return std::nullopt;
+			if (files.Has(stem + "_n.png")) (void)read(stem + "_n.png", pictures.Normal);
+			if (files.Has(stem + "_s.png")) (void)read(stem + "_s.png", pictures.Specular);
+			pictures.Frames = frames;
+			return pictures;
+		};
+		// Writes one block's maps and its material. A name already taken is reported and left out.
+		// False when the disk refuses.
+		const auto emit = [&](const std::string &path, const std::string &name, const Pictures &pictures) {
+			const BlockMaps maps = ConvertLabPbr(pictures.Colour, pictures.Normal, pictures.Specular);
 			const std::array<const TextureData *, MAPS.size()> images{
 				&maps.Colour, &maps.Normal, &maps.Packed, &maps.Emissive
 			};
@@ -506,7 +623,7 @@ namespace assetc {
 				std::ranges::find_if(own, [&](const auto &file) { return written.contains(FileKey(file)); });
 			if (taken != own.end()) {
 				skip(path, "another block of the pack already gives " + *taken);
-				continue;
+				return true;
 			}
 			for (const std::string &file : own)
 				written.insert(FileKey(file));
@@ -519,13 +636,15 @@ namespace assetc {
 			if (!maps.Normal.Pixels.empty()) source += "normal = " + name + "_normal.png\n";
 			if (!maps.Packed.Pixels.empty()) {
 				source += "packed_pbr = " + name + "_pbr.png\n";
-				source += specular.Pixels.empty() ? "packed_roughness = none\npacked_metalness = none\n"
-												  : "packed_roughness = r\npacked_metalness = b\n";
-				source += normal.Pixels.empty() ? "packed_occlusion = none\npacked_height = none\n"
-												: "packed_occlusion = g\npacked_height = a\n";
+				source += pictures.Specular.Pixels.empty()
+							  ? "packed_roughness = none\npacked_metalness = none\n"
+							  : "packed_roughness = r\npacked_metalness = b\n";
+				source += pictures.Normal.Pixels.empty() ? "packed_occlusion = none\npacked_height = none\n"
+														 : "packed_occlusion = g\npacked_height = a\n";
 			}
 			if (!maps.Emissive.Pixels.empty()) source += "emissive = " + name + "_emissive.png\n";
-			if (!specular.Pixels.empty()) source += "specular = " + std::to_string(maps.Specular) + "\n";
+			if (!pictures.Specular.Pixels.empty())
+				source += "specular = " + std::to_string(maps.Specular) + "\n";
 			// The material goes last, so one that stands has every map it names.
 			if (!Write(output / (name + ".mat"), std::as_bytes(std::span(source)))) {
 				failure = "cannot write " + (output / (name + ".mat")).string();
@@ -533,15 +652,67 @@ namespace assetc {
 			}
 			report.Blocks.push_back({
 				.Name = name,
-				.Width = colour.Width,
-				.Height = colour.Height,
-				.Normal = !normal.Pixels.empty(),
-				.Specular = !specular.Pixels.empty(),
+				.Width = pictures.Colour.Width,
+				.Height = pictures.Colour.Height,
+				.Normal = !pictures.Normal.Pixels.empty(),
+				.Specular = !pictures.Specular.Pixels.empty(),
 				.Glows = !maps.Emissive.Pixels.empty(),
-				.Frames = frames,
+				.Frames = pictures.Frames,
 				.Porosity = maps.Porosity,
 				.Scattering = maps.Scattering,
 			});
+			return true;
+		};
+
+		for (const auto &[path, name] : blocks)
+			if (const auto pictures = load(path); pictures && !emit(path, name, *pictures)) return false;
+
+		// Tiles that repeat over several blocks, put together. Apart, each picture wraps into
+		// itself at its edges and shows a line there.
+		for (const std::string &path : connected) {
+			std::string reason;
+			const auto repeat = RepeatOf(path, files.Read(path), reason);
+			if (!reason.empty()) skip(path, reason);
+			if (!repeat || repeat->Tiles.size() < 2) continue;
+			if (repeat->Name.size() > MAXIMUM_NAME) {
+				skip(path, "its name is longer than " + std::to_string(MAXIMUM_NAME) + " letters");
+				continue;
+			}
+			Pictures whole;
+			// Lays the tile at `index` into `into`, which the first tile gives its size.
+			const auto lay = [&](const TextureData &tile, TextureData &into, size_t index) {
+				if (index == 0) {
+					if (tile.Pixels.empty()) return true;
+					if (uint64_t(tile.Width) * repeat->Across > MAXIMUM_SIDE ||
+						uint64_t(tile.Height) * repeat->Down > MAXIMUM_SIDE)
+						return false;
+					into = Blank(tile.Width * repeat->Across, tile.Height * repeat->Down);
+				}
+				if (tile.Width * repeat->Across != into.Width || tile.Height * repeat->Down != into.Height)
+					return false;
+				const size_t left = index % repeat->Across * tile.Width;
+				const size_t top = index / repeat->Across * tile.Height;
+				for (size_t row = 0; row < tile.Height; ++row)
+					std::memcpy(
+						&into.Pixels[((top + row) * into.Width + left) * 4],
+						&tile.Pixels[row * tile.Width * 4],
+						size_t(tile.Width) * 4
+					);
+				return true;
+			};
+			for (size_t index = 0; index < repeat->Tiles.size() && reason.empty(); ++index) {
+				const std::string &from = repeat->Tiles[index];
+				const auto tile = files.Has(from) ? load(from) : std::nullopt;
+				if (!tile)
+					reason = "its tile " + Shown(from) + " is missing or cannot be read";
+				else if (!lay(tile->Colour, whole.Colour, index) || !lay(tile->Normal, whole.Normal, index) ||
+						 !lay(tile->Specular, whole.Specular, index))
+					reason = "its tiles have different sizes or maps, or are too large together";
+			}
+			if (!reason.empty())
+				skip(path, reason);
+			else if (!emit(path, repeat->Name, whole))
+				return false;
 		}
 		if (report.Blocks.empty()) {
 			failure = "no block texture in " + pack.string();
