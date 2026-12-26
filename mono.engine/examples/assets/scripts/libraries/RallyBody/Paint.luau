@@ -93,6 +93,11 @@ const float TAIL_HAZE = 0.022; // the light in the road water that hangs over th
 const float TAIL_SEAMS = 0.55; // shade under the tail's lip, under its lamps and in the tailgate's gap
 const float ARCH_WORN = 1.0; // the arches are as dirty as the paint round them, darker at their feet and in the gap to the body
 const float EDGE_BROKEN = 0.58; // the bright line along the shoulder and the pillars comes and goes
+const float LAMP_CELLS = 1.0; // each tail lamp is a lit cell of its own, red down to its foot, with dirt only there and in the corners; 0 is one lit spot under a film
+const float LAMP_FRAME = 0.006; // metres of black that each cell has inside its edge, more from afar so that a coarse picture keeps it
+const float LAMP_GLINT = 0.75; // how bright the one patch of sky on each lamp is
+const float LAMP_HALO = 0.5; // the red that a lamp throws on the paint right beside its frame
+const float LETTERS_HOLD = 0.65; // how much of the wear and the film the name between the lamps is spared, so that no letter fades out; 0 spares none
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
 // A direction from one space into another, given two steps along the surface as both spaces see them. It loses what
@@ -551,6 +556,8 @@ vec4 RoadFilm(vec3 p, vec3 n, int kind, float pixel, out float gap, out float du
 		if (kind >= 6 && kind <= 8) {
 			dull = 0.12 + 0.22 * smoothstep(0.40, 0.65, broken);
 			film = 0.30 * smoothstep(0.36, 0.62, broken + 0.22 * smoothstep(0.80, 0.72, p.y));
+			film *= mix(1.0, smoothstep(0.765, 0.735, p.y), LAMP_CELLS);
+			dull *= 1.0 - 0.8 * LAMP_CELLS;
 		}
 		// The small name under the lamp stays to be read.
 		if (p.x > 0.0 && p.y < 0.72) film *= kind == 13 ? 0.25 : mix(0.55, 1.0, smoothstep(0.0, 0.05, length(max(abs(p.xy - vec2(0.555, 0.645)) - vec2(0.075, 0.045), 0.0))));
@@ -618,6 +625,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		kind = metal > 0.5 ? 14 : 10;
 	}
 	bool wheel = (kind >= 10 && kind <= 12) || kind == 14;
+	// The dark letters of the name between the tail lamps.
+	float held = kind == 13 && p.z > 1.8 && p.y > 0.72 && p.y < 0.88 && base.g < 0.2 ? LETTERS_HOLD : 0.0;
 
 
 	// All the noise there is, at the places where this kind of surface wants it.
@@ -667,23 +676,24 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		vec2 cell = kind == 7 ? vec2(0.629, 0.054) : kind == 6 ? vec2(0.5355, 0.0355) : kind == 17 ? vec2(0.474, 0.022) : vec2(0.425, 0.023);
 		vec2 off = vec2(abs(p.x), p.y) - vec2(cell.x, 0.797);
 		vec2 slide = vec2(p.x < 0.0 ? -eye.x : eye.x, eye.y);
-		vec2 bowl = off - vec2(0.0, 0.014) - slide * 0.06;
+		vec2 bowl = off - vec2(0.0, mix(0.014, 0.006, LAMP_CELLS)) - slide * mix(0.06, 0.035, LAMP_CELLS);
 		float rib = fract(p.y / 0.0212), shown = 1.0 - smoothstep(0.35, 0.8, fwidth(p.y) / 0.0212);
 		float lens = mix(0.5, smoothstep(0.0, 0.25, rib) * smoothstep(1.0, 0.55, rib), shown);
-		float wall = min(cell.y - abs(off.x), 0.074 - abs(off.y));
+		// The wing hides the last of the outer lamp, so its frame begins further in.
+		float wall = min(cell.y - abs(off.x) - (kind == 7 && off.x > 0.0 ? 0.017 * LAMP_CELLS : 0.0), 0.074 - abs(off.y));
 		float sunk = smoothstep(0.0, 0.011, wall) * mix(0.35, 1.0, smoothstep(0.074, 0.035, off.y));
-		float glass = smoothstep(-0.044 - pixel, -0.044 + pixel, off.y);
+		float glass = mix(smoothstep(-0.044 - pixel, -0.044 + pixel, off.y), 1.0, LAMP_CELLS);
 		float far = dot(bowl, bowl);
 		// The bowl gathers light round its middle and is dark at its rim.
 		// Facets of the reflector stand round it as a net.
 		vec2 net = abs(fract(bowl / 0.0145) - 0.5);
 		float facet = mix(0.8, 0.45 + 1.1 * smoothstep(0.5, 0.2, max(net.x, net.y)), 1.0 - smoothstep(0.3, 0.8, pixel / 0.0145));
-		float dish = exp(-far * mix(900.0, 620.0, LAMPS_BLOOM)) * facet, bulb = exp(-far * mix(6500.0, 3200.0, LAMPS_BLOOM));
+		float dish = exp(-far * mix(mix(900.0, 620.0, LAMPS_BLOOM), 520.0, LAMP_CELLS)) * facet, bulb = exp(-far * mix(mix(6500.0, 3200.0, LAMPS_BLOOM), 2300.0, LAMP_CELLS));
 		base *= sunk * mix(0.55, 0.3 + 1.1 * dish, glass) * (0.45 + 0.9 * lens);
 		if (kind < 8) {
 			float burns = kind == 7 ? brake : 0.0;
-			glow = vec3(1.0, 0.02, 0.007) * glass * ((0.02 + (0.36 + 0.3 * LAMPS_BLOOM) * dish) + burns * (0.3 + 2.2 * dish));
-			glow += vec3(1.0, 0.14, 0.04) * glass * bulb * (1.6 + 7.0 * burns);
+			glow = vec3(1.0, 0.02, 0.007) * glass * ((0.02 + 0.025 * LAMP_CELLS + (0.36 + 0.3 * LAMPS_BLOOM) * dish) + burns * (0.3 + 2.2 * dish));
+			glow += mix(vec3(1.0, 0.14, 0.04), vec3(1.0, 0.10, 0.03), LAMP_CELLS) * glass * bulb * (mix(1.6, 1.7, LAMP_CELLS) + mix(7.0, 3.0, LAMP_CELLS) * burns);
 			glow *= sunk * (0.4 + 1.1 * lens);
 			// The film shader looks for bright spots with few scattered reads, and a spot brighter than this one strews red dots
 			// over the road beside the car.
@@ -692,22 +702,30 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			glow = vec3(1.0, 0.95, 0.86) * 3.0 * reverse * sunk;
 		}
 		// Each rib shows the cloud on the side that looks up.
-		glow += SKY * sunk * (0.012 + 0.09 * shown * smoothstep(0.55, 0.9, rib) * smoothstep(1.0, 0.92, rib));
+		glow += SKY * sunk * (1.0 - 0.7 * LAMP_CELLS * (kind < 8 ? 1.0 : 0.85)) * (0.012 + 0.09 * shown * smoothstep(0.55, 0.9, rib) * smoothstep(1.0, 0.92, rib));
 		// Wet glass: the cloud lies along its upper edge, torn where water runs over it.
 		vec2 rill = Rills(p.xy, pixel, flow);
 		glow *= 1.0 - 0.45 * RILLS * rill.x;
-		glow += GLOSS * SKY * 0.3 * smoothstep(0.03, 0.045, off.y) * smoothstep(0.072, 0.06, off.y) * smoothstep(0.35, 0.6, clouds.x + 0.12 * sin(p.x * 31.0));
-		glow += RILLS * SKY * 0.3 * rill.y;
+		glow += (1.0 - LAMP_CELLS) * GLOSS * SKY * 0.3 * smoothstep(0.03, 0.045, off.y) * smoothstep(0.072, 0.06, off.y) * smoothstep(0.35, 0.6, clouds.x + 0.12 * sin(p.x * 31.0));
+		glow += (1.0 - 0.7 * LAMP_CELLS) * RILLS * SKY * 0.3 * rill.y;
 		if (LAMP_DIRT > 0.0) {
 			// What the tail wears lies on its lamps too: a film with bare places, thick at the foot and in the corners, and drops, each
 			// dark with a light foot. It takes light from the bulb and gives a little of the day's back.
 			float film = smoothstep(0.42, 0.85, 0.65 * clouds.x + 0.35 * clouds.y + 0.35 * smoothstep(0.02, -0.07, off.y) + 0.2 * smoothstep(0.02, 0.0, wall) - 0.06);
+			// The lens itself is wiped by the rain: there the film stays only at the foot and in the corners.
+			film *= mix(1.0, max(smoothstep(-0.035, -0.066, off.y), 0.7 * smoothstep(0.024, 0.008, wall) * smoothstep(0.035, 0.066, abs(off.y))), LAMP_CELLS);
 			vec2 down = vec2(p.x, -p.y);
 			vec3 skin = Skin(down + 0.4, fwidth(down), 0.85);
-			glow *= 1.0 - LAMP_DIRT * min(0.4 * film + 0.45 * skin.x * (1.0 - skin.y), 0.8);
-			glow += LAMP_DIRT * (vec3(0.02, 0.016, 0.012) * film + SKY * 0.1 * skin.y);
+			glow *= 1.0 - LAMP_DIRT * min(0.4 * film + 0.45 * (1.0 - 0.6 * LAMP_CELLS) * skin.x * (1.0 - skin.y), 0.8);
+			glow += LAMP_DIRT * (vec3(0.02, 0.016, 0.012) * film + SKY * 0.1 * (1.0 - 0.6 * LAMP_CELLS) * skin.y);
 			base *= 1.0 - 0.6 * LAMP_DIRT * film;
 		}
+		// One patch of sky high in each cell, on the side to the car's middle, and round the whole cell its black frame.
+		vec2 patch_ = (off - vec2(-0.35 * cell.y, 0.043) - 0.02 * slide) / vec2(0.30 * cell.y, 0.010);
+		glow += LAMP_CELLS * LAMP_GLINT * SKY * exp(-dot(patch_, patch_) * 1.4);
+		float edge = LAMP_FRAME + min(0.3 * pixel, 0.004), inside = mix(1.0, smoothstep(edge - 0.6 * pixel, edge + 0.6 * pixel, wall), LAMP_CELLS);
+		glow *= inside;
+		base *= inside;
 		rough = 0.65;
 	} else if (kind == 15) {
 		// Slats over a hollow, which run into one dark face before they get as fine as a pixel.
@@ -852,7 +870,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// What is written on the tail is worn at its edges down to what lies below, and too fine to stay crisp from afar.
 	if (kind == 13 && p.z > 1.8) {
 		vec3 below = p.y < 0.72 ? vec3(0.3, 0.05, 0.014) : vec3(0.3);
-		base = mix(base, below, clamp(0.4 * smoothstep(0.5, 0.75, 0.5 * (clouds.x + grains.w)) + (0.04 + 0.16 * TAIL_FILM) * smoothstep(0.002, 0.008, pixel), 0.0, 0.26 + 0.12 * TAIL_FILM));
+		base = mix(base, below, clamp(0.4 * smoothstep(0.5, 0.75, 0.5 * (clouds.x + grains.w)) + (0.04 + 0.16 * TAIL_FILM) * smoothstep(0.002, 0.008, pixel), 0.0, (0.26 + 0.12 * TAIL_FILM) * (1.0 - held)));
 	}
 	if (kind == 9) {
 		// The plate sits in a dark frame.
@@ -1104,6 +1122,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			if (p.z > 1.8) {
 				vec2 to = vec2(abs(p.x) - 0.59, (p.y - 0.8) * 0.8);
 				float near = exp(-dot(to, to) * mix(34.0, 24.0, LAMPS_BLOOM)) * (n.y > 0.4 ? 1.6 * step(p.y, 0.6) : 0.5);
+				// Close to the frame the lamp's own light lies on the wet paint.
+				float beside = length(max(abs(vec2(abs(p.x) - 0.592, p.y - 0.797)) - vec2(0.091, 0.074), 0.0));
+				near += LAMP_HALO * exp(-beside * 26.0) * (kind == 1 ? 1.0 : 0.3);
 				coat += (base * 0.5 + 0.02) * vec3(1.0, 0.045, 0.02) * near * mix(0.42 + 0.8 * brake, 0.8 + 2.0 * brake, LAMPS_BLOOM);
 			}
 		}
@@ -1199,6 +1220,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	if (ROAD_COAT > 0.0 && thrownOn && n.y < 0.6 && ((n.z > 0.35 && p.z > 1.3 && p.y < 1.24) || (abs(n.x) > 0.55 && p.y < 0.93 && (p.z > -0.7 || p.y < 0.72)))) {
 		float gap, dull;
 		vec4 road = RoadFilm(p, n, kind, pixel, gap, dull);
+		road.a *= 1.0 - 0.7 * held;
 		float stays = 1.0 - ROAD_COAT * road.a, shut = 1.0 - 0.62 * min(gap, 1.0);
 		base *= stays * shut;
 		coat = (coat * stays * (1.0 - 0.55 * dull) + road.rgb * (1.0 - stays)) * shut;
@@ -1216,7 +1238,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			lit *= 1.0 + TAIL_LIT * (0.95 * (0.6 * wet.x + 0.4 * wet.y - 0.5) + 0.30 * way - 0.20 * smoothstep(0.42, 0.15, wet.z));
 			float seams = smoothstep(0.016 + pixel, 0.0, abs(p.y - 0.888)) + 0.8 * smoothstep(0.009 + pixel, 0.0, abs(p.y - 0.710)) + Hatch(p, 1.6 * pixel);
 			lit *= 1.0 - TAIL_SEAMS * min(seams, 1.0) * (0.45 + 0.75 * wet.y);
-			coat += SKY * TAIL_HAZE * smoothstep(0.71, 0.90, p.y) * (0.55 + 0.45 * way + 0.6 * wet.x) * smoothstep(0.6, 0.2, n.y) * (1.0 - 0.4 * smoothstep(0.5, 0.84, aside));
+			coat *= 1.0 - 0.5 * held;
+			coat += SKY * TAIL_HAZE * (1.0 - 0.7 * held) * smoothstep(0.71, 0.90, p.y) * (0.55 + 0.45 * way + 0.6 * wet.x) * smoothstep(0.6, 0.2, n.y) * (1.0 - 0.4 * smoothstep(0.5, 0.84, aside));
 		} else if (aside > 0.66 && n.z < 0.8) {
 			float hub = p.z > 0.0 ? p.z - 1.27 : p.z + 1.27, around = length(vec2(hub, p.y - 0.315));
 			vec4 worn = Noise4(vec4(p.z * 3.1, p.z * 9.0, p.z * 23.0, p.z * 5.0), vec4(p.y * 4.0 + 2.0, p.y * 7.0, p.y * 9.0, p.y * 3.0));
