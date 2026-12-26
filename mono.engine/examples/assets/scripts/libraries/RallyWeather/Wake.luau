@@ -130,6 +130,11 @@ const float HEAPS = 0.8, RISES = 0.1;
 // between the wheels leaves it alone up to so many metres behind the tail and is whole again at the second; and that far to each side
 // of the car's middle, in shares of half the track.
 const vec2 BARE = vec2(0.50, 2.20), BETWEEN = vec2(0.62, 1.05);
+// In a slide it lay flat and grey on the rear wheel and ended in a hard cut at the sill, for what a look hits leaps there. So much of it goes
+// where the road behind the wheel lies under the car; the rest are the strands that tie the plume to the wheel.
+const float WHEEL = 0.75;
+// It comes in a wide slide, told by its sine, and where a wheel throws much: a thin veil is all strands and stays.
+const vec2 WIDE = vec2(0.10, 0.30), MUCH = vec2(1.05, 1.35);
 // The plumes too leave the tail and that road free on their inner sides: from where to where aside, in shares of half the track.
 const vec2 INNER = vec2(0.68, 1.20);
 // Low torn mist lies between the two behind the car: how much, metres behind the tail in which it comes, how far aside it ends, how high it
@@ -242,6 +247,11 @@ void Below(float o, float d, inout vec2 part) {
 vec3 grain_ = vec3(0.0);
 float hidden_ = 0.0;
 
+// How much of the haze is seen before a place on the road or the car.
+float Hangs(vec2 ground, vec2 back, vec2 side) {
+	return max(smoothstep(BARE.x, BARE.y, dot(ground, back) - TAIL), smoothstep(BETWEEN.x, BETWEEN.y, abs(dot(ground, side)) / HALF_TRACK));
+}
+
 // Goes through the water of two tyres that stand side by side, from the eye on: how far downstream each is, how far to the left, and how
 // much it throws; `size` is the share of a rear tyre's plume.
 void March(vec3 one, vec3 other, float size) {
@@ -349,7 +359,9 @@ vec4 Pass(PassInput i) {
 	float now = 0.16 * axle.w;
 	parts = mix(vec2(PARTS.x), vec2(PARTS.y), vec2(Noise(vec2(now, 258.0)), Noise(vec2(now, 244.0))));
 	vec2 ground = (from + way * ends).xz;
-	hangs = max(smoothstep(BARE.x, BARE.y, dot(ground, back) - TAIL), smoothstep(BETWEEN.x, BETWEEN.y, abs(dot(ground, side)) / HALF_TRACK));
+	hangs = Hangs(ground, back, side);
+	float thins = WHEEL * smoothstep(WIDE.x, WIDE.y, abs(slant)) * smoothstep(MUCH.x, MUCH.y, max(rear.x, rear.y));
+	if (thins > 0.0 && way.y < -0.05) hangs -= thins * max(hangs - Hangs((from - way * (from.y / way.y)).xz, back, side), 0.0);
 	vec3 one = vec3(side * HALF_TRACK, rear.x), other = vec3(-side * HALF_TRACK, rear.y);
 	Strings(one, 1.0);
 	Strings(other, -1.0);
