@@ -263,7 +263,7 @@ local function Panel(builder: Builder.Builder)
 	builder.Material = K.Button
 	builder:Turn(place * CFrame.new(0.056, top, 0) * flat, { Vector2.new(0.0125, 0.002), Vector2.new(0.0128, 0.0100), Vector2.new(0.0118, 0.0128), Vector2.new(0.0090, 0.0145), Vector2.new(0.0050, 0.0154), Vector2.new(0.0001, 0.0157) }, 28)
 	builder.Material = K.Print
-	builder.Free = 0.42
+	builder.Free = 0.80
 	local ink = place * CFrame.new(0, 0, APART)
 	Letters.Write(builder, "IGN", ink * CFrame.new(-0.058, top - 0.026, 0), 0.0062)
 	Letters.Write(builder, "START", ink * CFrame.new(-0.002, top - 0.026, 0), 0.0062)
@@ -709,12 +709,15 @@ local function Clutter(builder: Builder.Builder)
 	-- It reads from the seat: along the cap to the front, its head to the window.
 	local note = CFrame.fromMatrix(V(-0.5 * (0.735 + math.abs(skin.x) + 0.005), skin.y + 0.0180, z), -along, V(0.12, 0.99, 0).Unit:Cross(-along).Unit)
 	builder.Material = K.Tape
-	builder:Box(note, V(0.084, 0.036, 0.0030), 0.0006, 1)
+	builder:Box(note, V(0.112, 0.040, 0.0030), 0.0006, 1)
 	builder.Material = K.Print
 	builder.Free = 0.02
-	-- Two strokes of the pen: a single one is lost where it runs away from the eye.
-	for _, stroke in { -0.0006, 0.0006 } do
-		Letters.Write(builder, "BELTS", note * CFrame.new(0, stroke, 0.0015 + APART), 0.0200)
+	-- Wide apart, as the word runs away from the eye. Two strokes of the pen: a single one is lost there.
+	local word = "BELTS"
+	for _, stroke in { -0.0004, 0.0004 } do
+		for index = 1, #word do
+			Letters.Write(builder, word:sub(index, index), note * CFrame.new((index - 3) * 0.0205, stroke, 0.0015 + APART), 0.0215)
+		end
 	end
 	builder.Free = 0
 end
