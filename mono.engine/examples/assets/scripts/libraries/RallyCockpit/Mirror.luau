@@ -26,13 +26,22 @@ local LOOKS = Vector3.new(-0.135, 0.005, 1).Unit
 local EYE = Vector3.new(-0.385, 1.14, 0.135)
 -- Metres behind the car at which the road's course is read.
 local NEAR, FAR = 25, 60
+-- The upscaler builds a thing that lies still out of the last 32 pictures, half a second, in which the wood behind the car goes
+-- by and leaves one brown. What is drawn over the solid picture and changes it, it builds out of three. So the glass counts as a
+-- trace clear, though it lets nothing through; the body's own pale glass behind it is what it changes.
+local CLEAR = 0.01
 -- Trees are told apart by the metre of the road they stand at, which starts anew here to stay exact.
 local WRAP = 3120
+-- The share of the car's pace at which the wood goes by in the glass. A still glass has no motion the upscaler could follow, so
+-- it lays the last few pictures over each other, and at the full pace trunks and crowns close to the car melt into one brown.
+local PACE = 0.3
 
 local SOURCE = [[
 #pragma parameter vec4 road = 3, 0, 0, 0
 #pragma parameter vec4 wood = 1, 1, 1, 0
 #pragma parameter float gap = 1
+// Metres along the road at which the wood is drawn.
+#pragma parameter float passed = 0
 // The drive's seconds, and how the glass shakes in its housing, in radians across and up.
 #pragma parameter vec3 wet = 0, 0, 0
 const vec3 AT = vec3(%.4f, %.4f, %.4f), SET = vec3(%.5f, %.5f, %.5f);
@@ -41,6 +50,16 @@ const float ROUND = %.4f, WRAP = %.1f;
 const float DOME = 1.15; // metres, the radius of the glass
 const vec3 SKY = vec3(0.60, 0.65, 0.68);
 const float GAIN = 0.62; // a mirror takes some of the light, and its wet film some more
+// The haze of the day, as RallyWeather/Day.luau has it: metres to where it begins, and metres that leave 1/e of the view.
+const float HAZE_START = 60.0, HAZE_WAY = 107.0;
+// Seconds the shutter is open: what rushes past close to the car is drawn out by this much of its way.
+const float OPEN = 0.010;
+// How much light the wood gives, and how far apart its lit and its dark places lie.
+const float WOOD = 1.6, DEPTH = 1.0;
+const vec3 MIST = vec3(0.044, 0.051, 0.047); // what lies between the trunks deep in the wood
+// How much of the sky the wet road shows where the wood would stand in its mirror: its grain spreads what it mirrors upwards.
+const float SHINE = 0.13;
+const float PLUME = 1.6; // how thick the car's own spray is at full speed
 
 void Vertex(inout VertexInput v) { PassObjectSpace(v); }
 vec3 Light(SurfaceOutput s, LightSample l) { return vec3(0.0); }
@@ -72,55 +91,54 @@ float Line(float off, float wide, float pixel) {
 	return clamp((0.5 * (wide + pixel) - abs(off)) / pixel, 0.0, 1.0) * min(1.0, wide / pixel);
 }
 
-// One row of trees `off` metres from the road's middle, laid over `seen`.
-vec3 Row(vec3 seen, vec3 haze, float off, float seed, float c0, float leaves, float up, float height, float spread) {
+// What the haze leaves of a colour `far` metres away.
+vec3 Hazed(vec3 colour, float far) { return mix(SKY * 0.74, colour, exp(-max(far - HAZE_START, 0.0) / HAZE_WAY)); }
+
+// One row of trees `off` metres from the road's middle, laid over `seen`; `mist` is what stands before it.
+vec3 Row(vec3 seen, float off, float seed, float mist, float c0, float leaves, float up, float height, float spread) {
 	float right = Meets(off - c0, leaves, -road.z), left = Meets(off + c0, -leaves, road.z);
 	bool onRight = right < left;
 	float s = min(right, left), far = s * sqrt(1.0 + leaves * leaves);
 	float h = height + up * s, stand = onRight ? wood.y : wood.x;
-	if (s > 390.0 || h > 21.0 * stand + 1.0) return seen;
-	float across = abs(leaves - 2.0 * road.z * s);
-	float graze = across / sqrt(1.0 + across * across);
-	// The shutter is open for a hundredth of a second: what rushes past near the car is drawn out, or its edges flicker.
-	float soft = max(far * spread * 1.6, 0.10), cell = 2.6, drawn = soft + 0.010 * wood.w * graze;
-	float calm = smoothstep(1.2, 0.2, drawn);
-	// Trees that are finer than a pixel along the road, or gone by within a few frames, are drawn as the mean of the wood: its
-	// edge stands still, where single tops would flicker against the sky.
-	float single = smoothstep(2.4, 0.5, far * far * spread / abs(off) + 0.010 * wood.w) * (1.0 - 0.40 * smoothstep(8.0, 25.0, wood.w));
-	float at = (road.w - wood.z * s) / cell, k = floor(at), side = onRight ? 0.0 : 57.0;
+	if (s > 390.0 || h < -0.5 || h > 20.0 * stand + 1.0) return seen;
+	float across = abs(leaves - 2.0 * road.z * s), graze = across / sqrt(1.0 + across * across);
+	float pixel = max(far * spread, 0.03), drawn = 0.7 * pixel + 0.5 * OPEN * wood.w * graze, fine = smoothstep(0.7, 0.15, pixel);
+	// Looking along the road many trees stand behind each other and only a few are seen. So of the far ones every second is left
+	// out, again and again, and the rest keep their shape, their size and their place however far away they are.
+	const float CELL = 2.6;
+	float thins = clamp(log2(1.8 / (CELL * graze)), 0.0, 4.0), level = floor(thins), step_ = exp2(level), going = 1.0 - smoothstep(0.3, 0.95, thins - level);
+	float at = (passed - wood.z * s) / CELL, k = floor(at / step_), side = onRight ? 0.0 : 57.0;
 	float cover = 0.0;
 	vec3 colour = vec3(0.0);
 	for (int j = -1; j <= 1; ++j) {
-		vec4 own = Hash(vec2(mod(k + float(j), WRAP / cell), seed + side)), more = Hash(vec2(mod(k + float(j), WRAP / cell) + 3.7, seed + side));
-		float tall = mix(8.0, 20.0, own.y * own.y * 0.6 + own.y * 0.4) * stand;
-		float share = h / tall, aside = abs(at - k - float(j) - 0.2 - 0.6 * own.x) * cell * graze;
-		// A spruce hangs its boughs in tiers. A birch is a loose crown on a pale stem.
-		bool leafy = more.x > 0.80;
-		float tier = fract(h * (0.55 + 0.35 * own.z) + own.w), torn = (Noise(vec2(at * 9.0 + seed, h * 2.6)) - 0.5) * calm;
-		float reach = leafy ? mix(1.2, 2.2, own.z) * sqrt(max(1.0 - pow(abs(share * 1.7 - 0.98), 2.4), 0.0)) * (0.85 + 0.9 * torn)
-			: mix(1.3, 2.3, own.z) * max(1.0 - share, 0.0) * (0.72 + 0.42 * (1.0 - tier) + 0.8 * torn);
-		reach *= smoothstep(0.02, 0.10, share);
-		float covers = smoothstep(reach + drawn, reach - drawn, aside) * smoothstep(1.0 + soft / tall, 1.0 - soft / tall, share);
-		float stem = Line(aside, leafy ? 0.16 : 0.24, drawn) * smoothstep(0.75, 0.55, share);
-		// The sky lights the ends of the boughs from above, the inside is black.
-		float lit = (0.25 + 1.1 * share) * (0.45 + 0.9 * tier) * (0.55 + 0.9 * (torn + 0.5));
-		vec3 leaf = leafy ? mix(vec3(0.066, 0.050, 0.018), vec3(0.036, 0.043, 0.018), more.y) : mix(vec3(0.015, 0.024, 0.014), vec3(0.024, 0.030, 0.015), more.y);
-		vec3 bark = leafy ? vec3(0.11, 0.11, 0.10) : vec3(0.022, 0.018, 0.014);
-		vec3 own_ = mix(bark, leaf * (0.35 + lit), covers);
+		float cell = mod((k + float(j)) * step_, WRAP / CELL), stays = mod(k + float(j), 2.0) > 0.5 && level < 4.0 ? going : 1.0;
+		vec4 own = Hash(vec2(cell, seed + side)), more = Hash(vec2(cell + 3.7, seed + side));
+		float tall = mix(9.0, 19.0, own.y) * stand * mix(0.6, 1.0, stays), share = h / tall;
+		float aside = (at - (k + float(j)) * step_ - own.x) * CELL * graze, x = abs(aside);
+		// Most are spruces with boughs down to the ground, some stand on a bare trunk, and some are birches on a pale one.
+		bool leafy = more.x > 0.84, bare = more.x > 0.32;
+		float foot = leafy ? 0.30 : bare ? 0.30 : 0.05, crown = clamp((share - foot) / (1.0 - foot), 0.0, 1.0);
+		// Boughs hang, so their tiers are steeper the further out.
+		float tier = fract((h + 0.8 * x) * (0.65 + 0.4 * own.z) + own.w), torn = (Noise(vec2(aside * 3.0 + own.w * 40.0, h * 2.4)) - 0.5) * fine;
+		float reach = leafy ? mix(1.3, 2.1, own.z) * sqrt(max(4.0 * crown * (1.0 - crown), 0.0)) * (0.9 + 0.8 * torn)
+			: mix(1.25, 2.1, own.z) * pow(1.0 - crown, 0.8) * smoothstep(0.0, 0.10, crown) * mix(0.85, 0.70 + 0.35 * (1.0 - tier) + 0.7 * torn, fine);
+		reach *= stays;
+		float covers = smoothstep(reach + drawn, reach - drawn, x) * smoothstep(0.0, 0.1 + drawn, reach) * smoothstep(0.0, 0.5 * pixel, tall - h);
+		float stem = Line(aside, leafy ? 0.22 : 0.26, drawn) * smoothstep(0.8, 0.6, share) * stays;
+		// Light comes from above: the ends of the boughs have it, the inside and the foot are nearly black.
+		float lit = (0.75 + 0.6 * share) * mix(1.0, 0.55 + 0.9 * tier + 1.8 * torn, fine) * mix(0.55, 1.25, smoothstep(0.0, 1.0, x / max(reach, 0.1)));
+		lit = mix(1.0, lit * mix(0.5, 1.6, more.z), DEPTH);
+		vec3 leaf = leafy ? mix(vec3(0.034, 0.034, 0.019), vec3(0.024, 0.032, 0.020), more.y) : mix(vec3(0.016, 0.022, 0.018), vec3(0.022, 0.027, 0.019), more.y);
+		vec3 bark = leafy ? vec3(0.135, 0.137, 0.128) : vec3(0.030, 0.029, 0.027);
 		float both = max(covers, stem);
-		colour = mix(colour, own_, both);
+		colour = mix(colour, mix(mix(bark, leaf * lit * WOOD, covers), MIST, mist), both);
 		cover = max(cover, both);
 	}
-	float tops = abs(fract(leaves * 13.0 + seed * 0.37) - 0.5) * 2.0, own_top = Noise(vec2(floor(leaves * 13.0 + seed * 0.37) * 3.7, seed));
-	float ragged = (7.0 * (1.0 - tops) * (0.3 + own_top) + 2.0 * Noise(vec2(leaves * 90.0, h * 0.8)) - 3.5) * stand;
-	float mean = smoothstep(14.5 * stand + 0.5, 9.0 * stand, h - ragged);
-	colour = mix(vec3(0.021, 0.027, 0.014) * (0.55 + 0.9 * h / (12.0 * stand + 1.0)), colour, single * cover);
-	cover = mix(mean, cover, single);
 	// Undergrowth closes the wood at its foot.
-	float bush = smoothstep(1.0 + 1.6 * Noise(vec2(at * 1.7, seed)) + soft, 0.4, h);
-	colour = mix(colour, mix(vec3(0.026, 0.028, 0.012), vec3(0.060, 0.044, 0.018), Noise(vec2(at * 2.9, 4.0))) * (0.5 + 0.8 * Noise(vec2(at * 13.0, h * 5.0))), bush);
+	float bush = smoothstep(0.5 + 1.2 * Noise(vec2(at * 1.7, seed)) + pixel, 0.3, h);
+	colour = mix(colour, mix(vec3(0.020, 0.025, 0.012), vec3(0.036, 0.034, 0.017), Noise(vec2(at * 1.9, 4.0))) * (0.5 + 0.8 * Noise(vec2(at * 5.0, h * 3.0))), bush);
 	cover = max(cover, bush);
-	return mix(seen, mix(colour, haze, 1.0 - exp(-far / 270.0)), cover * smoothstep(390.0, 250.0, s));
+	return mix(seen, Hazed(colour, far), cover * smoothstep(390.0, 300.0, s));
 }
 
 // What lies behind the car in the direction `way` from `m` on the glass. `spread` is the width of a pixel in radians.
@@ -128,15 +146,17 @@ vec3 Behind(vec3 m, vec3 way, float spread) {
 	float speed = wood.w;
 	way.z = max(way.z, 0.05);
 	float leaves = way.x / way.z - road.y, up = way.y / way.z, c0 = m.x - road.x;
-	vec3 haze = SKY * 0.40;
-	vec3 seen = SKY * (0.80 + 0.45 * smoothstep(0.0, 0.5, up) + 0.10 * (Noise(vec2(leaves * 5.0, up * 9.0)) - 0.5));
-	// Behind the last row the wood goes on as one pale edge.
-	float right = Meets(22.0 - c0, leaves, -road.z), left = Meets(22.0 + c0, -leaves, road.z), s = min(right, left);
-	float top = (12.0 + 4.0 * Noise(vec2((road.w - wood.z * s) * 0.04, 2.0))) * (right < left ? wood.y : wood.x);
-	seen = mix(seen, mix(vec3(0.03, 0.036, 0.026), haze, 1.0 - exp(-s / 90.0)), smoothstep(0.6, -0.6, (m.y + up * s - top) / max(1.0, 2.5 * s * spread)) * smoothstep(400.0, 200.0, s));
-	seen = Row(seen, haze, 18.5, 3.0, c0, leaves, up, m.y, spread);
-	seen = Row(seen, haze, 15.0, 2.0, c0, leaves, up, m.y, spread);
-	seen = Row(seen, haze, 12.0, 1.0, c0, leaves, up, m.y, spread);
+	vec3 seen = SKY * (0.86 + 0.45 * smoothstep(0.0, 0.5, up) + 0.10 * (Noise(vec2(leaves * 5.0, up * 9.0)) - 0.5));
+	// Behind the rows the wood is closed, with an uneven top. Low down pale mist stands between its dark trunks, as in the real one.
+	float right = Meets(23.0 - c0, leaves, -road.z), left = Meets(23.0 + c0, -leaves, road.z), s = min(right, left), far = s * sqrt(1.0 + leaves * leaves);
+	float place = passed - wood.z * s, h = m.y + up * s, stand = right < left ? wood.y : wood.x;
+	float top = (7.5 + 6.0 * Noise(vec2(place * 0.11, 2.0)) + 4.0 * Noise(vec2(place * 0.31, 8.0))) * stand;
+	float trunks = smoothstep(0.48, 0.60, Noise(vec2(place * 1.5, h * 0.03))) * smoothstep(1.0, 0.2, far * spread);
+	vec3 deep = mix(mix(MIST * (0.45 + 1.0 * Noise(vec2(place * 0.8, h * 1.3))), vec3(0.020, 0.027, 0.021), smoothstep(1.0, 8.0, h / max(stand, 0.2))), vec3(0.012, 0.014, 0.012), 0.8 * trunks) * WOOD;
+	seen = mix(seen, Hazed(deep, far), smoothstep(0.5, -0.5, (h - top) / max(0.6, 2.0 * far * spread)) * smoothstep(400.0, 300.0, s));
+	seen = Row(seen, 18.5, 3.0, 0.35, c0, leaves, up, m.y, spread);
+	seen = Row(seen, 15.0, 2.0, 0.15, c0, leaves, up, m.y, spread);
+	seen = Row(seen, 12.0, 1.0, 0.0, c0, leaves, up, m.y, spread);
 	if (up < -0.002) {
 		float g = -m.y / up;
 		s = min(Meets(12.0 - c0, leaves, -road.z), Meets(12.0 + c0, -leaves, road.z));
@@ -144,27 +164,34 @@ vec3 Behind(vec3 m, vec3 way, float spread) {
 			float q = c0 + leaves * g - road.z * g * g, along = road.w - wood.z * g, wide = g * spread, aside = abs(q);
 			// Along the road a pixel covers far more than across it, and the drive draws it out further.
 			float drawn = max(g * wide / m.y, 0.012 * speed);
+			// Where a line runs across the picture a pixel looks along the road and so covers more of its width.
+			float slant = length(vec2(wide, (leaves - 2.0 * road.z * g) * g * wide / m.y));
 			float mottle = Noise(vec2(q * 1.7, along * 0.22)), streak = Noise(vec2(q * 7.0, along * 0.9)), grit = mix(0.5, Noise(vec2(q * 30.0, along * 6.0)), smoothstep(0.4, 0.1, drawn));
 			// Wet tar: what stands behind it is mirrored upside down, broken by the grain. The wood's shade lies at both sides.
 			float steep = -way.y / length(way), shine = 0.03 + 0.97 * pow(1.0 - steep, 5.0);
 			float wall = 12.0 * (q > 0.0 ? wood.y : wood.x) / max(s * sqrt(1.0 + leaves * leaves), 6.0);
 			float open = smoothstep(wall - 0.12, wall + 0.12, -up * (1.0 + 0.5 * (mottle - 0.5)) + 0.04 * (streak - 0.5));
-			vec3 mirror = mix(vec3(0.030, 0.036, 0.028), SKY * 0.95, max(open, 0.30 * smoothstep(20.0, 120.0, g)));
+			vec3 mirror = mix(vec3(0.030, 0.036, 0.028), SKY * 0.95, max(open, SHINE));
 			float wet = 0.55 + 0.45 * smoothstep(0.35, 0.65, mottle * 0.6 + streak * 0.4);
 			wet = max(wet, smoothstep(0.5, 0.2, abs(abs(aside - 3.3) - 0.8)));
 			vec3 tar = vec3(0.040, 0.041, 0.042) * (0.6 + 0.5 * mottle + 0.3 * grit) + mirror * (0.10 + 0.75 * shine) * wet;
-			float paint = max(Line(aside - 0.16, 0.12, wide), Line(aside - 6.62, 0.14, wide));
+			float paint = max(Line(aside - 0.16, 0.12, slant), Line(aside - 6.62, 0.16, slant));
 			float dash = smoothstep(0.0, 0.1 + drawn, 1.5 - abs(mod(along, 12.0) - 6.0));
-			paint = max(paint, Line(aside - 3.3, 0.12, wide) * mix(dash, 0.25, smoothstep(3.0, 9.0, drawn)));
-			tar = mix(tar, SKY * 0.52, paint * (0.55 + 0.4 * streak));
-			vec3 verge = mix(vec3(0.050, 0.043, 0.026), vec3(0.036, 0.042, 0.016), smoothstep(7.6, 9.2, aside + mottle)) * (0.45 + 0.7 * streak + 0.5 * grit);
+			paint = max(paint, Line(aside - 3.3, 0.12, slant) * mix(dash, 0.25, smoothstep(3.0, 9.0, drawn)));
+			tar = mix(tar, SKY * 0.62, paint * (0.75 + 0.25 * streak));
+			vec3 verge = mix(vec3(0.044, 0.041, 0.030), vec3(0.028, 0.035, 0.016), smoothstep(7.6, 9.2, aside + mottle)) * (0.45 + 0.7 * streak + 0.5 * grit);
 			vec3 ground = mix(tar, verge, smoothstep(6.95 - wide, 7.25 + wide, aside + 0.5 * (streak - 0.5)));
-			seen = mix(ground, haze, 1.0 - exp(-g / 150.0));
-			// The wheels leave a low mist that thins out some metres behind the tail.
-			float behind = smoothstep(2.2, 6.0, g) * smoothstep(34.0, 9.0, g) * smoothstep(1.9, 0.5, abs(m.x + way.x / way.z * g + 0.1));
-			seen = mix(seen, SKY * 0.42, 0.55 * behind * smoothstep(6.0, 28.0, speed) * (0.5 + 0.8 * Noise(vec2(q * 2.3, along * 0.5 + 7.0))));
+			seen = Hazed(ground, g * sqrt(1.0 + leaves * leaves));
 		}
 	}
+	// The spray of the wheels hangs over the car's own way, low, wider and thinner the further behind.
+	float thick = 0.0;
+	for (int j = 0; j < 4; ++j) {
+		float z = 4.0 * exp2(0.75 * float(j)), x = m.x + way.x / way.z * z - (road.y + road.z * z) * z, y = m.y + up * z;
+		float wide = 0.30 + 0.07 * z, high = 0.24 + 0.026 * z, out_ = max(abs(x) - 0.75, 0.0) / wide, over = max(y, 0.0) / high;
+		thick += exp(-out_ * out_ - over * over) * (0.35 + 1.3 * Noise(vec2(x * 1.1 + 3.0 * float(j), (road.w - wood.z * z) * 0.35 + 4.0 * y))) * smoothstep(-0.25, 0.0, y) / (1.0 + 0.05 * z);
+	}
+	seen = mix(seen, SKY * 0.62, 1.0 - exp(-PLUME * thick * smoothstep(8.0, 28.0, speed)));
 	// The car's own flank stands along the inner edge: below it the door and the arch, then the shoulder that looks up at the
 	// sky, and above that the side windows, which lean in.
 	if (way.x > 0.0) {
@@ -285,6 +312,7 @@ type Fields = {
 	Course: Vector3, -- of the road behind: metres of its middle to the car's right, its lean, its bend
 	Aim: Vector3, -- where that is going
 	Along: number, -- metres along the road in the drawn frame
+	Passed: number, -- metres of wood that have gone by in the glass
 	Speed: number,
 	Points: number, -- 1 while the car goes the way the road is counted
 	Real: number, -- metres along in the last tick
@@ -351,6 +379,7 @@ function Mirror.new(folder: Instance, settle: (part: BasePart, name: string) -> 
 		Course = Vector3.zero,
 		Aim = Vector3.new(-3, 0, 0),
 		Along = 0,
+		Passed = 0,
 		Speed = 0,
 		Points = 1,
 		Real = 0,
@@ -361,7 +390,7 @@ end
 
 function Mirror.Show(self: Mirror, shown: boolean)
 	self.Shown = shown
-	self.Part.Transparency = if shown then 0 else 1
+	self.Part.Transparency = if shown then CLEAR else 1
 end
 
 -- One tick: reads how the road goes behind the car and what stands beside it.
@@ -389,7 +418,7 @@ function Mirror.Step(self: Mirror, state: Types.CarState, dt: number)
 	local woods = Woods.Look(state, if fresh then nil else self.Woods, dt)
 	self.Woods = woods
 	if fresh then
-		self.Course, self.Along = self.Aim, state.Along
+		self.Course, self.Along, self.Passed = self.Aim, state.Along, state.Along
 	end
 end
 
@@ -401,6 +430,7 @@ function Mirror.Draw(self: Mirror, gap: number, clock: number, rattle: number, d
 	end
 	self.Course = self.Course:Lerp(self.Aim, 1 - math.exp(-dt * 25))
 	self.Along += self.Points * self.Speed * dt
+	self.Passed = (self.Passed + PACE * self.Points * self.Speed * dt) % WRAP
 	local behind = self.Real - self.Along
 	-- Over the start line the count jumps by the whole road.
 	self.Along += if math.abs(behind) > 20 then behind else behind * (1 - math.exp(-dt * 4))
@@ -408,6 +438,7 @@ function Mirror.Draw(self: Mirror, gap: number, clock: number, rattle: number, d
 	paint:SetMaterialParameter("road", Rect.new(self.Course.X, self.Course.Y, self.Course.Z, self.Along % WRAP))
 	paint:SetMaterialParameter("wood", Rect.new(woods.Back.Min.X, woods.Back.Min.Y, self.Points, math.abs(self.Speed)))
 	paint:SetMaterialParameter("gap", gap)
+	paint:SetMaterialParameter("passed", self.Passed)
 	-- The glass hangs in rubber and trembles.
 	paint:SetMaterialParameter("wet", Vector3.new(clock % 4032, math.noise(clock * 19, 3.5) * 0.004 * rattle, math.noise(clock * 21, 13.5) * 0.004 * rattle))
 end
