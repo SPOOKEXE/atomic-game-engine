@@ -25,8 +25,13 @@ const float LENS = 1.0;
 const float SOFT = 0.4, CORNER = 1.9, COLOURS = 2.2;
 // How far the brightest parts go up to white, 0 for a flat light grey.
 const float WHITE = 1.0;
-// The grain in the dark and in the light, in steps of 255, and how light the deepest black is: no sensor sees none.
-const float GRAIN_DARK = 1.5, GRAIN_LIGHT = 0.7, BLACK = 0.012;
+// The grain, in steps of 255 where it is strongest: in the middle greys, a third of it in the black and in the burnt sky. Tar,
+// spray and haze need it, without it their large quiet faces look painted. COLOUR is the part of it that differs in hue.
+const float GRAIN = 4.6, COLOUR = 0.35;
+// How far the camera draws edges sharper than the lens left them.
+const float EDGE = 0.45;
+// How light the deepest black is: no sensor sees none.
+const float BLACK = 0.012;
 
 float Hash(vec3 p) {
 	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -51,6 +56,7 @@ float Cabin(vec2 uv) {
 void main() {
 	vec2 size = vec2(textureSize(sceneImage, 0));
 	vec3 light = max(texture(sceneImage, inUv).rgb, vec3(0.0));
+	float centre = Luma(light);
 	float cabin = Cabin(inUv);
 	if (LENS > 0.0) {
 		// Five reads for the light, four more further out for the colours alone.
@@ -62,7 +68,9 @@ void main() {
 		vec3 wide = light + texture(sceneImage, inUv + c).rgb + texture(sceneImage, inUv - c).rgb;
 		c.x = -c.x;
 		wide = max(wide + texture(sceneImage, inUv + c).rgb + texture(sceneImage, inUv - c).rgb, vec3(0.0)) / 5.0;
-		light = wide * min(Luma(light) / max(Luma(wide), 1e-5), 4.0);
+		// Against the wider surroundings, and little at a time: the edge of the sky must not get a line round it.
+		float fine = clamp(centre / max(Luma(wide), 1e-4), 0.6, 1.5);
+		light = wide * min(Luma(light) / max(Luma(wide), 1e-5), 4.0) * mix(1.0, fine, EDGE);
 	}
 	float dither = Hash(vec3(gl_FragCoord.xy, 1.0));
 
@@ -124,8 +132,12 @@ void main() {
 		float top = mix(Hash(vec3(cell, seed * 97.0)), Hash(vec3(cell + vec2(1.0, 0.0), seed * 97.0)), part.x);
 		float foot = mix(Hash(vec3(cell + vec2(0.0, 1.0), seed * 97.0)), Hash(vec3(cell + vec2(1.0, 1.0), seed * 97.0)), part.x);
 		float coarse = (mix(top, foot, part.y) - 0.5) * 5.0;
+		vec2 blot = floor(gl_FragCoord.xy / 2.0);
+		float warm = Hash(vec3(blot, seed * 131.0)) - 0.5, green = Hash(vec3(blot, seed * 173.0 + 5.0)) - 0.5;
+		float much = clamp(shownLuma, 0.0, 1.0);
+		much = GRAIN * (0.35 + 1.3 * sqrt(much) * pow(1.0 - much, 0.7));
 		// The finest part only hides the steps between two greys.
-		shown += LENS * (coarse * mix(GRAIN_DARK, GRAIN_LIGHT, smoothstep(0.0, 0.4, shownLuma)) + 0.6 * grain) / 255.0;
+		shown += LENS * (much * (coarse + COLOUR * 3.0 * vec3(warm, green, -warm - green)) + 0.6 * grain) / 255.0;
 	} else shown += grain * 0.012;
 	outColour = vec4(clamp(shown, 0.0, 1.0), 1.0);
 }
