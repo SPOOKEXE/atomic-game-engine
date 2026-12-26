@@ -28,6 +28,9 @@ local STREAK = 1 / 110
 -- softly (`Shutter`), so that 1/40 smears as much as a hard one of 1/50 s. From the seat the whole world has to rush by.
 -- From behind, a smear that long tears the trees beside the road into steps and grain.
 local SEAT_SHUTTER, CHASE_SHUTTER = 1 / 40, 1 / 65
+-- At a crawl that long a time wipes the road in the side window, so near to the eye, into a grey smear. So from the seat
+-- it is only this long up to the first pace, metres a second, and its whole length from the second on.
+local SEAT_SLOW, SEAT_PACES = 1 / 140, Vector2.new(7, 19.5)
 -- The share of that time for the road round the car, seen from outside. Tar, leaves and cracks smeared as long as the wood
 -- beside them run together into a cloudy marble.
 local CHASE_ROAD = 0.25
@@ -254,7 +257,8 @@ local function DrawShutter(self: Weather, state: CarState, frame: CFrame, dt: nu
 	self.SeenFrom = from
 	local now = if last ~= nil then last.At + dt else 0
 	table.insert(seen, { At = now, Eye = eye })
-	local shutter = if state.View == "Cockpit" then SEAT_SHUTTER else CHASE_SHUTTER
+	local quick = math.clamp((math.abs(state.Speed) - SEAT_PACES.X) / (SEAT_PACES.Y - SEAT_PACES.X), 0, 1)
+	local shutter = if state.View == "Cockpit" then math.lerp(SEAT_SLOW, SEAT_SHUTTER, quick) else CHASE_SHUTTER
 	local opened = now - shutter
 	while #seen > 2 and seen[2].At <= opened do
 		table.remove(seen, 1)
