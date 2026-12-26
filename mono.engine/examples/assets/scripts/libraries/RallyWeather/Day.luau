@@ -15,8 +15,8 @@ local Day = {
 	Haze = Color3.fromRGB(176, 184, 187),
 	-- Metres from the eye to the first haze, and what further way leaves 1/e of the view. The haze is as bright as the
 	-- sky, so a little of it already turns black grey: the wood must be free of it for as far as it is to look dark.
-	HazeStart = 60,
-	HazeDistance = 107,
+	HazeStart = 40,
+	HazeDistance = 130,
 }
 
 -- How much of what stands so many metres away is haze, 0 to 1.
