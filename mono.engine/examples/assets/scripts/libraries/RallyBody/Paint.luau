@@ -84,6 +84,8 @@ const float LID_SOFT = 1.0; // the sky on the lid ends softly along the panel; 0
 const float ROOF_SKY = 0.16;
 // How much less light the roof's outer edges get where they mirror the wood. The number and the stripes keep theirs.
 const float ROOF_WOOD = 0.25;
+// How much of the paint the road's wet film covers on tail and sides, over all the dirt above; 0 leaves them as if just washed.
+const float ROAD_COAT = 0.74;
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
 // A direction from one space into another, given two steps along the surface as both spaces see them. It loses what
@@ -499,6 +501,72 @@ vec2 Joints(vec3 p, float pixel) {
 	float off = p.y > 0.302 ? min(p.y < 0.92 ? abs(p.z + 0.7) : 1.0, p.y < 1.3 ? abs(p.z - 0.525) : 1.0) : 1.0;
 	if (abs(p.z) < 0.74) off = min(off, max(abs(p.y - 0.3), -0.7 - p.z));
 	return vec2(Cut(off, 0.009, pixel), smoothstep(0.04, 0.0, off));
+}
+
+// One layer of spatter, `at` in metres with y down: blots of every size, some with a short run below them.
+float Spatter(vec2 at, float cell, float share, float pixel) {
+	vec2 spot = at / cell;
+	vec3 seed = Hash3(floor(spot) + 131.0);
+	if (seed.x > share) return 0.0;
+	float size = cell * mix(0.12, 0.30, seed.y * seed.y), soft = 0.5 * pixel;
+	vec2 off = (fract(spot) - mix(vec2(0.32, 0.28), vec2(0.68, 0.40), seed.yz)) * cell;
+	float run = smoothstep(0.35 * size + soft, 0.35 * size - soft, abs(off.x)) * step(0.0, off.y) * smoothstep(0.55 * cell, 0.0, off.y) * step(0.45, seed.z);
+	return max(smoothstep(size + soft, 0.6 * size - soft, length(off)), run) * min(1.0, 1.5 * size / pixel);
+}
+
+// What the road throws on tail and sides, over the finished paint: its light in rgb, how much it covers in a. `gap` is how much it
+// darkens the shut lines, `dull` how much a lamp behind it loses.
+vec4 RoadFilm(vec3 p, vec3 n, int kind, float pixel, out float gap, out float dull) {
+	gap = 0.0;
+	dull = 0.0;
+	bool tail = n.z > 0.35 && p.z > 1.3;
+	vec2 q = tail ? p.xy : vec2(p.z * sign(p.x) + 3.0, p.y);
+	// On the tail drawn out a little downwards, as water leaves it.
+	vec4 a = Clouds(vec4(q.x * 3.6, q.x * (tail ? 13.0 : 9.0), q.x * 28.0, q.x * 9.0 + 9.0), vec4(q.y * 4.5, q.y * (tail ? 7.0 : 11.0), q.y * (tail ? 14.0 : 21.0), q.y * 2.5));
+	float broken = 0.45 * a.x + 0.35 * a.y + 0.20 * a.z, tone = 0.55 * a.w + 0.45 * a.z, film;
+	if (tail) {
+		float aside = abs(p.x), low = smoothstep(0.93, 0.44, p.y), corner = smoothstep(0.38, 0.78, aside) * smoothstep(0.90, 0.55, p.y);
+		// The wake eddies round the plate.
+		float plate = smoothstep(0.13, 0.0, length(max(abs(p.xy - vec2(0.0, 0.625)) - vec2(0.19, 0.063), 0.0)));
+		film = smoothstep(0.34, 0.74, broken + 0.50 * (low - 0.74) + 0.22 * corner + 0.13 * plate);
+		// Between them the panel keeps its red.
+		film *= mix(0.62, 1.0, max(smoothstep(0.60, 0.50, p.y), max(corner, plate)));
+		// Water from the lid's edge washes ways through it, each of its own length.
+		float at = p.x / 0.052 + 0.35 * sin(p.y * 13.0 + p.x * 5.0);
+		vec3 seed = Hash3(vec2(floor(at), 61.0));
+		float run = step(0.52, seed.z) * smoothstep(0.34, 0.12, abs(fract(at) - 0.5) / mix(0.7, 1.5, seed.y)) * smoothstep(0.93 - mix(0.20, 0.52, seed.x), 0.93 - mix(0.10, 0.40, seed.x), p.y);
+		film *= 1.0 - 0.75 * run;
+		float thrown = max(Spatter(vec2(p.x, -p.y), 0.098, 0.85, pixel), 0.9 * Spatter(vec2(p.x, -p.y) + 3.3, 0.057, 0.70, pixel));
+		// Plate and letters are veiled in part and stay to be read.
+		if (kind == 9 || (kind == 13 && p.y < 0.72 && aside < 0.20)) film *= kind == 9 ? 0.42 : 0.30;
+		if ((kind == 13 && p.y > 0.70) || (kind != 9 && p.y > 0.70 && p.y < 0.86 && aside < 0.42)) film = 0.62 * smoothstep(0.36, 0.66, broken + 0.10 * low + 0.16 * smoothstep(0.80, 0.72, p.y)) * (1.0 - 0.6 * run);
+		film = max(film, thrown * (0.45 + 0.55 * max(low, corner)) * (kind == 13 || kind == 9 ? 0.35 : 1.0));
+		if (kind >= 6 && kind <= 8) {
+			dull = 0.12 + 0.22 * smoothstep(0.40, 0.65, broken);
+			film = 0.30 * smoothstep(0.36, 0.62, broken + 0.22 * smoothstep(0.80, 0.72, p.y));
+		}
+		// The small name under the lamp stays to be read.
+		if (p.x > 0.0 && p.y < 0.72) film *= kind == 13 ? 0.25 : mix(0.55, 1.0, smoothstep(0.0, 0.05, length(max(abs(p.xy - vec2(0.555, 0.645)) - vec2(0.075, 0.045), 0.0))));
+		// It thins out over the lid's edge and goes on a little way up the pillars.
+		film *= p.y > 0.90 ? 0.60 * smoothstep(1.24, 0.96, p.y) * smoothstep(0.50, 0.62, aside) : 1.0;
+		gap = Hatch(p, 2.2 * pixel) * (0.35 + 0.75 * a.y);
+	} else {
+		film = 0.95 * smoothstep(0.32, 0.66, broken + 0.46 * (smoothstep(0.72, 0.30, p.y) - 0.50));
+		// Thrown up and back out of each arch: fine rays, each as long as it likes.
+		vec2 off = vec2(p.z + (p.z < 0.3 ? 1.27 : -1.27), p.y - 0.33);
+		float far = length(off), turn = atan(off.y, off.x);
+		vec4 rays = Noise4(vec4(turn * 9.0, turn * 23.0, turn * 51.0, turn * 4.0) + (p.z < 0.3 ? 0.0 : 7.0), vec4(1.0, far * 3.0, far * 7.0, 5.0));
+		float reach = 0.40 + mix(0.20, 0.80, 0.55 * rays.x + 0.45 * rays.w) * smoothstep(1.75, 0.55, turn) * smoothstep(-0.25, 0.15, turn);
+		film = max(film, smoothstep(reach, reach - 0.22, far) * smoothstep(0.385, 0.41, far) * (0.15 + 1.55 * smoothstep(0.30, 0.72, 0.5 * rays.y + 0.5 * rays.z)) * smoothstep(1.9, 1.2, turn) * smoothstep(-0.35, 0.0, turn));
+		film = max(film, 0.8 * Spatter(vec2(q.x, -q.y), 0.075, 0.6 * smoothstep(0.90, 0.50, p.y), pixel));
+		vec2 joint = Joints(p, 1.8 * pixel);
+		gap = joint.x * (0.4 + 0.7 * a.y) + 0.35 * joint.y * smoothstep(0.35, 0.6, a.x);
+		film *= smoothstep(0.93, 0.86, p.y);
+	}
+	// Wet it is nearly black where it lies thick, and grey-brown where it has run thin.
+	vec3 light = mix(vec3(0.0135, 0.0115, 0.0095), vec3(0.060, 0.053, 0.0445), smoothstep(0.32, 0.74, tone + 0.10 * (a.x - 0.5)));
+	light *= tail ? mix(0.35, 1.0, smoothstep(0.44, 0.55, p.y)) * mix(0.85, 1.25, smoothstep(0.55, 0.90, p.y)) : mix(0.55, 1.0, smoothstep(0.30, 0.80, p.y));
+	return vec4(light, clamp(film, 0.0, 1.0));
 }
 
 // What the mirror of a headlamp shows towards `eye`: sky, wood and road, upside down and bent by the dish. Rays would
@@ -1105,6 +1173,16 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		base *= 1.0 - mist;
 		coat = mix(coat, SKY * 0.5, mist);
 	}
+	// Last of all the road's film. The bonnet and what else the driver sees of his car stay as they are.
+	bool thrownOn = kind == 1 || kind == 13 || kind == 9 || (kind >= 6 && kind <= 8) || (kind == 0 && p.y < 0.47 && p.z > 1.88);
+	if (ROAD_COAT > 0.0 && thrownOn && n.y < 0.6 && ((n.z > 0.35 && p.z > 1.3 && p.y < 1.24) || (abs(n.x) > 0.55 && p.y < 0.93 && (p.z > -0.7 || p.y < 0.72)))) {
+		float gap, dull;
+		vec4 road = RoadFilm(p, n, kind, pixel, gap, dull);
+		float stays = 1.0 - ROAD_COAT * road.a, shut = 1.0 - 0.62 * min(gap, 1.0);
+		base *= stays * shut;
+		coat = (coat * stays * (1.0 - 0.55 * dull) + road.rgb * (1.0 - stays)) * shut;
+		glow *= stays * (1.0 - 0.55 * dull);
+	}
 	o.Albedo = base;
 	o.Normal = normalize(i.Normal + Carry(lean, carX, carY, worldX, worldY));
 	o.Roughness = clamp(rough, 0.05, 1.0);
@@ -1265,6 +1343,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// The mirror lies on the film, not under it: dimmed by it, the sky would end in the round edge of the wiper's fan.
 		glare += open_;
 	}
+	// The road's film creeps from the frame into the pane's two lower corners, ragged, and leaves the rest of it alone.
+	float crept = kind == 2 && n.z > 0.3 && !inside ? ROAD_COAT * smoothstep(0.42, 0.72, 0.55 * clouds.x + 0.45 * clouds.y + 0.75 * smoothstep(0.42, 0.62, abs(p.x)) + 0.75 * smoothstep(1.04, 0.955, p.y) - 0.92) : 0.0;
 	float body = kind == 4 ? 0.05 : (inside ? 0.1 : kind == 2 && n.z > 0.3 ? 0.18 : 0.28);
 	if (screen) body = 0.2;
 	float alpha = clamp(mix(body, 1.0, mirror) + film * (kind == 2 && n.z > 0.3 ? 0.35 + 0.25 * ROAD_FILM : 0.35) + water.w * 0.12 + 0.25 * rill.x, 0.0, 1.0);
@@ -1273,6 +1353,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Emissive = glare / max(alpha, 0.05) + (kind == 4 ? vec3(1.0, 0.93, 0.8) * 0.015 : vec3(0.0));
 	o.Normal = normal;
 	o.Roughness = 0.08;
+	o.Albedo *= 1.0 - crept;
+	o.Emissive = (o.Emissive * alpha * (1.0 - crept) + vec3(0.034, 0.030, 0.026) * mix(0.6, 1.3, clouds.y) * crept) / max(max(alpha, crept), 0.05);
+	alpha = max(alpha, crept);
 	o.Occlusion = inside ? 0.25 : 0.6;
 	o.Specular = inside ? 0.0 : kind == 2 && n.z > 0.3 ? 0.5 * (1.0 - 0.85 * CABIN) : 0.5;
 	o.Alpha = alpha;
