@@ -74,6 +74,13 @@ const float LAMPS_BLOOM = 1.0; // the tail lamps have a wide hot core and redden
 const float FORM = 1.0; // the flank is darker under the shoulder, so that the bright line stands out
 const float CLEAR_SKY = 1.0; // roof and lid mirror one bright field of sky that ends softly at the dark wood; 0 is an even grey
 const float DEEP_SIDES = 1.0; // white cloud lies on what looks up, and what stands upright is dark
+// How much of the sky over the road behind the rear glass throws back in its upper part, added to the crew and the cage behind
+// it; 0 leaves an evenly dark pane.
+const float PANE_SKY = 0.13;
+// How much the wet roof takes of the sky before it, also over stripes and number; 0 leaves them one strong colour, as if dry.
+const float ROOF_SKY = 0.16;
+// How much less light the roof's outer edges get where they mirror the wood. The number and the stripes keep theirs.
+const float ROOF_WOOD = 0.25;
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
 // A direction from one space into another, given two steps along the surface as both spaces see them. It loses what
@@ -926,6 +933,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float hung = WET_EDGES * rolled * swell * (1.0 - 0.6 * mud);
 			mirror += hung * (1.0 - mirror);
 			seen = mix(seen, SKY, 0.8 * hung / max(mirror, 0.01));
+			float skies = 0.0; // what the wet roof takes of the open sky
 			// On the roof the wind draws the water out into long sheets that hold the cloud. Between them the soaked paint is darker.
 			if (flat_ > 0.0) {
 				vec4 sheets = Noise4(vec4(p.x * 4.6 + 3.0, p.x * 11.0, p.x * 27.0, 0.0), vec4(p.z * 1.1, p.z * 2.1 - 0.06 * flow, p.z * 3.4 - 0.14 * flow, 0.0));
@@ -935,6 +943,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 				base *= mix(1.0, mix(mix(0.56, 0.74, CLEAR_SKY), 0.95, lying), WET_ROOF * flat_);
 				// Not where the roof rolls over: there it mirrors all it can, and any more would fray its edge.
 				mirror = mix(mirror * (1.0 - 0.45 * WET_ROOF * flat_ * smoothstep(0.96, 0.99, n.y)), min(mirror + 0.16, max(mirror, 0.42)), lying);
+				// Over all of it the film mirrors the road ahead: the sky between the tops, the wood only at the outer edges. Not where
+				// the roof rolls over to the tailgate, or its lip is one drawn line.
+				float level = flat_ * smoothstep(0.90, 0.97, n.y);
+				float above = smoothstep(0.30, 0.75, Lane(reflect(-eye, normalize(n + 0.5 * water.xyz)), i.WorldPosition, SKY, 0.12).g);
+				float outer = smoothstep(0.42, 0.62, abs(p.x)) * (1.0 - max(striped, kind == 13 ? 1.0 : 0.0));
+				base *= 1.0 - ROOF_WOOD * level * outer * (1.0 - above);
+				skies = ROOF_SKY * level * above * mix(0.45, 1.3, smoothstep(0.36, 0.62, 0.45 * sheets.x + 0.35 * sheets.y + 0.2 * sheets.z));
 			}
 			// A drop holds the bright cloud in its upper rim and shades the paint at its lower one.
 			float upright = 1.0 - smoothstep(0.35, 0.8, abs(n.y));
@@ -987,7 +1002,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			// Water that runs down upright panels is seen by the darker track it leaves.
 			vec2 rill = upright * RILLS * Rills(n.z > 0.5 ? p.xy : vec2(p.z - mix(0.05, 0.7, wind) * p.y, p.y), pixel, flow) * (kind == 1 ? 1.0 : 0.25);
 			base *= 1.0 - 0.4 * rill.x;
-			coat += SKY * 0.05 * rill.y * dim * i.Attributes[1].w;
+			coat += SKY * (0.05 * rill.y * dim + skies) * i.Attributes[1].w;
 			rough = 0.65;
 			// The tail lamps redden what is round them: the paint, the plate and most of all the shelf below.
 			if (p.z > 1.8) {
@@ -1136,6 +1151,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec3 glare = vec3(0.015) * mirror;
 	vec2 rill = vec2(0.0);
 	float covered = 0.0; // by the crew
+	vec3 open_ = vec3(0.0); // the sky that the rear pane throws back
 	float shut = 0.0; // how much the drawn cabin hides of what stands behind the pane
 	if (!inside) {
 		// The panes mirror the road as the paint does. The rear one is bent more than its mesh is, so that the wood stands
@@ -1201,6 +1217,13 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			glare += DIM_CAGE * sky * weakens * (0.034 * bar + 0.055 * lit);
 			glare += (1.0 - DIM_CAGE) * sky * min(tube, vec3(0.1)) * (1.0 - 0.6 * min(film, 1.0)) * mix(smoothstep(0.09, 0.03, glare.g), 1.0, 0.7 * CABIN);
 			glare += sky * 0.05 * Threads(p.x, p.y, 0.09, 0.4, 0.3 * flow);
+			// The sky over the road behind, between the tops of the wood on both sides. The pane is bent more than its mesh is, so the
+			// gap stands in its upper part, and in a slide, when it looks at the wood beside the road, the sky over the tops does. It
+			// only adds light: the people and the tubes go on through it.
+			float high = clamp((p.y - 0.95) / 0.36, 0.0, 1.0);
+			vec3 up = reflect(-eye, normalize(n + 0.6 * water.xyz + vec3(0.45 * p.x + 0.03 * (clouds.y - 0.5), (0.62 + min(abs(woodBack.z), 0.6)) * high * sqrt(high) - 0.80 + 0.06 * (clouds.x - 0.5), 0.0)));
+			vec3 gap = max(Lane(up, i.WorldPosition, sky, 0.07) - sky * 0.36, 0.0);
+			open_ = PANE_SKY * gap * smoothstep(0.42, 0.74, high) * mix(0.7, 1.35, high) * mix(0.65, 1.25, smoothstep(0.3, 0.7, clouds.y)) * (1.0 - 0.85 * covered);
 			// Each run has washed its way clean of dirt.
 			rill = RILLS * Rills(p.xy + vec2(0.31, 0.0), pixel, flow);
 			film *= 1.0 - 0.8 * max(rill.x, rill.y);
@@ -1227,6 +1250,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Dirt is dull and hides what the pane shows. The wing and the frame shade the pane's upper edge.
 		glare *= 1.0 - 0.6 * ROAD_FILM * min(film, 1.0);
 		if (n.z > 0.3) glare *= mix(1.0, mix(0.4, 1.0, smoothstep(1.32, 1.2, p.y)), SIDES);
+		// The mirror lies on the film, not under it: dimmed by it, the sky would end in the round edge of the wiper's fan.
+		glare += open_;
 	}
 	float body = kind == 4 ? 0.05 : (inside ? 0.1 : kind == 2 && n.z > 0.3 ? 0.18 : 0.28);
 	if (screen) body = 0.2;
