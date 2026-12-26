@@ -140,10 +140,17 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	}
 
 	if (mossy > 0.0) {
-		float grown = normal.y * 0.55 + mossy - 1.0 + (Noise(p * 4.0) - 0.5) * 1.3 + (Noise(p * 17.0) - 0.5) * 0.5;
-		float moss = smoothstep(0.0, 0.16, grown);
+		// Cushions a hand to half a stride wide, with bare bark or stone between them. With small noise alone a trunk is one
+		// smooth bright stripe from twenty metres on.
+		float cushion = Noise(p * 2.7 + 5.0);
+		float grown = normal.y * 0.55 + mossy - 1.12 + (cushion - 0.5) * 1.9 + (Noise(p * 7.0) - 0.5) * 0.9 + (Noise(p * 19.0) - 0.5) * 0.5;
+		float moss = smoothstep(0.0, 0.2, grown);
 		float tuft = mix(0.5, Noise(p * 90.0), smoothstep(0.011, 0.003, pixel));
-		colour = mix(colour, mix(vec3(0.035, 0.05, 0.008), vec3(0.13, 0.15, 0.028), tuft * 0.7 + broad * 0.35), moss);
+		vec3 green = mix(vec3(0.018, 0.022, 0.007), vec3(0.066, 0.068, 0.021), clamp(tuft * 0.6 + (Noise(p * 6.1 + 2.0) - 0.25) * 0.8, 0.0, 1.0));
+		// Needles and dead moss lie in its hollows and at its rim.
+		float litter = smoothstep(0.52, 0.72, Noise(p * 9.0 + 13.0) + 0.25 * smoothstep(0.35, 0.0, grown));
+		green = mix(green, vec3(0.040, 0.027, 0.014) * (0.6 + 0.8 * tuft), litter * 0.8);
+		colour = mix(colour, green, moss);
 		rough = mix(rough, 0.92, moss);
 		normal = normalize(mix(normal, i.Normal, moss * 0.6));
 	}

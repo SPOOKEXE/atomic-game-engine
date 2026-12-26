@@ -91,6 +91,60 @@ function Things.Build(parent: Instance, store: Instance)
 		table.insert(colliders, { X = at.X, Z = at.Z, Radius = radius })
 	end
 
+	-- What grows against wood that has lain there for years: grass that leans in over it from both sides, low bushes, dead
+	-- bracken, twigs. In bunches, so that it hides the wood here and there and shows it between. `turn` 0 lies along the road.
+	local over = Random.new(9147)
+	local function Overgrow(along: number, hand: number, past: number, turn: number, half: number, wide: number)
+		local seed = along * 0.13
+		for step = -half, half, 0.24 do
+			for side = -1, 1, 2 do
+				local thick = math.noise(step * 0.9, seed, side * 3.5) + 0.35 * (over:NextNumber() - 0.5)
+				local off = step + 0.2 * (over:NextNumber() - 0.5)
+				local out = side * wide * (0.75 + 0.6 * over:NextNumber())
+				local pick, size, tone, warm = over:NextNumber(), over:NextNumber(), over:NextNumber(), over:NextNumber()
+				if thick < -0.1 then
+					continue
+				end
+				local place, own = along + off * math.cos(turn) - out * math.sin(turn), past + off * math.sin(turn) + out * math.cos(turn)
+				local x, _, z = Strew.Ground(place, hand, own)
+				local farX, _, farZ = Strew.Ground(place, hand, own + 1)
+				-- Its own X to the wood.
+				local heading = math.atan2(-(farZ - z), farX - x) + (if side < 0 then 0 else math.pi) + 1.1 * (warm - 0.5)
+				local kind, scale = "Bilberry", 0.55 + 0.4 * size
+				if pick < 0.36 then
+					kind, scale = if pick < 0.18 then "GrassLean1" else "GrassLean2", 0.42 + 0.34 * size
+				elseif pick < 0.58 then
+					kind, scale = if pick < 0.47 then "GrassStraw1" else "GrassLong2", 0.42 + 0.3 * size
+				elseif pick < 0.7 then
+					kind, scale = "BrackenDead1", 0.42 + 0.3 * size
+				elseif pick < 0.78 then
+					kind, scale = "Sticks", 0.6 + 0.5 * size
+				end
+				Strew.Plant(kind, place, hand, own, scale, 0.5, 0.72 + 0.2 * tone, 0.3 + 0.5 * warm, nil, heading)
+			end
+		end
+	end
+
+	-- Circles along the wood of a part that is as large as its shape, as thick as the wood and with none past its ends. Taken
+	-- from the part and not from the road, so that a car hits what is seen on either hand.
+	local function StopAlong(part: MeshPart, shape: Shapes.Shape)
+		local wood = assert(shape.Wood, "only a trunk knows its wood")
+		for index = 1, #wood - 1 do
+			local a, b = wood[index], wood[index + 1]
+			local count = math.ceil((b.At - a.At).Magnitude / 0.4)
+			for step = if index == 1 then 0 else 1, count do
+				local thick = a.Thick + (b.Thick - a.Thick) * step / count
+				local at = a.At:Lerp(b.At, step / count)
+				if index == 1 and step == 0 then
+					at += (b.At - a.At).Unit * thick
+				elseif index == #wood - 1 and step == count then
+					at -= (b.At - a.At).Unit * thick
+				end
+				Stop(part.CFrame:PointToWorldSpace(at - shape.Middle), thick)
+			end
+		end
+	end
+
 	-- Flat on the ground there, its +X away from the road before `turn`. `span` metres of ground say how it lies.
 	local function Bed(along: number, hand: number, past: number, turn: number, span: number): CFrame
 		local half = span / 2
@@ -508,13 +562,15 @@ function Things.Build(parent: Instance, store: Instance)
 			table.insert(held, { Part = part, Half = half * size })
 			table.insert(clear, { Along = place, Hand = hand, Past = past, Reach = reach * 0.3 })
 		elseif name == "Trunk" then
+			Overgrow(place, hand, past, (turn - math.pi / 2) * (3 - hand * 2), half * 0.96, 0.3)
+			StopAlong(part, card.Shape)
+			-- Only roughly along the wood, and mirrored on the left. Every plant of the loop hangs on these places, so they stay.
 			for step = -4, 4 do
 				local off = half * 0.95 * step / 4
-				local at = Place(place + off * math.sin(turn), hand, past + off * math.cos(turn))
-				Stop(at, 0.34)
 				table.insert(clear, { Along = place + off * math.sin(turn), Hand = hand, Past = past + off * math.cos(turn), Reach = 0.7 })
 			end
 		elseif name == "OldLogs" then
+			Overgrow(place, hand, past, turn * (3 - hand * 2), half * 0.9, card.Shape.Size.X * 0.42)
 			for step = -2, 2 do
 				Stop(Place(place + step * half * 0.4, hand, past), 0.75)
 			end

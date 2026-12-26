@@ -697,18 +697,42 @@ local function Bed(seed: number, radius: number, tall: number, dark: Vector3, li
 	return plant
 end
 
--- Moss over roots and stones, with needles in its hollows.
+-- Moss over roots and stones, dark and olive, with needles in its hollows and grass and twigs that come through it and hang
+-- over its rim.
 local function MossBed(seed: number, radius: number): Pen.Plant
-	local plant = Bed(seed, radius, 0.13, MOSS * 0.62, MOSS * 1.05, SOIL:Lerp(RUST, 0.25))
+	local plant = Bed(seed, radius, 0.13, MOSS * 0.42, MOSS:Lerp(OCHRE, 0.18) * 0.8, SOIL:Lerp(RUST, 0.25))
 	local random = plant.Random
 	local rise = (plant.Mound :: any).Rise
-	for _ = 1, 900 do
+	for index = 1, 260 do
+		local out = radius * (if index <= 90 then Between(random, 0.55, 0.92) else math.sqrt(random:NextNumber()) * 0.9)
+		local flat = Around(random:NextNumber() * TURN, out, 0)
+		local at = flat + Vector3.new(0, math.max(rise(flat.X, flat.Z), 0), 0)
+		local way = Around(random:NextNumber() * TURN, 1, 0)
+		local root, knee, tip, wide, tone
+		if index <= 90 then
+			-- Grass, most of it dead, bowed over the rim.
+			local long = Between(random, 0.1, 0.27)
+			root, knee, tip = at, at + way * (long * 0.3) + Vector3.new(0, long * 0.75, 0), at + way * (long * 0.85) + Vector3.new(0, long * 0.7, 0)
+			wide, tone = 0.0075, (if random:NextNumber() < 0.6 then STRAW else GREEN) * Between(random, 0.5, 0.95)
+		elseif index <= 240 then
+			-- Needles by twos and threes.
+			local long = Between(random, 0.04, 0.08)
+			root, knee, tip = at - way * long + Vector3.new(0, 0.012, 0), at + Vector3.new(0, 0.026, 0), at + way * long + Vector3.new(0, 0.01, 0)
+			wide, tone = 0.007, RUST * Between(random, 0.45, 0.95)
+		else
+			local long = Between(random, 0.12, 0.34)
+			root, knee, tip = at - way * long + Vector3.new(0, 0.01, 0), at + Vector3.new(0, 0.05, 0), at + way * long + Vector3.new(0, 0.03, 0)
+			wide, tone = 0.013, BARK * Between(random, 0.4, 0.9)
+		end
+		table.insert(plant.Blades, { Root = root, Knee = knee, Tip = tip, Wide = wide, Low = tone * 0.6, High = tone, OpenLow = 0.6, OpenHigh = 0.95, Sway = 0 })
+	end
+	for _ = 1, 470 do
 		local flat = Around(random:NextNumber() * TURN, radius * 0.95 * math.sqrt(random:NextNumber()), 0)
 		local high = rise(flat.X, flat.Z)
 		if high > 0.01 then
 			local at = flat + Vector3.new(0, high, 0)
 			local up = Around(random:NextNumber() * TURN, 0.8, 1).Unit
-			local tone = MOSS * Between(random, 0.7, 1.35)
+			local tone = MOSS:Lerp(OCHRE, 0.25 * random:NextNumber()) * Between(random, 0.45, 1.05)
 			table.insert(plant.Blades, {
 				Root = at - up * 0.02, Knee = at + up * 0.014, Tip = at + up * Between(random, 0.02, 0.045), Wide = 0.015, Low = tone * 0.6, High = tone,
 				OpenLow = 0.5, OpenHigh = 0.95, Sway = 0,

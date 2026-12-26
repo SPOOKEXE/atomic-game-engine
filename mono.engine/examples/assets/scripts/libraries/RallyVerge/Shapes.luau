@@ -11,7 +11,10 @@ local Shapes = {}
 local STRIDE = 64
 local TURN = 2 * math.pi
 
-export type Shape = { Id: string, Size: Vector3, Middle: Vector3 }
+-- A place that a piece of wood goes through, and how thick it is there.
+export type Knot = { At: Vector3, Thick: number }
+-- `Wood` is what a trunk goes through, from one end to the other, in the space that `Middle` is in.
+export type Shape = { Id: string, Size: Vector3, Middle: Vector3, Wood: { Knot }? }
 export type Sheet = {
 	Points: buffer,
 	Order: buffer,
@@ -296,8 +299,45 @@ export type Set = {
 Shapes.WALL = 3
 Shapes.GATE = 3.5
 
--- Wood that bends and thins from one end to the other: a trunk, or a bough with its twigs. Broken at both ends.
-local function Bough(s: Sheet, random: Random, from: Vector3, way: Vector3, thick: number, sides: number, knots: number, twigs: number)
+-- A low cushion of moss that sits round a piece of wood at `at`: longer than wide, uneven, sunk into it for the most part.
+local function Cushion(s: Sheet, random: Random, at: Vector3, way: Vector3, size: Vector3)
+	local ball = Ball(1)
+	local first = s.Count
+	local turned = CFrame.lookAt(at, at + way)
+	local seed = random:NextNumber() * 50
+	for _, point in ball.Points do
+		local lump = 1 + 0.7 * math.noise(point.X * 1.9 + seed, point.Y * 1.9, point.Z * 1.9)
+		local normal = turned:VectorToWorldSpace((point / size).Unit)
+		Shapes.Point(s, turned:PointToWorldSpace(point * size * lump), normal, 0, 0, 0.55 + 0.4 * math.max(normal.Y, 0))
+	end
+	for index = 1, #ball.Corners, 3 do
+		Shapes.Triangle(s, first + ball.Corners[index] - 1, first + ball.Corners[index + 1] - 1, first + ball.Corners[index + 2] - 1)
+	end
+end
+
+-- Cushions along wood that goes through `knots`, in bunches with gaps, and more on its upper side.
+local function Overgrown(s: Sheet, random: Random, knots: { Knot }, count: number)
+	local colour, moss = s.Colour, s.Moss
+	s.Moss = 1.0
+	local bunch = 0
+	for _ = 1, count do
+		bunch = if random:NextNumber() < 0.45 then random:NextNumber() else math.clamp(bunch + 0.1 * (random:NextNumber() - 0.3), 0, 1)
+		-- Never past the ends: `Things` spaces the wood along the road by the length of its mesh.
+		local place = 1 + (0.07 + 0.84 * bunch) * (#knots - 1)
+		local a, b = knots[math.floor(place)], knots[math.floor(place) + 1]
+		local from, to = a.At, b.At
+		local thick = a.Thick + (b.Thick - a.Thick) * (place % 1)
+		local side = Vector3.new(0, 0.55, 1.5 * (random:NextNumber() - 0.5)) * thick
+		local wide = thick * (0.55 + 0.45 * random:NextNumber())
+		Cushion(s, random, from:Lerp(to, place % 1) + side, to - from, Vector3.new(wide, thick * (0.5 + 0.35 * random:NextNumber()), 0.1 + 0.2 * random:NextNumber()))
+	end
+	s.Colour, s.Moss = colour, moss
+end
+
+-- Wood that bends and thins from one end to the other: a trunk, or a bough with its twigs. Broken at both ends. Gives the
+-- places it goes through, with how thick it is there.
+local function Bough(s: Sheet, random: Random, from: Vector3, way: Vector3, thick: number, sides: number, knots: number, twigs: number): { Knot }
+	local through = { { At = from, Thick = thick } :: Knot }
 	local at, radius = from, thick
 	local step = way / knots
 	for knot = 1, knots do
@@ -309,6 +349,7 @@ local function Bough(s: Sheet, random: Random, from: Vector3, way: Vector3, thic
 		local thin = thick * (1 - 0.78 * knot / knots)
 		Shapes.Rod(s, at, to, radius, thin, sides, Skin.CUT, knot > 1 and knot < knots)
 		at, radius = to, thin
+		table.insert(through, { At = to, Thick = thin })
 		if knot <= twigs then
 			local out = step.Unit:Cross(Vector3.new(random:NextNumber() - 0.5, 0.7, random:NextNumber() - 0.5)).Unit * (if random:NextNumber() < 0.5 then -1 else 1)
 			local reach = (step.Unit * 0.7 + out + Vector3.yAxis * (0.15 + 0.4 * random:NextNumber())).Unit * way.Magnitude * (0.16 + 0.24 * random:NextNumber())
@@ -317,6 +358,7 @@ local function Bough(s: Sheet, random: Random, from: Vector3, way: Vector3, thic
 			Shapes.Rod(s, bend, at + reach + out * reach.Magnitude * 0.12, thin * 0.35, thin * 0.1, 4, nil, true)
 		end
 	end
+	return through
 end
 
 -- Every solid shape. Origins are where a thing stands on the ground, and its face looks along +Z.
@@ -482,10 +524,12 @@ function Shapes.Make(store: Instance): Set
 	for index = 1, 2 do
 		-- The wind threw it. Dead stubs stand off it all round.
 		local s = Shapes.New()
-		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.TIMBER, 0.45 * index
+		s.Colour, s.Made, s.Moss = Tone(BARK), Skin.TIMBER, 0.35 + 0.2 * index
 		local long = 5.2 + 1.4 * index
 		local from, way = Vector3.new(-long / 2, 0.16, 0), Vector3.new(long, 0.12, 0)
-		Bough(s, random, from, way, 0.13 + 0.02 * index, 11, 7, 0)
+		-- Its moss has dice of its own, so that no other shape changes with it.
+		local wood = Bough(s, random, from, way, 0.13 + 0.02 * index, 11, 7, 0)
+		Overgrown(s, Random.new(8800 + index), wood, 5 + 5 * index)
 		s.Colour = Tone(GREY_WOOD) * 0.8
 		for stub = 1, 16 do
 			local t = 0.12 + 0.85 * stub / 16
@@ -495,6 +539,7 @@ function Shapes.Make(store: Instance): Set
 			Shapes.Rod(s, at, at + out, 0.017, 0.006, 5, nil, true)
 		end
 		trunks[index] = Shapes.Finish(s, `Trunk{index}`, store, false)
+		trunks[index].Wood = wood
 	end
 	for index = 1, 2 do
 		local s = Shapes.New()
