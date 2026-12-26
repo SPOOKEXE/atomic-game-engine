@@ -554,6 +554,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float bump = 0.0;
 	float glow = 0.0;
 	float pressed_ = -1.0; // on the door's cap: 0 in a crease of its hide to 1 on a cushion
+	float laid_ = 1.0; // on the dash: how much light its seam, its screws and the lead over it leave
 	float nap_ = 1.0; // how much of the window's light the rim's suede throws back here
 	vec3 picture = vec3(0.0);
 	Cabin c = Cabin(vec3(0.02), 0.6, 0.04, 0.0);
@@ -1094,7 +1095,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			ridge_ = max(ridge_, smoothstep(0.008, 0.002, abs(bow_ - 0.042)) * smoothstep(0.22, 0.14, abs(rest.x - (k == 0 ? 0.06 : 0.42))));
 		}
 		ridge_ *= film * smoothstep(0.35, 0.60, Fine(rest * 66.0 + 19.0));
-		c.Colour += vec3(0.0560, 0.0530, 0.0470) * ridge_ + vec3(0.0110, 0.0105, 0.0092) * film * (1.0 - wiped);
+		c.Colour += vec3(0.0280, 0.0265, 0.0235) * ridge_ + vec3(0.0110, 0.0105, 0.0092) * film * (1.0 - wiped);
 		// Rubbed smooth on top, so the low sky lies on it as a sheen that shifts with every bump.
 		c.Rough = 0.82 - 0.10 * wear - 0.06 * hide + 0.08 * drift * lies - 0.10 * polished - 0.14 * print_;
 		c.Shine = 0.030 + 0.012 * polished + 0.020 * print_;
@@ -1127,13 +1128,35 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		picture *= 1.0 - 0.92 * groove;
 		// Thin webs bridge the outlets and catch the light.
 		float web = smoothstep(max(0.0030, grain * 1.2), 0.0010, abs(fract(rest.x / 0.058) - 0.5) * 0.058) * min(0.0030 / max(grain, 0.0011), 1.0);
-		c.Colour += vec3(0.150, 0.153, 0.156) * web * groove;
+		c.Colour += vec3(0.100, 0.102, 0.104) * web * groove;
 		// The lip behind an outlet is bent up and worn pale.
 		float lip = smoothstep(wide * 0.9, wide * 0.2, abs(lies_ + wide * 1.3)) * min(0.0040 / wide, 1.0) * smoothstep(0.008, 0.0, min(across_, other)) * step(0.88, rest.y);
-		c.Colour += vec3(0.030) * lip;
+		c.Colour += vec3(0.012) * lip;
 		// What the outlets blow out lies round them.
 		float blown = smoothstep(0.034, 0.004, abs(lies_ + 0.004)) * smoothstep(0.030, 0.0, min(across_, other)) * step(0.88, rest.y) * (1.0 - groove);
-		c.Colour += HANDLED * vec3(0.0520, 0.0492, 0.0424) * blown * smoothstep(0.25, 0.80, Fine(rest * vec3(34.0, 60.0, 60.0) + 17.0) * 0.6 + 0.4 * Fine(rest * 170.0));
+		c.Colour += HANDLED * vec3(0.0300, 0.0284, 0.0245) * blown * smoothstep(0.25, 0.80, Fine(rest * vec3(34.0, 60.0, 60.0) + 17.0) * 0.6 + 0.4 * Fine(rest * 170.0));
+		// The hide is in two pieces, joined between the outlets: a dull dent over the crest with a soft crease in it.
+		float joint_ = rest.x - 0.207 - 0.0024 * (Noise(vec3(rest.y * 30.0, rest.z * 30.0, 4.0)) - 0.5), wide_ = max(0.0030, fwidth(rest.x) * 1.3);
+		laid_ -= (0.36 * min(0.0040 / wide_, 1.0) * exp(-joint_ * joint_ / (wide_ * wide_)) + 0.14 * exp(-joint_ * joint_ / 0.00020)) * smoothstep(0.823, 0.878, rest.y);
+		// Metres up the skin of the roll, near enough, where the lead and the screws are.
+		float up_ = rest.y - 0.8 * rest.z;
+		if (abs(up_ - 1.3375) < 0.0145) for (int k = 0; k < 3; k++) {
+			vec2 on_ = vec2(rest.x - (k == 0 ? -0.085 : k == 1 ? 0.176 : 0.238), (up_ - 1.3375) / 1.02) / 0.0066;
+			float from_ = length(on_), head_ = smoothstep(1.16, 0.80, from_);
+			laid_ += head_ * (0.44 + 0.40 * clamp(0.75 * on_.y - 0.25 * on_.x, -1.0, 1.0) - 0.45 * smoothstep(0.36, 0.10, from_)) - 0.34 * exp(-pow((from_ - 1.22) / 0.28, 2.0)) * (1.0 - head_);
+		}
+		// The lead and the scraps of tape that hold it touch the hide: the glass is before them, so their shade falls towards the seats.
+		if (abs(up_ - 1.295) < 0.080) {
+			float share_ = (rest.x + 0.231) / 0.728, under_ = (1.3100 - 0.0129 * sin(share_ * 13.0) - 0.0113 * share_ - 0.0222 * share_ * share_ - up_) / 1.09;
+			float shade_ = (under_ < 0.0 ? exp(-under_ * under_ / 0.000020) : exp(-under_ / 0.0085)) * smoothstep(-0.01, 0.01, share_) * smoothstep(1.01, 0.99, share_);
+			const vec4 SCRAPS[4] = vec4[4](vec4(-0.2164, 1.3062, 0.942, 0.334), vec4(0.0114, 1.3161, 0.992, 0.129), vec4(0.2546, 1.2839, 0.997, -0.079), vec4(0.4861, 1.2750, 0.951, -0.308));
+			for (int k = 0; k < 4; k++) {
+				vec2 to_ = vec2(rest.x - SCRAPS[k].x, (SCRAPS[k].y - up_) / 1.09 - 0.0025), cs_ = SCRAPS[k].zw;
+				vec2 past_ = abs(vec2(to_.x * cs_.x + to_.y * cs_.y, to_.y * cs_.x - to_.x * cs_.y)) - vec2(0.0115, 0.0305);
+				shade_ = max(shade_, 0.85 * smoothstep(0.0095, 0.0, length(max(past_, 0.0))));
+			}
+			laid_ *= 1.0 - 0.62 * shade_;
+		}
 		// A paper label, yellowed and rubbed, with one corner gone. Its ink reads DEMIST over a grey line.
 		vec2 on_ = vec2(rest.x - 0.535 + 0.03 * (rest.y - 0.828), 0.828 - rest.y + 0.035 * (rest.x - 0.535)), half_ = vec2(0.0290, 0.0105);
 		vec2 tag = on_ / half_ * 0.5 + 0.5;
@@ -1365,8 +1388,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	light += fresnel * Mirrored(p, reflect(-v, n), c.Rough, false) * mix(open * open, 1.0, 0.1) * GLEAM;
 	// The hands press on the rim: a dark soft line round fingers and thumb, and their shade on the spoke beside them.
 	float touched = Touched(rest, kind == 7);
-	light *= touched;
-	picture *= touched;
+	light *= touched * laid_;
+	picture *= touched * laid_;
 	// The lit display throws a faint cold light on the hub, the spokes and the hood round it.
 	vec3 lit_ = DISPLAY - p;
 	float far_ = dot(lit_, lit_);
