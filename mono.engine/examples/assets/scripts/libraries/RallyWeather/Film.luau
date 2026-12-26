@@ -16,6 +16,9 @@ const float EXPOSURE = 1.5;
 // How soft the cabin is from the driver's eye, in pixels of a picture 1080 high, in place of what the lens does elsewhere: its
 // screws, notes and cloth are the sharpest things in the picture.
 const float NEAR = 0.3;
+// How much further apart the lit and the dark side of things in the cabin lie, from a middle grey this light, 0 for no change.
+// Without it cloth, gloves and dash share one thin grey. What is lighter than a glove in the light of the glass stays.
+const float LIT = 0.25, UNLIT = 0.21, CABIN_GREY = 0.16;
 // The lens and the sensor, 1 for all of it and 0 for a picture without them.
 const float LENS = 1.0;
 // How far the light spreads in the middle and in the corners, and the colours everywhere, in pixels of a picture 1080 high.
@@ -48,10 +51,11 @@ float Cabin(vec2 uv) {
 void main() {
 	vec2 size = vec2(textureSize(sceneImage, 0));
 	vec3 light = max(texture(sceneImage, inUv).rgb, vec3(0.0));
+	float cabin = Cabin(inUv);
 	if (LENS > 0.0) {
 		// Five reads for the light, four more further out for the colours alone.
 		vec2 corner = (inUv - 0.5) * vec2(1.0, 0.8);
-		vec2 soft = LENS * mix(mix(SOFT, CORNER, min(dot(corner, corner) / 0.41, 1.0)), NEAR, Cabin(inUv)) / 1080.0 * vec2(size.y / size.x, 1.0);
+		vec2 soft = LENS * mix(mix(SOFT, CORNER, min(dot(corner, corner) / 0.41, 1.0)), NEAR, cabin) / 1080.0 * vec2(size.y / size.x, 1.0);
 		vec2 a = vec2(0.92, 0.38) * soft, b = vec2(-0.38, 0.92) * soft, c = 0.7 * LENS * COLOURS / 1080.0 * vec2(size.y / size.x, 1.0);
 		light += texture(sceneImage, inUv + a).rgb + texture(sceneImage, inUv - a).rgb + texture(sceneImage, inUv + b).rgb + texture(sceneImage, inUv - b).rgb;
 		light = max(light, vec3(0.0)) / 5.0;
@@ -107,6 +111,10 @@ void main() {
 	// as in a camera set for the wood. What is darker than 0.4 stays.
 	float bright = Luma(shown), up = bright + WHITE * 0.21 * pow(smoothstep(0.40, 0.87, bright), 0.9);
 	shown = mix(shown * (up / max(bright, 1e-3)), vec3(up), WHITE * clamp((up - 0.86) / 0.10, 0.0, 1.0));
+
+	float cloth = Luma(shown);
+	up = cloth < CABIN_GREY ? cloth * (1.0 - UNLIT * (1.0 - cloth / CABIN_GREY)) : cloth + LIT * (cloth - CABIN_GREY) * (1.0 - smoothstep(0.35, 0.70, cloth));
+	shown *= mix(1.0, up / max(cloth, 1e-3), cabin);
 
 	float grain = Hash(vec3(gl_FragCoord.xy, 7.0 + 911.0 * fract(luma * 97.0))) + dither - 1.0;
 	if (LENS > 0.0) {
