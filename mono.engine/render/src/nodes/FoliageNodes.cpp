@@ -230,15 +230,7 @@ namespace engine::render {
 		middleSun.Used = shadowed && Prepared.SunMiddle;
 		middleSun.ViewProjection = Prepared.MiddleLightViewProjection;
 		middleSun.Eye = SunWideStand(camera.Eye);
-		const scene::Clouds &clouds = Owner.CurrentLighting().EnvironmentState.CloudLayer;
-		const glm::vec2 drift(clouds.WindDirection.X, clouds.WindDirection.Y);
-		const float length = glm::length(drift);
-		// Wind near the ground is about half of what moves the clouds.
-		const glm::vec2 breeze =
-			length > 1e-4f ? drift / length * (clouds.WindSpeed * 0.5f) : glm::vec2(0.0f);
-		frame.Wind = source.Wind.value_or(core::Vector3{breeze.x, 0.0f, breeze.y});
-		// Plants lean along the ground; an updraft does not lift them.
-		frame.Wind.Y = 0.0f;
+		frame.Wind = State->Wind;
 		frame.ToSun = Owner.CurrentLighting().Direction.Unit() * -1.0f;
 		frame.Seconds = State->AnimationSeconds;
 		frame.Impostors = Recording.GraphEnabled(core::Name("impostors"));

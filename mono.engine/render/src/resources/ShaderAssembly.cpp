@@ -193,7 +193,7 @@ namespace engine::render {
 		// Whether an authored `Vertex` may put a vertex elsewhere. It reaches no function
 		// but the engine's, so a name in its own text says it.
 		bool PlacesVertices(std::string_view hook) {
-			for (const std::string_view name : {"Position", "MoveLocal", "Inflate"})
+			for (const std::string_view name : {"Position", "MoveLocal", "Inflate", "Blow"})
 				for (size_t at = hook.find(name); at != std::string_view::npos;
 					 at = hook.find(name, at + 1)) {
 					const size_t end = at + name.size();

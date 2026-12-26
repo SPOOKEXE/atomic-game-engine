@@ -2,8 +2,8 @@
 // The colour and shadow passes share it, so a shadow sways with its plant.
 //
 // The wind is one direction and speed for the view, from the weather at its eye.
-// Gusts are waves that travel with it, so a forest ripples rather than nodding
-// together.
+// `wind-sway.glsl` makes gusts of it that travel, so a forest ripples rather than
+// nodding together.
 //
 // A mesh whose vertices carry their own sway moves by that. Any other leans with
 // the square of its height and shakes with its reach from the trunk.
@@ -12,6 +12,7 @@
 #include "crown-shade.glsl"
 #include "eye-place.glsl"
 #include "foliage-spray-id.glsl"
+#include "wind-sway.glsl"
 
 layout(set = 0, binding = 0, std430) readonly buffer Visible { uvec2 rows[]; } visible;
 layout(set = 0, binding = 1, std430) readonly buffer Batches { FoliageBatch rows[]; } batches;
@@ -73,26 +74,11 @@ vec3 FoliageOwnSway(FoliageSpecies kind, vec3 root, vec3 still, float scale, flo
 //
 // `wind` and `clock` are laid out as in `Frame`.
 vec3 FoliageLean(FoliageSpecies kind, vec3 sway, vec3 root, vec3 still, float scale, float weight, float phase, vec4 wind, vec4 clock) {
-	float speed = wind.w;
-	if (speed <= 0.0 || weight <= 0.0) return vec3(0.0);
-	float height = max(kind.Shape.x * scale, 0.01);
-	vec2 along = wind.xz;
-	vec2 at = root.xz + clock.yz;
-	float ahead = dot(at, along), across = dot(at, vec2(-along.y, along.x));
-	float seconds = clock.x;
-	float gust = 0.55 + 0.30 * sin(ahead * 0.055 - seconds * (0.5 + speed * 0.9) + 0.9 * sin(across * 0.031)) +
-				 0.15 * sin(ahead * 0.21 - seconds * 2.3 + across * 0.13);
-	// A tall plant sways slowly.
-	float beat = seconds * 3.4 / sqrt(max(height * 0.25, 0.3)) + phase * 6.2831853;
-	float lean = sway.x * scale * speed * weight;
-	vec3 moved = wind.xyz * (gust + 0.25 * sin(beat)) + vec3(-along.y, 0.0, along.x) * 0.18 * sin(beat * 0.73);
-	vec3 bent = moved * lean;
-	// A stem keeps its length, so what leans also drops.
-	float side = length(moved.xz) * lean;
-	bent.y -= side * side / (2.0 * height);
-	float shake = sway.y * scale * min(speed, 2.0) * weight;
-	vec3 rate = seconds * vec3(7.1, 9.3, 8.2) + dot(still, vec3(2.7, 3.1, 2.3)) + phase * 40.0 + sway.z * 6.2831853;
-	return bent + sin(rate) * shake * (0.4 + 0.6 * gust);
+	if (wind.w <= 0.0 || weight <= 0.0) return vec3(0.0);
+	return WindSway(
+		wind, root.xz + clock.yz, still, max(kind.Shape.x * scale, 0.01), sway.x * scale * weight,
+		sway.y * scale * weight, phase, sway.z, clock.x
+	);
 }
 
 // Metres past the feet up to which a character reaches a plant above it.

@@ -1903,6 +1903,10 @@ namespace engine::render {
 		// drift, and a recorded run could not replay.
 		double AnimationSeconds = 0.0;
 
+		// The wind of the view being drawn, in metres a second along the ground. The plants
+		// and every authored `Vertex` bend to it.
+		core::Vector3 Wind;
+
 		// How many levels of mirror-in-mirror to capture, or zero for the
 		// renderer's own depth. See `Renderer::SetSurfaceBounces`.
 		uint32_t SurfaceBounces = 0;

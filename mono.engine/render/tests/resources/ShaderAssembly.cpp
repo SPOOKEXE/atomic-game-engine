@@ -607,6 +607,7 @@ TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shad
 	};
 	CHECK(placing("Inflate(v, 0.1);"));
 	CHECK(placing("MoveLocal(v, vec3(1.0));"));
+	CHECK(placing("Blow(v, v.Origin, 2.0, 0.3, 0.1);"));
 	CHECK_FALSE(placing("PassObjectSpace(v); // not its Position"));
 	// The fragment stages are untouched by it.
 	Compiles(assembled);

@@ -569,8 +569,8 @@ namespace engine::render {
 		std::span<const FoliageBender> FoliageBenders;
 		// Borrowed: the world's smooth ground, from `CollectTerrain`, or none.
 		const TerrainView *Terrain = nullptr;
-		// The wind at the eye in metres a second, which bends them. Without one they
-		// feel half of what drives the lighting's cloud layer.
+		// The wind at the eye in metres a second, which bends plants and what an authored
+		// `Vertex` lets it. Without one it is `scene::BreezeOf` the lighting's clouds.
 		std::optional<core::Vector3> Wind;
 		std::span<const SceneLight> Lights;
 		//@}

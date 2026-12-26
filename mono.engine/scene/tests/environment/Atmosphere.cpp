@@ -18,6 +18,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -133,6 +134,11 @@ TEST_CASE("the resolved lighting carries the sky beside an undisturbed fog", "[s
 	CHECK(resolved.EnvironmentState.CloudLayer.Cover == Approx(0.3f));
 	CHECK(resolved.EnvironmentState.CloudLayer.WindSpeed == Approx(12.0f));
 	CHECK(resolved.EnvironmentState.CloudLayer.WindDirection == Vector2{-2.0f, 3.0f});
+	const engine::core::Vector3 breeze = BreezeOf(resolved.EnvironmentState.CloudLayer);
+	CHECK(breeze.X == Approx(-12.0 / std::sqrt(13.0)));
+	CHECK(breeze.Y == 0.0f);
+	CHECK(breeze.Z == Approx(18.0 / std::sqrt(13.0)));
+	CHECK(BreezeOf(Clouds{.WindDirection = {}}) == engine::core::Vector3{});
 	CHECK_FALSE(resolved.EnvironmentState.HasAtmosphereCompute);
 	CHECK(resolved.EnvironmentState.HasClouds);
 }

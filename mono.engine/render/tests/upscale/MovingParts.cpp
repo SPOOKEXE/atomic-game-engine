@@ -269,7 +269,7 @@ TEST_CASE(
 	};
 	install("moving.slid", "v.Position.x += shift;");
 	install("moving.turned", "MoveLocal(v, vec3(shift, 0.0, 0.0));");
-	install("moving.clocked", "v.Position.y += 0.2 * v.Time;");
+	install("moving.clocked", "v.Position.y += 0.2 * v.Time; v.Position.xz += 0.05 * v.Wind.xy;");
 	install("moving.painted", "PassObjectSpace(v);");
 
 	enum Part : size_t { Backdrop, Still, Moving, Packed, Far, Skinned, Turning, Clocked, Painted, COUNT };
@@ -281,7 +281,7 @@ TEST_CASE(
 		"a part with levels, far",
 		"a skinned part",
 		"a part that turns with what bends it",
-		"a part bent by the clock",
+		"a part bent by the clock and the wind",
 		"a part whose shader moves nothing"
 	};
 	stage.Add({0, 0, -9}, glm::quat(1, 0, 0, 0), {60, 40}, {0.5f, 0.5f, 0.5f});
@@ -315,6 +315,9 @@ TEST_CASE(
 
 	stage.Use(UpscaledFrame("temporal", 1.0f) + ExportNode("velocity-export", "velocity"));
 	double seconds = 0.25;
+	// Its rise is left out of what a shader is told, which here would bring the part nearer.
+	core::Vector3 wind{2.0f, 9.0f, 0.0f};
+	stage.View.Wind = wind;
 	stage.Fixture.Render.SetAnimationTime(seconds);
 	stage.Draw();
 	stage.Draw();
@@ -328,6 +331,7 @@ TEST_CASE(
 			pose.Frame.Position = pose.Frame.Position + core::Vector3{along.x, along.y, along.z};
 		} else if (part == Clocked) {
 			pose.Frame.Position.Y += 0.2f * float(seconds);
+			pose.Frame.Position.X += 0.05f * wind.X;
 		} else if (part != Painted) {
 			pose.Frame.Position.X += shift;
 		}
@@ -340,6 +344,8 @@ TEST_CASE(
 			before[part] = poseOf(Part(part));
 		seconds += passed;
 		stage.Fixture.Render.SetAnimationTime(seconds);
+		wind.X += 1.5f;
+		stage.View.Wind = wind;
 		for (size_t part = Still; part < COUNT; ++part)
 			stage.Rows[part].MaterialParameters[0] = shift * (part % 2 == 0 ? 1.0f : 0.5f);
 		stage.Rows[Moving].Frame.Position.Y += 0.1f;

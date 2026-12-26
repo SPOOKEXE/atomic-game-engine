@@ -394,6 +394,9 @@ namespace engine::scene {
 	// @return The selected authored environment, clamped into range.
 	Environment EnvironmentOf(const ecs::Store &store);
 
+	// The wind near the ground under `clouds`, in metres a second: half of what drives them.
+	[[nodiscard]] core::Vector3 BreezeOf(const Clouds &clouds);
+
 	// The nearest settings that mean something: what a file, a peer or a script gave may
 	// be out of range or no number at all, and a value that is none becomes the default.
 	CloudShadows Clamped(CloudShadows shadows);

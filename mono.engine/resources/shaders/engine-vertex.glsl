@@ -6,6 +6,7 @@
 // What it leaves in `Attribute` is what the Surface reads in `Attributes`.
 
 #include "engine-noise.glsl"
+#include "wind-sway.glsl"
 
 struct VertexInput {
 	vec3 Position;      // world
@@ -16,6 +17,7 @@ struct VertexInput {
 	vec4 Rotation;      // the instance's turn, as a unit quaternion
 	vec3 Local;         // Position from Origin before that turn, in metres
 	float Time;         // seconds
+	vec3 Wind;          // along the ground at the eye, metres a second
 };
 
 // The material's values, under the name a surface's parameters read.
@@ -44,7 +46,7 @@ layout(set = 1, binding = VERTEX_VALUES_BINDING) uniform VertexValues {
 	vec4 Parameter2;
 	vec4 Parameter3;
 	vec4 ParameterState;
-	// x seconds.
+	// x seconds, yz the wind along x and z.
 	vec4 View;
 } lighting;
 #endif
@@ -68,6 +70,16 @@ void Inflate(inout VertexInput v, float height) {
 	MoveLocal(v, v.Local / max(length(v.Local), 1e-4) * height);
 }
 
+// Moves the vertex as the wind moves the engine's plants. `root` is where the thing it belongs
+// to stands, `height` how tall that is, and `lean` and `shake` how far this vertex goes in a
+// wind of 10 m/s, all in metres. A vertex that must stay joined to another needs the same values.
+void Blow(inout VertexInput v, vec3 root, float height, float lean, float shake) {
+	float speed = length(v.Wind);
+	if (speed < 0.01) return;
+	float phase = fract(sin(dot(root.xz, vec2(12.9898, 78.233))) * 43758.5453);
+	v.Position += WindSway(vec4(v.Wind / speed, speed * 0.1), root.xz, v.Position, max(height, 0.01), lean, shake, phase, 0.0, v.Time);
+}
+
 // Hands `engine/look` the part's space. Call it after the last move.
 void PassObjectSpace(inout VertexInput v) {
 	v.Attribute[2] = v.Rotation;
@@ -87,6 +99,7 @@ void EngineAuthoredVertex(
 	v.Rotation = rotation;
 	v.Local = TurnToWorld(vec4(-rotation.xyz, rotation.w), position - origin);
 	v.Time = lighting.View.x;
+	v.Wind = vec3(lighting.View.y, 0.0, lighting.View.z);
 	Vertex(v);
 	position = v.Position;
 	normal = normalize(v.Normal);

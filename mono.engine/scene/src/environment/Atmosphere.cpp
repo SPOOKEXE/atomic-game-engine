@@ -149,6 +149,13 @@ namespace engine::scene {
 		return AtmosphereProceduralShader::Earth;
 	}
 
+	core::Vector3 BreezeOf(const Clouds &clouds) {
+		const float length = std::hypot(clouds.WindDirection.X, clouds.WindDirection.Y);
+		if (!(length > 1e-4f)) return {};
+		const float speed = 0.5f * clouds.WindSpeed / length;
+		return {clouds.WindDirection.X * speed, 0.0f, clouds.WindDirection.Y * speed};
+	}
+
 	Environment EnvironmentOf(const ecs::Store &store) {
 		Environment environment;
 		environment.CloudTime = store.Time().Elapsed;

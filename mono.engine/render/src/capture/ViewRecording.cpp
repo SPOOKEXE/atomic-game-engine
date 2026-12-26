@@ -154,6 +154,9 @@ namespace engine::render {
 			Result.SpatialSnapshot = SpatialSnapshotStatus::Unavailable;
 		Prepared.Damage = Input.Damage;
 		Prepared.Instances = Input.Instances;
+		State->Wind = Input.Source->Wind.value_or(scene::BreezeOf(State->EnvironmentState.CloudLayer));
+		// Things lean along the ground; an updraft does not lift them.
+		State->Wind.Y = 0.0f;
 		Prepared.RefusedFeatures =
 			RefusedRenderFeatures(Owner.CurrentLighting().RenderFeatures, Input.Camera.RenderFeatures);
 		if (Input.Source->Projection) {

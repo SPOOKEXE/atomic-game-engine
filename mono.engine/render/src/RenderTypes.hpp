@@ -254,12 +254,12 @@ namespace engine::render {
 	};
 
 	// What a surface's own `Vertex` reads, as `engine-vertex.glsl` declares it: its
-	// material's values and the clock.
+	// material's values, the clock and the wind.
 	struct VertexValues {
 		glm::vec4 Parameters[4]{};
 		// x: which of the values were set.
 		glm::vec4 ParameterState{0.0f};
-		// x: seconds.
+		// x: seconds. y, z: the wind along x and z, in metres a second.
 		glm::vec4 View{0.0f};
 		bool operator==(const VertexValues &) const = default;
 	};

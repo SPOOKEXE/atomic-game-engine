@@ -209,8 +209,9 @@ are in the mark alone.
 The wind draws ripples from 90 cm down to 4 cm on the water, and a current stirs up its own and carries them. They are
 drawn and never felt: nothing floats higher for them.
 
-- The wind is the `WeatherCompute`'s where the body is. Without weather, only a `WindSea` has a wind: its `WindSpeed`
-  along its `WaveDirection`. A `Calm` or a `Swell` is then smooth, unless it has a current.
+- The wind is the `WeatherCompute`'s where the body is. Without weather, a `WindSea` has its own: its `WindSpeed`
+  along its `WaveDirection`. A `Calm` or a `Swell` then feels half of what drives the `Clouds`, as plants do. With no
+  `Clouds` either, it is smooth unless it has a current.
 - With no wind the water is a mirror. The first ripples show at 1 to 2 m/s, and they grow with the wind.
 - Gusts run over the water with the wind, as patches tens of metres wide that are darker and rougher.
 - In a `River` that is fast for its depth, ripples stand against the current and stay where they are, in threads along

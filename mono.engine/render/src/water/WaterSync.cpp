@@ -148,9 +148,11 @@ namespace engine::render {
 			return 1.5f * 4.0f * std::sqrt(energy);
 		}
 
-		// The wind that ripples `body`: that of `weather` over it, or in a world without
-		// any the one its own sea is sized by.
-		glm::vec2 WindOn(ecs::Store &store, ecs::Entity weather, const water::CompiledWater &body) {
+		// The wind that ripples `body`: that of `weather` over it. In a world without any it is
+		// the one its own sea is sized by, and for other water `breeze`.
+		glm::vec2 WindOn(
+			ecs::Store &store, ecs::Entity weather, const glm::vec2 &breeze, const water::CompiledWater &body
+		) {
 			// A river's points may be far from the body they belong to.
 			Vector3 place = body.Position;
 			if (body.Rivers != nullptr) {
@@ -159,7 +161,7 @@ namespace engine::render {
 			}
 			if (const auto wind = water::WindOver(store, weather, place)) return {wind->X, wind->Z};
 			const auto *waves = store.Get<scene::WaterWaves>(body.Body);
-			if (waves == nullptr || waves->Model != scene::WaterWaveModel::WindSea) return {};
+			if (waves == nullptr || waves->Model != scene::WaterWaveModel::WindSea) return breeze;
 			const float heading = waves->Direction * std::numbers::pi_v<float> / 180.0f;
 			return glm::vec2{std::cos(heading), std::sin(heading)} * Within(waves->WindSpeed, 0.0f, 100.0f);
 		}
@@ -703,6 +705,12 @@ namespace engine::render {
 		// Found once: ground with rivers has a pond in each of its hollows, hundreds in a wide
 		// country, and all of them lie under one weather and look alike.
 		const ecs::Entity weather = water::WeatherProviderOf(store);
+		glm::vec2 breeze{0.0f};
+		if (weather == ecs::NULL_ENTITY && !next.Field.Bodies.empty())
+			if (const scene::Environment sky = scene::EnvironmentOf(store); sky.HasClouds) {
+				const Vector3 wind = scene::BreezeOf(sky.CloudLayer);
+				breeze = {wind.X, wind.Z};
+			}
 		ecs::Entity seen = ecs::NULL_ENTITY;
 		WaterBodyRow shared;
 		next.Bodies.reserve(next.Field.Bodies.size());
@@ -713,7 +721,7 @@ namespace engine::render {
 				seen = body.Body;
 			}
 			WaterDraw draw = Pack(body, shared);
-			const glm::vec2 wind = WindOn(store, weather, body);
+			const glm::vec2 wind = WindOn(store, weather, breeze, body);
 			draw.Row.Wind = {wind.x, wind.y, WashOf(body), body.OfGround ? 1.0f : 0.0f};
 			if (body.Rivers != nullptr)
 				next.Rivers.push_back(

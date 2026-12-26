@@ -855,8 +855,9 @@ TEST_CASE("each body of water has the wind over it", "[render][gpu][water][.]") 
 		waves->Model = scene::WaterWaveModel::WindSea;
 		waves->WindSpeed = 8.0f;
 		waves->Direction = heading;
+		return body;
 	};
-	pond(-40, 0);
+	const ecs::Entity west = pond(-40, 0);
 	pond(40, 90);
 	const auto winds = [&] {
 		REQUIRE(SyncWater(scene.Fixture.Render, scene.Store, WORLD) == 2);
@@ -867,6 +868,21 @@ TEST_CASE("each body of water has the wind over it", "[render][gpu][water][.]") 
 	const auto authored = winds();
 	CHECK(glm::length(authored[0] - glm::vec2{8, 0}) < 0.001f);
 	CHECK(glm::length(authored[1] - glm::vec2{0, 8}) < 0.001f);
+
+	// Calm water has none without clouds, and under them half of what drives them. A sea keeps its own.
+	scene.Store.GetMutable<scene::WaterWaves>(west)->Model = scene::WaterWaveModel::Calm;
+	CHECK(glm::length(winds()[0]) == 0.0f);
+	const ecs::Entity clouds =
+		scene.Store.CreateInstance(ecs::Classes::Find(core::Name("CloudCompute")), "Clouds");
+	REQUIRE(scene.Store.SetParent(
+		clouds, scene::ServiceOf(scene.Store, ecs::Classes::Find(core::Name("Lighting")))
+	));
+	scene.Store.GetMutable<scene::Clouds>(clouds)->WindSpeed = 10.0f;
+	scene.Store.GetMutable<scene::Clouds>(clouds)->WindDirection = {-3.0f, 4.0f};
+	const auto under = winds();
+	CHECK(glm::length(under[0] - glm::vec2{-3, 4}) < 0.001f);
+	CHECK(glm::length(under[1] - glm::vec2{0, 8}) < 0.001f);
+	scene.Store.Destroy(clouds);
 
 	// A tornado between the two blows opposite ways over them.
 	weather::RegisterWeatherRuntimeComponents();

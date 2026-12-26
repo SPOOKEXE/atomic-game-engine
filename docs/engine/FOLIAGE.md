@@ -247,7 +247,9 @@ and only in a frame that redraws the picture. A mirror whose plants move in the
 wind is redrawn every frame.
 
 The wind is the weather's at the camera, or half of what drives the clouds in a
-world with no weather. It leans a plant by `WindStrength` metres at 10 m/s and
+world with no weather. Water ripples in the same wind, and a surface shader's
+`Vertex` reads it as `v.Wind`, in metres a second. `Blow(v, root, height, lean, shake)`
+there moves a vertex as the engine moves a plant's, in the same gusts. It leans a plant by `WindStrength` metres at 10 m/s and
 shakes its leaves by `WindFlutter`. A plant's own wind weight scales both. A shadow sways
 with its plant up to about 90 metres from the eye. Past that it stands still, so that the
 sun's wide maps can be kept from frame to frame. They follow the camera in steps of 8 metres,

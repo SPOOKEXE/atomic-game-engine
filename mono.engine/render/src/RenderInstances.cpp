@@ -102,7 +102,7 @@ namespace engine::render {
 		const MaterialValues &material = SlotMaterialValues[slot];
 		std::memcpy(values.Parameters, material.Values, sizeof(material.Values));
 		values.ParameterState.x = static_cast<float>(material.Mask);
-		values.View.x = static_cast<float>(std::fmod(AnimationSeconds, 1000.0));
+		values.View = {static_cast<float>(std::fmod(AnimationSeconds, 1000.0)), Wind.X, Wind.Z, 0.0f};
 		return values;
 	}
 
