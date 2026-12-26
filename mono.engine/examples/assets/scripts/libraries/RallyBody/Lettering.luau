@@ -54,7 +54,7 @@ local LETTERS: { [string]: { Stroke } } = {
 	W = { Line({ 0, 1 }, { 0.25, 0 }, { 0.5, 0.8 }, { 0.75, 0 }, { 1, 1 }) },
 	Y = { Line({ 0, 1 }, { 0.5, 0.45 }, { 1, 1 }), Line({ 0.5, 0.45 }, { 0.5, 0 }) },
 	["2"] = { Line({ 0, 0.72 }, { 0, 1, ROUND }, { 1, 1, ROUND }, { 1, 0.56, 0.26 }, { 0, 0.12, 0.08 }, { 0, 0 }, { 1.03, 0 }) },
-	["4"] = { Line({ 0.78, 0 }, { 0.78, 1 }, { 0, 0.3 }, { 1.12, 0.3 }) },
+	["4"] = { Line({ 0.78, 0 }, { 0.78, 1 }, { 0, 0.3 }, { 1.02, 0.3 }) },
 	["7"] = { Line({ -0.03, 1 }, { 1, 1 }, { 1, 0.86, 0.04 }, { 0.36, 0 }) },
 }
 local WIDTHS: { [string]: number } = { I = 0, W = 0.72, V = 0.56, T = 0.44, L = 0.38, E = 0.4 }
@@ -193,19 +193,17 @@ function Lettering.Plate(into: Mesher.Mesher, wide: number, high: number, place:
 end
 
 local WHITE: Finish = { Colour = Color3.new(0.74, 0.735, 0.71), Kind = 13, Roughness = 0.14, Mud = 1 }
--- Metres that the type on the tail and the name on the rear pillar are high, 0 for none. A letter lower than six drawn
--- pixels, which is 0.055 on the tail from the chase camera in a window of 720 lines, is only a smear, and the pillar is
--- always seen at a slant.
-local TYPE, PILLAR = 0.058, 0
+-- Metres that the maker's name and the type on the tail and the name on the rear pillar are high, 0 for none. The pillar is
+-- always seen at a slant, where letters are only a smear.
+local NAME, TYPE, PILLAR = 0.09, 0.08, 0
+local PLATE = "K27 KEL"
 -- Metres that the number on the roof is high before it is drawn out by half along the car, 0 for none.
 local ROOF = 0.44
 
 local INK: Finish = { Colour = Color3.new(0.012, 0.012, 0.014), Kind = 13, Roughness = 0.14, Mud = 0.9 }
 local RUST: Finish = { Colour = Color3.new(0.52, 0.062, 0.012), Kind = 13, Roughness = 0.14, Mud = 1 }
-local CUT: Finish = { Colour = Color3.new(0.03, 0.03, 0.031), Kind = 13, Roughness = 0.4, Mud = 1 }
-local LIT: Finish = { Colour = Color3.new(0.95, 0.95, 0.93), Kind = 13, Roughness = 0.3, Mud = 0.3 }
+local CUT: Finish = { Colour = Color3.new(0.042, 0.042, 0.043), Kind = 13, Roughness = 0.4, Mud = 1 }
 local METAL: Finish = { Colour = Color3.new(0.74, 0.73, 0.71), Kind = 13, Roughness = 0.35, Mud = 0.6 }
-local SHADE: Finish = { Colour = Color3.new(0.02, 0.01, 0.008), Kind = 13, Roughness = 0.6, Mud = 0.4 }
 local PALE: Finish = { Colour = Color3.new(0.6, 0.59, 0.56), Kind = 13, Roughness = 0.3, Mud = 0.6 }
 
 function Lettering.Build(parts: Shell.Parts)
@@ -225,20 +223,17 @@ function Lettering.Build(parts: Shell.Parts)
 				return create(at.x * side, at.y, z)
 			end
 		end
-		-- The door's plate with its number, and the rally's own strip over it.
-		local wide, high = 0.46, 0.43
-		local middle = -0.12
-		local plate = Flank(middle + side * wide / 2, 0.335)
+		-- The door's plate with its number. It hangs above the shade of the sill, and its strokes are broad enough for a car that
+		-- slides and shows the door at a slant. Any smaller line on it would be a smear beside the number.
+		local wide, high = 0.6, 0.45
+		local middle = -0.15
+		local plate = Flank(middle + side * wide / 2, 0.39)
 		Lettering.Plate(paint, wide, high, plate, WHITE, LIFT)
-		local digits = 0.285
+		local digits = 0.36
 		local long = Lettering.Width("27", digits)
 		Lettering.Put(paint, "27", digits, function(across, up)
-			return plate(across + (wide - long) / 2, up + 0.03)
+			return plate(across + (wide - long) / 2, up + (high - digits) / 2)
 		end, INK, nil, nil, 2 * LIFT)
-		local strip = Lettering.Width("NORDVIK", 0.062)
-		Lettering.Put(paint, "NORDVIK", 0.062, function(across, up)
-			return plate(across + (wide - strip) / 2, up + 0.347)
-		end, RUST, nil, nil, 2 * LIFT)
 
 		-- Low on the door where the rust is, under the window, and on the rear pillar.
 		local function Between(text: string, size: number, centre: number, low: number, ink: Finish, slant: number?)
@@ -289,33 +284,16 @@ function Lettering.Build(parts: Shell.Parts)
 			return create(x, low + up, face(x) + (if low > 0.72 then Shell.PanelBow(low + up) else 0) + out)
 		end
 	end
-	-- What is pressed into the panel shows its edges: the light one catches the sky, the dark one is turned from it. Each is
-	-- the same word once more under the letters, moved by the depth of the step.
-	local function Pressed(
-		text: string,
-		high: number,
-		from: number,
-		low: number,
-		out: number,
-		letters: Finish,
-		edge: Finish,
-		step: number,
-		space: number,
-		slant: number
-	)
-		Lettering.Put(paint, text, high, Tail(from + 0.3 * step, low + step, out), edge, slant, space, 0.0005)
-		Lettering.Put(paint, text, high, Tail(from, low, out), letters, slant, space)
-	end
-	-- The maker's name is cut into the pale panel: its lower edge is lit.
-	local title = Lettering.Width("KESTREL", 0.066, 0.42)
-	Pressed("KESTREL", 0.066, -title / 2, 0.766, -0.0075, CUT, LIT, -0.0035, 0.42, 0.12)
-	-- The badges are thin dull metal that stands out of the paint: the shade lies below them. Upright and wide apart, or from
-	-- the chase camera they break up into other letters.
-	Pressed("R4", TYPE, 0.632 - Lettering.Width("R4", TYPE, 0.4), 0.655 - TYPE / 2, 0.004, METAL, SHADE, -0.0025, 0.4, 0)
-	local plate = Lettering.Width("K 27 KEL", 0.07)
-	Lettering.Put(paint, "K 27 KEL", 0.07, function(across, up)
-		return create(across - plate / 2, 0.595 + up, face(0) + 0.007) -- the plate is flat, the tail is not
-	end, INK)
+	-- From the chase camera a drawn pixel is some 9 mm wide here and one of the full picture 6 mm, so strokes and gaps are 12 mm and more. A lit or shaded edge
+	-- beside them would be finer than that and only double them.
+	local title = Lettering.Width("KESTREL", NAME, 0.38)
+	Lettering.Put(paint, "KESTREL", NAME, Tail(-title / 2, 0.799 - NAME / 2, -0.0075), CUT, 0.08, 0.38)
+	-- Upright and wide apart, or the badge breaks up into other letters.
+	Lettering.Put(paint, "R4", TYPE, Tail(0.632 - Lettering.Width("R4", TYPE, 0.3), 0.655 - TYPE / 2, 0.004), METAL, 0, 0.3)
+	local plate = Lettering.Width(PLATE, 0.06, 0.24)
+	Lettering.Put(paint, PLATE, 0.06, function(across, up)
+		return create(across - plate / 2, 0.6 + up, face(0) + 0.007) -- the plate is flat, the tail is not
+	end, INK, nil, 0.24)
 end
 
 return Lettering

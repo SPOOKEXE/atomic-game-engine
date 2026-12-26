@@ -66,6 +66,12 @@ const float LACQUER = 1.0; // roof and flanks show wood against sky, moving as t
 const float DIRECTED = 1.0; // what stands upright is clearly darker than what looks up; 0 is an even light
 const float GLINTS = 1.0; // a bead is dark with one small bright point; 0 is a pale dot
 const float PANE_WOOD = 1.0; // wood and sky pass over the rear pane
+const float SOAKED = 1.0; // the dirt is wet through: dark, glossy, thin enough for the paint to show, with washed ways in it; 0 is dusty
+const float OWN_SHADE = 1.0; // arches, shut lines and sills sink into the car's own shade
+const float SKY_EDGE = 1.0; // a thin line of cloud on the roof's edge and on the shoulder
+const float BOARDS = 1.0; // the door's number board and the tail's plate keep their own light, black on white; 0 lets shade and mirror swallow them
+const float LAMPS_BLOOM = 1.0; // the tail lamps have a wide hot core and redden the wet paint round them
+const float FORM = 1.0; // the flank is darker under the shoulder, so that the bright line stands out
 const float DEEP_SIDES = 1.0; // white cloud lies on what looks up, and what stands upright is dark
 const float WET_TYRE = 1.0; // tyres are black with wet, and blackest where they stand
 
@@ -586,11 +592,11 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// Facets of the reflector stand round it as a net.
 		vec2 net = abs(fract(bowl / 0.0145) - 0.5);
 		float facet = mix(0.8, 0.45 + 1.1 * smoothstep(0.5, 0.2, max(net.x, net.y)), 1.0 - smoothstep(0.3, 0.8, pixel / 0.0145));
-		float dish = exp(-far * 900.0) * facet, bulb = exp(-far * 6500.0);
+		float dish = exp(-far * mix(900.0, 620.0, LAMPS_BLOOM)) * facet, bulb = exp(-far * mix(6500.0, 3200.0, LAMPS_BLOOM));
 		base *= sunk * mix(0.55, 0.3 + 1.1 * dish, glass) * (0.45 + 0.9 * lens);
 		if (kind < 8) {
 			float burns = kind == 7 ? brake : 0.0;
-			glow = vec3(1.0, 0.02, 0.007) * glass * ((0.02 + 0.36 * dish) + burns * (0.3 + 2.2 * dish));
+			glow = vec3(1.0, 0.02, 0.007) * glass * ((0.02 + (0.36 + 0.3 * LAMPS_BLOOM) * dish) + burns * (0.3 + 2.2 * dish));
 			glow += vec3(1.0, 0.14, 0.04) * glass * bulb * (1.6 + 7.0 * burns);
 			glow *= sunk * (0.4 + 1.1 * lens);
 			// The film shader looks for bright spots with few scattered reads, and a spot brighter than this one strews red dots
@@ -651,7 +657,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	vec4 water = !wheel && holds > 0.0 ? Water(p, n, pixel, flow, wind, true) : vec4(0.0);
 
 	// Dirt. A film over all that is low, thick behind the wheels and over the tail, where the car's own wake lays it down.
-	float mud = 0.0, heap = 0.0;
+	float mud = 0.0, heap = 0.0, rinsed = 0.0;
 	if (wheel) {
 		mud = holds * dirt * (0.32 + 0.5 * clouds.x);
 		if (kind == 10) mud *= 0.55;
@@ -733,6 +739,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			mud *= 1.0 - 0.75 * washed * (1.0 - runs);
 			mud = max(mud, min(holds, 1.0) * dirt * 1.6 * runs);
 			heap = max(heap * (1.0 - 0.75 * washed), 0.9 * runs);
+			rinsed = washed;
 		}
 	}
 	// Rain keeps the roof, the lid and the arches' tops clean.
@@ -753,7 +760,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Wet earth is darker than dry, and nothing dries here.
 	if (!wheel) earth = mix(earth, mix(mix(vec3(0.05, 0.032, 0.018), vec3(0.075, 0.055, 0.036), SPLASHED), mix(vec3(0.085, 0.057, 0.034), vec3(0.11, 0.082, 0.056), SPLASHED), smoothstep(0.25, 0.8, p.y)) * (0.75 + 0.5 * clouds.w), WASHED) * mix(1.0, mix(mix(0.4, 0.95, heap), 0.85, smoothstep(0.1, 0.6, n.y)), DEPTH);
 	// Where it is caked it is the road's own grey brown, paler than what the rain has soaked.
-	if (!wheel) earth = mix(earth, vec3(0.2, 0.158, 0.11) * (0.65 + 0.7 * clouds.w), (kind == 1 || kind == 13 || kind == 9 ? 0.8 : 0.15) * smoothstep(0.1, 0.7, heap));
+	if (!wheel) earth = mix(earth, mix(vec3(0.2, 0.158, 0.11), vec3(0.092, 0.054, 0.03), SOAKED) * (0.65 + 0.7 * clouds.w), (kind == 1 || kind == 13 || kind == 9 ? 0.8 : 0.15) * smoothstep(0.1, 0.7, heap));
 	// Letters and numbers have faded: neither their black nor their white is whole any more.
 	if (kind == 13 || kind == 9) base = mix(base, vec3(0.17, 0.165, 0.15), 0.05 + 0.1 * clouds.x);
 	// What is written on the tail is worn at its edges down to what lies below, and too fine to stay crisp from afar.
@@ -778,17 +785,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	}
 	// A thin wet film only stains what it lies on. It hides the paint where it is thick.
 	float hides = mix(mud, mud * smoothstep(0.3, 0.72, mud), wheel ? 0.0 : WASHED);
+	// Rain has soaked it and carries part of it off, so the paint shines through, deepest where water ran. The flaps and the apron stay caked.
+	if (!wheel) hides *= 1.0 - SOAKED * (0.2 + 0.45 * rinsed) * smoothstep(0.36, 0.48, p.y);
 	base = mix(base * mix(vec3(1.0), vec3(0.72, 0.62, 0.52), clamp(mud - hides, 0.0, 1.0)), earth, hides);
 	// What the car's own wake throws at the tail lies on paint, letters and plate alike, so none of them keeps a clean edge.
 	if (TAIL_FILM > 0.0 && (kind == 1 || kind == 13 || kind == 9) && p.z > 1.8 && n.z > 0.5) {
 		float hung = smoothstep(0.3, 0.75, 0.6 * clouds.w + 0.4 * clouds.x + 0.5 * (0.8 - p.y)) * (0.7 + 0.3 * clouds.y);
-		base = mix(base, vec3(0.06, 0.05, 0.041), 0.5 * TAIL_FILM * hung);
+		base = mix(base, mix(vec3(0.06, 0.05, 0.041), base * vec3(0.62, 0.5, 0.46), SOAKED), (kind == 1 ? 0.5 : 0.5 - 0.35 * BOARDS) * TAIL_FILM * hung);
 	}
 	if (kind == 9 && PLATE_DIRT > 0.0) {
 		// It climbs from the plate's foot with one ragged edge, over the last letter at one end and only the feet of the others.
 		// Scattered over them it would turn them into other letters.
 		vec4 thrown = Noise4(vec4(p.x * 11.0 + 2.0, p.x * 34.0, p.x * 90.0, p.x * 19.0), vec4(1.0, p.y * 20.0, p.y * 90.0, p.y * 26.0));
-		float top = 0.591 + 0.078 * (0.3 * thrown.x + 0.2 * (thrown.y - 0.5) + 0.1 * (thrown.z - 0.5) + 0.7 * smoothstep(0.1, 0.17, p.x) - 0.12);
+		float top = 0.591 + 0.078 * (0.3 * thrown.x + 0.2 * (thrown.y - 0.5) + 0.1 * (thrown.z - 0.5) + (0.7 - 0.5 * BOARDS) * smoothstep(0.1, 0.17, p.x) - 0.12);
 		float lies = smoothstep(top + 0.007 + 0.5 * pixel, top - 0.007 - 0.5 * pixel, p.y);
 		base = mix(base, vec3(0.12, 0.097, 0.07) * (0.7 + 0.6 * thrown.w), PLATE_DIRT * mix(0.04 + 0.08 * thrown.w, 0.84, lies));
 	}
@@ -858,7 +867,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			// The bonnet lies before the driver's eyes and stays dull.
 			// Rain lies as a film on what looks up. From the flanks it runs off, and they mirror as lacquer does.
 			float sheet = SHEEN * smoothstep(0.15, 0.6, n.y);
-			float mirror = (mix(0.08, 0.035 + 0.045 * smoothstep(0.1, 0.5, n.y), DEPTH) + 0.09 * sheet + MIRROR * mix(edge2 * edge2, edge2 * edge, sheet)) * (1.0 - 0.75 * mud) * (1.0 - 0.7 * heap) * (p.z < -0.7 && n.y > 0.5 ? 0.45 + 0.15 * SHEEN : 1.0);
+			float mirror = (mix(0.08, 0.035 + 0.045 * smoothstep(0.1, 0.5, n.y), DEPTH) + 0.09 * sheet + MIRROR * mix(edge2 * edge2, edge2 * edge, sheet)) * (1.0 - mix(0.75, 0.35, SOAKED) * mud) * (1.0 - mix(0.7, 0.25, SOAKED) * heap) * (p.z < -0.7 && n.y > 0.5 ? 0.45 + 0.15 * SHEEN : 1.0);
 			// Rain dimples the film, so what it shows is soft, but wood and cloud stay apart in it.
 			// Not on the bonnet, whose single beads the driver sees.
 			float flat_ = WIDE_ROOF * smoothstep(0.55, 0.85, n.y) * smoothstep(1.0, 1.15, p.y);
@@ -882,7 +891,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float woods = LACQUER * max(flank, flat_) * smoothstep(0.5, 0.06, seen.g);
 			base *= 1.0 - mix(0.3, 0.26, flat_) * woods * vec3(1.12, 1.0, 0.72);
 			// Seen along the flank it would be one white line down the car's outline.
-			mirror = mix(mirror, min(max(mirror, mix(0.06, 0.15, smoothstep(0.04, 0.25, base.g))), 0.3) * (1.0 - 0.6 * mud) * (1.0 - 0.7 * heap), flank);
+			mirror = mix(mirror, min(max(mirror, mix(0.06, 0.15, smoothstep(0.04, 0.25, base.g))), 0.3) * (1.0 - mix(0.6, 0.3, SOAKED) * mud) * (1.0 - mix(0.7, 0.3, SOAKED) * heap), flank);
 			// The lid lies at the foot of the rear glass and the bumper's shelf at that of the tail: that is what they show.
 			seen = mix(seen, vec3(0.055, 0.06, 0.06), 0.85 * step(1.4, p.z) * step(p.y, 1.1) * smoothstep(0.9, 0.985, n.y));
 			// Water stands on the lid in streaks that run back over its edge: they hold a little of the cloud, and what lies between
@@ -973,8 +982,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			// The tail lamps redden what is round them: the paint, the plate and most of all the shelf below.
 			if (p.z > 1.8) {
 				vec2 to = vec2(abs(p.x) - 0.59, (p.y - 0.8) * 0.8);
-				float near = exp(-dot(to, to) * 34.0) * (n.y > 0.4 ? 1.6 * step(p.y, 0.6) : 0.5);
-				coat += (base * 0.5 + 0.02) * vec3(1.0, 0.045, 0.02) * near * (0.42 + 0.8 * brake);
+				float near = exp(-dot(to, to) * mix(34.0, 24.0, LAMPS_BLOOM)) * (n.y > 0.4 ? 1.6 * step(p.y, 0.6) : 0.5);
+				coat += (base * 0.5 + 0.02) * vec3(1.0, 0.045, 0.02) * near * mix(0.42 + 0.8 * brake, 0.8 + 2.0 * brake, LAMPS_BLOOM);
 			}
 		}
 	} else if (wheel) {
@@ -997,8 +1006,25 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		// The white shell gives up most to the wood: a wall of dark trees stands on either side, and the road gives little back.
 		light *= mix(1.0, mix(mix(0.46, 0.7, smoothstep(0.35, 1.0, p.y)), 0.68, smoothstep(0.35, 0.9, n.y)), DIRECTED * smoothstep(0.25, 0.7, max(abs(n.x), n.y)));
 		// Dull dirt throws light back to all sides, so a caked door is not lost in the car's own shade.
-		light = max(light, 0.46 * heap * hides * smoothstep(0.1, 0.8, clear) * smoothstep(0.22, 0.42, p.y));
-		base *= 0.42 * light * (1.0 + (0.6 * SPLASHED + 1.0 * heap) * hides);
+		// White vinyl on the door and the plate under its own two bulbs.
+		float board = kind == 9 ? 1.0 : kind == 13 ? step(0.6, abs(n.x)) * step(0.385, p.y) * step(p.y, 0.845) * step(abs(p.z + 0.15), 0.302) : 0.0;
+		light *= 1.0 - 0.25 * FORM * smoothstep(0.55, 0.8, abs(n.x)) * smoothstep(0.93, 0.8, p.y);
+		light = mix(light, kind == 9 ? 0.72 : 0.6, 0.8 * BOARDS * board);
+		light = max(light, mix(0.46, 0.3, SOAKED) * heap * hides * smoothstep(0.1, 0.8, clear) * smoothstep(0.22, 0.42, p.y));
+		base *= 0.42 * light * (1.0 + (0.6 * SPLASHED + 1.0 * heap) * hides * (1.0 - 0.6 * SOAKED));
+		if (SKY_EDGE > 0.0 && p.z > -0.75) {
+			// The roof's edge and the shoulder are bent so tightly that some part of them always mirrors the cloud.
+			float edge = smoothstep(0.3, 0.6, n.y) * smoothstep(0.985, 0.88, n.y) * smoothstep(0.35, 0.6, abs(n.x));
+			edge *= p.y > 1.2 ? 1.0 : smoothstep(0.84, 0.9, p.y) * smoothstep(1.02, 0.97, p.y);
+			coat += SKY_EDGE * SKY * (0.3 + 0.08 * FORM) * edge * (0.7 + 0.6 * clouds.y) * (1.0 - 0.6 * mud) * clear;
+		}
+		// The sills see only the car's own shade, and the door's number stays dark whatever the lacquer round it mirrors.
+		float side = OWN_SHADE * smoothstep(0.55, 0.8, abs(n.x));
+		if (kind == 13) coat *= 1.0 - (0.45 + 0.2 * BOARDS) * side;
+		coat *= 1.0 - 0.3 * FORM * side * smoothstep(0.86, 0.74, p.y);
+		float sinks = 1.0 - 0.4 * side * (1.0 - board) * smoothstep(0.46, 0.26, p.y);
+		base *= sinks;
+		coat *= sinks;
 	}
 	if (kind == 3 || kind == 5 || kind == 10 || kind == 12 || kind == 14 || i.Attributes[1].w < 0.5) rough = max(rough, 0.65);
 
@@ -1008,6 +1034,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float strip = smoothstep(0.388 + 0.5 * pixel, 0.388 - 0.5 * pixel, lip);
 		base = mix(base, vec3(0.008), strip);
 		coat *= 1.0 - 0.85 * strip;
+		// The lip leans in over the gap, so its inner half is in shade.
+		float turnsIn = 1.0 - 0.5 * OWN_SHADE * smoothstep(0.45, 0.388, lip);
+		base *= turnsIn;
+		coat *= turnsIn;
 	}
 
 	// The shut lines are black. The cast shade knows the car alone, not the dark road that the bumper hangs over, nor that
@@ -1023,7 +1053,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	}
 	if ((kind == 1 || kind == 13) && abs(n.x) > 0.6 && p.z < 1.0) {
 		vec2 joint = JOINTS * Joints(p, pixel);
-		float shade = (1.0 - 0.98 * joint.x) * (1.0 - mix(0.4, 0.55, DEPTH) * joint.y);
+		float shade = (1.0 - 0.98 * joint.x) * (1.0 - mix(mix(0.4, 0.55, DEPTH), 0.75, OWN_SHADE) * joint.y);
 		base *= shade;
 		coat *= shade;
 	}
