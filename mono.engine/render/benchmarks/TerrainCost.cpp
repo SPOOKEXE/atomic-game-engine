@@ -1,5 +1,5 @@
 // What smooth ground costs, printed for a person to read. Times say nothing on a
-// busy machine: run it alone with `just terrain-cost-bench`.
+// busy machine: run it alone with `just bench suite.engine.render.bench.terraincost`.
 
 #include "CostDevice.hpp"
 #include "PassCosts.hpp"

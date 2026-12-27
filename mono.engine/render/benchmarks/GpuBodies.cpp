@@ -1,5 +1,5 @@
 // Device bodies (X1): heaps on a headless device. Run with
-// `just gpu-body-field-bench`.
+// `just bench suite.engine.render.bench.gpu-bodies`.
 //
 // A step is timed from submission to the device's last pass of it, over batches
 // long enough that the wait costs nothing. What each scene was doing is printed

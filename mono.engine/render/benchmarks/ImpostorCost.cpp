@@ -1,5 +1,5 @@
 // What impostors cost and save, printed for a person to read. Times say nothing on a
-// busy machine: run it alone with `just impostor-cost-bench`.
+// busy machine: run it alone with `just bench suite.engine.render.bench.impostorcost`.
 
 #include "../tests/PictureScenes.hpp"
 #include "../tests/foliage/FoliageShapes.hpp"

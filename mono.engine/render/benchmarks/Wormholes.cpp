@@ -2,7 +2,7 @@
 // march steps per lensed pixel, the lens pass's GPU time and the cube
 // captures' GPU time (`wormholes.cubes`), from the renderer's pass timings.
 //
-// Device work is opt-in (MONO_WORMHOLE_GPU_BENCH=1, `just wormhole-gpu-bench`)
+// Device work is opt-in (MONO_WORMHOLE_GPU_BENCH=1, `just bench suite.engine.render.bench.wormholes`)
 // so CPU benchmark batches stay headless. Frames are paced to a capped rate.
 
 #include "RenderHookNames.hpp"

@@ -1,5 +1,5 @@
 // The processor's side of a mesh for rays: its tree, and its pose. Each beside the same
-// work a float at a time, which gives the same bytes. Run with `just ray-build-bench`.
+// work a float at a time, which gives the same bytes. Run with `just bench suite.engine.render.bench.raybuild`.
 
 #include "../tests/raytrace/SerialBuild.hpp"
 #include "raytrace/Bvh.hpp"

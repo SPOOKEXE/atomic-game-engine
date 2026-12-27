@@ -1,5 +1,5 @@
 // What a world on its way in costs the thread that draws, to a scene for rays.
-// Run with `just ray-arrival-bench`.
+// Run with `just bench suite.engine.render.bench.rayarrival`.
 
 #include "../tests/raytrace/WideLand.hpp"
 #include "FrameDevice.hpp"

@@ -152,7 +152,7 @@ namespace engine::deform {
 
 		// The device's solve costs the host about half a millisecond however
 		// little cloth there is, which is what this many particles cost here
-		// (`just device-cloth-bench`). Cloth already there stays until the
+		// (`just bench suite.engine.render.bench.device-cloth`). Cloth already there stays until the
 		// world has half as much.
 		constexpr size_t DEVICE_PARTICLES = 1024;
 

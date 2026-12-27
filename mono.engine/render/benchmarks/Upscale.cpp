@@ -1,6 +1,6 @@
 // Drawing a scene small and building it back up (R07): what finding the moved rows
 // costs the CPU, what each upscaling method costs the device, and what the motion of
-// device bodies does. Run with `just upscale-bench`.
+// device bodies does. Run with `just bench suite.engine.render.bench.upscale`.
 
 #include "FrameDevice.hpp"
 #include "upscale/TemporalViews.hpp"

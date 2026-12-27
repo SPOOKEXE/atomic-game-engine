@@ -6,7 +6,7 @@
 // The plan wants two hosts to take one and a half times the crates in the time one needs, so
 // that is the third row of each three.
 //
-// Hosts on one machine share its cores. `just shard-town-bench` gives every host the same few
+// Hosts on one machine share its cores. `just bench suite.server.bench.shardtown` gives every host the same few
 // workers, however many hosts there are, as it is with a machine for each.
 
 #include <engine/core/Clock.hpp>

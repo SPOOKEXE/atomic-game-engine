@@ -1,10 +1,11 @@
 // The main() every benchmark binary links.
 //
 // Two jobs, and no framework. `--mono-suites` prints what the binary contains
-// so mono.tools/benchrunner can sign and select it, exactly as a test binary
-// does; otherwise it runs the benchmarks and prints one tab-separated line
-// each. An option or a suite it does not know runs nothing, since a whole
-// binary of benchmarks is minutes of load on the processor and the device.
+// so mono.tools/testrunner can sign it and `just bench` select it, exactly as a
+// test binary does; otherwise it runs the benchmarks and prints one
+// tab-separated line each. An option or a suite it does not know runs nothing,
+// since a whole binary of benchmarks is minutes of load on the processor and
+// the device.
 // There is no Catch2 here: a benchmark measures, it does not assert, and
 // linking a test framework for a timing loop would mean the framework's own
 // per-case overhead landed inside the numbers.

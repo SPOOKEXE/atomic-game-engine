@@ -1,5 +1,5 @@
 // Real geometry rays (R08): the trees on the CPU, then rays and the reference
-// picture on the device. Run with `just ray-trace-bench`.
+// picture on the device. Run with `just bench suite.engine.render.bench.ray-trace`.
 
 #include "raytrace/GeometryRays.hpp"
 #include "raytrace/GeometryScene.hpp"

@@ -193,7 +193,7 @@ int main(int argc, char **argv) {
 	arguments.Value(
 		"test-cloth-step-capture",
 		"DIRECTORY",
-		"Test hook: write what each cloth and soft body step is given, for just cloth-replay-bench"
+		"Test hook: write what each cloth and soft body step is given, for just bench suite.engine.deform.bench.cloth-replay"
 	);
 	arguments.Value(
 		"test-cloth-step-capture-every", "TICKS", "Ticks between captured cloth steps (default 100)"

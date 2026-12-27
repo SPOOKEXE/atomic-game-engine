@@ -5124,7 +5124,7 @@ namespace {
 	// to decide D3 (a free piece split into a ParticleSystem of its own, an
 	// island apart, solved beside the rest and able to sleep). Each scene's
 	// last `SPLIT_WINDOW` steps are captured (`deform::CaptureSteps`) and run
-	// again as `just cloth-replay-bench` runs them: the least of
+	// again as `just bench suite.engine.deform.bench.cloth-replay` runs them: the least of
 	// `SPLIT_REPEATS`, this thread's CPU time, no pool. Each step is run
 	// whole, without its free still pieces (what sleep would save), as its
 	// held pieces alone, and as each free piece alone (what a split would

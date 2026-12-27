@@ -1,5 +1,5 @@
 // Sheets of cloth solved by the CPU against the same ones on a headless device.
-// Run with `just device-cloth-bench`.
+// Run with `just bench suite.engine.render.bench.device-cloth`.
 //
 // Most scenes are sheets hung by their top edge in wind, every other one over a
 // ball, all at rest in their swing before they are timed. The flag fields are 8

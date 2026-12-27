@@ -421,7 +421,7 @@ namespace engine::render {
 				// writes its own tail. Row by row it walked some sixty streams at
 				// once, more than the prefetchers follow: 100,000 visible rows took
 				// 2.6 to 3.0 ms that way and 1.8 to 1.9 ms this way
-				// (`scene-preparation-bench`, loaded machine). The same split of the
+				// (`engine.render.bench.scene-preparation`, loaded machine). The same split of the
 				// probe's metadata writes measured no change and was not kept.
 				const auto mapCameraRows = [&](size_t begin, size_t end) {
 					const auto gather = [&](auto &table) {

@@ -291,9 +291,16 @@ BENCH_PER_ITEM("CellProxyBaker · 1,024 cells", CELLS) {
 
 BENCH_PER_ITEM("CellProxyBaker · 1,024 cells · nothing changed", CELLS) {
 	Town &town = TownOf();
-	town.Universe.Enter(town.Id, [](ecs::Store &store) {
+	town.Universe.Enter(town.Id, [&town](ecs::Store &store) {
 		game::CellProxyBaker baker(store, "Town", {});
-		if (baker.Total() != 0) Refuse("a proxy was out of date");
+		// One with nothing large enough to see leaves no part behind, so it is always looked at again.
+		const size_t unseen = static_cast<size_t>(
+			std::ranges::count_if(town.Proxies.Baked, [](const game::BakedProxy &proxy) {
+				return proxy.MeshContent.empty();
+			})
+		);
+		if (baker.Total() != unseen)
+			Refuse(std::to_string(baker.Total()) + " proxies out of date and not " + std::to_string(unseen));
 		Consume(baker.Report().Unchanged);
 	});
 }

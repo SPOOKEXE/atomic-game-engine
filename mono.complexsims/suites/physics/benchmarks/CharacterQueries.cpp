@@ -72,6 +72,8 @@ namespace {
 	struct Fixture {
 		ecs::Store Store{"bench.character.queries"};
 		ecs::Entity Subject, Humanoid;
+		// What the character stood on before the move, so that the move looks for it. Null without a floor.
+		ecs::Entity Floor;
 		size_t Obstacles = 0;
 		Kind Scenario;
 		Fixture(size_t obstacles, Kind kind) : Scenario(kind) {
@@ -90,11 +92,11 @@ namespace {
 			humanoid.Enabled = true;
 			Store.Set(Humanoid, humanoid);
 			if (kind != Kind::GroundMiss) {
-				const auto floor = Box(core::CFrame({0, -1, 0}), {4, 2, 4});
+				Floor = Box(core::CFrame({0, -1, 0}), {4, 2, 4});
 				if (kind == Kind::GroundTrigger) {
-					auto collider = *Store.Get<scene::Collider>(floor);
+					auto collider = *Store.Get<scene::Collider>(Floor);
 					collider.Trigger = true;
-					Store.Set(floor, collider);
+					Store.Set(Floor, collider);
 				}
 			}
 			Require(Obstacles <= obstacles, "character query fixture exceeds obstacle budget");
@@ -117,16 +119,9 @@ namespace {
 			++Obstacles;
 			return entity;
 		}
-		void Reset() {
-			auto humanoid = *Store.Get<scene::Humanoid>(Humanoid);
-			humanoid.Grounded = Scenario != Kind::Ground;
-			Store.Set(Humanoid, humanoid);
-		}
-		void Verify() {
-			Require(
-				Store.Get<scene::Humanoid>(Humanoid)->Grounded == (Scenario == Kind::Ground),
-				"character analytic grounded state differs"
-			);
+		void Verify(const physics::CharacterMoveResult &move) const {
+			Require(move.Complete, "grounding caller missed part of the world");
+			Require(move.Grounded == (Scenario == Kind::Ground), "character analytic grounded state differs");
 		}
 	};
 	struct Report {
@@ -196,25 +191,25 @@ namespace {
 		report.Heap = core::HeapProfile::IsCompiledIn();
 		const auto *world = fixture.Store.Resource<physics::PhysicsWorld>();
 		report.Colliders = world->StaticColliders() + world->DynamicColliders();
-		std::array<size_t, CALLS> tested{};
+		physics::CharacterMoveParams params;
+		params.GroundEntity = fixture.Floor;
+		std::array<physics::CharacterMoveResult, CALLS> moves{};
 		const auto call = [&] {
 			for (size_t index = 0; index < CALLS; ++index)
-				tested[index] = physics::MoveCharacter(
-									fixture.Store,
-									fixture.Subject,
-									*fixture.Store.Get<scene::Collider>(fixture.Subject),
-									fixture.Store.Get<scene::Transform>(fixture.Subject)->Frame,
-									{},
-									1.0f / 60.0f,
-									{}
-				)
-									.Complete;
+				moves[index] = physics::MoveCharacter(
+					fixture.Store,
+					fixture.Subject,
+					*fixture.Store.Get<scene::Collider>(fixture.Subject),
+					fixture.Store.Get<scene::Transform>(fixture.Subject)->Frame,
+					{},
+					1.0f / 60.0f,
+					params
+				);
 		};
-		fixture.Reset();
 		call();
-		fixture.Verify();
+		for (const auto &move : moves)
+			fixture.Verify(move);
 		for (size_t sample = 0; sample < trials + warmups; ++sample) {
-			fixture.Reset();
 			core::HeapTotals before;
 			if (memory && report.Heap) before = core::HeapProfile::Totals();
 			const auto begin = Clock::now();
@@ -223,14 +218,12 @@ namespace {
 				std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - begin).count();
 			core::HeapTotals after;
 			if (memory && report.Heap) after = core::HeapProfile::Totals();
-			fixture.Verify();
-			for (size_t index = 0; index < CALLS; ++index)
-				Require(tested[index] == 1, "grounding caller failed to test enabled humanoid");
+			for (const auto &move : moves)
+				fixture.Verify(move);
 			if (sample < warmups) continue;
 			report.Samples[sample - warmups] = static_cast<uint64_t>(elapsed);
 			report.CallerCalls += CALLS;
-			for (size_t index = 0; index < CALLS; ++index)
-				report.TestedHumanoids += tested[index];
+			report.TestedHumanoids += CALLS;
 			if (memory && report.Heap) {
 				Require(
 					before.DroppedScopes == after.DroppedScopes, "character benchmark heap scopes dropped"

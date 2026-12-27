@@ -196,8 +196,8 @@ namespace compression_bench {
 	// format learns about compression.
 	//
 	// So the ratios go to stderr, which the runner does not read and a person
-	// does. `just bench --filter delivery` shows them above the table; a
-	// redirect drops them. That is the right split: the times are the thing
+	// does. `just bench suite.engine.delivery.bench.compression` keeps them in the
+	// log it names. That is the right split: the times are the thing
 	// tracked over time, and the ratios are the thing read once when somebody
 	// asks whether level 9 is the right default.
 	void ReportRatios() {
@@ -281,7 +281,7 @@ using namespace compression_bench;
 //
 // The size each level produces is consumed rather than reported, because the
 // harness prints one number per row. Read the sizes by running the binary and
-// watching them, or take the ratio from `just bench --filter delivery` beside a
+// watching them, or take the ratio from that log beside a
 // build's actual group sizes. What this ladder is *for* is the shape: where the
 // time starts climbing faster than the ratio improves.
 

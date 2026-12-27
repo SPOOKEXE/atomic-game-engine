@@ -1,5 +1,5 @@
 // The frames that light with rays (R08), whole and by part, on a headless device.
-// Run with `just ray-lighting-bench`.
+// Run with `just bench suite.engine.render.bench.raylighting`.
 
 #include "../tests/foliage/FoliageShapes.hpp"
 #include "../tests/raytrace/WideLand.hpp"
