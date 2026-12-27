@@ -15,6 +15,7 @@
 #include <engine/scene/SurfaceMasks.hpp>
 
 #include <array>
+#include <bit>
 #include <string>
 
 namespace engine::scene {
@@ -44,6 +45,25 @@ namespace engine::scene {
 			auto *rows = static_cast<SurfaceMasks *>(destination);
 			for (size_t index = 0; index < count; index++)
 				if (!detail::ReadSurfaceMasks(reader, rows[index], detail::MaskForm::Peer)) reader.Fail();
+		}
+		// Moves whenever `WriteMaskRows` would write other bytes, because every change to a
+		// layer takes a revision of its own. Replication compares it in place of the paint,
+		// which is megabytes on a painted hillside.
+		uint64_t MaskContentRevision(const void *value) {
+			const auto &masks = *static_cast<const SurfaceMasks *>(value);
+			uint64_t key = masks.Layers.size();
+			const auto mix = [&key](uint64_t part) {
+				key ^= part + 0x9E3779B97F4A7C15ull + (key << 6) + (key >> 2);
+			};
+			for (const float part :
+				 {masks.CellSize, masks.PaintedSize.X, masks.PaintedSize.Y, masks.PaintedSize.Z})
+				mix(std::bit_cast<uint32_t>(part));
+			for (const SurfaceMaskLayer &layer : masks.Layers) {
+				mix(layer.Mask.Id());
+				mix(layer.Revision);
+				mix(layer.Keys.size());
+			}
+			return key;
 		}
 		void WriteTables(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *tables = static_cast<const SurfaceMaskTable *>(source);
@@ -235,7 +255,9 @@ namespace engine::scene {
 	}
 
 	void RegisterSurfaceMaskComponents() {
-		ecs::Components::Register<SurfaceMasks>("scene.SurfaceMasks", WriteMaskRows, ReadMaskRows);
+		ecs::Components::Register<SurfaceMasks>(
+			"scene.SurfaceMasks", WriteMaskRows, ReadMaskRows, 0, MaskContentRevision
+		);
 		ecs::Components::Register<SurfaceMaskTable>("scene.SurfaceMaskTable", WriteTables, ReadTables);
 	}
 

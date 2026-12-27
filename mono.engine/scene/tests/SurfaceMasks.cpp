@@ -7,6 +7,7 @@
 
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -540,7 +541,7 @@ TEST_CASE("paint that cannot be laid anew stays, and the log names its part", "[
 	store.SetInstanceName(block, "Lawn");
 	REQUIRE(FillSurface(store, block, GRASS, 1.0f, UP).Surfaces == 1);
 	const Heard heard;
-	REQUIRE(SetMaskCellSize(store, block, 0.5f));
+	REQUIRE(SetMaskCellSize(store, block, 1.0f));
 	CHECK(heard.Count("stays as it was") == 0);
 
 	// Painted at the least size there is, so each cell would now cover thousands.
@@ -629,6 +630,45 @@ TEST_CASE("changes name the mask and the instance once each", "[scene][surface-m
 	REQUIRE(changes.size() == 1);
 	CHECK(changes[0].Surface == NULL_ENTITY);
 	CHECK(TakeMaskChanges(store, cursor).empty());
+}
+
+// Replication compares the revision in place of the bytes, so a change it missed would never
+// reach a client.
+TEST_CASE(
+	"the content revision of paint moves with its bytes and stays with them", "[scene][surface-masks]"
+) {
+	Store store("surface_masks.revision");
+	const Entity block = Block(store, {10.0f, 2.0f, 10.0f});
+	const auto &descriptor = engine::ecs::Components::Describe(engine::ecs::Components::Of<SurfaceMasks>());
+	REQUIRE(descriptor.ContentRevision != nullptr);
+	const auto state = [&] {
+		const SurfaceMasks *masks = store.Get<SurfaceMasks>(block);
+		REQUIRE(masks != nullptr);
+		return std::pair{descriptor.ContentRevision(masks), PaintOf(store, block)};
+	};
+	std::vector<std::pair<uint64_t, std::vector<std::byte>>> seen;
+	const auto changed = [&] {
+		const auto now = state();
+		for (const auto &[revision, bytes] : seen) {
+			CHECK(now.first != revision);
+			CHECK(now.second != bytes);
+		}
+		seen.push_back(now);
+	};
+	(void)Press(store, Brush(2.0f), {0.0f, 1.0f, 0.0f});
+	changed();
+	(void)Press(store, Brush(2.0f), {3.0f, 1.0f, 0.0f});
+	changed();
+	(void)FillSurface(store, block, ROCK);
+	changed();
+	CHECK(ClearSurface(store, block, GRASS));
+	changed();
+	REQUIRE(SetMaskCellSize(store, block, 1.0f));
+	changed();
+	// Somebody who holds a pointer and writes nothing.
+	(void)store.GetMutable<SurfaceMasks>(block);
+	(void)Press(store, Brush(2.0f, 0.0f), {0.0f, 1.0f, 0.0f});
+	CHECK(state() == seen.back());
 }
 
 TEST_CASE("terrain chunks are painted on the terrain and outlive a rebuild", "[scene][surface-masks]") {
