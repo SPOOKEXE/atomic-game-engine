@@ -121,6 +121,67 @@ TEST_CASE(
 		CHECK(fixture.Render.MeshExtentOf(name, extent, owner));
 	}
 
+	// A world whose meshes stand still is not walked again, whatever else moves, and
+	// each way a mesh can change is still seen.
+	{
+		ecs::Store store("editable.still");
+		store.Observe<scene::EditableMesh>();
+		store.Observe<scene::Visual>();
+		const core::Name owner("editable:still");
+		render::EditableMeshUploader uploader;
+		std::vector<ecs::Entity> meshes;
+		for (int count = 0; count < 20; ++count) {
+			const auto mesh = store.CreateInstance(scene::EditableMeshClass(), "still");
+			REQUIRE(scene::AddVertex(store, mesh, {-1, 0, -1}));
+			REQUIRE(scene::AddVertex(store, mesh, {1, 0, -1}));
+			REQUIRE(scene::AddVertex(store, mesh, {0, float(count), 1}));
+			REQUIRE(scene::AddTriangle(store, mesh, 0, 2, 1));
+			meshes.push_back(mesh);
+		}
+		const auto still = [&] {
+			CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+			CHECK(uploader.Looked() == 0);
+		};
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 20);
+		CHECK(uploader.Looked() == 20);
+		still();
+		store.ClearChanges();
+		still();
+		store.Set(store.Create(), scene::Visual{});
+		still();
+		// Cleared before anybody looked.
+		REQUIRE(scene::AddVertex(store, meshes[3], {0, 0, 5}));
+		store.ClearChanges();
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
+		still();
+		// Ground nobody sees counts as done, until somebody sees it.
+		scene::Visual visual;
+		visual.Visible = false;
+		const auto ground = store.CreateInstance(scene::EditableMeshClass(), "ground");
+		REQUIRE(scene::AddVertex(store, ground, {-1, 0, -1}));
+		REQUIRE(scene::AddVertex(store, ground, {1, 0, -1}));
+		REQUIRE(scene::AddVertex(store, ground, {0, 0, 1}));
+		REQUIRE(scene::AddTriangle(store, ground, 0, 2, 1));
+		store.Set(ground, scene::TerrainChunk{});
+		store.Set(ground, visual);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		still();
+		visual.Visible = true;
+		store.Set(ground, visual);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 1);
+		still();
+		// One that goes is let go two refreshes later, as without all this.
+		const core::Name gone = scene::EditableMeshContentName(store, meshes[5]);
+		core::Vector3 extent;
+		store.DestroyInstance(meshes[5]);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		CHECK(uploader.Refresh(store, fixture.Render, owner) == 0);
+		CHECK_FALSE(fixture.Render.MeshExtentOf(gone, extent, owner));
+		still();
+		// Another owner has seen none of them.
+		CHECK(uploader.Refresh(store, fixture.Render, core::Name("editable:still-too")) == 20);
+	}
+
 	// A mesh leaves the device with its entity, unless something still draws it.
 	{
 		ecs::Store store("editable.gone");

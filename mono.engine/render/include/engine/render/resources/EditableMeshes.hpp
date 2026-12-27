@@ -14,6 +14,7 @@
 #include <engine/render/resources/AutomaticMeshLod.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 
+#include <array>
 #include <cstddef>
 #include <unordered_map>
 #include <utility>
@@ -65,7 +66,8 @@ namespace engine::render {
 	// owner, so switching presented worlds preserves their upload stamps.
 	class EditableMeshUploader {
 	  public:
-		// Walks every `EditableMesh` and uploads whichever have changed.
+		// Walks every `EditableMesh` and uploads whichever have changed. A world that
+		// observes them and had none written since the last call is not walked.
 		//
 		// A mesh whose revisions since the last upload only rewrote existing
 		// position, normal, texture or channel values (see
@@ -90,6 +92,11 @@ namespace engine::render {
 		// Refreshes automatic LODs for built-in and resident mesh sources.
 		size_t
 		RefreshLods(engine::ecs::Store &store, engine::render::Renderer &renderer, core::Name owner = {});
+
+		// How many meshes the last `Refresh` looked at.
+		size_t Looked() const {
+			return LookedAt;
+		}
 
 		// Forget device upload stamps when a world or residency owner retires.
 		// This does not release resources; Renderer owns their lifetime.
@@ -131,8 +138,13 @@ namespace engine::render {
 			// When the rows that may name a mesh last changed, kept while one of `Gone`
 			// is still named. Zero looks again.
 			uint64_t Naming = 0;
+			// The write epochs at which every mesh was done, zero for one that is not known.
+			// With the epoch of `Visual` while ground is left out because it is not seen.
+			std::array<uint64_t, 3> Settled{};
+			bool Hidden = false;
 		};
 		std::vector<UploadScope> Scopes;
+		size_t LookedAt = 0;
 		AutomaticMeshLodUploader Lods;
 	};
 }

@@ -582,16 +582,36 @@ namespace engine::render {
 			return scope.World == store.Identity() && scope.Owner == owner;
 		});
 		if (foundScope == Scopes.end()) {
-			Scopes.push_back({store.Identity(), owner, {}, {}, 0});
-			foundScope = std::prev(Scopes.end());
+			foundScope = Scopes.emplace(Scopes.end());
+			foundScope->World = store.Identity();
+			foundScope->Owner = owner;
 		}
 		auto &uploadedRevisions = foundScope->Revisions;
 		size_t uploaded = 0;
 		const size_t held = uploadedRevisions.size();
 		size_t live = 0;
 
+		LookedAt = 0;
+		const auto epochs = [&] {
+			return std::array<uint64_t, 3>{
+				store.ComponentChangeVersion<engine::scene::EditableMesh>(),
+				store.ComponentMembershipVersion<engine::scene::EditableMesh>(),
+				foundScope->Hidden ? store.ComponentChangeVersion<engine::scene::Visual>() : 1,
+			};
+		};
+		const std::array<uint64_t, 3> before = epochs();
+		if (before == foundScope->Settled && std::ranges::find(before, 0u) == before.end()) {
+			ReleaseGone(*foundScope, store, renderer, held);
+			return Lods.Refresh(store, renderer, owner);
+		}
+		const uint64_t shown = store.ComponentChangeVersion<engine::scene::Visual>();
+		foundScope->Hidden = false;
+		// Whether the renderer took all it was given. One it had no room for is tried again.
+		bool whole = true;
+
 		store.Each<const engine::scene::EditableMesh>([&](engine::ecs::Entity entity,
 														  const engine::scene::EditableMesh &mesh) {
+			++LookedAt;
 			// A split collision cell is a piece of its owner's mesh for physics
 			// only: positions and indices, never drawn.
 			if (store.Has<engine::scene::SplitCollisionCell>(entity)) return;
@@ -601,7 +621,10 @@ namespace engine::render {
 			// table that took them would grow for as long as somebody travels.
 			if (store.Has<engine::scene::TerrainChunk>(entity)) {
 				const auto *visual = store.Get<engine::scene::Visual>(entity);
-				if (visual != nullptr && !visual->Visible) return;
+				if (visual != nullptr && !visual->Visible) {
+					foundScope->Hidden = true;
+					return;
+				}
 			}
 			UploadScope::Revision revision{mesh.Revision, mesh.Packing.Revision, {}, false};
 			if (found != uploadedRevisions.end() && found->second == revision) {
@@ -677,6 +700,7 @@ namespace engine::render {
 			const bool accepted = mesh.Packing.Enabled() && !extras
 									  ? renderer.AddPackedMesh(name, packed, owner)
 									  : renderer.AddMesh(name, built, owner);
+			whole = whole && accepted;
 			if (accepted) {
 				UploadScope::Revision stored = revision;
 				stored.Patchable = !mesh.Packing.Enabled();
@@ -686,6 +710,8 @@ namespace engine::render {
 			}
 		});
 
+		foundScope->Settled = whole ? std::array{before[0], before[1], foundScope->Hidden ? shown : 1}
+									: std::array<uint64_t, 3>{};
 		// Those added just now are not among the ones held before.
 		ReleaseGone(*foundScope, store, renderer, live + (uploadedRevisions.size() - held));
 		return uploaded + Lods.Refresh(store, renderer, owner);
