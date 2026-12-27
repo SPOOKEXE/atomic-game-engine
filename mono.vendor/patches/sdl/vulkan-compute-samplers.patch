@@ -9,7 +9,7 @@ WHY THIS IS A PATCH
     patch retains its later queue-enabled override.
 
 WHEN IT STOPS APPLYING
-    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Pinned SDL commit: 4efb4a0d95e8187a77f2574d197e6843e483c5bf.
     Re-point the source and destination SAMPLER branches in
     src/gpu/vulkan/SDL_gpu_vulkan.c. Do not edit mono.vendor/sdl in place.
 

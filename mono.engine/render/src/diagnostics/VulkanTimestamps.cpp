@@ -51,6 +51,9 @@ namespace engine::render {
 			bool FragmentSamplerBound[SAMPLERS_PER_STAGE];
 			bool FragmentStorageTextureBound[STORAGE_TEXTURES_PER_STAGE];
 			bool FragmentStorageBufferBound[STORAGE_BUFFERS_PER_STAGE];
+			// SDL 3.4.22's RenderPass ends with these; the mirror must keep the same tail.
+			uint32_t MaxViewportWidth;
+			uint32_t MaxViewportHeight;
 		};
 
 		struct MirroredCommonHeader {

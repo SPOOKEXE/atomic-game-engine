@@ -186,9 +186,17 @@ namespace engine::render::gpu {
 
 	SDL_GPUTransferBuffer *
 	CreateTransferBuffer(SDL_GPUDevice *device, const SDL_GPUTransferBufferCreateInfo *info) {
-		SDL_GPUTransferBuffer *const buffer = SDL_CreateGPUTransferBuffer(device, info);
-		if (buffer != nullptr && info != nullptr) {
-			Add(device, buffer, ResourceKind::TransferBuffer, info->size);
+		// SDL 3.4.22 refuses transfer buffers under 4 bytes; a 1x1 upload is 1 to 3.
+		SDL_GPUTransferBufferCreateInfo clamped{};
+		const SDL_GPUTransferBufferCreateInfo *effective = info;
+		if (info != nullptr && info->size < 4) {
+			clamped = *info;
+			clamped.size = 4;
+			effective = &clamped;
+		}
+		SDL_GPUTransferBuffer *const buffer = SDL_CreateGPUTransferBuffer(device, effective);
+		if (buffer != nullptr && effective != nullptr) {
+			Add(device, buffer, ResourceKind::TransferBuffer, effective->size);
 		}
 		return buffer;
 	}

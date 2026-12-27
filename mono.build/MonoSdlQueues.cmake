@@ -9,7 +9,6 @@ function(mono_prepare_sdl_queues root output revision_output)
 	set(patches
 		"${root}/mono.vendor/patches/sdl/vulkan-compute-samplers.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-texture-cancellation.patch"
-		"${root}/mono.vendor/patches/sdl/vulkan-defrag-source-layout.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-fence-release.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch"

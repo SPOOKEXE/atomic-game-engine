@@ -19,7 +19,7 @@ COST
     window that changes now and then, not an animation.
 
 WHEN IT STOPS APPLYING
-    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Pinned SDL commit: 4efb4a0d95e8187a77f2574d197e6843e483c5bf.
     Re-point the three function pointers in Wayland_CreateDevice and the struct in
     SDL_WindowData. Remove this patch once upstream sets CreateWindowFramebuffer for
     Wayland. Applies with private queues on or off. Do not edit the SDL submodule.

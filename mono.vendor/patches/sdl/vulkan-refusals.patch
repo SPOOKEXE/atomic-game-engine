@@ -19,7 +19,7 @@ WHY THIS IS A PATCH
     asks for a rebuild until one succeeds. Upstream main was not checked.
 
 WHEN IT STOPS APPLYING
-    Pinned SDL commit: fa2c02bb6e21974a89ea9824bc53c9932abe5f9c.
+    Pinned SDL commit: 4efb4a0d95e8187a77f2574d197e6843e483c5bf.
     Re-point VULKAN_Submit, VULKAN_INTERNAL_RecreateSwapchain, the swapchain creation
     and teardown, and the fence of VULKAN_Cancel, which
     vulkan-texture-cancellation.patch adds. vulkan-queues.patch applies after this one

@@ -4,7 +4,7 @@
 ; shallow = true keeps `just setup` to a single commit per vendor. The exact
 ; commit is still pinned by the superproject, so a clone is reproducible.
 
-; The window, input and GPU abstraction. Pinned to the `release-3.4.16` tag so
+; The window, input and GPU abstraction. Pinned to the `release-3.4.22` tag so
 ; references use a stable version while the superproject records its exact SHA.
 [submodule "mono.vendor/sdl"]
 	path = mono.vendor/sdl
