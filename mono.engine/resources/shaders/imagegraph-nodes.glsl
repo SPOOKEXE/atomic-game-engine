@@ -524,6 +524,58 @@ vec4 ReducedCutout(ivec2 pixel, bool inside) {
 	return result;
 }
 
+// image.scatter. Mirrors imagegraph/src/Scatter.hpp from the pixel's side: every copy near enough is
+// asked whether it covers the pixel. Region: seed, density present, copies in a cell, cells along a
+// side. Values: size and its share of chance, turn either way; turn, depth, lean, cells to look round.
+float Draw(inout uint hash) {
+	hash = Mix(hash + 0x9e3779b9u);
+	return Unit(hash);
+}
+vec4 Scattered(ivec2 pixel) {
+	int cells = node.Region.w, reach = int(node.Values[1].w);
+	vec2 place = (vec2(pixel) + 0.5) / vec2(node.Extents.xy) * float(cells);
+	ivec2 own = ivec2(floor(place));
+	vec2 within = place - vec2(own);
+	vec4 options = node.Values[0], result = vec4(0.0);
+	float highest = -1e30;
+	uint best = 0u;
+	for (int j = -reach; j <= reach; j++)
+		for (int i = -reach; i <= reach; i++) {
+			ivec2 cell = WrapCell(own + ivec2(i, j), cells);
+			uint hash = Lattice(cell, uint(node.Region.x));
+			for (int index = 0; index < node.Region.z; index++) {
+				vec2 middle, size, lean;
+				middle.x = Draw(hash);
+				middle.y = Draw(hash);
+				size.x = options.x * (1.0 - options.z * Draw(hash));
+				size.y = options.y * (1.0 - options.z * Draw(hash));
+				float turn = node.Values[1].x + options.w * (Draw(hash) * 2.0 - 1.0);
+				float level = node.Values[1].y * Draw(hash);
+				lean.x = node.Values[1].z * (Draw(hash) * 2.0 - 1.0);
+				lean.y = node.Values[1].z * (Draw(hash) * 2.0 - 1.0);
+				float chance = Draw(hash);
+				Draw(hash);
+				vec2 away = within - vec2(i, j) - middle;
+				vec2 along = vec2(cos(turn), sin(turn));
+				vec2 at = vec2(dot(along, away), along.x * away.y - along.y * away.x) / size;
+				if (any(greaterThan(abs(at), vec2(0.5)))) continue;
+				if (node.Region.y != 0) {
+					ivec2 canvas = textureSize(secondImage, 0);
+					ivec2 read = ivec2((vec2(cell) + middle) / float(cells) * vec2(canvas));
+					if (chance >= Read(secondImage, clamp(read, ivec2(0), canvas - 1)).r / 255.0) continue;
+				}
+				vec4 stamp = Lookup(at + 0.5);
+				if (stamp.a < 127.5) continue;
+				float height = level + (1.0 - node.Values[1].y) * stamp.r / 255.0 + 2.0 * dot(lean, at);
+				if (height < highest || (height == highest && hash <= best)) continue;
+				highest = height;
+				best = hash;
+				result = vec4(height * 255.0, stamp.g, Unit(hash) * 255.0, 255.0);
+			}
+		}
+	return result;
+}
+
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) + ivec2(0, int(node.Parameters.w));
 	bool inside = all(lessThan(pixel, node.Extents.xy));
@@ -704,6 +756,8 @@ void main() {
 		uint map = node.Control.w & 15u;
 		float covered;
 		result = map == REDUCE_CUTOUT ? cutout : Reduced(pixel, map, covered);
+	} else if (kind == 27u) {
+		result = Scattered(pixel);
 	}
 	uint stored = node.Control.x >> 8;
 	result = vec4(

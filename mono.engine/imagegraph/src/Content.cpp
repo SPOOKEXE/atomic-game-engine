@@ -27,7 +27,7 @@ namespace engine::imagegraph {
 			}
 		}
 		for (const size_t target : plan.Outputs) {
-			const auto order = detail::LiveOrder(plan, target, extents);
+			const auto order = detail::LiveOrder(plan, {&target, 1}, extents);
 			if (detail::LiveBytes(plan, order, extents) > Limits::MaximumRuntimeLiveBytes) {
 				diagnostic = {document.Nodes[target].Id, "live image budget of a running game exceeded"};
 				return false;

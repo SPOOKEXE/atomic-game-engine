@@ -67,6 +67,15 @@ namespace engine::bake {
 		imagegraph::Diagnostic &diagnostic
 	);
 
+	// The same for several outputs, in their order. A node they share runs once.
+	bool BakeImageGraphOutputs(
+		const imagegraph::Document &document,
+		std::span<const std::string_view> outputs,
+		const imagegraph::TypedSourceResolver &sources,
+		std::vector<assets::TextureData> &out,
+		imagegraph::Diagnostic &diagnostic
+	);
+
 	// grug keeps straight alpha and the graph output sampling space in an ordinary texture.
 	// No graph identity reaches the output asset. Refusal preserves out.
 	bool ImageGraphTexture(const imagegraph::Image &image, assets::TextureData &out, std::string &failure);

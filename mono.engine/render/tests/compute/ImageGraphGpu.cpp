@@ -926,6 +926,20 @@ TEST_CASE(
 			}
 			return Procedural(std::move(nodes), "small");
 		};
+		// Stamps that turn, lean, overlap and cross the edges of the canvas.
+		const auto scattered = [&](bool density) {
+			std::vector<Node> nodes{
+				{"stamp", Gradient{16, 16, GradientType::Radial, 0.5, 0.5, 1, 0.5}, {}, {}},
+				{"shape", Channels{{{{0, 0}, {1, 0}, {-1, 0}, {0, 0}}}}, {"stamp", "along"}, {}},
+				{"chance", Noise{32, 32, NoiseType::Value, 3, 1, 2, 0.5, 2}, {}, {}},
+				{"laid", Scatter{48, 40, 4, 3, 1.3, 0.7, 0.5, 20, 90, 0.4, 0.2, 11}, {"shape"}, {}}
+			};
+			nodes.insert(
+				nodes.begin(), {"along", Gradient{16, 16, GradientType::Linear, 0, 0, 1, 0}, {}, {}}
+			);
+			if (density) nodes.back().Inputs.push_back("chance");
+			return Procedural(std::move(nodes), "laid");
+		};
 		// Float lattice and distance maths can round a few boundary pixels differently.
 		constexpr size_t LATTICE = 16;
 		struct Step {
@@ -1044,6 +1058,8 @@ TEST_CASE(
 			{"reduced roughness", reduced({2, ReduceMap::Roughness, 5}), 2},
 			{"reduced cutout", reduced({1, ReduceMap::Cutout, 7, 0.45}), 8},
 			{"seamless noise, voronoi, blur, normal and warp", seamless, 24},
+			{"scattered stamps", scattered(false), 24},
+			{"scattered stamps by a density", scattered(true), 24},
 			{"wide intermediates", wide}
 		};
 		for (const auto &step : steps) {

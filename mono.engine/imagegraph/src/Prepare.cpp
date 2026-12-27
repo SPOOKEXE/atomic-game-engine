@@ -15,9 +15,19 @@ namespace engine::imagegraph {
 		}
 	}
 	bool Prepare(
-		const Document &authored,
+		const Document &document,
 		const Plan &plan,
 		std::string_view output,
+		std::span<const SourceExtent> sources,
+		ExecutionPlan &out,
+		Diagnostic &diagnostic
+	) {
+		return detail::PrepareOutputs(document, plan, {&output, 1}, sources, out, diagnostic);
+	}
+	bool detail::PrepareOutputs(
+		const Document &authored,
+		const Plan &plan,
+		std::span<const std::string_view> outputs,
 		std::span<const SourceExtent> sources,
 		ExecutionPlan &out,
 		Diagnostic &diagnostic
@@ -36,11 +46,15 @@ namespace engine::imagegraph {
 			if (!detail::CompileResolved(*document, checked, diagnostic)) return false;
 			if (checked != plan)
 				return AdmissionFailure(diagnostic, {}, "compile plan does not match the document");
-			size_t selected = 0;
-			if (output.empty()) {
-				if (document->Outputs.size() != 1)
-					return AdmissionFailure(diagnostic, {}, "select one named output explicitly");
-			} else {
+			if (outputs.empty()) return AdmissionFailure(diagnostic, {}, "no output is selected");
+			std::vector<size_t> selected;
+			for (const std::string_view output : outputs) {
+				if (output.empty()) {
+					if (document->Outputs.size() != 1)
+						return AdmissionFailure(diagnostic, {}, "select one named output explicitly");
+					selected.push_back(0);
+					continue;
+				}
 				const auto found = std::find_if(
 					document->Outputs.begin(), document->Outputs.end(), [&](const Output &binding) {
 						return binding.Name == output;
@@ -48,16 +62,20 @@ namespace engine::imagegraph {
 				);
 				if (found == document->Outputs.end())
 					return AdmissionFailure(diagnostic, {}, "selected output does not exist");
-				selected = size_t(found - document->Outputs.begin());
+				selected.push_back(size_t(found - document->Outputs.begin()));
 			}
 			const size_t bytesPerPixel = detail::StorageBytes(document->Storage);
 			ExecutionPlan execution;
-			execution.Target = plan.Outputs[selected];
-			execution.Output = selected;
+			execution.Target = plan.Outputs[selected.front()];
+			execution.Output = selected.front();
 			execution.Extents.resize(document->Nodes.size());
 			execution.Work.resize(document->Nodes.size());
 			std::vector<uint8_t> needed(document->Nodes.size());
-			needed[execution.Target] = 1;
+			std::vector<size_t> targets;
+			for (const size_t index : selected) {
+				targets.push_back(plan.Outputs[index]);
+				needed[targets.back()] = 1;
+			}
 			for (auto node = plan.Order.rbegin(); node != plan.Order.rend(); ++node)
 				if (needed[*node])
 					for (size_t input : plan.Inputs[*node])
@@ -117,7 +135,7 @@ namespace engine::imagegraph {
 				execution.Work[index] = work;
 				execution.Extents[index] = extent;
 			}
-			execution.Order = detail::LiveOrder(plan, execution.Target, execution.Extents);
+			execution.Order = detail::LiveOrder(plan, targets, execution.Extents);
 			execution.LiveBytes = detail::LiveBytes(plan, execution.Order, execution.Extents);
 			if (execution.LiveBytes > Limits::MaximumLiveBytes)
 				return AdmissionFailure(

@@ -52,6 +52,12 @@ namespace engine::imagegraph {
 		static constexpr uint64_t MaximumRasterWork = uint64_t(1024) * 1024 * 1024;
 		// Largest node input count (channel merge takes four).
 		static constexpr size_t MaximumInputs = 4;
+		// Largest number of grid cells along a side of one image.scatter node.
+		static constexpr uint32_t MaximumScatterCells = 256;
+		// Largest number of copies in one of those cells.
+		static constexpr uint32_t MaximumScatterCopies = 16;
+		// Largest side of a copy, in cells. The GPU looks this far round every pixel.
+		static constexpr double MaximumScatterSize = 2;
 		// Most halvings one image.reduce node makes: 4096 reads for each output pixel.
 		static constexpr uint32_t MaximumReduceLevels = 6;
 		// Largest number of curve points.
@@ -666,6 +672,40 @@ namespace engine::imagegraph {
 		// Alpha at or above which a cutout draws.
 		double Threshold = 0.5;
 	};
+	// Lays many turned copies of a small stamp over a canvas that tiles, the highest on top: stones,
+	// leaves, blades. The canvas is a grid of Cells by Cells, and each cell holds Copies of them at
+	// random places. A copy lies up to one cell over its cell's edge.
+	//
+	// Stamp red is the height, green anything the copy should carry, and alpha of one half or more is
+	// the shape. The result has the height in red, the stamp's green, a random number of the copy in
+	// blue and one in alpha where a copy lies. It is clear elsewhere. The optional Density input's red,
+	// read at a copy's middle, is the chance that the copy is laid.
+	struct Scatter {
+		// Output pixel width.
+		uint32_t Width = 256;
+		// Output pixel height.
+		uint32_t Height = 256;
+		// Grid cells along each side.
+		uint32_t Cells = 8;
+		// Copies in each cell.
+		uint32_t Copies = 1;
+		// Width of the largest copy, in cells.
+		double SizeX = 1;
+		// Height of the largest copy, in cells.
+		double SizeY = 1;
+		// How much smaller a copy may be, on each side by itself: 0.5 is half to whole size.
+		double SizeRandom = 0.3;
+		// Turn of every copy, clockwise in degrees.
+		double Degrees = 0;
+		// Most a copy turns further, to either side.
+		double DegreesRandom = 180;
+		// Share of the height that says how high a copy lies. The rest is the stamp's own height.
+		double Depth = 0.5;
+		// Height a copy may gain from its middle to an edge, and lose to the other: how far it leans.
+		double Lean = 0;
+		// Selects an independent layout.
+		uint32_t Seed = 0;
+	};
 	// Every operation understood by the document compiler and evaluator, in kind order.
 	using Operation = std::variant<
 		Source,
@@ -694,7 +734,8 @@ namespace engine::imagegraph {
 		Project,
 		Curves,
 		NormalBlend,
-		Reduce>;
+		Reduce,
+		Scatter>;
 
 	// One authored operation and its links to upstream nodes.
 	struct Node {
@@ -955,6 +996,16 @@ namespace engine::imagegraph {
 	// sources and seeds always produce the same bytes. Refusal preserves out.
 	bool EvaluateWith(
 		const Document &, const Plan &, std::string_view output, const Resolvers &, Image &out, Diagnostic &
+	);
+	// Evaluates several outputs and runs a node they share only once. `out` has their images in the
+	// order of `outputs`, with the bytes EvaluateWith gives each. Refusal preserves out.
+	bool EvaluateOutputs(
+		const Document &,
+		const Plan &,
+		std::span<const std::string_view> outputs,
+		const Resolvers &,
+		std::vector<Image> &out,
+		Diagnostic &
 	);
 	// One node of a stepped evaluation, in run order.
 	struct StepNode {

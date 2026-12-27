@@ -5,12 +5,18 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <span>
+#include <string_view>
 #include <vector>
 
 namespace engine::imagegraph::detail {
 	// Intermediate bytes per pixel for a document's precision.
 	inline size_t StorageBytes(Precision precision) {
 		return precision == Precision::Wide ? 8 : 4;
+	}
+	// Cells round a pixel's own that may hold a copy that covers it.
+	inline int64_t ScatterReach(const Scatter &node) {
+		return int64_t(std::ceil(0.5 * std::hypot(node.SizeX, node.SizeY)));
 	}
 	// Declared work per output pixel, checked against Limits::MaximumPixelWork.
 	inline uint64_t WorkPerPixel(const Operation &operation) {
@@ -34,6 +40,11 @@ namespace engine::imagegraph::detail {
 					return value.Distortion != 0 ? 1 + uint64_t(value.Detail) * 4 : 1;
 				if constexpr (std::is_same_v<T, Blur>) return 2 * (2 * uint64_t(std::ceil(value.Radius)) + 1);
 				if constexpr (std::is_same_v<T, NormalMap>) return 4;
+				// What the GPU looks at round a pixel, four stamp pixels for a copy that covers it.
+				if constexpr (std::is_same_v<T, Scatter>) {
+					const uint64_t across = 2 * uint64_t(ScatterReach(value)) + 1;
+					return across * across * value.Copies + 4;
+				}
 				if constexpr (std::is_same_v<T, MeshAttribute> || std::is_same_v<T, MeshMap>)
 					return 1 + uint64_t(value.Padding);
 				return 1;
@@ -59,7 +70,7 @@ namespace engine::imagegraph::detail {
 							  std::is_same_v<T, Noise> || std::is_same_v<T, Voronoi> ||
 							  std::is_same_v<T, Gradient> || std::is_same_v<T, Wave> ||
 							  std::is_same_v<T, MeshAttribute> || std::is_same_v<T, MeshCapsules> ||
-							  std::is_same_v<T, MeshMap>)
+							  std::is_same_v<T, MeshMap> || std::is_same_v<T, Scatter>)
 					return {value.Width, value.Height, size_t(value.Width) * value.Height * bytesPerPixel};
 				else if constexpr (std::is_same_v<T, Reduce>) {
 					const uint32_t width = std::max(input.Width >> value.Levels, 1u),
@@ -78,14 +89,15 @@ namespace engine::imagegraph::detail {
 			   std::holds_alternative<Channels>(operation) || std::holds_alternative<Warp>(operation) ||
 			   std::holds_alternative<NormalBlend>(operation) || std::holds_alternative<Reduce>(operation);
 	}
-	// A depth-first order over the nodes `target` reaches that keeps few images live:
+	// A depth-first order over the nodes `targets` reach that keeps few images live:
 	// at each node the input whose subtree peaks highest above what it leaves runs first.
 	inline std::vector<size_t>
-	LiveOrder(const Plan &plan, size_t target, const std::vector<ImageExtent> &extents) {
+	LiveOrder(const Plan &plan, std::span<const size_t> targets, const std::vector<ImageExtent> &extents) {
 		std::vector<size_t> peak(extents.size());
 		std::vector<uint8_t> needed(extents.size());
 		std::vector<std::vector<size_t>> inputs(extents.size());
-		needed[target] = 1;
+		for (const size_t target : targets)
+			needed[target] = 1;
 		for (auto node = plan.Order.rbegin(); node != plan.Order.rend(); ++node)
 			if (needed[*node])
 				for (const size_t input : plan.Inputs[*node])
@@ -112,7 +124,8 @@ namespace engine::imagegraph::detail {
 				visit(input);
 			order.push_back(node);
 		};
-		visit(target);
+		for (const size_t target : targets)
+			visit(target);
 		return order;
 	}
 	// Readers of each node inside `order`, counting one per connected input.
@@ -136,4 +149,14 @@ namespace engine::imagegraph::detail {
 		}
 		return peak;
 	}
+	// Prepare for several outputs at once: Order covers all of them, Target and Output are the
+	// first one's. Refusal preserves out.
+	bool PrepareOutputs(
+		const Document &,
+		const Plan &,
+		std::span<const std::string_view> outputs,
+		std::span<const SourceExtent>,
+		ExecutionPlan &out,
+		Diagnostic &
+	);
 }

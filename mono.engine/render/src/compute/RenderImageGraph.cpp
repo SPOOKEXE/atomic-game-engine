@@ -317,6 +317,33 @@ namespace engine::render {
 						out.Region = {0, node.Inputs.size() == 2, 0, 0};
 						out.Values[0][0] = static_cast<float>(value.Threshold);
 					}
+					if constexpr (std::is_same_v<T, imagegraph::Scatter>) {
+						const auto radians = [](double degrees) {
+							return static_cast<float>(
+								std::remainder(degrees, 360.0) * std::numbers::pi / 180.0
+							);
+						};
+						// The stamp is read between its pixels and held at its edges.
+						out.Control[1] = 1;
+						out.Region = {
+							static_cast<int32_t>(value.Seed),
+							node.Inputs.size() == 2,
+							static_cast<int32_t>(value.Copies),
+							static_cast<int32_t>(value.Cells)
+						};
+						out.Values[0] = {
+							static_cast<float>(value.SizeX),
+							static_cast<float>(value.SizeY),
+							static_cast<float>(value.SizeRandom),
+							radians(value.DegreesRandom)
+						};
+						out.Values[1] = {
+							radians(value.Degrees),
+							static_cast<float>(value.Depth),
+							static_cast<float>(value.Lean),
+							static_cast<float>(std::ceil(0.5 * std::hypot(value.SizeX, value.SizeY)))
+						};
+					}
 					if constexpr (std::is_same_v<T, imagegraph::MeshAttribute> ||
 								  std::is_same_v<T, imagegraph::MeshCapsules> ||
 								  std::is_same_v<T, imagegraph::MeshMap>)

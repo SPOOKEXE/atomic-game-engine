@@ -114,14 +114,16 @@ TEST_CASE(
 		for (const auto &node : document.Nodes)
 			kinds.insert(node.Value.index());
 	}
-	// The materials hall shows the kinds that need a surface or a tone curve.
+	// The materials hall shows the kinds that need a surface or a tone curve, and the ground pack's
+	// graphs the one that lays stones and leaves.
 	for (const engine::imagegraph::Operation &elsewhere :
 		 std::initializer_list<engine::imagegraph::Operation>{
 			 engine::imagegraph::MeshMap{},
 			 engine::imagegraph::Project{},
 			 engine::imagegraph::Curves{},
 			 engine::imagegraph::NormalBlend{},
-			 engine::imagegraph::Reduce{}
+			 engine::imagegraph::Reduce{},
+			 engine::imagegraph::Scatter{}
 		 }) {
 		CHECK_FALSE(kinds.contains(elsewhere.index()));
 		kinds.insert(elsewhere.index());

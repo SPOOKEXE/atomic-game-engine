@@ -147,6 +147,12 @@ namespace {
 		case 20:
 			inputs = 1 + choose.Below(2);
 			return NormalBlend{};
+		case 21: {
+			inputs = 1 + choose.Below(2);
+			Scatter scatter{.Width = SIZE, .Height = SIZE, .Cells = 2, .Copies = 2, .SizeY = 0.5};
+			scatter.Seed = choose.Below(100);
+			return scatter;
+		}
 		default: {
 			inputs = 2;
 			Lookup lookup;
@@ -201,7 +207,7 @@ TEST_CASE("every pixel of a random graph obeys the channels found for its node",
 		document.Nodes.push_back({"n0", Source{"pixels", SourceInterpretation::Data}, {}, {}});
 		while (document.Nodes.size() < 9) {
 			size_t inputs = 0;
-			Operation operation = Next(choose, choose.Below(22), inputs);
+			Operation operation = Next(choose, choose.Below(23), inputs);
 			Node node{"n" + std::to_string(document.Nodes.size()), std::move(operation), {}, {}};
 			for (size_t input = 0; input < inputs; ++input)
 				node.Inputs.push_back("n" + std::to_string(choose.Below(uint32_t(document.Nodes.size()))));

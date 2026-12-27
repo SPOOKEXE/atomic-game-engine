@@ -256,6 +256,29 @@ namespace engine::bake {
 		}
 	}
 
+	bool BakeImageGraphOutputs(
+		const imagegraph::Document &document,
+		std::span<const std::string_view> outputs,
+		const imagegraph::TypedSourceResolver &sources,
+		std::vector<assets::TextureData> &out,
+		imagegraph::Diagnostic &diagnostic
+	) {
+		imagegraph::Plan plan;
+		std::vector<imagegraph::Image> images;
+		if (!imagegraph::Compile(document, plan, diagnostic) ||
+			!imagegraph::EvaluateOutputs(document, plan, outputs, {sources, {}}, images, diagnostic))
+			return false;
+		std::vector<assets::TextureData> textures(images.size());
+		std::string failure;
+		for (size_t index = 0; index < images.size(); ++index)
+			if (!ImageGraphTexture(images[index], textures[index], failure)) {
+				diagnostic = {{}, std::move(failure)};
+				return false;
+			}
+		out = std::move(textures);
+		return true;
+	}
+
 	bool BakeImageGraphTyped(
 		const imagegraph::Document &document,
 		std::string_view output,
@@ -263,16 +286,9 @@ namespace engine::bake {
 		assets::TextureData &out,
 		imagegraph::Diagnostic &diagnostic
 	) {
-		imagegraph::Plan plan;
-		imagegraph::Image image;
-		if (!imagegraph::Compile(document, plan, diagnostic) ||
-			!imagegraph::EvaluateTyped(document, plan, output, sources, image, diagnostic))
-			return false;
-		std::string failure;
-		if (!ImageGraphTexture(image, out, failure)) {
-			diagnostic = {{}, std::move(failure)};
-			return false;
-		}
+		std::vector<assets::TextureData> textures;
+		if (!BakeImageGraphOutputs(document, {&output, 1}, sources, textures, diagnostic)) return false;
+		out = std::move(textures.front());
 		return true;
 	}
 

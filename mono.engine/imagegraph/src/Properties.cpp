@@ -502,6 +502,19 @@ namespace engine::imagegraph {
 			v.Mask("channels", value.Channels);
 			v.Number("threshold", value.Threshold, 0.01, 1);
 		}
+		template <class V> void Describe(Scatter &value, V &v) {
+			Extent(value.Width, value.Height, v);
+			v.Count("cells", value.Cells, 1, Limits::MaximumScatterCells);
+			v.Count("copies", value.Copies, 1, Limits::MaximumScatterCopies);
+			v.Number("size_x", value.SizeX, 1e-3, Limits::MaximumScatterSize);
+			v.Number("size_y", value.SizeY, 1e-3, Limits::MaximumScatterSize);
+			v.Number("size_random", value.SizeRandom, 0, 0.99);
+			v.Number("degrees", value.Degrees, -1e6, 1e6);
+			v.Number("degrees_random", value.DegreesRandom, 0, 180);
+			v.Number("depth", value.Depth, 0, 1);
+			v.Number("lean", value.Lean, 0, 1);
+			v.Count("seed", value.Seed, 0, UINT32_MAX);
+		}
 		template <class V> void Visit(Operation &operation, V &v) {
 			std::visit([&](auto &value) { Describe(value, v); }, operation);
 		}

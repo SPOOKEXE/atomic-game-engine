@@ -730,6 +730,131 @@ TEST_CASE("seamless generators and filters tile across the image's edges", "[ima
 	}
 }
 
+TEST_CASE("scattered copies cover what they say and the highest wins", "[imagegraph][nodes]") {
+	// One upright copy of 32 pixels: every pixel of it is the stamp's, and it goes on at the far side.
+	Scatter one{.Width = 64, .Height = 64, .Cells = 2, .Copies = 1, .SizeRandom = 0, .DegreesRandom = 0};
+	one.Depth = 0;
+	one.Seed = 5;
+	const auto covered = [](const Image &image) {
+		size_t count = 0;
+		for (uint32_t y = 0; y < image.Height; ++y)
+			for (uint32_t x = 0; x < image.Width; ++x)
+				count += At(image, x, y)[3] == 255;
+		return count;
+	};
+	const Node stamp = SolidNode("stamp", {200, 90, 7, 255});
+	const Image laid = Run(One(one, {stamp}, {"stamp"}));
+	std::set<uint8_t> numbers;
+	std::array<size_t, 2> edges{};
+	for (uint32_t y = 0; y < 64; ++y)
+		for (uint32_t x = 0; x < 64; ++x) {
+			const Rgba pixel = At(laid, x, y);
+			if (pixel[3] == 0) {
+				CHECK(pixel == Rgba{});
+				continue;
+			}
+			CHECK((pixel[0] == 200 && pixel[1] == 90 && pixel[3] == 255));
+			numbers.insert(pixel[2]);
+			edges[0] += x == 0 && At(laid, 63, y)[2] == pixel[2];
+			edges[1] += y == 0 && At(laid, x, 63)[2] == pixel[2];
+		}
+	// Four copies, each with a number of its own, and some of them lie across an edge.
+	CHECK(numbers.size() == 4);
+	CHECK((edges[0] > 0 && edges[1] > 0));
+	CHECK(covered(laid) > 1024);
+	CHECK(covered(laid) <= 4 * 33 * 33);
+
+	// A black density lets none lie, a white one all of them, and a grey one some.
+	one.Cells = 8;
+	one.SizeX = one.SizeY = 0.5;
+	const size_t all = covered(Run(One(one, {stamp}, {"stamp"})));
+	const auto with = [&](uint8_t chance) {
+		return covered(Run(One(one, {stamp, SolidNode("chance", {chance, 0, 0, 255})}, {"stamp", "chance"})));
+	};
+	CHECK(with(0) == 0);
+	CHECK(with(255) == all);
+	CHECK((with(128) > all / 4 && with(128) < all * 3 / 4));
+
+	// Copies cut out by the stamp's alpha, turned and piled: the pile tiles and is never lower than
+	// one copy of it alone, because a copy's draws do not depend on how many follow it.
+	Scatter many{.Width = 64, .Height = 64, .Cells = 4, .Copies = 1, .SizeX = 1.6, .SizeY = 0.8};
+	many.Lean = 0.2;
+	many.Seed = 9;
+	const Node ball{"ball", Gradient{16, 16, GradientType::Radial, 0.5, 0.5, 1, 0.5}, {}, {}};
+	const Node shape{"shape", Channels{{{{0, 0}, {0, 0}, {-1, 0}, {0, 0}}}}, {"ball"}, {}};
+	const Image single = Run(One(many, {ball, shape}, {"shape"}));
+	many.Copies = 6;
+	const Image piled = Run(One(many, {ball, shape}, {"shape"}));
+	CHECK(Tiles(piled));
+	CHECK(covered(piled) > covered(single));
+	bool higher = true;
+	for (uint32_t y = 0; y < 64; ++y)
+		for (uint32_t x = 0; x < 64; ++x)
+			higher &= At(piled, x, y)[0] >= At(single, x, y)[0];
+	CHECK(higher);
+	many.Seed = 10;
+	CHECK(Run(One(many, {ball, shape}, {"shape"})).Pixels != piled.Pixels);
+
+	// What could cost without end is refused.
+	Plan plan;
+	Diagnostic diagnostic;
+	many.Copies = Limits::MaximumScatterCopies + 1;
+	CHECK_FALSE(Compile(One(many, {ball}, {"ball"}), plan, diagnostic));
+	many.Copies = 1;
+	many.SizeX = Limits::MaximumScatterSize * 1.01;
+	CHECK_FALSE(Compile(One(many, {ball}, {"ball"}), plan, diagnostic));
+}
+
+TEST_CASE("several outputs of one run are what each gives alone", "[imagegraph][nodes]") {
+	size_t reads = 0;
+	const TypedSourceResolver sources = [&](const Source &, Image &image, std::string &) {
+		++reads;
+		image = Run(One(Noise{32, 32, NoiseType::Gradient, 5, 3}));
+		return true;
+	};
+	Document document;
+	document.Storage = Precision::Wide;
+	document.Nodes = {
+		{"height", Source{"height.png", SourceInterpretation::Data}, {}, {}},
+		{"soft", Blur{3}, {"height"}, {}},
+		{"normal", NormalMap{4}, {"soft"}, {}},
+		{"paint",
+		 Ramp{Channel::Red, RampInterpolation::Linear, {{0, {9, 8, 7, 255}}, {1, {200, 150, 90, 255}}}},
+		 {"soft"},
+		 {}},
+		{"unread", Source{"absent.png", SourceInterpretation::Data}, {}, {}}
+	};
+	document.Outputs = {
+		{"colour", "paint", OutputSpace::SRGB},
+		{"normal", "normal", OutputSpace::Linear},
+		{"height", "soft", OutputSpace::Linear, OutputFormat::RGBA16F},
+		{"unread", "unread", OutputSpace::Linear}
+	};
+	Plan plan;
+	Diagnostic diagnostic;
+	REQUIRE(Compile(document, plan, diagnostic));
+	// One is asked for twice, and in another order than the document's.
+	const std::array<std::string_view, 4> wanted{"height", "colour", "normal", "colour"};
+	std::vector<Image> images;
+	const bool ran = EvaluateOutputs(document, plan, wanted, {sources, {}}, images, diagnostic);
+	INFO(diagnostic.Node << ": " << diagnostic.Message);
+	REQUIRE(ran);
+	CHECK(reads == 1);
+	REQUIRE(images.size() == wanted.size());
+	for (size_t index = 0; index < wanted.size(); ++index) {
+		Image alone;
+		REQUIRE(EvaluateWith(document, plan, wanted[index], {sources, {}}, alone, diagnostic));
+		CHECK(images[index].Pixels == alone.Pixels);
+		CHECK(images[index].Format == alone.Format);
+		CHECK(images[index].Space == alone.Space);
+	}
+	// A refusal leaves what was there.
+	const std::array<std::string_view, 2> wrong{"colour", "nothing"};
+	CHECK_FALSE(EvaluateOutputs(document, plan, wrong, {sources, {}}, images, diagnostic));
+	CHECK_FALSE(EvaluateOutputs(document, plan, {}, {sources, {}}, images, diagnostic));
+	CHECK(images.size() == wanted.size());
+}
+
 TEST_CASE("seamless is written only when set and read back", "[imagegraph][nodes]") {
 	Noise noise;
 	noise.Seamless = true;
