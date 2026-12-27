@@ -100,9 +100,24 @@ stage_examples() {
 	cp -a "$source" "$dest/examples"
 }
 
+# The release preset is RelWithDebInfo, so an unstripped stage carries full
+# DWARF and an AppImage built from it is several times the size of the
+# tarball for the same program. Strip the copy that goes into the image,
+# the same way package-release.sh strips its stages; the build tree keeps
+# its debug information.
+strip_stage() {
+	local dest=$1 program=$2
+	strip --strip-debug "$dest/$program"
+	for library in "$dest"/*.so*; do
+		[ -f "$library" ] || continue
+		strip --strip-debug "$library"
+	done
+}
+
 appdir="$work/AppDir"
 mkdir -p "$appdir/usr/$program"
 cp -a "$stage/." "$appdir/usr/$program/"
+strip_stage "$appdir/usr/$program" "$program"
 case $program in
 	client|studio|server)
 		stage_examples "$appdir/usr/$program" "$(dirname "$stage")/assets/examples"
@@ -115,6 +130,7 @@ for other in ${carried[@]+"${carried[@]}"}; do
 		exit 1
 	fi
 	cp -a "$other" "$appdir/usr/$(basename "$other")"
+	strip_stage "$appdir/usr/$(basename "$other")" "$(basename "$other")"
 	case $(basename "$other") in
 		client|studio|server)
 			stage_examples "$appdir/usr/$(basename "$other")" "$(dirname "$other")/assets/examples"
