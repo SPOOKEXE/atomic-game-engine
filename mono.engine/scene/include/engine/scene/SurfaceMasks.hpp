@@ -467,6 +467,12 @@ namespace engine::scene {
 	size_t
 	ScatterMask(const ScatterGround &ground, const ScatterRequest &request, std::vector<SurfacePoint> &out);
 
+	// Whether any paint of the held mask may lie in a box of the world. Without any,
+	// `ScatterMask` gives nothing there.
+	//
+	// @threadsafe
+	bool ScatterReaches(const ScatterGround &ground, const core::AABB &box);
+
 	// Whether `ScatterMask` would refuse a request, for a caller that has to say
 	// so.
 	bool ScatterTooLarge(const ecs::Store &store, const core::Name &mask, const ScatterRequest &request);

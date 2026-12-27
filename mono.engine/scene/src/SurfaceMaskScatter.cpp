@@ -76,17 +76,20 @@ namespace engine::scene {
 			return static_cast<double>(bits & 0xFFFFFFFFull) * 0x1p-32;
 		}
 
-		// A place a point could stand.
+		struct Painted;
+
+		// A place a point could stand. Most are struck out, so where it is in the world
+		// and what is painted there are worked out for those that stay.
 		struct Candidate {
 			// In the grid's space.
 			GridPoint At;
 			uint64_t Rank = 0;
 			uint64_t Cell = 0;
-			// In the world, as the store has it.
-			core::Vector3 Position;
+			// In the world.
 			core::Vector3 Normal;
-			// Paint read there, 0 to 255.
-			float Weight = 0.0f;
+			// The triangle it lies on, of the part it belongs to.
+			uint32_t Triangle = 0;
+			const Painted *Part = nullptr;
 			ecs::Entity Surface;
 		};
 
@@ -214,19 +217,20 @@ namespace engine::scene {
 			return extent;
 		}
 
+		// The world box around a part's paint. Only for one that has any.
+		core::AABB PaintedBounds(const Painted &part) {
+			const core::CFrame &frame = part.Placed.Frame;
+			return core::OrientedBoxBounds(
+				core::CFrame(frame.PointToWorldSpace(part.Box->Centre()), frame.Rotation()),
+				part.Box->Size() * 0.5f
+			);
+		}
+
 		// Works out where candidates are wanted, once every part is in.
 		void FindWanted(Gathered &gathered, const ScatterRequest &request) {
 			for (const Painted &part : gathered.Parts) {
 				if (!part.Box) continue;
-				GridBox wanted = gathered.Space.ToGrid(
-					core::OrientedBoxBounds(
-						core::CFrame(
-							part.Placed.Frame.PointToWorldSpace(part.Box->Centre()),
-							part.Placed.Frame.Rotation()
-						),
-						part.Box->Size() * 0.5f
-					)
-				);
+				GridBox wanted = gathered.Space.ToGrid(PaintedBounds(part));
 				if (!wanted.Meets(gathered.Asked)) continue;
 				for (size_t axis = 0; axis < 3; axis++) {
 					wanted.Low[axis] = std::max(wanted.Low[axis], gathered.Asked.Low[axis]);
@@ -356,9 +360,6 @@ namespace engine::scene {
 					if (flat.MagnitudeSquared() == 0.0f) continue;
 					const detail::FacingPlane &plane = triangle.Plane;
 					const size_t axisU = detail::AcrossU(plane.Axis), axisV = detail::AcrossV(plane.Axis);
-
-					// The paint's own grid over the same triangle.
-					const detail::FacingPlane painted = detail::PlaceTriangle(part.Space, local).Plane;
 					const core::Vector3 normal = part.Placed.Frame.VectorToWorldSpace(flat);
 					const auto &c = triangle.Corners;
 					const auto [leastU, mostU] = std::minmax({c[0][axisU], c[1][axisU], c[2][axisU]});
@@ -390,18 +391,10 @@ namespace engine::scene {
 							if (taken) continue;
 							candidate.Rank = Join(hash, static_cast<uint64_t>(Stream::Rank));
 							candidate.Cell = hash;
-							candidate.Position = gathered.Space.ToWorld(candidate.At);
 							candidate.Normal = normal;
+							candidate.Triangle = index;
+							candidate.Part = &part;
 							candidate.Surface = part.Placed.Surface;
-							const GridPoint paint =
-								part.Space.ToGrid(part.Placed.Frame.PointToObjectSpace(candidate.Position));
-							candidate.Weight = detail::ReadWeight(
-								*part.Layer,
-								painted,
-								part.Space.Cell,
-								paint[detail::AcrossU(painted.Axis)],
-								paint[detail::AcrossV(painted.Axis)]
-							);
 							out.push_back(candidate);
 						}
 					}
@@ -409,10 +402,43 @@ namespace engine::scene {
 			}
 		}
 
+		// The paint at a place on a candidate's triangle, 0 to 255.
+		float WeightAt(const Candidate &at, const core::Vector3 &world) {
+			const Painted &part = *at.Part;
+			// The paint's own grid over the triangle.
+			const detail::FacingPlane plane =
+				detail::PlaceTriangle(part.Space, part.Placed.TriangleAt(at.Triangle)).Plane;
+			const GridPoint paint = part.Space.ToGrid(part.Placed.Frame.PointToObjectSpace(world));
+			return detail::ReadWeight(
+				*part.Layer,
+				plane,
+				part.Space.Cell,
+				paint[detail::AcrossU(plane.Axis)],
+				paint[detail::AcrossV(plane.Axis)]
+			);
+		}
+
+		// Whether two candidates have one cell of the grid between them, as those of
+		// storeys and of parts on each other do.
+		bool AnyCellShared(const std::vector<Candidate> &candidates) {
+			constexpr uint32_t FREE = ~uint32_t{0};
+			const size_t slots = std::bit_ceil(candidates.size() * 2 + 1);
+			std::vector<uint32_t> table(slots, FREE);
+			for (uint32_t index = 0; index < candidates.size(); index++) {
+				const uint64_t cell = candidates[index].Cell;
+				size_t slot = static_cast<size_t>(cell) & (slots - 1);
+				for (; table[slot] != FREE; slot = (slot + 1) & (slots - 1))
+					if (candidates[table[slot]].Cell == cell) return true;
+				table[slot] = index;
+			}
+			return false;
+		}
+
 		// Leaves one of the candidates that share a place and a normal, which is what
 		// parts lying on each other give. The one left outranks the rest and crowds
 		// whatever they do, so none of them could stay or change what does.
 		void DropTwins(std::vector<Candidate> &candidates) {
+			if (!AnyCellShared(candidates)) return;
 			const auto normalOf = [](const Candidate &at) {
 				return std::array{at.Normal.X, at.Normal.Y, at.Normal.Z};
 			};
@@ -453,19 +479,28 @@ namespace engine::scene {
 		// refused is refused before the work and not after it.
 		constexpr size_t COUNTED_FIRST = 61;
 
-		// Which candidates crowd each other: for each, the others within a spacing.
-		struct Neighbours {
-			std::vector<uint32_t> First;
-			std::vector<uint32_t> Others;
+		// Two candidates within a spacing of each other.
+		struct Crowding {
+			uint32_t Winner = 0;
+			uint32_t Loser = 0;
+		};
+
+		// The candidates by the bucket they are in, and every pair that crowds.
+		struct Crowds {
+			// Which candidate is at each place of the buckets.
+			std::vector<uint32_t> Order;
+			// By place in `Order`.
+			std::vector<Crowding> Pairs;
 		};
 
 		// @return Nothing when there are too many pairs.
-		std::optional<Neighbours> FindNeighbours(const std::vector<Candidate> &candidates, double spacing) {
+		std::optional<Crowds> FindCrowds(const std::vector<Candidate> &candidates, double spacing) {
 			const auto count = static_cast<uint32_t>(candidates.size());
 			// Buckets of one spacing a side, so what is in reach is in the 27 around.
 			const size_t buckets = std::bit_ceil(candidates.size() + 1);
-			const auto cellOf = [&](const Candidate &candidate, size_t axis) {
-				return detail::CellOf(candidate.At[axis], spacing);
+			struct Cell {
+				int64_t X = 0, Y = 0, Z = 0;
+				bool operator==(const Cell &) const = default;
 			};
 			const auto bucketOf = [&](int64_t x, int64_t y, int64_t z) {
 				return static_cast<size_t>(Join(
@@ -473,98 +508,124 @@ namespace engine::scene {
 					   )) &
 					   (buckets - 1);
 			};
-			std::vector<uint32_t> starts(buckets + 1, 0), placed(count), bucket(count);
+			std::vector<Cell> cells(count);
+			std::vector<uint32_t> starts(buckets + 1, 0), bucket(count);
 			for (uint32_t index = 0; index < count; index++) {
-				const Candidate &at = candidates[index];
-				bucket[index] = static_cast<uint32_t>(bucketOf(cellOf(at, 0), cellOf(at, 1), cellOf(at, 2)));
+				const GridPoint &at = candidates[index].At;
+				cells[index] = {
+					detail::CellOf(at[0], spacing),
+					detail::CellOf(at[1], spacing),
+					detail::CellOf(at[2], spacing)
+				};
+				bucket[index] =
+					static_cast<uint32_t>(bucketOf(cells[index].X, cells[index].Y, cells[index].Z));
 				starts[bucket[index] + 1]++;
 			}
 			for (size_t index = 1; index < starts.size(); index++)
 				starts[index] += starts[index - 1];
 			std::vector<uint32_t> next(starts.begin(), starts.end() - 1);
-			for (uint32_t index = 0; index < count; index++)
-				placed[next[bucket[index]]++] = index;
+			Crowds crowds;
+			crowds.Order.resize(count);
+			// What a comparison reads, side by side for those of one bucket.
+			struct Spot {
+				double X, Y, Z;
+				core::Vector3 Normal;
+			};
+			std::vector<Spot> spots(count);
+			for (uint32_t index = 0; index < count; index++) {
+				const uint32_t place = next[bucket[index]]++;
+				const Candidate &from = candidates[index];
+				crowds.Order[place] = index;
+				spots[place] = {from.At[0], from.At[1], from.At[2], from.Normal};
+			}
 
-			// Calls `each` with where the candidates near one start and end in `placed`.
-			const auto around = [&](const Candidate &one, const auto &each) {
-				const int64_t x = cellOf(one, 0), y = cellOf(one, 1), z = cellOf(one, 2);
-				std::array<size_t, 27> looked;
-				size_t seen = 0;
+			// The places of the candidates near one, as starts and ends. Two cells can
+			// share a bucket, which is then looked at once.
+			struct Around {
+				std::array<size_t, 27> Buckets;
+				std::array<uint32_t, 27> From, To;
+				size_t Count = 0;
+				size_t Held = 0;
+			};
+			const auto look = [&](const Cell &cell, Around &around) {
+				around.Count = around.Held = 0;
 				for (int64_t step = 0; step < 27; step++) {
-					const size_t near = bucketOf(x + step % 3 - 1, y + step / 3 % 3 - 1, z + step / 9 - 1);
-					// Two cells can share a bucket, which is then looked at once.
-					const auto end = looked.begin() + static_cast<std::ptrdiff_t>(seen);
-					if (std::find(looked.begin(), end, near) != end) continue;
-					looked[seen++] = near;
-					each(starts[near], starts[near + 1]);
+					const size_t near =
+						bucketOf(cell.X + step % 3 - 1, cell.Y + step / 3 % 3 - 1, cell.Z + step / 9 - 1);
+					const uint32_t from = starts[near], to = starts[near + 1];
+					if (from == to) continue;
+					bool known = false;
+					for (size_t seen = 0; seen < around.Count && !known; seen++)
+						known = around.Buckets[seen] == near;
+					if (known) continue;
+					around.Buckets[around.Count] = near;
+					around.From[around.Count] = from;
+					around.To[around.Count++] = to;
+					around.Held += to - from;
 				}
 			};
 			const size_t most =
 				std::min(std::max(candidates.size() * COMPARED_TO_EACH, ALWAYS_COMPARED), MAXIMUM_COMPARED);
+			Around around;
 			size_t expected = 0;
-			for (size_t index = 0; index < candidates.size(); index += COUNTED_FIRST)
-				around(candidates[index], [&](uint32_t from, uint32_t to) { expected += to - from; });
+			for (size_t index = 0; index < candidates.size(); index += COUNTED_FIRST) {
+				look(cells[index], around);
+				expected += around.Held;
+			}
 			if (expected * COUNTED_FIRST > most) return std::nullopt;
 
-			Neighbours neighbours;
-			neighbours.First.reserve(candidates.size() + 1);
-			neighbours.First.push_back(0);
-			neighbours.Others.reserve(candidates.size() * 9);
+			crowds.Pairs.reserve(candidates.size() * 4);
 			const double reach = spacing * spacing;
 			size_t compared = 0;
-			for (uint32_t index = 0; index < count; index++) {
-				if (compared > most || neighbours.Others.size() > MAXIMUM_CROWDED) return std::nullopt;
-				const Candidate &one = candidates[index];
-				around(one, [&](uint32_t start, uint32_t end) {
-					compared += end - start;
-					for (uint32_t at = start; at < end; at++) {
-						const uint32_t other = placed[at];
-						if (other == index) continue;
-						const GridPoint &from = one.At, &to = candidates[other].At;
-						const double dx = from[0] - to[0], dy = from[1] - to[1], dz = from[2] - to[2];
+			Cell last;
+			for (uint32_t place = 0; place < count; place++) {
+				if (compared > most || crowds.Pairs.size() > MAXIMUM_CROWDED / 2) return std::nullopt;
+				const Cell &cell = cells[crowds.Order[place]];
+				// Those of one cell lie together and look at the same places.
+				if (place == 0 || !(cell == last)) look(cell, around);
+				last = cell;
+				compared += around.Held;
+				const Spot one = spots[place];
+				for (size_t near = 0; near < around.Count; near++) {
+					// A pair is found from the later of its two places.
+					const uint32_t end = std::min(around.To[near], place);
+					for (uint32_t other = around.From[near]; other < end; other++) {
+						const Spot &to = spots[other];
+						const double dx = one.X - to.X, dy = one.Y - to.Y, dz = one.Z - to.Z;
 						if (dx * dx + dy * dy + dz * dz >= reach) continue;
-						if (one.Normal.Dot(candidates[other].Normal) <= SAME_SIDE) continue;
-						neighbours.Others.push_back(other);
+						if (one.Normal.Dot(to.Normal) <= SAME_SIDE) continue;
+						const bool wins =
+							Outranks(candidates[crowds.Order[place]], candidates[crowds.Order[other]]);
+						crowds.Pairs.push_back(wins ? Crowding{place, other} : Crowding{other, place});
 					}
-				});
-				neighbours.First.push_back(static_cast<uint32_t>(neighbours.Others.size()));
+				}
 			}
-			return neighbours;
+			return crowds;
 		}
 
 		// Decides which candidates stay. Nothing when there are too many pairs.
 		std::optional<std::vector<bool>> Thin(const std::vector<Candidate> &candidates, double spacing) {
-			enum class State : uint8_t { Undecided, Kept, Struck };
-			const std::optional<Neighbours> found = FindNeighbours(candidates, spacing);
-			if (!found) return std::nullopt;
-			const Neighbours &neighbours = *found;
+			enum class State : uint8_t { Undecided, Outranked, Kept, Struck };
+			std::optional<Crowds> crowds = FindCrowds(candidates, spacing);
+			if (!crowds) return std::nullopt;
 			std::vector<State> states(candidates.size(), State::Undecided);
-			std::vector<uint32_t> undecided(candidates.size()), kept;
-			for (uint32_t index = 0; index < undecided.size(); index++)
-				undecided[index] = index;
-			const auto others = [&](uint32_t index) {
-				return std::span(neighbours.Others)
-					.subspan(neighbours.First[index], neighbours.First[index + 1] - neighbours.First[index]);
-			};
-			for (int round = 0; round < ROUNDS && !undecided.empty(); round++) {
-				kept.clear();
-				for (const uint32_t index : undecided) {
-					const bool first = std::ranges::none_of(others(index), [&](uint32_t other) {
-						return states[other] == State::Undecided &&
-							   Outranks(candidates[other], candidates[index]);
-					});
-					if (first) kept.push_back(index);
-				}
-				for (const uint32_t index : kept) {
-					states[index] = State::Kept;
-					for (const uint32_t other : others(index))
-						states[other] = State::Struck;
-				}
-				std::erase_if(undecided, [&](uint32_t index) { return states[index] != State::Undecided; });
+			for (int round = 0; round < ROUNDS; round++) {
+				for (const Crowding &pair : crowds->Pairs)
+					states[pair.Loser] = State::Outranked;
+				for (State &state : states)
+					if (state == State::Undecided) state = State::Kept;
+				for (const Crowding &pair : crowds->Pairs)
+					if (states[pair.Winner] == State::Kept) states[pair.Loser] = State::Struck;
+				for (State &state : states)
+					if (state == State::Outranked) state = State::Undecided;
+				// Only pairs of two undecided ones say anything about the next round.
+				std::erase_if(crowds->Pairs, [&](const Crowding &pair) {
+					return states[pair.Winner] != State::Undecided || states[pair.Loser] != State::Undecided;
+				});
 			}
 			std::vector<bool> stays(candidates.size());
-			for (size_t index = 0; index < stays.size(); index++)
-				stays[index] = states[index] == State::Kept;
+			for (size_t place = 0; place < states.size(); place++)
+				stays[crowds->Order[place]] = states[place] == State::Kept;
 			return stays;
 		}
 
@@ -604,9 +665,13 @@ namespace engine::scene {
 			constexpr float SLACK = 1e-5f;
 			for (size_t index = 0; index < candidates.size(); index++) {
 				const Candidate &at = candidates[index];
-				if (!stays[index] || !(at.Weight > 0.0f) || !gathered.Asked.Holds(at.At)) continue;
+				if (!stays[index] || !gathered.Asked.Holds(at.At)) continue;
 				if (at.Normal.Y > highest + SLACK || at.Normal.Y < lowest - SLACK) continue;
-				if (Share(Join(at.Cell, static_cast<uint64_t>(Stream::Keep))) * 255.0 >= at.Weight) continue;
+				const core::Vector3 position = gathered.Space.ToWorld(at.At);
+				const float weight = WeightAt(at, position);
+				if (!(weight > 0.0f) ||
+					Share(Join(at.Cell, static_cast<uint64_t>(Stream::Keep))) * 255.0 >= weight)
+					continue;
 				// Two points of one column are at least a spacing apart, so the step they
 				// are on tells them apart.
 				const size_t axis = detail::MainAxis({at.Normal.X, at.Normal.Y, at.Normal.Z});
@@ -614,9 +679,9 @@ namespace engine::scene {
 					static_cast<int64_t>(std::floor(at.At[axis] / request.Spacing + STEP_OFFSET))
 				);
 				SurfacePoint point;
-				point.Position = at.Position;
+				point.Position = position;
 				point.Normal = at.Normal;
-				point.Weight = std::min(at.Weight / 255.0f, 1.0f);
+				point.Weight = std::min(weight / 255.0f, 1.0f);
 				point.Key = Join(Join(at.Cell, static_cast<uint64_t>(Stream::Key)), step);
 				point.Surface = at.Surface;
 				out.push_back(point);
@@ -785,6 +850,17 @@ namespace engine::scene {
 		);
 		if (same && ground->Parts.size() == before->Parts.size()) return before;
 		return ground;
+	}
+
+	bool ScatterReaches(const ScatterGround &ground, const core::AABB &box) {
+		return std::ranges::any_of(ground.Parts, [&](const auto &part) {
+			const Painted &kept = part->Kept;
+			if (kept.Layer == nullptr || !kept.Box) return false;
+			const core::AABB painted = PaintedBounds(kept);
+			return painted.Minimum.X <= box.Maximum.X && painted.Maximum.X >= box.Minimum.X &&
+				   painted.Minimum.Y <= box.Maximum.Y && painted.Maximum.Y >= box.Minimum.Y &&
+				   painted.Minimum.Z <= box.Maximum.Z && painted.Maximum.Z >= box.Minimum.Z;
+		});
 	}
 
 	size_t

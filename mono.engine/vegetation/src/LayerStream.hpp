@@ -328,6 +328,24 @@ namespace engine::vegetation {
 			std::shared_ptr<const scene::ScatterGround> Ground;
 			std::vector<ecs::Entity> Moving;
 		};
+		// The sites chunks share while they are placed, and what they were gathered from.
+		struct SitesHeld {
+			std::shared_ptr<const Generation> From;
+			std::shared_ptr<const PaintHeld> Paint;
+			std::shared_ptr<const scene::TerrainVolume> Volume;
+			std::shared_ptr<SharedSites> Sites;
+		};
+		// Those for the ground and the rules as they are now.
+		const std::shared_ptr<SharedSites> &SitesFor(const std::shared_ptr<const PaintHeld> &paint);
+		bool OnPaint(const PaintHeld &paint, ChunkKey key) const;
+		// Settles a part of a chunk no ground of the layer lies under.
+		void LeaveBare(Chunk &chunk, Planting &planting) const;
+		static void Settle(
+			Chunk &chunk,
+			Planting &planting,
+			const std::shared_ptr<const Generation> &from,
+			PlacedPlants placed
+		);
 		void StartPlacing(
 			ChunkKey key,
 			Chunk &chunk,
@@ -408,6 +426,8 @@ namespace engine::vegetation {
 		PaintWatch Paint;
 		// What was dug from and heaped on smooth ground, as chunks last heard of it.
 		std::shared_ptr<const scene::TerrainVolume> Dug;
+		// Empty once nothing waits.
+		SitesHeld Shared;
 
 		std::map<ChunkKey, Chunk> Chunks;
 		// Nearest first, over the ground, and those whose trunks a body can reach before

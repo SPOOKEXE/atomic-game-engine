@@ -570,11 +570,8 @@ namespace engine::vegetation {
 			const bool woodyStale = !chunk.Woody.Working && (chunk.Woody.From != Now || chunk.Woody.Recheck);
 			const bool coverStale =
 				covered && !chunk.Cover.Working && (chunk.Cover.From != Now || chunk.Cover.Recheck);
-			waits |= woodyStale || coverStale;
 			const bool startWoody = woodyStale && chunks > 0;
 			const bool startCover = coverStale && covers > 0;
-			chunks -= startWoody ? 1 : 0;
-			covers -= startCover ? 1 : 0;
 			if (startWoody || startCover) {
 				if (paint == nullptr)
 					paint = std::make_shared<const PaintHeld>(
@@ -582,15 +579,24 @@ namespace engine::vegetation {
 							? PaintHeld{}
 							: PaintHeld{PaintedGround(store, Settings.Mask), Paint.FindMoving(store)}
 					);
-				StartPlacing(
-					key,
-					chunk,
-					role,
-					paint,
-					startWoody ? timed.get() : nullptr,
-					startCover ? loose.get() : nullptr
-				);
+				if (OnPaint(*paint, key)) {
+					chunks -= startWoody ? 1 : 0;
+					covers -= startCover ? 1 : 0;
+					waits = true;
+					StartPlacing(
+						key,
+						chunk,
+						role,
+						paint,
+						startWoody ? timed.get() : nullptr,
+						startCover ? loose.get() : nullptr
+					);
+				} else {
+					if (startWoody) LeaveBare(chunk, chunk.Woody);
+					if (startCover) LeaveBare(chunk, chunk.Cover);
+				}
 			}
+			waits |= (woodyStale && !startWoody) || (coverStale && !startCover);
 			// Ground cover a viewer has left behind.
 			if (!covered && !chunk.Cover.Working && chunk.Cover.From != nullptr) {
 				Fell(key, chunk.Cover);
@@ -599,8 +605,9 @@ namespace engine::vegetation {
 
 			const bool solid = SolidWanted(chunk);
 			if (!chunk.Rooted || solid != chunk.Solid) {
-				if (rooted > 0) {
-					--rooted;
+				const bool bare = chunk.Woody.Woody.empty() && chunk.Trunks.empty();
+				if (rooted > 0 || bare) {
+					rooted -= bare ? 0 : 1;
 					Root(store, chunk, solid);
 				} else {
 					waits = true;
@@ -621,8 +628,36 @@ namespace engine::vegetation {
 		if (Waiting == 0 && !Settled && !(Chunks.empty() && Tiles.empty()))
 			NoteEvent(store, {0, VegetationEvent::Kind::Grown, Layer, {}, 0.0f});
 		Settled = Waiting == 0;
+		if (Settled) Shared = {};
 		DropUnused(store, pool);
 		Pending = Waiting > 0 || !Timed.empty() || !Loose.empty() || !Ring.empty();
+	}
+
+	// Whether any ground of the layer may lie under a chunk. A layer often reaches far past
+	// what is painted, and those chunks cost no work and hold up none that grow something.
+	bool LayerStream::OnPaint(const PaintHeld &paint, ChunkKey key) const {
+		if (paint.Ground == nullptr) return true;
+		const PlacementArea area = AreaOf(key, CHUNK_EXTENT, Now->Settings.Zero);
+		return scene::ScatterReaches(
+			*paint.Ground, {{area.Minimum.X, -1e9f, area.Minimum.Y}, {area.Maximum.X, 1e9f, area.Maximum.Y}}
+		);
+	}
+
+	void LayerStream::LeaveBare(Chunk &chunk, Planting &planting) const {
+		const bool cover = &planting == &chunk.Cover;
+		PlacedPlants nothing;
+		nothing.Sites = HashSites({}, cover);
+		planting.Recheck = false;
+		if (planting.From == Now && planting.Placed && planting.Sites == nothing.Sites) return;
+		Settle(chunk, planting, Now, std::move(nothing));
+	}
+
+	const std::shared_ptr<SharedSites> &LayerStream::SitesFor(const std::shared_ptr<const PaintHeld> &paint) {
+		// Paint that did not change is held as the same object.
+		const bool same = Shared.Sites != nullptr && Shared.From == Now && Shared.Volume == Dug &&
+						  Shared.Paint->Ground == paint->Ground && Shared.Paint->Moving == paint->Moving;
+		if (!same) Shared = {Now, paint, Dug, std::make_shared<SharedSites>(Now->Settings.Zero)};
+		return Shared.Sites;
 	}
 
 	// Starts placing a chunk's woody plants, its cover or both, each into its own
@@ -639,6 +674,7 @@ namespace engine::vegetation {
 		const Vector3 frame = RegionFrame(RegionOf(key), Now->Settings.Zero);
 		const bool draws = role == VegetationRole::Presented;
 		const std::shared_ptr<const Generation> from = Now;
+		const std::shared_ptr<SharedSites> shared = SitesFor(paint);
 		const auto start = [&](Planting &planting, Batch &batch, bool covers) {
 			const auto &demands = covers ? from->Demands : from->WoodyDemands;
 			// A stroke marks more than it touches: the same sites under the same
@@ -656,12 +692,22 @@ namespace engine::vegetation {
 				 covers,
 				 batch.Scope.Start(
 					 "vegetation.place",
-					 [from, area, frame, paint, ground, covers, draws, known, &demands, &cancelled] {
+					 [from, area, frame, paint, ground, shared, covers, draws, known, &demands, &cancelled] {
 						 const uint64_t seed = from->Settings.Seed;
 						 const GatheredSites sites =
 							 paint->Ground != nullptr
-								 ? GatherPainted(*paint->Ground, area, demands, seed, covers, paint->Moving)
-								 : GatherGenerated(*ground, from->Settings.Zero, area, demands, seed, covers);
+								 ? GatherPainted(
+									   *paint->Ground,
+									   area,
+									   demands,
+									   seed,
+									   covers,
+									   paint->Moving,
+									   shared.get()
+								   )
+								 : GatherGenerated(
+									   *ground, from->Settings.Zero, area, demands, seed, covers, shared.get()
+								   );
 						 return PlaceArea(*from, area, frame, sites, covers, draws, cancelled, known);
 					 }
 				 )}
@@ -924,7 +970,15 @@ namespace engine::vegetation {
 		PlacedPlants placed = job.Result.Take();
 		if (placed.Same) return;
 		Placing.Add(placed.Milliseconds);
-		planting.From = job.From;
+		if (placed.Count > 0) Unsurveyed = true;
+		Settle(chunk, planting, job.From, std::move(placed));
+	}
+
+	// Takes over what was placed of a chunk.
+	void LayerStream::Settle(
+		Chunk &chunk, Planting &planting, const std::shared_ptr<const Generation> &from, PlacedPlants placed
+	) {
+		planting.From = from;
 		planting.Sites = placed.Sites;
 		planting.Count = placed.Count;
 		planting.Woody = std::move(placed.Woody);
@@ -932,11 +986,10 @@ namespace engine::vegetation {
 		planting.Placed = true;
 		// The old plants stand until the new ones are dressed.
 		planting.Dressed = planting.Packed.empty() && planting.Standing.empty();
-		if (!job.Cover) chunk.Rooted = false;
+		if (&planting == &chunk.Woody) chunk.Rooted = false;
 		if (placed.Count > 0) {
 			chunk.Height = placed.Height;
 			chunk.HasHeight = true;
-			Unsurveyed = true;
 		}
 	}
 

@@ -2,6 +2,7 @@
 // followed through edits, and the same whatever the machine.
 
 #include "../src/Publisher.hpp"
+#include "../src/Sites.hpp"
 
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -1231,6 +1232,73 @@ TEST_CASE("a replica grows a layer it may not write", "[vegetation][streaming]")
 	CHECK(stats.Trees > 5);
 	CHECK(garden.Plants(true).size() == stats.Trees);
 	CHECK(garden.Plants(false).size() == stats.GroundPlants);
+}
+
+TEST_CASE("chunks past the paint hold up none that grow something", "[vegetation][streaming][paint]") {
+	VegetationLayer layer = Garden::Small();
+	layer.Mask = RED;
+	layer.ViewDistance = 200.0f;
+	Garden garden("vegetation_streaming.bare", layer);
+	const Entity floor = garden.Block({30.0f, 2.0f, 30.0f}, {120.0f, -1.0f, 0.0f});
+	REQUIRE(FillSurface(garden.World, floor, RED, 1.0f, UP).Surfaces == 1);
+	// One chunk a tick would take some four hundred ticks to look at them all.
+	const uint64_t from = garden.World.Time().Tick;
+	garden.Settle(VegetationRole::Presented, {.Chunks = 1, .Individuals = 64, .Plants = 1u << 24});
+	CHECK(StatsOf(garden.World, garden.Layer).Chunks > 300);
+	CHECK(StatsOf(garden.World, garden.Layer).Trees > 3);
+	CHECK(garden.World.Time().Tick - from < 200);
+}
+
+TEST_CASE("chunks share the sites of their woods and find the same ones", "[vegetation][sites]") {
+	Garden garden("vegetation_streaming.shared");
+	garden.Hills();
+	const Entity floor = garden.Block({90.0f, 2.0f, 70.0f}, {-7.0f, -1.0f, 5.0f});
+	REQUIRE(FillSurface(garden.World, floor, RED, 0.8f, UP).Surfaces == 1);
+	const auto painted = HoldScatterGround(garden.World, RED);
+	const GeneratedGround generated = GroundOf(garden.World);
+	const std::vector<SpeciesRecipe> species{
+		*FindBuiltInSpecies("Birch"), *FindBuiltInSpecies("Hazel"), *FindBuiltInSpecies("Daisy")
+	};
+	const auto demands = DemandOf(species, 1.0f);
+	const auto sorted = [](GatheredSites sites) {
+		for (std::vector<PlantSite> &stratum : sites)
+			std::ranges::sort(stratum, {}, &PlantSite::Key);
+		return HashSites(sites, true);
+	};
+	for (const engine::world::WorldPoint zero : {engine::world::WorldPoint{}, {1000.25, 3.0, -77.5}}) {
+		SharedSites onPaint({}), onHills(zero);
+		size_t found = 0;
+		for (int z = -2; z < 2; ++z)
+			for (int x = -2; x < 2; ++x) {
+				const PlacementArea area{
+					{static_cast<float>(x) * CHUNK_EXTENT, static_cast<float>(z) * CHUNK_EXTENT},
+					{static_cast<float>(x + 1) * CHUNK_EXTENT, static_cast<float>(z + 1) * CHUNK_EXTENT}
+				};
+				const GatheredSites alone = GatherPainted(*painted, area, demands, 5, true);
+				found += alone[0].size() + alone[1].size();
+				CHECK(sorted(alone) == sorted(GatherPainted(*painted, area, demands, 5, true, {}, &onPaint)));
+				CHECK(
+					sorted(GatherGenerated(generated, zero, area, demands, 5, true)) ==
+					sorted(GatherGenerated(generated, zero, area, demands, 5, true, &onHills))
+				);
+			}
+		CHECK(found > 1000);
+	}
+
+	// Two chunks side by side want nearly the same trees, and each square is gathered once.
+	SharedSites shared({});
+	std::map<std::pair<float, float>, int> gathered;
+	std::vector<PlantSite> out;
+	const auto fill = [&](const PlacementArea &square, std::vector<PlantSite> &) {
+		++gathered[{square.Minimum.X, square.Minimum.Y}];
+	};
+	const PlacementArea chunk{{0.0f, 0.0f}, {CHUNK_EXTENT, CHUNK_EXTENT}};
+	shared.Append(0, chunk.Grown(20.0f), 2.5f, fill, out);
+	const size_t first = gathered.size();
+	shared.Append(0, chunk.Grown(20.0f), 2.5f, fill, out);
+	CHECK(gathered.size() == first);
+	for (const auto &[corner, times] : gathered)
+		CHECK(times == 1);
 }
 
 namespace {

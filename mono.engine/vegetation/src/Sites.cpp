@@ -6,11 +6,13 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/vegetation/Streaming.hpp>
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <utility>
@@ -296,6 +298,7 @@ namespace engine::vegetation {
 			const std::array<StratumDemand, STRATUM_COUNT> &demands,
 			uint64_t seed,
 			bool ground,
+			SharedSites *shared,
 			Fill fill
 		) {
 			GatheredSites sites;
@@ -303,10 +306,57 @@ namespace engine::vegetation {
 				const StratumDemand &demand = demands[stratum];
 				if (demand.Spacing <= 0.0f || (stratum == static_cast<size_t>(Stratum::Ground) && !ground))
 					continue;
-				fill(area.Grown(demand.Margin), demand.Spacing, Combine(seed, stratum), sites[stratum]);
+				const uint64_t own = Combine(seed, stratum);
+				const PlacementArea reach = area.Grown(demand.Margin);
+				// Chunks share little of their ground cover, and it is the most to keep.
+				if (shared == nullptr || stratum == static_cast<size_t>(Stratum::Ground)) {
+					fill(reach, demand.Spacing, own, sites[stratum]);
+					continue;
+				}
+				shared->Append(
+					stratum,
+					reach,
+					demand.Spacing,
+					[&](const PlacementArea &square, std::vector<PlantSite> &out) {
+						fill(square, demand.Spacing, own, out);
+					},
+					sites[stratum]
+				);
 			}
 			return sites;
 		}
+	}
+
+	SharedSites::Square &SharedSites::At(size_t stratum, ChunkKey key) {
+		const std::scoped_lock lock(Guard);
+		std::unique_ptr<Square> &square = Squares[stratum][key];
+		if (square == nullptr) square = std::make_unique<Square>();
+		return *square;
+	}
+
+	void SharedSites::Append(
+		size_t stratum,
+		const PlacementArea &area,
+		float spacing,
+		const Fill &fill,
+		std::vector<PlantSite> &out
+	) {
+		// Gathering looks a few spacings past the edge, so far apart sites want wider
+		// squares.
+		float extent = CHUNK_EXTENT;
+		while (extent < spacing * 8.0f)
+			extent *= 2.0f;
+		const auto squareAt = [&](float at, double zero) {
+			return static_cast<int64_t>(std::floor((at + zero) / extent));
+		};
+		for (int64_t z = squareAt(area.Minimum.Y, Zero.Z); z <= squareAt(area.Maximum.Y, Zero.Z); ++z)
+			for (int64_t x = squareAt(area.Minimum.X, Zero.X); x <= squareAt(area.Maximum.X, Zero.X); ++x) {
+				Square &square = At(stratum, {x, z});
+				std::call_once(square.Once, [&] { fill(AreaOf({x, z}, extent, Zero), square.Sites); });
+				std::ranges::copy_if(square.Sites, std::back_inserter(out), [&](const PlantSite &site) {
+					return area.Contains(site.Position);
+				});
+			}
 	}
 
 	GatheredSites GatherPainted(
@@ -315,11 +365,17 @@ namespace engine::vegetation {
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,
 		bool ground,
-		std::span<const ecs::Entity> moving
+		std::span<const ecs::Entity> moving,
+		SharedSites *shared
 	) {
 		ENGINE_PROFILE("vegetation.sites-painted");
 		return EachStratum(
-			area, demands, seed, ground, [&](const auto &reach, float spacing, uint64_t own, auto &out) {
+			area,
+			demands,
+			seed,
+			ground,
+			shared,
+			[&](const auto &reach, float spacing, uint64_t own, auto &out) {
 				SpreadPainted(painted, reach, spacing, own, moving, out);
 			}
 		);
@@ -352,13 +408,19 @@ namespace engine::vegetation {
 		const PlacementArea &area,
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,
-		bool ground
+		bool ground,
+		SharedSites *shared
 	) {
 		ENGINE_PROFILE("vegetation.sites-generated");
 		Ground height(generated, zero);
 		if (!height.Exists()) return {};
 		return EachStratum(
-			area, demands, seed, ground, [&](const auto &reach, float spacing, uint64_t own, auto &out) {
+			area,
+			demands,
+			seed,
+			ground,
+			shared,
+			[&](const auto &reach, float spacing, uint64_t own, auto &out) {
 				height.Hold(reach);
 				Spread(height, reach, spacing, own, out);
 			}
