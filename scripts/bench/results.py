@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
+import re
 import statistics
 
 SCHEMA = 1
@@ -263,7 +264,9 @@ def details(row: dict) -> str:
 		rows = [f"  {name[3:].ljust(width)}  {show(value, 'ns'):>12}" for name, value in values.items()]
 		return "\n".join([*rows, *([f"  its own report: {notes['report']}"] if "report" in notes else [])])
 	known = [[f"  {name}", show(value, kind.unit)] for name, value in values.items() if (kind := figure(name))]
-	out.append(grid(known))
+	# What rounds to nothing is counted and not listed: most entries leave whole systems idle.
+	shown = [row for row in known if re.search(r"[1-9]", row[1])]
+	out.append(grid(shown) + (f"\n  {len(known) - len(shown)} more are zero" if len(shown) < len(known) else ""))
 	each = "tick" if "tick_ms_p50" in values else "frame"
 	frames = notes["frames"]
 	lists = (

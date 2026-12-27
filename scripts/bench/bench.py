@@ -13,7 +13,8 @@ Every run of a program is one measured minute after ten seconds that are left
 out, with no window, at 2560x1440 and at most 240 frames a second. It is a
 report about this machine and fails nothing: `--strict` returns 1 for a changed
 count. The times of a run are void when another program used the card or the
-processors meanwhile. It is tried once more, and then only its counts hold.
+processors meanwhile, and only its counts hold. It is tried once more when that
+program had gone by the end.
 
 A set that was stopped goes on where it was: what this very build already did
 is left out, `--again` measures it anew.
@@ -100,7 +101,7 @@ class Session:
 		), None)
 
 	def measure(self, entry: Entry, build: builds.Build, **extra: object) -> dict:
-		"""Runs an entry, once more when the machine was disturbed, and stores what came of it."""
+		"""Runs an entry, once more when a disturbance has passed, and stores what came of it."""
 		row: dict[str, object] = {}
 		for _ in range(TRIES):
 			row = {
@@ -116,7 +117,7 @@ class Session:
 				row["failed"] = str(error)
 			row["content"] = content_of(folder)
 			self.history.add(row)
-			if not row["void"]:
+			if not row["void"] or row["machine_state"]["void_at_end"]:
 				break
 		return row
 

@@ -20,6 +20,8 @@ DESKTOP = ("Xorg", "Xwayland", "kwin", "plasma", "gnome-shell", "xdg-")
 CARD_LIMIT = 5
 DESKTOP_LIMIT = 25
 CORE_LIMIT = 3.0
+# The end of a run, which says whether what disturbed it is still there.
+LAST_SECONDS = 10
 
 # Columns of `nvidia-smi dmon` and what they are called in a result. Both bus columns
 # count every program on the card and not only the one that is measured.
@@ -152,6 +154,12 @@ class Watch:
 
 	def measured(self, start: float, end: float) -> dict[str, object]:
 		"""What was seen between two moments of `time.monotonic`."""
+		found = self.between(start, end)
+		# Whether the reason is still there, in which case measuring again would end the same way.
+		found["void_at_end"] = void_reason(self.between(max(start, end - LAST_SECONDS), end))
+		return found
+
+	def between(self, start: float, end: float) -> dict[str, object]:
 		cores = [one for one in self.cores if start <= one[0] <= end]
 		card = [reading for at, reading in self.card if start <= at <= end]
 		used: dict[str, float] = {}

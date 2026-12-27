@@ -116,6 +116,8 @@ def keep(store: Path, name: str = "") -> Build:
 	for one in PROGRAMS:
 		# A copy that shares its blocks costs nothing where the file system can do it.
 		subprocess.run(["cp", "-a", "--reflink=auto", str(TREE / one), str(partial / one)], check=True)
+		# Two thirds of a program are for a debugger. Its names stay, for a profiler.
+		subprocess.run(["strip", "--strip-debug", str(partial / one / one)], stderr=subprocess.DEVNULL)
 	copy_scenes(partial)
 	about = {key: value for key, value in asdict(build).items() if key != "folder"}
 	(partial / "build.json").write_text(json.dumps(about, indent=1) + "\n", encoding="utf-8")

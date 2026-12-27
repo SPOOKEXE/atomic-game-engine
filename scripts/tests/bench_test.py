@@ -222,6 +222,13 @@ class Reading(unittest.TestCase):
 		with self.assertRaises(runs.Failed):
 			runs.read_suite(text, "e.none")
 
+	def test_a_disturbance_passes_or_stays(self) -> None:
+		watch = machine.Watch()
+		for seconds, still in ((range(0, 30), False), (range(0, 60), True)):
+			watch.users = [(float(at), 7, "a_game", 20) for at in seconds]
+			found = watch.measured(0.0, 59.0)
+			self.assertEqual((bool(found["void_at_end"]), machine.void_reason(found)[:11]), (still, "a_game used"))
+
 	def test_a_suite_leans_by_a_tenth(self) -> None:
 		before, after = made_run(values={"ns_a": 100, "ns_b": 100, "ns_gone": 5}), made_run(values={"ns_a": 105, "ns_b": 150})
 		self.assertEqual(results.leaning(before, after).split(), "b: 100 ns to 150 ns, +50 %".split())
