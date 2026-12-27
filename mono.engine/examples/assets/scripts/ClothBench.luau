@@ -846,6 +846,7 @@ BuildStation("pinch")
 local PINCH = Vector3.new(32, 0, 40)
 local PINCH_CENTRE = PINCH + Vector3.new(0, 5, 0)
 local pinchMesh = Instance.new("EditableMesh")
+pinchMesh.Parent = ReplicatedStorage
 local PINCH_ROWS, PINCH_COLUMNS = 12, 24
 local pinchLocal: { Vector3 } = {}
 for side = 1, 2 do

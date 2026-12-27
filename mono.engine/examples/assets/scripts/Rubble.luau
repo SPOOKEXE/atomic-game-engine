@@ -34,6 +34,16 @@ sky.ZenithColor = Color3.fromRGB(70, 125, 205)
 sky.HorizonColor = Color3.fromRGB(205, 190, 170)
 sky.Parent = Lighting
 
+-- Looking down into the quarry from its open side. The player's camera is made in
+-- client/DemoCameras/Rubble.client.luau. It is set before the hollow, because the script
+-- waits for that mesh and a player may join.
+local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
+local eye = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")
+if eye then
+	eye:SetAttribute("Name", "QuarryCamera")
+	eye:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 22, 42), Vector3.new(0, 0, 0)))
+end
+
 local function Block(name: string, size: Vector3, frame: CFrame, colour: Color3): Part
 	local part = Instance.new("Part")
 	part.Name = name
@@ -92,6 +102,8 @@ for gz = 0, HOLLOW_CELLS - 1 do
 end
 local hollowMesh = Instance.new("EditableMesh")
 assert(hollowMesh:SetGeometry(vertices, indices), "the hollow's mesh was refused")
+-- Content a script makes reaches a client only from a place that is sent to it.
+hollowMesh.Parent = game:GetService("ReplicatedStorage")
 local hollow = Instance.new("MeshPart")
 hollow.Name = "Hollow"
 hollow.Anchored = true
@@ -131,13 +143,6 @@ field:SetHull(3, {
 	Vector3.new(-0.05, -0.05, -0.3),
 	Vector3.new(0.22, 0.2, 0.2),
 }, { Color = Color3.fromRGB(122, 110, 96) })
-
--- Looking down into the quarry from its open side.
-local camera = workspace.CurrentCamera :: Camera?
-if camera then
-	camera.CameraType = Enum.CameraType.Scriptable
-	camera.CFrame = CFrame.lookAt(Vector3.new(0, 22, 42), Vector3.new(0, 0, 0))
-end
 
 -- Where loads drop, in turn: over each thing that catches them.
 local drops = {

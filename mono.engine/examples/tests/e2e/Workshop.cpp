@@ -88,10 +88,11 @@ namespace {
 			REQUIRE(Runtime->LastError().empty());
 		}
 
-		// A part under the workspace, or an unparented editable by name.
+		// A part under the workspace, or an editable in ReplicatedStorage.
 		Entity Find(std::string_view name) const {
 			const Entity child = World.FindFirstChild(engine::scene::WorkspaceOf(World), name);
-			return child != NULL_ENTITY ? child : World.FindFirstRoot(name);
+			if (child != NULL_ENTITY) return child;
+			return World.FindFirstChild(World.FindFirstRoot("ReplicatedStorage"), name);
 		}
 
 		template <typename T> const T &Required(std::string_view name) const {

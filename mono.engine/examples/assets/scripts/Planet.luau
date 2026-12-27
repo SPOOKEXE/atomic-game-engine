@@ -558,6 +558,7 @@ local function BuildLut(body: BodyRecipe): EditableImage
 			lut:DrawRectangle(Vector2.new(x, row), Vector2.new(1, 1), colour)
 		end
 	end
+	lut.Parent = ReplicatedStorage
 
 	return lut
 end
@@ -1164,6 +1165,8 @@ local function BuildChunk(node: Node, leaves: { [string]: Node })
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = `PlanetMesh_{node.Key}`
 	assert(mesh:SetGeometry(vertices, indices), `planet mesh {node.Key} was cancelled`)
+	-- Sent to clients from there, as the part that wears it is from the Workspace.
+	mesh.Parent = ReplicatedStorage
 
 	local part = Instance.new("MeshPart")
 	part.Name = `PlanetChunk_{node.Key}`
@@ -1659,6 +1662,7 @@ local function BuildOcean(bodyIndex: number)
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = `PlanetOceanMesh_{body.Name}`
 	assert(mesh:SetGeometry(relative, indices), `ocean mesh for {body.Name} was cancelled`)
+	mesh.Parent = ReplicatedStorage
 
 	local part = Instance.new("MeshPart")
 	part.Name = `PlanetOcean_{body.Name}`

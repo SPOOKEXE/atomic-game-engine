@@ -526,6 +526,7 @@ galaxyGraph:SetGraphDocument(GALAXY)
 local SIDE = 10
 local HEIGHT = SIDE * math.sqrt(3) / 2
 local triangleMesh = Instance.new("EditableMesh")
+triangleMesh.Parent = ReplicatedStorage
 local corners: { { Position: Vector3, UV: Vector2 } } = {
 	{ Position = Vector3.new(-SIDE / 2, 0, 0), UV = Vector2.new(0, 1) },
 	{ Position = Vector3.new(SIDE / 2, 0, 0), UV = Vector2.new(1, 1) },
@@ -619,6 +620,7 @@ end
 local HALF = 2.5
 local STEPS = 16
 local tabletMesh = Instance.new("EditableMesh")
+tabletMesh.Parent = ReplicatedStorage
 local grid = {}
 for row = 0, STEPS do
 	grid[row] = {}

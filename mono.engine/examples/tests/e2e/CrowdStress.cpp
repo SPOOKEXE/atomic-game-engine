@@ -11,6 +11,7 @@
 #include <engine/physics/Pipeline.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/characters/Controls.hpp>
@@ -21,6 +22,7 @@
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
@@ -68,8 +70,11 @@ TEST_CASE("the crowd walks in skinned bodies and fills every tier", "[examples][
 	std::shared_ptr<engine::script::Runtime> runtime;
 	std::string error;
 	engine::physics::PreparePhysicsWorld(world);
+	// Both roles in one world, so that the companion makes the player's camera.
+	engine::script::RuntimeLimits limits;
+	limits.Role = engine::script::HostRole::OfBoth();
 	const bool loaded = engine::examples::LoadScene(
-		world, systems, engine::examples::ExamplePath("CrowdStress.luau"), error, &runtime
+		world, systems, engine::examples::ExamplePath("CrowdStress.luau"), error, &runtime, &limits
 	);
 	INFO(error);
 	REQUIRE(loaded);
@@ -106,6 +111,12 @@ TEST_CASE("the crowd walks in skinned bodies and fills every tier", "[examples][
 	}
 	INFO(runtime->LastError());
 	CHECK(runtime->LastError().empty());
+
+	const auto *view = world.Resource<engine::scene::ActiveCamera>();
+	REQUIRE(view != nullptr);
+	const auto *eye = world.Get<engine::scene::Transform>(view->Entity);
+	REQUIRE(eye != nullptr);
+	CHECK(eye->Frame.Position.Z == Catch::Approx(-70.0f));
 
 	size_t moved = 0;
 	std::array<size_t, 4> tiers{};

@@ -17,6 +17,8 @@ local VIEW = "overview"
 local RAIN = 12
 
 local Lighting = game:GetService("Lighting")
+-- Content a script makes reaches a client only from a place that is sent to it.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 Lighting.ClockTime = 15.5
@@ -307,6 +309,7 @@ for tileZ = 0, DEEP - TILE, TILE do
 		end
 		local mesh = Instance.new("EditableMesh")
 		assert(mesh:SetGeometry(vertices, indices), "a tile of the valley was refused")
+		mesh.Parent = ReplicatedStorage
 		local tile = Instance.new("MeshPart")
 		tile.Name = "Valley"
 		tile.Anchored = true

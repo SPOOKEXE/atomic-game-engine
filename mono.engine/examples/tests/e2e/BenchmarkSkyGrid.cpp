@@ -58,14 +58,10 @@ namespace {
 	};
 
 	Entity InScene(Store &store, std::string_view name) {
-		const Entity workspace = engine::scene::WorkspaceOf(store);
-		if (workspace != engine::ecs::NULL_ENTITY) {
-			const Entity child = store.FindFirstChild(workspace, name);
-			if (child != engine::ecs::NULL_ENTITY) {
-				return child;
-			}
-		}
-		return store.FindFirstRoot(name);
+		// The balls are in the workspace, and what the players need to draw them is not.
+		const Entity child = store.FindFirstChild(engine::scene::WorkspaceOf(store), name);
+		if (child != engine::ecs::NULL_ENTITY) return child;
+		return store.FindFirstChild(store.FindFirstRoot("ReplicatedStorage"), name);
 	}
 }
 

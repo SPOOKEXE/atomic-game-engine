@@ -26,6 +26,8 @@ assert(
 	),
 	"InstancedPbr4K paint was refused"
 )
+-- Content a script makes reaches a client only from a place that is sent to it.
+texture.Parent = ReplicatedStorage
 
 local material = Instance.new("Material")
 material.Name = "InstancedPbrMaterial"

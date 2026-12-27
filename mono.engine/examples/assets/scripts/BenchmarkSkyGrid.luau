@@ -15,6 +15,8 @@
 -- fixed: changing its count or layout makes frame captures incomparable.
 
 local Lighting = game:GetService("Lighting")
+-- Content a script makes reaches a client only from a place that is sent to it.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local fog = Instance.new("FogEffect")
 fog.Name = "Sky Grid Fog"
 fog.Enabled = true
@@ -153,6 +155,7 @@ local function PaintMaps(): PbrMaps
 
 	for name, image in images do
 		assert(image:FromBuffer(pixels[name]), `{name} buffer was refused`)
+		image.Parent = ReplicatedStorage
 	end
 	return maps
 end
@@ -362,6 +365,7 @@ local function BuildTerrainBall(index: number, maps: PbrMaps)
 	end
 
 	assert(mesh:SetGeometry(vertices, indices), `SkyGrid terrain mesh {index} transaction was cancelled`)
+	mesh.Parent = ReplicatedStorage
 	local part = Instance.new("MeshPart")
 	part.Name = `SkyGridBall_{index}`
 	part.Anchored = true

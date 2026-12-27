@@ -217,6 +217,8 @@ if Shown("yard") then
 			heights:DrawRectangle(Vector2.new(x, y), Vector2.new(2, 2), Color3.new(value, value, value))
 		end
 	end
+	-- Content a script makes reaches a client only from a place that is sent to it.
+	heights.Parent = game:GetService("ReplicatedStorage")
 
 	Block("YardBase", YARD + Vector3.new(0, -0.51, 0), Vector3.new(24, 1, 16), CONCRETE)
 	local floor = Sheet("YardFloor", YARD, Vector2.new(24, 16), CONCRETE)

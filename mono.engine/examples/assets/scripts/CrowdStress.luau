@@ -51,6 +51,16 @@ local VIEW = CFrame.lookAt(Vector3.new(0, 25, -70), Vector3.new(0, 0, 10))
 
 CharacterService:SetFidelitySettings({ ReducedDistance = 40, CoarseDistance = 70, DormantDistance = 120 })
 
+-- The view of a player with no body, made in client/DemoCameras/CrowdStress.client.luau.
+-- It is set before the meshes, because the script waits for those and a player may join.
+local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
+local eye = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")
+if eye then
+	eye:SetAttribute("Name", "CrowdCamera")
+	eye:SetAttribute("FieldOfView", 60)
+	eye:SetAttribute("CFrame", VIEW)
+end
+
 -- --- plaza ---------------------------------------------------------------------
 
 local function block(name: string, size: Vector3, position: Vector3, colour: Color3): Part
@@ -359,21 +369,6 @@ local function refresh(log: boolean)
 	if log then
 		print(`crowd: {timed}`)
 	end
-end
-
-local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
-local eye = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")
-if eye then
-	eye:SetAttribute("Name", "CrowdCamera")
-	eye:SetAttribute("FieldOfView", 60)
-	eye:SetAttribute("CFrame", VIEW)
-end
--- The camera is a viewer too, where the world has a local player.
--- Scriptable holds it there rather than orbiting.
-local camera = workspace.CurrentCamera :: Camera?
-if camera then
-	camera.CameraType = Enum.CameraType.Scriptable
-	camera.CFrame = VIEW
 end
 
 print(`crowd: {#walkers} characters on a {PLAZA_HALF * 2} m plaza, {skinned} wearing the skinned body`)

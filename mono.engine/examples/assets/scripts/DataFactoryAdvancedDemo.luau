@@ -113,6 +113,8 @@ image:SetAttribute("DataFactoryId", "data-factory-demo/label")
 image:DrawRectangle(Vector2.new(0, 0), Vector2.new(16, 16), Color3.fromRGB(255, 128, 0), 0)
 local pixels = image:ToBuffer()
 assert(image:FromBuffer(pixels))
+-- Content a script makes reaches a client only from a place that is sent to it.
+image.Parent = game:GetService("ReplicatedStorage")
 
 local capabilities = DataSceneService:GetCapabilities()
 local affordances = DataSceneService:GetAuthoredAffordances({limit = 16})

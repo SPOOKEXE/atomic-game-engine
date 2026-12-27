@@ -24,7 +24,7 @@ task.spawn(function()
 	local player = Players.LocalPlayer
 	local playerGui = if player ~= nil then player:WaitForChild("PlayerGui", 10) else nil
 	local controls = if playerGui ~= nil then playerGui:WaitForChild("Weather Controls", 10) else nil
-	if remote == nil or controls == nil or controls:GetAttribute("ServerHandled") == true then
+	if remote == nil or controls == nil then
 		return
 	end
 	local forward = remote :: RemoteEvent

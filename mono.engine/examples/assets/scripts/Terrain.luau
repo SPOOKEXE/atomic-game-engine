@@ -32,6 +32,8 @@
 -- physics pipeline. Through the client the camera flies the same landscape.
 
 local Lighting = game:GetService("Lighting")
+-- Content a script makes reaches a client only from a place that is sent to it.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local fog = Instance.new("FogEffect")
 fog.Name = "Terrain Fog"
 fog.Enabled = true
@@ -790,9 +792,11 @@ local function BuildSampledChunk(cx: number, cz: number, block: Block)
 	-- The palette is authored as sRGB bytes; read as linear it washes out.
 	image.ColorSpace = "srgb"
 	assert(image:FromBuffer(base), "terrain texture buffer was refused")
+	image.Parent = ReplicatedStorage
 
 	local mesh = Instance.new("EditableMesh")
 	assert(mesh:SetGeometry(vertices, indices), "terrain mesh transaction was cancelled")
+	mesh.Parent = ReplicatedStorage
 
 	-- A floor under the vertical size: a flat chunk has a box with no height,
 	-- and a zero `Size` axis is the one case the renderer cannot scale to.
@@ -979,7 +983,7 @@ local MAX_VIEW_DISTANCE = 1000000
 local HttpService = game:GetService("HttpService")
 local poseRemote = Instance.new("RemoteEvent")
 poseRemote.Name = "DemoViewPose"
-poseRemote.Parent = game:GetService("ReplicatedStorage")
+poseRemote.Parent = ReplicatedStorage
 type ViewPose = { Position: Vector3, Look: Vector3, Fov: number, Tick: number }
 local viewPoses: { [Instance]: ViewPose } = {}
 local poseTick = 0
@@ -1032,7 +1036,7 @@ local FLIGHT_LOOK = 90
 local flightGuide = Instance.new("CFrameValue")
 flightGuide.Name = "DemoFlightGuide"
 flightGuide.Value = CFrame.lookAt(Vector3.new(0, SPAWN_HEIGHT + FLIGHT_HEIGHT, 0), Vector3.new(FLIGHT_LOOK, SPAWN_HEIGHT, 0))
-flightGuide.Parent = game:GetService("ReplicatedStorage")
+flightGuide.Parent = ReplicatedStorage
 demoCamera:SetAttribute("FarPlaneZ", VIEW * CHUNK * 4)
 local flown = 0
 local function AdvanceFlightGuide()

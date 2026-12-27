@@ -29,6 +29,8 @@
 --     client --script Workshop.luau
 
 local Lighting = game:GetService("Lighting")
+-- Content a script makes reaches a client only from a place that is sent to it.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 -- Sky and sun ---------------------------------------------------------------
@@ -107,6 +109,7 @@ local APEX_SWING = 0.5
 
 local pyramidMesh = Instance.new("EditableMesh")
 pyramidMesh.Name = "PyramidMesh"
+pyramidMesh.Parent = ReplicatedStorage
 
 local v0 = pyramidMesh:AddVertex(Vector3.new(-PYRAMID_HALF, 0, -PYRAMID_HALF)) :: number
 local v1 = pyramidMesh:AddVertex(Vector3.new(PYRAMID_HALF, 0, -PYRAMID_HALF)) :: number
@@ -170,6 +173,7 @@ local GLAZE = Color3.fromRGB(70, 150, 190)
 
 local vaseMesh = Instance.new("EditableMesh")
 vaseMesh.Name = "VaseMesh"
+vaseMesh.Parent = ReplicatedStorage
 local vaseIds: { number } = {}
 local vaseBase = 0
 local vaseStep = 0
@@ -264,6 +268,7 @@ vase.Parent = workspace
 
 local target = Instance.new("EditableImage")
 target.Name = "TargetImage"
+target.Parent = ReplicatedStorage
 target:Resize(128, 128)
 
 local RING_COLOURS = {
@@ -347,6 +352,7 @@ end
 local function newImage(name: string): EditableImage
 	local image = Instance.new("EditableImage")
 	image.Name = name
+	image.Parent = ReplicatedStorage
 	return image
 end
 
@@ -508,6 +514,7 @@ local GRID_HALF = GRID_CELLS * GRID_SPACING * 0.5
 
 local relief = Instance.new("EditableMesh")
 relief.Name = "ReliefMesh"
+relief.Parent = ReplicatedStorage
 local reliefIds: { number } = {}
 
 for row = 0, GRID_CELLS do

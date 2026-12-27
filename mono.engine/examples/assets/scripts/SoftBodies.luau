@@ -55,6 +55,7 @@
 local VIEW = "overview"
 
 local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 Lighting.ClockTime = 10.5
@@ -114,6 +115,7 @@ local function SphereMesh(): EditableMesh
 	local geometry = math.mesh.weld(math.mesh.lathe(profile, 20), 1e-4)
 	local mesh = Instance.new("EditableMesh")
 	mesh:SetGeometryFromMesh(geometry)
+	mesh.Parent = ReplicatedStorage
 	return mesh
 end
 
@@ -714,6 +716,7 @@ local track = Spline.new(points, Enum.SplineKind.CatmullRom, true)
 local trackMesh = Instance.new("EditableMesh")
 trackMesh.Name = "TrackMesh"
 trackMesh:SetGeometryFromMesh(math.mesh.tube(track:Sample(96), 0.25, 10, true))
+trackMesh.Parent = ReplicatedStorage
 local trackPart = Instance.new("MeshPart")
 trackPart.Name = "Track"
 trackPart.Anchored = true
@@ -742,6 +745,7 @@ table.insert(ring, ring[1])
 local torusMesh = Instance.new("EditableMesh")
 torusMesh.Name = "TorusMesh"
 torusMesh:SetGeometryFromMesh(math.mesh.weld(math.mesh.lathe(ring, 32), 1e-4))
+torusMesh.Parent = ReplicatedStorage
 local torus = Instance.new("MeshPart")
 torus.Name = "Torus"
 torus.Anchored = true

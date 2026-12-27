@@ -966,19 +966,6 @@ controlRemote.OnServerEvent:Connect(function(_sender: Player?, payload: any)
 	end
 end)
 
--- A host that also draws this screen (single-player, or a scene loaded into
--- one world) holds the same panel the player clicks, so it listens directly
--- and marks the panel so the client script does not forward as well.
-if RunService:IsClient() then
-	screen:SetAttribute("ServerHandled", true)
-	for name, action in actions do
-		local control = panel:FindFirstChild(name, true)
-		if control ~= nil and control:IsA("GuiButton") then
-			(control :: GuiButton).Activated:Connect(action)
-		end
-	end
-end
-
 RunService.Heartbeat:Connect(function(deltaTime: number)
 	local stepSeconds = math.min(math.max(deltaTime, 0), MAXIMUM_FRAME_SECONDS)
 	local alpha = math.min(stepSeconds * 0.7, 1)

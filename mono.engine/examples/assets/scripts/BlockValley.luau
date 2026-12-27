@@ -648,6 +648,43 @@ for z = 1, DEEP - 2 do
 	end
 end
 
+-- What a character stands on: runs of equal blocks along x, one box each. It comes before
+-- the meshes, because the script waits for each of those and a player may join meanwhile.
+local function Solid(x: number, y: number, z: number): boolean
+	local name = At(x, y, z)
+	return name ~= nil and name ~= "Leaves"
+end
+for y = 0, TALL - 1 do
+	for z = 0, DEEP - 1 do
+		local x = 0
+		while x < ACROSS do
+			local start = x
+			while x < ACROSS and Solid(x, y, z) and not (Solid(x, y + 1, z) and Solid(x, y, z + 1) and Solid(x, y, z - 1)) do
+				x += 1
+			end
+			if x > start then
+				local box = Instance.new("Part")
+				box.Name = "Ground"
+				box.Anchored = true
+				box.Transparency = 1
+				box.CastShadow = false
+				box.Size = Vector3.new(x - start, 1, 1) * BLOCK
+				box.Position = (ORIGIN + Vector3.new((x + start) / 2, y + 0.5, z + 0.5)) * BLOCK
+				box.Parent = workspace
+			else
+				x += 1
+			end
+		end
+	end
+end
+
+local spawn = Instance.new("SpawnLocation")
+spawn.Anchored = true
+spawn.Transparency = 1
+spawn.Size = Vector3.new(4, 0.4, 4)
+spawn.Position = (ORIGIN + Vector3.new(HALL_X + 0.5, GROUND + 0.2, z1 + 7.5)) * BLOCK
+spawn.Parent = workspace
+
 for name, shape in shapes do
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = `{name}Mesh`
@@ -698,42 +735,6 @@ pond.Ripples = 2
 pond.Refraction = 1
 pond.ShoreFoamDepth = 0
 pond.Parent = workspace
-
--- What a character stands on: runs of equal blocks along x, one box each.
-local function Solid(x: number, y: number, z: number): boolean
-	local name = At(x, y, z)
-	return name ~= nil and name ~= "Leaves"
-end
-for y = 0, TALL - 1 do
-	for z = 0, DEEP - 1 do
-		local x = 0
-		while x < ACROSS do
-			local start = x
-			while x < ACROSS and Solid(x, y, z) and not (Solid(x, y + 1, z) and Solid(x, y, z + 1) and Solid(x, y, z - 1)) do
-				x += 1
-			end
-			if x > start then
-				local box = Instance.new("Part")
-				box.Name = "Ground"
-				box.Anchored = true
-				box.Transparency = 1
-				box.CastShadow = false
-				box.Size = Vector3.new(x - start, 1, 1) * BLOCK
-				box.Position = (ORIGIN + Vector3.new((x + start) / 2, y + 0.5, z + 0.5)) * BLOCK
-				box.Parent = workspace
-			else
-				x += 1
-			end
-		end
-	end
-end
-
-local spawn = Instance.new("SpawnLocation")
-spawn.Anchored = true
-spawn.Transparency = 1
-spawn.Size = Vector3.new(4, 0.4, 4)
-spawn.Position = (ORIGIN + Vector3.new(HALL_X + 0.5, GROUND + 0.2, z1 + 7.5)) * BLOCK
-spawn.Parent = workspace
 
 local lamps: { PointLight } = {}
 for y = 0, TALL - 1 do

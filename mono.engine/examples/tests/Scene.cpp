@@ -200,10 +200,12 @@ namespace {
 				return child;
 			}
 		}
-		// A scene's own script runs from `ServerScriptService`.
-		if (const Entity scripts = store.FindFirstRoot("ServerScriptService");
-			scripts != engine::ecs::NULL_ENTITY) {
-			if (const Entity child = store.FindFirstChild(scripts, name); child != engine::ecs::NULL_ENTITY)
+		// A scene's own script runs from `ServerScriptService`, and the meshes and
+		// pictures it makes for the players are in `ReplicatedStorage`.
+		for (const std::string_view service : {"ServerScriptService", "ReplicatedStorage"}) {
+			const Entity holder = store.FindFirstRoot(service);
+			if (holder == engine::ecs::NULL_ENTITY) continue;
+			if (const Entity child = store.FindFirstChild(holder, name); child != engine::ecs::NULL_ENTITY)
 				return child;
 		}
 		return store.FindFirstRoot(name);
