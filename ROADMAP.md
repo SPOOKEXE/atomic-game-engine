@@ -113,6 +113,7 @@ ENGINE:
 - [x] surface masks: paint named areas such as "Vegetation" on parts and terrain, from Studio or a script, and grow from the paint, with noise maps for temperature choosing the plants and blending grass into moss ([guide](docs/engine/SURFACE_MASKS.md))
 - [x] procedural vegetation: trees, shrubs, ferns, grass, flowers, moss, cacti and mushrooms from recipes, chosen by temperature, moisture and fertility, on painted masks or generated terrain ([guide](docs/engine/VEGETATION.md))
 - [x] Security audit of what scripts reach outside: the parsers that untrusted peers reach (RFC 6455 in `mono.engine/net/src/websocket`, HTTP answers in `net/src/fetch`), the TLS and certificate checks on Mbed TLS (`net/src/tls`, `net/src/Stream.cpp`), the check on resolved addresses (`net/src/Dial.cpp`), and the allow lists and limits that hold scripts to what the host named (`game/ScriptNetwork.hpp`). See the guides for [WebSockets](docs/engine/SCRIPT_WEBSOCKETS.md) and [requests](docs/engine/SCRIPT_HTTP.md).
+- [x] One benchmark tool behind `just bench`, in place of `version-impact`, `demo-bench`, `demo-profile`, `demo-frame-rates` and the separate bench recipes: runs of a minute, or 30 seconds for the big worlds, over demos, servers, links and functions, an id for each entry (a new demo has one by itself, a second implementation is one entry), and frame time, heap, GPU memory and CPU to GPU traffic read from the existing profilers into a kept history ([plan](docs/system-plans/benchmark-tooling.md)).
 
 RENDERING:
 - [x] 2D Particle Emitters (no physics ones)
@@ -129,10 +130,10 @@ RENDERING:
 - [x] add two render graph nodes for: `path tracing` and `ray tracing` as built-in extras with mixed scales (upsampling? dlss support? amd one? etc.) and add presets to use them.
 - [x] godot's render graphs (design-wise, separate into layers)
 - [x] 2D & PSEUDO & ORTHOG & 3D view graph modes (also allow for orthogonal views/projections)
-- [_] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
 - [x] water ripples from wind along water (native water sim dependency)
 - [x] merge the cloud effects into the cloud compute entity as new components. this way we don't waste a new 'class instance' just for these effect when they should all be under a component that render the effects from a cloud 'class' parented under lighting.
 - [x] reversed depth for the scene, so far worlds sort right and keep their horizon with a near plane of 0.1 m ([plan](docs/system-plans/reversed-depth.md)).
+- [_] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
 
 PIPELINES:
 - [x] [asset-pipelines](docs/system-plans/asset-pipelines.md)
@@ -142,6 +143,17 @@ PIPELINES:
 - [x] [character-addons](docs/system-plans/characters/new-addons.md)
 
 ### v0.29
+
+EXPORT-GAME:
+- [_] make a installer app (mono.installer) that lets you select / change what is installed whenever you want (checkbox options). one-stop shop to install all of these from the github releases.
+- [_] build engine runtime (RPGMV maker-style, install once run any games)
+- [_] game world file + assets in a folder, runtime loads it on demand (i.e. we can just have a launcher in the game folder to open atomic with it)
+- [_] runtime can have both server and client installed so any LAN/online games can be setup instantly without cdn (it'll load game files in folder and engine files available)
+- [_] cdn can be installed separately so cdn servers have minimal install size
+- [_] I can then publish on steam/github server/client/cdn executables and packages separately, so only what you need can be installed (client -> connect to games, server -> host games, cdn -> remote assets if not game folder)
+- [_] when client is run, lets have it auto check localhost + LAN for active servers (with a refresh button), or put in own ip for remote. maybe a 'address book' where you can put your own in?
+- [_] when server starts, list info in a terminal like IP, port, etc.
+- [_] when cdn starts, list info in a terminal like IP, port, key, etc.
 
 \[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
 - [_] docs/system-plans/fireworks-particle-upgrade.md
@@ -153,7 +165,6 @@ PIPELINES:
 - [_] Frame-budget policy: temporal rendering, dynamic resolution, variable-rate shading and automatic quality allocation.
 - [_] Frame capture and replay format for renderer diagnosis.
 - [_] Shared signed-distance-field service, only once two or more subsystems have a measured need.
-- [x] One benchmark tool behind `just bench`, in place of `version-impact`, `demo-bench`, `demo-profile`, `demo-frame-rates` and the separate bench recipes: runs of a minute, or 30 seconds for the big worlds, over demos, servers, links and functions, an id for each entry (a new demo has one by itself, a second implementation is one entry), and frame time, heap, GPU memory and CPU to GPU traffic read from the existing profilers into a kept history ([plan](docs/system-plans/benchmark-tooling.md)).
 - [_] Engine-wide performance-budget regression suite based on real release scenes.
 - [_] Studio time-travel inspection and subsystem freezing, after recording exposes a stable snapshot contract.
 - [_] (procedural, node-based) terrain generator (refer to discord references) - editablemesh, greedymesh, noise layers, node graph with previews, chunk-based, etc.
