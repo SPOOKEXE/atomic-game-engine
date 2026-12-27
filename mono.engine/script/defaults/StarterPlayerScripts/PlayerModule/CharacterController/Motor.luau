@@ -88,6 +88,15 @@ function Motor.Step(ctx: any): (boolean, boolean)
 	local rate = if ctx.Grounded
 		then (if target.Magnitude > 0 then Motor.GroundAcceleration else Motor.GroundDeceleration)
 		else Motor.AirAcceleration
+	-- Too steep to stand on: it slides, and the walk steers across the slope and
+	-- down it. Braking the slide or walking against it would hold the body there.
+	local slope: Vector3 = ctx.GroundNormal
+	local downhill = Vector3.new(slope.X, 0, slope.Z)
+	if not ctx.Grounded and state ~= "Climbing" and downhill.Magnitude > 1e-3 then
+		downhill = downhill.Unit
+		local walk = target:Dot(downhill)
+		target += downhill * (math.max(walk, horizontal:Dot(downhill), 0) - walk)
+	end
 	-- A step of no time still takes a jump, and an endless rate times no time is
 	-- no number.
 	horizontal = approach(horizontal, target, if dt > 0 then rate * dt else 0)

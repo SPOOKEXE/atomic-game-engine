@@ -340,8 +340,8 @@ and tick.
 |---|---|---|
 | `CFrame` | `CFrame` | Root pose at tick start (or after the last `ctx:Move`) |
 | `Velocity` | `Vector3` | Committed velocity, relative to the support |
-| `Grounded` | `boolean` | Walkable support |
-| `GroundNormal` | `Vector3` | Support normal, up when airborne |
+| `Grounded` | `boolean` | Walkable support, or held between steep faces |
+| `GroundNormal` | `Vector3` | Support normal. When airborne, the steep face it slides down, or up |
 | `ExternalVelocity` | `Vector3` | Knockback and impulses, already decayed |
 | `Intent` | table | `MoveDirection`, `FacingDirection`, `Jump` |
 | `State`, `Previous` | `string` | Current and previous `CharacterState` names |

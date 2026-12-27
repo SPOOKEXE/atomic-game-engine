@@ -10,6 +10,7 @@
 --
 -- `ctx` during Step (read-only; methods stage, the engine commits after):
 --   CFrame, Velocity, Grounded, GroundNormal  pose and motion, updated by Move
+--                      (in the air GroundNormal is the steep face it slides down)
 --   ExternalVelocity   knockback, already decayed
 --   Intent             { MoveDirection, FacingDirection, Jump }
 --   State, Previous, StateElapsed, Requests (array), Disabled (set)

@@ -35,7 +35,7 @@ namespace engine::physics {
 		// How far above walkable ground a grounded capsule rests, in metres.
 		// Small enough to read as standing on it, large enough that a level
 		// sweep across the floor does not start touching it.
-		constexpr float GROUND_CONTACT_OFFSET = 0.005f;
+		constexpr float GROUND_CONTACT_OFFSET = SWEEP_RESTING;
 
 		// Vertical speed above which the capsule counts as rising, so it is not
 		// snapped back onto what it just left.
@@ -45,11 +45,6 @@ namespace engine::physics {
 		// that tall measured from feet resting `GROUND_CONTACT_OFFSET` above the
 		// floor.
 		constexpr float STEP_TOLERANCE = 0.01f;
-
-		// How steeply a motion must drive into a surface it starts touching to
-		// be stopped by it, as the sine of the angle. Below this it runs along
-		// the surface, so a normal's rounding error cannot snag a level walk.
-		constexpr float TANGENT_SLOPE = 1e-3f;
 
 		// The probe that reads the face under a ledge's edge: a small sphere
 		// dropped from just above the edge and a little inside it.
@@ -68,6 +63,10 @@ namespace engine::physics {
 
 		// Travel shorter than this is no travel, in metres.
 		constexpr float MOVE_EPSILON = 1e-5f;
+
+		// How far below a body in the air the faces that may hold or guide it are
+		// looked for, in skins: a move leaves up to two between it and a steep face.
+		constexpr float HOLD_REACH = 3.0f;
 
 		// How near two upright capsules' axes are to count as one axis, in metres.
 		constexpr float SHARED_AXIS = 0.01f;
@@ -140,6 +139,69 @@ namespace engine::physics {
 			return local.Y - half[up];
 		}
 
+		// Removes the part of `value` that drives into `plane`.
+		Vector3 Clip(const Vector3 &value, const Vector3 &plane) {
+			const float into = value.Dot(plane);
+			return into < 0.0f ? value - plane * into : value;
+		}
+
+		// The steep faces one move has met.
+		struct Planes {
+			std::array<Vector3, MAXIMUM_CHARACTER_SLIDES> Normals;
+			size_t Count = 0;
+
+			void Add(const Vector3 &normal) {
+				if (Count < Normals.size()) Normals[Count++] = normal;
+			}
+
+			// The nearest thing to `value` that drives into none of them: `value`
+			// itself, along one plane, along the crease of two, or nothing.
+			//
+			// Taking the planes off one after the other instead goes to and fro
+			// between two that meet at a blunt angle, and a body in a hollow of a
+			// slope stops for want of a way it has.
+			Vector3 Along(const Vector3 &value) const {
+				const float slack = 1e-4f * value.Magnitude();
+				const auto free = [&](const Vector3 &way) {
+					for (size_t index = 0; index < Count; ++index)
+						if (way.Dot(Normals[index]) < -slack) return false;
+					return true;
+				};
+				if (free(value)) return value;
+				Vector3 best;
+				const auto consider = [&](const Vector3 &way) {
+					if (way.MagnitudeSquared() > best.MagnitudeSquared() && free(way)) best = way;
+				};
+				for (size_t index = 0; index < Count; ++index)
+					consider(Clip(value, Normals[index]));
+				for (size_t first = 0; first < Count; ++first)
+					for (size_t second = first + 1; second < Count; ++second) {
+						const Vector3 crease = Normals[first].Cross(Normals[second]);
+						const float length = crease.Magnitude();
+						if (length > MOVE_EPSILON) consider(crease * (value.Dot(crease) / (length * length)));
+					}
+				return best;
+			}
+		};
+
+		// The level direction out of a face, or none from one that lies level.
+		Vector3 LevelOut(const Vector3 &normal) {
+			const Vector3 flat = Horizontal(normal);
+			return flat.Magnitude() > MOVE_EPSILON ? flat.Unit() : Vector3{};
+		}
+
+		// What a capsule let down a little comes to touch.
+		struct Rest {
+			bool Touching = false;
+			Vector3 Position;
+			// What is left of the drop that the faces allow, nothing when they hold
+			// the capsule.
+			Vector3 Down;
+			// The face it lies on, or straight up where it is held.
+			Vector3 Normal{0.0f, 1.0f, 0.0f};
+			ecs::Entity Owner;
+		};
+
 		class Mover {
 		  public:
 			Mover(const Gathered &world, const Capsule &capsule, ecs::Entity self)
@@ -202,7 +264,7 @@ namespace engine::physics {
 					// A surface met at the start that the motion runs along or away
 					// from does not block it: a capsule resting on a floor walks.
 					if (hit.Fraction * length <= GROUND_CONTACT_OFFSET &&
-						motion.Dot(normal) >= -TANGENT_SLOPE * length)
+						motion.Dot(normal) >= -SWEEP_TANGENT * length)
 						continue;
 					const float distance = hit.Fraction * length;
 					// Shapes are in entity order, so a strict compare keeps the
@@ -419,6 +481,38 @@ namespace engine::physics {
 				return position;
 			}
 
+			// Where a capsule let down from `position` by `reach` comes to touch steep
+			// faces, whose normals rise less than `walkableY`, and which way they let
+			// it go on down. Nothing when ground to stand on comes first.
+			Rest RestAt(Vector3 position, float reach, float walkableY) const {
+				Rest rest;
+				Planes faces;
+				Vector3 drop{0.0f, -reach, 0.0f};
+				for (size_t slide = 0; slide < MAXIMUM_CHARACTER_SLIDES; ++slide) {
+					const float length = drop.Magnitude();
+					const SweepHit hit = Sweep(position, drop);
+					// Free to fall, or to slide on down the faces it met.
+					if (!hit.Hit || (slide == 0 && hit.Normal.Y >= walkableY)) return rest;
+					const float moved = hit.Distance - GROUND_CONTACT_OFFSET;
+					if (moved > SETTLE_TOLERANCE) {
+						position = position + drop * (moved / length);
+						drop = drop * (1.0f - moved / length);
+					}
+					faces.Add(hit.Normal);
+					drop = faces.Along(drop);
+					rest.Touching = true;
+					rest.Position = position;
+					rest.Owner = hit.Owner;
+					rest.Down = drop;
+					// The plane that holds the way down, as upright as it can be.
+					const float left = drop.Magnitude();
+					const Vector3 way = left > MOVE_EPSILON ? drop / left : Vector3{};
+					rest.Normal = (Vector3{0.0f, 1.0f, 0.0f} - way * way.Y).Unit();
+					if (!(left > MOVE_EPSILON)) break;
+				}
+				return rest;
+			}
+
 			const Gathered &World;
 			Capsule Shape;
 			ecs::Entity Self;
@@ -444,12 +538,6 @@ namespace engine::physics {
 				scene::ActiveAffordance(store, hit.Owner, scene::AuthoredAffordanceKind::Climbable) !=
 				nullptr;
 			result.Hits[result.HitCount++] = CharacterHit{hit.Owner, hit.Normal, climbable};
-		}
-
-		// Removes the part of `value` that drives into `plane`.
-		Vector3 Clip(const Vector3 &value, const Vector3 &plane) {
-			const float into = value.Dot(plane);
-			return into < 0.0f ? value - plane * into : value;
 		}
 	}
 
@@ -500,7 +588,7 @@ namespace engine::physics {
 			};
 			const core::AABB reach = ShapeReach(start);
 			const float margin =
-				travel.Magnitude() + stepHeight + snapDistance + 2.0f * skin + std::abs(hover);
+				travel.Magnitude() + stepHeight + snapDistance + HOLD_REACH * skin + std::abs(hover);
 			const Vector3 grow{margin, margin, margin};
 			std::array<SolidShape, MAXIMUM_MOVE_SHAPES> found;
 			const SolidGather gathered = GatherSolidShapes(
@@ -538,6 +626,12 @@ namespace engine::physics {
 		Vector3 position = mover.Depenetrate(begun);
 		Vector3 resolved = velocity;
 		const bool rising = velocity.Y > RISING_SPEED;
+		// The steep faces met, as they are and as walls.
+		Planes faces, walls;
+		// Whether `way` climbs no more than ground that can be stood on.
+		const auto gentle = [&](const Vector3 &way) {
+			return std::abs(way.Y) <= (std::sin(slope) + 1e-4f) * way.Magnitude();
+		};
 
 		for (size_t slide = 0; slide < MAXIMUM_CHARACTER_SLIDES; ++slide) {
 			const float length = travel.Magnitude();
@@ -551,7 +645,11 @@ namespace engine::physics {
 			}
 
 			const Vector3 direction = travel / length;
-			const float moved = std::max(0.0f, hit.Distance - skin);
+			const float open = hit.Distance - skin;
+			// A skin of travel is next to no gap before a face the travel nearly runs
+			// along, so the gap is kept as well.
+			const float into = std::max(-direction.Dot(hit.Normal), SWEEP_TANGENT);
+			const float moved = std::max(0.0f, std::min(open, hit.Distance - GROUND_CONTACT_OFFSET / into));
 			position = position + direction * moved;
 			travel = travel * (1.0f - moved / length);
 			RecordHit(store, result, hit);
@@ -562,9 +660,9 @@ namespace engine::physics {
 			// tried as a step too: that is a rounded base resting on a ledge's
 			// edge, which a slide along the contact never gets over.
 			const bool steep = !walkable(hit.Normal);
-			const bool stuck = moved <= MOVE_EPSILON;
-			Vector3 plane = hit.Normal;
-			if ((steep || stuck) && hit.Normal.Y >= 0.0f && wasGrounded && !rising) {
+			const bool stuck = open <= MOVE_EPSILON;
+			const bool walking = wasGrounded && !rising;
+			if ((steep || stuck) && hit.Normal.Y >= 0.0f && walking) {
 				const Vector3 level = Horizontal(travel);
 				if (stepHeight > 0.0f && level.Magnitude() > MOVE_EPSILON) {
 					const float lift = stepHeight + skin;
@@ -594,25 +692,45 @@ namespace engine::physics {
 						break;
 					}
 				}
-				const Vector3 flat = Horizontal(hit.Normal);
-				if (steep && flat.Magnitude() > MOVE_EPSILON) plane = flat.Unit();
 			}
 
-			// Walking up a walkable slope keeps its pace; anything else slides at
-			// whatever is left after the part driving into the surface.
-			const float before = travel.Magnitude();
-			travel = Clip(travel, plane);
-			if (!steep && wasGrounded && hit.Normal.Y > 0.0f) {
+			// Walkable ground only stops a fall. The climb up a slope is the
+			// travel's, so the velocity a motor reads back does not take off, also
+			// not when a jump runs into the slope. Walking up it keeps its pace.
+			if (!steep) {
+				const float before = travel.Magnitude();
+				travel = Clip(travel, hit.Normal);
 				const float after = travel.Magnitude();
-				if (after > MOVE_EPSILON) travel = travel * (before / after);
-			}
-			// Walkable ground only stops a fall: the climb up a slope is the
-			// travel's, so the velocity a motor reads back does not take off.
-			if (!steep && !rising) {
+				if (wasGrounded && hit.Normal.Y > 0.0f && after > MOVE_EPSILON)
+					travel = travel * (before / after);
+				travel = (walking ? walls : faces).Along(travel);
 				if (resolved.Y < 0.0f) resolved.Y = 0.0f;
-			} else {
-				resolved = Clip(resolved, plane);
+				continue;
 			}
+
+			// A body this near a face touches it all along its way, and a rounding
+			// error then ends each move where it began.
+			const float gap = (hit.Distance - moved) * into;
+			if (gap < GROUND_CONTACT_OFFSET - SETTLE_TOLERANCE) {
+				const Vector3 off = hit.Normal * (GROUND_CONTACT_OFFSET - gap);
+				if (!mover.Sweep(position, off).Hit) position = position + off;
+			}
+
+			// A steep face is a wall going up and a slide coming down: a push
+			// against it never lifts the body.
+			const Vector3 out = hit.Normal.Y >= 0.0f ? LevelOut(hit.Normal) : hit.Normal;
+			faces.Add(hit.Normal);
+			walls.Add(out);
+			if (!walking) {
+				travel = faces.Along(Clip(travel, out));
+				resolved = faces.Along(Clip(resolved, out));
+				continue;
+			}
+			const Vector3 up = faces.Along(travel);
+			travel = walls.Along(travel);
+			resolved = walls.Along(resolved);
+			// Between two steep faces that meet in a gentle bed, the bed is walked.
+			if (!(travel.Magnitude() > MOVE_EPSILON) && gentle(up)) travel = up;
 		}
 
 		// The ground under the feet: snapped to while walking, never while
@@ -634,6 +752,18 @@ namespace engine::physics {
 				result.GroundNormal = stood;
 				result.GroundEntity = ground.Owner;
 				if (resolved.Y < 0.0f) resolved.Y = 0.0f;
+			} else if (const Rest rest = mover.RestAt(position, HOLD_REACH * skin, walkableY);
+					   rest.Touching) {
+				// Nothing to stand on, but steep faces under it. Where they leave no
+				// way down that is steep itself, as in a ditch, they hold the body:
+				// it can walk along and jump there, and is not stuck falling.
+				result.GroundNormal = rest.Normal;
+				if (gentle(rest.Down)) {
+					position = rest.Position;
+					result.Grounded = true;
+					result.GroundEntity = rest.Owner;
+					if (resolved.Y < 0.0f) resolved.Y = 0.0f;
+				}
 			}
 		}
 

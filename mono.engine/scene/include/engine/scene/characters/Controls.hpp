@@ -68,8 +68,9 @@ namespace engine::scene {
 		// velocity: how fast it goes is `WalkSpeed`.
 		core::Vector3 MoveDirection;
 
-		// The walkable ground's normal as of the last step, straight up while
-		// airborne. Read-only to scripts.
+		// The ground's normal as of the last step. While airborne it is the face
+		// too steep to stand on that the body slides down, or straight up when it
+		// touches none. Read-only to scripts.
 		core::Vector3 GroundNormal{0.0f, 1.0f, 0.0f};
 
 		// Knockback and impulses on the standing character, in metres per

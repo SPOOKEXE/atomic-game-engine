@@ -1,4 +1,5 @@
-// `physics::MoveCharacter`: an upright capsule swept through a world of boxes.
+// `physics::MoveCharacter`: an upright capsule swept through a world of boxes, and of
+// triangles where the ground is a mesh.
 //
 // Every case builds its own small world, indexes it, and moves a capsule the
 // size of the R6 root (radius 1, half segment 1.5) the way a motor would: a
@@ -6,11 +7,13 @@
 // next move's support. Walking a whole course of ledge, ramp and too-steep
 // face is `tests/e2e/CharacterCourse.cpp`.
 
+#include <engine/collision/TriangleMesh.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
 #include <engine/physics/MoveCharacter.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -24,7 +27,9 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <tuple>
+#include <vector>
 
 TEST_SUITE_ID("engine.physics.movecharacter")
 TEST_TIER("fast")
@@ -83,6 +88,37 @@ namespace {
 			return Box(Vector3{200.0f, 2.0f, 200.0f}, Vector3{0.0f, top - 1.0f, 0.0f});
 		}
 
+		// Ground as triangles, a metre a cell and 96 a side round the world's zero.
+		template <class Height> Entity Ground(const Height &height) {
+			constexpr int CELLS = 96;
+			std::vector<Vector3> points;
+			std::vector<uint32_t> indices;
+			for (int x = 0; x <= CELLS; ++x)
+				for (int z = 0; z <= CELLS; ++z) {
+					const float atX = float(x - CELLS / 2), atZ = float(z - CELLS / 2);
+					points.push_back({atX, height(atX, atZ), atZ});
+				}
+			const auto at = [](int x, int z) { return uint32_t(x * (CELLS + 1) + z); };
+			for (int x = 0; x < CELLS; ++x)
+				for (int z = 0; z < CELLS; ++z)
+					for (const uint32_t index :
+						 {at(x, z), at(x, z + 1), at(x + 1, z + 1), at(x, z), at(x + 1, z + 1), at(x + 1, z)})
+						indices.push_back(index);
+			const engine::core::Name name("movecharacter.ground");
+			engine::scene::CollisionShapes shapes;
+			shapes.SetMesh(name, engine::collision::BuildTriangleMesh(points, indices));
+			Rows.SetResource(std::move(shapes));
+			const Entity ground = Rows.Create();
+			Rows.Set(ground, engine::scene::Transform{});
+			Collider collider;
+			collider.Shape = ShapeKind::Mesh;
+			collider.Geometry = name;
+			collider.Extent = Vector3{CELLS / 2.0f, 200.0f, CELLS / 2.0f};
+			Rows.Set(ground, collider);
+			Rows.SetParent(ground, engine::scene::WorkspaceOf(Rows));
+			return ground;
+		}
+
 		void Index() {
 			engine::physics::SyncBroadphase(Rows);
 			engine::physics::BroadPhase(Rows);
@@ -111,6 +147,25 @@ namespace {
 			vertical = last.Velocity;
 		}
 		return last;
+	}
+
+	// Free of any motor: gravity and `push` add up in the velocity each move hands
+	// back, as they do for a body in the air.
+	CharacterMoveResult
+	Coast(World &world, CFrame &frame, const Vector3 &push, int ticks, CharacterMoveResult last = {}) {
+		for (int tick = 0; tick < ticks; ++tick) {
+			CharacterMoveParams params;
+			params.GroundEntity = last.GroundEntity;
+			Vector3 velocity = last.Velocity + push * TICK;
+			if (!last.Grounded) velocity.Y -= GRAVITY * TICK;
+			last = MoveCharacter(world.Rows, world.Body, world.Capsule, frame, velocity, TICK, params);
+			frame = last.Frame;
+		}
+		return last;
+	}
+
+	float Tan(float degrees) {
+		return std::tan(degrees * std::numbers::pi_v<float> / 180.0f);
 	}
 
 	float FeetOf(const CFrame &frame) {
@@ -490,4 +545,194 @@ TEST_CASE("bodies put down in one place walk apart and stay on the floor", "[phy
 		CHECK(FeetOf(last[index].Frame) == Approx(0.0f).margin(0.05f));
 		CHECK(Vector3{at.X, 0.0f, at.Z}.Magnitude() > 15.0f);
 	}
+}
+
+TEST_CASE("a body on a steep mesh slides down it and moves across it", "[physics][characters]") {
+	World world;
+	// 60 degrees down to a floor, with hollows across the way that a plane at a time
+	// does not get out of.
+	const float hollows = GENERATE(0.0f, 0.35f);
+	INFO("hollows " << hollows);
+	const auto height = [&](float x, float z) {
+		return x >= 0.0f ? 0.0f : -x * Tan(60.0f) + hollows * std::sin(x * 0.9f) * std::sin(z * 0.8f);
+	};
+	world.Ground(height);
+	world.Index();
+
+	// Let go from rest it falls the 26 m in about as long as a body with no friction
+	// does: 3.5 m/s2 of the 9.81 go into the slope.
+	CFrame frame = World::Standing(Vector3{-15.0f, height(-15.0f, 0.3f) + 1.1f, 0.3f});
+	const CharacterMoveResult landed = Coast(world, frame, Vector3{}, 200);
+	CHECK(landed.Grounded);
+	CHECK(frame.Position.X > 0.0f);
+	CHECK(FeetOf(frame) == Approx(0.0f).margin(0.02f));
+
+	// Pushed along the slope it goes along the slope. A triangle it touches must not
+	// hold it, nor hide the next one.
+	frame = World::Standing(Vector3{-15.0f, height(-15.0f, -40.0f) + 1.1f, -40.0f});
+	CharacterMoveResult last;
+	last.Velocity = Vector3{0.0f, 0.0f, 16.0f};
+	float furthest = -40.0f, still = 0.0f;
+	for (int tick = 0; tick < 200 && !last.Grounded; ++tick) {
+		last = Coast(world, frame, Vector3{}, 1, last);
+		still = frame.Position.Z > furthest ? 0.0f : still + 1.0f;
+		furthest = std::max(furthest, frame.Position.Z);
+		REQUIRE(still < 20.0f);
+		REQUIRE(FeetOf(frame) > height(frame.Position.X, frame.Position.Z) - 0.1f);
+	}
+	CHECK(last.Grounded);
+	CHECK(FeetOf(frame) == Approx(0.0f).margin(0.02f));
+}
+
+TEST_CASE("a push into a face too steep to climb never lifts a body", "[physics][characters]") {
+	const bool mesh = GENERATE(false, true);
+	INFO("mesh " << mesh);
+	World world;
+	if (mesh) {
+		world.Ground([](float x, float) { return x < 0.0f ? -x * Tan(60.0f) : 0.0f; });
+	} else {
+		world.Floor();
+		world.Box(
+			Vector3{120.0f, 2.0f, 60.0f},
+			CFrame::FromAxisAngle(Vector3{0.0f, 0.0f, 1.0f}, -std::numbers::pi_v<float> / 3.0f) *
+				CFrame(Vector3{0.0f, -1.0f, 0.0f})
+		);
+	}
+	world.Index();
+	// Runs up to the face, jumps at 7 m/s and goes on pushing at it. The jump alone is
+	// 2.5 m high, and the push adds nothing to that.
+	CFrame frame = World::Standing(Vector3{6.0f, 0.0f, 0.0f});
+	CharacterMoveResult last;
+	float highest = 0.0f;
+	for (int tick = 0; tick < 240; ++tick) {
+		CharacterMoveParams params;
+		params.GroundEntity = last.GroundEntity;
+		const float rise = tick == 15 ? 7.0f : last.Grounded ? 0.0f : last.Velocity.Y - GRAVITY * TICK;
+		last = MoveCharacter(
+			world.Rows, world.Body, world.Capsule, frame, Vector3{-16.0f, rise, 0.0f}, TICK, params
+		);
+		frame = last.Frame;
+		highest = std::max(highest, FeetOf(frame));
+	}
+	CHECK(highest > 2.0f);
+	CHECK(highest < 2.6f);
+	// Still pushed at the face, it has come down again and has not hung on.
+	CHECK(FeetOf(frame) < highest - 1.0f);
+}
+
+TEST_CASE("a jump up a slope one can walk lands on it again", "[physics][characters]") {
+	World world;
+	world.Ground([](float x, float) { return -x; });
+	world.Index();
+	CFrame frame = World::Standing(Vector3{30.0f, -29.0f, 0.2f});
+	const CharacterMoveResult stood = Walk(world, frame, Vector3{}, 60);
+	REQUIRE(stood.Grounded);
+
+	// Standing still it stays where it is, to the byte.
+	const CFrame before = frame;
+	CharacterMoveParams params;
+	params.GroundEntity = stood.GroundEntity;
+	for (int tick = 0; tick < 120; ++tick)
+		frame = MoveCharacter(world.Rows, world.Body, world.Capsule, frame, Vector3{}, TICK, params).Frame;
+	CHECK(std::memcmp(&before, &frame, sizeof(CFrame)) == 0);
+
+	CharacterMoveResult last = stood;
+	int air = 0;
+	for (int tick = 0; tick < 90; ++tick) {
+		const float rise = tick == 0 ? 7.0f : last.Grounded ? 0.0f : last.Velocity.Y - GRAVITY * TICK;
+		params.GroundEntity = last.GroundEntity;
+		last = MoveCharacter(
+			world.Rows, world.Body, world.Capsule, frame, Vector3{-16.0f, rise, 0.0f}, TICK, params
+		);
+		frame = last.Frame;
+		air += last.Grounded ? 0 : 1;
+	}
+	CHECK(last.Grounded);
+	CHECK(air < 60);
+}
+
+TEST_CASE("a ditch between steep faces is stood in, walked and jumped in", "[physics][characters]") {
+	const bool mesh = GENERATE(false, true);
+	// How the bed runs along the ditch, in degrees.
+	const float bed = GENERATE(0.0f, 20.0f);
+	INFO("mesh " << mesh << " bed " << bed);
+	World world;
+	if (mesh) {
+		world.Ground([&](float x, float z) { return std::abs(x) * Tan(65.0f) + z * Tan(bed); });
+	} else {
+		for (const float side : {-1.0f, 1.0f}) {
+			const float lean = side * 65.0f * std::numbers::pi_v<float> / 180.0f;
+			world.Box(
+				Vector3{120.0f, 2.0f, 160.0f},
+				CFrame::FromAxisAngle(Vector3{1.0f, 0.0f, 0.0f}, -bed * std::numbers::pi_v<float> / 180.0f) *
+					CFrame::FromAxisAngle(Vector3{0.0f, 0.0f, 1.0f}, lean) *
+					CFrame(Vector3{0.0f, -1.0f, 0.0f})
+			);
+		}
+	}
+	world.Index();
+	CFrame frame = World::Standing(Vector3{-2.0f, 2.0f * Tan(65.0f) + 1.5f, 0.0f});
+	const CharacterMoveResult held = Coast(world, frame, Vector3{}, 300);
+	REQUIRE(held.Grounded);
+	CHECK(held.GroundEntity != NULL_ENTITY);
+	CHECK(std::abs(frame.Position.X) < 0.1f);
+	CHECK(held.GroundNormal.Y == Approx(std::cos(bed * std::numbers::pi_v<float> / 180.0f)).margin(0.02f));
+
+	// It lies still there.
+	const Vector3 rest = frame.Position;
+	CharacterMoveParams params;
+	params.GroundEntity = held.GroundEntity;
+	CharacterMoveResult last = held;
+	for (int tick = 0; tick < 120; ++tick) {
+		last = MoveCharacter(world.Rows, world.Body, world.Capsule, frame, Vector3{}, TICK, params);
+		frame = last.Frame;
+		REQUIRE(last.Grounded);
+	}
+	CHECK((frame.Position - rest).Magnitude() < 0.01f);
+
+	// Up the bed and down it.
+	for (const float way : {1.0f, -1.0f}) {
+		const float from = frame.Position.Z;
+		for (int tick = 0; tick < 120; ++tick) {
+			params.GroundEntity = last.GroundEntity;
+			const float fall = last.Grounded ? 0.0f : last.Velocity.Y - GRAVITY * TICK;
+			last = MoveCharacter(
+				world.Rows, world.Body, world.Capsule, frame, Vector3{0.0f, fall, 6.0f * way}, TICK, params
+			);
+			frame = last.Frame;
+		}
+		INFO("way " << way << " from " << from << " to " << frame.Position.Z);
+		CHECK((frame.Position.Z - from) * way > 9.0f);
+		CHECK(last.Grounded);
+	}
+
+	// Not up the side, and a jump is as high as anywhere.
+	const float before = frame.Position.Y;
+	last = Walk(world, frame, Vector3{8.0f, 0.0f, 0.0f}, 60);
+	const float floor = frame.Position.Y;
+	CHECK(floor < before + 0.1f);
+	params.GroundEntity = last.GroundEntity;
+	last =
+		MoveCharacter(world.Rows, world.Body, world.Capsule, frame, Vector3{0.0f, 7.0f, 0.0f}, TICK, params);
+	frame = last.Frame;
+	CHECK_FALSE(last.Grounded);
+	float highest = floor;
+	for (int tick = 0; tick < 120; ++tick) {
+		last = Coast(world, frame, Vector3{}, 1, last);
+		highest = std::max(highest, frame.Position.Y);
+	}
+	INFO("floor " << floor << " highest " << highest);
+	CHECK(highest - floor > 2.2f);
+	CHECK(last.Grounded);
+}
+
+TEST_CASE("a walk over the crest of a mesh ridge keeps its pace", "[physics][characters]") {
+	World world;
+	world.Ground([](float x, float z) { return -std::abs(x) * 0.8f + 0.2f * std::sin(z * 1.3f + x); });
+	world.Index();
+	CFrame frame = World::Standing(Vector3{-20.0f, -15.0f, 0.4f});
+	REQUIRE(Walk(world, frame, Vector3{}, 60).Grounded);
+	(void)Walk(world, frame, Vector3{8.0f, 0.0f, 0.0f}, 300);
+	// 40 m of walk, nearly level over ground, less where it takes off from the crest.
+	CHECK(frame.Position.X > 10.0f);
 }

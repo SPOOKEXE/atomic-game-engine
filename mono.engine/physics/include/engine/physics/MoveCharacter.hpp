@@ -6,10 +6,12 @@
 // **Mechanism, never policy.** `MoveCharacter` is handed a velocity and a time
 // and answers where the capsule ends up: it slides along what it meets, steps
 // up a ledge no taller than `StepHeight`, stays on walkable ground within
-// `GroundSnapDistance` and reports what it touched. How fast a character wants
-// to go, whether it jumps and which state it is in are the bound Luau
-// controller's (`CharacterController.Motor` and `States`), which call this
-// through `ctx:Move`.
+// `GroundSnapDistance` and reports what it touched. Ground steeper than
+// `MaxSlopeAngle` is a wall going up and a slide coming down. Between steep faces
+// that leave no steep way down, as in a ditch, the capsule stands, so it can walk
+// along and jump instead of falling for good. How fast a character wants to go,
+// whether it jumps and which state it is in are the bound Luau controller's
+// (`CharacterController.Motor` and `States`), which call this through `ctx:Move`.
 //
 // **Pure.** It reads the store and writes nothing, so the authority, a client
 // predicting its own character against its replica's colliders and a test all
@@ -38,9 +40,9 @@ namespace engine::scene {
 namespace engine::physics {
 
 	// How many collision planes one move resolves before it stops. Three is a
-	// corner between two walls and a floor; a fourth only matters inside a
-	// wedge sharper than a character can stand in.
-	inline constexpr size_t MAXIMUM_CHARACTER_SLIDES = 3;
+	// corner between two walls and a floor. A slide down ground made of small
+	// triangles meets a few more.
+	inline constexpr size_t MAXIMUM_CHARACTER_SLIDES = 5;
 
 	// How many hits one move reports. Further hits are still resolved, only not
 	// listed.
@@ -109,7 +111,8 @@ namespace engine::physics {
 		// The support's velocity at the contact that carried the capsule.
 		core::Vector3 SupportVelocity;
 
-		// Walkable ground under the feet at the end of the move.
+		// The ground under the feet at the end of the move. In the air it is the
+		// steep face the capsule slides down, or straight up when it touches none.
 		core::Vector3 GroundNormal{0.0f, 1.0f, 0.0f};
 
 		// The ground's entity, or null when airborne.
@@ -125,7 +128,8 @@ namespace engine::physics {
 		// How many slide iterations the move used.
 		uint32_t Slides = 0;
 
-		// Whether walkable ground is under the feet.
+		// Whether walkable ground is under the feet, or steep faces that hold the
+		// capsule between them.
 		bool Grounded = false;
 
 		// Whether the move climbed a ledge.

@@ -1460,10 +1460,29 @@ namespace engine::physics {
 					const core::math::Triangle corners = mesh.Mesh->TriangleAt(index);
 					const core::Vector3 plane =
 						mesh.Frame.VectorToWorldSpace((corners.B - corners.A).Cross(corners.C - corners.A));
-					if (plane.MagnitudeSquared() > CONVEX_EPSILON) {
-						const core::Vector3 outward = plane.Unit();
-						hit.Normal = outward.Dot(motion) > 0.0f ? outward * -1.0f : outward;
+					if (!(plane.MagnitudeSquared() > CONVEX_EPSILON)) return hit;
+					const core::Vector3 outward = plane.Unit();
+					hit.Normal = outward.Dot(motion) > 0.0f ? outward * -1.0f : outward;
+
+					// The flip calls every motion one into the triangle, also one that
+					// leaves it or meets its edge from the front. Where that is in doubt
+					// the core of a round shape, still a radius away, says which way the
+					// triangle is.
+					const float length = motion.Magnitude();
+					const float along = SWEEP_TANGENT * length;
+					ShapeInstance met = moving;
+					met.Frame.Position = met.Frame.Position + motion * hit.Fraction;
+					const core::Vector3 centre = met.Frame.Position - mesh.Frame.PointToWorldSpace(corners.A);
+					const bool behind = hit.Normal.Dot(centre) < 0.0f;
+					const bool resting = hit.Fraction * length <= SWEEP_RESTING;
+					if (!behind && !resting) return hit;
+					core::Vector3 toward;
+					(void)SweptGap(met, placed, 2.0f * SWEEP_RESTING, toward);
+					if (toward != core::Vector3::Zero) {
+						if (toward.Dot(motion) <= along) return ConvexSweep{};
+						if (toward.Dot(hit.Normal) > 0.0f) hit.Normal = toward * -1.0f;
 					}
+					if (resting && hit.Normal.Dot(motion) >= -along) return ConvexSweep{};
 					return hit;
 				}
 			);

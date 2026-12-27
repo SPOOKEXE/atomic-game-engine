@@ -322,7 +322,8 @@ the slide count and whether the move stepped.
 2. Add the support's carry: `v_linear + w x r` of the ground entity at the
    feet, and its yaw. A support that is gone carries nothing.
 3. Sweep along the displacement and stop a skin (a tenth of the radius) short
-   of the first solid hit, measured along the motion. Normals are measured
+   of the first solid hit, measured along the motion, and at least 5 mm off its
+   face. Normals are measured
    again from the capsule's core segment, which stays a radius inside.
 4. A steep face met while grounded and not rising, or any contact that stops
    the capsule dead (a rounded base on a ledge's edge): try up by
@@ -331,13 +332,22 @@ the slide count and whether the move stepped.
    than `StepHeight` above the old feet; a probe dropped just inside a
    ledge's edge reads the face the rounded base rests on. Otherwise slide
    along a steep face level.
-5. Slide: project the remainder onto the hit plane and repeat, at most three
-   slides. Walking up a walkable slope keeps its pace; walkable ground only
-   removes a fall from the velocity.
+5. Slide: take the part out of the remainder that drives into any steep face
+   met so far and repeat, at most five slides. In the air the level push into
+   a steep face goes first, so a face too steep to climb never lifts the body.
+   Walking up a walkable slope keeps its pace; walkable ground only removes a
+   fall from the velocity.
 6. Not rising: sweep the base sphere down a skin plus `GroundSnapDistance`
    (a skin when the move started airborne) and settle 5 mm above walkable
    ground, measuring the last gap exactly so a resting capsule does not move.
    Rising never snaps, so a jump leaves the ground.
+7. No walkable ground: drop the capsule three skins along the steep faces under
+   it. `GroundNormal` is the face it slides down. When the way down that is left
+   is no steeper than `MaxSlopeAngle`, or there is none, as in a ditch, the
+   faces hold the body and it is `Grounded`, so it can walk along and jump.
+
+In the air `Motor` lets the body speed up down that face, steers it across, and
+drops the part of the walk that goes up it.
 
 Several `ctx:Move` calls in one `Step` chain from the previous result; only the
 first rides the support. The commit after `Step` writes `Transform`, `Motion`,

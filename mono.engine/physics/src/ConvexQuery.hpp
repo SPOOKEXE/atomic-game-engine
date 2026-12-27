@@ -192,6 +192,15 @@ namespace engine::physics {
 	// surface is a contact the narrow phase certainly reports.
 	inline constexpr float SWEEP_SKIN = 0.00025f;
 
+	// A surface met within this much of a motion's start, in metres, is one the
+	// mover already rests against.
+	inline constexpr float SWEEP_RESTING = 0.005f;
+
+	// How steeply a motion must drive into a surface it rests against to be stopped
+	// by it, as the sine of the angle. Below this it runs along the surface, so a
+	// normal's rounding error cannot snag a level walk.
+	inline constexpr float SWEEP_TANGENT = 1e-3f;
+
 	// When a moving convex shape first meets a fixed one.
 	//
 	// @since v0.17
@@ -249,6 +258,10 @@ namespace engine::physics {
 	// **A shape that already overlaps reports a hit at zero**, which is the
 	// answer that keeps a caller from stepping it further into whatever it is
 	// already inside.
+	//
+	// **A mesh is asked one triangle at a time**, and a triangle the shape rests
+	// against counts only when the motion drives into it. Otherwise it would hide
+	// the triangle beside it that does block, or hold a shape that wants to leave.
 	//
 	// @param moving The shape at the start of its motion.
 	// @param motion How far and which way it travels, in metres.

@@ -956,7 +956,7 @@ namespace engine::scene::part_detail {
 		{"MaxSlopeAngle", "Steepest ground stood on, in degrees from level."},
 		{"GroundSnapDistance", "How far below the feet ground is still stood on, in metres."},
 		{"GroundNormal",
-		 "Normal of the ground stood on at the last step, read-only; straight up in the air."},
+		 "Normal of the ground stood on or slid down at the last step, read-only; straight up in the air."},
 		{"ExternalVelocity", "Knockback in metres per second, decaying each step, read-only."},
 		{"Health", "Life left, 0 to MaxHealth; 0 is dead."},
 		{"MaxHealth", "Most life the humanoid can have; lowering it lowers Health too."},
