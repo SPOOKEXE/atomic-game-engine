@@ -207,11 +207,23 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	systems.Tick(store, TICK);
 	draw(above, "a tick on");
 	CHECK(dispatches == resting + 1);
+	// The clock of a replica steps back when word of its server is late. What the waves left
+	// stays, and goes on once the clock is past where it was.
+	const auto drawAt = [&](float alpha) {
+		store.SetFrame(0.0f, alpha);
+		draw(above, "a clock that steps back");
+		return dispatches - resting;
+	};
+	CHECK(drawAt(0.9f) == 1);
+	CHECK(drawAt(0.2f) == 0);
+	CHECK(drawAt(0.5f) == 0);
+	CHECK(drawAt(1.0f) == 1);
+	store.SetFrame(0.0f, 0.0f);
 
 	// Only where waves reach is worked on: every piece is listed once, theirs first.
 	std::vector<uint32_t> pieces;
 	constexpr uint32_t ACROSS = 440, ALONG = 360;
-	const size_t reached = ShorePiecesOf(std::array{shore.Map.get()}, ACROSS, ALONG, pieces);
+	const size_t reached = ShorePiecesOf(shore, ACROSS, ALONG, pieces);
 	const auto placeOf = [&](float x, float z) {
 		const auto column = static_cast<uint32_t>((x + 55.0f) * 4.0f) / SHORE_PIECE;
 		const auto row = static_cast<uint32_t>((z + 45.0f) * 4.0f) / SHORE_PIECE;
@@ -281,6 +293,50 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	// draws those. Then they are gone, before the next wave comes.
 	CHECK(strung > beach.size() / 2);
 	CHECK(bared < 0.9 * bare);
+
+	// A box that goes along with a viewer moves over the beach. What the waves left moves in the
+	// images and is not begun anew, and the picture runs on as from any tick to the next.
+	store.GetMutable<scene::WaterBody>(sea)->ShoreFollowsViewer = true;
+	const auto settles = [&] {
+		for (int tick = 0; tick < 1800; tick++) {
+			systems.Tick(store, TICK);
+			shore = water::ShoreOf(store, sea);
+			if (tick > 2 && shore.Map != nullptr && shore.Share == 1.0f) return true;
+		}
+		return false;
+	};
+	systems.Tick(store, TICK);
+	water::SetShoreOnlookers(store, std::array{Vector3{WATERLINE, 3.0f, 0.0f}});
+	REQUIRE(settles());
+	for (int frame = 0; frame < 120; frame++) {
+		systems.Tick(store, TICK);
+		last = draw(above, "followed");
+	}
+	const water::ShoreView stood = shore;
+	water::SetShoreOnlookers(store, std::array{Vector3{WATERLINE, 3.0f, 14.0f}});
+	double usual = 0.0, most = 0.0;
+	uint32_t busiest = 0;
+	int since = 0;
+	for (int frame = 0; frame < 1800 && since < 30; frame++) {
+		systems.Tick(store, TICK);
+		shore = water::ShoreOf(store, sea);
+		const test::CapturedImage next = draw(above, "followed");
+		const double change = Apart(last, next, strip(2.0f, 14.0f));
+		since += shore.Map != stood.Map ? 1 : 0;
+		(since > 0 ? most : usual) = std::max(since > 0 ? most : usual, change);
+		if (since > 0) busiest = std::max(busiest, dispatches);
+		last = next;
+	}
+	INFO(
+		"most the picture changed in a tick: " << usual << " before the box moved, " << most
+											   << " after; dispatches " << busiest
+	);
+	REQUIRE(since == 30);
+	CHECK(shore.Last == stood.Map);
+	CHECK(shore.LastShift.Z < 0.0f);
+	CHECK(most < 1.5 * usual + 0.2);
+	// One to move them, two to clear what no wave reaches and one to go on.
+	CHECK(busiest <= resting + 4);
 
 	// Past the box the sea is the one there was, to the byte.
 	const core::CFrame outward = core::CFrame::LookAt({-70.0f, 6.0f, 0.0f}, {-200.0f, -8.0f, 0.0f});

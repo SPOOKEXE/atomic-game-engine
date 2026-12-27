@@ -6,19 +6,23 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Tasks.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/testing/Suite.hpp>
 #include <engine/water/ShoreMap.hpp>
+#include <engine/water/ShoreSurface.hpp>
 #include <engine/water/Shores.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/water/Waves.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -76,6 +80,17 @@ namespace {
 		REQUIRE(found != field.Bodies.end());
 		return *found;
 	}
+
+	// Bakes in the ticks and not beside them, for a shore that takes its map when it is there:
+	// these ticks take no time, and a worker would be a hundred of them late.
+	struct BakesInTicks {
+		BakesInTicks() {
+			parallel::SetForceSerialCompute(true);
+		}
+		~BakesInTicks() {
+			parallel::SetForceSerialCompute(false);
+		}
+	};
 
 	// Metres the ground stands over the still water at a place in the world.
 	float GroundAt(const water::ShoreView &shore, float x, float z) {
@@ -426,4 +441,131 @@ TEST_CASE("a shore made of junk is bounded or refused", "[water][shore]") {
 		WaterWorld refused;
 		CHECK_FALSE(refused.Store.Load(reader));
 	}
+}
+
+TEST_CASE("a shore that follows a viewer is there wherever they go, without a jump", "[water][shore]") {
+	const BakesInTicks serial;
+	WaterWorld world;
+	// A shelf a metre and a half deep before a bank, two kilometres long each. Behind it the
+	// land goes on and has no more beach.
+	Block(world, {0.0f, -4.75f, -20.0f}, {2000.0f, 6.5f, 40.0f});
+	Block(world, {0.0f, -1.0f, 150.0f}, {2000.0f, 10.0f, 300.0f});
+	const ecs::Entity body = Ocean(world);
+	auto *settings = world.Store.GetMutable<scene::WaterBody>(body);
+	settings->ShoreFollowsViewer = true;
+	settings->Size.X = 192.0f;
+	const auto look = [&](float x, float z) {
+		water::SetShoreOnlookers(world.Store, std::array{core::Vector3{x, 2.0f, z}});
+	};
+	// The world has its shore from the first tick on, and can be told who looks from then.
+	world.Run(TICK);
+	look(200.0f, -10.0f);
+	REQUIRE(Settle(world, body, 10.0f));
+	water::ShoreView shore = water::ShoreOf(world.Store, body);
+	const auto middleOf = [](const water::ShoreView &view) {
+		return view.Corner.X + 0.5f * static_cast<float>(view.Map->CellsX) * view.Map->CellMetres;
+	};
+	CHECK(std::fabs(middleOf(shore) - 200.0f) <= 16.0f);
+	CHECK(GroundAt(shore, 200.0f, -10.0f) == Approx(-1.5f).margin(0.02f));
+	CHECK(GroundAt(shore, 200.0f, 10.0f) == Approx(4.0f).margin(0.02f));
+	// It is this machine's own.
+	CHECK(TilesOf(world.Store, body) == 0);
+	CHECK_FALSE(world.Store.Has<scene::WaterShore>(body));
+	CHECK(world.Store.Get<scene::Transform>(body)->Frame.Position == core::Vector3{});
+
+	// Somebody walks along the beach. The waves stand still for this, so that all that moves is
+	// the box: nowhere round them may the water jump, and they are never out of the box.
+	int maps = 0;
+	float most = 0.0f;
+	std::vector<float> before;
+	for (int tick = 0; tick < 60 * 40; tick++) {
+		const float x = 200.0f + 4.0f * TICK * static_cast<float>(tick);
+		look(x, -10.0f);
+		world.Run(TICK);
+		const water::ShoreView now = water::ShoreOf(world.Store, body);
+		maps += now.Map != shore.Map ? 1 : 0;
+		shore = now;
+		REQUIRE(water::OverShore(now, x, -10.0f));
+		const water::CompiledWater sea = Compiled(world, body, 50.0);
+		std::vector<float> heights;
+		for (float place = 140.0f; place < 420.0f; place += 10.0f) {
+			const auto sample = sea.At({place, 0.0f, -6.0f});
+			heights.push_back(sample ? sample->Height : -10.0f);
+		}
+		for (size_t index = 0; index < before.size(); index++)
+			most = std::max(most, std::fabs(heights[index] - before[index]));
+		before = std::move(heights);
+	}
+	INFO("maps on the way: " << maps << ", the most the water moved in a tick: " << most << " m");
+	CHECK(maps >= 4);
+	CHECK(maps <= 11);
+	CHECK(most < 0.05f);
+
+	// The zero of the world moves: the same map at the same place in the world.
+	REQUIRE(Settle(world, body, 20.0f));
+	shore = water::ShoreOf(world.Store, body);
+	const auto held = Compiled(world, body, 50.0).At({360.0f, 0.0f, -6.0f});
+	REQUIRE(held.has_value());
+	const world::WorldPoint there = world::WorldPointOf(world.Store, {360.0f, 0.0f, -6.0f});
+	const world::WorldPoint cornerWas = world::WorldPointOf(world.Store, shore.Corner);
+	REQUIRE(world::ShiftWorldOrigin(world.Store, {1, 0, 0}));
+	const core::Vector3 local = world::LocalPositionOf(world.Store, there);
+	REQUIRE(std::fabs(local.X - 360.0f) > 1.0f);
+	look(local.X, local.Z);
+	world.Run(TICK);
+	const water::ShoreView moved = water::ShoreOf(world.Store, body);
+	CHECK(moved.Map == shore.Map);
+	CHECK(world::WorldPointOf(world.Store, moved.Corner).X == Approx(cornerWas.X));
+	const auto same = Compiled(world, body, 50.0).At(local);
+	REQUIRE(same.has_value());
+	CHECK(same->Height == Approx(held->Height).margin(0.01f));
+
+	// Inland there is no beach to bake, and the last one stays where it is.
+	look(local.X, local.Z + 180.0f);
+	world.Run(4.0f);
+	CHECK(water::ShoreOf(world.Store, body).Map == shore.Map);
+
+	// Far off at once: another shore within seconds.
+	look(local.X - 900.0f, local.Z);
+	REQUIRE_FALSE(water::OverShore(water::ShoreOf(world.Store, body), local.X - 900.0f, local.Z));
+	world.Run(3.0f);
+	shore = water::ShoreOf(world.Store, body);
+	CHECK(water::OverShore(shore, local.X - 900.0f, local.Z));
+	REQUIRE(Settle(world, body, 10.0f));
+	CHECK(
+		GroundAt(water::ShoreOf(world.Store, body), local.X - 900.0f, local.Z) == Approx(-1.5f).margin(0.02f)
+	);
+
+	// Without anybody who looks from outside it goes along with the players, and a saved one
+	// goes on where it was.
+	water::SetShoreOnlookers(world.Store, {});
+	world.Run(1.0f);
+	core::ByteWriter writer;
+	world.Store.Save(writer);
+	WaterWorld loaded;
+	core::ByteReader reader(writer.Bytes());
+	REQUIRE(loaded.Store.Load(reader));
+	world.Run(TICK);
+	loaded.Run(TICK);
+	const water::ShoreView a = water::ShoreOf(world.Store, body), b = water::ShoreOf(loaded.Store, body);
+	REQUIRE(b.Map != nullptr);
+	CHECK(a.Map->Signature() == b.Map->Signature());
+	CHECK(a.Corner == b.Corner);
+}
+
+TEST_CASE("a replica follows its own viewer and looks at the ground itself", "[water][shore]") {
+	const BakesInTicks serial;
+	WaterWorld client;
+	Block(client, {500.0f, -4.75f, 0.0f}, {200.0f, 6.5f, 200.0f});
+	const ecs::Entity body = Ocean(client);
+	client.Store.GetMutable<scene::WaterBody>(body)->ShoreFollowsViewer = true;
+	const ecs::Entity camera =
+		client.Store.CreateInstance(ecs::Classes::Find(core::Name("Camera")), "Camera");
+	client.Store.Set(camera, scene::Transform{core::CFrame{{500.0f, 3.0f, 0.0f}}});
+	client.Store.SetResource(scene::ActiveCamera{camera});
+	client.Store.SetAdoptOnly(true);
+	REQUIRE(Settle(client, body, 10.0f));
+	const water::ShoreView shore = water::ShoreOf(client.Store, body);
+	CHECK(water::OverShore(shore, 500.0f, 0.0f));
+	CHECK(GroundAt(shore, 500.0f, 0.0f) == Approx(-1.5f).margin(0.02f));
 }

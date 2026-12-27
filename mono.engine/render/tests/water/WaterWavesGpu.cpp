@@ -60,7 +60,7 @@ struct Probe { vec4 Offset; vec4 Normal; vec4 Velocity; };
 layout(set = 0, binding = 0) uniform sampler2DArray shoreNow;
 layout(set = 0, binding = 1) uniform sampler2DArray shoreLast;
 layout(std430, set = 1, binding = 0) writeonly buffer Results { Probe Values[]; } results;
-layout(set = 2, binding = 0) uniform Inputs { Row Waves[16]; vec4 Setup; vec4 Box; vec4 Maps; } inputs;
+layout(set = 2, binding = 0) uniform Inputs { Row Waves[16]; vec4 Setup; vec4 Box; vec4 Maps; vec4 Last; } inputs;
 #define WATER_WAVE(index) WaterWave(inputs.Waves[index].Shape, inputs.Waves[index].Motion)
 #define WATER_SHORE_NOW shoreNow
 #define WATER_SHORE_LAST shoreLast
@@ -83,7 +83,7 @@ void main() {
 	vec2 rest = vec2(float(index % 64u), float(index / 64u)) * 16.25 - 511.875;
 	if (inputs.Maps.z > 0.0) {
 		WaterShore shore = WaterShore(inputs.Box.xy, ivec2(inputs.Maps.xy), inputs.Box.z, inputs.Setup.w,
-			ivec2(inputs.Maps.zw), inputs.Box.w);
+			ivec2(inputs.Maps.zw), inputs.Box.w, inputs.Last.xy);
 		rest *= 0.125;
 		WaterShoreSurface over = WaterShoreWaves(shore, rest, int(inputs.Setup.x), vec4(0.0), 0.0);
 		if (!WaterOverShore(shore, rest)) over.Film = -1e9;
@@ -343,15 +343,18 @@ TEST_CASE("the shader's waves are the ones bodies float on", "[render][gpu][wate
 		const Coast *Now;
 		std::shared_ptr<const water::ShoreMap> Last;
 		float Share;
+		core::Vector3 LastShift{};
 	};
 	for (const Change &change : {
 			 Change{"swell", &swell, nullptr, 1.0f},
 			 Change{"wind", &wind, nullptr, 1.0f},
 			 Change{"open sea to wind", &wind, nullptr, 0.3f},
 			 Change{"wind to swell", &swell, wind.Map, 0.6f},
+			 // As of a box that moved along: each map has a strip of its own on two sides.
+			 Change{"from another place", &wind, swell.Map, 0.45f, {16.0f, 0.0f, -8.0f}},
 		 }) {
 		INFO(change.Name);
-		const water::ShoreView view{corner, change.Now->Map, change.Last, change.Share};
+		const water::ShoreView view{corner, change.Now->Map, change.Last, change.Share, change.LastShift};
 		water::WaterField field;
 		field.Bodies.emplace_back().Shore = view;
 		// Until its images are all there a map is not drawn with.

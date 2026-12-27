@@ -620,7 +620,7 @@ state until v0.19.
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
 | `water.Regions` | 24 | 8 | yes | . | . | . | yes | Resource: the grid of every Simulated WaterBody: ground, depth and motion. Saved by the authority, never sent; a replica reads scene.WaterTile rows into its own. |
-| `water.Shores` | 24 | 8 | yes | . | . | . | yes | Resource: the ground and the wave map of every Ocean with ShoreWaves. Saved by the authority without the maps, never sent; a replica makes its own from scene.WaterTile rows. |
+| `water.Shores` | 48 | 8 | yes | . | . | . | yes | Resource: the ground and the wave map of every Ocean with ShoreWaves. Saved by the authority without the maps, never sent; a replica makes its own from scene.WaterTile rows. |
 | `water.State` | 168 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, the water it asked and the channels of its rivers. Derived on each machine; never saved or sent. |
 
 ## `weather`

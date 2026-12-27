@@ -59,7 +59,22 @@ struct WaterShoreRow {
 	vec4 Box;
 	// xy cells, z headings of the map and w of the one before it. None is the open sea.
 	vec4 Maps;
+	// xy metres from that corner to the one of the map before it.
+	vec4 Last;
 };
+
+// How deep in the box of the shore `place` is: metres from its nearest side over 0 and out
+// of it under that. x for the map, y for the one before it where that still counts.
+vec2 WaterShoreInside(WaterShoreRow row, vec2 place) {
+	if (row.Maps.z <= 0.0) return vec2(-1.0);
+	vec2 size = row.Maps.xy * row.Box.z, over = place - row.Box.xy;
+	vec2 sides = min(over, size - over);
+	float now = min(sides.x, sides.y);
+	if (row.Box.w >= 1.0 || row.Maps.w <= 0.0) return vec2(now, -1.0);
+	over -= row.Last.xy;
+	sides = min(over, size - over);
+	return vec2(now, min(sides.x, sides.y));
+}
 
 struct WaterBodyRow {
 	// xyz the middle of the surface at rest, w metres to the bed.
@@ -68,7 +83,8 @@ struct WaterBodyRow {
 	vec4 Axes;
 	// xy half its size, z the shore fade, w the kind.
 	vec4 Extent;
-	// Grid: xy its middle in the body's axes, z cells a side, w unused.
+	// Grid: xy its middle in the body's axes, z cells a side. w how crowded its crests are
+	// where they start to be white, `WhiteCrestsFrom`.
 	vec4 Grid;
 	// How the grid stretches: x metres for each unit, y the exponent, for X;
 	// zw the same for Z.

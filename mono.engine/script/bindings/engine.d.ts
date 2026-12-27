@@ -4278,6 +4278,7 @@ declare interface WaterBody extends PVInstance {
 	Shape: Enum.WaterShape;
 	ShoreFade: number;
 	ShoreFoamDepth: number;
+	ShoreFollowsViewer: boolean;
 	ShoreWaves: boolean;
 	Size: Vector3;
 	Soak: number;

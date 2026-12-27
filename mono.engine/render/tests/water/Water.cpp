@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -288,6 +289,140 @@ TEST_CASE("a river knows the water its ends run into", "[render][water]") {
 	for (const RiverRun &run : RunsInView(set, both, view, above.Position, false))
 		if (order.empty() || order.back() != run.Stretch) order.push_back(run.Stretch);
 	CHECK(order == std::vector<uint32_t>{1, 0});
+}
+
+TEST_CASE("as much of a sea is white as its wind would have", "[render][water]") {
+	const auto whiteOf = [](const scene::WaterWaves &settings, float wind) {
+		water::WaveConditions conditions;
+		conditions.Depth = 200.0f;
+		const water::WaveSet set = water::MakeWaves(settings, conditions);
+		const float from = WhiteCrestsFrom(set, wind);
+		constexpr int SIDE = 300;
+		int white = 0;
+		for (int at = 0; at < SIDE * SIDE; at++) {
+			const float x = static_cast<float>(at % SIDE) * 2.3f, z = static_cast<float>(at / SIDE) * 2.3f;
+			white += water::EvaluateWaves(set, x, z, 1.0f, 0.0f).Crowding > from ? 1 : 0;
+		}
+		return static_cast<double>(white) / (SIDE * SIDE);
+	};
+	scene::WaterWaves settings;
+	settings.Model = scene::WaterWaveModel::WindSea;
+	settings.Fetch = 100.0f;
+	settings.Length = 60.0f;
+	settings.Count = 16;
+	double before = 0.0;
+	for (const float wind : {7.0f, 10.0f, 14.0f, 20.0f}) {
+		settings.WindSpeed = wind;
+		const double white = whiteOf(settings, wind), wanted = 3.84e-6 * std::pow(wind, 3.41);
+		INFO("wind of " << wind << " m/s: white " << white << ", at sea " << wanted);
+		CHECK(white > before);
+		CHECK(white > 0.2 * wanted);
+		CHECK(white < 2.5 * wanted);
+		before = white;
+	}
+	// An authored swell has the crests of the wind that would raise it, and a long low one none.
+	settings = {};
+	settings.Height = 2.0f;
+	settings.Length = 40.0f;
+	CHECK(whiteOf(settings, 0.0f) > 0.002);
+	settings.Height = 0.5f;
+	settings.Length = 120.0f;
+	CHECK(whiteOf(settings, 0.0f) == 0.0);
+	CHECK(WhiteCrestsFrom({}, 20.0f) == NO_WHITE_CRESTS);
+}
+
+TEST_CASE("the crests of a sea in a strong wind are white", "[render][gpu][water][.]") {
+	Scene scene;
+	scene.Rows[0].Frame.Position = {0, -60, 0};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 9, 0}, {0, 0, -40});
+	const ecs::Entity sea = scene.Add(scene::WaterShape::Ocean, {1, 50, 1});
+	auto *waves = scene.Store.GetMutable<scene::WaterWaves>(sea);
+	waves->Model = scene::WaterWaveModel::WindSea;
+	waves->Fetch = 100.0f;
+	waves->Length = 60.0f;
+	waves->Count = 16;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(sea);
+	const auto foamOf = [&](float wind) {
+		waves->WindSpeed = wind;
+		double foam = 0.0;
+		for (int moment = 0; moment < 4; moment++) {
+			for (int tick = 0; tick < 45; tick++)
+				scene.Store.AdvanceTick(1.0f / 30.0f);
+			scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+			look->Foam = 1.0f;
+			const test::CapturedImage white = scene.Draw("white");
+			look->Foam = 0.0f;
+			foam += Apart(white, scene.Draw("clear"));
+		}
+		return foam;
+	};
+	const double light = foamOf(3.0f), strong = foamOf(16.0f);
+	CAPTURE(light, strong);
+	CHECK(light < 0.02);
+	CHECK(strong > 0.5);
+}
+
+TEST_CASE("waves leave no pools on a beach and bare no sand under the sea", "[render][gpu][water][.]") {
+	Scene scene;
+	// Sand that climbs a metre in 25 toward -Z and leaves the still water at Z -10, from above.
+	const float climb = 0.04f;
+	scene.Rows[0].Frame = core::CFrame{Vector3{0, 0, -10}} * core::CFrame::Angles(std::atan(climb), 0, 0);
+	scene.Rows[0].Frame.Position = scene.Rows[0].Frame.Position - scene.Rows[0].Frame.UpVector() * 0.5f;
+	scene.Rows[0].Tint = {.5f, .4f, .3f};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	constexpr float HIGH = 24.0f;
+	scene.Seen.CameraFrame = core::CFrame::LookAt({0, HIGH, -10}, {0, 0, -10}, {0, 0, -1});
+	const ecs::Entity sea = scene.Add(scene::WaterShape::Ocean, {1, 50, 1});
+	auto *waves = scene.Store.GetMutable<scene::WaterWaves>(sea);
+	waves->Height = 0.6f;
+	waves->Length = 12.0f;
+	// Green and thick, so that a hand of it shows on sand.
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(sea);
+	look->Colour = {0.05f, 0.9f, 0.1f};
+	look->Turbidity = 0.99f;
+	look->ShoreFoamDepth = 0.0f;
+	look->Foam = 0.0f;
+	look->WetShore = 0.0f;
+	const auto draw = [&](const char *name) {
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		return scene.Draw(name);
+	};
+	scene.Store.GetMutable<scene::WaterBody>(sea)->Enabled = false;
+	const test::CapturedImage sand = draw("sand");
+	scene.Store.GetMutable<scene::WaterBody>(sea)->Enabled = true;
+	// The rows of the picture that show ground so many metres over the still water.
+	const auto rowOf = [&](float over) {
+		const float along = over / climb;
+		return static_cast<uint32_t>((0.5f - 0.5f * along / (HIGH * std::tan(0.5f))) * HEIGHT);
+	};
+	// Still water laps by an eighth of one and a half times 0.6 m.
+	const uint32_t high = rowOf(0.34f), low = rowOf(0.14f), wetLow = rowOf(-0.18f), wetHigh = rowOf(-0.38f);
+	size_t pools = 0, bared = 0, looked = 0;
+	for (int moment = 0; moment < 12; moment++) {
+		for (int tick = 0; tick < 13; tick++)
+			scene.Store.AdvanceTick(1.0f / 30.0f);
+		const test::CapturedImage image = draw("beach");
+		const auto isWater = [&](uint32_t x, uint32_t y) {
+			const std::byte *now = image.Bytes.data() + y * image.RowStrideBytes + x * 4;
+			const std::byte *dry = sand.Bytes.data() + y * sand.RowStrideBytes + x * 4;
+			// Greener than the sand is.
+			return (std::to_integer<int>(now[1]) - std::to_integer<int>(now[0])) -
+					   (std::to_integer<int>(dry[1]) - std::to_integer<int>(dry[0])) >
+				   12;
+		};
+		for (uint32_t x = 0; x < image.Width; x++) {
+			for (uint32_t y = high; y < low; y++, looked++)
+				pools += isWater(x, y) ? 1 : 0;
+			for (uint32_t y = wetLow; y < wetHigh; y++)
+				bared += isWater(x, y) ? 0 : 1;
+		}
+	}
+	CAPTURE(high, low, wetLow, wetHigh, pools, bared, looked);
+	REQUIRE(looked > 1000);
+	CHECK(pools == 0);
+	// The sun glitters white on a pixel here and there.
+	CHECK(bared * 1000 < looked);
 }
 
 TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {

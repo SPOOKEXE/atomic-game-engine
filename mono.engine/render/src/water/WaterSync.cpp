@@ -651,7 +651,7 @@ namespace engine::render {
 			return glm::vec2{reach / std::expm1(high), high};
 		};
 		const glm::vec2 x = stretch(reachOf(0)), z = stretch(reachOf(1));
-		row.Grid = {centre.x, centre.y, side, 0.0f};
+		row.Grid = {centre.x, centre.y, side, row.Grid.w};
 		row.Stretch = {x.x, x.y, z.x, z.y};
 		if (kind == WaterKind::Ocean) row.Extent.x = row.Extent.y = OCEAN_END_METRES;
 		return grid;
@@ -668,6 +668,33 @@ namespace engine::render {
 		if (lowX > highX || lowZ > highZ) return false;
 		return graph::Frustum::FromViewProjection(viewProjection)
 			.Intersects(core::AABB{{lowX, bounds.Minimum.Y, lowZ}, {highX, bounds.Maximum.Y, highZ}});
+	}
+
+	float WhiteCrestsFrom(const water::WaveSet &waves, float windSpeed) {
+		float steep = 0.0f, energy = 0.0f;
+		for (int32_t index = 0; index < waves.Count; index++) {
+			const water::Wave &wave = waves.Waves[static_cast<size_t>(index)];
+			const float squeeze = wave.Amplitude * wave.WaveNumber * wave.Sharpness;
+			steep += 0.5f * squeeze * squeeze;
+			energy += 0.5f * wave.Amplitude * wave.Amplitude;
+		}
+		if (!(steep > 0.0f)) return NO_WHITE_CRESTS;
+		if (!(windSpeed > 0.0f)) {
+			// The wind that raises a sea as high, from the full growth in `Shores.cpp`, and less
+			// of it for one longer than such a sea is, which rolls on unbroken.
+			constexpr float GROWN = 0.24f / 9.81f, GROWN_STEEPNESS = 0.025f;
+			const float height = 4.0f * std::sqrt(energy);
+			const float steepness = height * waves.Waves[0].WaveNumber / (2.0f * std::numbers::pi_v<float>);
+			windSpeed = std::sqrt(height / GROWN) * std::min(steepness / GROWN_STEEPNESS, 1.3f);
+		}
+		// Monahan and O'Muircheartaigh 1980: the share of the sea that is white in such a wind.
+		const float share = std::min(3.84e-6f * std::pow(windSpeed, 3.41f), 0.25f);
+		if (!(share > 1.0e-6f)) return NO_WHITE_CRESTS;
+		// So many deviations up lies that share of a normal spread, after Hastings.
+		const float tail = std::sqrt(-2.0f * std::log(share));
+		const float deviations =
+			tail - (2.30753f + 0.27061f * tail) / (1.0f + tail * (0.99229f + 0.04481f * tail));
+		return deviations * std::sqrt(steep);
 	}
 
 	size_t SyncWater(Renderer &renderer, ecs::Store &store, core::Name owner) {
@@ -723,6 +750,9 @@ namespace engine::render {
 			WaterDraw draw = Pack(body, shared);
 			const glm::vec2 wind = WindOn(store, weather, breeze, body);
 			draw.Row.Wind = {wind.x, wind.y, WashOf(body), body.OfGround ? 1.0f : 0.0f};
+			const auto *waves = store.Get<scene::WaterWaves>(body.Body);
+			const bool raised = waves != nullptr && waves->Model == scene::WaterWaveModel::WindSea;
+			draw.Row.Grid.w = WhiteCrestsFrom(body.Waves, raised ? glm::length(wind) : 0.0f);
 			if (body.Rivers != nullptr)
 				next.Rivers.push_back(
 					{next.Bodies.size(),

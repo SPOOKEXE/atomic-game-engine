@@ -48,7 +48,7 @@ layout(set = 3, binding = 3) uniform Wakes {
 
 // The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
 vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
-	if (!over.IsShore) return vec3(0.0);
+	if (!over.IsShore || WaterShoreInside(body.Row.Shore, rest).x <= 0.0) return vec3(0.0);
 	vec2 at = WaterShorePlace(body.Row.Shore, rest);
 	return vec3(textureLod(shoreMemory, at, 0.0).r, rest - textureLod(shoreDrift, at, 0.0).rg);
 }

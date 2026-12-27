@@ -85,6 +85,10 @@ namespace engine::render {
 		// Multiplies what is there.
 		constexpr SDL_GPUColorTargetBlendState DARKEN =
 			Blend(SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_SRC_COLOR);
+		// Metres of wash from which a trough bares flat ground, twice `LEVEL_LEAST` in
+		// water-level.glsl.
+		constexpr float LEAST_SHALLOW_WASH = 0.1f;
+
 		// Adds light and keeps the share of the picture that alpha says.
 		constexpr SDL_GPUColorTargetBlendState COVER =
 			Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_SRC_ALPHA);
@@ -130,18 +134,30 @@ namespace engine::render {
 			state.Graphics.ReleaseShader(vertex);
 			state.Graphics.ReleaseShader(fragment);
 
-			// A box of its own for what still water wets, and one for what waves do.
-			for (const bool waves : {false, true}) {
-				TargetPipeline &made = waves ? water.ShoreGround : water.Shore;
+			// A box of its own for what still water wets, for what waves do, and for what stays
+			// under water between them.
+			struct Boxed {
+				TargetPipeline *Made;
+				const char *Fragment;
+				uint32_t Samplers, Blocks, Buffers;
+				SDL_GPUColorTargetBlendState Blending;
+			};
+			for (const Boxed &boxed : {
+					 Boxed{&water.Shore, "water-shore.frag", 1, 2, 1, DARKEN},
+					 Boxed{
+						 &water.ShoreGround,
+						 "water-shore-ground.frag",
+						 3 + SHORE_IMAGES + MEMORY_IMAGES,
+						 4,
+						 0,
+						 COVER
+					 },
+					 Boxed{&water.Shallow, "water-shallow.frag", 3 + SHORE_IMAGES, 4, 0, COVER},
+				 }) {
 				vertex = state.LoadShader("water-shore.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 1);
-				fragment = waves
-							   ? state.LoadShader(
-									 "water-shore-ground.frag",
-									 SDL_GPU_SHADERSTAGE_FRAGMENT,
-									 3 + SHORE_IMAGES + MEMORY_IMAGES,
-									 4
-								 )
-							   : state.LoadShader("water-shore.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2, 1);
+				fragment = state.LoadShader(
+					boxed.Fragment, SDL_GPU_SHADERSTAGE_FRAGMENT, boxed.Samplers, boxed.Blocks, boxed.Buffers
+				);
 				if (vertex == nullptr || fragment == nullptr) {
 					state.Graphics.ReleaseShader(vertex);
 					state.Graphics.ReleaseShader(fragment);
@@ -149,7 +165,7 @@ namespace engine::render {
 				}
 				SDL_GPUColorTargetDescription target{};
 				target.format = lit;
-				target.blend_state = waves ? COVER : DARKEN;
+				target.blend_state = boxed.Blending;
 				SDL_GPUGraphicsPipelineCreateInfo info{};
 				info.vertex_shader = vertex;
 				info.fragment_shader = fragment;
@@ -160,11 +176,12 @@ namespace engine::render {
 				info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
 				info.target_info.color_target_descriptions = &target;
 				info.target_info.num_color_targets = 1;
-				made = state.Graphics.Create(info);
+				*boxed.Made = state.Graphics.Create(info);
 				state.Graphics.ReleaseShader(vertex);
 				state.Graphics.ReleaseShader(fragment);
 			}
-			if (water.Surface == nullptr || water.Shore == nullptr || water.ShoreGround == nullptr)
+			if (water.Surface == nullptr || water.Shore == nullptr || water.ShoreGround == nullptr ||
+				water.Shallow == nullptr)
 				ENGINE_ERROR("water surface pipelines: {}", SDL_GetError());
 			return water.Surface != nullptr && water.Shore != nullptr;
 		}
@@ -657,6 +674,18 @@ namespace engine::render {
 		colour.texture = lit.Texture;
 		colour.load_op = SDL_GPU_LOADOP_LOAD;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
+		// The row to draw a box round the water line of a body with. That of a sea goes with
+		// the eye.
+		const auto boxOf = [&](const WaterDraw &draw) {
+			WaterBodyRow row = draw.Row;
+			if (draw.Kind != WaterKind::Ocean) return row;
+			const Vector3 over = WaterEye(viewProjection, eye, row.Place.y, flat);
+			row.Place.x = over.X;
+			row.Place.z = over.Z;
+			row.Axes = {1.0f, 0.0f, 0.0f, 1.0f};
+			row.Extent.x = row.Extent.y = OCEAN_REACH_METRES;
+			return row;
+		};
 		const auto shoreless = [](const WaterDraw &draw) { return draw.Row.Look.w <= 0.0f; };
 		if (!std::ranges::all_of(set.Bodies, shoreless)) {
 			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
@@ -689,15 +718,7 @@ namespace engine::render {
 					);
 					continue;
 				}
-				WaterBodyRow row = draw.Row;
-				if (draw.Kind == WaterKind::Ocean) {
-					// The box goes with the eye.
-					const Vector3 over = WaterEye(viewProjection, eye, row.Place.y, flat);
-					row.Place.x = over.X;
-					row.Place.z = over.Z;
-					row.Axes = {1.0f, 0.0f, 0.0f, 1.0f};
-					row.Extent.x = row.Extent.y = OCEAN_REACH_METRES;
-				}
+				WaterBodyRow row = boxOf(draw);
 				const water::CompiledWater &body = set.Field.Bodies[index];
 				std::array<SDL_GPUTexture *, SHORE_IMAGES> images{};
 				if (water.ShoreGround != nullptr && water.RemembersShore(set, body.Body))
@@ -756,6 +777,45 @@ namespace engine::render {
 				SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
 				const WaterWaveRows &waves = set.Bodies[index].Waves;
 				SDL_PushGPUFragmentUniformData(Live.Command, 2, waves.data(), sizeof(waves));
+				SDL_DrawGPUPrimitives(pass, 36, 1, 0, 0);
+				++Result.DrawCalls;
+			}
+			SDL_EndGPURenderPass(pass);
+		}
+		const auto laps = [](const WaterDraw &draw) {
+			return draw.Kind != WaterKind::River && draw.Kind != WaterKind::Cells &&
+				   draw.Row.Wind.z >= LEAST_SHALLOW_WASH;
+		};
+		if (water.Shallow != nullptr && std::ranges::any_of(set.Bodies, laps)) {
+			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
+			if (pass == nullptr) return false;
+			State->Graphics.Bind(pass, water.Shallow, PackTargetFormats(lit.Format));
+			SDL_SetGPUViewport(pass, &viewport);
+			SDL_BindGPUVertexStorageBuffers(pass, 0, &sections, 1);
+			SDL_PushGPUVertexUniformData(Live.Command, 0, &view, sizeof(view));
+			SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
+			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
+			const std::array<SDL_GPUTextureSamplerBinding, 3> own{
+				SDL_GPUTextureSamplerBinding{linear.Texture, nearest}, samplers[2], samplers[3]
+			};
+			SDL_BindGPUFragmentSamplers(pass, 0, own.data(), static_cast<uint32_t>(own.size()));
+			for (size_t index = 0; index < set.Bodies.size(); index++) {
+				const WaterDraw &draw = set.Bodies[index];
+				if (!laps(draw) || !WaterInView(draw.Bounds, viewProjection, eye, flat)) continue;
+				WaterBodyRow row = draw.Row, box = boxOf(draw);
+				BindShore(
+					pass,
+					water,
+					set.Field.Bodies[index],
+					nearest,
+					static_cast<uint32_t>(own.size()),
+					false,
+					row
+				);
+				box.Look.w = row.Wind.z;
+				SDL_PushGPUVertexUniformData(Live.Command, 1, &box, sizeof(box));
+				SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
+				SDL_PushGPUFragmentUniformData(Live.Command, 2, draw.Waves.data(), sizeof(draw.Waves));
 				SDL_DrawGPUPrimitives(pass, 36, 1, 0, 0);
 				++Result.DrawCalls;
 			}

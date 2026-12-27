@@ -48,11 +48,12 @@ layout(set = 3, binding = 3) uniform Wakes {
 } wakes;
 
 #include "water-lighting.glsl"
+#include "water-level.glsl"
 #include "water-shore-memory.glsl"
 
 // The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
 vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
-	if (!over.IsShore) return vec3(0.0);
+	if (!over.IsShore || WaterShoreInside(body.Row.Shore, rest).x <= 0.0) return vec3(0.0);
 	vec2 at = WaterShorePlace(body.Row.Shore, rest);
 	return vec3(textureLod(shoreMemory, at, 0.0).r, rest - textureLod(shoreDrift, at, 0.0).rg);
 }
@@ -182,6 +183,12 @@ void main() {
 	float distance_ = length(toEye);
 	vec3 eye = toEye / max(distance_, 1e-4);
 	float axial = AxialDepth(inWorld);
+	// What is behind, unbent, and the way it faces.
+	vec2 middle = LensMiddle(view.Row.ViewProjection);
+	float straight = SceneDepthAt(uv);
+	vec3 seenBed = WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, straight);
+	vec3 facing = cross(dFdx(seenBed), dFdy(seenBed));
+	facing /= max(length(facing), 1e-12) * (dot(facing, view.Row.Eye.xyz - seenBed) < 0.0 ? -1.0 : 1.0);
 	float footprint = WaterFootprint(distance_, eye), rippled = WaterRippleFootprint(distance_, eye);
 
 	vec4 grain = WaterGrain(distance_, eye, footprint);
@@ -236,16 +243,22 @@ void main() {
 		float lit = max(dot(normal, eye), 0.03);
 		float fresnel = WaterFresnel(lit, spread);
 
-		// What is behind, unbent first to know how far the bend may go.
-		float straight = SceneDepthAt(uv);
+		// How far the bend may go.
 		float behind = max(straight - axial, 0.0);
-		vec2 middle = LensMiddle(view.Row.ViewProjection);
 		bool river = int(body.Row.Extent.w) == WATER_RIVER;
-		float shoreDepth = DEEPEST;
-		if (straight < view.Row.Screen.z * 0.99)
-			shoreDepth = WaterOverBed(
-				WorldAtLinearDepth(view.Row.InverseViewProjection, view.Row.CameraDepth, middle, uv, straight)
-			);
+		float shoreDepth = DEEPEST, levels = 0.0, risen = 1.0;
+		if (straight < view.Row.Screen.z * 0.99) {
+			shoreDepth = WaterOverBed(seenBed);
+			// The bed goes on under the surface as it lies where it is seen.
+			vec2 before = inWorld.xz - seenBed.xz;
+			float rises = -dot(facing.xz, before) / max(facing.y, 0.2);
+			levels = WaterLevels(inRest, facing, inWater.z - seenBed.y - rises, inWater.x) *
+					 (1.0 - smoothstep(20.0, 80.0, length(before)));
+			if (levels > 0.0) {
+				shoreDepth = mix(shoreDepth, inWater.z + WaterLap(seenBed.xz) - seenBed.y, levels);
+				risen = mix(1.0, WaterTakesOver(inWorld.y - seenBed.y - rises), levels);
+			}
+		}
 		// The bed of a river that `Terrain` dug has the same section all along. Stones and mud
 		// lie on it, and the rim of the water winds between them: in bends of some metres, with
 		// smaller ones on them. They go by the way along the river, which stays the same when the
@@ -266,8 +279,8 @@ void main() {
 		// A film of water ends in no line. Far off the bed is not known that well, and the
 		// film is under a pixel wide.
 		float film = int(body.Row.Extent.w) == WATER_CELLS ? FLOOD_FILM : FILM;
-		shown *= mix(smoothstep(0.0, film, shoreDepth), 1.0,
-			max(smoothstep(20.0, 60.0, WaterAway(distance_)), max(sheet.Share, sheet.Bent)));
+		shown *= risen * mix(smoothstep(0.0, film, shoreDepth), 1.0,
+			max(smoothstep(20.0, 60.0, WaterAway(distance_)) * (1.0 - levels), max(sheet.Share, sheet.Bent)));
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
 			WaterLeft(over, inRest), footprint, shoreDepth, sunlight, toSun);
 		foam.a *= foamy;

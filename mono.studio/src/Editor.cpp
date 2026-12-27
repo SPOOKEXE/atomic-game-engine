@@ -2045,7 +2045,7 @@ namespace studio {
 				}
 			// A panel on the server looks through the editor's own camera, which its world
 			// knows nothing of. Plants stand round that camera, and none are grown for a
-			// server no panel shows.
+			// server no panel shows. The surf of a long coast goes along with it too.
 			for (const WorldRun &run : Runs) {
 				if (Universe->IsRemote(run.World)) continue;
 				engine::vegetation::VegetationOnlookers onlookers;
@@ -2055,6 +2055,7 @@ namespace studio {
 							(panel == 0 ? CameraFrame : Extras[panel - 1].Frame).Position
 						);
 				Universe->Enter(run.World, [&](Store &store) {
+					engine::water::SetShoreOnlookers(store, onlookers.Eyes);
 					engine::vegetation::SetVegetationOnlookers(store, std::move(onlookers));
 				});
 			}

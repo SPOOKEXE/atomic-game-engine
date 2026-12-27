@@ -37,9 +37,14 @@ guide.
 - Only the authority looks at the ground. Every machine, the authority too, bakes from the
   `WaterTile` rows, and a replica only once it has all that `WaterShore` counts. Refuse a
   bake from ground a client happens to have.
+- `ShoreFollowsViewer` is the one exception. That box is another one on every machine, so each
+  looks at the ground itself and sends nothing. It stands on a grid laid over the world, in
+  whole tiles: refuse a corner taken from a viewer or from local coordinates, or the map would
+  slide under the waves and jump when the world's zero moves.
 - Looking and sending go by a budget a tick. The bake is a task on a copy of the ground,
   and the map is taken after a number of ticks that only its size decides. Refuse to take
-  it when the task happens to be done: machines would differ.
+  it when the task happens to be done: machines would differ. Only a box that follows the
+  viewer of a machine that draws may, for it differs already.
 - The outer cells of a map are the open sea exactly, so the sides of the box never show.
 - A map is never changed. The next one takes over by a share, and the fields of the two are
   blended before the surface is worked out once. Refuse a blend of two surfaces: between two

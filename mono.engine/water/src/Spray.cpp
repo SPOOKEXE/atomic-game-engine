@@ -267,6 +267,12 @@ namespace engine::water {
 			Shore &shore = *held;
 			shore.Used = true;
 			if (shore.Map != water.Shore.Map) {
+				// The faces found so far stay where they are when the box moves on.
+				if (shore.Map == water.Shore.Last)
+					for (Face &face : shore.Faces) {
+						face.Point.X += water.Shore.LastShift.X;
+						face.Point.Z += water.Shore.LastShift.Z;
+					}
 				shore.Map = water.Shore.Map;
 				shore.Rows = 0;
 				shore.Found.clear();

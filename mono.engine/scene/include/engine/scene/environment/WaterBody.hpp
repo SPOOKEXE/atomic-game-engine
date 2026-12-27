@@ -94,8 +94,9 @@ namespace engine::scene {
 		// Whether the ground in an `Ocean`'s box of `Size` X by Z bends, slows and breaks
 		// its waves, and they run up the shore.
 		bool ShoreWaves = false;
-		// Explicit padding, for the reason `Components.hpp` opens with.
-		uint8_t Reserved[1] = {};
+		// Whether that box goes along with whoever looks instead of standing at the body, for a
+		// coast longer than one box. Each machine has its own.
+		bool ShoreFollowsViewer = false;
 	};
 
 	// The waves on a `WaterBody`.

@@ -6,6 +6,7 @@
 #include "WaterGpu.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -53,15 +54,18 @@ namespace engine::render {
 	}
 
 	size_t ShorePiecesOf(
-		std::span<const water::ShoreMap *const> maps,
-		uint32_t width,
-		uint32_t height,
-		std::vector<uint32_t> &pieces
+		const water::ShoreView &shore, uint32_t width, uint32_t height, std::vector<uint32_t> &pieces
 	) {
 		const uint32_t across = width / SHORE_PIECE, along = height / SHORE_PIECE;
 		std::vector<uint8_t> reached(size_t{across} * along);
-		for (const water::ShoreMap *const map : maps) {
+		for (const auto &map : {shore.Map, shore.Last}) {
 			if (map == nullptr) continue;
+			// The box of the map before may stand some whole cells aside.
+			const bool isLast = map == shore.Last;
+			const auto cellsOf = [&](float metres) {
+				return isLast ? static_cast<int32_t>(std::lround(metres / map->CellMetres)) : 0;
+			};
+			const int32_t asideX = cellsOf(shore.LastShift.X), asideZ = cellsOf(shore.LastShift.Z);
 			// Each cell marks the pieces it lies in or touches, so that no foam ends in a line.
 			const auto first = [](int32_t cell, int32_t cells, uint32_t count) {
 				return std::max(cell - 2, 0) * static_cast<int32_t>(count) / cells;
@@ -76,10 +80,13 @@ namespace engine::render {
 							static_cast<size_t>(z) * static_cast<size_t>(map->CellsX) + static_cast<size_t>(x)
 						))
 						continue;
-					for (int32_t row = first(z, map->CellsZ, along); row <= last(z, map->CellsZ, along);
+					const int32_t cellX = x + asideX, cellZ = z + asideZ;
+					if (cellX < 0 || cellZ < 0 || cellX >= map->CellsX || cellZ >= map->CellsZ) continue;
+					for (int32_t row = first(cellZ, map->CellsZ, along);
+						 row <= last(cellZ, map->CellsZ, along);
 						 row++)
-						for (int32_t column = first(x, map->CellsX, across);
-							 column <= last(x, map->CellsX, across);
+						for (int32_t column = first(cellX, map->CellsX, across);
+							 column <= last(cellX, map->CellsX, across);
 							 column++)
 							reached[static_cast<size_t>(row) * across + static_cast<size_t>(column)] = 1;
 				}
@@ -133,9 +140,10 @@ namespace engine::render {
 			std::array<SDL_GPUTexture *, 2> maps{};
 			WaterBodyRow row = set.Bodies[index].Row;
 			row.Shore = ShoreRowOf(body.Shore, maps);
+			const water::ShoreView shown = ShownShore(body.Shore);
 			// Nothing to carry on until the map is here.
 			if (row.Shore.Maps.z == 0.0f ||
-				!WaterInView(ShoreBoundsOf(row, *body.Shore.Map), viewProjection, eye, flat))
+				!WaterInView(ShoreBoundsOf(row, *shown.Map), viewProjection, eye, flat))
 				continue;
 			auto held = std::ranges::find(set.Memories, body.Body, &WaterShoreMemory::Body);
 			if (held == set.Memories.end()) {
@@ -173,11 +181,18 @@ namespace engine::render {
 				memory.Width = 0;
 				continue;
 			}
-			if (memory.Map != body.Shore.Map || memory.Last != body.Shore.Last || memory.Pieces == nullptr) {
+			// Where a box that follows somebody moved, what lies in both of its places moves in the
+			// images. While the map is the same, it is the zero of the world that moved.
+			glm::vec2 moved(0.0f);
+			if (corner != memory.Corner && memory.Map != shown.Map) {
+				if (memory.Map != nullptr && memory.Map == shown.Last)
+					moved = {-shown.LastShift.X, -shown.LastShift.Z};
+				else
+					forget = true;
+			}
+			if (memory.Map != shown.Map || memory.Last != shown.Last || memory.Pieces == nullptr) {
 				std::vector<uint32_t> pieces;
-				memory.Reached = static_cast<uint32_t>(ShorePiecesOf(
-					std::array{body.Shore.Map.get(), body.Shore.Last.get()}, width, height, pieces
-				));
+				memory.Reached = static_cast<uint32_t>(ShorePiecesOf(shown, width, height, pieces));
 				memory.Count = static_cast<uint32_t>(pieces.size());
 				memory.Pieces = UploadWaterRows(
 					Device,
@@ -188,61 +203,72 @@ namespace engine::render {
 					"water shore pieces"
 				);
 				if (memory.Pieces == nullptr) continue;
-				memory.Map = body.Shore.Map;
-				memory.Last = body.Shore.Last;
+				memory.Map = shown.Map;
+				memory.Last = shown.Last;
 				listed = true;
 			}
 			const double passed = set.Field.Seconds - memory.Seconds;
-			memory.Seconds = set.Field.Seconds;
-			forget = forget || corner != memory.Corner || passed < 0.0 || passed > FORGOTTEN_SECONDS;
+			forget = forget || std::fabs(passed) > FORGOTTEN_SECONDS;
+			if (forget) core::Metrics::Count("water.shore_forgotten", 1.0);
+			// The clock of a replica steps back a little when word of the server is late. What
+			// the waves left waits until it has caught up.
+			if (forget || passed > 0.0)
+				memory.Seconds = set.Field.Seconds;
+			else if (passed < 0.0)
+				core::Metrics::Count("water.shore_waits_for_clock", 1.0);
 			memory.Corner = corner;
 
-			const auto run = [&](uint32_t into,
-								 uint32_t first,
-								 uint32_t count,
-								 float seconds,
-								 float later,
-								 bool clears) {
-				if (count == 0) return;
-				const ShoreLeft &before = memory.Images[1 - into], &after = memory.Images[into];
-				const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> written{
-					SDL_GPUStorageTextureReadWriteBinding{after[0], 0, 0, false, 0, 0, 0},
-					SDL_GPUStorageTextureReadWriteBinding{after[1], 0, 0, false, 0, 0, 0}
+			enum class Doing : uint8_t { Carries, Clears, Moves };
+			const auto run =
+				[&](uint32_t into, uint32_t first, uint32_t count, float seconds, float later, Doing doing) {
+					if (count == 0) return;
+					const ShoreLeft &before = memory.Images[1 - into], &after = memory.Images[into];
+					const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> written{
+						SDL_GPUStorageTextureReadWriteBinding{after[0], 0, 0, false, 0, 0, 0},
+						SDL_GPUStorageTextureReadWriteBinding{after[1], 0, 0, false, 0, 0, 0}
+					};
+					SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(
+						command, written.data(), static_cast<uint32_t>(written.size()), nullptr, 0
+					);
+					if (pass == nullptr) return;
+					SDL_BindGPUComputePipeline(pass, Remember);
+					const std::array<SDL_GPUTextureSamplerBinding, 4> read{
+						SDL_GPUTextureSamplerBinding{before[0], smooth},
+						SDL_GPUTextureSamplerBinding{before[1], smooth},
+						SDL_GPUTextureSamplerBinding{maps[0], nearest},
+						SDL_GPUTextureSamplerBinding{maps[1], nearest}
+					};
+					SDL_BindGPUComputeSamplers(pass, 0, read.data(), static_cast<uint32_t>(read.size()));
+					SDL_BindGPUComputeStorageBuffers(pass, 0, &memory.Pieces, 1);
+					const WaterWaveRows &waves = set.Bodies[index].Waves;
+					const StepRow step{
+						{static_cast<float>(width),
+						 static_cast<float>(height),
+						 seconds,
+						 static_cast<float>(doing)},
+						{first, 0u, 0u, 0u},
+						{later, moved.x, moved.y, 0.0f}
+					};
+					SDL_PushGPUComputeUniformData(command, 0, &row, sizeof(row));
+					SDL_PushGPUComputeUniformData(command, 1, waves.data(), sizeof(waves));
+					SDL_PushGPUComputeUniformData(command, 2, &step, sizeof(step));
+					SDL_DispatchGPUCompute(pass, count, 1, 1);
+					SDL_EndGPUComputePass(pass);
+					dispatches++;
 				};
-				SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(
-					command, written.data(), static_cast<uint32_t>(written.size()), nullptr, 0
-				);
-				if (pass == nullptr) return;
-				SDL_BindGPUComputePipeline(pass, Remember);
-				const std::array<SDL_GPUTextureSamplerBinding, 4> read{
-					SDL_GPUTextureSamplerBinding{before[0], smooth},
-					SDL_GPUTextureSamplerBinding{before[1], smooth},
-					SDL_GPUTextureSamplerBinding{maps[0], nearest},
-					SDL_GPUTextureSamplerBinding{maps[1], nearest}
-				};
-				SDL_BindGPUComputeSamplers(pass, 0, read.data(), static_cast<uint32_t>(read.size()));
-				SDL_BindGPUComputeStorageBuffers(pass, 0, &memory.Pieces, 1);
-				const WaterWaveRows &waves = set.Bodies[index].Waves;
-				const StepRow step{
-					{static_cast<float>(width), static_cast<float>(height), seconds, clears ? 1.0f : 0.0f},
-					{first, 0u, 0u, 0u},
-					{later, 0.0f, 0.0f, 0.0f}
-				};
-				SDL_PushGPUComputeUniformData(command, 0, &row, sizeof(row));
-				SDL_PushGPUComputeUniformData(command, 1, waves.data(), sizeof(waves));
-				SDL_PushGPUComputeUniformData(command, 2, &step, sizeof(step));
-				SDL_DispatchGPUCompute(pass, count, 1, 1);
-				SDL_EndGPUComputePass(pass);
-				dispatches++;
-			};
+			if (!forget && moved != glm::vec2(0.0f)) {
+				run(1 - memory.Latest, 0, memory.Count, 0.0f, 0.0f, Doing::Moves);
+				memory.Latest = 1 - memory.Latest;
+				core::Metrics::Count("water.shore_moved", 1.0);
+			}
 			// What no wave reaches any more is dry in both images, and no step touches it.
 			if (forget || listed)
 				for (const uint32_t into : {0u, 1u}) {
 					const uint32_t first = forget ? 0u : memory.Reached;
-					run(into, first, memory.Count - first, 0.0f, 0.0f, true);
+					run(into, first, memory.Count - first, 0.0f, 0.0f, Doing::Clears);
 				}
 			const auto carry = [&](float seconds, float later) {
-				run(1 - memory.Latest, 0, memory.Reached, seconds, later, false);
+				run(1 - memory.Latest, 0, memory.Reached, seconds, later, Doing::Carries);
 				memory.Latest = 1 - memory.Latest;
 			};
 			if (forget)

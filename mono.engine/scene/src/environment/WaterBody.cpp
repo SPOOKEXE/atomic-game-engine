@@ -105,6 +105,7 @@ namespace engine::scene {
 			Field<&WaterBody::ShoreFade, 0.0f, 10000.0f>{"ShoreFade"},
 			Field<&WaterBody::Enabled>{"Enabled"},
 			Field<&WaterBody::ShoreWaves>{"ShoreWaves"},
+			Field<&WaterBody::ShoreFollowsViewer>{"ShoreFollowsViewer"},
 		};
 		constexpr std::tuple WAVE_FIELDS{
 			EnumOf<&WaterWaves::Model, WaterWaveModelEnum, WaterWaveModel::WindSea>{"WaveModel"},
@@ -211,7 +212,8 @@ namespace engine::scene {
 			TagDeclaredProperties(body, core::Name("Water"));
 			for (const std::string_view property : {"Shape", "Size", "ShoreFade"})
 				TagProperty(body, property, "Geometry");
-			TagProperty(body, "ShoreWaves", "Simulation");
+			for (const std::string_view property : {"ShoreWaves", "ShoreFollowsViewer"})
+				TagProperty(body, property, "Simulation");
 			for (const std::string_view property : {"Density", "FormDrag", "LinearDrag", "AngularDrag"})
 				TagProperty(body, property, "Physics");
 			for (const std::string_view property :
@@ -260,13 +262,17 @@ namespace engine::scene {
 			{"ShoreWaves",
 			 "Ocean: whether the ground in a box of Size bends, slows and breaks the waves, and they run up "
 			 "the shore."},
+			{"ShoreFollowsViewer",
+			 "Ocean with ShoreWaves: whether that box moves along with the camera, for a coast longer than "
+			 "one box. A server's goes along with one of its players."},
 			{"WaveModel",
 			 "Calm is flat, Swell is one authored wave train, WindSea follows the weather's wind."},
 			{"WaveHeight", "Metres from trough to crest of the highest third of a Swell's waves."},
 			{"WaveLength", "Metres between crests of the longest wave."},
 			{"WaveDirection", "The way the waves travel, in degrees from +X toward +Z."},
 			{"WaveSpread",
-			 "Degrees either side of WaveDirection a Swell fans out over. Few make straight rows."},
+			 "Degrees either side of WaveDirection a Swell fans out over. Few make straight rows, and over 45 "
+			 "bring waves to the ShoreWaves of every coast."},
 			{"WaveSteepness", "0 is a rounded surface, 1 crests as sharp as water holds."},
 			{"WaveCount",
 			 "Waves summed, 1 to 16. Fewer cost less for many floating bodies, more look less regular."},

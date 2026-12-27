@@ -31,11 +31,13 @@ layout(set = 2, binding = 1) uniform Waves {
 	WaterWaveRow Row[WATER_MAXIMUM_WAVES];
 } waves;
 layout(set = 2, binding = 2) uniform Step {
-	// xy texels, z seconds since the last frame, w 1 to forget what was there.
+	// xy texels, z seconds since the last frame, w 1 to forget what was there and 2 to only
+	// move it.
 	vec4 Row;
 	// x the first piece to do.
 	uvec4 First;
-	// x how many seconds from now to look at the waves, below zero for those that were.
+	// x how many seconds from now to look at the waves, below zero for those that were. yz the
+	// metres the box has moved.
 	vec4 Later;
 } step_;
 
@@ -133,14 +135,21 @@ vec2 DriftAt(vec2 from, vec2 size, float seconds) {
 void main() {
 	uint piece = pieces.At[step_.First.x + gl_WorkGroupID.x];
 	ivec2 at = ivec2(piece & 0xffffu, piece >> 16) * 8 + ivec2(gl_LocalInvocationID.xy);
+	vec2 size = body.Row.Shore.Maps.xy * body.Row.Shore.Box.z;
+	vec2 place = (vec2(at) + 0.5) / step_.Row.xy * size, texel = size / step_.Row.xy;
+	vec2 came = (place + step_.Later.yz) / size;
+	bool isNew = any(lessThan(came, vec2(0.0))) || any(greaterThan(came, vec2(1.0)));
+	if (step_.Row.w > 1.5 && !isNew) {
+		imageStore(after, at, textureLod(before, came, 0.0));
+		imageStore(driftAfter, at, textureLod(driftBefore, came, 0.0));
+		return;
+	}
 	if (step_.Row.w > 0.5) {
 		imageStore(after, at, vec4(0.0, 0.0, 0.0, NEVER_WET));
 		imageStore(driftAfter, at, vec4(0.0));
 		return;
 	}
 
-	vec2 size = body.Row.Shore.Maps.xy * body.Row.Shore.Box.z;
-	vec2 place = (vec2(at) + 0.5) / step_.Row.xy * size, texel = size / step_.Row.xy;
 	float seconds = step_.Row.z;
 	WaterShoreSurface over =
 		WaterWavesOver(body.Row.Shore.Box.xy + place, 1.0, vec4(1.0, 0.0, texel), step_.Later.x);

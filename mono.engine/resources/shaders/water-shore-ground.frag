@@ -80,7 +80,7 @@ void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	if (texelFetch(sceneDepth, pixel, 0).r >= view.Row.Screen.z * 0.99) discard;
 	vec3 world = PlaceAt(pixel);
-	if (!WaterOverShore(WaterShoreOf(body.Row.Shore), world.xz)) discard;
+	if (WaterShoreInside(body.Row.Shore, world.xz).x <= 0.0) discard;
 	float height = world.y - body.Row.Place.y;
 	vec3 toEye = view.Row.Eye.xyz - world;
 	float distance_ = length(toEye);

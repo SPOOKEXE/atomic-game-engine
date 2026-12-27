@@ -24,6 +24,8 @@ struct WaterShore {
 	ivec2 Headings;
 	// How far that is, 0 to 1.
 	float Share;
+	// Metres from `Corner` to the low corner of the map before, whose box is as large.
+	vec2 LastShift;
 };
 
 struct WaterShoreSurface {
@@ -122,20 +124,61 @@ ShoreFields ShoreRead(sampler2DArray image, WaterShore shore, vec2 place, int la
 	return fields;
 }
 
-// The fields of a layer of both maps, mixed. `open` is what they are at sea.
-ShoreFields ShoreReadMixed(WaterShore shore, vec2 place, ivec2 layers, vec4 open) {
-	ShoreFields fields = ShoreRead(WATER_SHORE_NOW, shore, place, layers.x);
-	if (shore.Share >= 1.0) return fields;
-	ShoreFields last;
-	if (shore.Headings.y > 0) {
-		last = ShoreRead(WATER_SHORE_LAST, shore, place, layers.y);
-	} else {
-		for (int field = 0; field < 4; field++)
-			last.Row[field] = vec4(open[field], 0.0, 0.0, 0.0);
-	}
+// Whether metres from the low corner are in the box.
+bool ShoreWithin(WaterShore shore, vec2 place) {
+	return all(greaterThan(place, vec2(0.0))) && all(lessThan(place, vec2(shore.Cells) * shore.Cell));
+}
+
+// The fields of the cells of one map. At the sides of the box the sea is as deep as outside
+// of it, and no sheet runs up there.
+ShoreFields ShoreReadCells(sampler2DArray image, WaterShore shore, vec2 place) {
+	ShoreFields cells = ShoreRead(image, shore, place, 0);
+	vec2 size = vec2(shore.Cells) * shore.Cell;
+	vec4 alongX = place.x * 2.0 < size.x ? vec4(place.x, 1.0, 0.0, 0.0) : vec4(size.x - place.x, -1.0, 0.0, 0.0);
+	vec4 alongZ = place.y * 2.0 < size.y ? vec4(place.y, 0.0, 1.0, 0.0) : vec4(size.y - place.y, 0.0, -1.0, 0.0);
+	vec4 inside = ShoreStep(0.0, min(size.x, size.y) * SHORE_EDGE_SHARE, ShoreLeast(alongX, alongZ));
+	cells.Row[1] = ShorePlus(ShoreTimes(ShorePlus(cells.Row[1], -SHORE_FELT_DEPTH), inside), SHORE_FELT_DEPTH);
+	cells.Row[2] = ShorePlus(ShoreTimes(ShorePlus(cells.Row[2], -1.0), inside), 1.0);
+	return cells;
+}
+
+ShoreFields ShoreOpen(vec4 open) {
+	ShoreFields fields;
+	for (int field = 0; field < 4; field++)
+		fields.Row[field] = vec4(open[field], 0.0, 0.0, 0.0);
+	return fields;
+}
+
+// `fields` where the map there was still counts for a share, which is `last`.
+ShoreFields ShoreMixed(WaterShore shore, ShoreFields last, ShoreFields fields) {
 	for (int field = 0; field < 4; field++)
 		fields.Row[field] = last.Row[field] + (fields.Row[field] - last.Row[field]) * shore.Share;
 	return fields;
+}
+
+// The fields of the cells of both maps, mixed.
+ShoreFields ShoreCellsMixed(WaterShore shore, vec2 place) {
+	ShoreFields fields = ShoreReadCells(WATER_SHORE_NOW, shore, place);
+	if (shore.Share >= 1.0) return fields;
+	ShoreFields last = ShoreOpen(vec4(-shore.Depth, SHORE_FELT_DEPTH, 1.0, 1.0));
+	if (shore.Headings.y > 0) {
+		last = ShoreReadCells(WATER_SHORE_LAST, shore, place - shore.LastShift);
+		// The ground is the same for both, and only the one whose box it is in knows it.
+		if (!ShoreWithin(shore, place - shore.LastShift))
+			last.Row[0] = fields.Row[0];
+		else if (!ShoreWithin(shore, place))
+			fields.Row[0] = last.Row[0];
+	}
+	return ShoreMixed(shore, last, fields);
+}
+
+// The fields of a heading of both maps, mixed.
+ShoreFields ShoreWaysMixed(WaterShore shore, vec2 place, ivec2 headings) {
+	ShoreFields fields = ShoreRead(WATER_SHORE_NOW, shore, place, 1 + headings.x);
+	if (shore.Share >= 1.0) return fields;
+	ShoreFields last = ShoreOpen(vec4(0.0, 0.0, 1.0, 0.0));
+	if (shore.Headings.y > 0) last = ShoreRead(WATER_SHORE_LAST, shore, place - shore.LastShift, 1 + headings.y);
+	return ShoreMixed(shore, last, fields);
 }
 
 // The height, for a wave one metre high from its middle, of a crest that leans. The
@@ -150,11 +193,13 @@ vec4 ShoreLeaning(vec4 rise, vec4 along, vec4 lean, vec4 front) {
 	return ShoreTimes(ShoreTimes(root, above), ShoreInverse(below));
 }
 
-// Whether a place in the world is in the box of the shore, and so not open sea.
+// Whether a place in the world is in the box of the shore, or in that of a map that still
+// counts, and so not open sea.
 bool WaterOverShore(WaterShore shore, vec2 place) {
 	vec2 over = place - shore.Corner;
-	return shore.Headings.x > 0 && all(greaterThan(over, vec2(0.0))) &&
-		   all(lessThan(over, vec2(shore.Cells) * shore.Cell));
+	return shore.Headings.x > 0 &&
+		   (ShoreWithin(shore, over) ||
+			   (shore.Share < 1.0 && shore.Headings.y > 0 && ShoreWithin(shore, over - shore.LastShift)));
 }
 
 // The surface point that rests at `rest` (world X and Z) for the first `count` waves,
@@ -163,26 +208,19 @@ bool WaterOverShore(WaterShore shore, vec2 place) {
 // @param grain As `WaterWaves` takes it.
 WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 grain, float later) {
 	vec2 place = rest - shore.Corner;
-	ShoreFields cell = ShoreReadMixed(shore, place, ivec2(0), vec4(-shore.Depth, SHORE_FELT_DEPTH, 1.0, 1.0));
-	vec4 ground = cell.Row[0], sheet = cell.Row[2], sideways = cell.Row[3];
+	ShoreFields cell = ShoreCellsMixed(shore, place);
+	vec4 ground = cell.Row[0], depth = cell.Row[1], sheet = cell.Row[2], sideways = cell.Row[3];
 	int turns = max(shore.Headings.x, shore.Share < 1.0 ? shore.Headings.y : 1);
 	ShoreFields ways[4];
 	for (int heading = 0; heading < turns; heading++)
-		ways[heading] = ShoreReadMixed(shore, place,
-			1 + ivec2(shore.Headings.x > 1 ? heading : 0, shore.Headings.y > 1 ? heading : 0),
-			vec4(0.0, 0.0, 1.0, 0.0));
-
-	// At the sides of the box the sea is as deep as outside of it.
-	vec2 size = vec2(shore.Cells) * shore.Cell;
-	vec4 alongX = place.x * 2.0 < size.x ? vec4(place.x, 1.0, 0.0, 0.0) : vec4(size.x - place.x, -1.0, 0.0, 0.0);
-	vec4 alongZ = place.y * 2.0 < size.y ? vec4(place.y, 0.0, 1.0, 0.0) : vec4(size.y - place.y, 0.0, -1.0, 0.0);
-	vec4 inside = ShoreStep(0.0, min(size.x, size.y) * SHORE_EDGE_SHARE, ShoreLeast(alongX, alongZ));
-	vec4 depth = ShorePlus(ShoreTimes(ShorePlus(cell.Row[1], -SHORE_FELT_DEPTH), inside), SHORE_FELT_DEPTH);
+		ways[heading] = ShoreWaysMixed(
+			shore, place, ivec2(shore.Headings.x > 1 ? heading : 0, shore.Headings.y > 1 ? heading : 0));
 
 	vec4 seaUp = vec4(0.0), seaAside = vec4(0.0), runUp = vec4(0.0), runAside = vec4(0.0);
 	vec4 movedX = vec4(0.0), movedZ = vec4(0.0);
 	vec3 velocity = vec3(0.0);
-	float crowded = 0.0, height = 0.0, lost = 0.0;
+	float crowded = 0.0, height = 0.0, came = 0.0, lost = 0.0;
+	vec4 kept = vec4(0.0);
 	vec4 isLong = ShoreStep(0.5, 4.0, depth);
 	for (int index = 0; index < count; index++) {
 		WaterWave wave = WATER_WAVE(index);
@@ -222,8 +260,13 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 						toward.y * wave.Motion.x * stretch * cosine.x) * turning;
 		crowded += atSea.x * stretch;
 		height += atSea.x;
+		kept += way.Row[2] * rise.x;
+		came += rise.x;
 	}
 	float stretch = height > 1e-6 ? crowded / height : 1.0;
+	// How high the waves are here for each metre they would be on their way in without the
+	// ground.
+	kept = came > 1e-6 ? kept / came : vec4(1.0, 0.0, 0.0, 0.0);
 
 	// No wave is much higher than the water is deep. What is over that has broken.
 	vec4 half_ = ShoreRoot(ShorePlus(ShoreTimes(seaUp, seaUp) + ShoreTimes(seaAside, seaAside), 1e-10));
@@ -231,7 +274,13 @@ WaterShoreSurface WaterShoreWaves(WaterShore shore, vec2 rest, int count, vec4 g
 	vec4 isDeep = ShoreStep(SHORE_FELT_FULLY, SHORE_FELT_DEPTH, depth);
 	vec4 most = ShorePlus(ShoreAtLeast(depth, 0.0) * SHORE_MOST_OF_DEPTH + isDeep * 40.0, 0.02);
 	vec4 full = half_ * 2.0;
-	vec4 broken = ShoreTimes(ShoreStep(0.75, 1.15, ShoreTimes(full, ShoreInverse(most))), ShoreStep(0.0, 0.15, depth));
+	// Water that lost height to the ground goes on as a bore, white in front, for as long as
+	// it is near the 0.42 of the depth the map lets it down to. In the lee of land a wave is
+	// lower too, but far lower than the water is deep.
+	vec4 high = ShoreTimes(full, ShoreInverse(most));
+	vec4 whole = ShoreTimes(high, ShoreInverse(ShoreAtLeast(ShoreLeast(kept, vec4(1.0, 0.0, 0.0, 0.0)), 0.05)));
+	vec4 broken = ShoreTimes(ShoreTimes(ShoreStep(0.75, 1.15, whole), ShoreStep(0.35, 0.55, high)),
+		ShoreStep(0.0, 0.15, depth));
 	vec4 amplitude = ShoreLeast(full, most) * 0.5;
 	// In shallow water a crest leans until its front is as steep as water stands.
 	vec4 isShallow = ShoreTimes(

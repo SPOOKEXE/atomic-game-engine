@@ -351,7 +351,9 @@ vec4 WaterFoam(
 		float strip = 2.0 * over.Height * sqrt(1.0 - up * up) + BREAKER_WIDE * up;
 		broken *= min(strip / max(1.5 * WaterAway(away) * view.Row.Images.z, 1e-6), 1.0);
 	}
-	float crest = smoothstep(0.32, 0.7, over.Wave.Crowding) * share;
+	// Over a shore the ground crowds the crests long before they break there.
+	float crowded = body.Row.Grid.w * (over.IsShore ? 1.0 + smoothstep(-SHORE_FELT_DEPTH, -SHORE_FELT_DEPTH * 0.5, over.Ground) : 1.0);
+	float crest = smoothstep(0.9 * crowded, 1.15 * crowded, over.Wave.Crowding) * share;
 	float cover = max(max(shore * (1.0 - sheet.Share), crest), WakeCover(world.xz)) * body.Row.Absorption.a;
 	float foam = cover > 0.0 ? FoamOver(min(cover, 1.0), Carried(world.xz, flow.xz, 2.2)) : 0.0;
 	vec3 facing = waveNormal;

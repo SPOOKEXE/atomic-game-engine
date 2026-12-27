@@ -87,13 +87,15 @@ namespace engine::render {
 		glm::vec4 Box{};
 		// xy cells, z headings of the map and w of the one before it. None is the open sea.
 		glm::vec4 Maps{};
+		// xy metres from that corner to the one of the map before it.
+		glm::vec4 Last{};
 	};
 
 	struct WaterBodyRow {
 		glm::vec4 Place{};
 		glm::vec4 Axes{};
 		glm::vec4 Extent{};
-		// Filled per view by `PlaceWaterGrid`.
+		// Filled per view by `PlaceWaterGrid`, but for `Grid.w`, which is `WhiteCrestsFrom`.
 		//@{
 		glm::vec4 Grid{};
 		glm::vec4 Stretch{};
@@ -308,6 +310,8 @@ namespace engine::render {
 		TargetPipeline Shore;
 		// The ground waves run up, wet or under a thin sheet.
 		TargetPipeline ShoreGround;
+		// Still water on flat ground that a trough lies under.
+		TargetPipeline Shallow;
 		TargetPipeline Motion;
 		TargetPipeline Absorb;
 		TargetPipeline Scatter;
@@ -357,6 +361,8 @@ namespace engine::render {
 		// before it. A map that is not whole yet is left out.
 		WaterShoreRow
 		ShoreRowOf(const water::ShoreView &shore, std::array<SDL_GPUTexture *, 2> &images) const;
+		// `shore` without the maps that are not whole yet, as `ShoreRowOf` draws it.
+		[[nodiscard]] water::ShoreView ShownShore(const water::ShoreView &shore) const;
 		// Carries what waves left on every shore of `set` on to its water clock, with
 		// `Remember`, where the view sees it. Returns the dispatches recorded.
 		uint32_t StepShoreMemory(
@@ -392,17 +398,22 @@ namespace engine::render {
 		);
 	};
 
-	// The pieces of an image of `width` by `height` texels over the box of `maps`, all of
-	// them, those that the waves of any map reach first. Row in the high half.
+	// The pieces of an image of `width` by `height` texels over the box of `shore`, all of
+	// them, those that the waves of either map reach first. Row in the high half.
 	//
-	// @param maps Of one box, or null.
 	// @return How many waves reach.
 	size_t ShorePiecesOf(
-		std::span<const water::ShoreMap *const> maps,
-		uint32_t width,
-		uint32_t height,
-		std::vector<uint32_t> &pieces
+		const water::ShoreView &shore, uint32_t width, uint32_t height, std::vector<uint32_t> &pieces
 	);
+
+	// More than the crests of any waves are squeezed.
+	inline constexpr float NO_WHITE_CRESTS = 2.0f;
+
+	// The `WavePoint::Crowding` from which on a crest breaks and is white, so that as much of
+	// the sea is as the wind would have.
+	//
+	// @param windSpeed Metres a second over them, or zero for the one their height tells of.
+	float WhiteCrestsFrom(const water::WaveSet &waves, float windSpeed);
 
 	// What the waves of a shore reach, in the world.
 	//

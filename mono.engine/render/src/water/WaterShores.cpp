@@ -151,34 +151,41 @@ namespace engine::render {
 		});
 	}
 
+	water::ShoreView WaterResources::ShownShore(const water::ShoreView &shore) const {
+		const auto isThere = [&](const std::shared_ptr<const water::ShoreMap> &map) {
+			const auto held = std::ranges::find(Shores, map, &WaterShoreImage::Map);
+			return map != nullptr && held != Shores.end() && held->IsWhole();
+		};
+		water::ShoreView shown = shore;
+		if (!isThere(shown.Map)) {
+			shown.Map = std::exchange(shown.Last, nullptr);
+			shown.Corner = shown.Corner + std::exchange(shown.LastShift, {});
+			shown.Share = 1.0f;
+			if (!isThere(shown.Map)) return {};
+		}
+		if (!isThere(shown.Last)) {
+			shown.Last = nullptr;
+			shown.LastShift = {};
+		}
+		return shown;
+	}
+
 	WaterShoreRow
 	WaterResources::ShoreRowOf(const water::ShoreView &shore, std::array<SDL_GPUTexture *, 2> &images) const {
 		images = {NoShore, NoShore};
-		const auto imageOf = [&](const std::shared_ptr<const water::ShoreMap> &map) {
-			const auto held = std::ranges::find(Shores, map, &WaterShoreImage::Map);
-			return map != nullptr && held != Shores.end() && held->IsWhole() ? held->Rows : nullptr;
-		};
-		water::ShoreView shown = shore;
-		if (imageOf(shown.Map) == nullptr) {
-			shown.Map = shown.Last;
-			shown.Last = nullptr;
-			shown.Share = 1.0f;
-		}
-		SDL_GPUTexture *const now = imageOf(shown.Map);
-		if (now == nullptr) return {};
-		images[0] = now;
-		float before = 0.0f;
-		if (SDL_GPUTexture *const last = imageOf(shown.Last)) {
-			images[1] = last;
-			before = static_cast<float>(shown.Last->Ways.size());
-		}
+		const water::ShoreView shown = ShownShore(shore);
+		if (shown.Map == nullptr) return {};
+		images[0] = std::ranges::find(Shores, shown.Map, &WaterShoreImage::Map)->Rows;
+		if (shown.Last != nullptr)
+			images[1] = std::ranges::find(Shores, shown.Last, &WaterShoreImage::Map)->Rows;
 		const water::ShoreMap &map = *shown.Map;
 		return {
 			{shown.Corner.X, shown.Corner.Z, map.CellMetres, shown.Share},
 			{static_cast<float>(map.CellsX),
 			 static_cast<float>(map.CellsZ),
 			 static_cast<float>(map.Ways.size()),
-			 before}
+			 shown.Last != nullptr ? static_cast<float>(shown.Last->Ways.size()) : 0.0f},
+			{shown.LastShift.X, shown.LastShift.Z, 0.0f, 0.0f}
 		};
 	}
 }

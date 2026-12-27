@@ -273,3 +273,38 @@ TEST_CASE("the sea over a small coast", "[water][shore]") {
 		CheckFade(turning, &coast, At(wind, 100.0));
 	}
 }
+
+// Off many sandy coasts the sea is knee deep for a hundred metres. Waves break where that
+// begins and run in over it as low white bores. What a long island lets through behind it is
+// as low, and has not broken.
+TEST_CASE("broken waves stay white across a shallow shelf", "[water][shore]") {
+	const scene::WaterWaves waves = Sea(scene::WaterWaveModel::Swell, 1.2f);
+	const auto depthAt = [](float x) {
+		return x < -40.0f ? 1.2f + (-40.0f - x) * 0.3f : 1.2f - (x + 40.0f) * 0.01f;
+	};
+	water::ShoreGround ground{CELLS, CELLS, 1.0f, DEPTH, {}};
+	for (int32_t z = 0; z < CELLS; z++)
+		for (int32_t x = 0; x < CELLS; x++) {
+			const float atX = static_cast<float>(x) + 0.5f - HALF, atZ = static_cast<float>(z) + 0.5f - HALF;
+			const bool isIsland = atX > -60.0f && atX < -45.0f && atZ > 0.0f;
+			const float over = isIsland ? 9.0f : -std::min(depthAt(atX), DEPTH);
+			ground.Steps.push_back(
+				static_cast<uint16_t>(std::round((over + DEPTH) / scene::WATER_TILE_STEP))
+			);
+		}
+	water::ShoreBake bake(ground, {LENGTH, waves.Height, DEPTH, 0.0f, 25.0f, 1});
+	while (!bake.Step(4096)) {}
+	const water::ShoreView shore{CORNER, bake.Map(), nullptr, 1.0f};
+	const auto whitest = [&](float x, float z) {
+		float most = 0.0f;
+		for (double seconds = 0.0; seconds < 30.0; seconds += 0.25)
+			most = std::max(most, water::EvaluateShore(shore, At(waves, seconds), x, z).Broken);
+		return most;
+	};
+	CHECK(whitest(-75.0f, -45.0f) < 0.02f);
+	for (const float x : {-25.0f, 0.0f, 25.0f}) {
+		INFO("depth " << depthAt(x));
+		CHECK(whitest(x, -45.0f) > 0.9f);
+	}
+	CHECK(whitest(-25.0f, 60.0f) < 0.2f);
+}

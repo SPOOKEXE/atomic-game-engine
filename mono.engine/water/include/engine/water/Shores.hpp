@@ -8,6 +8,9 @@
 // those rows, so a replica needs no ground of its own and never sees another
 // shore. A new map fades in over the one before.
 //
+// With `ShoreFollowsViewer` the box goes along with whoever looks. Then each machine looks
+// at the ground round its own viewer, and nothing of it is sent.
+//
 // @tier L9 · shared
 
 #include <engine/core/types/Vector3.hpp>
@@ -16,6 +19,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <span>
 
 namespace engine::ecs {
 	class Store;
@@ -30,12 +34,20 @@ namespace engine::water {
 		// The low corner of the box over X and Z, in the world.
 		core::Vector3 Corner;
 		std::shared_ptr<const ShoreMap> Map;
-		// The map of the same box that `Map` takes over from, or null for the open sea.
+		// The map that `Map` takes over from, or null for the open sea.
 		std::shared_ptr<const ShoreMap> Last;
 		// How far that is, 0 to 1. `Last` counts for the rest.
 		float Share = 1.0f;
+		// Metres from `Corner` to the low corner of the box of `Last`. Only a box that follows
+		// somebody has any.
+		core::Vector3 LastShift{};
 	};
 
 	// The shore of `body`, with a null `Map` while there is none.
 	[[nodiscard]] ShoreView ShoreOf(const ecs::Store &store, ecs::Entity body);
+
+	// Who looks at a world without being in it: the panels of an editor. A box that follows a
+	// viewer goes along with one of them, and with the camera or the players of the world only
+	// while there is none. For a world that has a shore, else it does nothing.
+	void SetShoreOnlookers(ecs::Store &store, std::span<const core::Vector3> eyes);
 }

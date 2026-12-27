@@ -50,6 +50,11 @@ many parts float, because every one of them asks for the height of the waves, bu
 cloth from above. A part does not feel waves shorter than itself, for they lift one side as much as they let the other
 down, so small ripples cost a boat nothing.
 
+Crests that are steep enough break and are white. As much of the sea is white as the wind that raises such waves would
+have, after [Monahan and O'Muircheartaigh, 1980](https://scilit.com/publications/3cd49b23f8ae5ea87d197556e7be23ab):
+under one part in a hundred at 9 m/s, and seven at 18. A `WindSea` goes by its wind and a `Swell` by its height and length,
+so a long, low swell has none. `Foam` multiplies it.
+
 Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `Ellipse`.
 
 ## Shores
@@ -57,8 +62,13 @@ Waves fade out over `ShoreFade` metres toward the edge of a `Rectangle` or an `E
 An `Ocean` with `ShoreWaves` on lets the ground change its waves. `Size` X and Z are then the box, about the body's position,
 in which it looks for a shore. Outside of it the sea is as open as before, and nobody sees where the box ends.
 
+Where nothing tells the waves of the ground, in a sea without `ShoreWaves` and past the box, they are as high over sand as
+over deep water. On ground that is nearly flat the picture then goes by the height of the still water, which laps a little:
+no trough lays the sand bare and no crest throws a sheet on dry land. What floats there still goes with the whole wave.
+
 - Waves turn toward the shore as the water gets shallow, crowd together, steepen and break. A reef or a bar breaks them
   further out, and the water behind it is calm. So is the lee side of an island.
+- Where the sea is knee deep for a hundred metres, broken waves run in over it as low bores that stay white in front.
 - On a gentle beach a thin sheet runs up and back, and a steep one is climbed higher, as measured on natural beaches
   ([Stockdon and others, 2006](https://pubs.usgs.gov/publication/70030520)). At a cliff or a wall the water goes up and down
   the face of it.
@@ -82,8 +92,17 @@ A map has at most 512 cells a side, of the `CellSize` of the body's `WaterCells`
 that. A box of 200 m has cells of half a metre at best, and one of 2 km has cells of 4 m, which smooths rocks away. Make the
 box as large as the island and its shallows, with about a seventh of it open sea on each side.
 
-A `Swell` is made for its one direction. A `WindSea` has four, along the axes, so its waves may turn with the wind at once,
-and no boat jumps. A part that floats in the box costs about half as much again as one at sea: a water step took 29 ms for
+**A coast longer than one box.** `ShoreFollowsViewer` lets the box go along with whoever looks, and `Position` X and Z then
+say nothing. It moves by an eighth of its width once the viewer is most of such a step off its middle, and the new map takes
+over from the old one in eight seconds, so nobody sees it move. Foam and wet sand move with it. That keeps up with a runner
+in a box of 512 m; who flies on or is moved far away has a new shore about three seconds after they stop. Each machine looks
+at the ground round its own camera, and a client therefore needs the ground there. A server's box goes along with one of its
+players. What floats on another beach rides the waves of the open sea. Studio's goes along with the panel that shows the
+world. `Island` has such a sea.
+
+A `Swell` is made for its one direction, and the lee side of an island is calm. With a `WaveSpread` over 45 it comes from
+all round, as a `WindSea` does, and there is surf on every coast. Such a sea has four maps, along the axes, so the waves of
+a `WindSea` may turn with the wind at once, and no boat jumps. A part that floats in the box costs about half as much again as one at sea: a water step took 29 ms for
 1,000 boxes on a shore and 19 ms for 1,000 at sea, with 12 waves, on a Ryzen 9 9900X that was busy with other work.
 
 ## Rivers
@@ -193,7 +212,8 @@ along its shore or round what floats in it, and no pale shallows.
 What waves leave on a shore is drawn over the scene of an eye, and each client keeps its own. Mirrors, portals, wormholes and
 traced rays show that ground dry. A shore no eye looks at costs nothing, and one that comes into view again begins with
 the last nine seconds of its waves. Foam and wet ground are kept in cells of 25 cm, or larger ones where the box is wider
-than 256 m.
+than 256 m. While the clock stands still, or steps back a little as a client's does when word of its server is late, they
+stay as they are.
 
 In a frame that is [drawn small and built back up](RENDERING_PRESETS.md#the-upscale-node), `water-motion` draws the surfaces
 once more for the upscaler. It writes how far the waves lifted each pixel's water since the last frame, on the clock the
@@ -232,7 +252,7 @@ An island or a wall gives no shelter. The wind blows as hard behind it, and ther
 | simulated bodies in one world | 8 |
 | parts that make waves in one simulated body | 64, the largest first. The rest still float. |
 | sources feeding one simulated body | 16 |
-| oceans with `ShoreWaves` in one world | 2 |
+| oceans with `ShoreWaves` in one world | 2, with one box each |
 | falls and rocks that throw spray at a time, on one machine | 32, the nearest and strongest first, within 150 m |
 | cells along one side of a shore's box | 512 |
 

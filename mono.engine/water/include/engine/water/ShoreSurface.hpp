@@ -45,7 +45,8 @@ namespace engine::water {
 		//@}
 	};
 
-	// Whether a place in the world is in the box of `shore`, and so not open sea.
+	// Whether a place in the world is in the box of `shore`, or in that of a map that still
+	// counts, and so not open sea.
 	[[nodiscard]] bool OverShore(const ShoreView &shore, float x, float z);
 
 	// The surface point that rests at (`restX`, `restZ`), in the world, and the water's

@@ -170,18 +170,63 @@ namespace engine::water {
 			return directionZ >= 0.0f ? 1 : 3;
 		}
 
+		// 0 at the sides of the box and 1 inside, over the band the map itself fades in.
+		Rate InsideOf(const ShoreMap &map, float x, float z) {
+			const float width = static_cast<float>(map.CellsX) * map.CellMetres;
+			const float length = static_cast<float>(map.CellsZ) * map.CellMetres;
+			const Rate alongX = x * 2.0f < width ? Rate{x, 1.0f} : Rate{width - x, -1.0f};
+			const Rate alongZ = z * 2.0f < length ? Rate{z, 0.0f, 1.0f} : Rate{length - z, 0.0f, -1.0f};
+			return Step(0.0f, std::min(width, length) * SHORE_EDGE_SHARE, Least(alongX, alongZ));
+		}
+
+		// Whether metres from the low corner are in the box of a map.
+		bool Within(const ShoreMap &map, float x, float z) {
+			return x > 0.0f && z > 0.0f && x < static_cast<float>(map.CellsX) * map.CellMetres &&
+				   z < static_cast<float>(map.CellsZ) * map.CellMetres;
+		}
+
+		// The fields of `ShoreCell` at a place. At the sides of the box the sea is as deep as
+		// outside of it, and no sheet runs up there.
+		Fields CellOf(const ShoreMap &map, const Near &near, float x, float z) {
+			Fields fields = Read(map.Cells, near);
+			const Rate inside = InsideOf(map, x, z);
+			const auto fade = [&](size_t field, float open) {
+				const Rate faded = (fields[field] + -open) * inside + open;
+				fields.Value[field] = faded.Value;
+				fields.X[field] = faded.X;
+				fields.Z[field] = faded.Z;
+			};
+			fade(1, SHORE_FELT_DEPTH);
+			fade(2, 1.0f);
+			return fields;
+		}
+
 		// What the waves of every heading find at a place, mixed from the map there was and
-		// the one that takes over.
+		// the one that takes over. Outside of the box of one of them that one is open sea.
 		class ShoreFields {
 		  public:
 			ShoreFields(const ShoreView &shore, float x, float z) : Now(*shore.Map), Share(shore.Share) {
 				NowNear = NearOf(Now, x, z);
-				All = Read(Now.Cells, NowNear);
+				All = CellOf(Now, NowNear, x, z);
 				if (Share >= 1.0f) return;
+				Fields before{{-Now.Sea.Depth, SHORE_FELT_DEPTH, 1.0f, 1.0f}, {}, {}};
 				Last = shore.Last.get();
-				if (Last != nullptr) LastNear = NearOf(*Last, x, z);
-				const Fields open{{-Now.Sea.Depth, SHORE_FELT_DEPTH, 1.0f, 1.0f}, {}, {}};
-				All = Mix(Last != nullptr ? Read(Last->Cells, LastNear) : open, All, Share);
+				if (Last != nullptr) {
+					const float lastX = x - shore.LastShift.X, lastZ = z - shore.LastShift.Z;
+					LastNear = NearOf(*Last, lastX, lastZ);
+					before = CellOf(*Last, LastNear, lastX, lastZ);
+					// The ground is the same for both, and only the one whose box it is in knows it.
+					const auto takeGround = [](Fields &fields, const Fields &from) {
+						fields.Value[0] = from.Value[0];
+						fields.X[0] = from.X[0];
+						fields.Z[0] = from.Z[0];
+					};
+					if (!Within(*Last, lastX, lastZ))
+						takeGround(before, All);
+					else if (!Within(Now, x, z))
+						takeGround(All, before);
+				}
+				All = Mix(before, All, Share);
 			}
 
 			const Fields &OfCell() const {
@@ -214,15 +259,6 @@ namespace engine::water {
 			std::array<Fields, static_cast<size_t>(SHORE_HEADINGS *SHORE_HEADINGS)> Ways{};
 			std::array<bool, static_cast<size_t>(SHORE_HEADINGS *SHORE_HEADINGS)> Known{};
 		};
-
-		// 0 at the sides of the box and 1 inside, over the band the map itself fades in.
-		Rate InsideOf(const ShoreMap &map, float x, float z) {
-			const float width = static_cast<float>(map.CellsX) * map.CellMetres;
-			const float length = static_cast<float>(map.CellsZ) * map.CellMetres;
-			const Rate alongX = x * 2.0f < width ? Rate{x, 1.0f} : Rate{width - x, -1.0f};
-			const Rate alongZ = z * 2.0f < length ? Rate{z, 0.0f, 1.0f} : Rate{length - z, 0.0f, -1.0f};
-			return Step(0.0f, std::min(width, length) * SHORE_EDGE_SHARE, Least(alongX, alongZ));
-		}
 
 		// Two sums over the waves, a quarter turn apart. `Up` is the height of the surface,
 		// and the length of both the height of the wave there.
@@ -281,6 +317,9 @@ namespace engine::water {
 			Rate MovedX, MovedZ;
 			// How many times closer together than at sea the crests are.
 			float Stretch = 1.0f;
+			// How high the waves are here for each metre they would be on their way in without
+			// the ground.
+			Rate Stays{1.0f};
 			std::array<Moving, scene::MAX_WATER_WAVES> Waves{};
 		};
 
@@ -294,12 +333,12 @@ namespace engine::water {
 			swept.Ground = cell[0];
 			swept.Sheet = cell[2];
 			const Rate sideways = cell[3];
-			// At the sides of the box the sea is as deep as outside of it.
-			swept.Depth = (cell[1] + -SHORE_FELT_DEPTH) * InsideOf(*shore.Map, x, z) + SHORE_FELT_DEPTH;
+			swept.Depth = cell[1];
 			swept.IsLand = Step(0.0f, 0.9f, swept.Depth) * -1.0f + 1.0f;
 			const bool nearLand = swept.IsLand.Value > 0.0f;
 
-			float crowded = 0.0f, height = 0.0f;
+			float crowded = 0.0f, height = 0.0f, came = 0.0f;
+			Rate stands;
 			const Rate isLong = Step(0.5f, 4.0f, swept.Depth);
 			for (int32_t index = 0; index < set.Count; index++) {
 				const Wave &part = set.Waves[static_cast<size_t>(index)];
@@ -333,8 +372,11 @@ namespace engine::water {
 				};
 				crowded += atSea.Value * stretch;
 				height += atSea.Value;
+				stands = stands + way[2] * rise.Value;
+				came += rise.Value;
 			}
 			if (height > 1.0e-6f) swept.Stretch = crowded / height;
+			if (came > 1.0e-6f) swept.Stays = stands * (1.0f / came);
 			return swept;
 		}
 
@@ -355,7 +397,13 @@ namespace engine::water {
 			const Rate isDeep = Step(FELT_FULLY, SHORE_FELT_DEPTH, depth);
 			const Rate most = AtLeast(depth, 0.0f) * MOST_OF_DEPTH + isDeep * 40.0f + 0.02f;
 			const Rate full = half * 2.0f;
-			const Rate broken = Step(0.75f, 1.15f, full * Inverse(most)) * Step(0.0f, 0.15f, depth);
+			// Water that lost height to the ground goes on as a bore, white in front, for as long
+			// as it is near the 0.42 of the depth the map lets it down to. In the lee of land a
+			// wave is lower too, but far lower than the water is deep.
+			const Rate high = full * Inverse(most);
+			const Rate came = high * Inverse(AtLeast(Least(swept.Stays, Rate{1.0f}), 0.05f));
+			const Rate broken =
+				Step(0.75f, 1.15f, came) * Step(0.35f, 0.55f, high) * Step(0.0f, 0.15f, depth);
 			const Rate amplitude = Least(full, most) * 0.5f;
 			// In shallow water a crest leans until its front is as steep as water stands.
 			const Rate isShallow = (Step(1.5f, 5.0f, depth * Inverse(AtLeast(full, 0.05f))) * -1.0f + 1.0f) *
@@ -432,9 +480,9 @@ namespace engine::water {
 	bool OverShore(const ShoreView &shore, float x, float z) {
 		if (shore.Map == nullptr) return false;
 		const float overX = x - shore.Corner.X, overZ = z - shore.Corner.Z;
-		return overX > 0.0f && overZ > 0.0f &&
-			   overX < static_cast<float>(shore.Map->CellsX) * shore.Map->CellMetres &&
-			   overZ < static_cast<float>(shore.Map->CellsZ) * shore.Map->CellMetres;
+		if (Within(*shore.Map, overX, overZ)) return true;
+		return shore.Share < 1.0f && shore.Last != nullptr &&
+			   Within(*shore.Last, overX - shore.LastShift.X, overZ - shore.LastShift.Z);
 	}
 
 	ShorePoint
