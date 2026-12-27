@@ -10,6 +10,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/AABB.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/water/ShallowWater.hpp>
 #include <engine/water/WaterField.hpp>
 #include <engine/water/WaterRegion.hpp>
@@ -22,6 +23,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <unordered_map>
@@ -135,7 +137,8 @@ namespace engine::render {
 	struct WaterDraw {
 		WaterKind Kind = WaterKind::Rectangle;
 		WaterBodyRow Row;
-		WaterWaveRows Waves{};
+		// Its waves in `WaterSet::Waves`.
+		uint32_t Waves = 0;
 		// Everything drawn of it, wet shore included. An ocean's has no sides.
 		core::AABB Bounds;
 	};
@@ -148,6 +151,19 @@ namespace engine::render {
 		core::Vector3 Zero;
 		// The first row of each piece in `WaterSet::SectionRows`, or `ABSENT`.
 		std::vector<uint32_t> Rows;
+		// What `JoinsOf` said of each stretch that was on screen since the water it may run
+		// into last moved. Empty, or one for each stretch.
+		std::vector<std::optional<std::array<WaterJoin, 2>>> Joins{};
+		// The pieces round the last few eyes. To ask the channels for eight kilometres of them
+		// takes over a millisecond in a dev build, and an eye stays near one place for many frames.
+		struct Round {
+			core::AABB Reach;
+			std::vector<uint32_t> Pieces;
+		};
+		std::vector<Round> Rounds{};
+
+		// The pieces that lie in `reach`, over X and Z, and some beside it.
+		const std::vector<uint32_t> &PiecesRound(const core::AABB &reach);
 
 		static constexpr uint32_t ABSENT = UINT32_MAX;
 	};
@@ -230,6 +246,8 @@ namespace engine::render {
 		water::WaterField Field;
 		// In the order of `Field.Bodies`.
 		std::vector<WaterDraw> Bodies;
+		// One for each authored body. The hundreds of ponds of a ground share theirs.
+		std::vector<WaterWaveRows> Waves;
 		// One for each river, in the order of `Field.Bodies`.
 		std::vector<WaterRiver> Rivers;
 		// One for each simulated body, in the order of `Field.Bodies`.
@@ -447,18 +465,6 @@ namespace engine::render {
 		uint32_t stretch
 	);
 
-	// The pieces of `river` on the device that can be on screen, from spring to mouth, each
-	// stretch after the one it runs into.
-	//
-	// @param flat As `WaterEye` takes it.
-	std::vector<RiverRun> RunsInView(
-		const WaterSet &set,
-		const WaterRiver &river,
-		const glm::mat4 &viewProjection,
-		const core::Vector3 &eye,
-		bool flat
-	);
-
 	// Whether all rays of a view start in one place.
 	bool HasEye(const glm::mat4 &viewProjection);
 
@@ -479,11 +485,42 @@ namespace engine::render {
 	// @return The index into `WATER_GRID_SIDES` to draw.
 	size_t PlaceWaterGrid(WaterBodyRow &row, WaterKind kind, const core::Vector3 &eye);
 
-	// Whether any of `bounds` can be on screen.
-	//
-	// @param eye  World position of the eye.
-	// @param flat As `WaterEye` takes it.
-	bool WaterInView(
-		const core::AABB &bounds, const glm::mat4 &viewProjection, const core::Vector3 &eye, bool flat
-	);
+	// What water a view can have on screen.
+	class WaterSight {
+	  public:
+		// @param eye  World position of the eye.
+		// @param flat As `WaterEye` takes it.
+		WaterSight(const glm::mat4 &viewProjection, const core::Vector3 &eye, bool flat);
+
+		// Whether any of `bounds` can be on screen.
+		[[nodiscard]] bool Sees(const core::AABB &bounds) const;
+		// The pieces of `river` on the device that can be on screen, from spring to mouth, each
+		// stretch after the one it runs into.
+		[[nodiscard]] std::vector<RiverRun> RunsOf(const WaterSet &set, WaterRiver &river) const;
+
+		[[nodiscard]] const glm::mat4 &Matrix() const {
+			return ViewProjection;
+		}
+		// Where a surface `surface` metres high is seen from, see `WaterEye`.
+		[[nodiscard]] core::Vector3 EyeOver(float surface) const {
+			return WaterEye(ViewProjection, Eye, surface, Flat);
+		}
+
+	  private:
+		glm::mat4 ViewProjection;
+		core::Vector3 Eye;
+		bool Flat;
+		graph::Frustum Sides;
+	};
+
+	// The bodies of a world that a view has on screen, found once for all its passes.
+	struct WaterSeen {
+		// Indices into `WaterSet::Bodies`. Rivers last, over the water their mouths fade into.
+		std::vector<uint32_t> Bodies;
+		// One for each of `WaterSet::Rivers`.
+		std::vector<std::vector<RiverRun>> Runs;
+	};
+
+	// Also finds the joins of the stretches in sight that `set` does not know yet.
+	WaterSeen SeenOf(WaterSet &set, const WaterSight &sight);
 }

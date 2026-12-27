@@ -1236,13 +1236,13 @@ namespace engine::render {
 				Recording.GraphEnabled(core::Name("water-surface")) ? Recording.WaterOf() : nullptr;
 			if (water != nullptr &&
 				std::ranges::any_of(bank.CapturePlan.Entries, [&](const SurfaceCaptureEntry &capture) {
+					const WaterSight sight(
+						capture.Matrices.ViewProjection,
+						capture.Frame.Position,
+						!HasEye(Prepared.Matrices.ViewProjection)
+					);
 					return std::ranges::any_of(water->Bodies, [&](const WaterDraw &draw) {
-						return WaterInView(
-							draw.Bounds,
-							capture.Matrices.ViewProjection,
-							capture.Frame.Position,
-							!HasEye(Prepared.Matrices.ViewProjection)
-						);
+						return sight.Sees(draw.Bounds);
 					});
 				}))
 				Prepared.SurfaceSignature = scene::MixSignature(Prepared.SurfaceSignature, water->Revision);

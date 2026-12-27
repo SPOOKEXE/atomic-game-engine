@@ -31,7 +31,6 @@
 
 #include <algorithm>
 #include <array>
-#include <numeric>
 #include <optional>
 
 namespace engine::render {
@@ -320,20 +319,11 @@ namespace engine::render {
 		// Runs `draw(run, row)` for what a view sees of the river that is body `index`, with
 		// the body's row filled in for that run.
 		template <typename Draw>
-		void EachRun(
-			const WaterSet &set,
-			size_t index,
-			const glm::mat4 &viewProjection,
-			const Vector3 &eye,
-			bool flat,
-			const Draw &draw
-		) {
+		void EachRun(const WaterSet &set, const WaterSeen &seen, size_t index, const Draw &draw) {
 			const auto river = std::ranges::find(set.Rivers, index, &WaterRiver::Body);
 			WaterBodyRow row = set.Bodies[index].Row;
-			uint32_t joined = UINT32_MAX;
-			for (const RiverRun &run : RunsInView(set, *river, viewProjection, eye, flat)) {
-				if (std::exchange(joined, run.Stretch) != run.Stretch)
-					row.Joins = JoinsOf(set.Bodies, set.Field, *river, run.Stretch);
+			for (const RiverRun &run : seen.Runs[static_cast<size_t>(river - set.Rivers.begin())]) {
+				row.Joins = *river->Joins[run.Stretch];
 				row.Rows = {
 					static_cast<float>(run.Steps + 1),
 					static_cast<float>(run.Quads[0]),
@@ -383,11 +373,10 @@ namespace engine::render {
 			SDL_BindGPUFragmentSamplers(pass, firstImage, bound.data(), MEMORY_IMAGES);
 		}
 
-		// Draws every body in sight of `view` into `pass`, whose pipeline, viewport, fourth
-		// fragment block and first `ownImages` samplers are set. Rivers last, over the water
-		// their mouths fade into.
+		// Draws every body that is `seen` from `view` into `pass`, whose pipeline, viewport,
+		// fourth fragment block and first `ownImages` samplers are set.
 		//
-		// @param viewProjection The matrix `view` was made of.
+		// @param sight What `seen` was found with, and `view` made of.
 		// @param smooth For what waves left on a shore, or null for a shader without foam.
 		void DrawSurfaces(
 			SDL_GPUCommandBuffer *command,
@@ -395,14 +384,13 @@ namespace engine::render {
 			const WaterResources &water,
 			const WaterSet &set,
 			const WaterViewRow &view,
-			const glm::mat4 &viewProjection,
+			const WaterSight &sight,
+			const WaterSeen &seen,
 			SDL_GPUSampler *nearest,
 			SDL_GPUSampler *smooth,
 			uint32_t ownImages,
 			FrameResult &result
 		) {
-			const Vector3 eye{view.Eye.x, view.Eye.y, view.Eye.z};
-			const bool flat = view.Images.w > 0.0f;
 			SDL_GPUBuffer *const sections = set.SectionRows != nullptr ? set.SectionRows : water.NoRows;
 			const auto bindRows = [&](SDL_GPUBuffer *cells) {
 				const std::array<SDL_GPUBuffer *, 2> rows{sections, cells};
@@ -414,44 +402,30 @@ namespace engine::render {
 			SDL_PushGPUVertexUniformData(command, 0, &view, sizeof(view));
 			SDL_PushGPUFragmentUniformData(command, 0, &view, sizeof(view));
 			uint64_t surfaces = 0, draws = 0, triangles = 0;
-			std::vector<size_t> order(set.Bodies.size());
-			std::iota(order.begin(), order.end(), size_t{0});
-			std::ranges::stable_partition(order, [&](size_t index) {
-				return set.Bodies[index].Kind != WaterKind::River;
-			});
-			for (const size_t index : order) {
+			for (const size_t index : seen.Bodies) {
 				const WaterDraw &draw = set.Bodies[index];
-				if (!WaterInView(draw.Bounds, viewProjection, eye, flat)) continue;
+				const WaterWaveRows &waves = set.Waves[draw.Waves];
 				WaterBodyRow row = draw.Row;
 				const bool river = draw.Kind == WaterKind::River, simulated = draw.Kind == WaterKind::Cells;
 				const size_t grid =
-					river || simulated
-						? 0
-						: PlaceWaterGrid(row, draw.Kind, WaterEye(viewProjection, eye, row.Place.y, flat));
+					river || simulated ? 0 : PlaceWaterGrid(row, draw.Kind, sight.EyeOver(row.Place.y));
 				BindShore(pass, water, set.Field.Bodies[index], nearest, ownImages, true, row);
 				if (smooth != nullptr)
 					BindShoreLeft(
 						pass, water, set, set.Field.Bodies[index].Body, smooth, ownImages + SHORE_IMAGES
 					);
-				SDL_PushGPUVertexUniformData(command, 2, draw.Waves.data(), sizeof(draw.Waves));
-				SDL_PushGPUFragmentUniformData(command, 2, draw.Waves.data(), sizeof(draw.Waves));
+				SDL_PushGPUVertexUniformData(command, 2, waves.data(), sizeof(waves));
+				SDL_PushGPUFragmentUniformData(command, 2, waves.data(), sizeof(waves));
 				if (river) {
 					uint32_t drawn = 0;
-					EachRun(
-						set,
-						index,
-						viewProjection,
-						eye,
-						flat,
-						[&](const RiverRun &run, const WaterBodyRow &piece) {
-							SDL_PushGPUVertexUniformData(command, 1, &piece, sizeof(piece));
-							SDL_PushGPUFragmentUniformData(command, 1, &piece, sizeof(piece));
-							const uint32_t corners = run.Steps * run.Quads[0] * run.Quads[1] * 6u;
-							SDL_DrawGPUPrimitives(pass, corners, 1, 0, 0);
-							triangles += corners / 3u;
-							drawn++;
-						}
-					);
+					EachRun(set, seen, index, [&](const RiverRun &run, const WaterBodyRow &piece) {
+						SDL_PushGPUVertexUniformData(command, 1, &piece, sizeof(piece));
+						SDL_PushGPUFragmentUniformData(command, 1, &piece, sizeof(piece));
+						const uint32_t corners = run.Steps * run.Quads[0] * run.Quads[1] * 6u;
+						SDL_DrawGPUPrimitives(pass, corners, 1, 0, 0);
+						triangles += corners / 3u;
+						drawn++;
+					});
 					surfaces += drawn > 0 ? 1 : 0;
 					draws += drawn;
 					continue;
@@ -492,14 +466,10 @@ namespace engine::render {
 	bool ViewRecording::WaterInSight() const {
 		const WaterSet *set = WaterOf();
 		if (set == nullptr) return false;
-		const glm::vec4 &eye = Prepared.Uniforms.Eye;
+		const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
+		const WaterSight sight(viewProjection, LensOf(Prepared.Uniforms), !HasEye(viewProjection));
 		return std::ranges::any_of(set->Bodies, [&](const WaterDraw &draw) {
-			return WaterInView(
-				draw.Bounds,
-				Prepared.Matrices.ViewProjection,
-				{eye.x, eye.y, eye.z},
-				!HasEye(Prepared.Matrices.ViewProjection)
-			);
+			return sight.Sees(draw.Bounds);
 		});
 	}
 
@@ -661,8 +631,8 @@ namespace engine::render {
 			environment.IsValid() ? 1.0f : 0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y
 		};
 		if (!shadow.IsValid()) view.Shadow.x = 0.0f;
-		const Vector3 eye{view.Eye.x, view.Eye.y, view.Eye.z};
-		const bool flat = view.Images.w > 0.0f;
+		const WaterSight sight(viewProjection, LensOf(Prepared.Uniforms), !HasEye(viewProjection));
+		const WaterSeen seen = SeenOf(set, sight);
 		const SDL_GPUViewport viewport{
 			0, 0, static_cast<float>(lit.Width), static_cast<float>(lit.Height), 0, 1
 		};
@@ -679,7 +649,7 @@ namespace engine::render {
 		const auto boxOf = [&](const WaterDraw &draw) {
 			WaterBodyRow row = draw.Row;
 			if (draw.Kind != WaterKind::Ocean) return row;
-			const Vector3 over = WaterEye(viewProjection, eye, row.Place.y, flat);
+			const Vector3 over = sight.EyeOver(row.Place.y);
 			row.Place.x = over.X;
 			row.Place.z = over.Z;
 			row.Axes = {1.0f, 0.0f, 0.0f, 1.0f};
@@ -698,9 +668,9 @@ namespace engine::render {
 			SDL_BindGPUVertexStorageBuffers(pass, 0, &sections, 1);
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &view, sizeof(view));
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
-			for (size_t index = 0; index < set.Bodies.size(); index++) {
+			for (const size_t index : seen.Bodies) {
 				const WaterDraw &draw = set.Bodies[index];
-				if (shoreless(draw) || !WaterInView(draw.Bounds, viewProjection, eye, flat)) continue;
+				if (shoreless(draw)) continue;
 				const auto box = [&](uint32_t pieces, const WaterBodyRow &row) {
 					SDL_PushGPUVertexUniformData(Live.Command, 1, &row, sizeof(row));
 					SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
@@ -708,14 +678,9 @@ namespace engine::render {
 					++Result.DrawCalls;
 				};
 				if (draw.Kind == WaterKind::River) {
-					EachRun(
-						set,
-						index,
-						viewProjection,
-						eye,
-						flat,
-						[&](const RiverRun &run, const WaterBodyRow &row) { box(run.Steps, row); }
-					);
+					EachRun(set, seen, index, [&](const RiverRun &run, const WaterBodyRow &row) {
+						box(run.Steps, row);
+					});
 					continue;
 				}
 				WaterBodyRow row = boxOf(draw);
@@ -772,10 +737,10 @@ namespace engine::render {
 				box.Extent.x = 0.5f * (bounds.Maximum.X - bounds.Minimum.X);
 				box.Extent.y = 0.5f * (bounds.Maximum.Z - bounds.Minimum.Z);
 				box.Look.w = bounds.Maximum.Y - row.Place.y;
-				if (!WaterInView(bounds, viewProjection, eye, flat)) continue;
+				if (!sight.Sees(bounds)) continue;
 				SDL_PushGPUVertexUniformData(Live.Command, 1, &box, sizeof(box));
 				SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
-				const WaterWaveRows &waves = set.Bodies[index].Waves;
+				const WaterWaveRows &waves = set.Waves[set.Bodies[index].Waves];
 				SDL_PushGPUFragmentUniformData(Live.Command, 2, waves.data(), sizeof(waves));
 				SDL_DrawGPUPrimitives(pass, 36, 1, 0, 0);
 				++Result.DrawCalls;
@@ -799,9 +764,9 @@ namespace engine::render {
 				SDL_GPUTextureSamplerBinding{linear.Texture, nearest}, samplers[2], samplers[3]
 			};
 			SDL_BindGPUFragmentSamplers(pass, 0, own.data(), static_cast<uint32_t>(own.size()));
-			for (size_t index = 0; index < set.Bodies.size(); index++) {
+			for (const size_t index : seen.Bodies) {
 				const WaterDraw &draw = set.Bodies[index];
-				if (!laps(draw) || !WaterInView(draw.Bounds, viewProjection, eye, flat)) continue;
+				if (!laps(draw)) continue;
 				WaterBodyRow row = draw.Row, box = boxOf(draw);
 				BindShore(
 					pass,
@@ -815,7 +780,8 @@ namespace engine::render {
 				box.Look.w = row.Wind.z;
 				SDL_PushGPUVertexUniformData(Live.Command, 1, &box, sizeof(box));
 				SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
-				SDL_PushGPUFragmentUniformData(Live.Command, 2, draw.Waves.data(), sizeof(draw.Waves));
+				const WaterWaveRows &waves = set.Waves[draw.Waves];
+				SDL_PushGPUFragmentUniformData(Live.Command, 2, waves.data(), sizeof(waves));
 				SDL_DrawGPUPrimitives(pass, 36, 1, 0, 0);
 				++Result.DrawCalls;
 			}
@@ -854,7 +820,8 @@ namespace engine::render {
 			water,
 			set,
 			view,
-			viewProjection,
+			sight,
+			seen,
 			nearest,
 			State->SurfaceSampler,
 			static_cast<uint32_t>(samplers.size()),
@@ -896,7 +863,7 @@ namespace engine::render {
 		if (pass == nullptr) return false;
 		if (wet && EnsureMotionPipeline(*State, *State->Water, drawn)) {
 			WaterResources &water = *State->Water;
-			const WaterSet &set = *WaterOf();
+			WaterSet &set = WorldOf(water, *Input.Source);
 			const TemporalView &kept = *Prepared.Temporal;
 			const glm::mat4 &viewProjection = Prepared.Matrices.ViewProjection;
 			WaterViewRow view = ViewRow(Prepared.Uniforms, viewProjection, set, State->Terrain.get());
@@ -919,13 +886,15 @@ namespace engine::render {
 				kept.ViewProjection, kept.PreviousViewProjection, {set.Step, 0.0f, 0.0f, 0.0f}
 			};
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, &motion, sizeof(motion));
+			const WaterSight sight(viewProjection, LensOf(Prepared.Uniforms), !HasEye(viewProjection));
 			DrawSurfaces(
 				Live.Command,
 				pass,
 				water,
 				set,
 				view,
-				viewProjection,
+				sight,
+				SeenOf(set, sight),
 				State->Textures.PixelSampler(),
 				nullptr,
 				1,
@@ -972,16 +941,16 @@ namespace engine::render {
 		const Impl::NamedTexture &environment,
 		uint32_t height
 	) {
-		const WaterSet *set = WaterOf();
-		if (set == nullptr || set->PicturesFrame != State->FrameCounter ||
+		const WaterSet *shown = WaterOf();
+		if (shown == nullptr || shown->PicturesFrame != State->FrameCounter ||
 			!GraphEnabled(core::Name("water-surface")))
 			return;
 		const Vector3 eye{lighting.Eye.x, lighting.Eye.y, lighting.Eye.z};
 		const bool flat = !HasEye(Prepared.Matrices.ViewProjection);
-		if (std::ranges::none_of(set->Bodies, [&](const WaterDraw &draw) {
-				return WaterInView(draw.Bounds, viewProjection, eye, flat);
-			}))
-			return;
+		WaterSet &set = WorldOf(*State->Water, *Input.Source);
+		const WaterSight sight(viewProjection, eye, flat);
+		const WaterSeen seen = SeenOf(set, sight);
+		if (seen.Bodies.empty()) return;
 		ENGINE_PROFILE_CAT("water picture", core::ProfileCategory::Portals);
 		// A profile times it apart from the capture it is drawn into.
 		const core::Name around = Live.TimedName;
@@ -992,7 +961,7 @@ namespace engine::render {
 		WaterViewRow view;
 		view.ViewProjection = frame.ViewProjection;
 		view.LightViewProjection = PictureSun();
-		view.Eye = {eye.X, eye.Y, eye.Z, set->Seconds};
+		view.Eye = {eye.X, eye.Y, eye.Z, set.Seconds};
 		const glm::vec2 pixel = PixelMetres(viewProjection, eye, height, flat);
 		view.Images = {
 			environment.IsValid() ? 1.0f : 0.0f, rain != nullptr ? rain->Rate : 0.0f, pixel.x, pixel.y
@@ -1003,7 +972,7 @@ namespace engine::render {
 		view.Shadow = {lighting.Flags.x, lighting.Flags.y, 0.0f, 0.0f};
 		view.FogColour = lighting.FogColour;
 		view.Fog = lighting.Fog;
-		view.Wind.z = static_cast<float>(set->WakeCount);
+		view.Wind.z = static_cast<float>(set.WakeCount);
 		State->Graphics.Bind(pass, water.Picture, formats);
 		const ShadowBinding shadow = ShadowBindings();
 		const std::array<SDL_GPUTextureSamplerBinding, 2> samplers{
@@ -1014,14 +983,15 @@ namespace engine::render {
 			SDL_GPUTextureSamplerBinding{shadow.Texture, shadow.Sampler},
 		};
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
-		SDL_PushGPUFragmentUniformData(Live.Command, 3, set->Wakes.data(), sizeof(set->Wakes));
+		SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 		DrawSurfaces(
 			Live.Command,
 			pass,
 			water,
-			*set,
+			set,
 			view,
-			viewProjection,
+			sight,
+			seen,
 			State->Textures.PixelSampler(),
 			State->SurfaceSampler,
 			static_cast<uint32_t>(samplers.size()),
@@ -1087,7 +1057,9 @@ namespace engine::render {
 		SDL_SetGPUViewport(pass, &viewport);
 		const SDL_GPUTextureSamplerBinding sampled{linear.Texture, State->Textures.PixelSampler()};
 		SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
-		SDL_PushGPUFragmentUniformData(Live.Command, 2, draw.Waves.data(), sizeof(draw.Waves));
+		SDL_PushGPUFragmentUniformData(
+			Live.Command, 2, set.Waves[draw.Waves].data(), sizeof(set.Waves[draw.Waves])
+		);
 		for (const bool scatter : {false, true}) {
 			State->Graphics.Bind(
 				pass, scatter ? water.Scatter : water.Absorb, PackTargetFormats(image.Format)

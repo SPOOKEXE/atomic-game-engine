@@ -850,6 +850,7 @@ namespace engine::water {
 			}
 			if (network != nullptr && !network->Ponds().empty()) {
 				const size_t first = field.Bodies.size();
+				field.Bodies.reserve(first + network->Ponds().size() + 1);
 				for (const scene::RiverPond &pond : network->Ponds())
 					field.Bodies.push_back(PondOf(water, pond, zero));
 				field.Ponds.push_back({first, network->Ponds().size(), std::move(network), zero});

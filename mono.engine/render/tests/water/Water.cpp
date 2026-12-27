@@ -205,7 +205,7 @@ TEST_CASE("a flat camera has its water grid under the picture", "[render][water]
 				CHECK(std::hypot(over.X - 70.0f, over.Z) < 0.5f);
 				CHECK(over.Y > 5.0f);
 				CHECK(over.Y < 18.0f);
-				CHECK(WaterInView(sea, matrix(frame), far, true));
+				CHECK(WaterSight(matrix(frame), far, true).Sees(sea));
 			}
 	}
 }
@@ -286,9 +286,47 @@ TEST_CASE("a river knows the water its ends run into", "[render][water]") {
 	const core::CFrame above = core::CFrame::LookAt({1000, 130, 60}, {1000, 30, 0});
 	const glm::mat4 view = scene::ResolveCamera(above, {}, 1.6f).ViewProjection;
 	std::vector<uint32_t> order;
-	for (const RiverRun &run : RunsInView(set, both, view, above.Position, false))
+	for (const RiverRun &run : WaterSight(view, above.Position, false).RunsOf(set, both))
 		if (order.empty() || order.back() != run.Stretch) order.push_back(run.Stretch);
 	CHECK(order == std::vector<uint32_t>{1, 0});
+}
+
+// Eight kilometres of rivers are asked of the channels once, not for each pass of each frame.
+TEST_CASE("an eye that hardly moves asks a river for its pieces once", "[render][water]") {
+	std::vector<water::ChannelPoint> points;
+	std::vector<water::RiverStretch> stretches;
+	for (uint32_t line = 0; line < 12; line++) {
+		stretches.push_back({static_cast<uint32_t>(points.size()), 20});
+		for (int at = 0; at < 20; at++)
+			points.push_back(
+				{{static_cast<float>(at) * 100.0f,
+				  50.0f - static_cast<float>(at),
+				  static_cast<float>(line) * 150.0f},
+				 {6, 1, 1}}
+			);
+	}
+	WaterRiver river;
+	river.Channels = std::make_shared<const water::RiverChannels>(points, stretches, 0.0f);
+	const auto reachAt = [](float x, float z) {
+		return core::AABB{{x - 300, -1, z - 300}, {x + 300, 1, z + 300}};
+	};
+	std::vector<uint32_t> asked;
+	const auto isWhole = [&](const core::AABB &reach) {
+		const std::vector<uint32_t> &kept = river.PiecesRound(reach);
+		river.Channels->Over(reach, asked);
+		return !asked.empty() && std::ranges::is_sorted(kept) && std::ranges::includes(kept, asked);
+	};
+	CHECK(isWhole(reachAt(900, 800)));
+	// Two panels that look from far apart, each a step further every frame.
+	for (int step = 0; step < 100; step++) {
+		CHECK(isWhole(reachAt(900.0f + static_cast<float>(step), 800)));
+		CHECK(isWhole(reachAt(100, 200.0f + static_cast<float>(step))));
+	}
+	CHECK(river.Rounds.size() == 2);
+	// Many eyes, and an eye that goes far, do not pile up.
+	for (int step = 0; step < 40; step++)
+		CHECK(isWhole(reachAt(static_cast<float>(step) * 50.0f, static_cast<float>(step % 5) * 300.0f)));
+	CHECK(river.Rounds.size() <= 8);
 }
 
 TEST_CASE("as much of a sea is white as its wind would have", "[render][water]") {

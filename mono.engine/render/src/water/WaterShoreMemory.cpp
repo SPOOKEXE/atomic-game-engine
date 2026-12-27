@@ -127,7 +127,7 @@ namespace engine::render {
 		SDL_GPUSampler *nearest,
 		SDL_GPUSampler *smooth
 	) {
-		const bool flat = !HasEye(viewProjection);
+		const WaterSight sight(viewProjection, eye, !HasEye(viewProjection));
 		uint32_t dispatches = 0;
 		std::erase_if(set.Memories, [&](WaterShoreMemory &memory) {
 			const auto body = std::ranges::find(set.Field.Bodies, memory.Body, &water::CompiledWater::Body);
@@ -142,9 +142,7 @@ namespace engine::render {
 			row.Shore = ShoreRowOf(body.Shore, maps);
 			const water::ShoreView shown = ShownShore(body.Shore);
 			// Nothing to carry on until the map is here.
-			if (row.Shore.Maps.z == 0.0f ||
-				!WaterInView(ShoreBoundsOf(row, *shown.Map), viewProjection, eye, flat))
-				continue;
+			if (row.Shore.Maps.z == 0.0f || !sight.Sees(ShoreBoundsOf(row, *shown.Map))) continue;
 			auto held = std::ranges::find(set.Memories, body.Body, &WaterShoreMemory::Body);
 			if (held == set.Memories.end()) {
 				held = set.Memories.emplace(set.Memories.end());
@@ -240,7 +238,7 @@ namespace engine::render {
 					};
 					SDL_BindGPUComputeSamplers(pass, 0, read.data(), static_cast<uint32_t>(read.size()));
 					SDL_BindGPUComputeStorageBuffers(pass, 0, &memory.Pieces, 1);
-					const WaterWaveRows &waves = set.Bodies[index].Waves;
+					const WaterWaveRows &waves = set.Waves[set.Bodies[index].Waves];
 					const StepRow step{
 						{static_cast<float>(width),
 						 static_cast<float>(height),

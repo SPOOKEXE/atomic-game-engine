@@ -88,6 +88,18 @@ namespace engine::render {
 			return row;
 		}
 
+		WaterWaveRows PackWaves(const water::WaveSet &waves) {
+			WaterWaveRows rows{};
+			for (int32_t index = 0; index < waves.Count; index++) {
+				const water::Wave &wave = waves.Waves[static_cast<size_t>(index)];
+				rows[static_cast<size_t>(index)] = {
+					{wave.DirectionX, wave.DirectionZ, wave.WaveNumber, wave.Amplitude},
+					{wave.Sharpness, wave.AngularFrequency, wave.Phase, 0.0f}
+				};
+			}
+			return rows;
+		}
+
 		WaterDraw Pack(const water::CompiledWater &body, const WaterBodyRow &look) {
 			WaterDraw draw;
 			draw.Kind = KindOf(body.Settings.Shape);
@@ -108,13 +120,6 @@ namespace engine::render {
 				body.Settings.Flow.Z,
 				static_cast<float>(body.Waves.Count)
 			};
-			for (int32_t index = 0; index < body.Waves.Count; index++) {
-				const water::Wave &wave = body.Waves.Waves[static_cast<size_t>(index)];
-				draw.Waves[static_cast<size_t>(index)] = {
-					{wave.DirectionX, wave.DirectionZ, wave.WaveNumber, wave.Amplitude},
-					{wave.Sharpness, wave.AngularFrequency, wave.Phase, 0.0f}
-				};
-			}
 			if (draw.Kind == WaterKind::Cells) {
 				const water::WaterRegion &region = *body.Cells;
 				const float cell = region.Grid.CellMetres;
@@ -151,7 +156,11 @@ namespace engine::render {
 		// The wind that ripples `body`: that of `weather` over it. In a world without any it is
 		// the one its own sea is sized by, and for other water `breeze`.
 		glm::vec2 WindOn(
-			ecs::Store &store, ecs::Entity weather, const glm::vec2 &breeze, const water::CompiledWater &body
+			ecs::Store &store,
+			ecs::Entity weather,
+			const glm::vec2 &breeze,
+			const water::CompiledWater &body,
+			const scene::WaterWaves *waves
 		) {
 			// A river's points may be far from the body they belong to.
 			Vector3 place = body.Position;
@@ -160,7 +169,6 @@ namespace engine::render {
 				place = body.RiversZero + points[points.size() / 2].Position;
 			}
 			if (const auto wind = water::WindOver(store, weather, place)) return {wind->X, wind->Z};
-			const auto *waves = store.Get<scene::WaterWaves>(body.Body);
 			if (waves == nullptr || waves->Model != scene::WaterWaveModel::WindSea) return breeze;
 			const float heading = waves->Direction * std::numbers::pi_v<float> / 180.0f;
 			return glm::vec2{std::cos(heading), std::sin(heading)} * Within(waves->WindSpeed, 0.0f, 100.0f);
@@ -214,16 +222,27 @@ namespace engine::render {
 			return seconds - cells.StirredSeconds < SETTLE_SECONDS;
 		}
 
+		// Whether every lake and sea lies where it did, so that rivers still run into them as
+		// `JoinsOf` found.
+		bool LieAsBefore(const WaterSet &a, const WaterSet &b) {
+			return std::ranges::equal(a.Bodies, b.Bodies, [](const WaterDraw &one, const WaterDraw &other) {
+				return one.Kind == other.Kind && one.Row.Place == other.Row.Place &&
+					   one.Row.Axes == other.Row.Axes && one.Row.Extent == other.Row.Extent;
+			});
+		}
+
 		bool SamePicture(const WaterSet &a, const WaterSet &b) {
 			if (a.Seconds != b.Seconds || a.WakeCount != b.WakeCount || a.Bodies.size() != b.Bodies.size() ||
+				a.Waves.size() != b.Waves.size() ||
+				std::memcmp(a.Waves.data(), b.Waves.data(), a.Waves.size() * sizeof(WaterWaveRows)) != 0 ||
 				std::memcmp(a.Wakes.data(), b.Wakes.data(), sizeof(a.Wakes)) != 0 ||
 				!std::ranges::equal(a.Rivers, b.Rivers, [](const WaterRiver &one, const WaterRiver &other) {
 					return one.Channels == other.Channels && one.Zero == other.Zero;
 				}))
 				return false;
 			for (size_t index = 0; index < a.Bodies.size(); index++)
-				if (std::memcmp(&a.Bodies[index].Row, &b.Bodies[index].Row, sizeof(WaterBodyRow)) != 0 ||
-					std::memcmp(&a.Bodies[index].Waves, &b.Bodies[index].Waves, sizeof(WaterWaveRows)) != 0)
+				if (a.Bodies[index].Waves != b.Bodies[index].Waves ||
+					std::memcmp(&a.Bodies[index].Row, &b.Bodies[index].Row, sizeof(WaterBodyRow)) != 0)
 					return false;
 			return std::ranges::equal(
 				a.Field.Bodies,
@@ -423,6 +442,29 @@ namespace engine::render {
 		}
 	}
 
+	const std::vector<uint32_t> &WaterRiver::PiecesRound(const core::AABB &reach) {
+		// Metres an eye may go before the pieces round it are asked for again.
+		constexpr float MARGIN = 128.0f;
+		// More than the panels and mirrors that look at one world from far apart.
+		constexpr size_t MOST_ROUNDS = 8;
+		const auto covers = [&](const Round &round) {
+			return round.Reach.Minimum.X <= reach.Minimum.X && round.Reach.Minimum.Z <= reach.Minimum.Z &&
+				   round.Reach.Maximum.X >= reach.Maximum.X && round.Reach.Maximum.Z >= reach.Maximum.Z;
+		};
+		// The one used last is the last.
+		const auto known = std::ranges::find_if(Rounds, covers);
+		if (known != Rounds.end()) {
+			std::rotate(known, known + 1, Rounds.end());
+			return Rounds.back().Pieces;
+		}
+		if (Rounds.size() >= MOST_ROUNDS) Rounds.erase(Rounds.begin());
+		Round &round = Rounds.emplace_back();
+		const Vector3 more{MARGIN, 0.0f, MARGIN};
+		round.Reach = {reach.Minimum - more, reach.Maximum + more};
+		Channels->Over(round.Reach, round.Pieces);
+		return round.Pieces;
+	}
+
 	bool WaterResources::UploadSections(
 		SDL_GPUCommandBuffer *command,
 		WaterSet &set,
@@ -431,11 +473,9 @@ namespace engine::render {
 		uint64_t frame
 	) {
 		const bool flat = !HasEye(viewProjection);
-		std::vector<std::vector<uint32_t>> wanted(set.Rivers.size());
-		for (size_t index = 0; index < set.Rivers.size(); index++)
-			set.Rivers[index].Channels->Over(
-				ReachRound(set, set.Rivers[index], viewProjection, eye, flat), wanted[index]
-			);
+		std::vector<const std::vector<uint32_t> *> wanted;
+		for (WaterRiver &river : set.Rivers)
+			wanted.push_back(&river.PiecesRound(ReachRound(set, river, viewProjection, eye, flat)));
 
 		std::vector<WaterSectionRow> rows;
 		// Lays out what is missing behind row `from`. A piece that begins on the last row
@@ -444,7 +484,7 @@ namespace engine::render {
 			rows.clear();
 			for (size_t index = 0; index < set.Rivers.size(); index++) {
 				WaterRiver &river = set.Rivers[index];
-				for (const uint32_t piece : wanted[index]) {
+				for (const uint32_t piece : *wanted[index]) {
 					if (river.Rows[piece] != WaterRiver::ABSENT) continue;
 					const auto next = from + static_cast<uint32_t>(rows.size());
 					const auto sections = river.Channels->SectionsOf(piece);
@@ -506,29 +546,27 @@ namespace engine::render {
 		return true;
 	}
 
-	std::vector<RiverRun> RunsInView(
-		const WaterSet &set,
-		const WaterRiver &river,
-		const glm::mat4 &viewProjection,
-		const Vector3 &eye,
-		bool flat
-	) {
+	WaterSight::WaterSight(const glm::mat4 &viewProjection, const Vector3 &eye, bool flat)
+		: ViewProjection(viewProjection), Eye(eye), Flat(flat),
+		  Sides(graph::Frustum::FromViewProjection(viewProjection)) {}
+
+	std::vector<RiverRun> WaterSight::RunsOf(const WaterSet &set, WaterRiver &river) const {
 		std::vector<RiverRun> runs;
-		std::vector<uint32_t> pieces;
-		const core::AABB reach = ReachRound(set, river, viewProjection, eye, flat);
-		river.Channels->Over(reach, pieces);
+		const core::AABB reach = ReachRound(set, river, ViewProjection, Eye, Flat);
 		const Vector3 from = reach.Centre();
-		const graph::Frustum frustum = graph::Frustum::FromViewProjection(viewProjection);
 		const float waves = set.Field.Bodies[river.Body].Waves.Reach;
 		const Vector3 below{waves + 1.0f, waves + 0.5f, waves + 1.0f};
 		const Vector3 above{waves + 1.0f, waves + set.Bodies[river.Body].Row.Look.w + 1.0f, waves + 1.0f};
 		uint32_t last = 0;
-		for (const uint32_t piece : pieces) {
+		const std::span<const water::RiverPiece> cuts = river.Channels->Pieces();
+		for (const uint32_t piece : river.PiecesRound(reach)) {
 			const uint32_t row = river.Rows[piece];
-			const water::RiverPiece &cut = river.Channels->Pieces()[piece];
+			const water::RiverPiece &cut = cuts[piece];
 			const core::AABB &bounds = cut.Bounds;
-			if (row == WaterRiver::ABSENT ||
-				!frustum.Intersects(
+			if (row == WaterRiver::ABSENT || bounds.Maximum.X < reach.Minimum.X ||
+				bounds.Minimum.X > reach.Maximum.X || bounds.Maximum.Z < reach.Minimum.Z ||
+				bounds.Minimum.Z > reach.Maximum.Z ||
+				!Sides.Intersects(
 					core::AABB{bounds.Minimum + river.Zero - below, bounds.Maximum + river.Zero + above}
 				))
 				continue;
@@ -657,17 +695,37 @@ namespace engine::render {
 		return grid;
 	}
 
-	bool
-	WaterInView(const core::AABB &bounds, const glm::mat4 &viewProjection, const Vector3 &from, bool flat) {
-		const Vector3 eye = WaterEye(viewProjection, from, bounds.Maximum.Y, flat);
+	bool WaterSight::Sees(const core::AABB &bounds) const {
+		const Vector3 eye = EyeOver(bounds.Maximum.Y);
 		const float reach = std::isinf(bounds.Maximum.X) ? OCEAN_END_METRES : OCEAN_REACH_METRES;
 		const float lowX = std::max(bounds.Minimum.X, eye.X - reach);
 		const float highX = std::min(bounds.Maximum.X, eye.X + reach);
 		const float lowZ = std::max(bounds.Minimum.Z, eye.Z - reach);
 		const float highZ = std::min(bounds.Maximum.Z, eye.Z + reach);
 		if (lowX > highX || lowZ > highZ) return false;
-		return graph::Frustum::FromViewProjection(viewProjection)
-			.Intersects(core::AABB{{lowX, bounds.Minimum.Y, lowZ}, {highX, bounds.Maximum.Y, highZ}});
+		return Sides.Intersects(core::AABB{{lowX, bounds.Minimum.Y, lowZ}, {highX, bounds.Maximum.Y, highZ}});
+	}
+
+	WaterSeen SeenOf(WaterSet &set, const WaterSight &sight) {
+		WaterSeen seen;
+		std::vector<uint32_t> rivers;
+		for (uint32_t index = 0; index < set.Bodies.size(); index++) {
+			const WaterDraw &draw = set.Bodies[index];
+			if (sight.Sees(draw.Bounds))
+				(draw.Kind == WaterKind::River ? rivers : seen.Bodies).push_back(index);
+		}
+		seen.Runs.resize(set.Rivers.size());
+		for (size_t index = 0; index < set.Rivers.size(); index++) {
+			WaterRiver &river = set.Rivers[index];
+			if (std::ranges::find(rivers, river.Body) == rivers.end()) continue;
+			seen.Runs[index] = sight.RunsOf(set, river);
+			river.Joins.resize(river.Channels->Stretches().size());
+			for (const RiverRun &run : seen.Runs[index])
+				if (auto &joins = river.Joins[run.Stretch]; !joins)
+					joins = JoinsOf(set.Bodies, set.Field, river, run.Stretch);
+		}
+		seen.Bodies.insert(seen.Bodies.end(), rivers.begin(), rivers.end());
+		return seen;
 	}
 
 	float WhiteCrestsFrom(const water::WaveSet &waves, float windSpeed) {
@@ -738,34 +796,54 @@ namespace engine::render {
 				const Vector3 wind = scene::BreezeOf(sky.CloudLayer);
 				breeze = {wind.X, wind.Z};
 			}
+		WaterSet &held = resources.Worlds[owner.Id()];
+		// The ponds of a ground come one after another and just before its rivers, and all have
+		// the look and the waves of the one authored body.
 		ecs::Entity seen = ecs::NULL_ENTITY;
 		WaterBodyRow shared;
+		const scene::WaterWaves *raising = nullptr;
+		glm::vec2 wind{0.0f};
+		float wash = 0.0f, whiteIn = 0.0f, whiteFrom = 0.0f;
 		next.Bodies.reserve(next.Field.Bodies.size());
 		for (const water::CompiledWater &body : next.Field.Bodies) {
-			if (body.Body != seen) {
+			const bool first = body.Body != seen;
+			if (first) {
 				const auto *look = store.Get<scene::WaterAppearance>(body.Body);
 				shared = PackLook(look != nullptr ? *look : scene::WaterAppearance{});
+				raising = store.Get<scene::WaterWaves>(body.Body);
+				next.Waves.push_back(PackWaves(body.Waves));
+				wash = WashOf(body);
 				seen = body.Body;
 			}
 			WaterDraw draw = Pack(body, shared);
-			const glm::vec2 wind = WindOn(store, weather, breeze, body);
-			draw.Row.Wind = {wind.x, wind.y, WashOf(body), body.OfGround ? 1.0f : 0.0f};
-			const auto *waves = store.Get<scene::WaterWaves>(body.Body);
-			const bool raised = waves != nullptr && waves->Model == scene::WaterWaveModel::WindSea;
-			draw.Row.Grid.w = WhiteCrestsFrom(body.Waves, raised ? glm::length(wind) : 0.0f);
-			if (body.Rivers != nullptr)
-				next.Rivers.push_back(
-					{next.Bodies.size(),
-					 body.Rivers,
-					 body.RiversZero,
-					 std::vector<uint32_t>(body.Rivers->Pieces().size(), WaterRiver::ABSENT)}
-				);
-			next.Bodies.push_back(std::move(draw));
+			draw.Waves = static_cast<uint32_t>(next.Waves.size() - 1);
+			// Without weather it blows alike over all of them.
+			if (first || weather != ecs::NULL_ENTITY) wind = WindOn(store, weather, breeze, body, raising);
+			draw.Row.Wind = {wind.x, wind.y, wash, body.OfGround ? 1.0f : 0.0f};
+			const bool raised = raising != nullptr && raising->Model == scene::WaterWaveModel::WindSea;
+			const float blows = raised ? glm::length(wind) : 0.0f;
+			if (first || blows != whiteIn) whiteFrom = WhiteCrestsFrom(body.Waves, blows);
+			whiteIn = blows;
+			draw.Row.Grid.w = whiteFrom;
+			if (body.Rivers != nullptr) {
+				WaterRiver river{next.Bodies.size(), body.Rivers, body.RiversZero, {}};
+				const auto known = std::ranges::find(held.Rivers, river.Channels, &WaterRiver::Channels);
+				if (known != held.Rivers.end() && known->Zero == river.Zero) {
+					river.Rows = std::move(known->Rows);
+					river.Joins = std::move(known->Joins);
+					river.Rounds = std::move(known->Rounds);
+				}
+				if (river.Rows.empty()) river.Rows.resize(body.Rivers->Pieces().size(), WaterRiver::ABSENT);
+				next.Rivers.push_back(std::move(river));
+			}
+			next.Bodies.push_back(draw);
 		}
+		if (!LieAsBefore(held, next))
+			for (WaterRiver &river : next.Rivers)
+				river.Joins.clear();
 		next.WakeCount = PackWakes(water::WaterStateOf(store), next.Wakes);
 		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
 
-		WaterSet &held = resources.Worlds[owner.Id()];
 		next.Moving = !SamePicture(held, next) || resources.IsFillingShores(next.Field, state->FrameCounter);
 		next.Revision = next.Moving ? ++resources.Revisions : held.Revision;
 		// A second sync in one frame finds the clock where the first left it.
@@ -779,10 +857,6 @@ namespace engine::render {
 		next.SectionCapacity = held.SectionCapacity;
 		next.SectionsUsed = held.SectionsUsed;
 		next.SectionsBegunFrame = held.SectionsBegunFrame;
-		for (WaterRiver &river : next.Rivers) {
-			const auto known = std::ranges::find(held.Rivers, river.Channels, &WaterRiver::Channels);
-			if (known != held.Rivers.end() && known->Zero == river.Zero) river.Rows.swap(known->Rows);
-		}
 		// The device keeps its cells from frame to frame, whatever else changed.
 		for (const water::CompiledWater &body : next.Field.Bodies) {
 			if (body.Cells == nullptr) continue;
