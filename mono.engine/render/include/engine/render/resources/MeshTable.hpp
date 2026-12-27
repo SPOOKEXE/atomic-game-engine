@@ -229,6 +229,10 @@ namespace engine::render {
 		// pointer is another set, so a reader keeps what it built from one.
 		std::shared_ptr<const std::vector<assets::MorphTarget>> Morphs;
 
+		// Under which key `MeshTable` lets equal meshes share this entry's run, or zero for a
+		// run that is only this entry's.
+		uint64_t Content = 0;
+
 		// Whether this entry uses the packed-vertex buffer.
 		bool Packed = false;
 		// First packed byte owned by this entry.
@@ -309,6 +313,9 @@ namespace engine::render {
 		// `DEFERRED_FRAMES`. That is what makes a mesh a script rewrites every
 		// frame cost a bounded amount of the table rather than a copy per frame.
 		//
+		// **Equal bytes are held once**, whatever their names and owners: their entries share
+		// one run, on the host and on the device, until one of them is patched.
+		//
 		// @param name The name a `DrawInstance` will ask for.
 		// @param mesh The geometry. An invalid one is refused.
 		// @param owner The exact content namespace, or empty for shared content.
@@ -319,7 +326,8 @@ namespace engine::render {
 
 		// Rewrites part of a resident mesh's vertices where they already sit.
 		//
-		// **No new run, no index change.** The host copy is overwritten and
+		// **No new run, no index change**, except for a mesh that shares its run, which is
+		// given its own first. The host copy is overwritten and
 		// only the patched vertices are marked for the next upload. A frame
 		// already submitted read its copy before this one's transfer, because
 		// the copy pass is ordered after it on the queue. Bounds and cluster
@@ -327,7 +335,8 @@ namespace engine::render {
 		//
 		// @return `false`, changing nothing, for an unknown or packed entry, a
 		//         range past its vertices, a span of the wrong length or an
-		//         attribute channel the entry does not carry.
+		//         attribute channel the entry does not carry, or when a shared entry
+		//         finds no room for its own run.
 		bool Patch(const core::Name &name, const MeshVertexPatch &patch, core::Name owner = {});
 
 		// Uploads whatever `Add` has accumulated.
@@ -557,9 +566,28 @@ namespace engine::render {
 		// The row count, the first value word and the rows, without the
 		// padding up to `AttributeRowCapacity` or the values.
 		std::vector<uint32_t> BuildAttributeHeader() const;
-		// Gives a channel-carrying entry's records back and marks the rows
-		// for resending. Does nothing for an entry with no channels.
-		void ReleaseAttributes(const MeshEntry &entry);
+		// Where a mesh's bytes start: a vertex, an index and a record of channel values.
+		struct Room {
+			size_t Vertex = 0;
+			size_t Index = 0;
+			size_t Attribute = 0;
+		};
+		// A run that equal meshes share, and how many entries hold it.
+		struct SharedRun {
+			Room At;
+			size_t Vertices = 0;
+			size_t Indices = 0;
+			uint8_t Mask = 0;
+			size_t Holders = 0;
+		};
+		// Finds room for a mesh, or changes nothing and returns `false` when the table is full.
+		bool Reserve(size_t vertices, size_t indices, size_t records, Room &room);
+		// Puts an entry in the place of the one of that name, whose run is given back.
+		void Install(const core::Name &name, core::Name owner, MeshEntry entry);
+		// Gives an entry's run back, unless another entry still shares it.
+		void ReleaseRun(const MeshEntry &entry);
+		// Moves an entry off a shared run, so its bytes can be written. `false` when full.
+		bool TakeOwnRun(MeshEntry &entry);
 		bool AttributesPending() const {
 			return AttributeRowsDirty || !DirtyAttributes.empty();
 		}
@@ -686,6 +714,8 @@ namespace engine::render {
 		// count records.
 		std::vector<float> HostAttributeValues;
 		std::unordered_map<uint64_t, MeshEntry> Entries;
+		// The runs that a mesh with the same bytes may share, by `MeshEntry::Content`.
+		std::unordered_map<uint64_t, SharedRun> Shared;
 		MeshEntry Fallback;
 		uint64_t ContentRevision = 0;
 		bool Dirty = false;

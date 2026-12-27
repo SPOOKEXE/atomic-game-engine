@@ -43,6 +43,27 @@ namespace engine::render {
 			return 0;
 		}
 
+		// A key that equal meshes have in common. It looks at a few hundred records only,
+		// as the bytes are compared before two meshes share a run. Never zero.
+		uint64_t ContentKey(const assets::MeshData &mesh, uint8_t mask) {
+			uint64_t key = 0xcbf29ce484222325ull;
+			const auto add = [&key](uint64_t value) {
+				key = (key ^ value) * 0x100000001b3ull;
+				key ^= key >> 29;
+			};
+			add(mesh.Vertices.size());
+			add(mesh.Indices.size());
+			add(mask);
+			const size_t vertexStep = mesh.Vertices.size() / 256 + 1;
+			for (size_t at = 0; at < mesh.Vertices.size(); at += vertexStep)
+				for (const float value : mesh.Vertices[at].Position)
+					add(std::bit_cast<uint32_t>(value));
+			const size_t indexStep = mesh.Indices.size() / 256 + 1;
+			for (size_t at = 0; at < mesh.Indices.size(); at += indexStep)
+				add(mesh.Indices[at]);
+			return key == 0 ? 1 : key;
+		}
+
 		constexpr uint32_t CLUSTER_TRIANGLES = 64;
 
 		float TriangleArea(const assets::MeshData &mesh, uint32_t first) {
@@ -224,6 +245,7 @@ namespace engine::render {
 		HostPackedVertices.clear();
 		HostAttributeValues.clear();
 		Entries.clear();
+		Shared.clear();
 		Fallback = MeshEntry{};
 		Device = nullptr;
 		Dirty = false;
@@ -376,82 +398,87 @@ namespace engine::render {
 			return false;
 		}
 
-		// **The outgoing entry's storage is given back before the new one asks
-		// for storage**, so a mesh rewritten at the same size takes its own run
-		// back rather than growing the table. It cannot take it back *this*
-		// frame - `Claim` refuses a run younger than `DEFERRED_FRAMES` - which
-		// is what keeps the range a frame in flight is drawing from intact.
-		if (const auto outgoing = Entries.find(MeshKey(name, owner)); outgoing != Entries.end()) {
-			ReleaseAttributes(outgoing->second);
-			if (outgoing->second.Packed)
-				Release(
-					FreePackedBytes,
-					outgoing->second.PackedByteOffset,
-					outgoing->second.PackedByteCount,
-					Generation
-				);
-			else
-				Release(
-					FreeVertices,
-					static_cast<size_t>(outgoing->second.Whole.VertexOffset),
-					outgoing->second.VertexCount,
-					Generation
-				);
-			Release(
-				FreeIndices, outgoing->second.Whole.FirstIndex, outgoing->second.Whole.IndexCount, Generation
-			);
-		}
-
-		// Reused where a run will have it, appended where none will. Both are
-		// claimed before anything is written, so a table that cannot hold the
-		// mesh is refused without having half-taken it.
 		const bool carrying =
 			std::any_of(mesh.Attributes.begin(), mesh.Attributes.end(), [](const auto &channel) {
 				return !channel.empty();
 			});
 		const size_t records = carrying ? mesh.Vertices.size() : 0;
-		size_t vertexAt = Claim(FreeVertices, mesh.Vertices.size(), Generation);
-		size_t indexAt = Claim(FreeIndices, mesh.Indices.size(), Generation);
-		size_t attributeAt = Claim(FreeAttributes, records, Generation);
+		// The records an entry holds. Absent channels are zero, so a shader reads zero.
+		std::vector<float> values(records * 16, 0.0f);
+		uint8_t mask = 0;
+		for (size_t channel = 0; channel < mesh.Attributes.size(); channel++) {
+			if (mesh.Attributes[channel].empty()) continue;
+			mask |= static_cast<uint8_t>(1u << channel);
+			for (size_t vertex = 0; vertex < records; vertex++)
+				std::copy(
+					mesh.Attributes[channel][vertex].begin(),
+					mesh.Attributes[channel][vertex].end(),
+					values.begin() + static_cast<ptrdiff_t>(vertex * 16 + channel * 4)
+				);
+		}
 
-		const bool growVertices = vertexAt == NOWHERE;
-		const bool growIndices = indexAt == NOWHERE;
-		const bool growAttributes = carrying && attributeAt == NOWHERE;
-
-		if ((growVertices && HostVertices.size() + mesh.Vertices.size() > MAXIMUM_VERTICES) ||
-			(growIndices && HostIndices.size() + mesh.Indices.size() > MAXIMUM_INDICES) ||
-			(growAttributes && HostAttributeValues.size() / 16 + records > MAXIMUM_VERTICES)) {
-			// **Whatever was claimed goes straight back**, or a refusal leaks
-			// the run it had already taken.
-			if (!growVertices) {
-				Release(FreeVertices, vertexAt, mesh.Vertices.size(), Generation);
+		// **Two worlds that hold the same mesh hold it once.** A server and a client played
+		// in one process grow the same forest, and each names its meshes for itself.
+		const uint64_t content = ContentKey(mesh, mask);
+		const auto held = Shared.find(content);
+		const bool unheld = held == Shared.end();
+		const bool sharing = !unheld && held->second.Mask == mask &&
+							 held->second.Vertices == mesh.Vertices.size() &&
+							 held->second.Indices == mesh.Indices.size() &&
+							 std::memcmp(
+								 HostVertices.data() + held->second.At.Vertex,
+								 mesh.Vertices.data(),
+								 mesh.Vertices.size() * sizeof(assets::MeshVertex)
+							 ) == 0 &&
+							 std::memcmp(
+								 HostIndices.data() + held->second.At.Index,
+								 mesh.Indices.data(),
+								 mesh.Indices.size() * sizeof(uint32_t)
+							 ) == 0 &&
+							 (records == 0 || std::memcmp(
+												  HostAttributeValues.data() + held->second.At.Attribute * 16,
+												  values.data(),
+												  values.size() * sizeof(float)
+											  ) == 0);
+		Room room;
+		if (sharing) {
+			room = held->second.At;
+			held->second.Holders++;
+		} else {
+			if (!Reserve(mesh.Vertices.size(), mesh.Indices.size(), records, room)) {
+				ENGINE_WARN(
+					"mesh table: full, refusing {} of {} vertices and {} indices beside {} and {}",
+					name.Text(),
+					mesh.Vertices.size(),
+					mesh.Indices.size(),
+					HostVertices.size(),
+					HostIndices.size()
+				);
+				return false;
 			}
-			if (!growIndices) {
-				Release(FreeIndices, indexAt, mesh.Indices.size(), Generation);
-			}
-			if (carrying && !growAttributes) Release(FreeAttributes, attributeAt, records, Generation);
-			ENGINE_WARN(
-				"mesh table: full, refusing {} of {} vertices and {} indices beside {} and {}",
-				name.Text(),
-				mesh.Vertices.size(),
-				mesh.Indices.size(),
-				HostVertices.size(),
-				HostIndices.size()
+			std::copy(
+				mesh.Vertices.begin(),
+				mesh.Vertices.end(),
+				HostVertices.begin() + static_cast<ptrdiff_t>(room.Vertex)
 			);
-			return false;
-		}
-
-		if (growVertices) {
-			vertexAt = HostVertices.size();
-			HostVertices.resize(vertexAt + mesh.Vertices.size());
-		}
-		if (growIndices) {
-			indexAt = HostIndices.size();
-			HostIndices.resize(indexAt + mesh.Indices.size());
-		}
-		if (growAttributes) {
-			attributeAt = HostAttributeValues.size() / 16;
-			HostAttributeValues.resize((attributeAt + records) * 16);
+			std::copy(
+				mesh.Indices.begin(),
+				mesh.Indices.end(),
+				HostIndices.begin() + static_cast<ptrdiff_t>(room.Index)
+			);
+			std::copy(
+				values.begin(),
+				values.end(),
+				HostAttributeValues.begin() + static_cast<ptrdiff_t>(room.Attribute * 16)
+			);
+			MarkDirty(DirtyVertices, room.Vertex, mesh.Vertices.size());
+			MarkDirty(DirtyIndices, room.Index, mesh.Indices.size());
+			MarkDirty(DirtyAttributes, room.Attribute, records);
+			AttributeRowsDirty = AttributeRowsDirty || carrying;
+			Dirty = true;
+			// Other bytes under the same key keep it, and this mesh shares with nobody.
+			if (unheld)
+				Shared.emplace(content, SharedRun{room, mesh.Vertices.size(), mesh.Indices.size(), mask, 1});
 		}
 
 		MeshEntry entry;
@@ -464,31 +491,17 @@ namespace engine::render {
 		entry.Centre = (mesh.Minimum + mesh.Maximum) * 0.5f;
 		entry.Extent = (mesh.Maximum - mesh.Minimum) * 0.5f;
 
-		entry.Whole.FirstIndex = static_cast<uint32_t>(indexAt);
+		entry.Content = sharing || unheld ? content : 0;
+		entry.Whole.FirstIndex = static_cast<uint32_t>(room.Index);
 		entry.Whole.IndexCount = static_cast<uint32_t>(mesh.Indices.size());
-		entry.Whole.VertexOffset = static_cast<int32_t>(vertexAt);
+		entry.Whole.VertexOffset = static_cast<int32_t>(room.Vertex);
 		entry.VertexCount = static_cast<uint32_t>(mesh.Vertices.size());
 		entry.JointCount = mesh.JointCount;
 		if (!mesh.Morphs.empty())
 			entry.Morphs = std::make_shared<const std::vector<assets::MorphTarget>>(mesh.Morphs);
 		if (carrying) {
-			// A reused run holds an old mesh's values, so absent channels are
-			// cleared rather than assumed zero.
-			const auto values = HostAttributeValues.begin() + static_cast<ptrdiff_t>(attributeAt * 16);
-			std::fill(values, values + static_cast<ptrdiff_t>(records * 16), 0.0f);
-			for (size_t channel = 0; channel < mesh.Attributes.size(); channel++) {
-				if (mesh.Attributes[channel].empty()) continue;
-				entry.AttributeMask |= static_cast<uint8_t>(1u << channel);
-				for (size_t vertex = 0; vertex < records; vertex++)
-					std::copy(
-						mesh.Attributes[channel][vertex].begin(),
-						mesh.Attributes[channel][vertex].end(),
-						values + static_cast<ptrdiff_t>(vertex * 16 + channel * 4)
-					);
-			}
-			entry.AttributeFirst = static_cast<uint32_t>(attributeAt);
-			MarkDirty(DirtyAttributes, attributeAt, records);
-			AttributeRowsDirty = true;
+			entry.AttributeMask = mask;
+			entry.AttributeFirst = static_cast<uint32_t>(room.Attribute);
 		}
 
 		for (const assets::Submesh &submesh : mesh.Submeshes) {
@@ -511,46 +524,12 @@ namespace engine::render {
 		entry.UvDensity = UvDensityOf(mesh, 0, static_cast<uint32_t>(mesh.Indices.size()));
 		AddClusters(entry, mesh);
 
-		std::copy(
-			mesh.Vertices.begin(),
-			mesh.Vertices.end(),
-			HostVertices.begin() + static_cast<ptrdiff_t>(vertexAt)
-		);
-		std::copy(
-			mesh.Indices.begin(), mesh.Indices.end(), HostIndices.begin() + static_cast<ptrdiff_t>(indexAt)
-		);
-
-		MarkDirty(DirtyVertices, vertexAt, mesh.Vertices.size());
-		MarkDirty(DirtyIndices, indexAt, mesh.Indices.size());
-
-		Entries[MeshKey(name, owner)] = std::move(entry);
-		Dirty = true;
+		Install(name, owner, std::move(entry));
 		return true;
 	}
 
 	bool MeshTable::AddPacked(const core::Name &name, const PackedMeshData &mesh, core::Name owner) {
 		if (!name.IsValid() || !mesh.IsValid()) return false;
-
-		if (const auto outgoing = Entries.find(MeshKey(name, owner)); outgoing != Entries.end()) {
-			ReleaseAttributes(outgoing->second);
-			if (outgoing->second.Packed)
-				Release(
-					FreePackedBytes,
-					outgoing->second.PackedByteOffset,
-					outgoing->second.PackedByteCount,
-					Generation
-				);
-			else
-				Release(
-					FreeVertices,
-					static_cast<size_t>(outgoing->second.Whole.VertexOffset),
-					outgoing->second.VertexCount,
-					Generation
-				);
-			Release(
-				FreeIndices, outgoing->second.Whole.FirstIndex, outgoing->second.Whole.IndexCount, Generation
-			);
-		}
 
 		size_t packedAt = Claim(FreePackedBytes, mesh.Vertices.size(), Generation);
 		size_t indexAt = Claim(FreeIndices, mesh.Indices.size(), Generation);
@@ -606,8 +585,8 @@ namespace engine::render {
 		std::copy(mesh.Indices.begin(), mesh.Indices.end(), HostIndices.begin() + indexAt);
 		MarkDirty(DirtyPackedBytes, packedAt, mesh.Vertices.size());
 		MarkDirty(DirtyIndices, indexAt, mesh.Indices.size());
-		Entries[MeshKey(name, owner)] = std::move(entry);
 		Dirty = true;
+		Install(name, owner, std::move(entry));
 		return true;
 	}
 
@@ -628,6 +607,7 @@ namespace engine::render {
 				return false;
 		}
 		if (patch.Count == 0) return true;
+		if (!TakeOwnRun(entry)) return false;
 
 		const size_t base = static_cast<size_t>(entry.Whole.VertexOffset);
 		// A stream at a time over raw pointers: a drawn cloth's mesh is
@@ -1121,11 +1101,106 @@ namespace engine::render {
 		out = std::move(copied);
 		return MeshCopyStatus::Copied;
 	}
-	void MeshTable::ReleaseAttributes(const MeshEntry &entry) {
-		if (entry.AttributeMask == 0) return;
-		Release(FreeAttributes, entry.AttributeFirst, entry.VertexCount, Generation);
-		AttributeRowsDirty = true;
-		Dirty = true;
+
+	void MeshTable::ReleaseRun(const MeshEntry &entry) {
+		if (const auto held = Shared.find(entry.Content); entry.Content != 0 && held != Shared.end()) {
+			if (--held->second.Holders > 0) return;
+			Shared.erase(held);
+		}
+		if (entry.AttributeMask != 0) {
+			Release(FreeAttributes, entry.AttributeFirst, entry.VertexCount, Generation);
+			AttributeRowsDirty = true;
+			Dirty = true;
+		}
+		if (entry.Packed)
+			Release(FreePackedBytes, entry.PackedByteOffset, entry.PackedByteCount, Generation);
+		else
+			Release(
+				FreeVertices, static_cast<size_t>(entry.Whole.VertexOffset), entry.VertexCount, Generation
+			);
+		Release(FreeIndices, entry.Whole.FirstIndex, entry.Whole.IndexCount, Generation);
+	}
+
+	// After the new one has its room, so a refused mesh leaves the old one as it was.
+	void MeshTable::Install(const core::Name &name, core::Name owner, MeshEntry entry) {
+		MeshEntry &kept = Entries[MeshKey(name, owner)];
+		if (kept.Revision != 0) ReleaseRun(kept);
+		kept = std::move(entry);
+	}
+
+	bool MeshTable::Reserve(size_t vertices, size_t indices, size_t records, Room &room) {
+		// Reused where a run will have it, appended where none will. All are claimed before
+		// anything is written, so a table that cannot hold the mesh is refused without
+		// having half-taken it.
+		room = {
+			Claim(FreeVertices, vertices, Generation),
+			Claim(FreeIndices, indices, Generation),
+			Claim(FreeAttributes, records, Generation),
+		};
+		const bool growVertices = room.Vertex == NOWHERE;
+		const bool growIndices = room.Index == NOWHERE;
+		const bool growAttributes = records != 0 && room.Attribute == NOWHERE;
+		if ((growVertices && HostVertices.size() + vertices > MAXIMUM_VERTICES) ||
+			(growIndices && HostIndices.size() + indices > MAXIMUM_INDICES) ||
+			(growAttributes && HostAttributeValues.size() / 16 + records > MAXIMUM_VERTICES)) {
+			if (!growVertices) Release(FreeVertices, room.Vertex, vertices, Generation);
+			if (!growIndices) Release(FreeIndices, room.Index, indices, Generation);
+			if (records != 0 && !growAttributes) Release(FreeAttributes, room.Attribute, records, Generation);
+			return false;
+		}
+		// By a quarter, not by the double that `resize` takes: a forest's table is some
+		// hundred megabytes, and twice that stood empty.
+		const auto append = [](auto &host, size_t count) {
+			const size_t at = host.size();
+			if (at + count > host.capacity())
+				host.reserve(std::max(at + count, host.capacity() + host.capacity() / 4));
+			host.resize(at + count);
+			return at;
+		};
+		if (growVertices) room.Vertex = append(HostVertices, vertices);
+		if (growIndices) room.Index = append(HostIndices, indices);
+		if (growAttributes) room.Attribute = append(HostAttributeValues, records * 16) / 16;
+		if (records == 0) room.Attribute = 0;
+		return true;
+	}
+
+	bool MeshTable::TakeOwnRun(MeshEntry &entry) {
+		if (entry.Content == 0) return true;
+		const auto held = Shared.find(entry.Content);
+		if (held->second.Holders > 1) {
+			const size_t vertices = entry.VertexCount, indices = entry.Whole.IndexCount;
+			const size_t records = entry.AttributeMask != 0 ? vertices : 0;
+			const Room from = held->second.At;
+			Room to;
+			if (!Reserve(vertices, indices, records, to)) return false;
+			std::copy_n(HostVertices.data() + from.Vertex, vertices, HostVertices.data() + to.Vertex);
+			std::copy_n(HostIndices.data() + from.Index, indices, HostIndices.data() + to.Index);
+			std::copy_n(
+				HostAttributeValues.data() + from.Attribute * 16,
+				records * 16,
+				HostAttributeValues.data() + to.Attribute * 16
+			);
+			MarkDirty(DirtyVertices, to.Vertex, vertices);
+			MarkDirty(DirtyIndices, to.Index, indices);
+			MarkDirty(DirtyAttributes, to.Attribute, records);
+			AttributeRowsDirty = AttributeRowsDirty || records != 0;
+			Dirty = true;
+			const auto move = [&](MeshRange &range) {
+				range.FirstIndex = static_cast<uint32_t>(range.FirstIndex - from.Index + to.Index);
+				range.VertexOffset = static_cast<int32_t>(to.Vertex);
+			};
+			move(entry.Whole);
+			for (MeshRange &run : entry.Runs)
+				move(run);
+			for (MeshCluster &cluster : entry.Clusters)
+				move(cluster.Range);
+			entry.AttributeFirst = static_cast<uint32_t>(to.Attribute);
+			held->second.Holders--;
+		} else {
+			Shared.erase(held);
+		}
+		entry.Content = 0;
+		return true;
 	}
 
 	std::vector<uint32_t> MeshTable::BuildAttributeHeader() const {
@@ -1135,6 +1210,17 @@ namespace engine::render {
 		std::sort(carrying.begin(), carrying.end(), [](const MeshEntry *left, const MeshEntry *right) {
 			return left->Whole.VertexOffset < right->Whole.VertexOffset;
 		});
+		// Entries that share a run share its row.
+		carrying.erase(
+			std::unique(
+				carrying.begin(),
+				carrying.end(),
+				[](const MeshEntry *left, const MeshEntry *right) {
+					return left->Whole.VertexOffset == right->Whole.VertexOffset;
+				}
+			),
+			carrying.end()
+		);
 		const size_t rows = std::max(AttributeRowCapacity, carrying.size());
 		std::vector<uint32_t> words;
 		words.reserve(2 + carrying.size() * 4);
@@ -1162,15 +1248,7 @@ namespace engine::render {
 		if (!owner.IsValid()) return 0;
 		return std::erase_if(Entries, [&](const auto &pair) {
 			if (uint32_t(pair.first >> 32) != owner.Id()) return false;
-			const MeshEntry &entry = pair.second;
-			ReleaseAttributes(entry);
-			if (entry.Packed)
-				Release(FreePackedBytes, entry.PackedByteOffset, entry.PackedByteCount, Generation);
-			else
-				Release(
-					FreeVertices, static_cast<size_t>(entry.Whole.VertexOffset), entry.VertexCount, Generation
-				);
-			Release(FreeIndices, entry.Whole.FirstIndex, entry.Whole.IndexCount, Generation);
+			ReleaseRun(pair.second);
 			return true;
 		});
 	}
@@ -1179,15 +1257,7 @@ namespace engine::render {
 		if (!name.IsValid()) return false;
 		const auto found = Entries.find(MeshKey(name, owner));
 		if (found == Entries.end()) return false;
-		const MeshEntry &entry = found->second;
-		ReleaseAttributes(entry);
-		if (entry.Packed)
-			Release(FreePackedBytes, entry.PackedByteOffset, entry.PackedByteCount, Generation);
-		else
-			Release(
-				FreeVertices, static_cast<size_t>(entry.Whole.VertexOffset), entry.VertexCount, Generation
-			);
-		Release(FreeIndices, entry.Whole.FirstIndex, entry.Whole.IndexCount, Generation);
+		ReleaseRun(found->second);
 		Entries.erase(found);
 		return true;
 	}

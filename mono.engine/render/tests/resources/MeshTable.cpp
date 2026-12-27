@@ -175,12 +175,12 @@ TEST_CASE("mesh owners isolate replacement and defer retired range reuse", "[ren
 	CHECK(table.FreeIndexCount() == 2 * cube.Indices.size());
 
 	const size_t before = table.HostVertexCount();
-	REQUIRE(table.Add(asset, cube, firstOwner));
+	REQUIRE(table.Add(asset, Offset(cube, 8), firstOwner));
 	CHECK(table.HostVertexCount() == before + cube.Vertices.size());
 	for (size_t frame = 0; frame < MeshTable::DEFERRED_FRAMES; ++frame)
 		table.Flush();
 	const size_t aged = table.HostVertexCount();
-	REQUIRE(table.Add(Name("owner-test.next"), cube, firstOwner));
+	REQUIRE(table.Add(Name("owner-test.next"), Offset(cube, 10), firstOwner));
 	CHECK(table.HostVertexCount() == aged);
 	CHECK(table.Resolve(asset, secondOwner).Centre.X == Approx(4));
 	CHECK(table.DropOwner(firstOwner) == 2);
@@ -242,14 +242,14 @@ TEST_CASE("a replaced run is handed back once no frame can still read it", "[ren
 	MeshTable table;
 	const MeshData cube = MakeBuiltin(BuiltinMesh::Cube);
 
-	REQUIRE(table.Add(Name("test.Cube"), cube));
+	REQUIRE(table.Add(Name("test.Cube"), Offset(cube, 1.0f)));
 	const int32_t first = table.Resolve(Name("test.Cube")).Whole.VertexOffset;
 
 	// The second write appends: the run it just replaced was freed this instant
 	// and a frame in flight may still be drawing from it. It never touches a
 	// byte the device already has, so everything below the upload mark stays
 	// byte-identical and the entry repoints.
-	REQUIRE(table.Add(Name("test.Cube"), cube));
+	REQUIRE(table.Add(Name("test.Cube"), Offset(cube, 2.0f)));
 	const int32_t second = table.Resolve(Name("test.Cube")).Whole.VertexOffset;
 	CHECK(second != first);
 	CHECK(table.Count() == 1);
@@ -262,7 +262,7 @@ TEST_CASE("a replaced run is handed back once no frame can still read it", "[ren
 		table.Flush();
 	}
 
-	REQUIRE(table.Add(Name("test.Cube"), cube));
+	REQUIRE(table.Add(Name("test.Cube"), Offset(cube, 3.0f)));
 	CHECK(table.Resolve(Name("test.Cube")).Whole.VertexOffset == first);
 
 	// The table is exactly two runs wide and stays there however long this goes
@@ -278,14 +278,14 @@ TEST_CASE("a run freed this frame is not handed out again", "[render][meshtable]
 	MeshTable table;
 	const MeshData cube = MakeBuiltin(BuiltinMesh::Cube);
 
-	REQUIRE(table.Add(Name("test.Cube"), cube));
+	REQUIRE(table.Add(Name("test.Cube"), Offset(cube, 4.0f)));
 	const int32_t first = table.Resolve(Name("test.Cube")).Whole.VertexOffset;
 
 	// Two more writes with no flush between them. Both free a run and neither
 	// may take one back.
-	REQUIRE(table.Add(Name("test.Cube"), cube));
+	REQUIRE(table.Add(Name("test.Cube"), Offset(cube, 5.0f)));
 	const int32_t second = table.Resolve(Name("test.Cube")).Whole.VertexOffset;
-	REQUIRE(table.Add(Name("test.Cube"), cube));
+	REQUIRE(table.Add(Name("test.Cube"), Offset(cube, 6.0f)));
 	const int32_t third = table.Resolve(Name("test.Cube")).Whole.VertexOffset;
 
 	CHECK(second != first);
@@ -296,7 +296,7 @@ TEST_CASE("a run freed this frame is not handed out again", "[render][meshtable]
 	for (size_t frame = 0; frame + 1 < MeshTable::DEFERRED_FRAMES; frame++) {
 		table.Flush();
 	}
-	REQUIRE(table.Add(Name("test.Cube"), cube));
+	REQUIRE(table.Add(Name("test.Cube"), Offset(cube, 7.0f)));
 	CHECK(table.Resolve(Name("test.Cube")).Whole.VertexOffset != first);
 }
 
@@ -311,7 +311,7 @@ TEST_CASE("runs freed beside each other become one run", "[render][meshtable]") 
 	// Two meshes, adjacent by construction: nothing has been freed yet, so the
 	// second lands immediately after the first.
 	REQUIRE(table.Add(Name("test.A"), cube));
-	REQUIRE(table.Add(Name("test.B"), cube));
+	REQUIRE(table.Add(Name("test.B"), Offset(cube, 1.0f)));
 	const int32_t base = table.Resolve(Name("test.A")).Whole.VertexOffset;
 	REQUIRE(
 		table.Resolve(Name("test.B")).Whole.VertexOffset == base + static_cast<int32_t>(cube.Vertices.size())
@@ -319,7 +319,7 @@ TEST_CASE("runs freed beside each other become one run", "[render][meshtable]") 
 
 	// Replace both, which frees the two runs beside each other.
 	REQUIRE(table.Add(Name("test.A"), plane));
-	REQUIRE(table.Add(Name("test.B"), plane));
+	REQUIRE(table.Add(Name("test.B"), Offset(plane, 1.0f)));
 	CHECK(table.FreeVertexCount() == cube.Vertices.size() * 2);
 
 	for (size_t frame = 0; frame < MeshTable::DEFERRED_FRAMES; frame++) {
@@ -352,7 +352,7 @@ TEST_CASE("a mesh rewritten forever stops growing the table", "[render][meshtabl
 	const MeshData cube = MakeBuiltin(BuiltinMesh::Cube);
 
 	for (int frame = 0; frame < 200; frame++) {
-		REQUIRE(table.Add(Name("test.Cube"), cube));
+		REQUIRE(table.Add(Name("test.Cube"), Offset(cube, static_cast<float>(frame))));
 		table.Flush();
 	}
 
@@ -443,6 +443,7 @@ TEST_CASE("channel records are reused once no frame can still read them", "[rend
 	carrying.Attributes[0].assign(carrying.Vertices.size(), {1, 2, 3, 4});
 	REQUIRE(table.Add(Name("carrying"), carrying));
 	const uint32_t first = table.Resolve(Name("carrying")).AttributeFirst;
+	carrying.Attributes[0].assign(carrying.Vertices.size(), {4, 3, 2, 1});
 	REQUIRE(table.Add(Name("carrying"), carrying));
 	CHECK(table.Resolve(Name("carrying")).AttributeFirst != first);
 	for (size_t frame = 0; frame < MeshTable::DEFERRED_FRAMES; frame++)
@@ -551,4 +552,82 @@ TEST_CASE("a patched mesh is bounded exactly as the same mesh admitted fresh", "
 		CHECK(patched.Clusters[cluster].Extent == fresh.Clusters[cluster].Extent);
 		CHECK(patched.Clusters[cluster].SurfaceArea == fresh.Clusters[cluster].SurfaceArea);
 	}
+}
+
+TEST_CASE("equal meshes of two worlds are held once until one is patched", "[render][meshtable]") {
+	MeshTable table;
+	const Name server("share.server"), client("share.client"), oak("share.oak"), birch("share.birch");
+	MeshData mesh = MakeBuiltin(BuiltinMesh::Sphere);
+	mesh.Attributes[2].assign(mesh.Vertices.size(), {1, 2, 3, 4});
+	engine::assets::Submesh run;
+	run.IndexCount = 6;
+	run.Texture = "share/bark.atex";
+	mesh.Submeshes.push_back(run);
+	const size_t vertices = mesh.Vertices.size(), indices = mesh.Indices.size();
+	REQUIRE(table.Add(oak, mesh, server));
+
+	// The second world's mesh costs no room and nothing to send, and keeps its own name's
+	// textures.
+	MeshData twin = mesh;
+	twin.Submeshes[0].Texture = "share/moss.atex";
+	REQUIRE(table.Add(birch, twin, client));
+	CHECK(table.Count() == 2);
+	CHECK(table.HostVertexCount() == vertices);
+	CHECK(table.HostIndexCount() == indices);
+	CHECK(table.PendingVertexCount() == vertices);
+	CHECK(table.PendingAttributeRecordCount() == vertices);
+	CHECK(table.BuildAttributeWords()[0] == 1);
+	const MeshEntry first = table.Resolve(oak, server), second = table.Resolve(birch, client);
+	CHECK(first.Whole.VertexOffset == second.Whole.VertexOffset);
+	CHECK(first.Whole.FirstIndex == second.Whole.FirstIndex);
+	CHECK(first.Revision != second.Revision);
+	CHECK(first.Textures[0] == Name("share/bark.atex"));
+	CHECK(second.Textures[0] == Name("share/moss.atex"));
+
+	// One vertex, texture coordinate or channel value apart is another mesh.
+	MeshData other = mesh;
+	other.Vertices[1].TexCoord[0] += 0.5f;
+	REQUIRE(table.Add(Name("share.other"), other, client));
+	CHECK(table.HostVertexCount() == 2 * vertices);
+	other = mesh;
+	other.Attributes[2].back()[3] = 9;
+	REQUIRE(table.Add(Name("share.other"), other, client));
+	CHECK(table.HostVertexCount() == 3 * vertices);
+	REQUIRE(table.Drop(Name("share.other"), client));
+
+	// One world going leaves the run to the other: nothing is freed under it.
+	const size_t freed = table.FreeVertexCount();
+	REQUIRE(table.Add(Name("share.third"), mesh, server));
+	CHECK(table.DropOwner(server) == 2);
+	CHECK(table.FreeVertexCount() == freed);
+	CHECK(table.Resolve(birch, client).Whole.VertexOffset == second.Whole.VertexOffset);
+
+	// A patch moves its mesh to a run of its own, and the other keeps its bytes.
+	REQUIRE(table.Add(oak, mesh, server));
+	std::vector<float> moved(vertices * 3, 7.0f);
+	engine::render::MeshVertexPatch patch;
+	patch.Count = static_cast<uint32_t>(vertices);
+	patch.Positions = moved;
+	REQUIRE(table.Patch(oak, patch, server));
+	const MeshEntry &patched = table.Resolve(oak, server), &kept = table.Resolve(birch, client);
+	REQUIRE(patched.Whole.VertexOffset != kept.Whole.VertexOffset);
+	CHECK(patched.Runs[0].FirstIndex == patched.Whole.FirstIndex);
+	CHECK(patched.Runs[0].VertexOffset == patched.Whole.VertexOffset);
+	REQUIRE_FALSE(patched.Clusters.empty());
+	CHECK(patched.Clusters[0].Range.FirstIndex == patched.Whole.FirstIndex);
+	CHECK(table.HostVerticesOf(patched)[3].Position[1] == 7.0f);
+	CHECK(table.HostVerticesOf(kept)[3].Position[1] == mesh.Vertices[3].Position[1]);
+	CHECK(table.HostIndicesOf(patched.Whole)[5] == mesh.Indices[5]);
+	CHECK(table.AttributeValuesOf(patched)[11] == 4.0f);
+	CHECK(table.BuildAttributeWords()[0] == 2);
+	const int32_t at = patched.Whole.VertexOffset;
+	REQUIRE(table.Patch(oak, patch, server));
+	CHECK(table.Resolve(oak, server).Whole.VertexOffset == at);
+
+	// With both gone every byte is free again.
+	CHECK(table.DropOwner(server) == 1);
+	CHECK(table.DropOwner(client) == 1);
+	CHECK(table.FreeVertexCount() == table.HostVertexCount());
+	CHECK(table.FreeIndexCount() == table.HostIndexCount());
+	CHECK(table.BuildAttributeWords()[0] == 0);
 }
