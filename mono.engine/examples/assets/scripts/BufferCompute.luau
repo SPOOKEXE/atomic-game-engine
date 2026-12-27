@@ -1,6 +1,8 @@
 --!strict
 -- Stable GPU compaction feeds an authored reusable kernel. Polling never waits.
 local compute = game:GetService("ComputeService")
+-- One cube in the air is all there is, so a body would only fall.
+game:GetService("Players").CharacterAutoLoads = false
 local capacity = 4097
 local plan = compute:StockGraph("StableCompactU32", capacity)
 local outputBuffer: ComputeBuffer = {

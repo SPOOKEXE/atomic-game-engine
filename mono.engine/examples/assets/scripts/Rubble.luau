@@ -37,6 +37,7 @@ sky.Parent = Lighting
 -- Looking down into the quarry from its open side. The player's camera is made in
 -- client/DemoCameras/Rubble.client.luau. It is set before the hollow, because the script
 -- waits for that mesh and a player may join.
+game:GetService("Players").CharacterAutoLoads = false
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 local eye = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")
 if eye then

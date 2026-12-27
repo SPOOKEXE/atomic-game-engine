@@ -1,5 +1,7 @@
 // Paired with BufferCompute.luau. One installed stock graph feeds authored GLSL.
 const compute = game.GetService('ComputeService');
+// One cube in the air is all there is, so a body would only fall.
+game.GetService('Players').CharacterAutoLoads = false;
 const capacity = 4097;
 const plan = compute.StockGraph('StableCompactU32',capacity);
 plan.Buffers.push({Name:'doubled',Type:'u32',Capacity:capacity,CountBuffer:'count'});

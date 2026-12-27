@@ -53,6 +53,7 @@ CharacterService:SetFidelitySettings({ ReducedDistance = 40, CoarseDistance = 70
 
 -- The view of a player with no body, made in client/DemoCameras/CrowdStress.client.luau.
 -- It is set before the meshes, because the script waits for those and a player may join.
+game:GetService("Players").CharacterAutoLoads = false
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 local eye = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")
 if eye then

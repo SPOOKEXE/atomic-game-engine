@@ -42,6 +42,9 @@ sky.Parent = Lighting
 
 -- --- camera ------------------------------------------------------------------
 
+-- The effects are watched from one fixed place, where a body would stand in the view.
+game:GetService("Players").CharacterAutoLoads = false
+
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 assert(starterPlayerScripts ~= nil, "StarterPlayerScripts is missing")
 local demoCamera = starterPlayerScripts:FindFirstChild("DemoCamera")
