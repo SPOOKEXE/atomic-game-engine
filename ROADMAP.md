@@ -144,6 +144,7 @@ PIPELINES:
 ### v0.29
 
 \[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
+- [_] docs/system-plans/fireworks-particle-upgrade.md
 - [_] docs/system-plans/terrain-system.md
 - [_] terrain diffusion as a noise generation option
 - [_] U02 (Audio effects, spatial filtering, and acoustic zones, roll-off, echoing, raytraced-audio (ask user for references)).
