@@ -292,7 +292,7 @@ Traversal and network:
 
 Cost: release build at 4K with 4 visible mouths of mixed shape, record march
 steps per pixel, lens pass time and cube update time. A gate, not a smoke test.
-`just wormhole-gpu-bench` (bench preset, RTX 4090, sphere, square doorway,
+`just bench suite.engine.render.bench.wormholes` (bench preset, RTX 4090, sphere, square doorway,
 torus and squashed cylinder, 4.9M of 8.3M pixels lensed). The gate is a lens
 pass under 4 ms.
 

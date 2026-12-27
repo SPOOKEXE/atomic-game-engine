@@ -322,7 +322,7 @@ sweep stops a jointed set whole, at the first impact any of it has, and leaves t
 bodies of one set to the narrow phase. Stopped alone, a link of a whipping chain
 tore its joints open by a whole step's motion.
 
-The scenes of `tests/fixtures/JointQuality.hpp` (`just physics-rigid-quality
+The scenes of `tests/fixtures/JointQuality.hpp` (`just bench suite.engine.physics.bench.rigid-quality
 only=chain` and `only=net`), `bench` preset, one thread, ten simulated seconds at
 60 Hz unless the row says otherwise, fastest of five runs taken in turn on one
 machine. `gap` is how far a joint opened. The impulse solver ran its joints in a
@@ -558,7 +558,7 @@ The few `Swept` loses had already hit: they tumble on while still touching the p
 where the sweep lets a contact sink a little each step.
 
 The continuous step alone for 4,096 bodies that each meet a wall of their own
-(`just continuous-collision-bench`, `bench`, Ryzen 9 9900X, 23 workers, median of six
+(`just bench suite.engine.physics.bench.continuous`, `bench`, Ryzen 9 9900X, 23 workers, median of six
 runs on a shared machine): balls 195 us swept and 366 us continuous, boxes 202 and
 405. Solving an impact inside the step costs about as much again as the sweep.
 
@@ -636,7 +636,7 @@ the server places it from its player's intent.
 the car sees its bodies move and reads zeros for the wheel state.
 
 Raycast wheels stay out. No release profile asks for them: 64 cars on physical
-wheels step in 58 us driving and 14 us parked (`just vehicle-ragdoll-bench`).
+wheels step in 58 us driving and 14 us parked (`just bench suite.engine.physics.bench.vehicles`).
 
 Two things this plan does not ask for, so nothing does them:
 
@@ -743,7 +743,7 @@ the next barrier but cannot change the manifold currently being dispatched.
 ## Query expansion
 
 Done, apart from the GPU tier. `mono.complexsims/suites/physics/tests/{Query,QueryRaycast,ShapeQuery}.cpp`
-hold it and `just batch-query-bench` measures it.
+hold it and `just bench suite.engine.physics.bench.batch-queries` measures it.
 
 `engine/physics/Query.hpp` keeps the caller-owned output convention and
 thread-safe immutable indexes. It has:
@@ -869,7 +869,7 @@ rounds of it. A save keeps a half-broken wall as it stands
 (`game/tests/PhysicsDocument.cpp`); a client that joins late gets the opening
 (`replication/tests/Destruction.cpp`).
 
-`just physics-destruction-bench`, bench preset, one run on a loaded machine
+`just bench suite.engine.physics.bench.destruction`, bench preset, one run on a loaded machine
 (load average 12 to 16), median ns:
 
 | Row | ns |
@@ -1147,7 +1147,7 @@ to `DrivingRange`'s car, drives it with the keys that walk, turns it by stepping
 it on its own machine, is not believed when it claims the car is elsewhere, and is
 seen by a second player to fall limp from the pose it reported and get up.
 
-`just vehicle-ragdoll-bench` (`bench`, Ryzen 9 9900X, 23 workers, median of six
+`just bench suite.engine.physics.bench.vehicles` (`bench`, Ryzen 9 9900X, 23 workers, median of six
 runs on a loaded machine), one step at 60 Hz:
 
 | Scene | Step |
@@ -1162,7 +1162,7 @@ runs on a loaded machine), one step at 60 Hz:
 Done, with three things left over:
 
 - nobody has looked at the Studio views in a window; they were checked headless
-- `just physics-contact-policy-bench` has only been run on a loaded machine, and
+- `just bench suite.engine.physics.bench.contact-policy` has only been run on a loaded machine, and
   its rows varied by more than the differences between them, so no table is given
 - characters do not find a way through a new opening, because the engine has no
   navigation system to tell

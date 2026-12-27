@@ -137,7 +137,7 @@ its own line, so every other line runs as before.
   does some more work.
 
 These are the medians of five runs of a loop turn that makes one call and one
-small table. The benchmark is `just script-breakpoint-bench`.
+small table. The benchmark is `just bench suite.engine.scripthost.bench.breakpoints`.
 
 | Loop turn | Time |
 |---|---|

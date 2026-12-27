@@ -2,11 +2,6 @@
 
 add_subdirectory(testrunner)
 
-# The benchmark executable is opt-in, while its parser tests run with every
-# ordinary test build. A runner that accepts an empty report can hide every
-# benchmark in its cache, so that parser must stay visible to the test runner.
-add_subdirectory(benchrunner)
-
 # Documentation and binding tools.
 add_subdirectory(apidump)
 add_subdirectory(bindings)

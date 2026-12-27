@@ -317,7 +317,7 @@ example world.
 Done. Exact first-hit and all-hit casts for every convex shape and compounds,
 overlaps, nearest points, one filter for C++ and scripts, explicit truncation, and
 batches of rays, casts and overlaps that answer exactly what the single calls answer.
-`just batch-query-bench` compares the two.
+`just bench suite.engine.physics.bench.batch-queries` compares the two.
 
 `BasePart.CollisionDetection` sets how a body is checked between steps: `Discrete`,
 `Swept` (the default) or `Continuous`, which solves impacts where they happen inside
@@ -552,7 +552,7 @@ same arrays and find the same hit.
   [RENDERING_PRESETS.md](../engine/RENDERING_PRESETS.md) has the settings, costs and
   errors against the reference.
 
-`just ray-trace-bench 25`, Ryzen 9 9900X and RTX 4090, the fastest of 25 samples in
+`just bench suite.engine.render.bench.ray-trace`, Ryzen 9 9900X and RTX 4090, the fastest of 25 samples in
 each of two runs on a machine busy with other builds:
 
 | Work | Time |

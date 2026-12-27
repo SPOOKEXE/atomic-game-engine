@@ -234,7 +234,7 @@ test: a leafy tree, a bare tree, a lattice tower, a ring, a crate.
 
 All are targets. One open implementation holds its solid model to 0.92 and 0.06, and its shrub scored 0.72 to 0.80 [4].
 
-**Cost.** `just gpu-impostor-bench` (new): 100,000 trees at 1920 x 1080, `bench` preset, RTX 4090, quiet machine. It draws
+**Cost.** A suite of `just bench` (new): 100,000 trees at 1920 x 1080, `bench` preset, RTX 4090, quiet machine. It draws
 the field three times: coarsest mesh, impostor with three views, impostor with one. Targets: camera pass at most 1.0 ms, and
 at most half the coarsest mesh.
 

@@ -44,7 +44,7 @@ never waits for it. Destroying a runner does, so a long evaluation must read
 `FrameGraph::ReportNamed` after the join, and Async time is reported as
 `ang.async` by the task scope.
 Measured hook and dispatch costs sit beside `Hooks` and
-`RunnerOptions::ParallelMinimum`; re-measure with `just ang-bench` before
+`RunnerOptions::ParallelMinimum`; re-measure with `just bench suite.engine.ang.bench.runner` before
 changing either.
 
 ## Edits and undo

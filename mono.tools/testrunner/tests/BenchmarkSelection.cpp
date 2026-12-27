@@ -6,7 +6,7 @@
 #include <testrunner/Process.hpp>
 #include <vector>
 
-TEST_SUITE_ID("tools.benchrunner.selection")
+TEST_SUITE_ID("tools.testrunner.benchselection")
 
 namespace {
 
@@ -24,7 +24,7 @@ namespace {
 	}
 }
 
-TEST_CASE("benchmark selection keeps default and suite-only runs", "[benchrunner]") {
+TEST_CASE("benchmark selection keeps default and suite-only runs", "[testrunner]") {
 	const auto all = RunFixture();
 	REQUIRE(all.Started);
 	REQUIRE(all.ExitCode == 0);
@@ -40,7 +40,7 @@ TEST_CASE("benchmark selection keeps default and suite-only runs", "[benchrunner
 	CHECK(suite.Output.find("BODY_ALPHA_EXTENDED") == std::string::npos);
 }
 
-TEST_CASE("benchmark name selection is exact and may match across suites", "[benchrunner]") {
+TEST_CASE("benchmark name selection is exact and may match across suites", "[testrunner]") {
 	const auto shared = RunFixture({"--benchmark", "shared"});
 	REQUIRE(shared.Started);
 	REQUIRE(shared.ExitCode == 0);
@@ -61,7 +61,7 @@ TEST_CASE("benchmark name selection is exact and may match across suites", "[ben
 	CHECK(extended.Output.find("BODY_ALPHA_SHARED") == std::string::npos);
 }
 
-TEST_CASE("invalid and unmatched benchmark selections fail before running", "[benchrunner]") {
+TEST_CASE("invalid and unmatched benchmark selections fail before running", "[testrunner]") {
 	RequireNoBenchmarkRan(RunFixture({"--benchmark"}));
 	RequireNoBenchmarkRan(RunFixture({"--benchmark", ""}));
 	RequireNoBenchmarkRan(RunFixture({"--benchmark", "absent"}));
@@ -69,7 +69,7 @@ TEST_CASE("invalid and unmatched benchmark selections fail before running", "[be
 	RequireNoBenchmarkRan(RunFixture({"--suite", "fixture.beta", "--benchmark", "shared extended"}));
 }
 
-TEST_CASE("an option or suite that is not known runs nothing and says what is", "[benchrunner]") {
+TEST_CASE("an option or suite that is not known runs nothing and says what is", "[testrunner]") {
 	for (const std::vector<std::string> &arguments : std::vector<std::vector<std::string>>{
 			 {"--lists"},
 			 {"--suite=fixture.beta"},
@@ -97,7 +97,7 @@ TEST_CASE("an option or suite that is not known runs nothing and says what is", 
 	RequireNoBenchmarkRan(RunFixture({"--warmup-samples", "2x"}));
 }
 
-TEST_CASE("listing names the selected benchmarks and runs none", "[benchrunner]") {
+TEST_CASE("listing names the selected benchmarks and runs none", "[testrunner]") {
 	const auto all = RunFixture({"--list"});
 	CHECK(all.ExitCode == 0);
 	CHECK(all.Output.find("BODY_") == std::string::npos);

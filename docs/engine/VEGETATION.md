@@ -280,7 +280,7 @@ kept to 56 metres from a viewer.
 
 `GetStats(layer)` counts chunks, plants, triangles, bytes and milliseconds. Its
 `Undrawn` is above zero when a layer asks for more plants than can be drawn.
-`just vegetation-bench` measures growing and placing.
+`just bench suite.engine.vegetation.bench` measures growing and placing.
 
 How much a coarser level covers, of what the finer one covers where it takes over: the
 mean of eight plants from four sides, at age 0.54 (young) and 1 (grown).

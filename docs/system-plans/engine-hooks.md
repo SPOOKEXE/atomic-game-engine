@@ -65,7 +65,7 @@ These hold for every family. `docs/hooks.toml` states them, and
 
 ## Render pipeline numbers
 
-Measured with `just render-hook-bench` in the `bench` preset, offscreen at 60 fps,
+Measured with `just bench suite.engine.render.bench.render-hooks` in the `bench` preset, offscreen at 60 fps,
 three runs on a busy machine. The scene is 2,000 boxes in two 1280 by 720 views.
 Nobody recording: below the 1 ns the runner resolves per boundary. Recording: 85
 records and 70 to 170 microseconds more on a 2.5 to 2.8 millisecond `Render` call

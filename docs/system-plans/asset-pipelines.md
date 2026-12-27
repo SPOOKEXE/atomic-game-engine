@@ -93,7 +93,7 @@ machine, so variants hold textures and generated LOD meshes, never a changed bas
 ## Costs to measure
 
 Cook time cold and warm for a generated tree, stored bytes of each variant, and encoder megapixels a second:
-`just bench-asset-cook`. Numbers are printed, not kept here.
+`just bench suite.tool.assetc.bench.asset-cook`. Numbers are printed, not kept here.
 
 ## Limits
 

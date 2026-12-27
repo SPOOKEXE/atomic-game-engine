@@ -140,7 +140,7 @@ received almost no deltas. After, the 27 KB is the link budget spent on poses
 and attribute entries. Client attribute hashes match the server's within 40
 ticks of the writes stopping and stay equal on every later compared tick.
 
-Changed-row ordering, `just changed-rows-bench` (bench preset, 10,000
+Changed-row ordering, `just bench suite.engine.replication.bench.changed-rows` (bench preset, 10,000
 entities, 3 clients, acknowledgements a few ticks late), `Authority::Publish`:
 
 | Rows changed a tick | Before | After | Bytes before | Bytes after |
@@ -300,7 +300,7 @@ Each records profile, hypothesis, candidate, measurement, parity and decision.
     none of them. Candidate: a component may name several suppressing tags;
     `EditableMesh` and `Bounds` are suppressed on the six deform classes,
     `Transform` on those and `CharacterLimb`. `SuppressorCheck` caches the
-    answer per table. Measured with `just studio-cloth-play-bench` (three
+    answer per table. Measured with `just bench suite.studio.bench.clothplay` (three
     interleaved runs): 627,280 to 4,847 bytes a tick, play links 11.9 to 12.4
     ms to 0.53 to 0.57 ms. Seven tags against one on the replication stress
     bench: identical bytes, `GatherRows` 0.70 to 0.71 ms against 0.64 to 0.67

@@ -193,11 +193,11 @@ scratch, the generation's clock and no shared temporal history.
 | `just weather-fuzz` | Checkpoint decoding under ASan and UBSan |
 | `just weather-neon` | `test_weather` on the NEON branch, cross-built and run under qemu |
 | `just weather-metal` (a Mac, or `.github/workflows/weather-metal.yml`) | MSL through Apple's compiler, the suite on native NEON, the GPU cases on Metal |
-| `just weather-bench` | Shared module: sampling, packing, clocks, assemblies, residency, solver |
-| `just weather-residency-bench`, `weather-temporal-bench`, `weather-shadow-bench`, `weather-effects-bench`, `weather-descriptor-bench` | Device-free render planning |
-| `just weather-gpu-bench 3 bench 1920 1080 256` | Real device generation, summary, integration, shadows; `MONO_WEATHER_GPU_BENCH_TICK` picks a phase, the last argument the cloud preset |
-| `just gpu-particle-field-bench` | GPU particle presets |
-| `just ray-environment-tornado-bench` | TornadoSim cloud deck |
+| `just bench 'suite.engine.weather.*'` | Shared module: sampling, packing, clocks, assemblies, residency, solver |
+| `just bench 'suite.engine.render.bench.weather*'` | Device-free render planning |
+| `just bench suite.engine.render.bench.weather-gpu.device` | Real device generation, summary, integration, shadows; `MONO_WEATHER_GPU_BENCH_TICK` picks a phase, `MONO_WEATHER_GPU_BENCH_PROFILE` the cloud preset (`--env`) |
+| `just bench suite.engine.render.bench.gpu-particle-field` | GPU particle presets |
+| `just bench suite.engine.render.bench.ray-consumers.tornado` | TornadoSim cloud deck |
 
 Image fixtures must set `RendererState::WeatherPresentationSeconds`; live
 presentation reads `steady_clock` and is not repeatable. Measure on a quiet
@@ -223,7 +223,7 @@ Measured 2026-12-18, release and bench presets, RTX 4090, Vulkan, 256 texels,
   change rebuilt the map: 55 to 58 rebuilds a second (the stagger's maximum)
   against 5 in steady state. Holding small sun and cover changes keeps it at 5
   to 6.
-- One rebuild in `just weather-gpu-bench 1 bench 1280 720 256 busy 512 <profile>`:
+- One rebuild in `just bench suite.engine.render.bench.weather-gpu.device`:
   stratus 5.2 ms before the empty-height skip, 1.42 ms after; cumulus and storm
   3.7 to 3.9 ms, unchanged. Images of every preset in the GPU profile fixture are
   identical byte for byte.

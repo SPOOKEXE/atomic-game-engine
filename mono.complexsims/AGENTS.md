@@ -13,8 +13,8 @@ Two things that share a folder and no code:
 
 - The solvers stay in `mono.engine`. Never copy one here to test it.
 - `just sims-test` configures `physics`, `deform` and what they link, and nothing
-  above them, then runs both suites. `just sims-bench` does the same for a
-  benchmark. A new dependency of `deform` goes in the `MONO_SIMS_ONLY` list in
+  above them, then runs both suites. `--preset sims-bench` does the same for a
+  benchmark, `just bench suite.engine.deform.* --preset sims-bench`. A new dependency of `deform` goes in the `MONO_SIMS_ONLY` list in
   `mono.engine/CMakeLists.txt`, or that configure stops.
 - Every other preset with tests builds the same files as `test_physics` and
   `test_deform`, so `just test` and `check-pr` still run them.

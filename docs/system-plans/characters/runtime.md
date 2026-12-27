@@ -591,7 +591,7 @@ separately, so AI-only worlds omit `Players` and keep the full stack.
   include presentation sampling or skinning, which only a drawing host runs.
 
   Remeasured 2026-12-18 on `release-tests` with the machine shared (paired
-  `scripts/ab-bench.py` runs for each change), the same bench before and after
+  `just bench --a` runs for each change), the same bench before and after
   four changes:
 
   | Tiers | Whole tick | `character.step` | `character.animate` |

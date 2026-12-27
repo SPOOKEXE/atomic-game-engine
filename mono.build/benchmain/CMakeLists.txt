@@ -1,7 +1,7 @@
 # One main() for every module's benchmark binary.
 #
 # It links `mono_suites` and nothing else: a benchmark binary answers
-# `--mono-suites` the way a test binary does, so mono.tools/benchrunner gets the
+# `--mono-suites` the way a test binary does, so mono.tools/testrunner gives it the
 # same discovery and the same cascading signature - but it links no test
 # framework, because a benchmark measures and does not assert, and a framework's
 # per-case overhead would land inside the numbers.

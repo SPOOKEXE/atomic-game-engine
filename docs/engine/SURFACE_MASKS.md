@@ -161,7 +161,7 @@ then answers fewer parts than it was given, and Studio says so in the panel.
 
 ## Costs
 
-`just surface-mask-bench` on the `sims-bench` preset, over a hill of 32,768
+`just bench suite.engine.scene.bench.surfacemasks` on the `sims-bench` preset, over a hill of 32,768
 triangles, 256 metres on a side, in 0.5 metre cells. One thread, 120 samples in
 two runs. The machine was busy (load 66 to 71 on 24 threads), so the minimum is
 the figure to compare and the medians are high.

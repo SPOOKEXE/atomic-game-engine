@@ -42,7 +42,7 @@ parser pixel and refusal tests move with parser. bake keeps adapter parity.
 new tests cover canonical base64, transactional failures, exact extent limits,
 raw byte order and hostile/truncated streams. benchmark measures base64 plus
 PNG/JPEG at 1920x1080, plus PNG encode and decode of a shaded
-picture, reports to terminal through `just imagecodec-bench`.
+picture, reports to terminal through `just bench suite.engine.imagecodec.bench.image`.
 
 format checks follow [PNG specification](https://www.w3.org/TR/png-3/) and
 [canonical base64](https://www.rfc-editor.org/rfc/rfc4648.html). decode still

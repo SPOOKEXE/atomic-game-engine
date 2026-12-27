@@ -21,13 +21,13 @@ Release preset, 24-thread machine, other builds running at the same time
 ## Fifth round: the descent's threads (Studio Play)
 
 Target: `physics.contacts` in release Studio Play, 19.1 ms a frame in
-StressPhysics and 9.1 in Cube. Measured with `just physics-stress-replay`
-(bench preset, 23 workers, load 8 to 34 from other builds) and `just ab-bench`
+StressPhysics and 9.1 in Cube. Measured with `just bench suite.engine.physics.bench.stress-replay`
+(bench preset, 23 workers, load 8 to 34 from other builds) and `just bench --a`
 in interleaved pairs. Wall time moved 2x between runs of one binary, so the
 counts below are user cycles, cache misses and the p50 or minimum of a span
 over 12 to 16 replayed ticks, with how many pairs agreed. Every hash of both
 scenes is equal before and after, also with 3 and 1 workers, and
-`just physics-rigid-quality` is equal digit for digit.
+`just bench suite.engine.physics.bench.rigid-quality` is equal digit for digit.
 
 Where the contacts go, from a release server run (worker time summed, ms a
 tick): the descent 131, the narrow phase's measure 40, the broad phase's
@@ -134,7 +134,7 @@ against 12.1 and 10.7 for the 100,000 of StressPhysics. The ratio is real work,
 not a scaling fault: the cube's heap never goes to sleep, and the work budget
 parks most of StressPhysics, so the cube solves every block every tick.
 
-Measured with `just physics-stress-replay "" 3 0 0 <dir> cube`, bench preset,
+Measured with `just bench suite.engine.physics.bench.stress-replay`, bench preset,
 23 workers, load 10 to 20. Milliseconds per 30 Hz tick, p50 of 8 to 12 replayed
 ticks.
 
@@ -190,7 +190,7 @@ Making a settled heap sleep is the only change worth more than a few percent, an
 it changes behaviour, so it was not made here. The candidates: let a body that has
 rested half a second sleep inside an island whose other bodies still move, waking
 through `SleepGroups::Disturb` as now; or stop what keeps the heap moving (below).
-Either needs `just physics-rigid-quality` and `mono.complexsims/suites/physics/tests/SolverQuality.cpp` to stay
+Either needs `just bench suite.engine.physics.bench.rigid-quality` and `mono.complexsims/suites/physics/tests/SolverQuality.cpp` to stay
 green.
 
 ### Why the heap keeps moving
@@ -268,7 +268,7 @@ alone (change 13) the tick was 87.5 [76.6, 98.3].
 ### Changes kept
 
 Change 13 alters trajectories. Every later one leaves the same bytes: the hash
-of `just physics-stress-replay` is equal before and after at three moments, and
+of `just bench suite.engine.physics.bench.stress-replay` is equal before and after at three moments, and
 equal with 3, 11 and 23 workers.
 
 13. **Parked bodies are at rest** (`scene::ParkedMotion`, `physics/AGENTS.md`,
@@ -324,15 +324,15 @@ fault of the first 11 ticks, while the region quota grows: with parking off
 altogether they tumble into one heap of 10,000, as they do now. With the same
 heap on both sides (change 13 alone against all of them) the tick went from 22.3
 to 18.0 ms (medians of five). `JointChainStress.luau` is level, 6.1 and 6.0 ms. Rigid quality
-figures (`just physics-rigid-quality`) are equal digit for digit. In the solver
+figures (`just bench suite.engine.physics.bench.rigid-quality`) are equal digit for digit. In the solver
 bench, best of three runs each, the 20 cases take 0.62 to 1.02 of the time they
 took.
 
 ### Tools
 
-- `just physics-stress-replay`: captures moments of the demo and steps each one
+- `just bench suite.engine.physics.bench.stress-replay`: captures moments of the demo and steps each one
   again, with a hash of the state and the spans.
-- `just ab-bench`: two binaries in interleaved pairs.
+- `just bench --a COMMAND --b COMMAND`: two binaries in interleaved pairs.
 - `--flag engine.jobs.occupancy=true`: how many threads each dispatch used and
   how long no dispatch was open.
 

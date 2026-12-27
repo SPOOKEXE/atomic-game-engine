@@ -120,7 +120,7 @@ would need one the size of the world), buoyancy from the drawn mesh (a client wo
 | W4 | under the surface, and shores that stay wet | a capture from below, one of the wet line |
 | W5 | shallow water on the processor: terrain, sources, rain, bodies | volume kept to a part in a million over 60 s, a dam break at the speed theory gives |
 | W6 | the same on the device | the two grids agree within 5 mm after 300 steps |
-| W7 | scripts, Studio, the guide, the demo, a bench | `just bindings-check`, `just components-check`, `just water-bench` |
+| W7 | scripts, Studio, the guide, the demo, a bench | `just bindings-check`, `just components-check`, `just bench suite.engine.water.bench.water` |
 
 ## Costs
 
@@ -146,7 +146,7 @@ fastest of about 73 frames is the figure to read. The share is steadier: both pa
 
 The device's shallow water stays within 0.006 mm of the processor's after 300 steps.
 
-The processor side, from `just water-bench` on the `bench` preset, on a Ryzen 9 9900X busy with other work (load 18
+The processor side, from `just bench suite.engine.water.bench.water` on the `bench` preset, on a Ryzen 9 9900X busy with other work (load 18
 to 23 on 24 threads):
 
 | Step | Time |

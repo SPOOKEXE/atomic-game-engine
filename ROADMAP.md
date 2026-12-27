@@ -58,7 +58,7 @@ PHYSICS:
 - [x] Torn cloth faces are holes and no longer throw particles: a contact on a nearly pinned edge could push a corner about 419k studs, and fast anchored parts are now swept against the sheet.
 - [x] Joint scene replay: a recording is taken before the scene's scripts run, so JointChainStress replays byte-identical. `just replay-check` covers it.
 - [x] ClothBench table edge pass: links are searched several at once and far or level ones are skipped, from about 4 ms to 1.5 ms a tick, bit-identical (`links searched together against a box answer as each does alone, to the bit`).
-- [x] Cloth on the GPU: a client solves cloth only the picture depends on there by itself, from 1,024 particles in a world, and on the CPU otherwise (`just device-cloth-bench`).
+- [x] Cloth on the GPU: a client solves cloth only the picture depends on there by itself, from 1,024 particles in a world, and on the CPU otherwise (`just bench suite.engine.render.bench.device-cloth`).
 - [x] StressPhysics speed: the server tick fell from 105.5 to 41.6 ms, and bodies the work budget parks no longer blow a heap apart. `Cube.luau` now falls into a real heap and costs about 18 ms a tick, up from 1 to 3 ms. [What was kept, rejected and what limits it](docs/system-plans/physics-performance.md).
 - [x] Cloth speed: the server tick fell from 98.9 to 32.3 ms in ClothBench and from 30.9 to 9.6 ms in Cloth, with the same substeps and iterations. [What was kept, rejected and what limits it](docs/system-plans/cloth-performance.md).
 
@@ -92,7 +92,7 @@ ENGINE:
 - [x] Consolidation step 8: move PBR maps and factors from `MeshPart` to `Material`. Changes the world format, the properties panel, the importers and every demo that sets a map ([steps](docs/system-plans/api-consolidation.md#5-steps)).
 - [x] One math library: `math.raycast`, `math.triangles`, `math.mesh` and the rest in C++ and both script languages, with triangle, quad and mesh types, documented buffer layouts and `isBufferCompatible` ([reference](docs/engine/MATH.md)).
 - [x] Resumable tasks: work waiting for data is put aside and its worker takes other work, and idle workers help a nested `Jobs::For` ([design](docs/system-plans/resumable-tasks.md)).
-- [x] Replication send ordering scales with changed rows: `Authority::Steady` on StressScripts with 3 clients went from 6.4 ms to 3.5-3.9 ms, and 10 changed rows of 10,000 from 391 us to 37 us (`just changed-rows-bench`). Open measurements are in [replication](docs/system-plans/replication.md).
+- [x] Replication send ordering scales with changed rows: `Authority::Steady` on StressScripts with 3 clients went from 6.4 ms to 3.5-3.9 ms, and 10 changed rows of 10,000 from 391 us to 37 us (`just bench suite.engine.replication.bench.changed-rows`). Open measurements are in [replication](docs/system-plans/replication.md).
 
 DATA-GEN (atomic-data-generation repository):
 - [x] [data-gen](docs/system-plans/data-gen.md)

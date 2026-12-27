@@ -205,5 +205,5 @@ A limit refuses the new sample with a reason. It never drops an old one.
 | The socket | `engine/control/DeviceBridge.hpp` |
 
 `just device-feed-fuzz` runs hostile lines and recordings against the readers,
-`just device-feed-check` checks the Python side, and `just virtual-device-bench`
+`just device-feed-check` checks the Python side, and `just bench suite.engine.scripthost.bench.virtual-devices`
 measures a tick with the fullest queue.

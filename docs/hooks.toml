@@ -31,7 +31,7 @@ readers = [
 	"mono.engine/render/src/capture/ScriptDataCaptureBridge.cpp",
 ]
 tests = ["mono.engine/render/tests/capture/DataFactoryHookBind.cpp"]
-bench = "just data-capture-hook-bench 5"
+bench = "just bench suite.engine.render.bench.data-capture-hooks"
 limits = "mono.engine/render/include/engine/render/capture/DataFactoryHookBind.hpp"
 summary = """
 `DataFactoryHookBind` owns hook registration, session connections, pending
@@ -56,7 +56,7 @@ tests = [
 	"mono.engine/render/tests/pipeline/PipelineReaders.cpp",
 	"mono.engine/render/tests/pipeline/PipelineRecordsGpu.cpp",
 ]
-bench = "just render-hook-bench"
+bench = "just bench suite.engine.render.bench.render-hooks"
 summary = """
 What each `Renderer::Render` call did: records per world, view, graph node and
 pass, and one record per stage that did work, with its draws, dispatches, moved

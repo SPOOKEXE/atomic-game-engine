@@ -153,7 +153,7 @@ sources that took the most processor time.
 
 ### Benchmarks
 
-`just bench-work-log` prints what recording one piece costs.
+`just bench suite.engine.assets.bench.work-log` prints what recording one piece costs.
 
-`just bench-asset-cook` prints the time of a cold cook, of a cook with nothing to
+`just bench suite.tool.assetc.bench.asset-cook` prints the time of a cold cook, of a cook with nothing to
 do, and of each texture encoder by pixel, and the bytes each machine is given.

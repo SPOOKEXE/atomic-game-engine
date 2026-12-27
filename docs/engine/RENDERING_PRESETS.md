@@ -57,7 +57,7 @@ What they cost on an RTX 4090, all passes at 1280 by 720, measured on the device
 | `Path Traced` | 1.17 ms, 1.20 ms | 16.9 ms, 17.6 to 17.8 ms |
 
 These are from a machine that was also building for other programs, so a range is what
-several runs gave, and the fastest frame is the better guide to what the card needs. `just ray-lighting-bench` has every pass.
+several runs gave, and the fastest frame is the better guide to what the card needs. `just bench suite.engine.render.bench.raylighting` has every pass.
 
 How far each picture is from `reference-trace` at 1280 by 720, with the camera at rest
 and sliding (root mean square of the displayed value, one is white):
@@ -212,7 +212,7 @@ frame, and its blur 0.15 to 0.4 ms. Drawing the things takes 10 ms or more in ev
 profile, and `Raster Upscaled` also draws them into the three shadow maps of the sun. At 640 by 360 the picture of `Ray Traced Quality` is about 0.08 from
 the reference, still or moving: more than in the yard, as most things are a few pixels.
 
-`just ray-arrival-bench` measures a world that streams in, 1,024 things a frame. Bringing
+`just bench suite.engine.render.bench.rayarrival` measures a world that streams in, 1,024 things a frame. Bringing
 the traced scene up to date then took 19 ms in the middle frame, 60 ms in one of fifty
 and 177 ms at worst, in a development build on a busy machine. One thing that comes or
 goes takes 30 ms there.
@@ -449,7 +449,7 @@ twice its `history` after the last change.
 
 ## What each costs
 
-`just upscale-bench`, on an RTX 4090 and a Ryzen 9 9900X: 4,001 parts at 1280 by
+`just bench suite.engine.render.bench.upscale`, on an RTX 4090 and a Ryzen 9 9900X: 4,001 parts at 1280 by
 720, a quarter of them moving, drawn at half of each side. Device time of the
 fastest of 60 frames with the card at full clocks. The same passes take up to
 fifteen times as long while the card saves power, so compare the rows, not a

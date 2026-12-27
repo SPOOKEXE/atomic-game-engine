@@ -220,7 +220,7 @@ rest of the engine.
   edit, as it did from a Studio Play server a panel shows. A cloth, strand or
   soft body's own rows need nothing: the link never sends them as changes.
 
-Measure with `just cloth-solver-bench`, and the GPU with `just device-cloth-bench`.
-`just cloth-capture` then `just cloth-replay-bench` gives each demo cloth's cost
+Measure with `just bench suite.engine.deform.bench.cloth-solvers`, and the GPU with `just bench suite.engine.render.bench.device-cloth`.
+`just cloth-capture` then `just bench suite.engine.deform.bench.cloth-replay` gives each demo cloth's cost
 by phase and a hash of its answer. What limits cloth, and what was refused, is in
 [cloth-performance.md](../../docs/system-plans/cloth-performance.md).

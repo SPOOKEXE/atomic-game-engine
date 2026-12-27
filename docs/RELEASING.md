@@ -113,9 +113,9 @@ input also builds the `bench` preset and runs
    `gh release create --generate-notes` (or `gh release upload --clobber` if the
    release already exists).
 
-Demo benchmarks are compared locally, not in CI. `just version-impact` writes
-what changed since the last release to `docs/version-impacts/`, which git
-ignores. No check needs it.
+Demo benchmarks are compared locally, not in CI. `just bench --keep vX.Y.Z` at a
+release keeps its programs, and `just bench @core --against vX.Y.Z` later says
+what changed since. No check needs it.
 
 ---
 

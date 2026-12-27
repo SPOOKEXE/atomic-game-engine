@@ -58,7 +58,7 @@ locked foot and the morphed face are presentation.
 | id | what | done when |
 |---|---|---|
 | P1 | morph targets in the mesh asset, glTF reader and LOD reducer | round trip, refusals and a sparse glTF fixture in `engine.assets.mesh`, `engine.bake.model` |
-| P2 | locomotion set, database, search | equal to brute force on 3,000 random queries; two bakes give equal bytes; a planted foot stays within 0.03 metres, all of it from reading between keys; search microseconds printed by `just bench-motion` |
+| P2 | locomotion set, database, search | equal to brute force on 3,000 random queries; two bakes give equal bytes; a planted foot stays within 0.03 metres, all of it from reading between keys; search microseconds printed by `just bench suite.engine.assets.bench.motion suite.engine.render.bench.animators` |
 | P3 | compression | worst joint error over every clip, measured at frames and between them, is under the asked bound; random access equals sequential; every truncation refused |
 | P4 | retargeting | a clip moved to a renamed, longer, differently rested rig and back returns within a stated error; feet reach scales by leg length |
 | P5 | inertialisation | no step in position or speed at a transition larger than the pose's own; the offset is zero at the end time |
@@ -81,7 +81,7 @@ locked foot and the morphed face are presentation.
 ## Costs to measure
 
 Search time per character for the built-in set and for one with 8 times the frames, decode time per joint, bytes of a
-compressed clip against its source, and evaluator time per animator: `just bench-motion`.
+compressed clip against its source, and evaluator time per animator: `just bench suite.engine.assets.bench.motion suite.engine.render.bench.animators`.
 
 ## Measured
 
@@ -91,7 +91,7 @@ compressed clip against its source, and evaluator time per animator: `just bench
 - The same with the body at full speed in one tick, before the matcher steered it: 36.1 as posed and 25.0 held.
 - The demo's ponytail at 30, 60 and 144 frames a second and at uneven ones: links within 0.003 metres of their length,
   joints outside the back.
-- From `just bench-motion` (`bench` preset, load 14 to 24): a search takes 2.3 us over the built-in set's 2,475 frames
+- From `just bench suite.engine.assets.bench.motion suite.engine.render.bench.animators` (`bench` preset, load 14 to 24): a search takes 2.3 us over the built-in set's 2,475 frames
   and 4.0 us over 19,756. Reading every row takes 6.4 us for the first. A joint is read in 46 ns from keys and in 61 ns
   from a compressed clip, and 3.00 MB of clips compress to 0.31 MB.
 - An animator on that set's rig is posed in 2.6 us with one clip, 2.9 us with a compressed one and 4.2 us with two

@@ -65,5 +65,5 @@ a concave prop can move.
 - No shape names or table. That is `scene::CollisionShapes`.
 - No distance or penetration between two shapes. That is `physics`.
 
-Suites are `engine.collision.*`. Measure with `just convex-hull-bench`,
-`just convex-decomposition-bench` and `just triangle-bvh-bench`.
+Suites are `engine.collision.*`. Measure with `just bench suite.engine.collision.bench.convexhull`,
+`just bench suite.engine.collision.bench.compoundhull` and `just bench suite.engine.collision.bench.triangle-bvh`.

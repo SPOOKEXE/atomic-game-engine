@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Runs two commands in interleaved pairs and reports the paired differences.
 
 Wall time on a shared machine moves more between minutes than most changes
@@ -10,7 +9,7 @@ Each run gets its own directory, and `{out}` in a command is replaced by it.
 Frame-graph windows a run leaves there are subtracted into ticks and compared
 span by span, which is what `--profile-out` with `--profile-window 1` writes:
 
-    scripts/ab-bench.py --pairs 4 --skip 20 \\
+    just bench --pairs 4 --skip 20 \\
         --a 'old/server --game demo.luau --ticks 300 --unpaced --profile-out {out}/run.folded --profile-window 1' \\
         --b 'new/server --game demo.luau --ticks 300 --unpaced --profile-out {out}/run.folded --profile-window 1'
 
@@ -49,7 +48,7 @@ MINIMUM_PAIRS = 3
 
 def LoadFlamegraph():
 	"""The folded-file reader, which lives in a script and not a package."""
-	path = Path(__file__).with_name("flamegraph.py")
+	path = Path(__file__).parents[1] / "flamegraph.py"
 	spec = importlib.util.spec_from_file_location("flamegraph", path)
 	assert spec is not None and spec.loader is not None
 	module = importlib.util.module_from_spec(spec)
@@ -88,7 +87,7 @@ class Run:
 	"""One finished run: its scalar readings, its spans and its matched text."""
 
 	def __init__(self, command: str, label: str, options: argparse.Namespace) -> None:
-		with tempfile.TemporaryDirectory(prefix="ab-bench-") as name:
+		with tempfile.TemporaryDirectory(prefix="bench-") as name:
 			folder = Path(name)
 			counted = folder / "perf.csv"
 			arguments = shlex.split(command.replace("{out}", str(folder)))
@@ -135,8 +134,8 @@ def Compare(title: str, a: list[float], b: list[float]) -> str:
 	)
 
 
-def main() -> int:
-	parser = argparse.ArgumentParser(description="Compare two commands in interleaved pairs.")
+def main(arguments: list[str]) -> int:
+	parser = argparse.ArgumentParser(prog="just bench", description="Compare two commands in interleaved pairs.")
 	parser.add_argument("--a", required=True, help="the baseline command")
 	parser.add_argument("--b", help="the changed command; leave out to report on one")
 	parser.add_argument("--pairs", type=int, default=5)
@@ -146,7 +145,7 @@ def main() -> int:
 	parser.add_argument("--number", action="append", default=[], metavar="NAME=REGEX")
 	parser.add_argument("--equal", action="append", default=[], metavar="REGEX")
 	parser.add_argument("--no-counters", action="store_true", help="run without perf stat")
-	options = parser.parse_args()
+	options = parser.parse_args(arguments)
 
 	runs: dict[str, list[Run]] = {"A": [], "B": []}
 	commands = {"A": options.a, "B": options.b}
@@ -196,7 +195,3 @@ def main() -> int:
 				f"{Percentile(series, 0.99):>9.2f} {max(series):>9.2f}"
 			)
 	return 0 if same else 1
-
-
-if __name__ == "__main__":
-	sys.exit(main())

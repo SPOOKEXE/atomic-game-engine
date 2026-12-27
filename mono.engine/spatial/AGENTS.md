@@ -18,7 +18,7 @@ nothing on a `Proxy` that only an ECS could fill.
 - `ProxyTree` and `DynamicBvh` are the ones you can edit. `physics` keeps its
   still bulk in a grid and what moved since in a `ProxyTree`.
 - Swapping or replacing an index is an algorithmic change. It needs a `release`
-  measurement (`just spatial-hashgrid-bench`, `just dynamic-bvh-bench`) and the
+  measurement (`just bench suite.engine.spatial.bench.hashgrid`, `just bench suite.engine.spatial.bench.dynamicbvh`) and the
   number in a comment.
 
 ## Rules of the grid

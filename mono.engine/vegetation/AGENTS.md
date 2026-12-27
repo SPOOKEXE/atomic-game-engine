@@ -81,4 +81,4 @@ guide for someone using it.
 ## Checks
 
 Suites are `engine.vegetation.*`. `just vegetation-fuzz` covers the recipe parser
-and `just vegetation-bench` the cost.
+and `just bench suite.engine.vegetation.bench` the cost.

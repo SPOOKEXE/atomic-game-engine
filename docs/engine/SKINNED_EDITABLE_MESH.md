@@ -72,7 +72,7 @@ value `AddVertex` gives. A refused layout raises an error that names the field.
 Limits are 4,194,304 vertices and 16,777,216 indices, the same ceilings as the
 mesh asset format.
 
-`just terrain-collision-build-bench` runs the `engine.scene.bench.editablemesh`
+`just bench suite.engine.scene.bench.editablemesh` runs the `engine.scene.bench.editablemesh`
 suite, which measures 25,000 skinned vertices from one buffer through decode, validation and
 commit. The budget is 10 ms.
 
@@ -141,7 +141,7 @@ mesh:SetVertexStreamFromBuffer("Position", positions)
 mesh:RecalculateNormals()
 ```
 
-`just editable-mesh-stream-bench` measures a 25,000-vertex skinned body. It
+`just bench suite.engine.scene.bench.editablemesh suite.engine.render.bench.meshes` measures a 25,000-vertex skinned body. It
 compares a stream write against a full commit in `engine.scene.bench.editablemesh`,
 and a resident patch against a rebuild in `engine.render.bench.meshes`.
 

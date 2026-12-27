@@ -134,7 +134,7 @@ knows that:
   joint's angular row acts along `TwistDirection`, not the frame's axis. Either
   mistake adds energy and throws the chain.
 - The wake test reads the speed left after cached impulses, not raw gravity.
-  `just physics-rigid-quality` and `mono.complexsims/suites/physics/tests/SolverQuality.cpp` guard settled
+  `just bench suite.engine.physics.bench.rigid-quality` and `mono.complexsims/suites/physics/tests/SolverQuality.cpp` guard settled
   stacks.
 
 ## Sleep
@@ -142,7 +142,7 @@ knows that:
 - A sleeping body loses its `scene::Motion`, so it leaves every dynamic query.
   Refuse a sleeping flag or tag: a flag must be visited to be read.
 - No step walks the sleepers or their contacts. Keep what a stage needs of the
-  still world in a list fed by `ecs::TakeMembership`. `just million-parts-bench`
+  still world in a list fed by `ecs::TakeMembership`. `just bench suite.engine.physics.bench.million-parts`
   shows a stage that breaks this.
 - Wake only through `SleepGroups::Disturb`. Bodies that slept together wake
   together, or half a set rests on bodies the solver cannot move.

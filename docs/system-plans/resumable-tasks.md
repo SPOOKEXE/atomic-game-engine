@@ -108,7 +108,7 @@ metrics `tasks.resumed`, `tasks.stolen`, `tasks.ready` and `tasks.waiting`.
 ## Measurements
 
 `bench` preset, 24 logical and 12 physical processors, while other builds loaded
-the machine, so compare within a pair. `just tasks-bench` repeats the first
+the machine, so compare within a pair. `just bench suite.engine.parallel.bench.tasks` repeats the first
 table.
 
 | Work | Blocking or joined | Tasks |

@@ -334,7 +334,7 @@ Measured in the `bench` preset on one machine that was busy with other work:
 | 8 hosts | 6.1 ms | 0.24 ms | 2 ms |
 
 Before is 1 ms sleeps between looks at the link. Now both ends wait on the link.
-`just shard-tick-bench` runs it. Two machines on a network were not measured: each
+`just bench suite.server.bench.shardtick` runs it. Two machines on a network were not measured: each
 phase adds a round trip.
 
 | Handles, 100,000 entities | Before | Now, one range | Now, split |
@@ -347,7 +347,7 @@ phase adds a round trip.
 A split store is faster than the engine was on every row, and its snapshot is as large.
 Against an ordinary store of the same build a bare lookup is 9 to 17 percent slower,
 about 1 ns, which is over the 2 percent limit. The other rows are within it.
-`just handle-range-bench` runs it.
+`just bench suite.engine.ecs.bench.handleranges` runs it.
 
 Left open here, and settled in 1b and 2a below: the 2 seconds without a driver, handles
 minted by a dead run, the name a script reads as its place, and the numbers of regions
@@ -701,7 +701,7 @@ Stop and rethink when a limit is passed. The limits are proposals.
 on a network were not at hand for any row.
 
 The busy town is a row of yards, each with 200 crates that a script throws up again and again
-(`just shard-town-bench`). Both hosts ran on one machine. For this table each was held to four
+(`just bench suite.server.bench.shardtown`). Both hosts ran on one machine. For this table each was held to four
 cores of its own with four workers, which stands for a machine each without the network between.
 Milliseconds a tick, the middle of 13 rounds taken in turns:
 

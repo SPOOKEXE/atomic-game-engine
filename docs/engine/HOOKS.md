@@ -34,7 +34,7 @@ A hook is a named, fixed point in an engine pipeline where a benchmark, test, da
 - Registered in: `mono.engine/render/src/capture/DataFactoryHookBind.cpp`
 - Read by: `mono.engine/render/src/capture/ScriptDataCaptureBridge.cpp`
 - Tests: `mono.engine/render/tests/capture/DataFactoryHookBind.cpp`
-- Benchmark: `just data-capture-hook-bench 5`
+- Benchmark: `just bench suite.engine.render.bench.data-capture-hooks`
 
 | Hook | Boundary |
 |---|---|
@@ -111,7 +111,7 @@ What each `Renderer::Render` call did: records per world, view, graph node and p
 - Registered in: `mono.engine/render/include/engine/render/pipeline/PipelineRecords.hpp`
 - Read by: `mono.engine/render/include/engine/render/pipeline/PipelineReaders.hpp`, `mono.client/src/RenderObservation.cpp`, `mono.studio/src/RenderPipelineFrames.cpp`
 - Tests: `mono.engine/render/tests/pipeline/PipelineRecords.cpp`, `mono.engine/render/tests/pipeline/PipelineReaders.cpp`, `mono.engine/render/tests/pipeline/PipelineRecordsGpu.cpp`
-- Benchmark: `just render-hook-bench`
+- Benchmark: `just bench suite.engine.render.bench.render-hooks`
 
 | Hook | Boundary |
 |---|---|

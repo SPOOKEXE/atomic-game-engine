@@ -47,5 +47,5 @@ assembly decisions, stateful evolution and checkpoint codecs.
 ## Checks
 
 Suites are `engine.weather.*`. `just weather-fuzz` covers the checkpoint parser,
-and `just weather-bench` and its neighbours the cost. Visual error thresholds and
+and `just bench suite.engine.weather.*` and its neighbours the cost. Visual error thresholds and
 performance budgets are conventions until a fixture measures them.

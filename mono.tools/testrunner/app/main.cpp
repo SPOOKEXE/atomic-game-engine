@@ -50,6 +50,8 @@ int main(int argc, char **argv) {
 		"jobs", "N", "Discovery and suite workers (default: half the hardware threads, at least 8)"
 	);
 	arguments.Flag("list", "List suites and signatures, run nothing");
+	// `just bench` measures them. The signature tells it which ones a change reaches.
+	arguments.Flag("benchmarks", "With --list, list the benchmark suites and not the tests");
 	arguments.Flag("verbose", "Name every skipped suite");
 
 	const auto parsed = arguments.Parse(argc, argv);
@@ -114,9 +116,14 @@ int main(int argc, char **argv) {
 
 	const int requested = static_cast<int>(arguments.GetNumber("jobs", static_cast<double>(DefaultJobs())));
 	const auto jobs = static_cast<size_t>(std::max(requested, 1));
+	const std::string directory = arguments.Has("benchmarks") ? "bench" : "tests";
+	if (directory == "bench" && !arguments.Has("list")) {
+		std::fprintf(stderr, "--benchmarks only goes with --list. `just bench` runs them\n");
+		return 2;
+	}
 	std::vector<Suite> suites;
 	try {
-		suites = ReadSuites(FindTestBinaries(buildDirectory), buildDirectory, jobs);
+		suites = ReadSuites(FindBinaries(buildDirectory, directory), buildDirectory, jobs);
 	} catch (const std::exception &error) {
 		std::fprintf(stderr, "%s\n", error.what());
 		return 1;
@@ -125,9 +132,10 @@ int main(int argc, char **argv) {
 	if (suites.empty()) {
 		std::fprintf(
 			stderr,
-			"no suites found under %s/tests.\n"
-			"Build first, and check every test file has a TEST_SUITE_ID.\n",
-			buildDirectory.string().c_str()
+			"no suites found under %s/%s.\n"
+			"Build first, and check every file there has a TEST_SUITE_ID.\n",
+			buildDirectory.string().c_str(),
+			directory.c_str()
 		);
 		return 1;
 	}

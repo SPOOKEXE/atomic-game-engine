@@ -30,7 +30,7 @@ Not built, by the section that asks for it:
 | Local multiplayer | a second character on one client | One `LocalPlayer` for each client is a limit of the engine and not of input. Up to eight local players have their own devices, contexts, profiles and actions, join by the map's own action, and find their pad again after a restart |
 | Studio tools | a source diff | An exported map is JSON in one fixed order, which any diff tool compares, and undo shows an edit in the panel |
 | Recording levels | files of what the actions said | A saved trace is the physical one, one player's controls by tick, and Studio plays it again. The Monitor shows what the actions make of it. A recording holds the accepted character intent |
-| End-to-end latency | anything after the tick sample | Not measured: when the result reaches the display, the server or a correction. The trace and `just input-bench` give p50, p95, p99 and worst from an event to its tick and to that tick's end |
+| End-to-end latency | anything after the tick sample | Not measured: when the result reaches the display, the server or a correction. The trace and `just bench suite.engine.inputactions.bench.evaluate` give p50, p95, p99 and worst from an event to its tick and to that tick's end |
 | Controller coverage | any check on hardware | No physical controller, no pen, no touch screen and no Windows or macOS run was checked. The tests use synthetic SDL events on Linux, and only a person with the devices can check the rest |
 
 ## Product goal

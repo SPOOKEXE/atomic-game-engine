@@ -201,4 +201,4 @@ instead of using a neighbour, and compensates half the round trip: the input alr
 
 Suites are `engine.replication.*`. After a change to publishing or the wire form, also run `just determinism` and
 `just replay-check`. `engine.replication.reproduction` runs a client and a server twice on every simulated network and
-compares the datagrams and rows; a difference is a clock, a thread or an unordered walk that reached the wire. Cost per client: `just simulation-publish-sweep`.
+compares the datagrams and rows; a difference is a clock, a thread or an unordered walk that reached the wire. Cost per client: `just bench suite.engine.replication.bench.publish`.

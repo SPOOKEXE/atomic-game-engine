@@ -290,7 +290,7 @@ whose link is behind holds only the nearest.
 | `Server::PrepareViews` (new) span | cell choice for mouths | ms | server budget |
 
 Counters are always on; spans follow the profiler's own switch. All names in this
-table are new. `just demo-profile only="WormholeLoop"` prints the report.
+table are new. `just bench demo.wormholeloop` prints the largest.
 
 ## Goes away
 

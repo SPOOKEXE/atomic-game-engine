@@ -269,7 +269,7 @@ were 243,539 bytes. Snapshots now write runs of equal slots, and the same join i
 
 The tables below are from the `bench` preset with a load average of 2 to 6.
 
-**The resting step**, `just cell-simulation-bench`, the same town on cells of
+**The resting step**, `just bench suite.engine.game.bench.cellsimulation`, the same town on cells of
 32 m, a simulation range of 48 m and a leave range of 128 m:
 
 | Step, one `StepCellSimulation` and its four ticks | Time |
@@ -278,7 +278,7 @@ The tables below are from the `bench` preset with a load average of 2 to 6.
 | A lease walking 4 m a step, cells waking and resting | 0.060 ms |
 | The same, 88 cells leaving and coming back | 0.18 ms |
 
-**A sparse world**, `just sparse-world-bench`. Eight players walk in a few cells
+**A sparse world**, `just bench suite.engine.game.bench.sparseworld suite.server.bench.cellinterest`. Eight players walk in a few cells
 of a world of up to a million instances. A million takes 0.41 s to build, 0.29 s
 to declare and 557 MB.
 
@@ -297,7 +297,7 @@ Before this bench a part made or lost, or a cell that left, made the server read
 every instance again: 142 ms at a million. The step that sends cells out of the
 world still walks every subtree root, which is the 7.8 ms.
 
-**A slow link with loss**, `just cells-over-link-bench`. A client walks through
+**A slow link with loss**, `just bench suite.engine.replication.bench.cellsoverlink`. A client walks through
 cells of 64 m with 16 rows of 128 bytes, 40 ms away each way, asking 1.5 s ahead.
 One row in 64 changes ten times a second. A cell is late when it is not whole at
 192 m. The session is the datagram one and not QUIC.
@@ -318,7 +318,7 @@ What is far comes late and what is near comes in time, which is what the
 shrinking range is for. A link held under about 64 KB/s by `BytesPerTick` cannot
 join at all, because one snapshot chunk does not fit a tick of it.
 
-**Portals**, `just portal-interest-bench`. One camera with a range of 160 m over
+**Portals**, `just bench suite.engine.scene.bench.portalinterest`. One camera with a range of 160 m over
 cells of 32 m, rooms 500 m apart. Without mouths it wants 192 cells.
 
 | Mouths in view | In the world | Far sides | Time | Cells wanted |
@@ -329,7 +329,7 @@ cells of 32 m, rooms 500 m apart. Without mouths it wants 192 cells.
 | 4 | 2,048 | 8 | 7.2 us | 905 |
 | 4 | 8,192 | 8 | 22 us | 905 |
 
-**Cold and warm**, `just cell-cache-bench`. A viewer in the middle of 1,024 cells
+**Cold and warm**, `just bench suite.unified.bench.cellcache`. A viewer in the middle of 1,024 cells
 waits for the 68 within 128 m. The store is a folder on the same disk, so there is
 no network in it, and the kernel has the files in memory.
 
@@ -344,7 +344,7 @@ A live cell is the only decoded copy kept, so the last row is the warm decoded
 cache. This bench found that a publish put a world's cells in one download: the
 cold row was 35 ms with a tick of 27 ms, and the first cell brought all 5.3 MB.
 
-**Travel to another process**, `just cell-travel-bench`. A lobby teleports a
+**Travel to another process**, `just bench suite.server.bench.celltravel`. A lobby teleports a
 player to a town in a host process, 60 ticks a second on one machine, with 512
 parts around the spawn.
 

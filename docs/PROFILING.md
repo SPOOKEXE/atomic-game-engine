@@ -83,18 +83,25 @@ and the server all keep the last ten frames and read them four ways:
   frame total and the shares. Worker time never was part of the frame total, so
   hiding it only removes its spans.
 
-## Do the demos hold 240 frames a second
+## What a demo, a server or a function costs
 
-`just demo-frame-rates` runs the demos one after another in the `release` client: no window, 2560x1440,
-`--max-fps 240`, each from its own camera or flight. It leaves out ten seconds, measures ten, and ends with a list
-of the demos below 238, slowest first, each with what to make faster. `just demo-frame-rates Island` runs one.
+`just bench` lists what it can measure, each with an id. `just bench demo.island` runs one for a measured minute
+after ten seconds that are left out: no window, 2560x1440, at most 240 frames a second, from the demo's own camera.
 
+- It prints and keeps frame times, GPU time by pass, the largest spans, heap by tag and its growth, card memory,
+  bus traffic by label, draw calls and network bytes. All of it is for each drawn frame, or each tick of a server.
+- `just bench @core` measures a varied set, `'demo.*'` every demo. A set that was stopped goes on where it was.
+- `just bench @affected` runs the function benchmarks that a change reaches.
+- `just bench ID --against BUILD` runs a build kept with `--keep NAME` and this one in turns. `self` gives the noise.
+- `just bench --page` draws the whole history as one HTML file.
+- A demo below 238 frames a second is a finding, with the pass or the span to make faster.
 - It is a report about one machine. Do not put it in a gate, and give the card, the clock and the load with its numbers.
-- `Empty` runs first and last. When it does not reach 239 itself, the line for a finding moves down with it.
 - A card with little to do lowers its clock and its times grow. So no time is called a cause while the rate holds.
-- Another program on the card or on the processors makes a run void. It is tried once more. The limits are options.
-- A demo named after stress is made to be too much. `--heavy` runs those, in a table of their own.
+- Another program on the card or on the processors voids the times of a run. Its counts hold.
 - Nothing is presented without a window, so the cost of that is not in the numbers.
+
+A demo and a suite have an id by being there. To add a server, a link, a tag or a second implementation to set beside
+the first, write an entry in `scripts/bench/entries.toml`. Its first lines explain the keys.
 
 ## What the profiler costs
 
@@ -109,8 +116,9 @@ of the demos below 238, slowest first, each with what to make faster. `just demo
 
 ## Two builds, and what the workers did
 
-- `just ab-bench` runs two commands in interleaved pairs and reports the paired
-  change. Read instructions and cycles first on a busy machine: wall time moves
+- `just bench ID --against BUILD` sets a kept build beside this one, in turns.
+- `just bench --a COMMAND --b COMMAND` does so for any two commands and reports the
+  paired change. Read instructions and cycles first on a busy machine: wall time moves
   with the load, they hardly do.
 - `--flag engine.jobs.occupancy=true` on any program logs a table when its pool
   stops, one line for each `Jobs` call site. `longest` near `wall` with few
