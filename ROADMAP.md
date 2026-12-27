@@ -112,7 +112,7 @@ ENGINE:
 - [x] breakpoints and line spans profile each iteration: total compute, memory allocated and memory released, with time and allocation flame graphs ([guide](docs/engine/BREAKPOINTS.md))
 - [x] surface masks: paint named areas such as "Vegetation" on parts and terrain, from Studio or a script, and grow from the paint, with noise maps for temperature choosing the plants and blending grass into moss ([guide](docs/engine/SURFACE_MASKS.md))
 - [x] procedural vegetation: trees, shrubs, ferns, grass, flowers, moss, cacti and mushrooms from recipes, chosen by temperature, moisture and fertility, on painted masks or generated terrain ([guide](docs/engine/VEGETATION.md))
-- [_] Security audit of what scripts reach outside: the parsers that untrusted peers reach (RFC 6455 in `mono.engine/net/src/websocket`, HTTP answers in `net/src/fetch`), the TLS and certificate checks on Mbed TLS (`net/src/tls`, `net/src/Stream.cpp`), the check on resolved addresses (`net/src/Dial.cpp`), and the allow lists and limits that hold scripts to what the host named (`game/ScriptNetwork.hpp`). See the guides for [WebSockets](docs/engine/SCRIPT_WEBSOCKETS.md) and [requests](docs/engine/SCRIPT_HTTP.md).
+- [x] Security audit of what scripts reach outside: the parsers that untrusted peers reach (RFC 6455 in `mono.engine/net/src/websocket`, HTTP answers in `net/src/fetch`), the TLS and certificate checks on Mbed TLS (`net/src/tls`, `net/src/Stream.cpp`), the check on resolved addresses (`net/src/Dial.cpp`), and the allow lists and limits that hold scripts to what the host named (`game/ScriptNetwork.hpp`). See the guides for [WebSockets](docs/engine/SCRIPT_WEBSOCKETS.md) and [requests](docs/engine/SCRIPT_HTTP.md).
 
 RENDERING:
 - [x] 2D Particle Emitters (no physics ones)
