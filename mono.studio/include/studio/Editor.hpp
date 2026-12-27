@@ -1126,6 +1126,7 @@ namespace studio {
 		friend struct ToolsProbe;
 		friend struct ViewportCameraProbe;
 		friend struct MaterialPreviewProbe;
+		friend struct RecoveryProbe;
 		friend struct VegetationPanelProbe;
 		friend struct FactoryPluginProbe;
 		friend struct ViewportGuiControlsProbe;
@@ -3849,6 +3850,19 @@ namespace studio {
 		// @param path Where to write.
 		// @return `false` when it could not be written.
 		bool SaveGame(const std::filesystem::path &path);
+
+		// Writes every world to `path` as they are, and nothing else: no history row, no
+		// new game path and no cleared modified marker.
+		bool WriteGameFile(const std::filesystem::path &path, std::string &error) const;
+
+		// Stops every run and writes the game beside the configuration, under a name no
+		// file has yet.
+		// @return The file, or empty with `error` set.
+		std::filesystem::path WriteRecoveryCopy(std::string &error);
+
+		// Keeps the unsaved changes, says where, and ends the loop. For a renderer that
+		// can never draw again.
+		void CloseAfterDeviceLoss();
 
 		// Opens the Save As prompt with the current path, or a name made from
 		// the game's name when it has never been saved. What the File menu,

@@ -42,6 +42,7 @@
 #include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
 #include <engine/render/presentation/Animation.hpp>
+#include <engine/render/presentation/DeviceLoss.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/water/Water.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
@@ -1412,6 +1413,7 @@ namespace studio {
 		// How long `Present` takes, as a slowly falling peak, so an image due
 		// just before a tick waits for it (`ImageWaitsForTick`).
 		std::chrono::nanoseconds imageCost{};
+		int result = 0;
 		while (Running) {
 			// **Acquisition comes first, and that is the whole of the input-latency
 			// fix.** `Renderer::Render` blocks the better part of a frame waiting
@@ -1619,10 +1621,15 @@ namespace studio {
 			}
 
 			engine::core::FrameGraph::EndFrame();
+
+			if (!engine::render::DeviceLossOf(Renderer).empty()) {
+				CloseAfterDeviceLoss();
+				result = 1;
+			}
 		}
 
 		if (ShutdownPending) Shutdown();
-		return 0;
+		return result;
 	}
 
 	// The SDL event kinds worth telling apart in a frame graph.
@@ -5907,6 +5914,14 @@ namespace studio {
 									  : GamePath.string();
 	}
 
+	bool Editor::WriteGameFile(const std::filesystem::path &path, std::string &error) const {
+		if (path.extension() == engine::game::UNIVERSE_EXTENSION)
+			return engine::game::SaveUniverse(
+				*Universe, GameName, RenderingProfiles, path, UniverseOptions(true), error
+			);
+		return engine::game::SaveGame(*Universe, GameName, RenderingProfiles, path, error);
+	}
+
 	bool Editor::SaveGame(const std::filesystem::path &path) {
 		// **Not while a scene runs.** Play runs on the authored world, so the
 		// file would get the play state, and Stop would then restore an
@@ -5938,14 +5953,7 @@ namespace studio {
 		}
 
 		std::string error;
-		bool saved = false;
-		if (path.extension() == engine::game::UNIVERSE_EXTENSION) {
-			const engine::game::UniverseFileOptions options = UniverseOptions(true);
-			saved = engine::game::SaveUniverse(*Universe, GameName, RenderingProfiles, path, options, error);
-		} else {
-			saved = engine::game::SaveGame(*Universe, GameName, RenderingProfiles, path, error);
-		}
-		if (!saved) {
+		if (!WriteGameFile(path, error)) {
 			Say("save failed: " + error, LogLevel::Error);
 			return false;
 		}

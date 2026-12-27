@@ -60,6 +60,7 @@
 #include <engine/render/compute/MeshDeform.hpp>
 #include <engine/render/interface/DebugText.hpp>
 #include <engine/render/pipeline/PipelineRecords.hpp>
+#include <engine/render/presentation/DeviceLoss.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/TextureStreaming.hpp>
@@ -6125,6 +6126,11 @@ namespace client {
 				FrameGraph::SetFoldingEnabled(true);
 			}
 			Step();
+			// A refused frame is only skipped. A lost device refuses every later one.
+			if (const auto loss = engine::render::DeviceLossOf(Renderer); !loss.empty()) {
+				ENGINE_ERROR("the graphics device is lost, so the client closes: {}", loss);
+				return 1;
+			}
 			if (benchmarking) {
 				const bool ready = !Settings.BenchmarkWaitForJoin ||
 								   (Connection && Connection->Joined() && Connection->Live());
