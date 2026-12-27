@@ -90,6 +90,22 @@ namespace engine::scene {
 		return snapped.size();
 	}
 
+	namespace {
+		thread_local bool PlacesForPicture = false;
+	}
+
+	PlacingForPicture::PlacingForPicture() : Outer(PlacesForPicture) {
+		PlacesForPicture = true;
+	}
+
+	PlacingForPicture::~PlacingForPicture() {
+		PlacesForPicture = Outer;
+	}
+
+	bool PlacingForPicture::Open() {
+		return PlacesForPicture;
+	}
+
 	PictureAtTick::PictureAtTick(ecs::Store &store)
 		: World(store), FrameDelta(store.Time().FrameDelta), Alpha(store.Time().Alpha) {
 		World.SetFrame(FrameDelta, 1.0f);

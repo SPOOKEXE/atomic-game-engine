@@ -1483,6 +1483,143 @@ TEST_CASE("the panels render a real tick's data", "[demo]") {
 
 // --- what a scene script may write before the systems are installed ---------
 
+// What a script does in a render step is in the picture of that step, whole: a part and a
+// bone stand where they were put, and a material wears what it was given.
+TEST_CASE("a render step's changes are all in the picture it is made for", "[client][scripting]") {
+	using namespace engine;
+	parallel::Jobs::Start(2);
+	const StagedAssets assets;
+	constexpr std::string_view LUAU = R"(
+		local function made(class, name, parent)
+			local instance = Instance.new(class)
+			instance.Name = name
+			instance.Parent = parent
+			return instance
+		end
+		local framed, ticked = made('Part', 'Framed', workspace), made('Part', 'Ticked', workspace)
+		framed.Anchored, ticked.Anchored = true, true
+		framed.Color, ticked.Color = Color3.new(1, 0, 0), Color3.new(0, 1, 0)
+		local rig = made('SkinnedMeshPart', 'Rig', workspace)
+		rig.Anchored, rig.JointCount = true, 1
+		local bone, brick = made('Bone', 'Bone', rig), made('Material', 'Brick', framed)
+		local run = game:GetService('RunService')
+		local step, beat = 0, 0
+		run.RenderStepped:Connect(function()
+			step += 1
+			framed.CFrame = CFrame.new(step, 0, 0)
+			bone.Transform = CFrame.new(0, step, 0)
+			brick.ColorMap = 'step' .. step
+		end)
+		run.Heartbeat:Connect(function()
+			beat += 1
+			ticked.CFrame = CFrame.new(0, 0, beat)
+		end)
+	)";
+	constexpr std::string_view JAVASCRIPT = R"(
+		function made(name, called, parent) {
+			const instance = Instance.new(name);
+			instance.Name = called;
+			instance.Parent = parent;
+			return instance;
+		}
+		const framed = made('Part', 'Framed', workspace), ticked = made('Part', 'Ticked', workspace);
+		framed.Anchored = ticked.Anchored = true;
+		framed.Color = Color3.new(1, 0, 0);
+		ticked.Color = Color3.new(0, 1, 0);
+		const rig = made('SkinnedMeshPart', 'Rig', workspace);
+		rig.Anchored = true;
+		rig.JointCount = 1;
+		const bone = made('Bone', 'Bone', rig), brick = made('Material', 'Brick', framed);
+		const run = game.GetService('RunService');
+		let step = 0, beat = 0;
+		run.RenderStepped.Connect(() => {
+			step += 1;
+			framed.CFrame = CFrame.new(step, 0, 0);
+			bone.Transform = CFrame.new(0, step, 0);
+			brick.ColorMap = 'step' + step;
+		});
+		run.Heartbeat.Connect(() => {
+			beat += 1;
+			ticked.CFrame = CFrame.new(0, 0, beat);
+		});
+	)";
+	for (const bool game : {false, true}) {
+		for (const bool luau : {true, false}) {
+			INFO((game ? "a game" : "one script") << (luau ? ", Luau" : ", JavaScript"));
+			Store world("render-step");
+			Scheduler systems;
+			std::shared_ptr<script::Runtime> runtime;
+			const auto path = core::Paths::Base() / (luau ? "render-step.luau" : "render-step.js");
+			if (game) {
+				// As Studio and `--game` start a world.
+				scene::InstallServices(world);
+				client::InstallPresentation(world, systems);
+				REQUIRE(client::InstallDefaultCamera(world, systems));
+				client::InstallClientWorldSystems(world, systems);
+				script::RuntimeLimits limits;
+				limits.Role = script::HostRole::OfBoth();
+				limits.EmptyLanguage = luau ? script::Language::Luau : script::Language::JavaScript;
+				std::string error;
+				runtime = game::StartWorldScripts(world, systems, limits, error);
+				INFO(error);
+				REQUIRE(runtime != nullptr);
+				runtime->Run(luau ? LUAU : JAVASCRIPT);
+			} else {
+				std::ofstream(path) << (luau ? LUAU : JAVASCRIPT);
+				REQUIRE(client::BuildScriptedWorld(world, systems, path.string(), 1, &runtime));
+				std::filesystem::remove(path);
+			}
+			CHECK(runtime->LastError() == "");
+			const auto framed = InWorkspace(world, "Framed"), ticked = InWorkspace(world, "Ticked");
+			REQUIRE(framed != ecs::NULL_ENTITY);
+			REQUIRE(ticked != ecs::NULL_ENTITY);
+			int step = 0;
+			const auto picture = [&](float alpha) {
+				world.SetFrame(1.0f / 240.0f, alpha);
+				systems.RunPhases(world, Phase::RenderPreparation, Phase::Render);
+				step++;
+			};
+			const auto drawn = [&](ecs::Entity part) {
+				for (const DrawInstance &row : world.Resource<render::DrawList>()->Instances)
+					if (row.Source == part.Id) return row.Frame.Position;
+				FAIL("not drawn");
+				return core::Vector3{};
+			};
+			const auto tick = [&] {
+				world.AdvanceTick(STEP);
+				systems.RunPhases(world, Phase::Input, Phase::Replication);
+			};
+			tick();
+			tick();
+			// One picture a tick, two in a tick, and one after a tick nobody drew.
+			for (const auto &[ticks, alpha] :
+				 {std::pair{0, 0.25f},
+				  std::pair{1, 0.25f},
+				  std::pair{0, 0.75f},
+				  std::pair{1, 0.0f},
+				  std::pair{2, 0.5f}}) {
+				for (int done = 0; done < ticks; done++)
+					tick();
+				picture(alpha);
+				INFO("picture " << step << " at " << alpha);
+				CHECK(drawn(framed).X == static_cast<float>(step));
+				CHECK(
+					world.Get<scene::SurfaceAppearance>(framed)->ColourMap ==
+					core::Name("step" + std::to_string(step))
+				);
+				const auto &joints = world.Resource<render::DrawList>()->JointFrames;
+				REQUIRE(joints.size() == 1);
+				CHECK(joints[0].Position.Y == static_cast<float>(step));
+				// What a tick placed is still on its way from the tick before.
+				CHECK(
+					drawn(ticked).Z == Approx(world.Get<Transform>(ticked)->Frame.Position.Z - 1.0f + alpha)
+				);
+			}
+		}
+	}
+	parallel::Jobs::Stop();
+}
+
 TEST_CASE("a top-level pointer-mode write survives the install", "[demo]") {
 	// **`InputState` used to be minted after the script had already run.**
 	// `UserInputService.MouseBehavior` writes onto that resource and the setter

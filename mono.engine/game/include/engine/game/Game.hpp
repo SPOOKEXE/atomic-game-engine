@@ -638,8 +638,9 @@ namespace engine::game {
 	ecs::Scheduler::System WorldScriptRenderStepped(std::shared_ptr<script::Runtime> runtime);
 
 	// Where "script-render-stepped" sits in `PreRender`: after the client's own
-	// prediction has been published (`replica-camera`), and before anything aims
-	// from or draws through the eye the camera script places there.
+	// prediction has been published (`replica-camera`), and before anything takes what a
+	// script wrote on a material, aims from or draws through the eye the camera
+	// script places there.
 	ecs::SystemOrder ScriptRenderSteppedOrder();
 
 	// --- the whole game ----------------------------------------------------

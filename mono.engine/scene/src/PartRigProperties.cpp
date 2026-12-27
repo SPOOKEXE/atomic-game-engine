@@ -4,6 +4,7 @@
 #include "PartInternal.hpp"
 #include "editable/SavedBlob.hpp"
 
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
 
 namespace engine::scene::part_detail {
@@ -93,7 +94,9 @@ namespace engine::scene::part_detail {
 			if (bone == nullptr) return false;
 			bone->Transform = *static_cast<const core::CFrame *>(value);
 			if (auto *scripted = store.ResourceMutable<ScriptedPoses>()) {
-				scripted->Bones[instance].Evaluated = false;
+				auto &pose = scripted->Bones[instance];
+				pose.Evaluated = false;
+				pose.ForPicture = PlacingForPicture::Open();
 			}
 			return true;
 		};

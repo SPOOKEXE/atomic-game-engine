@@ -8,6 +8,7 @@
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
@@ -2195,6 +2196,7 @@ namespace engine::script {
 		BoundsOf(State).StepsBase = BoundsOf(State).StepsTaken;
 		BeginBreakpointBeat(ContextOf(State));
 		ENGINE_PROFILE_CAT("script render stepped", core::ProfileCategory::Script);
+		const scene::PlacingForPicture placing;
 		Error = PumpRenderStepped(State, delta);
 		FlushBindingRecords(ContextOf(State));
 		return Error.empty();

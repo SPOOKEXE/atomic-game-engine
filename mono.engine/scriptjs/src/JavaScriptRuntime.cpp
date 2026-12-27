@@ -6,6 +6,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/Tagging.hpp>
@@ -891,6 +892,7 @@ namespace engine::script {
 		if (auto *budget = static_cast<Budget *>(JS_GetRuntimeOpaque(Vm)); budget != nullptr) {
 			budget->Base = budget->Taken;
 		}
+		const scene::PlacingForPicture placing;
 		Error = PumpJsRenderStepped(Context, delta);
 		// A handler may have queued promise reactions; settled now, not a frame late.
 		if (!DrainJobs()) {

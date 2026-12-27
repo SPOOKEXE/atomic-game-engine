@@ -550,6 +550,10 @@ namespace engine::scene {
 
 			// Whether the animation has been evaluated since the write.
 			bool Evaluated = false;
+
+			// Whether a render step wrote it, so its skin is drawn as it is and not
+			// on its way from the last tick. See `PlacingForPicture`.
+			bool ForPicture = false;
 		};
 
 		std::unordered_map<ecs::Entity, Pose> Bones;

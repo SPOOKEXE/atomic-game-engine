@@ -65,6 +65,25 @@ namespace engine::scene {
 	// @return How many bodies were snapped.
 	size_t SnapPortalTransit(ecs::Store &store);
 
+	// While this lives, what this thread places is placed for the picture being made: it is
+	// drawn where it was put, and not on its way there from the last tick.
+	//
+	// A script runtime opens it around `RenderStepped`. What scripts place on a tick is
+	// still drawn between ticks, which is what keeps that smooth.
+	class PlacingForPicture {
+	  public:
+		PlacingForPicture();
+		~PlacingForPicture();
+		PlacingForPicture(const PlacingForPicture &) = delete;
+		PlacingForPicture &operator=(const PlacingForPicture &) = delete;
+
+		// Whether one is open on this thread.
+		static bool Open();
+
+	  private:
+		const bool Outer;
+	};
+
 	// Holds a world at its tick for a picture that is taken without a frame, as a
 	// paused capture is: while this lives, what hangs on a part and is collected
 	// stands where the tick has it, and not between it and the tick before.

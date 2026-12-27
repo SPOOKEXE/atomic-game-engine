@@ -165,9 +165,9 @@ A script's camera is drawn where it was put, so one that follows a body belongs
 in `RenderStepped` and reads `GetRenderCFrame` of the body's part. One that is
 moved on `Heartbeat` steps once a tick, and the body slides against it.
 
-The part's own place is blended whoever writes it. Place a body on `Heartbeat`:
-one that is placed in `RenderStepped` is blended a second time and moves
-unevenly.
+The place of a part, skinned or not, follows the same rule. One that is placed
+on `Heartbeat` is drawn between the last tick and this one, and one that is
+placed in `RenderStepped` is drawn where it was put.
 
 ## ReadMesh
 

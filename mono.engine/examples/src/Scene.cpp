@@ -466,7 +466,12 @@ namespace engine::examples {
 				ecs::SystemOrder{
 					{},
 					{},
-					{"aim-surface-cameras", "wormhole.camera", "collect-instances", "collect-replicated"},
+					{"resolve-materials",
+					 "sync-rendered",
+					 "aim-surface-cameras",
+					 "wormhole.camera",
+					 "collect-instances",
+					 "collect-replicated"},
 					{"replica-camera"}
 				},
 				ecs::SystemLifetime::WorldBound

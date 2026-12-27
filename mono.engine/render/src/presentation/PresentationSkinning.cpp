@@ -17,11 +17,23 @@ namespace engine::render {
 		// Takes `joints`, the pose of `tick`, into `pose` and turns them into the
 		// ones to draw at `alpha`.
 		//
+		// @param forPicture Whether it was posed for this very picture, so it is drawn as it is.
 		// @return Whether the next picture of the same tick may look different.
-		bool BlendSkinPose(SkinPose &pose, std::span<core::CFrame> joints, uint64_t tick, float alpha) {
+		bool BlendSkinPose(
+			SkinPose &pose, std::span<core::CFrame> joints, uint64_t tick, float alpha, bool forPicture
+		) {
 			const auto take = [&joints](std::vector<core::CFrame> &into) {
 				into.assign(joints.begin(), joints.end());
 			};
+			// The next picture's pose is written before that picture, which tells of itself.
+			if (forPicture) {
+				take(pose.Now);
+				pose.Last = pose.Now;
+				pose.Tick = tick;
+				pose.Gap = 1;
+				pose.EveryPicture = pose.Repeated = pose.Moved = false;
+				return false;
+			}
 			if (pose.Now.size() != joints.size() || tick < pose.Tick) {
 				take(pose.Now);
 				pose.Last = pose.Now;
@@ -72,6 +84,8 @@ namespace engine::render {
 		size_t worn = 0;
 		// An editor's previewed bones are skinned from the preview's frames.
 		const auto *preview = store.Resource<scene::AnimationPreview>();
+		const auto *scripted = store.Resource<scene::ScriptedPoses>();
+		if (scripted != nullptr && scripted->Bones.empty()) scripted = nullptr;
 		if (!sameRows) {
 			drawList.SkinnedRows.clear();
 			for (uint32_t row = 0; row < drawList.Instances.size(); row++) {
@@ -118,10 +132,15 @@ namespace engine::render {
 			instance.SkinFirst = static_cast<uint32_t>(drawList.JointFrames.size());
 			instance.SkinCount = skeleton->JointCount;
 			drawList.JointFrames.resize(drawList.JointFrames.size() + skeleton->JointCount);
+			bool forPicture = false;
 			store.EachDescendant(rig, [&](ecs::Entity descendant) {
 				const scene::Bone *bone = store.Get<scene::Bone>(descendant);
 				if (bone != nullptr && bone->Joint < skeleton->JointCount) {
 					core::CFrame posed = bone->WorldFrame;
+					if (scripted != nullptr && !forPicture) {
+						const auto written = scripted->Bones.find(descendant);
+						forPicture = written != scripted->Bones.end() && written->second.ForPicture;
+					}
 					if (preview != nullptr) {
 						const auto previewed = preview->WorldFrames.find(descendant);
 						if (previewed != preview->WorldFrames.end()) posed = previewed->second;
@@ -141,7 +160,7 @@ namespace engine::render {
 			worn++;
 			const auto joints =
 				std::span(drawList.JointFrames).subspan(instance.SkinFirst, instance.SkinCount);
-			if (BlendSkinPose(pose, joints, tick, alpha)) drawList.PosesMove = true;
+			if (BlendSkinPose(pose, joints, tick, alpha, forPicture)) drawList.PosesMove = true;
 		}
 		if (drawList.SkinPoses.size() != worn)
 			std::erase_if(drawList.SkinPoses, [collection](const auto &entry) {

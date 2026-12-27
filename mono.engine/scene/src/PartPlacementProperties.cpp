@@ -3,6 +3,7 @@
 
 #include "PartInternal.hpp"
 
+#include <engine/scene/Interpolation.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
 
 namespace engine::scene::part_detail {
@@ -41,12 +42,18 @@ namespace engine::scene::part_detail {
 	// test said "interpolate" and every part drew at the origin.
 	// `studio::PresentationAlpha` combines the two halves.
 	//
+	// The one exception is a render step, see `PlacingForPicture`: what it
+	// writes is for the picture being made and not for a tick.
+	//
 	// @param store    The world.
 	// @param instance The entity.
 	// @param frame    Where it now is.
 	bool PlaceInstance(ecs::Store &store, ecs::Entity instance, const core::CFrame &frame) {
 		if (Transform *transform = store.GetMutable<Transform>(instance)) {
 			transform->Frame = frame;
+			if (PlacingForPicture::Open()) {
+				if (auto *previous = store.GetMutable<PreviousTransform>(instance)) previous->Frame = frame;
+			}
 			return true;
 		}
 		return false;
