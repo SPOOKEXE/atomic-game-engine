@@ -12,12 +12,13 @@ local Vehicle = require(script.Parent.Parent.RallyDrive.Vehicle)
 local SOURCE = [[
 // The eye's turn and how sharply the water's way bends to the left; the middle of the rear axle on the road, from the eye, and
 // how far the mist has fallen back; which way the water goes and how the car stands to it, radians, and how much each front
-// tyre throws; the same for the rear ones, how high it climbs, and
-// how many metres back it reaches: at a start it has not flown far yet.
+// tyre throws; the same for the rear ones, how much of the whole plume each of them has, and
+// how many metres back it reaches: at a start it has not flown far yet. A pass takes sixteen numbers, so the two shares are one:
+// thousandths of the left tyre's, and behind the point the right one's.
 #pragma parameter vec4 eye = 0, 0, 0, 0
 #pragma parameter vec4 axle = 0, 0, 0, 0
 #pragma parameter vec4 course = 0, 0, 0, 0
-#pragma parameter vec4 rear = 0, 0, 1, 9
+#pragma parameter vec4 rear = 0, 0, 0, 9
 
 // Half the track, the wheel base, and from the rear axle to the tail, metres.
 const float HALF_TRACK = TRACK_HERE, BASE = BASE_HERE, TAIL = TAIL_HERE;
@@ -74,6 +75,17 @@ const vec2 LEAVES = vec2(0.14, 0.68);
 // as lumps of snow: the second pair is for the car right across. And metres behind the tyre in which all that comes.
 const float SMALLEST = 0.46;
 const vec2 SMALLER = vec2(1.9, 2.4), TORN = vec2(0.36, 0.62), WHOLE = vec2(0.45, 1.60);
+// How much of the whole plume a tyre has is told by `Tyres`: a merely wet road gives little, a pool more, a slide or a fast car all. FILM: how
+// wide, how far aside, how high and how thick the least plume is against the whole one.
+const vec4 FILM = vec4(0.58, 0.40, 0.58, 0.52);
+// The little water is fine: how much softer its rags end, how much of its light it keeps, for the dark road shows through it, and how thick
+// it is where a slow tyre throws little, or nothing would be left; and metres behind the tyre in which it is gone.
+const float FINER = 0.8, DIMMER = 0.90, SLOWLY = 1.30;
+const vec2 SOON = vec2(1.0, 6.0);
+// It stands straight behind the tyre and so nearer the middle: `INNER` for it. And how wide and how thick the far clouds and the low mist are.
+const vec2 NEARER = vec2(0.42, 0.86), FARS = vec2(0.55, 0.25);
+// A front tyre's throw is told as this share, as in `Weather`.
+const float TOLD = 0.4;
 const vec4 CLUMPS = vec4(0.22, 2.85, 0.90, 1.70);
 // How far to each side of the middle between the two plumes one goes over into the other, in shares of their width.
 const float MEETS = 0.7;
@@ -172,8 +184,12 @@ float through = 1.0;
 vec3 shown = vec3(0.0);
 // How far the wheels slant to the water's way, to the left, and how high the plumes climb now.
 float slant = 0.0, climb = 1.0, fast = 0.0;
+// How high the car's water climbs by how much all its tyres throw.
+float high_ = 1.0;
 // How far the car is in a slide, 0 to 1.
 float across_ = 0.0;
+// How much of the whole throw the left and the right tyres have, 0 to 1.
+vec2 gives = vec2(1.0);
 // How much of the haze is seen before what lies here: none before the foot of the tail and the road under it.
 float hangs = 1.0;
 // How far each side's plume goes aside just now: the left one's, the right one's.
@@ -181,7 +197,7 @@ vec2 parts = vec2(1.0);
 
 // Metres to the left that a plume lies `down` metres behind its tyre.
 float Beside(float down, float own) {
-	return own * ASIDE * (own > 0.0 ? parts.x : parts.y) * down + LEANS * slant * LEANT * (1.0 - exp(-max(down, 0.0) / LEANT));
+	return own * ASIDE * mix(FILM.y, 1.0, own > 0.0 ? gives.x : gives.y) * (own > 0.0 ? parts.x : parts.y) * down + LEANS * slant * LEANT * (1.0 - exp(-max(down, 0.0) / LEANT));
 }
 
 // One cloud, thickest in its middle and thinning out for ever: how much of it lies before the thing behind it.
@@ -223,7 +239,7 @@ void Strings(vec3 tyre, float own) {
 	vec3 at = from + way * reach;
 	float gone = at.x - tyre.x;
 	if (gone < FLOWN.x || gone > FLOWN.w) return;
-	float aside = (at.z - tyre.y - Beside(gone, own)) / (0.09 + 0.13 * gone), off = abs(aside);
+	float aside = (at.z - tyre.y - Beside(gone, own)) / ((0.09 + 0.13 * gone) * mix(FILM.x, 1.0, own > 0.0 ? gives.x : gives.y)), off = abs(aside);
 	if (off > 2.6) return;
 	float across = aside * LANES + 0.8 * Noise(vec2(at.x / 0.5 - axle.w, 401.0 + 9.0 * own)), lane = floor(across);
 	ivec2 name = ivec2(int(lane) + 500, tyre.y > 0.0 ? 7001 : 9001);
@@ -277,7 +293,7 @@ void March(vec3 one, vec3 other, float size) {
 		vec3 at = from + way * far_;
 		at.z -= 0.5 * eye.w * at.x * at.x;
 		// The plume whose middle is nearer, told in shares of its width.
-		vec2 back_ = (at.x - vec2(one.x, other.x)) / size, wides = size * (WIDENS.x + WIDENS.y * max(back_, 0.0)) * (1.0 + BROADER * leads);
+		vec2 back_ = (at.x - vec2(one.x, other.x)) / size, wides = size * (WIDENS.x + WIDENS.y * max(back_, 0.0)) * (1.0 + BROADER * leads) * mix(vec2(FILM.x), vec2(1.0), gives);
 		vec2 u2 = (at.z - vec2(one.y + Beside(back_.x * size, 1.0) + SIDEWAYS * leads.x * back_.x * size, other.y + Beside(back_.y * size, -1.0) - SIDEWAYS * leads.y * back_.y * size)) / wides;
 		bool left = abs(u2.x) < abs(u2.y);
 		// Midway between the two everything goes over from one to the other: a switch there stands as a straight line behind the car.
@@ -288,29 +304,36 @@ void March(vec3 one, vec3 other, float size) {
 		// The whole pattern goes back with the water; only its length hangs on the speed, or it would run when the speed changes.
 		float runs = at.x - 1.4 * axle.w, row = 501.0 + 90.0 * size;
 		float gust = smoothstep(0.15, 0.85, mix(Noise(vec2(runs / GUST.y, row + 37.0)), Noise(vec2(runs / GUST.x, row)), lefts));
-		float high = size * (RISE.x + RISE.y * (1.0 - exp(-gone / RISE.z))) * climb * mix(TALL.x, TALL.y, gust), v = at.y / high;
-		float old = 1.0 - exp(-gone / OLD), bites = mix(BITES.x, BITES.y, old), soft = SOFTER * mix(leads.y, leads.x, lefts), edge = mix(EDGE.x, EDGE.y, old) * (1.0 + soft), body = 1.0 - 0.45 * u * u - v * v;
+		float give = mix(gives.y, gives.x, lefts);
+		float high = mix(FILM.z, 1.0, give) * size * (RISE.x + RISE.y * (1.0 - exp(-gone / RISE.z))) * climb * mix(TALL.x, TALL.y, gust), v = at.y / high;
+		float old = 1.0 - exp(-gone / OLD), bites = mix(BITES.x, BITES.y, old), soft = SOFTER * mix(leads.y, leads.x, lefts), edge = mix(EDGE.x, EDGE.y, old) * (1.0 + soft + FINER * (1.0 - give)), body = 1.0 - 0.45 * u * u - v * v;
 		float veil = max(VEIL * exp(-ENDS * u * u - 0.75 * v * v) - 0.012, 0.0) * smoothstep(0.1, 1.3, gone) * hangs;
 		if (body < -bites && veil <= 0.0) continue;
+		// Where none of it is left, nothing has to be made up either.
+		float room = min(line + UNDER_LINE.y * (at.x - first), UNDER_LINE.z * size) - at.y;
+		float left_ = (1.0 - smoothstep(mix(SOON.x, 2.0, give), mix(SOON.y, 7.2, give), gone / size)) * (1.0 - smoothstep(rear.w, rear.w + 1.5, gone)) * smoothstep(CLEAR.x, CLEAR.y, far_) * smoothstep(0.0, 0.45 * size, room);
+		if (left_ <= 0.0) continue;
 		// Told by its share of the width, so that a clump grows as the water spreads; and what is higher up was left behind sooner.
 		float across = mix(ACROSS.x, ACROSS.y, old) * (0.16 * size + wide);
 		vec3 p = vec3(at.x / long_ - 2.0 * axle.w + 0.8 * v, vec2(u * wide, at.y) / across + seed);
 		float large = mix(0.5, Swell(p), alone), small = mix(0.5, Swell(p * FINE.xyy + 1.5 * large + 71.0), alone), swell = 0.58 * large + 0.42 * small;
-		float smallest = mix(0.5, Swell(p * vec3(FINE.x * SMALLER.x, FINE.yy * SMALLER.y) + 2.0 * small + 133.0), alone);
 		float thick = smoothstep(-0.25 * edge, 0.75 * edge, body - 0.35 + bites * 2.0 * (swell - 0.5));
 		thick *= (DENSE.y + (DENSE.x - DENSE.y) * exp(-gone / DENSE.z)) * smoothstep(LEAVES.x, LEAVES.y, gone) * mix(1.0, THIN, smoothstep(0.50, 1.25, v));
 		// At the tyre it is still whole: torn there, single pieces of it stand like splinters under the bumper.
-		thick *= mix(1.0, mix(holds.x, holds.y, smoothstep(TORN.x, TORN.y, 0.5 * large + (0.5 - SMALLEST) * small + SMALLEST * smallest)), smoothstep(WHOLE.x, WHOLE.y, gone));
-		thick = (thick + veil * (0.35 + 1.3 * large)) * throws * mix(GUSTS.x, GUSTS.y, gust) / mix(1.0, size, 0.5);
-		float room = min(line + UNDER_LINE.y * (at.x - first), UNDER_LINE.z * size) - at.y;
-		thick *= mix(mix(hangs, 1.0, across_), 1.0, smoothstep(INNER.x, INNER.y, abs(at.z) / HALF_TRACK));
-		thick *= (1.0 - smoothstep(2.0, 7.2, gone / size)) * (1.0 - smoothstep(rear.w, rear.w + 1.5, gone)) * smoothstep(CLEAR.x, CLEAR.y, far_) * smoothstep(0.0, 0.45 * size, room);
+		float tears = smoothstep(WHOLE.x, WHOLE.y, gone);
+		if (thick > 0.0 && tears > 0.0) {
+			float smallest = mix(0.5, Swell(p * vec3(FINE.x * SMALLER.x, FINE.yy * SMALLER.y) + 2.0 * small + 133.0), alone);
+			thick *= mix(1.0, mix(holds.x, holds.y, smoothstep(TORN.x, TORN.y, 0.5 * large + (0.5 - SMALLEST) * small + SMALLEST * smallest)), tears);
+		}
+		thick = (thick + veil * (0.35 + 1.3 * large)) * throws * mix(mix(SLOWLY, FILM.w, smoothstep(0.3, 0.9, throws)), 1.0, give) * mix(GUSTS.x, GUSTS.y, gust) / mix(1.0, size, 0.5);
+		thick *= mix(mix(hangs, 1.0, across_), 1.0, smoothstep(mix(NEARER.x, INNER.x, give), mix(NEARER.y, INNER.y, give), abs(at.z) / HALF_TRACK));
+		thick *= left_;
 		float hides = through * (1.0 - exp(-thick * stepped * share));
 		if (hides < 0.002) continue;
 		// How much water hangs over it: by its height in the plume, less at the sides, and by the clump above it.
 		float over = max(1.0 - v, 0.0) * high * (1.0 - 0.45 * min(u * u, 1.5)) * mix(DENSE.y, CLEARER * DENSE.x, exp(-gone / DENSE.z));
 		over *= 0.2 + 1.3 * mix(0.5, Swell(p + ABOVE), alone);
-		float lit = clamp(exp(-DARKENS * over) * (0.7 + 0.6 * small) - WOODWARD * clamp(left ? u : -u, 0.0, 1.0), 0.0, 1.0);
+		float lit = clamp(exp(-DARKENS * over) * (0.7 + 0.6 * small) - WOODWARD * clamp(left ? u : -u, 0.0, 1.0), 0.0, 1.0) * mix(DIMMER, 1.0, give);
 		shown += hides * mix(mix(UNDER, SKYWARD, lit), HAZY, 0.55 * smoothstep(1.5, 5.0, gone));
 		through -= hides;
 		grain_ += hides * vec3(runs, at.z + 0.8 * at.y, exp(-gone / CRUMBLES.y));
@@ -354,7 +377,9 @@ vec4 Pass(PassInput i) {
 	vec2 back = vec2(cos(course.y), sin(course.y)), side = vec2(-back.y, back.x);
 	slant = back.y;
 	across_ = min(3.0 * abs(slant), 1.0);
-	climb = rear.z * (1.0 - FLATTER * abs(slant));
+	high_ = 0.8 + 0.25 * min(max(max(rear.x, rear.y), max(course.z, course.w) / TOLD), 1.0);
+	gives = min(vec2(floor(rear.z) * 0.001, fract(rear.z) / 0.998), 1.0);
+	climb = high_ * (1.0 - FLATTER * abs(slant));
 	fast = smoothstep(FAST.x, FAST.y, rear.w);
 	float now = 0.16 * axle.w;
 	parts = mix(vec2(PARTS.x), vec2(PARTS.y), vec2(Noise(vec2(now, 258.0)), Noise(vec2(now, 244.0))));
@@ -362,6 +387,7 @@ vec4 Pass(PassInput i) {
 	hangs = Hangs(ground, back, side);
 	float thins = WHEEL * smoothstep(WIDE.x, WIDE.y, abs(slant)) * smoothstep(MUCH.x, MUCH.y, max(rear.x, rear.y));
 	if (thins > 0.0 && way.y < -0.05) hangs -= thins * max(hangs - Hangs((from - way * (from.y / way.y)).xz, back, side), 0.0);
+	float all_ = max(gives.x, gives.y);
 	vec3 one = vec3(side * HALF_TRACK, rear.x), other = vec3(-side * HALF_TRACK, rear.y);
 	Strings(one, 1.0);
 	Strings(other, -1.0);
@@ -378,8 +404,8 @@ vec4 Pass(PassInput i) {
 	}
 	vec3 tail = vec3(back * TAIL, 0.5 * (rear.x + rear.y));
 	if (tail.z > 0.01) for (int k = 0; k < WAKE; ++k) {
-		float s = tail.x + WAKE_DOWN[k], high = rear.z * (1.0 + RISES * fast) * (k > 0 ? TOWERS : 1.0);
-		Meet(vec3(s, WAKE_HIGH[k] * high, tail.y + 0.5 * eye.w * s * s), WAKE_HALF[k] * vec3(1.0, high, 1.0), WAKE_DIMS[k] * tail.z * THICK * (1.0 + HEAPS * fast) * hangs);
+		float s = tail.x + WAKE_DOWN[k], high = high_ * (1.0 + RISES * fast) * (k > 0 ? TOWERS : 1.0);
+		Meet(vec3(s, WAKE_HIGH[k] * high, tail.y + 0.5 * eye.w * s * s), WAKE_HALF[k] * vec3(1.0, high * mix(FILM.z, 1.0, all_), mix(FARS.x, 1.0, all_)), mix(FARS.y, 1.0, all_) * WAKE_DIMS[k] * tail.z * THICK * (1.0 + HEAPS * fast) * hangs);
 	}
 	if (way.y < -0.05) {
 		vec3 low = from + way * min(ends, (LIES - from.y) / way.y);
@@ -390,7 +416,7 @@ vec4 Pass(PassInput i) {
 			float torn = 0.45 * Noise(at / vec2(0.90, 0.15) + vec2(0.0, 1.1 * bend) + 347.0);
 			torn += 0.33 * Noise(at / vec2(0.42, 0.055) + vec2(0.0, 1.7 * bend) + 359.0) + 0.22 * Noise(at / vec2(0.12, 0.022) + 367.0);
 			float ends_ = (1.0 - smoothstep(ASIDE_ENDS.x, ASIDE_ENDS.y, off)) * min(rear.x + rear.y, 1.0);
-			float wisp = LOW * smoothstep(LOW_TORN.x, LOW_TORN.y, torn + 0.10 * off) * smoothstep(BEHIND.x, BEHIND.y, past) * ends_;
+			float wisp = mix(FARS.y, 1.0, all_) * LOW * smoothstep(LOW_TORN.x, LOW_TORN.y, torn + 0.10 * off) * smoothstep(BEHIND.x, BEHIND.y, past) * ends_;
 			met += wisp;
 			light += LIGHT * wisp;
 		}

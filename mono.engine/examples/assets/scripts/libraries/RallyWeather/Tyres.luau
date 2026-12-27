@@ -57,10 +57,21 @@ type Trail = {
 	Last: Vector3?,
 	Wet: number, -- how much water the tyre throws, 0 to 1, for the road it met just now
 	Mist: number, -- how much of it is torn to mist, 0 to 1: `Wake` draws that
+	Pool: number, -- how deep the pool under it is for the plume, 0 to 1, and how far it slides: both come and go over a few ticks
+	Slides: number,
+	Full: number, -- how much of the whole plume its water makes, 0 to 1. Drawn only
 }
 
 -- What a tyre throws from the thinnest film, and from a road nobody has described.
 local FILM, EVEN = 0.25, 0.35
+
+-- A merely wet road gives a tyre a low narrow plume, a pool more, and a slide or a fast car the whole one. From which to which depth a
+-- pool counts and what share of the plume it gives; from which to which sine of the car's slant a slide counts; metres a second from
+-- which and by which the car has the whole plume, 90 and 100 km/h; and how fast pool and slide come and go, shares a second.
+local POOL_FROM, POOL_WHOLE, POOL_GIVES = 0.30, 0.95, 0.30
+local SLANT_FROM, SLANT_WHOLE = 0.10, 0.30
+local FAST_FROM, FAST_WHOLE = 25, 27.8
+local FULL_COMES, FULL_GOES = 9, 4
 
 -- Metres a second at full speed that a front and a rear tyre throw to their own side. The two plumes then pass left and
 -- right of the tail, which stays clear between them.
@@ -464,6 +475,9 @@ function Tyres.new(holder: Instance): Tyres
 			Last = nil,
 			Wet = EVEN,
 			Mist = 0,
+			Pool = 0,
+			Slides = 0,
+			Full = 0,
 		})
 	end
 
@@ -497,8 +511,18 @@ function Tyres.Reset(self: Tyres)
 		trail.Last = nil
 		trail.Wet = EVEN
 		trail.Mist = 0
+		trail.Pool, trail.Slides, trail.Full = 0, 0, 0
 		trail.Patch = 1
 	end
+end
+
+local function Smooth(low: number, high: number, value: number): number
+	local share = math.clamp((value - low) / (high - low), 0, 1)
+	return share * share * (3 - 2 * share)
+end
+
+local function Ease(from: number, to: number, dt: number): number
+	return from + (to - from) * (1 - math.exp(-dt * (if to > from then FULL_COMES else FULL_GOES)))
 end
 
 -- Each tyre meets its own water: one may run through a pool while the other stays on the crown. A pool is thrown up
@@ -559,6 +583,8 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 	local pace = velocity.Magnitude
 	local ahead = if pace > 0.5 then velocity / pace else state.Frame.LookVector
 	local road = if self.Puddle ~= nil then Path.Frame(state.Along, state.Aside) else nil
+	local fast = Smooth(FAST_FROM, FAST_WHOLE, pace)
+	local slanted = if pace > 2 then Smooth(SLANT_FROM, SLANT_WHOLE, math.abs(state.Frame.RightVector:Dot(ahead))) else 0
 	for index, trail in self.Trails do
 		local wheel = state.Wheels[index]
 		if wheel == nil then
@@ -596,6 +622,9 @@ function Tyres.Step(self: Tyres, state: CarState, dt: number)
 		-- Too little to see is nothing: a few single puffs would read as smoke.
 		kicked = if kicked < 0.04 then 0 else kicked
 		local torn = if hard then math.max(thrown ^ MIST_GROWS * (0.62 + 0.68 * wet + 0.2 * sliding), 0.55 * spins * trail.Patch) else 0
+		trail.Pool = Ease(trail.Pool, Smooth(POOL_FROM, POOL_WHOLE, (trail.Wet - FILM) / (1 - FILM)), dt)
+		trail.Slides = Ease(trail.Slides, slanted, dt)
+		trail.Full = math.lerp(math.max(POOL_GIVES * trail.Pool, trail.Slides), 1, fast)
 		trail.Mist += (torn - trail.Mist) * (1 - math.exp(-dt * (if torn > trail.Mist then 9 else 3.5)))
 		Rate(trail.Fan, if kicked > 0.12 then trail.Fan.Most * kicked * (0.35 + 0.8 * math.round(5 * gust) / 5) else 0)
 		Rate(trail.Flung, trail.Flung.Most * kicked)
