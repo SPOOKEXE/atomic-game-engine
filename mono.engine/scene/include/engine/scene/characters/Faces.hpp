@@ -119,6 +119,25 @@ namespace engine::scene {
 		std::unordered_map<ecs::Entity, std::vector<MorphWeight>> Parts;
 		// The seconds `UpdateFaces` last ran at.
 		double Elapsed = 0.0;
+
+		// One part that may show weights, and what they are worked out from.
+		struct Source {
+			ecs::Entity Part;
+			// The animator whose curves reach it, or none.
+			ecs::Entity Animator;
+			std::vector<ecs::Entity> Faces{};
+			// Whether the weights stay as they are until something is written, a
+			// curve reaches the part, or a face speaks or blinks.
+			bool Settled = false;
+		};
+		// Those parts in the order of their entities, kept until the tree moves.
+		std::vector<Source> Sources;
+		uint64_t Tree = 0;
+		uint64_t Rows = 0;
+		// How many parts were worked out, and how often the parts were looked for,
+		// since the world was made. For tests.
+		uint64_t Worked = 0;
+		uint64_t Gathered = 0;
 	};
 
 	// How far each pose of each face has come in, between frames.

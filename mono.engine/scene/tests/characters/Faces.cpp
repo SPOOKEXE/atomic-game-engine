@@ -28,6 +28,8 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.faces")
@@ -158,6 +160,98 @@ TEST_CASE("a face blends, talks and blinks the same at any frame rate", "[animat
 	for (const char *viseme :
 		 {"sil", "PP", "FF", "TH", "DD", "kk", "CH", "SS", "nn", "RR", "aa", "E", "ih", "oh", "ou"})
 		CHECK(names.contains(viseme));
+}
+
+// A crowd that stands still costs a look at each face, and one that speaks costs its own.
+TEST_CASE("a face that shows what it is asked for is not worked out again", "[animation][faces]") {
+	using namespace scene_faces_test;
+	Head head;
+	ecs::Store &store = head.Store;
+	std::vector<ecs::Entity> parts, faces;
+	for (int index = 0; index < 50; index++) {
+		parts.push_back(store.CreateInstance(ecs::Classes::Find(Name("MeshPart")), "Head"));
+		faces.push_back(store.CreateInstance(ecs::Classes::Find(Name("FaceController")), "Face"));
+		REQUIRE(store.SetParent(faces.back(), parts.back()));
+		store.GetMutable<scene::FaceController>(faces.back())->Expression = Name("Smile");
+	}
+	const auto worked = [&](int frames) {
+		const auto before = *store.Resource<scene::MorphPoses>();
+		for (int frame = 0; frame < frames; frame++) {
+			store.ClearChanges();
+			head.Run(1.0f / 60.0f, 1.0f / 60.0f);
+		}
+		const auto &after = *store.Resource<scene::MorphPoses>();
+		return std::pair(after.Worked - before.Worked, after.Gathered - before.Gathered);
+	};
+	const auto shown = [&](size_t index, std::string_view target) {
+		for (const scene::MorphWeight &weight : scene::ShownMorphWeights(store, parts[index]))
+			if (weight.Target.Text() == target) return weight.Weight;
+		return 0.0f;
+	};
+	head.Run(5.0f, 1.0f / 60.0f);
+	CHECK(shown(0, "mouthSmileLeft") == Approx(0.8f));
+	CHECK(worked(60) == std::pair<uint64_t, uint64_t>(0, 0));
+
+	// A write is answered at once, and what hangs under other things does not look
+	// for its animator again.
+	store.GetMutable<scene::FaceController>(faces[3])->ExpressionWeight = 0.5f;
+	CHECK(worked(300).second == 0);
+	CHECK(shown(3, "mouthSmileLeft") == Approx(0.4f));
+	CHECK(shown(4, "mouthSmileLeft") == Approx(0.8f));
+	CHECK(worked(10).first == 0);
+	REQUIRE(scene::SetMorphWeight(store, parts[5], Name("jawOpen"), 0.25f));
+	(void)worked(1);
+	CHECK(shown(5, "jawOpen") == 0.25f);
+	CHECK(worked(10).first == 0);
+
+	// A line keeps one face busy while it lasts, and lets the mouth go after it.
+	const std::array cues{scene::FaceCue{0.0f, Name("aa"), 1.0f}};
+	REQUIRE(scene::SayOnFace(store, faces[7], cues, 0.5f));
+	(void)worked(20);
+	CHECK(shown(7, "jawOpen") > 0.5f);
+	CHECK(worked(5).first == 5);
+	(void)worked(300);
+	CHECK(shown(7, "jawOpen") == Approx(0.0f).margin(1e-3));
+	CHECK(worked(10).first == 0);
+
+	// Blinks close and open, and cost nothing between them.
+	store.GetMutable<scene::FaceController>(faces[9])->BlinkRate = 60.0f;
+	(void)worked(1);
+	float shut = 0.0f;
+	uint64_t busy = 0;
+	for (int frame = 0; frame < 120; frame++) {
+		busy += worked(1).first;
+		shut = std::max(shut, shown(9, "eyeBlinkLeft"));
+	}
+	CHECK(shut > 0.5f);
+	CHECK(busy > 0);
+	CHECK(busy < 60);
+	store.GetMutable<scene::FaceController>(faces[9])->BlinkRate = 0.0f;
+	(void)worked(1);
+	CHECK(shown(9, "eyeBlinkLeft") == 0.0f);
+
+	// A curve that starts and stops again, an animator that comes later, a face that
+	// moves to another part and one that is gone.
+	const ecs::Entity animator = store.CreateInstance(scene::AnimatorClass(), "Animator");
+	REQUIRE(store.SetParent(animator, parts[11]));
+	scene::AnimatorSamples samples;
+	samples.Animators[animator].Curves = {{Name("jawOpen"), 0.4f, 1.0f}};
+	store.SetResource(samples);
+	// A look at the tree works every part out once, and the curve three times.
+	CHECK(worked(3) == std::pair<uint64_t, uint64_t>(51 + 2, 1));
+	CHECK(shown(11, "jawOpen") == Approx(0.4f));
+	store.SetResource(scene::AnimatorSamples{});
+	(void)worked(1);
+	CHECK(shown(11, "jawOpen") == 0.0f);
+	CHECK(worked(10).first == 0);
+	REQUIRE(store.SetParent(faces[13], parts[14]));
+	(void)worked(1);
+	CHECK(shown(13, "mouthSmileLeft") == 0.0f);
+	store.Destroy(faces[15]);
+	store.Destroy(parts[16]);
+	(void)worked(1);
+	CHECK(shown(15, "mouthSmileLeft") == 0.0f);
+	CHECK_FALSE(store.Resource<scene::MorphPoses>()->Parts.contains(parts[16]));
 }
 
 TEST_CASE("morph targets move a mesh, and bad rows are refused", "[animation][faces][meshes]") {

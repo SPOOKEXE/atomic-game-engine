@@ -11,6 +11,7 @@
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/AnimatorSamples.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/Faces.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/world/WallClock.hpp>
@@ -18,6 +19,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -198,8 +202,12 @@ namespace engine::scene {
 			targets.push_back({name, weight});
 		}
 
-		// Moves a face's poses toward what it is asked for and returns them.
-		const std::vector<FaceBlends::Blend> &StepFace(
+		// How near a pose has to be to what is asked for to be there.
+		constexpr float ARRIVED = 1e-5f;
+
+		// Moves a face's poses toward what it is asked for.
+		// @return Whether they are there, and stay there.
+		bool StepFace(
 			const ecs::Store &store,
 			ecs::Entity face,
 			const FaceController &row,
@@ -208,7 +216,9 @@ namespace engine::scene {
 		) {
 			core::Name viseme = row.Viseme;
 			float visemeWeight = row.VisemeWeight;
+			bool settled = true;
 			if (const std::optional<float> time = SpeechTimeOf(store, face)) {
+				settled = false;
 				const FaceCue cue = CueAt(*store.Get<FaceSpeech>(face), *time);
 				viseme = cue.Viseme;
 				visemeWeight = cue.Weight;
@@ -230,12 +240,64 @@ namespace engine::scene {
 								   : blend.Pose == row.Expression ? row.ExpressionWeight
 																  : 0.0f;
 				blend.Weight = goal + (blend.Weight - goal) * (blend.Mouth ? visemeLeft : expressionLeft);
+				if (std::fabs(blend.Weight - goal) < ARRIVED) blend.Weight = goal;
+				settled = settled && blend.Weight == goal;
 			}
 			std::erase_if(blends, [&](const FaceBlends::Blend &blend) {
 				return blend.Pose != row.Expression && blend.Pose != viseme &&
 					   std::fabs(blend.Weight) < 1e-3f;
 			});
-			return blends;
+			return settled;
+		}
+
+		// The shape a face shows for a name, without a copy. `single` holds the target
+		// of a name that no shape has.
+		std::span<const MorphWeight>
+		TargetsOf(const ecs::Store &store, ecs::Entity face, core::Name name, MorphWeight &single) {
+			if (!name.IsValid()) return {};
+			if (const FacePoses *own = store.Get<FacePoses>(face))
+				for (const FacePose &pose : own->Poses)
+					if (pose.Name == name) return pose.Targets;
+			for (const FacePose &pose : BuiltInFacePoses())
+				if (pose.Name == name) return pose.Targets;
+			single = {name, 1.0f};
+			return {&single, 1};
+		}
+
+		// How shut the eyes of a face are now.
+		float BlinkOf(const ecs::Store &store, const FaceController &row) {
+			return BlinkAt(row.BlinkSeed, row.BlinkRate, SharedSeconds(store, store.Time().Delta, 0));
+		}
+
+		void FoldMove(uint64_t &moves, uint64_t value) {
+			moves = (moves ^ value) * 0x9E3779B97F4A7C15ull;
+			moves ^= moves >> 32;
+		}
+		// Moves when a row comes or goes.
+		template <class... Rows> void FoldMembers(ecs::Store &store, uint64_t &moves) {
+			(store.Observe<Rows>(), ...);
+			(FoldMove(moves, store.ComponentMembershipVersion<Rows>()), ...);
+		}
+		// Moves when a row is written.
+		template <class... Rows> void FoldWrites(ecs::Store &store, uint64_t &moves) {
+			(store.Observe<Rows>(), ...);
+			(FoldMove(moves, store.ComponentChangeVersion<Rows>()), ...);
+		}
+
+		// Moves when a part may have to look for its faces and its animator again.
+		uint64_t TreeOf(ecs::Store &store) {
+			uint64_t moves = 1;
+			FoldMembers<ecs::Hierarchy, Animator, Skeleton, Character, MorphWeights, FaceController>(
+				store, moves
+			);
+			// An animator names its rig.
+			FoldWrites<ecs::Hierarchy, Animator>(store, moves);
+			// So does a humanoid, in a row that is written on every step for other
+			// reasons.
+			store.Query<const Humanoid>().Each([&](ecs::Entity, const Humanoid &humanoid) {
+				FoldMove(moves, humanoid.RootPart.Id);
+			});
+			return moves;
 		}
 
 		ecs::Entity AnimatorIn(const ecs::Store &store, ecs::Entity holder) {
@@ -329,13 +391,9 @@ namespace engine::scene {
 	}
 
 	std::vector<MorphWeight> FacePoseOf(const ecs::Store &store, ecs::Entity face, core::Name name) {
-		if (!name.IsValid()) return {};
-		if (const FacePoses *own = store.Get<FacePoses>(face))
-			for (const FacePose &pose : own->Poses)
-				if (pose.Name == name) return pose.Targets;
-		for (const FacePose &pose : BuiltInFacePoses())
-			if (pose.Name == name) return pose.Targets;
-		return {{name, 1.0f}};
+		MorphWeight single;
+		const std::span<const MorphWeight> targets = TargetsOf(store, face, name, single);
+		return {targets.begin(), targets.end()};
 	}
 
 	float BlinkAt(int32_t seed, float blinksPerMinute, double seconds) {
@@ -377,41 +435,86 @@ namespace engine::scene {
 		return found == samples->Animators.end() ? nullptr : &found->second;
 	}
 
-	size_t UpdateFaces(ecs::Store &store) {
-		std::vector<ecs::Entity> parts;
-		std::vector<ecs::Entity> faces;
-		store.Query<const MorphWeights>().Each([&](ecs::Entity part, const MorphWeights &row) {
-			if (!row.Targets.empty()) parts.push_back(part);
-		});
-		store.Query<const FaceController>().Each([&](ecs::Entity face, const FaceController &) {
-			faces.push_back(face);
-			if (const ecs::Entity part = store.ParentOf(face); part != ecs::NULL_ENTITY)
+	namespace {
+		// Finds the parts that may show weights, their faces and their animators.
+		// The search for an animator goes through a whole character.
+		void GatherSources(ecs::Store &store, MorphPoses &poses) {
+			std::vector<ecs::Entity> parts;
+			store.Query<const MorphWeights>().Each([&](ecs::Entity part, const MorphWeights &) {
 				parts.push_back(part);
-		});
-		if (parts.empty() && store.Resource<MorphPoses>() == nullptr) return 0;
-		std::ranges::sort(parts, {}, &ecs::Entity::Id);
-		parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
-		std::ranges::sort(faces, {}, &ecs::Entity::Id);
+			});
+			store.Query<const FaceController>().Each([&](ecs::Entity face, const FaceController &) {
+				if (const ecs::Entity part = store.ParentOf(face); part != ecs::NULL_ENTITY)
+					parts.push_back(part);
+			});
+			std::ranges::sort(parts, {}, &ecs::Entity::Id);
+			parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
+			poses.Sources.clear();
+			poses.Sources.reserve(parts.size());
+			for (const ecs::Entity part : parts) {
+				MorphPoses::Source &source = poses.Sources.emplace_back();
+				source.Part = part;
+				source.Animator = AnimatorOver(store, part);
+				store.EachChild(part, [&](ecs::Entity face) {
+					if (store.Has<FaceController>(face)) source.Faces.push_back(face);
+				});
+			}
+			std::erase_if(poses.Parts, [&](const auto &entry) {
+				return !std::ranges::binary_search(parts, entry.first.Id, {}, &ecs::Entity::Id);
+			});
+			poses.Gathered++;
+		}
+	}
 
-		if (store.Resource<MorphPoses>() == nullptr) store.SetResource(MorphPoses{});
+	size_t UpdateFaces(ecs::Store &store) {
+		if (store.Resource<MorphPoses>() == nullptr) {
+			if (store.CountMatching<MorphWeights>() == 0 && store.CountMatching<FaceController>() == 0)
+				return 0;
+			store.SetResource(MorphPoses{});
+		}
 		if (store.Resource<FaceBlends>() == nullptr) store.SetResource(FaceBlends{});
-		MorphPoses poses = std::move(*store.ResourceMutable<MorphPoses>());
-		FaceBlends blends = std::move(*store.ResourceMutable<FaceBlends>());
+		MorphPoses &poses = *store.ResourceMutable<MorphPoses>();
+		FaceBlends &blends = *store.ResourceMutable<FaceBlends>();
 		const double elapsed = store.Time().Elapsed;
 		const double delta = std::clamp(elapsed - poses.Elapsed, 0.0, LONGEST_FACE_STEP);
 		poses.Elapsed = elapsed;
-		std::erase_if(poses.Parts, [&](const auto &entry) {
-			return !std::ranges::binary_search(parts, entry.first.Id, {}, &ecs::Entity::Id);
-		});
-		std::erase_if(blends.Faces, [&](const auto &entry) {
-			return !std::ranges::binary_search(faces, entry.first.Id, {}, &ecs::Entity::Id);
-		});
 
-		for (const ecs::Entity part : parts) {
-			std::vector<MorphWeight> &shown = poses.Parts[part];
+		if (const uint64_t tree = TreeOf(store); poses.Tree != tree) {
+			GatherSources(store, poses);
+			std::erase_if(blends.Faces, [&](const auto &entry) {
+				return !store.Has<FaceController>(entry.first);
+			});
+			poses.Tree = tree;
+		}
+		uint64_t rows = 1;
+		FoldWrites<MorphWeights, FaceController, FacePoses, FaceSpeech>(store, rows);
+		FoldMembers<FacePoses, FaceSpeech>(store, rows);
+		if (std::exchange(poses.Rows, rows) != rows)
+			for (MorphPoses::Source &source : poses.Sources)
+				source.Settled = false;
+
+		size_t count = 0;
+		for (MorphPoses::Source &source : poses.Sources) {
+			const MorphWeights *authored = store.Get<MorphWeights>(source.Part);
+			if (source.Faces.empty() && (authored == nullptr || authored->Targets.empty())) {
+				poses.Parts.erase(source.Part);
+				continue;
+			}
+			count++;
+			const AnimatorSample *sample = AnimatorSampleOf(store, source.Animator);
+			const bool curved = sample != nullptr && !sample->Curves.empty();
+			if (source.Settled && !curved && std::ranges::none_of(source.Faces, [&](ecs::Entity face) {
+					const FaceController &row = *store.Get<FaceController>(face);
+					return row.Enabled && (SpeechTimeOf(store, face) || BlinkOf(store, row) > 0.0f);
+				}))
+				continue;
+			poses.Worked++;
+			source.Settled = !curved;
+
+			std::vector<MorphWeight> &shown = poses.Parts[source.Part];
 			shown.clear();
-			if (const MorphWeights *authored = store.Get<MorphWeights>(part)) shown = authored->Targets;
-			if (const AnimatorSample *sample = AnimatorSampleOf(store, AnimatorOver(store, part)))
+			if (authored != nullptr) shown = authored->Targets;
+			if (curved)
 				for (const AnimatorCurve &curve : sample->Curves) {
 					const auto held = std::ranges::find(shown, curve.Name, &MorphWeight::Target);
 					if (held == shown.end())
@@ -419,34 +522,33 @@ namespace engine::scene {
 					else
 						held->Weight += (curve.Value - held->Weight) * curve.Weight;
 				}
-			store.EachChild(part, [&](ecs::Entity face) {
-				const FaceController *row = store.Get<FaceController>(face);
-				if (row == nullptr || !row->Enabled) return;
+			for (const ecs::Entity face : source.Faces) {
+				const FaceController &row = *store.Get<FaceController>(face);
+				if (!row.Enabled) continue;
+				std::vector<FaceBlends::Blend> &held = blends.Faces[face];
+				source.Settled = StepFace(store, face, row, held, delta) && source.Settled;
 				std::vector<MorphWeight> added;
-				for (const FaceBlends::Blend &blend : StepFace(store, face, *row, blends.Faces[face], delta))
-					for (const MorphWeight &target : FacePoseOf(store, face, blend.Pose))
+				MorphWeight single;
+				for (const FaceBlends::Blend &blend : held)
+					for (const MorphWeight &target : TargetsOf(store, face, blend.Pose, single))
 						AddToTarget(added, target.Target, target.Weight * blend.Weight);
 				static const core::Name BLINK("Blink");
-				if (const float shut =
-						BlinkAt(row->BlinkSeed, row->BlinkRate, SharedSeconds(store, store.Time().Delta, 0));
-					shut > 0.0f)
-					for (const MorphWeight &target : FacePoseOf(store, face, BLINK))
+				if (const float shut = BlinkOf(store, row); shut > 0.0f) {
+					source.Settled = false;
+					for (const MorphWeight &target : TargetsOf(store, face, BLINK, single))
 						AddToTarget(added, target.Target, target.Weight * shut);
+				}
 				// Shapes that share a target meet at the whole of it, never past.
 				for (const MorphWeight &target : added)
 					AddToTarget(shown, target.Target, std::clamp(target.Weight, -1.0f, 1.0f));
-			});
+			}
 			for (MorphWeight &target : shown)
 				target.Weight = std::isfinite(target.Weight)
 									? std::clamp(target.Weight, -MAXIMUM_MORPH_WEIGHT, MAXIMUM_MORPH_WEIGHT)
 									: 0.0f;
 		}
-		store.SetResource(std::move(poses));
-		store.SetResource(std::move(blends));
-		core::FrameGraph::Count(
-			"faces shown", core::ProfileCategory::Animation, static_cast<double>(parts.size())
-		);
-		return parts.size();
+		core::FrameGraph::Count("faces shown", core::ProfileCategory::Animation, static_cast<double>(count));
+		return count;
 	}
 
 	void RegisterFaceSystem(ecs::Scheduler &scheduler) {
