@@ -402,3 +402,41 @@ TEST_CASE("what peers can make a world hold is bounded", "[game][websocket]") {
 	// There is room for a third listener again.
 	CHECK(bridge->Listen({}, other, error) != 0);
 }
+
+TEST_CASE("peers that come and go cost no more than those that stay", "[game][websocket]") {
+	game::WebSocketLimits limits;
+	limits.MaximumTotalWaitingBytes = 30'000;
+	const auto bridge = game::MakeWebSocketFactory(Allow({}, {"0"}), limits)();
+	std::string error;
+	uint16_t port = 0;
+	const WebSocketHandle server = bridge->Listen({}, port, error);
+	INFO(error);
+	REQUIRE(server != 0);
+
+	std::atomic<int> ended{0};
+	const auto peers = net::websocket::MakeClient(
+		{.Open = {}, .Message = {}, .Close = [&](auto, const auto &) { ended++; }}
+	);
+	// Nobody takes anything, and each peer asks for a path as long as may be.
+	const std::string target = "/" + std::string(8000, 'p');
+	const std::string reason(net::websocket::MAXIMUM_CLOSE_REASON_BYTES, 'r');
+	constexpr int VISITS = 40;
+	for (int visit = 0; visit < VISITS; visit++) {
+		const auto id = peers->Connect({.Host = "127.0.0.1", .Port = port, .Target = target});
+		REQUIRE(id != 0);
+		REQUIRE(Until([&] {
+			return ended > visit || peers->Send(id, AsBytes("x")) == net::websocket::SendResult::Sent;
+		}));
+		peers->Close(id, 3000, reason);
+		REQUIRE(Until([&] { return ended > visit; }));
+	}
+
+	std::vector<WebSocketEvent> events;
+	bridge->Take(events);
+	size_t held = events.size() * sizeof(WebSocketEvent);
+	for (const WebSocketEvent &event : events)
+		held += event.Target.size() + event.Reason.size() + event.Data.size();
+	CHECK(std::ranges::count(events, WebSocketEvent::Kind::Accepted, &WebSocketEvent::What) >= 2);
+	INFO(events.size() << " events");
+	CHECK(held <= limits.MaximumTotalWaitingBytes);
+}

@@ -123,13 +123,16 @@ namespace engine::game {
 				const std::lock_guard lock(Guard);
 				const bool outbound = owner == 0;
 				if (!outbound) {
-					// A client that comes and goes costs an event each time, so
-					// the total bounds them as it bounds messages.
+					// A client that comes and goes costs two events each time, with
+					// the path and the reason it chose, so the total bounds them as
+					// it bounds messages.
+					const size_t cost = 2 * sizeof(WebSocketEvent) + info.Target.size() +
+										websocket::MAXIMUM_CLOSE_REASON_BYTES;
 					if (Waiting.size() >= Limits.MaximumConnections ||
-						TotalWaiting + sizeof(WebSocketEvent) > Limits.MaximumTotalWaitingBytes)
+						TotalWaiting + cost > Limits.MaximumTotalWaitingBytes)
 						return false;
 					size_t &waiting = Waiting.emplace(handle, 0).first->second;
-					(void)Admit(waiting, sizeof(WebSocketEvent));
+					(void)Admit(waiting, cost);
 				}
 				Events.push_back({
 					.What = outbound ? WebSocketEvent::Kind::Opened : WebSocketEvent::Kind::Accepted,
