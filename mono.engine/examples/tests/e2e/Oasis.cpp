@@ -1,6 +1,8 @@
 // The oasis demo without a picture: every side of the island is the shore it is named after,
 // the sea looks for them, and the pool lies over the sea.
 
+#include "../ShippedMaterials.hpp"
+
 #include <engine/core/Name.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Components.hpp>
@@ -25,6 +27,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.examples.e2e.oasis")
 TEST_TIER("e2e")
@@ -147,4 +150,9 @@ TEST_CASE(
 		REQUIRE(running->Heartbeat(1.0f / 60.0f));
 	INFO(running->LastError() << " " << boulders() << " boulders");
 	CHECK(boulders() >= 100);
+
+	// Six kinds of ground, and the boulders wear one of them.
+	const auto materials = engine::examples::test::MaterialsOf(world);
+	CHECK(materials.size() == 6);
+	CHECK(engine::examples::test::NotShipped(materials) == std::vector<std::string>{});
 }
