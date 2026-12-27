@@ -2,7 +2,7 @@
 // joined a server. There is no floor, so a body falls past it.
 
 // A client on its own already circles the scene with its camera.
-if (!game.GetService('RunService').IsServer()) {
+if (game.GetService('RunService').IsReplica()) {
   const camera = Instance.new('Camera');
   camera.Name = 'MarkerCamera';
   camera.CFrame = CFrame.lookAt(Vector3.new(4, 6, 10), Vector3.new(0, 3, 0));

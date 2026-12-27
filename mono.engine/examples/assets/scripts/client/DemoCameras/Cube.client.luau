@@ -1,11 +1,5 @@
 --!strict
--- The view into the pit for a player who joined a server, over the front wall. A body
--- in there is buried under the blocks.
-
--- A client on its own already circles the scene with its camera.
-if game:GetService("RunService"):IsServer() then
-	return
-end
+-- The view into the pit, over the front wall. A body in there is buried under the blocks.
 
 local camera = Instance.new("Camera")
 camera.Name = "PitCamera"

@@ -3,7 +3,7 @@
 -- the player's own body falls out of it and is no place to look from.
 
 -- A client on its own already circles the scene with its camera.
-if game:GetService("RunService"):IsServer() then
+if not game:GetService("RunService"):IsReplica() then
 	return
 end
 
