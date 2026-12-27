@@ -347,6 +347,7 @@ state until v0.19.
 | `scene.Light` | 28 | 4 | yes | yes | . | . | . | A point, spot or surface light: colour, brightness, range, cone angle, face and enabled flag. The client walks these rows and fills its lighting uniforms. |
 | `scene.LightEmitter` | 24 | 4 | yes | yes | . | . | . | A glow placed by its parent part or attachment: colour, brightness, reach and whether it peaks at the centre or on the inscribed sphere. Resolved into the lens snapshot and drawn additively after every lens, so a glow needs no lens and a lens never glows. |
 | `scene.LightingService` | 44 | 4 | yes | yes | . | . | . | On the single `Lighting` service instance: ambient and outdoor ambient colour, sun brightness, time of day, geographic latitude and the default render feature policy. |
+| `scene.LocalLighting` | 88 | 4 | yes | . | . | . | yes | Resource: the ambient light, brightness, hour and latitude the scripts of a joined machine set for that machine alone, each kept until the server changes the same field. Never saved or replicated. |
 | `scene.LocalMoveIntent` | 88 | 8 | yes | yes | . | . | yes | Resource on a client: the local player's move, facing and jump request from `Player:Move`, `Player:SetFacingDirection` and `Humanoid.Jump`, with the portal crossing the move was read against, and the `HipHeight` and `PlatformStand` a script set on its own character. Sent as a move input or applied through the player's lease; never replicated. |
 | `scene.LocalPlayer` | 8 | 8 | yes | yes | . | . | yes | Resource: the `Player` this host is looking through, or null on a server. It backs the `Players.LocalPlayer` property. |
 | `scene.LocalRenderingProfile` | 4 | 4 | yes | . | . | . | yes | Resource: the frame a script on a joined machine picked for that machine alone, before the one the server sends. Never saved or replicated. |
@@ -655,4 +656,4 @@ state until v0.19.
 
 ---
 
-551 components registered by the engine, 0 without a description.
+552 components registered by the engine, 0 without a description.

@@ -14,6 +14,7 @@
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
 #include <engine/scripthost/Runtime.hpp>
@@ -271,6 +272,57 @@ TEST_CASE("a client script picks its own rendering profile", "[scripting][client
 	run("game:GetService('Lighting').RenderingProfile = ''",
 		"game.GetService('Lighting').RenderingProfile = '';");
 	CHECK(scene::RenderingProfileOf(replica) == core::Name("Raster Upscaled"));
+}
+
+// What a cutscene does on one player's screen, the server's light left as it is.
+TEST_CASE("a client script lights the world for its own player", "[scripting][client]") {
+	using namespace engine;
+	const auto language = GENERATE(script::Language::Luau, script::Language::JavaScript);
+	scene::RegisterSceneClasses();
+	ecs::Store authority("light.authority"), replica("light.replica");
+	scene::InstallServices(authority);
+	const ecs::ClassId lighting = ecs::Classes::Find(core::Name("Lighting"));
+	const auto say = [&](float brightness, float hour) {
+		const auto service = scene::ServiceOf(authority, lighting);
+		auto *row = authority.GetMutable<scene::LightingServiceComponent>(service);
+		row->Brightness = brightness;
+		row->ClockTime = hour;
+		core::ByteWriter writer;
+		REQUIRE(authority.Save(writer));
+		core::ByteReader reader(writer.Bytes());
+		REQUIRE(replica.Apply(reader, ecs::ApplyMode::Authoritative, ecs::ApplyClock::PreserveLocal));
+	};
+	replica.SetAdoptOnly(true);
+	say(1.0f, 12.0f);
+	const auto runtime = script::MakeRuntime(replica, language, {.Role = script::HostRole::OfClient()});
+	const bool ran = runtime->Run(
+		language == script::Language::Luau
+			? "local l = game:GetService('Lighting') l.Ambient = Color3.new(0.5, 0.25, 0) "
+			  "l.OutdoorAmbient = Color3.new(0, 0, 1) l.Brightness = -4 l.Brightness = 3 "
+			  "l.ClockTime = 15 l.GeographicLatitude = 200 "
+			  "assert(l.Brightness == 3 and l.ClockTime == 15 and l.GeographicLatitude == 90)"
+			: "const l = game.GetService('Lighting'); l.Ambient = Color3.new(0.5, 0.25, 0); "
+			  "l.OutdoorAmbient = Color3.new(0, 0, 1); l.Brightness = -4; l.Brightness = 3; "
+			  "l.ClockTime = 15; l.GeographicLatitude = 200; "
+			  "if (l.Brightness !== 3 || l.ClockTime !== 15 || l.GeographicLatitude !== 90) "
+			  "throw new Error('kept');"
+	);
+	INFO(runtime->LastError());
+	REQUIRE(ran);
+	const auto service = scene::ServiceOf(replica, lighting);
+	const auto shown = [&] { return scene::LightingShownOn(replica, service).value(); };
+	CHECK(scene::LightingOf(replica).Ambient == core::Color3{0.5f, 0.25f, 0.0f});
+	CHECK(scene::LightingOf(replica).OutdoorAmbient == core::Color3{0.0f, 0.0f, 1.0f});
+	CHECK(shown().Brightness == 3.0f);
+	// The row holds what was sent, and a server that says the same again takes nothing away.
+	CHECK(replica.Get<scene::LightingServiceComponent>(service)->Brightness == 1.0f);
+	say(1.0f, 12.0f);
+	CHECK(shown().Brightness == 3.0f);
+	CHECK(shown().ClockTime == 15.0f);
+	// A field the server moves is the server's again, and only that one.
+	say(1.0f, 18.0f);
+	CHECK(shown().ClockTime == 18.0f);
+	CHECK(shown().Brightness == 3.0f);
 }
 
 TEST_CASE("script ownership survives callbacks sharing one VM and source path", "[scripting][client]") {

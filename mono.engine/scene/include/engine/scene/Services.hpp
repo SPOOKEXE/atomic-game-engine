@@ -34,6 +34,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -115,6 +116,18 @@ namespace engine::scene {
 		// World defaults for render features. Cameras and visual instances may
 		// override individual bits without changing these authored values.
 		RenderFeaturePolicy RenderFeatures;
+	};
+
+	// Resource, on a client: the light and the hour its own scripts set on `Lighting`.
+	//
+	// Kept until the server changes the same field, as on Roblox. The server's row
+	// stays as it was sent. Never saved or sent.
+	//
+	// @since v0.28
+	struct LocalLighting {
+		// The server's row when each field was last in step, and what this player sees.
+		LightingServiceComponent Authored;
+		LightingServiceComponent Value;
 	};
 
 	// How ambient occlusion is traced, chosen per world on `Lighting`.
@@ -438,6 +451,15 @@ namespace engine::scene {
 	// @return The frame's name.
 	// @since v0.28
 	core::Name RenderingProfileOf(const ecs::Store &store);
+
+	// What a `Lighting` row says for this machine: the server's values, and the ones a
+	// client's own scripts set over them.
+	//
+	// @param store    The world.
+	// @param lighting The `Lighting` service.
+	// @return The values, or empty when the row has none.
+	// @since v0.28
+	std::optional<LightingServiceComponent> LightingShownOn(const ecs::Store &store, ecs::Entity lighting);
 
 	// The world's `SoundService`, or a null entity when it has none.
 	//

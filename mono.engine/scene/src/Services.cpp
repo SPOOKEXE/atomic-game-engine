@@ -48,6 +48,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -1066,6 +1067,67 @@ namespace engine::scene {
 			return settings == nullptr ? core::Name{} : settings->Profile;
 		}
 
+		// The light and the hour a client's script may set for its own player.
+		template <class Body> void EachLocalLightingField(Body &&body) {
+			body(&LightingServiceComponent::Ambient);
+			body(&LightingServiceComponent::OutdoorAmbient);
+			body(&LightingServiceComponent::Brightness);
+			body(&LightingServiceComponent::ClockTime);
+			body(&LightingServiceComponent::GeographicLatitude);
+		}
+
+		// A client's own light over the server's row, less what the server has moved since.
+		LocalLighting LocalLightingOn(const Store &store, const LightingServiceComponent &row) {
+			const auto *held = store.Resource<LocalLighting>();
+			LocalLighting local = held != nullptr ? *held : LocalLighting{row, row};
+			EachLocalLightingField([&](auto member) {
+				if (row.*member == local.Authored.*member) return;
+				local.Authored.*member = row.*member;
+				local.Value.*member = row.*member;
+			});
+			return local;
+		}
+
+		// A field of `Lighting` that a client may change for its own player, whose bounds
+		// are read for a number only.
+		template <auto Member, ecs::Bound Low = 0.0f, ecs::Bound High = 0.0f>
+		PropertyDescriptor LocalLightingProperty(const char *name) {
+			using Value = std::remove_cvref_t<decltype(std::declval<LightingServiceComponent>().*Member)>;
+			PropertyDescriptor property;
+			property.Name = core::Name(name);
+			property.Type = std::is_same_v<Value, float> ? PropertyType::Float : PropertyType::Color3;
+			static_assert(std::is_same_v<Value, float> || std::is_same_v<Value, core::Color3>);
+			property.Size = sizeof(Value);
+			property.Kind = PropertyKind::Field;
+			property.ReplicaLocalWrite = true;
+			property.Reads = &ecs::ComponentSet::Intern({ecs::Components::Of<LightingServiceComponent>()});
+			property.Writes = property.Reads;
+			property.Get = [](const Store &store, Entity instance, void *out) -> bool {
+				const auto shown = LightingShownOn(store, instance);
+				if (!shown) return false;
+				*static_cast<Value *>(out) = (*shown).*Member;
+				return true;
+			};
+			property.Set = [](Store &store, Entity instance, const void *value) -> bool {
+				const auto *row = store.Get<LightingServiceComponent>(instance);
+				if (row == nullptr) return false;
+				Value wanted = *static_cast<const Value *>(value);
+				if constexpr (std::is_same_v<Value, float>) {
+					if (std::isnan(wanted)) return false;
+					wanted = std::clamp(wanted, Low.Value(), High.Value());
+				}
+				if (store.AdoptOnly()) {
+					LocalLighting local = LocalLightingOn(store, *row);
+					local.Value.*Member = wanted;
+					store.SetResource(local);
+					return true;
+				}
+				store.GetMutable<LightingServiceComponent>(instance)->*Member = wanted;
+				return true;
+			};
+			return property;
+		}
+
 		// `Lighting.RenderingProfile`. Any name is kept: which frames exist is the
 		// drawing host's to know, and a server has none of them. A joined machine may pick
 		// its own, as a graphics menu does, which leaves the server's row alone.
@@ -1477,16 +1539,23 @@ namespace engine::scene {
 			Classes::Computed(soundService, MasterVolumeProperty());
 
 			const ClassId lighting = Classes::Find(core::Name("Lighting"));
-			Classes::Property<&LightingServiceComponent::Ambient>(lighting, "Ambient");
-			Classes::Property<&LightingServiceComponent::OutdoorAmbient>(lighting, "OutdoorAmbient");
-			Classes::ClampedProperty<&LightingServiceComponent::Brightness, 0.0f, 10000.0f>(
-				lighting, "Brightness"
+			Classes::Computed(lighting, LocalLightingProperty<&LightingServiceComponent::Ambient>("Ambient"));
+			Classes::Computed(
+				lighting, LocalLightingProperty<&LightingServiceComponent::OutdoorAmbient>("OutdoorAmbient")
 			);
-			Classes::ClampedProperty<&LightingServiceComponent::ClockTime, 0.0f, 24.0f>(
-				lighting, "ClockTime"
+			Classes::Computed(
+				lighting,
+				LocalLightingProperty<&LightingServiceComponent::Brightness, 0.0f, 10000.0f>("Brightness")
 			);
-			Classes::ClampedProperty<&LightingServiceComponent::GeographicLatitude, -90.0f, 90.0f>(
-				lighting, "GeographicLatitude"
+			Classes::Computed(
+				lighting,
+				LocalLightingProperty<&LightingServiceComponent::ClockTime, 0.0f, 24.0f>("ClockTime")
+			);
+			Classes::Computed(
+				lighting,
+				LocalLightingProperty<&LightingServiceComponent::GeographicLatitude, -90.0f, 90.0f>(
+					"GeographicLatitude"
+				)
 			);
 			Classes::Computed(
 				lighting,
@@ -1693,6 +1762,15 @@ namespace engine::scene {
 
 	Entity StarterPlayerOf(const Store &store) {
 		return ServiceOf(store, Classes::Find(core::Name("StarterPlayer")));
+	}
+
+	std::optional<LightingServiceComponent> LightingShownOn(const Store &store, Entity lighting) {
+		const auto *row = store.Get<LightingServiceComponent>(lighting);
+		if (row == nullptr) return std::nullopt;
+		if (store.Resource<LocalLighting>() == nullptr) return *row;
+		LightingServiceComponent shown = LocalLightingOn(store, *row).Value;
+		shown.RenderFeatures = row->RenderFeatures;
+		return shown;
 	}
 
 	core::Name RenderingProfileOf(const Store &store) {

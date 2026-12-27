@@ -74,7 +74,7 @@ namespace engine::scene {
 
 		const ecs::ClassId lightingClass = ecs::Classes::Find(core::Name("Lighting"));
 		const ecs::Entity service = ServiceOf(store, lightingClass);
-		if (const LightingServiceComponent *authored = store.Get<LightingServiceComponent>(service)) {
+		if (const auto authored = LightingShownOn(store, service)) {
 			lighting.Direction = SolarDirection(authored->ClockTime, authored->GeographicLatitude);
 			lighting.Ambient = authored->Ambient;
 			lighting.OutdoorAmbient = authored->OutdoorAmbient;

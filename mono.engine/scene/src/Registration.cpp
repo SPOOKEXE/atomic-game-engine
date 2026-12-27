@@ -3659,6 +3659,10 @@ namespace engine::scene {
 		 "Resource: the frame a script on a joined machine picked for that machine alone, before the one the "
 		 "server sends. Never saved or replicated.",
 		 true},
+		{"scene.LocalLighting",
+		 "Resource: the ambient light, brightness, hour and latitude the scripts of a joined machine set for "
+		 "that machine alone, each kept until the server changes the same field. Never saved or replicated.",
+		 true},
 	};
 
 	void RegisterSceneComponents() {
@@ -4673,6 +4677,8 @@ namespace engine::scene {
 		RegisterUnsaved<TicksSincePose>("scene.TicksSincePose");
 		// Appended for the same reason: what rays light, under Lighting.
 		RegisterRaytraceOptionsComponent();
+		// Appended for the same reason: the light a client's scripts set for its player.
+		RegisterUnsaved<LocalLighting>("scene.LocalLighting");
 	}
 
 	void RegisterSceneClasses() {
