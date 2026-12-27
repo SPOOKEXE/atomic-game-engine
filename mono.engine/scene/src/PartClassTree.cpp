@@ -11,6 +11,7 @@
 #include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
 #include <engine/scene/devices/VirtualDevices.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
@@ -1071,6 +1072,8 @@ namespace engine::scene {
 			RegisterRetargetingClasses(instance);
 			RegisterFaceClasses(instance);
 			RegisterFootLockClasses(instance);
+			// Ray tracing under Lighting. Appended likewise.
+			RegisterRaytraceOptionsClass(instance);
 
 			return part;
 		}

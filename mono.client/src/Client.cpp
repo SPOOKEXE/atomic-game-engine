@@ -4257,29 +4257,28 @@ namespace client {
 			RibbonRuns = {};
 
 			const auto installWorldPipeline = [&](engine::world::WorldId id) {
-				// The command line's, then what the world's `Lighting` says, then the
-				// world's own setting.
-				engine::core::Name selectedProfile(Settings.RenderingProfile);
-				if (!selectedProfile.IsValid())
-					Universe_->Enter(id, [&selectedProfile](engine::ecs::Store &store) {
-						selectedProfile = engine::scene::RenderingProfileOf(store);
+				// The command line's goes before anything the world says.
+				engine::render::WorldFrame selected{engine::core::Name(Settings.RenderingProfile), {}};
+				if (!selected.Profile.IsValid()) {
+					const engine::core::Name setting = Universe_->SettingsOf(id).RenderingProfile;
+					Universe_->Enter(id, [&](engine::ecs::Store &store) {
+						selected = engine::render::WorldFrameOf(store, setting);
 					});
-				if (!selectedProfile.IsValid()) selectedProfile = Universe_->SettingsOf(id).RenderingProfile;
+				}
 				auto installed = std::find_if(
 					InstalledWorldPipelines.begin(),
 					InstalledWorldPipelines.end(),
 					[id](const InstalledWorldPipeline &entry) { return entry.World == id; }
 				);
-				if (installed != InstalledWorldPipelines.end() && installed->Selection == selectedProfile) {
+				if (installed != InstalledWorldPipelines.end() && installed->Selection == selected) {
 					return installed->Runtime;
 				}
-				const engine::core::Name runtime = engine::render::InstallWorldPipeline(
-					RenderingProfiles, Renderer, id.Index, selectedProfile
-				);
+				const engine::core::Name runtime =
+					engine::render::InstallWorldFrame(RenderingProfiles, Renderer, id.Index, selected);
 				if (installed == InstalledWorldPipelines.end()) {
-					InstalledWorldPipelines.push_back({id, selectedProfile, runtime});
+					InstalledWorldPipelines.push_back({id, selected, runtime});
 				} else {
-					*installed = {id, selectedProfile, runtime};
+					*installed = {id, selected, runtime};
 				}
 				return runtime;
 			};

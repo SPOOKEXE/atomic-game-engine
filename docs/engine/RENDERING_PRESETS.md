@@ -27,6 +27,9 @@ game:GetService("Lighting").RenderingProfile = "Ray Traced Quality"
   the game's frames by name, or without any the engine's `Default PBR`.
 - A `LocalScript` sets it for its own player alone, as a graphics menu does. The choice
   stands whatever the server says later, until the script sets an empty name.
+- The light is a player's own in the same way: a `LocalScript` that sets `Brightness`,
+  `ClockTime`, `GeographicLatitude`, `Ambient` or `OutdoorAmbient` of `Lighting` changes it
+  for its own player, until the server changes the same property.
 - `client --rendering-profile "Path Traced"` draws every world that way on one machine.
 - Studio lists the shipped frames beside the universe's own in the viewport's pipeline
   picker and in the render pipeline panel, where one can be opened and copied.
@@ -45,7 +48,8 @@ and `Path Traced` those are drawn with `Ray Traced Performance`. `camera-graph` 
 `geometry` node names another frame for them. Portals, doorways and mirrors that are
 drawn as views of their own use the raster frame.
 
-`RayTracedCourtyard` is a yard to compare them in: E steps to the next.
+`RayTracedCourtyard` is a yard to compare them in: E steps to the next. `NeonMirrorHall` is
+a dark hall of mirrors, coloured glass and strips of light, set up with `RaytraceOptions`.
 
 What they cost on an RTX 4090, all passes at 1280 by 720, measured on the device:
 
@@ -103,7 +107,65 @@ The images kept for traced light, for each view that uses it:
 | `Ray Traced Quality` | 102 bytes | 119 MB | 476 MB |
 | `Path Traced` | 132 bytes | 122 MB | 487 MB |
 
+Glass in view adds 64 bytes for each pixel of the size it is traced at.
 A view that changes to another profile gives them back.
+
+## RaytraceOptions
+
+A `RaytraceOptions` under `Lighting` turns rays on for a world and sets each part of them
+one by one, with no frame of your own to write. It is off until `Enabled` is set. Its
+defaults trace the light as `Ray Traced Quality` does, for every pixel of the view and with
+no upscaler, so what you see is what the rays found.
+
+```lua
+local rays = Instance.new("RaytraceOptions")
+rays.GlobalIllumination = Enum.RaytraceResolution.Quarter
+rays.Enabled = true
+rays.Parent = game:GetService("Lighting")
+```
+
+| Property | What it does | Default |
+|---|---|---|
+| `Enabled` | whether rays light the world | false |
+| `Mode` | `Hybrid` rasterises surfaces and traces what the rows below name; `PathTraced` follows paths for all of the light | `Hybrid` |
+| `Shadows`, `GlobalIllumination`, `Reflections`, `Refraction` | the size each is traced at: `Off`, `Quarter`, `Half`, `Full` | `Full`, `Half`, `Full`, `Full` |
+| `ShadowRays`, `IndirectRays`, `ReflectionRays`, `RefractionRays` | rays a traced pixel, 1 to 16 | 1 |
+| `SunSize` | degrees across the sun | 0.53 |
+| `Bounces` | surfaces after the first that light may come off, 1 to 8 | 4 |
+| `BounceSteps` | tree nodes a bounced path may read, 0 for all | 0 |
+| `OcclusionOnly`, `OcclusionDistance` | only how open a surface is, within so many metres | false, 3 |
+| `ReflectionRoughness` | rougher surfaces send no ray for a reflection | 0.6 |
+| `MaxDistance`, `RestDistance` | `distance` and `rest-distance` below | 0, 100 |
+| `Detail` | `far-detail` below | 1 |
+| `MaxTriangles`, `BrightestRay` | `most-triangles` and `brightest-ray` below | 1,048,576, 32 |
+| `HistoryFrames` | frames a pixel averages, 1 to 256 | 32 |
+| `DenoisePasses` | times a pixel is blended with its neighbours, 1 to 6 | 5 |
+| `Upscaler` | what builds a smaller picture up: `None`, `Temporal`, `FSR1` or `FSR2` | `None` |
+| `ResolutionScale`, `Sharpness` | how small the picture is drawn for the upscaler, and how much it is sharpened; not used with `None` | 0.75, 0.2 |
+
+Without an upscaler edges are not smoothed. `Temporal` with a `ResolutionScale` of 1 draws
+every pixel too and smooths them.
+
+A number out of its range is held to it. `PathTraced` has one size, rays and bounces for
+all light but glass, those of the global illumination, and takes `Off` for `Quarter`.
+
+Two of them trade a faster picture for one that settles over time. A lower size has rays
+in fewer pixels and fills in the rest from the pixels around, and `HistoryFrames` keeps
+adding frames while the view rests. Both blur sharp mirrors first, so keep `Reflections`
+at `Full` where a mirror fills the view.
+
+What a world is drawn with, the first that applies:
+
+1. `client --rendering-profile`, and the choice made in Studio's picker.
+2. A `Lighting.RenderingProfile` that a player's own script set.
+3. The first `RaytraceOptions` under `Lighting`, when it is enabled.
+4. `Lighting.RenderingProfile` as the world has it, which is what a world falls back to
+   when its options are off or a machine cannot run them.
+5. The world's own setting.
+
+It is saved and replicated, and the server's word holds: a joined player's script cannot
+change it, so a graphics menu sets `RenderingProfile`. The pictures of cameras in the world
+stay on `Ray Traced Performance`.
 
 ## The `ray-trace` node
 
@@ -143,6 +205,8 @@ uses. The sun has a shadow ray of its own at full size, so its edge stays sharp.
 | `rest-distance` | metres past which a rough pixel sends its rays every other frame, 0 for never | 100 |
 | `far-detail` | 2 keeps things twice as detailed as they need to be far off, 0.5 half | 1 |
 | `most-triangles` | triangles rays may meet at a time | 1,048,576 |
+| `refraction` | the size of what is seen in and through glass, `off` to bend the picture behind it instead | `full` |
+| `refraction-rays` | rays a pixel of glass | 1 |
 | `brightest-ray` | the most light one ray may bring; lower has fewer specks and less light | 32 |
 | `history` | frames averaged while things move, four times as many at rest | 32 |
 | `blur` | passes of the blur, each twice as wide | 5 |
@@ -309,8 +373,15 @@ not used. Saved worlds hold them, so the bits stay.
   the value keeps changing.
 - A shader that glows gives rays no light. One that cuts holes, or is a whole program of
   its own, leaves the part the colour it has without the shader.
-- A plain window, smoke or a particle is drawn over the traced picture as in the raster
-  frame, and is not lit by rays.
+- Smoke or a particle is drawn over the traced picture as in the raster frame, and is not
+  lit by rays. So is glass where `refraction` is `off`.
+- Glass bends light by its `Ior` where it has a `Thickness`. The sun and lamps are looked
+  for straight through it: it throws a coloured shadow, and no bright patterns.
+- Lights and exact mirrors seen in clear glass are of one frame alone, so they are sharp and
+  leave no trail as the glass turns. The light on the surfaces seen in it is averaged and
+  blurred, and follows a turning glass within 16 frames.
+- Glass shows what rays find behind it, so water, smoke and particles behind traced glass are
+  not seen through it.
 - Water is drawn over the traced picture as in the raster frame. It mirrors what is in
   the picture and the sky, not what rays would find. Rays do not meet it: a traced mirror
   shows the bed of a lake without its water, and light reaches the bed as through air.
@@ -363,7 +434,7 @@ size. Every node after it works at the full size. A frame has at most one.
 
 | Setting | Values | Default |
 |---|---|---|
-| `method` | `temporal`, `fsr1`, `fsr2` | `temporal` |
+| `method` | `none`, `temporal`, `fsr1`, `fsr2` | `temporal` |
 | `scale` | the drawn part of each side, 0.25 to 1 | 0.667 |
 | `sharpness` | 0 to 1 | 0.2 |
 
@@ -375,6 +446,7 @@ antialiasing.
 | `temporal` | The engine's own. It moves the camera inside a pixel each frame and adds the frames up. | Most games. It is the default. |
 | `fsr2` | AMD FidelityFX Super Resolution 2.2.1. It works the same way with more passes. | Fine wires and patterns that hardly move. |
 | `fsr1` | AMD FidelityFX Super Resolution 1. It enlarges one frame by its edges. | Where the picture may not lag at all. Thin things flicker. |
+| `none` | Nothing. The scene is drawn at the view's size, whatever `scale` says. | Seeing and measuring a frame as it is. |
 
 The subgraph `engine.upscale` holds the node with the motion it needs. Put it
 between the finished scene and the post effects of a frame:

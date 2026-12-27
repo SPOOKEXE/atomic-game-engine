@@ -85,6 +85,7 @@
 #include <engine/scene/environment/LightEmitter.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/VectorField.hpp>
@@ -3000,6 +3001,9 @@ namespace engine::scene {
 		{"scene.GodRaysEffect",
 		 "On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness "
 		 "threshold and spread radius."},
+		{"scene.RaytraceOptions",
+		 "On a child of `Lighting`: whether rays light the world, and the size, rays, reach and denoising "
+		 "of each part of the light. A host that draws turns it into a frame of its own."},
 		{"scene.LODAuto",
 		 "Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, "
 		 "level count, projected quad-area target, and optional final billboard texture. On a container "
@@ -4667,6 +4671,8 @@ namespace engine::scene {
 		RegisterUnsaved<PlacementCut>("scene.PlacementCut");
 		// Appended for the same reason: how far the limbs are behind their roots.
 		RegisterUnsaved<TicksSincePose>("scene.TicksSincePose");
+		// Appended for the same reason: what rays light, under Lighting.
+		RegisterRaytraceOptionsComponent();
 	}
 
 	void RegisterSceneClasses() {

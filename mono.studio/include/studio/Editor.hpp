@@ -62,6 +62,7 @@
 #include <engine/render/diagnostics/FrameStatistics.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/render/presentation/PresentationSchedule.hpp>
+#include <engine/render/presentation/WorldFrame.hpp>
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Language.hpp>
@@ -4737,9 +4738,9 @@ namespace studio {
 		// worlds whose authored pipeline names are identical.
 		std::unordered_map<uint32_t, engine::core::Name> PipelineSelected;
 
-		// The profile each of those was installed for, which a script can change
-		// through `Lighting.RenderingProfile` at any time.
-		std::unordered_map<uint32_t, engine::core::Name> PipelineRequested;
+		// The frame each of those was installed for, which a script can change
+		// through `Lighting` at any time.
+		std::unordered_map<uint32_t, engine::render::WorldFrame> PipelineRequested;
 
 		// The seam between the editor's breakpoints and whoever edits them.
 		struct BreakpointRuns;

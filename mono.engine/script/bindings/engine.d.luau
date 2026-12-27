@@ -1223,6 +1223,15 @@ end
 declare extern type Enum_PreferredInput extends EnumItem with
 end
 
+declare extern type Enum_RaytraceMode extends EnumItem with
+end
+
+declare extern type Enum_RaytraceResolution extends EnumItem with
+end
+
+declare extern type Enum_RaytraceUpscaler extends EnumItem with
+end
+
 declare extern type Enum_RenderPriority extends EnumItem with
 end
 
@@ -2043,6 +2052,22 @@ declare Enum: {
 		KeyboardAndMouse: Enum_PreferredInput,
 		Gamepad: Enum_PreferredInput,
 		Touch: Enum_PreferredInput,
+	},
+	RaytraceMode: {
+		Hybrid: Enum_RaytraceMode,
+		PathTraced: Enum_RaytraceMode,
+	},
+	RaytraceResolution: {
+		Off: Enum_RaytraceResolution,
+		Quarter: Enum_RaytraceResolution,
+		Half: Enum_RaytraceResolution,
+		Full: Enum_RaytraceResolution,
+	},
+	RaytraceUpscaler: {
+		None: Enum_RaytraceUpscaler,
+		Temporal: Enum_RaytraceUpscaler,
+		FSR1: Enum_RaytraceUpscaler,
+		FSR2: Enum_RaytraceUpscaler,
 	},
 	RenderPriority: {
 		First: Enum_RenderPriority,
@@ -4706,6 +4731,35 @@ declare extern type FootLockController extends Instance with
 	RightFoot: Instance
 	StrideWarp: number
 	Weight: number
+end
+
+declare extern type RaytraceOptions extends Instance with
+	BounceSteps: number
+	Bounces: number
+	BrightestRay: number
+	DenoisePasses: number
+	Detail: number
+	Enabled: boolean
+	GlobalIllumination: Enum_RaytraceResolution
+	HistoryFrames: number
+	IndirectRays: number
+	MaxDistance: number
+	MaxTriangles: number
+	Mode: Enum_RaytraceMode
+	OcclusionDistance: number
+	OcclusionOnly: boolean
+	ReflectionRays: number
+	ReflectionRoughness: number
+	Reflections: Enum_RaytraceResolution
+	Refraction: Enum_RaytraceResolution
+	RefractionRays: number
+	ResolutionScale: number
+	RestDistance: number
+	ShadowRays: number
+	Shadows: Enum_RaytraceResolution
+	Sharpness: number
+	SunSize: number
+	Upscaler: Enum_RaytraceUpscaler
 end
 
 declare extern type ShaderScript extends Instance with
@@ -9231,6 +9285,7 @@ type CreatableInstances = {
 	RetargetProfile: RetargetProfile,
 	FaceController: FaceController,
 	FootLockController: FootLockController,
+	RaytraceOptions: RaytraceOptions,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,

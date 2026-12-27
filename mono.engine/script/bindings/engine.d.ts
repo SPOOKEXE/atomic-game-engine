@@ -1046,6 +1046,9 @@ declare namespace Enum {
 	interface ParticleResponse extends EnumItem { readonly __enum: "ParticleResponse"; }
 	interface PassStage extends EnumItem { readonly __enum: "PassStage"; }
 	interface PreferredInput extends EnumItem { readonly __enum: "PreferredInput"; }
+	interface RaytraceMode extends EnumItem { readonly __enum: "RaytraceMode"; }
+	interface RaytraceResolution extends EnumItem { readonly __enum: "RaytraceResolution"; }
+	interface RaytraceUpscaler extends EnumItem { readonly __enum: "RaytraceUpscaler"; }
 	interface RenderPriority extends EnumItem { readonly __enum: "RenderPriority"; }
 	interface ResamplerMode extends EnumItem { readonly __enum: "ResamplerMode"; }
 	interface RibbonTool extends EnumItem { readonly __enum: "RibbonTool"; }
@@ -1744,6 +1747,22 @@ declare namespace Enum {
 		readonly KeyboardAndMouse: PreferredInput;
 		readonly Gamepad: PreferredInput;
 		readonly Touch: PreferredInput;
+	};
+	const RaytraceMode: {
+		readonly Hybrid: RaytraceMode;
+		readonly PathTraced: RaytraceMode;
+	};
+	const RaytraceResolution: {
+		readonly Off: RaytraceResolution;
+		readonly Quarter: RaytraceResolution;
+		readonly Half: RaytraceResolution;
+		readonly Full: RaytraceResolution;
+	};
+	const RaytraceUpscaler: {
+		readonly None: RaytraceUpscaler;
+		readonly Temporal: RaytraceUpscaler;
+		readonly FSR1: RaytraceUpscaler;
+		readonly FSR2: RaytraceUpscaler;
 	};
 	const RenderPriority: {
 		readonly First: RenderPriority;
@@ -4361,6 +4380,35 @@ declare interface FootLockController extends Instance {
 	RightFoot: Instance;
 	StrideWarp: number;
 	Weight: number;
+}
+
+declare interface RaytraceOptions extends Instance {
+	BounceSteps: number;
+	Bounces: number;
+	BrightestRay: number;
+	DenoisePasses: number;
+	Detail: number;
+	Enabled: boolean;
+	GlobalIllumination: Enum.RaytraceResolution;
+	HistoryFrames: number;
+	IndirectRays: number;
+	MaxDistance: number;
+	MaxTriangles: number;
+	Mode: Enum.RaytraceMode;
+	OcclusionDistance: number;
+	OcclusionOnly: boolean;
+	ReflectionRays: number;
+	ReflectionRoughness: number;
+	Reflections: Enum.RaytraceResolution;
+	Refraction: Enum.RaytraceResolution;
+	RefractionRays: number;
+	ResolutionScale: number;
+	RestDistance: number;
+	ShadowRays: number;
+	Shadows: Enum.RaytraceResolution;
+	Sharpness: number;
+	SunSize: number;
+	Upscaler: Enum.RaytraceUpscaler;
 }
 
 declare interface ShaderScript extends Instance {
@@ -8467,6 +8515,7 @@ declare const Instance: {
 		(className: "RetargetProfile", parent?: Instance): RetargetProfile;
 		(className: "FaceController", parent?: Instance): FaceController;
 		(className: "FootLockController", parent?: Instance): FootLockController;
+		(className: "RaytraceOptions", parent?: Instance): RaytraceOptions;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;

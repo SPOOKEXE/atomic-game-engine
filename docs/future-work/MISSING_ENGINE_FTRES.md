@@ -564,13 +564,13 @@ each of two runs on a machine busy with other builds:
 | 65,536 nearest hits on the device, asked to answered | 2.2 to 2.8 ms |
 | Reference picture, 640 by 360, three bounces | 1.0 ms a sample |
 
-What it leaves out: portals, particles, fog, bending through glass, authored
+What it leaves out: portals, particles, fog, light focused by glass, authored
 surface shaders, device-only deformers and parallax are not traced. It samples at
 most 64 local lights and 65,536 emissive triangles. Smooth normals lose a little
 energy at grazing angles. The rasteriser's highlights are not energy conserving,
 so only its diffuse light is comparable. The real-time nodes light opaque surfaces
-alone, reuse no paths between pixels (ReSTIR), and do not see the shadows of clouds in
-`path-trace`. A Nanite-like geometry system stays a
+and glass, reuse no paths between pixels (ReSTIR), and do not see the shadows of clouds in
+`path-trace`. `RaytraceOptions` under `Lighting` sets them for a world. A Nanite-like geometry system stays a
 separate program: Unreal's
 [Nanite description](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
 includes hierarchical clusters, fine-grained streaming, and a specialised draw

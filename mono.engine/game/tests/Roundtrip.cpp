@@ -31,6 +31,7 @@
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
 #include <engine/scene/environment/LightingEffects.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
@@ -885,6 +886,16 @@ TEST_CASE(
 		"FogEffect",
 		scene::FogEffect{.Color = {0.1f, 0.2f, 0.3f}, .Start = 16.0f, .End = 96.0f, .HazeDistance = 4'000.0f}
 	);
+	const scene::RaytraceOptions traced{
+		.SunSize = 2.5f,
+		.ReflectionRays = 3,
+		.HistoryFrames = 64,
+		.Mode = scene::RaytraceMode::PathTraced,
+		.Upscaler = scene::RaytraceUpscaler::Temporal,
+		.GlobalIllumination = scene::RaytraceResolution::Quarter,
+		.Enabled = true
+	};
+	add("RaytraceOptions", traced);
 	const std::string document = game::WriteInstanceDocument(source, lighting);
 	REQUIRE_FALSE(document.empty());
 	Store restored("game.lighting-effects.restored");
@@ -923,6 +934,10 @@ TEST_CASE(
 	CHECK(fog->Start == 16.0f);
 	CHECK(fog->End == 96.0f);
 	CHECK(fog->HazeDistance == 4'000.0f);
+	const auto *options = restored.Get<scene::RaytraceOptions>(childNamed("RaytraceOptions"));
+	REQUIRE(options != nullptr);
+	CHECK(*options == traced);
+	CHECK(scene::RaytraceOptionsOf(restored) == traced);
 	const auto resolved = scene::LightingOf(restored);
 	CHECK(resolved.BloomIntensity == 0.7f);
 	CHECK(resolved.DepthOfFieldIntensity == 0.4f);

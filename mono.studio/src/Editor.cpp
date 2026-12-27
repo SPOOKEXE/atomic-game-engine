@@ -3569,14 +3569,12 @@ namespace studio {
 					}
 				}
 
-				const Name authored = engine::scene::RenderingProfileOf(store);
-				const Name selectedProfile = authored.IsValid() ? authored : worldProfile;
-				Name &installedProfile = PipelineRequested[visual.Index];
-				if (PipelineSelected.find(visual.Index) == PipelineSelected.end() ||
-					installedProfile != selectedProfile) {
-					installedProfile = selectedProfile;
-					PipelineSelected[visual.Index] = engine::render::InstallWorldPipeline(
-						RenderingProfiles, Renderer, visual.Index, selectedProfile
+				const engine::render::WorldFrame selected = engine::render::WorldFrameOf(store, worldProfile);
+				engine::render::WorldFrame &installed = PipelineRequested[visual.Index];
+				if (PipelineSelected.find(visual.Index) == PipelineSelected.end() || installed != selected) {
+					installed = selected;
+					PipelineSelected[visual.Index] = engine::render::InstallWorldFrame(
+						RenderingProfiles, Renderer, visual.Index, selected
 					);
 					VisualResourceRevision++;
 				}

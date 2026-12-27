@@ -1,0 +1,149 @@
+#include <engine/core/Assert.hpp>
+#include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/ecs/Store.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/presentation/WorldFrame.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Services.hpp>
+
+#include <algorithm>
+#include <format>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace engine::render {
+	namespace {
+		const core::Name &OptionsFrame() {
+			static const core::Name name("RaytraceOptions");
+			return name;
+		}
+
+		const char *SizeText(scene::RaytraceResolution size) {
+			switch (size) {
+			case scene::RaytraceResolution::Off:
+				return "off";
+			case scene::RaytraceResolution::Quarter:
+				return "quarter";
+			case scene::RaytraceResolution::Half:
+				return "half";
+			case scene::RaytraceResolution::Full:
+				break;
+			}
+			return "full";
+		}
+
+		const char *MethodText(scene::RaytraceUpscaler upscaler) {
+			switch (upscaler) {
+			case scene::RaytraceUpscaler::None:
+				return "none";
+			case scene::RaytraceUpscaler::Temporal:
+				return "temporal";
+			case scene::RaytraceUpscaler::FSR1:
+				return "fsr1";
+			case scene::RaytraceUpscaler::FSR2:
+				break;
+			}
+			return "fsr2";
+		}
+
+		// The settings one node of a frame gets.
+		struct NodeSettings {
+			// The frame's node, and the node inside it that takes them, if it is a composite.
+			core::Name Node, Inner;
+			std::vector<std::pair<core::Name, std::string>> Values;
+
+			void Set(const char *key, std::string value) {
+				Values.emplace_back(core::Name(key), std::move(value));
+			}
+			void Set(const char *key, auto number) {
+				Set(key, std::format("{}", number));
+			}
+			bool Holds(const graph::Edit &edit) const {
+				return edit.Kind == graph::EditKind::Set && edit.Name == Inner &&
+					   std::ranges::any_of(Values, [&](const auto &value) {
+						   return value.first == edit.Key;
+					   });
+			}
+		};
+	}
+
+	WorldFrame WorldFrameOf(const ecs::Store &store, core::Name setting) {
+		const core::Name authored = scene::RenderingProfileOf(store);
+		return {authored.IsValid() ? authored : setting, scene::RaytraceOptionsOf(store)};
+	}
+
+	graph::PipelineDocument RaytraceDocument(const scene::RaytraceOptions &asked) {
+		using scene::RaytraceResolution;
+		const scene::RaytraceOptions options = scene::ClampedRaytraceOptions(asked);
+		const bool paths = options.Mode == scene::RaytraceMode::PathTraced;
+		NodeSettings light{core::Name("lighting"), core::Name(paths ? "path-trace" : "ray-trace"), {}};
+		if (paths) {
+			light.Set("scale", SizeText(std::max(options.GlobalIllumination, RaytraceResolution::Quarter)));
+			light.Set("rays", options.IndirectRays);
+			// Counted there with the surface seen.
+			light.Set("bounces", options.Bounces + 1);
+		} else {
+			light.Set("shadows", SizeText(options.Shadows));
+			light.Set("shadow-rays", options.ShadowRays);
+			light.Set("indirect", SizeText(options.GlobalIllumination));
+			light.Set("indirect-kind", options.OcclusionOnly ? "occlusion" : "bounce");
+			light.Set("indirect-rays", options.IndirectRays);
+			light.Set("bounces", options.Bounces);
+			light.Set("bounce-steps", options.BounceSteps);
+			light.Set("occlusion-distance", options.OcclusionDistance);
+			light.Set("reflections", SizeText(options.Reflections));
+			light.Set("reflection-rays", options.ReflectionRays);
+			light.Set("reflection-roughness", options.ReflectionRoughness);
+		}
+		light.Set("refraction", SizeText(options.Refraction));
+		light.Set("refraction-rays", options.RefractionRays);
+		light.Set("sun-size", options.SunSize);
+		light.Set("distance", options.MaxDistance);
+		light.Set("rest-distance", options.RestDistance);
+		light.Set("far-detail", options.Detail);
+		light.Set("most-triangles", options.MaxTriangles);
+		light.Set("brightest-ray", options.BrightestRay);
+		light.Set("history", options.HistoryFrames);
+		light.Set("blur", options.DenoisePasses);
+
+		NodeSettings upscale{core::Name("upscale"), {}, {}};
+		upscale.Set("method", MethodText(options.Upscaler));
+		upscale.Set("scale", options.ResolutionScale);
+		upscale.Set("sharpness", options.Sharpness);
+
+		const graph::PipelineDocument *base =
+			graph::BuiltinFrame(core::Name(paths ? "Path Traced" : "Ray Traced Quality"));
+		ENGINE_ASSERT(base != nullptr);
+		graph::PipelineDocument document;
+		// The node whose lines go by. Its settings go right behind the line that adds it.
+		const NodeSettings *open = nullptr;
+		for (const graph::Edit &edit : base->Edits()) {
+			if (edit.Kind == graph::EditKind::AddNode)
+				open = edit.Name == light.Node ? &light : edit.Name == upscale.Node ? &upscale : nullptr;
+			if (open != nullptr && open->Holds(edit)) continue;
+			document.Record(edit);
+			if (open == nullptr || edit.Kind != graph::EditKind::AddNode) continue;
+			for (const auto &[key, value] : open->Values)
+				document.Record(
+					{.Kind = graph::EditKind::Set, .Name = open->Inner, .Key = key, .Value = value}
+				);
+		}
+		return document;
+	}
+
+	core::Name InstallWorldFrame(
+		const graph::PipelineSet &profiles, Renderer &renderer, uint64_t world, const WorldFrame &frame
+	) {
+		if (frame.Raytrace) {
+			ENGINE_PROFILE_CAT("raytrace options", core::ProfileCategory::Render);
+			graph::PipelineSet with = profiles;
+			with.Set(OptionsFrame(), RaytraceDocument(*frame.Raytrace));
+			const core::Name key = InstallWorldPipeline(with, renderer, world, OptionsFrame());
+			if (key == WorldPipelineKey(OptionsFrame(), world)) return key;
+			ENGINE_WARN("world {} cannot be drawn with its RaytraceOptions here", world);
+		}
+		return InstallWorldPipeline(profiles, renderer, world, frame.Profile);
+	}
+}

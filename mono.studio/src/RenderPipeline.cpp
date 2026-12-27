@@ -6,6 +6,7 @@
 #include <engine/graph/Schedule.hpp>
 #include <engine/render/capture/SceneTextures.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/ui/Metrics.hpp>
 #include <engine/ui/NodeGraphPainter.hpp>
 #include <engine/ui/Theme.hpp>
@@ -563,10 +564,14 @@ namespace studio {
 		}
 
 		engine::core::Name authored;
-		Universe->Enter(Active, [&authored](engine::ecs::Store &store) {
+		bool traced = false;
+		Universe->Enter(Active, [&](engine::ecs::Store &store) {
 			authored = engine::scene::RenderingProfileOf(store);
+			traced = engine::scene::RaytraceOptionsOf(store).has_value();
 		});
-		if (authored.IsValid())
+		if (traced)
+			ImGui::TextDisabled("RaytraceOptions under Lighting draws this world instead.");
+		else if (authored.IsValid())
 			ImGui::TextDisabled(
 				"Lighting.RenderingProfile draws this world with %s instead.",
 				std::string(authored.Text()).c_str()

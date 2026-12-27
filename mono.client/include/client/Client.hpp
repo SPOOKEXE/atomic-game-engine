@@ -52,6 +52,7 @@
 #include <engine/render/portal/PortalImageHost.hpp>
 #include <engine/render/presentation/PresentationSchedule.hpp>
 #include <engine/render/presentation/RenderCameras.hpp>
+#include <engine/render/presentation/WorldFrame.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/presentation/WorldView.hpp>
 #include <engine/render/resources/EditableImages.hpp>
@@ -1049,7 +1050,7 @@ namespace client {
 		// world's selected graph without compiling it again every frame.
 		struct InstalledWorldPipeline {
 			engine::world::WorldId World;
-			engine::core::Name Selection;
+			engine::render::WorldFrame Selection;
 			engine::core::Name Runtime;
 		};
 		std::vector<InstalledWorldPipeline> InstalledWorldPipelines;
