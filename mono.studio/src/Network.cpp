@@ -970,8 +970,9 @@ namespace studio {
 				return world.World.Index == entry.first;
 			});
 		});
-		const std::function<void(core::Name, core::Name)> request =
-			[this](core::Name asset, core::Name) { (void)RequestContentAsset(asset); };
+		const std::function<void(core::Name, core::Name)> request = [this](core::Name asset, core::Name) {
+			(void)RequestContentAsset(asset);
+		};
 		changed = LiveGraphs.Refresh(
 					  {.Worlds = *Universe,
 					   .Renderer = Renderer,

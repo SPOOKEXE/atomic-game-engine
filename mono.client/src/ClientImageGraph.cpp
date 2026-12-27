@@ -15,8 +15,9 @@ namespace client {
 				{world,
 				 owner,
 				 owner,
-				 references == content.GraphReferences.end() ? std::span<const core::Name>{}
-															 : std::span<const core::Name>(references->second)}
+				 references == content.GraphReferences.end()
+					 ? std::span<const core::Name>{}
+					 : std::span<const core::Name>(references->second)}
 			);
 		}
 		std::erase_if(content.GraphReferences, [&](const auto &entry) {
