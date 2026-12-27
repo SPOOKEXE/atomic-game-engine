@@ -96,6 +96,8 @@ namespace engine::render {
 	class FoliageDevice;
 	class InterfaceKit;
 	class TerrainDevice;
+	// `TerrainDevice::Settle`, for a renderer that may have none.
+	void SettleTerrain(TerrainDevice *terrain, bool submitted);
 	class ImpostorLibrary;
 	class PartImpostors;
 	struct ShaderModule;
@@ -3215,6 +3217,7 @@ namespace engine::render {
 
 		void CompleteResidentUploads(bool submitted) {
 			Meshes.Settle(submitted);
+			SettleTerrain(Terrain.get(), submitted);
 			if (!submitted) {
 				for (const PendingInstanceUpload &pending : PendingInstanceUploads) {
 					InstanceWorldFor(pending.Id, pending.Name).Instances.MarkAllDirty();

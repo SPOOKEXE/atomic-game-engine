@@ -4,6 +4,7 @@
 #include "../StageFixture.hpp"
 #include "../upscale/UpscaleFrame.hpp"
 #include "GroundWorld.hpp"
+#include "RendererTestHooks.hpp"
 
 #include <engine/assets/Texture.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -206,6 +207,79 @@ TEST_CASE(
 	world.Frame();
 	world.Frame();
 	CHECK(TerrainMotionSignature(*RendererAccess::State(world.Device.Render), 0.0) == 0);
+}
+
+TEST_CASE(
+	"ground that is looked at again from the same place is not listed again", "[render][terrain][gpu]"
+) {
+	GroundWorld world(320, 180);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 300.0f;
+	world.AddLayer("Grass", {.Colour = {0.1f, 0.35f, 0.05f}, .Index = 0});
+	const core::Vector3 eye{0.0f, 400.0f, 0.0f};
+	const core::CFrame ahead = core::CFrame::LookAt(eye, {900.0f, 0.0f, 300.0f});
+	const core::CFrame aside = core::CFrame::LookAt(eye, {-300.0f, 0.0f, 900.0f});
+	world.Seen.CameraFrame = ahead;
+	world.Settle();
+	const auto first = world.Take("terrain-list-first.bmp");
+	const TerrainCounts &counts = world.Drawn().Counts();
+	const auto drawn = counts.Drawn;
+	const auto triangles = counts.DrawnTriangles;
+	CHECK(drawn[size_t(TerrainEye::Camera)] > 0);
+	for (int frame = 0; frame < 3; ++frame) {
+		world.Frame();
+		CHECK(counts.Looked == 0);
+		CHECK(counts.ListBytes == 0);
+		CHECK(counts.Drawn == drawn);
+		CHECK(counts.DrawnTriangles == triangles);
+	}
+	CHECK(world.Take("terrain-list-still.bmp") == first);
+
+	// An eye that turns lists what it sees, and sends no place of a chunk again. One that
+	// goes sends those too.
+	world.Seen.CameraFrame = aside;
+	world.Frame();
+	CHECK(counts.Looked > 0);
+	CHECK(counts.Looked < counts.Chunks * 4);
+	const uint64_t turned = counts.ListBytes;
+	CHECK(turned > 0);
+	CHECK(world.Take("terrain-list-aside.bmp") != first);
+	world.Seen.CameraFrame.Position.X += 30.0f;
+	world.Frame();
+	CHECK(counts.ListBytes >= counts.Chunks * sizeof(glm::vec4));
+	world.Seen.CameraFrame = ahead;
+	world.Settle();
+	CHECK(world.Take("terrain-list-back.bmp") == first);
+
+	// What a frame carried that never went out is sent again.
+	world.Seen.CameraFrame = aside;
+	world.Frame();
+	world.Frame();
+	CHECK(counts.ListBytes == 0);
+	world.Seen.CameraFrame = ahead;
+	test_support::FrameBatchSubmitFailure.Arm();
+	CHECK_FALSE(world.Device.Render.Render({&world.Seen, 1}, world.Overlay, nullptr, false).Submitted);
+	test_support::FrameBatchSubmitFailure.Disarm();
+	world.Frame();
+	CHECK(counts.ListBytes > 0);
+	CHECK(world.Take("terrain-list-refused.bmp") == first);
+
+	// Ground that is dug is listed again.
+	REQUIRE(
+		scene::EditTerrain(
+			world.Store,
+			{.Kind = scene::TerrainEditKind::Subtract, .Centre = {300.0, 0.0, 100.0}, .Extent = {60, 60, 60}}
+		)
+	);
+	uint64_t sent = 0;
+	do {
+		world.Frame();
+		sent += counts.ListBytes;
+		std::this_thread::sleep_for(std::chrono::milliseconds(8));
+	} while (!counts.Settled);
+	CHECK(sent > 0);
+	CHECK(world.Take("terrain-list-dug.bmp") != first);
 }
 
 TEST_CASE("layers lie by slope, height, distance and paint, near by and far off", "[render][terrain][gpu]") {

@@ -17,6 +17,7 @@
 #include "SceneDepth.hpp"
 #include "TerrainChunks.hpp"
 #include "TerrainRivers.hpp"
+#include "TerrainSight.hpp"
 #include "nodes/DecalPack.hpp"
 
 #include <engine/render/terrain/TerrainView.hpp>
@@ -123,6 +124,8 @@ namespace engine::render {
 		// Draws every chunk in the shape of the level above, with about a quarter of its
 		// triangles. For a map whose texels are wider than what that moves.
 		bool Above = false;
+
+		bool operator==(const TerrainLook &) const = default;
 	};
 
 	struct TerrainFrame {
@@ -140,6 +143,10 @@ namespace engine::render {
 		uint32_t Triangles = 0;
 		std::array<uint32_t, size_t(TerrainEye::Count)> Drawn{};
 		std::array<uint32_t, size_t(TerrainEye::Count)> DrawnTriangles{};
+		// Boxes that were looked at to tell which chunks are drawn, and the bytes that say
+		// it to the device. None while the ground, the eye and the sun are as they were.
+		uint32_t Looked = 0;
+		uint64_t ListBytes = 0;
 		uint32_t ChunksWaiting = 0;
 		uint64_t Bytes = 0;
 		// Of the arrays its layers' maps are in, and the slices written this frame.
@@ -166,7 +173,7 @@ namespace engine::render {
 		);
 
 		bool Draws(TerrainEye eye) const {
-			return Shown != nullptr && Own.Counts[size_t(eye)] != 0;
+			return Shown != nullptr && Shown->List.Own.Counts[size_t(eye)] != 0;
 		}
 		// Tells what one of the sun's wide maps gets drawn from another, but for the map's
 		// matrix, or zero without any. Those maps draw a set of chunks the same wherever the
@@ -248,6 +255,10 @@ namespace engine::render {
 			return Ends.Outstanding();
 		}
 
+		// Says whether the frame prepared last was submitted. What one that was not should
+		// have carried is sent again.
+		void Settle(bool submitted);
+
 		void Forget(RendererAccess::Impl &state, uint64_t world, const core::Name &name);
 		void Release(RendererAccess::Impl &state);
 
@@ -268,12 +279,42 @@ namespace engine::render {
 			bool Take(uint32_t count, uint32_t &first);
 			void Give(uint32_t first, uint32_t count);
 		};
+		// The draws of some looks that share a buffer.
+		struct Calls {
+			Buffer Arguments;
+			std::vector<SDL_GPUIndexedIndirectDrawCommand> Rows;
+			std::vector<uint32_t> Firsts, Counts;
+			std::vector<glm::mat4> Views;
+			// Which looks draw the level above, see `TerrainLook::Above`.
+			std::vector<uint8_t> Above;
+		};
+
+		// What one view draws, as it was last sent. A still view sends nothing.
+		struct Listed {
+			// `TerrainChunks::ShownSerial`, or zero when it has to be sent again.
+			uint64_t Set = 0;
+			// Where the chunks are drawn from, in voxels, and the same in the view's metres.
+			std::array<double, 3> Anchor{};
+			glm::vec3 Eye{0.0f};
+			std::array<TerrainLook, size_t(TerrainEye::Count)> Looks;
+			std::array<uint32_t, size_t(TerrainEye::Count)> Triangles{};
+			// Of the chunks, see `TerrainChunkRow`.
+			Buffer Table;
+			Calls Own;
+			// Made for a set, whoever looks.
+			uint64_t SightSet = 0;
+			TerrainSight Sight;
+			uint32_t AllTriangles = 0;
+			// Whether the frame that carried it has not been submitted yet.
+			bool Carried = false;
+		};
 		struct Held {
 			uint64_t World = 0;
 			core::Name Name;
 			uint64_t Seen = 0;
 			TerrainChunks Chunks;
 			Arena Vertices, Indices;
+			Listed List;
 		};
 
 		// The maps of one world's layers, shared by every view of it.
@@ -285,16 +326,6 @@ namespace engine::render {
 			uint32_t Side = 0;
 			// What each slice was made of.
 			std::vector<uint64_t> Slices;
-		};
-
-		// The draws of some looks that share a buffer.
-		struct Calls {
-			Buffer Arguments;
-			std::vector<SDL_GPUIndexedIndirectDrawCommand> Rows;
-			std::vector<uint32_t> Firsts, Counts;
-			std::vector<glm::mat4> Views;
-			// Which looks draw the level above, see `TerrainLook::Above`.
-			std::vector<uint8_t> Above;
 		};
 
 		bool Load(RendererAccess::Impl &state);
@@ -322,7 +353,16 @@ namespace engine::render {
 		// the eye.
 		glm::mat4 FromEye(const glm::mat4 &viewProjection) const;
 		// Lists the chunks each look sees.
-		void List(std::span<const TerrainLook> looks, Calls &calls);
+		void ListChunks(std::span<const TerrainLook> looks, Calls &calls);
+		// Tells the device what the view draws, unless it knows. `false` when it was refused.
+		bool SendList(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			Held &held,
+			const TerrainFrame &frame,
+			const std::array<double, 3> &anchor,
+			float voxel
+		);
 		bool Send(
 			SDL_GPUDevice *device,
 			SDL_GPUCommandBuffer *command,
@@ -368,16 +408,16 @@ namespace engine::render {
 		Held *Shown = nullptr;
 		// Which set of chunks it shows, and from where in the world.
 		uint64_t ShownContent = 0;
-		// Of its chunks, see `TerrainChunkRow`, and their boxes in metres from `Eye`.
 		std::vector<glm::vec4> ChunkRows;
-		std::vector<std::array<glm::vec3, 2>> ChunkBoxes;
-		Buffer ChunkTable;
-		// Where the chunks are drawn from, see `TerrainAnchorOf`, in the view's own metres.
+		std::vector<uint32_t> Seen;
+		// Where the chunks are drawn from, see `TerrainAnchorOf`, in the view's own metres
+		// and in metres from the world's zero.
 		glm::vec3 Eye{0.0f};
+		std::array<double, 3> Zero{};
 		glm::vec4 Morph{0.0f};
 		TerrainRulesUniforms Rules;
 		TerrainColoursUniforms Colours;
-		Calls Own, Inner;
+		Calls Inner;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;
 		// What chunks go up through, while they arrive.
