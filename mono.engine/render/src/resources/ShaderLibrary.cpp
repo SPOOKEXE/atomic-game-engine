@@ -450,24 +450,30 @@ namespace engine::render {
 			});
 		}
 		for (const core::Name &name : State->Demanded) {
-			const scene::ShaderText text = scene::ShaderTextOf(store, name);
 			const auto found = State->Modules.find(ModuleKey(name, owner));
 			const bool held = found != State->Modules.end();
+			const auto cooked = State->Cooked.find(ModuleKey(name, owner));
 
+			// Asked without the text, which is copied only for a shader that has to
+			// be looked at. Failed overrides also record the attempt, so a retained
+			// built-in does not trigger another compile until the selected source
+			// changes.
+			if (held && found->second.Authored) {
+				const scene::ShaderText head = scene::ShaderHeadOf(store, name);
+				if (head.Found && !(head.Stock && cooked != State->Cooked.end()) &&
+					found->second.StoreIdentity == head.StoreIdentity &&
+					found->second.AttemptSource == head.Source &&
+					found->second.AttemptRevision == head.Revision &&
+					found->second.AttemptModuleStamp == moduleStamp)
+					continue;
+			}
+
+			const scene::ShaderText text = scene::ShaderTextOf(store, name);
 			// A shader already held draws on while its replacement compiles, so only
 			// one never built waits.
 			if (text.Found && !held && State->AwaitsBake(text, ModuleKey(name, owner), owner)) continue;
 
-			const auto cooked = State->Cooked.find(ModuleKey(name, owner));
 			if (text.Found && !(text.Stock && cooked != State->Cooked.end())) {
-				// Failed overrides also record the attempt, so a retained built-in
-				// does not trigger another compile until the selected source changes.
-				if (held && found->second.Authored && found->second.StoreIdentity == text.StoreIdentity &&
-					found->second.AttemptSource == text.Source &&
-					found->second.AttemptRevision == text.Revision &&
-					found->second.AttemptModuleStamp == moduleStamp) {
-					continue;
-				}
 				// The text compiled is the script with its modules in it, so editing a
 				// module recompiles the scripts that include it and no others.
 				ShaderAssembly assembled = AssembleShader(name.Text(), text.Code, modules);

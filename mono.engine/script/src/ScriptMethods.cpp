@@ -781,9 +781,19 @@ namespace engine::script {
 				call.Raise("SetTileTextures could not write the slot");
 		}
 
+		using LayoutHeld = std::shared_ptr<const scene::MaterialLayout>;
+
+		// What the shader of that name declares. Raises when the world has none.
+		LayoutHeld LayoutNamed(ScriptCall &call, const Name &shader) {
+			LayoutHeld layout = scene::ShaderLayoutOf(call.World(), shader);
+			if (layout == nullptr)
+				call.Raise(("no ShaderScript named '" + std::string(shader.Text()) + "'").c_str());
+			return layout;
+		}
+
 		// The part a material method is about, and the layout of the shader its
 		// `Material` and layers give it.
-		std::pair<ecs::Entity, scene::MaterialLayout> MaterialSubject(ScriptCall &call) {
+		std::pair<ecs::Entity, LayoutHeld> MaterialSubject(ScriptCall &call) {
 			ecs::Store &world = call.World();
 			const ecs::Entity part = call.Subject();
 			if (world.Get<scene::SurfaceAppearance>(part) == nullptr)
@@ -794,22 +804,17 @@ namespace engine::script {
 			const Name effective = world.Get<scene::SurfaceAppearance>(part)->Shader;
 			const bool layered = effective.Text().starts_with("layers/");
 			if (!shader.IsValid() && !layered) call.Raise("the part has no Material with a Shader");
-			scene::MaterialLayout layout;
-			if (shader.IsValid()) {
-				const scene::ShaderText text = scene::ShaderTextOf(world, shader);
-				if (!text.Found)
-					call.Raise(("no ShaderScript named '" + std::string(shader.Text()) + "'").c_str());
-				layout = scene::ParseMaterialLayout(text.Code);
+			LayoutHeld own = shader.IsValid() ? LayoutNamed(call, shader) : nullptr;
+			if (!layered) return {part, std::move(own)};
+			const LayoutHeld stack = scene::ShaderLayoutOf(world, effective);
+			scene::MaterialLayout both = own != nullptr ? *own : scene::MaterialLayout{};
+			if (stack != nullptr) {
+				for (const auto &parameter : stack->Parameters)
+					if (both.Find(parameter.Name) == nullptr) both.Parameters.push_back(parameter);
+				for (size_t slot = both.Textures.size(); slot < stack->Textures.size(); ++slot)
+					both.Textures.push_back(stack->Textures[slot]);
 			}
-			if (layered) {
-				const scene::MaterialLayout stack =
-					scene::ParseMaterialLayout(scene::ShaderTextOf(world, effective).Code);
-				for (const auto &parameter : stack.Parameters)
-					if (layout.Find(parameter.Name) == nullptr) layout.Parameters.push_back(parameter);
-				for (size_t slot = layout.Textures.size(); slot < stack.Textures.size(); ++slot)
-					layout.Textures.push_back(stack.Textures[slot]);
-			}
-			return {part, std::move(layout)};
+			return {part, std::make_shared<const scene::MaterialLayout>(std::move(both))};
 		}
 
 		// Writes one property of `part` the way a script's own assignment would.
@@ -872,78 +877,83 @@ namespace engine::script {
 			return count;
 		}
 
-		// `SetMaterialParameter` on a RenderPass.
-		void SetPassParameter(ScriptCall &call, const std::string &name, const scene::RenderPass &pass) {
-			const scene::ShaderText text = scene::ShaderTextOf(call.World(), pass.Shader);
-			if (!text.Found) call.Raise("the pass names no ShaderScript");
-			const scene::MaterialLayout layout = scene::ParseMaterialLayout(text.Code);
-			const scene::MaterialParameter *parameter = layout.Find(name);
-			if (parameter == nullptr) call.Raise(("the shader declares no parameter '" + name + "'").c_str());
-			std::array<float, 4> values{};
-			const size_t count = ReadMaterialValue(call, *parameter, values);
-			scene::SurfaceAppearance held;
-			std::copy(
-				std::begin(pass.Parameters), std::end(pass.Parameters), std::begin(held.MaterialParameters)
-			);
-			held.MaterialParameterMask = pass.ParameterMask;
-			scene::SetMaterialParameter(held, *parameter, values.data(), count);
-			const std::string encoded = scene::FormatMaterialParameters(held);
-			WriteMaterialProperty(call, call.Subject(), "Parameters", &encoded, sizeof(encoded));
-		}
-
 		// The layout of the shader the `Material` a method is called on draws with.
-		scene::MaterialLayout MaterialOwnLayout(ScriptCall &call) {
+		LayoutHeld MaterialOwnLayout(ScriptCall &call) {
 			const Name shader = scene::MaterialShaderOf(call.World(), call.Subject());
 			if (!shader.IsValid()) call.Raise("the Material has no Shader");
-			const scene::ShaderText text = scene::ShaderTextOf(call.World(), shader);
-			if (!text.Found)
-				call.Raise(("no ShaderScript named '" + std::string(shader.Text()) + "'").c_str());
-			return scene::ParseMaterialLayout(text.Code);
+			return LayoutNamed(call, shader);
 		}
 
-		// `SetMaterialParameter` on a Material: its own value, under the part's.
-		void SetMaterialRefParameter(
-			ScriptCall &call, const std::string &name, const scene::MaterialRef &material
+		// Puts the call's value into `values` and writes them all as `property` of
+		// `target`. Values that stand already are left alone, since telling a shader
+		// what it knows is most of what a script does each tick.
+		void WriteMaterialParameter(
+			ScriptCall &call,
+			ecs::Entity target,
+			std::string_view property,
+			const scene::MaterialLayout &layout,
+			const std::string &name,
+			std::span<const float, scene::MAX_MATERIAL_FLOATS> values,
+			uint16_t mask
 		) {
-			const scene::MaterialLayout layout = MaterialOwnLayout(call);
 			const scene::MaterialParameter *parameter = layout.Find(name);
 			if (parameter == nullptr) call.Raise(("the shader declares no parameter '" + name + "'").c_str());
-			std::array<float, 4> values{};
-			const size_t count = ReadMaterialValue(call, *parameter, values);
+			std::array<float, 4> value{};
+			const size_t count = ReadMaterialValue(call, *parameter, value);
 			scene::SurfaceAppearance held;
-			std::copy(
-				std::begin(material.Parameters),
-				std::end(material.Parameters),
-				std::begin(held.MaterialParameters)
-			);
-			held.MaterialParameterMask = material.ParameterMask;
-			scene::SetMaterialParameter(held, *parameter, values.data(), count);
+			std::ranges::copy(values, std::begin(held.MaterialParameters));
+			held.MaterialParameterMask = mask;
+			scene::SetMaterialParameter(held, *parameter, value.data(), count);
+			if (held.MaterialParameterMask == mask && std::ranges::equal(values, held.MaterialParameters))
+				return;
 			const std::string encoded = scene::FormatMaterialParameters(held);
-			WriteMaterialProperty(call, call.Subject(), "Parameters", &encoded, sizeof(encoded));
+			WriteMaterialProperty(call, target, property, &encoded, sizeof(encoded));
 		}
 
 		// `part:SetMaterialParameter(name, value)`: one value its shader declared with
 		// `#pragma parameter`. Nil goes back to the shader's default. On a
-		// `Material` it sets the material's value, which the part's own overrides.
+		// `Material` it sets the material's value, which the part's own overrides, and
+		// on a `RenderPass` the pass's.
 		void SetMaterialParameter(ScriptCall &call) {
 			const std::string name = call.AsString(0);
 			if (const auto *pass = call.World().Get<scene::RenderPass>(call.Subject())) {
-				SetPassParameter(call, name, *pass);
+				const LayoutHeld layout = scene::ShaderLayoutOf(call.World(), pass->Shader);
+				if (layout == nullptr) call.Raise("the pass names no ShaderScript");
+				WriteMaterialParameter(
+					call,
+					call.Subject(),
+					"Parameters",
+					*layout,
+					name,
+					std::span(pass->Parameters),
+					pass->ParameterMask
+				);
 				return;
 			}
 			if (const auto *material = call.World().Get<scene::MaterialRef>(call.Subject())) {
-				SetMaterialRefParameter(call, name, *material);
+				const LayoutHeld layout = MaterialOwnLayout(call);
+				WriteMaterialParameter(
+					call,
+					call.Subject(),
+					"Parameters",
+					*layout,
+					name,
+					std::span(material->Parameters),
+					material->ParameterMask
+				);
 				return;
 			}
 			const auto [part, layout] = MaterialSubject(call);
-			const scene::MaterialParameter *parameter = layout.Find(name);
-			if (parameter == nullptr) call.Raise(("the shader declares no parameter '" + name + "'").c_str());
-			std::array<float, 4> values{};
-			const size_t count = ReadMaterialValue(call, *parameter, values);
-			scene::SurfaceAppearance appearance = *call.World().Get<scene::SurfaceAppearance>(part);
-			scene::SetMaterialParameter(appearance, *parameter, values.data(), count);
-			const std::string encoded = scene::FormatMaterialParameters(appearance);
-			WriteMaterialProperty(call, part, "MaterialParameters", &encoded, sizeof(encoded));
+			const auto *appearance = call.World().Get<scene::SurfaceAppearance>(part);
+			WriteMaterialParameter(
+				call,
+				part,
+				"MaterialParameters",
+				*layout,
+				name,
+				std::span(appearance->MaterialParameters),
+				appearance->MaterialParameterMask
+			);
 		}
 
 		// `part:SetMaterialTexture(name, content)`: a texture its shader declared with
@@ -957,7 +967,7 @@ namespace engine::script {
 			const auto [part, layout] = material != nullptr
 											? std::pair(call.Subject(), MaterialOwnLayout(call))
 											: MaterialSubject(call);
-			const int slot = layout.FindTexture(name);
+			const int slot = layout->FindTexture(name);
 			if (slot < 0) call.Raise(("the shader declares no texture '" + name + "'").c_str());
 			Name content;
 			if (!call.IsNil(1)) {
@@ -965,8 +975,9 @@ namespace engine::script {
 				CodecStatus why{};
 				if (!call.ReadValue(1, value, why))
 					call.Raise("SetMaterialTexture takes a content id or tiles");
-				const uint32_t layers =
-					static_cast<size_t>(slot) < layout.TextureLayers.size() ? layout.TextureLayers[slot] : 0;
+				const uint32_t layers = static_cast<size_t>(slot) < layout->TextureLayers.size()
+											? layout->TextureLayers[slot]
+											: 0;
 				if (layers > 0) {
 					// An array takes its layers in order: one id or a list of them.
 					std::vector<Name> named;

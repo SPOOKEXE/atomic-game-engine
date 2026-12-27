@@ -6511,5 +6511,18 @@ TEST_CASE("a part sets shader values through the shared Material it is pointed a
 
 		part.MaterialInstance = nil
 		part:SetMaterialParameter("other", 3)
+
+		-- Told again what it holds, a part stays as it is. A value of the wrong size is refused all the same.
+		local held = part.MaterialParameters
+		part:SetMaterialParameter("other", 3)
+		assert(part.MaterialParameters == held)
+		assert(not pcall(function() part:SetMaterialParameter("other", Vector3.zero) end), "one number, not three")
+		-- An edited shader is read again: the value moves to its new place.
+		workspace.child.Source = "#pragma parameter vec4 first = 0, 0, 0, 0\n#pragma parameter float other = 1\n"
+			.. "void Surface(SurfaceInput i, inout SurfaceOutput o) {}\n"
+		part:SetMaterialParameter("other", 5)
+		assert(part.MaterialParameters:find("4=5"), "part holds " .. part.MaterialParameters)
+		part:SetMaterialParameter("other", nil)
+		assert(not part.MaterialParameters:find("4="), "part holds " .. part.MaterialParameters)
 	)");
 }

@@ -13,10 +13,12 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/content/Shaders.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/scriptluau/Runtime.hpp>
 #include <engine/testing/Bench.hpp>
 
+#include <stdexcept>
 #include <string_view>
 
 TEST_SUITE_ID("engine.scriptluau.bench.bindings")
@@ -348,5 +350,41 @@ BENCH("C++ to Luau · 50000 lookups by name", 20) {
 				? 1
 				: 0
 		);
+	}
+}
+
+// A drive that tells its paint something every tick: parts with a shader of a
+// usual length, in a world that holds the shaders of a whole demo.
+BENCH("C++ to Luau · 10000 SetMaterialParameter calls, 48 shaders", 20) {
+	Prepare();
+	(void)engine::scene::ShaderScriptClass();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.material");
+		const auto runtime = MakeLuauRuntime(store);
+		const bool finished = runtime->Run(R"(
+			local lines = {'#pragma parameter float wetness = 0', '#pragma parameter vec3 tint = 1, 1, 1'}
+			for line = 1, 200 do
+				table.insert(lines, '\tcolour += texture(noise, uv * ' .. line .. '.0).rgb * 0.01;')
+			end
+			local text = table.concat(lines, '\n')
+			for index = 1, 48 do
+				local shader = Instance.new('ShaderScript')
+				shader.Name = 'Paint' .. index
+				shader.Source = text
+				shader.Parent = game:GetService('Lighting')
+			end
+			local part = Instance.new('MeshPart')
+			local material = Instance.new('Material')
+			material.Shader = 'Paint31'
+			material.Parent = part
+			part.Parent = workspace
+			for index = 1, 10000 do
+				part:SetMaterialParameter('wetness', index / 10000)
+			end
+		)");
+		// A script that stops early would read as a fast call.
+		if (!finished) {
+			throw std::runtime_error(runtime->LastError());
+		}
 	}
 }

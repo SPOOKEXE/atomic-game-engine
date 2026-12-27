@@ -924,18 +924,6 @@ float EngineGraphNoise(vec3 p) {
 		return result;
 	}
 
-	ecs::Entity MaterialGraphNamed(ecs::Store &store, const core::Name &name) {
-		ecs::Entity found = ecs::NULL_ENTITY;
-		if (!name.IsValid()) return found;
-		const ecs::ClassId graphClass = MaterialGraphClass();
-		store.Each<const ShaderSource>([&](ecs::Entity entity, const ShaderSource &) {
-			if (store.IsA(entity, graphClass) && store.InstanceNameOf(entity) == name &&
-				(found == ecs::NULL_ENTITY || entity.Id < found.Id))
-				found = entity;
-		});
-		return found;
-	}
-
 	const CompiledGraphs::Entry *CompiledGraphOf(ecs::Store &store, ecs::Entity graph) {
 		const ShaderSource *held =
 			graph != ecs::NULL_ENTITY && store.Alive(graph) && store.IsA(graph, MaterialGraphClass())

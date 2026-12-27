@@ -52,6 +52,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -63,6 +64,7 @@ namespace engine::ecs {
 }
 
 namespace engine::scene {
+	struct MaterialLayout;
 
 	// The `.ashader` a graph's shaders were baked into, on a `MaterialGraph` that
 	// was baked. A machine with the asset installs its words instead of compiling;
@@ -197,6 +199,23 @@ namespace engine::scene {
 	// @param name  The script's instance name.
 	// @return The text, with `Found` false when this world holds no such script.
 	ShaderText ShaderTextOf(ecs::Store &store, const core::Name &name);
+
+	// The same without the text: `Code` is left empty. Says for nothing but a
+	// lookup whether a text somebody holds is still the one the world has.
+	//
+	// @param store The world.
+	// @param name  The script's instance name.
+	// @return What `ShaderTextOf` returns, without `Code`.
+	// @since v0.28
+	ShaderText ShaderHeadOf(ecs::Store &store, const core::Name &name);
+
+	// What that shader's text declares, read once for each revision of it.
+	//
+	// @param store The world.
+	// @param name  The script's instance name.
+	// @return The layout, or null when this world holds no such script.
+	// @since v0.28
+	std::shared_ptr<const MaterialLayout> ShaderLayoutOf(ecs::Store &store, const core::Name &name);
 
 	// The GLSL a world holds on a `LensShader` under a name, and its revision.
 	//
