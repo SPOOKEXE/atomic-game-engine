@@ -3586,6 +3586,7 @@ namespace studio {
 		// local parts draw meshes and images from the displayed client world. Upload
 		// that store under its own residency name, which is where they are looked up.
 		if (shown.IsValid() && shown != visual && IsReplicaWorld(shown)) {
+			ENGINE_PROFILE_CAT("client editable upload", engine::core::ProfileCategory::Assets);
 			Universe->Enter(shown, [&](Store &store) {
 				const engine::core::Name owner = Universe->NameOf(shown);
 				if (ClientSettings.EnableEditableMeshes)
