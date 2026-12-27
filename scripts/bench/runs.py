@@ -267,6 +267,10 @@ class Programs:
 		raise Failed("the server did not listen within 60 seconds")
 
 
+def measured(entry: Entry) -> int:
+	return entry.seconds or MEASURED
+
+
 def common(entry: Entry, assets: Path) -> list[str]:
 	command = ["--game" if not entry.scene.startswith("scripts/") else "--script", str(assets / entry.scene)]
 	for name, value in entry.flags.items():
@@ -279,7 +283,7 @@ def client_command(entry: Entry, build: Path, folder: Path) -> list[str]:
 	command = [
 		str(build / "client/client"), "--headless", "--entities", "0", "--frames", "1000000000", "--uncapped",
 		"--max-fps", str(RATE), "--width", str(WIDTH), "--height", str(HEIGHT),
-		"--profile-seconds", str(MEASURED), "--benchmark-warmup", str(WARMUP),
+		"--profile-seconds", str(measured(entry)), "--benchmark-warmup", str(WARMUP),
 		"--benchmark-report", str(folder / "client.json"), "--frame-timings", str(folder / "timings.csv"),
 		"--profile-snapshot", str(folder / "frame.txt"), *common(entry, assets),
 	]
@@ -292,7 +296,7 @@ def server_command(entry: Entry, build: Path, folder: Path) -> list[str]:
 	command = common(entry, build / "assets/examples")
 	command[0] = "--game"
 	return [
-		str(build / "server/server"), "--benchmark-seconds", str(MEASURED), "--benchmark-warmup", str(WARMUP),
+		str(build / "server/server"), "--benchmark-seconds", str(measured(entry)), "--benchmark-warmup", str(WARMUP),
 		"--benchmark-report", str(folder / "server.json"), *command,
 	]
 
@@ -302,7 +306,7 @@ def run(entry: Entry, build: Path, folder: Path) -> dict[str, object]:
 	folder.mkdir(parents=True, exist_ok=True)
 	for old in folder.iterdir():
 		old.unlink()
-	limit = WARMUP + MEASURED + PATIENCE
+	limit = WARMUP + measured(entry) + PATIENCE
 	values: dict[str, float] = {}
 	notes: dict[str, object] = {}
 	with Watch() as watch, Programs(folder, entry, watch) as programs:
@@ -337,7 +341,7 @@ def run(entry: Entry, build: Path, folder: Path) -> dict[str, object]:
 		ended = time.monotonic()
 		if entry.kind == "link":
 			resident["server"] = programs.end("server", 60)
-		machine = watch.measured(ended - MEASURED, ended)
+		machine = watch.measured(ended - measured(entry), ended)
 
 	if "client" in resident:
 		report = read_report(folder / "client.json", "client")

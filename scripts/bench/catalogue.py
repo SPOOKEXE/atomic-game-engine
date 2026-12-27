@@ -23,7 +23,7 @@ KINDS = ("demo", "server", "link", "suite")
 # What an entry may say, and of which type.
 KEYS = {
 	"id": str, "kind": str, "scene": str, "base": str, "covers": str, "pipeline": str,
-	"tags": list, "args": list, "was": list, "flags": dict, "env": dict,
+	"tags": list, "args": list, "was": list, "flags": dict, "env": dict, "seconds": int,
 }
 # Parts of another demo's world. They do nothing on their own.
 PARTS = {"ArenaPad", "PlaygroundPad"}
@@ -43,6 +43,8 @@ class Entry:
 	source: str = ""
 	covers: str = ""
 	pipeline: str = ""
+	# How long it is measured. Zero takes the usual minute.
+	seconds: int = 0
 	tags: list[str] = field(default_factory=list)
 	args: list[str] = field(default_factory=list)
 	was: list[str] = field(default_factory=list)
@@ -143,10 +145,13 @@ def load(root: Path = ROOT, entries: Path = ENTRIES) -> tuple[dict[str, Entry], 
 			return None
 		entry = Entry(name, row.get("kind", base.kind if base else name.split(".")[0]))
 		if base is not None:
-			entry.scene, entry.source, entry.pipeline = base.scene, base.source, base.pipeline
+			entry.scene, entry.source, entry.pipeline, entry.seconds = base.scene, base.source, base.pipeline, base.seconds
 			entry.args, entry.flags, entry.env = list(base.args), dict(base.flags), dict(base.env)
 		entry.scene = row.get("scene", entry.scene)
 		entry.pipeline = row.get("pipeline", entry.pipeline)
+		entry.seconds = row.get("seconds", entry.seconds)
+		if "seconds" in row and not 10 <= entry.seconds <= 60:
+			wrong.append(f"{name}: 'seconds' is from 10 to 60")
 		entry.args += row.get("args", [])
 		entry.flags |= {key: str(value) for key, value in row.get("flags", {}).items()}
 		entry.env |= {key: str(value) for key, value in row.get("env", {}).items()}

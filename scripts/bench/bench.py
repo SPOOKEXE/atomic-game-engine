@@ -9,8 +9,8 @@
     just bench --page                       the whole history as one HTML file
     just bench --keep NAME                  keeps this build for later comparisons
 
-Every run of a program is one measured minute after ten seconds that are left
-out, with no window, at 2560x1440 and at most 240 frames a second. It is a
+Every run of a program is one measured minute, 30 seconds for the big worlds,
+after ten seconds that are left out, with no window, at 2560x1440 and at most 240 frames a second. It is a
 report about this machine and fails nothing: `--strict` returns 1 for a changed
 count. The times of a run are void when another program used the card or the
 processors meanwhile, and only its counts hold. It is tried once more when that
@@ -69,7 +69,7 @@ def settings_of(entry: Entry) -> str:
 	if entry.kind == "suite":
 		return f"{runs.SAMPLES_BEFORE}+{runs.SAMPLES} samples {entry.settings()}".strip()
 	size = "" if entry.kind == "server" else f"{runs.WIDTH}x{runs.HEIGHT} cap {runs.RATE} "
-	return f"{size}{runs.WARMUP}+{runs.MEASURED} s {entry.settings()}".strip()
+	return f"{size}{runs.WARMUP}+{runs.measured(entry)} s {entry.settings()}".strip()
 
 
 class Session:
@@ -373,7 +373,7 @@ def main(arguments: list[str]) -> int:
 			print(f"measuring {build.said()}")
 		if not chosen:
 			return 0
-		seconds = len(programs) * (runs.WARMUP + runs.MEASURED + 5) * (2 * args.pairs if args.against else 1)
+		seconds = sum(runs.WARMUP + runs.measured(entry) + 5 for entry in programs) * (2 * args.pairs if args.against else 1)
 		print(f"{len(chosen)} entries" + (f", about {max(1, round(seconds / 60))} minutes" if programs else ""), flush=True)
 		if args.against:
 			return compare_builds(session, chosen, builds.find(BUILDS, args.against, build), build, args)

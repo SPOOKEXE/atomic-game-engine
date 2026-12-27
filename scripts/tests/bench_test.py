@@ -140,7 +140,8 @@ class Catalogue(Tree):
 		(self.assets / "scripts/cloth.luau").unlink()
 		for text, said in (
 			('[[entry]]\nid = "Demo.X"', "is no id"),
-			('[[entry]]\nid = "demo.cloth"\nseconds = 5', "unknown key 'seconds'"),
+			('[[entry]]\nid = "demo.cloth"\nminutes = 5', "unknown key 'minutes'"),
+			('[[entry]]\nid = "demo.cloth"\nseconds = 5', "'seconds' is from 10 to 60"),
 			('[[entry]]\nid = "demo.cloth"\ntags = "core"', "'tags' must be a list"),
 			('[[entry]]\nid = "demo.a"\nbase = "demo.b"\n[[entry]]\nid = "demo.b"\nbase = "demo.a"', "leads back to itself"),
 			('[[entry]]\nid = "demo.a"\nbase = "demo.none"', "no 'demo.none' to be its base"),
@@ -173,7 +174,7 @@ class Catalogue(Tree):
 		known, skipped = catalogue.load()
 		core = catalogue.choose(known, skipped, ["@core"])
 		# The set has to end within 25 minutes.
-		self.assertLessEqual(len(core) * (runs.WARMUP + runs.MEASURED + 5), 25 * 60)
+		self.assertLessEqual(sum(runs.WARMUP + runs.measured(entry) + 5 for entry in core), 25 * 60)
 		self.assertEqual({entry.kind for entry in core}, {"demo", "server", "link"})
 
 

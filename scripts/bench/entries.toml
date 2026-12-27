@@ -11,88 +11,90 @@
 #   scene     below mono.engine/examples/assets, for a server or a link
 #   flags     settings by name, as `--flag NAME=VALUE` takes them
 #   args, env more of the command line and the environment
+#   seconds   measured, 60 when it is not said
 #   pipeline  below mono.engine/examples/assets. A demo's header names its own
 #   was       ids it had before, so that it keeps its history
 #
 # To set a second implementation beside the first, give it a base and the
 # setting that chooses it. `just bench --check` reads this file.
 
-# The core set: each one leans on another part of the engine.
-
-[[entry]]
-id = "demo.empty"
-tags = ["core"]
-covers = "What the engine costs with nothing in it"
-
-[[entry]]
-id = "demo.terrain"
-tags = ["core", "ground"]
-covers = "Ground that arrives while the camera looks"
+# The core set. The big worlds say how fast the engine is: they use most of it at once.
 
 [[entry]]
 id = "demo.island"
-tags = ["core", "ground", "water"]
-covers = "A far world with ground, plants and a sea"
+seconds = 30
+tags = ["core", "big", "ground", "plants", "water"]
+covers = "A far world with ground, plants, rivers and a sea"
 
 [[entry]]
-id = "demo.mixedforest"
-tags = ["core", "plants"]
-covers = "Many plants near and far"
+id = "demo.oasis"
+seconds = 30
+tags = ["core", "big", "ground", "water"]
+covers = "Shores of every kind in an open ocean"
 
 [[entry]]
-id = "demo.water"
-tags = ["core", "water"]
-covers = "A water step that is shown on the card"
+id = "demo.rally"
+seconds = 30
+tags = ["core", "big", "bodies", "plants"]
+covers = "A car on a long road through a wood"
 
 [[entry]]
-id = "demo.particles"
-tags = ["core", "effects"]
-covers = "Particles and transparency"
+id = "demo.icethrone"
+seconds = 30
+tags = ["core", "big", "light"]
+covers = "A palace of ice with its people and its sound"
 
 [[entry]]
-id = "demo.lightingstress"
-tags = ["core", "light"]
-covers = "Many lamps with shadows"
+id = "demo.space-demo"
+seconds = 30
+tags = ["core", "big", "light", "effects"]
+covers = "A film of far apart sets with hard cuts"
 
 [[entry]]
-id = "demo.wormholehub"
-tags = ["core", "worlds"]
-covers = "Several worlds seen through doors"
+id = "demo.tuft"
+seconds = 30
+tags = ["core", "big", "plants", "bodies", "water"]
+covers = "A film of a furry creature through six landscapes"
+
+# Cloth, and what is made to be too much for a frame.
 
 [[entry]]
-id = "demo.mirrors-4-worlds"
-tags = ["core", "worlds"]
-covers = "Many views of many worlds"
-
-[[entry]]
-id = "demo.raytracedcourtyard"
-tags = ["core", "light"]
-covers = "Ray traced light"
-
-[[entry]]
-id = "demo.imagecomposer"
-tags = ["core", "compute"]
-covers = "Image graphs evaluated on the card"
+id = "demo.cloth"
+seconds = 30
+tags = ["core", "big", "cloth"]
+covers = "Cloth, strands and garments"
 
 [[entry]]
 id = "demo.clothbench"
-tags = ["core", "bodies"]
-covers = "Cloth and its deformed meshes"
+seconds = 30
+tags = ["core", "big", "cloth"]
+covers = "Every cloth behaviour, a station each"
 
 [[entry]]
-id = "demo.crowdstress"
-tags = ["core", "bodies", "stress"]
-covers = "Many animated characters"
+id = "demo.stressphysics"
+seconds = 30
+tags = ["core", "big", "bodies", "stress"]
+covers = "A hundred thousand blocks that fall and slide"
 
 [[entry]]
-id = "demo.stressscripts"
-tags = ["core", "scripts", "stress"]
-covers = "The script machine and its bindings"
+id = "demo.stressparticles"
+seconds = 30
+tags = ["core", "big", "effects", "stress"]
+covers = "More particles than a game shows"
 
 [[entry]]
-id = "demo.interface"
-tags = ["core", "interface"]
-covers = "Text and layout"
+id = "demo.stressmirrors"
+seconds = 30
+tags = ["core", "big", "worlds", "stress"]
+covers = "A ball of mirrors over a disco floor"
+
+[[entry]]
+id = "demo.raytracedcourtyard"
+seconds = 30
+tags = ["core", "big", "light"]
+covers = "Ray traced light"
+
+# What the big worlds do not show: no renderer, and a server with a client.
 
 [[entry]]
 id = "server.stressphysics"
@@ -111,6 +113,67 @@ id = "link.streamedtown"
 scene = "scripts/StreamedTown.luau"
 tags = ["core", "net"]
 covers = "Cells of a town sent to a client"
+
+# Demos of one feature each, for a change to that feature.
+
+[[entry]]
+id = "demo.empty"
+covers = "What the engine costs with nothing in it"
+
+[[entry]]
+id = "demo.terrain"
+tags = ["ground"]
+covers = "Ground that arrives while the camera looks"
+
+[[entry]]
+id = "demo.mixedforest"
+tags = ["plants"]
+covers = "Many plants near and far"
+
+[[entry]]
+id = "demo.water"
+tags = ["water"]
+covers = "A water step that is shown on the card"
+
+[[entry]]
+id = "demo.particles"
+tags = ["effects"]
+covers = "Particles and transparency"
+
+[[entry]]
+id = "demo.lightingstress"
+tags = ["light"]
+covers = "Many lamps with shadows"
+
+[[entry]]
+id = "demo.wormholehub"
+tags = ["worlds"]
+covers = "Several worlds seen through doors"
+
+[[entry]]
+id = "demo.mirrors-4-worlds"
+tags = ["worlds"]
+covers = "Many views of many worlds"
+
+[[entry]]
+id = "demo.imagecomposer"
+tags = ["compute"]
+covers = "Image graphs evaluated on the card"
+
+[[entry]]
+id = "demo.crowdstress"
+tags = ["bodies", "stress"]
+covers = "Many animated characters"
+
+[[entry]]
+id = "demo.stressscripts"
+tags = ["scripts", "stress"]
+covers = "The script machine and its bindings"
+
+[[entry]]
+id = "demo.interface"
+tags = ["interface"]
+covers = "Text and layout"
 
 # Variants that set two implementations side by side.
 
@@ -136,18 +199,6 @@ tags = ["views"]
 covers = "One frame of eight cameras on eight worlds"
 
 # Demos made to be too much for a frame.
-
-[[entry]]
-id = "demo.stressmirrors"
-tags = ["stress", "worlds"]
-
-[[entry]]
-id = "demo.stressparticles"
-tags = ["stress", "effects"]
-
-[[entry]]
-id = "demo.stressphysics"
-tags = ["stress", "bodies"]
 
 [[entry]]
 id = "demo.stresschurn"
