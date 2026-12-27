@@ -190,6 +190,8 @@ DEMO:
 ENGINE:
 - [_] docs/system-plans/audio-system.md
 - [_] full audio DAW (digital audio workbench) system (nodes) - NEEDS A PLAN (if audio-system.md doesnt have it)
+- [_] prune docs/system-plans/*.md based on what is implemented.
+- [_] create a new docs/engine/*.md based on what is pruned from `docs/system-plans/*.md`. These explain the current implementation. Top of c++/header files point to these relavant document files.
 
 CHARACTER:
 - [_] gtlf default character (unreal style)
