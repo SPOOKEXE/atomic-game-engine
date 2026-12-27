@@ -215,20 +215,23 @@ task.delay(0.5, function()
 	end)
 end)
 
-local UserInputService = game:GetService("UserInputService")
-UserInputService.InputBegan:Connect(function(input, handled)
-	local camera = workspace.CurrentCamera
-	if handled or camera == nil or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+-- Paints where a player clicked. The click is read in
+-- client/DemoCameras/PaintedMeadow.client.luau, which sends the line of sight.
+local brush = Instance.new("RemoteEvent")
+brush.Name = "PaintMeadow"
+brush.Parent = game:GetService("ReplicatedStorage")
+brush.OnServerEvent:Connect(function(sender: Player?, origin: any, direction: any, erase: any)
+	if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" or direction.Magnitude < 0.001 then
 		return
 	end
-	local at = UserInputService:GetMouseLocation()
-	local ray = camera:ViewportPointToRay(at.X, at.Y)
-	local hit = workspace:Raycast(ray.Origin, ray.Direction * 200)
+	-- The line starts at the camera, behind the player's own body.
+	local through = RaycastParams.new()
+	through.FilterDescendantsInstances = if sender ~= nil and sender.Character ~= nil then { sender.Character } else {}
+	local hit = workspace:Raycast(origin, direction.Unit * 200, through)
 	if hit == nil or hit.Instance ~= (hill :: Instance) then
 		return
 	end
-	local erase = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
-	masks:Paint(hill, hit.Position, 4, 1, MASK, { Erase = erase, Hardness = 0.6 })
+	masks:Paint(hill, hit.Position, 4, 1, MASK, { Erase = erase == true, Hardness = 0.6 })
 	Colour()
 end)
 
@@ -254,4 +257,26 @@ if shot then
 	shot:SetAttribute("Name", "PaintedMeadow Camera")
 	shot:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(26, 7.5, 47), Vector3.new(-4, 9, -10)))
 	shot:SetAttribute("FieldOfView", 58)
+end
+
+-- --- the player --------------------------------------------------------------
+
+local pad = Instance.new("SpawnLocation")
+pad.Name = "MeadowEdge"
+pad.Anchored = true
+pad.CanCollide = false
+pad.Transparency = 1
+pad.Size = Vector3.new(4, 0.2, 4)
+pad.CFrame = CFrame.new(20, Height(20, 38) + 0.1, 38)
+pad.Parent = workspace
+
+-- A client on its own has no server to give its player somebody to walk. The slope is
+-- solid once its mesh has been read, a tick after it was made.
+local alone = game:GetService("Players").LocalPlayer :: Player?
+if game:GetService("RunService"):IsServer() and alone ~= nil then
+	task.delay(0.5, function()
+		if alone.Character == nil then
+			alone:LoadCharacter()
+		end
+	end)
 end

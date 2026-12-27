@@ -8,7 +8,8 @@
 -- over the slope without anybody drawing a border.
 --
 -- Walk up to a tree and it stops you: trunks are solid near a player. Click a
--- tree to fell it. The server does the felling with `VegetationService:Harvest`.
+-- tree to fell it. The click is read in client/DemoCameras/MixedForest.client.luau,
+-- and the server does the felling with `VegetationService:Harvest`.
 --
 -- Run it: `client --script MixedForest.luau`
 
@@ -100,6 +101,9 @@ ground.Anchored = true
 ground.Size = Vector3.new(SIDE, high - low, SIDE)
 ground.Position = Vector3.new(0, (low + high) / 2, 0)
 ground.MeshId = mesh.ContentId
+-- People stand on the slope and not on the box round it.
+ground.CollisionShape = Enum.ShapeKind.Mesh
+ground.CollisionGeometry = mesh.ContentId
 ground.Parent = workspace
 
 -- --- the paint ---------------------------------------------------------------
@@ -152,18 +156,19 @@ for index, id in ids do
 	mesh:SetVertexColor(id, EARTH:Lerp(grown, buffer.readf32(weights, (index - 1) * 4)))
 end
 
-local UserInputService = game:GetService("UserInputService")
-UserInputService.InputBegan:Connect(function(input, handled)
-	if handled or input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+-- Fells the tree a player clicked. The player sends the line of sight, and what it
+-- meets is decided here.
+local fell = Instance.new("RemoteEvent")
+fell.Name = "FellTree"
+fell.Parent = game:GetService("ReplicatedStorage")
+fell.OnServerEvent:Connect(function(sender: Player?, origin: any, direction: any)
+	if typeof(origin) ~= "Vector3" or typeof(direction) ~= "Vector3" or direction.Magnitude < 0.001 then
 		return
 	end
-	local camera = workspace.CurrentCamera
-	if camera == nil then
-		return
-	end
-	local at = UserInputService:GetMouseLocation()
-	local ray = camera:ViewportPointToRay(at.X, at.Y)
-	local hit = workspace:Raycast(ray.Origin, ray.Direction * 120)
+	-- The line starts at the camera, behind the player's own body.
+	local through = RaycastParams.new()
+	through.FilterDescendantsInstances = if sender ~= nil and sender.Character ~= nil then { sender.Character } else {}
+	local hit = workspace:Raycast(origin, direction.Unit * 120, through)
 	if hit == nil then
 		return
 	end
@@ -196,4 +201,26 @@ if shot then
 	shot:SetAttribute("Name", "MixedForest Camera")
 	shot:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(3, Height(3, 53) + 2.2, 53), Vector3.new(-3, 9, 0)))
 	shot:SetAttribute("FieldOfView", 58)
+end
+
+-- --- the player --------------------------------------------------------------
+
+local start = Instance.new("SpawnLocation")
+start.Name = "Glade"
+start.Anchored = true
+start.CanCollide = false
+start.Transparency = 1
+start.Size = Vector3.new(4, 0.2, 4)
+start.CFrame = CFrame.new(0, Height(0, 46) + 0.1, 46)
+start.Parent = workspace
+
+-- A client on its own has no server to give its player somebody to walk. The slope is
+-- solid once its mesh has been read, a tick after it was made.
+local alone = game:GetService("Players").LocalPlayer :: Player?
+if game:GetService("RunService"):IsServer() and alone ~= nil then
+	task.delay(0.5, function()
+		if alone.Character == nil then
+			alone:LoadCharacter()
+		end
+	end)
 end
