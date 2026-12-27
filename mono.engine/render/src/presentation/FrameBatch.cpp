@@ -142,8 +142,7 @@ namespace engine::render {
 			Render.State->VisibilityCompleted = {};
 			return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
 		};
-		if (Render.State->Device == nullptr || !Render.State->DeviceLoss.empty() ||
-			Render.State->BatchActive)
+		if (Render.State->Device == nullptr || !Render.State->DeviceLoss.empty() || Render.State->BatchActive)
 			return skip();
 		FrameRecording recording(Render.State->Recorder, Render.State->Device, views);
 		// Inside the record, so a frame reports this work. Streaming advances with
