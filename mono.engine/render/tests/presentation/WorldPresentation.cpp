@@ -1658,6 +1658,40 @@ TEST_CASE("a world that asks for an unknown rendering profile is told so", "[ren
 	std::erase(engine::core::Log::Logger().sinks(), sink);
 }
 
+TEST_CASE("the rows are signed only while nothing else of the picture moved", "[render][presentation]") {
+	using namespace engine;
+	std::array instances{scene::DrawInstance{}, scene::DrawInstance{}};
+	render::View view;
+	view.Instances = instances;
+	uint64_t last = 0;
+	const auto signature = [&] {
+		return render::ScenePresentationSignaturesOf(view, {.LastBesideRows = &last}).Objects;
+	};
+	const auto first = signature();
+	const auto still = signature();
+	CHECK(first != still);
+	CHECK(signature() == still);
+
+	// A row that moves under a still camera is seen, and seen again when it goes back.
+	const auto held = instances[1];
+	instances[1].Frame.Position.X += 1.0f;
+	CHECK(signature() != still);
+	instances[1] = held;
+	CHECK(signature() == still);
+
+	// No two pictures of a moving camera are the same one, and the first where it
+	// stands again counts as another too.
+	view.CameraFrame.Position.X = 1.0f;
+	const auto moving = signature();
+	view.CameraFrame.Position.X = 2.0f;
+	const auto further = signature();
+	CHECK(moving != still);
+	CHECK(further != moving);
+	const auto stands = signature();
+	CHECK(stands != further);
+	CHECK(signature() == stands);
+}
+
 TEST_CASE(
 	"semantic override lighting ignores padding in the presentation signature", "[render][presentation]"
 ) {

@@ -57,6 +57,7 @@
 #include <string>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -894,7 +895,6 @@ namespace engine::render {
 								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0 ||
 								 !view.Bodies.empty() || !view.Foliage.empty() || view.Terrain != nullptr;
 		if (objectLayer) {
-			objects = InstanceRowsSignature(view);
 			objects = FoldPresentationSpan(objects, view.JointFrames);
 			objects = FoldPresentationObject(objects, view.CameraFrame);
 			objects = FoldPresentationObject(objects, view.VisibilityCameraFrame());
@@ -973,6 +973,11 @@ namespace engine::render {
 				objects = FoldPresentation(objects, view.LensTimeSeconds.has_value());
 				if (view.LensTimeSeconds) objects = FoldPresentationObject(objects, *view.LensTimeSeconds);
 			}
+			// Thousands of rows, so they come last: where anything above moved, the
+			// picture is another one whatever the rows say.
+			const bool moved =
+				state.LastBesideRows != nullptr && std::exchange(*state.LastBesideRows, objects) != objects;
+			objects = FoldPresentation(objects, moved ? NextDrawRowsRevision() : InstanceRowsSignature(view));
 		}
 
 		uint64_t &environmentSignature = signatures.Environment;

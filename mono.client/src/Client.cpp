@@ -5737,6 +5737,7 @@ namespace client {
 					.PostProcess = LastPostProcessShader,
 					.Untextured = false,
 					.Wireframe = Renderer.Wireframe(),
+					.LastBesideRows = &SignedBesideRows,
 				}
 			);
 		}

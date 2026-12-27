@@ -229,6 +229,12 @@ namespace engine::render {
 		bool Untextured = false;
 		bool Wireframe = false;
 		//@}
+
+		// What everything but the draw rows signed as the last time, kept by a
+		// caller that only asks whether a picture changed. While that moves, as it
+		// does under a moving camera, the rows are not read and the object
+		// signature is one that never comes again. Null reads them each time.
+		uint64_t *LastBesideRows = nullptr;
 	};
 
 	// Signs all inputs that can change the scene layer. Game and host interface

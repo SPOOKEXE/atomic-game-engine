@@ -1383,6 +1383,8 @@ namespace client {
 		// scene-only update does not rebuild the interface image, and a restored
 		// window can present the retained composition without rebuilding either.
 		engine::render::PresentationDamageTracker PresentationDamage;
+		// See `ScenePresentationState::LastBesideRows`.
+		uint64_t SignedBesideRows = 0;
 		engine::render::ParticleLayerVisibility ParticleVisibility;
 		uint32_t PresentedImages = 0;
 
