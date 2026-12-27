@@ -27,10 +27,11 @@ the message names the option that would allow it.
   `localhost` alone allows every port of this machine, and `localhost`, `127.0.0.1`
   and `[::1]` are the same host.
 - A script must write any other host as the list has it. Letter case does not matter.
-- `localhost` is not looked up. Another name is looked up
-  once for each connection, and is refused when it resolves to this machine, a
-  link-local or multicast address, or a cloud's metadata service. A private address such as
-  `10.0.0.5` is allowed.
+- `localhost` is not looked up. Another name is looked up once for each connection,
+  and is refused when it resolves to this machine, a link-local or multicast address,
+  or a cloud's metadata service. This machine is loopback and every address it has on
+  a network, so use `localhost` for a service beside the server. A private address of
+  another machine, such as `10.0.0.5`, is allowed.
 - A listening port is on `127.0.0.1` unless the option names another address.
 - `--websocket-listen` allows a port to every world. Two worlds, or two host
   processes, that ask for the same port get it once, and the second call raises.
@@ -40,6 +41,10 @@ the message names the option that would allow it.
 - `wss://` checks the server's certificate the way
   [`https://` does](SCRIPT_HTTP.md#certificates). Nothing turns that off. The port
   is 443 when the URL has none.
+- A program that is not a browser sends any origin or none, so an origin says nothing
+  about who connects. Ask each client for a secret in its first message.
+- One machine may take every place a server has. Limit connections for each address in
+  the proxy.
 - `Listen` speaks plain `ws://`. For clients outside this machine, put a TLS proxy
   such as nginx or Caddy in front of the port and give them its `wss://` address.
 
@@ -159,7 +164,8 @@ A script may ask for less than these, not for more.
 | Servers of one world | 4 | `Listen` raises. |
 | One message, either way | 1 MiB | `Send` raises. A peer that sends more is closed with 1009. |
 | Received and waiting for `Heartbeat` | 4 MiB a connection | The connection is closed with 1013. |
-| The same, for the whole world | 16 MiB | Only a connection with nothing waiting is heard. |
+| The same, for the whole world | 16 MiB | Only a connection with nothing waiting is heard. A new client is closed with 1013. |
+| One message that has not all arrived | 1 MiB a connection, beside the two above | A peer that sends more is closed with 1009. |
 | Sent and not yet taken by the peer | 4 MiB a connection, 32 MiB a server | The connection is closed with 1013. |
 | Time to connect, TLS included | 10 seconds | `Error`, then `Closed` with 1006. |
 | Time for a peer to finish its handshake | 5 seconds | It is dropped. |

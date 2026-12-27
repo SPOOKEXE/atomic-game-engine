@@ -155,8 +155,11 @@ authorities, and `src/Dial` and `src/Stream` the connection under them and under
 - There is no way to skip a certificate check, not in an option, a build or a test. A test makes its own authority. Do
   not add a mode that encrypts and verifies nothing.
 - mbedTLS is named in `src/tls/` only. `quic/Tls` is separate: it pins one game server's key and knows no chain.
-- `IsOrdinaryAddress` refuses what a DNS name may not lead to: loopback, link-local, multicast, unspecified, and cloud
-  metadata services. The lookup happens once, and only the answers judged are connected to.
+- `FindEndpoints` refuses what a DNS name may not lead to: loopback, link-local, multicast, unspecified, cloud metadata
+  services, an IPv6 form that carries one of those, and this machine's own address on any network. The lookup happens
+  once, and only the answers judged are connected to. `localhost` and a literal address are not judged.
+- mbedTLS accepts two things that `tls::Session` refuses: a certificate with only a common name, and an authority with a
+  name constraint that is not marked critical. Check both again when mbedTLS moves.
 - `AnswerReader` parses spans and owns no socket. Conflicting lengths, a coding other than `chunked` and a cut body are
   failures. A body that ends with its connection counts as whole only after a TLS goodbye.
 - A redirect is an answer and is never followed here.
@@ -166,4 +169,5 @@ authorities, and `src/Dial` and `src/Stream` the connection under them and under
 
 ## Checking a change
 
-Suites are `engine.net.*`. There is no NAT traversal here (see `mono.network`) and no HTTP/3.
+Suites are `engine.net.*`. `just peer-fuzz` covers what a script's peer sends: WebSocket frames, both halves of the
+upgrade, and HTTP answers. There is no NAT traversal here (see `mono.network`) and no HTTP/3.

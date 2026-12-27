@@ -77,9 +77,9 @@ widen the list, which is `game/ScriptNetwork.hpp`.
 
 - Certificates are always checked. `--tls-ca` adds an authority. No redirect is
   followed.
-- A name that resolves to this machine, a link-local or multicast address, or a
-  cloud's metadata service is refused. A private address such as `10.0.0.5` is
-  allowed.
+- A name that resolves to this machine (loopback, or its own address on a
+  network), a link-local or multicast address, or a cloud's metadata service is
+  refused. A private address of another machine, such as `10.0.0.5`, is allowed.
 - `localhost` on the list allows every port of the machine, which includes a
   control port. Write `localhost:3000` to allow one.
 - What an allowed service answers is untrusted input to the game's own script.

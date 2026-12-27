@@ -31,10 +31,11 @@ that would allow it.
 - `https://localhost` needs a certificate for `localhost` from an authority that
   `--tls-ca` names, or use `http://`.
 - A script must write any other host as the list has it. Letter case does not matter.
-- `localhost` is not looked up. Another name is looked up once
-  for each request, and is refused when it resolves to this machine, a link-local or
-  multicast address, or a cloud's metadata service. A private address such as
-  `10.0.0.5` is allowed.
+- `localhost` is not looked up. Another name is looked up once for each request, and
+  is refused when it resolves to this machine, a link-local or multicast address, or a
+  cloud's metadata service. This machine is loopback and every address it has on a
+  network, so use `localhost` for a service beside the server. A private address of
+  another machine, such as `10.0.0.5`, is allowed.
 - `--http-request` and `--websocket-connect` are two lists. Neither allows the other.
 
 ## A request
@@ -140,6 +141,12 @@ of its own, the person running the program adds it:
 ```sh
 server --game game.agame --http-request store.internal --tls-ca our-authority.pem
 ```
+
+- The host has to be one of the certificate's subject alternative names. A common name
+  alone does not count, so make a private certificate with
+  `subjectAltName=DNS:store.internal`.
+- An authority that is limited to some names (a name constraint) is refused, because
+  the limit cannot be checked.
 
 When the machine has no authorities, `https://` raises and says so. Revoked
 certificates are not looked up.
