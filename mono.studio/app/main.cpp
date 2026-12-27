@@ -13,6 +13,7 @@
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/OpenFiles.hpp>
 #include <engine/game/ScriptNetwork.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -37,6 +38,9 @@ int main(int argc, char **argv) {
 	}
 	engine::script::ConfigureComputeWorkerProgram(argv[0]);
 	engine::core::Log::Initialise("studio");
+	// Before SDL, the driver or the audio server open anything.
+	if (const uint64_t files = engine::core::RaiseOpenFileLimit(); files != 0)
+		ENGINE_INFO("up to {} files may be open", files);
 
 	// **The engine's settings and the content policy, and no `studio.*` table.**
 	// An editor already persists its own preferences in a document it owns -

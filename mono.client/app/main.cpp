@@ -12,6 +12,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Locale.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/OpenFiles.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/net/ConditionOptions.hpp>
@@ -63,6 +64,9 @@ int main(int argc, char **argv) {
 	}
 	engine::script::ConfigureComputeWorkerProgram(argv[0]);
 	engine::core::Log::Initialise("client");
+	// Before SDL, the driver or the audio server open anything.
+	if (const uint64_t files = engine::core::RaiseOpenFileLimit(); files != 0)
+		ENGINE_INFO("up to {} files may be open", files);
 
 	// **Declared before anything is parsed or read**, because a config key that
 	// names a flag no registrar declared is an error and a program that
