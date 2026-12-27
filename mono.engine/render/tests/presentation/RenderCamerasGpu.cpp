@@ -79,11 +79,23 @@ TEST_CASE("a RenderCamera draws on request and on its rate", "[render][gpu][rend
 	lens->ImageHeight = 33;
 	store.GetMutable<scene::RenderCamera>(camera)->AutoRender = false;
 
-	// The camera's own shader paints its picture one colour, at full strength.
+	// It stands aside from the displayed view and looks along X.
+	store.GetMutable<scene::Transform>(camera)->Frame =
+		core::CFrame(core::Vector3{5, 1, 2}) * core::CFrame::FromAxisAngle({0, 1, 0}, -1.5707964f);
+
+	// The camera's own shader paints its picture one colour, at full strength, once it is told
+	// this camera and not the one of the screen.
 	const ecs::Entity source = store.CreateInstance(scene::ShaderScriptClass(), "Paint");
 	REQUIRE(store.SetParent(source, camera));
 	REQUIRE(
-		scene::SetShaderSource(store, source, "vec4 Pass(PassInput i) { return vec4(0.0, 4.0, 0.0, 1.0); }")
+		scene::SetShaderSource(
+			store,
+			source,
+			"vec4 Pass(PassInput i) {\n"
+			"	bool mine = distance(CameraPosition(), vec3(5, 1, 2)) < 0.01 &&\n"
+			"		distance(CameraRay(vec2(0.5)), vec3(1, 0, 0)) < 0.01;\n"
+			"	return mine ? vec4(0.0, 4.0, 0.0, 1.0) : vec4(4.0, 0.0, 0.0, 1.0);\n}"
+		)
 	);
 	const ecs::Entity pass = store.CreateInstance(scene::RenderPassClass(), "PaintPass");
 	REQUIRE(store.SetParent(pass, camera));

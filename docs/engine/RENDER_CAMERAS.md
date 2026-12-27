@@ -54,6 +54,17 @@ pass.Stage = Enum.PassStage.Transparent
 pass.Parent = camera
 ```
 
+A pass knows the camera of the picture it is drawn over, in every drawn frame.
+`CameraPosition()` is where it stands and `CameraRay(uv)` is which way a pixel
+looks, one metre long. For a projection without a vanishing point the rays are
+parallel, and `CameraPosition(uv)` is where the ray of a pixel starts. Under
+`Lighting` that camera is the screen's in the screen's picture and the
+`RenderCamera`'s in its own, so a sky or a planet drawn in a pass needs no
+rotation from a script. A mirror does not run passes.
+
+A `Lighting` stage pass is left out of a frame in which nothing is drawn. A
+pass that paints the background itself belongs in the `Transparent` stage.
+
 The passes under `Lighting` run first. `WorldPasses = false` leaves them out.
 Both sets together are at most eight.
 

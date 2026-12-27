@@ -2146,6 +2146,69 @@ TEST_CASE(
 	CHECK(plane.At(plane.Capture(), x, y)[0] < 10);
 }
 
+// A pass that works out by itself where the plane is, painted green where the scene drew the
+// same and red where it did not, with what was drawn in blue.
+TEST_CASE("a pass looks along the rays of the picture it is drawn over", "[render][gpu][material][.]") {
+	PlaneScene plane(core::Name("fixture.white"));
+	render::ShaderCompiler compiler;
+	const auto assembled = render::AssembleShader(
+		"rays",
+		"#pragma parameter vec3 middle\n"
+		"vec4 Pass(PassInput i) {\n"
+		"	vec3 from = CameraPosition(i.UV) - middle, ray = CameraRay(i.UV);\n"
+		"	vec3 met = from - ray * (from.z / ray.z);\n"
+		"	bool meets = from.z * ray.z < 0.0 && all(lessThan(abs(met.xy), vec2(2.5)));\n"
+		"	bool drawn = !IsSky(i.UV);\n"
+		"	return vec4(meets == drawn ? 0.0 : 9.0, meets == drawn ? 9.0 : 0.0, drawn ? 9.0 : 0.0, 1);\n"
+		"}\n",
+		{}
+	);
+	INFO(assembled.Error);
+	REQUIRE(assembled.Error.empty());
+	const auto compiled = compiler.Compile(assembled.Forward, render::ShaderStage::Fragment, "rays");
+	INFO(compiled.Error);
+	REQUIRE_FALSE(compiled.Failed);
+	REQUIRE(plane.Fixture.Render.AddPassShader(core::Name("rays"), compiled.SpirV));
+	scene::WorldLighting lighting;
+	lighting.Passes[0] = {.Shader = core::Name("rays"), .ParameterMask = 1};
+	lighting.PassCount = 1;
+	const core::Vector3 home = plane.Surface.Frame.Position;
+	// Only the camera changes from one frame to the next.
+	const auto check = [&](const char *label, const core::CFrame &camera, const core::Vector3 &moved) {
+		INFO(label);
+		plane.View.CameraFrame = core::CFrame(moved) * camera;
+		plane.Surface.Frame.Position = home + moved;
+		const core::Vector3 middle = plane.Surface.Frame.Position;
+		lighting.Passes[0].Parameters = {middle.X, middle.Y, middle.Z};
+		plane.Fixture.Render.SetLighting(lighting);
+		plane.View.Lighting = lighting;
+		const auto image = plane.Capture();
+		int wrong = 0, drawn = 0;
+		for (uint32_t y = 0; y < plane.Target.Height; ++y)
+			for (uint32_t x = 0; x < plane.Target.Width; ++x) {
+				const auto pixel = plane.At(image, x, y);
+				wrong += pixel[0] > pixel[1];
+				drawn += pixel[2] > 128;
+			}
+		INFO("wrong " << wrong << ", drawn " << drawn);
+		CHECK(wrong <= 8);
+		CHECK(drawn > 300);
+		CHECK(drawn < 7000);
+	};
+	const core::Vector3 here{0, 0, 0}, away{12000, 300, -9000};
+	const core::CFrame turned = core::CFrame(core::Vector3{1.5f, -0.5f, 1}) *
+								core::CFrame::FromAxisAngle(core::Vector3{0.3f, 0.9f, 0.2f}, 0.4f);
+	check("straight", {}, here);
+	check("turned", turned, here);
+	check("turned, fifteen kilometres out", turned, away);
+	plane.View.Camera.OrthographicSize = 9;
+	plane.View.Camera.Projection = scene::CameraProjection::Orthographic;
+	check("orthographic", turned, here);
+	plane.View.Camera.Projection = scene::CameraProjection::Oblique;
+	plane.View.Camera.ObliqueDistance = 4;
+	check("oblique", turned, here);
+}
+
 TEST_CASE("a compute pass writes any pixel of its image", "[render][gpu][material][.]") {
 	PlaneScene plane(core::Name("fixture.white"));
 	render::ShaderCompiler compiler;

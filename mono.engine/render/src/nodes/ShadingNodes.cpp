@@ -2211,6 +2211,36 @@ namespace engine::render {
 		);
 	}
 
+	PassRays PassRaysOf(const glm::mat4 &viewProjection, const glm::vec3 &eye) {
+		// From clip space to places relative to the eye. The third column is the way through depth.
+		const glm::dmat4 place =
+			glm::inverse(glm::translate(SceneDepth::Turned(viewProjection), glm::dvec3(eye)));
+		const glm::dvec3 forward(glm::transpose(glm::dmat4(viewProjection))[3]);
+		PassRays rays;
+		rays.Eye = glm::vec4(eye, 1.0f);
+		// Clip coordinates run from -1 to 1, and up where a UV runs down.
+		const auto spread = [](glm::vec4(&into)[3], glm::dvec3 middle, glm::dvec3 right, glm::dvec3 up) {
+			into[0] = glm::vec4(glm::vec3(middle - right + up), 0.0f);
+			into[1] = glm::vec4(glm::vec3(2.0 * right), 0.0f);
+			into[2] = glm::vec4(glm::vec3(-2.0 * up), 0.0f);
+		};
+		if (glm::dot(forward, forward) < 1e-12) {
+			const double scale = 1.0 / place[3].w;
+			const glm::dvec3 middle = glm::dvec3(eye) + glm::dvec3(place[3] + place[2]) * scale;
+			spread(rays.Start, middle, glm::dvec3(place[0]) * scale, glm::dvec3(place[1]) * scale);
+			rays.Direction[0] = glm::vec4(glm::vec3(-glm::normalize(glm::dvec3(place[2]))), 0.0f);
+			return rays;
+		}
+		// Every ray of a lens goes through the one point that no depth moves.
+		const glm::dvec3 centre = glm::dvec3(place[2]) / place[2].w;
+		const auto along = [&](const glm::dvec4 &column) { return glm::dvec3(column) - column.w * centre; };
+		const glm::dvec3 middle = along(place[3]);
+		const double scale = 1.0 / glm::length(middle);
+		spread(rays.Direction, middle * scale, along(place[0]) * scale, along(place[1]) * scale);
+		rays.Start[0] = rays.Eye;
+		return rays;
+	}
+
 	SkyUniforms SkyUniformsOf(
 		const PbrUniforms &pass, const PassUnclip &clipToEye, const scene::StarsEffect &stars, double seconds
 	) {
@@ -2841,6 +2871,7 @@ namespace engine::render {
 			glm::vec4 ParameterState;
 			glm::vec4 ImageScale[2];
 			glm::vec4 Output;
+			PassRays Rays;
 		} values{};
 		values.Target = {float(width), float(height), 1.0f / float(width), 1.0f / float(height)};
 		values.Scale = {1.0f, 1.0f, Prepared.Uniforms.Target.z, Prepared.Uniforms.Target.w};
@@ -2850,6 +2881,9 @@ namespace engine::render {
 			Prepared.Uniforms.Planes.y,
 			0.0f
 		};
+		// The matrix the scene under the passes was drawn with, in this frame and this view.
+		const core::Vector3 &eye = Input.CameraFrame.Position;
+		values.Rays = PassRaysOf(Prepared.Matrices.ViewProjection, glm::vec3(eye.X, eye.Y, eye.Z));
 		bool colourCurrent = false;
 		size_t previous = 0;
 		bool havePrevious = false;

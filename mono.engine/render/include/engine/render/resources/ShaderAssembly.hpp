@@ -15,7 +15,8 @@
 //                    (always present in a surface)
 //   engine/pass      PassInput and the images a `vec4 Pass(PassInput i)` or a
 //                    `void Compute(PassInput i, ivec2 pixel)` reads, and
-//                    `Store` for the latter (always present in a pass)
+//                    `Store` for the latter, with `CameraRay` and `CameraPosition` of
+//                    the picture it is drawn over (always present in a pass)
 //   engine/brdf      lobes for a Light function (always present in a surface)
 //   engine/vertex    VertexInput for an optional `void Vertex(inout VertexInput v)`,
 //                    which runs after skinning in world space in every pass the

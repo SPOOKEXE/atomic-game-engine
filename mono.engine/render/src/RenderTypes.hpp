@@ -336,6 +336,20 @@ namespace engine::render {
 	// matrix holds it exactly, while the inverse loses it beside the eye's place.
 	glm::vec2 LensMiddle(const glm::mat4 &viewProjection);
 
+	// Where the pixels of a picture look, for a pass that a script wrote. The ray of a pixel starts
+	// at `Start` and runs along `Direction`, each of them [0] + u * [1] + v * [2] for a UV from the
+	// top left. A lens has one start for all pixels, and parallel rays have one direction.
+	struct PassRays {
+		glm::vec4 Start[3]{};
+		glm::vec4 Direction[3]{};
+		// The camera's own place, also where parallel rays do not start.
+		glm::vec4 Eye{};
+	};
+
+	// The rays of a camera's matrix. `eye` is the camera's place, which the matrix alone tells too
+	// coarsely far from the origin.
+	PassRays PassRaysOf(const glm::mat4 &viewProjection, const glm::vec3 &eye);
+
 	// The sky and weather fallback pass block: `ClipToEye`, `ClipToScene`, the
 	// PbrUniforms members from Planes through Crowns, then the resolved StarsEffect.
 	//
