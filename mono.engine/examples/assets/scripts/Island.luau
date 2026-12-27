@@ -134,8 +134,23 @@ local sea = Instance.new("WaterBody")
 sea.Name = "Sea"
 sea.Shape = Enum.WaterShape.Ocean
 sea.Position = Vector3.new(0, 0, 0)
-sea.Size = Vector3.new(1, 600, 1)
+-- The box its shore is looked for in, which goes along with whoever looks: a coast of
+-- hundreds of kilometres has surf wherever somebody stands on it.
+sea.Size = Vector3.new(512, 600, 512)
+sea.CellSize = 512 / 384
+sea.ShoreWaves = true
+sea.ShoreFollowsViewer = true
 sea.Density = 1025
+-- An ocean swell that comes round the island from every side, most of it onto the coast of
+-- the view "Coast".
+sea.WaveModel = Enum.WaterWaveModel.Swell
+sea.WaveHeight = 1.3
+sea.WaveLength = 75
+sea.WaveDirection = 130
+sea.WaveSpread = 150
+sea.WaveCount = 16
+-- Under full white, or the sun burns out the dents and folds in it.
+sea.FoamColor = Color3.fromRGB(206, 215, 219)
 sea.Parent = workspace
 
 -- One body for every river, creek and pond that `RiverCatchment` made. They lie in the
