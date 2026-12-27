@@ -11,6 +11,7 @@
 #include <chrono>
 #include <launcher/Launcher.hpp>
 #include <launcher/Programs.hpp>
+#include <network/Presence.hpp>
 #include <thread>
 
 namespace launcher {
@@ -246,6 +247,9 @@ namespace launcher {
 	}
 
 	void Launcher::Frame(float frameSeconds) {
+		if (Browser != nullptr && Open_ == "join") {
+			Browser->Pump(engine::core::Clock::Seconds());
+		}
 		Interface.Begin(frameSeconds);
 
 		if (Open_.empty()) {
@@ -282,7 +286,39 @@ namespace launcher {
 		// screen and back is something somebody does to read a blurb, and
 		// rebuilding the form would throw away what they had typed.
 		if (Forms.find(mode.Id) == Forms.end()) {
-			Forms.emplace(mode.Id, NewForm(mode, *description));
+			Form form = NewForm(mode, *description);
+			if (mode.Id == "play" && !Settings.Game.empty()) {
+				ApplyGame(form, Settings.Game);
+			}
+			Forms.emplace(mode.Id, std::move(form));
+		}
+
+		if (mode.Id == "join" && Browser == nullptr) {
+			network::PresenceSettings settings;
+			settings.Discover = true;
+			settings.Use = network::Purpose::Game;
+			Browser = network::Presence::Open(settings);
+			if (!Browser->Discovering()) {
+				ENGINE_WARN("launcher: server discovery is unavailable ({})", network::Describe(Browser->Fault()));
+			}
+			BookPath = AddressBook::DefaultPath();
+			if (!BookPath.empty()) {
+				Book = AddressBook::Load(BookPath);
+			}
+		}
+	}
+
+	void Launcher::SetConnect(const std::string &address) {
+		const auto form = Forms.find(Open_);
+		if (form == Forms.end()) {
+			return;
+		}
+		for (FieldState &row : form->second.Options) {
+			if (row.Option == "connect") {
+				row.Enabled = true;
+				row.Value = address;
+				return;
+			}
 		}
 	}
 

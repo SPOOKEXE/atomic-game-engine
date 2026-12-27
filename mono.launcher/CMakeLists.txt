@@ -38,6 +38,12 @@ mono_add_library(launcher
 		# `ui::FilePrompt`.
 		Engine::ui
 
+		# L2, `shared`. `network::Presence` in discover-only mode, so the Join
+		# screen can list servers announcing on the local subnet. The launcher
+		# still starts the client as a separate process; this only listens.
+		Mono::network
+		Engine::net
+
 	# The window and the event pump. Same forward-declared use the renderer
 	# makes: `SDL_Window` is a forward declaration in `Launcher.hpp` and no SDL
 	# type reaches any other public header here.

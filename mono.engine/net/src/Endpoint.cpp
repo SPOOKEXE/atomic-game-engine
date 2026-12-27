@@ -11,6 +11,15 @@
 #include <cstring>
 #include <system_error>
 
+#if defined(_WIN32)
+#	include <iphlpapi.h>
+#	include <winsock2.h>
+#else
+#	include <ifaddrs.h>
+#	include <net/if.h>
+#	include <netinet/in.h>
+#endif
+
 namespace engine::net {
 
 	namespace {
@@ -188,5 +197,75 @@ namespace engine::net {
 			return FromIPv6(address.to_v6().to_bytes(), static_cast<uint16_t>(port));
 		}
 		return std::nullopt;
+	}
+
+	std::vector<Endpoint> Endpoint::LocalAddresses() {
+		std::vector<Endpoint> found;
+		const auto keep = [&found](Endpoint candidate) {
+			if (candidate.Family == AddressFamily::None || candidate.Port != 0) return;
+			// Unspecified and multicast addresses are not dialled; nobody
+			// connects to `0.0.0.0` and a group address names many machines.
+			if (candidate.Address == std::array<std::byte, 16>{}) return;
+			if (candidate.Family == AddressFamily::IPv4 &&
+				static_cast<unsigned char>(candidate.Address[0]) >= 224u) {
+				return;
+			}
+			if (candidate.Family == AddressFamily::IPv6 &&
+				static_cast<unsigned char>(candidate.Address[0]) == 0xffu) {
+				return;
+			}
+			for (const Endpoint &held : found) {
+				if (held.Family == candidate.Family && held.Address == candidate.Address) return;
+			}
+			found.push_back(candidate);
+		};
+
+#if defined(_WIN32)
+		ULONG size = 0;
+		GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, nullptr, &size);
+		if (size == 0) return found;
+		std::vector<std::byte> buffer(size);
+		IP_ADAPTER_ADDRESSES *adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data());
+		if (GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, adapters, &size) != ERROR_SUCCESS) return found;
+		for (const IP_ADAPTER_ADDRESSES *adapter = adapters; adapter != nullptr;
+			 adapter = adapter->Next) {
+			if (adapter->OperStatus != IfOperStatusUp) continue;
+			for (const IP_ADAPTER_UNICAST_ADDRESS *unicast = adapter->FirstUnicastAddress;
+				 unicast != nullptr; unicast = unicast->Next) {
+				const SOCKADDR *address = unicast->Address.lpSockaddr;
+				if (address == nullptr) continue;
+				if (address->sa_family == AF_INET) {
+					const auto *held = reinterpret_cast<const sockaddr_in *>(address);
+					std::array<uint8_t, 4> bytes{};
+					std::memcpy(bytes.data(), &held->sin_addr, bytes.size());
+					keep(FromIPv4(bytes, 0));
+				} else if (address->sa_family == AF_INET6) {
+					const auto *held = reinterpret_cast<const sockaddr_in6 *>(address);
+					std::array<uint8_t, 16> bytes{};
+					std::memcpy(bytes.data(), &held->sin6_addr, bytes.size());
+					keep(FromIPv6(bytes, 0));
+				}
+			}
+		}
+#else
+		ifaddrs *interfaces = nullptr;
+		if (getifaddrs(&interfaces) != 0) return found;
+		for (const ifaddrs *one = interfaces; one != nullptr; one = one->ifa_next) {
+			if (one->ifa_addr == nullptr || !(one->ifa_flags & IFF_UP)) continue;
+			if (one->ifa_addr->sa_family == AF_INET) {
+				const auto *held = reinterpret_cast<const sockaddr_in *>(one->ifa_addr);
+				std::array<uint8_t, 4> bytes{};
+				std::memcpy(bytes.data(), &held->sin_addr, bytes.size());
+				keep(FromIPv4(bytes, 0));
+			} else if (one->ifa_addr->sa_family == AF_INET6) {
+				const auto *held = reinterpret_cast<const sockaddr_in6 *>(one->ifa_addr);
+				std::array<uint8_t, 16> bytes{};
+				std::memcpy(bytes.data(), &held->sin6_addr, bytes.size());
+				keep(FromIPv6(bytes, 0));
+			}
+		}
+		freeifaddrs(interfaces);
+#endif
+		return found;
 	}
 }

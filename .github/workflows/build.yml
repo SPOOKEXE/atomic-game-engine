@@ -442,7 +442,7 @@ jobs:
           cmake --preset ${{ matrix.preset }}
           # Keep going past a failed file, so one run reports every compile
           # error on a platform nobody builds locally.
-          cmake --build --preset ${{ matrix.preset }} --target client studio server cdn launcher -- -k 0
+          cmake --build --preset ${{ matrix.preset }} --target client studio server cdn launcher installer -- -k 0
 
       # The repository's own Windows entry point rather than a marketplace
       # action that sets the same variables. Every preset generates for Ninja,
@@ -595,6 +595,8 @@ jobs:
 
       - name: Package
         shell: bash
+        env:
+          ATOMIC_REPO: ${{ github.repository }}
         run: |
           scripts/package-release.sh \
             .cache/build/${{ matrix.preset }} \

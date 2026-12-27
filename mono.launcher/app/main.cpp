@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <launcher/Launcher.hpp>
+#include <launcher/Plan.hpp>
 
 int main(int argc, char **argv) {
 	engine::core::Log::Initialise("launcher");
@@ -90,6 +91,29 @@ int main(int argc, char **argv) {
 	}
 	if (const auto assets = arguments.Get("override-assets-directory")) {
 		options.Assets = std::filesystem::path(*assets);
+	}
+
+	// A game file or a game folder on the command line opens Play with it
+	// already chosen - the shape a shipped game takes, a launcher beside
+	// its world file. It wins over `--mode`, because a person who typed a
+	// game did not mean to be asked which screen to open on.
+	if (!arguments.Positional().empty()) {
+		if (arguments.Positional().size() > 1) {
+			std::fprintf(stderr, "only one game can be opened at a time\n");
+			return 2;
+		}
+		const std::filesystem::path opened(arguments.Positional().front());
+		const auto game = launcher::ResolveGamePath(opened);
+		if (!game.has_value()) {
+			std::fprintf(
+				stderr,
+				"'%s' is not a game: open a .agame or .aworld file, or a folder holding exactly one\n",
+				opened.string().c_str()
+			);
+			return 2;
+		}
+		options.Game = *game;
+		options.StartMode = "play";
 	}
 
 	// A headless run needs either a frame budget or an MCP quit command. A

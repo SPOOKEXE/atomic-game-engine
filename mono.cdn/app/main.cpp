@@ -37,6 +37,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/delivery/Source.hpp>
+#include <engine/net/Endpoint.hpp>
 
 #include <array>
 #include <cdn/Dashboard.hpp>
@@ -532,6 +533,23 @@ int main(int argc, char **argv) {
 		settings.LocalFirst ? "on" : "off",
 		settings.AllowUpstream ? "on" : "off"
 	);
+
+	// What this origin is serving and where, once the socket is bound: the
+	// bound port is the one that was chosen, which may be an ephemeral one,
+	// and every local address is listed beside it so a client or a server
+	// has something to type. The grant key is the operator's own secret,
+	// printed to their terminal so it can be checked against the server's.
+	{
+		const engine::net::Endpoint bound = serving->Local();
+		ENGINE_INFO("cdn: serving {} on {}", storePath.string(), bound.Text());
+		for (const engine::net::Endpoint &address : engine::net::Endpoint::LocalAddresses()) {
+			engine::net::Endpoint reachable = address;
+			reachable.Port = bound.Port;
+			ENGINE_INFO("  connect: {}", reachable.Text());
+		}
+		ENGINE_INFO("  grant key: {}", grantText);
+		ENGINE_INFO("  ingest: {}", service.Ingest.Key.empty() ? "off" : "on");
+	}
 
 	// --- the distribution stream, when one was asked for ---------------------
 

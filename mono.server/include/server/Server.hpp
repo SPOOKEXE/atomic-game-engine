@@ -1101,6 +1101,13 @@ namespace server {
 		// @param nowSeconds The current time.
 		void ServeDiscovery(double nowSeconds);
 
+		// Prints what this process is serving and where, once the listening
+		// socket and the announcement are known. The bound port is the one
+		// that was chosen, which may be an ephemeral one, and every local
+		// address is listed beside it so a client on this machine or the
+		// local network has something to type.
+		void PrintStartupBanner();
+
 		// How many hosts `RemoteWorlds` will be placed into.
 		//
 		// Run before anything is spawned, because the worker budget depends on

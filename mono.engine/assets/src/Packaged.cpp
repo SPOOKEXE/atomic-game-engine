@@ -42,6 +42,11 @@ namespace engine::assets {
 		std::error_code error;
 		if (std::filesystem::is_directory(core::Paths::Assets() / PACKAGED_PREFIX, error))
 			return core::Paths::Assets();
+		// Beside the running program, so a single-component install is
+		// self-contained: its archive carries `assets/demoassets` in its own
+		// directory rather than beside the other programs it may not have.
+		std::filesystem::path local = core::Paths::Base() / "assets";
+		if (std::filesystem::is_directory(local / PACKAGED_PREFIX, error)) return local;
 		std::filesystem::path staged = core::Paths::Base().parent_path() / "assets";
 		return std::filesystem::is_directory(staged / PACKAGED_PREFIX, error) ? staged
 																			  : core::Paths::Assets();

@@ -1,0 +1,51 @@
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <installer/Catalogue.hpp>
+#include <set>
+
+TEST_SUITE_ID("installer.catalogue")
+
+using namespace installer;
+
+TEST_CASE("the catalogue offers each component once", "[installer]") {
+	const auto components = Components();
+	REQUIRE_FALSE(components.empty());
+	std::set<std::string> ids;
+	for (const Component &component : components) {
+		CHECK_FALSE(component.Id.empty());
+		CHECK_FALSE(component.Label.empty());
+		CHECK_FALSE(component.Blurb.empty());
+		CHECK(ids.insert(component.Id).second);
+	}
+	CHECK(Find("client") != nullptr);
+	CHECK(Find("cdn") != nullptr);
+	CHECK(Find("nonsense") == nullptr);
+}
+
+TEST_CASE("runtime expands to the client and the launcher", "[installer]") {
+	const auto expanded = ExpandBundles({"runtime"});
+	REQUIRE(expanded.size() == 2);
+	CHECK(expanded[0] == "client");
+	CHECK(expanded[1] == "launcher");
+	CHECK(ExpandBundles({"server"}) == std::vector<std::string>{"server"});
+}
+
+TEST_CASE("resolving an unknown component is an error", "[installer]") {
+	std::vector<Component> resolved;
+	std::string error;
+	CHECK_FALSE(Resolve({"nonsense"}, resolved, error));
+	CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("archive names carry id, version and platform", "[installer]") {
+	CHECK(ArchiveName("client", "0.29.0", "linux-x86_64") == "atomic-client-0.29.0-linux-x86_64.tar.gz");
+	CHECK(ArchiveName("cdn", "0.29.0", "windows-x86_64") == "atomic-cdn-0.29.0-windows-x86_64.zip");
+	CHECK(ArchiveExtension("macos-arm64") == "tar.gz");
+}
+
+TEST_CASE("the detected platform is one releases are named for", "[installer]") {
+	const std::string platform = DetectPlatform();
+	CHECK((platform.starts_with("windows") || platform.starts_with("macos") || platform.starts_with("linux")));
+}

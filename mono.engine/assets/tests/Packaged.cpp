@@ -96,6 +96,24 @@ TEST_CASE("a packaged name cannot leave the folder", "[assets][packaged][securit
 	}
 }
 
+TEST_CASE("a program-local assets folder wins over the one beside it", "[assets][packaged]") {
+	const std::filesystem::path local = core::Paths::Base() / "assets";
+	const std::filesystem::path probe = local / "demoassets" / "probe.amesh";
+	std::error_code ignored;
+	const bool hadAssets = std::filesystem::is_directory(local, ignored);
+	std::filesystem::create_directories(probe.parent_path(), ignored);
+	{
+		std::ofstream(probe, std::ios::binary) << "probe";
+	}
+	// Only meaningful when the assets directory itself has no demoassets;
+	// that candidate outranks the program-local one by design.
+	if (!std::filesystem::is_directory(core::Paths::Assets() / "demoassets", ignored)) {
+		CHECK(assets::PackagedRoot() == local);
+	}
+	std::filesystem::remove_all(local / "demoassets", ignored);
+	if (!hadAssets) std::filesystem::remove(local, ignored);
+}
+
 TEST_CASE("the whole prefix is reserved, files or not", "[assets][packaged]") {
 	CHECK(assets::IsPackagedName("demoassets/ice/pillar.amesh"));
 	CHECK(assets::IsPackagedName("demoassets/../pillar.amesh"));

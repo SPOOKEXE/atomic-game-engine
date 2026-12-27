@@ -13,6 +13,16 @@
 # patching to run from a squashfs mount at an unpredictable path. Copy it into
 # the AppDir and the program finds everything beside itself.
 #
+# One exception: the demo worlds. The build stages them at
+# `<build>/assets/examples`, a sibling of every program directory, and
+# `DemosLoader` reaches them through `Paths::Assets()` beside the running
+# program. A stage copied on its own therefore opens with an empty demo list -
+# no Tuft, no Space Demo - so the scene programs get their `examples/` tree
+# copied in here, from the sibling `assets/examples` of the stage given. A
+# stage that already carries one (the release packager pre-copies it for the
+# tarball) is left alone, and a scene program with no examples to copy is a
+# partial build, not an image worth shipping.
+#
 # **Each stage goes to `AppDir/usr/<program>/`, not to a shared `usr/bin`.**
 # Two reasons, and the first applies even to a single-program image: the staged
 # trees are not mergeable, because four of them carry their own `libSDL3.so` and
@@ -74,9 +84,30 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# The demo tree travels with the scene programs, each resolving it from its
+# own directory. `examples/` already inside a stage (the release packager
+# pre-copies it) wins; otherwise it comes from the `assets/examples` sibling
+# of the stage, which is where the build puts it.
+stage_examples() {
+	local dest=$1 source=$2
+	if [ -d "$dest/examples" ]; then
+		return 0
+	fi
+	if [ ! -d "$source" ]; then
+		echo "no demo examples at $source - build the release preset first." >&2
+		exit 1
+	fi
+	cp -a "$source" "$dest/examples"
+}
+
 appdir="$work/AppDir"
 mkdir -p "$appdir/usr/$program"
 cp -a "$stage/." "$appdir/usr/$program/"
+case $program in
+	client|studio|server)
+		stage_examples "$appdir/usr/$program" "$(dirname "$stage")/assets/examples"
+		;;
+esac
 
 for other in ${carried[@]+"${carried[@]}"}; do
 	if [ ! -d "$other" ]; then
@@ -84,6 +115,11 @@ for other in ${carried[@]+"${carried[@]}"}; do
 		exit 1
 	fi
 	cp -a "$other" "$appdir/usr/$(basename "$other")"
+	case $(basename "$other") in
+		client|studio|server)
+			stage_examples "$appdir/usr/$(basename "$other")" "$(dirname "$other")/assets/examples"
+			;;
+	esac
 done
 
 # The icon has to sit at the AppDir root under the name the .desktop file's

@@ -143,15 +143,15 @@ PIPELINES:
 - [x] [character-addons](docs/system-plans/characters/new-addons.md)
 
 EXPORT-GAME:
-- [_] make a installer app (mono.installer) that lets you select / change what is installed whenever you want (checkbox options). one-stop shop to install all of these from the github releases.
-- [_] build engine runtime (RPGMV maker-style, install once run any games)
-- [_] game world file + assets in a folder, runtime loads it on demand (i.e. we can just have a launcher in the game folder to open atomic with it)
-- [_] runtime can have both server and client installed so any LAN/online games can be setup instantly without cdn (it'll load game files in folder and engine files available)
-- [_] cdn can be installed separately so cdn servers have minimal install size
-- [_] I can then publish on steam/github server/client/cdn executables and packages separately, so only what you need can be installed (client -> connect to games, server -> host games, cdn -> remote assets if not game folder)
-- [_] when client is run, lets have it auto check localhost + LAN for active servers (with a refresh button), or put in own ip for remote. maybe a 'address book' where you can put your own in?
-- [_] when server starts, list info in a terminal like IP, port, etc.
-- [_] when cdn starts, list info in a terminal like IP, port, key, etc.
+- [_] make a installer app (mono.installer) that lets you select / change what is installed whenever you want (checkbox options). one-stop shop to install all of these from the github releases. (built and tested against a local HTTP server; not yet run against a real GitHub release)
+- [_] build engine runtime (RPGMV maker-style, install once run any games) (the `runtime` bundle of client + launcher exists in the installer catalogue; no dedicated runtime artifact yet)
+- [x] game world file + assets in a folder, runtime loads it on demand (i.e. we can just have a launcher in the game folder to open atomic with it)
+- [_] runtime can have both server and client installed so any LAN/online games can be setup instantly without cdn (it'll load game files in folder and engine files available) (LAN discovery proven end to end in tests; no combined server + client live session demonstrated)
+- [x] cdn can be installed separately so cdn servers have minimal install size
+- [_] I can then publish on steam/github server/client/cdn executables and packages separately, so only what you need can be installed (client -> connect to games, server -> host games, cdn -> remote assets if not game folder) (GitHub per-component archives and manifest shipped; Steam depots not attempted - no Steamworks SDK in the tree)
+- [x] when client is run, lets have it auto check localhost + LAN for active servers (with a refresh button), or put in own ip for remote. maybe a 'address book' where you can put your own in?
+- [x] when server starts, list info in a terminal like IP, port, etc.
+- [x] when cdn starts, list info in a terminal like IP, port, key, etc.
 
 ### v0.29
 

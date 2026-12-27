@@ -1465,6 +1465,8 @@ namespace server {
 			return false;
 		}
 
+		PrintStartupBanner();
+
 		if (!BeginServingContent()) {
 			return false;
 		}
@@ -3027,6 +3029,41 @@ namespace server {
 
 	engine::net::Endpoint Server::ListeningOn() const {
 		return Socket == nullptr ? engine::net::Endpoint{} : Socket->Local();
+	}
+
+	void Server::PrintStartupBanner() {
+		const engine::net::Endpoint bound = ListeningOn();
+		if (!bound.IsValid()) {
+			ENGINE_INFO("server: not listening (pass --listen to serve clients)");
+			return;
+		}
+		const std::string name =
+			Settings.SessionName.empty() ? std::string("atomic server") : Settings.SessionName;
+		const std::string detail = Settings.GamePath.empty()
+									   ? std::string()
+									   : std::filesystem::path(Settings.GamePath).stem().string();
+		ENGINE_INFO(
+			"server '{}'{} listening on {} ({}, {:.1f} Hz)",
+			name,
+			detail.empty() ? std::string() : " - " + detail,
+			bound.Text(),
+			engine::net::Describe(Settings.Transport),
+			Settings.TickRate
+		);
+		for (const engine::net::Endpoint &address : engine::net::Endpoint::LocalAddresses()) {
+			engine::net::Endpoint reachable = address;
+			reachable.Port = bound.Port;
+			ENGINE_INFO("  connect: {}", reachable.Text());
+		}
+		if (Settings.Advertise) {
+			ENGINE_INFO("  discovery: announcing on the local subnet");
+		}
+		if (!Settings.RendezvousAddress.empty()) {
+			ENGINE_INFO("  discovery: rendezvous {}", Settings.RendezvousAddress);
+		}
+		if (!Settings.Advertise && Settings.RendezvousAddress.empty()) {
+			ENGINE_INFO("  discovery: manual only (no --advertise or --rendezvous)");
+		}
 	}
 
 	bool Server::BeginAnnouncing() {

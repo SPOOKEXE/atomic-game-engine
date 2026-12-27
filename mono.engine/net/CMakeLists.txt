@@ -62,7 +62,8 @@ mono_add_library(net
 # The operating system's root certificates, in `src/tls/Roots.cpp`. Linux keeps
 # them in files.
 if(WIN32)
-	target_link_libraries(engine_net PRIVATE crypt32)
+	# crypt32 for the root store, iphlpapi for `Endpoint::LocalAddresses`.
+	target_link_libraries(engine_net PRIVATE crypt32 iphlpapi)
 elseif(APPLE)
 	target_link_libraries(engine_net PRIVATE "-framework Security" "-framework CoreFoundation")
 endif()

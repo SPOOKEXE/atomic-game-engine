@@ -46,7 +46,7 @@ flavour=${5:-}
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
-# The five products. `unified_tests` is a diagnostic harness rather than
+# The six products. `unified_tests` is a diagnostic harness rather than
 # a product and is deliberately not here; RUNNING.md is where it is described.
 #
 # The launcher travels with the other four rather than instead of them, and the
@@ -55,8 +55,10 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # under it - which is exactly the shape below, one directory per program with
 # the archive root as their common parent. So the launcher started out of an
 # unpacked tarball finds all four; a launcher shipped on its own would open a
-# window with every mode greyed out.
-programs="client studio server cdn launcher"
+# window with every mode greyed out. `installer` is the sixth: it installs the
+# other five, and a copy of it inside the archive is how a person who already
+# has the tarball gets the managed one.
+programs="client studio server cdn launcher installer"
 
 # The programs that link `Engine::examples`, and therefore the ones the demo
 # scenes have to travel with. `cdn` does not, and a copy of them in its
@@ -292,3 +294,12 @@ case $platform:$flavour in
 			"$work/$name/assets"
 		;;
 esac
+
+# Per-component archives and their manifest, for the shipped flavour only.
+# The dev flavour is a diagnostic tarball somebody unpacks; it is not a set
+# of components to install, and the manifest the installer reads must name
+# the release the tag points at. The manifest's download URLs name the
+# repository, which the workflow passes through ATOMIC_REPO.
+if [ -z "$flavour" ]; then
+	"$root/scripts/package-components.sh" "$build" "$version" "$platform" "$absolute"
+fi

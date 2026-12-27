@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cctype>
 #include <launcher/Plan.hpp>
+#include <system_error>
 
 namespace launcher {
 
@@ -112,6 +113,49 @@ namespace launcher {
 		}
 
 		return form;
+	}
+
+	bool ApplyGame(Form &form, const std::filesystem::path &game) {
+		for (FieldState &field : form.Options) {
+			if (field.Option != "game") {
+				continue;
+			}
+			field.Enabled = true;
+			field.Value = game.string();
+			return true;
+		}
+		return false;
+	}
+
+	std::optional<std::filesystem::path> ResolveGamePath(const std::filesystem::path &path) {
+		std::error_code error;
+		if (std::filesystem::is_regular_file(path, error)) {
+			const std::string extension = path.extension().string();
+			if (extension == ".agame" || extension == ".aworld") {
+				return path;
+			}
+			return std::nullopt;
+		}
+		if (!std::filesystem::is_directory(path, error)) {
+			return std::nullopt;
+		}
+		std::optional<std::filesystem::path> found;
+		for (const std::filesystem::directory_entry &entry :
+		     std::filesystem::directory_iterator(path, error)) {
+			if (error || !entry.is_regular_file()) {
+				continue;
+			}
+			const std::string extension = entry.path().extension().string();
+			if (extension != ".agame" && extension != ".aworld") {
+				continue;
+			}
+			if (found.has_value()) {
+				// Two games in one folder: picking one would be a guess.
+				return std::nullopt;
+			}
+			found = entry.path();
+		}
+		return found;
 	}
 
 	std::vector<OptionGroup> GroupOptions(const Description &description) {

@@ -777,6 +777,7 @@ endif()
 # saying why, which is what `Descriptions::Failure` is for.
 if(MONO_BUILD_CLIENT)
 	add_subdirectory(mono.launcher)
+	add_subdirectory(mono.installer)
 endif()
 
 # The content origin. `shared` tier rather than `server`, so the tier rule
