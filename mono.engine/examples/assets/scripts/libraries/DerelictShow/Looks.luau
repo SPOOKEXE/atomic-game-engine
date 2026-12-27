@@ -224,7 +224,7 @@ function Looks.Build()
 	grade = pass
 end
 
--- How high the picture is against one of 1080 lines. Only who watches knows, and tells.
+-- How high the picture is against one of 1080 lines.
 local scale = 1
 local worn: Look? = nil
 
@@ -244,8 +244,10 @@ end
 
 -- Fits what is measured in pixels to a picture so many lines high.
 function Looks.Resize(height: number)
-	scale = height / 1080
-	radii()
+	if scale ~= height / 1080 then
+		scale = height / 1080
+		radii()
+	end
 end
 
 -- Puts a look on. `space` is asked first, because a look may change its light.

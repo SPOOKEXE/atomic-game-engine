@@ -1,8 +1,8 @@
 --!strict
 -- What floats: a red bag, sheets of paper, a pen, a roll of tape, the picture that is
 -- caught, and dust. Each has a drift and a slow turn of its own, worked out from the seconds
--- of the shot alone. Two shots follow each other here with things in other places, and the
--- engine blends a part from where it was a tick ago, so each shot has things of its own.
+-- of the shot alone. Two shots follow each other here with things in other places, so each shot
+-- has things of its own.
 local Kit = require(script.Parent.Parent.DerelictKit) :: any
 local Forms = require(script.Parent.Forms)
 local Papers = require(script.Parent.Papers)

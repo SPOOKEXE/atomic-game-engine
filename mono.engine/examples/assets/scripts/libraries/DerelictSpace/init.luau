@@ -187,9 +187,8 @@ function Space.Set(name: LookName, options: Options?)
 end
 
 -- Moves the ground by the shot's clock, so a frame drawn again is the same frame, and tells the
--- shader how the camera stands. `view` must be the frame the camera is given in the same heartbeat,
--- or the horizon swims against the set. Without it the scene's own `CurrentCamera` is read, which
--- does not see a camera that a client script made.
+-- shader how the camera stands. `view` must be the frame the camera is given for the same picture,
+-- or the horizon swims against the set. Without it `CurrentCamera` is read.
 function Space.Step(seconds: number, view: CFrame?)
 	local drawn = pass
 	if drawn == nil then

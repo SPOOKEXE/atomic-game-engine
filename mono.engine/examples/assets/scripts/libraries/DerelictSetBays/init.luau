@@ -133,8 +133,8 @@ local BAYS: Types.SetModule = {
 		if dressed ~= shot then
 			dressed = shot
 			if shot ~= 9 then
-				-- The lamps that go with the walker wait where that shot begins, or they would be
-				-- blended down the whole aisle on its first frame.
+				-- The lamps that go with the walker stand where that shot begins, whichever shot was
+				-- on before, so a frame of this one is the same each time.
 				Cryo.Step(0)
 			end
 		end

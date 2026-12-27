@@ -50,14 +50,13 @@ end
 local origin = CFrame.identity
 local lamps: Hull.Lamps? = nil
 local shop: Shop.Shop? = nil
--- One crate with its cable for each of shots 10 and 11. The engine blends a part between two
--- ticks, so one that jumped at the cut would streak across the first frame.
+-- One crate with its cable for each of shots 10 and 11.
 type Load = { Shot: number, Parts: { [BasePart]: CFrame }, Cable: BasePart, Drone: Drone.Drone, Hoist: CFrame }
 local loads: { Load } = {}
 -- The dark round the palm that lies on the crate of shot 10.
 local veils: { Forms.Veil } = {}
 -- The dark under each boot of shots 10 and 11, by the joint it goes with. Each shot has its own pair,
--- and `Start` is where the ankle is as the shot begins: a pair that jumped at the cut would streak.
+-- and `Start` is where the ankle is as the shot begins.
 type Sole = { Shot: number, Joint: string, Veils: { Forms.Veil }, Start: CFrame }
 local soles: { Sole } = {}
 -- What throws a shadow, and in which shots.

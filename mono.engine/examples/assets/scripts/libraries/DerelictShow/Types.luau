@@ -51,8 +51,7 @@ export type SetModule = {
 	-- script gets, and the film waits for it.
 	Build: (parent: Instance, origin: CFrame) -> (),
 	Shots: { Shot },
-	-- Poses what moves. It is called for the first moment of a shot just before the cut to
-	-- it as well, where nobody sees the set yet.
+	-- Poses what moves. It is called for every picture the set is on.
 	Step: ((shot: number, seconds: number) -> ())?,
 	-- Which parts the astronaut has in hand through a shot, by the name the clip knows them
 	-- under: "Photo" for `CatchPhoto` and "Chip" for `FitChip`. The figure places them from
@@ -61,11 +60,23 @@ export type SetModule = {
 	-- For what hangs on the astronaut, such as a line on the belt. It is called with the
 	-- figure of the shot each time that has been posed, so after `Step`.
 	Follow: ((shot: number, seconds: number, figure: Figure) -> ())?,
-	-- For a pass of the set's own that must know the camera. It is called on every tick with
-	-- the view in the world, or with nil while a shot of another set is on, and has to act at
-	-- once: a changed signal of the film's `View` comes a tick late. The eye of such a set is not
-	-- blended between ticks, as the pass knows only where it is on the tick.
+	-- For a pass of the set's own that must know the camera. It is called for every picture with
+	-- the view in the world, or with nil while a shot of another set is on.
 	See: ((view: CFrame?) -> ())?,
+}
+
+-- What the camera has to do for one picture. `Cut` goes up by one at each cut, and only then do
+-- the planes and `Hide`, the tags to leave out, change. The rest is for whoever wants to know.
+export type View = {
+	Cut: number,
+	Frame: CFrame,
+	Fov: number,
+	Near: number,
+	Far: number,
+	Hide: string,
+	Shot: number,
+	Seconds: number,
+	Held: boolean,
 }
 
 -- What the astronaut can be asked for. `DerelictAstronaut` returns `{ new = ... }` and so
@@ -88,7 +99,7 @@ export type FigureModule = { new: (parent: Instance) -> Figure }
 -- frame of a cut and gives `Lighting` its sun and ambient light, which a look may then
 -- change. `Turn` turns planet and sun about the world's up, in degrees. `Sun` points towards
 -- the sun in the world, in place of where the look has it. `Step` gets the
--- seconds of the shot and where the camera is in the world, on the tick that puts it there.
+-- seconds of the shot and where the camera is in the world, for the picture it is there in.
 export type SpaceModule = {
 	Build: (parent: Instance) -> (),
 	Set: (look: string, options: { Turn: number?, Sun: Vector3?, Ahead: number? }?) -> (),

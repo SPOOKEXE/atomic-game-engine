@@ -37,8 +37,7 @@ local TEAR_HIGH, TEAR_LOW = -20, -80
 local BITE_HIGH = { Vector2.new(-13.5, -9), Vector2.new(-6.4, -7.4), Vector2.new(-5.2, -3), Vector2.new(0.6, -1.6), Vector2.new(1.8, 3), Vector2.new(8, 5.4), Vector2.new(13.5, 2.4) }
 local BITE_LOW = { Vector2.new(-13.5, 0.6), Vector2.new(-5, 2.4), Vector2.new(-3.6, -1.4), Vector2.new(5, -2.6), Vector2.new(6.4, 0.8), Vector2.new(13.5, 1.8) }
 
--- Flights of the tug: the frame of its pilot's hips at both ends. A shot has a cabin of its
--- own, as one that jumped at the cut would be seen half way for a tick.
+-- Flights of the tug: the frame of its pilot's hips at both ends. A shot has a cabin of its own.
 local PORT = Head.Port
 local FLIGHTS: { [number]: { From: CFrame, To: CFrame, Clip: string, Title: string, Pace: number } } = {
 	[4] = {

@@ -201,7 +201,7 @@ Gantry.Loose = loose
 
 export type Built = { Line: { BasePart }, Parts: { [BasePart]: CFrame }, Origin: CFrame }
 
--- A line that moves is short tubes end to end, as a mesh would have to be sent anew each tick.
+-- A line that moves is short tubes end to end, as a mesh would have to be sent to the card anew for each picture.
 function Gantry.Tubes(name: string, parent: Instance, count: number, radius: number, colour: Color3): { BasePart }
 	local parts: { BasePart } = {}
 	for index = 1, count do

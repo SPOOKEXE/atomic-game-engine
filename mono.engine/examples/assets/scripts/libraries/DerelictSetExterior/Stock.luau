@@ -199,8 +199,7 @@ function Stock.Finish()
 	table.clear(wishes)
 end
 
--- Shows or hides parts where they stand. What only one shot has waits in its place unseen, as a
--- part that is moved in at a cut is seen on its way for a tick.
+-- Shows or hides parts where they stand. What only one shot has waits in its place unseen.
 function Stock.Show(parts: { [BasePart]: CFrame }, on: boolean)
 	for part in parts do
 		part.Visible = on
