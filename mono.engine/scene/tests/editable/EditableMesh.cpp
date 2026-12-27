@@ -631,6 +631,113 @@ TEST_CASE("saved geometry keeps alpha as transparency, opaque by default", "[sce
 	CHECK(store.Get<EditableMesh>(hiddenCopy)->Alphas == std::vector<float>(3, 1.0f));
 }
 
+TEST_CASE("a mesh row is the words of its arrays, whatever it is written in", "[scene][editablemesh]") {
+	Store store("editablemesh.row");
+	const Entity made = MakeEditableMesh(store);
+	const auto &type = engine::ecs::Components::Describe(engine::ecs::Components::Of<EditableMesh>());
+
+	// More vertices than one block holds, and not a whole number of blocks.
+	constexpr uint32_t VERTICES = 700;
+	EditableMesh mesh = *store.Get<EditableMesh>(made);
+	for (uint32_t vertex = 0; vertex < VERTICES; vertex++) {
+		const float at = static_cast<float>(vertex);
+		mesh.Positions.push_back({at, at + 0.25f, -at});
+		mesh.Normals.push_back({0.0f, at, 1.0f});
+		mesh.UVs.push_back({at * 0.5f, 1.0f - at});
+		mesh.Colours.push_back({at, 0.5f, 0.125f * at});
+		mesh.Alphas.push_back(1.0f / (1.0f + at));
+		mesh.Joints.push_back({1, 2, static_cast<uint16_t>(vertex), 4});
+		mesh.Weights.push_back({0.5f, at, 0.25f, 0.0f});
+		mesh.Attributes[1].push_back({at, 2.0f, 3.0f, -at});
+		mesh.Welds.push_back(VERTICES - 1 - vertex);
+		mesh.Indices.push_back((vertex * 7) % VERTICES);
+	}
+	mesh.Revision = 9;
+
+	// The format, a word at a time.
+	const auto words = [](const EditableMesh &from) {
+		engine::core::ByteWriter out;
+		const auto vertices = static_cast<uint32_t>(from.Positions.size());
+		const bool whole = !from.Normals.empty();
+		out.WriteUInt32(vertices);
+		for (uint32_t vertex = 0; vertex < vertices; vertex++) {
+			const Vector3 normal = whole ? from.Normals[vertex] : Vector3{0.0f, 1.0f, 0.0f};
+			const Vector2 uv = whole ? from.UVs[vertex] : Vector2{};
+			const Color3 colour = whole ? from.Colours[vertex] : Color3{1.0f, 1.0f, 1.0f};
+			for (const float word :
+				 {from.Positions[vertex].X,
+				  from.Positions[vertex].Y,
+				  from.Positions[vertex].Z,
+				  normal.X,
+				  normal.Y,
+				  normal.Z,
+				  uv.X,
+				  uv.Y,
+				  colour.R,
+				  colour.G,
+				  colour.B,
+				  whole ? from.Alphas[vertex] : 0.0f})
+				out.WriteFloat(word);
+		}
+		out.WriteUInt32(static_cast<uint32_t>(from.Indices.size()));
+		for (const uint32_t index : from.Indices)
+			out.WriteUInt32(index);
+		out.WriteString(engine::scene::EditablePackingFormatName(from.Packing.Format));
+		out.WriteUInt8(from.Packing.Attributes);
+		out.WriteFloat(from.Packing.Minimum);
+		out.WriteFloat(from.Packing.Maximum);
+		out.WriteUInt32(from.Packing.Revision);
+		out.WriteUInt32(from.Revision);
+		out.WriteUInt32(static_cast<uint32_t>(from.Joints.size()));
+		for (size_t vertex = 0; vertex < from.Joints.size(); vertex++) {
+			for (const uint16_t joint : from.Joints[vertex])
+				out.WriteUInt16(joint);
+			for (const float weight : from.Weights[vertex])
+				out.WriteFloat(weight);
+		}
+		for (const auto &channel : from.Attributes) {
+			out.WriteUInt32(static_cast<uint32_t>(channel.size()));
+			for (const auto &value : channel)
+				for (const float component : value)
+					out.WriteFloat(component);
+		}
+		out.WriteUInt32(static_cast<uint32_t>(from.Welds.size()));
+		for (const uint32_t weld : from.Welds)
+			out.WriteUInt32(weld);
+		return out.TakeBytes();
+	};
+
+	engine::core::ByteWriter row;
+	type.Write(row, &mesh, 1);
+	const std::vector<std::byte> written = row.TakeBytes();
+	REQUIRE(std::ranges::equal(written, words(mesh)));
+
+	EditableMesh back;
+	engine::core::ByteReader reader(written);
+	type.Read(reader, &back, 1);
+	REQUIRE_FALSE(reader.Failed());
+	CHECK(reader.Remaining() == 0);
+	CHECK(words(back) == written);
+
+	// A collision cell's mesh holds positions alone.
+	EditableMesh bare;
+	bare.Positions.assign(300, Vector3{1.0f, 2.0f, 3.0f});
+	bare.Indices = {0, 299, 7};
+	type.Write(row, &bare, 1);
+	CHECK(std::ranges::equal(row.Bytes(), words(bare)));
+
+	// An index or a weld past the last vertex is a corrupt row.
+	for (const bool weld : {false, true}) {
+		EditableMesh wrong = mesh;
+		(weld ? wrong.Welds : wrong.Indices).back() = VERTICES;
+		engine::core::ByteWriter bytes;
+		type.Write(bytes, &wrong, 1);
+		engine::core::ByteReader hostile(bytes.Bytes());
+		type.Read(hostile, &back, 1);
+		CHECK(hostile.Failed());
+	}
+}
+
 TEST_CASE("a mesh row makes no room for more than it holds", "[scene][editablemesh][hostile]") {
 	Store store("editablemesh.hostile-row");
 	const Entity mesh = MakeEditableMesh(store);

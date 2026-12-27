@@ -116,7 +116,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace engine::scene {
@@ -1879,6 +1881,33 @@ namespace engine::scene {
 		// four are parallel by construction - `EditableMesh`'s own header
 		// carries that invariant. A `SplitCollisionCell`'s mesh holds positions
 		// alone; its missing arrays are written as a new vertex's values.
+		//
+		// **In blocks and not a word at a time.** A world that builds its own
+		// ground saves and sends millions of these words. The bytes are the ones
+		// `WriteFloat` and `WriteUInt32` write.
+		static_assert(std::endian::native == std::endian::little);
+		constexpr size_t MESH_VERTEX_WORDS = 12;
+		constexpr uint32_t MESH_BLOCK_VERTICES = 256;
+
+		// Appends the object bytes of a run of packed 32-bit values.
+		template <class T> void WriteWords(core::ByteWriter &writer, const std::vector<T> &values) {
+			static_assert(std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(uint32_t) == 0);
+			writer.WriteRaw(values.data(), values.size() * sizeof(T));
+		}
+
+		// Reads `count` values `WriteWords` wrote, after checking that the bytes
+		// for them are there. Fails the reader and leaves none when they are not.
+		template <class T> void ReadWords(core::ByteReader &reader, std::vector<T> &values, uint32_t count) {
+			static_assert(std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(uint32_t) == 0);
+			values.clear();
+			if (count > reader.Remaining() / sizeof(T)) {
+				reader.Fail();
+				return;
+			}
+			values.resize(count);
+			if (!reader.ReadRaw(values.data(), count * sizeof(T))) values.clear();
+		}
+
 		void WriteEditableMeshes(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *meshes = static_cast<const EditableMesh *>(source);
 			for (size_t index = 0; index < count; index++) {
@@ -1888,29 +1917,35 @@ namespace engine::scene {
 				const auto at = [](const auto &values, uint32_t vertex, auto absent) {
 					return vertex < values.size() ? values[vertex] : absent;
 				};
-				for (uint32_t vertex = 0; vertex < vertices; vertex++) {
-					const core::Vector3 normal = at(mesh.Normals, vertex, core::Vector3{0.0f, 1.0f, 0.0f});
-					const core::Vector2 uv = at(mesh.UVs, vertex, core::Vector2{});
-					const core::Color3 colour = at(mesh.Colours, vertex, core::Color3{1.0f, 1.0f, 1.0f});
-					writer.WriteFloat(mesh.Positions[vertex].X);
-					writer.WriteFloat(mesh.Positions[vertex].Y);
-					writer.WriteFloat(mesh.Positions[vertex].Z);
-					writer.WriteFloat(normal.X);
-					writer.WriteFloat(normal.Y);
-					writer.WriteFloat(normal.Z);
-					writer.WriteFloat(uv.X);
-					writer.WriteFloat(uv.Y);
-					writer.WriteFloat(colour.R);
-					writer.WriteFloat(colour.G);
-					writer.WriteFloat(colour.B);
-					writer.WriteFloat(at(mesh.Alphas, vertex, 0.0f));
+				std::array<float, MESH_VERTEX_WORDS * MESH_BLOCK_VERTICES> block;
+				for (uint32_t first = 0; first < vertices; first += MESH_BLOCK_VERTICES) {
+					const uint32_t last = std::min(vertices, first + MESH_BLOCK_VERTICES);
+					float *out = block.data();
+					for (uint32_t vertex = first; vertex < last; vertex++, out += MESH_VERTEX_WORDS) {
+						const core::Vector3 position = mesh.Positions[vertex];
+						const core::Vector3 normal =
+							at(mesh.Normals, vertex, core::Vector3{0.0f, 1.0f, 0.0f});
+						const core::Vector2 uv = at(mesh.UVs, vertex, core::Vector2{});
+						const core::Color3 colour = at(mesh.Colours, vertex, core::Color3{1.0f, 1.0f, 1.0f});
+						out[0] = position.X;
+						out[1] = position.Y;
+						out[2] = position.Z;
+						out[3] = normal.X;
+						out[4] = normal.Y;
+						out[5] = normal.Z;
+						out[6] = uv.X;
+						out[7] = uv.Y;
+						out[8] = colour.R;
+						out[9] = colour.G;
+						out[10] = colour.B;
+						out[11] = at(mesh.Alphas, vertex, 0.0f);
+					}
+					writer.WriteRaw(block.data(), (last - first) * MESH_VERTEX_WORDS * sizeof(float));
 				}
 
 				const auto indices = static_cast<uint32_t>(mesh.Indices.size());
 				writer.WriteUInt32(indices);
-				for (uint32_t entry = 0; entry < indices; entry++) {
-					writer.WriteUInt32(mesh.Indices[entry]);
-				}
+				WriteWords(writer, mesh.Indices);
 				writer.WriteString(EditablePackingFormatName(mesh.Packing.Format));
 				writer.WriteUInt8(mesh.Packing.Attributes);
 				writer.WriteFloat(mesh.Packing.Minimum);
@@ -1927,25 +1962,18 @@ namespace engine::scene {
 				writer.WriteUInt32(skinned ? vertices : 0);
 				if (skinned) {
 					for (uint32_t vertex = 0; vertex < vertices; vertex++) {
-						for (const uint16_t joint : mesh.Joints[vertex])
-							writer.WriteUInt16(joint);
-						for (const float weight : mesh.Weights[vertex])
-							writer.WriteFloat(weight);
+						writer.WriteRaw(&mesh.Joints[vertex], sizeof(EditableJoints));
+						writer.WriteRaw(&mesh.Weights[vertex], sizeof(EditableWeights));
 					}
 				}
 				for (const auto &channel : mesh.Attributes) {
 					const bool present = channel.size() == vertices;
 					writer.WriteUInt32(present ? vertices : 0);
-					if (present)
-						for (const auto &value : channel)
-							for (const float component : value)
-								writer.WriteFloat(component);
+					if (present) WriteWords(writer, channel);
 				}
 				const bool welded = mesh.Welds.size() == vertices;
 				writer.WriteUInt32(welded ? vertices : 0);
-				if (welded)
-					for (const uint32_t weld : mesh.Welds)
-						writer.WriteUInt32(weld);
+				if (welded) WriteWords(writer, mesh.Welds);
 			}
 		}
 
@@ -1962,55 +1990,32 @@ namespace engine::scene {
 
 				// Counts are checked against the bytes left before anything is
 				// sized by them: a row a server sent is not a row this wrote.
-				constexpr size_t VERTEX_BYTES = 12 * sizeof(float);
+				constexpr size_t VERTEX_BYTES = MESH_VERTEX_WORDS * sizeof(float);
 				const uint32_t vertices = reader.ReadUInt32();
 				if (vertices > reader.Remaining() / VERTEX_BYTES) {
 					reader.Fail();
 					return;
 				}
-				mesh.Positions.reserve(vertices);
-				mesh.Normals.reserve(vertices);
-				mesh.UVs.reserve(vertices);
-				mesh.Colours.reserve(vertices);
-				mesh.Alphas.reserve(vertices);
-				for (uint32_t vertex = 0; vertex < vertices; vertex++) {
-					core::Vector3 position;
-					position.X = reader.ReadFloat();
-					position.Y = reader.ReadFloat();
-					position.Z = reader.ReadFloat();
-					mesh.Positions.push_back(position);
-
-					core::Vector3 normal;
-					normal.X = reader.ReadFloat();
-					normal.Y = reader.ReadFloat();
-					normal.Z = reader.ReadFloat();
-					mesh.Normals.push_back(normal);
-
-					core::Vector2 uv;
-					uv.X = reader.ReadFloat();
-					uv.Y = reader.ReadFloat();
-					mesh.UVs.push_back(uv);
-
-					core::Color3 colour;
-					colour.R = reader.ReadFloat();
-					colour.G = reader.ReadFloat();
-					colour.B = reader.ReadFloat();
-					mesh.Colours.push_back(colour);
-
-					mesh.Alphas.push_back(reader.ReadFloat());
+				mesh.Positions.resize(vertices);
+				mesh.Normals.resize(vertices);
+				mesh.UVs.resize(vertices);
+				mesh.Colours.resize(vertices);
+				mesh.Alphas.resize(vertices);
+				const std::byte *from = reader.ReadRawView(vertices * VERTEX_BYTES).data();
+				for (uint32_t vertex = 0; vertex < vertices; vertex++, from += VERTEX_BYTES) {
+					float in[MESH_VERTEX_WORDS];
+					std::memcpy(in, from, sizeof(in));
+					mesh.Positions[vertex] = {in[0], in[1], in[2]};
+					mesh.Normals[vertex] = {in[3], in[4], in[5]};
+					mesh.UVs[vertex] = {in[6], in[7]};
+					mesh.Colours[vertex] = {in[8], in[9], in[10]};
+					mesh.Alphas[vertex] = in[11];
 				}
 
-				const uint32_t indices = reader.ReadUInt32();
-				if (indices > reader.Remaining() / sizeof(uint32_t)) {
+				ReadWords(reader, mesh.Indices, reader.ReadUInt32());
+				// Every consumer indexes the arrays above with these.
+				if (std::ranges::any_of(mesh.Indices, [&](uint32_t entry) { return entry >= vertices; }))
 					reader.Fail();
-					return;
-				}
-				mesh.Indices.reserve(indices);
-				for (uint32_t entry = 0; entry < indices; entry++) {
-					mesh.Indices.push_back(reader.ReadUInt32());
-					// Every consumer indexes the arrays above with these.
-					if (mesh.Indices.back() >= vertices) reader.Fail();
-				}
 				if (reader.Failed()) {
 					mesh.Indices.clear();
 					return;
@@ -2039,24 +2044,15 @@ namespace engine::scene {
 				mesh.Joints.resize(skinned);
 				mesh.Weights.resize(skinned);
 				for (uint32_t vertex = 0; vertex < skinned; vertex++) {
-					for (uint16_t &joint : mesh.Joints[vertex])
-						joint = reader.ReadUInt16();
-					for (float &weight : mesh.Weights[vertex])
-						weight = reader.ReadFloat();
+					reader.ReadRaw(&mesh.Joints[vertex], sizeof(EditableJoints));
+					reader.ReadRaw(&mesh.Weights[vertex], sizeof(EditableWeights));
 				}
 				for (auto &channel : mesh.Attributes) {
-					channel.clear();
-					channel.resize(optionalCount());
-					for (auto &value : channel)
-						for (float &component : value)
-							component = reader.ReadFloat();
+					ReadWords(reader, channel, optionalCount());
 				}
-				mesh.Welds.clear();
-				mesh.Welds.resize(optionalCount());
-				for (uint32_t &weld : mesh.Welds) {
-					weld = reader.ReadUInt32();
-					if (weld >= vertices) reader.Fail();
-				}
+				ReadWords(reader, mesh.Welds, optionalCount());
+				if (std::ranges::any_of(mesh.Welds, [&](uint32_t weld) { return weld >= vertices; }))
+					reader.Fail();
 				if (reader.Failed()) mesh.Welds.clear();
 				// Describes edits to the row this one replaced, not to these arrays.
 				mesh.StreamChanges = {};
