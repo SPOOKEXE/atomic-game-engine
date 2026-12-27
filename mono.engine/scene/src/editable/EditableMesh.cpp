@@ -131,7 +131,7 @@ namespace engine::scene {
 			return signature == 0 ? 1 : signature;
 		}
 
-		bool SameGeometry(const EditableMesh &mesh, const EditableMeshGeometry &geometry) {
+		bool SameGeometry(const EditableMesh &mesh, const SharedMeshGeometry &geometry) {
 			return mesh.Positions == geometry.Positions && mesh.Normals == geometry.Normals &&
 				   mesh.UVs == geometry.UVs && mesh.Colours == geometry.Colours &&
 				   mesh.Alphas == geometry.Alphas && mesh.Indices == geometry.Indices &&
@@ -158,7 +158,7 @@ namespace engine::scene {
 		// so a consumer can patch them as it would a SetEditableVertexStream()
 		// write. Zero when anything else changed and the replacement is a
 		// rebuild.
-		uint16_t ReplacedStreams(const EditableMesh &mesh, const EditableMeshGeometry &geometry) {
+		uint16_t ReplacedStreams(const EditableMesh &mesh, const SharedMeshGeometry &geometry) {
 			if (mesh.Positions.size() != geometry.Positions.size() || !mesh.Welds.empty() ||
 				mesh.Indices != geometry.Indices || mesh.Colours != geometry.Colours ||
 				mesh.Alphas != geometry.Alphas || mesh.Joints != geometry.Joints ||
@@ -185,11 +185,6 @@ namespace engine::scene {
 
 		void ApplyPreparedEditableMesh(EditableMesh &mesh, PreparedEditableMesh &prepared) noexcept {
 			const uint16_t streams = ReplacedStreams(mesh, prepared.Geometry);
-			static_assert(std::is_nothrow_swappable_v<std::vector<core::Vector3>>);
-			static_assert(std::is_nothrow_swappable_v<std::vector<core::Vector2>>);
-			static_assert(std::is_nothrow_swappable_v<std::vector<core::Color3>>);
-			static_assert(std::is_nothrow_swappable_v<std::vector<float>>);
-			static_assert(std::is_nothrow_swappable_v<std::vector<uint32_t>>);
 			mesh.Positions.swap(prepared.Geometry.Positions);
 			mesh.Normals.swap(prepared.Geometry.Normals);
 			mesh.UVs.swap(prepared.Geometry.UVs);
@@ -970,6 +965,30 @@ namespace engine::scene {
 		return SignGeometry(geometry);
 	}
 
+	SharedMeshGeometry::SharedMeshGeometry(EditableMeshGeometry geometry)
+		: Positions(std::move(geometry.Positions)), Normals(std::move(geometry.Normals)),
+		  UVs(std::move(geometry.UVs)), Colours(std::move(geometry.Colours)),
+		  Alphas(std::move(geometry.Alphas)), Indices(std::move(geometry.Indices)),
+		  Joints(std::move(geometry.Joints)), Weights(std::move(geometry.Weights)) {
+		for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++)
+			Attributes[channel] = std::move(geometry.Attributes[channel]);
+	}
+
+	EditableMeshGeometry SharedMeshGeometry::Take() && {
+		EditableMeshGeometry taken;
+		taken.Positions = Positions.Take();
+		taken.Normals = Normals.Take();
+		taken.UVs = UVs.Take();
+		taken.Colours = Colours.Take();
+		taken.Alphas = Alphas.Take();
+		taken.Indices = Indices.Take();
+		taken.Joints = Joints.Take();
+		taken.Weights = Weights.Take();
+		for (size_t channel = 0; channel < EDITABLE_ATTRIBUTE_CHANNELS; channel++)
+			taken.Attributes[channel] = Attributes[channel].Take();
+		return taken;
+	}
+
 	PreparedEditableMesh PrepareEditableMesh(EditableMeshGeometry geometry) {
 		PreparedEditableMesh prepared;
 		prepared.Valid = geometry.Positions.size() == geometry.Normals.size() &&
@@ -989,7 +1008,7 @@ namespace engine::scene {
 		if (prepared.Valid) prepared.Valid = ValidExtras(geometry);
 
 		prepared.Signature = SignGeometry(geometry);
-		prepared.Geometry = std::move(geometry);
+		prepared.Geometry = SharedMeshGeometry(std::move(geometry));
 		return prepared;
 	}
 
@@ -1187,12 +1206,13 @@ namespace engine::scene {
 		// swap-and-pop, three indices at a time - the method's own header
 		// carries what this does to the last triangle's id.
 		const size_t last = triangles - 1;
+		std::vector<uint32_t> &indices = mesh->Indices.Edit();
 		if (triangle != last) {
-			mesh->Indices[triangle * 3 + 0] = mesh->Indices[last * 3 + 0];
-			mesh->Indices[triangle * 3 + 1] = mesh->Indices[last * 3 + 1];
-			mesh->Indices[triangle * 3 + 2] = mesh->Indices[last * 3 + 2];
+			indices[triangle * 3 + 0] = indices[last * 3 + 0];
+			indices[triangle * 3 + 1] = indices[last * 3 + 1];
+			indices[triangle * 3 + 2] = indices[last * 3 + 2];
 		}
-		mesh->Indices.resize(last * 3);
+		indices.resize(last * 3);
 		mesh->Signature = 0;
 		mesh->Revision++;
 		return true;
@@ -1208,7 +1228,7 @@ namespace engine::scene {
 		if (mesh->Positions[vertex] == position) {
 			return true;
 		}
-		mesh->Positions[vertex] = position;
+		mesh->Positions.Edit()[vertex] = position;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::Position), vertex, vertex + 1);
@@ -1224,7 +1244,7 @@ namespace engine::scene {
 		if (mesh->Normals[vertex] == normal) {
 			return true;
 		}
-		mesh->Normals[vertex] = normal;
+		mesh->Normals.Edit()[vertex] = normal;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::Normal), vertex, vertex + 1);
@@ -1239,7 +1259,7 @@ namespace engine::scene {
 		if (mesh->UVs[vertex] == uv) {
 			return true;
 		}
-		mesh->UVs[vertex] = uv;
+		mesh->UVs.Edit()[vertex] = uv;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		NoteStreams(*mesh, EditableStreamBit(EditableVertexStream::UV), vertex, vertex + 1);
@@ -1256,8 +1276,8 @@ namespace engine::scene {
 		if (mesh->Colours[vertex] == colour && mesh->Alphas[vertex] == alpha) {
 			return true;
 		}
-		mesh->Colours[vertex] = colour;
-		mesh->Alphas[vertex] = alpha;
+		mesh->Colours.Edit()[vertex] = colour;
+		mesh->Alphas.Edit()[vertex] = alpha;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		return true;
@@ -1306,8 +1326,8 @@ namespace engine::scene {
 			mesh->Joints.assign(mesh->Positions.size(), EditableJoints{});
 			mesh->Weights.assign(mesh->Positions.size(), EditableWeights{});
 		}
-		mesh->Joints[vertex] = slots;
-		mesh->Weights[vertex] = amounts;
+		mesh->Joints.Edit()[vertex] = slots;
+		mesh->Weights.Edit()[vertex] = amounts;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		return true;
@@ -1328,7 +1348,7 @@ namespace engine::scene {
 		auto &values = mesh->Attributes[channel];
 		const bool carried = !values.empty();
 		if (!carried) values.assign(mesh->Positions.size(), EditableAttribute{});
-		values[vertex] = value;
+		values.Edit()[vertex] = value;
 		mesh->Signature = 0;
 		mesh->Revision++;
 		// A new channel changes what the mesh carries, which no patch describes.
@@ -1434,7 +1454,8 @@ namespace engine::scene {
 			if (same) return true;
 			EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
 			core::Vector3 *to =
-				(stream == EditableVertexStream::Position ? mesh->Positions : mesh->Normals).data() + first;
+				(stream == EditableVertexStream::Position ? mesh->Positions : mesh->Normals).Edit().data() +
+				first;
 			for (size_t record = 0; record < written; record++) {
 				to[record].X = in[record * 3];
 				to[record].Y = in[record * 3 + 1];
@@ -1484,28 +1505,29 @@ namespace engine::scene {
 			const size_t vertex = first + record;
 			switch (stream) {
 			case EditableVertexStream::UV:
-				mesh->UVs[vertex] = core::Vector2{floats[record * 2], floats[record * 2 + 1]};
+				mesh->UVs.Edit()[vertex] = core::Vector2{floats[record * 2], floats[record * 2 + 1]};
 				break;
 			case EditableVertexStream::Colour: {
 				const EditableAttribute value = float4(record);
-				mesh->Colours[vertex] = core::Color3{value[0], value[1], value[2]};
-				mesh->Alphas[vertex] = value[3];
+				mesh->Colours.Edit()[vertex] = core::Color3{value[0], value[1], value[2]};
+				mesh->Alphas.Edit()[vertex] = value[3];
 				break;
 			}
 			case EditableVertexStream::Weld:
 				if (mesh->Welds.empty()) {
-					mesh->Welds.resize(vertices);
+					std::vector<uint32_t> own(vertices);
 					for (size_t index = 0; index < vertices; index++)
-						mesh->Welds[index] = static_cast<uint32_t>(index);
+						own[index] = static_cast<uint32_t>(index);
+					mesh->Welds = std::move(own);
 				}
-				mesh->Welds[vertex] = welds[record];
+				mesh->Welds.Edit()[vertex] = welds[record];
 				break;
 			default:
 				if (mesh->Attributes[channel].empty()) {
 					mesh->Attributes[channel].assign(vertices, EditableAttribute{});
 					patch = false;
 				}
-				mesh->Attributes[channel][vertex] = float4(record);
+				mesh->Attributes[channel].Edit()[vertex] = float4(record);
 				break;
 			}
 		}
@@ -1568,7 +1590,7 @@ namespace engine::scene {
 		if (!changed) return true;
 
 		EditableMesh *mesh = store.GetMutable<EditableMesh>(instance);
-		std::copy(normals.begin(), normals.end(), mesh->Normals.begin() + first);
+		std::copy(normals.begin(), normals.end(), mesh->Normals.Edit().begin() + first);
 		mesh->Signature = 0;
 		mesh->Revision++;
 		NoteStreams(
@@ -1675,7 +1697,7 @@ namespace engine::scene {
 					};
 				}
 				const core::Vector3 centre = (low + high) * 0.5f;
-				for (core::Vector3 &position : cell.Positions)
+				for (core::Vector3 &position : cell.Positions.Edit())
 					position = position - centre;
 				// Flat cells have no thickness on one axis; a bound needs some.
 				const core::Vector3 half = (high - low) * 0.5f;

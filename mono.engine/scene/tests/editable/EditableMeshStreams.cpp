@@ -213,7 +213,7 @@ TEST_CASE("a replacement that only moves vertices records a patchable revision",
 	moved.Indices = before.Indices;
 	moved.Joints = before.Joints;
 	moved.Weights = before.Weights;
-	moved.Attributes = before.Attributes;
+	std::ranges::copy(before.Attributes, moved.Attributes.begin());
 	moved.Positions[3] = {7, 8, 9};
 	REQUIRE(scene::ReplaceEditableMesh(store, mesh, moved) == scene::EditableMeshCommit::Applied);
 	const auto *held = store.Get<scene::EditableMesh>(mesh);

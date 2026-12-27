@@ -54,10 +54,11 @@ namespace engine::vegetation {
 		std::array<FittedMesh, PLANT_LEVELS> meshes = MeshesOfPlant(recipe, plant);
 		FittedMesh &mesh = meshes[std::min(level, PLANT_LEVELS - 1)];
 		// Back on its root, where somebody editing it expects the origin.
-		for (core::Vector3 &position : mesh.Prepared.Geometry.Positions)
+		scene::EditableMeshGeometry geometry = std::move(mesh.Prepared.Geometry).Take();
+		for (core::Vector3 &position : geometry.Positions)
 			position = position + mesh.Centre;
 		return {
-			scene::PrepareEditableMesh(std::move(mesh.Prepared.Geometry)),
+			scene::PrepareEditableMesh(std::move(geometry)),
 			mesh.Centre - mesh.HalfExtent,
 			mesh.Centre + mesh.HalfExtent
 		};

@@ -15,7 +15,7 @@ namespace engine::render::test {
 	inline assets::MeshData GrownSpecies(const char *species, size_t level = 0) {
 		const vegetation::SpeciesRecipe *const recipe = vegetation::FindBuiltInSpecies(species);
 		REQUIRE(recipe != nullptr);
-		const scene::EditableMeshGeometry grown =
+		const scene::SharedMeshGeometry grown =
 			vegetation::GrowPlantMesh(*recipe, {.Seed = 3, .Frame = {}}, level).Mesh.Geometry;
 		assets::MeshData mesh;
 		for (size_t at = 0; at < grown.Positions.size(); ++at) {

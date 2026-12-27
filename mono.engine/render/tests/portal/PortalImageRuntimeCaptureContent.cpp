@@ -425,7 +425,7 @@ static void CheckFlipbookScenario(
 		worlds.Universe.Enter(worlds.Destination, [&](ecs::Store &store) {
 			auto *mesh = store.GetMutable<scene::EditableMesh>(editable);
 			// Keep the bounds fixed: renderer fits the mesh to the part's authored size.
-			mesh->Positions[2].X = .375f;
+			mesh->Positions.Edit()[2].X = .375f;
 			++mesh->Revision;
 		});
 		const auto changed = capture(PortalImageVersion{prepared.ContentRevision, prepared.LightingRevision});

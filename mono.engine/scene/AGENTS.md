@@ -65,6 +65,9 @@ The build cannot refuse most of these, so they are conventions.
 - A mesh lies in its part one way, `FitMesh`: middle on the part, stretched to its
   size. The renderer, the paint and `FittedShapes` all use it. A shape in
   `CollisionShapes` is as authored; nothing but `FittedShapes` moves one.
+- The arrays of an `EditableMesh` are `core::SharedArray`: worlds that commit one
+  prepared mesh hold its bytes once. Write through `Edit()`, once for a loop, and
+  never keep the pointer of a read past a write.
 - `CollisionShapes` and `MeshCatalogue` are registered with an empty writer:
   `Store::Save` refuses a resource with none, and a receiver derives them from
   its own content. Never send a derived shape or count.

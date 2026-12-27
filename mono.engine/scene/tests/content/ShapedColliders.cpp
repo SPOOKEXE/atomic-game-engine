@@ -138,7 +138,7 @@ namespace {
 		mesh.Positions = {{0, 0, 0}, {2, 0, 0}};
 		mesh.Indices.clear();
 		if (whole) {
-			mesh.Positions.insert(mesh.Positions.end(), {{0, 0, 2}, {0, height, 0}});
+			mesh.Positions = {{0, 0, 0}, {2, 0, 0}, {0, 0, 2}, {0, height, 0}};
 			mesh.Indices = {0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2};
 		}
 		mesh.Revision++;

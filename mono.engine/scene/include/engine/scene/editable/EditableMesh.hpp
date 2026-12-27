@@ -52,6 +52,7 @@
 // @tier L7 · shared
 
 #include <engine/core/Name.hpp>
+#include <engine/core/SharedArray.hpp>
 #include <engine/core/types/Color3.hpp>
 #include <engine/core/types/Vector2.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -154,54 +155,54 @@ namespace engine::scene {
 	// @since v0.18
 	struct EditableMesh {
 		// Object-space positions. What `AddVertex` appends to.
-		std::vector<core::Vector3> Positions;
+		core::SharedArray<core::Vector3> Positions;
 
 		// Per-vertex normals, need not be unit length - `render::MeshVertex`
 		// carries the same relaxation. Defaults to straight up for a vertex
 		// nothing has set one for, which reads as flat-lit rather than as a
 		// missing normal.
-		std::vector<core::Vector3> Normals;
+		core::SharedArray<core::Vector3> Normals;
 
 		// Per-vertex texture coordinates.
-		std::vector<core::Vector2> UVs;
+		core::SharedArray<core::Vector2> UVs;
 
 		// Per-vertex colour, multiplied into whatever the part's own texture
 		// samples - `assets::Submesh::BaseColour` one level down, spread
 		// across the vertices instead of held once for the whole run.
-		std::vector<core::Color3> Colours;
+		core::SharedArray<core::Color3> Colours;
 
 		// Per-vertex transparency, parallel to `Colours` and kept apart from it
 		// for `Visual::Transparency`'s reason: a colour and how much of it shows
 		// are two different questions with two different consumers. 0 is
 		// opaque, a new vertex's value; 1 is fully transparent, which the
 		// renderer applies as the run's opacity `1 - alpha`.
-		std::vector<float> Alphas;
+		core::SharedArray<float> Alphas;
 
 		// The triangle list. Always a multiple of three; three consecutive
 		// entries are one triangle's vertex ids, counter-clockwise seen from
 		// outside - `render/AGENTS.md`'s winding rule, unchanged for a mesh
 		// built in code.
-		std::vector<uint32_t> Indices;
+		core::SharedArray<uint32_t> Indices;
 
 		// Per-vertex skin: four palette slots and their weights. Both empty
 		// for an unskinned mesh, otherwise both parallel to `Positions`.
 		// Weights need not sum to one; the render adapter normalises them, and
 		// a vertex whose weights are all zero is drawn unskinned.
 		//@{
-		std::vector<EditableJoints> Joints;
-		std::vector<EditableWeights> Weights;
+		core::SharedArray<EditableJoints> Joints;
+		core::SharedArray<EditableWeights> Weights;
 		//@}
 
 		// Up to `EDITABLE_ATTRIBUTE_CHANNELS` free float4 channels a shader can
 		// read. Each is empty or parallel to `Positions`.
-		std::array<std::vector<EditableAttribute>, EDITABLE_ATTRIBUTE_CHANNELS> Attributes;
+		std::array<core::SharedArray<EditableAttribute>, EDITABLE_ATTRIBUTE_CHANNELS> Attributes;
 
 		// Optional canonical point per vertex: empty, or one entry per vertex
 		// naming the vertex whose position it shares. Render vertices split
 		// along a UV seam name the same canonical index, so normal
 		// recalculation and the automatic LOD builder treat them as one point.
 		// Cleared by every whole-geometry replacement.
-		std::vector<uint32_t> Welds;
+		core::SharedArray<uint32_t> Welds;
 
 		// Presentation-only attribute encoding. The canonical arrays above remain
 		// authoritative for editing, saves and collision; the render adapter makes
@@ -266,6 +267,26 @@ namespace engine::scene {
 		std::array<std::vector<EditableAttribute>, EDITABLE_ATTRIBUTE_CHANNELS> Attributes;
 	};
 
+	// Finished geometry in arrays that copies share. The same arrays as
+	// `EditableMeshGeometry`, which is what one is built in.
+	struct SharedMeshGeometry {
+		SharedMeshGeometry() = default;
+		// Takes the arrays over without a copy.
+		explicit SharedMeshGeometry(EditableMeshGeometry geometry);
+		// The arrays to build on with. A copy only of those that something else holds.
+		EditableMeshGeometry Take() &&;
+
+		core::SharedArray<core::Vector3> Positions;
+		core::SharedArray<core::Vector3> Normals;
+		core::SharedArray<core::Vector2> UVs;
+		core::SharedArray<core::Color3> Colours;
+		core::SharedArray<float> Alphas;
+		core::SharedArray<uint32_t> Indices;
+		core::SharedArray<EditableJoints> Joints;
+		core::SharedArray<EditableWeights> Weights;
+		std::array<core::SharedArray<EditableAttribute>, EDITABLE_ATTRIBUTE_CHANNELS> Attributes;
+	};
+
 	// Where one attribute sits in a packed vertex buffer: element `i` starts
 	// at `Offset + i * Stride` bytes. A zero stride means tightly packed.
 	struct EditableBufferField {
@@ -326,8 +347,9 @@ namespace engine::scene {
 	//
 	// @since v0.19
 	struct PreparedEditableMesh {
-		// The owned geometry to publish.
-		EditableMeshGeometry Geometry;
+		// The geometry to publish. Copies share it, so what was prepared once can go
+		// into the rows of several worlds and be held once.
+		SharedMeshGeometry Geometry;
 
 		// Exact content signature of `Geometry`.
 		uint64_t Signature = 0;
