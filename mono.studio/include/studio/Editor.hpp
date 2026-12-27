@@ -4124,7 +4124,8 @@ namespace studio {
 		//         refusal to start rather than a run that cannot be undone.
 		bool BeginRun(WorldId world, RunMode mode);
 
-		// Releases host and device storage retained for one world.
+		// Releases host and device storage retained for one world, and everything on the
+		// device that is filed under the world's name.
 		//
 		// Called before the world is destroyed so a grown particle pool returns
 		// its memory when Stop, Remove World, or New Game ends its lifetime.

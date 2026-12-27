@@ -16,6 +16,7 @@
 #include "EditorState.hpp"
 #include "ProceduralPanel.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/assets/ContentHash.hpp>
 #include <engine/assets/LocalStore.hpp>
 #include <engine/assets/Mesh.hpp>
@@ -847,6 +848,10 @@ namespace studio {
 			REQUIRE_FALSE(editor.Runs.back().Links.empty());
 			REQUIRE(editor.Runs.back().Links.front() != nullptr);
 			return editor.Runs.back().Links.front()->ReplicaWorld();
+		}
+
+		static engine::render::Renderer &Render(Editor &editor) {
+			return editor.Renderer;
 		}
 
 		static bool AddDemo(Editor &editor, const engine::examples::DemoEntry &demo) {
@@ -4083,6 +4088,44 @@ TEST_CASE(
 		}));
 	});
 	studio::ViewportCameraProbe::Stop(editor);
+	editor.Shutdown();
+}
+
+// A Play client's world has a new name on every Play, so what the renderer files under it
+// is unreachable after Stop and only takes the card's memory.
+TEST_CASE("Stop gives back what the renderer held for the run's worlds", "[studio][viewports][worlds][gpu]") {
+	using namespace engine;
+	using Probe = studio::ViewportCameraProbe;
+	studio::Editor editor;
+	REQUIRE(Probe::Initialise(editor, 1));
+	const core::Name mesh("run.mesh"), picture("run.picture");
+	const core::Name authored = editor.Universe->NameOf(editor.Active);
+	for (int cycle = 0; cycle < 2; ++cycle) {
+		INFO("Play/Stop cycle " << cycle);
+		const auto replica = Probe::StartPlay(editor);
+		REQUIRE(replica.IsValid());
+		const core::Name played = editor.Universe->NameOf(replica);
+		REQUIRE(played != authored);
+		for (const core::Name owner : {authored, played, core::Name()}) {
+			REQUIRE(
+				Probe::Render(editor).AddMesh(mesh, assets::MakeBuiltin(assets::BuiltinMesh::Cube), owner)
+			);
+			REQUIRE(
+				Probe::Render(editor).AddTexture(
+					picture, assets::MakeBuiltin(assets::BuiltinTexture::Checker), owner
+				)
+			);
+		}
+		Probe::Stop(editor);
+		for (const core::Name owner : {authored, played}) {
+			INFO("world " << owner.Text());
+			CHECK(Probe::Render(editor).MeshRevision(mesh, owner) == 0);
+			CHECK(Probe::Render(editor).TextureHandle(picture, owner) == nullptr);
+		}
+		// Shared content belongs to no world and stays.
+		CHECK(Probe::Render(editor).MeshRevision(mesh) != 0);
+		CHECK(Probe::Render(editor).TextureHandle(picture) != nullptr);
+	}
 	editor.Shutdown();
 }
 

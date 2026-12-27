@@ -5229,9 +5229,7 @@ namespace studio {
 		if (Commands != nullptr) Commands->Clear();
 
 		for (const WorldId existing : Universe->Worlds()) {
-			const Name owner = Universe->NameOf(existing);
 			ReleaseWorldResidency(existing);
-			if (owner.IsValid()) Renderer.DropContentOwner(owner);
 			Universe->Destroy(existing);
 		}
 
@@ -5543,9 +5541,7 @@ namespace studio {
 			PortalImages->Clear();
 		}
 		for (const WorldId world : Universe->Worlds()) {
-			const Name owner = Universe->NameOf(world);
 			ReleaseWorldResidency(world);
-			if (owner.IsValid()) Renderer.DropContentOwner(owner);
 		}
 
 		ClearScriptTabs();
@@ -6519,10 +6515,7 @@ namespace studio {
 		}
 
 		const std::string name(Label(Universe->NameOf(world)));
-		const Name owner = Universe->NameOf(world);
 		ReleaseWorldResidency(world);
-		// Content uploaded under the world's name; nothing else frees it.
-		if (owner.IsValid()) Renderer.DropContentOwner(owner);
 		if (Commands != nullptr) Commands->Forget(world);
 		for (ViewportState &viewport : Extras) {
 			if (viewport.World == world) viewport.World = {};
@@ -7635,6 +7628,9 @@ namespace studio {
 			identity = store.Identity();
 		});
 		ForgetEditableUploads(identity);
+		// Meshes, pictures, graphs and shaders filed under the world's name. Nothing else
+		// frees them, and a Play client's world is a new one on every Play.
+		Renderer.DropContentOwner(Universe->NameOf(world));
 	}
 
 	void Editor::ForgetEditableUploads(uint64_t identity) {
