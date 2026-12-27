@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -359,6 +360,48 @@ TEST_CASE("the fetch downloader installs over a real HTTP socket", "[installer]"
 	InstallState state;
 	REQUIRE(LoadState(root, state, error));
 	CHECK(state.Components.count("client") == 1);
+	fs::remove_all(dir);
+}
+
+TEST_CASE("the fetch downloader reads the real GitHub releases API", "[installer]") {
+	// Live network, on purpose: the loopback test above cannot prove the
+	// downloader trusts GitHub's certificate or that the parsers accept the
+	// real API answer. Set ATOMIC_LIVE_GITHUB=1 to run it; without the flag
+	// the test is skipped, never silently passed.
+	if (std::getenv("ATOMIC_LIVE_GITHUB") == nullptr) SKIP("set ATOMIC_LIVE_GITHUB=1 for the live GitHub test");
+
+	const fs::path dir = Scratch("live-github");
+	const Downloader downloader = MakeFetchDownloader();
+	std::string error;
+
+	const fs::path list = dir / "releases.json";
+	REQUIRE(downloader(ReleasesUrl("SPOOKEXE/atomic-game-engine"), list, error));
+	std::ifstream listIn(list, std::ios::binary);
+	std::string listText((std::istreambuf_iterator<char>(listIn)), std::istreambuf_iterator<char>());
+	std::vector<std::string> tags;
+	REQUIRE(ParseReleaseTags(listText, tags, error));
+	REQUIRE_FALSE(tags.empty());
+
+	const fs::path release = dir / "release.json";
+	REQUIRE(downloader(ReleaseUrl("SPOOKEXE/atomic-game-engine", tags.front()), release, error));
+	std::ifstream releaseIn(release, std::ios::binary);
+	std::string releaseText((std::istreambuf_iterator<char>(releaseIn)), std::istreambuf_iterator<char>());
+	Release parsed;
+	REQUIRE(ParseRelease(releaseText, parsed, error));
+	CHECK(parsed.Tag == tags.front());
+	CHECK_FALSE(parsed.Assets.empty());
+
+	// A release predating per-component archives offers no components from
+	// its assets alone: synthesis must refuse rather than invent one.
+	const Release preComponent = [] {
+		Release r;
+		r.Tag = "v0.27.0";
+		r.Version = "0.27.0";
+		r.Assets = {{"atomic-0.27.0-linux-x86_64.tar.gz", "https://example.invalid/all.tar.gz", 1}};
+		return r;
+	}();
+	Manifest manifest;
+	CHECK_FALSE(ComponentsFromRelease(preComponent, "linux-x86_64", {}, manifest, error));
 	fs::remove_all(dir);
 }
 
