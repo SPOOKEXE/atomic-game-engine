@@ -236,9 +236,12 @@ TEST_CASE("Studio draws shipped meshes with no content source", "[studio][gpu][c
 	CheckPicture(program.Root / "studio.bmp");
 }
 
-TEST_CASE("a capture shows the client that Play makes", "[studio][gpu][capture][.]") {
+TEST_CASE(
+	"a capture shows the client that Play makes, with the passes it adds", "[studio][gpu][capture][.]"
+) {
 	const ShippedProgram program;
-	// Only the player's own copy of the world has the cyan wall.
+	// Only the player's own copy of the world has the cyan wall, and the pass that
+	// paints the left of the screen yellow.
 	constexpr std::string_view EMPTY = "game:GetService('Players').CharacterAutoLoads = false\n";
 	constexpr std::string_view WALL = R"(
 local wall = Instance.new("Part")
@@ -253,6 +256,14 @@ camera.CameraType = Enum.CameraType.Scriptable
 camera.CFrame = CFrame.lookAt(Vector3.zero, Vector3.new(0, 0, -20))
 camera.Parent = workspace
 workspace.CurrentCamera = camera
+local shader = Instance.new("ShaderScript")
+shader.Name = "SeenPaint"
+shader.Source = "vec4 Pass(PassInput i) { return vec4(1.0, 1.0, 0.0, i.UV.x < 0.33 ? 1.0 : 0.0); }"
+shader.Parent = workspace
+local pass = Instance.new("RenderPass")
+pass.Shader = "SeenPaint"
+pass.Stage = Enum.PassStage.Transparent
+pass.Parent = game:GetService("Lighting")
 )";
 	const fs::path scripts = core::Paths::Assets() / "examples/scripts";
 	WriteFile(scripts / "Seen.luau", EMPTY.data(), EMPTY.size());
@@ -274,7 +285,10 @@ workspace.CurrentCamera = camera
 		SDL_LoadBMP(options.Capture.string().c_str()), SDL_DestroySurface
 	);
 	REQUIRE(image);
+	const Colours left = CountThird(image.get(), 0);
 	const Colours middle = CountThird(image.get(), 1);
-	CAPTURE(image->w, image->h, middle.Cyan);
-	CHECK(middle.Cyan > static_cast<size_t>(image->w) * static_cast<size_t>(image->h) / 9);
+	CAPTURE(image->w, image->h, left.Yellow, middle.Cyan);
+	const size_t enough = static_cast<size_t>(image->w) * static_cast<size_t>(image->h) / 9;
+	CHECK(middle.Cyan > enough);
+	CHECK(left.Yellow > enough);
 }

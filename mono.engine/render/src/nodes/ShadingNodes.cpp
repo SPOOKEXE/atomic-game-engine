@@ -2641,7 +2641,9 @@ namespace engine::render {
 
 	const Renderer::Impl::PostProcessVariant *ViewRecording::GradeOfWorld() const {
 		if (Prepared.Refuses(scene::RenderFeature::PostProcessing)) return nullptr;
-		const auto found = State->PostProcessPipelines.find(State->ShaderOwnerOf(*Input.Source, {}).Id());
+		const auto found = State->PostProcessPipelines.find(
+			State->ShaderOwnerOf(*Input.Source, Input.Source->ImageGraphWorldName).Id()
+		);
 		return found != State->PostProcessPipelines.end() ? &found->second : nullptr;
 	}
 
@@ -2746,7 +2748,8 @@ namespace engine::render {
 		if (!std::exchange(Live.PassImagesCleared, true))
 			for (auto &[name, held] : pbr.PassImages)
 				held.Scale = {0.0f, 0.0f};
-		const core::Name owner = State->ShaderOwnerOf(*Input.Source, {});
+		// The passes and the grade come with the lighting, which in Play is the shown client's.
+		const core::Name owner = State->ShaderOwnerOf(*Input.Source, Input.Source->ImageGraphWorldName);
 		const auto drawn = [&](core::Name shader) {
 			if (!shader.IsValid()) return true;
 			// A layer stack is named for the base it covers.

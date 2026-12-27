@@ -3501,7 +3501,9 @@ namespace studio {
 								))
 								VisualResourceRevision++;
 						});
-					LastPostProcessShader = Renderer.PostProcessShaderName(shaderOwner);
+					LastPostProcessShader = Renderer.PostProcessShaderName(
+						IsReplicaWorld(shown) ? Universe->NameOf(shown) : shaderOwner
+					);
 				}
 
 				// **The geometry and the pictures a script built, uploaded
