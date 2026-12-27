@@ -152,7 +152,7 @@ PIPELINES:
 - [_] Frame-budget policy: temporal rendering, dynamic resolution, variable-rate shading and automatic quality allocation.
 - [_] Frame capture and replay format for renderer diagnosis.
 - [_] Shared signed-distance-field service, only once two or more subsystems have a measured need.
-- [_] One benchmark tool behind `just bench`, in place of `version-impact`, `demo-bench`, `demo-profile`, `demo-frame-rates` and the separate bench recipes: one-minute runs over a varied set of demos, servers and links, an id for each entry (a new demo has one by itself, a second implementation is one entry), and frame time, heap, GPU memory and CPU to GPU traffic read from the existing profilers into a kept history ([plan](docs/system-plans/benchmark-tooling.md)).
+- [x] One benchmark tool behind `just bench`, in place of `version-impact`, `demo-bench`, `demo-profile`, `demo-frame-rates` and the separate bench recipes: runs of a minute, or 30 seconds for the big worlds, over demos, servers, links and functions, an id for each entry (a new demo has one by itself, a second implementation is one entry), and frame time, heap, GPU memory and CPU to GPU traffic read from the existing profilers into a kept history ([plan](docs/system-plans/benchmark-tooling.md)).
 - [_] Engine-wide performance-budget regression suite based on real release scenes.
 - [_] Studio time-travel inspection and subsystem freezing, after recording exposes a stable snapshot contract.
 - [_] (procedural, node-based) terrain generator (refer to discord references) - editablemesh, greedymesh, noise layers, node graph with previews, chunk-based, etc.
