@@ -7,7 +7,10 @@ mono_add_library(imagegraph
 )
 
 # The build cooks the graphs of DemoAssets with this evaluator, and unoptimised it takes several
-# times as long over every pixel. So a preset for debugging optimises this one file too.
+# times as long over every pixel. So a preset for debugging optimises this one file too, without the
+# precompiled header, which was made with other flags.
 if(NOT MONO_OPTIMISE AND NOT MSVC)
-	set_source_files_properties(src/Evaluate.cpp PROPERTIES COMPILE_OPTIONS -O2)
+	set_source_files_properties(src/Evaluate.cpp PROPERTIES
+		COMPILE_OPTIONS -O3
+		SKIP_PRECOMPILE_HEADERS ON)
 endif()
