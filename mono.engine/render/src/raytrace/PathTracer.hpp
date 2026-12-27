@@ -17,8 +17,11 @@
 // The `reference-trace` node draws it inside a render graph, a few samples a
 // frame, without waiting.
 //
+// Glass with a thickness bends light and takes its colour from how far light goes in it.
+// Rays towards a light go straight through, so glass throws a coloured shadow and no caustic.
+//
 // What it does not follow: portals and wormholes, particles, fog and clouds in
-// front of surfaces, bending through glass, and what an authored shader draws.
+// front of surfaces, and what an authored shader draws.
 //
 // @tier L12 · client
 

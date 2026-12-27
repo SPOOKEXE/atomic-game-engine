@@ -572,6 +572,9 @@ namespace engine::render {
 		bool WaterInSight() const;
 		bool EyeInWater() const;
 		//@}
+		// Whether light goes through any of the parts the `transparent` pass draws, in a view
+		// that lets it bend.
+		bool GlassInView() const;
 		// Whether the linear depth a node reads holds no surface at all.
 		bool OverEmptyScene(const graph::Node &node);
 

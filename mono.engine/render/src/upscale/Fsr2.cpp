@@ -65,7 +65,7 @@ namespace engine::render {
 			Fsr2[LUMINANCE] = State.LoadComputePipeline("fsr2-luminance.comp", 1, 0, 1, 1, 8, 8);
 			Fsr2[EXPOSURE] = State.LoadComputePipeline("fsr2-exposure.comp", 2, 0, 1, 0, 1, 1);
 			Fsr2[RECONSTRUCT] = State.LoadComputePipeline("fsr2-reconstruct.comp", 4, 0, 3, 1, 8, 8);
-			Fsr2[DEPTH_CLIP] = State.LoadComputePipeline("fsr2-depth-clip.comp", 9, 1, 2, 0, 8, 8);
+			Fsr2[DEPTH_CLIP] = State.LoadComputePipeline("fsr2-depth-clip.comp", 10, 1, 2, 0, 8, 8);
 			Fsr2[LOCK] = State.LoadComputePipeline("fsr2-lock.comp", 1, 0, 1, 0, 8, 8);
 			Fsr2[ACCUMULATE] = State.LoadComputePipeline("fsr2-accumulate.comp", 9, 0, 3, 0, 8, 8);
 		}
@@ -81,6 +81,7 @@ namespace engine::render {
 		const auto velocity = ReadPort(context, core::Name("velocity"));
 		const auto opaque = ReadPort(context, core::Name("opaque"));
 		const auto mark = ReadPort(context, core::Name("mark"));
+		const auto glass = Live.GlassTraced ? ReadPort(context, core::Name("glass")) : Impl::NamedTexture{};
 		if (Prepared.Temporal == nullptr || !depth.IsValid() || !velocity.IsValid()) return false;
 		TemporalView &view = *Prepared.Temporal;
 		TemporalResources &temporal = *State->Temporal;
@@ -121,7 +122,8 @@ namespace engine::render {
 			{int(blocksWide),
 			 int(blocksHigh),
 			 history ? int(view.Phase) : 0,
-			 (opaque.IsValid() ? 1 : 0) | (mark.IsValid() ? 2 : 0)},
+			 (opaque.IsValid() ? 1 : 0) | (mark.IsValid() ? 2 : 0) | (Live.LightTraced ? 4 : 0) |
+				 (glass.IsValid() ? 8 : 0)},
 			DeviceToView(Prepared.OutputMatrices.Projection),
 			{view.Jitter.x,
 			 view.Jitter.y,
@@ -157,7 +159,7 @@ namespace engine::render {
 			);
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, temporal.Fsr2[which]);
-			std::array<SDL_GPUTextureSamplerBinding, 9> samplers{};
+			std::array<SDL_GPUTextureSamplerBinding, 10> samplers{};
 			std::transform(reads.begin(), reads.end(), samplers.begin(), [&](SDL_GPUTexture *texture) {
 				return SDL_GPUTextureSamplerBinding{texture, Live.Sampler};
 			});
@@ -196,7 +198,8 @@ namespace engine::render {
 				 images.Velocity[now].Texture,
 				 previous(images.Velocity),
 				 images.Depth.Texture,
-				 mark.IsValid() ? mark.Texture : blank},
+				 mark.IsValid() ? mark.Texture : blank,
+				 glass.IsValid() ? glass.Texture : blank},
 				{images.Reactive.Texture, images.Prepared.Texture},
 				false,
 				wide,

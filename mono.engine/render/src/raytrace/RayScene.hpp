@@ -58,6 +58,9 @@ namespace engine::render {
 		// A plant's mesh, whose corners have a colour and whose instances have a tint. Its
 		// transmission is what a leaf scatters out of its far side, not what goes straight on.
 		inline constexpr uint32_t PLANT = 256;
+		// The skin of something clear all the way through, which bends rays. The next bit is
+		// `RAY_LEAVING` in path-common.glsl.
+		inline constexpr uint32_t SOLID = 512;
 	}
 
 	// One material run of one look, as `ray-scene.glsl` reads it.
@@ -67,9 +70,11 @@ namespace engine::render {
 		glm::vec3 Surface{1.0f};
 		float Opacity = 1.0f;
 		glm::vec3 Emission{0.0f};
+		// A cutout's, or the index of refraction of anything else.
 		float Cutoff = 0.0f;
 		glm::vec4 Base{1.0f};
-		// The image's cell in its sheet, and how much of a mirror shows its image.
+		// The image's cell in its sheet, and how much of a mirror shows its image, or the
+		// metres of a solid that give light its colour.
 		glm::vec4 Cell{1.0f, 0.0f, 0.0f, 1.0f};
 		// Texture layers here, and `RayLayers::MapOf` them on the device; -1 for none.
 		int32_t Colour = -1, Normal = -1, Roughness = -1, Metalness = -1;
@@ -754,9 +759,9 @@ namespace engine::render {
 		SDL_GPUComputePipeline *GuidePipeline = nullptr, *AccumulatePipeline = nullptr,
 							   *FilterPipeline = nullptr, *AccumulateShadowPipeline = nullptr,
 							   *FilterShadowPipeline = nullptr, *AnswerPipeline = nullptr,
-							   *ComposePipeline = nullptr;
+							   *ComposePipeline = nullptr, *GlassPipeline = nullptr;
 		// By what is traced, each made when a frame first asks for it.
-		std::array<SDL_GPUComputePipeline *, 5> LightingPipelines{};
+		std::array<SDL_GPUComputePipeline *, 6> LightingPipelines{};
 		// By view slot and node; `TraceReference`'s own have no node.
 		std::map<std::pair<size_t, uint32_t>, std::shared_ptr<ReferencePicture>> Pictures;
 		std::pair<size_t, uint32_t> LastPicture;

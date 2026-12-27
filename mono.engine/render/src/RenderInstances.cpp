@@ -589,7 +589,9 @@ namespace engine::render {
 				uniforms.Transmission = glm::vec4{
 					SlotIndexOfRefraction[slot],
 					SlotThickness[slot],
-					RefractionGuardTexture != nullptr ? 1.0f : 0.0f,
+					RefractionGuardTexture == nullptr ? 0.0f
+					: RefractionGuardTraced			  ? 2.0f
+													  : 1.0f,
 					RefractionTexture != nullptr ? 0.0f : 1.0f
 				};
 				if (rain != nullptr) {

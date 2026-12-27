@@ -260,7 +260,7 @@ namespace engine::render {
 			plan.Temporal = plan.Node.IsValid() && IsTemporal(plan.Method);
 			plan.Velocity = ReadsVelocity(pipeline, plan);
 			plan.History = plan.Temporal || plan.Velocity;
-			if (!plan.Node.IsValid()) return plan;
+			if (!plan.Node.IsValid() || plan.Method == UpscaleMethod::None) return plan;
 			const graph::Node &upscale = *pipeline.Find(plan.Node);
 			const float scale = upscale.Number(core::Name("scale"), 0.667f);
 			plan.Scale = std::isfinite(scale)

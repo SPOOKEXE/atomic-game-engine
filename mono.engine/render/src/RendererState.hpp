@@ -1552,6 +1552,8 @@ namespace engine::render {
 		// is blending into, which avoids a read/write feedback loop.
 		SDL_GPUTexture *RefractionTexture = nullptr;
 		SDL_GPUTexture *RefractionGuardTexture = nullptr;
+		// Whether that is what rays found at the glass, and not a wider picture to bend.
+		bool RefractionGuardTraced = false;
 		SDL_GPUSampler *RefractionSampler = nullptr;
 
 		// The ground grid, drawn in the transparent pass. See `grid.frag`: a

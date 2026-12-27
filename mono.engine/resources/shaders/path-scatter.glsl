@@ -21,6 +21,8 @@ struct Surface {
 	float Opacity;
 	float Passing; // the share of what is not reflected that goes straight on
 	uint Flags;
+	float Index; // of refraction
+	float Thickness; // metres of it that give light its colour, for RAY_SOLID
 	float MirrorShare;
 	float Away; // how far the ray that found it had come
 #ifdef RAY_PLANTS
@@ -110,17 +112,23 @@ vec3 Evaluate(Surface surface, vec3 view, vec3 light, out float density) {
 	return lobes.Specular + lobes.Diffuse;
 }
 
-// A direction off the diffuse layer or off the specular one.
-vec3 ScatterLobe(Surface surface, vec3 view, bool specular, vec2 point) {
+// The part of light an even border between two clear things reflects, by how much slower
+// light is past it than before it. One where none of it gets through.
+float DielectricFresnel(float cosine, float slower) {
+	float sine2 = (1.0 - cosine * cosine) / (slower * slower);
+	if (sine2 >= 1.0) return 1.0;
+	float past = sqrt(1.0 - sine2);
+	float across = (cosine - slower * past) / (cosine + slower * past);
+	float along = (slower * cosine - past) / (slower * cosine + past);
+	return 0.5 * (across * across + along * along);
+}
+
+// One of the normals of a rough surface that are visible from `view` (Heitz, "Sampling
+// the GGX Distribution of Visible Normals").
+vec3 VisibleNormal(Surface surface, vec3 view, vec2 point) {
 	vec3 tangent, bitangent;
 	Basis(surface.Normal, tangent, bitangent);
 	float phi = 2.0 * PI * point.x;
-	if (!specular) {
-		float radius = sqrt(point.y);
-		return normalize(tangent * cos(phi) * radius + bitangent * sin(phi) * radius + surface.Normal * sqrt(max(0.0, 1.0 - point.y)));
-	}
-	// The normals visible from `view` (Heitz, "Sampling the GGX Distribution of
-	// Visible Normals").
 	vec3 local = vec3(dot(view, tangent), dot(view, bitangent), dot(view, surface.Normal));
 	vec3 stretched = normalize(vec3(local.xy * surface.Alpha, local.z));
 	float across = dot(stretched.xy, stretched.xy);
@@ -131,7 +139,16 @@ vec3 ScatterLobe(Surface surface, vec3 view, bool specular, vec2 point) {
 	y = mix(sqrt(max(0.0, 1.0 - x * x)), y, s);
 	vec3 visible = x * first + y * second + sqrt(max(0.0, 1.0 - x * x - y * y)) * stretched;
 	vec3 h = normalize(vec3(visible.xy * surface.Alpha, max(visible.z, 0.0)));
-	return normalize(reflect(-view, tangent * h.x + bitangent * h.y + surface.Normal * h.z));
+	return tangent * h.x + bitangent * h.y + surface.Normal * h.z;
+}
+
+// A direction off the diffuse layer or off the specular one.
+vec3 ScatterLobe(Surface surface, vec3 view, bool specular, vec2 point) {
+	if (specular) return normalize(reflect(-view, VisibleNormal(surface, view, point)));
+	vec3 tangent, bitangent;
+	Basis(surface.Normal, tangent, bitangent);
+	float phi = 2.0 * PI * point.x, radius = sqrt(point.y);
+	return normalize(tangent * cos(phi) * radius + bitangent * sin(phi) * radius + surface.Normal * sqrt(max(0.0, 1.0 - point.y)));
 }
 
 // A direction to carry on in.
@@ -168,6 +185,8 @@ Surface DrawnSurface(vec3 position, vec3 normal, vec3 view, vec3 albedo, vec4 ma
 	surface.Opacity = 1.0;
 	surface.Passing = 0.0;
 	surface.Flags = 0u;
+	surface.Index = 1.5;
+	surface.Thickness = 0.0;
 	surface.MirrorShare = 0.0;
 	surface.Away = 0.0;
 #ifdef RAY_PLANTS

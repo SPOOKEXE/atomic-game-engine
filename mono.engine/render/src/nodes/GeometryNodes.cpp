@@ -1301,6 +1301,15 @@ namespace engine::render {
 		return true;
 	}
 
+	bool ViewRecording::GlassInView() const {
+		if (Prepared.Refuses(scene::RenderFeature::Refraction)) return false;
+		const uint32_t first = Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount);
+		const std::vector<float> &factors = State->SlotTransmissionFactor;
+		for (uint32_t index = 0; index < Prepared.PlainTransparent && first + index < factors.size(); ++index)
+			if (factors[first + index] > 0.00001f) return true;
+		return false;
+	}
+
 	bool ViewRecording::RecordNodeTransparent(const graph::RunContext &context) {
 		ReadLocalShadows(context);
 		const bool drawInterface = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
@@ -1354,21 +1363,19 @@ namespace engine::render {
 		}
 		// Glass without an image to bend blends over what is behind it.
 		const bool bends = !Prepared.Refuses(scene::RenderFeature::Refraction);
-		bool hasTransmission = false;
-		for (uint32_t index = 0; bends && index < Prepared.PlainTransparent; ++index) {
-			const uint32_t slot = Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount) + index;
-			if (slot < State->SlotTransmissionFactor.size() &&
-				State->SlotTransmissionFactor[slot] > 0.00001f) {
-				hasTransmission = true;
-				break;
-			}
-		}
+		const bool hasTransmission = GlassInView();
+		// What rays found at the glass stands in for the wider picture.
+		const Impl::NamedTexture traced =
+			Live.GlassTraced ? ReadPort(context, core::Name("traced-glass")) : Impl::NamedTexture{};
+		State->RefractionGuardTraced = traced.IsValid();
+		if (hasTransmission && traced.IsValid()) State->RefractionGuardTexture = traced.Texture;
 		// Source slots contain every opaque row before camera culling, so this
 		// wider raster can see geometry the presentation frustum rejected.
 		const uint32_t guardWidth = Prepared.SceneWidth + Prepared.SceneWidth / 2;
 		const uint32_t guardHeight = Prepared.SceneHeight + Prepared.SceneHeight / 2;
-		if (hasTransmission && Prepared.Pbr != nullptr && Prepared.SceneOpaque > 0 && guardWidth <= 4096 &&
-			guardHeight <= 4096 && State->HdrOpaquePipeline != nullptr &&
+		if (hasTransmission && !State->RefractionGuardTraced && Prepared.Pbr != nullptr &&
+			Prepared.SceneOpaque > 0 && guardWidth <= 4096 && guardHeight <= 4096 &&
+			State->HdrOpaquePipeline != nullptr &&
 			State->EnsureRefractionGuard(*Prepared.Pbr, guardWidth, guardHeight)) {
 			const SDL_GPUViewport guardViewport{
 				0.0f, 0.0f, static_cast<float>(guardWidth), static_cast<float>(guardHeight), 0.0f, 1.0f

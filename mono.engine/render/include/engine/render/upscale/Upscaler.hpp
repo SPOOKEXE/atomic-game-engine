@@ -22,16 +22,18 @@ namespace engine::render {
 
 	// How a scene drawn small is made the size of its view.
 	enum class UpscaleMethod : uint8_t {
+		// Nothing: the scene is drawn at its view's size and shown as it is.
+		None = 0,
 		// The engine's own: a jittered camera and a history for each view.
-		Temporal = 0,
+		Temporal = 1,
 		// AMD FidelityFX Super Resolution 1: one frame, edge-aware, no history.
-		Fsr1 = 1,
+		Fsr1 = 2,
 		// AMD FidelityFX Super Resolution 2.2: temporal.
-		Fsr2 = 2,
+		Fsr2 = 3,
 		// NVIDIA Deep Learning Super Sampling.
-		Dlss = 3,
+		Dlss = 4,
 		// Intel Xe Super Sampling.
-		Xess = 4,
+		Xess = 5,
 	};
 
 	// Every method, in the enum's order.

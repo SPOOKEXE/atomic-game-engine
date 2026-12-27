@@ -60,6 +60,8 @@ Surface GroundSurface(SceneHit hit, vec3 origin, vec3 direction, vec3 eye) {
 	RayTriangle triangle = rayTriangles.Data[hit.Row];
 	Surface surface;
 	surface.Flags = RAY_LAYERS;
+	surface.Index = 1.5;
+	surface.Thickness = 0.0;
 	surface.Position = origin + direction * hit.Distance;
 	surface.Away = hit.Distance;
 	vec3 outward = RayWorldNormal(hit.Instance, cross(triangle.B.xyz - triangle.A.xyz, triangle.C.xyz - triangle.A.xyz));

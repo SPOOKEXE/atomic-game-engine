@@ -19,18 +19,28 @@
 namespace engine::render {
 	namespace {
 		constexpr SDL_GPUTextureFormat LIGHT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		// What is seen in glass without noise, with three numbers more in its alpha.
+		constexpr SDL_GPUTextureFormat PLAIN = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 		// What `ray-signal.glsl` keeps a shadow in.
 		constexpr SDL_GPUTextureFormat SHADE = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 		constexpr uint32_t RAY_GROUP = 8;
 
 		// `ray-lighting.glsl`'s jobs, and the program that does each.
-		enum class RayJob : uint32_t { Shadow = 0, Occlusion = 1, Bounce = 2, Reflect = 3, Path = 4 };
-		constexpr std::array<const char *, 5> JOB_SHADERS{
+		enum class RayJob : uint32_t {
+			Shadow = 0,
+			Occlusion = 1,
+			Bounce = 2,
+			Reflect = 3,
+			Path = 4,
+			Glass = 5
+		};
+		constexpr std::array<const char *, 6> JOB_SHADERS{
 			"ray-lighting-shadow.comp",
 			"ray-lighting-occlusion.comp",
 			"ray-lighting-bounce.comp",
 			"ray-lighting-reflect.comp",
-			"ray-lighting-path.comp"
+			"ray-lighting-path.comp",
+			"ray-lighting-glass.comp"
 		};
 
 		struct GuideUniforms {
@@ -56,6 +66,9 @@ namespace engine::render {
 			glm::ivec4 Size{0}, Scales{0};
 			glm::vec4 Values{0.0f}, Eye{0.0f}, Up{0.0f};
 		};
+		struct GlassUniforms {
+			glm::ivec4 Size{0};
+		};
 		struct ComposeUniforms {
 			glm::vec4 Right{0.0f}, Up{0.0f}, Forward{0.0f}, Background{0.0f}, Fog{0.0f};
 			glm::vec4 ToSun{0.0f}, Sun{0.0f};
@@ -76,7 +89,11 @@ namespace engine::render {
 			uint32_t Moving = 32;
 			// Rare bright rays bring most of the light.
 			bool Rare = true;
+			// The velocity is of what lies behind, so nothing says how these surfaces moved.
+			bool Unfollowed = false;
 		};
+		// The signal of glass, past those of the drawn surfaces.
+		constexpr size_t GLASS = 3;
 
 		uint32_t SideOf(uint32_t scene, uint32_t scale) {
 			return (scene + scale - 1) / scale;
@@ -109,7 +126,7 @@ namespace engine::render {
 
 		// Which of the pass's three images a job writes; a path writes the next one too.
 		size_t ImageOf(RayJob job) {
-			return job == RayJob::Shadow ? 0 : job == RayJob::Reflect ? 2 : 1;
+			return job == RayJob::Shadow ? 0 : job == RayJob::Reflect || job == RayJob::Glass ? 2 : 1;
 		}
 
 		// The program that does a job, made on first use, or null.
@@ -182,7 +199,7 @@ namespace engine::render {
 			const RayLightingFrame &frame,
 			RayLightingImages &images,
 			TraceUniforms trace,
-			std::array<uint32_t, 3> &scales,
+			std::array<uint32_t, 4> &scales,
 			uint32_t &dispatches
 		) {
 			RayTraceState &rays = RaysOf(state);
@@ -224,7 +241,7 @@ namespace engine::render {
 				// The traced image's size.
 				uint32_t Width = 0, Height = 0;
 			};
-			std::array<Question, 3> questions{};
+			std::array<Question, 4> questions{};
 			size_t asked = 0;
 			if (settings.Paths) {
 				questions[asked++] = {RayJob::Path, settings.Indirect, {3.0f, 4.0f, false, 64}, 0};
@@ -245,6 +262,13 @@ namespace engine::render {
 				if (settings.Reflections.Scale > 0)
 					questions[asked++] = {RayJob::Reflect, settings.Reflections, {2.0f, 4.0f, true, 8}, 2};
 			}
+
+			// Those of the drawn surfaces, whose rays share a pass.
+			const size_t surfaces = asked;
+			if (settings.Refraction.Scale > 0 && frame.Glass != nullptr)
+				questions[asked++] = {
+					RayJob::Glass, settings.Refraction, {2.0f, 4.0f, true, 8, true, true}, GLASS
+				};
 
 			for (const Question &question : std::span(questions).first(asked))
 				scales[question.Signal] = question.Effect.Scale;
@@ -271,6 +295,10 @@ namespace engine::render {
 			// Where the rays leave what they found, by `ImageOf`. Light goes where its blur will
 			// put this frame's: nothing else is there until its rays are averaged.
 			std::array<SDL_GPUTexture *, 3> found{};
+			const auto guidesOf = [&images](const Question &question) -> std::array<TemporalImage, 2> & {
+				return question.Job == RayJob::Glass ? images.GlassGuides
+													 : images.Sizes[SizeOf(question.Effect.Scale)].Guides;
+			};
 			frame.Enter(RayPart::Trace);
 			for (Question &question : std::span(questions).first(asked)) {
 				const uint32_t scale = question.Effect.Scale;
@@ -278,7 +306,7 @@ namespace engine::render {
 				const uint32_t height = question.Height = SideOf(frame.Height, scale);
 				RayLightingImages::Signal &signal = images.Signals[question.Signal];
 				RayLightingImages::Size &shared = images.Sizes[SizeOf(scale)];
-				auto &guide = shared.Guides;
+				auto &guide = guidesOf(question);
 				const bool shade = question.Job == RayJob::Shadow, paths = question.Job == RayJob::Path;
 				for (TemporalImage *image : {&guide[0], &guide[1]})
 					if (!pool.Ensure(*image, width, height, LIGHT)) return false;
@@ -294,6 +322,10 @@ namespace engine::render {
 						if (!pool.Ensure(image, width, height, LIGHT)) return false;
 				// A shadow is kept in less than its rays bring.
 				if (shade && !pool.Ensure(images.Shade, width, height, LIGHT)) return false;
+				if (question.Job == RayJob::Glass) {
+					if (!pool.Ensure(images.GlassPlain, width, height, PLAIN)) return false;
+					continue;
+				}
 				found[ImageOf(question.Job) + (paths ? question.Signal : 0)] =
 					shade ? images.Shade.Texture : signal.Light[now].Texture;
 
@@ -314,17 +346,18 @@ namespace engine::render {
 						return false;
 				}
 			}
-			// Every ray of the frame, in one pass. Each job writes images of its own and reads
-			// none of them, so nothing waits: a job's last slow rays run beside the next job's.
-			if (asked > 0) {
-				for (TemporalImage &image : images.Unused)
-					if (!pool.Ensure(image, RAY_GROUP, RAY_GROUP, LIGHT)) return false;
+			for (TemporalImage &image : images.Unused)
+				if (asked > 0 && !pool.Ensure(image, RAY_GROUP, RAY_GROUP, LIGHT)) return false;
+			// The rays of some of the questions, in one pass. Each job writes images of its own
+			// and reads none of them, so nothing waits: a job's last slow rays run beside the
+			// next job's.
+			const auto traceAll = [&](std::span<const Question> traced) {
 				std::array<SDL_GPUStorageTextureReadWriteBinding, 3> writes{};
 				for (size_t image = 0, spare = 0; image < writes.size(); ++image)
 					writes[image].texture = found[image] ? found[image] : images.Unused[spare++].Texture;
 				std::array<SDL_GPUComputePipeline *, 3> programs{};
-				for (size_t index = 0; index < asked; ++index)
-					if ((programs[index] = PipelineOf(state, rays, questions[index].Job)) == nullptr)
+				for (size_t index = 0; index < traced.size(); ++index)
+					if ((programs[index] = PipelineOf(state, rays, traced[index].Job)) == nullptr)
 						return false;
 				const std::array<SDL_GPUTextureSamplerBinding, 7> reads{
 					SDL_GPUTextureSamplerBinding{scene.Colours.Texture, rays.Sampler},
@@ -345,8 +378,8 @@ namespace engine::render {
 				if (pass == nullptr) return false;
 				// Mirrors and bounced light first: their paths are the longest, and the sun's
 				// short rays fill the device beside the last of them.
-				for (size_t index = asked; index-- > 0;) {
-					const Question &question = questions[index];
+				for (size_t index = traced.size(); index-- > 0;) {
+					const Question &question = traced[index];
 					// A path writes both of its signals in one go.
 					if (question.Job == RayJob::Path && question.Signal != 0) continue;
 					const uint32_t scale = question.Effect.Scale;
@@ -381,6 +414,16 @@ namespace engine::render {
 					++dispatches;
 				}
 				SDL_EndGPUComputePass(pass);
+				return true;
+			};
+			if (surfaces > 0 && !traceAll(std::span(questions).first(surfaces))) return false;
+			if (asked > surfaces) {
+				found = {
+					images.GlassGuides[now].Texture,
+					images.GlassPlain.Texture,
+					images.Signals[GLASS].Light[now].Texture
+				};
+				if (!traceAll(std::span(questions).subspan(surfaces, 1))) return false;
 			}
 
 			frame.Enter(RayPart::Denoise);
@@ -391,7 +434,7 @@ namespace engine::render {
 				const bool trends = !shade && !question.Treated.Reflects;
 				RayLightingImages::Signal &signal = images.Signals[question.Signal];
 				RayLightingImages::Size &shared = images.Sizes[SizeOf(scale)];
-				auto &guide = shared.Guides;
+				auto &guide = guidesOf(question);
 				TemporalImage &work = shared.Work[shade];
 				const glm::ivec4 sizes(int(width), int(height), int(frame.Width), int(frame.Height));
 				const core::Vector3 look = temporal.PreviousCamera.LookVector();
@@ -407,9 +450,11 @@ namespace engine::render {
 					{float(scale), history ? 1.0f : 0.0f, float(settings.Frames), question.Treated.Strays},
 					{reflects,
 					 float(std::min(question.Treated.Moving, settings.Frames)),
-					 float(std::min(settings.Frames * 4, 256u)),
+					 // A thing that may have moved unseen is trusted for less.
+					 question.Treated.Unfollowed ? float(std::min(settings.Frames, 16u))
+												 : float(std::min(settings.Frames * 4, 256u)),
 					 question.Treated.Rare ? 1.0f : 0.0f},
-					{trends ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f}
+					{trends ? 1.0f : 0.0f, question.Treated.Unfollowed ? 1.0f : 0.0f, 0.0f, 0.0f}
 				};
 				const std::array reads{
 					shade ? images.Shade.Texture : signal.Light[now].Texture,
@@ -492,7 +537,7 @@ namespace engine::render {
 		// The outputs are written whatever happens: with nothing traced they say
 		// so, and the rasteriser's own light stands.
 		TraceUniforms trace;
-		std::array<uint32_t, 3> scales{};
+		std::array<uint32_t, 4> scales{};
 		const bool traced = DescribeTrace(view, frame.Width, frame.Height, trace) &&
 							Trace(state, view, temporal, settings, frame, images, trace, scales, dispatches);
 		if (!traced) scales = {};
@@ -507,6 +552,26 @@ namespace engine::render {
 		const auto guideOf = [&](size_t index) {
 			return scales[index] > 0 ? images.Sizes[SizeOf(scales[index])].Guides[now].Texture : nothing;
 		};
+		if (frame.Glass != nullptr) {
+			SDL_GPUComputePipeline *&pipeline = rays.GlassPipeline;
+			if (pipeline == nullptr)
+				pipeline =
+					state.LoadComputePipeline("ray-glass-resolve.comp", 3, 0, 1, 0, RAY_GROUP, RAY_GROUP, 1);
+			if (pipeline == nullptr ||
+				!run(
+					pipeline,
+					std::array{
+						signalOf(GLASS),
+						scales[GLASS] > 0 ? images.GlassGuides[now].Texture : nothing,
+						scales[GLASS] > 0 ? images.GlassPlain.Texture : nothing
+					},
+					std::array{frame.Glass},
+					GlassUniforms{{int(frame.Width), int(frame.Height), int(scales[GLASS]), 0}},
+					frame.Width,
+					frame.Height
+				))
+				return false;
+		}
 		if (settings.Paths) {
 			const scene::Viewer viewer = view.SeenFrom();
 			const ComposeUniforms compose{
@@ -586,6 +651,9 @@ namespace engine::render {
 				for (auto *pair : {&size.Guides, &size.Work})
 					for (auto &image : *pair)
 						visit(image);
+			for (auto &image : images.GlassGuides)
+				visit(image);
+			visit(images.GlassPlain);
 			visit(images.Shade);
 			for (auto &image : images.Unused)
 				visit(image);
@@ -596,7 +664,10 @@ namespace engine::render {
 		uint64_t bytes = 0;
 		EachImage(images, [&bytes](const TemporalImage &image) {
 			if (image.Texture != nullptr)
-				bytes += uint64_t(image.Width) * image.Height * (image.Format == SHADE ? 4 : 8);
+				bytes += uint64_t(image.Width) * image.Height *
+						 (image.Format == SHADE	  ? 4
+						  : image.Format == PLAIN ? 16
+												  : 8);
 		});
 		return bytes;
 	}

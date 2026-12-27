@@ -205,6 +205,9 @@ TEST_CASE("a still scene drawn small settles on the large picture", "[render][gp
 		const float native = DisplayError(plain, truth);
 		plain.Save("upscale-still-native" + lens);
 		truth.Save("upscale-still-truth" + lens);
+		// No upscaler hands the picture on as it was drawn, whatever scale the node names.
+		stage.Use(Frame("none", 0.5f));
+		CHECK(DisplayError(stage.Capture("image-export"), plain) < 0.001f);
 		std::array<float, 3> errors{};
 		const std::array methods{"fsr1", "temporal", "fsr2"};
 		for (size_t index = 0; index < methods.size(); ++index) {

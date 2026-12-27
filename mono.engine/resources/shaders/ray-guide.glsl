@@ -29,3 +29,14 @@ ivec2 ScenePixel(ivec2 traced, int scale, ivec2 scene) {
 vec2 TracedPosition(vec2 scene, float scale) {
 	return (scene - 0.5 - floor(scale * 0.5)) / scale;
 }
+
+// What of white light a surface seen in glass gives back, eight bits a colour in one float,
+// which holds that many exactly.
+float PackShare(vec3 share) {
+	uvec3 bits = uvec3(clamp(share, 0.0, 1.0) * 255.0 + 0.5);
+	return float(bits.r << 16 | bits.g << 8 | bits.b);
+}
+vec3 UnpackShare(float packed_) {
+	uint bits = uint(packed_);
+	return vec3(bits >> 16, bits >> 8 & 255u, bits & 255u) / 255.0;
+}

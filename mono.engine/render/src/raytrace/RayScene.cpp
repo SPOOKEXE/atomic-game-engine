@@ -1093,6 +1093,8 @@ namespace engine::render {
 			row.AlphaCutoff,
 			row.SpecularFactor,
 			row.TransmissionFactor,
+			row.IndexOfRefraction,
+			row.Thickness,
 			mirrorShare
 		};
 		Append(key, values);
@@ -1107,6 +1109,8 @@ namespace engine::render {
 		// A cutout keeps the image its holes come from.
 		const float opacity = std::clamp(1.0f - row.Transparency, 0.0f, 1.0f);
 		const bool cutout = row.Alpha == scene::AlphaMode::Transparency && opacity >= 0.98f;
+		// Glass with a thickness is one body, and without one a sheet that bends nothing.
+		const bool solid = row.TransmissionFactor > 0.0f && row.Thickness > 0.0f && !cutout && !mirror;
 		// Nor does a whole program have a colour to find, so its part stays as it is.
 		const core::Name shaderOwner = state.ShaderOwnerOf(view, row.SourceWorld);
 		const auto variant =
@@ -1160,12 +1164,13 @@ namespace engine::render {
 			material.Flags =
 				uint32_t(row.Alpha) | (mirror ? ray_material::MIRROR : 0) |
 				(cutout ? ray_material::CUTOUT : 0) |
-				(row.Resample == scene::SurfaceResampleMode::Pixelated ? ray_material::PIXELATED : 0);
+				(row.Resample == scene::SurfaceResampleMode::Pixelated ? ray_material::PIXELATED : 0) |
+				(solid ? ray_material::SOLID : 0);
 			material.Surface = Unit(row.SurfaceColour);
 			material.Opacity = opacity;
 			material.Emission = Unit(row.EmissiveTint) * std::clamp(row.EmissiveStrength, 0.0f, 16.0f);
-			material.Cutoff = row.AlphaCutoff;
-			material.Cell.w = std::clamp(mirrorShare, 0.0f, 1.0f);
+			material.Cutoff = cutout ? row.AlphaCutoff : std::clamp(row.IndexOfRefraction, 1.0f, 3.0f);
+			material.Cell.w = solid ? row.Thickness : std::clamp(mirrorShare, 0.0f, 1.0f);
 			if (run < mesh.Textures.size())
 				material.Base = {
 					mesh.Colours[run][0], mesh.Colours[run][1], mesh.Colours[run][2], mesh.Colours[run][3]
@@ -1913,7 +1918,8 @@ namespace engine::render {
 			  rays.AccumulateShadowPipeline,
 			  rays.FilterShadowPipeline,
 			  rays.AnswerPipeline,
-			  rays.ComposePipeline})
+			  rays.ComposePipeline,
+			  rays.GlassPipeline})
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);
 		for (SDL_GPUComputePipeline *pipeline : rays.LightingPipelines)
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);

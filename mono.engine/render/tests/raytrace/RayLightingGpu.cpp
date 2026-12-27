@@ -34,6 +34,7 @@
 #include <numbers>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 TEST_SUITE_ID("engine.render.raytrace.realtime")
@@ -191,6 +192,42 @@ namespace {
 		bool Done = false;
 		std::thread Watch;
 	};
+
+	// A block of clear glass, closed all round so that light bends going in and coming out.
+	scene::DrawInstance &AddGlass(
+		Stage &stage, glm::vec3 at, glm::quat turn, glm::vec3 size, core::Color3 colour, float thickness
+	) {
+		const core::Name name("stage.block");
+		assets::MeshData block;
+		const float quarter = std::numbers::pi_v<float> / 2;
+		for (int side = 0; side < 6; ++side) {
+			const glm::quat turned = side < 4
+										 ? glm::angleAxis(quarter * float(side), glm::vec3(0, 1, 0))
+										 : glm::angleAxis(side == 4 ? quarter : -quarter, glm::vec3(1, 0, 0));
+			const auto first = uint32_t(block.Vertices.size());
+			const glm::vec3 out = turned * glm::vec3(0, 0, 1);
+			for (const glm::vec2 corner : {glm::vec2(-1, -1), {1, -1}, {1, 1}, {-1, 1}}) {
+				const glm::vec3 place = turned * glm::vec3(corner * 0.5f, 0.5f);
+				block.Vertices.push_back(
+					{{place.x, place.y, place.z}, {out.x, out.y, out.z}, {corner.x, corner.y}}
+				);
+			}
+			for (const uint32_t index : {0u, 1u, 2u, 0u, 2u, 3u})
+				block.Indices.push_back(first + index);
+		}
+		block.ComputeBounds();
+		REQUIRE(stage.Fixture.Render.AddMesh(name, block));
+		scene::DrawInstance &row = stage.Add(at, turn, {size.x, size.y}, colour);
+		row.Mesh = name;
+		row.HalfExtent.Z = size.z * 0.5f;
+		row.RoughnessMap = core::Name("stage.black");
+		row.MetalnessMap = core::Name("stage.black");
+		row.SpecularFactor = 1.0f;
+		row.TransmissionFactor = 1.0f;
+		row.IndexOfRefraction = 1.5f;
+		row.Thickness = thickness;
+		return row;
+	}
 
 	// How far a picture is from the reference where it shows a surface. The sky is
 	// none, and only the reference draws one in a world without.
@@ -389,6 +426,150 @@ TEST_CASE("the traced frames are right for a camera with parallel rays", "[rende
 			}
 			step(0);
 		}
+	}
+}
+
+TEST_CASE("light bends through a pane as far as glass bends it", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	const float quarter = std::numbers::pi_v<float> / 2;
+	// A wall that glows left of the middle and is black right of it, behind a pane two metres
+	// thick turned by an eighth. The side of a pane it leaves by is parallel to the first, so a
+	// ray goes on as it came, moved to the side.
+	const float wall = 8.0f, depth = 2.0f, index = 1.5f;
+	scene::DrawInstance &lit = stage.Add({-10, 0, -wall}, AHEAD, {20, 20}, {0, 0, 0});
+	lit.EmissiveTint = {1.0f, 1.0f, 1.0f};
+	lit.EmissiveStrength = 0.8f;
+	stage.Add({10, 0, -wall}, AHEAD, {20, 20}, {0, 0, 0});
+	AddGlass(
+		stage, {0, 0, -4}, glm::angleAxis(quarter / 2, glm::vec3(0, 1, 0)), {5, 5, depth}, {1, 1, 1}, depth
+	);
+	// The angle the wall's edge is seen at: where the way to the side is undone by the pane.
+	float seen = 0.0f;
+	for (int turn = 0; turn < 32; ++turn) {
+		const float enters = quarter / 2 + seen, sine = std::sin(enters);
+		const float beside =
+			depth * sine * (1.0f - std::cos(enters) / std::sqrt(index * index - sine * sine));
+		seen = std::atan(beside / std::cos(seen) / wall);
+	}
+	const float expected = std::tan(seen) * HEIGHT / 2.0f;
+	REQUIRE(expected > 5.0f);
+
+	const auto edge = [](const HdrImage &image) {
+		const auto level = [&](uint32_t x) { return image.At(x, HEIGHT / 2).g; };
+		const float half = 0.5f * level(WIDTH / 2 - 10);
+		for (uint32_t x = WIDTH / 2 - 10; x < WIDTH / 2 + 30; ++x)
+			if (level(x + 1) < half) {
+				const float before = level(x), after = level(x + 1);
+				return float(x) + 0.5f + (before - half) / std::max(before - after, 1e-6f) - WIDTH / 2.0f;
+			}
+		return 1e3f;
+	};
+	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		stage.Use(FullSize(name));
+		++stage.View.Slot;
+		for (int frame = 0; frame < 48; ++frame)
+			stage.Draw();
+		const HdrImage image = stage.Capture("image-export");
+		image.Save(std::string("pane-") + name);
+		INFO(name << ": the edge is " << edge(image) << " pixels right of the middle, for " << expected);
+		CHECK(std::abs(edge(image) - expected) < 1.0f);
+	}
+	const HdrImage truth = TracedTruth(stage, 256, 6);
+	truth.Save("pane-reference");
+	INFO("the reference has it " << edge(truth) << " pixels right, for " << expected);
+	CHECK(std::abs(edge(truth) - expected) < 1.0f);
+}
+
+TEST_CASE("traced glass comes close to the reference", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	AddGlass(
+		stage,
+		{-0.9f, -0.7f, -4.2f},
+		glm::angleAxis(0.5f, glm::vec3(0, 1, 0)),
+		{1.5f, 1.8f, 1.5f},
+		{0.6f, 0.85f, 1.0f},
+		1.5f
+	);
+	const HdrImage truth = Settled(stage);
+	truth.Save("glass-reference");
+	// The middle of the block, off its outline.
+	const auto within = [](uint32_t x, uint32_t y) {
+		return x > WIDTH / 2 - 32 && x < WIDTH / 2 - 4 && y > HEIGHT / 2 - 2 && y < HEIGHT / 2 + 28;
+	};
+	const auto settled = [&](const std::string &document, const char *shot) {
+		stage.Use(document);
+		++stage.View.Slot;
+		for (int frame = 0; frame < 64; ++frame)
+			stage.Draw();
+		const HdrImage image = stage.Capture("image-export");
+		image.Save(shot);
+		return image;
+	};
+	const float raster = DisplayError(
+		settled(FullSize("Ray Traced Quality", "set \"refraction\" \"off\" \"ray-trace\"\n"), "glass-off"),
+		truth,
+		within
+	);
+	// How far one frame may be from the next. What is left are the edges seen in the block, a
+	// pixel wide, as the upscaler moves the camera within a pixel.
+	for (const auto &[name, node, size, boils] :
+		 {std::tuple{"Ray Traced Quality", "ray-trace", "full", 0.03f},
+		  {"Ray Traced Quality", "ray-trace", "half", 0.05f},
+		  {"Path Traced", "path-trace", "full", 0.03f}}) {
+		const std::string document =
+			FullSize(name, "set \"refraction\" \"" + std::string(size) + "\" \"" + node + "\"\n");
+		const HdrImage image = settled(document, (std::string("glass-") + name + "-" + size).c_str());
+		const HdrImage next = stage.Capture("image-export");
+		next.Save(std::string("glass-next-") + name + "-" + size);
+		const float error = DisplayError(image, truth, within), boil = DisplayError(next, image, within);
+		INFO(name << " at " << size << ": " << error << ", untraced " << raster << ", boil " << boil);
+		CHECK(error < 0.5f * raster);
+		CHECK(boil < boils);
+	}
+}
+
+// Strips of light over dim lacquer, seen through a block that turns. Nothing says how the picture
+// in the block moves, so frames kept of it would draw each strip several times over, and to keep
+// none would leave the lit wall in grain.
+TEST_CASE(
+	"a turning glass shows neon without a trail and a wall without grain", "[render][gpu][raytrace][.]"
+) {
+	Stage stage(WIDTH, HEIGHT);
+	stage.Add({0, 0, -8}, AHEAD, {24, 24}, {0.3f, 0.3f, 0.3f});
+	for (int strip = -3; strip <= 3; ++strip) {
+		scene::DrawInstance &lit = stage.Add({1.4f * float(strip), 0, -7.6f}, AHEAD, {0.16f, 9}, {0, 0, 0});
+		lit.EmissiveTint = {0.4f, 1.0f, 0.8f};
+		lit.EmissiveStrength = 1.5f;
+	}
+	const size_t block = stage.Rows.size();
+	const auto pose = [](int frame) {
+		const float angle = 0.3f + 0.012f * float(frame);
+		return glm::angleAxis(angle, glm::vec3(0, 1, 0)) * glm::angleAxis(0.4f, glm::vec3(1, 0, 0));
+	};
+	AddGlass(stage, {0, 0, -4}, pose(0), {1.9f, 1.9f, 1.9f}, {0.7f, 1.0f, 0.8f}, 1.9f);
+	const auto turnTo = [&](int frame) { stage.Rows[block].Frame = core::CFrame({0, 0, -4}, pose(frame)); };
+	const auto within = [](uint32_t x, uint32_t y) {
+		return std::abs(int(x) - int(WIDTH / 2)) < 24 && std::abs(int(y) - int(HEIGHT / 2)) < 24;
+	};
+	for (const auto &[name, most] : {std::pair{"Ray Traced Quality", 0.05f}, {"Path Traced", 0.05f}}) {
+		stage.Use(FullSize(name));
+		++stage.View.Slot;
+		for (int frame = 0; frame < 40; ++frame) {
+			turnTo(frame);
+			stage.Draw();
+		}
+		turnTo(40);
+		const HdrImage turning = stage.Capture("image-export");
+		++stage.View.Slot;
+		for (int frame = 0; frame < 64; ++frame)
+			stage.Draw();
+		const HdrImage still = stage.Capture("image-export");
+		turning.Save(std::string("turning-") + name);
+		still.Save(std::string("turned-") + name);
+		const float error = DisplayError(turning, still, within);
+		INFO(name << ": " << error << " from the same block at rest");
+		CHECK(error < most);
 	}
 }
 
@@ -1043,6 +1224,10 @@ TEST_CASE("a traced view keeps no more images than its frame needs", "[render][g
 	CHECK(std::abs(paths - 132.0) < 0.5);
 	CHECK(kept("Raster Upscaled") == 0);
 	CHECK(kept("Default PBR") == 0);
+	AddGlass(stage, {0, 0, -3}, AHEAD, {1, 1, 1}, {1, 1, 1}, 1);
+	const double glass = each("Ray Traced Quality") - quality;
+	INFO("glass adds " << glass);
+	CHECK(std::abs(glass - 64.0) < 0.5);
 }
 
 // Light that fades by less than its own noise a frame, so that no one pixel can tell,

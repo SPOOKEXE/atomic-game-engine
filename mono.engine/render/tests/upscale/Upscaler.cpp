@@ -437,6 +437,17 @@ TEST_CASE("a document with an upscale draws its scene small and the rest whole",
 	CHECK(ScaleOf(plain.Package->Graph, "depth") == 1.0f);
 }
 
+TEST_CASE("without an upscaler a view is drawn at its own size", "[render][upscale]") {
+	graph::RegisterRenderNodeKinds();
+	const PipelineCompilation compiled =
+		CompilePipeline(core::Name("m"), Built(test::UpscaledFrame("none", 0.5f)), nullptr, {});
+	REQUIRE(compiled.Package);
+	CHECK(compiled.Package->Upscale.Method == UpscaleMethod::None);
+	CHECK(compiled.Package->Upscale.Scale == 1.0f);
+	CHECK_FALSE(compiled.Package->Upscale.Temporal);
+	CHECK(ScaleOf(compiled.Package->Graph, "depth") == 1.0f);
+}
+
 TEST_CASE("an upscaler the engine cannot host is refused with the reason", "[render][upscale]") {
 	graph::RegisterRenderNodeKinds();
 	for (const UpscaleMethod method : UpscaleMethods()) {

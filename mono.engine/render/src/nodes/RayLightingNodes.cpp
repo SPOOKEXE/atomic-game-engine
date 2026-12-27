@@ -52,6 +52,7 @@ namespace engine::render {
 				settings.OcclusionReach = LevelOf(node, "occlusion-distance", 3.0f, 0.01f, 1000.0f);
 				settings.RoughestReflection = LevelOf(node, "reflection-roughness", 0.6f, 0.1f, 1.0f);
 			}
+			settings.Refraction = {ScaleOf(node, "refraction", 1), CountOf(node, "refraction-rays", 1, 16)};
 			settings.SunSize = LevelOf(node, "sun-size", settings.SunSize, 0.0f, 45.0f);
 			settings.Reach = LevelOf(node, "distance", 0.0f, 0.0f, 100'000.0f);
 			settings.Rests = LevelOf(node, "rest-distance", settings.Rests, 0.0f, 100'000.0f);
@@ -85,8 +86,7 @@ namespace engine::render {
 
 	bool ViewRecording::RecordRayNode(const graph::RunContext &context, bool paths) {
 		const graph::Node *const node = Prepared.Pipeline->Graph.Find(context.Node);
-		if (node == nullptr || context.Writes.size() != (paths ? 1u : 3u) || Prepared.Temporal == nullptr)
-			return false;
+		if (node == nullptr || Prepared.Temporal == nullptr) return false;
 		const auto image = [&](const char *port) { return ReadPort(context, core::Name(port)); };
 		const Impl::NamedTexture depth = image("depth"), normal = image("normal"),
 								 material = image("material"), albedo = image("albedo"),
@@ -144,6 +144,8 @@ namespace engine::render {
 				frame.Bounce = target.Texture;
 			else if (port == core::Name("reflections"))
 				frame.Reflections = target.Texture;
+			else if (port == core::Name("glass"))
+				frame.Glass = target.Texture;
 			else
 				frame.Lit = target.Texture;
 		}
@@ -166,11 +168,14 @@ namespace engine::render {
 		if (view.SeenFrom().Back > 0.0f) settings.Reach = 0.0f;
 		if (Prepared.Refuses(scene::RenderFeature::Shadows)) settings.Shadows.Scale = 0;
 		if (Prepared.Refuses(scene::RenderFeature::Reflections)) settings.Reflections.Scale = 0;
+		if (settings.Refraction.Scale == 0 || !GlassInView()) frame.Glass = nullptr;
 		const std::string own(context.Name.Text());
 		const std::array parts{context.Name, core::Name(own + ".denoise"), core::Name(own + ".resolve")};
 		frame.Enter = [&](RayPart part) { EnterNamedPass(parts[size_t(part)]); };
 		if (!RecordRayLighting(*State, view, *Prepared.Temporal, settings, frame, Result.ComputeDispatches))
 			return false;
+		Live.LightTraced = true;
+		Live.GlassTraced = frame.Glass != nullptr;
 		StageHistoryWrites(context, Live.Command);
 		return true;
 	}

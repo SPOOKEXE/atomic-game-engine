@@ -35,9 +35,11 @@ struct RayTriangle {
 struct RayMaterial {
 	vec4 Tint;	   // rgb, w flags (bits)
 	vec4 Surface;  // rgb surface colour, w opacity
-	vec4 Emission; // rgb radiance, w alpha cutoff
+	vec4 Emission; // rgb radiance, w alpha cutoff, or the index of refraction of what has no cutoff
 	vec4 Base;	   // the run's own colour
-	vec4 Cell;	   // x scale and yz offset of the image in its sheet
+	// x scale and yz offset of the image in its sheet, w how much of a mirror shows, or the
+	// thickness its colour is reached at of what is RAY_SOLID
+	vec4 Cell;
 	ivec4 Maps;	   // images: colour, normal, roughness, metalness; -1 for none
 	ivec4 More;	   // images: emission, packed; roughness and metalness channels
 	vec4 Values;   // specular factor, transmission, rows of tiles and the first (bits)
@@ -60,6 +62,8 @@ const uint RAY_LAYERS = 128u;
 // A plant's mesh, with paint on its corners and a tint on its instances.
 const uint RAY_PLANT = 256u;
 #endif
+// The skin of something clear all the way through, which bends light on its way in and out.
+const uint RAY_SOLID = 512u;
 
 layout(set = 0, binding = RAY_SCENE_BUFFER + 0, std430) readonly buffer RayInstanceNodes { RayNode Data[]; } instanceNodes;
 layout(set = 0, binding = RAY_SCENE_BUFFER + 1, std430) readonly buffer RayInstances { RayInstance Data[]; } rayInstances;
@@ -95,9 +99,13 @@ vec3 hazeSeen = vec3(0.0);
 float hazeOwn = 0.0;
 // With `hazeSums`, the haze that leaves less than a thousandth of the light, where it stops.
 const float HAZE_DARK = 6.9078;
-// Whether a ray came by a box of something light can shine through. A ray with `any` that
-// met nothing has come by all of them, so only then is there a reason to look for them.
-bool blendedNear = false;
+// With `coverSums` a ray stops at nothing light can shine through. It takes what each such
+// surface leaves of it off `coverLeft`, in whatever order it comes to them, and
+// `coverBegins` is how far off the nearest was. To look for them one behind the other would
+// walk the trees again for each.
+bool coverSums = false;
+vec3 coverLeft = vec3(1.0);
+float coverBegins = 1e30;
 // How many nodes `TraceScene` has read, and how many it may. A ray that would read more
 // stops with what it has found so far, and `raySpent` says so.
 uint raySteps = 0u, rayStepsMost = 0xffffffffu;
@@ -198,6 +206,34 @@ bool RayPasses(uint material, uint row, vec2 weights) {
 	RayMaterial held = RayMaterialAt(material, uv);
 	float alpha = held.Maps.x < 0 ? 1.0 : RayTexel(colourLayers, held.Maps.x, RayCellCoordinate(held, uv), (flags & RAY_PIXELATED) != 0u).a;
 	return alpha * held.Base.a < held.Emission.w;
+}
+
+// A mesh-space normal in the world.
+vec3 RayWorldNormal(uint instance, vec3 normal) {
+	RayInstance held = rayInstances.Data[instance];
+	return normalize(held.Rows[0].xyz * normal.x + held.Rows[1].xyz * normal.y + held.Rows[2].xyz * normal.z);
+}
+
+vec3 FlatNormal(SceneHit hit) {
+	RayTriangle triangle = rayTriangles.Data[hit.Row];
+	return RayWorldNormal(hit.Instance, cross(triangle.B.xyz - triangle.A.xyz, triangle.C.xyz - triangle.A.xyz));
+}
+
+// How much of the surface is there at a hit, and what goes straight through. A shadow is
+// never bent, so of a solid's two sides the one the light comes in by has all of its colour.
+void SurfaceCover(SceneHit hit, vec3 direction, out float opacity, out vec3 through) {
+	vec2 uv = RayTexCoord(hit.Row, hit.Weights);
+	RayMaterial material = RayMaterialAt(hit.Material, uv);
+	uint flags = floatBitsToUint(material.Tint.w);
+	if ((flags & RAY_SOLID) != 0u && dot(FlatNormal(hit), direction) > 0.0) {
+		opacity = 0.0;
+		through = vec3(1.0);
+		return;
+	}
+	vec4 sampled = material.Maps.x < 0 ? vec4(1.0) : RayTexel(colourLayers, material.Maps.x, RayCellCoordinate(material, uv), (flags & RAY_PIXELATED) != 0u);
+	opacity = material.Surface.w;
+	if ((flags & (RAY_ALPHA_MODE | RAY_CUTOUT)) == 1u) opacity *= sampled.a * material.Base.a;
+	through = material.Values.y * material.Tint.rgb * sampled.rgb * material.Base.rgb * material.Surface.rgb;
 }
 
 // `BVH_MAX_DEPTH` in Bvh.hpp keeps the scene's tree and a mesh's within this together.
@@ -311,6 +347,15 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 					(inside == hit.Instance && source < hit.Triangle);
 				uint material = firstMaterial + floatBitsToUint(triangle.B.w);
 				if (!nearer || RayPasses(material, row, weights)) continue;
+				if (coverSums && (rayInstances.Data[inside].Where.z & RAY_SHADOW_BLENDED) != 0u) {
+					float opacity;
+					vec3 through;
+					SurfaceCover(SceneHit(t, inside, row, source, material, weights), direction, opacity, through);
+					coverLeft *= 1.0 - opacity + opacity * through;
+					coverBegins = min(coverBegins, t);
+					if (max(coverLeft.r, max(coverLeft.g, coverLeft.b)) <= 0.0) return found;
+					continue;
+				}
 				hit = SceneHit(t, inside, row, source, material, weights);
 				found = true;
 				if (any) return true;
@@ -342,7 +387,6 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 					}
 				}
 			} else {
-				if ((instance.Where.z & RAY_SHADOW_BLENDED) != 0u) blendedNear = true;
 				if ((instance.Where.z & mask) != 0u) {
 					precise vec3 offset = origin - instance.Position.xyz;
 					precise vec3 start, along;
@@ -378,10 +422,4 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 		word = stack[depth];
 	}
 	return found;
-}
-
-// A mesh-space normal in the world.
-vec3 RayWorldNormal(uint instance, vec3 normal) {
-	RayInstance held = rayInstances.Data[instance];
-	return normalize(held.Rows[0].xyz * normal.x + held.Rows[1].xyz * normal.y + held.Rows[2].xyz * normal.z);
 }

@@ -102,6 +102,10 @@ namespace engine::render {
 		// Whether the frame's uploads, which run once from the first node that needs
 		// them, have recorded.
 		bool UploadsRecorded = false;
+		// Whether rays lit this view's picture, which leaves some noise in it.
+		bool LightTraced = false;
+		// Whether rays have found what is seen at this view's glass.
+		bool GlassTraced = false;
 		// Whether an authored pass of this view has drawn, which empties the images
 		// the passes name before the first one does.
 		bool PassImagesCleared = false;

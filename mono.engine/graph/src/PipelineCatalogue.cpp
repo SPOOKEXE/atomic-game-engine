@@ -434,6 +434,10 @@ namespace engine::graph {
 				spec.Params.push_back(NumberParam("bounces", "Bounces", "3", 1.0, 16.0));
 			}
 			if (Named(spec.Kind, {"ray-trace", "path-trace"})) {
+				spec.Params.push_back(
+					SelectParam("refraction", "Glass", "full", {"off", "full", "half", "quarter"})
+				);
+				spec.Params.push_back(NumberParam("refraction-rays", "Glass rays", "1", 1.0, 16.0));
 				spec.Params.push_back(NumberParam("sun-size", "Sun size in degrees", "0.53", 0.0, 45.0));
 				spec.Params.push_back(
 					NumberParam("distance", "Traced distance, 0 for all", "0", 0.0, 100'000.0)
@@ -452,7 +456,7 @@ namespace engine::graph {
 			}
 			if (spec.Kind == core::Name("upscale")) {
 				spec.Params.push_back(
-					SelectParam("method", "Method", "temporal", {"temporal", "fsr1", "fsr2"})
+					SelectParam("method", "Method", "temporal", {"none", "temporal", "fsr1", "fsr2"})
 				);
 				spec.Params.push_back(
 					NumberParam("scale", "Drawn part of each side", "0.667", MINIMUM_VIEW_SCALE, 1.0)
@@ -633,6 +637,8 @@ namespace engine::graph {
 				{"motion-blur", "colour", A::Unused, R::Positive},
 				{"upscale", "colour", A::Unused, R::Positive},
 				{"path-trace", "colour", A::Unused, R::Positive},
+				{"path-trace", "glass", A::Full, R::Positive},
+				{"ray-trace", "glass", A::Full, R::Positive},
 				{"bloom", "bloom", A::Unused, R::Positive},
 				// The same scene after the tone map.
 				{"tonemap", "colour", A::Unused, R::Unit},
@@ -1321,7 +1327,13 @@ namespace engine::graph {
 			  {"entities", K::Entities, F::R8, false, "The blended tail, already ordered back to front."},
 			  {"instances", K::Buffer, F::R8, false, "The uploaded instance attributes."},
 			  {"local-shadows", K::Texture, D32, false, "Shadows of local lights on particles."},
-			  {"linear-depth", K::Texture, R32, false, "What particles with a DepthFade fade in front of."}},
+			  {"linear-depth", K::Texture, R32, false, "What particles with a DepthFade fade in front of."},
+			  {"traced-glass",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "What `ray-trace` or `path-trace` found at the glass. Without it glass bends the picture "
+			   "behind it."}},
 			 {{"colour", K::Colour, RGBA16, true, "The blended frame."}},
 			 "The blended tail, back to front, tested against the opaque depth."},
 
@@ -1714,7 +1726,8 @@ namespace engine::graph {
 			   "The sky or cloud image. Without it the sky is the world's even ambient light."}},
 			 {{"visibility", K::Storage, RGBA8, true, "Of the sun and of the surroundings."},
 			  {"bounce", K::Storage, RGBA16, true, "Light off the surroundings."},
-			  {"reflections", K::Storage, RGBA16, true, "What a smooth surface shows."}},
+			  {"reflections", K::Storage, RGBA16, true, "What a smooth surface shows."},
+			  {"glass", K::Storage, RGBA16, false, "What is seen at glass, for `transparent`."}},
 			 "Rays through the world's real geometry for sun shadows, light bounced off the surroundings "
 			 "and reflections, on screen or not. Each has its own size and rays, is averaged over frames "
 			 "and blurred along surfaces. `deferred-lighting` shades with all three in place of the "
@@ -1738,7 +1751,8 @@ namespace engine::graph {
 			   false,
 			   "The sky or cloud image. Without it the sky is the world's even ambient light."},
 			  {"shadow", K::Texture, D32, false, "The sun's maps, for the plants no ray meets."}},
-			 {{"colour", K::Storage, RGBA16, true, "The lit frame."}},
+			 {{"colour", K::Storage, RGBA16, true, "The lit frame."},
+			  {"glass", K::Storage, RGBA16, false, "What is seen at glass, for `transparent`."}},
 			 "Lights the G-buffer by following paths through the world's real geometry, in real time: a "
 			 "few paths a pixel, averaged over frames and blurred along surfaces. The same tracer as "
 			 "`reference-trace`, which takes its time instead. Stands where `deferred-lighting` would.",
@@ -2343,7 +2357,12 @@ namespace engine::graph {
 			   F::R8,
 			   false,
 			   "What moves without motion vectors, such as water: 0 keeps the history, 1 counts it "
-			   "least."}},
+			   "least."},
+			  {"glass",
+			   K::Texture,
+			   RGBA16,
+			   false,
+			   "What rays found at the glass. Glass that shows it keeps its history as a solid does."}},
 			 {{"colour", K::Colour, RGBA16, true, "The scene at the view's size."}},
 			 "Splits a view in two: every image drawn before this node is held at `scale` times the "
 			 "view's size, and every node after it works at the full size. A temporal method also "

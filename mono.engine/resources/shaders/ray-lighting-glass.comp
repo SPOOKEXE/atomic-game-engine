@@ -1,0 +1,8 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// `ray-lighting.glsl` for glass the eye sees.
+#define RAY_JOB JOB_GLASS
+#define RAY_SPLIT
+#define RAY_AROUND_FORMAT rgba32f
+#include "ray-lighting.glsl"

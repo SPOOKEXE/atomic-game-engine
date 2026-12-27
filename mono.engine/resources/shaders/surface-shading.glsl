@@ -132,7 +132,9 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 MaterialExtra;
 	uvec4 RenderFeatures;
 	vec4 PackedPbrChannels;
-	// x: authored IOR. y: authored surface thickness in metres.
+	// x: authored IOR. y: authored surface thickness in metres. z: what the guard image is, 0 for
+	// nothing, 1 for a wider picture and 2 for what rays found at the glass. w: 1 without an
+	// image to bend.
 	vec4 Transmission;
 	WeatherShadowState CloudShadow;
 	// An authored shader's own values; see engine-surface.glsl.
@@ -578,6 +580,26 @@ void shadeSurface() {
 		return;
 	}
 
+	// Rays found all that is seen at this glass and through it. Right at its edge they may
+	// have missed what the rasteriser hit, and the pixels beside know.
+	if (lighting.Transmission.z > 1.5) {
+		ivec2 size = textureSize(refractionGuardImage, 0);
+		ivec2 at = ivec2(CapturePixel(gl_FragCoord.xy, lighting.Mirror.w));
+		vec4 traced = texelFetch(refractionGuardImage, clamp(at, ivec2(0), size - 1), 0);
+		if (traced.a <= 0.0) {
+			traced = vec4(0.0);
+			for (int index = 0; index < 9; ++index)
+				traced += texelFetch(refractionGuardImage, clamp(at + ivec2(index % 3, index / 3) - 1, ivec2(0), size - 1), 0);
+			traced.rgb /= max(traced.a, 1.0);
+		}
+		if (traced.a > 0.0) {
+			vec3 seen = mix(traced.rgb, lighting.FogColour.rgb, FogFactor());
+			seen = ContentGrade(seen, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y);
+			outColour = vec4(Encode(seen), 1.0);
+			return;
+		}
+	}
+
 	// With no image to bend, as in a mirror or a view that refuses refraction, the same
 	// share of what is behind comes through by blending.
 	if (lighting.Transmission.w > 0.5) {
@@ -616,7 +638,7 @@ void shadeSurface() {
 	if (all(greaterThanEqual(refractedUv, vec2(0.0))) &&
 		all(lessThanEqual(refractedUv, vec2(1.0)))) {
 		refracted = texture(refractionImage, refractedUv).rgb;
-	} else if (lighting.Transmission.z > 0.5) {
+	} else if (lighting.Transmission.z > 0.5 && lighting.Transmission.z < 1.5) {
 		vec2 guardSize = vec2(textureSize(refractionGuardImage, 0));
 		vec2 scale = sourceSize / max(guardSize, vec2(1.0));
 		vec2 guardUv = 0.5 * (vec2(1.0) - scale) + refractedUv * scale;

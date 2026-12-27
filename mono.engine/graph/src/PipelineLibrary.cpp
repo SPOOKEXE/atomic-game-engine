@@ -440,6 +440,7 @@ input "shadow" optional
 input "environment-clouds" optional
 output "lit"
 output "velocity"
+output "traced-glass"
 node "velocity" view
 reads "depth" "depth"
 reads "ordered-entities" "entities"
@@ -455,6 +456,7 @@ reads "velocity" "velocity"
 reads "environment-clouds" "environment"
 reads "shadow" "shadow"
 writes "lit" "colour"
+writes "traced-glass" "glass"
 node "lighting-passes" "authored-passes" view
 reads "lit" "colour"
 reads "linear-depth" "depth"
@@ -493,6 +495,7 @@ input "weather-shadow" optional
 input "environment-clouds" optional
 output "lit"
 output "velocity"
+output "traced-glass"
 node "velocity" view
 reads "depth" "depth"
 reads "ordered-entities" "entities"
@@ -508,6 +511,7 @@ reads "environment-clouds" "environment"
 writes "ray-visibility" "visibility"
 writes "ray-bounce" "bounce"
 writes "ray-reflections" "reflections"
+writes "traced-glass" "glass"
 node "deferred-lighting" view
 reads "albedo" "albedo"
 reads "normal" "normal"
@@ -638,6 +642,7 @@ resource "local-shadows" depth D32F
 resource "normal" colour RGB10A2
 resource "albedo" colour RGBA8_SRGB
 resource "emissive" colour RGBA16F
+resource "traced-glass" colour RGBA16F
 input "colour"
 input "depth"
 input "linear-depth"
@@ -649,6 +654,7 @@ input "local-shadows" optional
 input "normal" optional
 input "albedo" optional
 input "emissive" optional
+input "traced-glass" optional
 output "result"
 node "mirror-overlay" view
 reads "colour" "colour"
@@ -664,6 +670,7 @@ reads "ordered-entities" "entities"
 reads "lod-instances" "instances"
 reads "local-shadows" "local-shadows"
 reads "linear-depth" "linear-depth"
+reads "traced-glass" "traced-glass"
 writes "display" "colour"
 node "highlights" view
 reads "display" "colour"
@@ -702,11 +709,13 @@ resource "colour" colour RGBA16F
 resource "opaque" colour RGBA16F
 resource "depth" depth D24S8
 resource "mark" colour R8
+resource "traced-glass" colour RGBA16F
 resource "ordered-entities" entities R8
 resource "lod-instances" buffer R8
 input "colour"
 input "opaque" optional
 input "mark" optional
+input "traced-glass" optional
 input "depth"
 input "ordered-entities"
 input "lod-instances"
@@ -722,6 +731,7 @@ reads "depth" "depth"
 reads "velocity" "velocity"
 reads "opaque" "opaque"
 reads "mark" "mark"
+reads "traced-glass" "glass"
 writes "result" "colour"
 )"},
 
@@ -1060,6 +1070,7 @@ reads "environment-clouds"
 reads "weather-shadow"
 writes "lit"
 writes "velocity"
+writes "traced-glass"
 )";
 
 		// What the paths light is a storage image, so it is kept apart from the lit
@@ -1067,6 +1078,7 @@ writes "velocity"
 		constexpr const char *PATH_LIGHTING_PART = R"(reads "shadow"
 writes "path-lit" "lit"
 writes "velocity"
+writes "traced-glass"
 )";
 
 		// The scene so far is `wormholed`, drawn small, and `upscaled` at full size.
@@ -1359,6 +1371,25 @@ writes "composed-image"
 			);
 		}
 
+		// `parts` for a frame whose rays found what is seen at its glass, which the node that
+		// writes `result` then reads.
+		std::string WithTracedGlass(std::string parts, std::string_view result, const char *reads) {
+			const size_t at = parts.find(result);
+			ENGINE_ASSERT(at != std::string::npos);
+			parts.insert(at, reads);
+			return parts;
+		}
+		std::string TracedFinishingParts() {
+			return WithTracedGlass(
+				FINISHING_PARTS, "writes \"wormholed\" \"result\"\n", "reads \"traced-glass\"\n"
+			);
+		}
+		std::string TracedUpscalePart() {
+			return WithTracedGlass(
+				UPSCALE_PART, "writes \"upscaled\" \"colour\"\n", "reads \"traced-glass\" \"glass\"\n"
+			);
+		}
+
 		// The same with rays for part of the light.
 		//
 		// @param geometry What draws the surfaces, `GEOMETRY_PARTS` or `LighterCameras`.
@@ -1369,7 +1400,7 @@ writes "composed-image"
 				std::string(WORLD_PARTS) + geometry +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.rays\"\n" + rays +
 					TRACED_LIGHTING_READS + RAY_LIGHTING_PART + WATER_PART + WATER_MOTION_PART +
-					FINISHING_PARTS + UPSCALE_PART + upscale + UPSCALED_POST_AND_OUTPUT,
+					TracedFinishingParts() + TracedUpscalePart() + upscale + UPSCALED_POST_AND_OUTPUT,
 				"lit"
 			);
 		}
@@ -1388,7 +1419,7 @@ writes "composed-image"
 		// And with paths for all of it.
 		PipelineDocument PathTracedFrame() {
 			// What the paths lit goes where the raster frames have `lit`.
-			std::string finishing = std::string(WATER_PART) + WATER_MOTION_PART + FINISHING_PARTS;
+			std::string finishing = std::string(WATER_PART) + WATER_MOTION_PART + TracedFinishingParts();
 			for (const auto &[raster, paths] : {
 					 std::pair<std::string_view, std::string_view>{
 						 "reads \"lit\"\n", "reads \"path-lit\" \"lit\"\n"
@@ -1404,7 +1435,7 @@ writes "composed-image"
 				std::string(WORLD_PARTS) + LighterCameras() +
 					"node \"lighting\" \"composite\" view\nset \"graph\" \"engine.lighting.paths\"\n"
 					"set \"bounces\" \"5\" \"path-trace\"\n" +
-					TRACED_LIGHTING_READS + PATH_LIGHTING_PART + finishing + UPSCALE_PART +
+					TRACED_LIGHTING_READS + PATH_LIGHTING_PART + finishing + TracedUpscalePart() +
 					UPSCALED_POST_AND_OUTPUT,
 				"path-lit"
 			);

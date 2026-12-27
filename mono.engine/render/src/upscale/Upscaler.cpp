@@ -9,6 +9,7 @@
 namespace engine::render {
 	namespace {
 		constexpr std::array METHODS{
+			UpscaleMethod::None,
 			UpscaleMethod::Temporal,
 			UpscaleMethod::Fsr1,
 			UpscaleMethod::Fsr2,
@@ -23,6 +24,8 @@ namespace engine::render {
 
 	const char *Describe(UpscaleMethod method) {
 		switch (method) {
+		case UpscaleMethod::None:
+			return "none";
 		case UpscaleMethod::Temporal:
 			return "temporal";
 		case UpscaleMethod::Fsr1:
@@ -47,7 +50,7 @@ namespace engine::render {
 	}
 
 	bool IsTemporal(UpscaleMethod method) {
-		return method != UpscaleMethod::Fsr1;
+		return method != UpscaleMethod::None && method != UpscaleMethod::Fsr1;
 	}
 
 	// Both closed upscalers fail for the same two reasons, read from their own
@@ -57,6 +60,7 @@ namespace engine::render {
 	// device and hands out neither.
 	std::string WhyUpscalerUnavailable(UpscaleMethod method) {
 		switch (method) {
+		case UpscaleMethod::None:
 		case UpscaleMethod::Temporal:
 		case UpscaleMethod::Fsr1:
 		case UpscaleMethod::Fsr2:

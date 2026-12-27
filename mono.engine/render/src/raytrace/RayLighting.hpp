@@ -8,6 +8,8 @@
 // own size and number of rays: what of the sun is seen, what light comes off the
 // surroundings, and what a reflection shows. `path-trace` finds all of a
 // surface's light by paths and shades it itself, the sun's from a shadow of its own.
+// Glass is over those surfaces, so either sends rays from the eye for it as well and leaves
+// a picture of all one sees at it, for the pass that draws glass.
 //
 // A few rays a pixel are mostly noise, so every answer is averaged with the
 // frames before and then blurred along surfaces, the more the less it is sure of:
@@ -46,6 +48,8 @@ namespace engine::render {
 		// three effects.
 		bool Paths = false;
 		RayEffect Shadows{1, 1}, Indirect{2, 1}, Reflections{2, 1};
+		// What is seen at glass and through it, bent.
+		RayEffect Refraction{1, 1};
 		RayIndirect Gathers = RayIndirect::Bounce;
 		// Surfaces light may come off on its way to the eye, counting the one seen.
 		uint32_t Bounces = 2;
@@ -102,6 +106,8 @@ namespace engine::render {
 		SDL_GPUTexture *Visibility = nullptr, *Bounce = nullptr, *Reflections = nullptr;
 		// `path-trace`'s picture, `rgba16f`.
 		SDL_GPUTexture *Lit = nullptr;
+		// What either finds at glass, `rgba16f`, or null for no glass in view.
+		SDL_GPUTexture *Glass = nullptr;
 	};
 
 	// What a node keeps for one view. The pairs hold the frame before in the half
@@ -117,7 +123,7 @@ namespace engine::render {
 			// Which of those the last pass wrote.
 			SDL_GPUTexture *Result = nullptr;
 		};
-		std::array<Signal, 3> Signals;
+		std::array<Signal, 4> Signals;
 		// What the signals of one scale share: its surfaces, and images nothing is kept
 		// in from one signal to the next.
 		struct Size {
@@ -127,6 +133,10 @@ namespace engine::render {
 		};
 		// By scale: full, half and quarter.
 		std::array<Size, 3> Sizes;
+		// Glass is not among the drawn surfaces, so its rays make a guide of their own.
+		std::array<TemporalImage, 2> GlassGuides;
+		// What is seen in glass without noise, which is of one frame alone.
+		TemporalImage GlassPlain;
 		// What this frame's rays found of the sun. All other light goes straight to the
 		// signal's `Light`.
 		TemporalImage Shade;
@@ -138,7 +148,7 @@ namespace engine::render {
 		uint32_t KeptPhase = 0;
 		uint32_t Newest = 0;
 		// The scales last traced at, whose change leaves nothing to go on from.
-		std::array<uint32_t, 3> Scales{};
+		std::array<uint32_t, 4> Scales{};
 	};
 
 	// Traces, denoises and writes one frame's light.

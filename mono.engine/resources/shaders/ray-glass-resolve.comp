@@ -1,0 +1,46 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Brings what rays found at the glass in view up to the scene's size, for the
+// `transparent` pass to draw it with (R08). Alpha is one where there is an answer.
+//
+// No image of the scene's size says where the glass is, as the rasteriser has yet to draw
+// it, so its edges are as fine as it was traced; that pass fills them up to its own.
+
+#include "ray-guide.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D lightImage;
+layout(set = 0, binding = 1) uniform sampler2D guideImage;
+// What was seen without noise, and in alpha what the other light is to be multiplied by, as
+// `PackShare` packs it.
+layout(set = 0, binding = 2) uniform sampler2D plainImage;
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D glass;
+
+layout(set = 2, binding = 0) uniform ResolveValues {
+	ivec4 Size; // the scene, then scene pixels a traced side, 0 for nothing traced
+} values;
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, values.Size.xy))) return;
+	int scale = max(values.Size.z, 1);
+	ivec2 traced = (values.Size.xy + scale - 1) / scale;
+	vec2 position = TracedPosition(vec2(pixel) + 0.5, float(scale)), low = floor(position), part = position - low;
+	ivec2 middle = clamp(ivec2(floor(position + 0.5)), ivec2(0), traced - 1);
+	vec4 nearest = values.Size.z > 0 ? texelFetch(guideImage, middle, 0) : vec4(0.0);
+	vec4 sum = vec4(0.0);
+	// The pixels round it that show the same glass as the nearest.
+	for (int index = 0; index < 4 && nearest.w > 0.0; ++index) {
+		ivec2 step = ivec2(index & 1, index >> 1), at = clamp(ivec2(low) + step, ivec2(0), traced - 1);
+		vec4 guide = scale == 1 ? nearest : texelFetch(guideImage, at, 0);
+		if (guide.w <= 0.0 || abs(guide.w - nearest.w) > 0.05 * nearest.w) continue;
+		if (dot(UnfoldNormal(guide.xy), UnfoldNormal(nearest.xy)) < 0.8) continue;
+		vec2 sides = mix(1.0 - part, part, vec2(step));
+		vec4 plain = texelFetch(plainImage, at, 0);
+		vec3 seen = plain.rgb + max(texelFetch(lightImage, at, 0).rgb, vec3(0.0)) * UnpackShare(plain.a);
+		sum += vec4(seen, 1.0) * max(sides.x * sides.y, 1e-4);
+	}
+	imageStore(glass, pixel, sum.a > 0.0 ? vec4(sum.rgb / sum.a, 1.0) : vec4(0.0));
+}

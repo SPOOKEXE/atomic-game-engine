@@ -17,6 +17,7 @@ layout(set = 0, binding = 2) uniform sampler2D depthImage;
 layout(set = 0, binding = 3) uniform sampler2D velocityImage;
 layout(set = 0, binding = 4) uniform sampler2D previousSurface;
 layout(set = 0, binding = 5) uniform sampler2D markImage;
+layout(set = 0, binding = 6) uniform sampler2D glassImage;
 // xy the motion, z 1 where the history belongs to something else, w what has no motion
 // of its own: to 1 how translucent the pixel is, and to 2 how much of it is marked.
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D hintsImage;
@@ -32,7 +33,8 @@ layout(set = 2, binding = 0) uniform Hints {
 	vec4 Size;
 	// xy the jitter in drawn pixels, z 1 with a history, w 1 with an opaque image.
 	vec4 Jitter;
-	// x 1 with a mark image. y plus z times a depth of the last frame is that depth now.
+	// x 1 with a mark image. y plus z times a depth of the last frame is that depth now. w 1
+	// with an image of what rays found at the glass.
 	vec4 Marked;
 } hints;
 
@@ -113,7 +115,13 @@ void main() {
 	float translucent = 0.0;
 	if (hints.Jitter.w > 0.5) {
 		vec3 all = Compress(texelFetch(sourceImage, pixel, 0).rgb);
-		vec3 solid = Compress(texelFetch(opaqueImage, pixel, 0).rgb);
+		vec4 behind = texelFetch(opaqueImage, pixel, 0);
+		// Traced glass is as solid a picture as what it covers, so only smoke before it counts.
+		if (hints.Marked.w > 0.5) {
+			vec4 glass = texelFetch(glassImage, pixel, 0);
+			if (glass.a > 0.0) behind = glass;
+		}
+		vec3 solid = Compress(behind.rgb);
 		vec3 change = abs(all - solid);
 		translucent = smoothstep(0.01, 0.2, max(change.r, max(change.g, change.b)));
 	}

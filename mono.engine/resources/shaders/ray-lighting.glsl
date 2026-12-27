@@ -6,12 +6,18 @@
 // surroundings, reflections, or a whole path tracer's light by layer. What comes
 // out leaves the surface's own colour out, so the denoiser never blurs a texture.
 //
+// Glass is the exception. The rasteriser draws it over the finished picture, so that job
+// sends rays from the eye and answers for all one sees at the first glass they meet.
+//
 // Each job is a program of its own, a `ray-lighting-*.comp` that says which with
-// `RAY_JOB`. All five in one took over twice as long to follow the same paths.
+// `RAY_JOB`. Five of them in one took over twice as long to follow the same paths.
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 #define RAY_SCENE_COLOUR 0
+#ifndef RAY_AROUND_FORMAT
+#define RAY_AROUND_FORMAT rgba16f
+#endif
 #define RAY_SCENE_BUFFER 7
 #include "path-common.glsl"
 #include "environment-brdf.glsl"
@@ -28,7 +34,7 @@ layout(set = 0, binding = 6) uniform sampler2D albedoImage;
 // rgb light, a how far away it was found: of the sun, off the surroundings and in
 // reflections. The jobs of a frame run side by side in one pass, so each has its own.
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D sunImage;
-layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D aroundImage;
+layout(set = 1, binding = 1, RAY_AROUND_FORMAT) uniform writeonly image2D aroundImage;
 layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D mirrorImage;
 
 // `trace.Size` is the traced image's, `trace.Counts.x` the rays a pixel, and
@@ -44,7 +50,7 @@ layout(set = 2, binding = 1) uniform LightingValues {
 } job;
 
 // What `RAY_JOB` may be.
-const uint JOB_SHADOW = 0u, JOB_OCCLUSION = 1u, JOB_BOUNCE = 2u, JOB_REFLECT = 3u, JOB_PATH = 4u;
+const uint JOB_SHADOW = 0u, JOB_OCCLUSION = 1u, JOB_BOUNCE = 2u, JOB_REFLECT = 3u, JOB_PATH = 4u, JOB_GLASS = 5u;
 const float FAR_AWAY = 65000.0;
 
 // Where a job leaves its answer. Only a path has a second, of its reflections.
@@ -81,6 +87,118 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 	);
 }
 
+// What is seen at the first glass in front of a drawn surface. What came by no chance, as the
+// neon behind a pane, goes into `aroundImage` as it is, and nothing averages it: how a turning
+// glass moves the picture in it is not known, so old frames would trail. The light on the
+// surfaces seen is noise, and goes into `mirrorImage` for the denoiser over the share of light
+// they give back, or it would blur their colours. `aroundImage`'s alpha has that as
+// `PackShare` makes it. `sunImage` takes a guide, as `ray-guide.glsl`
+// has them, with no distance where there is no glass.
+#ifdef RAY_SPLIT
+void Glass(ivec2 pixel) {
+	ivec2 scene = ivec2(job.Job.zw), at = ScenePixel(pixel, int(job.Job.y), scene);
+	vec2 screen = (vec2(at) + 0.5 - job.Jitter.xy) / vec2(scene) * 2.0 - 1.0;
+	vec3 across = CameraAcross(trace.Right, trace.Up, screen), along = CameraAlong(trace.Eye, trace.Forward, across);
+	float stretch = length(along), depth = texelFetch(depthImage, at, 0).r;
+	vec3 origin = CameraStart(trace.Eye, across), direction = along / stretch, view = -direction;
+	float farthest = depth < job.Jitter.z ? depth * stretch : 1e30, nearest = 0.0;
+	if (job.Limits.w > 0.0) farthest = min(farthest, job.Limits.w * stretch);
+
+	imageStore(sunImage, pixel, vec4(0.0));
+	imageStore(aroundImage, pixel, vec4(0.0));
+	imageStore(mirrorImage, pixel, vec4(0.0));
+	SceneHit hit;
+	Surface surface;
+	bool found = false;
+	for (int pass = 0; pass < MOST_PASSES && !found; ++pass) {
+		if (!TraceScene(origin, direction, nearest, farthest, RAY_CAMERA_BLENDED, false, hit)) return;
+		surface = SurfaceAt(hit, origin, direction);
+		bool within = (surface.Flags & (RAY_SOLID | RAY_LEAVING)) == (RAY_SOLID | RAY_LEAVING);
+		found = surface.Passing > 0.0 && surface.Opacity > 0.0 && !within;
+		nearest = hit.Distance * 1.00001 + 1e-5;
+	}
+	if (!found) return;
+
+	pixelSeed = Hash(Hash(Hash(trace.Size.w, uint(pixel.x)), uint(pixel.y)), RAY_JOB);
+	uint count = max(trace.Counts.x, 1u);
+	bool solid = (surface.Flags & RAY_SOLID) != 0u;
+	float passing = surface.Passing;
+	// What does not go through is a body under the same skin, whose light the skin already took from.
+	Surface body = surface;
+	body.Passing = 0.0;
+	vec3 sum = vec3(0.0), plains = vec3(0.0);
+	vec3 shares = vec3(0.0);
+	float distances = 0.0, rough = 0.0;
+	const uint mask = RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE | RAY_GROUND;
+	for (uint ray = 0u; ray < count; ++ray) {
+		sampleIndex = trace.Size.z * count + ray;
+		raySteps = 0u;
+		raySpent = false;
+		emittersWeighed = EMITTERS_WEIGHED;
+		hazeSeen = vec3(0.0);
+		float reached = 0.0;
+		// Where the surface is not there, straight on.
+		if (surface.Opacity < 1.0 && Sample(1u + PAIR_PASS).x >= surface.Opacity) {
+			plainStart = false;
+			sum += Bounded(Follow(Leave(surface, direction), direction, mask, vec3(1.0), surface.Position, -1.0, 1u, reached));
+			distances += min(reached, FAR_AWAY);
+			shares += vec3(1.0);
+			continue;
+		}
+		vec3 normal = surface.Alpha > 0.003 ? VisibleNormal(surface, view, Sample(1u + PAIR_DIRECTION)) : surface.Normal;
+		float reflects = DielectricFresnel(clamp(dot(view, normal), 0.0, 1.0), surface.Index) * surface.Grazing;
+		// A sheet has a second side, which reflects some of what the first let by.
+		if (!solid) reflects = 2.0 * reflects / (1.0 + reflects);
+		vec3 off = Reflected(surface, direction, normal);
+		// The sun and the lamps shine on the body as well as on its skin.
+		Lobes aimed = DirectLobes(body, view, 1u, AIM_SUN | AIM_LOCAL, true);
+		vec3 light = aimed.Specular + (1.0 - passing) * aimed.Diffuse, plain = surface.Emission;
+		vec3 share = vec3(1.0);
+		float seen = 0.0;
+		sideCarried = vec3(0.0);
+		// All the ways light comes from are followed, as a choice between them would be noise
+		// right where the picture is sharpest: off the skin, through it, off the body, and last
+		// the smaller part at a border one of these came to. In a loop, since a program that has
+		// `Follow` in it more than once is much slower.
+		for (int way = 0; way < 4; ++way) {
+			vec3 goes = off, carried = vec3(reflects);
+			if (way == 1) {
+				goes = solid ? Refracted(surface, direction, normal, surface.Index)
+							 : normalize(off - 2.0 * dot(off, surface.Normal) * surface.Normal);
+				if (dot(goes, surface.Facing) >= 0.0) goes = direction;
+				carried = (solid ? vec3(1.0) : surface.Albedo) * (passing * (1.0 - reflects));
+			} else if (way == 2) {
+				goes = ScatterLobe(body, view, false, Sample(1u + PAIR_POINT));
+				carried = body.Albedo * ((1.0 - passing) * (1.0 - reflects));
+			} else if (way == 3) {
+				goes = sideDirection;
+				carried = sideCarried;
+			}
+			if (Luminance(carried) < 1e-3) continue;
+			pathInside = way == 3 ? sideInside : way == 1 && solid;
+			plainStart = way != 2 && surface.Alpha <= 0.003 && surface.Opacity >= 1.0;
+			float gone;
+			light += Follow(way == 3 ? sideOrigin : Leave(surface, goes), goes, mask, carried, surface.Position, -1.0, 1u, gone);
+			plain += plainFound;
+			if (way == (reflects < 0.5 ? 1 : 0)) reached = gone, share = seenShare, seen = seenRoughness;
+		}
+		sum += Bounded(light);
+		plains += Bounded(plain);
+		distances += min(reached, FAR_AWAY);
+		shares += share;
+		rough += seen;
+	}
+	sum /= float(count);
+	float share = PackShare(shares / float(count));
+	imageStore(
+		sunImage, pixel,
+		vec4(FoldNormal(surface.Normal), max(sqrt(surface.Alpha), rough / float(count)), min(hit.Distance / stretch, 65000.0))
+	);
+	imageStore(aroundImage, pixel, vec4(plains / float(count), share));
+	imageStore(mirrorImage, pixel, vec4(sum / UnpackShare(share), distances / float(count)));
+}
+#endif
+
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	// Never so. Metal numbers a program's images in a row, those it names alone, so every
@@ -92,6 +210,10 @@ void main() {
 		return;
 	}
 	if (any(greaterThanEqual(pixel, ivec2(trace.Size.xy)))) return;
+#ifdef RAY_SPLIT
+	Glass(pixel);
+	return;
+#endif
 	ivec2 scene = ivec2(job.Job.zw), at = ScenePixel(pixel, int(job.Job.y), scene);
 	float depth = texelFetch(depthImage, at, 0).r;
 	vec4 packed_ = texelFetch(normalImage, at, 0);
@@ -148,6 +270,7 @@ void main() {
 		float reached = 0.0;
 		raySteps = 0u;
 		raySpent = false;
+		emittersWeighed = EMITTERS_WEIGHED;
 		// Set again for every ray, as a path changes it on its way.
 		hazeSeen = leaf ? view : vec3(0.0);
 		if (shadows) {

@@ -288,6 +288,7 @@ namespace engine::render {
 		const auto velocity = ReadPort(context, core::Name("velocity"));
 		const auto opaque = ReadPort(context, core::Name("opaque"));
 		const auto mark = ReadPort(context, core::Name("mark"));
+		const auto glass = Live.GlassTraced ? ReadPort(context, core::Name("glass")) : Impl::NamedTexture{};
 		if (Prepared.Temporal == nullptr || !depth.IsValid() || !velocity.IsValid()) return false;
 		TemporalView &view = *Prepared.Temporal;
 		TemporalResources &temporal = *State->Temporal;
@@ -324,7 +325,7 @@ namespace engine::render {
 			{fromClip[0][3], fromClip[1][3], fromClip[2][3], fromClip[3][3]},
 			SizeAndReciprocal(width, height),
 			{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, opaque.IsValid() ? 1.0f : 0.0f},
-			{mark.IsValid() ? 1.0f : 0.0f, depths.x, depths.y, 0.0f}
+			{mark.IsValid() ? 1.0f : 0.0f, depths.x, depths.y, glass.IsValid() ? 1.0f : 0.0f}
 		};
 		{
 			const std::array<SDL_GPUStorageTextureReadWriteBinding, 2> writes{
@@ -334,7 +335,7 @@ namespace engine::render {
 			SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(Live.Command, writes.data(), 2, nullptr, 0);
 			if (pass == nullptr) return false;
 			SDL_BindGPUComputePipeline(pass, temporal.Hints);
-			const std::array<SDL_GPUTextureSamplerBinding, 6> reads{
+			const std::array<SDL_GPUTextureSamplerBinding, 7> reads{
 				SDL_GPUTextureSamplerBinding{source.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{opaque.IsValid() ? opaque.Texture : source.Texture, nearest},
 				SDL_GPUTextureSamplerBinding{depth.Texture, nearest},
@@ -343,6 +344,9 @@ namespace engine::render {
 					history ? view.Surface[before].Texture : State->FallbackTexture, nearest
 				},
 				SDL_GPUTextureSamplerBinding{mark.IsValid() ? mark.Texture : State->FallbackTexture, nearest},
+				SDL_GPUTextureSamplerBinding{
+					glass.IsValid() ? glass.Texture : State->FallbackTexture, nearest
+				},
 			};
 			SDL_BindGPUComputeSamplers(pass, 0, reads.data(), static_cast<uint32_t>(reads.size()));
 			SDL_PushGPUComputeUniformData(Live.Command, 0, &hints, sizeof(hints));
@@ -401,7 +405,9 @@ namespace engine::render {
 		SDL_GPUSampler *const nearest = State->Textures.PixelSampler();
 		SDL_GPUTexture *result = nullptr;
 		const UpscaleMethod method = Prepared.Pipeline->Upscale.Method;
-		if (method == UpscaleMethod::Fsr2) {
+		if (method == UpscaleMethod::None) {
+			result = source.Texture;
+		} else if (method == UpscaleMethod::Fsr2) {
 			if (!RecordFsr2(context, source, result)) return false;
 		} else if (method == UpscaleMethod::Temporal) {
 			if (!RecordTemporalUpscale(context, source, result)) return false;
@@ -442,7 +448,9 @@ namespace engine::render {
 			SDL_GPUTextureSamplerBinding{source.Texture, Live.Sampler},
 		};
 		const SharpenUniforms sharpen{
-			{std::clamp(node->Number(core::Name("sharpness"), 0.2f), 0.0f, 1.0f),
+			{method == UpscaleMethod::None
+				 ? 0.0f
+				 : std::clamp(node->Number(core::Name("sharpness"), 0.2f), 0.0f, 1.0f),
 			 float(Prepared.OutputWidth - 1),
 			 float(Prepared.OutputHeight - 1),
 			 0.0f},

@@ -38,7 +38,9 @@ layout(set = 2, binding = 0) uniform AccumulateValues {
 	// x one for reflections, y most frames while the pixel moves over the image, z
 	// most while it does not, w one when rare bright rays bring the light
 	vec4 Kind;
-	vec4 Trend; // x one when the signal has a trend
+	// x one when the signal has a trend, y one when the velocity is of what lies behind these
+	// surfaces, which are then followed by the camera's motion alone
+	vec4 Trend;
 } values;
 
 float Luminance(vec3 colour) {
@@ -150,13 +152,13 @@ void main() {
 	if (values.Values.y > 0.5) {
 		ivec2 at = ScenePixel(pixel, int(values.Values.x), values.Size.zw);
 		vec2 scene = vec2(values.Size.zw), uv = (vec2(at) + 0.5) / scene;
-		vec2 moved = uv - texelFetch(velocityImage, at, 0).xy;
 		vec3 across = CameraAcross(values.Right, values.Up, uv * 2.0 - 1.0), along = CameraAlong(values.Eye, values.Forward, across);
 		vec3 world = CameraStart(values.Eye, across) + along * guide.w;
 		float distance = dot(values.PreviousDepth, vec4(world, 1.0));
 		bool seen;
-		if (length((moved - uv) * scene) > 0.05) most = min(most, mix(values.Values.z, values.Kind.y, sharp));
 		vec2 still = Projected(world, seen);
+		vec2 moved = values.Trend.y > 0.5 && seen ? still : uv - texelFetch(velocityImage, at, 0).xy;
+		if (length((moved - uv) * scene) > 0.05) most = min(most, mix(values.Values.z, values.Kind.y, sharp));
 		// A surface that moved by itself may have come nearer by some amount no one
 		// wrote down.
 		bool moves = !seen || length((still - moved) * scene) > 0.75;
@@ -188,6 +190,9 @@ void main() {
 	// dark where a rare ray brings most of the light, and only this remembers it.
 	float swings = values.Kind.w > 0.5 && before.Weight > 0.0 && before.Moments.z >= 4.0
 		? sqrt(max(before.Moments.y - before.Moments.x * before.Moments.x, 0.0)) : 0.0;
+	// In a near mirror it varied as things went by, and to hold on to what was there before
+	// draws them where they were.
+	if (values.Kind.x > 0.5) swings *= 1.0 - sharp;
 	// A speck brighter than all around it and than it ever was is one lucky ray.
 	float bright = Luminance(here.rgb), bound = max(brightest, swings > 0.0 ? before.Moments.x + 4.0 * swings : 0.0);
 	if (sent && weights > 4.0 && bright > bound) {

@@ -31,7 +31,8 @@ layout(set = 2, binding = 0) uniform Fsr2 {
 	// xy the drawn size, zw the output size.
 	ivec4 Sizes;
 	// xy the luminance image's size, z the frames since the history started,
-	// w 1 with an opaque image, and 2 more with a mark image.
+	// w 1 with an opaque image, 2 more with a mark image, 4 more when rays lit the scene, and
+	// 8 more with an image of what they found at the glass.
 	ivec4 Frame;
 	// Device depth to distance, and the tangents of the half angles; see
 	// `GetViewSpaceDepth`.
@@ -101,18 +102,27 @@ layout(set = 0, binding = FSR2_OPAQUE) uniform sampler2D opaqueImage;
 // The SDK's `ffx_fsr2_autogen_reactive_pass`, with a slope in place of its
 // threshold: a hard one flickers where smoke thins out. A mark image adds to it.
 layout(set = 0, binding = FSR2_MARKS) uniform sampler2D markImage;
+layout(set = 0, binding = FSR2_GLASS) uniform sampler2D glassImage;
 float LoadReactiveMask(ivec2 pixel) {
 	float marked = (fsr2.Frame.w & 2) != 0 ? clamp(texelFetch(markImage, pixel, 0).r, 0.0, 0.9) : 0.0;
 	if ((fsr2.Frame.w & 1) == 0) return marked;
 	vec3 all = LoadInputColor(pixel);
 	vec3 solid = texelFetch(opaqueImage, pixel, 0).rgb;
+	// Traced glass is as solid a picture as what it covers, so only smoke before it counts.
+	if ((fsr2.Frame.w & 8) != 0) {
+		vec4 glass = texelFetch(glassImage, pixel, 0);
+		if (glass.a > 0.0) solid = glass.rgb;
+	}
 	all /= 1.0 + max(all.r, max(all.g, all.b));
 	solid /= 1.0 + max(solid.r, max(solid.g, solid.b));
 	vec3 change = abs(all - solid);
 	return max(min(max(change.r, max(change.g, change.b)) * 4.0, 0.9), marked);
 }
+// FSR 2 takes brightness that comes and goes for something thinner than a pixel and holds on
+// to what it had. With the noise of traced light that is a speck that stays, so there this is
+// just over the 0.1 from which it no longer looks. More would trim still pictures harder.
 float LoadTransparencyAndCompositionMask(ivec2 pixel) {
-	return 0.0;
+	return (fsr2.Frame.w & 4) != 0 ? 0.125 : 0.0;
 }
 #endif
 
