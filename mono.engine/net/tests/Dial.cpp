@@ -8,8 +8,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <asio/io_context.hpp>
 #include <asio/ip/udp.hpp>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -77,4 +79,31 @@ TEST_CASE("a name leads to no address of this machine", "[net][dial]") {
 	CHECK(refused.Error.find("this machine") != std::string::npos);
 	// Written out, it is what the person running the program listed.
 	CHECK(Find(own->to_string()).Endpoints.size() == 1);
+
+	// The IPv6 forms a gateway would bring back here: mapped, NAT64, a network's
+	// own NAT64 at two of its places, SIIT and 6to4.
+	const auto [a, b, c, d] = own->to_bytes();
+	const std::vector<std::vector<uint8_t>> forms{
+		{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, a, b, c, d},
+		{0, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0, a, b, c, d},
+		{0, 0x64, 0xFF, 0x9B, 0, 1, 0, 0, 0, 0, 0, 0, a, b, c, d},
+		{0, 0x64, 0xFF, 0x9B, 0, 1, a, b, 0, c, d, 0, 0, 0, 0, 0},
+		{0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0, a, b, c, d},
+		{0x20, 0x02, a, b, c, d, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1},
+	};
+	for (const std::vector<uint8_t> &form : forms) {
+		asio::ip::address_v6::bytes_type bytes{};
+		std::ranges::copy(form, bytes.begin());
+		INFO(asio::ip::address_v6(bytes).to_string());
+		CHECK(IsOwnAddress(Endpoint::FromIPv6(bytes, 80)));
+		// The same form around another machine's address.
+		for (size_t at = 0; at + 1 < bytes.size(); at++) {
+			if (bytes[at] == a && bytes[at + 1] == b) {
+				bytes[at] = 198;
+				bytes[at + 1] = 51;
+				break;
+			}
+		}
+		CHECK_FALSE(IsOwnAddress(Endpoint::FromIPv6(bytes, 80)));
+	}
 }

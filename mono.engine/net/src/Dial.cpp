@@ -1,7 +1,6 @@
 #include "Dial.hpp"
 
 #include <algorithm>
-#include <array>
 #include <asio/io_context.hpp>
 #include <asio/ip/address.hpp>
 #include <cstring>
@@ -61,39 +60,39 @@ namespace engine::net {
 				   !is(168, 63, 129, 16);
 		}
 
-		// 64:ff9b:1::/48 is for the NAT64 gateways of one network (RFC 8215), which
-		// may put the IPv4 address after 48, 56, 64 or 96 bits (RFC 6052). Nothing
-		// here knows which, so every place that has one is judged.
-		bool IsOrdinaryLocalNat64(const V6Bytes &bytes) {
-			constexpr std::array<std::array<size_t, 4>, 4> PLACES{
-				{{6, 7, 9, 10}, {7, 9, 10, 11}, {9, 10, 11, 12}, {12, 13, 14, 15}}
+		// The IPv4 addresses that an IPv6 form carries, where a gateway may deliver:
+		// mapped, NAT64, SIIT and 6to4. Nothing when it is no such form.
+		std::optional<std::vector<asio::ip::address_v4>> CarriedAddresses(const V6Bytes &bytes) {
+			const auto at = [&](size_t first, size_t second, size_t third, size_t fourth) {
+				return asio::ip::address_v4({bytes[first], bytes[second], bytes[third], bytes[fourth]});
 			};
-			bool hasOne = false;
-			for (const auto &[first, second, third, fourth] : PLACES) {
-				if (bytes[first] == 0) {
-					continue;
-				}
-				if (!IsOrdinaryV4(bytes[first], bytes[second], bytes[third], bytes[fourth])) {
-					return false;
-				}
-				hasOne = true;
+			// 64:ff9b:1::/48 is for the NAT64 gateways of one network (RFC 8215),
+			// which may put the address after 48, 56, 64 or 96 bits (RFC 6052).
+			// Nothing here knows which, so every place that has one counts.
+			if (StartsWith(bytes, {0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01})) {
+				std::vector<asio::ip::address_v4> found{
+					at(6, 7, 9, 10), at(7, 9, 10, 11), at(9, 10, 11, 12), at(12, 13, 14, 15)
+				};
+				std::erase_if(found, [](const auto &one) { return one.to_bytes()[0] == 0; });
+				return found;
 			}
-			return hasOne;
+			if (asio::ip::address_v6(bytes).is_v4_mapped() || StartsWith(bytes, {0x00, 0x64, 0xFF, 0x9B}) ||
+				StartsWith(bytes, {0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0})) {
+				return std::vector{at(12, 13, 14, 15)};
+			}
+			if (StartsWith(bytes, {0x20, 0x02})) {
+				return std::vector{at(2, 3, 4, 5)};
+			}
+			return std::nullopt;
 		}
 
 		bool IsOrdinaryV6(const V6Bytes &bytes) {
 			const asio::ip::address_v6 value(bytes);
-			// NAT64, SIIT and 6to4 carry an IPv4 address, and a gateway may deliver
-			// there.
-			if (StartsWith(bytes, {0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01})) {
-				return IsOrdinaryLocalNat64(bytes);
-			}
-			if (value.is_v4_mapped() || StartsWith(bytes, {0x00, 0x64, 0xFF, 0x9B}) ||
-				StartsWith(bytes, {0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0})) {
-				return IsOrdinaryV4(bytes[12], bytes[13], bytes[14], bytes[15]);
-			}
-			if (StartsWith(bytes, {0x20, 0x02})) {
-				return IsOrdinaryV4(bytes[2], bytes[3], bytes[4], bytes[5]);
+			if (const auto carried = CarriedAddresses(bytes)) {
+				return !carried->empty() && std::ranges::all_of(*carried, [](const auto &one) {
+					const auto [first, second, third, fourth] = one.to_bytes();
+					return IsOrdinaryV4(first, second, third, fourth);
+				});
 			}
 			// Teredo carries two IPv4 addresses, and nobody serves anything there.
 			if (StartsWith(bytes, {0x20, 0x01, 0x00, 0x00})) {
@@ -112,12 +111,8 @@ namespace engine::net {
 			return !compatible && !value.is_link_local() && !value.is_multicast();
 		}
 
-		// Whether an address is one of this machine's own on some network. What
-		// listens on every address answers there as it does on loopback.
-		bool IsOwnAddress(asio::ip::address address) {
-			if (address.is_v6() && address.to_v6().is_v4_mapped()) {
-				address = asio::ip::make_address_v4(asio::ip::v4_mapped, address.to_v6());
-			}
+		// Whether a network interface of this machine has the address.
+		bool HasInterface(const asio::ip::address &address) {
 #if !defined(_WIN32)
 			ifaddrs *interfaces = nullptr;
 			if (getifaddrs(&interfaces) == 0) {
@@ -222,6 +217,16 @@ namespace engine::net {
 		return address.IsValid() && IsOrdinaryV4(byte(0), byte(1), byte(2), byte(3));
 	}
 
+	bool IsOwnAddress(const Endpoint &address) {
+		const asio::ip::address value = ToTcp(address).address();
+		if (value.is_v6()) {
+			if (const auto carried = CarriedAddresses(value.to_v6().to_bytes())) {
+				return std::ranges::any_of(*carried, [](const auto &one) { return HasInterface(one); });
+			}
+		}
+		return HasInterface(value);
+	}
+
 	void FindEndpoints(
 		tcp::resolver &resolver,
 		const std::string &host,
@@ -244,8 +249,8 @@ namespace engine::net {
 				}
 				std::vector<tcp::endpoint> usable;
 				for (const auto &entry : found) {
-					if (IsOrdinaryAddress(FromTcp(entry.endpoint())) &&
-						!IsOwnAddress(entry.endpoint().address())) {
+					const Endpoint address = FromTcp(entry.endpoint());
+					if (IsOrdinaryAddress(address) && !IsOwnAddress(address)) {
 						usable.push_back(entry.endpoint());
 					}
 				}

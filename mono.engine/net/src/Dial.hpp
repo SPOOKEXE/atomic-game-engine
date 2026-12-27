@@ -38,11 +38,16 @@ namespace engine::net {
 	// of cloud providers, whichever way IPv6 writes them.
 	bool IsOrdinaryAddress(const Endpoint &address);
 
+	// Whether an address is one of this machine's own on some network, or an IPv6
+	// form that carries one. What listens on every address answers there as it
+	// does on loopback.
+	bool IsOwnAddress(const Endpoint &address);
+
 	// Finds where a host is.
 	//
 	// `localhost` and a literal address are used as written. Any other host is
 	// resolved once and only the answers are given that `IsOrdinaryAddress` accepts
-	// and that are not this machine's own on any network. A second lookup could get
+	// and `IsOwnAddress` does not. A second lookup could get
 	// a different answer, so connect to these and look up nothing again. `done` runs
 	// on the resolver's executor or inside this call.
 	//
