@@ -51,8 +51,8 @@ No second profiler was added. The numbers come from `HeapProfile`, `GpuTraffic`,
 
 - Bytes sent in `link.rings`: the server said 189,461 a second and the client received 189,466. `[M]`
 - `demo.interface --against self`: none of 17 counts changed. `[M]`
-- All 179 suites outside Studio give rows. Four had been broken without anybody seeing it: `characterqueries`,
-  `cellstreaming`, `weatherground` and `procedural-pipeline`. `[M]`
+- All 187 suites give rows. Five had been broken without anybody seeing it: `characterqueries`, `cellstreaming`,
+  `weatherground`, `procedural-pipeline` and Studio's `viewportqueries`. `[M]`
 - **A long span is not always work.** Oasis showed 54.8 ms in `physics.sync-broadphase` while the largest span inside
   it took 0.23 ms and no index was built. In the next run of the same program the largest was 1.2 ms. The thread had
   lost its core to other programs, which is what the third limit above now catches. `[M]`

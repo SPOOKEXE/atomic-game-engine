@@ -145,6 +145,11 @@ namespace studio {
 			auto &drag = editor.Dragging;
 			drag.Axis = mode == 1 ? 2 : 0;
 			drag.Viewport = 0;
+			drag.World = editor.Active;
+			editor.Universe->Enter(editor.Active, [&](const engine::ecs::Store &store) {
+				drag.StoreIdentity = store.Identity();
+			});
+			drag.Selection = entities;
 			drag.Mode = tool;
 			drag.Centre = {0, 0, -10};
 			drag.Grabbed = 0;
