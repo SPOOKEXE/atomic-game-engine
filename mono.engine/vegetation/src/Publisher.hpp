@@ -62,7 +62,11 @@ namespace engine::vegetation {
 	// @return False, leaving nothing behind, when the world made no instance or
 	//         refused the geometry.
 	bool PublishIndividual(
-		ecs::Store &store, FieldPool &pool, ecs::Entity layer, FoliageMeshes meshes, IndividualMesh &out
+		ecs::Store &store,
+		FieldPool &pool,
+		ecs::Entity layer,
+		const FoliageMeshes &meshes,
+		IndividualMesh &out
 	);
 	void ReleaseIndividual(ecs::Store &store, FieldPool &pool, IndividualMesh &individual);
 

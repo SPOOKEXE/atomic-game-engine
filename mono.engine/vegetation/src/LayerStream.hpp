@@ -121,7 +121,7 @@ namespace engine::vegetation {
 		parallel::Arrival<PlacedPlants> Result;
 	};
 	struct GrownIndividual {
-		FoliageMeshes Meshes;
+		std::shared_ptr<const FoliageMeshes> Meshes;
 		double Milliseconds = 0.0;
 	};
 	struct IndividualJob {
@@ -216,6 +216,8 @@ namespace engine::vegetation {
 		};
 
 		struct Individual {
+			// Kept so that another world that stands it takes this one.
+			std::shared_ptr<const FoliageMeshes> Grown;
 			IndividualMesh Mesh;
 			DrawDistances Distances;
 			uint8_t Variant = 0;

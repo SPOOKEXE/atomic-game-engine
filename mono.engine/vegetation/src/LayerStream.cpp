@@ -1,5 +1,6 @@
 #include "LayerStream.hpp"
 
+#include "GrownPlants.hpp"
 #include "Seeds.hpp"
 #include "StreamState.hpp"
 
@@ -485,7 +486,9 @@ namespace engine::vegetation {
 			for (size_t index = MAXIMUM_LAYER_CHUNKS; index < order.size(); ++index)
 				near.erase(order[index].second);
 		}
-		Order.clear();
+		// The rank stands beside its key, or each comparison would look up two chunks.
+		std::vector<std::tuple<std::pair<bool, float>, ChunkKey, float>> ranked;
+		ranked.reserve(Chunks.size() + near.size());
 		for (auto chunk = Chunks.begin(); chunk != Chunks.end();) {
 			float across = 1e9f;
 			float distance = 1e9f;
@@ -511,19 +514,19 @@ namespace engine::vegetation {
 			chunk->second.Across = across;
 			chunk->second.Distance = distance;
 			chunk->second.Body = body;
-			Order.emplace_back(across, chunk->first);
+			ranked.emplace_back(Near{across, body}.Rank(), chunk->first, across);
 			++chunk;
 		}
 		for (const auto &[key, place] : near) {
 			Chunk &chunk = Chunks[key];
 			chunk.Across = chunk.Distance = place.Across;
 			chunk.Body = place.Body;
-			Order.emplace_back(place.Across, key);
+			ranked.emplace_back(place.Rank(), key, place.Across);
 		}
-		std::ranges::sort(Order, [&](const auto &a, const auto &b) {
-			const Near one{a.first, Chunks.at(a.second).Body}, other{b.first, Chunks.at(b.second).Body};
-			return std::tuple(one.Rank(), a.second) < std::tuple(other.Rank(), b.second);
-		});
+		std::ranges::sort(ranked);
+		Order.clear();
+		for (const auto &[rank, key, across] : ranked)
+			Order.emplace_back(across, key);
 		Seen.assign(viewers.begin(), viewers.end());
 		SurveyRing(role, viewers);
 	}
@@ -746,12 +749,14 @@ namespace engine::vegetation {
 				 variant,
 				 recipe.Layer,
 				 1.0f + recipe.SizeVariation,
-				 batch.Scope.Start("vegetation.grow", [from, &recipe, variant] {
+				 batch.Scope.Start("vegetation.grow", [from, &recipe, variant, name] {
 					 const auto start = std::chrono::steady_clock::now();
-					 const GrowthRequest request =
-						 VariantRequest(recipe, from->Settings.Seed, variant, from->Settings.Season);
 					 GrownIndividual out;
-					 out.Meshes = FoliageMeshesOf(recipe, GrowPlant(recipe, request));
+					 out.Meshes = GrowOnce(name, [&] {
+						 const GrowthRequest request =
+							 VariantRequest(recipe, from->Settings.Seed, variant, from->Settings.Season);
+						 return FoliageMeshesOf(recipe, GrowPlant(recipe, request));
+					 });
 					 out.Milliseconds = MillisecondsSince(start);
 					 return out;
 				 })}
@@ -950,10 +955,11 @@ namespace engine::vegetation {
 		GrownIndividual grown = job.Result.Take();
 		Raising.Add(grown.Milliseconds);
 		Individual individual;
+		individual.Grown = std::move(grown.Meshes);
 		individual.Variant = job.Variant;
 		individual.Layer = job.Layer;
 		individual.Largest = job.Largest;
-		if (!PublishIndividual(store, pool, Layer, std::move(grown.Meshes), individual.Mesh)) return;
+		if (!PublishIndividual(store, pool, Layer, *individual.Grown, individual.Mesh)) return;
 		individual.Distances =
 			DistancesOf(Settings, job.Layer, job.Variant, individual.Mesh.Size, job.Largest);
 		PublishDistances(store, individual.Mesh, individual.Distances);

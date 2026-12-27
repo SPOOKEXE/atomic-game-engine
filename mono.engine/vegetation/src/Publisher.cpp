@@ -85,7 +85,11 @@ namespace engine::vegetation {
 	}
 
 	bool PublishIndividual(
-		ecs::Store &store, FieldPool &pool, ecs::Entity layer, FoliageMeshes meshes, IndividualMesh &out
+		ecs::Store &store,
+		FieldPool &pool,
+		ecs::Entity layer,
+		const FoliageMeshes &meshes,
+		IndividualMesh &out
 	) {
 		out = {};
 		out.Triangles = meshes.Triangles;
@@ -96,7 +100,7 @@ namespace engine::vegetation {
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			// An empty level would end the ladder; the finer one is drawn in its place.
 			if (meshes.Triangles[level] == 0) break;
-			out.Meshes[level] = TakeMesh(store, pool, layer, std::move(meshes.Levels[level]));
+			out.Meshes[level] = TakeMesh(store, pool, layer, meshes.Levels[level]);
 			if (out.Meshes[level] == ecs::NULL_ENTITY) {
 				ReleaseIndividual(store, pool, out);
 				return false;

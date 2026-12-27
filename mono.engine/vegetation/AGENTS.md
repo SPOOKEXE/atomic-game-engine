@@ -34,6 +34,9 @@ guide for someone using it.
   recipes from the corners of their ranges covers it.
 - A coarser level keeps the crown's leaf area by drawing fewer, larger leaves. A
   crown that thins with distance is a bug.
+- Worlds of one process share the individuals they stand (`GrownPlants.cpp`), by the
+  hash in `Generation::Individuals`. Whatever a plant is grown from must be in that
+  hash, or one world gets the plant of another. A layer's settings are not in it.
 - All values in a vertex are finite and its shares lie in 0 to 1. `PlantBuilder`
   bounds them in one place.
 

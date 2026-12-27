@@ -1222,6 +1222,54 @@ TEST_CASE("what a foliage field cannot hold is left out and counted", "[vegetati
 	CHECK(store.CountMatching<FoliageField>() == 0);
 }
 
+TEST_CASE("worlds that stand the same wood hold its plants once", "[vegetation][streaming][share]") {
+	Garden first("vegetation_streaming.share-first"), second("vegetation_streaming.share-second");
+	first.Hills();
+	second.Hills();
+	// Tick by tick, so that one asks for what the other still grows.
+	for (int tick = 0; tick < 4000; ++tick) {
+		first.Tick();
+		second.Tick();
+		if (tick > 12 && StatsOf(first.World, first.Layer).Waiting == 0 &&
+			StatsOf(second.World, second.Layer).Waiting == 0)
+			break;
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+	}
+	const auto meshes = [](Garden &garden) {
+		std::map<uint64_t, std::pair<Entity, const EditableMesh *>> out;
+		garden.World.Each<const EditableMesh>([&](Entity entity, const EditableMesh &mesh) {
+			// Not the triangle a pooled mesh holds.
+			if (mesh.Indices.size() > 3) out[mesh.Signature] = {entity, &mesh};
+		});
+		return out;
+	};
+	const auto held = meshes(first), others = meshes(second);
+	REQUIRE(held.size() > 8);
+	REQUIRE(held.size() == others.size());
+	for (const auto &[signature, row] : held) {
+		REQUIRE(others.contains(signature));
+		CHECK(row.second->Positions.SharesWith(others.at(signature).second->Positions));
+		CHECK(row.second->Indices.SharesWith(others.at(signature).second->Indices));
+	}
+
+	// The wood of one world goes, and the other keeps its plants.
+	const auto picture = second.Picture();
+	CHECK(first.Picture() == picture);
+	first.Change([](VegetationLayer &layer) { layer.Enabled = false; });
+	first.Tick();
+	CHECK(first.Picture().empty());
+	CHECK(second.Picture() == picture);
+	for (const auto &[signature, row] : meshes(second))
+		CHECK(row.second->Positions.size() > 3);
+	// Grown again it is the same one.
+	first.Change([](VegetationLayer &layer) { layer.Enabled = true; });
+	first.Settle();
+	CHECK(first.Picture() == picture);
+	const auto again = meshes(first);
+	for (const auto &[signature, row] : meshes(second))
+		CHECK(again.at(signature).second->Positions.SharesWith(row.second->Positions));
+}
+
 TEST_CASE("a replica grows a layer it may not write", "[vegetation][streaming]") {
 	Garden garden("vegetation_streaming.replica");
 	garden.Hills();
