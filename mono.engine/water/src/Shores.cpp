@@ -13,6 +13,7 @@
 #include <engine/parallel/Tasks.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Query.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -27,8 +28,10 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <utility>
 
 namespace engine::water {
@@ -55,7 +58,7 @@ namespace engine::water {
 		constexpr ShoreBudget LATER{512, 4, 2048, 4.0f};
 		// For a box that moves along with somebody. Between two places of a box the waves on a
 		// beach are not in step, so the slower the one takes over the less they seem to hurry.
-		constexpr ShoreBudget MOVED{1024, 0, 2048, 8.0f};
+		constexpr ShoreBudget MOVED{256, 0, 2048, 8.0f};
 		// Cells of a look a worker takes at a time, about a quarter of a millisecond over land.
 		constexpr size_t LOOK_GRAIN = 256;
 		// Rows a worker bakes before it lets other work in.
@@ -403,31 +406,84 @@ namespace engine::water {
 			return corner;
 		}
 
-		// What the ground depends on.
-		uint64_t
-		KeyOf(const ecs::Store &store, const ShoreState &shore, const scene::TerrainSnapshot &ground) {
-			uint64_t key = HASH_START;
-			if (const auto *world = store.Resource<physics::PhysicsWorld>()) {
-				key = Join(key, world->StaticRebuilds());
-				key = Join(key, world->StaticPatches());
+		uint64_t JoinMetres(uint64_t hash, double metres) {
+			return Join(hash, std::bit_cast<uint64_t>(std::round(metres * 1000.0)));
+		}
+		uint64_t JoinPlace(uint64_t hash, const Vector3 &place) {
+			for (const float metres : {place.X, place.Y, place.Z})
+				hash = JoinMetres(hash, static_cast<double>(metres));
+			return hash;
+		}
+
+		// Everything besides the terrain that stands in the box. A world that streams has parts
+		// come and go somewhere all the time, and to look at the ground again for each would
+		// never end.
+		uint64_t StandsIn(const ecs::Store &store, const ShoreBox &box, const Vector3 &corner) {
+			if (!store.HasResource<physics::PhysicsWorld>()) return 0;
+			const core::AABB inside{
+				corner - Vector3{0.0f, box.Floor, 0.0f},
+				corner + Vector3{
+							 static_cast<float>(box.CellsX) * box.CellMetres,
+							 box.Ceiling,
+							 static_cast<float>(box.CellsZ) * box.CellMetres
+						 }
+			};
+			constexpr float ANY = std::numeric_limits<float>::max();
+			const core::AABB nowhere{{ANY, ANY, ANY}, {ANY, ANY, ANY}};
+			std::vector<ecs::Entity> found(256);
+			spatial::QueryResult result = physics::CollidersInBox(store, inside, nowhere, found);
+			while (result.Overflowed) {
+				found.resize(found.size() * 2);
+				result = physics::CollidersInBox(store, inside, nowhere, found);
 			}
-			key = Join(key, ground.Recipe);
-			const ShoreBox &box = shore.Box;
-			const world::WorldPoint low = world::WorldPointOf(store, shore.Corner);
+			const auto *shapes = store.Resource<scene::CollisionShapes>();
+			uint64_t hash = HASH_START;
+			for (const ecs::Entity entity : std::span(found).first(result.Written)) {
+				const auto *collider = store.Get<scene::Collider>(entity);
+				const auto *placed = store.Get<scene::Transform>(entity);
+				if (collider == nullptr || placed == nullptr || !collider->CanQuery || collider->Trigger ||
+					!IsShoreGround(store, entity))
+					continue;
+				hash = Join(hash, entity.Id);
+				hash = Join(hash, static_cast<uint64_t>(collider->Shape));
+				hash = JoinPlace(hash, collider->Extent);
+				hash = JoinPlace(hash, placed->Frame.Position - corner);
+				hash = JoinPlace(hash, placed->Frame.RightVector());
+				hash = JoinPlace(hash, placed->Frame.UpVector());
+				if (!collider->Geometry.IsValid()) continue;
+				hash = Join(hash, collider->Geometry.Id());
+				if (shapes == nullptr) continue;
+				// A mesh that a script changes keeps its name, but its points are laid out anew.
+				const auto join = [&](const core::AABB &bounds, const void *points) {
+					hash = JoinPlace(JoinPlace(hash, bounds.Minimum), bounds.Maximum);
+					hash = Join(hash, std::bit_cast<uintptr_t>(points));
+				};
+				if (const auto *mesh = shapes->FindMesh(collider->Geometry))
+					join(mesh->Bounds, mesh->Vertices.data());
+				if (const auto *hull = shapes->FindHull(collider->Geometry))
+					join(hull->Bounds, hull->Points.data());
+				if (const auto *compound = shapes->FindCompound(collider->Geometry))
+					join(compound->Bounds, compound->Hulls.data());
+			}
+			return hash;
+		}
+
+		// What the ground in the box depends on when its low corner is at `corner`.
+		uint64_t KeyOf(
+			const ecs::Store &store,
+			const ShoreBox &box,
+			const Vector3 &corner,
+			const scene::TerrainSnapshot &ground
+		) {
+			uint64_t key = Join(Join(HASH_START, StandsIn(store, box, corner)), ground.Recipe);
+			const world::WorldPoint low = world::WorldPointOf(store, corner);
 			const double acrossX = static_cast<double>(box.CellMetres) * box.CellsX;
 			const double acrossZ = static_cast<double>(box.CellMetres) * box.CellsZ;
 			key = Join(
 				key, scene::TerrainEditSignature(ground, {low.X, low.Z}, {low.X + acrossX, low.Z + acrossZ})
 			);
-			const auto add = [&](double metres) {
-				key = Join(key, std::bit_cast<uint64_t>(std::round(metres * 1000.0)));
-			};
-			add(low.Y);
-			// A box that moved has looked at the ground of its new place already.
-			if (!box.Follows) {
-				add(low.X);
-				add(low.Z);
-			}
+			for (const double metres : {low.X, low.Y, low.Z})
+				key = JoinMetres(key, metres);
 			return key == 0 ? 1 : key;
 		}
 
@@ -758,15 +814,24 @@ namespace engine::water {
 					scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(store);
 					// Edits are kept while the terrain is a grid, which has none.
 					if (!scene::HasSmoothTerrain(store)) ground.Volume = nullptr;
-					const uint64_t key = KeyOf(store, shore, ground);
-					if (!isLooking) {
-						shore.Age = 0.0f;
-						if (key != shore.Key) {
+					if (!isLooking) shore.Age = 0.0f;
+					if (!isLooking || shore.Cursor == 0) {
+						const bool hasChanged = KeyOf(store, box, shore.Corner, ground) != shore.Key;
+						if (hasChanged) {
 							shore.Cursor = 0;
 							shore.Keeps = false;
 						}
+						if (shore.Cursor == 0) {
+							shore.Key = KeyOf(
+								store,
+								box,
+								box.Follows ? CornerAt(world::WorldOriginOf(store), box, shore.Looking, at.Y)
+											: shore.Corner,
+								ground
+							);
+							core::Metrics::Count("water.shore_looks", 1.0);
+						}
 					}
-					if (shore.Cursor == 0 && !shore.Keeps) shore.Key = key;
 					if (shore.Cursor < count) {
 						Look(store, shore, ground, budget.Cells);
 						if (shore.Cursor >= count) TakeLooked(shore);

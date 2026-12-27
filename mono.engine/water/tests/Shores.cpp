@@ -4,6 +4,7 @@
 #include "WaterWorld.hpp"
 
 #include <engine/core/Bytes.hpp>
+#include <engine/core/Metrics.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/parallel/Tasks.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -20,6 +21,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -551,6 +553,41 @@ TEST_CASE("a shore that follows a viewer is there wherever they go, without a ju
 	REQUIRE(b.Map != nullptr);
 	CHECK(a.Map->Signature() == b.Map->Signature());
 	CHECK(a.Corner == b.Corner);
+}
+
+// Each look casts a ray for every cell of the box, and a world that streams has parts come and
+// go somewhere all the time.
+TEST_CASE("only what stands in its box has a shore look at the ground again", "[water][shore]") {
+	WaterWorld world;
+	Block(world, {10.0f, -3.0f, 0.0f}, {20.0f, 8.0f, 20.0f});
+	const ecs::Entity body = Ocean(world);
+	world.Store.GetMutable<scene::WaterBody>(body)->ShoreFollowsViewer = GENERATE(false, true);
+	world.Run(TICK);
+	water::SetShoreOnlookers(world.Store, std::array{core::Vector3{}});
+	REQUIRE(Settle(world, body, 20.0f));
+	const auto looksIn = [&](float seconds, const auto &each) {
+		core::Metrics::Clear();
+		for (float left = seconds; left > 0.0f; left -= 0.5f) {
+			each();
+			world.Run(0.5f);
+		}
+		double looks = 0.0;
+		for (const core::Counter &counter : core::Metrics::Drain())
+			if (counter.Name == core::Name("water.shore_looks")) looks += counter.Value;
+		return looks;
+	};
+	ecs::Entity passing;
+	const double elsewhere = looksIn(16.0f, [&] {
+		if (passing != ecs::NULL_ENTITY) world.Store.DestroyInstance(passing);
+		passing = Block(world, {400.0f, -3.0f, 0.0f}, {8.0f, 8.0f, 8.0f});
+	});
+	CHECK(elsewhere == 0.0);
+	const auto before = water::ShoreOf(world.Store, body).Map;
+	Block(world, {-25.0f, -3.0f, 10.0f}, {12.0f, 8.0f, 12.0f});
+	CHECK(looksIn(16.0f, [] {}) == 1.0);
+	REQUIRE(Settle(world, body, 20.0f));
+	CHECK(water::ShoreOf(world.Store, body).Map != before);
+	CHECK(GroundAt(water::ShoreOf(world.Store, body), -25.0f, 10.0f) == Approx(1.0f).margin(0.02f));
 }
 
 TEST_CASE("a replica follows its own viewer and looks at the ground itself", "[water][shore]") {
