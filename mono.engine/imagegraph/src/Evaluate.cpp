@@ -1,4 +1,5 @@
 #include "Execution.hpp"
+#include "NoiseImage.hpp"
 #include "Patterns.hpp"
 #include "Pixels.hpp"
 #include "Reduce.hpp"
@@ -200,17 +201,19 @@ namespace engine::imagegraph {
 					target[3] = static_cast<float>(pixel[3]);
 				}
 			const auto pass = [&](const std::vector<float> &from, std::vector<float> &to, bool horizontal) {
+				// Where each tap reads, for every place from `reach` before the first pixel on.
+				const int64_t size = horizontal ? width : height;
+				std::vector<size_t> edge(size_t(size + 2 * reach));
+				for (int64_t at = -reach; at < size + reach; ++at)
+					edge[size_t(at + reach)] =
+						size_t(seamless ? ((at % size) + size) % size : std::clamp<int64_t>(at, 0, size - 1));
 				for (uint32_t y = 0; y < height; ++y)
 					for (uint32_t x = 0; x < width; ++x) {
 						std::array<double, 4> sum{};
 						for (int64_t offset = -reach; offset <= reach; ++offset) {
-							const auto edge = [&](int64_t at, int64_t size) {
-								return seamless ? ((at % size) + size) % size
-												: std::clamp<int64_t>(at, 0, size - 1);
-							};
-							const int64_t sx = horizontal ? edge(int64_t(x) + offset, width) : x;
-							const int64_t sy = horizontal ? y : edge(int64_t(y) + offset, height);
-							const float *source = &from[(size_t(sy) * width + size_t(sx)) * 4];
+							const size_t sx = horizontal ? edge[size_t(x + offset + reach)] : x;
+							const size_t sy = horizontal ? y : edge[size_t(y + offset + reach)];
+							const float *source = &from[(sy * width + sx) * 4];
 							const double weight = weights[size_t(offset + reach)];
 							for (size_t channel = 0; channel < 4; ++channel)
 								sum[channel] += source[channel] * weight;
@@ -268,6 +271,11 @@ namespace engine::imagegraph {
 						detail::ScatterImage(*input, inputs[1], value, output);
 						return;
 					}
+					if constexpr (std::is_same_v<T, Noise>)
+						if (input == nullptr && value.Type != NoiseType::Gabor) {
+							detail::NoiseImage(value, output);
+							return;
+						}
 					Projector projector;
 					if constexpr (std::is_same_v<T, Project>) projector = ProjectorOf(value);
 					std::vector<std::array<double, 3>> knots;
@@ -373,7 +381,7 @@ namespace engine::imagegraph {
 									double t = (Unit255(pixel[channel]) - value.InputMinimum) /
 											   (value.InputMaximum - value.InputMinimum);
 									if (value.Clamp) t = std::clamp(t, 0.0, 1.0);
-									if (t > 0) t = std::pow(t, 1 / value.Gamma);
+									if (t > 0 && value.Gamma != 1) t = std::pow(t, 1 / value.Gamma);
 									pixel[channel] = (value.OutputMinimum +
 													  t * (value.OutputMaximum - value.OutputMinimum)) *
 													 255.0;

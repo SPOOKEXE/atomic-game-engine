@@ -1,3 +1,4 @@
+#include "NoiseImage.hpp"
 #include "Schema.hpp"
 
 #include <engine/core/Float16.hpp>
@@ -127,6 +128,38 @@ TEST_CASE("voronoi features order and gradients reach their endpoints", "[imageg
 	const Image radial = Run(One(Gradient{9, 9, GradientType::Radial, 0.5, 0.5, 1, 0.5}));
 	CHECK(At(radial, 4, 4)[0] == 0);
 	CHECK(At(radial, 0, 4)[0] > 200);
+}
+
+namespace {
+	// A canvas that keeps what is stored in it unrounded.
+	struct Unrounded {
+		uint32_t Width, Height;
+		std::vector<double> Values;
+	};
+	void Store(Unrounded &image, size_t at, double value) {
+		image.Values[at] = value;
+	}
+}
+
+TEST_CASE("noise walked by rows is the noise of each pixel", "[imagegraph][nodes]") {
+	for (const NoiseType type : {NoiseType::Value, NoiseType::Gradient})
+		for (const bool seamless : {false, true})
+			// A few wide cells, and cells smaller than a pixel, which skip rows of the lattice.
+			for (const double scale : {3.3, 97.0}) {
+				Noise noise{53, 38, type, scale, 4, 2.1, 0.6, 77};
+				noise.Seamless = seamless;
+				Unrounded image{noise.Width, noise.Height, std::vector<double>(size_t(53) * 38 * 4)};
+				detail::NoiseImage(noise, image);
+				size_t wrong = 0;
+				for (uint32_t y = 0; y < noise.Height; ++y)
+					for (uint32_t x = 0; x < noise.Width; ++x) {
+						const double value =
+							detail::NoiseAt(noise, (x + 0.5) / noise.Width, (y + 0.5) / noise.Height);
+						wrong += image.Values[(size_t(y) * noise.Width + x) * 4] != value * 255.0;
+					}
+				CAPTURE(int(type), seamless, scale);
+				CHECK(wrong == 0);
+			}
 }
 
 TEST_CASE("a vector input drives generator positions", "[imagegraph][nodes]") {
