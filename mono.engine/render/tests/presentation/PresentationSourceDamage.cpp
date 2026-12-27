@@ -83,11 +83,13 @@ namespace {
 				const auto changed = collect();
 				CHECK(changed.Full == (Descriptor::Damage == DamageClass::Full));
 				CHECK(changed.Pose == (Descriptor::Damage == DamageClass::Pose));
+				CHECK(changed.Rows.size() == (Descriptor::Damage == DamageClass::Rows ? 1 : 0));
 				checkEpoch();
 				store.ClearChanges();
 				const auto steadyAfterChange = collect();
 				CHECK_FALSE(steadyAfterChange.Full);
 				CHECK_FALSE(steadyAfterChange.Pose);
+				CHECK_FALSE(steadyAfterChange.RowsWritten);
 				store.Remove<Component>(part);
 			}
 			CHECK_FALSE(store.Has<Component>(part));
@@ -137,6 +139,9 @@ namespace {
 					CHECK(visited == 1);
 					CHECK(damage.Full == (relevant && Descriptor::Damage == DamageClass::Full));
 					CHECK(damage.Pose == (relevant && Descriptor::Damage == DamageClass::Pose));
+					CHECK(
+						damage.Rows.size() == (relevant && Descriptor::Damage == DamageClass::Rows ? 1 : 0)
+					);
 					CHECK_FALSE(store.ComponentMutationEscaped(componentId));
 				}
 			}

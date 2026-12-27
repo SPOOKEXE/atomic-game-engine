@@ -321,9 +321,10 @@ TEST_CASE("draw list rows revision moves with every row writer", "[render][prese
 	placement.Frame.Position = {1, 2, 3};
 	store.Set(part, placement);
 	CHECK(collect());
-	// Interpolated rows change every presentation until the tick settles.
+	// The current tick is drawn, so a part whose last tick catches up with it stays
+	// where it is and its row is the same one.
 	store.Set(part, engine::scene::PreviousTransform{placement.Frame});
-	CHECK(collect());
+	CHECK_FALSE(collect());
 	CHECK_FALSE(collect());
 
 	label(part, "DataFactoryId", "object");
@@ -429,13 +430,18 @@ TEST_CASE("fully transparent parts never enter the resident draw list", "[render
 
 	// A reused draw list may hold last frame's palette. Fresh unrigged rows reset
 	// their own offsets, and the no-Skeleton fast path must still clear the pool.
-	drawList->Instances[0].SkinFirst = 4;
-	drawList->Instances[0].SkinCount = 2;
+	const auto written =
+		std::ranges::find(drawList->Instances, opaque.Id, &engine::scene::DrawInstance::Source);
+	REQUIRE(written != drawList->Instances.end());
+	written->SkinFirst = 4;
+	written->SkinCount = 2;
 	drawList->JointFrames.push_back(engine::core::CFrame{});
 	store.Set(opaque, engine::scene::LocalTransparency{});
 	engine::render::CollectInstances(store);
-	CHECK(drawList->Instances[0].SkinFirst == 0);
-	CHECK(drawList->Instances[0].SkinCount == 0);
+	REQUIRE(drawList->Instances.size() == 2);
+	CHECK(written->Source == opaque.Id);
+	CHECK(written->SkinFirst == 0);
+	CHECK(written->SkinCount == 0);
 	CHECK(drawList->JointFrames.empty());
 }
 

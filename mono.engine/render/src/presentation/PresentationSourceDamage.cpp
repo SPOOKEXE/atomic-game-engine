@@ -2,7 +2,10 @@
 
 #include "presentation/PresentationSourceDamageTable.hpp"
 
+#include <engine/core/Name.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/Visibility.hpp>
@@ -57,6 +60,24 @@ namespace engine::render {
 			}
 			if (changed) drawList.RowsRevision = NextDrawRowsRevision();
 		}
+
+		// The components whose writes make single rows again, for the journal that
+		// keeps the writes a tick clears before a picture is made.
+		std::span<const ecs::ComponentId> RowSources() {
+			static const std::vector<ecs::ComponentId> ids = [] {
+				std::vector<ecs::ComponentId> found;
+				const auto add = [&found]<class Source>(const Source &) {
+					if constexpr (Source::Damage == presentation_source_damage_detail::DamageClass::Rows)
+						found.push_back(ecs::Components::Of<typename Source::ComponentType>());
+				};
+				std::apply(
+					[&](const auto &...source) { (add(source), ...); },
+					presentation_source_damage_detail::SOURCE_TABLE
+				);
+				return found;
+			}();
+			return ids;
+		}
 	}
 
 	PresentationSourceDamage CollectPresentationSourceDamage(
@@ -77,6 +98,21 @@ namespace engine::render {
 			[&](const auto &...source) { (source.Collect(store, drawList, drawable, damage), ...); },
 			presentation_source_damage_detail::SOURCE_TABLE
 		);
+		// Taken on a rebuild as well, which starts the journal over, and with any
+		// write, so that rows already seen do not pile up in it.
+		if (damage.Full || damage.RowsWritten) {
+			static const core::Name READER("render.DrawList");
+			std::vector<ecs::Entity> cleared;
+			const bool complete = ecs::TakeMembership(store, READER, {}, cleared, RowSources());
+			if (damage.RowsCleared) {
+				damage.Full |= !complete;
+				for (const ecs::Entity entity : cleared)
+					if (drawable(entity)) damage.Rows.push_back(entity);
+			}
+			std::ranges::sort(damage.Rows, {}, &ecs::Entity::Id);
+			const auto repeated = std::ranges::unique(damage.Rows, {}, &ecs::Entity::Id);
+			damage.Rows.erase(repeated.begin(), repeated.end());
+		}
 		// Inherited LOD rows follow the tree. A tree edit re-resolves only the rows
 		// under an instance whose recorded parent changed; spawning or moving
 		// anything else leaves every row alone.

@@ -10,9 +10,24 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
+#include <span>
+#include <vector>
 
 namespace engine::render {
-	size_t RefreshPresentationSourceRows(ecs::Store &store, DrawList &drawList, float alpha, size_t grain) {
+	namespace {
+		uint32_t RowAt(const DrawList &drawList, size_t place) {
+			return drawList.SourceRows.empty() ? static_cast<uint32_t>(place) : drawList.SourceRows[place];
+		}
+
+		// Rows looked up one at a time cost several times what a walk over the
+		// columns does, so past this share of the list the walk is taken.
+		constexpr size_t LOOKUP_SHARE = 8;
+	}
+
+	bool RefreshPresentationSourceRows(
+		ecs::Store &store, DrawList &drawList, float alpha, size_t grain, bool moved, bool &changed
+	) {
 		using scene::Bounds;
 		using scene::CharacterLimb;
 		using scene::LocalTransparency;
@@ -22,11 +37,31 @@ namespace engine::render {
 		using scene::Transform;
 		using scene::Visual;
 
-		std::atomic_bool hasInterpolation = false;
+		const size_t capacity = drawList.DrawableSourceOrder.size();
+		if (!moved && drawList.SourceMoves.size() == capacity &&
+			drawList.MovingSources * LOOKUP_SHARE < capacity) {
+			ENGINE_PROFILE_CAT("update draw frames.moving", core::ProfileCategory::Simulation);
+			for (size_t place = 0; place < capacity; place++) {
+				if (drawList.SourceMoves[place] == 0) continue;
+				const ecs::Entity source(drawList.DrawableSourceOrder[place]);
+				const auto *transform = store.Get<Transform>(source);
+				const auto *previous = store.Get<PreviousTransform>(source);
+				if (transform == nullptr || previous == nullptr) return false;
+				core::CFrame &frame = drawList.Instances[RowAt(drawList, place)].Frame;
+				const core::CFrame presented = PresentedFrame(previous->Frame, transform->Frame, alpha);
+				changed |= !SamePresentedFrame(frame, presented);
+				frame = presented;
+			}
+			drawList.RowsPlaced += drawList.MovingSources;
+			return true;
+		}
+
+		drawList.SourceMoves.assign(capacity, 0);
+		std::atomic_size_t movingSources = 0;
 		std::atomic_bool sourceOrderChanged = false;
+		std::atomic_bool placed = false;
 		scene::DrawInstance *const out = drawList.Instances.data();
-		const size_t capacity = drawList.Instances.size();
-		const auto write = [out, capacity, alpha, &hasInterpolation, &sourceOrderChanged](
+		const auto write = [out, capacity, alpha, &drawList, &movingSources, &sourceOrderChanged, &placed](
 							   size_t base,
 							   size_t first,
 							   size_t rows,
@@ -37,18 +72,38 @@ namespace engine::render {
 			const size_t at = base + first;
 			if (at >= capacity) return;
 			rows = std::min(rows, capacity - at);
-			bool foundInterpolation = false;
+			const uint64_t *const order = drawList.DrawableSourceOrder.data() + at;
+			const uint32_t *const shown =
+				drawList.SourceRows.empty() ? nullptr : drawList.SourceRows.data() + at;
+			uint8_t *const moves = drawList.SourceMoves.data() + at;
+			size_t foundMoving = 0;
+			bool foundPlaced = false;
 			for (size_t row = 0; row < rows; row++) {
-				if (out[at + row].Source != entities[row].Id) {
+				if (order[row] != entities[row].Id) {
 					sourceOrderChanged.store(true, std::memory_order_relaxed);
-					continue;
+					return;
 				}
-				const bool moving = !SamePresentedFrame(previous[row].Frame, transforms[row].Frame);
-				foundInterpolation |= moving;
-				out[at + row].Frame =
-					moving ? previous[row].Frame.NLerp(transforms[row].Frame, alpha) : transforms[row].Frame;
+				const size_t slot = shown == nullptr ? at + row : shown[row];
+				if (slot == DrawList::NO_ROW) continue;
+				// The rows are public, and a frame must never land on another part.
+				if (out[slot].Source != entities[row].Id) {
+					sourceOrderChanged.store(true, std::memory_order_relaxed);
+					return;
+				}
+				core::CFrame &frame = out[slot].Frame;
+				const core::CFrame &target = transforms[row].Frame;
+				if (SamePresentedFrame(previous[row].Frame, target)) {
+					if (SamePresentedFrame(frame, target)) continue;
+					frame = target;
+				} else {
+					moves[row] = 1;
+					foundMoving++;
+					frame = previous[row].Frame.NLerp(target, alpha);
+				}
+				foundPlaced = true;
 			}
-			if (foundInterpolation) hasInterpolation.store(true, std::memory_order_relaxed);
+			if (foundMoving != 0) movingSources.fetch_add(foundMoving, std::memory_order_relaxed);
+			if (foundPlaced) placed.store(true, std::memory_order_relaxed);
 		};
 
 		size_t loose = 0;
@@ -92,7 +147,52 @@ namespace engine::render {
 				grain
 			);
 		}
-		drawList.HasInterpolation = hasInterpolation.load(std::memory_order_relaxed);
-		return sourceOrderChanged.load(std::memory_order_relaxed) ? 0 : loose + rigged;
+		drawList.MovingSources = movingSources.load(std::memory_order_relaxed);
+		drawList.HasInterpolation = drawList.MovingSources != 0;
+		drawList.RowsPlaced += loose + rigged;
+		changed |= placed.load(std::memory_order_relaxed);
+		return !sourceOrderChanged.load(std::memory_order_relaxed) && loose + rigged == capacity;
+	}
+
+	bool PatchPresentationSourceRows(
+		const ecs::Store &store,
+		DrawList &drawList,
+		std::span<const ecs::Entity> sources,
+		float alpha,
+		bool &changed
+	) {
+		const std::vector<uint64_t> &ids = drawList.DrawableSourceIds;
+		constexpr size_t FEW = 64;
+		if (!drawList.DrawableSourcesReady || sources.size() > std::max(FEW, ids.size() / LOOKUP_SHARE))
+			return false;
+		ENGINE_PROFILE_CAT("patch draw rows", core::ProfileCategory::Simulation);
+		for (const ecs::Entity source : sources) {
+			const auto found = std::lower_bound(ids.begin(), ids.end(), source.Id);
+			if (found == ids.end() || *found != source.Id) continue;
+			const auto *transform = store.Get<scene::Transform>(source);
+			const auto *previous = store.Get<scene::PreviousTransform>(source);
+			if (transform == nullptr || previous == nullptr) return false;
+			scene::DrawInstance made = PresentationSource::MakeDrawInstance(
+				store, source, PresentedFrame(previous->Frame, transform->Frame, alpha)
+			);
+			drawList.RowsMade++;
+			const uint32_t slot =
+				RowAt(drawList, drawList.DrawableSourcePositions[static_cast<size_t>(found - ids.begin())]);
+			if ((made.Transparency >= 1.0f) != (slot == DrawList::NO_ROW)) return false;
+			if (slot == DrawList::NO_ROW) continue;
+			if (const auto *reveal = store.Get<scene::LocalReveal>(source)) made.Reveal = reveal->Share;
+			if (const auto *cut = store.Get<scene::PlacementCut>(source))
+				made.Cuts = static_cast<uint16_t>(cut->Count);
+			// What later steps of a collection wrote on the row. The skin run is not
+			// kept: palettes are collected again after a patch.
+			scene::DrawInstance &row = drawList.Instances[slot];
+			if (row.Source != source.Id) return false;
+			made.ObjectLabel = row.ObjectLabel;
+			made.SemanticLabel = row.SemanticLabel;
+			made.PartLabel = row.PartLabel;
+			row = made;
+			changed = true;
+		}
+		return true;
 	}
 }

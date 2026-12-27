@@ -20,6 +20,8 @@ namespace engine::render {
 
 		enum class DamageClass {
 			Pose,
+			// The look of the written rows alone.
+			Rows,
 			Full,
 		};
 
@@ -57,31 +59,42 @@ namespace engine::render {
 					damage.Full = true;
 					return;
 				}
-				bool changed = false;
-
-				if constexpr (Policy == ChangePolicy::ChangedRows) {
-					if (writes == seen.Writes) {
-						return;
-					}
-					// Cleared records can include visible writes even when today's
-					// changed set contains only irrelevant rows.
-					changed = store.ComponentClearedChangeVersion<Component>() > seen.Writes;
+				if constexpr (Class == DamageClass::Rows) {
+					if (writes == seen.Writes) return;
+					damage.RowsWritten = true;
+					damage.RowsCleared |= store.ComponentClearedChangeVersion<Component>() > seen.Writes;
 					seen.Writes = writes;
-					if (!changed) {
-						// Read-only: a mutable visit would mark the column escaped every frame.
-						store.EachChanged<const Component>([&](Entity entity, const Component &) {
-							changed |= relevant(entity);
-						});
-					}
+					store.EachChanged<const Component>([&](Entity entity, const Component &) {
+						if (relevant(entity)) damage.Rows.push_back(entity);
+					});
+					return;
 				} else {
-					changed = writes != seen.Writes;
-					seen.Writes = writes;
-				}
+					bool changed = false;
 
-				if constexpr (Class == DamageClass::Pose) {
-					damage.Pose |= changed;
-				} else {
-					damage.Full |= changed;
+					if constexpr (Policy == ChangePolicy::ChangedRows) {
+						if (writes == seen.Writes) {
+							return;
+						}
+						// Cleared records can include visible writes even when today's
+						// changed set contains only irrelevant rows.
+						changed = store.ComponentClearedChangeVersion<Component>() > seen.Writes;
+						seen.Writes = writes;
+						if (!changed) {
+							// Read-only: a mutable visit would mark the column escaped every frame.
+							store.EachChanged<const Component>([&](Entity entity, const Component &) {
+								changed |= relevant(entity);
+							});
+						}
+					} else {
+						changed = writes != seen.Writes;
+						seen.Writes = writes;
+					}
+
+					if constexpr (Class == DamageClass::Pose) {
+						damage.Pose |= changed;
+					} else {
+						damage.Full |= changed;
+					}
 				}
 			}
 		};
@@ -104,42 +117,42 @@ namespace engine::render {
 			Source<
 				scene::Bounds,
 				&DrawList::SourceRevisions::Bounds,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::Visual,
 				&DrawList::SourceRevisions::Visual,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::SurfaceAppearance,
 				&DrawList::SourceRevisions::SurfaceAppearance,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::Tags,
 				&DrawList::SourceRevisions::Tags,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LocalTransparency,
 				&DrawList::SourceRevisions::LocalTransparency,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::LocalReveal,
 				&DrawList::SourceRevisions::LocalReveal,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::PlacementCut,
 				&DrawList::SourceRevisions::PlacementCut,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::CharacterLimb,
 				&DrawList::SourceRevisions::CharacterLimb,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 			Source<
 				scene::Skeleton,
@@ -184,7 +197,7 @@ namespace engine::render {
 			Source<
 				scene::RenderEffects,
 				&DrawList::SourceRevisions::RenderEffects,
-				DamageClass::Full,
+				DamageClass::Rows,
 				ChangePolicy::ChangedRows>{},
 		};
 	}

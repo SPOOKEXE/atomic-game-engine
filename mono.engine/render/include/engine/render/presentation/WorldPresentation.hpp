@@ -163,6 +163,20 @@ namespace engine::render {
 		std::vector<uint64_t> DrawableSourceIds;
 		// Entity IDs in row order from the build that sorted DrawableSourceIds.
 		std::vector<uint64_t> DrawableSourceOrder;
+		// Where each of DrawableSourceIds stands in DrawableSourceOrder.
+		std::vector<uint32_t> DrawableSourcePositions;
+		// The row each place of DrawableSourceOrder has in Instances, or NO_ROW when
+		// it is fully transparent. Empty while every place is its own row.
+		static constexpr uint32_t NO_ROW = 0xFFFFFFFFu;
+		std::vector<uint32_t> SourceRows;
+		// One for each place of DrawableSourceOrder that is drawn between two ticks,
+		// and how many of those there are. Empty while nobody has looked.
+		std::vector<uint8_t> SourceMoves;
+		size_t MovingSources = 0;
+		// How many rows were made from their components, and how many were placed,
+		// since the world was made. For tests and benchmarks.
+		uint64_t RowsMade = 0;
+		uint64_t RowsPlaced = 0;
 		// Stable object identities indexed by captured object-id values.
 		std::vector<DataCaptureObjectLabel> ObjectLabels;
 		// Stable semantic identities indexed by captured class values.
@@ -212,8 +226,6 @@ namespace engine::render {
 		// Whether a skinned pose may look different in the next picture of the
 		// same tick. The rows stand, and only the palettes are built again.
 		bool PosesMove = false;
-		// Whether any source rows use a visibility filter.
-		bool HasFilteredSources = false;
 	};
 
 	// Renderer settings that affect scene pixels without changing a draw row.

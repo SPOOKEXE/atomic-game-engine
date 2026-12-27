@@ -1253,66 +1253,45 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("source changes", engine::core::ProfileCategory::Simulation);
 			sourceChanges = CollectPresentationSourceDamage(store, *drawList, matching, skeletons, bones);
 		}
-		if (!drawList->HasInterpolation && !sourceChanges.Pose && !sourceChanges.Full) {
-			ENGINE_PROFILE_CAT("reuse draw list", engine::core::ProfileCategory::Simulation);
+		if (!sourceChanges.Full) {
 			// Rows past the source prefix are last collection's derived rows.
 			bool changed = drawList->Instances.size() != drawList->BaseInstanceCount;
 			drawList->Instances.resize(drawList->BaseInstanceCount);
-			if (drawList->PosesMove) {
-				CollectSkinPalettes(store, *drawList, alpha, true);
-				changed = true;
-			}
-			engine::core::Metrics::Count("render.instances", static_cast<double>(drawList->Instances.size()));
-			{
-				ENGINE_PROFILE_CAT("reuse draw list.derived", engine::core::ProfileCategory::Simulation);
-				changed = AppendPresentationDerivedRows(store, *drawList) || changed;
-			}
-			if (ClearAbsentCaptureLabels(store, *drawList, changed)) {
-				if (changed) drawList->RowsRevision = NextDrawRowsRevision();
-				return;
-			}
-			{
-				ENGINE_PROFILE_CAT("reuse draw list.labels", engine::core::ProfileCategory::Simulation);
-				changed = AssignCaptureLabels(store, *drawList) || changed;
-			}
-			if (changed) drawList->RowsRevision = NextDrawRowsRevision();
-			return;
-		}
-		if (!sourceChanges.Full && !drawList->HasFilteredSources) {
-			ENGINE_PROFILE_CAT("update draw frames", engine::core::ProfileCategory::Simulation);
-			drawList->Instances.resize(drawList->BaseInstanceCount);
-			const size_t written = RefreshPresentationSourceRows(store, *drawList, alpha, DRAW_LIST_GRAIN);
-			if (written == drawList->BaseInstanceCount) {
-				drawList->RowsRevision = NextDrawRowsRevision();
-				engine::core::Metrics::Count(
-					"render.instances", static_cast<double>(drawList->Instances.size())
+			bool whole = true;
+			const bool placed = drawList->HasInterpolation || sourceChanges.Pose;
+			if (placed) {
+				ENGINE_PROFILE_CAT("update draw frames", engine::core::ProfileCategory::Simulation);
+				whole = RefreshPresentationSourceRows(
+					store, *drawList, alpha, DRAW_LIST_GRAIN, sourceChanges.Pose, changed
 				);
+			}
+			if (whole && !sourceChanges.Rows.empty())
+				whole = PatchPresentationSourceRows(store, *drawList, sourceChanges.Rows, alpha, changed);
+			if (whole) {
 				if (skeletons == 0) {
 					drawList->JointFrames.clear();
 					drawList->SkinPoses.clear();
 					drawList->PosesMove = false;
-				} else {
+				} else if (placed || drawList->PosesMove || !sourceChanges.Rows.empty()) {
 					CollectSkinPalettes(store, *drawList, alpha, true);
+					changed = true;
 				}
+				engine::core::Metrics::Count(
+					"render.instances", static_cast<double>(drawList->Instances.size())
+				);
 				{
-					ENGINE_PROFILE_CAT(
-						"update draw frames.derived", engine::core::ProfileCategory::Simulation
-					);
-					AppendPresentationDerivedRows(store, *drawList);
+					ENGINE_PROFILE_CAT("reuse draw list.derived", engine::core::ProfileCategory::Simulation);
+					changed = AppendPresentationDerivedRows(store, *drawList) || changed;
 				}
-				bool labelsChanged = false;
-				if (ClearAbsentCaptureLabels(store, *drawList, labelsChanged)) return;
-				{
-					ENGINE_PROFILE_CAT(
-						"update draw frames.labels", engine::core::ProfileCategory::Simulation
-					);
-					(void)AssignCaptureLabels(store, *drawList);
+				if (!ClearAbsentCaptureLabels(store, *drawList, changed)) {
+					ENGINE_PROFILE_CAT("reuse draw list.labels", engine::core::ProfileCategory::Simulation);
+					changed = AssignCaptureLabels(store, *drawList) || changed;
 				}
+				if (changed) drawList->RowsRevision = NextDrawRowsRevision();
 				return;
 			}
-			// A source query changed shape without a matching component epoch. The
-			// full rebuild below repairs the cache instead of publishing partial rows.
-			sourceChanges.Full = true;
+			// A row appeared or went, many were written, or a source query changed
+			// shape without a matching component epoch: every row is built again.
 		}
 
 		{
@@ -1425,7 +1404,7 @@ namespace engine::render {
 					// into something a GPU binds.
 					//
 					out[at + row] = PresentationSource::MakeDrawInstance(
-						previous[row].Frame.NLerp(transforms[row].Frame, alpha),
+						PresentedFrame(previous[row].Frame, transforms[row].Frame, alpha),
 						bounds[row],
 						visuals[row],
 						&appearances[row],
@@ -1518,7 +1497,7 @@ namespace engine::render {
 			written = loose + rigged;
 		}
 		drawList->HasInterpolation = hasInterpolation.load(std::memory_order_relaxed);
-		drawList->HasFilteredSources = hasFullyTransparent.load(std::memory_order_relaxed);
+		drawList->RowsMade += written;
 
 		{
 			ENGINE_PROFILE_CAT("publish draw list", engine::core::ProfileCategory::Simulation);
@@ -2043,6 +2022,7 @@ namespace engine::render {
 					lists[index].DrawableSourcesReady = false;
 					lists[index].DrawableSourceIds.clear();
 					lists[index].DrawableSourceOrder.clear();
+					lists[index].SourceMoves.clear();
 					lists[index].HasInterpolation = false;
 					lists[index].PosesMove = false;
 					lists[index].SkinPoses.clear();

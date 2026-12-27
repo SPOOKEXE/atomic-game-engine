@@ -7,6 +7,9 @@
 #include <engine/scene/lod/InheritedLod.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace engine::render {
 	void FinalizePresentationSourceRows(ecs::Store &store, DrawList &drawList, bool removeFullyTransparent) {
@@ -53,17 +56,30 @@ namespace engine::render {
 			for (const scene::DrawInstance &instance : drawList.Instances) {
 				drawList.DrawableSourceOrder.push_back(instance.Source);
 			}
-			drawList.DrawableSourceIds.assign(
-				drawList.DrawableSourceOrder.begin(), drawList.DrawableSourceOrder.end()
-			);
-			std::sort(drawList.DrawableSourceIds.begin(), drawList.DrawableSourceIds.end());
-			drawList.DrawableSourceIds.erase(
-				std::unique(drawList.DrawableSourceIds.begin(), drawList.DrawableSourceIds.end()),
-				drawList.DrawableSourceIds.end()
-			);
+			// By entity, each with the place it has in that order.
+			std::vector<std::pair<uint64_t, uint32_t>> sorted;
+			sorted.reserve(drawList.DrawableSourceOrder.size());
+			for (const uint64_t id : drawList.DrawableSourceOrder)
+				sorted.emplace_back(id, static_cast<uint32_t>(sorted.size()));
+			std::sort(sorted.begin(), sorted.end());
+			drawList.DrawableSourceIds.clear();
+			drawList.DrawableSourcePositions.clear();
+			drawList.DrawableSourceIds.reserve(sorted.size());
+			drawList.DrawableSourcePositions.reserve(sorted.size());
+			for (const auto &[id, place] : sorted) {
+				if (!drawList.DrawableSourceIds.empty() && drawList.DrawableSourceIds.back() == id) continue;
+				drawList.DrawableSourceIds.push_back(id);
+				drawList.DrawableSourcePositions.push_back(place);
+			}
 		}
 		drawList.DrawableSourcesReady = true;
+		drawList.SourceRows.clear();
+		drawList.SourceMoves.clear();
 		if (removeFullyTransparent) {
+			drawList.SourceRows.reserve(drawList.Instances.size());
+			uint32_t kept = 0;
+			for (const scene::DrawInstance &instance : drawList.Instances)
+				drawList.SourceRows.push_back(instance.Transparency >= 1.0f ? DrawList::NO_ROW : kept++);
 			std::erase_if(drawList.Instances, [](const scene::DrawInstance &instance) {
 				return instance.Transparency >= 1.0f;
 			});

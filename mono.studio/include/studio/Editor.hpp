@@ -5479,6 +5479,8 @@ namespace studio {
 		// viewport. A turn in the round robin can update one image without
 		// invalidating the other layers or the other panels.
 		std::vector<engine::render::PresentationDamageTracker> ViewportPresentations;
+		// See `ScenePresentationState::LastBesideRows`, one for each viewport.
+		std::vector<uint64_t> ViewportSignedBesideRows;
 		// Particle-layer visibility retained independently for each viewport.
 		std::vector<engine::render::ParticleLayerVisibility> ViewportParticleVisibility;
 

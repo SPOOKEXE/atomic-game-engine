@@ -703,6 +703,7 @@ namespace studio {
 		GuiRouterStoreIdentities.resize(1 + extras);
 		GuiRouterRuntimeIdentities.resize(1 + extras);
 		ViewportPresentations.resize(1 + extras);
+		ViewportSignedBesideRows.resize(1 + extras);
 		ViewportParticleVisibility.resize(1 + extras);
 		GuiRouters.resize(1 + extras);
 		AdornmentRouters.resize(1 + extras);
@@ -3570,16 +3571,15 @@ namespace studio {
 					engine::render::PublishMeshDeformReadbacks(Renderer, store, Universe->NameOf(visual));
 
 					// **And the collision shapes, which the editor needs on a
-					// world that is not ticking.** `physics::
-					// RegisterPhysicsSystems` bakes them in `PreSimulation`, so
-					// Play and a server get them from the tick - but an edited
-					// world never ticks, and the collider view is exactly the
-					// thing somebody opens to ask what a script-built mesh
-					// collides as. The revision check makes the second caller a
-					// walk and an integer compare. A bake moves the shape table
-					// that a playing world's static colliders point into, so
-					// physics is told to resolve them again before it steps.
-					{
+					// world that is not ticking.** An edited or paused world never
+					// ticks, and the collider view is exactly the thing somebody
+					// opens to ask what a script-built mesh collides as. One that
+					// runs is left alone: its tick bakes them, a share at a time,
+					// and a bake from a drawn frame would make the simulation follow
+					// the frame rate. A bake moves the shape table that static
+					// colliders point into, so physics is told to resolve them again
+					// before it steps.
+					if (!IsActivelyRunning(visual)) {
 						ENGINE_PROFILE_CAT("editable collision", engine::core::ProfileCategory::Assets);
 						const size_t baked = engine::scene::RefreshEditableMeshCollision(store) +
 											 engine::scene::RefreshCompoundShapes(store);
@@ -4047,6 +4047,7 @@ namespace studio {
 					.PostProcess = LastPostProcessShader,
 					.Untextured = ShowColliders && ColliderHideTextures,
 					.Wireframe = Renderer.Wireframe(),
+					.LastBesideRows = &ViewportSignedBesideRows[viewport],
 				}
 			);
 		}

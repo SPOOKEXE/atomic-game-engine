@@ -1339,6 +1339,11 @@ TEST_CASE("the magic camera orbit does not rebuild static terrain draw rows", "[
 	const uint64_t previousTransformEpoch = session.World.ComponentChangeVersion<Transform>();
 	// Match PrepareTick: consumed setup writes do not belong to the next batch.
 	session.World.ClearChanges();
+	const auto *drawList = session.World.Resource<engine::render::DrawList>();
+	REQUIRE(drawList != nullptr);
+	const uint64_t rowsMade = drawList->RowsMade;
+	const uint64_t rowsPlaced = drawList->RowsPlaced;
+	const uint64_t rowsRevision = drawList->RowsRevision;
 
 	FrameGraph::SetEnabled(true);
 	FrameGraph::BeginFrame();
@@ -1378,8 +1383,11 @@ TEST_CASE("the magic camera orbit does not rebuild static terrain draw rows", "[
 
 	// A global Transform epoch is not enough to invalidate visible rows. The
 	// old path refreshed every terrain instance here because the eye moved.
-	CHECK(named("reuse draw list"));
-	CHECK_FALSE(named("update draw frames"));
+	drawList = session.World.Resource<engine::render::DrawList>();
+	REQUIRE(drawList != nullptr);
+	CHECK(drawList->RowsMade == rowsMade);
+	CHECK(drawList->RowsPlaced == rowsPlaced);
+	CHECK(drawList->RowsRevision == rowsRevision);
 	CHECK_FALSE(named("sync rendered.walk"));
 }
 

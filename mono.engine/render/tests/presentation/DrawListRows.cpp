@@ -1,0 +1,228 @@
+// Counts the draw rows a collection makes, and checks that a list kept up row by
+// row is the one a collection from nothing builds.
+
+#include <engine/ecs/Store.hpp>
+#include <engine/render/presentation/WorldPresentation.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Part.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/Visibility.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/lod/LevelOfDetail.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <random>
+#include <vector>
+
+TEST_SUITE_ID("engine.render.drawlistrows")
+TEST_DEPENDS("engine.render.presentationsourcedamage")
+
+namespace {
+	using namespace engine;
+
+	// A world of parts, some of them limbs of one root.
+	struct World {
+		ecs::Store Store;
+		ecs::Entity Workspace;
+		std::vector<ecs::Entity> Parts;
+
+		World(const char *name, size_t parts) : Store(name) {
+			Store.SetResource(render::DrawList{});
+			Workspace = scene::InstallServices(Store);
+			for (size_t part = 0; part < parts; part++)
+				Add(part % 4 == 0);
+			Collect(1.0f);
+		}
+
+		void Add(bool limb) {
+			const ecs::Entity part = scene::MakePart(Store, scene::PartDesc{});
+			REQUIRE(Store.SetParent(part, Workspace));
+			if (limb) {
+				scene::CharacterLimb worn;
+				worn.Root = Workspace;
+				Store.Set(part, worn);
+			}
+			Parts.push_back(part);
+		}
+
+		render::DrawList &Collect(float alpha) {
+			scene::SyncRendered(Store);
+			Store.SetFrame(1.0f / 240.0f, alpha);
+			render::CollectInstances(Store);
+			return *Store.ResourceMutable<render::DrawList>();
+		}
+
+		// What a row look is written through, as a script's property write does.
+		template <class Component, class Change> void Write(size_t part, Change change) {
+			const Component *held = Store.Get<Component>(Parts[part]);
+			Component value = held == nullptr ? Component{} : *held;
+			change(value);
+			Store.Set(Parts[part], value);
+		}
+	};
+
+	void CheckSame(const render::DrawList &kept, const render::DrawList &built) {
+		REQUIRE(kept.Instances.size() == built.Instances.size());
+		REQUIRE(scene::SignatureOf(kept.Instances) == scene::SignatureOf(built.Instances));
+		// What the signature leaves out.
+		const bool same =
+			std::ranges::equal(kept.Instances, built.Instances, [](const auto &a, const auto &b) {
+				return a.Source == b.Source && a.Rig == b.Rig && a.Cuts == b.Cuts &&
+					   a.Effects.Count == b.Effects.Count && a.PackedPbrMap == b.PackedPbrMap;
+			});
+		REQUIRE(same);
+	}
+}
+
+TEST_CASE(
+	"a collection makes the rows that were written and no others", "[render][presentation][draw-list]"
+) {
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	constexpr size_t PARTS = 1000;
+	World world("draw-list-rows", PARTS);
+	// One part nobody can see, as most scenes have.
+	world.Write<scene::Visual>(7, [](scene::Visual &visual) { visual.Transparency = 1.0f; });
+	render::DrawList &list = world.Collect(1.0f);
+	REQUIRE(list.Instances.size() == PARTS - 1);
+
+	const auto work = [&](float alpha) {
+		const uint64_t made = list.RowsMade;
+		const uint64_t placed = list.RowsPlaced;
+		const uint64_t revision = list.RowsRevision;
+		world.Collect(alpha);
+		return std::array{
+			list.RowsMade - made, list.RowsPlaced - placed, uint64_t(list.RowsRevision != revision)
+		};
+	};
+	using Work = std::array<uint64_t, 3>;
+
+	// Nothing moved, whether or not a tick cleared the marks.
+	CHECK(work(1.0f) == Work{0, 0, 0});
+	world.Store.ClearChanges();
+	CHECK(work(0.5f) == Work{0, 0, 0});
+
+	// One recoloured part, seen before and after its mark is cleared.
+	const auto paint = [&](size_t part, float red) {
+		world.Write<scene::Visual>(part, [red](scene::Visual &visual) { visual.Tint.R = red; });
+	};
+	paint(20, 0.25f);
+	CHECK(work(0.5f) == Work{1, 0, 1});
+	// The one that was already seen is listed again, as its mark is cleared along
+	// with one nobody saw.
+	paint(21, 0.25f);
+	world.Store.ClearChanges();
+	CHECK(work(0.5f) == Work{2, 0, 1});
+	// One written before a tick and one after it.
+	paint(22, 0.5f);
+	world.Store.ClearChanges();
+	paint(23, 0.5f);
+	CHECK(work(0.5f) == Work{2, 0, 1});
+	CHECK(work(0.5f) == Work{0, 0, 0});
+
+	// The unseen part's look and place change no row.
+	world.Store.ClearChanges();
+	world.Write<scene::Visual>(7, [](scene::Visual &visual) { visual.Tint.R = 0.1f; });
+	CHECK(work(0.5f) == Work{1, 0, 0});
+	world.Write<scene::Transform>(7, [](scene::Transform &at) { at.Frame.Position.X = 4.0f; });
+	CHECK(work(0.5f) == Work{0, PARTS, 0});
+	// It hides no movement: a picture between two ticks places the rows that move.
+	world.Write<scene::Transform>(30, [](scene::Transform &at) { at.Frame.Position.X = 8.0f; });
+	CHECK(work(0.25f) == Work{0, PARTS, 1});
+	CHECK(work(0.5f) == Work{0, 1, 1});
+	CHECK(work(0.75f) == Work{0, 1, 1});
+	const auto row = std::ranges::find(list.Instances, world.Parts[30].Id, &scene::DrawInstance::Source);
+	REQUIRE(row != list.Instances.end());
+	CHECK(row->Frame.Position.X == 6.0f);
+
+	// Shown again, it needs a row that is not there.
+	world.Write<scene::Visual>(7, [](scene::Visual &visual) { visual.Transparency = 0.0f; });
+	CHECK(work(0.5f)[0] >= PARTS);
+	CHECK(list.Instances.size() == PARTS);
+}
+
+TEST_CASE("a list kept row by row is the one built from nothing", "[render][presentation][draw-list]") {
+	scene::RegisterSceneClasses();
+	render::RegisterPresentationComponents();
+	World kept("draw-list-kept", 300);
+	World built("draw-list-built", 300);
+	std::mt19937 random(20261227);
+	const auto pick = [&random](size_t below) { return static_cast<size_t>(random() % below); };
+
+	for (int step = 0; step < 2000; step++) {
+		const size_t edits = pick(40) == 0 ? 120 : pick(4);
+		for (size_t edit = 0; edit < edits; edit++) {
+			const size_t kind = pick(100);
+			const size_t part = pick(kept.Parts.size());
+			const float value = static_cast<float>(pick(1000)) / 1000.0f;
+			for (World *world : {&kept, &built}) {
+				if (kind < 25)
+					world->Write<scene::Visual>(part, [&](scene::Visual &visual) { visual.Tint.G = value; });
+				else if (kind < 28)
+					world->Write<scene::Visual>(part, [&](scene::Visual &visual) {
+						visual.Transparency = value < 0.5f ? 1.0f : value - 0.5f;
+					});
+				else if (kind < 30)
+					world->Write<scene::LocalTransparency>(part, [&](scene::LocalTransparency &local) {
+						local.Value = value < 0.5f ? 0.0f : 1.0f;
+					});
+				else if (kind < 40)
+					world->Write<scene::Bounds>(part, [&](scene::Bounds &bounds) {
+						bounds.HalfExtent.Y = value;
+					});
+				else if (kind < 50)
+					world->Write<scene::SurfaceAppearance>(part, [&](scene::SurfaceAppearance &look) {
+						look.AlphaCutoff = value;
+					});
+				else if (kind < 55)
+					world->Write<scene::Tags>(part, [&](scene::Tags &tags) { tags.Mask = part; });
+				else if (kind < 75)
+					world->Write<scene::Transform>(part, [&](scene::Transform &at) {
+						at.Frame.Position.X = value * 100.0f;
+					});
+				else if (kind < 80)
+					world->Write<scene::PreviousTransform>(part, [&](scene::PreviousTransform &at) {
+						at.Frame = world->Store.Get<scene::Transform>(world->Parts[part])->Frame;
+					});
+				else if (kind < 83)
+					world->Write<scene::LocalReveal>(part, [&](scene::LocalReveal &reveal) {
+						reveal.Share = value;
+					});
+				else if (kind < 86)
+					REQUIRE(
+						scene::CutTo(
+							world->Store, world->Parts[part], core::CFrame(core::Vector3(value, 1.0f, 0.0f))
+						)
+					);
+				else if (kind < 89)
+					world->Write<scene::LODHider>(part, [&](scene::LODHider &hider) {
+						hider.Distance = value * 50.0f;
+					});
+				else if (kind < 92)
+					world->Write<scene::RenderEffects>(part, [&](scene::RenderEffects &effects) {
+						effects.Count = static_cast<uint8_t>(value * 2.0f);
+					});
+				else if (kind < 94)
+					world->Add(value < 0.5f);
+				else if (kind < 96) {
+					world->Store.DestroyInstance(world->Parts[part]);
+					world->Parts.erase(world->Parts.begin() + static_cast<std::ptrdiff_t>(part));
+				} else
+					world->Store.ClearChanges();
+			}
+		}
+		const float alpha = static_cast<float>(pick(5)) / 4.0f;
+		built.Store.ResourceMutable<render::DrawList>()->SourcesReady = false;
+		const render::DrawList &full = built.Collect(alpha);
+		INFO("step " << step);
+		CheckSame(kept.Collect(alpha), full);
+	}
+	const auto &work = *kept.Store.Resource<render::DrawList>();
+	CHECK(work.RowsMade < built.Store.Resource<render::DrawList>()->RowsMade / 2);
+}
