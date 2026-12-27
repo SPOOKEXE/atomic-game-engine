@@ -1,11 +1,18 @@
 #include "Dial.hpp"
 
 #include <algorithm>
+#include <array>
+#include <asio/io_context.hpp>
 #include <asio/ip/address.hpp>
 #include <cstring>
 #include <optional>
 #include <system_error>
 #include <utility>
+
+#if !defined(_WIN32)
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#endif
 
 namespace engine::net {
 	using asio::ip::tcp;
@@ -46,21 +53,51 @@ namespace engine::net {
 				return first == a && second == b && third == c && fourth == d;
 			};
 			// 0/8 reaches this machine on Linux, and 224/3 is multicast, reserved
-			// and broadcast together. The last two answer for Alibaba Cloud and
-			// Azure as 169.254.169.254 does for the others.
+			// and broadcast together. 192.0.0/24 is for protocols, and Oracle's
+			// first cloud had its metadata there. The last two answer for Alibaba
+			// Cloud and Azure as 169.254.169.254 does for the others.
 			return first != 0 && first != 127 && first < 224 && !(first == 169 && second == 254) &&
-				   !is(100, 100, 100, 200) && !is(168, 63, 129, 16);
+				   !(first == 192 && second == 0 && third == 0) && !is(100, 100, 100, 200) &&
+				   !is(168, 63, 129, 16);
+		}
+
+		// 64:ff9b:1::/48 is for the NAT64 gateways of one network (RFC 8215), which
+		// may put the IPv4 address after 48, 56, 64 or 96 bits (RFC 6052). Nothing
+		// here knows which, so every place that has one is judged.
+		bool IsOrdinaryLocalNat64(const V6Bytes &bytes) {
+			constexpr std::array<std::array<size_t, 4>, 4> PLACES{
+				{{6, 7, 9, 10}, {7, 9, 10, 11}, {9, 10, 11, 12}, {12, 13, 14, 15}}
+			};
+			bool hasOne = false;
+			for (const auto &[first, second, third, fourth] : PLACES) {
+				if (bytes[first] == 0) {
+					continue;
+				}
+				if (!IsOrdinaryV4(bytes[first], bytes[second], bytes[third], bytes[fourth])) {
+					return false;
+				}
+				hasOne = true;
+			}
+			return hasOne;
 		}
 
 		bool IsOrdinaryV6(const V6Bytes &bytes) {
 			const asio::ip::address_v6 value(bytes);
-			// NAT64 and 6to4 carry an IPv4 address, and a gateway may deliver
+			// NAT64, SIIT and 6to4 carry an IPv4 address, and a gateway may deliver
 			// there.
-			if (value.is_v4_mapped() || StartsWith(bytes, {0x00, 0x64, 0xFF, 0x9B})) {
+			if (StartsWith(bytes, {0x00, 0x64, 0xFF, 0x9B, 0x00, 0x01})) {
+				return IsOrdinaryLocalNat64(bytes);
+			}
+			if (value.is_v4_mapped() || StartsWith(bytes, {0x00, 0x64, 0xFF, 0x9B}) ||
+				StartsWith(bytes, {0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0})) {
 				return IsOrdinaryV4(bytes[12], bytes[13], bytes[14], bytes[15]);
 			}
 			if (StartsWith(bytes, {0x20, 0x02})) {
 				return IsOrdinaryV4(bytes[2], bytes[3], bytes[4], bytes[5]);
+			}
+			// Teredo carries two IPv4 addresses, and nobody serves anything there.
+			if (StartsWith(bytes, {0x20, 0x01, 0x00, 0x00})) {
+				return false;
 			}
 			// The metadata services of AWS, Google Cloud and Oracle Cloud are
 			// private addresses here, which a name may otherwise lead to.
@@ -73,6 +110,50 @@ namespace engine::net {
 			const bool compatible =
 				std::all_of(bytes.begin(), bytes.begin() + 12, [](uint8_t byte) { return byte == 0; });
 			return !compatible && !value.is_link_local() && !value.is_multicast();
+		}
+
+		// Whether an address is one of this machine's own on some network. What
+		// listens on every address answers there as it does on loopback.
+		bool IsOwnAddress(asio::ip::address address) {
+			if (address.is_v6() && address.to_v6().is_v4_mapped()) {
+				address = asio::ip::make_address_v4(asio::ip::v4_mapped, address.to_v6());
+			}
+#if !defined(_WIN32)
+			ifaddrs *interfaces = nullptr;
+			if (getifaddrs(&interfaces) == 0) {
+				bool isOwn = false;
+				for (const ifaddrs *one = interfaces; one != nullptr && !isOwn; one = one->ifa_next) {
+					if (one->ifa_addr == nullptr) {
+						continue;
+					}
+					if (one->ifa_addr->sa_family == AF_INET && address.is_v4()) {
+						sockaddr_in held{};
+						std::memcpy(&held, one->ifa_addr, sizeof(held));
+						const auto bytes = address.to_v4().to_bytes();
+						isOwn = std::memcmp(&held.sin_addr, bytes.data(), bytes.size()) == 0;
+					} else if (one->ifa_addr->sa_family == AF_INET6 && address.is_v6()) {
+						sockaddr_in6 held{};
+						std::memcpy(&held, one->ifa_addr, sizeof(held));
+						const auto bytes = address.to_v6().to_bytes();
+						isOwn = std::memcmp(&held.sin6_addr, bytes.data(), bytes.size()) == 0;
+					}
+				}
+				freeifaddrs(interfaces);
+				return isOwn;
+			}
+#endif
+			// Windows, and a service that may not read the list. A socket binds to
+			// its machine's own addresses only, unless Linux was told otherwise,
+			// which is why the list is asked first.
+			asio::io_context context;
+			tcp::socket probe(context);
+			const tcp::endpoint wanted(address, 0);
+			std::error_code failure;
+			probe.open(wanted.protocol(), failure);
+			if (!failure) {
+				probe.bind(wanted, failure);
+			}
+			return !failure;
 		}
 	}
 
@@ -163,7 +244,8 @@ namespace engine::net {
 				}
 				std::vector<tcp::endpoint> usable;
 				for (const auto &entry : found) {
-					if (IsOrdinaryAddress(FromTcp(entry.endpoint()))) {
+					if (IsOrdinaryAddress(FromTcp(entry.endpoint())) &&
+						!IsOwnAddress(entry.endpoint().address())) {
 						usable.push_back(entry.endpoint());
 					}
 				}

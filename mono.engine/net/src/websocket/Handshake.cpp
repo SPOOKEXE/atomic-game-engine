@@ -1,5 +1,7 @@
 #include "Handshake.hpp"
 
+#include "../Dial.hpp"
+
 #include <algorithm>
 #include <cryptopp/base64.h>
 #include <cryptopp/filters.h>
@@ -138,6 +140,10 @@ namespace engine::net::websocket {
 			return RefuseWith("400 Bad Request", "the request is malformed");
 		case http::ParseResult::Ok:
 			break;
+		}
+		// Shown to a script, so it is held to what a request line may carry.
+		if (!IsTarget(request.Target)) {
+			return RefuseWith("400 Bad Request", "the request is malformed");
 		}
 
 		if (request.Verb != http::Method::Get || !Lists(request.Headers, "upgrade", "websocket") ||

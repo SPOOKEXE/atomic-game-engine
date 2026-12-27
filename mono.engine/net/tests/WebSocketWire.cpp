@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <initializer_list>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -289,6 +290,46 @@ TEST_CASE("websocket frames that break the protocol end the connection with its 
 	CHECK(FitCloseReason("short") == "short");
 }
 
+TEST_CASE("websocket frames with random damage read the same however they are cut", "[net][websocket]") {
+	constexpr size_t MAXIMUM = 300;
+	std::mt19937 random(6455);
+	const auto below = [&](size_t bound) {
+		return std::uniform_int_distribution<size_t>(0, bound - 1)(random);
+	};
+	size_t failed = 0;
+	size_t whole = 0;
+	for (int round = 0; round < 4000; round++) {
+		const Role reader = round % 2 == 0 ? Role::Server : Role::Client;
+		const Role writer = round % 2 == 0 ? Role::Client : Role::Server;
+		Bytes stream;
+		for (size_t count = 1 + below(5); count > 0; count--) {
+			constexpr std::array KINDS{
+				Opcode::Text, Opcode::Binary, Opcode::Ping, Opcode::Pong, Opcode::Close
+			};
+			const Opcode kind = KINDS[below(KINDS.size())];
+			const size_t size = kind == Opcode::Close ? 0 : below(kind == Opcode::Binary ? 310 : 126);
+			Append(stream, EncodeFrame(writer, kind, Bytes(size, std::byte{'a'}), MASK));
+		}
+		for (size_t count = below(4); count > 0; count--) {
+			stream[below(stream.size())] = static_cast<std::byte>(below(256));
+		}
+		std::vector<size_t> cuts;
+		for (size_t at = below(9); at < stream.size(); at += 1 + below(40)) {
+			cuts.push_back(at);
+		}
+		const std::vector<std::string> events = ReadWhole(reader, stream, MAXIMUM);
+		INFO("round " << round);
+		CHECK(ReadAll(reader, stream, cuts, MAXIMUM) == events);
+		for (const std::string &event : events) {
+			CHECK(event.size() <= MAXIMUM + std::string_view("binary ").size());
+			failed += event.starts_with("failed ") ? 1u : 0u;
+			whole += event.starts_with("failed ") ? 0u : 1u;
+		}
+	}
+	// Both ways out were taken often enough for this to mean something.
+	CHECK((failed > 500 && whole > 500));
+}
+
 TEST_CASE("websocket upgrades are judged on every field that matters", "[net][websocket]") {
 	CHECK(AcceptKey(KEY) == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
 	CHECK(MakeKey({}) == "AAAAAAAAAAAAAAAAAAAAAA==");
@@ -347,6 +388,9 @@ TEST_CASE("websocket upgrades are judged on every field that matters", "[net][we
 			 {"GET /chat HTTP/1.0\r\n\r\n", "HTTP/1.1 400 "},
 			 {request({}, "X: " + std::string(20000, 'a') + "\r\n"), "HTTP/1.1 431 "},
 			 {"GET /" + std::string(20000, 'a'), "HTTP/1.1 431 "},
+			 // A script reads the target as its client's `Url`, so it is one.
+			 {"GET /\xFF\xFE" + request().substr(16), "HTTP/1.1 400 "},
+			 {"GET /a#b" + request().substr(16), "HTTP/1.1 400 "},
 			 // The origin rule: a page nobody listed, an empty one, a sandboxed
 			 // one, and two at once.
 			 {request({}, "Origin: https://evil.example\r\n"), "HTTP/1.1 403 "},
@@ -420,7 +464,13 @@ TEST_CASE("websocket upgrades are judged on every field that matters", "[net][we
 		  "192.168.1.5:1",
 		  "[2001:db8::1]:1",
 		  "[fd00::1]:1",
-		  "[64:ff9b::808:808]:1"}) {
+		  "[64:ff9b::808:808]:1",
+		  // The prefix a network's own NAT64 gateway may use.
+		  "[64:ff9b:1::808:808]:1",
+		  "[64:ff9b:1::a00:5]:1",
+		  "[64:ff9b:1:808:8:800::]:1",
+		  "[2001:4860:4860::8888]:1",
+		  "192.0.2.1:1"}) {
 		INFO(text);
 		CHECK(IsOrdinaryAddress(Endpoint::Parse(text).value()));
 	}
@@ -441,12 +491,22 @@ TEST_CASE("websocket upgrades are judged on every field that matters", "[net][we
 		  // An IPv4 address inside IPv6, for NAT64 and for 6to4.
 		  "[64:ff9b::a9fe:a9fe]:1",
 		  "[2002:7f00:1::1]:1",
+		  // The same with the address after 48, 56, 64 and 96 bits, and bytes
+		  // behind it that a gateway ignores.
+		  "[64:ff9b:1:a9fe:a9:fe00:808:808]:1",
+		  "[64:ff9b:1:a9:fe:a9fe:808:808]:1",
+		  "[64:ff9b:1:0:7f:0:108:808]:1",
+		  "[64:ff9b:1::7f00:1]:1",
+		  // For SIIT, and any address of Teredo.
+		  "[::ffff:0:127.0.0.1]:1",
+		  "[2001:0:808:808::1]:1",
 		  // The metadata services that no address class covers.
 		  "[fd00:ec2::254]:1",
 		  "[fd20:ce::254]:1",
 		  "[fd00:c1::a9fe:a9fe]:1",
 		  "100.100.100.200:1",
-		  "168.63.129.16:1"}) {
+		  "168.63.129.16:1",
+		  "192.0.0.192:1"}) {
 		INFO(text);
 		CHECK_FALSE(IsOrdinaryAddress(Endpoint::Parse(text).value()));
 	}

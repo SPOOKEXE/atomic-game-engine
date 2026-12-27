@@ -41,9 +41,10 @@ namespace engine::net {
 	// Finds where a host is.
 	//
 	// `localhost` and a literal address are used as written. Any other host is
-	// resolved once and only the answers `IsOrdinaryAddress` accepts are given: a
-	// second lookup could get a different answer, so connect to these and look up
-	// nothing again. `done` runs on the resolver's executor or inside this call.
+	// resolved once and only the answers are given that `IsOrdinaryAddress` accepts
+	// and that are not this machine's own on any network. A second lookup could get
+	// a different answer, so connect to these and look up nothing again. `done` runs
+	// on the resolver's executor or inside this call.
 	//
 	// @param done Gets why it failed, or an empty string and the endpoints.
 	void FindEndpoints(
