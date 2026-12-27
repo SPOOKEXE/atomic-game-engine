@@ -100,8 +100,9 @@ tone *= (0.45 + 0.55 * R(0.25, 0.95, fine)) * (0.60 + 0.40 * R(0.35, 0.9, ao))
 tone *= 1 + 0.10 * R(0.9, 1, fine) * R(0.45, 0.8, noise(place * 48 + 3))  # rubbed pale on the crests
 # Grime stays in the hollows of the folds and in every crease, and the ridges are rubbed light.
 high, crease = folds(p) * 1000, creases(p)
-tone *= 1 + 0.16 * R(0.6, 3.2, high) - 0.26 * R(-0.2, -2.2, high)
-tone *= 1 - 0.26 * R(-0.00010, -0.00065, crease)
+tone *= 1 + 0.09 * R(0.6, 3.2, high) - 0.15 * R(-0.2, -2.2, high)
+crease = 0.82 * crease
+tone *= 1 - 0.20 * R(-0.00010, -0.00065, crease)
 # Work has soiled the leather in broad places without an edge. It is laid here and not in the shader, which only knows a place
 # by its picture and would jump where two charts meet.
 tone *= 1 - 0.40 * R(0.36, 0.74, noise(place * 19 + 5) * 0.6 + noise(place * 61 + 17) * 0.4)
@@ -316,8 +317,9 @@ for joints in [*FINGERS, THUMB_LINE]:
                 * (down < -0.004)
                 * (1 - woven)
             )
-            tone *= 1 - 0.46 * cut
-            height -= 0.00080 * cut
+            cut = cut * R(0.12, 0.50, noise(place * 105 + 7 * joint))
+            tone *= 1 - 0.42 * cut
+            height -= 0.00066 * cut
 # Each finger is sewn of a back and a front: a seam runs down both its sides, with stitches on the back's edge. The knuckles are
 # rubbed dark by what they knock against, and pale again on the very top.
 for joints in FINGERS:
@@ -333,8 +335,8 @@ for joints in FINGERS:
     height -= 0.00080 * line
     # What the seam gathers stands up in small folds beside it.
     gather = here * np.exp(-(((abs(sewn_at) - 0.0036) / 0.0022) ** 2)) * np.maximum(np.cos((along + 0.002 * wobble) * 2 * np.pi / 0.0046), 0)
-    tone *= 1 - 0.13 * gather
-    height -= 0.00022 * gather
+    tone *= 1 - 0.07 * gather
+    height -= 0.00012 * gather
     for joint in (2, 4):
         off = np.hypot((along - reach[joint]) / 0.0085, turn / 0.95)
         rough_ = 0.6 * noise(place * 150 + 9) + 0.4 * noise(place * 420 + 2)
@@ -372,7 +374,7 @@ here = bare * R(-24, -18, s_)
 line = here * np.exp(-((sewn_at / 1.10) ** 2))
 ink = here * thread((sewn_at - 2.2) / 1000, s_ / 1000)
 gather = here * np.exp(-(((abs(sewn_at) - 2.6) / 2.2) ** 2)) * np.maximum(np.cos((s_ + 2 * wobble) * 2 * np.pi / 4.8), 0)
-tone *= (1 - 0.26 * line) * (1 - 0.12 * gather)
+tone *= (1 - 0.26 * line) * (1 - 0.07 * gather)
 tone = tone * (1 - 0.2 * ink) + 0.2 * ink * np.clip(tone * 1.6 + 0.04, 0, 0.75)
 height -= 0.00075 * line + 0.00024 * gather
 # A finger's end is closed with a seam on each side of its pad, and the hide is gathered a little along them.
@@ -484,6 +486,7 @@ bend(hand, R(0, 0.022, (v - BONES[first][2]) @ [-0.90, 0.30, -0.31]) * thumb, 0,
 way = THUMB_LINE[4][0] - THUMB_LINE[2][0]
 bend(hand, R(-0.007, 0.007, (v - BONES[last][2]) @ way / np.linalg.norm(way)) * thumb, first, last)
 middle = (v.max(0) + v.min(0)) / 2
+v, n = shape.pressed(v, n, f)
 write(f"{out}/glove-{which}.glb", v, n, uv, f, side, middle, BONES, joints, weights)
 for name, parent, pivot in BONES:
     print(which, name, parent + 1, pivot.round(4).tolist())

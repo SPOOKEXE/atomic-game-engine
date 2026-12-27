@@ -379,7 +379,7 @@ def creases(P):
         nonlocal out
         Q = P + ((P @ axis) * (stretch - 1))[..., None] * axis
         Q = Q + 0.004 * wander(P + 0.4, 0.016)[..., None] * axis * stretch
-        whole = soft(-0.15, 0.35, wander(P + size, 0.013))
+        whole = soft(-0.12, 0.45, wander(P + size, 0.013)) * (0.75 + 0.45 * wander(P + 2 * size, 0.007))
         out = out - deep * where * whole * np.exp(-abs(wander(Q, size)) / width)
 
     wrist = soft(-0.040, -0.012, down) * soft(0.040, 0.016, down)
@@ -394,6 +394,58 @@ def creases(P):
     bend = (THUMB[4][0] - THUMB[2][0]) / np.linalg.norm(THUMB[4][0] - THUMB[2][0])
     lines(bend, 2.5, 0.018, 0.130, 0.00056, soft(0.024, 0.012, np.linalg.norm(P - joint, axis=-1)))
     return out
+
+
+def pressed(P, N, F):
+    """The places and directions of a painted glove as the held rim presses them. The folds of its hand sink by half: soft hide drawn
+    tight round a rim has few that stand up. What lies on the rim gives way: it is flat there, a little broader beside it, and the
+    rim lies in it as deep as in a cushion. The box round the glove stays, as the engine hangs the mesh by its middle."""
+    hand = soft(-0.004, -0.018, (P - WRIST) @ ARM)
+    low, high = P.min(0), P.max(0)
+    hand = hand * soft(0.0, 0.004, np.minimum(P - low, high - P).min(1))
+    out = P - N * (0.50 * np.clip(folds(P), -0.0005, None) * hand)[:, None]
+    # Places that a seam of the pictures parts are one place here.
+    _, first, spot = np.unique(np.round(P, 6), axis=0, return_index=True, return_inverse=True)
+    spot = spot.ravel()
+    # The hide over the ball of the thumb is not blown up: the roll there is drawn flat into what lies round it.
+    ends = spot[np.concatenate([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]])]
+    ends = np.unique(np.sort(ends, 1), axis=0)
+    ends = np.concatenate([ends, ends[:, ::-1]])
+    many = np.bincount(ends[:, 0], minlength=len(first))[:, None]
+    ball = (soft(0.036, 0.016, np.linalg.norm(P - 0.5 * (THUMB[0][0] + THUMB[1][0]), axis=-1)) * hand)[first][:, None]
+    drawn = out[first]
+    for _ in range(14):
+        round_ = np.stack([np.bincount(ends[:, 0], drawn[ends[:, 1], k], len(first)) for k in range(3)], 1) / many
+        drawn = drawn + 0.6 * ball * (round_ - drawn)
+    out = drawn[spot]
+    # Each finger and the thumb spreads to its sides where it lies on the rim.
+    best, side = np.full(len(P), 9.0), np.zeros_like(P)
+    for one in (*FINGERS, THUMB[2:]):
+        for (a, r0), (b, r1) in itertools.pairwise(one):
+            way = (b - a) / np.linalg.norm(b - a)
+            across = np.cross(way, (a + b) * V(1, 0, 1))
+            across /= np.linalg.norm(across)
+            near = cone(P, a, b, r0, r1)
+            mine = near < best
+            best[mine] = near[mine]
+            side[mine] = (((P - a) @ across)[:, None] * across)[mine]
+    off = np.hypot(P[:, 0], P[:, 2]) - RIM
+    out = out + side * (0.18 * soft(0.019, 0.006, off) * soft(0.006, 0.002, best) * hand)[:, None]
+    reach = np.hypot(out[:, 0], out[:, 2])
+    give = (0.27 * np.clip(reach - RIM, 0, None) * soft(0.024, 0.006, off) + 0.0013 * soft(0.010, 0.002, off)) * hand
+    out = out - out * V(1, 0, 1) * (give / reach)[:, None]
+
+    # The directions turn as far as the skin did; what the finer mesh has left in them stays.
+    def faces(at):
+        flat = np.cross(at[F[:, 1]] - at[F[:, 0]], at[F[:, 2]] - at[F[:, 0]])
+        total = np.zeros((len(first), 3))
+        for k in range(3):
+            np.add.at(total, spot[F[:, k]], flat)
+        return (total / np.maximum(np.linalg.norm(total, axis=1, keepdims=True), 1e-12))[spot]
+
+    was, now = faces(P), faces(out)
+    turned = N + (now - was) * np.sign((was * N).sum(1))[:, None]
+    return out, turned / np.linalg.norm(turned, axis=1, keepdims=True)
 
 
 def palm(P):
