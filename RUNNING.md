@@ -401,6 +401,7 @@ the backend submission call separately from engine submission bookkeeping.
 | `vegetation-fuzz [runs] [compiler]` | Fuzz the vegetation species recipe reader with libFuzzer, AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `procedural-fuzz [runs] [compiler]` | Fuzz portable procedural inputs, PRD1 descriptions, and script state snapshots with libFuzzer, AddressSanitizer, and UBSan. Defaults: `10000`, `clang++-21`. |
 | `water-fuzz [runs] [compiler]` | Fuzz the saved water region reader with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
+| `peer-fuzz [runs] [compiler]` | Fuzz the readers of what scripts' WebSocket peers and HTTP servers send, with AddressSanitizer and UBSan. Defaults: `1000000`, `clang++-21`. |
 | `cell-fuzz [runs] [compiler]` | Fuzz the streaming cell bundle parser with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `content-fuzz [runs] [compiler]` | Fuzz the FBX, Blender and Photoshop importers and the clip, pose, mesh and texture readers with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |
 | `video-fuzz [runs] [compiler]` | Fuzz the MPEG-1 container walk and picture decoder with AddressSanitizer and UBSan. Defaults: `20000`, `clang++-21`. |

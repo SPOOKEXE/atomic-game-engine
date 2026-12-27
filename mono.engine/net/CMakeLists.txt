@@ -78,3 +78,13 @@ endif()
 if(TARGET bench_net)
 	target_link_libraries(bench_net PRIVATE Vendor::asio)
 endif()
+
+option(MONO_FUZZ_PEERS "Build the WebSocket and HTTP answer readers with libFuzzer and sanitizers" OFF)
+if(MONO_FUZZ_PEERS)
+	mono_add_fuzzer(fuzz_net_peers
+		SOURCES fuzz/Peers.cpp
+		INSTRUMENT engine_net
+		LINK Vendor::asio
+	)
+	target_include_directories(fuzz_net_peers PRIVATE src)
+endif()

@@ -2083,6 +2083,20 @@ water-fuzz runs="20000" compiler="clang++-21":
     "$fuzz_build/fuzz/fuzz_water_region" --write-seeds "$fuzz_build/fuzz/corpus"
     "$fuzz_build/fuzz/fuzz_water_region" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=65536 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
 
+# Coverage-guided bytes from the servers and clients that scripts talk to: WebSocket
+# frames, both halves of the upgrade, and HTTP answers. No socket is opened.
+[group('fuzz')]
+[doc("Fuzz the WebSocket and HTTP answer readers behind script requests with AddressSanitizer and UBSan.")]
+peer-fuzz runs="1000000" compiler="clang++-21":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    fuzz_build=".cache/build/peer-fuzz"
+    cmake --preset server -B "$fuzz_build" -DCMAKE_CXX_COMPILER="{{compiler}}" -DCMAKE_C_COMPILER="${CC:-clang-21}" -DMONO_BUILD_TESTS=OFF -DMONO_TRACY=OFF -DMONO_HEAP_PROFILE=OFF -DMONO_FUZZ_PEERS=ON
+    cmake --build "$fuzz_build" --target fuzz_net_peers -j 4
+    mkdir -p "$fuzz_build/fuzz/corpus" "$fuzz_build/fuzz/artifacts"
+    "$fuzz_build/fuzz/fuzz_net_peers" --write-seeds "$fuzz_build/fuzz/corpus"
+    "$fuzz_build/fuzz/fuzz_net_peers" "$fuzz_build/fuzz/corpus" -runs={{runs}} -max_len=4096 -timeout=10 -rss_limit_mb=1024 -artifact_prefix="$fuzz_build/fuzz/artifacts/"
+
 # Coverage-guided reading of painted surface masks, as saved and as sent.
 [group('fuzz')]
 [doc("Fuzz the painted surface mask reader with AddressSanitizer and UBSan.")]
