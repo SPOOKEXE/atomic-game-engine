@@ -9,6 +9,8 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
 #include <engine/ecs/Entity.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -23,6 +25,7 @@
 #include <engine/spatial/HashGrid.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -32,15 +35,13 @@
 namespace engine::physics {
 
 	namespace {
-		struct LocalColliderCounts {
-			size_t Total = 0;
-			size_t Dynamic = 0;
-		};
+		using LocalColliderCounts = PipelineInternals::LocalColliderCounts;
 
-		LocalColliderCounts CountLocalColliders(ecs::Store &store, const PhysicsScope &scope) {
+		LocalColliderCounts WalkLocalColliders(ecs::Store &store, const PhysicsScope &scope) {
 			LocalColliderCounts counts;
-			if (store.AdoptOnly()) return counts;
+			size_t walked = 0;
 			const auto count = [&](ecs::Entity entity) {
+				walked++;
 				ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, 1);
 				if (!store.Has<scene::Transform>(entity) || !store.Has<scene::Collider>(entity) ||
 					!InScope(store, entity, scope) || store.Has<scene::HostDerived>(entity))
@@ -72,8 +73,42 @@ namespace engine::physics {
 					descend(child);
 				}
 			});
+			core::FrameGraph::Count(
+				"local colliders walked", core::ProfileCategory::Physics, static_cast<double>(walked)
+			);
 			return counts;
 		}
+
+		// The same without the walk while nobody came, went, moved in the tree or
+		// changed class. It is charged as the walk was, so a loaded world and the one
+		// it was saved from spend alike.
+		LocalColliderCounts CountLocalColliders(ecs::Store &store, const PhysicsScope &scope) {
+			if (store.AdoptOnly()) return {};
+			const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
+			const ecs::ComponentId parents = ecs::Components::Of<ecs::Hierarchy>();
+			const std::array<uint64_t, 5> key{
+				store.Identity(),
+				store.LayoutRevision(),
+				store.ComponentMutationVersion(classes),
+				store.ComponentMutationVersion(parents),
+				ecs::Classes::Revision(),
+			};
+			LocalColliderCounts &kept = PipelineInternals::LocalColliders(*scope.World);
+			const bool known = PhysicsWorkActive(scope) && !store.ComponentMutationEscaped(classes) &&
+							   !store.ComponentMutationEscaped(parents);
+			if (known && kept.Key == key) {
+				ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, kept.Work);
+				return kept;
+			}
+			// A walk nobody charges does not say what one would cost.
+			if (!known) return WalkLocalColliders(store, scope);
+			const uint64_t before = scope.Budget->Used;
+			LocalColliderCounts counts = WalkLocalColliders(store, scope);
+			counts.Work = scope.Budget->Used - before;
+			counts.Key = key;
+			return kept = counts;
+		}
+
 		// A world that had to fall back to the grid re-enters the tree after
 		// several low-motion gathers. One frame is often the pause between two
 		// bursts; three keeps the recovery deterministic without rebuilding both

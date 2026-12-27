@@ -1,4 +1,5 @@
 #include <engine/core/Bytes.hpp>
+#include <engine/core/FrameGraph.hpp>
 #include <engine/core/Name.hpp>
 #include <engine/core/types/CFrame.hpp>
 #include <engine/core/types/Ray.hpp>
@@ -632,4 +633,81 @@ TEST_CASE(
 	REQUIRE(hit.has_value());
 	CHECK(hit->Owner == derived);
 	CHECK_FALSE(across(10.0f).has_value());
+}
+
+// Streamed ground is hundreds of a client's own parts, and a tick has to know how many
+// there are to index the rest.
+TEST_CASE("a client's own parts are counted when they change and not every tick", "[physics][pipeline]") {
+	engine::scene::RegisterSceneClasses();
+	Store store("physics.pipeline.local-count");
+	engine::scene::InstallServices(store);
+	PreparePhysicsWorld(store);
+	const Entity workspace = engine::scene::WorkspaceOf(store);
+	int placed = 0;
+	const auto place = [&](Entity parent) {
+		const Entity entity = store.CreateInstance(engine::scene::PartClass(), "Part");
+		store.Set<Transform>(entity, Transform{CFrame{Vector3{float(placed++) * 4.0f, 0.0f, 0.0f}}});
+		Collider collider;
+		collider.Extent = Vector3{0.5f, 0.5f, 0.5f};
+		store.Set<Collider>(entity, collider);
+		REQUIRE(store.SetParent(entity, parent));
+		return entity;
+	};
+	std::vector<Entity> locals;
+	for (int index = 0; index < 40; index++) {
+		locals.push_back(place(workspace));
+		store.Set(locals.back(), engine::ecs::ClientLocal{});
+	}
+	const Entity shared = place(workspace);
+	const Entity body = place(workspace);
+	store.Set<Motion>(body, Motion{});
+	store.Set(body, Simulated{});
+
+	Scheduler scheduler;
+	RegisterPhysicsSystems(scheduler);
+	const auto walked = [&] {
+		using engine::core::FrameGraph;
+		FrameGraph::SetEnabled(true);
+		FrameGraph::BeginFrame();
+		scheduler.Tick(store, TICK);
+		FrameGraph::EndFrame();
+		double count = 0.0;
+		for (const engine::core::FrameCount &row : FrameGraph::Counts())
+			if (row.Name == "local colliders walked") count += row.Value;
+		FrameGraph::SetEnabled(false);
+		return count;
+	};
+	const auto still = [&] { return store.Resource<PhysicsWorld>()->StaticColliders(); };
+
+	CHECK(walked() >= 40.0);
+	(void)walked();
+	CHECK(still() == 1);
+	// A shared part that moves changes nothing about whose it is.
+	for (int tick = 0; tick < 5; tick++) {
+		store.GetMutable<Transform>(body)->Frame.Position.X += 0.1f;
+		store.GetMutable<Transform>(shared)->Frame.Position.Z += 0.1f;
+		CHECK(walked() == 0.0);
+		CHECK(still() == 1);
+	}
+
+	// Each way a part may come to be shared or stop being so.
+	const Entity below = place(locals[0]);
+	CHECK(walked() >= 41.0);
+	CHECK(still() == 1);
+	REQUIRE(store.SetParent(below, workspace));
+	(void)walked();
+	CHECK(still() == 2);
+	store.Set(locals[1], engine::scene::HostDerived{});
+	(void)walked();
+	CHECK(still() == 3);
+	store.Remove<engine::ecs::ClientLocal>(locals[2]);
+	(void)walked();
+	CHECK(still() == 4);
+	store.Remove<Collider>(locals[3]);
+	(void)walked();
+	CHECK(still() == 4);
+	store.DestroyInstance(locals[4]);
+	(void)walked();
+	CHECK(still() == 4);
+	CHECK(walked() == 0.0);
 }

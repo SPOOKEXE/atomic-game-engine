@@ -40,6 +40,7 @@
 #include <engine/spatial/LayerMask.hpp>
 #include <engine/spatial/ProxyTree.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -1220,6 +1221,17 @@ namespace engine::physics {
 		// Colliders whose geometry was fitted anew since then. The index still
 		// points at what they had.
 		std::vector<ecs::Entity> Reshaped;
+
+		// How many colliders are somebody's own and stay out of the shared world,
+		// and what the walk that counted them was charged, for as long as `Key`
+		// repeats. Smooth ground makes hundreds of such roots.
+		struct LocalColliderCounts {
+			std::array<uint64_t, 5> Key{};
+			size_t Total = 0;
+			size_t Dynamic = 0;
+			uint64_t Work = 0;
+		};
+		LocalColliderCounts LocalColliders;
 
 		// Set when the static set or the exclusions changed, so `Publish` asks
 		// again whether each pair with a sleeper may still touch. Pairs at rest

@@ -390,6 +390,11 @@ namespace engine::physics {
 			return world.Woken;
 		}
 
+		using LocalColliderCounts = PhysicsWorld::LocalColliderCounts;
+		static LocalColliderCounts &LocalColliders(PhysicsWorld &world) {
+			return world.LocalColliders;
+		}
+
 		static std::vector<ecs::Entity> &Reshaped(PhysicsWorld &world) {
 			return world.Reshaped;
 		}
