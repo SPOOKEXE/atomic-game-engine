@@ -1277,6 +1277,41 @@ namespace sourcecheck {
 		return findings;
 	}
 
+	namespace {
+		// Reports every call of one of `names` in a file, whatever qualifies it.
+		void FindCalls(
+			std::vector<Finding> &findings,
+			const File &file,
+			std::string_view rule,
+			std::span<const std::string_view> names,
+			std::string_view message
+		) {
+			const std::string_view text = file.Stripped;
+			for (const std::string_view name : names) {
+				for (size_t at = text.find(name); at != std::string_view::npos;
+					 at = text.find(name, at + name.size())) {
+					size_t end = at + name.size();
+					if (at > 0 && IsIdentifierChar(text[at - 1])) {
+						continue;
+					}
+					while (end < text.size() && std::isspace(static_cast<unsigned char>(text[end])) != 0) {
+						end++;
+					}
+					if (end >= text.size() || text[end] != '(') {
+						continue;
+					}
+					Finding finding;
+					finding.Rule = rule;
+					finding.Path = file.Path;
+					finding.Line = LineAt(text, at);
+					finding.Message = "`" + std::string(name) + "` " + std::string(message);
+					Apply(finding, WaiverFor(file, rule, finding.Line));
+					findings.push_back(finding);
+				}
+			}
+		}
+	}
+
 	std::vector<Finding> CheckEnvironmentRead(const Tree &tree) {
 		static constexpr std::string_view READERS[] = {
 			"getenv",
@@ -1298,32 +1333,41 @@ namespace sourcecheck {
 				file.Path.find("/fuzz/") != std::string::npos) {
 				continue;
 			}
-			const std::string_view text = file.Stripped;
-			for (const std::string_view reader : READERS) {
-				for (size_t at = text.find(reader); at != std::string_view::npos;
-					 at = text.find(reader, at + reader.size())) {
-					size_t end = at + reader.size();
-					if (at > 0 && IsIdentifierChar(text[at - 1])) {
-						continue;
-					}
-					while (end < text.size() && std::isspace(static_cast<unsigned char>(text[end])) != 0) {
-						end++;
-					}
-					if (end >= text.size() || text[end] != '(') {
-						continue;
-					}
-					Finding finding;
-					finding.Rule = "environment-read";
-					finding.Path = file.Path;
-					finding.Line = LineAt(text, at);
-					finding.Message =
-						"`" + std::string(reader) +
-						"` reads a setting that `--flags` does not list and a typo does not stop. Declare a "
-						"`core::FlagDescription` and ask `core::Config::Read`.";
-					Apply(finding, WaiverFor(file, "environment-read", finding.Line));
-					findings.push_back(finding);
-				}
+			FindCalls(
+				findings,
+				file,
+				"environment-read",
+				READERS,
+				"reads a setting that `--flags` does not list and a typo does not stop. Declare a "
+				"`core::FlagDescription` and ask `core::Config::Read`."
+			);
+		}
+		return findings;
+	}
+
+	std::vector<Finding> CheckGpuTransfer(const Tree &tree) {
+		static constexpr std::string_view COPIES[] = {
+			"SDL_UploadToGPUBuffer",
+			"SDL_UploadToGPUTexture",
+			"SDL_DownloadFromGPUBuffer",
+			"SDL_DownloadFromGPUTexture",
+		};
+
+		std::vector<Finding> findings;
+		for (const File &file : tree.Files) {
+			if (file.Test || file.Path.find("/benchmarks/") != std::string::npos ||
+				file.Path.starts_with("mono.tools/") ||
+				file.Path.ends_with("render/src/diagnostics/GpuTransfers.hpp")) {
+				continue;
 			}
+			FindCalls(
+				findings,
+				file,
+				"gpu-transfer",
+				COPIES,
+				"moves bytes that the traffic table, F7 and `just bench` do not see. Call the wrapper in "
+				"`diagnostics/GpuTransfers.hpp` and give it a label."
+			);
 		}
 		return findings;
 	}
@@ -1337,7 +1381,8 @@ namespace sourcecheck {
 			"unity-name",
 			"suite-id",
 			"depth-sense",
-			"environment-read"
+			"environment-read",
+			"gpu-transfer"
 		};
 	}
 
@@ -1385,6 +1430,9 @@ namespace sourcecheck {
 			report.Findings.push_back(finding);
 		}
 		for (const Finding &finding : CheckEnvironmentRead(tree)) {
+			report.Findings.push_back(finding);
+		}
+		for (const Finding &finding : CheckGpuTransfer(tree)) {
 			report.Findings.push_back(finding);
 		}
 

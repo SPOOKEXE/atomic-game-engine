@@ -35,6 +35,7 @@ means nothing until the scanner has been shown to bite.
 | `depth-sense-clean` | the same with `DEPTH_NEAR`. **Must pass** |
 | `environment-read` | a setting read with `getenv` |
 | `environment-read-waived` | a home folder read the same way, with a reason. **Must pass** |
+| `gpu-transfer` | an upload that calls SDL and not the counted wrapper |
 | `clean` | one of each done right. `expect` is empty, so it must pass - without it a tool that failed on everything would go green here |
 
 `unity-name` has no fixture here. It reads only `.cpp` files under a `src/`,
@@ -57,7 +58,8 @@ them, and the tool would fail on its own test data.
 - `expect` empty: no open finding of any kind, and exit 0.
 - `expect` non-empty: the phrase appears in the output, **and** the exit status
   agrees with `Gating` - non-zero when the open finding is on `ecs-copy`,
-  `world-pointer`, `name-id`, `unity-name`, `suite-id`, `depth-sense` or `environment-read`, and zero when it is only on `public-header`,
+  `world-pointer`, `name-id`, `unity-name`, `suite-id`, `depth-sense`,
+  `environment-read` or `gpu-transfer`, and zero when it is only on `public-header`,
   which reports and never gates.
 
 That last clause is the one worth keeping. Without it a fixture would pass by

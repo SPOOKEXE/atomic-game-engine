@@ -288,11 +288,13 @@ namespace server {
 		// @since v0.28
 		bool WatchFrames = false;
 
-		// Full-interval benchmark report, measured after startup and before shutdown.
+		// Benchmark report of `BenchmarkSeconds` of ticks, measured after the warm-up.
 		std::filesystem::path BenchmarkReport;
 		// Minimum wall-clock interval; tick and replay limits still end the run.
 		double BenchmarkSeconds = 5.0;
-		// Exclude connection startup and measure only after a viewer is admitted.
+		// Seconds a benchmark run goes on before it is measured.
+		double BenchmarkWarmup = 10.0;
+		// Warm up and measure only after a viewer is admitted, and end when it leaves.
 		bool BenchmarkWaitForClient = false;
 
 		// Ticks between windowed snapshots of `ProfilePath`, each written beside it

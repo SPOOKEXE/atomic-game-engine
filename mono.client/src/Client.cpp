@@ -18,6 +18,7 @@
 #include <engine/core/Assert.hpp>
 #include <engine/core/BenchmarkReport.hpp>
 #include <engine/core/GpuFrameGraph.hpp>
+#include <engine/core/GpuTraffic.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
@@ -1097,10 +1098,7 @@ namespace client {
 		// opens, whenever a report was asked for.** A slope is only as good as
 		// the window under it, and a leak's first minute is the one that says
 		// whether it starts at zero or at whatever the level load left behind.
-		HeapProfile::SetSamplingEnabled(
-			Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.HeapReport.empty() ||
-			Settings.HeapGrowthLimit > 0.0
-		);
+		HeapProfile::SetSamplingEnabled(Settings.ShowFrameGraph || Debug.IsOpen() || Settings.SamplesHeap());
 		if (!HeapProfile::IsCompiledIn() &&
 			(!Settings.HeapReport.empty() || Settings.HeapGrowthLimit > 0.0)) {
 			ENGINE_WARN(
@@ -3106,8 +3104,7 @@ namespace client {
 		const auto refreshFrameGraphCollection = [this]() {
 			FrameGraph::SetEnabled(Settings.ShowFrameGraph || Debug.RecordsCpu() || Settings.RecordsSpans());
 			HeapProfile::SetSamplingEnabled(
-				Settings.ShowFrameGraph || Debug.IsOpen() || !Settings.HeapReport.empty() ||
-				Settings.HeapGrowthLimit > 0.0
+				Settings.ShowFrameGraph || Debug.IsOpen() || Settings.SamplesHeap()
 			);
 			FrameGraph::SetRecentKept(Settings.ShowFrameGraph);
 			SystemWindow.Clear();
@@ -4175,7 +4172,7 @@ namespace client {
 			// its counters where F5 lists them.
 			FrameGraph::EndFrame(!renderingActive);
 			ENGINE_PROFILE_FRAME();
-			if (!renderingActive || !Settings.ShowFrameGraph) Metrics::Clear();
+			if (!renderingActive || !Settings.ShowFrameGraph) ClearCounters();
 			return;
 		}
 		const float presentationDelta = PresentationDeltaSeconds;
@@ -4655,7 +4652,7 @@ namespace client {
 			if (Settings.ShowFrameGraph)
 				KeepFrameRows(Metrics::Drain());
 			else
-				Metrics::Clear();
+				ClearCounters();
 
 			if (!redraw) {
 				// The last drawing is still on show.
@@ -5794,7 +5791,7 @@ namespace client {
 			ParticleDeltaSeconds = 0.0f;
 			FrameGraph::EndFrame();
 			ENGINE_PROFILE_FRAME();
-			Metrics::Clear();
+			ClearCounters();
 			return;
 		}
 
@@ -5808,7 +5805,7 @@ namespace client {
 			if (renderOnlyPending) failRenderOnly("renderer refused the render-only presentation frame");
 			FrameGraph::EndFrame();
 			ENGINE_PROFILE_FRAME();
-			Metrics::Clear();
+			ClearCounters();
 			return;
 		}
 		{
@@ -5824,7 +5821,7 @@ namespace client {
 					DataFactoryRenderOnly.Consume();
 					FrameGraph::EndFrame();
 					ENGINE_PROFILE_FRAME();
-					Metrics::Clear();
+					ClearCounters();
 					return;
 				}
 			}
@@ -6066,6 +6063,10 @@ namespace client {
 		DirtyInstanceRows += LastFrame.InstanceRowsDirty;
 	}
 
+	void Client::ClearCounters() {
+		if (Settings.BenchmarkReport.empty()) Metrics::Clear();
+	}
+
 	int Client::Run() {
 		if (!Running) {
 			return 1;
@@ -6091,14 +6092,20 @@ namespace client {
 			);
 			return EXIT_PROFILE_ARTIFACT;
 		}
-		engine::core::HeapTotals benchmarkHeap = HeapProfile::Totals();
-		engine::core::BenchmarkReport benchmark(benchmarkHeap);
+		using engine::core::BenchmarkSchedule;
+		using engine::core::BenchmarkState;
+		engine::core::BenchmarkReport benchmark;
+		BenchmarkSchedule schedule(Settings.BenchmarkWarmup);
 		const auto benchmarkRunStarted = std::chrono::steady_clock::now();
-		auto benchmarkStarted = benchmarkRunStarted;
-		bool benchmarkMeasurementStarted = !Settings.BenchmarkWaitForJoin;
-		auto initialGpu = Renderer.MemoryStatistics();
-		double benchmarkSeconds = 0.0;
-		uint64_t benchmarkDrawCalls = 0, benchmarkUploadedBytes = 0, benchmarkSubmittedFrames = 0;
+		bool measuring = false;
+		engine::render::GpuMemoryStatistics initialGpu;
+		const auto linkNow = [this] {
+			return Connection ? Connection->LinkStats() : engine::net::ConnectionStats{};
+		};
+		engine::net::ConnectionStats initialLink;
+		int64_t benchmarkFirstFrame = 0;
+		uint64_t benchmarkDrawCalls = 0, benchmarkTriangles = 0, benchmarkDispatches = 0;
+		if (benchmarking) engine::core::GpuTraffic::SetEnabled(true);
 		// `--profile-snapshot-interval`: the next interval snapshot's number and due time.
 		int intervalSnapshot = 1;
 		double nextIntervalSnapshot = Settings.ProfileSnapshotInterval;
@@ -6118,43 +6125,41 @@ namespace client {
 				FrameGraph::SetFoldingEnabled(true);
 			}
 			Step();
-			if (benchmarking && !benchmarkMeasurementStarted) {
-				// The joining frame contains bootstrap work. Start after it and
-				// include only the subsequent connected frames in the measured run.
-				if (Connection && Connection->Joined() && Connection->Live()) {
-					benchmarkHeap = HeapProfile::Totals();
-					benchmark = engine::core::BenchmarkReport(benchmarkHeap);
-					initialGpu = Renderer.MemoryStatistics();
-					benchmarkStarted = std::chrono::steady_clock::now();
-					benchmarkMeasurementStarted = true;
-				} else {
-					constexpr auto MAXIMUM_BENCHMARK_JOIN_WAIT = std::chrono::seconds(60);
-					if (std::chrono::steady_clock::now() - benchmarkRunStarted >=
-						MAXIMUM_BENCHMARK_JOIN_WAIT) {
-						ENGINE_ERROR("benchmark connected world did not join within 60 seconds");
-						return EXIT_PROFILE_ARTIFACT;
-					}
-				}
-			} else if (benchmarking) {
-				if (Settings.BenchmarkWaitForJoin &&
-					(!Connection || !Connection->Joined() || !Connection->Live())) {
-					ENGINE_ERROR("benchmark connected world disconnected before measurement finished");
+			if (benchmarking) {
+				const bool ready = !Settings.BenchmarkWaitForJoin ||
+								   (Connection && Connection->Joined() && Connection->Live());
+				const auto phase = schedule.Advance(
+					std::chrono::duration<double>(std::chrono::steady_clock::now() - benchmarkRunStarted)
+						.count(),
+					ready
+				);
+				if (phase == BenchmarkSchedule::Phase::Failed) {
+					ENGINE_ERROR(
+						"benchmark connected world did not join within {:.0f} seconds or left again",
+						BenchmarkSchedule::LONGEST_WAIT_SECONDS
+					);
 					return EXIT_PROFILE_ARTIFACT;
 				}
-				benchmarkHeap = HeapProfile::Totals();
-				benchmark.AddFrame(
-					FrameGraph::Spans(),
-					FrameGraph::FrameMilliseconds(),
-					FrameGraph::Dropped(),
-					benchmarkHeap,
-					FrameGraph::OffThreadDropped()
-				);
-				benchmarkDrawCalls += LastFrame.DrawCalls;
-				benchmarkUploadedBytes += LastFrame.UploadedBytes;
-				benchmarkSubmittedFrames += LastFrame.Submitted ? 1 : 0;
-				benchmarkSeconds =
-					std::chrono::duration<double>(std::chrono::steady_clock::now() - benchmarkStarted)
-						.count();
+				// Most turns draw nothing, so a frame is closed by the one that did.
+				if (LastFrame.Submitted) engine::core::GpuTraffic::EndFrame();
+				if (measuring) {
+					benchmark.AddTurn(
+						FrameGraph::Spans(),
+						FrameGraph::FrameMilliseconds(),
+						FrameGraph::Dropped(),
+						FrameGraph::OffThreadDropped()
+					);
+					if (LastFrame.Submitted) benchmark.EndFrame();
+					benchmarkDrawCalls += LastFrame.DrawCalls;
+					benchmarkTriangles += LastFrame.Triangles;
+					benchmarkDispatches += LastFrame.ComputeDispatches;
+				} else if (phase == BenchmarkSchedule::Phase::Measuring) {
+					measuring = true;
+					benchmarkFirstFrame = FramesDrawn;
+					initialGpu = Renderer.MemoryStatistics();
+					initialLink = linkNow();
+					benchmark.Begin(BenchmarkState::Read(true));
+				}
 			}
 			PumpPlayPresentation();
 			if (PresentationLink && !PumpPresentationHost()) break;
@@ -6179,7 +6184,7 @@ namespace client {
 			}
 
 			if (Settings.ProfileSeconds > 0.0 &&
-				(benchmarking ? benchmarkSeconds : Clock.Now()) >= Settings.ProfileSeconds) {
+				(benchmarking ? schedule.Measured() : Clock.Now()) >= Settings.ProfileSeconds) {
 				// **The pass counts are here because nothing else can report
 				// them.** A shadow pass or a surface pass that silently did not
 				// run looks exactly like one that ran and changed nothing, and
@@ -6274,33 +6279,50 @@ namespace client {
 		// shutdown.
 		bool profileArtifactsWritten = true;
 		if (benchmarking) {
+			const double measured = schedule.Measured();
+			const BenchmarkState final = BenchmarkState::Read(false, measured);
 			const auto gpu = Renderer.MemoryStatistics();
-			const double frames = static_cast<double>(benchmark.FrameCount());
-			const std::array<engine::core::BenchmarkMetric, 8> metrics = {
+			const engine::net::ConnectionStats link = linkNow();
+			std::vector<engine::core::BenchmarkMetric> totals{
+				{"gpu_allocated_bytes", static_cast<double>(gpu.AllocatedBytes - initialGpu.AllocatedBytes)},
+				{"gpu_resources_created",
+				 static_cast<double>(
+					 (gpu.BufferAllocations - initialGpu.BufferAllocations) +
+					 (gpu.TransferBufferAllocations - initialGpu.TransferBufferAllocations) +
+					 (gpu.TextureAllocations - initialGpu.TextureAllocations)
+				 )},
+				{"draw_calls", static_cast<double>(benchmarkDrawCalls)},
+				{"triangles", static_cast<double>(benchmarkTriangles)},
+				{"compute_dispatches", static_cast<double>(benchmarkDispatches)},
+			};
+			if (Connection) {
+				const auto since = [&](uint64_t engine::net::ConnectionStats::*total) {
+					return static_cast<double>(link.*total - initialLink.*total);
+				};
+				totals.push_back({"net_sent_bytes", since(&engine::net::ConnectionStats::BytesSent)});
+				totals.push_back({"net_sent_packets", since(&engine::net::ConnectionStats::PacketsSent)});
+				totals.push_back({"net_received_bytes", since(&engine::net::ConnectionStats::BytesReceived)});
+				totals.push_back(
+					{"net_received_packets", since(&engine::net::ConnectionStats::PacketsReceived)}
+				);
+			}
+			const std::array<engine::core::BenchmarkMetric, 5> levels = {
 				{{"gpu_live_bytes", static_cast<double>(gpu.LiveBytes)},
 				 {"gpu_peak_bytes", static_cast<double>(gpu.PeakBytes)},
-				 {"gpu_allocated_bytes", static_cast<double>(gpu.AllocatedBytes - initialGpu.AllocatedBytes)},
-				 {"gpu_resources_created",
-				  static_cast<double>(
-					  (gpu.BufferAllocations - initialGpu.BufferAllocations) +
-					  (gpu.TransferBufferAllocations - initialGpu.TransferBufferAllocations) +
-					  (gpu.TextureAllocations - initialGpu.TextureAllocations)
-				  )},
-				 {"draw_calls_per_frame",
-				  frames > 0.0 ? static_cast<double>(benchmarkDrawCalls) / frames : 0.0},
-				 {"uploaded_bytes", static_cast<double>(benchmarkUploadedBytes)},
-				 {"uploaded_bytes_per_frame",
-				  frames > 0.0 ? static_cast<double>(benchmarkUploadedBytes) / frames : 0.0},
-				 {"submitted_frames", static_cast<double>(benchmarkSubmittedFrames)}}
+				 {"gpu_buffer_bytes", static_cast<double>(gpu.BufferBytes)},
+				 {"gpu_transfer_buffer_bytes", static_cast<double>(gpu.TransferBufferBytes)},
+				 {"gpu_texture_bytes", static_cast<double>(gpu.TextureBytes)}}
 			};
-			if (!benchmark.Write(
-					Settings.BenchmarkReport,
-					benchmarkSeconds,
-					Settings.ProfileSeconds,
-					benchmarkHeap,
-					HeapProfile::IsCompiledIn(),
-					metrics
-				)) {
+			const engine::core::BenchmarkRun run{
+				.Program = "client",
+				.WarmupSeconds = Settings.BenchmarkWarmup,
+				.DurationSeconds = measured,
+				.RequiredSeconds = Settings.ProfileSeconds,
+				.FirstFrame = benchmarkFirstFrame,
+				.Totals = totals,
+				.Levels = levels,
+			};
+			if (!benchmark.Write(Settings.BenchmarkReport, run, final, HeapProfile::IsCompiledIn())) {
 				ENGINE_ERROR(
 					"benchmark run incomplete or could not write {}", Settings.BenchmarkReport.string()
 				);

@@ -193,6 +193,10 @@ namespace client {
 		// directly to act between frames.
 		void Step();
 
+		// Empties the metric counters after a frame. A benchmark run keeps them,
+		// because its report is what they grew by over the whole run.
+		void ClearCounters();
+
 		// How many worlds this client's universe holds, local and replicated.
 		size_t WorldCount() const;
 

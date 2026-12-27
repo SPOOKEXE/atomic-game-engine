@@ -4,6 +4,7 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -181,7 +182,7 @@ namespace engine::render {
 				if (one.Size == 0) continue;
 				const SDL_GPUTransferBufferLocation from{Upload, at};
 				const SDL_GPUBufferRegion into{one.Into, one.Offset, one.Size};
-				SDL_UploadToGPUBuffer(copy, &from, &into, false);
+				gpu::UploadBuffer(copy, &from, &into, false, "cloth.sheets");
 				at += one.Size;
 			}
 			return true;
@@ -496,7 +497,7 @@ namespace engine::render {
 		for (SDL_GPUBuffer *buffer : {Positions, Previous}) {
 			const SDL_GPUBufferRegion from{buffer, 0, bytes};
 			const SDL_GPUTransferBufferLocation into{Download, at};
-			SDL_DownloadFromGPUBuffer(copy, &from, &into);
+			gpu::DownloadBuffer(copy, &from, &into, "cloth.particles");
 			at += bytes;
 		}
 		SDL_EndGPUCopyPass(copy);

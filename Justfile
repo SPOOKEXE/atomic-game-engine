@@ -593,7 +593,7 @@ source-check: (build "sourcecheck")
 
         # The open findings on the rules that gate, which is what the exit
         # status has to agree with.
-        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id|depth-sense|environment-read) - / { total += $3 } END { print total + 0 }')
+        gating=$(printf '%s\n' "$out" | awk '/^(ecs-copy|world-pointer|name-id|unity-name|suite-id|depth-sense|environment-read|gpu-transfer) - / { total += $3 } END { print total + 0 }')
 
         if [ -z "$want" ]; then
             if [ "$code" -ne 0 ] || printf '%s\n' "$out" | grep -q '^  open '; then

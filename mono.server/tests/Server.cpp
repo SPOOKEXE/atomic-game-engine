@@ -175,9 +175,14 @@ TEST_CASE("blocked physics prevents faulted server weather publication", "[serve
 TEST_CASE("server benchmark duration rejects invalid intervals", "[server][benchmark]") {
 	server::Options options;
 	options.BenchmarkReport = "unused-benchmark.json";
-	options.BenchmarkSeconds = GENERATE(
-		0.0, -1.0, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()
-	);
+	const double infinity = std::numeric_limits<double>::infinity();
+	const double nan = std::numeric_limits<double>::quiet_NaN();
+	SECTION("measured time") {
+		options.BenchmarkSeconds = GENERATE_COPY(0.0, -1.0, infinity, nan);
+	}
+	SECTION("warm-up") {
+		options.BenchmarkWarmup = GENERATE_COPY(-1.0, infinity, nan);
+	}
 	server::Server host;
 	CHECK_FALSE(host.Initialise(options));
 }

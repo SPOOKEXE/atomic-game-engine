@@ -868,9 +868,14 @@ namespace server {
 			ENGINE_ERROR("--benchmark-wait-for-client requires --benchmark-report and --listen");
 			return false;
 		}
-		if (!Settings.BenchmarkReport.empty() && (!std::isfinite(Settings.BenchmarkSeconds) ||
-												  Settings.BenchmarkSeconds <= 0.0 || Settings.DataFactory)) {
-			ENGINE_ERROR("benchmark reports require a positive finite duration and a simulation world");
+		if (!Settings.BenchmarkReport.empty() &&
+			(!std::isfinite(Settings.BenchmarkSeconds) || Settings.BenchmarkSeconds <= 0.0 ||
+			 !std::isfinite(Settings.BenchmarkWarmup) || Settings.BenchmarkWarmup < 0.0 ||
+			 Settings.DataFactory)) {
+			ENGINE_ERROR(
+				"benchmark reports require a positive finite duration, a warm-up of zero or more and a "
+				"simulation world"
+			);
 			return false;
 		}
 		if (!Settings.BenchmarkReport.empty() && !engine::core::HeapProfile::IsCompiledIn()) {
@@ -4966,33 +4971,39 @@ namespace server {
 		// card says.
 		StartDiscord();
 
-		std::optional<engine::core::BenchmarkReport> benchmark;
-		auto benchmarkStarted = std::chrono::steady_clock::now();
-		const auto benchmarkWaitStarted = benchmarkStarted;
+		using engine::core::BenchmarkSchedule;
+		using engine::core::BenchmarkState;
+		const bool benchmarking = !Settings.BenchmarkReport.empty();
+		engine::core::BenchmarkReport benchmark;
+		BenchmarkSchedule schedule(Settings.BenchmarkWarmup);
+		const auto benchmarkRunStarted = std::chrono::steady_clock::now();
+		bool measuring = false;
+		// Set when the measured time is over.
+		std::optional<BenchmarkState> measured;
+		std::vector<engine::core::BenchmarkMetric> totals;
 		uint64_t benchmarkInitialOverruns = 0;
-		if (!Settings.BenchmarkReport.empty()) {
+		// What every connection carried so far, added up.
+		const auto carried = [this] {
+			engine::net::ConnectionStats all;
+			if (!Replication) return all;
+			for (const auto &one : Replication->Links()) {
+				all.BytesSent += one.Link.BytesSent;
+				all.PacketsSent += one.Link.PacketsSent;
+				all.BytesReceived += one.Link.BytesReceived;
+				all.PacketsReceived += one.Link.PacketsReceived;
+			}
+			return all;
+		};
+		engine::net::ConnectionStats initialLinks;
+		if (benchmarking) {
 			engine::core::FrameGraph::SetEnabled(true);
-			if (!Settings.BenchmarkWaitForClient) benchmark.emplace(engine::core::HeapProfile::Totals());
+			engine::core::HeapProfile::SetSamplingEnabled(true);
 		}
 
 		while (Running && !StopRequested.load()) {
 			if (Settings.ParentProcess != 0 && engine::parallel::ParentGone()) {
 				ENGINE_INFO("server: the process that started this one has ended; stopping");
 				break;
-			}
-			if (!benchmark && Settings.BenchmarkWaitForClient) {
-				if (Replication && Replication->Carrying() > 0) {
-					benchmark.emplace(engine::core::HeapProfile::Totals());
-					benchmarkStarted = std::chrono::steady_clock::now();
-					benchmarkInitialOverruns = summary.Overruns;
-				} else if (std::chrono::duration<double>(
-							   std::chrono::steady_clock::now() - benchmarkWaitStarted
-						   )
-							   .count() >= 60.0) {
-					ENGINE_ERROR("benchmark: no client admitted within 60 seconds");
-					summary.Failed = true;
-					break;
-				}
 			}
 			const uint64_t tickStarted = engine::core::Clock::Nanoseconds();
 
@@ -5280,20 +5291,34 @@ namespace server {
 
 			const uint64_t tickEnded = engine::core::Clock::Nanoseconds();
 			const auto spent = static_cast<double>(tickEnded - tickStarted) / 1e9;
-			if (benchmark && Settings.BenchmarkWaitForClient &&
-				(!Replication || Replication->Carrying() == 0)) {
-				ENGINE_ERROR("benchmark: client disconnected before measurement finished");
-				summary.Failed = true;
-				break;
-			}
-			if (benchmark) {
-				benchmark->AddFrame(
-					engine::core::FrameGraph::Spans(),
-					spent * 1000.0,
-					engine::core::FrameGraph::Dropped(),
-					engine::core::HeapProfile::Totals(),
-					engine::core::FrameGraph::OffThreadDropped()
+			if (benchmarking && !measured) {
+				const auto phase = schedule.Advance(
+					std::chrono::duration<double>(std::chrono::steady_clock::now() - benchmarkRunStarted)
+						.count(),
+					!Settings.BenchmarkWaitForClient || (Replication && Replication->Carrying() > 0)
 				);
+				if (phase == BenchmarkSchedule::Phase::Failed) {
+					ENGINE_ERROR(
+						"benchmark: no client was admitted within {:.0f} seconds, or it left again",
+						BenchmarkSchedule::LONGEST_WAIT_SECONDS
+					);
+					summary.Failed = true;
+					break;
+				}
+				if (measuring) {
+					benchmark.AddTurn(
+						engine::core::FrameGraph::Spans(),
+						spent * 1000.0,
+						engine::core::FrameGraph::Dropped(),
+						engine::core::FrameGraph::OffThreadDropped()
+					);
+					benchmark.EndFrame();
+				} else if (phase == BenchmarkSchedule::Phase::Measuring) {
+					measuring = true;
+					benchmarkInitialOverruns = summary.Overruns;
+					initialLinks = carried();
+					benchmark.Begin(BenchmarkState::Read(true));
+				}
 			}
 
 			totalTickSeconds += spent;
@@ -5356,9 +5381,35 @@ namespace server {
 			if (Settings.Seconds > 0.0 && elapsed >= Settings.Seconds) {
 				break;
 			}
-			if (benchmark &&
-				std::chrono::duration<double>(std::chrono::steady_clock::now() - benchmarkStarted).count() >=
-					Settings.BenchmarkSeconds) {
+			if (measuring && !measured && schedule.Measured() >= Settings.BenchmarkSeconds) {
+				measured = BenchmarkState::Read(false, schedule.Measured());
+				totals = {
+					{"tick_overruns", static_cast<double>(summary.Overruns - benchmarkInitialOverruns)}
+				};
+				if (Replication) {
+					// A client that left took its totals with it, which fails a run that waited for it.
+					const engine::net::ConnectionStats links = carried();
+					const auto since = [&](uint64_t engine::net::ConnectionStats::*total) {
+						return links.*total < initialLinks.*total
+								   ? 0.0
+								   : static_cast<double>(links.*total - initialLinks.*total);
+					};
+					totals.push_back(
+						{"clients_admitted", static_cast<double>(Replication->Stats().Admitted)}
+					);
+					totals.push_back({"net_sent_bytes", since(&engine::net::ConnectionStats::BytesSent)});
+					totals.push_back({"net_sent_packets", since(&engine::net::ConnectionStats::PacketsSent)});
+					totals.push_back(
+						{"net_received_bytes", since(&engine::net::ConnectionStats::BytesReceived)}
+					);
+					totals.push_back(
+						{"net_received_packets", since(&engine::net::ConnectionStats::PacketsReceived)}
+					);
+				}
+			}
+			// The client may still be measuring this server's world, so it is served until it leaves.
+			if (measured &&
+				(!Settings.BenchmarkWaitForClient || !Replication || Replication->Carrying() == 0)) {
 				break;
 			}
 
@@ -5388,24 +5439,19 @@ namespace server {
 			}
 		}
 
-		if (benchmark) {
-			const engine::core::HeapTotals finalHeap = engine::core::HeapProfile::Totals();
-			const double durationSeconds =
-				std::chrono::duration<double>(std::chrono::steady_clock::now() - benchmarkStarted).count();
-			const std::array<engine::core::BenchmarkMetric, 4> observations{{
-				{"tick_count", static_cast<double>(benchmark->FrameCount())},
-				{"tick_rate_hz", Settings.TickRate},
-				{"tick_overruns", static_cast<double>(summary.Overruns - benchmarkInitialOverruns)},
-				{"clients_admitted", Replication ? static_cast<double>(Replication->Stats().Admitted) : 0.0},
-			}};
-			if (summary.Failed ||
-				!benchmark->Write(
-					Settings.BenchmarkReport,
-					durationSeconds,
-					Settings.BenchmarkSeconds,
-					finalHeap,
-					engine::core::HeapProfile::IsCompiledIn(),
-					std::span(observations).first(Replication ? observations.size() : observations.size() - 1)
+		if (benchmarking) {
+			const std::array<engine::core::BenchmarkMetric, 1> levels{{{"tick_rate_hz", Settings.TickRate}}};
+			const engine::core::BenchmarkRun run{
+				.Program = "server",
+				.WarmupSeconds = Settings.BenchmarkWarmup,
+				.DurationSeconds = schedule.Measured(),
+				.RequiredSeconds = Settings.BenchmarkSeconds,
+				.Totals = totals,
+				.Levels = levels,
+			};
+			if (summary.Failed || !measured ||
+				!benchmark.Write(
+					Settings.BenchmarkReport, run, *measured, engine::core::HeapProfile::IsCompiledIn()
 				)) {
 				ENGINE_ERROR(
 					"benchmark: incomplete measurement or could not write '{}'",
@@ -5413,9 +5459,6 @@ namespace server {
 				);
 				summary.Failed = true;
 			}
-		} else if (!Settings.BenchmarkReport.empty()) {
-			ENGINE_ERROR("benchmark: run ended before a client was admitted");
-			summary.Failed = true;
 		}
 
 		summary.Ticks = ticksSoFar();

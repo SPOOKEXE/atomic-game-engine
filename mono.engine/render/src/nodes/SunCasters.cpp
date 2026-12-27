@@ -5,6 +5,7 @@
 #include "ContentHash.hpp"
 #include "SceneDepth.hpp"
 #include "bodies/BodyField.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -396,7 +397,7 @@ namespace engine::render {
 			if (copy == nullptr) return false;
 			const SDL_GPUTransferBufferLocation from{Transfer, 0};
 			const SDL_GPUBufferRegion to{Buffer, 0, bytes};
-			SDL_UploadToGPUBuffer(copy, &from, &to, true);
+			gpu::UploadBuffer(copy, &from, &to, true, "sun-casters");
 			SDL_EndGPUCopyPass(copy);
 		}
 		for (size_t map = 0; map < MAPS; ++map)

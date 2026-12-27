@@ -302,10 +302,19 @@ namespace client {
 		// @since v0.18
 		std::filesystem::path HeapReport;
 
-		// Writes complete-run benchmark totals before teardown; requires allocator hooks.
+		// Writes what the measured part of the run did, before teardown. It lasts
+		// `ProfileSeconds` and requires allocator hooks.
 		std::filesystem::path BenchmarkReport;
 
-		// Measures a connected run only after the remote world has joined.
+		// Seconds a benchmark run goes on before it is measured.
+		double BenchmarkWarmup = 10.0;
+
+		// Whether a file is asked for that needs the heap sampled from the start.
+		bool SamplesHeap() const {
+			return !HeapReport.empty() || HeapGrowthLimit > 0.0 || !BenchmarkReport.empty();
+		}
+
+		// Warms up and measures a connected run only after the remote world has joined.
 		bool BenchmarkWaitForJoin = false;
 
 		// Fail the run when a tag climbs faster than this, in bytes a second.

@@ -190,11 +190,12 @@ int main(int argc, char **argv) {
 	arguments.Value("enable-profiler", "SECONDS", "Wait for a Tracy profiler before starting");
 	arguments.Value("profile-seconds", "SECONDS", "Run for this long, then exit");
 	arguments.Value(
-		"benchmark-report",
-		"PATH",
-		"Write complete-run benchmark JSON; requires profile-seconds and heap hooks"
+		"benchmark-report", "PATH", "Write what profile-seconds of running did as JSON; requires heap hooks"
 	);
-	arguments.Flag("benchmark-wait-for-join", "Start benchmark measurement after the connected world joins");
+	arguments.Value(
+		"benchmark-warmup", "SECONDS", "Run this long before benchmark measurement starts (default 10)"
+	);
+	arguments.Flag("benchmark-wait-for-join", "Start the benchmark warm-up after the connected world joins");
 	arguments.Value("profile-snapshot", "PATH", "Write a frame-graph snapshot when the run ends");
 	arguments.Value(
 		"profile-snapshot-interval",
@@ -451,10 +452,14 @@ int main(int argc, char **argv) {
 	options.ProfileSeconds = arguments.GetNumber("profile-seconds", 0.0);
 	if (auto report = arguments.Get("benchmark-report")) {
 		options.BenchmarkReport = std::filesystem::path(*report);
+		options.BenchmarkWarmup = arguments.GetNumber("benchmark-warmup", options.BenchmarkWarmup);
 		if (options.BenchmarkReport.empty() || !std::isfinite(options.ProfileSeconds) ||
-			options.ProfileSeconds <= 0.0) {
+			options.ProfileSeconds <= 0.0 || !std::isfinite(options.BenchmarkWarmup) ||
+			options.BenchmarkWarmup < 0.0) {
 			std::fprintf(
-				stderr, "--benchmark-report requires a path and finite positive --profile-seconds\n"
+				stderr,
+				"--benchmark-report requires a path, finite positive --profile-seconds and a "
+				"--benchmark-warmup of zero or more\n"
 			);
 			return 2;
 		}

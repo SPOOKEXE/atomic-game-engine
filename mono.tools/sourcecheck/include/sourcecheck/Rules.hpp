@@ -270,8 +270,23 @@ namespace sourcecheck {
 	// @return Findings, waived or open.
 	std::vector<Finding> CheckEnvironmentRead(const Tree &tree);
 
+	// Bytes between memory and the device go through one counted call.
+	//
+	// F7, the frame profiler's GPU tab and `just bench` list what crossed the bus
+	// by label. A copy that calls SDL itself is missing from all of them, and a
+	// readback that stalls every frame then looks free.
+	//
+	// **Catches** the four SDL copy calls anywhere but in the header that counts
+	// them. Tests, benchmarks and `mono.tools` are left alone.
+	//
+	// **Does not catch** a raw wait for a fence, or a copy recorded through Vulkan.
+	//
+	// @param tree The scanned tree.
+	// @return Findings, waived or open.
+	std::vector<Finding> CheckGpuTransfer(const Tree &tree);
+
 	// Every rule: §11's four in the order `docs/CODE_ARCH.md` lists them, then
-	// `unity-name`, `suite-id`, `depth-sense` and `environment-read`.
+	// `unity-name`, `suite-id`, `depth-sense`, `environment-read` and `gpu-transfer`.
 	//
 	// @param tree The scanned tree.
 	// @return The findings and what the scan had to work with.
@@ -285,9 +300,9 @@ namespace sourcecheck {
 	// @return `true` when an open finding is fatal.
 	bool Gating(std::string_view rule);
 
-	// The rule names, in §11's order, then `unity-name`, `suite-id`, `depth-sense` and
-	// `environment-read`.
+	// The rule names, in §11's order, then `unity-name`, `suite-id`, `depth-sense`,
+	// `environment-read` and `gpu-transfer`.
 	//
-	// @return Eight names.
+	// @return Nine names.
 	std::vector<std::string> RuleNames();
 }

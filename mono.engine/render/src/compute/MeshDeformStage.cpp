@@ -9,6 +9,7 @@
 #include "compute/ClothStage.hpp"
 #include "compute/ComputeGraph.hpp"
 #include "compute/ScriptComputeBridge.hpp"
+#include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/InstancePacking.hpp"
@@ -476,7 +477,7 @@ namespace engine::render {
 				const SDL_GPUBufferRegion destination{
 					staged.Buffer, staged.Offset, static_cast<uint32_t>(staged.Bytes.size())
 				};
-				SDL_UploadToGPUBuffer(copy, &source, &destination, false);
+				gpu::UploadBuffer(copy, &source, &destination, false, "mesh-deform.input");
 				at += staged.Bytes.size();
 			}
 			SDL_EndGPUCopyPass(copy);
@@ -1875,11 +1876,11 @@ namespace engine::render {
 					// Three rows a vertex of positions, or three rows a contactor of reports.
 					const SDL_GPUBufferRegion source{slice.From, 0, slice.Count * 48u};
 					const SDL_GPUTransferBufferLocation destination{pending.Transfer, slice.Offset};
-					SDL_DownloadFromGPUBuffer(copy, &source, &destination);
+					gpu::DownloadBuffer(copy, &source, &destination, "mesh-deform.vertices");
 					if (slice.Attributes == nullptr) continue;
 					const SDL_GPUBufferRegion channels{slice.Attributes, 0, slice.Count * 64u};
 					const SDL_GPUTransferBufferLocation into{pending.Transfer, slice.AttributesOffset};
-					SDL_DownloadFromGPUBuffer(copy, &channels, &into);
+					gpu::DownloadBuffer(copy, &channels, &into, "mesh-deform.attributes");
 				}
 				SDL_EndGPUCopyPass(copy);
 				pending.Slices = std::move(slices);

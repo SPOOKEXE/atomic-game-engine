@@ -432,7 +432,8 @@ TEST_CASE("Only the reporting rule declines to gate", "[sourcecheck]") {
 	CHECK(sourcecheck::Gating("unity-name"));
 	CHECK(sourcecheck::Gating("depth-sense"));
 	CHECK(sourcecheck::Gating("environment-read"));
-	CHECK(sourcecheck::RuleNames().size() == 8);
+	CHECK(sourcecheck::Gating("gpu-transfer"));
+	CHECK(sourcecheck::RuleNames().size() == 9);
 }
 
 TEST_CASE("A tests directory is read for includes and never reported against", "[sourcecheck]") {
@@ -683,5 +684,33 @@ TEST_CASE("a setting is declared and not read with getenv", "[tools][sourcecheck
 			  .empty());
 	CHECK(
 		open("mod/src/A.cpp", "// arch-waiver environment-read:\nauto a = getenv(\"HOME\");\n") == Lines{2}
+	);
+}
+
+TEST_CASE("bytes reach the device through the counted calls", "[tools][sourcecheck]") {
+	const auto found = [](std::string_view path, std::string_view text) {
+		Builder builder;
+		builder.Add(path, text);
+		builder.Result.Files.back().Test = path.find("/tests/") != std::string_view::npos;
+		size_t open = 0;
+		for (const Finding &finding : sourcecheck::CheckGpuTransfer(builder.Result)) {
+			CHECK(finding.Rule == "gpu-transfer");
+			open += finding.Status == State::Open;
+		}
+		return open;
+	};
+	const std::string copies = "void A() { SDL_UploadToGPUBuffer(c, &f, &t, false); }\n"
+							   "void B() { SDL_DownloadFromGPUTexture (c, &f, &t); }\n"
+							   "// SDL_UploadToGPUTexture(c)\n"
+							   "void C() { SDL_CopyGPUBufferToBuffer(c, &f, &t, 4, false); }\n";
+	CHECK(found("mod/src/A.cpp", copies) == 2);
+	CHECK(found("mono.engine/render/src/diagnostics/GpuTransfers.hpp", copies) == 0);
+	CHECK(found("mod/benchmarks/A.cpp", copies) == 0);
+	CHECK(found("mod/tests/A.cpp", copies) == 0);
+	CHECK(
+		found(
+			"mod/src/A.cpp",
+			"// arch-waiver gpu-transfer: before the table is made\nvoid A() { SDL_UploadToGPUBuffer(c); }\n"
+		) == 0
 	);
 }

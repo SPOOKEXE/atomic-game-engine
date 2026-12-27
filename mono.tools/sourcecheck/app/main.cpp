@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
 		"rule",
 		"NAME",
 		"One of ecs-copy, world-pointer, name-id, public-header, unity-name, suite-id, depth-sense, "
-		"environment-read. May be repeated"
+		"environment-read, gpu-transfer. May be repeated"
 	);
 	arguments.Flag("verbose", "List waived findings as well as open ones");
 
