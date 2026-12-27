@@ -46,7 +46,7 @@ Being in this folder says nothing about who may use a library. Both rules are in
 
 ## Adding one
 
-1. Check that the licence is compatible with MPL-2.0.
+1. Check that the licence is compatible with the Atomic Game Engine License, Version 1.0.
 2. `git submodule add --depth 1 -b <stable branch> <url> mono.vendor/<name>`. Pin a release branch.
 3. Configure it in `mono.build/MonoVendor.cmake`, with `EXCLUDE_FROM_ALL` if it has install rules.
 4. Add it to `docs/THIRD_PARTY_NOTICES.md` and its notice to `mono.vendor/THIRD_PARTY_NOTICES.md`.

@@ -3,7 +3,7 @@
 Third-party software distributed with, or linked into, binaries built from this
 repository. One entry per submodule in `mono.vendor/`.
 
-The engine itself is licensed under the Mozilla Public License 2.0 (`LICENSE`).
+The engine itself is licensed under the Atomic Game Engine License, Version 1.0 (`LICENSE`).
 Nothing below changes that; each entry is a separate work under its own terms,
 and those terms are reproduced here because every licence in this file requires
 its notice to travel with the binary.

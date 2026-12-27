@@ -5,10 +5,11 @@ of code the engine uses, with its licence, pinned version, and whether it
 reaches a shipped binary. `scripts/package-release.sh` copies this file into
 every release archive.
 
-The engine is MPL-2.0. Every entry below is under its own licence, and all of
-them are permissive and compatible with MPL-2.0. **Nothing here is copyleft
-beyond MPL-2.0's own file-level scope**, and that is a condition of adding a
-dependency (`mono.vendor/AGENTS.md`). The full licence texts ship with each
+The engine is licensed under the Atomic Game Engine License, Version 1.0
+(see `LICENSE`). Every entry below is under its own licence, and all of
+them are permissive and compatible with that license. **Nothing here is
+copyleft beyond the engine license's own scope**, and that is a condition
+of adding a dependency (`mono.vendor/AGENTS.md`). The full licence texts ship with each
 submodule; `mono.vendor/THIRD_PARTY_NOTICES.md` reproduces the notices.
 
 Versions are the pinned submodule commit as `git describe --tags` reports it,
@@ -271,7 +272,7 @@ here.
 
 ## If you add one
 
-1. Check the licence is compatible with MPL-2.0 **before** anything else.
+1. Check the licence is compatible with the Atomic Game Engine License, Version 1.0 **before** anything else.
 2. Add it as a submodule under `mono.vendor/`, pinned to a release branch or
    tag.
 3. Add a row here with its version, its use and whether it reaches a shipped

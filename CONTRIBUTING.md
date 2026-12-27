@@ -67,4 +67,4 @@ follow [SECURITY.md](SECURITY.md) and do not open a public issue.
 
 ## Licence
 
-Contributions are licensed under MPL-2.0.
+Contributions are licensed under the Atomic Game Engine License, Version 1.0 (see `LICENSE`).
