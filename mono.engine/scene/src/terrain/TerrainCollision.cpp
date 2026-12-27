@@ -23,6 +23,29 @@
 #include <utility>
 
 namespace engine::scene::detail {
+	// Heights of the squares last built, kept because an edit does not change them
+	// and they are most of what building one again costs.
+	struct TerrainHeights {
+		static constexpr size_t KEPT = 64;
+		uint64_t Recipe = 0;
+		// The last used is last.
+		std::vector<std::shared_ptr<const TerrainColumn>> Columns;
+
+		std::shared_ptr<const TerrainColumn> Take(const GroundSquare &square) {
+			const auto at = std::ranges::find_if(Columns, [&](const auto &column) {
+				return column->X == square.X && column->Z == square.Z;
+			});
+			if (at == Columns.end()) return nullptr;
+			auto found = *at;
+			Columns.erase(at);
+			return found;
+		}
+		void Keep(std::shared_ptr<const TerrainColumn> column) {
+			if (Columns.size() >= KEPT) Columns.erase(Columns.begin());
+			Columns.push_back(std::move(column));
+		}
+	};
+
 	namespace {
 		const TerrainEditedColumn *
 		EditedAt(const std::vector<TerrainEditedColumn> &columns, const GroundSquare &square) {
@@ -33,33 +56,6 @@ namespace engine::scene::detail {
 			);
 			return at != columns.end() && at->X == square.X && at->Z == square.Z ? &*at : nullptr;
 		}
-
-		// Heights of the squares last built, kept because an edit does not change them
-		// and they are most of what building one again costs.
-		struct TerrainHeights {
-			static constexpr size_t KEPT = 64;
-			uint64_t Recipe = 0;
-			// The last used is last.
-			std::vector<std::shared_ptr<const TerrainColumn>> Columns;
-
-			std::shared_ptr<const TerrainColumn> Take(const GroundSquare &square) {
-				const auto at = std::ranges::find_if(Columns, [&](const auto &column) {
-					return column->X == square.X && column->Z == square.Z;
-				});
-				if (at == Columns.end()) return nullptr;
-				auto found = *at;
-				Columns.erase(at);
-				return found;
-			}
-			void Keep(std::shared_ptr<const TerrainColumn> column) {
-				if (Columns.size() >= KEPT) Columns.erase(Columns.begin());
-				Columns.push_back(std::move(column));
-			}
-		};
-		// The world's own, and empty in one that was just loaded.
-		struct TerrainHeightsHeld {
-			std::shared_ptr<TerrainHeights> Heights;
-		};
 
 		// The ground of one square as one mesh round its middle.
 		struct GroundPiece {
@@ -301,9 +297,14 @@ namespace engine::scene::detail {
 		const TerrainSnapshot ground =
 			TerrainSnapshotOf(store, store.AdoptOnly() ? TerrainWait::Never : TerrainWait::Start);
 		const auto columns = TerrainEditedColumnsOf(store);
-		if (const auto *held = store.Resource<TerrainHeightsHeld>(); held == nullptr || !held->Heights)
-			store.SetResource(TerrainHeightsHeld{std::make_shared<TerrainHeights>()});
-		TerrainHeights &heights = *store.Resource<TerrainHeightsHeld>()->Heights;
+		if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
+		// Its own hold, because a chunk may add a resource and move the one it is in.
+		std::shared_ptr<TerrainHeights> kept = store.Resource<TerrainHeightsHeld>()->Heights;
+		if (kept == nullptr) {
+			kept = std::make_shared<TerrainHeights>();
+			store.ResourceMutable<TerrainHeightsHeld>()->Heights = kept;
+		}
+		TerrainHeights &heights = *kept;
 		if (std::exchange(heights.Recipe, ground.Recipe) != ground.Recipe) heights.Columns.clear();
 		std::vector<GroundPiece> pieces;
 		SolidChunks solid(store);
@@ -311,6 +312,8 @@ namespace engine::scene::detail {
 			.Extent = double(ground.VoxelSize) * TERRAIN_CHUNK_CELLS,
 			.Reach = TerrainSettings(store).ViewDistance,
 			.Most = MAXIMUM_SMOOTH_SQUARES,
+			.Recipe = TerrainMix(ground.Recipe, ground.Height != nullptr ? 1 : 0),
+			.Source = columns,
 			.Signature =
 				[&](const GroundSquare &square) {
 					const TerrainEditedColumn *const edited = EditedAt(*columns, square);

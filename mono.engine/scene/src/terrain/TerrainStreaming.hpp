@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::ecs {
@@ -29,6 +30,28 @@ namespace engine::scene::detail {
 		auto operator<=>(const GroundSquare &) const = default;
 	};
 
+	// Ground a call of `StreamGround` found nothing to do for, and how far the viewers
+	// may go before there could be something. Hundreds of chunks that stand there cost
+	// a tick the compare.
+	struct GroundSettled {
+		// What the answer hung on besides the viewers. Zero is not settled.
+		//@{
+		uint64_t Terrain = 0;
+		uint64_t Chunks = 0;
+		uint64_t Parents = 0;
+		//@}
+		double Extent = 0.0;
+		double Reach = 0.0;
+		uint64_t Recipe = 0;
+		std::shared_ptr<const void> Source;
+		// Metres from the world's zero.
+		std::vector<std::pair<double, double>> Viewers;
+		// Metres one of them may go.
+		double Slack = 0.0;
+		// How many chunks stand.
+		size_t Standing = 0;
+	};
+
 	// How ground is cut into squares and which of them are wanted.
 	struct GroundSquares {
 		// Metres.
@@ -38,6 +61,12 @@ namespace engine::scene::detail {
 		//@}
 		// The most of them there are at once, those nearest a viewer.
 		size_t Most = MAX_TERRAIN_CHUNKS;
+		// Everything `Signature` reads: a number, and an object that is replaced when it
+		// changes.
+		//@{
+		uint64_t Recipe = 0;
+		std::shared_ptr<const void> Source{};
+		//@}
 		// What the chunk of a square must have been built from. Zero wants none.
 		std::function<uint64_t(const GroundSquare &)> Signature;
 		// Makes a chunk. False when the store refused it.
@@ -104,7 +133,17 @@ namespace engine::scene::detail {
 	// Of the ground as it is now, in order of X, then Z.
 	std::shared_ptr<const std::vector<TerrainEditedColumn>> TerrainEditedColumnsOf(ecs::Store &store);
 
-	// Registers the kept heights of the squares `StreamSmoothTerrain` built last.
+	// Heights of the squares `StreamSmoothTerrain` built last.
+	struct TerrainHeights;
+
+	// What a world keeps between two calls: its own, and empty in one that was just
+	// loaded.
+	struct TerrainHeightsHeld {
+		std::shared_ptr<TerrainHeights> Heights;
+		GroundSettled Settled;
+	};
+
+	// Registers `TerrainHeightsHeld`.
 	void RegisterTerrainHeights();
 
 	// `StreamTerrain` for smooth ground: its full detail round each viewer, as

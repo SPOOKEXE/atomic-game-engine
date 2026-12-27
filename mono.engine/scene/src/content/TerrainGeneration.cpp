@@ -5,6 +5,8 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Noise.hpp>
 #include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Scheduler.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <map>
 #include <mutex>
 #include <set>
@@ -149,6 +152,63 @@ namespace engine::scene {
 			});
 			if (wanted.size() > most) wanted.resize(most);
 			return wanted;
+		}
+
+		// How far every viewer may go before a square comes within the reach of one or
+		// leaves what is kept of `standing`.
+		//
+		// @param most How many there may be at once. With that many none comes.
+		double SlackOf(
+			const std::vector<std::pair<double, double>> &viewers,
+			const std::vector<ChunkKey> &standing,
+			double extent,
+			double reach,
+			double keep,
+			size_t most
+		) {
+			double slack = extent;
+			for (const ChunkKey &key : standing) {
+				double least = -1.0;
+				for (const auto &[x, z] : viewers)
+					least = std::max(least, keep - std::sqrt(DistanceSquared(x, z, key, extent)));
+				slack = std::min(slack, least);
+			}
+			if (standing.size() >= most) return slack;
+			// Past the enumerated square a viewer sees no further by standing nearer.
+			if (reach / extent > static_cast<double>(MAXIMUM_CHUNK_RADIUS)) return 0.0;
+			// One ring more than `WantedChunks` looks at: what is past it is further away
+			// than a square is wide.
+			const auto radius = static_cast<int64_t>(std::ceil(reach / extent)) + 1;
+			for (const auto &[x, z] : viewers) {
+				if (!std::isfinite(x) || !std::isfinite(z)) return 0.0;
+				const double cornerX = x - std::floor(x / extent) * extent;
+				const double cornerZ = z - std::floor(z / extent) * extent;
+				for (int64_t offsetZ = -radius; offsetZ <= radius; ++offsetZ)
+					for (int64_t offsetX = -radius; offsetX <= radius; ++offsetX) {
+						const ChunkKey key{static_cast<int32_t>(offsetX), static_cast<int32_t>(offsetZ)};
+						const double past = std::sqrt(DistanceSquared(cornerX, cornerZ, key, extent)) - reach;
+						if (past > 0.0) slack = std::min(slack, past);
+					}
+			}
+			return slack;
+		}
+
+		// Whether `settled` still holds for what a call is asked now.
+		bool Holds(const detail::GroundSettled &settled, const detail::GroundSettled &now) {
+			if (settled.Terrain == 0 || settled.Terrain != now.Terrain || settled.Chunks != now.Chunks ||
+				settled.Parents != now.Parents || settled.Extent != now.Extent ||
+				settled.Reach != now.Reach || settled.Recipe != now.Recipe || settled.Source != now.Source ||
+				settled.Viewers.size() != now.Viewers.size())
+				return false;
+			// Far more than the distances above are rounded by.
+			constexpr double ROUNDING = 1e-3;
+			for (size_t at = 0; at < now.Viewers.size(); ++at) {
+				const auto &was = settled.Viewers[at], &is = now.Viewers[at];
+				if (was != is &&
+					!(std::hypot(is.first - was.first, is.second - was.second) + ROUNDING < settled.Slack))
+					return false;
+			}
+			return true;
 		}
 
 		ecs::ClassId ChunkClass() {
@@ -344,12 +404,37 @@ namespace engine::scene {
 	) {
 		std::vector<std::pair<double, double>> viewers;
 		std::vector<Wanted> wanted;
-		double keepSquared = 0.0;
+		const double keep = squares.Reach + squares.Extent * 0.5;
+		const double keepSquared = keep * keep;
 		if (terrain != ecs::NULL_ENTITY) {
 			viewers = Viewers(store);
+		}
+		// Without a request to observe, which would move every row under whoever holds one.
+		const ecs::ComponentId rows = ecs::Components::Of<TerrainChunk>();
+		const auto standsOn = [&] {
+			const uint64_t parents = store.ComponentChangeVersion<ecs::Hierarchy>();
+			return GroundSettled{
+				.Terrain = terrain.Id,
+				.Chunks = store.ComponentMutationVersion(rows),
+				.Parents = parents != 0 ? parents : store.LayoutRevision(),
+				.Extent = squares.Extent,
+				.Reach = squares.Reach,
+				.Recipe = squares.Recipe,
+				.Source = squares.Source,
+				.Viewers = viewers,
+			};
+		};
+		if (terrain != ecs::NULL_ENTITY) {
+			if (const auto *held = store.Resource<TerrainHeightsHeld>();
+				held != nullptr && Holds(held->Settled, standsOn())) {
+				core::FrameGraph::Count(
+					"terrain chunks",
+					core::ProfileCategory::Terrain,
+					static_cast<double>(held->Settled.Standing)
+				);
+				return 0;
+			}
 			wanted = WantedChunks(viewers, squares.Extent, squares.Reach, squares.Most);
-			const double keep = squares.Reach + squares.Extent * 0.5;
-			keepSquared = keep * keep;
 		}
 
 		// Present chunks: kept while they are near a viewer, else gone. An old one is
@@ -435,6 +520,29 @@ namespace engine::scene {
 		core::FrameGraph::Count(
 			"terrain chunks built", core::ProfileCategory::Terrain, static_cast<double>(built)
 		);
+		// An old chunk waits for nothing while its square is out of reach. One beside its
+		// new chunk waits for that to be solid.
+		size_t old = 0, waiting = 0;
+		for (const auto &[key, row] : present) {
+			if (row.Old == ecs::NULL_ENTITY) continue;
+			(row.Chunk == ecs::NULL_ENTITY ? old : waiting)++;
+		}
+		if (changed + built + missing.size() + doomed.size() + waiting == 0 &&
+			!store.ComponentMutationEscaped(rows)) {
+			std::vector<ChunkKey> standing;
+			for (const auto &[key, row] : present)
+				standing.push_back(key);
+			GroundSettled settled = standsOn();
+			// Squares that want no chunk, or a newer one, are among the nearest ones too,
+			// and which those are changes with every step.
+			const size_t most = old != 0 ? SIZE_MAX : squares.Most;
+			settled.Slack = wanted.size() >= squares.Most && standing.size() < most
+								? 0.0
+								: SlackOf(viewers, standing, squares.Extent, squares.Reach, keep, most);
+			settled.Standing = present.size();
+			if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
+			store.ResourceMutable<TerrainHeightsHeld>()->Settled = std::move(settled);
+		}
 		return changed + built;
 	}
 
@@ -451,6 +559,7 @@ namespace engine::scene {
 		const detail::GroundSquares squares{
 			.Extent = recipe.ChunkExtent,
 			.Reach = recipe.ViewDistance,
+			.Recipe = signature,
 			.Signature = [&](const ChunkKey &) { return signature; },
 			.Build =
 				[&](const ChunkKey &key, uint64_t made) {
