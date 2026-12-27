@@ -296,6 +296,9 @@ namespace engine::scene {
 		const core::Vector3 halfExtent = desc.Size * 0.5f;
 
 		store.Set(part, Transform{desc.Frame});
+		// Until the next tick begins this is where the part was. Left at the class's
+		// identity, a frame drawn first shows it on its way from the world's origin.
+		if (auto *previous = store.GetMutable<PreviousTransform>(part)) previous->Frame = desc.Frame;
 		store.Set(part, Bounds{halfExtent});
 		store.Set(part, Surface{desc.Material});
 

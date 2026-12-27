@@ -119,6 +119,10 @@ TEST_CASE("MakePart writes its description into the five components", "[scene][p
 	CHECK(store.Has<Surface>(part));
 
 	CHECK(store.Get<Transform>(part)->Frame.Position == Vector3(1.0f, 2.0f, 3.0f));
+	// A frame drawn before the first tick stands it here and not on its way from
+	// the origin.
+	REQUIRE(store.Get<engine::scene::PreviousTransform>(part) != nullptr);
+	CHECK(store.Get<engine::scene::PreviousTransform>(part)->Frame.Position == Vector3(1.0f, 2.0f, 3.0f));
 	CHECK(store.Get<Surface>(part)->Material == desc.Material);
 	CHECK(store.Get<Visual>(part)->Mesh == desc.Mesh);
 
