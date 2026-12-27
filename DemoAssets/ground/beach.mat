@@ -1,0 +1,8 @@
+# Cold beach sand with gravel, 9 m a tile.
+colour = beach.imagegraph#colour
+normal = beach.imagegraph#normal
+packed_pbr = beach.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

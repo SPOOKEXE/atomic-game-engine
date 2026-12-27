@@ -1,0 +1,8 @@
+# A mountain side with moss on its ledges, 30 m a tile.
+colour = crag.imagegraph#colour
+normal = crag.imagegraph#normal
+packed_pbr = crag.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

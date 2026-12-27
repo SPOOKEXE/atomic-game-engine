@@ -1,0 +1,8 @@
+# Bedded limestone, 12 m a tile.
+colour = cliff.imagegraph#colour
+normal = cliff.imagegraph#normal
+packed_pbr = cliff.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

@@ -55,12 +55,14 @@ wind.SoundId = "demoassets/ice/wind.wav"
 | `ice/throne.glb` | `demoassets/ice/throne.amesh` |
 | `ice/tex-ice.png` | `demoassets/ice/tex-ice.atex` |
 | `ice/tex-ice.mat` | `demoassets/ice/tex-ice.amat` |
+| `ground/stones.imagegraph` | `demoassets/ground/stones.colour.atex` and one for each other output |
 | `ice/wind.wav`, `ice/film.mpg` | the same name |
 
 Models keep the size they were made at. A model with pictures inside gives those
 and its materials too, as [ASSET_PIPELINE.md](ASSET_PIPELINE.md) lists.
 
-A map in a `.mat` is a picture near it, such as `tex-ice.png`. It can also be a texture
+A map in a `.mat` is a picture near it, such as `tex-ice.png`, or an output of an image graph,
+such as `stones.imagegraph#colour`. It can also be a texture
 of the content store, by its whole name there with folder and `.atex`:
 `colour = materials/polyhaven/leafy_grass_Color.atex`. The build cannot check such a
 name, and without the store the map draws as if absent.
@@ -117,6 +119,9 @@ pack, or its assets must go into a store under another name.
   it came from in the pack's own notes.
 - Keep it small. Git keeps every version of every file, and a release carries the
   whole folder. A 2048 pixel picture is 22 MB once baked, a 1024 pixel one 5.6 MB.
+- An image graph is some 20 KB in git, whatever the size it bakes to, but the build has to paint it.
+  It takes about 2 seconds of one core for a 1024 pixel material of a hundred nodes, once for each
+  change of the graph or of `assetc`.
 - Only the plain copy of each picture is baked. There are no `@mobile` or
   `@desktop` copies and no levels of detail, which would triple the folder. A
   client makes the levels itself.

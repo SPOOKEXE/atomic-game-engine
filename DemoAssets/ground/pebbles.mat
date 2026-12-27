@@ -1,0 +1,8 @@
+# Shingle, 2.2 m a tile.
+colour = pebbles.imagegraph#colour
+normal = pebbles.imagegraph#normal
+packed_pbr = pebbles.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

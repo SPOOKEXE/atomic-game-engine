@@ -1,0 +1,8 @@
+# Dry sand close up, 2.6 m a tile.
+colour = sand.imagegraph#colour
+normal = sand.imagegraph#normal
+packed_pbr = sand.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none
