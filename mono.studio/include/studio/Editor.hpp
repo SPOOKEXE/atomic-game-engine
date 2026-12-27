@@ -4127,9 +4127,15 @@ namespace studio {
 		// Play with Viewport 2 focused runs the scene Viewport 2 is showing and
 		// nothing else. Passing `Edit` stops that world and restores it.
 		//
+		// A demo of several worlds is the exception: its doorways lead to the
+		// others, so they start with it as servers and stop with it.
+		//
 		// @param world The scene to change.
 		// @param mode What it should be doing.
 		void SetRunMode(WorldId world, RunMode mode);
+
+		// Starts, as servers, the other worlds of the demo `world` belongs to.
+		void RunDemoPartners(WorldId world);
 
 		// Takes the snapshot Stop restores, and starts this world's runtime.
 		//
@@ -4764,6 +4770,10 @@ namespace studio {
 		struct WorldRun {
 			// Which scene this is the run of.
 			WorldId World;
+
+			// The scene whose Play started this one too, or none for a run somebody
+			// asked for. Stop on that scene stops this run with it.
+			WorldId With;
 
 			// Server-only or server-and-client. Never `Edit` - see above.
 			RunMode Mode = RunMode::Server;

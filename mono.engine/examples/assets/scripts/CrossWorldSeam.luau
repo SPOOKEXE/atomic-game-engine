@@ -1,7 +1,8 @@
 --!strict
 -- Two coloured worlds share one two-way wormhole doorway, with a mirror beside it.
 --
--- Run `client --worlds 2 --view-spacing 0 --script CrossWorldSeam.luau`.
+-- Run `client --worlds 2 --view-spacing 0 --script CrossWorldSeam.luau`, or add it from
+-- Studio's Demos menu, which makes both worlds as `seam.one` and `seam.two`.
 -- Both worlds share one coordinate frame; view spacing would separate their
 -- geometry and move each stand-in away from the other world's real mouth.
 --
@@ -14,10 +15,10 @@
 
 local workspace = game:GetService("Workspace")
 
-local FIRST = "client.world"
-local SECOND = "client.world.1"
-
 local THIS_WORLD = game.JobId
+local IN_CLIENT = string.sub(THIS_WORLD, 1, #"client.world") == "client.world"
+local FIRST = if IN_CLIENT then "client.world" else "seam.one"
+local SECOND = if IN_CLIENT then "client.world.1" else "seam.two"
 local IS_SECOND = THIS_WORLD == SECOND
 
 local DESTINATION = if IS_SECOND then FIRST else SECOND

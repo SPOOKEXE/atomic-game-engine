@@ -1191,7 +1191,8 @@ namespace studio {
 			DecoupledDisplay = Renderer.SetDecoupledDisplay(true);
 		if (Settings.StartIn != RunMode::Edit) {
 			for (const WorldId id : Universe->Worlds()) {
-				if (!Universe->IsRemote(id)) {
+				// One that is running already came with the demo it is a part of.
+				if (!Universe->IsRemote(id) && !IsRunning(id)) {
 					SetRunMode(id, Settings.StartIn);
 				}
 			}
@@ -2279,11 +2280,6 @@ namespace studio {
 			stem.erase(dot);
 		}
 
-		// **Suffixed rather than refused when the name is taken.** Somebody
-		// asking for a second copy of a scene is asking for a second world, and
-		// `Universe::Create` answers `NameTaken` rather than picking for them -
-		// which as an error message reads as the menu being broken. This is the
-		// rule `ImportUniverseFile` already applies to an imported world.
 		const auto taken = [this](const std::string &candidate) {
 			const Name wanted(candidate);
 			for (const WorldId id : Universe->Worlds()) {
@@ -2294,37 +2290,58 @@ namespace studio {
 			return false;
 		};
 
-		std::string name = stem;
-		for (int suffix = 2; suffix < 1000 && taken(name); suffix++) {
-			name = stem + " " + std::to_string(suffix);
-		}
-
-		const WorldId created = AddWorld(Name(name));
-		if (!created.IsValid()) {
+		// **Suffixed rather than refused when the name is taken.** Somebody
+		// asking for a second copy of a scene is asking for a second world, and
+		// `Universe::Create` answers `NameTaken` rather than picking for them -
+		// which as an error message reads as the menu being broken. This is the
+		// rule `ImportUniverseFile` already applies to an imported world.
+		//
+		// A demo of several worlds is refused instead: its script finds its place
+		// and the way to the next world by these names, so a suffix breaks both.
+		std::vector<std::string> names = demo.Worlds;
+		if (const auto held = std::find_if(names.begin(), names.end(), taken); held != names.end()) {
+			Say(std::string(file) + " needs the name '" + *held + "', and a world has it");
 			return false;
 		}
+		if (names.empty()) {
+			std::string name = stem;
+			for (int suffix = 2; suffix < 1000 && taken(name); suffix++) {
+				name = stem + " " + std::to_string(suffix);
+			}
+			names.push_back(std::move(name));
+		}
 
-		// **A script in the tree rather than a scene built here**, for the whole
-		// of `InstallExampleScript`'s reason: the world is empty until Play runs
-		// the script, and Stop takes its work away again. That matters more for
-		// these than for the template's, because the scenes a person reaches for
-		// through this menu are the ones that build a hundred thousand parts -
-		// running one at edit time would put all of them in the save file.
-		Universe->Enter(created, [this, file, &stem](Store &store) {
-			InstallExampleScript(store, file, stem + "Scene");
-		});
+		WorldId first;
+		for (const std::string &name : names) {
+			const WorldId created = AddWorld(Name(name));
+			if (!created.IsValid()) {
+				return false;
+			}
+			if (!first.IsValid()) {
+				first = created;
+			}
 
-		Active = created;
-		SelectionWorld = created;
+			// **A script in the tree rather than a scene built here**, for the whole
+			// of `InstallExampleScript`'s reason: the world is empty until Play runs
+			// the script, and Stop takes its work away again. That matters more for
+			// these than for the template's, because the scenes a person reaches for
+			// through this menu are the ones that build a hundred thousand parts -
+			// running one at edit time would put all of them in the save file.
+			Universe->Enter(created, [this, file, &stem](Store &store) {
+				InstallExampleScript(store, file, stem + "Scene");
+			});
+
+			// **Framed once the script has built something** - see
+			// `FrameWorldContents` for the scene that made this necessary. Queued
+			// rather than done here, because right now the world holds one `Script`
+			// and no geometry at all.
+			PendingFrame.push_back(created);
+			Say("added world '" + name + "' from " + std::string(file));
+		}
+
+		Active = first;
+		SelectionWorld = first;
 		ClearSelection();
-
-		// **Framed once the script has built something** - see
-		// `FrameWorldContents` for the scene that made this necessary. Queued
-		// rather than done here, because right now the world holds one `Script`
-		// and no geometry at all.
-		PendingFrame.push_back(created);
-
-		Say("added world '" + name + "' from " + std::string(file));
 		return true;
 	}
 
@@ -7369,6 +7386,12 @@ namespace studio {
 		}
 
 		if (mode == RunMode::Edit) {
+			// Collected first, because ending a run takes it out of the list.
+			std::vector<WorldId> partners;
+			for (const WorldRun &run : Runs)
+				if (run.With == world) partners.push_back(run.World);
+			for (const WorldId partner : partners)
+				SetRunMode(partner, RunMode::Edit);
 			Say("stopped '" + label + "' - the scene is back as it was");
 			SyncWorldStates();
 			return;
@@ -7397,6 +7420,18 @@ namespace studio {
 		(void)ShowWorldInViewport(world);
 
 		Say(std::string(Describe(mode)) + " started in '" + label + "'");
+		RunDemoPartners(world);
+	}
+
+	void Editor::RunDemoPartners(WorldId world) {
+		if (const WorldRun *run = RunOf(world); run == nullptr || run->With.IsValid()) return;
+		for (const std::string &name : engine::examples::DemoWorldsBeside(Label(Universe->NameOf(world)))) {
+			const WorldId partner = Universe->Find(Name(name));
+			if (!partner.IsValid() || IsRunning(partner) || !BeginRun(partner, RunMode::Server)) continue;
+			RunOf(partner)->With = world;
+			SyncWorldStates();
+			Say("'" + name + "' runs with it");
+		}
 	}
 
 	bool Editor::BeginRun(WorldId world, RunMode mode) {

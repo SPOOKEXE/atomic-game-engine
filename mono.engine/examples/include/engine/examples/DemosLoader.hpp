@@ -32,7 +32,14 @@ namespace engine::examples {
 		std::filesystem::path Path;
 		// True for a script that menus list under games, apart from the other scripts.
 		bool Game = false;
+		// The worlds this script reads its place from, when it needs more than one: each
+		// runs the same script and a doorway or a pad leads from one to the next. Empty
+		// for a demo of one world, which may have any name.
+		std::vector<std::string> Worlds;
 	};
+
+	// The other worlds of the demo that a world of this name is one of, or none.
+	std::vector<std::string> DemoWorldsBeside(std::string_view world);
 
 	// One view of the staged demo tree.
 	class DemosLoader {

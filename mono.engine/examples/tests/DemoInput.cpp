@@ -2,6 +2,7 @@
 // Input, the pointer and the camera belong to its client companion, which asks the
 // server through a RemoteEvent. What the script makes must also reach the player.
 
+#include <engine/examples/DemosLoader.hpp>
 #include <engine/testing/SourceRoot.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -128,4 +129,24 @@ TEST_CASE("a demo's server script leaves input and the camera to its companion",
 		checked++;
 	}
 	CHECK(checked > 90);
+}
+
+TEST_CASE("a demo of several worlds is listed with the names its script looks for", "[examples][demos]") {
+	const fs::path assets = engine::testing::SourceRoot() / "mono.engine/examples/assets";
+	size_t sets = 0;
+	for (const engine::examples::DemoEntry &demo : engine::examples::DemosLoader(assets).List()) {
+		if (demo.Kind != engine::examples::DemoKind::Script) continue;
+		INFO(demo.Name);
+		const std::string code = Code(Read(demo.Path), demo.Path.extension() == ".js");
+		for (const std::string &world : demo.Worlds) {
+			INFO(world);
+			CHECK(code.find('"' + world + '"') != std::string::npos);
+			CHECK(engine::examples::DemoWorldsBeside(world).size() == demo.Worlds.size() - 1);
+		}
+		sets += demo.Worlds.empty() ? 0 : 1;
+		// Nothing says that a doorway leads to a world that no menu makes.
+		if (code.find("DestinationWorld =") != std::string::npos) CHECK(demo.Worlds.size() > 1);
+	}
+	CHECK(sets == 7);
+	CHECK(engine::examples::DemoWorldsBeside("Start").empty());
 }

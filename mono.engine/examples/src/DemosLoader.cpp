@@ -32,6 +32,32 @@ namespace engine::examples {
 				   std::find(ADDED_SCRIPTS.begin(), ADDED_SCRIPTS.end(), name) != ADDED_SCRIPTS.end();
 		}
 
+		// The scripts of several worlds, with the names each looks for in `game.JobId`
+		// or `game.PlaceId`.
+		struct WorldSet {
+			std::string_view Script;
+			std::vector<std::string> Worlds;
+		};
+
+		const std::vector<WorldSet> &WorldSets() {
+			static const std::vector<WorldSet> sets{
+				{"CrossWorldSeam.luau", {"seam.one", "seam.two"}},
+				{"ImmersivePortals.luau", {"immersive-portals-demo-1", "immersive-portals-demo-2"}},
+				{"Teleport.luau", {"TeleportLobby", "TeleportArena"}},
+				{"WormholeHub.luau", {"hub.meadow", "hub.dunes", "hub.lagoon", "hub.starfield"}},
+				{"WormholeLightWorlds.luau", {"wormhole.near", "wormhole.far"}},
+				{"WormholeLoop.luau", {"loop.one", "loop.two"}},
+				{"WormholeWorlds.luau", {"wormhole.near", "wormhole.far"}},
+			};
+			return sets;
+		}
+
+		std::vector<std::string> WorldsOf(DemoKind kind, std::string_view name) {
+			for (const WorldSet &set : WorldSets())
+				if (kind == DemoKind::Script && set.Script == name) return set.Worlds;
+			return {};
+		}
+
 		bool IsGame(DemoKind kind, std::string_view name) {
 			return kind == DemoKind::Script &&
 				   std::find(GAME_SCRIPT_DEMOS.begin(), GAME_SCRIPT_DEMOS.end(), name) !=
@@ -55,6 +81,14 @@ namespace engine::examples {
 			const std::filesystem::path path(name);
 			return !path.is_absolute() && path.filename() == path && path != "." && path != "..";
 		}
+	}
+
+	std::vector<std::string> DemoWorldsBeside(std::string_view world) {
+		for (const WorldSet &set : WorldSets()) {
+			std::vector<std::string> others = set.Worlds;
+			if (std::erase(others, world) != 0) return others;
+		}
+		return {};
 	}
 
 	DemosLoader::DemosLoader(std::filesystem::path root)
@@ -94,6 +128,7 @@ namespace engine::examples {
 					.Kind = kind,
 					.Path = entries->path(),
 					.Game = IsGame(kind, entries->path().filename().string()),
+					.Worlds = WorldsOf(kind, entries->path().filename().string()),
 				}
 			);
 		}
@@ -118,7 +153,13 @@ namespace engine::examples {
 		if (path.empty() || !IsListed(kind, path)) {
 			return std::nullopt;
 		}
-		return DemoEntry{.Name = std::string(name), .Kind = kind, .Path = path, .Game = IsGame(kind, name)};
+		return DemoEntry{
+			.Name = std::string(name),
+			.Kind = kind,
+			.Path = path,
+			.Game = IsGame(kind, name),
+			.Worlds = WorldsOf(kind, name)
+		};
 	}
 
 	std::filesystem::path DemosLoader::DefaultRoot() {

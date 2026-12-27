@@ -854,6 +854,14 @@ namespace studio {
 			return editor.Renderer;
 		}
 
+		static void SetRunMode(Editor &editor, engine::world::WorldId world, RunMode mode) {
+			editor.SetRunMode(world, mode);
+		}
+
+		static RunMode ModeOf(const Editor &editor, engine::world::WorldId world) {
+			return editor.ModeOf(world);
+		}
+
 		static bool AddDemo(Editor &editor, const engine::examples::DemoEntry &demo) {
 			return editor.AddExampleWorld(demo);
 		}
@@ -4042,6 +4050,41 @@ TEST_CASE(
 		CHECK(store.ParentOf(camera) == scene::WorkspaceOf(store));
 	});
 	studio::ViewportCameraProbe::Stop(editor);
+	editor.Shutdown();
+}
+
+TEST_CASE("a demo of several worlds comes, plays and stops whole", "[studio][viewports][demo-worlds][gpu]") {
+	using namespace engine;
+	studio::Editor editor;
+	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
+	const auto demo = examples::DemosLoader().Find(examples::DemoKind::Script, "WormholeLoop.luau");
+	REQUIRE(demo.has_value());
+	REQUIRE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
+	const WorldId one = editor.Universe->Find(core::Name("loop.one"));
+	const WorldId two = editor.Universe->Find(core::Name("loop.two"));
+	REQUIRE(one.IsValid());
+	REQUIRE(two.IsValid());
+	CHECK(editor.Active == one);
+	// A second copy under other names would have doorways that lead nowhere.
+	CHECK_FALSE(studio::ViewportCameraProbe::AddDemo(editor, *demo));
+
+	const auto mouths = [&editor](WorldId world) {
+		size_t found = 0;
+		editor.Universe->Enter(world, [&](ecs::Store &store) {
+			store.Each<const scene::Wormhole>([&](ecs::Entity, const scene::Wormhole &) { found++; });
+		});
+		return found;
+	};
+	studio::ViewportCameraProbe::SetRunMode(editor, one, studio::RunMode::Play);
+	studio::ViewportCameraProbe::TickPlay(editor);
+	CHECK(studio::ViewportCameraProbe::ModeOf(editor, one) == studio::RunMode::Play);
+	CHECK(studio::ViewportCameraProbe::ModeOf(editor, two) == studio::RunMode::Server);
+	CHECK(mouths(one) > 0);
+	CHECK(mouths(two) > 0);
+
+	studio::ViewportCameraProbe::SetRunMode(editor, one, studio::RunMode::Edit);
+	CHECK(studio::ViewportCameraProbe::ModeOf(editor, one) == studio::RunMode::Edit);
+	CHECK(studio::ViewportCameraProbe::ModeOf(editor, two) == studio::RunMode::Edit);
 	editor.Shutdown();
 }
 

@@ -1,4 +1,6 @@
 --!strict
+-- The view over the plaza from the `DemoCamera` attributes WormholeHub.luau sets,
+-- until the player has a body to walk through the gates with.
 
 local frame = script:GetAttribute("CFrame")
 if typeof(frame) ~= "CFrame" then
@@ -38,3 +40,19 @@ local published = Instance.new("ObjectValue")
 published.Name = "PublishedCamera"
 published.Value = camera
 published.Parent = script
+
+local following = false
+game:GetService("RunService").Heartbeat:Connect(function()
+	local player = game:GetService("Players").LocalPlayer :: Player?
+	local character = if player ~= nil then player.Character else nil
+	local humanoid = if character ~= nil then character:FindFirstChild("Humanoid") else nil
+	if following or humanoid == nil then
+		return
+	end
+	following = true
+	local current = workspace.CurrentCamera :: Camera?
+	if current ~= nil and current:Equals(camera) then
+		camera.CameraSubject = humanoid
+		camera.CameraType = Enum.CameraType.Custom
+	end
+end)
