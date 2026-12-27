@@ -13,7 +13,8 @@ function(mono_prepare_sdl_queues root output revision_output)
 		"${root}/mono.vendor/patches/sdl/vulkan-defrag-off.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-fence-release.patch"
 		"${root}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch"
-		"${root}/mono.vendor/patches/sdl/wayland-framebuffer.patch")
+		"${root}/mono.vendor/patches/sdl/wayland-framebuffer.patch"
+		"${root}/mono.vendor/patches/sdl/vulkan-refusals.patch")
 	if(MONO_SDL_VULKAN_QUEUES)
 		list(APPEND patches "${root}/mono.vendor/patches/sdl/vulkan-queues.patch")
 	endif()

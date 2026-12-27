@@ -192,6 +192,7 @@ if(MONO_BUILD_CLIENT)
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-fence-release.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-sampled-swizzle.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/wayland-framebuffer.patch"
+		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-refusals.patch"
 		"${CMAKE_SOURCE_DIR}/mono.vendor/patches/sdl/vulkan-queues.patch"
 		"${CMAKE_SOURCE_DIR}/mono.build/private/AtomicGpuQueues.h")
 	mono_prepare_sdl_queues("${CMAKE_SOURCE_DIR}" mono_sdl_source mono_sdl_revision)
