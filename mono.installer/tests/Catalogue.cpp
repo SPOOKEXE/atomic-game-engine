@@ -24,12 +24,15 @@ TEST_CASE("the catalogue offers each component once", "[installer]") {
 	CHECK(Find("nonsense") == nullptr);
 }
 
-TEST_CASE("runtime expands to the client and the launcher", "[installer]") {
-	const auto expanded = ExpandBundles({"runtime"});
-	REQUIRE(expanded.size() == 2);
-	CHECK(expanded[0] == "client");
-	CHECK(expanded[1] == "launcher");
-	CHECK(ExpandBundles({"server"}) == std::vector<std::string>{"server"});
+TEST_CASE("runtime is one component with its own archive", "[installer]") {
+	REQUIRE(Find("runtime") != nullptr);
+	std::vector<Component> resolved;
+	std::string error;
+	REQUIRE(Resolve({"runtime"}, resolved, error));
+	REQUIRE(resolved.size() == 1);
+	CHECK(resolved[0].Id == "runtime");
+	CHECK(ArchiveName("runtime", "0.29.0", "linux-x86_64") ==
+		  "atomic-runtime-0.29.0-linux-x86_64.tar.gz");
 }
 
 TEST_CASE("resolving an unknown component is an error", "[installer]") {

@@ -94,6 +94,72 @@ namespace {
 		return out;
 	}
 
+	// A stored zip with several entries, for archives that hold more than
+	// one program tree, as the runtime archive does.
+	std::vector<std::byte> MakeStoredZipEntries(
+		const std::vector<std::pair<std::string, std::string>> &entries) {
+		std::vector<std::byte> out;
+		struct Record {
+			std::string name;
+			uint32_t crc;
+			uint32_t size;
+			uint32_t offset;
+		};
+		std::vector<Record> records;
+		for (const auto &[name, data] : entries) {
+			Record record;
+			record.name = name;
+			record.crc = Crc32(data);
+			record.size = static_cast<uint32_t>(data.size());
+			record.offset = static_cast<uint32_t>(out.size());
+			Put32(out, 0x04034b50u);
+			Put16(out, 20);
+			Put16(out, 0);
+			Put16(out, 0);
+			Put16(out, 0);
+			Put16(out, 0);
+			Put32(out, record.crc);
+			Put32(out, record.size);
+			Put32(out, record.size);
+			Put16(out, static_cast<uint16_t>(name.size()));
+			Put16(out, 0);
+			Append(out, name);
+			Append(out, data);
+			records.push_back(record);
+		}
+		const uint32_t centralOffset = static_cast<uint32_t>(out.size());
+		for (const Record &record : records) {
+			Put32(out, 0x02014b50u);
+			Put16(out, 20);
+			Put16(out, 20);
+			Put16(out, 0);
+			Put16(out, 0);
+			Put16(out, 0);
+			Put16(out, 0);
+			Put32(out, record.crc);
+			Put32(out, record.size);
+			Put32(out, record.size);
+			Put16(out, static_cast<uint16_t>(record.name.size()));
+			Put16(out, 0);
+			Put16(out, 0);
+			Put16(out, 0);
+			Put16(out, 0);
+			Put32(out, 0);
+			Put32(out, record.offset);
+			Append(out, record.name);
+		}
+		const uint32_t centralSize = static_cast<uint32_t>(out.size() - centralOffset);
+		Put32(out, 0x06054b50u);
+		Put16(out, 0);
+		Put16(out, 0);
+		Put16(out, static_cast<uint16_t>(records.size()));
+		Put16(out, static_cast<uint16_t>(records.size()));
+		Put32(out, centralSize);
+		Put32(out, centralOffset);
+		Put16(out, 0);
+		return out;
+	}
+
 	fs::path Scratch(const std::string &name) {
 		const fs::path dir = fs::temp_directory_path() / ("atomic-installer-install-" + name);
 		fs::remove_all(dir);
@@ -152,6 +218,49 @@ TEST_CASE("install lays a component out as <root>/<id>/<id> and records it", "[i
 	CHECK(state.Components.count("client") == 1);
 	CHECK(state.Components.at("client").Sha256 == fixture.manifest.Components[0].Sha256);
 	fs::remove_all(fixture.dir);
+}
+
+TEST_CASE("the runtime archive installs client and launcher under one root", "[installer]") {
+	const fs::path dir = Scratch("runtime");
+	const fs::path source = dir / "atomic-runtime-0.29.0-linux-x86_64.zip";
+	{
+		std::ofstream out(source, std::ios::binary | std::ios::trunc);
+		const std::vector<std::byte> zip = MakeStoredZipEntries({
+			{"runtime/client/client", "#!/bin/sh\n"},
+			{"runtime/launcher/launcher", "#!/bin/sh\n"},
+		});
+		out.write(reinterpret_cast<const char *>(zip.data()), static_cast<std::streamsize>(zip.size()));
+	}
+	std::string hex, error;
+	REQUIRE(Sha256File(source, hex, error));
+	Manifest manifest;
+	manifest.Version = "0.29.0";
+	manifest.Platform = "linux-x86_64";
+	manifest.ReleaseTag = "v0.29.0";
+	manifest.Components.push_back({"runtime", "atomic-runtime-0.29.0-linux-x86_64.zip",
+								   "https://example.invalid/runtime.zip", hex, 0, {"client", "launcher"}});
+	const Downloader downloader = [source](const std::string &, const fs::path &dest, std::string &error) {
+		std::error_code ignored;
+		fs::copy_file(source, dest, fs::copy_options::overwrite_existing, ignored);
+		if (ignored) {
+			error = "cannot copy fixture archive: " + ignored.message();
+			return false;
+		}
+		return true;
+	};
+	const fs::path root = dir / "root";
+	REQUIRE(Install(manifest, {"runtime"}, root, downloader, nullptr, error));
+	CHECK(fs::exists(root / "runtime" / "client" / "client"));
+	CHECK(fs::exists(root / "runtime" / "launcher" / "launcher"));
+	InstallState state;
+	REQUIRE(LoadState(root, state, error));
+	CHECK(state.Components.count("runtime") == 1);
+	CHECK(state.Components.at("runtime").Archive == "atomic-runtime-0.29.0-linux-x86_64.zip");
+	size_t removed = 0;
+	REQUIRE(Uninstall(root, {"runtime"}, removed, error));
+	CHECK(removed == 1);
+	CHECK_FALSE(fs::exists(root / "runtime"));
+	fs::remove_all(dir);
 }
 
 TEST_CASE("install refuses an archive whose digest does not match", "[installer]") {

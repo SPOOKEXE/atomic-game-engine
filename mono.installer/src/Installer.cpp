@@ -282,7 +282,7 @@ namespace installer {
 		InstallState state;
 		if (!LoadState(root, state, error)) return false;
 		std::error_code ignored;
-		for (const std::string &id : ExpandBundles(ids)) {
+		for (const std::string &id : ids) {
 			const std::filesystem::path dest = root / id;
 			if (std::filesystem::exists(dest)) {
 				std::filesystem::remove_all(dest, ignored);

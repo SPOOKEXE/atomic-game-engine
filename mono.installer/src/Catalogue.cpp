@@ -1,7 +1,6 @@
 #include <installer/Catalogue.hpp>
 
 #include <algorithm>
-#include <map>
 
 namespace installer {
 	namespace {
@@ -26,14 +25,11 @@ namespace installer {
 		constexpr std::string_view HostPlatform = "linux-x86_64";
 #endif
 
-		const std::map<std::string, std::vector<std::string>> Bundles = {
-			{"runtime", {"client", "launcher"}},
-		};
-
 	} // namespace
 
 	std::vector<Component> Components() {
 		return {
+			{"runtime", "Runtime", "Play any exported game: the client and the launcher in one download.", {}},
 			{"client", "Client", "Play games and connect to servers over LAN or online.", {}},
 			{"server", "Server", "Host games for other clients on a LAN or over the internet.", {}},
 			{"cdn", "CDN", "Serve game content assets remotely. Minimal install: no game, no renderer.", {}},
@@ -62,21 +58,6 @@ namespace installer {
 			ArchiveExtension(platform);
 	}
 
-	std::vector<std::string> ExpandBundles(const std::vector<std::string> &selected) {
-		std::vector<std::string> expanded;
-		for (const std::string &item : selected) {
-			const auto bundle = Bundles.find(item);
-			if (bundle == Bundles.end()) {
-				expanded.push_back(item);
-			} else {
-				for (const std::string &part : bundle->second) {
-					if (std::find(expanded.begin(), expanded.end(), part) == expanded.end()) expanded.push_back(part);
-				}
-			}
-		}
-		return expanded;
-	}
-
 	bool Resolve(const std::vector<std::string> &selected, std::vector<Component> &resolved, std::string &error) {
 		resolved.clear();
 		std::vector<std::string> visiting;
@@ -101,7 +82,7 @@ namespace installer {
 			resolved.push_back(*component);
 			return true;
 		};
-		for (const std::string &id : ExpandBundles(selected)) {
+		for (const std::string &id : selected) {
 			if (!visit(id, visit)) return false;
 		}
 		return true;

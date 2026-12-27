@@ -7,10 +7,11 @@
 // naming a platform, which is what makes the selection rules testable
 // without a release to fetch.
 //
-// `runtime` is the RPGMV-style bundle: the client and the front door,
-// installed once and then able to run any game folder exported against
-// them. `cdn` is deliberately one program with no examples and no shared
-// assets, so a host that only serves content stays small.
+// `runtime` is the RPGMV-style bundle as one archive: the client and the
+// front door under a single `runtime/` tree, installed once and then able
+// to run any game folder exported against them. `cdn` is deliberately one
+// program with no examples and no shared assets, so a host that only
+// serves content stays small.
 //
 // @tier L13 · client
 // @since v0.29
@@ -53,10 +54,6 @@ namespace installer {
 
 	// The archive file name for a component of a release version.
 	std::string ArchiveName(std::string_view id, std::string_view version, std::string_view platform);
-
-	// Expand bundle aliases (`runtime`) into concrete component ids.
-	// Unknown names pass through unchanged so `Resolve` can report them.
-	std::vector<std::string> ExpandBundles(const std::vector<std::string> &selected);
 
 	// Resolve a selection into components, dependencies first.
 	//

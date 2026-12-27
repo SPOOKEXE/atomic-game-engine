@@ -25,7 +25,10 @@
 # sibling programs to borrow them from. `PackagedRoot` looks beside the
 # running program first for exactly this reason. The `installer` itself
 # gets an archive too - a portable copy of the front door - but it is not
-# listed in the manifest: the installer does not install itself.
+# listed in the manifest: the installer does not install itself. Finally
+# there is a `runtime` archive holding the client and the launcher under
+# one top-level `runtime/` directory: the RPGMV-style bundle, one download
+# that installs the pair the launcher expects to find beside each other.
 #
 # Debug information is stripped the same way package-release.sh strips it,
 # for the same reason: a download is not where DWARF belongs.
@@ -136,17 +139,17 @@ strip_stage() {
 	esac
 }
 
-mkdir -p "$outdir"
-absolute=$(cd "$outdir" && pwd)
-
-entries=""
-for component in $components; do
-	directory="$work/$component"
+# Stage one program tree into $1 (a fresh directory): the staged program,
+# the example scenes and baked demo assets a scene program needs, the
+# licence and a version stamp, stripped. The same staging serves a
+# single-component archive and each tree of the runtime archive.
+stage_tree() {
+	local directory=$1 program=$2
 	mkdir -p "$directory"
-	cp -a "$build/$component/." "$directory/"
+	cp -a "$build/$program/." "$directory/"
 
 	case " $scene_programs " in
-		*" $component "*)
+		*" $program "*)
 			cp -a "$scenes" "$directory/examples"
 			mkdir -p "$directory/assets"
 			cp -a "$demo_assets" "$directory/assets/demoassets"
@@ -168,38 +171,65 @@ for component in $components; do
 	cp "$root/LICENSE" "$root/docs/THIRD_PARTY_NOTICES.md" "$directory/"
 	printf '%s\n' "$version" > "$directory/VERSION"
 
-	strip_stage "$directory" "$component"
+	strip_stage "$directory" "$program"
+}
 
-	name="atomic-$component-$version-$platform"
-	archive="$absolute/$name.$extension"
+# Archive the staged tree at $1 under the name for $2, write its digest
+# sidecar, and - when $4 is set - append a manifest entry for $2 whose
+# `requires` is the JSON array literal in $3.
+archive_tree() {
+	local directory=$1 id=$2 requires=$3 in_manifest=$4
+	local name="atomic-$id-$version-$platform"
+	local archive="$absolute/$name.$extension"
+	local relative="${directory#"$work"/}"
 	case $platform in
 		windows-*)
-			(cd "$work" && cmake -E tar cf "$archive" --format=zip -- "$component")
+			(cd "$work" && cmake -E tar cf "$archive" --format=zip -- "$relative")
 			;;
 		*)
-			(cd "$work" && cmake -E tar czf "$archive" -- "$component")
+			(cd "$work" && cmake -E tar czf "$archive" -- "$relative")
 			;;
 	esac
+	local digest
 	digest=$(sha256_of "$archive")
 	printf '%s  %s\n' "$digest" "$(basename "$archive")" > "$archive.sha256"
 	echo "$archive"
 
-	case " $manifest_components " in
-		*" $component "*)
-			size=$(wc -c < "$archive" | tr -d ' ')
-			url="https://github.com/$repo/releases/download/$tag/$name.$extension"
-			entries="$entries
+	if [ -n "$in_manifest" ]; then
+		local size
+		size=$(wc -c < "$archive" | tr -d ' ')
+		local url="https://github.com/$repo/releases/download/$tag/$name.$extension"
+		entries="$entries
     {
-      \"id\": \"$component\",
+      \"id\": \"$id\",
       \"archive\": \"$name.$extension\",
       \"url\": \"$url\",
       \"sha256\": \"$digest\",
       \"size\": $size,
-      \"requires\": []
+      \"requires\": $requires
     },"
-			;;
+	fi
+}
+
+mkdir -p "$outdir"
+absolute=$(cd "$outdir" && pwd)
+
+entries=""
+for component in $components; do
+	stage_tree "$work/$component" "$component"
+	case " $manifest_components " in
+		*" $component "*) archive_tree "$work/$component" "$component" '[]' manifest ;;
+		*)                archive_tree "$work/$component" "$component" '[]' '' ;;
 	esac
 done
+
+# The runtime: one archive holding the client and the launcher under a
+# top-level `runtime/` directory, so a single download installs the pair
+# and the launcher finds the client beside it, as it does in any staged
+# tree. This is the RPGMV-style bundle: install once, run any game.
+stage_tree "$work/runtime/client" client
+stage_tree "$work/runtime/launcher" launcher
+archive_tree "$work/runtime" runtime '["client", "launcher"]' manifest
 
 # The leading and trailing commas of the accumulated entries are removed
 # by the closing brace of the array: the first entry has a comma after it
