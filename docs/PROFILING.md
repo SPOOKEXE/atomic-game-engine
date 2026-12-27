@@ -86,11 +86,11 @@ and the server all keep the last ten frames and read them four ways:
 ## What a demo, a server or a function costs
 
 `just bench` lists what it can measure, each with an id. `just bench demo.island` runs one for a measured minute
-after ten seconds that are left out: no window, 2560x1440, at most 240 frames a second, from the demo's own camera.
+after ten seconds that are left out, a big world for 30 seconds: no window, 2560x1440, at most 240 frames a second, from the demo's own camera.
 
 - It prints and keeps frame times, GPU time by pass, the largest spans, heap by tag and its growth, card memory,
   bus traffic by label, draw calls and network bytes. All of it is for each drawn frame, or each tick of a server.
-- `just bench @core` measures a varied set, `'demo.*'` every demo. A set that was stopped goes on where it was.
+- `just bench @big` measures the big worlds, which say how fast the engine is, and `@core` adds a server and links. A set that was stopped goes on where it was.
 - `just bench @affected` runs the function benchmarks that a change reaches.
 - `just bench ID --against BUILD` runs a build kept with `--keep NAME` and this one in turns. `self` gives the noise.
 - `just bench --page` draws the whole history as one HTML file.
@@ -98,6 +98,8 @@ after ten seconds that are left out: no window, 2560x1440, at most 240 frames a 
 - It is a report about one machine. Do not put it in a gate, and give the card, the clock and the load with its numbers.
 - A card with little to do lowers its clock and its times grow. So no time is called a cause while the rate holds.
 - Another program on the card or on the processors voids the times of a run. Its counts hold.
+- A long span whose inside is short is a thread that lost its core, not work. The result says for how much of the time
+  the main thread stood ready without one.
 - Nothing is presented without a window, so the cost of that is not in the numbers.
 
 A demo and a suite have an id by being there. To add a server, a link, a tag or a second implementation to set beside

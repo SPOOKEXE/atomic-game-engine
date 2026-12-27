@@ -374,7 +374,11 @@ def main(arguments: list[str]) -> int:
 		if not chosen:
 			return 0
 		seconds = sum(runs.WARMUP + runs.measured(entry) + 5 for entry in programs) * (2 * args.pairs if args.against else 1)
-		print(f"{len(chosen)} entries" + (f", about {max(1, round(seconds / 60))} minutes" if programs else ""), flush=True)
+		first = sum(1 for entry in chosen if not history.good(entry.id))
+		print(
+			f"{len(chosen)} entries" + (f", about {max(1, round(seconds / 60))} minutes" if programs else "")
+			+ (f", {first} of them never measured before" if affected and first else ""), flush=True,
+		)
 		if args.against:
 			return compare_builds(session, chosen, builds.find(BUILDS, args.against, build), build, args)
 		single = len(chosen) == 1 and args.what == [chosen[0].id]
