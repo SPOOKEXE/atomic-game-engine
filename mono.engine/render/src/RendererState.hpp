@@ -3350,6 +3350,22 @@ namespace engine::render {
 			}
 		}
 
+		// Why this device can never draw again, or empty. A lost device refuses every later
+		// call, and so does one whose textures were left without a layout.
+		std::string DeviceLoss;
+
+		// The last reason no image could be acquired, so a repeated one is logged once.
+		std::string AcquireRefusal;
+
+		// Keeps SDL's reason when it is one no later frame can get past. Any other refusal,
+		// such as a driver out of memory or files, may be gone by the next frame.
+		void NoteRefusal(std::string_view reason) {
+			if (!DeviceLoss.empty()) return;
+			if (reason.find("VK_ERROR_DEVICE_LOST") != std::string_view::npos ||
+				reason.find("; recreate ") != std::string_view::npos)
+				DeviceLoss = reason;
+		}
+
 		// Claims this frame: drains what the last one retired, takes a command
 		// buffer, and waits for a swapchain image unless there is no window.
 		//
@@ -3360,12 +3376,13 @@ namespace engine::render {
 		// frame rate halving for no reason a profile can show.
 		//
 		// @return `false` when there was nothing to acquire - minimised or
-		//         mid-resize, which is not an error.
+		//         mid-resize, which is not an error - or when the device refused
+		//         or is lost, which is.
 		bool BeginFrame() {
 			if (FrameClaimed) {
 				return true;
 			}
-			if (Device == nullptr) {
+			if (Device == nullptr || !DeviceLoss.empty()) {
 				PendingPresentationPrepared = false;
 				return false;
 			}
@@ -3391,6 +3408,7 @@ namespace engine::render {
 			}
 			if (command == nullptr) {
 				PendingPresentationPrepared = false;
+				NoteRefusal(SDL_GetError());
 				ENGINE_ERROR("SDL_AcquireGPUCommandBuffer: {}", SDL_GetError());
 				return false;
 			}
@@ -3439,6 +3457,17 @@ namespace engine::render {
 								 });
 			}
 
+			// Asked before the cancel below, which would replace SDL's reason. The next
+			// frame asks again, and SDL then builds the window's images anew.
+			if (!acquired) {
+				const std::string reason = SDL_GetError();
+				NoteRefusal(reason);
+				if (reason != AcquireRefusal)
+					ENGINE_ERROR("no image to draw into, this frame is skipped: {}", reason.c_str());
+				AcquireRefusal = reason;
+			} else {
+				AcquireRefusal.clear();
+			}
 			if (!acquired || swapchain == nullptr) {
 				PendingPresentationPrepared = false;
 				// Minimised, mid-resize, or a poll that found no free image. Not

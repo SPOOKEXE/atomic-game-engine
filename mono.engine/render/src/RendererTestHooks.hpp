@@ -13,7 +13,9 @@ namespace engine::render::test_support {
 	// Fails the next batch's swapchain acquisition before the backend is called.
 	ENGINE_TEST_HOOK(FrameBatchAcquisitionFailure, "test.frame-batch-acquisition-failure");
 
-	// Cancels the next batch command at the submission boundary.
+	// Cancels the next batch command at the submission boundary. Armed with `LOST_DEVICE`
+	// the renderer takes the device for lost.
+	inline constexpr int64_t LOST_DEVICE = 2;
 	ENGINE_TEST_HOOK(FrameBatchSubmitFailure, "test.frame-batch-submit-failure");
 
 	// Refuses the rest of a queue batch once `Value` packets were submitted.

@@ -98,6 +98,8 @@ namespace engine::render {
 			return false;
 		}
 		if (test_support::FrameBatchSubmitFailure.Consume()) {
+			if (test_support::FrameBatchSubmitFailure.Value() == test_support::LOST_DEVICE)
+				NoteRefusal("vkQueueSubmit VK_ERROR_DEVICE_LOST");
 			FinishPortalImports(command, false);
 			DropStagedSceneFrames();
 			if (GpuQueues.Active())
@@ -140,7 +142,9 @@ namespace engine::render {
 			Render.State->VisibilityCompleted = {};
 			return {.Frame = frame, .Outcome = FrameBatchOutcome::SkippedBeforeAcquisition};
 		};
-		if (Render.State->Device == nullptr || Render.State->BatchActive) return skip();
+		if (Render.State->Device == nullptr || !Render.State->DeviceLoss.empty() ||
+			Render.State->BatchActive)
+			return skip();
 		FrameRecording recording(Render.State->Recorder, Render.State->Device, views);
 		// Inside the record, so a frame reports this work. Streaming advances with
 		// every call, also one without views.

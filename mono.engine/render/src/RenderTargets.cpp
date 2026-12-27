@@ -311,6 +311,7 @@ namespace engine::render {
 			{
 				ENGINE_PROFILE_CAT("submit.scene SDL handoff", core::ProfileCategory::Render);
 				submitted = SDL_SubmitGPUCommandBuffer(command);
+				if (!submitted) NoteRefusal(SDL_GetError());
 			}
 			{
 				ENGINE_PROFILE_CAT("submit.scene publish state", core::ProfileCategory::Render);
@@ -326,6 +327,7 @@ namespace engine::render {
 		}
 		if (fence == nullptr) {
 			ENGINE_PROFILE_CAT("submit.scene publish state", core::ProfileCategory::Render);
+			NoteRefusal(SDL_GetError());
 			DropStagedSceneFrames();
 			return false;
 		}
