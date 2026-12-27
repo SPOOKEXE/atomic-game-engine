@@ -345,7 +345,11 @@ namespace studio {
 				// runs. `StarterGui` is a template and what a player sees is
 				// their own copy - see `script::ResetPlayerGui`.
 				(void)engine::script::ResetPlayerGui(store, Player_);
-				(void)engine::scene::LoadCharacter(store, Player_);
+				// A game with `CharacterAutoLoads` off makes its own bodies or has none.
+				const auto *settings =
+					store.Get<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store));
+				if (settings == nullptr || settings->CharacterAutoLoads)
+					(void)engine::scene::LoadCharacter(store, Player_);
 			}
 		});
 

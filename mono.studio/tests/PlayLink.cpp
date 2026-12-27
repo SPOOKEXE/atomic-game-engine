@@ -2081,6 +2081,24 @@ TEST_CASE(
 }
 
 TEST_CASE("a player's character follows it in, across worlds and out", "[studio][playlink]") {
+	SECTION("a game that loads no characters gets a player and no body") {
+		Fixture fixture;
+		fixture.Worlds.Enter(fixture.Authority, [](Store &store) {
+			engine::scene::RegisterSceneClasses();
+			engine::scene::InstallServices(store);
+			store.GetMutable<engine::scene::PlayersServiceComponent>(engine::scene::PlayersOf(store))
+				->CharacterAutoLoads = false;
+		});
+
+		PlayLink link;
+		std::string error;
+		REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+		REQUIRE(link.Player() != engine::ecs::NULL_ENTITY);
+		fixture.Worlds.Enter(fixture.Authority, [&link](Store &store) {
+			CHECK(engine::scene::CharacterOf(store, link.Player()) == engine::ecs::NULL_ENTITY);
+		});
+	}
+
 	SECTION("a play link admits a player and gives it a body") {
 		// **What made Play "both halves" rather than one half wearing both hats.**
 		// A link has held an authority and a replica since v0.7 and nobody was in
