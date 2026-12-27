@@ -83,6 +83,10 @@ namespace engine::net::fetch {
 			for (size_t index = 0; index < request.Headers.size(); index++) {
 				const http::Header &header = request.Headers[index];
 				bytes += header.Name.size() + header.Value.size() + 4;
+				// Before the rest, which compares each name with every other.
+				if (bytes > settings.MaximumRequestHeaderBytes) {
+					break;
+				}
 				if (!IsFieldName(header.Name)) {
 					return "a header name is empty or has characters a request cannot carry";
 				}

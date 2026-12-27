@@ -49,10 +49,7 @@ namespace engine::net::tls {
 			Failure = "the TLS library is out of memory";
 			return;
 		}
-		if (Address) {
-			// Without a host name the library checks none, so this does.
-			mbedtls_ssl_set_verify(&Context, CheckAddress, this);
-		}
+		mbedtls_ssl_set_verify(&Context, CheckMore, this);
 		mbedtls_ssl_set_bio(&Context, this, SendBytes, ReceiveBytes, nullptr);
 	}
 
@@ -82,16 +79,31 @@ namespace engine::net::tls {
 		return static_cast<int>(bytes);
 	}
 
-	int Session::CheckAddress(void *self, mbedtls_x509_crt *certificate, int depth, uint32_t *flags) {
+	int Session::CheckMore(void *self, mbedtls_x509_crt *certificate, int depth, uint32_t *flags) {
 		if (depth != 0) {
+			// An authority may be trusted for some names only. The library refuses
+			// that limit when it is marked critical and passes over it otherwise,
+			// so here it is refused either way. This looks for its identifier.
+			constexpr std::array<unsigned char, 5> LIMIT{0x06, 0x03, 0x55, 0x1D, 0x1E};
+			const std::span extensions(certificate->v3_ext.p, certificate->v3_ext.len);
+			if (!std::ranges::search(extensions, LIMIT).empty()) {
+				*flags |= MBEDTLS_X509_BADCERT_OTHER;
+			}
 			return 0;
 		}
-		const std::vector<unsigned char> &address = *static_cast<Session *>(self)->Address;
-		if (mbedtls_x509_crt_has_ext_type(certificate, MBEDTLS_X509_EXT_SUBJECT_ALT_NAME)) {
+		const bool isNamed = mbedtls_x509_crt_has_ext_type(certificate, MBEDTLS_X509_EXT_SUBJECT_ALT_NAME);
+		const auto &wanted = static_cast<Session *>(self)->Address;
+		if (!wanted) {
+			// The library compares a name, and falls back on the common name.
+			*flags |= isNamed ? 0 : MBEDTLS_X509_BADCERT_CN_MISMATCH;
+			return 0;
+		}
+		// Without a host name the library checks none.
+		if (isNamed) {
 			for (const mbedtls_x509_sequence *name = &certificate->subject_alt_names; name != nullptr;
 				 name = name->next) {
 				if ((name->buf.tag & MBEDTLS_ASN1_TAG_VALUE_MASK) == MBEDTLS_X509_SAN_IP_ADDRESS &&
-					std::ranges::equal(std::span(name->buf.p, name->buf.len), address)) {
+					std::ranges::equal(std::span(name->buf.p, name->buf.len), *wanted)) {
 					return 0;
 				}
 			}
@@ -192,7 +204,7 @@ namespace engine::net::tls {
 
 	std::string Session::Explain(int result) const {
 		// Which rule a certificate broke, the one a person can act on first.
-		constexpr std::array<std::pair<uint32_t, const char *>, 7> RULES{{
+		constexpr std::array<std::pair<uint32_t, const char *>, 8> RULES{{
 			{MBEDTLS_X509_BADCERT_MISSING, "the server sent no certificate"},
 			{MBEDTLS_X509_BADCERT_EXPIRED, "the server's certificate has expired"},
 			{MBEDTLS_X509_BADCERT_FUTURE, "the server's certificate is not valid yet"},
@@ -201,6 +213,8 @@ namespace engine::net::tls {
 			 "the server's certificate uses a signature or key that is too weak"},
 			{MBEDTLS_X509_BADCERT_KEY_USAGE | MBEDTLS_X509_BADCERT_EXT_KEY_USAGE,
 			 "the server's certificate is not one for a server"},
+			{MBEDTLS_X509_BADCERT_OTHER,
+			 "the server's certificate is from an authority limited to some names, which is not supported"},
 			{MBEDTLS_X509_BADCERT_NOT_TRUSTED,
 			 "the server's certificate is not signed by an authority this machine trusts"},
 		}};

@@ -82,6 +82,11 @@ namespace fixtures {
 		std::string NotBefore = "20200101000000";
 		std::string NotAfter = "20991231235959";
 		bool IsAuthority = false;
+		// Whether `Name` is an alternative name too, as every real one is.
+		bool IsNamed = true;
+		// Whether it may only sign for `other.example`, said in a way that a
+		// reader who does not know the rule may pass over.
+		bool IsLimited = false;
 	};
 
 	struct Certificate {
@@ -132,12 +137,29 @@ namespace fixtures {
 			reinterpret_cast<unsigned char *>(const_cast<char *>(says.Name.data()));
 		name.node.san.unstructured_name.len = says.Name.size();
 		if (!says.IsAuthority) {
-			Require(mbedtls_x509write_crt_set_subject_alternative_name(&writer, &name), "a name");
+			if (says.IsNamed) {
+				Require(mbedtls_x509write_crt_set_subject_alternative_name(&writer, &name), "a name");
+			}
 			mbedtls_asn1_sequence use{};
 			use.buf.tag = MBEDTLS_ASN1_OID;
 			use.buf.p = reinterpret_cast<unsigned char *>(const_cast<char *>(MBEDTLS_OID_SERVER_AUTH));
 			use.buf.len = MBEDTLS_OID_SIZE(MBEDTLS_OID_SERVER_AUTH);
 			Require(mbedtls_x509write_crt_set_ext_key_usage(&writer, &use), "a use");
+		}
+		if (says.IsLimited) {
+			// Permitted subtrees: one, the DNS name `other.example`.
+			constexpr std::string_view LIMIT = "\x30\x13\xA0\x11\x30\x0F\x82\x0Dother.example";
+			Require(
+				mbedtls_x509write_crt_set_extension(
+					&writer,
+					MBEDTLS_OID_NAME_CONSTRAINTS,
+					MBEDTLS_OID_SIZE(MBEDTLS_OID_NAME_CONSTRAINTS),
+					0,
+					reinterpret_cast<const unsigned char *>(LIMIT.data()),
+					LIMIT.size()
+				),
+				"a limit"
+			);
 		}
 
 		std::array<unsigned char, 4096> buffer{};
@@ -151,10 +173,11 @@ namespace fixtures {
 
 	// A certificate authority for one suite, and its file for a `Trust`.
 	struct Authority {
-		Certificate Root = Issue({.Name = "Test Authority", .IsAuthority = true});
+		Certificate Root;
 		std::filesystem::path File;
 
-		explicit Authority(std::string_view name) {
+		explicit Authority(std::string_view name, bool isLimited = false)
+			: Root(Issue({.Name = "Test Authority", .IsAuthority = true, .IsLimited = isLimited})) {
 			std::random_device random;
 			File = std::filesystem::temp_directory_path() /
 				   (std::string(name) + "-" + std::to_string(random()) + ".pem");

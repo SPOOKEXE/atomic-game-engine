@@ -8,6 +8,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -214,4 +215,57 @@ TEST_CASE("http answers that break a rule are refused whole", "[net][fetch]") {
 		CHECK_FALSE(IsFieldValue(value));
 	}
 	CHECK_FALSE(IsFieldValue(std::string_view("a\0b", 3)));
+}
+
+TEST_CASE("http answers with random damage are read the same however they are cut", "[net][fetch]") {
+	const std::vector<std::string> answers{
+		"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello",
+		"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\nA;x=y\r\n, 10 bytes\r\n0\r\nT: "
+		"1\r\n\r\n",
+		"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 404 \r\nContent-Length: 0\r\n\r\n",
+		"HTTP/1.0 200 OK\r\nX: y\r\n\r\nto the end",
+	};
+	// What a header parser has rules about.
+	constexpr std::string_view MARKS = "\r\n\t :;,0123456789abfxABF+-\x7F";
+	std::mt19937 random(9112);
+	const auto below = [&](size_t bound) {
+		return std::uniform_int_distribution<size_t>(0, bound - 1)(random);
+	};
+	size_t done = 0;
+	size_t failed = 0;
+	for (int round = 0; round < 8000; round++) {
+		std::string answer = answers[below(answers.size())];
+		for (size_t count = below(3); count > 0; count--) {
+			const size_t at = below(answer.size());
+			const std::string mark(1, MARKS[below(MARKS.size())]);
+			switch (below(3)) {
+			case 0:
+				answer.replace(at, 1, mark);
+				break;
+			case 1:
+				answer.insert(at, mark);
+				break;
+			default:
+				answer.erase(at, 1 + below(4));
+				break;
+			}
+		}
+		const auto ending = static_cast<Ending>(below(3));
+		const bool isHead = below(8) == 0;
+		std::vector<std::string_view> pieces;
+		for (size_t at = 0; at < answer.size();) {
+			const size_t size = 1 + below(30);
+			pieces.push_back(std::string_view(answer).substr(at, size));
+			at += size;
+		}
+		const std::string verdict = Verdict({answer}, ending, isHead);
+		INFO(answer);
+		CHECK(Verdict(pieces, ending, isHead) == verdict);
+		// Nothing in a line of the answer can end it early for whoever reads on.
+		const std::string head = verdict.substr(0, verdict.find('<'));
+		CHECK(head.find_first_of("\r\n\x7F") == std::string::npos);
+		done += verdict.starts_with("failed") || verdict == "waiting" ? 0u : 1u;
+		failed += verdict.starts_with("failed") ? 1u : 0u;
+	}
+	CHECK((done > 1000 && failed > 1000));
 }

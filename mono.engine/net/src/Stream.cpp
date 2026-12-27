@@ -196,6 +196,12 @@ namespace engine::net {
 	void Stream::Close() {
 		if (Over != nullptr) {
 			Over->IsClosed = true;
+			// It holds the owner, the owner holds this and this holds the layer. A
+			// context that has stopped runs no handler that would let go of it.
+			// Posted, because the last owner may be the one that called.
+			if (Over->Written) {
+				asio::post(Raw.get_executor(), [written = std::exchange(Over->Written, nullptr)] {});
+			}
 		}
 		std::error_code ignored;
 		Raw.close(ignored);

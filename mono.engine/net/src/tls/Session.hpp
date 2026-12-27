@@ -40,7 +40,8 @@ namespace engine::net::tls {
 	// The client's half of TLS 1.2 or 1.3.
 	//
 	// The certificate chain, the validity dates and the host are always checked,
-	// and the host is named to the server when it is a name.
+	// and the host is named to the server when it is a name. A certificate is for
+	// its alternative names alone, as RFC 9525 has it, and not for its common name.
 	class Session {
 	  public:
 		// @param trust Whose certificates to believe. Its roots are read here,
@@ -87,7 +88,8 @@ namespace engine::net::tls {
 	  private:
 		static int SendBytes(void *self, const unsigned char *bytes, size_t count);
 		static int ReceiveBytes(void *self, unsigned char *into, size_t count);
-		static int CheckAddress(void *self, mbedtls_x509_crt *certificate, int depth, uint32_t *flags);
+		// Adds to `flags` what the library leaves out of its own check.
+		static int CheckMore(void *self, mbedtls_x509_crt *certificate, int depth, uint32_t *flags);
 
 		Progress Judge(int result);
 		std::string Explain(int result) const;

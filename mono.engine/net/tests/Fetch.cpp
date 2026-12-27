@@ -255,6 +255,10 @@ TEST_CASE("requests that are malformed or too many never reach a socket", "[net]
 	CHECK(refusal([](Request &r) {
 			  r.Headers = {{"A", std::string(200, 'x')}};
 		  }).find("larger than 200") != std::string::npos);
+	// Too many bytes are seen before the rest is compared name by name.
+	CHECK(refusal([](Request &r) {
+			  r.Headers = {{"A", std::string(200, 'x')}, {"B", "c"}, {"b", "d"}};
+		  }).find("larger than 200") != std::string::npos);
 	CHECK(refusal([](Request &r) { r.Headers = {{"A b", "c"}}; }).find("header name") != std::string::npos);
 	CHECK(refusal([](Request &r) {
 			  r.Headers = {{"A", "b\r\nC: d"}};
@@ -392,6 +396,7 @@ TEST_CASE("https believes only a good certificate for the host it asked", "[net]
 	);
 	cases.push_back({"expired", trusted.Sign({.NotAfter = "20210101000000"}), "has expired"});
 	cases.push_back({"not yet", trusted.Sign({.NotBefore = "20980101000000"}), "not valid yet"});
+	cases.push_back({"only a common name", trusted.Sign({.IsNamed = false}), "for another host"});
 	cases.push_back({"another authority", other.Sign({}), "authority this machine trusts"});
 	cases.push_back({"self-signed", fixtures::Issue({}), "authority this machine trusts"});
 	// A server's certificate may not sign another one.
@@ -429,6 +434,17 @@ TEST_CASE("https believes only a good certificate for the host it asked", "[net]
 			}
 		}
 	}
+
+	// An authority trusted for some names only, which may be the wrong ones.
+	const fixtures::Authority limited("tls-limited", true);
+	ClientSettings narrow;
+	narrow.Trust = TrustOnly(limited);
+	const std::unique_ptr<Client> wary = MakeClient(narrow);
+	std::atomic<int> told{0};
+	Peer outside([&](Conversation &with) { told += with.ReadRequest().empty() ? 0 : 1; }, limited.Sign({}));
+	REQUIRE(wary->Start(Ask(outside.Port, "/", true)) != 0);
+	CHECK(Next(*wary).Error.find("limited to some names") != std::string::npos);
+	CHECK(told == 0);
 
 	// Peers that are not TLS servers.
 	Peer plain([](Conversation &with) { with.Write("HTTP/1.1 400 Bad Request\r\n\r\n"); });
