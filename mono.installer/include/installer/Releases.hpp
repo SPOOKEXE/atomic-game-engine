@@ -74,8 +74,19 @@ namespace installer {
 							   const std::map<std::string, std::string> &digests, Manifest &out,
 							   std::string &error);
 
+	// Parse the tag names from a `releases` list answer, in the order the
+	// API returned them (newest first). An empty list is a refusal, not a
+	// result: a repository with no releases has nothing to select.
+	bool ParseReleaseTags(std::string_view json, std::vector<std::string> &tags, std::string &error);
+
 	// The API URL for the latest release of `owner/name`.
 	std::string LatestReleaseUrl(std::string_view repo);
+
+	// The API URL for one tagged release of `owner/name`.
+	std::string ReleaseUrl(std::string_view repo, std::string_view tag);
+
+	// The API URL listing the releases of `owner/name`.
+	std::string ReleasesUrl(std::string_view repo);
 
 	// The direct download URL of an asset in a tagged release.
 	std::string DownloadUrl(std::string_view repo, std::string_view tag, std::string_view asset);

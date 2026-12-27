@@ -80,6 +80,22 @@ TEST_CASE("a manifest parses and rejects a bad digest", "[installer]") {
 TEST_CASE("release URLs are built from the repository and tag", "[installer]") {
 	CHECK(LatestReleaseUrl("SPOOKEXE/atomic-game-engine") ==
 		  "https://api.github.com/repos/SPOOKEXE/atomic-game-engine/releases/latest");
+	CHECK(ReleaseUrl("SPOOKEXE/atomic-game-engine", "v0.28.0") ==
+		  "https://api.github.com/repos/SPOOKEXE/atomic-game-engine/releases/tags/v0.28.0");
+	CHECK(ReleasesUrl("SPOOKEXE/atomic-game-engine") ==
+		  "https://api.github.com/repos/SPOOKEXE/atomic-game-engine/releases?per_page=30");
 	CHECK(DownloadUrl("SPOOKEXE/atomic-game-engine", "v0.29.0", "manifest.json") ==
 		  "https://github.com/SPOOKEXE/atomic-game-engine/releases/download/v0.29.0/manifest.json");
+}
+
+TEST_CASE("release tags come from a releases list answer", "[installer]") {
+	std::vector<std::string> tags;
+	std::string error;
+	REQUIRE(ParseReleaseTags(R"([{"tag_name": "v0.29.0"}, {"tag_name": "v0.28.0", "draft": false}, {}])",
+							 tags, error));
+	REQUIRE(tags.size() == 2);
+	CHECK(tags[0] == "v0.29.0");
+	CHECK(tags[1] == "v0.28.0");
+	CHECK_FALSE(ParseReleaseTags("[]", tags, error));
+	CHECK_FALSE(ParseReleaseTags("not json", tags, error));
 }

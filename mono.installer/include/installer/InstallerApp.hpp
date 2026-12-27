@@ -56,9 +56,14 @@ namespace installer {
 	  private:
 		void Frame(float frameSeconds);
 		void Draw();
-		void StartFetch();
+		void DrawInstall();
+		void DrawBuildFromSource();
+		void StartFetch(const std::string &tag = "");
+		void StartFetchVersions();
 		void StartInstall();
 		void StartUninstall();
+		void StartRefreshBranches();
+		void StartBuild();
 		void RefreshInstalled();
 
 		Options Settings;
@@ -69,12 +74,31 @@ namespace installer {
 
 		Manifest Current;
 		bool HasManifest = false;
+		// A manifest produced by a local build rather than fetched: its
+		// component URLs are bare archive names in `LocalDirectory`, and the
+		// install uses the local downloader instead of the network.
+		bool LocalManifest = false;
+		std::filesystem::path LocalDirectory;
 		bool DesktopShortcuts = true;
 		std::string OpenOnExit;
 		std::vector<bool> Checked;
 		InstallState Installed;
 		std::string Status = "Check for the latest release to see what can be installed.";
 		std::string Failure;
+
+		// Release versions offered by the main tab's selector.
+		std::vector<std::string> VersionTags;
+		std::string SelectedTag;
+
+		// Build-from-Source tab state. The branch list and the latest
+		// commit are fetched from the GitHub API; a blank commit means
+		// "latest on the branch".
+		std::vector<std::string> SourceBranches;
+		std::string SourceBranch;
+		std::string SourceCommit;
+		std::string SourceDirText;
+		std::string OutputDirText;
+		std::vector<bool> SourceTargets;
 
 		std::thread Worker;
 		std::atomic<bool> Working{false};

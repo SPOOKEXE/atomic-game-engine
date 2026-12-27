@@ -163,8 +163,40 @@ namespace installer {
 		return true;
 	}
 
+	bool ParseReleaseTags(std::string_view json, std::vector<std::string> &tags, std::string &error) {
+		tags.clear();
+		try {
+			const nlohmann::json document = nlohmann::json::parse(json);
+			if (!document.is_array()) {
+				error = "releases answer is not a list";
+				return false;
+			}
+			for (const auto &entry : document) {
+				if (entry.is_object() && entry.contains("tag_name") && entry["tag_name"].is_string()) {
+					tags.push_back(entry["tag_name"].get<std::string>());
+				}
+			}
+		} catch (const std::exception &exception) {
+			error = std::string("invalid releases JSON: ") + exception.what();
+			return false;
+		}
+		if (tags.empty()) {
+			error = "the repository has no releases to select from";
+			return false;
+		}
+		return true;
+	}
+
 	std::string LatestReleaseUrl(std::string_view repo) {
 		return "https://api.github.com/repos/" + std::string(repo) + "/releases/latest";
+	}
+
+	std::string ReleaseUrl(std::string_view repo, std::string_view tag) {
+		return "https://api.github.com/repos/" + std::string(repo) + "/releases/tags/" + std::string(tag);
+	}
+
+	std::string ReleasesUrl(std::string_view repo) {
+		return "https://api.github.com/repos/" + std::string(repo) + "/releases?per_page=30";
 	}
 
 	std::string DownloadUrl(std::string_view repo, std::string_view tag, std::string_view asset) {
