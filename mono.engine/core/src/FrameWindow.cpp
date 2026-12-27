@@ -22,10 +22,10 @@ namespace engine::core {
 			return static_cast<float>(PickReading({readings.data(), held}, statistic));
 		}
 
-		// What makes two spans of different frames the same one.
+		// What makes two spans of different frames the same one, but for which of
+		// a parent's equal children each is: `SameWalk` tells those apart.
 		struct SpanKey {
 			uint32_t Parent = NO_NODE;
-			uint32_t Ordinal = 0;
 			std::string_view Name;
 			ProfileCategory Category = ProfileCategory::Engine;
 			bool Reported = false;
@@ -39,11 +39,39 @@ namespace engine::core {
 					hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2);
 				};
 				mix(key.Parent);
-				mix(key.Ordinal);
 				mix(static_cast<size_t>(key.Category) * 2 + (key.Reported ? 1 : 0));
 				return hash;
 			}
 		};
+
+		// Rows with one key, in the order they came. The nth of one pass is the nth of
+		// every other, so a pass walks the chain from its head, and one lookup finds a
+		// row whatever its number.
+		struct SameWalk {
+			uint32_t Next = NO_NODE;
+			// Of the head only: the last row a pass took, and which pass that was.
+			uint32_t Last = NO_NODE;
+			uint32_t Pass = 0;
+		};
+
+		// The row of `rows` the next one with the key of `head` is, and whether it is
+		// a new one the caller has yet to add at the end of `rows`.
+		template <typename ROW>
+		std::pair<uint32_t, bool> TakeSame(std::vector<ROW> &rows, uint32_t head, uint32_t pass) {
+			const auto fresh = static_cast<uint32_t>(rows.size());
+			if (head == fresh) return {fresh, true};
+			SameWalk &walk = rows[head].Same;
+			if (walk.Pass != pass) {
+				walk.Pass = pass;
+				walk.Last = head;
+				return {head, false};
+			}
+			uint32_t &next = rows[walk.Last].Same.Next;
+			const bool added = next == NO_NODE;
+			if (added) next = fresh;
+			walk.Last = next;
+			return {walk.Last, added};
+		}
 
 		// One span of the merged tree. Children are a linked list, so that one which
 		// ran only in an older frame goes in behind the sibling it followed there.
@@ -53,23 +81,11 @@ namespace engine::core {
 			uint32_t Parent = NO_NODE;
 			uint32_t FirstChild = NO_NODE;
 			uint32_t NextSibling = NO_NODE;
+			SameWalk Same;
 			bool InNewest = false;
 			Readings Busy{};
 			Readings Idle{};
 			Readings Self{};
-		};
-
-		// Matches rows between frames by name, and by which of a frame's equal names
-		// it is.
-		struct RowKey {
-			std::string_view Name;
-			uint32_t Ordinal = 0;
-			bool operator==(const RowKey &) const = default;
-		};
-		struct RowKeyHash {
-			size_t operator()(const RowKey &key) const {
-				return std::hash<std::string_view>{}(key.Name) ^ (size_t{key.Ordinal} << 1);
-			}
 		};
 	}
 
@@ -185,7 +201,7 @@ namespace engine::core {
 		std::vector<Node> nodes;
 		uint32_t firstRoot = NO_NODE;
 		std::unordered_map<SpanKey, uint32_t, SpanKeyHash> found;
-		std::unordered_map<SpanKey, uint32_t, SpanKeyHash> seen;
+		uint32_t passes = 0;
 		std::vector<uint32_t> placed;
 		// The last child each node was given in the frame being merged.
 		std::vector<uint32_t> lastChild;
@@ -202,23 +218,24 @@ namespace engine::core {
 					first = index;
 					lastChild.assign(nodes.size(), NO_NODE);
 					lastRoot = NO_NODE;
-					seen.clear();
+					passes++;
 				}
 				const Row &row = frame.Rows[index];
 				const size_t parent = first + row.Span.Parent;
-				SpanKey key{
+				const SpanKey key{
 					.Parent = parent < index ? placed[parent] : NO_NODE,
 					.Name = std::string_view(frame.Text).substr(row.NameAt, row.NameLength),
 					.Category = row.Span.Category,
 					.Reported = row.Span.Reported,
 				};
-				key.Ordinal = seen[key]++;
-				const auto [at, added] = found.try_emplace(key, static_cast<uint32_t>(nodes.size()));
-				const uint32_t id = at->second;
+				const uint32_t head =
+					found.try_emplace(key, static_cast<uint32_t>(nodes.size())).first->second;
+				const auto [id, added] = TakeSame(nodes, head, passes);
 				uint32_t &before = key.Parent == NO_NODE ? lastRoot : lastChild[key.Parent];
 				if (added) {
 					Node node{.Newest = &row.Span, .Name = key.Name, .Parent = key.Parent};
 					node.InNewest = back == 0;
+					node.Same = {.Last = id, .Pass = passes};
 					uint32_t &eldest = key.Parent == NO_NODE ? firstRoot : nodes[key.Parent].FirstChild;
 					uint32_t &link = before == NO_NODE ? eldest : nodes[before].NextSibling;
 					node.NextSibling = link;
@@ -360,18 +377,21 @@ namespace engine::core {
 		struct Sum {
 			const FrameRow *Row = nullptr;
 			bool InNewest = false;
+			SameWalk Same;
 			Readings Values{};
 			Readings Samples{};
 		};
 		std::vector<Sum> sums;
-		std::unordered_map<RowKey, size_t, RowKeyHash> found;
-		std::unordered_map<std::string_view, uint32_t> seen;
+		std::unordered_map<std::string_view, uint32_t> found;
 		for (size_t back = 0; back < Frames.size(); back++) {
-			seen.clear();
+			const auto pass = static_cast<uint32_t>(back + 1);
 			for (const FrameRow &row : Frames[back]) {
-				const auto [at, added] = found.try_emplace(RowKey{row.Name, seen[row.Name]++}, sums.size());
-				if (added) sums.push_back({.Row = &row, .InNewest = back == 0});
-				Sum &sum = sums[at->second];
+				const uint32_t head =
+					found.try_emplace(row.Name, static_cast<uint32_t>(sums.size())).first->second;
+				const auto [id, added] = TakeSame(sums, head, pass);
+				if (added)
+					sums.push_back({.Row = &row, .InNewest = back == 0, .Same = {.Last = id, .Pass = pass}});
+				Sum &sum = sums[id];
 				sum.Values[back] = row.Value;
 				sum.Samples[back] = row.Samples;
 			}
