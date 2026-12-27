@@ -1,6 +1,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
@@ -12,9 +13,11 @@
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace engine::scene {
 
@@ -168,9 +171,16 @@ namespace engine::scene {
 			to.BakedSlot = look.BakedSlot;
 		}
 
-		// Gives `part` a look, writing only when its row differs. A part with a
-		// layer stack is left to `ResolveMaterialLayers`, which starts from the same
-		// look, so the row is not written twice.
+		// Gives `part` a look, writing only when its row differs.
+		void Dress(
+			ecs::Store &store, ecs::Entity part, const SurfaceAppearance &row, const SurfaceAppearance &look
+		) {
+			if (!SameLook(row, look)) CopyLook(*store.GetMutableImmediate<SurfaceAppearance>(part), look);
+		}
+
+		// Gives `part` a look, unless it draws with a composed surface. That one is
+		// left to `ResolveMaterialLayers`, which starts from the same look, so the row
+		// is not written twice.
 		void Wear(
 			ecs::Store &store,
 			const LayeredShaders *layered,
@@ -178,8 +188,7 @@ namespace engine::scene {
 			const SurfaceAppearance &row,
 			const SurfaceAppearance &look
 		) {
-			if (layered != nullptr && layered->Parts.contains(part.Id)) return;
-			if (!SameLook(row, look)) CopyLook(*store.GetMutableImmediate<SurfaceAppearance>(part), look);
+			if (layered == nullptr || !layered->Parts.contains(part.Id)) Dress(store, part, row, look);
 		}
 
 		size_t ResolveBaseMaterials(ecs::Store &store) {
@@ -211,6 +220,10 @@ namespace engine::scene {
 				if (part == ecs::NULL_ENTITY) return;
 				const SurfaceAppearance *row = store.Get<SurfaceAppearance>(part);
 				if (row == nullptr || MaterialOf(store, part) != entity) return;
+				// Dressed above, when the part is pointed at its own child.
+				if (const auto *binding = store.Get<MaterialBinding>(part);
+					binding != nullptr && binding->Material == entity)
+					return;
 				worn++;
 				Wear(store, layered, part, *row, MaterialLook(store, entity));
 			});
@@ -244,15 +257,23 @@ namespace engine::scene {
 			stamp = FoldStamp(stamp, store.ComponentMembershipVersion<T>());
 		}
 
-		// Moves when anything a resolve reads does.
-		uint64_t StampOf(ecs::Store &store, const MaterialCatalogue &catalogue) {
+		// What a resolve reads of single rows. A write to one of them reaches the parts
+		// that name it.
+		const std::array<ecs::ComponentId, 5> &WatchedRows() {
+			static const std::array ids{
+				ecs::Components::Of<MaterialRef>(),
+				ecs::Components::Of<MaterialBinding>(),
+				ecs::Components::Of<SurfaceAppearance>(),
+				ecs::Components::Of<ContentEffect>(),
+				ecs::Components::Of<ecs::Hierarchy>(),
+			};
+			return ids;
+		}
+
+		// Moves when something does that may change every look at once.
+		uint64_t SharedStampOf(ecs::Store &store, const MaterialCatalogue &catalogue) {
 			uint64_t stamp = FoldStamp(1, catalogue.Revision);
-			FoldMoves<MaterialRef>(store, stamp);
-			FoldMoves<MaterialBinding>(store, stamp);
 			FoldMoves<MaterialLayer>(store, stamp);
-			FoldMoves<ContentEffect>(store, stamp);
-			FoldMoves<SurfaceAppearance>(store, stamp);
-			FoldMoves<ecs::Hierarchy>(store, stamp);
 			// A stack is composed from named text. A world holds few scripts, so
 			// they are read rather than tracking every instance's name. A sum, so
 			// walk order does not matter.
@@ -263,7 +284,156 @@ namespace engine::scene {
 					uint64_t(store.InstanceNameOf(entity).Id()) << 32 | source.Revision
 				);
 			});
-			return FoldStamp(stamp, scripts) | 1;
+			return FoldStamp(stamp, scripts);
+		}
+
+		// Moves when anything a resolve reads does.
+		uint64_t StampOf(ecs::Store &store, uint64_t shared) {
+			uint64_t stamp = FoldStamp(1, shared);
+			FoldMoves<MaterialRef>(store, stamp);
+			FoldMoves<MaterialBinding>(store, stamp);
+			FoldMoves<ContentEffect>(store, stamp);
+			FoldMoves<SurfaceAppearance>(store, stamp);
+			FoldMoves<ecs::Hierarchy>(store, stamp);
+			return stamp | 1;
+		}
+
+		using WearIndex = MaterialCatalogue::WearIndex;
+
+		// Files what a part names now. The material it stopped naming keeps a stale
+		// entry until half of its list is stale.
+		void Hold(WearIndex &index, uint64_t part, WearIndex::Held now) {
+			const auto found = index.ByPart.find(part);
+			const WearIndex::Held was = found == index.ByPart.end() ? WearIndex::Held{} : found->second;
+			const auto names = [](const WearIndex::Held &held, uint64_t material) {
+				return material != 0 && (held.Bound == material || held.Worn == material);
+			};
+			index.Worn += size_t(now.Worn != 0) - size_t(was.Worn != 0);
+			if (now.Bound == 0 && now.Worn == 0) {
+				if (found != index.ByPart.end()) index.ByPart.erase(found);
+			} else if (found != index.ByPart.end()) {
+				found->second = now;
+			} else {
+				index.ByPart.emplace(part, now);
+			}
+			for (const uint64_t material : {was.Bound, was.Worn == was.Bound ? 0 : was.Worn}) {
+				if (material == 0 || names(now, material)) continue;
+				const auto left = index.ByMaterial.find(material);
+				if (left == index.ByMaterial.end()) continue;
+				WearIndex::Wearers &wearers = left->second;
+				if (--wearers.Live == 0) {
+					index.ByMaterial.erase(left);
+				} else if (wearers.Parts.size() > 2 * wearers.Live + 16) {
+					std::ranges::sort(wearers.Parts);
+					const auto [first, last] = std::ranges::unique(wearers.Parts);
+					wearers.Parts.erase(first, last);
+					std::erase_if(wearers.Parts, [&](uint64_t other) {
+						const auto held = index.ByPart.find(other);
+						return held == index.ByPart.end() || !names(held->second, material);
+					});
+				}
+			}
+			for (const uint64_t material : {now.Bound, now.Worn == now.Bound ? 0 : now.Worn}) {
+				if (material == 0 || names(was, material)) continue;
+				WearIndex::Wearers &wearers = index.ByMaterial[material];
+				wearers.Parts.push_back(part);
+				wearers.Live++;
+			}
+		}
+
+		WearIndex::Held HeldBy(const ecs::Store &store, ecs::Entity part) {
+			const MaterialBinding *binding = store.Get<MaterialBinding>(part);
+			return {
+				binding == nullptr ? 0 : binding->Material.Id,
+				MaterialOf(store, part).Id,
+			};
+		}
+
+		// Indexes every part that names a material.
+		void IndexWearers(ecs::Store &store, WearIndex &index) {
+			index.ByPart.clear();
+			index.ByMaterial.clear();
+			index.Worn = 0;
+			store.Each<const MaterialBinding, const SurfaceAppearance>(
+				[&](ecs::Entity part, const MaterialBinding &, const SurfaceAppearance &) {
+					Hold(index, part.Id, HeldBy(store, part));
+				}
+			);
+			store.Each<const MaterialRef>([&](ecs::Entity entity, const MaterialRef &) {
+				const ecs::Entity part = store.ParentOf(entity);
+				if (part != ecs::NULL_ENTITY && store.Has<SurfaceAppearance>(part))
+					Hold(index, part.Id, HeldBy(store, part));
+			});
+			index.Ready = true;
+		}
+
+		// Resolves the parts that the entities of `moved` reach.
+		//
+		// @return False when one of them needs a surface composed, which is for a pass
+		//         over the whole world.
+		bool ResolveMoved(ecs::Store &store, MaterialCatalogue &catalogue, std::vector<ecs::Entity> &moved) {
+			WearIndex &index = catalogue.Wear;
+			const auto once = [](std::vector<ecs::Entity> &entities) {
+				std::ranges::sort(entities, {}, &ecs::Entity::Id);
+				const auto [first, last] = std::ranges::unique(entities);
+				entities.erase(first, last);
+			};
+			once(moved);
+			const bool layers = store.CountMatching<MaterialLayer>() != 0;
+			std::vector<ecs::Entity> parts;
+			for (const ecs::Entity entity : moved) {
+				const auto wearers = index.ByMaterial.find(entity.Id);
+				if (wearers != index.ByMaterial.end())
+					for (const uint64_t part : wearers->second.Parts)
+						parts.push_back(ecs::Entity{part});
+				const bool alive = store.Alive(entity);
+				// A layer that changed hands leaves a part that nothing names.
+				if (alive && layers && store.Has<MaterialLayer>(entity)) return false;
+				if (index.ByPart.contains(entity.Id) || (alive && store.Has<SurfaceAppearance>(entity)))
+					parts.push_back(entity);
+				if (alive && store.Has<MaterialRef>(entity))
+					if (const ecs::Entity part = store.ParentOf(entity); part != ecs::NULL_ENTITY)
+						parts.push_back(part);
+			}
+			once(parts);
+
+			const LayeredShaders *layered = store.Resource<LayeredShaders>();
+			std::unordered_map<uint64_t, SurfaceAppearance> looks;
+			for (const ecs::Entity part : parts) {
+				const SurfaceAppearance *row =
+					store.Alive(part) ? store.Get<SurfaceAppearance>(part) : nullptr;
+				const LayeredShaders::Held *composed = nullptr;
+				if (layered != nullptr)
+					if (const auto held = layered->Parts.find(part.Id); held != layered->Parts.end())
+						composed = &held->second;
+				if (row == nullptr) {
+					if (composed != nullptr) return false;
+					Hold(index, part.Id, {});
+					continue;
+				}
+				if (layers && HasMaterialLayers(store, part)) return false;
+				const WearIndex::Held held = HeldBy(store, part);
+				Hold(index, part.Id, held);
+				catalogue.PartsResolved++;
+				const ecs::Entity material{held.Worn};
+				const MaterialRef *worn = store.Get<MaterialRef>(material);
+				const core::Name base = MaterialShaderOf(store, material);
+				const bool switched = worn != nullptr && base.IsValid() && worn->Keywords.IsValid() &&
+									  !worn->Keywords.Text().empty();
+				if (switched != (composed != nullptr)) return false;
+				if (composed != nullptr &&
+					(composed->Stacked || composed->Base != base || composed->Keywords != worn->Keywords))
+					return false;
+				if (worn == nullptr) {
+					if (row->Dressed) Dress(store, part, *row, {});
+					continue;
+				}
+				const auto [look, added] = looks.try_emplace(material.Id);
+				if (added) look->second = MaterialLook(store, material);
+				if (composed != nullptr) look->second.Shader = composed->Shader;
+				Dress(store, part, *row, look->second);
+			}
+			return true;
 		}
 	}
 
@@ -316,14 +486,48 @@ namespace engine::scene {
 		if (!store.HasResource<MaterialCatalogue>() && store.CountMatching<MaterialRef>() == 0 &&
 			store.CountMatching<MaterialLayer>() == 0)
 			return 0;
+		ecs::RegisterMembershipJournal();
 		MaterialCatalogue &catalogue = MaterialsOf(store);
-		if (catalogue.Stamp == StampOf(store, catalogue)) return catalogue.Worn;
-		const size_t resolved = ResolveMaterials(store);
+		const uint64_t shared = SharedStampOf(store, catalogue);
+		if (catalogue.Stamp == StampOf(store, shared)) return catalogue.Worn;
+
+		static const core::Name READER("scene.Materials");
+		const std::span<const ecs::ComponentId> watched = WatchedRows();
+		std::vector<ecs::Entity> moved;
+		const bool complete = ecs::TakeMembership(store, READER, watched.first(4), moved, watched);
+		// Taking the journal may have made a resource, which moves the others.
+		MaterialCatalogue &held = MaterialsOf(store);
+		WearIndex &index = held.Wear;
+		size_t kind = 0;
+		const auto written = [&]<class T>() {
+			const uint64_t writes = store.ComponentChangeVersion<T>();
+			if (std::exchange(index.Writes[kind++], writes) == writes) return;
+			const std::span<const ecs::Entity> rows = store.ChangedEntitiesOf<T>();
+			moved.insert(moved.end(), rows.begin(), rows.end());
+		};
+		written.template operator()<MaterialRef>();
+		written.template operator()<MaterialBinding>();
+		written.template operator()<SurfaceAppearance>();
+		written.template operator()<ContentEffect>();
+		written.template operator()<ecs::Hierarchy>();
+		bool resolved = false;
+		if (complete && index.Ready && index.Shared == shared) {
+			ENGINE_PROFILE_CAT("resolve moved materials", engine::core::ProfileCategory::ECS);
+			resolved = ResolveMoved(store, held, moved);
+			if (resolved) held.Worn = index.Worn;
+		}
+		if (!resolved) {
+			const size_t worn = ResolveMaterials(store);
+			MaterialCatalogue &whole = MaterialsOf(store);
+			whole.Worn = worn;
+			whole.PartsResolved += store.CountMatching<SurfaceAppearance>();
+			IndexWearers(store, whole.Wear);
+			whole.Wear.Shared = shared;
+		}
 		// After the pass, so its own writes do not bring it back.
 		MaterialCatalogue &settled = MaterialsOf(store);
-		settled.Stamp = StampOf(store, settled);
-		settled.Worn = resolved;
-		return resolved;
+		settled.Stamp = StampOf(store, shared);
+		return settled.Worn;
 	}
 
 	ecs::ClassId MaterialClass() {

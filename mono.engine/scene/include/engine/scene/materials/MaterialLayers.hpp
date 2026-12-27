@@ -165,13 +165,19 @@ namespace engine::scene {
 		// What each part's stack was built from, and the shader it got.
 		struct Held {
 			uint64_t Signature = 0;
-			core::Name Shader;
-			std::vector<std::string> Opacities;
+			core::Name Shader{};
+			std::vector<std::string> Opacities{};
 			// The baked prefix, when the stack is longer than the live limit.
-			core::Name BakeShader;
-			core::Name BakeOutput;
+			core::Name BakeShader{};
+			core::Name BakeOutput{};
 			uint64_t BakeRevision = 0;
 			uint16_t BakeValueMask = 0;
+			// The base shader and the keywords it was composed from, and whether
+			// layers lie on top. Without any, a new value of the material leaves the
+			// surface as it is.
+			core::Name Base{};
+			core::Name Keywords{};
+			bool Stacked = false;
 		};
 		std::unordered_map<uint64_t, Held> Parts;
 	};

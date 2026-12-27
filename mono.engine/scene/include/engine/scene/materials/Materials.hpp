@@ -57,6 +57,7 @@
 #include <array>
 #include <cstddef>
 #include <unordered_map>
+#include <vector>
 
 namespace engine::ecs {
 	struct PropertyDescriptor;
@@ -170,6 +171,37 @@ namespace engine::scene {
 
 		// What `SyncMaterials` last resolved from. Zero is never.
 		uint64_t Stamp = 0;
+
+		// Who wears what, so that a changed material reaches its own parts and no
+		// others are looked at. Kept by `SyncMaterials` and never saved.
+		struct WearIndex {
+			// What one part names: its `MaterialInstance`, and the material it wears,
+			// which is that one or its last Material child. Zero is none.
+			struct Held {
+				uint64_t Bound = 0;
+				uint64_t Worn = 0;
+			};
+			// The parts that name one material. Those that stopped are left in the
+			// list until it is half stale.
+			struct Wearers {
+				std::vector<uint64_t> Parts{};
+				size_t Live = 0;
+			};
+			std::unordered_map<uint64_t, Held> ByPart{};
+			std::unordered_map<uint64_t, Wearers> ByMaterial{};
+			// How many of the parts wear something.
+			size_t Worn = 0;
+			// The last write of each watched component that was read.
+			std::array<uint64_t, 5> Writes{};
+			// The answers of every part at once hang on these.
+			uint64_t Shared = 0;
+			bool Ready = false;
+		};
+		WearIndex Wear{};
+
+		// How many parts were resolved since the world was made, for tests and
+		// benchmarks.
+		uint64_t PartsResolved = 0;
 
 		// The colour map a material names, or an invalid name.
 		//

@@ -685,10 +685,15 @@ namespace engine::scene {
 				);
 				if (state.Shader.IsValid()) release(state.Shader);
 				if (state.BakeShader.IsValid()) release(state.BakeShader);
-				state = {signature, shader, std::move(composed.Opacities), {}, {}, 0, 0};
+				state = {
+					.Signature = signature, .Shader = shader, .Opacities = std::move(composed.Opacities)
+				};
 				state.BakeShader = bakeShader;
 				state.BakeOutput = baking ? core::Name("bake/" + std::to_string(id)) : core::Name{};
 			}
+			state.Base = base;
+			state.Keywords = keywords;
+			state.Stacked = !layerless || baking;
 			if (layerless) plain.emplace(signature, state.Shader);
 			next.Shader = state.Shader;
 			if (state.BakeShader.IsValid()) {
