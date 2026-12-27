@@ -1,6 +1,7 @@
 // The crowns of a view's plants from above, so what is under them gets less of the
 // sky's light. `crown-sky.glsl` reads the map; the plants are the ones `Prepare` brought.
 
+#include "ContentHash.hpp"
 #include "SceneDepth.hpp"
 #include "foliage/FoliageDevice.hpp"
 #include "raytrace/GeometryScene.hpp"
@@ -190,11 +191,8 @@ namespace engine::render {
 		return covers;
 	}
 
-	bool FoliageDevice::CrownsDue(const View &view, const core::Vector3 &eye, bool wanted) {
-		Shade.Window = glm::vec4(0.0f);
-		if (!wanted || !Ready || Arena.Handle == nullptr) return false;
-		// Everything the map is made of, but for the eye's height.
-		uint64_t key = Arriving.size();
+	uint64_t FoliageDevice::CrownsOf(const View &view) const {
+		uint64_t key = 1;
 		bool any = false;
 		const auto mix = [&key](float value) {
 			key = scene::MixSignature(key, std::bit_cast<uint32_t>(value));
@@ -202,9 +200,9 @@ namespace engine::render {
 		for (const FoliageFieldView &field : view.Foliage) {
 			bool shades = false;
 			for (const uint64_t species : field.SpeciesKeys) {
-				const auto row = Own.LadderRows.find(species);
-				if (row == Own.LadderRows.end()) continue;
-				const Ladder &ladder = Own.Ladders[row->second];
+				const auto row = Now->Own.LadderRows.find(species);
+				if (row == Now->Own.LadderRows.end()) continue;
+				const Ladder &ladder = Now->Own.Ladders[row->second];
 				if (ladder.Count == 0 || ladder.Row.Crown.w <= 0.0f) continue;
 				shades = true;
 				key = scene::MixSignature(key, species);
@@ -227,16 +225,32 @@ namespace engine::render {
 				  turn.w})
 				mix(value);
 		}
-		if (!any) return false;
+		return any ? std::max<uint64_t>(key, 1) : 0;
+	}
+
+	bool FoliageDevice::CrownsDue(const View &view, const core::Vector3 &eye, bool wanted) {
+		if (Now == nullptr) return false;
+		CrownMap &shade = Now->Shade;
+		shade.Window = glm::vec4(0.0f);
+		if (!wanted || !Ready || Arena.Handle == nullptr) return false;
+		// Everything the map is made of. What the fields give to it is worked out when some
+		// plant or species is another.
+		const uint64_t from = ContentHash().Add(Now->Plants.Content).Add(Now->Own.Content).Value();
+		if (std::exchange(Now->CrownFrom, from) != from) Now->CrownFields = CrownsOf(view);
+		if (Now->CrownFields == 0) return false;
+		uint64_t key = scene::MixSignature(Now->CrownFields, Arriving.size());
+		const auto mix = [&key](float value) {
+			key = scene::MixSignature(key, std::bit_cast<uint32_t>(value));
+		};
 		const float step = CROWN_SPAN * CROWN_STEP;
 		const glm::vec2 corner = glm::round(glm::vec2(eye.X, eye.Z) / step) * step - CROWN_SPAN * 0.5f;
 		mix(corner.x), mix(corner.y);
-		if (key == CrownKey && Shade.Image != nullptr) {
-			Shade.Window = CrownWindow;
+		if (key == Now->CrownKey && shade.Image != nullptr) {
+			shade.Window = Now->CrownWindow;
 			return false;
 		}
-		CrownKey = key;
-		CrownWindow = {corner, 1.0f / CROWN_SPAN, eye.Y};
+		Now->CrownKey = key;
+		Now->CrownWindow = {corner, 1.0f / CROWN_SPAN, eye.Y};
 		return true;
 	}
 
@@ -244,9 +258,11 @@ namespace engine::render {
 		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view
 	) {
 		ENGINE_PROFILE_CAT("draw crowns from above", core::ProfileCategory::Render);
-		if (!LoadCrowns(state)) return;
+		if (Now == nullptr || !LoadCrowns(state) || !LoadCrownMap(state.Device, Now->Shade)) return;
+		CrownMap &map = Now->Shade;
+		const glm::vec4 &window = Now->CrownWindow;
 		CrownUniforms uniforms;
-		uniforms.Window = CrownWindow;
+		uniforms.Window = window;
 		SDL_GPUColorTargetInfo target{};
 		target.texture = Thick;
 		target.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -267,9 +283,9 @@ namespace engine::render {
 			// By species: its crown, or none.
 			std::vector<std::pair<const FoliageCrown *, float>> crowns(field.Species.size());
 			for (size_t kind = 0; kind < crowns.size(); ++kind) {
-				const auto row = Own.LadderRows.find(field.SpeciesKeys[kind]);
-				if (row == Own.LadderRows.end()) continue;
-				const Ladder &ladder = Own.Ladders[row->second];
+				const auto row = Now->Own.LadderRows.find(field.SpeciesKeys[kind]);
+				if (row == Now->Own.LadderRows.end()) continue;
+				const Ladder &ladder = Now->Own.Ladders[row->second];
 				const float shade = scene::FoliageShadeOf(field.Species[kind].CrownShade);
 				if (ladder.Count != 0 && shade > 0.0f) crowns[kind] = {&ladder.Crown, shade};
 			}
@@ -288,7 +304,7 @@ namespace engine::render {
 				const glm::vec3 half = glm::abs(glm::mat3_cast(turn)[0]) * (high.x - low.x) * 0.5f +
 									   glm::abs(glm::mat3_cast(turn)[1]) * (high.y - low.y) * 0.5f +
 									   glm::abs(glm::mat3_cast(turn)[2]) * (high.z - low.z) * 0.5f + away;
-				const glm::vec2 centre = glm::vec2(CrownWindow) + CROWN_SPAN * 0.5f;
+				const glm::vec2 centre = glm::vec2(window) + CROWN_SPAN * 0.5f;
 				if (std::abs(middle.x - centre.x) > half.x + CROWN_SPAN * 0.5f ||
 					std::abs(middle.z - centre.y) > half.z + CROWN_SPAN * 0.5f)
 					continue;
@@ -307,37 +323,35 @@ namespace engine::render {
 			}
 		}
 		SDL_EndGPURenderPass(pass);
-		target.texture = Shade.Image;
+		target.texture = map.Image;
 		target.load_op = SDL_GPU_LOADOP_DONT_CARE;
 		pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
 		if (pass == nullptr) return;
 		state.Graphics.Bind(pass, CrownClosed, PackTargetFormats(CROWN_FORMAT));
-		const SDL_GPUTextureSamplerBinding thick{Thick, Shade.Sampler};
+		const SDL_GPUTextureSamplerBinding thick{Thick, CrownSampler};
 		SDL_BindGPUFragmentSamplers(pass, 0, &thick, 1);
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
-		SDL_GenerateMipmapsForGPUTexture(command, Shade.Image);
+		SDL_GenerateMipmapsForGPUTexture(command, map.Image);
 		SDL_GPUStorageBufferReadWriteBinding rows{};
-		rows.buffer = Shade.Rows;
+		rows.buffer = map.Rows;
 		rows.cycle = true;
 		SDL_GPUComputePass *const copy = SDL_BeginGPUComputePass(command, nullptr, 0, &rows, 1);
 		if (copy == nullptr) return;
 		SDL_BindGPUComputePipeline(copy, CrownCopy);
-		const SDL_GPUTextureSamplerBinding image{Shade.Image, Shade.Sampler};
+		const SDL_GPUTextureSamplerBinding image{map.Image, CrownSampler};
 		SDL_BindGPUComputeSamplers(copy, 0, &image, 1);
 		const CrownRowsUniforms shape{
-			CrownWindow, {CROWN_ROWS_SIDE, CROWN_ROWS_SKIP, uint32_t(std::bit_width(CROWN_ROWS_SIDE)), 0}
+			window, {CROWN_ROWS_SIDE, CROWN_ROWS_SKIP, uint32_t(std::bit_width(CROWN_ROWS_SIDE)), 0}
 		};
 		SDL_PushGPUComputeUniformData(command, 0, &shape, sizeof(shape));
 		SDL_DispatchGPUCompute(copy, (CROWN_ROWS + 63) / 64, 1, 1);
 		SDL_EndGPUComputePass(copy);
-		Shade.Window = CrownWindow;
+		map.Window = window;
 	}
 
 	bool FoliageDevice::LoadCrowns(RendererAccess::Impl &state) {
-		if (Shade.Image != nullptr) return true;
-		if (CrownsTried) return false;
-		CrownsTried = true;
+		if (std::exchange(CrownsTried, true)) return CrownsReady;
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = CROWN_FORMAT;
@@ -346,15 +360,13 @@ namespace engine::render {
 		info.layer_count_or_depth = 1;
 		info.num_levels = 1;
 		Thick = gpu::CreateTexture(state.Device, &info);
-		info.num_levels = uint32_t(std::bit_width(CROWN_SIDE));
-		SDL_GPUTexture *const image = gpu::CreateTexture(state.Device, &info);
 		SDL_GPUSamplerCreateInfo sampler{};
 		sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
 		sampler.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
 		sampler.address_mode_u = sampler.address_mode_v = sampler.address_mode_w =
 			SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
 		sampler.max_lod = 16.0f;
-		Shade.Sampler = SDL_CreateGPUSampler(state.Device, &sampler);
+		CrownSampler = SDL_CreateGPUSampler(state.Device, &sampler);
 
 		SDL_GPUShader *const vertex =
 			state.LoadShader("crown-cover.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 1);
@@ -377,28 +389,45 @@ namespace engine::render {
 			CrownCover = SDL_CreateGPUGraphicsPipeline(state.Device, &pipeline);
 		if (vertex != nullptr) SDL_ReleaseGPUShader(state.Device, vertex);
 		if (fragment != nullptr) SDL_ReleaseGPUShader(state.Device, fragment);
+		CrownCopy = state.LoadComputePipeline("crown-rows.comp", 1, 0, 0, 1, 64, 1, 1);
+		CrownsReady =
+			Thick != nullptr && CrownCopy != nullptr && CrownSampler != nullptr && CrownCover != nullptr &&
+			state.EnsureFullscreen(CrownClosed, "crown-closed.frag", 1, 0, std::array{CROWN_FORMAT});
+		if (!CrownsReady)
+			ENGINE_WARN("foliage: crowns do not shade the ground under them: {}", SDL_GetError());
+		return CrownsReady;
+	}
+
+	bool FoliageDevice::LoadCrownMap(SDL_GPUDevice *device, CrownMap &map) {
+		if (map.Image != nullptr) return true;
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.format = CROWN_FORMAT;
+		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.width = info.height = CROWN_SIDE;
+		info.layer_count_or_depth = 1;
+		info.num_levels = uint32_t(std::bit_width(CROWN_SIDE));
+		map.Image = gpu::CreateTexture(device, &info);
 		SDL_GPUBufferCreateInfo rows{};
 		rows.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 		rows.size = uint32_t(sizeof(CrownRowsUniforms) + CROWN_ROWS * sizeof(glm::vec4));
-		Shade.Rows = gpu::CreateBuffer(state.Device, &rows);
-		CrownCopy = state.LoadComputePipeline("crown-rows.comp", 1, 0, 0, 1, 64, 1, 1);
-		if (Thick == nullptr || Shade.Rows == nullptr || CrownCopy == nullptr || image == nullptr ||
-			Shade.Sampler == nullptr || CrownCover == nullptr ||
-			!state.EnsureFullscreen(CrownClosed, "crown-closed.frag", 1, 0, std::array{CROWN_FORMAT})) {
-			ENGINE_WARN("foliage: crowns do not shade the ground under them: {}", SDL_GetError());
-			if (image != nullptr) gpu::ReleaseTexture(state.Device, image);
-			return false;
-		}
-		Shade.Image = image;
-		return true;
+		map.Rows = gpu::CreateBuffer(device, &rows);
+		map.Sampler = CrownSampler;
+		if (map.Image != nullptr && map.Rows != nullptr) return true;
+		ReleaseCrownMap(device, map);
+		return false;
+	}
+
+	void FoliageDevice::ReleaseCrownMap(SDL_GPUDevice *device, CrownMap &map) {
+		if (map.Image != nullptr) gpu::ReleaseTexture(device, map.Image);
+		if (map.Rows != nullptr) gpu::ReleaseBuffer(device, map.Rows);
+		map = {};
 	}
 
 	void FoliageDevice::ReleaseCrowns(SDL_GPUDevice *device) {
-		for (SDL_GPUTexture **image : {&Shade.Image, &Thick})
-			if (*image != nullptr) gpu::ReleaseTexture(device, std::exchange(*image, nullptr));
-		if (Shade.Rows != nullptr) gpu::ReleaseBuffer(device, std::exchange(Shade.Rows, nullptr));
+		if (Thick != nullptr) gpu::ReleaseTexture(device, std::exchange(Thick, nullptr));
 		if (CrownCopy != nullptr) SDL_ReleaseGPUComputePipeline(device, std::exchange(CrownCopy, nullptr));
-		if (Shade.Sampler != nullptr) SDL_ReleaseGPUSampler(device, std::exchange(Shade.Sampler, nullptr));
+		if (CrownSampler != nullptr) SDL_ReleaseGPUSampler(device, std::exchange(CrownSampler, nullptr));
 		if (CrownCover != nullptr) SDL_ReleaseGPUGraphicsPipeline(device, std::exchange(CrownCover, nullptr));
 	}
 }

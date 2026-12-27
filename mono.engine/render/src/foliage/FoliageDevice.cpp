@@ -25,7 +25,9 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <optional>
+#include <tuple>
 #include <utility>
 
 namespace engine::render {
@@ -112,6 +114,16 @@ namespace engine::render {
 		constexpr uint64_t FOLIAGE_KEPT_FRAMES = 180;
 		// Batches a visible plant's word can name.
 		constexpr size_t MAXIMUM_VISIBLE_BATCHES = 1u << 20;
+		// What an eye knows of the batches holds for this many metres around where it looked,
+		// and while its lens is within this factor of what it was.
+		constexpr float FOLIAGE_STRIDE = 4.0f;
+		constexpr float FOLIAGE_LENS_ROOM = 1.1f;
+		// The same for how far the picture of an eye with parallel rays goes past its edges. The
+		// sun's near map swings about the camera as it turns.
+		constexpr float FOLIAGE_MAP_ROOM = 48.0f;
+		// A plant the near plane cuts, but for a lens wider than 150 degrees, is no further from
+		// the eye than this many times its own reach.
+		constexpr float FOLIAGE_CUT_REACH = 8.0f;
 
 		constexpr SDL_GPUVertexBufferDescription FOLIAGE_VERTICES[] = {
 			{0, sizeof(assets::MeshVertex), SDL_GPU_VERTEXINPUTRATE_VERTEX, 0},
@@ -181,11 +193,10 @@ namespace engine::render {
 			return local;
 		}
 
-		// Whether a plane passes through a box, or leaves it out.
-		bool FoliageBoxCut(const glm::vec4 &plane, const glm::vec3 &low, const glm::vec3 &high) {
-			const glm::vec3 centre = (low + high) * 0.5f, half = (high - low) * 0.5f;
-			const glm::vec3 normal(plane);
-			return glm::dot(normal, centre) - glm::dot(glm::abs(normal), half) + plane.w < 0.0f;
+		// Whether an eye has no vanishing point.
+		bool FoliageRaysParallel(const FoliageLook &look) {
+			const glm::mat4 &matrix = look.ViewProjection;
+			return matrix[0][3] == 0.0f && matrix[1][3] == 0.0f && matrix[2][3] == 0.0f;
 		}
 
 		bool
@@ -459,12 +470,12 @@ namespace engine::render {
 		Held &held = Fields[FoliageFieldKey(world, name, field.Source)];
 		held.Seen = Serial;
 		if (held.Revision == field.Revision && (Full || !held.Short)) return held;
-		++RunsChanged;
 		// The new runs are taken first, so a batch in both keeps its place.
 		Held old = std::exchange(held, Held{});
 		held.World = world;
 		held.Name = name;
 		held.Revision = field.Revision;
+		held.Version = ++Versions;
 		held.Seen = Serial;
 		held.Runs.reserve(field.Batches.size());
 		held.Keys.reserve(field.Batches.size());
@@ -473,6 +484,7 @@ namespace engine::render {
 			held.Keys.push_back(batch.Key);
 			held.LargestScale = std::max(held.LargestScale, batch.LargestScale);
 			held.Short = held.Short || held.Runs.back() == nullptr;
+			held.Waits = held.Waits || (held.Runs.back() != nullptr && held.Runs.back()->Waiting != nullptr);
 		}
 		DropField(old);
 		return held;
@@ -678,8 +690,8 @@ namespace engine::render {
 		const auto [found, made] = tables.LadderRows.try_emplace(key, uint32_t(tables.Ladders.size()));
 		if (!made) return found->second;
 		Ladder &ladder = tables.Ladders.emplace_back();
+		ladder.Key = key;
 		ladder.Look = species;
-		ladder.Nearest = FOLIAGE_NEVER;
 		FoliageSpeciesRow &row = ladder.Row;
 		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
 		std::array<uint32_t, scene::FOLIAGE_LODS> levels{};
@@ -716,7 +728,7 @@ namespace engine::render {
 			before = std::max(before, at * Detail);
 			row.Starts[rung - 1] = before;
 		}
-		const bool pictures = &tables == &Inner;
+		const bool pictures = &tables == &Now->Inner;
 		const bool impostors =
 			Impostors && species.ImpostorDistance >= 0.0f && ImpostorBake != nullptr &&
 			(pictures ? ImpostorPicture != nullptr : ImpostorSurface != nullptr && ImpostorShadow != nullptr);
@@ -748,8 +760,7 @@ namespace engine::render {
 					for (uint32_t rung = 1; rung < ladder.Count; ++rung)
 						row.Starts[rung - 1] = FOLIAGE_AT_ONCE;
 				++ladder.Count;
-				// The wide maps' ladders are those of the view once more.
-				if (&tables != &Wide) ++(pictures ? Last.PictureImpostors : Last.Impostors);
+				++(pictures ? Last.PictureImpostors : Last.Impostors);
 			} else if (const ImpostorAtlas *const shade =
 						   pictures ? nullptr
 									: state.Impostors->FindShade(ladder.ImpostorKey, *ladder.Meshes[0])) {
@@ -757,7 +768,7 @@ namespace engine::render {
 				// it. The coarse sun maps take the last level whatever the distance is.
 				ladder.Impostor = shade;
 				++ladder.Count;
-				if (&tables == &Own) ++Last.ImpostorShades;
+				++Last.ImpostorShades;
 			}
 		}
 		row.Shape = {
@@ -780,100 +791,270 @@ namespace engine::render {
 		return found->second;
 	}
 
-	void FoliageDevice::Gather(
-		const FoliageFieldView &field, const Held &held, std::span<const FoliageLook> looks, Tables &tables
-	) {
-		const glm::vec3 at = FoliageVector(field.Frame.Position);
-		const glm::quat turn = field.Frame.Rotation();
-		Planes.assign(looks.size(), {});
-		Froms.assign(looks.size(), glm::vec3(0.0f));
-		for (size_t index = 0; index < looks.size(); ++index) {
-			if (!looks[index].Used) continue;
-			Planes[index] = FoliagePlanesIn(FoliagePlanes(looks[index]), at, turn);
-			Froms[index] = glm::conjugate(turn) * (FoliageVector(looks[index].Eye) - at);
-		}
+	// --- What an eye may see --------------------------------------------------
 
-		std::array<uint32_t, 64> small{};
-		std::vector<uint32_t> large;
-		std::span<uint32_t> rows(small);
-		if (field.Species.size() > small.size()) {
-			large.resize(field.Species.size());
-			rows = large;
+	FoliageDevice::Scene &FoliageDevice::SceneOf(const View &view, uint64_t world, const core::Name &name) {
+		const auto found = std::ranges::find_if(Scenes, [&](const std::unique_ptr<Scene> &scene) {
+			return scene->World == world && scene->Name == name && scene->Target == view.Target;
+		});
+		if (found != Scenes.end()) return **found;
+		Scene &made = *Scenes.emplace_back(std::make_unique<Scene>());
+		made.World = world;
+		made.Name = name;
+		made.Target = view.Target;
+		return made;
+	}
+
+	void FoliageDevice::Drop(SDL_GPUDevice *device, Scene &scene) {
+		const auto release = [&](Buffer &buffer) {
+			if (buffer.Handle != nullptr) gpu::ReleaseBuffer(device, buffer.Handle);
+			buffer = {};
+		};
+		release(scene.Plants.Batches);
+		for (Tables *tables : {&scene.Own, &scene.Inner}) {
+			release(tables->Species);
+			for (Eye &eye : tables->Eyes)
+				for (Buffer *buffer :
+					 {&eye.Chunks, &eye.Rooms, &eye.Buckets, &eye.Visible, &eye.Table, &eye.Arguments})
+					release(*buffer);
 		}
-		// Of any of its plants at scale one: how far it reaches past its origin, and how far
-		// from an eye it is still drawn.
-		float widest = 0.0f, shownTo = 0.0f;
-		bool casts = false;
-		for (size_t kind = 0; kind < field.Species.size(); ++kind) {
-			rows[kind] = tables.LadderRows.at(field.SpeciesKeys[kind]);
-			const Ladder &ladder = tables.Ladders[rows[kind]];
-			if (ladder.Count == 0) continue;
-			widest = std::max(widest, FoliageReachOf(ladder.Row));
-			shownTo = std::max(shownTo, ladder.Row.Shape.z);
-			casts = casts || ladder.Look.CastShadow;
+		ReleaseCrownMap(device, scene.Shade);
+		if (Now == &scene) Now = nullptr;
+	}
+
+	void FoliageDevice::ReadLadders(RendererAccess::Impl &state, const View &view, Tables &tables) {
+		// In the view's own order, which walking about does not change: where a species' row and
+		// its buckets are goes by it.
+		const std::vector<Ladder> before = std::exchange(tables.Ladders, {});
+		tables.LadderRows.clear();
+		tables.BucketCount = 0;
+		if (tables.Key == Now->Plants.Fields) {
+			for (const Ladder &ladder : before)
+				LadderOf(state, view, ladder.Look, ladder.Key, tables);
+		} else {
+			for (const FoliageFieldView &field : view.Foliage)
+				for (size_t kind = 0; kind < field.Species.size(); ++kind)
+					LadderOf(state, view, field.Species[kind], field.SpeciesKeys[kind], tables);
+			tables.Key = Now->Plants.Fields;
 		}
-		// No batch of the field passes for an eye its whole box fails for.
-		const glm::vec3 fieldLow = FoliageVector(field.Minimum) - widest * held.LargestScale;
-		const glm::vec3 fieldHigh = FoliageVector(field.Maximum) + widest * held.LargestScale;
-		Seeing.clear();
-		for (size_t index = 0; index < looks.size(); ++index) {
-			const FoliageLook &look = looks[index];
-			if (!look.Used || (look.Casts && !casts)) continue;
-			if (!FoliageBoxSeen(Planes[index], fieldLow, fieldHigh)) continue;
-			float closest = look.Away;
-			if (look.Away <= 0.0f) {
-				closest = FoliageBoxDistance(Froms[index], fieldLow, fieldHigh).first;
-				if (look.Reach > 0.0f && closest > look.Reach) continue;
+		ReadPlants(state, view, tables);
+
+		ContentHash all;
+		tables.SpeciesRows.clear();
+		for (const Ladder &ladder : tables.Ladders) {
+			tables.SpeciesRows.push_back(ladder.Row);
+			// The key alone says that an impostor may be asked for, before there is one.
+			all.AddRow(ladder.Row)
+				.Add(ladder.Key)
+				.Add(ladder.ImpostorKey)
+				.Add(ladder.Impostor)
+				.Add(ladder.Impostor != nullptr ? ladder.Impostor->Revision : 0);
+			for (uint32_t level = 0; level < ladder.MeshCount; ++level)
+				all.Add(ladder.Meshes[level]).Add(ladder.Meshes[level]->Revision);
+		}
+		tables.Content = all.Value();
+	}
+
+	void FoliageDevice::ListBatches(const View &view) {
+		Stock &stock = Now->Plants;
+		const auto stand = [&](size_t index, FoliageBatchRow &row) {
+			const core::CFrame &frame = view.Foliage[index].Frame;
+			const glm::quat turn = frame.Rotation();
+			row.Position = glm::vec4(FoliageVector(frame.Position), 0.0f);
+			row.Rotation = {turn.x, turn.y, turn.z, turn.w};
+		};
+		ContentHash all;
+		all.Add(stock.Fields);
+		for (const Held *held : Now->Holds)
+			all.Add(held->Version);
+		// A field that turns is listed as another. One that only goes keeps its rows, and what
+		// eyes know of them holds for as far as it went.
+		bool moved = false;
+		double gone = 0.0;
+		for (size_t index = 0; index < stock.Frames.size(); ++index) {
+			const core::CFrame &before = stock.Frames[index];
+			// Of another set of fields, which is listed anew whatever this says.
+			if (index >= view.Foliage.size()) break;
+			const core::CFrame &frame = view.Foliage[index].Frame;
+			const bool turned = frame.Rotation() != before.Rotation();
+			if (turned) all.Add(Serial);
+			moved = moved || turned || frame.Position != before.Position;
+			gone = std::max(gone, double((frame.Position - before.Position).Magnitude()));
+		}
+		if (stock.Key == all.Value()) {
+			if (!moved) return;
+			for (size_t index = 0; index < stock.Frames.size(); ++index) {
+				stock.Frames[index] = view.Foliage[index].Frame;
+				for (uint32_t row = stock.First[index]; row < stock.First[index + 1]; ++row)
+					stand(index, stock.Rows[row]);
 			}
-			if (closest * look.Lens < shownTo * held.LargestScale) Seeing.push_back(index);
+			stock.Gone += gone;
+			stock.Content = ++Versions;
+			return;
 		}
-		if (Seeing.empty()) return;
+		stock.Key = all.Value();
+		stock.Version = stock.Content = ++Versions;
+		stock.Rows.clear();
+		stock.First.assign(1, 0);
+		stock.Frames.clear();
+		std::vector<uint32_t> rows;
+		for (size_t index = 0; index < view.Foliage.size(); ++index) {
+			const FoliageFieldView &field = view.Foliage[index];
+			const Held &held = *Now->Holds[index];
+			rows.clear();
+			for (const uint64_t species : field.SpeciesKeys)
+				rows.push_back(Now->Own.LadderRows.at(species));
+			for (size_t batch = 0; batch < field.Batches.size(); ++batch) {
+				const Run *const run = held.Runs[batch];
+				// Plants on their way are not there to draw.
+				if (run == nullptr || run->Waiting != nullptr) continue;
+				if (stock.Rows.size() >= MAXIMUM_VISIBLE_BATCHES) break;
+				const scene::FoliageBatch &source = field.Batches[batch];
+				FoliageBatchRow &row = stock.Rows.emplace_back();
+				stand(index, row);
+				row.Range = {run->First, run->Count, rows[field.SpeciesOf[batch]], run->Serial};
+				row.Low = glm::vec4(FoliageVector(source.Minimum), source.SmallestScale);
+				row.High = glm::vec4(FoliageVector(source.Maximum), source.LargestScale);
+			}
+			stock.First.push_back(uint32_t(stock.Rows.size()));
+			stock.Frames.push_back(field.Frame);
+		}
+		// Whoever turned is where it is now, so the next frame finds it unturned.
+		ContentHash settled;
+		settled.Add(stock.Fields);
+		for (const Held *held : Now->Holds)
+			settled.Add(held->Version);
+		stock.Key = settled.Value();
+	}
 
-		for (size_t batch = 0; batch < field.Batches.size(); ++batch) {
-			const Run *const run = held.Runs[batch];
-			// Plants on their way are not there to draw.
-			if (run == nullptr || run->Waiting != nullptr) continue;
-			Ladder &ladder = tables.Ladders[rows[field.SpeciesOf[batch]]];
-			if (ladder.Count == 0) continue;
-			const scene::FoliageBatch &source = field.Batches[batch];
-			const FoliageSpeciesRow &row = ladder.Row;
-			const float middle = glm::length(glm::vec3(row.Centre)) * source.LargestScale;
-			const float reach = FoliageReachOf(row) * source.LargestScale;
-			const glm::vec3 low = FoliageVector(source.Minimum) - reach;
-			const glm::vec3 high = FoliageVector(source.Maximum) + reach;
-			const auto levelAt = [&](float away) {
-				uint32_t level = 0;
-				while (level + 1 < ladder.Count && away >= row.Starts[level])
-					++level;
-				return level;
-			};
-			uint32_t slot = ~0u;
-			for (const size_t index : Seeing) {
-				const FoliageLook &look = looks[index];
-				if (look.Casts && !ladder.Look.CastShadow) continue;
-				if (!FoliageBoxSeen(Planes[index], low, high)) continue;
-				auto [near, far] = FoliageBoxDistance(
-					Froms[index],
-					FoliageVector(source.Minimum) - middle,
-					FoliageVector(source.Maximum) + middle
-				);
-				if (look.Away > 0.0f)
-					near = far = look.Away;
-				else if (look.Reach > 0.0f && near > look.Reach)
-					continue;
-				const float closest = near * look.Lens / source.LargestScale;
-				const float furthest = far * look.Lens / source.SmallestScale;
-				if (closest >= row.Shape.z) continue;
-				if (slot == ~0u) {
-					if (tables.BatchRows.size() >= MAXIMUM_VISIBLE_BATCHES) return;
-					slot = uint32_t(tables.BatchRows.size());
-					tables.BatchRows.push_back(
-						{glm::vec4(at, 0.0f),
-						 glm::vec4(turn.x, turn.y, turn.z, turn.w),
-						 {run->First, run->Count, rows[field.SpeciesOf[batch]], run->Serial}}
-					);
+	uint64_t FoliageDevice::WalkedFor(const FoliageLook &look, bool picture, const Tables &tables) const {
+		ContentHash all;
+		all.Add(Now->Plants.Version)
+			.Add(tables.Content)
+			.Add(
+				(look.Casts ? 1u : 0u) | (look.Fades ? 2u : 0u) | (look.Ends ? 4u : 0u) |
+				(look.Kept ? 8u : 0u) | (picture ? 16u : 0u)
+			)
+			.Add(look.Skip)
+			.AddRow(look.Reach)
+			.AddRow(look.Away > 0.0f ? look.Away * look.Lens : 0.0f);
+		if (look.Kept) all.Add(Now->Plants.Content).Add(FoliageLookContent(look));
+		return all.Value();
+	}
+
+	bool
+	FoliageDevice::Stands(const FoliageLook &look, bool picture, const Tables &tables, const Eye &eye) const {
+		if (eye.Walked != WalkedFor(look, picture, tables)) return false;
+		if (look.Kept) return true;
+		const glm::vec3 now = FoliageVector(look.Eye);
+		const float gone = float(Now->Plants.Gone - eye.Gone);
+		if (look.Away <= 0.0f) {
+			if (glm::distance(now, FoliageVector(eye.From.Eye)) + gone > FOLIAGE_STRIDE) return false;
+			if (look.Lens > eye.From.Lens * FOLIAGE_LENS_ROOM ||
+				look.Lens * FOLIAGE_LENS_ROOM < eye.From.Lens)
+				return false;
+		}
+		if (!FoliageRaysParallel(look)) return !FoliageRaysParallel(eye.From);
+		const std::array<glm::vec4, 6> planes = FoliagePlanes(look), before = FoliagePlanes(eye.From);
+		for (size_t plane = 0; plane < planes.size(); ++plane) {
+			const glm::vec3 turned = glm::vec3(planes[plane]) - glm::vec3(before[plane]);
+			const float turn = glm::length(turned);
+			// Without an end any turn may bring plants in from far away.
+			if (turn > 0.0f && look.Reach <= 0.0f) return false;
+			if (turn * look.Reach + std::abs(glm::dot(turned, now) + planes[plane].w - before[plane].w) +
+					gone >
+				FOLIAGE_MAP_ROOM)
+				return false;
+		}
+		return true;
+	}
+
+	void FoliageDevice::Walk(const FoliageLook &look, bool picture, const Tables &tables, Eye &eye) {
+		ENGINE_PROFILE_CAT("foliage gather", core::ProfileCategory::Render);
+		const Stock &stock = Now->Plants;
+		eye.Walked = WalkedFor(look, picture, tables);
+		eye.From = look;
+		eye.Gone = stock.Gone;
+		eye.BucketRows.assign(tables.BucketCount, {});
+		eye.ChunkRows.clear();
+		eye.Uses.assign(tables.Ladders.size(), {});
+		eye.BatchContent = 0;
+		eye.Words = (tables.BucketCount + 63) / 64;
+		const size_t fields = stock.Frames.size();
+		eye.Plants.assign(fields, 0);
+		eye.Balls.assign(fields, glm::vec4(0.0f));
+		eye.Masks.assign(fields * eye.Words, 0);
+
+		const float stride = look.Kept ? 0.0f : FOLIAGE_STRIDE;
+		const float room = look.Kept || look.Away > 0.0f ? 1.0f : FOLIAGE_LENS_ROOM;
+		const bool parallel = FoliageRaysParallel(look);
+		// Turning about is what an eye does most, so what lies beside its picture is only left out
+		// where rays are parallel, or for an eye that is looked through again whenever it turns.
+		const bool cuts = parallel || look.Kept;
+		std::array<glm::vec4, 6> planes = FoliagePlanes(look);
+		if (!look.Kept)
+			for (glm::vec4 &plane : planes)
+				plane.w += FOLIAGE_MAP_ROOM;
+
+		// By ladder: what batches of it have in common.
+		struct Kind {
+			float Middle = 0.0f, Reach = 0.0f;
+			uint64_t Content = 0;
+		};
+		std::vector<Kind> kinds(tables.Ladders.size());
+		for (size_t index = 0; index < kinds.size(); ++index) {
+			const Ladder &ladder = tables.Ladders[index];
+			kinds[index].Middle = glm::length(glm::vec3(ladder.Row.Centre));
+			kinds[index].Reach = FoliageReachOf(ladder.Row);
+			if (!look.Kept || ladder.Count == 0) continue;
+			// Where its buckets begin does not show.
+			FoliageSpeciesRow row = ladder.Row;
+			row.Levels[1] = 0;
+			kinds[index].Content = ContentHash()
+									   .AddRow(row)
+									   .Add(ladder.Meshes[ladder.MeshCount - 1]->Revision)
+									   .Add(ladder.Impostor)
+									   .Value();
+		}
+
+		for (size_t field = 0; field < fields; ++field) {
+			const glm::vec3 at = FoliageVector(stock.Frames[field].Position);
+			const glm::quat turn = stock.Frames[field].Rotation();
+			const std::array<glm::vec4, 6> local = FoliagePlanesIn(planes, at, turn);
+			const glm::vec3 from = glm::conjugate(turn) * (FoliageVector(look.Eye) - at);
+			glm::vec3 all(FOLIAGE_NEVER), over(-FOLIAGE_NEVER);
+			uint64_t *const mask = eye.Masks.data() + field * eye.Words;
+			for (uint32_t slot = stock.First[field]; slot < stock.First[field + 1]; ++slot) {
+				const FoliageBatchRow &batch = stock.Rows[slot];
+				const Ladder &ladder = tables.Ladders[batch.Range[2]];
+				if (ladder.Count == 0 || (look.Casts && !ladder.Look.CastShadow)) continue;
+				const Kind &kind = kinds[batch.Range[2]];
+				const FoliageSpeciesRow &row = ladder.Row;
+				const float smallest = batch.Low.w, largest = batch.High.w;
+				const glm::vec3 low(batch.Low), high(batch.High);
+				float near = look.Away, far = look.Away;
+				if (look.Away <= 0.0f) {
+					std::tie(near, far) =
+						FoliageBoxDistance(from, low - kind.Middle * largest, high + kind.Middle * largest);
+					near = std::max(near - stride, 0.0f);
+					far += stride;
+					if (look.Reach > 0.0f && near > look.Reach) continue;
 				}
-				Eye &into = tables.Eyes[index];
+				const float closest = near * look.Lens / (largest * room);
+				const float furthest = far * look.Lens * room / smallest;
+				if (closest >= row.Shape.z) continue;
+				const float reach = kind.Reach * largest;
+				if (cuts && !FoliageBoxSeen(local, low - reach, high + reach)) continue;
+				all = glm::min(all, low - reach);
+				over = glm::max(over, high + reach);
+
+				const uint32_t count = batch.Range[1];
+				const auto levelAt = [&](float away) {
+					uint32_t level = 0;
+					while (level + 1 < ladder.Count && away >= row.Starts[level])
+						++level;
+					return level;
+				};
 				// A level that fades in starts short of where it takes over.
 				const auto drawn = [&](uint32_t level) {
 					if (level >= ladder.MeshCount) return level;
@@ -881,131 +1062,190 @@ namespace engine::render {
 					return std::min(level + look.Skip, end - 1);
 				};
 				uint32_t first = drawn(levelAt(closest));
-				// A plant the near plane cuts stays a mesh.
-				if (FoliageBoxCut(Planes[index][4], low, high)) first = std::min(first, ladder.MeshCount - 1);
+				// A plant the near plane cuts stays a mesh. The plane of an eye with a vanishing
+				// point is as good as at it, and no other plant beside it is in the picture.
+				if (look.Ends && (parallel || picture || near <= FOLIAGE_CUT_REACH * reach))
+					first = std::min(first, ladder.MeshCount - 1);
 				const uint32_t last =
 					drawn(levelAt(look.Fades ? furthest / (1.0f - FOLIAGE_FADE_SHARE) : furthest));
-				if (!look.Casts && ladder.ImpostorKey != 0 && furthest > ladder.ImpostorStart)
-					ladder.Beyond += run->Count;
-				if (look.Casts && look.Skip >= scene::FOLIAGE_LODS) ladder.Shading += run->Count;
-				if (into.BucketRows.size() < tables.BucketCount) into.BucketRows.resize(tables.BucketCount);
-				for (uint32_t level = first; level <= last; ++level)
-					into.BucketRows[row.Levels[1] + level][2] += run->Count;
-				for (uint32_t plant = 0; plant < run->Count; plant += FOLIAGE_CHUNK)
-					into.ChunkRows.push_back({slot, plant});
-				into.Candidates += run->Count;
-				if (!look.Casts) ladder.Nearest = std::min(ladder.Nearest, near / source.LargestScale);
+				for (uint32_t level = first; level <= last; ++level) {
+					const uint32_t bucket = row.Levels[1] + level;
+					eye.BucketRows[bucket][2] += count;
+					mask[bucket / 64] |= uint64_t{1} << (bucket % 64);
+				}
+				for (uint32_t plant = 0; plant < count; plant += FOLIAGE_CHUNK)
+					eye.ChunkRows.push_back({slot, plant});
+				eye.Plants[field] += count;
+				Use &use = eye.Uses[batch.Range[2]];
+				if (look.Casts) {
+					if (look.Skip >= scene::FOLIAGE_LODS) use.Shading += count;
+				} else {
+					use.Nearest = std::min(use.Nearest, near / largest);
+					if (ladder.ImpostorKey != 0 && furthest > ladder.ImpostorStart) use.Beyond += count;
+				}
+				if (look.Kept) {
+					// A sum, so the order of the batches does not count.
+					FoliageBatchRow said = batch;
+					said.Range[2] = 0;
+					eye.BatchContent += ContentHash().AddRow(said).Add(kind.Content).Value();
+				}
 			}
+			if (eye.Plants[field] > 0)
+				eye.Balls[field] = glm::vec4((all + over) * 0.5f, glm::length(over - all) * 0.5f);
+		}
+
+		// What is nearest is drawn first, so what stands behind it is hidden before its pixels
+		// are worked out.
+		eye.Order.resize(tables.Ladders.size());
+		std::iota(eye.Order.begin(), eye.Order.end(), 0u);
+		std::ranges::stable_sort(eye.Order, {}, [&](uint32_t ladder) { return eye.Uses[ladder].Nearest; });
+		eye.Capacity = 0;
+		for (const uint32_t index : eye.Order) {
+			const FoliageSpeciesRow &row = tables.Ladders[index].Row;
+			for (uint32_t level = 0; level < tables.Ladders[index].Count; ++level) {
+				std::array<uint32_t, 4> &bucket = eye.BucketRows[row.Levels[1] + level];
+				bucket[1] = eye.Capacity;
+				eye.Capacity += bucket[2];
+			}
+		}
+		eye.Rows = ContentHash()
+					   .AddRows(std::span<const std::array<uint32_t, 4>>(eye.BucketRows))
+					   .AddRows(std::span<const std::array<uint32_t, 2>>(eye.ChunkRows))
+					   .Value();
+	}
+
+	void FoliageDevice::Sight(const FoliageLook &look, Eye &eye) const {
+		const std::array<glm::vec4, 6> planes = FoliagePlanes(look);
+		const Stock &stock = Now->Plants;
+		eye.Candidates = 0;
+		eye.Shown.assign(eye.Words, 0);
+		for (size_t field = 0; field < eye.Plants.size(); ++field) {
+			if (eye.Plants[field] == 0) continue;
+			const glm::vec4 &ball = eye.Balls[field];
+			const core::CFrame &frame = stock.Frames[field];
+			const glm::vec3 centre = FoliageVector(frame.Position) + frame.Rotation() * glm::vec3(ball);
+			bool seen = true;
+			for (const glm::vec4 &plane : planes)
+				seen =
+					seen && plane.x * centre.x + plane.y * centre.y + plane.z * centre.z + plane.w >= -ball.w;
+			if (!seen) continue;
+			eye.Candidates += eye.Plants[field];
+			for (size_t word = 0; word < eye.Words; ++word)
+				eye.Shown[word] |= eye.Masks[field * eye.Words + word];
 		}
 	}
 
-	// Lays the buckets out one after another and lists a draw for each material run
-	// of the ones in use.
 	void FoliageDevice::ListDraws(
-		RendererAccess::Impl &state, const View &view, std::span<const FoliageLook> looks, Tables &tables
+		RendererAccess::Impl &state, const View &view, const FoliageLook &look, const Tables &tables, Eye &eye
 	) {
 		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
 		const float focal =
 			view.Target != nullptr ? 0.5f * float(view.Target->Height) * view.SeenFrom().Zoom : 1024.0f;
-		for (size_t index = 0; index < looks.size(); ++index) {
-			Eye &eye = tables.Eyes[index];
-			if (eye.ChunkRows.empty()) continue;
-			eye.BucketRows.resize(tables.BucketCount);
-			for (const Ladder &ladder : tables.Ladders) {
-				for (uint32_t level = 0; level < ladder.Count; ++level) {
-					const uint32_t bucket = ladder.Row.Levels[1] + level;
-					std::array<uint32_t, 4> &room = eye.BucketRows[bucket];
-					if (room[2] == 0) continue;
-					room[1] = eye.Capacity;
-					eye.Capacity += room[2];
-					if (level >= ladder.MeshCount) {
-						DrawCall call;
-						call.Impostor = ladder.Impostor;
-						call.Surface = {ladder.Look.Roughness, 0.0f, ladder.Look.Translucency, 0.0f};
-						call.Nearest = std::max(
-							ladder.Nearest,
-							ladder.ImpostorStart * (1.0f - FOLIAGE_FADE_SHARE) / looks[index].Lens
-						);
-						// The square leans and does not shake.
-						call.Sway = {ladder.Row.Wind.x, 0.0f, 0.0f};
-						if (looks[index].Casts)
-							call.Content =
-								ContentHash().Add(ladder.Impostor).Add(ladder.Impostor->Revision).Value();
-						eye.Draws.push_back(call);
-						eye.TableRows.push_back({bucket, 6, 0, 0});
-						continue;
-					}
-					const MeshEntry &mesh = *ladder.Meshes[level];
-					const auto list = [&](const MeshRange &range,
-										  core::Name name,
-										  const std::array<float, 4> &colour) {
-						if (range.IndexCount == 0) return;
-						DrawCall call;
-						call.Texture = state.Textures.Default();
-						uint64_t picture = 0;
-						if (name.IsValid()) {
-							const core::Name owner =
-								state.TextureContentOwnerWithFallback(name, contentOwner, view.WorldName, {});
-							SDL_GPUTexture *const found = state.Textures.FindWorn(name, owner);
-							// Leaves without their holes are worse than no leaves for a moment.
-							if (found == nullptr && state.AwaitingTexture(name, owner)) return;
-							call.Texture = found != nullptr ? found : state.Textures.Missing();
-							if (looks[index].Casts) {
-								picture = state.Textures.RevisionOf(name, owner);
-							} else {
-								// The picture is taken as spanning the plant once.
-								const float pixels =
-									2.0f * ladder.Row.Centre.w * focal / std::max(ladder.Nearest, 0.5f);
-								if (const auto stream = state.Textures.StreamOf(name, owner))
-									state.Textures.RequestDetail(
-										stream, 1.0f / std::max(pixels, 1.0f), pixels
-									);
-							}
-						}
-						call.Colour = {colour[0], colour[1], colour[2], colour[3]};
-						call.Surface = {
-							ladder.Look.Roughness,
-							ladder.Look.AlphaCutoff,
-							ladder.Look.Translucency,
-							(name.IsValid() ? 1.0f : 0.0f) + (ladder.Flat ? 2.0f : 0.0f)
-						};
-						call.Nearest = std::max(
-							ladder.Nearest,
-							level == 0 ? 0.0f
-									   : ladder.Row.Starts[level - 1] * (1.0f - FOLIAGE_FADE_SHARE) /
-											 looks[index].Lens
-						);
-						call.Sway = {
-							ladder.Row.Wind.x, ladder.Row.Wind.y, ladder.Row.Wind.z * ladder.Row.Shape.x
-						};
-						if (looks[index].Casts)
-							call.Content = ContentHash()
-											   .Add(mesh.Revision)
-											   .Add(range.FirstIndex - mesh.Whole.FirstIndex)
-											   .Add(range.IndexCount)
-											   .Add(call.Texture)
-											   .Add(picture)
-											   .AddRow(call.Colour.a)
-											   .AddRow(call.Surface.y)
-											   .Value();
-						eye.Draws.push_back(call);
-						eye.TableRows.push_back(
-							{bucket,
-							 range.IndexCount,
-							 range.FirstIndex,
-							 std::bit_cast<uint32_t>(range.VertexOffset)}
-						);
-					};
-					if (mesh.Runs.empty()) list(mesh.Whole, {}, {1.0f, 1.0f, 1.0f, 1.0f});
-					for (size_t run = 0; run < mesh.Runs.size(); ++run)
-						list(
-							mesh.Runs[run],
-							run < mesh.Textures.size() ? mesh.Textures[run] : core::Name{},
-							run < mesh.Colours.size() ? mesh.Colours[run] : std::array{1.0f, 1.0f, 1.0f, 1.0f}
-						);
+		eye.TableRows.clear();
+		eye.Draws.clear();
+		eye.Drawn = 0;
+		for (const uint32_t index : eye.Order) {
+			const Ladder &ladder = tables.Ladders[index];
+			const float nearest = eye.Uses[index].Nearest;
+			for (uint32_t level = 0; level < ladder.Count; ++level) {
+				const uint32_t bucket = ladder.Row.Levels[1] + level;
+				if (eye.BucketRows[bucket][2] == 0) continue;
+				// A draw nothing in sight needs keeps its place among the arguments, so that
+				// turning about sends no other table.
+				const bool shown = (eye.Shown[bucket / 64] >> (bucket % 64) & 1) != 0;
+				if (level >= ladder.MeshCount) {
+					eye.TableRows.push_back({bucket, 6, 0, 0});
+					DrawCall &call = eye.Draws.emplace_back();
+					call.Hidden = !shown;
+					if (!shown) continue;
+					++eye.Drawn;
+					call.Impostor = ladder.Impostor;
+					call.Surface = {ladder.Look.Roughness, 0.0f, ladder.Look.Translucency, 0.0f};
+					call.Nearest =
+						std::max(nearest, ladder.ImpostorStart * (1.0f - FOLIAGE_FADE_SHARE) / look.Lens);
+					// The square leans and does not shake.
+					call.Sway = {ladder.Row.Wind.x, 0.0f, 0.0f};
+					if (look.Casts)
+						call.Content =
+							ContentHash().Add(ladder.Impostor).Add(ladder.Impostor->Revision).Value();
+					continue;
 				}
+				const MeshEntry &mesh = *ladder.Meshes[level];
+				const auto list = [&](const MeshRange &range,
+									  core::Name name,
+									  const std::array<float, 4> &colour) {
+					if (range.IndexCount == 0) return;
+					eye.TableRows.push_back(
+						{bucket,
+						 range.IndexCount,
+						 range.FirstIndex,
+						 std::bit_cast<uint32_t>(range.VertexOffset)}
+					);
+					DrawCall &call = eye.Draws.emplace_back();
+					call.Hidden = !shown;
+					if (!shown) return;
+					call.Texture = state.Textures.Default();
+					uint64_t picture = 0;
+					if (name.IsValid()) {
+						const core::Name owner =
+							state.TextureContentOwnerWithFallback(name, contentOwner, view.WorldName, {});
+						SDL_GPUTexture *const found = state.Textures.FindWorn(name, owner);
+						// Leaves without their holes are worse than no leaves for a moment.
+						call.Hidden = found == nullptr && state.AwaitingTexture(name, owner);
+						if (call.Hidden) return;
+						call.Texture = found != nullptr ? found : state.Textures.Missing();
+						if (look.Casts) {
+							picture = state.Textures.RevisionOf(name, owner);
+						} else {
+							// The picture is taken as spanning the plant once.
+							const float pixels = 2.0f * ladder.Row.Centre.w * focal / std::max(nearest, 0.5f);
+							if (const auto stream = state.Textures.StreamOf(name, owner))
+								state.Textures.RequestDetail(stream, 1.0f / std::max(pixels, 1.0f), pixels);
+						}
+					}
+					++eye.Drawn;
+					call.Colour = {colour[0], colour[1], colour[2], colour[3]};
+					call.Surface = {
+						ladder.Look.Roughness,
+						ladder.Look.AlphaCutoff,
+						ladder.Look.Translucency,
+						(name.IsValid() ? 1.0f : 0.0f) + (ladder.Flat ? 2.0f : 0.0f)
+					};
+					call.Nearest = std::max(
+						nearest,
+						level == 0 ? 0.0f
+								   : ladder.Row.Starts[level - 1] * (1.0f - FOLIAGE_FADE_SHARE) / look.Lens
+					);
+					call.Sway = {
+						ladder.Row.Wind.x, ladder.Row.Wind.y, ladder.Row.Wind.z * ladder.Row.Shape.x
+					};
+					if (look.Casts)
+						call.Content = ContentHash()
+										   .Add(mesh.Revision)
+										   .Add(range.FirstIndex - mesh.Whole.FirstIndex)
+										   .Add(range.IndexCount)
+										   .Add(call.Texture)
+										   .Add(picture)
+										   .AddRow(call.Colour.a)
+										   .AddRow(call.Surface.y)
+										   .Value();
+				};
+				if (mesh.Runs.empty()) list(mesh.Whole, {}, {1.0f, 1.0f, 1.0f, 1.0f});
+				for (size_t run = 0; run < mesh.Runs.size(); ++run)
+					list(
+						mesh.Runs[run],
+						run < mesh.Textures.size() ? mesh.Textures[run] : core::Name{},
+						run < mesh.Colours.size() ? mesh.Colours[run] : std::array{1.0f, 1.0f, 1.0f, 1.0f}
+					);
 			}
 		}
+		if (eye.Drawn == 0) eye.Draws.clear();
+		if (!look.Kept) return;
+		// A sum, so the order of the draws does not count either.
+		uint64_t draws = 0;
+		for (const DrawCall &call : eye.Draws)
+			draws += call.Content;
+		eye.Content = ContentHash().Add(FoliageLookContent(look)).Add(eye.BatchContent).Add(draws).Value();
 	}
 
 	void FoliageDevice::WantImpostors(RendererAccess::Impl &state, const View &view, const Tables &tables) {
@@ -1014,9 +1254,20 @@ namespace engine::render {
 			SDL_GPUTexture *Texture = nullptr;
 			FoliageMaterialUniforms Material;
 		};
-		for (const Ladder &ladder : tables.Ladders) {
-			if (ladder.Shading > 0 && ladder.ImpostorKey != 0) state.Impostors->KeepShade(ladder.ImpostorKey);
-			if (ladder.Beyond == 0) continue;
+		const auto sum = [&](size_t ladder, uint64_t Use::*of) {
+			uint64_t all = 0;
+			for (const Eye &eye : tables.Eyes)
+				if (eye.Candidates > 0) all += eye.Uses[ladder].*of;
+			return all;
+		};
+		// The shade the wide maps keep comes before what the camera wants baked.
+		for (size_t index = 0; index < tables.Ladders.size(); ++index)
+			if (tables.Ladders[index].ImpostorKey != 0 && sum(index, &Use::Shading) > 0)
+				state.Impostors->KeepShade(tables.Ladders[index].ImpostorKey);
+		for (size_t index = 0; index < tables.Ladders.size(); ++index) {
+			const Ladder &ladder = tables.Ladders[index];
+			const uint64_t beyond = sum(index, &Use::Beyond);
+			if (beyond == 0) continue;
 			const MeshEntry &mesh = *ladder.Meshes[0];
 			// The level that would be drawn where the impostor begins. It is only looked at to
 			// tell whether the impostor is better, so nothing about it is in the recipe.
@@ -1067,8 +1318,7 @@ namespace engine::render {
 			subject.Key = ladder.ImpostorKey;
 			subject.Recipe = recipe;
 			subject.Mesh = &mesh;
-			subject.Worth =
-				double(ladder.Beyond) * ladder.Meshes[ladder.MeshCount - 1]->Whole.IndexCount / 3.0;
+			subject.Worth = double(beyond) * ladder.Meshes[ladder.MeshCount - 1]->Whole.IndexCount / 3.0;
 			const auto drawer = [this, &state](std::vector<BakeRun> list) {
 				return [this, &state, runs = std::move(list)](
 						   SDL_GPUCommandBuffer *command,
@@ -1165,186 +1415,50 @@ namespace engine::render {
 		return true;
 	}
 
-	bool
-	FoliageDevice::Cull(SDL_GPUCommandBuffer *command, std::span<const FoliageLook> looks, Tables &tables) {
-		for (size_t index = 0; index < looks.size(); ++index) {
-			const FoliageLook &look = looks[index];
-			Eye &eye = tables.Eyes[index];
-			if (eye.Draws.empty()) continue;
-			FoliageCullUniforms uniforms;
-			uniforms.Planes = FoliagePlanes(look);
-			uniforms.Eye = FoliageEyeOf(look);
-			const uint32_t chunks = uint32_t(eye.ChunkRows.size());
-			uniforms.Counts = {chunks, FOLIAGE_GROUP_ROW, look.Skip, look.Fades ? 1u : 0u};
-			uniforms.Limits.x = look.Reach > 0.0f ? look.Reach : std::numeric_limits<float>::max();
-			uniforms.Limits.y = look.Thins;
-			{
-				std::array<SDL_GPUStorageBufferReadWriteBinding, 2> written{};
-				written[0].buffer = eye.Buckets.Handle;
-				written[1].buffer = eye.Visible.Handle;
-				written[1].cycle = true;
-				SDL_GPUComputePass *const pass =
-					SDL_BeginGPUComputePass(command, nullptr, 0, written.data(), 2);
-				if (pass == nullptr) return false;
-				SDL_BindGPUComputePipeline(pass, CullPipeline);
-				SDL_GPUBuffer *const read[]{
-					eye.Chunks.Handle, tables.Batches.Handle, tables.Species.Handle, Arena.Handle
-				};
-				SDL_BindGPUComputeStorageBuffers(pass, 0, read, 4);
-				SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
-				SDL_DispatchGPUCompute(
-					pass,
-					std::min(chunks, FOLIAGE_GROUP_ROW),
-					(chunks + FOLIAGE_GROUP_ROW - 1) / FOLIAGE_GROUP_ROW,
-					1
-				);
-				SDL_EndGPUComputePass(pass);
-			}
-			SDL_GPUStorageBufferReadWriteBinding arguments{};
-			arguments.buffer = eye.Arguments.Handle;
-			arguments.cycle = true;
-			SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(command, nullptr, 0, &arguments, 1);
+	bool FoliageDevice::Cull(
+		SDL_GPUCommandBuffer *command, const FoliageLook &look, const Tables &tables, Eye &eye
+	) {
+		FoliageCullUniforms uniforms;
+		uniforms.Planes = FoliagePlanes(look);
+		uniforms.Eye = FoliageEyeOf(look);
+		const uint32_t chunks = uint32_t(eye.ChunkRows.size());
+		uniforms.Counts = {chunks, FOLIAGE_GROUP_ROW, look.Skip, look.Fades ? 1u : 0u};
+		uniforms.Limits.x = look.Reach > 0.0f ? look.Reach : std::numeric_limits<float>::max();
+		uniforms.Limits.y = look.Thins;
+		{
+			std::array<SDL_GPUStorageBufferReadWriteBinding, 2> written{};
+			written[0].buffer = eye.Buckets.Handle;
+			written[1].buffer = eye.Visible.Handle;
+			written[1].cycle = true;
+			SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(command, nullptr, 0, written.data(), 2);
 			if (pass == nullptr) return false;
-			SDL_BindGPUComputePipeline(pass, ArgumentsPipeline);
-			SDL_GPUBuffer *const read[]{eye.Buckets.Handle, eye.Table.Handle};
-			SDL_BindGPUComputeStorageBuffers(pass, 0, read, 2);
-			const std::array<uint32_t, 4> count{uint32_t(eye.Draws.size()), 0, 0, 0};
-			SDL_PushGPUComputeUniformData(command, 0, count.data(), sizeof(count));
-			SDL_DispatchGPUCompute(pass, (count[0] + 63) / 64, 1, 1);
+			SDL_BindGPUComputePipeline(pass, CullPipeline);
+			SDL_GPUBuffer *const read[]{
+				eye.Chunks.Handle, Now->Plants.Batches.Handle, tables.Species.Handle, Arena.Handle
+			};
+			SDL_BindGPUComputeStorageBuffers(pass, 0, read, 4);
+			SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
+			SDL_DispatchGPUCompute(
+				pass,
+				std::min(chunks, FOLIAGE_GROUP_ROW),
+				(chunks + FOLIAGE_GROUP_ROW - 1) / FOLIAGE_GROUP_ROW,
+				1
+			);
 			SDL_EndGPUComputePass(pass);
 		}
+		SDL_GPUStorageBufferReadWriteBinding arguments{};
+		arguments.buffer = eye.Arguments.Handle;
+		arguments.cycle = true;
+		SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(command, nullptr, 0, &arguments, 1);
+		if (pass == nullptr) return false;
+		SDL_BindGPUComputePipeline(pass, ArgumentsPipeline);
+		SDL_GPUBuffer *const read[]{eye.Buckets.Handle, eye.Table.Handle};
+		SDL_BindGPUComputeStorageBuffers(pass, 0, read, 2);
+		const std::array<uint32_t, 4> count{uint32_t(eye.Draws.size()), 0, 0, 0};
+		SDL_PushGPUComputeUniformData(command, 0, count.data(), sizeof(count));
+		SDL_DispatchGPUCompute(pass, (count[0] + 63) / 64, 1, 1);
+		SDL_EndGPUComputePass(pass);
 		return true;
-	}
-
-	void FoliageDevice::Tables::Clear(size_t eyes) {
-		BatchRows.clear();
-		Ladders.clear();
-		LadderRows.clear();
-		BucketCount = 0;
-		FiledFrom = Filed = 0;
-		if (Eyes.size() < eyes) Eyes.resize(eyes);
-		for (Eye &eye : Eyes) {
-			eye.ChunkRows.clear();
-			eye.BucketRows.clear();
-			eye.Candidates = 0;
-		}
-		ClearDraws();
-	}
-
-	void FoliageDevice::Tables::ClearDraws() {
-		SpeciesRows.clear();
-		for (Eye &eye : Eyes) {
-			eye.TableRows.clear();
-			eye.Draws.clear();
-			eye.Capacity = 0;
-		}
-	}
-
-	uint64_t FoliageDevice::SourceOfWide(const View &view, std::span<const FoliageLook> looks) const {
-		ContentHash all;
-		const auto [world, name] = FoliageWorldOf(view);
-		all.Add(RunsChanged).Add(world).Add(name.Id());
-		for (size_t index = 0; index < looks.size(); ++index)
-			if (looks[index].Used) all.Add(index).Add(FoliageLookContent(looks[index]));
-		std::vector<uint64_t> kinds;
-		kinds.reserve(Own.Ladders.size());
-		for (const Ladder &ladder : Own.Ladders) {
-			// Where its buckets begin goes by the order of the fields.
-			FoliageSpeciesRow row = ladder.Row;
-			row.Levels[1] = 0;
-			ContentHash kind;
-			// The key alone says that a shade may be asked for, before there is one.
-			kind.AddRow(row)
-				.Add(ladder.ImpostorKey)
-				.Add(ladder.Impostor)
-				.Add(ladder.Impostor != nullptr ? ladder.Impostor->Revision : 0);
-			for (uint32_t level = 0; level < ladder.MeshCount; ++level)
-				kind.Add(ladder.Meshes[level]).Add(ladder.Meshes[level]->Revision);
-			kinds.push_back(kind.Value());
-		}
-		all.Add(view.Foliage.size());
-		for (const FoliageFieldView &field : view.Foliage) {
-			all.Add(field.Source.Id)
-				.Add(field.Revision)
-				.AddRow(FoliageVector(field.Frame.Position))
-				.AddRow(field.Frame.Rotation());
-			for (const uint64_t species : field.SpeciesKeys)
-				all.Add(species).Add(kinds[Own.LadderRows.at(species)]);
-		}
-		return all.Value();
-	}
-
-	void FoliageDevice::GatherWide(
-		RendererAccess::Impl &state,
-		const View &view,
-		std::span<const Held *const> holds,
-		std::span<const FoliageLook> looks
-	) {
-		if (std::ranges::none_of(looks, &FoliageLook::Used)) {
-			Wide.Clear(looks.size());
-			return;
-		}
-		const uint64_t from = SourceOfWide(view, looks);
-		Last.WideFiled = Wide.FiledFrom == from;
-		if (Last.WideFiled) return;
-		Wide.Clear(looks.size());
-		// In the view's own order, which walking about does not change.
-		for (const FoliageFieldView &field : view.Foliage)
-			for (size_t kind = 0; kind < field.Species.size(); ++kind)
-				(void)LadderOf(state, view, field.Species[kind], field.SpeciesKeys[kind], Wide);
-		ReadPlants(state, view, Wide);
-		for (size_t at = 0; at < holds.size(); ++at)
-			Gather(view.Foliage[at], *holds[at], looks, Wide);
-		Wide.FiledFrom = from;
-
-		// Another field coming or going moves the buckets of the rest, which does not show.
-		std::vector<uint64_t> kinds;
-		kinds.reserve(Wide.Ladders.size());
-		for (const Ladder &ladder : Wide.Ladders) {
-			FoliageSpeciesRow row = ladder.Row;
-			row.Levels[1] = 0;
-			kinds.push_back(
-				ContentHash()
-					.AddRow(row)
-					.Add(ladder.Count == 0 ? 0 : ladder.Meshes[ladder.MeshCount - 1]->Revision)
-					.Add(ladder.Impostor)
-					.Value()
-			);
-		}
-		ContentHash filed;
-		filed.AddRows(std::span<const FoliageBatchRow>(Wide.BatchRows));
-		for (Eye &eye : Wide.Eyes) {
-			filed.AddRows(std::span<const std::array<uint32_t, 2>>(eye.ChunkRows));
-			// A sum, so the order of the batches does not count.
-			eye.BatchContent = 0;
-			for (const auto &[slot, plant] : eye.ChunkRows) {
-				if (plant != 0) continue;
-				FoliageBatchRow row = Wide.BatchRows[slot];
-				const uint64_t kind = kinds[std::exchange(row.Range[2], 0)];
-				eye.BatchContent += ContentHash().AddRow(row).Add(kind).Value();
-			}
-		}
-		Wide.Filed = filed.Value();
-	}
-
-	uint64_t FoliageDevice::ContentOfWide(std::span<const FoliageLook> looks) {
-		ContentHash whole;
-		whole.Add(Wide.Filed).AddRows(std::span<const FoliageSpeciesRow>(Wide.SpeciesRows));
-		for (size_t index = 0; index < looks.size(); ++index) {
-			Eye &eye = Wide.Eyes[index];
-			if (eye.Draws.empty()) continue;
-			const uint64_t look = FoliageLookContent(looks[index]);
-			whole.Add(look)
-				.Add(index)
-				.AddRows(std::span<const std::array<uint32_t, 4>>(eye.BucketRows))
-				.AddRows(std::span<const std::array<uint32_t, 4>>(eye.TableRows));
-			// A sum, so the order of the draws does not count either.
-			uint64_t draws = 0;
-			for (const DrawCall &call : eye.Draws)
-				draws += call.Content;
-			eye.Content = ContentHash().Add(look).Add(eye.BatchContent).Add(draws).Value();
-		}
-		return whole.Value();
 	}
 
 	bool FoliageDevice::Finish(
@@ -1352,59 +1466,76 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *command,
 		const View &view,
 		std::span<const FoliageLook> looks,
-		Tables &tables
+		Tables &tables,
+		bool pictures
 	) {
-		if (tables.BatchRows.empty()) return true;
-		for (size_t index = 0; index < looks.size(); ++index)
-			tables.Eyes[index].ViewProjection = looks[index].ViewProjection;
-		ListDraws(state, view, looks, tables);
-		for (const Ladder &ladder : tables.Ladders)
-			tables.SpeciesRows.push_back(ladder.Row);
-		if (&tables == &Wide) {
-			const uint64_t content = ContentOfWide(looks);
-			if (std::exchange(Wide.Sent, 0) == content) {
-				Wide.Sent = content;
-				return true;
+		Stock &stock = Now->Plants;
+		if (!pictures) Last.WideFiled = true;
+		// The eyes whose plants have to be filed.
+		std::vector<std::pair<size_t, uint64_t>> due;
+		for (size_t index = 0; index < looks.size(); ++index) {
+			const FoliageLook &look = looks[index];
+			Eye &eye = tables.Eyes[index];
+			eye.Draws.clear();
+			eye.Candidates = 0;
+			if (!look.Used || stock.Rows.empty()) continue;
+			if (!Stands(look, pictures, tables, eye)) {
+				Walk(look, pictures, tables, eye);
+				if (look.Kept) Last.WideFiled = false;
 			}
-			const bool sent = SendTables(state, command, looks, Wide);
-			if (sent) Wide.Sent = content;
-			return sent;
+			Sight(look, eye);
 		}
-		const bool ready = SendTables(state, command, looks, tables);
-		if (ready && std::ranges::any_of(tables.Ladders, [&](const Ladder &ladder) {
-				const glm::vec4 &sway = ladder.Row.Wind;
-				return ladder.Nearest < FOLIAGE_NEVER &&
-					   ((Bent.Wind.w > 0.0f && sway.x + sway.y > 0.0f) || (Trodden && sway.z > 0.0f));
-			}))
-			MovedFrame = state.FrameCounter;
-		return ready;
-	}
+		if (Impostors) WantImpostors(state, view, tables);
 
-	bool FoliageDevice::SendTables(
-		RendererAccess::Impl &state,
-		SDL_GPUCommandBuffer *command,
-		std::span<const FoliageLook> looks,
-		Tables &tables
-	) {
-		for (size_t index = 0; index < looks.size(); ++index)
-			Count(RenderCounter::FoliagePlantsTested, tables.Eyes[index].Candidates);
+		ENGINE_PROFILE_CAT("foliage tables", core::ProfileCategory::Render);
 		constexpr SDL_GPUBufferUsageFlags READ = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ;
 		constexpr SDL_GPUBufferUsageFlags DRAWN = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 		constexpr SDL_GPUBufferUsageFlags WRITTEN = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
 		Uploads.clear();
-		const auto send = [&](Buffer &buffer, const auto &rows, SDL_GPUBufferUsageFlags usage) {
+		// Sends rows whose content is not what the device has of them.
+		const auto keep = [&](Buffer &buffer,
+							  const auto &rows,
+							  SDL_GPUBufferUsageFlags usage,
+							  uint64_t &sent,
+							  uint64_t content) {
+			if (sent == content) return true;
+			sent = 0;
 			const uint64_t bytes = rows.size() * sizeof(rows[0]);
 			if (!Reserve(state.Device, buffer, bytes, usage)) return false;
 			Uploads.push_back({buffer.Handle, 0, rows.data(), uint32_t(bytes), true});
+			sent = content;
 			return true;
 		};
-		bool ready = send(tables.Batches, tables.BatchRows, READ | DRAWN) &&
-					 send(tables.Species, tables.SpeciesRows, READ | DRAWN);
-		for (Eye &eye : tables.Eyes) {
+		bool ready = true;
+		for (size_t index = 0; index < looks.size(); ++index) {
+			const FoliageLook &look = looks[index];
+			Eye &eye = tables.Eyes[index];
+			if (eye.Candidates == 0) continue;
+			ListDraws(state, view, look, tables, eye);
 			if (eye.Draws.empty()) continue;
-			ready = ready && send(eye.Chunks, eye.ChunkRows, READ) &&
-					send(eye.Buckets, eye.BucketRows, READ | WRITTEN) &&
-					send(eye.Table, eye.TableRows, READ) &&
+			eye.ViewProjection = look.ViewProjection;
+			const uint64_t table =
+				ContentHash().AddRows(std::span<const std::array<uint32_t, 4>>(eye.TableRows)).Value();
+			// A map that is kept reads what was filed for it the last time.
+			const uint64_t filed = ContentHash()
+									   .Add(stock.Content)
+									   .Add(tables.Content)
+									   .Add(eye.Rows)
+									   .Add(table)
+									   .Add(FoliageLookContent(look))
+									   .Value();
+			if (look.Kept && eye.Filed == filed) continue;
+			eye.Filed = 0;
+			due.emplace_back(index, filed);
+			ready = ready && keep(eye.Chunks, eye.ChunkRows, READ, eye.ChunksSent, eye.Rows) &&
+					keep(eye.Rooms, eye.BucketRows, READ, eye.RoomsSent, eye.Rows) &&
+					keep(eye.Table, eye.TableRows, READ, eye.TableSent, table) &&
+					Reserve(
+						state.Device,
+						eye.Buckets,
+						eye.BucketRows.size() * sizeof(eye.BucketRows[0]),
+						READ | WRITTEN
+					) &&
 					Reserve(state.Device, eye.Visible, uint64_t(eye.Capacity) * 8, WRITTEN | DRAWN) &&
 					Reserve(
 						state.Device,
@@ -1413,11 +1544,57 @@ namespace engine::render {
 						WRITTEN | SDL_GPU_BUFFERUSAGE_INDIRECT
 					);
 		}
-		ready = ready && Send(state, command) && Cull(command, looks, tables);
-		if (!ready)
+		if (!due.empty())
+			ready =
+				ready && keep(stock.Batches, stock.Rows, READ | DRAWN, stock.Sent, stock.Content) &&
+				keep(tables.Species, tables.SpeciesRows, READ | DRAWN, tables.SpeciesSent, tables.Content);
+		ready = ready && Send(state, command);
+		if (ready && !due.empty()) {
+			// Counts start each frame from what the rooms say, which the device copies itself.
+			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+			ready = copy != nullptr;
+			for (size_t at = 0; ready && at < due.size(); ++at) {
+				const Eye &eye = tables.Eyes[due[at].first];
+				const SDL_GPUBufferLocation from{eye.Rooms.Handle, 0}, to{eye.Buckets.Handle, 0};
+				SDL_CopyGPUBufferToBuffer(
+					copy, &from, &to, uint32_t(eye.BucketRows.size() * sizeof(eye.BucketRows[0])), true
+				);
+			}
+			if (copy != nullptr) SDL_EndGPUCopyPass(copy);
+		}
+		for (const auto &[index, filed] : due) {
+			Eye &eye = tables.Eyes[index];
+			Count(RenderCounter::FoliagePlantsTested, eye.Candidates);
+			ready = ready && Cull(command, looks[index], tables, eye);
+			if (ready) eye.Filed = filed;
+		}
+		if (!ready) {
+			// What of it reached the device nobody can say.
+			ForgetSent();
 			for (Eye &eye : tables.Eyes)
 				eye.Draws.clear();
-		return ready;
+			return false;
+		}
+		for (size_t index = 0; index < looks.size(); ++index) {
+			if (looks[index].Casts) continue;
+			if (std::ranges::any_of(tables.Eyes[index].Draws, [&](const DrawCall &call) {
+					return !call.Hidden && ((Bent.Wind.w > 0.0f && call.Sway.x + call.Sway.y > 0.0f) ||
+											(Trodden && call.Sway.z > 0.0f));
+				}))
+				MovedFrame = state.FrameCounter;
+		}
+		return true;
+	}
+
+	void FoliageDevice::ForgetSent() {
+		for (const std::unique_ptr<Scene> &scene : Scenes) {
+			scene->Plants.Sent = 0;
+			for (Tables *tables : {&scene->Own, &scene->Inner}) {
+				tables->SpeciesSent = 0;
+				for (Eye &eye : tables->Eyes)
+					eye.ChunksSent = eye.RoomsSent = eye.TableSent = eye.Filed = 0;
+			}
+		}
 	}
 
 	bool FoliageDevice::FollowCharacters(const View &view, const core::Vector3 &eye, double seconds) {
@@ -1529,20 +1706,22 @@ namespace engine::render {
 		ENGINE_PROFILE_CAT("prepare foliage", core::ProfileCategory::Render);
 		++Serial;
 		Last = {};
-		Own.Clear(frame.Looks.size());
-		// What they are filed from may be what it was, see `GatherWide`.
-		if (Wide.Eyes.empty()) Wide.Clear(frame.Looks.size());
-		Wide.ClearDraws();
 		// Nobody asks for the pictures of a view without plants, so the last view's go here.
-		Inner.Clear(0);
+		Now = nullptr;
 		Uploads.clear();
 		Trodden = false;
-		if (Serial % 64 == 0)
+		if (Serial % 64 == 0) {
 			std::erase_if(Fields, [&](const auto &entry) {
 				if (entry.second.Seen + FOLIAGE_KEPT_FRAMES >= Serial) return false;
 				DropField(entry.second);
 				return true;
 			});
+			std::erase_if(Scenes, [&](const std::unique_ptr<Scene> &scene) {
+				if (scene->Seen + FOLIAGE_KEPT_FRAMES >= Serial) return false;
+				Drop(state.Device, *scene);
+				return true;
+			});
+		}
 		std::erase_if(Trails, [&](const Trail &trail) { return trail.Seen + FOLIAGE_KEPT_FRAMES < Serial; });
 		Impostors = frame.Impostors && state.Impostors != nullptr;
 		Detail = frame.Detail;
@@ -1572,28 +1751,39 @@ namespace engine::render {
 		const core::Vector3 &eye = camera.Eye;
 		Bent.Eye = FoliageEyeOf(camera);
 		Trodden = FollowCharacters(view, eye, frame.Seconds);
-		// The nearest field first. It arrives first, and it is drawn first, so what stands
-		// behind its plants is hidden before its pixels are worked out.
-		std::vector<const FoliageFieldView *> order;
-		order.reserve(view.Foliage.size());
-		for (const FoliageFieldView &field : view.Foliage)
-			order.push_back(&field);
-		std::ranges::sort(order, {}, [&](const FoliageFieldView *field) {
-			return (field->Frame.Position - eye).MagnitudeSquared();
-		});
-		// As the view has them.
-		std::vector<const Held *> holds(view.Foliage.size());
+		Now = &SceneOf(view, world, name);
+		Now->Seen = Serial;
+		for (Tables *tables : {&Now->Own, &Now->Inner})
+			for (Eye &eye : tables->Eyes) {
+				eye.Draws.clear();
+				eye.Candidates = 0;
+			}
+		if (Now->Own.Eyes.size() < frame.Looks.size()) Now->Own.Eyes.resize(frame.Looks.size());
 		{
 			ENGINE_PROFILE_CAT("foliage species", core::ProfileCategory::Render);
-			for (const FoliageFieldView *field : order)
-				for (size_t kind = 0; kind < field->Species.size(); ++kind)
-					(void)LadderOf(state, view, field->Species[kind], field->SpeciesKeys[kind], Own);
-			ReadPlants(state, view, Own);
+			ContentHash fields;
+			for (const FoliageFieldView &field : view.Foliage)
+				fields.Add(field.Source.Id).Add(field.Revision);
+			Now->Plants.Fields = fields.Value();
+			ReadLadders(state, view, Now->Own);
 		}
 		{
 			ENGINE_PROFILE_CAT("foliage fields", core::ProfileCategory::Render);
-			for (const FoliageFieldView *field : order)
-				holds[size_t(field - view.Foliage.data())] = &Hold(*field, world, name);
+			// The nearest field first, as it arrives first.
+			Now->Holds.assign(view.Foliage.size(), nullptr);
+			bool strange = false;
+			for (size_t index = 0; index < view.Foliage.size() && !strange; ++index) {
+				const auto held = Fields.find(FoliageFieldKey(world, name, view.Foliage[index].Source));
+				strange = held == Fields.end() || held->second.Revision != view.Foliage[index].Revision;
+			}
+			std::vector<size_t> order(view.Foliage.size());
+			std::iota(order.begin(), order.end(), size_t{0});
+			if (strange)
+				std::ranges::sort(order, {}, [&](size_t index) {
+					return (view.Foliage[index].Frame.Position - eye).MagnitudeSquared();
+				});
+			for (const size_t index : order)
+				Now->Holds[index] = &Hold(view.Foliage[index], world, name);
 		}
 
 		// The plants that are due, and room for them.
@@ -1637,40 +1827,28 @@ namespace engine::render {
 			Uploads.clear();
 			for (size_t run = 0; run < taken; ++run)
 				Arriving[run]->Waiting.reset();
-			++RunsChanged;
+			for (auto &[key, held] : Fields) {
+				if (!held.Waits) continue;
+				held.Version = ++Versions;
+				held.Waits = std::ranges::any_of(held.Runs, [](const Run *run) {
+					return run != nullptr && run->Waiting != nullptr;
+				});
+			}
 			Arriving.erase(Arriving.begin(), Arriving.begin() + std::ptrdiff_t(taken));
 			Count(RenderCounter::FoliagePlantsUploaded, sent);
 		}
 
-		std::array<FoliageLook, size_t(FoliageEye::Count)> own = frame.Looks, wide = frame.Looks;
-		for (size_t index = 0; index < own.size(); ++index)
-			(&TablesOf(FoliageEye(index)) == &Own ? wide : own)[index].Used = false;
-		{
-			ENGINE_PROFILE_CAT("foliage gather", core::ProfileCategory::Render);
-			for (const FoliageFieldView *field : order)
-				Gather(*field, *holds[size_t(field - view.Foliage.data())], own, Own);
-		}
-		{
-			ENGINE_PROFILE_CAT("foliage gather wide", core::ProfileCategory::Render);
-			GatherWide(state, view, holds, wide);
-		}
-		Last.Fields = uint32_t(order.size());
-		Last.Batches = uint32_t(Own.BatchRows.size());
+		ListBatches(view);
+		Last.Fields = uint32_t(view.Foliage.size());
+		Last.Batches = uint32_t(Now->Plants.Rows.size());
 		Last.ResidentPlants = ArenaPlants;
 		for (const auto &[first, count] : Spare)
 			Last.ResidentPlants -= count;
-		if (Impostors) {
-			// The shade the wide maps keep comes before what the camera wants baked.
-			WantImpostors(state, view, Wide);
-			WantImpostors(state, view, Own);
-		}
-		ENGINE_PROFILE_CAT("foliage tables", core::ProfileCategory::Render);
-		(void)Finish(state, command, view, own, Own);
-		(void)Finish(state, command, view, wide, Wide);
+		(void)Finish(state, command, view, frame.Looks, Now->Own, false);
 		for (size_t index = 0; index < frame.Looks.size(); ++index) {
-			const Eye &eye = TablesOf(FoliageEye(index)).Eyes[index];
-			Last.Candidates[index] = eye.Candidates;
-			Last.Draws[index] = uint32_t(eye.Draws.size());
+			const Eye &own = Now->Own.Eyes[index];
+			Last.Candidates[index] = own.Candidates;
+			Last.Draws[index] = own.Draws.empty() ? 0 : own.Drawn;
 		}
 	}
 
@@ -1681,27 +1859,21 @@ namespace engine::render {
 		std::span<const FoliageLook> looks
 	) {
 		ENGINE_PROFILE_CAT("prepare foliage pictures", core::ProfileCategory::Render);
-		Inner.Clear(looks.size());
-		if (looks.empty() || view.Foliage.empty() || !Ready || Picture == nullptr) return;
-		const auto [world, name] = FoliageWorldOf(view);
-		std::vector<std::pair<const FoliageFieldView *, const Held *>> shown;
-		for (const FoliageFieldView &field : view.Foliage) {
-			const auto held = Fields.find(FoliageFieldKey(world, name, field.Source));
-			if (held == Fields.end() || held->second.Revision != field.Revision) continue;
-			for (size_t kind = 0; kind < field.Species.size(); ++kind)
-				(void)LadderOf(state, view, field.Species[kind], field.SpeciesKeys[kind], Inner);
-			shown.emplace_back(&field, &held->second);
+		if (Now == nullptr) return;
+		Tables &tables = Now->Inner;
+		for (Eye &eye : tables.Eyes) {
+			eye.Draws.clear();
+			eye.Candidates = 0;
 		}
-		ReadPlants(state, view, Inner);
-		for (const auto &[field, held] : shown)
-			Gather(*field, *held, looks, Inner);
-		if (Impostors) WantImpostors(state, view, Inner);
-		(void)Finish(state, command, view, looks, Inner);
+		if (looks.empty() || !Ready || Picture == nullptr || Now->Holds.size() != view.Foliage.size()) return;
+		if (tables.Eyes.size() < looks.size()) tables.Eyes.resize(looks.size());
+		ReadLadders(state, view, tables);
+		(void)Finish(state, command, view, looks, tables, true);
 		for (size_t index = 0; index < looks.size(); ++index) {
-			const Eye &eye = Inner.Eyes[index];
+			const Eye &eye = tables.Eyes[index];
 			Last.Pictures += eye.Draws.empty() ? 0 : 1;
 			Last.PictureCandidates += eye.Candidates;
-			Last.PictureDraws += uint32_t(eye.Draws.size());
+			Last.PictureDraws += eye.Draws.empty() ? 0 : eye.Drawn;
 		}
 	}
 
@@ -1715,7 +1887,8 @@ namespace engine::render {
 		const Eye &eye,
 		const PassClip &clip,
 		const PassAnchor &anchor,
-		bool impostors
+		bool impostors,
+		bool still
 	) {
 		const SDL_GPUBufferBinding vertices{state.Meshes.Vertices(), 0};
 		const SDL_GPUBufferBinding indices{impostors ? Square.Handle : state.Meshes.Indices(), 0};
@@ -1723,7 +1896,7 @@ namespace engine::render {
 		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 		SDL_GPUBuffer *const storage[]{
 			eye.Visible.Handle,
-			tables.Batches.Handle,
+			Now->Plants.Batches.Handle,
 			tables.Species.Handle,
 			Arena.Handle,
 			state.Meshes.Attributes()
@@ -1731,7 +1904,7 @@ namespace engine::render {
 		SDL_BindGPUVertexStorageBuffers(pass, 0, storage, uint32_t(std::size(storage)));
 		// The wide maps are kept from frame to frame, and a sway is less than their texels.
 		static constexpr FoliageBreeze STILL;
-		const FoliageDrawUniforms uniforms{clip, Sun, &tables == &Wide ? STILL : Bent, anchor};
+		const FoliageDrawUniforms uniforms{clip, Sun, still ? STILL : Bent, anchor};
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 	}
 
@@ -1753,7 +1926,7 @@ namespace engine::render {
 		uint32_t drawn = 0;
 		for (size_t draw = 0; draw < eye.Draws.size(); ++draw) {
 			const DrawCall &call = eye.Draws[draw];
-			if (counts && !counts(call)) continue;
+			if (call.Hidden || (counts && !counts(call))) continue;
 			if (drawn == 0 || (atlas != nullptr) != (call.Impostor != nullptr)) {
 				turn(call.Impostor != nullptr);
 				bound = nullptr;
@@ -1798,8 +1971,7 @@ namespace engine::render {
 		TargetFormats formats
 	) {
 		if (!Draws(which)) return 0;
-		const Tables &tables = TablesOf(which);
-		const Eye &eye = tables.Eyes[size_t(which)];
+		const Eye &eye = Now->Own.Eyes[size_t(which)];
 		const bool camera = which == FoliageEye::Camera;
 		const PassClip clip =
 			camera ? PassClip::OfScene(viewProjection) : PassClip::OfOwnDepth(viewProjection);
@@ -1813,11 +1985,12 @@ namespace engine::render {
 				state,
 				command,
 				pass,
-				tables,
+				Now->Own,
 				eye,
 				clip,
 				camera ? PassAnchor::OfScene(viewProjection) : PassAnchor(),
-				impostors
+				impostors,
+				which == FoliageEye::SunMiddle || which == FoliageEye::SunFar
 			);
 		};
 		return DrawCalls(state, command, pass, eye, viewProjection, clip, turn, {});
@@ -1831,7 +2004,7 @@ namespace engine::render {
 		TargetFormats formats
 	) {
 		if (!Draws(FoliageEye::Camera)) return 0;
-		const Eye &eye = Own.Eyes[size_t(FoliageEye::Camera)];
+		const Eye &eye = Now->Own.Eyes[size_t(FoliageEye::Camera)];
 		// The clock wraps after some hours, which is no motion.
 		const float seconds = Bent.Clock.x - motion.Before.Clock.x;
 		if (seconds < 0.0f || seconds > 1.0f) return 0;
@@ -1840,6 +2013,7 @@ namespace engine::render {
 		const bool changed = Bent.Wind != motion.Before.Wind;
 		const bool trodden = Bent.Clock.w != motion.Before.Clock.w || Bent.Treads != motion.Before.Treads;
 		const auto moves = [&](const DrawCall &call) {
+			if (call.Hidden) return false;
 			const float blown = changed
 									? speed * (call.Sway.x + call.Sway.y)
 									: seconds * (FOLIAGE_LEAN_RATE * speed * call.Sway.x +
@@ -1892,7 +2066,9 @@ namespace engine::render {
 		const PassClip clip = PassClip::OfScene(motion.Drawn);
 		const auto turn = [&](bool impostors) {
 			state.Graphics.Bind(pass, impostors ? ImpostorMotion : Motion, formats);
-			BindPlants(state, command, pass, Own, eye, clip, PassAnchor::OfScene(motion.Drawn), impostors);
+			BindPlants(
+				state, command, pass, Now->Own, eye, clip, PassAnchor::OfScene(motion.Drawn), impostors
+			);
 			if (impostors) {
 				const std::array<glm::vec4, 2> before{motion.Before.Wind, motion.Before.Clock};
 				SDL_PushGPUVertexUniformData(command, 2, before.data(), sizeof(before));
@@ -1921,13 +2097,20 @@ namespace engine::render {
 		TargetFormats formats
 	) {
 		if (!DrawsPicture(picture)) return 0;
-		const Eye &eye = Inner.Eyes[picture];
+		const Eye &eye = Now->Inner.Eyes[picture];
 		const PassClip clip = PassClip::OfScene(eye.ViewProjection);
 		light.Push(command);
 		const auto turn = [&](bool impostors) {
 			state.Graphics.Bind(pass, impostors ? ImpostorPicture : Picture, formats);
 			BindPlants(
-				state, command, pass, Inner, eye, clip, PassAnchor::OfScene(eye.ViewProjection), impostors
+				state,
+				command,
+				pass,
+				Now->Inner,
+				eye,
+				clip,
+				PassAnchor::OfScene(eye.ViewProjection),
+				impostors
 			);
 			// A mesh reads one image of its own, and an impostor three.
 			light.BindAfter(impostors ? 3 : 1, pass);
@@ -1945,16 +2128,21 @@ namespace engine::render {
 		TargetFormats formats
 	) {
 		if (!DrawsPicture(picture)) return 0;
-		const Eye &eye = Inner.Eyes[picture];
+		const Eye &eye = Now->Inner.Eyes[picture];
 		const PassClip clip = PassClip::OfOwnDepth(eye.ViewProjection);
 		const auto turn = [&](bool impostors) {
 			state.Graphics.Bind(pass, impostors ? ImpostorShadow : Shadow, formats);
-			BindPlants(state, command, pass, Inner, eye, clip, PassAnchor(), impostors);
+			BindPlants(state, command, pass, Now->Inner, eye, clip, PassAnchor(), impostors);
 		};
 		return DrawCalls(state, command, pass, eye, eye.ViewProjection, clip, turn, {});
 	}
 
-	void FoliageDevice::Forget(uint64_t world, const core::Name &name) {
+	void FoliageDevice::Forget(SDL_GPUDevice *device, uint64_t world, const core::Name &name) {
+		std::erase_if(Scenes, [&](const std::unique_ptr<Scene> &scene) {
+			if (scene->World != world || scene->Name != name) return false;
+			Drop(device, *scene);
+			return true;
+		});
 		std::erase_if(Trails, [&](const Trail &trail) { return trail.World == world && trail.Name == name; });
 		std::erase_if(Fields, [&](const auto &entry) {
 			if (entry.second.World != world || entry.second.Name != name) return false;
@@ -1972,14 +2160,9 @@ namespace engine::render {
 		release(Square);
 		SquareSent = false;
 		ReleaseCrowns(device);
-		for (Tables *tables : {&Own, &Wide, &Inner}) {
-			tables->Sent = tables->FiledFrom = 0;
-			release(tables->Batches);
-			release(tables->Species);
-			for (Eye &eye : tables->Eyes)
-				for (Buffer *buffer : {&eye.Chunks, &eye.Buckets, &eye.Visible, &eye.Table, &eye.Arguments})
-					release(*buffer);
-		}
+		for (const std::unique_ptr<Scene> &scene : Scenes)
+			Drop(device, *scene);
+		Scenes.clear();
 		if (Staging != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Staging, nullptr));
 		for (SDL_GPUComputePipeline **pipeline : {&CullPipeline, &ArgumentsPipeline})
 			if (*pipeline != nullptr)
@@ -1995,7 +2178,7 @@ namespace engine::render {
 	}
 
 	void ForgetFoliage(RendererAccess::Impl &state, uint64_t world, const core::Name &name) {
-		if (state.Foliage != nullptr) state.Foliage->Forget(world, name);
+		if (state.Foliage != nullptr) state.Foliage->Forget(state.Device, world, name);
 	}
 
 	uint64_t FoliageMotionSignature(const RendererAccess::Impl &state, double seconds) {

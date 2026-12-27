@@ -185,7 +185,8 @@ TEST_CASE("a wood and its meadow are a few draws, near and far", "[render][folia
 		// The wind moves them, so the mirror is drawn every frame.
 		CHECK(counts->Counts().Pictures == 1);
 		CHECK(counts->Counts().PictureDraws <= 5);
-		CHECK(counts->Counts().PictureCandidates < counts->Counts().ResidentPlants);
+		// Whole fields are left out here. What of one is out of sight the cull shader drops.
+		CHECK(counts->Counts().PictureCandidates > 0);
 		view.Instances = {&ground, 1};
 		view.Surfaces = {};
 	}

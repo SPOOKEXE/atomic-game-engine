@@ -3,19 +3,24 @@
 // The plants of every `FoliageField` a renderer shows, on the device.
 //
 // Plants live in one buffer, a run a batch, and stay there while some view shows
-// their batch. Each frame the CPU walks the batches, which are a few thousand
-// boxes at most, and the device walks the plants of the ones an eye may see:
+// their batch. So do the tables over them: each view keeps the rows of its batches and
+// of its species on the device, and sends one again when something in it changed. Each
+// frame the device alone looks for what an eye sees:
 //
-//   cull       files plants by species and level, for each eye
+//   cull       files the plants by species and level
 //   arguments  gives each draw the count of its bucket
 //   draw       one indirect draw a material run, in the foliage and shadow nodes
 //
-// A view's own eyes are the camera and the sun's maps. The two wide ones among those have
-// tables of their own, which stay on the device while nothing in them changes. The pictures
-// inside the view, mirrors and doorways, are eyes too: their node asks for them just before
-// it draws them, again in tables of their own. An eye's buckets are sized on the CPU from
-// the levels a batch's box can reach, so the device never runs out and never
-// reads a count back.
+// A view's own eyes are the camera and the sun's maps. The pictures inside the view,
+// mirrors and doorways, are eyes too: their node asks for them just before it draws them.
+//
+// **Room is made on the CPU, for wherever the eye looks.** An eye's buckets are sized from
+// the levels a batch's box can reach by its distance, some metres more than it is, so the
+// device never runs out and never reads a count back. That walk over the batches is made
+// again only when the eye has gone those metres or the plants are others. Turning about
+// changes no table: a frame only asks which fields are in sight, for the draws they need.
+// The sun's two wide maps are kept while nothing in them changes, which only the batches
+// in their sight can tell, so for them the walk is exact and their plants are filed once.
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
@@ -69,8 +74,11 @@ namespace engine::render {
 		glm::vec4 Rotation{0.0f, 0.0f, 0.0f, 1.0f};
 		// First plant, count, species, and `Run::Serial`, which no shader reads.
 		std::array<uint32_t, 4> Range{};
+		// The box round the origins of its plants in the field's frame, with the scales of the
+		// smallest and the largest.
+		glm::vec4 Low{0.0f}, High{0.0f};
 	};
-	static_assert(sizeof(FoliageBatchRow) == 48);
+	static_assert(sizeof(FoliageBatchRow) == 80);
 
 	struct FoliageSpeciesRow {
 		glm::vec4 Centre{0.0f};
@@ -174,6 +182,9 @@ namespace engine::render {
 		uint32_t Skip = 0;
 		// Whether plants fade between levels.
 		bool Fades = true;
+		// Whether what it sees is drawn into a map that is kept until something in it
+		// changes, see `FoliageDevice::Content`.
+		bool Kept = false;
 	};
 
 	// How much nearer coarser levels start in a picture of fewer lines than their
@@ -211,7 +222,7 @@ namespace engine::render {
 		uint32_t Fields = 0;
 		uint32_t Batches = 0;
 		uint32_t ResidentPlants = 0;
-		// Plants the device culled, for each eye.
+		// Plants of the fields an eye sees that are near enough to be drawn, for each eye.
 		std::array<uint32_t, size_t(FoliageEye::Count)> Candidates{};
 		std::array<uint32_t, size_t(FoliageEye::Count)> Draws{};
 		// Species whose far plants are impostors.
@@ -227,7 +238,7 @@ namespace engine::render {
 		// Draws and plants of the map of crowns, in a frame that drew it again.
 		uint32_t CrownDraws = 0;
 		uint32_t Crowns = 0;
-		// Whether the batches the sun's wide maps draw were still filed from a frame before.
+		// Whether what the sun's wide maps draw was still known from a frame before.
 		bool WideFiled = false;
 	};
 
@@ -284,28 +295,27 @@ namespace engine::render {
 
 		// The map of the last prepared view.
 		const CrownMap &Crowned() const {
-			return Shade;
+			static constexpr CrownMap NONE;
+			return Now != nullptr ? Now->Shade : NONE;
 		}
 
 		// Whether an eye has anything to draw.
 		bool Draws(FoliageEye eye) const {
-			const Tables &tables = TablesOf(eye);
-			return !tables.Eyes.empty() && !tables.Eyes[size_t(eye)].Draws.empty();
+			return Now != nullptr && !Now->Own.Eyes.empty() && !Now->Own.Eyes[size_t(eye)].Draws.empty();
 		}
 
 		// Tells what one of the sun's wide maps gets drawn from another, or zero without
 		// any. Plants stand still in those maps, so wind and feet do not count.
 		uint64_t Content(FoliageEye eye) const {
-			return Draws(eye) ? Wide.Eyes[size_t(eye)].Content : 0;
+			return Draws(eye) ? Now->Own.Eyes[size_t(eye)].Content : 0;
 		}
-		// Draws the wide maps' plants from scratch, for a command buffer that never ran.
-		void ForgetWide() {
-			Wide.Sent = 0;
-		}
+		// Sends every table again, for a command buffer that never ran.
+		void ForgetSent();
 
 		// Whether a picture has.
 		bool DrawsPicture(size_t picture) const {
-			return picture < Inner.Eyes.size() && !Inner.Eyes[picture].Draws.empty();
+			return Now != nullptr && picture < Now->Inner.Eyes.size() &&
+				   !Now->Inner.Eyes[picture].Draws.empty();
 		}
 
 		// Draws an eye's plants in the open pass.
@@ -375,13 +385,14 @@ namespace engine::render {
 		// The draws the device wrote for an eye of the last prepared view, as
 		// `SDL_GPUIndexedIndirectDrawCommand`, and how many. For tests.
 		std::pair<SDL_GPUBuffer *, uint32_t> DrawsOf(FoliageEye eye) const {
-			const Eye &own = TablesOf(eye).Eyes[size_t(eye)];
+			if (!Draws(eye)) return {nullptr, 0};
+			const Eye &own = Now->Own.Eyes[size_t(eye)];
 			return {own.Arguments.Handle, uint32_t(own.Draws.size())};
 		}
 		// The same for one of the pictures last prepared.
 		std::pair<SDL_GPUBuffer *, uint32_t> DrawsOfPicture(size_t picture) const {
 			if (!DrawsPicture(picture)) return {nullptr, 0};
-			const Eye &inner = Inner.Eyes[picture];
+			const Eye &inner = Now->Inner.Eyes[picture];
 			return {inner.Arguments.Handle, uint32_t(inner.Draws.size())};
 		}
 		const FoliageCounts &Counts() const {
@@ -395,7 +406,7 @@ namespace engine::render {
 		}
 
 		// Drops what one world's fields hold.
-		void Forget(uint64_t world, const core::Name &name);
+		void Forget(SDL_GPUDevice *device, uint64_t world, const core::Name &name);
 		void Release(SDL_GPUDevice *device);
 
 	  private:
@@ -427,10 +438,16 @@ namespace engine::render {
 			float LargestScale = 0.0f;
 			// Whether a batch of it found no room.
 			bool Short = false;
+			// Whether some of its plants are not on the device yet, and a number that is another
+			// whenever some arrived or it holds others.
+			bool Waits = false;
+			uint64_t Version = 0;
 		};
 
 		// A species as this frame draws it.
 		struct Ladder {
+			// Of `FoliageFieldView::SpeciesKeys`.
+			uint64_t Key = 0;
 			std::array<const MeshEntry *, scene::FOLIAGE_LODS> Meshes{};
 			// Levels that are meshes, and with the impostor after them.
 			uint32_t MeshCount = 0;
@@ -438,19 +455,14 @@ namespace engine::render {
 			const ImpostorAtlas *Impostor = nullptr;
 			// Tells its impostor from others, or zero when it may have none.
 			uint64_t ImpostorKey = 0;
-			// Where the impostor takes over, and the camera's plants past it.
+			// Where the impostor takes over.
 			float ImpostorStart = 0.0f;
-			uint64_t Beyond = 0;
-			// Plants the sun's middle and far maps draw.
-			uint64_t Shading = 0;
 			// The world that asked, for its textures.
 			core::Name ContentOwner;
 			FoliageSpeciesRow Row;
 			// Of its finest mesh, where its species has a shade.
 			FoliageCrown Crown;
 			scene::FoliageSpecies Look;
-			// Where the nearest drawn plant is, for texture detail.
-			float Nearest = 0.0f;
 			// Whether every level lies flat, so that no switch between them turns a leaf.
 			bool Flat = false;
 		};
@@ -468,39 +480,106 @@ namespace engine::render {
 			glm::vec3 Sway{0.0f};
 			// `ContentHash` of its shape and its holes. For the sun's maps alone.
 			uint64_t Content = 0;
+			// Whether nothing of it is in the picture, or its texture is still on its way.
+			bool Hidden = false;
+		};
+
+		// The rows of a view's batches, whoever looks at them.
+		struct Stock {
+			Buffer Batches;
+			std::vector<FoliageBatchRow> Rows;
+			// By field of the view: where it stands and its first row, with the end after them.
+			std::vector<core::CFrame> Frames;
+			std::vector<uint32_t> First;
+			// Tells the view's fields and what they hold from others.
+			uint64_t Fields = 0;
+			// What the rows were made from. `Version` is another when they are of other plants,
+			// and `Content` when a field stands elsewhere as well.
+			uint64_t Key = 0, Version = 0, Content = 0;
+			// How far fields went in all.
+			double Gone = 0.0;
+			// The content the device has.
+			uint64_t Sent = 0;
+		};
+
+		// What an eye wants of a species.
+		struct Use {
+			// No plant is nearer than this, over its scale, wherever the eye goes before it
+			// looks again. For the camera and the pictures alone.
+			float Nearest = 1e12f;
+			// Plants past where its impostor takes over.
+			uint64_t Beyond = 0;
+			// Plants a map draws that takes nothing but impostors.
+			uint64_t Shading = 0;
 		};
 
 		struct Eye {
-			Buffer Chunks, Buckets, Visible, Table, Arguments;
+			// `Rooms` is what `Buckets` starts each frame from.
+			Buffer Chunks, Rooms, Buckets, Visible, Table, Arguments;
+			// A batch and its first plant to look at.
 			std::vector<std::array<uint32_t, 2>> ChunkRows;
 			std::vector<std::array<uint32_t, 4>> BucketRows;
 			std::vector<std::array<uint32_t, 4>> TableRows;
 			std::vector<DrawCall> Draws;
+			// Those that are not hidden.
+			uint32_t Drawn = 0;
 			uint32_t Capacity = 0;
-			// Plants the device culls for it.
+			// By ladder, and the ladders with the nearest first.
+			std::vector<Use> Uses;
+			std::vector<uint32_t> Order;
+			// By field: its plants near enough, the ball round them in its frame, and a bit for
+			// each bucket they may be filed in.
+			std::vector<uint32_t> Plants;
+			std::vector<glm::vec4> Balls;
+			std::vector<uint64_t> Masks;
+			// Words of one field's bits, and those of all fields in sight together.
+			size_t Words = 0;
+			std::vector<uint64_t> Shown;
+			// Plants of the fields in sight.
 			uint32_t Candidates = 0;
 			glm::mat4 ViewProjection{1.0f};
+
+			// What the walk over the batches was made for, and a hash of its rows.
+			uint64_t Walked = 0, Rows = 0;
+			FoliageLook From;
+			double Gone = 0.0;
 			// See `FoliageDevice::Content`, and the part of it that its batches are.
 			uint64_t Content = 0, BatchContent = 0;
+			// What the device has, and for a kept map everything its plants were filed from.
+			uint64_t ChunksSent = 0, RoomsSent = 0, TableSent = 0, Filed = 0;
 		};
 
 		// What some eyes that are drawn together share.
 		struct Tables {
-			Buffer Batches, Species;
-			std::vector<FoliageBatchRow> BatchRows;
+			Buffer Species;
 			std::vector<FoliageSpeciesRow> SpeciesRows;
 			std::vector<Ladder> Ladders;
 			std::unordered_map<uint64_t, uint32_t> LadderRows;
 			// Never fewer than were asked for, so their buffers are kept.
 			std::vector<Eye> Eyes;
 			uint32_t BucketCount = 0;
-			// Of the wide maps' tables: what the device holds of them, what `Gather` filed
-			// them from, and the batches it filed. Zero for nothing.
-			uint64_t Sent = 0, FiledFrom = 0, Filed = 0;
+			// The fields the ladders are for, what is in them, and what the device has.
+			uint64_t Key = 0, Content = 0, SpeciesSent = 0;
+		};
 
-			void Clear(size_t eyes);
-			// Drops what `Finish` makes, and leaves what `Gather` filed.
-			void ClearDraws();
+		// What is kept for one picture of one world. Two panels that take turns each keep
+		// their own.
+		struct Scene {
+			uint64_t World = 0;
+			core::Name Name;
+			const void *Target = nullptr;
+			uint64_t Seen = 0;
+			// Its fields, as the view has them. For the frame it was prepared in alone.
+			std::vector<const Held *> Holds;
+			Stock Plants;
+			// Those of the view itself, and of the pictures inside it.
+			Tables Own, Inner;
+			// The map of crowns, where it lies and what it was made from.
+			CrownMap Shade;
+			glm::vec4 CrownWindow{0.0f};
+			uint64_t CrownKey = 0;
+			// The part of that key that goes by the fields, and what that was made from.
+			uint64_t CrownFields = 0, CrownFrom = 0;
 		};
 
 		// One character's way through the plants.
@@ -543,7 +622,11 @@ namespace engine::render {
 		bool FollowCharacters(const View &view, const core::Vector3 &eye, double seconds);
 		bool Load(RendererAccess::Impl &state);
 		bool LoadCrowns(RendererAccess::Impl &state);
+		bool LoadCrownMap(SDL_GPUDevice *device, CrownMap &map);
 		void ReleaseCrowns(SDL_GPUDevice *device);
+		// Tells the crowns of a view's plants from others, or zero when it has none.
+		uint64_t CrownsOf(const View &view) const;
+		static void ReleaseCrownMap(SDL_GPUDevice *device, CrownMap &map);
 		bool Reserve(SDL_GPUDevice *device, Buffer &buffer, uint64_t bytes, SDL_GPUBufferUsageFlags usage);
 		// Finds or makes the runs of a field's batches.
 		Held &Hold(const FoliageFieldView &field, uint64_t world, const core::Name &name);
@@ -562,16 +645,28 @@ namespace engine::render {
 			uint64_t key,
 			Tables &tables
 		);
-		// Files the batches of a field each eye may see. A field out of an eye's sight costs
-		// one box, however many batches it has.
-		void Gather(
-			const FoliageFieldView &field,
-			const Held &held,
-			std::span<const FoliageLook> looks,
-			Tables &tables
-		);
+		// The one a view's plants are kept in, made when it has none.
+		Scene &SceneOf(const View &view, uint64_t world, const core::Name &name);
+		void Drop(SDL_GPUDevice *device, Scene &scene);
+		// Brings the ladders of a view's species up to date.
+		void ReadLadders(RendererAccess::Impl &state, const View &view, Tables &tables);
+		// Lists the rows of a view's batches, when they are others or stand elsewhere.
+		void ListBatches(const View &view);
+		// Walks the batches for an eye: which are near enough, and the room their plants need at
+		// each level.
+		void Walk(const FoliageLook &look, bool picture, const Tables &tables, Eye &eye);
+		// Whether what it found the last time still holds.
+		bool Stands(const FoliageLook &look, bool picture, const Tables &tables, const Eye &eye) const;
+		uint64_t WalkedFor(const FoliageLook &look, bool picture, const Tables &tables) const;
+		// Finds the fields in sight, and what is drawn of them.
+		void Sight(const FoliageLook &look, Eye &eye) const;
+		// Lists a draw for each material run of the buckets in use.
 		void ListDraws(
-			RendererAccess::Impl &state, const View &view, std::span<const FoliageLook> looks, Tables &tables
+			RendererAccess::Impl &state,
+			const View &view,
+			const FoliageLook &look,
+			const Tables &tables,
+			Eye &eye
 		);
 		// Asks for the impostors the far plants of the camera, or of the pictures, would use.
 		void WantImpostors(RendererAccess::Impl &state, const View &view, const Tables &tables);
@@ -594,36 +689,19 @@ namespace engine::render {
 			bool picture = false
 		);
 		bool Send(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
-		bool Cull(SDL_GPUCommandBuffer *command, std::span<const FoliageLook> looks, Tables &tables);
-		// The same for all that `Gather` reads for the wide maps. The view's own ladders have to
-		// be there: those of the wide maps are the same ones.
-		uint64_t SourceOfWide(const View &view, std::span<const FoliageLook> looks) const;
-		// Files the batches of the wide maps, unless they are filed already.
-		void GatherWide(
-			RendererAccess::Impl &state,
-			const View &view,
-			std::span<const Held *const> holds,
-			std::span<const FoliageLook> looks
-		);
-		// Works out `Content` of the wide maps' eyes.
+		// Files an eye's plants.
+		bool Cull(SDL_GPUCommandBuffer *command, const FoliageLook &look, const Tables &tables, Eye &eye);
+		// Everything after the ladders: the walks, the draws, the tables that changed and the
+		// cull.
 		//
-		// @return The same for all that their cull reads.
-		uint64_t ContentOfWide(std::span<const FoliageLook> looks);
-		// Everything after `Gather`: the draws, the tables' upload and the cull. The wide
-		// maps' tables are left as the device has them if nothing in them changed.
+		// @param pictures Whether the looks are of pictures inside the view.
 		bool Finish(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			const View &view,
 			std::span<const FoliageLook> looks,
-			Tables &tables
-		);
-		// Uploads the tables and culls.
-		bool SendTables(
-			RendererAccess::Impl &state,
-			SDL_GPUCommandBuffer *command,
-			std::span<const FoliageLook> looks,
-			Tables &tables
+			Tables &tables,
+			bool pictures
 		);
 		// Binds what the vertex stage of every plant pass reads.
 		void BindPlants(
@@ -634,7 +712,8 @@ namespace engine::render {
 			const Eye &eye,
 			const PassClip &clip,
 			const PassAnchor &anchor,
-			bool impostors
+			bool impostors,
+			bool still = false
 		);
 		// Pipelines that are described first and then built side by side.
 		struct Loading {
@@ -683,30 +762,21 @@ namespace engine::render {
 		std::vector<float> Solid;
 		bool Full = false;
 
-		// The map of crowns, what it was made from, and what is drawn into on the way.
-		CrownMap Shade;
-		glm::vec4 CrownWindow{0.0f};
-		uint64_t CrownKey = 0;
+		// What the maps of crowns share.
 		SDL_GPUTexture *Thick = nullptr;
+		SDL_GPUSampler *CrownSampler = nullptr;
 		SDL_GPUGraphicsPipeline *CrownCover = nullptr;
 		TargetPipeline CrownClosed;
 		SDL_GPUComputePipeline *CrownCopy = nullptr;
-		bool CrownsTried = false;
+		bool CrownsTried = false, CrownsReady = false;
 
-		// The view's own eyes but for the sun's wide maps, those maps', and its pictures'.
-		Tables Own, Wide, Inner;
-		const Tables &TablesOf(FoliageEye eye) const {
-			return eye == FoliageEye::SunMiddle || eye == FoliageEye::SunFar ? Wide : Own;
-		}
+		std::vector<std::unique_ptr<Scene>> Scenes;
+		// The last prepared view's, or null when it shows no plant.
+		Scene *Now = nullptr;
 		uint32_t RunsTaken = 0;
-		// Goes up when a run becomes drawable or a field holds others.
-		uint64_t RunsChanged = 0;
+		// The last `Held::Version`, `Stock::Version` or content given out.
+		uint64_t Versions = 0;
 		std::vector<Upload> Uploads;
-		// `Gather`'s, by eye: the planes and the eye in the field's own frame.
-		std::vector<std::array<glm::vec4, 6>> Planes;
-		std::vector<glm::vec3> Froms;
-		// The looks that may see a field, for `Gather` alone.
-		std::vector<size_t> Seeing;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;
 		glm::vec4 Sun{0.0f, 1.0f, 0.0f, 0.0f};

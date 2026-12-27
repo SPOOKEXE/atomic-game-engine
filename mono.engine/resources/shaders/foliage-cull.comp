@@ -2,6 +2,9 @@
 
 // Files each plant of the chunks an eye may see under its species and level.
 //
+// The chunks are those near enough, whichever way the eye looks, so most groups end at the
+// box round their batch.
+//
 // A bucket has room for every plant the CPU found could land in it, so filing is
 // one add. A plant between two levels is filed under both, with fades that share
 // each pixel out between them.
@@ -36,6 +39,27 @@ void File(uint bucket, uint plant, uint word) {
 	if (at < row.z) visible.rows[row.y + at] = uvec2(plant, word);
 }
 
+// Whether no plant of a batch is in the picture, or all are too far away.
+bool Missed(FoliageBatch batch, FoliageSpecies kind) {
+	float scale = batch.High.w;
+	float reach = (length(kind.Centre.xyz) + kind.Centre.w + kind.Wind.x + kind.Wind.y + kind.Wind.w) * scale;
+	vec3 spread = (batch.High.xyz - batch.Low.xyz) * 0.5 + reach;
+	vec3 middle = (batch.High.xyz + batch.Low.xyz) * 0.5;
+	vec4 back = vec4(-batch.Rotation.xyz, batch.Rotation.w);
+	vec3 centre = batch.Position.xyz + FoliageTurn(batch.Rotation, middle);
+	for (uint plane = 0u; plane < 6u; plane++) {
+		vec4 side = cull.Planes[plane];
+		if (dot(side.xyz, centre) + dot(abs(FoliageTurn(back, side.xyz)), spread) + side.w < 0.0) return true;
+	}
+	float from = 0.0;
+	if (cull.Eye.w >= 0.0) {
+		vec3 beyond = max(abs(FoliageTurn(back, cull.Eye.xyz - centre)) - spread, vec3(0.0));
+		from = length(beyond);
+		if (from > cull.Limits.x) return true;
+	}
+	return (cull.Eye.w < 0.0 ? -cull.Eye.w : from * cull.Eye.w) >= kind.Shape.z * scale;
+}
+
 void main() {
 	uint chunk = gl_WorkGroupID.x + gl_WorkGroupID.y * cull.Counts.y;
 	if (chunk >= cull.Counts.x) return;
@@ -44,8 +68,9 @@ void main() {
 	uint index = work.y + gl_LocalInvocationID.x;
 	if (index >= batch.Range.y) return;
 	uint slot = batch.Range.x + index;
-	FoliagePlant plant = plants.rows[slot];
 	FoliageSpecies kind = species.rows[batch.Range.z];
+	if (Missed(batch, kind)) return;
+	FoliagePlant plant = plants.rows[slot];
 
 	float scale = plant.PositionScale.w;
 	vec3 centre = plant.PositionScale.xyz + FoliageTurn(FoliageRotation(plant.Packed), kind.Centre.xyz * scale);

@@ -14,6 +14,10 @@ struct FoliageBatch {
 	vec4 Rotation;
 	// The first plant, how many, and the species row.
 	uvec4 Range;
+	// The box round the origins of its plants in the field's frame, with the scales of the
+	// smallest and the largest.
+	vec4 Low;
+	vec4 High;
 };
 
 struct FoliageSpecies {

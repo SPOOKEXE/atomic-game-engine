@@ -1234,7 +1234,7 @@ namespace engine::render {
 
 	void Renderer::Impl::ForgetSunMaps() {
 		BeamContent = {};
-		if (Foliage != nullptr) Foliage->ForgetWide();
+		if (Foliage != nullptr) Foliage->ForgetSent();
 	}
 
 	Renderer::Impl::NamedTexture Renderer::Impl::ShadowMaps::Ensure(

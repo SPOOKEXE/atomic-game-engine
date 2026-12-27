@@ -12,6 +12,7 @@
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -55,6 +56,13 @@ namespace {
 			Store.GetMutable<scene::FoliageField>(Field)->Batches = std::move(patches);
 			CollectFoliage(Store, Views);
 			Scene.View.Foliage = Views;
+			const core::GpuTrafficFrame sent = Sent();
+			REQUIRE(sent.Uploads > 0);
+			return sent.Uploads;
+		}
+
+		// Draws a frame and tells what plants and their tables took to send in it.
+		core::GpuTrafficFrame Sent() {
 			core::GpuTraffic::Reset();
 			core::GpuTraffic::SetEnabled(true);
 			Scene.Draw();
@@ -63,8 +71,7 @@ namespace {
 			core::GpuTraffic::Read(sample);
 			core::GpuTraffic::SetEnabled(false);
 			const auto plants = std::ranges::find(sample.Sources, "foliage", &core::GpuTrafficSource::Name);
-			REQUIRE(plants != sample.Sources.end());
-			return plants->Total.Uploads;
+			return plants != sample.Sources.end() ? plants->Total : core::GpuTrafficFrame{};
 		}
 	};
 
@@ -114,4 +121,49 @@ TEST_CASE("a field of small patches comes in a few copies and each to its place"
 	const HdrImage straight = fresh.Scene.Capture("image-export");
 	CHECK(DisplayError(holes, straight) < 0.002f);
 	CHECK(DisplayError(holes, begun) > 0.02f);
+}
+
+TEST_CASE("plants that stay send nothing, wherever the camera looks", "[render][foliage][gpu]") {
+	std::vector<scene::FoliageBatch> patches;
+	for (int place = 0; place < SIDE * SIDE; ++place)
+		patches.push_back(Patch(place, 1 + place % 3, 0.1f * float(place)));
+	Planted walked;
+	const auto look = [](Planted &planted, float x, float turn) {
+		planted.Scene.View.CameraFrame =
+			core::CFrame::LookAt({x, 3.0f, 0.0f}, {x + 10.0f * std::sin(turn), 0.0f, 10.0f * std::cos(turn)});
+	};
+	look(walked, 0.0f, 0.0f);
+	(void)walked.Show(patches);
+	// The maps the sun keeps and a crown's own light settle in the first frames.
+	for (int frame = 0; frame < 4; ++frame)
+		walked.Scene.Draw();
+
+	const auto quiet = [&](const char *when) {
+		const core::GpuTrafficFrame sent = walked.Sent();
+		INFO(when << ": " << sent.UploadBytes << " bytes in " << sent.Uploads << " copies");
+		CHECK(sent.Uploads == 0);
+	};
+	quiet("standing still");
+	// Turning all the way round, with a step at a time.
+	for (int step = 1; step <= 8; ++step) {
+		look(walked, 0.2f * float(step), 0.8f * float(step));
+		quiet("turning");
+	}
+	// Tables that are kept show what tables made for the place do.
+	look(walked, 3.0f, 2.3f);
+	const HdrImage kept = walked.Scene.Capture("image-export");
+	Planted fresh;
+	look(fresh, 3.0f, 2.3f);
+	(void)fresh.Show(patches);
+	CHECK(DisplayError(kept, fresh.Scene.Capture("image-export")) < 0.002f);
+
+	// Far enough off, other levels may be wanted, and the plants themselves stay.
+	look(walked, 12.0f, 2.3f);
+	CHECK(walked.Sent().Uploads < 12);
+	quiet("having walked on");
+	// Another plant is sent with the tables it is in.
+	patches[0] = Patch(0, 2, 1.0f);
+	CHECK(walked.Show(patches) > 0);
+	walked.Scene.Draw();
+	quiet("after a change");
 }

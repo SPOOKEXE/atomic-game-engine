@@ -244,8 +244,15 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - The CPU sizes every bucket from the levels a batch's box can reach, so the cull
   shader never overflows and nothing is read back. A new way for a plant to change
   level has to widen that range too.
-- `FoliageDevice` holds one view's draws at a time: it is prepared and drawn
-  before the next view is prepared.
+- Rows, buckets and their tables stay on the device, one `Scene` for each world shown in a
+  target, and are sent only when what is in them changes. Nothing in them may follow the
+  clock, the wind or the camera: those are uniforms, or the shaders' own work. The camera is
+  allowed to change them once in several metres, when `Stands` says a walk no longer covers
+  it. `FoliageSends.cpp` holds that by counting bytes.
+- A walk therefore makes room for every place its eye may move to before the next one.
+  Something new that sizes a bucket or picks a level has to allow for that way too.
+- `FoliageDevice` draws one view at a time: it is prepared and drawn before the next view is
+  prepared.
 - A pass that draws the world for another eye (`DrawWorldInto`) also has to show its
   plants: `PrepareFoliagePictures` before the pass opens, `DrawFoliagePicture` after
   `DrawWorldInto`. One set of pictures is held at a time.

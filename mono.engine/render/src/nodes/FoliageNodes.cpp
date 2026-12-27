@@ -224,6 +224,7 @@ namespace engine::render {
 			.Ends = false,
 			.Skip = scene::FOLIAGE_LODS,
 			.Fades = false,
+			.Kept = true,
 		};
 		FoliageLook &middleSun = frame.Looks[size_t(FoliageEye::SunMiddle)];
 		middleSun = farSun;
