@@ -970,8 +970,14 @@ namespace engine::vegetation {
 		PlacedPlants placed = job.Result.Take();
 		if (placed.Same) return;
 		Placing.Add(placed.Milliseconds);
-		if (placed.Count > 0) Unsurveyed = true;
+		const bool grows = placed.Count > 0;
 		Settle(chunk, planting, job.From, std::move(placed));
+		if (!grows) return;
+		// Now that its height is known. Nothing else a survey finds goes by that.
+		chunk.Distance = 1e9f;
+		const core::Vector2 corner = CornerOf(job.Key, CHUNK_EXTENT, Now->Settings.Zero);
+		for (const Vector3 &viewer : Seen)
+			chunk.Distance = std::min(chunk.Distance, DistanceTo(viewer, corner, CHUNK_EXTENT, chunk.Height));
 	}
 
 	// Takes over what was placed of a chunk.
