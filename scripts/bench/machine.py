@@ -20,6 +20,9 @@ DESKTOP = ("Xorg", "Xwayland", "kwin", "plasma", "gnome-shell", "xdg-")
 CARD_LIMIT = 5
 DESKTOP_LIMIT = 25
 CORE_LIMIT = 3.0
+# Percent of the time the main thread of a program may stand ready while no core takes it. A frame that
+# this hits shows a long span in which the engine did nothing.
+STARVED_LIMIT = 2.0
 # The end of a run, which says whether what disturbed it is still there.
 LAST_SECONDS = 10
 
@@ -36,6 +39,14 @@ def process_ticks(pid: int) -> int:
 	try:
 		fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
 		return int(fields[11]) + int(fields[12])
+	except (OSError, IndexError, ValueError):
+		return 0
+
+
+def starved_ns(pid: int) -> int:
+	"""How long the main thread of a process stood ready without a core, in nanoseconds. Zero when it is gone."""
+	try:
+		return int(Path(f"/proc/{pid}/schedstat").read_text(encoding="utf-8").split()[1])
 	except (OSError, IndexError, ValueError):
 		return 0
 
@@ -90,7 +101,9 @@ class Watch:
 
 	def __init__(self) -> None:
 		self.own: set[int] = set()
-		self.cores: list[tuple[float, float, float]] = []
+		# When, the cores this run used, the cores others used, and the percent of the time the main
+		# thread that fared worst had none.
+		self.cores: list[tuple[float, float, float, float]] = []
 		self.card: list[tuple[float, dict[str, float]]] = []
 		self.users: list[tuple[float, int, str, int]] = []
 		self.users_seen = False
@@ -130,12 +143,20 @@ class Watch:
 
 	def watch_cores(self) -> None:
 		tick = os.sysconf("SC_CLK_TCK")
-		before = (time.monotonic(), busy_ticks(), {pid: process_ticks(pid) for pid in list(self.own)})
+		look = lambda: (
+			time.monotonic(), busy_ticks(), {pid: (process_ticks(pid), starved_ns(pid)) for pid in list(self.own)}
+		)
+		before = look()
 		while not self.stop.wait(1.0):
-			now = (time.monotonic(), busy_ticks(), {pid: process_ticks(pid) for pid in list(self.own)})
-			passed = (now[0] - before[0]) * tick
-			own = sum(max(0, ticks - before[2].get(pid, 0)) for pid, ticks in now[2].items()) / passed
-			self.cores.append((now[0], own, max(0.0, (now[1] - before[1]) / passed - own)))
+			now = look()
+			seconds = now[0] - before[0]
+			# A program that ended reads zero, which is no time that ran backwards.
+			grown = [
+				[max(0, new - old) for new, old in zip(numbers, before[2].get(pid, numbers))] for pid, numbers in now[2].items()
+			]
+			own = sum(ticks for ticks, _ in grown) / (seconds * tick)
+			starved = max((ns for _, ns in grown), default=0) / (seconds * 1e7)
+			self.cores.append((now[0], own, max(0.0, (now[1] - before[1]) / (seconds * tick) - own), starved))
 			before = now
 
 	def watch_card(self, lines) -> None:
@@ -172,6 +193,7 @@ class Watch:
 		if cores:
 			found["own_cores"] = statistics.fmean(one[1] for one in cores)
 			found["other_cores"] = statistics.fmean(one[2] for one in cores)
+			found["starved_percent"] = statistics.fmean(one[3] for one in cores)
 		for name in CARD_COLUMNS.values():
 			if numbers := [reading[name] for reading in card if name in reading]:
 				found[name] = statistics.median(numbers)
@@ -185,6 +207,8 @@ def void_reason(machine: dict[str, object]) -> str:
 	for name, load in sorted(machine["users"].items(), key=lambda one: -one[1]):
 		if load >= (DESKTOP_LIMIT if any(word in name for word in DESKTOP) else CARD_LIMIT):
 			return f"{name} used {load:.0f} % of the card"
+	if machine.get("starved_percent", 0.0) > STARVED_LIMIT:
+		return f"the main thread had no core for {machine['starved_percent']:.1f} % of the time"
 	if machine.get("other_cores", 0.0) > CORE_LIMIT:
 		return f"other programs used {machine['other_cores']:.1f} cores"
 	return ""

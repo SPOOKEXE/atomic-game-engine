@@ -296,6 +296,7 @@ def details(row: dict) -> str:
 		f"{said('celsius', '.0f', 'C')}",
 		f"  bus to the card {said('bus_to_card_mb_s', '.0f', 'MB/s')}, from it {said('bus_from_card_mb_s', '.0f', 'MB/s')}",
 		f"  this run used {said('own_cores', '.2f', 'cores')}, others {said('other_cores', '.2f', 'cores')}",
+		f"  its main thread stood ready without a core for {said('starved_percent', '.1f', '%')} of the time",
 	]
 	if notes["dropped"]:
 		out += ["", "figures that are not whole: " + ", ".join(f"{count} {name} lost" for name, count in notes["dropped"].items())]

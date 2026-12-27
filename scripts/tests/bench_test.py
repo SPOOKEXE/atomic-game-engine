@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -229,6 +230,23 @@ class Reading(unittest.TestCase):
 			watch.users = [(float(at), 7, "a_game", 20) for at in seconds]
 			found = watch.measured(0.0, 59.0)
 			self.assertEqual((bool(found["void_at_end"]), machine.void_reason(found)[:11]), (still, "a_game used"))
+
+	@unittest.skipUnless(sys.platform == "linux", "reads /proc")
+	def test_a_program_without_a_core_is_seen(self) -> None:
+		core = min(os.sched_getaffinity(0))
+		spin = f"import os, time\nos.sched_setaffinity(0, {{{core}}})\nend = time.monotonic() + 3.5\nwhile time.monotonic() < end: pass"
+		watch = machine.Watch()
+		pair = [subprocess.Popen([sys.executable, "-c", spin]) for _ in range(2)]
+		watch.own = {pair[0].pid}
+		started = time.monotonic()
+		watch.start(watch.watch_cores)
+		for one in pair:
+			one.wait()
+		watch.stop.set()
+		found = watch.measured(started, time.monotonic())
+		# Two on one core: each stands ready for about half of the time, and longer when others want the core too.
+		self.assertGreater(found["starved_percent"], 20)
+		self.assertIn("had no core", machine.void_reason({**found, "users": {}}))
 
 	def test_a_suite_leans_by_a_tenth(self) -> None:
 		before, after = made_run(values={"ns_a": 100, "ns_b": 100, "ns_gone": 5}), made_run(values={"ns_a": 105, "ns_b": 150})
