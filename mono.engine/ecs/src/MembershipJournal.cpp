@@ -4,6 +4,7 @@
 #include <engine/ecs/Store.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 
 namespace engine::ecs {
@@ -30,8 +31,15 @@ namespace engine::ecs {
 	}
 
 	void MembershipJournal::Note(Entity entity) {
+		Renames++;
 		for (Reader &reader : Readers)
 			reader.Add(entity);
+	}
+
+	void MembershipJournal::Count(ComponentId id, uint64_t rows) {
+		if (Serial == 0) return;
+		if (Moves.size() <= id.Index) Moves.resize(static_cast<size_t>(id.Index) + 1);
+		Moves[id.Index] += rows;
 	}
 
 	bool TakeMembership(
@@ -64,6 +72,21 @@ namespace engine::ecs {
 		found->Unread.clear();
 		found->Lost = false;
 		return complete;
+	}
+
+	RowStamp MembershipStamp(Store &store, std::span<const ComponentId> subjects) {
+		const auto *journal = store.Resource<MembershipJournal>();
+		if (journal == nullptr || journal->Serial == 0) {
+			static std::atomic<uint64_t> serials{0};
+			if (journal == nullptr) store.SetResource(MembershipJournal{});
+			store.ResourceMutable<MembershipJournal>()->Serial = ++serials;
+			journal = store.Resource<MembershipJournal>();
+		}
+		// Every count only grows, so the sum repeats only while each one does.
+		RowStamp stamp{journal->Serial, journal->Renames};
+		for (const ComponentId id : subjects)
+			if (id.IsValid() && id.Index < journal->Moves.size()) stamp.Moves += journal->Moves[id.Index];
+		return stamp;
 	}
 
 	void RegisterMembershipJournal() {

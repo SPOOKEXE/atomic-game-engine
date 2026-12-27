@@ -15,9 +15,9 @@
 // and asks the store what each of them is now.
 //
 // **A resource, and nothing about it is saved.** A world that has no reader
-// carries no journal and pays one lookup per moved row. A loaded world reads
-// back a journal nobody has registered with, so a reader's next take says that
-// it has to look at everything.
+// carries no journal and pays one lookup per moved row. A loaded world has no
+// journal either, so a reader's next take says that it has to look at
+// everything.
 //
 // @tier L3 · shared
 
@@ -26,6 +26,7 @@
 #include <engine/ecs/Entity.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -65,8 +66,44 @@ namespace engine::ecs {
 		// whose handle was changed under it.
 		void Note(Entity entity);
 
+		// Counts `rows` rows that gained or lost `id`, once somebody asked for a
+		// stamp.
+		void Count(ComponentId id, uint64_t rows);
+
 		std::vector<Reader> Readers;
+
+		// How many rows gained or lost each component, by component index, and how
+		// many handles were changed. `MembershipStamp` reads both.
+		std::vector<uint64_t> Moves;
+		uint64_t Renames = 0;
+
+		// Which journal this is, unique in the process and zero until somebody
+		// asked for a stamp. Counts of two journals say nothing about each other.
+		uint64_t Serial = 0;
 	};
+
+	// Which rows carry some components, as a value to compare with an older one.
+	struct RowStamp {
+		uint64_t Serial = 0;
+		uint64_t Moves = 0;
+
+		// Two stamps for the same components are equal only while the same
+		// entities carry them. A stamp nobody took equals none that was taken.
+		bool operator==(const RowStamp &) const = default;
+	};
+
+	// Says whether the rows that carry any of `subjects` are still the ones an
+	// older stamp was taken over. Unlike `Store::LayoutRevision`, it stays where
+	// it is when a row gains or loses a component that is not a subject, so a
+	// world that tags its rows every tick does not lose every cache over them.
+	//
+	// It says nothing about values or parents, and it consumes nothing: any
+	// number of caches may ask.
+	//
+	// @param store    The world. The first call starts the counting.
+	// @param subjects The components whose rows count.
+	// @return The stamp to keep beside what was built.
+	RowStamp MembershipStamp(Store &store, std::span<const ComponentId> subjects);
 
 	// Takes what one reader has not seen: every entity that gained or lost one of
 	// `subjects` since its last call, in the order it happened. An entity may be

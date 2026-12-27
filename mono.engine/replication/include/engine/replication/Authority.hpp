@@ -4,6 +4,7 @@
 
 #include <engine/core/Name.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/replication/Audit.hpp>
 #include <engine/replication/Poses.hpp>
@@ -755,6 +756,9 @@ namespace engine::replication {
 
 			// World candidate scans, shared across every authority in the publication round.
 			size_t BearingScans = 0;
+
+			// Rows those scans read. Zero while the rows of the last one still stand.
+			size_t BearingRows = 0;
 
 			// Messages built by the last `Publish`.
 			size_t Messages = 0;
@@ -1557,7 +1561,7 @@ namespace engine::replication {
 			uint64_t ObservedVersion = 0;
 			bool ObservedFull = false;
 			uint64_t CarrierStoreIdentity = 0;
-			uint64_t CarrierVersion = 0;
+			ecs::RowStamp CarrierRows{};
 			std::vector<uint64_t> Carriers;
 			std::vector<uint64_t> Removed;
 			uint64_t ResourceStoreIdentity = 0;
@@ -1973,14 +1977,23 @@ namespace engine::replication {
 		struct WorldSurvey {
 			// Every component requested by any authority serving this world.
 			std::vector<ecs::ComponentId> UnionIds;
+			// The union and what makes a row local, reused by each gather.
+			std::vector<ecs::ComponentId> Subjects;
 			// Current archetype membership and locality, collected once per world.
 			std::vector<BearingTable> Tables;
 			// Active entries; inactive nested vectors retain only reusable capacity.
 			size_t TableCount = 0;
-			// The store and layout the active tables were gathered from. While
-			// both and the component union repeat, the tables are still exact.
+			// The store and layout the active tables were gathered from.
 			uint64_t GatheredIdentity = 0;
 			uint64_t GatheredLayout = 0;
+			// Which rows carried the union then, and the classes they had. While
+			// these and the union repeat, the tables hold the same rows, unless a
+			// row was local: then its parents count too, and the layout decides.
+			ecs::RowStamp GatheredRows{};
+			uint64_t GatheredClasses = 0;
+			bool GatheredLocal = false;
+			// What the last gather read to find out, zero when nothing moved.
+			size_t WalkedRows = 0;
 			std::vector<ecs::ComponentId> GatheredIds;
 		};
 		static void GatherBearing(ecs::Store &store, WorldSurvey &survey);

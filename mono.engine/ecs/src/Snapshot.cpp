@@ -5,6 +5,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Schema.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/ecs/Time.hpp>
@@ -476,6 +477,9 @@ namespace engine::ecs {
 		std::vector<uint32_t> resourceKeys;
 		resourceKeys.reserve(state.Resources.Size());
 		for (const auto &entry : state.Resources.Entries()) {
+			// Who reads the journal is not part of the world. A world a client
+			// watches saves the bytes of one that nobody does.
+			if (entry.Index == Components::Assigned<MembershipJournal>().Index) continue;
 			resourceKeys.push_back(entry.Index);
 		}
 		std::sort(resourceKeys.begin(), resourceKeys.end(), [](uint32_t left, uint32_t right) {

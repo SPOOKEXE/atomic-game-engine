@@ -3001,6 +3001,54 @@ TEST_CASE(
 	CHECK(lateWorld.Resource<CountedResource>()->Value == 9);
 }
 
+TEST_CASE("rows tagged for the world's own use are not surveyed again", "[replication][survey]") {
+	Pair pair;
+	std::vector<Entity> spots;
+	for (int at = 0; at < 40; at++) {
+		spots.push_back(pair.Server.Create());
+		pair.Server.Set(spots.back(), Spot{static_cast<float>(at), 0});
+	}
+	REQUIRE(pair.Join());
+	pair.Tick();
+
+	// `Secret` is nobody's business here, so rows that move between tables over
+	// it are the rows of last time, and what they hold still goes out.
+	for (int round = 1; round <= 3; round++) {
+		const uint64_t layout = pair.Server.LayoutRevision();
+		for (size_t at = 0; at < spots.size(); at += 2) {
+			if (round % 2 != 0)
+				pair.Server.Set(spots[at], Secret{round});
+			else
+				pair.Server.Remove<Secret>(spots[at]);
+		}
+		pair.Server.Set(spots[1], Spot{100.0f + static_cast<float>(round), 0});
+		REQUIRE(pair.Server.LayoutRevision() != layout);
+		pair.Tick();
+		CHECK(pair.Authority_.Stats().BearingRows == 0);
+		REQUIRE(pair.Client.Get<Spot>(spots[1]) != nullptr);
+		CHECK(pair.Client.Get<Spot>(spots[1])->X == 100.0f + static_cast<float>(round));
+	}
+
+	// A row that comes, one that goes and one that stops carrying it are seen.
+	const Entity late = pair.Server.Create();
+	pair.Server.Set(late, Spot{7, 0});
+	pair.Tick();
+	CHECK(pair.Authority_.Stats().BearingRows == 41);
+	CHECK(pair.Client.Get<Spot>(late) != nullptr);
+	pair.Server.Destroy(late);
+	pair.Tick();
+	CHECK(pair.Authority_.Stats().BearingRows == 40);
+	CHECK_FALSE(pair.Client.Alive(late));
+	pair.Server.Remove<Spot>(spots[0]);
+	pair.Tick();
+	CHECK(pair.Authority_.Stats().BearingRows == 39);
+	CHECK(pair.Authority_.Stats().Forgotten == 1);
+	pair.Server.Set(spots[3], engine::ecs::ClientLocal{});
+	pair.Tick();
+	CHECK(pair.Authority_.Stats().BearingRows == 39);
+	CHECK(pair.Authority_.Stats().Forgotten == 1);
+}
+
 TEST_CASE(
 	"same-world surveys collect once across different component lists and orders", "[replication][survey]"
 ) {

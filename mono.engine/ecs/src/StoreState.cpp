@@ -20,10 +20,21 @@ namespace engine::ecs {
 			return std::find(state.Watched.begin(), state.Watched.end(), id) != state.Watched.end();
 		}
 
+		// The world's membership journal, or null in a world nobody reads it in.
+		MembershipJournal *JournalOf(StoreState &state) {
+			const ComponentId id = Components::Assigned<MembershipJournal>();
+			Column *column = id.IsValid() ? state.Resources.Find(id.Index) : nullptr;
+			return column == nullptr || column->Empty() ? nullptr
+														: static_cast<MembershipJournal *>(column->At(0));
+		}
+
 		// Row removal cannot be represented by ChangedRows, so cache consumers
 		// also get an epoch for observed components entering or leaving a table.
 		// `rows` is how many rows entered or left at once.
-		void MarkMembershipChanged(StoreState &state, ComponentId id, uint64_t rows = 1) {
+		void MarkMembershipChanged(
+			StoreState &state, MembershipJournal *journal, ComponentId id, uint64_t rows = 1
+		) {
+			if (journal != nullptr) journal->Count(id, rows);
 			if (state.ComponentMutations.size() <= id.Index) {
 				state.ComponentMutations.resize(static_cast<size_t>(id.Index) + 1);
 			}
@@ -37,22 +48,18 @@ namespace engine::ecs {
 		// Membership epochs for every component one set has and the other lacks,
 		// as `rows` rows move from `fromSet` to `toSet`.
 		void MarkMembershipMoved(
-			StoreState &state, const ComponentSet &fromSet, const ComponentSet &toSet, uint64_t rows
+			StoreState &state,
+			MembershipJournal *journal,
+			const ComponentSet &fromSet,
+			const ComponentSet &toSet,
+			uint64_t rows
 		) {
 			for (const ComponentId id : fromSet.Ids()) {
-				if (!toSet.Contains(id)) MarkMembershipChanged(state, id, rows);
+				if (!toSet.Contains(id)) MarkMembershipChanged(state, journal, id, rows);
 			}
 			for (const ComponentId id : toSet.Ids()) {
-				if (!fromSet.Contains(id)) MarkMembershipChanged(state, id, rows);
+				if (!fromSet.Contains(id)) MarkMembershipChanged(state, journal, id, rows);
 			}
-		}
-
-		// The world's membership journal, or null in a world nobody reads it in.
-		MembershipJournal *JournalOf(StoreState &state) {
-			const ComponentId id = Components::Assigned<MembershipJournal>();
-			Column *column = id.IsValid() ? state.Resources.Find(id.Index) : nullptr;
-			return column == nullptr || column->Empty() ? nullptr
-														: static_cast<MembershipJournal *>(column->At(0));
 		}
 
 		// A dropped component with its bit set stays in its changed list, so a
@@ -220,9 +227,9 @@ namespace engine::ecs {
 		const ComponentSet &toSet = destination.Set();
 		// DirtyBits can change with tracking setup, but observed user membership
 		// only changes when one of these watched IDs differs between the sets.
-		MarkMembershipMoved(state, fromSet, toSet, 1);
-		if (MembershipJournal *journal = JournalOf(state); journal != nullptr)
-			journal->Note(fromSet, toSet, entity);
+		MembershipJournal *journal = JournalOf(state);
+		MarkMembershipMoved(state, journal, fromSet, toSet, 1);
+		if (journal != nullptr) journal->Note(fromSet, toSet, entity);
 
 		uint32_t row = 0;
 		if (from.Archetype == EntityLocation::NO_ARCHETYPE) {
@@ -250,11 +257,11 @@ namespace engine::ecs {
 		state.LayoutRevision++;
 
 		Archetype &table = state.Tables[from.Archetype];
+		MembershipJournal *journal = JournalOf(state);
 		for (const ComponentId id : table.Set().Ids()) {
-			MarkMembershipChanged(state, id);
+			MarkMembershipChanged(state, journal, id);
 		}
-		if (MembershipJournal *journal = JournalOf(state); journal != nullptr)
-			journal->Note(table.Set(), ComponentSet::Empty(), table.EntityAt(from.Row));
+		if (journal != nullptr) journal->Note(table.Set(), ComponentSet::Empty(), table.EntityAt(from.Row));
 		const Entity moved = table.RemoveSwapBack(from.Row);
 		if (moved != NULL_ENTITY) {
 			state.Directory.Relocate(EntityId::Of(moved).Index, EntityLocation{from.Archetype, from.Row});
@@ -616,8 +623,9 @@ namespace engine::ecs {
 			Archetype &destination = state.Tables[to];
 			const size_t rows = source.Rows();
 			state.LayoutRevision += rows;
-			MarkMembershipMoved(state, source.Set(), destination.Set(), rows);
-			if (MembershipJournal *journal = JournalOf(state); journal != nullptr) {
+			MembershipJournal *journal = JournalOf(state);
+			MarkMembershipMoved(state, journal, source.Set(), destination.Set(), rows);
+			if (journal != nullptr) {
 				for (size_t row = 0; row < rows; row++)
 					journal->Note(source.Set(), destination.Set(), source.EntityAt(row));
 			}

@@ -640,6 +640,7 @@ namespace engine::replication {
 		survey.UnionIds = Resolved;
 		GatherBearing(store, survey);
 		++Stats_.BearingScans;
+		Stats_.BearingRows += survey.WalkedRows;
 		PrepareSurvey(store, survey);
 		SignSignatures();
 		FinishSurvey(store);
@@ -802,8 +803,20 @@ namespace engine::replication {
 		// Membership, locality and handles all come from the layout, so an
 		// unchanged layout means the previous tables are exactly what a fresh
 		// walk would collect. Presented frames between ticks usually hit this.
+		// A world that tags parts for its own use moves its layout every tick
+		// though, and with no local row in it only the rows of the union count.
+		const ecs::ComponentId classes = ecs::Components::Of<ecs::InstanceClass>();
+		survey.WalkedRows = 0;
+		std::vector<ecs::ComponentId> &subjects = survey.Subjects;
+		subjects.assign(survey.UnionIds.begin(), survey.UnionIds.end());
+		subjects.push_back(ecs::Components::Of<ecs::ClientLocal>());
+		const ecs::RowStamp carried = ecs::MembershipStamp(store, subjects);
+		const uint64_t classWrites = store.ComponentMutationVersion(classes);
 		if (survey.GatheredIdentity != 0 && survey.GatheredIdentity == store.Identity() &&
-			survey.GatheredLayout == store.LayoutRevision() && survey.GatheredIds == survey.UnionIds)
+			survey.GatheredIds == survey.UnionIds &&
+			(survey.GatheredLayout == store.LayoutRevision() ||
+			 (!survey.GatheredLocal && survey.GatheredRows == carried &&
+			  survey.GatheredClasses == classWrites && !store.ComponentMutationEscaped(classes))))
 			return;
 		survey.TableCount = 0;
 		for (BearingTable &table : survey.Tables) {
@@ -835,6 +848,7 @@ namespace engine::replication {
 		// component membership for every row. Locality is evaluated once per entity.
 		store.EachMatchingAny(survey.UnionIds, [&](const ecs::Entity *entities, size_t rows) {
 			if (rows == 0) return;
+			survey.WalkedRows += rows;
 			if (survey.TableCount == survey.Tables.size()) survey.Tables.emplace_back();
 			BearingTable &table = survey.Tables[survey.TableCount++];
 			for (const ecs::ComponentId id : survey.UnionIds)
@@ -848,6 +862,9 @@ namespace engine::replication {
 		});
 		survey.GatheredIdentity = store.Identity();
 		survey.GatheredLayout = store.LayoutRevision();
+		survey.GatheredRows = carried;
+		survey.GatheredClasses = classWrites;
+		survey.GatheredLocal = hasLocalInstances;
 		survey.GatheredIds = survey.UnionIds;
 	}
 
@@ -909,16 +926,11 @@ namespace engine::replication {
 				}
 				if (current) break;
 			}
-			// Carriers change only with membership. An observed component has a
-			// membership epoch that value writes leave still, so a column written
-			// every tick (a moving Transform) is not walked again; otherwise the
-			// mutation epoch, which also moves on writes, is the safe key. The top
-			// bit keeps the two counters from ever comparing equal.
-			const uint64_t membershipEpoch = store.ComponentMembershipVersion(crossing.Id);
-			const uint64_t membership =
-				membershipEpoch != 0 ? (membershipEpoch | (uint64_t{1} << 63))
-									 : (store.ComponentMutationVersion(crossing.Id) & ~(uint64_t{1} << 63));
-			if (crossing.CarrierStoreIdentity != store.Identity() || crossing.CarrierVersion != membership) {
+			// Carriers change only with membership, which value writes leave still,
+			// so a column written every tick (a moving Transform) is not walked again.
+			const ecs::RowStamp membership =
+				ecs::MembershipStamp(store, std::span<const ecs::ComponentId>(&crossing.Id, 1));
+			if (crossing.CarrierStoreIdentity != store.Identity() || crossing.CarrierRows != membership) {
 				std::vector<uint64_t> carriers;
 				if (current)
 					carriers = current->Carriers;
@@ -957,7 +969,7 @@ namespace engine::replication {
 				}
 				crossing.Carriers.swap(carriers);
 				crossing.CarrierStoreIdentity = store.Identity();
-				crossing.CarrierVersion = membership;
+				crossing.CarrierRows = membership;
 			}
 			if (crossing.Attributes) {
 				// Read through the table's journal rather than encoded whole:
@@ -3620,6 +3632,7 @@ namespace engine::replication {
 
 	void Authority::ResetPublishStatistics() {
 		Stats_.BearingScans = 0;
+		Stats_.BearingRows = 0;
 		Stats_.SignedRows = 0;
 		Stats_.SignedBytes = 0;
 		Stats_.ReusedSignatures = 0;
@@ -3723,6 +3736,7 @@ namespace engine::replication {
 		for (WorldRound &round : worlds) {
 			GatherBearing(*round.World, *round.Survey);
 			++round.Source->Stats_.BearingScans;
+			round.Source->Stats_.BearingRows += round.Survey->WalkedRows;
 		}
 
 		std::vector<Authority *> shared;
