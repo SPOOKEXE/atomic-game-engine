@@ -185,7 +185,7 @@ namespace engine::replication {
 			}
 
 			Snapshot.assign(chunk.TotalBytes, std::byte{0});
-			Received.assign(chunk.TotalBytes, false);
+			Received.Clear();
 			Outstanding = chunk.TotalBytes;
 			SnapshotTick = chunk.Tick;
 			SnapshotRevision = revision;
@@ -199,14 +199,8 @@ namespace engine::replication {
 			return ApplyStatus::BadChunk;
 		}
 
-		for (size_t index = 0; index < chunk.Bytes.size(); index++) {
-			const size_t at = chunk.Offset + index;
-			if (!Received[at]) {
-				Received[at] = true;
-				Outstanding--;
-			}
-			Snapshot[at] = chunk.Bytes[index];
-		}
+		Outstanding -= Received.Mark(chunk.Offset, end);
+		std::ranges::copy(chunk.Bytes, Snapshot.begin() + chunk.Offset);
 
 		if (Outstanding > 0) {
 			return ApplyStatus::Ok;
@@ -241,7 +235,7 @@ namespace engine::replication {
 			ENGINE_ERROR("replication: the joining snapshot could not be restored.");
 			Assembling = false;
 			Snapshot.clear();
-			Received.clear();
+			Received.Clear();
 			return ApplyStatus::BadSnapshot;
 		}
 		for (const auto component : resources)
@@ -250,7 +244,7 @@ namespace engine::replication {
 		Assembling = false;
 		Snapshot.clear();
 		Snapshot.shrink_to_fit();
-		Received.clear();
+		Received.Clear();
 
 		if (Stage == SnapshotStage::Preface) {
 			// **The join is not over and `Applied` does not move.** What has

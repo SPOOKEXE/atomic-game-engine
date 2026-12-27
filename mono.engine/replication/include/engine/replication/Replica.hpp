@@ -27,6 +27,7 @@
 #include <engine/replication/Audit.hpp>
 #include <engine/replication/Poses.hpp>
 #include <engine/replication/Protocol.hpp>
+#include <engine/replication/ReceivedRanges.hpp>
 
 #include <cstdint>
 #include <deque>
@@ -593,7 +594,7 @@ namespace engine::replication {
 		// The snapshot being reassembled. Sized from the total the first chunk
 		// declares, and every later chunk is checked against it.
 		std::vector<std::byte> Snapshot;
-		std::vector<bool> Received;
+		ReceivedRanges Received;
 		size_t Outstanding = 0;
 		uint64_t SnapshotTick = 0;
 		uint64_t SnapshotRevision = 0;

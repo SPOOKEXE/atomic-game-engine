@@ -21,13 +21,16 @@
 #include <engine/net/Wire.hpp>
 #include <engine/replication/Connector.hpp>
 #include <engine/replication/Listener.hpp>
+#include <engine/replication/ReceivedRanges.hpp>
 #include <engine/replication/SnapshotBuffer.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -44,6 +47,37 @@ using engine::net::LossyTransport;
 using engine::net::Transport;
 using engine::replication::ClientId;
 using namespace replication_wire;
+
+TEST_CASE("chunks that come late, twice or over one another are counted once", "[replication][loss]") {
+	using engine::replication::ReceivedRanges;
+	constexpr size_t BLOB = 400;
+	std::mt19937 random(3);
+	for (int blob = 0; blob < 40; ++blob) {
+		ReceivedRanges ranges;
+		std::vector<bool> arrived(BLOB, false);
+		size_t missing = BLOB;
+		while (missing > 0) {
+			const size_t from = random() % BLOB, to = std::min<size_t>(from + random() % 60, BLOB);
+			size_t fresh = 0;
+			for (size_t at = from; at < to; ++at) {
+				fresh += arrived[at] ? 0 : 1;
+				arrived[at] = true;
+			}
+			REQUIRE(ranges.Mark(from, to) == fresh);
+			missing -= fresh;
+		}
+		CHECK(ranges.Count() == 1);
+	}
+
+	// A blob of any size that comes in order is one range at every moment.
+	ReceivedRanges ranges;
+	for (size_t at = 0; at < 1000; ++at) {
+		CHECK(ranges.Mark(at * 1100, (at + 1) * 1100) == 1100);
+		CHECK(ranges.Count() == 1);
+	}
+	ranges.Clear();
+	CHECK(ranges.Mark(0, 1) == 1);
+}
 
 TEST_CASE(
 	"bulk creations survive backpressure and loss while their deltas keep changing", "[replication][loss]"
