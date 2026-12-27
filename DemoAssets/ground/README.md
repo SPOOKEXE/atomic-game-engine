@@ -13,7 +13,7 @@ repository's MIT licence.
 | `sand` | dry sand close up: soft hollows, grains, chips of shell | 2.6 |
 | `ripples` | wind ripples that wander, fork and fade | 8 |
 | `beach` | trodden sand of a cold coast with gravel, shell and dry weed | 9 |
-| `crag` | a mountain side: ribs of grey rock, joints, moss on the ledges | 30 |
+| `crag` | a mountain side: slabs of grey rock that stand out of turf, joints, lichen | 30 |
 | `cliff` | pale limestone in beds, cracked and streaked by rain | 12 |
 | `ledge` | the same stone where the sea has pitted it. Also for boulders | 5 |
 

@@ -368,37 +368,44 @@ def cracks(g: Graph, scale: int, seed: int, width: float, bend: float) -> str:
 
 
 def crag(g: Graph) -> None:
-    """A mountain side from some way off: ribs and steps of grey rock that joints cut, with moss on the ledges."""
+    """A mountain side from some way off: slabs of grey rock that joints cut, standing out of turf."""
     metres, relief = 30.0, 2.4
     a, b = slab_stamp(g, 1, 5), slab_stamp(g, 2, 6)
-    broad = solid(g, g.scatter(a, cells=4, copies=8, size_x=1.1, size_y=1.9, size_random=0.5, degrees_random=16, depth=0.75, lean=0.3, seed=81, name="broad"))
+    broad = solid(g, g.scatter(a, cells=4, copies=5, size_x=1.0, size_y=1.7, size_random=0.5, degrees_random=18, depth=0.8, lean=0.34, seed=81, name="broad"))
     ribs = solid(g, g.scatter(b, cells=9, copies=7, size_x=0.9, size_y=1.7, size_random=0.6, degrees_random=22, depth=0.7, lean=0.35, seed=82, name="ribs"))
     rubble = solid(g, g.scatter(a, cells=30, copies=5, size_x=1.0, size_y=1.2, size_random=0.6, degrees_random=60, depth=0.7, lean=0.4, seed=83, name="rubble"))
     form = g.levels(g.noise(3, 4, 4, gain=0.5), 0.28, 0.72, name="form")
     # Three sizes of break, each on the one before it, and bent so that no edge is ruled.
-    rock = g.plus(g.levels(form, 0, 1, 0, 0.14), g.plus(g.levels(broad, 0, 1, 0, 0.5), g.plus(g.levels(ribs, 0, 1, 0, 0.26), g.levels(rubble, 0, 1, 0, 0.05))))
-    rock = g.pick("0.r 0.r 0.r one", g.blur(g.bend(rock, g.flow(9, 5, 9, 0.6), 18), 1.5), name="rock")
+    rock = g.plus(g.levels(form, 0, 1, 0, 0.16), g.plus(g.levels(broad, 0, 1, 0, 0.58), g.plus(g.levels(ribs, 0, 1, 0, 0.18), g.levels(rubble, 0, 1, 0, 0.03))))
+    bent = g.flow(9, 5, 9, 0.6)
+    rock = g.pick("0.r 0.r 0.r one", g.blur(g.bend(rock, bent, 18), 1.5), name="rock")
     weather = g.levels(g.noise(40, 6, 10, gain=0.7), 0.28, 0.72, name="weather")
     joints = g.times(cracks(g, 7, 20, 0.07, 60), g.levels(cracks(g, 19, 21, 0.09, 40), 0, 1, 0.5, 1), name="joints")
-    rock = g.plus(g.minus(rock, g.levels(joints, 0, 1, 0.1, 0)), g.levels(weather, 0, 1, 0, 0.035))
-    # Moss and short turf in what the wind does not reach.
+    rock = g.plus(g.minus(rock, g.levels(joints, 0, 1, 0.06, 0)), g.levels(weather, 0, 1, 0, 0.035))
+    # Turf in what lies low or out of the wind.
+    low = g.invert(g.blur(rock, 6))
     shelter = g.levels(g.minus(g.blur(rock, 30), rock), -0.08, 0.14)
-    turf = g.levels(g.plus(g.times(shelter, 0.6), g.times(g.noise(7, 6, 12, gain=0.65), 0.7)), 0.6, 0.72, name="turf")
+    turf = g.levels(g.plus(g.plus(g.times(shelter, 0.5), g.times(low, 0.45)), g.times(g.noise(7, 6, 12, gain=0.65), 0.7)), 0.71, 0.79, name="turf")
     tufts = g.noise(90, 4, 13, gain=0.7)
-    height = g.pick("0.r 0.r 0.r one", g.plus(rock, g.times(turf, g.levels(tufts, 0.2, 0.8, 0.015, 0.06))), name="height")
-    own = g.ramp(g.pick("0.b 0.b 0.b one", g.bend(ribs, g.flow(9, 5, 9, 0.6), 18)), (0, "#6f6b66"), (0.3, "#807b73"), (0.6, "#75716d"), (0.8, "#8a8378"), (1, "#69676a"))
-    face = g.mix(own, g.ramp(g.noise(6, 7, 14, gain=0.65), (0.25, "#5f5c5c"), (0.5, "#7f7d7a"), (0.75, "#a09a90")), 0.8, "overlay")
+    # Turf has soil under it, which fills the joints and rounds the steps below.
+    soil = g.plus(g.blur(rock, 14), g.plus(g.levels(tufts, 0.2, 0.8, 0, 0.05), g.levels(g.noise(22, 4, 18, gain=0.6), 0.25, 0.75, 0, 0.07)))
+    height = g.pick("0.r 0.r 0.r one", g.mix(rock, soil, turf), name="height")
+    # Each block has a tone of its own, which is what still tells one from the next at a distance.
+    own = g.ramp(g.pick("0.b 0.b 0.b one", g.bend(broad, bent, 18)), (0, "#5d5a58"), (0.3, "#8d877d"), (0.55, "#6d6966"), (0.8, "#a0988a"), (1, "#625f62"))
+    step = g.ramp(g.pick("0.b 0.b 0.b one", g.bend(ribs, bent, 18)), (0, "#6f6d6b"), (0.5, "#8c8984"), (1, "#787573"))
+    own = g.mix(own, step, 0.5, "overlay")
+    face = g.mix(own, g.ramp(g.noise(6, 7, 14, gain=0.65), (0.25, "#625b59"), (0.5, "#807b76"), (0.75, "#a3998a")), 0.8, "overlay")
     face = g.mix(face, weather, 0.35, "overlay")
     # Streaks where water runs down, and grey green lichen.
-    streak = g.levels(g.stretch(g.noise(4, 5, 15, gain=0.6), 6, 1), 0.5, 0.72, 0, 0.5)
+    streak = g.levels(g.stretch(g.noise(4, 5, 15, gain=0.6), 6, 1), 0.46, 0.68, 0, 0.7)
     face = g.mix(face, g.add("solid", [], colour=[74, 70, 66, 255]), streak)
     lichen = g.levels(g.noise(26, 6, 16, gain=0.65), 0.54, 0.62, 0, 0.55)
-    face = g.mix(face, g.ramp(tufts, (0.3, "#8d8f7c"), (0.7, "#a9aa93")), lichen)
-    green = g.ramp(g.mix(tufts, g.noise(8, 4, 17), 0.5), (0.3, "#3a3f20"), (0.5, "#51552b"), (0.7, "#6c6a3a"))
+    face = g.mix(face, g.ramp(tufts, (0.3, "#8b8c66"), (0.7, "#a9a87c")), lichen)
+    green = g.ramp(g.mix(tufts, g.noise(8, 5, 17, gain=0.6), 0.6), (0.3, "#34391b"), (0.42, "#4c5226"), (0.52, "#5f5f2e"), (0.62, "#776a3c"), (0.72, "#6b5638"))
     colour = g.mix(face, green, turf)
-    near, wide = g.hollows(height, 4, 7), g.hollows(height, 24, 4)
-    occlusion = g.levels(g.times(near, wide), 0, 1, 0.15, 1, name="occlusion")
-    colour = g.mix(colour, g.levels(near, 0, 1, 0.45, 1), 0.85, "multiply")
+    near, wide = g.hollows(height, 4, 7), g.hollows(height, 24, 5)
+    occlusion = g.levels(g.times(near, wide), 0, 1, 0.12, 1, name="occlusion")
+    colour = g.mix(colour, g.times(g.levels(near, 0, 1, 0.45, 1), g.levels(wide, 0, 1, 0.5, 1)), 0.9, "multiply")
     roughness = g.mix(g.levels(weather, 0, 1, 0.74, 0.9), g.grey(0.95), turf)
     finish(g, colour, height, roughness, occlusion, relief, metres)
 

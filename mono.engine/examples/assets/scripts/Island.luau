@@ -109,7 +109,7 @@ Layer(1, "Wood floor", "woodland", 3.2, Color3.new(0.55, 0.82, 0.58), { MinimumS
 Layer(2, "Sand", "beach", 9, Color3.new(0.87, 0.87, 0.90), { MaximumHeight = 3, HeightBlend = 2 })
 -- The beds of the rivers and the stones along them.
 Layer(3, "River stones", "stones", 2.9, Color3.new(1, 1, 1), { NearWater = 1.2 })
-Layer(4, "Rock", "crag", 30, Color3.new(0.49, 0.50, 0.47), { MinimumSlope = 42, SlopeBlend = 9 })
+Layer(4, "Rock", "crag", 30, Color3.new(0.56, 0.59, 0.62), { MinimumSlope = 42, SlopeBlend = 9 })
 -- The wood where a tree is a pixel or two and no longer closes over the next: the tops of its
 -- crowns, under the trees that are still drawn and on to the horizon. It keeps to the slopes and
 -- heights the trees below bear: whole to 23 degrees and 1230 metres, gone at 35 degrees
