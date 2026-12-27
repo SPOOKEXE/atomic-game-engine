@@ -316,6 +316,42 @@ TEST_CASE("paint on a hill reads back at every place a ray can find", "[scene][s
 	CHECK(worst < 0.08f);
 }
 
+TEST_CASE("many places are read as one is, and measure the mesh once", "[scene][surface-masks]") {
+	Store store("surface_masks.many");
+	const Entity hill = Hill(store, 60, 40.0f, CFrame(Vector3{5.0f, 3.0f, -2.0f}), Waves);
+	(void)Press(store, Brush(9.0f, 0.8f), {7.0f, 3.0f + Waves(2.0f, 0.0f), -2.0f});
+	std::vector<Vector3> places;
+	for (float z = -19.0f; z <= 19.0f; z += 1.9f)
+		for (float x = -19.0f; x <= 19.0f; x += 1.9f)
+			places.push_back({5.0f + x, 3.0f + Waves(x, z), z - 2.0f});
+
+	using Clock = std::chrono::steady_clock;
+	const auto since = [](Clock::time_point start) {
+		return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+	};
+	const Clock::time_point one = Clock::now();
+	std::vector<float> each;
+	for (const Vector3 &place : places)
+		each.push_back(SampleSurfaceMask(store, hill, GRASS, place, UP));
+	const double apart = since(one);
+	const Clock::time_point all = Clock::now();
+	const std::vector<float> together = SampleSurfaceMask(store, hill, GRASS, places, UP);
+	const double atOnce = since(all);
+	CHECK(together == each);
+	CHECK(std::ranges::count_if(each, [](float weight) { return weight > 0.0f; }) > 20);
+	// Measured for each place it would be about as slow, whatever the machine.
+	INFO(apart << " ms apart, " << atOnce << " ms at once");
+	CHECK(atOnce * 4.0 < apart);
+
+	// Without a normal each is asked at the nearest place of the surface.
+	places.resize(12);
+	each.clear();
+	for (const Vector3 &place : places)
+		each.push_back(SampleSurfaceMask(store, hill, GRASS, place));
+	CHECK(SampleSurfaceMask(store, hill, GRASS, places) == each);
+	CHECK(SampleSurfaceMask(store, hill, ROCK, places, UP) == std::vector<float>(places.size(), 0.0f));
+}
+
 TEST_CASE("a ray through a shared edge or corner meets the surface", "[scene][surface-masks]") {
 	Store store("surface_masks.edges");
 	const Entity hill = Hill(store, 12, 12.0f, CFrame(Vector3{5.0f, 3.0f, -2.0f}), Waves);

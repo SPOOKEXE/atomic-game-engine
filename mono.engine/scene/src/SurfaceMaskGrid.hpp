@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -182,6 +183,13 @@ namespace engine::scene::detail {
 
 	// The parts whose geometry a holder's paint lies on.
 	void SurfacesOf(const ecs::Store &store, ecs::Entity holder, std::vector<ecs::Entity> &out);
+
+	// Those of them that have geometry, placed.
+	std::vector<PlacedSurface> PlaceSurfaces(const ecs::Store &store, ecs::Entity holder);
+
+	// The place on any of `surfaces` nearest to one in the world.
+	std::optional<SurfaceHit>
+	ClosestOf(std::span<const PlacedSurface> surfaces, const core::Vector3 &position);
 
 	// How a holder's paint is laid over one of its surfaces.
 	MaskSpace SpaceOf(const ecs::Store &store, const PlacedSurface &surface, const SurfaceMasks &masks);

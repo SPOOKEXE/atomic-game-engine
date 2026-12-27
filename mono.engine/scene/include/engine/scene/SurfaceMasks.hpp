@@ -290,6 +290,16 @@ namespace engine::scene {
 		const core::Vector3 &normal = {}
 	);
 
+	// The same at many places of one surface, in order. A mesh is measured and placed
+	// once for all of them, which is most of what a single question costs.
+	std::vector<float> SampleSurfaceMask(
+		const ecs::Store &store,
+		ecs::Entity surface,
+		const core::Name &mask,
+		std::span<const core::Vector3> positions,
+		const core::Vector3 &normal = {}
+	);
+
 	// The instances in Workspace that wear a mask, by entity id.
 	std::vector<ecs::Entity> PaintedSurfaces(const ecs::Store &store, const core::Name &mask);
 

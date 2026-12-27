@@ -253,31 +253,48 @@ namespace engine::scene {
 		const core::Vector3 &position,
 		const core::Vector3 &normal
 	) {
-		const Worn worn = WornBy(store, surface, mask);
-		if (worn.Layer == nullptr) return 0.0f;
-		core::Vector3 at = position, facing = normal;
-		if (facing.MagnitudeSquared() == 0.0f) {
-			const std::optional<SurfaceHit> nearest = ClosestSurface(store, surface, position);
-			if (!nearest) return 0.0f;
-			at = nearest->Position;
-			facing = nearest->Normal;
-		}
+		return SampleSurfaceMask(store, surface, mask, std::span(&position, 1), normal).front();
+	}
 
+	std::vector<float> SampleSurfaceMask(
+		const ecs::Store &store,
+		ecs::Entity surface,
+		const core::Name &mask,
+		std::span<const core::Vector3> positions,
+		const core::Vector3 &normal
+	) {
+		std::vector<float> weights(positions.size(), 0.0f);
+		const Worn worn = WornBy(store, surface, mask);
+		if (worn.Layer == nullptr || positions.empty()) return weights;
 		const std::optional<HeldGrid> grid = GridOf(store, worn.Holder, *worn.Masks);
-		if (!grid) return 0.0f;
+		if (!grid) return weights;
 		const detail::MaskSpace &space = grid->Space;
-		at = grid->Frame.PointToObjectSpace(at);
-		facing = grid->Frame.VectorToObjectSpace(facing);
-		const detail::GridPoint place = space.ToGrid(at);
-		const detail::FacingPlane plane = detail::FacingPlane::Through(place, space.NormalToGrid(facing));
-		return detail::ReadWeight(
-				   *worn.Layer,
-				   plane,
-				   space.Cell,
-				   place[detail::AcrossU(plane.Axis)],
-				   place[detail::AcrossV(plane.Axis)]
-			   ) /
-			   255.0f;
+		const bool nearest = normal.MagnitudeSquared() == 0.0f;
+		std::vector<detail::PlacedSurface> placed;
+		if (nearest) placed = detail::PlaceSurfaces(store, surface);
+
+		for (size_t index = 0; index < positions.size(); ++index) {
+			core::Vector3 at = positions[index], facing = normal;
+			if (nearest) {
+				const std::optional<SurfaceHit> hit = detail::ClosestOf(placed, at);
+				if (!hit) continue;
+				at = hit->Position;
+				facing = hit->Normal;
+			}
+			at = grid->Frame.PointToObjectSpace(at);
+			facing = grid->Frame.VectorToObjectSpace(facing);
+			const detail::GridPoint place = space.ToGrid(at);
+			const detail::FacingPlane plane = detail::FacingPlane::Through(place, space.NormalToGrid(facing));
+			weights[index] = detail::ReadWeight(
+								 *worn.Layer,
+								 plane,
+								 space.Cell,
+								 place[detail::AcrossU(plane.Axis)],
+								 place[detail::AcrossV(plane.Axis)]
+							 ) /
+							 255.0f;
+		}
+		return weights;
 	}
 
 	std::vector<ecs::Entity> PaintedSurfaces(const ecs::Store &store, const core::Name &mask) {

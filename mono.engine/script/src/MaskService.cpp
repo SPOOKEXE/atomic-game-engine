@@ -161,10 +161,8 @@ namespace engine::script {
 			const core::Name mask = MaskAt(call, 1);
 			const std::vector<core::Vector3> positions = PositionsAt(call, 2);
 			const core::Vector3 normal = call.IsNil(3) ? core::Vector3{} : PositionAt(call, 3);
-			std::vector<float> weights;
-			weights.reserve(positions.size());
-			for (const core::Vector3 &position : positions)
-				weights.push_back(scene::SampleSurfaceMask(call.World(), surface, mask, position, normal));
+			const std::vector<float> weights =
+				scene::SampleSurfaceMask(call.World(), surface, mask, positions, normal);
 			call.ReturnBytes(std::as_bytes(std::span(weights)));
 		}
 

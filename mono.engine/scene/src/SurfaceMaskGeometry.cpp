@@ -326,41 +326,47 @@ namespace engine::scene {
 		return nearest;
 	}
 
-	std::optional<SurfaceHit>
-	ClosestSurface(const ecs::Store &store, ecs::Entity surface, const core::Vector3 &position) {
+	std::vector<detail::PlacedSurface> detail::PlaceSurfaces(const ecs::Store &store, ecs::Entity holder) {
 		std::vector<ecs::Entity> parts;
-		detail::SurfacesOf(store, surface, parts);
+		SurfacesOf(store, holder, parts);
+		std::vector<PlacedSurface> placed;
+		for (const ecs::Entity part : parts)
+			if (std::optional<PlacedSurface> surface = PlaceSurface(store, part))
+				placed.push_back(std::move(*surface));
+		return placed;
+	}
+
+	std::optional<SurfaceHit>
+	detail::ClosestOf(std::span<const PlacedSurface> surfaces, const core::Vector3 &position) {
 		std::optional<SurfaceHit> nearest;
 		std::vector<uint32_t> triangles;
-		for (const ecs::Entity part : parts) {
-			std::optional<detail::PlacedSurface> placed = detail::PlaceSurface(store, part);
-			if (!placed) continue;
-			const core::Vector3 half = placed->Size * 0.5f;
+		for (const PlacedSurface &placed : surfaces) {
+			const core::Vector3 half = placed.Size * 0.5f;
 			const core::AABB box{half * -1.0f, half};
-			const core::Vector3 local = placed->Frame.PointToObjectSpace(position);
+			const core::Vector3 local = placed.Frame.PointToObjectSpace(position);
 			const float outside = (box.ClosestPoint(local) - local).Magnitude();
 			// Nothing is near a place, a part or a size that is no number, and the
 			// search below would look for it without end.
-			if (!std::isfinite(outside + placed->Size.Magnitude())) continue;
+			if (!std::isfinite(outside + placed.Size.Magnitude())) continue;
 			if (nearest && outside >= nearest->Distance) continue;
 
 			// Twice the reach until something is met, so a small question of a large
 			// mesh looks at a few of its triangles.
-			const float farthest = outside + placed->Size.Magnitude();
+			const float farthest = outside + placed.Size.Magnitude();
 			for (float reach = std::max(outside * 1.01f, farthest / 256.0f);; reach *= 2.0f) {
 				const core::Vector3 around{reach, reach, reach};
-				placed->TrianglesIn({local - around, local + around}, triangles);
+				placed.TrianglesIn({local - around, local + around}, triangles);
 				bool settled = reach >= farthest;
 				for (const uint32_t triangle : triangles) {
-					const core::math::Triangle corners = placed->TriangleAt(triangle);
+					const core::math::Triangle corners = placed.TriangleAt(triangle);
 					const core::Vector3 closest = core::math::triangles::ClosestPoint(local, corners);
 					const float distance = (closest - local).Magnitude();
 					settled = settled || distance <= reach;
 					if (nearest && distance >= nearest->Distance) continue;
 					nearest = SurfaceHit{
-						part,
-						placed->Frame.PointToWorldSpace(closest),
-						placed->Frame.VectorToWorldSpace(core::math::triangles::Normal(corners)),
+						placed.Surface,
+						placed.Frame.PointToWorldSpace(closest),
+						placed.Frame.VectorToWorldSpace(core::math::triangles::Normal(corners)),
 						distance
 					};
 				}
@@ -368,5 +374,10 @@ namespace engine::scene {
 			}
 		}
 		return nearest;
+	}
+
+	std::optional<SurfaceHit>
+	ClosestSurface(const ecs::Store &store, ecs::Entity surface, const core::Vector3 &position) {
+		return detail::ClosestOf(detail::PlaceSurfaces(store, surface), position);
 	}
 }
