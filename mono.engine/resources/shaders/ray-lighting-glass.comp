@@ -3,6 +3,6 @@
 
 // `ray-lighting.glsl` for glass the eye sees.
 #define RAY_JOB JOB_GLASS
+#define RAY_GLASS
 #define RAY_SPLIT
-#define RAY_AROUND_FORMAT rgba32f
 #include "ray-lighting.glsl"

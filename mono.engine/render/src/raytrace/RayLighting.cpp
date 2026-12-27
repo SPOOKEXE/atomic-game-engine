@@ -19,7 +19,7 @@
 namespace engine::render {
 	namespace {
 		constexpr SDL_GPUTextureFormat LIGHT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-		// What is seen in glass without noise, with three numbers more in its alpha.
+		// What is seen in glass and mirrors without noise, with three numbers more in its alpha.
 		constexpr SDL_GPUTextureFormat PLAIN = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 		// What `ray-signal.glsl` keeps a shadow in.
 		constexpr SDL_GPUTextureFormat SHADE = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -120,21 +120,32 @@ namespace engine::render {
 				   load(rays.FilterPipeline, "ray-filter.comp", 3, 0, 1, 1) &&
 				   load(rays.AccumulateShadowPipeline, "ray-accumulate-shadow.comp", 6, 0, 2, 1) &&
 				   load(rays.FilterShadowPipeline, "ray-filter-shadow.comp", 3, 0, 1, 1) &&
-				   (paths ? load(rays.ComposePipeline, "path-compose.comp", 11, 0, 1, 2)
-						  : load(rays.AnswerPipeline, "ray-resolve.comp", 9, 0, 3, 1));
+				   (paths ? load(rays.ComposePipeline, "path-compose.comp", 12, 0, 1, 2)
+						  : load(rays.AnswerPipeline, "ray-resolve.comp", 10, 0, 3, 1));
 		}
 
-		// Which of the pass's three images a job writes; a path writes the next one too.
+		// `ray-lighting.glsl`'s images, by their binding.
+		enum RayImage : size_t { SUN, AROUND, MIRROR, SEEN, GUIDE, RAY_IMAGES };
+
+		// Where a job leaves its light; a path leaves some in the next one too.
 		size_t ImageOf(RayJob job) {
-			return job == RayJob::Shadow ? 0 : job == RayJob::Reflect || job == RayJob::Glass ? 2 : 1;
+			return job == RayJob::Shadow							? SUN
+				   : job == RayJob::Reflect || job == RayJob::Glass ? MIRROR
+																	: AROUND;
+		}
+		// Whether a job among those of the drawn surfaces tells what is seen in them, and so
+		// writes the guide of its scale by itself.
+		bool FollowsMirrors(RayJob job) {
+			return job == RayJob::Reflect || job == RayJob::Path;
 		}
 
 		// The program that does a job, made on first use, or null.
 		SDL_GPUComputePipeline *PipelineOf(RendererAccess::Impl &state, RayTraceState &rays, RayJob job) {
 			SDL_GPUComputePipeline *&pipeline = rays.LightingPipelines[size_t(job)];
 			if (pipeline == nullptr)
-				pipeline =
-					state.LoadComputePipeline(JOB_SHADERS[size_t(job)], 7, 8, 3, 0, RAY_GROUP, RAY_GROUP, 2);
+				pipeline = state.LoadComputePipeline(
+					JOB_SHADERS[size_t(job)], 7, 8, RAY_IMAGES, 0, RAY_GROUP, RAY_GROUP, 2
+				);
 			return pipeline;
 		}
 
@@ -163,7 +174,7 @@ namespace engine::render {
 				);
 				if (pass == nullptr) return false;
 				SDL_BindGPUComputePipeline(pass, pipeline);
-				std::array<SDL_GPUTextureSamplerBinding, 11> images{};
+				std::array<SDL_GPUTextureSamplerBinding, 12> images{};
 				for (size_t index = 0; index < reads.size(); ++index)
 					images[index] = {reads[index], Sampler};
 				SDL_BindGPUComputeSamplers(pass, 0, images.data(), static_cast<uint32_t>(reads.size()));
@@ -294,7 +305,7 @@ namespace engine::render {
 
 			// Where the rays leave what they found, by `ImageOf`. Light goes where its blur will
 			// put this frame's: nothing else is there until its rays are averaged.
-			std::array<SDL_GPUTexture *, 3> found{};
+			std::array<SDL_GPUTexture *, RAY_IMAGES> found{};
 			const auto guidesOf = [&images](const Question &question) -> std::array<TemporalImage, 2> & {
 				return question.Job == RayJob::Glass ? images.GlassGuides
 													 : images.Sizes[SizeOf(question.Effect.Scale)].Guides;
@@ -329,13 +340,23 @@ namespace engine::render {
 				found[ImageOf(question.Job) + (paths ? question.Signal : 0)] =
 					shade ? images.Shade.Texture : signal.Light[now].Texture;
 
+				if (FollowsMirrors(question.Job)) {
+					if (!pool.Ensure(images.MirrorPlain, width, height, PLAIN)) return false;
+					found[SEEN] = images.MirrorPlain.Texture;
+					found[GUIDE] = guide[now].Texture;
+					guided[SizeOf(scale)] = true;
+				}
+			}
+			for (const Question &question : std::span(questions).first(surfaces)) {
+				const uint32_t scale = question.Effect.Scale, width = question.Width,
+							   height = question.Height;
 				if (!guided[SizeOf(scale)]) {
 					guided[SizeOf(scale)] = true;
 					const std::array reads{frame.Depth, frame.Normal, frame.Material};
 					if (!run(
 							rays.GuidePipeline,
 							reads,
-							std::array{guide[now].Texture},
+							std::array{guidesOf(question)[now].Texture},
 							GuideUniforms{
 								{int(width), int(height), int(frame.Width), int(frame.Height)},
 								{float(scale), frame.Far, 0.0f, 0.0f}
@@ -346,15 +367,17 @@ namespace engine::render {
 						return false;
 				}
 			}
-			for (TemporalImage &image : images.Unused)
-				if (asked > 0 && !pool.Ensure(image, RAY_GROUP, RAY_GROUP, LIGHT)) return false;
+			for (size_t image = 0; image < images.Unused.size() && asked > 0; ++image)
+				if (!pool.Ensure(images.Unused[image], RAY_GROUP, RAY_GROUP, image == SEEN ? PLAIN : LIGHT))
+					return false;
 			// The rays of some of the questions, in one pass. Each job writes images of its own
 			// and reads none of them, so nothing waits: a job's last slow rays run beside the
 			// next job's.
 			const auto traceAll = [&](std::span<const Question> traced) {
-				std::array<SDL_GPUStorageTextureReadWriteBinding, 3> writes{};
-				for (size_t image = 0, spare = 0; image < writes.size(); ++image)
-					writes[image].texture = found[image] ? found[image] : images.Unused[spare++].Texture;
+				std::array<SDL_GPUStorageTextureReadWriteBinding, RAY_IMAGES> writes{};
+				static_assert(std::tuple_size_v<decltype(images.Unused)> == RAY_IMAGES);
+				for (size_t image = 0; image < writes.size(); ++image)
+					writes[image].texture = found[image] ? found[image] : images.Unused[image].Texture;
 				std::array<SDL_GPUComputePipeline *, 3> programs{};
 				for (size_t index = 0; index < traced.size(); ++index)
 					if ((programs[index] = PipelineOf(state, rays, traced[index].Job)) == nullptr)
@@ -418,11 +441,10 @@ namespace engine::render {
 			};
 			if (surfaces > 0 && !traceAll(std::span(questions).first(surfaces))) return false;
 			if (asked > surfaces) {
-				found = {
-					images.GlassGuides[now].Texture,
-					images.GlassPlain.Texture,
-					images.Signals[GLASS].Light[now].Texture
-				};
+				found = {};
+				found[MIRROR] = images.Signals[GLASS].Light[now].Texture;
+				found[SEEN] = images.GlassPlain.Texture;
+				found[GUIDE] = images.GlassGuides[now].Texture;
 				if (!traceAll(std::span(questions).subspan(surfaces, 1))) return false;
 			}
 
@@ -605,7 +627,8 @@ namespace engine::render {
 					guideOf(0),
 					signalOf(2),
 					frame.SunNear != nullptr ? frame.SunNear : nothing,
-					frame.SunFar != nullptr ? frame.SunFar : nothing
+					frame.SunFar != nullptr ? frame.SunFar : nothing,
+					scales[1] > 0 ? images.MirrorPlain.Texture : nothing
 				},
 				std::array{frame.Lit},
 				compose,
@@ -631,7 +654,8 @@ namespace engine::render {
 				signalOf(1),
 				guideOf(1),
 				signalOf(2),
-				guideOf(2)
+				guideOf(2),
+				scales[2] > 0 ? images.MirrorPlain.Texture : nothing
 			},
 			std::array{frame.Visibility, frame.Bounce, frame.Reflections},
 			resolve,
@@ -654,6 +678,7 @@ namespace engine::render {
 			for (auto &image : images.GlassGuides)
 				visit(image);
 			visit(images.GlassPlain);
+			visit(images.MirrorPlain);
 			visit(images.Shade);
 			for (auto &image : images.Unused)
 				visit(image);

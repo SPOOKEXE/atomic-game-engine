@@ -573,6 +573,68 @@ TEST_CASE(
 	}
 }
 
+// The same block over a floor that mirrors it, whose own surface tells the denoiser nothing of the
+// edges in its picture.
+TEST_CASE("a mirror shows neon and a turning glass without flicker", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	stage.Add({0, 0, -8}, AHEAD, {24, 24}, {0.3f, 0.3f, 0.3f});
+	for (int strip = -3; strip <= 3; ++strip) {
+		scene::DrawInstance &lit = stage.Add({1.4f * float(strip), 0, -7.6f}, AHEAD, {0.16f, 9}, {0, 0, 0});
+		lit.EmissiveTint = {0.4f, 1.0f, 0.8f};
+		lit.EmissiveStrength = 1.5f;
+	}
+	scene::DrawInstance &floor = stage.Add({0, -1.2f, -4}, UPWARDS, {24, 7}, {0.8f, 0.85f, 0.9f});
+	floor.RoughnessMap = core::Name("stage.black");
+	floor.MetalnessMap = core::Name("stage.white");
+	floor.SpecularFactor = 1.0f;
+	const size_t block = stage.Rows.size();
+	const auto pose = [](int frame) {
+		const float angle = 0.3f + 0.012f * float(frame);
+		return glm::angleAxis(angle, glm::vec3(0, 1, 0)) * glm::angleAxis(0.4f, glm::vec3(1, 0, 0));
+	};
+	const glm::vec3 at{0, 0.3f, -4};
+	AddGlass(stage, at, pose(0), {1.9f, 1.9f, 1.9f}, {0.7f, 1.0f, 0.8f}, 1.9f);
+	const auto turnTo = [&](int frame) {
+		stage.Rows[block].Frame = core::CFrame({at.x, at.y, at.z}, pose(frame));
+	};
+	// Where the floor shows the block, and all of the floor in front of the wall.
+	const auto within = [](uint32_t x, uint32_t y) {
+		return std::abs(int(x) - int(WIDTH / 2)) < 14 && y > 122 && y < 146;
+	};
+	const auto mirrored = [](uint32_t, uint32_t y) { return y > 110; };
+	for (const auto &[name, node, size] :
+		 {std::tuple{"Ray Traced Quality", "ray-trace", "full"},
+		  {"Ray Traced Quality", "ray-trace", "half"},
+		  {"Path Traced", "path-trace", "full"}}) {
+		const char *const effect = std::string_view(node) == "path-trace" ? "indirect" : "reflections";
+		// With no upscaler each frame has the same edges, and what differs is noise or a trail.
+		stage.Use(Preset(
+			name,
+			"set \"method\" \"none\" \"upscale\"\nset \"" + std::string(effect) + "\" \"" + size + "\" \"" +
+				node + "\"\n"
+		));
+		++stage.View.Slot;
+		for (int frame = 0; frame < 40; ++frame) {
+			turnTo(frame);
+			stage.Draw();
+		}
+		turnTo(40);
+		const HdrImage turning = stage.Capture("image-export");
+		++stage.View.Slot;
+		for (int frame = 0; frame < 64; ++frame)
+			stage.Draw();
+		const HdrImage still = stage.Capture("image-export"), next = stage.Capture("image-export");
+		const std::string shot = std::string(name) + "-" + size;
+		turning.Save("mirrored-turning-" + shot);
+		still.Save("mirrored-still-" + shot);
+		next.Save("mirrored-next-" + shot);
+		const float error = DisplayError(turning, still, within), boil = DisplayError(next, still, mirrored);
+		INFO(shot << ": " << error << " from the same block at rest, boil " << boil);
+		CHECK(error < 0.05f);
+		CHECK(boil < 0.02f);
+	}
+}
+
 TEST_CASE("each traced effect can be switched off by itself", "[render][gpu][raytrace][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	Furnish(stage);
@@ -1219,9 +1281,9 @@ TEST_CASE("a traced view keeps no more images than its frame needs", "[render][g
 	const double quality = each("Ray Traced Quality"), performance = each("Ray Traced Performance"),
 				 paths = each("Path Traced");
 	INFO("bytes a pixel: quality " << quality << ", performance " << performance << ", paths " << paths);
-	CHECK(std::abs(quality - 102.0) < 0.5);
-	CHECK(std::abs(performance - 62.5) < 0.5);
-	CHECK(std::abs(paths - 132.0) < 0.5);
+	CHECK(std::abs(quality - 118.0) < 0.5);
+	CHECK(std::abs(performance - 66.5) < 0.5);
+	CHECK(std::abs(paths - 148.0) < 0.5);
 	CHECK(kept("Raster Upscaled") == 0);
 	CHECK(kept("Default PBR") == 0);
 	AddGlass(stage, {0, 0, -3}, AHEAD, {1, 1, 1}, {1, 1, 1}, 1);

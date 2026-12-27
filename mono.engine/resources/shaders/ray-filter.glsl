@@ -37,18 +37,21 @@ void main() {
 	if (any(greaterThanEqual(pixel, values.Size.xy))) return;
 	vec4 kept = texelFetch(lightImage, pixel, 0), centre = UnpackLight(kept), guide = texelFetch(guideImage, pixel, 0);
 	int spacing = values.Size.z;
+	float shown = ShownRoughness(guide.z);
 	// The first pass goes into the history, and what is blurred there frame after frame
 	// spreads until corners have lost their shade and edges set into steps. So where many
 	// frames are known already it is skipped, and only the passes that are just shown run.
-	// A rough reflection keeps it.
+	// A rough reflection keeps it, but not what is seen in a mirror, whose rare bright rays the
+	// blur would lose.
 	float known = smoothstep(8.0, 16.0, UnpackMoments(texelFetch(momentsImage, pixel, 0)).z);
 	bool first = spacing == 1, mirrored = values.Values.y > 0.5, sun = values.Values.z >= 0.0;
+	bool rough = mirrored && guide.z >= 0.2 && guide.z < SEEN_IN_MIRROR;
 	// The passes after a skipped one stand where it would have.
-	if (!first && known > 0.5 && !sun && (!mirrored || guide.z < 0.2)) spacing /= 2;
+	if (!first && known > 0.5 && !sun && !rough) spacing /= 2;
 	float widest = 1e6;
 	// A mirror's picture has edges of its own the surface knows nothing of.
 	if (mirrored)
-		widest = mix(first ? 1.0 - known : 1.0 + 3.0 * known, 64.0, smoothstep(0.05, 0.6, guide.z));
+		widest = mix(first ? 1.0 - known : 1.0 + 3.0 * known, 64.0, smoothstep(0.05, 0.6, shown));
 	if (sun) {
 		// A shadow is as sharp as what casts it is near, and is never blurred more.
 		float reached = 0.0, casts = 0.0;
@@ -59,7 +62,7 @@ void main() {
 			}
 		widest = values.Values.z * reached / max(casts, 1.0) / max(CameraSpread(values.Eye, guide.w), 1e-4);
 	}
-	if (first && known > 0.5 && !mirrored) widest = 0.0;
+	if (first && known > 0.5 && (!mirrored || guide.z >= SEEN_IN_MIRROR)) widest = 0.0;
 	if (guide.w <= 0.0 || float(spacing) > widest) {
 		imageStore(light, pixel, kept);
 		return;
@@ -78,14 +81,14 @@ void main() {
 			noiseWeight += weight;
 		}
 	// A smooth mirror's picture is close to clean, so little of a difference in it is noise.
-	float trust = mirrored ? mix(first ? 0.3 : 0.3 + 0.7 * known, 1.0, smoothstep(0.05, 0.4, guide.z)) : 1.0;
+	float trust = mirrored ? mix(first ? 0.3 : 0.3 + 0.7 * known, 1.0, smoothstep(0.05, 0.4, shown)) : 1.0;
 	float slack = trust * values.Values.x * sqrt(noise / max(noiseWeight, 1e-4)) + 1e-4;
 
 	// What each part of a tap's weight is an exponential of, so that one does for all.
 	const float DOUBLING = 1.44269504;
 	float offs = DOUBLING / off, slacks = DOUBLING / slack, wides = DOUBLING * float(spacing * spacing) / (widest * widest);
 	const float kernel[3] = float[3](0.375, 0.25, 0.0625);
-	float bright = Luminance(centre.rgb), sharpness = mirrored ? mix(256.0, 32.0, guide.z) : 48.0;
+	float bright = Luminance(centre.rgb), sharpness = mirrored ? mix(256.0, 32.0, shown) : 48.0;
 	vec3 sum = centre.rgb * 0.140625;
 	float weights = 0.140625, varies = centre.a * 0.140625 * 0.140625;
 	for (int y = -2; y <= 2; ++y)

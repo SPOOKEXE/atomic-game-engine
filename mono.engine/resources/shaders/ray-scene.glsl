@@ -89,6 +89,8 @@ const uint RAY_ANY_HAZE = RAY_CAMERA_HAZE | RAY_BOUNCE_HAZE | RAY_SHADOW_HAZE;
 uint hazeSeed = 0u;
 bool hazeSums = false;
 float hazeDepth = 0.0;
+// Set once a ray that looks for a surface was in haze, so that where it ends is chance.
+bool hazeMet = false;
 // Where the haze it went through begins.
 float hazeBegins = 1e30;
 // Towards where the leaf a ray leaves was seen from, or zero when it leaves something
@@ -375,6 +377,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 						hazeBegins = min(hazeBegins, span.x);
 						if (hazeDepth > HAZE_DARK) return found;
 					} else {
+						hazeMet = hazeMet || span.x < hit.Distance;
 						float pick = float(RayHash(hazeSeed ^ first * 0x9e3779b9u)) * 2.3283064365386963e-10;
 						float leaf = span.x - log(max(1.0 - pick, 1e-7)) / max(thick, 1e-7);
 						if (own > 0.0 && float(RayHash(hazeSeed)) * 2.3283064365386963e-10 < own)

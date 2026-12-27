@@ -692,6 +692,7 @@ vec3 Follow(
 	pathInside = false;
 #ifdef RAY_SPLIT
 	bool plain = plainStart;
+	hazeMet = false;
 	plainFound = vec3(0.0);
 	seenRoughness = 0.0;
 	seenShare = vec3(1.0);
@@ -708,6 +709,9 @@ vec3 Follow(
 		hazeSeed = Hash(Hash(pixelSeed, sampleIndex), pairs);
 		for (;;) {
 			found = TraceScene(origin, direction, nearest, 1e30, mask, false, hit);
+#ifdef RAY_SPLIT
+			plain = plain && !hazeMet;
+#endif
 			if (!found) break;
 			if ((rayInstances.Data[hit.Instance].Where.z & RAY_ANY_HAZE) != 0u) {
 				surface = HazeSurface(hit, origin, direction);

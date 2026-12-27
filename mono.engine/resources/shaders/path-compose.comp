@@ -32,6 +32,7 @@ layout(set = 0, binding = 9) uniform sampler2D shadowImage;
 #define PORTAL_BEAM_UNIFORM_BINDING 1
 #include "portal-shadow-beams.glsl"
 #include "directional-shadow.glsl"
+layout(set = 0, binding = 11) uniform sampler2D specularPlain;
 layout(set = 1, binding = 0, rgba16f) uniform writeonly image2D lit;
 
 layout(set = 2, binding = 0) uniform ComposeValues {
@@ -71,7 +72,9 @@ void main() {
 	ivec2 traced = (values.Size.xy + scale - 1) / scale;
 	float slack = CameraSlack(values.Eye, values.Up, depth, 0.02);
 	vec3 diffuse = max(Enlarged(diffuseLight, guideImage, pixel, traced, scale, normal, depth, slack, material.r).rgb, vec3(0.0));
-	vec3 specular = max(Enlarged(specularLight, guideImage, pixel, traced, scale, normal, depth, slack, material.r).rgb, vec3(0.0));
+	vec3 specular = max(
+		EnlargedOf(specularLight, specularPlain, true, guideImage, pixel, traced, scale, normal, depth, slack, material.r).rgb, vec3(0.0)
+	);
 
 	vec2 at = (vec2(pixel) + 0.5) / vec2(values.Size.xy) * 2.0 - 1.0;
 	vec3 across = CameraAcross(values.Right, values.Up, at), along = CameraAlong(values.Eye, values.Forward, across);

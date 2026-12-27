@@ -4,6 +4,16 @@
 // A guide pixel is the normal folded into xy, the roughness, and the distance
 // along the camera's own axis; zero distance is no surface to light.
 
+// A near mirror's roughness is this and how rough what it shows is, as that says how much noise
+// is in its picture. Only `ray-lighting.glsl` can tell, for the jobs that follow reflections.
+const float SEEN_IN_MIRROR = 2.0;
+float SkinRoughness(float guided) {
+	return guided >= SEEN_IN_MIRROR ? 0.0 : guided;
+}
+float ShownRoughness(float guided) {
+	return guided >= SEEN_IN_MIRROR ? guided - SEEN_IN_MIRROR : guided;
+}
+
 // The distance a pixel says that sent no ray this frame.
 const float NO_RAY = -2.0;
 
@@ -30,7 +40,7 @@ vec2 TracedPosition(vec2 scene, float scale) {
 	return (scene - 0.5 - floor(scale * 0.5)) / scale;
 }
 
-// What of white light a surface seen in glass gives back, eight bits a colour in one float,
+// What of white light a surface seen in glass or a mirror gives back, eight bits a colour in one float,
 // which holds that many exactly.
 float PackShare(vec3 share) {
 	uvec3 bits = uvec3(clamp(share, 0.0, 1.0) * 255.0 + 0.5);

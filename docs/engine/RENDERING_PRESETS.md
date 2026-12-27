@@ -103,9 +103,9 @@ The images kept for traced light, for each view that uses it:
 
 | Profile | A pixel of the scene | Shown at 1920 by 1080 | Shown at 3840 by 2160 |
 |---|---|---|---|
-| `Ray Traced Performance` | 62.5 bytes | 32 MB | 130 MB |
-| `Ray Traced Quality` | 102 bytes | 119 MB | 476 MB |
-| `Path Traced` | 132 bytes | 122 MB | 487 MB |
+| `Ray Traced Performance` | 66.5 bytes | 34 MB | 138 MB |
+| `Ray Traced Quality` | 118 bytes | 138 MB | 551 MB |
+| `Path Traced` | 148 bytes | 136 MB | 546 MB |
 
 Glass in view adds 64 bytes for each pixel of the size it is traced at.
 A view that changes to another profile gives them back.
@@ -377,9 +377,9 @@ not used. Saved worlds hold them, so the bits stay.
   lit by rays. So is glass where `refraction` is `off`.
 - Glass bends light by its `Ior` where it has a `Thickness`. The sun and lamps are looked
   for straight through it: it throws a coloured shadow, and no bright patterns.
-- Lights and exact mirrors seen in clear glass are of one frame alone, so they are sharp and
-  leave no trail as the glass turns. The light on the surfaces seen in it is averaged and
-  blurred, and follows a turning glass within 16 frames.
+- Lights and exact mirrors seen in clear glass or in a smooth mirror are of one frame alone,
+  so they are sharp and leave no trail as things turn. The light on the surfaces seen there is
+  averaged and blurred, and follows a turning glass within 16 frames.
 - Glass shows what rays find behind it, so water, smoke and particles behind traced glass are
   not seen through it.
 - Water is drawn over the traced picture as in the raster frame. It mirrors what is in

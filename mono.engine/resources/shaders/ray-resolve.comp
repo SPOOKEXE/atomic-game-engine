@@ -19,6 +19,7 @@ layout(set = 0, binding = 5) uniform sampler2D indirectLight;
 layout(set = 0, binding = 6) uniform sampler2D indirectGuide;
 layout(set = 0, binding = 7) uniform sampler2D reflectionLight;
 layout(set = 0, binding = 8) uniform sampler2D reflectionGuide;
+layout(set = 0, binding = 9) uniform sampler2D reflectionPlain;
 // The sun's visibility, occlusion, and how much each counts for.
 layout(set = 1, binding = 0, rgba8) uniform writeonly image2D visibility;
 layout(set = 1, binding = 1, rgba16f) uniform writeonly image2D bounce;
@@ -57,7 +58,10 @@ void main() {
 		if (values.Scales.z > 0) {
 			float smoothness = 1.0 - smoothstep(values.Values.w - 0.1, values.Values.w, roughness);
 			if (smoothness > 0.0) {
-				vec4 light = Enlarged(reflectionLight, reflectionGuide, pixel, Traced(values.Scales.z), values.Scales.z, normal, depth, slack, roughness);
+				vec4 light = EnlargedOf(
+					reflectionLight, reflectionPlain, true, reflectionGuide, pixel, Traced(values.Scales.z), values.Scales.z, normal,
+					depth, slack, roughness
+				);
 				shown = vec4(max(light.rgb, vec3(0.0)), counts * smoothness);
 			}
 		}

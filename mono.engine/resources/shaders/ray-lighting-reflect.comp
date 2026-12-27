@@ -3,4 +3,5 @@
 
 // `ray-lighting.glsl` for reflections.
 #define RAY_JOB JOB_REFLECT
+#define RAY_SPLIT
 #include "ray-lighting.glsl"

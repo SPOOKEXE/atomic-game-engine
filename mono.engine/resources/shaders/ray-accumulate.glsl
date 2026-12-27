@@ -117,7 +117,7 @@ void main() {
 		return;
 	}
 	vec3 normal = UnfoldNormal(guide.xy);
-	float sharp = values.Kind.x > 0.5 ? 1.0 - smoothstep(0.15, 0.5, guide.z) : 1.0;
+	float sharp = values.Kind.x > 0.5 ? 1.0 - smoothstep(0.15, 0.5, ShownRoughness(guide.z)) : 1.0;
 	vec4 here = texelFetch(lightImage, pixel, 0);
 
 	// What the pixels around found on the same surface.
@@ -164,12 +164,12 @@ void main() {
 		bool moves = !seen || length((still - moved) * scene) > 0.75;
 		float slack = CameraSlack(values.Eye, values.Up, guide.w, 0.005) + 2.0 * slope + (moves ? apartMost : 0.0);
 		before = Recall(TracedPosition(moved * scene, values.Values.x), normal, guide.z, distance, slack, values.Kind.w > 0.5 && values.Kind.x < 0.5);
-		if (values.Kind.x > 0.5 && !moves && guide.z < 0.4 && here.a > 0.0) {
+		if (values.Kind.x > 0.5 && !moves && SkinRoughness(guide.z) < 0.4 && here.a > 0.0) {
 			// What a mirror shows moves as if it stood behind the glass.
 			vec2 shown = Projected(world + normalize(along) * here.a, seen);
 			if (seen) {
 				History behind = Recall(TracedPosition(shown * scene, values.Values.x), normal, guide.z, distance, slack + 0.2 * apartMost, false);
-				float share = 1.0 - smoothstep(0.15, 0.4, guide.z);
+				float share = 1.0 - smoothstep(0.15, 0.4, SkinRoughness(guide.z));
 				if (behind.Weight > 0.0) {
 					if (before.Weight <= 0.0) share = 1.0;
 					before.Light = mix(before.Light, behind.Light, share);

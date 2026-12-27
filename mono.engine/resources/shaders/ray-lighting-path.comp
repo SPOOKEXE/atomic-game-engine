@@ -3,4 +3,5 @@
 
 // `ray-lighting.glsl` for a whole path tracer's light.
 #define RAY_JOB JOB_PATH
+#define RAY_SPLIT
 #include "ray-lighting.glsl"

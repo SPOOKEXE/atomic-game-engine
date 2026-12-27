@@ -135,13 +135,14 @@ namespace engine::render {
 		std::array<Size, 3> Sizes;
 		// Glass is not among the drawn surfaces, so its rays make a guide of their own.
 		std::array<TemporalImage, 2> GlassGuides;
-		// What is seen in glass without noise, which is of one frame alone.
-		TemporalImage GlassPlain;
+		// What is seen without noise in glass and in the drawn mirrors, which is of one frame
+		// alone.
+		TemporalImage GlassPlain, MirrorPlain;
 		// What this frame's rays found of the sun. All other light goes straight to the
 		// signal's `Light`.
 		TemporalImage Shade;
-		// Stand in for outputs a pass has no use for.
-		std::array<TemporalImage, 2> Unused;
+		// Stand in for outputs a pass has no use for, one for each image the rays write.
+		std::array<TemporalImage, 5> Unused;
 		SDL_GPUBuffer *Shares = nullptr;
 		uint64_t SkySignature = 0;
 		// The view's phase when these were last written.
