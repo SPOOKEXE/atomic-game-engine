@@ -3,6 +3,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Characters.hpp>
@@ -50,4 +51,28 @@ TEST_CASE("viewers are the camera, then every player's character in the world", 
 	CHECK(ViewerPositions(store) == std::vector{Vector3{0.0f, 9.0f, 0.0f}, Vector3{1.0f, 2.0f, 3.0f}});
 	store.Destroy(eye);
 	CHECK(ViewerPositions(store).size() == 1);
+}
+
+TEST_CASE("a replica is made round its camera and its own player's character", "[scene][streaming]") {
+	RegisterSceneComponents();
+	RegisterSceneClasses();
+	Store store("viewers.replica");
+	InstallServices(store);
+	std::vector<Entity> bodies;
+	std::vector<Entity> players;
+	for (const float along : {10.0f, 20.0f}) {
+		players.push_back(AddPlayer(store, along < 15.0f ? "Ada" : "Bo", false, uint64_t(along)));
+		REQUIRE(LoadCharacter(store, players.back()) != engine::ecs::NULL_ENTITY);
+		const Entity model = CharacterOf(store, players.back());
+		// Which players a character belongs to is the authority's roster to say.
+		store.Remove<RosterMember>(model);
+		bodies.push_back(store.Get<Character>(model)->Root);
+		store.Set(bodies.back(), Transform{CFrame(Vector3{along, 0.0f, 0.0f})});
+	}
+	const Entity eye = store.Create();
+	store.Set(eye, Transform{CFrame(Vector3{0.0f, 9.0f, 0.0f})});
+	store.SetResource(ActiveCamera{eye});
+	store.SetResource(LocalPlayer{players[1]});
+	store.SetAdoptOnly(true);
+	CHECK(ViewerPositions(store) == std::vector{Vector3{0.0f, 9.0f, 0.0f}, Vector3{20.0f, 0.0f, 0.0f}});
 }

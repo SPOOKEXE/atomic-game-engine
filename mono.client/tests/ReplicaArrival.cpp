@@ -42,6 +42,8 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/content/Terrain.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/foliage/FoliageField.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -55,12 +57,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <client/Replicated.hpp>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("client.replica.arrival")
@@ -801,6 +806,58 @@ TEST_CASE(
 	REQUIRE(RestoreVegetation(link.World, layer) == 1);
 	link.Settle();
 	CHECK_FALSE(IsCleared(*link.Replica.Get<VegetationClearings>(layer), taken));
+}
+
+// Each machine makes them from the recipes. A client that did not walked in a bare world
+// with trunks it could not see.
+TEST_CASE(
+	"a replica makes the ground and the wood of a world round its own viewer",
+	"[client][replication][vegetation]"
+) {
+	using namespace engine::vegetation;
+	Link link;
+	engine::scene::Terrain &recipe = engine::scene::TerrainOf(link.World);
+	recipe.Seed = 3;
+	recipe.Generator = Name("Hills");
+	recipe.ChunkExtent = 32.0f;
+	recipe.ChunkResolution = 8;
+	recipe.VerticalExtent = 20.0f;
+	recipe.ViewDistance = 40.0f;
+	recipe.Enabled = true;
+	const Entity layer = link.World.CreateInstance(VegetationLayerClass(), "Copse");
+	REQUIRE(link.World.SetParent(layer, engine::scene::WorkspaceOf(link.World)));
+	VegetationLayer &wood = *link.World.GetMutable<VegetationLayer>(layer);
+	wood.Species = "Birch";
+	wood.ViewDistance = 24.0f;
+	wood.GroundDistance = 0.0f;
+	wood.TemperatureVariation = wood.MoistureVariation = 0.0f;
+
+	REQUIRE(link.Join());
+	const engine::core::Vector3 eye{200.0f, 10.0f, 40.0f};
+	(void)client::AimReplicaViewer(link.Replica, engine::core::CFrame(eye), {});
+	size_t trees = 0, trunks = 0, chunks = 0;
+	const engine::ecs::ClassId trunk = engine::ecs::Classes::Find(Name("VegetationTrunk"));
+	for (int tick = 0; tick < 2000 && (trees == 0 || trunks == 0 || chunks == 0); ++tick) {
+		link.Replica.AdvanceTick(FRAME_SECONDS);
+		link.Tick();
+		const VegetationStats stats = StatsOf(link.Replica, layer);
+		trees = stats.Trees;
+		trunks = 0;
+		link.Replica.Each<const VegetationRow>([&](Entity entity, const VegetationRow &) {
+			if (!link.Replica.IsA(entity, trunk)) return;
+			const engine::core::Vector3 away =
+				link.Replica.Get<engine::scene::Transform>(entity)->Frame.Position - eye;
+			CHECK(std::hypot(away.X, away.Z) < 80.0f);
+			++trunks;
+		});
+		chunks = link.Replica.CountMatching<engine::scene::TerrainChunk>();
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+	}
+	CHECK(trees > 0);
+	CHECK(trunks > 0);
+	CHECK(chunks > 0);
+	// They are the replica's own, and the authority is told of none.
+	CHECK(link.World.CountMatching<VegetationRow>() == 0);
 }
 
 TEST_CASE("a ScreenGui authored on the authority arrives drawable", "[client][replication][gui]") {

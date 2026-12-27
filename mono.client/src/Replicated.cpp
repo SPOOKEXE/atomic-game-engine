@@ -45,6 +45,7 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/MotorRigs.hpp>
+#include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/deform/BoneControllers.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
@@ -56,6 +57,7 @@
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/Runtime.hpp>
+#include <engine/vegetation/Streaming.hpp>
 #include <engine/water/WaterStep.hpp>
 #include <engine/weather/Clock.hpp>
 #include <engine/world/PortalTrace.hpp>
@@ -987,6 +989,12 @@ namespace client {
 		// Notes what is in the water, for the picture and for scripts. The
 		// authority does the pushing.
 		engine::water::RegisterWaterSystem(scheduler);
+		// Ground and plants never cross, only their recipes: this machine makes both
+		// round its own viewer, to draw and for the body it predicts to stand on.
+		engine::scene::RegisterTerrainSystem(scheduler);
+		engine::vegetation::RegisterVegetationSystem(
+			scheduler, engine::vegetation::VegetationRole::Presented
+		);
 		// **Cloth, soft bodies and strands are secondary motion every presenting
 		// machine steps for itself.** The authority steps them only for its own
 		// queries and publishes no mesh, so without these a replica would draw
