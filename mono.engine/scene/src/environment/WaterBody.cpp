@@ -271,8 +271,8 @@ namespace engine::scene {
 			{"WaveLength", "Metres between crests of the longest wave."},
 			{"WaveDirection", "The way the waves travel, in degrees from +X toward +Z."},
 			{"WaveSpread",
-			 "Degrees either side of WaveDirection a Swell fans out over. Few make straight rows, and over 45 "
-			 "bring waves to the ShoreWaves of every coast."},
+			 "Degrees either side of WaveDirection a Swell fans out over. Few make straight rows, and over "
+			 "45 bring waves to the ShoreWaves of every coast."},
 			{"WaveSteepness", "0 is a rounded surface, 1 crests as sharp as water holds."},
 			{"WaveCount",
 			 "Waves summed, 1 to 16. Fewer cost less for many floating bodies, more look less regular."},

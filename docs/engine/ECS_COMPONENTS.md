@@ -38,7 +38,7 @@ state until v0.19.
 | `ecs.InstanceClass` | 4 | 4 | yes | . | . | . | yes | Which registered class an entity was created as, so `ClassName` and `:IsA` are a column read rather than a lookup in a side index. |
 | `ecs.InstanceName` | 4 | 4 | yes | . | . | . | yes | An instance's name, interned, so a thousand parts called "Part" cost one string and comparing two names is an integer compare. Names are not unique. |
 | `ecs.InstanceProjection` | 16 | 8 | yes | . | yes | . | yes | Viewer-local source identity for a projected instance, used to remap reads between a canonical row and its local copy; restored metadata is inactive until rebuilt. |
-| `ecs.MembershipJournal` | 24 | 8 | yes | . | . | . | yes | Per-world singleton listing, for each cache that reads it, the entities that gained or lost one of the components it is built from; bounded, and empty in a save. |
+| `ecs.MembershipJournal` | 64 | 8 | yes | . | . | . | yes | Per-world singleton listing, for each cache that reads it, the entities that gained or lost one of the components it is built from; bounded, and empty in a save. |
 | `ecs.NotArchivable` | 0 | 1 | . | . | . | . | yes | A tag meaning this instance is left out of a save. `Archivable` is `!Has<NotArchivable>`, which is the same fact read the cheap way round. |
 | `ecs.Replicate` | 1 | 1 | yes | yes | . | . | yes | Present on an instance under a client-visible service, kept current by `scene::SyncReplicate`; `Replicates` is the author's `Instance.Replicates`, and false keeps the instance and its subtree on the server. |
 | `ecs.WithholdDescendants` | 0 | 1 | . | . | . | . | yes | A tag meaning `Instance.ReplicateDescendants` is false: the instance replicates and `scene::SyncReplicate` places everything under it as not shown, so clients forget the subtree. The author's alone, kept wherever the instance moves. |
@@ -304,7 +304,7 @@ state until v0.19.
 | `scene.DestructionState` | 360 | 8 | yes | yes | . | . | yes | Resource: the pieces let go, removed and expired so far, and this tick's share of them. |
 | `scene.DeviceProfile` | 4 | 1 | yes | yes | . | . | yes | Resource: the device a client world is played on while one is emulated (family, the input kinds it offers, ten-foot); absent on real hardware, where the input resources answer instead. |
 | `scene.EditableImage` | 64 | 8 | yes | . | . | . | . | Script-drawable RGBA8 pixels with dimensions, presentation packing policy and a revision the client watches for upload changes. |
-| `scene.EditableMesh` | 376 | 8 | yes | . | . | . | . | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision. |
+| `scene.EditableMesh` | 272 | 8 | yes | . | . | . | . | Script-built geometry with presentation packing policy and a revision the client watches for upload changes; authored arrays remain canonical for editing and collision. |
 | `scene.EditableMeshCollision` | 24 | 8 | yes | . | . | . | yes | Resource: which revision of each `EditableMesh` already has a collision shape baked for it, so a mesh a script is still editing is baked once per change and not once per tick. |
 | `scene.EditableMeshFit` | 24 | 4 | yes | . | . | . | . | A fixed box the renderer and mesh tracking fit an `EditableMesh` into its part with, instead of the box its positions span, so a mesh whose vertices move every frame (an in-place soft body) does not shift; local to the writing machine. |
 | `scene.EyeWorld` | 16 | 8 | . | . | yes | . | yes | The far world the active camera's eye is in after it left through a cross-world mouth, there only while it is away. |
@@ -360,7 +360,7 @@ state until v0.19.
 | `scene.LocalizationSource` | 32 | 8 | yes | . | . | . | . | On a `LocalizationTable`: the locale its Source column is written in, where that is not `en`. |
 | `scene.LocalizationViewer` | 64 | 8 | yes | . | . | . | yes | On `LocalizationService`, in a world somebody is looking at: the locale the interface is shown in and the one the operating system asked for. Never saved or sent. |
 | `scene.MaterialBinding` | 8 | 8 | yes | yes | . | . | . | On a drawable pointed at a shared `Material` with `MaterialInstance`: which one. It wins over a `Material` child, and a part that was never pointed at one has no row. |
-| `scene.MaterialCatalogue` | 80 | 8 | yes | . | . | . | yes | Resource: the derived table of texture sets per material name, filled by the content pump and read by `ResolveMaterials`. It is not authored and not saved. |
+| `scene.MaterialCatalogue` | 264 | 8 | yes | . | . | . | yes | Resource: the derived table of texture sets per material name, filled by the content pump and read by `ResolveMaterials`. It is not authored and not saved. |
 | `scene.MaterialLayer` | 20 | 4 | yes | . | . | . | . | On a `MaterialLayer` instance: the shader module holding its Layer function, the mask it reads, and how it blends over the layers below it. |
 | `scene.MaterialRef` | 140 | 4 | yes | . | yes | . | . | On a `Material` instance: the material asset it names, its own maps, channels and factors over that asset's, and the shader that draws the parts wearing it. `ResolveMaterials` reads it onto every such part. |
 | `scene.MeshCatalogue` | 280 | 8 | yes | . | . | . | yes | Resource: what the content pump learned about each loaded mesh - triangle count and the texture sheets its submeshes name. It backs `MeshPart.TrianglesCount`. |
@@ -368,7 +368,7 @@ state until v0.19.
 | `scene.MeshDeformer` | 20 | 4 | yes | . | . | . | . | Runs a ComputeService graph, named by Program, over its parent part's deformed mesh each frame, in Order with the other deformers. |
 | `scene.MeshSoftBody` | 72 | 4 | yes | yes | . | . | . | Makes its parent part soft: stiffness, rigidity, recovery (the memory foam pull back to shape), pressure, damping and collision; deforms an EditableMesh in place, or draws a split copy of any other mesh in the parent's look. |
 | `scene.MeshTracker` | 16 | 8 | yes | yes | . | . | . | Names the mesh-bearing instance whose vertices and surface points its TrackedVertex and TrackedTriangle children report, and whether they compute normals and colours. |
-| `scene.MorphPoses` | 64 | 8 | yes | . | . | . | yes | The morph target weights each part shows this frame; never saved or sent. |
+| `scene.MorphPoses` | 120 | 8 | yes | . | . | . | yes | The morph target weights each part shows this frame; never saved or sent. |
 | `scene.MorphTargets` | 24 | 8 | yes | . | . | . | . | Beside an `EditableMesh`: the shapes it can move toward, each the vertices it moves and by how much. |
 | `scene.MorphWeights` | 24 | 8 | yes | . | . | . | . | The morph target weights authored on a part; a target not listed keeps the mesh's own default. |
 | `scene.Motion` | 24 | 4 | yes | yes | . | 12 | . | Linear and angular velocity in world space. Physics integrates it every tick for every body carrying `Simulated`; gravity and the control pass write it. |
