@@ -142,8 +142,6 @@ PIPELINES:
 - [x] [distributed-world-sim](docs/system-plans/distributed-world-sim.md), every slice after 1a.
 - [x] [character-addons](docs/system-plans/characters/new-addons.md)
 
-### v0.29
-
 EXPORT-GAME:
 - [_] make a installer app (mono.installer) that lets you select / change what is installed whenever you want (checkbox options). one-stop shop to install all of these from the github releases.
 - [_] build engine runtime (RPGMV maker-style, install once run any games)
@@ -154,6 +152,8 @@ EXPORT-GAME:
 - [_] when client is run, lets have it auto check localhost + LAN for active servers (with a refresh button), or put in own ip for remote. maybe a 'address book' where you can put your own in?
 - [_] when server starts, list info in a terminal like IP, port, etc.
 - [_] when cdn starts, list info in a terminal like IP, port, key, etc.
+
+### v0.29
 
 \[POLISH / REVISIT / PLAN\] THEN IMPLEMENT:
 - [_] docs/system-plans/fireworks-particle-upgrade.md
