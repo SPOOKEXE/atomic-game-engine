@@ -108,7 +108,9 @@ int main(int argc, char **argv) {
 	arguments.Value("frames", "N", "Exit after N presented frames");
 	arguments.Value("viewports", "N", "Open N viewport panels at startup (default 1)");
 	arguments.Value("capture", "PATH", "Write the viewport's world to a BMP and carry on");
-	arguments.Value("capture-world", "NAME", "Point --capture at this scene rather than the active one");
+	arguments.Value(
+		"capture-world", "NAME", "Point --capture at this scene, such as \"Rings (client 1)\" in Play"
+	);
 	arguments.Value("team-host", "PORT", "Host a Team Create session on this port at startup (0 picks one)");
 	arguments.Value("team-join", "HOST:PORT", "Join a Team Create session at startup");
 	arguments.Value("team-name", "NAME", "Name other Team Create editors see");

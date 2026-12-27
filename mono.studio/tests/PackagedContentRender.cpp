@@ -1,5 +1,6 @@
 // Shipped meshes, skinned and not, reach the screen of both programs with no
-// content source, and a picture that was not shipped is marked.
+// content source, and a picture that was not shipped is marked. Studio's own capture
+// shows the world it is asked for, a client in Play too.
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/assets/Mesh.hpp>
@@ -233,4 +234,47 @@ TEST_CASE("Studio draws shipped meshes with no content source", "[studio][gpu][c
 	CHECK(editor.Run() == 0);
 	editor.Shutdown();
 	CheckPicture(program.Root / "studio.bmp");
+}
+
+TEST_CASE("a capture shows the client that Play makes", "[studio][gpu][capture][.]") {
+	const ShippedProgram program;
+	// Only the player's own copy of the world has the cyan wall.
+	constexpr std::string_view EMPTY = "game:GetService('Players').CharacterAutoLoads = false\n";
+	constexpr std::string_view WALL = R"(
+local wall = Instance.new("Part")
+wall.Anchored = true
+wall.Material = Enum.Material.Neon
+wall.Color = Color3.new(0, 1, 1)
+wall.Size = Vector3.new(200, 200, 1)
+wall.CFrame = CFrame.new(0, 0, -20)
+wall.Parent = workspace
+local camera = Instance.new("Camera")
+camera.CameraType = Enum.CameraType.Scriptable
+camera.CFrame = CFrame.lookAt(Vector3.zero, Vector3.new(0, 0, -20))
+camera.Parent = workspace
+workspace.CurrentCamera = camera
+)";
+	const fs::path scripts = core::Paths::Assets() / "examples/scripts";
+	WriteFile(scripts / "Seen.luau", EMPTY.data(), EMPTY.size());
+	WriteFile(scripts / "client/DemoCameras/Seen.client.luau", WALL.data(), WALL.size());
+
+	studio::Options options;
+	options.Headless = true;
+	options.MaximumFrames = FRAMES;
+	options.Demo = "Seen.luau";
+	options.StartIn = studio::RunMode::Play;
+	options.CaptureWorld = "Seen (client 1)";
+	options.Capture = program.Root / "seen.bmp";
+	studio::Editor editor;
+	REQUIRE(editor.Initialise(options));
+	CHECK(editor.Run() == 0);
+	editor.Shutdown();
+
+	std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> image(
+		SDL_LoadBMP(options.Capture.string().c_str()), SDL_DestroySurface
+	);
+	REQUIRE(image);
+	const Colours middle = CountThird(image.get(), 1);
+	CAPTURE(image->w, image->h, middle.Cyan);
+	CHECK(middle.Cyan > static_cast<size_t>(image->w) * static_cast<size_t>(image->h) / 9);
 }

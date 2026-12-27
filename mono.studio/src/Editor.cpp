@@ -1131,11 +1131,9 @@ namespace studio {
 			if (wanted.IsValid()) {
 				Active = wanted;
 				SelectionWorld = Active;
-			} else {
-				ENGINE_WARN(
-					"capture: no world called '{}' - capturing the active one", Settings.CaptureWorld
-				);
 			}
+			// A name that is missing here may be a client that Play has yet to make.
+			// The frame that asks for the picture looks again, and warns.
 		}
 
 		// Back and up, looking at the origin - where a new scene's first part
@@ -4208,11 +4206,17 @@ namespace studio {
 
 				if (!Settings.CaptureWorld.empty()) {
 					const WorldId wanted = Universe->Find(Name(Settings.CaptureWorld));
-					for (size_t index = 0; index <= Extras.size(); index++) {
+					for (size_t index = 0; wanted.IsValid() && index <= Extras.size(); index++) {
 						if (ViewportWorld(index) == wanted) {
 							slot = index;
 							break;
 						}
+					}
+					if (slot == engine::render::Renderer::ANY_VIEWPORT) {
+						ENGINE_WARN(
+							"capture: no panel shows a world called '{}' - capturing the next one drawn",
+							Settings.CaptureWorld
+						);
 					}
 				}
 
