@@ -86,6 +86,7 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <client/ContentDemand.hpp>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cmath>
@@ -1197,6 +1198,10 @@ namespace client {
 		 "The bodies the local player owns as this client last stepped them, with their recent places, so "
 		 "an arriving row is told apart from the authority overruling them. Never saved.",
 		 true},
+		{"client.NamedContent",
+		 "The content names this world mentions, kept so that a frame reads only the rows that moved. Never "
+		 "saved.",
+		 true},
 	};
 
 	void RegisterClientComponents() {
@@ -1242,6 +1247,7 @@ namespace client {
 		engine::ecs::Components::Register<FallbackCameraState>("client.FallbackCameraState");
 		engine::ecs::Components::Register<FallbackCameraMarker>("client.FallbackCameraMarker");
 		RegisterClientPredictionComponents();
+		RegisterContentDemand();
 	}
 
 	void InstallPresentation(Store &store, Scheduler &scheduler, uint32_t reserve) {

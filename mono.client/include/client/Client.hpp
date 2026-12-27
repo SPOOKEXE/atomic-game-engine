@@ -87,8 +87,8 @@
 #include <client/DataFactoryRenderOnly.hpp>
 #include <client/DebugPanel.hpp>
 #include <client/EmulatedDevice.hpp>
-#include <client/GraphRefusals.hpp>
 #include <client/ImageGraphPacing.hpp>
+#include <client/LiveImageGraphs.hpp>
 #include <client/Options.hpp>
 #include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
@@ -1302,38 +1302,8 @@ namespace client {
 			engine::imagegraph::Content GraphContent;
 			// Reader caches, rebuilt from content-bearing ECS columns when they change.
 			std::unordered_map<uint32_t, std::vector<engine::core::Name>> GraphReferences;
-			// Snapshot used to avoid reapplying unchanged image graph content.
-			struct AppliedGraph {
-				// World that owns the graph.
-				engine::core::Name Owner;
-				// Graph name within its owner.
-				engine::core::Name Name;
-				// Content asset backing the graph.
-				engine::core::Name Asset;
-				// Content revision last applied.
-				uint64_t ContentRevision = 0;
-				// Input revision last applied.
-				uint64_t InputRevision = 0;
-				// Outputs requested from the graph.
-				std::vector<engine::core::Name> Outputs;
-				// ImageGraph::CacheGeneration last seen; a change drops the cached images.
-				uint32_t CacheGeneration = 0;
-				// Hash of the script-authored document last parsed, or zero for an asset.
-				uint64_t DocumentHash = 0;
-				// The admitted script-authored document, when one parsed.
-				std::optional<engine::imagegraph::Document> Runtime;
-				// Signature of the lowered mesh attribute sources last installed.
-				uint64_t Lowered = 0;
-				// Mesh references of the graph last lowered, and their LoweringSignature then;
-				// zero until a lowering is installed, so the next scan resolves and lowers again.
-				std::vector<std::string> Meshes;
-				uint64_t MeshSignature = 0;
-				// Refusals of this graph, each logged once.
-				GraphRefusals Refusals;
-				// Whether this graph appeared in the latest scan.
-				bool Seen = false;
-			};
-			std::unordered_map<uint64_t, AppliedGraph> AppliedGraphs;
+			// The graphs those references and the instances of the worlds keep running.
+			LiveImageGraphs Graphs;
 			std::unordered_map<uint32_t, uint64_t> ScannedAtRevision;
 			// Revision each world's image graph references and packaged assets were
 			// collected at while the catalogue was not ready yet. Kept apart from ScannedAtRevision so

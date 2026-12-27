@@ -68,9 +68,11 @@
 #include <algorithm>
 #include <client/ContentDemand.hpp>
 #include <client/DebugPanel.hpp>
+#include <client/LiveImageGraphs.hpp>
 #include <client/NetworkPanel.hpp>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <imgui.h>
 #include <studio/Editor.hpp>
 #include <studio/PlayLink.hpp>
@@ -950,275 +952,36 @@ namespace studio {
 	}
 
 	bool Editor::RefreshLiveImageGraphs() {
-		ENGINE_PROFILE_CAT("content.imagegraphs", engine::core::ProfileCategory::Images);
 		using namespace engine;
 		bool changed = false;
-		struct Demand {
-			core::Name Owner;
-			core::Name Name;
-			core::Name Asset;
-			std::vector<core::Name> Outputs;
-			std::vector<imagegraph::InputOverride> Inputs;
-			uint64_t Revision = 0;
-			// World that owns the instance, for mesh attribute lowering.
-			world::WorldId World{};
-			// Script-authored graph JSON that replaces Asset when present.
-			std::string Document{};
-			// The instance's cache generation; zero for a direct asset reference.
-			uint32_t CacheGeneration = 0;
-		};
-		std::vector<Demand> demands;
-		std::vector<uint32_t> openWorlds;
-		for (auto &[key, applied] : AppliedImageGraphs)
-			applied.Seen = false;
+		std::vector<client::ImageGraphWorld> worlds;
 		Universe->EachWorld([&](world::WorldId world) {
-			openWorlds.push_back(world.Index);
 			const auto owner = Universe->NameOf(world);
 			// Upload local pixels before graph evaluation observes their revisions.
 			if (ModeOf(world) != RunMode::Play || ClientSettings.EnableEditableImages)
 				Universe->Enter(world, [&](ecs::Store &store) {
 					changed = EditableImages.Refresh(store, Renderer, owner) > 0 || changed;
 				});
-			const auto references = ImageGraphReferences.find(world.Index);
-			if (references != ImageGraphReferences.end()) {
-				for (const auto uri : references->second) {
-					imagegraph::Reference reference;
-					if (!imagegraph::ParseReference(uri.Text(), reference) ||
-						reference.Kind != imagegraph::ReferenceKind::Asset)
-						continue;
-					const core::Name graphName("imagegraph://" + reference.Name);
-					auto found = std::find_if(demands.begin(), demands.end(), [&](const Demand &demand) {
-						return !demand.Owner.IsValid() && demand.Name == graphName;
-					});
-					if (found == demands.end()) {
-						demands.push_back({{}, graphName, core::Name(reference.Name), {uri}, {}, 0, world});
-					} else
-						found->Outputs.push_back(uri);
-				}
-			}
-			// Copy controls while entering the world. GPU work runs after leaving it.
-			Universe->Enter(world, [&](ecs::Store &store) {
-				store.Observe<scene::ImageGraph>();
-				const uint64_t inputVersion = store.ComponentChangeVersion<scene::ImageGraph>();
-				store.Each<const scene::ImageGraph>([&](ecs::Entity instance,
-														const scene::ImageGraph &graph) {
-					// PlayerGui keeps canonical templates beside the live local copy.
-					// Only the copy owns the imagegraph-instance reference at runtime.
-					if (gui::IsPlayerGuiSource(store, instance)) return;
-					if (!imagegraph::IsReferenceToken(graph.InstanceKey.Text()) ||
-						(!imagegraph::IsRuntimeAsset(graph.Graph.Text()) && graph.Document.empty()))
-						return;
-					Demand demand{
-						owner,
-						core::Name("imagegraph-instance://" + std::string(graph.InstanceKey.Text())),
-						graph.Graph,
-						{},
-						{},
-						inputVersion,
-						world,
-						graph.Document,
-						graph.CacheGeneration
-					};
-					if (references != ImageGraphReferences.end()) {
-						for (const auto uri : references->second) {
-							imagegraph::Reference reference;
-							if (imagegraph::ParseReference(uri.Text(), reference) &&
-								reference.Kind == imagegraph::ReferenceKind::Instance &&
-								reference.Name == graph.InstanceKey.Text())
-								demand.Outputs.push_back(uri);
-						}
-					}
-					if (demand.Outputs.empty()) return;
-					for (const auto &input : graph.Inputs) {
-						imagegraph::InputValue value;
-						switch (input.Kind) {
-						case scene::ImageGraphInputKind::Number:
-							value = input.Number;
-							break;
-						case scene::ImageGraphInputKind::Boolean:
-							value = input.Boolean;
-							break;
-						case scene::ImageGraphInputKind::Colour:
-							value = input.Colour;
-							break;
-						case scene::ImageGraphInputKind::String:
-							value = input.String;
-							break;
-						}
-						demand.Inputs.push_back({std::string(input.Name.Text()), std::move(value)});
-					}
-					demands.push_back(std::move(demand));
-				});
-			});
+			// Every world reads one content store, so a graph file is shared by all.
+			worlds.push_back({world, owner, {}, ImageGraphReferences[world.Index]});
 		});
 		std::erase_if(ImageGraphReferences, [&](const auto &entry) {
-			return std::find(openWorlds.begin(), openWorlds.end(), entry.first) == openWorlds.end();
-		});
-		for (Demand &demand : demands) {
-			std::sort(demand.Outputs.begin(), demand.Outputs.end(), [](auto a, auto b) {
-				return a.Id() < b.Id();
+			return std::ranges::none_of(worlds, [&](const auto &world) {
+				return world.World.Index == entry.first;
 			});
-			demand.Outputs.erase(
-				std::unique(demand.Outputs.begin(), demand.Outputs.end()), demand.Outputs.end()
-			);
-			const uint64_t key = (uint64_t(demand.Owner.Id()) << 32) | demand.Name.Id();
-			auto &applied = AppliedImageGraphs[key];
-			applied.Seen = true;
-			applied.Owner = demand.Owner;
-			applied.Name = demand.Name;
-			// ClearCache: forget every cached image and install the graph again.
-			if (applied.CacheGeneration != demand.CacheGeneration) {
-				applied.CacheGeneration = demand.CacheGeneration;
-				changed = engine::render::DropImageGraph(Renderer, demand.Owner, demand.Name) || changed;
-				applied.ContentRevision = 0;
-				applied.DocumentHash = 0;
-				applied.Runtime.reset();
-				applied.Outputs.clear();
-			}
-			if (std::count_if(demands.begin(), demands.end(), [&](const Demand &other) {
-					return other.Owner == demand.Owner && other.Name == demand.Name;
-				}) != 1)
-				continue;
-			imagegraph::Diagnostic diagnostic;
-			// Says once why a graph does not publish, rather than every frame it retries.
-			const auto report = [&] {
-				std::string message = diagnostic.Node + ": " + diagnostic.Message;
-				if (message == applied.Reported) return;
-				ENGINE_WARN("image graph {}: {}", demand.Name.Text(), message);
-				applied.Reported = std::move(message);
-			};
-			const imagegraph::Document *authored = nullptr;
-			uint64_t contentRevision = 0;
-			if (!demand.Document.empty()) {
-				// A script-authored document is admitted like signed content and parsed
-				// once per text; it needs no cook, publish or asset request.
-				const uint64_t hash = std::hash<std::string>{}(demand.Document) | 1;
-				if (applied.DocumentHash != hash) {
-					applied.DocumentHash = hash;
-					applied.Runtime.reset();
-					imagegraph::Document parsed;
-					if (imagegraph::AdmitRuntimeDocument(demand.Document, parsed, diagnostic))
-						applied.Runtime = std::move(parsed);
-				}
-				if (!applied.Runtime) continue;
-				authored = &*applied.Runtime;
-				contentRevision = hash;
-			} else {
-				(void)RequestContentAsset(demand.Asset);
-				const auto *record = ImageGraphContent.Find(demand.Asset.Text());
-				if (!record) continue;
-				applied.DocumentHash = 0;
-				applied.Runtime.reset();
-				authored = &record->Authored;
-				contentRevision = record->Revision;
-			}
-			const bool edited = applied.Asset != demand.Asset || applied.ContentRevision != contentRevision ||
-								applied.InputRevision != demand.Revision || applied.Outputs != demand.Outputs;
-			// Mesh revisions are not graph revisions, so mesh graphs re-lower every scan.
-			// Lowering needs the owning world, which direct asset references lack.
-			const bool lowers = render::HasMeshAttributes(*authored);
-			if (lowers && !demand.Owner.IsValid()) continue;
-			if (edited || lowers) {
-				imagegraph::Document resolved;
-				std::vector<std::string> sources;
-				std::vector<std::string_view> selectedOutputs;
-				for (const auto uri : demand.Outputs) {
-					const auto text = uri.Text();
-					selectedOutputs.push_back(text.substr(text.find('#') + 1));
-				}
-				if (!imagegraph::ResolveInputs(*authored, demand.Inputs, resolved, diagnostic) ||
-					!imagegraph::RuntimeSources(resolved, sources, diagnostic, selectedOutputs))
-					continue;
-				for (const auto &source : sources) {
-					const core::Name texture(source);
-					(void)RequestContentAsset(texture);
-				}
-				std::vector<render::ImageGraphSourceBinding> bindings;
-				uint64_t lowered = 0;
-				if (lowers) {
-					bool accepted = false;
-					Universe->Enter(demand.World, [&](ecs::Store &store) {
-						accepted =
-							ImageGraphMeshes.Lower(store, demand.Owner, resolved, bindings, diagnostic);
-					});
-					if (!accepted) {
-						report();
-						continue;
-					}
-					for (const auto &node : resolved.Nodes)
-						if (const auto *source = std::get_if<imagegraph::Source>(&node.Value))
-							lowered = (lowered ^ std::hash<std::string>{}(source->Path)) * 1099511628211ull;
-				}
-				if (edited || lowered != applied.Lowered) {
-					// Each output admits its own sources; an unavailable cone must not stall another.
-					for (const auto &node : resolved.Nodes) {
-						const auto *source = std::get_if<imagegraph::Source>(&node.Value);
-						if (!source ||
-							std::any_of(bindings.begin(), bindings.end(), [&](const auto &binding) {
-								return binding.Path == source->Path &&
-									   binding.Interpretation == source->Interpretation;
-							}))
-							continue;
-						// World-local pixels, other instances' outputs and lowered mesh tiles
-						// live in the owner's namespace.
-						const bool local = imagegraph::IsEditableImageReference(source->Path) ||
-										   imagegraph::IsInstanceSource(source->Path) ||
-										   source->Path.starts_with("imagegraph-mesh-attribute/");
-						bindings.push_back(
-							{source->Path,
-							 core::Name(source->Path),
-							 local ? demand.Owner : core::Name{},
-							 source->Interpretation}
-						);
-					}
-					if (!engine::render::SetImageGraph(
-							Renderer, demand.Owner, demand.Name, resolved, bindings, diagnostic
-						)) {
-						report();
-						continue;
-					}
-					applied.Asset = demand.Asset;
-					applied.ContentRevision = contentRevision;
-					applied.InputRevision = demand.Revision;
-					applied.Outputs = demand.Outputs;
-					applied.Lowered = lowered;
-				}
-			}
-			for (const auto output : demand.Outputs) {
-				imagegraph::Reference reference;
-				if (!imagegraph::ParseReference(output.Text(), reference)) continue;
-				const auto evaluation = engine::render::EvaluateImageGraph(
-					Renderer, demand.Owner, demand.Name, reference.Output, output, diagnostic
-				);
-				if (evaluation == render::ImageGraphEvaluation::Updated) changed = true;
-				if (evaluation == render::ImageGraphEvaluation::Refused) {
-					report();
-					continue;
-				}
-				const core::Name needed =
-					engine::render::ImageGraphNeededSource(Renderer, demand.Owner, demand.Name);
-				if (!needed.IsValid()) continue;
-				bool provided = true;
-				Universe->Enter(demand.World, [&](ecs::Store &store) {
-					provided = ImageGraphMeshes.Provide(store, Renderer, demand.Owner, needed, diagnostic);
-				});
-				if (!provided) report();
-			}
-		}
-		std::vector<core::Name> retired;
-		std::erase_if(AppliedImageGraphs, [&](const auto &entry) {
-			const auto &applied = entry.second;
-			if (applied.Seen) return false;
-			retired.push_back(applied.Owner);
-			changed = engine::render::DropImageGraph(Renderer, applied.Owner, applied.Name) || changed;
-			return true;
 		});
-		// Tiles are shared by content, so they go when their world's last graph does.
-		for (const core::Name owner : retired)
-			if (std::none_of(AppliedImageGraphs.begin(), AppliedImageGraphs.end(), [&](const auto &entry) {
-					return entry.second.Owner == owner;
-				}))
-				ImageGraphMeshes.Forget(Renderer, owner);
+		const std::function<void(core::Name, core::Name)> request =
+			[this](core::Name asset, core::Name) { (void)RequestContentAsset(asset); };
+		changed = LiveGraphs.Refresh(
+					  {.Worlds = *Universe,
+					   .Renderer = Renderer,
+					   .Meshes = ImageGraphMeshes,
+					   .Content = ImageGraphContent,
+					   .Request = request,
+					   .SkipTemplates = true},
+					  worlds
+				  ) ||
+				  changed;
 		if (changed) ++VisualResourceRevision;
 		return changed;
 	}

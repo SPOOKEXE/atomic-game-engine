@@ -38,11 +38,8 @@
 // a caller re-runs it and picks up where it left off with no queue of its own to
 // keep in step.
 //
-// **Idempotent is not free, and the caller decides when to spend it.** This is
-// several walks of a store, so a client that ran it on every world on every
-// frame spent all of them to learn nothing on every frame but the ones where an asset
-// reference changed - `docs/retired/ARCH_REVIEW.md` F1. `WantedContentRevision` is the
-// component-specific gate shared by the client and Studio.
+// `WantedContentRevision` says when there is something new to collect, and both the
+// client and Studio ask it on every frame.
 //
 // @tier L13 · client
 
@@ -56,13 +53,21 @@ namespace engine::ecs {
 }
 
 namespace client {
-	// A cheap fingerprint of every ECS column that can name content.
+	// Registers what a world keeps of its names. `RegisterClientComponents` calls it,
+	// because the component table is closed before the first world is drawn.
+	void RegisterContentDemand();
+
+	// A number that moves when the names a world mentions do, and only then.
 	//
-	// The first call starts the ECS's component-specific change channels. Later
-	// calls read mutation and membership epochs per component, without counting rows.
-	// This is what lets a host avoid rediscovering identical texture names just
-	// because particles advanced or another viewport asked to draw the world.
+	// The names of every row are kept with the world and brought up to date from the
+	// rows that moved, so a material whose parameter is animated, a graph whose input
+	// moves and a part that comes or goes with a mesh others wear leave it alone. No
+	// two worlds of a process ever answer the same number.
 	uint64_t WantedContentRevision(engine::ecs::Store &store);
+
+	// How many rows were read for that since the world was made. For tests and
+	// benchmarks.
+	uint64_t ContentRowsRead(const engine::ecs::Store &store);
 
 	// Appends every content name the world currently mentions.
 	//
@@ -96,10 +101,8 @@ namespace client {
 	// is actually made of. Asking on arrival instead is requesting by kind again
 	// one step later, which is how it was written the first time.
 	//
-	// **A mutable store for a read-only walk**, because `Store::Each` is not
-	// `const` - it builds a query. Taking a `const&` here would mean a
-	// `const_cast` inside, which hides the same fact one layer further from
-	// anybody who has to trust it.
+	// **A mutable store**, because the names are brought up to date first and are
+	// kept with the world.
 	//
 	// @param store The world to read.
 	// @param out   Appended to. A name already present is not appended again, so

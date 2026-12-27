@@ -15,6 +15,7 @@
 // else does, which reads as that asset being broken rather than as a name
 // nobody asked for.
 
+#include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Particles.hpp>
@@ -42,6 +43,7 @@
 
 #include <algorithm>
 #include <client/ContentDemand.hpp>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("client.contentdemand")
@@ -51,6 +53,12 @@ using engine::ecs::Entity;
 using engine::ecs::Store;
 
 namespace {
+	engine::scene::Visual Drawn(Name mesh) {
+		engine::scene::Visual visual;
+		visual.Mesh = mesh;
+		return visual;
+	}
+
 	Store Fresh(const char *name) {
 		engine::scene::RegisterSceneComponents();
 		engine::gui::RegisterGuiComponents();
@@ -323,6 +331,98 @@ TEST_CASE("a layer of the ground wants its material, then what that names", "[cl
 	CHECK(wanted == std::vector{Name("rock.amaterial"), Name("rock.atex"), Name("rock-pbr.atex")});
 }
 
+TEST_CASE(
+	"only a changed name is new demand, and a frame reads the rows that moved", "[client][contentdemand]"
+) {
+	Store store = Fresh("contentdemand.revision.names");
+	using engine::scene::ImageGraph;
+	using engine::scene::MaterialRef;
+	using engine::scene::SurfaceAppearance;
+	using engine::scene::Visual;
+	std::vector<Entity> parts;
+	for (int index = 0; index < 300; index++) {
+		const Entity part = store.Create();
+		store.Set(part, Drawn(Name(index % 2 == 0 ? "even.amesh" : "odd.amesh")));
+		SurfaceAppearance look;
+		look.ColourMap = Name("shared.atex");
+		store.Set(part, look);
+		parts.push_back(part);
+	}
+	const Entity material = store.Create();
+	store.Set(material, MaterialRef{.Asset = Name("oak.amat")});
+	const Entity graph = store.Create();
+	ImageGraph moving;
+	moving.Graph = Name("waves.aimagegraph");
+	moving.Inputs.resize(1);
+	moving.Inputs[0].Name = Name("time");
+	store.Set(graph, moving);
+	const auto wantedNow = [&] {
+		std::vector<Name> wanted;
+		client::CollectWantedContent(store, wanted);
+		return wanted;
+	};
+
+	const uint64_t settled = client::WantedContentRevision(store);
+	CHECK(wantedNow().size() == 5);
+	uint64_t read = client::ContentRowsRead(store);
+	const auto readSince = [&] {
+		return client::ContentRowsRead(store) - std::exchange(read, client::ContentRowsRead(store));
+	};
+
+	// What a film does to its things on every tick. The host looks once in between.
+	for (int tick = 0; tick < 8; tick++) {
+		store.ClearChanges();
+		store.GetMutable<MaterialRef>(material)->Parameters[0] = static_cast<float>(tick);
+		store.GetMutable<SurfaceAppearance>(parts[7])->SharedParameters[0] = static_cast<float>(tick);
+		store.GetMutable<ImageGraph>(graph)->Inputs[0].Number = tick;
+		store.GetMutable<Visual>(parts[9])->Transparency = 0.1f * static_cast<float>(tick);
+		CHECK(client::WantedContentRevision(store) == settled);
+	}
+	// Four rows a tick of 602, and where the clear lists their entities once again
+	// the six rows that those have.
+	CHECK(readSince() <= 8 * 10);
+	CHECK(client::WantedContentRevision(store) == settled);
+	CHECK(readSince() == 0);
+
+	// A part with names that others wear comes, moves to another table and goes.
+	const Entity coming = store.Create();
+	store.Set(coming, Drawn(Name("odd.amesh")));
+	CHECK(client::WantedContentRevision(store) == settled);
+	store.Set(coming, SurfaceAppearance{});
+	(void)client::WantedContentRevision(store);
+	store.Destroy(coming);
+	(void)client::WantedContentRevision(store);
+	CHECK(readSince() <= 8);
+	CHECK(wantedNow().size() == 5);
+
+	// A name nobody else has is wanted, though the marks were cleared before the look.
+	uint64_t before = client::WantedContentRevision(store);
+	store.GetMutable<Visual>(parts[9])->Mesh = Name("rare.amesh");
+	store.ClearChanges();
+	CHECK(client::WantedContentRevision(store) != before);
+	CHECK(Holds(wantedNow(), "rare.amesh"));
+	// And it is forgotten with the last row that says it.
+	before = client::WantedContentRevision(store);
+	store.Destroy(parts[9]);
+	store.ClearChanges();
+	CHECK(client::WantedContentRevision(store) != before);
+	CHECK_FALSE(Holds(wantedNow(), "rare.amesh"));
+	CHECK(wantedNow().size() == 5);
+
+	// A world that is loaded is read once as a whole, and its number is its own. The
+	// maps of a part are not saved, a material gives them back.
+	engine::core::ByteWriter writer;
+	REQUIRE(store.Save(writer));
+	Store loaded = Fresh("contentdemand.revision.loaded");
+	engine::core::ByteReader reader(writer.Bytes());
+	REQUIRE(loaded.Load(reader));
+	CHECK(client::WantedContentRevision(loaded) != client::WantedContentRevision(store));
+	std::vector<Name> wanted;
+	client::CollectWantedContent(loaded, wanted);
+	CHECK(wanted.size() == 4);
+	CHECK_FALSE(Holds(wanted, "shared.atex"));
+}
+
 TEST_CASE("removing a content-bearing row advances demand revision", "[client][contentdemand]") {
 	Store store = Fresh("contentdemand.revision.removed");
 	const Entity emitter = store.Create();
@@ -527,7 +627,7 @@ TEST_CASE("mesh submesh image references survive reconstruction of demand", "[cl
 }
 
 TEST_CASE(
-	"image graph instance source assets and wire input replacements invalidate demand",
+	"image graph source assets and wires to other graphs invalidate demand, and input values do not",
 	"[client][contentdemand]"
 ) {
 	Store store = Fresh("contentdemand.graph.instance");
@@ -550,5 +650,12 @@ TEST_CASE(
 	);
 	store.Set(entity, graph);
 	CHECK(graph.Revision == 0);
+	// The host of the graphs sees a new value for itself. No asset is named by it.
+	CHECK(client::WantedContentRevision(store) == before);
+	graph.Document = R"({"source": "imagegraph-instance://other#image"})";
+	store.Set(entity, graph);
 	CHECK(client::WantedContentRevision(store) != before);
+	wanted.clear();
+	client::CollectWantedContent(store, wanted);
+	CHECK(Holds(wanted, "imagegraph-instance://other#image"));
 }

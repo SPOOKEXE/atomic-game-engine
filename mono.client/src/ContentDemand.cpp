@@ -1,3 +1,5 @@
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/Particles.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
@@ -19,11 +21,17 @@
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <client/ContentDemand.hpp>
 #include <cstddef>
+#include <span>
 #include <string_view>
+#include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace client {
 
@@ -31,14 +39,6 @@ namespace client {
 		uint64_t Fold(uint64_t hash, uint64_t value) {
 			hash ^= value + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2);
 			return hash;
-		}
-
-		template <class T> void ObserveRevision(engine::ecs::Store &store, uint64_t &revision) {
-			store.Observe<T>();
-			revision = Fold(revision, store.ComponentChangeVersion<T>());
-			// Membership epochs include removals, destruction and replacements
-			// with unchanged counts, without querying matching archetypes.
-			revision = Fold(revision, store.ComponentMembershipVersion<T>());
 		}
 
 		// Appends one name if it is a name at all.
@@ -67,293 +67,423 @@ namespace client {
 			}
 		}
 
-		// Tells a row that names exactly what the previous row of the same walk
-		// named. Rows of one table mostly share their names, and wanting a name
-		// again adds nothing, so a repeat skips its lookups.
-		template <size_t N> class RepeatFilter {
-		  public:
-			bool Repeat(const std::array<engine::core::Name, N> &names) {
-				if (Any && names == Last) return true;
-				Any = true;
-				Last = names;
-				return false;
-			}
+		using engine::core::Name;
+		using engine::ecs::ComponentId;
+		using engine::ecs::Entity;
+		using engine::ecs::Store;
 
-		  private:
-			bool Any = false;
-			std::array<engine::core::Name, N> Last{};
+		// What each kind of row names. Most rows of a kind name the same things.
+		template <class T> struct Naming;
+		template <> struct Naming<engine::scene::Visual> {
+			static auto Of(const engine::scene::Visual &row) {
+				return std::array{row.Mesh};
+			}
 		};
-	}
-
-	uint64_t WantedContentRevision(engine::ecs::Store &store) {
-		uint64_t revision = 0xcbf29ce484222325ull;
-		ObserveRevision<engine::scene::Visual>(store, revision);
-		ObserveRevision<engine::scene::MaterialRef>(store, revision);
-		ObserveRevision<engine::scene::BakedShader>(store, revision);
-		ObserveRevision<engine::scene::Sound>(store, revision);
-		ObserveRevision<engine::scene::LocalSound>(store, revision);
-		ObserveRevision<engine::scene::SurfaceAppearance>(store, revision);
-		ObserveRevision<engine::gui::Picture>(store, revision);
-		ObserveRevision<engine::gui::Scrolling>(store, revision);
-		ObserveRevision<engine::gui::VideoSource>(store, revision);
-		ObserveRevision<engine::scene::LODAuto>(store, revision);
-		ObserveRevision<engine::scene::LODCustom>(store, revision);
-		ObserveRevision<engine::scene::ImageGraph>(store, revision);
-		ObserveRevision<engine::scene::FoliageSpecies>(store, revision);
-		ObserveRevision<engine::effects::ParticleEmitter>(store, revision);
-		ObserveRevision<engine::effects::ParticleMesh>(store, revision);
-		ObserveRevision<engine::effects::Beam>(store, revision);
-		ObserveRevision<engine::effects::Trail>(store, revision);
-		ObserveRevision<engine::effects::Decal>(store, revision);
-		ObserveRevision<engine::effects::ProjectedDecal>(store, revision);
-		ObserveRevision<engine::effects::Texture>(store, revision);
-		ObserveRevision<engine::scene::SkyboxTextures>(store, revision);
-		ObserveRevision<engine::scene::AnimationClip>(store, revision);
-		ObserveRevision<engine::ecs::Hierarchy>(store, revision);
-		ObserveRevision<engine::scene::TerrainLayer>(store, revision);
-		// What a layer's material is made of is known once the material has arrived.
-		// Other materials write what they name into their part.
-		if (store.CountMatching<engine::scene::TerrainLayer>() != 0)
-			if (const auto *materials = store.Resource<engine::scene::MaterialCatalogue>())
-				revision = Fold(revision, materials->Revision);
-		return revision;
-	}
-
-	void CollectWantedContent(engine::ecs::Store &store, std::vector<engine::core::Name> &out) {
-		// Separate typed walks keep every content-bearing component explicit.
-		// `WantedContentRevision` prevents this function from running at all in
-		// the steady state, so this path is paid when a reference changes rather
-		// than once per presentation.
-		std::unordered_set<uint32_t> seen;
-		seen.reserve(out.size() + 16);
-		for (const engine::core::Name &name : out) {
-			if (name.IsValid()) {
-				seen.insert(name.Id());
+		template <> struct Naming<engine::scene::FoliageSpecies> {
+			static const auto &Of(const engine::scene::FoliageSpecies &row) {
+				return row.Meshes;
 			}
-		}
-
-		store.Each<const engine::scene::ImageGraph>(
-			[&out, &seen](engine::ecs::Entity, const engine::scene::ImageGraph &graph) {
-				Want(out, seen, graph.Graph);
-				// A script graph that reads another instance's output demands that
-				// output like an image slot would, so the producer is evaluated. The
-				// quoted references are read straight from the text: this runs whenever
-				// an input moves, and parsing every document then costs milliseconds.
+		};
+		template <> struct Naming<engine::effects::ParticleMesh> {
+			static auto Of(const engine::effects::ParticleMesh &row) {
+				return std::array{row.Mesh, row.FarMesh};
+			}
+		};
+		template <> struct Naming<engine::scene::TerrainLayer> {
+			static auto Of(const engine::scene::TerrainLayer &row) {
+				return std::array{row.Material};
+			}
+		};
+		template <> struct Naming<engine::scene::MaterialRef> {
+			static auto Of(const engine::scene::MaterialRef &row) {
+				return std::array{
+					row.Asset,
+					// A shader's own name is a program and no file, unless it is one.
+					row.Shader.Text().ends_with(".ashader") ? row.Shader : Name{},
+					row.ColourMap,
+					row.NormalMap,
+					row.RoughnessMap,
+					row.OcclusionMap,
+					row.HeightMap,
+					row.MetalnessMap,
+					row.EmissiveMap,
+					row.PackedPbrMap,
+					row.MaterialTexture0,
+					row.MaterialTexture1
+				};
+			}
+		};
+		template <> struct Naming<engine::scene::BakedShader> {
+			static auto Of(const engine::scene::BakedShader &row) {
+				return std::array{row.Asset};
+			}
+		};
+		template <> struct Naming<engine::scene::Sound> {
+			static auto Of(const engine::scene::Sound &row) {
+				return std::array{row.SoundId};
+			}
+		};
+		// What this client's own scripts put on a server's sound.
+		template <> struct Naming<engine::scene::LocalSound> {
+			static auto Of(const engine::scene::LocalSound &row) {
+				return std::array{row.Value.SoundId};
+			}
+		};
+		template <> struct Naming<engine::scene::AnimationClip> {
+			static auto Of(const engine::scene::AnimationClip &row) {
+				return std::array{row.Asset};
+			}
+		};
+		// Every map and not the colour alone: one that nothing asked for never
+		// arrives, and then the picture looks wrong and not unfinished.
+		template <> struct Naming<engine::scene::SurfaceAppearance> {
+			static auto Of(const engine::scene::SurfaceAppearance &row) {
+				return std::array{
+					row.ColourMap,
+					row.NormalMap,
+					row.RoughnessMap,
+					row.OcclusionMap,
+					row.HeightMap,
+					row.MetalnessMap,
+					row.EmissiveMap,
+					row.PackedPbrMap,
+					row.MaterialTexture0,
+					row.MaterialTexture1
+				};
+			}
+		};
+		template <> struct Naming<engine::gui::Picture> {
+			static auto Of(const engine::gui::Picture &row) {
+				return std::array{row.Image, row.HoverImage, row.PressedImage};
+			}
+		};
+		template <> struct Naming<engine::gui::Scrolling> {
+			static auto Of(const engine::gui::Scrolling &row) {
+				return std::array{row.TopImage, row.MidImage, row.BottomImage};
+			}
+		};
+		template <> struct Naming<engine::gui::VideoSource> {
+			static auto Of(const engine::gui::VideoSource &row) {
+				return std::array{row.Video};
+			}
+		};
+		template <> struct Naming<engine::scene::LODAuto> {
+			static auto Of(const engine::scene::LODAuto &row) {
+				return std::array{row.Billboard};
+			}
+		};
+		template <> struct Naming<engine::scene::LODCustom> {
+			static auto Of(const engine::scene::LODCustom &row) {
+				return std::array{row.Billboard};
+			}
+		};
+		template <> struct Naming<engine::effects::ParticleEmitter> {
+			static auto Of(const engine::effects::ParticleEmitter &row) {
+				return std::array{row.Texture};
+			}
+		};
+		template <> struct Naming<engine::effects::Beam> {
+			static auto Of(const engine::effects::Beam &row) {
+				return std::array{row.Texture};
+			}
+		};
+		template <> struct Naming<engine::effects::Trail> {
+			static auto Of(const engine::effects::Trail &row) {
+				return std::array{row.Texture};
+			}
+		};
+		template <> struct Naming<engine::effects::Decal> {
+			static auto Of(const engine::effects::Decal &row) {
+				return std::array{row.Image};
+			}
+		};
+		template <> struct Naming<engine::effects::ProjectedDecal> {
+			static auto Of(const engine::effects::ProjectedDecal &row) {
+				return std::array{
+					row.ColourMap, row.NormalMap, row.RoughnessMap, row.MetalnessMap, row.EmissiveMap
+				};
+			}
+		};
+		template <> struct Naming<engine::effects::Texture> {
+			static auto Of(const engine::effects::Texture &row) {
+				return std::array{row.Image};
+			}
+		};
+		template <> struct Naming<engine::scene::ImageGraph> {
+			// A script graph that reads another instance's output demands that output
+			// like an image slot would, so the producer is evaluated. The quoted
+			// references are read straight from the text: parsing every document that a
+			// moving input belongs to costs milliseconds.
+			static std::vector<Name> Of(const engine::scene::ImageGraph &row) {
+				std::vector<Name> names{row.Graph};
 				constexpr std::string_view OPENING = "\"imagegraph-instance://";
-				const std::string_view text = graph.Document;
+				const std::string_view text = row.Document;
 				for (size_t at = text.find(OPENING); at != text.npos; at = text.find(OPENING, at + 1)) {
 					const size_t end = text.find('"', at + 1);
-					if (end == text.npos) return;
+					if (end == text.npos) break;
 					const std::string_view source = text.substr(at + 1, end - at - 1);
-					if (engine::imagegraph::IsInstanceSource(source))
-						Want(out, seen, engine::core::Name(source));
+					if (engine::imagegraph::IsInstanceSource(source)) names.emplace_back(source);
 				}
+				return names;
+			}
+		};
+
+		// How often each different list of names occurs in one kind of row, and which
+		// one every row has. A write that leaves a row's names alone changes neither.
+		struct NamedRows {
+			struct List {
+				std::vector<Name> Names{};
+				size_t Rows = 0;
+			};
+			std::vector<List> Lists{};
+			std::unordered_multimap<uint64_t, uint32_t> ByHash{};
+			std::unordered_map<uint64_t, uint32_t> OfRow{};
+
+			// @return Whether a list came into use or went out of it.
+			bool Set(Entity row, std::span<const Name> names) {
+				uint32_t list = 0;
+				const auto held = OfRow.find(row.Id);
+				if (held != OfRow.end() && std::ranges::equal(Lists[held->second].Names, names)) return false;
+				uint64_t hash = 0;
+				for (const Name &name : names)
+					hash = Fold(hash, name.Id());
+				bool known = false;
+				const auto [first, last] = ByHash.equal_range(hash);
+				for (auto at = first; at != last && !known; ++at)
+					if (std::ranges::equal(Lists[at->second].Names, names)) {
+						known = true;
+						list = at->second;
+					}
+				if (!known) {
+					list = static_cast<uint32_t>(Lists.size());
+					Lists.push_back({{names.begin(), names.end()}});
+					ByHash.emplace(hash, list);
+				}
+				bool moved = false;
+				if (held != OfRow.end()) {
+					moved = --Lists[held->second].Rows == 0;
+					held->second = list;
+				} else {
+					OfRow.emplace(row.Id, list);
+				}
+				return Lists[list].Rows++ == 0 || moved;
+			}
+
+			bool Drop(Entity row) {
+				const auto held = OfRow.find(row.Id);
+				if (held == OfRow.end()) return false;
+				const bool moved = --Lists[held->second].Rows == 0;
+				OfRow.erase(held);
+				return moved;
+			}
+		};
+
+		// The kinds of row that can name content. `CollectWantedContent` lists their
+		// names in this order.
+		template <class... T> struct KindList {
+			static constexpr size_t COUNT = sizeof...(T);
+			static const std::array<ComponentId, COUNT> &Ids() {
+				static const std::array<ComponentId, COUNT> ids{engine::ecs::Components::Of<T>()...};
+				return ids;
+			}
+			template <class Body> static void Each(Body &&body) {
+				size_t kind = 0;
+				(body.template operator()<T>(kind++), ...);
+			}
+		};
+		using Kinds = KindList<
+			engine::scene::ImageGraph,
+			engine::scene::Visual,
+			engine::scene::FoliageSpecies,
+			engine::effects::ParticleMesh,
+			engine::scene::TerrainLayer,
+			engine::scene::MaterialRef,
+			engine::scene::BakedShader,
+			engine::scene::Sound,
+			engine::scene::LocalSound,
+			engine::scene::AnimationClip,
+			engine::scene::SurfaceAppearance,
+			engine::gui::Picture,
+			engine::gui::Scrolling,
+			engine::gui::VideoSource,
+			engine::scene::LODAuto,
+			engine::scene::LODCustom,
+			engine::effects::ParticleEmitter,
+			engine::effects::Beam,
+			engine::effects::Trail,
+			engine::effects::Decal,
+			engine::effects::ProjectedDecal,
+			engine::effects::Texture>;
+
+		// The names of one world. A resource of it, and never saved: a loaded world
+		// reads back an empty one and is walked once.
+		struct NamedContent {
+			std::array<NamedRows, Kinds::COUNT> Kinds_{};
+			// The last write of each kind that was read.
+			std::array<uint64_t, Kinds::COUNT> Writes{};
+			// Everything that can move an answer, folded.
+			uint64_t Seen = 0;
+			// The selected sky, and what decides which one that is.
+			uint64_t SkySeen = 0;
+			std::vector<Name> Sky{};
+			uint64_t Materials = 0;
+			uint64_t Revision = 0;
+			// Rows read since the world was made, for tests of what a frame costs.
+			uint64_t RowsRead = 0;
+		};
+
+		// Never the same number twice in a process: a host keeps it by the world's
+		// place in a list, and another world may stand there next.
+		uint64_t NextRevision() {
+			static std::atomic<uint64_t> last{0};
+			return ++last;
+		}
+
+		std::vector<Name> SkyOf(const Store &store) {
+			// Only the sky that hierarchy resolution selected. Asking for every inactive
+			// sibling would spend device memory on content that cannot reach a pixel.
+			const engine::scene::Environment environment = engine::scene::EnvironmentOf(store);
+			if (environment.Skybox != engine::scene::SkyboxSource::Textures || !environment.Textures.Enabled)
+				return {};
+			const auto &sky = environment.Textures;
+			return {sky.Front, sky.Back, sky.Left, sky.Right, sky.Up, sky.Down};
+		}
+
+		// Brings the names of a world up to date by reading the rows that moved.
+		const NamedContent &SyncNames(Store &store) {
+			uint64_t now = 1;
+			const auto fold = [&store](uint64_t hash, ComponentId id) {
+				store.Observe(id);
+				hash = Fold(hash, store.ComponentChangeVersion(id));
+				// Membership epochs include removals, destruction and replacements with
+				// unchanged counts.
+				return Fold(hash, store.ComponentMembershipVersion(id));
+			};
+			for (const ComponentId id : Kinds::Ids())
+				now = fold(now, id);
+			// What a layer's material is made of is known once the material has arrived.
+			// Other materials write what they name into their part.
+			uint64_t materials = 0;
+			if (store.CountMatching<engine::scene::TerrainLayer>() != 0)
+				if (const auto *catalogue = store.Resource<engine::scene::MaterialCatalogue>())
+					materials = catalogue->Revision;
+			// A world without a sky of its own does not care how its tree moves.
+			uint64_t sky = fold(1, engine::ecs::Components::Of<engine::scene::SkyboxTextures>());
+			if (store.CountMatching<engine::scene::SkyboxTextures>() != 0)
+				sky = fold(sky, engine::ecs::Components::Of<engine::ecs::Hierarchy>());
+
+			const NamedContent *held = store.Resource<NamedContent>();
+			if (held != nullptr && held->Seen == now && held->SkySeen == sky && held->Materials == materials)
+				return *held;
+			if (held == nullptr) store.SetResource(NamedContent{});
+
+			static const Name READER("client.NamedContent");
+			std::vector<Entity> listed;
+			const bool complete =
+				engine::ecs::TakeMembership(store, READER, Kinds::Ids(), listed, Kinds::Ids());
+			NamedContent &content = *store.ResourceMutable<NamedContent>();
+			bool moved = !complete || content.Revision == 0;
+			Kinds::Each([&]<class T>(size_t kind) {
+				NamedRows &rows = content.Kinds_[kind];
+				const ComponentId id = Kinds::Ids()[kind];
+				const auto read = [&](Entity entity, const T &row) {
+					content.RowsRead++;
+					moved = rows.Set(entity, Naming<T>::Of(row)) || moved;
+				};
+				const uint64_t writes = store.ComponentChangeVersion(id);
+				const bool written = std::exchange(content.Writes[kind], writes) != writes;
+				if (!complete) {
+					rows = {};
+					store.Each<const T>(read);
+					return;
+				}
+				const auto again = [&](Entity entity) {
+					const T *row = store.Alive(entity) ? store.Get<T>(entity) : nullptr;
+					if (row != nullptr)
+						read(entity, *row);
+					else
+						moved = rows.Drop(entity) || moved;
+				};
+				for (const Entity entity : listed)
+					again(entity);
+				if (written)
+					for (const Entity entity : store.ChangedEntitiesOf<T>())
+						again(entity);
+			});
+			if (content.SkySeen != sky) {
+				std::vector<Name> names = SkyOf(store);
+				moved = moved || names != content.Sky;
+				content.Sky = std::move(names);
+			}
+			moved = moved || content.Materials != materials;
+			content.Seen = now;
+			content.SkySeen = sky;
+			content.Materials = materials;
+			if (moved) content.Revision = NextRevision();
+			return content;
+		}
+	}
+
+	void RegisterContentDemand() {
+		engine::ecs::Components::Register<NamedContent>(
+			"client.NamedContent",
+			[](engine::core::ByteWriter &, const void *, size_t) {},
+			[](engine::core::ByteReader &, void *values, size_t count) {
+				for (size_t at = 0; at < count; at++)
+					static_cast<NamedContent *>(values)[at] = {};
 			}
 		);
+		engine::ecs::RegisterMembershipJournal();
+	}
+
+	uint64_t WantedContentRevision(Store &store) {
+		return SyncNames(store).Revision;
+	}
+
+	uint64_t ContentRowsRead(const Store &store) {
+		const NamedContent *held = store.Resource<NamedContent>();
+		return held == nullptr ? 0 : held->RowsRead;
+	}
+
+	void CollectWantedContent(Store &store, std::vector<Name> &out) {
+		const NamedContent &content = SyncNames(store);
+		std::unordered_set<uint32_t> seen;
+		seen.reserve(out.size() + 16);
+		for (const Name &name : out)
+			if (name.IsValid()) seen.insert(name.Id());
 
 		const auto *meshes = store.Resource<engine::scene::MeshCatalogue>();
-		RepeatFilter<1> visuals;
-		store.Each<const engine::scene::Visual>(
-			[&out, &seen, &visuals, meshes](engine::ecs::Entity, const engine::scene::Visual &visual) {
-				if (visuals.Repeat({visual.Mesh})) return;
-				Want(out, seen, visual.Mesh);
-				if (meshes)
-					for (const auto texture : meshes->Sheets(visual.Mesh))
-						Want(out, seen, texture);
-			}
-		);
-
-		// Plants draw their meshes without a `Visual`, every level of them.
-		store.Each<const engine::scene::FoliageSpecies>(
-			[&out, &seen, meshes](engine::ecs::Entity, const engine::scene::FoliageSpecies &species) {
-				for (const engine::core::Name &mesh : species.Meshes) {
-					Want(out, seen, mesh);
-					if (meshes)
-						for (const auto texture : meshes->Sheets(mesh))
-							Want(out, seen, texture);
+		Kinds::Each([&]<class T>(size_t kind) {
+			// These draw their meshes with the sheets the mesh files name.
+			constexpr bool MESHES = std::is_same_v<T, engine::scene::Visual> ||
+									std::is_same_v<T, engine::scene::FoliageSpecies> ||
+									std::is_same_v<T, engine::effects::ParticleMesh>;
+			for (const NamedRows::List &list : content.Kinds_[kind].Lists) {
+				if (list.Rows == 0) continue;
+				for (const Name &name : list.Names) {
+					Want(out, seen, name);
+					if constexpr (MESHES) {
+						if (meshes)
+							for (const auto texture : meshes->Sheets(name))
+								Want(out, seen, texture);
+					}
+					// The ground's layers name their materials without a part that wears them.
+					if constexpr (std::is_same_v<T, engine::scene::TerrainLayer>) {
+						if (!name.IsValid()) continue;
+						const engine::scene::MaterialMaps maps = engine::scene::ColourMapOf(store, name);
+						for (const Name &map :
+							 {maps.Colour,
+							  maps.Normal,
+							  maps.Roughness,
+							  maps.Occlusion,
+							  maps.Height,
+							  maps.PackedPbr})
+							Want(out, seen, map);
+					}
 				}
 			}
-		);
-
-		// So do an emitter's particles, near and far.
-		store.Each<const engine::effects::ParticleMesh>(
-			[&out, &seen, meshes](engine::ecs::Entity, const engine::effects::ParticleMesh &particle) {
-				for (const engine::core::Name &mesh : {particle.Mesh, particle.FarMesh}) {
-					Want(out, seen, mesh);
-					if (meshes)
-						for (const auto texture : meshes->Sheets(mesh))
-							Want(out, seen, texture);
-				}
-			}
-		);
-
-		// The ground's layers name their materials without a part that wears them.
-		store.Each<const engine::scene::TerrainLayer>([&](engine::ecs::Entity,
-														  const engine::scene::TerrainLayer &layer) {
-			if (!layer.Material.IsValid()) return;
-			Want(out, seen, layer.Material);
-			const engine::scene::MaterialMaps maps = engine::scene::ColourMapOf(store, layer.Material);
-			for (const engine::core::Name &name :
-				 {maps.Colour, maps.Normal, maps.Roughness, maps.Occlusion, maps.Height, maps.PackedPbr})
-				Want(out, seen, name);
 		});
-
-		RepeatFilter<12> materials;
-		store.Each<const engine::scene::MaterialRef>(
-			[&out, &seen, &materials](engine::ecs::Entity, const engine::scene::MaterialRef &material) {
-				const std::array<engine::core::Name, 12> names{
-					material.Asset,
-					material.Shader,
-					material.ColourMap,
-					material.NormalMap,
-					material.RoughnessMap,
-					material.OcclusionMap,
-					material.HeightMap,
-					material.MetalnessMap,
-					material.EmissiveMap,
-					material.PackedPbrMap,
-					material.MaterialTexture0,
-					material.MaterialTexture1
-				};
-				if (materials.Repeat(names)) return;
-				for (const engine::core::Name &name : names)
-					if (name != material.Shader || name.Text().ends_with(".ashader")) Want(out, seen, name);
-			}
-		);
-
-		// What a material graph's shaders were compiled into.
-		store.Each<const engine::scene::BakedShader>(
-			[&out, &seen](engine::ecs::Entity, const engine::scene::BakedShader &baked) {
-				Want(out, seen, baked.Asset);
-			}
-		);
-
-		store.Each<const engine::scene::Sound>([&out, &seen](
-												   engine::ecs::Entity, const engine::scene::Sound &sound
-											   ) { Want(out, seen, sound.SoundId); });
-
-		// What this client's own scripts put on a server's sound.
-		store.Each<const engine::scene::LocalSound>(
-			[&out, &seen](engine::ecs::Entity, const engine::scene::LocalSound &local) {
-				Want(out, seen, local.Value.SoundId);
-			}
-		);
-
-		store.Each<const engine::scene::AnimationClip>(
-			[&out, &seen](engine::ecs::Entity, const engine::scene::AnimationClip &clip) {
-				Want(out, seen, clip.Asset);
-			}
-		);
-
-		RepeatFilter<10> appearances;
-		store.Each<const engine::scene::SurfaceAppearance>(
-			[&out,
-			 &seen,
-			 &appearances](engine::ecs::Entity, const engine::scene::SurfaceAppearance &appearance) {
-				// **Every map a part names, not just its colour.** A normal map
-				// nothing asked for is a texture that never arrives, and the
-				// G-buffer then samples the default for a material that has one
-				// - which looks like the map being wrong rather than missing.
-				if (appearances.Repeat(
-						{appearance.ColourMap,
-						 appearance.NormalMap,
-						 appearance.RoughnessMap,
-						 appearance.OcclusionMap,
-						 appearance.HeightMap,
-						 appearance.MetalnessMap,
-						 appearance.EmissiveMap,
-						 appearance.PackedPbrMap,
-						 appearance.MaterialTexture0,
-						 appearance.MaterialTexture1}
-					))
-					return;
-				Want(out, seen, appearance.ColourMap);
-				Want(out, seen, appearance.NormalMap);
-				Want(out, seen, appearance.RoughnessMap);
-				Want(out, seen, appearance.OcclusionMap);
-				Want(out, seen, appearance.HeightMap);
-				Want(out, seen, appearance.MetalnessMap);
-				Want(out, seen, appearance.EmissiveMap);
-				Want(out, seen, appearance.PackedPbrMap);
-				Want(out, seen, appearance.MaterialTexture0);
-				Want(out, seen, appearance.MaterialTexture1);
-			}
-		);
-
-		store.Each<const engine::gui::Picture>(
-			[&out, &seen](engine::ecs::Entity, const engine::gui::Picture &picture) {
-				Want(out, seen, picture.Image);
-				Want(out, seen, picture.HoverImage);
-				Want(out, seen, picture.PressedImage);
-			}
-		);
-
-		store.Each<const engine::gui::Scrolling>(
-			[&out, &seen](engine::ecs::Entity, const engine::gui::Scrolling &scrolling) {
-				Want(out, seen, scrolling.TopImage);
-				Want(out, seen, scrolling.MidImage);
-				Want(out, seen, scrolling.BottomImage);
-			}
-		);
-		store.Each<const engine::gui::VideoSource>(
-			[&out, &seen](engine::ecs::Entity, const engine::gui::VideoSource &source) {
-				Want(out, seen, source.Video);
-			}
-		);
-		store.Each<const engine::scene::LODAuto>([&out, &seen](
-													 engine::ecs::Entity, const engine::scene::LODAuto &lod
-												 ) { Want(out, seen, lod.Billboard); });
-		store.Each<const engine::scene::LODCustom>(
-			[&out, &seen](engine::ecs::Entity, const engine::scene::LODCustom &lod) {
-				Want(out, seen, lod.Billboard);
-			}
-		);
-
-		store.Each<const engine::effects::ParticleEmitter>(
-			[&out, &seen](engine::ecs::Entity, const engine::effects::ParticleEmitter &emitter) {
-				Want(out, seen, emitter.Texture);
-			}
-		);
-
-		store.Each<const engine::effects::Beam>([&out, &seen](
-													engine::ecs::Entity, const engine::effects::Beam &beam
-												) { Want(out, seen, beam.Texture); });
-
-		store.Each<const engine::effects::Trail>([&out, &seen](
-													 engine::ecs::Entity, const engine::effects::Trail &trail
-												 ) { Want(out, seen, trail.Texture); });
-
-		store.Each<const engine::effects::Decal>([&out, &seen](
-													 engine::ecs::Entity, const engine::effects::Decal &decal
-												 ) { Want(out, seen, decal.Image); });
-
-		store.Each<const engine::effects::ProjectedDecal>(
-			[&out, &seen](engine::ecs::Entity, const engine::effects::ProjectedDecal &decal) {
-				Want(out, seen, decal.ColourMap);
-				Want(out, seen, decal.NormalMap);
-				Want(out, seen, decal.RoughnessMap);
-				Want(out, seen, decal.MetalnessMap);
-				Want(out, seen, decal.EmissiveMap);
-			}
-		);
-
-		store.Each<const engine::effects::Texture>(
-			[&out, &seen](engine::ecs::Entity, const engine::effects::Texture &texture) {
-				Want(out, seen, texture.Image);
-			}
-		);
-
-		// Skybox faces are demand-loaded like every other texture, but only for
-		// the provider hierarchy resolution selected. Asking for every inactive
-		// sibling would spend device memory on content that cannot reach a pixel.
-		const engine::scene::Environment environment = engine::scene::EnvironmentOf(store);
-		if (environment.Skybox == engine::scene::SkyboxSource::Textures && environment.Textures.Enabled) {
-			Want(out, seen, environment.Textures.Front);
-			Want(out, seen, environment.Textures.Back);
-			Want(out, seen, environment.Textures.Left);
-			Want(out, seen, environment.Textures.Right);
-			Want(out, seen, environment.Textures.Up);
-			Want(out, seen, environment.Textures.Down);
-		}
+		for (const Name &face : content.Sky)
+			Want(out, seen, face);
 	}
 }

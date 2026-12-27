@@ -1,0 +1,127 @@
+// What a frame costs the image graphs of worlds in which little moves.
+//
+// The graphs name files that never arrive, so nothing here reaches a device: what is
+// counted is how often a graph is worked out from its rows.
+
+#include <engine/ecs/Store.hpp>
+#include <engine/gui/Registration.hpp>
+#include <engine/imagegraph/Content.hpp>
+#include <engine/render/Renderer.hpp>
+#include <engine/render/compute/ImageGraphMeshes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/Registration.hpp>
+#include <engine/scene/editable/ImageGraph.hpp>
+#include <engine/testing/Suite.hpp>
+#include <engine/world/Universe.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <client/LiveImageGraphs.hpp>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+TEST_SUITE_ID("client.liveimagegraphs")
+
+using engine::core::Name;
+
+TEST_CASE(
+	"a graph is worked out again only when it changes, in its own world alone", "[client][imagegraph]"
+) {
+	using namespace engine;
+	scene::RegisterSceneComponents();
+	gui::RegisterGuiComponents();
+	world::Universe universe;
+	const auto renderer = std::make_unique<render::Renderer>();
+	render::ImageGraphMeshUploader meshes;
+	const imagegraph::Content content;
+	std::vector<Name> asked;
+	const std::function<void(Name, Name)> request = [&](Name asset, Name) { asked.push_back(asset); };
+
+	const std::array names{Name("graphs.first"), Name("graphs.second")};
+	const std::vector references{
+		Name("imagegraph-instance://waves#image"),
+		Name("imagegraph-instance://waves#foam"),
+		Name("imagegraph-instance://still#image")
+	};
+	std::array<ecs::Entity, 2> waves{};
+	std::array<ecs::Entity, 2> parts{};
+	std::vector<client::ImageGraphWorld> worlds;
+	for (size_t index = 0; index < names.size(); index++) {
+		const world::WorldId world = universe.Create({.Name = names[index]});
+		REQUIRE(world.IsValid());
+		universe.Enter(world, [&](ecs::Store &store) {
+			for (const char *key : {"still", "waves"}) {
+				scene::ImageGraph graph;
+				graph.InstanceKey = Name(key);
+				graph.Graph = Name(std::string(key) + ".aimagegraph");
+				graph.Inputs.resize(1);
+				graph.Inputs[0].Name = Name("time");
+				waves[index] = store.Create();
+				store.Set(waves[index], graph);
+			}
+			parts[index] = store.Create();
+			store.Set(parts[index], scene::Transform{});
+		});
+		worlds.push_back({world, names[index], names[index], references});
+	}
+
+	client::LiveImageGraphs graphs;
+	bool templates = false;
+	const auto built = [&] {
+		const uint64_t before = graphs.DemandsBuilt();
+		(void)graphs.Refresh(
+			{.Worlds = universe,
+			 .Renderer = *renderer,
+			 .Meshes = meshes,
+			 .Content = content,
+			 .Request = request,
+			 .SkipTemplates = templates},
+			worlds
+		);
+		return graphs.DemandsBuilt() - before;
+	};
+	for (const bool skip : {false, true}) {
+		CAPTURE(skip);
+		templates = skip;
+		graphs = {};
+		CHECK(built() == 4);
+		CHECK(asked.size() == 4);
+
+		// Nothing of a graph moves, though the worlds do.
+		for (int frame = 0; frame < 30; frame++) {
+			for (size_t index = 0; index < worlds.size(); index++)
+				universe.Enter(worlds[index].World, [&](ecs::Store &store) {
+					store.ClearChanges();
+					store.GetMutable<scene::Transform>(parts[index])->Frame.Position.X += 1.0f;
+				});
+			CHECK(built() == 0);
+		}
+
+		// An input that moves on every frame costs the graphs of its own world.
+		for (int frame = 0; frame < 5; frame++) {
+			universe.Enter(worlds[1].World, [&](ecs::Store &store) {
+				store.GetMutable<scene::ImageGraph>(waves[1])->Inputs[0].Number += 1.0;
+			});
+			CHECK(built() == 2);
+			CHECK(built() == 0);
+		}
+
+		// A row that no longer names an output, and one that is gone.
+		worlds[0].References = std::span(references).first(2);
+		CHECK(built() == 1);
+		worlds[0].References = references;
+		CHECK(built() == 2);
+		CHECK(built() == 0);
+		asked.clear();
+	}
+	universe.Enter(worlds[0].World, [&](ecs::Store &store) { store.Destroy(waves[0]); });
+	CHECK(built() == 1);
+	CHECK(built() == 0);
+
+	// A world that is not shown any more takes nothing from the other one.
+	worlds.erase(worlds.begin());
+	CHECK(built() == 0);
+}

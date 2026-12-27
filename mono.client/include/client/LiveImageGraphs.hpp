@@ -1,0 +1,147 @@
+#pragma once
+
+// The image graphs the drawn worlds use, kept installed on the renderer.
+//
+// The client and Studio run the same one. What a world asks for is worked out when
+// one of its graphs or references changes. In between a frame only lets the renderer
+// go on with evaluations that are not finished.
+//
+// @tier L13 · client
+
+#include <engine/core/Name.hpp>
+#include <engine/imagegraph/Content.hpp>
+#include <engine/world/Universe.hpp>
+
+#include <client/GraphRefusals.hpp>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace engine::render {
+	class ImageGraphMeshUploader;
+	class Renderer;
+}
+
+namespace client {
+	// A world whose graphs are kept running.
+	struct ImageGraphWorld {
+		// Which world it is.
+		engine::world::WorldId World{};
+		// Who owns the graphs its instances carry.
+		engine::core::Name Owner{};
+		// Who owns the graphs it names as assets. None shares them between worlds.
+		engine::core::Name AssetOwner{};
+		// The graph references its rows name.
+		std::span<const engine::core::Name> References{};
+	};
+
+	// The graphs of one content session.
+	class LiveImageGraphs {
+	  public:
+		// What the program that shows the worlds lends for one call.
+		struct Host {
+			// Where the worlds are.
+			engine::world::Universe &Worlds;
+			// What evaluates and publishes the graphs.
+			engine::render::Renderer &Renderer;
+			// Sends the mesh attributes that graphs read.
+			engine::render::ImageGraphMeshUploader &Meshes;
+			// The graph files that have arrived.
+			const engine::imagegraph::Content &Content;
+			// Asks for an asset on behalf of an owner. Asking again costs little.
+			const std::function<void(engine::core::Name asset, engine::core::Name owner)> &Request;
+			// Whether an instance in an interface template that has a copy on screen
+			// stands aside for the copy.
+			bool SkipTemplates = false;
+		};
+
+		// Installs what changed, evaluates what is due and drops what nobody names.
+		//
+		// @return True when a published image changed.
+		bool Refresh(const Host &host, std::span<const ImageGraphWorld> worlds);
+
+		// How many graphs were worked out from their rows so far, for tests.
+		uint64_t DemandsBuilt() const {
+			return Built;
+		}
+
+	  private:
+		// One graph somebody shows, as its rows say it.
+		struct Demand {
+			engine::core::Name Owner{};
+			// Who owns the content files it reads.
+			engine::core::Name AssetOwner{};
+			engine::core::Name Name{};
+			engine::core::Name Asset{};
+			std::vector<engine::core::Name> Outputs{};
+			// Those outputs by their name within the graph.
+			std::vector<std::string> OutputNames{};
+			std::vector<engine::imagegraph::InputOverride> Inputs{};
+			// Fingerprint of Inputs, so one graph moving never reinstalls the others: an
+			// install abandons a sliced evaluation that is still running.
+			uint64_t Revision = 0;
+			// The world that owns the instance, for mesh attribute lowering.
+			engine::world::WorldId World{};
+			// Hash of the script-authored graph text that replaces Asset, or zero.
+			uint64_t DocumentHash = 0;
+			// That text, copied only when its hash is not the one already applied.
+			std::string Document{};
+			// The instance's cache generation, zero for a direct asset reference.
+			uint32_t CacheGeneration = 0;
+			// Another instance claims the same name, and then neither is shown.
+			bool Disputed = false;
+		};
+
+		// What one world was seen to ask for.
+		struct WorldDemand {
+			uint64_t Seen = 0;
+			std::vector<engine::core::Name> References;
+			std::vector<Demand> Demands;
+			bool Open = false;
+		};
+
+		// What the renderer was last given for one graph.
+		struct Applied {
+			engine::core::Name Owner;
+			engine::core::Name Name;
+			engine::core::Name Asset;
+			uint64_t ContentRevision = 0;
+			uint64_t InputRevision = 0;
+			std::vector<engine::core::Name> Outputs;
+			// A change drops the cached images.
+			uint32_t CacheGeneration = 0;
+			// Hash of the script-authored text last parsed, or zero for an asset.
+			uint64_t DocumentHash = 0;
+			// The admitted script-authored document, when one parsed.
+			std::optional<engine::imagegraph::Document> Runtime;
+			// Whether the installed document reads mesh attributes.
+			bool Lowers = false;
+			// Signature of the lowered mesh attribute sources last installed.
+			uint64_t Lowered = 0;
+			// Mesh references of the graph last lowered, and their LoweringSignature then:
+			// zero until a lowering is installed, so the next call lowers again.
+			std::vector<std::string> Meshes;
+			uint64_t MeshSignature = 0;
+			// Refusals of this graph, each logged once.
+			GraphRefusals Refusals;
+			bool Seen = false;
+		};
+
+		static uint64_t KeyOf(engine::core::Name owner, engine::core::Name name) {
+			return (uint64_t(owner.Id()) << 32) | name.Id();
+		}
+
+		bool Survey(const Host &host, std::span<const ImageGraphWorld> worlds);
+		bool Apply(const Host &host, Demand &demand);
+
+		std::unordered_map<uint32_t, WorldDemand> Worlds;
+		// Every world's demands, one entry for one graph.
+		std::vector<Demand> Demands;
+		std::unordered_map<uint64_t, Applied> Graphs;
+		uint64_t Built = 0;
+	};
+}

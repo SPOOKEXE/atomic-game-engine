@@ -65,6 +65,7 @@
 
 #include <array>
 #include <atomic>
+#include <client/LiveImageGraphs.hpp>
 #include <client/Videos.hpp>
 #include <memory>
 #include <studio/BreakpointView.hpp>
@@ -100,34 +101,6 @@ namespace studio {
 		// carrying the appearance on the record rather than branching in
 		// `RenderPreviewSlot` keeps that function about the camera.
 		engine::scene::SurfaceAppearance Appearance;
-	};
-
-	// Revisions last applied for each live graph asset.
-	struct Editor::AppliedImageGraph {
-		// World that owns the graph.
-		engine::core::Name Owner;
-		// Graph name within its owner.
-		engine::core::Name Name;
-		// Image asset containing the graph document.
-		engine::core::Name Asset;
-		// Content revision last applied.
-		uint64_t ContentRevision = 0;
-		// Input revision last applied.
-		uint64_t InputRevision = 0;
-		// Graph outputs currently requested by the owner.
-		std::vector<engine::core::Name> Outputs;
-		// ImageGraph::CacheGeneration last seen; a change drops the cached images.
-		uint32_t CacheGeneration = 0;
-		// Hash of the script-authored document last parsed, or zero for an asset.
-		uint64_t DocumentHash = 0;
-		// The admitted script-authored document, when one parsed.
-		std::optional<engine::imagegraph::Document> Runtime;
-		// Signature of the lowered mesh attribute sources last installed.
-		uint64_t Lowered = 0;
-		// Last refusal logged for this graph.
-		std::string Reported;
-		// Whether the graph appeared in the latest live scan.
-		bool Seen = false;
 	};
 
 	// Last value written for one subject and property in a drag gesture.
@@ -262,7 +235,7 @@ namespace studio {
 		// copy.
 		engine::scene::CollisionShapes ContentShapes;
 		engine::imagegraph::Content ImageGraphContent;
-		std::unordered_map<uint64_t, Editor::AppliedImageGraph> AppliedImageGraphs;
+		client::LiveImageGraphs LiveGraphs;
 		engine::render::ShaderLibrary Shaders;
 		engine::render::ShaderCompiler ShaderInspector;
 		engine::render::ShaderCompilation InspectedShader;

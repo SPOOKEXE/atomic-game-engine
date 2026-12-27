@@ -660,7 +660,7 @@ namespace studio {
 		: State(std::make_unique<EditorState>()), ScriptEdits(State->ScriptEdits),
 		  PreviewMeshBounds(State->PreviewMeshBounds), ContentTextureFacts(State->ContentTextureFacts),
 		  ContentShapes(State->ContentShapes), ImageGraphContent(State->ImageGraphContent),
-		  AppliedImageGraphs(State->AppliedImageGraphs), Renderer(State->Renderer), Shaders(State->Shaders),
+		  LiveGraphs(State->LiveGraphs), Renderer(State->Renderer), Shaders(State->Shaders),
 		  ShaderInspector(State->ShaderInspector), InspectedShader(State->InspectedShader),
 		  EditableMeshes(State->EditableMeshes), EditableImages(State->EditableImages),
 		  ImageGraphMeshes(State->ImageGraphMeshes), GameInterface(State->GameInterface),

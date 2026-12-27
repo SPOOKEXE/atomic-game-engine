@@ -215,6 +215,10 @@ namespace studio::frame_graph_detail {
 	struct FlameGeometry;
 }
 
+namespace client {
+	class LiveImageGraphs;
+}
+
 namespace studio {
 
 	struct ComponentPanelProbe;
@@ -3589,11 +3593,8 @@ namespace studio {
 		engine::imagegraph::Content &ImageGraphContent;
 		// Graph references gathered from content-bearing instances by ECS row.
 		std::unordered_map<uint32_t, std::vector<engine::core::Name>> ImageGraphReferences;
-		// Revisions last applied for each live graph asset.
-		// Defined in `src/EditorState.hpp`.
-		struct AppliedImageGraph;
-		// Previously applied graph state, keyed by its stable runtime identity.
-		std::unordered_map<uint64_t, AppliedImageGraph> &AppliedImageGraphs;
+		// The graphs of every open world, kept installed on the renderer.
+		client::LiveImageGraphs &LiveGraphs;
 		// Finds the live graph document for a content asset.
 		const engine::imagegraph::Document *FindLiveImageGraph(engine::core::Name asset) const;
 		// Rebuilds live graph state after content or input revisions change.
