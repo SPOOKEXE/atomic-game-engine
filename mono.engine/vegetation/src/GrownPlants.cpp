@@ -13,7 +13,7 @@ namespace engine::vegetation {
 			std::weak_ptr<const FoliageMeshes> Plant;
 		};
 
-		std::shared_ptr<Place> PlaceOf(uint64_t key) {
+		std::shared_ptr<Place> PlaceFor(uint64_t key) {
 			static std::mutex guard;
 			static std::unordered_map<uint64_t, std::shared_ptr<Place>> places;
 			// Once there are this many, those of plants that are gone are dropped.
@@ -33,7 +33,7 @@ namespace engine::vegetation {
 
 	std::shared_ptr<const FoliageMeshes>
 	GrowOnce(uint64_t key, const std::function<FoliageMeshes()> &grow) {
-		const std::shared_ptr<Place> place = PlaceOf(key);
+		const std::shared_ptr<Place> place = PlaceFor(key);
 		const std::lock_guard lock(place->Growing);
 		std::shared_ptr<const FoliageMeshes> plant = place->Plant.lock();
 		if (plant == nullptr) {
