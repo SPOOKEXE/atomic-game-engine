@@ -126,7 +126,18 @@ check(refuses(()=>ComputeService.PollGraph(72)));
 		uint32_t copied = 0;
 		std::memcpy(&copied, endpoint->Submitted.Inputs[0].Bytes.data(), 4);
 		CHECK(copied == 42);
+		// A replica's store has a new identity after every snapshot, and its scripts
+		// keep their device through it.
+		store.SetAdoptOnly(true);
 		store.Clear();
+		CHECK(endpoint->Owner.Generation != store.Identity());
+		CHECK(runtime->Run(
+			language == engine::script::Language::Luau ? "ComputeService:PollGraph('72')"
+													   : "ComputeService.PollGraph('72')"
+		));
+		INFO(runtime->LastError());
+		CHECK(endpoint->Detached == 0);
+		store.SetAdoptOnly(false);
 		CHECK_FALSE(runtime->Run(
 			language == engine::script::Language::Luau ? "ComputeService:PollGraph('72')"
 													   : "ComputeService.PollGraph('72')"

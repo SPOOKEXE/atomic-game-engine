@@ -266,8 +266,11 @@ namespace engine::script {
 			if (!bridge) call.Raise(cg::Describe(cg::Status::DeviceUnavailable));
 			if (call.RuntimeIdentity() == 0 || bridge->Identity().Runtime != call.RuntimeIdentity())
 				call.Raise(cg::Describe(cg::Status::StaleOwner));
-			if (bridge->Identity().Generation != call.World().Identity() ||
-				bridge->Identity().World != call.World().Name()) {
+			// A replica's store takes a new identity with every snapshot and overlay
+			// it applies, and its scripts go on through all of them.
+			const bool replaced = !call.World().AdoptOnly() &&
+								  bridge->Identity().Generation != call.World().Identity();
+			if (replaced || bridge->Identity().World != call.World().Name()) {
 				bridge->Detach();
 				call.Raise(cg::Describe(cg::Status::StaleOwner));
 			}
