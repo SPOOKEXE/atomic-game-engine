@@ -88,6 +88,27 @@ namespace replication_test {
 	uint64_t RevisedPayloadRevision(const void *value) {
 		return static_cast<const RevisedPayload *>(value)->Revision;
 	}
+	// A long value that counts the words its writer was asked for, as a mesh is
+	// written vertex by vertex.
+	struct LongPayload {
+		uint32_t Value = 0;
+	};
+	constexpr size_t LONG_WORDS = 20000;
+	size_t LongWritten = 0;
+	void WriteLongPayload(engine::core::ByteWriter &writer, const void *source, size_t count) {
+		const auto *rows = static_cast<const LongPayload *>(source);
+		for (size_t word = 0; word < count * LONG_WORDS; ++word) {
+			LongWritten++;
+			writer.WriteUInt32(rows[word / LONG_WORDS].Value + static_cast<uint32_t>(word));
+		}
+	}
+	void ReadLongPayload(engine::core::ByteReader &reader, void *destination, size_t count) {
+		auto *rows = static_cast<LongPayload *>(destination);
+		for (size_t word = 0; word < count * LONG_WORDS; ++word) {
+			const uint32_t value = reader.ReadUInt32();
+			if (word % LONG_WORDS == 0) rows[word / LONG_WORDS].Value = value;
+		}
+	}
 	struct CountedResource {
 		uint32_t Value = 0;
 	};
@@ -119,6 +140,9 @@ namespace replication_test {
 			engine::ecs::Components::Register<Tag>("replication_test.Tag");
 			engine::ecs::Components::Register<SnapshotPayload>(
 				"replication_test.SnapshotPayload", WriteSnapshotPayload, ReadSnapshotPayload
+			);
+			engine::ecs::Components::Register<LongPayload>(
+				"replication_test.LongPayload", WriteLongPayload, ReadLongPayload
 			);
 			engine::ecs::Components::Register<CountedResource>(
 				"replication_test.CountedResource", WriteCountedResource, ReadCountedResource
@@ -421,6 +445,25 @@ TEST_CASE(
 													: std::vector<Entity>{before, source, after, local};
 	CHECK(children == expected);
 	if (moveParent) CHECK(pair.Client.FindFirstChild(target, "LargeProgram") == source);
+}
+
+TEST_CASE("a value too long for a message is written once, for the message it goes in", "[replication]") {
+	Pair pair;
+	pair.Authority_.Replicate(Name("replication_test.LongPayload"), ChangeDetection::Observed);
+	const Entity entity = pair.Server.Create();
+	pair.Server.Set(entity, LongPayload{1});
+	REQUIRE(pair.Join(400));
+	for (int tick = 0; tick < 4; ++tick)
+		pair.Tick();
+
+	LongWritten = 0;
+	pair.Server.Set(entity, LongPayload{2});
+	for (int tick = 0; tick < 200 && pair.Client.Get<LongPayload>(entity)->Value != 2; ++tick)
+		pair.Tick();
+	REQUIRE(pair.Client.Get<LongPayload>(entity)->Value == 2);
+	// Finding out that it is too long takes no more of it than a message holds.
+	CHECK(LongWritten >= LONG_WORDS);
+	CHECK(LongWritten < LONG_WORDS + engine::net::Packet::MAXIMUM_MESSAGE_BYTES);
 }
 
 // --- joining -----------------------------------------------------------------

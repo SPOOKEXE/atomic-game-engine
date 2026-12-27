@@ -31,6 +31,7 @@
 #include <numeric>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <unordered_set>
 #include <utility>
 
@@ -91,6 +92,21 @@ namespace engine::replication {
 				return;
 			}
 			descriptor.Write(writer, value, 1);
+		}
+
+		// Writes one value unless it is over the limit `into` was made with. Only
+		// writing it says how long a value of varying length is, and a mesh was
+		// written whole to learn that it is too long for a message.
+		//
+		// @return `false` when it did not fit. `into` then holds part of it.
+		bool WriteBounded(core::ByteWriter &into, const ecs::TypeDescriptor &descriptor, const void *value) {
+			into.Clear();
+			try {
+				WriteValue(into, descriptor, value);
+			} catch (const std::length_error &) {
+				return false;
+			}
+			return true;
 		}
 
 		constexpr size_t LARGEST_CHUNK = net::Packet::MAXIMUM_MESSAGE_BYTES - MESSAGE_OVERHEAD;
@@ -2851,6 +2867,10 @@ namespace engine::replication {
 			const size_t before = lane.Candidates.size();
 			const bool poses = crossing.Pose && client.PosesAccepted;
 			core::ByteWriter &values = lane.Values;
+			// The longest value a message of its own can hold.
+			constexpr size_t ROW_OVERHEAD = MESSAGE_OVERHEAD + ENTRY_OVERHEAD + sizeof(uint64_t);
+			const size_t room = Settings_.ChunkBytes - std::min(Settings_.ChunkBytes, ROW_OVERHEAD);
+			core::ByteWriter bounded(0, room);
 			lane.Dropping.clear();
 			// Whether the recovery walk stopped at its bound.
 			bool limited = false;
@@ -2880,6 +2900,7 @@ namespace engine::replication {
 				const uint64_t since = sinceOf(pending);
 
 				const size_t at = values.Size();
+				bool fits = true;
 				uint32_t pose = NO_POSE;
 				if (poses && !removed) {
 					PoseCode encoded{};
@@ -2895,7 +2916,10 @@ namespace engine::replication {
 						pending.Through = ecs::WriteAttributeChanges(values, *row.Row, row.After);
 					} else if (crossing.Resource)
 						values.WriteRaw(crossing.ResourceBytes.data(), crossing.ResourceBytes.size());
-					else
+					else if (!descriptor.Wire.Present() && !descriptor.RawSerialisation) {
+						fits = WriteBounded(bounded, descriptor, value);
+						if (fits) values.WriteRaw(bounded.Bytes().data(), bounded.Bytes().size());
+					} else
 						WriteValue(values, descriptor, value);
 				}
 
@@ -2922,12 +2946,11 @@ namespace engine::replication {
 				// connection. The staged blob is what carries it, and nothing is
 				// left to chase.
 				//
-				// The bytes stay in `values` because `core::ByteWriter` does not
-				// rewind. Nothing reads them: a row is only ever sliced out
+				// Bytes already in `values` stay there because `core::ByteWriter`
+				// does not rewind. Nothing reads them: a row is only ever sliced out
 				// through a `Candidate`, and this one produces none.
 				const size_t wrote = values.Size() - at;
-				if (pose == NO_POSE &&
-					MESSAGE_OVERHEAD + ENTRY_OVERHEAD + sizeof(uint64_t) + wrote > Settings_.ChunkBytes) {
+				if (pose == NO_POSE && (!fits || ROW_OVERHEAD + wrote > Settings_.ChunkBytes)) {
 					lane.Dropping.push_back(entity.Id);
 					if (crossing.Attributes) {
 						// No message holds this row, so the table goes whole in an
