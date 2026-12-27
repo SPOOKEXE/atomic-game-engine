@@ -28,6 +28,7 @@ namespace {
 				std::ofstream(Root / "scripts" / (std::string(name) + ".luau")) << "return true\n";
 				std::ofstream(Root / "scripts" / (std::string(name) + ".js")) << "true;\n";
 			}
+			std::ofstream(Root / "scripts" / "ArenaPad.luau") << "return true\n";
 			std::ofstream(Root / "scripts" / "notes.txt") << "not a demo\n";
 			std::ofstream(Root / "scripts" / "nested" / "Hidden.luau") << "return true\n";
 			std::ofstream(Root / "worlds" / "Arena.aworld") << "<World />\n";
@@ -80,6 +81,11 @@ TEST_CASE("demo loader resolves only direct files of the requested kind", "[exam
 	);
 	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "../worlds/Arena.aworld").empty());
 	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "nested/Hidden.luau").empty());
+	// A script for another demo's world is on no list, and a place still finds it.
+	CHECK(
+		demos.Resolve(engine::examples::DemoKind::Script, "ArenaPad.luau") ==
+		fixture.Root / "scripts" / "ArenaPad.luau"
+	);
 	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "Alpha.js").empty());
 	CHECK(demos.Resolve(engine::examples::DemoKind::World, "Alpha.luau").empty());
 	CHECK_FALSE(demos.Find(engine::examples::DemoKind::Script, "Alpha.js").has_value());

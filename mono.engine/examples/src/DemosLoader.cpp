@@ -23,6 +23,15 @@ namespace engine::examples {
 			"IceThrone.luau", "Island.luau", "Oasis.luau", "Rally.luau", "Space Demo.luau", "Tuft.luau"
 		};
 
+		// Scripts that a place adds to another demo's world. Alone each is a pad over
+		// nothing that leads to a world that is not there, so no menu lists them.
+		constexpr std::array<std::string_view, 2> ADDED_SCRIPTS{"ArenaPad.luau", "PlaygroundPad.luau"};
+
+		bool IsAdded(DemoKind kind, std::string_view name) {
+			return kind == DemoKind::Script &&
+				   std::find(ADDED_SCRIPTS.begin(), ADDED_SCRIPTS.end(), name) != ADDED_SCRIPTS.end();
+		}
+
 		bool IsGame(DemoKind kind, std::string_view name) {
 			return kind == DemoKind::Script &&
 				   std::find(GAME_SCRIPT_DEMOS.begin(), GAME_SCRIPT_DEMOS.end(), name) !=
@@ -75,7 +84,8 @@ namespace engine::examples {
 		for (std::filesystem::directory_iterator entries(Directory(kind), failure), end;
 			 entries != end && !failure;
 			 entries.increment(failure)) {
-			if (!entries->is_regular_file(failure) || !IsListed(kind, entries->path())) {
+			if (!entries->is_regular_file(failure) || !IsListed(kind, entries->path()) ||
+				IsAdded(kind, entries->path().filename().string())) {
 				continue;
 			}
 			found.push_back(

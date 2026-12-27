@@ -55,7 +55,8 @@ namespace engine::examples {
 
 		// Lists one kind, sorted by file name. Script listings contain canonical
 		// `.luau` demos and the three listed JavaScript companions above. World
-		// listings contain `.aworld` demos.
+		// listings contain `.aworld` demos. `ArenaPad.luau` and `PlaygroundPad.luau`
+		// belong in another demo's world: `Resolve` finds them and this leaves them out.
 		std::vector<DemoEntry> List(DemoKind kind) const;
 
 		// Lists scripts followed by authored worlds, sorted within each kind.
