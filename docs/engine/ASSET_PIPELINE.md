@@ -41,6 +41,18 @@ clips are not read from any of these.
 | `fox.amesh.auto-lod-...` | levels of detail, with `--mesh-lods` |
 | `@mobile/fox.fur.atex` | the same picture for one kind of machine, with `--profiles` |
 
+`stones.imagegraph` gives `stones.atex` when it has one output. With several it gives one
+texture for each, `stones.colour.atex` and `stones.normal.atex`, and what they share is worked
+out once. A `.mat` names an output after a `#`:
+
+```ini
+colour = stones.imagegraph#colour
+normal = stones.imagegraph#normal
+```
+
+In a `.mat` a `#` starts a remark only at the start of a line or after a blank. The colour
+output has to be sRGB and the others linear, or the bake refuses the material. It needs no GPU.
+
 A mesh carries each part's colour map itself, so a `MeshPart` is textured as
 soon as it names the mesh. To get the normal and surface maps too, give the part
 the material: `Part.Material = "fox.Fur.amat"`. A part has one `Material`, so a

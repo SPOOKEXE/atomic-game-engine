@@ -86,7 +86,14 @@ namespace assetc {
 			std::string_view line = text.substr(0, end);
 			text.remove_prefix(std::min(end + 1, text.size()));
 
-			line = line.substr(0, line.find('#'));
+			// A remark starts the line or follows a blank. In `stones.imagegraph#normal` it is
+			// part of the name.
+			for (size_t mark = line.find('#'); mark != std::string_view::npos;
+				 mark = line.find('#', mark + 1))
+				if (mark == 0 || line[mark - 1] == ' ' || line[mark - 1] == '\t') {
+					line = line.substr(0, mark);
+					break;
+				}
 			const size_t equals = line.find('=');
 			if (equals == std::string_view::npos) continue;
 

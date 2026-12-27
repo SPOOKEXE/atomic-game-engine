@@ -154,7 +154,6 @@ TEST_CASE("Assetc graph failures preserve the last successful texture", "[imageg
 	CHECK(Bake(settings).Failures == 1);
 	CHECK(Bytes(settings.Output / "sprite.atex") == before);
 	Project(settings.Input / "sprite.imagegraph", "source.bmp", true);
-	CHECK(Bake(settings).Failures == 1);
 	settings.ImageGraphOutput = "original";
 	CHECK(Bake(settings).Failures == 0);
 	const auto bytes = Bytes(settings.Output / "sprite.atex");
@@ -384,6 +383,85 @@ TEST_CASE(
 	CHECK(refused.Failures == 1);
 	CHECK(refused.Assets[0].Failure.find("numeric material maps") != std::string::npos);
 	CHECK(Bytes(settings.Output / "sprite.atex") == before);
+}
+
+TEST_CASE("Every output of a graph becomes a texture that a material can name", "[imagegraph]") {
+	Scratch scratch("several");
+	auto settings = scratch.Settings();
+	settings.Only.clear();
+	Bitmap(settings.Input / "source.bmp");
+	engine::imagegraph::Document document;
+	document.Nodes = {
+		{"source", engine::imagegraph::Source{"source.bmp"}, {}, {}},
+		{"data",
+		 engine::imagegraph::Source{"source.bmp", engine::imagegraph::SourceInterpretation::Data},
+		 {},
+		 {}},
+		{"flipped", engine::imagegraph::Flip{true, false}, {"data"}, {}}
+	};
+	const auto save = [&](const std::string &numeric) {
+		document.Outputs = {
+			{"colour", "source", engine::imagegraph::OutputSpace::SRGB},
+			{numeric, "flipped", engine::imagegraph::OutputSpace::Linear}
+		};
+		engine::imagegraph::Diagnostic diagnostic;
+		std::string encoded;
+		REQUIRE(engine::imagegraph::Write(document, encoded, diagnostic));
+		Text(settings.Input / "ground.imagegraph", encoded);
+	};
+	save("normal");
+	// A # after a blank is a remark. In a name it chooses the output.
+	Text(
+		settings.Input / "ground.mat",
+		"# ours\ncolour = ground.imagegraph#colour # painted\nnormal = ground.imagegraph#normal\n"
+	);
+	std::string failure;
+	const auto run = [&] {
+		auto report = assetc::Bake(settings, failure);
+		INFO(failure);
+		REQUIRE(failure.empty());
+		return report;
+	};
+	REQUIRE(run().Failures == 0);
+	CHECK_FALSE(fs::exists(settings.Output / "ground.atex"));
+	const auto texture = [&](const char *name) {
+		const auto bytes = Bytes(settings.Output / name);
+		engine::core::ByteReader reader(bytes);
+		engine::assets::TextureData read;
+		REQUIRE(engine::assets::Texture::Read(reader, read));
+		return read;
+	};
+	const auto colour = texture("ground.colour.atex"), normal = texture("ground.normal.atex");
+	CHECK(engine::assets::IsSRGB(colour.Format));
+	CHECK_FALSE(engine::assets::IsSRGB(normal.Format));
+	// Red first in the picture, blue first in the flipped output.
+	CHECK((colour.Pixels[0] == std::byte{255} && colour.Pixels[2] == std::byte{0}));
+	CHECK((normal.Pixels[0] == std::byte{0} && normal.Pixels[2] == std::byte{255}));
+	const auto materialBytes = Bytes(settings.Output / "ground.amat");
+	engine::core::ByteReader reader(materialBytes);
+	engine::assets::MaterialData material;
+	REQUIRE(engine::assets::Material::Read(reader, material));
+	CHECK(material.ColourMap == "ground.colour.atex");
+	CHECK(material.NormalMap == "ground.normal.atex");
+
+	const auto refused = [&](const char *text, std::string_view reason) {
+		Text(settings.Input / "ground.mat", text);
+		const auto report = run();
+		CHECK(report.Failures >= 1);
+		bool said = false;
+		for (const auto &row : report.Assets)
+			said |= row.Failure.find(reason) != std::string::npos;
+		CHECK(said);
+	};
+	refused("colour = ground.imagegraph\n", "several outputs");
+	refused("colour = ground.imagegraph#absent\n", "no output 'absent'");
+	refused("colour = ground.imagegraph#normal\n", "sRGB output");
+	refused("normal = ground.imagegraph#colour\n", "linear output");
+	// An output that cannot be part of a file's name gives no file.
+	Text(settings.Input / "ground.mat", "colour = ground.imagegraph#colour\n");
+	save("../normal");
+	CHECK(run().Failures >= 1);
+	CHECK_FALSE(fs::exists(scratch.Root / "normal.atex"));
 }
 
 TEST_CASE("Live assetc cook includes exact texture closure for one selected graph", "[imagegraph]") {

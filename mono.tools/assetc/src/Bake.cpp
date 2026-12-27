@@ -21,6 +21,7 @@
 #include <engine/bake/TextureEncode.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/imagegraph/Reference.hpp>
 #include <engine/scene/content/StockShaders.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 
@@ -55,7 +56,7 @@ namespace assetc {
 
 		// Raised when this tool gives other bytes for the same source and
 		// settings, so no older cook answers for a newer one.
-		constexpr uint32_t COOKER_VERSION = 2;
+		constexpr uint32_t COOKER_VERSION = 3;
 
 		// Extensions recognized by the runtime asset catalogue.
 		constexpr std::string_view MESH_EXTENSION = ".amesh";
@@ -200,7 +201,21 @@ namespace assetc {
 			return std::string(path);
 		}
 
-		// What the whole input says about one source.
+		// Splits `stones.imagegraph#normal` into the file and the output of it.
+		std::pair<std::string, std::string> SplitOutput(std::string_view named) {
+			const size_t mark = named.rfind('#');
+			if (mark == std::string_view::npos || ExtensionOf(named.substr(0, mark)) != ".imagegraph")
+				return {std::string(named), {}};
+			return {std::string(named.substr(0, mark)), std::string(named.substr(mark + 1))};
+		}
+
+		// The texture one output of a graph with several gives.
+		std::string GraphOutputName(std::string_view graph, std::string_view output) {
+			return WithoutExtension(graph) + "." + std::string(output) + std::string(TEXTURE_EXTENSION);
+		}
+
+		// What the whole input says about one source, or about one output of a graph as
+		// `graph.imagegraph#output`.
 		struct Roles {
 			std::set<std::string> Numeric;
 			std::set<std::string> Display;
@@ -290,25 +305,46 @@ namespace assetc {
 				return Out.Rows.back();
 			}
 
-			// The name another source's texture has once it is baked.
+			// The name another source's texture has once it is baked. `wanted` is the output
+			// of a graph that the reference names, or empty.
 			bool TextureName(
-				const std::string &resolved, bool numeric, std::string &name, std::string &reason
+				const std::string &resolved,
+				const std::string &wanted,
+				bool numeric,
+				std::string &name,
+				std::string &reason
 			) const {
-				if (!Options.LiveImageGraphs || ExtensionOf(resolved) != ".imagegraph") {
+				if (ExtensionOf(resolved) != ".imagegraph") {
 					name = NameIn(Registry, resolved);
+					return true;
+				}
+				// A graph that is not here yet has the name it would have.
+				if (!Options.LiveImageGraphs && !SourceExists(Options.Input / resolved)) {
+					name = wanted.empty() ? NameIn(Registry, resolved) : GraphOutputName(resolved, wanted);
 					return true;
 				}
 				engine::imagegraph::Document graph;
 				if (!ReadImageGraphProject(Options.Input, Options.Input / resolved, graph, reason))
 					return false;
+				const std::string &chosen = wanted.empty() ? Options.ImageGraphOutput : wanted;
 				const auto output =
 					std::find_if(graph.Outputs.begin(), graph.Outputs.end(), [&](const auto &candidate) {
-						return Options.ImageGraphOutput.empty() ? graph.Outputs.size() == 1
-																: candidate.Name == Options.ImageGraphOutput;
+						return chosen.empty() ? graph.Outputs.size() == 1 : candidate.Name == chosen;
 					});
 				if (output == graph.Outputs.end()) {
-					reason = "material or model live graph reference needs one selected output";
+					reason = chosen.empty()
+								 ? "'" + resolved + "' has several outputs; name one of them after a #"
+								 : "'" + resolved + "' has no output '" + chosen + "'";
 					return false;
+				}
+				if (!Options.LiveImageGraphs) {
+					if (!Options.ImageGraphOutput.empty() && output->Name != Options.ImageGraphOutput) {
+						reason = "this run bakes only the output '" + Options.ImageGraphOutput + "'";
+						return false;
+					}
+					const bool several = Options.ImageGraphOutput.empty() && graph.Outputs.size() > 1;
+					name = several ? GraphOutputName(resolved, output->Name) : NameIn(Registry, resolved);
+					return true;
 				}
 				const auto expected =
 					numeric ? engine::imagegraph::OutputSpace::Linear : engine::imagegraph::OutputSpace::SRGB;
@@ -466,23 +502,46 @@ namespace assetc {
 						Options.Input, project, source, Options.Content, image, sourceFailure
 					);
 				};
+				// One output gives the texture the graph is named after. Several give one each.
+				const bool several = Options.ImageGraphOutput.empty() && document.Outputs.size() > 1;
+				std::vector<std::string_view> outputs;
+				if (several)
+					for (const auto &output : document.Outputs)
+						outputs.push_back(output.Name);
+				else
+					outputs.push_back(Options.ImageGraphOutput);
 				engine::imagegraph::Diagnostic diagnostic;
-				TextureData texture;
-				if (!engine::bake::BakeImageGraphTyped(
-						document, Options.ImageGraphOutput, resolver, texture, diagnostic
-					))
+				std::vector<TextureData> textures;
+				if (!engine::bake::BakeImageGraphOutputs(document, outputs, resolver, textures, diagnostic))
 					return Fail(diagnostic.Message, diagnostic.Node);
-				if (Role.Numeric.contains(Relative) && engine::assets::IsSRGB(texture.Format))
-					return Fail("image graph numeric material maps need an explicit linear output");
-				if (Role.Display.contains(Relative) && !engine::assets::IsSRGB(texture.Format))
-					return Fail("image graph display material maps need an explicit sRGB output");
-				if (StaticFlipbook()) {
-					texture.FlipbookSide = Layout.Side;
-					texture.FlipbookFrames = Layout.Frames;
-					texture.FlipbookFrameRate = Layout.Fps;
+				for (size_t index = 0; index < outputs.size(); ++index) {
+					const std::string named(outputs[index]);
+					if (several && !engine::imagegraph::IsReferenceToken(named))
+						return Fail("an output is part of a file's name, so it needs plain letters", named);
+					const std::string only = document.Outputs.size() == 1 ? document.Outputs[0].Name : named;
+					const auto read = [&](const std::set<std::string> &role) {
+						return role.contains(Relative + "#" + only) || (!several && role.contains(Relative));
+					};
+					TextureData &texture = textures[index];
+					if (read(Role.Numeric) && engine::assets::IsSRGB(texture.Format))
+						return Fail(
+							"image graph numeric material maps need an explicit linear output", named
+						);
+					if (read(Role.Display) && !engine::assets::IsSRGB(texture.Format))
+						return Fail("image graph display material maps need an explicit sRGB output", named);
 				}
-				if (!Finish(texture, reason) || !AddTexture(NameIn(Registry, Relative), texture, reason))
-					Fail("image graph: " + reason);
+				for (size_t index = 0; index < outputs.size(); ++index) {
+					TextureData &texture = textures[index];
+					if (StaticFlipbook()) {
+						texture.FlipbookSide = Layout.Side;
+						texture.FlipbookFrames = Layout.Frames;
+						texture.FlipbookFrameRate = Layout.Fps;
+					}
+					const std::string name =
+						several ? GraphOutputName(Relative, outputs[index]) : NameIn(Registry, Relative);
+					if (!Finish(texture, reason) || !AddTexture(name, texture, reason))
+						return Fail("image graph: " + reason);
+				}
 			}
 
 			// The graph itself ships, with the exact pixels it samples beside it.
@@ -713,9 +772,10 @@ namespace assetc {
 						continue;
 					}
 					std::string resolved;
-					if (!Locate(Options, Relative, map.Named, resolved)) {
+					const auto [file, output] = SplitOutput(map.Named);
+					if (!Locate(Options, Relative, file, resolved)) {
 						reason = "a map is outside the input tree";
-					} else if (TextureName(resolved, map.Numeric, map.Into, reason)) {
+					} else if (TextureName(resolved, output, map.Numeric, map.Into, reason)) {
 						// A material may be baked before its picture is imported,
 						// so this is a warning and the name stands.
 						if (!SourceExists(Options.Input / resolved))
@@ -910,7 +970,7 @@ namespace assetc {
 					);
 					return out;
 				}
-				if (!TextureName(resolved, false, out.Published, graphFailure)) return out;
+				if (!TextureName(resolved, {}, false, out.Published, graphFailure)) return out;
 				out.Source = resolved;
 				out.Found = true;
 				return out;
@@ -1066,8 +1126,16 @@ namespace assetc {
 				key.WriteString(row.Name);
 				key.WriteUInt32(row.Version);
 			}
-			key.WriteBool(roles.Numeric.contains(relative));
-			key.WriteBool(roles.Display.contains(relative));
+			// For a graph also the outputs of it that materials name.
+			for (const std::set<std::string> *role : {&roles.Numeric, &roles.Display}) {
+				key.WriteBool(role->contains(relative));
+				const std::string outputs = relative + "#";
+				for (auto named = role->lower_bound(outputs);
+					 named != role->end() && named->starts_with(outputs);
+					 ++named)
+					key.WriteString(*named);
+				key.WriteString({});
+			}
 			key.WriteString(relative);
 			key.WriteRaw(bytes.Digest.data(), bytes.Digest.size());
 			return Hasher::Of(key.Bytes());
@@ -1084,8 +1152,9 @@ namespace assetc {
 				const MaterialSource keys = ReadMaterialSource(ReadSource(settings.Input / material));
 				const auto record = [&](const std::string &named, std::set<std::string> &textures) {
 					std::string resolved;
-					if (!named.empty() && Locate(settings, material, named, resolved))
-						textures.insert(std::move(resolved));
+					const auto [file, output] = SplitOutput(named);
+					if (!named.empty() && Locate(settings, material, file, resolved))
+						textures.insert(output.empty() ? resolved : resolved + "#" + output);
 				};
 				record(keys.Colour, roles.Display);
 				record(keys.Emissive, roles.Display);
