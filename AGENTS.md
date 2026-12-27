@@ -92,7 +92,7 @@ module's `AGENTS.md` that it is a convention.
   search.
 - **Comment the decision, not the mechanics,** and keep it short. The line that
   looks wrong but is right is the one that needs a comment.
-- **A new benchmark gets a `just` job** and writes its output beside the build.
+- **A new benchmark gets an id in `just bench`** and writes its output beside the build.
   Results do not go into files in the repository.
 - **Something that needs a security audit** goes in `ROADMAP.md` under the current
   version.

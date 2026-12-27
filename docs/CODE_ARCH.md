@@ -64,7 +64,6 @@ outside `mono.engine/`; `mono.cdn` is a program-band entry the `server` links.
 | `architecture` | `CheckTargetGraph.cmake` and `expected_graph.json`, read by `just test-architecture`; `WriteModulePages.cmake` | script, not a target |
 | `sourcecheck` | the source-text architecture rules (§11) | yes, links nothing |
 | `testrunner` | the selective test runner, library and main | yes |
-| `benchrunner` | selective microbenchmarks over `testrunner`'s discovery, and version impact reports | no |
 | `assetc` | the asset compiler: bakes sources into a content store | yes |
 | `contentimport` | brings named content into the local store, repeatably | no, client-gated |
 | `loadtest` | many real replication clients in one process | yes |
@@ -695,6 +694,7 @@ This is the current honest accounting.
 | **A public header nothing outside its module includes** | the same, rule `public-header`. **Reports; does not gate** | `just source-check` |
 | **A shader that writes a bare 0 or 1 for a stored depth** | the same, rule `depth-sense` | `just source-check` |
 | **A setting read with `getenv` instead of a declared flag** | the same, rule `environment-read` | `just source-check` |
+| **Bytes between memory and the device moved outside the counted wrapper** | the same, rule `gpu-transfer` | `just source-check` |
 | That the source-text checks still bite | `mono.tools/sourcecheck/tests/fixtures/`, one folder each | `just source-check` |
 | **No code compiles twice**: a source in two targets, an included `.cpp`, a flag that names the checkout, a build time macro | `buildoverlap --check`, which lists every occurrence | a build of `all` with native Ninja; `just build-overlap --check` |
 | The server stages no shaders | `just check-server-is-headless` | manual |
@@ -729,6 +729,7 @@ over declarations, and each one's limit is written beside it in `Rules.hpp`.
 | `public-header` | a header under a module's `include/` that no file outside that module includes, and that the module's own `app/` does not include either | a header one other module includes once and should not, which is the other half of §3's judgement and is not mechanical |
 | `depth-sense` | in a GLSL file under a `shaders` directory, a bare 0 or 1 as the depth of a clip position that an inverse projection turns into a place, as the depth given to a function that does so, or beside a variable that is given to one | a stored depth that reaches no such function, and a number that goes through a variable of its own first. A depth in metres reaches none, so it is no false alarm. A number that is no plane, as the start of a line that is solved, takes a waiver |
 | `environment-read` | a call of `getenv` or one of its relatives in the C library, SDL and Windows, outside tests, benchmarks, fuzzers, `mono.tools` and `mono.build` | a walk over `environ`, or a read inside a vendored library. What the operating system says, such as a home folder, is no setting and takes a waiver |
+| `gpu-transfer` | one of the four SDL copy calls (`SDL_UploadToGPUBuffer`, `SDL_UploadToGPUTexture`, `SDL_DownloadFromGPUBuffer`, `SDL_DownloadFromGPUTexture`) anywhere but in `diagnostics/GpuTransfers.hpp`, outside tests, benchmarks and `mono.tools` | a raw wait for a fence, or a copy recorded through Vulkan |
 
 **The compiler already owns half of the `name-id` rule.** `core::Name`'s only
 conversion operator is an `explicit operator bool`, so `WriteUInt32(name)` does
