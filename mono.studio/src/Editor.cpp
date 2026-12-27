@@ -7558,6 +7558,8 @@ namespace studio {
 					break;
 				}
 			}
+			if (const WorldRun *started = RunOf(world); started != nullptr && !started->Links.empty())
+				State->PlayedWorldToFocus = started->Links.front()->ReplicaWorld();
 		}
 
 		// **The player goes to the first world started.** A run whose player was

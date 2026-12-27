@@ -821,12 +821,9 @@ namespace studio {
 			}
 		}
 
-		// **A viewport showing a client with a body in it is played, not
-		// flown.** Both readings of WASD are legitimate and only one can have
-		// the frame; the presence of a character settles it, which is
-		// discoverable without a menu - you press Play, you walk. A client view
-		// that has not received its character yet still flies, so the panel is
-		// usable in the gap.
+		// **A viewport showing a client is played, not flown**, with or without
+		// a character: its picture comes from the client's own camera, so there
+		// is no free camera to see. Until its player has arrived it takes nothing.
 		//
 		// The free camera is skipped entirely rather than driven as well: two
 		// things moving on one key is the state where neither works.
@@ -1979,6 +1976,18 @@ namespace studio {
 					break;
 				}
 			}
+		}
+
+		// Play puts the keyboard in the client's panel, once `FocusInstances` is
+		// done pulling its own panel forward. Left in the panel Play was pressed
+		// in, the keys fly the server's free camera and the game hears nothing.
+		if (State->PlayedWorldToFocus.IsValid() && FocusInstances == 0) {
+			for (size_t index = 0; index <= Extras.size(); index++) {
+				if (!ViewportOpen(index) || ViewportWorld(index) != State->PlayedWorldToFocus) continue;
+				ImGui::SetWindowFocus(ViewportIdentity(index));
+				break;
+			}
+			State->PlayedWorldToFocus = {};
 		}
 
 		const ImGuiContext *context = ImGui::GetCurrentContext();

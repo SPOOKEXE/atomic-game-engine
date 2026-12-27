@@ -504,6 +504,14 @@ namespace studio {
 			return editor.Extras[0].Yaw;
 		}
 
+		static void AwaitPlayed(Editor &editor, WorldId world) {
+			editor.State->PlayedWorldToFocus = world;
+		}
+
+		static bool AwaitsPlayed(const Editor &editor) {
+			return editor.State->PlayedWorldToFocus.IsValid();
+		}
+
 		static const char *Identity(Editor &editor, size_t index) {
 			return editor.ViewportIdentity(index);
 		}
@@ -2526,6 +2534,15 @@ namespace {
 		frame();
 		CHECK(Probe::Focused(editor) == 1);
 		CHECK(Probe::SelectionWorld(editor) == worlds.Second);
+
+		// Play gives the keyboard to the panel of the client it started, once, and
+		// a person may take it elsewhere after that.
+		Probe::AwaitPlayed(editor, worlds.First);
+		for (int settle = 0; settle < 3; ++settle)
+			frame();
+		CHECK(Probe::Focused(editor) == 0);
+		CHECK(Probe::HasViewportFocus(editor));
+		CHECK_FALSE(Probe::AwaitsPlayed(editor));
 		studio::Keybinds::SetScope(previousScope);
 	}
 }

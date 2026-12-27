@@ -325,6 +325,9 @@ namespace studio {
 		FoliageBrushPanel FoliageBrush;
 		TerrainBrushPanel TerrainBrush;
 		DeviceMonitor Devices;
+		// The client world Play has just started, whose panel is still to get the
+		// keyboard. See `Editor::ResolveFocusedViewport`.
+		WorldId PlayedWorldToFocus;
 
 		// The Content Processing panel: which source it reads, and what it keeps of it.
 		ContentProcessingPanel Processing;

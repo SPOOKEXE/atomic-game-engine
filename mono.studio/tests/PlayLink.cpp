@@ -713,6 +713,63 @@ TEST_CASE("a play client's own scripts reach the editor's breakpoints", "[studio
 	link.Stop(fixture.Worlds);
 }
 
+TEST_CASE("a play client can require a module from its first frame", "[studio][playlink][scripting]") {
+	Fixture fixture;
+	Entity module;
+	std::shared_ptr<engine::script::Runtime> server;
+	fixture.Worlds.Enter(fixture.Authority, [&](Store &store, engine::ecs::Scheduler &systems) {
+		engine::scene::RegisterSceneClasses();
+		engine::scene::InstallServices(store);
+		engine::script::SourceCache sources;
+		sources.Set(Name("lib/shared.luau"), "return 42\n");
+		sources.Set(
+			Name("client/user.luau"),
+			"local shared = game:GetService('ReplicatedStorage'):WaitForChild('Shared')\n"
+			"local log = Instance.new('Folder')\n"
+			"log.Name = 'Answer'\n"
+			"log:SetAttribute('Value', require(shared))\n"
+			"log.Parent = workspace\n"
+		);
+		store.SetResource(sources);
+
+		module = store.CreateInstance(engine::script::ModuleScriptClass(), "Shared");
+		engine::script::SetSourcePath(store, module, Name("lib/shared.luau"));
+		REQUIRE(store.SetParent(
+			module, engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedStorage")))
+		));
+		const Entity user = engine::script::MakeScript(store, "client/user.luau", "User", true);
+		REQUIRE(store.SetParent(
+			user, engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("ReplicatedFirst")))
+		));
+
+		engine::script::RuntimeLimits limits;
+		limits.Role = engine::script::HostRole{.Server = true, .Client = false, .Studio = true};
+		std::string error;
+		server = engine::game::StartWorldScripts(store, systems, limits, error);
+		INFO(error);
+		REQUIRE(server != nullptr);
+		// Play publishes this world before it ticks it.
+		CHECK(store.Get<engine::script::Program>(module) != nullptr);
+	});
+
+	PlayLink link;
+	std::string error;
+	REQUIRE(link.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error));
+	bool answered = false;
+	for (int step = 0; step < 32; step++) {
+		fixture.Step(link);
+		fixture.Worlds.Enter(link.ReplicaWorld(), [&](Store &store) {
+			// Never an instance whose source is still to come.
+			if (store.Alive(module)) CHECK(store.Get<engine::script::Program>(module) != nullptr);
+			answered |= InScene(store, "Answer") != engine::ecs::NULL_ENTITY;
+		});
+	}
+	REQUIRE(link.ReplicaRuntime() != nullptr);
+	INFO(link.ReplicaRuntime()->LastError());
+	CHECK(answered);
+	link.Stop(fixture.Worlds);
+}
+
 TEST_CASE("play client panels grow and close independently", "[studio][playlink][viewport]") {
 	studio::Editor editor;
 	editor.Universe = std::make_unique<Universe>();
@@ -1155,9 +1212,7 @@ TEST_CASE(
 
 		PlayLink &live = *editor.Runs.front().Links.front();
 
-		// The character has to have crossed before the keyboard means anything:
-		// `DrivePlayer` refuses a viewport whose client has no body, deliberately,
-		// so that the panel still flies a free camera in the gap.
+		// `DrivePlayer` refuses a client whose player has not crossed yet.
 		for (int beat = 0; beat < 8; beat++) {
 			live.Step(*editor.Universe);
 			editor.Universe->Tick(FRAME_SECONDS);
@@ -1209,6 +1264,30 @@ TEST_CASE(
 			CHECK(input->IsButtonDown(engine::scene::MouseButton::Left));
 			CHECK(input->MouseDelta.X == 3.0f);
 			CHECK(input->MouseDelta.Y == -2.0f);
+		});
+
+		// A game with no body to walk, such as one that is a car, hears its keys
+		// all the same.
+		editor.Universe->Enter(authority, [](Store &store) {
+			const Entity players = engine::scene::PlayersOf(store);
+			store.GetMutable<engine::scene::PlayersServiceComponent>(players)->CharacterAutoLoads = false;
+			store.EachChild(players, [&](Entity player) { engine::scene::RemoveCharacter(store, player); });
+		});
+		for (int beat = 0; beat < 8; beat++) {
+			live.Step(*editor.Universe);
+			editor.Universe->Tick(FRAME_SECONDS);
+		}
+		editor.Universe->Enter(replica, [](Store &store) {
+			const auto *local = store.Resource<engine::scene::LocalPlayer>();
+			REQUIRE(local != nullptr);
+			REQUIRE(engine::scene::CharacterOf(store, local->Instance) == engine::ecs::NULL_ENTITY);
+		});
+		frame.HoldKey(editor, SDLK_E, true);
+		CHECK(editor.DrivePlayer(replica, true, false, true));
+		editor.Universe->Enter(replica, [](Store &store) {
+			const auto *input = store.Resource<engine::scene::InputState>();
+			REQUIRE(input != nullptr);
+			CHECK(input->IsKeyDown(engine::scene::KeyCode::E));
 		});
 
 		// Clearing selection releases held input and any press edges that have not

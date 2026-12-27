@@ -64,16 +64,12 @@ namespace studio {
 		// destroyed for it.
 		constexpr int LOST_FRAMES = 60;
 
-		// Whether this world has somebody in it to drive.
-		//
-		// A replica that has been told which player it is *and* has received
-		// that player's character. Both halves, because the two arrive on
-		// different ticks: the identity is written when the link starts and the
-		// body comes over the wire, so a viewport that took the keyboard on the
-		// first alone would swallow WASD for a frame with nothing to walk.
-		bool HasBody(Store &store) {
+		// Whether this world is somebody's to play. A character is not asked for:
+		// a game with `CharacterAutoLoads` off, such as one that is a car, reads
+		// its keys in its own scripts.
+		bool HasPlayer(Store &store) {
 			const auto *local = store.Resource<engine::scene::LocalPlayer>();
-			return local != nullptr && engine::scene::CharacterOf(store, local->Instance) != NULL_ENTITY;
+			return local != nullptr && store.Alive(local->Instance);
 		}
 	}
 
@@ -190,7 +186,7 @@ namespace studio {
 			}
 
 			auto *input = store.ResourceMutable<InputState>();
-			if (input == nullptr || !HasBody(store)) {
+			if (input == nullptr || !HasPlayer(store)) {
 				return;
 			}
 
