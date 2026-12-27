@@ -88,6 +88,8 @@ namespace engine::vegetation {
 		// Mean height of the roots.
 		float Height = 0.0f;
 		uint64_t Sites = 0;
+		// Whether they are the sites the caller had, so nothing else is filled in.
+		bool Same = false;
 		double Milliseconds = 0.0;
 	};
 	// Runs on a worker.
@@ -95,6 +97,7 @@ namespace engine::vegetation {
 	// @param frame Where the field the plants go to stands.
 	// @param cover Whether it is the ground cover that is placed, or what is above it.
 	// @param draws Whether anything here is drawn.
+	// @param known The hash of the sites these plants stand on now, if they do.
 	PlacedPlants PlaceArea(
 		const Generation &from,
 		const PlacementArea &area,
@@ -102,7 +105,8 @@ namespace engine::vegetation {
 		const GatheredSites &sites,
 		bool cover,
 		bool draws,
-		const std::atomic<bool> &cancelled
+		const std::atomic<bool> &cancelled,
+		std::optional<uint64_t> known = std::nullopt
 	);
 
 	struct PlaceJob {
@@ -158,7 +162,9 @@ namespace engine::vegetation {
 
 		// Brings the layer one tick nearer to what it should be.
 		//
-		// @param viewers Where anybody looks from.
+		// @param bodies  Who is in the world and needs trunks.
+		// @param viewers Where anybody looks from. The same, but for a world watched
+		//                from outside.
 		// @param moved   Whether a viewer moved since the last call.
 		// @param species Counts edits of any species in the world.
 		void Step(
@@ -166,6 +172,7 @@ namespace engine::vegetation {
 			FieldPool &pool,
 			VegetationRole role,
 			const VegetationBudget &budget,
+			std::span<const core::Vector3> bodies,
 			std::span<const core::Vector3> viewers,
 			bool moved,
 			uint64_t species
@@ -252,10 +259,12 @@ namespace engine::vegetation {
 			float Height = 0.0f;
 			bool HasHeight = false;
 			// To the nearest viewer: over the ground, and through the air. The
-			// first does not depend on what has been placed, so it alone decides
-			// what is solid and what is started first.
+			// first does not depend on what has been placed, so it decides what is
+			// started first.
 			float Across = 0.0f;
 			float Distance = 0.0f;
+			// `Across` to the nearest body.
+			float Body = 0.0f;
 		};
 		struct Region {
 			ecs::Entity Field;
@@ -301,15 +310,31 @@ namespace engine::vegetation {
 		void WatchDigging(ecs::Store &store);
 		void WatchClearings(ecs::Store &store);
 		void MarkCleared(const VegetationClearing &clearing);
-		void Survey(ecs::Store &store, VegetationRole role, std::span<const core::Vector3> viewers);
+		void Survey(
+			ecs::Store &store,
+			VegetationRole role,
+			std::span<const core::Vector3> bodies,
+			std::span<const core::Vector3> viewers
+		);
 
 		bool CoverWanted(const Chunk &chunk, VegetationRole role) const;
 		bool SolidWanted(const Chunk &chunk) const;
 		bool AnySolid(const Batch &batch) const;
 
 		void Work(ecs::Store &store, FieldPool &pool, VegetationRole role, const VegetationBudget &budget);
+		// The paint as it was when a tick began its work, whichever tick a worker reads
+		// it in. No ground for a layer that names no mask.
+		struct PaintHeld {
+			std::shared_ptr<const scene::ScatterGround> Ground;
+			std::vector<ecs::Entity> Moving;
+		};
 		void StartPlacing(
-			ecs::Store &store, ChunkKey key, Chunk &chunk, VegetationRole role, Batch *woody, Batch *cover
+			ChunkKey key,
+			Chunk &chunk,
+			VegetationRole role,
+			const std::shared_ptr<const PaintHeld> &paint,
+			Batch *woody,
+			Batch *cover
 		);
 		bool Dress(Batch &batch, ChunkKey key, Planting &planting, size_t &individuals);
 		bool Raise(
@@ -385,7 +410,8 @@ namespace engine::vegetation {
 		std::shared_ptr<const scene::TerrainVolume> Dug;
 
 		std::map<ChunkKey, Chunk> Chunks;
-		// Nearest first, over the ground.
+		// Nearest first, over the ground, and those whose trunks a body can reach before
+		// the ones that are only looked at.
 		std::vector<std::pair<float, ChunkKey>> Order;
 		std::vector<core::Vector3> Seen;
 		std::map<uint64_t, Individual> Individuals;

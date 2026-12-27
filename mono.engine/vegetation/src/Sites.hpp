@@ -4,6 +4,7 @@
 // the terrain generates when it names none.
 
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/vegetation/Layer.hpp>
@@ -18,12 +19,12 @@ namespace engine::vegetation {
 	using GatheredSites = std::array<std::vector<PlantSite>, STRATUM_COUNT>;
 
 	// The sites `PlacePlants` needs for `area`, each stratum with its margin, on
-	// what is painted with `mask`. Reads the world, so on its owner's thread.
+	// what is painted. A worker may hold the ground and ask from it.
 	//
 	// @param moving Surfaces to leave out, because they are in motion.
+	// @threadsafe
 	GatheredSites GatherPainted(
-		const ecs::Store &store,
-		const core::Name &mask,
+		const scene::ScatterGround &painted,
 		const PlacementArea &area,
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,

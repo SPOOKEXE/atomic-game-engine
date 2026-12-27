@@ -61,7 +61,7 @@ namespace engine::vegetation {
 
 	// The most work one layer starts in one tick.
 	struct VegetationBudget {
-		// Chunks whose sites are read from the world, on the owner's thread.
+		// Chunks placed anew on the workers, woods and cover counted apart.
 		size_t Chunks = 3;
 		// Individuals growing at once, each at every level.
 		size_t Individuals = 4;
@@ -115,6 +115,22 @@ namespace engine::vegetation {
 
 	// Runs one tick of every layer. The systems call it; a test may.
 	void StreamVegetation(ecs::Store &store, VegetationRole role, const VegetationBudget &budget = {});
+
+	// Who looks at a world without being in it: the panels of an editor on a server it
+	// plays. Resource: local, set by the host.
+	//
+	// A world that has it draws plants round these eyes and no others, and stands
+	// trunks round its viewers alone, so what a body can touch does not depend on who
+	// watches. Without an eye it grows what a server does.
+	struct VegetationOnlookers {
+		std::vector<core::Vector3> Eyes;
+
+		bool operator==(const VegetationOnlookers &) const = default;
+	};
+
+	// Sets them, for a world whose layers are `Presented`. Costs nothing when it says
+	// what is already so.
+	void SetVegetationOnlookers(ecs::Store &store, VegetationOnlookers onlookers);
 
 	// Runs `StreamVegetation` in `PreSimulation`, before trunks are read by
 	// physics.

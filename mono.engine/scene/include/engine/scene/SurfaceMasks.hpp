@@ -38,6 +38,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -443,6 +444,28 @@ namespace engine::scene {
 		const ScatterRequest &request,
 		std::vector<SurfacePoint> &out
 	);
+
+	// The surfaces in Workspace painted with one mask as they were at one moment, to scatter over on
+	// a thread that does not own the world. Nothing in it changes or points into a
+	// store.
+	class ScatterGround;
+
+	// Takes such a copy. Shapes and paint that did not change since `before` are shared
+	// with it, so asking again costs a look at every painted surface.
+	//
+	// @param before What the last call gave for the same mask, or null.
+	// @return `before` itself when nothing changed. Never null.
+	std::shared_ptr<const ScatterGround> HoldScatterGround(
+		const ecs::Store &store,
+		const core::Name &mask,
+		const std::shared_ptr<const ScatterGround> &before = nullptr
+	);
+
+	// What the other `ScatterMask` gives in the world the ground was taken from.
+	//
+	// @threadsafe
+	size_t
+	ScatterMask(const ScatterGround &ground, const ScatterRequest &request, std::vector<SurfacePoint> &out);
 
 	// Whether `ScatterMask` would refuse a request, for a caller that has to say
 	// so.

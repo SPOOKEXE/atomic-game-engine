@@ -194,6 +194,8 @@ The guide is [SURFACE_MASKS.md](../../docs/engine/SURFACE_MASKS.md).
 - `ScatterMask` may read only the seed, whole grid cells and the painted shapes.
   An entity id, a visiting order or the asked box in a point's place breaks the
   seam between two regions. The box only decides which points are given.
+- `HoldScatterGround` is what a worker scatters over in place of the store. What decides
+  a point must be in it and in its `Look`, or a held ground goes stale unseen.
 - `REACH` in `SurfaceMaskScatter.cpp` covers every round. More rounds need more
   reach, or a point depends on which box asked.
 - A replica adopts rows and writes none, so changes are found by revision

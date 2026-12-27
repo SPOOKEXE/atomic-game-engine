@@ -23,10 +23,16 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Triangles.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/scene/CollisionShapes.hpp>
+#include <engine/scene/Components.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <map>
+#include <memory>
 #include <numbers>
 #include <numeric>
 #include <optional>
@@ -169,6 +175,8 @@ namespace engine::scene {
 			detail::PlacedSurface Placed;
 			detail::MaskSpace Space;
 			const SurfaceMaskLayer *Layer = nullptr;
+			// Where the paint is, in the part's own space.
+			std::optional<core::AABB> Box;
 			// Where its geometry is and where candidates of it are wanted.
 			GridBox Extent;
 		};
@@ -182,55 +190,41 @@ namespace engine::scene {
 			GridBox Asked;
 		};
 
-		Gathered Gather(const ecs::Store &store, const core::Name &mask, const ScatterRequest &request) {
+		// Starts a call: the grid it uses and the box it asks for.
+		Gathered Begin(const ScatterRequest &request, const world::WorldPoint &zero) {
 			Gathered gathered;
 			gathered.Space.Frame = request.Frame;
-			if (!request.Frame) {
-				const world::WorldPoint zero = world::WorldPointOf(store, core::Vector3{});
-				gathered.Space.Origin = {zero.X, zero.Y, zero.Z};
-			}
+			if (!request.Frame) gathered.Space.Origin = {zero.X, zero.Y, zero.Z};
 			const GridPoint &origin = gathered.Space.Origin;
 			const core::Vector3 &low = request.Bounds.Minimum, &high = request.Bounds.Maximum;
 			gathered.Asked = {
 				{low.X + origin[0], low.Y + origin[1], low.Z + origin[2]},
 				{high.X + origin[0], high.Y + origin[1], high.Z + origin[2]}
 			};
+			return gathered;
+		}
 
-			std::vector<ecs::Entity> holders;
-			if (request.Surface != ecs::NULL_ENTITY) {
-				if (store.Alive(request.Surface)) holders.push_back(MaskHolderOf(store, request.Surface));
-			} else {
-				holders = PaintedSurfaces(store, mask);
-			}
-			std::vector<ecs::Entity> parts;
-			for (const ecs::Entity holder : holders) {
-				const SurfaceMasks *masks = store.Get<SurfaceMasks>(holder);
-				const SurfaceMaskLayer *layer = masks != nullptr ? masks->Find(mask) : nullptr;
-				if (layer == nullptr) continue;
-				detail::SurfacesOf(store, holder, parts);
-				for (const ecs::Entity part : parts) {
-					std::optional<detail::PlacedSurface> placed = detail::PlaceSurface(store, part);
-					if (!placed) continue;
-					Painted painted;
-					painted.Extent = gathered.Space.ToGrid(placed->WorldBounds());
-					painted.Space = detail::SpaceOf(store, *placed, *masks);
-					painted.Layer = layer;
-					painted.Placed = std::move(*placed);
-					// Far parts are known by their box alone.
-					if (painted.Extent.Meets(gathered.Asked.Grown(REACH * request.Spacing)))
-						gathered.Parts.push_back(std::move(painted));
-				}
-			}
+		// Where a part's geometry is, when it has a say in a call. Far parts are known by
+		// their box alone.
+		std::optional<GridBox> ExtentNear(
+			const Gathered &gathered, const ScatterRequest &request, const detail::PlacedSurface &placed
+		) {
+			const GridBox extent = gathered.Space.ToGrid(placed.WorldBounds());
+			if (!extent.Meets(gathered.Asked.Grown(REACH * request.Spacing))) return std::nullopt;
+			return extent;
+		}
+
+		// Works out where candidates are wanted, once every part is in.
+		void FindWanted(Gathered &gathered, const ScatterRequest &request) {
 			for (const Painted &part : gathered.Parts) {
-				const std::optional<core::AABB> box =
-					detail::PaintedBox(*part.Layer, part.Space, part.Placed);
-				if (!box) continue;
+				if (!part.Box) continue;
 				GridBox wanted = gathered.Space.ToGrid(
 					core::OrientedBoxBounds(
 						core::CFrame(
-							part.Placed.Frame.PointToWorldSpace(box->Centre()), part.Placed.Frame.Rotation()
+							part.Placed.Frame.PointToWorldSpace(part.Box->Centre()),
+							part.Placed.Frame.Rotation()
 						),
-						box->Size() * 0.5f
+						part.Box->Size() * 0.5f
 					)
 				);
 				if (!wanted.Meets(gathered.Asked)) continue;
@@ -246,6 +240,53 @@ namespace engine::scene {
 					}))
 					gathered.Wanted.push_back(grown);
 			}
+		}
+
+		// Calls `each(part, masks, layer)` for every part painted with a mask.
+		void EachPainted(
+			const ecs::Store &store,
+			const core::Name &mask,
+			std::span<const ecs::Entity> holders,
+			const auto &each
+		) {
+			std::vector<ecs::Entity> parts;
+			for (const ecs::Entity holder : holders) {
+				const SurfaceMasks *masks = store.Get<SurfaceMasks>(holder);
+				const SurfaceMaskLayer *layer = masks != nullptr ? masks->Find(mask) : nullptr;
+				if (layer == nullptr) continue;
+				detail::SurfacesOf(store, holder, parts);
+				for (const ecs::Entity part : parts)
+					each(part, *masks, *layer);
+			}
+		}
+
+		Gathered Gather(const ecs::Store &store, const core::Name &mask, const ScatterRequest &request) {
+			Gathered gathered = Begin(request, world::WorldPointOf(store, core::Vector3{}));
+			std::vector<ecs::Entity> holders;
+			if (request.Surface != ecs::NULL_ENTITY) {
+				if (store.Alive(request.Surface)) holders.push_back(MaskHolderOf(store, request.Surface));
+			} else {
+				holders = PaintedSurfaces(store, mask);
+			}
+			EachPainted(
+				store,
+				mask,
+				holders,
+				[&](ecs::Entity part, const SurfaceMasks &masks, const SurfaceMaskLayer &layer) {
+					std::optional<detail::PlacedSurface> placed = detail::PlaceSurface(store, part);
+					if (!placed) return;
+					const std::optional<GridBox> extent = ExtentNear(gathered, request, *placed);
+					if (!extent) return;
+					Painted painted;
+					painted.Placed = std::move(*placed);
+					painted.Extent = *extent;
+					painted.Space = detail::SpaceOf(store, painted.Placed, masks);
+					painted.Layer = &layer;
+					painted.Box = detail::PaintedBox(layer, painted.Space, painted.Placed);
+					gathered.Parts.push_back(std::move(painted));
+				}
+			);
+			FindWanted(gathered, request);
 			return gathered;
 		}
 
@@ -526,6 +567,64 @@ namespace engine::scene {
 				stays[index] = states[index] == State::Kept;
 			return stays;
 		}
+
+		// What a call gives, once it knows what it looks at.
+		size_t Spread(
+			const Gathered &gathered,
+			const core::Name &mask,
+			const ScatterRequest &request,
+			std::vector<SurfacePoint> &out
+		) {
+			if (gathered.Wanted.empty()) return 0;
+			const auto refuse = [&]() -> size_t {
+				ENGINE_WARN(
+					"scattering over '{}' was asked for too much at once and gave nothing", mask.Text()
+				);
+				return 0;
+			};
+			if (CandidatesFor(gathered, request.Spacing) > MAXIMUM_SCATTER_CANDIDATES) return refuse();
+
+			std::vector<Candidate> candidates;
+			for (const Painted &part : gathered.Parts)
+				AddCandidates(gathered, part, request, candidates);
+			DropTwins(candidates);
+			const std::optional<std::vector<bool>> thinned = Thin(candidates, request.Spacing);
+			if (!thinned) return refuse();
+			const std::vector<bool> &stays = *thinned;
+
+			// Steepness as the height of the unit normal.
+			constexpr float RADIANS = std::numbers::pi_v<float> / 180.0f;
+			const float highest = std::cos(std::clamp(request.MinimumSlopeDegrees, 0.0f, 180.0f) * RADIANS);
+			const float lowest = std::cos(std::clamp(request.MaximumSlopeDegrees, 0.0f, 180.0f) * RADIANS);
+			// Where the depth steps in a key start, in steps. Level ground mostly lies a
+			// whole number or a simple fraction of a spacing up, and a step edge right
+			// there would let a rounding error rename every point on it.
+			constexpr double STEP_OFFSET = 0.381966;
+			// What a normal's rounding can put past a limit of 0, 90 or 180 degrees.
+			constexpr float SLACK = 1e-5f;
+			for (size_t index = 0; index < candidates.size(); index++) {
+				const Candidate &at = candidates[index];
+				if (!stays[index] || !(at.Weight > 0.0f) || !gathered.Asked.Holds(at.At)) continue;
+				if (at.Normal.Y > highest + SLACK || at.Normal.Y < lowest - SLACK) continue;
+				if (Share(Join(at.Cell, static_cast<uint64_t>(Stream::Keep))) * 255.0 >= at.Weight) continue;
+				// Two points of one column are at least a spacing apart, so the step they
+				// are on tells them apart.
+				const size_t axis = detail::MainAxis({at.Normal.X, at.Normal.Y, at.Normal.Z});
+				const auto step = static_cast<uint64_t>(
+					static_cast<int64_t>(std::floor(at.At[axis] / request.Spacing + STEP_OFFSET))
+				);
+				SurfacePoint point;
+				point.Position = at.Position;
+				point.Normal = at.Normal;
+				point.Weight = std::min(at.Weight / 255.0f, 1.0f);
+				point.Key = Join(Join(at.Cell, static_cast<uint64_t>(Stream::Key)), step);
+				point.Surface = at.Surface;
+				out.push_back(point);
+			}
+			std::ranges::sort(out, {}, &SurfacePoint::Key);
+			if (out.size() > request.MaximumPoints) out.resize(request.MaximumPoints);
+			return out.size();
+		}
 	}
 
 	bool ScatterTooLarge(const ecs::Store &store, const core::Name &mask, const ScatterRequest &request) {
@@ -542,53 +641,172 @@ namespace engine::scene {
 		ENGINE_PROFILE("scatter mask");
 		out.clear();
 		if (!mask.IsValid() || !Acceptable(request) || request.MaximumPoints == 0) return 0;
-		const Gathered gathered = Gather(store, mask, request);
-		if (gathered.Wanted.empty()) return 0;
-		const auto refuse = [&]() -> size_t {
-			ENGINE_WARN("scattering over '{}' was asked for too much at once and gave nothing", mask.Text());
-			return 0;
+		return Spread(Gather(store, mask, request), mask, request, out);
+	}
+
+	// One painted part, kept with everything it was made from. Two grounds share it
+	// while that stays the same.
+	class ScatterGround {
+	  public:
+		// What a part looked like. The paint and the shape go by their revisions.
+		struct Look {
+			core::Vector3 Position;
+			std::array<float, 4> Turn{};
+			core::Vector3 HalfExtent;
+			core::Name Mesh;
+			// The bake of a named mesh, or the revision of a script's own.
+			uint64_t Edition = 0;
+			std::array<core::Vector3, 2> Fit;
+			uint64_t Paint = 0;
+			float Cell = 0.0f;
+			core::Vector3 PaintedSize;
+
+			bool operator==(const Look &) const = default;
 		};
-		if (CandidatesFor(gathered, request.Spacing) > MAXIMUM_SCATTER_CANDIDATES) return refuse();
+		struct Part {
+			Look Of;
+			// What `Kept.Layer` points at.
+			// arch-waiver ecs-copy: workers read the paint while the world goes on.
+			std::shared_ptr<const SurfaceMaskLayer> Layer;
+			// Without a layer when there is nothing to scatter on.
+			Painted Kept;
+		};
 
-		std::vector<Candidate> candidates;
-		for (const Painted &part : gathered.Parts)
-			AddCandidates(gathered, part, request, candidates);
-		DropTwins(candidates);
-		const std::optional<std::vector<bool>> thinned = Thin(candidates, request.Spacing);
-		if (!thinned) return refuse();
-		const std::vector<bool> &stays = *thinned;
+		core::Name Mask;
+		world::WorldPoint Zero;
+		// By entity id.
+		std::vector<std::shared_ptr<const Part>> Parts;
 
-		// Steepness as the height of the unit normal.
-		constexpr float RADIANS = std::numbers::pi_v<float> / 180.0f;
-		const float highest = std::cos(std::clamp(request.MinimumSlopeDegrees, 0.0f, 180.0f) * RADIANS);
-		const float lowest = std::cos(std::clamp(request.MaximumSlopeDegrees, 0.0f, 180.0f) * RADIANS);
-		// Where the depth steps in a key start, in steps. Level ground mostly lies a
-		// whole number or a simple fraction of a spacing up, and a step edge right
-		// there would let a rounding error rename every point on it.
-		constexpr double STEP_OFFSET = 0.381966;
-		// What a normal's rounding can put past a limit of 0, 90 or 180 degrees.
-		constexpr float SLACK = 1e-5f;
-		for (size_t index = 0; index < candidates.size(); index++) {
-			const Candidate &at = candidates[index];
-			if (!stays[index] || !(at.Weight > 0.0f) || !gathered.Asked.Holds(at.At)) continue;
-			if (at.Normal.Y > highest + SLACK || at.Normal.Y < lowest - SLACK) continue;
-			if (Share(Join(at.Cell, static_cast<uint64_t>(Stream::Keep))) * 255.0 >= at.Weight) continue;
-			// Two points of one column are at least a spacing apart, so the step they
-			// are on tells them apart.
-			const size_t axis = detail::MainAxis({at.Normal.X, at.Normal.Y, at.Normal.Z});
-			const auto step = static_cast<uint64_t>(
-				static_cast<int64_t>(std::floor(at.At[axis] / request.Spacing + STEP_OFFSET))
-			);
-			SurfacePoint point;
-			point.Position = at.Position;
-			point.Normal = at.Normal;
-			point.Weight = std::min(at.Weight / 255.0f, 1.0f);
-			point.Key = Join(Join(at.Cell, static_cast<uint64_t>(Stream::Key)), step);
-			point.Surface = at.Surface;
-			out.push_back(point);
+		static Look LookOf(
+			const ecs::Store &store,
+			ecs::Entity surface,
+			const SurfaceMasks &masks,
+			const SurfaceMaskLayer &layer
+		) {
+			Look look;
+			if (const auto *transform = store.Get<Transform>(surface)) {
+				const core::CFrame &frame = transform->Frame;
+				look.Position = frame.Position;
+				look.Turn = {frame.QuaternionX, frame.QuaternionY, frame.QuaternionZ, frame.QuaternionW};
+			}
+			if (const auto *bounds = store.Get<Bounds>(surface)) look.HalfExtent = bounds->HalfExtent;
+			if (const auto *visual = store.Get<Visual>(surface)) look.Mesh = visual->Mesh;
+			uint64_t instance = 0;
+			const EditableMesh *own = nullptr;
+			if (look.Mesh.IsValid() && EditableMeshInstanceOf(look.Mesh, instance) &&
+				store.Alive(ecs::Entity{instance}))
+				own = store.Get<EditableMesh>(ecs::Entity{instance});
+			if (own != nullptr) {
+				look.Edition = own->Revision;
+				if (const auto *fit = store.Get<EditableMeshFit>(ecs::Entity{instance}))
+					look.Fit = {fit->Minimum, fit->Maximum};
+			} else if (const CollisionShapes *shapes = CollisionShapesOf(store);
+					   shapes != nullptr && look.Mesh.IsValid()) {
+				const auto row =
+					std::ranges::find(shapes->Meshes, look.Mesh, &CollisionShapes::MeshRow::Name);
+				if (row != shapes->Meshes.end()) look.Edition = row->Edition;
+			}
+			look.Paint = layer.Revision;
+			look.Cell = masks.CellSize;
+			look.PaintedSize = masks.PaintedSize;
+			return look;
 		}
-		std::ranges::sort(out, {}, &SurfacePoint::Key);
-		if (out.size() > request.MaximumPoints) out.resize(request.MaximumPoints);
-		return out.size();
+	};
+
+	std::shared_ptr<const ScatterGround> HoldScatterGround(
+		const ecs::Store &store, const core::Name &mask, const std::shared_ptr<const ScatterGround> &before
+	) {
+		ENGINE_PROFILE("hold scatter ground");
+		auto ground = std::make_shared<ScatterGround>();
+		ground->Mask = mask;
+		ground->Zero = world::WorldPointOf(store, core::Vector3{});
+		// Terrain's paint lies by the place in the world, so a moved zero moves all of it.
+		const bool follows = before != nullptr && before->Mask == mask && before->Zero.X == ground->Zero.X &&
+							 before->Zero.Y == ground->Zero.Y && before->Zero.Z == ground->Zero.Z;
+		// Parts of one shape, and chunks of one terrain, share one copy.
+		std::map<std::pair<uint32_t, uint64_t>, std::shared_ptr<const collision::TriangleMesh>> shapes;
+		std::map<const SurfaceMaskLayer *, std::shared_ptr<const SurfaceMaskLayer>> layers;
+		if (follows)
+			for (const auto &part : before->Parts)
+				if (part->Kept.Placed.Built != nullptr)
+					shapes.emplace(std::pair{part->Of.Mesh.Id(), part->Of.Edition}, part->Kept.Placed.Built);
+		bool same = follows;
+		size_t at = 0;
+		EachPainted(
+			store,
+			mask,
+			PaintedSurfaces(store, mask),
+			[&](ecs::Entity surface, const SurfaceMasks &masks, const SurfaceMaskLayer &layer) {
+				const ScatterGround::Look look = ScatterGround::LookOf(store, surface, masks, layer);
+				if (follows) {
+					// Both walks go by holder and then by surface, so a part that stayed is
+					// at or after the last one found.
+					for (size_t seen = at; seen < before->Parts.size(); seen++) {
+						const auto &known = before->Parts[seen];
+						if (known->Kept.Placed.Surface != surface) continue;
+						same = same && seen == ground->Parts.size() && known->Of == look;
+						at = seen + 1;
+						if (known->Of == look) {
+							ground->Parts.push_back(known);
+							return;
+						}
+						break;
+					}
+				}
+				same = false;
+				auto part = std::make_shared<ScatterGround::Part>();
+				part->Of = look;
+				Painted &kept = part->Kept;
+				std::optional<detail::PlacedSurface> placed = detail::PlaceSurface(store, surface);
+				if (!placed) {
+					kept.Placed.Surface = surface;
+					ground->Parts.push_back(std::move(part));
+					return;
+				}
+				kept.Placed = std::move(*placed);
+				auto &shape = shapes[{look.Mesh.Id(), look.Edition}];
+				if (shape == nullptr) {
+					kept.Placed.IndexTriangles();
+					shape = kept.Placed.Built;
+					if (shape == nullptr)
+						shape = std::make_shared<const collision::TriangleMesh>(*kept.Placed.Shape);
+				}
+				kept.Placed.Mesh = nullptr;
+				kept.Placed.Built = shape;
+				kept.Placed.Shape = shape.get();
+				auto &paint = layers[&layer];
+				if (paint == nullptr) paint = std::make_shared<const SurfaceMaskLayer>(layer);
+				part->Layer = paint;
+				kept.Layer = paint.get();
+				kept.Space = detail::SpaceOf(store, kept.Placed, masks);
+				kept.Box = detail::PaintedBox(*kept.Layer, kept.Space, kept.Placed);
+				ground->Parts.push_back(std::move(part));
+			}
+		);
+		if (same && ground->Parts.size() == before->Parts.size()) return before;
+		return ground;
+	}
+
+	size_t
+	ScatterMask(const ScatterGround &ground, const ScatterRequest &request, std::vector<SurfacePoint> &out) {
+		ENGINE_PROFILE("scatter mask");
+		out.clear();
+		if (!ground.Mask.IsValid() || !Acceptable(request) || request.MaximumPoints == 0) return 0;
+		Gathered gathered = Begin(request, ground.Zero);
+		// A chunk asks for the whole terrain, whose paint it wears.
+		ecs::Entity holder = request.Surface;
+		for (const auto &part : ground.Parts)
+			if (part->Kept.Placed.Surface == request.Surface) holder = part->Kept.Placed.Holder;
+		for (const auto &part : ground.Parts) {
+			const Painted &kept = part->Kept;
+			if (kept.Layer == nullptr) continue;
+			if (holder != ecs::NULL_ENTITY && kept.Placed.Holder != holder) continue;
+			const std::optional<GridBox> extent = ExtentNear(gathered, request, kept.Placed);
+			if (!extent) continue;
+			gathered.Parts.push_back(kept);
+			gathered.Parts.back().Extent = *extent;
+		}
+		FindWanted(gathered, request);
+		return Spread(gathered, ground.Mask, request, out);
 	}
 }

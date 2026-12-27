@@ -3,6 +3,7 @@
 
 #include "../src/Publisher.hpp"
 
+#include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -607,6 +608,41 @@ TEST_CASE("plants follow the paint", "[vegetation][streaming][paint]") {
 }
 
 // Where a script puts the ground decides where plants stand, without `Refresh`.
+// Looking for places on paint is most of what growing a painted wood costs, and it
+// stopped the tick for every chunk while the owner's thread did it.
+TEST_CASE("paint is read on workers and not by the tick", "[vegetation][streaming][paint]") {
+	VegetationLayer layer = Garden::Small();
+	layer.Mask = RED;
+	Garden garden("vegetation_streaming.paint_on_workers", layer);
+	const Entity floor = garden.Block({40.0f, 2.0f, 40.0f}, {0.0f, -1.0f, 0.0f});
+	REQUIRE(FillSurface(garden.World, floor, RED, 1.0f, UP).Surfaces == 1);
+	using engine::core::FrameGraph;
+	const bool recorded = FrameGraph::IsEnabled();
+	FrameGraph::SetEnabled(true);
+	size_t held = 0, onTick = 0;
+	for (int tick = 0; tick < 400; ++tick) {
+		FrameGraph::BeginFrame();
+		garden.Tick();
+		FrameGraph::EndFrame();
+		const auto spans = FrameGraph::Spans();
+		for (const auto &span : spans) {
+			held += span.Name == "hold scatter ground" ? 1 : 0;
+			// A tick that waits for trunks lends a hand, and that is a worker's span.
+			onTick +=
+				span.Name == "scatter mask" && !span.Reported && spans[span.Parent].Name == "vegetation.work"
+					? 1
+					: 0;
+		}
+		if (tick > 12 && StatsOf(garden.World, garden.Layer).Waiting == 0) break;
+		std::this_thread::sleep_for(std::chrono::microseconds(500));
+	}
+	FrameGraph::SetEnabled(recorded);
+	CHECK(StatsOf(garden.World, garden.Layer).Waiting == 0);
+	CHECK(garden.Trees().size() > 3);
+	CHECK(held > 0);
+	CHECK(onTick == 0);
+}
+
 TEST_CASE("plants follow painted ground that a script moves", "[vegetation][streaming][paint][motion]") {
 	for (const VegetationRole role : {VegetationRole::Presented, VegetationRole::Colliders}) {
 		INFO("role " << static_cast<int>(role));
@@ -1054,6 +1090,56 @@ TEST_CASE("reeds stand in a river and everything else beside it", "[vegetation][
 	INFO(looked << " falls, " << calm << " reeds in calm water by them");
 	CHECK(falling == 0);
 	CHECK(calm > 0);
+}
+
+// Studio draws the server it plays in a panel with a camera of its own, which is no part of the
+// world. Trunks round that camera would let the picture decide what a body bumps into.
+TEST_CASE(
+	"plants are drawn round who watches a server and trunks stand round who is in it",
+	"[vegetation][streaming]"
+) {
+	Garden garden("vegetation_streaming.watched");
+	Store &store = garden.World;
+	garden.Hills();
+	garden.Settle(VegetationRole::Colliders);
+	const auto alone = garden.Rows("VegetationTrunk");
+	REQUIRE(alone.size() > 3);
+
+	// Nobody watches.
+	SetVegetationOnlookers(store, {});
+	garden.Settle();
+	CHECK(garden.Plants(true).empty());
+	CHECK(StatsOf(store, garden.Layer).Fields == 0);
+
+	const Vector3 eye{150.0f, 2.0f, -90.0f};
+	SetVegetationOnlookers(store, {{eye}});
+	garden.Settle();
+	size_t trees = 0;
+	for (const auto &tree : garden.Plants(true)) {
+		const Vector3 away = tree.At - eye;
+		if (std::hypot(away.X, away.Z) < 60.0f) ++trees;
+	}
+	CHECK(trees > 3);
+	CHECK_FALSE(garden.Plants(false).empty());
+	for (const auto &blade : garden.Plants(false))
+		CHECK(std::hypot(blade.At.X - eye.X, blade.At.Z - eye.Z) < 60.0f);
+	const auto watched = garden.Rows("VegetationTrunk");
+	CHECK(
+		std::ranges::equal(
+			watched,
+			alone,
+			{},
+			[](const auto &row) { return row.first; },
+			[](const auto &row) { return row.first; }
+		)
+	);
+
+	// The panel is closed.
+	SetVegetationOnlookers(store, {});
+	garden.Settle();
+	CHECK(garden.Plants(true).empty());
+	CHECK(garden.Plants(false).empty());
+	CHECK(garden.Rows("VegetationTrunk").size() == alone.size());
 }
 
 TEST_CASE("what a foliage field cannot hold is left out and counted", "[vegetation][streaming][limits]") {

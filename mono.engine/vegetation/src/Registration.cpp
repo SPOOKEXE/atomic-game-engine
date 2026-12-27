@@ -202,6 +202,10 @@ namespace engine::vegetation {
 			 "Marks an instance vegetation streaming made, and which layer it belongs to. Local derived "
 			 "state.",
 			 true},
+			{"vegetation.VegetationOnlookers",
+			 "Per-world singleton an editor sets on a server it plays: the eyes outside the world that "
+			 "plants are drawn for. Local derived state.",
+			 true},
 			{"vegetation.VegetationState",
 			 "Per-world singleton holding grown plants, streamed chunks and work in flight. Local derived "
 			 "state.",
@@ -430,6 +434,7 @@ namespace engine::vegetation {
 				"vegetation.VegetationSpecies", WriteSpeciesRows, ReadSpeciesRows, SPECIES_BYTES
 			);
 			RegisterDerived<VegetationRow>("vegetation.VegetationRow");
+			RegisterDerived<VegetationOnlookers>("vegetation.VegetationOnlookers");
 			RegisterDerived<VegetationState>("vegetation.VegetationState");
 			RegisterDerived<VegetationLog>("vegetation.VegetationLog");
 			Components::Document(COMPONENT_DOCS);

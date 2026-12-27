@@ -8,8 +8,10 @@ The editor. `client` tier, with a named escape to `Mono::server`.
   snapshot. Stop throws a world away and restores it, and the editor must still look at the same thing.
 - A panel never caches what the store owns. Read it every frame. A cached name is wrong for a frame after a rename, and
   the Bus panel's `Inbox` is replaced whole at every barrier.
-- The one published exception is `studio.Selected`, so plugins can read the selection. `PublishSelection` writes only on
+- One exception is `studio.Selected`, so plugins can read the selection. `PublishSelection` writes only on
   a change: a tag written every frame moves `Store::ChangeVersion` and rebuilds the static broadphase every tick.
+- A server in Play is told where its panels look from (`VegetationOnlookers`), or its plants would stand round the
+  players alone. It is local, and nothing the simulation decides may read it.
 
 ## Panels draw inside `Universe::Enter` and act outside it
 

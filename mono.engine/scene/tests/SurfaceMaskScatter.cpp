@@ -7,6 +7,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
+#include <engine/scene/Services.hpp>
 #include <engine/scene/SurfaceMasks.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/content/Terrain.hpp>
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.scene.surface-mask-scatter")
@@ -171,6 +173,72 @@ TEST_CASE("boxes side by side give what one around them gives", "[scene][surface
 		REQUIRE(found != gathered.end());
 		CHECK(found->second == point.Position);
 	}
+}
+
+TEST_CASE("ground held for a worker gives what the world gave then", "[scene][surface-masks]") {
+	Store store("surface_mask_scatter.held");
+	const Entity terrain = Ground(store);
+	const Entity block = Block(
+		store, {15.0f, 9.0f, 15.0f}, CFrame(Vector3{8.0f, 14.0f, 3.0f}) * CFrame::Angles(0.5f, 0.3f, 0.2f)
+	);
+	(void)FillSurface(store, block, GRASS);
+	const Entity bare = Block(store, {4.0f, 1.0f, 4.0f}, CFrame(Vector3{0.0f, 40.0f, 0.0f}));
+	for (const Entity part : {block, bare})
+		store.SetParent(part, WorkspaceOf(store));
+	const auto same = [](const std::vector<SurfacePoint> &one, const std::vector<SurfacePoint> &other) {
+		return std::ranges::equal(one, other, [](const SurfacePoint &a, const SurfacePoint &b) {
+			return a.Key == b.Key && a.Position == b.Position && a.Normal == b.Normal &&
+				   a.Weight == b.Weight && a.Surface == b.Surface;
+		});
+	};
+	std::vector<ScatterRequest> requests(4, Asking(0.8f));
+	requests[1].Bounds = {Vector3{-3.0f, -100.0f, -9.0f}, Vector3{20.0f, 100.0f, 11.0f}};
+	requests[2].Surface = block;
+	requests[3].Surface = terrain;
+	const auto held = HoldScatterGround(store, GRASS);
+	std::vector<std::vector<SurfacePoint>> before;
+	for (const ScatterRequest &request : requests) {
+		std::vector<SurfacePoint> points;
+		ScatterMask(*held, request, points);
+		before.push_back(Scatter(store, request));
+		REQUIRE(before.back().size() > 50);
+		CHECK(same(points, before.back()));
+	}
+	// Nothing painted changed, so nothing is copied.
+	CHECK(HoldScatterGround(store, GRASS, held) == held);
+	Transform away = *store.Get<Transform>(bare);
+	away.Frame.Position.X += 1.0f;
+	store.Set(bare, away);
+	CHECK(HoldScatterGround(store, GRASS, held) == held);
+
+	// A worker reads the ground it was given, whatever happens to the world since.
+	Transform moved = *store.Get<Transform>(block);
+	moved.Frame.Position.X += 3.0f;
+	store.Set(block, moved);
+	const auto after = HoldScatterGround(store, GRASS, held);
+	CHECK(after != held);
+	std::vector<SurfacePoint> then, now;
+	std::thread([&] {
+		ScatterMask(*held, requests[0], then);
+		ScatterMask(*after, requests[0], now);
+	}).join();
+	CHECK(same(then, before[0]));
+	CHECK(same(now, Scatter(store, requests[0])));
+	CHECK_FALSE(same(now, then));
+
+	(void)FillSurface(store, bare, GRASS);
+	const auto more = HoldScatterGround(store, GRASS, after);
+	store.DestroyInstance(block);
+	const auto fewer = HoldScatterGround(store, GRASS, more);
+	store.DestroyInstance(terrain);
+	std::vector<SurfacePoint> points;
+	ScatterMask(*more, requests[2], points);
+	CHECK(points.size() > 50);
+	ScatterMask(*fewer, requests[2], points);
+	CHECK(points.empty());
+	ScatterMask(*HoldScatterGround(store, GRASS, fewer), requests[0], points);
+	CHECK(same(points, Scatter(store, requests[0])));
+	CHECK_FALSE(points.empty());
 }
 
 TEST_CASE("parts that touch share one grid and any order makes the same", "[scene][surface-masks]") {

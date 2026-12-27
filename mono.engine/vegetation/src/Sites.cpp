@@ -265,8 +265,7 @@ namespace engine::vegetation {
 		}
 
 		void SpreadPainted(
-			const ecs::Store &store,
-			const core::Name &mask,
+			const scene::ScatterGround &painted,
 			const PlacementArea &area,
 			float spacing,
 			uint64_t seed,
@@ -282,7 +281,7 @@ namespace engine::vegetation {
 			request.MaximumSlopeDegrees = STEEPEST;
 			request.MaximumPoints = MAXIMUM_SITES;
 			std::vector<scene::SurfacePoint> points;
-			scene::ScatterMask(store, mask, request, points);
+			scene::ScatterMask(painted, request, points);
 			out.reserve(points.size());
 			for (const scene::SurfacePoint &point : points) {
 				if (std::ranges::find(moving, point.Surface) != moving.end()) continue;
@@ -311,8 +310,7 @@ namespace engine::vegetation {
 	}
 
 	GatheredSites GatherPainted(
-		const ecs::Store &store,
-		const core::Name &mask,
+		const scene::ScatterGround &painted,
 		const PlacementArea &area,
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,
@@ -322,7 +320,7 @@ namespace engine::vegetation {
 		ENGINE_PROFILE("vegetation.sites-painted");
 		return EachStratum(
 			area, demands, seed, ground, [&](const auto &reach, float spacing, uint64_t own, auto &out) {
-				SpreadPainted(store, mask, reach, spacing, own, moving, out);
+				SpreadPainted(painted, reach, spacing, own, moving, out);
 			}
 		);
 	}

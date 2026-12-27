@@ -1,6 +1,7 @@
 #include "LayerStream.hpp"
 
 #include "Seeds.hpp"
+#include "StreamState.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
+#include <tuple>
 #include <utility>
 
 namespace engine::vegetation {
@@ -84,11 +86,14 @@ namespace engine::vegetation {
 		const GatheredSites &sites,
 		bool cover,
 		bool draws,
-		const std::atomic<bool> &cancelled
+		const std::atomic<bool> &cancelled,
+		std::optional<uint64_t> known
 	) {
 		const auto start = std::chrono::steady_clock::now();
 		PlacedPlants out;
 		out.Sites = HashSites(sites, cover);
+		out.Same = known == out.Sites;
+		if (out.Same) return out;
 		std::vector<PlantInstance> plants;
 		PlacePlants(
 			from.Species, from.Settings, {sites[0], sites[1], sites[2]}, area, plants, cover, &cancelled
@@ -115,6 +120,7 @@ namespace engine::vegetation {
 		FieldPool &pool,
 		VegetationRole role,
 		const VegetationBudget &budget,
+		std::span<const Vector3> bodies,
 		std::span<const Vector3> viewers,
 		bool moved,
 		uint64_t species
@@ -124,7 +130,7 @@ namespace engine::vegetation {
 		WatchDigging(store);
 		WatchClearings(store);
 		// Before publishing, which waits for the chunks this finds solid.
-		if (moved || Unsurveyed) Survey(store, role, viewers);
+		if (moved || Unsurveyed) Survey(store, role, bodies, viewers);
 		Publish(store, pool);
 		if (Dirty || Pending) {
 			Dirty = false;
@@ -422,18 +428,34 @@ namespace engine::vegetation {
 	}
 
 	// Works out which chunks there should be and how far each is.
-	void LayerStream::Survey(ecs::Store &store, VegetationRole role, std::span<const Vector3> viewers) {
+	void LayerStream::Survey(
+		ecs::Store &store,
+		VegetationRole role,
+		std::span<const Vector3> bodies,
+		std::span<const Vector3> viewers
+	) {
 		ENGINE_PROFILE("vegetation.survey");
 		Unsurveyed = false;
 		Dirty = true;
 		const world::WorldPoint &zero = Now->Settings.Zero;
 		const float reach = Reach(role);
-		std::map<ChunkKey, float> near;
+		// A player's own machine grows nothing past its view. In a world watched from outside
+		// the trunks are a server's, however little of the wood is drawn.
+		const bool apart = bodies.data() != viewers.data();
+		const float trunks = apart ? TRUNK_DISTANCE : std::min(reach, TRUNK_DISTANCE);
+		// To the nearest viewer and to the nearest body.
+		struct Near {
+			float Across = 1e9f, Body = 1e9f;
+			// Trunks first, whoever looks from closer by.
+			std::pair<bool, float> Rank() const {
+				return {Body > TRUNK_DISTANCE + KEEP, std::min(Across, Body)};
+			}
+		};
+		std::map<ChunkKey, Near> near;
 		const bool grows = Settings.Density > 0.0f && !Now->Species.empty();
-		for (const Vector3 &viewer : viewers) {
-			if (!grows) break;
+		const auto look = [&](const Vector3 &viewer, float reach, float Near::*to) {
 			const world::WorldPoint place = PlaceOf(zero, viewer);
-			if (!std::isfinite(place.X) || !std::isfinite(place.Z)) continue;
+			if (!std::isfinite(place.X) || !std::isfinite(place.Z)) return;
 			const auto chunkAt = [](double at) {
 				return static_cast<int64_t>(std::floor(at / CHUNK_EXTENT));
 			};
@@ -443,16 +465,22 @@ namespace engine::vegetation {
 					const float distance =
 						DistanceTo(viewer, CornerOf(key, CHUNK_EXTENT, zero), CHUNK_EXTENT, viewer.Y);
 					if (distance > reach) continue;
-					const auto [at, fresh] = near.emplace(key, distance);
-					if (!fresh) at->second = std::min(at->second, distance);
+					float &at = near[key].*to;
+					at = std::min(at, distance);
 				}
+		};
+		if (grows) {
+			for (const Vector3 &viewer : viewers)
+				look(viewer, reach, &Near::Across);
+			for (const Vector3 &body : bodies)
+				look(body, trunks, &Near::Body);
 		}
 		const bool full = near.size() >= MAXIMUM_LAYER_CHUNKS;
 		if (near.size() > MAXIMUM_LAYER_CHUNKS) {
-			std::vector<std::pair<float, ChunkKey>> order;
+			std::vector<std::pair<std::pair<bool, float>, ChunkKey>> order;
 			order.reserve(near.size());
-			for (const auto &[key, distance] : near)
-				order.emplace_back(distance, key);
+			for (const auto &[key, place] : near)
+				order.emplace_back(place.Rank(), key);
 			std::ranges::sort(order);
 			for (size_t index = MAXIMUM_LAYER_CHUNKS; index < order.size(); ++index)
 				near.erase(order[index].second);
@@ -461,13 +489,17 @@ namespace engine::vegetation {
 		for (auto chunk = Chunks.begin(); chunk != Chunks.end();) {
 			float across = 1e9f;
 			float distance = 1e9f;
+			float body = 1e9f;
+			const core::Vector2 corner = CornerOf(chunk->first, CHUNK_EXTENT, zero);
 			for (const Vector3 &viewer : viewers) {
-				const core::Vector2 corner = CornerOf(chunk->first, CHUNK_EXTENT, zero);
 				across = std::min(across, DistanceTo(viewer, corner, CHUNK_EXTENT, viewer.Y));
 				const float height = chunk->second.HasHeight ? chunk->second.Height : viewer.Y;
 				distance = std::min(distance, DistanceTo(viewer, corner, CHUNK_EXTENT, height));
 			}
-			const bool keep = near.contains(chunk->first) || (grows && !full && across <= reach + KEEP);
+			for (const Vector3 &viewer : bodies)
+				body = std::min(body, DistanceTo(viewer, corner, CHUNK_EXTENT, viewer.Y));
+			const bool keep = near.contains(chunk->first) ||
+							  (grows && !full && (across <= reach + KEEP || body <= trunks + KEEP));
 			near.erase(chunk->first);
 			if (!keep) {
 				Fell(chunk->first, chunk->second.Woody);
@@ -478,15 +510,20 @@ namespace engine::vegetation {
 			}
 			chunk->second.Across = across;
 			chunk->second.Distance = distance;
+			chunk->second.Body = body;
 			Order.emplace_back(across, chunk->first);
 			++chunk;
 		}
-		for (const auto &[key, distance] : near) {
+		for (const auto &[key, place] : near) {
 			Chunk &chunk = Chunks[key];
-			chunk.Across = chunk.Distance = distance;
-			Order.emplace_back(distance, key);
+			chunk.Across = chunk.Distance = place.Across;
+			chunk.Body = place.Body;
+			Order.emplace_back(place.Across, key);
 		}
-		std::ranges::sort(Order);
+		std::ranges::sort(Order, [&](const auto &a, const auto &b) {
+			const Near one{a.first, Chunks.at(a.second).Body}, other{b.first, Chunks.at(b.second).Body};
+			return std::tuple(one.Rank(), a.second) < std::tuple(other.Rank(), b.second);
+		});
 		Seen.assign(viewers.begin(), viewers.end());
 		SurveyRing(role, viewers);
 	}
@@ -497,7 +534,7 @@ namespace engine::vegetation {
 	}
 
 	bool LayerStream::SolidWanted(const Chunk &chunk) const {
-		return Settings.Collide && chunk.Across <= TRUNK_DISTANCE + (chunk.Solid ? KEEP : 0.0f);
+		return Settings.Collide && chunk.Body <= TRUNK_DISTANCE + (chunk.Solid ? KEEP : 0.0f);
 	}
 
 	bool LayerStream::AnySolid(const Batch &batch) const {
@@ -524,6 +561,7 @@ namespace engine::vegetation {
 		size_t individuals = budget.Individuals > Growing.size() ? budget.Individuals - Growing.size() : 0;
 		// Cover is thousands of plants a chunk to copy, and woods are tens.
 		size_t plants = budget.Plants;
+		std::shared_ptr<const PaintHeld> paint;
 		Waiting = 0;
 		for (const auto &[across, key] : Order) {
 			Chunk &chunk = Chunks.at(key);
@@ -537,15 +575,22 @@ namespace engine::vegetation {
 			const bool startCover = coverStale && covers > 0;
 			chunks -= startWoody ? 1 : 0;
 			covers -= startCover ? 1 : 0;
-			if (startWoody || startCover)
+			if (startWoody || startCover) {
+				if (paint == nullptr)
+					paint = std::make_shared<const PaintHeld>(
+						Now->Ground.has_value()
+							? PaintHeld{}
+							: PaintHeld{PaintedGround(store, Settings.Mask), Paint.FindMoving(store)}
+					);
 				StartPlacing(
-					store,
 					key,
 					chunk,
 					role,
+					paint,
 					startWoody ? timed.get() : nullptr,
 					startCover ? loose.get() : nullptr
 				);
+			}
 			// Ground cover a viewer has left behind.
 			if (!covered && !chunk.Cover.Working && chunk.Cover.From != nullptr) {
 				Fell(key, chunk.Cover);
@@ -583,25 +628,24 @@ namespace engine::vegetation {
 	// Starts placing a chunk's woody plants, its cover or both, each into its own
 	// batch. Null leaves that part alone.
 	void LayerStream::StartPlacing(
-		ecs::Store &store, ChunkKey key, Chunk &chunk, VegetationRole role, Batch *woody, Batch *cover
+		ChunkKey key,
+		Chunk &chunk,
+		VegetationRole role,
+		const std::shared_ptr<const PaintHeld> &paint,
+		Batch *woody,
+		Batch *cover
 	) {
 		const PlacementArea area = AreaOf(key, CHUNK_EXTENT, Now->Settings.Zero);
 		const Vector3 frame = RegionFrame(RegionOf(key), Now->Settings.Zero);
 		const bool draws = role == VegetationRole::Presented;
 		const std::shared_ptr<const Generation> from = Now;
-		// Paint is the world's, so it is read here; generated ground is arithmetic.
 		const auto start = [&](Planting &planting, Batch &batch, bool covers) {
 			const auto &demands = covers ? from->Demands : from->WoodyDemands;
-			std::shared_ptr<const GatheredSites> painted;
-			if (!from->Ground.has_value())
-				painted = std::make_shared<const GatheredSites>(GatherPainted(
-					store, Settings.Mask, area, demands, from->Settings.Seed, covers, Paint.FindMoving(store)
-				));
-			const bool placed = planting.From == Now && planting.Placed;
-			planting.Recheck = false;
 			// A stroke marks more than it touches: the same sites under the same
 			// rules grow the same plants.
-			if (painted != nullptr && placed && HashSites(*painted, covers) == planting.Sites) return;
+			std::optional<uint64_t> known;
+			if (planting.From == Now && planting.Placed) known = planting.Sites;
+			planting.Recheck = false;
 			std::optional<GeneratedGround> ground = from->Ground;
 			if (ground && ground->Smooth) ground->Smooth->Volume = Dug;
 			planting.Working = true;
@@ -612,20 +656,13 @@ namespace engine::vegetation {
 				 covers,
 				 batch.Scope.Start(
 					 "vegetation.place",
-					 [from, area, frame, painted, ground, covers, draws, &demands, &cancelled] {
-						 if (painted != nullptr)
-							 return PlaceArea(*from, area, frame, *painted, covers, draws, cancelled);
-						 return PlaceArea(
-							 *from,
-							 area,
-							 frame,
-							 GatherGenerated(
-								 *ground, from->Settings.Zero, area, demands, from->Settings.Seed, covers
-							 ),
-							 covers,
-							 draws,
-							 cancelled
-						 );
+					 [from, area, frame, paint, ground, covers, draws, known, &demands, &cancelled] {
+						 const uint64_t seed = from->Settings.Seed;
+						 const GatheredSites sites =
+							 paint->Ground != nullptr
+								 ? GatherPainted(*paint->Ground, area, demands, seed, covers, paint->Moving)
+								 : GatherGenerated(*ground, from->Settings.Zero, area, demands, seed, covers);
+						 return PlaceArea(*from, area, frame, sites, covers, draws, cancelled, known);
 					 }
 				 )}
 			);
@@ -885,6 +922,7 @@ namespace engine::vegetation {
 		planting.Working = false;
 		if (job.Result.Failed()) return;
 		PlacedPlants placed = job.Result.Take();
+		if (placed.Same) return;
 		Placing.Add(placed.Milliseconds);
 		planting.From = job.From;
 		planting.Sites = placed.Sites;

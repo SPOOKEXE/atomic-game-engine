@@ -2038,6 +2038,21 @@ namespace studio {
 						engine::deform::WithholdPresentation(store, withheld);
 					});
 				}
+			// A panel on the server looks through the editor's own camera, which its world
+			// knows nothing of. Plants stand round that camera, and none are grown for a
+			// server no panel shows.
+			for (const WorldRun &run : Runs) {
+				if (Universe->IsRemote(run.World)) continue;
+				engine::vegetation::VegetationOnlookers onlookers;
+				for (size_t panel = 0; panel <= Extras.size(); ++panel)
+					if (ViewportOpen(panel) && ViewportWorld(panel) == run.World)
+						onlookers.Eyes.push_back(
+							(panel == 0 ? CameraFrame : Extras[panel - 1].Frame).Position
+						);
+				Universe->Enter(run.World, [&](Store &store) {
+					engine::vegetation::SetVegetationOnlookers(store, std::move(onlookers));
+				});
+			}
 			ActivePlayLinks.clear();
 			for (WorldRun &run : Runs) {
 				if (effectivelyPaused(run)) {

@@ -43,8 +43,12 @@ guide for someone using it.
   the work began, `PUBLISH_TICKS` later. Ground cover and meshes are only looked at
   and come when a worker finishes them. Keep the two queues apart, or a slow blade of
   grass delays a trunk on one host and not on another.
-- Workers get copies: sites, recipes, clearings. Only the owner's thread touches the
-  store, and it publishes at most a `VegetationBudget` a tick.
+- Workers get copies: painted ground, recipes, clearings. They look for the sites too,
+  in the `ScatterGround` one tick's work shares. Only the owner's thread touches the
+  store, and it starts at most a `VegetationBudget` a tick.
+- A world with `VegetationOnlookers` draws plants round those eyes and stands trunks
+  round its viewers. Who watches must never move a trunk, so rank, reach and budget
+  put the chunks near a body first.
 - What streaming makes is of a runtime-local class and carries `VegetationRow`. A
   trunk also carries `scene.HostDerived`, which is what lets an authority collide
   with it.

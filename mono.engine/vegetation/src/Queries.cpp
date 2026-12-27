@@ -37,7 +37,12 @@ namespace engine::vegetation {
 			const GatheredSites sites =
 				layer.Mask.IsValid()
 					? GatherPainted(
-						  store, layer.Mask, area, demands, settings.Seed, ground, MovingGround(store, entity)
+						  *PaintedGround(store, layer.Mask),
+						  area,
+						  demands,
+						  settings.Seed,
+						  ground,
+						  MovingGround(store, entity)
 					  )
 					: GatherGenerated(GroundOf(store), settings.Zero, area, demands, settings.Seed, ground);
 			std::vector<PlantInstance> plants;

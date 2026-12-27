@@ -16,6 +16,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <utility>
 
 namespace engine::vegetation {
 
@@ -48,10 +49,26 @@ namespace engine::vegetation {
 				return batch->Scope.Outstanding() == 0;
 			});
 			std::vector<Vector3> viewers = scene::ViewerPositions(store);
-			const bool moved = !std::ranges::equal(viewers, Viewers, [](const Vector3 &a, const Vector3 &b) {
-				return (a - b).MagnitudeSquared() < VIEWER_STEP * VIEWER_STEP;
-			});
+			const size_t bodies = viewers.size();
+			const auto *onlookers = store.Resource<VegetationOnlookers>();
+			const bool watched =
+				onlookers != nullptr && !onlookers->Eyes.empty() && role == VegetationRole::Presented;
+			if (watched)
+				viewers.insert(viewers.end(), onlookers->Eyes.begin(), onlookers->Eyes.end());
+			else if (onlookers != nullptr)
+				role = VegetationRole::Colliders;
+			// What was placed for a server has nothing to draw, and the other way round it is
+			// not worth keeping. Trunks stand on until their chunk is placed again.
+			const bool turned = std::exchange(Role, role) != role;
+			if (turned) Refresh(ecs::NULL_ENTITY);
+			const bool moved = turned || bodies != Bodies || watched != Watched ||
+							   !std::ranges::equal(viewers, Viewers, [](const Vector3 &a, const Vector3 &b) {
+								   return (a - b).MagnitudeSquared() < VIEWER_STEP * VIEWER_STEP;
+							   });
 			if (moved) Viewers = viewers;
+			Bodies = bodies;
+			Watched = watched;
+			const std::span<const Vector3> all(Viewers), held = all.first(Bodies);
 			// In entity order, so every machine starts the same work first.
 			std::vector<ecs::Entity> layers;
 			store.Each<const VegetationLayer>([&](ecs::Entity entity, const VegetationLayer &layer) {
@@ -59,6 +76,11 @@ namespace engine::vegetation {
 					layers.push_back(entity);
 			});
 			std::ranges::sort(layers, {}, &ecs::Entity::Id);
+			std::erase_if(Painted, [&](const auto &held) {
+				return std::ranges::none_of(layers, [&](ecs::Entity layer) {
+					return store.Get<VegetationLayer>(layer)->Mask.Id() == held.first;
+				});
+			});
 			for (auto layer = Layers.begin(); layer != Layers.end();) {
 				if (std::ranges::binary_search(layers, layer->first.Id, {}, &ecs::Entity::Id)) {
 					++layer;
@@ -84,7 +106,16 @@ namespace engine::vegetation {
 					layer = std::make_unique<LayerStream>(entity);
 				}
 				if (layer->TakeAdrift()) layer->TakeBatches(Ending);
-				layer->Step(store, Pool, role, budget, Viewers, moved || fresh, species);
+				layer->Step(
+					store,
+					Pool,
+					role,
+					budget,
+					held,
+					Watched ? all.subspan(Bodies) : held,
+					moved || fresh,
+					species
+				);
 			}
 		}
 
@@ -108,6 +139,12 @@ namespace engine::vegetation {
 		std::span<const ecs::Entity> Moving(ecs::Entity which) const {
 			const auto layer = Layers.find(which);
 			return layer == Layers.end() ? std::span<const ecs::Entity>{} : layer->second->Moving();
+		}
+
+		std::shared_ptr<const scene::ScatterGround> Paint(const ecs::Store &store, const core::Name &mask) {
+			auto &held = Painted[mask.Id()];
+			held = scene::HoldScatterGround(store, mask, held);
+			return held;
 		}
 
 		bool Empty() const {
@@ -144,26 +181,49 @@ namespace engine::vegetation {
 		}
 
 		FieldPool Pool;
+		VegetationRole Role = VegetationRole::Presented;
+		// Those in the world first, and how many they are.
 		std::vector<Vector3> Viewers;
+		size_t Bodies = 0;
+		// Whether the rest are eyes that draw in place of those in the world.
+		bool Watched = false;
+		// What is painted with each mask some layer names.
+		std::map<uint32_t, std::shared_ptr<const scene::ScatterGround>> Painted;
 		std::map<ecs::Entity, std::unique_ptr<LayerStream>, ByIdentity> Layers;
 		// Cancelled work that has not stopped yet.
 		Batches Ending;
 	};
 
+	namespace {
+		// The world's streamer, made when it has none. Held by the caller, because a
+		// resource may move while instances are made.
+		std::shared_ptr<Streamer> StreamerOf(ecs::Store &store) {
+			auto *state = store.ResourceMutable<VegetationState>();
+			if (state == nullptr) {
+				store.Observe<VegetationSpecies>();
+				store.SetResource(VegetationState{});
+				state = store.ResourceMutable<VegetationState>();
+			}
+			if (state->Held == nullptr || state->Held->World != store.Identity())
+				state->Held = std::make_shared<Streamer>(store.Identity());
+			return state->Held;
+		}
+	}
+
+	void SetVegetationOnlookers(ecs::Store &store, VegetationOnlookers onlookers) {
+		const auto *held = store.Resource<VegetationOnlookers>();
+		if (held != nullptr && *held == onlookers) return;
+		store.SetResource(std::move(onlookers));
+	}
+
 	void StreamVegetation(ecs::Store &store, VegetationRole role, const VegetationBudget &budget) {
 		ENGINE_PROFILE("vegetation");
-		auto *state = store.ResourceMutable<VegetationState>();
-		if (state == nullptr) {
-			if (store.CountMatching<VegetationLayer>() == 0) return;
-			store.Observe<VegetationSpecies>();
-			store.SetResource(VegetationState{});
-			state = store.ResourceMutable<VegetationState>();
-		}
-		if (state->Held == nullptr || state->Held->World != store.Identity())
-			state->Held = std::make_shared<Streamer>(store.Identity());
-		// Held here, because a resource may move while instances are made.
-		const std::shared_ptr<Streamer> streamer = state->Held;
-		streamer->Step(store, role, budget);
+		if (!store.HasResource<VegetationState>() && store.CountMatching<VegetationLayer>() == 0) return;
+		StreamerOf(store)->Step(store, role, budget);
+	}
+
+	std::shared_ptr<const scene::ScatterGround> PaintedGround(ecs::Store &store, const core::Name &mask) {
+		return StreamerOf(store)->Paint(store, mask);
 	}
 
 	void RegisterVegetationSystem(ecs::Scheduler &scheduler, VegetationRole role) {
