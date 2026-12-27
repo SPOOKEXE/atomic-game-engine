@@ -3,9 +3,13 @@
 // from another world deform under the world that names them, a MeshDeformer
 // program that lifts every vertex moves the capsule's shadow with it, a
 // deformed part that stands still leaves the camera's motion vectors at zero,
-// and what a script reads back is what the program wrote.
+// one that goes before it was drawn takes its waiting uploads with it, and what
+// a script reads back is what the program wrote.
 
 #include "../RenderFixture.hpp"
+#include "RendererAccess.hpp"
+#include "RendererState.hpp"
+#include "compute/MeshDeformStage.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/computegraph/Program.hpp>
@@ -398,6 +402,32 @@ TEST_CASE(
 	Draw(fixture.Render, scene);
 	CHECK(LastMeshDeformFrame(fixture.Render).Parts == 0);
 	scene.Camera.MeshDeformWorld = replica;
+	Draw(fixture.Render, scene);
+	CHECK(LastMeshDeformFrame(fixture.Render).Parts == 1);
+}
+
+TEST_CASE(
+	"a deformed part may leave the frame after it was made and come back", "[render][gpu][mesh-deform][.]"
+) {
+	test::FixtureDevice fixture;
+	fixture.Initialise();
+	if (!fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	Install(fixture.Render);
+	Scene scene;
+	// One frame gathers the part's uploads and has nothing to draw yet, so they wait.
+	scene.Empty();
+	Draw(fixture.Render, scene, 1);
+	REQUIRE(LastMeshDeformFrame(fixture.Render).Parts == 0);
+	const auto waiting = [&] {
+		return RendererAccess::State(fixture.Render)->MeshDeform->Statistics().WaitingUploads;
+	};
+	scene.Plain();
+	Draw(fixture.Render, scene, 1);
+	CHECK(waiting() > 0);
+	// The part's buffers are given back by now, and nothing may still be copied into them.
+	Draw(fixture.Render, scene, 130);
+	CHECK(waiting() == 0);
+	scene.Empty();
 	Draw(fixture.Render, scene);
 	CHECK(LastMeshDeformFrame(fixture.Render).Parts == 1);
 }

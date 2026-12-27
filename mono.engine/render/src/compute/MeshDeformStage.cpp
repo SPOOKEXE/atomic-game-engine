@@ -335,7 +335,7 @@ namespace engine::render {
 			bytes = std::max<size_t>(bytes, 16);
 			if (buffer.Handle != nullptr && buffer.Bytes >= bytes) return true;
 			if (bytes > 512u * 1024u * 1024u) return false;
-			if (buffer.Handle != nullptr) gpu::ReleaseBuffer(Device(), buffer.Handle);
+			Release(buffer);
 			SDL_GPUBufferCreateInfo info{};
 			info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
 						 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
@@ -383,8 +383,13 @@ namespace engine::render {
 			SpareDownloads.erase(smallest);
 		}
 
+		// The copies that wait for this buffer go with it: they may wait for many frames
+		// when nothing is drawn, and would then be written through a dead handle.
 		void Release(Buffer &buffer) {
-			if (buffer.Handle != nullptr) gpu::ReleaseBuffer(Device(), buffer.Handle);
+			if (buffer.Handle != nullptr) {
+				std::erase_if(Staging, [&](const Staged &staged) { return staged.Buffer == buffer.Handle; });
+				gpu::ReleaseBuffer(Device(), buffer.Handle);
+			}
 			buffer = {};
 		}
 
@@ -1432,6 +1437,7 @@ namespace engine::render {
 			} else
 				++at;
 		}
+		state.Statistics.WaitingUploads = static_cast<uint32_t>(state.Staging.size());
 		const bool any = std::any_of(views.begin(), views.end(), [](const View &view) {
 			return !view.MeshDeformers.empty();
 		});

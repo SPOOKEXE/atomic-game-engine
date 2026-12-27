@@ -52,6 +52,8 @@ namespace engine::render {
 		// milliseconds of its latest timed solve.
 		uint32_t ClothParticles = 0;
 		double ClothDeviceMilliseconds = -1.0;
+		// Copies gathered before this frame that still wait for a frame with a part to draw.
+		uint32_t WaitingUploads = 0;
 	};
 
 	class MeshDeformStage {
