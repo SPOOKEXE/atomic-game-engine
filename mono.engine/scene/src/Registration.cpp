@@ -1874,8 +1874,8 @@ namespace engine::scene {
 			return EditableMeshContentKey(*static_cast<const EditableMesh *>(value));
 		}
 
-		// **A written pair for `WriteShaderSources`' reason**: five
-		// `std::vector`s hold no object representation a raw copy could
+		// **A written pair for `WriteShaderSources`' reason**: arrays
+		// on the heap hold no object representation a raw copy could
 		// write. The vertex count is written once and read back to size
 		// every array the same way, rather than once per array, because the
 		// four are parallel by construction - `EditableMesh`'s own header
@@ -1890,15 +1890,16 @@ namespace engine::scene {
 		constexpr uint32_t MESH_BLOCK_VERTICES = 256;
 
 		// Appends the object bytes of a run of packed 32-bit values.
-		template <class T> void WriteWords(core::ByteWriter &writer, const std::vector<T> &values) {
+		template <class T> void WriteWords(core::ByteWriter &writer, const core::SharedArray<T> &values) {
 			static_assert(std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(uint32_t) == 0);
 			writer.WriteRaw(values.data(), values.size() * sizeof(T));
 		}
 
 		// Reads `count` values `WriteWords` wrote, after checking that the bytes
 		// for them are there. Fails the reader and leaves none when they are not.
-		template <class T> void ReadWords(core::ByteReader &reader, std::vector<T> &values, uint32_t count) {
+		template <class T> void ReadWords(core::ByteReader &reader, core::SharedArray<T> &into, uint32_t count) {
 			static_assert(std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(uint32_t) == 0);
+			std::vector<T> &values = into.Edit();
 			values.clear();
 			if (count > reader.Remaining() / sizeof(T)) {
 				reader.Fail();
@@ -1996,20 +1997,24 @@ namespace engine::scene {
 					reader.Fail();
 					return;
 				}
-				mesh.Positions.resize(vertices);
-				mesh.Normals.resize(vertices);
-				mesh.UVs.resize(vertices);
-				mesh.Colours.resize(vertices);
-				mesh.Alphas.resize(vertices);
+				std::vector<core::Vector3> &positions = mesh.Positions.Edit(), &normals = mesh.Normals.Edit();
+				std::vector<core::Vector2> &uvs = mesh.UVs.Edit();
+				std::vector<core::Color3> &colours = mesh.Colours.Edit();
+				std::vector<float> &alphas = mesh.Alphas.Edit();
+				positions.resize(vertices);
+				normals.resize(vertices);
+				uvs.resize(vertices);
+				colours.resize(vertices);
+				alphas.resize(vertices);
 				const std::byte *from = reader.ReadRawView(vertices * VERTEX_BYTES).data();
 				for (uint32_t vertex = 0; vertex < vertices; vertex++, from += VERTEX_BYTES) {
 					float in[MESH_VERTEX_WORDS];
 					std::memcpy(in, from, sizeof(in));
-					mesh.Positions[vertex] = {in[0], in[1], in[2]};
-					mesh.Normals[vertex] = {in[3], in[4], in[5]};
-					mesh.UVs[vertex] = {in[6], in[7]};
-					mesh.Colours[vertex] = {in[8], in[9], in[10]};
-					mesh.Alphas[vertex] = in[11];
+					positions[vertex] = {in[0], in[1], in[2]};
+					normals[vertex] = {in[3], in[4], in[5]};
+					uvs[vertex] = {in[6], in[7]};
+					colours[vertex] = {in[8], in[9], in[10]};
+					alphas[vertex] = in[11];
 				}
 
 				ReadWords(reader, mesh.Indices, reader.ReadUInt32());
@@ -2041,11 +2046,15 @@ namespace engine::scene {
 				mesh.Joints.clear();
 				mesh.Weights.clear();
 				const uint32_t skinned = optionalCount();
-				mesh.Joints.resize(skinned);
-				mesh.Weights.resize(skinned);
-				for (uint32_t vertex = 0; vertex < skinned; vertex++) {
-					reader.ReadRaw(&mesh.Joints[vertex], sizeof(EditableJoints));
-					reader.ReadRaw(&mesh.Weights[vertex], sizeof(EditableWeights));
+				if (skinned != 0) {
+					std::vector<EditableJoints> &joints = mesh.Joints.Edit();
+					std::vector<EditableWeights> &weights = mesh.Weights.Edit();
+					joints.resize(skinned);
+					weights.resize(skinned);
+					for (uint32_t vertex = 0; vertex < skinned; vertex++) {
+						reader.ReadRaw(&joints[vertex], sizeof(EditableJoints));
+						reader.ReadRaw(&weights[vertex], sizeof(EditableWeights));
+					}
 				}
 				for (auto &channel : mesh.Attributes) {
 					ReadWords(reader, channel, optionalCount());

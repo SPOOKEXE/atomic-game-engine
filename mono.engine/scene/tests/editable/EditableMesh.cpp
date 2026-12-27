@@ -729,13 +729,53 @@ TEST_CASE("a mesh row is the words of its arrays, whatever it is written in", "[
 	// An index or a weld past the last vertex is a corrupt row.
 	for (const bool weld : {false, true}) {
 		EditableMesh wrong = mesh;
-		(weld ? wrong.Welds : wrong.Indices).back() = VERTICES;
+		(weld ? wrong.Welds : wrong.Indices).Edit().back() = VERTICES;
 		engine::core::ByteWriter bytes;
 		type.Write(bytes, &wrong, 1);
 		engine::core::ByteReader hostile(bytes.Bytes());
 		type.Read(hostile, &back, 1);
 		CHECK(hostile.Failed());
 	}
+}
+
+TEST_CASE("worlds that commit one prepared mesh hold it once, each its own row", "[scene][editablemesh]") {
+	Store first("editablemesh.shared-first"), second("editablemesh.shared-second");
+	const Entity one = MakeEditableMesh(first), other = MakeEditableMesh(second);
+	const engine::scene::PreparedEditableMesh prepared =
+		PrepareEditableMesh(BatchTriangle(2.0f));
+	REQUIRE(engine::scene::CommitEditableMesh(first, one, prepared, 0) == EditableMeshCommit::Applied);
+	REQUIRE(engine::scene::CommitEditableMesh(second, other, prepared, 0) == EditableMeshCommit::Applied);
+	const EditableMesh &left = *first.Get<EditableMesh>(one), &right = *second.Get<EditableMesh>(other);
+	CHECK(left.Positions.SharesWith(right.Positions));
+	CHECK(left.Colours.SharesWith(right.Colours));
+	CHECK(left.Indices.SharesWith(right.Indices));
+
+	// Every way to edit a mesh in place leaves the other world's as it was.
+	const EditableMesh before = right;
+	const std::array<float, 9> stream{9, 8, 7, 6, 5, 4, 3, 2, 1};
+	REQUIRE(SetVertexPosition(first, one, 0, {5.0f, 6.0f, 7.0f}));
+	REQUIRE(SetVertexNormal(first, one, 1, {1.0f, 0.0f, 0.0f}));
+	REQUIRE(SetVertexUV(first, one, 2, {0.25f, 0.75f}));
+	REQUIRE(SetVertexColor(first, one, 0, {0.5f, 0.5f, 0.5f}, 0.5f));
+	REQUIRE(engine::scene::SetEditableVertexStream(
+		first, one, engine::scene::EditableVertexStream::Position, std::as_bytes(std::span(stream)), 0, {}
+	));
+	REQUIRE(AddVertex(first, one, {}, {}, {}).has_value());
+	REQUIRE(AddTriangle(first, one, 0, 1, 3).has_value());
+	REQUIRE(RemoveTriangle(first, one, 0));
+	CHECK(left.Positions[0] == Vector3{9.0f, 8.0f, 7.0f});
+	CHECK(left.Positions.size() == 4);
+	CHECK(left.Indices == std::vector<uint32_t>{0, 1, 3});
+	CHECK(right.Positions == before.Positions);
+	CHECK(right.Normals == before.Normals);
+	CHECK(right.UVs == before.UVs);
+	CHECK(right.Colours == before.Colours);
+	CHECK(right.Alphas == before.Alphas);
+	CHECK(right.Indices == before.Indices);
+	CHECK(right.Positions.SharesWith(prepared.Geometry.Positions));
+	REQUIRE(ClearEditableMesh(second, other));
+	CHECK(right.Positions.empty());
+	CHECK(prepared.Geometry.Positions == before.Positions);
 }
 
 TEST_CASE("a mesh row makes no room for more than it holds", "[scene][editablemesh][hostile]") {
@@ -766,8 +806,8 @@ TEST_CASE("a mesh row makes no room for more than it holds", "[scene][editableme
 		std::ranges::copy(count.Bytes(), row.begin() + static_cast<std::ptrdiff_t>(at));
 		EditableMesh out;
 		CHECK_FALSE(read(row, out));
-		CHECK(out.Positions.capacity() <= 3);
-		CHECK(out.Indices.capacity() <= 3);
+		CHECK(out.Positions.Read().capacity() <= 3);
+		CHECK(out.Indices.Read().capacity() <= 3);
 	}
 }
 
