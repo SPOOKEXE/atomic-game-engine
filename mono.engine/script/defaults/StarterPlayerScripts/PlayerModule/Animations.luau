@@ -359,6 +359,14 @@ function Animations.Get(): { [string]: Instance }
 	return clips
 end
 
+-- Whether an Animation can be played. On a busy link the instance reaches a client
+-- some ticks before its values do, and LoadAnimation refuses it until then.
+local function arrived(animation: Instance): boolean
+	return (pcall(function()
+		return (animation :: any).RigId
+	end))
+end
+
 -- Whether `Get` can answer without building anything: the clips are cached,
 -- or ReplicatedStorage.DefaultAnimations holds every one. A predicting client
 -- waits for the authority's folder rather than building clips of its own.
@@ -371,7 +379,8 @@ function Animations.Ready(): boolean
 		return false
 	end
 	for _, definition in DEFINITIONS do
-		if folder:FindFirstChild(definition.Name) == nil then
+		local animation = folder:FindFirstChild(definition.Name)
+		if animation == nil or not arrived(animation) then
 			return false
 		end
 	end

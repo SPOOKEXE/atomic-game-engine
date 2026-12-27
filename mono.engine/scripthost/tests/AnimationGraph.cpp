@@ -8,6 +8,7 @@
 #include <engine/ecs/Store.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/portals/PortalTransfer.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
@@ -82,6 +83,39 @@ assert(steps == 2, 'two footsteps per walk cycle')
 assert(Animations.Get() == clips, 'cached per world')
 assert(#game:GetService('ReplicatedStorage'):FindFirstChild('DefaultAnimations'):GetChildren() == #Animations.Names())
 )");
+}
+
+TEST_CASE("a client's clips are ready once their values came", "[scripting][animationgraph]") {
+	engine::scene::RegisterSceneClasses();
+	engine::script::RegisterScriptComponents();
+	Store store("animationgraph");
+	engine::scene::InstallServices(store);
+	store.SetResource(engine::script::SourceCache{});
+	REQUIRE(engine::script::InstallDefaultPlayerScripts(store) != engine::ecs::NULL_ENTITY);
+	const auto run = [&store](const std::string &body) {
+		const auto runtime = engine::script::MakeRuntime(store, Language::Luau);
+		REQUIRE(runtime != nullptr);
+		const bool ok = runtime->Run(body.c_str());
+		INFO(runtime->LastError());
+		CHECK(ok);
+	};
+	run(PRELUDE);
+
+	// Each run is a new client, which has built nothing of its own.
+	const std::string ready = R"(
+local PlayerModule = game:GetService('StarterPlayer'):FindFirstChild('StarterPlayerScripts'):FindFirstChild('PlayerModule')
+local Animations = require(PlayerModule:FindFirstChild('Animations'))
+)";
+	run(ready + "assert(Animations.Ready(), 'all the clips are here')");
+	const auto walk = store.FindFirstChild(
+		store.FindFirstChild(store.FindFirstRoot("ReplicatedStorage"), "DefaultAnimations"), "Walk"
+	);
+	REQUIRE(walk != engine::ecs::NULL_ENTITY);
+	const engine::scene::AnimationClip values = *store.Get<engine::scene::AnimationClip>(walk);
+	store.Remove<engine::scene::AnimationClip>(walk);
+	run(ready + "assert(not Animations.Ready(), 'Walk has no values yet')");
+	store.Set(walk, values);
+	run(ready + "assert(Animations.Ready(), 'Walk has its values')");
 }
 
 TEST_CASE(
