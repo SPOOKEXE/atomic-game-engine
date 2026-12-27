@@ -455,6 +455,10 @@ namespace engine::script {
 			}
 		}
 
+		// A host may publish this world before its first beat, as Studio's Play
+		// does, and a module sent without its source cannot be required.
+		MirrorSourcePrograms(Store, Mirrored);
+
 		Error = firstError;
 		return ran;
 	}
@@ -624,6 +628,10 @@ namespace engine::script {
 				firstError = Error;
 			}
 		}
+
+		// What the new scripts made is sent with its source, also on a tick with
+		// no beat after this.
+		if (started > 0) MirrorSourcePrograms(Store, Mirrored);
 
 		Error = firstError;
 		return started;
