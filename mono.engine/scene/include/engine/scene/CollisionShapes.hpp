@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <deque>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 namespace engine::ecs {
@@ -48,8 +49,7 @@ namespace engine::scene {
 	struct CollisionShapes {
 		// One named convex hull.
 		struct HullRow {
-			// What the authored shape is called. The key the linear search
-			// below compares.
+			// What the authored shape is called.
 			core::Name Name;
 
 			// The hull itself.
@@ -83,14 +83,8 @@ namespace engine::scene {
 			uint64_t Edition = 0;
 		};
 
-		// **A list and a linear search, not a map**, which is `SurfaceTable`'s
-		// decision and holds here for its reason and one more. The reason: an
-		// unordered container's walk order is the allocator's, and
-		// `physics/AGENTS.md` refuses one anywhere in a system. The extra one: a
-		// world has a handful of distinct collision shapes however many parts use
-		// them, because the whole point of naming them is that they are shared -
-		// so the search is over single digits and a hash would cost more than it
-		// saved.
+		// The shapes, in the order they came but for those moved into a gap. Written by
+		// the functions below only, which keep the index the names are found by.
 		//
 		// **A deque, because static colliders hold pointers into the rows.** One more
 		// row leaves the others where they are, so a ray asked between the arrival of a
@@ -156,6 +150,14 @@ namespace engine::scene {
 		// @since v0.27
 		const collision::CompoundHull *FindCompound(core::Name name) const;
 
+		// The same with which bake it is, for whoever keeps something made from it.
+		// @since v0.28
+		//@{
+		const HullRow *HullRowOf(core::Name name) const;
+		const MeshRow *MeshRowOf(core::Name name) const;
+		const CompoundRow *CompoundRowOf(core::Name name) const;
+		//@}
+
 		// Drops every shape registered under a name, if any are.
 		//
 		// **Because a shape can now outlive its author.** Every filler before
@@ -203,14 +205,39 @@ namespace engine::scene {
 		}
 		//@}
 
+		// Elements of every array the shapes hold, and one for each shape: how much
+		// geometry is resident, without a walk over it.
+		// @since v0.28
+		uint64_t ElementCount() const {
+			return Elements;
+		}
+
 	  private:
 		struct Change {
 			core::Name Name;
 			uint64_t Edition = 0;
 		};
 
+		// Where the shapes of one name are in the three lists.
+		struct Places {
+			static constexpr uint32_t NOWHERE = ~uint32_t(0);
+			uint32_t Hull = NOWHERE;
+			uint32_t Mesh = NOWHERE;
+			uint32_t Compound = NOWHERE;
+		};
+
 		static uint64_t NextEdition();
 		uint64_t Note(core::Name name);
+		template <class Row, class Shape>
+		void Put(std::deque<Row> &rows, uint32_t Places::*kind, core::Name name, Shape shape);
+		template <class Row> void Drop(std::deque<Row> &rows, uint32_t Places::*kind, core::Name name);
+		template <class Row>
+		const Row *Look(const std::deque<Row> &rows, uint32_t Places::*kind, core::Name name) const;
+
+		// Streamed ground alone has hundreds of shapes, and each is asked for by name
+		// at every bake. Only looked up in, never walked.
+		std::unordered_map<core::Name, Places> Index;
+		uint64_t Elements = 0;
 
 		// The latest changes, oldest first, and the edition before the first.
 		std::vector<Change> Changes;

@@ -25,6 +25,7 @@
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/characters/Controls.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/testing/Suite.hpp>
@@ -285,6 +286,61 @@ TEST_CASE("a parked body gains no speed and pushes nothing", "[physics][work-bud
 		CHECK(store.Get<scene::Motion>(below)->Linear.Magnitude() < 0.5f);
 		CHECK(store.Get<scene::Motion>(above)->Linear.Y == -20.0f);
 	}
+}
+
+TEST_CASE("meshes and local parts that stand still cost a tick nothing", "[physics][work-budget]") {
+	// A streamed world holds hundreds of baked chunks, each a client-local root.
+	// What a tick is charged must be the same for ten of them as for four hundred.
+	const auto still = [](int count, uint64_t &shapes) {
+		ecs::Store store("work.still-meshes");
+		PreparePhysicsWorld(store);
+		const auto instance = ecs::Classes::RegisterInstanceRoot();
+		std::vector<ecs::Entity> owners;
+		for (int index = 0; index < count; ++index) {
+			const ecs::Entity owner = store.CreateInstance(instance);
+			scene::EditableMesh mesh;
+			mesh.Positions = {{0, 0, 0}, {4, 0, 0}, {0, 0, 4}, {0, 2, 0}};
+			mesh.Indices = {0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2};
+			mesh.Revision = 1;
+			store.Set(owner, std::move(mesh));
+			store.Set(owner, scene::Transform{core::CFrame{core::Vector3{float(index) * 8.0f, 0, 0}}});
+			scene::Collider collider;
+			collider.Shape = scene::ShapeKind::Mesh;
+			collider.Geometry = scene::EditableMeshContentName(store, owner);
+			store.Set(owner, collider);
+			owners.push_back(owner);
+		}
+		const auto tick = [&] {
+			store.AdvanceTick(TICK);
+			BeginPhysicsWorkTick(store);
+			SyncMeshCollision(store);
+			const uint64_t used = PhysicsWorkBudgetOf(store)->Used;
+			SyncBroadphase(store);
+			FinishPhysicsWorkTick(store);
+			store.ClearChanges();
+			return used;
+		};
+		const uint64_t baking = tick();
+		CHECK(baking > uint64_t(count) * 4);
+		CHECK(scene::CollisionShapesOf(store)->Meshes.size() == size_t(count));
+		(void)tick();
+		const uint64_t standing = tick();
+		CHECK(scene::ShapedCollidersMet(store).Unsettled().empty());
+
+		// One that is written costs its own bake, and none of the others.
+		store.GetMutable<scene::EditableMesh>(owners.back())->Revision++;
+		const uint64_t edition = scene::CollisionShapesOf(store)->Edition();
+		CHECK(tick() < standing + 200);
+		std::vector<core::Name> changed;
+		REQUIRE(scene::CollisionShapesOf(store)->ChangedSince(edition, changed));
+		CHECK(changed.size() == 1);
+		shapes = scene::ShapedCollidersOf(store).ResidentElements();
+		return standing;
+	};
+	uint64_t few = 0, many = 0;
+	CHECK(still(10, few) == still(400, many));
+	CHECK(few == 10 * 16);
+	CHECK(many == 400 * 16);
 }
 
 TEST_CASE(

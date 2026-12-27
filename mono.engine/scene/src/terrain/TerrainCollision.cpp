@@ -9,6 +9,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/content/ShapedColliders.hpp>
 #include <engine/scene/content/Terrain.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
@@ -191,7 +192,7 @@ namespace engine::scene::detail {
 				if (ledger == nullptr || mesh == nullptr) return true;
 				if (!EditableMeshSplitsCollision(Store, chunk, *mesh)) return Baked(*ledger, chunk, *mesh);
 				if (!std::exchange(Known, true)) {
-					CollectEditableMeshCollisionDemand(Store, Demand);
+					Lists = &ShapedCollidersOf(Store);
 					Store.Each<const SplitCollisionCell>([&](ecs::Entity cell,
 															 const SplitCollisionCell &row) {
 						Cells.push_back({row.Owner, cell, row.Revision});
@@ -203,9 +204,8 @@ namespace engine::scene::detail {
 					cut = true;
 					const auto *part = Store.Get<EditableMesh>(cell);
 					// A cell nothing is near is not wanted, and holds nobody.
-					const bool wanted = std::ranges::binary_search(
-						Demand, cell.Id, {}, &EditableMeshCollisionDemand::Instance
-					);
+					const ShapedColliders::Wish *const wish = Lists->WishOf(cell.Id);
+					const bool wanted = wish != nullptr && wish->Shapes != 0;
 					if (part != nullptr && wanted && !Baked(*ledger, cell, *part)) return false;
 				}
 				return cut;
@@ -214,9 +214,11 @@ namespace engine::scene::detail {
 		  private:
 			static bool
 			Baked(const EditableMeshCollision &ledger, ecs::Entity entity, const EditableMesh &mesh) {
-				return std::ranges::any_of(ledger.Rows, [&](const EditableMeshCollision::Baked &row) {
-					return row.Instance == entity.Id && row.Revision == mesh.Revision;
-				});
+				const auto row = std::ranges::lower_bound(
+					ledger.Rows, entity.Id, {}, &EditableMeshCollision::Baked::Instance
+				);
+				return row != ledger.Rows.end() && row->Instance == entity.Id &&
+					   row->Revision == mesh.Revision;
 			}
 
 			// A cell that stands in for part of a chunk's mesh.
@@ -228,7 +230,8 @@ namespace engine::scene::detail {
 
 			ecs::Store &Store;
 			bool Known = false;
-			std::vector<EditableMeshCollisionDemand> Demand;
+			// The world's lists, for as long as this pass writes nothing.
+			const ShapedColliders *Lists = nullptr;
 			std::vector<Part> Cells;
 		};
 

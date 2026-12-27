@@ -68,21 +68,18 @@ namespace engine::scene {
 			const auto [found, added] = Sources.try_emplace(name);
 			if (!added || Shapes == nullptr) return found->second;
 			Source &source = found->second;
-			for (const CollisionShapes::HullRow &row : Shapes->Hulls)
-				if (row.Name == name) {
-					source.Shapes.Hull = &row.Shape;
-					source.Editions[0] = row.Edition;
-				}
-			for (const CollisionShapes::MeshRow &row : Shapes->Meshes)
-				if (row.Name == name) {
-					source.Shapes.Mesh = &row.Shape;
-					source.Editions[1] = row.Edition;
-				}
-			for (const CollisionShapes::CompoundRow &row : Shapes->Compounds)
-				if (row.Name == name) {
-					source.Shapes.Compound = &row.Shape;
-					source.Editions[2] = row.Edition;
-				}
+			if (const auto *row = Shapes->HullRowOf(name)) {
+				source.Shapes.Hull = &row->Shape;
+				source.Editions[0] = row->Edition;
+			}
+			if (const auto *row = Shapes->MeshRowOf(name)) {
+				source.Shapes.Mesh = &row->Shape;
+				source.Editions[1] = row->Edition;
+			}
+			if (const auto *row = Shapes->CompoundRowOf(name)) {
+				source.Shapes.Compound = &row->Shape;
+				source.Editions[2] = row->Edition;
+			}
 			return source;
 		}
 	};

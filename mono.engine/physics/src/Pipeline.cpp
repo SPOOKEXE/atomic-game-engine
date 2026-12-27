@@ -441,9 +441,9 @@ namespace engine::physics {
 		// calls `RegisterPhysicsSystems` gets it with nothing else edited.
 		//
 		// `PreSimulation`, so the shape exists before the broad phase indexes
-		// the collider that names it. A mesh whose revision has not moved costs
-		// one integer compare, which is what makes this affordable in a world
-		// that streams a chunk a frame.
+		// the collider that names it. Only the meshes that were written are looked
+		// at, which is what makes this affordable in a world that streams a
+		// chunk a frame and keeps hundreds.
 		scheduler.Add("physics.editable-mesh", ecs::Phase::PreSimulation, [](ecs::Store &store) {
 			ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, 0);
 			if (IsPhysicsPaused(store)) return;

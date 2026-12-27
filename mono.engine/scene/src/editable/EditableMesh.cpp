@@ -620,26 +620,6 @@ namespace engine::scene {
 			);
 			return found != ledger->Rows.end() && found->Instance == instance ? &*found : nullptr;
 		}
-
-		// The demand row for one mesh, or null. `demand` is sorted by instance.
-		const EditableMeshCollisionDemand *
-		DemandFor(const std::vector<EditableMeshCollisionDemand> &demand, uint64_t instance) {
-			const auto found = std::lower_bound(
-				demand.begin(),
-				demand.end(),
-				instance,
-				[](const EditableMeshCollisionDemand &row, uint64_t id) { return row.Instance < id; }
-			);
-			return found != demand.end() && found->Instance == instance ? &*found : nullptr;
-		}
-
-		core::AABB WorldBoundsOf(
-			const ecs::Store &store, ecs::Entity entity, const Transform &transform, const Collider &collider
-		) {
-			const Bounds *bounds = store.Get<Bounds>(entity);
-			const core::Vector3 half = bounds != nullptr ? bounds->HalfExtent : collider.Extent * 0.5f;
-			return core::OrientedBoxBounds(transform.Frame, half);
-		}
 	}
 
 	// Reading a name's text takes the name registry's lock, and this runs for
@@ -669,153 +649,29 @@ namespace engine::scene {
 		return parsed != NOT_EDITABLE;
 	}
 
-	void CollectEditableMeshCollisionDemand(
-		const ecs::Store &store, std::vector<EditableMeshCollisionDemand> &out
-	) {
-		out.clear();
-		auto &mutableStore = const_cast<ecs::Store &>(store);
-
-		// Contact-only colliders wait for something that moves. The margin
-		// covers more than a tick of travel at walking and falling speeds, so
-		// the shape exists before the first contact it could take part in.
-		constexpr float MOVER_MARGIN = 4.0f;
-		constexpr float MOVER_LOOKAHEAD_SECONDS = 0.25f;
-		// Past this many movers the pairwise test would cost more than the
-		// bakes it avoids, so contact-only colliders are baked up front.
-		constexpr size_t MOVER_LIMIT = 256;
-		std::vector<core::AABB> movers;
-		bool moversKnown = false;
-		bool tooManyMovers = false;
-		const auto gatherMovers = [&] {
-			moversKnown = true;
-			// A body in storage is never moved, so it is never a mover.
-			mutableStore.Query<const Collider, const Transform, const Motion>().Without<OutsideWorld>().Each(
-				[&](ecs::Entity entity,
-					const Collider &collider,
-					const Transform &transform,
-					const Motion &motion) {
-					if (tooManyMovers) return;
-					if (movers.size() == MOVER_LIMIT) {
-						tooManyMovers = true;
-						return;
-					}
-					const core::AABB box = WorldBoundsOf(store, entity, transform, collider);
-					const float reach = MOVER_MARGIN + motion.Linear.Magnitude() * MOVER_LOOKAHEAD_SECONDS;
-					const core::Vector3 margin{reach, reach, reach};
-					movers.push_back(core::AABB{box.Minimum - margin, box.Maximum + margin});
-				}
-			);
-		};
-
-		// Only colliders in Workspace demand a shape. The mesh they name may
-		// itself sit in storage; demand is keyed by the mesh instance, so it
-		// still bakes.
-		for (const ecs::Entity entity : ShapedCollidersOf(mutableStore).Editable()) {
-			const Collider &collider = *store.Get<Collider>(entity);
-			// Nothing can collide with, touch or query it.
-			if (collider.Trigger && collider.TouchDisabled && !collider.CanQuery) continue;
-			uint64_t instance = 0;
-			if (!EditableMeshInstanceOf(collider.Geometry, instance)) continue;
-			if (!collider.CanQuery && !store.Has<Motion>(entity)) {
-				const Transform *transform = store.Get<Transform>(entity);
-				if (transform == nullptr) continue;
-				if (!moversKnown) gatherMovers();
-				if (!tooManyMovers) {
-					const core::AABB box = WorldBoundsOf(store, entity, *transform, collider);
-					const bool near = std::any_of(movers.begin(), movers.end(), [&](const core::AABB &mover) {
-						return mover.Overlaps(box);
-					});
-					if (!near) continue;
-				}
-			}
-			out.push_back(
-				EditableMeshCollisionDemand{
-					instance, collider.Shape == ShapeKind::Hull, collider.Shape == ShapeKind::Compound
-				}
-			);
-		}
-		std::sort(out.begin(), out.end(), [](const auto &left, const auto &right) {
-			return left.Instance < right.Instance;
-		});
-		size_t unique = 0;
-		for (const EditableMeshCollisionDemand current : out) {
-			if (unique != 0 && out[unique - 1].Instance == current.Instance) {
-				out[unique - 1].Hull = out[unique - 1].Hull || current.Hull;
-				out[unique - 1].Compound = out[unique - 1].Compound || current.Compound;
-			} else {
-				out[unique++] = current;
-			}
-		}
-		out.resize(unique);
+	bool EditableMeshBaked(const ecs::Store &store, uint64_t instance, const ShapedColliders::Wish &wish) {
+		const EditableMesh *mesh = store.Get<EditableMesh>(ecs::Entity{instance});
+		const EditableMeshCollision::Baked *known =
+			FindBaked(store.Resource<EditableMeshCollision>(), instance);
+		const CollisionShapes *shapes = CollisionShapesOf(store);
+		if (mesh == nullptr || known == nullptr || known->Revision != mesh->Revision || shapes == nullptr)
+			return false;
+		const core::Name name = EditableMeshContentName(store, ecs::Entity{instance});
+		return shapes->FindMesh(name) != nullptr && (wish.Hulls == 0 || shapes->FindHull(name) != nullptr);
 	}
 
 	size_t RefreshEditableMeshCollision(ecs::Store &store, std::span<const uint64_t> deferred) {
-		// Refuse the expensive path before copying either resource. Both can hold
-		// whole terrain chunks, and copying them merely to discover that every
-		// revision is already resident made a stopped editable scene cost
-		// milliseconds on every presentation.
-		EditableMeshCollision *heldLedger = store.ResourceMutable<EditableMeshCollision>();
-		if (heldLedger != nullptr) {
-			CanonicalizeBakedRows(*heldLedger);
-		}
-		const EditableMeshCollision *heldBaked = heldLedger;
-		const CollisionShapes *heldShapes = CollisionShapesOf(store);
-		// Nothing to bake and nothing baked: worlds with no script-built
-		// geometry skip the collider walk entirely.
-		if (store.Query<const EditableMesh>().Count() == 0 &&
-			(heldBaked == nullptr || heldBaked->Rows.empty()))
+		// Worlds with no script-built geometry keep no lists for it.
+		const EditableMeshCollision *held = store.Resource<EditableMeshCollision>();
+		if (store.Query<const EditableMesh>().Count() == 0 && (held == nullptr || held->Rows.empty()))
 			return 0;
-		// Gathered once; both passes below read the same answer.
-		std::vector<EditableMeshCollisionDemand> demanded;
-		CollectEditableMeshCollisionDemand(store, demanded);
-		const auto demandOf = [&](ecs::Entity instance) { return DemandFor(demanded, instance.Id); };
-		// The steady check walks only demanded meshes, not every editable mesh
-		// in the world. A baked row whose mesh is gone or no longer demanded
-		// leaves the ledger larger than `retained`, which marks it dirty.
-		size_t retained = 0;
-		bool dirty = false;
-		for (const EditableMeshCollisionDemand &wanted : demanded) {
-			const ecs::Entity instance{wanted.Instance};
-			const EditableMesh *held = store.Alive(instance) ? store.Get<EditableMesh>(instance) : nullptr;
-			if (held == nullptr) continue;
-			const EditableMesh &mesh = *held;
-			const EditableMeshCollisionDemand *demand = &wanted;
-			const EditableMeshCollision::Baked *known = FindBaked(heldBaked, instance.Id);
-			retained += known != nullptr ? 1u : 0u;
-
-			const bool hasTriangles = !mesh.Positions.empty() && mesh.Indices.size() >= 3;
-			if (known == nullptr) {
-				// A newly created mesh is commonly incomplete for several edits.
-				// There is no resident shape to replace or remove until it has a
-				// triangle, so copying the catalogue cannot change the answer.
-				dirty = dirty || hasTriangles;
-				continue;
-			}
-			if (known->Revision != mesh.Revision) {
-				dirty = true;
-				continue;
-			}
-			const core::Name name = EditableMeshContentName(store, instance);
-			if (heldShapes == nullptr || heldShapes->FindMesh(name) == nullptr) {
-				dirty = true;
-				continue;
-			}
-			if (demand->Hull && heldShapes->FindHull(name) == nullptr) {
-				dirty = true;
-			}
-		}
-		// Count matching identities instead of all live meshes. An incomplete
-		// replacement has no shape yet, but it must not make a destroyed mesh's
-		// ledger row look retained merely because the two totals happen to match.
-		if (heldBaked != nullptr && heldBaked->Rows.size() != retained) {
-			dirty = true;
-		}
-		if (!dirty) {
-			return 0;
-		}
+		ShapedColliders &lists = ShapedCollidersMet(store);
+		// The steady state: nothing was written since the last look.
+		if (lists.Unsettled().empty()) return 0;
 
 		struct CollisionBuild {
-			core::Name Name;
+			uint64_t Instance = 0;
+			uint32_t Revision = 0;
 			const EditableMesh *Source = nullptr;
 			bool WantsHull = false;
 			bool Split = false;
@@ -823,96 +679,68 @@ namespace engine::scene {
 			collision::ConvexHull Hull{};
 		};
 		std::vector<CollisionBuild> builds;
+		std::vector<uint64_t> forgotten;
+		std::vector<uint64_t> unsettled;
+		if (EditableMeshCollision *ledger = store.ResourceMutable<EditableMeshCollision>())
+			CanonicalizeBakedRows(*ledger);
+		held = store.Resource<EditableMeshCollision>();
 
-		// What is in the world this call, so the sweep below can tell a mesh
-		// that was destroyed from one that simply did not change.
-		std::vector<EditableMeshCollision::Baked> seen;
-		if (heldBaked != nullptr) {
-			seen.reserve(heldBaked->Rows.size());
-		}
-
-		store.Each<const EditableMesh>([&](ecs::Entity instance, const EditableMesh &mesh) {
-			const EditableMeshCollisionDemand *demand = demandOf(instance);
-			if (demand == nullptr) {
-				return;
+		for (const uint64_t id : lists.Unsettled()) {
+			const ecs::Entity instance{id};
+			const EditableMesh *mesh = store.Alive(instance) ? store.Get<EditableMesh>(instance) : nullptr;
+			const ShapedColliders::Wish *wish = lists.WishOf(id);
+			const bool wanted = wish != nullptr && wish->Shapes != 0;
+			const EditableMeshCollision::Baked *known = FindBaked(held, id);
+			// **A mesh mid-edit registers nothing rather than an empty shape.**
+			// Vertices and no triangle yet is the ordinary state right after
+			// `Instance.new("EditableMesh")`, and a hull of three points with no soup
+			// behind it stops nothing. The next edit lists it here again.
+			const bool whole = mesh != nullptr && !mesh->Positions.empty() && mesh->Indices.size() >= 3;
+			if (!wanted || !whole) {
+				if (known != nullptr) forgotten.push_back(id);
+				// What a mesh that never becomes valid looks like: a part with no
+				// collision and nothing saying why.
+				if (wanted && mesh != nullptr)
+					ENGINE_TRACE_EVERY(
+						5.0,
+						"an editable mesh has {} position(s) and {} index/indices; no collider yet",
+						mesh->Positions.size(),
+						mesh->Indices.size()
+					);
+				continue;
 			}
-			const core::Name name = EditableMeshContentName(store, instance);
-			const EditableMeshCollision::Baked *known = FindBaked(heldBaked, instance.Id);
-
-			// The steady state: one binary revision lookup after the bounded
-			// ledger canonicalization pass, which is
-			// `EditableMeshUploader::Refresh`'s decision and its reason.
-			//
-			// **Unless a hull is wanted and is not there**, which is a part
-			// switched to `ShapeKind::Hull` after its mesh was baked. See the
-			// bake below for why a hull is not built until it is asked for.
-			if (known != nullptr && known->Revision == mesh.Revision && heldShapes != nullptr &&
-				heldShapes->FindMesh(name) != nullptr &&
-				(heldShapes->FindHull(name) != nullptr || !demand->Hull)) {
-				seen.push_back(EditableMeshCollision::Baked{instance.Id, mesh.Revision});
-				return;
+			if (EditableMeshBaked(store, id, *wish)) {
+				// `RefreshCompoundShapes` splits it after this, and a split it could not
+				// make yet is asked for again.
+				if (wish->Compounds != 0 &&
+					CollisionShapesOf(store)->FindCompound(EditableMeshContentName(store, instance)) ==
+						nullptr)
+					unsettled.push_back(id);
+				continue;
 			}
 			// Over this tick's work budget: keep what it had, under its old
-			// revision, so a later call still sees it as stale. One with no
-			// shape yet gets an empty one, because a mesh collider with no
-			// shape collides as its whole bound; it waits colliding with
-			// nothing, under a revision no mesh reaches.
-			if (std::binary_search(deferred.begin(), deferred.end(), instance.Id)) {
-				if (known != nullptr) {
-					seen.push_back(*known);
-				} else {
-					builds.push_back(CollisionBuild{.Name = name, .Source = &mesh, .Split = true});
-					seen.push_back(
-						EditableMeshCollision::Baked{instance.Id, std::numeric_limits<uint32_t>::max()}
-					);
-				}
-				return;
-			}
-
-			// **A mesh mid-edit registers nothing rather than an empty shape.**
-			// Vertices added and no triangle yet is the ordinary state right
-			// after `Instance.new("EditableMesh")`, and a hull of three points
-			// with no soup behind it is a collider that stops nothing. The
-			// revision is left unrecorded so the next call tries again.
-			if (mesh.Positions.empty() || mesh.Indices.size() < 3) {
-				// Retried every tick until it becomes valid, which is right and
-				// is also what a mesh that never becomes valid looks like: a
-				// part with no collision and nothing saying why.
-				ENGINE_TRACE_EVERY(
-					5.0,
-					"an editable mesh has {} position(s) and {} index/indices; no collider yet",
-					mesh.Positions.size(),
-					mesh.Indices.size()
-				);
-				return;
-			}
-
-			// **The soup for every demanded shape and the hull only when asked**,
-			// which is the difference between this being affordable and not.
-			// Measured with the bench preset on a terrain chunk of 4,225 points
-			// beside 2,000 resident shapes: the full refresh costs 0.885 ms. A
-			// quickhull alone cost 7.3 ms in the same terrain fixture, and a heightfield's
-			// convex hull is a dome over its summit that no collider in that
-			// scene will ever ask for. `game::AddCollisionShapes` bakes both
-			// because a delivered mesh is baked once at load; this runs on the
-			// tick a script builds geometry, and a streamed world builds one a
-			// tick for as long as somebody keeps walking.
-			//
-			// A part that is switched to `Hull` later gets one on the next
-			// refresh, because the test below is "wanted and missing" rather
-			// than "changed".
+			// revision, and look again. One with no shape yet gets an empty one,
+			// because a mesh collider with no shape collides as its whole bound; it
+			// waits colliding with nothing, under a revision no mesh reaches.
+			const bool waits = std::ranges::binary_search(deferred, id);
+			if (waits || wish->Compounds != 0) unsettled.push_back(id);
+			if (waits && known != nullptr) continue;
+			// **The soup for every wanted shape and the hull only when asked.**
+			// Measured with the bench preset on a terrain chunk of 4,225 points, a
+			// quickhull alone cost 7.3 ms, and a heightfield's convex hull is a dome
+			// over its summit that no collider in that scene will ever ask for.
+			// `game::AddCollisionShapes` bakes both because a delivered mesh is baked
+			// once at load; this runs on the tick a script builds geometry.
 			builds.push_back(
 				CollisionBuild{
-					.Name = name,
-					.Source = &mesh,
-					.WantsHull = demand->Hull,
-					.Split = EditableMeshSplitsCollision(store, instance, mesh),
-					.Mesh = {},
-					.Hull = {},
+					.Instance = id,
+					.Revision = waits ? std::numeric_limits<uint32_t>::max() : mesh->Revision,
+					.Source = mesh,
+					.WantsHull = !waits && wish->Hulls != 0,
+					.Split = waits || EditableMeshSplitsCollision(store, instance, *mesh),
 				}
 			);
-			seen.push_back(EditableMeshCollision::Baked{instance.Id, mesh.Revision});
-		});
+		}
 
 		// The store is read-only until this fork-join finishes, so each source
 		// pointer remains valid and no world storage reaches a later tick. With
@@ -938,57 +766,40 @@ namespace engine::scene {
 				2
 			);
 		}
-		// **The shapes of meshes that are gone, dropped here.** A streamed
-		// world creates and destroys a mesh per chunk, and a table that only
-		// grew would hold a hull and a triangle soup for every chunk anybody
-		// ever walked past. Nothing can name them again: the content name
-		// carries the entity's generation, so even a reused id mints a new one.
-		// `Store::Each` has no ordering contract. Sort once at the owner-thread
-		// barrier, then merge the two ledgers instead of checking every old row
-		// against every live mesh. A terrain with N retained chunks used to make
-		// this housekeeping O(N squared) even when no worker had any geometry to
-		// build.
-		std::sort(seen.begin(), seen.end(), BakedBefore);
-		std::vector<core::Name> forgotten;
-		if (heldBaked != nullptr) {
-			size_t live = 0;
-			for (const EditableMeshCollision::Baked &was : heldBaked->Rows) {
-				while (live < seen.size() && seen[live].Instance < was.Instance) {
-					live++;
-				}
-				if (live == seen.size() || seen[live].Instance != was.Instance) {
-					forgotten.emplace_back("editable-mesh://" + std::to_string(was.Instance));
-				}
-			}
-		}
 
+		// Committed after every worker has joined, in place: the ECS owns the only
+		// table, and a copy of it would copy every unchanged terrain BVH.
 		const size_t changed = builds.size() + forgotten.size();
-
-		if (changed == 0) {
-			return 0;
-		}
-
-		// Commit after every worker has joined. Keeping the resident shape table
-		// in place avoids copying every unchanged terrain BVH just to replace one
-		// chunk. The ECS still owns the only table and observes the whole edit at
-		// this owner-thread barrier.
-		if (store.Resource<CollisionShapes>() == nullptr) {
-			store.SetResource(CollisionShapes{});
-		}
-		CollisionShapes *shapes = store.ResourceMutable<CollisionShapes>();
-		for (CollisionBuild &build : builds) {
-			shapes->SetMesh(build.Name, std::move(build.Mesh));
-			if (build.WantsHull) {
-				shapes->SetHull(build.Name, std::move(build.Hull));
+		if (changed != 0) {
+			if (!store.HasResource<CollisionShapes>()) store.SetResource(CollisionShapes{});
+			if (!store.HasResource<EditableMeshCollision>()) store.SetResource(EditableMeshCollision{});
+			CollisionShapes &shapes = *store.ResourceMutable<CollisionShapes>();
+			std::vector<EditableMeshCollision::Baked> &rows =
+				store.ResourceMutable<EditableMeshCollision>()->Rows;
+			const auto rowOf = [&rows](uint64_t id) {
+				return std::ranges::lower_bound(rows, id, {}, &EditableMeshCollision::Baked::Instance);
+			};
+			for (CollisionBuild &build : builds) {
+				const core::Name name = EditableMeshContentName(store, ecs::Entity{build.Instance});
+				shapes.SetMesh(name, std::move(build.Mesh));
+				if (build.WantsHull) shapes.SetHull(name, std::move(build.Hull));
+				const auto row = rowOf(build.Instance);
+				if (row != rows.end() && row->Instance == build.Instance)
+					row->Revision = build.Revision;
+				else
+					rows.insert(row, {build.Instance, build.Revision});
+			}
+			// A streamed world makes and destroys a mesh per chunk, and nothing can name
+			// one that is gone again: the name carries the entity's generation.
+			for (const uint64_t id : forgotten) {
+				shapes.Forget(core::Name("editable-mesh://" + std::to_string(id)));
+				rows.erase(rowOf(id));
 			}
 		}
-		for (const core::Name name : forgotten) {
-			shapes->Forget(name);
-		}
-
-		EditableMeshCollision baked;
-		baked.Rows = std::move(seen);
-		store.SetResource(std::move(baked));
+		const CollisionShapes *shapes = CollisionShapesOf(store);
+		store.ResourceMutable<ShapedColliders>()->Settle(
+			std::move(unsettled), shapes != nullptr ? shapes->Edition() : 0
+		);
 		return changed;
 	}
 
@@ -1890,9 +1701,21 @@ namespace engine::scene {
 
 	bool SyncSplitCollision(ecs::Store &store) {
 		// Most worlds have no editable mesh and no cell; neither walk runs.
-		if (store.Query<const EditableMesh>().Count() == 0 &&
-			store.Query<const SplitCollisionCell>().Count() == 0)
-			return false;
+		const size_t standing = store.Query<const SplitCollisionCell>().Count();
+		if (store.Query<const EditableMesh>().Count() == 0 && standing == 0) return false;
+		const ShapedColliders &lists = ShapedCollidersOf(store);
+		if (lists.Cut().empty() && standing == 0) return false;
+		// Where the owners stand and how they draw their mesh. Zero is a component
+		// nobody observes, whose writes are not known.
+		const std::array versions{
+			store.ComponentChangeVersion<Transform>(),
+			store.ComponentChangeVersion<Visual>(),
+			store.ComponentChangeVersion<Bounds>(),
+			store.ComponentChangeVersion<EditableMeshFit>(),
+		};
+		if (!lists.CutsMoved(versions)) return false;
+		const std::vector<ecs::Entity> owners(lists.Cut().begin(), lists.Cut().end());
+		store.ResourceMutable<ShapedColliders>()->CutsLookedAt(versions);
 
 		// The cells there are now, by owner.
 		std::unordered_map<uint64_t, std::vector<ecs::Entity>> cellsOf;
@@ -1909,7 +1732,7 @@ namespace engine::scene {
 		std::vector<Cut> cuts;
 		// An owner in storage wants no cells, so any it had are dropped and are
 		// cut again when it returns to Workspace.
-		for (const ecs::Entity owner : ShapedCollidersOf(store).Editable()) {
+		for (const ecs::Entity owner : owners) {
 			const Collider collider = *store.Get<Collider>(owner);
 			if (collider.Shape != ShapeKind::Mesh || store.Has<SplitCollisionCell>(owner)) continue;
 			uint64_t instance = 0;

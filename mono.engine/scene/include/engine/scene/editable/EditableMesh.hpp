@@ -651,10 +651,8 @@ namespace engine::scene {
 			uint32_t Revision = 0;
 		};
 
-		// Sorted by complete entity id. A streamed terrain can retain hundreds
-		// of editable chunks, so `RefreshEditableMeshCollision` uses binary
-		// lookup and a merge sweep rather than turning its steady-state ledger
-		// maintenance into quadratic work.
+		// Sorted by complete entity id, for a binary search: streamed ground can
+		// have hundreds.
 		std::vector<Baked> Rows;
 	};
 
@@ -690,35 +688,6 @@ namespace engine::scene {
 	// @return How many meshes were baked or forgotten this call.
 	// @since v0.19
 	size_t RefreshEditableMeshCollision(ecs::Store &store, std::span<const uint64_t> deferred = {});
-
-	// One editable mesh some collider needs a baked shape for this tick.
-	struct EditableMeshCollisionDemand {
-		// The `EditableMesh` instance, by complete entity id.
-		uint64_t Instance = 0;
-
-		// Whether a convex hull is wanted as well as the triangle soup.
-		bool Hull = false;
-
-		// Whether the mesh is wanted split into convex hulls.
-		bool Compound = false;
-	};
-
-	// Which editable meshes need a baked collision shape now, sorted by
-	// instance with one row per mesh. A `Mesh`, `Hull` or `Compound` collider
-	// naming one demands it when:
-	//
-	// - `CanQuery` is on: queries run on a const store and cannot build a
-	//   shape on first use, so these are baked up front.
-	// - Otherwise it can only meet bodies, so it is baked once it moves itself
-	//   or a moving collider's bounds come within a margin of its own.
-	//
-	// A collider with `CanCollide`, `CanTouch` and `CanQuery` all off demands
-	// nothing, and the refresh forgets any shape it already had.
-	// @param store The world.
-	// @param out Receives the demand; cleared first.
-	void CollectEditableMeshCollisionDemand(
-		const ecs::Store &store, std::vector<EditableMeshCollisionDemand> &out
-	);
 
 	// Mesh colliders over this many triangles collide through cells instead.
 	inline constexpr size_t SPLIT_COLLISION_TRIANGLES = 8'192;
