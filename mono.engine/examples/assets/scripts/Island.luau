@@ -16,8 +16,8 @@
 -- kilometres out are coarse numbers: a step there is two millimetres.
 --
 -- Run it: `client --script Island.luau --stats`
--- The layers are plain colours until their materials are in the content store.
--- `docs/engine/SMOOTH_TERRAIN.md` says how to get them.
+-- The layers wear the materials of `DemoAssets/ground`, which the build bakes, so nothing
+-- has to be downloaded first.
 
 local Lighting = game:GetService("Lighting")
 
@@ -93,7 +93,7 @@ local function Layer(index: number, name: string, material: string, tile: number
 	local layer = Instance.new("TerrainLayer")
 	layer.Name = name
 	layer.Index = index
-	layer.MaterialId = `materials/polyhaven/{material}.amat`
+	layer.MaterialId = `demoassets/ground/{material}.amat`
 	layer.TileSize = tile
 	layer.Color = color
 	for property, value in rules do
@@ -103,19 +103,19 @@ local function Layer(index: number, name: string, material: string, tile: number
 end
 
 -- Later layers lie over earlier ones.
-Layer(0, "Grass", "leafy_grass", 3.4, Color3.new(0.187, 0.255, 0.147), {})
+Layer(0, "Grass", "meadow", 3.4, Color3.new(0.66, 0.68, 0.66), {})
 -- Too steep to stay a meadow, and wet enough to be green all the same.
-Layer(1, "Wood floor", "forest_ground_04", 3.2, Color3.new(0.42, 0.59, 0.30), { MinimumSlope = 24, SlopeBlend = 8 })
-Layer(2, "Sand", "coast_sand_01", 15, Color3.new(1, 1, 1), { MaximumHeight = 3, HeightBlend = 2 })
+Layer(1, "Wood floor", "woodland", 3.2, Color3.new(0.55, 0.82, 0.58), { MinimumSlope = 24, SlopeBlend = 8 })
+Layer(2, "Sand", "beach", 9, Color3.new(0.87, 0.87, 0.90), { MaximumHeight = 3, HeightBlend = 2 })
 -- The beds of the rivers and the stones along them.
-Layer(3, "River stones", "river_small_rocks", 2.9, Color3.new(1, 1, 1), { NearWater = 1.2 })
-Layer(4, "Rock", "aerial_rocks_02", 30, Color3.new(0.46, 0.62, 0.95), { MinimumSlope = 42, SlopeBlend = 9 })
+Layer(3, "River stones", "stones", 2.9, Color3.new(1, 1, 1), { NearWater = 1.2 })
+Layer(4, "Rock", "crag", 30, Color3.new(0.49, 0.50, 0.47), { MinimumSlope = 42, SlopeBlend = 9 })
 -- The wood where a tree is a pixel or two and no longer closes over the next: the tops of its
 -- crowns, under the trees that are still drawn and on to the horizon. It keeps to the slopes and
 -- heights the trees below bear: whole to 23 degrees and 1230 metres, gone at 35 degrees
 -- and 2000 metres. Two layers, for it ends sharply at the beach and slowly at the top.
 local function Canopy(index: number, name: string, lowest: number, highest: number, blend: number)
-	Layer(index, name, "leafy_grass", 48, Color3.new(0.15, 0.25, 0.11), {
+	Layer(index, name, "meadow", 48, Color3.new(0.53, 0.59, 0.52), {
 		From = TREE_REACH * 0.2,
 		CrownSize = 7,
 		MaximumSlope = 23,
@@ -411,9 +411,9 @@ for _, bank in BANKS do
 		stone.CFrame = CFrame.new(place + Vector3.new(0, size * 0.18, 0))
 			* CFrame.Angles(cast:NextNumber(-0.2, 0.2), cast:NextNumber(0, math.pi * 2), cast:NextNumber(-0.2, 0.2))
 		stone.MeshId = stones[cast:NextInteger(1, #stones)].ContentId
-		stone.Color = Color3.fromRGB(126, 124, 116):Lerp(Color3.fromRGB(92, 98, 82), cast:NextNumber())
+		stone.Color = Color3.fromRGB(240, 238, 226):Lerp(Color3.fromRGB(180, 190, 164), cast:NextNumber())
 		local material = Instance.new("Material")
-		material.MaterialId = "materials/polyhaven/aerial_rocks_02.amat"
+		material.MaterialId = "demoassets/ground/ledge.amat"
 		material.Parent = stone
 		stone.Parent = workspace
 	end

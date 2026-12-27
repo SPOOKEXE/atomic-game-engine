@@ -80,14 +80,18 @@ A layer without a material is its plain `Color`. Until the maps of a named mater
 and where it was never published, the `Color` tints a plain brown of the usual brightness
 of ground instead.
 
-The `Island` demo names five materials of Poly Haven, which are in the public domain.
-This downloads them and puts them into your content store:
+The `Island` and `Oasis` demos wear the ten materials of [DemoAssets/ground](../../DemoAssets/ground/README.md):
+grass, the floor of a wood, stones, sands and rock. They are image graphs, the build bakes them, and
+nothing has to be downloaded. Any world of a program that ships them can name one, such as
+`demoassets/ground/meadow.amat`.
+
+`scripts/fetch-materials.py` downloads others that are free to use, such as those of Poly Haven, and
+`contentimport` puts them into your content store:
 
 ```sh
 just build contentimport
 python3 scripts/fetch-materials.py --out ~/Documents/atomic-game-engine/cdn/raw \
-	--sources polyhaven \
-	--names leafy_grass,forest_ground_04,coast_sand_01,aerial_rocks_02,river_small_rocks
+	--sources polyhaven --names leafy_grass,aerial_rocks_02
 .cache/build/dev/tools/contentimport --publish
 ```
 

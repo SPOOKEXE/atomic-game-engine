@@ -18,11 +18,8 @@
 -- waves are higher.
 --
 -- Run it: `client --script Oasis.luau --stats`
--- The ground is plain colours until its materials are in the content store. They come from
--- Poly Haven: `scripts/fetch-materials.py --sources polyhaven --names sand_03,
--- aerial_beach_01,leafy_grass,marble_cliff_01,marble_cliff_04,
--- ganges_river_pebbles` and then `contentimport --publish`.
--- `docs/engine/SMOOTH_TERRAIN.md` has the paths.
+-- The ground wears the materials of `DemoAssets/ground`, which the build bakes, so nothing
+-- has to be downloaded first.
 
 local Lighting = game:GetService("Lighting")
 local StarterPlayer = game:GetService("StarterPlayer")
@@ -289,7 +286,7 @@ local function Layer(index: number, name: string, material: string, tile: number
 	local layer = Instance.new("TerrainLayer")
 	layer.Name = name
 	layer.Index = index
-	layer.MaterialId = `materials/polyhaven/{material}.amat`
+	layer.MaterialId = `demoassets/ground/{material}.amat`
 	layer.TileSize = tile
 	layer.Color = color
 	for property, value in rules do
@@ -301,8 +298,8 @@ end
 -- Later layers lie over earlier ones. No height bears those with 900: they are only painted.
 -- Fine sand at one's feet. Further off, where the sea comes, the ripples it leaves. They
 -- lie under every other cover and on no steep ground, so that no sand hangs on a cliff.
-Layer(0, "Sand", "sand_03", 2.6, Color3.new(2.5, 2.4, 2.6), {})
-Layer(1, "Rippled sand", "aerial_beach_01", 21, Color3.new(1.25, 1.12, 0.98), {
+Layer(0, "Sand", "sand", 2.6, Color3.new(1.15, 1.15, 1.2), {})
+Layer(1, "Rippled sand", "ripples", 8, Color3.new(1.25, 1.25, 1.3), {
 	From = 9,
 	MaximumHeight = 1.7,
 	HeightBlend = 0.6,
@@ -310,16 +307,16 @@ Layer(1, "Rippled sand", "aerial_beach_01", 21, Color3.new(1.25, 1.12, 0.98), {
 	SlopeBlend = 8,
 })
 -- Thin on the dune and dense behind it.
-Layer(COVERS.Grass.Layer, "Grass", "leafy_grass", 2.4, Color3.new(0.33, 0.56, 0.27), {
+Layer(COVERS.Grass.Layer, "Grass", "meadow", 2.4, Color3.new(1.18, 1.30, 1.20), {
 	MinimumHeight = 3.15,
 	HeightBlend = 1.6,
 	MaximumSlope = 26,
 	SlopeBlend = 10,
 })
-Layer(3, "Cliff", "marble_cliff_04", 12, Color3.new(0.86, 0.86, 0.86), { MinimumSlope = 36, SlopeBlend = 8 })
-Layer(COVERS.Shingle.Layer, "Shingle", "ganges_river_pebbles", 2.2, Color3.new(1, 1, 1), { MinimumHeight = 900 })
-Layer(COVERS.Rock.Layer, "Shelf", "marble_cliff_01", 5, Color3.new(0.6, 0.62, 0.64), { MinimumHeight = 900 })
-Layer(COVERS.Dry.Layer, "Dry grass", "leafy_grass", 3.1, Color3.new(0.39, 0.57, 0.32), { MinimumHeight = 900 })
+Layer(3, "Cliff", "cliff", 12, Color3.new(1.25, 1.25, 1.25), { MinimumSlope = 36, SlopeBlend = 8 })
+Layer(COVERS.Shingle.Layer, "Shingle", "pebbles", 2.2, Color3.new(0.8, 0.8, 0.8), { MinimumHeight = 900 })
+Layer(COVERS.Rock.Layer, "Shelf", "ledge", 5, Color3.new(0.9, 0.9, 0.9), { MinimumHeight = 900 })
+Layer(COVERS.Dry.Layer, "Dry grass", "meadow", 3.1, Color3.new(1.45, 1.25, 1.40), { MinimumHeight = 900 })
 
 local random = Random.new(3)
 
@@ -690,9 +687,9 @@ local function LayStone(x: number, z: number, size: number, sunk: number)
 		* CFrame.Angles(random:NextNumber(-0.3, 0.3), random:NextNumber(0, math.pi * 2), random:NextNumber(-0.3, 0.3))
 	stone.MeshId = stones[random:NextInteger(1, #stones)].ContentId
 	stone.CollisionShape = Enum.ShapeKind.Hull
-	stone.Color = Color3.fromRGB(136, 134, 128):Lerp(Color3.fromRGB(92, 92, 90), random:NextNumber())
+	stone.Color = Color3.fromRGB(255, 251, 242):Lerp(Color3.fromRGB(200, 200, 196), random:NextNumber())
 	local material = Instance.new("Material")
-	material.MaterialId = "materials/polyhaven/marble_cliff_01.amat"
+	material.MaterialId = "demoassets/ground/ledge.amat"
 	material.Parent = stone
 	stone.Parent = workspace
 end
