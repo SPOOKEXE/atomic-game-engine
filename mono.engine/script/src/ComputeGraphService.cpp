@@ -268,8 +268,8 @@ namespace engine::script {
 				call.Raise(cg::Describe(cg::Status::StaleOwner));
 			// A replica's store takes a new identity with every snapshot and overlay
 			// it applies, and its scripts go on through all of them.
-			const bool replaced = !call.World().AdoptOnly() &&
-								  bridge->Identity().Generation != call.World().Identity();
+			const bool replaced =
+				!call.World().AdoptOnly() && bridge->Identity().Generation != call.World().Identity();
 			if (replaced || bridge->Identity().World != call.World().Name()) {
 				bridge->Detach();
 				call.Raise(cg::Describe(cg::Status::StaleOwner));
