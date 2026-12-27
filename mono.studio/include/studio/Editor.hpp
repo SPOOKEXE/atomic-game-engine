@@ -7902,6 +7902,11 @@ namespace studio {
 			// Cache decisions continue collecting with their own sampled display.
 			bool Paused = false;
 
+			// The world that was on screen when the shown frames were published, and
+			// when that was, on the editor's clock. A paused graph names both.
+			std::string TakenWorld;
+			double TakenSeconds = 0.0;
+
 			// Index into `FRAME_GRAPH_INTERVALS`. Zero means every frame.
 			int Interval = 0;
 

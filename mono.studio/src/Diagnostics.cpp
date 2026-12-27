@@ -43,6 +43,7 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
+#include <format>
 #include <imgui.h>
 #include <iterator>
 #include <limits>
@@ -159,6 +160,28 @@ namespace studio {
 		}
 		selected = snapshots[chosen];
 		return true;
+	}
+
+	std::string_view DescribeDeviceSpan(std::string_view name) {
+		if (name == "gpu frame") {
+			return "One frame on the GPU, from its first timestamp to its last.";
+		}
+		if (name == "unaccounted") {
+			return "GPU time between passes that no timestamp covers.";
+		}
+		return "Time the GPU spent in this pass, from its own timestamps. Recording it is CPU work, in "
+			   "the frame graph.";
+	}
+
+	std::string DescribeHeldFrames(std::string_view held, std::string_view shown, double seconds) {
+		const auto whole = static_cast<long long>(std::max(seconds, 0.0));
+		const std::string age = whole < 60	   ? std::format("{} s", whole)
+								: whole < 3600 ? std::format("{} min", whole / 60)
+											   : std::format("{} h", whole / 3600);
+		std::string text = held.empty() ? "no world" : std::string(held);
+		text += std::format(", {} ago", age);
+		if (held != shown) text += std::format(", not {}", shown.empty() ? "what is shown now" : shown);
+		return text;
 	}
 
 	std::string_view
@@ -1682,6 +1705,11 @@ namespace studio {
 		// before the pointer reaches it.
 		const int chosen = std::clamp(view.Interval, 0, static_cast<int>(FRAME_GRAPH_INTERVALS.size()) - 1);
 		const float interval = FRAME_GRAPH_INTERVALS[static_cast<size_t>(chosen)];
+		// Both panels of a played world are one run, and the graphs cover the two.
+		const auto shownWorld = [&] {
+			const WorldId world = RunScope();
+			return world.IsValid() ? std::string(Universe->NameOf(world).Text()) : std::string();
+		};
 
 		{
 			ENGINE_PROFILE_CAT("frame graph sampling", engine::core::ProfileCategory::Engine);
@@ -1784,6 +1812,8 @@ namespace studio {
 			std::optional<engine::core::FrameTriggerHit> fired;
 			bool stale = false;
 			if (!view.Paused && sampler.Take(view, stale, fired)) {
+				view.TakenWorld = shownWorld();
+				view.TakenSeconds = ImGui::GetTime();
 				view.DisplayDirty = stale;
 				view.TableOrderDirty = true;
 				view.FocusRoot = FrameGraph::NO_PARENT;
@@ -2040,16 +2070,19 @@ namespace studio {
 			}
 
 			if (view.Paused) {
+				const std::string held =
+					DescribeHeldFrames(view.TakenWorld, shownWorld(), ImGui::GetTime() - view.TakenSeconds);
 				ImGui::SameLine();
 				ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
 				if (view.PausedByRule) {
 					ImGui::Text(
-						"- stopped: %s was %.2f ms",
+						"- stopped: %s was %.2f ms (%s)",
 						view.Fired.Subject.c_str(),
-						static_cast<double>(view.Fired.Reading)
+						static_cast<double>(view.Fired.Reading),
+						held.c_str()
 					);
 				} else {
-					ImGui::TextUnformatted("- paused");
+					ImGui::Text("- paused: %s", held.c_str());
 				}
 				ImGui::PopStyleColor();
 			} else if (interval > 0.0f && view.Mode == DiagnosticAggregation::Average) {
@@ -2614,7 +2647,8 @@ namespace studio {
 				}
 				ImGui::Spacing();
 				const std::string_view description =
-					DescribeDiagnosticSpan(hovered->Name, hovered->Category, hovered->Reported);
+					gpu ? DescribeDeviceSpan(hovered->Name)
+						: DescribeDiagnosticSpan(hovered->Name, hovered->Category, hovered->Reported);
 				ImGui::TextWrapped("%.*s", static_cast<int>(description.size()), description.data());
 				ImGui::Text(
 					"%s owner   %s%s",

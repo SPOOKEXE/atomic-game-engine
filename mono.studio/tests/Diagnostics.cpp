@@ -36,7 +36,9 @@ using engine::core::FrameGraph;
 using engine::core::FrameSpan;
 using studio::AccumulateDiagnosticSpans;
 using studio::AppendUnaccountedDiagnosticSpans;
+using studio::DescribeDeviceSpan;
 using studio::DescribeDiagnosticSpan;
+using studio::DescribeHeldFrames;
 using studio::DiagnosticAggregation;
 using studio::DiagnosticSpan;
 using studio::FilterDiagnosticSpans;
@@ -475,6 +477,18 @@ TEST_CASE("the profilers keep reported work and its ancestors", "[studio][diagno
 			DescribeDiagnosticSpan("unaccounted", engine::core::ProfileCategory::Engine, false)
 				.find("not covered") != std::string_view::npos
 		);
+		// A pass on the GPU is no CPU work.
+		for (const std::string_view pass : {"gpu foliage", "gpu frame", "unaccounted"}) {
+			CHECK(DescribeDeviceSpan(pass).find("GPU") != std::string_view::npos);
+			CHECK_FALSE(DescribeDeviceSpan(pass).starts_with("CPU"));
+		}
+	}
+
+	SECTION("a paused graph says whose frames it holds and how old they are") {
+		CHECK(DescribeHeldFrames("Tuft", "Tuft", 12.9) == "Tuft, 12 s ago");
+		CHECK(DescribeHeldFrames("Tuft", "Space Demo", 200.0) == "Tuft, 3 min ago, not Space Demo");
+		CHECK(DescribeHeldFrames("Tuft", "", 7300.0) == "Tuft, 2 h ago, not what is shown now");
+		CHECK(DescribeHeldFrames("", "", -1.0) == "no world, 0 s ago");
 	}
 }
 

@@ -206,6 +206,15 @@ namespace studio {
 	// has a tooltip that merely repeats its label.
 	std::string_view
 	DescribeDiagnosticSpan(std::string_view name, engine::core::ProfileCategory category, bool reported);
+	// The same for a bar of the GPU's graph, whose rows carry the category their colour
+	// comes from and are none of the CPU work it stands for.
+	std::string_view DescribeDeviceSpan(std::string_view name);
+
+	// What a graph that stands still shows: whose frames, and how old they are.
+	//
+	// @param held The world they were taken of.
+	// @param shown The world on screen now, named only when it is another.
+	std::string DescribeHeldFrames(std::string_view held, std::string_view shown, double seconds);
 
 	// One system's count in a frame, or its mean over a window.
 	struct DiagnosticCount {
