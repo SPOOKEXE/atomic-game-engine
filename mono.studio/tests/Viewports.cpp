@@ -485,6 +485,17 @@ namespace studio {
 			return {first, second, part};
 		}
 
+		// Two worlds in Play from the start: the second panel is a client, then come the
+		// other world's server and its client, which splits the main panel as well.
+		static void PlayAnother(Editor &editor, WorldId world) {
+			editor.ResizeViewports(3);
+			for (const size_t index : {size_t{1}, size_t{2}}) {
+				editor.Extras[index].World = world;
+				editor.Extras[index].Open = true;
+			}
+			editor.Extras[2].SplitBeside = 1;
+		}
+
 		static size_t Focused(const Editor &editor) {
 			return editor.FocusedViewport;
 		}
@@ -681,6 +692,23 @@ namespace studio {
 			editor.WorldTarget = {96, 96};
 			Present(editor, 0);
 			return editor.Renderer.Visibility();
+		}
+
+		// A part in the main panel's world, in front of a camera at the origin.
+		static Entity StandPart(Editor &editor) {
+			Entity part;
+			editor.Universe->Enter(editor.Active, [&](engine::ecs::Store &store) {
+				part = store.CreateInstance(engine::scene::PartClass(), "Still");
+				store.SetParent(part, engine::scene::WorkspaceOf(store));
+			});
+			PlacePart(editor, part, {0.0f, 0.0f, -10.0f});
+			return part;
+		}
+
+		static void PlacePart(Editor &editor, Entity part, engine::core::Vector3 at) {
+			editor.Universe->Enter(editor.Active, [&](engine::ecs::Store &store) {
+				store.GetMutable<engine::scene::Transform>(part)->Frame = engine::core::CFrame(at);
+			});
 		}
 
 		static void SetFieldOfView(Editor &editor, size_t viewport, float fieldOfView) {
@@ -2471,6 +2499,36 @@ namespace {
 		studio::Keybinds::SetScope(previousScope);
 	}
 
+	// `--demo` with `--run play` starts here, before there is a layout.
+	TEST_CASE("clients of a first layout share the centre with the server", "[studio][viewports][layout]") {
+		using Probe = studio::ViewportCameraProbe;
+		GuiContext context;
+		ImGuiIO &io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.DisplaySize = ImVec2(1280.0f, 720.0f);
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		const Probe::SideBySide worlds = Probe::PrepareSideBySide(editor);
+		Probe::PlayAnother(editor, worlds.First);
+		for (int settle = 0; settle < 8; ++settle) {
+			ImGui::NewFrame();
+			Probe::DrawInterface(editor);
+			ImGui::Render();
+		}
+
+		const auto width = [&editor](size_t index) {
+			const ImGuiWindow *window = ImGui::FindWindowByName(Probe::Identity(editor, index));
+			REQUIRE(window != nullptr);
+			return window->Size.x;
+		};
+		// The servers are tabs of one panel.
+		const float all = width(0) + width(1) + width(3);
+		CAPTURE(width(0), width(1), width(2), width(3));
+		CHECK(width(1) == Catch::Approx(all / 2.0f).margin(4.0f));
+		CHECK(width(0) == Catch::Approx(all / 4.0f).margin(4.0f));
+		CHECK(width(3) == Catch::Approx(all / 4.0f).margin(4.0f));
+	}
+
 	TEST_CASE(
 		"a camera drag in another viewport does not move the inspectors", "[studio][viewports][input]"
 	) {
@@ -4241,7 +4299,9 @@ TEST_CASE(
 	studio::SetConfigRoot(scratch.Root);
 	studio::Editor editor;
 	REQUIRE(studio::ViewportCameraProbe::Initialise(editor, 1));
-	(void)studio::ViewportCameraProbe::BodyVisibility(editor);
+	// The first picture is new whatever its rows are, so they are signed from the second on.
+	for (int frame = 0; frame < 2; ++frame)
+		(void)studio::ViewportCameraProbe::BodyVisibility(editor);
 	studio::ViewportCameraProbe::RetainCacheImages(editor);
 	const auto before = studio::ViewportCameraProbe::CacheProfile(editor);
 	for (size_t opportunity = 0; opportunity < 4; opportunity++)
@@ -4260,6 +4320,49 @@ TEST_CASE(
 	const size_t scene = static_cast<size_t>(engine::render::PresentationCacheLayer::SceneImage);
 	CHECK(visible.Activities()[scene].Hits == hidden.Activities()[scene].Hits + 1);
 	CHECK(visible.Activities()[scene].Writes == hidden.Activities()[scene].Writes);
+}
+
+// The rows are read only where nothing else of a panel's picture moved, so what else moves is
+// kept for each panel by itself.
+TEST_CASE("a still panel is drawn again when nothing but a part moves", "[studio][viewports][cache][gpu]") {
+	using Probe = studio::ViewportCameraProbe;
+	SavedGameScratch scratch;
+	const auto previous = studio::ConfigRoot();
+	struct Restore {
+		std::filesystem::path Previous;
+		~Restore() {
+			studio::SetConfigRoot(Previous);
+		}
+	} restore{previous};
+	studio::SetConfigRoot(scratch.Root);
+	studio::Editor editor;
+	REQUIRE(Probe::Initialise(editor, 2));
+	Probe::ShowSecondWorld(editor);
+	const engine::ecs::Entity part = Probe::StandPart(editor);
+	for (const size_t viewport : {0, 1})
+		Probe::Present(editor, viewport);
+	Probe::RetainCacheImages(editor);
+	const auto redrawn = [&] {
+		Probe::Present(editor, 0);
+		return Probe::CacheProfile(editor).LastDamage().Objects;
+	};
+	const auto place = [&](float x) { Probe::PlacePart(editor, part, {x, 0.0f, -10.0f}); };
+	for (int frame = 0; frame < 4; ++frame)
+		(void)redrawn();
+	CHECK_FALSE(redrawn());
+
+	place(0.5f);
+	CHECK(redrawn());
+	CHECK_FALSE(redrawn());
+
+	// Another panel whose camera moves takes nothing from it.
+	for (int frame = 0; frame < 3; ++frame) {
+		Probe::SetFieldOfView(editor, 1, 0.7f + 0.1f * static_cast<float>(frame));
+		Probe::Present(editor, 1);
+		CHECK_FALSE(redrawn());
+	}
+	place(1.0f);
+	CHECK(redrawn());
 }
 
 // Whoever types a shader in Studio goes on typing while it compiles. It reads the programs the

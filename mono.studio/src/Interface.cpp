@@ -463,12 +463,16 @@ namespace studio {
 					}
 				}
 			}
-			// Play clients split their source dock when drawn, so do not split them
-			// twice.
-			const bool splitViewports =
-				std::any_of(Extras.begin(), Extras.end(), [](const ViewportState &view) {
-					return view.Open && view.SplitBeside == 0;
-				});
+			// Play clients split their source dock when drawn, and take their share of
+			// what it is then. A half made here would empty as they leave it, and the
+			// server's panel alone would get that room.
+			bool splitViewports = false;
+			bool splitByClients = false;
+			for (const ViewportState &view : Extras) {
+				if (!view.Open) continue;
+				(view.SplitBeside == 0 ? splitViewports : splitByClients) = true;
+			}
+			splitViewports = splitViewports && !splitByClients;
 			BuildDefaultLayout(dockspace, extraTitles, splitViewports, pluginWindows);
 		}
 
