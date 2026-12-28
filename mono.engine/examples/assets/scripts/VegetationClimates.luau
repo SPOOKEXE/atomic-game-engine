@@ -167,6 +167,15 @@ for _, spot in spots do
 	)
 end
 
+-- A player stands in the middle with their camera behind them, so nothing as tall as they are grows there.
+for behind = 0, 14, 3.5 do
+	for _, plant in vegetation:GetPlantsNear(Vector3.new(0, Height(0, behind), behind), 5, layer, { Ground = false }) do
+		if plant.Height > 1 then
+			vegetation:Clear(plant.Position, 0.3, layer)
+		end
+	end
+end
+
 -- The view before there is a character to follow.
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
 local shot = starterPlayerScripts and starterPlayerScripts:FindFirstChild("DemoCamera")

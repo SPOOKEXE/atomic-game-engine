@@ -214,6 +214,16 @@ start.Size = Vector3.new(4, 0.2, 4)
 start.CFrame = CFrame.new(0, Height(0, 46) + 0.1, 46)
 start.Parent = workspace
 
+-- The player's camera hangs behind them, so nothing as tall as they are grows there.
+for behind = 0, 14, 3.5 do
+	local over = Vector3.new(0, Height(0, 46 + behind), 46 + behind)
+	for _, plant in vegetation:GetPlantsNear(over, 5, layer, { Ground = false }) do
+		if plant.Height > 1 then
+			vegetation:Clear(plant.Position, 0.3, layer)
+		end
+	end
+end
+
 -- A client on its own has no server to give its player somebody to walk. The slope is
 -- solid once its mesh has been read, a tick after it was made.
 local alone = game:GetService("Players").LocalPlayer :: Player?

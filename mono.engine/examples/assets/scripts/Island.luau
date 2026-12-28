@@ -329,6 +329,14 @@ if beside then
 	start.CastShadow = false
 	start.Anchored = true
 	start.Parent = workspace
+	-- The bank climbs behind a player, so their camera hangs low over it: no grass there.
+	for behind = 0, 14, 3.5 do
+		local over = start.Position - start.CFrame.LookVector * behind + Vector3.new(0, 400, 0)
+		local place = ground:FindGround(over, Vector3.new(0, -800, 0))
+		if place then
+			vegetation:Clear(place, 3.5, wood)
+		end
+	end
 end
 
 local starterPlayerScripts = game:GetService("StarterPlayer"):FindFirstChild("StarterPlayerScripts")
