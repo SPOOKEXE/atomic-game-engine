@@ -1094,3 +1094,47 @@ TEST_CASE(
 	buffer.Clear();
 	CHECK_FALSE(buffer.Holds(11, 1));
 }
+
+TEST_CASE("the buffer lists what may stand elsewhere than at the last look", "[replication][interpolation]") {
+	const Entity still(77);
+	SnapshotBuffer buffer(Steady());
+	std::vector<Entity> moved{MOVER};
+	buffer.Record(10, MOVER, At(0));
+	buffer.Record(10, still, At(5));
+
+	// The first look knows nothing, and a pose the clock has not reached is ahead.
+	CHECK_FALSE(buffer.TakeMoved(moved));
+	CHECK(moved.empty());
+
+	const auto run = [&](uint64_t first, uint64_t last, bool moves) {
+		size_t listed = 0;
+		for (uint64_t tick = first; tick <= last; tick++) {
+			buffer.Record(tick, MOVER, At(moves ? static_cast<float>(tick) : 100.0f));
+			buffer.Record(tick, still, At(5));
+			const auto before = buffer.Sample(MOVER);
+			buffer.Advance(1.0 / TICK_RATE);
+			REQUIRE(buffer.TakeMoved(moved));
+			const bool named = std::ranges::count(moved, MOVER) != 0;
+			// A pose that is not where it was is always named.
+			if (before->Position.X != buffer.Sample(MOVER)->Position.X) CHECK(named);
+			listed += named ? 1 : 0;
+			if (tick > first + 8) CHECK(std::ranges::count(moved, still) == 0);
+		}
+		return listed;
+	};
+	CHECK(run(11, 30, true) == 20);
+	// It comes to a stand and leaves the list some ticks later.
+	CHECK(run(31, 60, false) < 10);
+
+	buffer.Forget(still);
+	REQUIRE(buffer.TakeMoved(moved));
+	buffer.Record(61, still, At(9));
+	buffer.Forget(still);
+	REQUIRE(buffer.TakeMoved(moved));
+	CHECK(std::ranges::count(moved, still) == 1);
+	REQUIRE(buffer.TakeMoved(moved));
+	CHECK(std::ranges::count(moved, still) == 0);
+
+	buffer.Translate(Vector3{1.0f, 0.0f, 0.0f});
+	CHECK_FALSE(buffer.TakeMoved(moved));
+}

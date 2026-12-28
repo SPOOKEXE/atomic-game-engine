@@ -10,6 +10,7 @@
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Instance.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/game/PhysicalParticles.hpp>
@@ -65,6 +66,7 @@
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
+#include <array>
 #include <client/Replicated.hpp>
 #include <client/Scene.hpp>
 #include <cstdlib>
@@ -75,11 +77,14 @@
 #include <span>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
+#include <vector>
 
 namespace client {
 
 	using engine::core::CFrame;
 	using engine::core::Name;
+	using engine::core::Vector3;
 	using engine::ecs::Entity;
 	using engine::ecs::Phase;
 	using engine::ecs::Scheduler;
@@ -483,21 +488,6 @@ namespace client {
 			return frame;
 		}
 
-		std::optional<CFrame> PredictedFrame(const Store &store, Entity entity, const CFrame &presented) {
-			const auto *prediction = store.Resource<LocalPlayerPrediction>();
-			if (prediction == nullptr || !prediction->Active) {
-				return std::nullopt;
-			}
-			if (entity == prediction->Root) {
-				return presented;
-			}
-			const auto *limb = store.Get<engine::scene::CharacterLimb>(entity);
-			if (limb != nullptr && limb->Root == prediction->Root) {
-				return presented * engine::scene::CharacterLimbFrame(store, *limb);
-			}
-			return std::nullopt;
-		}
-
 		// Whether `entity` is a body this client stepped for its player in the
 		// last tick (`Client::SubmitOwned`), whose row is then this machine's
 		// latest. A host that steps nothing, as Studio's Play does, has none.
@@ -648,220 +638,412 @@ namespace client {
 			return engine::physics::Advanced(frame, motion->Linear, motion->Angular, travelSeconds);
 		}
 
-		void CollectReplicated(Store &store) {
-			// **Named, because it was the one collector with no span.**
-			// `collect-instances` has had one since v0.5 and this is its twin
-			// for a replicated world, so a `--connect` run's `pre-render` bar
-			// had a hole in it exactly the size of the loop below - which is
-			// also the number `docs/retired/ARCH_REVIEW.md` F3 asks for and nobody
-			// could read.
-			ENGINE_PROFILE_CAT("collect-replicated", engine::core::ProfileCategory::Simulation);
+		// What the draw list was made from, so that a picture makes again only the
+		// rows that may look different from the last one.
+		//
+		// A resource of a replica that is presented. It never crosses a wire or a
+		// save: an empty one makes the next collection walk every row.
+		struct RetainedRows {
+			// Whether the rows below stand for the draw list as it is.
+			bool Ready = false;
+			// Rows made from entities. What stands after them is made anew each time.
+			size_t Base = 0;
+			// The row of an entity. Filled by the first collection that looks one up.
+			std::unordered_map<uint64_t, uint32_t> RowOf;
+			// Rows made again for every picture, since what places them is not one
+			// component of their own: limbs and bodies this client steps.
+			std::vector<Entity> Live;
+			// One for each row, which are in `Live`, and the pass that made it last.
+			//@{
+			std::vector<uint8_t> InLive;
+			std::vector<uint32_t> MadeIn;
+			uint32_t Pass = 0;
+			//@}
+			// Rows placed by something outside the entity on the last picture: the
+			// predicted character, its seat, and what was carried past its last pose.
+			std::vector<Entity> Placed;
+			// Writes of each of `RowWrites` seen so far, and the `Skeleton` rows.
+			std::vector<uint64_t> Seen;
+			uint64_t Skeletons = 0;
+			// Whether the last collection appended particles.
+			bool Particles = false;
+		};
 
-			auto *drawList = store.ResourceMutable<DrawList>();
-			auto *buffer = store.ResourceMutable<SnapshotBuffer>();
-			if (drawList == nullptr || buffer == nullptr) {
-				return;
+		void WriteRetainedRows(engine::core::ByteWriter &, const void *, size_t) {}
+		void ReadRetainedRows(engine::core::ByteReader &, void *destination, size_t count) {
+			auto *rows = static_cast<RetainedRows *>(destination);
+			for (size_t index = 0; index < count; index++)
+				rows[index] = RetainedRows{};
+		}
+
+		// The components one draw row is made from. A new input of
+		// `ReplicatedRowMaker` belongs here too, or its change is not drawn.
+		std::span<const engine::ecs::ComponentId> RowWrites() {
+			using engine::ecs::Components;
+			static const std::array ids{
+				Components::Of<Transform>(),
+				Components::Of<Bounds>(),
+				Components::Of<Visual>(),
+				Components::Of<SurfaceAppearance>(),
+				Components::Of<Tags>(),
+				Components::Of<LocalTransparency>(),
+				Components::Of<engine::scene::CharacterLimb>(),
+				Components::Of<engine::scene::LODAuto>(),
+				Components::Of<engine::scene::LODCustom>(),
+				Components::Of<engine::scene::LODSettings>(),
+				Components::Of<engine::scene::RenderEffects>(),
+				Components::Of<engine::scene::NetworkOwner>(),
+				Components::Of<engine::scene::LocalReveal>(),
+				Components::Of<engine::scene::PlacementCut>(),
+			};
+			return ids;
+		}
+
+		// The same, and the tag that takes a row out of the picture.
+		std::span<const engine::ecs::ComponentId> RowMembers() {
+			static const std::vector<engine::ecs::ComponentId> ids = [] {
+				std::vector<engine::ecs::ComponentId> found(RowWrites().begin(), RowWrites().end());
+				found.push_back(engine::ecs::Components::Of<engine::scene::OutsideWorld>());
+				return found;
+			}();
+			return ids;
+		}
+
+		// Makes the draw row of one replicated entity, for the walk over all of
+		// them and for the pass over the changed ones.
+		class ReplicatedRowMaker {
+		  public:
+			ReplicatedRowMaker(Store &store, SnapshotBuffer &buffer)
+				: World(store), Buffer(buffer), ReckonSeconds(buffer.DeadReckonSeconds()),
+				  Seated(SeatedHere(store)) {
+				const auto *prediction = store.Resource<LocalPlayerPrediction>();
+				if (prediction != nullptr && prediction->Active) {
+					PredictedRoot = prediction->Root;
+					Presented = PredictionPresentationFrame(store, *prediction);
+				}
 			}
 
-			// Advance with the world's frame delta so stalls remain testable.
-			buffer->Advance(store.Time().FrameDelta);
+			// The row, or nothing for an entity that is not drawn.
+			std::optional<DrawInstance>
+			Make(Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual) {
+				ReadColumns(entity);
+				const auto *reveal = Read<engine::scene::LocalReveal>(entity, Columns.Reveal);
+				if (!visual.Visible && (reveal == nullptr || reveal->Share == 0.0f)) return std::nullopt;
 
-			// Zero unless the buffer has run out of ticks to interpolate
-			// between, so the branch below costs a comparison on every ordinary
-			// frame and the component lookups happen only while the link is
-			// actually failing to deliver.
-			const double reckonSeconds = buffer->DeadReckonSeconds();
+				const auto *limb = Read<engine::scene::CharacterLimb>(entity, Columns.Limb);
+				const CFrame frame = Place(entity, transform, bounds, limb);
 
-			// Entity joins are required here; retain draw-list capacity.
-			// Rebuilt from interpolated snapshots on every collection.
-			drawList->Instances.clear();
-			drawList->RowsRevision = engine::render::NextDrawRowsRevision();
-			drawList->Instances.reserve(store.CountMatching<Transform, Bounds, Visual>());
+				// `LocalTransparency` is this machine's alone: nothing arrived to
+				// fill the row, and nothing sends what a script writes into it.
+				DrawInstance instance = engine::scene::MakeDrawInstance(
+					frame,
+					bounds,
+					visual,
+					Read<SurfaceAppearance>(entity, Columns.Appearance),
+					Read<Tags>(entity, Columns.Tagged),
+					entity.Id,
+					Read<LocalTransparency>(entity, Columns.Local),
+					// Which rig this row belongs to, so a portal cuts a replicated
+					// character in one piece.
+					limb,
+					Read<engine::scene::LODAuto>(entity, Columns.LodAuto),
+					Read<engine::scene::LODCustom>(entity, Columns.LodCustom),
+					Read<engine::scene::LODSettings>(entity, Columns.LodSettings),
+					Read<engine::scene::RenderEffects>(entity, Columns.Effects)
+				);
+				if (reveal != nullptr) instance.Reveal = reveal->Share;
+				if (Columns.Cut)
+					instance.Cuts =
+						static_cast<uint16_t>(World.Get<engine::scene::PlacementCut>(entity)->Count);
+				// Fully transparent rows stop here, before residency, sorting,
+				// shadows or portal cloning can charge for geometry that
+				// contributes no pixel.
+				if (instance.Transparency >= 1.0f) return std::nullopt;
+				return instance;
+			}
 
-			// Only Workspace is drawn. The authority sends shared storage too
-			// (`ReplicatedStorage`, `Lighting` and their template rigs), so rows
-			// marked `scene::OutsideWorld` by `scene.world-membership.present`
-			// are left out here, and so is a row the replica hid with `Visible`.
-			// Optional appearance and tag components must not be query requirements.
-			//
-			// **Serial, and the reason is not the crossover.** Rule 5 asks for
-			// the number, so: measured in `release` against a server holding
-			// 20,000 replicated rows, this loop is **1.542 ms at p50, 77 ns a
-			// row** - read off the `collect-replicated` span above. A pool
-			// handover is 7.74 us for eight ranges (`parallel/Jobs.hpp`,
-			// re-measured at `-O3`), so at this row cost the handover is a
-			// quarter of the serial work at about **400 rows**. That is a very
-			// low crossover and the loop clears it by fifty times: at 20,000
-			// rows a perfect split across 23 workers would be about 75 us
-			// against 1.542 ms. `docs/retired/ARCH_REVIEW.md` F3 is right that the
-			// blocker is not the loop shape, and it is right that the
-			// crossover is not the argument either - so the argument has to be
-			// written down rather than implied by leaving it serial.
-			//
-			// **Two things stop it, both outside this loop and neither cheap.**
-			//
-			//  * `SnapshotBuffer::Sample` is not thread-safe and its header says
-			//    why it never will be quietly: it counts `Statistics::Held`
-			//    against `Statistics::Interpolated` on every call, which is what
-			//    says whether the buffer is smoothing anything at all, and that
-			//    header refuses to hide those behind a `mutable`. Twenty-three
-			//    workers incrementing two plain counters is a race, and making
-			//    them atomic puts a contended write on the per-row path this
-			//    loop is trying to make cheaper.
-			//  * The output is a *filtered* `push_back`. `visual.Visible` is a
-			//    field test rather than a query term, so a row's position in the
-			//    walk does not decide its position in the draw list - which is
-			//    exactly what `engine::render::CollectInstances` relies on to let
-			//    workers write `out[base + first + row]` with no atomic and no
-			//    reshuffling. Making this list dense needs `scene::Rendered` in
-			//    the query, and marking it needs a visibility system running in
-			//    a world that `mono.client/AGENTS.md` says advances nothing.
-			//
-			// The four optional joins below are *not* a third reason. They rule
-			// out `EachBatchParallel`, which is handed columns and no entity, but
-			// `Store::EachParallel` hands out entities and could express them.
-			//
-			// So this is a measured decision to leave it, not an unmeasured one:
-			// the win is real and it is bought with a change to `replication`'s
-			// public contract and a new system in the replica. Neither belongs
-			// in a loop rewrite.
-			const auto *prediction = store.Resource<LocalPlayerPrediction>();
-			const CFrame presented =
-				prediction && prediction->Active ? PredictionPresentationFrame(store, *prediction) : CFrame{};
-			const auto seated = SeatedHere(store);
+			// The same for an entity named by a list, which may have gone, or may
+			// not be in the picture any more.
+			std::optional<DrawInstance> Make(Entity entity) {
+				if (!World.Alive(entity) || World.Has<engine::scene::OutsideWorld>(entity))
+					return std::nullopt;
+				const auto *transform = World.Get<Transform>(entity);
+				const auto *bounds = World.Get<Bounds>(entity);
+				const auto *visual = World.Get<Visual>(entity);
+				if (transform == nullptr || bounds == nullptr || visual == nullptr) return std::nullopt;
+				return Make(entity, *transform, *bounds, *visual);
+			}
 
-			// Which optional components the current row's table carries. Rows of
-			// one table arrive together and their component list is the same
-			// interned span, so it is resolved once per table and a row only
-			// pays a `Get` for a component its table actually has.
+			// Whether the entity made last is one for `RetainedRows::Live`.
+			bool IsLive() const {
+				return Columns.Limb || Columns.Owned;
+			}
+
+			// The rows that something outside the entity places in this picture.
+			void ListPlaced(std::vector<Entity> &placed) {
+				placed.clear();
+				if (PredictedRoot != engine::ecs::NULL_ENTITY) placed.push_back(PredictedRoot);
+				if (Seated) placed.push_back(Seated->first);
+				if (ReckonSeconds > 0.0)
+					World.Each<const engine::scene::Motion>([&](Entity entity,
+																const engine::scene::Motion &motion) {
+						if (!(motion.Linear == Vector3::Zero) || !(motion.Angular == Vector3::Zero))
+							placed.push_back(entity);
+					});
+			}
+
+			// Where the predicted character is drawn, for `ContinueCameraBodyPose`.
+			CFrame Presented;
+
+		  private:
+			// Which optional components the rows of one table carry. Rows of one
+			// table arrive together and their component list is the same interned
+			// span, so it is resolved once per table and a row only pays a `Get`
+			// for a component its table has.
 			struct OptionalColumns {
 				const engine::ecs::ComponentId *Table = nullptr;
 				bool Limb = false, Appearance = false, Tagged = false, Local = false, LodAuto = false,
 					 LodCustom = false, LodSettings = false, Effects = false, Owned = false, Reveal = false,
 					 Cut = false;
-			} optional;
-			const auto columnsFor = [&store, &optional](Entity entity) {
-				const std::span<const engine::ecs::ComponentId> carried = store.ComponentsOf(entity);
-				if (carried.data() == optional.Table && optional.Table != nullptr) return;
+			};
+
+			void ReadColumns(Entity entity) {
+				const std::span<const engine::ecs::ComponentId> carried = World.ComponentsOf(entity);
+				if (carried.data() == Columns.Table && Columns.Table != nullptr) return;
 				const auto has = [&carried]<class T>(std::type_identity<T>) {
 					return std::binary_search(
 						carried.begin(), carried.end(), engine::ecs::Components::Of<T>()
 					);
 				};
-				optional.Table = carried.data();
-				optional.Limb = has(std::type_identity<engine::scene::CharacterLimb>{});
-				optional.Appearance = has(std::type_identity<SurfaceAppearance>{});
-				optional.Tagged = has(std::type_identity<Tags>{});
-				optional.Local = has(std::type_identity<LocalTransparency>{});
-				optional.LodAuto = has(std::type_identity<engine::scene::LODAuto>{});
-				optional.LodCustom = has(std::type_identity<engine::scene::LODCustom>{});
-				optional.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
-				optional.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
-				optional.Owned = has(std::type_identity<engine::scene::NetworkOwner>{});
-				optional.Reveal = has(std::type_identity<engine::scene::LocalReveal>{});
-				optional.Cut = has(std::type_identity<engine::scene::PlacementCut>{});
-			};
+				Columns.Table = carried.data();
+				Columns.Limb = has(std::type_identity<engine::scene::CharacterLimb>{});
+				Columns.Appearance = has(std::type_identity<SurfaceAppearance>{});
+				Columns.Tagged = has(std::type_identity<Tags>{});
+				Columns.Local = has(std::type_identity<LocalTransparency>{});
+				Columns.LodAuto = has(std::type_identity<engine::scene::LODAuto>{});
+				Columns.LodCustom = has(std::type_identity<engine::scene::LODCustom>{});
+				Columns.LodSettings = has(std::type_identity<engine::scene::LODSettings>{});
+				Columns.Effects = has(std::type_identity<engine::scene::RenderEffects>{});
+				Columns.Owned = has(std::type_identity<engine::scene::NetworkOwner>{});
+				Columns.Reveal = has(std::type_identity<engine::scene::LocalReveal>{});
+				Columns.Cut = has(std::type_identity<engine::scene::PlacementCut>{});
+			}
+
+			template <class T> const T *Read(Entity entity, bool carried) const {
+				return carried ? World.Get<T>(entity) : nullptr;
+			}
+
+			CFrame Place(
+				Entity entity,
+				const Transform &transform,
+				const Bounds &bounds,
+				const engine::scene::CharacterLimb *limb
+			) {
+				// What this client steps or predicts is drawn where it has it.
+				if (limb != nullptr) {
+					if (Seated && limb->Root == Seated->first)
+						return Seated->second * engine::scene::CharacterLimbFrame(World, *limb);
+				}
+				if (Seated && entity == Seated->first) return Seated->second;
+				if (Columns.Owned && SteppedHere(World, entity)) return transform.Frame;
+				if (PredictedRoot != engine::ecs::NULL_ENTITY) {
+					if (entity == PredictedRoot) return Presented;
+					if (limb != nullptr && limb->Root == PredictedRoot)
+						return Presented * engine::scene::CharacterLimbFrame(World, *limb);
+				}
+
+				std::optional<CFrame> interpolated = Buffer.Sample(limb != nullptr ? limb->Root : entity);
+				// No history: a row that arrived this frame, or the predicted range.
+				// Neither is something to extrapolate.
+				if (!interpolated) return transform.Frame;
+				if (limb != nullptr)
+					interpolated = *interpolated * engine::scene::CharacterLimbFrame(World, *limb);
+				return ReckonSeconds > 0.0 ? DeadReckon(World, entity, *interpolated, bounds, ReckonSeconds)
+										   : *interpolated;
+			}
+
+			Store &World;
+			SnapshotBuffer &Buffer;
+			// Zero unless the buffer has run out of ticks to interpolate between.
+			double ReckonSeconds = 0.0;
+			std::optional<std::pair<Entity, CFrame>> Seated;
+			Entity PredictedRoot = engine::ecs::NULL_ENTITY;
+			OptionalColumns Columns;
+		};
+
+		// Lists the rows that may differ from the ones `retained` stands for, or
+		// answers `false` when that is not known.
+		bool ListChangedRows(
+			Store &store, SnapshotBuffer &buffer, RetainedRows &retained, std::vector<Entity> &changed
+		) {
+			ENGINE_PROFILE_CAT("find changed rows", engine::core::ProfileCategory::Simulation);
+			static const Name READER("client.ReplicatedRows");
+			const std::span<const engine::ecs::ComponentId> writes = RowWrites();
+			for (const engine::ecs::ComponentId id : writes)
+				store.Observe(id);
+
+			// Both journals are taken whatever the answer is, so that they start over.
+			bool known = engine::ecs::TakeMembership(store, READER, RowMembers(), changed, writes);
+			std::vector<Entity> moved;
+			known = buffer.TakeMoved(moved) && known;
+			if (retained.Seen.size() != writes.size()) {
+				retained.Seen.assign(writes.size(), 0);
+				known = false;
+			}
+			known = known && retained.Ready;
+			for (size_t index = 0; index < writes.size(); index++) {
+				const uint64_t version = store.ComponentChangeVersion(writes[index]);
+				if (version == retained.Seen[index]) continue;
+				retained.Seen[index] = version;
+				if (known)
+					store.EachConstChangedRuns(
+						writes[index], [&](const Entity *entities, const void *, size_t rows) {
+							changed.insert(changed.end(), entities, entities + rows);
+						}
+					);
+			}
+			if (!known) return false;
+			changed.insert(changed.end(), moved.begin(), moved.end());
+			changed.insert(changed.end(), retained.Live.begin(), retained.Live.end());
+			changed.insert(changed.end(), retained.Placed.begin(), retained.Placed.end());
+			// Past this, a walk over every row costs less than looking them up.
+			return changed.size() * 2 < retained.Base;
+		}
+
+		// Makes the named rows again where they stand. `false` when one came or
+		// went, which only a walk puts in its place.
+		bool MakeChangedRows(
+			DrawList &drawList,
+			RetainedRows &retained,
+			ReplicatedRowMaker &maker,
+			std::span<const Entity> changed,
+			bool &different
+		) {
+			ENGINE_PROFILE_CAT("make changed rows", engine::core::ProfileCategory::Simulation);
+			if (retained.RowOf.empty()) {
+				retained.RowOf.reserve(retained.Base);
+				for (size_t row = 0; row < retained.Base; row++)
+					retained.RowOf.emplace(drawList.Instances[row].Source, static_cast<uint32_t>(row));
+			}
+			retained.MadeIn.resize(retained.Base, 0);
+			if (++retained.Pass == 0) {
+				std::ranges::fill(retained.MadeIn, 0);
+				retained.Pass = 1;
+			}
+			for (const Entity entity : changed) {
+				const auto found = retained.RowOf.find(entity.Id);
+				const bool drawn = found != retained.RowOf.end();
+				if (drawn && retained.MadeIn[found->second] == retained.Pass) continue;
+				std::optional<DrawInstance> made = maker.Make(entity);
+				if (made.has_value() != drawn) return false;
+				if (!drawn) continue;
+				const uint32_t row = found->second;
+				retained.MadeIn[row] = retained.Pass;
+				if (retained.InLive[row] == 0 && maker.IsLive()) {
+					retained.InLive[row] = 1;
+					retained.Live.push_back(entity);
+				}
+				// A character that stands is made again too and comes out the same.
+				// Unset padding can only make equal rows look different.
+				static_assert(std::is_trivially_copyable_v<DrawInstance>);
+				if (std::memcmp(&drawList.Instances[row], &*made, sizeof(DrawInstance)) != 0)
+					different = true;
+				// The palette pass that follows gives a skinned row its bones.
+				drawList.Instances[row] = *made;
+				drawList.RowsMade++;
+			}
+			return true;
+		}
+
+		// Makes every row. Entity joins are required here; the capacity of the draw
+		// list survives.
+		//
+		// Only Workspace is drawn. The authority sends shared storage too
+		// (`ReplicatedStorage`, `Lighting` and their template rigs), so rows marked
+		// `scene::OutsideWorld` by `scene.world-membership.present` are left out
+		// here, and so is a row the replica hid with `Visible`. Optional appearance
+		// and tag components must not be query requirements.
+		//
+		// **Serial.** `SnapshotBuffer::Sample` counts what it answered and is not
+		// safe on several threads, and a hidden row leaves no place in the list, so
+		// a worker cannot know where its rows go. A release build took 77 ns a row,
+		// and a picture walks them all only when a row came or went.
+		void
+		MakeEveryRow(Store &store, DrawList &drawList, RetainedRows &retained, ReplicatedRowMaker &maker) {
+			ENGINE_PROFILE_CAT("make every row", engine::core::ProfileCategory::Simulation);
+			drawList.Instances.clear();
+			drawList.Instances.reserve(store.CountMatching<Transform, Bounds, Visual>());
+			retained.RowOf.clear();
+			retained.Live.clear();
+			retained.InLive.clear();
 			store.Query<const Transform, const Bounds, const Visual>()
 				.Without<engine::scene::OutsideWorld>()
-				.Each(
-					[drawList, buffer, &store, reckonSeconds, &presented, &seated, &optional, &columnsFor](
-						Entity entity, const Transform &transform, const Bounds &bounds, const Visual &visual
-					) {
-						columnsFor(entity);
-						const auto *reveal =
-							optional.Reveal ? store.Get<engine::scene::LocalReveal>(entity) : nullptr;
-						if (!visual.Visible && (reveal == nullptr || reveal->Share == 0.0f)) {
-							return;
-						}
+				.Each([&](Entity entity,
+						  const Transform &transform,
+						  const Bounds &bounds,
+						  const Visual &visual) {
+					const std::optional<DrawInstance> made = maker.Make(entity, transform, bounds, visual);
+					if (!made) return;
+					drawList.Instances.push_back(*made);
+					retained.InLive.push_back(maker.IsLive());
+					if (maker.IsLive()) retained.Live.push_back(entity);
+				});
+			retained.Base = drawList.Instances.size();
+			retained.MadeIn.assign(retained.Base, 0);
+			retained.Pass = 0;
+			drawList.RowsMade += retained.Base;
+		}
 
-						const auto *limb =
-							optional.Limb ? store.Get<engine::scene::CharacterLimb>(entity) : nullptr;
-						std::optional<CFrame> interpolated;
-						if (limb != nullptr) {
-							interpolated = buffer->Sample(limb->Root);
-							if (interpolated.has_value()) {
-								interpolated =
-									*interpolated * engine::scene::CharacterLimbFrame(store, *limb);
-							}
-						} else {
-							interpolated = buffer->Sample(entity);
-						}
-						std::optional<CFrame> predicted = PredictedFrame(store, entity, presented);
-						// What this client steps is drawn as its last step left it.
-						if (optional.Owned && SteppedHere(store, entity)) predicted = transform.Frame;
-						if (seated && entity == seated->first) predicted = seated->second;
-						if (seated && limb != nullptr && limb->Root == seated->first)
-							predicted = seated->second * engine::scene::CharacterLimbFrame(store, *limb);
-						if (predicted.has_value()) {
-							interpolated = predicted;
-						}
+		void CollectReplicated(Store &store) {
+			auto *drawList = store.ResourceMutable<DrawList>();
+			auto *buffer = store.ResourceMutable<SnapshotBuffer>();
+			auto *retained = store.ResourceMutable<RetainedRows>();
+			if (drawList == nullptr || buffer == nullptr || retained == nullptr) {
+				return;
+			}
 
-						// **Only a pose the buffer produced is guessed forward.**
-						// Falling back to the live row already means this client has
-						// no history for the entity - a row that arrived this frame,
-						// or the predicted range - and neither is something to
-						// extrapolate.
-						if (reckonSeconds > 0.0 && !predicted.has_value() && interpolated.has_value()) {
-							interpolated = DeadReckon(store, entity, *interpolated, bounds, reckonSeconds);
-						}
+			// Advance with the world's frame delta so stalls remain testable.
+			buffer->Advance(store.Time().FrameDelta);
+			const double reckonSeconds = buffer->DeadReckonSeconds();
 
-						const SurfaceAppearance *appearance =
-							optional.Appearance ? store.Get<SurfaceAppearance>(entity) : nullptr;
-						const Tags *tags = optional.Tagged ? store.Get<Tags>(entity) : nullptr;
+			ReplicatedRowMaker maker(store, *buffer);
+			std::vector<Entity> changed;
+			bool different = false;
+			bool kept = ListChangedRows(store, *buffer, *retained, changed);
+			maker.ListPlaced(retained->Placed);
+			if (kept) {
+				changed.insert(changed.end(), retained->Placed.begin(), retained->Placed.end());
+				// What the last collection appended is made anew below.
+				drawList->Instances.resize(retained->Base);
+				kept = MakeChangedRows(*drawList, *retained, maker, changed, different);
+			}
+			if (!kept) MakeEveryRow(store, *drawList, *retained, maker);
 
-						// **Local, and never over the wire.** A replica's own copy
-						// of `scene::LocalTransparency` is this machine's alone -
-						// nothing arrived to fill the row, and nothing sends what a
-						// script or a camera pass writes into it later. `Get`
-						// rather than a required column, for the reason `appearance`
-						// and `tags` already are here: an optional join is exactly
-						// what a plain `Each` can express and a batched parallel
-						// walk cannot.
-						const LocalTransparency *local =
-							optional.Local ? store.Get<LocalTransparency>(entity) : nullptr;
+			store.Observe<engine::scene::Skeleton>();
+			const uint64_t skeletons = store.ComponentMembershipVersion<engine::scene::Skeleton>();
+			const bool sameSkinned = kept && skeletons == retained->Skeletons;
+			retained->Skeletons = skeletons;
+			engine::render::CollectSkinPalettes(store, *drawList, store.Time().Alpha, sameSkinned);
 
-						// Every replicated visual field, through the builder both
-						// collectors share. Fully transparent rows stop here, before
-						// residency, sorting, shadows or portal cloning can charge for
-						// geometry that contributes no pixel.
-						engine::scene::DrawInstance instance = engine::scene::MakeDrawInstance(
-							interpolated.value_or(transform.Frame),
-							bounds,
-							visual,
-							appearance,
-							tags,
-							entity.Id,
-							local,
-							// Which rig this row belongs to, so a portal cuts a
-							// replicated character in one piece. Optional like
-							// the two above it, and for the same reason: most
-							// rows are not a limb of anything.
-							limb,
-							optional.LodAuto ? store.Get<engine::scene::LODAuto>(entity) : nullptr,
-							optional.LodCustom ? store.Get<engine::scene::LODCustom>(entity) : nullptr,
-							optional.LodSettings ? store.Get<engine::scene::LODSettings>(entity) : nullptr,
-							optional.Effects ? store.Get<engine::scene::RenderEffects>(entity) : nullptr
-						);
-						if (reveal != nullptr) instance.Reveal = reveal->Share;
-						if (optional.Cut)
-							instance.Cuts =
-								static_cast<uint16_t>(store.Get<engine::scene::PlacementCut>(entity)->Count);
-						if (!(instance.Transparency >= 1.0f)) {
-							drawList->Instances.push_back(instance);
-						}
-					}
-				);
-
-			engine::render::CollectSkinPalettes(store, *drawList, store.Time().Alpha);
+			// A held camera body takes rows out of the list and puts its own in.
+			retained->Ready = !store.HasResource<engine::scene::CameraCharacterHold>();
 			const bool continuedBody = engine::scene::ContinueCameraBodyPose(
-				store, presented, drawList->Instances, drawList->JointFrames
+				store, maker.Presented, drawList->Instances, drawList->JointFrames
 			);
 			if (!continuedBody) engine::core::Metrics::Count("replica.body-pose.refused", 1);
 			engine::core::Metrics::Count(
 				"replica.instances", static_cast<double>(drawList->Instances.size())
 			);
 
+			const size_t bodies = drawList->Instances.size();
 			engine::scene::AppendPhysicalParticleRows(store, drawList->Instances);
+			// Particles move in every picture, and so may a palette. A picture that
+			// made no row and shows neither keeps its revision, and the renderer keeps
+			// what it built from the rows.
+			const bool particles = drawList->Instances.size() != bodies || retained->Particles;
+			retained->Particles = drawList->Instances.size() != bodies;
+			if (!kept || different || particles || !drawList->SkinnedRows.empty())
+				drawList->RowsRevision = engine::render::NextDrawRowsRevision();
 
 			engine::core::Metrics::Count("replica.behind.ticks", buffer->Behind());
 			engine::core::Metrics::Count("replica.stalls", static_cast<double>(buffer->Stats().Stalls));
@@ -888,6 +1070,10 @@ namespace client {
 		}
 	}
 
+	void RebuildReplicatedRows(Store &store) {
+		if (auto *retained = store.ResourceMutable<RetainedRows>()) retained->Ready = false;
+	}
+
 	void RegisterClientPredictionComponents() {
 		(void)engine::world::RegisterOriginShift("client.prediction", ShiftPrediction);
 		engine::ecs::Components::Register<LocalPlayerPrediction>(
@@ -901,6 +1087,9 @@ namespace client {
 		);
 		engine::ecs::Components::Register<engine::physics::OwnedStep>(
 			"client.OwnedStep", WriteOwnedSteps, ReadOwnedSteps
+		);
+		engine::ecs::Components::Register<RetainedRows>(
+			"client.RetainedRows", WriteRetainedRows, ReadRetainedRows
 		);
 	}
 
@@ -972,6 +1161,7 @@ namespace client {
 		engine::replication::RegisterReplicationComponents();
 
 		store.SetResource(DrawList{});
+		store.SetResource(RetainedRows{});
 
 		// Per-world state belongs in the store.
 		store.SetResource(SnapshotBuffer{interpolation});

@@ -1198,6 +1198,10 @@ namespace client {
 		 "The bodies the local player owns as this client last stepped them, with their recent places, so "
 		 "an arriving row is told apart from the authority overruling them. Never saved.",
 		 true},
+		{"client.RetainedRows",
+		 "What a replica's draw rows were made from, so that a picture makes again only the rows that "
+		 "changed. Never saved.",
+		 true},
 		{"client.NamedContent",
 		 "The content names this world mentions, kept so that a frame reads only the rows that moved. Never "
 		 "saved.",

@@ -328,6 +328,18 @@ namespace engine::replication {
 		//         point and for an unknown one is the only thing there is.
 		std::optional<core::CFrame> Sample(ecs::Entity entity);
 
+		// Lists the entities `Sample` may place elsewhere than at the last call, for
+		// a host that keeps what it drew: those that move between two poses now,
+		// and those that came to a stand or were dropped since. An entity may be
+		// listed more than once.
+		//
+		// One host asks. A buffer nobody asks keeps no list.
+		//
+		// @param moved Receives the entities, replacing what it held.
+		// @return `false` when any entity may have moved: on a first call, and
+		//         after `Clear` or `Translate`. `moved` is then empty.
+		bool TakeMoved(std::vector<ecs::Entity> &moved);
+
 		// Names the one entity that is predicted and must never be delayed.
 		//
 		// Prediction and interpolation are the two halves of the same problem
@@ -495,6 +507,8 @@ namespace engine::replication {
 			uint64_t Prior = 0;
 			size_t Head = 0;  ///< Where the next pose goes.
 			size_t Count = 0; ///< How many of the ring are filled.
+			// Whether `Moving` names this entity.
+			bool Listed = false;
 		};
 
 		// The `index`th oldest pose in a track.
@@ -505,6 +519,9 @@ namespace engine::replication {
 		// entity; `Record` starts a track that went stale in between afresh.
 		void Prune();
 
+		// Adds an entity to `Moving` once, when a host asks for it.
+		void List(ecs::Entity entity, Track &track);
+
 		InterpolationSettings Settings_;
 
 		// Point lookups only, and never iterated in an order anything observes:
@@ -512,6 +529,12 @@ namespace engine::replication {
 		// and every other access is by key. `replication/AGENTS.md` bars an
 		// unordered container from deciding an *ordering*, which this is not.
 		std::unordered_map<ecs::Entity, Track> Tracks;
+
+		// Every entity whose newest pose is still ahead of the render position, and
+		// those dropped since `TakeMoved` was called. `MovingLost` says that the
+		// list is not kept, and has to be made from `Tracks` first.
+		std::vector<ecs::Entity> Moving;
+		bool MovingLost = true;
 
 		ecs::Entity Predicted_;
 

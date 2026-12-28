@@ -25,6 +25,8 @@ The client program: `Mono::client`, a `client`-tier library, and a thin main ove
   `physics::StepOwned` and sends their rows.
 - Interpolated and dead-reckoned poses go into a `DrawInstance` and never into a component. Otherwise the world would
   depend on the frame rate. `replication::SnapshotBuffer` picks the two received ticks, not `PreviousTransform`.
+- A picture makes again only the draw rows that may have changed (`RetainedRows` in `src/Replicated.cpp`). A new input of
+  a row goes into `RowWrites`, or its change is not drawn. A test compares against `RebuildReplicatedRows`.
 - Only a row with `scene::Motion` and no `scene::NetworkOwner` is dead-reckoned, bounded in time by
   `InterpolationSettings::ExtrapolateSeconds` and in distance by `RECKON_HALF_EXTENTS`, because no broad phase runs.
 - The replica's camera comes from `AimReplicaViewer`, in the predicted-entity range, so it never takes an index the

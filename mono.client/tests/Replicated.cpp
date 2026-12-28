@@ -59,7 +59,10 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #include <memory>
+#include <random>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -2415,4 +2418,141 @@ Animate.SetGraph(game:GetService('ReplicatedStorage'):FindFirstChild('WalkGraph'
 	CHECK(cycles > 1.5f);
 	CHECK(footsteps == walk.Crossings(mine, {0.175f, 0.525f}));
 	CHECK(staleEvents == 0);
+}
+
+namespace {
+	// Every drawn row by its entity, as a value that takes in all its fields.
+	std::map<uint64_t, uint64_t> SignedRows(const Replica &replica) {
+		std::map<uint64_t, uint64_t> rows;
+		for (const engine::scene::DrawInstance &row : replica.Instances())
+			REQUIRE(rows.emplace(row.Source, engine::scene::SignatureOf(std::span(&row, 1))).second);
+		return rows;
+	}
+}
+
+TEST_CASE("a picture that keeps its rows shows what a full build shows", "[client][replication]") {
+	const uint32_t seed = GENERATE(1u, 2u, 3u, 4u);
+	CAPTURE(seed);
+	std::mt19937 random(seed);
+	const auto below = [&](uint32_t limit) { return static_cast<uint32_t>(random() % limit); };
+
+	Replica replica;
+	Store &world = replica.World;
+	const Entity root = replica.SpawnMoving(3.0f);
+	const Entity body = replica.SpawnMoving(9.0f);
+	std::vector<Entity> parts;
+	for (int index = 0; index < 160; index++)
+		parts.push_back(replica.Spawn());
+	for (int index = 0; index < 4; index++) {
+		engine::scene::CharacterLimb limb;
+		limb.Root = root;
+		limb.Offset = CFrame(Vector3{static_cast<float>(index), 1.0f, 0.0f});
+		world.Set(parts[static_cast<size_t>(index)], limb);
+	}
+
+	uint64_t tick = 0;
+	for (int step = 0; step < 400; step++) {
+		CAPTURE(step);
+		// A link that stalls now and then, so bodies are carried past their last pose.
+		if (step % 4 == 0 && step % 90 < 70) {
+			tick++;
+			world.ClearChanges();
+			for (const Entity moving : {root, body})
+				world.GetMutable<Transform>(moving)->Frame =
+					CFrame(Vector3{static_cast<float>(tick) * 0.1f, 0.0f, 0.0f});
+			if (below(3) == 0) {
+				const Entity moved = parts[below(static_cast<uint32_t>(parts.size()))];
+				world.Set(moved, Transform{CFrame(Vector3{static_cast<float>(below(50)), 2.0f, 0.0f})});
+			}
+			client::RecordReplicatedTick(world, tick);
+		}
+		if (below(3) == 0) {
+			const size_t at = below(static_cast<uint32_t>(parts.size()));
+			const Entity part = parts[at];
+			switch (below(12)) {
+			case 0:
+				world.GetMutable<Visual>(part)->Visible ^= true;
+				break;
+			case 1:
+				world.GetMutable<Visual>(part)->Tint.R = static_cast<float>(below(100)) / 100.0f;
+				break;
+			case 2:
+				world.Set(part, engine::scene::LocalTransparency{static_cast<float>(below(5)) * 0.25f});
+				break;
+			case 3:
+				world.Set(part, Tags{below(8)});
+				break;
+			case 4:
+				world.Set(part, Bounds{Vector3{1.0f, static_cast<float>(1 + below(4)), 1.0f}});
+				break;
+			case 5:
+				world.Set(part, engine::scene::OutsideWorld{});
+				break;
+			case 6:
+				world.Remove<engine::scene::OutsideWorld>(part);
+				break;
+			case 7:
+				world.Set(part, engine::scene::Motion{Vector3{2.0f, 0.0f, 0.0f}, Vector3{}});
+				break;
+			case 8:
+				world.Set(part, engine::scene::PlacementCut{below(100)});
+				break;
+			case 9:
+				world.Destroy(part);
+				client::ForgetReplicatedRows(world, std::span(&part, 1));
+				parts[at] = replica.Spawn();
+				break;
+			case 10:
+				world.Set(part, engine::scene::LocalReveal{static_cast<float>(below(2))});
+				break;
+			default:
+				world.Set(part, engine::scene::NetworkOwner{});
+				break;
+			}
+		}
+
+		replica.Draw();
+		const std::map<uint64_t, uint64_t> kept = SignedRows(replica);
+		const uint64_t revision = world.Resource<DrawList>()->RowsRevision;
+		client::RebuildReplicatedRows(world);
+		world.SetFrame(0.0f, 0.0f);
+		replica.Systems.RunPhases(world, Phase::PreRender, Phase::PreRender);
+		CHECK(world.Resource<DrawList>()->RowsRevision != revision);
+		REQUIRE(kept == SignedRows(replica));
+	}
+}
+
+TEST_CASE("a replica makes again only the rows that changed", "[client][replication]") {
+	Replica replica;
+	Store &world = replica.World;
+	std::vector<Entity> parts;
+	for (int index = 0; index < 200; index++)
+		parts.push_back(replica.Spawn());
+	client::RecordReplicatedTick(world, 1);
+	replica.DrawFrames(3 * FRAMES_PER_TICK);
+	// The marks of rows that have just arrived, which name every one of them.
+	world.ClearChanges();
+	replica.Draw();
+
+	const DrawList &list = *world.Resource<DrawList>();
+	const uint64_t still = list.RowsRevision;
+	uint64_t made = list.RowsMade;
+	replica.DrawFrames(8);
+	CHECK(list.RowsRevision == still);
+	CHECK(list.RowsMade == made);
+
+	// One part moves: it is made for each picture of its glide, and nothing else is.
+	world.ClearChanges();
+	replica.Receive(2, parts[7], 1.0f);
+	replica.DrawFrames(6 * FRAMES_PER_TICK);
+	CHECK(list.RowsRevision != still);
+	CHECK(list.RowsMade > made);
+	CHECK(list.RowsMade - made <= 6 * FRAMES_PER_TICK);
+	CHECK(replica.Drawn(7) == Approx(1.0f));
+
+	made = list.RowsMade;
+	const uint64_t rested = list.RowsRevision;
+	replica.DrawFrames(8);
+	CHECK(list.RowsMade == made);
+	CHECK(list.RowsRevision == rested);
 }

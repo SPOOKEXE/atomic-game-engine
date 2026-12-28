@@ -39,6 +39,36 @@ namespace engine::replication {
 			   (tick < Newest_ || (tick == Newest_ && (publication == 0 || publication <= Publication_)));
 	}
 
+	void SnapshotBuffer::List(ecs::Entity entity, Track &track) {
+		if (MovingLost || track.Listed) return;
+		track.Listed = true;
+		Moving.push_back(entity);
+	}
+
+	bool SnapshotBuffer::TakeMoved(std::vector<ecs::Entity> &moved) {
+		moved.clear();
+		const auto gliding = [this](const Track &track) {
+			return track.Count > 0 && RenderTicks < static_cast<double>(Oldest(track, track.Count - 1).Tick);
+		};
+		if (MovingLost) {
+			MovingLost = false;
+			Moving.clear();
+			for (auto &[entity, track] : Tracks) {
+				track.Listed = gliding(track);
+				if (track.Listed) Moving.push_back(entity);
+			}
+			return false;
+		}
+		moved = Moving;
+		std::erase_if(Moving, [&](ecs::Entity entity) {
+			const auto found = Tracks.find(entity);
+			if (found == Tracks.end()) return true;
+			found->second.Listed = gliding(found->second);
+			return !found->second.Listed;
+		});
+		return true;
+	}
+
 	void SnapshotBuffer::Prune() {
 		// Anything older than the history kept can no longer bracket a render
 		// position the clock is allowed to reach, so it is a track for an entity
@@ -54,6 +84,7 @@ namespace engine::replication {
 		for (auto entry = Tracks.begin(); entry != Tracks.end();) {
 			const Track &track = entry->second;
 			if (track.Count > 0 && Oldest(track, track.Count - 1).Last < cutoff) {
+				List(entry->first, entry->second);
 				entry = Tracks.erase(entry);
 			} else {
 				++entry;
@@ -136,6 +167,7 @@ namespace engine::replication {
 				if (same) return;
 				if (newest.Tick == tick) {
 					newest = Pose{tick, tick, frame, chart};
+					List(entity, track);
 					return;
 				}
 				// The pose it rested at still stands up to the tick before.
@@ -160,6 +192,7 @@ namespace engine::replication {
 			track.Head = track.Count;
 			track.Ring.resize(std::clamp<size_t>(track.Count * 2, 1, Settings_.HistoryTicks));
 		}
+		List(entity, track);
 		track.Ring[track.Head] = Pose{tick, tick, frame, chart};
 		track.Publication = Publication_;
 		track.Head = (track.Head + 1) % track.Ring.size();
@@ -343,14 +376,18 @@ namespace engine::replication {
 
 	void SnapshotBuffer::Predict(ecs::Entity entity) {
 		Predicted_ = entity;
-		Tracks.erase(entity);
+		Forget(entity);
 	}
 
 	void SnapshotBuffer::Forget(ecs::Entity entity) {
-		Tracks.erase(entity);
+		const auto found = Tracks.find(entity);
+		if (found == Tracks.end()) return;
+		List(entity, found->second);
+		Tracks.erase(found);
 	}
 
 	void SnapshotBuffer::Translate(const core::Vector3 &delta) {
+		MovingLost = true;
 		for (auto &[entity, track] : Tracks)
 			for (Pose &pose : track.Ring) {
 				pose.Frame.Position = pose.Frame.Position + delta;
@@ -362,6 +399,8 @@ namespace engine::replication {
 
 	void SnapshotBuffer::Clear() {
 		Tracks.clear();
+		Moving.clear();
+		MovingLost = true;
 		RenderTicks = 0.0;
 		Newest_ = 0;
 		Publication_ = 0;

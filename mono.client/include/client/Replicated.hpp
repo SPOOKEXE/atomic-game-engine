@@ -316,6 +316,13 @@ namespace client {
 		const engine::script::RuntimeLimits &limits = {}
 	);
 
+	// Makes the next picture build every draw row of a replica, which otherwise
+	// makes again only those that changed. Nothing in a session needs it: it is
+	// for a test or a benchmark that compares the two.
+	//
+	// @param store The replicated world.
+	void RebuildReplicatedRows(engine::ecs::Store &store);
+
 	// Switches a replica's client runtime to the language its client scripts
 	// arrive in. A replica's runtime starts before anything has arrived, in
 	// `limits.EmptyLanguage`, which a `--connect` client cannot know. Call
