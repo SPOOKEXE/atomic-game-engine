@@ -434,3 +434,73 @@ TEST_CASE("a snapshot import moves the revision of a changed attribute", "[ecs][
 	CHECK(engine::ecs::AttributeRevision(replica, holder, kept) == keptBefore);
 	CHECK(engine::ecs::AttributeRevision(replica, holder, moved) != movedBefore);
 }
+
+TEST_CASE("rows copied from another store are the ones set a component at a time", "[ecs]") {
+	Store source("source");
+	const Entity target = source.Create();
+	std::vector<Entity> chosen;
+	// Holes in the indices, handles that were used before, and every mix of
+	// components, with some entities that have none.
+	for (int index = 0; index < 900; index++) {
+		const Entity entity = source.Create();
+		if (Random::Bits(index, 1) % 4 == 0) {
+			source.Destroy(entity);
+			continue;
+		}
+		const uint32_t mix = Random::Bits(index, 2) % 16;
+		if ((mix & 1u) != 0) source.Set<Spot>(entity, Spot{static_cast<float>(index)});
+		if ((mix & 2u) != 0) source.Set<Drift>(entity, Drift{static_cast<float>(-index)});
+		if ((mix & 4u) != 0) source.Set<Target>(entity, Target{target});
+		if ((mix & 8u) != 0) source.Set<Owned>(entity, Owned{index});
+		if (Random::Bits(index, 3) % 3 != 0) chosen.push_back(entity);
+	}
+	chosen.push_back(chosen.front());
+	const Entity dead = source.Create();
+	source.Destroy(dead);
+
+	using engine::ecs::ComponentId;
+	using engine::ecs::Components;
+	const std::vector<ComponentId> kept{
+		Components::Of<Target>(), Components::Of<Spot>(), Components::Of<Drift>(), ComponentId{}
+	};
+	const auto doubled = [](ComponentId id, Entity, const void *from, void *to) {
+		if (id != Components::Of<Drift>()) return false;
+		static_cast<Drift *>(to)->X = static_cast<const Drift *>(from)->X * 2.0f;
+		return true;
+	};
+
+	Store one("copy");
+	for (const Entity entity : chosen) {
+		one.CreateAt(entity);
+		if (const auto *value = source.Get<Spot>(entity)) one.Set<Spot>(entity, *value);
+		if (const auto *value = source.Get<Drift>(entity)) one.Set<Drift>(entity, Drift{value->X * 2.0f});
+		if (const auto *value = source.Get<Target>(entity)) one.Set<Target>(entity, *value);
+	}
+	Store many("copy");
+	many.CopyRowsFrom(source, chosen, kept, doubled);
+
+	CHECK(many.CountMatching<Owned>() == 0);
+	CHECK(SpotsIn(many) == SpotsIn(one));
+	for (const Entity entity : chosen) {
+		REQUIRE(many.Alive(entity));
+		REQUIRE(many.Has<Drift>(entity) == one.Has<Drift>(entity));
+		REQUIRE(many.Has<Target>(entity) == one.Has<Target>(entity));
+		if (one.Has<Drift>(entity)) REQUIRE(many.Get<Drift>(entity)->X == one.Get<Drift>(entity)->X);
+		if (one.Has<Target>(entity)) REQUIRE(many.Get<Target>(entity)->Other == target);
+	}
+
+	// A second copy leaves the rows that are here, and a copy without a
+	// converter takes every value as it is.
+	many.CopyRowsFrom(source, chosen, kept);
+	CHECK(SpotsIn(many) == SpotsIn(one));
+	Store plain("plain");
+	plain.CopyRowsFrom(source, chosen, kept);
+	for (const Entity entity : chosen)
+		if (const auto *value = source.Get<Drift>(entity)) REQUIRE(plain.Get<Drift>(entity)->X == value->X);
+
+	Store loaded("loaded");
+	REQUIRE(ApplyTo(loaded, SnapshotOf(many), ApplyMode::Authoritative));
+	CHECK(SpotsIn(loaded) == SpotsIn(one));
+	for (int index = 0; index < 20; ++index)
+		REQUIRE(one.Create() == many.Create());
+}

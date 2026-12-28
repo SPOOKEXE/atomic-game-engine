@@ -430,6 +430,34 @@ namespace engine::ecs {
 		// @param entities The exact handles to bring into being, in any order.
 		void CreateAt(std::span<const Entity> entities);
 
+		// Writes what a copied row holds in place of `from`.
+		//
+		// `to` is a default value of `component`. Returning `false` leaves `to`
+		// to be assigned `from` as it is.
+		using RowCopy = std::function<bool(ComponentId component, Entity entity, const void *from, void *to)>;
+
+		// Creates entities with the rows they have in another store.
+		//
+		// The result of `CreateAt` on all of them and then `SetComponent` on each
+		// component of `kept` that an entity has in `source`. Each row is made
+		// once in the table it ends in, where a component at a time moves it
+		// through one table for each.
+		//
+		// Hierarchy links are copied like any other value, so a caller that keeps
+		// `Hierarchy` for part of a tree converts it. An entity that has a row
+		// here already is left alone.
+		//
+		// @param source   The store to read. It may not be this one.
+		// @param entities The exact handles to bring into being, in any order.
+		// @param kept     The components to take, in any order.
+		// @param convert  Called for each value, or empty to copy all as they are.
+		void CopyRowsFrom(
+			const Store &source,
+			std::span<const Entity> entities,
+			std::span<const ComponentId> kept,
+			const RowCopy &convert = {}
+		);
+
 		// Whether `CreateAt` may be given handles this process was sent.
 		//
 		// The directory is memory from the start of a block up to the highest

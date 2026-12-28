@@ -667,6 +667,22 @@ namespace engine::ecs {
 	// @param value  The value to copy in.
 	void SetComponent(StoreState &state, Entity entity, ComponentId id, const void *value);
 
+	// Gives live entities with no row here the row they have in `source`, cut to
+	// the components of `kept`. See `Store::CopyRowsFrom`.
+	//
+	// @param state    The world to write into.
+	// @param source   The world to read, which is another one.
+	// @param entities The entities to fill.
+	// @param kept     The components to take.
+	// @param convert  Writes a value in place of the source's, or empty.
+	void CopyRowsFrom(
+		StoreState &state,
+		const StoreState &source,
+		std::span<const Entity> entities,
+		std::span<const ComponentId> kept,
+		const std::function<bool(ComponentId, Entity, const void *, void *)> &convert
+	);
+
 	// Reports whether an entity carries a component.
 	//
 	// @param state  The world to ask.

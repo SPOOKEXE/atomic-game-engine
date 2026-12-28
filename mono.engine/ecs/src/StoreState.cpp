@@ -499,6 +499,70 @@ namespace engine::ecs {
 		MarkWritten(state, moved.Archetype, moved.Row, id);
 	}
 
+	void CopyRowsFrom(
+		StoreState &state,
+		const StoreState &source,
+		std::span<const Entity> entities,
+		std::span<const ComponentId> kept,
+		const std::function<bool(ComponentId, Entity, const void *, void *)> &convert
+	) {
+		std::vector<bool> wanted;
+		for (const ComponentId id : kept) {
+			if (!id.IsValid()) continue;
+			if (wanted.size() <= id.Index) wanted.resize(static_cast<size_t>(id.Index) + 1, false);
+			wanted[id.Index] = true;
+		}
+
+		// The rows each source table gives, so a column is walked at a time and
+		// each table's part of `kept` is worked out once.
+		struct Taken {
+			Entity Instance;
+			uint32_t From;
+		};
+		std::vector<std::vector<Taken>> taken(source.Tables.size());
+		for (const Entity entity : entities) {
+			const EntityId key = EntityId::Of(entity);
+			const EntityLocation *from = source.Directory.Locate(key.Index, key.Generation);
+			if (from == nullptr || from->Archetype == EntityLocation::NO_ARCHETYPE) continue;
+			const EntityLocation *here = state.Directory.Locate(key.Index, key.Generation);
+			if (here == nullptr || here->Archetype != EntityLocation::NO_ARCHETYPE) continue;
+			taken[from->Archetype].push_back({entity, from->Row});
+		}
+
+		std::vector<ComponentId> ids;
+		for (size_t table = 0; table < taken.size(); table++) {
+			if (taken[table].empty()) continue;
+			const Archetype &origin = source.Tables[table];
+			ids.clear();
+			for (const ComponentId id : origin.Set().Ids())
+				if (id.Index < wanted.size() && wanted[id.Index]) ids.push_back(id);
+			if (ids.empty()) continue;
+
+			const uint32_t to = TableFor(state, ComponentSet::Intern(ids));
+			const size_t first = state.Tables[to].Rows();
+			state.Tables[to].Reserve(first + taken[table].size());
+			size_t rows = 0;
+			for (const Taken &row : taken[table]) {
+				// An entity listed twice has its row from the first time.
+				const uint32_t index = EntityId::Of(row.Instance).Index;
+				if (state.Directory.Locate(index)->Archetype != EntityLocation::NO_ARCHETYPE) continue;
+				Relocate(state, index, EntityLocation{}, to);
+				taken[table][rows++] = row;
+			}
+			for (const ComponentId id : ids) {
+				const Column &from = *origin.Find(id);
+				Column &column = *state.Tables[to].Find(id);
+				for (size_t at = 0; at < rows; at++) {
+					const Taken &row = taken[table][at];
+					const void *value = from.At(row.From);
+					if (!convert || !convert(id, row.Instance, value, column.At(first + at)))
+						column.Assign(first + at, value);
+					MarkWritten(state, to, static_cast<uint32_t>(first + at), id);
+				}
+			}
+		}
+	}
+
 	bool HasComponent(const StoreState &state, Entity entity, ComponentId id) {
 		const EntityId key = EntityId::Of(entity);
 		if (!state.Directory.Alive(key.Index, key.Generation) || !id.IsValid()) {

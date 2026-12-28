@@ -465,6 +465,16 @@ namespace engine::ecs {
 		State->Directory.AdoptAll(batch);
 	}
 
+	void Store::CopyRowsFrom(
+		const Store &source,
+		std::span<const Entity> entities,
+		std::span<const ComponentId> kept,
+		const RowCopy &convert
+	) {
+		CreateAt(entities);
+		if (&source != this) ecs::CopyRowsFrom(*State, *source.State, entities, kept, convert);
+	}
+
 	bool Store::CanCreateAt(std::span<const Entity> entities) const {
 		if (entities.empty()) return true;
 		std::vector<uint32_t> indices;
