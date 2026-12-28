@@ -1,6 +1,6 @@
 #pragma once
 
-// The `render.*` settings this module owns.
+// The settings under `render` that this module owns.
 //
 // Switches for whoever works on the renderer: how fast a run without a window may
 // draw, which device features it uses, and where it writes its probes. What a

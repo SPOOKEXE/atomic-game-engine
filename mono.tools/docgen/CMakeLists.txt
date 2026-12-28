@@ -212,6 +212,10 @@ foreach(root IN ITEMS
 	"${CMAKE_SOURCE_DIR}/SECURITY.md"
 	"${CMAKE_SOURCE_DIR}/docs/THIRD_PARTY_NOTICES.md"
 	"${CMAKE_SOURCE_DIR}/docs"
+	# The two that docs/ links to, not the demos beside them.
+	"${CMAKE_SOURCE_DIR}/builtin_demos/README.md"
+	"${CMAKE_SOURCE_DIR}/builtin_demos/shared/assets/image/ground/README.md"
+	"${CMAKE_SOURCE_DIR}/mono.installer/AGENTS.md"
 	# The one file, not the tree. AGENTS.md and CONTRIBUTING.md both link to
 	# this README, so leaving it out means two dangling links rather than a
 	# smaller site - but the skills and commands beside it are instructions to

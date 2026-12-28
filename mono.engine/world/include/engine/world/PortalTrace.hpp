@@ -43,7 +43,7 @@ namespace engine::world {
 		Count,
 	};
 
-	// Declares the `portal.trace.*` flags.
+	// Declares the flags under `portal.trace`.
 	//
 	// Called by a program before it applies its settings.
 	//
