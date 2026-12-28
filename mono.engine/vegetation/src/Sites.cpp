@@ -29,6 +29,9 @@ namespace engine::vegetation {
 		constexpr float STEEPEST = 85.0f;
 		// The most sites one call returns. A chunk never needs near as many.
 		constexpr size_t MAXIMUM_SITES = 200000;
+		// Metres between the corners smooth ground is read at for plants far off. The gullies
+		// ground generators make are several times as wide.
+		constexpr float COARSE_CORNERS = 8.0f;
 		// The most heights of generated ground kept while one chunk is gathered.
 		constexpr double MAXIMUM_CORNERS = 1 << 18;
 
@@ -77,9 +80,13 @@ namespace engine::vegetation {
 			static constexpr float DEEP = 0.25f;
 
 			float Corner(int64_t x, int64_t z) {
-				const float around =
-					(Rise(x - 1, z) + Rise(x + 1, z) + Rise(x, z - 1) + Rise(x, z + 1)) * 0.25f;
-				return (around - Rise(x, z)) / (static_cast<float>(REACH) * DEEP);
+				const auto [held, added] = Hollowed.try_emplace(std::pair{x, z}, 0.0f);
+				if (added) {
+					const float around =
+						(Rise(x - 1, z) + Rise(x + 1, z) + Rise(x, z - 1) + Rise(x, z + 1)) * 0.25f;
+					held->second = (around - Rise(x, z)) / (static_cast<float>(REACH) * DEEP);
+				}
+				return held->second;
 			}
 			float Rise(int64_t x, int64_t z) {
 				const auto [held, added] = Rises.try_emplace(std::pair{x, z}, 0.0f);
@@ -100,6 +107,7 @@ namespace engine::vegetation {
 			int64_t Row = 0;
 			std::array<float, 4> Corners{};
 			std::map<std::pair<int64_t, int64_t>, float> Rises;
+			std::map<std::pair<int64_t, int64_t>, float> Hollowed;
 		};
 
 		// How high the water of a shore stands for a plant beside it. It counts for less with
@@ -114,10 +122,12 @@ namespace engine::vegetation {
 		// two triangles between them, so roots meet the drawn surface.
 		class Ground {
 		  public:
-			Ground(const GeneratedGround &ground, const world::WorldPoint &zero)
+			Ground(const GeneratedGround &ground, const world::WorldPoint &zero, bool coarse)
 				: Made(ground), Around(ground), Zero(zero) {
 				if (Made.Smooth) {
-					Step = Made.Smooth->VoxelSize;
+					if (coarse)
+						Voxels = std::max(static_cast<int32_t>(COARSE_CORNERS / Made.Smooth->VoxelSize), 1);
+					Step = static_cast<double>(Made.Smooth->VoxelSize) * Voxels;
 					return;
 				}
 				Height = scene::GeneratesGround(Made.Recipe)
@@ -161,7 +171,23 @@ namespace engine::vegetation {
 				const float d = Sample(column + 1.0, row + 1.0);
 				if (Made.Smooth) {
 					scene::TerrainFooting footing;
-					if (!scene::TerrainFootingAt(*Made.Smooth, x, z, {a, b, c, d}, footing)) return false;
+					if (Voxels == 1 || Edited(x, z)) {
+						const bool stands =
+							Voxels == 1 ? scene::TerrainFootingAt(*Made.Smooth, x, z, {a, b, c, d}, footing)
+										: scene::TerrainFootingAt(*Made.Smooth, x, z, footing);
+						if (!stands) return false;
+					} else {
+						if (Made.Smooth->Height == nullptr) return false;
+						const auto u = static_cast<float>(x / Step - column);
+						const auto v = static_cast<float>(z / Step - row);
+						const auto step = static_cast<float>(Step);
+						footing.Height = std::lerp(std::lerp(a, b, u), std::lerp(c, d, u), v);
+						footing.Normal =
+							Vector3{
+								-std::lerp(b - a, d - c, v) / step, 1.0f, -std::lerp(c - a, d - b, u) / step
+							}
+								.Unit();
+					}
 					Set(site, x, footing.Height, z);
 					site.Normal = footing.Normal;
 					scene::RiverShore shore;
@@ -192,6 +218,15 @@ namespace engine::vegetation {
 			}
 
 		  private:
+			// Whether the voxels round a place were dug or heaped up.
+			bool Edited(double x, double z) const {
+				if (Made.Smooth->Volume == nullptr) return false;
+				const double voxel = Made.Smooth->VoxelSize;
+				const std::array<int32_t, 2> low{
+					static_cast<int32_t>(std::floor(x / voxel)), static_cast<int32_t>(std::floor(z / voxel))
+				};
+				return Made.Smooth->Volume->Signature(low, {low[0] + 1, low[1] + 1}) != 0;
+			}
 			void Set(PlantSite &site, double x, double y, double z) const {
 				site.Position = {
 					static_cast<float>(x - Zero.X),
@@ -211,7 +246,7 @@ namespace engine::vegetation {
 			float Work(double column, double row) const {
 				if (Made.Smooth)
 					return Made.Smooth->Field().HeightAt(
-						static_cast<int32_t>(column), static_cast<int32_t>(row)
+						static_cast<int32_t>(column) * Voxels, static_cast<int32_t>(row) * Voxels
 					);
 				const float value = Height(Made.Recipe.Seed, column * Step, row * Step);
 				return std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) * Made.Recipe.VerticalExtent
@@ -226,7 +261,9 @@ namespace engine::vegetation {
 			Hollows Around;
 			world::WorldPoint Zero;
 			scene::TerrainHeightFunction Height = nullptr;
+			// Metres between corners, and for smooth ground the voxels.
 			double Step = 1.0;
+			int32_t Voxels = 1;
 			// A rectangle of the lattice, a corner not yet worked out being NaN.
 			std::vector<float> Held;
 			std::array<int64_t, 2> First{};
@@ -409,10 +446,11 @@ namespace engine::vegetation {
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,
 		bool ground,
-		SharedSites *shared
+		SharedSites *shared,
+		bool coarse
 	) {
 		ENGINE_PROFILE("vegetation.sites-generated");
-		Ground height(generated, zero);
+		Ground height(generated, zero, coarse);
 		if (!height.Exists()) return {};
 		return EachStratum(
 			area,

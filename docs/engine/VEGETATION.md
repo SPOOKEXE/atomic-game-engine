@@ -106,7 +106,9 @@ layer.FarDistance = 4000;
 
 They are the same trees. One you see from three kilometres is the one you reach, with
 the same turn and tint, and nothing changes hands on the way. Trees are drawn as
-pictures of themselves once they are small, see [Foliage](FOLIAGE.md).
+pictures of themselves once they are small, see [Foliage](FOLIAGE.md). Past 768 metres
+the ground under them is read eight metres apart, which can set a trunk up to a metre too
+high or low until you come nearer.
 
 Shrubs and ferns come and go at the edge of `ViewDistance` as a camera moves. More than
 96 metres away they wait up to two seconds and change together, because every change has

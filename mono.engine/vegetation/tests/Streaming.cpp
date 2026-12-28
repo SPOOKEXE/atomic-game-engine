@@ -1298,6 +1298,51 @@ TEST_CASE("chunks past the paint hold up none that grow something", "[vegetation
 	CHECK(garden.World.Time().Tick - from < 200);
 }
 
+// Trees a kilometre away stand on ground that is read at far fewer places. They must be the
+// same trees, and where it was dug nobody may see one in the air.
+TEST_CASE("sites far off are the near ones within a metre", "[vegetation][sites]") {
+	Garden garden("vegetation_streaming.coarse");
+	Store &store = garden.World;
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = Name("Hills");
+	recipe.VerticalExtent = 60.0f;
+	recipe.Enabled = true;
+	SmoothTerrain settings = SmoothTerrainSettings(store);
+	settings.Smooth = true;
+	store.Set(TerrainInstanceOf(store), settings);
+	const std::vector<SpeciesRecipe> species{*FindBuiltInSpecies("Birch")};
+	const auto demands = DemandOf(species, 1.0f, false);
+	const PlacementArea area{{-64.0f, -64.0f}, {64.0f, 64.0f}};
+	const Vector3 pit{10.0f, 0.0f, -20.0f};
+	const auto compare = [&](bool dug) {
+		const GeneratedGround ground = GroundOf(store);
+		const auto fine = GatherGenerated(ground, {}, area, demands, 9, false)[0];
+		const auto coarse = GatherGenerated(ground, {}, area, demands, 9, false, nullptr, true)[0];
+		REQUIRE(fine.size() > 500);
+		REQUIRE(coarse.size() == fine.size());
+		size_t moved = 0;
+		for (size_t index = 0; index < fine.size(); ++index) {
+			const PlantSite &near = fine[index], &far = coarse[index];
+			CHECK(far.Key == near.Key);
+			CHECK(std::abs(far.Position.Y - near.Position.Y) < 1.0f);
+			CHECK(far.Normal.Dot(near.Normal) > 0.9f);
+			const float across = std::hypot(near.Position.X - pit.X, near.Position.Z - pit.Z);
+			if (dug && across < 4.0f) CHECK(far.Position.Y == near.Position.Y);
+			moved += far.Position.Y == near.Position.Y ? 0 : 1;
+		}
+		CHECK(moved > fine.size() / 2);
+	};
+	compare(false);
+	TerrainFooting footing;
+	REQUIRE(TerrainFootingAt(TerrainSnapshotOf(store), pit.X, pit.Z, footing));
+	TerrainEdit hole;
+	hole.Kind = TerrainEditKind::Subtract;
+	hole.Centre = {pit.X, footing.Height, pit.Z};
+	hole.Extent = {8.0f, 8.0f, 8.0f};
+	REQUIRE(EditTerrain(store, hole));
+	compare(true);
+}
+
 TEST_CASE("chunks share the sites of their woods and find the same ones", "[vegetation][sites]") {
 	Garden garden("vegetation_streaming.shared");
 	garden.Hills();

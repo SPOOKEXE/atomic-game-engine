@@ -62,7 +62,7 @@ namespace engine::vegetation {
 	// The most work one layer starts in one tick.
 	struct VegetationBudget {
 		// Chunks placed anew on the workers, woods and cover counted apart.
-		size_t Chunks = 3;
+		size_t Chunks = 6;
 		// Individuals growing at once, each at every level.
 		size_t Individuals = 4;
 		// Placed plants copied into batches. One chunk is always finished.

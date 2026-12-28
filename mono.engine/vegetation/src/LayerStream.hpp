@@ -120,6 +120,7 @@ namespace engine::vegetation {
 		ChunkKey Key;
 		std::shared_ptr<const Generation> From;
 		std::shared_ptr<const TilePlants> Plants;
+		bool Fine = true;
 		parallel::Arrival<void> Result;
 	};
 	struct GrownIndividual {
@@ -287,6 +288,8 @@ namespace engine::vegetation {
 		struct Stand {
 			std::shared_ptr<const Generation> From;
 			std::shared_ptr<const TilePlants> Plants;
+			// Whether they stand where the chunks' trunks do, to the bit.
+			bool Fine = true;
 		};
 		struct Tile {
 			std::optional<Stand> Standing;
@@ -392,6 +395,8 @@ namespace engine::vegetation {
 		// The far trees, in `FarTrees.cpp`.
 		//@{
 		bool Current(const Tile &tile) const;
+		// Whether a tile is so near that its trees must be the chunks'.
+		bool FineWanted(const Tile &tile) const;
 		// Whether the canopy trees of a chunk are drawn by its tile.
 		bool Shown(ChunkKey chunk) const;
 		void SurveyRing(VegetationRole role, std::span<const core::Vector3> viewers);

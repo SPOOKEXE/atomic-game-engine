@@ -30,7 +30,7 @@ namespace engine::vegetation {
 			if (species.empty()) return;
 			PlacementSettings settings = PlacementOf(layer);
 			settings.Zero = world::WorldPointOf(store, {});
-			const auto demands = DemandOf(species, settings.Density);
+			const auto demands = DemandOf(species, settings.Density, ground);
 			// A sunken plant's root is a little off its site.
 			const PlacementArea area =
 				PlacementArea{{centre.X, centre.Z}, {centre.X, centre.Z}}.Grown(radius + 1.0f);

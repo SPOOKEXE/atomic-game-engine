@@ -35,6 +35,7 @@ namespace engine::vegetation {
 	// of a world that went before it was `Ready` is the next caller's to place.
 	//
 	// @param rules `Generation::Rules`. The ground must be as generated: what is dug is in no rule.
+	// @param fine  Whether the ground under it is read at each voxel, which gives other trees.
 	// @threadsafe
-	TileClaim ClaimTile(uint64_t rules, ChunkKey key);
+	TileClaim ClaimTile(uint64_t rules, ChunkKey key, bool fine);
 }

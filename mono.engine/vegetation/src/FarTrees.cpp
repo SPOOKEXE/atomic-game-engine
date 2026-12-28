@@ -25,15 +25,24 @@ namespace engine::vegetation {
 		// tiles are looked over again.
 		constexpr float KEEP_TILE = 64.0f;
 		constexpr float TILE_STEP = 32.0f;
+		// From here on the ground under a tile is read coarsely, a height to 64 square
+		// metres and not to each voxel. A tree is then some decimetres off, under a pixel this
+		// far away.
+		constexpr float FINE_REACH = 768.0f;
 		// Tiles placed at once.
-		constexpr size_t MAXIMUM_RING = 8;
+		constexpr size_t MAXIMUM_RING = 16;
 		// Groves filled in one tick. Each copies a few thousand trees.
 		constexpr size_t GROVES_A_TICK = 4;
 	}
 
 	bool LayerStream::Current(const Tile &tile) const {
 		const std::optional<Stand> &latest = tile.Next ? tile.Next : tile.Standing;
-		return latest && !tile.Recheck && latest->From->Rules == Now->Rules;
+		return latest && !tile.Recheck && latest->From->Rules == Now->Rules &&
+			   (latest->Fine || !FineWanted(tile));
+	}
+
+	bool LayerStream::FineWanted(const Tile &tile) const {
+		return tile.Across <= std::max(FINE_REACH, Settings.ViewDistance + KEEP_TILE);
 	}
 
 	bool LayerStream::Shown(ChunkKey chunk) const {
@@ -139,14 +148,15 @@ namespace engine::vegetation {
 	// Each tile is a batch of its own, so one that is done waits for no other.
 	void LayerStream::StartTile(ChunkKey key, Tile &tile) {
 		const std::shared_ptr<const Generation> from = Now;
+		const bool fine = FineWanted(tile);
 		// Another world may not have heard of what was dug here.
 		const bool untouched = Dug == nullptr || Dug->Empty();
 		TileClaim claim =
-			untouched ? ClaimTile(from->Rules, key) : TileClaim{std::make_shared<TilePlants>(), true};
+			untouched ? ClaimTile(from->Rules, key, fine) : TileClaim{std::make_shared<TilePlants>(), true};
 		if (!claim.Mine) {
 			if (!claim.Plants->Ready.load(std::memory_order_acquire)) return;
 			tile.Recheck = false;
-			tile.Next = Stand{from, std::move(claim.Plants)};
+			tile.Next = Stand{from, std::move(claim.Plants), fine};
 			return;
 		}
 		auto batch = std::make_unique<Batch>();
@@ -162,12 +172,20 @@ namespace engine::vegetation {
 			key,
 			from,
 			claim.Plants,
+			fine,
 			batch->Scope.Start(
-				"vegetation.place-far", [from, area, frame, ground, &cancelled, plants = claim.Plants] {
+				"vegetation.place-far", [from, area, frame, ground, fine, &cancelled, plants = claim.Plants] {
 					const auto start = std::chrono::steady_clock::now();
 					// With no site below the canopy, nothing else is placed.
 					const GatheredSites sites = GatherGenerated(
-						ground, from->Settings.Zero, area, from->CanopyDemands, from->Settings.Seed, false
+						ground,
+						from->Settings.Zero,
+						area,
+						from->CanopyDemands,
+						from->Settings.Seed,
+						false,
+						nullptr,
+						!fine
 					);
 					PlacedPlants placed = PlaceArea(*from, area, frame, sites, false, true, cancelled);
 					// A cancelled one holds a part of its trees.
@@ -194,7 +212,7 @@ namespace engine::vegetation {
 			tile->second.Working = false;
 			if (job.Result.Failed()) return true;
 			PlacingFar.Add(job.Plants->Milliseconds);
-			tile->second.Next = Stand{job.From, job.Plants};
+			tile->second.Next = Stand{job.From, job.Plants, job.Fine};
 			return true;
 		});
 	}

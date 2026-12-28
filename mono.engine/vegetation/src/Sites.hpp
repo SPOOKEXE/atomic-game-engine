@@ -107,7 +107,10 @@ namespace engine::vegetation {
 	// The sites on the ground a world generates: on the very triangles its chunks
 	// are built of, or on its surface when it is smooth.
 	//
-	// @param zero Where the zero of `area` and of the sites is in the world.
+	// @param zero   Where the zero of `area` and of the sites is in the world.
+	// @param coarse Reads smooth ground at corners metres apart instead of each voxel's, for
+	//               plants too far off to see that they stand some decimetres high or low.
+	//               Where it was dug it is read whole.
 	// @threadsafe
 	GatheredSites GatherGenerated(
 		const GeneratedGround &generated,
@@ -116,7 +119,8 @@ namespace engine::vegetation {
 		const std::array<StratumDemand, STRATUM_COUNT> &demands,
 		uint64_t seed,
 		bool ground,
-		SharedSites *shared = nullptr
+		SharedSites *shared = nullptr,
+		bool coarse = false
 	);
 
 	// A content hash of gathered sites, those of ground cover only when `ground`.
