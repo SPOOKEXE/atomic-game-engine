@@ -61,6 +61,8 @@
 
 #include <algorithm>
 #include <exception>
+#include <functional>
+#include <initializer_list>
 #include <lua.h>
 #include <lualib.h>
 #include <memory>
@@ -70,6 +72,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace engine::script {
@@ -306,8 +309,12 @@ namespace engine::script {
 			const ecs::PropertyDescriptor *Property = nullptr;
 			int Method = -1;
 			uint8_t Kind = 0;
+			// The one instance of the class this answers for, or null for all:
+			// the Workspace has methods of its own.
+			ecs::Entity Only = ecs::NULL_ENTITY;
 		};
 		std::vector<int> InstanceMethodRefs;
+		std::vector<int> WorkspaceMethodRefs;
 		std::vector<std::vector<InstanceRoute>> InstanceRoutes;
 		uint64_t InstanceRoutesRevision = 0;
 
@@ -848,6 +855,44 @@ namespace engine::script {
 
 	// How many names have an atom: every atom is below this.
 	size_t MethodAtomCount();
+
+	// The methods of the value types held as tagged userdata, by tag. Each list
+	// ends with a null name. `MethodAtom` numbers them, so all are listed here
+	// and not registered as a VM opens.
+	struct ValueMethods {
+		int Tag;
+		const luaL_Reg *Methods;
+	};
+	std::span<const ValueMethods> DatatypeMethods();
+	const luaL_Reg *SplineMethods();
+	const luaL_Reg *DateTimeMethods();
+
+	// Fields of a value type the VM reads with no call at all.
+	using DirectFields = std::initializer_list<std::pair<const char *, lua_UserdataDirectFieldGet>>;
+
+	// A `DirectFields` entry for a number: a member, or a method without
+	// arguments that works it out.
+	template <class T, auto GET> void DirectNumber(void *data, void *result) {
+		lua_userdatadirectfield_setnumber(
+			result, static_cast<double>(std::invoke(GET, *static_cast<const T *>(data)))
+		);
+	}
+
+	// The same for a `Vector3`.
+	template <class T, auto GET> void DirectVector(void *data, void *result) {
+		const core::Vector3 value = std::invoke(GET, *static_cast<const T *>(data));
+		lua_userdatadirectfield_setvector(result, value.X, value.Y, value.Z);
+	}
+
+	// Gives the value type `tag`, whose metatable is registered as `name`, its
+	// `__namecall` and the entries that reach methods and `fields` without
+	// `__index`. **A field must answer exactly what `__index` answers for the
+	// same name**, since the VM asks here first.
+	void InstallDirectAccess(lua_State *state, const char *name, int tag, DirectFields fields);
+
+	// What a value type's `__index` ends with: the method named by argument two
+	// of the userdata at argument one, or an error that names `type`.
+	int PushValueMethod(lua_State *state, const char *type);
 
 	// Runs the C function on top of the stack in place of the running one:
 	// it takes over this call's frame, arguments and results, so it may yield

@@ -7,17 +7,16 @@
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/EcsInstanceMethods.hpp>
 #include <engine/script/ScriptCall.hpp>
+#include <engine/script/WorldQueries.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
-#include <initializer_list>
 #include <lualib.h>
 #include <numbers>
 #include <string_view>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace engine::script {
@@ -844,7 +843,8 @@ namespace engine::script {
 		struct MethodAtomTable {
 			std::unordered_map<std::string_view, int16_t> Atoms;
 			std::vector<std::string_view> Names;
-			std::vector<lua_CFunction> Vector3, Color3, CFrame;
+			std::vector<lua_CFunction> Vector3;
+			std::array<std::vector<lua_CFunction>, LUA_UTAG_LIMIT> ByTag;
 		};
 
 		const MethodAtomTable &MethodAtoms() {
@@ -864,11 +864,17 @@ namespace engine::script {
 					}
 				};
 				values(VECTOR3_METHODS, made.Vector3);
-				values(COLOR3_METHODS, made.Color3);
-				values(CFRAME_METHODS, made.CFrame);
+				values(COLOR3_METHODS, made.ByTag[TAG_COLOR3]);
+				values(CFRAME_METHODS, made.ByTag[TAG_CFRAME]);
+				for (const ValueMethods &type : DatatypeMethods())
+					values(type.Methods, made.ByTag[static_cast<size_t>(type.Tag)]);
+				values(SplineMethods(), made.ByTag[TAG_SPLINE]);
+				values(DateTimeMethods(), made.ByTag[TAG_DATETIME]);
 				for (const InstanceMethod &method : NeutralInstanceMethods())
 					number(method.Name);
 				for (const EcsInstanceMethodDescriptor &method : EcsInstanceMethods())
+					number(method.Name);
+				for (const ServiceMethod &method : WorkspaceQueryMethods())
 					number(method.Name);
 				// The classes registered by the first chunk load. A class added
 				// later keeps the full lookup for a name only it declares.
@@ -906,60 +912,22 @@ namespace engine::script {
 		int Vector3Namecall(lua_State *state) {
 			return CallValueMethod(state, MethodAtoms().Vector3);
 		}
-		int Color3Namecall(lua_State *state) {
-			return CallValueMethod(state, MethodAtoms().Color3);
-		}
-		int CFrameNamecall(lua_State *state) {
-			return CallValueMethod(state, MethodAtoms().CFrame);
+		int UserdataNamecall(lua_State *state) {
+			return CallValueMethod(
+				state, MethodAtoms().ByTag[static_cast<size_t>(lua_userdatatag(state, 1))]
+			);
 		}
 
 		// The VM's direct entry for a namecall whose name has an atom. It has
 		// already put the receiver and arguments where `__namecall` finds them.
-		template <lua_CFunction NAMECALL> int DirectNamecall(lua_State *state, void *, int, uint16_t *, int) {
-			return NAMECALL(state);
+		int DirectNamecall(lua_State *state, void *, int, uint16_t *, int tag) {
+			return CallValueMethod(state, MethodAtoms().ByTag[static_cast<size_t>(tag)]);
 		}
 
 		// Number fields the VM reads with no call at all: `p.X` in a loop over
 		// thousands of points was a C call per read.
-		template <class T, float T::*MEMBER> void DirectField(void *data, void *result) {
-			lua_userdatadirectfield_setnumber(result, static_cast<const T *>(data)->*MEMBER);
-		}
-
-		void CFrameDirectX(void *data, void *result) {
-			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.X);
-		}
-		void CFrameDirectY(void *data, void *result) {
-			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.Y);
-		}
-		void CFrameDirectZ(void *data, void *result) {
-			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.Z);
-		}
-
-		// Gives a type's metatable to its tag, its `__namecall`, and the direct
-		// entries above. The fields must answer exactly what `__index` answers
-		// for the same names, since the VM asks them first.
-		void InstallDirectAccess(
-			lua_State *state,
-			const char *name,
-			int tag,
-			lua_CFunction namecall,
-			lua_UserdataDirectNamecall direct,
-			std::initializer_list<std::pair<const char *, lua_UserdataDirectFieldGet>> fields
-		) {
-			luaL_getmetatable(state, name);
-			PushUnprofiledFunction(state, namecall, "__namecall");
-			lua_setfield(state, -2, "__namecall");
-			lua_getuserdatametatable(state, tag);
-			const bool known = lua_istable(state, -1);
-			lua_pop(state, 1);
-			if (known) {
-				lua_pop(state, 1);
-			} else {
-				lua_setuserdatametatable(state, tag);
-			}
-			lua_registeruserdatadirectaccess(state, tag, nullptr, nullptr, direct);
-			for (const auto &[field, get] : fields)
-				lua_registeruserdatadirectfieldget(state, tag, field, get);
+		template <float Vector3::*AXIS> void CFrameAxis(void *data, void *result) {
+			lua_userdatadirectfield_setnumber(result, static_cast<const CFrame *>(data)->Position.*AXIS);
 		}
 
 		// Registers one value type: a metatable carrying `__index` and a global
@@ -1032,6 +1000,36 @@ namespace engine::script {
 			RegisterProfiledFunctions(state, constructors);
 			lua_setglobal(state, name);
 		}
+	}
+
+	void InstallDirectAccess(lua_State *state, const char *name, int tag, DirectFields fields) {
+		luaL_getmetatable(state, name);
+		PushUnprofiledFunction(state, UserdataNamecall, "__namecall");
+		lua_setfield(state, -2, "__namecall");
+		lua_getuserdatametatable(state, tag);
+		const bool known = lua_istable(state, -1);
+		lua_pop(state, 1);
+		if (known) {
+			lua_pop(state, 1);
+		} else {
+			lua_setuserdatametatable(state, tag);
+		}
+		lua_registeruserdatadirectaccess(state, tag, nullptr, nullptr, DirectNamecall);
+		for (const auto &[field, get] : fields)
+			lua_registeruserdatadirectfieldget(state, tag, field, get);
+	}
+
+	int PushValueMethod(lua_State *state, const char *type) {
+		const char *name = luaL_checkstring(state, 2);
+		const MethodAtomTable &atoms = MethodAtoms();
+		const auto &methods = atoms.ByTag[static_cast<size_t>(lua_userdatatag(state, 1))];
+		const auto found = atoms.Atoms.find(name);
+		const size_t slot = found != atoms.Atoms.end() ? static_cast<size_t>(found->second) : methods.size();
+		if (slot >= methods.size() || methods[slot] == nullptr)
+			luaL_errorL(state, "%s has no member '%s'", type, name);
+		// The name from the table: the closure keeps it, and a script's string may be collected.
+		PushProfiledFunction(state, methods[slot], found->first.data());
+		return 1;
 	}
 
 	int16_t MethodAtom(lua_State *, const char *text, size_t length) {
@@ -1391,30 +1389,34 @@ namespace engine::script {
 			state,
 			"Color3",
 			TAG_COLOR3,
-			Color3Namecall,
-			DirectNamecall<Color3Namecall>,
 			{
-				{"R", DirectField<Color3, &Color3::R>},
-				{"r", DirectField<Color3, &Color3::R>},
-				{"G", DirectField<Color3, &Color3::G>},
-				{"g", DirectField<Color3, &Color3::G>},
-				{"B", DirectField<Color3, &Color3::B>},
-				{"b", DirectField<Color3, &Color3::B>},
+				{"R", DirectNumber<Color3, &Color3::R>},
+				{"r", DirectNumber<Color3, &Color3::R>},
+				{"G", DirectNumber<Color3, &Color3::G>},
+				{"g", DirectNumber<Color3, &Color3::G>},
+				{"B", DirectNumber<Color3, &Color3::B>},
+				{"b", DirectNumber<Color3, &Color3::B>},
 			}
 		);
 		InstallDirectAccess(
 			state,
 			"CFrame",
 			TAG_CFRAME,
-			CFrameNamecall,
-			DirectNamecall<CFrameNamecall>,
 			{
-				{"X", CFrameDirectX},
-				{"x", CFrameDirectX},
-				{"Y", CFrameDirectY},
-				{"y", CFrameDirectY},
-				{"Z", CFrameDirectZ},
-				{"z", CFrameDirectZ},
+				{"X", CFrameAxis<&Vector3::X>},
+				{"x", CFrameAxis<&Vector3::X>},
+				{"Y", CFrameAxis<&Vector3::Y>},
+				{"y", CFrameAxis<&Vector3::Y>},
+				{"Z", CFrameAxis<&Vector3::Z>},
+				{"z", CFrameAxis<&Vector3::Z>},
+				{"Position", DirectVector<CFrame, &CFrame::Position>},
+				{"p", DirectVector<CFrame, &CFrame::Position>},
+				{"RightVector", DirectVector<CFrame, &CFrame::RightVector>},
+				{"XVector", DirectVector<CFrame, &CFrame::RightVector>},
+				{"UpVector", DirectVector<CFrame, &CFrame::UpVector>},
+				{"YVector", DirectVector<CFrame, &CFrame::UpVector>},
+				{"LookVector", DirectVector<CFrame, &CFrame::LookVector>},
+				{"ZVector", DirectVector<CFrame, &CFrame::ZVector>},
 			}
 		);
 	}

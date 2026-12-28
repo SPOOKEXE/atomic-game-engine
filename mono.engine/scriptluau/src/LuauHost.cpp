@@ -212,20 +212,7 @@ namespace engine::script {
 				lua_pushnumber(state, static_cast<double>(millis));
 				return 1;
 			}
-			static const luaL_Reg METHODS[] = {
-				{"ToUniversalTime", DateTimeToUniversalTime},
-				{"ToLocalTime", DateTimeToLocalTime},
-				{"ToIsoDate", DateTimeToIsoDate},
-				{"FormatUniversalTime", DateTimeFormatUniversalTime},
-				{"FormatLocalTime", DateTimeFormatLocalTime},
-			};
-			for (const luaL_Reg &method : METHODS) {
-				if (field == method.name) {
-					lua_pushcfunction(state, method.func, method.name);
-					return 1;
-				}
-			}
-			luaL_errorL(state, "%s is not a valid member of DateTime", std::string(field).c_str());
+			return PushValueMethod(state, "DateTime");
 		}
 
 		int DateTimeEqual(lua_State *state) {
@@ -447,6 +434,18 @@ namespace engine::script {
 		}
 	}
 
+	const luaL_Reg *DateTimeMethods() {
+		static const luaL_Reg METHODS[] = {
+			{"ToUniversalTime", DateTimeToUniversalTime},
+			{"ToLocalTime", DateTimeToLocalTime},
+			{"ToIsoDate", DateTimeToIsoDate},
+			{"FormatUniversalTime", DateTimeFormatUniversalTime},
+			{"FormatLocalTime", DateTimeFormatLocalTime},
+			{nullptr, nullptr},
+		};
+		return METHODS;
+	}
+
 	void OpenClock(lua_State *state, bool package) {
 		LuauContext &context = ContextOf(state);
 
@@ -482,6 +481,7 @@ namespace engine::script {
 		lua_pushstring(state, "DateTime");
 		lua_setfield(state, -2, "__metatable");
 		lua_pop(state, 1);
+		InstallDirectAccess(state, "DateTime", TAG_DATETIME, {});
 
 		// `GetUTCNow` is this engine's sugar for `now`. Called with `:` the
 		// table is its first argument, which it ignores.
@@ -549,10 +549,7 @@ namespace engine::script {
 		if (!datetime::InRange(millis)) {
 			luaL_errorL(state, "DateTime is out of range: it holds the years 1400 through 9999");
 		}
-		void *memory = lua_newuserdatatagged(state, sizeof(int64_t), TAG_DATETIME);
-		*static_cast<int64_t *>(memory) = millis;
-		luaL_getmetatable(state, "DateTime");
-		lua_setmetatable(state, -2);
+		*static_cast<int64_t *>(NewTypedUserdata(state, sizeof(int64_t), TAG_DATETIME, "DateTime")) = millis;
 	}
 
 	bool ReadDateTime(lua_State *state, int index, int64_t &millis) {

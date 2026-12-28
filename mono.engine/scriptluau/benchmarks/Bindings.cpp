@@ -228,6 +228,27 @@ BENCH("C++ to Luau · 10000 Vector3 field reads, sums and Dot calls", 20) {
 	}
 }
 
+// The other value types: fields, a draw from a stream and a curve, which every
+// loop over places or colours asks for.
+BENCH("C++ to Luau · 10000 Vector2, Random and NumberSequence reads", 20) {
+	Prepare();
+	for (int pass = 0; pass < 20; pass++) {
+		Store store("bench.luau.values");
+		Consume(
+			Run(store, R"(
+			local a, dice, curve, total = Vector2.new(3, 4), Random.new(7), NumberSequence.new(1, 1), 0
+			for _ = 1, 10000 do
+				total += a.X + a.Y + curve:Evaluate(0.5)
+				if dice:NextNumber() >= 1 then error('draw') end
+			end
+			assert(total == 80000)
+		)")
+				? 1
+				: 0
+		);
+	}
+}
+
 // What a small per-actor script does each beat: read an attribute, write it
 // back, read a property.
 BENCH("C++ to Luau · 10000 attribute reads and writes", 20) {

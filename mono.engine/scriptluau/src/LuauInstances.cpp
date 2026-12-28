@@ -69,6 +69,11 @@ namespace engine::script {
 			return store.IsA(instance, ecs::Classes::Find(core::Name("RemoteEvent")));
 		}
 
+		// The methods only the live Workspace answers. `OpenWorkspace` makes the table.
+		void PushWorkspaceMethods(lua_State *state) {
+			lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace.methods");
+		}
+
 		// This world's builtin `Workspace`, including a scene arriving after VM startup.
 		//
 		// The registry preserves builtin identity while its handle resolves the
@@ -308,14 +313,14 @@ namespace engine::script {
 				   IsWebSocketSignalName(name) || FindSignal(name);
 		}
 
-		// The registry ref of the method closure `atom` names, or `LUA_NOREF`.
-		int MethodRef(lua_State *state, LuauContext &context, int atom) {
-			std::vector<int> &refs = context.InstanceMethodRefs;
+		// The registry ref of the closure `atom` names in the table `push` puts on
+		// the stack, or `LUA_NOREF`. `refs` keeps the answers for that table.
+		int MethodRef(lua_State *state, std::vector<int> &refs, int atom, void (*push)(lua_State *)) {
 			if (refs.size() <= static_cast<size_t>(atom)) refs.resize(MethodAtomCount(), METHOD_REF_UNKNOWN);
 			int &ref = refs[static_cast<size_t>(atom)];
 			if (ref != METHOD_REF_UNKNOWN) return ref;
 			const std::string name(MethodAtomName(atom));
-			PushMethods(state);
+			push(state);
 			lua_getfield(state, -1, name.c_str());
 			ref = lua_isfunction(state, -1) ? lua_ref(state, -1) : LUA_NOREF;
 			lua_pop(state, 2);
@@ -341,7 +346,13 @@ namespace engine::script {
 			std::vector<LuauContext::InstanceRoute> &row = routes[id.Index];
 			if (row.size() <= static_cast<size_t>(atom)) row.resize(MethodAtomCount());
 			LuauContext::InstanceRoute &route = row[static_cast<size_t>(atom)];
-			if (route.Kind != ROUTE_UNKNOWN) return route;
+			if (route.Kind != ROUTE_UNKNOWN) {
+				if (route.Only == ecs::NULL_ENTITY || route.Only == instance) return route;
+				// A scene that arrives may bring the Workspace back under another handle.
+				if (instance != WorkspaceEntity(state)) return FULL;
+				route.Only = instance;
+				return route;
+			}
 			route.Kind = ROUTE_INDEX;
 			const std::string_view name = MethodAtomName(atom);
 			if (NameIsSpecial(name)) return route;
@@ -349,7 +360,11 @@ namespace engine::script {
 				route.Property = property;
 				route.Kind = ROUTE_PROPERTY;
 			} else if (!IsOtherClassMethod(store, instance, name)) {
-				route.Method = MethodRef(state, context, atom);
+				route.Method = MethodRef(state, context.InstanceMethodRefs, atom, PushMethods);
+				if (route.Method == LUA_NOREF && instance == WorkspaceEntity(state)) {
+					route.Method = MethodRef(state, context.WorkspaceMethodRefs, atom, PushWorkspaceMethods);
+					route.Only = instance;
+				}
 				if (route.Method != LUA_NOREF) route.Kind = ROUTE_METHOD;
 			}
 			return route;
@@ -610,7 +625,7 @@ namespace engine::script {
 					return 1;
 				}
 
-				lua_getfield(state, LUA_REGISTRYINDEX, "engine.workspace.methods");
+				PushWorkspaceMethods(state);
 				lua_getfield(state, -1, field);
 				if (!lua_isnil(state, -1)) {
 					lua_remove(state, -2);

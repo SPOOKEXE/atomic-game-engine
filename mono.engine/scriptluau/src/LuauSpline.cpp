@@ -152,23 +152,7 @@ namespace engine::script {
 				}
 				return 1;
 			}
-			static const luaL_Reg METHODS[] = {
-				{"Position", PositionOf},
-				{"Tangent", TangentOf},
-				{"FrameAt", FrameAt},
-				{"PositionAtDistance", PositionAtDistance},
-				{"ParameterAtDistance", ParameterAtDistance},
-				{"DistanceAtParameter", DistanceAtParameter},
-				{"ClosestParameter", ClosestParameter},
-				{"Sample", Sample},
-			};
-			for (const luaL_Reg &method : METHODS) {
-				if (field == method.name) {
-					lua_pushcfunction(state, method.func, method.name);
-					return 1;
-				}
-			}
-			luaL_errorL(state, "Spline has no member '%s'", std::string(field).c_str());
+			return PushValueMethod(state, METATABLE);
 		}
 
 		int Equal(lua_State *state) {
@@ -186,6 +170,21 @@ namespace engine::script {
 		}
 	}
 
+	const luaL_Reg *SplineMethods() {
+		static const luaL_Reg METHODS[] = {
+			{"Position", PositionOf},
+			{"Tangent", TangentOf},
+			{"FrameAt", FrameAt},
+			{"PositionAtDistance", PositionAtDistance},
+			{"ParameterAtDistance", ParameterAtDistance},
+			{"DistanceAtParameter", DistanceAtParameter},
+			{"ClosestParameter", ClosestParameter},
+			{"Sample", Sample},
+			{nullptr, nullptr},
+		};
+		return METHODS;
+	}
+
 	void OpenSpline(lua_State *state) {
 		luaL_newmetatable(state, METATABLE);
 		lua_pushcfunction(state, Index, "__index");
@@ -199,6 +198,9 @@ namespace engine::script {
 		lua_pushstring(state, METATABLE);
 		lua_setfield(state, -2, "__metatable");
 		lua_pop(state, 1);
+		InstallDirectAccess(
+			state, METATABLE, TAG_SPLINE, {{"Length", DirectNumber<Spline, &Spline::Length>}}
+		);
 
 		lua_createtable(state, 0, 1);
 		lua_pushcfunction(state, New, "new");

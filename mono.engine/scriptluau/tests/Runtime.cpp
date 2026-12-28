@@ -838,6 +838,59 @@ assert(keyed[Vector3.new(1, 2, 3)] == 'found', 'a Vector3 key is found by value'
 assert(Vector3.new() == Vector3.zero and Vector3.new(4) == Vector3.new(4, 0, 0) and Vector3.new('1', 2) == Vector3.new(1, 2, 0))
 assert((v - w) * 2 / 2 == Vector3.new(2, 4, 12) and -w == Vector3.new(-1, 0, 0) and v // Vector3.new(2, 2, 5) == Vector3.new(1, 2, 2))
 fails(function() return v + 1 end, 'Vector3')
+-- Every other value type: a field read directly, the same field by a name made as it runs, and a method both ways.
+local spline = Spline.new({Vector3.zero, Vector3.xAxis, Vector3.new(1, 2, 0)})
+local fields = {
+	{Vector2.new(3, 4), {X = 3, x = 3, Y = 4, y = 4, Magnitude = 5}},
+	{UDim.new(0.5, 7), {Scale = 0.5, Offset = 7}},
+	{Rect.new(1, 2, 4, 8), {Width = 3, Height = 6}},
+	{Region3.new(Vector3.zero, Vector3.new(2, 4, 6)), {Size = Vector3.new(2, 4, 6)}},
+	{NumberRange.new(2, 5), {Min = 2, Max = 5}},
+	{NumberSequenceKeypoint.new(0.5, 3, 0.25), {Time = 0.5, Value = 3, Envelope = 0.25}},
+	{ColorSequenceKeypoint.new(0.5, c), {Time = 0.5, Value = c}},
+	{TweenInfo.new(2, 'Linear', 'In', 3, true, 0.5), {Time = 2, DelayTime = 0.5, RepeatCount = 3, Reverses = true}},
+	{Ray.new(v, Vector3.new(0, 0, 9)), {Origin = v, Direction = Vector3.zAxis}},
+	{CFrame.new(1, 2, 3) * CFrame.Angles(0, 1, 0), {Position = Vector3.new(1, 2, 3), p = Vector3.new(1, 2, 3)}},
+	{spline, {Length = spline:DistanceAtParameter(spline.SegmentCount)}},
+}
+for _, row in fields do
+	local value: any, answers: any = row[1], row[2]
+	for name, answer in answers do
+		local made = string.sub('_' .. name, 2)
+		assert(value[made] == answer, typeof(value) .. '.' .. name .. ' is ' .. tostring(value[made]))
+	end
+end
+local a2, range, stop: any, info, ray = fields[1][1] :: any, fields[5][1] :: any, fields[6][1], fields[8][1] :: any, fields[9][1] :: any
+assert(a2.X == 3 and a2.y == 4 and a2.Magnitude == 5 and range.Min == 2 and range.Max == 5 and stop.Envelope == 0.25)
+assert(info.Time == 2 and info.RepeatCount == 3 and info.Reverses == true and ray.Origin == v and ray.Direction == Vector3.zAxis)
+local turned: any = fields[10][1]
+assert(turned.Position.Y == 2 and turned.ZVector == -turned.LookVector and turned.XVector == turned.RightVector and turned.YVector == turned.UpVector)
+assert((turned.LookVector - turned:VectorToWorldSpace(-Vector3.zAxis)).Magnitude < 1e-5)
+local methods = {
+	{a2, 'Dot', Vector2.new(2, 1)},
+	{UDim2.new(1, 2, 3, 4), 'Lerp', UDim2.new(0, 0, 0, 0), 0.5},
+	{NumberSequence.new(1, 3), 'Evaluate', 0.5},
+	{ColorSequence.new(c), 'Evaluate', 0.5},
+	{info, 'Evaluate', 0.5},
+	{ray, 'PointAt', 2},
+	{spline, 'Tangent', 0.5},
+	{DateTime.fromUnixTimestamp(5), 'ToIsoDate'},
+}
+local called = {
+	a2:Dot(Vector2.new(2, 1)), UDim2.new(1, 2, 3, 4):Lerp(UDim2.new(0, 0, 0, 0), 0.5), NumberSequence.new(1, 3):Evaluate(0.5),
+	ColorSequence.new(c):Evaluate(0.5), info:Evaluate(0.5), ray:PointAt(2), spline:Tangent(0.5), DateTime.fromUnixTimestamp(5):ToIsoDate(),
+}
+for index, row: any in methods do
+	assert(row[1][row[2]](row[1], row[3], row[4]) == called[index], row[2])
+	fails(function() return row[1]:Nope() end, typeof(row[1]) .. " has no member 'Nope'")
+	fails(function() return row[1].Nope end, typeof(row[1]) .. " has no member 'Nope'")
+end
+local dice, same = Random.new(9), Random.new(9)
+for _ = 1, 20 do
+	assert(dice:NextNumber() == same.NextNumber(same) and dice:NextInteger(1, 6) == same.NextInteger(same, 1, 6))
+end
+fails(function() return dice.NextNumber(a2) end, 'Random')
+fails(function() return a2:NextNumber() end, "Vector2 has no member 'NextNumber'")
 workspace.Name = 'ok'
 )";
 	const struct {
@@ -880,6 +933,12 @@ for _ = 1, 50 do part:SetAttribute('Phase', part:GetAttribute('Phase') + 1) end
 assert(part:GetAttribute('Phase') == 50)
 assert(part.GetAttribute == part.GetAttribute and part.GetAttribute(part, 'Phase') == 50)
 assert(part:FindFirstChild('GetAttribute') == shadow)
+-- A method only the Workspace has, and no other instance.
+assert(workspace.Blockcast == workspace.Blockcast and pcall(function() return workspace:Raycast(Vector3.zero, Vector3.xAxis) end))
+for _, other in {part, shadow} do
+	local found, refusal = pcall(function() return (other :: any):Raycast(Vector3.zero, Vector3.xAxis) end)
+	assert(not found and string.find(refusal, 'Raycast', 1, true))
+end
 assert(game:GetService('Workspace') == workspace and workspace:FindFirstChild(part.Name) == part)
 local ok = pcall(function() return part:Name() end)
 assert(not ok)

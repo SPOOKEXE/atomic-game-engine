@@ -61,6 +61,9 @@ reads. A second name there needs its own argument.
 - A breakpoint goes into every loaded copy of a line's function, and comes out of all
   of them. Native code cannot carry one, so a chunk with a breakpoint is not compiled
   to native code and does not enter the shared chunk cache.
+- `--!optimize`, `--!native` and `@native` set the compiler's level over the one in
+  `lua_CompileOptions`, and level 2 inlines. `CompileToBreak` takes them out of a
+  chunk that is debugged or profiled.
 - A field on a constant global table is resolved once (`GETIMPORT`), so a live
   value there reads as frozen. A service with live properties is a userdata.
 
@@ -81,14 +84,19 @@ exactly what the metamethod would, and nothing in the build checks that.
   `number / Vector3` is answered per component. Read one with `CheckVector3`
   or `lua_isvector`, never by userdata tag. Game chunks compile with
   `Vector3.new` as the vector builtin (`ChunkOptions`).
-- **`Color3` and `CFrame` number fields** (`Color3.R`, `CFrame.X` and the
-  lower-case spellings) are registered with
-  `lua_registeruserdatadirectfieldget` and are read before `__index`. A field
-  added to an `__index` with the same name as one of these never runs.
-- **Value-type methods** go through `__namecall` by atom. Their metamethods
-  are pushed with `PushUnprofiledFunction`, so they have no binding span.
+- **Number and `Vector3` fields of a value type** (`Vector2.X`, `CFrame.Position`,
+  `NumberRange.Min`) are given to `InstallDirectAccess` and are read before
+  `__index`. A field added to an `__index` with the same name as one of these
+  never runs.
+- **Value-type methods** go through `__namecall` by atom. They are listed in
+  `DatatypeMethods`, `SplineMethods` and `DateTimeMethods`, and `__index` ends
+  with `PushValueMethod`. **Do not push a C function from an `__index`**: it makes
+  a closure and looks up a profiler record on every call, some 100 ns for work of
+  10. These methods and metamethods have no binding span.
+- **Push a value type with `NewTypedUserdata`**, which has the metatable at hand.
+  `luaL_getmetatable` hashes the name each time.
 - **Instance members** are routed by atom and class (`RouteOf`): a method from
-  the shared table, or a property. `__index`, `__newindex` and `__namecall`
+  the shared table, one only the Workspace has, or a property. `__index`, `__newindex` and `__namecall`
   are also the VM's direct entries for the `Instance` tag. A new branch above
   the property or method lookup in `InstanceIndex` or `InstanceNewIndex` (a
   signal, a name with its own meaning) must also be claimed in `NameIsSpecial`,
