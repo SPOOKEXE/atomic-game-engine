@@ -1241,7 +1241,7 @@ namespace engine::render {
 		const auto before = State->ResourceEpoch;
 		// The Metal path builds on this thread alone.
 		const bool behind = edits == ShaderEdits::Behind && State->Binary.Form != resources::ShaderForm::Msl;
-		if (behind) State->StartAhead();
+		if (behind) State->ReadyAhead();
 		// Without workers this is where they are made.
 		if (State->ShaderTasks) State->ShaderTasks->Poll();
 		const auto wanted = [](std::span<const core::Name> names, core::Name name) {
@@ -1299,6 +1299,8 @@ namespace engine::render {
 		};
 		late(State->SurfaceEdits, State->ShaderVariants);
 		late(State->PassEdits, State->PassPipelines);
+		const bool waits = !due.empty();
+		if (waits) State->HoldAhead();
 		ShaderBuild::Finish(due);
 		due.clear();
 		// Whether the pipelines of a name are made behind.
@@ -1360,7 +1362,9 @@ namespace engine::render {
 			build = State->DescribePass(variant, name, module->SpirV);
 			if (build) builds.push_back(&*build);
 		}
+		if (!builds.empty()) State->HoldAhead();
 		ShaderBuild::RunAll(builds);
+		if (waits || !builds.empty()) State->HoldAhead();
 		const std::array gradeDemand{postProcess};
 		const std::array<std::span<const core::Name>, 3> demands{materials, lenses, gradeDemand};
 		for (size_t family = 0; family < demands.size(); ++family) {

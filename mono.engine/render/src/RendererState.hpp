@@ -4164,14 +4164,20 @@ namespace engine::render {
 		// As above, without a look at what was made ahead.
 		SDL_GPUComputePipeline *MakeComputePipeline(const ComputeShape &shape) const;
 
-		// Starts on the slow pipelines that no start needs, once. For programs whose picture
-		// goes on, as an unseen one has nobody who waits.
+		// The slow pipelines that no start needs. For programs whose picture goes on, as an
+		// unseen one has nobody who waits. `ReadyAhead` makes them ready to be made, once, and
+		// `LookAhead` starts on them when no frame has waited for shaders for a while, which
+		// `HoldAhead` tells it.
+		void ReadyAhead();
+		void LookAhead();
+		void HoldAhead();
 		void StartAhead();
 		void EndAhead();
 		std::unique_ptr<AheadPipelines> Ahead;
 		// Null once a world with water has them. Its tasks are among those of `Ahead`.
 		std::shared_ptr<WaterBuild> WaterAhead;
-		bool AheadTried = false;
+		bool AheadTried = false, AheadGoes = false, WaterTried = false;
+		double AheadHeldAt = 0.0;
 
 		// Non-owning, valid only within the joined startup compilation scope.
 		StartupCompilation *Compilation = nullptr;

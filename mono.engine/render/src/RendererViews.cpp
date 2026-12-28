@@ -735,6 +735,7 @@ namespace engine::render {
 	) {
 		ENGINE_PROFILE_CAT("Renderer::Render views", core::ProfileCategory::Render);
 		RequireOwningThread("Render views");
+		State->LookAhead();
 		for (const Impl::LentInterface &lent : State->InterfaceKits)
 			++lent.Kit->Frame;
 		struct CompleteCapturesOnExit {

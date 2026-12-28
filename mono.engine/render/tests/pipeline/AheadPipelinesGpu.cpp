@@ -22,9 +22,14 @@
 #include <spdlog/logger.h>
 #include <spdlog/sinks/callback_sink.h>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.render.aheadpipelinesgpu")
@@ -36,8 +41,8 @@ namespace {
 	using namespace engine::render;
 
 	struct Pool {
-		Pool() {
-			parallel::Jobs::Start(4);
+		explicit Pool(unsigned workers = 4) {
+			parallel::Jobs::Start(workers);
 		}
 		~Pool() {
 			parallel::Jobs::Stop();
@@ -110,8 +115,14 @@ TEST_CASE("pipelines made ahead are handed out once and draw alike", "[render][s
 	device.Initialise();
 	plain.Initialise();
 	auto &state = StateOf(device);
-	state.StartAhead();
+	state.ReadyAhead();
 	REQUIRE(state.Ahead != nullptr);
+	// Not while a frame has just waited, and then all of it.
+	state.HoldAhead();
+	state.LookAhead();
+	REQUIRE(state.WaterAhead == nullptr);
+	state.AheadHeldAt -= 60.0;
+	state.LookAhead();
 	REQUIRE(state.WaterAhead != nullptr);
 
 	// Whoever draws water gets the ones that were on their way, and the same picture.
@@ -156,14 +167,78 @@ TEST_CASE("pipelines made ahead are handed out once and draw alike", "[render][s
 	// One that goes while they are made. Its shutdown waits for what is on a thread.
 	test::FixtureDevice brief;
 	brief.Initialise();
+	StateOf(brief).ReadyAhead();
+	REQUIRE(StateOf(brief).Ahead != nullptr);
 	StateOf(brief).StartAhead();
-	CHECK(StateOf(brief).Ahead != nullptr);
+}
+
+TEST_CASE("pipelines are made ahead a few at a time, and not while a frame waits", "[render][shader]") {
+	Pool pool(16);
+	const auto shapes = AheadPipelines::Slowest();
+	std::mutex mutex;
+	std::vector<std::string_view> begun;
+	std::atomic<bool> open = false;
+	const auto make = [&](const ComputeShape &shape) -> SDL_GPUComputePipeline * {
+		{
+			const std::scoped_lock lock(mutex);
+			begun.push_back(shape.Name);
+		}
+		open.wait(false);
+		return nullptr;
+	};
+	const auto count = [&] {
+		const std::scoped_lock lock(mutex);
+		return begun.size();
+	};
+	const auto reaches = [&](size_t wanted) {
+		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (count() < wanted && std::chrono::steady_clock::now() < end)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		return count() == wanted;
+	};
+	const auto pass = [&](bool wide) {
+		open = wide;
+		open.notify_all();
+	};
+	// Half the pool does background tasks.
+	const size_t width = std::min<size_t>(AheadPipelines::WIDTH, parallel::Jobs::WorkerCount() / 2);
+	{
+		AheadPipelines ahead(nullptr, shapes, make);
+		CHECK(reaches(0));
+		ahead.Resume();
+		CHECK(reaches(width));
+		// Those that are on a thread are finished, and no other is begun.
+		ahead.Hold();
+		pass(true);
+		CHECK(reaches(width));
+		ahead.Resume();
+		CHECK(reaches(shapes.size()));
+	}
+	begun.clear();
+	pass(false);
+	{
+		// Whoever asks before any was begun makes that one, and those after it go beside it.
+		AheadPipelines ahead(nullptr, shapes, make);
+		const size_t asked = shapes.size() - 2;
+		CHECK(ahead.Take(shapes[asked]) == nullptr);
+		CHECK(reaches(width));
+		{
+			const std::scoped_lock lock(mutex);
+			CHECK(std::ranges::find(begun, shapes[asked + 1].Name) != begun.end());
+		}
+		pass(true);
+		CHECK(reaches(shapes.size() - 1));
+		CHECK(std::ranges::find(begun, shapes[asked].Name) == begun.end());
+	}
 }
 
 TEST_CASE("nothing is made ahead without workers", "[render][shader][gpu][.]") {
 	test::FixtureDevice device;
 	device.Initialise();
-	StateOf(device).StartAhead();
+	StateOf(device).ReadyAhead();
+	StateOf(device).AheadHeldAt -= 60.0;
+	StateOf(device).LookAhead();
 	CHECK(StateOf(device).Ahead == nullptr);
 	CHECK(StateOf(device).WaterAhead == nullptr);
 }

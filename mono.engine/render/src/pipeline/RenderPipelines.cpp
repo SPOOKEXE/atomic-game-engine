@@ -23,6 +23,7 @@
 #include "water/WaterGpu.hpp"
 
 #include <engine/core/Assert.hpp>
+#include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
@@ -129,14 +130,32 @@ namespace engine::render {
 		return MakeComputePipeline(shape);
 	}
 
-	void Renderer::Impl::StartAhead() {
+	void Renderer::Impl::ReadyAhead() {
 		if (std::exchange(AheadTried, true) || !Caps.HasCompute || parallel::Jobs::WorkerCount() == 0) return;
 		Ahead = std::make_unique<AheadPipelines>(
 			Device, AheadPipelines::Slowest(), [this](const ComputeShape &shape) {
 				return MakeComputePipeline(shape);
 			}
 		);
-		if (Water != nullptr && Water->PipelinesTried) return;
+		AheadHeldAt = core::Clock::Seconds();
+	}
+
+	void Renderer::Impl::HoldAhead() {
+		AheadGoes = false;
+		AheadHeldAt = core::Clock::Seconds();
+		if (Ahead != nullptr) Ahead->Hold();
+	}
+
+	void Renderer::Impl::LookAhead() {
+		// Seconds without a wait after which no more of a new world's shaders are expected.
+		constexpr double CALM = 0.5;
+		if (Ahead != nullptr && !AheadGoes && core::Clock::Seconds() - AheadHeldAt >= CALM) StartAhead();
+	}
+
+	void Renderer::Impl::StartAhead() {
+		AheadGoes = true;
+		Ahead->Resume();
+		if (std::exchange(WaterTried, true) || (Water != nullptr && Water->PipelinesTried)) return;
 		WaterAhead = std::make_shared<WaterBuild>(*this);
 		ShaderBuild::RunBehind(Ahead->Tasks(), {WaterAhead, &WaterAhead->Build});
 	}
@@ -144,7 +163,7 @@ namespace engine::render {
 	void Renderer::Impl::EndAhead() {
 		Ahead.reset();
 		WaterAhead.reset();
-		AheadTried = false;
+		AheadTried = WaterTried = AheadGoes = false;
 	}
 
 	SDL_GPUComputePipeline *Renderer::Impl::MakeComputePipeline(const ComputeShape &shape) const {

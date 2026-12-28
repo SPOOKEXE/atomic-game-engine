@@ -19,6 +19,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -41,17 +42,19 @@ namespace engine::render {
 		// Makes one pipeline, or null, on any thread.
 		using Maker = std::function<SDL_GPUComputePipeline *(const ComputeShape &)>;
 
-		// The engine's own, the slowest first. Each states the shape its owner asks for.
+		// The engine's own, each beside those that are asked for with it. Each states the shape its owner
+		// asks for.
 		static std::span<const ComputeShape> Slowest();
 
-		// Starts on `shapes`, a task each.
+		// Nothing is begun before `Resume` or `Take`.
 		AheadPipelines(SDL_GPUDevice *device, std::span<const ComputeShape> shapes, Maker make);
 		// Waits for what is on a thread, and releases what nobody took. Before the device goes.
 		~AheadPipelines();
 		AheadPipelines(const AheadPipelines &) = delete;
 		AheadPipelines &operator=(const AheadPipelines &) = delete;
 
-		// Gives a pipeline away, once. One that is being made is waited for.
+		// Gives a pipeline away, once. One that is being made is waited for. A frame that asks
+		// for one will ask for its neighbours, so those are begun beside it, held or not.
 		//
 		// @return Null when the caller has to make it: it is not one of these, was taken
 		//         before, was refused, or no task has begun it.
@@ -63,11 +66,30 @@ namespace engine::render {
 			return *Scope;
 		}
 
+		// Begins them, `WIDTH` at a time, and goes on after a `Hold`.
+		void Resume();
+		// Begins no further one. For when a frame waited for shaders of its own, as those
+		// need the cores and more of them may follow.
+		void Hold();
+
+		// How many are made at a time. Each keeps a core busy for up to seconds.
+		static constexpr size_t WIDTH = 6;
+
 	  private:
+		// Begins as many as may be made now.
+		// @threadsafe
+		void Begin(parallel::TaskScope &scope);
+		void Make(size_t index);
+
 		SDL_GPUDevice *Device;
 		std::span<const ComputeShape> Shapes;
 		std::vector<std::atomic<SDL_GPUComputePipeline *>> Made;
 		SharedWork Work;
+		Maker MakeOne;
+		// Guards the four after it. They are begun from `First` on, and round to it.
+		std::mutex Mutex;
+		size_t First = 0, Begun = 0, Running = 0;
+		bool Held = true;
 		std::optional<parallel::TaskScope> Scope;
 	};
 }
