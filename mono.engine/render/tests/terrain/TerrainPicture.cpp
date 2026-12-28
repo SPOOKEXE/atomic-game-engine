@@ -1041,19 +1041,55 @@ TEST_CASE("no frame waits for a mesh that is being made when its world is left",
 	REQUIRE(Gate.Inside > 0);
 	world.Device.Render.ForgetWorld(world.Seen.World, world.Seen.WorldName);
 	CHECK(Gate.Inside > 0);
-	CHECK(world.Drawn().Ending() == 1);
+	CHECK(world.Drawn().Working() > 0);
 	for (int frame = 0; frame < 5; ++frame)
 		world.Frame();
 	CHECK(Gate.Inside > 0);
 	// The same world again starts from nothing, and the old one ends by itself.
 	Gate.Open = true;
 	world.Settle();
-	for (int tries = 0; world.Drawn().Ending() != 0 && tries < 2000; ++tries) {
+	for (int tries = 0; world.Drawn().Working() != 0 && tries < 2000; ++tries) {
 		world.Frame();
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
-	CHECK(world.Drawn().Ending() == 0);
+	CHECK(world.Drawn().Working() == 0);
 	CHECK(world.Drawn().Counts().Chunks > 20);
+}
+
+TEST_CASE("another world of the same ground finds it on the device", "[render][terrain][gpu]") {
+	GroundWorld world(320, 180);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().VerticalExtent = 600.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 2000.0f;
+	world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, 700.0f, 0.0f}, {1.0f, 699.5f, 0.0f});
+	const size_t frames = world.Settle();
+	const std::vector<uint8_t> server = world.Take("terrain-shared-server.bmp");
+	const TerrainCounts before = world.Drawn().Counts();
+	REQUIRE(before.Chunks > 20);
+
+	world.Seen.World += 1;
+	world.Seen.WorldName = core::Name("terrain-picture-player");
+	const size_t again = world.Settle();
+	INFO(frames << " frames for the first and " << again << " for the second");
+	CHECK(world.Drawn().Counts().Chunks == before.Chunks);
+	CHECK(world.Drawn().Counts().Bytes == before.Bytes);
+	CHECK(world.Take("terrain-shared-player.bmp") == server);
+
+	// The first world goes. Its ground stays for as long as the other shows it.
+	world.Device.Render.ForgetWorld(world.Seen.World - 1, core::Name("terrain-picture-world"));
+	for (int frame = 0; frame < 8; ++frame)
+		world.Frame();
+	CHECK(world.Take("terrain-shared-left.bmp") == server);
+	world.Device.Render.ForgetWorld(world.Seen.World, world.Seen.WorldName);
+	world.Recipe().Enabled = false;
+	for (int tries = 0; world.Drawn().Working() != 0 && tries < 2000; ++tries) {
+		world.Frame();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	world.Recipe().Enabled = true;
+	world.Settle();
+	CHECK(world.Take("terrain-shared-again.bmp") == server);
 }
 
 TEST_CASE("a projected decal follows the curve of the ground", "[render][terrain][gpu]") {

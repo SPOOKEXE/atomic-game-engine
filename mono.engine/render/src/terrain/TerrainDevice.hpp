@@ -3,7 +3,8 @@
 // The smooth ground of every world a renderer shows, on the device.
 //
 // `TerrainChunks` says which chunks are shown and makes their meshes. This holds
-// what they come to: one vertex and one index buffer a ground. A frame sends a
+// what they come to: one vertex and one index buffer for all grounds, so that worlds of the
+// same ground share its chunks. A frame sends a
 // bounded share of what has arrived and draws the chunks each eye sees with one
 // indirect call. What the ground looks like is `terrain-cover.glsl`, over the
 // weights of `terrain-weights.glsl` and the maps of its layers, which are baked into
@@ -37,9 +38,9 @@
 #include <vector>
 
 namespace engine::render {
-	// The most of a ground's meshes one frame sends, unless a single chunk is more.
+	// The most of the grounds' meshes one view sends in a frame, unless a single chunk is more.
 	inline constexpr uint32_t MAXIMUM_TERRAIN_UPLOAD = 4u << 20;
-	// The most vertices and indices one ground holds: 1 GiB and 512 MiB.
+	// The most vertices and indices all grounds hold: 1 GiB and 512 MiB.
 	inline constexpr uint32_t MAXIMUM_TERRAIN_VERTICES = 44'000'000;
 	inline constexpr uint32_t MAXIMUM_TERRAIN_INDICES = 1u << 28;
 
@@ -148,6 +149,7 @@ namespace engine::render {
 		uint32_t Looked = 0;
 		uint64_t ListBytes = 0;
 		uint32_t ChunksWaiting = 0;
+		// Of the meshes of every ground on the device.
 		uint64_t Bytes = 0;
 		// Of the arrays its layers' maps are in, and the slices written this frame.
 		uint64_t MapBytes = 0;
@@ -250,9 +252,9 @@ namespace engine::render {
 			return Last;
 		}
 
-		// How many grounds nobody sees any more still have work to end.
-		size_t Ending() const {
-			return Ends.Outstanding();
+		// Tasks that have not ended, for grounds that are seen and for those that no longer are.
+		size_t Working() const {
+			return Ends.Outstanding() + Pool.Working();
 		}
 
 		// Says whether the frame prepared last was submitted. What one that was not should
@@ -269,12 +271,12 @@ namespace engine::render {
 		};
 		// A buffer cut into runs of equal elements.
 		struct Arena {
-			Buffer Store;
+			Buffer Store{};
 			uint32_t Stride = 1;
 			uint32_t Used = 0, Limit = 0;
 			SDL_GPUBufferUsageFlags Usage = 0;
 			// Free runs by where they start.
-			std::map<uint32_t, uint32_t> Spare;
+			std::map<uint32_t, uint32_t> Spare{};
 
 			bool Take(uint32_t count, uint32_t &first);
 			void Give(uint32_t first, uint32_t count);
@@ -309,11 +311,12 @@ namespace engine::render {
 			bool Carried = false;
 		};
 		struct Held {
+			explicit Held(TerrainChunkPool &pool) : Chunks(pool) {}
+
 			uint64_t World = 0;
 			core::Name Name;
 			uint64_t Seen = 0;
 			TerrainChunks Chunks;
-			Arena Vertices, Indices;
 			Listed List;
 		};
 
@@ -334,8 +337,11 @@ namespace engine::render {
 		bool Grow(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, Arena &arena);
 		Held &HoldOf(const View &view, uint32_t slot);
 		void DropHeld(RendererAccess::Impl &state, Held &held);
-		// Ends a ground without waiting for the meshes that are being made for it.
+		// Ends a ground without waiting for the work that is being done for it.
 		void LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held);
+		// Takes back the room of chunks no ground holds, and with the last of them the buffers.
+		void TendChunks(RendererAccess::Impl &state);
+		void DropArenas(RendererAccess::Impl &state);
 		void SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held);
 		// Brings the arrays up to what the layers' materials are now, and picks what the
 		// passes read. Between passes.
@@ -402,6 +408,17 @@ namespace engine::render {
 		float RiverMetres = 0.0f;
 		TerrainRivers Rivers;
 
+		// The chunks of every ground, and where they are on the device. Before the grounds,
+		// which hold some.
+		TerrainChunkPool Pool;
+		Arena Vertices{
+			.Stride = sizeof(scene::TerrainVertex),
+			.Limit = MAXIMUM_TERRAIN_VERTICES,
+			.Usage = SDL_GPU_BUFFERUSAGE_VERTEX
+		};
+		Arena Indices{
+			.Stride = sizeof(uint16_t), .Limit = MAXIMUM_TERRAIN_INDICES, .Usage = SDL_GPU_BUFFERUSAGE_INDEX
+		};
 		std::unordered_map<uint64_t, std::unique_ptr<Held>> Grounds;
 		std::unordered_map<uint64_t, Cover> Covers;
 		// The ground of the view prepared last, or null when it has none to draw.

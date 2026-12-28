@@ -10,6 +10,10 @@
 // kept by what they were made from, so a stroke of a brush makes the few chunks
 // it touched and a step makes the few at the edges of their levels.
 //
+// The chunks themselves are in a pool that several views and worlds may share. Play in
+// Studio shows the server's ground and a player's, which are the same: whoever comes second
+// finds the chunks meshed and on the device.
+//
 // Holds no device object: whoever draws takes the meshed chunks, places them and
 // says so.
 
@@ -20,6 +24,7 @@
 #include <engine/scene/terrain/TerrainSurface.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -53,7 +58,9 @@ namespace engine::render {
 	// meet, since a neighbour's vertices share the same parents.
 	std::vector<uint16_t> TerrainParentIndices(const scene::TerrainChunkSurface &surface);
 
-	class TerrainChunks {
+	// The chunks some views hold between them, each by a hash of all it is made from: the
+	// ground's recipe, its place, the levels round it and the edits near it.
+	class TerrainChunkPool {
 	  public:
 		struct Chunk {
 			scene::TerrainChunkKey Key;
@@ -69,7 +76,91 @@ namespace engine::render {
 			bool Placed = false;
 			// Sets that want it. With none it is let go.
 			uint32_t Sets = 0;
+			// Tells the task that is to mesh it when nobody wants it any more.
+			std::shared_ptr<std::atomic<bool>> Unwanted;
 		};
+		// A chunk some set wants.
+		struct Wish {
+			scene::TerrainChunkKey Key;
+			scene::TerrainSurroundings Around;
+			uint64_t Signature = 0;
+			// Whether an edit is near it.
+			bool Edited = false;
+			// What it is held as, once its set got to it.
+			Chunk *Held = nullptr;
+		};
+
+		TerrainChunkPool();
+
+		// Takes in finished meshes and lets go of what ended views held. `TerrainChunks::Update`
+		// does it too; call it where no view may be left to.
+		void Tend();
+
+		// Chunks that are meshed and not yet on the device, in the order they were asked for.
+		std::span<Chunk *const> Waiting() const {
+			return Ready;
+		}
+		// Says the first `count` of them are there now.
+		void Place(size_t count);
+		// Chunks the device may forget. Emptied by the call.
+		std::vector<Chunk> TakeDropped();
+
+		// Whether it holds no chunk, nor any the device was not told to forget.
+		bool Empty() const {
+			return Held.empty() && Dropped.empty();
+		}
+		// Tasks that have not ended.
+		size_t Working() const {
+			return Scope.Outstanding();
+		}
+
+	  private:
+		friend class TerrainChunks;
+
+		// Level, X and Z.
+		using Column = std::tuple<uint8_t, int32_t, int32_t>;
+		struct Made {
+			struct Mesh {
+				uint64_t Signature = 0;
+				std::shared_ptr<std::atomic<bool>> Unwanted;
+				scene::TerrainChunkSurface Surface;
+				uint32_t Indices = 0;
+			};
+			std::vector<Mesh> Surfaces;
+			uint64_t Recipe = 0;
+			// Kept for the next edit there. Null where nobody has edited.
+			std::shared_ptr<const scene::TerrainColumn> Heights;
+		};
+
+		static Column ColumnOf(const scene::TerrainChunkKey &key) {
+			return {key.Level, key.X, key.Z};
+		}
+		// Holds a chunk for one more set.
+		//
+		// @return Whether it has to be meshed, which is then the caller's to start.
+		bool Hold(Wish &wish);
+		// Meshes chunks of one column in one task.
+		void Mesh(std::shared_ptr<const scene::TerrainSnapshot> ground, std::vector<Wish> wishes);
+		// Ends one set's hold of a chunk.
+		void Drop(const Wish &wish);
+		void Collect();
+
+		std::unordered_map<uint64_t, Chunk> Held;
+		std::vector<Chunk *> Ready;
+		std::vector<Chunk> Dropped;
+		// Holds of views that ended, not yet given up.
+		std::vector<Wish> Orphans;
+		std::vector<parallel::Arrival<Made>> Meshing;
+		// The heights of columns somebody has edited, by the recipe of the ground, which are
+		// most of what meshing them costs and which no edit changes.
+		std::map<std::pair<uint64_t, Column>, std::shared_ptr<const scene::TerrainColumn>> Heights;
+		// Last, so it ends its tasks before anything above goes.
+		parallel::TaskScope Scope;
+	};
+
+	class TerrainChunks {
+	  public:
+		using Chunk = TerrainChunkPool::Chunk;
 
 		// Ground and eye of a set.
 		struct Request {
@@ -83,14 +174,21 @@ namespace engine::render {
 			uint64_t Starting = 1'000'000;
 		};
 
+		// With a pool of its own.
 		TerrainChunks();
+		// @param pool Outlives this, or the call of `Retire`.
+		explicit TerrainChunks(TerrainChunkPool &pool);
 
 		// Moves the work along. Call once a frame.
 		void Update(const Request &request);
 
-		// Chunks that are meshed and not yet on the device, nearest first.
+		// Gives up every hold on the pool, and shows nothing from then on. What is left has to
+		// wait for a task and may be destroyed on any thread.
+		void Retire();
+
+		// `TerrainChunkPool::Waiting`, nearest first when no other view shares the pool.
 		std::span<Chunk *const> Waiting() const {
-			return Ready;
+			return Pool->Waiting();
 		}
 		// Says the first `count` of them are there now, and shows the next set if
 		// that was all it lacked.
@@ -110,27 +208,21 @@ namespace engine::render {
 			return Front ? Front->Detail : 1.0f;
 		}
 		// Chunks the device may forget. Emptied by the call.
-		std::vector<Chunk> TakeDropped();
+		std::vector<Chunk> TakeDropped() {
+			return Pool->TakeDropped();
+		}
 
 		// Whether the set shown is the one last asked for.
 		bool Settled() const {
 			return Current;
 		}
-		// Tasks that have not ended.
+		// Tasks that have not ended, those of the pool among them.
 		size_t Working() const {
-			return Scope.Outstanding();
+			return Scope.Outstanding() + Pool->Working();
 		}
 
 	  private:
-		struct Wish {
-			scene::TerrainChunkKey Key;
-			scene::TerrainSurroundings Around;
-			uint64_t Signature = 0;
-			// Whether an edit is near it.
-			bool Edited = false;
-			// What it is held as, once its set got to it.
-			Chunk *Held = nullptr;
-		};
+		using Wish = TerrainChunkPool::Wish;
 		// The chunks round one eye without the edits, nearest first and the ones above
 		// each other together. A stroke keeps it.
 		struct Layout {
@@ -155,23 +247,6 @@ namespace engine::render {
 			size_t Started = 0, Checked = 0;
 			std::vector<const Chunk *> Drawn;
 		};
-		struct Made {
-			struct Mesh {
-				uint64_t Signature = 0;
-				scene::TerrainChunkSurface Surface;
-				uint32_t Indices = 0;
-			};
-			std::vector<Mesh> Surfaces;
-			uint64_t Recipe = 0;
-			// Kept for the next edit there. Null where nobody has edited.
-			std::shared_ptr<const scene::TerrainColumn> Heights;
-		};
-		// Level, X and Z.
-		using Column = std::tuple<uint8_t, int32_t, int32_t>;
-
-		static Column ColumnOf(const scene::TerrainChunkKey &key) {
-			return {key.Level, key.X, key.Z};
-		}
 		static std::shared_ptr<const Layout> LayOut(const Set &set, const std::array<double, 2> &heights);
 		static void PickChunks(Set &set, TerrainEditSums &edits);
 		static bool SameGround(const Set &set, const Request &request);
@@ -179,14 +254,12 @@ namespace engine::render {
 		bool Wants(const Set &set, const Request &request) const;
 		void Plan(const Request &request, const std::array<double, 3> &eye);
 		void MeshMissing(Set &set, uint64_t starting);
-		void Collect();
 		void ShowIfWhole();
 		void Leave(std::optional<Set> &set);
 		void LetGo();
 
-		std::unordered_map<uint64_t, Chunk> Held;
-		std::vector<Chunk *> Ready;
-		std::vector<Chunk> Dropped;
+		std::unique_ptr<TerrainChunkPool> Own;
+		TerrainChunkPool *Pool;
 		std::optional<Set> Front, Back;
 		uint64_t FrontSerial = 0;
 		// Wishes of sets that are over, whose chunks may be let go.
@@ -194,13 +267,8 @@ namespace engine::render {
 		// What the picking task was asked for, with no wishes yet.
 		std::optional<Set> Asked;
 		std::optional<parallel::Arrival<Set>> Picking;
-		std::vector<parallel::Arrival<Made>> Meshing;
 		// Shared with the picking tasks, of which one that was given up may still run.
 		std::shared_ptr<TerrainEditSums> Edits;
-		// The heights of columns somebody has edited, which are most of what meshing
-		// them costs and which no edit changes.
-		std::map<Column, std::shared_ptr<const scene::TerrainColumn>> Heights;
-		uint64_t HeightsRecipe = 0;
 		bool Current = false;
 		// Last, so it ends its tasks before anything above goes.
 		parallel::TaskScope Scope;

@@ -130,8 +130,16 @@ namespace engine::render {
 		};
 	}
 
+	TerrainChunkPool::TerrainChunkPool()
+		: Scope("terrain", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
+
+	TerrainChunks::TerrainChunks(TerrainChunkPool &pool)
+		: Pool(&pool), Edits(std::make_shared<TerrainEditSums>()),
+		  Scope("terrain", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
+
 	TerrainChunks::TerrainChunks()
-		: Edits(std::make_shared<TerrainEditSums>()),
+		: Own(std::make_unique<TerrainChunkPool>()), Pool(Own.get()),
+		  Edits(std::make_shared<TerrainEditSums>()),
 		  Scope("terrain", parallel::TaskLane::Background, core::ProfileCategory::Terrain) {}
 
 	std::shared_ptr<const TerrainChunks::Layout>
@@ -156,15 +164,15 @@ namespace engine::render {
 		}
 		// Nearest first: what stands closest is meshed, sent and drawn first. The ones
 		// above each other stay together, as one task meshes them.
-		std::map<Column, double> nearest;
+		std::map<TerrainChunkPool::Column, double> nearest;
 		for (const Wish &wish : wishes) {
 			const double away = ChunkAway(wish.Key, ground.VoxelSize, set.Eye);
-			const auto [at, first] = nearest.try_emplace(ColumnOf(wish.Key), away);
+			const auto [at, first] = nearest.try_emplace(TerrainChunkPool::ColumnOf(wish.Key), away);
 			if (!first) at->second = std::min(at->second, away);
 		}
-		std::vector<std::tuple<double, Column, size_t>> order(wishes.size());
+		std::vector<std::tuple<double, TerrainChunkPool::Column, size_t>> order(wishes.size());
 		for (size_t index = 0; index < order.size(); ++index) {
-			const Column column = ColumnOf(wishes[index].Key);
+			const TerrainChunkPool::Column column = TerrainChunkPool::ColumnOf(wishes[index].Key);
 			order[index] = {nearest.at(column), column, index};
 		}
 		std::ranges::sort(order);
@@ -235,18 +243,17 @@ namespace engine::render {
 	void TerrainChunks::MeshMissing(Set &set, uint64_t starting) {
 		if (set.Started == set.Wishes.size()) return;
 		ENGINE_PROFILE_CAT("start terrain meshes", core::ProfileCategory::Terrain);
-		// A task a column, so the height function is read once for the chunks that
-		// lie above each other.
-		if (std::exchange(HeightsRecipe, set.Ground->Recipe) != set.Ground->Recipe) Heights.clear();
 		// With the same places as the set that is shown, most chunks are the same too.
 		const Set *const same = Front && Front->Places == set.Places ? &*Front : nullptr;
 		const uint64_t until = core::Clock::Nanoseconds() + starting;
+		// A task a column, so the height function is read once for the chunks that
+		// lie above each other.
 		for (size_t columns = 1; set.Started < set.Wishes.size(); ++columns) {
 			if (columns % 4 == 0 && core::Clock::Nanoseconds() > until) break;
 			std::vector<Wish> wishes;
-			const Column column = ColumnOf(set.Wishes[set.Started].Key);
-			bool edited = false;
-			for (; set.Started < set.Wishes.size() && ColumnOf(set.Wishes[set.Started].Key) == column;
+			const TerrainChunkPool::Column column = TerrainChunkPool::ColumnOf(set.Wishes[set.Started].Key);
+			for (; set.Started < set.Wishes.size() &&
+				   TerrainChunkPool::ColumnOf(set.Wishes[set.Started].Key) == column;
 				 ++set.Started) {
 				Wish &wish = set.Wishes[set.Started];
 				if (same != nullptr && same->Wishes[set.Started].Signature == wish.Signature) {
@@ -254,49 +261,68 @@ namespace engine::render {
 					++wish.Held->Sets;
 					continue;
 				}
-				const auto [held, made] = Held.try_emplace(wish.Signature);
-				wish.Held = &held->second;
-				++wish.Held->Sets;
-				if (!made) continue;
-				edited = edited || wish.Edited;
-				wish.Held->Key = wish.Key;
-				wishes.push_back(wish);
+				if (Pool->Hold(wish)) wishes.push_back(wish);
 			}
-			if (wishes.empty()) continue;
-			std::shared_ptr<const scene::TerrainColumn> heights;
-			if (edited)
-				if (const auto kept = Heights.find(column); kept != Heights.end()) heights = kept->second;
-			Meshing.push_back(Scope.Start(
-				"terrain.mesh",
-				[ground = set.Ground,
-				 wishes = std::move(wishes),
-				 heights = std::move(heights),
-				 edited]() mutable {
-					ENGINE_PROFILE_CAT("mesh terrain column", core::ProfileCategory::Terrain);
-					const scene::TerrainField field = ground->Field();
-					const scene::TerrainChunkKey &first = wishes.front().Key;
+			if (!wishes.empty()) Pool->Mesh(set.Ground, std::move(wishes));
+		}
+	}
+
+	bool TerrainChunkPool::Hold(Wish &wish) {
+		const auto [held, made] = Held.try_emplace(wish.Signature);
+		wish.Held = &held->second;
+		++wish.Held->Sets;
+		if (!made) return false;
+		wish.Held->Key = wish.Key;
+		wish.Held->Unwanted = std::make_shared<std::atomic<bool>>(false);
+		return true;
+	}
+
+	void
+	TerrainChunkPool::Mesh(std::shared_ptr<const scene::TerrainSnapshot> ground, std::vector<Wish> wishes) {
+		const bool edited = std::ranges::any_of(wishes, &Wish::Edited);
+		std::shared_ptr<const scene::TerrainColumn> heights;
+		if (edited)
+			if (const auto kept = Heights.find({ground->Recipe, ColumnOf(wishes.front().Key)});
+				kept != Heights.end())
+				heights = kept->second;
+		// The chunks may be gone when a worker comes to it, so what it asks them is a copy.
+		std::vector<std::shared_ptr<std::atomic<bool>>> unwanted;
+		unwanted.reserve(wishes.size());
+		for (const Wish &wish : wishes)
+			unwanted.push_back(wish.Held->Unwanted);
+		Meshing.push_back(Scope.Start(
+			"terrain.mesh",
+			[ground = std::move(ground),
+			 wishes = std::move(wishes),
+			 unwanted = std::move(unwanted),
+			 heights = std::move(heights),
+			 edited]() mutable {
+				ENGINE_PROFILE_CAT("mesh terrain column", core::ProfileCategory::Terrain);
+				const scene::TerrainField field = ground->Field();
+				const scene::TerrainChunkKey &first = wishes.front().Key;
+				Made made;
+				made.Recipe = ground->Recipe;
+				made.Surfaces.reserve(wishes.size());
+				for (size_t index = 0; index < wishes.size(); ++index) {
+					if (unwanted[index]->load(std::memory_order_relaxed)) continue;
 					if (heights == nullptr)
 						heights = std::make_shared<const scene::TerrainColumn>(
 							scene::SampleTerrainColumn(field, first.X, first.Z, first.Level)
 						);
-					Made made;
-					made.Recipe = ground->Recipe;
-					made.Surfaces.reserve(wishes.size());
-					for (const Wish &wish : wishes) {
-						Made::Mesh &mesh = made.Surfaces.emplace_back(
-							wish.Signature, scene::MeshTerrainChunk(field, *heights, wish.Key, wish.Around)
-						);
-						mesh.Indices = uint32_t(mesh.Surface.Indices.size());
-						const std::vector<uint16_t> parents = TerrainParentIndices(mesh.Surface);
-						mesh.Surface.Indices.insert(
-							mesh.Surface.Indices.end(), parents.begin(), parents.end()
-						);
-					}
-					if (edited) made.Heights = std::move(heights);
-					return made;
+					const Wish &wish = wishes[index];
+					Made::Mesh &mesh = made.Surfaces.emplace_back(
+						wish.Signature,
+						std::move(unwanted[index]),
+						scene::MeshTerrainChunk(field, *heights, wish.Key, wish.Around)
+					);
+					mesh.Indices = uint32_t(mesh.Surface.Indices.size());
+					const std::vector<uint16_t> parents = TerrainParentIndices(mesh.Surface);
+					mesh.Surface.Indices.insert(mesh.Surface.Indices.end(), parents.begin(), parents.end());
 				}
-			));
-		}
+				if (edited) made.Heights = std::move(heights);
+				return made;
+			}
+		));
 	}
 
 	std::vector<uint16_t> TerrainParentIndices(const scene::TerrainChunkSurface &surface) {
@@ -320,23 +346,26 @@ namespace engine::render {
 		return out;
 	}
 
-	void TerrainChunks::Collect() {
+	void TerrainChunkPool::Collect() {
 		ENGINE_PROFILE_CAT("collect terrain meshes", core::ProfileCategory::Terrain);
 		std::erase_if(Meshing, [&](const parallel::Arrival<Made> &arrival) {
 			if (!arrival.Ready()) return false;
 			Made made = arrival.Take();
-			if (made.Heights != nullptr && made.Recipe == HeightsRecipe) {
+			if (made.Heights != nullptr) {
 				if (Heights.size() >= KEPT_HEIGHTS) Heights.clear();
 				const Column column{made.Heights->Level, made.Heights->X, made.Heights->Z};
-				Heights.insert_or_assign(column, std::move(made.Heights));
+				Heights.insert_or_assign({made.Recipe, column}, std::move(made.Heights));
 			}
-			for (auto &[signature, surface, indices] : made.Surfaces) {
-				Chunk &chunk = Held.at(signature);
+			for (Made::Mesh &mesh : made.Surfaces) {
+				const auto held = Held.find(mesh.Signature);
+				// Given up since, or given up and wanted again, which another task meshes.
+				if (held == Held.end() || held->second.Unwanted != mesh.Unwanted) continue;
+				Chunk &chunk = held->second;
 				chunk.Meshed = true;
-				chunk.Vertices = uint32_t(surface.Vertices.size());
-				chunk.Indices = indices;
-				chunk.ParentIndices = uint32_t(surface.Indices.size()) - indices;
-				chunk.Surface = std::move(surface);
+				chunk.Vertices = uint32_t(mesh.Surface.Vertices.size());
+				chunk.Indices = mesh.Indices;
+				chunk.ParentIndices = uint32_t(mesh.Surface.Indices.size()) - mesh.Indices;
+				chunk.Surface = std::move(mesh.Surface);
 				if (chunk.Indices == 0)
 					chunk.Placed = true;
 				else
@@ -344,6 +373,31 @@ namespace engine::render {
 			}
 			return true;
 		});
+	}
+
+	void TerrainChunkPool::Drop(const Wish &wish) {
+		Chunk &chunk = *wish.Held;
+		if (--chunk.Sets != 0) return;
+		if (!chunk.Meshed)
+			chunk.Unwanted->store(true, std::memory_order_relaxed);
+		else if (!chunk.Placed)
+			std::erase(Ready, &chunk);
+		else if (chunk.Indices != 0)
+			Dropped.push_back(std::move(chunk));
+		Held.erase(wish.Signature);
+	}
+
+	void TerrainChunkPool::Tend() {
+		Scope.Poll();
+		Collect();
+		if (Orphans.empty()) return;
+		ENGINE_PROFILE_CAT("let terrain chunks go", core::ProfileCategory::Terrain);
+		const uint64_t until = core::Clock::Nanoseconds() + LETTING_GO;
+		for (size_t index = 1; !Orphans.empty(); ++index) {
+			if (index % 64 == 0 && core::Clock::Nanoseconds() > until) return;
+			Drop(Orphans.back());
+			Orphans.pop_back();
+		}
 	}
 
 	void TerrainChunks::ShowIfWhole() {
@@ -376,23 +430,25 @@ namespace engine::render {
 		const uint64_t until = core::Clock::Nanoseconds() + LETTING_GO;
 		for (size_t index = 1; !Leaving.empty(); ++index) {
 			if (index % 64 == 0 && core::Clock::Nanoseconds() > until) return;
-			const Wish wish = Leaving.back();
-			Chunk &chunk = *wish.Held;
-			// One still being meshed is waited for.
-			if (chunk.Sets == 1 && !chunk.Meshed) return;
+			Pool->Drop(Leaving.back());
 			Leaving.pop_back();
-			if (--chunk.Sets != 0) continue;
-			if (!chunk.Placed)
-				std::erase(Ready, &chunk);
-			else if (chunk.Indices != 0)
-				Dropped.push_back(std::move(chunk));
-			Held.erase(wish.Signature);
 		}
+	}
+
+	void TerrainChunks::Retire() {
+		Leave(Front);
+		Leave(Back);
+		Pool->Orphans.insert(Pool->Orphans.end(), Leaving.begin(), Leaving.end());
+		Leaving.clear();
+		Scope.Cancel();
+		Picking.reset();
+		Asked.reset();
+		Current = false;
 	}
 
 	void TerrainChunks::Update(const Request &request) {
 		Scope.Poll();
-		Collect();
+		Pool->Tend();
 		if (Picking && Picking->Ready()) {
 			Back = Picking->Take();
 			Picking.reset();
@@ -416,7 +472,7 @@ namespace engine::render {
 			Plan(request, next.Eye);
 	}
 
-	void TerrainChunks::Place(size_t count) {
+	void TerrainChunkPool::Place(size_t count) {
 		count = std::min(count, Ready.size());
 		for (size_t index = 0; index < count; ++index) {
 			Ready[index]->Placed = true;
@@ -424,10 +480,14 @@ namespace engine::render {
 			Ready[index]->Surface.Indices = {};
 		}
 		Ready.erase(Ready.begin(), Ready.begin() + std::ptrdiff_t(count));
-		ShowIfWhole();
 	}
 
-	std::vector<TerrainChunks::Chunk> TerrainChunks::TakeDropped() {
+	std::vector<TerrainChunkPool::Chunk> TerrainChunkPool::TakeDropped() {
 		return std::exchange(Dropped, {});
+	}
+
+	void TerrainChunks::Place(size_t count) {
+		Pool->Place(count);
+		ShowIfWhole();
 	}
 }

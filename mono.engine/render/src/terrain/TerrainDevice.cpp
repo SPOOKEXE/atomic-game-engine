@@ -331,15 +331,9 @@ namespace engine::render {
 		const uint64_t key = scene::TerrainMix(scene::TerrainMix(world, name.Id()), slot);
 		std::unique_ptr<Held> &held = Grounds[key];
 		if (held == nullptr) {
-			held = std::make_unique<Held>();
+			held = std::make_unique<Held>(Pool);
 			held->World = world;
 			held->Name = name;
-			held->Vertices.Stride = sizeof(scene::TerrainVertex);
-			held->Vertices.Limit = MAXIMUM_TERRAIN_VERTICES;
-			held->Vertices.Usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-			held->Indices.Stride = sizeof(uint16_t);
-			held->Indices.Limit = MAXIMUM_TERRAIN_INDICES;
-			held->Indices.Usage = SDL_GPU_BUFFERUSAGE_INDEX;
 		}
 		held->Seen = Serial;
 		return *held;
@@ -347,8 +341,7 @@ namespace engine::render {
 
 	void TerrainDevice::DropHeld(RendererAccess::Impl &state, Held &held) {
 		if (Shown == &held) Shown = nullptr;
-		for (Arena *arena : {&held.Vertices, &held.Indices})
-			if (arena->Store.Handle != nullptr) gpu::ReleaseBuffer(state.Device, arena->Store.Handle);
+		held.Chunks.Retire();
 		for (Buffer *const buffer : {&held.List.Table, &held.List.Own.Arguments})
 			if (buffer->Handle != nullptr)
 				gpu::ReleaseBuffer(state.Device, std::exchange(buffer->Handle, nullptr));
@@ -359,12 +352,27 @@ namespace engine::render {
 		Ends.Start("end terrain", [held = std::move(held)]() mutable { held.reset(); });
 	}
 
+	void TerrainDevice::TendChunks(RendererAccess::Impl &state) {
+		Pool.Tend();
+		for (const TerrainChunks::Chunk &chunk : Pool.TakeDropped()) {
+			Vertices.Give(chunk.FirstVertex, chunk.Vertices);
+			Indices.Give(chunk.FirstIndex, chunk.Indices + chunk.ParentIndices);
+		}
+		if (Pool.Empty()) DropArenas(state);
+	}
+
+	void TerrainDevice::DropArenas(RendererAccess::Impl &state) {
+		for (Arena *const arena : {&Vertices, &Indices}) {
+			if (arena->Store.Handle != nullptr) gpu::ReleaseBuffer(state.Device, arena->Store.Handle);
+			arena->Store = {};
+			arena->Used = 0;
+			arena->Spare.clear();
+		}
+	}
+
 	void TerrainDevice::SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held) {
 		ENGINE_PROFILE_CAT("send terrain chunks", core::ProfileCategory::Render);
-		for (const TerrainChunks::Chunk &chunk : held.Chunks.TakeDropped()) {
-			held.Vertices.Give(chunk.FirstVertex, chunk.Vertices);
-			held.Indices.Give(chunk.FirstIndex, chunk.Indices + chunk.ParentIndices);
-		}
+		TendChunks(state);
 		const std::span<TerrainChunks::Chunk *const> waiting = held.Chunks.Waiting();
 		size_t taken = 0;
 		uint64_t bytes = 0;
@@ -374,9 +382,9 @@ namespace engine::render {
 			const uint64_t more = uint64_t(chunk.Vertices) * sizeof(scene::TerrainVertex) +
 								  uint64_t(indices) * sizeof(uint16_t);
 			if (taken != 0 && bytes + more > MAXIMUM_TERRAIN_UPLOAD) break;
-			if (!held.Vertices.Take(chunk.Vertices, chunk.FirstVertex)) break;
-			if (!held.Indices.Take(indices, chunk.FirstIndex)) {
-				held.Vertices.Give(chunk.FirstVertex, chunk.Vertices);
+			if (!Vertices.Take(chunk.Vertices, chunk.FirstVertex)) break;
+			if (!Indices.Take(indices, chunk.FirstIndex)) {
+				Vertices.Give(chunk.FirstVertex, chunk.Vertices);
 				break;
 			}
 			bytes += more;
@@ -387,7 +395,7 @@ namespace engine::render {
 				MAXIMUM_TERRAIN_VERTICES
 			);
 		if (taken == 0) return;
-		if (!Grow(state.Device, command, held.Vertices) || !Grow(state.Device, command, held.Indices)) return;
+		if (!Grow(state.Device, command, Vertices) || !Grow(state.Device, command, Indices)) return;
 
 		// One size for the whole burst: a new buffer each frame cost more than the copy.
 		if (Burst == nullptr || BurstBytes < bytes) {
@@ -422,11 +430,9 @@ namespace engine::render {
 			at += to.size;
 		};
 		for (size_t index = 0; index < taken; ++index) {
-			send(held.Vertices, waiting[index]->FirstVertex, waiting[index]->Vertices);
+			send(Vertices, waiting[index]->FirstVertex, waiting[index]->Vertices);
 			send(
-				held.Indices,
-				waiting[index]->FirstIndex,
-				waiting[index]->Indices + waiting[index]->ParentIndices
+				Indices, waiting[index]->FirstIndex, waiting[index]->Indices + waiting[index]->ParentIndices
 			);
 		}
 		SDL_EndGPUCopyPass(copy);
@@ -743,6 +749,7 @@ namespace engine::render {
 		// Nobody asks for pictures of the ground where the graph draws none.
 		Inner.Counts.clear();
 		if (Ends.Outstanding() != 0) Ends.Poll();
+		TendChunks(state);
 		// Quiet frames keep no staging of the last burst.
 		if (Burst != nullptr && Serial - BurstUsed > TERRAIN_KEPT_FRAMES) {
 			gpu::ReleaseTransferBuffer(state.Device, std::exchange(Burst, nullptr));
@@ -780,7 +787,7 @@ namespace engine::render {
 		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
 		Last.Settled = held.Chunks.Settled();
 		Last.Chunks = uint32_t(chunks.size());
-		Last.Bytes = uint64_t(held.Vertices.Store.Bytes) + held.Indices.Store.Bytes;
+		Last.Bytes = uint64_t(Vertices.Store.Bytes) + Indices.Store.Bytes;
 		if (!Last.Settled) ArrivedFrame = state.FrameCounter;
 		if (chunks.empty()) return;
 
@@ -893,11 +900,9 @@ namespace engine::render {
 	void TerrainDevice::BindChunks(
 		SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const PassClip &fromEye, bool above
 	) {
-		const SDL_GPUBufferBinding vertices[]{
-			{Shown->Vertices.Store.Handle, 0}, {Shown->List.Table.Handle, 0}
-		};
+		const SDL_GPUBufferBinding vertices[]{{Vertices.Store.Handle, 0}, {Shown->List.Table.Handle, 0}};
 		SDL_BindGPUVertexBuffers(pass, 0, vertices, uint32_t(std::size(vertices)));
-		const SDL_GPUBufferBinding indices{Shown->Indices.Store.Handle, 0};
+		const SDL_GPUBufferBinding indices{Indices.Store.Handle, 0};
 		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
 		const TerrainDrawUniforms uniforms{fromEye, glm::vec4(glm::vec3(Morph), above ? 1.0f : 0.0f)};
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
@@ -1067,6 +1072,7 @@ namespace engine::render {
 		for (auto &[key, held] : Grounds)
 			DropHeld(state, *held);
 		Grounds.clear();
+		DropArenas(state);
 		for (auto &[key, cover] : Covers)
 			DropCover(state, cover);
 		Covers.clear();

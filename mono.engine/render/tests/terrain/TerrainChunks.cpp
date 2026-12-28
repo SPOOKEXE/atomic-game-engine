@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <set>
 #include <span>
 #include <thread>
@@ -65,7 +66,7 @@ namespace {
 			chunks.Place(count);
 			std::this_thread::sleep_for(std::chrono::microseconds(200));
 		}
-		void Drop(TerrainChunks &chunks) {
+		void Drop(auto &chunks) {
 			for (const TerrainChunks::Chunk &gone : chunks.TakeDropped())
 				CHECK(Kept.erase(gone.FirstVertex) == 1);
 		}
@@ -179,6 +180,106 @@ TEST_CASE("walking and digging end at the chunks a fresh start has", "[render][t
 		places.Frame(chunks, request(), 1000);
 	places.Drop(chunks);
 	CHECK(places.Kept.size() == chunks.Shown().size());
+}
+
+// Play in Studio shows the server's ground and a player's in one picture.
+TEST_CASE("views of the same ground share its chunks", "[render][terrain]") {
+	Workers workers;
+	scene::RegisterSceneClasses();
+	scene::RegisterTerrainGenerator(core::Name("terrain_chunks.Dunes"), Dunes);
+	const auto prepare = [](ecs::Store &store) {
+		scene::InstallServices(store);
+		auto &recipe = *store.GetMutable<scene::Terrain>(scene::TerrainInstanceOf(store));
+		recipe.Generator = core::Name("terrain_chunks.Dunes");
+		recipe.VerticalExtent = 18.0f;
+		recipe.Enabled = true;
+		store.GetMutable<scene::SmoothTerrain>(scene::TerrainInstanceOf(store))->Smooth = true;
+	};
+	ecs::Store server{"terrain-chunks-server"}, player{"terrain-chunks-player"};
+	prepare(server);
+	prepare(player);
+	const auto request = [](ecs::Store &store, double x = 0.0) {
+		return TerrainChunks::Request{scene::TerrainSnapshotOf(store), {x, 30.0, 0.0}, 300.0, 1.0f};
+	};
+	const auto places = [](const TerrainChunks &chunks) {
+		std::set<uint32_t> out;
+		for (const TerrainChunks::Chunk *const chunk : chunks.Shown())
+			out.insert(chunk->FirstVertex);
+		return out;
+	};
+
+	TerrainChunkPool pool;
+	Places device;
+	TerrainChunks first(pool);
+	device.Settle(first, request(server));
+	REQUIRE(first.Shown().size() > 20);
+
+	// Whoever comes second sends nothing, and shows what the first does.
+	const uint32_t sent = device.Next;
+	auto second = std::make_unique<TerrainChunks>(pool);
+	device.Settle(*second, request(player));
+	CHECK(device.Next == sent);
+	CHECK(places(*second) == places(first));
+	CHECK(second->ShownSerial() != first.ShownSerial());
+
+	// One digs. The other keeps its ground, and only what was touched is sent.
+	REQUIRE(
+		scene::EditTerrain(
+			player,
+			{.Kind = scene::TerrainEditKind::Subtract,
+			 .Centre = {4.0, 2.0, 4.0},
+			 .Extent = {5.0f, 5.0f, 5.0f}}
+		)
+	);
+	const std::set<uint32_t> whole = places(first);
+	device.Settle(*second, request(player));
+	CHECK(device.Next > sent);
+	CHECK(device.Next - sent < whole.size() / 2);
+	device.Settle(first, request(server));
+	CHECK(places(first) == whole);
+	CHECK(places(*second) != whole);
+	{
+		TerrainChunks alone;
+		Places ofAlone;
+		ofAlone.Settle(alone, request(player));
+		CHECK(SameShown(*second, device, alone, ofAlone));
+	}
+
+	// One goes, and takes along only what the other does not show.
+	second->Retire();
+	CHECK(second->Shown().empty());
+	second.reset();
+	for (int frame = 0; frame < 50; ++frame)
+		device.Frame(first, request(server), 1000);
+	CHECK(places(first) == whole);
+	CHECK(device.Kept.size() == whole.size());
+
+	// One goes in the middle of its work, for ground both want. Nobody misses a chunk, and
+	// what nobody wants any more is neither meshed nor kept.
+	{
+		TerrainChunks passing(pool);
+		for (int frame = 0; frame < 6; ++frame) {
+			device.Frame(passing, request(server, 2000.0), 1);
+			device.Frame(first, request(server, frame < 3 ? 0.0 : 2000.0), 1);
+		}
+		passing.Retire();
+	}
+	device.Settle(first, request(server, 2000.0));
+	{
+		TerrainChunks alone;
+		Places ofAlone;
+		ofAlone.Settle(alone, request(server, 2000.0));
+		CHECK(SameShown(first, device, alone, ofAlone));
+	}
+	first.Retire();
+	for (int frame = 0; frame < 2000 && !(pool.Empty() && pool.Working() == 0); ++frame) {
+		pool.Tend();
+		device.Drop(pool);
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+	}
+	CHECK(pool.Empty());
+	CHECK(pool.Working() == 0);
+	CHECK(device.Kept.empty());
 }
 
 TEST_CASE("no chunk is taken for another, out to a far horizon", "[render][terrain]") {
