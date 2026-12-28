@@ -97,8 +97,7 @@ for program in $programs; do
 	"$python_command" "$root/scripts/hooks-doc.py" --absent-from "$binary"
 done
 
-# The demo tree, including `scripts/` and `worlds/`, into each program that can
-# run one.
+# The demo tree, one folder for each demo, into each program that can run one.
 #
 # **The staged tree is not self-contained without this**, which is the one place
 # the build's layout and the runtime's disagree. Shaders stage into the
