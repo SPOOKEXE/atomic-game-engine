@@ -21,6 +21,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -292,6 +293,41 @@ TEST_CASE("edits build, dig, paint and level, and an undone one leaves nothing",
 	CHECK(regions() == 0);
 	CHECK_FALSE(TerrainHit(TerrainSnapshotOf(store), {5, 90, 7}, {0, -1, 0}, 200, hit));
 	(void)workspace;
+}
+
+namespace {
+	std::atomic<size_t> asked = 0;
+	float Counted(uint64_t, double x, double z) {
+		++asked;
+		return static_cast<float>(std::sin(x * 0.05) * std::cos(z * 0.04)) * 0.5f;
+	}
+}
+
+// A height function may be slow, and a script looks straight down from the sky by the hundred.
+TEST_CASE("a line straight down asks for few heights and ends on the ground", "[scene][terrain]") {
+	RegisterSceneClasses();
+	RegisterTerrainGenerator(core::Name("smooth_terrain.Counted"), Counted);
+	ecs::Store store("terrain-line");
+	InstallServices(store);
+	Terrain &recipe = TerrainOf(store);
+	recipe.Generator = core::Name("smooth_terrain.Counted");
+	recipe.VerticalExtent = 200.0f;
+	recipe.Enabled = true;
+	store.GetMutable<SmoothTerrain>(TerrainInstanceOf(store))->Smooth = true;
+	const TerrainSnapshot ground = TerrainSnapshotOf(store);
+	TerrainFooting footing;
+	std::array<double, 3> hit{};
+	for (const double x : {0.0, 13.3, -71.8}) {
+		REQUIRE(TerrainFootingAt(ground, x, x * 0.7, footing));
+		asked = 0;
+		REQUIRE(TerrainHit(ground, {x, 4000, x * 0.7}, {0, -1, 0}, 8000, hit));
+		CHECK(asked <= 4);
+		CHECK(hit[1] == Catch::Approx(footing.Height).margin(0.1));
+	}
+	// One that crosses the land leaves its columns behind and still ends on it.
+	REQUIRE(TerrainHit(ground, {-300, 150, 0}, core::Vector3{1.0f, -0.4f, 0.1f}.Unit(), 2000, hit));
+	REQUIRE(TerrainFootingAt(ground, hit[0], hit[2], footing));
+	CHECK(hit[1] == Catch::Approx(footing.Height).margin(0.1));
 }
 
 TEST_CASE("ground is filled up to a list of heights", "[scene][terrain]") {

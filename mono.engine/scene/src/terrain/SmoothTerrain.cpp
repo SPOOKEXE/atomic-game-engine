@@ -739,7 +739,27 @@ namespace engine::scene {
 		return layers;
 	}
 
-	float TerrainDistanceAt(const TerrainField &field, const std::array<double, 3> &place) {
+	namespace {
+		// The heights of the four columns round the last place asked for. A line that is
+		// followed stays in them for many steps, one straight down for all of them, and a
+		// height is most of what a distance costs.
+		struct HeldColumns {
+			std::array<int32_t, 2> Low{};
+			std::array<float, 4> Heights{};
+			bool Any = false;
+
+			void Hold(const TerrainField &field, int32_t x, int32_t z) {
+				if (Any && Low[0] == x && Low[1] == z) return;
+				Any = true;
+				Low = {x, z};
+				for (int32_t column = 0; column < 4; ++column)
+					Heights[size_t(column)] = field.HeightAt(x + (column & 1), z + (column >> 1));
+			}
+		};
+	}
+
+	static float
+	DistanceIn(const TerrainField &field, const std::array<double, 3> &place, HeldColumns &columns) {
 		std::array<int32_t, 3> low{};
 		std::array<float, 3> part{};
 		for (size_t axis = 0; axis < 3; ++axis) {
@@ -749,11 +769,17 @@ namespace engine::scene {
 			low[axis] = int32_t(whole);
 			part[axis] = float(at - whole);
 		}
+		columns.Hold(field, low[0], low[2]);
 		std::array<float, 8> corners{};
-		for (int32_t index = 0; index < 8; ++index)
+		for (int32_t index = 0; index < 8; ++index) {
+			const int32_t right = index & 1, back = index >> 2;
 			corners[size_t(index)] = field.DistanceAt(
-				low[0] + (index & 1), low[1] + ((index >> 1) & 1), low[2] + ((index >> 2) & 1)
+				low[0] + right,
+				low[1] + ((index >> 1) & 1),
+				low[2] + back,
+				columns.Heights[size_t(right + 2 * back)]
 			);
+		}
 		const auto across = [&](size_t first) {
 			return std::lerp(
 				std::lerp(corners[first], corners[first + 1], part[0]),
@@ -762,6 +788,11 @@ namespace engine::scene {
 			);
 		};
 		return std::lerp(across(0), across(4), part[2]);
+	}
+
+	float TerrainDistanceAt(const TerrainField &field, const std::array<double, 3> &place) {
+		HeldColumns columns;
+		return DistanceIn(field, place, columns);
 	}
 
 	namespace {
@@ -893,6 +924,8 @@ namespace engine::scene {
 		const auto place = [&](double along) {
 			return std::array{from[0] + way[0] * along, from[1] + way[1] * along, from[2] + way[2] * along};
 		};
+		HeldColumns columns;
+		const auto distance = [&](double along) { return DistanceIn(field, place(along), columns); };
 		// Only the part of the line at heights the ground can have.
 		const std::array<double, 2> heights = ground.Heights();
 		const double low = heights[0] - ground.VoxelSize, high = heights[1] + ground.VoxelSize;
@@ -904,7 +937,9 @@ namespace engine::scene {
 		} else if (from[1] < low || from[1] > high) {
 			return false;
 		}
-		if (!(near <= far) || TerrainDistanceAt(field, place(near)) < 0.0f) return false;
+		if (!(near <= far)) return false;
+		float open = distance(near);
+		if (open < 0.0f) return false;
 		// The height function gives the way straight down, which is up to a few
 		// times the way to a steep slope, so a step is only part of it. Somebody's
 		// arch is only known four voxels round it, so with edits no step is longer.
@@ -913,14 +948,14 @@ namespace engine::scene {
 		const double longest = edited ? ground.VoxelSize * 4.0 : far;
 		double before = near;
 		while (before < far) {
-			const double open = TerrainDistanceAt(field, place(before));
 			const double after =
 				std::min(far, before + std::clamp(open * 0.3, shortest, std::max(shortest, longest)));
-			if (TerrainDistanceAt(field, place(after)) < 0.0f) {
+			open = distance(after);
+			if (open < 0.0f) {
 				double outside = before, inside = after;
 				while (inside - outside > ground.VoxelSize * 0.01) {
 					const double middle = (outside + inside) * 0.5;
-					(TerrainDistanceAt(field, place(middle)) < 0.0f ? inside : outside) = middle;
+					(distance(middle) < 0.0f ? inside : outside) = middle;
 				}
 				hit = place(outside);
 				return true;
