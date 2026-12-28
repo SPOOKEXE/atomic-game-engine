@@ -1735,6 +1735,15 @@ namespace engine::render {
 		}
 	}
 
+	bool WantsLightReceivers(ecs::Store &store) {
+		// Volumes keep the order they are given in, so two are already ordered.
+		if (store.CountMatching<const scene::Volume>() > 1) return true;
+		size_t lights =
+			store.CountMatching<const scene::Light>() + store.CountMatching<const scene::LightEmitter>();
+		if (const auto *effects = store.Resource<effects::EffectRuns>()) lights += effects->Flashes.size();
+		return lights > MAX_SCENE_LIGHTS;
+	}
+
 	size_t CollectLights(
 		ecs::Store &store,
 		const core::Vector3 &eye,

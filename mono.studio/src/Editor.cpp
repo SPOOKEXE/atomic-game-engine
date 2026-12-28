@@ -3913,7 +3913,8 @@ namespace studio {
 					static thread_local std::vector<uint32_t> visible;
 					static thread_local std::vector<engine::core::AABB> receivers;
 					receivers.clear();
-					if (target.IsValid() && target.Width > 0 && target.Height > 0) {
+					if (target.IsValid() && target.Width > 0 && target.Height > 0 &&
+						engine::render::WantsLightReceivers(store)) {
 						ENGINE_PROFILE_CAT(
 							"effect lights and volumes.receivers", engine::core::ProfileCategory::Render
 						);

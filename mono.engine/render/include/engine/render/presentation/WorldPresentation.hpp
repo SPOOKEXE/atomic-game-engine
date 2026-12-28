@@ -428,6 +428,13 @@ namespace engine::render {
 		std::vector<SceneLight> &lights
 	);
 
+	// Whether `CollectLights` or `scene::ResolveVolumes` has more to order than fits, so that
+	// the visible receivers are worth finding. They are every box in the picture, and most
+	// worlds have a few lamps.
+	//
+	// @since v0.28
+	bool WantsLightReceivers(ecs::Store &store);
+
 	// Convenience for collectors outside a camera view. The camera point is the
 	// only available receiver, so view-aware callers should use the overload.
 	inline size_t

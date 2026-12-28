@@ -278,7 +278,7 @@ namespace engine::render {
 			}
 		};
 		// Finding a look takes some ten times as long as the tests.
-		const uint32_t range = looks && simple ? 1024 : 8192;
+		const uint32_t range = looks && simple ? 1024 : 2048;
 		Kept.resize((size_t(end) + range - 1) / range);
 		parallel::Jobs::For(
 			Kept.size(),

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -220,12 +221,11 @@ namespace engine::render {
 			return {bank.Mirrors[Prepared.CaptureLevels - entry.Depth].Targets[entry.Slot].Colour};
 		};
 		// Every capture draws the world through its own narrow frustum, so the
-		// world's slot boxes are bounded once here and each capture skips the
-		// slots it cannot see.
+		// world's slot boxes are bounded once and each capture skips the slots it
+		// cannot see. By the first one that draws: most frames have none.
 		static thread_local CaptureSlotBounds worldBounds;
 		static thread_local std::vector<uint8_t> worldMask;
-		const bool cullWorld =
-			worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
+		std::optional<bool> cullWorld;
 		// The panes likewise: each one's rectangle bounded once, so a capture
 		// tests blocks of panes instead of every pane in the world. A slot with
 		// instances but no pane description this frame (a one-sided mirror
@@ -376,7 +376,10 @@ namespace engine::render {
 			lighting.Mirror.w = float(cornerX + cornerY * 4096);
 			const graph::Frustum frustum = graph::Frustum::FromViewProjection(entry.Matrices.ViewProjection);
 			const size_t place = size_t(&entry - captures.Entries.data());
-			if (cullWorld)
+			if (!cullWorld)
+				cullWorld =
+					worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
+			if (*cullWorld)
 				CullCaptureSlots(worldBounds, frustum, worldMask);
 			else
 				worldMask.clear();

@@ -1071,8 +1071,12 @@ namespace engine::render {
 		// Cubes: one scene pass per stale cube, a viewport per face.
 		static thread_local CaptureSlotBounds worldBounds;
 		static thread_local std::vector<uint8_t> worldMask;
-		const bool cullWorld =
-			worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
+		// Bounded by the first picture that is drawn: a still doorway keeps its own.
+		auto cullWorld = [&, built = std::optional<bool>()]() mutable {
+			if (!built)
+				built = worldBounds.Build(State->SceneInstances, State->SceneOrder, Prepared.SceneReflected);
+			return *built;
+		};
 		// Riders are drawn once, by the main pass: never into a mouth's cube,
 		// where a body parked at the mouth centre would fill the whole capture.
 		static thread_local std::vector<uint8_t> riderFree;
@@ -1334,7 +1338,7 @@ namespace engine::render {
 					SDL_SetGPUScissor(pass, &scissor);
 					const auto faceFrame = FrameUniforms::OfScene(viewProjection, PictureSun());
 					SDL_PushGPUVertexUniformData(Live.Command, 0, &faceFrame, sizeof(faceFrame));
-					if (cullWorld) {
+					if (cullWorld()) {
 						CullCaptureSlots(
 							worldBounds, graph::Frustum::FromViewProjection(viewProjection), worldMask
 						);
@@ -1568,7 +1572,7 @@ namespace engine::render {
 			frustum.Planes[graph::Frustum::Near] = {
 				.Normal = {view.Plane.x, view.Plane.y, view.Plane.z}, .Distance = view.Plane.w
 			};
-			if (cullWorld)
+			if (cullWorld())
 				CullCaptureSlots(worldBounds, frustum, worldMask);
 			else
 				worldMask.assign(Prepared.SceneReflected, 1);

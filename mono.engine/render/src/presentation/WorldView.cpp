@@ -660,7 +660,8 @@ namespace engine::render {
 				view.Projection ? scene::ResolveSurfaceCamera(visibilityFrame, *view.Projection)
 								: scene::ResolveCamera(visibilityFrame, view.Camera, extent.X / extent.Y);
 			frustum = graph::Frustum::FromViewProjection(matrices.ViewProjection);
-			graph::Cull(view.Instances, *frustum, visible);
+			visible.clear();
+			if (WantsLightReceivers(store)) graph::Cull(view.Instances, *frustum, visible);
 			receivers.reserve(visible.size());
 			for (const uint32_t index : visible) {
 				receivers.push_back(graph::BoundsOf(view.Instances[index]));
