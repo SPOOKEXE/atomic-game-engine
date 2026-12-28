@@ -1563,9 +1563,9 @@ namespace engine::replication {
 		if (store.HandlesSplit()) (void)scratch.SplitHandles(0);
 		std::fill(resourceHashes.begin(), resourceHashes.end(), std::nullopt);
 
-		for (const ecs::Entity entity : entities) {
-			scratch.CreateAt(entity);
-		}
+		// Together, because one at a time walks the whole directory again for
+		// every gap in the indices.
+		scratch.CreateAt(entities);
 
 		core::ByteWriter compact;
 		std::vector<std::byte> decoded;
