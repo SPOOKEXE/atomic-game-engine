@@ -790,20 +790,23 @@ local function StartPainting()
 		plain = true
 		warn(`TuftNature paints no surfaces: {why}`)
 	end
+	local function submit()
+		-- The card lets go of a finished job a frame or two later, and until then there may be no room for more.
+		buffer.writeu32(wish, 0, layer)
+		local taken, answer = pcall(compute.SubmitGraph, compute, GRAPH, request, wish)
+		if taken then
+			ticket = answer
+			refused = 0
+		else
+			refused += 1
+			if refused > 1200 then
+				stop(tostring(answer))
+			end
+		end
+	end
 	connection = RunService.Heartbeat:Connect(function()
 		if ticket == nil then
-			-- The card lets go of a finished job a frame or two later, and until then there is no room for more.
-			buffer.writeu32(wish, 0, layer)
-			local taken, answer = pcall(compute.SubmitGraph, compute, GRAPH, request, wish)
-			if taken then
-				ticket = answer
-				refused = 0
-			else
-				refused += 1
-				if refused > 1200 then
-					stop(tostring(answer))
-				end
-			end
+			submit()
 			return
 		end
 		local reply = compute:PollGraph(ticket)
@@ -828,6 +831,8 @@ local function StartPainting()
 			for _, material in worn do
 				Wear(material)
 			end
+		else
+			submit()
 		end
 	end)
 end

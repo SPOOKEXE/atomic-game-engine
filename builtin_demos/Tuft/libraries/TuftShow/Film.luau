@@ -196,6 +196,11 @@ function Film.Run(libraries: Instance, settings: Settings)
 		table.clear(order)
 	end
 
+	if #order > 0 then
+		-- The film opens a number of ticks from here, so they must be short ones.
+		Pace.Set("Gentle")
+	end
+
 	-- Tools wait for this line: from here on the film is on the screen.
 	local function announce()
 		print(`Tuft: {#film} shots ready`)
@@ -209,12 +214,7 @@ function Film.Run(libraries: Instance, settings: Settings)
 			local painted: (() -> boolean)? = nature and nature.Ready
 			return painted == nil or painted()
 		end,
-		Opened = function()
-			if #order > 0 then
-				Pace.Set("Gentle")
-			end
-			announce()
-		end,
+		Opened = announce,
 	})
 	if settings.Hold then
 		announce()
