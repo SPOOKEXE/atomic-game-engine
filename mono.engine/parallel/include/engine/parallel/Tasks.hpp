@@ -65,7 +65,7 @@ namespace engine::parallel {
 		// Joined inside the tick or frame that started it. Any worker runs it,
 		// ahead of background work.
 		Frame,
-		// May take many frames. A third of the pool runs it, at least one, so a
+		// May take many frames. Half of the pool runs it, at least one, so a
 		// tick always has the other workers.
 		Background,
 	};

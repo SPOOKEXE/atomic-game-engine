@@ -293,11 +293,11 @@ TEST_CASE("background work never holds up a tick", "[tasks]") {
 				std::this_thread::yield();
 			--now;
 		});
-	// A third of six.
-	running.acquire();
-	running.acquire();
+	// Half of six.
+	for (int held = 0; held < 3; ++held)
+		running.acquire();
 
-	// Every kind of dispatch completes while those two workers are held, twice
+	// Every kind of dispatch completes while those three workers are held, twice
 	// over, because the second is the one that would wait for a lost worker.
 	for (int pass = 0; pass < 2; ++pass) {
 		std::atomic<size_t> visited{0};
@@ -316,7 +316,7 @@ TEST_CASE("background work never holds up a tick", "[tasks]") {
 		frame.Join();
 		CHECK(quick.Value() == 7);
 	}
-	CHECK(most == 2);
+	CHECK(most == 3);
 	release = true;
 	background.Join();
 }

@@ -825,9 +825,9 @@ namespace engine::parallel {
 		pool.Named.reserve(workers);
 		pool.NamedSeen.assign(workers, 0);
 		pool.Missed.reserve(workers);
-		// A third of the pool, taken from the end because the front is the pinned
+		// Half of the pool, taken from the end because the front is the pinned
 		// prefix that narrow batches and every `ForWorkers` lane name first.
-		pool.BackgroundFrom = workers - std::min(workers, std::max(1u, workers / 3));
+		pool.BackgroundFrom = workers - std::min(workers, std::max(1u, workers / 2));
 		pool.Workers.reserve(workers);
 		pool.WorkerProcessors.resize(workers);
 		pool.WorkerPinned.assign(workers, 0);
