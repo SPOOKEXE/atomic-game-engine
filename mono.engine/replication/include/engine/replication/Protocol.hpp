@@ -144,7 +144,9 @@ namespace engine::replication {
 	// (`Delta::Settled`), and which one a message goes after (`User::After`).
 	// Version 30 numbers inputs (`Input::Sequence`) and repeats them
 	// (`InputsAgain`).
-	inline constexpr uint16_t PROTOCOL_VERSION = 30;
+	// Version 31 sends positions in steps of a sixteenth of a metre. They were steps
+	// of 2048 / 32767.
+	inline constexpr uint16_t PROTOCOL_VERSION = 31;
 
 	// How many messages that go after the world one client may have been sent and
 	// not said it got to, and their size. The sender keeps the rest back.

@@ -13,12 +13,12 @@ namespace engine::scene {
 	namespace {
 		// Codes per unit, for each grid.
 		//
-		// **Every one of these is a whole number over a power of two, so it is
-		// exact in a float and so is the division that undoes it.** That is the
+		// **Every one of the position and velocity ones is a whole number over a
+		// power of two, so it is exact in a float and so is the division that undoes it.** That is the
 		// property the decode side needs: both machines have to land on the
 		// same value from the same code, and one correctly-rounded division by
 		// a constant does, where a chain of arithmetic would only nearly.
-		constexpr float POSITION_SCALE = static_cast<float>(WIRE_STEPS) / WIRE_POSITION_HALF_EXTENT_METRES;
+		constexpr float POSITION_SCALE = 1.0f / WIRE_POSITION_STEP_METRES;
 		constexpr float LINEAR_SCALE =
 			static_cast<float>(WIRE_STEPS) / WIRE_LINEAR_HALF_EXTENT_METRES_PER_SECOND;
 		constexpr float ANGULAR_SCALE =
@@ -170,6 +170,40 @@ namespace engine::scene {
 			return inside(position.X) && inside(position.Y) && inside(position.Z);
 		}
 
+		// Whether somebody chose a coordinate and no simulation came to it: whole
+		// thousandths of a metre, or 512ths for what is laid out in binary steps.
+		bool IsChosen(float value) {
+			if (!std::isfinite(value)) return false;
+			const double exact = value;
+			const double steps = exact * 512.0;
+			return steps == std::floor(steps) ||
+				   static_cast<float>(std::round(exact * 1000.0) / 1000.0) == value;
+		}
+
+		// Whether a part stands where somebody put it and between the steps of the grid.
+		// One that is turned to an angle its four bytes only come near may be turning, and
+		// would be sent long each tick.
+		bool WantsExact(const Transform &transform) {
+			const core::Vector3 &at = transform.Frame.Position;
+			if (!IsChosen(at.X) || !IsChosen(at.Y) || !IsChosen(at.Z)) return false;
+			const auto onStep = [](float value) {
+				return Decode(Encode(value, POSITION_SCALE), POSITION_SCALE) == value;
+			};
+			if (onStep(at.X) && onStep(at.Y) && onStep(at.Z)) return false;
+			core::CFrame held;
+			UnpackRotation(PackRotation(transform.Frame), held);
+			const core::CFrame &frame = transform.Frame;
+			const float along = held.QuaternionX * frame.QuaternionX + held.QuaternionY * frame.QuaternionY +
+								held.QuaternionZ * frame.QuaternionZ + held.QuaternionW * frame.QuaternionW;
+			// `q` and `-q` are one rotation.
+			const float sign = along < 0.0f ? -1.0f : 1.0f;
+			constexpr float SAME = 1e-6f;
+			return std::abs(held.QuaternionX * sign - frame.QuaternionX) <= SAME &&
+				   std::abs(held.QuaternionY * sign - frame.QuaternionY) <= SAME &&
+				   std::abs(held.QuaternionZ * sign - frame.QuaternionZ) <= SAME &&
+				   std::abs(held.QuaternionW * sign - frame.QuaternionW) <= SAME;
+		}
+
 		// One axis of a wide position, for either end.
 		float WideAxis(float value) {
 			if (!std::isfinite(value)) return 0.0f;
@@ -180,7 +214,7 @@ namespace engine::scene {
 			const auto *transforms = static_cast<const Transform *>(source);
 			for (size_t index = 0; index < count; index++) {
 				const core::CFrame &frame = transforms[index].Frame;
-				if (OnGrid(frame.Position)) {
+				if (OnGrid(frame.Position) && !WantsExact(transforms[index])) {
 					writer.WriteInt16(Encode(frame.Position.X, POSITION_SCALE));
 					writer.WriteInt16(Encode(frame.Position.Y, POSITION_SCALE));
 					writer.WriteInt16(Encode(frame.Position.Z, POSITION_SCALE));

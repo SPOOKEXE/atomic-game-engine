@@ -21,7 +21,8 @@
 --     texture per chunk: one draw run a chunk, no banding at triangle edges.
 --   * **The seams.** Two chunks that meet compute the same height, normal and
 --     texel for the column they share, because they call the same pure function
---     with the same coordinate. A visible crack means `Sample` stopped being pure.
+--     with the same coordinate, and it answers in steps that lose nothing to rounding. A
+--     visible crack means `Sample` stopped being pure or exact.
 --
 -- ## Run it
 --
@@ -217,6 +218,11 @@ local function Blend(field: { number }, index: number, width: number, tx: number
 	return top + (bottom - top) * tz
 end
 
+-- Heights are whole steps of 1/256 of a stud. A chunk's vertices count from the middle of its own
+-- box, and the renderer adds that middle again. In whole steps both sums are exact, so two chunks
+-- put a vertex they share in one place, and the water does not shine through between them.
+local HEIGHT_STEPS = 256
+
 -- The ground at one world column: its height, how mountainous the place is in
 -- [0, 1], and its moisture. Pure: the same coordinate always gives the same
 -- answer from any lattice that covers it, which is what makes chunk seams and
@@ -271,7 +277,7 @@ local function Sample(lattice: Lattice, x: number, z: number): (number, number, 
 	height = SEA_LEVEL + shore * (1 - 0.55 * exp(-shore * shore / 6))
 
 	height += Fbm(x * DETAIL_SCALE, z * DETAIL_SCALE, DETAIL, 2) * DETAIL_RELIEF * (0.25 + 2.75 * mountain)
-	return height, mountain, moisture
+	return math.round(height * HEIGHT_STEPS) / HEIGHT_STEPS, mountain, moisture
 end
 
 -- The height alone, for the spawn search and the flight path. Builds the one
