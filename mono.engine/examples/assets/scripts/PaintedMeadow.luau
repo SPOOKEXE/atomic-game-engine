@@ -28,6 +28,10 @@ local MASK = "Vegetation"
 local SIDE = 120
 local CELLS = 120
 local UP = Vector3.new(0, 1, 0)
+-- Grass and a little bare soil from above, and the metres one tile of it covers.
+local MATERIAL = "demoassets/ground/meadow.amat"
+local TILE = 3.4
+local LEAN = 0.4
 
 Lighting.ClockTime = 15.5
 Lighting.GeographicLatitude = 48
@@ -92,7 +96,7 @@ for row = 0, CELLS do
 	end
 end
 for _, place in places do
-	table.insert(ids, mesh:AddVertex(place, NormalAt(place.X, place.Z)))
+	table.insert(ids, mesh:AddVertex(place, NormalAt(place.X, place.Z), Vector2.new(place.X / TILE, place.Z / TILE)))
 end
 for row = 0, CELLS - 1 do
 	for column = 1, CELLS do
@@ -116,6 +120,10 @@ hill.MeshId = mesh.ContentId
 hill.CollisionShape = Enum.ShapeKind.Mesh
 hill.CollisionGeometry = mesh.ContentId
 hill.Parent = workspace
+
+local floor = Instance.new("Material")
+floor.MaterialId = MATERIAL
+floor.Parent = hill
 
 -- --- the paint ---------------------------------------------------------------
 
@@ -164,6 +172,13 @@ layer.Parent = workspace
 local EARTH = Color3.fromRGB(104, 84, 62)
 local RED = masks:GetMaskColor(MASK)
 
+-- The ground has a picture of its own, so a vertex says only which way its colour leans: as
+-- bright as the brightest of the three, and part of the way to that hue.
+local function Tint(color: Color3): Color3
+	local most = math.max(color.R, color.G, color.B, 0.01)
+	return Color3.new(1, 1, 1):Lerp(Color3.new(color.R / most, color.G / most, color.B / most), LEAN)
+end
+
 local function Colour()
 	local weights = masks:SamplePoints(hill, MASK, places, UP)
 	local shown = hill:GetAttribute("ShowMask") == true
@@ -171,7 +186,7 @@ local function Colour()
 		local place = places[index]
 		local weight = buffer.readf32(weights, (index - 1) * 4)
 		local grown = vegetation:GetGroundColor(layer, place, NormalAt(place.X, place.Z)):Lerp(EARTH, 0.35)
-		mesh:SetVertexColor(id, EARTH:Lerp(if shown then RED else grown, weight))
+		mesh:SetVertexColor(id, if shown then EARTH:Lerp(RED, weight) else Tint(EARTH:Lerp(grown, weight)))
 	end
 end
 hill:SetAttribute("ShowMask", false)

@@ -21,6 +21,10 @@ local MASK = "Forest"
 local SIDE = 260
 local CELLS = 130
 local UP = Vector3.new(0, 1, 0)
+-- The floor of a wood, and the metres one tile of it covers.
+local MATERIAL = "demoassets/ground/woodland.amat"
+local TILE = 3.2
+local LEAN = 0.4
 
 Lighting.ClockTime = 9.2
 Lighting.GeographicLatitude = 50
@@ -83,7 +87,7 @@ for row = 0, CELLS do
 		low = math.min(low, place.Y)
 		high = math.max(high, place.Y)
 		table.insert(places, place)
-		table.insert(ids, mesh:AddVertex(place, NormalAt(x, z)))
+		table.insert(ids, mesh:AddVertex(place, NormalAt(x, z), Vector2.new(x / TILE, z / TILE)))
 	end
 end
 for row = 0, CELLS - 1 do
@@ -105,6 +109,10 @@ ground.MeshId = mesh.ContentId
 ground.CollisionShape = Enum.ShapeKind.Mesh
 ground.CollisionGeometry = mesh.ContentId
 ground.Parent = workspace
+
+local floor = Instance.new("Material")
+floor.MaterialId = MATERIAL
+floor.Parent = ground
 
 -- --- the paint ---------------------------------------------------------------
 
@@ -149,11 +157,17 @@ layer.GroundDistance = 48
 layer.Parent = workspace
 
 local EARTH = Color3.fromRGB(78, 62, 46)
+-- The ground has a picture of its own, so a vertex says only which way its colour leans: as
+-- bright as the brightest of the three, and part of the way to that hue.
+local function Tint(color: Color3): Color3
+	local most = math.max(color.R, color.G, color.B, 0.01)
+	return Color3.new(1, 1, 1):Lerp(Color3.new(color.R / most, color.G / most, color.B / most), LEAN)
+end
 local weights = masks:SamplePoints(ground, MASK, places, UP)
 for index, id in ids do
 	local place = places[index]
 	local grown = vegetation:GetGroundColor(layer, place, NormalAt(place.X, place.Z)):Lerp(EARTH, 0.55)
-	mesh:SetVertexColor(id, EARTH:Lerp(grown, buffer.readf32(weights, (index - 1) * 4)))
+	mesh:SetVertexColor(id, Tint(EARTH:Lerp(grown, buffer.readf32(weights, (index - 1) * 4))))
 end
 
 -- Fells the tree a player clicked. The player sends the line of sight, and what it
