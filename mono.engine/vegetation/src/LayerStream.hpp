@@ -17,6 +17,7 @@
 #include "PaintWatch.hpp"
 #include "PlantGeometry.hpp"
 #include "Publisher.hpp"
+#include "SharedTiles.hpp"
 #include "Sites.hpp"
 #include "Squares.hpp"
 
@@ -118,7 +119,8 @@ namespace engine::vegetation {
 	struct TileJob {
 		ChunkKey Key;
 		std::shared_ptr<const Generation> From;
-		parallel::Arrival<PlacedPlants> Result;
+		std::shared_ptr<const TilePlants> Plants;
+		parallel::Arrival<void> Result;
 	};
 	struct GrownIndividual {
 		std::shared_ptr<const FoliageMeshes> Meshes;
@@ -284,7 +286,7 @@ namespace engine::vegetation {
 		// The trees of a tile, by the generation they were placed for.
 		struct Stand {
 			std::shared_ptr<const Generation> From;
-			std::vector<PackedPlants> Packed;
+			std::shared_ptr<const TilePlants> Plants;
 		};
 		struct Tile {
 			std::optional<Stand> Standing;

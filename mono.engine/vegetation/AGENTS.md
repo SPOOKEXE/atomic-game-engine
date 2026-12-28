@@ -37,6 +37,9 @@ guide for someone using it.
 - Worlds of one process share the individuals they stand (`GrownPlants.cpp`), by the
   hash in `Generation::Individuals`. Whatever a plant is grown from must be in that
   hash, or one world gets the plant of another. A layer's settings are not in it.
+- They share the tiles of far trees too (`SharedTiles.cpp`), by `Generation::Rules` and the
+  tile's place, and each world passes over what another is placing. Whatever a tile follows
+  from must be in the rules. What is dug is not, so dug ground shares nothing.
 - All values in a vertex are finite and its shares lie in 0 to 1. `PlantBuilder`
   bounds them in one place.
 

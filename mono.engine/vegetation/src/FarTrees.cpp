@@ -118,8 +118,9 @@ namespace engine::vegetation {
 		for (const auto &[across, key, held] : TileOrder) {
 			Tile &tile = *held;
 			if (!tile.Working && !Current(tile) && Ring.size() < MAXIMUM_RING) StartTile(key, tile);
-			if (tile.Next && plants > 0 && Raise(loose, tile.Next->From, tile.Next->Packed, individuals)) {
-				for (const PackedPlants &packed : tile.Next->Packed) {
+			if (tile.Next && plants > 0 &&
+				Raise(loose, tile.Next->From, tile.Next->Plants->Packed, individuals)) {
+				for (const PackedPlants &packed : tile.Next->Plants->Packed) {
 					++Individuals.at(tile.Next->From->Individuals[packed.Slot]).Uses;
 					plants -= std::min(plants, packed.Plants.size());
 				}
@@ -132,10 +133,23 @@ namespace engine::vegetation {
 		RingDue = RingWaiting > 0;
 	}
 
+	// Takes the tile another world of this process has placed, or places it here. One that
+	// another is placing now is left for a later tick.
+	//
 	// Each tile is a batch of its own, so one that is done waits for no other.
 	void LayerStream::StartTile(ChunkKey key, Tile &tile) {
-		auto batch = std::make_unique<Batch>();
 		const std::shared_ptr<const Generation> from = Now;
+		// Another world may not have heard of what was dug here.
+		const bool untouched = Dug == nullptr || Dug->Empty();
+		TileClaim claim =
+			untouched ? ClaimTile(from->Rules, key) : TileClaim{std::make_shared<TilePlants>(), true};
+		if (!claim.Mine) {
+			if (!claim.Plants->Ready.load(std::memory_order_acquire)) return;
+			tile.Recheck = false;
+			tile.Next = Stand{from, std::move(claim.Plants)};
+			return;
+		}
+		auto batch = std::make_unique<Batch>();
 		const PlacementArea area = AreaOf(key, TILE_EXTENT, from->Settings.Zero);
 		const Vector3 frame =
 			FieldFrameOf(Within(key, GROVE_SHIFT), TILE_EXTENT * GROVE_TILES, from->Settings.Zero);
@@ -145,19 +159,26 @@ namespace engine::vegetation {
 		tile.Working = true;
 		const std::atomic<bool> &cancelled = batch->Scope.CancelFlag();
 		batch->Tile = {
-			key, from, batch->Scope.Start("vegetation.place-far", [from, area, frame, ground, &cancelled] {
-				const auto start = std::chrono::steady_clock::now();
-				// With no site below the canopy, nothing else is placed.
-				const GatheredSites sites = GatherGenerated(
-					ground, from->Settings.Zero, area, from->CanopyDemands, from->Settings.Seed, false
-				);
-				PlacedPlants placed = PlaceArea(*from, area, frame, sites, false, true, cancelled);
-				placed.Woody = {};
-				placed.Milliseconds =
-					std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
-						.count();
-				return placed;
-			})
+			key,
+			from,
+			claim.Plants,
+			batch->Scope.Start(
+				"vegetation.place-far", [from, area, frame, ground, &cancelled, plants = claim.Plants] {
+					const auto start = std::chrono::steady_clock::now();
+					// With no site below the canopy, nothing else is placed.
+					const GatheredSites sites = GatherGenerated(
+						ground, from->Settings.Zero, area, from->CanopyDemands, from->Settings.Seed, false
+					);
+					PlacedPlants placed = PlaceArea(*from, area, frame, sites, false, true, cancelled);
+					// A cancelled one holds a part of its trees.
+					if (cancelled.load(std::memory_order_relaxed)) return;
+					plants->Packed = std::move(placed.Packed);
+					plants->Milliseconds =
+						std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+							.count();
+					plants->Ready.store(true, std::memory_order_release);
+				}
+			)
 		};
 		Ring.push_back(std::move(batch));
 	}
@@ -172,16 +193,15 @@ namespace engine::vegetation {
 			if (tile == Tiles.end()) return true;
 			tile->second.Working = false;
 			if (job.Result.Failed()) return true;
-			PlacedPlants placed = job.Result.Take();
-			PlacingFar.Add(placed.Milliseconds);
-			tile->second.Next = Stand{job.From, std::move(placed.Packed)};
+			PlacingFar.Add(job.Plants->Milliseconds);
+			tile->second.Next = Stand{job.From, job.Plants};
 			return true;
 		});
 	}
 
 	void LayerStream::LetGo(Tile &tile) {
 		if (!tile.Standing) return;
-		for (const PackedPlants &packed : tile.Standing->Packed)
+		for (const PackedPlants &packed : tile.Standing->Plants->Packed)
 			--Individuals.at(tile.Standing->From->Individuals[packed.Slot]).Uses;
 		tile.Standing.reset();
 	}
@@ -269,7 +289,7 @@ namespace engine::vegetation {
 		std::map<uint64_t, std::vector<scene::FoliageInstance>> trees;
 		for (const TilePlace &place : tiles) {
 			const Stand &stand = *place.Tile->Standing;
-			for (const PackedPlants &packed : stand.Packed) {
+			for (const PackedPlants &packed : stand.Plants->Packed) {
 				std::vector<scene::FoliageInstance> &into = trees[stand.From->Individuals[packed.Slot]];
 				into.insert(into.end(), packed.Plants.begin(), packed.Plants.end());
 			}
@@ -302,10 +322,11 @@ namespace engine::vegetation {
 
 	void LayerStream::CountRing(VegetationStats &stats) const {
 		stats.Tiles = Tiles.size();
+		stats.TilesPlaced = PlacingFar.Count;
 		stats.MeanTileMilliseconds = PlacingFar.Mean();
 		for (const auto &[key, tile] : Tiles) {
 			if (!tile.Standing || !tile.Shown) continue;
-			for (const PackedPlants &packed : tile.Standing->Packed) {
+			for (const PackedPlants &packed : tile.Standing->Plants->Packed) {
 				stats.PlantBytes += packed.Plants.capacity() * sizeof(scene::FoliageInstance);
 				const Individual &individual = Individuals.at(tile.Standing->From->Individuals[packed.Slot]);
 				if (tile.Across < individual.Distances.End * individual.Largest)

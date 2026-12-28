@@ -37,6 +37,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <memory>
 #include <set>
 #include <thread>
 #include <utility>
@@ -1590,6 +1591,81 @@ TEST_CASE(
 	for (int tick = 0; tick < 3; ++tick)
 		garden.Tick();
 	CHECK(standing() == 0);
+}
+
+// Play in Studio has the wood of a server and of its clients in one process.
+TEST_CASE("worlds that stand the same wood divide its far tiles", "[vegetation][streaming][far][share]") {
+	VegetationLayer layer = Garden::Small();
+	layer.Species = "Spruce, Meadow Grass";
+	layer.Temperature = 8.0f;
+	layer.ViewDistance = 32.0f;
+	layer.FarDistance = 400.0f;
+	const auto statsOf = [](Garden &garden) { return StatsOf(garden.World, garden.Layer); };
+	std::multiset<Whole> alone;
+	size_t tiles = 0;
+	{
+		Garden only("vegetation_streaming.divide-alone", layer);
+		only.Hills();
+		only.Settle();
+		alone = SprucesOf(only);
+		tiles = statsOf(only).Tiles;
+		REQUIRE(tiles > 16);
+		REQUIRE(alone.size() > 200);
+		// Whatever another placed before is gone with its world.
+		CHECK(statsOf(only).TilesPlaced == tiles);
+	}
+	auto first = std::make_unique<Garden>("vegetation_streaming.divide-first", layer);
+	Garden second("vegetation_streaming.divide-second", layer);
+	first->Hills();
+	second.Hills();
+	bool settled = false;
+	for (int tick = 0; tick < 4000 && !settled; ++tick) {
+		first->Tick();
+		second.Tick();
+		settled = tick > 12 && statsOf(*first).Waiting == 0 && statsOf(second).Waiting == 0;
+		std::this_thread::sleep_for(std::chrono::microseconds(200));
+	}
+	REQUIRE(settled);
+	CHECK(SprucesOf(*first) == alone);
+	CHECK(SprucesOf(second) == alone);
+	CHECK(statsOf(*first).TilesPlaced + statsOf(second).TilesPlaced == tiles);
+	CHECK(statsOf(*first).TilesPlaced > 0);
+	CHECK(statsOf(second).TilesPlaced > 0);
+
+	// One that comes later places none, and a world that goes takes no tree along.
+	const size_t before = statsOf(second).TilesPlaced;
+	first.reset();
+	second.Settle();
+	CHECK(SprucesOf(second) == alone);
+	CHECK(statsOf(second).TilesPlaced == before);
+	Garden third("vegetation_streaming.divide-third", layer);
+	third.Hills();
+	third.Settle();
+	CHECK(SprucesOf(third) == alone);
+	CHECK(statsOf(third).TilesPlaced == 0);
+
+	// Rules of its own are trees of its own.
+	third.Change([](VegetationLayer &changed) { changed.Seed += 1; });
+	third.Settle();
+	CHECK(SprucesOf(third) != alone);
+	CHECK(statsOf(third).TilesPlaced == tiles);
+
+	// A world that goes while it is placing leaves its tiles to the one that stays.
+	Garden stays("vegetation_streaming.divide-stays", layer);
+	stays.Hills();
+	stays.Change([](VegetationLayer &changed) { changed.Seed += 2; });
+	{
+		Garden goes("vegetation_streaming.divide-goes", layer);
+		goes.Hills();
+		goes.Change([](VegetationLayer &changed) { changed.Seed += 2; });
+		for (int tick = 0; tick < 3; ++tick) {
+			goes.Tick();
+			stays.Tick();
+		}
+	}
+	stays.Settle();
+	CHECK(statsOf(stays).Tiles == tiles);
+	CHECK(SprucesOf(stays).size() > 200);
 }
 
 TEST_CASE("far trees go down with smooth ground that is dug", "[vegetation][streaming][far]") {
