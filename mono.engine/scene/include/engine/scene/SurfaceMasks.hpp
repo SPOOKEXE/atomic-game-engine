@@ -329,6 +329,15 @@ namespace engine::scene {
 	std::optional<core::AABB>
 	MaskTileBounds(const ecs::Store &store, ecs::Entity surface, const SurfaceMasks &masks, uint64_t key);
 
+	// The box round all of these tiles. It measures the surface once, and with a mesh of many
+	// vertices that is nearly all of what one tile's box costs.
+	std::optional<core::AABB> MaskTileBounds(
+		const ecs::Store &store,
+		ecs::Entity surface,
+		const SurfaceMasks &masks,
+		std::span<const uint64_t> keys
+	);
+
 	// One painted cell, for drawing it.
 	struct MaskCell {
 		// Its corners on the surface's plane, in world space, seen from outside

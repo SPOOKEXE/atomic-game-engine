@@ -358,7 +358,16 @@ namespace engine::scene {
 
 	std::optional<core::AABB>
 	MaskTileBounds(const ecs::Store &store, ecs::Entity surface, const SurfaceMasks &masks, uint64_t key) {
-		if (!store.Alive(surface) || !detail::IsTileKey(key) || !(masks.CellSize > 0.0f) ||
+		return MaskTileBounds(store, surface, masks, std::span(&key, 1));
+	}
+
+	std::optional<core::AABB> MaskTileBounds(
+		const ecs::Store &store,
+		ecs::Entity surface,
+		const SurfaceMasks &masks,
+		std::span<const uint64_t> keys
+	) {
+		if (keys.empty() || !store.Alive(surface) || !(masks.CellSize > 0.0f) ||
 			!(masks.PaintedSize.X > 0.0f) || !(masks.PaintedSize.Y > 0.0f) || !(masks.PaintedSize.Z > 0.0f))
 			return std::nullopt;
 		const ecs::Entity holder = MaskHolderOf(store, surface);
@@ -366,30 +375,34 @@ namespace engine::scene {
 		const std::optional<HeldGrid> grid = GridOf(store, holder, masks);
 		if (!grid) return std::nullopt;
 
-		// A sample blends the cells around it, so a tile reaches half a cell past
-		// its sides. In depth a sloped triangle asks at the depth of each cell's
-		// middle, up to a cell across from the sample on both axes, and a facing is
-		// at most as steep as its axis: two cells, and the slice reading tolerates.
-		const detail::TilePlace place = detail::PlaceOfTile(key);
-		const size_t axis = place.Facing / 2;
-		const double cell = masks.CellSize, tile = cell * MASK_TILE_CELLS, slice = detail::SliceDepth(cell);
-		detail::GridPoint low, high;
-		low[axis] = static_cast<double>(place.Slice) * slice - 2.25 * cell - 0.25 * slice;
-		high[axis] = static_cast<double>(place.Slice + 1) * slice + 2.25 * cell + 0.25 * slice;
-		for (const auto &[across, at] :
-			 {std::pair{detail::AcrossU(axis), place.U}, std::pair{detail::AcrossV(axis), place.V}}) {
-			low[across] = static_cast<double>(at) * tile - 0.5 * cell;
-			high[across] = static_cast<double>(at + 1) * tile + 0.5 * cell;
-		}
 		std::optional<core::AABB> box;
-		for (int corner = 0; corner < 8; corner++) {
-			const core::Vector3 world = grid->Frame.PointToWorldSpace(grid->Space.ToLocal(
-				{(corner & 1) != 0 ? high[0] : low[0],
-				 (corner & 2) != 0 ? high[1] : low[1],
-				 (corner & 4) != 0 ? high[2] : low[2]}
-			));
-			const core::AABB point{world, world};
-			box = box ? box->Union(point) : point;
+		for (const uint64_t key : keys) {
+			if (!detail::IsTileKey(key)) continue;
+			// A sample blends the cells around it, so a tile reaches half a cell past
+			// its sides. In depth a sloped triangle asks at the depth of each cell's
+			// middle, up to a cell across from the sample on both axes, and a facing is
+			// at most as steep as its axis: two cells, and the slice reading tolerates.
+			const detail::TilePlace place = detail::PlaceOfTile(key);
+			const size_t axis = place.Facing / 2;
+			const double cell = masks.CellSize, tile = cell * MASK_TILE_CELLS,
+						 slice = detail::SliceDepth(cell);
+			detail::GridPoint low, high;
+			low[axis] = static_cast<double>(place.Slice) * slice - 2.25 * cell - 0.25 * slice;
+			high[axis] = static_cast<double>(place.Slice + 1) * slice + 2.25 * cell + 0.25 * slice;
+			for (const auto &[across, at] :
+				 {std::pair{detail::AcrossU(axis), place.U}, std::pair{detail::AcrossV(axis), place.V}}) {
+				low[across] = static_cast<double>(at) * tile - 0.5 * cell;
+				high[across] = static_cast<double>(at + 1) * tile + 0.5 * cell;
+			}
+			for (int corner = 0; corner < 8; corner++) {
+				const core::Vector3 world = grid->Frame.PointToWorldSpace(grid->Space.ToLocal(
+					{(corner & 1) != 0 ? high[0] : low[0],
+					 (corner & 2) != 0 ? high[1] : low[1],
+					 (corner & 4) != 0 ? high[2] : low[2]}
+				));
+				const core::AABB point{world, world};
+				box = box ? box->Union(point) : point;
+			}
 		}
 		return box;
 	}

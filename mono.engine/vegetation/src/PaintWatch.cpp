@@ -46,18 +46,6 @@ namespace engine::vegetation {
 					left.QuaternionZ == right.QuaternionZ && left.QuaternionW == right.QuaternionW) ||
 				   (left.RightVector() == right.RightVector() && left.UpVector() == right.UpVector());
 		}
-
-		std::optional<core::AABB> BoundsOf(
-			const ecs::Store &store,
-			ecs::Entity surface,
-			const scene::SurfaceMasks &grid,
-			const std::vector<uint64_t> &keys
-		) {
-			std::optional<core::AABB> bounds;
-			for (const uint64_t key : keys)
-				if (const auto box = scene::MaskTileBounds(store, surface, grid, key)) Widen(bounds, *box);
-			return bounds;
-		}
 	}
 
 	std::vector<core::AABB> PaintWatch::Changes(ecs::Store &store, const core::Name &mask) {
@@ -108,7 +96,8 @@ namespace engine::vegetation {
 				if (const auto *transform = store.Get<scene::Transform>(entity))
 					next.Frame = transform->Frame;
 				next.Look = LookOf(store, entity);
-				next.Bounds = BoundsOf(store, entity, next.Grid, next.Keys).value_or(core::AABB{});
+				next.Bounds =
+					scene::MaskTileBounds(store, entity, next.Grid, next.Keys).value_or(core::AABB{});
 				out.push_back(next.Bounds);
 				known = std::move(next);
 				continue;
@@ -117,13 +106,12 @@ namespace engine::vegetation {
 			if (known.Grid.CellSize != next.Grid.CellSize ||
 				known.Grid.PaintedSize != next.Grid.PaintedSize) {
 				// Laid over the surface anew: no key means the place it did.
-				changed = BoundsOf(store, entity, known.Grid, known.Keys);
-				if (const auto now = BoundsOf(store, entity, next.Grid, next.Keys)) Widen(changed, *now);
+				changed = scene::MaskTileBounds(store, entity, known.Grid, known.Keys);
+				if (const auto now = scene::MaskTileBounds(store, entity, next.Grid, next.Keys))
+					Widen(changed, *now);
 			} else {
-				const auto touch = [&](uint64_t key) {
-					if (const auto box = scene::MaskTileBounds(store, entity, next.Grid, key))
-						Widen(changed, *box);
-				};
+				std::vector<uint64_t> touched;
+				const auto touch = [&](uint64_t key) { touched.push_back(key); };
 				// Both lists are sorted, so one walk finds every tile that differs.
 				size_t old = 0;
 				for (size_t now = 0; now < next.Keys.size(); ++now) {
@@ -135,6 +123,7 @@ namespace engine::vegetation {
 				}
 				for (; old < known.Keys.size(); ++old)
 					touch(known.Keys[old]);
+				changed = scene::MaskTileBounds(store, entity, next.Grid, touched);
 			}
 			if (changed) {
 				next.Bounds = known.Bounds.Union(*changed);
@@ -197,7 +186,8 @@ namespace engine::vegetation {
 			if (++surface.Still < REST_TICKS) return false;
 			if (!surface.Bare) out.push_back(surface.Bounds);
 			surface.Moving = surface.Bare = false;
-			surface.Bounds = BoundsOf(store, entity, surface.Grid, surface.Keys).value_or(core::AABB{});
+			surface.Bounds =
+				scene::MaskTileBounds(store, entity, surface.Grid, surface.Keys).value_or(core::AABB{});
 			out.push_back(surface.Bounds);
 			return true;
 		});

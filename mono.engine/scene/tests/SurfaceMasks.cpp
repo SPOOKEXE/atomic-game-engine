@@ -822,6 +822,17 @@ TEST_CASE("the boxes of changed tiles hold every place whose weight changed", "[
 				REQUIRE(box);
 				found.push_back(*box);
 			}
+			// The box of all tiles at once is the one round each of them.
+			if (layer == nullptr) return;
+			std::optional<engine::core::AABB> each;
+			for (const uint64_t key : layer->Keys) {
+				const auto box = MaskTileBounds(store, hill, one, key);
+				REQUIRE(box);
+				each = each ? each->Union(*box) : *box;
+			}
+			const auto all = MaskTileBounds(store, hill, one, layer->Keys);
+			REQUIRE(all.has_value() == each.has_value());
+			if (all) CHECK((all->Minimum == each->Minimum && all->Maximum == each->Maximum));
 		};
 		differing(before, after);
 		differing(after, before);
