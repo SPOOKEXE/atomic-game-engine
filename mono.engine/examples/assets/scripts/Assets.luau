@@ -40,8 +40,8 @@
 --     cdn --publish content --store store --signing-key HEX
 --     client --cdn dir:store --publisher-key PUBLIC --script Assets.luau
 --
--- With no `--cdn` every bay but the video falls back to a built-in and says so in
--- the log, which is a scene worth looking at rather than an empty floor.
+-- With no `--cdn` every bay but the audio shows an asset that ships with the
+-- engine, and the log says that nothing was published.
 
 local RunService = game:GetService("RunService")
 
@@ -174,21 +174,21 @@ makeBay(4, "Image")
 makeBay(5, "Audio")
 makeBay(6, "Video")
 
--- **Bay 1 - geometry.** Starts on a built-in so the bay is never empty, and is
--- re-pointed at the first published mesh when one arrives. `engine.Cube` is
--- generated in process by `assets::MakeBuiltin` and cannot fail to resolve, so
--- a wrong-looking bay here before content lands is a renderer fault.
+-- **Bay 1 - geometry.** Starts on a boulder that ships with the engine, so the
+-- bay is never empty, and is re-pointed at the first published mesh when one
+-- arrives.
 local meshShow = Instance.new("MeshPart")
 meshShow.Name = "MeshShowpiece"
 meshShow.Anchored = true
-meshShow.MeshId = "engine.Cube"
+meshShow.MeshId = "demoassets/ice/boulder-a__Ice.amesh"
+meshShow.Color = Color3.fromRGB(150, 190, 214)
 meshShow.Size = Vector3.new(SHOWPIECE_SIZE, SHOWPIECE_SIZE, SHOWPIECE_SIZE)
 meshShow.CFrame = showpieceFrame(1)
 meshShow.Parent = workspace
 
 -- **Bay 2 - a still sheet in the 3D pass**, and bay 3 the animated one. Both
--- start on the built-in checker so the difference between them is visible
--- before anything is published: same mesh, same size, one texture each.
+-- start on a sheet that ships with the engine, so the difference between them is
+-- visible before anything is published: same mesh, same size, one texture each.
 local textureShow = Instance.new("MeshPart")
 textureShow.Name = "TextureShowpiece"
 textureShow.Anchored = true
@@ -197,7 +197,7 @@ textureShow.Size = Vector3.new(SHOWPIECE_SIZE, SHOWPIECE_SIZE, SHOWPIECE_SIZE)
 textureShow.CFrame = showpieceFrame(2)
 textureShow.Parent = workspace
 local textureMaterial = Instance.new("Material")
-textureMaterial.ColorMap = "engine.Checker"
+textureMaterial.ColorMap = "demoassets/ground/stones.colour.atex"
 textureMaterial.Parent = textureShow
 
 local gifShow = Instance.new("MeshPart")
@@ -208,7 +208,7 @@ gifShow.Size = Vector3.new(SHOWPIECE_SIZE, SHOWPIECE_SIZE, SHOWPIECE_SIZE)
 gifShow.CFrame = showpieceFrame(3)
 gifShow.Parent = workspace
 local gifMaterial = Instance.new("Material")
-gifMaterial.ColorMap = "engine.Checker"
+gifMaterial.ColorMap = "demoassets/particles/fox_backflip.atex"
 gifMaterial.Parent = gifShow
 
 -- **Bay 4 - the same bytes through the interface pass.** A flat pane carrying a
@@ -235,7 +235,7 @@ local imageLabel = Instance.new("ImageLabel")
 imageLabel.Name = "Showpiece"
 imageLabel.Size = UDim2.new(1, 0, 1, 0)
 imageLabel.BackgroundTransparency = 1
-imageLabel.Image = "engine.Checker"
+imageLabel.Image = "demoassets/ground/stones.colour.atex"
 imageLabel.Parent = imageSurface
 
 -- **Bay 5 - audio, which has nothing to draw.** The marker is the readout: it
@@ -372,10 +372,10 @@ RunService.Heartbeat:Connect(function()
 	if not reported and elapsed > 3 then
 		reported = true
 		if not (placedMesh or placedStill or placedFlipbook) then
-			print("assets: nothing published in this world - run with --cdn to fill the content bays")
+			print("assets: nothing published in this world - the bays show what ships with the engine")
 		end
 		if not placedFlipbook then
-			print("assets: no animated texture published - the gif bay is showing a still")
+			print("assets: no animated texture published - the gif bay keeps the fox")
 		end
 	end
 end)

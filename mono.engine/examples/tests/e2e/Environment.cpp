@@ -228,15 +228,15 @@ TEST_CASE(
 		CHECK(environment.CloudVolume.Seed == 73);
 		CHECK(lighting.Stars.Enabled);
 
-		// The cubemap waits in ReplicatedStorage with its six CDN face names.
+		// The cubemap waits in ReplicatedStorage with its six face names.
 		const engine::ecs::Entity storage = scene.Store.FindFirstRoot("ReplicatedStorage");
 		REQUIRE(storage != engine::ecs::NULL_ENTITY);
 		const engine::ecs::Entity cubemap = scene.Store.FindFirstChild(storage, "Cubemap Sky", true);
 		REQUIRE(cubemap != engine::ecs::NULL_ENTITY);
 		const auto *faces = scene.Store.Get<engine::scene::SkyboxTextures>(cubemap);
 		REQUIRE(faces != nullptr);
-		CHECK(faces->Front == engine::core::Name("allsky/cartoon-blue/front.atex"));
-		CHECK(faces->Down == engine::core::Name("allsky/cartoon-blue/down.atex"));
+		CHECK(faces->Front == engine::core::Name("demoassets/sky/front.atex"));
+		CHECK(faces->Down == engine::core::Name("demoassets/sky/down.atex"));
 
 		// The swap the header describes: the computed sky goes, the cubemap moves
 		// under Lighting and wins while atmosphere and clouds stay selected.
@@ -247,7 +247,7 @@ TEST_CASE(
 		const engine::scene::Environment swapped = engine::scene::EnvironmentOf(scene.Store);
 		CHECK(swapped.Skybox == engine::scene::SkyboxSource::Textures);
 		CHECK(swapped.Textures.Enabled);
-		CHECK(swapped.Textures.Up == engine::core::Name("allsky/cartoon-blue/up.atex"));
+		CHECK(swapped.Textures.Up == engine::core::Name("demoassets/sky/up.atex"));
 		CHECK(swapped.HasAtmosphereCompute);
 		CHECK(swapped.HasClouds);
 	}

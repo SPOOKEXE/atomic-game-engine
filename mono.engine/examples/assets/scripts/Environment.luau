@@ -29,12 +29,9 @@
 -- `Causeway Focus` and `Golden Haze` first, so blur and fog do not smooth the
 -- far strip in both builds.
 --
--- The cubemap sky: bake and publish the six Allsky faces under
--- `allsky/cartoon-blue/`, add that store under Edit > Preferences > Content,
--- then move `ReplicatedStorage.SkyPresets.Cubemap Sky` into Lighting and
--- delete `Golden Sky`. The first sky under Lighting wins, and faces that never
--- arrive fall back to the procedural sky colours, so nothing breaks without
--- the store.
+-- The cubemap sky: move `ReplicatedStorage.SkyPresets.Cubemap Sky` into
+-- Lighting and delete `Golden Sky`. The first sky under Lighting wins. Its six
+-- faces ship with the engine, from `DemoAssets/sky`.
 
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -125,19 +122,19 @@ clouds.Thickness = 0.18
 clouds.Steps = 28
 clouds.Seed = 73
 
--- The CDN cubemap, parked outside Lighting so the computed sky draws. The
+-- The cubemap, parked outside Lighting so the computed sky draws. The
 -- renderer demands only the six names of the selected sky.
 local presets = Instance.new("Folder")
 presets.Name = "SkyPresets"
 presets.Parent = ReplicatedStorage
 local cubemap = Instance.new("SkyboxTextures")
 cubemap.Name = "Cubemap Sky"
-cubemap.Front = "allsky/cartoon-blue/front.atex"
-cubemap.Back = "allsky/cartoon-blue/back.atex"
-cubemap.Left = "allsky/cartoon-blue/left.atex"
-cubemap.Right = "allsky/cartoon-blue/right.atex"
-cubemap.Up = "allsky/cartoon-blue/up.atex"
-cubemap.Down = "allsky/cartoon-blue/down.atex"
+cubemap.Front = "demoassets/sky/front.atex"
+cubemap.Back = "demoassets/sky/back.atex"
+cubemap.Left = "demoassets/sky/left.atex"
+cubemap.Right = "demoassets/sky/right.atex"
+cubemap.Up = "demoassets/sky/up.atex"
+cubemap.Down = "demoassets/sky/down.atex"
 cubemap.Parent = presets
 
 local function part(name: string, size: Vector3, at: CFrame, colour: Color3, parent: Instance): Part
