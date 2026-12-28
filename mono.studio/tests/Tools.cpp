@@ -35,7 +35,9 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Teams.hpp>
 #include <engine/scene/content/Shaders.hpp>
+#include <engine/scene/environment/LightingEffects.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/Clock.hpp>
@@ -1422,6 +1424,13 @@ namespace studio {
 
 		static uint64_t PresentationSession(const Editor &editor) {
 			return editor.Universe->LocalPresentationDirectory().Session;
+		}
+
+		// Frames the world's contents and returns where the main viewport then stands.
+		static engine::core::CFrame Framed(Editor &editor, engine::world::WorldId world) {
+			editor.Active = world;
+			REQUIRE(editor.FrameWorldContents(world));
+			return editor.CameraFrame;
 		}
 
 		static void PrepareOldViewportState(Editor &editor) {
@@ -10106,4 +10115,54 @@ TEST_CASE(
 	CHECK(studio::ToolsProbe::FreshInstanceCount(editor, stoppedStart) == startCount);
 	CHECK(studio::ToolsProbe::FreshInstanceCount(editor, stoppedOther) == otherCount);
 	editor.EndAllRuns();
+}
+
+TEST_CASE("a scene that its own fog hides opens where a player starts", "[studio][tools]") {
+	engine::scene::RegisterSceneClasses();
+	studio::Editor editor;
+	editor.Universe = std::make_unique<engine::world::Universe>();
+	const engine::world::WorldId world = studio::ToolsProbe::AddWorld(editor, Name("fogged"));
+	REQUIRE(world.IsValid());
+	Entity fog, pad;
+	editor.Universe->Enter(world, [&](Store &store) {
+		const Entity workspace = engine::scene::WorkspaceOf(store);
+		engine::scene::PartDesc ground;
+		ground.Size = {400.0f, 2.0f, 400.0f};
+		REQUIRE(store.SetParent(engine::scene::MakePart(store, ground), workspace));
+		pad = store.CreateInstance(engine::scene::SpawnLocationClass(), "Glade");
+		const engine::core::CFrame turned = engine::core::CFrame(engine::core::Vector3{30.0f, 1.0f, 46.0f}) *
+											engine::core::CFrame::Angles(0.0f, 1.5707964f, 0.0f);
+		store.Set(pad, engine::scene::Transform{turned});
+		REQUIRE(store.SetParent(pad, workspace));
+		fog = store.CreateInstance(engine::ecs::Classes::Find(Name("FogEffect")), "Mist");
+		store.Set(fog, engine::scene::FogEffect{{}, 40.0f, 340.0f});
+		REQUIRE(store.SetParent(
+			fog, engine::scene::ServiceOf(store, engine::ecs::Classes::Find(Name("Lighting")))
+		));
+	});
+
+	// From the pad, at the height of eyes, the way the pad faces.
+	const auto atPad = [](const engine::core::CFrame &eye) {
+		const engine::core::Vector3 ahead = eye.VectorToWorldSpace({0.0f, 0.0f, -1.0f});
+		CHECK((eye.Position - engine::core::Vector3{30.0f, eye.Position.Y, 46.0f}).Magnitude() < 0.01f);
+		CHECK(eye.Position.Y > 5.0f);
+		CHECK(eye.Position.Y < 8.0f);
+		CHECK((ahead - engine::core::Vector3{-1.0f, 0.0f, 0.0f}).Magnitude() < 0.001f);
+	};
+	atPad(studio::ToolsProbe::Framed(editor, world));
+
+	// Clear air shows the whole of it, from outside.
+	const auto set = [&](const engine::scene::FogEffect &value) {
+		editor.Universe->Enter(world, [&](Store &store) { store.Set(fog, value); });
+	};
+	set({{}, 40.0f, 100000.0f});
+	CHECK(studio::ToolsProbe::Framed(editor, world).Position.Magnitude() > 300.0f);
+	// Haze hides as well as a line does.
+	set({{}, 0.0f, 100000.0f, 200.0f});
+	atPad(studio::ToolsProbe::Framed(editor, world));
+	// A pad nobody may start on is no place to look from.
+	editor.Universe->Enter(world, [&](Store &store) {
+		store.GetMutable<engine::scene::SpawnLocation>(pad)->Enabled = false;
+	});
+	CHECK(studio::ToolsProbe::Framed(editor, world).Position.Magnitude() > 300.0f);
 }

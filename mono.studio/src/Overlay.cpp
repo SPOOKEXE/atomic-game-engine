@@ -409,15 +409,8 @@ namespace studio {
 		}
 		if (!usePresentedCamera && shown.IsValid() && Universe != nullptr && !IsReplicaWorld(shown) &&
 			(IsRunning(shown) || follow == NULL_ENTITY)) {
-			Universe->Enter(shown, [&](Store &store) {
-				const auto *active = store.Resource<engine::scene::ActiveCamera>();
-				const Entity camera =
-					active != nullptr && store.Alive(active->Entity) &&
-							store.ClassOf(active->Entity) == engine::scene::WorldCameraClass()
-						? active->Entity
-						: engine::scene::WorldCameraOf(store);
-				if (const auto *component = store.Get<engine::scene::Camera>(camera)) lens = *component;
-			});
+			lens.FarPlane = Prefs.ViewDistance;
+			Universe->Enter(shown, [&](Store &store) { TakeWorldLens(store, lens); });
 		}
 
 		// The panel's own flat view, which `PresentWorld` lays over the free camera.

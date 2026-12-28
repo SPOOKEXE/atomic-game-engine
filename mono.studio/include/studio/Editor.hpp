@@ -1503,7 +1503,12 @@ namespace studio {
 			WorldId world, const engine::core::Vector3 &centre, float radius, bool stopFollowing = false
 		);
 
-		// Frames everything drawable in `world`.
+		// The viewport that shows `world` through a camera the editor may move: the
+		// focused one first, then the main one. Nothing when none does.
+		std::optional<size_t> PanelToFrame(WorldId world, bool stopFollowing);
+
+		// Frames everything drawable in `world`, or stands where a player starts when
+		// the world's own fog would hide it from there, or when it draws no part.
 		//
 		// **Because a scene is not obliged to build at the origin, and one does
 		// not.** `Magic.luau` searches its height field for dry ground and puts
@@ -1730,6 +1735,15 @@ namespace studio {
 		ViewportDiagnostics &FocusedDiagnostics();
 		// Freezes the focused viewport's virtual camera at its presented pose.
 		void LockFocusedVirtualCamera();
+
+		// Gives a free view the lens of the world's own camera. A far plane nobody set
+		// there keeps the one `lens` came with, or reaches to the ground's horizon when
+		// that is farther: the class default of 500 m would cut both off.
+		//@{
+		static void TakeWorldLens(const engine::ecs::Store &store, engine::scene::Camera &lens);
+		static void
+		TakeWorldLens(const engine::ecs::Store &store, Entity camera, engine::scene::Camera &lens);
+		//@}
 
 		// The flat view of one panel, and turning it on and off. On keeps what the panel
 		// is aimed at in place and at its size, and so does off.

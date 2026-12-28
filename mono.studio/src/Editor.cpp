@@ -76,6 +76,7 @@
 #include <engine/scene/environment/WeatherClock.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/CellSimulation.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/Clock.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
 #include <engine/script/Instances.hpp>
@@ -2827,6 +2828,30 @@ namespace studio {
 		}
 	}
 
+	void Editor::TakeWorldLens(const Store &store, engine::scene::Camera &lens) {
+		const auto *active = store.Resource<engine::scene::ActiveCamera>();
+		TakeWorldLens(
+			store,
+			active != nullptr && store.Alive(active->Entity) &&
+					store.ClassOf(active->Entity) == engine::scene::WorldCameraClass()
+				? active->Entity
+				: engine::scene::WorldCameraOf(store),
+			lens
+		);
+	}
+
+	void Editor::TakeWorldLens(const Store &store, Entity camera, engine::scene::Camera &lens) {
+		const auto *component = store.Get<engine::scene::Camera>(camera);
+		float far = lens.FarPlane;
+		if (engine::scene::HasSmoothTerrain(store))
+			far = std::max(far, engine::scene::SmoothTerrainSettings(store).Horizon);
+		if (component != nullptr) {
+			lens = *component;
+			if (component->FarPlane != engine::scene::Camera{}.FarPlane) return;
+		}
+		lens.FarPlane = far;
+	}
+
 	void Editor::PresentViewport(size_t viewport, float frameSeconds) {
 		ENGINE_PROFILE_DYNAMIC(
 			"viewport", std::string_view(ViewportTitle(viewport)), engine::core::ProfileCategory::Render
@@ -2931,17 +2956,7 @@ namespace studio {
 			});
 		}
 		if (!IsReplicaWorld(shown) && (runtimeWorld || follow == NULL_ENTITY) && shown.IsValid()) {
-			Universe->Enter(shown, [&](Store &store) {
-				const auto *active = store.Resource<engine::scene::ActiveCamera>();
-				const Entity camera =
-					active != nullptr && store.Alive(active->Entity) &&
-							store.ClassOf(active->Entity) == engine::scene::WorldCameraClass()
-						? active->Entity
-						: engine::scene::WorldCameraOf(store);
-				if (const auto *component = store.Get<engine::scene::Camera>(camera)) {
-					lens = *component;
-				}
-			});
+			Universe->Enter(shown, [&](Store &store) { TakeWorldLens(store, lens); });
 		}
 
 		// A flat view is this panel's way of looking, laid over the free camera. The
@@ -3109,11 +3124,7 @@ namespace studio {
 									previousViewEye = *existing;
 								}
 								store.SetResource(
-									engine::scene::ViewEye{
-										viewer.Instance,
-										behaviourEye,
-										flatEye ? std::optional(lens) : std::nullopt
-									}
+									engine::scene::ViewEye{viewer.Instance, behaviourEye, lens}
 								);
 								clearViewEye = true;
 							});
@@ -3135,10 +3146,7 @@ namespace studio {
 								if (!runtimeWorld && follow != NULL_ENTITY && follow != viewer.Instance) {
 									return;
 								}
-								if (const auto *component =
-										store.Get<engine::scene::Camera>(viewer.Instance)) {
-									lens = *component;
-								}
+								TakeWorldLens(store, viewer.Instance, lens);
 							});
 							if (flatEye) flatness.Apply(lens, Prefs.ViewDistance);
 						}

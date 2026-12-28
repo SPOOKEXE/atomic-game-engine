@@ -10,6 +10,9 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Constraints.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/Teams.hpp>
+#include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/SourceCache.hpp>
@@ -23,6 +26,7 @@
 #include <filesystem>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <optional>
 #include <studio/Complete.hpp>
 #include <studio/Editor.hpp>
 #include <studio/Keybinds.hpp>
@@ -262,13 +266,48 @@ namespace studio {
 		}
 	}
 
-	bool Editor::FrameViewportOn(
-		WorldId world, const engine::core::Vector3 &centre, float radius, bool stopFollowing
-	) {
-		// A part may be authored flat on an axis - a pane is - and one flat on
-		// all three would put the camera inside it.
-		radius = std::max(radius, 0.5f);
+	namespace {
+		// How far from the middle of a sphere of `radius` a viewport stands to see all
+		// of it.
+		//
+		// **The same framing arithmetic `MeshPreview` uses**, and for the same
+		// reason: the distance at which a sphere of this radius subtends the
+		// whole of a vertical field of view is `radius / tan(fov / 2)`, and the
+		// padding is what stops it touching the edges.
+		//
+		// A quarter rather than the four fifths a first attempt used. The radius
+		// is already the *sphere* around the box, so rotation is covered before
+		// the padding is applied at all - and doubling on top of that puts a
+		// wide flat thing, which a terrain arena is, in the middle of a mostly
+		// empty frame.
+		constexpr float FRAMING_PADDING = 1.25f;
 
+		float FramingDistance(float radius) {
+			return radius / std::tan(engine::scene::Camera{}.FieldOfViewRadians * 0.5f) * FRAMING_PADDING;
+		}
+
+		// Whether the world's own fog hides more than a third of what is `away` metres off.
+		bool FogHides(const Store &store, float away) {
+			const engine::scene::WorldLighting lighting = engine::scene::LightingOf(store);
+			const float past = away - lighting.FogStart;
+			constexpr float SHARE = 1.0f / 3.0f;
+			if (lighting.HazeDistance > 0.0f) return 1.0f - std::exp(-past / lighting.HazeDistance) > SHARE;
+			return past > (lighting.FogEnd - lighting.FogStart) * SHARE;
+		}
+
+		// Whether the author put a pad down for players to start on.
+		bool HasSpawn(Store &store) {
+			bool found = false;
+			store.Each<const engine::scene::SpawnLocation, const engine::scene::Transform>(
+				[&](Entity, const engine::scene::SpawnLocation &pad, const engine::scene::Transform &) {
+					found = found || pad.Enabled;
+				}
+			);
+			return found;
+		}
+	}
+
+	std::optional<size_t> Editor::PanelToFrame(WorldId world, bool stopFollowing) {
 		// Replica viewports use their runtime camera, not the editor camera.
 		const auto matches = [&](size_t index) {
 			const bool open = index == 0 ? ShowViewport : index <= Extras.size() && Extras[index - 1].Open;
@@ -294,11 +333,20 @@ namespace studio {
 				}
 			}
 		}
-		if (panel > Extras.size()) {
-			return false;
-		}
+		if (panel > Extras.size()) return std::nullopt;
+		return panel;
+	}
 
-		ViewportState *view = ExtraAt(panel);
+	bool Editor::FrameViewportOn(
+		WorldId world, const engine::core::Vector3 &centre, float radius, bool stopFollowing
+	) {
+		// A part may be authored flat on an axis - a pane is - and one flat on
+		// all three would put the camera inside it.
+		radius = std::max(radius, 0.5f);
+
+		const std::optional<size_t> panel = PanelToFrame(world, stopFollowing);
+		if (!panel) return false;
+		ViewportState *view = ExtraAt(*panel);
 		if (stopFollowing) {
 			(view != nullptr ? view->Follow : FollowCamera) = NULL_ENTITY;
 		}
@@ -306,31 +354,17 @@ namespace studio {
 		const float yaw = view != nullptr ? view->Yaw : CameraYaw;
 		const float pitch = view != nullptr ? view->Pitch : CameraPitch;
 
-		// **The same framing arithmetic `MeshPreview` uses**, and for the same
-		// reason: the distance at which a sphere of this radius subtends the
-		// whole of a vertical field of view is `radius / tan(fov / 2)`, and the
-		// padding is what stops it touching the edges.
-		//
-		// A quarter rather than the four fifths a first attempt used. The radius
-		// is already the *sphere* around the box, so rotation is covered before
-		// the padding is applied at all - and doubling on top of that puts a
-		// wide flat thing, which a terrain arena is, in the middle of a mostly
-		// empty frame.
-		constexpr float PADDING = 1.25f;
-		const float halfFov = engine::scene::Camera{}.FieldOfViewRadians * 0.5f;
-		const float distance = (radius / std::tan(halfFov)) * PADDING;
-
 		const engine::core::Vector3 forward =
 			engine::core::CFrame::Angles(pitch, yaw, 0.0f)
 				.VectorToWorldSpace(engine::core::Vector3{0.0f, 0.0f, -1.0f});
 
-		if (ViewportFlatness &flatness = FlatnessOf(panel); flatness.Flat) {
+		if (ViewportFlatness &flatness = FlatnessOf(*panel); flatness.Flat) {
 			// The pose is the middle of a flat picture, so the size does the framing.
-			flatness.Height = 2.0f * radius * PADDING;
+			flatness.Height = 2.0f * radius * FRAMING_PADDING;
 			frame = engine::core::CFrame(centre, frame.Rotation());
 			return true;
 		}
-		frame = engine::core::CFrame(centre - forward * distance, frame.Rotation());
+		frame = engine::core::CFrame(centre - forward * FramingDistance(radius), frame.Rotation());
 		return true;
 	}
 
@@ -342,6 +376,7 @@ namespace studio {
 		engine::core::Vector3 lowest{};
 		engine::core::Vector3 highest{};
 		bool found = false;
+		std::optional<engine::core::CFrame> start;
 
 		Universe->Enter(world, [&](Store &store) {
 			// **Drawable rows only.** A world's services, its scripts and its
@@ -355,7 +390,7 @@ namespace studio {
 												 const engine::scene::Transform &placement,
 												 const engine::scene::Bounds &bounds,
 												 const engine::scene::Visual &visual) {
-				if (!visual.Visible) {
+				if (!visual.Visible || visual.Transparency >= 1.0f) {
 					return;
 				}
 
@@ -380,8 +415,28 @@ namespace studio {
 					std::max(highest.Z, at.Z + half.Z),
 				};
 			});
+			// A forest in mist seen whole is seen from past the mist: one flat colour.
+			const float radius = ((highest - lowest) * 0.5f).Magnitude();
+			if ((!found || FogHides(store, FramingDistance(radius))) && HasSpawn(store))
+				start = engine::scene::FindSpawn(store);
 		});
 
+		if (start) {
+			const std::optional<size_t> panel = PanelToFrame(world, false);
+			if (!panel) return false;
+			// The eyes of somebody standing there, who looks level.
+			constexpr float EYES = 5.0f;
+			const engine::core::Vector3 ahead =
+				start->VectorToWorldSpace(engine::core::Vector3{0.0f, 0.0f, -1.0f});
+			const float yaw = std::atan2(-ahead.X, -ahead.Z);
+			ViewportState *view = ExtraAt(*panel);
+			(view != nullptr ? view->Yaw : CameraYaw) = yaw;
+			(view != nullptr ? view->Pitch : CameraPitch) = 0.0f;
+			(view != nullptr ? view->Frame : CameraFrame) =
+				engine::core::CFrame(start->Position + engine::core::Vector3{0.0f, EYES, 0.0f}) *
+				engine::core::CFrame::Angles(0.0f, yaw, 0.0f);
+			return true;
+		}
 		if (!found) {
 			return false;
 		}

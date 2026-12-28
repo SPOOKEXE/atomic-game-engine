@@ -57,6 +57,7 @@
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/terrain/SmoothTerrain.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ProceduralJobs.hpp>
 #include <engine/script/ProceduralScene.hpp>
@@ -2918,7 +2919,20 @@ TEST_CASE(
 			lens->FieldOfViewRadians = 0.91f;
 		});
 		editor.Active = other;
-		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).Lens.FieldOfViewRadians == 0.91f);
+		const auto unset = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(unset.Lens.FieldOfViewRadians == 0.91f);
+		// Nobody set how far this one sees, so the editor's own view distance holds,
+		// and ground that is drawn farther than that is not cut off.
+		CHECK(unset.Lens.FarPlane == studio::Preferences::DEFAULT_VIEW_DISTANCE);
+		editor.Universe->Enter(other, [&](ecs::Store &store) {
+			const ecs::Entity terrain = scene::TerrainInstanceOf(store);
+			REQUIRE(terrain != ecs::NULL_ENTITY);
+			scene::SmoothTerrain ground;
+			ground.Smooth = true;
+			ground.Horizon = 160'000.0f;
+			store.Set(terrain, ground);
+		});
+		CHECK(studio::ViewportCameraProbe::Projection(editor, 0).Lens.FarPlane == 160'000.0f);
 	}
 
 	SECTION("an unpresented viewport projects from its followed camera") {
