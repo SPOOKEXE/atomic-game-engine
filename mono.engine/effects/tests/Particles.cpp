@@ -1521,7 +1521,7 @@ namespace {
 		Store store("effects_test");
 		const Entity emitter = MakeEmitter(store);
 		if (textureFrames > 0) {
-			const engine::core::Name texture("demoassets/particles/fox_backflip.atex");
+			const engine::core::Name texture("demoassets/Particles/image/fox_backflip.atex");
 			REQUIRE(
 				engine::scene::RecordTexture(
 					store,

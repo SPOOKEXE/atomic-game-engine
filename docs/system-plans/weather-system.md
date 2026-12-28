@@ -67,7 +67,7 @@ The shared module also emits authoritative lightning and hail events
 
 ## Composition into target systems
 
-`mono.engine/examples/assets/scripts/Weather.luau` builds the reference set:
+`builtin_demos/Weather/Weather.luau` builds the reference set:
 
 - `WeatherCompute` "Weather Clouds", `Domain = Horizon`, 16 km.
 - `CloudCompute` "Weather Cloud Layer" with `Source = weather` and shadows of
@@ -84,7 +84,7 @@ The shared module also emits authoritative lightning and hail events
 The same pieces without a weather source make a hand-authored cloud bank, a
 smoke column or a snowfall.
 
-The tornado (`mono.engine/examples/assets/worlds/TornadoSim.aworld`, described in
+The tornado (`builtin_demos/TornadoSim/TornadoSim.aworld`, described in
 `mono.engine/examples/docs/TornadoSim.md`) names one `WeatherVortex` as the
 source of everything drawn. Its scripts keep drag, joint wear, tree bend, the
 panel, sound and lightning, and read the wind with `SampleVortex`.

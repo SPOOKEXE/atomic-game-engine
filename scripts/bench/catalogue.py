@@ -16,7 +16,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRIES = Path(__file__).with_name("entries.toml")
-EXAMPLES = Path("mono.engine/examples/assets")
+EXAMPLES = Path("builtin_demos")
 
 ID = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*")
 KINDS = ("demo", "server", "link", "suite")
@@ -37,7 +37,7 @@ class Entry:
 
 	id: str
 	kind: str
-	# Below the example assets for a scene, the benchmark binary for a suite.
+	# Below the demos' folder for a scene, the benchmark binary for a suite.
 	scene: str = ""
 	# The source file of a suite.
 	source: str = ""
@@ -69,13 +69,14 @@ def slug(name: str) -> str:
 def find_demos(root: Path) -> list[Entry]:
 	assets = root / EXAMPLES
 	found = []
-	for path in sorted([*(assets / "scripts").glob("*.luau"), *(assets / "worlds").glob("*.a*")]):
-		if path.stem in PARTS:
+	for path in sorted([*assets.glob("*/*.luau"), *assets.glob("*/*.a*")]):
+		# `Cloth.client.luau` is the camera of `Cloth.luau`.
+		if path.stem in PARTS or path.name.endswith(".client.luau"):
 			continue
 		entry = Entry(f"demo.{slug(path.stem)}", "demo", scene=str(path.relative_to(assets)))
 		# A demo made for a frame of its own says so in the command its header gives.
 		if path.suffix == ".luau" and (frame := PIPELINE.search(path.read_text(encoding="utf-8"))):
-			entry.pipeline = f"pipelines/{frame[1]}"
+			entry.pipeline = f"{path.parent.name}/{frame[1]}"
 		found.append(entry)
 	return found
 
@@ -217,19 +218,9 @@ def choose(known: dict[str, Entry], skipped: dict[str, str], wanted: list[str]) 
 
 
 def scene_files(entry: Entry, assets: Path) -> list[Path]:
-	"""The files that decide what an entry shows: its scene, its camera, its pipeline and the libraries they name."""
-	scene = assets / entry.scene
-	cameras = sorted((assets / "scripts/client/DemoCameras").glob(f"{scene.name.split('.')[0]}.client.*"))
-	files = [scene, *cameras, *([assets / entry.pipeline] if entry.pipeline else [])]
-	libraries = {path.name.split(".")[0]: path for path in sorted((assets / "scripts/libraries").glob("*"))}
-	# The list grows while it is read, since a library names others.
-	for path in files:
-		if path.suffix not in (".luau", ".js"):
-			continue
-		for name in libraries.keys() & set(re.findall(r"\w+", path.read_text(encoding="utf-8", errors="replace"))):
-			library = libraries.pop(name)
-			files += [library] if library.is_file() else sorted(one for one in library.rglob("*") if one.is_file())
-	return sorted(files)
+	"""The files that decide what a staged entry shows: all in its demo's folder, and its pipeline."""
+	files = {path for path in (assets / entry.scene).parent.rglob("*") if path.is_file()}
+	return sorted(files | ({assets / entry.pipeline} if entry.pipeline else set()))
 
 
 def scene_hash(entry: Entry, assets: Path) -> str:

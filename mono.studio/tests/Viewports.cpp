@@ -990,7 +990,7 @@ namespace studio {
 			return facts;
 		}
 
-		static constexpr std::string_view SHIPPED_FLIPBOOK = "demoassets/particles/fox_backflip.atex";
+		static constexpr std::string_view SHIPPED_FLIPBOOK = "demoassets/Particles/image/fox_backflip.atex";
 		// The frames that sheet's `.flipbook` file states.
 		static constexpr uint32_t SHIPPED_FLIPBOOK_FRAMES = 48;
 
@@ -4066,7 +4066,7 @@ TEST_CASE(
 		REQUIRE(companion != ecs::NULL_ENTITY);
 		CHECK(store.ClassOf(companion) == script::LocalScriptClass());
 		CHECK_FALSE(ecs::Store::IsPredicted(companion));
-		const core::Name source("examples/scripts/client/DemoCameras/Materials.client.luau");
+		const core::Name source("examples/Materials/Materials.client.luau");
 		CHECK(script::ActiveSourceOf(store, companion) == source);
 		const auto *cache = store.Resource<script::SourceCache>();
 		REQUIRE(cache != nullptr);
@@ -4488,7 +4488,7 @@ TEST_CASE(
 			CHECK(script::ActiveLanguageOf(store, instance) == language);
 			CHECK(
 				script::ActiveSourceOf(store, instance) ==
-				core::Name(std::string("examples/scripts/") + std::string(file))
+				core::Name(std::string("examples/ForestVillage/") + std::string(file))
 			);
 		});
 		for (size_t run = 0; run < 2; ++run) {

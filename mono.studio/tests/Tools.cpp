@@ -7753,9 +7753,10 @@ TEST_CASE("the demos menu lists the games last", "[studio][tools][demos_menu]") 
 		}
 	} restoreAssets;
 	engine::core::Paths::SetAssetsOverride(config.Root);
-	const auto stage = [&](const char *kind, const char *name) {
-		std::filesystem::create_directories(config.Root / "examples" / kind);
-		std::ofstream(config.Root / "examples" / kind / name) << "\n";
+	const auto stage = [&](const std::filesystem::path &name) {
+		const std::filesystem::path demo = config.Root / "examples" / name.stem();
+		std::filesystem::create_directories(demo);
+		std::ofstream(demo / name) << "\n";
 	};
 	studio::Editor editor;
 	studio::ToolsProbe::PrepareRecentMenu(editor, config.Root / "missing.age");
@@ -7776,13 +7777,13 @@ TEST_CASE("the demos menu lists the games last", "[studio][tools][demos_menu]") 
 		return text;
 	};
 
-	stage("scripts", "Rings.luau");
+	stage("Rings.luau");
 	CHECK(rows() == "--- Script demos\nRings.luau");
 
-	stage("worlds", "Arena.aworld");
-	stage("scripts", "Island.luau");
-	stage("scripts", "Rally.luau");
-	stage("scripts", "Zeta.luau");
+	stage("Arena.aworld");
+	stage("Island.luau");
+	stage("Rally.luau");
+	stage("Zeta.luau");
 	CHECK(
 		rows() == "--- Authored worlds\nArena.aworld\n--- Script demos\nRings.luau\nZeta.luau\n"
 				  "--- Games\nIsland.luau\nRally.luau"

@@ -961,7 +961,7 @@ def run() -> int:
         / arguments.preset
         / "assets"
         / "examples"
-        / "scripts"
+        / "UiLab"
         / "UiLab.luau"
     ).resolve()
     output = (

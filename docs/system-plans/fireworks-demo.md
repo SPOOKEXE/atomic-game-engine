@@ -1,7 +1,7 @@
 # Fireworks demo: port plan and particle system assessment
 
 Port of FireHazardLabV2 (Godot 4) into a built-in demo: `Fireworks.luau` plus
-its client companion, sounds in `DemoAssets/fireworks/`, and an e2e suite.
+its client companion, sounds in `builtin_demos/Fireworks/assets/`, and an e2e suite.
 This document records what the source does, what maps cleanly onto the engine
 today, what does not, and the order to fix the gaps in. Skim the mapping
 table and section 3 if you only need the decision.
@@ -48,7 +48,7 @@ where a GPU particle went (section 3, gap 1):
 - **Sprites are `EditableImage`s made in Luau** (the `Effects.luau` puff
   pattern): a radial core for sparks and a noise-lumped puff for smoke.
   Section 4 covers moving these to baked Image Composer assets.
-- **Sound** is three WAVs baked from `DemoAssets/fireworks/`, played from
+- **Sound** is three WAVs baked from `builtin_demos/Fireworks/assets/`, played from
   pooled host parts at the burst and split positions, with the source's
   tail delay and split-pop throttle (at most two voices, 85 ms apart).
 - **The show is server script plus client companion**: the main script owns
@@ -123,9 +123,9 @@ The Image Composer composes still pictures. Nothing in a firework burst is
 a still picture except the sprites, so its role is bounded and clear:
 
 - **Good fit, do first:** bake the smoke puff and spark core as
-  `.imagegraph` assets in `DemoAssets/fireworks/` (noise lumps masked by a
+  `.imagegraph` assets in `builtin_demos/Fireworks/assets/` (noise lumps masked by a
   radial falloff for smoke; a radial ramp with a hot centre for the core),
-  the same way `DemoAssets/ground/` bakes its materials. Build-time baking
+  the same way `builtin_demos/shared/assets/image/ground/` bakes its materials. Build-time baking
   removes the runtime `EditableImage` fills from the demo, the sprites
   become art-directable in Studio, and `ParticleEmitter.Texture` already
   consumes baked outputs. A night-sky panorama graph (stars, moon, ridge
@@ -144,7 +144,7 @@ in this demo needs that.
 
 1. Port as built here: analytic script, emitters for trails, baked WAVs,
    e2e suite stepping the show and checking the burst attributes.
-2. Bake smoke, core and sky sprites as `DemoAssets/fireworks/*.imagegraph`
+2. Bake smoke, core and sky sprites as `builtin_demos/Fireworks/assets/*.imagegraph`
    and point the emitters and sky at them. Delete the runtime fills.
 3. Gap 1 (trail laying on a source emitter's particles) with the
    `Fireworks` demo as its visual test: stars move to one GPU emitter,

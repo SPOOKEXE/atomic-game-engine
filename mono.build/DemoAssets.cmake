@@ -1,18 +1,18 @@
-# Bakes `DemoAssets/` into the assets tree every program resolves
-# `demoassets/<pack>/<file>` names from.
+# Bakes the `assets/` folder of every built-in demo into the assets tree every
+# program resolves `demoassets/<demo>/<file>` names from.
 #
 #   include("${CMAKE_SOURCE_DIR}/mono.build/DemoAssets.cmake")
 #   mono_stage_demo_assets(stamp SOURCE <dir> STAGE <dir> WORK <dir> CACHE <dir>)
 #
-# One bake for all packs. The cook cache decides what is cooked again, so a
+# One bake for all demos. The cook cache decides what is cooked again, so a
 # rebuilt `assetc` or one changed file costs reading and hashing the rest.
 #
 # As a script it brings the mirror up to date, which is the first build step:
 #
 #   cmake -DSOURCE=<dir> -DFILES=<list file> -DMIRROR=<dir> -P DemoAssets.cmake
 
-# What a pack may hold. A named list, so notes, caches and drafts beside the
-# assets neither ship nor configure the build again when they change.
+# What may ship. A named list, so notes and caches beside the assets neither ship
+# nor configure the build again when they change.
 set(MONO_DEMO_ASSET_EXTENSIONS
 	glb gltf bin fbx obj mtl
 	png jpg jpeg bmp gif svg psd
@@ -20,15 +20,15 @@ set(MONO_DEMO_ASSET_EXTENSIONS
 	wav ogg flac mp3
 	mpg mpeg)
 
-# The files of every pack, relative to `root`. `source/` and `tools/` hold what
-# makes the assets, for one pack or for all of them.
+# The assets of every demo, relative to `root`. What makes them lies outside of
+# the `assets/` folders.
 function(_mono_demo_asset_files out root)
 	set(patterns)
 	foreach(extension IN LISTS MONO_DEMO_ASSET_EXTENSIONS)
-		list(APPEND patterns "${root}/*.${extension}")
+		list(APPEND patterns "${root}/*/assets/*.${extension}")
 	endforeach()
 	file(GLOB_RECURSE files CONFIGURE_DEPENDS RELATIVE "${root}" ${patterns})
-	list(FILTER files EXCLUDE REGEX "^([^/]+/)?(source|tools)/")
+	list(FILTER files INCLUDE REGEX "^[^/]+/assets/")
 	list(FILTER files EXCLUDE REGEX "(^|/)\\.")
 	list(SORT files)
 	set(${out} "${files}" PARENT_SCOPE)
@@ -42,13 +42,14 @@ function(mono_stage_demo_assets out)
 	list(TRANSFORM inputs PREPEND "${arg_SOURCE}/")
 
 	# Asked once and without a watch: it is advice, not an input.
-	file(GLOB_RECURSE strays RELATIVE "${arg_SOURCE}" "${arg_SOURCE}/*")
-	list(FILTER strays EXCLUDE REGEX "^([^/]+/)?(source|tools)/|(^|/)\\.|\\.(md|py|blend[0-9]*)$")
+	file(GLOB_RECURSE strays RELATIVE "${arg_SOURCE}" "${arg_SOURCE}/*/assets/*")
+	list(FILTER strays INCLUDE REGEX "^[^/]+/assets/")
+	list(FILTER strays EXCLUDE REGEX "(^|/)\\.|\\.md$")
 	if(files)
 		list(REMOVE_ITEM strays ${files})
 	endif()
 	foreach(stray IN LISTS strays)
-		message(WARNING "DemoAssets/${stray} is of no kind a pack ships, so it is left out. "
+		message(WARNING "${stray} is of no kind a demo ships, so it is left out. "
 			"docs/engine/DEMO_ASSETS.md lists the kinds.")
 	endforeach()
 
@@ -75,7 +76,7 @@ function(mono_stage_demo_assets out)
 			--quiet
 		COMMAND ${CMAKE_COMMAND} -E touch "${stamp}"
 		DEPENDS assetc ${inputs} "${list_file}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
-		COMMENT "Baking DemoAssets"
+		COMMENT "Baking the assets of the built-in demos"
 		VERBATIM)
 	set(${out} "${stamp}" PARENT_SCOPE)
 endfunction()
@@ -84,15 +85,16 @@ if(NOT CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
 	return()
 endif()
 
-# The mirror puts the packs under `demoassets/`, because a baked mesh or
-# material names its pictures by their path from the input folder.
+# The mirror puts `<demo>/assets/<file>` at `demoassets/<demo>/<file>`, because a
+# baked mesh or material names its pictures by their path from the input folder.
 file(STRINGS "${FILES}" files ENCODING UTF-8)
 set(wanted)
-foreach(name IN LISTS files)
-	list(APPEND wanted "demoassets/${name}")
-	get_filename_component(directory "${MIRROR}/demoassets/${name}" DIRECTORY)
+foreach(source IN LISTS files)
+	string(REGEX REPLACE "^([^/]+)/assets/" "demoassets/\\1/" name "${source}")
+	list(APPEND wanted "${name}")
+	get_filename_component(directory "${MIRROR}/${name}" DIRECTORY)
 	file(MAKE_DIRECTORY "${directory}")
-	file(COPY_FILE "${SOURCE}/${name}" "${MIRROR}/demoassets/${name}" ONLY_IF_DIFFERENT)
+	file(COPY_FILE "${SOURCE}/${source}" "${MIRROR}/${name}" ONLY_IF_DIFFERENT)
 endforeach()
 file(MAKE_DIRECTORY "${MIRROR}")
 file(GLOB_RECURSE held RELATIVE "${MIRROR}" "${MIRROR}/*")

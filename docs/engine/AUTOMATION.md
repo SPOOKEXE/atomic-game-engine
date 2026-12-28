@@ -4,7 +4,7 @@ How a client script plays the game the way a person does: it looks at the
 screen, moves the mouse and presses keys. Use it for an AI that plays, for a
 tutorial that shows the way, and for a test that plays through a level.
 
-`mono.engine/examples/assets/scripts/Autoplay.luau` is the working example. A
+`builtin_demos/Autoplay/Autoplay.luau` is the working example. A
 script presses Start, walks a small course, jumps the hurdles, collects four
 coins and claims the prize, and calls nothing of the game while it does.
 

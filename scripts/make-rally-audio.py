@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["numpy>=2.0"]
 # ///
-"""Makes the sounds of the Rally demo out of numbers: `DemoAssets/rally/*.wav`.
+"""Makes the sounds of the Rally demo out of numbers: `builtin_demos/Rally/assets/audio/*.wav`.
 
     scripts/make-rally-audio.py            writes them all and prints what each one measures
     scripts/make-rally-audio.py --out DIR  writes them somewhere else
@@ -597,7 +597,7 @@ def sounds():
 
 
 def main():
-    audio = pathlib.Path(__file__).resolve().parent.parent / "DemoAssets/rally"
+    audio = pathlib.Path(__file__).resolve().parent.parent / "builtin_demos/Rally/assets/audio"
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", type=pathlib.Path, default=audio)
     out = parser.parse_args().out

@@ -1302,11 +1302,7 @@ namespace client {
 
 			// The scripted path is the only demo-world implementation.
 			const engine::examples::DemosLoader demos;
-			std::filesystem::path defaultDemo =
-				demos.Resolve(engine::examples::DemoKind::Script, "Rings.luau");
-			if (defaultDemo.empty()) {
-				defaultDemo = demos.Directory(engine::examples::DemoKind::Script) / "Rings.luau";
-			}
+			const std::filesystem::path defaultDemo = demos.Folder("Rings") / "Rings.luau";
 			const std::string scenePath =
 				Settings.ScriptPath.empty() ? defaultDemo.string() : Settings.ScriptPath;
 

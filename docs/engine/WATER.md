@@ -3,7 +3,7 @@
 Seas, lakes, rivers and floods that parts float on. What is drawn and what a boat feels come from one definition, so
 they agree. The server owns the water: it moves levels, pushes parts and runs floods, and clients draw the result.
 
-`mono.engine/examples/assets/scripts/Water.luau` shows all of it in one valley.
+`builtin_demos/Water/Water.luau` shows all of it in one valley.
 
 ## Make some
 

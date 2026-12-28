@@ -50,7 +50,7 @@ namespace {
 
 TEST_CASE("a recorded texture reads back", "[scene][texturecatalogue]") {
 	Store store = Fresh("texturecatalogue");
-	const Name texture("demoassets/particles/fox_backflip.atex");
+	const Name texture("demoassets/Particles/image/fox_backflip.atex");
 
 	REQUIRE(RecordTexture(store, texture, Fox()));
 
@@ -163,7 +163,7 @@ TEST_CASE("the reader never creates the resource", "[scene][texturecatalogue]") 
 	Store store = Fresh("texturecatalogue.readonly");
 
 	CHECK(store.Resource<TextureCatalogue>() == nullptr);
-	CHECK_FALSE(FlipbookOf(store, Name("demoassets/particles/fox_backflip.atex")).IsFlipbook());
+	CHECK_FALSE(FlipbookOf(store, Name("demoassets/Particles/image/fox_backflip.atex")).IsFlipbook());
 	CHECK(store.Resource<TextureCatalogue>() == nullptr);
 
 	// The mutable accessor is the one that creates it.
@@ -177,7 +177,7 @@ TEST_CASE("re-recording a texture replaces what was there", "[scene][texturecata
 	// catalogue that refused the second one would keep answering with the sheet
 	// that is no longer drawn.
 	Store store = Fresh("texturecatalogue.replace");
-	const Name texture("demoassets/particles/fox_backflip.atex");
+	const Name texture("demoassets/Particles/image/fox_backflip.atex");
 
 	REQUIRE(RecordTexture(store, texture, Fox()));
 	REQUIRE(RecordTexture(
@@ -207,7 +207,7 @@ TEST_CASE("the catalogue is derived and does not persist", "[scene][texturecatal
 	// with nothing on disk. A world reloaded with no content attached honestly
 	// knows nothing, which is the answer it also gives before content arrives.
 	Store store = Fresh("texturecatalogue.derived");
-	REQUIRE(RecordTexture(store, Name("demoassets/particles/fox_backflip.atex"), Fox()));
+	REQUIRE(RecordTexture(store, Name("demoassets/Particles/image/fox_backflip.atex"), Fox()));
 
 	TextureCatalogue copy = TexturesOf(store);
 	REQUIRE(copy.Flipbooks.size() == 1);
@@ -215,5 +215,5 @@ TEST_CASE("the catalogue is derived and does not persist", "[scene][texturecatal
 	// What the registered reader does to a fresh instance.
 	copy.Flipbooks.clear();
 	copy.Revision = 0;
-	CHECK(copy.Find(Name("demoassets/particles/fox_backflip.atex")).Side == 0);
+	CHECK(copy.Find(Name("demoassets/Particles/image/fox_backflip.atex")).Side == 0);
 }

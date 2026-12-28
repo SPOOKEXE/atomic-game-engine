@@ -79,13 +79,14 @@ class Tree(unittest.TestCase):
 		self.addCleanup(holder.cleanup)
 		self.root = Path(holder.name)
 		self.assets = self.root / catalogue.EXAMPLES
-		for folder in ("scripts/client/DemoCameras", "scripts/libraries/Kit", "worlds", "pipelines"):
-			(self.assets / folder).mkdir(parents=True)
 		self.entries = self.root / "entries.toml"
 		self.entries.write_text("", encoding="utf-8")
 
 	def demo(self, name: str, text: str = "") -> None:
-		(self.assets / "scripts" / name).write_text(text, encoding="utf-8")
+		"""Writes `Cloth/Cloth.luau` for "Cloth.luau", or a path with a folder as it is."""
+		path = self.assets / (name if "/" in name else f"{Path(name).stem}/{name}")
+		path.parent.mkdir(parents=True, exist_ok=True)
+		path.write_text(text, encoding="utf-8")
 
 	def load(self, text: str = ""):
 		self.entries.write_text(text, encoding="utf-8")
@@ -97,14 +98,15 @@ class Catalogue(Tree):
 		self.demo("My Demo.luau")
 		self.demo("ArenaPad.luau")
 		self.demo("Room.luau", "-- Run it:\n--     client --script Room.luau --render-pipeline Room.pipeline\n")
-		(self.assets / "pipelines/Room.pipeline").write_text("", encoding="utf-8")
-		(self.assets / "worlds/Storm.aworld").write_text("", encoding="utf-8")
+		self.demo("Room.pipeline")
+		self.demo("Room/Room.client.luau")
+		self.demo("Storm.aworld")
 		suite = self.root / "mono.engine/ecs/benchmarks/Store.cpp"
 		suite.parent.mkdir(parents=True)
 		suite.write_text('TEST_SUITE_ID("engine.ecs.bench.store")\n', encoding="utf-8")
 		known, _ = self.load()
 		self.assertEqual(set(known), {"demo.my-demo", "demo.room", "demo.storm", "suite.engine.ecs.bench.store"})
-		self.assertEqual(known["demo.room"].pipeline, "pipelines/Room.pipeline")
+		self.assertEqual(known["demo.room"].pipeline, "Room/Room.pipeline")
 		self.assertEqual(known["suite.engine.ecs.bench.store"].scene, "bench_ecs:engine.ecs.bench.store")
 
 	def test_a_variant_takes_from_its_base(self) -> None:
@@ -121,10 +123,10 @@ class Catalogue(Tree):
 			flags = { "deform.solver" = "old" }
 			[[entry]]
 			id = "link.cloth"
-			scene = "scripts/Cloth.luau"
+			scene = "Cloth/Cloth.luau"
 		""")
 		other = known["demo.cloth.old-solver"]
-		self.assertEqual((other.scene, other.args, other.tags), ("scripts/Cloth.luau", ["--one"], []))
+		self.assertEqual((other.scene, other.args, other.tags), ("Cloth/Cloth.luau", ["--one"], []))
 		self.assertEqual(other.settings(), "--one --flag deform.solver=old")
 		chosen = lambda *words: [entry.id for entry in catalogue.choose(known, skipped, list(words))]
 		self.assertEqual(chosen("@core"), ["demo.cloth"])
@@ -136,9 +138,9 @@ class Catalogue(Tree):
 	def test_a_broken_file_says_all_that_is_wrong(self) -> None:
 		self.demo("Cloth.luau")
 		self.demo("cloth.luau")
-		with self.assertRaisesRegex(catalogue.Broken, "both scripts/Cloth.luau and scripts/cloth.luau have this id"):
+		with self.assertRaisesRegex(catalogue.Broken, "both Cloth/Cloth.luau and cloth/cloth.luau have this id"):
 			self.load()
-		(self.assets / "scripts/cloth.luau").unlink()
+		(self.assets / "cloth/cloth.luau").unlink()
 		for text, said in (
 			('[[entry]]\nid = "Demo.X"', "is no id"),
 			('[[entry]]\nid = "demo.cloth"\nminutes = 5', "unknown key 'minutes'"),
@@ -159,13 +161,12 @@ class Catalogue(Tree):
 
 	def test_the_scene_is_all_it_is_made_of(self) -> None:
 		self.demo("Cloth.luau", 'local Kit = require(libraries.Kit.Parts)\n')
-		part = self.assets / "scripts/libraries/Kit/Parts.luau"
-		part.write_text("return 1", encoding="utf-8")
+		self.demo("Cloth/libraries/Kit/Parts.luau", "return 1")
 		entry = self.load()[0]["demo.cloth"]
 		seen = {catalogue.scene_hash(entry, self.assets)}
-		part.write_text("return 2", encoding="utf-8")
+		self.demo("Cloth/libraries/Kit/Parts.luau", "return 2")
 		seen.add(catalogue.scene_hash(entry, self.assets))
-		(self.assets / "scripts/client/DemoCameras/Cloth.client.luau").write_text("", encoding="utf-8")
+		self.demo("Cloth/Cloth.client.luau")
 		seen.add(catalogue.scene_hash(entry, self.assets))
 		self.demo("Other.luau")
 		seen.add(catalogue.scene_hash(entry, self.assets))
@@ -257,7 +258,7 @@ class Reading(unittest.TestCase):
 			("suite.a", "bench_a:a"), ("suite.a.big", "bench_a:a"), ("suite.b", "bench_b:b"), ("suite.gone", "bench_c:gone"),
 			("suite.left-out", "bench_a:a"),
 		)}
-		known["demo.one"] = catalogue.Entry("demo.one", "demo", "scripts/One.luau")
+		known["demo.one"] = catalogue.Entry("demo.one", "demo", "One/One.luau")
 		with tempfile.TemporaryDirectory() as folder:
 			history = results.History(Path(folder) / "history.jsonl")
 			history.add({**made_run("suite.a"), "signature": "old"})
@@ -405,7 +406,7 @@ class Whole(Tree):
 		examples.symlink_to(self.assets)
 		self.program(1.0)
 		self.log, self.stop = self.root / "log", self.root / "stop"
-		self.entries.write_text('[[entry]]\nid = "link.island"\nscene = "scripts/Island.luau"\n', encoding="utf-8")
+		self.entries.write_text('[[entry]]\nid = "link.island"\nscene = "Island/Island.luau"\n', encoding="utf-8")
 		load = catalogue.load
 		store = self.root / "store"
 		for target, name, value in (

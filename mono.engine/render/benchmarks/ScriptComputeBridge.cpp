@@ -241,7 +241,7 @@ namespace {
 
 	std::string Source(script::Language language, uint32_t capacity) {
 		const bool luau = language == script::Language::Luau;
-		const auto path = engine::core::Paths::Base().parent_path() / "assets/examples/scripts" /
+		const auto path = engine::core::Paths::Base().parent_path() / "assets/examples/BufferCompute" /
 						  (luau ? "BufferCompute.luau" : "BufferCompute.js");
 		std::ifstream input(path);
 		Require(bool(input), "C01 shipped BufferCompute source missing");

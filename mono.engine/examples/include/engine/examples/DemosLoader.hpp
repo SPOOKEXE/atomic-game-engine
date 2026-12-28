@@ -2,9 +2,10 @@
 
 // Discovers the demo assets shipped with the engine.
 //
-// Script demos and authored worlds have different load paths. Keeping their
-// directories and classification here stops each program from rebuilding the
-// same filesystem rules.
+// A demo is one folder, `<root>/<demo>/`, with the script or the authored world
+// of the same name in it. Script demos and authored worlds have different load
+// paths. Keeping the layout and the classification here stops each program from
+// rebuilding the same filesystem rules.
 //
 // @tier L12 · shared
 
@@ -50,10 +51,11 @@ namespace engine::examples {
 		// Returns the staged root searched for script and world demos.
 		const std::filesystem::path &Root() const;
 
-		// The directory that owns one kind of demo.
-		std::filesystem::path Directory(DemoKind kind) const;
+		// The folder of the demo with this stem, `Rally` for `Rally.luau`. It need not
+		// exist.
+		std::filesystem::path Folder(std::string_view stem) const;
 
-		// Resolves a runnable file without allowing it to leave its directory.
+		// Resolves a runnable file without allowing it to leave the tree.
 		// Scripts default to `.luau`; `TownCadence.js`, `BufferCompute.js` and
 		// `ForestVillage.js` are the listed JavaScript companions. Worlds must be
 		// `.aworld`. Returns an empty path for an invalid, unsupported or missing
@@ -63,7 +65,8 @@ namespace engine::examples {
 		// Lists one kind, sorted by file name. Script listings contain canonical
 		// `.luau` demos and the three listed JavaScript companions above. World
 		// listings contain `.aworld` demos. `ArenaPad.luau` and `PlaygroundPad.luau`
-		// belong in another demo's world: `Resolve` finds them and this leaves them out.
+		// are in the folder of the demo they belong to: `Resolve` finds them and this
+		// leaves them out.
 		std::vector<DemoEntry> List(DemoKind kind) const;
 
 		// Lists scripts followed by authored worlds, sorted within each kind.

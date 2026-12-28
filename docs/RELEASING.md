@@ -169,8 +169,7 @@ own would grey out every mode.
 sibling of the program directories. `examples::DemosLoader` reaches them through
 a `Base().parent_path()` fallback that only holds in a build tree, so a `client/`
 copied on its own dies with `could not open .../Rings.luau`.
-`scripts/package-release.sh` copies the whole example tree (with its
-`scripts/` and `worlds/`) into `<program>/examples` for `client`, `studio` and
+`scripts/package-release.sh` copies the whole example tree, one folder a demo, into `<program>/examples` for `client`, `studio` and
 `server`, the programs that link `Engine::examples`. `assets/panels/` is
 deliberately not copied because nothing loads it yet.
 

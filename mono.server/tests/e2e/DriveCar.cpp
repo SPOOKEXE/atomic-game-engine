@@ -43,7 +43,7 @@ using engine::core::Vector3;
 namespace {
 	std::filesystem::path WriteRange() {
 		const std::filesystem::path demo =
-			engine::core::Paths::Base().parent_path() / "assets/examples/scripts/DrivingRange.luau";
+			engine::core::Paths::Base().parent_path() / "assets/examples/DrivingRange/DrivingRange.luau";
 		std::ifstream built(demo);
 		REQUIRE(built);
 		const std::string text{std::istreambuf_iterator<char>(built), std::istreambuf_iterator<char>()};

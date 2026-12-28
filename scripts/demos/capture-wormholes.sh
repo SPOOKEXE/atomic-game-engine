@@ -10,7 +10,7 @@
 #   SEED=1 scripts/demos/capture-wormholes.sh             # write the captures as the goldens
 #
 # Each shot stages a copy of its scene beside a camera script that holds one
-# view (`client/DemoCameras/<scene>.client.luau`, which the client mounts
+# view (`<scene>.client.luau`, which the client mounts
 # instead of the demo's own), runs the client headless at a capped frame rate
 # and writes `<shot>.bmp` near the end of the run. Each capture is compared
 # with the golden PNG of the same name in GOLDENS (default
@@ -56,7 +56,7 @@ elif [ ! -x "$build/client/client" ]; then
 	echo "no prebuilt client at $build/client/client" >&2
 	exit 1
 fi
-scripts="$build/assets/examples/scripts"
+demos="$build/assets/examples"
 
 # name|scene|frames|eye|target|field of view. An empty eye keeps the demo's own
 # camera script (the flythrough's camera is the shot).
@@ -183,14 +183,14 @@ for shot in "${shots[@]}"; do
 	selected "$name" "$@" || continue
 	stage="$out/fixtures/$name"
 	rm -rf "$stage"
-	mkdir -p "$stage/client/DemoCameras"
-	if [ ! -f "$scripts/$scene.luau" ]; then
-		echo "no staged scene at $scripts/$scene.luau" >&2
+	mkdir -p "$stage"
+	if [ ! -f "$demos/$scene/$scene.luau" ]; then
+		echo "no staged scene at $demos/$scene/$scene.luau" >&2
 		exit 1
 	fi
-	cp "$scripts/$scene.luau" "$stage/$scene.luau"
+	cp "$demos/$scene/$scene.luau" "$stage/$scene.luau"
 	if [ -n "$eye" ]; then
-		cat > "$stage/client/DemoCameras/$scene.client.luau" <<LUAU
+		cat > "$stage/$scene.client.luau" <<LUAU
 --!strict
 -- One fixed view for capture-wormholes.sh.
 local view = Instance.new("Camera")
@@ -201,7 +201,7 @@ view.CameraType = Enum.CameraType.Scriptable
 view.CFrame = CFrame.lookAt(Vector3.new($eye), Vector3.new($target))
 LUAU
 	else
-		cp "$scripts/client/DemoCameras/$scene.client.luau" "$stage/client/DemoCameras/"
+		cp "$demos/$scene/$scene.client.luau" "$stage/"
 	fi
 	echo "capturing $name"
 	if ! timeout "$capture_timeout" nice -n 19 "$build/client/client" \

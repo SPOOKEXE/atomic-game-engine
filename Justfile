@@ -325,7 +325,7 @@ shader-cache-check:
 
 # Bake a small tree of packs with the built assetc, then edit, relink and remove.
 [group('build-check')]
-[doc("Check that DemoAssets bakes only what changed and removes only its own files.")]
+[doc("Check that the bake of the demos' assets bakes only what changed and removes only its own files.")]
 demo-assets-check: (build "assetc")
     cmake -DMONO_TEST_ROOT="{{build}}" -P mono.build/tests/DemoAssets.cmake
 
@@ -947,7 +947,7 @@ bindings-check: (build "bindings")
 typecheck: (build "scriptcheck")
     #!/usr/bin/env bash
     set -euo pipefail
-    ./{{build}}/tools/scriptcheck mono.engine/examples/assets/scripts/*.luau mono.engine/examples/assets/scripts/client/DemoCameras/*.luau mono.engine/script/defaults mono.studio/plugins
+    ./{{build}}/tools/scriptcheck builtin_demos/*/*.luau mono.engine/script/defaults mono.studio/plugins
 
     if command -v bun > /dev/null; then
         bun install --silent
@@ -981,7 +981,7 @@ typecheck: (build "scriptcheck")
 [group('check')]
 [doc("Type-check scripts through the Luau language server.")]
 typecheck-editor: luau-lsp
-    ./.cache/build/luau-lsp/luau-lsp analyze --settings=luau-lsp.json mono.engine/examples/assets/scripts/*.luau mono.engine/examples/assets/scripts/client/DemoCameras/*.luau
+    ./.cache/build/luau-lsp/luau-lsp analyze --settings=luau-lsp.json builtin_demos/*/*.luau
     @echo "typecheck-editor ok - every example agrees with the language server"
 
 # Type-check any folder or file, inside the checkout or not: a plugin folder
@@ -1402,7 +1402,7 @@ unified *args: (build "unified_tests")
 [group('run')]
 [doc("Open the UI lab in the client.")]
 ui-lab *args: (build "client")
-    ./{{build}}/client/client --script '{{build}}/assets/examples/scripts/UiLab.luau' {{args}}
+    ./{{build}}/client/client --script '{{build}}/assets/examples/UiLab/UiLab.luau' {{args}}
 
 # Runtime and integration checks.
 
@@ -1481,7 +1481,7 @@ studio-smoke game="" out=".cache/studio-smoke.bmp" meshes=".cache/studio-meshes.
 client-smoke: (build "client")
     #!/usr/bin/env bash
     set -euo pipefail
-    scene="{{build}}/assets/examples/scripts/Interface.luau"
+    scene="{{build}}/assets/examples/Interface/Interface.luau"
     test -f "$scene" || { echo "FAIL: no staged scene at $scene"; exit 1; }
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
@@ -1504,7 +1504,7 @@ client-smoke: (build "client")
     echo "client ok - pressed a button with no display and the script heard it"
 
 # Runs the packaged TornadoSim world without publishing or serving content. The
-# check proves its sound rows resolve from the `DemoAssets` beside the client.
+# check proves its sound rows resolve from the files beside the client.
 [group('integration')]
 [doc("Check that TornadoSim finds its shipped sounds without a content store.")]
 packaged-tornado-audio: (build "client")
@@ -1609,7 +1609,7 @@ heap-soak seconds="60" limit="8192" warmup="15" scenes="Rings Particles MeshGrid
     mkdir -p .cache
     failed=""
     for scene in {{scenes}}; do
-        path="{{build}}/assets/examples/scripts/$scene.luau"
+        path="{{build}}/assets/examples/$scene/$scene.luau"
         if [ ! -f "$path" ]; then
             echo "FAIL: no staged scene at $path"
             exit 1
@@ -1776,7 +1776,7 @@ replay-check entities="256" ticks="120": (build "server")
         rm -f "$source" "$again"
     }
     check "default scene" --entities {{entities}} --ticks {{ticks}}
-    check "JointChainStress" --game {{build}}/assets/examples/scripts/JointChainStress.luau --ticks 30
+    check "JointChainStress" --game {{build}}/assets/examples/JointChainStress/JointChainStress.luau --ticks 30
     echo "replay ok - {{ticks}} barriers of the default scene and 30 of JointChainStress, byte-identical"
 
 # Stress and soak.
@@ -1884,7 +1884,7 @@ volume-light-stress frames="120":
 [group('stress')]
 [doc("Run the 256 point, 256 spot, 256 fog volume scene.")]
 lighting-stress-scene frames="720": (build "client")
-    ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/LightingStress.luau --frames {{frames}} --stats --graph --uncapped
+    ./{{build}}/client/client --headless --script builtin_demos/LightingStress/LightingStress.luau --frames {{frames}} --stats --graph --uncapped
 
 # Runs 4,200 hinge, ball socket and weld chain joints against the 4,096 joint
 # cap. The joints past it sit out; the scene prints the active and inactive
@@ -1892,7 +1892,7 @@ lighting-stress-scene frames="720": (build "client")
 [group('stress')]
 [doc("Run the joint and weld chains past the 4,096 joint cap.")]
 joint-chain-stress frames="600": (build "client")
-    ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/JointChainStress.luau --frames {{frames}} --stats
+    ./{{build}}/client/client --headless --script builtin_demos/JointChainStress/JointChainStress.luau --frames {{frames}} --stats
 
 # A plaza of 300 R6 characters under bot leases, half in a skinned body,
 # tiered by distance from the camera. The scene prints the characters, each
@@ -1900,7 +1900,7 @@ joint-chain-stress frames="600": (build "client")
 [group('stress')]
 [doc("Run the 300 character crowd with simulation and animation LOD.")]
 crowd-stress frames="600": (build "client")
-    ./{{build}}/client/client --headless --script mono.engine/examples/assets/scripts/CrowdStress.luau --frames {{frames}} --stats
+    ./{{build}}/client/client --headless --script builtin_demos/CrowdStress/CrowdStress.luau --frames {{frames}} --stats
 
 # The crowd's authority tick with 300 walkers and tiers off, then on: prints
 # the tick and `character.step` per tick and the tier counts for the preset it
@@ -2423,7 +2423,7 @@ cloth-capture directory=".cache/cloth-steps" ticks="600" every="100":
     for demo in ClothBench Cloth; do
         rm -f "{{directory}}/$demo/"*.step
         mkdir -p "{{directory}}/$demo"
-        ./.cache/build/bench/server/server --game "mono.engine/examples/assets/scripts/$demo.luau" --ticks {{ticks}} --unpaced --wall-clock 0 \
+        ./.cache/build/bench/server/server --game "builtin_demos/$demo/$demo.luau" --ticks {{ticks}} --unpaced --wall-clock 0 \
             --test-cloth-step-capture "{{directory}}/$demo" --test-cloth-step-capture-every {{every}} > "{{directory}}/$demo.log"
         echo "$demo: $(ls "{{directory}}/$demo" | wc -l) steps"
     done

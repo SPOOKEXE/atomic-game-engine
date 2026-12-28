@@ -1,62 +1,70 @@
 # Demo assets
 
-`DemoAssets/` holds what the built-in demos show and the engine itself does not
-need: meshes, pictures, sounds and videos. The build bakes it, every program
-finds the result beside itself, and nothing is read until a world names it.
+The `assets/` folder of a built-in demo holds what the demo shows and the engine
+itself does not need: meshes, pictures, sounds and videos. The build bakes it, every
+program finds the result beside itself, and nothing is read until a world names it.
 
 Engine assets (shaders, fonts, built-in meshes) do not belong here. A game's own
 assets go through [the asset pipeline](ASSET_PIPELINE.md) and a content store.
 
-## Add a pack
+## Add an asset
 
-A pack is one folder. Its name is the first part of every name in it.
+A demo is one folder of `builtin_demos/`, and its assets are in it, by kind.
 
 ```
-DemoAssets/
-  ice/
-    throne.glb
-    tex-ice.png
-    tex-ice.mat
+builtin_demos/
+  IceThrone/
+    IceThrone.luau
+    assets/
+      mesh/ice/throne.glb
+      image/ice/tex-ice.png
+      image/ice/tex-ice.mat
+      audio/wind.wav
     source/        Blender files and scripts. Never shipped
-  tools/           shared by all packs. Never shipped
+  shared/
+    assets/        what more than one demo shows
+    tools/         what makes assets for more than one demo. Never shipped
 ```
+
+Folders below `image`, `mesh`, `audio` and `video` are yours to choose. A `.mat` is
+beside the pictures it names.
 
 Build `client`, `studio` or `server`. There is nothing to register.
 
 | kind | extensions |
 |---|---|
-| models | `glb` `gltf` `bin` `fbx` `obj` `mtl` |
-| pictures | `png` `jpg` `jpeg` `bmp` `gif` `svg` `psd` |
-| materials and graphs | `mat` `imagegraph` `glsl` |
-| sheets of frames | `flipbook` |
-| sounds | `wav` `ogg` `flac` `mp3` |
-| videos | `mpg` `mpeg` |
+| `mesh` | `glb` `gltf` `bin` `fbx` `obj` `mtl` |
+| `image`, pictures | `png` `jpg` `jpeg` `bmp` `gif` `svg` `psd` |
+| `image`, materials and graphs | `mat` `imagegraph` `glsl` |
+| `image`, sheets of frames | `flipbook` |
+| `audio` | `wav` `ogg` `flac` `mp3` |
+| `video` | `mpg` `mpeg` |
 
-Anything else is left out with a warning when CMake configures, except `.md`,
-`.py`, `.blend` and names that start with a dot, which are left out in silence.
+Anything else in `assets/` is left out with a warning when CMake configures, except
+`.md` and names that start with a dot, which are left out in silence.
 The list is `MONO_DEMO_ASSET_EXTENSIONS` in `mono.build/DemoAssets.cmake`.
 
 ## Name an asset
 
-The name is `demoassets/`, the pack, and the baked file. File names are plain
-ASCII, and case counts.
+The name is `demoassets/`, the demo, and the baked file as it lies in `assets/`. File
+names are plain ASCII, and case counts.
 
 ```lua
 local throne = Instance.new("MeshPart")
-throne.MeshId = "demoassets/ice/throne.amesh"
-throne.Material = "demoassets/ice/tex-ice.amat"
+throne.MeshId = "demoassets/IceThrone/mesh/ice/throne.amesh"
+throne.Material = "demoassets/IceThrone/image/ice/tex-ice.amat"
 
 local wind = Instance.new("Sound")
-wind.SoundId = "demoassets/ice/wind.wav"
+wind.SoundId = "demoassets/IceThrone/audio/wind.wav"
 ```
 
 | source | name |
 |---|---|
-| `ice/throne.glb` | `demoassets/ice/throne.amesh` |
-| `ice/tex-ice.png` | `demoassets/ice/tex-ice.atex` |
-| `ice/tex-ice.mat` | `demoassets/ice/tex-ice.amat` |
-| `ground/stones.imagegraph` | `demoassets/ground/stones.colour.atex` and one for each other output |
-| `ice/wind.wav`, `ice/film.mpg` | the same name |
+| `IceThrone/assets/mesh/ice/throne.glb` | `demoassets/IceThrone/mesh/ice/throne.amesh` |
+| `IceThrone/assets/image/ice/tex-ice.png` | `demoassets/IceThrone/image/ice/tex-ice.atex` |
+| `IceThrone/assets/image/ice/tex-ice.mat` | `demoassets/IceThrone/image/ice/tex-ice.amat` |
+| `shared/assets/image/ground/stones.imagegraph` | `demoassets/shared/image/ground/stones.colour.atex` and one for each other output |
+| `IceThrone/assets/audio/wind.wav` | `demoassets/IceThrone/audio/wind.wav`, and so for a video |
 
 Models keep the size they were made at. A model with pictures inside gives those
 and its materials too, as [ASSET_PIPELINE.md](ASSET_PIPELINE.md) lists.
@@ -82,7 +90,7 @@ With `fps` alone it sets the speed of a picture that already moves, such as a GI
 
 ## How it is baked
 
-One build step copies the packs into a mirror in the build tree and runs `assetc`
+One build step copies the assets of all demos into a mirror in the build tree and runs `assetc`
 over it, into `<build>/assets/demoassets/`. The cook cache is `.cache/assetc` in
 the checkout, shared by every preset, so:
 
@@ -111,12 +119,12 @@ A name that is not there is logged once and draws the missing-content marker.
 manifest entry that claims one is skipped. The files came with the program, like
 its shaders, so they are trusted like its shaders and carry no signature. A demo
 that is published for other builds to join needs those builds to ship the same
-pack, or its assets must go into a store under another name.
+assets, or its assets must go into a store under another name.
 
 ## Limits
 
 - The repository is public. Add only what we made or may give away, and say where
-  it came from in the pack's own notes.
+  it came from in the demo's `README.md`.
 - Keep it small. Git keeps every version of every file, and a release carries the
   whole folder. A 2048 pixel picture is 22 MB once baked, a 1024 pixel one 5.6 MB.
 - An image graph is some 20 KB in git, whatever the size it bakes to, but the build has to paint it.
@@ -126,4 +134,5 @@ pack, or its assets must go into a store under another name.
   `@desktop` copies and no levels of detail, which would triple the folder. A
   client makes the levels itself.
 - Studio's asset picker and an export of a catalogue do not list these assets.
-- Scripts cannot live here. Demos stay in `mono.engine/examples/assets/scripts`.
+- Scripts are not baked. They lie beside `assets/`, see
+  [builtin_demos](../../builtin_demos/README.md).

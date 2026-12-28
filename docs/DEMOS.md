@@ -7,10 +7,11 @@ These are built-in demo projects that are available to all users under the dropd
 
 <img src="../assets/demos/built-in-demo-dropdown-list.png" width="500px">
 
-In Studio, open the `Demos` menu. In the client, pass the path:
-`just run --script mono.engine/examples/assets/scripts/Cloth.luau`. Each script
+Each is one folder of [builtin_demos](../builtin_demos/README.md), with its script,
+its assets and its modules. In Studio, open the `Demos` menu. In the client, pass the path:
+`just run --script builtin_demos/Cloth/Cloth.luau`. Each script
 starts with a comment that says what it shows and how to run it. `TornadoSim`
-is an authored world in `mono.engine/examples/assets/worlds/`.
+is an authored world, `builtin_demos/TornadoSim/TornadoSim.aworld`.
 
 ## Demo list
 
@@ -63,7 +64,7 @@ is an authored world in `mono.engine/examples/assets/worlds/`.
 | `Autoplay` | A small game that a script plays with `AutomationService`: it presses Start, picks up four coins over hurdles and claims the prize, with the mouse and the keyboard only. F11 takes the input back. |
 | `VirtualHands` | Two hands from another program, 21 points each, and a lamp that a pinch lights. Run it with `--device-bridge 8740`, and feed it with `python3 scripts/devices/hand_tracker.py --synthetic 60`. |
 | `InputActions` | A crane yard: walking and driving are two contexts of one action map, the panel shows what each action is bound to on the device used last, and two buttons rebind an action and turn holding into pressing. |
-| `IceThrone` | A dark palace of ice to walk through: a long hall with armoured horsemen round a medallion, opened runic doors, and a throne room under a vault hung with crystals, where a queen of ice rises and casts. The player is a visitor in a hooded cloak. Its models were made in Blender and come from `DemoAssets` by name. Mist, moon shafts and the grading are two render passes of its own. |
+| `IceThrone` | A dark palace of ice to walk through: a long hall with armoured horsemen round a medallion, opened runic doors, and a throne room under a vault hung with crystals, where a queen of ice rises and casts. The player is a visitor in a hooded cloak. Its models were made in Blender and lie in its folder. Mist, moon shafts and the grading are two render passes of its own. |
 | `CrowdStress`, `JointChainStress`, `LightingStress`, `ReplicationStress`, `StressPhysics`, `StressParticles`, `StressScripts`, `StressChurn` | Load scenes, one per system. |
 
 ## Demo GIFs

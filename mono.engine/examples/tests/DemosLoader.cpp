@@ -19,19 +19,28 @@ namespace {
 
 		Fixture() {
 			std::filesystem::remove_all(Root);
-			std::filesystem::create_directories(Root / "scripts" / "nested");
-			std::filesystem::create_directories(Root / "worlds");
-			std::ofstream(Root / "scripts" / "Zeta.luau") << "return true\n";
-			std::ofstream(Root / "scripts" / "Alpha.luau") << "return true\n";
-			std::ofstream(Root / "scripts" / "Alpha.js") << "true;\n";
+			Write("Zeta/Zeta.luau");
+			Write("Alpha/Alpha.luau");
+			Write("Alpha/Alpha.js");
+			Write("Alpha/Alpha.client.luau");
 			for (const std::string_view name : {"TownCadence", "BufferCompute", "ForestVillage"}) {
-				std::ofstream(Root / "scripts" / (std::string(name) + ".luau")) << "return true\n";
-				std::ofstream(Root / "scripts" / (std::string(name) + ".js")) << "true;\n";
+				Write(Beside(name, ".luau"));
+				Write(Beside(name, ".js"));
 			}
-			std::ofstream(Root / "scripts" / "ArenaPad.luau") << "return true\n";
-			std::ofstream(Root / "scripts" / "notes.txt") << "not a demo\n";
-			std::ofstream(Root / "scripts" / "nested" / "Hidden.luau") << "return true\n";
-			std::ofstream(Root / "worlds" / "Arena.aworld") << "<World />\n";
+			Write("Arena/ArenaPad.luau");
+			Write("Arena/notes.txt");
+			Write("Arena/libraries/Hidden.luau");
+			Write("Arena/Arena.aworld");
+			Write("Loose.luau");
+		}
+
+		static std::string Beside(std::string_view demo, std::string_view extension) {
+			return std::string(demo) + "/" + std::string(demo) + std::string(extension);
+		}
+
+		void Write(const std::string &name) const {
+			std::filesystem::create_directories((Root / name).parent_path());
+			std::ofstream(Root / name) << "true\n";
 		}
 
 		~Fixture() {
@@ -67,24 +76,26 @@ TEST_CASE("demo loader lists scripts and worlds by kind", "[examples][demos]") {
 	CHECK(all[8].Kind == engine::examples::DemoKind::World);
 }
 
-TEST_CASE("demo loader resolves only direct files of the requested kind", "[examples][demos]") {
+TEST_CASE("demo loader resolves only a demo's own files of the requested kind", "[examples][demos]") {
 	const Fixture fixture;
 	const engine::examples::DemosLoader demos(fixture.Root);
 
 	CHECK(
 		demos.Resolve(engine::examples::DemoKind::Script, "Alpha.luau") ==
-		fixture.Root / "scripts" / "Alpha.luau"
+		fixture.Root / "Alpha" / "Alpha.luau"
 	);
 	CHECK(
 		demos.Resolve(engine::examples::DemoKind::World, "Arena.aworld") ==
-		fixture.Root / "worlds" / "Arena.aworld"
+		fixture.Root / "Arena" / "Arena.aworld"
 	);
-	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "../worlds/Arena.aworld").empty());
-	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "nested/Hidden.luau").empty());
+	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "../Arena/Arena.aworld").empty());
+	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "Hidden.luau").empty());
+	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "Loose.luau").empty());
+	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "Alpha.client.luau").empty());
 	// A script for another demo's world is on no list, and a place still finds it.
 	CHECK(
 		demos.Resolve(engine::examples::DemoKind::Script, "ArenaPad.luau") ==
-		fixture.Root / "scripts" / "ArenaPad.luau"
+		fixture.Root / "Arena" / "ArenaPad.luau"
 	);
 	CHECK(demos.Resolve(engine::examples::DemoKind::Script, "Alpha.js").empty());
 	CHECK(demos.Resolve(engine::examples::DemoKind::World, "Alpha.luau").empty());
@@ -102,8 +113,8 @@ TEST_CASE("demo loader pairs only admitted JavaScript scripts with Luau", "[exam
 		const auto javascript = demos.Find(engine::examples::DemoKind::Script, javascriptName);
 		REQUIRE(luau.has_value());
 		REQUIRE(javascript.has_value());
-		CHECK(luau->Path == fixture.Root / "scripts" / luauName);
-		CHECK(javascript->Path == fixture.Root / "scripts" / javascriptName);
+		CHECK(luau->Path == fixture.Root / name / luauName);
+		CHECK(javascript->Path == fixture.Root / name / javascriptName);
 		CHECK(engine::script::LanguageOf(luau->Path.string()) == engine::script::Language::Luau);
 		CHECK(engine::script::LanguageOf(javascript->Path.string()) == engine::script::Language::JavaScript);
 	}
@@ -128,12 +139,12 @@ TEST_CASE("demo loader marks exactly the listed scripts as games", "[examples][d
 
 	// A longer name, a world of the same name and a game that is not staged are no games.
 	for (const std::string_view name : {"Tuft", "Rally", "RallyTest", "Island"}) {
-		std::ofstream(fixture.Root / "scripts" / (std::string(name) + ".luau")) << "return true\n";
+		fixture.Write(Fixture::Beside(name, ".luau"));
 	}
-	std::ofstream(fixture.Root / "worlds" / "Rally.aworld") << "<World />\n";
+	fixture.Write("Rally/Rally.aworld");
 	CHECK(games() == std::vector<std::string>{"Island.luau", "Rally.luau", "Tuft.luau"});
 
-	std::ofstream(fixture.Root / "scripts" / "Space Demo.luau") << "return true\n";
+	fixture.Write("Space Demo/Space Demo.luau");
 	CHECK(games() == std::vector<std::string>{"Island.luau", "Rally.luau", "Space Demo.luau", "Tuft.luau"});
 }
 

@@ -235,8 +235,8 @@ TEST_CASE(
 		REQUIRE(cubemap != engine::ecs::NULL_ENTITY);
 		const auto *faces = scene.Store.Get<engine::scene::SkyboxTextures>(cubemap);
 		REQUIRE(faces != nullptr);
-		CHECK(faces->Front == engine::core::Name("demoassets/sky/front.atex"));
-		CHECK(faces->Down == engine::core::Name("demoassets/sky/down.atex"));
+		CHECK(faces->Front == engine::core::Name("demoassets/Environment/image/sky/front.atex"));
+		CHECK(faces->Down == engine::core::Name("demoassets/Environment/image/sky/down.atex"));
 
 		// The swap the header describes: the computed sky goes, the cubemap moves
 		// under Lighting and wins while atmosphere and clouds stay selected.
@@ -247,7 +247,7 @@ TEST_CASE(
 		const engine::scene::Environment swapped = engine::scene::EnvironmentOf(scene.Store);
 		CHECK(swapped.Skybox == engine::scene::SkyboxSource::Textures);
 		CHECK(swapped.Textures.Enabled);
-		CHECK(swapped.Textures.Up == engine::core::Name("demoassets/sky/up.atex"));
+		CHECK(swapped.Textures.Up == engine::core::Name("demoassets/Environment/image/sky/up.atex"));
 		CHECK(swapped.HasAtmosphereCompute);
 		CHECK(swapped.HasClouds);
 	}

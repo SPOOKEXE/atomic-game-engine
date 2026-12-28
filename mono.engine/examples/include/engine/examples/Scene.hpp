@@ -43,7 +43,7 @@ namespace engine::examples {
 	// the shape a shipped engine library has, and these are
 	// a demo's modules.
 	//
-	// So they are staged per scene under `assets/examples/scripts/Magic` and
+	// So they are staged per scene under `assets/examples/Magic/libraries` and
 	// mounted under the `Script` instance itself, which is Rojo's own
 	// arrangement and the one every `require(script.Parent.X)` inside the
 	// modules was written against. A world that never loads `Magic.luau` has no

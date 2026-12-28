@@ -77,23 +77,20 @@ scene=()
 if [ -n "${SCENE:-}" ]; then
 	case "$SCENE" in
 		*.aworld)
-			example_kind=worlds
 			loader=--game
 			;;
 		*)
-			example_kind=scripts
 			loader=--script
 			;;
 	esac
-	# The staged copy, not the source. Scripts and worlds have separate roots
-	# so the same name cannot accidentally select the wrong kind of demo.
-	staged="$build/client/assets/examples/$example_kind/$SCENE"
+	# The staged copy, not the source.
+	staged="$build/client/assets/examples/${SCENE%.*}/$SCENE"
 	if [ ! -f "$staged" ]; then
-		staged="$build/assets/examples/$example_kind/$SCENE"
+		staged="$build/assets/examples/${SCENE%.*}/$SCENE"
 	fi
 	if [ ! -f "$staged" ]; then
 		echo "no staged example at $staged" >&2
-		echo "  the build did not stage $SCENE in examples/$example_kind." >&2
+		echo "  the build did not stage $SCENE in examples/${SCENE%.*}." >&2
 		exit 1
 	fi
 	scene=("$loader" "$staged")

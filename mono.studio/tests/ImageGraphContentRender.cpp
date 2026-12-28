@@ -127,10 +127,8 @@ emitter.Color = ColorSequence.new(Color3.new(1, 1, 1))
 emitter.Parent = part
 )";
 	}
-	const auto cameras = root / "client/DemoCameras";
-	std::filesystem::create_directories(cameras);
 	{
-		std::ofstream output(cameras / "consumers.client.luau");
+		std::ofstream output(root / "consumers.client.luau");
 		REQUIRE(output.good());
 		output << R"(
 local camera = Instance.new("Camera")

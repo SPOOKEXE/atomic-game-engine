@@ -58,8 +58,8 @@ extern "C" int LLVMFuzzerInitialize(int *count, char ***arguments) {
 		Require(file.good(), "a seed was not written");
 		++seeds;
 	};
-	for (const char *folder : {"mono.engine/examples/assets/pipelines", "mono.engine/graph/tests/golden"})
-		for (const auto &entry : std::filesystem::directory_iterator(source / folder)) {
+	for (const char *folder : {"builtin_demos", "mono.engine/graph/tests/golden"})
+		for (const auto &entry : std::filesystem::recursive_directory_iterator(source / folder)) {
 			if (!entry.path().extension().string().starts_with(".pipeline")) continue;
 			std::ifstream file(entry.path(), std::ios::binary);
 			keep(entry.path().filename().string(), {std::istreambuf_iterator<char>(file), {}});

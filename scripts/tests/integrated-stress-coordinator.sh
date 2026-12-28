@@ -6,8 +6,8 @@ tmp=$(mktemp -d)
 trap 'status=$?; if ((status != 0)) && [[ -f $tmp/coordinator.log ]]; then cat "$tmp/coordinator.log" >&2; fi; rm -rf "$tmp"' EXIT
 build="$tmp/release"
 fake="$tmp/fake-bin"
-mkdir -p "$build/server" "$build/tools" "$build/cdn" "$build/assets/examples/scripts" "$fake"
-touch "$build/assets/examples/scripts/Stress.luau"
+mkdir -p "$build/server" "$build/tools" "$build/cdn" "$build/assets/examples/Stress" "$fake"
+touch "$build/assets/examples/Stress/Stress.luau"
 
 cat > "$fake/cdn" <<'EOF'
 #!/usr/bin/env bash

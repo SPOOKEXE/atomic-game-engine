@@ -60,7 +60,7 @@ game:GetService("RunService").Heartbeat:Connect(function()
 	print("packaged-audio: requested")
 	for index = 1, 2 do
 		local sound = Instance.new("Sound")
-		sound.SoundId = "demoassets/tornado/wind.wav"
+		sound.SoundId = "demoassets/TornadoSim/audio/wind.wav"
 		sound.Looped = true
 		sound.Playing = true
 		sound.Parent = workspace
@@ -68,7 +68,7 @@ game:GetService("RunService").Heartbeat:Connect(function()
 end)
 LUA
 run_client --script "$fixtures/delayed.luau" --worlds 2
-if [ "$(decoded)" != "content: demoassets/tornado/wind.wav decoded" ]; then
+if [ "$(decoded)" != "content: demoassets/TornadoSim/audio/wind.wav decoded" ]; then
 	echo "FAIL: late duplicate SoundIds did not decode exactly one shipped sound across worlds" >&2
 	tail -40 "$log" >&2
 	exit 1
@@ -81,7 +81,7 @@ if [ -z "$requested" ] || [ "$arrived" -le "$requested" ]; then
 	exit 1
 fi
 
-run_client --game "$build/assets/examples/worlds/TornadoSim.aworld"
+run_client --game "$build/assets/examples/TornadoSim/TornadoSim.aworld"
 
 if [ "$(decoded | sort -u | wc -l)" -ne 5 ] || [ "$(decoded | wc -l)" -ne 5 ]; then
 	echo "FAIL: TornadoSim did not decode its five shipped sounds once each from a clean store" >&2

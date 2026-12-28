@@ -1,4 +1,4 @@
-// The particle demo's fox stage ships its sheets in `DemoAssets` rather than
+// The particle demo's fox stage ships its sheets with the engine rather than
 // relying on a developer-local content store. Exercise that normal client path
 // on a device and inspect the captured sprite colours in every playback bay:
 // the four bays each fill a quarter of the demo camera's width, and nothing else
@@ -58,9 +58,8 @@ TEST_CASE(
 
 	// The demo as shipped, with the chat bar off: the capture shows the screen
 	// interface, and the bar would cover the sprites.
-	const auto scripts = core::Paths::Base().parent_path() / "assets/examples/scripts";
-	const auto camera = std::filesystem::path("client/DemoCameras/Particles.client.luau");
-	std::filesystem::create_directories((root / camera).parent_path());
+	const auto scripts = core::Paths::Base().parent_path() / "assets/examples/Particles";
+	const auto camera = std::filesystem::path("Particles.client.luau");
 	std::filesystem::copy_file(scripts / "Particles.luau", root / "Particles.luau");
 	std::filesystem::copy_file(scripts / camera, root / camera);
 	std::ofstream(root / camera, std::ios::app) << R"(

@@ -21,7 +21,7 @@ build=$(cd -- "$build_arg" && pwd)
 server="$build/server/server"
 loadtest="$build/tools/loadtest"
 cdn="$build/cdn/cdn"
-scene="$build/assets/examples/scripts/Stress.luau"
+scene="$build/assets/examples/Stress/Stress.luau"
 for needed in "$server" "$loadtest" "$cdn"; do
 	test -x "$needed" || { echo "FAIL: missing executable: $needed" >&2; exit 1; }
 done

@@ -137,9 +137,9 @@ end)
 				vertex.Weights[0] = 65535;
 			WriteAsset<assets::Mesh>(pack / "arm.amesh", arm);
 
-			const fs::path scripts = assets / "examples/scripts";
-			WriteFile(scripts / "Shipped.luau", SCENE.data(), SCENE.size());
-			WriteFile(scripts / "client/DemoCameras/Shipped.client.luau", CAMERA.data(), CAMERA.size());
+			const fs::path demo = assets / "examples/Shipped";
+			WriteFile(demo / "Shipped.luau", SCENE.data(), SCENE.size());
+			WriteFile(demo / "Shipped.client.luau", CAMERA.data(), CAMERA.size());
 			constexpr std::string_view NO_SOURCE = "publisher = \n";
 			WriteFile(Root / "config/cdn.json", NO_SOURCE.data(), NO_SOURCE.size());
 
@@ -209,7 +209,7 @@ TEST_CASE(
 	options.MaximumFrames = FRAMES;
 	options.MaximumFrameRate = 60;
 	options.Uncapped = true;
-	options.ScriptPath = (core::Paths::Assets() / "examples/scripts/Shipped.luau").string();
+	options.ScriptPath = (core::Paths::Assets() / "examples/Shipped/Shipped.luau").string();
 	options.CaptureSequence = program.Root / "frames";
 	options.ContentSources.clear();
 	client::Client client;
@@ -265,9 +265,9 @@ pass.Shader = "SeenPaint"
 pass.Stage = Enum.PassStage.Transparent
 pass.Parent = game:GetService("Lighting")
 )";
-	const fs::path scripts = core::Paths::Assets() / "examples/scripts";
-	WriteFile(scripts / "Seen.luau", EMPTY.data(), EMPTY.size());
-	WriteFile(scripts / "client/DemoCameras/Seen.client.luau", WALL.data(), WALL.size());
+	const fs::path demo = core::Paths::Assets() / "examples/Seen";
+	WriteFile(demo / "Seen.luau", EMPTY.data(), EMPTY.size());
+	WriteFile(demo / "Seen.client.luau", WALL.data(), WALL.size());
 
 	studio::Options options;
 	options.Headless = true;

@@ -56,10 +56,10 @@ namespace engine::examples {
 										  ? ".client.js"
 										  : ".client.luau";
 		const std::string filename = builder.stem().string() + extension;
-		auto path = builder.parent_path() / "client" / "DemoCameras" / filename;
+		auto path = builder.parent_path() / filename;
 		std::error_code failure;
 		if (!std::filesystem::is_regular_file(path, failure)) {
-			path = DemosLoader().Directory(DemoKind::Script) / "client" / "DemoCameras" / filename;
+			path = DemosLoader().Folder(builder.stem().string()) / filename;
 			if (!std::filesystem::is_regular_file(path, failure)) return ecs::NULL_ENTITY;
 		}
 		const auto starter = store.FindFirstRoot("StarterPlayer");
@@ -68,10 +68,9 @@ namespace engine::examples {
 		const auto absolute = std::filesystem::absolute(path);
 		const auto relative = std::filesystem::relative(absolute, core::Paths::Assets(), failure);
 		const bool underAssets = !failure && !relative.empty() && *relative.begin() != "..";
-		const auto demoRelative =
-			std::filesystem::relative(absolute, DemosLoader().Directory(DemoKind::Script), failure);
+		const auto demoRelative = std::filesystem::relative(absolute, DemosLoader().Root(), failure);
 		const bool underDemos = !failure && !demoRelative.empty() && *demoRelative.begin() != "..";
-		const std::string source = underDemos ? "examples/scripts/" + demoRelative.generic_string()
+		const std::string source = underDemos ? "examples/" + demoRelative.generic_string()
 											  : (underAssets ? relative.generic_string() : absolute.string());
 		std::string text;
 		std::string error;
@@ -149,7 +148,7 @@ namespace engine::examples {
 				stem.erase(dot);
 			}
 
-			return DemosLoader().Directory(DemoKind::Script) / stem;
+			return DemosLoader().Folder(stem) / "libraries";
 		}
 	}
 
@@ -491,6 +490,8 @@ namespace engine::examples {
 	std::string ExamplePath(const std::string &name) {
 		const DemosLoader demos;
 		const std::filesystem::path resolved = demos.Resolve(DemoKind::Script, name);
-		return (resolved.empty() ? demos.Directory(DemoKind::Script) / name : resolved).string();
+		return (resolved.empty() ? demos.Folder(std::filesystem::path(name).stem().string()) / name
+								 : resolved)
+			.string();
 	}
 }

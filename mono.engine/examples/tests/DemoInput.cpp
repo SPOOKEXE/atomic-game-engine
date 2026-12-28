@@ -105,16 +105,20 @@ TEST_CASE("a demo's server script leaves input and the camera to its companion",
 		UnparentedContent("local a = Instance.new(\"EditableImage\")\nb.Parent = here\n", false).size() == 1
 	);
 
-	const fs::path scripts = engine::testing::SourceRoot() / "mono.engine/examples/assets/scripts";
+	const engine::examples::DemosLoader demos(engine::testing::SourceRoot() / "builtin_demos");
+	std::vector<fs::path> scripts;
+	for (const engine::examples::DemoEntry &demo : demos.List(engine::examples::DemoKind::Script))
+		scripts.push_back(demo.Path);
+	// No menu lists these two, and they run on a server all the same.
+	for (const char *added : {"ArenaPad.luau", "PlaygroundPad.luau"})
+		scripts.push_back(demos.Resolve(engine::examples::DemoKind::Script, added));
 	size_t checked = 0;
-	for (const fs::directory_entry &entry : fs::directory_iterator(scripts)) {
-		if (!entry.is_regular_file()) continue;
-		const fs::path &path = entry.path();
+	for (const fs::path &path : scripts) {
 		const bool javascript = path.extension() == ".js";
 		const std::string source = Read(path);
 		INFO(path.filename().string());
 		for (const std::string_view word : PlayerSideWords(source, javascript)) {
-			INFO("reads " << word << ": move it to client/DemoCameras/" << path.stem().string() << ".client");
+			INFO("reads " << word << ": move it to " << path.stem().string() << ".client");
 			CHECK(false);
 		}
 		for (const std::string &name : UnparentedContent(source, javascript)) {
@@ -124,7 +128,7 @@ TEST_CASE("a demo's server script leaves input and the camera to its companion",
 		// Attributes set on a companion that is not there make no view, and nothing says so.
 		if (Code(source, javascript).find("DemoCamera") != std::string::npos) {
 			const std::string companion = path.stem().string() + ".client" + path.extension().string();
-			CHECK(fs::is_regular_file(scripts / "client/DemoCameras" / companion));
+			CHECK(fs::is_regular_file(path.parent_path() / companion));
 		}
 		checked++;
 	}
@@ -132,7 +136,7 @@ TEST_CASE("a demo's server script leaves input and the camera to its companion",
 }
 
 TEST_CASE("a demo of several worlds is listed with the names its script looks for", "[examples][demos]") {
-	const fs::path assets = engine::testing::SourceRoot() / "mono.engine/examples/assets";
+	const fs::path assets = engine::testing::SourceRoot() / "builtin_demos";
 	size_t sets = 0;
 	for (const engine::examples::DemoEntry &demo : engine::examples::DemosLoader(assets).List()) {
 		if (demo.Kind != engine::examples::DemoKind::Script) continue;

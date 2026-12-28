@@ -6,7 +6,7 @@ mono_add_library(imagegraph
 	VENDOR Vendor::json
 )
 
-# The build cooks the graphs of DemoAssets with this evaluator, and unoptimised it takes several
+# The build cooks the graphs of builtin_demos with this evaluator, and unoptimised it takes several
 # times as long over every pixel. So a preset for debugging optimises this one file too, without the
 # precompiled header, which was made with other flags.
 if(NOT MONO_OPTIMISE AND NOT MSVC)

@@ -1136,7 +1136,7 @@ policy.
 
 ### TornadoSim demo boundary and proof
 
-`mono.engine/examples/assets/worlds/TornadoSim.aworld` composes ordinary effect
+`builtin_demos/TornadoSim/TornadoSim.aworld` composes ordinary effect
 instances around one `WeatherVortex`. Its funnel and dust are `Volume`s, its
 fine cloud, rain and specks are a `GpuParticleField`, its wreckage is a
 `PhysicalParticleField`, and its deck is a `CloudCompute`. Each names the storm

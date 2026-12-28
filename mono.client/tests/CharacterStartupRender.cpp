@@ -262,7 +262,7 @@ TEST_CASE(
 	const auto scripts = temporary.Root / "scripts";
 	// Without the chat bar, whose hint is text and so wants the fonts.
 	const auto empty = WriteScript(scripts, "empty.luau", "\n");
-	(void)WriteScript(scripts / "client/DemoCameras", "empty.client.luau", R"(
+	(void)WriteScript(scripts, "empty.client.luau", R"(
 local gui = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 gui.ChildAdded:Connect(function(child)
 	if child.Name == "Chat" then

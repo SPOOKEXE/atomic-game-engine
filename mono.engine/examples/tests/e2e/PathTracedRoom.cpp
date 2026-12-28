@@ -90,7 +90,8 @@ TEST_CASE("the path traced room hides its sources behind the camera", "[examples
 	// Its pipeline: the tracer under the frame's sky, and no raster pass.
 	engine::graph::RegisterRenderNodeKinds();
 	std::ifstream input(
-		engine::core::Paths::Assets() / "examples" / "pipelines" / "PathTracedRoom.pipeline", std::ios::binary
+		engine::core::Paths::Assets() / "examples" / "PathTracedRoom" / "PathTracedRoom.pipeline",
+		std::ios::binary
 	);
 	REQUIRE(input);
 	const std::string text(std::istreambuf_iterator<char>(input), {});

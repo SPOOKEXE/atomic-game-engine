@@ -140,11 +140,11 @@ TEST_CASE("the TornadoSim camera frames the storm and its sounds are shipped", "
 
 	const std::filesystem::path shipped = engine::assets::PackagedRoot();
 	for (const char *name :
-		 {"demoassets/tornado/wind.wav",
-		  "demoassets/tornado/circulation.wav",
-		  "demoassets/tornado/rain.wav",
-		  "demoassets/tornado/debris.wav",
-		  "demoassets/tornado/thunder.wav"}) {
+		 {"demoassets/TornadoSim/audio/wind.wav",
+		  "demoassets/TornadoSim/audio/circulation.wav",
+		  "demoassets/TornadoSim/audio/rain.wav",
+		  "demoassets/TornadoSim/audio/debris.wav",
+		  "demoassets/TornadoSim/audio/thunder.wav"}) {
 		INFO(name);
 		CHECK(document.find('"' + std::string(name) + '"') != std::string::npos);
 		const auto file = engine::assets::FindPackaged(shipped, name);

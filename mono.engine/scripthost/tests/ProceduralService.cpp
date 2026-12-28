@@ -25,9 +25,9 @@ using namespace engine;
 namespace {
 	std::string ForestScript(script::Language language) {
 		const auto filename = language == script::Language::Luau ? "ForestVillage.luau" : "ForestVillage.js";
-		auto path = core::Paths::Assets() / "examples/scripts" / filename;
+		auto path = core::Paths::Assets() / "examples/ForestVillage" / filename;
 		if (!std::filesystem::is_regular_file(path))
-			path = engine::testing::SourceRoot() / "mono.engine/examples/assets/scripts" / filename;
+			path = engine::testing::SourceRoot() / "builtin_demos/ForestVillage" / filename;
 		std::ifstream file(path, std::ios::binary);
 		REQUIRE(file.good());
 		return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};

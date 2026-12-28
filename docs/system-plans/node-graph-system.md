@@ -507,8 +507,8 @@ Studio render pipeline (`mono.studio/src/RenderPipeline.cpp:68-71`,
    selection and view survive.
 
 GUI node canvas demo (`mono.engine/gui/src/Input.cpp`,
-`examples/assets/scripts/NodeGraph.luau`,
-`DemoCameras/NodeGraph.client.luau`):
+`builtin_demos/NodeGraph/NodeGraph.luau`,
+`NodeGraph.client.luau`):
 
 1. In `Input.cpp`, route pointer down/move/up over a `NodeCanvas`: drag on a
    node moves `Position` (divided by zoom), drag on empty space changes

@@ -105,13 +105,13 @@ done
 # program's own directory and `Paths::Assets()` defaults to that directory, so
 # those line up; the example scenes stage into `<build>/assets/examples`, a
 # *sibling* of every program directory, and `examples::DemosLoader` reaches the
-# nested `scripts/` and `worlds/` roots through a `Base().parent_path()` fallback.
+# demo folders in it through a `Base().parent_path()` fallback.
 # That fallback holds in a build tree and nowhere else - a client copied
 # anywhere on its own starts, opens Vulkan, and dies with "could not open
 # .../Rings.luau".
 #
-# Copying the complete tree into `<stage>/examples` preserves the nested
-# `scripts/` and `worlds/` roots expected by the launchers.
+# Copying the complete tree into `<stage>/examples` keeps the one folder a demo
+# that the loader and the launchers expect.
 #
 # `panels/` is staged beside them and is deliberately not copied: nothing loads
 # it yet - mono.studio/CMakeLists.txt calls them "not yet the editor's panels" -
@@ -132,7 +132,7 @@ done
 # a copy in each program would make the archive larger by twice its size.
 demo_assets="$build/assets/demoassets"
 if [ ! -f "$demo_assets.stamp" ]; then
-	echo "no baked DemoAssets at $demo_assets" >&2
+	echo "no baked demo assets at $demo_assets" >&2
 	echo "  Engine::examples bakes them during the build; an absent stamp is a partial build." >&2
 	exit 1
 fi

@@ -110,7 +110,7 @@ TEST_CASE("the island has mountains, a sea round it and a wood where the view is
 			CHECK(HeightAt(ground, x, z).value_or(1.0) < 0.0);
 
 	// The views are places, so a change of the recipe or of the rivers can leave them looking
-	// at dry ground: then `client/DemoCameras/Island.client.luau` has to be set anew.
+	// at dry ground: then `Island.client.luau` has to be set anew.
 	REQUIRE(ground.Rivers != nullptr);
 	const auto points = ground.Rivers->Points();
 	const auto away = [](double x, double z, const auto &place) {

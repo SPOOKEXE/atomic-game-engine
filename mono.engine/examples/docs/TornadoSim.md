@@ -36,4 +36,4 @@ PAUSE pauses the weather, which stops the storm and its clock. COND, RAIN and DU
 
 The wind itself is checked by the engine's `WeatherVortex` tests, not here.
 
-Play it with `client --game mono.engine/examples/assets/worlds/TornadoSim.aworld`.
+Play it with `client --game builtin_demos/TornadoSim/TornadoSim.aworld`.

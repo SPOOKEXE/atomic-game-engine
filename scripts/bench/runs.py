@@ -272,7 +272,7 @@ def measured(entry: Entry) -> int:
 
 
 def common(entry: Entry, assets: Path) -> list[str]:
-	command = ["--game" if not entry.scene.startswith("scripts/") else "--script", str(assets / entry.scene)]
+	command = ["--script" if entry.scene.endswith(".luau") else "--game", str(assets / entry.scene)]
 	for name, value in entry.flags.items():
 		command += ["--flag", f"{name}={value}"]
 	return command

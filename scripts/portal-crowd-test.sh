@@ -59,7 +59,7 @@ walk() {
 	store=$(mktemp -d "$out/store.XXXXXX")
 
 	timeout $((seconds + 60)) "$server" \
-		--game "$build/assets/examples/scripts/$scene.luau" \
+		--game "$build/assets/examples/$scene/$scene.luau" \
 		--listen 0 \
 		--max-clients $((count + 16)) \
 		--tick-rate 30 \

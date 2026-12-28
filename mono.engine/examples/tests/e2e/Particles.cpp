@@ -59,8 +59,8 @@ namespace {
 		}
 	};
 
-	constexpr std::string_view BACKFLIP = "demoassets/particles/fox_backflip.atex";
-	constexpr std::string_view JUMP = "demoassets/particles/fox_jump.atex";
+	constexpr std::string_view BACKFLIP = "demoassets/Particles/image/fox_backflip.atex";
+	constexpr std::string_view JUMP = "demoassets/Particles/image/fox_jump.atex";
 
 	// A shipped sheet, read from where the client reads it.
 	engine::assets::TextureData ReadSheet(std::string_view texture) {

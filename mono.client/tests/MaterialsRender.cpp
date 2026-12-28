@@ -167,7 +167,7 @@ TEST_CASE(
 	options.MaximumFrameRate = 60;
 	options.Uncapped = true;
 	options.ScriptPath =
-		(core::Paths::Base().parent_path() / "assets/examples/scripts/Materials.luau").string();
+		(core::Paths::Base().parent_path() / "assets/examples/Materials/Materials.luau").string();
 	options.CaptureSequence = root / "frames";
 	// An empty directory store has no catalogue, so it is never ready.
 	options.ContentSources = {"dir:" + (root / "empty-store").string()};

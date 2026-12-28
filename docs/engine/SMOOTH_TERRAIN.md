@@ -80,10 +80,10 @@ A layer without a material is its plain `Color`. Until the maps of a named mater
 and where it was never published, the `Color` tints a plain brown of the usual brightness
 of ground instead.
 
-The `Island` and `Oasis` demos wear the ten materials of [DemoAssets/ground](../../DemoAssets/ground/README.md):
+The `Island` and `Oasis` demos wear the ten materials of [shared/assets/image/ground](../../builtin_demos/shared/assets/image/ground/README.md):
 grass, the floor of a wood, stones, sands and rock. They are image graphs, the build bakes them, and
 nothing has to be downloaded. Any world of a program that ships them can name one, such as
-`demoassets/ground/meadow.amat`.
+`demoassets/shared/image/ground/meadow.amat`.
 
 `scripts/fetch-materials.py` downloads others that are free to use, such as those of Poly Haven, and
 `contentimport` puts them into your content store:

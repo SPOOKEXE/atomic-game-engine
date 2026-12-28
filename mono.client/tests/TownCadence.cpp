@@ -59,7 +59,7 @@ namespace {
 
 	std::string ReadTown(script::Language language) {
 		const auto filename = language == script::Language::Luau ? "TownCadence.luau" : "TownCadence.js";
-		const auto source = engine::testing::SourceRoot() / "mono.engine/examples/assets/scripts" / filename;
+		const auto source = engine::testing::SourceRoot() / "builtin_demos/TownCadence" / filename;
 		std::ifstream input(source, std::ios::binary);
 		REQUIRE(input.good());
 		return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};

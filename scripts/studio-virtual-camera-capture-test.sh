@@ -60,7 +60,7 @@ if [ -n "$requested_game" ]; then
 		exit 2
 	fi
 else
-	game="$root/mono.engine/examples/assets/worlds/VirtualCameraCapture.agame"
+	game="$root/builtin_demos/VirtualCameraCapture/VirtualCameraCapture.agame"
 	world_name="Virtual Camera Capture"
 fi
 if [ ! -f "$game" ]; then

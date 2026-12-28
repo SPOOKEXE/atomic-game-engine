@@ -33,7 +33,7 @@ heightfield cannot represent. The two domains share graph authoring, chunk
 identity, scheduling, materials, streaming, and publication, but they do not
 pretend to be the same data structure.
 
-The current `mono.engine/examples/assets/scripts/Terrain.luau` and `TerrainCore` remain useful correctness
+The current `builtin_demos/Terrain/Terrain.luau` and `TerrainCore` remain useful correctness
 and performance probes. Their Luau APIs and box output are not contracts for the
 engine implementation.
 

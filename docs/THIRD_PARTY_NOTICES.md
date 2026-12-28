@@ -211,17 +211,17 @@ release:
 | [Chronos v11](https://github.com/Null-MC/Chronos-RP) | CC0-1.0 | Copper blocks with LabPBR maps |
 | [Material Test v0.2](https://github.com/Null-MC/Material-Test) | CC0-1.0 | Metal test blocks with LabPBR maps |
 
-`DemoAssets/` is baked into `assets/demoassets/` of every release archive:
+`builtin_demos/*/assets/` is baked into `assets/demoassets/` of every release archive:
 
 | Files | Licence | Where they come from |
 |---|---|---|
-| `DemoAssets/tornado/*.wav` | MIT | The project author's own recordings |
-| `DemoAssets/video/test-card.mpg` | Not recorded | The picture is ffmpeg's `testsrc2` test pattern. Nobody wrote down how the clip and its sound were made |
-| `DemoAssets/particles/fox_jump.png`, `fox_backflip.png` | May be given away, says the project's owner | Cut from two clips the owner supplied, `source/fox_jump.gif` and `source/fox_backflip.gif`. Who made the clips is not recorded |
+| `builtin_demos/TornadoSim/assets/audio/*.wav` | MIT | The project author's own recordings |
+| `builtin_demos/Assets/assets/video/test-card.mpg` | Not recorded | The picture is ffmpeg's `testsrc2` test pattern. Nobody wrote down how the clip and its sound were made |
+| `builtin_demos/Particles/assets/image/fox_jump.png`, `fox_backflip.png` | May be given away, says the project's owner | Cut from two clips the owner supplied, `source/fox_jump.gif` and `source/fox_backflip.gif`. Who made the clips is not recorded |
 
 Record the origin of `test-card.mpg` before the next release, or replace it.
 
-**`DemoAssets/rally/*.wav`** (60 files) ship with the Rally demo's assets.
+**`builtin_demos/Rally/assets/audio/*.wav`** (60 files) ship with the Rally demo's assets.
 `scripts/make-rally-audio.py` makes them out of numbers, with nothing recorded
 or downloaded, so they are the project's own work under the repository's
 licence.
@@ -235,7 +235,7 @@ repository's licence.
 ## Ported code
 
 **The simplex kernels, analytical-derivative algebra and Worley cell search in
-`mono.engine/examples/assets/scripts/libraries/TerrainCore/Noise.luau` were
+`builtin_demos/shared/libraries/TerrainCore/Noise.luau` were
 ported from [Atlas](https://github.com/shmeatley/atlas) (MIT)**, a procedural
 generation toolkit for Roblox. The file names it at the top and says which
 parts.

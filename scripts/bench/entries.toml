@@ -8,11 +8,11 @@
 #   covers    what it says about the engine
 #   tags      sets it belongs to. `just bench @core` measures one
 #   base      takes everything but the tags from another entry
-#   scene     below mono.engine/examples/assets, for a server or a link
+#   scene     below builtin_demos, for a server or a link
 #   flags     settings by name, as `--flag NAME=VALUE` takes them
 #   args, env more of the command line and the environment
 #   seconds   measured, 60 when it is not said
-#   pipeline  below mono.engine/examples/assets. A demo's header names its own
+#   pipeline  below builtin_demos. A demo's header names its own
 #   was       ids it had before, so that it keeps its history
 #
 # To set a second implementation beside the first, give it a base and the
@@ -98,19 +98,19 @@ covers = "Ray traced light"
 
 [[entry]]
 id = "server.stressphysics"
-scene = "scripts/StressPhysics.luau"
+scene = "StressPhysics/StressPhysics.luau"
 tags = ["core", "bodies", "stress"]
 covers = "A physics tick with no renderer"
 
 [[entry]]
 id = "link.rings"
-scene = "scripts/Rings.luau"
+scene = "Rings/Rings.luau"
 tags = ["core", "net"]
 covers = "Moving parts sent to a client each tick"
 
 [[entry]]
 id = "link.streamedtown"
-scene = "scripts/StreamedTown.luau"
+scene = "StreamedTown/StreamedTown.luau"
 tags = ["core", "net"]
 covers = "Cells of a town sent to a client"
 
@@ -217,13 +217,13 @@ covers = "4K textures that do not fit the default budget"
 
 [[entry]]
 id = "server.serverdefault"
-scene = "scripts/ServerDefault.luau"
+scene = "ServerDefault/ServerDefault.luau"
 tags = ["net"]
 covers = "The world a server starts with"
 
 [[entry]]
 id = "link.replicationstress"
-scene = "scripts/ReplicationStress.luau"
+scene = "ReplicationStress/ReplicationStress.luau"
 tags = ["net", "stress"]
 covers = "More moving rows than a link carries"
 

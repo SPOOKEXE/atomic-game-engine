@@ -64,7 +64,7 @@ Two especially important limits:
    movement inputs, and retains visual correction for smoothing. The remaining gap is a shared,
    player-independent capsule and movement-mode simulation with richer
    collision-aware parity. The existing rewind helper retains positions, not
-   complete historical combat hitboxes. The Arena example (`mono.engine/examples/assets/scripts/Arena.luau`)
+   complete historical combat hitboxes. The Arena example (`builtin_demos/Arena/Arena.luau`)
    explicitly resolves shots against current physics state.
 2. The raytrace shader (`mono.engine/resources/shaders/raytrace.comp`) marches
    the visible depth buffer. The global-illumination shader (`mono.engine/resources/shaders/global-illumination.comp`)
@@ -158,7 +158,7 @@ matters to actual gunplay.
 ### G03. Reusable abilities, attributes, effects, and gameplay cues
 
 P1 for MOBAs, RPGs, and hero shooters. Extension; a complete shared contract was
-not found. Existing MagicCore examples (`mono.engine/examples/assets/scripts/libraries/MagicCore`)
+not found. Existing MagicCore examples (`builtin_demos/shared/libraries/MagicCore`)
 already implement substantial spell, projectile, and status-effect behaviour.
 
 Extract only the reusable needs: typed attributes, resource costs, cooldowns,
@@ -687,7 +687,7 @@ P2; P1 for a terrain-centred game. Extension and planned:
 [terrain system](../system-plans/terrain-system.md).
 
 Saved `Workspace.Terrain` data and the scripted
-`mono.engine/examples/assets/scripts/libraries/TerrainCore`/TerrainRuntime (`mono.engine/examples/assets/scripts/libraries/TerrainRuntime/init.luau`)
+`builtin_demos/shared/libraries/TerrainCore`/TerrainRuntime (`builtin_demos/shared/libraries/TerrainRuntime/init.luau`)
 already provide height fields, chunked greedy box generation, edits, pooled
 parts, and staged rebuilds. The larger gap is a reusable landscape asset and
 Studio workflow with terrain-specific mesh/collision outputs, seams, material

@@ -333,9 +333,7 @@ end
 			const std::filesystem::path scene = Place.Path / "Rally.luau";
 			std::ofstream(scene) << source;
 			if (client != nullptr) {
-				const std::filesystem::path half = Place.Path / "client" / "DemoCameras";
-				std::filesystem::create_directories(half);
-				std::ofstream(half / "Rally.client.luau") << client;
+				std::ofstream(Place.Path / "Rally.client.luau") << client;
 			}
 			engine::script::RuntimeLimits limits;
 			limits.Role =

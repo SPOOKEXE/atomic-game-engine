@@ -48,8 +48,7 @@ namespace {
 	}
 
 	std::string LoadText(std::string_view name) {
-		const std::filesystem::path path =
-			engine::core::Paths::Assets() / "examples" / "pipelines" / std::string(name);
+		const std::filesystem::path path = engine::core::Paths::Assets() / "examples" / name;
 		std::ifstream input(path, std::ios::binary);
 		REQUIRE(input);
 		return std::string(std::istreambuf_iterator<char>(input), {});
@@ -80,12 +79,16 @@ namespace {
 	// recorded with every pass written out by hand, so a composite that stops
 	// expanding to the same passes in the same order shows up here.
 	constexpr Golden GOLDENS[] = {
-		{"RenderFeatures.pipeline", 135, 0x3aa9c12e33ed24d8ull, 244, 0x134a15554f8c43edull},
-		{"CompositorDemo.pipeline", 163, 0xb5a742b76198fefdull, 262, 0x1a1c5af25202e11ull},
-		{"RaytraceDemo.pipeline", 59, 0x3058f04bce4853f4ull, 44, 0x90a8e5d92b9d1d59ull},
-		{"PathtraceDemo.pipeline", 68, 0x784c35e8ec4a444bull, 50, 0x5d4309735188f0ddull},
-		{"PathTracedRoom.pipeline", 25, 0x5b5aa3fe3b758663ull, 42, 0x146b580fef3c1c45ull},
-		{"BlockValley.pipeline", 156, 0x64c8df92773bafb2ull, 256, 0xee320b8d01d1a81dull},
+		{"RenderFeaturesDemo/RenderFeatures.pipeline",
+		 135,
+		 0x3aa9c12e33ed24d8ull,
+		 244,
+		 0x134a15554f8c43edull},
+		{"RenderFeaturesDemo/CompositorDemo.pipeline", 163, 0xb5a742b76198fefdull, 262, 0x1a1c5af25202e11ull},
+		{"RenderFeaturesDemo/RaytraceDemo.pipeline", 59, 0x3058f04bce4853f4ull, 44, 0x90a8e5d92b9d1d59ull},
+		{"RenderFeaturesDemo/PathtraceDemo.pipeline", 68, 0x784c35e8ec4a444bull, 50, 0x5d4309735188f0ddull},
+		{"PathTracedRoom/PathTracedRoom.pipeline", 25, 0x5b5aa3fe3b758663ull, 42, 0x146b580fef3c1c45ull},
+		{"BlockValley/BlockValley.pipeline", 156, 0x64c8df92773bafb2ull, 256, 0xee320b8d01d1a81dull},
 	};
 }
 

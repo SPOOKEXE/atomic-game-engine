@@ -613,7 +613,7 @@ TEST_CASE(
 
 	SECTION("signed compositor numbers survive editor save and reload") {
 		const std::filesystem::path path = engine::core::Paths::Base().parent_path() / "assets" / "examples" /
-										   "pipelines" / "CompositorDemo.pipeline";
+										   "RenderFeaturesDemo" / "CompositorDemo.pipeline";
 		std::ifstream input(path, std::ios::binary);
 		REQUIRE(input);
 		const std::string text(std::istreambuf_iterator<char>(input), {});

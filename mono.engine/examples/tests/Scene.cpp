@@ -1932,7 +1932,7 @@ TEST_CASE(
 	struct Files {
 		std::filesystem::path Root = engine::core::Paths::Base() / "demo-camera-fixture";
 		Files() {
-			std::filesystem::create_directories(Root / "client" / "DemoCameras");
+			std::filesystem::create_directories(Root);
 		}
 		~Files() {
 			std::filesystem::remove_all(Root);
@@ -1940,11 +1940,10 @@ TEST_CASE(
 	} files;
 	for (const bool javascript : {false, true}) {
 		const auto builder = files.Root / (javascript ? "Fixture.js" : "Fixture.luau");
-		const auto companion = files.Root / "client" / "DemoCameras" /
-							   (javascript ? "Fixture.client.js" : "Fixture.client.luau");
+		const auto companion = files.Root / (javascript ? "Fixture.client.js" : "Fixture.client.luau");
 		const auto stagedBuilder =
 			std::filesystem::path(ExamplePath(javascript ? "ForestVillage.js" : "ForestVillage.luau"));
-		const auto stagedCompanion = stagedBuilder.parent_path() / "client" / "DemoCameras" /
+		const auto stagedCompanion = stagedBuilder.parent_path() /
 									 (javascript ? "ForestVillage.client.js" : "ForestVillage.client.luau");
 		{
 			std::ofstream source(builder);

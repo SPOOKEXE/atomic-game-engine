@@ -122,7 +122,7 @@ TEST_CASE("a texture's flipbook facts reach a script", "[scripting][content]") {
 	REQUIRE(
 		engine::scene::RecordTexture(
 			store,
-			Name("demoassets/particles/fox_backflip.atex"),
+			Name("demoassets/Particles/image/fox_backflip.atex"),
 			FlipbookFacts{
 				.Side = 8, .Frames = 48, .FrameRate = 24.0f, .FrameDurations = {}, .CumulativeEnds = {}
 			}
@@ -139,7 +139,7 @@ TEST_CASE("a texture's flipbook facts reach a script", "[scripting][content]") {
 		local textures = ContentService:GetTextures()
 		assert(#textures == 2, "both textures are listed, still or not")
 
-		local fox = ContentService:GetFlipbook("demoassets/particles/fox_backflip.atex")
+		local fox = ContentService:GetFlipbook("demoassets/Particles/image/fox_backflip.atex")
 		assert(fox ~= nil, "the fox is a flipbook")
 		assert(fox.Side == 8, "an 8x8 grid")
 		assert(fox.Frames == 48, "forty-eight of its sixty-four cells hold a frame")

@@ -88,7 +88,7 @@ if [ ! -d "$scenes" ]; then
 fi
 demo_assets="$build/assets/demoassets"
 if [ ! -f "$demo_assets.stamp" ]; then
-	echo "no baked DemoAssets at $demo_assets" >&2
+	echo "no baked demo assets at $demo_assets" >&2
 	echo "  Engine::examples bakes them during the build; an absent stamp is a partial build." >&2
 	exit 1
 fi

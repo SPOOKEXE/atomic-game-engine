@@ -92,7 +92,7 @@ namespace {
 
 	engine::graph::PipelineDocument LoadPipeline(std::string_view name) {
 		const std::filesystem::path path =
-			engine::core::Paths::Assets() / "examples" / "pipelines" / std::string(name);
+			engine::core::Paths::Assets() / "examples" / "RenderFeaturesDemo" / name;
 		std::ifstream input(path, std::ios::binary);
 		REQUIRE(input);
 		const std::string text(std::istreambuf_iterator<char>(input), {});

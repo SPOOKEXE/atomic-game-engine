@@ -68,8 +68,8 @@ namespace {
 }
 
 TEST_CASE("a command-line pipeline selects a parsed demo profile", "[client][pipeline]") {
-	const std::filesystem::path path =
-		engine::core::Paths::Base().parent_path() / "assets/examples/pipelines/RenderFeatures.pipeline";
+	const std::filesystem::path path = engine::core::Paths::Base().parent_path() /
+									   "assets/examples/RenderFeaturesDemo/RenderFeatures.pipeline";
 	PipelineSet profiles;
 	Name selected;
 	std::string error;
@@ -89,8 +89,8 @@ TEST_CASE("a command-line pipeline selects a parsed demo profile", "[client][pip
 TEST_CASE(
 	"a command-line set brings a frame and the subgraph two of its effects share", "[client][pipeline]"
 ) {
-	const std::filesystem::path path =
-		engine::core::Paths::Base().parent_path() / "assets/examples/pipelines/RenderGraphStation.pipeline";
+	const std::filesystem::path path = engine::core::Paths::Base().parent_path() /
+									   "assets/examples/RenderGraphStation/RenderGraphStation.pipeline";
 	const Name frame(client::COMMAND_LINE_RENDER_PIPELINE);
 	const Name halo("station.halo");
 	PipelineSet profiles;
@@ -133,7 +133,9 @@ TEST_CASE(
 	// A frame beside the one named main is there for its inner views.
 	PipelineSet hall;
 	REQUIRE(
-		client::LoadRenderPipelineFile(path.parent_path() / "RecursionHall.pipeline", hall, selected, error)
+		client::LoadRenderPipelineFile(
+			path.parent_path().parent_path() / "RecursionHall/RecursionHall.pipeline", hall, selected, error
+		)
 	);
 	CHECK(selected == frame);
 	CHECK(hall.Find(Name("feed")) != nullptr);

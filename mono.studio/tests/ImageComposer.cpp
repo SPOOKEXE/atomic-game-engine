@@ -766,7 +766,7 @@ TEST_CASE("fitting levels stretches the measured input as one undo point", "[stu
 TEST_CASE("every composer node evaluates in the materials hall graphs", "[studio][imagecomposer]") {
 	SECTION("the materials hall's galaxy graph opens and evaluates in the composer") {
 		const auto script =
-			engine::core::Paths::Base().parent_path() / "assets/examples/scripts/Materials.luau";
+			engine::core::Paths::Base().parent_path() / "assets/examples/Materials/Materials.luau";
 		std::ifstream file(script);
 		REQUIRE(file.good());
 		const std::string text{std::istreambuf_iterator<char>(file), {}};
@@ -885,7 +885,7 @@ TEST_CASE("every composer node evaluates in the materials hall graphs", "[studio
 
 	SECTION("the materials hall's rune tablet uses the node kinds and evaluates in the composer") {
 		const auto script =
-			engine::core::Paths::Base().parent_path() / "assets/examples/scripts/Materials.luau";
+			engine::core::Paths::Base().parent_path() / "assets/examples/Materials/Materials.luau";
 		std::ifstream file(script);
 		REQUIRE(file.good());
 		std::string text{std::istreambuf_iterator<char>(file), {}};
@@ -906,7 +906,8 @@ TEST_CASE("every composer node evaluates in the materials hall graphs", "[studio
 		INFO(diagnostic.Message);
 		REQUIRE(Read(encoded, document, diagnostic));
 		for (const auto kind : EVERY_KIND) {
-			// A tablet has nothing strewn over it. The graphs of DemoAssets/ground show this one.
+			// A tablet has nothing strewn over it. The graphs of builtin_demos/shared/assets/image/ground
+			// show this one.
 			if (kind == "image.scatter") continue;
 			INFO(kind);
 			CHECK(std::any_of(document.Nodes.begin(), document.Nodes.end(), [&](const Node &node) {

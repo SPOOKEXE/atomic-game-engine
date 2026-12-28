@@ -37,9 +37,8 @@ namespace {
 		) {
 			engine::parallel::Jobs::Start(1);
 			Path = engine::core::Paths::Base() / (javascript ? "local-camera.js" : "local-camera.luau");
-			Companion = Path.parent_path() / "client" / "DemoCameras" /
-						(javascript ? "local-camera.client.js" : "local-camera.client.luau");
-			std::filesystem::create_directories(Companion.parent_path());
+			Companion =
+				Path.parent_path() / (javascript ? "local-camera.client.js" : "local-camera.client.luau");
 			std::ofstream source(Path);
 			REQUIRE(source);
 			source

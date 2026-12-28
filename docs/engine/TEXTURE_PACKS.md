@@ -107,13 +107,13 @@ done
 Run the demo. With no other origin named, the client reads that store:
 
 ```sh
-just run --script mono.engine/examples/assets/scripts/BlockValley.luau
+just run --script builtin_demos/BlockValley/BlockValley.luau
 ```
 
 Without the packs the demo still runs, and those blocks are white.
 
 `BlockValley.pipeline` is the same frame with a wider glow, more contrast and more colour. Add
-`--render-pipeline mono.engine/examples/assets/pipelines/BlockValley.pipeline` to use it.
+`--render-pipeline builtin_demos/BlockValley/BlockValley.pipeline` to use it.
 
 ## Serve the packs to players
 
@@ -142,7 +142,7 @@ secret, and put the publisher key in the third command below. Run each command i
 
 ```sh
 PUBLISHER_KEY=...
-.cache/build/dev/server/server --game mono.engine/examples/assets/scripts/BlockValley.luau --listen 9100 \
+.cache/build/dev/server/server --game builtin_demos/BlockValley/BlockValley.luau --listen 9100 \
 	--content-store .cache/valley/content/processed --content-port 0 \
 	--content-grant-key "$(cat .cache/valley/grant-key.txt)" \
 	--flag server.content-mode=redirect \

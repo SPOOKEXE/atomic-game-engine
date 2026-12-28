@@ -2,9 +2,9 @@
 
 // Demo assets that ship with the program, read from a folder beside it.
 //
-// `DemoAssets/<pack>/pillar.glb` in the repository is cooked to
-// `<assets>/demoassets/<pack>/pillar.amesh`, and a scene names it
-// `demoassets/<pack>/pillar.amesh`. The files are trusted as the shaders and
+// `builtin_demos/<demo>/assets/pillar.glb` in the repository is cooked to
+// `<assets>/demoassets/<demo>/pillar.amesh`, and a scene names it
+// `demoassets/<demo>/pillar.amesh`. The files are trusted as the shaders and
 // fonts beside them are: whoever can change them can change the program. So
 // there is no manifest and no signature here.
 //

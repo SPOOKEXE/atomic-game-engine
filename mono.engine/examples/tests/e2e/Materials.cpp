@@ -418,7 +418,7 @@ TEST_CASE(
 	REQUIRE(templateCamera != engine::ecs::NULL_ENTITY);
 	CHECK(
 		engine::script::ActiveSourceOf(store, templateCamera) ==
-		Name("examples/scripts/client/DemoCameras/Materials.client.luau")
+		Name("examples/Materials/Materials.client.luau")
 	);
 
 	// The shader sphere bobs and turns on the heartbeat.

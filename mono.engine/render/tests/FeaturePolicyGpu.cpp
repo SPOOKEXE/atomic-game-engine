@@ -480,7 +480,8 @@ TEST_CASE("the render features demo shows all three layers of its policy", "[ren
 		store, systems, examples::ExamplePath("RenderFeaturesDemo.luau"), error, nullptr, &limits
 	);
 	std::ifstream input(
-		core::Paths::Assets() / "examples" / "pipelines" / "RenderFeatures.pipeline", std::ios::binary
+		core::Paths::Assets() / "examples" / "RenderFeaturesDemo" / "RenderFeatures.pipeline",
+		std::ios::binary
 	);
 	const std::string pipeline(std::istreambuf_iterator<char>(input), {});
 	core::Paths::SetAssetsOverride(assets);

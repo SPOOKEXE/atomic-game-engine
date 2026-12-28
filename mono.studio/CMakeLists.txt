@@ -224,7 +224,7 @@ endif()
 #
 # **Staged as stripped JavaScript, exactly as the examples are**, and for the
 # reason `script/Runtime.hpp` has always given: the engine loads what a toolchain
-# emitted and does not compile TypeScript itself. `mono.engine/examples/assets/scripts`'s own
+# emitted and does not compile TypeScript itself. `builtin_demos`'s own
 # staging carries the argument at length; this is the second caller of it.
 #
 # These are not yet the editor's panels. `mono.studio` keeps Dear ImGui until the

@@ -2213,14 +2213,15 @@ namespace studio {
 
 		// **Located with `DemosLoader` and filed under a relative name**, and
 		// the two are different on purpose. The scenes stage into
-		// `<stage>/assets/examples/scripts` while `Paths::Assets()` is each program's
+		// `<stage>/assets/examples` while `Paths::Assets()` is each program's
 		// own directory - a layout mismatch `DemosLoader` already knows how to
 		// bridge - so finding the file needs its fallback. What goes *into* the
 		// world is the short name, because an absolute path from this machine
 		// would be written into the save file.
-		const Name PATH(std::string("examples/scripts/") + std::string(file));
 		const engine::examples::DemosLoader demos;
-		const Name located(demos.Resolve(engine::examples::DemoKind::Script, file).string());
+		const std::filesystem::path found = demos.Resolve(engine::examples::DemoKind::Script, file);
+		const Name PATH("examples/" + found.parent_path().filename().string() + "/" + std::string(file));
+		const Name located(found.string());
 
 		// **Read now and filed into the world**, rather than left as a path for
 		// the runtime to resolve later. `ReadSource` looks in the cache before
