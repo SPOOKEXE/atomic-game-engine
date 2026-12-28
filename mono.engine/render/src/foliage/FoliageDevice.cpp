@@ -2185,7 +2185,7 @@ namespace engine::render {
 		if (state.Foliage == nullptr) return 0;
 		// Plants that arrive show up in a mirror even when nothing moves.
 		if (const size_t waiting = state.Foliage->Waiting(); waiting != 0)
-			return scene::MixSignature(std::bit_cast<uint64_t>(seconds), waiting) | 1;
+			return scene::NonzeroSignature(scene::MixSignature(std::bit_cast<uint64_t>(seconds), waiting));
 		return state.Foliage->Moving(state.FrameCounter) ? std::bit_cast<uint64_t>(seconds) | 1 : 0;
 	}
 

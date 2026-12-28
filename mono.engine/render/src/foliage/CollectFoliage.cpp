@@ -27,7 +27,7 @@ namespace engine::render {
 			uint64_t key = batches.size();
 			for (const scene::FoliageBatch &batch : batches)
 				key = scene::MixSignature(key, batch.Key);
-			return key | 1;
+			return scene::NonzeroSignature(key);
 		}
 
 		void FillFoliageBatches(std::span<const scene::FoliageBatch> batches, FoliageFieldView &view) {
@@ -88,7 +88,7 @@ namespace engine::render {
 				view.SpeciesKeys.push_back(MixSpecies(0, view.Species.back()));
 				signature = scene::MixSignature(signature, view.SpeciesKeys.back());
 			}
-			view.Revision = signature | 1;
+			view.Revision = scene::NonzeroSignature(signature);
 		}
 	}
 
@@ -135,7 +135,7 @@ namespace engine::render {
 			uint64_t mixed = store.Identity();
 			for (const uint64_t version : read)
 				mixed = scene::MixSignature(mixed, version);
-			return mixed | 1;
+			return scene::NonzeroSignature(mixed);
 		};
 		const uint64_t batches = versions(
 			{store.ComponentChangeVersion<scene::FoliageField>(),

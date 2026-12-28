@@ -627,7 +627,7 @@ namespace engine::render {
 				revision = scene::MixSignature(revision, static_cast<uint16_t>(slot.Index));
 			}
 			revision = scene::MixSignature(revision, deformRevision);
-			frame.InstanceRevision = revision | 1;
+			frame.InstanceRevision = scene::NonzeroSignature(revision);
 		}
 		{
 			std::vector<scene::WormholeRoute> routes;

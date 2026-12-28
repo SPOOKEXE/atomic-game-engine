@@ -527,7 +527,7 @@ namespace engine::render {
 					// One resident GPU row per twin: the mouth it comes out of
 					// tells the twins of one part apart.
 					const uint64_t out = side == 0 ? pair.EntityB : pair.EntityA;
-					twin.Variant = scene::MixSignature(row.Variant ^ 0xD00Dull, out) | 1;
+					twin.Variant = scene::NonzeroSignature(scene::MixSignature(row.Variant ^ 0xD00Dull, out));
 				}
 			}
 		}

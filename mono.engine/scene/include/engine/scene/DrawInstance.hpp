@@ -836,6 +836,17 @@ namespace engine::scene {
 	// @since v0.8
 	uint64_t MixSignature(uint64_t hash, uint64_t word);
 
+	// A signature for a place where zero means that there is none.
+	//
+	// Only zero itself is moved. `| 1` in its place takes the lowest bit of every
+	// signature, which may be all that the last word changed.
+	//
+	// @param signature What `MixSignature` gave.
+	// @return The same signature, or one for zero.
+	constexpr uint64_t NonzeroSignature(uint64_t signature) {
+		return signature != 0 ? signature : 1;
+	}
+
 	// What a draw list looks like, as one number.
 	//
 	// **The question this answers is "would drawing this again produce the same

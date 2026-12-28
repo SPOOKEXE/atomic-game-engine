@@ -5520,7 +5520,9 @@ namespace client {
 		if (!deformRows.Rows.empty()) {
 			deformedDrawn.assign(drawn.begin(), drawn.end());
 			const uint64_t changed = engine::render::ApplyMeshDeformers(deformedDrawn, deformRows);
-			if (drawnRevision != 0) drawnRevision = engine::scene::MixSignature(drawnRevision, changed) | 1;
+			if (drawnRevision != 0)
+				drawnRevision =
+					engine::scene::NonzeroSignature(engine::scene::MixSignature(drawnRevision, changed));
 			drawn = deformedDrawn;
 		}
 

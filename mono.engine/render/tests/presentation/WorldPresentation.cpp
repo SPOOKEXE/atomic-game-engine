@@ -1671,7 +1671,9 @@ TEST_CASE("the rows are signed only while nothing else of the picture moved", "[
 	view.Instances = instances;
 	uint64_t last = 0;
 	const auto signature = [&] {
-		return render::ScenePresentationSignaturesOf(view, {.LastBesideRows = &last}).Objects;
+		render::ScenePresentationState state;
+		state.LastBesideRows = &last;
+		return render::ScenePresentationSignaturesOf(view, state).Objects;
 	};
 	const auto first = signature();
 	const auto still = signature();

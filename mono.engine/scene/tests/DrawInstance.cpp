@@ -590,6 +590,15 @@ TEST_CASE("a signature holds for an unchanged list and moves with count and orde
 		engine::scene::MixSignature(engine::scene::MixSignature(base, 1u), 2u) !=
 		engine::scene::MixSignature(engine::scene::MixSignature(base, 2u), 1u)
 	);
+
+	// Where zero means none, only zero moves: two flags that differ in the lowest bit of the
+	// last word stay two signatures.
+	CHECK(engine::scene::NonzeroSignature(0) != 0);
+	for (uint64_t word = 0; word < 16; word += 2)
+		CHECK(
+			engine::scene::NonzeroSignature(engine::scene::MixSignature(base, word)) !=
+			engine::scene::NonzeroSignature(engine::scene::MixSignature(base, word + 1))
+		);
 }
 
 TEST_CASE("every field a surface can see moves the signature", "[scene][drawinstance]") {
