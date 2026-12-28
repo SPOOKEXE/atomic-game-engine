@@ -1,3 +1,4 @@
+#include "OwnInstances.hpp"
 #include "PlantGeometry.hpp"
 #include "Publisher.hpp"
 #include "Seeds.hpp"
@@ -38,8 +39,10 @@ namespace engine::vegetation {
 			};
 		}
 
-		ecs::Entity MakeMesh(ecs::Store &store, std::string_view name, scene::PreparedEditableMesh mesh) {
-			const ecs::Entity made = store.CreateInstance(scene::EditableMeshClass(), name);
+		ecs::Entity MakeMesh(
+			ecs::Store &store, bool playersOwn, std::string_view name, scene::PreparedEditableMesh mesh
+		) {
+			const ecs::Entity made = MakeFor(store, playersOwn, scene::EditableMeshClass(), name);
 			if (made == ecs::NULL_ENTITY) return made;
 			if (scene::CommitEditableMesh(store, made, std::move(mesh), 0) ==
 				scene::EditableMeshCommit::Applied)
@@ -66,23 +69,24 @@ namespace engine::vegetation {
 
 	ecs::Entity
 	MakePlantMesh(ecs::Store &store, const SpeciesRecipe &recipe, const PlantOptions &options, size_t level) {
-		return MakeMesh(store, recipe.Name, GrowPlantMesh(recipe, options, level).Mesh);
+		return MakeMesh(store, options.PlayersOwn, recipe.Name, GrowPlantMesh(recipe, options, level).Mesh);
 	}
 
 	ecs::Entity MakePlant(ecs::Store &store, const SpeciesRecipe &recipe, const PlantOptions &options) {
 		const Plant plant = GrowPlant(recipe, RequestOf(recipe, options));
 		std::array<FittedMesh, PLANT_LEVELS> meshes = MeshesOfPlant(recipe, plant);
-		const ecs::Entity model = store.CreateInstance(ClassOf("Model"), recipe.Name);
+		const ecs::Entity model = MakeFor(store, options.PlayersOwn, ClassOf("Model"), recipe.Name);
 		if (model == ecs::NULL_ENTITY) return model;
 
 		scene::PartDesc desc;
+		desc.PlayersOwn = options.PlayersOwn || store.AdoptOnly();
 		desc.Class = ClassOf("MeshPart");
 		desc.Shape = scene::ShapeKind::Mesh;
 		desc.Size = meshes[0].HalfExtent * 2.0f;
 		desc.Frame = options.Frame;
 		desc.Frame.Position = options.Frame.PointToWorldSpace(meshes[0].Centre);
 		const ecs::Entity part = scene::MakePart(store, desc);
-		const ecs::Entity material = store.CreateInstance(ClassOf("Material"), "Look");
+		const ecs::Entity material = MakeFor(store, options.PlayersOwn, ClassOf("Material"), "Look");
 		if (part == ecs::NULL_ENTITY || material == ecs::NULL_ENTITY) {
 			store.DestroyInstance(model);
 			return ecs::NULL_ENTITY;
@@ -98,8 +102,9 @@ namespace engine::vegetation {
 			static_cast<float>(std::max<size_t>(meshes[0].Prepared.Geometry.Indices.size(), 1));
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			const float share = static_cast<float>(meshes[level].Prepared.Geometry.Indices.size()) / whole;
-			const ecs::Entity mesh =
-				MakeMesh(store, "Level" + std::to_string(level), std::move(meshes[level].Prepared));
+			const ecs::Entity mesh = MakeMesh(
+				store, options.PlayersOwn, "Level" + std::to_string(level), std::move(meshes[level].Prepared)
+			);
 			if (mesh == ecs::NULL_ENTITY) continue;
 			store.SetParent(mesh, part);
 			const core::Name content = scene::EditableMeshContentName(store, mesh);
@@ -122,6 +127,7 @@ namespace engine::vegetation {
 		const Trunk trunk = options.Collide ? TrunkOf(recipe, options.Age, 1.0f) : Trunk{};
 		if (trunk.Radius > 0.0f) {
 			scene::PartDesc stem;
+			stem.PlayersOwn = desc.PlayersOwn;
 			stem.Shape = scene::ShapeKind::Cylinder;
 			stem.Size = {trunk.Radius * 2.0f, trunk.Height, trunk.Radius * 2.0f};
 			stem.Frame = options.Frame;

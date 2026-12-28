@@ -142,6 +142,12 @@ namespace engine::render {
 
 	// The world whose plants a view shows.
 	std::pair<uint64_t, core::Name> FoliageWorldOf(const View &view);
+	// Who has a mesh of a plant, and a picture that mesh wears. What a script made is in the
+	// world the plants are from, which for a player's panel is not the world of its parts.
+	core::Name FoliageMeshOwner(const RendererAccess::Impl &state, const View &view, const core::Name &name);
+	core::Name FoliageTextureOwner(
+		const RendererAccess::Impl &state, const View &view, const core::Name &name, const core::Name &mesh
+	);
 	uint64_t FoliageFieldKey(uint64_t world, const core::Name &name, ecs::Entity source);
 	inline glm::vec3 FoliageVector(const core::Vector3 &v) {
 		return {v.X, v.Y, v.Z};

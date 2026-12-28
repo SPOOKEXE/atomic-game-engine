@@ -13,6 +13,7 @@
 #include "OptionTable.hpp"
 
 #include <engine/core/Name.hpp>
+#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/PropertyType.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/script/Codec.hpp>
@@ -43,10 +44,14 @@ namespace engine::script {
 			std::abort();
 		}
 
+		// Whether what this call makes belongs to one player's side alone.
+		bool OnClient(ScriptCall &call) {
+			return call.World().AdoptOnly() || (call.Role().Client && !call.Role().Server);
+		}
+
 		// Raises on a client, whose edit the server would overwrite.
 		void RequireGardener(ScriptCall &call) {
-			if (call.World().AdoptOnly() || (call.Role().Client && !call.Role().Server))
-				call.Raise("VegetationService can only change plants on the server");
+			if (OnClient(call)) call.Raise("VegetationService can only change plants on the server");
 		}
 
 		// A layer argument, or null for every layer when it may be left out.
@@ -145,10 +150,18 @@ namespace engine::script {
 		// `VegetationService:SetRecipe(species, recipe)` -> `VegetationSpecies`
 		//
 		// Fields left out keep what the species has now, or the defaults of a new
-		// one. Layers that grow it change at once.
+		// one. Layers that grow it change at once. A client can store species of its
+		// own, and none that the engine or the server has: its layers would show other
+		// plants than the server grows.
 		void ServiceSetRecipe(ScriptCall &call) {
-			RequireGardener(call);
 			const std::string name = call.AsBoundedString(0, 256);
+			if (OnClient(call)) {
+				const ecs::Entity now = vegetation::SpeciesInstance(call.World(), name);
+				vegetation::SpeciesRecipe known;
+				if (now != ecs::NULL_ENTITY ? !ecs::IsClientLocalInstance(call.World(), now)
+											: vegetation::FindSpecies(call.World(), name, known))
+					RequireGardener(call);
+			}
 			if (!vegetation::IsSpeciesName(name))
 				RefuseVegetation(call, "'" + name + "' cannot name a species");
 			ScriptValue table;
@@ -166,7 +179,7 @@ namespace engine::script {
 			if (const std::string wrong = vegetation::ReadSpecies(text, recipe); !wrong.empty())
 				RefuseVegetation(call, wrong);
 			recipe.Name = name;
-			const ecs::Entity held = vegetation::StoreSpecies(call.World(), recipe);
+			const ecs::Entity held = vegetation::StoreSpecies(call.World(), recipe, OnClient(call));
 			if (held == ecs::NULL_ENTITY) call.Raise("this world cannot store a species");
 			call.ReturnInstance(held);
 		}
@@ -174,6 +187,7 @@ namespace engine::script {
 		vegetation::PlantOptions PlantOptionsAt(ScriptCall &call, size_t index, size_t *level) {
 			OptionTable options(call, index);
 			vegetation::PlantOptions plant;
+			plant.PlayersOwn = OnClient(call);
 			plant.Seed = options.Whole("Seed", plant.Seed);
 			plant.Age = std::clamp(options.Number("Age", plant.Age), 0.0f, 1.0f);
 			plant.Season = options.Number("Season", plant.Season);

@@ -1,3 +1,5 @@
+#include "OwnInstances.hpp"
+
 #include <engine/core/Log.hpp>
 #include <engine/core/math/Noise.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -104,14 +106,14 @@ namespace engine::vegetation {
 		return names;
 	}
 
-	ecs::Entity StoreSpecies(ecs::Store &store, const SpeciesRecipe &recipe) {
+	ecs::Entity StoreSpecies(ecs::Store &store, const SpeciesRecipe &recipe, bool playersOwn) {
 		if (!IsSpeciesName(recipe.Name)) return ecs::NULL_ENTITY;
 		ecs::Entity held = SpeciesInstance(store, recipe.Name);
 		if (held == ecs::NULL_ENTITY) {
 			const ecs::Entity storage =
 				scene::ServiceOf(store, ecs::Classes::Find(core::Name("ReplicatedStorage")));
 			if (storage == ecs::NULL_ENTITY) return ecs::NULL_ENTITY;
-			held = store.CreateInstance(VegetationSpeciesClass(), recipe.Name);
+			held = MakeFor(store, playersOwn, VegetationSpeciesClass(), recipe.Name);
 			if (held == ecs::NULL_ENTITY) return held;
 			store.SetParent(held, storage);
 		}

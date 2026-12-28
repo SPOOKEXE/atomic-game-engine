@@ -239,6 +239,20 @@ namespace engine::render {
 		return {view.World, view.WorldName};
 	}
 
+	core::Name FoliageMeshOwner(const RendererAccess::Impl &state, const View &view, const core::Name &name) {
+		const core::Name content = view.ContentOwnerOf(view.WorldName), world = FoliageWorldOf(view).second;
+		const core::Name own = state.ViewMeshOwner(name, content, world);
+		return world == view.WorldName || state.Meshes.Has(name, own)
+				   ? own
+				   : state.ViewMeshOwner(name, content, view.WorldName);
+	}
+
+	core::Name FoliageTextureOwner(
+		const RendererAccess::Impl &state, const View &view, const core::Name &name, const core::Name &mesh
+	) {
+		return state.TextureContentOwnerWithFallback(name, mesh, FoliageWorldOf(view).second, view.WorldName);
+	}
+
 	uint64_t FoliageFieldKey(uint64_t world, const core::Name &name, ecs::Entity source) {
 		return scene::MixSignature(scene::MixSignature(world, name.Id()), source.Id);
 	}
@@ -628,9 +642,8 @@ namespace engine::render {
 				const core::Name &name = mesh.Textures[run];
 				if (!name.IsValid()) continue;
 				// Half, where the host has not kept the pixels.
-				const std::optional<glm::vec4> mean = state.Textures.MeanOf(
-					name, state.TextureContentOwnerWithFallback(name, ladder.ContentOwner, view.WorldName, {})
-				);
+				const std::optional<glm::vec4> mean =
+					state.Textures.MeanOf(name, FoliageTextureOwner(state, view, name, ladder.ContentOwner));
 				// In steps, as the average of a coarser version is a little off.
 				Solid[run] = std::round(std::clamp(mean ? mean->a : 0.5f, 0.0f, 1.0f) * 64.0f) / 64.0f;
 			}
@@ -698,7 +711,7 @@ namespace engine::render {
 		glm::vec3 low(FOLIAGE_NEVER), high(-FOLIAGE_NEVER);
 		for (uint32_t level = 0; level < scene::FOLIAGE_LODS && species.Meshes[level].IsValid(); ++level) {
 			const core::Name &name = species.Meshes[level];
-			const core::Name owner = state.ViewMeshOwner(name, contentOwner, view.WorldName);
+			const core::Name owner = FoliageMeshOwner(state, view, name);
 			if (!state.Meshes.Has(name, owner)) continue;
 			const MeshEntry &mesh = state.Meshes.Resolve(name, owner);
 			// A packed mesh has no vertex buffer this pass could read.
@@ -744,7 +757,11 @@ namespace engine::render {
 			if (state.ImpostorsEverywhere) ladder.ImpostorStart = FOLIAGE_AT_ONCE;
 			// The finest mesh is what it is a picture of, holes and all.
 			ladder.ImpostorKey = scene::MixSignature(
-				scene::MixSignature(species.Meshes[levels[0]].Id(), contentOwner.Id()),
+				scene::MixSignature(
+					scene::MixSignature(species.Meshes[levels[0]].Id(), contentOwner.Id()),
+					// Two worlds can each have a made mesh of this name.
+					FoliageMeshOwner(state, view, species.Meshes[levels[0]]).Id()
+				),
 				uint64_t(std::bit_cast<uint32_t>(species.AlphaCutoff)) << 32 | 1u
 			);
 			ladder.Impostor = state.Impostors->Find(ladder.ImpostorKey, *ladder.Meshes[0]);
@@ -1187,8 +1204,7 @@ namespace engine::render {
 					call.Texture = state.Textures.Default();
 					uint64_t picture = 0;
 					if (name.IsValid()) {
-						const core::Name owner =
-							state.TextureContentOwnerWithFallback(name, contentOwner, view.WorldName, {});
+						const core::Name owner = FoliageTextureOwner(state, view, name, contentOwner);
 						SDL_GPUTexture *const found = state.Textures.FindWorn(name, owner);
 						// Leaves without their holes are worse than no leaves for a moment.
 						call.Hidden = found == nullptr && state.AwaitingTexture(name, owner);
@@ -1278,29 +1294,27 @@ namespace engine::render {
 			bool ready = true;
 			const auto runsOf = [&](const MeshEntry &from) {
 				std::vector<BakeRun> runs;
-				const auto list = [&](const MeshRange &range,
-									  core::Name name,
-									  const std::array<float, 4> &colour) {
-					if (range.IndexCount == 0) return;
-					BakeRun &run = runs.emplace_back();
-					run.Range = range;
-					run.Texture = state.Textures.Default();
-					run.Material.Colour = {colour[0], colour[1], colour[2], colour[3]};
-					run.Material.Surface = {
-						ladder.Look.Roughness,
-						ladder.Look.AlphaCutoff,
-						ladder.Look.Translucency,
-						(name.IsValid() ? 1.0f : 0.0f) + (ladder.Flat ? 2.0f : 0.0f)
+				const auto list =
+					[&](const MeshRange &range, core::Name name, const std::array<float, 4> &colour) {
+						if (range.IndexCount == 0) return;
+						BakeRun &run = runs.emplace_back();
+						run.Range = range;
+						run.Texture = state.Textures.Default();
+						run.Material.Colour = {colour[0], colour[1], colour[2], colour[3]};
+						run.Material.Surface = {
+							ladder.Look.Roughness,
+							ladder.Look.AlphaCutoff,
+							ladder.Look.Translucency,
+							(name.IsValid() ? 1.0f : 0.0f) + (ladder.Flat ? 2.0f : 0.0f)
+						};
+						if (!name.IsValid()) return;
+						const core::Name owner = FoliageTextureOwner(state, view, name, ladder.ContentOwner);
+						SDL_GPUTexture *const texture = state.Textures.Find(name, owner);
+						ready = ready && (texture != nullptr || !state.AwaitingTexture(name, owner));
+						run.Texture = texture != nullptr ? texture : state.Textures.Missing();
+						if (&from == &mesh)
+							recipe = scene::MixSignature(recipe, state.Textures.RevisionOf(name, owner));
 					};
-					if (!name.IsValid()) return;
-					const core::Name owner =
-						state.TextureContentOwnerWithFallback(name, ladder.ContentOwner, view.WorldName, {});
-					SDL_GPUTexture *const texture = state.Textures.Find(name, owner);
-					ready = ready && (texture != nullptr || !state.AwaitingTexture(name, owner));
-					run.Texture = texture != nullptr ? texture : state.Textures.Missing();
-					if (&from == &mesh)
-						recipe = scene::MixSignature(recipe, state.Textures.RevisionOf(name, owner));
-				};
 				if (from.Runs.empty()) list(from.Whole, {}, {1.0f, 1.0f, 1.0f, 1.0f});
 				for (size_t run = 0; run < from.Runs.size(); ++run)
 					list(

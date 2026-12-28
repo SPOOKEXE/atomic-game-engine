@@ -165,8 +165,9 @@ namespace engine::vegetation {
 	// Stores a recipe in the world under its own name, under `ReplicatedStorage`.
 	// An instance of that name is overwritten.
 	//
+	// @param playersOwn Whether a new instance is one player's alone.
 	// @return The instance, or null when the world has no place for it.
-	ecs::Entity StoreSpecies(ecs::Store &store, const SpeciesRecipe &recipe);
+	ecs::Entity StoreSpecies(ecs::Store &store, const SpeciesRecipe &recipe, bool playersOwn = false);
 
 	// The recipes a layer grows, in a fixed order, at most
 	// `MAXIMUM_LAYER_SPECIES`. Names that mean nothing are skipped.

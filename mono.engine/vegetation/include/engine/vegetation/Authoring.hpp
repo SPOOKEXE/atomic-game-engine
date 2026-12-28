@@ -42,6 +42,8 @@ namespace engine::vegetation {
 		core::CFrame Frame;
 		// Whether a woody plant gets a solid stem.
 		bool Collide = true;
+		// Whether it is one player's alone, made by a script on that player's side.
+		bool PlayersOwn = false;
 	};
 
 	// Grows a plant as a `Model`: a `MeshPart` holding its four `EditableMesh`

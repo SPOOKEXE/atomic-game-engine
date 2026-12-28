@@ -13,6 +13,7 @@
 #include "RayMesh.hpp"
 #include "RayScene.hpp"
 #include "RendererState.hpp"
+#include "foliage/FoliageDevice.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -130,8 +131,7 @@ namespace engine::render {
 	) const {
 		const core::Name name = species.Meshes[0];
 		if (!name.IsValid()) return 0;
-		const core::Name content = view.ContentOwnerOf(view.WorldName);
-		const core::Name owner = state.ViewMeshOwner(name, content, view.WorldName);
+		const core::Name owner = FoliageMeshOwner(state, view, name);
 		if (!state.Meshes.Has(name, owner)) return 0;
 		const MeshEntry &entry = state.Meshes.Resolve(name, owner);
 		uint64_t stamp = MixPlants(1, entry.Revision);
@@ -139,10 +139,7 @@ namespace engine::render {
 			if (texture.IsValid())
 				stamp = MixPlants(
 					stamp,
-					state.Textures.RevisionOf(
-						texture,
-						state.TextureContentOwnerWithFallback(texture, owner, view.WorldName, view.WorldName)
-					)
+					state.Textures.RevisionOf(texture, FoliageTextureOwner(state, view, texture, owner))
 				);
 		// Never zero, which is a species whose mesh is not here.
 		return stamp | 1;
@@ -153,8 +150,7 @@ namespace engine::render {
 	RayScene::PlantOf(RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species) {
 		const core::Name name = species.Meshes[0];
 		if (!name.IsValid()) return nullptr;
-		const core::Name owner =
-			state.ViewMeshOwner(name, view.ContentOwnerOf(view.WorldName), view.WorldName);
+		const core::Name owner = FoliageMeshOwner(state, view, name);
 		if (!state.Meshes.Has(name, owner)) return nullptr;
 		const MeshEntry &entry = state.Meshes.Resolve(name, owner);
 		PlantLook &look = PlantLooks[{name.Id(), owner.Id()}];
@@ -174,8 +170,9 @@ namespace engine::render {
 			const auto &tint = entry.Colours[run];
 			means[run] = {tint[0], tint[1], tint[2], tint[3]};
 			if (entry.Textures[run].IsValid())
-				means[run] *= MeanOf(state, {entry.Textures[run], owner, view.WorldName, view.WorldName})
-								  .value_or(glm::vec4(0.3f, 0.4f, 0.2f, 0.5f));
+				means[run] *=
+					MeanOf(state, {entry.Textures[run], owner, FoliageWorldOf(view).second, view.WorldName})
+						.value_or(glm::vec4(0.3f, 0.4f, 0.2f, 0.5f));
 		}
 		// Channel zero paints a plant by its vertices.
 		const std::span<const float> painted = (entry.AttributeMask & 1u) != 0
@@ -265,8 +262,7 @@ namespace engine::render {
 	RayScene::ModelOf(RendererAccess::Impl &state, const View &view, const scene::FoliageSpecies &species) {
 		const core::Name name = species.Meshes[0];
 		if (!name.IsValid()) return nullptr;
-		const core::Name owner =
-			state.ViewMeshOwner(name, view.ContentOwnerOf(view.WorldName), view.WorldName);
+		const core::Name owner = FoliageMeshOwner(state, view, name);
 		if (!state.Meshes.Has(name, owner)) return nullptr;
 		const MeshEntry &entry = state.Meshes.Resolve(name, owner);
 		PlantModel &model = PlantModels[{
@@ -321,7 +317,9 @@ namespace engine::render {
 				material.Base = {colour[0], colour[1], colour[2], colour[3]};
 			}
 			if (run < entry.Textures.size() && entry.Textures[run].IsValid()) {
-				const RayLayers::Wanted wanted{entry.Textures[run], owner, view.WorldName, view.WorldName};
+				const RayLayers::Wanted wanted{
+					entry.Textures[run], owner, FoliageWorldOf(view).second, view.WorldName
+				};
 				material.Flags |= ray_material::CUTOUT;
 				material.Colour = Colours.LayerOf(wanted);
 				if (material.Colour >= 0)
@@ -401,6 +399,8 @@ namespace engine::render {
 			return true;
 		});
 		uint64_t signature = view.Foliage.empty() ? 1 : 2;
+		// Studio's panels of one server share a scene, and each player's plants are their own.
+		if (!view.Foliage.empty()) signature = MixPlants(signature, FoliageWorldOf(view).second.Id());
 		for (const FoliageFieldView &field : view.Foliage) {
 			signature = MixPlants(MixPlants(signature, field.Source.Id), field.Revision);
 			signature = MixPlants(signature, BitsOf(field.Frame.Position.X, field.Frame.Position.Y));

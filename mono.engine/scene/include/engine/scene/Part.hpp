@@ -95,6 +95,10 @@ namespace engine::scene {
 		// `RigidBody` is on every part either way, since v0.15: what a part
 		// weighs is not the world's decision about whether it may move it.
 		bool Simulated = false;
+
+		// Whether it is one player's alone, made in that player's copy of a world, where
+		// nothing else may be made. The server never hears of it.
+		bool PlayersOwn = false;
 	};
 
 	// The `Part` class id.

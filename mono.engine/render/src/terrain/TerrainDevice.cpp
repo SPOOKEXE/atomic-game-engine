@@ -610,7 +610,7 @@ namespace engine::render {
 			for (size_t map = 0; map < names.size(); ++map) {
 				if (!names[map].IsValid()) continue;
 				const core::Name owner =
-					state.TextureContentOwnerWithFallback(names[map], contentOwner, view.WorldName, {});
+					state.TextureContentOwnerWithFallback(names[map], contentOwner, name, view.WorldName);
 				found[map] = state.Textures.Peek(names[map], owner);
 				if (const auto stream = state.Textures.StreamOf(names[map], owner))
 					state.Textures.RequestDetail(stream, 1.0f / float(side), float(side));

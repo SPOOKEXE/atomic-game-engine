@@ -13,6 +13,7 @@
 #include <engine/vegetation/Streaming.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 #include <memory>
@@ -271,6 +272,8 @@ TEST_CASE("plants cleared, put back and grown are heard in both languages", "[sc
 TEST_CASE("a client asks about plants and may not take them", "[scripting][vegetation]") {
 	const auto storeHeld = Fresh("vegetation_service_client");
 	Store &store = *storeHeld;
+	// As a client of its own, and as a player's copy of a server's world.
+	store.SetAdoptOnly(GENERATE(false, true));
 	engine::script::RuntimeLimits limits;
 	limits.Role = engine::script::HostRole::OfClient();
 	const auto runtime = MakeRuntime(store, Language::Luau, limits);
@@ -287,5 +290,17 @@ TEST_CASE("a client asks about plants and may not take them", "[scripting][veget
 			local ok, why = pcall(call)
 			assert(not ok and string.find(tostring(why), 'only change plants on the server', 1, true), tostring(why))
 		end
+
+		-- A kind of its own it may grow, and what it grew is its own to change.
+		for height = 3, 4 do
+			local held = vegetation:SetRecipe('Mine', {Form = 'Shrub', Size = {Height = height}})
+			assert(held.Name == 'Mine' and vegetation:GetRecipe('Mine').Size.Height == height)
+		end
+		local mesh = vegetation:CreatePlantMesh('Mine', {Seed = 2})
+		mesh.Name = 'Renamed'
+		mesh.Parent = game:GetService('ReplicatedStorage')
+		local plant = vegetation:CreatePlant('Oak', {Seed = 2})
+		plant.Parent = workspace
+		assert(plant:IsDescendantOf(workspace) and mesh.Name == 'Renamed')
 	)");
 }

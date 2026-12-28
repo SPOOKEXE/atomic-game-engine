@@ -179,7 +179,8 @@ vegetation:SetRecipe("Oak", { Size = { Height = 20 } }) -- every layer with oaks
 ```
 
 `SetRecipe` stores the recipe as a `VegetationSpecies` in `ReplicatedStorage`. It
-is saved with the world and sent to clients.
+is saved with the world and sent to clients. A client script can store a species of
+its own under a new name, for plants that only its player sees.
 
 ## One plant
 
@@ -199,8 +200,8 @@ vegetation:Restore(layer)
 
 `GetPlantsNear` works plants out from the layer and the paint, so a server that
 draws nothing gives the same answer as a client. What was taken is remembered on
-the layer, up to 1024 places, and is saved and replicated. Recipes and clearings
-can only be changed on the server.
+the layer, up to 1024 places, and is saved and replicated. Clearings, and recipes that
+the engine or the server has, can only be changed on the server.
 
 `PlantsCleared` and `PlantsRestored` fire with `{ Layer, Position, Radius }`.
 `LayerGrown` fires with `{ Layer }` when everything near the viewers stands.

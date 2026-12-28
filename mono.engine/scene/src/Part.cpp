@@ -280,10 +280,12 @@ namespace engine::scene {
 			return ecs::NULL_ENTITY;
 		}
 
-		const ecs::Entity part = store.CreateInstance(klass);
+		const ecs::Entity part =
+			desc.PlayersOwn ? store.CreatePredictedInstance(klass) : store.CreateInstance(klass);
 		if (part == ecs::NULL_ENTITY) {
 			return part;
 		}
+		if (desc.PlayersOwn) store.Set(part, ecs::ClientLocal{});
 
 		// Half, once, here. `Size` is the full extent because that is what a
 		// person types and what the Roblox property is called; every consumer
