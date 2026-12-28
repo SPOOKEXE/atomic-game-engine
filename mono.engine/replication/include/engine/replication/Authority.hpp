@@ -1622,6 +1622,10 @@ namespace engine::replication {
 			// all clients. The store and change version they were built at let
 			// another authority over the same store copy both lists.
 			std::vector<PoseCode> Codes;
+
+			// Whether `Rests` says how this slot's rows cross. See `StandsExact`.
+			bool Rests = false;
+
 			uint64_t CodesIdentity = 0;
 			uint64_t CodesVersion = 0;
 
@@ -2163,8 +2167,33 @@ namespace engine::replication {
 		) const;
 
 		// One value's pose code through its wire form, or `NO_POSE_CODE` when
-		// this value's is longer than `POSE_CODE_BYTES`.
-		static void EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code);
+		// this value's is longer than `POSE_CODE_BYTES`. `exact` as in `StandsExact`.
+		static void
+		EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, bool exact, PoseCode &code);
+
+		// How one entity's pose crosses: exact while it stands still, compact while
+		// it moves. One answer for every client, so the snapshot, the delta and the
+		// audit agree on what a client holds.
+		struct PoseRest {
+			uint64_t Entity = 0;
+			// `ObservationRound` of the last change.
+			uint64_t ChangedAt = 0;
+			bool Exact = true;
+		};
+
+		// Whether the pose of this entity crosses by `ecs::WireFormat::WriteExact`.
+		// Always `false` for a crossing whose changes are not observed row by row.
+		bool StandsExact(const Crossing &crossing, ecs::Entity entity) const;
+
+		// Adds to a pose slot's rows what has just come to a stand and was last sent
+		// compact, so that every client gets where it stands.
+		void AddRested(ecs::Store &store, Crossing &crossing, std::span<const ecs::ComponentId> suppressors);
+
+		// Makes room for the rests of these rows, which workers then write.
+		void ReserveRests(std::span<const ChangedRow> rows);
+
+		// The seat of an entity `ReserveRests` made room for.
+		PoseRest &RestAt(uint64_t entity);
 
 		// Builds every slot's `Crossing::Rows` from what its detector named, and
 		// the pose slot's codes beside them, or copies that slot from a `shared`
@@ -2299,6 +2328,13 @@ namespace engine::replication {
 		// about a component, which is what lets that loop take the registry's
 		// process-wide mutex **zero** times. See `Crossing`.
 		std::vector<Crossing> Crossings;
+
+		// `PoseRest` by entity index, in pages as `Client::PoseSlotOf` is, for the
+		// store of this identity.
+		//@{
+		std::vector<std::vector<std::vector<PoseRest>>> Rests;
+		uint64_t RestsIdentity = 0;
+		//@}
 
 		// The attribute table's journal as this authority last read it: which
 		// table (`ecs::AttributeTable::JournalId`) in which store, and the

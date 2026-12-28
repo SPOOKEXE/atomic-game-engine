@@ -40,6 +40,12 @@ namespace engine::scene {
 		static_assert(WIRE_STEPS < -static_cast<int32_t>(WIDE_POSITION));
 		static_assert(WIRE_TRANSFORM_WIDE_BYTES == sizeof(int16_t) + 3 * sizeof(float) + sizeof(uint32_t));
 
+		// The rotation word of a wide pose whose rotation follows as four floats.
+		// `PackRotation` never makes it: its highest component code is 1022.
+		constexpr uint32_t WIDE_ROTATION = UINT32_MAX;
+		static_assert(2 * WIRE_ROTATION_STEPS < static_cast<int32_t>(ROTATION_MASK));
+		static_assert(WIRE_TRANSFORM_EXACT_BYTES == WIRE_TRANSFORM_WIDE_BYTES + 4 * sizeof(float));
+
 		// One axis, onto the grid.
 		//
 		// **Clamped rather than wrapped**: a speed past its grid is the fastest
@@ -210,21 +216,67 @@ namespace engine::scene {
 			return std::clamp(value, -WIRE_POSITION_LIMIT_METRES, WIRE_POSITION_LIMIT_METRES);
 		}
 
+		void WriteGridPosition(core::ByteWriter &writer, const core::Vector3 &at) {
+			writer.WriteInt16(Encode(at.X, POSITION_SCALE));
+			writer.WriteInt16(Encode(at.Y, POSITION_SCALE));
+			writer.WriteInt16(Encode(at.Z, POSITION_SCALE));
+		}
+
+		void WriteWidePosition(core::ByteWriter &writer, const core::Vector3 &at) {
+			writer.WriteInt16(WIDE_POSITION);
+			writer.WriteFloat(WideAxis(at.X));
+			writer.WriteFloat(WideAxis(at.Y));
+			writer.WriteFloat(WideAxis(at.Z));
+		}
+
 		void WriteTransforms(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *transforms = static_cast<const Transform *>(source);
 			for (size_t index = 0; index < count; index++) {
 				const core::CFrame &frame = transforms[index].Frame;
-				if (OnGrid(frame.Position) && !WantsExact(transforms[index])) {
-					writer.WriteInt16(Encode(frame.Position.X, POSITION_SCALE));
-					writer.WriteInt16(Encode(frame.Position.Y, POSITION_SCALE));
-					writer.WriteInt16(Encode(frame.Position.Z, POSITION_SCALE));
-				} else {
-					writer.WriteInt16(WIDE_POSITION);
-					writer.WriteFloat(WideAxis(frame.Position.X));
-					writer.WriteFloat(WideAxis(frame.Position.Y));
-					writer.WriteFloat(WideAxis(frame.Position.Z));
-				}
+				if (OnGrid(frame.Position) && !WantsExact(transforms[index]))
+					WriteGridPosition(writer, frame.Position);
+				else
+					WriteWidePosition(writer, frame.Position);
 				writer.WriteUInt32(PackRotation(frame));
+			}
+		}
+
+		// Whether four components are a rotation a peer may set: finite, and as near to unit
+		// length as arithmetic leaves one.
+		bool IsRotation(const core::CFrame &frame) {
+			const double length = static_cast<double>(frame.QuaternionX) * frame.QuaternionX +
+								  static_cast<double>(frame.QuaternionY) * frame.QuaternionY +
+								  static_cast<double>(frame.QuaternionZ) * frame.QuaternionZ +
+								  static_cast<double>(frame.QuaternionW) * frame.QuaternionW;
+			return std::abs(length - 1.0) <= 1e-3;
+		}
+
+		// Writes each value in the fewest bytes that lose nothing.
+		void WriteTransformsExact(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *transforms = static_cast<const Transform *>(source);
+			for (size_t index = 0; index < count; index++) {
+				const core::CFrame &frame = transforms[index].Frame;
+				const uint32_t packed = PackRotation(frame);
+				core::CFrame held;
+				UnpackRotation(packed, held);
+				const bool turned =
+					IsRotation(frame) &&
+					(held.QuaternionX != frame.QuaternionX || held.QuaternionY != frame.QuaternionY ||
+					 held.QuaternionZ != frame.QuaternionZ || held.QuaternionW != frame.QuaternionW);
+				const auto onStep = [](float value) {
+					return Decode(Encode(value, POSITION_SCALE), POSITION_SCALE) == value;
+				};
+				const core::Vector3 &at = frame.Position;
+				if (!turned && onStep(at.X) && onStep(at.Y) && onStep(at.Z))
+					WriteGridPosition(writer, at);
+				else
+					WriteWidePosition(writer, at);
+				writer.WriteUInt32(turned ? WIDE_ROTATION : packed);
+				if (!turned) continue;
+				writer.WriteFloat(frame.QuaternionX);
+				writer.WriteFloat(frame.QuaternionY);
+				writer.WriteFloat(frame.QuaternionZ);
+				writer.WriteFloat(frame.QuaternionW);
 			}
 		}
 
@@ -242,7 +294,18 @@ namespace engine::scene {
 					frame.Position.Y = WideAxis(reader.ReadFloat());
 					frame.Position.Z = WideAxis(reader.ReadFloat());
 				}
-				UnpackRotation(reader.ReadUInt32(), frame);
+				const uint32_t packed = reader.ReadUInt32();
+				if (first != WIDE_POSITION || packed != WIDE_ROTATION) {
+					UnpackRotation(packed, frame);
+					continue;
+				}
+				frame.QuaternionX = reader.ReadFloat();
+				frame.QuaternionY = reader.ReadFloat();
+				frame.QuaternionZ = reader.ReadFloat();
+				frame.QuaternionW = reader.ReadFloat();
+				if (IsRotation(frame)) continue;
+				frame.QuaternionX = frame.QuaternionY = frame.QuaternionZ = 0.0f;
+				frame.QuaternionW = 1.0f;
 			}
 		}
 
@@ -274,7 +337,7 @@ namespace engine::scene {
 	}
 
 	ecs::WireFormat TransformWire() {
-		return ecs::WireFormat{WriteTransforms, ReadTransforms, WIRE_TRANSFORM_BYTES};
+		return ecs::WireFormat{WriteTransforms, ReadTransforms, WIRE_TRANSFORM_BYTES, WriteTransformsExact};
 	}
 
 	ecs::WireFormat MotionWire() {

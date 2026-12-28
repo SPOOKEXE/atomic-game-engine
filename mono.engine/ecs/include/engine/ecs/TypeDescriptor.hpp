@@ -73,6 +73,11 @@ namespace engine::ecs {
 		// Bytes one value takes; a rare value may take more when its first bytes say so. Zero: no form.
 		uint32_t Size = 0;
 
+		// Appends `count` values so that `Read` gives them back with no loss, in more bytes where
+		// it must. For a value that stands still, where the loss of `Write` would stay in view.
+		// Null when `Write` is all there is.
+		void (*WriteExact)(core::ByteWriter &writer, const void *source, size_t count) = nullptr;
+
 		// Whether this format is usable.
 		//
 		// @return `true` when a caller may encode and decode through it.

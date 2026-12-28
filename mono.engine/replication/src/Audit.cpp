@@ -25,6 +25,7 @@ namespace engine::replication {
 			const ecs::TypeDescriptor &descriptor,
 			const void *value,
 			AuditSide side,
+			bool exact,
 			core::ByteWriter &crossing,
 			std::vector<std::byte> &decoded
 		) {
@@ -39,7 +40,7 @@ namespace engine::replication {
 			}
 
 			crossing.Clear();
-			descriptor.Wire.Write(crossing, value, 1);
+			(exact ? descriptor.Wire.WriteExact : descriptor.Wire.Write)(crossing, value, 1);
 
 			core::ByteReader reader(crossing.Bytes());
 			decoded.assign(descriptor.Size, std::byte{0});
@@ -54,7 +55,8 @@ namespace engine::replication {
 		const ecs::Store &store,
 		std::span<const ecs::ComponentId> components,
 		std::span<const ecs::Entity> entities,
-		AuditSide side
+		AuditSide side,
+		const std::function<bool(ecs::ComponentId, ecs::Entity)> &exact
 	) {
 		ENGINE_PROFILE_CAT("replication.audit", core::ProfileCategory::Network);
 
@@ -110,7 +112,8 @@ namespace engine::replication {
 
 				body.Clear();
 				if (descriptor.Size > 0) {
-					WriteHeldValue(body, descriptor, value, side, crossing, decoded);
+					const bool whole = side == AuditSide::Authority && exact && exact(component, entity);
+					WriteHeldValue(body, descriptor, value, side, whole, crossing, decoded);
 				}
 				leaf.WriteUInt32(static_cast<uint32_t>(body.Bytes().size()));
 				leaf.WriteRaw(body.Bytes().data(), body.Bytes().size());

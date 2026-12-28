@@ -34,6 +34,7 @@
 #include <engine/ecs/TypeDescriptor.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <span>
 
 namespace engine::replication {
@@ -117,12 +118,16 @@ namespace engine::replication {
 	// @param components The components to hash, in the order both ends agreed.
 	// @param entities   The entities to hash, in the order both ends agreed.
 	// @param side       Whether these values have crossed a wire yet.
+	// @param exact      Whether the authority sent this value by
+	//                   `ecs::WireFormat::WriteExact`. Empty for none, and never
+	//                   asked for a replica.
 	// @return The root of a `assets::HashTree` over the leaves.
 	// @since v0.15
 	assets::ContentHash AuditDigest(
 		const ecs::Store &store,
 		std::span<const ecs::ComponentId> components,
 		std::span<const ecs::Entity> entities,
-		AuditSide side
+		AuditSide side,
+		const std::function<bool(ecs::ComponentId, ecs::Entity)> &exact = {}
 	);
 }

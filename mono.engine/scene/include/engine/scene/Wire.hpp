@@ -171,6 +171,10 @@ namespace engine::scene {
 	// somebody chose: the mark, three floats and one packed rotation.
 	inline constexpr uint32_t WIRE_TRANSFORM_WIDE_BYTES = 18;
 
+	// The most bytes one occupies when it must arrive with no loss: a wide position
+	// and four rotation floats. See `ecs::WireFormat::WriteExact`.
+	inline constexpr uint32_t WIRE_TRANSFORM_EXACT_BYTES = 34;
+
 	// Bytes one `Motion` occupies on the wire, against twenty-four in the
 	// store: six sixteen-bit axes.
 	inline constexpr uint32_t WIRE_MOTION_BYTES = 12;
@@ -190,7 +194,8 @@ namespace engine::scene {
 	// The compact form `Transform` crosses a replication wire in.
 	//
 	// @return Ten bytes, three quantised axes and one packed rotation, or
-	//         `WIRE_TRANSFORM_WIDE_BYTES` in the wide form.
+	//         `WIRE_TRANSFORM_WIDE_BYTES` in the wide form. `WriteExact` takes up
+	//         to `WIRE_TRANSFORM_EXACT_BYTES`.
 	ecs::WireFormat TransformWire();
 
 	// The compact form `Motion` crosses a replication wire in.

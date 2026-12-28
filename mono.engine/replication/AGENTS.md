@@ -53,7 +53,9 @@ L12, `shared` tier. What the server tells a client, and what the client does wit
 - A component's compact form (`TypeDescriptor::Wire`) exists only on the wire. A quantised value that reaches the
   authority's store makes the server simulate the client's approximation and breaks `just determinism`.
 - The join snapshot, the delta and the audit must carry the same value, so each goes through the wire form. Choose
-  between the two forms through the existing helpers (`WriteValue`, `WriteHeldValue`) and not in a new place.
+  between the forms through the existing helpers (`WriteValue`, `WriteHeldValue`) and not in a new place.
+- A pose that stands still crosses with no loss (`WireFormat::WriteExact`) and one that moves crosses compact.
+  `Authority::StandsExact` is the one answer for the snapshot, the delta and the audit of every client.
 - A decode is exact on both ends. A hash with a tolerance is not a hash, and the audit hashes decoded values. Do not
   assume that encoding a decoded value gives the same bytes: the rotation codec sometimes does not.
 

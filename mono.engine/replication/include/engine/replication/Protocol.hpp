@@ -146,7 +146,9 @@ namespace engine::replication {
 	// (`InputsAgain`).
 	// Version 31 sends positions in steps of a sixteenth of a metre. They were steps
 	// of 2048 / 32767.
-	inline constexpr uint16_t PROTOCOL_VERSION = 31;
+	// Version 32 sends what stands still with no loss, its rotation as four floats
+	// when the packed word is not equal to it.
+	inline constexpr uint16_t PROTOCOL_VERSION = 32;
 
 	// How many messages that go after the world one client may have been sent and
 	// not said it got to, and their size. The sender keeps the rest back.

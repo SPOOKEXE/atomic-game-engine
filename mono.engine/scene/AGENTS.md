@@ -211,8 +211,9 @@ The guide is [SURFACE_MASKS.md](../../docs/engine/SURFACE_MASKS.md).
 - State a bound of `Wire.hpp`'s error only with a case in `engine.scene.wire` that comes
   close to it.
 - The position grid's step is a power of two, or a floor on whole metres is off on every
-  client. What was placed between its steps crosses exact (`WantsExact`), and what may move
-  every tick must not look placed.
+  client. What was placed between its steps crosses exact even while it moves (`WantsExact`), so
+  what may move every tick must not look placed. What stands still crosses with no loss
+  wherever it is (`WriteExact`).
 - Clamp outside the extent on encode and on decode. Wrapping looks like a real
   teleport. `WireCoversWorld` checks an authored extent.
 - Give no wire form to a component that does not replicate.

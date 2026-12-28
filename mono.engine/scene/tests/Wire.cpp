@@ -277,6 +277,60 @@ TEST_CASE("what somebody placed arrives where it was placed", "[scene][wire]") {
 	CHECK(longer < 10);
 }
 
+// What stands still crosses with every bit it has, in as few bytes as hold it.
+TEST_CASE("a transform written exact comes back the same", "[scene][wire]") {
+	const engine::ecs::WireFormat wire = engine::scene::TransformWire();
+	const auto crossed = [&](const Transform &transform, size_t bytes) {
+		ByteWriter writer;
+		wire.WriteExact(writer, &transform, 1);
+		CHECK(writer.Size() == bytes);
+		ByteReader reader(writer.Bytes());
+		Transform decoded;
+		wire.Read(reader, &decoded, 1);
+		CHECK_FALSE(reader.Failed());
+		CHECK(reader.AtEnd());
+		return decoded.Frame;
+	};
+	const auto same = [](const CFrame &left, const CFrame &right) {
+		return left.Position == right.Position && left.QuaternionX == right.QuaternionX &&
+			   left.QuaternionY == right.QuaternionY && left.QuaternionZ == right.QuaternionZ &&
+			   left.QuaternionW == right.QuaternionW;
+	};
+	const CFrame square(Vector3{3.0f, 0.0625f, -7.5f});
+	CHECK(same(crossed({square}, engine::scene::WIRE_TRANSFORM_BYTES), square));
+	const CFrame between(Vector3{1.0f / 3.0f, 0.0f, -7.5f});
+	CHECK(same(crossed({between}, engine::scene::WIRE_TRANSFORM_WIDE_BYTES), between));
+	for (uint32_t index = 0; index < 20000; index++) {
+		const auto spin = [index](uint32_t salt) {
+			return engine::core::Random::Float(index, salt) * 6.0f - 3.0f;
+		};
+		CFrame turned = CFrame::Angles(spin(1), spin(2), spin(3));
+		turned.Position = Vector3{spin(4) * 100.0f, spin(5), spin(6) * 9000.0f};
+		REQUIRE(same(crossed({turned}, engine::scene::WIRE_TRANSFORM_EXACT_BYTES), turned));
+	}
+
+	// A peer's four floats are a rotation or none.
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	for (const float bad : {nan, std::numeric_limits<float>::infinity(), 0.0f, 3.0f}) {
+		ByteWriter writer;
+		writer.WriteInt16(INT16_MIN);
+		for (int axis = 0; axis < 3; axis++)
+			writer.WriteFloat(1.0f);
+		writer.WriteUInt32(UINT32_MAX);
+		for (int axis = 0; axis < 4; axis++)
+			writer.WriteFloat(bad);
+		ByteReader reader(writer.Bytes());
+		Transform decoded;
+		wire.Read(reader, &decoded, 1);
+		CHECK_FALSE(reader.Failed());
+		CHECK(same(decoded.Frame, CFrame(Vector3{1.0f, 1.0f, 1.0f})));
+	}
+	// Nothing that is not a rotation is sent as one.
+	CFrame broken(Vector3{1.0f, 2.0f, 3.0f});
+	broken.QuaternionW = nan;
+	CHECK(std::isfinite(crossed({broken}, engine::scene::WIRE_TRANSFORM_BYTES).QuaternionW));
+}
+
 TEST_CASE("a decode is monotone, so an entity never overtakes itself", "[scene][wire]") {
 	// A grid that decoded out of order would show as an entity that jitters
 	// backwards while moving forwards, which reads as a physics bug a long way

@@ -86,9 +86,23 @@ namespace engine::replication {
 			return !descriptor.Wire.Present() && descriptor.MaximumSerialisedBytes > 0;
 		}
 
-		void WriteValue(core::ByteWriter &writer, const ecs::TypeDescriptor &descriptor, const void *value) {
+		// Rounds a pose must not change for before it counts as standing still. Longer
+		// than the gaps of a thing animated at a few steps a second would be sent long
+		// on each step; shorter and a body that slows down is.
+		constexpr uint64_t REST_ROUNDS = 16;
+
+		// Poses that may start exact in one tick. A crowd that begins to move all at
+		// once goes compact, and what stands of it is made exact after `REST_ROUNDS`.
+		constexpr size_t MAXIMUM_EXACT_STARTS = 4096;
+
+		void WriteValue(
+			core::ByteWriter &writer,
+			const ecs::TypeDescriptor &descriptor,
+			const void *value,
+			bool exact = false
+		) {
 			if (descriptor.Wire.Present()) {
-				descriptor.Wire.Write(writer, value, 1);
+				(exact ? descriptor.Wire.WriteExact : descriptor.Wire.Write)(writer, value, 1);
 				return;
 			}
 			descriptor.Write(writer, value, 1);
@@ -1135,6 +1149,12 @@ namespace engine::replication {
 					? std::span<const ecs::ComponentId>(ResolvedSuppressors[slot])
 					: std::span<const ecs::ComponentId>();
 			const bool poses = crossing.Pose && Detection[slot] == ChangeDetection::Observed;
+			crossing.Rests = poses && crossing.Descriptor->Wire.WriteExact != nullptr;
+			// What this authority knew was of another world.
+			if (crossing.Rests && RestsIdentity != store.Identity()) {
+				Rests.clear();
+				RestsIdentity = store.Identity();
+			}
 
 			// Another authority over this store has already encoded the same rows.
 			bool copied = false;
@@ -1155,6 +1175,13 @@ namespace engine::replication {
 					crossing.Rows = candidate.Rows;
 					crossing.Codes = candidate.Codes;
 					copied = true;
+					if (!crossing.Rests) continue;
+					// A row with a code goes by that code, whatever this authority thought.
+					ReserveRests(crossing.Rows);
+					for (size_t row = 0; row < crossing.Rows.size(); ++row) {
+						const uint64_t entity = crossing.Rows[row].Entity;
+						RestAt(entity) = {entity, ObservationRound, !HasPoseCode(crossing.Codes[row])};
+					}
 				}
 			}
 
@@ -1174,14 +1201,23 @@ namespace engine::replication {
 							add(run.Entities[row], run.Values + row * crossing.Descriptor->Size);
 				}
 
+				if (crossing.Rests) AddRested(store, crossing, suppressors);
+
 				// Tables hand rows back in id order unless the world churned.
 				const auto byEntity = [](const ChangedRow &left, const ChangedRow &right) {
 					return left.Entity < right.Entity;
 				};
 				if (!std::is_sorted(crossing.Rows.begin(), crossing.Rows.end(), byEntity))
 					std::sort(crossing.Rows.begin(), crossing.Rows.end(), byEntity);
+				// One that moves on in the round it was found at rest was named twice.
+				if (crossing.Rests) {
+					const auto same = std::ranges::unique(crossing.Rows, {}, &ChangedRow::Entity);
+					crossing.Rows.erase(same.begin(), same.end());
+				}
 
 				if (poses) {
+					if (crossing.Rests) ReserveRests(crossing.Rows);
+					const bool few = crossing.Rows.size() <= MAXIMUM_EXACT_STARTS;
 					// Each row writes only its own code, so the codes are the same
 					// however the rows are split. About 24 ns a row on one thread:
 					// StressPhysics moves 100,000 bodies a tick, 2.4 ms of encoding.
@@ -1190,9 +1226,21 @@ namespace engine::replication {
 					parallel::Jobs::For(
 						crossing.Rows.size(),
 						POSE_ENCODE_GRAIN,
-						[&crossing, &descriptor](size_t begin, size_t end) {
-							for (size_t row = begin; row < end; row++)
-								EncodePose(descriptor, crossing.Rows[row].Value, crossing.Codes[row]);
+						[this, few, &crossing, &descriptor](size_t begin, size_t end) {
+							for (size_t row = begin; row < end; row++) {
+								const ChangedRow &changed = crossing.Rows[row];
+								bool exact = false;
+								if (crossing.Rests) {
+									PoseRest &rest = RestAt(changed.Entity);
+									const bool known = rest.Entity == changed.Entity;
+									const bool rested = known && rest.ChangedAt == ObservationRound;
+									const bool stood =
+										!known || ObservationRound - rest.ChangedAt > REST_ROUNDS;
+									exact = rested ? rest.Exact : few && stood;
+									rest = {changed.Entity, ObservationRound, exact};
+								}
+								EncodePose(descriptor, changed.Value, exact, crossing.Codes[row]);
+							}
 						}
 					);
 				}
@@ -1586,7 +1634,7 @@ namespace engine::replication {
 				}
 
 				compact.Clear();
-				descriptor.Wire.Write(compact, value, 1);
+				WriteValue(compact, descriptor, value, StandsExact(crossing, entity));
 
 				core::ByteReader reader(compact.Bytes());
 				descriptor.DefaultConstruct(decoded.data(), 1);
@@ -2572,7 +2620,16 @@ namespace engine::replication {
 				batch.begin() + static_cast<ptrdiff_t>(first),
 				batch.begin() + static_cast<ptrdiff_t>(first + take)
 			);
-			entry.Digest = AuditDigest(store, lane.Auditable, entry.Entities, AuditSide::Authority);
+			entry.Digest = AuditDigest(
+				store,
+				lane.Auditable,
+				entry.Entities,
+				AuditSide::Authority,
+				[this](ecs::ComponentId component, ecs::Entity entity) {
+					const auto crossing = std::ranges::find(Crossings, component, &Crossing::Id);
+					return crossing != Crossings.end() && StandsExact(*crossing, entity);
+				}
+			);
 			signatures.Groups.push_back(std::move(entry));
 		}
 
@@ -2914,10 +2971,11 @@ namespace engine::replication {
 				const size_t at = values.Size();
 				bool fits = true;
 				uint32_t pose = NO_POSE;
+				const bool exact = !removed && StandsExact(crossing, entity);
 				if (poses && !removed) {
 					PoseCode encoded{};
 					if (code == nullptr) {
-						EncodePose(descriptor, value, encoded);
+						EncodePose(descriptor, value, exact, encoded);
 						code = &encoded;
 					}
 					if (HasPoseCode(*code)) pose = OfferPose(lane, client, entity, *code, values);
@@ -2932,7 +2990,7 @@ namespace engine::replication {
 						fits = WriteBounded(bounded, descriptor, value);
 						if (fits) values.WriteRaw(bounded.Bytes().data(), bounded.Bytes().size());
 					} else
-						WriteValue(values, descriptor, value);
+						WriteValue(values, descriptor, value, exact);
 				}
 
 				// **A row that cannot fit a message is sent by the other path,
@@ -3191,10 +3249,12 @@ namespace engine::replication {
 		lane.Order.swap(lane.PairedOrder);
 	}
 
-	void Authority::EncodePose(const ecs::TypeDescriptor &descriptor, const void *value, PoseCode &code) {
+	void Authority::EncodePose(
+		const ecs::TypeDescriptor &descriptor, const void *value, bool exact, PoseCode &code
+	) {
 		static thread_local core::ByteWriter encoded;
 		encoded.Clear();
-		descriptor.Wire.Write(encoded, value, 1);
+		WriteValue(encoded, descriptor, value, exact);
 		if (encoded.Bytes().size() == POSE_CODE_BYTES)
 			std::memcpy(code.data(), encoded.Bytes().data(), POSE_CODE_BYTES);
 		else
@@ -3215,6 +3275,72 @@ namespace engine::replication {
 			const uint32_t index = static_cast<uint32_t>(entity.Id);
 			const uint32_t within = index % ecs::SparseSet::BLOCK_INDICES;
 			return {index >> ecs::SparseSet::BLOCK_BITS, within / POSE_PAGE, within % POSE_PAGE};
+		}
+	}
+
+	void Authority::ReserveRests(std::span<const ChangedRow> rows) {
+		const std::vector<PoseRest> *last = nullptr;
+		uint32_t block = 0;
+		uint32_t page = 0;
+		for (const ChangedRow &row : rows) {
+			const PoseSeat seat = PoseSeatOf(ecs::Entity{row.Entity});
+			// Rows come in id order, so nearly every one is on the last one's page.
+			if (last != nullptr && seat.Block == block && seat.Page == page) continue;
+			if (Rests.size() <= seat.Block) Rests.resize(seat.Block + size_t{1});
+			auto &pages = Rests[seat.Block];
+			if (pages.size() <= seat.Page) pages.resize(seat.Page + size_t{1});
+			if (pages[seat.Page].empty()) pages[seat.Page].resize(POSE_PAGE);
+			last = &pages[seat.Page];
+			block = seat.Block;
+			page = seat.Page;
+		}
+	}
+
+	Authority::PoseRest &Authority::RestAt(uint64_t entity) {
+		const PoseSeat seat = PoseSeatOf(ecs::Entity{entity});
+		return Rests[seat.Block][seat.Page][seat.Index];
+	}
+
+	bool Authority::StandsExact(const Crossing &crossing, ecs::Entity entity) const {
+		if (!crossing.Rests) return false;
+		const PoseSeat seat = PoseSeatOf(entity);
+		if (seat.Block >= Rests.size() || seat.Page >= Rests[seat.Block].size()) return true;
+		const std::vector<PoseRest> &page = Rests[seat.Block][seat.Page];
+		// One that has not changed since this authority began stands still.
+		return page.empty() || page[seat.Index].Entity != entity.Id || page[seat.Index].Exact;
+	}
+
+	void Authority::AddRested(
+		ecs::Store &store, Crossing &crossing, std::span<const ecs::ComponentId> suppressors
+	) {
+		SuppressorCheck suppressed(store, suppressors);
+		core::ByteWriter compact;
+		core::ByteWriter exact;
+		const ecs::TypeDescriptor &descriptor = *crossing.Descriptor;
+		// A part of the pages each round, all of them in `REST_ROUNDS`.
+		for (std::vector<std::vector<PoseRest>> &pages : Rests) {
+			for (size_t page = ObservationRound % REST_ROUNDS; page < pages.size(); page += REST_ROUNDS) {
+				for (PoseRest &rest : pages[page]) {
+					if (rest.Exact || ObservationRound - rest.ChangedAt <= REST_ROUNDS) continue;
+					const ecs::Entity entity{rest.Entity};
+					const void *value =
+						store.Alive(entity) ? store.GetComponent(entity, crossing.Id) : nullptr;
+					if (value == nullptr) {
+						rest = {};
+						continue;
+					}
+					if (suppressed(entity)) continue;
+					compact.Clear();
+					exact.Clear();
+					descriptor.Wire.Write(compact, value, 1);
+					descriptor.Wire.WriteExact(exact, value, 1);
+					rest.Exact = true;
+					// What a client holds is already right.
+					if (std::ranges::equal(compact.Bytes(), exact.Bytes())) continue;
+					rest.ChangedAt = ObservationRound;
+					crossing.Rows.push_back({rest.Entity, static_cast<const std::byte *>(value)});
+				}
+			}
 		}
 	}
 
