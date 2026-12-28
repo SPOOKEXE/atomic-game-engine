@@ -142,13 +142,19 @@ PIPELINES:
 - [x] [distributed-world-sim](docs/system-plans/distributed-world-sim.md), every slice after 1a.
 - [x] [character-addons](docs/system-plans/characters/new-addons.md)
 
+STUDIO:
+- [x] Play draws what changed: a client makes again only the draw rows that were written or move, far trees and ground are shared between the worlds of one process, and foliage tables stay on the GPU until what is in them changes
+- [x] every built-in demo is one folder with its world, its player's half and its assets ([demo assets](docs/engine/DEMO_ASSETS.md))
+
 EXPORT-GAME:
-- [_] make a installer app (mono.installer) that lets you select / change what is installed whenever you want (checkbox options). one-stop shop to install all of these from the github releases. (fetch, release parsing and version list verified against the real GitHub API with ATOMIC_LIVE_GITHUB=1; a full component download awaits the first release carrying per-component archives, which no published release has yet)
+- [x] make a installer app (mono.installer) that lets you select / change what is installed whenever you want (checkbox options). one-stop shop to install all of these from the github releases. (fetch, release parsing and version list verified against the real GitHub API with ATOMIC_LIVE_GITHUB=1)
+- [_] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
 - [x] build engine runtime (RPGMV maker-style, install once run any games) (the `runtime` archive of client + launcher ships from package-components.sh and is offered by the installer; publishes with the next tag)
 - [x] game world file + assets in a folder, runtime loads it on demand (i.e. we can just have a launcher in the game folder to open atomic with it)
 - [x] runtime can have both server and client installed so any LAN/online games can be setup instantly without cdn (it'll load game files in folder and engine files available) (demonstrated live: a server on 127.0.0.1:51999 admitted a headless client over QUIC and replicated 2 entities, 0 ticks behind)
 - [x] cdn can be installed separately so cdn servers have minimal install size
-- [_] I can then publish on steam/github server/client/cdn executables and packages separately, so only what you need can be installed (client -> connect to games, server -> host games, cdn -> remote assets if not game folder) (GitHub per-component archives and manifest shipped; Steam depots not attempted - no Steamworks SDK in the tree)
+- [x] I can then publish on github server/client/cdn executables and packages separately, so only what you need can be installed (client -> connect to games, server -> host games, cdn -> remote assets if not game folder) (per-component archives and manifest)
+- [_] the same on steam: one depot for each program (needs the Steamworks SDK and account, neither is in the tree)
 - [x] when client is run, lets have it auto check localhost + LAN for active servers (with a refresh button), or put in own ip for remote. maybe a 'address book' where you can put your own in?
 - [x] when server starts, list info in a terminal like IP, port, etc.
 - [x] when cdn starts, list info in a terminal like IP, port, key, etc.
