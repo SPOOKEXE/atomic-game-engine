@@ -510,12 +510,11 @@ namespace engine::render {
 		// The furthest any vertex of a mesh leans and shakes by its own channel, or
 		// below zero for a mesh without one.
 		glm::vec2 SwayOf(const MeshTable &meshes, const MeshEntry &mesh) {
-			constexpr uint8_t CHANNEL = 1u << 1;
-			if ((mesh.AttributeMask & CHANNEL) == 0) return glm::vec2(-1.0f);
+			const MeshChannel values = meshes.ChannelOf(mesh, 1);
+			if (!values) return glm::vec2(-1.0f);
 			glm::vec2 furthest(0.0f);
-			const std::span<const float> values = meshes.AttributeValuesOf(mesh);
-			for (size_t record = 0; record + 16 <= values.size(); record += 16) {
-				const glm::vec2 sway(std::abs(values[record + 4]), std::abs(values[record + 5]));
+			for (size_t vertex = 0; vertex < values.Count; ++vertex) {
+				const glm::vec2 sway(std::abs(values[vertex][0]), std::abs(values[vertex][1]));
 				if (std::isfinite(sway.x) && std::isfinite(sway.y)) furthest = glm::max(furthest, sway);
 			}
 			return furthest;

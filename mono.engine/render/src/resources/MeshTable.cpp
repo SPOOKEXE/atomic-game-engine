@@ -398,23 +398,23 @@ namespace engine::render {
 			return false;
 		}
 
-		const bool carrying =
-			std::any_of(mesh.Attributes.begin(), mesh.Attributes.end(), [](const auto &channel) {
-				return !channel.empty();
-			});
-		const size_t records = carrying ? mesh.Vertices.size() : 0;
-		// The records an entry holds. Absent channels are zero, so a shader reads zero.
-		std::vector<float> values(records * 16, 0.0f);
 		uint8_t mask = 0;
-		for (size_t channel = 0; channel < mesh.Attributes.size(); channel++) {
-			if (mesh.Attributes[channel].empty()) continue;
-			mask |= static_cast<uint8_t>(1u << channel);
-			for (size_t vertex = 0; vertex < records; vertex++)
+		for (size_t channel = 0; channel < mesh.Attributes.size(); channel++)
+			if (!mesh.Attributes[channel].empty()) mask |= static_cast<uint8_t>(1u << channel);
+		const bool carrying = mask != 0;
+		// The records an entry holds: a channel it does not carry takes no room.
+		const size_t each = static_cast<size_t>(std::popcount(mask)), records = mesh.Vertices.size() * each;
+		std::vector<float> values(records * 4);
+		size_t place = 0;
+		for (const auto &channel : mesh.Attributes) {
+			if (channel.empty()) continue;
+			for (size_t vertex = 0; vertex < mesh.Vertices.size(); vertex++)
 				std::copy(
-					mesh.Attributes[channel][vertex].begin(),
-					mesh.Attributes[channel][vertex].end(),
-					values.begin() + static_cast<ptrdiff_t>(vertex * 16 + channel * 4)
+					channel[vertex].begin(),
+					channel[vertex].end(),
+					values.begin() + static_cast<ptrdiff_t>((vertex * each + place) * 4)
 				);
+			place++;
 		}
 
 		// **Two worlds that hold the same mesh hold it once.** A server and a client played
@@ -436,7 +436,7 @@ namespace engine::render {
 								 mesh.Indices.size() * sizeof(uint32_t)
 							 ) == 0 &&
 							 (records == 0 || std::memcmp(
-												  HostAttributeValues.data() + held->second.At.Attribute * 16,
+												  HostAttributeValues.data() + held->second.At.Attribute * 4,
 												  values.data(),
 												  values.size() * sizeof(float)
 											  ) == 0);
@@ -469,7 +469,7 @@ namespace engine::render {
 			std::copy(
 				values.begin(),
 				values.end(),
-				HostAttributeValues.begin() + static_cast<ptrdiff_t>(room.Attribute * 16)
+				HostAttributeValues.begin() + static_cast<ptrdiff_t>(room.Attribute * 4)
 			);
 			MarkDirty(DirtyVertices, room.Vertex, mesh.Vertices.size());
 			MarkDirty(DirtyIndices, room.Index, mesh.Indices.size());
@@ -625,17 +625,20 @@ namespace engine::render {
 			for (size_t record = 0; record < patch.Count; record++)
 				for (int axis = 0; axis < 2; axis++)
 					patched[record].TexCoord[axis] = from[record * 2 + axis];
-		const size_t firstRecord = size_t(entry.AttributeFirst) + patch.First;
+		const uint32_t mask = entry.AttributeMask;
+		const size_t each = static_cast<size_t>(std::popcount(mask));
+		const size_t firstRecord = size_t(entry.AttributeFirst) + patch.First * each;
 		for (size_t channel = 0; channel < patch.Attributes.size(); channel++) {
 			if (patch.Attributes[channel].empty()) continue;
-			for (size_t record = 0; record < patch.Count; record++)
+			const size_t place = static_cast<size_t>(std::popcount(mask & ((1u << channel) - 1u)));
+			for (size_t vertex = 0; vertex < patch.Count; vertex++)
 				std::copy_n(
-					patch.Attributes[channel].data() + record * 4,
+					patch.Attributes[channel].data() + vertex * 4,
 					4,
 					HostAttributeValues.begin() +
-						static_cast<ptrdiff_t>((firstRecord + record) * 16 + channel * 4)
+						static_cast<ptrdiff_t>((firstRecord + vertex * each + place) * 4)
 				);
-			MarkDirty(DirtyAttributes, firstRecord, patch.Count);
+			MarkDirty(DirtyAttributes, firstRecord, patch.Count * each);
 		}
 
 		if (!patch.TexCoords.empty()) {
@@ -774,7 +777,7 @@ namespace engine::render {
 	bool MeshTable::Upload(SDL_GPUCommandBuffer *frame) {
 		if (Device == nullptr || HostVertices.empty() || HostIndices.empty()) return false;
 		constexpr size_t VERTEX = sizeof(assets::MeshVertex), INDEX = sizeof(uint32_t),
-						 WORD = sizeof(uint32_t), RECORD = 16 * sizeof(float);
+						 WORD = sizeof(uint32_t), RECORD = 4 * sizeof(float);
 
 		// Buffers that have to be larger. Each takes the place of the old one only when the
 		// copy out of that one is handed in, so a failure before that changes nothing.
@@ -1108,7 +1111,12 @@ namespace engine::render {
 			Shared.erase(held);
 		}
 		if (entry.AttributeMask != 0) {
-			Release(FreeAttributes, entry.AttributeFirst, entry.VertexCount, Generation);
+			Release(
+				FreeAttributes,
+				entry.AttributeFirst,
+				size_t(entry.VertexCount) * std::popcount(entry.AttributeMask),
+				Generation
+			);
 			AttributeRowsDirty = true;
 			Dirty = true;
 		}
@@ -1142,7 +1150,7 @@ namespace engine::render {
 		const bool growAttributes = records != 0 && room.Attribute == NOWHERE;
 		if ((growVertices && HostVertices.size() + vertices > MAXIMUM_VERTICES) ||
 			(growIndices && HostIndices.size() + indices > MAXIMUM_INDICES) ||
-			(growAttributes && HostAttributeValues.size() / 16 + records > MAXIMUM_VERTICES)) {
+			(growAttributes && HostAttributeValues.size() / 4 + records > MAXIMUM_ATTRIBUTE_RECORDS)) {
 			if (!growVertices) Release(FreeVertices, room.Vertex, vertices, Generation);
 			if (!growIndices) Release(FreeIndices, room.Index, indices, Generation);
 			if (records != 0 && !growAttributes) Release(FreeAttributes, room.Attribute, records, Generation);
@@ -1159,7 +1167,7 @@ namespace engine::render {
 		};
 		if (growVertices) room.Vertex = append(HostVertices, vertices);
 		if (growIndices) room.Index = append(HostIndices, indices);
-		if (growAttributes) room.Attribute = append(HostAttributeValues, records * 16) / 16;
+		if (growAttributes) room.Attribute = append(HostAttributeValues, records * 4) / 4;
 		if (records == 0) room.Attribute = 0;
 		return true;
 	}
@@ -1169,16 +1177,16 @@ namespace engine::render {
 		const auto held = Shared.find(entry.Content);
 		if (held->second.Holders > 1) {
 			const size_t vertices = entry.VertexCount, indices = entry.Whole.IndexCount;
-			const size_t records = entry.AttributeMask != 0 ? vertices : 0;
+			const size_t records = vertices * std::popcount(entry.AttributeMask);
 			const Room from = held->second.At;
 			Room to;
 			if (!Reserve(vertices, indices, records, to)) return false;
 			std::copy_n(HostVertices.data() + from.Vertex, vertices, HostVertices.data() + to.Vertex);
 			std::copy_n(HostIndices.data() + from.Index, indices, HostIndices.data() + to.Index);
 			std::copy_n(
-				HostAttributeValues.data() + from.Attribute * 16,
-				records * 16,
-				HostAttributeValues.data() + to.Attribute * 16
+				HostAttributeValues.data() + from.Attribute * 4,
+				records * 4,
+				HostAttributeValues.data() + to.Attribute * 4
 			);
 			MarkDirty(DirtyVertices, to.Vertex, vertices);
 			MarkDirty(DirtyIndices, to.Index, indices);

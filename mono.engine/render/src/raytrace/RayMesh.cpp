@@ -133,12 +133,11 @@ namespace engine::render {
 	}
 
 	void NarrowSprays(const MeshTable &table, const MeshEntry &entry, GeometryMesh &mesh) {
-		if ((entry.AttributeMask & 2u) == 0) return;
-		const std::span<const float> values = table.AttributeValuesOf(entry);
+		const MeshChannel tissue = table.ChannelOf(entry, 1);
+		if (!tissue) return;
 		for (size_t at = 0; at + 2 < mesh.Indices.size(); at += 3) {
 			const uint32_t *const corners = &mesh.Indices[at];
-			const size_t tissue = size_t(corners[0]) * 16 + 7;
-			const float fill = tissue < values.size() ? scene::FoliageFill(values[tissue]) : 1.0f;
+			const float fill = corners[0] < tissue.Count ? scene::FoliageFill(tissue[corners[0]][3]) : 1.0f;
 			if (fill >= 1.0f) continue;
 			glm::vec3 *const places[3]{
 				&mesh.Positions[corners[0]], &mesh.Positions[corners[1]], &mesh.Positions[corners[2]]

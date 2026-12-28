@@ -17,6 +17,7 @@
 #include <engine/core/Name.hpp>
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -148,6 +149,23 @@ namespace engine::render {
 		Invalid,
 	};
 
+	// One float4 shader channel of a resident mesh, vertex by vertex.
+	struct MeshChannel {
+		const float *First = nullptr;
+		// Floats from one vertex to the next.
+		size_t Stride = 0;
+		size_t Count = 0;
+
+		explicit operator bool() const {
+			return First != nullptr;
+		}
+
+		// The four floats of one vertex below `Count`.
+		const float *operator[](size_t vertex) const {
+			return First + vertex * Stride;
+		}
+	};
+
 	// One registered mesh.
 	//
 	// @client
@@ -220,9 +238,9 @@ namespace engine::render {
 		// Which of the four float4 shader channels this mesh carries. Absent
 		// channels read as zero.
 		uint8_t AttributeMask = 0;
-		// The first of this mesh's records in the table's channel values, one
-		// record of sixteen floats per vertex. Meaningless with no mask; see
-		// `MeshTable::AttributeValuesOf`.
+		// The first of this mesh's records in the table's channel values: four
+		// floats for each channel of `AttributeMask`, vertex by vertex.
+		// Meaningless with no mask; see `MeshTable::ChannelOf`.
 		uint32_t AttributeFirst = 0;
 
 		// The morph targets of this mesh, or null for one without any. Another
@@ -259,6 +277,9 @@ namespace engine::render {
 		// Four of the largest mesh `assets::Mesh` reads, because Studio Play
 		// holds a world three times: as edited, as served and as joined.
 		static constexpr size_t MAXIMUM_VERTICES = 16u * 1024u * 1024u;
+
+		// The most records of channel values, which every vertex with all four fills.
+		static constexpr size_t MAXIMUM_ATTRIBUTE_RECORDS = MAXIMUM_VERTICES * 4;
 
 		// The same, for indices.
 		static constexpr size_t MAXIMUM_INDICES = 64u * 1024u * 1024u;
@@ -463,17 +484,28 @@ namespace engine::render {
 		//@}
 		//@}
 
-		// One channel-carrying mesh's values, sixteen floats per vertex, or
-		// empty for a mesh with no channels.
-		std::span<const float> AttributeValuesOf(const MeshEntry &mesh) const {
-			const size_t first = size_t(mesh.AttributeFirst) * 16, count = size_t(mesh.VertexCount) * 16;
-			if (mesh.AttributeMask == 0 || first + count > HostAttributeValues.size()) return {};
-			return std::span(HostAttributeValues).subspan(first, count);
+		// One shader channel of a mesh, or an empty one for a channel the mesh does not
+		// carry. Good until the table changes.
+		MeshChannel ChannelOf(const MeshEntry &mesh, uint32_t channel) const {
+			const uint32_t bit = 1u << channel, mask = mesh.AttributeMask;
+			const size_t stride = size_t(std::popcount(mask)) * 4, first = size_t(mesh.AttributeFirst) * 4;
+			if ((mask & bit) == 0 || first + mesh.VertexCount * stride > HostAttributeValues.size())
+				return {};
+			return {
+				HostAttributeValues.data() + first + size_t(std::popcount(mask & (bit - 1))) * 4,
+				stride,
+				mesh.VertexCount
+			};
 		}
 
-		// Channel records written but not yet sent, and channel bytes sent in
-		// all. Adding or patching one mesh moves these by that mesh's records,
-		// never by every resident mesh's.
+		// Host floats held for the channels of every mesh, room for more included.
+		size_t ResidentAttributeFloats() const {
+			return HostAttributeValues.size();
+		}
+
+		// Channel records written but not yet sent, one for each channel of a
+		// vertex, and channel bytes sent in all. Adding or patching one mesh moves
+		// these by that mesh's records, never by every resident mesh's.
 		//@{
 		size_t PendingAttributeRecordCount() const {
 			return Total(DirtyAttributes);
@@ -537,7 +569,7 @@ namespace engine::render {
 		// The shader channel table `editable-attributes.glsl` reads: a row
 		// count, the word the values start at, one `{first vertex, vertex
 		// count, first record, mask}` row per mesh with channels sorted by
-		// first vertex, then sixteen floats per record. Exists after the first
+		// first vertex, then four floats per record. Exists after the first
 		// upload, with zero rows when no mesh has channels.
 		SDL_GPUBuffer *Attributes() const {
 			return AttributeBuffer;
@@ -710,7 +742,7 @@ namespace engine::render {
 		std::vector<assets::MeshVertex> HostVertices;
 		std::vector<uint32_t> HostIndices;
 		std::vector<std::byte> HostPackedVertices;
-		// Channel values, sixteen floats per record; free lists and dirty spans
+		// Channel values, four floats per record; free lists and dirty spans
 		// count records.
 		std::vector<float> HostAttributeValues;
 		std::unordered_map<uint64_t, MeshEntry> Entries;

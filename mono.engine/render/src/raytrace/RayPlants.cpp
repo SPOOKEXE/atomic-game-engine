@@ -175,13 +175,9 @@ namespace engine::render {
 						.value_or(glm::vec4(0.3f, 0.4f, 0.2f, 0.5f));
 		}
 		// Channel zero paints a plant by its vertices.
-		const std::span<const float> painted = (entry.AttributeMask & 1u) != 0
-												   ? state.Meshes.AttributeValuesOf(entry)
-												   : std::span<const float>();
+		const MeshChannel painted = state.Meshes.ChannelOf(entry, 0);
 		// What is leaf and what is wood, as `ModelOf` reads it.
-		const std::span<const float> kinds = (entry.AttributeMask & 2u) != 0
-												 ? state.Meshes.AttributeValuesOf(entry)
-												 : std::span<const float>();
+		const MeshChannel kinds = state.Meshes.ChannelOf(entry, 1);
 		struct Piece {
 			glm::vec3 Colour;
 			float Area, Bottom, Top;
@@ -204,15 +200,15 @@ namespace engine::render {
 			const float area = 0.5f * glm::length(glm::cross(b - a, c - a)) * std::clamp(mean.a, 0.0f, 1.0f);
 			if (!std::isfinite(area)) continue;
 			glm::vec3 paint(1.0f);
-			if (const size_t first = size_t(corners[0]) * 16; first + 3 <= painted.size())
-				paint = {painted[first], painted[first + 1], painted[first + 2]};
-			const size_t kind = size_t(corners[0]) * 16 + 7;
+			if (corners[0] < painted.Count)
+				paint = {painted[corners[0]][0], painted[corners[0]][1], painted[corners[0]][2]};
+			const float kind = corners[0] < kinds.Count ? kinds[corners[0]][3] : 1.0f;
 			const Piece piece{
 				glm::vec3(mean) * paint,
 				area,
 				std::min({a.y, b.y, c.y}),
 				std::max({a.y, b.y, c.y}),
-				kind >= kinds.size() || (kinds[kind] > 0.95f && kinds[kind] < 1.5f)
+				kind > 0.95f && kind < 1.5f
 			};
 			pieces.push_back(piece);
 			surface += area;
@@ -283,16 +279,14 @@ namespace engine::render {
 
 		// What `foliage-paint.glsl` reads: channel zero is a colour, and in channel one w
 		// says what is leaf. Without that everything is.
-		if ((entry.AttributeMask & 3u) != 0) {
-			const std::span<const float> values = state.Meshes.AttributeValuesOf(entry);
+		const MeshChannel colours = state.Meshes.ChannelOf(entry, 0);
+		const MeshChannel tissue = state.Meshes.ChannelOf(entry, 1);
+		if (colours || tissue) {
 			mesh.Paint.assign(mesh.Positions.size(), glm::vec4(1.0f));
-			for (size_t corner = 0; corner < mesh.Paint.size() && corner * 16 + 8 <= values.size();
-				 ++corner) {
-				const float *const at = &values[corner * 16];
-				if ((entry.AttributeMask & 1u) != 0) mesh.Paint[corner] = {at[0], at[1], at[2], 1.0f};
-				if ((entry.AttributeMask & 2u) != 0)
-					mesh.Paint[corner].w = at[7] > 0.95f && at[7] < 1.5f ? 1.0f : 0.0f;
-			}
+			for (size_t corner = 0; corner < std::min(mesh.Paint.size(), colours.Count); ++corner)
+				mesh.Paint[corner] = {colours[corner][0], colours[corner][1], colours[corner][2], 1.0f};
+			for (size_t corner = 0; corner < std::min(mesh.Paint.size(), tissue.Count); ++corner)
+				mesh.Paint[corner].w = tissue[corner][3] > 0.95f && tissue[corner][3] < 1.5f ? 1.0f : 0.0f;
 		}
 		if (model.Mesh == NO_GEOMETRY)
 			model.Mesh = Geometry.AddMesh(std::move(mesh));

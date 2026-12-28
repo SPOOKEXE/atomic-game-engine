@@ -124,7 +124,7 @@ TEST_CASE("editable mesh attribute channels reach the device", "[render][gpu][ed
 		REQUIRE(table.Add(core::Name("channels.body"), body));
 		REQUIRE(table.Flush());
 		const size_t afterBody = table.UploadedAttributeBytes();
-		CHECK(afterBody >= size_t(BODY_VERTICES) * 64);
+		CHECK(afterBody >= size_t(BODY_VERTICES) * 16);
 
 		const assets::MeshData small = Quad(true);
 		REQUIRE(table.Add(core::Name("channels.small"), small));
@@ -132,7 +132,7 @@ TEST_CASE("editable mesh attribute channels reach the device", "[render][gpu][ed
 		const size_t smallBytes = table.UploadedAttributeBytes() - afterBody;
 		// Its records and the rows: two rows of four words after the count and
 		// the value start.
-		CHECK(smallBytes == small.Vertices.size() * 64 + (2 + 2 * 4) * 4);
+		CHECK(smallBytes == small.Vertices.size() * 16 + (2 + 2 * 4) * 4);
 
 		// A patch sends the patched records alone.
 		const std::array<float, 4> value{0.5f, 0.5f, 0.5f, 1.0f};
@@ -143,7 +143,7 @@ TEST_CASE("editable mesh attribute channels reach the device", "[render][gpu][ed
 		REQUIRE(table.Patch(core::Name("channels.small"), patch));
 		const size_t beforePatch = table.UploadedAttributeBytes();
 		REQUIRE(table.Flush());
-		CHECK(table.UploadedAttributeBytes() - beforePatch == 64);
+		CHECK(table.UploadedAttributeBytes() - beforePatch == 16);
 		table.Shutdown();
 	}
 }

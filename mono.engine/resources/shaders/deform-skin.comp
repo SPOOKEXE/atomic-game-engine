@@ -61,10 +61,11 @@ void LoadChannels(uint vertex, out vec4 channels[4]) {
 			continue;
 		}
 		uint mask = editableAttributes.words[row + 3u];
-		uint base = editableAttributes.words[1] + (editableAttributes.words[row + 2u] + local) * 16u;
+		uint base = editableAttributes.words[1] +
+			(editableAttributes.words[row + 2u] + local * uint(bitCount(mask))) * 4u;
 		for (uint channel = 0u; channel < 4u; channel++) {
 			if ((mask & (1u << channel)) == 0u) continue;
-			uint at = base + channel * 4u;
+			uint at = base + uint(bitCount(mask & ((1u << channel) - 1u))) * 4u;
 			channels[channel] = uintBitsToFloat(uvec4(
 				editableAttributes.words[at],
 				editableAttributes.words[at + 1u],

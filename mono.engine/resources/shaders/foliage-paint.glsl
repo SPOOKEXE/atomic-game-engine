@@ -24,9 +24,9 @@ FoliagePaint LoadFoliagePaint(uint vertex) {
 	uint base;
 	uint channels = FindEditableAttributes(vertex, base);
 	FoliagePaint paint = FoliagePaint(vec4(1.0), 1.0, -1.0, false, vec3(0.0));
-	if ((channels & 1u) != 0u) paint.Colour = ReadEditableAttribute(base, 0u);
+	if ((channels & 1u) != 0u) paint.Colour = ReadEditableAttribute(base, channels, 0u);
 	if ((channels & 2u) != 0u) {
-		vec4 tissue = ReadEditableAttribute(base, 1u);
+		vec4 tissue = ReadEditableAttribute(base, channels, 1u);
 		paint.Leaf = tissue.w <= 0.95 ? 0.0 : tissue.w < 1.5 ? 1.0 : 1.0 / 255.0;
 		paint.Tissue = tissue.w;
 		paint.Swayed = true;

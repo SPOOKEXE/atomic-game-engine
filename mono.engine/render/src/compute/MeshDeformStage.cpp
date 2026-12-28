@@ -211,8 +211,8 @@ namespace engine::render {
 			md::Topology Topology;
 			std::vector<glm::vec3> Rest, RestNormals;
 			std::vector<glm::vec2> UVs;
-			// The four channels at rest, sixteen floats a vertex, or empty.
-			std::vector<float> RestAttributes;
+			// The first two floats of each channel the mesh came with, which tension reads.
+			std::array<std::vector<glm::vec2>, 4> RestAttributes;
 			float LargestRadius = 0.0f;
 			// The targets `MorphWords` was built from, their weights this frame
 			// and whether any is away from what the mesh already holds.
@@ -680,8 +680,15 @@ namespace engine::render {
 			entry.Topology = md::BuildTopology(flat, normals, data.Indices);
 		} else
 			entry.Topology = md::BuildTopology(entry.Rest, entry.RestNormals, data.Indices);
-		const std::span<const float> attributes = Host.Meshes.AttributeValuesOf(mesh);
-		entry.RestAttributes.assign(attributes.begin(), attributes.end());
+		for (uint32_t channel = 0; channel < entry.RestAttributes.size(); ++channel) {
+			std::vector<glm::vec2> &rest = entry.RestAttributes[channel];
+			rest.clear();
+			const MeshChannel values = Host.Meshes.ChannelOf(mesh, channel);
+			if (!values) continue;
+			rest.reserve(count);
+			for (size_t v = 0; v < values.Count; ++v)
+				rest.push_back({values[v][0], values[v][1]});
+		}
 		entry.VertexCount = static_cast<uint32_t>(count);
 		entry.IndexCount = static_cast<uint32_t>(data.Indices.size());
 		entry.Scale = scale;
@@ -855,13 +862,9 @@ namespace engine::render {
 			const uint64_t key = (uint64_t(std::bit_cast<uint32_t>(settings.SourceScale)) << 8) |
 								 uint64_t(std::clamp(settings.SourceAttribute, 0, 3)) | (uint64_t(1) << 63);
 			if (tension.RestKey != key) {
-				std::vector<glm::vec2> coordinates(entry.VertexCount, glm::vec2(0.0f));
-				const std::vector<float> &values = entry.RestAttributes;
-				const int32_t channel = std::clamp(settings.SourceAttribute, 0, 3);
-				if (values.size() == size_t(entry.VertexCount) * 16)
-					for (uint32_t v = 0; v < entry.VertexCount; ++v)
-						coordinates[v] =
-							glm::vec2(values[v * 16 + channel * 4], values[v * 16 + channel * 4 + 1]);
+				std::vector<glm::vec2> coordinates =
+					entry.RestAttributes[static_cast<size_t>(std::clamp(settings.SourceAttribute, 0, 3))];
+				coordinates.resize(entry.VertexCount, glm::vec2(0.0f));
 				const auto rows = PackTensionRest(
 					md::BuildTensionRest(
 						entry.Topology, entry.Rest, entry.UVs, coordinates, settings.SourceScale

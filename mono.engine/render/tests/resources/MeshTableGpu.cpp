@@ -74,7 +74,8 @@ namespace {
 		return ReadBack<T>(device, [buffer](SDL_GPUCommandBuffer *) { return buffer; }, first, count);
 	}
 
-	// A strip whose vertices and four channels all hold numbers of `seed`.
+	// A strip whose vertices and channels all hold numbers of `seed`: four channels, or the
+	// first and third of an even seed.
 	assets::MeshData Strip(uint32_t vertices, float seed, bool channels = true) {
 		assets::MeshData mesh;
 		for (uint32_t vertex = 0; vertex < vertices; ++vertex)
@@ -82,7 +83,7 @@ namespace {
 		for (uint32_t vertex = 0; vertex + 2 < vertices; ++vertex)
 			mesh.Indices.insert(mesh.Indices.end(), {vertex, vertex + 1, vertex + 2});
 		if (channels)
-			for (size_t channel = 0; channel < mesh.Attributes.size(); ++channel)
+			for (size_t channel = 0; channel < mesh.Attributes.size(); channel += int(seed) % 2 == 0 ? 2 : 1)
 				for (uint32_t vertex = 0; vertex < vertices; ++vertex)
 					mesh.Attributes[channel].push_back({seed, float(channel), float(vertex), 1});
 		mesh.ComputeBounds();
@@ -113,20 +114,20 @@ namespace {
 					mesh.Vertices.size() * sizeof(assets::MeshVertex)
 				) == 0;
 			if (!mesh.Attributes[0].empty()) {
+				const uint32_t mask = mesh.Attributes[1].empty() ? 0b0101 : 0b1111;
 				bool row = false;
 				for (uint32_t at = 0; at < words[0] && at < host[0]; ++at)
 					row = row || (words[2 + at * 4] == uint32_t(entry.Whole.VertexOffset) &&
 								  words[3 + at * 4] == entry.VertexCount &&
-								  words[4 + at * 4] == entry.AttributeFirst && words[5 + at * 4] == 15);
+								  words[4 + at * 4] == entry.AttributeFirst && words[5 + at * 4] == mask);
 				right = right && row && words[1] == host[1];
+				size_t at = words[1] + size_t(entry.AttributeFirst) * 4;
 				for (size_t vertex = 0; right && vertex < mesh.Vertices.size(); ++vertex)
-					for (size_t channel = 0; channel < 4; ++channel)
-						right = right &&
-								std::memcmp(
-									&words[words[1] + (entry.AttributeFirst + vertex) * 16 + channel * 4],
-									mesh.Attributes[channel][vertex].data(),
-									16
-								) == 0;
+					for (const auto &channel : mesh.Attributes) {
+						if (channel.empty()) continue;
+						right = right && std::memcmp(&words[at], channel[vertex].data(), 16) == 0;
+						at += 4;
+					}
 			}
 			wrong += !right;
 		}

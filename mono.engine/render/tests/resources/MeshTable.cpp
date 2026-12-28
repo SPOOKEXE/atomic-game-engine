@@ -424,11 +424,39 @@ TEST_CASE("only meshes with shader channels enter the attribute table", "[render
 	CHECK(words[3] == carrying.Vertices.size());
 	CHECK(words[4] == 0);
 	CHECK(words[5] == 0b10);
-	// Vertex 0, channel 1: the four values after channel 0's zeros.
-	CHECK(std::bit_cast<float>(words[6 + 4]) == 1.0f);
-	CHECK(std::bit_cast<float>(words[6 + 7]) == 4.0f);
-	CHECK(words.size() == 6 + carrying.Vertices.size() * 16);
+	// Vertex 0, channel 1. A channel the mesh lacks takes no room.
+	CHECK(std::bit_cast<float>(words[6]) == 1.0f);
+	CHECK(std::bit_cast<float>(words[6 + 3]) == 4.0f);
+	CHECK(words.size() == 6 + carrying.Vertices.size() * 4);
 	CHECK(table.PendingAttributeRecordCount() == carrying.Vertices.size());
+	CHECK_FALSE(table.ChannelOf(entry, 0));
+	CHECK_FALSE(table.ChannelOf(table.Resolve(Name("plain")), 1));
+
+	// Two that are not beside each other lie together, vertex by vertex.
+	MeshData pair = MakeBuiltin(BuiltinMesh::Cube);
+	for (size_t vertex = 0; vertex < pair.Vertices.size(); vertex++) {
+		pair.Attributes[0].push_back({float(vertex), 0, 0, 1});
+		pair.Attributes[3].push_back({float(vertex), 0, 0, 2});
+	}
+	REQUIRE(table.Add(Name("pair"), pair));
+	const MeshEntry both = table.Resolve(Name("pair"));
+	CHECK(both.AttributeMask == 0b1001);
+	CHECK(table.ResidentAttributeFloats() == carrying.Vertices.size() * 4 + pair.Vertices.size() * 8);
+	const std::array<float, 4> last{9, 9, 9, 9};
+	engine::render::MeshVertexPatch patch;
+	patch.First = 5;
+	patch.Count = 1;
+	patch.Attributes[3] = last;
+	REQUIRE(table.Patch(Name("pair"), patch));
+	const auto nought = table.ChannelOf(both, 0), three = table.ChannelOf(both, 3);
+	REQUIRE(nought.Count == pair.Vertices.size());
+	for (size_t vertex = 0; vertex < pair.Vertices.size(); vertex++) {
+		CHECK(nought[vertex][0] == float(vertex));
+		CHECK(nought[vertex][3] == 1.0f);
+		CHECK(three[vertex][0] == (vertex == 5 ? 9.0f : float(vertex)));
+		CHECK(three[vertex][3] == (vertex == 5 ? 9.0f : 2.0f));
+	}
+	REQUIRE(table.Drop(Name("pair"), {}));
 
 	MeshData bad = carrying;
 	bad.Attributes[1].pop_back();
@@ -449,16 +477,16 @@ TEST_CASE("channel records are reused once no frame can still read them", "[rend
 	for (size_t frame = 0; frame < MeshTable::DEFERRED_FRAMES; frame++)
 		table.Flush();
 
-	// The reused run is cleared of the old values for a channel it lacks.
+	// The reused run holds the new channel where the old one was.
 	MeshData other = MakeBuiltin(BuiltinMesh::Cube);
 	other.Attributes[1].assign(other.Vertices.size(), {5, 6, 7, 8});
 	REQUIRE(table.Add(Name("carrying"), other));
 	const MeshEntry &entry = table.Resolve(Name("carrying"));
 	CHECK(entry.AttributeFirst == first);
-	const auto values = table.AttributeValuesOf(entry);
-	REQUIRE(values.size() == other.Vertices.size() * 16);
-	CHECK(values[0] == 0.0f);
-	CHECK(values[4] == 5.0f);
+	const auto values = table.ChannelOf(entry, 1);
+	REQUIRE(values.Count == other.Vertices.size());
+	CHECK_FALSE(table.ChannelOf(entry, 0));
+	CHECK(values[0][0] == 5.0f);
 }
 
 TEST_CASE("a vertex patch rewrites resident vertices in place and follows bounds", "[render][meshtable]") {
@@ -489,8 +517,8 @@ TEST_CASE("a vertex patch rewrites resident vertices in place and follows bounds
 	CHECK(after.Revision > before.Revision);
 	CHECK(after.Extent.X > before.Extent.X);
 	CHECK(after.Clusters[0].Extent.X > before.Clusters[0].Extent.X);
-	CHECK(table.AttributeValuesOf(after)[2 * 16 + 4] == 5.0f);
-	CHECK(table.AttributeValuesOf(after)[1 * 16 + 4] == 1.0f);
+	CHECK(table.ChannelOf(after, 1)[2][0] == 5.0f);
+	CHECK(table.ChannelOf(after, 1)[1][0] == 1.0f);
 
 	MeshData copied;
 	REQUIRE(table.Copy(name, copied, 1024, 1024) == MeshCopyStatus::Copied);
@@ -618,7 +646,7 @@ TEST_CASE("equal meshes of two worlds are held once until one is patched", "[ren
 	CHECK(table.HostVerticesOf(patched)[3].Position[1] == 7.0f);
 	CHECK(table.HostVerticesOf(kept)[3].Position[1] == mesh.Vertices[3].Position[1]);
 	CHECK(table.HostIndicesOf(patched.Whole)[5] == mesh.Indices[5]);
-	CHECK(table.AttributeValuesOf(patched)[11] == 4.0f);
+	CHECK(table.ChannelOf(patched, 2)[0][3] == 4.0f);
 	CHECK(table.BuildAttributeWords()[0] == 2);
 	const int32_t at = patched.Whole.VertexOffset;
 	REQUIRE(table.Patch(oak, patch, server));

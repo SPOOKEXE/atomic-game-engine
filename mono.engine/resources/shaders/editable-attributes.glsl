@@ -2,9 +2,10 @@
 //
 // `render::MeshTable::Attributes` lays the words out: a range count, the word
 // the values start at, one `{first vertex, vertex count, first record, mask}`
-// row per mesh with channels, sorted by first vertex, then sixteen floats per
-// record. A vertex outside every range, or a channel its mask leaves out,
-// reads as zero.
+// row per mesh with channels, sorted by first vertex, then the values. A record
+// is one channel of one vertex, four floats, and a vertex has one for each bit of
+// its mesh's mask, lowest first. A vertex outside every range, or a channel its
+// mask leaves out, reads as zero.
 #ifndef EDITABLE_ATTRIBUTES_BINDING
 #define EDITABLE_ATTRIBUTES_BINDING 4
 #endif
@@ -13,7 +14,7 @@ layout(set = 0, binding = EDITABLE_ATTRIBUTES_BINDING, std430) readonly buffer E
 }
 editableAttributes;
 
-// Finds a vertex's record: the word it starts at, and which channels it has.
+// Finds a vertex's records: the word they start at, and which channels it has.
 // Zero when it has none.
 uint FindEditableAttributes(uint vertex, out uint base) {
 	base = 0u;
@@ -32,14 +33,17 @@ uint FindEditableAttributes(uint vertex, out uint base) {
 			low = middle + 1u;
 			continue;
 		}
-		base = editableAttributes.words[1] + (editableAttributes.words[row + 2u] + local) * 16u;
-		return editableAttributes.words[row + 3u];
+		uint mask = editableAttributes.words[row + 3u];
+		base = editableAttributes.words[1] +
+			(editableAttributes.words[row + 2u] + local * uint(bitCount(mask))) * 4u;
+		return mask;
 	}
 	return 0u;
 }
 
-vec4 ReadEditableAttribute(uint base, uint channel) {
-	uint at = base + channel * 4u;
+// One channel that `mask` holds, of the vertex `base` was found for.
+vec4 ReadEditableAttribute(uint base, uint mask, uint channel) {
+	uint at = base + uint(bitCount(mask & ((1u << channel) - 1u))) * 4u;
 	return uintBitsToFloat(uvec4(
 		editableAttributes.words[at],
 		editableAttributes.words[at + 1u],
@@ -52,5 +56,7 @@ void LoadEditableAttributes(uint vertex, out vec4 channels[4]) {
 	uint base;
 	uint mask = FindEditableAttributes(vertex, base);
 	for (uint channel = 0u; channel < 4u; channel++)
-		channels[channel] = (mask & (1u << channel)) != 0u ? ReadEditableAttribute(base, channel) : vec4(0.0);
+		channels[channel] = (mask & (1u << channel)) != 0u
+			? ReadEditableAttribute(base, mask, channel)
+			: vec4(0.0);
 }
