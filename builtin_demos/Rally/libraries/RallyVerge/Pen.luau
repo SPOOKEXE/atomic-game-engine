@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Draws plants as painted triangles: blades, leaves, fronds and stems.
 --
 -- A plant is a list of such strokes in a shuffled order. Each coarser mesh takes a shorter piece of the list and

@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Spruces and pines, needle by needle near the eye. A level is the same tree with fewer and larger twigs, cut out
 -- of the same branches, so one turns into the next without the crown changing its shape.
 

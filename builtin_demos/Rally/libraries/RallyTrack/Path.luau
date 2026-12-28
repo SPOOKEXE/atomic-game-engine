@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Where the road of the Rally demo runs and how high the ground is: numbers only, the same on every machine, so the
 -- road mesh, the plants, the minimap and the car agree without asking each other.
 --
@@ -140,10 +141,16 @@ function Path.Curve(along: number): number
 	return Mix(curves, a, b, share)
 end
 
+-- How high the road's surface is `aside` metres right of the middle.
+local function Level(along: number, aside: number): number
+	local a, b, share = Place(along)
+	return Mix(ys, a, b, share) + Crossfall(aside, Mix(banks, a, b, share))
+end
+
 -- A point on the road's surface, `aside` metres right of the middle.
 function Path.Point(along: number, aside: number): Vector3
 	local a, b, share = Place(along)
-	local right = rights[a]:Lerp(rights[b], share)
+	local right = vector.lerp(rights[a], rights[b], share)
 	return Vector3.new(
 		Mix(xs, a, b, share) + right.X * aside,
 		Mix(ys, a, b, share) + Crossfall(aside, Mix(banks, a, b, share)),
@@ -160,45 +167,68 @@ function Path.Frame(along: number, aside: number?): CFrame
 	return CFrame.lookAt(at, at + ahead, right:Cross(ahead))
 end
 
+-- The first guess of `Path.Nearest` looks at every tenth sample, this many to both sides of where the angle points.
+local GUESS = 16
+-- Two such samples are never further apart than this, as the road between them is no shorter.
+local STRIDE = 10 * Path.Spacing * 1.001
+-- The samples once more, with the start of the loop behind its end and the end before its start, so that nothing has to
+-- be wrapped while looking. Sample 1 is at PAD + 1.
+local PAD = GUESS * 10 + 20
+local ringX, ringZ = table.create(count + 2 * PAD, 0), table.create(count + 2 * PAD, 0)
+for index = 1, count + 2 * PAD do
+	ringX[index], ringZ[index] = xs[Wrap(index - PAD)], zs[Wrap(index - PAD)]
+end
+
 -- The nearest place of the road: metres along it and metres right of its middle. Right within some 300 m of the road;
 -- further off it still answers, with a place that may not be the very nearest.
 function Path.Nearest(x: number, z: number): (number, number)
 	-- The loop goes round the origin once, so the angle is a good first guess. Bends put it off by some samples.
-	local best, bestSquare = 1, math.huge
-	local guess = Path.IndexAt(math.atan2(z, x)) - 1
-	for offset = -160, 160, 10 do
-		local index = (guess + offset) % count + 1
-		local offX, offZ = xs[index] - x, zs[index] - z
+	local middle = Path.IndexAt(math.atan2(z, x)) + PAD
+	local offX, offZ = ringX[middle] - x, ringZ[middle] - z
+	local best, bestSquare = middle, offX * offX + offZ * offZ
+	-- From there to both ends. A sample that is far off says how many after it cannot be the nearest, so most are never
+	-- looked at. Of two equally near ones the earlier counts.
+	local first, near = math.sqrt(bestSquare), math.sqrt(bestSquare)
+	for way = -10, 10, 20 do
+		local steps, off = 0, first
+		while true do
+			steps += math.max((off - near) // STRIDE, 1)
+			if steps > GUESS then
+				break
+			end
+			local index = middle + steps * way
+			offX, offZ = ringX[index] - x, ringZ[index] - z
+			local square = offX * offX + offZ * offZ
+			off = math.sqrt(square)
+			if square < bestSquare or square == bestSquare and index < best then
+				best, bestSquare, near = index, square, off
+			end
+		end
+	end
+	local coarse = best
+	for index = coarse - 9, coarse + 9, 3 do
+		offX, offZ = ringX[index] - x, ringZ[index] - z
 		local square = offX * offX + offZ * offZ
 		if square < bestSquare then
 			best, bestSquare = index, square
 		end
 	end
-	local coarse = best - 1
-	for offset = -9, 9, 3 do
-		local index = (coarse + offset) % count + 1
-		local offX, offZ = xs[index] - x, zs[index] - z
+	coarse = best
+	for index = coarse - 2, coarse + 2 do
+		offX, offZ = ringX[index] - x, ringZ[index] - z
 		local square = offX * offX + offZ * offZ
 		if square < bestSquare then
 			best, bestSquare = index, square
 		end
 	end
-	coarse = best - 1
-	for offset = -2, 2 do
-		local index = (coarse + offset) % count + 1
-		local offX, offZ = xs[index] - x, zs[index] - z
-		local square = offX * offX + offZ * offZ
-		if square < bestSquare then
-			best, bestSquare = index, square
-		end
-	end
+	best = Wrap(best - PAD)
 	local right = rights[best]
-	local offX, offZ = x - xs[best], z - zs[best]
+	offX, offZ = x - xs[best], z - zs[best]
 	-- Right of the road is (-aheadZ, aheadX), so ahead is (right.Z, -right.X).
 	local further = math.clamp(offX * right.Z - offZ * right.X, -Path.Spacing, Path.Spacing)
 	local along = ((best - 1) * Path.Spacing + further) % Path.Length
 	local a, b, share = Place(along)
-	local across = rights[a]:Lerp(rights[b], share)
+	local across = vector.lerp(rights[a], rights[b], share)
 	return along, (x - Mix(xs, a, b, share)) * across.X + (z - Mix(zs, a, b, share)) * across.Z
 end
 
@@ -219,19 +249,23 @@ function Path.IndexAt(angle: number): number
 	return byAngle[math.floor((angle % TURN) / TURN * 720) % 720 + 1]
 end
 
--- How high the ground is, road included.
-function Path.Height(x: number, z: number): number
-	local along, aside = Path.Nearest(x, z)
+-- How high the ground is, road included, for who has already asked `Path.Nearest` about that very place.
+function Path.HeightBy(x: number, z: number, along: number, aside: number): number
 	local off = math.abs(aside)
 	if off <= RIM then
-		return Path.Point(along, aside).Y
+		return Level(along, aside)
 	end
-	local rim = Path.Point(along, if aside > 0 then RIM else -RIM).Y
+	local rim = Level(along, if aside > 0 then RIM else -RIM)
 	local share = math.clamp((off - RIM) / EMBANKMENT, 0, 1)
 	local blend = share * share * (3 - 2 * share)
 	-- A shallow ditch runs along the foot of the shoulder.
 	local ditch = 0.45 * math.exp(-((off - RIM - 1.8) / 1.1) ^ 2)
 	return rim - ditch + (Land(x, z) + Relief(x, z) - rim) * blend
+end
+
+-- How high the ground is, road included.
+function Path.Height(x: number, z: number): number
+	return Path.HeightBy(x, z, Path.Nearest(x, z))
 end
 
 -- Metres along the road to where a car starts: on a straight.

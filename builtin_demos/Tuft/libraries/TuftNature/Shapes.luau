@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Meshes put together point by point in one buffer. Luau is slow per point here, so shapes stay at a few
 -- thousand points, are made once, and are shared by every copy.
 
@@ -53,9 +54,14 @@ end
 -- `Points` set.
 function Shapes.Point(b: Builder, at: Vector3, normal: Vector3, u: number, v: number, colour: Vector3?): number
 	local index = b.Count
-	b.Points = Grown(b.Points, (index + 1) * STRIDE)
-	b.Welds = Grown(b.Welds, (index + 1) * 4)
 	local bytes, offset = b.Points, index * STRIDE
+	if offset + STRIDE > buffer.len(bytes) then
+		bytes = Grown(bytes, offset + STRIDE)
+		b.Points = bytes
+	end
+	if index * 4 + 4 > buffer.len(b.Welds) then
+		b.Welds = Grown(b.Welds, index * 4 + 4)
+	end
 	local paint = colour or Vector3.one
 	b.Painted = b.Painted or colour ~= nil
 	buffer.writef32(bytes, offset, at.X)
@@ -70,8 +76,7 @@ function Shapes.Point(b: Builder, at: Vector3, normal: Vector3, u: number, v: nu
 	buffer.writef32(bytes, offset + 36, paint.Y)
 	buffer.writef32(bytes, offset + 40, paint.Z)
 	buffer.writeu32(b.Welds, index * 4, index)
-	b.Low = b.Low:Min(at)
-	b.High = b.High:Max(at)
+	b.Low, b.High = vector.min(b.Low, at), vector.max(b.High, at)
 	b.Count = index + 1
 	return index
 end
@@ -79,10 +84,11 @@ end
 -- The two free rows of the point made last, or of `index`.
 function Shapes.Row(b: Builder, row: number, x: number, y: number, z: number, w: number, index: number?)
 	local offset = (index or b.Count - 1) * STRIDE + 48 + row * 16
-	buffer.writef32(b.Points, offset, x)
-	buffer.writef32(b.Points, offset + 4, y)
-	buffer.writef32(b.Points, offset + 8, z)
-	buffer.writef32(b.Points, offset + 12, w)
+	local bytes = b.Points
+	buffer.writef32(bytes, offset, x)
+	buffer.writef32(bytes, offset + 4, y)
+	buffer.writef32(bytes, offset + 8, z)
+	buffer.writef32(bytes, offset + 12, w)
 end
 
 function Shapes.Place(b: Builder, index: number): Vector3
@@ -96,11 +102,14 @@ end
 
 -- Counter-clockwise from outside.
 function Shapes.Triangle(b: Builder, first: number, second: number, third: number)
-	b.Order = Grown(b.Order, (b.Corners + 3) * 4)
-	local offset = b.Corners * 4
-	buffer.writeu32(b.Order, offset, first)
-	buffer.writeu32(b.Order, offset + 4, second)
-	buffer.writeu32(b.Order, offset + 8, third)
+	local order, offset = b.Order, b.Corners * 4
+	if offset + 12 > buffer.len(order) then
+		order = Grown(order, offset + 12)
+		b.Order = order
+	end
+	buffer.writeu32(order, offset, first)
+	buffer.writeu32(order, offset + 4, second)
+	buffer.writeu32(order, offset + 8, third)
 	b.Corners += 3
 end
 

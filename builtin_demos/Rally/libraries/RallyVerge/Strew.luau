@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Puts plants along both sides of the road, all at once as the demo loads, so nothing grows while one drives.
 --
 -- Places are worked out along the road: metres along it, and metres past the outer edge of the shoulder. Heights are
@@ -83,7 +84,7 @@ local function ReadLand()
 end
 
 -- The ground `past` metres from the shoulder's edge: place, and how it slopes to the outside and along the road.
-function Strew.Ground(along: number, hand: number, past: number): (number, number, number, number, number)
+local function GroundAt(along: number, hand: number, past: number): (number, number, number, number, number)
 	local place = along % Path.Length / spacing
 	local whole = math.floor(place)
 	local share = place - whole
@@ -101,6 +102,7 @@ function Strew.Ground(along: number, hand: number, past: number): (number, numbe
 		(high - low) / wide,
 		(near[b] - near[a]) / spacing
 end
+Strew.Ground = GroundAt
 
 -- A round place that stays free of plants, because something stands there.
 export type Clear = { Along: number, Hand: number, Past: number, Reach: number }
@@ -143,9 +145,10 @@ type Heaps = { [string]: Heap }
 local STRETCH = 256
 local heaps: { [number]: Heaps } = {}
 
-function Strew.Stretch(x: number, z: number): number
+local function StretchOf(x: number, z: number): number
 	return x // STRETCH * 4096 + z // STRETCH
 end
+Strew.Stretch = StretchOf
 
 -- Numbers from 0 to 1, drawn once and used in turn: every plant wants several, and a call to `Random` for each is slow.
 local DICE = 16381
@@ -222,7 +225,7 @@ local function Plant(
 	if DITCH and DROWNS[kind] and math.abs(past - DITCH_AT) < 0.42 * Sodden(along, hand) then
 		return
 	end
-	local x, y, z, slope, climb = Strew.Ground(along, hand, past)
+	local x, y, z, slope, climb = GroundAt(along, hand, past)
 	if TONES and past > -0.6 then
 		-- Of the land and not of the road, so nothing runs along it in stripes.
 		local broad, near = math.noise(x / 21, 3.3, z / 21), math.noise(x / 6.3, 8.1, z / 6.3)
@@ -242,7 +245,7 @@ local function Plant(
 	local half = if heading then heading * 0.5 elseif toRoad then 0.5 * (math.atan2(outZ, -outX) + 1.7 * (Roll() - 0.5)) else Roll() * math.pi
 	local sine, cosine = math.sin(half), math.cos(half)
 
-	local stretch = Strew.Stretch(x, z)
+	local stretch = StretchOf(x, z)
 	local own = heaps[stretch]
 	if not own then
 		own = {}

@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Which tree stands where. The wood changes along the road: a wall of spruce, an edge of birches, a clearing with a
 -- view, a plantation, a stand of pines. Both sides have an order of their own, and every place comes from the seed.
 
@@ -407,7 +408,7 @@ function Stands.Each(
 			if off < WINDFALL and not small and not BROAD[kind] and math.noise(x / 30, z / 30, 7.5) < OPENING then
 				continue
 			end
-			local y = if off < SEEN then Path.Height(x, z) - 0.06 else Ground(x, z, if close then CELL / 2 else CELL) - 0.3
+			local y = if off < SEEN then Path.HeightBy(x, z, along, aside) - 0.06 else Ground(x, z, if close then CELL / 2 else CELL) - 0.3
 			if off > COARSE then
 				y -= 0.5
 			end

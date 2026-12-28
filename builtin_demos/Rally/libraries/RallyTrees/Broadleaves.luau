@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Birches, aspens and rowans in late September, leaf by leaf near the eye.
 
 local Barks = require(script.Parent.Barks)

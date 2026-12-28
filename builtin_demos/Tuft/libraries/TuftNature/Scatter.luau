@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Plants a whole surface from a recipe: which kinds, how many to a square metre, on what paint, in what drifts.
 
 local Ground = require(script.Parent.Ground)

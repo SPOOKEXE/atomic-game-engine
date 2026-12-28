@@ -192,6 +192,26 @@ benchmark binary reads only the environment.
   a current level. Counters are drained rates; gauges are not. Read metrics to
   report them, never to steer engine behaviour.
 
+## Faster scripts
+
+Game scripts run as bytecode on one thread, so their cost is the number of steps. Take a
+profile first: the function that looks slow is often not the one that is.
+
+- **Ask less.** Keep an answer instead of asking again for the same place, and leave out
+  far candidates by a bound that cannot be wrong.
+- **Work in numbers in a hot loop.** Copy the fields of tables and userdata to flat arrays of
+  numbers, or use a `buffer`. A `Vector3` is a plain value in the VM and costs no allocation. A
+  `Vector2`, `CFrame` or `Color3` that an operator returns is a new object.
+- **Use the `vector` library** for `Vector3` in such a loop. `vector.dot`, `vector.magnitude`,
+  `vector.lerp`, `vector.min` and the others take some 2 ns. The methods and properties with the same
+  meaning, such as `v:Dot(w)` and `v.Magnitude`, take some 15 ns.
+- **Put `--!optimize 2` in the first lines** of a module with many small local functions. They
+  are then inlined, and loops with a short fixed count are unrolled. It saves 4 to 17 % of what
+  was measured. An inlined function has no line in a traceback and no name in `debug.info`, so it is
+  not the default.
+- **Give bulk work to the engine**: `math.mesh`, `math.streams` and `math.deform`. See
+  [MATH.md](engine/MATH.md).
+
 ## Caches
 
 - An individual cache recomputes one thing when its inputs change. The Studio

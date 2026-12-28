@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- The meshes of the road and the land beside it. Layers, each finer than the one below it:
 --
 -- - the strip follows the road, with columns where the road's cross-section bends, and reaches into the wood
@@ -428,14 +429,14 @@ local function Grid(
 					local aside = (a + (b - a) * across) * (1 - down) + (c + (d - c) * across) * down
 					local x, z = cornerX + (column - 1) * cell, cornerZ + (row - 1) * cell
 					local near = math.min(math.abs(a), math.abs(b), math.abs(c), math.abs(d))
+					local along: number? = nil
 					if near < inner + coarseCell then
-						local _, exact = Path.Nearest(x, z)
-						aside = exact
+						along, aside = Path.Nearest(x, z)
 					end
 					asides[at] = aside
 					local off = math.abs(aside)
 					local drawn = off > inner - 3 * cell and off < outer + 3 * cell
-					heights[at] = if drawn then Path.Height(x, z) else 0
+					heights[at] = if not drawn then 0 elseif along then Path.HeightBy(x, z, along, aside) else Path.Height(x, z)
 				end
 			end
 			local numbers: { [number]: number } = {}

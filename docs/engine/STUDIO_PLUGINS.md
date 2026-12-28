@@ -176,7 +176,8 @@ The log line names the backend: `plugin 'Anatomy' started (native)`, or
 `scriptcheck --describe` reports the same as `pluginBackend`.
 
 Game, server and client scripts always run as bytecode, because
-`just determinism` and `just replay-check` compare runs byte for byte.
+`just determinism` and `just replay-check` compare runs byte for byte. See
+[Faster scripts](../PROFILING.md#faster-scripts) for what helps those.
 
 For bulk mesh work, `math.mesh`, `math.streams` and `math.deform` are faster
 than either backend and work in game scripts too. See [MATH.md](MATH.md), which

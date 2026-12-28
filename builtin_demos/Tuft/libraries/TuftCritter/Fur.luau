@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Tuft's coat: every hair is a bent ribbon of real triangles, skinned like the hide it grows on.
 --
 -- Hairs grow in locks. A lock has one root, one way to lie and one tip its hairs lean together

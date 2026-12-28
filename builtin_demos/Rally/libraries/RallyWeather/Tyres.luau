@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- What four tyres do to a wet road: how much water each tears to mist, which `Wake` draws, the single drops that fly in it, the
 -- loose water of a wheel that spins, mud, clods and torn grass off the asphalt, and dark tracks where rubber has pushed the
 -- water away.

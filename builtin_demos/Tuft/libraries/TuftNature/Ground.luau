@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Land: one mesh from a height function, a path cut in it, painted with four surfaces that say what grows
 -- where, and a skirt that hangs from its edge so that no picture looks under it.
 
@@ -59,6 +60,9 @@ local function Smooth(low: number, high: number, x: number): number
 	return t * t * (3 - 2 * t)
 end
 
+-- Pieces of a path that share a box.
+local RUN = 8
+
 -- A path through places, X and Z in metres. `depth` is how far it is trodden into the land.
 function Ground.Path(places: { Vector2 }, width: number, depth: number?): Path
 	assert(#places >= 2, "a path needs two places")
@@ -79,17 +83,48 @@ function Ground.Path(places: { Vector2 }, width: number, depth: number?): Path
 	for index = 2, #points do
 		lengths[index] = lengths[index - 1] + (points[index] - points[index - 1]).Magnitude
 	end
+	-- Numbers only, as `distance` is asked for every place that something may grow. Pieces come in runs with a box round
+	-- each run: one that lies further off than the best piece so far is passed over whole.
+	local pieces = #points - 1
+	local startX, startZ = table.create(pieces, 0), table.create(pieces, 0)
+	local wayX, wayZ, square = table.create(pieces, 0), table.create(pieces, 0), table.create(pieces, 0)
+	for index = 1, pieces do
+		local from, to = points[index], points[index + 1]
+		startX[index], startZ[index] = from.X, from.Y
+		wayX[index], wayZ[index] = to.X - from.X, to.Y - from.Y
+		square[index] = wayX[index] ^ 2 + wayZ[index] ^ 2
+	end
+	local lowX, lowZ, highX, highZ = {}, {}, {}, {}
+	for first = 1, pieces, RUN do
+		local left, back, right, front = math.huge, math.huge, -math.huge, -math.huge
+		for index = first, math.min(first + RUN, pieces + 1) do
+			local at = points[index]
+			left, back = math.min(left, at.X), math.min(back, at.Y)
+			right, front = math.max(right, at.X), math.max(front, at.Y)
+		end
+		table.insert(lowX, left)
+		table.insert(lowZ, back)
+		table.insert(highX, right)
+		table.insert(highZ, front)
+	end
 	local function distance(x: number, z: number): (number, number)
 		local best, along = math.huge, 0
-		for index = 1, #points - 1 do
-			local from, to = points[index], points[index + 1]
-			local wx, wz = to.X - from.X, to.Y - from.Y
-			local px, pz = x - from.X, z - from.Y
-			local t = math.clamp((px * wx + pz * wz) / (wx * wx + wz * wz), 0, 1)
-			local dx, dz = px - wx * t, pz - wz * t
-			local d = dx * dx + dz * dz
-			if d < best then
-				best, along = d, lengths[index] + (lengths[index + 1] - lengths[index]) * t
+		for run = 1, #lowX do
+			local offX = math.max(lowX[run] - x, x - highX[run], 0)
+			local offZ = math.max(lowZ[run] - z, z - highZ[run], 0)
+			-- A little less than the box is off, so that rounding cannot hide a piece.
+			if (offX * offX + offZ * offZ) * 0.999 > best then
+				continue
+			end
+			for index = (run - 1) * RUN + 1, math.min(run * RUN, pieces) do
+				local wx, wz = wayX[index], wayZ[index]
+				local px, pz = x - startX[index], z - startZ[index]
+				local t = math.clamp((px * wx + pz * wz) / square[index], 0, 1)
+				local dx, dz = px - wx * t, pz - wz * t
+				local d = dx * dx + dz * dz
+				if d < best then
+					best, along = d, lengths[index] + (lengths[index + 1] - lengths[index]) * t
+				end
 			end
 		end
 		return math.sqrt(best), along

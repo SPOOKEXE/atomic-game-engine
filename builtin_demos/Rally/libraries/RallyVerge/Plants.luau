@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- What grows beside the road, plant by plant: how each is built and how far off its coarser meshes take over.
 -- Lengths are metres. Colours are of wet leaves late in September: dull greens, straw, rust.
 

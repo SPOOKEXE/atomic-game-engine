@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- What grows: every plant is a foliage species, so ten thousand of them are a few draws, they lean in the
 -- wind, and the renderer picks the coarser mesh and then the picture of a plant that is far away.
 --

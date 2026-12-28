@@ -1,4 +1,5 @@
 --!strict
+--!optimize 2
 -- Writes the triangles of a plant into buffers. A foliage field draws a script's mesh without a texture, so
 -- needles, leaves and bark are all geometry with a colour at each corner.
 --
