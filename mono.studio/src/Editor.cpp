@@ -1198,6 +1198,7 @@ namespace studio {
 					SetRunMode(id, Settings.StartIn);
 				}
 			}
+			if (WorldImportActive) DemoRunMode = Settings.StartIn;
 		}
 
 		// **After the game is loaded**, so the first thing a client can ask
@@ -5013,11 +5014,8 @@ namespace studio {
 								CommandHost.Surface.reset();
 								CommandWorld = {};
 							}
+							DetachStudioPlugins(world);
 							if (Active == world) {
-								StudioPluginBindings.OnChanged({});
-								Plugins.clear();
-								UnloadPlugins(ScriptPlugins);
-								StopCppPlugins(CppPlugins);
 								PublishedSelection.clear();
 								InvalidateToolbarLayout();
 							}
@@ -5077,12 +5075,7 @@ namespace studio {
 										CommandHost.Surface.reset();
 										CommandWorld = {};
 									}
-									if (Active == world) {
-										StudioPluginBindings.OnChanged({});
-										Plugins.clear();
-										UnloadPlugins(ScriptPlugins);
-										StopCppPlugins(CppPlugins);
-									}
+									DetachStudioPlugins(world);
 								},
 							.MakeRuntime =
 								[](Store &store, const engine::script::RuntimeLimits &limits) {
@@ -6320,6 +6313,7 @@ namespace studio {
 			}
 			if (!prepared) {
 				WorldImportActive = false;
+				DemoRunMode = RunMode::Edit;
 				Say("import failed: " + WorldImportError, LogLevel::Error);
 				return;
 			}
@@ -6338,6 +6332,7 @@ namespace studio {
 			}
 			if (!WorldImportDestination.IsValid()) {
 				WorldImportActive = false;
+				DemoRunMode = RunMode::Edit;
 				Say("import failed: could not find a free world name", LogLevel::Error);
 				return;
 			}
@@ -6352,6 +6347,7 @@ namespace studio {
 		);
 		WorldImportActive = false;
 		WorldImportCommitPending = false;
+		const RunMode start = std::exchange(DemoRunMode, RunMode::Edit);
 		if (!imported.IsValid()) {
 			Say("import failed: " + WorldImportError, LogLevel::Error);
 			return;
@@ -6372,6 +6368,7 @@ namespace studio {
 		SelectionWorld = imported;
 		ClearSelection();
 		MarkModified();
+		if (start != RunMode::Edit) QueueRunOnce(imported, start);
 
 		Say("imported '" + std::string(Label(Universe->NameOf(imported))) + "'");
 	}
@@ -6552,12 +6549,7 @@ namespace studio {
 		}
 		const bool wasActive = Active == world;
 		const bool reloadStudioPlugins = wasActive && (!ScriptPlugins.empty() || !CppPlugins.empty());
-		if (reloadStudioPlugins) {
-			StudioPluginBindings.OnChanged({});
-			Plugins.clear();
-			UnloadPlugins(ScriptPlugins);
-			StopCppPlugins(CppPlugins);
-		}
+		DetachStudioPlugins(world);
 
 		// Tabs first. A script tab holding an entity in a world that no longer
 		// exists is a save that writes into freed storage.
@@ -7845,6 +7837,7 @@ namespace studio {
 		RetireWorldGuiInput(replica);
 		CloseClientViewports(replica);
 		StopPlaytestPlugins(replica);
+		DetachStudioPlugins(replica);
 		ReleaseWorldResidency(replica);
 		link.Stop(*Universe);
 		if (!Universe->NameOf(replica).IsValid()) ForgetWorldViewportCameras(replica);
@@ -8035,12 +8028,7 @@ namespace studio {
 		// Studio plugin VMs borrow the active Store, and their Unloading
 		// handlers read it. Unload them while that Store is still alive; the
 		// LoadPlugins calls below start them again against the restored world.
-		if (wasActive) {
-			StudioPluginBindings.OnChanged({});
-			Plugins.clear();
-			UnloadPlugins(ScriptPlugins);
-			StopCppPlugins(CppPlugins);
-		}
+		DetachStudioPlugins(world);
 
 		// **Every instance alive now gets its own handle back.** A handle held
 		// from before Play, by a tool or an MCP client, then names the same

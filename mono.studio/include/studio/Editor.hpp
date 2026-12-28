@@ -3184,6 +3184,13 @@ namespace studio {
 		void PumpPlugins(float delta);
 		//@}
 
+		// Takes Studio's plugins off a world whose store is about to go. Their
+		// VMs borrow the store they were started against, which stays that one
+		// when another world becomes active, so this asks the plugins and not
+		// `Active`. Plugins of another world are started again on the active one;
+		// for the active world itself the caller does that once it is replaced.
+		void DetachStudioPlugins(WorldId world);
+
 		// Runs plugin history calls that waited for a safe point.
 		//
 		// A plugin's `ChangeHistoryService` undo, redo, cancel, reset or
@@ -6787,6 +6794,9 @@ namespace studio {
 		// The `--camera` pose, held for the world `--demo` imports so that world
 		// opens there too instead of at the default pose a new world gets.
 		std::optional<ViewportCameraPose> DemoCameraPose;
+		// The `--run` mode, held for the same world: it is still being read when
+		// the worlds that are there at startup begin.
+		RunMode DemoRunMode = RunMode::Edit;
 		engine::core::Name WorldImportDestination;
 		bool WorldImportActive = false;
 		//@}

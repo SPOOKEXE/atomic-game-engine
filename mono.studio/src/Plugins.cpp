@@ -1746,6 +1746,24 @@ namespace studio {
 		}
 	}
 
+	void Editor::DetachStudioPlugins(WorldId world) {
+		const bool held =
+			std::any_of(
+				ScriptPlugins.begin(),
+				ScriptPlugins.end(),
+				[world](const LoadedPlugin &plugin) { return plugin.World == world; }
+			) ||
+			std::any_of(CppPlugins.begin(), CppPlugins.end(), [world](const LoadedCppPlugin &plugin) {
+				return plugin.Context.World == world;
+			});
+		if (!held) return;
+		StudioPluginBindings.OnChanged({});
+		Plugins.clear();
+		UnloadPlugins(ScriptPlugins);
+		StopCppPlugins(CppPlugins);
+		if (Active.IsValid() && Active != world) LoadPlugins(true);
+	}
+
 	void Editor::StopAllPlaytestPlugins() {
 		PluginUseScope usingPlugins(this);
 		for (const std::unique_ptr<PluginRuntimeSet> &set : PlaytestPluginSets) {
