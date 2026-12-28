@@ -23,8 +23,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <launcher/Catalogue.hpp>
-#include <optional>
 #include <launcher/Description.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>

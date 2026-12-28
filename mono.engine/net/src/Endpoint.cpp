@@ -12,12 +12,12 @@
 #include <system_error>
 
 #if defined(_WIN32)
-#	include <iphlpapi.h>
-#	include <winsock2.h>
+#include <iphlpapi.h>
+#include <winsock2.h>
 #else
-#	include <ifaddrs.h>
-#	include <net/if.h>
-#	include <netinet/in.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #endif
 
 namespace engine::net {
@@ -227,11 +227,10 @@ namespace engine::net {
 		std::vector<std::byte> buffer(size);
 		IP_ADAPTER_ADDRESSES *adapters = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data());
 		if (GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, adapters, &size) != ERROR_SUCCESS) return found;
-		for (const IP_ADAPTER_ADDRESSES *adapter = adapters; adapter != nullptr;
-			 adapter = adapter->Next) {
+		for (const IP_ADAPTER_ADDRESSES *adapter = adapters; adapter != nullptr; adapter = adapter->Next) {
 			if (adapter->OperStatus != IfOperStatusUp) continue;
-			for (const IP_ADAPTER_UNICAST_ADDRESS *unicast = adapter->FirstUnicastAddress;
-				 unicast != nullptr; unicast = unicast->Next) {
+			for (const IP_ADAPTER_UNICAST_ADDRESS *unicast = adapter->FirstUnicastAddress; unicast != nullptr;
+				 unicast = unicast->Next) {
 				const SOCKADDR *address = unicast->Address.lpSockaddr;
 				if (address == nullptr) continue;
 				if (address->sa_family == AF_INET) {

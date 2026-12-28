@@ -299,7 +299,9 @@ namespace launcher {
 			settings.Use = network::Purpose::Game;
 			Browser = network::Presence::Open(settings);
 			if (!Browser->Discovering()) {
-				ENGINE_WARN("launcher: server discovery is unavailable ({})", network::Describe(Browser->Fault()));
+				ENGINE_WARN(
+					"launcher: server discovery is unavailable ({})", network::Describe(Browser->Fault())
+				);
 			}
 			BookPath = AddressBook::DefaultPath();
 			if (!BookPath.empty()) {

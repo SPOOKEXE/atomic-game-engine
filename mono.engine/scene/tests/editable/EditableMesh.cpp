@@ -741,8 +741,7 @@ TEST_CASE("a mesh row is the words of its arrays, whatever it is written in", "[
 TEST_CASE("worlds that commit one prepared mesh hold it once, each its own row", "[scene][editablemesh]") {
 	Store first("editablemesh.shared-first"), second("editablemesh.shared-second");
 	const Entity one = MakeEditableMesh(first), other = MakeEditableMesh(second);
-	const engine::scene::PreparedEditableMesh prepared =
-		PrepareEditableMesh(BatchTriangle(2.0f));
+	const engine::scene::PreparedEditableMesh prepared = PrepareEditableMesh(BatchTriangle(2.0f));
 	REQUIRE(engine::scene::CommitEditableMesh(first, one, prepared, 0) == EditableMeshCommit::Applied);
 	REQUIRE(engine::scene::CommitEditableMesh(second, other, prepared, 0) == EditableMeshCommit::Applied);
 	const EditableMesh &left = *first.Get<EditableMesh>(one), &right = *second.Get<EditableMesh>(other);
@@ -757,9 +756,11 @@ TEST_CASE("worlds that commit one prepared mesh hold it once, each its own row",
 	REQUIRE(SetVertexNormal(first, one, 1, {1.0f, 0.0f, 0.0f}));
 	REQUIRE(SetVertexUV(first, one, 2, {0.25f, 0.75f}));
 	REQUIRE(SetVertexColor(first, one, 0, {0.5f, 0.5f, 0.5f}, 0.5f));
-	REQUIRE(engine::scene::SetEditableVertexStream(
-		first, one, engine::scene::EditableVertexStream::Position, std::as_bytes(std::span(stream)), 0, {}
-	));
+	REQUIRE(
+		engine::scene::SetEditableVertexStream(
+			first, one, engine::scene::EditableVertexStream::Position, std::as_bytes(std::span(stream)), 0, {}
+		)
+	);
 	REQUIRE(AddVertex(first, one, {}, {}, {}).has_value());
 	REQUIRE(AddTriangle(first, one, 0, 1, 3).has_value());
 	REQUIRE(RemoveTriangle(first, one, 0));

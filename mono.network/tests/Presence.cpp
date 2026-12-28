@@ -15,10 +15,10 @@
 
 #include <chrono>
 #include <memory>
-#include <thread>
 #include <network/Presence.hpp>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 
 TEST_SUITE_ID("network.presence")

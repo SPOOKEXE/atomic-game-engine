@@ -161,21 +161,21 @@ namespace engine::net {
 		static Endpoint BroadcastIPv4(uint16_t port);
 
 		// Every address this machine can be reached on, one per interface
-	// address, with port zero: the address part of where a listener is
-	// reachable, to be paired with the port it bound.
-	//
-	// Loopback is included. A server on this machine is a server on the
-	// local network too, and this list is what a startup banner prints so a
-	// player knows what to type into a client. Multicast and unspecified
-	// addresses are not listed - nobody dials them - and an address held
-	// on two interfaces is listed once. Empty when the operating system
-	// declines to say.
-	//
-	// @return The addresses, in the order the operating system reported them.
-	// @since v0.29
-	static std::vector<Endpoint> LocalAddresses();
+		// address, with port zero: the address part of where a listener is
+		// reachable, to be paired with the port it bound.
+		//
+		// Loopback is included. A server on this machine is a server on the
+		// local network too, and this list is what a startup banner prints so a
+		// player knows what to type into a client. Multicast and unspecified
+		// addresses are not listed - nobody dials them - and an address held
+		// on two interfaces is listed once. Empty when the operating system
+		// declines to say.
+		//
+		// @return The addresses, in the order the operating system reported them.
+		// @since v0.29
+		static std::vector<Endpoint> LocalAddresses();
 
-	// Parses what Text produced, refusing anything else.
+		// Parses what Text produced, refusing anything else.
 		//
 		// **The text is hostile.** It arrives from a command line, a
 		// configuration file or a server list, so a missing port, a port over

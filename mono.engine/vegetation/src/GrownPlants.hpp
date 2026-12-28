@@ -20,6 +20,5 @@ namespace engine::vegetation {
 	//
 	// @param key What it is grown from, as `Generation::Individuals` has it.
 	// @return Held for as long as somebody keeps it.
-	std::shared_ptr<const FoliageMeshes>
-	GrowOnce(uint64_t key, const std::function<FoliageMeshes()> &grow);
+	std::shared_ptr<const FoliageMeshes> GrowOnce(uint64_t key, const std::function<FoliageMeshes()> &grow);
 }

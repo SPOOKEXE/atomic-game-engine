@@ -544,9 +544,8 @@ namespace launcher {
 			} else {
 				for (const network::Listing &listing : Browser->Seen().Listings()) {
 					const engine::net::Endpoint dial = listing.Dial();
-					const std::string label = listing.Session.Name.empty()
-												  ? std::string("unnamed server")
-												  : listing.Session.Name;
+					const std::string label =
+						listing.Session.Name.empty() ? std::string("unnamed server") : listing.Session.Name;
 					if (!listing.Joinable() || !dial.IsValid()) {
 						ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 						ImGui::Text(

@@ -4,8 +4,6 @@
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
-#include <iterator>
-#include <iterator>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -33,10 +31,8 @@ namespace engine::core {
 		SharedArray() = default;
 		// Takes the values over without a copy.
 		SharedArray(std::vector<T> values)
-			: Held(values.empty() ? nullptr : std::make_shared<std::vector<T>>(std::move(values))) {
-		}
-		SharedArray(std::initializer_list<T> values) : SharedArray(std::vector<T>(values)) {
-		}
+			: Held(values.empty() ? nullptr : std::make_shared<std::vector<T>>(std::move(values))) {}
+		SharedArray(std::initializer_list<T> values) : SharedArray(std::vector<T>(values)) {}
 
 		const std::vector<T> &Read() const noexcept {
 			static const std::vector<T> none;

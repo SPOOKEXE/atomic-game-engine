@@ -1,11 +1,9 @@
-#include <launcher/AddressBook.hpp>
-
 #include <engine/net/Endpoint.hpp>
-
-#include <nlohmann/json.hpp>
 
 #include <cstdlib>
 #include <fstream>
+#include <launcher/AddressBook.hpp>
+#include <nlohmann/json.hpp>
 #include <system_error>
 
 namespace launcher {
@@ -68,10 +66,9 @@ namespace launcher {
 				if (!entry.is_object() || !entry.contains("address") || !entry["address"].is_string()) {
 					continue;
 				}
-				const std::string name =
-					entry.contains("name") && entry["name"].is_string()
-						? entry["name"].get<std::string>()
-						: std::string();
+				const std::string name = entry.contains("name") && entry["name"].is_string()
+											 ? entry["name"].get<std::string>()
+											 : std::string();
 				book.Add(name, entry["address"].get<std::string>());
 			}
 		} catch (...) {

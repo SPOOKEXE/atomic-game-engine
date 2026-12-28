@@ -141,7 +141,7 @@ namespace launcher {
 		}
 		std::optional<std::filesystem::path> found;
 		for (const std::filesystem::directory_entry &entry :
-		     std::filesystem::directory_iterator(path, error)) {
+			 std::filesystem::directory_iterator(path, error)) {
 			if (error || !entry.is_regular_file()) {
 				continue;
 			}

@@ -31,8 +31,7 @@ namespace engine::vegetation {
 		}
 	}
 
-	std::shared_ptr<const FoliageMeshes>
-	GrowOnce(uint64_t key, const std::function<FoliageMeshes()> &grow) {
+	std::shared_ptr<const FoliageMeshes> GrowOnce(uint64_t key, const std::function<FoliageMeshes()> &grow) {
 		const std::shared_ptr<Place> place = PlaceFor(key);
 		const std::lock_guard lock(place->Growing);
 		std::shared_ptr<const FoliageMeshes> plant = place->Plant.lock();

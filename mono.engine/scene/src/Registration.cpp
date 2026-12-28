@@ -1897,7 +1897,8 @@ namespace engine::scene {
 
 		// Reads `count` values `WriteWords` wrote, after checking that the bytes
 		// for them are there. Fails the reader and leaves none when they are not.
-		template <class T> void ReadWords(core::ByteReader &reader, core::SharedArray<T> &into, uint32_t count) {
+		template <class T>
+		void ReadWords(core::ByteReader &reader, core::SharedArray<T> &into, uint32_t count) {
 			static_assert(std::is_trivially_copyable_v<T> && sizeof(T) % sizeof(uint32_t) == 0);
 			std::vector<T> &values = into.Edit();
 			values.clear();

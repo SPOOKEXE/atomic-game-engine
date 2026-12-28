@@ -85,7 +85,8 @@ TEST_CASE("a malformed book is an empty book, not a refusal") {
 
 	{
 		std::ofstream output(path, std::ios::trunc);
-		output << R"([{"name": "broken", "address": "not an address"}, {"name": "kept", "address": "10.0.0.3:7777"}])";
+		output
+			<< R"([{"name": "broken", "address": "not an address"}, {"name": "kept", "address": "10.0.0.3:7777"}])";
 	}
 	const AddressBook loaded = AddressBook::Load(path);
 	REQUIRE(loaded.Entries().size() == 1);

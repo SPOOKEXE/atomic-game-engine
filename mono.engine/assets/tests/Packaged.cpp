@@ -102,9 +102,7 @@ TEST_CASE("a program-local assets folder wins over the one beside it", "[assets]
 	std::error_code ignored;
 	const bool hadAssets = std::filesystem::is_directory(local, ignored);
 	std::filesystem::create_directories(probe.parent_path(), ignored);
-	{
-		std::ofstream(probe, std::ios::binary) << "probe";
-	}
+	{ std::ofstream(probe, std::ios::binary) << "probe"; }
 	// Only meaningful when the assets directory itself has no demoassets;
 	// that candidate outranks the program-local one by design.
 	if (!std::filesystem::is_directory(core::Paths::Assets() / "demoassets", ignored)) {
