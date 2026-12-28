@@ -479,6 +479,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Specular = 1.0;
 
 	bool cloth = kind == CLOTH || kind == ORANGE || kind == GLOVE || kind == STRAP;
+	vec3 room = kind == VISOR || kind == SCREEN ? PaintedRoom(reflect(-i.View, i.Normal)) : vec3(0.0);
+	float scratched = kind == VISOR || kind == LABEL || kind == RED ? Scratches(p * 1.7) : kind == BLUE || kind == STEEL || kind == COPPER ? Scratches(p * 1.3) : 0.0;
 	if (cloth) {
 		// A far figure has these bumps smaller than a pixel and goes without them.
 		float near = 1.0 - smoothstep(0.003, 0.012, pixel);
@@ -501,9 +503,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float thread = pixel * (1.0 + 3.0 * smoothstep(1.35, 2.2, wide / max(area, 1e-6)));
 			drawn = thread;
 			vec3 sewn = vec3(seams, i.MeshUV.y);
-			float height = ClothHeight(p, abs(lay), kind, finger, sewn, pixel, thread, shaped);
-			slope.x = ClothHeight(p + along * reach, abs(lay), kind, finger, sewn, pixel, thread, shaped) - height;
-			slope.y = ClothHeight(p + aside * reach, abs(lay), kind, finger, sewn, pixel, thread, shaped) - height;
+			// Here and a step along each axis. In a loop, as a driver pastes the function in once a call,
+			// and it is most of the shader.
+			vec3 heights;
+			for (int step_ = 0; step_ < 3; step_++) {
+				vec3 at = step_ == 0 ? p : p + (step_ == 1 ? along : aside) * reach;
+				heights[step_] = ClothHeight(at, abs(lay), kind, finger, sewn, pixel, thread, shaped);
+			}
+			slope = heights.yz - heights.x;
 			slope /= reach;
 		}
 		float valley = clamp(-fold, 0.0, 1.0), pinch = kind == CLOTH && shaped == 1.0 ? Pinches(p, pixel) : 0.0;
@@ -585,7 +592,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	} else if (kind == VISOR) {
 		// Gold on polycarbonate: a mirror with a few hair scratches and a trace of dust. The gold is
 		// deeper than the metal's own, or a grey-blue room turns it olive.
-		float hair = Scratches(p * 1.7);
+		float hair = scratched;
 		float dust = smoothstep(0.5, 0.8, blot) * 0.1 + dirt * 0.4;
 		o.Albedo = mix(vec3(1.0, 0.53, 0.11), vec3(0.42, 0.33, 0.21), clamp(dust + hair * 0.5, 0.0, 1.0));
 		o.Metalness = 1.0 - dust * 0.5;
@@ -595,7 +602,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float facing = clamp(dot(i.Normal, i.View), 0.0, 1.0);
 		float rim = pow(1.0 - facing, 3.0);
 		vec3 around = max(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * 0.5 + lighting.Direct.rgb * 0.03, vec3(0.012));
-		vec3 seen = PaintedRoom(reflect(-i.View, i.Normal)) * (1.0 - dust * 1.5) * mix(0.62, 1.0, rim);
+		vec3 seen = room * (1.0 - dust * 1.5) * mix(0.62, 1.0, rim);
 		o.Emissive = around * mix(o.Albedo, vec3(1.0, 0.80, 0.50), rim) * (seen + 1.4 * rim) * 2.5 * painted;
 		o.Occlusion *= 1.0 - 0.75 * painted;
 	} else if (kind == SHELL) {
@@ -653,7 +660,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		o.Roughness = clamp(mix(0.22 + 0.20 * rubbed + 0.25 * grime + 0.12 * scratch + 0.2 * chip + 0.42 * dusted + 0.20 * scuffed, 0.40, bare), 0.2, 0.9);
 		o.Normal = normalize(i.Normal + (LookHash3(floor(p * 1400.0)) - 0.5) * 0.02 * (1.0 - smoothstep(0.0004, 0.001, pixel)));
 	} else if (kind == BLUE || kind == STEEL || kind == COPPER) {
-		float worn = clamp(Scratches(p * 1.3) * 0.9 + smoothstep(0.62, 0.72, LookFbm(p * 70.0)) * 0.55 + dirt * 0.3, 0.0, 1.0);
+		float worn = clamp(scratched * 0.9 + smoothstep(0.62, 0.72, LookFbm(p * 70.0)) * 0.55 + dirt * 0.3, 0.0, 1.0);
 		vec3 finish = kind == BLUE ? vec3(0.030, 0.105, 0.40) : kind == COPPER ? vec3(0.72, 0.35, 0.15) : vec3(0.44, 0.43, 0.41);
 		// The flat of a plate is dull and dark with handling, its edges are polished by it.
 		if (boxed && kind == STEEL) finish *= 0.62 + 0.3 * blot;
@@ -673,7 +680,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float smear = smoothstep(0.42, 0.7, LookFbm(vec3(i.MeshUV * vec2(5.0, 3.0) + i.MeshUV.yx * 2.0, 1.7)));
 		float flat_ = pow(1.0 - clamp(dot(i.Normal, i.View), 0.0, 1.0), 5.0);
 		vec3 around = max(lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * 0.5 + lighting.Direct.rgb * 0.03, vec3(0.012));
-		vec3 seen = PaintedRoom(reflect(-i.View, i.Normal)) * (0.05 + 0.95 * flat_);
+		vec3 seen = room * (0.05 + 0.95 * flat_);
 		o.Albedo = vec3(0.012, 0.016, 0.018) + 0.02 * smear;
 		o.Roughness = 0.07 + 0.22 * smear;
 		// The window of the room lies on the wrist's glass as one soft slanted patch in its corner.
@@ -681,7 +688,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float window = i.MeshUV.y > 1.5 ? 0.0 : Pane(corner, vec2(0.085, 0.21), 0.05) * (0.55 + 0.45 * smoothstep(0.006, 0.03, abs(corner.x + 0.02)));
 		o.Emissive = Picture(at) * 1.3 * line + vec3(0.044, 0.050, 0.055) * window * (1.0 - 0.6 * smear) + around * seen * (1.0 - 0.5 * smear) * painted;
 	} else if (kind == LABEL || kind == RED) {
-		float worn = Scratches(p * 1.7) * 0.6;
+		float worn = scratched * 0.6;
 		float ink = kind == LABEL ? Picture(i.MeshUV).r * (0.75 + 0.25 * blot) : 0.0;
 		vec3 paint = kind == RED || p.z > 0.5 ? vec3(0.42, 0.035, 0.018) : vec3(0.035, 0.034, 0.032);
 		o.Albedo = mix(mix(paint, vec3(0.20, 0.17, 0.13), 0.12 * blot + worn), vec3(0.66, 0.62, 0.52), ink);
@@ -765,19 +772,31 @@ function Suit.Source(): string
 	return (SOURCE:gsub("@(%u+)@", values))
 end
 
--- Puts the shader in the world once and answers with a material that uses it.
-function Suit.Material(part: BasePart): Material
-	local home = game:GetService("ReplicatedStorage")
-	if not home:FindFirstChild(Suit.NAME) then
-		local shader = Instance.new("ShaderScript")
-		shader.Name = Suit.NAME
-		shader.Source = Suit.Source()
-		shader.Parent = home
+local ready = false
+
+-- Puts the shader in the world, and a material that nothing wears. The engine then makes the
+-- shader ready behind the picture. It takes a graphics driver that has never seen it seconds,
+-- and one that a part already wears is waited for.
+function Suit.Ready()
+	if ready then
+		return
 	end
+	ready = true
+	local home = game:GetService("ReplicatedStorage")
+	local shader = Instance.new("ShaderScript")
+	shader.Name = Suit.NAME
+	shader.Source = Suit.Source()
+	shader.Parent = home
+	Suit.Material(home)
+end
+
+-- Answers with a material that uses the shader, under what is to wear it.
+function Suit.Material(parent: Instance): Material
+	Suit.Ready()
 	local material = Instance.new("Material")
 	material.Name = "Suit"
 	material.Shader = Suit.NAME
-	material.Parent = part
+	material.Parent = parent
 	return material
 end
 

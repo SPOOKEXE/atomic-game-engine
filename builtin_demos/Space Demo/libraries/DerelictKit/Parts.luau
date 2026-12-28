@@ -2,10 +2,48 @@
 -- What every set needs besides geometry: jobs that run side by side, lights without a body,
 -- and copies of parts that share their mesh. DerelictKit's header lists the calls.
 
+local RunService = game:GetService("RunService")
+
 local Parts = {}
 
 -- Seconds before a job counts as lost. A whole set on a busy machine takes some thirty.
 local PATIENCE = 120
+
+-- Seconds of a tick that building may take, and no limit at 0.
+local share = 0
+-- The tick that is on, the one that building was last seen in, and when its share is used up.
+local tick, begun, till = 0, -1, 0
+local beat: RBXScriptConnection? = nil
+
+-- Building takes no more than so many seconds of a tick from now on, for a film that plays
+-- meanwhile. 0 takes the limit away.
+function Parts.Pace(seconds: number)
+	share = seconds
+	if beat ~= nil then
+		beat:Disconnect()
+		beat = nil
+	end
+	if seconds > 0 then
+		beat = RunService.Heartbeat:Connect(function()
+			tick += 1
+		end)
+	end
+end
+
+-- Waits for the next tick once the share of this one is used up, which all that builds has
+-- together. All of it calls this between two pieces, so no thread may be here that has to go
+-- on in the same tick, such as the step of a shot.
+function Parts.Breathe()
+	while share > 0 do
+		if tick ~= begun then
+			begun, till = tick, os.clock() + share
+		end
+		if os.clock() < till then
+			return
+		end
+		task.wait()
+	end
+end
 
 -- Runs the jobs side by side and returns when all are done. The engine takes a mesh over some
 -- two ticks after it is asked, however small it is, so jobs one after another add up to
@@ -14,6 +52,7 @@ local PATIENCE = 120
 function Parts.Together(jobs: { () -> () }, patience: number?)
 	local open, fault = #jobs, nil :: string?
 	for _, job in jobs do
+		Parts.Breathe()
 		task.spawn(function()
 			local fine, why = pcall(job)
 			if not fine then
@@ -80,6 +119,7 @@ function Parts.Copy(parts: { [string]: MeshPart }, parent: Instance, from: CFram
 	local times = scale or 1
 	local copies: { [string]: MeshPart } = {}
 	for surface, part in parts do
+		Parts.Breathe()
 		-- Not Clone, which would also copy the mesh that lives below the part.
 		local copy = Instance.new("MeshPart")
 		copy.Name = part.Name

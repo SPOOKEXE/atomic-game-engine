@@ -29,8 +29,11 @@ local PLACES: { { Name: string, Origin: CFrame } } = {
 -- Seconds a piece may take to build before the grey one stands in for it. A busy machine has
 -- been seen to need half a minute.
 local BUILD_LIMIT = 120
--- Frames each shot is drawn behind black before the film starts. The shadow maps and the
--- textures of a set are made on first sight, and no cut should pay for them.
+-- Seconds of a tick that the sets still missing may take while the film plays.
+local BUILD_SHARE = 0.004
+-- Frames a shot is drawn behind black before it is shown: every shot of the first set before
+-- the film starts, and the first shot there is of each set that was built later. The shadow maps
+-- and the textures of a set are made on first sight.
 local WARM_FRAMES = 4
 -- As many in a run with traced shots, `Traced`. The engine builds what rays meet a little each
 -- frame, and the sun shines through a wall that has none yet.
@@ -53,6 +56,14 @@ local function library(scene: Instance, libraries: Instance, name: string): any
 		return nil
 	end
 	return result
+end
+
+-- How much of a tick building may take from now on, 0 for all of it.
+local function pace(libraries: Instance, seconds: number)
+	local kit = libraries:FindFirstChild("DerelictKit")
+	if kit ~= nil then
+		(require :: any)(kit).Pace(seconds)
+	end
 end
 
 -- One thing to build. `Make` is given false when the finished one failed, and then clears
@@ -88,8 +99,8 @@ local function inTurn(pieces: { Piece })
 	end
 end
 
--- Builds everything and gives a director that has it.
-local function build(scene: Instance, libraries: Instance): Director.Director
+-- Builds what the first shot needs. Gives a director that has it, and what builds the other sets.
+local function build(scene: Instance, libraries: Instance, first: number): (Director.Director, () -> ())
 	task.wait()
 	local started = os.clock()
 	Looks.Build()
@@ -98,25 +109,32 @@ local function build(scene: Instance, libraries: Instance): Director.Director
 	end
 	Score.Build()
 	-- All are loaded before any is built, as they share the kit and a module loads once.
-	local space: Types.SpaceModule = library(scene, libraries, "DerelictSpace") or StandIns.Space
 	local figures: Types.FigureModule = library(scene, libraries, "DerelictAstronaut") or Figure
-	local only = if scene:GetAttribute("Alone") == true then scene:GetAttribute("Shot") or 1 else nil
-	local places: typeof(PLACES), modules: { Types.SetModule } = {}, {}
+	if figures.Ready ~= nil then
+		figures.Ready()
+	end
+	local space: Types.SpaceModule = library(scene, libraries, "DerelictSpace") or StandIns.Space
+	local alone = scene:GetAttribute("Alone") == true
+	local sets: { Director.Set }, before: { Director.Set } = {}, {}
+	local names: { [Director.Set]: string } = {}
 	for _, place in PLACES do
 		local module: Types.SetModule = library(scene, libraries, "DerelictSet" .. place.Name) or StandIns.Sets[place.Name]
-		local wanted = only == nil
+		local wanted = false
 		for _, shot in module.Shots do
-			wanted = wanted or shot.Id == only
+			wanted = wanted or shot.Id == first
 		end
+		local set: Director.Set = { Module = module, Origin = place.Origin, Root = nil }
+		names[set] = place.Name
 		if wanted then
-			table.insert(places, place)
-			table.insert(modules, module)
+			-- What comes before it in the film goes to the end.
+			sets, before = { set }, sets
+		elseif not alone then
+			table.insert(sets, set)
 		end
 	end
+	table.move(before, 1, #before, #sets + 1, sets)
 
-	local sets: { Director.Set } = {}
-	local astronaut: Types.Figure? = nil
-	local pieces: { Piece } = {
+	inTurn({
 		{
 			Name = "planet",
 			Make = function(finished: boolean)
@@ -126,6 +144,31 @@ local function build(scene: Instance, libraries: Instance): Director.Director
 				space.Build(workspace)
 			end,
 		},
+	})
+	local director = Director.new(sets, space)
+	local function pieceOf(set: Director.Set): Piece
+		local root: Model? = nil
+		return {
+			Name = "set " .. names[set],
+			Make = function(finished: boolean)
+				if root ~= nil then
+					root:Destroy()
+				end
+				local module = if finished then set.Module else StandIns.Sets[names[set]]
+				local made = Instance.new("Model")
+				made.Name = "Set" .. names[set]
+				root = made
+				module.Build(made, set.Origin)
+				director:Stand(set, made, module)
+				made.Parent = workspace
+			end,
+		}
+	end
+	local astronaut: Types.Figure? = nil
+	inTurn({
+		pieceOf(sets[1]),
+		-- Last, as everything stands still until the shader of a part that is seen is ready, and
+		-- that of the suit takes longest.
 		{
 			Name = "astronaut",
 			Make = function(finished: boolean)
@@ -135,28 +178,18 @@ local function build(scene: Instance, libraries: Instance): Director.Director
 				astronaut = (if finished then figures else Figure).new(workspace)
 			end,
 		},
-	}
-	for index, place in places do
-		local root: Model? = nil
-		table.insert(pieces, {
-			Name = "set " .. place.Name,
-			Make = function(finished: boolean)
-				if root ~= nil then
-					root:Destroy()
-				end
-				local module = if finished then modules[index] else StandIns.Sets[place.Name]
-				local made = Instance.new("Model")
-				made.Name = "Set" .. place.Name
-				root = made
-				module.Build(made, place.Origin)
-				made.Parent = workspace
-				sets[index] = { Module = module, Origin = place.Origin, Root = made }
-			end,
-		})
+	})
+	director.Figure = astronaut :: Types.Figure
+	print(string.format("Derelict: the first set is built in %.2f s", os.clock() - started))
+
+	local rest: { Piece } = {}
+	for index = 2, #sets do
+		table.insert(rest, pieceOf(sets[index]))
 	end
-	inTurn(pieces)
-	print(string.format("Derelict: built in %.2f s", os.clock() - started))
-	return Director.new(sets, space, astronaut :: Types.Figure)
+	return director, function()
+		inTurn(rest)
+		print(string.format("Derelict: all is built after %.2f s", os.clock() - started))
+	end
 end
 
 local function numberOf(scene: Instance, name: string): number?
@@ -178,7 +211,7 @@ local function tellLamps(director: Director.Director)
 	local counted: { [Instance]: boolean } = {}
 	for _, scene in director.Scenes do
 		local root = scene.Set.Root
-		if counted[root] then
+		if root == nil or counted[root] then
 			continue
 		end
 		counted[root] = true
@@ -214,7 +247,15 @@ function Film.Run(scene: Instance, libraries: Instance)
 	-- From the start, as the images of a profile are made on first use and what rays meet only
 	-- while a traced one is on.
 	Lighting.RenderingProfile = Looks.ProfileOf(Looks.All.CockpitDay)
-	local director = build(scene, libraries)
+	local first, held = numberOf(scene, "Shot") or 1, numberOf(scene, "Time")
+	local sheet, around = numberOf(scene, "Sheet"), numberOf(scene, "Cuts")
+	-- A run that looks at every shot has them all ready first, and so has one with traced shots,
+	-- whose sets take the engine half a second each to be ready for rays.
+	local whole = sheet ~= nil or around ~= nil or Looks.Traced ~= nil
+	local director, finish = build(scene, libraries, first)
+	if whole then
+		finish()
+	end
 
 	-- One picture of what the director has placed, with the sound of that moment.
 	local dark: Titles.Card = { Black = 1, Title = 0, Line = 0, Sound = 0 }
@@ -239,11 +280,12 @@ function Film.Run(scene: Instance, libraries: Instance)
 	local count = #director.Scenes
 	local keys: { [Enum.KeyCode]: () -> () } = {
 		[Enum.KeyCode.Right] = function()
-			director:Cut(director.Index % count + 1, 0)
+			director:Cut(director:Place() % count + 1, 0)
 		end,
 		-- To the start of this one first, as a player of records does.
 		[Enum.KeyCode.Left] = function()
-			director:Cut(if director.Seconds > 1 then director.Index else (director.Index - 2) % count + 1, 0)
+			local place = director:Place()
+			director:Cut(if director.Seconds > 1 and not director:Waits() then place else (place - 2) % count + 1, 0)
 		end,
 		[Enum.KeyCode.Space] = function()
 			director.Hold = not director.Hold
@@ -255,26 +297,31 @@ function Film.Run(scene: Instance, libraries: Instance)
 	-- What the player asked for since the last picture.
 	local asked: { () -> () } = {}
 
+	-- The sets that were on screen.
+	local seen: { [Director.Set]: boolean } = {}
+	-- Draws the shot that is on behind black until it has what it needs.
+	local function warm(card: Titles.Card)
+		show(card)
+		seen[director.Scenes[director.Index].Set] = true
+		local wanted = if Looks.Traced ~= nil then WARM_FRAMES_TRACED else WARM_FRAMES
+		local drawn, lasted = 0, 0
+		repeat
+			lasted += nextPicture()
+			drawn += 1
+		until drawn >= wanted and lasted >= (wanted - 0.5) * TICK
+	end
+
 	-- Runs from one picture to the next.
 	local film = coroutine.create(function()
 		-- One held shot needs no other to be ready.
-		local first, held = numberOf(scene, "Shot") or 1, numberOf(scene, "Time")
 		local only = held ~= nil or scene:GetAttribute("Loop") == true
-		local wanted = if Looks.Traced ~= nil then WARM_FRAMES_TRACED else WARM_FRAMES
 		for index, shown in director.Scenes do
-			if only and shown.Shot.Id ~= first then
-				continue
+			if shown.Set.Root ~= nil and (not only or shown.Shot.Id == first) then
+				director:Cut(index, shown.Shot.Seconds / 2)
+				warm(dark)
 			end
-			director:Cut(index, shown.Shot.Seconds / 2)
-			show(dark)
-			local drawn, lasted = 0, 0
-			repeat
-				lasted += nextPicture()
-				drawn += 1
-			until drawn >= wanted and lasted >= (wanted - 0.5) * TICK
 		end
 
-		local sheet = numberOf(scene, "Sheet")
 		if sheet ~= nil then
 			director.Hold = true
 			for index, shown in director.Scenes do
@@ -294,6 +341,13 @@ function Film.Run(scene: Instance, libraries: Instance)
 			director:CutTo(first, held or 0)
 			present()
 			print("Derelict: the film starts")
+			if not whole then
+				task.spawn(function()
+					pace(libraries, BUILD_SHARE)
+					finish()
+					pace(libraries, 0)
+				end)
+			end
 		end
 
 		UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
@@ -302,7 +356,8 @@ function Film.Run(scene: Instance, libraries: Instance)
 				table.insert(asked, act)
 			end
 		end)
-		local around = numberOf(scene, "Cuts")
+		-- Black, with the sound going on.
+		local blink: Titles.Card = { Black = 1, Title = 0, Line = 0, Sound = 1 }
 		while true do
 			local delta = nextPicture()
 			for _, act in asked do
@@ -314,7 +369,14 @@ function Film.Run(scene: Instance, libraries: Instance)
 				director:Cut(director.Index, director:Length() - around)
 			end
 			director:Step(delta)
-			present()
+			if director:Waits() then
+				show(blink)
+			else
+				if not seen[director.Scenes[director.Index].Set] then
+					warm(blink)
+				end
+				present()
+			end
 		end
 	end)
 

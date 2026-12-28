@@ -2,6 +2,9 @@
 // and played on their own side: the server holds none of it and sends none of it, a player
 // who comes late starts at the start, and the keys of one do nothing to the other's.
 //
+// A film starts with the set of its first shot and builds the others while it plays, so a
+// test that cuts into one of those, or counts parts, waits for it.
+//
 // The sets are the grey ones, which build in a moment. That the finished ones build on a
 // player's side is the case at the end.
 
@@ -32,6 +35,7 @@ namespace {
 	using namespace studio::test;
 
 	constexpr float TICK = 1.0f / float(RATE);
+	constexpr const char *SETS[] = {"SetExterior", "SetPassage", "SetBays", "SetBreach"};
 
 	// The film with the grey sets, or with the finished ones.
 	struct SpaceScreening : Theatre {
@@ -86,6 +90,29 @@ namespace {
 			return false;
 		}
 
+		// Goes on until every set stands on the player's side.
+		bool Stands(size_t player, int frames = 1200) {
+			for (int frame = 0; frame < frames; frame++) {
+				size_t standing = 0;
+				On(player, [&](Store &store) {
+					for (const char *set : SETS)
+						standing += PartsIn(store, set) > 0 ? 1 : 0;
+				});
+				if (standing == std::size(SETS)) return true;
+				Frame();
+			}
+			return false;
+		}
+
+		// Goes on until the player's film is at a shot.
+		bool Reaches(size_t player, int shot, int frames = 1200) {
+			for (int frame = 0; frame < frames; frame++) {
+				if (See(player).Shot == shot) return true;
+				Frame();
+			}
+			return false;
+		}
+
 		// Presses and lets go of a key of one player.
 		void Press(size_t player, KeyCode key) {
 			for (const bool down : {true, false}) {
@@ -111,10 +138,12 @@ TEST_CASE("every player of the space demo has a film of their own", "[studio][ex
 	const size_t first = theatre.Join("first");
 	REQUIRE(theatre.Begins(first));
 	CHECK(theatre.See(first).Shot == 1);
-	// Into the station, where the sun stands elsewhere.
+	// Into the station, where the sun stands elsewhere. Its set may still be missing, and the
+	// cut then comes as soon as it stands.
 	for (int step = 0; step < 5; step++)
 		theatre.Press(first, KeyCode::Right);
-	CHECK(theatre.See(first).Shot == 6);
+	CHECK(theatre.Reaches(first, 6));
+	REQUIRE(theatre.Stands(first));
 
 	// One who comes late has the start, and the other's film does not wait for that.
 	const auto before = theatre.See(first);
@@ -124,6 +153,7 @@ TEST_CASE("every player of the space demo has a film of their own", "[studio][ex
 	CHECK(theatre.See(second).Seconds < 1);
 	const auto after = theatre.See(first);
 	CHECK((after.Shot > before.Shot || after.Seconds > before.Seconds));
+	REQUIRE(theatre.Stands(second));
 
 	// Every key of one is nothing to the other, whose film goes on by the clock.
 	auto other = theatre.See(second);
@@ -185,8 +215,15 @@ TEST_CASE("the space demo's sets are built on the player's side", "[slow][studio
 	const size_t player = theatre.Join("player");
 	REQUIRE(theatre.Begins(player, 6000));
 	theatre.On(player, [](Store &store) {
+		CHECK(PartsIn(store, "SetExterior") > 100);
+		// The film does not wait for what its first shots do not show.
+		CHECK(PartsIn(store, "SetBreach") == 0);
+	});
+	REQUIRE(theatre.Stands(player, 6000));
+	CHECK(theatre.See(player).Shot == 1);
+	theatre.On(player, [](Store &store) {
 		// The grey set that stands in for one that failed has a few dozen.
-		for (const char *set : {"SetExterior", "SetPassage", "SetBays", "SetBreach"}) {
+		for (const char *set : SETS) {
 			INFO(set << " has " << PartsIn(store, set));
 			CHECK(PartsIn(store, set) > 100);
 		}

@@ -48,7 +48,8 @@ export type Shot = {
 export type SetModule = {
 	Name: string,
 	-- Places everything, once. It may yield with `task.wait()` to stay under the time a
-	-- script gets, and the film waits for it.
+	-- script gets. Only the set of the first shot is built before the film starts. The others
+	-- are built while it plays, so long work calls `Kit.Breathe()`.
 	Build: (parent: Instance, origin: CFrame) -> (),
 	Shots: { Shot },
 	-- Poses what moves. It is called for every picture the set is on.
@@ -93,7 +94,11 @@ export type Figure = {
 	-- it in "Scout" and "Signal", "Visor" or "WristUnit" is in the world.
 	At: (self: Figure, name: string) -> CFrame,
 }
-export type FigureModule = { new: (parent: Instance) -> Figure }
+export type FigureModule = {
+	new: (parent: Instance) -> Figure,
+	-- Begins what `new` would wait for longest, for whoever calls that later.
+	Ready: (() -> ())?,
+}
 
 -- What is outside: planet, stars and sun. `Set` takes "Day", "Night" or "Sunrise" on the
 -- frame of a cut and gives `Lighting` its sun and ambient light, which a look may then

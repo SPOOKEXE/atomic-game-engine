@@ -63,6 +63,7 @@ end
 
 -- A new piece: it gets its own tone and stains.
 function Mesh.Piece(batch: Batch)
+	Parts.Breathe()
 	batch.Seed = batch.Random:NextNumber()
 end
 
@@ -135,6 +136,7 @@ local function JobsOf(batch: Batch, parent: Instance, origin: CFrame?, options: 
 		if bag.IndexCount == 0 then
 			continue
 		end
+		Parts.Breathe()
 		local size = bag.VertexCount * STRIDE
 		local vertices = bag.Vertices
 		local across = 1 / Surfaces.Span(surface)

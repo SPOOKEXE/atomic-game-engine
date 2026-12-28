@@ -156,6 +156,9 @@ local function Still(part: BasePart)
 	part.CastShadow = true
 end
 
+-- Begins what `new` would wait for longest. Call it well before.
+Astronaut.Ready = Suit.Ready
+
 -- Makes an astronaut under `parent`. The first one builds the mesh; more share it.
 function Astronaut.new(parent: Instance): Astronaut
 	local meshes = Figure.Meshes()

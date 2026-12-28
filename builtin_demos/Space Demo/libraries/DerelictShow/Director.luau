@@ -8,6 +8,9 @@
 -- a thing where a script has put it and not on its way from the last tick. Set, astronaut,
 -- light and view are all placed there together, so a cut is whole in one picture too.
 --
+-- **A set may come later.** `Stand` tells that it is built. A cut into one that is not is
+-- made as soon as it is, and `Waits` is true until then.
+--
 -- The view is in `View`, for whoever has the camera.
 local CollectionService = game:GetService("CollectionService")
 local CameraPath = require(script.Parent.CameraPath)
@@ -17,7 +20,8 @@ local Types = require(script.Parent.Types)
 -- Where the astronaut is kept in a shot without one.
 local AWAY = CFrame.new(0, -900, 9000)
 
-export type Set = { Module: Types.SetModule, Origin: CFrame, Root: Instance }
+-- `Root` is nil until the set stands.
+export type Set = { Module: Types.SetModule, Origin: CFrame, Root: Instance? }
 
 type Scene = { Shot: Types.Shot, Set: Set }
 
@@ -66,31 +70,16 @@ local function shadows(power: Power, on: boolean)
 	end
 end
 
--- @param sets The sets, built and in place.
+-- @param sets The sets, each to be told to `Stand` when it is built.
 -- @param space What is outside.
-function Director.new(sets: { Set }, space: Types.SpaceModule, figure: Types.Figure)
+function Director.new(sets: { Set }, space: Types.SpaceModule)
 	local scenes: { Scene } = {}
-	local powers: { [Set]: Power } = {}
 	local tags: { string } = {}
 	for _, set in sets do
 		for _, shot in set.Module.Shots do
 			table.insert(scenes, { Shot = shot, Set = set })
 		end
-		powers[set] = powerOf(set.Root)
-		lamps(powers[set], false)
-		shadows(powers[set], false)
-		-- Cameras leave the other sets out by this tag. Parts a set makes later get it too.
-		local tag = "Derelict" .. set.Module.Name
-		table.insert(tags, tag)
-		local function mark(instance: Instance)
-			if instance:IsA("BasePart") then
-				CollectionService:AddTag(instance, tag)
-			end
-		end
-		for _, instance in set.Root:GetDescendants() do
-			mark(instance)
-		end
-		set.Root.DescendantAdded:Connect(mark)
+		table.insert(tags, "Derelict" .. set.Module.Name)
 	end
 	table.sort(scenes, function(a: Scene, b: Scene)
 		return a.Shot.Id < b.Shot.Id
@@ -98,10 +87,11 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figure: Types.Fig
 	local self = setmetatable({
 		Scenes = scenes,
 		Sets = sets,
-		Powers = powers,
+		Powers = {} :: { [Set]: Power },
 		Tags = tags,
 		Space = space,
-		Figure = figure,
+		-- Who plays in it, to be set before the first cut.
+		Figure = (nil :: any) :: Types.Figure,
 		-- What it has in hand.
 		Held = {} :: { [string]: BasePart },
 		Index = 0,
@@ -121,11 +111,58 @@ function Director.new(sets: { Set }, space: Types.SpaceModule, figure: Types.Fig
 		-- Whether the shot starts over at its end in place of the next one.
 		Loop = false,
 		Lit = nil :: Set?,
+		-- The cut that waits for its set.
+		Next = nil :: { Index: number, Seconds: number }?,
 	}, Director)
 	return self
 end
 
-export type Director = typeof(Director.new({}, (nil :: any) :: Types.SpaceModule, (nil :: any) :: Types.Figure))
+export type Director = typeof(Director.new({}, (nil :: any) :: Types.SpaceModule))
+
+-- Takes in a set that is built, dark and unseen until a shot is in it. Call it before `root`
+-- comes into the world.
+--
+-- @param module What the set is after all, when a grey one stands in for it.
+function Director.Stand(self: Director, set: Set, root: Instance, module: Types.SetModule)
+	for _, scene in self.Scenes do
+		if scene.Set == set then
+			for _, shot in module.Shots do
+				if shot.Id == scene.Shot.Id then
+					scene.Shot = shot
+				end
+			end
+		end
+	end
+	set.Module, set.Root = module, root
+	local power = powerOf(root)
+	lamps(power, false)
+	shadows(power, false)
+	self.Powers[set] = power
+	-- Cameras leave the other sets out by this tag. Parts a set makes later get it too.
+	local tag = "Derelict" .. module.Name
+	local function mark(instance: Instance)
+		if instance:IsA("BasePart") then
+			CollectionService:AddTag(instance, tag)
+		end
+	end
+	for _, instance in root:GetDescendants() do
+		mark(instance)
+	end
+	root.DescendantAdded:Connect(mark)
+	if module.See ~= nil then
+		module.See(nil)
+	end
+end
+
+-- Whether a cut waits for its set to be built.
+function Director.Waits(self: Director): boolean
+	return self.Next ~= nil
+end
+
+-- The place in the film of the shot on screen, or of the one that is waited for.
+function Director.Place(self: Director): number
+	return if self.Next ~= nil then self.Next.Index else self.Index
+end
 
 -- Poses the set and the astronaut for the moment the clock says.
 local function pose(self: Director, scene: Scene)
@@ -178,7 +215,7 @@ local function show(self: Director)
 	local seen = CameraPath.At(scene.Shot, self.Seconds, look.Hand)
 	local frame = scene.Set.Origin * seen.Frame
 	for _, set in self.Sets do
-		if set.Module.See ~= nil then
+		if set.Root ~= nil and set.Module.See ~= nil then
 			set.Module.See(if set == scene.Set then frame else nil)
 		end
 	end
@@ -191,9 +228,14 @@ local function show(self: Director)
 	end
 end
 
--- Cuts to a shot by its place in the film, `seconds` into it.
+-- Cuts to a shot by its place in the film, `seconds` into it, now or when its set stands.
 function Director.Cut(self: Director, index: number, seconds: number)
 	local scene = self.Scenes[index]
+	if scene.Set.Root == nil then
+		self.Next = { Index = index, Seconds = seconds }
+		return
+	end
+	self.Next = nil
 	self.Index = index
 	self.Seconds = seconds
 	equip(self, scene)
@@ -234,6 +276,10 @@ end
 
 -- Goes on by some seconds, over a cut if need be.
 function Director.Step(self: Director, delta: number)
+	if self.Next ~= nil then
+		self:Cut(self.Next.Index, self.Next.Seconds)
+		return
+	end
 	if self.Hold then
 		show(self)
 		return
