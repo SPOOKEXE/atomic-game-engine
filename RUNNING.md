@@ -7,6 +7,10 @@ This is the command index for this checkout: use `just` from the repository root
 `.cache/build/<preset>/`. Build and test outputs live under `.cache/`;
 documentation generators can update checked-in reference files.
 
+`dev` builds first-party code at `-O0`, so Studio from it is several times slower than
+from an optimised build. Judge speed in `just preset=release edit`, or in the client
+and server of the same preset.
+
 `just clean-build <preset>` previews the size of one build tree. Add `yes` to
 delete it, for example `just clean-build release yes`. Other presets and
 shared caches are untouched. `just build-prune` previews all non-default builds.
