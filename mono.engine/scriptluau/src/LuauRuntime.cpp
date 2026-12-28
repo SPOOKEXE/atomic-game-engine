@@ -34,7 +34,12 @@
 #include <engine/script/VegetationService.hpp>
 #include <engine/scriptluau/Runtime.hpp>
 
+#include <Luau/Ast.h>
+#include <Luau/BytecodeBuilder.h>
 #include <Luau/CodeGen.h>
+#include <Luau/Compiler.h>
+#include <Luau/ParseResult.h>
+#include <Luau/Parser.h>
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -76,11 +81,15 @@ namespace engine::script {
 
 		// Compile options for one chunk, `Run`'s and `require`'s alike.
 		//
-		// **Game, server and client chunks compile at level 1, as they always
-		// have.** A plugin chunk compiles at level 2 (inlining, constant-count
-		// unrolling), with type information for the native backend and the
-		// `vector` library as a fast-path builtin. Plugins run in Studio edit
-		// mode and never in a replayed world, so their bytecode is free to differ.
+		// **Game, server and client chunks compile at level 1.** Level 2 inlines
+		// small local functions, which then have no frame of their own: a
+		// traceback and `debug.info` do not name them. A script that would rather
+		// be fast asks for it with `--!optimize 2` in its first lines.
+		//
+		// A plugin chunk compiles at level 2, with type information for the native
+		// backend and the `vector` library as a fast-path builtin. Plugins run in
+		// Studio edit mode and never in a replayed world, so their bytecode is free
+		// to differ.
 		//
 		// **A breakpoint compiles its chunk differently, and it has to.** At level
 		// 1 the compiler folds constants and drops the instructions their lines
@@ -111,6 +120,39 @@ namespace engine::script {
 			if (needs != Debugger::ChunkNeeds::Nothing) options.debugLevel = 2;
 			if (needs == Debugger::ChunkNeeds::EveryLine) options.optimizationLevel = 0;
 			return options;
+		}
+
+		// Bytecode for a chunk the debugger or the source profiler works in, or
+		// nothing when it does not compile and `luau_compile` has the error.
+		//
+		// `--!optimize`, `--!native` and `@native` each set the compiler's level
+		// over the one in `options`, and code that was inlined or folded has no
+		// place for a breakpoint. So they are taken out of the parsed chunk.
+		std::string CompileToBreak(std::string_view source, const lua_CompileOptions &options) {
+			struct DropAttributes : Luau::AstVisitor {
+				bool visit(Luau::AstExprFunction *function) override {
+					function->attributes = {};
+					return true;
+				}
+			} drop;
+			Luau::Allocator allocator;
+			Luau::AstNameTable names(allocator);
+			Luau::ParseResult parsed = Luau::Parser::parse(source.data(), source.size(), names, allocator);
+			if (!parsed.errors.empty()) return {};
+			parsed.hotcomments.clear();
+			parsed.root->visit(&drop);
+
+			// The same struct under two names, as `luau_compile` treats it.
+			Luau::CompileOptions same;
+			static_assert(sizeof(same) == sizeof(options));
+			std::memcpy(static_cast<void *>(&same), &options, sizeof(options));
+			try {
+				Luau::BytecodeBuilder builder;
+				Luau::compileOrThrow(builder, parsed, names, same);
+				return builder.getBytecode();
+			} catch (const Luau::CompileError &) {
+				return {};
+			}
 		}
 
 		// What the debugger and the source profiler ask of one chunk.
@@ -146,16 +188,21 @@ namespace engine::script {
 		) {
 			for (;;) {
 				lua_CompileOptions options = ChunkOptions(context, needs);
-				size_t bytecodeSize = 0;
-				char *bytecode = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
-				if (bytecode == nullptr) {
-					error = "the compiler produced nothing";
-					return false;
+				std::string bytecode;
+				if (needs != Debugger::ChunkNeeds::Nothing) bytecode = CompileToBreak(source, options);
+				if (bytecode.empty()) {
+					size_t bytecodeSize = 0;
+					char *compiled = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
+					if (compiled == nullptr) {
+						error = "the compiler produced nothing";
+						return false;
+					}
+					bytecode.assign(compiled, bytecodeSize);
+					std::free(compiled);
 				}
 				// The older code first, so `Bind` has only this chunk to place.
 				SyncLuauBreakpoints(context);
-				const int loaded = luau_load(thread, chunkName.c_str(), bytecode, bytecodeSize, 0);
-				std::free(bytecode);
+				const int loaded = luau_load(thread, chunkName.c_str(), bytecode.data(), bytecode.size(), 0);
 				if (loaded != 0) {
 					// A compile error arrives as the loaded chunk's value.
 					const char *message = ErrorText(thread, -1);

@@ -17,7 +17,9 @@
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -479,6 +481,40 @@ TEST_CASE("a measured chunk keeps its optimisation, and folded lines still count
 	fixture.Run("\nlocal a = 1\nlocal b = 2\nreturn a + b");
 	CHECK(fixture.Debug().Find(folded)->Hits == 1);
 	CHECK(fixture.History(folded).Profiles.size() == 1);
+}
+
+TEST_CASE("a script that asks for the optimiser can still be broken into", "[breakpoints]") {
+	// Level 2 folds `one` and puts `Twice` into its caller, so neither line would be arrived at.
+	const auto [asks, attribute] = GENERATE(
+		table<std::string, std::string>({
+			{"--!optimize 2", ""},
+			{"--[==[ a note ]] ]==] --!native", ""},
+			{"--!strict\n\n  --!optimize 2", ""},
+			{"", "@native "},
+		})
+	);
+	const std::string body = "\n" + attribute + R"(local function Twice(value)
+	return value * 2
+end
+local one = 1
+return Twice(one) + Twice(2)
+)";
+	const int above = static_cast<int>(std::count(asks.begin(), asks.end(), '\n'));
+	INFO(asks << attribute);
+	Fixture fixture;
+	const uint64_t inlined = fixture.Add(3 + above, BreakAction::Capture);
+	const uint64_t folded = fixture.Add(5 + above, BreakAction::Capture);
+	const uint64_t measured = fixture.Add(6 + above, BreakAction::Profile);
+	fixture.Run((asks + body).c_str());
+	CHECK(fixture.History(inlined).Captures.size() == 2);
+	CHECK(fixture.History(folded).Captures.size() == 1);
+	CHECK(fixture.History(measured).Profiles.size() == 1);
+
+	// Only measured, and still arrived at through every inlined copy.
+	Fixture lines;
+	const uint64_t called = lines.Add(3 + above, BreakAction::Profile);
+	lines.Run((asks + body).c_str());
+	CHECK(lines.History(called).Profiles.size() == 2);
 }
 
 TEST_CASE("a stopping breakpoint can measure what led to the stop", "[breakpoints]") {

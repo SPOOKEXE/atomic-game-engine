@@ -133,6 +133,9 @@ its own line, so every other line runs as before.
 - A script with only a Profile keeps its optimisation. It is compiled without it
   only when the measured line has no code of its own.
 - A script with any breakpoint does not run as native code.
+- `--!optimize` and `--!native` have no effect in a script with a breakpoint, because
+  inlined code has no place for one. A breakpoint added to a script that already runs with
+  `--!optimize 2` misses the inlined copies of its line until the script starts again.
 - While an iteration is open, each call, loop turn and allocation of that VM
   does some more work.
 
