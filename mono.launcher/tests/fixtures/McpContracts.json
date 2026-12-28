@@ -644,6 +644,12 @@
       "uri": "atomic://agents/engine/wormhole"
     },
     {
+      "description": "The invariants specific to installer. AGENTS.md rule: read this before changing anything in it.",
+      "mimeType": "text/markdown",
+      "name": "AGENTS.md (installer)",
+      "uri": "atomic://agents/installer"
+    },
+    {
       "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
       "mimeType": "text/markdown",
       "name": "AGENTS.md (launcher)",

@@ -1591,6 +1591,12 @@
         "name": "AGENTS.md (engine/wormhole)",
         "uri": "atomic://agents/engine/wormhole"
       },
+      "atomic://agents/installer": {
+        "description": "The invariants specific to installer. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (installer)",
+        "uri": "atomic://agents/installer"
+      },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
         "mimeType": "text/markdown",
@@ -5259,6 +5265,12 @@
         "mimeType": "text/markdown",
         "name": "AGENTS.md (engine/wormhole)",
         "uri": "atomic://agents/engine/wormhole"
+      },
+      "atomic://agents/installer": {
+        "description": "The invariants specific to installer. AGENTS.md rule: read this before changing anything in it.",
+        "mimeType": "text/markdown",
+        "name": "AGENTS.md (installer)",
+        "uri": "atomic://agents/installer"
       },
       "atomic://agents/launcher": {
         "description": "The invariants specific to launcher. AGENTS.md rule: read this before changing anything in it.",
