@@ -3259,7 +3259,9 @@ namespace studio {
 			});
 			if (deformRows.Rows.empty()) return;
 			const uint64_t changed = engine::render::ApplyMeshDeformers(DrawnInstances, deformRows);
-			if (drawnRevision != 0) drawnRevision = engine::scene::MixSignature(drawnRevision, changed) | 1;
+			if (drawnRevision != 0)
+				drawnRevision =
+					engine::scene::NonzeroSignature(engine::scene::MixSignature(drawnRevision, changed));
 		};
 
 		// **Cleared before the world is asked, not inside the ask.** A viewport
@@ -3493,6 +3495,9 @@ namespace studio {
 						Settings.Headless || FactoryHost != nullptr || !Settings.Capture.empty()
 							? engine::render::ShaderEdits::Finish
 							: engine::render::ShaderEdits::Behind;
+					// Panels take turns with one interface pass. Whose shaders it draws with belongs to
+					// this panel's interface signature, and is no change of what every panel shows.
+					GameInterface.SetContentOwner(shaderOwner);
 					if (engine::render::PrepareWorldShaders(
 							store,
 							shaderOwner,
@@ -3508,6 +3513,7 @@ namespace studio {
 					// under that name too. Same text, so no second compile.
 					if (shown.IsValid() && shown != visual && !Universe->IsRemote(shown))
 						Universe->Enter(shown, [&](Store &replica) {
+							GameInterface.SetContentOwner(Universe->NameOf(shown));
 							if (engine::render::PrepareWorldShaders(
 									replica,
 									Universe->NameOf(shown),
@@ -3686,9 +3692,11 @@ namespace studio {
 									instance.SourceWorld = Universe->NameOf(shown);
 							drawnRevision = list->RowsRevision == 0
 												? 0
-												: engine::scene::MixSignature(
-													  list->RowsRevision, Universe->NameOf(shown).Id()
-												  ) | 1;
+												: engine::scene::NonzeroSignature(
+													  engine::scene::MixSignature(
+														  list->RowsRevision, Universe->NameOf(shown).Id()
+													  )
+												  );
 							// The replica's rows deform and wet from its own
 							// instances, and read back into them, as in a client.
 							collectDrawnWorld(store, shown);
@@ -4028,7 +4036,10 @@ namespace studio {
 		const uint64_t gameInterfaceSignature =
 			gameInterfacePresent
 				? engine::scene::MixSignature(
-					  engine::scene::MixSignature(GuiLists[viewport].Signature(), animationSignature),
+					  engine::scene::MixSignature(
+						  engine::scene::MixSignature(GuiLists[viewport].Signature(), animationSignature),
+						  GameInterface.SelectedContentOwner().Id()
+					  ),
 					  Renderer.ResourceRevision()
 				  )
 				: 0;
@@ -4091,10 +4102,11 @@ namespace studio {
 			Settings.Headless || Settings.MaximumFrames >= 0 || !Settings.Capture.empty();
 		const bool graphSourceChanged = !LastGraphViewport.has_value() || *LastGraphViewport != viewport ||
 										LastGraphRenderGeneration != Renderer.RenderGeneration();
-		if (graphSourceChanged) {
-			// Graph image resources are frame-scoped while Studio records one panel
-			// per render call. A host-only update must not copy the prior panel's
-			// composed image into this slot.
+		if (graphSourceChanged && damage.SceneImage()) {
+			// The graph's images hold what was drawn last, and Studio draws one panel per
+			// render call. A part of this panel's picture cannot be laid over the prior
+			// panel's, so all of it is drawn. Host chrome alone writes no such image, and
+			// counting it here would have two still panels redraw each other for ever.
 			damage.Scene = true;
 			damage.GameInterface = true;
 		}
@@ -4177,7 +4189,8 @@ namespace studio {
 			UpdateSceneTriangleCount(ViewportResults[viewport].Triangles, LastFrame, damage.Scene);
 		ViewportResults[viewport] = LastFrame;
 		ViewportResults[viewport].Triangles = retainedTriangles;
-		if (LastFrame.Submitted) {
+		// A frame that drew no scene left the images as they were, whosever they are.
+		if (LastFrame.Submitted && (damage.Scene || !graphSourceChanged)) {
 			LastGraphViewport = viewport;
 			LastGraphRenderGeneration = Renderer.RenderGeneration();
 		}

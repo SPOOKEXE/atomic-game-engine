@@ -197,6 +197,12 @@ namespace engine::render {
 			return true;
 		}
 
+		// Whose shaders the next picture draws with, for the signature of an image that
+		// shares this pass with other worlds' images.
+		core::Name SelectedContentOwner() const {
+			return ContentOwner;
+		}
+
 		// Sets the validated package compiled text is shaped with. A pass that borrows
 		// from a renderer sets it for every pass of that renderer, so a world behind a
 		// doorway has the fonts of the world in front of it.

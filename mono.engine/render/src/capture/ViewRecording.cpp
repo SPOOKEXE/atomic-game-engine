@@ -179,6 +179,9 @@ namespace engine::render {
 		// Before the history opens: a camera that only moved inside a pixel has not moved.
 		SnapCamera();
 		OpenTemporalView();
+		// Raised here, so the caller did not ask for its interface too, and the image that
+		// one is kept in may hold another view's by now.
+		if (Prepared.Damage.Scene && !Input.Damage.Scene) Prepared.Damage.GameInterface = true;
 		SelectRows();
 		if (!AcceptSurfaces()) return ViewStart::Abandoned;
 		const core::AABB worldBounds = RunEntityNodes();

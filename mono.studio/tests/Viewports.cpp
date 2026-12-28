@@ -675,6 +675,11 @@ namespace studio {
 			return editor.ViewportPresentations[0].CacheProfile();
 		}
 
+		// Moves on with every picture the renderer draws, whichever panel's it is.
+		static uint64_t PicturesDrawn(const Editor &editor) {
+			return editor.Renderer.RenderGeneration();
+		}
+
 		static void CachePage(Editor &editor, bool visible) {
 			editor.ShowFrameGraph = visible;
 			editor.FrameGraphState.ShowCascadedCaches = visible;
@@ -4339,16 +4344,18 @@ TEST_CASE("a still panel is drawn again when nothing but a part moves", "[studio
 	REQUIRE(Probe::Initialise(editor, 2));
 	Probe::ShowSecondWorld(editor);
 	const engine::ecs::Entity part = Probe::StandPart(editor);
-	for (const size_t viewport : {0, 1})
-		Probe::Present(editor, viewport);
-	Probe::RetainCacheImages(editor);
+	Probe::SetMainTarget(editor, 96, 96);
+	// Drawn for a picture, so every frame is finished and counts, and says honestly whether
+	// its objects moved.
 	const auto redrawn = [&] {
 		Probe::Present(editor, 0);
 		return Probe::CacheProfile(editor).LastDamage().Objects;
 	};
 	const auto place = [&](float x) { Probe::PlacePart(editor, part, {x, 0.0f, -10.0f}); };
-	for (int frame = 0; frame < 4; ++frame)
+	for (int frame = 0; frame < 4; ++frame) {
 		(void)redrawn();
+		Probe::Present(editor, 1);
+	}
 	CHECK_FALSE(redrawn());
 
 	place(0.5f);
@@ -4363,6 +4370,17 @@ TEST_CASE("a still panel is drawn again when nothing but a part moves", "[studio
 	}
 	place(1.0f);
 	CHECK(redrawn());
+	(void)redrawn();
+	Probe::Present(editor, 1);
+
+	// With a window, two still panels of two worlds leave each other's picture alone.
+	Probe::RetainCacheImages(editor);
+	const uint64_t drawn = Probe::PicturesDrawn(editor);
+	for (int frame = 0; frame < 3; ++frame)
+		for (const size_t viewport : {0, 1})
+			Probe::Present(editor, viewport);
+	CHECK(Probe::PicturesDrawn(editor) == drawn);
+	CHECK_FALSE(Probe::CacheProfile(editor).LastDamage().Any());
 }
 
 // Whoever types a shader in Studio goes on typing while it compiles. It reads the programs the
