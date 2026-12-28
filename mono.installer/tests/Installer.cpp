@@ -192,7 +192,7 @@ namespace {
 		fixture.manifest.Platform = "linux-x86_64";
 		fixture.manifest.ReleaseTag = "v0.29.0";
 		fixture.manifest.Components.push_back({"client", "atomic-client-0.29.0-linux-x86_64.zip",
-											   "https://example.invalid/client.zip", hex, 0});
+											   "https://example.invalid/client.zip", hex, 0, {}});
 		const fs::path source = fixture.source;
 		fixture.downloader = [source](const std::string &, const fs::path &dest, std::string &error) {
 			std::error_code ignored;
@@ -326,7 +326,7 @@ TEST_CASE("the fetch downloader installs over a real HTTP socket", "[installer]"
 	manifest.Components.push_back(
 		{"client", "atomic-client-0.29.0-linux-x86_64.zip",
 		 "http://127.0.0.1:" + std::to_string(listener->Local().Port) + "/atomic-client-0.29.0-linux-x86_64.zip",
-		 hex, 0}
+		 hex, 0, {}}
 	);
 
 	const fs::path root = dir / "root";

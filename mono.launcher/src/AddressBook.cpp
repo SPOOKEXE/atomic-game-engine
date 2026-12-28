@@ -14,10 +14,12 @@ namespace launcher {
 
 		std::filesystem::path HomeDirectory() {
 #if defined(_WIN32)
+			// arch-waiver environment-read: the user's home folder
 			if (const char *home = std::getenv("USERPROFILE"); home != nullptr && *home != '\0') {
 				return std::filesystem::path(home);
 			}
 #else
+			// arch-waiver environment-read: the user's home folder
 			if (const char *home = std::getenv("HOME"); home != nullptr && *home != '\0') {
 				return std::filesystem::path(home);
 			}

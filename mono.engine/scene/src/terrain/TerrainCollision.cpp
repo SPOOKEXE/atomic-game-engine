@@ -226,7 +226,7 @@ namespace engine::scene::detail {
 
 			ecs::Store &Store;
 			bool Known = false;
-			// The world's lists, for as long as this pass writes nothing.
+			// arch-waiver ecs-copy: the world's lists, for as long as this pass writes nothing.
 			const ShapedColliders *Lists = nullptr;
 			std::vector<Part> Cells;
 		};

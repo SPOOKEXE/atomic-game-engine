@@ -13,7 +13,9 @@ namespace installer {
 	namespace {
 
 		std::filesystem::path HomeDirectory() {
+			// arch-waiver environment-read: the user's home folder
 			if (const char *home = std::getenv("HOME")) return home;
+			// arch-waiver environment-read: the user's home folder
 			if (const char *profile = std::getenv("USERPROFILE")) return profile;
 			return std::filesystem::current_path();
 		}
@@ -81,6 +83,7 @@ namespace installer {
 
 	std::filesystem::path DefaultApplicationsDir() {
 #if defined(__linux__)
+		// arch-waiver environment-read: the desktop's own folder for programs
 		if (const char *xdg = std::getenv("XDG_DATA_HOME")) return std::filesystem::path(xdg) / "applications";
 		return HomeDirectory() / ".local" / "share" / "applications";
 #else

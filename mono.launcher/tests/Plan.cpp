@@ -477,7 +477,10 @@ TEST_CASE("the displayed line is one a person can paste back", "[launcher]") {
 
 TEST_CASE("opening on a game fills the play form's game row", "[launcher]") {
 	const Description description = Client();
-	Form form = NewForm(Mode{.Id = "play", .Program = "client"}, description);
+	Mode mode;
+	mode.Id = "play";
+	mode.Program = "client";
+	Form form = NewForm(mode, description);
 
 	REQUIRE(ApplyGame(form, "/games/my game.agame"));
 
