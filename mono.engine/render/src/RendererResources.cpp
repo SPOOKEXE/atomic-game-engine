@@ -1241,6 +1241,7 @@ namespace engine::render {
 		const auto before = State->ResourceEpoch;
 		// The Metal path builds on this thread alone.
 		const bool behind = edits == ShaderEdits::Behind && State->Binary.Form != resources::ShaderForm::Msl;
+		if (behind) State->StartAhead();
 		// Without workers this is where they are made.
 		if (State->ShaderTasks) State->ShaderTasks->Poll();
 		const auto wanted = [](std::span<const core::Name> names, core::Name name) {

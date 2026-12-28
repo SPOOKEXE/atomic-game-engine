@@ -20,6 +20,7 @@
 #include "resources/ShaderBinary.hpp"
 #include "resources/StartupCompilation.hpp"
 #include "upscale/TemporalViews.hpp"
+#include "water/WaterGpu.hpp"
 
 #include <engine/core/Assert.hpp>
 #include <engine/core/Log.hpp>
@@ -113,7 +114,41 @@ namespace engine::render {
 		uint32_t threadsY,
 		uint32_t uniformBuffers
 	) const {
-		const auto path = resources::Shader(name, Binary.Form);
+		const ComputeShape shape{
+			name,
+			samplers,
+			readStorageBuffers,
+			writeStorageTextures,
+			writeStorageBuffers,
+			threadsX,
+			threadsY,
+			uniformBuffers
+		};
+		if (Ahead != nullptr)
+			if (SDL_GPUComputePipeline *const made = Ahead->Take(shape); made != nullptr) return made;
+		return MakeComputePipeline(shape);
+	}
+
+	void Renderer::Impl::StartAhead() {
+		if (std::exchange(AheadTried, true) || !Caps.HasCompute || parallel::Jobs::WorkerCount() == 0) return;
+		Ahead = std::make_unique<AheadPipelines>(
+			Device, AheadPipelines::Slowest(), [this](const ComputeShape &shape) {
+				return MakeComputePipeline(shape);
+			}
+		);
+		if (Water != nullptr && Water->PipelinesTried) return;
+		WaterAhead = std::make_shared<WaterBuild>(*this);
+		ShaderBuild::RunBehind(Ahead->Tasks(), {WaterAhead, &WaterAhead->Build});
+	}
+
+	void Renderer::Impl::EndAhead() {
+		Ahead.reset();
+		WaterAhead.reset();
+		AheadTried = false;
+	}
+
+	SDL_GPUComputePipeline *Renderer::Impl::MakeComputePipeline(const ComputeShape &shape) const {
+		const auto path = resources::Shader(shape.Name, Binary.Form);
 		const auto code = ReadFile(path);
 		if (code.empty()) {
 			ENGINE_ERROR("shader not found or empty: {}", path.string());
@@ -125,18 +160,18 @@ namespace engine::render {
 		info.code_size = code.size();
 		info.entrypoint = Binary.EntryPoint;
 		info.format = Binary.Format;
-		info.num_samplers = samplers;
-		info.num_readonly_storage_buffers = readStorageBuffers;
-		info.num_readwrite_storage_textures = writeStorageTextures;
-		info.num_readwrite_storage_buffers = writeStorageBuffers;
-		info.num_uniform_buffers = uniformBuffers;
-		info.threadcount_x = threadsX;
-		info.threadcount_y = threadsY;
+		info.num_samplers = shape.Samplers;
+		info.num_readonly_storage_buffers = shape.ReadBuffers;
+		info.num_readwrite_storage_textures = shape.WriteImages;
+		info.num_readwrite_storage_buffers = shape.WriteBuffers;
+		info.num_uniform_buffers = shape.Uniforms;
+		info.threadcount_x = shape.ThreadsX;
+		info.threadcount_y = shape.ThreadsY;
 		info.threadcount_z = 1;
 
 		SDL_GPUComputePipeline *pipeline = SDL_CreateGPUComputePipeline(Device, &info);
 		if (!pipeline) {
-			ENGINE_ERROR("SDL_CreateGPUComputePipeline failed for {}: {}", name, SDL_GetError());
+			ENGINE_ERROR("SDL_CreateGPUComputePipeline failed for {}: {}", shape.Name, SDL_GetError());
 		}
 		return pipeline;
 	}

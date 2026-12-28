@@ -5,7 +5,9 @@
 //
 // @tier L12 · client
 
+#include "../RendererAccess.hpp"
 #include "../SceneDepth.hpp"
+#include "../pipeline/ShaderBuild.hpp"
 #include "../pipeline/TargetPipelines.hpp"
 
 #include <engine/core/Name.hpp>
@@ -304,7 +306,29 @@ namespace engine::render {
 	};
 
 	// Everything above, owned by the renderer and released with its device.
-	struct WaterResources {
+	// The pipelines that every world with water draws with.
+	struct WaterPipelines {
+		TargetPipeline Surface;
+		// The plainer surface of a mirror's or a doorway's picture.
+		TargetPipeline Picture;
+		TargetPipeline Shore;
+		// The ground waves run up, wet or under a thin sheet.
+		TargetPipeline ShoreGround;
+		// Still water on flat ground that a trough lies under.
+		TargetPipeline Shallow;
+	};
+
+	// The making of them. It stays where it is until they are taken.
+	struct WaterBuild {
+		explicit WaterBuild(const RendererAccess::Impl &state);
+		WaterBuild(const WaterBuild &) = delete;
+		WaterBuild &operator=(const WaterBuild &) = delete;
+
+		WaterPipelines Made;
+		ShaderBuild Build;
+	};
+
+	struct WaterResources : WaterPipelines {
 		SDL_GPUDevice *Device = nullptr;
 		// By owner name.
 		std::unordered_map<uint32_t, WaterSet> Worlds;
@@ -322,14 +346,6 @@ namespace engine::render {
 		std::array<uint32_t, WATER_GRID_SIDES.size()> GridFirst{};
 		// Bound where a surface has no sections; never read.
 		SDL_GPUBuffer *NoRows = nullptr;
-		TargetPipeline Surface;
-		// The plainer surface of a mirror's or a doorway's picture.
-		TargetPipeline Picture;
-		TargetPipeline Shore;
-		// The ground waves run up, wet or under a thin sheet.
-		TargetPipeline ShoreGround;
-		// Still water on flat ground that a trough lies under.
-		TargetPipeline Shallow;
 		TargetPipeline Motion;
 		TargetPipeline Absorb;
 		TargetPipeline Scatter;
@@ -337,8 +353,7 @@ namespace engine::render {
 		SDL_GPUComputePipeline *Remember = nullptr;
 		bool SimulateTried = false;
 		bool RememberTried = false;
-		bool SurfaceTried = false;
-		bool PictureTried = false;
+		bool PipelinesTried = false;
 		bool MotionTried = false;
 		bool UnderwaterTried = false;
 		// Whether a view whose images do not line up has been reported.
@@ -349,6 +364,9 @@ namespace engine::render {
 		WaterResources &operator=(const WaterResources &) = delete;
 		~WaterResources();
 
+		WaterPipelines &Pipelines() {
+			return *this;
+		}
 		// Null for a world without water.
 		const WaterSet *Find(core::Name owner) const;
 		// Its rows; `ReleaseWorld` takes its cells too.

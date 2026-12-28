@@ -93,132 +93,20 @@ namespace engine::render {
 			Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_SRC_ALPHA);
 		constexpr SDL_GPUColorTargetBlendState ADD = Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE);
 
-		// The surface and shore pipelines, once.
-		bool EnsureSurfacePipelines(
-			RendererAccess::Impl &state,
-			WaterResources &water,
-			SDL_GPUTextureFormat lit,
-			SDL_GPUTextureFormat depth
-		) {
-			if (water.SurfaceTried) return water.Surface != nullptr && water.Shore != nullptr;
-			water.SurfaceTried = true;
-			SDL_GPUShader *vertex =
-				state.LoadShader("water-surface.vert", SDL_GPU_SHADERSTAGE_VERTEX, SHORE_IMAGES, 3, 2);
-			SDL_GPUShader *fragment = state.LoadShader(
-				"water-surface.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4 + SHORE_IMAGES + MEMORY_IMAGES, 4
-			);
-			if (vertex != nullptr && fragment != nullptr) {
-				std::array<SDL_GPUColorTargetDescription, 2> targets{};
-				targets[0].format = lit;
-				// A river's mouth fades into the water it opens into. All else is solid.
-				targets[0].blend_state =
-					Blend(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
-				targets[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
-				SDL_GPUGraphicsPipelineCreateInfo info{};
-				info.vertex_shader = vertex;
-				info.fragment_shader = fragment;
-				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-				// Seen from both sides.
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-				info.depth_stencil_state.enable_depth_test = true;
-				info.depth_stencil_state.enable_depth_write = true;
-				info.depth_stencil_state.compare_op = SceneDepth::NEARER;
-				info.target_info.color_target_descriptions = targets.data();
-				info.target_info.num_color_targets = static_cast<Uint32>(targets.size());
-				info.target_info.has_depth_stencil_target = true;
-				info.target_info.depth_stencil_format = depth;
-				water.Surface = state.Graphics.Create(info);
+		// The pipelines every world with water draws with, once. They are described together,
+		// so that a frame which waits for them waits for the slowest and not for each in turn.
+		bool EnsureWaterPipelines(RendererAccess::Impl &state, WaterResources &water) {
+			if (std::exchange(water.PipelinesTried, true)) return water.Surface != nullptr;
+			const std::shared_ptr<WaterBuild> made = std::exchange(state.WaterAhead, nullptr);
+			if (made != nullptr) {
+				ShaderBuild::Finish(std::array{std::shared_ptr<ShaderBuild>(made, &made->Build)});
+				if (made->Build.Take(state.Graphics)) water.Pipelines() = made->Made;
+				return water.Surface != nullptr;
 			}
-			state.Graphics.ReleaseShader(vertex);
-			state.Graphics.ReleaseShader(fragment);
-
-			// A box of its own for what still water wets, for what waves do, and for what stays
-			// under water between them.
-			struct Boxed {
-				TargetPipeline *Made;
-				const char *Fragment;
-				uint32_t Samplers, Blocks, Buffers;
-				SDL_GPUColorTargetBlendState Blending;
-			};
-			for (const Boxed &boxed : {
-					 Boxed{&water.Shore, "water-shore.frag", 1, 2, 1, DARKEN},
-					 Boxed{
-						 &water.ShoreGround,
-						 "water-shore-ground.frag",
-						 3 + SHORE_IMAGES + MEMORY_IMAGES,
-						 4,
-						 0,
-						 COVER
-					 },
-					 Boxed{&water.Shallow, "water-shallow.frag", 3 + SHORE_IMAGES, 4, 0, COVER},
-				 }) {
-				vertex = state.LoadShader("water-shore.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 1);
-				fragment = state.LoadShader(
-					boxed.Fragment, SDL_GPU_SHADERSTAGE_FRAGMENT, boxed.Samplers, boxed.Blocks, boxed.Buffers
-				);
-				if (vertex == nullptr || fragment == nullptr) {
-					state.Graphics.ReleaseShader(vertex);
-					state.Graphics.ReleaseShader(fragment);
-					continue;
-				}
-				SDL_GPUColorTargetDescription target{};
-				target.format = lit;
-				target.blend_state = boxed.Blending;
-				SDL_GPUGraphicsPipelineCreateInfo info{};
-				info.vertex_shader = vertex;
-				info.fragment_shader = fragment;
-				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-				// The far faces of the box, which an eye inside it sees too.
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_FRONT;
-				info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-				info.target_info.color_target_descriptions = &target;
-				info.target_info.num_color_targets = 1;
-				*boxed.Made = state.Graphics.Create(info);
-				state.Graphics.ReleaseShader(vertex);
-				state.Graphics.ReleaseShader(fragment);
-			}
-			if (water.Surface == nullptr || water.Shore == nullptr || water.ShoreGround == nullptr ||
-				water.Shallow == nullptr)
-				ENGINE_ERROR("water surface pipelines: {}", SDL_GetError());
-			return water.Surface != nullptr && water.Shore != nullptr;
-		}
-
-		// `water-picture.frag`'s pipeline, once.
-		bool EnsurePicturePipeline(RendererAccess::Impl &state, WaterResources &water) {
-			if (std::exchange(water.PictureTried, true)) return water.Picture != nullptr;
-			SDL_GPUShader *vertex =
-				state.LoadShader("water-surface.vert", SDL_GPU_SHADERSTAGE_VERTEX, SHORE_IMAGES, 3, 2);
-			SDL_GPUShader *fragment = state.LoadShader(
-				"water-picture.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4
-			);
-			if (vertex != nullptr && fragment != nullptr) {
-				SDL_GPUColorTargetDescription target{};
-				target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-				target.blend_state = Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
-				// A picture's alpha says where anything was drawn.
-				target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
-				SDL_GPUGraphicsPipelineCreateInfo info{};
-				info.vertex_shader = vertex;
-				info.fragment_shader = fragment;
-				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-				info.depth_stencil_state.enable_depth_test = true;
-				info.depth_stencil_state.enable_depth_write = true;
-				info.depth_stencil_state.compare_op = SceneDepth::NEARER;
-				info.target_info.color_target_descriptions = &target;
-				info.target_info.num_color_targets = 1;
-				info.target_info.has_depth_stencil_target = true;
-				info.target_info.depth_stencil_format = state.DepthFormat;
-				water.Picture = state.Graphics.Create(info);
-			}
-			state.Graphics.ReleaseShader(vertex);
-			state.Graphics.ReleaseShader(fragment);
-			if (water.Picture == nullptr) ENGINE_ERROR("water picture pipeline: {}", SDL_GetError());
-			return water.Picture != nullptr;
+			WaterBuild now(state);
+			ShaderBuild::RunAll(std::array{&now.Build});
+			if (now.Build.Take(state.Graphics)) water.Pipelines() = now.Made;
+			return water.Surface != nullptr;
 		}
 
 		// `water-motion.frag`'s pipeline, once.
@@ -473,6 +361,91 @@ namespace engine::render {
 		});
 	}
 
+	WaterBuild::WaterBuild(const RendererAccess::Impl &state)
+		: Build(state.Device, state.Binary, "the water's") {
+		const auto shader = [&](const char *name,
+								ShaderStage stage,
+								uint32_t samplers,
+								uint32_t blocks,
+								uint32_t buffers = 0) {
+			ShaderBuild::Program program;
+			program.Stage = stage;
+			program.Suffix = name;
+			const bool vertex = stage == ShaderStage::Vertex;
+			program.Shader = state.LoadShader(
+				name,
+				vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT,
+				samplers,
+				blocks,
+				buffers
+			);
+			if (program.Shader == nullptr) program.Error = SDL_GetError();
+			return Build.AddProgram(std::move(program));
+		};
+		const size_t surface = shader("water-surface.vert", ShaderStage::Vertex, SHORE_IMAGES, 3, 2);
+		const size_t box = shader("water-shore.vert", ShaderStage::Vertex, 0, 2, 1);
+
+		std::array<SDL_GPUColorTargetDescription, 2> targets{};
+		SDL_GPUGraphicsPipelineCreateInfo info{};
+		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+		info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+		// Seen from both sides.
+		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		info.depth_stencil_state.enable_depth_test = true;
+		info.depth_stencil_state.enable_depth_write = true;
+		info.depth_stencil_state.compare_op = SceneDepth::NEARER;
+		info.target_info.color_target_descriptions = targets.data();
+		info.target_info.has_depth_stencil_target = true;
+		info.target_info.depth_stencil_format = state.DepthFormat;
+		targets[0].format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+
+		// A river's mouth fades into the water it opens into. All else is solid.
+		targets[0].blend_state =
+			Blend(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+		targets[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+		info.target_info.num_color_targets = 2;
+		Build.AddPipeline(
+			Made.Surface,
+			info,
+			surface,
+			shader("water-surface.frag", ShaderStage::Fragment, 4 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+		);
+
+		// A picture's alpha says where anything was drawn.
+		targets[0].blend_state = Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+		targets[0].blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+		targets[0].blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+		info.target_info.num_color_targets = 1;
+		Build.AddPipeline(
+			Made.Picture,
+			info,
+			surface,
+			shader("water-picture.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+		);
+
+		// A box of its own for what still water wets, for what waves do, and for what stays
+		// under water between them. Their far faces, which an eye inside it sees too.
+		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_FRONT;
+		info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+		info.depth_stencil_state = {};
+		info.target_info.has_depth_stencil_target = false;
+		info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+		targets[0].blend_state = DARKEN;
+		Build.AddPipeline(Made.Shore, info, box, shader("water-shore.frag", ShaderStage::Fragment, 1, 2, 1));
+		targets[0].blend_state = COVER;
+		Build.AddPipeline(
+			Made.ShoreGround,
+			info,
+			box,
+			shader("water-shore-ground.frag", ShaderStage::Fragment, 3 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+		);
+		Build.AddPipeline(
+			Made.Shallow, info, box, shader("water-shallow.frag", ShaderStage::Fragment, 3 + SHORE_IMAGES, 4)
+		);
+		// An installed document's own precisions, as its first frame would ask for them.
+		state.AddTwins(Build);
+	}
+
 	bool ViewRecording::EyeInWater() const {
 		const WaterSet *set = WaterOf();
 		return set != nullptr && LensWater(*set, Prepared.Uniforms.Eye, Prepared.Matrices.ViewProjection);
@@ -582,7 +555,7 @@ namespace engine::render {
 				);
 			return true;
 		}
-		if (!EnsureSurfacePipelines(*State, water, lit.Format, depth.Format)) return true;
+		if (!EnsureWaterPipelines(*State, water)) return true;
 		WaterScratch *scratch = water.EnsureScratch(lit.Width, lit.Height, lit.Format, State->FrameCounter);
 		if (scratch == nullptr) {
 			ENGINE_ERROR("water: could not allocate {}x{} copies", lit.Width, lit.Height);
@@ -911,7 +884,7 @@ namespace engine::render {
 		WaterResources &water = *State->Water;
 		WaterSet &set = WorldOf(water, *Input.Source);
 		set.PicturesFrame = 0;
-		if (!EnsurePicturePipeline(*State, water) || !water.EnsureBuffers(Live.Command) ||
+		if (!EnsureWaterPipelines(*State, water) || !water.EnsureBuffers(Live.Command) ||
 			!water.UploadSections(
 				Live.Command,
 				set,

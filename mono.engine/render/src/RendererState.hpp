@@ -2,6 +2,7 @@
 #include "capture/SpatialDepthFrames.hpp"
 #include "compute/MeshDeformStage.hpp"
 #include "compute/ScriptComputeBridge.hpp"
+#include "pipeline/AheadPipelines.hpp"
 #include "pipeline/GraphHistory.hpp"
 #include "presentation/FramePreparation.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
@@ -105,6 +106,7 @@ namespace engine::render {
 	class StartupCompilation;
 	struct WormholeResources;
 	struct RainResources;
+	struct WaterBuild;
 	struct WaterResources;
 	struct WaterSet;
 	struct RainWorld;
@@ -4159,6 +4161,17 @@ namespace engine::render {
 			uint32_t threadsY,
 			uint32_t uniformBuffers = 1
 		) const;
+		// As above, without a look at what was made ahead.
+		SDL_GPUComputePipeline *MakeComputePipeline(const ComputeShape &shape) const;
+
+		// Starts on the slow pipelines that no start needs, once. For programs whose picture
+		// goes on, as an unseen one has nobody who waits.
+		void StartAhead();
+		void EndAhead();
+		std::unique_ptr<AheadPipelines> Ahead;
+		// Null once a world with water has them. Its tasks are among those of `Ahead`.
+		std::shared_ptr<WaterBuild> WaterAhead;
+		bool AheadTried = false;
 
 		// Non-owning, valid only within the joined startup compilation scope.
 		StartupCompilation *Compilation = nullptr;

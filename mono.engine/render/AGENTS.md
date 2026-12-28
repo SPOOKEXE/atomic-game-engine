@@ -58,6 +58,11 @@ The renderer runs a world's compiled pipeline document through
 - `CreatePipelines` asks `StartupPipelines` for what every start needs, the slowest
   first, and it builds them in one batch. A program starts the job pool before
   `Renderer::Initialise`, or they are built one by one.
+- A slow compute pipeline that a scene asks for later gets a row in
+  `AheadPipelines::Slowest`, with the shape its owner asks for. An interactive program
+  makes those on the Background lane after startup, and `LoadComputePipeline` takes the
+  ready one. The warning "made ahead for other bindings" means the row is out of date.
+- Water draws with five pipelines that are one `WaterBuild`, made ahead the same way.
 - A node that paints over an image another node finished asks `OverpaintIdle`.
   An idle one records nothing and does not count as drawing.
 

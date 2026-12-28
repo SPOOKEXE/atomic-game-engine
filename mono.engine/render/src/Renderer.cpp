@@ -987,6 +987,7 @@ namespace engine::render {
 		// **Before the pipelines they were derived from**, which costs nothing
 		// and reads in the order the objects were built. `SDL_WaitForGPUIdle`
 		// above is what makes releasing any of this safe.
+		State->EndAhead();
 		State->ReleaseShaderVariants();
 		State->ReleaseAllGraphState();
 		State->ReleaseLod();
