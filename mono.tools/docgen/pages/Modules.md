@@ -340,6 +340,10 @@ Programs and their owned modules outside the engine layer stack.
 
   `mono.client/`
 
+- @subpage md_mono_8installer_2AGENTS "installer"
+
+  `mono.installer/`
+
 - @subpage md_mono_8launcher_2AGENTS "launcher"
 
   `mono.launcher/`
