@@ -283,12 +283,16 @@ namespace {
 		Impl &State() {
 			return *RendererAccess::State(Fixture.Render);
 		}
-		// What the material draws with, and the pass after it.
+		// What the material draws with, and the two pipelines of the pass after it. The four
+		// for display colour are left out: nothing here draws materials straight to that.
 		std::vector<const void *> Drawn() {
 			std::vector<const void *> held;
-			for (const TargetPipeline *pipeline :
-				 State().ShaderVariants.at(Impl::ShaderVariantKey(WallName, OWNER)).Pipelines())
-				held.push_back(pipeline->Handle);
+			auto &variant = State().ShaderVariants.at(Impl::ShaderVariantKey(WallName, OWNER));
+			const std::array display{
+				&variant.Opaque, &variant.Transparent, &variant.PackedOpaque, &variant.PackedTransparent
+			};
+			for (const TargetPipeline *pipeline : variant.Pipelines())
+				if (std::ranges::find(display, pipeline) == display.end()) held.push_back(pipeline->Handle);
 			const auto &pass = State().PassPipelines.at(Impl::ShaderVariantKey(TintName, OWNER));
 			held.insert(held.end(), {pass.Scratch.Handle, pass.Composite.Handle});
 			return held;
@@ -325,6 +329,8 @@ TEST_CASE(
 	"an edited shader draws with its last pipelines until all the new ones are there",
 	"[render][shader][gpu][reload][.]"
 ) {
+	// The pipelines of the material, which come before those of the pass.
+	constexpr size_t SURFACES = 10;
 	EditedWorld world;
 	ecs::Store &store = world.Store;
 	const auto wall = [&](const std::string &code) {
@@ -335,7 +341,7 @@ TEST_CASE(
 	};
 	// What is drawn with and was never built is waited for.
 	CHECK(world.Prepare());
-	REQUIRE(world.Drawn().size() == 16);
+	REQUIRE(world.Drawn().size() == SURFACES + 2);
 	CHECK(std::ranges::count(world.Drawn(), nullptr) == 0);
 	CHECK_FALSE(world.Prepare());
 	FixtureDevice waited;
@@ -363,11 +369,11 @@ TEST_CASE(
 					same += now[index] == last[index];
 				return same;
 			};
-			CHECK((kept(0, 14) == 14 || kept(0, 14) == 0));
-			CHECK((kept(14, 16) == 2 || kept(14, 16) == 0));
+			CHECK((kept(0, SURFACES) == SURFACES || kept(0, SURFACES) == 0));
+			CHECK((kept(SURFACES, SURFACES + 2) == 2 || kept(SURFACES, SURFACES + 2) == 0));
 			CHECK(changed == (now != last));
-			surfaces += kept(0, 14) == 0;
-			passes += kept(14, 16) == 0;
+			surfaces += kept(0, SURFACES) == 0;
+			passes += kept(SURFACES, SURFACES + 2) == 0;
 			last = now;
 			std::this_thread::sleep_for(std::chrono::milliseconds(workers ? 1 : 0));
 			if (surfaces + passes > 2) break;
