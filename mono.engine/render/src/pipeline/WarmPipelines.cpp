@@ -34,6 +34,14 @@ namespace engine::render {
 			};
 			return std::ranges::find(kinds, kind) != kinds.end();
 		}
+
+		// Whether a pass draws materials lit, into light or display colour.
+		bool LitPass(core::Name kind) {
+			static const std::array kinds{
+				core::Name("forward"), core::Name("transparent"), core::Name("mirror-overlay")
+			};
+			return std::ranges::find(kinds, kind) != kinds.end();
+		}
 	}
 
 	std::vector<Renderer::Impl::PipelineTwin>
@@ -95,6 +103,13 @@ namespace engine::render {
 				stored.push_back(format);
 				// A node draws some of its outputs in passes of their own.
 				add(std::span(&kept.back(), 1), std::span(&format, 1));
+				if (!HoldsLight(format) && LitPass(node.Kind))
+					twins.push_back(
+						{.Node = node.Name,
+						 .Kept = PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, DepthFormat),
+						 .Stored = PackTargetFormats(format, depth),
+						 .Materials = true}
+					);
 			}
 			if (kept.size() > 1) add(kept, stored);
 		}
@@ -103,11 +118,20 @@ namespace engine::render {
 
 	bool Renderer::Impl::WarmPipeline(const InstalledPipeline &pipeline, core::Name &offender) {
 		ENGINE_PROFILE_CAT("renderer.warm pipelines", core::ProfileCategory::Render);
-		for (const PipelineTwin &twin : TwinsOf(pipeline))
-			if (!Graphics.WarmAll(twin.Kept, twin.Stored)) {
+		for (const PipelineTwin &twin : TwinsOf(pipeline)) {
+			bool warmed = true;
+			if (twin.Materials) {
+				for (auto &[key, variant] : ShaderVariants)
+					for (TargetPipeline *kept : variant.Pipelines())
+						if (kept->Formats == twin.Kept) warmed &= Graphics.Warm(*kept, twin.Stored);
+			} else {
+				warmed = Graphics.WarmAll(twin.Kept, twin.Stored);
+			}
+			if (!warmed) {
 				offender = twin.Node;
 				return false;
 			}
+		}
 		return true;
 	}
 

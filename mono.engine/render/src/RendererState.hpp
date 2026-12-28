@@ -1413,6 +1413,9 @@ namespace engine::render {
 			core::Name Node;
 			TargetFormats Kept = 0;
 			TargetFormats Stored = 0;
+			// Whether only the shaders of a world's materials are drawn so. The engine's own
+			// pipelines have these formats from the start.
+			bool Materials = false;
 		};
 
 		// Every pair of formats a document's passes need that differ. Empty for a
@@ -1589,6 +1592,8 @@ namespace engine::render {
 		// not grow a second way to describe a frame here in the meantime.
 		struct ShaderVariant {
 			assets::ContentHash CodeHash;
+			// For a device without half float targets. Others keep the four for light, and a
+			// document that draws materials straight to display colour gets their twins.
 			TargetPipeline Opaque;
 			TargetPipeline Transparent;
 			TargetPipeline HdrOpaque;

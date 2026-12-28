@@ -1617,8 +1617,6 @@ namespace engine::render {
 			made.AddPipeline(packed, info, vertices[1], pixels);
 		};
 		const std::array drawn{opaqueVertex, packedVertex};
-		add(variant.Opaque, variant.PackedOpaque, VariantOpaqueInfo, drawn, fragment);
-		add(variant.Transparent, variant.PackedTransparent, VariantBlendedInfo, drawn, fragment);
 		if (HdrOpaquePipeline != nullptr && HdrTransparentPipeline != nullptr) {
 			SDL_GPUColorTargetDescription target = VariantOpaqueTarget;
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -1630,6 +1628,9 @@ namespace engine::render {
 			info = VariantBlendedInfo;
 			info.target_info.color_target_descriptions = &target;
 			add(variant.HdrTransparent, variant.PackedHdrTransparent, info, drawn, fragment);
+		} else {
+			add(variant.Opaque, variant.PackedOpaque, VariantOpaqueInfo, drawn, fragment);
+			add(variant.Transparent, variant.PackedTransparent, VariantBlendedInfo, drawn, fragment);
 		}
 		if (!gbufferWords.empty() && GBufferPipeline != nullptr) {
 			SDL_GPUGraphicsPipelineCreateInfo info = VariantOpaqueInfo;
@@ -1731,8 +1732,11 @@ namespace engine::render {
 
 		switch (ActiveFamily) {
 		case PipelineFamily::Opaque:
+			// The twin for the pass's formats, see `ShaderVariant::Opaque`.
+			if (!found->second.Opaque) return found->second.HdrOpaque;
 			return found->second.Opaque;
 		case PipelineFamily::Transparent:
+			if (!found->second.Transparent) return found->second.HdrTransparent;
 			return found->second.Transparent;
 		case PipelineFamily::HdrOpaque:
 			return found->second.HdrOpaque;
@@ -1758,8 +1762,10 @@ namespace engine::render {
 		if (found == ShaderVariants.end()) return {};
 		switch (ActiveFamily) {
 		case PipelineFamily::Opaque:
+			if (!found->second.PackedOpaque) return found->second.PackedHdrOpaque;
 			return found->second.PackedOpaque;
 		case PipelineFamily::Transparent:
+			if (!found->second.PackedTransparent) return found->second.PackedHdrTransparent;
 			return found->second.PackedTransparent;
 		case PipelineFamily::HdrOpaque:
 			return found->second.PackedHdrOpaque;
