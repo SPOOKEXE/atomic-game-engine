@@ -199,6 +199,42 @@ TEST_CASE("a capsule walks across a level floor and stays on it", "[physics][cha
 	CHECK(rest.Grounded);
 }
 
+TEST_CASE("feet put down on the floor to the bit walk off at once", "[physics][characters]") {
+	// A body rests a little over its floor, but a pose from the wire is on a grid
+	// whose steps the floor is on too: the replay of a client starts from there.
+	const float depth = GENERATE(0.0f, 0.0005f, 0.002f, 0.006f);
+	World world;
+	const Entity floor = world.Floor();
+	world.Index();
+	CharacterMoveParams params;
+	params.GroundEntity = floor;
+	// One such place in a thousand held a body still for a step, this among them.
+	const CharacterMoveResult known = MoveCharacter(
+		world.Rows,
+		world.Body,
+		world.Capsule,
+		World::Standing({20.0f, -depth, -22.125f}),
+		Vector3{0.0f, 0.0f, -16.0f},
+		2.0f * TICK,
+		params
+	);
+	CHECK(known.Frame.Position.Z == Approx(-22.125f - 32.0f * TICK).margin(0.02f));
+	int stuck = 0;
+	for (int x = 0; x < 24; ++x)
+		for (int z = 0; z < 24; ++z)
+			for (const Vector3 &way : {Vector3{0, 0, -1}, Vector3{1, 0, 0}, Vector3{0.6f, 0, 0.8f}}) {
+				const Vector3 at{float(x) * 1.0625f + 33.0f, -depth, float(z) * 1.1875f - 60.5625f};
+				const CFrame from = World::Standing(at);
+				const CharacterMoveResult moved =
+					MoveCharacter(world.Rows, world.Body, world.Capsule, from, way * 16.0f, TICK, params);
+				const Vector3 went = moved.Frame.Position - from.Position;
+				CHECK(moved.Grounded);
+				if (!((went - way * 16.0f * TICK).Magnitude() < 0.02f)) ++stuck;
+			}
+	CAPTURE(depth);
+	CHECK(stuck == 0);
+}
+
 TEST_CASE("a wall stops the part of a walk that drives into it and keeps the rest", "[physics][characters]") {
 	World world;
 	world.Floor();

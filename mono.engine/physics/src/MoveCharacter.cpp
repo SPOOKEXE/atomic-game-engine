@@ -61,6 +61,10 @@ namespace engine::physics {
 		// the snap moves it, in metres.
 		constexpr float SETTLE_TOLERANCE = 1e-4f;
 
+		// A gap below this is a touch. Halfway to where a capsule rests, because the
+		// gap to a floor hundreds of metres wide is measured to tenths of a millimetre.
+		constexpr float TOUCHING_GAP = GROUND_CONTACT_OFFSET * 0.5f;
+
 		// Travel shorter than this is no travel, in metres.
 		constexpr float MOVE_EPSILON = 1e-5f;
 
@@ -439,8 +443,11 @@ namespace engine::physics {
 			}
 
 			// Pushes the capsule out of anything it starts inside, which a
-			// support or a neighbour moving into it can cause. Meshes have no
-			// depth to measure and are left to the sweeps.
+			// support or a neighbour moving into it can cause, and off a level
+			// floor it touches, which a pose from the wire does: feet put on a floor
+			// to the bit have a level sweep that, at some places, never leaves the
+			// start.
+			// Meshes have no depth to measure and are left to the sweeps.
 			Vector3 Depenetrate(Vector3 position) const {
 				for (int pass = 0; pass < 2; ++pass) {
 					bool moved = false;
@@ -463,10 +470,11 @@ namespace engine::physics {
 						};
 						const ConvexSeparation apart = ClosestPoints(core, solid.Shape);
 						if (!apart.Overlapping) {
-							const float depth = Shape.Radius + CORE_RADIUS - apart.Distance;
-							if (!(depth > GROUND_CONTACT_OFFSET) || !(apart.Distance > MOVE_EPSILON))
-								continue;
+							const float depth = Shape.Radius - CORE_RADIUS - apart.Distance;
+							if (!(depth > -TOUCHING_GAP) || !(apart.Distance > MOVE_EPSILON)) continue;
 							const Vector3 out = (apart.OnFirst - apart.OnSecond) * (1.0f / apart.Distance);
+							// Between two steep faces a push off each would walk a body along.
+							if (!(depth > 0.0f) && !(out.Y >= UPRIGHT_NORMAL_Y)) continue;
 							position = position + out * (depth + GROUND_CONTACT_OFFSET);
 							moved = true;
 							continue;
