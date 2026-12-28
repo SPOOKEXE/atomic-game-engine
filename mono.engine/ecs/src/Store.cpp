@@ -2076,7 +2076,10 @@ namespace engine::ecs {
 		RequireOwningThread("Apply");
 
 		const bool applied = ApplySnapshot(*State, reader, mode, clock, resourceAllow);
-		if (applied) {
+		// An overlay writes its rows as any other write does and leaves the rest alone. It is how
+		// a server sends a row too big for a delta, as often as every tick, so a new identity
+		// for it would throw away each tick what others keep of the whole world.
+		if (applied && mode == ApplyMode::Authoritative) {
 			// Snapshot columns can replace source bytes without increasing their
 			// revisions. Invalidate incarnation-based caches even for equal images.
 			Incarnation = NextStoreIdentity();

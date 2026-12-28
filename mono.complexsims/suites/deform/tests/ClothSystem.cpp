@@ -206,17 +206,19 @@ TEST_CASE("a world overlaid between steps keeps its cloth, and one loaded starts
 	REQUIRE(loaded.Store.Save(saved));
 	step(loaded, systems[2], 29);
 
-	// The rows a replica is sent as an overlay, here its own: a new identity,
-	// the clock kept. The cloth goes on from where it hung.
-	core::ByteWriter rows;
-	REQUIRE(overlaid.Store.Save(rows));
-	const uint64_t before = overlaid.Store.Identity();
-	core::ByteReader overlay(rows.Bytes());
-	REQUIRE(overlaid.Store.Apply(overlay, ecs::ApplyMode::Overlay, ecs::ApplyClock::PreserveLocal));
-	REQUIRE(overlaid.Store.Identity() != before);
-	step(steady, systems[0], 1);
-	step(overlaid, systems[1], 1);
-	CHECK(particles(overlaid) == particles(steady));
+	// The rows a replica is sent, here its own. An overlay keeps the identity and a whole
+	// picture brings a new one, both with the clock kept. The cloth goes on from where it hung.
+	for (const ecs::ApplyMode mode : {ecs::ApplyMode::Overlay, ecs::ApplyMode::Authoritative}) {
+		core::ByteWriter rows;
+		REQUIRE(overlaid.Store.Save(rows));
+		const uint64_t before = overlaid.Store.Identity();
+		core::ByteReader sent(rows.Bytes());
+		REQUIRE(overlaid.Store.Apply(sent, mode, ecs::ApplyClock::PreserveLocal));
+		REQUIRE((overlaid.Store.Identity() == before) == (mode == ecs::ApplyMode::Overlay));
+		step(steady, systems[0], 1);
+		step(overlaid, systems[1], 1);
+		CHECK(particles(overlaid) == particles(steady));
+	}
 
 	// A load sets the clock it saved, so the cloth is built again from its
 	// rows, as a world stepped once from them is.

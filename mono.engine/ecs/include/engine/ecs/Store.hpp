@@ -159,7 +159,8 @@ namespace engine::ecs {
 		void Rename(std::string_view name);
 
 		// Process-local storage incarnation for caches holding entity identities.
-		// Changes on construction, Clear, Load, LoadContents and successful Apply.
+		// Changes on construction, Clear, Load, LoadContents, Promote and a successful
+		// authoritative Apply. An overlay is a run of ordinary writes and preserves it.
 		// Load clears storage even on failure, so every load attempt invalidates it.
 		// Ordinary component writes preserve it. Never serialize it as a world name.
 		uint64_t Identity() const {

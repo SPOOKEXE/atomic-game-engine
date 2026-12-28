@@ -108,6 +108,14 @@ TEST_CASE("store incarnation separates lifetime and snapshot identities", "[ecs]
 		CHECK((second.Identity() == before) == (operation == 2));
 		CHECK(second.Alive(live) == (operation == 2));
 	}
+
+	// An overlay is a run of ordinary writes, and what others keep of the store stays good.
+	const uint64_t before = second.Identity();
+	const Entity own = second.Create();
+	engine::core::ByteReader reader(firstImage.Bytes());
+	REQUIRE(second.Apply(reader, engine::ecs::ApplyMode::Overlay));
+	CHECK(second.Identity() == before);
+	CHECK(second.Alive(own));
 }
 
 TEST_CASE("an entity lives until destroyed and carries components until removed", "[ecs]") {

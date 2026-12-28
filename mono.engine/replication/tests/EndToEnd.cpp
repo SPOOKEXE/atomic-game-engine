@@ -499,6 +499,7 @@ TEST_CASE("a value no delta message can hold crosses as a staged overlay", "[rep
 	// link refuses it, `Unsent` puts it back, and the same row is rebuilt and
 	// refused every tick for the life of the connection. What happens instead is
 	// a blob of just this entity, applied as an overlay.
+	const uint64_t identity = wire.Client.Identity();
 	wire.Server.Set<Bulk>(entity, Bulk{std::string(4096, 'b')});
 
 	for (int step = 0; step < 60; step++) {
@@ -507,6 +508,8 @@ TEST_CASE("a value no delta message can hold crosses as a staged overlay", "[rep
 
 	CHECK(wire.Client.Get<Bulk>(entity)->Text == std::string(4096, 'b'));
 	CHECK(wire.Authority_.Stats().Oversized > oversizedAtJoin);
+	// One row came, not a world, so what is kept of the replica by its identity stays.
+	CHECK(wire.Client.Identity() == identity);
 
 	// **And it stops.** The unconfirmed entry is erased when the row is turned
 	// away, so nothing chases a value no message can carry - the first version
