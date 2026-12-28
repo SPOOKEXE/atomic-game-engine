@@ -18,14 +18,14 @@ local HOLD = false
 -- all of them first: for a recording, where nothing may be held up.
 local MAKE_WHILE_PLAYING = true
 
-local Actor = require(script.TuftShow.Actor)
-local Director = require(script.TuftShow.Director)
-local Greybox = require(script.TuftShow.Greybox)
-local Looks = require(script.TuftShow.Looks)
-local Pace = require(script.TuftShow.Pace)
-local Stage = require(script.TuftShow.Stage)
-local StandIn = require(script.TuftShow.StandIn)
-local Types = require(script.TuftShow.Types)
+local show = (script :: any).TuftShow
+local Actor = require(show.Actor)
+local Director = require(show.Director)
+local Greybox = require(show.Greybox)
+local Looks = require(show.Looks)
+local Pace = require(show.Pace)
+local Stage = require(show.Stage)
+local StandIn = require(show.StandIn)
 
 -- Sets stand far enough apart that none shows in another's picture, and near enough to the middle of the
 -- world that a place in them is still half a millimetre fine. The shots are named here as well, for the film
@@ -70,22 +70,25 @@ end
 -- The plants and rocks have their surfaces painted by the graphics card while the game already runs.
 local nature = library("TuftNature")
 
+-- A shot's place in the film. It has no scene as long as its set is not ready.
+type Place = { Id: number, Set: string, Scene: any? }
+
 local stage = Stage.new()
-local film: { Director.Place } = {}
+local film: { Place } = {}
 for _, place in ORIGINS do
 	for _, id in place.Shots do
 		table.insert(film, { Id = id, Set = place.Name })
 	end
 end
 local function sort()
-	table.sort(film, function(a: Director.Place, b: Director.Place)
+	table.sort(film, function(a: Place, b: Place)
 		return a.Id < b.Id
 	end)
 end
 sort()
 
 -- Makes a set and gives its shots their places in the film. `seen` when it may stand in the world at once.
-local function make(set: Types.SetModule, origin: CFrame, seen: boolean)
+local function make(set: any, origin: CFrame, seen: boolean)
 	local folder = Instance.new("Folder")
 	folder.Name = `Set {set.Name}`
 	folder.Parent = if seen then workspace else stage.Wings
@@ -98,7 +101,7 @@ local function make(set: Types.SetModule, origin: CFrame, seen: boolean)
 			warn(`Tuft: {lost} meshes of {set.Name} never came: {table.concat(names, ", ")}`)
 		end
 	end
-	local scenes: { [number]: Director.Scene } = {}
+	local scenes: { [number]: any } = {}
 	for _, shot in set.Shots do
 		assert(Looks.All[shot.Look] ~= nil, `Tuft: shot {shot.Id} of {set.Name} asks for a look "{shot.Look}" that nobody made`)
 		scenes[shot.Id] = {

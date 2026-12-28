@@ -318,12 +318,12 @@ end
 -- --- the view before there is a character to follow --------------------------
 
 -- Whoever goes on foot starts beside the pond, a short walk from its fall.
-local bank = ground:FindGround(Vector3.new(3262, 4000, -18572), Vector3.new(0, -8000, 0))
-if bank then
+local beside = ground:FindGround(Vector3.new(3262, 4000, -18572), Vector3.new(0, -8000, 0))
+if beside then
 	local start = Instance.new("SpawnLocation")
 	start.Name = "Beside the pond"
 	start.Size = Vector3.new(4, 0.4, 4)
-	start.CFrame = CFrame.lookAt(bank, Vector3.new(3294, bank.Y, -18423))
+	start.CFrame = CFrame.lookAt(beside, Vector3.new(3294, beside.Y, -18423))
 	start.Transparency = 1
 	start.CanCollide = false
 	start.CastShadow = false

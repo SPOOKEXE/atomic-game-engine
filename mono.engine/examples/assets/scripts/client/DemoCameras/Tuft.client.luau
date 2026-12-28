@@ -88,8 +88,12 @@ local cover: ScreenGui? = Instance.new("ScreenGui")
 -- it is closed in the moment it comes and looked for on every tick.
 local watchedGui: Instance? = nil
 local function close(window: Instance)
-	if window.Name == "Chat" and window:IsA("ScreenGui") and window.Enabled then
-		window.Enabled = false
+	if window.Name ~= "Chat" then
+		return
+	end
+	local chat = window :: any
+	if chat:IsA("ScreenGui") and chat.Enabled then
+		chat.Enabled = false
 	end
 end
 local function closeChat()
