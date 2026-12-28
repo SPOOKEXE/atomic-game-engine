@@ -8,6 +8,7 @@
 #include <engine/control/Server.hpp>
 #include <engine/core/Arguments.hpp>
 #include <engine/core/Config.hpp>
+#include <engine/core/DriverShaders.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Locale.hpp>
@@ -67,6 +68,8 @@ int main(int argc, char **argv) {
 	// Before SDL, the driver or the audio server open anything.
 	if (const uint64_t files = engine::core::RaiseOpenFileLimit(); files != 0)
 		ENGINE_INFO("up to {} files may be open", files);
+	if (const auto folder = engine::core::KeepDriverShaders(); !folder.empty())
+		ENGINE_INFO("the driver keeps its shaders in {}", folder.string());
 
 	// **Declared before anything is parsed or read**, because a config key that
 	// names a flag no registrar declared is an error and a program that

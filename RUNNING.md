@@ -63,6 +63,11 @@ directory. Cache keys hash source, compiler, flags and shared shader headers, wi
 paths relative to the checkout. Each source retains 16 recent variants. Delete
 `.cache/shaders/` to discard this cache; `just clean-all` removes all caches.
 
+What the NVIDIA driver makes of those shaders on Linux is kept in
+`~/.cache/atomic-game-engine/driver-shaders`, up to 4 GiB. The first start of a
+world after it is deleted, or after a driver update, compiles every pipeline again.
+Set `__GL_SHADER_DISK_CACHE_PATH` to keep it elsewhere.
+
 Every checkout and preset shares one compiler cache. Objects carry paths relative
 to the repository root, so run a debugger from there. A compile flag that names the
 checkout breaks the sharing for each object it reaches: a test finds the repository
