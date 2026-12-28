@@ -79,14 +79,23 @@ function Evening.Build(sun: Vector3, haze: Color3, shot: number)
 	-- The shader counts in light and not in the numbers of a screen.
 	made:SetMaterialParameter("sea", Vector3.new(haze.R ^ 2.2, haze.G ^ 2.2, haze.B ^ 2.2))
 	pass = made
+	local eye = assert(workspace:FindFirstChild("TuftEye"), "the film has no eye")
 	local function here()
-		made.Enabled = workspace:GetAttribute("TuftShot") == shot
+		made.Enabled = eye:GetAttribute("Shot") == shot
 	end
-	workspace:GetAttributeChangedSignal("TuftShot"):Connect(here)
+	eye:GetAttributeChangedSignal("Shot"):Connect(here)
 	here()
+	local function see()
+		local frame = eye:GetAttribute("Frame")
+		if typeof(frame) == "CFrame" then
+			local axis, angle = frame:ToAxisAngle()
+			local half = axis * math.sin(angle / 2)
+			made:SetMaterialParameter("turn", Rect.new(half.X, half.Y, half.Z, math.cos(angle / 2)))
+		end
+	end
+	eye:GetAttributeChangedSignal("Frame"):Connect(see)
+	see()
 end
-
-local watched = false
 
 function Evening.Step(seconds: number)
 	local now = pass
@@ -94,25 +103,6 @@ function Evening.Step(seconds: number)
 		return
 	end
 	now:SetMaterialParameter("clock", seconds)
-	if watched then
-		return
-	end
-	-- The film makes the eye after the sets are built.
-	local eye = workspace:FindFirstChild("TuftEye")
-	if eye == nil then
-		return
-	end
-	watched = true
-	local function see()
-		local frame = eye:GetAttribute("Frame")
-		if typeof(frame) == "CFrame" then
-			local axis, angle = frame:ToAxisAngle()
-			local half = axis * math.sin(angle / 2)
-			now:SetMaterialParameter("turn", Rect.new(half.X, half.Y, half.Z, math.cos(angle / 2)))
-		end
-	end
-	eye:GetAttributeChangedSignal("Frame"):Connect(see)
-	see()
 end
 
 return Evening

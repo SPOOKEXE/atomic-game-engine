@@ -5,35 +5,20 @@
 // The sets are the grey ones, which build in a moment. That the finished ones build on a
 // player's side is the case at the end.
 
-#include <engine/core/Paths.hpp>
+#include "Theatre.hpp"
+
 #include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
-#include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/examples/Scene.hpp>
-#include <engine/game/Game.hpp>
-#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Input.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
-#include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
-#include <engine/world/Universe.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
-
-#include <filesystem>
-#include <functional>
-#include <initializer_list>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <studio/PlayLink.hpp>
-#include <utility>
-#include <vector>
 
 TEST_SUITE_ID("studio.e2e.space-demo")
 TEST_TIER("e2e")
@@ -42,104 +27,22 @@ TEST_DEPENDS("engine.scripthost.scripting")
 
 namespace {
 	using Catch::Approx;
-	using engine::core::Name;
 	using engine::ecs::AttributeValue;
-	using engine::ecs::Entity;
-	using engine::ecs::NULL_ENTITY;
-	using engine::ecs::Store;
-	using engine::replication::MessageKind;
 	using engine::scene::KeyCode;
+	using namespace studio::test;
 
-	constexpr float TICK = 1.0f / 60.0f;
+	constexpr float TICK = 1.0f / float(RATE);
 
-	struct StagedAssets {
-		std::filesystem::path Previous = engine::core::Paths::Assets();
-
-		StagedAssets() {
-			engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
-		}
-
-		~StagedAssets() {
-			engine::core::Paths::SetAssetsOverride(Previous);
-		}
-	};
-
-	AttributeValue Yes() {
-		AttributeValue value;
-		value.Type = engine::ecs::PropertyType::Bool;
-		value.Bool = true;
-		return value;
-	}
-
-	// The server's world of the demo, and players who come to it.
-	struct Theatre {
-		StagedAssets Assets;
-		engine::world::Universe Worlds;
-		engine::world::WorldId Server;
-		std::shared_ptr<engine::script::Runtime> Runtime;
-		std::vector<std::unique_ptr<studio::PlayLink>> Players;
-
-		explicit Theatre(std::initializer_list<std::pair<const char *, AttributeValue>> attributes) {
-			engine::parallel::Jobs::Start(2);
-			engine::world::WorldSettings settings;
-			settings.Name = Name("Space Demo");
-			settings.TickRate = 60;
-			Server = Worlds.Create(settings);
-			Worlds.Enter(Server, [&](Store &store, engine::ecs::Scheduler &systems) {
-				std::string error;
-				const bool mounted = engine::examples::MountScene(
-					store, engine::examples::ExamplePath("Space Demo.luau"), error
-				);
-				INFO(error);
-				REQUIRE(mounted);
-				const Entity program =
-					store.FindFirstChild(store.FindFirstRoot("ServerScriptService"), "Space Demo");
-				REQUIRE(program != NULL_ENTITY);
-				for (const auto &[name, value] : attributes)
-					REQUIRE(engine::ecs::SetAttribute(store, program, Name(name), value));
-				engine::script::RuntimeLimits limits;
-				limits.Role = {.Server = true, .Client = false, .Studio = true};
-				Runtime = engine::game::StartWorldScripts(store, systems, limits, error);
-				INFO(error);
-				REQUIRE(Runtime != nullptr);
-				REQUIRE(error.empty());
-			});
-		}
-
-		~Theatre() {
-			for (auto &player : Players)
-				player->Stop(Worlds);
-			Worlds.Enter(Server, [&](Store &) { Runtime.reset(); });
-			(void)Worlds.Destroy(Server);
-			engine::parallel::Jobs::Stop();
-		}
-
-		size_t Join(const char *name) {
-			std::string error;
-			Players.push_back(std::make_unique<studio::PlayLink>());
-			const bool started = Players.back()->Start(Worlds, Server, 60, error, name);
-			INFO(error);
-			REQUIRE(started);
-			return Players.size() - 1;
-		}
-
-		// A tick of all, and the picture each player gets after it.
-		void Frame() {
-			std::vector<studio::PlayLink *> links;
-			for (auto &player : Players)
-				links.push_back(player.get());
-			studio::PlayLink::StepMany(Worlds, links, [&](engine::world::WorldId world) {
-				return world == Server ? Runtime.get() : nullptr;
-			});
-			Worlds.Tick(TICK);
-			for (auto &player : Players)
-				Worlds.Present(player->ReplicaWorld(), TICK, 1.0f);
-		}
-
-		void On(size_t player, const std::function<void(Store &)> &body) {
-			REQUIRE(Players[player]->IsRunning());
-			Worlds.Enter(Players[player]->ReplicaWorld(), body);
-		}
+	// The film with the grey sets, or with the finished ones.
+	struct SpaceScreening : Theatre {
+		explicit SpaceScreening(bool standIns)
+			: Theatre("Space Demo", [standIns](Store &store, Entity program) {
+				  if (!standIns) return;
+				  AttributeValue value;
+				  value.Type = engine::ecs::PropertyType::Bool;
+				  value.Bool = true;
+				  REQUIRE(engine::ecs::SetAttribute(store, program, Name("StandIns"), value));
+			  }) {}
 
 		// What the player's camera says of its picture, or nothing before the film.
 		struct Seen {
@@ -200,30 +103,11 @@ namespace {
 				input->Previous = input->Down;
 			});
 		}
-
-		// What the server sent a player of its world, without the beats that tell the time.
-		uint64_t Sent(size_t player) {
-			const auto &sent = Players[player]->Report().Downstream;
-			return sent.Bytes[static_cast<size_t>(MessageKind::SnapshotChunk)] +
-				   sent.Bytes[static_cast<size_t>(MessageKind::Structure)] +
-				   sent.Bytes[static_cast<size_t>(MessageKind::User)];
-		}
 	};
-
-	// The parts a player's set has, or those of the whole world without a name.
-	size_t PartsIn(Store &store, std::string_view set = {}) {
-		const engine::ecs::ClassId part = engine::ecs::Classes::Find(Name("BasePart"));
-		const Entity workspace = engine::scene::WorkspaceOf(store);
-		const Entity root = set.empty() ? workspace : store.FindFirstChild(workspace, set);
-		size_t parts = 0;
-		if (root != NULL_ENTITY)
-			store.EachDescendant(root, [&](Entity entity) { parts += store.IsA(entity, part) ? 1 : 0; });
-		return parts;
-	}
 }
 
 TEST_CASE("every player of the space demo has a film of their own", "[studio][examples][replication]") {
-	Theatre theatre({{"StandIns", Yes()}});
+	SpaceScreening theatre(true);
 	const size_t first = theatre.Join("first");
 	REQUIRE(theatre.Begins(first));
 	CHECK(theatre.See(first).Shot == 1);
@@ -297,7 +181,7 @@ TEST_CASE("every player of the space demo has a film of their own", "[studio][ex
 }
 
 TEST_CASE("the space demo's sets are built on the player's side", "[slow][studio][examples]") {
-	Theatre theatre({});
+	SpaceScreening theatre(false);
 	const size_t player = theatre.Join("player");
 	REQUIRE(theatre.Begins(player, 6000));
 	theatre.On(player, [](Store &store) {

@@ -25,6 +25,8 @@ export type Scene = { Set: Types.SetModule, Shot: Types.Shot, Origin: CFrame, Sc
 export type Place = { Id: number, Set: string, Scene: Scene? }
 type Player = { Critter: Types.Critter, Bones: { Bone }, Worn: { [string]: boolean } }
 export type Settings = {
+	-- Says in its attributes where the eye is, for `client/DemoCameras/Tuft.client.luau` and the sets.
+	Eye: Instance,
 	Start: number,
 	At: number,
 	Hold: boolean,
@@ -233,10 +235,7 @@ function Director.Play(
 )
 	assert(#film > 0, "Tuft: there is no shot to play")
 
-	-- Where the eye is, for `client/DemoCameras/Tuft.client.luau`: cameras belong to whoever looks.
-	local eye = Instance.new("Configuration")
-	eye.Name = "TuftEye"
-	eye.Parent = workspace
+	local eye = settings.Eye
 	local cuts = 0
 	local title = Title.new(workspace)
 
@@ -303,9 +302,9 @@ function Director.Play(
 			eye:SetAttribute("Far", look.Far or 2000)
 			eye:SetAttribute("Cut", cuts)
 			-- For sets, tests and tools: how many shots a round has, and which one this is.
-			workspace:SetAttribute("TuftShots", #film)
-			workspace:SetAttribute("TuftShot", shot.Id)
-			workspace:SetAttribute("TuftSet", scene.Set.Name)
+			eye:SetAttribute("Shots", #film)
+			eye:SetAttribute("Shot", shot.Id)
+			eye:SetAttribute("Set", scene.Set.Name)
 		end
 		return { Seconds = seconds, Cut = cut, Frame = frame, Fov = fov, Focus = focus }
 	end

@@ -134,8 +134,9 @@ function Murk.new(set: string, name: string, march: string, over: string): Air
 			show(false)
 		end
 	end
-	workspace:GetAttributeChangedSignal("TuftSet"):Connect(function()
-		if workspace:GetAttribute("TuftSet") ~= set then
+	local eye = assert(workspace:FindFirstChild("TuftEye"), "the film has no eye")
+	eye:GetAttributeChangedSignal("Set"):Connect(function()
+		if eye:GetAttribute("Set") ~= set then
 			hide()
 		end
 	end)

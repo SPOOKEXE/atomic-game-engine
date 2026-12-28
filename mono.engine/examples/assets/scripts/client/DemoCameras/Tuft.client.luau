@@ -1,12 +1,16 @@
 --!strict
--- The cameras of Tuft.luau. The film says in the attributes of `workspace.TuftEye` where the eye will be on the
--- next tick. This listens to the tick before the film does, so it puts a camera there on the very tick on which
--- the film moves Tuft. It also keeps the chat window out of the picture.
+-- The client half of Tuft.luau, which is all of the film: each player's own is made and played on that player's
+-- screen. First come its cameras, then the film itself, at the end of this script.
+--
+-- The film says in the attributes of `workspace.TuftEye` where the eye will be on the next tick. The cameras listen
+-- to the tick before the film does, so one is put there on the very tick on which the film moves Tuft. This also
+-- keeps the chat window out of the picture.
 --
 -- There are two cameras, and a cut goes to the other one. A picture made from the frames before it starts
 -- over when another camera is on the screen; one camera that jumps does so only over ten metres or 45
 -- degrees, and many cuts are smaller.
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local cameras: { Camera } = {}
@@ -118,9 +122,12 @@ local function uncover()
 	if screen == nil then
 		return
 	end
-	ticks += 1
 	local eye = workspace:FindFirstChild("TuftEye")
-	if ticks > COVERED and (eye == nil or eye:GetAttribute("Open") ~= false) then
+	local open = eye and eye:GetAttribute("Open")
+	if open ~= nil then
+		ticks += 1
+	end
+	if ticks > COVERED and open == true then
 		cover = nil
 		screen:Destroy()
 	elseif screen.Parent == nil then
@@ -146,3 +153,18 @@ RunService.Heartbeat:Connect(function()
 	uncover()
 	closeChat()
 end)
+
+local libraries = assert(ReplicatedStorage:WaitForChild("TuftLibraries", 60), "the film's libraries did not arrive")
+local modules = libraries:GetAttribute("Modules") :: number
+while #libraries:GetDescendants() < modules do
+	task.wait()
+end
+local show = libraries:FindFirstChild("TuftShow") :: Instance
+local Film = (require :: any)(show:FindFirstChild("Film"))
+local time = script:GetAttribute("Time") :: number?
+Film.Run(libraries, {
+	Shot = script:GetAttribute("Shot") or 1,
+	At = time or 0,
+	Hold = time ~= nil,
+	MakeFirst = script:GetAttribute("MakeFirst") == true,
+})

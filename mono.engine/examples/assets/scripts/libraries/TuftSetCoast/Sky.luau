@@ -89,14 +89,23 @@ function Sky.Build(sun: Vector3, mist: Color3)
 	made:SetMaterialParameter("sun", sun)
 	made:SetMaterialParameter("veil", Vector3.new(linear(mist.R), linear(mist.G), linear(mist.B)))
 	pass = made
+	local eye = assert(workspace:FindFirstChild("TuftEye"), "the film has no eye")
 	local function here()
-		made.Enabled = workspace:GetAttribute("TuftSet") == "Coast"
+		made.Enabled = eye:GetAttribute("Set") == "Coast"
 	end
-	workspace:GetAttributeChangedSignal("TuftSet"):Connect(here)
+	eye:GetAttributeChangedSignal("Set"):Connect(here)
 	here()
+	local function see()
+		local frame = eye:GetAttribute("Frame")
+		if typeof(frame) == "CFrame" then
+			local axis, angle = frame:ToAxisAngle()
+			local half = axis * math.sin(angle / 2)
+			made:SetMaterialParameter("turn", Rect.new(half.X, half.Y, half.Z, math.cos(angle / 2)))
+		end
+	end
+	eye:GetAttributeChangedSignal("Frame"):Connect(see)
+	see()
 end
-
-local watched: Instance? = nil
 
 function Sky.Step(seconds: number)
 	local now = pass
@@ -104,23 +113,6 @@ function Sky.Step(seconds: number)
 		return
 	end
 	now:SetMaterialParameter("clock", seconds)
-	-- The film makes the eye after the sets are built.
-	if watched == nil then
-		local eye = workspace:FindFirstChild("TuftEye")
-		if eye ~= nil then
-			watched = eye
-			local function see()
-				local frame = eye:GetAttribute("Frame")
-				if typeof(frame) == "CFrame" then
-					local axis, angle = frame:ToAxisAngle()
-					local half = axis * math.sin(angle / 2)
-					now:SetMaterialParameter("turn", Rect.new(half.X, half.Y, half.Z, math.cos(angle / 2)))
-				end
-			end
-			eye:GetAttributeChangedSignal("Frame"):Connect(see)
-			see()
-		end
-	end
 end
 
 return Sky

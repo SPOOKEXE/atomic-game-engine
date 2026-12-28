@@ -11,7 +11,7 @@
 -- the side of the sun, and gold over the horizon where a shot has a sunset. The last pass also lays the soft light
 -- round the rings of the flight.
 --
--- The film says once a tick where the eye is, in `workspace.TuftEye`; without it the passes stay off.
+-- The film says once a tick where the eye is, in `workspace.TuftEye`.
 
 local Lighting = game:GetService("Lighting")
 
@@ -301,49 +301,35 @@ function Air.Build(origin: CFrame, rings: { CFrame }, radius: number)
 	walk.Output = "TuftValleyMist"
 	walk.Scale = 0.5
 	kit = { Sky = sky, Walk = walk, Lay = lay }
+	local eye = assert(workspace:FindFirstChild("TuftEye"), "the film has no eye")
 	local function here()
-		local on = workspace:GetAttribute("TuftSet") == "Valley"
+		local on = eye:GetAttribute("Set") == "Valley"
 		sky.Enabled = on
 		walk.Enabled = on
 		lay.Enabled = on
 	end
-	workspace:GetAttributeChangedSignal("TuftSet"):Connect(here)
+	eye:GetAttributeChangedSignal("Set"):Connect(here)
 	here()
-	-- The eye is made by the film after the sets are built.
-	local function follow(eye: Instance)
-		local function see()
-			local frame = eye:GetAttribute("Frame")
-			-- On a cut the eye may be told before the set is, with the passes still off, so it is not they that say
-			-- whether the sky is seen.
-			if typeof(frame) ~= "CFrame" or workspace:GetAttribute("TuftSet") ~= "Valley" then
-				return
-			end
-			local own = home:ToObjectSpace(frame)
-			local axis, angle = own:ToAxisAngle()
-			local half = axis * math.sin(angle / 2)
-			local turn = Rect.new(half.X, half.Y, half.Z, math.cos(angle / 2))
-			sky:SetMaterialParameter("turn", turn)
-			walk:SetMaterialParameter("turn", turn)
-			walk:SetMaterialParameter("eye", own.Position)
-			lay:SetMaterialParameter("turn", turn)
-			place = own.Position
-			light(lay)
+	local function see()
+		local frame = eye:GetAttribute("Frame")
+		-- On a cut the eye may be told before the set is, with the passes still off, so it is not they that say
+		-- whether the sky is seen.
+		if typeof(frame) ~= "CFrame" or eye:GetAttribute("Set") ~= "Valley" then
+			return
 		end
-		eye:GetAttributeChangedSignal("Frame"):Connect(see)
-		see()
+		local own = home:ToObjectSpace(frame)
+		local axis, angle = own:ToAxisAngle()
+		local half = axis * math.sin(angle / 2)
+		local turn = Rect.new(half.X, half.Y, half.Z, math.cos(angle / 2))
+		sky:SetMaterialParameter("turn", turn)
+		walk:SetMaterialParameter("turn", turn)
+		walk:SetMaterialParameter("eye", own.Position)
+		lay:SetMaterialParameter("turn", turn)
+		place = own.Position
+		light(lay)
 	end
-	local eye = workspace:FindFirstChild("TuftEye")
-	if eye ~= nil then
-		follow(eye)
-	else
-		local waiting: RBXScriptConnection
-		waiting = workspace.ChildAdded:Connect(function(child: Instance)
-			if child.Name == "TuftEye" then
-				waiting:Disconnect()
-				follow(child)
-			end
-		end)
-	end
+	eye:GetAttributeChangedSignal("Frame"):Connect(see)
+	see()
 end
 
 -- How a shot's mist looks: where the sun is, how much mist there is, metres in which it thins out going up,
