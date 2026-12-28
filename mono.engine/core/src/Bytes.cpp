@@ -1,6 +1,7 @@
 #include <engine/core/Bytes.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
@@ -16,9 +17,12 @@ namespace engine::core {
 		// not - and "the format is whatever this compiler emitted" is the thing
 		// this file exists to prevent. The optimiser recognises the loop.
 		template <class T> void AppendLittleEndian(std::vector<std::byte> &buffer, T value, size_t width) {
-			for (size_t index = 0; index < width; index++) {
-				buffer.push_back(static_cast<std::byte>((value >> (index * 8)) & 0xFFu));
-			}
+			// Laid out first and appended once: a byte at a time asks the buffer
+			// for room at every one of them.
+			std::array<std::byte, sizeof(T)> bytes;
+			for (size_t index = 0; index < width; index++)
+				bytes[index] = static_cast<std::byte>((value >> (index * 8)) & 0xFFu);
+			buffer.insert(buffer.end(), bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(width));
 		}
 
 		// Reads `width` little-endian bytes into a T.

@@ -4,6 +4,7 @@
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <iterator>
@@ -327,14 +328,34 @@ namespace engine::scene {
 	namespace {
 		template <class T>
 		void WriteRuns(core::ByteWriter &writer, const std::array<T, TERRAIN_BRICK_CORNERS> &corners) {
+			static_assert(sizeof(T) == 1 && std::endian::native == std::endian::little);
+			std::array<uint8_t, TERRAIN_BRICK_CORNERS * 2> runs;
+			size_t made = 0;
 			for (size_t at = 0; at < corners.size();) {
+				const auto value = uint8_t(corners[at]);
+				const size_t most = std::min<size_t>(256, corners.size() - at);
+				// Eight corners at a time, as most of a brick is long runs.
 				size_t length = 1;
-				while (length < 256 && at + length < corners.size() && corners[at + length] == corners[at])
-					++length;
-				writer.WriteUInt8(uint8_t(length - 1));
-				writer.WriteUInt8(uint8_t(corners[at]));
+				while (length < most) {
+					if (most - length < sizeof(uint64_t)) {
+						if (corners[at + length] != corners[at]) break;
+						++length;
+						continue;
+					}
+					uint64_t next = 0;
+					std::memcpy(&next, corners.data() + at + length, sizeof(next));
+					next ^= 0x0101010101010101ull * value;
+					if (next != 0) {
+						length += size_t(std::countr_zero(next)) / 8;
+						break;
+					}
+					length += sizeof(next);
+				}
+				runs[made++] = uint8_t(length - 1);
+				runs[made++] = value;
 				at += length;
 			}
+			writer.WriteRaw(runs.data(), made);
 		}
 
 		template <class T>

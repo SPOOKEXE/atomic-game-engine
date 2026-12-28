@@ -937,3 +937,43 @@ TEST_CASE(
 	CHECK(edits(0) == 0);
 	CHECK(footing(X, Z).Height == ground);
 }
+
+TEST_CASE("a brick is written as the longest runs of equal corners", "[scene]") {
+	// The reader takes any split into runs, so only this holds the bytes still.
+	const auto plain = [](core::ByteWriter &writer, const auto &corners) {
+		for (size_t at = 0; at < corners.size();) {
+			size_t length = 1;
+			while (length < 256 && at + length < corners.size() && corners[at + length] == corners[at])
+				++length;
+			writer.WriteUInt8(uint8_t(length - 1));
+			writer.WriteUInt8(uint8_t(corners[at]));
+			at += length;
+		}
+	};
+	uint32_t state = 7;
+	const auto next = [&state](uint32_t limit) {
+		state = state * 1664525u + 1013904223u;
+		return (state >> 8) % limit;
+	};
+	for (const uint32_t longest : {1u, 3u, 9u, 40u, 255u, 256u, 257u, 700u, 5000u}) {
+		TerrainBrick brick;
+		for (size_t at = 0; at < brick.Distance.size();) {
+			const size_t end = std::min(brick.Distance.size(), at + 1 + next(longest));
+			const auto value = int8_t(int32_t(next(256)) - 128);
+			for (; at < end; ++at) {
+				brick.Distance[at] = value;
+				brick.Material[at] = uint8_t(value) % MAXIMUM_TERRAIN_LAYERS;
+			}
+		}
+		core::ByteWriter wanted;
+		plain(wanted, brick.Distance);
+		plain(wanted, brick.Material);
+		core::ByteWriter written;
+		WriteTerrainBrick(written, brick);
+		REQUIRE(std::ranges::equal(written.Bytes(), wanted.Bytes()));
+		core::ByteReader reader(written.Bytes());
+		TerrainBrick back;
+		REQUIRE(ReadTerrainBrick(reader, back));
+		CHECK(back == brick);
+	}
+}
