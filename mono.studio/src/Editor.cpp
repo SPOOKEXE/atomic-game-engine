@@ -4614,9 +4614,7 @@ namespace studio {
 		// pixels and each world's runtime facts in the same session state.
 		engine::game::MergeCollisionShapes(store, ContentShapes);
 		for (const auto &[name, mesh] : ContentMeshFacts) {
-			engine::scene::RecordMesh(store, engine::core::Name::FromId(name), mesh.Triangles, mesh.Sheets);
-			if (mesh.Source != nullptr)
-				engine::scene::RecordMeshSource(store, engine::core::Name::FromId(name), mesh.Source);
+			engine::script::RecordMeshFacts(store, engine::core::Name::FromId(name), mesh);
 		}
 		for (const auto &[name, animation] : ContentAnimationFacts) {
 			(void)engine::render::RecordAnimation(store, engine::core::Name::FromId(name), animation);

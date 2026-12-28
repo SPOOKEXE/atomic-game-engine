@@ -551,18 +551,13 @@ namespace studio {
 		case engine::assets::AssetKind::Mesh: {
 			const engine::assets::MeshData &mesh = asset.Mesh;
 			if (Renderer.AddMesh(interned, mesh)) VisualResourceRevision++;
-			std::vector<engine::core::Name> sheets;
-			sheets.reserve(mesh.Submeshes.size());
-			for (const engine::assets::Submesh &submesh : mesh.Submeshes)
-				sheets.emplace_back(submesh.Texture);
-			ContentMeshFacts[interned.Id()] = {
-				.Triangles = static_cast<uint32_t>(mesh.Indices.size() / 3),
-				.Sheets = std::move(sheets),
-				.Source = {}
-			};
+			const auto &facts = ContentMeshFacts[interned.Id()] = engine::script::MeshFactsOf(mesh);
 			engine::game::MergeCollisionShapes(ContentShapes, asset.Shapes);
 			if (Universe != nullptr)
-				EachOpenWorld([this](engine::ecs::Store &store) { ApplyKnownContentFacts(store); });
+				EachOpenWorld([&](engine::ecs::Store &store) {
+					engine::script::RecordMeshFacts(store, interned, facts);
+					engine::game::MergeCollisionShapes(store, asset.Shapes);
+				});
 			return;
 		}
 		case engine::assets::AssetKind::Shader:

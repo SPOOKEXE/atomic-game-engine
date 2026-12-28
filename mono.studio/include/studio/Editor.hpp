@@ -66,6 +66,7 @@
 #include <engine/script/Debugger.hpp>
 #include <engine/script/Host.hpp>
 #include <engine/script/Language.hpp>
+#include <engine/script/MeshSource.hpp>
 #include <engine/script/SourceDiagnostic.hpp>
 #include <engine/ui/Interface.hpp>
 #include <engine/ui/Theme.hpp>
@@ -3533,20 +3534,7 @@ namespace studio {
 		// than re-derived, because re-deriving means re-decoding an `.amesh`.
 		//
 		// @since v0.13
-		struct RegisteredMesh {
-			// How many triangles the mesh decoded to, for the assets panel's
-			// row and for `TrianglesOf`.
-			uint32_t Triangles = 0;
-
-			// The textures its submeshes named, so the editor can ask for them
-			// without decoding the mesh a second time.
-			std::vector<engine::core::Name> Sheets;
-
-			// The readable geometry `ContentService:ReadMesh` answers with,
-			// shared by every world.
-			std::shared_ptr<const engine::scene::MeshSource> Source;
-		};
-		std::unordered_map<uint32_t, RegisteredMesh> ContentMeshFacts;
+		std::unordered_map<uint32_t, engine::script::MeshFacts> ContentMeshFacts;
 		// Each world's project folder by world name, so a restored or reloaded
 		// world gets back the `SourceRoot` its snapshot does not carry.
 		std::unordered_map<std::string, std::string> SourceRoots;

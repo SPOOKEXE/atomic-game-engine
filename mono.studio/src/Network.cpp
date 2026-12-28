@@ -62,7 +62,6 @@
 #include <engine/scene/content/TextureCatalogue.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/materials/Materials.hpp>
-#include <engine/script/MeshSource.hpp>
 #include <engine/ui/Theme.hpp>
 
 #include <algorithm>
@@ -572,24 +571,6 @@ namespace studio {
 					GraphScannedAtRevision.clear();
 					ContentResident.Remember(name, asset->Kind, asset->Root);
 
-					// **The sheets its submeshes name, recorded where they are
-					// readable.** They live inside the mesh file, so this is the
-					// one point anything can learn them - and without them a
-					// script that wants to swap a model's texture has no way to
-					// find out what it is wearing or what to put back. Duplicates
-					// and order are kept: which run wears which is a fact, and
-					// collapsing it here would lose it for good.
-					std::vector<engine::core::Name> sheets;
-					sheets.reserve(mesh.Submeshes.size());
-					for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
-						sheets.emplace_back(submesh.Texture);
-					}
-
-					// **Triangle counts are world data**, so
-					// `MeshPart.TrianglesCount` answers in an edited world too -
-					// which is how somebody checks a mesh actually arrived.
-					const auto triangles = static_cast<uint32_t>(mesh.Indices.size() / 3);
-
 					// **The hull and the soup, baked once here rather than once
 					// per world.** Quickhull over a model is not free and the
 					// answer is a function of the mesh alone, so four viewports
@@ -603,20 +584,14 @@ namespace studio {
 					// above make, and `PrepareWorld` is where it is spent.
 					engine::game::MergeCollisionShapes(ContentShapes, arrived);
 
-					const std::shared_ptr<const engine::scene::MeshSource> readable =
-						engine::script::BuildMeshSource(mesh);
-					EachOpenWorld(
-						[&name, triangles, &sheets, &arrived, &readable](engine::ecs::Store &store) {
-							engine::scene::RecordMesh(store, name, triangles, sheets);
-							engine::scene::RecordMeshSource(store, name, readable);
-							engine::game::MergeCollisionShapes(store, arrived);
-						}
-					);
-
 					// **Kept, because a world can arrive after a mesh does.**
 					// `PrepareWorldIn` gives a newly created or restored world these
 					// facts before its scripts or property panel read them.
-					ContentMeshFacts[name.Id()] = RegisteredMesh{triangles, sheets, readable};
+					const auto &facts = ContentMeshFacts[name.Id()] = engine::script::MeshFactsOf(mesh);
+					EachOpenWorld([&name, &facts, &arrived](engine::ecs::Store &store) {
+						engine::script::RecordMeshFacts(store, name, facts);
+						engine::game::MergeCollisionShapes(store, arrived);
+					});
 				} else {
 					RecordContentAssetFailure(name);
 				}

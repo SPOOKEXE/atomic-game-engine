@@ -394,6 +394,33 @@ namespace engine::script {
 		return source;
 	}
 
+	MeshFacts MeshFactsOf(const assets::MeshData &mesh) {
+		MeshFacts facts;
+		facts.Triangles = static_cast<uint32_t>(mesh.Indices.size() / 3);
+		facts.Sheets.reserve(mesh.Submeshes.size());
+		for (const assets::Submesh &submesh : mesh.Submeshes)
+			facts.Sheets.emplace_back(submesh.Texture);
+		facts.Skinning.JointCount = mesh.JointCount;
+		if (mesh.JointCount != 0) {
+			facts.Skinning.VertexCount = static_cast<uint32_t>(mesh.Vertices.size());
+			const size_t kept = std::min(mesh.Vertices.size(), scene::MAXIMUM_RETAINED_SKINNING_VERTICES);
+			facts.Skinning.Vertices.reserve(kept);
+			for (const assets::MeshVertex &vertex : std::span(mesh.Vertices).first(kept)) {
+				scene::MeshSkinningVertex &skinned = facts.Skinning.Vertices.emplace_back();
+				std::copy_n(vertex.Joints, skinned.Joints.size(), skinned.Joints.begin());
+				std::copy_n(vertex.Weights, skinned.Weights.size(), skinned.Weights.begin());
+			}
+		}
+		facts.Size = mesh.Maximum - mesh.Minimum;
+		facts.Source = BuildMeshSource(mesh);
+		return facts;
+	}
+
+	void RecordMeshFacts(ecs::Store &store, const core::Name &name, const MeshFacts &facts) {
+		scene::RecordMesh(store, name, facts.Triangles, facts.Sheets, facts.Skinning, facts.Size);
+		scene::RecordMeshSource(store, name, facts.Source);
+	}
+
 	const ServiceSurface &ContentServiceSurface() {
 		static const ServiceSurface SURFACE = [] {
 			ServiceSurface surface;

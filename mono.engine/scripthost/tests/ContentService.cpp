@@ -304,7 +304,7 @@ TEST_CASE("a script can read what a mesh is wearing", "[scripting][content]") {
 namespace {
 	// A three-vertex mesh skinned to a two-joint chain, through the mesh
 	// format the way the content pump receives one.
-	std::shared_ptr<const engine::scene::MeshSource> RiggedSource() {
+	engine::script::MeshFacts RiggedFacts() {
 		engine::assets::MeshData mesh;
 		mesh.JointCount = 2;
 		mesh.Vertices.resize(3);
@@ -330,7 +330,11 @@ namespace {
 		engine::core::ByteReader reader(writer.Bytes());
 		engine::assets::MeshData read;
 		REQUIRE(engine::assets::Mesh::Read(reader, read));
-		return engine::script::BuildMeshSource(read);
+		return engine::script::MeshFactsOf(read);
+	}
+
+	std::shared_ptr<const engine::scene::MeshSource> RiggedSource() {
+		return RiggedFacts().Source;
 	}
 
 	void Beat(Store &store, Runtime &runtime) {
@@ -339,6 +343,30 @@ namespace {
 		runtime.Heartbeat(store.Time().Delta);
 		store.FlushSignals();
 	}
+}
+
+TEST_CASE("a world is told all that a mesh's file says", "[scripting][content]") {
+	Store store = Fresh("content_mesh_facts");
+	const engine::script::MeshFacts facts = RiggedFacts();
+	CHECK(facts.Skinning.JointCount == 2);
+	CHECK(facts.Skinning.VertexCount == 3);
+	engine::script::RecordMeshFacts(store, Name("body.amesh"), facts);
+	const engine::scene::MeshCatalogue *catalogue = store.Resource<engine::scene::MeshCatalogue>();
+	REQUIRE(catalogue != nullptr);
+	const engine::scene::MeshSkinning &kept = catalogue->Skinning.at(Name("body.amesh").Id());
+	REQUIRE(kept.Vertices.size() == 3);
+	CHECK(kept.Vertices[2].Joints[0] == 1);
+	CHECK(kept.Vertices[2].Weights[0] == 65535);
+
+	const auto runtime = MakeRuntime(store, Language::Luau);
+	REQUIRE(runtime != nullptr);
+	MustRun(*runtime, R"(
+		local size = ContentService:GetMeshSize("body.amesh")
+		assert(size.X == 1 and size.Y == 2 and size.Z == 0, "the size of the shape, got " .. tostring(size))
+		assert(ContentService:GetTriangleCount("body.amesh") == 1)
+		assert(#ContentService:GetMeshTextures("body.amesh") == 1)
+		assert(ContentService:ReadMesh("body.amesh").VertexCount == 3)
+	)");
 }
 
 TEST_CASE("ReadMesh returns buffers and a skeleton a script can rebuild a rig from", "[scripting][content]") {

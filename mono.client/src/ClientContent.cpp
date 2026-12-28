@@ -505,38 +505,6 @@ namespace client {
 						VisualResourcesChanged = true;
 					}
 
-					// **The sheets its submeshes name, recorded where they are
-					// readable.** They live inside the mesh file, so this is the
-					// one point anything can learn them - and without them a
-					// script that wants to swap a model's texture has no way to
-					// find out what it is wearing or what to put back.
-					std::vector<engine::core::Name> sheets;
-					sheets.reserve(mesh.Submeshes.size());
-					for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
-						sheets.emplace_back(submesh.Texture);
-					}
-
-					// Mesh metadata is world data, not renderer state.
-					const auto triangles = static_cast<uint32_t>(mesh.Indices.size() / 3);
-					engine::scene::MeshSkinning skinning;
-					skinning.JointCount = mesh.JointCount;
-					if (mesh.JointCount != 0) {
-						skinning.VertexCount = static_cast<uint32_t>(mesh.Vertices.size());
-						const size_t retainedSkinVertices =
-							std::min(mesh.Vertices.size(), engine::scene::MAXIMUM_RETAINED_SKINNING_VERTICES);
-						skinning.Vertices.reserve(retainedSkinVertices);
-						for (size_t index = 0; index < retainedSkinVertices; ++index) {
-							const engine::assets::MeshVertex &vertex = mesh.Vertices[index];
-							skinning.Vertices.push_back({
-								.Joints =
-									{vertex.Joints[0], vertex.Joints[1], vertex.Joints[2], vertex.Joints[3]},
-								.Weights = {
-									vertex.Weights[0], vertex.Weights[1], vertex.Weights[2], vertex.Weights[3]
-								},
-							});
-						}
-					}
-
 					// **The collision geometry, baked once rather than per
 					// world**, on the pool, and given to every world when it is
 					// ready. See `game::ArrivingCollision` for what a collider is
@@ -552,20 +520,11 @@ namespace client {
 					// Nothing collides with a level of detail.
 					if (engine::assets::IsAuthored(asset->Name)) content.Collision.Bake(name, mesh);
 
-					const engine::core::Vector3 size = mesh.Maximum - mesh.Minimum;
-
-					// One readable copy shared by every world, for `ReadMesh`.
-					const std::shared_ptr<const engine::scene::MeshSource> readable =
-						engine::script::BuildMeshSource(mesh);
-
-					const auto record =
-						[&name, triangles, &sheets, &skinning, size, &readable](engine::ecs::Store &store) {
-							engine::scene::RecordMesh(store, name, triangles, sheets, skinning, size);
-							engine::scene::RecordMeshSource(store, name, readable);
-						};
-
+					const engine::script::MeshFacts facts = engine::script::MeshFactsOf(mesh);
 					for (const engine::world::WorldId id : worlds) {
-						Universe_->Enter(id, record);
+						Universe_->Enter(id, [&name, &facts](engine::ecs::Store &store) {
+							engine::script::RecordMeshFacts(store, name, facts);
+						});
 					}
 				}
 			} else if (asset->Kind == engine::assets::AssetKind::Texture) {
