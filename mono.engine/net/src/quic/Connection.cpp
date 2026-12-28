@@ -13,6 +13,8 @@
 #include <limits>
 #include <map>
 #include <ngtcp2/ngtcp2.h>
+#include <span>
+#include <string>
 
 namespace engine::net::quic {
 
@@ -31,6 +33,9 @@ namespace engine::net::quic {
 		// is bytes; a caller above sends messages, and this is where the two
 		// meet.
 		constexpr size_t LENGTH_BYTES = 4;
+
+		// The longest name of an application protocol said or heard in a refusal.
+		constexpr size_t MAXIMUM_PROTOCOL_NAME = 64;
 
 		// Something non-null to hang off `ngtcp2_crypto_aead::native_handle` and
 		// its friends. ngtcp2's core only reads `max_overhead` from an aead, but
@@ -181,6 +186,13 @@ namespace engine::net::quic {
 		// keeping it apart from `Reason` is what lets a caller tell a refusal
 		// from a timeout without parsing a string.
 		bool Turned = false;
+
+		// Whether it was for the application protocol, and the name the far end gave for
+		// its own. See `Connection::OtherProtocol`.
+		//@{
+		bool OtherProtocol = false;
+		std::string PeerProtocol;
+		//@}
 		ngtcp2_tstamp Last = STAMP_BASE;
 		// Whether packets went out at `Last` that ngtcp2 does not pace yet.
 		bool BurstOpen = false;
@@ -1260,6 +1272,14 @@ namespace engine::net::quic {
 				said->type == NGTCP2_CCERR_TYPE_TRANSPORT &&
 				said->error_code == (NGTCP2_CRYPTO_ERROR | Tls::ALERT_NO_APPLICATION_PROTOCOL)) {
 				inside.Turned = true;
+				inside.OtherProtocol = true;
+				// A stranger's bytes, bound for a log and a screen.
+				const std::span<const uint8_t> reason(said->reason, said->reasonlen);
+				const bool plain = std::ranges::all_of(reason, [](uint8_t letter) {
+					return letter > 0x20 && letter < 0x7f;
+				});
+				if (plain && reason.size() <= MAXIMUM_PROTOCOL_NAME)
+					inside.PeerProtocol.assign(reason.begin(), reason.end());
 				inside.Fail("the peer speaks another version of the protocol");
 				break;
 			}
@@ -1271,7 +1291,15 @@ namespace engine::net::quic {
 			// `OnRecvCrypto` has failed this connection. The peer hears of it here,
 			// because nothing may be sent from inside a callback.
 			ngtcp2_ccerr error{};
-			ngtcp2_ccerr_set_tls_alert(&error, inside.Handshake.Alert(), nullptr, 0);
+			// The one refusal a person can act on carries what this end speaks.
+			const std::string &speaks = inside.Config.Tls.Protocol;
+			const bool other = inside.Handshake.Alert() == Tls::ALERT_NO_APPLICATION_PROTOCOL;
+			ngtcp2_ccerr_set_tls_alert(
+				&error,
+				inside.Handshake.Alert(),
+				other ? reinterpret_cast<const uint8_t *>(speaks.data()) : nullptr,
+				other ? std::min(speaks.size(), MAXIMUM_PROTOCOL_NAME) : 0
+			);
 			inside.SendClose(error, *Wire, Address);
 			break;
 		}
@@ -1635,6 +1663,14 @@ namespace engine::net::quic {
 
 	bool Connection::Refused() const {
 		return Inside->Turned;
+	}
+
+	bool Connection::OtherProtocol() const {
+		return Inside->OtherProtocol;
+	}
+
+	std::string_view Connection::PeerProtocol() const {
+		return Inside->PeerProtocol;
 	}
 
 	std::span<const std::array<std::byte, CONNECTION_ID_BYTES>> Connection::LocalIds() const {

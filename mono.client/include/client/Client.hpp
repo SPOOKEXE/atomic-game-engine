@@ -92,6 +92,7 @@
 #include <client/Options.hpp>
 #include <client/ProceduralContent.hpp>
 #include <client/Scene.hpp>
+#include <client/Screenshot.hpp>
 #include <client/ScriptInput.hpp>
 #include <client/SettingsMenu.hpp>
 #include <client/Sounds.hpp>
@@ -307,8 +308,8 @@ namespace client {
 
 		void WriteSnapshot();
 
-		// Shows `text` in the corner for a moment.
-		void ShowToast(std::string text);
+		// Shows `text` in the corner for this long.
+		void ShowToast(std::string text, double seconds = SCREENSHOT_TOAST_SECONDS);
 
 		// Adds this drawn frame's system times and counters to the F5 windows.
 		void KeepFrameRows(std::span<const engine::core::Counter> counters);

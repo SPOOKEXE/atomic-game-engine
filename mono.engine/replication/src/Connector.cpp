@@ -98,6 +98,19 @@ namespace engine::replication {
 	}
 
 	bool Connector::Fallback(double nowSeconds, const char *why) {
+		// The other wire checks the same number, and only drops what is wrong.
+		if (Attempting == net::WireKind::Quic && Quic != nullptr && Quic->OtherVersion()) {
+			const std::string_view theirs = Quic->PeerVersion();
+			// One line of the picture at the size a small window draws it.
+			Advice_ = "The server has " +
+					  (theirs.empty() ? std::string("another network version")
+									  : "network version " + std::string(theirs)) +
+					  ", this program has " + std::to_string(PROTOCOL_VERSION) + ". Use the same release.";
+			ENGINE_ERROR("replication: could not connect to {}. {}", Server.Text(), Advice_);
+			Refuse();
+			return false;
+		}
+
 		if (Attempting == net::WireKind::Datagram && Turned && QuicSilent) QuicServed = true;
 		// A QUIC refusal after that is an answer, and asking again would get it again.
 		const bool turned = Attempting == net::WireKind::Quic && Quic != nullptr && Quic->Refused();

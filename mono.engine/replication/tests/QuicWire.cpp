@@ -235,6 +235,31 @@ TEST_CASE("a client refuses a server it did not pin", "[replication][quic]") {
 	CHECK_FALSE(stranger.Admitted());
 }
 
+// A person with last month's client is told so in one round trip, and by which numbers.
+TEST_CASE("a client of another version is told which one the server runs", "[replication][quic]") {
+	Pair pair;
+	for (const std::string &speaks : {std::string("atomic/1.0"), std::string("something else")}) {
+		ConnectorSettings connecting;
+		connecting.Quic.Connection.Tls.Protocol = speaks;
+		Connector stranger(*pair.ClientWire, pair.ServerWire->Local(), pair.Now, connecting);
+		int ticks = 0;
+		for (; ticks < 60 && !stranger.Rejected(); ++ticks) {
+			pair.Now += 1.0 / 60.0;
+			stranger.Poll(pair.Replica, pair.Now);
+			pair.Server->Poll(pair.Now);
+			pair.Server->Advance(pair.Now);
+			stranger.Advance(pair.Now);
+		}
+		CHECK_FALSE(stranger.Admitted());
+		// No wait for the other wire, which only drops what is of another version.
+		CHECK(ticks < 10);
+		const std::string version = std::to_string(engine::replication::PROTOCOL_VERSION);
+		CHECK(stranger.Advice().find("server has network version " + version) != std::string::npos);
+	}
+	// Any other failure gives no such advice.
+	CHECK(pair.Client->Advice().empty());
+}
+
 // --- the world --------------------------------------------------------------
 
 TEST_CASE("a world replicates over QUIC", "[replication][quic]") {

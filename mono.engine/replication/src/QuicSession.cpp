@@ -342,6 +342,16 @@ namespace engine::replication {
 		return Connection_->Refused();
 	}
 
+	bool QuicSession::OtherVersion() const {
+		return Connection_->OtherProtocol();
+	}
+
+	std::string_view QuicSession::PeerVersion() const {
+		const std::string_view name = Connection_->PeerProtocol();
+		const size_t dot = name.rfind('.');
+		return dot == std::string_view::npos ? std::string_view{} : name.substr(dot + 1);
+	}
+
 	net::quic::Connection::Statistics QuicSession::Stats() const {
 		return Connection_->Stats();
 	}

@@ -2908,6 +2908,9 @@ namespace client {
 					Settings.ConnectAddress,
 					refused ? "was refused" : "was lost"
 				);
+				// Long enough to be read by somebody who looks up when no world comes.
+				constexpr double ADVICE_SECONDS = 20.0;
+				if (refused && !Connection->Advice().empty()) ShowToast(Connection->Advice(), ADVICE_SECONDS);
 				// A running teleport has its own way back.
 				Teleport.Fail("the connection was lost");
 				if (Teleport.Active()) return;
@@ -3694,9 +3697,9 @@ namespace client {
 		);
 	}
 
-	void Client::ShowToast(std::string text) {
+	void Client::ShowToast(std::string text, double seconds) {
 		ToastText = std::move(text);
-		ToastUntil = Clock.Now() + SCREENSHOT_TOAST_SECONDS;
+		ToastUntil = Clock.Now() + seconds;
 	}
 
 	void Client::KeepFrameRows(std::span<const engine::core::Counter> counters) {

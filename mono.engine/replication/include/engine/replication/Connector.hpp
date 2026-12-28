@@ -23,6 +23,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace engine::replication {
@@ -244,6 +245,14 @@ namespace engine::replication {
 		// @return `true` when the exchange is over and failed.
 		bool Rejected() const {
 			return Phase == Stage::Refused;
+		}
+
+		// What to tell the person who tried to join when `Rejected` is for something
+		// they can put right. Empty for any other reason, which is in the log.
+		//
+		// @since v0.28
+		const std::string &Advice() const {
+			return Advice_;
 		}
 
 		// Whether the full snapshot has arrived and been applied.
@@ -511,6 +520,8 @@ namespace engine::replication {
 		// server then said that QUIC is what it serves.
 		bool QuicSilent = false;
 		bool QuicServed = false;
+
+		std::string Advice_;
 
 		double SpokeAt = 0.0;
 		bool Spoken = false;

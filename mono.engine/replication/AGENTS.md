@@ -119,8 +119,9 @@ world decided it (layout results, keyboard focus, cameras).
 - A quiet world sends nothing, and that is not a client falling behind. `ResnapshotAfterTicks` counts only ticks whose
   values went out.
 - The QUIC handshake names `PROTOCOL_VERSION`, so a client of another version is refused and told so in one round trip.
-  Past the handshake each end would drop all the other one says and neither would hear why. The datagram wire only drops
-  its hello, and the client gives up after its attempts.
+  Past the handshake each end would drop all the other one says and neither would hear why. The refusal carries what the
+  server speaks, and `Connector::Advice` is the line for the player. The datagram wire only drops its hello, so a
+  connector refused for its version does not try it.
 - An input goes out as an `Input`, which is reliable, and again in the `InputsAgain` of the next ticks, which does not
   wait for a lost one. `Input::Sequence` makes it count once and in order. A tick cannot: two inputs may have the same
   one. `InputRepeats` is the sending half, so a new sender of inputs uses it.

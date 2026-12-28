@@ -385,6 +385,18 @@ namespace engine::net::quic {
 		// @since v0.19
 		bool Refused() const;
 
+		// Whether `Refused` is for `TlsSettings::Protocol`: the far end speaks QUIC
+		// and another version of what goes in it.
+		//
+		// @since v0.28
+		bool OtherProtocol() const;
+
+		// What the far end speaks instead, as it named it: printable ASCII with no
+		// space, at most 64 bytes. Empty when it did not say.
+		//
+		// @since v0.28
+		std::string_view PeerProtocol() const;
+
 		// The peer this talks to.
 		//
 		// @return Its address.

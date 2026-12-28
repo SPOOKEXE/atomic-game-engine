@@ -40,6 +40,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace engine::replication {
@@ -185,6 +186,16 @@ namespace engine::replication {
 		// @return `true` once a Version Negotiation packet has arrived.
 		// @since v0.19
 		bool Refused() const;
+
+		// Whether the far end speaks another `PROTOCOL_VERSION`.
+		//
+		// @since v0.28
+		bool OtherVersion() const;
+
+		// Which one, as text, or empty when it did not say.
+		//
+		// @since v0.28
+		std::string_view PeerVersion() const;
 
 	  private:
 		QuicSession(std::unique_ptr<net::quic::Connection> connection, const QuicSessionSettings &settings);
