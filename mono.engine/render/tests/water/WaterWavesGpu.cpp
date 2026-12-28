@@ -71,6 +71,10 @@ layout(set = 2, binding = 0) uniform Inputs { Row Waves[16]; vec4 Setup; vec4 Bo
 float NoiseGap(uint index) {
 	vec3 corner = vec3(float(index % 64u), float(index / 64u) + 130.0, -20.0);
 	float here = LookNoise(corner), gap = 0.0;
+	// And it is that corner's hash. The two add up in another order, which the hash makes much of,
+	// and next to 1 is 0.
+	float off = abs(here - LookHash(corner));
+	if (min(off, 1.0 - off) > 0.02) gap = 1.0;
 	for (int side = 1; side < 8; side++) {
 		vec3 before = vec3(ivec3(side, side >> 1, side >> 2) & 1) / 1024.0;
 		gap = max(gap, abs(LookNoise(corner - before) - here));

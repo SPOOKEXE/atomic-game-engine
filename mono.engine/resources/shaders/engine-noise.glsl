@@ -18,15 +18,26 @@ float LookNoise(vec3 p) {
 	vec3 cell = floor(p);
 	vec3 f = p - cell;
 	f = f * f * (3.0 - 2.0 * f);
-	vec4 near = vec4(LookHash(cell), LookHash(cell + vec3(1, 0, 0)), LookHash(cell + vec3(0, 1, 0)), LookHash(cell + vec3(1, 1, 0)));
-	vec4 far = vec4(LookHash(cell + vec3(0, 0, 1)), LookHash(cell + vec3(1, 0, 1)), LookHash(cell + vec3(0, 1, 1)), LookHash(cell + vec3(1, 1, 1)));
+	// `LookHash` of the eight corners, x fastest, then y. They share most of it, so each step is
+	// done once per plane or line of them: a driver pastes this function in at every call, and
+	// takes seconds over a shader with a hundred.
+	precise vec2 x = fract(vec2(cell.x, cell.x + 1.0) * 0.1031);
+	precise vec2 y = fract(vec2(cell.y, cell.y + 1.0) * 0.1031);
+	precise vec2 z = fract(vec2(cell.z, cell.z + 1.0) * 0.1031);
+	precise vec4 xz = x.xyxy * (z.xxyy + 31.32) + z.xxyy * (x.xyxy + 31.32);
+	precise vec4 yy = (y * (y + 31.32)).xxyy;
+	precise vec4 xy = x.xyxy + y.xxyy;
+	precise vec4 nearSum = xz.xyxy + yy;
+	precise vec4 farSum = xz.zwzw + yy;
+	precise vec4 near = fract((xy + 2.0 * nearSum) * (z.x + nearSum));
+	precise vec4 far = fract((xy + 2.0 * farSum) * (z.y + farSum));
 	// Not `mix`, and `precise`: a driver may join the last step of the hashes with what
 	// follows them, and not for all corners alike. A corner then has another value in each
 	// of the two cells that share it, now and then 0 in one and 1 in the other, and the
 	// noise ends there in a line.
-	precise vec4 z = near + (far - near) * f.z;
-	precise vec2 y = z.xy + (z.zw - z.xy) * f.y;
-	precise float value = y.x + (y.y - y.x) * f.x;
+	precise vec4 level = near + (far - near) * f.z;
+	precise vec2 line = level.xy + (level.zw - level.xy) * f.y;
+	precise float value = line.x + (line.y - line.x) * f.x;
 	return value;
 }
 
