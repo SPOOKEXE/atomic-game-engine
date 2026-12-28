@@ -154,7 +154,6 @@ EXPORT-GAME:
 - [x] runtime can have both server and client installed so any LAN/online games can be setup instantly without cdn (it'll load game files in folder and engine files available) (demonstrated live: a server on 127.0.0.1:51999 admitted a headless client over QUIC and replicated 2 entities, 0 ticks behind)
 - [x] cdn can be installed separately so cdn servers have minimal install size
 - [x] I can then publish on github server/client/cdn executables and packages separately, so only what you need can be installed (client -> connect to games, server -> host games, cdn -> remote assets if not game folder) (per-component archives and manifest)
-- [_] the same on steam: one depot for each program (needs the Steamworks SDK and account, neither is in the tree)
 - [x] when client is run, lets have it auto check localhost + LAN for active servers (with a refresh button), or put in own ip for remote. maybe a 'address book' where you can put your own in?
 - [x] when server starts, list info in a terminal like IP, port, etc.
 - [x] when cdn starts, list info in a terminal like IP, port, key, etc.
@@ -241,6 +240,7 @@ ENGINE:
 - [_] U01 (Project-owned gameplay actions and device profiles)
 - [_] U04 (Camera rigs, sequences, and cinematic authoring) docs/system-plans/camera-and-cinematics.md
 - [_] docs/MOBILE.md implementation
+- [_] the same on steam: one depot for each program (needs the Steamworks SDK and account, neither is in the tree)
 
 ### FUTURE
 
