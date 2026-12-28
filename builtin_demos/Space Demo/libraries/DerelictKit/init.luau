@@ -55,9 +55,9 @@
 --	Together({ job, job, .. }, patience?)   runs functions side by side and returns when all
 --	                                 are done; raises the first fault, or after 120 seconds.
 --	                                 Place and PlaceAll may be called inside a job.
---	Pace(seconds)                    how much of a tick building may take while a film plays, 0
---	                                 for all of it. The kit looks at it between two pieces;
---	                                 Breathe() does so in long work of a set's own.
+--	Pace(points)                     how many points of a mesh building may make in a tick while a
+--	                                 film plays, 0 for no limit. The kit counts them between two
+--	                                 pieces; Breathe(points) does so in long work of a set's own.
 --	Lamp(parent, at, colour, brightness, range, { Angle, Shadows, Name }) -> light
 --	                                 a light with an unseen holder. Angle makes it a cone
 --	                                 along the look of `at`. Shadows are off: they cost most.

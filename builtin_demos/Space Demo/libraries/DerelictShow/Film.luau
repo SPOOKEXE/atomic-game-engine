@@ -29,8 +29,9 @@ local PLACES: { { Name: string, Origin: CFrame } } = {
 -- Seconds a piece may take to build before the grey one stands in for it. A busy machine has
 -- been seen to need half a minute.
 local BUILD_LIMIT = 120
--- Seconds of a tick that the sets still missing may take while the film plays.
-local BUILD_SHARE = 0.004
+-- Points of a mesh that the sets still missing may make in a tick while the film plays: some four
+-- thousandths of a second.
+local BUILD_SHARE = 6000
 -- Frames a shot is drawn behind black before it is shown: every shot of the first set before
 -- the film starts, and the first shot there is of each set that was built later. The shadow maps
 -- and the textures of a set are made on first sight.
@@ -58,11 +59,11 @@ local function library(scene: Instance, libraries: Instance, name: string): any
 	return result
 end
 
--- How much of a tick building may take from now on, 0 for all of it.
-local function pace(libraries: Instance, seconds: number)
+-- How many points building may make in a tick from now on, 0 for no limit.
+local function pace(libraries: Instance, points: number)
 	local kit = libraries:FindFirstChild("DerelictKit")
 	if kit ~= nil then
-		(require :: any)(kit).Pace(seconds)
+		(require :: any)(kit).Pace(points)
 	end
 end
 
@@ -297,6 +298,8 @@ function Film.Run(scene: Instance, libraries: Instance)
 	-- What the player asked for since the last picture.
 	local asked: { () -> () } = {}
 
+	-- Whether sets are built while the film plays, and at full speed.
+	local building, hurried = false, false
 	-- The sets that were on screen.
 	local seen: { [Director.Set]: boolean } = {}
 	-- Draws the shot that is on behind black until it has what it needs.
@@ -342,9 +345,11 @@ function Film.Run(scene: Instance, libraries: Instance)
 			present()
 			print("Derelict: the film starts")
 			if not whole then
+				building = true
+				pace(libraries, BUILD_SHARE)
 				task.spawn(function()
-					pace(libraries, BUILD_SHARE)
 					finish()
+					building = false
 					pace(libraries, 0)
 				end)
 			end
@@ -369,6 +374,11 @@ function Film.Run(scene: Instance, libraries: Instance)
 				director:Cut(director.Index, director:Length() - around)
 			end
 			director:Step(delta)
+			-- Nothing plays while a cut waits for its set, so building need not hold back.
+			if building and hurried ~= director:Waits() then
+				hurried = not hurried
+				pace(libraries, if hurried then 0 else BUILD_SHARE)
+			end
 			if director:Waits() then
 				show(blink)
 			else

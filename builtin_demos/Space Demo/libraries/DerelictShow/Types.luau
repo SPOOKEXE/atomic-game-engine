@@ -49,7 +49,7 @@ export type SetModule = {
 	Name: string,
 	-- Places everything, once. It may yield with `task.wait()` to stay under the time a
 	-- script gets. Only the set of the first shot is built before the film starts. The others
-	-- are built while it plays, so long work calls `Kit.Breathe()`.
+	-- are built while it plays, so long work calls `Kit.Breathe`.
 	Build: (parent: Instance, origin: CFrame) -> (),
 	Shots: { Shot },
 	-- Poses what moves. It is called for every picture the set is on.

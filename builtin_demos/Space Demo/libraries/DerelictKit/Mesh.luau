@@ -29,6 +29,8 @@ export type Batch = {
 	-- 1 for near, 0.5 for a middle distance, 0.25 for far: sides and small parts go away.
 	Detail: number,
 	Random: Random,
+	-- How many of its vertices `Parts.Breathe` was told of.
+	Told: number,
 }
 
 local STRIDE = 48
@@ -43,6 +45,7 @@ function Mesh.Batch(detail: number?, seed: number?): Batch
 		Seed = 0.5,
 		Detail = detail or 1,
 		Random = Random.new(seed or 1),
+		Told = 0,
 	}
 end
 
@@ -63,7 +66,12 @@ end
 
 -- A new piece: it gets its own tone and stains.
 function Mesh.Piece(batch: Batch)
-	Parts.Breathe()
+	local written = 0
+	for _, bag in batch.Bags do
+		written += bag.VertexCount
+	end
+	Parts.Breathe(math.max(written - batch.Told, 0))
+	batch.Told = written
 	batch.Seed = batch.Random:NextNumber()
 end
 
@@ -132,11 +140,12 @@ local function JobsOf(batch: Batch, parent: Instance, origin: CFrame?, options: 
 	-- The batch is empty from here on, so other threads may fill it again meanwhile.
 	local bags = batch.Bags
 	batch.Bags = {}
+	batch.Told = 0
 	for surface, bag in bags do
 		if bag.IndexCount == 0 then
 			continue
 		end
-		Parts.Breathe()
+		Parts.Breathe(bag.VertexCount)
 		local size = bag.VertexCount * STRIDE
 		local vertices = bag.Vertices
 		local across = 1 / Surfaces.Span(surface)
