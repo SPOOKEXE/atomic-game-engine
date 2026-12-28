@@ -1484,22 +1484,25 @@ namespace client {
 		}
 		buffer->RecordTick(tick, publication);
 
-		using engine::scene::PortalTransit;
-		store.Query<const Transform>().Without<PortalTransit>().Each(
-			[buffer, tick](Entity entity, const Transform &transform) {
-				buffer->Record(tick, entity, transform.Frame);
-			}
-		);
-		store.Each<const Transform, const PortalTransit>(
-			[buffer, tick](Entity entity, const Transform &transform, const PortalTransit &transit) {
-				buffer->Record(
-					tick,
-					entity,
-					transform.Frame,
-					SnapshotBuffer::Chart{transit.Frame, transit.Scale, transit.Serial}
-				);
-			}
-		);
+		{
+			ENGINE_PROFILE_CAT("record poses", engine::core::ProfileCategory::Network);
+			using engine::scene::PortalTransit;
+			store.Query<const Transform>().Without<PortalTransit>().Each(
+				[buffer, tick](Entity entity, const Transform &transform) {
+					buffer->Record(tick, entity, transform.Frame);
+				}
+			);
+			store.Each<const Transform, const PortalTransit>(
+				[buffer, tick](Entity entity, const Transform &transform, const PortalTransit &transit) {
+					buffer->Record(
+						tick,
+						entity,
+						transform.Frame,
+						SnapshotBuffer::Chart{transit.Frame, transit.Scale, transit.Serial}
+					);
+				}
+			);
+		}
 
 		// The rows now hold one complete received tick. Index them once here,
 		// rather than rebuilding moving colliders at the presentation frame rate,

@@ -952,6 +952,9 @@ namespace studio {
 							}
 							engine::scene::NoteLocalEditsSent(store, link->MoveSequence_);
 							if (link->Moves_.Ahead() <= link->PredictedMoves()) {
+								ENGINE_PROFILE_CAT(
+									"predict own character", engine::core::ProfileCategory::Simulation
+								);
 								client::PredictLocalPlayerMove(store, arrived, store.Time().Delta);
 							}
 						}
