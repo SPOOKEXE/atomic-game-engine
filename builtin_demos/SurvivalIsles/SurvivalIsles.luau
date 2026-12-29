@@ -174,14 +174,25 @@ local function make()
 	for _, site in plan.Sites do
 		if OPEN[site.Kind] ~= nil then
 			fell(site.X, site.Z, OPEN[site.Kind])
-		elseif site.Kind == "harbour" then
-			-- Boats and houses see each other.
-			local way, metres = WildScout.ToSea(land, site.X, site.Z, 320)
-			if way ~= nil then
-				for out = 25, metres, 40 do
-					fell(site.X + way.X * out, site.Z + way.Z * out, 40)
+		end
+	end
+	-- Boats and houses see each other.
+	state:SetAttribute("PierFoot", nil)
+	for _, building in plan.Buildings do
+		if building.Name == "Pier" then
+			for _, site in plan.Sites do
+				if site.Name == building.Site then
+					local off = Vector2.new(building.X - site.X, building.Z - site.Z)
+					for out = 25, off.Magnitude, 40 do
+						fell(site.X + off.Unit.X * out, site.Z + off.Unit.Y * out, 40)
+					end
 				end
 			end
+			local angle = math.rad(building.Turn)
+			local out = Vector3.new(-math.sin(angle), 0, -math.cos(angle))
+			local middle = Vector3.new(building.X, 0, building.Z)
+			state:SetAttribute("PierHead", middle + out * ((building.Length or 24) - building.Size.Y / 2))
+			state:SetAttribute("PierFoot", middle - out * building.Size.Y / 2)
 		end
 	end
 

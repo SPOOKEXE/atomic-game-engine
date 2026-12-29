@@ -68,11 +68,37 @@ local function lookOver(): { [string]: View }
 		local floor = high(site.X, site.Z)
 		local along = site.Last - site.First
 		if site.Kind == "harbour" then
-			-- From over the water, with the land behind the roofs.
+			-- From over the water, with the land behind the roofs. A pier lies across the picture, and boats before it.
+			local foot, head = state:GetAttribute("PierFoot") :: Vector3?, state:GetAttribute("PierHead") :: Vector3?
+			if foot ~= nil and head ~= nil then
+				local out = (head - foot).Unit
+				local across = Vector3.new(-out.Z, 0, out.X)
+				-- On the side from which both it and the town are in the picture, over water that is deep enough.
+				local best, least = head + out * 50, math.huge
+				for turn = -80, 80, 10 do
+					for _, far in { 34, 46 } do
+						local eye = head + (out * math.cos(math.rad(turn)) + across * math.sin(math.rad(turn))) * far
+						local town, pier = (middle - eye) * Vector3.new(1, 0, 1), foot:Lerp(head, 0.6) - eye
+						local apart = math.deg(town:Angle(pier * Vector3.new(1, 0, 1)))
+						local bad = math.abs(apart - 22) / 10 + math.abs(math.abs(turn) - 45) / 40 + (if land.Height(eye.X, eye.Z) > -1 then 20 else 0)
+						for share = 0.15, 0.9, 0.05 do
+							local at = eye:Lerp(middle, share)
+							bad += 0.5 * math.max(land.Height(at.X, at.Z) - 9 + (9 - floor - 4) * share, 0)
+						end
+						if bad < least then
+							best, least = eye, bad
+						end
+					end
+				end
+				local aim = (foot:Lerp(head, 0.7) - best).Unit:Lerp(((middle - best) * Vector3.new(1, 0, 1)).Unit, 0.45).Unit
+				add("Harbour", best + Vector3.new(0, 7.5, 0), best + aim * 100 + Vector3.new(0, 4, 0))
+			end
 			local seaward, metres = WildScout.ToSea(land, site.X, site.Z, 320)
-			local way = seaward or Vector3.zAxis
-			local side = Vector3.new(-way.Z, 0, way.X)
-			add("Harbour", middle + way * (metres + 75) + side * 60 + Vector3.new(0, 15, 0), middle + Vector3.new(0, floor + 4, 0))
+			if views.Harbour == nil then
+				local way = seaward or Vector3.zAxis
+				local side = Vector3.new(-way.Z, 0, way.X)
+				add("Harbour", middle + way * (metres + 75) + side * 60 + Vector3.new(0, 15, 0), middle + Vector3.new(0, floor + 4, 0))
+			end
 		end
 		if (site.Kind == "harbour" or (site.Kind == "hamlet" and views.Street == nil)) and along.Magnitude > 20 then
 			local from, to = site.First, site.Last

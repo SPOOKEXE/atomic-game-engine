@@ -115,10 +115,10 @@ function Things.Shuffle<T>(random: Random, list: { T })
 	end
 end
 
--- A thing is either low enough to step on or high enough to stop the body. Between the two a walker would stand half on
--- its edge.
+-- A thing is either low enough to step on or high enough to stop the whole round of the body. Between the two a walker
+-- would stand half on its edge, or lean so far over it that no floor is found under the feet.
 local function clear(high: number): number
-	return if high > 0.45 and high < 0.85 then 0.85 else high
+	return if high > 0.45 and high < 1.1 then 1.1 else high
 end
 
 -- What is under a foot on top of a thing, where that is not wood.

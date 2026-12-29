@@ -225,6 +225,10 @@ function IsleBoats.Start(houses: Instance)
 		table.clear(moved)
 		table.clear(frames)
 		for _, harbour in known do
+			if harbour.Model.Parent == nil then
+				-- Taken down since the last look.
+				continue
+			end
 			local far = (harbour.Middle.WorldPosition - eye).Magnitude
 			harbour.Waited += passed
 			if far > CLOSE and beat % 4 ~= 0 then

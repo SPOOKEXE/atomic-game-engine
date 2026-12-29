@@ -447,7 +447,7 @@ function IsleLamps.Start(houses: Instance)
 	end
 
 	local function turn(eye: Vector3)
-		local lamp = tower
+		local lamp = if tower ~= nil and tower.Mark.Parent ~= nil then tower else nil
 		local at = if lamp ~= nil then lamp.Mark.WorldPosition else Vector3.zero
 		local far = if lamp ~= nil then (eye - at).Magnitude else math.huge
 		beam.Enabled = far < SIGHT
@@ -511,6 +511,11 @@ function IsleLamps.Start(houses: Instance)
 			for index, spot in spots do
 				local lamp = spot.Lamp
 				if lamp == nil then
+					continue
+				elseif lamp.Mark.Parent == nil then
+					-- Its house was taken down since the last look.
+					spot.Lamp, spot.Level = nil, 0
+					spot.Light.Enabled = false
 					continue
 				end
 				spot.Level = math.clamp(spot.Level + (if spot.Wanted then passed else -passed) / 0.7, 0, 1)

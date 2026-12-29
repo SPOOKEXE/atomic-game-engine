@@ -370,7 +370,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		end
 	end
 
-	-- The way to the sea from a place, and how far it is, or nil when there is none near. A pool on the beach is no sea.
+	-- The way to the sea from a place, and how far it is, or nil when there is none near. A pond is no sea.
 	local function toSea(from: Vector2, most: number): (Vector2?, number)
 		local found, soonest = nil :: Vector2?, most
 		for turn = 0, 23 do
@@ -378,8 +378,11 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			local way = Vector2.new(math.cos(angle), math.sin(angle))
 			for metres = 4, soonest, 4 do
 				if land.Height(from.X + way.X * metres, from.Y + way.Y * metres) < 0.15 then
-					local past = metres + 14
-					if land.Height(from.X + way.X * past, from.Y + way.Y * past) < -0.25 then
+					local open = true
+					for _, past in { 14, 30, 50, 75 } do
+						open = open and land.Height(from.X + way.X * (metres + past), from.Y + way.Y * (metres + past)) < -0.2
+					end
+					if open then
 						if metres < soonest then
 							found, soonest = way, metres
 						end

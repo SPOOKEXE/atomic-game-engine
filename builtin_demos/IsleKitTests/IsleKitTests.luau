@@ -99,6 +99,13 @@ for name, building in IsleKit.Buildings do
 	check(`{name}: long work rests`, rests >= math.floor(parts / 48))
 	check(`{name}: it has a way in`, #marks(first, "Way") > 0 or building.Kind == "camp" or building.Kind == "sea" or name == "WaterTower")
 
+	-- A thing is stepped on or stops the whole body. One of a height between lets a walker lean over it and lose the floor.
+	local between = 0
+	for _, box in boxes do
+		between += if box.Solid and box.Name == "Thing" and box.Size.Y > 0.55 and box.Size.Y < 1 then 1 else 0
+	end
+	check(`{name}: {between} things are neither a step nor a stop`, between == 0)
+
 	-- Nothing solid stands outside the lot, or a neighbour or a road would meet it. Piers and bridges have their own length.
 	if name ~= "Pier" and name ~= "Bridge" and not building.Shore then
 		local out = 0
