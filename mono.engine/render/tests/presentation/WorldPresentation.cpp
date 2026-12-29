@@ -1950,6 +1950,40 @@ TEST_CASE(
 }
 
 TEST_CASE(
+	"a view of ribbons alone signs its camera, and only a graded ribbon follows the clock",
+	"[render][presentation][cache]"
+) {
+	using namespace engine;
+	render::View view;
+	const auto empty = render::ScenePresentationSignature(view, {});
+	CHECK_FALSE(render::RibbonsFollowClock(view));
+
+	// A beam, two images on faces and a weather ribbon behind them.
+	std::array<effects::RibbonRun, 4> runs;
+	view.RibbonRuns = runs;
+	const auto still = render::ScenePresentationSignature(view, {});
+	CHECK(still != empty);
+	// A pool that steps with nothing in it is no other picture.
+	view.ParticleRevision++;
+	CHECK(render::ScenePresentationSignature(view, {}) == still);
+	view.CameraFrame.Position.X = 3.0f;
+	CHECK(render::ScenePresentationSignature(view, {}) != still);
+
+	effects::FaceImageStretch faces;
+	faces.FirstRun = 1;
+	faces.Runs = 2;
+	for (const bool told : {true, false}) {
+		view.RibbonFaces = told ? &faces : nullptr;
+		CHECK_FALSE(render::RibbonsFollowClock(view));
+		for (const size_t graded : {size_t{0}, size_t{3}}) {
+			runs[graded].Effect = scene::SurfaceEffect::NightVision;
+			CHECK(render::RibbonsFollowClock(view));
+			runs[graded].Effect = scene::SurfaceEffect::None;
+		}
+	}
+}
+
+TEST_CASE(
 	"particle signatures follow resident and device input, time and camera, apart from other causes",
 	"[render][presentation][cache]"
 ) {

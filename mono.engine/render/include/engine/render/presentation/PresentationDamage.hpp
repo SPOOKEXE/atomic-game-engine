@@ -93,23 +93,32 @@ namespace engine::render {
 		bool Valid = false;
 		//@}
 
-		// Whether particles or ribbons require a new scene image.
-		bool RequiresImage(bool particlesPresent, bool ribbonsPresent, uint64_t candidate) const {
-			return ribbonsPresent || (particlesPresent && (Visible || !Valid || Signature != candidate));
+		// Whether particles, or ribbons that follow the clock, require a new scene image.
+		bool RequiresImage(bool particlesPresent, bool ribbonsMoving, uint64_t candidate) const {
+			return ribbonsMoving || (particlesPresent && (Visible || !Valid || Signature != candidate));
 		}
 
-		// Replaces tentative particle damage with the visibility-aware decision.
+		// Replaces tentative particle damage with the visibility-aware decision. Ribbons are
+		// drawn whenever anything in the layer's signature moved, because nothing says
+		// whether they were seen. Those that stand still, as every face image does, keep the
+		// image. `ribbonsMoving` is `RibbonsFollowClock`.
 		void Refine(
-			PresentationDamage &damage, bool particlesPresent, bool ribbonsPresent, uint64_t candidate
+			PresentationDamage &damage,
+			bool particlesPresent,
+			bool ribbonsPresent,
+			bool ribbonsMoving,
+			uint64_t candidate
 		) const {
 			if (particlesPresent || ribbonsPresent) {
-				damage.Particles = RequiresImage(particlesPresent, ribbonsPresent, candidate);
+				damage.Particles = RequiresImage(particlesPresent, ribbonsMoving, candidate) ||
+								   (ribbonsPresent && damage.Particles);
 			}
 			damage.Scene =
 				damage.Viewport || damage.Objects || damage.Particles || damage.Environment || damage.Portals;
 		}
 
-		// Records the completed visibility query for a signature.
+		// Records the completed visibility query for a signature: whether any particle was
+		// drawn, whatever the ribbons did.
 		void Commit(uint64_t signature, bool visible) {
 			Signature = signature;
 			Visible = visible;

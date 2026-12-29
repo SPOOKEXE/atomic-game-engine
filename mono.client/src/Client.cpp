@@ -5803,7 +5803,11 @@ namespace client {
 		const bool diagnosticFrame =
 			Settings.Headless || Settings.MaximumFrames >= 0 || !Settings.Capture.empty();
 		ParticleVisibility.Refine(
-			damage, particleLayerPresent, ribbonLayerPresent, particleVisibilitySignature
+			damage,
+			particleLayerPresent,
+			ribbonLayerPresent,
+			engine::render::RibbonsFollowClock(view),
+			particleVisibilitySignature
 		);
 		damage.Objects = damage.Objects || VisualResourcesChanged;
 		const bool portalUploadsPending = PortalImages && PortalImages->HasPendingUploads();
@@ -6019,9 +6023,7 @@ namespace client {
 			);
 			PresentationDamage.Commit(presentationSignatures);
 			if (damage.Scene) {
-				ParticleVisibility.Commit(
-					particleVisibilitySignature, LastFrame.ParticlesDrawn > 0 || ribbonLayerPresent
-				);
+				ParticleVisibility.Commit(particleVisibilitySignature, LastFrame.ParticlesDrawn > 0);
 			}
 			PresentedImages++;
 			VisualResourcesChanged = false;

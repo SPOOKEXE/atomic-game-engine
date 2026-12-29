@@ -277,6 +277,11 @@ namespace engine::render {
 	// device positions have no retained host bounds to prove they remain invisible.
 	uint64_t ParticleVisibilitySignature(const View &view);
 
+	// Whether a ribbon looks otherwise in every frame though its geometry stands: one with
+	// a `ContentEffect`, whose grain moves on the renderer's clock. No signature holds that
+	// clock. A face image never has one.
+	bool RibbonsFollowClock(const View &view);
+
 	// Whether the selected Lighting children produce an environment layer.
 	// Base lighting still affects objects, but an empty Lighting service has no
 	// sky, atmosphere or clouds to retain and is therefore not a cache source.

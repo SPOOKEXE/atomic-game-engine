@@ -349,6 +349,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   a hit.
 - A new retained layer adds a row to Studio's `Cascaded Cache Hits` view and a test
   of its upward cascade.
+- What steps in every frame and draws nothing, such as the revision of an empty particle
+  pool, may not enter a scene signature. One such value has a still world drawn for ever.
+  A headless or captured run always draws, so it does not show that.
 
 - `View::InstanceRevision` promises that a span holds the rows it held, and
   `PreparedView::InstanceRevision` carries the promise on to the rows left to draw. A place

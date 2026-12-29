@@ -874,6 +874,16 @@ namespace engine::render {
 		return signature;
 	}
 
+	bool RibbonsFollowClock(const View &view) {
+		const auto graded = [](const effects::RibbonRun &run) {
+			return run.Effect != scene::SurfaceEffect::None;
+		};
+		if (view.RibbonFaces == nullptr) return std::ranges::any_of(view.RibbonRuns, graded);
+		const size_t first = view.RibbonFaces->FirstRun, count = view.RibbonFaces->Runs;
+		return std::ranges::any_of(view.RibbonRuns.first(first), graded) ||
+			   std::ranges::any_of(view.RibbonRuns.subspan(first + count), graded);
+	}
+
 	uint64_t ParticleVisibilitySignature(const View &view) {
 		if (view.Particles.empty() && view.RibbonRuns.empty() && !view.GpuParticles &&
 			view.WeatherParticles.empty()) {
@@ -948,7 +958,7 @@ namespace engine::render {
 		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned ||
 								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0 ||
 								 !view.Bodies.empty() || !view.Groups.empty() || !view.Foliage.empty() ||
-								 view.Terrain != nullptr;
+								 view.Terrain != nullptr || !view.RibbonRuns.empty();
 		if (objectLayer) {
 			objects = FoldPresentationSpan(objects, view.JointFrames);
 			objects = FoldPresentationObject(objects, view.CameraFrame);
@@ -1155,9 +1165,12 @@ namespace engine::render {
 			particles = FoldPresentation(particles, contentOwners);
 			particles = FoldPresentation(particles, view.ParticleWorld);
 			particles = FoldPresentation(particles, view.ParticleWorldName.Id());
-			particles = FoldPresentation(particles, view.ParticleRevision);
-			particles = FoldPresentation(particles, view.ParticleLayoutRevision);
-			particles = FoldPresentation(particles, view.ParticleResidentRevision);
+			// A pool without batches steps on, and draws nothing.
+			if (!view.Particles.empty()) {
+				particles = FoldPresentation(particles, view.ParticleRevision);
+				particles = FoldPresentation(particles, view.ParticleLayoutRevision);
+				particles = FoldPresentation(particles, view.ParticleResidentRevision);
+			}
 			particles = FoldRibbons(particles, view);
 			if (view.GpuParticles || !view.WeatherParticles.empty()) {
 				particles = FoldPresentation(particles, view.World);

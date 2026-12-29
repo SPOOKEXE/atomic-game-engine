@@ -4178,7 +4178,11 @@ namespace studio {
 		const uint64_t particleVisibilitySignature = engine::render::ParticleVisibilitySignature(view);
 		auto &particleVisibility = ViewportParticleVisibility[viewport];
 		particleVisibility.Refine(
-			damage, particleLayerPresent, ribbonLayerPresent, particleVisibilitySignature
+			damage,
+			particleLayerPresent,
+			ribbonLayerPresent,
+			engine::render::RibbonsFollowClock(view),
+			particleVisibilitySignature
 		);
 		const bool weatherWorkPending = Renderer.HasPendingWeatherWork(view.World);
 		const bool waterMoving = engine::render::WaterMoving(
@@ -4300,9 +4304,7 @@ namespace studio {
 			);
 			ViewportPresentations[viewport].Commit(presentationSignatures);
 			if (damage.Scene) {
-				particleVisibility.Commit(
-					particleVisibilitySignature, LastFrame.ParticlesDrawn > 0 || ribbonLayerPresent
-				);
+				particleVisibility.Commit(particleVisibilitySignature, LastFrame.ParticlesDrawn > 0);
 			}
 		}
 		{
