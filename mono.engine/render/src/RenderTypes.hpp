@@ -224,7 +224,9 @@ namespace engine::render {
 		// its layout. Channel selectors are roughness, occlusion, height,
 		// metalness, with R=0 through A=3.
 		glm::vec4 PackedPbrChannels{0.0f, 0.0f, 0.0f, 0.0f};
-		// x: dielectric IOR, y: surface thickness in metres.
+		// x: dielectric IOR, y: surface thickness in metres. z: what the guard image holds.
+		// w: 1 without an image to bend. With one, what colours it: -1 what clear things take, 0 the
+		// surface alone, and 0.25 that without the sheet a part without a picture wears.
 		glm::vec4 Transmission{1.5f, 0.0f, 0.0f, 0.0f};
 		// Appended after the established material prefix for native forward sunlight.
 		WeatherShadowLightingUniforms CloudShadow;

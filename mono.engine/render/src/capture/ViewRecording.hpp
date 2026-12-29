@@ -581,6 +581,9 @@ namespace engine::render {
 		// Whether light goes through any of the parts the `transparent` pass draws, in a view
 		// that lets it bend.
 		bool GlassInView() const;
+		// Adds up what those take of what is seen through them. Null where nothing is coloured or
+		// the view has no depth to stop at.
+		SDL_GPUTexture *RecordEyeTint(const graph::RunContext &context);
 		// Whether the linear depth a node reads holds no surface at all.
 		bool OverEmptyScene(const graph::Node &node);
 

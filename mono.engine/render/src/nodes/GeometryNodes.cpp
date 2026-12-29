@@ -8,6 +8,8 @@
 // see its own comment for why they are not a node of their own.
 
 #include "../SecondSurfaceDepth.hpp"
+#include "EyeTint.hpp"
+#include "RendererTestHooks.hpp"
 #include "SceneDepth.hpp"
 #include "TransparentLayerWork.hpp"
 #include "capture/ViewRecording.hpp"
@@ -1339,6 +1341,31 @@ namespace engine::render {
 		return false;
 	}
 
+	SDL_GPUTexture *ViewRecording::RecordEyeTint(const graph::RunContext &context) {
+		if (test_support::EyeTintOff.Armed()) return nullptr;
+		const Impl::NamedTexture depth = ReadPort(context, core::Name("linear-depth"));
+		if (!depth.IsValid()) return nullptr;
+		if (State->ClearSeen == nullptr) State->ClearSeen = std::make_shared<EyeTint>();
+		const EyeTint::View seen{
+			Prepared.Matrices.ViewProjection,
+			Prepared.CameraEye,
+			Prepared.Uniforms.CameraDepth,
+			Prepared.SceneWidth,
+			Prepared.SceneHeight,
+			depth.Texture
+		};
+		const bool any = State->ClearSeen->Record(
+			*State,
+			Live.Command,
+			Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount),
+			Prepared.PlainTransparent,
+			Prepared.SceneCount,
+			seen,
+			Result.DrawCalls
+		);
+		return any ? State->ClearSeen->Image() : nullptr;
+	}
+
 	bool ViewRecording::RecordNodeTransparent(const graph::RunContext &context) {
 		ReadLocalShadows(context);
 		const bool drawInterface = Prepared.DrawInterface && Input.GameInterfaceHook != nullptr &&
@@ -1468,6 +1495,8 @@ namespace engine::render {
 		}
 		const bool hdr = WritesLight(context.Writes, target);
 		const auto worldTarget = hdr ? WorldColourTarget::Hdr : WorldColourTarget::Display;
+		SDL_GPUTexture *const takes =
+			hasTransmission && bends && !State->RefractionGuardTraced ? RecordEyeTint(context) : nullptr;
 		State->RefractionTexture = bends ? source.Texture : nullptr;
 		State->RefractionSampler = Live.Sampler;
 		Live.ColourTarget.texture = target.Texture;
@@ -1632,6 +1661,7 @@ namespace engine::render {
 				);
 
 				if (Prepared.PlainTransparent > 0) {
+					State->ClearTakes = takes;
 					Result.DrawCalls += State->DrawSlots(
 						Live.Command,
 						pass,
@@ -1649,6 +1679,7 @@ namespace engine::render {
 						Impl::VisibilityPass::MainCamera,
 						Prepared.Pipeline->Name
 					);
+					State->ClearTakes = nullptr;
 				}
 			}
 

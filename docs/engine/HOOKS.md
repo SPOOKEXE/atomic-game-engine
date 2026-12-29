@@ -207,6 +207,7 @@ Fault injection and output overrides. `MONO_TEST_HOOKS` is off in every shipped 
 | `test.ray-water-off` | Traced rays go by every body of water, as if the world had none |
 | `test.ray-doors-off` | Traced rays go by the mouths of wormholes, as if the world had none |
 | `test.sun-tint-off` | The rasteriser leaves the sun behind clear things white |
+| `test.eye-tint-off` | Drawn glass colours what is seen through it once and by itself, not by its metres nor with the glass behind it |
 | `test.weather-presentation-clock` | Weather presents at the hook's value in nanoseconds, not the live clock |
 | `test.portal-producer-restart` | A destination server stops its portal image producer at a lease request |
 | `test.portal-acknowledgement-loss` | A source server loses the next portal lease acknowledgement |

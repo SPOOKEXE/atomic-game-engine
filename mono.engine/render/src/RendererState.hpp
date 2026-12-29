@@ -127,6 +127,7 @@ namespace engine::render {
 	struct InstanceMask;
 	class SunCasters;
 	class SunTint;
+	class EyeTint;
 	// Some of the draw slots, as a closed-up stream of their resident rows. `Before`
 	// holds where the rows of each slot start in it, and one more entry at the end.
 	struct SlotPicks {
@@ -1604,6 +1605,9 @@ namespace engine::render {
 		SDL_GPUTexture *RefractionGuardTexture = nullptr;
 		// Whether that is what rays found at the glass, and not a wider picture to bend.
 		bool RefractionGuardTraced = false;
+		// What clear things take of what is seen through them, while a pass draws with it. See
+		// `nodes/EyeTint.hpp`. Null leaves each pane to colour what is behind it alone.
+		SDL_GPUTexture *ClearTakes = nullptr;
 		SDL_GPUSampler *RefractionSampler = nullptr;
 
 		// The ground grid, drawn in the transparent pass. See `grid.frag`: a
@@ -2101,6 +2105,8 @@ namespace engine::render {
 		std::shared_ptr<SunCasters> SunPicks;
 		// The colour clear things give the sun. See `nodes/SunTint.hpp`.
 		std::shared_ptr<SunTint> ClearCasters;
+		// The colour they give what the eye sees through them.
+		std::shared_ptr<EyeTint> ClearSeen;
 		// Its pipelines without and with the depth test, and their packed-mesh
 		// twins, which `DrawSlots` swaps a packed mesh onto. Null until the first
 		// mask is drawn.

@@ -489,8 +489,9 @@ namespace engine::render {
 		const bool layerPass = base == TransparentLayerPipeline || base == TransparentLayerColourPipeline ||
 							   base == PackedTransparentLayerPipeline ||
 							   base == PackedTransparentLayerColourPipeline;
+		SDL_GPUTexture *const takes = visibilityPass == VisibilityPass::MainCamera ? ClearTakes : nullptr;
 		const SDL_GPUTextureSamplerBinding reserved[2]{
-			{FallbackTexture, OverlaySampler}, {FallbackTexture, OverlaySampler}
+			{takes != nullptr ? takes : FallbackTexture, OverlaySampler}, {FallbackTexture, OverlaySampler}
 		};
 		if (!layerPass) encoder.FragmentSamplers(13, reserved, 2);
 		// An authored surface reads its part's `SurfaceWetness` state at 13 and
@@ -968,7 +969,10 @@ namespace engine::render {
 					RefractionGuardTexture == nullptr ? 0.0f
 					: RefractionGuardTraced			  ? 2.0f
 													  : 1.0f,
-					RefractionTexture != nullptr ? 0.0f : 1.0f
+					RefractionTexture == nullptr													? 1.0f
+					: takes != nullptr && (Bodies == nullptr || Bodies->CarrierAt(slot) == nullptr) ? -1.0f
+					: look.Colour == Textures.Default()												? 0.25f
+																									: 0.0f
 				};
 				uniforms.Scatter = glm::vec4{SlotScatter[slot], scatterMap != nullptr ? 1.0f : 0.0f};
 				if (rain != nullptr) {

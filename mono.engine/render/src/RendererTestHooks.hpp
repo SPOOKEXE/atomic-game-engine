@@ -22,6 +22,9 @@ namespace engine::render::test_support {
 	// Leaves the sun behind clear things white in drawn frames, likewise.
 	ENGINE_TEST_HOOK(SunTintOff, "test.sun-tint-off");
 
+	// Leaves each clear thing of a drawn frame to colour what is behind it alone, likewise.
+	ENGINE_TEST_HOOK(EyeTintOff, "test.eye-tint-off");
+
 	// Fails the next batch's swapchain acquisition before the backend is called.
 	ENGINE_TEST_HOOK(FrameBatchAcquisitionFailure, "test.frame-batch-acquisition-failure");
 

@@ -487,6 +487,11 @@ boundary = "The rasteriser leaves the sun behind clear things white"
 
 [[hook]]
 family = "test"
+name = "test.eye-tint-off"
+boundary = "Drawn glass colours what is seen through it once and by itself, not by its metres nor with the glass behind it"
+
+[[hook]]
+family = "test"
 name = "test.weather-presentation-clock"
 boundary = "Weather presents at the hook's value in nanoseconds, not the live clock"
 

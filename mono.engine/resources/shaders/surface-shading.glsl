@@ -51,7 +51,8 @@ layout(set = 2, binding = 11) uniform sampler2D refractionImage;
 layout(set = 2, binding = 12) uniform sampler2D refractionGuardImage;
 
 #ifndef WEATHER_LAYER_BOUNDS
-layout(set = 2, binding = 13) uniform sampler2D reservedLayerOpaque;
+// What clear things take of what is seen through them, in nepers. See eye-tint.frag.
+layout(set = 2, binding = 13) uniform sampler2D clearTakesImage;
 layout(set = 2, binding = 14) uniform sampler2D reservedLayerPrevious;
 #endif
 #endif
@@ -134,7 +135,8 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 PackedPbrChannels;
 	// x: authored IOR. y: authored surface thickness in metres. z: what the guard image is, 0 for
 	// nothing, 1 for a wider picture and 2 for what rays found at the glass. w: 1 without an
-	// image to bend.
+	// image to bend. With one, what colours it: -1 `clearTakesImage`, 0 this surface alone, and
+	// 0.25 that without the sheet a part without a picture wears.
 	vec4 Transmission;
 	WeatherShadowState CloudShadow;
 	// An authored shader's own values; see engine-surface.glsl.
@@ -686,7 +688,16 @@ void shadeSurface() {
 	} else {
 		refracted = texture(refractionImage, clamp(refractedUv, vec2(0.0), vec2(1.0))).rgb;
 	}
-	vec3 transmitted = mix(lit, refracted, transmission);
+	// All clear things on this look colour what is behind them. Where they were not added up this
+	// one does alone, and once. Blending has one share for all colours, so the branch above does not.
+	// White comes over a triangle as a hair less, and white glass takes nothing.
+	vec3 leaves = lighting.Transmission.w > 0.1 ? inColour.rgb * inSurfaceColour : albedo;
+	leaves = min(leaves * 1.0001, vec3(1.0));
+#ifndef WEATHER_LAYER_BOUNDS
+	if (lighting.Transmission.w < -0.5)
+		leaves = exp(-max(texelFetch(clearTakesImage, ivec2(gl_FragCoord.xy), 0).rgb, vec3(0.0)));
+#endif
+	vec3 transmitted = mix(lit, refracted * leaves, transmission);
 	// Transmission is optical coverage, not a second alpha blend over the same
 	// source. The material owns this pixel, and the factor already selected the
 	// lit and refracted energy above. A second blend would apply transmission
