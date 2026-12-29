@@ -122,7 +122,7 @@ end
 -- 0 to 3 for how fine a mesh has to be, this far from the eye and this large.
 local function LevelAt(near: number, size: number): number
 	near /= math.clamp(size, 0.25, 1.5) ^ 0.7
-	return if near < 3.8 then 0 elseif near < 9.5 then 1 elseif near < 20 then 2 else 3
+	return if near < 3.8 then 0 elseif near < 8.5 then 1 elseif near < 16 then 2 else 3
 end
 
 type Taken = { At: Vector3, Reach: number }
@@ -310,7 +310,7 @@ local function Settle(places: { Place }, kinds: { Kind }, seed: number, share: n
 				continue
 			end
 		end
-		local frame = Stand(kind, place.At - place.Normal * 0.05 * size, place.Normal, Chance(key, 2, 53))
+		local frame = Stand(kind, place.At - place.Normal * (if kind.Squash then 0.1 else 0.05) * size, place.Normal, Chance(key, 2, 53))
 		if Bars(place.At, frame.UpVector, wide, kind.Tall * size) then
 			continue
 		end
@@ -455,6 +455,7 @@ function Coral.Build(stage: Stage)
 	Settle(between, Kinds.Middling, 3, 1, 0.52, 16)
 	Settle(between, Kinds.Small, 4, 1, 0.42, 9)
 	Settle(places, Kinds.Small, 5, 1, 0.4, 14)
+	Settle(between, Kinds.Crust, 6, 1, 0.55, 5)
 	Strew(stage)
 	print(`Reef: {#plants} plants on {#places} places`)
 end

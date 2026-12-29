@@ -194,6 +194,25 @@ Kinds.Small = {
 	},
 } :: { Kind }
 
+-- What is low enough to grow where a camera passes close over the rock.
+Kinds.Crust = {
+	{
+		Name = "SmallBoulder", Make = Stony.Boulder, Skin = "Star", Seeds = 3, Wide = 0.45, Tall = 0.16, Size = { 0.16, 0.42 }, Out = 1, Rise = 0, Smooth = true, Squash = 0.35,
+		Colours = { rgb(206, 104, 44), rgb(120, 150, 78), rgb(178, 74, 96), rgb(128, 104, 164) },
+		Likes = function() return 0.8 end,
+	},
+	{
+		Name = "SmallFingers", Make = Stony.Fingers, Skin = "Branch", Seeds = 3, Wide = 0.23, Tall = 0.3, Size = { 0.24, 0.42 }, Out = 0.9, Rise = 0.4,
+		Colours = { rgb(196, 176, 70), rgb(100, 128, 188), rgb(206, 120, 86) },
+		Likes = function(p) return 0.8 * Smooth(-0.1, 0.4, p.Up) end,
+	},
+	{
+		Name = "SmallBush", Make = Stony.Bush, Skin = "Branch", Seeds = 3, Wide = 0.24, Tall = 0.28, Size = { 0.24, 0.42 }, Out = 0.9, Rise = 0.2,
+		Colours = { rgb(212, 106, 140), rgb(150, 160, 84), rgb(162, 104, 172) },
+		Likes = function(p) return 0.8 * Smooth(-0.2, 0.3, p.Up) end,
+	},
+} :: { Kind }
+
 Kinds.Clam = {
 	Name = "Clam", Make = Tender.Clam, Skin = "Star", Seeds = 1, Wide = 0.36, Tall = 0.3, Size = { 1, 1 }, Out = 0.4, Rise = 0.8,
 	Colours = { rgb(170, 158, 132) }, Likes = function() return 0 end,

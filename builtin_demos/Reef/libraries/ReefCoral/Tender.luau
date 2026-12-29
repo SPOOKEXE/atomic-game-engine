@@ -146,11 +146,11 @@ function Tender.Tree(seed: number, level: number): Mesh.Builder
 	-- A ball of polyps: small stars that point away from its middle.
 	local function ball(at: Vector3, way: Vector3, size: number, moved: number, phase: number, open: number)
 		local own = luck()
-		local many = Pick(level, 11, 5, 1)
+		local many = Pick(level, 11, 6, 1)
 		if level >= 2 then
 			Shapes.Limb(b, {
-				At = { at - way * size * 0.6, at + way * size * 0.2 }, Radius = { size * 0.5, size * 0.95 }, Sides = 4, Own = own, Dome = false,
-				Open = { open * 0.6, open }, Tip = { 0.3, 0.9 }, Sway = { moved, moved }, Phase = phase, Tremble = 0.01, Thin = 1,
+				At = { at - way * size * 0.55, at + way * size * 0.75 }, Radius = { size * 0.95, size * 0.4 }, Sides = 4, Own = own, Dome = false,
+				Open = { open * 0.5, open }, Tip = { 0.15, 1 }, Sway = { moved, moved }, Phase = phase, Tremble = 0.01, Thin = 1,
 			})
 			return
 		end
@@ -162,7 +162,7 @@ function Tender.Tree(seed: number, level: number): Mesh.Builder
 			local first = b.Count
 			Shapes.Limb(b, {
 				At = if level == 0 then { at + toward * long * 0.25, at + toward * long * 0.72, at + toward * long } else { at, at + toward * long * 0.85 },
-				Radius = if level == 0 then { size * 0.1, size * 0.17, size * 0.28 } else { size * 0.2, size * 0.42 },
+				Radius = if level == 0 then { size * 0.1, size * 0.17, size * 0.28 } else { size * 0.18, size * 0.36 },
 				Sides = Pick(level, 4, 3, 3), Own = own, Open = { open * 0.4, open }, Tip = { 0.1, 1 }, Phase = phase, Thin = 1,
 			})
 			for index = first, b.Count - 1 do
@@ -190,10 +190,10 @@ function Tender.Tree(seed: number, level: number): Mesh.Builder
 			Mesh.Row(b, 1, moved + (after - moved) * share, phase, 0.004, 1, index)
 		end
 		if deep == 2 or level == 3 and deep == 1 then
-			ball(here, way, (0.05 + 0.016 * luck()) * Pick(level, 1.05, 1.2, 1.1, 1.7), after, phase, open)
+			ball(here, way, (0.05 + 0.016 * luck()) * Pick(level, 1.05, 1.2, 1.1, 1.95), after, phase, open)
 			return
 		end
-		local many = if deep == 0 then Pick(level, 11, 9, 6, 7) else Pick(level, 4, 2, 2)
+		local many = if deep == 0 then Pick(level, 11, 9, 6, 5) else Pick(level, 4, 2, 2)
 		for child = 1, many do
 			local t = if deep == 0 then 0.25 + 0.75 * child / many else 0.3 + 0.7 * child / many
 			local index = math.min(math.floor(t * steps), steps - 1)
