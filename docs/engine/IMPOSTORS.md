@@ -140,6 +140,14 @@ A picture under a dozen pixels wide is read from one of the three alone, five re
 of fifteen. Which one is drawn by lot from its place in the world, with their shares as the
 odds, so when the eye goes round a wood its trees turn one at a time and not all at once.
 
+A pixel of the atlas knows how much of it the mesh covers. It is drawn where that is half or
+more, so an outline stands where the mesh's does. Twigs and needles thinner than a pixel cover
+less than half of every one, and that rule alone took 15 to 40 % of a bare tree's area where
+its impostor begins and two thirds of it at 8 pixels. So the check also measures how much area
+goes missing at each size, and that much of what is thinner is drawn by lot, by how much of its
+pixel it covers. A twig is then a dotted line, which it is of the mesh too, and the sun's maps
+draw the same. A solid thing misses nothing and has no dots: the first 4 % do not count.
+
 While a mesh and its impostor change over, for the last 12 % of the distance, both
 are drawn and a pattern of pixels fades the impostor in.
 
@@ -249,6 +257,8 @@ place in memory for another.
   times as much as its mesh when one turns past it. Giving that view more weight does
   the same, so the plain mix stays. These numbers are without `CrownShade`. With it a crown
   also throws [its own shadows](#how-it-is-made).
+- Which pixels of a thin twig are drawn is chosen on the screen and not on the twig, so its dots
+  change when it moves there. Those of the mesh do as well.
 - The sun's near map and the shadows of lamps draw the mesh.
 - A plant whose impostor is refused casts its simplest mesh into the sun's middle and far
   maps until its atlas is there, and always when even its shade would be wrong.

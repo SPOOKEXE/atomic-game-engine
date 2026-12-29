@@ -61,6 +61,8 @@ namespace engine::render {
 		// The area the impostor covers over the area the mesh does, gaps within a pixel left
 		// out. An impostor that closes the holes of an airy crown is well above one.
 		float Cover = 0.0f;
+		// What the atlas's `Thin` has to be for that.
+		float Thin = 0.0f;
 	};
 
 	// Whether a match is good enough to show. The limits stand between the shapes
@@ -87,6 +89,9 @@ namespace engine::render {
 		SDL_GPUTexture *Surface = nullptr;
 		SDL_GPUTexture *Traits = nullptr;
 		ImpostorBox Box;
+		// How much of what is thinner than half a pixel is drawn, so that twigs keep their area:
+		// `ImpostorThin`.
+		float Thin = 0.0f;
 		// The library's frame that last drew into it, which may be while it is shown.
 		uint64_t Revision = 0;
 	};

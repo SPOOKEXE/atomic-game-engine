@@ -9,6 +9,7 @@ layout(set = 1, binding = 1) uniform Look {
 	vec4 Eye;
 	// The middle of the mesh, and what squeezes it into the atlas. One in the first's w
 	// says that the near plane may stand anywhere, as in a mirror's picture or a doorway's.
+	// The second's w is `ImpostorAtlas::Thin`.
 	vec4 Centre;
 	vec4 Half;
 } look;
@@ -26,6 +27,8 @@ layout(location = 7) flat out vec3 outShrink;
 // How far this corner is from where it stands still.
 layout(location = 8) out vec3 outLean;
 layout(location = 9) flat out uvec3 outLabels;
+// `ImpostorAtlas::Thin`, for `ImpostorGap`.
+layout(location = 14) flat out float outThin;
 
 // From the middle of the square to its sides, in the world.
 vec3 squareAcross, squareUpward;
@@ -35,6 +38,7 @@ vec2 squareCorner;
 vec3 PlaceImpostor(vec3 position, vec4 turn, vec3 scale) {
 	outTurn = turn;
 	outHalf = look.Half.xyz * scale;
+	outThin = look.Half.w;
 	outCentre = position + ImpostorTurn(turn, look.Centre.xyz * scale);
 	outShrink = min(scale.x, min(scale.y, scale.z)) / scale;
 	vec3 toEye = look.Eye.xyz - outCentre * look.Eye.w;

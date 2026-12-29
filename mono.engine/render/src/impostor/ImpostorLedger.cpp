@@ -355,6 +355,7 @@ namespace engine::render {
 		Entry &entry = *Making();
 		entry.Settled = Frame;
 		entry.Shown = entry.Passed;
+		entry.Atlas.Thin = entry.Match.Thin;
 		entry.State = entry.Passed ? Stage::Accepted : Stage::Refused;
 		// Images nobody will see are let go when the next view begins, because this one may
 		// still draw them.

@@ -582,6 +582,110 @@ TEST_CASE(
 	CHECK(stage.Library().Refused() == 2);
 }
 
+TEST_CASE("a thin plant's impostor is drawn by lot, and a solid one's is not", "[render][impostor]") {
+	constexpr uint32_t SIDE = 64;
+	const auto area = [](const std::vector<uint8_t> &pixels) {
+		double sum = 0.0;
+		for (size_t at = 3; at < pixels.size(); at += 4)
+			sum += pixels[at] / 255.0;
+		return sum;
+	};
+	// Every so many columns one is covered this much. A mesh covers the same, a pixel beside.
+	const auto twigs = [](uint32_t apart, uint8_t covered, uint32_t from) {
+		std::vector<uint8_t> pixels(size_t(SIDE) * SIDE * 4);
+		for (uint32_t pixel = 0; pixel < SIDE * SIDE; ++pixel)
+			if (pixel % SIDE % apart == from) pixels[pixel * 4 + 3] = covered;
+		return pixels;
+	};
+	for (const uint8_t covered : {uint8_t(40), uint8_t(80), uint8_t(120)}) {
+		const auto mesh = twigs(8, covered, 2);
+		auto drawn = twigs(8, covered, 3);
+		const float thin = ImpostorThin(mesh, drawn, SIDE, SIDE);
+		CutImpostor(drawn, SIDE, thin);
+		INFO("covered by " << int(covered) << " of 255: " << area(drawn) << " for " << area(mesh));
+		CHECK(std::abs(area(drawn) / area(mesh) - 1.0) < 0.1);
+		// Each pixel is all there or not at all.
+		CHECK(std::ranges::all_of(drawn, [](uint8_t value) { return value == 0 || value == 255; }));
+	}
+	// The edges of a disc cover too much in one place and too little in the next, which evens
+	// out, so its cut stays at half at every level.
+	std::vector<uint8_t> disc(size_t(SIDE) * SIDE * 4);
+	for (uint32_t pixel = 0; pixel < SIDE * SIDE; ++pixel) {
+		uint32_t inside = 0;
+		for (uint32_t sample = 0; sample < 16; ++sample) {
+			const float x = float(pixel % SIDE) + (float(sample % 4) + 0.5f) / 4.0f;
+			const float y = float(pixel / SIDE) + (float(sample / 4) + 0.5f) / 4.0f;
+			inside += glm::length(glm::vec2(x - 31.3f, y - 32.6f)) < 21.7f ? 1 : 0;
+		}
+		disc[pixel * 4 + 3] = uint8_t(inside * 255 / 16);
+	}
+	CHECK(ImpostorThin(disc, disc, SIDE, SIDE) == 0.0f);
+}
+
+// Twigs and needles thinner than a pixel of the atlas cover less than half of it wherever they
+// are, and a bare tree lost half its area to the outline of a solid thing, more the further off.
+TEST_CASE("thin trees keep the area their meshes cover", "[render][impostor][gpu]") {
+	ImpostorStage stage;
+	for (const auto &[name, seed] : {std::pair{"Dead Tree", 3}, {"Dead Tree", 8}, {"Spruce", 3}}) {
+		stage.Store.GetMutable<scene::FoliageSpecies>(stage.Species)->Meshes = {};
+		test::FoliageShape shape;
+		std::array<core::Name, 2> meshes;
+		for (const size_t level : {0, 1}) {
+			assets::MeshData mesh = test::GrownSpecies(name, level * 3, seed);
+			meshes[level] = core::Name(std::format("{}-{}-{}", name, seed, level));
+			REQUIRE(stage.Device.Render.AddMesh(meshes[level], mesh));
+			if (level == 0) shape.Mesh = std::move(mesh);
+		}
+		shape.Centre = (shape.Mesh.Minimum + shape.Mesh.Maximum) * 0.5f;
+		shape.Radius = (shape.Mesh.Maximum - shape.Mesh.Minimum).Magnitude() * 0.5f;
+		const auto show = [&](bool impostor) {
+			stage.Show(meshes[0], impostor);
+			auto &look = *stage.Store.GetMutable<scene::FoliageSpecies>(stage.Species);
+			// It takes over from the simplest mesh, which is worse.
+			look.Meshes[1] = impostor ? meshes[1] : core::Name{};
+			look.LodDistances[0] = 0.0005f;
+		};
+		INFO(name << " grown from " << seed);
+		show(true);
+		REQUIRE(stage.Settle(shape));
+		for (const float size : {48.0f, 32.0f, 16.0f, 8.0f}) {
+			show(false);
+			const auto mesh = stage.Sweep(shape, size);
+			show(true);
+			const auto drawn = stage.Sweep(shape, size);
+			const std::string label = std::format("thin-{}-{}-{}", name, seed, size);
+			KeepImpostor(stage, label + "-mesh", mesh);
+			KeepImpostor(stage, label + "-impostor", drawn);
+			const ImpostorScore score = CompareImpostors(mesh, drawn, size);
+			const std::string line = std::format(
+				"{}: overlap {:.3f}, area {:.3f}, brightness {:.3f}",
+				label,
+				score.Overlap,
+				score.Area,
+				score.Brightness
+			);
+			INFO(line);
+			if (std::getenv("IMPOSTOR_PICTURES") != nullptr) std::puts(line.c_str());
+			CHECK(mesh != drawn);
+			// All bare trees of a sweep are some 200 pixels at the smallest size.
+			CHECK(std::abs(score.Area - 1.0) <= (size < 16.0f ? 0.3 : 0.12));
+			CHECK(std::abs(score.Brightness - 1.0) <= 0.1);
+		}
+		// Its dots may not crawl more than the mesh's own do.
+		constexpr std::array<float, 3> TURNED{48.0f, 32.0f, 16.0f};
+		show(false);
+		const auto mesh = ImpostorTurn(stage, shape, TURNED);
+		show(true);
+		const auto drawn = ImpostorTurn(stage, shape, TURNED);
+		for (size_t size = 0; size < TURNED.size(); ++size) {
+			INFO("turning at " << TURNED[size] << " px: " << drawn[size] / mesh[size]);
+			if (std::getenv("IMPOSTOR_PICTURES") != nullptr)
+				std::printf("%s turning at %.0f px: %.2f\n", name, TURNED[size], drawn[size] / mesh[size]);
+			CHECK(drawn[size] <= 1.5 * mesh[size]);
+		}
+	}
+}
+
 // The normals of many leaves average into one that faces the light better than they do, and
 // a leaf that faces away has none. A crown taken for one smooth leaf was up to a third too
 // bright, most with the sun before the eye, so a wood grew a bright ring where impostors begin.

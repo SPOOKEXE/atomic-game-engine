@@ -27,6 +27,7 @@ void main() {
 	outShrink = vec3(1.0);
 	outLean = vec3(0.0);
 	outLabels = uvec3(0u);
+	outThin = 0.0;
 	float left = (float(gl_InstanceIndex) + at.x * 0.5 + 0.5) / check.Columns.x;
 	gl_Position = vec4(left * 2.0 - 1.0, at.y, 0.0, 1.0);
 }

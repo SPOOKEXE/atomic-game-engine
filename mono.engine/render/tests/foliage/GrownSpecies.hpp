@@ -11,12 +11,13 @@
 #include <cstddef>
 
 namespace engine::render::test {
-	// One level of a built-in species, 0 the finest. The same plant every time.
-	inline assets::MeshData GrownSpecies(const char *species, size_t level = 0) {
+	// One level of a built-in species, 0 the finest. A seed gives the same plant every
+	// time.
+	inline assets::MeshData GrownSpecies(const char *species, size_t level = 0, uint64_t seed = 3) {
 		const vegetation::SpeciesRecipe *const recipe = vegetation::FindBuiltInSpecies(species);
 		REQUIRE(recipe != nullptr);
 		const scene::SharedMeshGeometry grown =
-			vegetation::GrowPlantMesh(*recipe, {.Seed = 3, .Frame = {}}, level).Mesh.Geometry;
+			vegetation::GrowPlantMesh(*recipe, {.Seed = seed, .Frame = {}}, level).Mesh.Geometry;
 		assets::MeshData mesh;
 		for (size_t at = 0; at < grown.Positions.size(); ++at) {
 			const core::Vector3 &point = grown.Positions[at], &normal = grown.Normals[at];

@@ -2407,7 +2407,7 @@ namespace engine::render {
 				const ImpostorLookUniforms look{
 					from,
 					glm::vec4(atlas->Box.Centre, picture ? 1.0f : 0.0f),
-					glm::vec4(atlas->Box.Half, 0.0f)
+					glm::vec4(atlas->Box.Half, atlas->Thin)
 				};
 				SDL_PushGPUVertexUniformData(command, 1, &look, sizeof(look));
 			} else if (call.Texture != bound) {

@@ -61,7 +61,7 @@ namespace engine::render {
 		) {
 			state.Impostors->Bind(pass, atlas);
 			const ImpostorLookUniforms seen{
-				eye, glm::vec4(atlas.Box.Centre, anywhere ? 1.0f : 0.0f), glm::vec4(atlas.Box.Half, 0.0f)
+				eye, glm::vec4(atlas.Box.Centre, anywhere ? 1.0f : 0.0f), glm::vec4(atlas.Box.Half, atlas.Thin)
 			};
 			SDL_PushGPUVertexUniformData(command, 1, &seen, sizeof(seen));
 		}

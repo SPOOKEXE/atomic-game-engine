@@ -68,6 +68,18 @@ namespace engine::render {
 		std::span<const uint8_t> mesh, std::span<const uint8_t> impostor, uint32_t width, uint32_t height
 	);
 
+	// How much of what covers less than half a pixel has to be drawn so that an impostor covers as
+	// much as its mesh, for each of the four finest levels, packed as `ImpostorGap` of
+	// `impostor-look.glsl` reads it. Nought for what is solid.
+	//
+	// @param mesh, impostor Pictures as for `CompareImpostor`, with the area they cover in alpha.
+	float ImpostorThin(
+		std::span<const uint8_t> mesh, std::span<const uint8_t> impostor, uint32_t width, uint32_t height
+	);
+
+	// Makes of such a picture what is drawn of it: a pixel is there or it is not.
+	void CutImpostor(std::span<uint8_t> impostor, uint32_t width, float thin);
+
 	// Where a camera or a sun map looks from: the point, with one in w, or the way
 	// to a flat eye with nought.
 	glm::vec4 ImpostorEye(const glm::mat4 &viewProjection);

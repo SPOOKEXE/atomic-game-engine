@@ -53,6 +53,12 @@ namespace engine::render {
 		constexpr uint8_t IMPOSTOR_COVERED = 120;
 		// `IMPOSTOR_GAIN` of `impostor-common.glsl`.
 		constexpr float IMPOSTOR_GAIN = 2.0f;
+		// `IMPOSTOR_EDGE` of the same file, and how `impostor-look.glsl` packs `Thin`.
+		constexpr float IMPOSTOR_EDGE = 0.5f;
+		constexpr uint32_t IMPOSTOR_THIN_LEVELS = 4, IMPOSTOR_THIN_BITS = 6;
+		constexpr uint32_t IMPOSTOR_THIN_MOST = (1u << IMPOSTOR_THIN_BITS) - 1;
+		// The share of its area an impostor has to miss before any of it is drawn by lot.
+		constexpr float IMPOSTOR_LEAST_MISSING = 0.04f;
 
 		// `IMPOSTOR_FORMATS` in blocks.
 		constexpr std::array<SDL_GPUTextureFormat, IMPOSTOR_FORMATS.size()> IMPOSTOR_PACKED_FORMATS{
@@ -242,6 +248,60 @@ namespace engine::render {
 			worstShade,
 			float(double(area[1]) / double(area[0]))
 		};
+	}
+
+	float ImpostorThin(
+		std::span<const uint8_t> mesh, std::span<const uint8_t> impostor, uint32_t width, uint32_t height
+	) {
+		std::array<std::vector<float>, 2> covered;
+		float area = 0.0f;
+		for (size_t at = 3; at < mesh.size(); at += 4) {
+			covered[0].push_back(float(mesh[at]) / 255.0f);
+			covered[1].push_back(float(impostor[at]) / 255.0f);
+			area += covered[0].back();
+		}
+		uint32_t packed = 0;
+		for (uint32_t level = 0; level < IMPOSTOR_THIN_LEVELS; ++level) {
+			// Views are mixed at the first two levels, and one is read by itself at the others.
+			float drawn = 0.0f, below = 0.0f;
+			for (const float share : covered[level < 2 ? 1 : 0])
+				if (share >= IMPOSTOR_EDGE) {
+					++drawn;
+				} else {
+					below += share;
+				}
+			const float missing = area - drawn;
+			// Less than that is chance, as in the edges of a solid thing.
+			if (missing > area * IMPOSTOR_LEAST_MISSING)
+				packed |=
+					uint32_t(std::lround(missing / std::max(below, missing) * float(IMPOSTOR_THIN_MOST)))
+					<< level * IMPOSTOR_THIN_BITS;
+			// The next level as a mip has it.
+			width /= 2, height /= 2, area /= 4.0f;
+			for (std::vector<float> &picture : covered) {
+				std::vector<float> half(size_t(width) * height);
+				for (size_t at = 0; at < half.size(); ++at) {
+					const size_t from = (at / width * width * 2 + at % width) * 2;
+					half[at] = (picture[from] + picture[from + 1] + picture[from + width * 2] +
+								picture[from + width * 2 + 1]) /
+							   4.0f;
+				}
+				picture = std::move(half);
+			}
+		}
+		return float(packed);
+	}
+
+	void CutImpostor(std::span<uint8_t> impostor, uint32_t width, float thin) {
+		const float finest = float(uint32_t(thin) & IMPOSTOR_THIN_MOST) / float(IMPOSTOR_THIN_MOST);
+		const auto fraction = [](float value) { return value - std::floor(value); };
+		for (size_t pixel = 0; pixel < impostor.size() / 4; ++pixel) {
+			uint8_t &alpha = impostor[pixel * 4 + 3];
+			const float x = float(pixel % width) + 0.5f, y = float(pixel / width) + 0.5f;
+			const float lot = fraction(52.9829189f * fraction(y * 0.06711056f + x * 0.00583715f));
+			const float covered = float(alpha) / 255.0f;
+			alpha = covered >= IMPOSTOR_EDGE || covered * finest > lot ? 255 : 0;
+		}
 	}
 
 	uint32_t ImpostorViewsAFrame(uint64_t triangles, uint32_t left, uint64_t draws) {
@@ -731,15 +791,22 @@ namespace engine::render {
 		}
 		std::vector<uint8_t> pictures(bytes, bytes + (Beside ? 3 : 2) * size_t(PICTURE));
 		SDL_UnmapGPUTransferBuffer(state.Device, Readback);
-		Comparing = Comparisons.Start("compare impostor", [pictures = std::move(pictures)]() -> Verdict {
-			const std::span<const uint8_t> all(pictures);
-			Verdict verdict;
-			for (size_t other = 1; other < all.size() / PICTURE; ++other)
-				verdict[other - 1] = CompareImpostor(
-					all.first(PICTURE), all.subspan(other * PICTURE, PICTURE), IMPOSTOR_SIDE, IMPOSTOR_TILE
-				);
-			return verdict;
-		});
+		Comparing =
+			Comparisons.Start("compare impostor", [pictures = std::move(pictures)]() mutable -> Verdict {
+				const std::span<uint8_t> all(pictures), impostor = all.subspan(PICTURE, PICTURE);
+				const float thin = ImpostorThin(all.first(PICTURE), impostor, IMPOSTOR_SIDE, IMPOSTOR_TILE);
+				CutImpostor(impostor, IMPOSTOR_SIDE, thin);
+				Verdict verdict;
+				for (size_t other = 1; other < all.size() / PICTURE; ++other)
+					verdict[other - 1] = CompareImpostor(
+						all.first(PICTURE),
+						all.subspan(other * PICTURE, PICTURE),
+						IMPOSTOR_SIDE,
+						IMPOSTOR_TILE
+					);
+				verdict[0].Thin = thin;
+				return verdict;
+			});
 	}
 
 	void ImpostorLibrary::Rewind() {

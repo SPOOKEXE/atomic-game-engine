@@ -9,6 +9,7 @@
 // and Lighting of Forests", section 5.
 //
 // A shadow map defines IMPOSTOR_SHADOW: its depth does not run the way a scene's does.
+// The check of a new atlas defines IMPOSTOR_WHOLE: it wants all that is covered at all.
 #include "impostor-common.glsl"
 #include "scene-depth.glsl"
 
@@ -22,6 +23,7 @@ layout(location = 6) flat in vec4 inTurn;
 layout(location = 7) flat in vec3 inShrink;
 layout(location = 8) in vec3 inLean;
 layout(location = 9) flat in uvec3 inLabels;
+layout(location = 14) flat in float inThin;
 
 #ifndef IMPOSTOR_SAMPLERS
 #define IMPOSTOR_SAMPLERS
@@ -36,6 +38,10 @@ layout(depth_greater) out float gl_FragDepth;
 #else
 layout(depth_less) out float gl_FragDepth;
 #endif
+
+// How `inThin` holds a number for each of the finest levels: the finest lowest, each in so many
+// bits. A float holds all of them exactly.
+const uint IMPOSTOR_THIN_LEVELS = 4u, IMPOSTOR_THIN_BITS = 6u;
 
 // From this level on a tile lies on under a dozen pixels, and one view does for the three.
 const float IMPOSTOR_SMALL = 1.5;
@@ -87,6 +93,27 @@ ImpostorView ImpostorViewOf(vec2 tile, float weight, vec3 sight) {
 	ImpostorBasis(view.Direction, view.Right, view.Up);
 	view.Facing = max(dot(sight, view.Direction), 0.2);
 	return view;
+}
+
+// How much of what a level of the atlas covers thinly is drawn, from 0 to 1.
+float ImpostorThin(uint level) {
+	const uint most = (1u << IMPOSTOR_THIN_BITS) - 1u;
+	return float(uint(inThin) >> min(level, IMPOSTOR_THIN_LEVELS - 1u) * IMPOSTOR_THIN_BITS & most) / float(most);
+}
+
+// Whether a pixel is too thinly covered to be drawn. Cut at half covered, an outline stands where
+// the mesh's does. But twigs thinner than a pixel never cover half of one and would all be gone.
+// So the check of an atlas finds out how much area the cut takes at each level (`ImpostorThin` in
+// ImpostorLibrary.cpp), and that much of what is below the cut is drawn by lot, by how much of
+// its pixel it covers: a twig is a dotted line then, as it is of the mesh. A solid thing misses
+// nothing and is only cut.
+bool ImpostorGap(float covered, float level) {
+	if (covered >= IMPOSTOR_EDGE) return false;
+	uint near = uint(level);
+	float thin = mix(ImpostorThin(near), ImpostorThin(near + 1u), fract(level));
+	// Turned against the pattern of `FoliageFaded`, or the two would fade together.
+	float lot = fract(52.9829189 * fract(dot(gl_FragCoord.yx, vec2(0.06711056, 0.00583715))));
+	return covered * thin <= lot;
 }
 
 // Discards a pixel with nothing there. What cannot be seen is found out with as few reads as
@@ -148,7 +175,11 @@ ImpostorHit LookIntoImpostor() {
 		colour += textureLod(impostorColour, atSecond, level) * second.Weight;
 		colour += textureLod(impostorColour, atThird, level) * third.Weight;
 	}
-	if (colour.a < IMPOSTOR_EDGE) discard;
+#ifdef IMPOSTOR_WHOLE
+	if (colour.a <= 0.0) discard;
+#else
+	if (ImpostorGap(colour.a, level)) discard;
+#endif
 	vec3 normal = textureLod(impostorSurface, at, level).xyz * first.Weight;
 	vec4 traits = textureLod(impostorTraits, at, level) * first.Weight;
 	if (mixed) {
