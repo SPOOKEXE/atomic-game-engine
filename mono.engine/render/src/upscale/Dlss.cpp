@@ -81,6 +81,10 @@ namespace engine::render {
 			NVSDK_NGX_Parameter *Capabilities = nullptr;
 			std::string Why;
 			bool Tried = false, Started = false;
+			// Whether a network once did not start, as on a card with no room. NVIDIA's cleanup
+			// crashes after that. Left alone it does so once the program has returned, and not
+			// while the renderer closes.
+			bool Failed = false;
 
 			// Loads the runtime the first time, and says in `Why` and the log what stood in the way.
 			void Start();
@@ -170,7 +174,7 @@ namespace engine::render {
 		void SDLCALL Close(void *held, bool retired) {
 			const std::unique_ptr<DlssDevice> device(static_cast<DlssDevice *>(held));
 			// Work that may still run must keep what it uses.
-			if (!device->Started || !retired) return;
+			if (!device->Started || device->Failed || !retired) return;
 			if (device->Capabilities != nullptr) NVSDK_NGX_VULKAN_DestroyParameters(device->Capabilities);
 			NVSDK_NGX_VULKAN_Shutdown1(device->Native->Device);
 		}
@@ -272,6 +276,7 @@ namespace engine::render {
 				Code(result)
 			);
 			Feature = nullptr;
+			Owner.Failed = true;
 			return false;
 		}
 	};
