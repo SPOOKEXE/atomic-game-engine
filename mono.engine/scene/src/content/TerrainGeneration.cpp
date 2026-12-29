@@ -116,7 +116,8 @@ namespace engine::scene {
 		std::vector<Wanted> WantedChunks(
 			const std::vector<std::pair<double, double>> &viewers, double extent, double reach, size_t most
 		) {
-			std::map<ChunkKey, double> nearest;
+			ENGINE_PROFILE_CAT("find ground squares", core::ProfileCategory::Terrain);
+			std::vector<Wanted> wanted;
 			const double reachSquared = reach * reach;
 			for (const auto &[x, z] : viewers) {
 				if (!std::isfinite(x) || !std::isfinite(z)) continue;
@@ -134,23 +135,27 @@ namespace engine::scene {
 							continue;
 						const ChunkKey key{static_cast<int32_t>(keyX), static_cast<int32_t>(keyZ)};
 						const double distance = DistanceSquared(x, z, key, extent);
-						if (distance > reachSquared) continue;
-						const auto [at, inserted] = nearest.emplace(key, distance);
-						if (!inserted) at->second = std::min(at->second, distance);
+						if (distance <= reachSquared) wanted.push_back({key, distance});
 					}
 				}
 			}
-			std::vector<Wanted> wanted;
-			wanted.reserve(nearest.size());
-			for (const auto &[key, distance] : nearest)
-				wanted.push_back({key, distance});
-			// Distance then coordinates, so ties break the same way everywhere.
-			std::sort(wanted.begin(), wanted.end(), [](const Wanted &left, const Wanted &right) {
-				if (left.DistanceSquared != right.DistanceSquared)
-					return left.DistanceSquared < right.DistanceSquared;
-				return left.Key < right.Key;
-			});
-			if (wanted.size() > most) wanted.resize(most);
+			// Of a square that several see, the nearest of them counts.
+			if (viewers.size() > 1) {
+				std::ranges::sort(wanted, {}, [](const Wanted &square) {
+					return std::pair(square.Key, square.DistanceSquared);
+				});
+				const auto twice = std::ranges::unique(wanted, {}, &Wanted::Key);
+				wanted.erase(twice.begin(), twice.end());
+			}
+			// Distance then coordinates, so ties break the same way everywhere. Of twice as many
+			// as are wanted only the nearest need an order.
+			const size_t count = std::min(wanted.size(), most);
+			std::ranges::partial_sort(
+				wanted, wanted.begin() + static_cast<std::ptrdiff_t>(count), {}, [](const Wanted &square) {
+					return std::pair(square.DistanceSquared, square.Key);
+				}
+			);
+			wanted.resize(count);
 			return wanted;
 		}
 
@@ -358,7 +363,7 @@ namespace engine::scene {
 		const TerrainChunk &chunk,
 		const std::array<double, 3> &centre,
 		const core::Vector3 &halfExtent,
-		EditableMeshGeometry geometry,
+		const PreparedEditableMesh &mesh,
 		bool drawn
 	) {
 		PartDesc desc;
@@ -374,7 +379,7 @@ namespace engine::scene {
 		const ecs::Entity made = MakePart(store, desc);
 		if (made == ecs::NULL_ENTITY) return false;
 		store.Set(made, chunk);
-		if (geometry.Indices.empty()) {
+		if (mesh.Geometry.Indices.empty()) {
 			// A hole that reaches through: nothing to meet, and no shape to bake.
 			if (auto *collider = store.GetMutable<Collider>(made)) {
 				collider->Trigger = true;
@@ -385,7 +390,9 @@ namespace engine::scene {
 			// The mesh is already centred, so the fit is its own box and the
 			// renderer draws it unscaled.
 			store.Set(made, EditableMeshFit{half * -1.0f, half});
-			if (ReplaceEditableMesh(store, made, std::move(geometry)) == EditableMeshCommit::Invalid) {
+			const EditableMesh *const held = store.Get<EditableMesh>(made);
+			if (held != nullptr &&
+				CommitEditableMesh(store, made, mesh, held->Revision) == EditableMeshCommit::Invalid) {
 				store.DestroyInstance(made);
 				return false;
 			}
@@ -446,7 +453,7 @@ namespace engine::scene {
 		size_t changed = 0;
 		std::map<ChunkKey, Standing> present;
 		std::vector<ecs::Entity> doomed;
-		store.Each<const TerrainChunk>([&](ecs::Entity entity, const TerrainChunk &chunk) {
+		const auto sort = [&](ecs::Entity entity, const TerrainChunk &chunk) {
 			const ChunkKey key{chunk.X, chunk.Z};
 			bool keep =
 				terrain != ecs::NULL_ENTITY && chunk.Signature != 0 && store.ParentOf(entity) == terrain;
@@ -470,7 +477,11 @@ namespace engine::scene {
 			} else {
 				doomed.push_back(entity);
 			}
-		});
+		};
+		{
+			ENGINE_PROFILE_CAT("compare standing ground", core::ProfileCategory::Terrain);
+			store.Each<const TerrainChunk>(sort);
+		}
 		std::vector<ChunkKey> replaced;
 		for (auto &[key, standing] : present) {
 			if (standing.Chunk == ecs::NULL_ENTITY || standing.Old == ecs::NULL_ENTITY) continue;
@@ -486,10 +497,12 @@ namespace engine::scene {
 			for (const ChunkKey &key : replaced)
 				squares.Replaced(key);
 
-		std::vector<ChunkKey> missing;
-		std::vector<uint64_t> signatures;
+		std::vector<ChunkKey> missing, later;
+		std::vector<uint64_t> signatures, laterSignatures;
 		size_t held = present.size(), spent = 0;
+		bool isSpent = false;
 		for (const Wanted &want : wanted) {
+			if (isSpent && (!squares.Ahead || later.size() >= GROUND_SQUARES_AHEAD)) break;
 			const auto standing = present.find(want.Key);
 			const bool replaces = standing != present.end();
 			if (replaces ? standing->second.Chunk != ecs::NULL_ENTITY : held >= squares.Most) continue;
@@ -498,22 +511,31 @@ namespace engine::scene {
 			const size_t cost = squares.Cost ? squares.Cost(want.Key) : 1;
 			// Somebody who appears where there is no ground yet does not wait for it.
 			const bool stoodOn = squares.Solid && !replaces && want.DistanceSquared <= STOOD_ON * STOOD_ON;
-			if (!stoodOn && spent != 0 && spent + cost > budget) break;
+			isSpent = isSpent || (!stoodOn && spent != 0 && spent + cost > budget);
+			if (isSpent) {
+				later.push_back(want.Key);
+				laterSignatures.push_back(signature);
+				continue;
+			}
 			spent += cost;
 			missing.push_back(want.Key);
 			signatures.push_back(signature);
 			held += replaces ? 0 : 1;
 		}
-		if (squares.Prepare && !missing.empty()) squares.Prepare(missing);
+		if (squares.Prepare && !missing.empty()) squares.Prepare(missing, signatures);
 		size_t built = 0;
-		for (; built < missing.size(); ++built) {
-			if (!squares.Build(missing[built], signatures[built])) break;
-			const auto standing = present.find(missing[built]);
-			if (standing == present.end())
-				present.emplace(missing[built], Standing{});
-			else if (!squares.Solid)
-				store.DestroyInstance(standing->second.Old);
+		{
+			ENGINE_PROFILE_CAT("place ground squares", core::ProfileCategory::Terrain);
+			for (; built < missing.size(); ++built) {
+				if (!squares.Build(missing[built], signatures[built])) break;
+				const auto standing = present.find(missing[built]);
+				if (standing == present.end())
+					present.emplace(missing[built], Standing{});
+				else if (!squares.Solid)
+					store.DestroyInstance(standing->second.Old);
+			}
 		}
+		if (squares.Ahead && !later.empty()) squares.Ahead(later, laterSignatures);
 		core::FrameGraph::Count(
 			"terrain chunks", core::ProfileCategory::Terrain, static_cast<double>(present.size())
 		);
@@ -571,7 +593,7 @@ namespace engine::scene {
 						{key.X, key.Z, made},
 						{(key.X + 0.5) * extent, built.Centre.Y, (key.Z + 0.5) * extent},
 						built.HalfExtent,
-						std::move(built.Geometry),
+						PrepareEditableMesh(std::move(built.Geometry)),
 						true
 					);
 				},

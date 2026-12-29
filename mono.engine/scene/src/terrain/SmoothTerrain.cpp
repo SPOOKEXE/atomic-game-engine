@@ -21,7 +21,6 @@
 #include <functional>
 #include <iterator>
 #include <limits>
-#include <map>
 #include <string>
 #include <utility>
 
@@ -610,25 +609,37 @@ namespace engine::scene {
 		if (bricks.empty()) return true;
 
 		using Place = std::array<int32_t, 3>;
-		std::map<Place, std::vector<const TerrainPlacedBrick *>> changed;
+		// By region, and in one as they came: of two with one key the last counts.
+		std::vector<std::pair<Place, const TerrainPlacedBrick *>> rows;
+		rows.reserve(bricks.size());
+		size_t more = 0;
 		for (const TerrainPlacedBrick &brick : bricks) {
 			const Place place{brick.Key.X >> 1, brick.Key.Y >> 1, brick.Key.Z >> 1};
 			for (const int32_t part : place)
 				if (part < -MAXIMUM_REGION || part >= MAXIMUM_REGION) return false;
-			changed[place].push_back(&brick);
+			rows.emplace_back(place, &brick);
+			more += brick.Brick != nullptr ? 1 : 0;
 		}
-		std::map<Place, ecs::Entity> held;
+		std::ranges::stable_sort(rows, {}, [](const auto &row) { return row.first; });
+		struct Change {
+			Place At{};
+			// Its rows in `rows`.
+			size_t First = 0, Last = 0;
+			ecs::Entity Held = ecs::NULL_ENTITY;
+		};
+		std::vector<Change> changed;
+		for (size_t index = 0; index < rows.size(); ++index) {
+			if (changed.empty() || changed.back().At != rows[index].first)
+				changed.push_back({rows[index].first, index});
+			changed.back().Last = index + 1;
+		}
 		store.Each<const TerrainRegion>([&](ecs::Entity entity, const TerrainRegion &region) {
 			const Place place{region.X, region.Y, region.Z};
-			if (!changed.contains(place)) return;
-			const auto [at, made] = held.emplace(place, entity);
+			const auto at = std::ranges::lower_bound(changed, place, {}, &Change::At);
+			if (at == changed.end() || at->At != place) return;
 			// The one `GatherTerrain` reads.
-			if (!made && entity.Id < at->second.Id) at->second = entity;
+			if (at->Held == ecs::NULL_ENTITY || entity.Id < at->Held.Id) at->Held = entity;
 		});
-		size_t more = 0;
-		for (const auto &[place, rows] : changed)
-			for (const TerrainPlacedBrick *const row : rows)
-				if (row->Brick != nullptr) ++more;
 		const auto volume = GatherTerrain(store).Volume;
 		if (volume->Bricks().size() + more > MAX_TERRAIN_BRICKS) {
 			for (const TerrainPlacedBrick &brick : bricks)
@@ -636,28 +647,29 @@ namespace engine::scene {
 			if (volume->Bricks().size() + more > MAX_TERRAIN_BRICKS) return false;
 		}
 
-		for (const auto &[place, rows] : changed) {
-			const auto at = held.find(place);
+		for (const auto &[place, begin, end, held] : changed) {
+			const bool stands = held != ecs::NULL_ENTITY;
 			TerrainRegion region;
-			if (at != held.end())
-				region = *store.Get<TerrainRegion>(at->second);
+			if (stands)
+				region = *store.Get<TerrainRegion>(held);
 			else
 				region.X = place[0], region.Y = place[1], region.Z = place[2];
-			for (const TerrainPlacedBrick *const row : rows) {
-				const size_t index = BrickInRegion(row->Key);
-				region.Bricks[index] = row->Brick;
-				region.Signatures[index] = row->Brick == nullptr ? 0
-										   : row->Signature != 0 ? row->Signature
-																 : TerrainBrickSignature(*row->Brick);
+			for (size_t index = begin; index < end; ++index) {
+				const TerrainPlacedBrick *const row = rows[index].second;
+				const size_t slot = BrickInRegion(row->Key);
+				region.Bricks[slot] = row->Brick;
+				region.Signatures[slot] = row->Brick == nullptr ? 0
+										  : row->Signature != 0 ? row->Signature
+																: TerrainBrickSignature(*row->Brick);
 			}
 			Sign(region);
 			const bool empty =
 				std::ranges::all_of(region.Bricks, [](const auto &brick) { return brick == nullptr; });
-			if (at != held.end()) {
+			if (stands) {
 				if (empty)
-					store.DestroyInstance(at->second);
-				else if (region.Key != store.Get<TerrainRegion>(at->second)->Key)
-					store.Set(at->second, std::move(region));
+					store.DestroyInstance(held);
+				else if (region.Key != store.Get<TerrainRegion>(held)->Key)
+					store.Set(held, std::move(region));
 				continue;
 			}
 			if (empty) continue;

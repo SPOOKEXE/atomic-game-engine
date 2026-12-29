@@ -3,13 +3,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 #include <unordered_map>
 
 namespace engine::scene {
 	namespace {
 		constexpr int32_t CELLS = TERRAIN_CHUNK_CELLS;
 		// Corners kept for a chunk: one cell more than its own on every side.
-		constexpr int32_t SIDE = CELLS + 3;
+		constexpr int32_t CORNER_SIDE = CELLS + 3;
 		// A vertex holds a cell of its own level or one above, and a parent.
 		static_assert(size_t(CELLS + 2) * (CELLS + 2) * (CELLS + 2) + size_t(18) * 18 * 6 < 65536);
 
@@ -47,11 +48,12 @@ namespace engine::scene {
 		// two.
 		//
 		// @param distance The field at a corner of the lattice.
+		// @param find   The brick a corner is in, or null.
 		// @param edited Whether a brick may be near.
-		template <class Distance>
+		template <class Distance, class Find>
 		CellVertex PlaceVertex(
-			const TerrainField &field,
 			const Distance &distance,
+			const Find &find,
 			const std::array<int32_t, 3> &low,
 			int32_t step,
 			const std::array<float, 8> &corners,
@@ -68,11 +70,11 @@ namespace engine::scene {
 					toward[axis] = ((to >> axis) & 1) - ((from >> axis) & 1);
 				}
 				const auto brick = [&](int32_t along) {
-					return field.Volume->Find(TerrainBrickOf(
+					return find(
 							   start[0] + toward[0] * along,
 							   start[1] + toward[1] * along,
 							   start[2] + toward[2] * along
-						   )) != nullptr;
+						   ) != nullptr;
 				};
 				if (!brick(0) && !brick(step)) return straight;
 				int32_t near = 0, far = step;
@@ -166,17 +168,16 @@ namespace engine::scene {
 			normal = length > 1e-9f ? normal * (1.0f / length) : core::Vector3{0.0f, 1.0f, 0.0f};
 			vertex.Normal = PackTerrainNormal(normal);
 			// The corner just inside the ground says what it is made of.
-			if (field.Volume != nullptr && !field.Volume->Empty()) {
+			if (edited) {
 				float nearest = -1e30f;
 				for (int32_t index = 0; index < 8; ++index) {
 					if (corners[size_t(index)] >= 0.0f || corners[size_t(index)] < nearest) continue;
-					const uint8_t material = field.MaterialAt(
-						low[0] + (index & 1) * step,
-						low[1] + ((index >> 1) & 1) * step,
-						low[2] + ((index >> 2) & 1) * step
-					);
+					const int32_t x = low[0] + (index & 1) * step, y = low[1] + ((index >> 1) & 1) * step,
+								  z = low[2] + ((index >> 2) & 1) * step;
+					const TerrainBrick *const brick = find(x, y, z);
 					nearest = corners[size_t(index)];
-					vertex.Material = material;
+					vertex.Material =
+						brick != nullptr ? brick->Material[TerrainCornerOf(x, y, z)] : TERRAIN_NATURAL;
 				}
 			}
 			return vertex;
@@ -246,16 +247,16 @@ namespace engine::scene {
 				const double floor = double(Origin[1] - Step) * Field.VoxelSize;
 				const double ceiling = double(Origin[1] + (CELLS + 1) * Step) * Field.VoxelSize;
 				if (!Edited && (Column.Highest < floor || Column.Lowest > ceiling)) return false;
-				Corners.resize(size_t(SIDE) * SIDE * SIDE);
-				for (int32_t z = 0; z < SIDE; ++z)
-					for (int32_t y = 0; y < SIDE; ++y) {
+				Corners.resize(size_t(CORNER_SIDE) * CORNER_SIDE * CORNER_SIDE);
+				for (int32_t z = 0; z < CORNER_SIDE; ++z)
+					for (int32_t y = 0; y < CORNER_SIDE; ++y) {
 						const float up = float(double(Origin[1] + (y - 1) * Step) * Field.VoxelSize);
-						float *const row = &Corners[(size_t(z) * SIDE + size_t(y)) * SIDE];
+						float *const row = &Corners[(size_t(z) * CORNER_SIDE + size_t(y)) * CORNER_SIDE];
 						const float *const heights =
 							&Column.Heights
 								 [size_t(z - 1 + TerrainColumn::MARGIN) * TerrainColumn::SIDE +
 								  size_t(TerrainColumn::MARGIN - 1)];
-						for (int32_t x = 0; x < SIDE; ++x)
+						for (int32_t x = 0; x < CORNER_SIDE; ++x)
 							row[x] = up - heights[x];
 					}
 				if (Edited) Overlay();
@@ -264,25 +265,60 @@ namespace engine::scene {
 
 			// Writes the bricks' distances over the ground's.
 			void Overlay() {
-				for (int32_t z = 0; z < SIDE; ++z)
-					for (int32_t x = 0; x < SIDE; ++x) {
-						const int32_t cx = Origin[0] + (x - 1) * Step, cz = Origin[2] + (z - 1) * Step;
-						// A column passes through few bricks, so each is looked up once.
-						const TerrainBrick *brick = nullptr;
-						int32_t found = INT32_MIN;
-						for (int32_t y = 0; y < SIDE; ++y) {
-							const int32_t cy = Origin[1] + (y - 1) * Step;
-							const TerrainBrickKey key = TerrainBrickOf(cx, cy, cz);
-							if (key.Y != found) {
-								brick = Field.Volume->Find(key);
-								found = key.Y;
-							}
-							if (brick != nullptr)
-								Corners[(size_t(z) * SIDE + size_t(y)) * SIDE + size_t(x)] =
-									float(brick->Distance[TerrainCornerOf(cx, cy, cz)]) * Field.VoxelSize /
-									TERRAIN_DISTANCE_STEPS;
-						}
-					}
+				const std::array<int32_t, 3> low{Origin[0] - Step, Origin[1] - Step, Origin[2] - Step};
+				const int32_t wide = (CORNER_SIDE - 1) * Step;
+				const TerrainBrickKey from = TerrainBrickOf(low[0], low[1], low[2]);
+				const TerrainBrickKey to = TerrainBrickOf(low[0] + wide, low[1] + wide, low[2] + wide);
+				const std::span<const TerrainPlacedBrick> bricks = Field.Volume->Bricks();
+				const auto seek = [&](auto at, const TerrainBrickKey &key) {
+					return std::ranges::lower_bound(at, bricks.end(), key, {}, &TerrainPlacedBrick::Key);
+				};
+				// They are in order of their keys, so those outside the box are stepped over in
+				// runs.
+				for (auto at = seek(bricks.begin(), from); at != bricks.end() && at->Key.X <= to.X;) {
+					const TerrainBrickKey &key = at->Key;
+					if (key.Y < from.Y)
+						at = seek(at, {key.X, from.Y, from.Z});
+					else if (key.Y > to.Y)
+						at = seek(at, {key.X + 1, from.Y, from.Z});
+					else if (key.Z < from.Z)
+						at = seek(at, {key.X, key.Y, from.Z});
+					else if (key.Z > to.Z)
+						at = seek(at, {key.X, key.Y + 1, from.Z});
+					else
+						Write(*at++, low);
+				}
+			}
+
+			// Writes those corners of a brick that are the chunk's too.
+			//
+			// @param low Of the corners the chunk keeps.
+			void Write(const TerrainPlacedBrick &placed, const std::array<int32_t, 3> &low) {
+				const std::array<int32_t, 3> key{placed.Key.X, placed.Key.Y, placed.Key.Z};
+				std::array<int32_t, 3> first{}, last{};
+				for (size_t axis = 0; axis < 3; ++axis) {
+					const int32_t begin = key[axis] * TERRAIN_BRICK - low[axis];
+					first[axis] = std::max(0, (begin + Step - 1) >> Level);
+					last[axis] = std::min(CORNER_SIDE - 1, (begin + TERRAIN_BRICK - 1) >> Level);
+				}
+				for (int32_t z = first[2]; z <= last[2]; ++z)
+					for (int32_t y = first[1]; y <= last[1]; ++y)
+						for (int32_t x = first[0]; x <= last[0]; ++x)
+							Corners[(size_t(z) * CORNER_SIDE + size_t(y)) * CORNER_SIDE + size_t(x)] =
+								float(placed.Brick->Distance[TerrainCornerOf(
+									low[0] + x * Step, low[1] + y * Step, low[2] + z * Step
+								)]) *
+								Field.VoxelSize / TERRAIN_DISTANCE_STEPS;
+			}
+
+			// The brick a corner is in, or null. A vertex reads corners close together, so the
+			// last found of each eight neighbours are kept.
+			const TerrainBrick *BrickAt(int32_t x, int32_t y, int32_t z) const {
+				if (!Edited) return nullptr;
+				const TerrainBrickKey key = TerrainBrickOf(x, y, z);
+				Found &found = Near[size_t(key.X & 1) | size_t(key.Y & 1) << 1 | size_t(key.Z & 1) << 2];
+				if (!found.Known || found.Key != key) found = {key, Field.Volume->Find(key), true};
+				return found.Brick;
 			}
 
 			// The field at any corner a vertex reads.
@@ -294,11 +330,13 @@ namespace engine::scene {
 				// Most are corners `Sample` has read already.
 				if (kept && (oy & part) == 0) {
 					const int32_t cy = oy >> Level;
-					if (std::min({cx, cy, cz}) >= -1 && std::max({cx, cy, cz}) < SIDE - 1)
+					if (std::min({cx, cy, cz}) >= -1 && std::max({cx, cy, cz}) < CORNER_SIDE - 1)
 						return Corner(cx, cy, cz);
 				}
+				if (const TerrainBrick *const brick = BrickAt(x, y, z))
+					return float(brick->Distance[TerrainCornerOf(x, y, z)]) * Field.VoxelSize /
+						   TERRAIN_DISTANCE_STEPS;
 				const float height = kept ? Column.At(cx, cz) : Field.HeightAt(x, z);
-				if (Edited) return Field.DistanceAt(x, y, z, height);
 				return float(double(y) * Field.VoxelSize) - height;
 			}
 
@@ -306,7 +344,8 @@ namespace engine::scene {
 				const std::array<int32_t, 3> &low, int32_t step, const std::array<float, 8> &corners
 			) const {
 				const auto distance = [this](int32_t x, int32_t y, int32_t z) { return DistanceAt(x, y, z); };
-				return PlaceVertex(Field, distance, low, step, corners, Edited);
+				const auto find = [this](int32_t x, int32_t y, int32_t z) { return BrickAt(x, y, z); };
+				return PlaceVertex(distance, find, low, step, corners, Edited);
 			}
 
 			// A cell `size` of the chunk's own wide, from its own corners.
@@ -325,7 +364,7 @@ namespace engine::scene {
 			}
 
 			float Corner(int32_t x, int32_t y, int32_t z) const {
-				return Corners[(size_t(z + 1) * SIDE + size_t(y + 1)) * SIDE + size_t(x + 1)];
+				return Corners[(size_t(z + 1) * CORNER_SIDE + size_t(y + 1)) * CORNER_SIDE + size_t(x + 1)];
 			}
 
 			static int32_t Side(int32_t cell) {
@@ -467,6 +506,13 @@ namespace engine::scene {
 			std::array<int32_t, 3> Origin;
 			uint8_t Level;
 			bool Edited = false;
+			struct Found {
+				TerrainBrickKey Key;
+				const TerrainBrick *Brick = nullptr;
+				bool Known = false;
+			};
+			// By whether each part of the key is odd.
+			mutable std::array<Found, 8> Near{};
 			std::vector<float> Corners;
 			std::vector<uint16_t> CellRows;
 			std::unordered_map<uint32_t, uint16_t> Coarse;

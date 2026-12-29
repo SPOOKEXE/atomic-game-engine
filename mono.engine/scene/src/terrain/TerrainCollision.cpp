@@ -1,5 +1,6 @@
 // Smooth ground as things collide with it.
 
+#include "GroundPieces.hpp"
 #include "TerrainStreaming.hpp"
 
 #include <engine/core/Profiling.hpp>
@@ -23,158 +24,7 @@
 #include <utility>
 
 namespace engine::scene::detail {
-	// Heights of the squares last built, kept because an edit does not change them
-	// and they are most of what building one again costs.
-	struct TerrainHeights {
-		static constexpr size_t KEPT = 64;
-		uint64_t Recipe = 0;
-		// The last used is last.
-		std::vector<std::shared_ptr<const TerrainColumn>> Columns;
-
-		std::shared_ptr<const TerrainColumn> Take(const GroundSquare &square) {
-			const auto at = std::ranges::find_if(Columns, [&](const auto &column) {
-				return column->X == square.X && column->Z == square.Z;
-			});
-			if (at == Columns.end()) return nullptr;
-			auto found = *at;
-			Columns.erase(at);
-			return found;
-		}
-		void Keep(std::shared_ptr<const TerrainColumn> column) {
-			if (Columns.size() >= KEPT) Columns.erase(Columns.begin());
-			Columns.push_back(std::move(column));
-		}
-	};
-
 	namespace {
-		const TerrainEditedColumn *
-		EditedAt(const std::vector<TerrainEditedColumn> &columns, const GroundSquare &square) {
-			const auto at = std::ranges::lower_bound(
-				columns, std::tuple(square.X, square.Z), {}, [](const TerrainEditedColumn &column) {
-					return std::tuple(column.X, column.Z);
-				}
-			);
-			return at != columns.end() && at->X == square.X && at->Z == square.Z ? &*at : nullptr;
-		}
-
-		// The ground of one square as one mesh round its middle.
-		struct GroundPiece {
-			GroundSquare Square;
-			const TerrainEditedColumn *Edited = nullptr;
-			std::shared_ptr<const TerrainColumn> Heights;
-			// The chunks above each other, lowest first, and their surfaces.
-			std::vector<int32_t> Chunks;
-			std::vector<TerrainChunkSurface> Surfaces;
-			EditableMeshGeometry Mesh;
-			// Metres from the world's zero.
-			std::array<double, 3> Centre{};
-			core::Vector3 HalfExtent;
-		};
-
-		// Which chunks of its square a piece is made of.
-		void ListChunks(const TerrainSnapshot &ground, GroundPiece &out) {
-			const TerrainColumn &column = *out.Heights;
-			const double side = double(ground.VoxelSize) * TERRAIN_CHUNK_CELLS;
-			if (ground.Height != nullptr) {
-				// A surface vertex can sit a cell away from the height it stands for.
-				const auto low = int32_t(std::floor((double(column.Lowest) - ground.VoxelSize) / side));
-				const auto high = int32_t(std::floor((double(column.Highest) + ground.VoxelSize) / side));
-				for (int32_t y = low; y <= high; ++y)
-					out.Chunks.push_back(y);
-			}
-			if (out.Edited != nullptr) {
-				const std::span<const int32_t> heights = out.Edited->Heights();
-				out.Chunks.insert(out.Chunks.end(), heights.begin(), heights.end());
-			}
-			std::ranges::sort(out.Chunks);
-			const auto spare = std::ranges::unique(out.Chunks);
-			out.Chunks.erase(spare.begin(), spare.end());
-			out.Surfaces.resize(out.Chunks.size());
-		}
-
-		// Joins a piece's surfaces.
-		void JoinPiece(const TerrainSnapshot &ground, GroundPiece &out) {
-			const GroundSquare &square = out.Square;
-			const double side = double(ground.VoxelSize) * TERRAIN_CHUNK_CELLS;
-			// What the mesh's own zero is above the world's.
-			const double base = out.Chunks.empty() ? 0.0 : double(out.Chunks.front()) * side;
-			const float step = ground.VoxelSize / TERRAIN_VERTEX_STEPS;
-			for (size_t index = 0; index < out.Chunks.size(); ++index) {
-				const TerrainChunkSurface &surface = out.Surfaces[index];
-				const auto first = uint32_t(out.Mesh.Positions.size());
-				const float up = float(double(out.Chunks[index]) * side - base);
-				for (const TerrainVertex &vertex : surface.Vertices) {
-					out.Mesh.Positions.push_back(
-						{float(vertex.Position[0]) * step,
-						 float(vertex.Position[1]) * step + up,
-						 float(vertex.Position[2]) * step}
-					);
-					out.Mesh.Normals.push_back(UnpackTerrainNormal(vertex.Normal));
-				}
-				for (const uint16_t part : surface.Indices)
-					out.Mesh.Indices.push_back(first + part);
-			}
-			EditableMeshGeometry &mesh = out.Mesh;
-			core::Vector3 least{}, most{};
-			if (!mesh.Positions.empty()) least = most = mesh.Positions.front();
-			for (const core::Vector3 &position : mesh.Positions) {
-				least = {
-					std::min(least.X, position.X),
-					std::min(least.Y, position.Y),
-					std::min(least.Z, position.Z)
-				};
-				most = {
-					std::max(most.X, position.X), std::max(most.Y, position.Y), std::max(most.Z, position.Z)
-				};
-			}
-			const core::Vector3 middle = (least + most) * 0.5f;
-			for (core::Vector3 &position : mesh.Positions)
-				position = position - middle;
-			mesh.UVs.resize(mesh.Positions.size());
-			mesh.Colours.resize(mesh.Positions.size(), {1.0f, 1.0f, 1.0f});
-			mesh.Alphas.resize(mesh.Positions.size(), 0.0f);
-			out.Centre = {square.X * side + middle.X, base + middle.Y, square.Z * side + middle.Z};
-			out.HalfExtent = (most - least) * 0.5f;
-		}
-
-		// Works out the pieces, on every thread there is. Waited for, so a tick ends the
-		// same however many there are.
-		void MakePieces(const TerrainSnapshot &ground, std::vector<GroundPiece> &pieces) {
-			ENGINE_PROFILE_CAT("collide smooth terrain", core::ProfileCategory::Terrain);
-			const TerrainField field = ground.Field();
-			const auto each = [](size_t count, const auto &work) {
-				parallel::Jobs::For(
-					count,
-					1,
-					[&](size_t from, size_t to) {
-						for (size_t index = from; index < to; ++index)
-							work(index);
-					},
-					2
-				);
-			};
-			each(pieces.size(), [&](size_t index) {
-				GroundPiece &piece = pieces[index];
-				if (piece.Heights == nullptr)
-					piece.Heights = std::make_shared<const TerrainColumn>(
-						SampleTerrainColumn(field, piece.Square.X, piece.Square.Z, 0)
-					);
-				ListChunks(ground, piece);
-			});
-			std::vector<std::pair<GroundPiece *, size_t>> chunks;
-			for (GroundPiece &piece : pieces)
-				for (size_t index = 0; index < piece.Chunks.size(); ++index)
-					chunks.emplace_back(&piece, index);
-			const TerrainSurroundings around = TerrainSurroundings::Uniform(0);
-			each(chunks.size(), [&](size_t index) {
-				const auto &[piece, at] = chunks[index];
-				piece->Surfaces[at] = MeshTerrainChunk(
-					field, *piece->Heights, {piece->Square.X, piece->Chunks[at], piece->Square.Z, 0}, around
-				);
-			});
-			each(pieces.size(), [&](size_t index) { JoinPiece(ground, pieces[index]); });
-		}
-
 		// Whether physics has baked what a chunk collides with. It may put a bake off to
 		// a later tick, and cuts a large mesh into cells that bake one by one.
 		class SolidChunks {
@@ -299,14 +149,15 @@ namespace engine::scene::detail {
 		const auto columns = TerrainEditedColumnsOf(store);
 		if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
 		// Its own hold, because a chunk may add a resource and move the one it is in.
-		std::shared_ptr<TerrainHeights> kept = store.Resource<TerrainHeightsHeld>()->Heights;
-		if (kept == nullptr) {
-			kept = std::make_shared<TerrainHeights>();
-			store.ResourceMutable<TerrainHeightsHeld>()->Heights = kept;
+		std::shared_ptr<GroundPiecesHeld> held = store.Resource<TerrainHeightsHeld>()->Pieces;
+		if (held == nullptr) {
+			held = std::make_shared<GroundPiecesHeld>();
+			store.ResourceMutable<TerrainHeightsHeld>()->Pieces = held;
 		}
-		TerrainHeights &heights = *kept;
-		if (std::exchange(heights.Recipe, ground.Recipe) != ground.Recipe) heights.Columns.clear();
-		std::vector<GroundPiece> pieces;
+		held->Tend();
+		// Those of this call, and which squares the next calls want.
+		std::vector<std::shared_ptr<GroundPiece>> pieces;
+		std::vector<GroundSquare> later;
 		SolidChunks solid(store);
 		const GroundSquares squares{
 			.Extent = double(ground.VoxelSize) * TERRAIN_CHUNK_CELLS,
@@ -316,7 +167,7 @@ namespace engine::scene::detail {
 			.Source = columns,
 			.Signature =
 				[&](const GroundSquare &square) {
-					const TerrainEditedColumn *const edited = EditedAt(*columns, square);
+					const TerrainEditedColumn *const edited = EditedColumnAt(*columns, square);
 					// Nothing stands where nothing grows and nobody built.
 					if (edited == nullptr) return ground.Height != nullptr ? ground.Recipe : uint64_t(0);
 					const uint64_t key = TerrainMix(ground.Recipe, edited->Signature);
@@ -324,37 +175,58 @@ namespace engine::scene::detail {
 				},
 			.Build =
 				[&](const GroundSquare &square, uint64_t signature) {
-					GroundPiece &piece = *std::ranges::find(pieces, square, &GroundPiece::Square);
+					const auto at = std::ranges::find(pieces, square, [](const auto &piece) {
+						return piece->Of().Square;
+					});
+					const GroundMesh &made = (*at)->Get(ground, EditedColumnAt(*columns, square));
 					return MakeGroundChunk(
 						store,
 						terrain,
 						{square.X, square.Z, signature},
-						piece.Centre,
-						piece.HalfExtent,
-						std::move(piece.Mesh),
+						made.Centre,
+						made.HalfExtent,
+						made.Mesh,
 						false
 					);
 				},
 			.Prepare =
-				[&](std::span<const GroundSquare> missing) {
-					pieces.resize(missing.size());
-					for (size_t index = 0; index < missing.size(); ++index) {
-						pieces[index].Square = missing[index];
-						pieces[index].Edited = EditedAt(*columns, missing[index]);
-						pieces[index].Heights = heights.Take(missing[index]);
-					}
-					MakePieces(ground, pieces);
-					for (GroundPiece &piece : pieces)
-						heights.Keep(std::move(piece.Heights));
+				[&](std::span<const GroundSquare> missing, std::span<const uint64_t> signatures) {
+					ENGINE_PROFILE_CAT("collide smooth terrain", core::ProfileCategory::Terrain);
+					for (size_t index = 0; index < missing.size(); ++index)
+						pieces.push_back(held->Hold(ground, missing[index], signatures[index]));
+					// On every thread there is, and waited for: a tick ends the same however many
+					// there are and whichever of these another world has made.
+					parallel::Jobs::For(
+						pieces.size(),
+						1,
+						[&](size_t from, size_t to) {
+							for (size_t index = from; index < to; ++index)
+								(void)pieces[index]->Get(ground, EditedColumnAt(*columns, missing[index]));
+						},
+						2
+					);
+				},
+			.Ahead =
+				[&](std::span<const GroundSquare> squares, std::span<const uint64_t> signatures) {
+					later.assign(squares.begin(), squares.end());
+					held->MakeAhead(ground, columns, squares, signatures);
 				},
 			.Cost =
 				[&](const GroundSquare &square) {
-					const TerrainEditedColumn *const edited = EditedAt(*columns, square);
+					const TerrainEditedColumn *const edited = EditedColumnAt(*columns, square);
 					return 2 + (edited != nullptr ? edited->Heights().size() : 0);
 				},
 			.Solid = [&](ecs::Entity chunk) { return solid(chunk); },
 			.Replaced = [&](const GroundSquare &square) { RaiseBuried(store, ground, square); },
 		};
-		return StreamGround(store, terrain, squares, maxBuilds);
+		const size_t changed = StreamGround(store, terrain, squares, maxBuilds);
+		if (changed != 0) {
+			store.Each<const TerrainChunk>([&](ecs::Entity, const TerrainChunk &chunk) {
+				later.push_back({chunk.X, chunk.Z});
+			});
+			std::ranges::sort(later);
+			held->KeepOnly(later);
+		}
+		return changed;
 	}
 }

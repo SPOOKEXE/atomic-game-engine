@@ -71,9 +71,12 @@ namespace engine::scene::detail {
 		std::function<uint64_t(const GroundSquare &)> Signature;
 		// Makes a chunk. False when the store refused it.
 		std::function<bool(const GroundSquare &, uint64_t signature)> Build;
-		// Called once with the squares of this call, nearest first, before the first
-		// is built: work for several threads. May be empty.
-		std::function<void(std::span<const GroundSquare>)> Prepare{};
+		// Called once with the squares of this call and their signatures, nearest first,
+		// before the first is built: work for several threads. May be empty.
+		std::function<void(std::span<const GroundSquare>, std::span<const uint64_t>)> Prepare{};
+		// Called after the last is built with those the next calls will want, nearest first and
+		// at most `GROUND_SQUARES_AHEAD`. May be empty.
+		std::function<void(std::span<const GroundSquare>, std::span<const uint64_t>)> Ahead{};
 		// What building a square takes of `budget`. Empty is one each.
 		std::function<size_t(const GroundSquare &)> Cost{};
 		// Whether things collide with a chunk yet. The one it replaces stays until
@@ -82,6 +85,9 @@ namespace engine::scene::detail {
 		// Called when a square's old chunk has gone and its new one is solid.
 		std::function<void(const GroundSquare &)> Replaced{};
 	};
+
+	// Squares a call says it did not get to. About what the next two or three calls build.
+	inline constexpr size_t GROUND_SQUARES_AHEAD = 8;
 
 	// Keeps the chunks round the viewers and takes the others away. A chunk whose
 	// signature is old stays until its new one is built, so nothing falls through
@@ -96,6 +102,7 @@ namespace engine::scene::detail {
 	// Makes one chunk: a part of its own that collides as its mesh.
 	//
 	// @param centre Metres from the world's zero.
+	// @param mesh   Round its own middle. The chunk shares its arrays.
 	// @param drawn  Whether the part is also what is seen.
 	bool MakeGroundChunk(
 		ecs::Store &store,
@@ -103,7 +110,7 @@ namespace engine::scene::detail {
 		const TerrainChunk &chunk,
 		const std::array<double, 3> &centre,
 		const core::Vector3 &halfExtent,
-		EditableMeshGeometry geometry,
+		const PreparedEditableMesh &mesh,
 		bool drawn
 	);
 
@@ -133,13 +140,13 @@ namespace engine::scene::detail {
 	// Of the ground as it is now, in order of X, then Z.
 	std::shared_ptr<const std::vector<TerrainEditedColumn>> TerrainEditedColumnsOf(ecs::Store &store);
 
-	// Heights of the squares `StreamSmoothTerrain` built last.
-	struct TerrainHeights;
+	class GroundPiecesHeld;
 
 	// What a world keeps between two calls: its own, and empty in one that was just
 	// loaded.
 	struct TerrainHeightsHeld {
-		std::shared_ptr<TerrainHeights> Heights;
+		// What its smooth ground is made of, see `GroundPieces.hpp`.
+		std::shared_ptr<GroundPiecesHeld> Pieces;
 		GroundSettled Settled;
 	};
 
