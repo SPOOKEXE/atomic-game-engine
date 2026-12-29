@@ -3827,7 +3827,7 @@ namespace engine::render {
 		// What the far and the middle map in it were drawn from (`ContentHash`), or zero for
 		// one that has to be drawn again whatever comes. They stay from frame to frame, for
 		// every view and world whose own come to the same.
-		std::array<uint64_t, 2> BeamContent{};
+		std::array<uint64_t, 3> BeamContent{};
 		// Has them drawn from scratch: for a new texture, and after a command buffer that
 		// never ran.
 		void ForgetSunMaps();

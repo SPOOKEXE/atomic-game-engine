@@ -502,6 +502,7 @@ namespace engine::render {
 		// What one of the sun's wide maps would be drawn from, or zero while something in it
 		// may change by itself, so that it is drawn in every frame.
 		uint64_t WideSunContent(SunMap map, const SunCasters *casters) const;
+		const glm::mat4 &WideSunLight(SunMap map) const;
 		// The sun's far map and its middle one, if the view has it. One that holds what it
 		// would be drawn from already is kept.
 		bool RecordWideSunMaps(const graph::RunContext &context, SunCasters *casters);

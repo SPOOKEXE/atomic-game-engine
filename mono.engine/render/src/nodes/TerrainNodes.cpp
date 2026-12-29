@@ -219,6 +219,9 @@ namespace engine::render {
 		frame.Looks[size_t(TerrainEye::SunMiddle)] = {
 			shadowed && Prepared.SunMiddle, Prepared.MiddleLightViewProjection, false, true
 		};
+		frame.Looks[size_t(TerrainEye::SunOuter)] = {
+			shadowed && Prepared.SunOuter, Prepared.OuterLightViewProjection, false, true
+		};
 		frame.Looks[size_t(TerrainEye::SunFar)] = {
 			shadowed && Prepared.SunCascade, Prepared.FarLightViewProjection, false, true
 		};

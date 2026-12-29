@@ -59,9 +59,8 @@ namespace engine::render {
 	// the nearest first, so a forest that appears whole costs several frames a little and none
 	// a lot.
 	inline constexpr uint32_t MAXIMUM_PLANTS_UPLOADED = 1u << 17;
-	// How far from the eye plants cast into the sun's maps and widen its fit, in
-	// metres. The near map reaches 96; past this the far map's texels are coarser than
-	// a crown.
+	// How far from the eye plants cast into the sun's maps and widen its fit, in metres,
+	// where rays shade what is further. Elsewhere `Lighting.ShadowDistance` says it.
 	inline constexpr float FOLIAGE_SHADOW_REACH = 512.0f;
 	// Texels a side of the map of crowns, metres a texel, and the smallest crown it shows, as
 	// a radius in texels.
@@ -164,6 +163,7 @@ namespace engine::render {
 		Camera,
 		SunNear,
 		SunMiddle,
+		SunOuter,
 		SunFar,
 		Count,
 	};
@@ -187,6 +187,9 @@ namespace engine::render {
 		// Metres from which on plants thin out up to `Reach`, for a sun map that follows its
 		// eye in steps. Zero has them whole up to the end.
 		float Thins = 0.0f;
+		// Metres across which a plant has to be for it to be drawn: a texel of a sun map, where
+		// it stands far off. Zero draws all.
+		float Least = 0.0f;
 		// Whether the near and far planes cut. A sun map clamps depth instead.
 		bool Ends = true;
 		// Mesh levels coarser than the camera would draw. `scene::FOLIAGE_LODS`
@@ -347,6 +350,12 @@ namespace engine::render {
 		// Whether an eye has anything to draw.
 		bool Draws(FoliageEye eye) const {
 			return Now != nullptr && !Now->Own.Eyes.empty() && !Now->Own.Eyes[size_t(eye)].Draws.empty();
+		}
+
+		// Whether any map of the sun has plants to draw.
+		bool Casts() const {
+			return Draws(FoliageEye::SunNear) || Draws(FoliageEye::SunMiddle) ||
+				   Draws(FoliageEye::SunOuter) || Draws(FoliageEye::SunFar);
 		}
 
 		// Tells what one of the sun's wide maps gets drawn from another, or zero without

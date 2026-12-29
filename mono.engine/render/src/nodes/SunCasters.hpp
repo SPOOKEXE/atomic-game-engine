@@ -1,8 +1,8 @@
 #pragma once
 
 // Which casters each map of the sun draws in a large world. The near map covers only the
-// eye's surroundings, the middle one the land about it, and the far one the whole world
-// with texels of many metres.
+// eye's surroundings, the middle one the land about it, the outer one as far as woods cast,
+// and the far one the whole world with texels of many metres.
 //
 // The picked rows of the maps lie one after another in one index stream, so a run of
 // equal things stays one draw however many of them a map leaves out. `DrawSlots` reads
@@ -20,9 +20,11 @@
 
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "impostor/PartImpostors.hpp"
 #include "nodes/CasterShapes.hpp"
 #include "resources/Primitives.hpp"
+#include "terrain/TerrainDevice.hpp"
 
 #include <glm/mat4x4.hpp>
 
@@ -40,9 +42,22 @@ namespace engine::render {
 	enum class SunMap : uint32_t {
 		Near,
 		Middle,
+		Outer,
 		Far,
 		Count,
 	};
+
+	// Who of the plants and of the ground looks for a wide map.
+	inline FoliageEye WideSunPlants(SunMap map) {
+		return map == SunMap::Far	  ? FoliageEye::SunFar
+			   : map == SunMap::Outer ? FoliageEye::SunOuter
+									  : FoliageEye::SunMiddle;
+	}
+	inline TerrainEye WideSunGround(SunMap map) {
+		return map == SunMap::Far	  ? TerrainEye::SunFar
+			   : map == SunMap::Outer ? TerrainEye::SunOuter
+									  : TerrainEye::SunMiddle;
+	}
 
 	class SunCasters {
 	  public:

@@ -244,6 +244,7 @@ namespace engine::render {
 				.AddRow(FoliageEyeOf(look))
 				.AddRow(look.Reach)
 				.AddRow(look.Thins)
+				.AddRow(look.Least)
 				.Add(look.Skip)
 				.Value();
 		}
@@ -1270,6 +1271,7 @@ namespace engine::render {
 			// `begin` is `near` where that is not cut off at the eye.
 			float begin = look.Away, near = look.Away, far = look.Away;
 			const float reach = ladder.Reach * largest;
+			if (2.0f * reach < look.Least) continue;
 			if (look.Away <= 0.0f) {
 				std::tie(near, far) =
 					FoliageBoxDistance(from, low - ladder.Middle * largest, high + ladder.Middle * largest);
@@ -2459,7 +2461,7 @@ namespace engine::render {
 				clip,
 				camera ? PassAnchor::OfScene(viewProjection) : PassAnchor(),
 				impostors,
-				which == FoliageEye::SunMiddle || which == FoliageEye::SunFar
+				which == FoliageEye::SunMiddle || which == FoliageEye::SunOuter || which == FoliageEye::SunFar
 			);
 		};
 		return DrawCalls(state, command, pass, eye, viewProjection, clip, turn, {});

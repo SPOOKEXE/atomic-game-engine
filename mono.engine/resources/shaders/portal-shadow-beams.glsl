@@ -39,6 +39,9 @@ layout(set = PORTAL_BEAM_UNIFORM_SET, binding = PORTAL_BEAM_UNIFORM_BINDING) uni
 	// The middle map, and where it sits like `SunFarRegion`.
 	mat4 SunMiddle;
 	vec4 SunMiddleRegion;
+	// The outer map, as wide as far woods cast. A region of zero while there is none.
+	mat4 SunOuter;
+	vec4 SunOuterRegion;
 } beams;
 
 #include "sun-cascade-coverage.glsl"
@@ -68,8 +71,8 @@ float SunWideLit(mat4 light, vec4 region, vec3 world, vec3 normal) {
 // The sun's visibility once the wide maps are folded in.
 //
 // While the cascade is live the world's own map is the near one, fitted to a cube
-// around the eye. A receiver outside it reads the middle map, and outside that the
-// whole-world far map, with a short blend across each edge. Without a cascade the near
+// around the eye. A receiver outside it reads the middle map, outside that the outer one if
+// there is one, and else the whole-world far map, with a short blend across each edge. Without a cascade the near
 // answer is the whole answer, and a world with fine enough a far map has no middle one.
 //
 // @param nearVisibility What the near map answered, 1 outside it.
@@ -91,7 +94,15 @@ float SunCascade(float nearVisibility, vec3 nearProjected, vec3 world, vec3 norm
 		if (held > 0.0) middle = SunWideLit(beams.SunMiddle, beams.SunMiddleRegion, world, normal);
 	}
 	float beyond = middle;
-	if (held < 1.0)
-		beyond = mix(SunWideLit(beams.SunFar, beams.SunFarRegion, world, normal), middle, held);
+	if (held < 1.0) {
+		float outer = 1.0, woods = 0.0;
+		if (beams.SunOuterRegion.x > 0.0) {
+			woods = SunNearCoverage((beams.SunOuter * vec4(world, 1.0)).xyz);
+			if (woods > 0.0) outer = SunWideLit(beams.SunOuter, beams.SunOuterRegion, world, normal);
+		}
+		if (woods < 1.0)
+			outer = mix(SunWideLit(beams.SunFar, beams.SunFarRegion, world, normal), outer, woods);
+		beyond = mix(outer, middle, held);
+	}
 	return mix(beyond, nearVisibility, coverage);
 }

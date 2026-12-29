@@ -30,8 +30,8 @@ namespace engine::render {
 			}
 			const bool lights = binding == 1;
 			// Beams: the five portal fields, optionally followed by the three far sun
-			// cascade fields and then the two of the middle map, so materials built
-			// before either still load.
+			// cascade fields, then the two of the middle map and the two of the outer one,
+			// so materials built before any of them still load.
 			struct Field {
 				size_t Offset;
 				bool Matrix;
@@ -43,7 +43,7 @@ namespace engine::render {
 				Field{offsetof(LightUniforms, Direction), false, MAX_SCENE_LIGHTS},
 				Field{offsetof(LightUniforms, Count), false, 0},
 			};
-			const std::array<Field, 10> beamFields{
+			const std::array<Field, 12> beamFields{
 				Field{offsetof(BeamUniforms, Light), true, MAX_PORTAL_BEAMS},
 				Field{offsetof(BeamUniforms, Back), true, MAX_PORTAL_BEAMS},
 				Field{offsetof(BeamUniforms, Plane), false, MAX_PORTAL_BEAMS},
@@ -54,10 +54,12 @@ namespace engine::render {
 				Field{offsetof(BeamUniforms, SunCascade), false, 0},
 				Field{offsetof(BeamUniforms, SunMiddle), true, 0},
 				Field{offsetof(BeamUniforms, SunMiddleRegion), false, 0},
+				Field{offsetof(BeamUniforms, SunOuter), true, 0},
+				Field{offsetof(BeamUniforms, SunOuterRegion), false, 0},
 			};
 			const size_t members = block.member_types.size();
 			if (lights ? members != lightFields.size()
-					   : members != 5 && members != 8 && members != beamFields.size())
+					   : members != 5 && members != 8 && members != 10 && members != beamFields.size())
 				return false;
 			for (uint32_t index = 0; index < members; ++index) {
 				const Field &expected = lights ? lightFields[index] : beamFields[index];

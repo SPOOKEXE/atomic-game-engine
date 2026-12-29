@@ -1095,6 +1095,10 @@ namespace engine::render {
 			}
 		}
 		const float seen = AimFocus();
+		// Further off rays shade what they light.
+		const float cast = State->SunShade.Distance;
+		Prepared.PlantsCast =
+			Prepared.Pipeline->Upscale.SunTraced ? std::min(cast, FOLIAGE_SHADOW_REACH) : cast;
 		const core::AABB parts = Prepared.DirectionalShadowBounds;
 		const SunPlace here{Prepared.Focus, Input.VisibilityViewer.Position, Prepared.GroundEye};
 		Prepared.FarPlace = here;
@@ -1117,6 +1121,7 @@ namespace engine::render {
 		Prepared.FarLightViewProjection = Prepared.LightViewProjection;
 		Prepared.SunCascade = false;
 		Prepared.SunMiddle = false;
+		Prepared.SunOuter = false;
 		static_assert(SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION == SHADOW_RESOLUTION);
 
 		// Focuses the fit on the eye in a large world: a near cascade around the
@@ -1136,6 +1141,23 @@ namespace engine::render {
 			if (Prepared.SunMiddle)
 				Prepared.MiddleLightViewProjection =
 					graph::FitDirectionalLight(about, sun, SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION);
+			// In a wide world a texel of the far map is wider than a crown, so woods past the
+			// middle map have one of their own.
+			const float woods = Prepared.PlantsCast + SunPlantStep(Prepared.PlantsCast);
+			Prepared.SunOuter = Prepared.SunMiddle && !source.Foliage.empty() &&
+								Recording.GraphEnabled(core::Name("foliage")) &&
+								Prepared.PlantsCast > SUN_MIDDLE_REACH &&
+								world.Size().Magnitude() * 0.5f > SUN_OUTER_GAIN * woods;
+			if (Prepared.SunOuter) {
+				const float half = woods / std::sqrt(3.0f);
+				Prepared.OuterLightViewProjection = graph::FitDirectionalLight(
+					core::AABB::FromCentre(
+						SunPlantStand(Prepared.Focus, Prepared.PlantsCast), {half, half, half}
+					),
+					sun,
+					SUN_CASCADE_TILES * SUN_CASCADE_RESOLUTION
+				);
+			}
 		}
 
 		// One wide map at a time follows the eye.
@@ -1792,8 +1814,7 @@ namespace engine::render {
 		// is what `FrameResult::Ran` exists to make visible.
 		const bool partsCast = Prepared.HaveInstances && Prepared.SceneCount > 0 &&
 							   (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
-		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
-															  State->Foliage->Draws(FoliageEye::SunFar));
+		const bool plantsCast = State->Foliage != nullptr && State->Foliage->Casts();
 		const bool groundCasts = State->Terrain != nullptr && (State->Terrain->Draws(TerrainEye::SunNear) ||
 															   State->Terrain->Draws(TerrainEye::SunFar));
 		const bool particlesCast = Prepared.ParticleCount > 0 && State->HasMeshParticles(true);
@@ -2036,14 +2057,13 @@ namespace engine::render {
 		Prepared.Uniforms.Fog = glm::vec4{
 			FogRangeOf(State->FogStart, State->FogEnd, State->HazeDistance, viewer.Back), middle.x, middle.y
 		};
-		const bool plantsCast = State->Foliage != nullptr && (State->Foliage->Draws(FoliageEye::SunNear) ||
-															  State->Foliage->Draws(FoliageEye::SunFar));
+		const bool plantsCast = State->Foliage != nullptr && State->Foliage->Casts();
 		// The maps have the plants around the eye, or around what a camera with parallel
 		// rays looks at. One that shows more than they hold gets none of them.
-		float plantsReach = plantsCast ? FOLIAGE_SHADOW_REACH : 0.0f, plantsAt = 0.0f;
+		float plantsReach = plantsCast ? Prepared.PlantsCast : 0.0f, plantsAt = 0.0f;
 		if (viewer.Back > 0.0f) {
 			const glm::mat4 &lens = Prepared.OutputMatrices.Projection;
-			if (glm::length(1.0f / glm::vec2(lens[0][0], lens[1][1])) > 0.6f * FOLIAGE_SHADOW_REACH)
+			if (glm::length(1.0f / glm::vec2(lens[0][0], lens[1][1])) > 0.6f * Prepared.PlantsCast)
 				plantsReach = 0.0f;
 			plantsAt = forward.Dot(Prepared.Focus - behaviourFrame.Position);
 		}

@@ -794,11 +794,6 @@ namespace engine::render {
 			glm::mat4 Light{1.0f};
 		};
 
-		// The side of a texel of one of the sun's maps, in metres.
-		float SunTexel(const glm::mat4 &light, uint32_t texels) {
-			return 2.0f / (glm::length(glm::vec3(light[0][0], light[1][0], light[2][0])) * float(texels));
-		}
-
 		// Whether a place lies outside the camera's near map of the sun, and in the map it
 		// gets instead a texel is at least twice as wide as a pixel that shows the place.
 		//
@@ -816,6 +811,8 @@ namespace engine::render {
 			if (holds(view.LightViewProjection)) return false;
 			const glm::mat4 &wide = view.SunMiddle && holds(view.MiddleLightViewProjection)
 										? view.MiddleLightViewProjection
+									: view.SunOuter && holds(view.OuterLightViewProjection)
+										? view.OuterLightViewProjection
 										: view.FarLightViewProjection;
 			const glm::mat4 &lens = view.Matrices.ViewProjection;
 			const float across = glm::length(glm::vec3(lens[0][1], lens[1][1], lens[2][1])) * float(height);

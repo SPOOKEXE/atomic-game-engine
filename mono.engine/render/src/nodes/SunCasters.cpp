@@ -199,6 +199,7 @@ namespace engine::render {
 			graph::ShadowCasterTest(maps[0].Light, maps[0].Texels, maps[0].Least),
 			graph::ShadowCasterTest(maps[1].Light, maps[1].Texels, maps[1].Least),
 			graph::ShadowCasterTest(maps[2].Light, maps[2].Texels, maps[2].Least),
+			graph::ShadowCasterTest(maps[3].Light, maps[3].Texels, maps[3].Least),
 		};
 		// Texels of each map one metre covers, or nought where every mesh casts itself.
 		std::array<float, MAPS> focal{};
@@ -211,7 +212,7 @@ namespace engine::render {
 				focal[map] = 0.5f * float(maps[map].Texels) *
 							 core::Vector3{light[0][0], light[1][0], light[2][0]}.Magnitude();
 		}
-		const bool simple = focal[1] > 0.0f || focal[2] > 0.0f;
+		const bool simple = std::ranges::any_of(focal, [](float texels) { return texels > 0.0f; });
 		const uint8_t wide = every & uint8_t(~(1u << size_t(SunMap::Near)));
 		const bool copies = simple && LoadPipeline(state);
 		if (copies) Copies.Update(state, command);

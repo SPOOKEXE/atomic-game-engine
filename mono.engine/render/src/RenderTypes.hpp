@@ -555,6 +555,9 @@ namespace engine::render {
 	// is then about one, so a tree or a house still has a shape. A world that is not
 	// wider than twice this has texels as fine in its far map, and no middle one.
 	constexpr float SUN_MIDDLE_REACH = 1000.0f;
+	// Woods that cast further than that have a map of their own, the outer one, where the
+	// texels of the far map are this many times as wide as its own would be.
+	constexpr float SUN_OUTER_GAIN = 1.5f;
 	// The steps in which what those maps show follows the eye, in metres, so that they can
 	// be kept while it walks about. Far less than the band in which the middle map gives
 	// way to the far one.
@@ -562,6 +565,26 @@ namespace engine::render {
 	inline core::Vector3 SunWideStand(const core::Vector3 &eye) {
 		const auto step = [](float metres) { return std::round(metres / SUN_WIDE_STEP) * SUN_WIDE_STEP; };
 		return {step(eye.X), step(eye.Y), step(eye.Z)};
+	}
+	// The steps in which a map of plants that cast as far as `distance` follows the eye. The more
+	// there is to draw into it, the longer it is kept.
+	inline float SunPlantStep(float distance) {
+		return SUN_WIDE_STEP * std::max(std::floor(distance / 512.0f), 1.0f);
+	}
+	// Where such a map stands. Longer steps are taken elsewhere than those of `SunWideStand`, so
+	// that somebody who walks seldom has two maps drawn in one frame.
+	inline core::Vector3 SunPlantStand(const core::Vector3 &eye, float distance) {
+		const float length = SunPlantStep(distance);
+		const float aside = length > SUN_WIDE_STEP ? 0.25f * SUN_WIDE_STEP : 0.0f;
+		const auto step = [&](float metres) {
+			return std::round((metres - aside) / length) * length + aside;
+		};
+		return {step(eye.X), step(eye.Y), step(eye.Z)};
+	}
+
+	// The side of a texel of one of the sun's maps, in metres.
+	inline float SunTexel(const glm::mat4 &light, uint32_t texels) {
+		return 2.0f / (glm::length(glm::vec3(light[0][0], light[1][0], light[2][0])) * float(texels));
 	}
 
 	// What the sun's maps of a view are fitted around.
@@ -608,6 +631,11 @@ namespace engine::render {
 		// The middle map, between the near one and the far one, and where it sits.
 		glm::mat4 SunMiddle{1.0f};
 		glm::vec4 SunMiddleRegion{0.0f, 0.0f, 0.0f, 0.0f};
+
+		// The map of far woods, between that and the far one, and where it sits: a scale of
+		// zero while there is none.
+		glm::mat4 SunOuter{1.0f};
+		glm::vec4 SunOuterRegion{0.0f, 0.0f, 0.0f, 0.0f};
 	};
 
 	// How many indirect draw arguments one slot-run emits: one per non-empty

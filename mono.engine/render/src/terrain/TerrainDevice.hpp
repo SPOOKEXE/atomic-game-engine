@@ -156,6 +156,8 @@ namespace engine::render {
 		SunNear,
 		// A map of 1 km each way, in a world whose far map is too coarse for it.
 		SunMiddle,
+		// One as wide as plants cast, where that is further and the far one is coarse.
+		SunOuter,
 		SunFar,
 		Count,
 	};

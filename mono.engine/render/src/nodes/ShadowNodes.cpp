@@ -221,7 +221,7 @@ namespace engine::render {
 		// one still writes it. The wide ones leave out what is smaller than a texel. If
 		// the rows cannot be picked, every map draws every mesh.
 		SunCasters *casters = nullptr;
-		const uint32_t wide = Prepared.SunMiddle ? 2 : 1;
+		const uint32_t wide = Prepared.SunOuter ? 3 : Prepared.SunMiddle ? 2 : 1;
 		const bool cascade = Prepared.SunCascade && State->EnsureBeams(wide);
 		const AtlasQuadrant farRegion = SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 0, State->BeamMaps);
 		if (Prepared.SunCascade) {
@@ -235,6 +235,7 @@ namespace engine::render {
 					{Prepared.ReflectedCasters, Prepared.SceneReflected, Prepared.SurfaceCasters},
 					{{{Prepared.LightViewProjection, SHADOW_RESOLUTION, 0.0f},
 					  {Prepared.MiddleLightViewProjection, Prepared.SunMiddle ? texels : 0, least},
+					  {Prepared.OuterLightViewProjection, Prepared.SunOuter ? texels : 0, least},
 					  {Prepared.FarLightViewProjection, texels, least}}}
 				))
 				casters = State->SunPicks.get();
@@ -366,7 +367,9 @@ namespace engine::render {
 		// In a large world the map above is the near cascade around the eye. The far
 		// one of the whole world goes into the cascade atlas, which every lit pass
 		// already binds at `beamMap`, and the middle one beside it when the far one is
-		// too coarse for a house. The shaders read them past the near map's edge.
+		// too coarse for a house. Where woods cast past that one and the far one is too
+		// coarse for a tree, they have the outer one. The shaders read them past the near
+		// map's edge.
 		// They are kept while nothing in them changes.
 		if (cascade) {
 			if (!RecordWideSunMaps(context, casters)) return false;
@@ -378,6 +381,11 @@ namespace engine::render {
 				State->Beams.SunMiddleRegion =
 					SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 1, State->BeamMaps).Window;
 				State->Beams.SunCascade.z = 1.0f;
+			}
+			if (Prepared.SunOuter) {
+				State->Beams.SunOuter = Prepared.OuterLightViewProjection;
+				State->Beams.SunOuterRegion =
+					SunCascadeQuadrant(SUN_CASCADE_RESOLUTION, 2, State->BeamMaps).Window;
 			}
 		}
 		// Rays find the colour of the sun behind clear things themselves, but the water of the
@@ -456,10 +464,15 @@ namespace engine::render {
 		return true;
 	}
 
+	const glm::mat4 &ViewRecording::WideSunLight(SunMap map) const {
+		return map == SunMap::Far	  ? Prepared.FarLightViewProjection
+			   : map == SunMap::Outer ? Prepared.OuterLightViewProjection
+									  : Prepared.MiddleLightViewProjection;
+	}
+
 	uint64_t ViewRecording::WideSunContent(SunMap map, const SunCasters *casters) const {
-		const bool far = map == SunMap::Far;
 		ContentHash content;
-		content.AddRow(far ? Prepared.FarLightViewProjection : Prepared.MiddleLightViewProjection);
+		content.AddRow(WideSunLight(map));
 		// Without rays for them the parts are in it too.
 		const bool parts =
 			!Prepared.SunTraced && (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
@@ -469,32 +482,26 @@ namespace engine::render {
 			content.Add(cast);
 		}
 		content.Add(parts ? 1 : 0)
-			.Add(
-				State->Foliage != nullptr
-					? State->Foliage->Content(far ? FoliageEye::SunFar : FoliageEye::SunMiddle)
-					: 0
-			)
-			.Add(
-				State->Terrain != nullptr
-					? State->Terrain->Content(far ? TerrainEye::SunFar : TerrainEye::SunMiddle)
-					: 0
-			);
+			.Add(State->Foliage != nullptr ? State->Foliage->Content(WideSunPlants(map)) : 0)
+			.Add(State->Terrain != nullptr ? State->Terrain->Content(WideSunGround(map)) : 0);
 		return content.Value();
 	}
 
 	bool ViewRecording::RecordWideSunMaps(const graph::RunContext &context, SunCasters *casters) {
 		// In the order of their places.
-		constexpr std::array MAPS{SunMap::Far, SunMap::Middle};
-		const size_t count = Prepared.SunMiddle ? 2 : 1;
-		std::array<uint64_t, 2> wanted{};
-		std::array<bool, 2> owed{};
+		constexpr std::array MAPS{SunMap::Far, SunMap::Middle, SunMap::Outer};
+		constexpr std::array NAMES{".far", ".middle", ".outer"};
+		const size_t count = Prepared.SunOuter ? 3 : Prepared.SunMiddle ? 2 : 1;
+		std::array<uint64_t, MAPS.size()> wanted{};
+		std::array<bool, MAPS.size()> owed{};
 		for (size_t at = 0; at < count; ++at) {
 			wanted[at] = WideSunContent(MAPS[at], casters);
 			owed[at] = wanted[at] == 0 || State->BeamContent[at] != wanted[at];
 		}
-		if (!owed[0] && !owed[1]) return true;
-		// A clear takes both, so one that is drawn beside a kept one wipes its own place.
-		bool whole = owed[0] && (count == 1 || owed[1]);
+		const auto due = size_t(std::ranges::count(owed, true));
+		if (due == 0) return true;
+		// A clear takes them all, so one that is drawn beside a kept one wipes its own place.
+		bool whole = due == count;
 		if (!whole && !State->SunPicks->Wipes(*State)) {
 			whole = true;
 			owed.fill(true);
@@ -503,7 +510,7 @@ namespace engine::render {
 		for (size_t at = 0; at < count; ++at) {
 			if (!owed[at]) continue;
 			// Timed by themselves, since they cover far more than the near map.
-			EnterNamedPass(core::Name(std::string(context.Name.Text()) + (at == 0 ? ".far" : ".middle")));
+			EnterNamedPass(core::Name(std::string(context.Name.Text()) + NAMES[at]));
 			// Until it is whole it holds nothing.
 			State->BeamContent[at] = 0;
 			const AtlasQuadrant region =
@@ -524,7 +531,7 @@ namespace engine::render {
 		const bool recorded = RecordCasterDepth(
 			State->BeamTexture,
 			State->DepthFormat,
-			map == SunMap::Far ? Prepared.FarLightViewProjection : Prepared.MiddleLightViewProjection,
+			WideSunLight(map),
 			&region,
 			clear,
 			{},

@@ -147,8 +147,14 @@ namespace engine::render {
 		// Around the eye like the near one and `SUN_MIDDLE_REACH` wide each way. Only
 		// meaningful while `SunMiddle` is set, in a world whose far map is coarser.
 		glm::mat4 MiddleLightViewProjection{1.0f};
+		// Around the eye as well and as wide as plants cast. Only meaningful while `SunOuter`
+		// is set, in a world so wide that the far map has no texel for a tree.
+		glm::mat4 OuterLightViewProjection{1.0f};
 		bool SunCascade = false;
 		bool SunMiddle = false;
+		bool SunOuter = false;
+		// How many metres off plants cast into any of them.
+		float PlantsCast = 0.0f;
 		// What the far one is fitted around: this frame's place, or for a frame or two an
 		// earlier one. See `SunCasters::PlaceFar`.
 		SunPlace FarPlace;

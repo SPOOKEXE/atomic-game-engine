@@ -133,11 +133,10 @@ namespace engine::render {
 	}
 
 	bool ViewRecording::RecordSimpleCasters(SunMap map, const AtlasQuadrant &region, SunCasters *casters) {
-		const FoliageEye eye = map == SunMap::Far ? FoliageEye::SunFar : FoliageEye::SunMiddle;
-		const glm::mat4 &light =
-			map == SunMap::Far ? Prepared.FarLightViewProjection : Prepared.MiddleLightViewProjection;
+		const FoliageEye eye = WideSunPlants(map);
+		const glm::mat4 &light = WideSunLight(map);
 		const bool plants = State->Foliage != nullptr && State->Foliage->Draws(eye);
-		const TerrainEye groundEye = map == SunMap::Far ? TerrainEye::SunFar : TerrainEye::SunMiddle;
+		const TerrainEye groundEye = WideSunGround(map);
 		const bool ground = State->Terrain != nullptr && State->Terrain->Draws(groundEye);
 		const bool impostors = casters != nullptr && State->PartImpostorDraws != nullptr &&
 							   State->PartImpostorDraws->CastsShadows(uint32_t(map));
@@ -176,7 +175,7 @@ namespace engine::render {
 		};
 		const core::Vector3 &eye = place.Focus;
 		const auto plants = FoliageCasterBounds(
-			source.Foliage, {step(eye.X), step(eye.Y), step(eye.Z)}, FOLIAGE_SHADOW_REACH
+			source.Foliage, {step(eye.X), step(eye.Y), step(eye.Z)}, Prepared.PlantsCast
 		);
 		if (plants) bounds = Prepared.Instances.empty() ? *plants : bounds.Union(*plants);
 	}
@@ -195,6 +194,9 @@ namespace engine::render {
 		camera.Lens = Input.VisibilityViewer.DetailScale();
 		camera.Away = Input.VisibilityViewer.Back;
 		const bool shadowed = drawn && Recording.GraphEnabled(core::Name("shadow"));
+		// Rays take over where plants end if they light the picture, see `PlantsMapped`.
+		const float cast = Prepared.PlantsCast;
+		const float thins = Prepared.Pipeline->Upscale.SunTraced ? 0.0f : 0.8f * cast;
 		FoliageLook &nearSun = frame.Looks[size_t(FoliageEye::SunNear)];
 		nearSun = {
 			.Used = shadowed,
@@ -203,24 +205,26 @@ namespace engine::render {
 			.Lens = camera.Lens,
 			.Away = camera.Away,
 			.Casts = true,
-			.Reach = FOLIAGE_SHADOW_REACH,
+			.Reach = cast,
+			.Thins = thins,
 			.Ends = false,
 			.Skip = 1,
 			.Fades = false,
 		};
 		// The wide maps' eye goes in steps, and their reach is longer by the most it is off, so
-		// no plant near the end is missing.
+		// no plant near the end is missing. Past the middle map one under a texel is left out.
+		// The outer map has the plants instead of the far one, which then follows nobody.
 		FoliageLook &farSun = frame.Looks[size_t(FoliageEye::SunFar)];
 		farSun = {
-			.Used = shadowed && Prepared.SunCascade,
+			.Used = shadowed && Prepared.SunCascade && !Prepared.SunOuter,
 			.ViewProjection = Prepared.FarLightViewProjection,
-			.Eye = SunWideStand(Prepared.FarPlace.Eye),
+			.Eye = SunPlantStand(Prepared.FarPlace.Eye, cast),
 			.Lens = camera.Lens,
 			.Away = camera.Away,
 			.Casts = true,
-			.Reach = FOLIAGE_SHADOW_REACH + 0.5f * std::sqrt(3.0f) * SUN_WIDE_STEP,
-			// Rays take over there where they light the picture, see `PlantsMapped`.
-			.Thins = Prepared.Pipeline->Upscale.SunTraced ? 0.0f : 0.8f * FOLIAGE_SHADOW_REACH,
+			.Reach = cast + 0.5f * std::sqrt(3.0f) * SunPlantStep(cast),
+			.Thins = thins,
+			.Least = Prepared.SunMiddle ? SunTexel(Prepared.FarLightViewProjection, SHADOW_RESOLUTION) : 0.0f,
 			.Ends = false,
 			.Skip = scene::FOLIAGE_LODS,
 			.Fades = false,
@@ -231,6 +235,14 @@ namespace engine::render {
 		middleSun.Used = shadowed && Prepared.SunMiddle;
 		middleSun.ViewProjection = Prepared.MiddleLightViewProjection;
 		middleSun.Eye = SunWideStand(camera.Eye);
+		middleSun.Reach = cast + 0.5f * std::sqrt(3.0f) * SUN_WIDE_STEP;
+		middleSun.Least = 0.0f;
+		FoliageLook &outerSun = frame.Looks[size_t(FoliageEye::SunOuter)];
+		outerSun = farSun;
+		outerSun.Used = shadowed && Prepared.SunOuter;
+		outerSun.ViewProjection = Prepared.OuterLightViewProjection;
+		outerSun.Eye = SunPlantStand(camera.Eye, cast);
+		outerSun.Least = SunTexel(Prepared.OuterLightViewProjection, SHADOW_RESOLUTION);
 		frame.Wind = State->Wind;
 		frame.ToSun = Owner.CurrentLighting().Direction.Unit() * -1.0f;
 		frame.Seconds = State->AnimationSeconds;
