@@ -341,23 +341,25 @@ function Wildwood.Ground(ground: Terrain, options: GroundOptions)
 	-- Later layers lie over earlier ones. The turf is the ground itself drawn a few times more,
 	-- so a meadow does not go bald where its real grass stops.
 	local function turf(name: string, color: Color3, rules: { [string]: any })
-		rules.TurfHeight = 0.45
-		rules.TurfFrom = grassReach * 0.8
-		rules.TurfSize = 0.26
-		rules.TurfColor = Color3.new(0.92, 0.93, 0.8)
+		rules.TurfHeight = 0.22
+		-- Among the last thousand leaves of the real grass, so no bare ring lies between.
+		rules.TurfFrom = grassReach * 0.45
+		rules.TurfSize = 0.1
+		rules.TurfColor = Color3.new(0.95, 0.95, 0.9)
 		layer(name, "meadow", 3.4, color, rules)
 	end
-	turf("Meadow", Color3.new(0.7, 0.82, 0.52), {})
-	-- No hill is one lawn: grass bleaches where the soil is thin, is dark where it is wet, and gives way
-	-- to brown bents and heath further up.
-	turf("Dry turf", Color3.new(0.9, 0.84, 0.56), { Cover = 0.42, PatchSize = 64 })
-	turf("Lush turf", Color3.new(0.5, 0.64, 0.42), { Cover = 0.34, PatchSize = 32, MaximumSlope = 26, SlopeBlend = 8 })
-	turf("High turf", Color3.new(0.86, 0.7, 0.58), { Cover = 0.6, PatchSize = 32, MinimumHeight = 110, HeightBlend = 70 })
-	-- Where turf cannot hold it slips and leaves earth, then stones, then rock.
-	layer("Bare earth", "track", 3, Color3.new(0.5, 0.5, 0.42), { MinimumSlope = 32, SlopeBlend = 10, Cover = 0.25, PatchSize = 8 })
-	layer("Scree", "stones", 2.9, Color3.new(0.68, 0.68, 0.62), { MinimumSlope = 36, SlopeBlend = 10, Cover = 0.34, PatchSize = 16 })
+	-- The map is olive, the leaves of the grass are not: these take the red out of it.
+	turf("Meadow", Color3.new(0.46, 0.7, 0.74), {})
+	-- No hill is one lawn, but its greens differ in how light they are and hardly in hue: thin soil bleaches grass
+	-- a little and wet hollows darken it.
+	turf("Dry turf", Color3.new(0.52, 0.8, 0.82), { Cover = 0.4, PatchSize = 64 })
+	turf("Lush turf", Color3.new(0.37, 0.61, 0.64), { Cover = 0.34, PatchSize = 32, MaximumSlope = 26, SlopeBlend = 8 })
+	turf("High turf", Color3.new(0.52, 0.72, 0.78), { Cover = 0.5, PatchSize = 64, MinimumHeight = 140, HeightBlend = 90 })
+	-- Where turf cannot hold, the hill itself comes out: stones first, then ledges of rock.
+	layer("Scree", "stones", 2.9, Color3.new(0.4, 0.44, 0.44), { MinimumSlope = 37, SlopeBlend = 6, Cover = 0.3, PatchSize = 8 })
+	layer("Outcrop", "ledge", 5, Color3.new(0.44, 0.47, 0.46), { MinimumSlope = 33, SlopeBlend = 7, Cover = 0.2, PatchSize = 16 })
 	-- Leaf mould, where crowns keep the light off: what a wood floor is before anything grows on it.
-	layer("Wood floor", "woodland", 1.7, Color3.new(0.4, 0.38, 0.35), { UnderTrees = 0.28, MaximumSlope = 41, SlopeBlend = 6 })
+	layer("Wood floor", "woodland", 1.7, Color3.new(0.27, 0.29, 0.29), { UnderTrees = 0.28, MaximumSlope = 41, SlopeBlend = 6 })
 	local beach = options.Beach or 0
 	if beach > 0 then
 		layer("Sand", "sand", 2.6, Color3.new(0.7, 0.77, 0.94), { MaximumHeight = beach, HeightBlend = beach * 0.6 })
@@ -369,9 +371,10 @@ function Wildwood.Ground(ground: Terrain, options: GroundOptions)
 			PatchSize = 16,
 		})
 	end
-	layer("River stones", "stones", 2.9, Color3.new(0.8, 0.76, 0.7), { NearWater = 1 })
-	layer("Rock", "ledge", 5, Color3.new(0.6, 0.6, 0.55), { MinimumSlope = 45, SlopeBlend = 7 })
-	layer("Crag", "crag", 14, Color3.new(0.66, 0.66, 0.62), { MinimumSlope = 43, MaximumSlope = 66, SlopeBlend = 6, Cover = 0.45, PatchSize = 16 })
+	-- Gravel bars here and there, dark with wet, and turf down to the water between them.
+	layer("River stones", "stones", 2.9, Color3.new(0.42, 0.43, 0.41), { NearWater = 1.1, Cover = 0.45, PatchSize = 8 })
+	layer("Rock", "ledge", 5, Color3.new(0.48, 0.5, 0.48), { MinimumSlope = 45, SlopeBlend = 7 })
+	layer("Crag", "crag", 14, Color3.new(0.54, 0.57, 0.62), { MinimumSlope = 43, MaximumSlope = 66, SlopeBlend = 6, Cover = 0.45, PatchSize = 16 })
 	-- The wood where a tree is a pixel or two: the tops of its crowns, on to the horizon.
 	layer("Far canopy", "meadow", 48, Color3.new(0.4, 0.5, 0.36), {
 		From = treeReach * 0.95,
@@ -404,7 +407,7 @@ function Wildwood.Sea(wind: number?): (WaterBody, WaterBody)
 	sea.WindSpeed = wind or 7
 	sea.Fetch = 40
 	sea.WaveLength = 48
-	sea.WaveDirection = 130
+	sea.WaveDirection = 325
 	sea.WaveCount = 16
 	sea.Ripples = 1.5
 	-- A northern sea, green grey with what grows and drifts in it: sand goes out of sight in a few metres and shows

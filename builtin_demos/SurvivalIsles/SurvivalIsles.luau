@@ -108,7 +108,7 @@ track.Name = "Track"
 track.Index = #ground:GetChildren()
 track.MaterialId = "demoassets/shared/image/ground/track.amat"
 track.TileSize = 3
-track.Color = Color3.new(1, 1, 1)
+track.Color = Color3.new(0.46, 0.51, 0.5)
 track.MinimumHeight = 100000
 track.Parent = ground
 
@@ -208,7 +208,9 @@ local function blow()
 	local wind = set("Wind")
 	wood.Wind = 0.4 + 2.2 * wind
 	sea.WindSpeed = 3.5 + 11.5 * wind
-	sea.WaveLength = 36 + 28 * wind
+	-- A gale that has blown long over open water brings longer and higher waves than a breeze.
+	sea.Fetch = 40 + 60 * wind * wind
+	sea.WaveLength = 36 + 54 * wind
 	wood.Season = set("Season")
 	for _, layer in others do
 		layer.Wind, layer.Season = wood.Wind, wood.Season
