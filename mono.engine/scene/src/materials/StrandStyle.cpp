@@ -1,9 +1,7 @@
 #include <engine/scene/materials/StrandStyle.hpp>
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
-#include <cstring>
 #include <type_traits>
 
 namespace engine::scene {
@@ -152,11 +150,6 @@ namespace engine::scene {
 		const float *StrandFloats(const StrandStyle &style) {
 			return reinterpret_cast<const float *>(&style);
 		}
-
-		bool StrandFail(std::string *problem, std::string why) {
-			if (problem != nullptr) *problem = std::move(why);
-			return false;
-		}
 	}
 
 	std::span<const StrandField> StrandFields() {
@@ -176,38 +169,14 @@ namespace engine::scene {
 	}
 
 	bool ParseStrandStyle(std::string_view text, StrandStyle &out, std::string *problem) {
-		if (!IsStrandStyle(text)) return StrandFail(problem, "a strand style starts with 'strand:'");
-		text.remove_prefix(STRAND_PREFIX.size());
-		StrandStyle style;
-		while (!text.empty()) {
-			const size_t end = std::min(text.find(';'), text.size());
-			const std::string_view pair = text.substr(0, end);
-			text.remove_prefix(std::min(end + 1, text.size()));
-			if (pair.empty()) continue;
-			const size_t equals = pair.find('=');
-			const std::string_view key = pair.substr(0, equals);
-			const auto field = std::ranges::find(STRAND_FIELDS, key, &StrandField::Key);
-			if (equals == pair.npos || field == std::end(STRAND_FIELDS))
-				return StrandFail(problem, "a strand has no '" + std::string(key) + "'");
-			std::string_view values = pair.substr(equals + 1);
-			for (float &value : StrandValue(style, *field)) {
-				const size_t comma = std::min(values.find(','), values.size());
-				const std::string_view one = values.substr(0, comma);
-				float read = 0.0f;
-				const auto parsed = std::from_chars(one.data(), one.data() + one.size(), read);
-				if (parsed.ec != std::errc{} || parsed.ptr != one.data() + one.size() || !std::isfinite(read))
-					return StrandFail(
-						problem,
-						"'" + std::string(key) + "' takes " + std::to_string(field->Count) + " number(s)"
-					);
-				value = std::clamp(read, field->Least, field->Most);
-				values.remove_prefix(std::min(comma + 1, values.size()));
-			}
-			if (!values.empty())
-				return StrandFail(
-					problem, "'" + std::string(key) + "' takes " + std::to_string(field->Count) + " number(s)"
-				);
+		if (!IsStrandStyle(text)) {
+			if (problem != nullptr) *problem = "a strand style starts with 'strand:'";
+			return false;
 		}
+		StrandStyle style;
+		text.remove_prefix(STRAND_PREFIX.size());
+		if (!ReadStyleFields(text, STRAND_FIELDS, reinterpret_cast<float *>(&style), "a strand", problem))
+			return false;
 		out = style;
 		return true;
 	}
@@ -215,22 +184,7 @@ namespace engine::scene {
 	std::string FormatStrandStyle(const StrandStyle &style) {
 		static const StrandStyle DEFAULTS;
 		std::string text(STRAND_PREFIX);
-		for (const StrandField &field : STRAND_FIELDS) {
-			const auto values = StrandValue(style, field);
-			if (std::ranges::equal(values, StrandValue(DEFAULTS, field))) continue;
-			if (text.size() > STRAND_PREFIX.size()) text += ';';
-			text += field.Key;
-			char separator = '=';
-			for (const float value : values) {
-				char number[32];
-				const auto written = std::to_chars(
-					number, number + sizeof(number), std::clamp(value, field.Least, field.Most)
-				);
-				text += separator;
-				text.append(number, written.ptr);
-				separator = ',';
-			}
-		}
+		WriteStyleFields(text, STRAND_FIELDS, StrandFloats(style), StrandFloats(DEFAULTS), false);
 		return text;
 	}
 

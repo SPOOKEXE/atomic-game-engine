@@ -36,6 +36,7 @@
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/scene/materials/MaterialLayers.hpp>
+#include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/script/Datatypes.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/ServiceCatalogue.hpp>
@@ -1950,6 +1951,107 @@ declare Png: {
 		out << "\n";
 	}
 
+	// `ScatterService` and the tables it takes and answers.
+	//
+	// The fields come from the tables the text and Studio's sliders are made from, with their help
+	// as comments. What a method answers has all of them; what it takes may leave any out.
+	void WriteScatterService(std::ostream &out, bool luau) {
+		using engine::scene::StyleField;
+		const char *const comment = luau ? "--" : "//";
+		const auto fields = [&](std::span<const StyleField> all, bool optional) {
+			for (const StyleField &field : all) {
+				std::string type = field.Count == 3 ? "Color3" : field.Key == "show" ? "boolean" : "number";
+				if (!field.Options.empty()) {
+					type.clear();
+					for (uint32_t at = 0; !engine::scene::StyleOption(field, at).empty(); ++at) {
+						type += at == 0 ? "\"" : " | \"";
+						type += std::string(engine::scene::StyleOption(field, at)) + "\"";
+					}
+				}
+				std::string name(field.Key);
+				name[0] = static_cast<char>(name[0] - 'a' + 'A');
+				if (!optional) out << "\t" << comment << " " << field.Help << ".\n";
+				if (luau)
+					out << "\t" << name << ": " << (optional ? "(" + type + ")?" : type) << ",\n";
+				else
+					out << "\t" << name << (optional ? "?" : "") << ": " << type << ";\n";
+			}
+		};
+		const auto table = [&](const std::string &name,
+							   std::span<const StyleField> all,
+							   bool optional,
+							   std::string_view head) {
+			out << (luau ? "export type " + name + " = {\n" : "interface " + name + " {\n") << head;
+			fields(all, optional);
+			out << "}\n";
+		};
+
+		out << comment
+			<< " Stacks of biomes as tables, see `docs/engine/SCATTER.md`. What is read has every\n"
+			<< comment << " field; the `Input` types may leave any out, which then has its default.\n";
+		for (const bool optional : {false, true}) {
+			const std::string end = optional ? "Input" : "";
+			const std::string_view head =
+				luau ? "\tName: string,\n\tIn: string?,\n" : "\tName: string;\n\tIn?: string;\n";
+			table("ScatterBiome" + end, engine::scene::BiomeFields(), optional, head);
+			table("ScatterPlant" + end, engine::scene::PlantFields(), optional, head);
+			const std::string lists =
+				luau ? "\tBiomes: { ScatterBiome" + end + (optional ? " }?,\n" : " },\n") +
+						   "\tPlants: { ScatterPlant" + end + (optional ? " }?,\n" : " },\n")
+				: optional ? "\tBiomes?: ScatterBiomeInput[];\n\tPlants?: ScatterPlantInput[];\n"
+						   : "\tBiomes: ScatterBiome[];\n\tPlants: ScatterPlant[];\n";
+			table("ScatterStack" + end, engine::scene::ScatterCommonFields(), optional, lists);
+		}
+		out
+			<< (luau ? R"LUAU(export type ScatterPreset = { Name: string, Size: number, Height: number }
+export type ScatterAddOptions = { Name: string?, In: string?, Scale: number?, Amount: number? }
+
+-- Makes, mixes and asks stacks of biomes. Every method takes a stack as a table, as its text or
+-- as the name of a preset, and none changes what it is given.
+declare extern type ScatterService with
+	-- The stacks that come with the engine, with the size and height they were made for.
+	function GetPresets(self): { ScatterPreset }
+	-- The stack with every field filled in.
+	function Read(self, stack: string | ScatterStack | ScatterStackInput): ScatterStack
+	-- Its text, for `material:SetMaterialTexture("scatter", text)`.
+	function Write(self, stack: string | ScatterStack | ScatterStackInput): string
+	-- `stack` with `other` put in it as one biome that holds the rest: a small world of its own
+	-- inside the biome `In`, at `Scale`, with `Amount` of its plants.
+	function Add(
+		self,
+		stack: string | ScatterStack | ScatterStackInput,
+		other: string | ScatterStack | ScatterStackInput,
+		options: ScatterAddOptions?
+	): ScatterStack
+	-- One biome with all that is in it, as a stack.
+	function Take(self, stack: string | ScatterStack | ScatterStackInput, biome: string): ScatterStack
+	-- How much of each biome there is at a place, 0 to 1. `place` is in sizes, `up` is how far the
+	-- skin faces up, 1 when left out.
+	function Sample(
+		self, stack: string | ScatterStack | ScatterStackInput, place: Vector3, up: number?
+	): { [string]: number }
+	-- The same for a place in the world on a part that wears a stack, or nil for one that does not.
+	function GetBiomesAt(self, part: Instance, position: Vector3, normal: Vector3?): { [string]: number }?
+end
+
+)LUAU"
+					 : R"TS(interface ScatterPreset { Name: string; Size: number; Height: number; }
+interface ScatterAddOptions { Name?: string; In?: string; Scale?: number; Amount?: number; }
+
+// Makes, mixes and asks stacks of biomes. See the Luau half for what each method promises.
+declare interface ScatterService {
+	GetPresets(): ScatterPreset[];
+	Read(stack: string | ScatterStackInput): ScatterStack;
+	Write(stack: string | ScatterStackInput): string;
+	Add(stack: string | ScatterStackInput, other: string | ScatterStackInput, options?: ScatterAddOptions): ScatterStack;
+	Take(stack: string | ScatterStackInput, biome: string): ScatterStack;
+	Sample(stack: string | ScatterStackInput, place: Vector3, up?: number): Record<string, number>;
+	GetBiomesAt(part: Instance, position: Vector3, normal?: Vector3): Record<string, number> | null;
+}
+
+)TS");
+	}
+
 	// The globals that reach the class tree, so they are emitted after it.
 	//
 	// **`RunService` is a class and a value of the same name**, which is legal
@@ -3554,6 +3656,7 @@ declare AffordanceService: AffordanceService
 declare VirtualDeviceService: VirtualDeviceService
 declare AutomationService: AutomationService
 declare VegetationService: VegetationService
+declare ScatterService: ScatterService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -5529,6 +5632,7 @@ declare task: {
 		}
 
 		WriteBusStatus(out, true);
+		WriteScatterService(out, true);
 		out << LUAU_SERVICES;
 		out << LUAU_INPUT_DECLARATION;
 		out << LUAU_WORLD;
@@ -5566,6 +5670,7 @@ declare task: {
 		out << "\tVirtualDeviceService: VirtualDeviceService,\n";
 		out << "\tAutomationService: AutomationService,\n";
 		out << "\tVegetationService: VegetationService,\n";
+		out << "\tScatterService: ScatterService,\n";
 		out << "\tNodeGraphService: NodeGraphService,\n";
 		out << "\tProceduralService: ProceduralService,\n";
 		out << "\tDataSceneService: DataSceneService,\n";
@@ -8581,6 +8686,7 @@ declare const AffordanceService: AffordanceService;
 declare const VirtualDeviceService: VirtualDeviceService;
 declare const AutomationService: AutomationService;
 declare const VegetationService: VegetationService;
+declare const ScatterService: ScatterService;
 declare const NodeGraphService: NodeGraphService;
 declare const ProceduralService: ProceduralService;
 declare const DataSceneService: DataSceneService;
@@ -9896,6 +10002,7 @@ declare const task: {
 		}
 
 		WriteBusStatus(out, false);
+		WriteScatterService(out, false);
 		out << TYPESCRIPT_SERVICES;
 		out << TS_INPUT_DECLARATION;
 
@@ -9933,6 +10040,7 @@ declare const task: {
 		out << "\t\t(service: \"VirtualDeviceService\"): VirtualDeviceService;\n";
 		out << "\t\t(service: \"AutomationService\"): AutomationService;\n";
 		out << "\t\t(service: \"VegetationService\"): VegetationService;\n";
+		out << "\t\t(service: \"ScatterService\"): ScatterService;\n";
 		out << "\t\t(service: \"ProceduralService\"): ProceduralService;\n";
 		out << "\t\t(service: \"DataSceneService\"): DataSceneService;\n";
 		out << "\t\t(service: \"MessagingService\"): MessagingService;\n";

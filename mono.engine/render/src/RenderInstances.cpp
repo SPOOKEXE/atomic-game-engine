@@ -142,7 +142,7 @@ namespace engine::render {
 
 	const scene::StrandStyle *Renderer::Impl::StrandStyleOf(uint32_t slot) {
 		for (const core::Name name : {SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]})
-			if (name.IsValid() && scene::IsStrandStyle(name.Text())) {
+			if (name.IsValid() && scene::IsStyleText(name.Text())) {
 				const StrandEntry &entry = StrandsOf(name);
 				if (entry.Texture != nullptr) return &entry.Style;
 			}
@@ -166,20 +166,35 @@ namespace engine::render {
 		StrandEntry &entry = Strands[name.Id()];
 		entry.Used = StrandClock;
 		std::string problem;
-		if (!scene::ParseStrandStyle(name.Text(), entry.Style, &problem)) {
-			ENGINE_WARN("render: strand style refused: {}", problem);
+		std::vector<float> texels;
+		if (scene::IsScatterStyle(name.Text())) {
+			scene::ScatterStyle stack;
+			if (scene::ParseScatterStyle(name.Text(), stack, &problem)) {
+				const auto packed = scene::ScatterTexels(stack);
+				texels.assign(packed.begin(), packed.end());
+				entry.Style.Layers = stack.Common.Layers;
+				entry.Style.LayerCurve = stack.Common.LayerCurve;
+				entry.Style.Fins = stack.Common.Fins;
+			}
+		} else if (scene::ParseStrandStyle(name.Text(), entry.Style, &problem)) {
+			const auto packed = scene::StrandTexels(entry.Style);
+			texels.assign(packed.begin(), packed.end());
+		}
+		if (texels.empty()) {
+			ENGINE_WARN("render: style refused: {}", problem);
 			return entry;
 		}
-		const auto texels = scene::StrandTexels(entry.Style);
+		const auto width = static_cast<uint32_t>(texels.size() / 4);
+		const auto bytes = static_cast<uint32_t>(texels.size() * sizeof(float));
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT;
 		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-		info.width = scene::STRAND_TEXELS;
+		info.width = width;
 		info.height = info.layer_count_or_depth = info.num_levels = 1;
 		info.sample_count = SDL_GPU_SAMPLECOUNT_1;
 		const SDL_GPUTransferBufferCreateInfo staging{
-			.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = sizeof(texels), .props = 0
+			.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = bytes, .props = 0
 		};
 		SDL_GPUTexture *const texture = gpu::CreateTexture(Device, &info);
 		SDL_GPUTransferBuffer *const transfer = gpu::CreateTransferBuffer(Device, &staging);
@@ -189,17 +204,17 @@ namespace engine::render {
 		SDL_GPUCommandBuffer *const command =
 			texture != nullptr && mapped != nullptr ? SDL_AcquireGPUCommandBuffer(Device) : nullptr;
 		if (mapped != nullptr) {
-			std::memcpy(mapped, texels.data(), sizeof(texels));
+			std::memcpy(mapped, texels.data(), bytes);
 			SDL_UnmapGPUTransferBuffer(Device, transfer);
 		}
 		if (command != nullptr) {
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
-			const SDL_GPUTextureTransferInfo from{transfer, 0, scene::STRAND_TEXELS, 1};
+			const SDL_GPUTextureTransferInfo from{transfer, 0, width, 1};
 			SDL_GPUTextureRegion to{};
 			to.texture = texture;
-			to.w = scene::STRAND_TEXELS;
+			to.w = width;
 			to.h = to.d = 1;
-			gpu::UploadTexture(copy, &from, &to, false, sizeof(texels), "strand styles");
+			gpu::UploadTexture(copy, &from, &to, false, bytes, "styles");
 			SDL_EndGPUCopyPass(copy);
 			SDL_SubmitGPUCommandBuffer(command);
 			entry.Texture = texture;
@@ -549,7 +564,7 @@ namespace engine::render {
 			// An array slot reads a `layers:` set and nothing else; a plain slot
 			// never reads one.
 			const auto materialMap = [&](const core::Name &name, bool array) -> SDL_GPUTexture * {
-				if (name.IsValid() && scene::IsStrandStyle(name.Text()))
+				if (name.IsValid() && scene::IsStyleText(name.Text()))
 					return array ? nullptr : StrandsOf(name).Texture;
 				const bool layered = scene::IsLayerSet(name.Text());
 				if (!array) return layered ? nullptr : dataMap(name);

@@ -6587,6 +6587,207 @@ end
 -- these files are regenerated.
 export type BusStatus = "Ok" | "NotFound" | "Conflict" | "OverBudget" | "NoSuchWorld" | "Unsupported" | "NoSuchChannel" | "Overflow" | "WorldNotReady" | "TooManyChannels" | "Unknown"
 
+-- Stacks of biomes as tables, see `docs/engine/SCATTER.md`. What is read has every
+-- field; the `Input` types may leave any out, which then has its default.
+export type ScatterBiome = {
+	Name: string,
+	In: string?,
+	-- Smooth patches, winding paths, a patchwork, round spots, or all the ground.
+	Noise: "smooth" | "ridges" | "cells" | "spots" | "everywhere",
+	-- How wide its patches are, in sizes.
+	Size: number,
+	-- How many finer noises are laid over it.
+	Detail: number,
+	-- How strong each finer one is.
+	Rough: number,
+	-- How far its edge is pulled about.
+	Warp: number,
+	-- Another number lies elsewhere.
+	Seed: number,
+	-- The share of the ground it takes.
+	Cover: number,
+	-- How far it thins out at its edge.
+	Edge: number,
+	-- It lies inside the one it is in, takes what is outside it, or joins it.
+	Mix: "inside" | "outside" | "joined",
+	-- How much of its ground the biomes before it lose.
+	Claim: number,
+	-- 1 only where the skin faces up, -1 only below, 0 anywhere.
+	Facing: number,
+	-- How large everything in it is, biomes too.
+	Scale: number,
+	-- How dense everything in it stands.
+	Amount: number,
+	-- How tall its plants are.
+	Tall: number,
+	-- Multiplies the colours of its plants.
+	Tint: Color3,
+	-- The colour of its ground.
+	Ground: Color3,
+	-- How much that covers the Material's own colour.
+	GroundAmount: number,
+	-- 0 leaves it out with all that is in it.
+	Show: boolean,
+}
+export type ScatterPlant = {
+	Name: string,
+	In: string?,
+	-- Tufts of grass, rings of leaves, flowers, mushrooms, round things, or leaves that lie like shingles.
+	Kind: "grass" | "leaves" | "flower" | "mushroom" | "round" | "shingle",
+	-- How far one is from the next, in sizes.
+	Spacing: number,
+	-- The share of places that hold one.
+	Density: number,
+	-- 0 evenly spread, 1 in groups with bare places between.
+	Gather: number,
+	-- 0 they stand in rows, 1 anywhere.
+	Scatter: number,
+	-- How much of its spacing it fills.
+	Width: number,
+	-- A share of the Material's height.
+	Height: number,
+	-- How much they differ in size.
+	Uneven: number,
+	-- How far each leans its own way. Blades of a tuft fall apart by it.
+	Lean: number,
+	-- Blades across a tuft, leaves in a ring or petals.
+	Count: number,
+	-- Rings of leaves or petals over one another.
+	Rows: number,
+	-- How wide a leaf, petal or blade is for its length.
+	Leaf: number,
+	-- 0 round ends, 1 sharp ones. Of a mushroom, how steep the cap is.
+	Point: number,
+	-- -1 leaves droop, 0 they arch, 1 they rise to their ends.
+	Cup: number,
+	-- How thick the stalk is for the width.
+	Stem: number,
+	-- The share of the height the bloom or the cap takes.
+	Head: number,
+	-- How strong the veins of a leaf, the spots of a cap or the lumps of a round thing are.
+	Spots: number,
+	-- At the foot of a blade, the heart of a leaf or the rim of a cap.
+	Root: Color3,
+	-- And at the end or the top.
+	Tip: Color3,
+	-- The heart of a flower and the spots of a cap.
+	Heart: Color3,
+	-- The stalk of a flower or a mushroom.
+	Stalk: Color3,
+	-- How much they differ in brightness.
+	Vary: number,
+	-- 0 dull, 1 wet.
+	Shine: number,
+	-- Which cell of the texture `pictures` it wears, 1 to 16 by rows of four. 0 is none.
+	Picture: number,
+	-- 0 leaves it out.
+	Show: boolean,
+}
+export type ScatterStack = {
+	Biomes: { ScatterBiome },
+	Plants: { ScatterPlant },
+	-- Seen from close by; far off it takes fewer.
+	Layers: number,
+	-- 1 far apart at the ground and close at the tops, -1 the other way.
+	LayerCurve: number,
+	-- How far round from the silhouette fins stand, 0 none.
+	Fins: number,
+	-- Another number is another place of the same kind.
+	Seed: number,
+	-- How dark it is under plants and between them.
+	Shade: number,
+}
+export type ScatterBiomeInput = {
+	Name: string,
+	In: string?,
+	Noise: ("smooth" | "ridges" | "cells" | "spots" | "everywhere")?,
+	Size: (number)?,
+	Detail: (number)?,
+	Rough: (number)?,
+	Warp: (number)?,
+	Seed: (number)?,
+	Cover: (number)?,
+	Edge: (number)?,
+	Mix: ("inside" | "outside" | "joined")?,
+	Claim: (number)?,
+	Facing: (number)?,
+	Scale: (number)?,
+	Amount: (number)?,
+	Tall: (number)?,
+	Tint: (Color3)?,
+	Ground: (Color3)?,
+	GroundAmount: (number)?,
+	Show: (boolean)?,
+}
+export type ScatterPlantInput = {
+	Name: string,
+	In: string?,
+	Kind: ("grass" | "leaves" | "flower" | "mushroom" | "round" | "shingle")?,
+	Spacing: (number)?,
+	Density: (number)?,
+	Gather: (number)?,
+	Scatter: (number)?,
+	Width: (number)?,
+	Height: (number)?,
+	Uneven: (number)?,
+	Lean: (number)?,
+	Count: (number)?,
+	Rows: (number)?,
+	Leaf: (number)?,
+	Point: (number)?,
+	Cup: (number)?,
+	Stem: (number)?,
+	Head: (number)?,
+	Spots: (number)?,
+	Root: (Color3)?,
+	Tip: (Color3)?,
+	Heart: (Color3)?,
+	Stalk: (Color3)?,
+	Vary: (number)?,
+	Shine: (number)?,
+	Picture: (number)?,
+	Show: (boolean)?,
+}
+export type ScatterStackInput = {
+	Biomes: { ScatterBiomeInput }?,
+	Plants: { ScatterPlantInput }?,
+	Layers: (number)?,
+	LayerCurve: (number)?,
+	Fins: (number)?,
+	Seed: (number)?,
+	Shade: (number)?,
+}
+export type ScatterPreset = { Name: string, Size: number, Height: number }
+export type ScatterAddOptions = { Name: string?, In: string?, Scale: number?, Amount: number? }
+
+-- Makes, mixes and asks stacks of biomes. Every method takes a stack as a table, as its text or
+-- as the name of a preset, and none changes what it is given.
+declare extern type ScatterService with
+	-- The stacks that come with the engine, with the size and height they were made for.
+	function GetPresets(self): { ScatterPreset }
+	-- The stack with every field filled in.
+	function Read(self, stack: string | ScatterStack | ScatterStackInput): ScatterStack
+	-- Its text, for `material:SetMaterialTexture("scatter", text)`.
+	function Write(self, stack: string | ScatterStack | ScatterStackInput): string
+	-- `stack` with `other` put in it as one biome that holds the rest: a small world of its own
+	-- inside the biome `In`, at `Scale`, with `Amount` of its plants.
+	function Add(
+		self,
+		stack: string | ScatterStack | ScatterStackInput,
+		other: string | ScatterStack | ScatterStackInput,
+		options: ScatterAddOptions?
+	): ScatterStack
+	-- One biome with all that is in it, as a stack.
+	function Take(self, stack: string | ScatterStack | ScatterStackInput, biome: string): ScatterStack
+	-- How much of each biome there is at a place, 0 to 1. `place` is in sizes, `up` is how far the
+	-- skin faces up, 1 when left out.
+	function Sample(
+		self, stack: string | ScatterStack | ScatterStackInput, place: Vector3, up: number?
+	): { [string]: number }
+	-- The same for a place in the world on a part that wears a stack, or nil for one that does not.
+	function GetBiomesAt(self, part: Instance, position: Vector3, normal: Vector3?): { [string]: number }?
+end
+
 declare extern type MessagingService with
 	function PublishAsync(self, topic: string, message: any): (any, BusStatus, number)
 	function SubscribeAsync(self, topic: string, handler: (message: any) -> ()): ()
@@ -8169,6 +8370,7 @@ declare AffordanceService: AffordanceService
 declare VirtualDeviceService: VirtualDeviceService
 declare AutomationService: AutomationService
 declare VegetationService: VegetationService
+declare ScatterService: ScatterService
 declare NodeGraphService: NodeGraphService
 declare ProceduralService: ProceduralService
 -- One collision group's properties, as `PhysicsService` hands them back. A
@@ -9230,6 +9432,7 @@ type Services = {
 	VirtualDeviceService: VirtualDeviceService,
 	AutomationService: AutomationService,
 	VegetationService: VegetationService,
+	ScatterService: ScatterService,
 	NodeGraphService: NodeGraphService,
 	ProceduralService: ProceduralService,
 	DataSceneService: DataSceneService,

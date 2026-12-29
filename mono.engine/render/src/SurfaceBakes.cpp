@@ -92,7 +92,7 @@ namespace engine::render {
 				// Its textures, resolved as a draw would; an array slot reads a layer set.
 				const auto material = [&](const core::Name &name, bool array) -> SDL_GPUTexture * {
 					if (!name.IsValid()) return nullptr;
-					if (scene::IsStrandStyle(name.Text())) return array ? nullptr : StrandsOf(name).Texture;
+					if (scene::IsStyleText(name.Text())) return array ? nullptr : StrandsOf(name).Texture;
 					if (array)
 						return scene::IsLayerSet(name.Text())
 								   ? LayeredTexture(name, bake.Owner, [&](core::Name) { return bake.Owner; })

@@ -4363,7 +4363,7 @@
 			"superclass": "Instance",
 			"tags": ["NotCreatable","DeclarationOnly"],
 			"members": [
-				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"WebSocketService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
+				{"kind":"method","name":"GetService","parameters":[{"name":"service","type":"(\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"ScatterService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"WebSocketService\" | \"Workspace\" | \"WorldStreamingService\") & T"}],"returns":"index<Services, T>"},
 				{"kind":"property","name":"JobId","type":"string","writable":false},
 				{"kind":"property","name":"PlaceId","type":"string","writable":false},
 				{"kind":"property","name":"PrivateServerId","type":"string","writable":false},
@@ -5453,6 +5453,19 @@
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(speed: number) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(speed: number) -> ()"}],"returns":"RBXScriptConnection"}
 			]
+		},
+		{
+			"name": "ScatterService",
+			"members": [
+				{"kind":"method","name":"Add","parameters":[{"name":"stack","type":"ScatterStack | ScatterStackInput | string"},{"name":"other","type":"ScatterStack | ScatterStackInput | string"},{"name":"options","type":"ScatterAddOptions?"}],"returns":"ScatterStack"},
+				{"kind":"method","name":"GetBiomesAt","parameters":[{"name":"part","type":"Instance"},{"name":"position","type":"Vector3"},{"name":"normal","type":"Vector3?"}],"returns":"{ [string]: number }?"},
+				{"kind":"method","name":"GetPresets","parameters":[],"returns":"{ScatterPreset}"},
+				{"kind":"method","name":"Read","parameters":[{"name":"stack","type":"ScatterStack | ScatterStackInput | string"}],"returns":"ScatterStack"},
+				{"kind":"method","name":"Sample","parameters":[{"name":"stack","type":"ScatterStack | ScatterStackInput | string"},{"name":"place","type":"Vector3"},{"name":"up","type":"number?"}],"returns":"{ [string]: number }"},
+				{"kind":"method","name":"Take","parameters":[{"name":"stack","type":"ScatterStack | ScatterStackInput | string"},{"name":"biome","type":"string"}],"returns":"ScatterStack"},
+				{"kind":"method","name":"Write","parameters":[{"name":"stack","type":"ScatterStack | ScatterStackInput | string"}],"returns":"string"}
+			],
+			"tags": ["Service"]
 		},
 		{
 			"name": "Scope",
@@ -7825,6 +7838,13 @@
 			"languages": ["luau","javascript"]
 		},
 		{
+			"name": "ScatterService",
+			"type": "ScatterService",
+			"capabilities": ["world"],
+			"availability": "always",
+			"languages": ["luau","javascript"]
+		},
+		{
 			"name": "Selection",
 			"type": "SelectionService",
 			"capabilities": [],
@@ -8213,6 +8233,11 @@
 			"name": "RunService",
 			"kind": "value",
 			"type": "RunService"
+		},
+		{
+			"name": "ScatterService",
+			"kind": "value",
+			"type": "ScatterService"
 		},
 		{
 			"name": "Scope",
@@ -9012,7 +9037,7 @@
 		},
 		{
 			"name": "GetServiceMethod",
-			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"WebSocketService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
+			"type": "<T>(self: DataModel, service: (\"AffordanceService\" | \"AutomationService\" | \"ChangeHistoryService\" | \"CharacterService\" | \"ChatService\" | \"CollectionService\" | \"ComputeService\" | \"ContentService\" | \"ContextActionService\" | \"CrossWorldService\" | \"DataSceneService\" | \"DataStoreService\" | \"Debris\" | \"HttpService\" | \"InputActionService\" | \"Lighting\" | \"LocalizationService\" | \"MaskService\" | \"MemoryStoreService\" | \"MessagingService\" | \"NodeGraphService\" | \"PhysicsService\" | \"Players\" | \"ProceduralService\" | \"RenderPipelineService\" | \"ReplicatedFirst\" | \"ReplicatedStorage\" | \"RunService\" | \"ScatterService\" | \"Selection\" | \"ServerScriptService\" | \"ServerStorage\" | \"SettingsService\" | \"SoundService\" | \"StarterCharacterScripts\" | \"StarterGui\" | \"StarterPack\" | \"StarterPlayer\" | \"StarterPlayerScripts\" | \"Teams\" | \"TeleportService\" | \"TweenService\" | \"UpdateCadenceService\" | \"UserInputService\" | \"VRService\" | \"VegetationService\" | \"VirtualDeviceService\" | \"WebSocketService\" | \"Workspace\" | \"WorldStreamingService\") & T) -> index<Services, T>"
 		},
 		{
 			"name": "GuiQuery",
@@ -9918,6 +9943,161 @@
 			]
 		},
 		{
+			"name": "ScatterAddOptions",
+			"fields": [
+				{"name":"Amount","type":"number?"},
+				{"name":"In","type":"string?"},
+				{"name":"Name","type":"string?"},
+				{"name":"Scale","type":"number?"}
+			]
+		},
+		{
+			"name": "ScatterBiome",
+			"fields": [
+				{"name":"Amount","type":"number"},
+				{"name":"Claim","type":"number"},
+				{"name":"Cover","type":"number"},
+				{"name":"Detail","type":"number"},
+				{"name":"Edge","type":"number"},
+				{"name":"Facing","type":"number"},
+				{"name":"Ground","type":"Color3"},
+				{"name":"GroundAmount","type":"number"},
+				{"name":"In","type":"string?"},
+				{"name":"Mix","type":"\"inside\" | \"joined\" | \"outside\""},
+				{"name":"Name","type":"string"},
+				{"name":"Noise","type":"\"cells\" | \"everywhere\" | \"ridges\" | \"smooth\" | \"spots\""},
+				{"name":"Rough","type":"number"},
+				{"name":"Scale","type":"number"},
+				{"name":"Seed","type":"number"},
+				{"name":"Show","type":"boolean"},
+				{"name":"Size","type":"number"},
+				{"name":"Tall","type":"number"},
+				{"name":"Tint","type":"Color3"},
+				{"name":"Warp","type":"number"}
+			]
+		},
+		{
+			"name": "ScatterBiomeInput",
+			"fields": [
+				{"name":"Amount","type":"number?"},
+				{"name":"Claim","type":"number?"},
+				{"name":"Cover","type":"number?"},
+				{"name":"Detail","type":"number?"},
+				{"name":"Edge","type":"number?"},
+				{"name":"Facing","type":"number?"},
+				{"name":"Ground","type":"Color3?"},
+				{"name":"GroundAmount","type":"number?"},
+				{"name":"In","type":"string?"},
+				{"name":"Mix","type":"(\"inside\" | \"joined\" | \"outside\")?"},
+				{"name":"Name","type":"string"},
+				{"name":"Noise","type":"(\"cells\" | \"everywhere\" | \"ridges\" | \"smooth\" | \"spots\")?"},
+				{"name":"Rough","type":"number?"},
+				{"name":"Scale","type":"number?"},
+				{"name":"Seed","type":"number?"},
+				{"name":"Show","type":"boolean?"},
+				{"name":"Size","type":"number?"},
+				{"name":"Tall","type":"number?"},
+				{"name":"Tint","type":"Color3?"},
+				{"name":"Warp","type":"number?"}
+			]
+		},
+		{
+			"name": "ScatterPlant",
+			"fields": [
+				{"name":"Count","type":"number"},
+				{"name":"Cup","type":"number"},
+				{"name":"Density","type":"number"},
+				{"name":"Gather","type":"number"},
+				{"name":"Head","type":"number"},
+				{"name":"Heart","type":"Color3"},
+				{"name":"Height","type":"number"},
+				{"name":"In","type":"string?"},
+				{"name":"Kind","type":"\"flower\" | \"grass\" | \"leaves\" | \"mushroom\" | \"round\" | \"shingle\""},
+				{"name":"Leaf","type":"number"},
+				{"name":"Lean","type":"number"},
+				{"name":"Name","type":"string"},
+				{"name":"Picture","type":"number"},
+				{"name":"Point","type":"number"},
+				{"name":"Root","type":"Color3"},
+				{"name":"Rows","type":"number"},
+				{"name":"Scatter","type":"number"},
+				{"name":"Shine","type":"number"},
+				{"name":"Show","type":"boolean"},
+				{"name":"Spacing","type":"number"},
+				{"name":"Spots","type":"number"},
+				{"name":"Stalk","type":"Color3"},
+				{"name":"Stem","type":"number"},
+				{"name":"Tip","type":"Color3"},
+				{"name":"Uneven","type":"number"},
+				{"name":"Vary","type":"number"},
+				{"name":"Width","type":"number"}
+			]
+		},
+		{
+			"name": "ScatterPlantInput",
+			"fields": [
+				{"name":"Count","type":"number?"},
+				{"name":"Cup","type":"number?"},
+				{"name":"Density","type":"number?"},
+				{"name":"Gather","type":"number?"},
+				{"name":"Head","type":"number?"},
+				{"name":"Heart","type":"Color3?"},
+				{"name":"Height","type":"number?"},
+				{"name":"In","type":"string?"},
+				{"name":"Kind","type":"(\"flower\" | \"grass\" | \"leaves\" | \"mushroom\" | \"round\" | \"shingle\")?"},
+				{"name":"Leaf","type":"number?"},
+				{"name":"Lean","type":"number?"},
+				{"name":"Name","type":"string"},
+				{"name":"Picture","type":"number?"},
+				{"name":"Point","type":"number?"},
+				{"name":"Root","type":"Color3?"},
+				{"name":"Rows","type":"number?"},
+				{"name":"Scatter","type":"number?"},
+				{"name":"Shine","type":"number?"},
+				{"name":"Show","type":"boolean?"},
+				{"name":"Spacing","type":"number?"},
+				{"name":"Spots","type":"number?"},
+				{"name":"Stalk","type":"Color3?"},
+				{"name":"Stem","type":"number?"},
+				{"name":"Tip","type":"Color3?"},
+				{"name":"Uneven","type":"number?"},
+				{"name":"Vary","type":"number?"},
+				{"name":"Width","type":"number?"}
+			]
+		},
+		{
+			"name": "ScatterPreset",
+			"fields": [
+				{"name":"Height","type":"number"},
+				{"name":"Name","type":"string"},
+				{"name":"Size","type":"number"}
+			]
+		},
+		{
+			"name": "ScatterStack",
+			"fields": [
+				{"name":"Biomes","type":"{ScatterBiome}"},
+				{"name":"Fins","type":"number"},
+				{"name":"LayerCurve","type":"number"},
+				{"name":"Layers","type":"number"},
+				{"name":"Plants","type":"{ScatterPlant}"},
+				{"name":"Seed","type":"number"},
+				{"name":"Shade","type":"number"}
+			]
+		},
+		{
+			"name": "ScatterStackInput",
+			"fields": [
+				{"name":"Biomes","type":"{ScatterBiomeInput}?"},
+				{"name":"Fins","type":"number?"},
+				{"name":"LayerCurve","type":"number?"},
+				{"name":"Layers","type":"number?"},
+				{"name":"Plants","type":"{ScatterPlantInput}?"},
+				{"name":"Seed","type":"number?"},
+				{"name":"Shade","type":"number?"}
+			]
+		},
+		{
 			"name": "Services",
 			"fields": [
 				{"name":"AffordanceService","type":"AffordanceService"},
@@ -9948,6 +10128,7 @@
 				{"name":"ReplicatedFirst","type":"ReplicatedFirst"},
 				{"name":"ReplicatedStorage","type":"ReplicatedStorage"},
 				{"name":"RunService","type":"RunService"},
+				{"name":"ScatterService","type":"ScatterService"},
 				{"name":"Selection","type":"SelectionService"},
 				{"name":"ServerScriptService","type":"ServerScriptService"},
 				{"name":"ServerStorage","type":"ServerStorage"},

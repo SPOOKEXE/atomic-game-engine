@@ -21,7 +21,7 @@
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
-#include <engine/scene/materials/StrandStyle.hpp>
+#include <engine/scene/materials/StyleFields.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
 
@@ -51,8 +51,8 @@ namespace client {
 			std::unordered_set<uint32_t> &seen,
 			const engine::core::Name &name
 		) {
-			// A strand style is its own content: there is no file of that name.
-			if (!name.IsValid() || engine::scene::IsStrandStyle(name.Text())) return;
+			// A style is its own content: there is no file of that name.
+			if (!name.IsValid() || engine::scene::IsStyleText(name.Text())) return;
 			// A UDIM set wants each of its tiles rather than its own name.
 			if (engine::scene::IsTileSet(name.Text())) {
 				if (!seen.insert(name.Id()).second) return;

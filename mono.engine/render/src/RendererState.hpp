@@ -71,6 +71,7 @@
 #include <engine/render/resources/TextureTable.hpp>
 #include <engine/scene/content/TileSets.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
+#include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/scene/materials/StrandStyle.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -4190,9 +4191,10 @@ namespace engine::render {
 			std::vector<uint64_t> Revisions;
 		};
 		std::unordered_map<uint64_t, LayeredTextureEntry> LayeredTextures;
-		// What a `strand:` text says, and the texture that hands it to a shader; see
-		// `scene/materials/StrandStyle.hpp`. Keyed by the text's name, as any world may use it.
+		// What a `strand:` or `scatter:` text says, and the texture that hands it to a shader; see
+		// `scene/materials/StyleFields.hpp`. Keyed by the text's name, as any world may use it.
 		struct StrandEntry {
+			// Of a `scatter:` text only its layers and fins.
 			scene::StrandStyle Style;
 			// Null for a text that is no style.
 			SDL_GPUTexture *Texture = nullptr;

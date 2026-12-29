@@ -473,6 +473,7 @@ TEST_CASE("every service member is reachable in both languages", "[scripting][se
 		  "Refresh",
 		  "GetStats"},
 		 {"PlantsCleared", "PlantsRestored", "LayerGrown"}},
+		{"ScatterService", {"GetPresets", "Read", "Write", "Add", "Take", "Sample", "GetBiomesAt"}, {}},
 		{"ProceduralService",
 		 {"ConfigureForestVillage",
 		  "SetSource",

@@ -309,13 +309,14 @@ namespace engine::render {
 		};
 
 		// Sorted by name for the lookup.
-		constexpr std::array<EngineModule, 10> ENGINE_MODULES{{
+		constexpr std::array<EngineModule, 11> ENGINE_MODULES{{
 			{"engine/brdf", &ENGINE_BRDF_GLSL, true, {}},
 			{"engine/ground", &ENGINE_GROUND_GLSL, false, {}},
 			{"engine/look", &ENGINE_LOOK_GLSL, false, {}},
 			{"engine/pass", &ENGINE_PASS_GLSL, true, {}},
 			{"engine/rain", &ENGINE_RAIN_GLSL, false, {}},
 			{"engine/raindrops", &ENGINE_RAINDROPS_GLSL, false, "engine/wet"},
+			{"engine/scatter", &ENGINE_SCATTER_GLSL, false, "engine/shell"},
 			{"engine/shell", &ENGINE_SHELL_GLSL, false, {}},
 			{"engine/surface", &ENGINE_SURFACE_GLSL, true, {}},
 			{"engine/wet", &ENGINE_WET_GLSL, false, "engine/rain"},

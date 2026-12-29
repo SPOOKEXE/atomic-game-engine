@@ -7,6 +7,7 @@
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/content/StockShaders.hpp>
 #include <engine/scene/materials/MaterialLayout.hpp>
+#include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <algorithm>
@@ -271,4 +272,80 @@ TEST_CASE("a strand style shapes the coat its text describes", "[render][gpu][.]
 	// Its ends are ragged, so the bottom of the ball shows nothing.
 	CHECK(lying.Covered < plain.Covered);
 	CHECK(lying.Covered > plain.Covered / 2);
+}
+
+// Every preset grows something over the ball, and a biome lies on the picture where
+// `SampleBiomes` says it lies.
+TEST_CASE("a stack of biomes grows its plants where its noise says", "[render][gpu][.]") {
+	Stage stage(640, 480);
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("shells.ball"), Ball()));
+	const auto layout = Install(stage, "engine.Scatter");
+	stage.View.Camera.FieldOfViewRadians = 0.6f;
+	stage.View.Lighting.Direct = {1.0f, 0.95f, 0.85f};
+	stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {0.25f, 0.27f, 0.3f};
+	stage.View.Lighting.Direction = core::Vector3{0.6f, -0.7f, -0.5f}.Unit();
+	stage.Use(Raster());
+	stage.Add({0, 0, -5}, glm::quat(1, 0, 0, 0), {2, 2}, core::Color3{0.42f, 0.4f, 0.38f});
+	scene::DrawInstance &ball = stage.Rows.front();
+	const core::Name flat = ball.Mesh;
+	const core::Vector3 flatExtent = ball.HalfExtent;
+	ball.Mesh = core::Name("shells.ball");
+	ball.HalfExtent = {1, 1, 1};
+	ball.Shader = core::Name("engine.Scatter");
+	REQUIRE(layout.FindTexture("scatter") == 0);
+	const uint32_t height = layout.Find("height")->Offset, size = layout.Find("size")->Offset;
+	const auto picture = [&](std::string name, std::string_view stack, float tall, float wide = 1.0f) {
+		ball.MaterialParameters[height] = tall;
+		ball.MaterialParameters[size] = wide;
+		ball.MaterialParameterMask = static_cast<uint16_t>(1u << height | 1u << size);
+		ball.MaterialTexture0 = stack.empty() ? core::Name{} : core::Name(stack);
+		(void)stage.Draw();
+		HdrImage image = stage.Capture("image-export");
+		std::ranges::replace(name, ' ', '-');
+		image.Save("scatter-" + name);
+		return image;
+	};
+
+	const Seen bare = Look(picture("bare", "", 0.2f));
+	REQUIRE(bare.Covered > 10000);
+	for (const scene::ScatterPreset &preset : scene::ScatterPresets()) {
+		const Seen seen = Look(picture(std::string(preset.Name), preset.Text, preset.Height, preset.Size));
+		INFO(preset.Name << ": " << seen.Covered << " pixels, " << bare.Covered << " bare");
+		CHECK(seen.Covered > bare.Covered + bare.Covered / 200);
+	}
+	// Its ground alone, red where the biome is and blue where not, on a flat face.
+	ball.Mesh = flat;
+	ball.HalfExtent = flatExtent;
+	for (const char *noise : {"smooth", "ridges", "cells", "spots"}) {
+		const std::string text = std::string(
+									 "scatter:biome=Red;size=0.5;cover=0.45;edge=0.05;detail=2;warp=0.4;"
+									 "ground=1,0,0;groundAmount=1;noise="
+								 ) +
+								 noise;
+		ball.Tint = core::Color3{0.0f, 0.0f, 1.0f};
+		const HdrImage image = picture(std::string("ground-") + noise, text, 0.01f);
+		scene::ScatterStyle style;
+		REQUIRE(scene::ParseScatterStyle(text, style));
+		const float metres = 2.0f * 5.0f * std::tan(0.3f) / float(image.Height);
+		uint32_t asked = 0, agreed = 0, red = 0;
+		for (uint32_t y = 95; y < image.Height - 95; y += 5)
+			for (uint32_t x = 175; x < image.Width - 175; x += 5) {
+				const core::Vector3 place{
+					(float(x) + 0.5f - float(image.Width) * 0.5f) * metres,
+					(float(image.Height) * 0.5f - float(y) - 0.5f) * metres,
+					0.0f
+				};
+				const float weight = scene::SampleBiomes(style, place, 0.0f).front();
+				if (weight > 0.1f && weight < 0.9f) continue;
+				const auto pixel = image.At(x, y);
+				++asked;
+				red += pixel.r > pixel.b;
+				agreed += (pixel.r > pixel.b) == (weight > 0.5f);
+			}
+		INFO(noise << ": " << agreed << " of " << asked << " agree, " << red << " are red");
+		CHECK(asked > 1000);
+		CHECK(agreed > asked - asked / 50);
+		CHECK(red > asked / 4);
+		CHECK(red < asked - asked / 4);
+	}
 }

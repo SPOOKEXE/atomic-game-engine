@@ -1,0 +1,72 @@
+# Biomes and small foliage in layers
+
+A meadow, a mushroom glade or a hedge in flower on any part, drawn by the slices of
+[Shells](../engine/SHELLS.md) and nothing else: no plant is an instance, a card or a particle.
+
+## Goal
+
+- One `Material` holds a stack of **biomes**. A biome is a noise that says where it lies. It can lie
+  inside another one, cut a hole in it or join it, and push out what is under it: that is a
+  micro-biome, at any scale.
+- Each biome grows its own **plants**: grass, broad leaves, flowers, mushrooms, round things and
+  shingled leaves. Their colours and outlines may be pictures of an image graph.
+- Every number is a slider in Studio and a field of a table in a script. A stack is a preset, and a
+  preset goes into another preset at its own scale.
+
+## Known
+
+| # | fact | where | what follows |
+|---|---|---|---|
+| K1 | A Material has 16 numbers and 2 textures for its shader | `MaterialRef.hpp` | a stack cannot be shader parameters |
+| K2 | `strand:` text in a texture slot is parsed, uploaded as floats and drawn | `StrandStyle.hpp`, `RenderInstances.cpp` | the same way carries a stack, so save, undo and replication come free. A text may be 64 KB |
+| K3 | A coat has at most 64 layers, one for each pixel and a half of its height | `ShellLayersOf` | cost is pixels times layers times plants looked at |
+| K4 | Seats of a jittered grid are found in eight cells | `ShellSeat` | a plant may reach half a cell, and no neighbour list is needed |
+| K5 | `VegetationLayer` places real plants by climate and species | `vegetation` | it stays the system for what is walked among. This one is for what is small or far |
+| K6 | The shader's noise is hashes of floats with `precise` | `engine-noise.glsl` | a C++ twin gives the same map for the editor and for scripts, near enough for looks |
+
+## Learnt elsewhere
+
+- Horizon Zero Dawn places all vegetation from ecotopes: one description of an environment gives its
+  plants, their spread and their colour. Placement is by density and one layer at a time.
+  [Guerrilla, GDC 2017](https://www.guerrilla-games.com/read/gpu-based-procedural-placement-in-horizon-zero-dawn)
+- Unreal's Biome Core puts biomes and then their generators in an order, and the higher one takes the
+  ground from the lower.
+  [Epic, PCG Biome Core](https://dev.epicgames.com/documentation/en-us/unreal-engine/procedural-content-generation-pcg-biome-core-and-sample-plugins-overview-guide-in-unreal-engine)
+
+Taken over: a biome owns plants, density and tint; the order decides, by `claim`.
+
+## Design
+
+- **Text.** `scatter:layers=48|biome=Meadow;size=2;cover=0.7|biome=Clover;in=Meadow;size=0.5|plant=Grass;in=Meadow;kind=grass`.
+  A section is a biome or a plant, a key left out keeps its default. Biomes come in their order, and
+  `in` names an earlier one.
+- **Cover is a share of the ground.** The packer samples the noise and takes the threshold that covers
+  that share, so a slider at 0.3 is three tenths whatever the noise is.
+- **Order.** For a place: each biome's noise, then mixed with the biome it lies in, then every later
+  biome takes `claim` of its own weight from all before it.
+- **A plant is whole or not there.** Shape is tested first, as it is cheap and mostly says no. Only then
+  is the stack read, at the plant's root and not at the pixel, so an edge never cuts a plant.
+- **Plants are packed tallest first.** A layer above a plant's height stops there.
+- **Leaves are sheets.** A leaf is a height over the ground. A layer shows it when the leaf lies
+  within one gap below it, so a slanted eye sees no steps, and its normal is worked out, not sampled.
+- **Shade.** Whatever stands over a place darkens it. It is known from the same loop.
+- **Finer than a pixel**, plants give way to their mean colour on the ground.
+- **Scale and amount of a biome reach everything in it.** Putting a preset into a stack is
+  copying its sections under one biome that has them.
+
+## Order of work
+
+1. `ScatterStyle`: text, fields, noise twin, packer, sampling, presets. Tests.
+2. `engine/scatter` and `engine.Scatter`: judge the glade picture.
+3. Renderer: the text as a texture, as strand styles.
+4. `ScatterService` for scripts, with its bindings.
+5. Studio: a dock with boards of sliders left and right, tabs, presets and a map.
+6. `engine.Hedge` takes its flowers from a stack. A demo of a glade.
+
+## Risks
+
+| risk | how it shows | answer |
+|---|---|---|
+| too dear on a full screen | frame timings of the glade | fewer layers for low plants, the height order, a cap on sections |
+| a driver takes seconds over the shader | compile time in the log | one call site for the noise |
+| leaves look like stacked paper | pictures at 15 degrees | the gap rule, more layers near the top |

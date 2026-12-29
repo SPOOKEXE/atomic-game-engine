@@ -18,6 +18,7 @@ namespace engine::render {
 	extern const std::string_view ENGINE_WRINKLE_GLSL;
 	extern const std::string_view ENGINE_LOOK_GLSL;
 	extern const std::string_view ENGINE_GROUND_GLSL;
+	extern const std::string_view ENGINE_SCATTER_GLSL;
 	extern const std::string_view ENGINE_SHELL_GLSL;
 	// The engine's vertex stages, for a surface's `Vertex` hook.
 	extern const std::string_view OPAQUE_VERTEX_GLSL;

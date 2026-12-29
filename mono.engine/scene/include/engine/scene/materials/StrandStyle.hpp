@@ -12,6 +12,7 @@
 // @tier L7 · shared
 
 #include <engine/core/types/Color3.hpp>
+#include <engine/scene/materials/StyleFields.hpp>
 
 #include <array>
 #include <cstddef>
@@ -127,19 +128,8 @@ namespace engine::scene {
 		bool operator==(const StrandStyle &) const = default;
 	};
 
-	// One number of a style, for text and for sliders. Colours are three in a row.
-	struct StrandField {
-		// As written in the text.
-		std::string_view Key;
-		std::string_view Label;
-		std::string_view Group;
-		std::string_view Help;
-		// Which float of the style it is, and how many it takes: 1, or 3 for a colour.
-		uint32_t Index = 0;
-		uint32_t Count = 1;
-		float Least = 0.0f;
-		float Most = 1.0f;
-	};
+	// One number of a style, for text and for sliders.
+	using StrandField = StyleField;
 
 	// How many four-number texels a style's texture is wide.
 	inline constexpr uint32_t STRAND_TEXELS = 11;
