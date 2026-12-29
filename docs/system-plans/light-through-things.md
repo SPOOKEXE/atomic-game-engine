@@ -1,6 +1,6 @@
 # Light through things
 
-**Status: slice 1 is built, the rest is proposed.** Branch: modernise. Checked against `ababcbe36` on 2026-12-29.
+**Status: slice 1 is built, the rest is being built.** Branch: modernise. Checked against `ababcbe36` on 2026-12-29.
 
 ## Goal
 
@@ -16,9 +16,11 @@ the mix of all of it: air, glass, water, fog, a doorway, a wormhole.
 Times are the fastest tenth of 30 samples, two runs each, while other work used the card. Real uses: an aquarium, a wet window with rain behind it, a
 wormhole that opens under a lake.
 
-## Decisions for you
+## Decisions
 
-| # | question | recommended | if not |
+Taken as recommended on 2026-12-29.
+
+| # | question | decided | the other way |
 |---|---|---|---|
 | D1 | does a raster frame bend light through every layer? | no: right colour and order, bend at the nearest layer as today | a picture of the scene for each layer, several ms |
 | D2 | what does a traced ray see through a door into another world? | the picture the raster frame makes of it already | a second ray scene in memory for each world in view |
@@ -122,6 +124,13 @@ shown, so server and clients need not agree.
 | S4 | sun and lamps through the stack: water takes its colour by depth, a coloured sun shadow in raster frames, caustics weighed by the sun that is left and by the normal map | P6: a red pane over a pool tints bed and net red in both kinds of frame. P7: no pane, no change | a new `[gpu][water]` case | 0.5 ms raster | over 1 ms: traced frames alone |
 | S5 | raster: fog, water and glass folded by depth | P8: fog before glass and glass before fog differ, and each is within 10 % of the reference | a new `[gpu]` case | 0.5 ms where two layers meet | U4 under 1 % |
 | S6 | grains go quiet under every body, a tank and a wormhole under water in the `LightScattering` demo, guide | P9: captures of both, and no sparkle under a lake | `test_examples "*scattering*"` | 0.1 ms | the demo under 60 frames a second: no tank |
+
+### Found while building
+
+| # | what | where | in slice |
+|---|---|---|---|
+| F1 | stray pixels along the thin edges of panes that touch water | the pictures of the tank case | S2 |
+| F2 | the costs of S1 were taken on a shared card | budgets | S2 |
 
 ## Not doing
 
