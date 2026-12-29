@@ -943,7 +943,7 @@ namespace engine::render {
 	) {
 		if (!Draws(eye)) return 0;
 		if (eye == TerrainEye::Camera) {
-			state.Graphics.Bind(pass, Surface, formats);
+			state.Graphics.Bind(pass, state.WireframeMode ? state.Graphics.Lines(Surface) : Surface, formats);
 			const SDL_GPUTextureSamplerBinding maps[]{{Maps[0], Tiled}, {Maps[1], Tiled}};
 			SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
 			SDL_BindGPUFragmentStorageBuffers(pass, 0, &RiverRows, 1);

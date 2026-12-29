@@ -792,7 +792,9 @@ namespace engine::render {
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, targets.data(), 2, &hidden);
 		if (pass == nullptr) return false;
 		State->Graphics.Bind(
-			pass, water.Surface, PackTargetFormats(std::array{lit.Format, linear.Format}, depth.Format)
+			pass,
+			State->WireframeMode ? State->Graphics.Lines(water.Surface) : water.Surface,
+			PackTargetFormats(std::array{lit.Format, linear.Format}, depth.Format)
 		);
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));

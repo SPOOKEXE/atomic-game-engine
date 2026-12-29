@@ -139,7 +139,9 @@ namespace engine::render {
 		if (pipeline.Handle == nullptr) return;
 		if (const auto found = Recipes.find(pipeline.Handle); found != Recipes.end()) {
 			Drop(found->first, found->second);
+			TargetPipeline edges = found->second.Edges;
 			Recipes.erase(found);
+			if (edges.Handle != pipeline.Handle) Release(edges);
 		}
 		pipeline = {};
 	}
@@ -179,6 +181,23 @@ namespace engine::render {
 		}
 		recipe.Twins.emplace_back(formats, twin);
 		return twin;
+	}
+
+	TargetPipeline TargetPipelines::Lines(const TargetPipeline &pipeline) {
+		const auto found = Recipes.find(pipeline.Handle);
+		if (found == Recipes.end()) return pipeline;
+		TargetPipeline &edges = found->second.Edges;
+		if (edges.Handle != nullptr) return edges;
+
+		ENGINE_PROFILE_CAT("renderer.create line pipeline", core::ProfileCategory::Render);
+		PipelineRecipe recipe = found->second.For(pipeline.Formats);
+		recipe.Info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_LINE;
+		SDL_GPUGraphicsPipeline *const built = SDL_CreateGPUGraphicsPipeline(Device, &recipe.Info);
+		if (built == nullptr) {
+			ENGINE_ERROR("pipeline for a wireframe view: {}", SDL_GetError());
+			return edges = pipeline;
+		}
+		return edges = Keep(built, std::move(recipe));
 	}
 
 	void TargetPipelines::Drop(SDL_GPUGraphicsPipeline *pipeline, const PipelineRecipe &recipe) {

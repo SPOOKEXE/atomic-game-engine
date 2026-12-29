@@ -84,6 +84,8 @@ namespace engine::render {
 		std::vector<SDL_GPUColorTargetDescription> Targets;
 		// The same recipe built for other formats.
 		std::vector<std::pair<TargetFormats, SDL_GPUGraphicsPipeline *>> Twins;
+		// The pipeline that draws the same triangles as their edges, once `Lines` was asked.
+		TargetPipeline Edges;
 
 		// This recipe for other formats, without its twins.
 		PipelineRecipe For(TargetFormats formats) const;
@@ -157,6 +159,12 @@ namespace engine::render {
 		void Bind(SDL_GPURenderPass *pass, const TargetPipeline &pipeline, TargetFormats formats) {
 			SDL_BindGPUGraphicsPipeline(pass, For(pipeline, formats));
 		}
+
+		// The pipeline that draws a kept one's triangles as their edges, for a wireframe view.
+		// Built the first time it is asked for, and released with the one it was made from.
+		//
+		// @return `pipeline` itself when the device refuses, which is logged once.
+		TargetPipeline Lines(const TargetPipeline &pipeline);
 
 		// Builds a pipeline's twin ahead of the first pass that needs it.
 		//

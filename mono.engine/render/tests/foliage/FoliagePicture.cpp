@@ -232,6 +232,38 @@ TEST_CASE("plants are drawn, shaded and shadowed as parts are", "[render][foliag
 	CHECK(FoliageDiffering(bare, asPlants, 12) > seen * 95 / 100);
 	CHECK(FoliageDiffering(asParts, asPlants, 24) < seen / 50);
 
+	SECTION("a wireframe view shows the edges of both") {
+		world.Look().CastShadow = false;
+		view.Foliage = world.Collect();
+		pictures.Device.Render.SetWireframe(true);
+		const auto plantLines = pictures.Take(view, 3, "plant-lines.bmp");
+		view.Foliage = {};
+		const auto floorLines = pictures.Take(view, 3, "floor-lines.bmp");
+		view.Instances = parts;
+		const auto partLines = pictures.Take(view, 3, "part-lines.bmp");
+		const size_t edges = FoliageDiffering(floorLines, partLines, 12);
+		CHECK(edges > 100);
+		CHECK(edges < seen / 2);
+		CHECK(FoliageDiffering(floorLines, plantLines, 12) > edges * 8 / 10);
+		// The same edges in the same places, give or take the pixel a line is rounded to.
+		const auto lit = [&](const std::vector<uint8_t> &picture, int x, int y) {
+			const size_t at = (size_t(y) * 320 + size_t(x)) * 4;
+			return std::abs(picture[at] - floorLines[at]) + std::abs(picture[at + 1] - floorLines[at + 1]) +
+					   std::abs(picture[at + 2] - floorLines[at + 2]) >
+				   12;
+		};
+		size_t apart = 0;
+		for (int y = 1; y < 239; ++y)
+			for (int x = 1; x < 319; ++x) {
+				if (!lit(plantLines, x, y)) continue;
+				bool beside = false;
+				for (int near = 0; near < 9; ++near)
+					beside = beside || lit(partLines, x + near % 3 - 1, y + near / 3 - 1);
+				apart += !beside;
+			}
+		CHECK(apart < edges / 50);
+	}
+
 	SECTION("the same picture is kept until something asks for another") {
 		Renderer &renderer = pictures.Device.Render;
 		CHECK(renderer.TextureAnimationSignature(1.0) == renderer.TextureAnimationSignature(2.0));

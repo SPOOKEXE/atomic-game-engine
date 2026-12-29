@@ -2442,11 +2442,12 @@ namespace engine::render {
 		const PassClip clip =
 			camera ? PassClip::OfScene(viewProjection) : PassClip::OfOwnDepth(viewProjection);
 		const auto turn = [&](bool impostors) {
-			state.Graphics.Bind(
-				pass,
-				camera ? (impostors ? ImpostorSurface : Surface) : (impostors ? ImpostorShadow : Shadow),
-				formats
-			);
+			// An impostor is a picture, with no triangles to show in a wireframe view.
+			const TargetPipeline &solid = camera	  ? (impostors ? ImpostorSurface : Surface)
+										  : impostors ? ImpostorShadow
+													  : Shadow;
+			const bool lines = state.WireframeMode && camera && !impostors;
+			state.Graphics.Bind(pass, lines ? state.Graphics.Lines(solid) : solid, formats);
 			BindPlants(
 				state,
 				command,
