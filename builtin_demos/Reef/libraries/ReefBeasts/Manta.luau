@@ -38,9 +38,9 @@ void Vertex(inout VertexInput v) {
 			lean = rise * (beat * wave + hold) - 2.0 * 1.35 * up * beat * cos(phase - late);
 			lift += turn * side * up * 0.05;
 		} else {
-			// A ripple runs back along the edge of its disc.
-			float edge = smoothstep(0.35, 1.0, length(vec2(q.x, q.z + 0.03)) * 2.0) * step(q.z, 0.52);
-			lift = beat * edge * sin(phase - 13.0 * q.z);
+			// A ripple runs back along the sides of its disc. Snout, back and tail stay calm.
+			float edge = v.Attribute[0].x > 2.5 ? 0.0 : smoothstep(0.12, 0.5, abs(q.x)) + 0.12 * smoothstep(0.0, 0.5, q.z);
+			lift = beat * edge * sin(phase - 10.0 * q.z);
 			lean = 0.0;
 		}
 		// What goes up comes in, so the wing keeps its length.
@@ -120,19 +120,19 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		o.Roughness = mix(0.62, 0.46, above);
 	} else {
 		// Sand yellow, with round spots of a blue that seems to shine, and two blue lines down the tail.
-		colour = mix(vec3(0.27, 0.20, 0.085), vec3(0.40, 0.31, 0.14), blots) * (0.85 + 0.3 * fine);
-		vec2 grid = p.xz * 19.0;
+		colour = mix(vec3(0.125, 0.092, 0.038), vec3(0.245, 0.185, 0.080), blots) * (0.92 + 0.12 * fine);
+		vec2 grid = p.xz * 25.0 + (vec2(broad, blots) - 0.5) * 0.7;
 		float spots = 0.0, ring = 0.0;
 		for (int k = 0; k < 9; k++) {
 			vec2 cell = floor(grid) + vec2(k % 3 - 1, k / 3 - 1);
 			vec3 h = LookHash3(vec3(cell, 5.0));
-			float d = length(grid - cell - 0.25 - 0.5 * h.xy), wide = 0.20 + 0.20 * h.z;
-			spots = max(spots, 1.0 - smoothstep(wide * 0.8, wide, d));
+			float d = length(grid - cell - 0.25 - 0.5 * h.xy), wide = 0.09 + 0.24 * h.z * smoothstep(0.52, 0.30, length(p.xz)) + 0.06 * h.x;
+			spots = max(spots, 1.0 - smoothstep(wide * 0.6, wide, d));
 			ring = max(ring, 1.0 - smoothstep(wide, wide + 0.12, d));
 		}
 		if (what > 2.5) { spots = 1.0 - smoothstep(0.3, 0.45, abs(abs(a.z) - 0.4) * 2.0); ring = 0.0; }
-		colour = mix(colour, vec3(0.10, 0.075, 0.04), ring * above * 0.6);
-		colour = mix(colour, vec3(0.03, 0.27, 0.80), spots * above);
+		colour = mix(colour, vec3(0.055, 0.042, 0.022), ring * above * 0.7);
+		colour = mix(colour, vec3(0.040, 0.155, 0.36) * (0.8 + 0.4 * blots), spots * above);
 		colour = mix(vec3(0.72, 0.68, 0.58), colour, above);
 		o.Normal = normalize(n + (vec3(fine, LookNoise(q * 390.0 + 5.0), LookNoise(q * 400.0 + 9.0)) - 0.5) * 0.08);
 		o.Roughness = 0.5;
@@ -340,7 +340,7 @@ end
 function Manta.Swim(part: MeshPart, kind: string, clock: number, beat: number, turn: number)
 	if kind == "Ray" then
 		part:SetMaterialParameter("phase", clock * 5.5)
-		part:SetMaterialParameter("beat", 0.075 * beat)
+		part:SetMaterialParameter("beat", 0.05 * beat)
 	else
 		part:SetMaterialParameter("phase", clock / 3.9 * 2 * math.pi)
 		part:SetMaterialParameter("beat", 0.15 * beat)

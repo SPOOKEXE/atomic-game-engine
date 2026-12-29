@@ -61,7 +61,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float far = b.w;
 		vec2 at = vec2(cos(b.y), sin(b.y)) * far;
 		float pupil = length(at / vec2(0.24, 0.40));
-		vec3 ring = mix(vec3(0.42, 0.40, 0.28), vec3(0.16, 0.15, 0.10), smoothstep(0.35, 0.7, far));
+		vec3 ring = mix(vec3(0.20, 0.19, 0.13), vec3(0.075, 0.070, 0.048), smoothstep(0.32, 0.66, far));
 		ring *= 0.7 + 0.6 * LookNoise(vec3(b.y * 14.0, far * 5.0, 3.0));
 		o.Albedo = mix(vec3(0.002), ring, smoothstep(0.9, 1.08, pupil)) * (1.0 - 0.93 * smoothstep(0.60, 0.74, far));
 		o.Roughness = 0.12;
@@ -81,7 +81,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// A pale wedge runs forward along the flank from the hips, as requiem sharks have.
 	float wedge = smoothstep(0.34, 0.62, s) * (1.0 - smoothstep(0.66, 0.74, s)) * Line(tone + 0.02 - 0.32 * (s - 0.45), 0.13);
 	if (what < 0.5) colour = mix(colour, pale * 0.8, wedge * 0.55);
-	colour *= 0.80 + 0.32 * blots + 0.10 * grain;
+	colour *= 0.74 + 0.42 * blots + 0.12 * grain;
 	float slope = 0.0, shade = b.z;
 	if (what < 0.5) {
 		// Five gill slits: skin that rises to an edge, and a dark slot behind it.
@@ -162,8 +162,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float seen = 1.0 - smoothstep(0.25, 0.8, max(length(dFdx(p)), length(dFdy(p))) * 700.0);
 	vec3 rough = seen * vec3(grain, fine, LookNoise(q * 700.0 + 9.0)) - 0.5 * seen;
 	o.Normal = normalize(n - back * slope + (rough - n * dot(rough, n)) * 0.09);
-	o.Roughness = mix(0.42, 0.55, blots);
-	o.Specular = 0.42;
+	o.Roughness = mix(0.50, 0.66, blots);
+	o.Specular = 0.36;
 	o.Occlusion = shade;
 	// The sand and the lit water throw light back up at what turns away from the sun.
 	o.Emissive = colour * lighting.OutdoorAmbient.rgb * vec3(0.20, 0.27, 0.27) * (0.55 - 0.5 * n.y) * shade;

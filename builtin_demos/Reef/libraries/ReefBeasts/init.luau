@@ -11,7 +11,7 @@ local Turtle = require(script.Turtle)
 local Beasts = {}
 
 -- Where an animal is at a second of the film, looking along -Z, or nil when it is not in it then. The names are
--- those in `Paths`: `Shark1` to `Shark3`, `Grey1` to `Grey3`, `Hammer`, `Turtle`,
+-- those in `Paths`: `Far`, `Shark1` to `Shark3`, `Grey1` to `Grey3`, `Hammer`, `Turtle`,
 -- `Manta` and `Ray`.
 function Beasts.Place(name: string, clock: number): CFrame?
 	return (Paths.Place(name, clock))
@@ -20,7 +20,13 @@ end
 -- Out of everything's sight, for an animal that is not in this shot.
 local AWAY = CFrame.new(0, 2000, 0)
 
-type One = { Way: Paths.Way, Part: MeshPart, Middle: CFrame, Shown: boolean, Swim: (one: One, clock: number, turn: number, climb: number) -> CFrame? }
+type One = {
+	Way: Paths.Way,
+	Part: MeshPart,
+	Middle: CFrame,
+	Shown: boolean,
+	Swim: (one: One, clock: number, turn: number, climb: number) -> CFrame?,
+}
 local all: { One } = {}
 
 -- Each kind moves its own body. What it returns is laid on its place: a dip of the nose, a push forward.

@@ -33,8 +33,13 @@ Paths.Ways = {
 	},
 	-- Behind it, and away again over the sand.
 	{
-		Name = "Shark2", Kind = "Blacktip", Shot = "Shark", Size = 1.6, Speed = 1.55, From = -3, Lean = 1.4,
-		Points = { v(-1.6, -9, -28), v(-1.2, -9.4, -22), v(-0.4, -9.8, -16.5), v(1.6, -10, -12.6), v(4, -9.6, -13), v(5.4, -8.8, -17), v(6, -8, -24), v(6, -7.4, -32) },
+		Name = "Shark2", Kind = "Blacktip", Shot = "Shark", Size = 1.6, Speed = 1.55, From = -0.9, Lean = 1.4,
+		Points = { v(-1.6, -9, -28), v(-1.2, -9.4, -22), v(-0.6, -10, -16), v(0.8, -10.5, -11), v(3.2, -10.3, -9.6), v(5, -9.6, -12.4), v(5.6, -8.8, -18), v(6, -8, -25) },
+	},
+	-- Far off in the haze while the eye goes down.
+	{
+		Name = "Far", Kind = "Reef", Shot = "Down", Size = 2, Speed = 1.4, From = 0, Lean = 1,
+		Points = { v(13, -6.6, 7), v(7.5, -7, 3.4), v(1, -7.4, 2.4), v(-5.4, -7.2, 4.6), v(-10, -6.6, 10) },
 	},
 	{
 		Name = "Shark3", Kind = "Reef", Shot = "Shark", Size = 1.9, Speed = 1.3, From = -2, Lean = 1,
@@ -72,9 +77,9 @@ end
 local BALL = v(52, -8.5, -6)
 type Round = { Name: string, Out: number, High: number, Speed: number, Begin: number, Size: number, Squeeze: number }
 local ROUNDS: { Round } = {
-	{ Name = "Grey1", Out = 6.6, High = -0.6, Speed = 1.7, Begin = 2.6, Size = 2.1, Squeeze = 0.9 },
-	{ Name = "Grey2", Out = 7.6, High = 1.4, Speed = 1.6, Begin = 5, Size = 1.9, Squeeze = 1.1 },
-	{ Name = "Grey3", Out = 5.8, High = -2.2, Speed = 1.5, Begin = 0.4, Size = 1.8, Squeeze = 1 },
+	{ Name = "Grey1", Out = 8.8, High = -1.2, Speed = 1.7, Begin = 2.1, Size = 2.2, Squeeze = 0.9 },
+	{ Name = "Grey2", Out = 7.4, High = 1.4, Speed = 1.6, Begin = 0.8, Size = 1.9, Squeeze = 1.1 },
+	{ Name = "Grey3", Out = 5.8, High = -2.2, Speed = 1.5, Begin = 4.2, Size = 1.8, Squeeze = 1 },
 }
 for _, round in ROUNDS do
 	local points: { Vector3 } = {}

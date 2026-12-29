@@ -73,7 +73,7 @@ local SHOTS: { Shot } = {
 		Seconds = 11,
 		Eye = { v(-20.1, -2.85, 10.9), v(-20.1, -2.45, 7.4), v(-19.8, -1.75, 4.1), v(-19.7, -2.1, 1.5) },
 		Look = { v(-22.4, -2.9, 11.8), v(-22.2, -2.6, 7.7), v(-21.8, -2.4, 3.4), v(-21.5, -2.0, -1.2) },
-		Fov = { 56, 54 },
+		Fov = { 48, 52 },
 		Focus = 5,
 	},
 	-- The drop into the blue: a ball of jacks, and sharks round it.
