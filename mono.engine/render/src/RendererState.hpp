@@ -3132,6 +3132,10 @@ namespace engine::render {
 		// including the graph's `D24S8` resources, use one supported format.
 		SDL_GPUTextureFormat DepthFormat = SDL_GPU_TEXTUREFORMAT_D16_UNORM;
 
+		// What scene targets are rounded up to. 1 on WebGPU, which refuses a pass whose depth image is
+		// bigger than the image it draws to, as the view-sized ones are here.
+		uint32_t TargetBlock = SCENE_TARGET_BLOCK;
+
 		// The window's scene depth.
 		NamedTexture WindowDepth;
 

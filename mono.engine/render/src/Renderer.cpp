@@ -799,6 +799,7 @@ namespace engine::render {
 
 		const char *driver = SDL_GetGPUDeviceDriver(State->Device);
 		State->Backend = driver ? driver : "unknown";
+		if (State->Backend == "webgpu") State->TargetBlock = 1;
 		const bool hasTimestamps = State->Timestamps.Probe(State->Device);
 		if (hasTimestamps) {
 			(void)State->SurfaceVisibility.Probe(State->Timestamps);

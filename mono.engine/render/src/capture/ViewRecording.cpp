@@ -507,8 +507,8 @@ namespace engine::render {
 		Prepared.TargetWidth = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Width : Prepared.Width;
 		Prepared.TargetHeight = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Height : Prepared.Height;
 		if (upscaled != UpscaledSize{Prepared.OutputWidth, Prepared.OutputHeight}) {
-			Prepared.TargetWidth = BlockUp(Prepared.UpscaledWidth);
-			Prepared.TargetHeight = BlockUp(Prepared.UpscaledHeight);
+			Prepared.TargetWidth = BlockUp(Prepared.UpscaledWidth, State->TargetBlock);
+			Prepared.TargetHeight = BlockUp(Prepared.UpscaledHeight, State->TargetBlock);
 		}
 		// A smaller scene has attachments of its own, block-rounded in proportion.
 		Prepared.TargetWidth =

@@ -68,8 +68,8 @@ namespace engine::render {
 			return false;
 		}
 
-		const uint32_t wantWidth = BlockUp(width);
-		const uint32_t wantHeight = BlockUp(height);
+		const uint32_t wantWidth = BlockUp(width, TargetBlock);
+		const uint32_t wantHeight = BlockUp(height, TargetBlock);
 
 		// **Kept when it is big enough, and only replaced when it is far too
 		// big.** Growing is forced - a texture smaller than the rectangle would
@@ -92,7 +92,8 @@ namespace engine::render {
 				target.SettlingHeight = wantHeight;
 				target.SettlingFrames = 1;
 			}
-			if (!wasteful && !settled) {
+			const bool fits = wantWidth == target.Width && wantHeight == target.Height;
+			if (fits || (TargetBlock > 1 && !wasteful && !settled)) {
 				return true;
 			}
 		}

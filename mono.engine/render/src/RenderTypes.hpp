@@ -721,11 +721,13 @@ namespace engine::render {
 	constexpr uint32_t SCENE_TARGET_SETTLE_FRAMES = 30;
 
 	// Rounds up to the next whole block, saturating rather than wrapping.
-	inline uint32_t BlockUp(uint32_t value) {
-		if (value > UINT32_MAX - (SCENE_TARGET_BLOCK - 1)) {
+	//
+	// @param block `Impl::TargetBlock`.
+	inline uint32_t BlockUp(uint32_t value, uint32_t block) {
+		if (value > UINT32_MAX - (block - 1)) {
 			return value;
 		}
-		return ((value + SCENE_TARGET_BLOCK - 1) / SCENE_TARGET_BLOCK) * SCENE_TARGET_BLOCK;
+		return ((value + block - 1) / block) * block;
 	}
 
 	// The one depth format every depth texture and every pipeline depth target
