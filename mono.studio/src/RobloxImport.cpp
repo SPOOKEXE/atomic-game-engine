@@ -2,6 +2,7 @@
 #include "PartMaterials.hpp"
 #include "RobloxImportText.hpp"
 #include "RobloxRigs.hpp"
+#include "WorkMeter.hpp"
 
 #include <engine/assets/Animation.hpp>
 #include <engine/bake/Image.hpp>
@@ -943,6 +944,7 @@ namespace studio {
 			const ClassTable &Classes;
 			RobloxImportResult &Report;
 			const RobloxImportOptions &Options;
+			WorkMeter &Meter;
 			std::unordered_set<std::string> SourceKeys;
 			ClassCounts FolderFallbackClasses;
 			// Skips counted under one combined key (class, property and reason
@@ -1916,6 +1918,10 @@ namespace studio {
 			using engine::ecs::Entity;
 			using engine::ecs::NULL_ENTITY;
 
+			if (!state.Meter.Step()) {
+				state.Error = ROBLOX_IMPORT_CANCELLED;
+				return NULL_ENTITY;
+			}
 			const bool script = node.ClassName == "Script" || node.ClassName == "LocalScript" ||
 								node.ClassName == "ModuleScript";
 			const engine::bake::RobloxProperty *sourceProperty = nullptr;
@@ -2153,6 +2159,7 @@ namespace studio {
 					existing = state.Store.FindFirstChildOfClass(instance, childClass.Id);
 				}
 				const Entity built = BuildRobloxInstance(state, child, childPath, existing);
+				if (state.Meter.Stopped()) return NULL_ENTITY;
 				if (built != NULL_ENTITY && existing == NULL_ENTITY) {
 					state.Store.SetParent(built, instance);
 				}
@@ -2165,6 +2172,18 @@ namespace studio {
 			if (HasMaps(maps) && !WearSharedMaterial(state, instance, maps, node.Name))
 				state.Report.Notes.push_back(path + ": its Material could not be made");
 			return instance;
+		}
+
+		// The steps of an import after the instances, as parts of the instances'
+		// own: resolving what they name, then placing pivots, then the rigs.
+		constexpr size_t STAGES_AFTER_WALK = 3;
+		constexpr size_t STAGE_SHARE = 16;
+
+		size_t CountInstances(const std::vector<engine::bake::RobloxInstance> &siblings) {
+			size_t count = siblings.size();
+			for (const engine::bake::RobloxInstance &instance : siblings)
+				count += CountInstances(instance.Children);
+			return count;
 		}
 
 		// Every source node in the order the file's references count them.
@@ -2293,8 +2312,13 @@ namespace studio {
 		return Lowercase(text).find(Lowercase(filter)) != std::string::npos;
 	}
 
-	RobloxImportAnalysis
-	AnalyzeRobloxImport(const engine::bake::RobloxModel &model, const RobloxClassMappings &classMappings) {
+	RobloxImportAnalysis AnalyzeRobloxImport(
+		const engine::bake::RobloxModel &model,
+		const RobloxClassMappings &classMappings,
+		const RobloxProgress &progress
+	) {
+		const size_t instances = CountInstances(model.Roots);
+		WorkMeter meter(progress, instances + LintSteps(model));
 		engine::game::RegisterGameClasses();
 		engine::effects::RegisterEffectClasses();
 		(void)FolderClass();
@@ -2324,6 +2348,7 @@ namespace studio {
 		const auto visit = [&](const auto &self,
 							   const engine::bake::RobloxInstance &instance,
 							   engine::ecs::ClassId parentClass) -> void {
+			if (!meter.Step()) return;
 			classCounts[instance.ClassName]++;
 			if (DroppedClass(mappedClasses, instance.ClassName)) {
 				AddSubstitution(substitutions, instance.ClassName, "(dropped)", DROPPED_JOINT_NOTE);
@@ -2434,7 +2459,9 @@ namespace studio {
 			}] += count;
 		}
 		analysis.LostProperties = FinishSkippedProperties(lost);
-		analysis.ScriptFindings = LintRobloxScripts(model);
+		if (!meter.Reach(instances)) return analysis;
+		analysis.ScriptFindings = LintRobloxScripts(model, meter);
+		meter.Finish();
 		return analysis;
 	}
 
@@ -2501,12 +2528,20 @@ namespace studio {
 			);
 		}
 
+		const size_t instances = CountInstances(model.Roots);
+		const size_t stage = instances / STAGE_SHARE + 1;
+		WorkMeter meter(options.Progress, instances + stage * STAGES_AFTER_WALK);
+		const auto cancelled = [&error] {
+			error = ROBLOX_IMPORT_CANCELLED;
+			return false;
+		};
 		BuildState state{
 			store,
 			replacements,
 			mappedClasses,
 			candidate,
 			options,
+			meter,
 			{},
 			{},
 			{},
@@ -2548,11 +2583,15 @@ namespace studio {
 				return false;
 			}
 		}
+		if (!meter.Reach(instances)) return cancelled();
 		const auto preorder = PreorderOf(model);
 		ResolveRobloxReferences(state, preorder);
+		if (!meter.Reach(instances + stage)) return cancelled();
 		PlaceModelPivots(state, preorder);
+		if (!meter.Reach(instances + stage * 2)) return cancelled();
 		BindRobloxRigs(state, preorder);
 		ImportScriptImages(state);
+		if (!meter.Finish()) return cancelled();
 		for (const auto &[reason, count] : assets.Unions) {
 			candidate.UnionBoxes += count;
 			candidate.Notes.push_back(std::to_string(count) + " union(s) stayed boxes: " + reason);
