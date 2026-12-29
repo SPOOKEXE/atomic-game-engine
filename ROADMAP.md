@@ -43,60 +43,6 @@ Each version remains active until its outstanding validation and optimization ga
 
 ## VERSIONS
 
-### v0.27
-
-PHYSICS:
-- [x] P02 contact policies and physical events: collision groups, surfaces and contact rules from scripts, the world document or Studio Physics Settings, with bounded contact reports. See `ContactRules` and [the physics plan](docs/system-plans/physics-expansion.md).
-- [x] P03 fast bodies and batched world queries: parts choose `Discrete`, `Swept` or `Continuous` collision, continuous hits are solved inside the step in time order, and batches of rays, casts and overlaps answer what single calls answer. See `CollisionModes` and [the physics plan](docs/system-plans/physics-expansion.md).
-- [x] R08 (real geometry ray queries and reference path tracing), in compute shaders: SDL_GPU has no hardware ray tracing. [What it does, costs and leaves out](docs/future-work/MISSING_ENGINE_FTRES.md#r08-real-geometry-ray-queries-and-reference-path-tracing)
-- [x] Physics expansion: joints, motors, breaks, islands, contact rules, continuous collision, vehicles, ragdolls, destruction and the Studio physics tools. [What it does, costs and leaves out](docs/system-plans/physics-expansion.md).
-- [x] Physics, spatial casts and raycasts to extreme: 100,000 to a million device bodies that rest on the world, batched GPU casts, a world of a million parts with 10,000 awake, convex pieces, simulation rings and a world origin that follows its players. [What each costs and its limits](docs/system-plans/extreme-physics-streaming-spatial.md).
-- [x] World and scene management: worlds cut into cells that load, rest and leave near their players, regions that stay loaded, boxes such as dungeons that load for who goes in, travel between worlds, and the World Streaming panel. A world starts afresh; games keep what must last in a DataStore. [How it works, costs and limits](docs/system-plans/world-streaming.md).
-- [x] Distributed world, first slice: one world runs as two halves on two threads or two hosts, with closed borders and no players, when the operator passes `--split-world`. [What it costs and what comes next](docs/system-plans/distributed-world-sim.md).
-- [x] [Augmented Vertex Block Descent](https://graphics.cs.utah.edu/research/projects/avbd/) is the physics solver: contacts, joints, motors, breaks and welded assemblies are solved together, and islands sleep whole. Measurements against the old solver are in the [physics plan](docs/system-plans/physics-expansion.md#solver-decision).
-- [x] Cloth trampoline: no brick fired at a sheet held on all four sides passes through it, the largest link stretch stays under 5% and a heap comes to rest on it, under XPBD and VBD (`bricks fired at a trampoline from all sides never pass through it` in `mono.complexsims/suites/deform/tests/ClothSystem.cpp`, in the `[slow]` tier).
-- [x] Torn cloth faces are holes and no longer throw particles: a contact on a nearly pinned edge could push a corner about 419k studs, and fast anchored parts are now swept against the sheet.
-- [x] Joint scene replay: a recording is taken before the scene's scripts run, so JointChainStress replays byte-identical. `just replay-check` covers it.
-- [x] ClothBench table edge pass: links are searched several at once and far or level ones are skipped, from about 4 ms to 1.5 ms a tick, bit-identical (`links searched together against a box answer as each does alone, to the bit`).
-- [x] Cloth on the GPU: a client solves cloth only the picture depends on there by itself, from 1,024 particles in a world, and on the CPU otherwise (`just bench suite.engine.render.bench.device-cloth`).
-- [x] StressPhysics speed: the server tick fell from 105.5 to 41.6 ms, and bodies the work budget parks no longer blow a heap apart. `Cube.luau` now falls into a real heap and costs about 18 ms a tick, up from 1 to 3 ms. [What was kept, rejected and what limits it](docs/system-plans/physics-performance.md).
-- [x] Cloth speed: the server tick fell from 98.9 to 32.3 ms in ClothBench and from 30.9 to 9.6 ms in Cloth, with the same substeps and iterations. [What was kept, rejected and what limits it](docs/system-plans/cloth-performance.md).
-
-WEATHER (docs/system-plans/weather-system.md):
-- [x] Native tornado field source (analytical vortex publishing wind, pressure and condensation) so the Tornado demo combines `CloudCompute`, `Volume`, `GpuParticleField` and `PhysicalParticleField` instead of its scripted `StormField`.
-- [x] Size-aware hail melt in `mono.engine/weather/src/Consumers.cpp`; hail now melts out over warm columns.
-- [x] Precipitation channel in the GPU field (`weather-field.glsl`) so particle consumers stop depending on the CPU sampler.
-- [x] Storm dynamics: sounding, multi-layer wind profile, cloud deformation by shear and updrafts, storm cells, cold pools, fronts, rain evaporative cooling, hail growth and transport, water and energy accounting.
-- [x] Engine dims ambient light from cloud cover automatically (today only scripts do it).
-- [x] Run the NEON evaluation branch.
-- [x] Run weather on Metal.
-
-RENDER (docs/hooks.toml, planned cleanup):
-- [x] Split `ViewRecording` into `ViewInput`, `PreparedView` and `RecordingState`.
-- [x] One bounded surface frontier for mirrors and portals, then delete the recursive recorders.
-- [x] Separate each main rendering system into subgraphs, then hook those subgraphs as a `composite` node then connect them together in the main rendering graph. This way users can modify each subsystem.
-- [x] Review and polish the render graph. Should be super easy to edit and setup. I want far more configuration like changing the precision of each node (int8, int16, float8, float16, etc), further granularity of nodes that can share with each other, etc.
-- [x] Check lights emit onto clouds and cast shadows or brighten.
-- [x] Check clouds emit sunlight shadows to the ground when sunlight.
-- [x] Doorways between worlds show the world beyond: a flat `Wormhole` to another world or server draws the 128 studs round its far side with fog past that, doorways inside that picture show their last picture, and the camera goes through on its own, before or after its player ([plan and limits](docs/system-plans/wormhole-far-view.md)). `just portal-crowd` walks 64 clients through four worlds and 16 round a loop of two.
-- [x] Cameras a script makes and draws: `RenderCamera` renders the world into a texture at a set FPS or on `Render()`, with its own shader passes over the picture ([guide](docs/engine/RENDER_CAMERAS.md)).
-
-ENGINE:
-- [x] `just luau-bump` moves Luau and luau-lsp to one revision and runs `check-pr`; `just luau-bump-status` says when upstream has moved. Pins are at Luau 0.740 and luau-lsp 1.70.1, which closes D00019.
-- [x] Engine hooks: one registry that `just hooks-check` compares with the code, a switch per family, test hooks compiled out of `release`, and records for every render and physics stage, which the benchmarks and tests now read ([plan and measurements](docs/system-plans/engine-hooks.md)).
-- [x] Localization: labels translate by key or by what they say, with locale number, date and plural formats, a live language switch, `LocalizationService` and `Translator` in both script languages, and a table grid in Studio ([guide](docs/engine/LOCALIZATION.md)). The shipped fonts have no Arabic or Chinese glyphs.
-- [x] Client-requested teleports with a policy the game writes, for one player and for a party, with Roblox's `TeleportService` members and the server telling each client its destination ([session-and-social](docs/system-plans/session-and-social.md)), which closes D00116.
-- [x] Worlds placed on hosts across machines: hosts join a driver with a shared key (`--accept-hosts`, `--join`), and a world whose host dies comes back on another one from its last checkpoint, which closes D00017. The [running guide](RUNNING.md#run-one-game-on-several-machines) has the setup.
-- [x] Plan a consolidation of services and functions to better-named locations: one home per mesh, math and material function, with ordered steps ([plan](docs/system-plans/api-consolidation.md))
-- [x] Consolidation step 6: move the level of detail, skinning and material headers into `scene/lod/`, `scene/meshes/Skinning.hpp` and `scene/materials/`. Header moves only ([steps](docs/system-plans/api-consolidation.md#5-steps)).
-- [x] Consolidation step 8: move PBR maps and factors from `MeshPart` to `Material`. Changes the world format, the properties panel, the importers and every demo that sets a map ([steps](docs/system-plans/api-consolidation.md#5-steps)).
-- [x] One math library: `math.raycast`, `math.triangles`, `math.mesh` and the rest in C++ and both script languages, with triangle, quad and mesh types, documented buffer layouts and `isBufferCompatible` ([reference](docs/engine/MATH.md)).
-- [x] Resumable tasks: work waiting for data is put aside and its worker takes other work, and idle workers help a nested `Jobs::For` ([design](docs/system-plans/resumable-tasks.md)).
-- [x] Replication send ordering scales with changed rows: `Authority::Steady` on StressScripts with 3 clients went from 6.4 ms to 3.5-3.9 ms, and 10 changed rows of 10,000 from 391 us to 37 us (`just bench suite.engine.replication.bench.changed-rows`). Open measurements are in [replication](docs/system-plans/replication.md).
-
-DATA-GEN (atomic-data-generation repository):
-- [x] [data-gen](docs/system-plans/data-gen.md)
-
 ### v0.28
 
 ENGINE:
