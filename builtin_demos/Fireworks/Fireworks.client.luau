@@ -1,178 +1,157 @@
 --!strict
--- Client half of Fireworks.luau: the free-fly camera and the keys. Space
--- launches the selected preset, 1 to 6 select it, arrows move the rack, C
--- clears. WASD with Q and E down and up flies along the view, Shift boosts,
--- R resets, and V cycles the fixed views. Keys
--- that change the shared show go through the FireworksControl remote; the
--- camera and HUD are this client's alone.
+-- The viewer's half of Fireworks.luau: a camera that flies, the keys and one line of text.
+--
+-- Hold the right mouse button to look, W A S D and Q E fly, Shift is faster, V goes from one
+-- place to watch from to the next and R back to the first. Space, 1 to 6, F, C and the arrow
+-- keys ask the server, which has the show.
+--
+-- For a picture: the attributes Eye and Aim, three numbers with spaces between, and Lens in
+-- degrees put the camera somewhere, and Still takes the text away.
 
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
-local HOME = CFrame.lookAt(Vector3.new(24, 10, 72), Vector3.new(0, 36, 0))
 local VIEWS = {
-	HOME,
-	CFrame.lookAt(Vector3.new(10, 3, 18), Vector3.new(0, 2, 0)),
-	CFrame.lookAt(Vector3.new(24, 48, 30), Vector3.new(0, 52, 0)),
-	CFrame.lookAt(Vector3.new(-30, 12, 34), Vector3.new(0, 30, 0)),
+	CFrame.lookAt(Vector3.new(8, 2, 100), Vector3.new(1, 42, 0)),
+	CFrame.lookAt(Vector3.new(0, 3, 26), Vector3.new(0, 24, 0)),
+	CFrame.lookAt(Vector3.new(-62, 40, 60), Vector3.new(0, 50, 0)),
+	CFrame.lookAt(Vector3.new(60, 6, 190), Vector3.new(0, 48, 0)),
 }
 
-local view = Instance.new("Camera")
-view.Name = "Viewer"
-view.FieldOfView = 55
-view.FarPlaneZ = 2000
-view.Parent = workspace
-workspace.CurrentCamera = view
-view.CameraType = Enum.CameraType.Scriptable
-view.CFrame = VIEWS[1]
+local function Place(name: string): Vector3?
+	local numbers: { number } = {}
+	for number in string.gmatch(tostring(script:GetAttribute(name) or ""), "%-?[%d.]+") do
+		table.insert(numbers, tonumber(number) or 0)
+	end
+	return if #numbers == 3 then Vector3.new(numbers[1], numbers[2], numbers[3]) else nil
+end
 
-local viewIndex = 1
-local remote = game:GetService("ReplicatedStorage"):WaitForChild("FireworksControl", 10) :: RemoteEvent?
+local camera = Instance.new("Camera")
+camera.Name = "Viewer"
+camera.FieldOfView = tonumber(script:GetAttribute("Lens")) or 42
+camera.FarPlaneZ = 2400
+camera.CameraType = Enum.CameraType.Scriptable
+camera.Parent = workspace
+workspace.CurrentCamera = camera
 
-local function send(payload: string)
+local eye, turn, lift = Vector3.zero, 0, 0
+local function Stand(view: CFrame)
+	eye = view.Position
+	local ahead = view.LookVector
+	turn = math.atan2(-ahead.X, -ahead.Z)
+	lift = math.asin(math.clamp(ahead.Y, -1, 1))
+end
+local watched = 1
+local from, to = Place("Eye"), Place("Aim")
+Stand(if from ~= nil and to ~= nil then CFrame.lookAt(from, to) else VIEWS[1])
+
+local remote = ReplicatedStorage:WaitForChild("FireworksControl", 10) :: RemoteEvent?
+local function Ask(what: string)
 	if remote ~= nil then
-		remote:FireServer(payload)
+		remote:FireServer(what)
 	end
 end
 
-local PRESET_KEYS = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four, Enum.KeyCode.Five, Enum.KeyCode.Six }
-
+local ASKS: { [Enum_KeyCode]: string } = {
+	[Enum.KeyCode.Space] = "Launch",
+	[Enum.KeyCode.F] = "Finale",
+	[Enum.KeyCode.C] = "Clear",
+	[Enum.KeyCode.One] = "Preset1",
+	[Enum.KeyCode.Two] = "Preset2",
+	[Enum.KeyCode.Three] = "Preset3",
+	[Enum.KeyCode.Four] = "Preset4",
+	[Enum.KeyCode.Five] = "Preset5",
+	[Enum.KeyCode.Six] = "Preset6",
+}
+local STEPS: { [Enum_KeyCode]: Vector3 } = {
+	[Enum.KeyCode.Left] = Vector3.new(-3, 0, 0),
+	[Enum.KeyCode.Right] = Vector3.new(3, 0, 0),
+	[Enum.KeyCode.Up] = Vector3.new(0, 0, -3),
+	[Enum.KeyCode.Down] = Vector3.new(0, 0, 3),
+}
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 	if processed then
 		return
 	end
-	local key = input.KeyCode
-	if key == Enum.KeyCode.Space then
-		send("Launch")
-	elseif key == Enum.KeyCode.C then
-		send("Clear")
-	elseif key == Enum.KeyCode.V then
-		viewIndex = viewIndex % #VIEWS + 1
-		view.CFrame = VIEWS[viewIndex]
-	elseif key == Enum.KeyCode.R then
-		viewIndex = 1
-		view.CFrame = HOME
-	else
-		for index, presetKey in PRESET_KEYS do
-			if key == presetKey then
-				send(`Preset{index}`)
-				break
+	local asked, step = ASKS[input.KeyCode], STEPS[input.KeyCode]
+	if asked ~= nil then
+		Ask(asked)
+	elseif step ~= nil then
+		-- Left is to the left of who watches.
+		local moved = CFrame.Angles(0, turn, 0):VectorToWorldSpace(step)
+		Ask(string.format("Move=%.2f,%.2f", moved.X, moved.Z))
+	elseif input.KeyCode == Enum.KeyCode.V then
+		watched = watched % #VIEWS + 1
+		Stand(VIEWS[watched])
+	elseif input.KeyCode == Enum.KeyCode.R then
+		watched = 1
+		Stand(VIEWS[1])
+	end
+end)
+UserInputService.InputChanged:Connect(function(input: InputObject)
+	if input.UserInputType == Enum.UserInputType.MouseMovement and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+		turn -= input.Delta.X * 0.004
+		lift = math.clamp(lift - input.Delta.Y * 0.004, -1.5, 1.5)
+	end
+end)
+
+local FLY: { [Enum_KeyCode]: Vector3 } = {
+	[Enum.KeyCode.W] = Vector3.new(0, 0, -1),
+	[Enum.KeyCode.S] = Vector3.new(0, 0, 1),
+	[Enum.KeyCode.A] = Vector3.new(-1, 0, 0),
+	[Enum.KeyCode.D] = Vector3.new(1, 0, 0),
+	[Enum.KeyCode.E] = Vector3.new(0, 1, 0),
+	[Enum.KeyCode.Q] = Vector3.new(0, -1, 0),
+}
+RunService.RenderStepped:Connect(function(delta: number)
+	local look = CFrame.Angles(0, turn, 0) * CFrame.Angles(lift, 0, 0)
+	local way = Vector3.zero
+	if UserInputService:GetFocusedTextBox() == nil then
+		for key, along in FLY do
+			if UserInputService:IsKeyDown(key) then
+				way += along
 			end
 		end
 	end
+	if way.Magnitude > 0 then
+		local fast = if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then 60 else 22
+		eye += look:VectorToWorldSpace(way.Unit) * fast * delta
+		eye = Vector3.new(eye.X, math.max(eye.Y, 0.6), eye.Z)
+	end
+	camera.CFrame = look + eye
 end)
 
-local MOVE_STEP = 3
-local function stepFor(key: Enum_KeyCode): Vector3?
-	local ahead = view.CFrame.LookVector
-	ahead = Vector3.new(ahead.X, 0, ahead.Z)
-	if ahead.Magnitude < 0.01 then
-		return nil
-	end
-	local forward = ahead.Unit
-	local flatRight = Vector3.new(view.CFrame.RightVector.X, 0, view.CFrame.RightVector.Z)
-	if flatRight.Magnitude < 0.01 then
-		return nil
-	end
-	local right = flatRight.Unit
-	if key == Enum.KeyCode.Left then
-		return -right * MOVE_STEP
-	elseif key == Enum.KeyCode.Right then
-		return right * MOVE_STEP
-	elseif key == Enum.KeyCode.Up then
-		return forward * MOVE_STEP
-	elseif key == Enum.KeyCode.Down then
-		return -forward * MOVE_STEP
-	end
-	return nil
-end
-
-local function held(key: Enum_KeyCode): boolean
-	return UserInputService:IsKeyDown(key)
-end
-
-RunService.Heartbeat:Connect(function(delta: number)
-	local boost = if held(Enum.KeyCode.LeftShift) or held(Enum.KeyCode.RightShift) then 2.5 else 1
-	local speed = 14 * boost * delta
-	local basis = view.CFrame
-	local move = Vector3.zero
-	if held(Enum.KeyCode.W) then
-		move += basis.LookVector
-	end
-	if held(Enum.KeyCode.S) then
-		move -= basis.LookVector
-	end
-	if held(Enum.KeyCode.D) then
-		move += basis.RightVector
-	end
-	if held(Enum.KeyCode.A) then
-		move -= basis.RightVector
-	end
-	if held(Enum.KeyCode.E) then
-		move += Vector3.new(0, 1, 0)
-	end
-	if held(Enum.KeyCode.Q) then
-		move -= Vector3.new(0, 1, 0)
-	end
-	if move.Magnitude > 0.01 then
-		view.CFrame = CFrame.new(basis.Position + move.Unit * speed) * (basis - basis.Position)
-	end
-end)
-
--- Arrow keys move the rack. They are one-shot steps, sent on the press the
--- InputBegan handler above already sees, through the same remote.
-UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if processed then
-		return
-	end
-	local step = stepFor(input.KeyCode)
-	if step ~= nil then
-		send(string.format("Move=%.2f,%.2f", step.X, step.Z))
-	end
-end)
-
--- --- HUD ---------------------------------------------------------------------
+-- --- the line of text ----------------------------------------------------------
 
 local player = Players.LocalPlayer
-local playerGui = if player ~= nil then player:WaitForChild("PlayerGui", 10) else nil
-if playerGui == nil then
+if player == nil then
 	return
 end
-
+local gui = player:WaitForChild("PlayerGui", 30) :: Instance
+if script:GetAttribute("Still") ~= nil then
+	local chat = gui:WaitForChild("Chat", 5) :: ScreenGui?
+	if chat ~= nil then
+		chat.Enabled = false
+	end
+	return
+end
 local screen = Instance.new("ScreenGui")
 screen.Name = "Fireworks"
-screen.Parent = playerGui
-local panel = Instance.new("Frame")
-panel.BackgroundColor3 = Color3.new(0, 0, 0)
-panel.BackgroundTransparency = 0.35
-panel.BorderSizePixel = 0
-panel.Position = UDim2.new(0, 12, 0, 12)
-panel.Size = UDim2.new(0, 340, 0, 58)
-panel.Parent = screen
-
-local label = Instance.new("TextLabel")
-label.BackgroundTransparency = 1
-label.Position = UDim2.new(0, 8, 0, 4)
-label.Size = UDim2.new(1, -16, 1, -8)
-label.TextColor3 = Color3.new(0.9, 0.92, 1)
-label.TextSize = 12
-label.TextXAlignment = Enum.TextXAlignment.Left
-label.TextYAlignment = Enum.TextYAlignment.Top
-label.Parent = panel
-
-local function refresh()
-	local preset = workspace:GetAttribute("FireworksPreset")
-	local shots = workspace:GetAttribute("FireworksShots")
-	local stars = workspace:GetAttribute("FireworksStars")
-	label.Text = string.format(
-		"FIRE HAZARD / NIGHT FIELD\nSpace launch  1-6 preset  Arrows rack  C clear\nWASD fly  Q/E down/up  Shift boost  R reset  V view\n%s  -  %s shots, %s stars",
-		if typeof(preset) == "string" then preset else "?",
-		if typeof(shots) == "number" then tostring(shots) else "?",
-		if typeof(stars) == "number" then tostring(stars) else "?"
-	)
+screen.ResetOnSpawn = false
+screen.Parent = gui
+local line = Instance.new("TextLabel")
+line.BackgroundTransparency = 1
+line.AnchorPoint = Vector2.new(0, 1)
+line.Position = UDim2.new(0, 12, 1, -10)
+line.Size = UDim2.new(1, -24, 0, 16)
+line.TextColor3 = Color3.fromRGB(161, 161, 170)
+line.TextSize = 12
+line.TextXAlignment = Enum.TextXAlignment.Left
+line.Parent = screen
+local function Tell()
+	line.Text = `{workspace:GetAttribute("FireworksPreset")}    1-6 pick   Space launch   F finale   Arrows mortars   C clear   Right mouse look   WASD QE fly   V view   R reset`
 end
-refresh()
-workspace:GetAttributeChangedSignal("FireworksPreset"):Connect(refresh)
-workspace:GetAttributeChangedSignal("FireworksShots"):Connect(refresh)
-workspace:GetAttributeChangedSignal("FireworksStars"):Connect(refresh)
+Tell()
+workspace:GetAttributeChangedSignal("FireworksPreset"):Connect(Tell)
