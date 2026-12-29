@@ -459,14 +459,17 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "prop/drum__Rust", Material = "Rust", Middle = Vector3.new(0, 0.44, 0), Size = Vector3.new(0.58997, 0.88, 0.59595), Triangles = 596 },
 	},
 	["prop/lantern"] = {
-		{ Mesh = "prop/lantern__Glass", Material = "Glass", Middle = Vector3.new(0, 0.13, 0), Size = Vector3.new(0.11597, 0.14001, 0.11597), Triangles = 72 },
-		{ Mesh = "prop/lantern__Glow", Material = "Glow", Middle = Vector3.new(0, 0.11002, 0), Size = Vector3.new(0.022461, 0.070007, 0.026001), Triangles = 24 },
-		{ Mesh = "prop/lantern__Rust", Material = "Rust", Middle = Vector3.new(0, 0.16147, 0), Size = Vector3.new(0.16003, 0.32294, 0.16003), Triangles = 264 },
+		{ Mesh = "prop/lantern__Glass", Material = "Glass", Middle = Vector3.new(0, 0.14349, 0), Size = Vector3.new(0.11304, 0.11304, 0.11304), Triangles = 240 },
+		{ Mesh = "prop/lantern__Glow", Material = "Glow", Middle = Vector3.new(0, 0.12601, 0), Size = Vector3.new(0.016968, 0.048035, 0.0093994), Triangles = 92 },
+		{ Mesh = "prop/lantern__Iron", Material = "Iron", Middle = Vector3.new(0, 0.17899, 0), Size = Vector3.new(0.18591, 0.35797, 0.16199), Triangles = 1728 },
+		{ Mesh = "prop/lantern__Rope", Material = "Rope", Middle = Vector3.new(0, 0.098999, 0), Size = Vector3.new(0.014038, 0.01001, 0.0030518), Triangles = 28 },
 	},
 	["prop/lantern_post"] = {
-		{ Mesh = "prop/lantern_post__Glass", Material = "Glass", Middle = Vector3.new(0, 1.88, 0.51999), Size = Vector3.new(0.11597, 0.14001, 0.11603), Triangles = 72 },
-		{ Mesh = "prop/lantern_post__Glow", Material = "Glow", Middle = Vector3.new(0, 1.86, 0.52002), Size = Vector3.new(0.022461, 0.070007, 0.026001), Triangles = 24 },
-		{ Mesh = "prop/lantern_post__Rust", Material = "Rust", Middle = Vector3.new(0, 1.95, 0.51999), Size = Vector3.new(0.16003, 0.40002, 0.15997), Triangles = 276 },
+		{ Mesh = "prop/lantern_post__Glass", Material = "Glass", Middle = Vector3.new(0, 1.8935, 0.51999), Size = Vector3.new(0.11304, 0.11304, 0.11298), Triangles = 240 },
+		{ Mesh = "prop/lantern_post__Glow", Material = "Glow", Middle = Vector3.new(0, 1.876, 0.51999), Size = Vector3.new(0.016968, 0.048035, 0.0093384), Triangles = 92 },
+		{ Mesh = "prop/lantern_post__Iron", Material = "Iron", Middle = Vector3.new(0, 1.929, 0.52002), Size = Vector3.new(0.18579, 0.35791, 0.16199), Triangles = 1728 },
+		{ Mesh = "prop/lantern_post__Rope", Material = "Rope", Middle = Vector3.new(0, 1.849, 0.51999), Size = Vector3.new(0.014038, 0.01001, 0.0029907), Triangles = 28 },
+		{ Mesh = "prop/lantern_post__Rust", Material = "Rust", Middle = Vector3.new(0, 2.11, 0.51999), Size = Vector3.new(0.0075684, 0.080017, 0.0075073), Triangles = 12 },
 		{ Mesh = "prop/lantern_post__Wood", Material = "Wood", Middle = Vector3.new(0, 0.85001, 0.25), Size = Vector3.new(0.11121, 2.9, 0.69995), Triangles = 100 },
 	},
 	["prop/logs"] = {
@@ -508,31 +511,31 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "prop/workbench__Wood", Material = "Wood", Middle = Vector3.new(0, 0.60001, -0.0011597), Size = Vector3.new(1.9, 1.2, 0.65771), Triangles = 356 },
 	},
 	["rock/boulder_1"] = {
-		{ Mesh = "rock/boulder_1__Rock", Material = "Rock", Middle = Vector3.new(0.00354, 0.25174, 0.045471), Size = Vector3.new(0.92786, 0.67938, 0.87109), Triangles = 1452 },
+		{ Mesh = "rock/boulder_1__Rock", Material = "Rock", Middle = Vector3.new(0.0022583, 0.22244, 0.068298), Size = Vector3.new(0.94031, 0.83038, 1.0355), Triangles = 1160 },
 	},
 	["rock/boulder_2"] = {
-		{ Mesh = "rock/boulder_2__Rock", Material = "Rock", Middle = Vector3.new(-0.040405, 0.34991, 0.091248), Size = Vector3.new(1.6951, 0.98682, 1.1068), Triangles = 1984 },
+		{ Mesh = "rock/boulder_2__Rock", Material = "Rock", Middle = Vector3.new(0.0090942, 0.34012, 0.023773), Size = Vector3.new(1.8466, 1.1053, 1.2512), Triangles = 1168 },
 	},
 	["rock/boulder_3"] = {
-		{ Mesh = "rock/boulder_3__Rock", Material = "Rock", Middle = Vector3.new(-0.0093994, 0.64767, -0.11349), Size = Vector3.new(2.043, 1.8265, 1.8249), Triangles = 2870 },
+		{ Mesh = "rock/boulder_3__Rock", Material = "Rock", Middle = Vector3.new(0.053833, 0.474, -0.0074768), Size = Vector3.new(2.4585, 1.8915, 2.2328), Triangles = 1758 },
 	},
 	["rock/boulder_4"] = {
-		{ Mesh = "rock/boulder_4__Rock", Material = "Rock", Middle = Vector3.new(-0.012024, 0.77972, -0.1087), Size = Vector3.new(3.3013, 1.8895, 2.7726), Triangles = 3842 },
+		{ Mesh = "rock/boulder_4__Rock", Material = "Rock", Middle = Vector3.new(0.067993, 0.53537, -0.1319), Size = Vector3.new(3.2153, 1.7928, 2.432), Triangles = 1477 },
 	},
 	["rock/boulder_5"] = {
-		{ Mesh = "rock/boulder_5__Rock", Material = "Rock", Middle = Vector3.new(-0.031525, 0.57089, -0.027374), Size = Vector3.new(1.6478, 1.8749, 1.4073), Triangles = 2384 },
+		{ Mesh = "rock/boulder_5__Rock", Material = "Rock", Middle = Vector3.new(-0.091522, 0.6282, -0.17725), Size = Vector3.new(1.9152, 2.0478, 1.5524), Triangles = 1540 },
 	},
 	["rock/boulder_6"] = {
-		{ Mesh = "rock/boulder_6__Rock", Material = "Rock", Middle = Vector3.new(-0.094635, 1.0045, 0.11694), Size = Vector3.new(3.489, 2.9423, 3.3501), Triangles = 5388 },
+		{ Mesh = "rock/boulder_6__Rock", Material = "Rock", Middle = Vector3.new(-0.14713, 0.90778, -0.077728), Size = Vector3.new(4.3378, 2.9432, 3.5881), Triangles = 2016 },
 	},
 	["rock/outcrop_1"] = {
-		{ Mesh = "rock/outcrop_1__Rock", Material = "Rock", Middle = Vector3.new(0.044128, 1.0719, 0.13095), Size = Vector3.new(5.0854, 3.1597, 3.7766), Triangles = 11406 },
+		{ Mesh = "rock/outcrop_1__Rock", Material = "Rock", Middle = Vector3.new(-0.4946, 1.6858, 0.25177), Size = Vector3.new(8.4892, 5.1443, 5.7792), Triangles = 8521 },
 	},
 	["rock/outcrop_2"] = {
-		{ Mesh = "rock/outcrop_2__Rock", Material = "Rock", Middle = Vector3.new(-0.51013, 1.7981, 0.19827), Size = Vector3.new(9.9091, 4.9202, 5.7485), Triangles = 16124 },
+		{ Mesh = "rock/outcrop_2__Rock", Material = "Rock", Middle = Vector3.new(0.53308, 2.6222, -0.33005), Size = Vector3.new(14.127, 7.0098, 7.1595), Triangles = 11461 },
 	},
 	["rock/outcrop_3"] = {
-		{ Mesh = "rock/outcrop_3__Rock", Material = "Rock", Middle = Vector3.new(-0.13208, 2.5658, 0.030151), Size = Vector3.new(6.4547, 6.6025, 5.821), Triangles = 13002 },
+		{ Mesh = "rock/outcrop_3__Rock", Material = "Rock", Middle = Vector3.new(-0.0029297, 3.7855, -0.03653), Size = Vector3.new(8.0778, 9.3792, 6.1236), Triangles = 10162 },
 	},
 	["roof/shake_2_a"] = {
 		{ Mesh = "roof/shake_2_a__Shake", Material = "Shake", Middle = Vector3.new(0, 0.77661, -0.81815), Size = Vector3.new(2, 2.0973, 2.372), Triangles = 1526 },
@@ -730,6 +733,51 @@ local Manifest: { [string]: { Piece } } = {
 	["shore/wreck"] = {
 		{ Mesh = "shore/wreck__Paint", Material = "Paint", Middle = Vector3.new(-0.0224, 0.68024, 1.085), Size = Vector3.new(3.1119, 0.87061, 5.8707), Triangles = 716 },
 		{ Mesh = "shore/wreck__Wood", Material = "Wood", Middle = Vector3.new(-0.021912, 1.0322, -0.26492), Size = Vector3.new(3.1971, 2.3445, 9.5298), Triangles = 1880 },
+	},
+	["tool/axe"] = {
+		{ Mesh = "tool/axe__Endgrain", Material = "Endgrain", Middle = Vector3.new(0, 0.1355, 0.0062256), Size = Vector3.new(0.02356, 0.81104, 0.057495), Triangles = 20 },
+		{ Mesh = "tool/axe__Haft", Material = "Haft", Middle = Vector3.new(0, 0.1355, 0.0083923), Size = Vector3.new(0.031006, 0.81104, 0.0672), Triangles = 240 },
+		{ Mesh = "tool/axe__Iron", Material = "Iron", Middle = Vector3.new(0, 0.491, -0.032013), Size = Vector3.new(0.03894, 0.10797, 0.17999), Triangles = 236 },
+		{ Mesh = "tool/axe__Steel", Material = "Steel", Middle = Vector3.new(0, 0.4895, -0.129), Size = Vector3.new(0.0091553, 0.12305, 0.039978), Triangles = 80 },
+	},
+	["tool/bottle"] = {
+		{ Mesh = "tool/bottle__Bottle", Material = "Bottle", Middle = Vector3.new(0, 0.14301, 0), Size = Vector3.new(0.074951, 0.28601, 0.074951), Triangles = 648 },
+		{ Mesh = "tool/bottle__Haft", Material = "Haft", Middle = Vector3.new(0, 0.28452, 0), Size = Vector3.new(0.022949, 0.028992, 0.022949), Triangles = 60 },
+		{ Mesh = "tool/bottle__Label", Material = "Label", Middle = Vector3.new(0.019043, 0.091003, 0.00057983), Size = Vector3.new(0.038086, 0.026001, 0.075012), Triangles = 144 },
+		{ Mesh = "tool/bottle__Paper", Material = "Paper", Middle = Vector3.new(0.018951, 0.091003, 0.00061035), Size = Vector3.new(0.037903, 0.078003, 0.074585), Triangles = 144 },
+	},
+	["tool/firewood"] = {
+		{ Mesh = "tool/firewood__Bark", Material = "Bark", Middle = Vector3.new(0.00012207, 0.15198, -0.0044556), Size = Vector3.new(0.3645, 0.30334, 0.4259), Triangles = 216 },
+		{ Mesh = "tool/firewood__Cord", Material = "Cord", Middle = Vector3.new(-6.1035e-05, 0.18149, 0.0025024), Size = Vector3.new(0.3761, 0.36517, 0.23535), Triangles = 360 },
+		{ Mesh = "tool/firewood__Endgrain", Material = "Endgrain", Middle = Vector3.new(-0.00067139, 0.17899, -0.0044556), Size = Vector3.new(0.36145, 0.35797, 0.4259), Triangles = 72 },
+		{ Mesh = "tool/firewood__Haft", Material = "Haft", Middle = Vector3.new(0.00012207, 0.17899, -0.0044556), Size = Vector3.new(0.3645, 0.35797, 0.4259), Triangles = 144 },
+	},
+	["tool/lantern"] = {
+		{ Mesh = "tool/lantern__Glass", Material = "Glass", Middle = Vector3.new(0, -0.21152, 0), Size = Vector3.new(0.11304, 0.11298, 0.11304), Triangles = 240 },
+		{ Mesh = "tool/lantern__Glow", Material = "Glow", Middle = Vector3.new(0, -0.229, 0), Size = Vector3.new(0.016968, 0.047974, 0.0093994), Triangles = 92 },
+		{ Mesh = "tool/lantern__Iron", Material = "Iron", Middle = Vector3.new(0, -0.17596, 0), Size = Vector3.new(0.18604, 0.35803, 0.16199), Triangles = 1728 },
+		{ Mesh = "tool/lantern__Rope", Material = "Rope", Middle = Vector3.new(0, -0.25598, 0), Size = Vector3.new(0.014038, 0.01001, 0.0030518), Triangles = 28 },
+	},
+	["tool/log"] = {
+		{ Mesh = "tool/log__Bark", Material = "Bark", Middle = Vector3.new(0, 0.12674, -0.00024414), Size = Vector3.new(0.90002, 0.26227, 0.29541), Triangles = 396 },
+		{ Mesh = "tool/log__Endgrain", Material = "Endgrain", Middle = Vector3.new(0, 0.12396, -0.00024414), Size = Vector3.new(0.90002, 0.25671, 0.29541), Triangles = 60 },
+	},
+	["tool/matches"] = {
+		{ Mesh = "tool/matches__Haft", Material = "Haft", Middle = Vector3.new(0.00033569, 0.0086975, 0.043121), Size = Vector3.new(0.055481, 0.0067749, 0.09137), Triangles = 672 },
+		{ Mesh = "tool/matches__Label", Material = "Label", Middle = Vector3.new(0, 0.015289, 0.019409), Size = Vector3.new(0.06604, 0.030579, 0.1488), Triangles = 874 },
+		{ Mesh = "tool/matches__Paper", Material = "Paper", Middle = Vector3.new(0, 0.015137, 0.022797), Size = Vector3.new(0.06665, 0.030273, 0.15558), Triangles = 170 },
+	},
+	["tool/rope"] = {
+		{ Mesh = "tool/rope__Cord", Material = "Cord", Middle = Vector3.new(0.0049133, 0.032043, 0.029907), Size = Vector3.new(0.4245, 0.078979, 0.45947), Triangles = 3624 },
+	},
+	["tool/sack"] = {
+		{ Mesh = "tool/sack__Cord", Material = "Cord", Middle = Vector3.new(0.028992, 0.43423, 0.055908), Size = Vector3.new(0.10535, 0.15289, 0.18811), Triangles = 428 },
+		{ Mesh = "tool/sack__Sacking", Material = "Sacking", Middle = Vector3.new(0.006958, 0.31625, 0.0016174), Size = Vector3.new(0.46802, 0.63251, 0.34747), Triangles = 870 },
+	},
+	["tool/tin"] = {
+		{ Mesh = "tool/tin__Label", Material = "Label", Middle = Vector3.new(-6.1035e-05, 0.055023, 0), Size = Vector3.new(0.075439, 0.085999, 0.075806), Triangles = 144 },
+		{ Mesh = "tool/tin__Paper", Material = "Paper", Middle = Vector3.new(-6.1035e-05, 0.054993, 0), Size = Vector3.new(0.07605, 0.037964, 0.076416), Triangles = 144 },
+		{ Mesh = "tool/tin__Steel", Material = "Steel", Middle = Vector3.new(0, 0.054993, 0), Size = Vector3.new(0.077637, 0.10999, 0.077637), Triangles = 2160 },
 	},
 	["tower/floor"] = {
 		{ Mesh = "tower/floor__Plank", Material = "Plank", Middle = Vector3.new(0.04361, -0.045013, 0.04361), Size = Vector3.new(5.0328, 0.090027, 5.0328), Triangles = 112 },

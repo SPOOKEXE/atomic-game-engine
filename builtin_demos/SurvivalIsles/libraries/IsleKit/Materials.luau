@@ -18,6 +18,9 @@ local WHITE = Color3.new(1, 1, 1)
 
 local Materials = {}
 
+-- The light of a lamp or a candle.
+Materials.Flame = Color3.new(1, 0.62, 0.28)
+
 Materials.Looks = {
 	Wood = { Picture = "wood", Values = { moss = 0.30 } },
 	-- Wood of a room, that no rain reaches.
@@ -48,6 +51,17 @@ Materials.Looks = {
 	Net = { Picture = "net", Color = Color3.new(0.10, 0.21, 0.19), Values = { cut = 1, moss = 0, tones = 0.3 } },
 	Cloth = { Picture = "cloth", Color = Color3.new(0.30, 0.28, 0.19), Values = { moss = 0.1, tones = 0.5 } },
 	Hay = { Picture = "hay", Values = { moss = 0, tones = 0.5 } },
+	-- Things to hold. Their weather is their own and moves with them.
+	Haft = { Picture = "wood", Color = Color3.new(0.80, 0.60, 0.40), Values = { moss = 0, tones = 0.3, held = 1 } },
+	Iron = { Picture = "rust", Color = Color3.new(0.055, 0.055, 0.06), Values = { coat = 1, wear = 0.36, chalk = 0.42, metal = 0.75, moss = 0, tones = 0.2, held = 1 } },
+	Steel = { Picture = "rust", Color = Color3.new(0.42, 0.41, 0.39), Values = { coat = 1, wear = 0.24, chalk = 0.34, metal = 0.9, moss = 0, tones = 0.2, held = 1 } },
+	Paper = { Picture = "mortar", Color = Color3.new(0.56, 0.48, 0.33), Values = { coat = 1, wear = 0.22, chalk = 0.92, moss = 0, tones = 0.2, relief = 0.3, held = 1 } },
+	Label = { Picture = "mortar", Color = Color3.new(0.40, 0.07, 0.035), Values = { coat = 1, wear = 0.25, chalk = 0.8, moss = 0, tones = 0.2, relief = 0.3, held = 1 } },
+	Cord = { Picture = "rope", Values = { moss = 0, tones = 0.3, held = 1 } },
+	Sacking = { Picture = "cloth", Color = Color3.new(0.44, 0.39, 0.31), Values = { moss = 0, tones = 0.2, held = 1 } },
+	Bottle = { Color = Color3.new(0.03, 0.10, 0.045), Glass = true, Shadow = true },
+	BarkHeld = { Picture = "bark", Values = { moss = 0.22, tones = 0.4, held = 1 } },
+	EndgrainHeld = { Picture = "endgrain", Values = { moss = 0, held = 1 } },
 	Glass = { Color = Color3.new(0.20, 0.25, 0.24), Glass = true, Shadow = false },
 	Glow = { Color = Color3.new(1, 0.52, 0.16), Glow = 3, Shadow = false },
 } :: { [string]: Look }

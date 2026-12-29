@@ -18,10 +18,13 @@ return [==[
 #pragma parameter float cut = 0       // 1 where the alpha of the picture is a shape
 #pragma parameter float glow = 0
 #pragma parameter float foot = 0      // 1 for a wall that stands on the ground
+#pragma parameter float held = 0      // 1 for a thing that is carried: its weather goes with it and not with the place
 
 void Vertex(inout VertexInput v) {
 	// Which piece this is, for tones of its own, and the height over the foot of its mesh.
-	v.Attribute[2] = vec4(LookHash(floor(v.Origin * 4.0) + 3.0), LookHash(floor(v.Origin.zxy * 4.0) + 17.0), v.Local.y, 0.0);
+	vec3 which = held > 0.5 ? vec3(0.0) : v.Origin;
+	v.Attribute[2] = vec4(LookHash(floor(which * 4.0) + 3.0), LookHash(floor(which.zxy * 4.0) + 17.0), v.Local.y, 0.0);
+	v.Attribute[3] = vec4(v.Local, 0.0);
 }
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
@@ -36,7 +39,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Each board its own shade of the same wood, each wall its own weather.
 	float own = fract(id.x * 0.618 + i.Attributes[2].x * 7.0);
 	float warm = fract(id.x * 0.381 + i.Attributes[2].y * 5.0) - 0.5;
-	vec3 at = i.WorldPosition / unit;
+	// Things in the hand are small, so their stains are too.
+	vec3 at = held > 0.5 ? i.Attributes[3].xyz / unit * 4.0 : i.WorldPosition / unit;
 	float broad = LookNoise(at * vec3(0.55, 0.35, 0.55) + 7.0);
 	float mid = LookNoise(at * vec3(2.7, 1.1, 2.7) + 31.0);
 	vec3 albedo = picture.rgb * mix(1.0, 0.72 + 0.5 * own, tones) * (0.82 + 0.36 * broad);

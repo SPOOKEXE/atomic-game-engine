@@ -11,6 +11,7 @@
 local Kinds = require(script.Kinds)
 local Materials = require(script.Materials)
 local Place = require(script.Place)
+local Tools = require(script.Tools)
 
 export type Building = {
 	Kind: string,
@@ -80,6 +81,15 @@ function IsleKit.Build(name: string, frame: CFrame, seed: number, parent: Instan
 		model.Parent = parent
 	end
 	return model
+end
+
+-- What `IsleKit.Tool` can make.
+IsleKit.Tools = Tools.Names
+
+-- Makes a thing to hold or to find into `parent`. Move it with `model:PivotTo(frame)`: "Axe" and "Lantern" have their pivot
+-- where the hand holds them, the others where they stand. It looks only and never collides. `scale` as in `Options`.
+function IsleKit.Tool(name: string, parent: Instance?, scale: number?): Model
+	return Tools.Make(name, parent, scale)
 end
 
 -- Makes every material ahead of time, so the first building does not wait for its pictures.

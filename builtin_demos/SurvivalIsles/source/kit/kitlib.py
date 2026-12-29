@@ -27,6 +27,8 @@ MESHES = DEMO / "assets/mesh"
 TILE = {
     "Wood": 1.5, "Paint": 1.5, "Plank": 2.4, "Shake": 1.2, "Bark": 1.2, "Endgrain": 1.0, "Rust": 2.0, "Stone": 1.6, "Rubble": 2.4,
     "Mortar": 2.4, "Rope": 0.5, "Net": 1.0, "Cloth": 1.0, "Hay": 1.2, "Rock": 3.0, "Glass": 1.0, "Glow": 1.0,
+    # Seen in the hand, so their pictures are drawn smaller.
+    "Haft": 0.55, "Iron": 0.5, "Steel": 0.5, "Paper": 0.5, "Label": 0.5, "Cord": 0.2, "Sacking": 0.4, "Bottle": 1.0,
 }
 KEPT, BARE, DARK = 0, 1, 2
 TAU = 2 * math.pi
