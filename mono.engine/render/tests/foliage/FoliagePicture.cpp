@@ -1125,3 +1125,142 @@ TEST_CASE("bark and veins show close by and leave a plant its light", "[render][
 		CHECK(std::abs(kept - 1.0) < 0.15);
 	}
 }
+
+TEST_CASE("a meadow far off is one green, and close by dark at its foot", "[render][foliage][gpu]") {
+	FoliagePictures pictures;
+	FoliageWorld world;
+	std::vector<scene::FoliageInstance> plants;
+	for (int row = 0; row < 8; ++row)
+		for (int column = -12; column <= 12; ++column)
+			plants.push_back(
+				scene::MakeFoliageInstance(
+					core::CFrame(core::Vector3{1.1f * float(column), 1.3f * float(row), -0.4f * float(row)}),
+					1.0f
+				)
+			);
+	REQUIRE(scene::AddFoliage(world.Store, world.Field, core::Name("Tree"), plants));
+	View view = pictures.Look();
+	view.TransparentBackground = true;
+	view.OverrideLighting = true;
+	view.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	view.Lighting.Ambient = {};
+	view.Lighting.Direction = core::Vector3{0.0f, -0.8f, -0.6f};
+	world.Look().CastShadow = false;
+	world.Look().CullDistance = 500.0f;
+	world.Look().ImpostorDistance = -1.0f;
+
+	// An upright leaf that opens to the sky along its length. One whose mesh does not say how
+	// far along it a corner is keeps its foot dark at any distance, and is what the other is
+	// held against.
+	const auto blade = [&](const char *name, bool placed) {
+		test::FoliageShape shape;
+		shape.Quad(
+			{core::Vector3{-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, {0.5f, 1.0f, 0.0f}, {-0.5f, 1.0f, 0.0f}},
+			{0.3f, 0.5f, 0.2f},
+			true
+		);
+		for (size_t corner = 0; corner < 4; ++corner) {
+			shape.Mesh.Attributes[0][corner][3] = corner < 2 ? 0.12f : 1.0f;
+			if (placed) shape.Mesh.Vertices[corner].TexCoord[1] = corner < 2 ? 0.0f : 1.0f;
+		}
+		shape.Mesh.ComputeBounds();
+		REQUIRE(pictures.Device.Render.AddMesh(core::Name(name), shape.Mesh));
+		return core::Name(name);
+	};
+	const std::array meshes{blade("meadow.unplaced", false), blade("meadow.placed", true)};
+	const auto take = [&](size_t mesh, float away) {
+		world.Look().Meshes[0] = meshes[mesh];
+		view.CameraFrame = core::CFrame::LookAt({0.0f, 5.0f, away}, {0.0f, 5.0f, 0.0f});
+		view.Foliage = world.Collect();
+		const std::string name = std::string("meadow-") + (mesh == 1 ? "placed" : "unplaced") +
+								 (away > 10.0f ? "-far.bmp" : ".bmp");
+		return pictures.Take(view, 3, name.c_str());
+	};
+	// The mean light of what is covered, and how far its pixels are from it as a share.
+	const auto seen = [](const std::vector<uint8_t> &pixels) {
+		double count = 0.0, sum = 0.0, squares = 0.0;
+		for (size_t at = 0; at < pixels.size(); at += 4) {
+			if (pixels[at + 3] < 250) continue;
+			const double light = std::pow(pixels[at + 1] / 255.0, 2.2);
+			sum += light, squares += light * light, ++count;
+		}
+		REQUIRE(count > 400.0);
+		const double mean = sum / count;
+		REQUIRE(mean > 0.005);
+		return std::array{mean, std::sqrt(std::max(squares / count - mean * mean, 0.0)) / mean};
+	};
+	const auto specks = seen(take(0, 40.0f)), settled = seen(take(1, 40.0f));
+	INFO(
+		"far off the light is " << settled[0] << " give or take " << settled[1] << ", and unsettled "
+								<< specks[0] << " give or take " << specks[1]
+	);
+	CHECK(specks[1] > 0.3);
+	CHECK(settled[1] < 0.4 * specks[1]);
+	CHECK(std::abs(settled[0] / specks[0] - 1.0) < 0.2);
+	CHECK(FoliageDiffering(take(0, 4.0f), take(1, 4.0f), 2) == 0);
+}
+
+TEST_CASE("a plant that ends loses whole leaves and not single pixels", "[render][foliage][gpu]") {
+	FoliagePictures pictures;
+	FoliageWorld world;
+	REQUIRE(
+		scene::AddFoliage(
+			world.Store, world.Field, core::Name("Tree"), {scene::MakeFoliageInstance(core::CFrame{}, 1.0f)}
+		)
+	);
+	View view = pictures.Look();
+	view.TransparentBackground = true;
+	view.CameraFrame = core::CFrame::LookAt({0.0f, 1.0f, 3.0f}, {0.0f, 1.0f, 0.0f});
+	world.Look().CastShadow = false;
+	world.Look().ImpostorDistance = -1.0f;
+
+	// How many pixels a sheet of 64 pieces covers, and how often that changes from one pixel
+	// of a row to the next.
+	const auto look = [&](bool leaf, float cull, const char *name) {
+		test::FoliageShape shape;
+		constexpr int SIDE = 8;
+		const auto at = [](int across, int up) {
+			return core::Vector3{
+				2.0f * float(across) / float(SIDE) - 1.0f, 2.0f * float(up) / float(SIDE), 0.0f
+			};
+		};
+		for (int up = 0; up < SIDE; ++up)
+			for (int across = 0; across < SIDE; ++across)
+				shape.Quad(
+					{at(across, up), at(across + 1, up), at(across + 1, up + 1), at(across, up + 1)},
+					{0.2f, 0.4f, 0.1f},
+					leaf
+				);
+		shape.Mesh.ComputeBounds();
+		const core::Name mesh(name);
+		REQUIRE(pictures.Device.Render.AddMesh(mesh, shape.Mesh));
+		world.Look().Meshes[0] = mesh;
+		world.Look().CullDistance = cull;
+		view.Foliage = world.Collect();
+		const auto pixels = pictures.Take(view, 3, name);
+		std::array<double, 2> found{};
+		for (size_t row = 0; row < 240; ++row)
+			for (size_t column = 1; column < 320; ++column) {
+				const bool here = pixels[(row * 320 + column) * 4 + 3] > 127;
+				const bool before = pixels[(row * 320 + column - 1) * 4 + 3] > 127;
+				found[0] += here ? 1.0 : 0.0;
+				found[1] += here != before ? 1.0 : 0.0;
+			}
+		return found;
+	};
+	// The middle of the sheet is this far away, half way through the last 12 % before the end.
+	const float end = 3.0f * view.SeenFrom().DetailScale() / 0.94f;
+	const auto whole = look(true, 0.0f, "ends-whole.bmp"), leaves = look(true, end, "ends-leaves.bmp"),
+			   wood = look(false, end, "ends-wood.bmp");
+	INFO(
+		"of " << whole[0] << " pixels " << leaves[0] << " are left with " << leaves[1]
+			  << " edges, and of wood " << wood[0] << " with " << wood[1]
+	);
+	REQUIRE(whole[0] > 5000.0);
+	for (const auto &half : {leaves, wood}) {
+		CHECK(half[0] > 0.3 * whole[0]);
+		CHECK(half[0] < 0.7 * whole[0]);
+	}
+	CHECK(leaves[1] < 0.2 * leaves[0]);
+	CHECK(wood[1] > 0.4 * wood[0]);
+}

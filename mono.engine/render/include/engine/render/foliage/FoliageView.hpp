@@ -44,16 +44,20 @@ namespace engine::render {
 		// The box round the plants' origins in the field's frame.
 		core::Vector3 Minimum;
 		core::Vector3 Maximum;
+		// The same round where they stand in the world.
+		core::AABB Bounds;
 		// Whether any plant casts a shadow.
 		bool Casts = false;
 		// A signature of everything above but `Frame` and `Source`. Never zero.
 		uint64_t Revision = 0;
-		// The change versions this was read at and which batches those were, for the
-		// collector alone.
+		// Which batches those are, whatever their species look like. Never zero once it is read.
+		uint64_t BatchesKey = 0;
+		// The change versions this was read at, and what all species of the world were then, for
+		// the collector alone.
 		//@{
 		uint64_t BatchesRead = 0;
 		uint64_t SpeciesRead = 0;
-		uint64_t BatchesKey = 0;
+		uint64_t WorldSpecies = 0;
 		//@}
 	};
 

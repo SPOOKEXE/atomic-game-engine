@@ -19,6 +19,8 @@
 // public header is what confines it to `src/`.
 
 #include "RenderTypes.hpp"
+#include "capture/SceneRowWatch.hpp"
+#include "capture/ScratchTrim.hpp"
 #include "capture/SurfaceOcclusion.hpp"
 #include "compute/ImageGraphGpu.hpp"
 #include "diagnostics/GpuTransfers.hpp"
@@ -34,6 +36,7 @@
 #include "portal/SurfaceCapturePlan.hpp"
 #include "presentation/FramePace.hpp"
 #include "presentation/GpuQueueBatch.hpp"
+#include "presentation/LampGlowGpu.hpp"
 #include "presentation/ParticleWork.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/IndexResidency.hpp"
@@ -56,6 +59,7 @@
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/PipelineProfile.hpp>
 #include <engine/graph/RenderGraph.hpp>
+#include <engine/graph/RowBounds.hpp>
 #include <engine/graph/Schedule.hpp>
 #include <engine/imagegraph/Reference.hpp>
 #include <engine/render/Renderer.hpp>
@@ -637,6 +641,9 @@ namespace engine::render {
 
 		ProfilingTier ProfileTier = ProfilingTier::Full;
 		uint32_t ProfileSampleRate = 4;
+		TimingTurns ProfileTurns;
+		// Whether this frame is timed. A batch asks once, for its first view.
+		bool FrameTimed = false;
 
 		// Whether passes get their own timestamp range. Off while the GPU frame
 		// graph is open without its precise breakdown: the frame then carries one
@@ -648,6 +655,22 @@ namespace engine::render {
 		bool FrameMarkWanted() const {
 			return ProfileTier == ProfilingTier::Full && !PassMarksWanted();
 		}
+		// Records between two timestamps, for device work that belongs to no graph
+		// node and would show as a gap between passes. `record` must not time a
+		// range of its own.
+		template <typename RecordWork>
+		void TimeDeviceWork(
+			std::string_view name, SDL_GPUCommandBuffer *command, uint32_t slot, RecordWork &&record
+		) {
+			const bool timed = slot < VulkanTimestamps::SLOTS && PassMarksWanted();
+			const uint32_t opened = timed ? Timestamps.Mark(command) : VulkanTimestamps::MARKS;
+			record();
+			if (!timed) return;
+			const uint32_t closed = Timestamps.Mark(command);
+			if (opened < VulkanTimestamps::MARKS && closed < VulkanTimestamps::MARKS)
+				PendingMarks[slot].push_back({core::Name(name), opened, closed, Recorder.Source()});
+		}
+
 		uint32_t FrameOpenedMark = VulkanTimestamps::MARKS;
 		size_t DroppedProfileMarks = 0;
 
@@ -918,6 +941,9 @@ namespace engine::render {
 		// over the lit image by alpha.
 		struct PassVariant {
 			assets::ContentHash CodeHash;
+			// As `ShaderVariant::Programs` and `ShaderVariant::Users`.
+			assets::ContentHash Programs;
+			std::shared_ptr<const int> Users;
 			TargetPipeline Scratch{};
 			TargetPipeline Composite{};
 			// Set instead of the two above for a compute pass.
@@ -927,14 +953,22 @@ namespace engine::render {
 		};
 		std::unordered_map<uint64_t, PassVariant> PassPipelines;
 		void ReleasePass(PassVariant &variant);
-		// As `DescribeVariant` and `InstallVariant`, for a pass that is drawn.
-		std::optional<ShaderBuild>
-		DescribePass(PassVariant &variant, const core::Name &name, std::span<const uint32_t> spirv);
+		// As `DescribeVariant` and `InstallVariant`, for an authored pass.
+		std::optional<ShaderBuild> DescribePass(
+			PassVariant &variant, const core::Name &name, std::span<const uint32_t> spirv, bool compute
+		);
 		bool InstallPass(Renderer &renderer, uint64_t key, PassVariant &variant, ShaderBuild &build);
+		// Puts a built variant in place of the one the key has.
+		void PutPass(Renderer &renderer, uint64_t key, PassVariant variant);
 		std::unordered_map<uint64_t, assets::ContentHash> PassRefusals;
 		std::array<scene::ResolvedPass, scene::MAX_RENDER_PASSES> Passes{};
 		size_t PassCount = 0;
 		std::unordered_map<uint32_t, PostProcessVariant> PostProcessPipelines;
+		std::optional<ShaderBuild>
+		DescribeGrade(PostProcessVariant &variant, const core::Name &name, std::span<const uint32_t> spirv);
+		bool InstallGrade(
+			Renderer &renderer, core::Name owner, const PostProcessVariant &variant, ShaderBuild &build
+		);
 
 		struct NamedTexture {
 			SDL_GPUTexture *Texture = nullptr;
@@ -1594,6 +1628,11 @@ namespace engine::render {
 		// not grow a second way to describe a frame here in the meantime.
 		struct ShaderVariant {
 			assets::ContentHash CodeHash;
+			// Every word its pipelines were made of, for owners that share them. Zero when they
+			// are the variant's alone.
+			assets::ContentHash Programs;
+			// Counts the owners that share the pipelines, the last of which releases them.
+			std::shared_ptr<const int> Users;
 			// For a device without half float targets. Others keep the four for light, and a
 			// document that draws materials straight to display colour gets their twins.
 			TargetPipeline Opaque;
@@ -1678,6 +1717,17 @@ namespace engine::render {
 		// Captured programs have independent residency from authored world namespaces.
 		std::array<PortalLensProgramGroup, 256> PortalLensPrograms;
 		TargetPipeline CreateLensPipeline(core::Name name, std::span<const uint32_t> spirv);
+		std::optional<ShaderBuild>
+		DescribeLens(LensVariant &variant, const core::Name &name, std::span<const uint32_t> spirv);
+		bool InstallLens(Renderer &renderer, uint64_t key, const LensVariant &variant, ShaderBuild &build);
+		// A pass over the whole target with `overlay.vert`, as a lens and a grade are.
+		std::optional<ShaderBuild> DescribeScreen(
+			TargetPipeline &slot,
+			std::string subject,
+			std::span<const uint32_t> spirv,
+			const ShaderSlots &slots,
+			SDL_GPUTextureFormat format
+		);
 
 		// Failed material, lens and grade attempts are bounded by current owner demand.
 		std::array<std::unordered_map<uint64_t, assets::ContentHash>, 3> ShaderRefusals;
@@ -1731,6 +1781,13 @@ namespace engine::render {
 		// The shader namespace of the view being recorded, for content hooks.
 		core::Name ActiveShaderOwner;
 		void ReleaseContentVariant(ContentVariant &variant);
+		// @param programs In `ContentProgram` order.
+		std::optional<ShaderBuild> DescribeContent(
+			ContentVariant &variant,
+			const core::Name &name,
+			std::span<const std::span<const uint32_t>> programs
+		);
+		bool InstallContent(Renderer &renderer, uint64_t key, ContentVariant &variant, ShaderBuild &build);
 		std::array<TargetPipeline, 3> ParticleLayerPipelines(
 			SDL_GPUShader *vertex,
 			SDL_GPUShader *fragment,
@@ -1829,6 +1886,8 @@ namespace engine::render {
 		// rider moved to its apparent place): at 100,000 rows the copy cost 3 ms.
 		std::span<const scene::DrawInstance> SceneInstances;
 		std::vector<scene::DrawInstance> SceneInstanceRows;
+		// Watches the row and slot arrays that are filled anew each view. See `TrimViewRows`.
+		ScratchTrim ViewRowTrim;
 		std::vector<core::CFrame> SceneJointFrames;
 
 		// The instances whose geometry has arrived, which is what every pass
@@ -1860,6 +1919,18 @@ namespace engine::render {
 		// The target whose own-world metadata still occupies the shared slot
 		// arrays. A repeated single-target view can retain that dense prefix.
 		size_t PackedMetadataTarget = std::numeric_limits<size_t>::max();
+		// The camera order whose rows still occupy the tail of those arrays, and whether
+		// it does. `CameraSlots` is the scene slot each of them came from.
+		bool PackedCameraReady = false;
+		std::vector<uint32_t> PackedCameraOrder;
+		std::vector<uint32_t> CameraSlots;
+		// Per scene slot, whether it looks like the slot before it. See `SlotsShareRun`.
+		enum class SlotJoin : uint8_t { Unknown, Joins, Breaks };
+		std::vector<SlotJoin> SlotJoins;
+		// Per source row, whether it changed in the view being packed.
+		std::vector<uint8_t> SourceRowChanged;
+		std::vector<uint32_t> ChangedCameraRows;
+		std::vector<uint32_t> BlendedOrder;
 		TargetPipeline ImagePipeline;
 		TargetPipeline OverlayPipeline;
 
@@ -1963,6 +2034,7 @@ namespace engine::render {
 		SDL_GPUTransferBuffer *CloudDensityTransfer = nullptr;
 		uint32_t CloudDensityCapacity = 0;
 		std::vector<scene::CloudDensityGpuNode> CloudDensityUploadedNodes;
+		LampGlowGpu Glow;
 		std::array<scene::ShaderLensState, scene::MAX_SCENE_SHADER_LENSES> ShaderLenses{};
 		size_t ShaderLensCount = 0;
 		std::array<scene::WormholeState, scene::MAX_SCENE_WORMHOLES> Wormholes{};
@@ -2318,9 +2390,31 @@ namespace engine::render {
 		// binds per draw has to agree, so this is the run-break rule - the one
 		// `DrawSlots` walks with and the occlusion plan must walk with, or the
 		// plan's argument order names the wrong runs.
-		bool SlotsShareRun(uint32_t slot, uint32_t next) const {
-			return SlotLod[next] == SlotLod[slot] && SlotMesh[next] == SlotMesh[slot] &&
-				   SlotTexture[next] == SlotTexture[slot] &&
+		//
+		// The answer for two neighbours of the scene order is kept while their rows stand,
+		// and camera slots ask it for the scene slots they came from. The mesh, the level of
+		// detail and the wetness are compared each time, since they are written to slots
+		// whose rows did not change.
+		bool SlotsShareRun(uint32_t slot, uint32_t next) {
+			if (SlotLod[next] != SlotLod[slot] || SlotMesh[next] != SlotMesh[slot] ||
+				(next < SlotWetness.size() && SlotWetness[next] != SlotWetness[slot]))
+				return false;
+			const size_t scene = SlotJoins.size();
+			const auto sceneSlot = [&](uint32_t at) -> size_t {
+				if (at < scene) return at;
+				return at - scene < CameraSlots.size() ? CameraSlots[at - scene] : scene;
+			};
+			const size_t from = sceneSlot(slot), to = sceneSlot(next);
+			if (to >= scene || from + 1 != to) return SlotsLookAlike(slot, next);
+			SlotJoin &join = SlotJoins[to];
+			if (join == SlotJoin::Unknown)
+				join = SlotsLookAlike(slot, next) ? SlotJoin::Joins : SlotJoin::Breaks;
+			return join == SlotJoin::Joins;
+		}
+
+		// Whether everything a run binds that is written with a slot's row agrees.
+		bool SlotsLookAlike(uint32_t slot, uint32_t next) const {
+			return SlotTexture[next] == SlotTexture[slot] &&
 				   SlotContentOwner[next] == SlotContentOwner[slot] &&
 				   SlotShaderOwner[next] == SlotShaderOwner[slot] &&
 				   SlotImageGraphWorld[next] == SlotImageGraphWorld[slot] &&
@@ -2341,8 +2435,7 @@ namespace engine::render {
 				   SlotMaterialTexture1[next] == SlotMaterialTexture1[slot] &&
 				   SlotMaterialValues[next] == SlotMaterialValues[slot] &&
 				   SlotResample[next] == SlotResample[slot] && SlotShader[next] == SlotShader[slot] &&
-				   SlotTwoSided[next] == SlotTwoSided[slot] &&
-				   (SlotWetness.size() <= next || SlotWetness[next] == SlotWetness[slot]);
+				   SlotTwoSided[next] == SlotTwoSided[slot];
 		}
 
 		// One phase of the occlusion-culled pass for `DrawSlots`: where its
@@ -3061,6 +3154,28 @@ namespace engine::render {
 			bool InstanceSourcesReady = false;
 			// `InstanceResidency::Generation` when `InstanceSources` was recorded.
 			uint64_t InstanceSourcesGeneration = 0;
+			// What `InstanceSources` came from besides the rows: the meshes, the world
+			// and who owns its content.
+			uint64_t InstanceSourceSignature = 0;
+			// Whether two of `InstanceSources` may have one resident slot.
+			bool InstanceSourcesShared = false;
+			// See `InstanceResidency::TouchAll`.
+			uint64_t InstanceCoverage = 0;
+			// The rows `InstanceSources` was recorded from, and the boxes of the view's.
+			SceneRowWatch Rows;
+			graph::RowBounds Bounds;
+			ScratchTrim RowTrim;
+			// What `InstanceSourceOrder` was ordered as. Kept only for a scene without
+			// surfaces, whose runs are these counts and no table.
+			struct SourcePlan {
+				bool Ready = false;
+				core::Vector3 Eye;
+				uint32_t Opaque = 0;
+				uint32_t Transparent = 0;
+				uint32_t ReflectedCasters = 0;
+				// The blended rows in source order.
+				std::vector<uint32_t> Blended;
+			} SourceOrdering;
 			std::vector<uint32_t> SkinOffsets;
 			std::vector<uint32_t> JointWords;
 			uint64_t SkinOffsetSignature = 0;
@@ -3279,9 +3394,10 @@ namespace engine::render {
 		// one of them.
 		void DrainRetiredScenes() {
 			for (SDL_GPUTexture *texture : GraphResources.RetiredTextures) {
-				gpu::ReleaseTexture(Device, texture);
+				gpu::ParkTarget(Device, texture);
 			}
 			GraphResources.RetiredTextures.clear();
+			gpu::AgeTargets(Device);
 			ReleaseIdleFrameTargets();
 		}
 
@@ -3888,13 +4004,24 @@ namespace engine::render {
 		// viewport and a scene with no mirrors has no banks at all; the studio's
 		// four allocate as their panels first draw a surface, and each costs a
 		// texture per live surface index and nothing per unused one.
-		std::vector<SurfaceBank> SurfaceBanks;
+		//
+		// **Behind a pointer, null until its viewport draws.** A bank is hundreds of
+		// kilobytes of slots, and a render camera's viewport is number 128 and up, so
+		// a plain row of them made more than a hundred banks for the first one.
+		std::vector<std::unique_ptr<SurfaceBank>> SurfaceBanks;
 
 		SurfaceBank &SurfacesAt(size_t viewport) {
-			if (SurfaceBanks.size() <= viewport) {
-				SurfaceBanks.resize(viewport + 1);
+			if (SurfaceBanks.size() <= viewport) SurfaceBanks.resize(viewport + 1);
+			if (SurfaceBanks[viewport] == nullptr) {
+				ENGINE_PROFILE_CAT("make surface bank", core::ProfileCategory::Portals);
+				SurfaceBanks[viewport] = std::make_unique<SurfaceBank>();
 			}
-			return SurfaceBanks[viewport];
+			return *SurfaceBanks[viewport];
+		}
+
+		// A viewport's bank, or null when it never drew.
+		const SurfaceBank *FindSurfaces(size_t viewport) const {
+			return viewport < SurfaceBanks.size() ? SurfaceBanks[viewport].get() : nullptr;
 		}
 
 		// One viewport's bank, holding images of `format`.
@@ -4052,14 +4179,24 @@ namespace engine::render {
 		// last baked from.
 		struct BakeVariant {
 			assets::ContentHash CodeHash;
-			SDL_GPUGraphicsPipeline *Pipeline = nullptr;
+			TargetPipeline Pipeline;
 			uint8_t ArraySlots = 0;
 		};
 		std::unordered_map<uint64_t, BakeVariant> BakePipelines;
-		std::unordered_map<uint64_t, uint64_t> BakedRevisions;
+		// The program counts as well as the revision, as a shader's newer text may be there
+		// some frames after the revision that came with it.
+		struct BakedFrom {
+			uint64_t Revision = 0;
+			assets::ContentHash CodeHash;
+			bool operator==(const BakedFrom &) const = default;
+		};
+		std::unordered_map<uint64_t, BakedFrom> BakedRevisions;
 		SDL_GPUShader *BakeVertexShader = nullptr;
 		// Builds or replaces a bake pipeline; false when it cannot be built.
 		bool AddBakeVariant(const core::Name &name, core::Name owner, std::span<const uint32_t> spirv);
+		std::optional<ShaderBuild>
+		DescribeBake(BakeVariant &variant, const core::Name &name, std::span<const uint32_t> spirv);
+		bool InstallBake(uint64_t key, const BakeVariant &variant, ShaderBuild &build);
 		// What geometry rays trace against and the pictures traced with them, made on
 		// first use; see raytrace/RayScene.hpp.
 		std::shared_ptr<RayTraceState> Rays;
@@ -4228,6 +4365,8 @@ namespace engine::render {
 		//
 		// @return `false` when any of it was refused, and what was held stays.
 		bool InstallVariant(Renderer &renderer, uint64_t key, ShaderVariant &variant, ShaderBuild &build);
+		// Puts a built variant in place of the one the key has.
+		void PutVariant(Renderer &renderer, uint64_t key, ShaderVariant variant);
 
 		// Releases one variant's shader and pipelines.
 		void DropShaderVariant(const core::Name &name, core::Name owner);
@@ -4374,22 +4513,35 @@ namespace engine::render {
 		}
 		bool EnsureOverlay(int width, int height);
 
-		// New text of a shader that draws, while its pipelines are made on the pool. The
-		// last ones draw until all of these are there and are then replaced in one go, so
-		// a material is never without its glass or its mirrors.
+		// What an authored shader is drawn as, each with pipelines of its own shape.
+		enum class ShaderFamily : uint8_t { Surface, Content, Lens, Grade, Pass, Count };
+		// New text of a shader, while its pipelines are made on the pool. What was there draws
+		// until all of these are and is then replaced in one go, so a material is never
+		// without its glass or its mirrors.
 		struct ShaderEdit;
 		using ShaderEditTable = std::unordered_map<uint64_t, std::shared_ptr<ShaderEdit>>;
-		ShaderEditTable SurfaceEdits, PassEdits;
+		std::array<ShaderEditTable, size_t(ShaderFamily::Count)> ShaderEditTables;
+		ShaderEditTable &EditsOf(ShaderFamily family) {
+			return ShaderEditTables[size_t(family)];
+		}
+		// The texts of a family that the device refused.
+		std::unordered_map<uint64_t, assets::ContentHash> &RefusalsOf(ShaderFamily family);
 		// Installs what the pool has finished for this shader and starts on `module` if
 		// that is not what is drawn then. One text of a shader is made at a time.
 		void MakeBehind(
 			Renderer &renderer,
-			ShaderEditTable &edits,
-			std::unordered_map<uint64_t, assets::ContentHash> &refusals,
+			ShaderFamily family,
 			core::Name name,
 			core::Name owner,
 			const ShaderModule &module
 		);
+		// Describes the pipelines of an edit from its own copy of the words.
+		std::optional<ShaderBuild>
+		DescribeEdit(ShaderFamily family, ShaderEdit &edit, const core::Name &name);
+		// Installs an edit that was tried, or notes that it was refused.
+		void InstallEdit(Renderer &renderer, ShaderFamily family, uint64_t key, ShaderEdit &edit);
+		// Gives the key the pipelines another owner has for the same words.
+		bool ShareVariant(Renderer &renderer, ShaderFamily family, uint64_t key, const ShaderEdit &edit);
 		// Below all that its tasks use. Made with the first edit, and ended with the variants.
 		std::unique_ptr<parallel::TaskScope> ShaderTasks;
 	};

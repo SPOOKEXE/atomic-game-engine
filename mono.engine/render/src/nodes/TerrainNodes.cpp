@@ -122,6 +122,8 @@ namespace engine::render {
 		frame.Looks[size_t(TerrainEye::SunFar)] = {
 			shadowed && Prepared.SunCascade, Prepared.FarLightViewProjection, false, true
 		};
-		State->Terrain->Prepare(*State, Live.Command, source, frame);
+		State->TimeDeviceWork("terrain-prepare", Live.Command, Live.TimingSlot, [&] {
+			State->Terrain->Prepare(*State, Live.Command, source, frame);
+		});
 	}
 }

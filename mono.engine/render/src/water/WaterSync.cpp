@@ -12,6 +12,7 @@
 #include <engine/graph/Frustum.hpp>
 #include <engine/render/water/Water.hpp>
 #include <engine/water/WaterStep.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -174,32 +175,49 @@ namespace engine::render {
 			return glm::vec2{std::cos(heading), std::sin(heading)} * Within(waves->WindSpeed, 0.0f, 100.0f);
 		}
 
-		// The strongest wakes among the bodies in the water, strongest first.
-		uint32_t PackWakes(const water::WaterState *state, WaterWakes &wakes) {
+		// The strongest wakes among the bodies in the water and the splashes of the last second,
+		// strongest first.
+		//
+		// @param seconds The water clock the picture is drawn at.
+		uint32_t PackWakes(const ecs::Store &store, double seconds, WaterWakes &wakes) {
+			const water::WaterState *state = water::WaterStateOf(store);
 			if (state == nullptr) return 0;
 			struct Candidate {
 				float Strength;
-				const water::WetBody *Wet;
+				uint64_t Order;
+				WaterWakes::value_type Wake;
 			};
 			std::vector<Candidate> candidates;
 			for (const water::WetBody &wet : state->Wet) {
 				// Deep things leave the surface alone.
 				if (wet.SurfaceY - wet.Position.Y > wet.Radius + 0.5f) continue;
 				const float speed = std::hypot(wet.Velocity.X, wet.Velocity.Z);
-				const float strength = (speed + wet.Impact) * wet.Radius;
-				if (speed > 0.4f || wet.Impact > 0.5f) candidates.push_back({strength, &wet});
+				if (speed > 0.4f)
+					candidates.push_back(
+						{speed * wet.Radius,
+						 wet.Part.Id,
+						 {{wet.Position.X, wet.SurfaceY, wet.Position.Z, wet.Radius},
+						  {wet.Velocity.X, wet.Velocity.Z, 0.0f, 0.0f}}}
+					);
+			}
+			const world::WorldOrigin origin = world::WorldOriginOf(store);
+			for (size_t index = 0; index < state->Splashes.size(); index++) {
+				const water::WaterSplash &splash = state->Splashes[index];
+				const water::SplashRing ring = water::SplashAt(splash, seconds);
+				if (!(ring.Speed > 0.0f)) continue;
+				const Vector3 place = world::LocalPositionOf(origin, splash.Place);
+				candidates.push_back(
+					{ring.Speed * ring.Radius,
+					 index,
+					 {{place.X, place.Y, place.Z, ring.Radius}, {0.0f, 0.0f, ring.Speed, 0.0f}}}
+				);
 			}
 			std::ranges::sort(candidates, [](const Candidate &a, const Candidate &b) {
-				return a.Strength != b.Strength ? a.Strength > b.Strength : a.Wet->Part.Id < b.Wet->Part.Id;
+				return a.Strength != b.Strength ? a.Strength > b.Strength : a.Order < b.Order;
 			});
 			const size_t count = std::min(candidates.size(), wakes.size());
-			for (size_t index = 0; index < count; index++) {
-				const water::WetBody &wet = *candidates[index].Wet;
-				wakes[index] = {
-					{wet.Position.X, wet.SurfaceY, wet.Position.Z, wet.Radius},
-					{wet.Velocity.X, wet.Velocity.Z, wet.Impact, 0.0f}
-				};
-			}
+			for (size_t index = 0; index < count; index++)
+				wakes[index] = candidates[index].Wake;
 			return static_cast<uint32_t>(count);
 		}
 
@@ -841,10 +859,12 @@ namespace engine::render {
 		if (!LieAsBefore(held, next))
 			for (WaterRiver &river : next.Rivers)
 				river.Joins.clear();
-		next.WakeCount = PackWakes(water::WaterStateOf(store), next.Wakes);
+		next.WakeCount = PackWakes(store, next.Field.Seconds, next.Wakes);
 		next.Seconds = static_cast<float>(std::fmod(next.Field.Seconds, WATER_CLOCK_SECONDS));
 
-		next.Moving = !SamePicture(held, next) || resources.IsFillingShores(next.Field, state->FrameCounter);
+		next.Moving = !SamePicture(held, next) ||
+					  resources.IsFillingShores(next.Field, state->FrameCounter) ||
+					  resources.IsMakingMemories(held, state->FrameCounter);
 		next.Revision = next.Moving ? ++resources.Revisions : held.Revision;
 		// A second sync in one frame finds the clock where the first left it.
 		const double step = next.Field.Seconds - held.Field.Seconds;
@@ -853,6 +873,7 @@ namespace engine::render {
 															   : 0.0f;
 		next.SyncedFrame = state->FrameCounter;
 		next.Memories = std::move(held.Memories);
+		next.Shown = std::move(held.Shown);
 		next.SectionRows = held.SectionRows;
 		next.SectionCapacity = held.SectionCapacity;
 		next.SectionsUsed = held.SectionsUsed;
@@ -883,5 +904,13 @@ namespace engine::render {
 		const auto &state = RendererAccess::State(renderer);
 		const WaterSet *set = state && state->Water ? state->Water->Find(owner) : nullptr;
 		return set != nullptr && set->Moving;
+	}
+
+	bool WaterMoving(const Renderer &renderer, core::Name owner, size_t slot) {
+		if (WaterMoving(renderer, owner)) return true;
+		const auto &state = RendererAccess::State(renderer);
+		const WaterSet *set = state && state->Water ? state->Water->Find(owner) : nullptr;
+		return set != nullptr && !set->Bodies.empty() && slot < state->SceneSlots.size() &&
+			   state->SceneSlots[slot].WaterRevision != set->Revision;
 	}
 }

@@ -144,6 +144,12 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - An editable mesh leaves the table once its entity is gone and no drawn thing names
   it (`EditableMeshUploader::ReleaseGone`). A mesh of the content store stays until
   its owner goes. The range is then free, and it joins the free ranges beside it.
+- What a mesh is on the device is made off the frame thread: `ConvertEditableMesh`
+  and `DeriveMesh` are pure, and the frame thread installs the result. An
+  interactive host passes `EditableMeshPacing`, so an editable mesh may come some
+  frames late, and one that nothing draws comes last. A picture somebody asked for
+  passes none and has them all. A new way to draw an editable mesh by name goes into
+  `EachDrawnMesh`.
 - Samplers keep `max_lod` above any mip count. Zero pins every fetch to level 0.
 
 ## Shaders
@@ -154,14 +160,19 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   gives a non-empty error.
 - `ShaderLibrary` is the one path from a name to a module: a `ShaderScript` in the
   world, an installed cooked material, a built-in, then a diagnostic.
-- New text of a shader that draws is compiled by a background task where the caller of `Refresh` allows it, as the
-  client and Studio do. It is taken only while the world still holds that very text, and else the text of now is
-  waited for. A shader that draws nothing yet is always waited for, and so is every one where a picture is asked for
-  (headless, captures, the data factory).
-- The pipelines of such a text are made behind the picture too, by `ShaderBuild::RunBehind`, for materials and drawn
-  passes. The last ones draw until all the new ones are there, so never install part of a build. One text of a shader is
-  made at a time, and the newest is started when it is done. Particle, lens, grade, compute and interface shaders are still
-  built where they are asked for.
+- No frame of a running client or Studio waits for a shader. `Refresh`, `RefreshLenses` and `PrepareShaders` take
+  `ShaderEdits::Behind` there: background tasks compile a text and make its pipelines (`ShaderBuild::RunBehind`), the first
+  one of a shader and every edit, what is drawn before what is idle. Until all of its pipelines are there a shader draws as
+  it did, and one that had none has a stand-in: the engine's surface, tonemap or content program, or nothing for a pass
+  and a lens. So never install part of a build. Where a picture is asked for (headless, captures, the data factory) it is
+  `Finish`, which waits. Interface shaders and a hook's transparent layer are still built where they are asked for.
+- One text of a shader is made at a time, and the newest is started when it is done. A text the script has moved on from
+  is shown meanwhile, so a dragged value is seen to move.
+- `ShaderPrograms` holds what this process compiled, for every library, and `KeepShaderPrograms` reads and writes it under
+  the user's cache folder. A key is the stage, the whole GLSL, the engine's and the SPIR-V tools' versions and `RECIPE`:
+  raise that when `ShaderCompiler` makes other words of the same text.
+- Owners that draw with the same words share the pipelines of a surface or a pass (`ShaderVariant::Users`). Release one
+  through `ReleaseVariant` or `ReleasePass` only.
 - What a build borrows from the engine, such as `OpaqueVertexShader`, may only be released after `ShaderTasks` has ended.
 - `ShaderPlan` says which stages a surface needs, for `ShaderLibrary` and `BakeShaders` alike. A baked program is
   filed by the hash of its stage and whole GLSL, so a stale bake is never drawn: it is compiled again.
@@ -253,8 +264,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - Rows, buckets and their tables stay on the device, one `Scene` for each world shown in a
   target, and are sent only when what is in them changes. Nothing in them may follow the
   clock, the wind or the camera: those are uniforms, or the shaders' own work. The camera is
-  allowed to change them once in several metres, when `Stands` says a walk no longer covers
-  it. `FoliageSends.cpp` holds that by counting bytes.
+  allowed to change them once in several metres, for the fields whose `Found` no longer covers
+  where it is. `FoliageSends.cpp` holds that by counting bytes.
+- A species, a field and its batches keep their places in every table while they are used, so
+  what one field does sends and walks nothing of the others. A new table keeps to that.
 - A walk therefore makes room for every place its eye may move to before the next one.
   Something new that sizes a bucket or picks a level has to allow for that way too.
 - `FoliageDevice` draws one view at a time: it is prepared and drawn before the next view is
@@ -270,11 +283,18 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
 - `ImpostorLibrary` holds every atlas, for plants and parts alike. Whoever wants one
   calls `Want` with a way to draw the mesh each time its view is prepared, and
   `Find` says when it may be shown. Only the `impostors` node calls `Step`.
-- A pointer from `Find` is good until the next `Begin`. An atlas is let go there and
-  nowhere else, because a pass of the same frame may still read it.
+- A pointer from `Find` is good until the next `Begin`. An atlas something asked for is
+  let go there and nowhere else, because a pass of the same frame may still read it.
+- `ImpostorLedger` says what is baked and which atlas gives way, without a device, so a
+  change to either is tested in `ImpostorLedger.cpp`. A key only names who asks. The atlas
+  belongs to the mesh's content and `ImpostorSubject::Look`, so all that is baked in and is
+  not in the mesh has to be in `Look`, or two things that differ share a picture.
+- `ImpostorSubject::Recipe` takes `TextureTable::ContentRevisionOf`. `RevisionOf` changes
+  with every level that streams, and each change was a bake.
 - What cannot be in a picture taken once keeps its mesh. A new way for a part to
   look different over time has to be added to `PartImpostorPlain`, and one that
-  looks different from its neighbours to `PartImpostorKey`.
+  looks different from its neighbours to `PartImpostorKey` and to the look that
+  `PartImpostors::Want` hashes.
 - The limits of `AcceptsImpostor` are measured. Change them with the shapes of
   `ImpostorPicture.cpp` in view.
 - A part shown as an impostor leaves the camera's draw list and nothing else. A pass

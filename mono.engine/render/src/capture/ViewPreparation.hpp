@@ -12,6 +12,7 @@
 #include <engine/core/types/AABB.hpp>
 
 #include <cstdint>
+#include <span>
 
 namespace engine::render {
 	// Whether a view got as far as recording.
@@ -67,6 +68,10 @@ namespace engine::render {
 		// moves the one the scene is drawn with inside a pixel.
 		void JitterCamera();
 
+		// Gives back what the arrays below kept from a busier scene. Before anything of
+		// this view points into them.
+		void TrimViewRows();
+
 		// Drops the rows whose mesh is not resident and those hidden by distance.
 		void SelectRows();
 
@@ -102,6 +107,11 @@ namespace engine::render {
 
 		// Copies and orders the rows the shadow and capture passes draw.
 		void OrderWorldRows();
+		// Puts last frame's order back when it still holds, with the blended rows sorted for
+		// where the eye is now.
+		//
+		// @return `false` when the rows have to be ordered anew.
+		bool KeepWorldOrder();
 		void ChooseOverlayAndOcclusion();
 
 		// Converts the frame's draw list into device rows and stages them. It
@@ -127,6 +137,9 @@ namespace engine::render {
 		float CameraAspect() const {
 			return static_cast<float>(Prepared.OutputWidth) / static_cast<float>(Prepared.OutputHeight);
 		}
+
+		// The box of each of `Prepared.Instances`, or nothing when no node bounded them.
+		std::span<const core::AABB> RowBoxes;
 
 		ViewRecording &Recording;
 		Renderer &Owner;

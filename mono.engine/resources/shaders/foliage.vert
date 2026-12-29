@@ -17,6 +17,7 @@ layout(location = 4) out float outLeaf;
 layout(location = 5) out float outShaded;
 layout(location = 6) out vec3 outStill;
 layout(location = 7) flat out vec3 outSkin;
+layout(location = 8) flat out float outMiddle;
 
 void main() {
 	FoliageVertex vertex = LoadFoliageVertex(inPosition, inNormal);
@@ -28,5 +29,6 @@ void main() {
 	outFade = vertex.Fade;
 	outStill = vertex.Still;
 	outSkin = vertex.Skin;
+	outMiddle = vertex.Middle;
 	gl_Position = ClipOfSeen(frame.ViewProjection, frame.Anchor, SeenFrom(frame.Anchor, vertex.Root, vertex.Arm));
 }

@@ -83,6 +83,10 @@ namespace engine::render {
 			return made;
 		}
 
+		TerrainBlocks::Room RoomOf(const TerrainChunks::Chunk &chunk) {
+			return {chunk.Vertices, chunk.Indices + chunk.ParentIndices};
+		}
+
 		// The world whose ground a view shows.
 		std::pair<uint64_t, core::Name> TerrainWorldOf(const View &view) {
 			if (view.ParticleWorldName.IsValid()) return {view.ParticleWorld, view.ParticleWorldName};
@@ -91,43 +95,6 @@ namespace engine::render {
 	}
 
 	// --- Buffers --------------------------------------------------------------
-
-	bool TerrainDevice::Arena::Take(uint32_t count, uint32_t &first) {
-		for (auto spare = Spare.begin(); spare != Spare.end(); ++spare) {
-			if (spare->second < count) continue;
-			first = spare->first;
-			const uint32_t left = spare->second - count;
-			Spare.erase(spare);
-			if (left != 0) Spare.emplace(first + count, left);
-			return true;
-		}
-		// The end moves up. A free run that touches it is part of what is taken.
-		uint32_t from = Used;
-		if (!Spare.empty()) {
-			const auto tail = std::prev(Spare.end());
-			if (tail->first + tail->second == Used) from = tail->first;
-		}
-		if (uint64_t(from) + count > Limit) return false;
-		Spare.erase(from);
-		first = from;
-		Used = from + count;
-		return true;
-	}
-
-	void TerrainDevice::Arena::Give(uint32_t first, uint32_t count) {
-		auto [at, made] = Spare.emplace(first, count);
-		if (const auto next = std::next(at); next != Spare.end() && at->first + at->second == next->first) {
-			at->second += next->second;
-			Spare.erase(next);
-		}
-		if (at != Spare.begin()) {
-			const auto before = std::prev(at);
-			if (before->first + before->second == at->first) {
-				before->second += at->second;
-				Spare.erase(at);
-			}
-		}
-	}
 
 	bool TerrainDevice::Reserve(
 		SDL_GPUDevice *device, Buffer &buffer, uint64_t bytes, SDL_GPUBufferUsageFlags usage
@@ -149,20 +116,34 @@ namespace engine::render {
 		return true;
 	}
 
-	bool TerrainDevice::Grow(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, Arena &arena) {
-		const uint64_t bytes = uint64_t(arena.Used) * arena.Stride;
-		if (arena.Store.Handle != nullptr && arena.Store.Bytes >= bytes) return true;
-		Buffer larger;
-		if (!Reserve(device, larger, bytes, arena.Usage)) return false;
-		if (arena.Store.Handle != nullptr) {
-			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
-			const SDL_GPUBufferLocation from{arena.Store.Handle, 0}, to{larger.Handle, 0};
-			SDL_CopyGPUBufferToBuffer(copy, &from, &to, arena.Store.Bytes, false);
-			SDL_EndGPUCopyPass(copy);
-			gpu::ReleaseBuffer(device, arena.Store.Handle);
+	bool TerrainDevice::OpenBlock(SDL_GPUDevice *device, size_t block) {
+		if (Blocks.size() <= block) Blocks.resize(block + 1);
+		Block &out = Blocks[block];
+		if (out.Vertices != nullptr && out.Indices != nullptr) return true;
+		const TerrainBlocks::Room size = Rooms.SizeOf(block);
+		const auto make = [&](SDL_GPUBuffer *&buffer, SDL_GPUBufferUsageFlags usage, uint32_t bytes) {
+			if (buffer != nullptr) return true;
+			SDL_GPUBufferCreateInfo info{};
+			info.usage = usage;
+			info.size = bytes;
+			buffer = gpu::CreateBuffer(device, &info);
+			if (buffer == nullptr) ENGINE_WARN("terrain: no block of {} bytes: {}", bytes, SDL_GetError());
+			return buffer != nullptr;
+		};
+		return make(
+				   out.Vertices,
+				   SDL_GPU_BUFFERUSAGE_VERTEX,
+				   size.Vertices * uint32_t(sizeof(scene::TerrainVertex))
+			   ) &&
+			   make(out.Indices, SDL_GPU_BUFFERUSAGE_INDEX, size.Indices * uint32_t(sizeof(uint16_t)));
+	}
+
+	void TerrainDevice::CloseBlocks(SDL_GPUDevice *device, bool all) {
+		for (const uint32_t index : Rooms.CloseEmpty(all)) {
+			if (index >= Blocks.size()) continue;
+			for (SDL_GPUBuffer **const buffer : {&Blocks[index].Vertices, &Blocks[index].Indices})
+				if (*buffer != nullptr) gpu::ReleaseBuffer(device, std::exchange(*buffer, nullptr));
 		}
-		arena.Store = larger;
-		return true;
 	}
 
 	bool TerrainDevice::Send(
@@ -342,9 +323,13 @@ namespace engine::render {
 	void TerrainDevice::DropHeld(RendererAccess::Impl &state, Held &held) {
 		if (Shown == &held) Shown = nullptr;
 		held.Chunks.Retire();
-		for (Buffer *const buffer : {&held.List.Table, &held.List.Own.Arguments})
-			if (buffer->Handle != nullptr)
-				gpu::ReleaseBuffer(state.Device, std::exchange(buffer->Handle, nullptr));
+		const auto release = [&](Buffer &buffer) {
+			if (buffer.Handle != nullptr)
+				gpu::ReleaseBuffer(state.Device, std::exchange(buffer.Handle, nullptr));
+		};
+		release(held.List.Table);
+		for (Calls &calls : held.List.Own)
+			release(calls.Arguments);
 	}
 
 	void TerrainDevice::LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held) {
@@ -354,20 +339,11 @@ namespace engine::render {
 
 	void TerrainDevice::TendChunks(RendererAccess::Impl &state) {
 		Pool.Tend();
-		for (const TerrainChunks::Chunk &chunk : Pool.TakeDropped()) {
-			Vertices.Give(chunk.FirstVertex, chunk.Vertices);
-			Indices.Give(chunk.FirstIndex, chunk.Indices + chunk.ParentIndices);
-		}
-		if (Pool.Empty()) DropArenas(state);
-	}
-
-	void TerrainDevice::DropArenas(RendererAccess::Impl &state) {
-		for (Arena *const arena : {&Vertices, &Indices}) {
-			if (arena->Store.Handle != nullptr) gpu::ReleaseBuffer(state.Device, arena->Store.Handle);
-			arena->Store = {};
-			arena->Used = 0;
-			arena->Spare.clear();
-		}
+		const std::vector<TerrainChunks::Chunk> dropped = Pool.TakeDropped();
+		for (const TerrainChunks::Chunk &chunk : dropped)
+			Rooms.Give({chunk.Block, chunk.FirstVertex, chunk.FirstIndex}, RoomOf(chunk));
+		const bool none = Pool.Empty();
+		if (none || !dropped.empty()) CloseBlocks(state.Device, none);
 	}
 
 	void TerrainDevice::SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held) {
@@ -376,26 +352,36 @@ namespace engine::render {
 		const std::span<TerrainChunks::Chunk *const> waiting = held.Chunks.Waiting();
 		size_t taken = 0;
 		uint64_t bytes = 0;
+		bool full = false;
 		for (; taken < waiting.size(); ++taken) {
 			TerrainChunks::Chunk &chunk = *waiting[taken];
-			const uint32_t indices = chunk.Indices + chunk.ParentIndices;
-			const uint64_t more = uint64_t(chunk.Vertices) * sizeof(scene::TerrainVertex) +
-								  uint64_t(indices) * sizeof(uint16_t);
+			const TerrainBlocks::Room room = RoomOf(chunk);
+			const uint64_t more = uint64_t(room.Vertices) * sizeof(scene::TerrainVertex) +
+								  uint64_t(room.Indices) * sizeof(uint16_t);
 			if (taken != 0 && bytes + more > MAXIMUM_TERRAIN_UPLOAD) break;
-			if (!Vertices.Take(chunk.Vertices, chunk.FirstVertex)) break;
-			if (!Indices.Take(indices, chunk.FirstIndex)) {
-				Vertices.Give(chunk.FirstVertex, chunk.Vertices);
+			const std::optional<TerrainBlocks::Place> place = Rooms.Take(room);
+			full = !place;
+			if (full) break;
+			if (!OpenBlock(state.Device, place->Block)) {
+				Rooms.Give(*place, room);
 				break;
 			}
+			chunk.Block = place->Block;
+			chunk.FirstVertex = place->FirstVertex;
+			chunk.FirstIndex = place->FirstIndex;
 			bytes += more;
 		}
-		if (taken < waiting.size() && taken == 0 && !std::exchange(Full, true))
+		if (full && taken == 0 && !std::exchange(Full, true))
 			ENGINE_WARN(
 				"terrain: the ground needs more than {} vertices; it stays as it was",
 				MAXIMUM_TERRAIN_VERTICES
 			);
 		if (taken == 0) return;
-		if (!Grow(state.Device, command, Vertices) || !Grow(state.Device, command, Indices)) return;
+		// They are asked for again in the next frame when this one cannot carry them.
+		const auto giveBack = [&] {
+			for (const TerrainChunks::Chunk *const chunk : waiting.first(taken))
+				Rooms.Give({chunk->Block, chunk->FirstVertex, chunk->FirstIndex}, RoomOf(*chunk));
+		};
 
 		// One size for the whole burst: a new buffer each frame cost more than the copy.
 		if (Burst == nullptr || BurstBytes < bytes) {
@@ -410,7 +396,7 @@ namespace engine::render {
 		auto *const mapped =
 			Burst != nullptr ? static_cast<std::byte *>(SDL_MapGPUTransferBuffer(state.Device, Burst, true))
 							 : nullptr;
-		if (mapped == nullptr) return;
+		if (mapped == nullptr) return giveBack();
 		size_t at = 0;
 		const auto put = [&](const auto &rows) {
 			const size_t size = rows.size() * sizeof(rows[0]);
@@ -421,19 +407,18 @@ namespace engine::render {
 			put(waiting[index]->Surface.Vertices), put(waiting[index]->Surface.Indices);
 		SDL_UnmapGPUTransferBuffer(state.Device, Burst);
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
-		if (copy == nullptr) return;
+		if (copy == nullptr) return giveBack();
 		at = 0;
-		const auto send = [&](const Arena &arena, uint32_t first, uint32_t count) {
+		const auto send = [&](SDL_GPUBuffer *buffer, size_t stride, uint32_t first, uint32_t count) {
 			const SDL_GPUTransferBufferLocation from{Burst, uint32_t(at)};
-			const SDL_GPUBufferRegion to{arena.Store.Handle, first * arena.Stride, count * arena.Stride};
+			const SDL_GPUBufferRegion to{buffer, uint32_t(first * stride), uint32_t(count * stride)};
 			gpu::UploadBuffer(copy, &from, &to, false, "terrain");
 			at += to.size;
 		};
-		for (size_t index = 0; index < taken; ++index) {
-			send(Vertices, waiting[index]->FirstVertex, waiting[index]->Vertices);
-			send(
-				Indices, waiting[index]->FirstIndex, waiting[index]->Indices + waiting[index]->ParentIndices
-			);
+		for (const TerrainChunks::Chunk *const chunk : waiting.first(taken)) {
+			const Block &block = Blocks[chunk->Block];
+			send(block.Vertices, sizeof(scene::TerrainVertex), chunk->FirstVertex, chunk->Vertices);
+			send(block.Indices, sizeof(uint16_t), chunk->FirstIndex, chunk->Indices + chunk->ParentIndices);
 		}
 		SDL_EndGPUCopyPass(copy);
 		held.Chunks.Place(taken);
@@ -705,34 +690,40 @@ namespace engine::render {
 	void TerrainDevice::ListChunks(std::span<const TerrainLook> looks, Calls &calls) {
 		ENGINE_PROFILE_CAT("list terrain chunks", core::ProfileCategory::Render);
 		calls.Rows.clear();
-		calls.Firsts.assign(looks.size(), 0);
-		calls.Counts.assign(looks.size(), 0);
-		calls.Views.assign(looks.size(), glm::mat4(1.0f));
-		calls.Above.assign(looks.size(), 0);
+		calls.Runs.clear();
+		calls.Looks.assign(looks.size(), {});
+		Sorted.resize(Rooms.Count());
 		const std::span<const TerrainChunks::Chunk *const> chunks = Shown->Chunks.Shown();
 		for (size_t look = 0; look < looks.size(); ++look) {
-			calls.Firsts[look] = uint32_t(calls.Rows.size());
+			Calls::Look &out = calls.Looks[look];
+			out.FirstRun = uint32_t(calls.Runs.size());
 			if (!looks[look].Used) continue;
-			calls.Views[look] = FromEye(looks[look].ViewProjection);
-			const bool above = looks[look].Above;
-			calls.Above[look] = above;
+			out.View = FromEye(looks[look].ViewProjection);
+			out.Above = looks[look].Above;
 			Seen.clear();
-			Last.Looked += Shown->List.Sight.See(
-				TerrainSight::PlanesOf(calls.Views[look], looks[look].Ends), Zero, Seen
-			);
+			Last.Looked +=
+				Shown->List.Sight.See(TerrainSight::PlanesOf(out.View, looks[look].Ends), Zero, Seen);
 			for (const uint32_t index : Seen) {
 				const TerrainChunks::Chunk &chunk = *chunks[index];
-				const uint32_t count = above ? chunk.ParentIndices : chunk.Indices;
+				const uint32_t count = out.Above ? chunk.ParentIndices : chunk.Indices;
 				if (count == 0) continue;
-				calls.Rows.push_back(
+				Sorted[chunk.Block].push_back(
 					{count,
 					 1,
-					 chunk.FirstIndex + (above ? chunk.Indices : 0),
+					 chunk.FirstIndex + (out.Above ? chunk.Indices : 0),
 					 int32_t(chunk.FirstVertex),
 					 index}
 				);
 			}
-			calls.Counts[look] = uint32_t(calls.Rows.size()) - calls.Firsts[look];
+			for (uint32_t block = 0; block < Sorted.size(); ++block) {
+				auto &rows = Sorted[block];
+				if (rows.empty()) continue;
+				calls.Runs.push_back({block, uint32_t(calls.Rows.size()), uint32_t(rows.size())});
+				calls.Rows.insert(calls.Rows.end(), rows.begin(), rows.end());
+				out.Chunks += uint32_t(rows.size());
+				++out.Runs;
+				rows.clear();
+			}
 		}
 	}
 
@@ -747,7 +738,7 @@ namespace engine::render {
 		Last = {};
 		Shown = nullptr;
 		// Nobody asks for pictures of the ground where the graph draws none.
-		Inner.Counts.clear();
+		Inner.Looks.clear();
 		if (Ends.Outstanding() != 0) Ends.Poll();
 		TendChunks(state);
 		// Quiet frames keep no staging of the last burst.
@@ -787,7 +778,12 @@ namespace engine::render {
 		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
 		Last.Settled = held.Chunks.Settled();
 		Last.Chunks = uint32_t(chunks.size());
-		Last.Bytes = uint64_t(Vertices.Store.Bytes) + Indices.Store.Bytes;
+		const TerrainBlocks::Room open = Rooms.Size();
+		Last.Bytes = uint64_t(open.Vertices) * sizeof(scene::TerrainVertex) +
+					 uint64_t(open.Indices) * sizeof(uint16_t);
+		Last.Blocks = uint32_t(std::ranges::count_if(Blocks, [](const Block &block) {
+			return block.Vertices != nullptr;
+		}));
 		if (!Last.Settled) ArrivedFrame = state.FrameCounter;
 		if (chunks.empty()) return;
 
@@ -800,20 +796,21 @@ namespace engine::render {
 						   .AddRow(ground.Origin.Steps)
 						   .AddRow(ground.Origin.Step)
 						   .Value();
-		if (!SendList(state, command, held, frame, anchor, voxel)) {
+		if (!SendList(state, command, view, held, frame, anchor, voxel)) {
 			held.List.Set = 0;
 			Shown = nullptr;
 			return;
 		}
 		Last.Triangles = held.List.AllTriangles;
 		for (size_t look = 0; look < frame.Looks.size(); ++look)
-			Last.Drawn[look] = held.List.Own.Counts[look];
+			Last.Drawn[look] = held.List.Own[look].Looks[0].Chunks;
 		Last.DrawnTriangles = held.List.Triangles;
 	}
 
 	bool TerrainDevice::SendList(
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
+		const View &view,
 		Held &held,
 		const TerrainFrame &frame,
 		const std::array<double, 3> &anchor,
@@ -822,8 +819,25 @@ namespace engine::render {
 		Listed &list = held.List;
 		const uint64_t set = held.Chunks.ShownSerial();
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
-		if (list.Set == set && list.Anchor == anchor && list.Eye == Eye && list.Looks == frame.Looks)
-			return true;
+		const world::WorldOrigin &origin = view.Terrain->Origin;
+		// So far from the base of the rows the sums would no longer be exact.
+		constexpr double FURTHEST_BASE = 65536.0;
+		bool placed = list.Set == set;
+		for (size_t axis = 0; axis < 3; ++axis)
+			placed = placed && std::abs(anchor[axis] - list.Base[axis]) < FURTHEST_BASE;
+		const bool stood =
+			list.Set == set && list.OriginSteps == origin.Steps && list.OriginStep == origin.Step;
+		ChunkRows.clear();
+		if (!placed) {
+			list.Base = TerrainBaseOf(anchor);
+			for (const TerrainChunks::Chunk *const chunk : chunks) {
+				const std::array<float, 4> row = TerrainChunkRow(chunk->Key, list.Base);
+				ChunkRows.emplace_back(row[0], row[1], row[2], row[3]);
+			}
+		}
+		const std::array<float, 3> shift = TerrainShiftOf(list.Base, anchor);
+		Shift = {shift[0], shift[1], shift[2], 0.0f};
+		if (placed && stood && list.Looks == frame.Looks) return true;
 		if (list.SightSet != set) {
 			list.SightSet = set;
 			list.AllTriangles = 0;
@@ -835,40 +849,30 @@ namespace engine::render {
 			}
 			list.Sight.Hold(places, voxel);
 		}
-		// Rows are from the eye, so they stay while it does.
-		ChunkRows.clear();
-		if (list.Set != set || list.Anchor != anchor)
-			for (const TerrainChunks::Chunk *const chunk : chunks) {
-				const std::array<float, 4> row = TerrainChunkRow(chunk->Key, anchor);
-				ChunkRows.emplace_back(row[0], row[1], row[2], row[3]);
-			}
-		Calls &own = list.Own;
-		ListChunks(frame.Looks, own);
-		if (!Reserve(
-				state.Device, list.Table, chunks.size() * sizeof(glm::vec4), SDL_GPU_BUFFERUSAGE_VERTEX
-			) ||
-			!Reserve(
-				state.Device,
-				own.Arguments,
-				std::max<size_t>(own.Rows.size(), 1) * sizeof(own.Rows[0]),
-				SDL_GPU_BUFFERUSAGE_INDIRECT
-			))
+		std::vector<std::pair<Buffer *, std::span<const std::byte>>> uploads;
+		uploads.emplace_back(&list.Table, std::as_bytes(std::span<const glm::vec4>(ChunkRows)));
+		if (!Reserve(state.Device, list.Table, chunks.size() * sizeof(glm::vec4), SDL_GPU_BUFFERUSAGE_VERTEX))
 			return false;
-		const std::array<std::pair<Buffer *, std::span<const std::byte>>, 2> uploads{{
-			{&list.Table, std::as_bytes(std::span<const glm::vec4>(ChunkRows))},
-			{&own.Arguments, std::as_bytes(std::span<const SDL_GPUIndexedIndirectDrawCommand>(own.Rows))},
-		}};
+		for (size_t look = 0; look < frame.Looks.size(); ++look) {
+			// What a look sees hangs on its matrix alone, wherever the eye is.
+			if (stood && list.Looks[look] == frame.Looks[look]) continue;
+			Calls &own = list.Own[look];
+			ListChunks(std::span(&frame.Looks[look], 1), own);
+			list.Triangles[look] = 0;
+			for (const SDL_GPUIndexedIndirectDrawCommand &row : own.Rows)
+				list.Triangles[look] += row.num_indices / 3;
+			if (own.Rows.empty()) continue;
+			const auto bytes = std::as_bytes(std::span<const SDL_GPUIndexedIndirectDrawCommand>(own.Rows));
+			if (!Reserve(state.Device, own.Arguments, bytes.size(), SDL_GPU_BUFFERUSAGE_INDIRECT))
+				return false;
+			uploads.emplace_back(&own.Arguments, bytes);
+		}
 		if (!Send(state.Device, command, uploads)) return false;
 		for (const auto &[to, bytes] : uploads)
 			Last.ListBytes += bytes.size();
-		for (size_t look = 0; look < frame.Looks.size(); ++look) {
-			list.Triangles[look] = 0;
-			for (const auto &row : std::span(own.Rows).subspan(own.Firsts[look], own.Counts[look]))
-				list.Triangles[look] += row.num_indices / 3;
-		}
 		list.Set = set;
-		list.Anchor = anchor;
-		list.Eye = Eye;
+		list.OriginSteps = origin.Steps;
+		list.OriginStep = origin.Step;
 		list.Looks = frame.Looks;
 		list.Carried = true;
 		return true;
@@ -882,7 +886,7 @@ namespace engine::render {
 	void TerrainDevice::PreparePictures(
 		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, std::span<const TerrainLook> looks
 	) {
-		Inner.Counts.clear();
+		Inner.Looks.clear();
 		if (Shown == nullptr || looks.empty() || Picture == nullptr) return;
 		ENGINE_PROFILE_CAT("prepare terrain pictures", core::ProfileCategory::Render);
 		ListChunks(looks, Inner);
@@ -892,20 +896,21 @@ namespace engine::render {
 		if (Inner.Rows.empty()) return;
 		if (!Reserve(state.Device, Inner.Arguments, upload.second.size(), SDL_GPU_BUFFERUSAGE_INDIRECT) ||
 			!Send(state.Device, command, {&upload, 1}))
-			Inner.Counts.clear();
+			Inner.Looks.clear();
 	}
 
 	// --- Drawing --------------------------------------------------------------
 
-	void TerrainDevice::BindChunks(
-		SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const PassClip &fromEye, bool above
-	) {
-		const SDL_GPUBufferBinding vertices[]{{Vertices.Store.Handle, 0}, {Shown->List.Table.Handle, 0}};
-		SDL_BindGPUVertexBuffers(pass, 0, vertices, uint32_t(std::size(vertices)));
-		const SDL_GPUBufferBinding indices{Indices.Store.Handle, 0};
-		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-		const TerrainDrawUniforms uniforms{fromEye, glm::vec4(glm::vec3(Morph), above ? 1.0f : 0.0f)};
+	void TerrainDevice::PushDraw(SDL_GPUCommandBuffer *command, const PassClip &fromEye, bool above) {
+		const TerrainDrawUniforms uniforms{fromEye, glm::vec4(glm::vec3(Morph), above ? 1.0f : 0.0f), Shift};
 		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+	}
+
+	void TerrainDevice::BindBlock(SDL_GPURenderPass *pass, uint32_t block) {
+		const SDL_GPUBufferBinding vertices[]{{Blocks[block].Vertices, 0}, {Shown->List.Table.Handle, 0}};
+		SDL_BindGPUVertexBuffers(pass, 0, vertices, uint32_t(std::size(vertices)));
+		const SDL_GPUBufferBinding indices{Blocks[block].Indices, 0};
+		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
 	}
 
 	uint32_t TerrainDevice::DrawCalls(
@@ -915,14 +920,17 @@ namespace engine::render {
 		size_t look,
 		const PassClip &fromEye
 	) {
-		BindChunks(command, pass, fromEye, calls.Above[look] != 0);
-		SDL_DrawGPUIndexedPrimitivesIndirect(
-			pass,
-			calls.Arguments.Handle,
-			calls.Firsts[look] * uint32_t(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
-			calls.Counts[look]
-		);
-		return 1;
+		PushDraw(command, fromEye, calls.Looks[look].Above);
+		for (const Run &run : calls.RunsOf(look)) {
+			BindBlock(pass, run.Block);
+			SDL_DrawGPUIndexedPrimitivesIndirect(
+				pass,
+				calls.Arguments.Handle,
+				run.First * uint32_t(sizeof(SDL_GPUIndexedIndirectDrawCommand)),
+				run.Count
+			);
+		}
+		return calls.Looks[look].Runs;
 	}
 
 	uint32_t TerrainDevice::Draw(
@@ -950,8 +958,8 @@ namespace engine::render {
 		return DrawCalls(
 			command,
 			pass,
-			Shown->List.Own,
-			size_t(eye),
+			Shown->List.Own[size_t(eye)],
+			0,
 			eye == TerrainEye::Camera ? PassClip::OfScene(fromEye) : PassClip::OfOwnDepth(fromEye)
 		);
 	}
@@ -985,7 +993,7 @@ namespace engine::render {
 		SDL_GPUBuffer *const rows[]{state.CrownRowsBound(), RiverRows};
 		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows, uint32_t(std::size(rows)));
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
-		return DrawCalls(command, pass, Inner, picture, PassClip::OfScene(Inner.Views[picture]));
+		return DrawCalls(command, pass, Inner, picture, PassClip::OfScene(Inner.Looks[picture].View));
 	}
 
 	uint32_t TerrainDevice::DrawPictureDepth(
@@ -997,7 +1005,7 @@ namespace engine::render {
 	) {
 		if (!DrawsPicture(picture)) return 0;
 		state.Graphics.Bind(pass, Shadow, formats);
-		return DrawCalls(command, pass, Inner, picture, PassClip::OfOwnDepth(Inner.Views[picture]));
+		return DrawCalls(command, pass, Inner, picture, PassClip::OfOwnDepth(Inner.Looks[picture].View));
 	}
 
 	DecalGround TerrainDevice::DetailOf(const TerrainView &ground) const {
@@ -1025,31 +1033,32 @@ namespace engine::render {
 		state.Graphics.Bind(pass, Mask, formats);
 		const glm::vec4 value{float(mark) / 255.0f, 0.0f, 0.0f, 0.0f};
 		SDL_PushGPUFragmentUniformData(command, 0, &value, sizeof(value));
-		const Calls &calls = picture ? Inner : Shown->List.Own;
-		const size_t look = picture ? *picture : size_t(TerrainEye::Camera);
-		const PassClip fromEye = PassClip::OfScene(picture ? Inner.Views[look] : FromEye(viewProjection));
+		const Calls &calls = picture ? Inner : Shown->List.Own[size_t(TerrainEye::Camera)];
+		const size_t look = picture.value_or(0);
+		const PassClip fromEye =
+			PassClip::OfScene(picture ? Inner.Looks[look].View : FromEye(viewProjection));
 		// Marks lie on a few chunks out of thousands. Those are drawn one by one, or all
 		// at once when they are many.
 		constexpr size_t MOST_ALONE = 64;
 		const glm::vec3 low = TerrainVector(within.Minimum) - Eye, high = TerrainVector(within.Maximum) - Eye;
-		std::array<const SDL_GPUIndexedIndirectDrawCommand *, MOST_ALONE> alone{};
+		std::array<std::pair<uint32_t, const SDL_GPUIndexedIndirectDrawCommand *>, MOST_ALONE> alone{};
 		size_t count = 0;
-		for (const auto &row : std::span(calls.Rows).subspan(calls.Firsts[look], calls.Counts[look])) {
-			const TerrainSight::Box box = Shown->List.Sight.BoxOf(row.first_instance, Zero);
-			if (glm::any(glm::greaterThan(box[0], high)) || glm::any(glm::lessThan(box[1], low))) continue;
-			if (count == MOST_ALONE) return DrawCalls(command, pass, calls, look, fromEye);
-			alone[count++] = &row;
-		}
-		BindChunks(command, pass, fromEye, calls.Above[look] != 0);
-		for (size_t index = 0; index < count; ++index)
+		for (const Run &run : calls.RunsOf(look))
+			for (const auto &row : std::span(calls.Rows).subspan(run.First, run.Count)) {
+				const TerrainSight::Box box = Shown->List.Sight.BoxOf(row.first_instance, Zero);
+				if (glm::any(glm::greaterThan(box[0], high)) || glm::any(glm::lessThan(box[1], low)))
+					continue;
+				if (count == MOST_ALONE) return DrawCalls(command, pass, calls, look, fromEye);
+				alone[count++] = {run.Block, &row};
+			}
+		PushDraw(command, fromEye, calls.Looks[look].Above);
+		for (size_t index = 0; index < count; ++index) {
+			const auto &[block, row] = alone[index];
+			if (index == 0 || alone[index - 1].first != block) BindBlock(pass, block);
 			SDL_DrawGPUIndexedPrimitives(
-				pass,
-				alone[index]->num_indices,
-				1,
-				alone[index]->first_index,
-				alone[index]->vertex_offset,
-				alone[index]->first_instance
+				pass, row->num_indices, 1, row->first_index, row->vertex_offset, row->first_instance
 			);
+		}
 		return uint32_t(count);
 	}
 
@@ -1072,7 +1081,9 @@ namespace engine::render {
 		for (auto &[key, held] : Grounds)
 			DropHeld(state, *held);
 		Grounds.clear();
-		DropArenas(state);
+		for (Block &block : Blocks)
+			for (SDL_GPUBuffer **const buffer : {&block.Vertices, &block.Indices})
+				if (*buffer != nullptr) gpu::ReleaseBuffer(state.Device, std::exchange(*buffer, nullptr));
 		for (auto &[key, cover] : Covers)
 			DropCover(state, cover);
 		Covers.clear();

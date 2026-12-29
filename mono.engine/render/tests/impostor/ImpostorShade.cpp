@@ -117,8 +117,10 @@ namespace {
 		}
 		// Stands as many crates as there are places before the wood, each a mesh of its own.
 		void AddCrates() {
-			const FoliageShape crate = FoliageCrateShape();
+			FoliageShape crate = FoliageCrateShape();
 			for (size_t mesh = 0; mesh < MAXIMUM_IMPOSTORS; ++mesh) {
+				// Equal meshes would share one atlas.
+				crate.Mesh.Vertices.front().TexCoord[0] += 0.01f;
 				const core::Name name("impostor-shade.crate" + std::to_string(mesh));
 				REQUIRE(Fixture.Render.AddMesh(name, crate.Mesh));
 				scene::DrawInstance row;

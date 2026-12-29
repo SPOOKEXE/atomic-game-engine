@@ -10,7 +10,9 @@
 
 struct RayNode {
 	vec4 Low;  // xyz minimum, w first child or item (bits)
-	vec4 High; // xyz maximum, w item count, 0 for an inner node (bits)
+	// xyz maximum, w (bits) the item count, 0 for an inner node, in its low half, and in its
+	// high half every bit an instance under it has in its mask
+	vec4 High;
 };
 // `WideNode` in WideNodes.hpp: up to four children, each with a word as `RayWord` makes
 // them and a box whose sides are bytes. A child's side is at `origin + scale * byte`.
@@ -211,9 +213,11 @@ bool RayPasses(uint material, uint row, vec2 weights) {
 }
 
 // A mesh-space normal in the world.
-vec3 RayWorldNormal(uint instance, vec3 normal) {
-	RayInstance held = rayInstances.Data[instance];
+vec3 RayWorldNormal(RayInstance held, vec3 normal) {
 	return normalize(held.Rows[0].xyz * normal.x + held.Rows[1].xyz * normal.y + held.Rows[2].xyz * normal.z);
+}
+vec3 RayWorldNormal(uint instance, vec3 normal) {
+	return RayWorldNormal(rayInstances.Data[instance], normal);
 }
 
 vec3 FlatNormal(SceneHit hit) {
@@ -249,6 +253,12 @@ const float RAY_MISSED = 3.4e38;
 
 uint RayWord(RayNode node) {
 	return floatBitsToUint(node.Low.w) | floatBitsToUint(node.High.w) << RAY_COUNT_SHIFT;
+}
+
+// Whether a ray of `mask` sees anything under a node. The rays towards lights and those that
+// look for glass see few of a world's things, and go by all the others without a look at them.
+bool RaySees(RayNode node, uint mask) {
+	return (floatBitsToUint(node.High.w) >> 16 & mask) != 0u;
 }
 
 // Where a ray enters each child of a node, RAY_MISSED for one it does not or that is not
@@ -291,14 +301,17 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 	float entries[RAY_STACK];
 	int depth = 0;
 	float entry;
-	if (!RayBox(origin, inverse, instanceNodes.Data[0].Low.xyz, instanceNodes.Data[0].High.xyz, nearest, hit.Distance, entry)) return false;
+	RayNode top = instanceNodes.Data[0];
+	if (!RaySees(top, mask) || !RayBox(origin, inverse, top.Low.xyz, top.High.xyz, nearest, hit.Distance, entry)) return false;
 	// A node's word, which its parent's reader has in hand: where its children or what it
 	// holds begin, and in the top bits how many it holds, none for a node with children.
-	uint word = RayWord(instanceNodes.Data[0]);
+	uint word = RayWord(top);
 	// The space of the tree the ray is in, and the instance whose mesh that is.
 	vec3 from = origin, over = inverse;
 	RayShear shear = RayShear(ivec3(0, 1, 2), vec3(0.0));
 	uint inside = 0u, root = 0u, firstRow = 0u, firstMaterial = 0u;
+	// With `coverSums`, whether light shines through that instance.
+	bool covers = false;
 	// Where that mesh's entries on the stack begin, or below zero in the scene's tree.
 	int meshBegins = -1;
 	while (true) {
@@ -328,8 +341,8 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 		} else if (count == 0u) {
 			RayNode left = instanceNodes.Data[first], right = instanceNodes.Data[first + 1u];
 			float leftEntry, rightEntry;
-			bool hitLeft = RayBox(from, over, left.Low.xyz, left.High.xyz, nearest, hit.Distance, leftEntry);
-			bool hitRight = RayBox(from, over, right.Low.xyz, right.High.xyz, nearest, hit.Distance, rightEntry);
+			bool hitLeft = RaySees(left, mask) && RayBox(from, over, left.Low.xyz, left.High.xyz, nearest, hit.Distance, leftEntry);
+			bool hitRight = RaySees(right, mask) && RayBox(from, over, right.Low.xyz, right.High.xyz, nearest, hit.Distance, rightEntry);
 			bool leftFirst = hitLeft && (!hitRight || leftEntry <= rightEntry);
 			if (hitLeft && hitRight) {
 				stack[depth] = RayWord(leftFirst ? right : left);
@@ -349,7 +362,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 					(inside == hit.Instance && source < hit.Triangle);
 				uint material = firstMaterial + floatBitsToUint(triangle.B.w);
 				if (!nearer || RayPasses(material, row, weights)) continue;
-				if (coverSums && (rayInstances.Data[inside].Where.z & RAY_SHADOW_BLENDED) != 0u) {
+				if (covers) {
 					float opacity;
 					vec3 through;
 					SurfaceCover(SceneHit(t, inside, row, source, material, weights), direction, opacity, through);
@@ -405,6 +418,7 @@ bool TraceScene(vec3 origin, vec3 direction, float nearest, float farthest, uint
 					root = floatBitsToUint(instance.Position.w) >> 1;
 					firstRow = instance.Where.x;
 					firstMaterial = instance.Where.y;
+					covers = coverSums && (instance.Where.z & RAY_SHADOW_BLENDED) != 0u;
 					meshBegins = depth;
 					word = 0u;
 					goesOn = true;

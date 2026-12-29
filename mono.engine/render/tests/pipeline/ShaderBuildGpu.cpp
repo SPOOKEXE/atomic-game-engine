@@ -15,6 +15,7 @@
 #include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/content/RenderPasses.hpp>
+#include <engine/scene/content/ShaderLens.hpp>
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/Materials.hpp>
@@ -306,6 +307,13 @@ namespace {
 		bool Making(core::Name name) {
 			return Library.Find(name, OWNER)->CodeHash != DrawnHash(name);
 		}
+		// Whether the material and the pass have pipelines at all.
+		bool Ready() {
+			return Fixture.Render.HasShader(WallName, OWNER) && Fixture.Render.HasPassShader(TintName, OWNER);
+		}
+		size_t Edits(Impl::ShaderFamily family) {
+			return State().EditsOf(family).size();
+		}
 		// Whether what is drawn is what the script says now.
 		bool Newest(core::Name name) {
 			return Library.Find(name, OWNER)->Revision == scene::ShaderTextOf(Store, name).Revision &&
@@ -339,8 +347,10 @@ TEST_CASE(
 	const auto tint = [&](int number) {
 		REQUIRE(scene::SetShaderSource(store, world.Tint, EditedWorld::Pass(number)));
 	};
-	// What is drawn with and was never built is waited for.
-	CHECK(world.Prepare());
+	// What was never built is not waited for either, though it is drawn with.
+	CHECK_FALSE(world.Prepare());
+	CHECK_FALSE(world.Ready());
+	REQUIRE(world.Until([&] { return world.Ready(); }));
 	REQUIRE(world.Drawn().size() == SURFACES + 2);
 	CHECK(std::ranges::count(world.Drawn(), nullptr) == 0);
 	CHECK_FALSE(world.Prepare());
@@ -423,7 +433,7 @@ TEST_CASE(
 			CHECK(refusals.Lines[0].find("shader 'EditedWall': reads 'Far'") != std::string::npos);
 		}
 
-		// A new shader is waited for, also beside one that is made; a caller that waits gets both.
+		// A new shader comes later too, also beside one that is made; a caller that waits gets both.
 		wall(EditedWorld::Surface(from + 8));
 		CHECK(world.Until([&] { return world.Making(world.WallName); }));
 		const std::string fresh = "EditedFresh" + std::to_string(workers);
@@ -431,8 +441,9 @@ TEST_CASE(
 			fresh.c_str(),
 			"void Surface(SurfaceInput i, inout SurfaceOutput o) { o.Albedo = vec3(0.1 * i.UV.x); }\n"
 		);
-		CHECK(world.Prepare());
-		CHECK(world.Fixture.Render.HasShader(core::Name(fresh), OWNER));
+		(void)world.Prepare();
+		CHECK_FALSE(world.Fixture.Render.HasShader(core::Name(fresh), OWNER));
+		CHECK(world.Until([&] { return world.Fixture.Render.HasShader(core::Name(fresh), OWNER); }));
 		wall(EditedWorld::Surface(from + 12));
 		CHECK(world.Prepare(ShaderEdits::Finish));
 		CHECK(world.Newest(world.WallName));
@@ -454,20 +465,21 @@ TEST_CASE(
 		CHECK(world.Until([&] { return world.Making(world.WallName); }));
 		world.Fixture.Render.DropContentOwner(OWNER);
 		CHECK(world.State().ShaderVariants.empty());
-		CHECK(world.Prepare());
-		CHECK_FALSE(world.Making(world.WallName));
+		CHECK_FALSE(world.Prepare());
+		CHECK(world.Until([&] { return world.Ready(); }));
+		CHECK(world.Until([&] { return world.Newest(world.WallName); }));
 		parallel::Jobs::Stop();
 	}
 }
 
 TEST_CASE(
-	"a material nothing wears and a pass that is off have their pipelines made behind",
-	"[render][shader][gpu][reload][.]"
+	"no call that goes on drawing waits for a shader it never had", "[render][shader][gpu][reload][.]"
 ) {
 	EditedWorld world;
-	CHECK(world.Prepare());
+	CHECK(world.Prepare(ShaderEdits::Finish));
 	FixtureDevice waited;
 	waited.Initialise();
+	using Family = EditedWorld::Impl::ShaderFamily;
 	const auto has = [&](const std::string &name) {
 		return world.Fixture.Render.HasShader(core::Name(name), OWNER);
 	};
@@ -476,27 +488,23 @@ TEST_CASE(
 		INFO("workers " << workers);
 		if (workers) parallel::Jobs::Start(4);
 		const std::string tail = std::to_string(workers);
-		const int from = workers ? 40 : 20;
+		int from = workers ? 40 : 20;
 
-		// No call has it at once, and all of it comes in one.
-		const std::string early = "IdleEarly" + tail;
-		(void)world.Material(early.c_str(), EditedWorld::Surface(from), false);
-		CHECK_FALSE(world.Prepare());
-		CHECK_FALSE(has(early));
-		CHECK(world.Until([&] { return has(early); }));
-		CHECK_FALSE(world.Prepare());
-		CHECK(world.State().SurfaceEdits.empty());
+		// No call has it at once, whether something wears it or not, and all of it comes in one.
+		for (const bool worn : {false, true}) {
+			const std::string early = (worn ? "FirstWorn" : "FirstIdle") + tail;
+			(void)world.Material(early.c_str(), EditedWorld::Surface(from++), worn);
+			CHECK_FALSE(world.Prepare());
+			CHECK_FALSE(has(early));
+			CHECK(world.Until([&] { return has(early); }));
+			CHECK_FALSE(world.Prepare());
+			CHECK(world.Edits(Family::Surface) == 0);
+		}
 
-		// Worn while its words are made, and worn while its pipelines are: that call has it.
-		const std::string words = "IdleWords" + tail, pipelines = "IdlePipelines" + tail;
-		(void)world.Material(words.c_str(), EditedWorld::Surface(from + 1), false);
-		CHECK_FALSE(world.Prepare());
-		world.Wear(words.c_str());
-		CHECK(world.Prepare());
-		CHECK(has(words));
-		(void)world.Material(pipelines.c_str(), EditedWorld::Surface(from + 2), false);
-		CHECK(world.Until([&] { return !world.State().SurfaceEdits.empty() || has(pipelines); }));
-		// Other work behind the frame is not waited for.
+		// Whoever needs the exact picture has it at once, and not after other work behind the frame.
+		const std::string exact = "FirstExact" + tail;
+		(void)world.Material(exact.c_str(), EditedWorld::Surface(from++));
+		CHECK(world.Until([&] { return world.Edits(Family::Surface) != 0 || has(exact); }));
 		std::atomic<bool> enough = false;
 		std::atomic<int> busy = 0;
 		if (workers) {
@@ -509,52 +517,206 @@ TEST_CASE(
 				--busy;
 			});
 		}
-		world.Wear(pipelines.c_str());
-		(void)world.Prepare();
-		CHECK(has(pipelines));
+		(void)world.Prepare(ShaderEdits::Finish);
+		CHECK(has(exact));
+		CHECK(world.Edits(Family::Surface) == 0);
 		CHECK(busy == int(workers));
 		enough = true;
 		if (workers) world.State().ShaderTasks->Join();
 
+		// So with a pass, on or off.
+		for (const bool enabled : {false, true}) {
+			const std::string pass = (enabled ? "FirstOn" : "FirstOff") + tail;
+			const auto made = [&] { return world.Fixture.Render.HasPassShader(core::Name(pass), OWNER); };
+			const ecs::Entity used = world.Store.CreateInstance(scene::RenderPassClass(), "Pass");
+			*world.Store.GetMutable<scene::RenderPass>(used) = {
+				.Shader = core::Name(pass), .Enabled = enabled
+			};
+			(void)world.Author(pass.c_str(), EditedWorld::Pass(from++));
+			CHECK_FALSE(world.Prepare());
+			CHECK_FALSE(made());
+			CHECK(world.Until(made));
+			CHECK(world.Edits(Family::Pass) == 0);
+		}
 		// They are the ones that waiting for them leaves.
 		(void)PrepareWorldShaders(world.Store, OWNER, world.Library, waited.Render, nullptr, false);
 		CHECK(Tables(waited.Render) == Tables(world.Fixture.Render));
 
-		// So with a pass that is off: made behind, and there for the call that finds it on.
-		for (const bool sudden : {false, true}) {
-			const std::string pass = (sudden ? "IdleSudden" : "IdlePass") + tail;
-			const auto made = [&] { return world.Fixture.Render.HasPassShader(core::Name(pass), OWNER); };
-			const ecs::Entity off = world.Store.CreateInstance(scene::RenderPassClass(), "Pass");
-			*world.Store.GetMutable<scene::RenderPass>(off) = {.Shader = core::Name(pass), .Enabled = false};
-			(void)world.Author(pass.c_str(), EditedWorld::Pass(from + sudden));
-			CHECK_FALSE(world.Prepare());
-			CHECK_FALSE(made());
-			CHECK(world.Until([&] { return made() || (sudden && !world.State().PassEdits.empty()); }));
-			world.Store.GetMutable<scene::RenderPass>(off)->Enabled = true;
-			(void)world.Prepare();
-			CHECK(made());
-			CHECK(world.State().PassEdits.empty());
-		}
-
 		// Its material goes while its pipelines are made, and nothing is left of it.
-		const std::string gone = "IdleGone" + tail;
+		const std::string gone = "FirstGone" + tail;
 		const ecs::Entity chosen = world.Store.CreateInstance(scene::MaterialClass(), "Material");
 		world.Store.GetMutable<scene::MaterialRef>(chosen)->Shader = core::Name(gone);
-		(void)world.Author(gone.c_str(), EditedWorld::Surface(from + 3));
-		CHECK(world.Until([&] { return !world.State().SurfaceEdits.empty() || has(gone); }));
+		(void)world.Author(gone.c_str(), EditedWorld::Surface(from++));
+		CHECK(world.Until([&] { return world.Edits(Family::Surface) != 0 || has(gone); }));
 		world.Store.DestroyInstance(chosen);
 		(void)world.Prepare();
-		CHECK(world.State().SurfaceEdits.empty());
+		CHECK(world.Edits(Family::Surface) == 0);
 		CHECK_FALSE(has(gone));
 		if (workers) parallel::Jobs::Stop();
 	}
+}
+
+TEST_CASE(
+	"a lens, a grade, a content hook and a compute pass are made behind like a material",
+	"[render][shader][gpu][reload][.]"
+) {
+	const Pool pool;
+	EditedWorld world;
+	ecs::Store &store = world.Store;
+	const core::Name lens("BehindLens"), grade("BehindGrade"), hook("BehindHook"), scatter("BehindScatter");
+	const auto whole = [](const char *red) {
+		return "#version 450\nlayout(location = 0) out vec4 colour;\nvoid main() { colour = vec4(" +
+			   std::string(red) + ", 0.0, 0.0, 1.0); }\n";
+	};
+	const ecs::Entity lensScript = store.CreateInstance(scene::LensShaderClass(), lens.Text());
+	REQUIRE(scene::SetShaderSource(store, lensScript, whole("0.25")));
+	const ecs::Entity effect = store.CreateInstance(ecs::Classes::Find(core::Name("ShaderLens")), "Lens");
+	store.GetMutable<scene::ShaderLens>(effect)->Shader = lens;
+	const ecs::Entity gradeScript = world.Author("BehindGrade", whole("0.5"));
+	scene::SetPostProcessShader(store, grade);
+	(void)world.Material("BehindHook", "vec4 Content(ContentInput i) { return vec4(0.0, 0.0, 1.0, 1.0); }\n");
+	const ecs::Entity used = store.CreateInstance(scene::RenderPassClass(), "Pass");
+	store.GetMutable<scene::RenderPass>(used)->Shader = scatter;
+	(void)world.Author(
+		"BehindScatter", "void Compute(PassInput i, ivec2 pixel) { Store(pixel, vec4(i.UV, 0.0, 1.0)); }\n"
+	);
+	const auto prepare = [&](Renderer &renderer, ShaderEdits edits) {
+		return PrepareWorldShaders(store, OWNER, world.Library, renderer, nullptr, true, edits);
+	};
+	Renderer &renderer = world.Fixture.Render;
+	const uint64_t hookKey = EditedWorld::Impl::ShaderVariantKey(hook, OWNER);
+	const auto count = [&] {
+		return int(renderer.HasLensShader(lens, OWNER)) +
+			   int(renderer.PostProcessShaderName(OWNER) == grade) +
+			   int(renderer.HasPassShader(scatter, OWNER)) +
+			   int(world.State().ContentVariants.contains(hookKey));
+	};
+	const auto until = [&](const auto &done) {
+		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (!done() && std::chrono::steady_clock::now() < end) {
+			(void)prepare(renderer, ShaderEdits::Behind);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return done();
+	};
+	const Refusals refusals;
+	CHECK_FALSE(prepare(renderer, ShaderEdits::Behind));
+	CHECK(count() == 0);
+	CHECK(until([&] { return count() == 4 && world.Ready(); }));
+	CHECK_FALSE(prepare(renderer, ShaderEdits::Behind));
+
+	// They are what waiting for them leaves.
+	FixtureDevice waited;
+	waited.Initialise();
+	CHECK(prepare(waited.Render, ShaderEdits::Finish));
+	CHECK(waited.Render.LensShaderHash(lens, OWNER) == renderer.LensShaderHash(lens, OWNER));
+	auto &exact = *RendererAccess::State(waited.Render);
+	CHECK(
+		exact.PostProcessPipelines.at(OWNER.Id()).CodeHash ==
+		world.State().PostProcessPipelines.at(OWNER.Id()).CodeHash
+	);
+	const auto shape = [&](auto &state) {
+		const auto &content = state.ContentVariants.at(hookKey);
+		std::vector<bool> held{content.Clouds != nullptr, content.WeatherClouds != nullptr};
+		for (const auto &pipelines :
+			 {std::span<const TargetPipeline>(content.Particle),
+			  std::span<const TargetPipeline>(content.Field),
+			  std::span<const TargetPipeline>(&content.WeatherFallback, 1)})
+			for (const TargetPipeline &pipeline : pipelines)
+				held.push_back(pipeline != nullptr);
+		held.push_back(!content.LayerSpirV.empty());
+		return std::pair{content.CodeHash, held};
+	};
+	CHECK(shape(exact) == shape(world.State()));
+	CHECK(std::ranges::count(shape(world.State()).second, false) == 0);
+	CHECK(
+		world.State().PassPipelines.at(EditedWorld::Impl::ShaderVariantKey(scatter, OWNER)).Compute != nullptr
+	);
+
+	// An edit of a drawn one leaves it as it was until the new one is there.
+	const assets::ContentHash before = renderer.LensShaderHash(lens, OWNER);
+	const void *const graded = world.State().PostProcessPipelines.at(OWNER.Id()).Pipeline.Handle;
+	REQUIRE(scene::SetShaderSource(store, lensScript, whole("0.75")));
+	REQUIRE(scene::SetShaderSource(store, gradeScript, whole("0.125")));
+	CHECK_FALSE(prepare(renderer, ShaderEdits::Behind));
+	CHECK(renderer.LensShaderHash(lens, OWNER) == before);
+	CHECK(world.State().PostProcessPipelines.at(OWNER.Id()).Pipeline.Handle == graded);
+	CHECK(until([&] {
+		return renderer.LensShaderHash(lens, OWNER) != before &&
+			   world.State().PostProcessPipelines.at(OWNER.Id()).Pipeline.Handle != graded;
+	}));
+	CHECK(refusals.Lines.empty());
+}
+
+TEST_CASE("owners that draw the same words share one set of pipelines", "[render][shader][gpu][reload][.]") {
+	const Pool pool;
+	EditedWorld world;
+	using Impl = EditedWorld::Impl;
+	const core::Name replica("shader-build-replica");
+	const auto prepare = [&](core::Name owner) {
+		(void)PrepareWorldShaders(
+			world.Store, owner, world.Library, world.Fixture.Render, nullptr, false, ShaderEdits::Behind
+		);
+	};
+	const auto until = [&](const auto &done) {
+		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (!done() && std::chrono::steady_clock::now() < end)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		return done();
+	};
+	const auto wall = [&](core::Name owner) -> const void * {
+		const auto found = world.State().ShaderVariants.find(Impl::ShaderVariantKey(world.WallName, owner));
+		return found == world.State().ShaderVariants.end() ? nullptr : found->second.HdrOpaque.Handle;
+	};
+	const auto tint = [&](core::Name owner) -> const void * {
+		const auto found = world.State().PassPipelines.find(Impl::ShaderVariantKey(world.TintName, owner));
+		return found == world.State().PassPipelines.end() ? nullptr : found->second.Scratch.Handle;
+	};
+	const auto same = [&] {
+		return wall(OWNER) != nullptr && tint(OWNER) != nullptr && wall(OWNER) == wall(replica) &&
+			   tint(OWNER) == tint(replica);
+	};
+
+	// Both ask at once, and one of them makes.
+	CHECK(until([&] {
+		prepare(OWNER);
+		prepare(replica);
+		return same();
+	}));
+	const void *const first = wall(OWNER);
+
+	// The one that began is not drawn any more: the other goes on without it.
+	REQUIRE(scene::SetShaderSource(world.Store, world.Wall, EditedWorld::Surface(2)));
+	CHECK(until([&] {
+		prepare(OWNER);
+		return world.Edits(Impl::ShaderFamily::Surface) != 0;
+	}));
+	CHECK(until([&] {
+		prepare(replica);
+		return wall(replica) != first;
+	}));
+	prepare(OWNER);
+	CHECK(same());
+
+	// One owner goes, and the other keeps drawing with what they shared.
+	const void *const shared = wall(replica);
+	world.Fixture.Render.DropContentOwner(OWNER);
+	CHECK(wall(OWNER) == nullptr);
+	CHECK(wall(replica) == shared);
+	CHECK(
+		world.State().ShaderVariants.at(Impl::ShaderVariantKey(world.WallName, replica)).Users.use_count() ==
+		1
+	);
+	// And who comes back takes it, in the first call.
+	prepare(OWNER);
+	CHECK(same());
 }
 
 // Frames go on while pipelines are made and replaced, two of them on the device at a time.
 TEST_CASE("a part is drawn with one text of its shader or the next", "[render][shader][gpu][reload][.]") {
 	const Pool pool;
 	EditedWorld world;
-	REQUIRE(world.Prepare());
+	REQUIRE(world.Prepare(ShaderEdits::Finish));
 	scene::DrawInstance row;
 	row.Mesh = core::Name(assets::BuiltinName(assets::BuiltinMesh::Cube));
 	row.Shader = world.WallName;
@@ -643,7 +805,7 @@ TEST_CASE(
 		const int64_t before = SdlMemory::Held;
 		{
 			EditedWorld world;
-			REQUIRE(world.Prepare());
+			REQUIRE(world.Prepare(ShaderEdits::Finish));
 			if (edited) {
 				REQUIRE(scene::SetShaderSource(world.Store, world.Wall, EditedWorld::Surface(2)));
 				CHECK(world.Until([&] { return world.Making(world.WallName); }));

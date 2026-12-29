@@ -2361,7 +2361,8 @@ namespace engine::render {
 		const auto source = GraphTexture(context.Reads[0], context, false);
 		const auto target = GraphTexture(context.Writes[0], context, true);
 		if (!source.IsValid() || !target.IsValid() || source.Texture == target.Texture ||
-			Prepared.Pbr == nullptr || !UploadCloudDensity())
+			Prepared.Pbr == nullptr || !UploadCloudDensity() ||
+			!State->Glow.Upload(State->Device, Live.Command, Input.Source->Glow, Result.UploadedBytes))
 			return false;
 		// The march covers the scene's pixels, which the uniforms' `Target`
 		// names, not the possibly larger target.
@@ -2385,8 +2386,12 @@ namespace engine::render {
 		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &half, 1, nullptr);
 		if (pass == nullptr) return false;
 		State->Graphics.Bind(pass, State->VolumePipeline, State->VolumePipeline.Formats);
-		SDL_GPUBuffer *cloud = State->CloudDensityBuffer;
-		SDL_BindGPUFragmentStorageBuffers(pass, 0, &cloud, 1);
+		// The march does not read a grid of lamps it has no cells of, but the slot must hold something.
+		const std::array<SDL_GPUBuffer *, 2> fields{
+			State->CloudDensityBuffer,
+			State->Glow.Buffer != nullptr ? State->Glow.Buffer : State->CloudDensityBuffer,
+		};
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, fields.data(), static_cast<uint32_t>(fields.size()));
 		SDL_BindGPUFragmentSamplers(
 			pass, 0, marchBindings.data(), static_cast<uint32_t>(marchBindings.size())
 		);
@@ -2852,7 +2857,7 @@ namespace engine::render {
 			info.layer_count_or_depth = 1;
 			info.num_levels = 1;
 			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			texture = gpu::CreateTexture(State->Device, &info);
+			texture = gpu::TakeTarget(State->Device, &info);
 			return texture != nullptr;
 		};
 		for (SDL_GPUTexture **texture : {&pbr.PassColour, &pbr.PassScratch[0], &pbr.PassScratch[1]})

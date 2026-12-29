@@ -1,4 +1,5 @@
 #include <engine/core/DriverShaders.hpp>
+#include <engine/core/UserCache.hpp>
 
 #include <cstdlib>
 #include <string>
@@ -13,16 +14,8 @@ namespace engine::core {
 		// arch-waiver environment-read: a setting of the driver, not of the engine
 		if (const char *chosen = std::getenv(FOLDER); chosen != nullptr && *chosen != '\0') return {};
 
-		std::filesystem::path folder;
-		// arch-waiver environment-read: the user's cache folder
-		if (const char *cache = std::getenv("XDG_CACHE_HOME"); cache != nullptr && *cache != '\0')
-			folder = cache;
-		// arch-waiver environment-read: the user's home folder
-		else if (const char *home = std::getenv("HOME"); home != nullptr && *home != '\0')
-			folder = std::filesystem::path(home) / ".cache";
-		else
-			return {};
-		folder = folder / "atomic-game-engine" / "driver-shaders";
+		const std::filesystem::path folder = UserCacheFolder("driver-shaders");
+		if (folder.empty()) return {};
 		// The driver makes its own folders in this one, and not this one.
 		std::error_code failure;
 		std::filesystem::create_directories(folder, failure);

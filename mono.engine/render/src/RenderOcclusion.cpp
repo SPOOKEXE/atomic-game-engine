@@ -180,7 +180,7 @@ namespace engine::render {
 		}
 		for (SDL_GPUTexture *&level : Occlusion.Levels) {
 			if (level != nullptr) {
-				gpu::ReleaseTexture(Device, level);
+				gpu::ParkTarget(Device, level);
 				level = nullptr;
 			}
 		}
@@ -201,7 +201,7 @@ namespace engine::render {
 			info.layer_count_or_depth = 1;
 			info.num_levels = 1;
 			info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-			Occlusion.Levels[count] = gpu::CreateTexture(Device, &info);
+			Occlusion.Levels[count] = gpu::TakeTarget(Device, &info);
 			if (Occlusion.Levels[count] == nullptr) {
 				ENGINE_ERROR("depth pyramid level {}: {}", count, SDL_GetError());
 				return false;
@@ -345,7 +345,7 @@ namespace engine::render {
 	void Renderer::Impl::ReleaseOcclusion() {
 		for (SDL_GPUTexture *&level : Occlusion.Levels) {
 			if (level != nullptr) {
-				gpu::ReleaseTexture(Device, level);
+				gpu::ParkTarget(Device, level);
 				level = nullptr;
 			}
 		}

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <numeric>
 #include <tuple>
 #include <utility>
 
@@ -20,6 +21,10 @@ namespace engine::render {
 
 		// Nanoseconds a frame gives to letting old meshes go.
 		constexpr uint64_t LETTING_GO = 300'000;
+		// Old meshes that may wait for that. With more, a frame lets go of all above: a fast eye
+		// leaves them behind quicker than a slow machine gets to them, and each has room on the
+		// device.
+		constexpr size_t MOST_LEAVING = 1024;
 		// Columns whose heights are kept: under 2 MiB.
 		constexpr size_t KEPT_HEIGHTS = 256;
 
@@ -119,15 +124,24 @@ namespace engine::render {
 		return anchor;
 	}
 
+	std::array<double, 3> TerrainBaseOf(const std::array<double, 3> &anchor) {
+		return {std::floor(anchor[0]), std::floor(anchor[1]), std::floor(anchor[2])};
+	}
+
 	std::array<float, 4>
-	TerrainChunkRow(const scene::TerrainChunkKey &key, const std::array<double, 3> &anchor) {
+	TerrainChunkRow(const scene::TerrainChunkKey &key, const std::array<double, 3> &base) {
 		const double cell = double(1u << key.Level), side = scene::TERRAIN_CHUNK_CELLS * cell;
 		return {
-			float(key.X * side - anchor[0]),
-			float(key.Y * side - anchor[1]),
-			float(key.Z * side - anchor[2]),
+			float(key.X * side - base[0]),
+			float(key.Y * side - base[1]),
+			float(key.Z * side - base[2]),
 			float(cell)
 		};
+	}
+
+	std::array<float, 3>
+	TerrainShiftOf(const std::array<double, 3> &base, const std::array<double, 3> &anchor) {
+		return {float(base[0] - anchor[0]), float(base[1] - anchor[1]), float(base[2] - anchor[2])};
 	}
 
 	TerrainChunkPool::TerrainChunkPool()
@@ -191,20 +205,65 @@ namespace engine::render {
 		heights[0] = std::max(heights[0], std::min(-extent, set.Eye[1] - set.Horizon));
 		heights[1] = std::min(heights[1], std::max(extent, set.Eye[1] + set.Horizon));
 		const Layout *const last = set.Places.get();
-		if (last == nullptr || last->Recipe != set.Ground->Recipe || last->Eye != set.Eye ||
-			last->Horizon != set.Horizon || last->Detail != set.Detail || last->Heights != heights)
-			set.Places = LayOut(set, heights);
-		set.Wishes = set.Places->Wishes;
-		set.Drawn.reserve(set.Wishes.size());
-		std::lock_guard lock(edits.Guard);
-		edits.Follow(set.Ground->Volume);
-		if (edits.Sums.empty()) return;
-		for (Wish &wish : set.Wishes) {
-			const auto edited = edits.Sums.find(wish.Key);
-			if (edited == edits.Sums.end()) continue;
-			wish.Edited = true;
-			wish.Signature = scene::TerrainMix(wish.Signature, edited->second);
+		const bool samePlaces = last != nullptr && last->Recipe == set.Ground->Recipe &&
+								last->Eye == set.Eye && last->Horizon == set.Horizon &&
+								last->Detail == set.Detail && last->Heights == heights;
+		if (!samePlaces) set.Places = LayOut(set, heights);
+		set.Wishes = std::make_shared<std::vector<Wish>>(set.Places->Wishes);
+		{
+			std::lock_guard lock(edits.Guard);
+			edits.Follow(set.Ground->Volume);
+			if (!edits.Sums.empty())
+				for (Wish &wish : *set.Wishes) {
+					const auto edited = edits.Sums.find(wish.Key);
+					if (edited == edits.Sums.end()) continue;
+					wish.Edited = true;
+					wish.Signature = scene::TerrainMix(wish.Signature, edited->second);
+				}
 		}
+		Compare(set, samePlaces);
+	}
+
+	void TerrainChunks::Compare(Set &set, bool samePlaces) {
+		std::vector<Wish> &wishes = *set.Wishes;
+		const auto keep = [](Wish &wish, const Wish &held) {
+			wish.Held = held.Held;
+			wish.Empty = held.Empty;
+		};
+		if (set.Before == nullptr) {
+			set.Fresh.resize(wishes.size());
+			std::iota(set.Fresh.begin(), set.Fresh.end(), 0u);
+			return;
+		}
+		const std::vector<Wish> &before = *set.Before;
+		if (samePlaces && before.size() == wishes.size()) {
+			for (uint32_t index = 0; index < wishes.size(); ++index) {
+				if (wishes[index].Signature == before[index].Signature) {
+					keep(wishes[index], before[index]);
+					continue;
+				}
+				set.Fresh.push_back(index);
+				set.Gone.push_back(index);
+			}
+			return;
+		}
+		std::unordered_map<uint64_t, uint32_t> held;
+		held.reserve(before.size());
+		for (uint32_t index = 0; index < before.size(); ++index)
+			held.emplace(before[index].Signature, index);
+		std::vector<uint8_t> kept(before.size());
+		for (uint32_t index = 0; index < wishes.size(); ++index) {
+			const auto found = held.find(wishes[index].Signature);
+			// One hold goes to one wish.
+			if (found == held.end() || kept[found->second] != 0) {
+				set.Fresh.push_back(index);
+				continue;
+			}
+			kept[found->second] = 1;
+			keep(wishes[index], before[found->second]);
+		}
+		for (uint32_t index = 0; index < before.size(); ++index)
+			if (kept[index] == 0) set.Gone.push_back(index);
 	}
 
 	bool TerrainChunks::SameGround(const Set &set, const Request &request) {
@@ -232,7 +291,10 @@ namespace engine::render {
 		set.Eye = eye;
 		set.Horizon = request.Horizon;
 		set.Detail = Front ? request.Detail : std::min(FIRST_DETAIL, request.Detail);
-		if (Front) set.Places = Front->Places;
+		if (Front) {
+			set.Places = Front->Places;
+			set.Before = Front->Wishes;
+		}
 		Asked = set;
 		Picking = Scope.Start("terrain.pick", [set = std::move(set), edits = Edits]() mutable {
 			PickChunks(set, *edits);
@@ -241,26 +303,20 @@ namespace engine::render {
 	}
 
 	void TerrainChunks::MeshMissing(Set &set, uint64_t starting) {
-		if (set.Started == set.Wishes.size()) return;
+		if (set.Started == set.Fresh.size()) return;
 		ENGINE_PROFILE_CAT("start terrain meshes", core::ProfileCategory::Terrain);
-		// With the same places as the set that is shown, most chunks are the same too.
-		const Set *const same = Front && Front->Places == set.Places ? &*Front : nullptr;
 		const uint64_t until = core::Clock::Nanoseconds() + starting;
+		std::vector<Wish> &all = *set.Wishes;
 		// A task a column, so the height function is read once for the chunks that
 		// lie above each other.
-		for (size_t columns = 1; set.Started < set.Wishes.size(); ++columns) {
+		for (size_t columns = 1; set.Started < set.Fresh.size(); ++columns) {
 			if (columns % 4 == 0 && core::Clock::Nanoseconds() > until) break;
 			std::vector<Wish> wishes;
-			const TerrainChunkPool::Column column = TerrainChunkPool::ColumnOf(set.Wishes[set.Started].Key);
-			for (; set.Started < set.Wishes.size() &&
-				   TerrainChunkPool::ColumnOf(set.Wishes[set.Started].Key) == column;
-				 ++set.Started) {
-				Wish &wish = set.Wishes[set.Started];
-				if (same != nullptr && same->Wishes[set.Started].Signature == wish.Signature) {
-					wish.Held = same->Wishes[set.Started].Held;
-					++wish.Held->Sets;
-					continue;
-				}
+			const TerrainChunkPool::Column column =
+				TerrainChunkPool::ColumnOf(all[set.Fresh[set.Started]].Key);
+			for (; set.Started < set.Fresh.size(); ++set.Started) {
+				Wish &wish = all[set.Fresh[set.Started]];
+				if (TerrainChunkPool::ColumnOf(wish.Key) != column) break;
 				if (Pool->Hold(wish)) wishes.push_back(wish);
 			}
 			if (!wishes.empty()) Pool->Mesh(set.Ground, std::move(wishes));
@@ -387,52 +443,66 @@ namespace engine::render {
 		Held.erase(wish.Signature);
 	}
 
+	void TerrainChunkPool::DropSome(std::vector<Wish> &wishes) {
+		if (wishes.empty()) return;
+		ENGINE_PROFILE_CAT("let terrain chunks go", core::ProfileCategory::Terrain);
+		const uint64_t until = core::Clock::Nanoseconds() + LETTING_GO;
+		for (size_t index = 1; !wishes.empty(); ++index) {
+			if (index % 64 == 0 && wishes.size() < MOST_LEAVING && core::Clock::Nanoseconds() > until) return;
+			Drop(wishes.back());
+			wishes.pop_back();
+		}
+	}
+
 	void TerrainChunkPool::Tend() {
 		Scope.Poll();
 		Collect();
-		if (Orphans.empty()) return;
-		ENGINE_PROFILE_CAT("let terrain chunks go", core::ProfileCategory::Terrain);
-		const uint64_t until = core::Clock::Nanoseconds() + LETTING_GO;
-		for (size_t index = 1; !Orphans.empty(); ++index) {
-			if (index % 64 == 0 && core::Clock::Nanoseconds() > until) return;
-			Drop(Orphans.back());
-			Orphans.pop_back();
-		}
+		DropSome(Orphans);
 	}
 
 	void TerrainChunks::ShowIfWhole() {
 		if (!Back) return;
+		std::vector<Wish> &wishes = *Back->Wishes;
 		for (; Back->Checked < Back->Started; ++Back->Checked) {
-			const Chunk &chunk = *Back->Wishes[Back->Checked].Held;
-			if (!chunk.Placed) return;
-			if (chunk.Indices != 0) Back->Drawn.push_back(&chunk);
+			Wish &wish = wishes[Back->Fresh[Back->Checked]];
+			if (!wish.Held->Placed) return;
+			wish.Empty = wish.Held->Indices == 0;
 		}
-		if (Back->Checked < Back->Wishes.size()) return;
-		std::swap(Front, Back);
+		if (Back->Checked < Back->Fresh.size()) return;
+		ENGINE_PROFILE_CAT("show terrain chunks", core::ProfileCategory::Terrain);
+		for (const Wish &wish : wishes)
+			if (!wish.Empty) Back->Drawn.push_back(wish.Held);
+		// Whatever both want changes hands, and only the rest is given up.
+		if (Front)
+			for (const uint32_t index : Back->Gone)
+				Leaving.push_back((*Front->Wishes)[index]);
+		Front = std::move(Back);
+		Back.reset();
+		Front->Before.reset();
+		Front->Fresh = {};
+		Front->Gone = {};
 		static std::atomic<uint64_t> sets = 0;
 		FrontSerial = ++sets;
-		Leave(Back);
 	}
 
-	// Ends a set. Its chunks go over the next frames, but for those a later set wants.
+	// Gives up a set that is not to be shown any more. Its chunks go over the next frames, but
+	// for those a later set wants.
 	void TerrainChunks::Leave(std::optional<Set> &set) {
 		if (!set) return;
-		Leaving.insert(
-			Leaving.end(), set->Wishes.begin(), set->Wishes.begin() + std::ptrdiff_t(set->Started)
-		);
+		// One that never was shown holds only what it asked for itself.
+		if (&set == &Front)
+			Leaving.insert(Leaving.end(), set->Wishes->begin(), set->Wishes->end());
+		else
+			for (size_t index = 0; index < set->Started; ++index)
+				Leaving.push_back((*set->Wishes)[set->Fresh[index]]);
 		set.reset();
 	}
 
 	void TerrainChunks::LetGo() {
 		// A set that has not said yet what it wants may want one of these.
-		if (Leaving.empty() || Picking || (Back && Back->Started < Back->Wishes.size())) return;
-		ENGINE_PROFILE_CAT("let terrain chunks go", core::ProfileCategory::Terrain);
-		const uint64_t until = core::Clock::Nanoseconds() + LETTING_GO;
-		for (size_t index = 1; !Leaving.empty(); ++index) {
-			if (index % 64 == 0 && core::Clock::Nanoseconds() > until) return;
-			Pool->Drop(Leaving.back());
-			Leaving.pop_back();
-		}
+		const bool asking = Picking || (Back && Back->Started < Back->Fresh.size());
+		if (asking && Leaving.size() < MOST_LEAVING) return;
+		Pool->DropSome(Leaving);
 	}
 
 	void TerrainChunks::Retire() {

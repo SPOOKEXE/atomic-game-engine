@@ -83,6 +83,21 @@ void main() {
 	// A smooth mirror's picture is close to clean, so little of a difference in it is noise.
 	float trust = mirrored ? mix(first ? 0.3 : 0.3 + 0.7 * known, 1.0, smoothstep(0.05, 0.4, shown)) : 1.0;
 	float slack = trust * values.Values.x * sqrt(noise / max(noiseWeight, 1e-4)) + 1e-4;
+	// The guide knows nothing of the edges in a mirror's picture. How far off the things in it are
+	// does: a tap counts for less the more that differs than it does from a pixel to the next.
+	bool exact = mirrored && SeenByReach(guide.z);
+	float reach = 0.0;
+	vec2 rises = vec2(0.0);
+	if (exact) {
+		reach = UnpackMoments(texelFetch(momentsImage, pixel, 0)).w;
+		for (int axis = 0; axis < 2; ++axis) {
+			ivec2 next = ivec2(1 - axis, axis);
+			float low = abs(UnpackMoments(texelFetch(momentsImage, max(pixel - next, ivec2(0)), 0)).w - reach);
+			float high = abs(UnpackMoments(texelFetch(momentsImage, min(pixel + next, values.Size.xy - 1), 0)).w - reach);
+			// On an edge the side that is still the same thing tells.
+			rises[axis] = min(low, high);
+		}
+	}
 
 	// What each part of a tap's weight is an exponential of, so that one does for all.
 	const float DOUBLING = 1.44269504;
@@ -104,6 +119,10 @@ void main() {
 			less += abs(dot(Place(at, other.w) - place, normal)) * offs;
 			less += abs(Luminance(tap.rgb) - bright) * slacks;
 			if (mirrored) less += abs(other.z - guide.z) * (16.0 * DOUBLING);
+			if (exact) {
+				float apart = abs(UnpackMoments(texelFetch(momentsImage, at, 0)).w - reach);
+				less += apart * DOUBLING / (dot(rises, abs(vec2(x, y))) * float(spacing) + 0.02 * reach + 1e-4);
+			}
 			less += float(x * x + y * y) * wides;
 			float weight = kernel[abs(x)] * kernel[abs(y)] * exp2(-less);
 			sum += tap.rgb * weight;

@@ -143,7 +143,7 @@ namespace engine::render {
 				slot.Rows.Release(Device);
 			CaptureRows.Release(Device);
 			Staging.Release(Device);
-			if (Normals != nullptr) gpu::ReleaseTexture(Device, Normals);
+			if (Normals != nullptr) gpu::ParkTarget(Device, Normals);
 			if (Sampler != nullptr) SDL_ReleaseGPUSampler(Device, Sampler);
 		}
 
@@ -244,7 +244,7 @@ namespace engine::render {
 		bool EnsureNormals(SDL_GPUTextureFormat format, uint32_t width, uint32_t height) {
 			if (Normals != nullptr && NormalsFormat == format && Width == width && Height == height)
 				return true;
-			if (Normals != nullptr) gpu::ReleaseTexture(Device, Normals);
+			if (Normals != nullptr) gpu::ParkTarget(Device, Normals);
 			SDL_GPUTextureCreateInfo info{};
 			info.type = SDL_GPU_TEXTURETYPE_2D;
 			info.format = format;
@@ -253,7 +253,7 @@ namespace engine::render {
 			info.height = height;
 			info.layer_count_or_depth = 1;
 			info.num_levels = 1;
-			Normals = gpu::CreateTexture(Device, &info);
+			Normals = gpu::TakeTarget(Device, &info);
 			if (Normals == nullptr) {
 				ENGINE_ERROR("decals: could not allocate {}x{} normals: {}", width, height, SDL_GetError());
 				return false;

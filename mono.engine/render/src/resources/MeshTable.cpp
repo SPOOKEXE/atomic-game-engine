@@ -2,6 +2,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/GpuHeap.hpp"
+#include "resources/MeshDerived.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/core/Log.hpp>
@@ -96,7 +97,7 @@ namespace engine::render {
 		// Cuts a mesh into pieces a view can leave out one by one. A mesh that bones or
 		// morphs move has none: its pieces would keep the boxes they have at rest, and every
 		// piece is a draw call of its own in every level and pass.
-		void AddClusters(MeshEntry &entry, const assets::MeshData &mesh) {
+		void AddClusters(std::vector<MeshCluster> &clusters, const assets::MeshData &mesh) {
 			if (mesh.JointCount != 0 || !mesh.Morphs.empty()) return;
 			const auto addRange = [&](uint32_t first, uint32_t count, uint32_t material) {
 				for (uint32_t offset = 0; offset < count; offset += CLUSTER_TRIANGLES * 3u) {
@@ -118,8 +119,8 @@ namespace engine::render {
 					for (uint32_t index = first + offset; index < first + offset + indices; index += 3) {
 						area += TriangleArea(mesh, index);
 					}
-					entry.Clusters.push_back({
-						{entry.Whole.FirstIndex + first + offset, indices, entry.Whole.VertexOffset},
+					clusters.push_back({
+						{first + offset, indices, 0},
 						(minimum + maximum) * 0.5f,
 						(maximum - minimum) * 0.5f,
 						area,
@@ -245,6 +246,7 @@ namespace engine::render {
 		HostPackedVertices.clear();
 		HostAttributeValues.clear();
 		Entries.clear();
+		++ContentRevision;
 		Shared.clear();
 		Fallback = MeshEntry{};
 		Device = nullptr;
@@ -393,18 +395,17 @@ namespace engine::render {
 		return total;
 	}
 
-	bool MeshTable::Add(const core::Name &name, const assets::MeshData &mesh, core::Name owner) {
-		if (!name.IsValid() || !mesh.IsValid()) {
-			return false;
-		}
+	MeshDerived DeriveMesh(const assets::MeshData &mesh) {
+		MeshDerived derived;
+		derived.Valid = mesh.IsValid();
+		if (!derived.Valid) return derived;
 
-		uint8_t mask = 0;
 		for (size_t channel = 0; channel < mesh.Attributes.size(); channel++)
-			if (!mesh.Attributes[channel].empty()) mask |= static_cast<uint8_t>(1u << channel);
-		const bool carrying = mask != 0;
+			if (!mesh.Attributes[channel].empty())
+				derived.AttributeMask |= static_cast<uint8_t>(1u << channel);
 		// The records an entry holds: a channel it does not carry takes no room.
-		const size_t each = static_cast<size_t>(std::popcount(mask)), records = mesh.Vertices.size() * each;
-		std::vector<float> values(records * 4);
+		const size_t each = static_cast<size_t>(std::popcount(derived.AttributeMask));
+		derived.Attributes.resize(mesh.Vertices.size() * each * 4);
 		size_t place = 0;
 		for (const auto &channel : mesh.Attributes) {
 			if (channel.empty()) continue;
@@ -412,14 +413,39 @@ namespace engine::render {
 				std::copy(
 					channel[vertex].begin(),
 					channel[vertex].end(),
-					values.begin() + static_cast<ptrdiff_t>((vertex * each + place) * 4)
+					derived.Attributes.begin() + static_cast<ptrdiff_t>((vertex * each + place) * 4)
 				);
 			place++;
 		}
 
+		derived.Content = ContentKey(mesh, derived.AttributeMask);
+		derived.RunUvDensity.reserve(mesh.Submeshes.size());
+		for (const assets::Submesh &submesh : mesh.Submeshes)
+			derived.RunUvDensity.push_back(UvDensityOf(mesh, submesh.FirstIndex, submesh.IndexCount));
+		derived.UvDensity = UvDensityOf(mesh, 0, static_cast<uint32_t>(mesh.Indices.size()));
+		AddClusters(derived.Clusters, mesh);
+		return derived;
+	}
+
+	bool MeshTable::Add(const core::Name &name, const assets::MeshData &mesh, core::Name owner) {
+		return name.IsValid() && Add(name, mesh, DeriveMesh(mesh), owner);
+	}
+
+	bool MeshTable::Add(
+		const core::Name &name, const assets::MeshData &mesh, const MeshDerived &derived, core::Name owner
+	) {
+		if (!name.IsValid() || !derived.Valid) {
+			return false;
+		}
+
+		const uint8_t mask = derived.AttributeMask;
+		const bool carrying = mask != 0;
+		const std::vector<float> &values = derived.Attributes;
+		const size_t records = values.size() / 4;
+
 		// **Two worlds that hold the same mesh hold it once.** A server and a client played
 		// in one process grow the same forest, and each names its meshes for itself.
-		const uint64_t content = ContentKey(mesh, mask);
+		const uint64_t content = derived.Content;
 		const auto held = Shared.find(content);
 		const bool unheld = held == Shared.end();
 		const bool sharing = !unheld && held->second.Mask == mask &&
@@ -510,7 +536,6 @@ namespace engine::render {
 			run.IndexCount = submesh.IndexCount;
 			run.VertexOffset = entry.Whole.VertexOffset;
 			entry.Runs.push_back(run);
-			entry.RunUvDensity.push_back(UvDensityOf(mesh, submesh.FirstIndex, submesh.IndexCount));
 
 			// Intern asset names at the renderer boundary.
 			entry.Textures.push_back(submesh.Texture.empty() ? core::Name() : core::Name(submesh.Texture));
@@ -521,8 +546,13 @@ namespace engine::render {
 				submesh.BaseColour[3],
 			});
 		}
-		entry.UvDensity = UvDensityOf(mesh, 0, static_cast<uint32_t>(mesh.Indices.size()));
-		AddClusters(entry, mesh);
+		entry.RunUvDensity = derived.RunUvDensity;
+		entry.UvDensity = derived.UvDensity;
+		entry.Clusters = derived.Clusters;
+		for (MeshCluster &cluster : entry.Clusters) {
+			cluster.Range.FirstIndex += entry.Whole.FirstIndex;
+			cluster.Range.VertexOffset = entry.Whole.VertexOffset;
+		}
 
 		Install(name, owner, std::move(entry));
 		return true;
@@ -1172,6 +1202,16 @@ namespace engine::render {
 		return true;
 	}
 
+	uint64_t MeshTable::ResidentBytes(const MeshEntry &entry) const {
+		const uint64_t indices = uint64_t(entry.Whole.IndexCount) * sizeof(uint32_t);
+		if (entry.Packed) return entry.PackedByteCount + indices;
+		const uint64_t channels = uint64_t(std::popcount(entry.AttributeMask)) * 4 * sizeof(float);
+		const uint64_t bytes = entry.VertexCount * (sizeof(assets::MeshVertex) + channels) + indices;
+		if (entry.Content == 0) return bytes;
+		const auto held = Shared.find(entry.Content);
+		return held == Shared.end() || held->second.Holders == 0 ? bytes : bytes / held->second.Holders;
+	}
+
 	bool MeshTable::TakeOwnRun(MeshEntry &entry) {
 		if (entry.Content == 0) return true;
 		const auto held = Shared.find(entry.Content);
@@ -1254,6 +1294,7 @@ namespace engine::render {
 
 	size_t MeshTable::DropOwner(core::Name owner) {
 		if (!owner.IsValid()) return 0;
+		++ContentRevision;
 		return std::erase_if(Entries, [&](const auto &pair) {
 			if (uint32_t(pair.first >> 32) != owner.Id()) return false;
 			ReleaseRun(pair.second);
@@ -1267,6 +1308,7 @@ namespace engine::render {
 		if (found == Entries.end()) return false;
 		ReleaseRun(found->second);
 		Entries.erase(found);
+		++ContentRevision;
 		return true;
 	}
 

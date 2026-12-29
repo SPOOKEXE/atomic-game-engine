@@ -7,7 +7,6 @@
 #include "resources/GpuHeap.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -26,23 +25,10 @@ namespace engine::render {
 		};
 		// A frame longer than this is a pause, not rain falling.
 		constexpr double LONGEST_STEP_SECONDS = 0.25;
-
-		// `core::DecodeFloat16` with the same result for every bit pattern,
-		// built from bits instead of `std::ldexp`: `ReduceWetness` decodes
-		// four halves per texel of every wet part twice a second.
-		inline float DecodeHalf(uint16_t bits) noexcept {
-			const uint32_t sign = uint32_t(bits & 0x8000) << 16;
-			const uint32_t exponent = (bits >> 10) & 31, fraction = bits & 1023;
-			if (exponent == 0) {
-				const float tiny = float(fraction) * 0x1p-24f;
-				return sign != 0 ? -tiny : tiny;
-			}
-			if (exponent == 31) return std::bit_cast<float>(sign | (fraction ? 0x7fc00000u : 0x7f800000u));
-			return std::bit_cast<float>(sign | ((exponent + 112) << 23) | (fraction << 13));
-		}
 	}
 
 	RainResources::~RainResources() {
+		Making.reset();
 		if (Device == nullptr) return;
 		for (auto &[key, world] : Worlds)
 			if (world.Depth != nullptr) gpu::ReleaseTexture(Device, world.Depth);
@@ -52,8 +38,10 @@ namespace engine::render {
 			if (texture != nullptr) gpu::ReleaseTexture(Device, texture);
 		if (Unwrap != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, Unwrap);
 		if (Splashes != nullptr) gpu::ReleaseBuffer(Device, Splashes);
+		if (Cells != nullptr) gpu::ReleaseBuffer(Device, Cells);
 		if (Update != nullptr) SDL_ReleaseGPUComputePipeline(Device, Update);
 		if (Resolve != nullptr) SDL_ReleaseGPUComputePipeline(Device, Resolve);
+		if (Reduce != nullptr) SDL_ReleaseGPUComputePipeline(Device, Reduce);
 	}
 
 	const WetnessEntry *RainResources::Find(core::Name owner, uint64_t part) const {
@@ -132,12 +120,14 @@ namespace engine::render {
 		entry.State = nullptr;
 		entry.DropRows = entry.DropBins = nullptr;
 		entry.Download = nullptr;
+		entry.DownloadBytes = 0;
 		entry.Fence = nullptr;
 		entry.Bytes = 0;
 		entry.Layers = 0;
 		entry.DropRowBytes = entry.DropBinBytes = 0;
 		entry.Uploaded = UINT64_MAX;
 		entry.Reset = true;
+		entry.Dry = false;
 	}
 
 	RainMapPlacement
@@ -223,45 +213,35 @@ namespace engine::render {
 	}
 
 	scene::SurfaceWetnessReading
-	ReduceWetness(std::span<const uint16_t> halves, uint32_t width, uint32_t height, uint32_t tiles) {
+	WetnessReadingOf(std::span<const WetnessCell> cells, uint32_t width, uint32_t height, uint32_t tiles) {
 		scene::SurfaceWetnessReading reading;
-		tiles = std::max(tiles, 1u);
-		if (width == 0 || height == 0 || halves.size() < size_t(width) * height * 4) return reading;
-		const uint32_t columns = scene::WETNESS_READING_SIDE * tiles;
+		const uint32_t columns = scene::WETNESS_READING_SIDE * std::max(tiles, 1u);
 		const uint32_t rows = scene::WETNESS_READING_SIDE;
+		if (width == 0 || height == 0 || cells.size() < size_t(columns) * rows) return reading;
 		reading.Columns = columns;
-		std::vector<std::array<double, 4>> sums(size_t(columns) * rows, {0.0, 0.0, 0.0, 0.0});
-		std::vector<uint32_t> texels(size_t(columns) * rows, 0);
+		reading.Cells.resize(size_t(columns) * rows);
 		std::array<double, 3> total{};
 		double covered = 0.0;
-		std::vector<uint32_t> columnOf(width);
-		for (uint32_t x = 0; x < width; ++x)
-			columnOf[x] = std::min(x * columns / width, columns - 1);
-		for (uint32_t y = 0; y < height; ++y) {
-			const uint32_t row = std::min(y * rows / height, rows - 1);
-			const size_t rowCells = size_t(row) * columns;
-			const uint16_t *texel = halves.data() + size_t(y) * width * 4;
-			for (uint32_t x = 0; x < width; ++x, texel += 4) {
-				const size_t cell = rowCells + columnOf[x];
-				++texels[cell];
-				const float clock = DecodeHalf(texel[3]);
-				if (!(clock >= 0.0f)) continue;
-				for (size_t channel = 0; channel < 3; ++channel) {
-					const double value = DecodeHalf(texel[channel]);
-					sums[cell][channel] += value;
-					total[channel] += value;
-				}
-				sums[cell][3] += 1.0;
-				covered += 1.0;
+		for (uint32_t row = 0; row < rows; ++row) {
+			const uint32_t high =
+				WetnessCellStart(row + 1, height, rows) - WetnessCellStart(row, height, rows);
+			for (uint32_t column = 0; column < columns; ++column) {
+				const uint32_t wide =
+					WetnessCellStart(column + 1, width, columns) - WetnessCellStart(column, width, columns);
+				const size_t index = size_t(row) * columns + column;
+				const WetnessCell &cell = cells[index];
+				if (!(cell.Covered > 0.0f) || wide * high == 0) continue;
+				reading.Cells[index] = {
+					cell.Film / cell.Covered,
+					cell.Soak / cell.Covered,
+					cell.Drops / cell.Covered,
+					cell.Covered / static_cast<float>(wide * high)
+				};
+				total[0] += cell.Film;
+				total[1] += cell.Soak;
+				total[2] += cell.Drops;
+				covered += cell.Covered;
 			}
-		}
-		reading.Cells.resize(sums.size());
-		for (size_t cell = 0; cell < sums.size(); ++cell) {
-			const double count = sums[cell][3];
-			for (size_t channel = 0; channel < 3; ++channel)
-				reading.Cells[cell][channel] =
-					count > 0.0 ? static_cast<float>(sums[cell][channel] / count) : 0.0f;
-			reading.Cells[cell][3] = texels[cell] > 0 ? static_cast<float>(count / texels[cell]) : 0.0f;
 		}
 		if (covered > 0.0) {
 			reading.MeanFilm = static_cast<float>(total[0] / covered);
@@ -269,5 +249,34 @@ namespace engine::render {
 			reading.MeanDrops = static_cast<float>(total[2] / covered);
 		}
 		return reading;
+	}
+
+	namespace {
+		bool AddsWater(const scene::WetnessStroke &stroke) {
+			return stroke.Kind == scene::WetnessStrokeKind::Splash && stroke.Amount > 0.0f;
+		}
+	}
+
+	bool WetnessSleeps(const WetnessEntry &entry, float rate, uint64_t mesh) {
+		return entry.Dry && !entry.Reset && !(rate > 0.0f) && entry.Mesh == mesh &&
+			   (entry.Layers < 3 || entry.Uploaded == entry.DropsRevision) &&
+			   std::ranges::none_of(entry.Pending, AddsWater);
+	}
+
+	void NoteWetnessStep(WetnessEntry &entry, float rate, uint64_t mesh, uint32_t strokes) {
+		const auto end = entry.Pending.begin() + std::min<size_t>(strokes, entry.Pending.size());
+		const bool watered = rate > 0.0f || std::any_of(entry.Pending.begin(), end, AddsWater);
+		entry.Pending.erase(entry.Pending.begin(), end);
+		entry.Dry = !watered && (entry.Dry || entry.Reset);
+		entry.Watered = entry.Watered || watered;
+		entry.Reset = false;
+		entry.Unread = true;
+		entry.Mesh = mesh;
+	}
+
+	void NoteWetnessCells(WetnessEntry &entry, float rate, std::span<const WetnessCell> cells) {
+		if (entry.Dry || entry.Watered || rate > 0.0f || cells.empty()) return;
+		if (std::ranges::all_of(cells, [](const WetnessCell &cell) { return cell.Wettest < WETNESS_DRY; }))
+			entry.Reset = true;
 	}
 }

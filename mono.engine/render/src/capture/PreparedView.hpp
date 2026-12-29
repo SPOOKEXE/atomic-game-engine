@@ -163,6 +163,8 @@ namespace engine::render {
 		static constexpr uint8_t SCENE_ROWS_SKINNED = 1;
 		static constexpr uint8_t SCENE_ROWS_AUTHORED_LOD = 2;
 		uint8_t SceneRowFlags = 0;
+		// What changed in the scene rows since this target last packed them.
+		SceneRowWatch::Changes SceneRowChanges;
 		size_t SceneOpaque = 0;
 		uint32_t SceneTransparent = 0;
 		uint32_t SceneReflected = 0;

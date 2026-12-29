@@ -50,6 +50,8 @@ struct ImpostorHit {
 	float Together;
 	// Where the surface is, squeezed.
 	vec3 Point;
+	// Which level of the atlas it was read from.
+	float Level;
 };
 
 // One of the three views.
@@ -156,6 +158,7 @@ ImpostorHit LookIntoImpostor() {
 		traits += textureLod(impostorTraits, atThird, level) * third.Weight;
 	}
 	normal -= 0.5 * colour.a;
+	hit.Level = level;
 	hit.Coverage = colour.a;
 	hit.Colour = colour.rgb / colour.a * IMPOSTOR_GAIN;
 	hit.Traits = clamp(traits / colour.a, 0.0, 1.0);

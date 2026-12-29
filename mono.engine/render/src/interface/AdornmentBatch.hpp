@@ -47,11 +47,13 @@ namespace engine::render {
 	//
 	// @param lines   The resolved lines.
 	// @param faces   The resolved faces.
+	// @param hosted  The host's faces, which follow those.
 	// @param records Replaced with the rows, at most `MAX_ADORNMENT_RECORDS`.
 	// @return How many rows the cap dropped.
 	size_t PackAdornments(
 		std::span<const AdornmentLine> lines,
 		std::span<const AdornmentFace> faces,
+		std::span<const AdornmentFace> hosted,
 		std::vector<AdornmentRecord> &records
 	);
 }

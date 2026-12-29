@@ -324,6 +324,8 @@ namespace engine::render {
 			signature = scene::MixSignature(signature, opaqueSkySource);
 		}
 		if (modes.Clouds != 0) {
+			// A low sun tints the cloud. The signature of a sky made here has it already.
+			if (!linkedSky) signature = Fold(signature, Sun);
 			signature = Fold(signature, environment.CloudLayer);
 			signature = Fold(signature, cloudCompute);
 			signature = scene::MixSignature(signature, static_cast<uint64_t>(environment.CloudEffect));

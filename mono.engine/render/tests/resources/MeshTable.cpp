@@ -612,6 +612,19 @@ TEST_CASE("equal meshes of two worlds are held once until one is patched", "[ren
 	CHECK(first.Textures[0] == Name("share/bark.atex"));
 	CHECK(second.Textures[0] == Name("share/moss.atex"));
 
+	// The panel's bytes count the shared run once, half for each.
+	uint64_t held = 0;
+	size_t named = 0;
+	table.EachResident([&](Name name, uint64_t bytes) {
+		held += bytes;
+		named += name == oak || name == birch;
+	});
+	CHECK(named == 2);
+	CHECK(
+		held ==
+		vertices * (sizeof(engine::assets::MeshVertex) + 4 * sizeof(float)) + indices * sizeof(uint32_t)
+	);
+
 	// One vertex, texture coordinate or channel value apart is another mesh.
 	MeshData other = mesh;
 	other.Vertices[1].TexCoord[0] += 0.5f;

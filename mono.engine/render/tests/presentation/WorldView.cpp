@@ -1,9 +1,11 @@
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Clock.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/effects/InterfaceParticles.hpp>
 #include <engine/effects/Registration.hpp>
+#include <engine/graph/Cull.hpp>
 #include <engine/graph/Frustum.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Registration.hpp>
@@ -32,7 +34,12 @@
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <random>
+#include <span>
+#include <string>
 #include <thread>
+#include <tuple>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.worldview")
 TEST_DEPENDS("engine.render.worldpresentation")
@@ -775,7 +782,7 @@ TEST_CASE(
 		const auto started = std::chrono::steady_clock::now();
 		for (uint32_t frame = 0; frame < frames; frame++) {
 			const core::Vector3 selectionEye = frame & 1u ? core::Vector3{farLight, 10, 10} : core::Vector3{};
-			scene::ResolveVolumes(store, selectionEye, {}, volumes);
+			scene::ResolveVolumes(store, {.Eye = selectionEye}, volumes);
 		}
 		const double milliseconds =
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -985,6 +992,129 @@ TEST_CASE(
 	CHECK(std::any_of(lights.begin(), lights.end(), [](const render::SceneLight &candidate) {
 		return candidate.Position.X == 50.0f && candidate.Position.Z == -100.0f && candidate.Range == 50.0f;
 	}));
+}
+
+TEST_CASE("the lights of a crowded course are the ones a plain walk picks", "[render][world-view]") {
+	RegisterViewClasses();
+	ecs::Store store("light-selection");
+	const auto workspace = scene::InstallServices(store);
+	std::mt19937 random(11);
+	const auto between = [&random](float low, float high) {
+		return std::uniform_real_distribution<float>(low, high)(random);
+	};
+	std::vector<ecs::Entity> lamps;
+	const auto addLamp = [&](core::Vector3 position, float range) {
+		const auto anchor = PartAt(store, position);
+		REQUIRE(store.SetParent(anchor, workspace));
+		const auto lamp = store.CreateInstance(ecs::Classes::Find(core::Name("PointLight")), "Lamp");
+		REQUIRE(store.SetParent(lamp, anchor));
+		auto light = *store.Get<scene::Light>(lamp);
+		light.Range = range;
+		light.Brightness = 1.0f;
+		// Says which lamp a collected light is.
+		light.Colour = {float(lamps.size()), 0.0f, 0.0f};
+		store.Set(lamp, light);
+		ecs::AttributeValue id;
+		id.Type = ecs::PropertyType::String;
+		id.String = "lamp " + std::to_string(lamps.size());
+		REQUIRE(ecs::SetAttribute(store, lamp, core::Name("DataFactoryId"), id));
+		lamps.push_back(lamp);
+	};
+	for (size_t index = 0; index < 300; index++) {
+		const core::Vector3 position{between(-90.0f, 90.0f), between(0.0f, 12.0f), between(-90.0f, 90.0f)};
+		addLamp(position, between(1.0f, 30.0f));
+		// Two in one place are told apart by which was found first.
+		if (index % 5 == 0) addLamp(position, 8.0f);
+		if (index % 5 == 0) addLamp(position, 8.0f);
+	}
+
+	std::vector<scene::DrawInstance> rows(700);
+	for (scene::DrawInstance &row : rows) {
+		row.Frame = core::CFrame(core::Vector3{between(-90.0f, 90.0f), 0.0f, between(-90.0f, 90.0f)}) *
+					core::CFrame::Angles(between(-3.0f, 3.0f), between(-3.0f, 3.0f), 0.0f);
+		row.HalfExtent = {between(0.1f, 2.0f), between(0.1f, 2.0f), between(0.1f, 2.0f)};
+	}
+
+	render::LightReceivers kept;
+	core::CFrame eye(core::Vector3{0.0f, 5.0f, 60.0f});
+	const auto seen = [&] {
+		return graph::Frustum::FromViewProjection(
+			scene::ResolveCamera(eye, scene::Camera{}, 1.6f).ViewProjection
+		);
+	};
+	const auto check = [&] {
+		const graph::Frustum frustum = seen();
+		std::vector<core::AABB> receivers;
+		for (const scene::DrawInstance &row : rows)
+			if (const core::AABB box = graph::BoundsOf(row); graph::MaySee(frustum, row, box))
+				receivers.push_back(box);
+		const std::span<const core::AABB> collected = kept.Collect(store, rows, frustum);
+		REQUIRE(std::ranges::equal(collected, receivers, [](const core::AABB &one, const core::AABB &other) {
+			return one.Minimum == other.Minimum && one.Maximum == other.Maximum;
+		}));
+
+		for (const std::span<const core::AABB> boxes : {collected, std::span<const core::AABB>{}}) {
+			struct Ranked {
+				float Reached = 0.0f;
+				float Centre = 0.0f;
+				float Eye = 0.0f;
+				float Tag = 0.0f;
+			};
+			std::vector<Ranked> expected;
+			store.Each<const scene::Light>([&](ecs::Entity entity, const scene::Light &light) {
+				if (!light.Enabled) return;
+				const core::Vector3 at = store.Get<scene::Transform>(store.ParentOf(entity))->Frame.Position;
+				Ranked ranked{.Eye = (at - eye.Position).Magnitude(), .Tag = light.Colour.R};
+				ranked.Reached = ranked.Centre = boxes.empty() ? ranked.Eye : 1e30f;
+				for (const core::AABB &box : boxes) {
+					ranked.Reached = std::min(ranked.Reached, (at - box.ClosestPoint(at)).Magnitude());
+					ranked.Centre = std::min(ranked.Centre, (at - box.Centre()).Magnitude());
+				}
+				ranked.Reached = std::max(ranked.Reached - light.Range, 0.0f);
+				expected.push_back(ranked);
+			});
+			std::ranges::stable_sort(expected, [](const Ranked &left, const Ranked &right) {
+				return std::tie(left.Reached, left.Centre, left.Eye) <
+					   std::tie(right.Reached, right.Centre, right.Eye);
+			});
+
+			std::vector<render::SceneLight> lights, rest;
+			REQUIRE(
+				render::CollectLights(store, eye.Position, boxes, lights, &rest) == render::MAX_SCENE_LIGHTS
+			);
+			CHECK(lights.size() + rest.size() == expected.size());
+			for (size_t index = 0; index < lights.size(); index++) {
+				CAPTURE(index);
+				CHECK(lights[index].Colour.R == expected[index].Tag);
+				// What only a kept light is asked for is its own.
+				CHECK(
+					lights[index].DataFactoryId ==
+					core::Name("lamp " + std::to_string(int(expected[index].Tag)))
+				);
+				CHECK(lights[index].Housing == lights[index].Position);
+			}
+		}
+	};
+
+	check();
+	eye = eye * core::CFrame::Angles(0.0f, 0.7f, 0.0f);
+	check();
+	rows[5].Frame = eye * core::CFrame(core::Vector3{0.0f, 0.0f, -10.0f});
+	rows.resize(500);
+	check();
+	for (size_t index = 0; index < lamps.size(); index += 3)
+		store.GetMutable<scene::Light>(lamps[index])->Enabled = false;
+	store.GetMutable<scene::Transform>(store.ParentOf(lamps[1]))->Frame.Position = {1.0f, 2.0f, 50.0f};
+	check();
+
+	// Sixteen lit lamps all fit, however many are dark, so nothing has to be put in order.
+	for (size_t index = 0; index < lamps.size(); index++)
+		store.GetMutable<scene::Light>(lamps[index])->Enabled = index < render::MAX_SCENE_LIGHTS;
+	CHECK_FALSE(render::WantsLightReceivers(store));
+	CHECK(kept.Collect(store, rows, seen()).empty());
+	store.GetMutable<scene::Light>(lamps[40])->Enabled = true;
+	CHECK(render::WantsLightReceivers(store));
+	CHECK_FALSE(kept.Collect(store, rows, seen()).empty());
 }
 
 TEST_CASE(

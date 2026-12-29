@@ -34,6 +34,11 @@ namespace engine::render {
 		// From straight up, the slant its second disc stands for: the middle of the rings of
 		// `CrownSky` that read it.
 		constexpr float CROWN_SLANT = 60.0f;
+		// How often a map is drawn again at once when what is in it changes, and the frames after
+		// which it may be once more. While a wood arrives something changes in every frame, and
+		// each time all of its crowns are drawn.
+		constexpr uint32_t CROWN_TURNS = 12;
+		constexpr uint64_t CROWN_REST = 8;
 		// Cells across a crown when it is asked how much light it stops.
 		constexpr int CROWN_CELLS = 64;
 		// Cells it looks at in one direction before it takes the rest of the mesh to be under
@@ -191,72 +196,95 @@ namespace engine::render {
 		return covers;
 	}
 
-	uint64_t FoliageDevice::CrownsOf(const View &view) const {
-		uint64_t key = 1;
-		bool any = false;
-		const auto mix = [&key](float value) {
-			key = scene::MixSignature(key, std::bit_cast<uint32_t>(value));
-		};
-		for (const FoliageFieldView &field : view.Foliage) {
-			bool shades = false;
-			for (const uint64_t species : field.SpeciesKeys) {
-				const auto row = Now->Own.LadderRows.find(species);
-				if (row == Now->Own.LadderRows.end()) continue;
-				const Ladder &ladder = Now->Own.Ladders[row->second];
-				if (ladder.Count == 0 || ladder.Row.Crown.w <= 0.0f) continue;
-				shades = true;
-				key = scene::MixSignature(key, species);
-				for (int axis = 0; axis < 4; ++axis)
-					mix(ladder.Row.Crown[axis]);
+	void FoliageDevice::ListCrowns(const glm::vec4 &window) {
+		ENGINE_PROFILE_CAT("foliage crowns", core::ProfileCategory::Render);
+		CrownCalls.clear();
+		const Stock &stock = Now->Plants;
+		const glm::vec2 centre = glm::vec2(window) + CROWN_SPAN * 0.5f;
+		for (const Plot &plot : stock.Plots) {
+			if (std::ranges::none_of(plot.Kinds, [&](uint32_t kind) {
+					return Now->Own.Ladders[kind].Row.Crown.w > 0.0f;
+				}))
+				continue;
+			const glm::mat3 turn = glm::mat3_cast(plot.Turn);
+			for (uint32_t slot = plot.First; slot < plot.First + plot.Count; ++slot) {
+				const FoliageBatchRow &batch = stock.Rows[slot];
+				const Ladder &ladder = Now->Own.Ladders[batch.Range[2]];
+				if (batch.Range[1] == 0 || ladder.Row.Crown.w <= 0.0f) continue;
+				const FoliageCrown &crown = ladder.Crown;
+				const float largest = batch.High.w;
+				const float reach = std::max(crown.Covers[0].x, crown.Covers[1].x) * largest;
+				// Grass is too small for the map and shades next to nothing.
+				if (reach < CROWN_TEXEL * CROWN_LEAST) continue;
+				const float away = reach + glm::length(crown.Centre) * largest + CROWN_TEXEL * 2.0f;
+				const glm::vec3 low(batch.Low), high(batch.High);
+				const glm::vec3 middle = plot.At + turn * ((low + high) * 0.5f);
+				const glm::vec3 half = glm::abs(turn[0]) * (high.x - low.x) * 0.5f +
+									   glm::abs(turn[1]) * (high.y - low.y) * 0.5f +
+									   glm::abs(turn[2]) * (high.z - low.z) * 0.5f + away;
+				if (std::abs(middle.x - centre.x) > half.x + CROWN_SPAN * 0.5f ||
+					std::abs(middle.z - centre.y) > half.z + CROWN_SPAN * 0.5f)
+					continue;
+				const float shade = scene::FoliageShadeOf(ladder.Look.CrownShade);
+				CrownCall &call = CrownCalls.emplace_back();
+				call.Position = glm::vec4(plot.At, CROWN_TEXEL * 1.5f);
+				call.Rotation = batch.Rotation;
+				call.Crown = glm::vec4(crown.Centre, crown.Half.y);
+				call.Discs = {
+					crown.Covers[0].x, crown.Covers[0].y * shade, crown.Covers[1].x, crown.Covers[1].y * shade
+				};
+				call.Range = {batch.Range[0], batch.Range[1], batch.Range[3], 0};
 			}
-			if (!shades) continue;
-			any = true;
-			const auto [world, name] = FoliageWorldOf(view);
-			key = scene::MixSignature(key, FoliageFieldKey(world, name, field.Source));
-			key = scene::MixSignature(key, field.Revision);
-			const glm::quat turn = field.Frame.Rotation();
-			for (const float value :
-				 {field.Frame.Position.X,
-				  field.Frame.Position.Y,
-				  field.Frame.Position.Z,
-				  turn.x,
-				  turn.y,
-				  turn.z,
-				  turn.w})
-				mix(value);
 		}
-		return any ? std::max<uint64_t>(key, 1) : 0;
 	}
 
-	bool FoliageDevice::CrownsDue(const View &view, const core::Vector3 &eye, bool wanted) {
+	bool FoliageDevice::CrownsDue(const core::Vector3 &eye, bool wanted) {
 		if (Now == nullptr) return false;
-		CrownMap &shade = Now->Shade;
+		Scene &scene = *Now;
+		CrownMap &shade = scene.Shade;
 		shade.Window = glm::vec4(0.0f);
-		if (!wanted || !Ready || Arena.Handle == nullptr) return false;
-		// Everything the map is made of. What the fields give to it is worked out when some
-		// plant or species is another.
-		const uint64_t from = ContentHash().Add(Now->Plants.Content).Add(Now->Own.Content).Value();
-		if (std::exchange(Now->CrownFrom, from) != from) Now->CrownFields = CrownsOf(view);
-		if (Now->CrownFields == 0) return false;
-		uint64_t key = scene::MixSignature(Now->CrownFields, Arriving.size());
-		const auto mix = [&key](float value) {
-			key = scene::MixSignature(key, std::bit_cast<uint32_t>(value));
-		};
+		scene.CrownOwed = false;
+		if (!wanted || !Ready || Arena.Handle == nullptr || scene.Listed != Serial) return false;
+		if (std::ranges::none_of(scene.Own.Ladders, [](const Ladder &ladder) {
+				return ladder.Row.Crown.w > 0.0f;
+			}))
+			return false;
 		const float step = CROWN_SPAN * CROWN_STEP;
 		const glm::vec2 corner = glm::round(glm::vec2(eye.X, eye.Z) / step) * step - CROWN_SPAN * 0.5f;
-		mix(corner.x), mix(corner.y);
-		if (key == Now->CrownKey && shade.Image != nullptr) {
-			shade.Window = Now->CrownWindow;
+		// Everything the map may be made of. What of it is in the window is only listed when
+		// some of it is another.
+		const uint64_t from =
+			ContentHash().Add(scene.Plants.Content).Add(scene.Own.Content).AddRow(corner).Value();
+		const bool drawn = shade.Image != nullptr;
+		if (drawn) shade.Window = scene.CrownWindow;
+		if (drawn && scene.CrownFrom == from) return false;
+		if (!drawn) {
+			scene.CrownTurns = CROWN_TURNS;
+			scene.CrownTurned = Serial;
+		} else if (const uint64_t rests = (Serial - scene.CrownTurned) / CROWN_REST; rests != 0) {
+			scene.CrownTurns = uint32_t(std::min<uint64_t>(scene.CrownTurns + rests, CROWN_TURNS));
+			scene.CrownTurned += rests * CROWN_REST;
+		}
+		if (scene.CrownTurns == 0) {
+			scene.CrownOwed = true;
 			return false;
 		}
-		Now->CrownKey = key;
-		Now->CrownWindow = {corner, 1.0f / CROWN_SPAN, eye.Y};
+		const glm::vec4 window{corner, 1.0f / CROWN_SPAN, eye.Y};
+		ListCrowns(window);
+		scene.CrownFrom = from;
+		// A sum, so the order of the fields does not count.
+		uint64_t calls = 0;
+		for (const CrownCall &call : CrownCalls)
+			calls += ContentHash().AddRow(call).Value();
+		const uint64_t key = ContentHash().Add(calls).AddRow(corner).Value();
+		if (drawn && key == scene.CrownKey) return false;
+		--scene.CrownTurns;
+		scene.CrownKey = key;
+		scene.CrownWindow = window;
 		return true;
 	}
 
-	void FoliageDevice::RecordCrowns(
-		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, const View &view
-	) {
+	void FoliageDevice::RecordCrowns(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command) {
 		ENGINE_PROFILE_CAT("draw crowns from above", core::ProfileCategory::Render);
 		if (Now == nullptr || !LoadCrowns(state) || !LoadCrownMap(state.Device, Now->Shade)) return;
 		CrownMap &map = Now->Shade;
@@ -272,55 +300,16 @@ namespace engine::render {
 		if (pass == nullptr) return;
 		SDL_BindGPUGraphicsPipeline(pass, CrownCover);
 		SDL_BindGPUVertexStorageBuffers(pass, 0, &Arena.Handle, 1);
-		const auto [world, name] = FoliageWorldOf(view);
-		for (const FoliageFieldView &field : view.Foliage) {
-			const auto held = Fields.find(FoliageFieldKey(world, name, field.Source));
-			if (held == Fields.end() || held->second.Revision != field.Revision) continue;
-			const glm::vec3 at = FoliageVector(field.Frame.Position);
-			const glm::quat turn = field.Frame.Rotation();
-			uniforms.Position = glm::vec4(at, CROWN_TEXEL * 1.5f);
-			uniforms.Rotation = {turn.x, turn.y, turn.z, turn.w};
-			// By species: its crown, or none.
-			std::vector<std::pair<const FoliageCrown *, float>> crowns(field.Species.size());
-			for (size_t kind = 0; kind < crowns.size(); ++kind) {
-				const auto row = Now->Own.LadderRows.find(field.SpeciesKeys[kind]);
-				if (row == Now->Own.LadderRows.end()) continue;
-				const Ladder &ladder = Now->Own.Ladders[row->second];
-				const float shade = scene::FoliageShadeOf(field.Species[kind].CrownShade);
-				if (ladder.Count != 0 && shade > 0.0f) crowns[kind] = {&ladder.Crown, shade};
-			}
-			for (size_t batch = 0; batch < field.Batches.size(); ++batch) {
-				const auto [crown, shade] = crowns[field.SpeciesOf[batch]];
-				const Run *const run = held->second.Runs[batch];
-				if (crown == nullptr || run == nullptr || run->Waiting != nullptr) continue;
-				const scene::FoliageBatch &source = field.Batches[batch];
-				const float reach = std::max(crown->Covers[0].x, crown->Covers[1].x) * source.LargestScale;
-				// Grass is too small for the map and shades next to nothing.
-				if (reach < CROWN_TEXEL * CROWN_LEAST) continue;
-				const float away =
-					reach + glm::length(crown->Centre) * source.LargestScale + CROWN_TEXEL * 2.0f;
-				const glm::vec3 low = FoliageVector(source.Minimum), high = FoliageVector(source.Maximum);
-				const glm::vec3 middle = at + turn * ((low + high) * 0.5f);
-				const glm::vec3 half = glm::abs(glm::mat3_cast(turn)[0]) * (high.x - low.x) * 0.5f +
-									   glm::abs(glm::mat3_cast(turn)[1]) * (high.y - low.y) * 0.5f +
-									   glm::abs(glm::mat3_cast(turn)[2]) * (high.z - low.z) * 0.5f + away;
-				const glm::vec2 centre = glm::vec2(window) + CROWN_SPAN * 0.5f;
-				if (std::abs(middle.x - centre.x) > half.x + CROWN_SPAN * 0.5f ||
-					std::abs(middle.z - centre.y) > half.z + CROWN_SPAN * 0.5f)
-					continue;
-				uniforms.Crown = glm::vec4(crown->Centre, crown->Half.y);
-				uniforms.Discs = {
-					crown->Covers[0].x,
-					crown->Covers[0].y * shade,
-					crown->Covers[1].x,
-					crown->Covers[1].y * shade
-				};
-				uniforms.Range.x = run->First;
-				SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
-				SDL_DrawGPUPrimitives(pass, 6, run->Count, 0, 0);
-				++Last.CrownDraws;
-				Last.Crowns += run->Count;
-			}
+		for (const CrownCall &call : CrownCalls) {
+			uniforms.Position = call.Position;
+			uniforms.Rotation = call.Rotation;
+			uniforms.Crown = call.Crown;
+			uniforms.Discs = call.Discs;
+			uniforms.Range.x = call.Range[0];
+			SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+			SDL_DrawGPUPrimitives(pass, 6, call.Range[1], 0, 0);
+			++Last.CrownDraws;
+			Last.Crowns += call.Range[1];
 		}
 		SDL_EndGPURenderPass(pass);
 		target.texture = map.Image;

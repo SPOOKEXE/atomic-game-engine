@@ -111,6 +111,14 @@ namespace engine::graph {
 		// @return `true` when the box may be visible.
 		bool Intersects(const core::AABB &box) const;
 
+		// Reports whether a box is wholly inside every plane, so that no part of it
+		// would fail `Intersects`. The converse of that test: the corner least far
+		// along each inward normal is the one asked.
+		//
+		// @param box The world-space box.
+		// @return `true` when all of the box is inside.
+		bool Contains(const core::AABB &box) const;
+
 		// Reports whether a sphere is at least partly inside.
 		//
 		// @param centre The sphere's centre, in world space.

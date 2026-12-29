@@ -11,11 +11,13 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace engine::render {
 	namespace {
@@ -45,9 +47,16 @@ namespace engine::render {
 			return (texels + 7u) / 8u;
 		}
 
-		bool EnsurePipelines(RendererAccess::Impl &state, RainResources &rain) {
-			if (rain.PipelinesTried) return rain.Unwrap != nullptr && rain.Update != nullptr;
-			rain.PipelinesTried = true;
+		// What `wetness-reduce.comp` reads.
+		struct ReduceUniforms {
+			glm::uvec4 Size{};
+		};
+
+		// Makes the node's pipelines, on any thread while nobody else has them.
+		// `info` is the scene's opaque pipeline, for its vertex layout.
+		void MakePipelines(
+			RendererAccess::Impl &state, RainResources &rain, SDL_GPUGraphicsPipelineCreateInfo info
+		) {
 			SDL_GPUShader *vertex = state.LoadShader("wetness-uv.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
 			SDL_GPUShader *fragment =
 				state.LoadShader("wetness-uv.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, 0);
@@ -64,7 +73,6 @@ namespace engine::render {
 				target.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
 				target.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
 				target.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-				SDL_GPUGraphicsPipelineCreateInfo info = state.VariantOpaqueInfo;
 				info.vertex_shader = vertex;
 				info.fragment_shader = fragment;
 				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
@@ -80,6 +88,22 @@ namespace engine::render {
 			if (fragment != nullptr) SDL_ReleaseGPUShader(state.Device, fragment);
 			rain.Update = state.LoadComputePipeline("wetness-update.comp", 1, 0, 1, 0, 8, 8);
 			rain.Resolve = state.LoadComputePipeline("wetness-drops.comp", 0, 2, 2, 0, 8, 8);
+			rain.Reduce = state.LoadComputePipeline("wetness-reduce.comp", 1, 0, 0, 1, 8, 8);
+		}
+
+		// Whether the pipelines can be used. Waits for them only if `isDue`: a
+		// dry world has time, and water that waits is late in the picture.
+		bool EnsurePipelines(RendererAccess::Impl &state, RainResources &rain, bool isDue) {
+			PrepareWetnessPipelines(state, rain);
+			if (rain.Making) {
+				if (!isDue && rain.Making->Outstanding() > 0) {
+					rain.Making->Poll();
+					return false;
+				}
+				ENGINE_PROFILE_CAT("surface wetness pipelines", core::ProfileCategory::Weather);
+				rain.Making->Join();
+				rain.Making.reset();
+			}
 			return rain.Unwrap != nullptr && rain.Update != nullptr;
 		}
 
@@ -156,66 +180,89 @@ namespace engine::render {
 
 		// Lands a finished readback as the entry's reading, then starts the next
 		// one on a command buffer of its own once `WETNESS_READBACK_SECONDS` have
-		// passed. Submitted ahead of the frame, it reads the state the previous
-		// frame left.
+		// passed and a step changed the image. Submitted ahead of the frame, it
+		// reads the state the previous frame left. The GPU sums the image into
+		// cells first, so the owner thread sees a few kilobytes and no texels.
 		// `budget` counts the readbacks this frame may still land or start: a
-		// world of many wet parts would otherwise reduce every image on one
-		// frame each half second.
-		void Readback(RainResources &rain, WetnessEntry &entry, double seconds, uint32_t &budget) {
+		// world of many wet parts would otherwise read every image on one frame
+		// each half second.
+		void
+		Readback(RainResources &rain, WetnessEntry &entry, float rate, double seconds, uint32_t &budget) {
 			if (budget == 0) return;
 			if (entry.Fence != nullptr) {
 				if (!SDL_QueryGPUFence(rain.Device, entry.Fence)) return;
-				ENGINE_PROFILE_CAT("surface wetness reduce", core::ProfileCategory::Weather);
+				ENGINE_PROFILE_CAT("surface wetness reading", core::ProfileCategory::Weather);
 				--budget;
 				SDL_ReleaseGPUFence(rain.Device, entry.Fence);
 				entry.Fence = nullptr;
-				const auto *mapped = static_cast<const uint16_t *>(
+				const auto *mapped = static_cast<const WetnessCell *>(
 					SDL_MapGPUTransferBuffer(rain.Device, entry.Download, false)
 				);
 				if (mapped != nullptr) {
-					const size_t halves = size_t(entry.DownloadWidth) * entry.DownloadHeight * 4;
-					entry.Reading = ReduceWetness(
-						std::span(mapped, halves),
+					const std::span cells(mapped, entry.DownloadBytes / sizeof(WetnessCell));
+					entry.Reading = WetnessReadingOf(
+						cells,
 						entry.DownloadWidth,
 						entry.DownloadHeight,
-						static_cast<uint32_t>(std::clamp(entry.Settings.Tiles, 1, scene::MAX_WETNESS_TILES))
+						entry.DownloadWidth / std::max(entry.DownloadHeight, 1u)
 					);
+					NoteWetnessCells(entry, rate, cells);
 					SDL_UnmapGPUTransferBuffer(rain.Device, entry.Download);
 					entry.ReadingPublished = false;
 					Count(RenderCounter::WetnessReadbacks, 1);
 				}
 			}
-			if (budget == 0 || entry.State == nullptr || entry.Reset ||
+			if (budget == 0 || entry.State == nullptr || entry.Reset || !entry.Unread ||
+				rain.Reduce == nullptr ||
 				(entry.ReadSeconds >= 0.0 && seconds - entry.ReadSeconds < WETNESS_READBACK_SECONDS &&
 				 seconds >= entry.ReadSeconds))
 				return;
 			--budget;
-			const uint32_t bytes = entry.Width * entry.Height * 8u;
-			if (entry.Download == nullptr || entry.DownloadWidth != entry.Width ||
-				entry.DownloadHeight != entry.Height) {
+			ENGINE_PROFILE_CAT("surface wetness reduce", core::ProfileCategory::Weather);
+			constexpr uint32_t ROWS = scene::WETNESS_READING_SIDE;
+			const uint32_t columns = ROWS * (entry.Width / std::max(entry.Height, 1u));
+			const auto bytes = static_cast<uint32_t>(columns * ROWS * sizeof(WetnessCell));
+			if (rain.Cells == nullptr) {
+				SDL_GPUBufferCreateInfo info{};
+				info.usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
+				info.size = static_cast<uint32_t>(
+					size_t(ROWS) * ROWS * scene::MAX_WETNESS_TILES * sizeof(WetnessCell)
+				);
+				rain.Cells = gpu::CreateBuffer(rain.Device, &info);
+				if (rain.Cells == nullptr) return;
+			}
+			if (entry.Download == nullptr || entry.DownloadBytes != bytes) {
 				if (entry.Download != nullptr) gpu::ReleaseTransferBuffer(rain.Device, entry.Download);
 				SDL_GPUTransferBufferCreateInfo info{};
 				info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 				info.size = bytes;
 				entry.Download = gpu::CreateTransferBuffer(rain.Device, &info);
-				entry.DownloadWidth = entry.Width;
-				entry.DownloadHeight = entry.Height;
+				entry.DownloadBytes = entry.Download != nullptr ? bytes : 0;
 				if (entry.Download == nullptr) return;
 			}
 			SDL_GPUCommandBuffer *command = SDL_AcquireGPUCommandBuffer(rain.Device);
 			if (command == nullptr) return;
+			// Cycled, as an earlier readback may still copy out of it.
+			const SDL_GPUStorageBufferReadWriteBinding cells{rain.Cells, true, 0, 0, 0};
+			if (SDL_GPUComputePass *compute = SDL_BeginGPUComputePass(command, nullptr, 0, &cells, 1)) {
+				SDL_BindGPUComputePipeline(compute, rain.Reduce);
+				const SDL_GPUTextureSamplerBinding image{entry.State, rain.Sampler};
+				SDL_BindGPUComputeSamplers(compute, 0, &image, 1);
+				const ReduceUniforms uniforms{{entry.Width, entry.Height, columns, ROWS}};
+				SDL_PushGPUComputeUniformData(command, 0, &uniforms, sizeof(uniforms));
+				SDL_DispatchGPUCompute(compute, Dispatches(columns), Dispatches(ROWS), 1);
+				SDL_EndGPUComputePass(compute);
+			}
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(command);
-			SDL_GPUTextureRegion region{};
-			region.texture = entry.State;
-			region.layer = 0;
-			region.w = entry.Width;
-			region.h = entry.Height;
-			region.d = 1;
-			const SDL_GPUTextureTransferInfo destination{entry.Download, 0, 0, 0};
-			gpu::DownloadTexture(copy, &region, &destination, bytes, "rain wetness readback");
+			const SDL_GPUBufferRegion source{rain.Cells, 0, bytes};
+			const SDL_GPUTransferBufferLocation destination{entry.Download, 0};
+			gpu::DownloadBuffer(copy, &source, &destination, "rain wetness readback");
 			SDL_EndGPUCopyPass(copy);
 			entry.Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(command);
+			entry.DownloadWidth = entry.Width;
+			entry.DownloadHeight = entry.Height;
 			entry.ReadSeconds = seconds;
+			entry.Unread = entry.Watered = false;
 		}
 
 		// Uploads a changed drop list and its bins. False when there is
@@ -284,6 +331,21 @@ namespace engine::render {
 			Count(RenderCounter::WetnessDropUploadBytes, rowBytes + binBytes);
 			return true;
 		}
+	}
+
+	void PrepareWetnessPipelines(RendererAccess::Impl &state, RainResources &rain) {
+		if (std::exchange(rain.PipelinesTried, true)) return;
+		if (!state.Caps.HasCompute) return;
+		if (parallel::Jobs::WorkerCount() == 0) {
+			MakePipelines(state, rain, state.VariantOpaqueInfo);
+			return;
+		}
+		rain.Making.emplace(
+			"surface wetness", parallel::TaskLane::Background, core::ProfileCategory::Weather
+		);
+		(void)rain.Making->Start("render.wetness-pipelines", [&state, &rain, info = state.VariantOpaqueInfo] {
+			MakePipelines(state, rain, info);
+		});
 	}
 
 	void ViewRecording::RegisterRainNodes(ContextNodeTable<ViewRecording> &frameNodes) {
@@ -360,7 +422,6 @@ namespace engine::render {
 		RainResources *rain = State->Rain.get();
 		if (rain == nullptr || rain->Wetness.empty() || State->SlotWetness.empty() || !State->Caps.HasCompute)
 			return true;
-		if (!EnsurePipelines(*State, *rain)) return true;
 		ENGINE_PROFILE_CAT("surface wetness", core::ProfileCategory::Weather);
 		RainWorld &world = rain->Worlds[Input.World];
 		const double seconds = State->AnimationSeconds;
@@ -369,8 +430,10 @@ namespace engine::render {
 		struct Job {
 			uint32_t Slot = 0;
 			WetnessEntry *Entry = nullptr;
+			uint64_t Mesh = 0;
 		};
 		std::vector<Job> jobs;
+		bool isDue = world.Rate > 0.0f;
 		const uint32_t scene =
 			std::min<uint32_t>(Prepared.SceneCount, static_cast<uint32_t>(State->SlotWetness.size()));
 		for (uint32_t slot = 0; slot < scene; ++slot) {
@@ -378,21 +441,32 @@ namespace engine::render {
 			if (part == 0 || State->SlotMesh[slot] == nullptr || State->SlotMesh[slot]->Packed) continue;
 			const auto found = rain->Wetness.find(WetnessKey{State->WetnessOwnerOf(slot).Id(), part});
 			if (found == rain->Wetness.end() || found->second.SteppedFrame == State->FrameCounter) continue;
-			found->second.SteppedFrame = State->FrameCounter;
-			jobs.push_back({slot, &found->second});
+			WetnessEntry &entry = found->second;
+			entry.SteppedFrame = State->FrameCounter;
+			jobs.push_back({slot, &entry, State->SlotMesh[slot]->Revision});
+			isDue = isDue || !entry.Pending.empty() || !entry.Drops.empty();
 		}
-		if (jobs.empty()) return true;
+		if (jobs.empty() || !EnsurePipelines(*State, *rain, isDue)) return true;
+		rain->Sampler = State->Textures.PixelSampler();
 
 		// The readback budget goes round the parts from a different one each frame.
 		uint32_t readbacks = WETNESS_READBACKS_PER_FRAME;
 		for (size_t index = 0; index < jobs.size(); ++index) {
 			Job &job = jobs[(index + State->FrameCounter) % jobs.size()];
-			Readback(*rain, *job.Entry, seconds, readbacks);
-			if (!EnsureState(*rain, *job.Entry, Live.Command)) job.Entry = nullptr;
+			WetnessEntry &entry = *job.Entry;
+			Readback(*rain, entry, world.Rate, seconds, readbacks);
+			if (!EnsureState(*rain, entry, Live.Command)) {
+				job.Entry = nullptr;
+			} else if (WetnessSleeps(entry, world.Rate, job.Mesh)) {
+				entry.Pending.clear();
+				entry.SteppedSeconds = seconds;
+				job.Entry = nullptr;
+			}
 		}
 
 		const SDL_GPUBufferBinding vertices{State->Meshes.Vertices(), 0};
 		const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
+		uint32_t stepped = 0;
 		for (const Job &job : jobs) {
 			if (job.Entry == nullptr) continue;
 			WetnessEntry &entry = *job.Entry;
@@ -423,7 +497,6 @@ namespace engine::render {
 				};
 			}
 			inputs.Count.x = strokes;
-			entry.Pending.erase(entry.Pending.begin(), entry.Pending.begin() + strokes);
 
 			SDL_GPUColorTargetInfo target{};
 			target.texture = scratch;
@@ -508,9 +581,10 @@ namespace engine::render {
 				++Result.ComputeDispatches;
 			}
 			entry.SteppedSeconds = seconds;
-			entry.Reset = false;
+			NoteWetnessStep(entry, world.Rate, job.Mesh, strokes);
+			++stepped;
 		}
-		Count(RenderCounter::WetnessUpdates, jobs.size());
+		if (stepped > 0) Count(RenderCounter::WetnessUpdates, stepped);
 		core::Metrics::SetGauge("render.wetness.bytes", static_cast<double>(rain->Bytes));
 		return true;
 	}

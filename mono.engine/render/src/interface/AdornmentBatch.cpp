@@ -16,6 +16,7 @@ namespace engine::render {
 	size_t PackAdornments(
 		std::span<const AdornmentLine> lines,
 		std::span<const AdornmentFace> faces,
+		std::span<const AdornmentFace> hosted,
 		std::vector<AdornmentRecord> &records
 	) {
 		records.clear();
@@ -27,18 +28,19 @@ namespace engine::render {
 				dropped++;
 		};
 		for (const bool alwaysOnTop : {false, true}) {
-			for (const AdornmentFace &face : faces) {
-				if (face.AlwaysOnTop != alwaysOnTop || !(face.Transparency < 1.0f)) continue;
-				add({
-					.A = face.Corners[0],
-					.Thickness = AdornmentRecord::FACE,
-					.B = face.Corners[1],
-					.Colour = PackedColour(face.Colour, face.Transparency),
-					.C = face.Corners[2],
-					.AlwaysOnTop = alwaysOnTop ? 1u : 0u,
-					.D = face.Corners[3],
-				});
-			}
+			for (const std::span<const AdornmentFace> list : {faces, hosted})
+				for (const AdornmentFace &face : list) {
+					if (face.AlwaysOnTop != alwaysOnTop || !(face.Transparency < 1.0f)) continue;
+					add({
+						.A = face.Corners[0],
+						.Thickness = AdornmentRecord::FACE,
+						.B = face.Corners[1],
+						.Colour = PackedColour(face.Colour, face.Transparency),
+						.C = face.Corners[2],
+						.AlwaysOnTop = alwaysOnTop ? 1u : 0u,
+						.D = face.Corners[3],
+					});
+				}
 			for (const AdornmentLine &line : lines) {
 				if (line.AlwaysOnTop != alwaysOnTop || !(line.Transparency < 1.0f) || line.From == line.To)
 					continue;

@@ -226,7 +226,13 @@ the root of that share counts, as the finished picture shows more than one frame
 `CullDistance` and an `ImpostorDistance` above zero do not move, and a level that would
 start behind that `ImpostorDistance` is left out.
 A plant between two levels is drawn as both, each with the pixels the other
-leaves, so nothing pops.
+leaves, so nothing pops. One that ends at its `CullDistance` loses whole leaves instead,
+the same ones wherever the eye is, so it does not break into single pixels.
+
+A leaf of a low plant whose mesh says how open to the sky its foot and its tip are gets one
+light where it is only a few pixels long, as much as its pixels had together. It needs a
+`TexCoord` that runs along it from 0 to 1. Without that a meadow far off is black and
+green specks, which change as the eye moves.
 
 An orthographic or pseudo 3D camera shows a plant at one size from any distance, so
 where it stands does not count. Every plant is as far away as a lens of 70 degrees

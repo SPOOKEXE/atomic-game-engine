@@ -946,11 +946,12 @@ namespace engine::render {
 		// Material and lens demand are separate; a missing grade restores engine tonemap.
 		// Returns whether visible resources changed. Unchanged refusals are not retried.
 		//
-		// `edits` says whether the pipelines of a material or a drawn pass that already draws
-		// are waited for, as they are by default. Behind, the last ones draw until every new
-		// one is there, so whoever draws goes on calling. `idle` holds the materials and
-		// passes that nothing is drawn with yet: behind, their first pipelines are not waited
-		// for either.
+		// `edits` says whether pipelines are waited for, as they are by default. Behind, none
+		// are: what the shader had draws until every new one is there, and the engine's own
+		// stands in for a shader that had none. So whoever draws goes on calling. Those of a
+		// surface that is baked again are waited for all the same, as a bake is drawn once.
+		// Names given first are made first. Owners that draw with the same words share the
+		// pipelines of their materials and passes.
 		bool PrepareShaders(
 			const ShaderLibrary &library,
 			std::span<const core::Name> materials,
@@ -958,8 +959,7 @@ namespace engine::render {
 			core::Name postProcess,
 			core::Name owner = {},
 			std::span<const core::Name> passes = {},
-			ShaderEdits edits = {},
-			std::span<const core::Name> idle = {}
+			ShaderEdits edits = {}
 		);
 
 		// Selects this shader in place of the engine tonemap for one content owner.
@@ -1082,6 +1082,10 @@ namespace engine::render {
 		// Reports resident rows and the latest staged delta for each mesh the
 		// renderer has seen. The snapshot is for diagnostics, not a draw path.
 		std::vector<AssetResidencyStatistics> AssetResidencies() const;
+
+		// What the smooth ground of the view drawn last has streamed in.
+		// @since v0.28
+		GroundResidency DrawnGround() const;
 
 		// Appends the logical GPU section to an existing process heap report.
 		//

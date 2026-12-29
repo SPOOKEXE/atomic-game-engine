@@ -19,6 +19,28 @@ float FoliageShows(float pixel, float size) {
 	return 1.0 - smoothstep(0.25, 0.6, pixel / size);
 }
 
+// The light of a blade that is only a few pixels long.
+//
+// A blade of grass is dark at its foot and light at its tip. From far off a pixel meets it
+// anywhere on that way, so a meadow would be black and green specks that change with every
+// step of the eye. As a pixel takes in more of the way, all of the blade gets the light of
+// one place on it, `middle` along, which is as much as its pixels had together.
+//
+// @param along  How far along the blade the pixel is.
+// @param middle `FoliageVertex::Middle`. Nought leaves the plant as it is.
+//
+// It reads how things change from pixel to pixel, so call it before any `discard`.
+void FoliageSettle(inout float open, inout float shaded, float along, float middle) {
+	vec3 across = dFdx(vec3(along, open, shaded)), down = dFdy(vec3(along, open, shaded));
+	float lost = middle > 0.0 ? smoothstep(0.06, 0.2, abs(across.y) + abs(down.y)) : 0.0;
+	// Both go evenly with `along` over a triangle, so either way says how fast.
+	vec3 change = abs(across.x) > abs(down.x) ? across : down;
+	if (lost <= 0.0 || abs(change.x) < 1e-5) return;
+	float way = lost * (middle - along) / change.x;
+	open = clamp(open + way * change.y, 0.0, 1.0);
+	shaded = clamp(shaded + way * change.z, 0.0, 1.0);
+}
+
 // `place` is where the pixel is from the plant's root in still air, in metres and the
 // world's directions, so the wind does not move it over the bark. `tissue` is what the mesh
 // says of itself, see `foliage-paint.glsl`: 1 on a leaf, 0 to 0.9 for how banded bark is,

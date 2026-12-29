@@ -446,20 +446,36 @@ namespace engine::render {
 		return State != nullptr ? gpu::MemoryByTag(State->Device) : std::vector<GpuMemoryTag>{};
 	}
 
+	GroundResidency Renderer::DrawnGround() const {
+		if (State == nullptr || State->Terrain == nullptr) return {};
+		const TerrainCounts &counts = State->Terrain->Counts();
+		return {counts.Chunks, counts.ChunksWaiting, counts.Bytes, counts.Settled};
+	}
+
 	std::vector<AssetResidencyStatistics> Renderer::AssetResidencies() const {
-		std::unordered_map<uint32_t, AssetResidencyStatistics> merged;
+		std::unordered_map<uint64_t, AssetResidencyStatistics> merged;
 		if (State == nullptr) {
 			return {};
 		}
 
+		// One name may be a mesh and a texture, and several worlds may hold it.
+		const auto rowOf = [&](core::Name name, bool texture) -> AssetResidencyStatistics & {
+			AssetResidencyStatistics &found = merged[uint64_t(name.Id()) << 1 | uint64_t(texture)];
+			found.Name = name;
+			found.Texture = texture;
+			return found;
+		};
+		State->Meshes.EachResident([&](core::Name name, uint64_t bytes) {
+			rowOf(name, false).DeviceBytes += bytes;
+		});
+		State->Textures.EachResident([&](core::Name name, uint64_t bytes) {
+			rowOf(name, true).DeviceBytes += bytes;
+		});
 		for (const Impl::InstanceWorld &world : State->InstanceWorlds) {
 			for (const AssetInstanceRows &rows : world.Instances.AssetRows()) {
-				auto [found, inserted] = merged.try_emplace(rows.Mesh.Id());
-				if (inserted) {
-					found->second.Name = rows.Mesh;
-				}
-				found->second.ResidentInstances += rows.Resident;
-				found->second.StagedInstances += rows.Staged;
+				AssetResidencyStatistics &found = rowOf(rows.Mesh, false);
+				found.ResidentInstances += rows.Resident;
+				found.StagedInstances += rows.Staged;
 			}
 		}
 
@@ -474,7 +490,8 @@ namespace engine::render {
 			result.begin(),
 			result.end(),
 			[](const AssetResidencyStatistics &left, const AssetResidencyStatistics &right) {
-				return left.Name.Text() < right.Name.Text();
+				if (left.Name != right.Name) return left.Name.Text() < right.Name.Text();
+				return left.Texture < right.Texture;
 			}
 		);
 		return result;
@@ -1031,8 +1048,8 @@ namespace engine::render {
 		if (State->ShadowSampler) {
 			SDL_ReleaseGPUSampler(device, State->ShadowSampler);
 		}
-		for (Impl::SurfaceBank &bank : State->SurfaceBanks)
-			State->ReleaseSurfaces(bank);
+		for (const std::unique_ptr<Impl::SurfaceBank> &bank : State->SurfaceBanks)
+			if (bank != nullptr) State->ReleaseSurfaces(*bank);
 		State->SurfaceBanks.clear();
 		// Its destructor releases the cubes, lens tables and sampler, so it goes
 		// while the device is still alive.
@@ -1152,6 +1169,7 @@ namespace engine::render {
 		if (State->OverlayTransfer) {
 			gpu::ReleaseTransferBuffer(device, State->OverlayTransfer);
 		}
+		State->Glow.Release(device);
 		if (State->CloudDensityBuffer) {
 			gpu::ReleaseBuffer(device, State->CloudDensityBuffer);
 		}
@@ -1169,6 +1187,7 @@ namespace engine::render {
 			SDL_ReleaseWindowFromGPUDevice(device, State->Window);
 		}
 		State->ReleaseHeadlessFrames();
+		gpu::ReleaseParkedTargets(device);
 		State->GpuQueues.ReleaseForDeviceDestruction();
 		gpu::ForgetDevice(device);
 		for (auto *shader : State->PipelineShaders)

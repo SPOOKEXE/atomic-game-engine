@@ -520,6 +520,9 @@ namespace engine::render {
 		// Pixel content generation, distinct from animation timing. Missing names return zero.
 		uint64_t RevisionOf(const core::Name &name, core::Name owner = {}) const;
 
+		// The same for the picture alone: levels that stream in and out leave it as it is.
+		uint64_t ContentRevisionOf(const core::Name &name, core::Name owner = {}) const;
+
 		// Copies only the decoded base level retained by `Add`. This never reads
 		// device memory and never falls back across content owners. Refusal leaves
 		// `out` unchanged.
@@ -602,6 +605,13 @@ namespace engine::render {
 			return UploadedBytes;
 		}
 
+		// Calls `visit(name, bytes)` for every texture of every owner, in no
+		// order, with the device bytes of the levels it holds now.
+		template <class Visit> void EachResident(Visit &&visit) const {
+			for (const auto &[key, entry] : Textures)
+				visit(core::Name::FromId(static_cast<uint32_t>(key)), uint64_t(entry.Bytes));
+		}
+
 		// Content texture capacity for this table, in bytes.
 		size_t CapacityBytes() const {
 			return MaximumBytes;
@@ -627,6 +637,8 @@ namespace engine::render {
 			SDL_GPUTexture *Texture = nullptr;
 			size_t Bytes = 0;
 			uint64_t Revision = 0;
+			// The revision its picture came with, once a streamed level has changed `Revision`.
+			uint64_t Content = 0;
 
 			// **What was uploaded, because a caller cannot ask the device.** A
 			// nine-sliced or tiled `ImageLabel` is laid out in *source* pixels -
@@ -660,7 +672,7 @@ namespace engine::render {
 
 			// The decoded base level is retained for exact host-owned export. Mips
 			// stay device-only: the export seam promises source pixels, not a second
-			// unbounded copy of every upload chain.
+			// unbounded copy of every upload chain. Empty while `Stream` holds them.
 			std::vector<std::byte> SourcePixels;
 			TextureCopyStatus CopyStatus = TextureCopyStatus::Unsupported;
 

@@ -84,6 +84,7 @@ namespace engine::render {
 			}
 			++synced;
 		}
+		if (synced > 0) PrepareWetnessPipelines(*State, rain);
 		for (auto at = rain.Wetness.begin(); at != rain.Wetness.end();) {
 			if (at->first.Owner == owner.Id() && at->second.Seen != pass) {
 				rain.Release(at->second);

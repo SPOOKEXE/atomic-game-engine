@@ -250,6 +250,7 @@ namespace engine::render {
 			IncomingBytes -= bytes;
 			entry.Texture = swap.Texture;
 			entry.Bytes = bytes;
+			if (entry.Content == 0) entry.Content = entry.Revision;
 			entry.Revision = ++ContentGeneration;
 			// What the picture showed before the swap is what it starts from after it.
 			stream.Fade = std::max(stream.Fade + float(stream.Resident) - float(swap.Level), 0.0f);

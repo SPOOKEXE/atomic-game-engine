@@ -6,7 +6,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
-#include <engine/graph/Cull.hpp>
+#include <engine/graph/Frustum.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/interface/InterfacePass.hpp>
@@ -171,7 +171,7 @@ namespace engine::render {
 	) {
 		ENGINE_PROFILE_CAT("world shaders prepare", core::ProfileCategory::Render);
 		library.Refresh(store, owner, edits);
-		library.RefreshLenses(store, owner);
+		library.RefreshLenses(store, owner, edits);
 		for (const auto name : library.Changed()) {
 			const auto *module = library.Find(name, owner);
 			if (module != nullptr && !module->Error.empty())
@@ -187,8 +187,8 @@ namespace engine::render {
 		(void)scene::DemandedSurfaceShaders(store, materials);
 		scene::DemandedLensShaders(store, lenses);
 		const auto grade = postProcessing ? scene::PostProcessShaderOf(store) : core::Name{};
-		// Asked only while the device lacks one, as it walks every surface.
-		std::vector<core::Name> idle;
+		// What something is drawn with is made first, as it has a stand-in until then. Asked
+		// only while the device lacks one, as it walks every surface.
 		const auto lacks = [&](bool (Renderer::*has)(const core::Name &, core::Name) const) {
 			return [&, has](const core::Name &name) {
 				const auto *module = library.Find(name, owner);
@@ -197,10 +197,16 @@ namespace engine::render {
 			};
 		};
 		if (edits == ShaderEdits::Behind && (std::ranges::any_of(materials, lacks(&Renderer::HasShader)) ||
-											 std::ranges::any_of(passes, lacks(&Renderer::HasPassShader))))
+											 std::ranges::any_of(passes, lacks(&Renderer::HasPassShader)))) {
+			std::vector<core::Name> idle;
 			(void)scene::IdleShaders(store, idle);
+			for (auto *names : {&materials, &passes})
+				std::ranges::stable_partition(*names, [&](const core::Name &name) {
+					return std::ranges::find(idle, name) == idle.end();
+				});
+		}
 		const bool deviceChanged =
-			renderer.PrepareShaders(library, materials, lenses, grade, owner, passes, edits, idle);
+			renderer.PrepareShaders(library, materials, lenses, grade, owner, passes, edits);
 		if (interface == nullptr) return deviceChanged;
 		gui::DemandedShaders(store, pictures);
 		const bool ownerChanged = interface->SetContentOwner(owner);
@@ -651,25 +657,21 @@ namespace engine::render {
 	) {
 		ENGINE_PROFILE_CAT("world camera scene", core::ProfileCategory::Render);
 		const core::CFrame &visibilityFrame = view.VisibilityCameraFrame();
-		static thread_local std::vector<uint32_t> visible;
-		static thread_local std::vector<core::AABB> receivers;
+		std::span<const core::AABB> receivers;
 		std::optional<graph::Frustum> frustum;
-		receivers.clear();
 		if (extent.X > 0.0f && extent.Y > 0.0f) {
 			const scene::CameraMatrices matrices =
 				view.Projection ? scene::ResolveSurfaceCamera(visibilityFrame, *view.Projection)
 								: scene::ResolveCamera(visibilityFrame, view.Camera, extent.X / extent.Y);
 			frustum = graph::Frustum::FromViewProjection(matrices.ViewProjection);
-			visible.clear();
-			if (WantsLightReceivers(store)) graph::Cull(view.Instances, *frustum, visible);
-			receivers.reserve(visible.size());
-			for (const uint32_t index : visible) {
-				receivers.push_back(graph::BoundsOf(view.Instances[index]));
-			}
+			receivers = frame.Receivers.Collect(store, view.Instances, *frustum);
 		}
 		const core::Vector3 eye = view.SeenFrom().Position;
-		CollectLights(store, eye, receivers, frame.Lights);
-		frame.VolumeCount = scene::ResolveVolumes(store, eye, receivers, frame.Volumes);
+		static thread_local std::vector<SceneLight> rest;
+		CollectLights(store, eye, receivers, frame.Lights, &rest);
+		frame.VolumeCount = scene::ResolveVolumes(
+			store, frustum ? VolumeSightOf(eye, *frustum) : scene::VolumeSight{.Eye = eye}, frame.Volumes
+		);
 		View visibilityView = view;
 		visibilityView.CameraFrame = visibilityFrame;
 		visibilityView.VisibilityFrame.reset();
@@ -679,6 +681,10 @@ namespace engine::render {
 		weatherView.Lighting.Volumes = frame.Volumes;
 		weatherView.Lighting.VolumeCount = frame.VolumeCount;
 		CollectWeatherEffects(store, weatherView, frame.WeatherEffects, frame.Ribbons, frame.Lights);
+		// The weather adds its own fog to the volumes.
+		const auto &drawn =
+			frame.WeatherEffects.HasLighting ? frame.WeatherEffects.Lighting : weatherView.Lighting;
+		frame.Glow = frame.GlowField.Update(rest, std::span(drawn.Volumes).first(drawn.VolumeCount), eye);
 	}
 
 	void BindWorldCameraScene(const WorldCameraFrame &frame, double seconds, View &view) {
@@ -691,6 +697,7 @@ namespace engine::render {
 				: std::span<const GpuParticleFieldView>{};
 		view.OverrideLighting = true;
 		view.Lights = frame.Lights;
+		view.Glow = frame.Glow;
 		view.Surfaces = frame.Surfaces;
 		view.RibbonVertices = frame.Ribbons.Vertices;
 		view.RibbonRuns = frame.Ribbons.Runs;

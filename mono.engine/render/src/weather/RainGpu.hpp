@@ -17,13 +17,18 @@
 // the GPU and never streamed, so they sit outside the texture table on their
 // own budget line, `WETNESS_BUDGET_BYTES`.
 //
+// An entry sleeps while it is dry: with no rain, no splash and no water left
+// nothing changes its image, so it is neither stepped nor read back.
+//
 // @tier L12 · client
 
+#include "../RendererAccess.hpp"
 #include "../pipeline/TargetPipelines.hpp"
 
 #include <engine/core/Name.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/ecs/Entity.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -33,6 +38,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -46,6 +52,9 @@ namespace engine::render {
 	// may land or start among all of them.
 	inline constexpr double WETNESS_READBACK_SECONDS = 0.5;
 	inline constexpr uint32_t WETNESS_READBACKS_PER_FRAME = 4;
+	// The wettest texel's film, soak or drops under which a drying surface is
+	// dry: too little to move an eight bit colour.
+	inline constexpr float WETNESS_DRY = 1.0f / 1024.0f;
 	// Strokes one update applies; later ones wait for the next frame.
 	inline constexpr uint32_t WETNESS_STROKES_PER_FRAME = 16;
 	// The drop grid's cells per UDIM tile side, for `SetDrops`.
@@ -108,9 +117,21 @@ namespace engine::render {
 		// The last step, on the renderer's animation clock.
 		double SteppedSeconds = -1.0;
 		uint64_t SteppedFrame = 0;
+		// The mesh version whose UVs the image covers.
+		uint64_t Mesh = 0;
+		// Whether the image holds no water at all.
+		bool Dry = false;
+		// Whether a step changed the image since the last readback began, and
+		// whether water arrived in one.
+		//@{
+		bool Unread = false;
+		bool Watered = false;
+		//@}
 
-		// An outstanding readback of layer 0 and when the last one started.
+		// An outstanding readback of layer 0's cells, the image size it is of
+		// and when the last one started.
 		SDL_GPUTransferBuffer *Download = nullptr;
+		uint32_t DownloadBytes = 0;
 		SDL_GPUFence *Fence = nullptr;
 		uint32_t DownloadWidth = 0;
 		uint32_t DownloadHeight = 0;
@@ -153,7 +174,15 @@ namespace engine::render {
 		SDL_GPUGraphicsPipeline *Unwrap = nullptr;
 		SDL_GPUComputePipeline *Update = nullptr;
 		SDL_GPUComputePipeline *Resolve = nullptr;
+		SDL_GPUComputePipeline *Reduce = nullptr;
 		bool PipelinesTried = false;
+		// Makes the four above beside the frames, from the first
+		// `SurfaceWetness` on. They are its own until it is joined.
+		std::optional<parallel::TaskScope> Making;
+		// What `wetness-reduce.comp` writes, copied out at once.
+		SDL_GPUBuffer *Cells = nullptr;
+		// The renderer's own, for its fetches.
+		SDL_GPUSampler *Sampler = nullptr;
 		// The splash ring weather particles write where rain lands, and the
 		// pipeline that draws it.
 		SDL_GPUBuffer *Splashes = nullptr;
@@ -173,6 +202,10 @@ namespace engine::render {
 		// Releases an entry's GPU objects and takes its bytes off the line.
 		void Release(WetnessEntry &entry);
 	};
+
+	// Begins the `surface-wetness` node's pipelines beside the frames, once.
+	// The node waits for them only when there is water to draw.
+	void PrepareWetnessPipelines(RendererAccess::Impl &state, RainResources &rain);
 
 	// The ortho rows and matrix of an exposure map of side `extent` metres
 	// round `centre`, looking along `direction`, with its depth range
@@ -209,9 +242,36 @@ namespace engine::render {
 		float texelUv
 	);
 
-	// Film, soak and drop means and the grid `GetWetness` samples, from one
-	// RGBA16F layer of `width` by `height` texels; texels marked uncovered
-	// (a negative clock) are left out.
+	// One cell of a readback, as `wetness-reduce.comp` writes it: sums over its
+	// covered texels, how many those are, and the most water of any kind in one.
+	struct WetnessCell {
+		float Film = 0.0f;
+		float Soak = 0.0f;
+		float Drops = 0.0f;
+		float Covered = 0.0f;
+		float Wettest = 0.0f;
+	};
+
+	// The first of `texels` that `cell` of `cells` holds, as in
+	// `wetness-reduce.comp`. The one of `cells` is past the last.
+	constexpr uint32_t WetnessCellStart(uint32_t cell, uint32_t texels, uint32_t cells) {
+		return (cell * texels + cells - 1) / cells;
+	}
+
+	// Film, soak and drop means and the grid `GetWetness` samples, from the
+	// cells of a `width` by `height` image. Empty for too few cells.
 	scene::SurfaceWetnessReading
-	ReduceWetness(std::span<const uint16_t> halves, uint32_t width, uint32_t height, uint32_t tiles);
+	WetnessReadingOf(std::span<const WetnessCell> cells, uint32_t width, uint32_t height, uint32_t tiles);
+
+	// Whether a step would leave an entry's image as it is: dry, no rain at
+	// `rate`, no splash waiting, the drops drawn and `mesh` still the one the
+	// image covers. Wipes of a dry surface change nothing.
+	bool WetnessSleeps(const WetnessEntry &entry, float rate, uint64_t mesh);
+
+	// Notes a step with the first `strokes` of the waiting ones in, and takes them away.
+	void NoteWetnessStep(WetnessEntry &entry, float rate, uint64_t mesh, uint32_t strokes);
+
+	// Notes a landed readback. Water too little to see has the next step clear
+	// the image, unless more arrived since.
+	void NoteWetnessCells(WetnessEntry &entry, float rate, std::span<const WetnessCell> cells);
 }

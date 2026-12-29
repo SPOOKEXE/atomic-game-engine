@@ -101,7 +101,8 @@ Parts do not do this: a refused part casts its mesh or a coarse copy.
 The first time something far wants one, the device draws the mesh from 256
 directions into one set of three images, one row of 16 views a frame. A mesh of more
 than 62,500 triangles gets fewer views a frame, so that no frame draws over a million
-triangles for it; one over a million draws one view a frame. A view is 64 pixels wide. The directions are the points of a square folded into an octahedron,
+triangles for it; one over a million draws one view a frame. No frame records more than 64
+draws for it either, unless one view alone takes more. A view is 64 pixels wide. The directions are the points of a square folded into an octahedron,
 so neighbours in the image are neighbours in angle and the whole sphere is covered.
 The images hold colour, normal and depth, and roughness, metalness and how open a
 place is to the sky.
@@ -126,6 +127,15 @@ Wood is darker than the leaves round it, so most of a pixel's light can be the l
 half of the pixel is bark. A plant has no use for the image of roughness, which its species
 sets, and keeps the light of its leaves there. That light is what the sun shines through.
 
+A crown shades itself. Its mesh and its impostor both take the leaves for an even haze
+(`CrownShade`), which is dark on the far side of the crown and light on the near one, but has
+no shadow of one clump on the next. An impostor adds those from its own atlas: the view
+nearest to the sun's direction already says how far out the first leaf on that side is, so
+what lies far behind that leaf is darkened and the leaf itself is lightened. The two even out,
+so the crown as a whole stays as bright as the haze makes it. It follows the sun by itself,
+takes two reads a pixel and no memory. A species with `CrownShade` at 0 has none of it, and
+neither do parts.
+
 A picture under a dozen pixels wide is read from one of the three alone, five reads in place
 of fifteen. Which one is drawn by lot from its place in the world, with their shares as the
 odds, so when the eye goes round a wood its trees turn one at a time and not all at once.
@@ -133,18 +143,30 @@ odds, so when the eye goes round a wood its trees turn one at a time and not all
 While a mesh and its impostor change over, for the last 12 % of the distance, both
 are drawn and a pattern of pixels fades the impostor in.
 
-A bake starts again when the mesh or one of its textures changes. After a texture the
-old atlas stays in use and its views change over a row at a time. After another mesh the
-simplest level is drawn until the new one is done. Textures that are still arriving hold it
-back.
+An atlas belongs to what it shows and not to a name. The mesh is read first, 16,384 vertices
+a frame, for a number that stands for its content. Two worlds that hold the same tree, and
+two panels of Studio, share one atlas. A mesh that is streamed out and made again finds its
+atlas again. Nothing is written to disk.
+
+A bake starts again when the mesh or the picture on one of its textures changes. After a
+texture the old atlas stays in use and its views change over a row at a time. After another
+mesh the simplest level is drawn until the new one is done, and a mesh that changes all the
+time is left alone until it stands still. Textures that are still arriving hold a bake back.
+Levels of a texture that stream in and out do not start one, with one exception: an atlas that
+was made while a texture had less detail than 256 pixels is made once more when it has them.
+
+What the check found is remembered for as long as the look is. An atlas that lost its place
+and gets one again is drawn again, but not checked again. The comparison itself runs on a
+worker thread.
 
 ## What it costs
 
 One atlas is 16 MiB of video memory, and there are at most 16 of them. When a
-seventeenth is wanted the one longest unused goes. When the frame draws all of them,
-the one that saves the fewest triangles leaves its place to a mesh that would save more
-than twice as many, and otherwise the mesh without a place keeps its simplest
-level. While something is baked, 21 MiB more are held, and given back 240 frames
+seventeenth is wanted the one longest unused goes, if nothing asked for it in the last 8
+frames. Every panel of Studio is a frame of its own, so what one panel leaves unused may be
+on the next. When all of them are in use, the one that saves the fewest triangles leaves its
+place to a mesh that would save more than four times as many, and otherwise the mesh without
+a place keeps its simplest level. While something is baked, 21 MiB more are held, and given back 240 frames
 later.
 
 Measured by `mono.engine/render/tests/impostor/ImpostorCost.cpp`: `dev` preset with
@@ -198,8 +220,8 @@ between them. While it runs a frame takes 5.5 ms where it took 4.9 ms, and the w
 the CPU. The first bake after a start is no slower: its longest frame was 14.6 ms.
 
 A mesh of a million triangles takes 293 frames of 0.25 ms on the GPU (0.32). When a frame
-drew 16 views of any mesh it was 19 frames of 3.97 ms. Its two million vertices are read
-first, 100,000 a frame.
+drew 16 views of any mesh it was 19 frames of 3.97 ms. Its two million vertices were read
+first, 100,000 a frame. It is 16,384 a frame now, so such a mesh waits longer for its bake.
 
 **From how many triangles it pays**, counted in the simplest level, with ten thousand on
 the screen and the time of the camera passes on the GPU:
@@ -225,7 +247,8 @@ place in memory for another.
   pixels, a plain ring 0.7 to 0.9 of it. Mixing three views is the smaller part of
   that: the nearest view alone brings half up to 0.57, but it lets a crate crawl 1.7
   times as much as its mesh when one turns past it. Giving that view more weight does
-  the same, so the plain mix stays.
+  the same, so the plain mix stays. These numbers are without `CrownShade`. With it a crown
+  also throws [its own shadows](#how-it-is-made).
 - The sun's near map and the shadows of lamps draw the mesh.
 - A plant whose impostor is refused casts its simplest mesh into the sun's middle and far
   maps until its atlas is there, and always when even its shade would be wrong.

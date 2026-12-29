@@ -25,9 +25,9 @@ namespace engine::render {
 			ComputeShape{"imagegraph-r16.comp", 4, 0, 1, 0, 8, 8},
 			ComputeShape{"imagegraph-rg8.comp", 4, 0, 1, 0, 8, 8},
 			// Seconds each, and only for worlds lit by rays, so last.
-			ComputeShape{"ray-lighting-reflect.comp", 7, 8, 5, 0, 8, 8, 2},
-			ComputeShape{"ray-lighting-bounce.comp", 7, 8, 5, 0, 8, 8, 2},
-			ComputeShape{"ray-lighting-shadow.comp", 7, 8, 5, 0, 8, 8, 2},
+			ComputeShape{"ray-lighting-reflect.comp", 7, 8, 8, 0, 8, 8, 2},
+			ComputeShape{"ray-lighting-bounce.comp", 7, 8, 8, 0, 8, 8, 2},
+			ComputeShape{"ray-lighting-shadow.comp", 7, 8, 8, 0, 8, 8, 2},
 		};
 		return SHAPES;
 	}

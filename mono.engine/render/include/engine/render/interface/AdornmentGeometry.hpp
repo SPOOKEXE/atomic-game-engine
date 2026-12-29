@@ -40,6 +40,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -165,11 +166,13 @@ namespace engine::render {
 		// @param store The world.
 		// @param extra Host lines to draw after the world's, such as an
 		//              editor's diagnostics.
-		// @param faces Host faces, drawn with the world's own.
+		// @param faces Host faces, drawn after the world's own. They are held and
+		//              not copied, and while the same ones are given again nobody
+		//              looks at them, so tens of thousands cost a still view nothing.
 		void Build(
 			ecs::Store &store,
 			std::span<const AdornmentLine> extra = {},
-			std::span<const AdornmentFace> faces = {}
+			std::shared_ptr<const std::vector<AdornmentFace>> faces = nullptr
 		);
 
 		// The lines, valid until the next `Build`.
@@ -188,9 +191,15 @@ namespace engine::render {
 			return Fills;
 		}
 
+		// The host's faces, valid until the next `Build`.
+		std::span<const AdornmentFace> HostFaces() const {
+			return Hosted != nullptr ? std::span<const AdornmentFace>(*Hosted)
+									 : std::span<const AdornmentFace>{};
+		}
+
 		// Whether the last Build produced nothing to draw.
 		bool Empty() const {
-			return Segments.empty() && Fills.empty();
+			return Segments.empty() && Fills.empty() && HostFaces().empty();
 		}
 
 		// Changes whenever a Build produces lines or faces that differ from
@@ -263,6 +272,8 @@ namespace engine::render {
 
 		std::vector<AdornmentLine> Segments;
 		std::vector<AdornmentFace> Fills;
+		// Held for as long as it is compared with, so its address names its content.
+		std::shared_ptr<const std::vector<AdornmentFace>> Hosted;
 		std::vector<ShapeCall> Calls;
 		std::vector<AdornmentLine> PreviousSegments;
 		std::vector<AdornmentFace> PreviousFills;

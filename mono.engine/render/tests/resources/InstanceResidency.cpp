@@ -467,3 +467,69 @@ TEST_CASE("a parallel refresh of held slots matches serial updates", "[render][r
 	CHECK(rows.Holds(second, Key(2)));
 	CHECK_FALSE(rows.Holds(third, Key(3)));
 }
+
+TEST_CASE("touching a whole view keeps its rows and releases what it left out", "[render][residency]") {
+	InstanceResidency rows;
+	std::vector<uint32_t> slots;
+	uint64_t covered = 0;
+	rows.BeginFrame(1);
+	for (uint64_t source = 1; source <= 4; source++)
+		slots.push_back(rows.Upsert(Key(source), Row(static_cast<float>(source))));
+
+	const auto view = [&](uint64_t frame) {
+		rows.BeginFrame(frame);
+		rows.TouchAll(slots, rows.SeenNone(), covered);
+	};
+	view(2);
+	CHECK(covered != 0);
+	const uint64_t remembered = covered;
+	const uint64_t generation = rows.Generation();
+	for (uint64_t frame = 3; frame < 6; frame++)
+		view(frame);
+	CHECK(covered == remembered);
+	CHECK(rows.LiveCount() == 4);
+	CHECK(rows.Generation() == generation);
+
+	// A row another view added is not this view's, so it goes once nobody shows it.
+	rows.Upsert(Key(9), Row(9.0f));
+	view(6);
+	CHECK(rows.LiveCount() == 5);
+	CHECK(covered == 0);
+	view(7);
+	CHECK(rows.LiveCount() == 4);
+	CHECK(rows.Holds(slots[0], Key(1)));
+	view(8);
+	CHECK(rows.LiveCount() == 4);
+	CHECK(covered != 0);
+
+	// A slot the view no longer has, of which the caller tells by setting `covered` back.
+	slots.pop_back();
+	covered = 0;
+	view(9);
+	CHECK(covered == 0);
+	view(10);
+	CHECK(rows.LiveCount() == 3);
+	CHECK(covered != 0);
+
+	// A second view of the frame that shows only some rows does not pass for all of them.
+	const std::vector<uint32_t> few{slots[0]};
+	uint64_t coveredFew = 0;
+	rows.TouchAll(few, rows.SeenNone(), coveredFew);
+	CHECK(coveredFew == 0);
+	rows.BeginFrame(11);
+	rows.TouchAll(few, rows.SeenNone(), coveredFew);
+	CHECK(coveredFew == 0);
+	rows.BeginFrame(12);
+	CHECK(rows.LiveCount() == 1);
+	CHECK(rows.Holds(slots[0], Key(1)));
+
+	// What one table was covered by says nothing about another.
+	InstanceResidency other;
+	other.BeginFrame(1);
+	const std::vector<uint32_t> theirs{other.Upsert(Key(1), Row(1.0f)), other.Upsert(Key(2), Row(2.0f))};
+	uint64_t mixed = remembered;
+	other.BeginFrame(2);
+	other.TouchAll(few, other.SeenNone(), mixed);
+	other.BeginFrame(3);
+	CHECK(other.LiveCount() == 1);
+}

@@ -37,6 +37,8 @@ namespace engine::render {
 		// What the container files it under, which its entry point agrees with.
 		ShaderStage Stage = ShaderStage::Fragment;
 		std::vector<uint32_t> SpirV;
+		// Reflected as it was validated, away from the frame that takes it.
+		ShaderCapabilities Capabilities = {};
 	};
 
 	// Programs by the key of the text each was compiled from. The key is the bake's own

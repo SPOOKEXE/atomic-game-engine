@@ -223,7 +223,12 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	// Only where waves reach is worked on: every piece is listed once, theirs first.
 	std::vector<uint32_t> pieces;
 	constexpr uint32_t ACROSS = 440, ALONG = 360;
-	const size_t reached = ShorePiecesOf(shore, ACROSS, ALONG, pieces);
+	ShoreReach reach = EmptyReachOf(*shore.Map);
+	REQUIRE(reach.Width == ACROSS);
+	REQUIRE(reach.Height == ALONG);
+	for (size_t heading = 0; heading < shore.Map->Ways.size(); heading++)
+		MarkReach(*shore.Map, heading, reach);
+	const size_t reached = ShorePiecesOf(shore, reach, nullptr, pieces);
 	const auto placeOf = [&](float x, float z) {
 		const auto column = static_cast<uint32_t>((x + 55.0f) * 4.0f) / SHORE_PIECE;
 		const auto row = static_cast<uint32_t>((z + 45.0f) * 4.0f) / SHORE_PIECE;
@@ -234,6 +239,10 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	CHECK(placeOf(WATERLINE, 0.0f) < reached);
 	CHECK(placeOf(40.0f, 0.0f) >= reached);
 	CHECK(placeOf(40.0f, 0.0f) < pieces.size());
+	// Where up the beach the last piece ends that is worked on, well over the highest wave.
+	float lastReached = WATERLINE;
+	while (lastReached < 40.0f && placeOf(lastReached, 0.0f) < reached)
+		lastReached += 0.5f;
 	std::ranges::sort(pieces);
 	CHECK(std::ranges::adjacent_find(pieces) == pieces.end());
 
@@ -349,4 +358,29 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	const test::CapturedImage before = draw(outward, "open sea before");
 	CHECK(Apart(open, before, {0, 0, 1, 1}) < 0.02);
 	CHECK(Apart(flat, beach.front(), strip(2.0f, 14.0f)) > 2.0);
+
+	// A shore that appears takes over from the open sea within a second. The sand over its waves
+	// was dry before, and is dry right after: it is not left wet by a sea without a beach.
+	body = store.GetMutable<scene::WaterBody>(sea);
+	body->ShoreFollowsViewer = false;
+	systems.Tick(store, TICK);
+	store.GetMutable<scene::WaterBody>(sea)->ShoreWaves = true;
+	shore = {};
+	int fading = 0;
+	for (int tick = 0; tick < 1800 && (shore.Map == nullptr || shore.Share < 1.0f); tick++) {
+		systems.Tick(store, TICK);
+		shore = water::ShoreOf(store, sea);
+		if (shore.Map == nullptr) continue;
+		last = draw(above, "appearing");
+		fading++;
+	}
+	REQUIRE(shore.Share == 1.0f);
+	CHECK(fading > 30);
+	systems.Tick(store, TICK);
+	last = draw(above, "appeared");
+	// Where the picture ends, if they go on past that.
+	REQUIRE(lastReached > 20.0f);
+	const double left = Apart(last, sand, strip(18.0f, std::min(lastReached, 30.0f) - 1.0f));
+	INFO("worked on up to x = " << lastReached << ", and the dry sand is " << left << " from dry");
+	CHECK(left < 0.5);
 }

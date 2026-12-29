@@ -41,6 +41,10 @@ layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D mirrorImage;
 layout(set = 1, binding = 3, rgba32f) uniform writeonly image2D plainImage;
 // The guide `ray-guide.glsl` tells of, from the jobs that know what is seen in a surface.
 layout(set = 1, binding = 4, rgba16f) uniform writeonly image2D guideImage;
+// The last three once more, of the glass the eye sees in front of those surfaces.
+layout(set = 1, binding = 5, rgba16f) uniform writeonly image2D glassImage;
+layout(set = 1, binding = 6, rgba32f) uniform writeonly image2D glassPlainImage;
+layout(set = 1, binding = 7, rgba16f) uniform writeonly image2D glassGuideImage;
 
 // `trace.Size` is the traced image's, `trace.Counts.x` the rays a pixel, and
 // `trace.Size.z` the frame.
@@ -90,6 +94,7 @@ bool Mirrors(Surface surface) {
 // chance, and the share and the roughness of the surface seen in it.
 vec3 mirrorPlain, mirrorShare;
 float mirrorRoughness;
+bool mirrorByChance;
 #endif
 
 // Light on its way off one layer: a ray, and whatever it runs into.
@@ -99,6 +104,7 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 	mirrorPlain = vec3(0.0);
 	mirrorShare = vec3(1.0);
 	mirrorRoughness = 0.0;
+	mirrorByChance = false;
 	plainStart = specular && Mirrors(surface);
 	bool exact = plainStart;
 #else
@@ -137,7 +143,12 @@ vec3 Gather(Surface surface, vec3 view, bool specular, bool aimed, out float rea
 			break;
 		}
 		mirrorPlain += plainFound;
-		if (way == 0) reached = gone, mirrorShare = seenShare, mirrorRoughness = seenRoughness;
+		if (way == 0) {
+			reached = gone;
+			mirrorShare = seenShare;
+			mirrorRoughness = seenRoughness;
+			mirrorByChance = reachedByChance;
+		}
 	}
 	return light;
 #else
@@ -157,9 +168,9 @@ void Glass(ivec2 pixel) {
 	float farthest = depth < job.Jitter.z ? depth * stretch : 1e30, nearest = 0.0;
 	if (job.Limits.w > 0.0) farthest = min(farthest, job.Limits.w * stretch);
 
-	imageStore(guideImage, pixel, vec4(0.0));
-	imageStore(plainImage, pixel, vec4(0.0));
-	imageStore(mirrorImage, pixel, vec4(0.0));
+	imageStore(glassGuideImage, pixel, vec4(0.0));
+	imageStore(glassPlainImage, pixel, vec4(0.0));
+	imageStore(glassImage, pixel, vec4(0.0));
 	SceneHit hit;
 	Surface surface;
 	bool found = false;
@@ -189,22 +200,20 @@ void Glass(ivec2 pixel) {
 		emittersWeighed = EMITTERS_WEIGHED;
 		hazeSeen = vec3(0.0);
 		float reached = 0.0;
-		// Where the surface is not there, straight on.
-		if (surface.Opacity < 1.0 && Sample(1u + PAIR_PASS).x >= surface.Opacity) {
-			plainStart = false;
-			sum += Bounded(Follow(Leave(surface, direction), direction, GATHERED, vec3(1.0), surface.Position, -1.0, 1u, reached));
-			distances += min(reached, FAR_AWAY);
-			shares += vec3(1.0);
-			continue;
-		}
+		// Where the surface is not there, straight on is the one way.
+		bool missing = surface.Opacity < 1.0 && Sample(1u + PAIR_PASS).x >= surface.Opacity;
 		vec3 normal = surface.Alpha > 0.003 ? VisibleNormal(surface, view, Sample(1u + PAIR_DIRECTION)) : surface.Normal;
 		float reflects = DielectricFresnel(clamp(dot(view, normal), 0.0, 1.0), surface.Index) * surface.Grazing;
 		// A sheet has a second side, which reflects some of what the first let by.
 		if (!solid) reflects = 2.0 * reflects / (1.0 + reflects);
 		vec3 off = Reflected(surface, direction, normal);
 		// The sun and the lamps shine on the body as well as on its skin.
-		Lobes aimed = DirectLobes(body, view, 1u, AIM_SUN | AIM_LOCAL, true);
-		vec3 light = aimed.Specular + (1.0 - passing) * aimed.Diffuse, plain = surface.Emission;
+		vec3 light = vec3(0.0), plain = vec3(0.0);
+		if (!missing) {
+			Lobes aimed = DirectLobes(body, view, 1u, AIM_SUN | AIM_LOCAL, true);
+			light = aimed.Specular + (1.0 - passing) * aimed.Diffuse;
+			plain = surface.Emission;
+		}
 		vec3 share = vec3(1.0);
 		float seen = 0.0;
 		sideCarried = vec3(0.0);
@@ -212,9 +221,12 @@ void Glass(ivec2 pixel) {
 		// right where the picture is sharpest: off the skin, through it, off the body, and last
 		// the smaller part at a border one of these came to. In a loop, since a program that has
 		// `Follow` in it more than once is much slower.
-		for (int way = 0; way < 4; ++way) {
+		for (int way = 0; way < (missing ? 1 : 4); ++way) {
 			vec3 goes = off, carried = vec3(reflects);
-			if (way == 1) {
+			if (missing) {
+				goes = direction;
+				carried = vec3(1.0);
+			} else if (way == 1) {
 				goes = solid ? Refracted(surface, direction, normal, surface.Index)
 							 : normalize(off - 2.0 * dot(off, surface.Normal) * surface.Normal);
 				if (dot(goes, surface.Facing) >= 0.0) goes = direction;
@@ -228,11 +240,12 @@ void Glass(ivec2 pixel) {
 			}
 			if (Luminance(carried) < 1e-3) continue;
 			pathInside = way == 3 ? sideInside : way == 1 && solid;
-			plainStart = way != 2 && surface.Alpha <= 0.003 && surface.Opacity >= 1.0;
+			plainStart = !missing && way != 2 && surface.Alpha <= 0.003 && surface.Opacity >= 1.0;
 			float gone;
 			light += Follow(way == 3 ? sideOrigin : Leave(surface, goes), goes, GATHERED, carried, surface.Position, -1.0, 1u, gone);
 			plain += plainFound;
-			if (way == (reflects < 0.5 ? 1 : 0)) reached = gone, share = seenShare, seen = seenRoughness;
+			if (missing) reached = gone;
+			else if (way == (reflects < 0.5 ? 1 : 0)) reached = gone, share = seenShare, seen = seenRoughness;
 		}
 		sum += Bounded(light);
 		plains += Bounded(plain);
@@ -243,11 +256,11 @@ void Glass(ivec2 pixel) {
 	sum /= float(count);
 	float share = PackShare(shares / float(count));
 	imageStore(
-		guideImage, pixel,
+		glassGuideImage, pixel,
 		vec4(FoldNormal(surface.Normal), max(sqrt(surface.Alpha), rough / float(count)), min(hit.Distance / stretch, 65000.0))
 	);
-	imageStore(plainImage, pixel, vec4(plains / float(count), share));
-	imageStore(mirrorImage, pixel, vec4(sum / UnpackShare(share), distances / float(count)));
+	imageStore(glassPlainImage, pixel, vec4(plains / float(count), share));
+	imageStore(glassImage, pixel, vec4(sum / UnpackShare(share), distances / float(count)));
 }
 #endif
 
@@ -261,6 +274,9 @@ void main() {
 		imageStore(mirrorImage, pixel, vec4(0.0));
 		imageStore(plainImage, pixel, vec4(0.0));
 		imageStore(guideImage, pixel, vec4(0.0));
+		imageStore(glassImage, pixel, vec4(0.0));
+		imageStore(glassPlainImage, pixel, vec4(0.0));
+		imageStore(glassGuideImage, pixel, vec4(0.0));
 		return;
 	}
 	if (any(greaterThanEqual(pixel, ivec2(trace.Size.xy)))) return;
@@ -327,6 +343,7 @@ void main() {
 	bool exact = Mirrors(surface);
 	vec3 plain = vec3(0.0), share = vec3(0.0);
 	float shown = 0.0;
+	bool chance = false;
 #else
 	const bool exact = false;
 #endif
@@ -378,6 +395,7 @@ void main() {
 			plain += Bounded(mirrorPlain / Reflectance(surface, nv));
 			share += mirrorShare;
 			shown += mirrorRoughness;
+			chance = chance || mirrorByChance;
 #endif
 		} else {
 			// The sun has a shadow of its own, whose edge the noise of the rest would
@@ -403,6 +421,7 @@ void main() {
 					plain += Bounded(mirrorPlain / Reflectance(surface, nv));
 					share += mirrorShare;
 					shown += mirrorRoughness;
+					chance = chance || mirrorByChance;
 #endif
 				} else {
 					around += light;
@@ -422,7 +441,7 @@ void main() {
 		float packs = PackShare(share / float(count));
 		if (RAY_JOB == JOB_REFLECT) first /= UnpackShare(packs);
 		else second /= UnpackShare(packs);
-		guide.z = SEEN_IN_MIRROR + shown / float(count);
+		guide.z = SEEN_IN_MIRROR + shown / float(count) + (chance ? SEEN_BY_CHANCE : 0.0);
 		imageStore(guideImage, pixel, guide);
 		imageStore(plainImage, pixel, vec4(plain / float(count), packs));
 	}

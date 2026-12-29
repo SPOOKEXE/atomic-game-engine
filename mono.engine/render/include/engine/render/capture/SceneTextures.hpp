@@ -118,6 +118,15 @@ namespace engine::render {
 	//         never been drawn into.
 	SceneExtent SceneTextureExtent(const Renderer &renderer, size_t slot = 0);
 
+	// Gives back every image a scene slot holds: its target, the pictures kept of
+	// it and the images its graph drew. For a view that is out of sight. The next
+	// one drawn into the slot starts as the first did, so the caller has to ask
+	// for all of it.
+	//
+	// @return `false` while a picture of it is still on its way, to be asked again.
+	// @since v0.28
+	bool ReleaseSceneImages(Renderer &renderer, size_t slot);
+
 	// The drawn fraction of `ResourceTexture`, including half-resolution
 	// resources such as ambient occlusion.
 	SceneExtent ResourceTextureExtent(const Renderer &renderer, core::Name resource, size_t slot = 0);

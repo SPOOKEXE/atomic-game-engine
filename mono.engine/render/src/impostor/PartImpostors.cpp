@@ -1,5 +1,6 @@
 #include "impostor/PartImpostors.hpp"
 
+#include "ContentHash.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "SceneDepth.hpp"
@@ -69,6 +70,12 @@ namespace engine::render {
 			return uint64_t(high) << 32 | low;
 		}
 
+		// Which channel of the packed map holds what.
+		uint32_t PartImpostorChannels(const scene::DrawInstance &row) {
+			return uint32_t(row.RoughnessChannel) | uint32_t(row.OcclusionChannel) << 8 |
+				   uint32_t(row.HeightChannel) << 16 | uint32_t(row.MetalnessChannel) << 24;
+		}
+
 		// Whether a picture taken once can stand for a row at all. What moves, glows,
 		// shows another view or is drawn by a shader of its own cannot.
 		bool PartImpostorPlain(const scene::DrawInstance &row) {
@@ -88,8 +95,7 @@ namespace engine::render {
 				key,
 				PartImpostorPair(
 					PackColour({row.SurfaceColour.R, row.SurfaceColour.G, row.SurfaceColour.B, 1.0f}),
-					uint32_t(row.RoughnessChannel) | uint32_t(row.OcclusionChannel) << 8 |
-						uint32_t(row.HeightChannel) << 16 | uint32_t(row.MetalnessChannel) << 24
+					PartImpostorChannels(row)
 				)
 			);
 			key = scene::MixSignature(
@@ -148,6 +154,8 @@ namespace engine::render {
 		};
 		look.Mesh = meshOf(row.Mesh);
 		if (look.Mesh == nullptr) return found->second;
+		// Two worlds can each have a made mesh of this name.
+		look.Key = scene::MixSignature(key, state.ViewMeshOwner(row.Mesh, content, world).Id());
 		const MeshEntry *coarsest = look.Mesh;
 		for (uint8_t level = 1; level < row.LodLevels; ++level) {
 			const MeshEntry *const mesh = meshOf(row.LodMeshes[level - 1]);
@@ -160,7 +168,7 @@ namespace engine::render {
 			row.LodTargetQuadArea > 0.0f ? row.LodTargetQuadArea : scene::DEFAULT_TARGET_QUAD_AREA
 		);
 		look.Fits = look.Triangles >= PART_IMPOSTOR_LEAST_TRIANGLES;
-		if (look.Fits) look.Atlas = state.Impostors->Find(key, *look.Mesh);
+		if (look.Fits) look.Atlas = state.Impostors->Find(look.Key, *look.Mesh);
 		return found->second;
 	}
 
@@ -363,7 +371,11 @@ namespace engine::render {
 		const core::Name content = view.ContentOwnerOf(row.SourceWorld);
 		const core::Name world = row.SourceWorld.IsValid() ? row.SourceWorld : view.WorldName;
 		uint64_t recipe = 1;
-		bool ready = true;
+		ContentHash worn;
+		worn.Add(uint64_t(PackColour({row.SurfaceColour.R, row.SurfaceColour.G, row.SurfaceColour.B, 1.0f})))
+			.Add(uint64_t(PackAppearance(row.Alpha, row.AlphaCutoff, row.Resample)))
+			.Add(PartImpostorChannels(row));
+		bool ready = true, blurred = false;
 		const auto read = [&](const core::Name &name) {
 			if (!name.IsValid() || !ready) return;
 			// A set of tiles is drawn once for each, which a picture need not be told
@@ -373,7 +385,9 @@ namespace engine::render {
 					state.TextureContentOwnerWithFallback(texture, content, world, view.WorldName);
 				ready = ready && (state.Textures.Find(texture, owner) != nullptr ||
 								  !state.AwaitingTexture(texture, owner));
-				recipe = scene::MixSignature(recipe, state.Textures.RevisionOf(texture, owner));
+				worn.Add(texture.Id()).Add(owner.Id());
+				recipe = scene::MixSignature(recipe, state.Textures.ContentRevisionOf(texture, owner));
+				blurred = blurred || BlursImpostor(state.Textures, texture, owner);
 				// A sheet that plays has no one picture.
 				const FlipbookCell cell = state.Textures.CellOf(texture, state.AnimationSeconds, owner);
 				ready = ready && cell.Scale == 1.0f;
@@ -391,8 +405,11 @@ namespace engine::render {
 			  row.RoughnessMap,
 			  row.OcclusionMap,
 			  row.MetalnessMap,
-			  row.PackedPbrMap})
+			  row.PackedPbrMap}) {
+			// Which map it is counts, whether the others are there or not.
+			worn.Add(name.Id());
 			read(name);
+		}
 		if (!row.Texture.IsValid())
 			for (const core::Name &name : look.Mesh->Textures)
 				read(name);
@@ -400,7 +417,9 @@ namespace engine::render {
 
 		ImpostorSubject subject;
 		subject.Key = look.Key;
+		subject.Look = worn.Value();
 		subject.Recipe = recipe;
+		subject.Blurred = blurred;
 		subject.Mesh = look.Mesh;
 		subject.Worth = double(look.Wanting) * look.Triangles;
 		subject.Draw = [this, &state, index = look.Row](

@@ -26,6 +26,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -50,6 +51,8 @@ namespace engine::render {
 			bool Shared = false;
 			// Why it is refused. One that has it from the start is never made.
 			std::string Error = {};
+			// Whether the rest is worth having without it. Its pipelines are then left null.
+			bool Optional = false;
 		};
 
 		// @param subject What a refusal calls it, such as "shader 'moss'".
@@ -72,6 +75,13 @@ namespace engine::render {
 			size_t vertex,
 			size_t fragment
 		);
+		// Adds a compute pipeline of 8 by 8 texels a group, which is a program and a pipeline in
+		// one. One that is refused is logged and left null, and the rest is had without it.
+		//
+		// @param words Has to outlive the building.
+		// @param slot As for `AddPipeline`.
+		void
+		AddCompute(SDL_GPUComputePipeline *&slot, std::span<const uint32_t> words, const ShaderSlots &slots);
 		// Has every pipeline added for the formats `kept` built for `stored` as well, so
 		// that installing it leaves none to build. One the device refuses is left out.
 		void AddTwins(TargetFormats kept, TargetFormats stored);
@@ -112,9 +122,26 @@ namespace engine::render {
 			size_t Of = 0;
 		};
 
+		struct Compute {
+			SDL_GPUComputePipeline **Slot = nullptr;
+			std::span<const uint32_t> Words;
+			ShaderSlots Slots;
+			SDL_GPUComputePipeline *Built = nullptr;
+			std::string Error;
+		};
+
 		void Make(Program &program) const;
 		void Make(Pipeline &pipeline) const;
-		// One piece of `Behind` that the caller took: a program, or after them a pipeline.
+		void Make(Compute &compute) const;
+		// The words as the device takes them, translated into `translated` for Metal.
+		//
+		// @return Nothing when they cannot be translated, with `error` saying why.
+		std::optional<std::span<const Uint8>>
+		CodeOf(std::span<const uint32_t> words, std::string &translated, std::string &error) const;
+		// Whether both shaders of a pipeline are there.
+		bool Ready(const Pipeline &pipeline) const;
+		// One piece of `Behind` that the caller took: a program, or after them a pipeline, or
+		// after those a compute pipeline.
 		void MakePiece(size_t piece);
 		bool Refused() const;
 		bool Accepted() const;
@@ -124,7 +151,8 @@ namespace engine::render {
 		std::string Subject;
 		std::vector<Program> Programs;
 		std::vector<Pipeline> Pipelines;
-		// The programs and then the pipelines, once this runs behind.
+		std::vector<Compute> Computes;
+		// The programs, the pipelines and then the compute pipelines, once this runs behind.
 		SharedWork Behind;
 	};
 }

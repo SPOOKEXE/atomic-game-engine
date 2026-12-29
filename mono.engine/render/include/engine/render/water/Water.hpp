@@ -33,4 +33,8 @@ namespace engine::render {
 	// a host adds to its damage. False for a world without water and for one
 	// whose clock stands still.
 	[[nodiscard]] bool WaterMoving(const Renderer &renderer, core::Name owner);
+	// The same for a host with several panels: whether the picture in target `slot` is older
+	// than the water. One world in two panels moves for the first that syncs it, and the second
+	// would not be drawn.
+	[[nodiscard]] bool WaterMoving(const Renderer &renderer, core::Name owner, size_t slot);
 }

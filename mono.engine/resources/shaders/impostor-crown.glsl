@@ -3,12 +3,52 @@
 #include "highlight.glsl"
 #include "surface-planes.glsl"
 
+// The shadow the clumps of a crown throw on what stands behind them. `CrownLight` takes the
+// leaves for an even haze, which lights a crown smoothly from its sunny side to its dark one. The
+// atlas already holds the crown as the sun sees it, so the view nearest to the way to the sun
+// serves as its shadow map: what lies far behind the leaf that view recorded is darker than the
+// haze says, and that leaf itself is lighter.
+//
+// The two even out. In a haze that lets the share `sun` through to a point, the first leaf on the
+// way to the sun stands so that `exp(-2 * density * gap)` comes to `sun * (2 - sun)` on average.
+//
+// @param sun `CrownLight`'s share of the sun.
+// @return The share to take in its place.
+float CrownShadow(ImpostorHit hit, vec3 scale, float density, vec3 shrink, vec3 toSun, float sun) {
+	// A metre toward the sun, squeezed.
+	vec3 metre = toSun * shrink / scale;
+	float squeezed = length(metre);
+	vec3 way = metre / squeezed;
+	// One of the three nearest views by the plant's place, as `LookIntoImpostor` does it, so the
+	// plants of a wood change theirs one at a time while the sun moves.
+	vec2 place = ImpostorTile(way), corner = min(floor(place), vec2(IMPOSTOR_VIEWS - 2.0)), part = place - corner;
+	float drawn = fract(dot(inCentre, vec3(0.4377, 0.5698, 0.7549)));
+	vec2 tile = drawn < 1.0 - max(part.x, part.y) ? corner
+				: drawn < 1.0 - min(part.x, part.y)
+					? corner + (part.x > part.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0))
+					: corner + 1.0;
+	ImpostorView view = ImpostorViewOf(tile, 1.0, way);
+	// Two texels at once, or every leaf would throw a shadow of its own that flickers.
+	float level = max(hit.Level, 1.0), texel = 2.0 * exp2(level) / IMPOSTOR_TILE;
+	vec2 at = ImpostorUv(view, hit.Point, 0.5 * exp2(ceil(level)) / IMPOSTOR_TILE);
+	float covered = textureLod(impostorColour, at, level).a;
+	if (covered < 0.02) return sun;
+	float height = textureLod(impostorSurface, at, level).a / covered * 2.0 - 1.0;
+	float gap = max(height - dot(hit.Point, view.Direction) - texel, 0.0) / squeezed;
+	float even = 1.0 / (2.0 - sun);
+	// With the sun behind the eye one sees the leaves the sun sees, and few of their shadows.
+	vec3 toEye = normalize((inEye.xyz - inEye.w * hit.Point) * inHalf);
+	even *= mix(1.0, even, 0.6 * smoothstep(0.8, 1.0, dot(toEye, toSun)));
+	return mix(sun, exp(-2.0 * density * gap) * even, covered);
+}
+
 // @param scale, shift Take a squeezed point into the crown's ball. The second's last is how
 //                     fast light fades there, or nought for a plant that shades nothing.
 // @return The share of the sun and of the sky the plant leaves for the point.
 vec2 ImpostorCrown(ImpostorHit hit, vec3 scale, vec4 shift, vec3 shrink, vec3 toSun) {
 	if (shift.w <= 0.0) return vec2(1.0);
 	vec2 light = CrownLight(hit.Point * scale + shift.xyz, shrink, toSun, shift.w);
+	light.x = CrownShadow(hit, scale, shift.w, shrink, toSun, light.x);
 	light.x = min(light.x * ClumpSun(hit.Traits.z), 1.0);
 	return mix(vec2(1.0), light, hit.Traits.w);
 }

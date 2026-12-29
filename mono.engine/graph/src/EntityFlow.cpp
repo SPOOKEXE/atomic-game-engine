@@ -4,6 +4,7 @@
 #include <engine/core/Metrics.hpp>
 #include <engine/graph/Cull.hpp>
 #include <engine/graph/EntityFlow.hpp>
+#include <engine/graph/RowBounds.hpp>
 #include <engine/graph/Shadow.hpp>
 #include <engine/scene/Tagging.hpp>
 
@@ -240,7 +241,8 @@ namespace engine::graph {
 		const Viewpoint &fallback,
 		float aspect,
 		EntityFlow &entities,
-		Viewpoints &viewpoints
+		Viewpoints &viewpoints,
+		RowBounds *kept
 	) {
 		const auto firstResource = [&](std::span<const ResourceId> ids, ResourceKind kind) {
 			for (const ResourceId id : ids) {
@@ -312,12 +314,11 @@ namespace engine::graph {
 				wholeOutput = wholeSource;
 			} else if (wholeSource) {
 				result.BoundedAll = true;
-				CullAndBound(
-					instances,
-					Frustum::FromViewProjection(ViewProjectionOf(viewpoint, aspect)),
-					into,
-					result.Bounds
-				);
+				const Frustum frustum = Frustum::FromViewProjection(ViewProjectionOf(viewpoint, aspect));
+				if (kept != nullptr)
+					kept->CullAndBound(instances, frustum, into, result.Bounds);
+				else
+					CullAndBound(instances, frustum, into, result.Bounds);
 			} else {
 				FilterByFrustum(
 					instances, source, Frustum::FromViewProjection(ViewProjectionOf(viewpoint, aspect)), into

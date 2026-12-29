@@ -1,6 +1,9 @@
 #include "resources/GpuHeap.hpp"
 
+#include "resources/TargetPool.hpp"
+
 #include <engine/core/HeapProfile.hpp>
+#include <engine/core/Profiling.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -34,6 +37,8 @@ namespace engine::render::gpu {
 			// The CPU heap tag open when the resource was made; the root when
 			// the allocator hooks are not compiled in.
 			uint32_t Tag = 0;
+			// Of a texture another may be used instead of.
+			TargetShape Shape{};
 		};
 
 		struct TagTotals {
@@ -46,6 +51,7 @@ namespace engine::render::gpu {
 			std::unordered_map<ResourceKey, Allocation, ResourceKeyHash> Allocations;
 			std::unordered_map<SDL_GPUDevice *, GpuMemoryStatistics> Devices;
 			std::unordered_map<SDL_GPUDevice *, std::unordered_map<uint32_t, TagTotals>> Tags;
+			std::unordered_map<SDL_GPUDevice *, TargetPool> Pools;
 		};
 
 		Registry &Resources() {
@@ -85,7 +91,32 @@ namespace engine::render::gpu {
 			return bytes * Samples(info.sample_count);
 		}
 
-		void Add(SDL_GPUDevice *device, const void *handle, ResourceKind kind, uint64_t bytes) {
+		// Takes a resource off its tag's totals.
+		void Untag(Registry &resources, const Allocation &allocation) {
+			const auto tags = resources.Tags.find(allocation.Device);
+			if (tags == resources.Tags.end()) return;
+			const auto tagged = tags->second.find(allocation.Tag);
+			if (tagged == tags->second.end()) return;
+			tagged->second.Bytes -= std::min(tagged->second.Bytes, allocation.Bytes);
+			tagged->second.Resources -= std::min(tagged->second.Resources, uint64_t{1});
+			if (tagged->second.Resources == 0) tags->second.erase(tagged);
+		}
+
+		// Files a resource under the tag open now.
+		void Retag(Registry &resources, Allocation &allocation) {
+			Untag(resources, allocation);
+			allocation.Tag = core::HeapProfile::Current();
+			TagTotals &tagged = resources.Tags[allocation.Device][allocation.Tag];
+			tagged.Bytes += allocation.Bytes;
+			tagged.Resources++;
+		}
+
+		void
+		Add(SDL_GPUDevice *device,
+			const void *handle,
+			ResourceKind kind,
+			uint64_t bytes,
+			const TargetShape &shape = {}) {
 			if (device == nullptr || handle == nullptr) {
 				return;
 			}
@@ -94,7 +125,8 @@ namespace engine::render::gpu {
 			Registry &resources = Resources();
 			std::lock_guard lock(resources.Mutex);
 			const bool inserted =
-				resources.Allocations.emplace(ResourceKey{handle, kind}, Allocation{device, bytes, tag})
+				resources.Allocations
+					.emplace(ResourceKey{handle, kind}, Allocation{device, bytes, tag, shape})
 					.second;
 			if (!inserted) {
 				return;
@@ -138,15 +170,7 @@ namespace engine::render::gpu {
 			}
 
 			const uint64_t bytes = allocation->second.Bytes;
-			if (const auto tags = resources.Tags.find(allocation->second.Device);
-				tags != resources.Tags.end()) {
-				if (const auto tagged = tags->second.find(allocation->second.Tag);
-					tagged != tags->second.end()) {
-					tagged->second.Bytes -= std::min(tagged->second.Bytes, bytes);
-					tagged->second.Resources -= std::min(tagged->second.Resources, uint64_t{1});
-					if (tagged->second.Resources == 0) tags->second.erase(tagged);
-				}
-			}
+			Untag(resources, allocation->second);
 			const auto foundDevice = resources.Devices.find(allocation->second.Device);
 			if (foundDevice != resources.Devices.end()) {
 				GpuMemoryStatistics &totals = foundDevice->second;
@@ -207,9 +231,11 @@ namespace engine::render::gpu {
 	}
 
 	SDL_GPUTexture *CreateTexture(SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *info) {
+		// Named, since the memory is found inside whichever pass first asked for the texture.
+		ENGINE_PROFILE_CAT("create texture", core::ProfileCategory::Render);
 		SDL_GPUTexture *const texture = SDL_CreateGPUTexture(device, info);
 		if (texture != nullptr && info != nullptr) {
-			Add(device, texture, ResourceKind::Texture, TextureByteSize(*info));
+			Add(device, texture, ResourceKind::Texture, TextureByteSize(*info), ShapeOf(*info));
 		}
 		return texture;
 	}
@@ -244,6 +270,65 @@ namespace engine::render::gpu {
 		SDL_ReleaseGPUTexture(device, texture);
 	}
 
+	SDL_GPUTexture *TakeTarget(SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *info) {
+		if (info != nullptr) {
+			Registry &resources = Resources();
+			std::lock_guard lock(resources.Mutex);
+			const auto pool = resources.Pools.find(device);
+			SDL_GPUTexture *const parked =
+				pool != resources.Pools.end() ? pool->second.Take(ShapeOf(*info)) : nullptr;
+			if (parked != nullptr) {
+				if (const auto known = resources.Allocations.find({parked, ResourceKind::Texture});
+					known != resources.Allocations.end())
+					Retag(resources, known->second);
+				return parked;
+			}
+		}
+		return CreateTexture(device, info);
+	}
+
+	void ParkTarget(SDL_GPUDevice *device, SDL_GPUTexture *texture) {
+		if (texture == nullptr) return;
+		std::vector<SDL_GPUTexture *> drop;
+		{
+			ENGINE_HEAP_SCOPE("targets set aside");
+			Registry &resources = Resources();
+			std::lock_guard lock(resources.Mutex);
+			const auto known = resources.Allocations.find({texture, ResourceKind::Texture});
+			if (known == resources.Allocations.end()) {
+				drop.push_back(texture);
+			} else {
+				Retag(resources, known->second);
+				resources.Pools[device].Park(texture, known->second.Shape, known->second.Bytes, drop);
+			}
+		}
+		for (SDL_GPUTexture *old : drop)
+			ReleaseTexture(device, old);
+	}
+
+	namespace {
+		template <class Emptying> void ReleaseFromPool(SDL_GPUDevice *device, Emptying emptying) {
+			std::vector<SDL_GPUTexture *> drop;
+			{
+				Registry &resources = Resources();
+				std::lock_guard lock(resources.Mutex);
+				const auto pool = resources.Pools.find(device);
+				if (pool == resources.Pools.end()) return;
+				emptying(pool->second, drop);
+			}
+			for (SDL_GPUTexture *old : drop)
+				ReleaseTexture(device, old);
+		}
+	}
+
+	void AgeTargets(SDL_GPUDevice *device) {
+		ReleaseFromPool(device, [](TargetPool &pool, auto &drop) { pool.NextFrame(drop); });
+	}
+
+	void ReleaseParkedTargets(SDL_GPUDevice *device) {
+		ReleaseFromPool(device, [](TargetPool &pool, auto &drop) { pool.Clear(drop); });
+	}
+
 	GpuMemoryStatistics MemoryStatistics(SDL_GPUDevice *device) {
 		Registry &resources = Resources();
 		std::lock_guard lock(resources.Mutex);
@@ -270,6 +355,7 @@ namespace engine::render::gpu {
 		Registry &resources = Resources();
 		std::lock_guard lock(resources.Mutex);
 		resources.Tags.erase(device);
+		resources.Pools.erase(device);
 		for (auto allocation = resources.Allocations.begin(); allocation != resources.Allocations.end();) {
 			if (allocation->second.Device == device) {
 				allocation = resources.Allocations.erase(allocation);

@@ -33,6 +33,7 @@ layout(set = 2, binding = 0) uniform AccumulateValues {
 	mat4 PreviousViewProjection;
 	vec4 Eye, Right, Up, Forward;
 	vec4 PreviousDepth; // a point's distance from the last camera is its dot with this
+	vec4 PreviousEye;	// where that camera stood
 	ivec4 Size;			// the traced image, then the scene
 	vec4 Values;		// x scale, y one when the last frame holds, z most frames, w how far history may stray
 	// x one for reflections, y most frames while the pixel moves over the image, z
@@ -52,6 +53,11 @@ vec2 Tones(vec3 colour) {
 	return vec2(colour.r, colour.b) + 0.5 * colour.g;
 }
 
+// Whether two distances light came are to the same thing.
+bool SameReach(float a, float b, float slack) {
+	return max(a, b) <= 1.25 * min(a, b) + slack;
+}
+
 struct History {
 	vec3 Light;
 	vec3 Moments; // and the frames in them
@@ -67,7 +73,9 @@ const History NOTHING = History(vec3(0.0), vec3(0.0), 0.0, 0.0, vec4(0.0));
 // @param around Whether one from the ring around those will do. A pixel on an edge sees
 //               one side and then the other as the picture jitters, and would start over
 //               every time.
-History Recall(vec2 position, vec3 normal, float roughness, float distance, float slack, bool around) {
+// @param reach How far off the thing is that a mirror shows here, for only pixels that showed
+//              it to count, or 0 for any.
+History Recall(vec2 position, vec3 normal, float roughness, float distance, float slack, bool around, float reach) {
 	const ivec2 ring[12] = ivec2[12](
 		ivec2(-1, 0), ivec2(-1, 1), ivec2(2, 0), ivec2(2, 1), ivec2(0, -1), ivec2(1, -1), ivec2(0, 2), ivec2(1, 2),
 		ivec2(-1, -1), ivec2(2, -1), ivec2(-1, 2), ivec2(2, 2)
@@ -82,9 +90,10 @@ History Recall(vec2 position, vec3 normal, float roughness, float distance, floa
 		if (guide.w <= 0.0 || abs(guide.w - distance) > slack) continue;
 		if (dot(UnfoldNormal(guide.xy), normal) < 0.85) continue;
 		if (values.Kind.x > 0.5 && abs(guide.z - roughness) > 0.15) continue;
+		vec4 moment = UnpackMoments(texelFetch(momentsBefore, at, 0));
+		if (reach > 0.0 && !SameReach(moment.w, reach, slack)) continue;
 		vec2 sides = mix(1.0 - part, part, vec2(step));
 		float weight = index < 4 ? sides.x * sides.y : 0.1;
-		vec4 moment = UnpackMoments(texelFetch(momentsBefore, at, 0));
 		found.Light += texelFetch(lightBefore, at, 0).rgb * weight;
 		found.Moments += moment.xyz * weight;
 		found.Reached += moment.w * weight;
@@ -107,6 +116,58 @@ vec2 Projected(vec3 world, out bool seen) {
 	return vec2(clip.x, -clip.y) / max(clip.w, 1e-5) * 0.5 + 0.5;
 }
 
+// The way through the middle of a traced pixel, one further along the camera's axis.
+vec3 Along(ivec2 pixel, out vec3 across) {
+	vec2 uv = (vec2(ScenePixel(pixel, int(values.Values.x), values.Size.zw)) + 0.5) / vec2(values.Size.zw);
+	across = CameraAcross(values.Right, values.Up, uv * 2.0 - 1.0);
+	return CameraAlong(values.Eye, values.Forward, across);
+}
+
+#ifndef RAY_SHADOW
+// A mirror's surface around a place, as a bowl: its normal, two axes in it, and how the normal
+// turns along them for a step along them.
+struct Bowl {
+	vec3 Place, Normal, Right, Up;
+	mat2 Turns;
+};
+
+void BowlAt(Bowl bowl, vec2 step, out vec3 place, out vec3 normal) {
+	vec2 turn = bowl.Turns * step;
+	place = bowl.Place + bowl.Right * step.x + bowl.Up * step.y - bowl.Normal * (0.5 * dot(step, turn));
+	normal = normalize(bowl.Normal + bowl.Right * turn.x + bowl.Up * turn.y);
+}
+
+// Where on a mirror the last camera saw what this one sees at the middle of it. It is not where
+// the mirror itself was, nor, on a bent one, where the thing would be if it stood behind the
+// glass: a ball shows the world small and close, so its picture hardly moves.
+//
+// The place is the one whose normal halves the angle between the camera and the thing, found by
+// Newton's way. Two steps are enough on a ball that a camera runs past.
+//
+// @return False where the mirror is bent so that no one place is the answer.
+bool SeenBefore(Bowl bowl, vec3 thing, out vec3 place, out vec3 normal) {
+	vec2 step = vec2(0.0);
+	BowlAt(bowl, step, place, normal);
+	for (int turn = 0; turn < 2; ++turn) {
+		vec3 eye = values.Eye.w > 0.5 ? values.PreviousEye.xyz - place : -values.PreviousDepth.xyz, off = thing - place;
+		float eyeFar = max(length(eye), 1e-4), offFar = max(length(off), 1e-4);
+		eye /= eyeFar;
+		off /= offFar;
+		vec3 middle = eye + off;
+		float facing = dot(middle, normal);
+		vec3 wrong = middle - normal * facing;
+		vec2 a = vec2(dot(eye, bowl.Right), dot(eye, bowl.Up)), b = vec2(dot(off, bowl.Right), dot(off, bowl.Up));
+		// Parallel rays come from no nearer when the place moves.
+		mat2 slope = (mat2(1.0) - outerProduct(a, a)) * (values.Eye.w / eyeFar) + (mat2(1.0) - outerProduct(b, b)) / offFar + facing * bowl.Turns;
+		float size = abs(slope[0][0]) + abs(slope[1][1]) + abs(slope[0][1]);
+		if (abs(determinant(slope)) <= 1e-4 * size * size) return false;
+		step += inverse(slope) * vec2(dot(wrong, bowl.Right), dot(wrong, bowl.Up));
+		BowlAt(bowl, step, place, normal);
+	}
+	return true;
+}
+#endif
+
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(pixel, values.Size.xy))) return;
@@ -125,6 +186,19 @@ void main() {
 	bool sent = here.a > NO_RAY;
 	float apartMost = CameraSlack(values.Eye, values.Up, guide.w, 0.1);
 	float weights = 0.0, slope = 0.0, brightest = 0.0, near = 0.0, nears = 0.0;
+	// A mirror that sends its rays one way each. What two of its pixels show may be two things,
+	// and light on one says nothing of the other.
+	bool exact = values.Kind.x > 0.5 && SeenByReach(guide.z) && here.a > 0.0;
+	float reachSlack = CameraSlack(values.Eye, values.Up, guide.w, 0.005);
+	vec3 across, along = Along(pixel, across);
+#ifndef RAY_SHADOW
+	// The mirror's bend is the one its pixels' normals fit best. Glass shows what is behind it,
+	// which bends by other laws, and is followed as if it were flat.
+	bool bends = values.Kind.x > 0.5 && values.Trend.y < 0.5 && SkinRoughness(guide.z) < 0.4;
+	vec3 centre = across * (1.0 - values.Eye.w) + along * guide.w;
+	vec3 right = normalize(abs(normal.y) < 0.9 ? vec3(normal.z, 0.0, -normal.x) : vec3(0.0, -normal.z, normal.y)), up = cross(normal, right);
+	mat2 steps = mat2(0.0), turns = mat2(0.0);
+#endif
 	for (int y = -2; y <= 2; ++y)
 		for (int x = -2; x <= 2; ++x) {
 			ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), values.Size.xy - 1);
@@ -132,9 +206,18 @@ void main() {
 			if (other.w <= 0.0) continue;
 			float apart = abs(other.w - guide.w);
 			if (abs(x) + abs(y) == 1) slope = max(slope, min(apart, apartMost));
-			if (apart > apartMost || dot(UnfoldNormal(other.xy), normal) < 0.85) continue;
+			vec3 facing = UnfoldNormal(other.xy);
+			if (apart > apartMost || dot(facing, normal) < 0.85) continue;
+#ifndef RAY_SHADOW
+			if (bends) {
+				vec3 aside, way = Along(at, aside), gone = aside * (1.0 - values.Eye.w) + way * other.w - centre, turned = facing - normal;
+				vec2 flatly = vec2(dot(gone, right), dot(gone, up));
+				steps += outerProduct(flatly, flatly);
+				turns += outerProduct(vec2(dot(turned, right), dot(turned, up)), flatly);
+			}
+#endif
 			vec4 tap = texelFetch(lightImage, at, 0);
-			if (tap.a <= NO_RAY) continue;
+			if (tap.a <= NO_RAY || (exact && !SameReach(tap.a, here.a, reachSlack))) continue;
 			vec3 seen = tap.rgb;
 			if (tap.a >= 0.0) near += tap.a, nears += 1.0;
 			if (x != 0 || y != 0) brightest = max(brightest, Luminance(seen));
@@ -152,7 +235,6 @@ void main() {
 	if (values.Values.y > 0.5) {
 		ivec2 at = ScenePixel(pixel, int(values.Values.x), values.Size.zw);
 		vec2 scene = vec2(values.Size.zw), uv = (vec2(at) + 0.5) / scene;
-		vec3 across = CameraAcross(values.Right, values.Up, uv * 2.0 - 1.0), along = CameraAlong(values.Eye, values.Forward, across);
 		vec3 world = CameraStart(values.Eye, across) + along * guide.w;
 		float distance = dot(values.PreviousDepth, vec4(world, 1.0));
 		bool seen;
@@ -163,12 +245,30 @@ void main() {
 		// wrote down.
 		bool moves = !seen || length((still - moved) * scene) > 0.75;
 		float slack = CameraSlack(values.Eye, values.Up, guide.w, 0.005) + 2.0 * slope + (moves ? apartMost : 0.0);
-		before = Recall(TracedPosition(moved * scene, values.Values.x), normal, guide.z, distance, slack, values.Kind.w > 0.5 && values.Kind.x < 0.5);
-		if (values.Kind.x > 0.5 && !moves && SkinRoughness(guide.z) < 0.4 && here.a > 0.0) {
-			// What a mirror shows moves as if it stood behind the glass.
-			vec2 shown = Projected(world + normalize(along) * here.a, seen);
-			if (seen) {
-				History behind = Recall(TracedPosition(shown * scene, values.Values.x), normal, guide.z, distance, slack + 0.2 * apartMost, false);
+		bool follows = values.Kind.x > 0.5 && !moves && SkinRoughness(guide.z) < 0.4 && here.a > 0.0;
+		// Where the surface itself was, a mirror showed something else.
+		if (!exact || !follows)
+			before = Recall(TracedPosition(moved * scene, values.Values.x), normal, guide.z, distance, slack, exact || (values.Kind.w > 0.5 && values.Kind.x < 0.5), exact ? here.a : 0.0);
+		if (follows) {
+			// What glass shows moves as if it stood behind the glass.
+			vec3 place = world + normalize(along) * here.a, facing = normal;
+			float depth = distance, reach = 0.0;
+			bool known = true;
+#ifndef RAY_SHADOW
+			if (bends) {
+				float spread = steps[0][0] + steps[1][1];
+				steps += mat2(1e-4 * spread + 1e-12);
+				turns = turns * inverse(steps);
+				turns = 0.5 * (turns + transpose(turns));
+				vec3 thing = world + reflect(normalize(along), normal) * here.a;
+				known = SeenBefore(Bowl(world, normal, right, up, turns), thing, place, facing);
+				depth = dot(values.PreviousDepth, vec4(place, 1.0));
+				if (exact) reach = length(thing - place);
+			}
+#endif
+			vec2 shown = Projected(place, seen);
+			if (known && seen) {
+				History behind = Recall(TracedPosition(shown * scene, values.Values.x), facing, guide.z, depth, slack + 0.2 * apartMost, exact, reach);
 				float share = 1.0 - smoothstep(0.15, 0.4, SkinRoughness(guide.z));
 				if (behind.Weight > 0.0) {
 					if (before.Weight <= 0.0) share = 1.0;
@@ -245,12 +345,14 @@ void main() {
 		before.Light = kept;
 	}
 	vec2 moment = mix(before.Moments.xy, vec2(bright, bright * bright), share);
-	float reached = mix(before.Reached, here.a, share);
+	// A pixel on the edge of a thing in a mirror shows it one frame and what is past it the
+	// next, and a distance between the two would be to neither.
+	float reached = exact ? here.a : mix(before.Reached, here.a, share);
 	vec3 shown = mix(before.Light, here.rgb, share);
-	float across = Luminance(spread);
+	float around = Luminance(spread);
 	// Too few frames say little of how much they vary, so the pixels around do.
 	float varies = max(moment.y - moment.x * moment.x, 0.0);
-	varies = mix(across * across, varies, clamp((frames - 2.0) / 4.0, 0.0, 1.0)) / frames;
+	varies = mix(around * around, varies, clamp((frames - 2.0) / 4.0, 0.0, 1.0)) / frames;
 	imageStore(light, pixel, PackLight(vec4(shown, varies), uvec2(pixel)));
 	imageStore(moments, pixel, PackMoments(vec4(moment, frames, reached), uvec2(pixel) + 4096u));
 }

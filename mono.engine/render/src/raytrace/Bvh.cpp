@@ -112,7 +112,8 @@ namespace engine::render {
 	}
 
 	void BvhBuilder::Begin(std::vector<BvhBox> boxes, uint32_t leafSize) {
-		LeafSize = std::max(leafSize, 1u);
+		// As many as `BvhNode::Count` can say.
+		LeafSize = std::clamp(leafSize, 1u, 0xFFFFu);
 		Order.clear();
 		Items.clear();
 		Items.reserve(boxes.size());

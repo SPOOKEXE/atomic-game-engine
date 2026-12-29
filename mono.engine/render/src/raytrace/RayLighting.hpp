@@ -142,7 +142,7 @@ namespace engine::render {
 		// signal's `Light`.
 		TemporalImage Shade;
 		// Stand in for outputs a pass has no use for, one for each image the rays write.
-		std::array<TemporalImage, 5> Unused;
+		std::array<TemporalImage, 8> Unused;
 		SDL_GPUBuffer *Shares = nullptr;
 		uint64_t SkySignature = 0;
 		// The view's phase when these were last written.

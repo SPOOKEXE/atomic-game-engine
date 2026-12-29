@@ -73,15 +73,27 @@ namespace engine::graph {
 			// normal. If even that corner is outside, every corner is, and the
 			// box is rejected - which is what makes this test never reject
 			// something visible.
-			const core::Vector3 furthest{
-				plane.Normal.X >= 0.0f ? box.Maximum.X : box.Minimum.X,
-				plane.Normal.Y >= 0.0f ? box.Maximum.Y : box.Minimum.Y,
-				plane.Normal.Z >= 0.0f ? box.Maximum.Z : box.Minimum.Z,
-			};
+			// Written out rather than asked of `SignedDistance`: this runs for every
+			// row of every view, and in an unoptimised build the calls cost more than
+			// the sums, which are the same ones in the same order.
+			const core::Vector3 &normal = plane.Normal;
+			const float x = normal.X >= 0.0f ? box.Maximum.X : box.Minimum.X;
+			const float y = normal.Y >= 0.0f ? box.Maximum.Y : box.Minimum.Y;
+			const float z = normal.Z >= 0.0f ? box.Maximum.Z : box.Minimum.Z;
+			if (normal.X * x + normal.Y * y + normal.Z * z + plane.Distance < 0.0f) return false;
+		}
+		return true;
+	}
 
-			if (plane.SignedDistance(furthest) < 0.0f) {
-				return false;
-			}
+	bool Frustum::Contains(const core::AABB &box) const {
+		for (const Plane &plane : Planes) {
+			const core::Vector3 nearest{
+				plane.Normal.X >= 0.0f ? box.Minimum.X : box.Maximum.X,
+				plane.Normal.Y >= 0.0f ? box.Minimum.Y : box.Maximum.Y,
+				plane.Normal.Z >= 0.0f ? box.Minimum.Z : box.Maximum.Z,
+			};
+			// Asked this way round, a distance that is no number is not inside.
+			if (!(plane.SignedDistance(nearest) >= 0.0f)) return false;
 		}
 		return true;
 	}

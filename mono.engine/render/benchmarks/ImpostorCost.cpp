@@ -335,11 +335,14 @@ BENCH("what a far wood and a far town cost", 1) {
 	{
 		std::vector<scene::DrawInstance> rows{ground};
 		test::FoliageChance chance{11};
-		for (int mesh = 0; mesh < 20; ++mesh)
+		for (int mesh = 0; mesh < 20; ++mesh) {
+			test::FoliageShape shape = mesh % 2 == 0 ? test::FoliageRingShape() : test::FoliageCrateShape();
+			// Equal meshes would share one atlas.
+			shape.Mesh.Vertices.front().TexCoord[0] += float(mesh) * 0.01f;
 			bench::Need(stage.Device.Render.AddMesh(
-				core::Name("impostor-cost.part" + std::to_string(mesh)),
-				(mesh % 2 == 0 ? test::FoliageRingShape() : test::FoliageCrateShape()).Mesh
+				core::Name("impostor-cost.part" + std::to_string(mesh)), shape.Mesh
 			));
+		}
 		for (int at = 0; at < 10'000; ++at) {
 			scene::DrawInstance &row = rows.emplace_back();
 			row.Source = rows.size();
@@ -651,7 +654,7 @@ BENCH("what baking an impostor costs the frames it runs in", 1) {
 	stage.Eye.CameraFrame = core::CFrame::LookAt({0.0f, 40.0f, 300.0f}, {0.0f, 0.0f, 0.0f});
 	const scene::DrawInstance ground = CostGround();
 	stage.Eye.Instances = {&ground, 1};
-	const test::FoliageShape shape = test::FoliageTreeShape(48);
+	test::FoliageShape shape = test::FoliageTreeShape(48);
 	std::printf("the mesh: %zu triangles\n", shape.Mesh.Indices.size() / 3);
 	CostSamples still, baking;
 	std::vector<double> frames, times;
@@ -659,6 +662,8 @@ BENCH("what baking an impostor costs the frames it runs in", 1) {
 	for (int copy = 0; copy < 9; ++copy) {
 		const std::string name = "impostor-bake.oak" + std::to_string(copy);
 		CostWood wood(name.c_str());
+		// An equal mesh would share the atlas of the last one.
+		shape.Mesh.Vertices.front().TexCoord[0] += 0.01f;
 		bench::Need(stage.Device.Render.AddMesh(core::Name(name), shape.Mesh));
 		wood.Look().Meshes[0] = core::Name(name);
 		test::FoliageChance chance{uint32_t(copy) + 3};

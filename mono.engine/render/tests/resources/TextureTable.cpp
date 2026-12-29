@@ -221,12 +221,18 @@ TEST_CASE(
 		CHECK(state.Resident == state.Base);
 		CHECK(table.Bytes() < whole / 4);
 		CHECK(table.Count() == count);
+		const uint64_t revision = table.RevisionOf(spray), content = table.ContentRevisionOf(spray);
+		CHECK(content != 0);
 		// Something draws it without saying how large, as the spray of water does.
 		for (int frame = 0; frame < 8; ++frame) {
 			CHECK(table.Find(spray) != nullptr);
 			table.UpdateStreaming();
 		}
 		CHECK(table.StreamingState(spray).Resident == 0);
+		// More detail is another image on the device and still the same picture.
+		CHECK(table.RevisionOf(spray) != revision);
+		CHECK(table.ContentRevisionOf(spray) == content);
+		CHECK(table.ContentRevisionOf(core::Name("no-such-texture")) == 0);
 		table.Shutdown();
 	}
 
@@ -317,6 +323,21 @@ TEST_CASE(
 		REQUIRE(table.Add(name, firstImage, second));
 		REQUIRE(table.Copy(name, sentinel, 16, second) == render::TextureCopyStatus::Copied);
 		CHECK(sentinel.Pixels == firstImage.Pixels);
+		// A streamed texture is read out of the chain it streams from, under the same limits.
+		assets::TextureData streamed;
+		streamed.Width = streamed.Height = 2;
+		streamed.Format = assets::TextureFormat::RGBA8_LINEAR;
+		streamed.Pixels.assign(16, std::byte{23});
+		streamed.Mips = {{std::byte{23}, std::byte{23}, std::byte{23}, std::byte{23}}};
+		table.SetStreaming(64 * 1024 * 1024, 64 * 1024 * 1024, 1);
+		const core::Name streamedName("streamed.atex");
+		REQUIRE(table.Add(streamedName, streamed, first));
+		REQUIRE(table.StreamingState(streamedName, first).Streamed);
+		CHECK(table.Copy(streamedName, sentinel, 15, first) == render::TextureCopyStatus::OverLimit);
+		REQUIRE(table.Copy(streamedName, sentinel, 16, first) == render::TextureCopyStatus::Copied);
+		CHECK(sentinel.Pixels == streamed.Pixels);
+		CHECK(sentinel.Mips.empty());
+		sentinel = firstImage;
 		SDL_GPUTextureCreateInfo adoptedInfo{};
 		adoptedInfo.type = SDL_GPU_TEXTURETYPE_2D;
 		adoptedInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;

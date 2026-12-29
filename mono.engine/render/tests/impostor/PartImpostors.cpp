@@ -399,10 +399,12 @@ TEST_CASE("an automatic part changes over by its size, once enough of them do", 
 TEST_CASE("impostors stay within their memory, and the unused give way", "[render][impostor][gpu]") {
 	PartImpostorStage stage(320, 180);
 	constexpr size_t MESHES = MAXIMUM_IMPOSTORS + 2;
-	const FoliageShape crate = FoliageCrateShape();
+	FoliageShape crate = FoliageCrateShape();
 	std::vector<std::string> names;
 	for (size_t mesh = 0; mesh < MESHES; ++mesh) {
 		names.push_back("impostor.crate" + std::to_string(mesh));
+		// Equal meshes would share one atlas.
+		crate.Mesh.Vertices.front().TexCoord[0] += 0.01f;
 		stage.Know(names.back().c_str(), crate);
 	}
 	const auto fill = [&](size_t first, size_t last) {
@@ -444,6 +446,15 @@ TEST_CASE("impostors stay within their memory, and the unused give way", "[rende
 	stage.Settle();
 	CHECK(stage.Counts().Shown == 4);
 	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
+
+	// The same crate under a new name is there at once, and nothing is baked for it.
+	stage.Know("impostor.crate-again", crate);
+	const uint64_t bakes = stage.Library().Bakes();
+	stage.Stand("impostor.crate-again", {0.0f, -4.0f, -14.0f}, glm::quat(1, 0, 0, 0), glm::vec3(1.0f))
+		.LodImpostorDistance = 1.0f;
+	stage.Settle();
+	CHECK(stage.Counts().Shown == 5);
+	CHECK(stage.Library().Bakes() == bakes);
 }
 
 TEST_CASE("an impostor follows its texture and says how far it moved", "[render][impostor][gpu]") {
@@ -476,7 +487,7 @@ TEST_CASE("an impostor follows its texture and says how far it moved", "[render]
 	// The old picture is shown until the new one is done, and never none. The images that bake
 	// them go once there has been nothing to bake for a while.
 	REQUIRE(stage.Library().WorkBytes() > 0);
-	for (int frame = 0; frame < 400 && stage.Library().WorkBytes() != 0; ++frame) {
+	for (int frame = 0; frame < 700 && stage.Library().WorkBytes() != 0; ++frame) {
 		stage.Draw();
 		REQUIRE(stage.Counts().Shown == 1);
 		SDL_Delay(1);

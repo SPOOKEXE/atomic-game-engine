@@ -12,6 +12,7 @@
 #include <engine/core/types/AABB.hpp>
 #include <engine/core/types/Vector3.hpp>
 #include <engine/effects/ParticleSystem.hpp>
+#include <engine/graph/RowBounds.hpp>
 #include <engine/render/SceneLight.hpp>
 #include <engine/render/SurfaceView.hpp>
 #include <engine/render/View.hpp>
@@ -75,6 +76,14 @@ namespace engine::render {
 		uint32_t First = 0;
 		// `DrawInstance::Cuts` of the row. After a cut the pose starts anew too.
 		uint16_t Cuts = 0;
+		// The rig's bones in walk order, that rig, and the store's layout and
+		// parent column they were gathered at.
+		//@{
+		std::vector<ecs::Entity> Bones;
+		ecs::Entity BonesOf;
+		uint64_t BonesLayout = 0;
+		uint64_t BonesParents = 0;
+		//@}
 		// Whether the pose moves from picture to picture, as `RenderStepped`
 		// writes it. It is drawn as it is.
 		bool EveryPicture = false;
@@ -420,20 +429,46 @@ namespace engine::render {
 	// @param eye The camera position used when no visible receiver is supplied.
 	// @param receivers Visible world-space receiver bounds used for ordering.
 	// @param lights Cleared and filled, preserving capacity.
+	// @param rest When given, cleared and filled with the lights over the cap, for `LampGlowField`.
+	//             They come in no order and without a housing or a factory id.
 	// @return The number of lights written.
 	size_t CollectLights(
 		ecs::Store &store,
 		const core::Vector3 &eye,
 		std::span<const core::AABB> receivers,
-		std::vector<SceneLight> &lights
+		std::vector<SceneLight> &lights,
+		std::vector<SceneLight> *rest = nullptr
 	);
 
-	// Whether `CollectLights` or `scene::ResolveVolumes` has more to order than fits, so that
-	// the visible receivers are worth finding. They are every box in the picture, and most
+	// Whether `CollectLights` has more to order than fits, so that the visible receivers are
+	// worth finding. They are every box in the picture, and most
 	// worlds have a few lamps.
 	//
 	// @since v0.28
 	bool WantsLightReceivers(ecs::Store &store);
+
+	// The visible receivers `CollectLights` orders one camera's lights by.
+	//
+	// Keep one for each camera. It holds the boxes of that camera's rows, so a frame makes
+	// them again only for the rows that moved.
+	//
+	// @since v0.28
+	class LightReceivers {
+	  public:
+		// @param store The world the lights are in.
+		// @param instances The camera's draw rows.
+		// @param frustum What it sees.
+		// @return A box for each visible row, valid until the next call. None when the world
+		//         has no more lights than fit, as their order then says nothing.
+		std::span<const core::AABB> Collect(
+			ecs::Store &store, std::span<const scene::DrawInstance> instances, const graph::Frustum &frustum
+		);
+
+	  private:
+		graph::RowBounds Bounds;
+		std::vector<uint32_t> Visible;
+		std::vector<core::AABB> Boxes;
+	};
 
 	// Convenience for collectors outside a camera view. The camera point is the
 	// only available receiver, so view-aware callers should use the overload.

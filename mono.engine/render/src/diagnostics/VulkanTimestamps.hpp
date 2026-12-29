@@ -6,13 +6,42 @@
 // SDL uses pinned backend prefixes for the graphics queue only. A submodule
 // update must revalidate that fallback. Failed probes disable GPU timing.
 
+#include <cstddef>
 #include <cstdint>
+#include <unordered_map>
 
 struct SDL_GPUCommandBuffer;
 struct SDL_GPUDevice;
 struct AtomicGpuQueuesV1;
 
 namespace engine::render {
+
+	// Which frames the device times: one in `rate` of each view's own. Hosts draw
+	// their views in turn, so a count over all frames can fall on the same views for
+	// ever and never on the others.
+	class TimingTurns {
+	  public:
+		// The most views counted. One more starts every count again.
+		static constexpr size_t MAXIMUM_VIEWS = 256;
+
+		// Counts one frame of a view and says whether to time it. A view stays due
+		// until `Taken`, so a frame that found no free query pool is made up for.
+		bool Due(size_t view, uint32_t rate) {
+			if (rate == 0) return false;
+			if (Waited.size() >= MAXIMUM_VIEWS && !Waited.contains(view)) Waited.clear();
+			const auto [waited, fresh] = Waited.try_emplace(view, rate);
+			if (!fresh && waited->second < rate) waited->second++;
+			return waited->second >= rate;
+		}
+
+		void Taken(size_t view) {
+			if (const auto waited = Waited.find(view); waited != Waited.end()) waited->second = 0;
+		}
+
+	  private:
+		// Frames of each view since its last timed one.
+		std::unordered_map<size_t, uint32_t> Waited;
+	};
 
 	class VulkanTimestamps {
 	  public:

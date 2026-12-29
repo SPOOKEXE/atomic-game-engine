@@ -11,6 +11,7 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/render/interface/SpatialCanvas.hpp>
+#include <engine/render/presentation/Media.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/render/weather/WeatherEffects.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
@@ -19,6 +20,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <vector>
@@ -30,7 +32,8 @@ namespace engine::render {
 
 	// Prepares one world's demanded programs on the render owner thread.
 	// The library may be shared by every view using this renderer. Returns damage.
-	// `edits` says whether new text of a shader that draws is waited for, as it is by default.
+	// `edits` says whether shaders are waited for, as they are by default. Behind, the engine's
+	// own stand in until they are there, so whoever draws goes on calling.
 	bool PrepareWorldShaders(
 		ecs::Store &store,
 		core::Name owner,
@@ -205,6 +208,13 @@ namespace engine::render {
 		size_t VolumeCount = 0;
 		// Lights selected for this camera.
 		std::vector<SceneLight> Lights;
+		// What they are ordered by.
+		LightReceivers Receivers;
+		// What the lights over that selection scatter in `Volumes`.
+		//@{
+		LampGlowField GlowField;
+		std::shared_ptr<const LampGlow> Glow;
+		//@}
 		// Surface views demanded by this camera.
 		std::vector<SurfaceView> Surfaces;
 		// Camera-facing ribbon geometry.

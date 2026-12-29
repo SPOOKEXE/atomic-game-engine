@@ -49,6 +49,8 @@ const uint FOLIAGE_BATCH_MASK = 0xFFFFFu;
 const uint FOLIAGE_FADE_STEPS = 63u;
 // In a fade, that it is of a shade and not of a level: how much of it is gone.
 const uint FOLIAGE_THINNED = 128u;
+// In a fade, that no other level comes in for this one: the plant ends here. See `FoliageGone`.
+const uint FOLIAGE_ENDS = 256u;
 // `render::MAXIMUM_FOLIAGE_TREADS`.
 const uint FOLIAGE_TREADS = 16u;
 

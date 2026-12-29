@@ -12,6 +12,7 @@
 // because that is what makes a default shader file reachable by name rather than a file nothing loads.
 
 #include "RenderTypes.hpp"
+#include "resources/ShaderPrograms.hpp"
 
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
@@ -44,6 +45,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -62,6 +64,7 @@ using engine::render::BuiltInShaderNames;
 using engine::render::ShaderEdits;
 using engine::render::ShaderLibrary;
 using engine::render::ShaderModule;
+using engine::render::ShaderPrograms;
 using engine::scene::LensShaderClass;
 using engine::scene::MaterialClass;
 using engine::scene::MaterialRef;
@@ -449,11 +452,16 @@ TEST_CASE("a shader that draws stays as it is while its new text compiles", "[re
 	const Entity toon = Author(store, "Toon", coloured(1).c_str());
 	Select(store, "Toon");
 	Wear(store, "Toon");
-	ShaderLibrary library;
+	// Of its own, as a text that any library of the process compiled would be there at once.
+	ShaderLibrary library(std::make_shared<ShaderPrograms>());
 	const auto refresh = [&] { return library.Refresh(store, owner, ShaderEdits::Behind); };
 	const auto shown = [&] { return library.Find(Name("Toon"), owner); };
-	// It is drawn with and was never built, so this one is waited for.
+	// Drawn with and never built, and not waited for either.
+	CHECK(refresh() == 0);
+	CHECK(shown() == nullptr);
+	CHECK(library.Making());
 	REQUIRE(refresh() == 1);
+	CHECK_FALSE(library.Making());
 	const auto first = shown()->SpirV;
 	REQUIRE_FALSE(first.empty());
 	CHECK(refresh() == 0);
@@ -467,17 +475,24 @@ TEST_CASE("a shader that draws stays as it is while its new text compiles", "[re
 	CHECK(shown()->Revision == shown()->AttemptRevision);
 	CHECK(refresh() == 0);
 
-	// The text moved while it was compiled: the older one is never shown, and who drags a value
-	// sees it move.
-	for (int step = 0; step < 3; ++step) {
-		const auto before = shown()->SpirV;
-		REQUIRE(SetShaderSource(store, toon, coloured(1)));
-		CHECK(refresh() == 0);
-		CHECK(shown()->SpirV == before);
-		REQUIRE(SetShaderSource(store, toon, coloured(step % 2 == 0 ? 3 : 4)));
-		CHECK(refresh() == 1);
-		CHECK(shown()->SpirV == (step % 2 == 0 ? third : fourth));
-	}
+	// The text moved while it was compiled: no call waits for the newer one, and who drags a value
+	// still sees it move.
+	REQUIRE(SetShaderSource(store, toon, coloured(4)));
+	CHECK(refresh() == 0);
+	REQUIRE(SetShaderSource(store, toon, coloured(3)));
+	CHECK(refresh() == 1);
+	CHECK(shown()->SpirV == fourth);
+	CHECK(shown()->AttemptRevision != engine::scene::ShaderTextOf(store, Name("Toon")).Revision);
+	CHECK(refresh() == 1);
+	CHECK(shown()->SpirV == third);
+	CHECK(refresh() == 0);
+
+	// A text that was compiled before is there in the call that finds it.
+	REQUIRE(SetShaderSource(store, toon, coloured(2)));
+	CHECK(refresh() == 1);
+	CHECK(shown()->SpirV == second);
+	REQUIRE(SetShaderSource(store, toon, coloured(3)));
+	CHECK(refresh() == 1);
 
 	// An edit that does not compile is told, once, and the last good one draws on.
 	REQUIRE(SetShaderSource(store, toon, "#version 450\nnot a shader\n"));
@@ -488,22 +503,22 @@ TEST_CASE("a shader that draws stays as it is while its new text compiles", "[re
 	CHECK_FALSE(shown()->AttemptError.empty());
 	CHECK_FALSE(engine::scene::ShaderErrorOf(store, toon).empty());
 
-	// A new shader beside it is waited for. A caller that waits takes an edit at once, on its way or not.
+	// A caller that waits takes an edit at once, on its way or not, and a new shader beside it.
 	Author(store, "Fresh", coloured(2).c_str());
 	Select(store, "Fresh");
 	Wear(store, "Fresh");
+	REQUIRE(SetShaderSource(store, toon, coloured(5)));
 	CHECK(refresh() == 1);
 	REQUIRE(library.Find(Name("Fresh"), owner) != nullptr);
 	CHECK(library.Find(Name("Fresh"), owner)->SpirV == second);
-	REQUIRE(SetShaderSource(store, toon, coloured(4)));
-	CHECK(refresh() == 0);
+	CHECK(shown()->SpirV == third);
 	CHECK(library.Refresh(store, owner) == 1);
-	CHECK(shown()->SpirV == fourth);
+	CHECK(shown()->SpirV == waited(coloured(5)));
 	CHECK(shown()->AttemptError.empty());
 	CHECK(engine::scene::ShaderErrorOf(store, toon).empty());
 
 	// A name nobody asks for any more takes its compile along, and so does an owner that is dropped.
-	REQUIRE(SetShaderSource(store, toon, coloured(2)));
+	REQUIRE(SetShaderSource(store, toon, coloured(6)));
 	CHECK(refresh() == 0);
 	store.Destroy(toon);
 	(void)refresh();
@@ -511,30 +526,39 @@ TEST_CASE("a shader that draws stays as it is while its new text compiles", "[re
 	const Entity again = Author(store, "Toon", coloured(1).c_str());
 	CHECK(refresh() == 1);
 	CHECK(shown()->SpirV == first);
-	REQUIRE(SetShaderSource(store, again, coloured(3)));
+	REQUIRE(SetShaderSource(store, again, coloured(7)));
 	CHECK(refresh() == 0);
 	CHECK(library.DropOwner(owner) == 2);
+	CHECK_FALSE(library.Making());
+	REQUIRE(SetShaderSource(store, again, coloured(3)));
 	CHECK(refresh() == 2);
 	CHECK(shown()->SpirV == third);
 
-	// With workers the drawing goes on meanwhile, and what is seen is the old one and then the last.
+	// With workers the drawing goes on meanwhile, and ends with the last text.
 	engine::parallel::Jobs::Start(4);
+	const auto until = [](const auto &done) {
+		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (!done() && std::chrono::steady_clock::now() < end)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		return done();
+	};
 	for (int round = 0; round < 6; ++round) {
 		const auto before = shown()->SpirV;
-		const bool odd = round % 2 == 1;
-		REQUIRE(SetShaderSource(store, again, coloured(1)));
+		const std::string between = coloured(10 + 2 * round), last = coloured(11 + 2 * round);
+		REQUIRE(SetShaderSource(store, again, between));
+		CHECK(refresh() == 0);
+		CHECK(shown()->SpirV == before);
+		REQUIRE(SetShaderSource(store, again, last));
+		CHECK(until([&] {
+			(void)refresh();
+			return shown()->SpirV != before && !library.Making();
+		}));
 		(void)refresh();
-		REQUIRE(SetShaderSource(store, again, coloured(odd ? 2 : 4)));
-		const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-		while (refresh() == 0 && std::chrono::steady_clock::now() < until) {
-			if (shown()->SpirV != before) break;
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
-		CHECK(shown()->SpirV == (odd ? second : fourth));
+		CHECK(shown()->SpirV == waited(last));
 	}
 	// Left on its way: the library waits for it as it goes.
 	{
-		ShaderLibrary leaving;
+		ShaderLibrary leaving(std::make_shared<ShaderPrograms>());
 		REQUIRE(leaving.Refresh(store) == 2);
 		REQUIRE(SetShaderSource(store, again, coloured(3)));
 		CHECK(leaving.Refresh(store, {}, ShaderEdits::Behind) == 0);
@@ -542,10 +566,61 @@ TEST_CASE("a shader that draws stays as it is while its new text compiles", "[re
 	engine::parallel::Jobs::Stop();
 }
 
-TEST_CASE("a shader that only a material names is compiled behind", "[render][shaders][reload]") {
+TEST_CASE("a lens is compiled behind as a material is", "[render][shaders][reload]") {
+	Store store = Fresh("library.lens-behind");
+	const Name owner("library.lens-behind");
+	const Entity script = store.CreateInstance(LensShaderClass(), "BehindWarp");
+	REQUIRE(SetShaderSource(store, script, VALID));
+	const Entity lens = store.CreateInstance(Classes::Find(Name("ShaderLens")), "Lens");
+	store.GetMutable<engine::scene::ShaderLens>(lens)->Shader = Name("BehindWarp");
+	ShaderLibrary library(std::make_shared<ShaderPrograms>());
+	const auto refresh = [&] {
+		(void)library.Refresh(store, owner, ShaderEdits::Behind);
+		return library.RefreshLenses(store, owner, ShaderEdits::Behind);
+	};
+	const auto shown = [&] { return library.FindLens(Name("BehindWarp"), owner); };
+	CHECK(refresh() == 0);
+	CHECK(shown() == nullptr);
+	CHECK(library.Making());
+	CHECK(refresh() == 1);
+	REQUIRE(shown() != nullptr);
+	const auto first = shown()->SpirV;
+	CHECK_FALSE(first.empty());
+
+	// An edit leaves it as it was, and one that does not compile does so for good.
+	REQUIRE(SetShaderSource(store, script, "#version 450\nvoid main() {}\n"));
+	CHECK(refresh() == 0);
+	CHECK(shown()->SpirV == first);
+	CHECK(refresh() == 1);
+	const auto second = shown()->SpirV;
+	CHECK(second != first);
+	REQUIRE(SetShaderSource(store, script, "#version 450\nnot a lens\n"));
+	CHECK(refresh() == 0);
+	CHECK(refresh() == 0);
+	CHECK(shown()->SpirV == second);
+	CHECK_FALSE(shown()->AttemptError.empty());
+
+	// A caller that waits has it at once, and one nobody asks for any more takes its compile along.
+	REQUIRE(SetShaderSource(store, script, "#version 450\nvoid main() { discard; }\n"));
+	CHECK(refresh() == 0);
+	CHECK(library.RefreshLenses(store, owner) == 1);
+	CHECK_FALSE(library.Making());
+	CHECK(shown()->AttemptError.empty());
+	REQUIRE(
+		SetShaderSource(store, script, "#version 450\nvoid main() { if (gl_FragCoord.x > 1.0) discard; }\n")
+	);
+	CHECK(refresh() == 0);
+	store.DestroyInstance(lens);
+	(void)refresh();
+	CHECK(shown() == nullptr);
+	CHECK_FALSE(library.Making());
+}
+
+TEST_CASE("a shader's first text is compiled behind, what is drawn first", "[render][shaders][reload]") {
 	Store store = Fresh("library.idle");
 	const Name owner("library.idle");
-	ShaderLibrary library;
+	const auto programs = std::make_shared<ShaderPrograms>();
+	ShaderLibrary library(programs);
 	const auto refresh = [&] { return library.Refresh(store, owner, ShaderEdits::Behind); };
 	const auto find = [&](const char *name) { return library.Find(Name(name), owner); };
 	const auto material = [&](const char *name, const char *text) {
@@ -555,31 +630,31 @@ TEST_CASE("a shader that only a material names is compiled behind", "[render][sh
 	};
 
 	// The call that finds it does not compile it, and the next one takes it.
-	material("Early", VALID);
+	const Entity moved = material("Early", VALID);
 	CHECK(refresh() == 0);
 	CHECK(find("Early") == nullptr);
 	CHECK(refresh() == 1);
 	REQUIRE(find("Early") != nullptr);
 	CHECK_FALSE(find("Early")->SpirV.empty());
 	CHECK(refresh() == 0);
+	CHECK(programs->Compiled() == 1);
 
-	// Drawn with while it is on its way: that call has it.
-	material("Sudden", VALID);
-	CHECK(refresh() == 0);
-	Wear(store, "Sudden");
+	// The same text under another name needs no compile.
+	material("Twin", VALID);
+	Wear(store, "Twin");
 	CHECK(refresh() == 1);
-	REQUIRE(find("Sudden") != nullptr);
-	CHECK(find("Sudden")->SpirV == find("Early")->SpirV);
+	REQUIRE(find("Twin") != nullptr);
+	CHECK(find("Twin")->SpirV == find("Early")->SpirV);
+	CHECK(programs->Compiled() == 1);
 
-	// So has one whose text moved meanwhile, and it is the newer text.
-	const Entity moved = material("Moved", VALID);
-	CHECK(refresh() == 0);
-	REQUIRE(SetShaderSource(store, moved, "#version 450\nvoid main() {}\n"));
-	Wear(store, "Moved");
-	CHECK(refresh() == 1);
-	REQUIRE(find("Moved") != nullptr);
-	CHECK(find("Moved")->SpirV != find("Early")->SpirV);
-	CHECK(find("Moved")->Revision == engine::scene::ShaderTextOf(store, Name("Moved")).Revision);
+	// Nor does another owner, as Studio has for the edited, the served and the played world.
+	for (const char *view : {"library.served", "library.played"}) {
+		CHECK(library.Refresh(store, Name(view), ShaderEdits::Behind) == 2);
+		CHECK(library.Find(Name("Early"), Name(view))->SpirV == find("Early")->SpirV);
+	}
+	ShaderLibrary beside(programs);
+	CHECK(beside.Refresh(store, owner, ShaderEdits::Behind) == 2);
+	CHECK(programs->Compiled() == 1);
 
 	// One that does not compile says so once, and one that waits for it all gets it at once.
 	const Entity broken = material("Broken", "#version 450\nnot a shader\n");
@@ -589,25 +664,26 @@ TEST_CASE("a shader that only a material names is compiled behind", "[render][sh
 	CHECK_FALSE(find("Broken")->Error.empty());
 	CHECK_FALSE(engine::scene::ShaderErrorOf(store, broken).empty());
 	CHECK(refresh() == 0);
-	material("Captured", VALID);
+	REQUIRE(SetShaderSource(store, moved, "#version 450\nvoid main() {}\n"));
 	CHECK(refresh() == 0);
 	CHECK(library.Refresh(store, owner) == 1);
-	CHECK(find("Captured") != nullptr);
+	CHECK(find("Early")->SpirV != find("Twin")->SpirV);
 
 	// Its material goes while it is made: nothing comes of it.
-	Author(store, "Gone", VALID);
+	Author(store, "Gone", "#version 450\nvoid main() { discard; }\n");
 	const Entity chosen = store.CreateInstance(MaterialClass(), "Material");
 	store.GetMutable<MaterialRef>(chosen)->Shader = Name("Gone");
 	CHECK(refresh() == 0);
 	store.DestroyInstance(chosen);
+	const size_t before = programs->Compiled();
 	for (int call = 0; call < 3; ++call)
 		CHECK(refresh() == 0);
 	CHECK(find("Gone") == nullptr);
+	CHECK(programs->Compiled() == before);
 
-	// With workers, one of many stages that is drawn with a moment later: some stages are made,
-	// some begun and some not. The call has them all, as one that waits from the start.
+	// With workers, ones of many stages: each comes whole, as for one that waits from the start.
 	engine::parallel::Jobs::Start(4);
-	ShaderLibrary waited;
+	ShaderLibrary waited(std::make_shared<ShaderPrograms>());
 	(void)waited.Refresh(store, owner);
 	for (int round = 0; round < 6; ++round) {
 		const std::string name = "Many" + std::to_string(round);
@@ -615,10 +691,12 @@ TEST_CASE("a shader that only a material names is compiled behind", "[render][sh
 								 std::to_string(round) +
 								 ".0e-3); }\nvoid Vertex(inout VertexInput v) { v.Position.x += 1.0; }\n";
 		material(name.c_str(), text.c_str());
-		CHECK(refresh() == 0);
-		std::this_thread::sleep_for(std::chrono::milliseconds(round * 16));
 		Wear(store, name.c_str());
-		CHECK(refresh() == 1);
+		CHECK(refresh() == 0);
+		CHECK(find(name.c_str()) == nullptr);
+		const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (refresh() == 0 && std::chrono::steady_clock::now() < end)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		REQUIRE(find(name.c_str()) != nullptr);
 		CHECK(waited.Refresh(store, owner) == 1);
 		const ShaderModule *const whole = waited.Find(Name(name), owner);

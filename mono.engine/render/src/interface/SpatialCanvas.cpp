@@ -1,5 +1,6 @@
 #include "resources/Primitives.hpp"
 
+#include <engine/core/Profiling.hpp>
 #include <engine/core/math/Raycast.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Components.hpp>
@@ -205,6 +206,16 @@ namespace engine::render {
 			const Vector3 centre = placement.Frame.Position + normal * reach;
 			canvas.Origin =
 				centre - canvas.AxisX * 0.5f - canvas.AxisY * 0.5f + normal * (SURFACE_BIAS + zOffset);
+		}
+
+		bool SameCanvas(const gui::SpatialCanvas &a, const gui::SpatialCanvas &b) {
+			return a.Size == b.Size && a.Origin == b.Origin && a.AxisX == b.AxisX && a.AxisY == b.AxisY &&
+				   a.WorldSize == b.WorldSize && a.BillboardStuds == b.BillboardStuds &&
+				   a.BillboardPixels == b.BillboardPixels && a.Normal == b.Normal &&
+				   a.LightInfluence == b.LightInfluence && a.Brightness == b.Brightness &&
+				   a.MaxDistance == b.MaxDistance && a.CurrentDistance == b.CurrentDistance &&
+				   a.Kind == b.Kind && a.AlwaysOnTop == b.AlwaysOnTop && a.Visible == b.Visible &&
+				   a.Interactive == b.Interactive;
 		}
 
 		// How many pixels one stud covers at a given distance from the camera.
@@ -436,6 +447,8 @@ namespace engine::render {
 		const scene::Camera *requestedCamera,
 		const core::CFrame *requestedFrame
 	) {
+		ENGINE_PROFILE_CAT("gui canvases", engine::core::ProfileCategory::Interface);
+
 		// **Collected before anything is written**, which is `gui::Layout`'s own
 		// argument in as many words: adding `SpatialCanvas` to a collector that
 		// has never had one moves its row between archetypes, and moving a row
@@ -498,7 +511,11 @@ namespace engine::render {
 
 		for (const Pending &entry : pending) {
 			if (entry.Resolved) {
-				store.Set(entry.Collector, entry.Canvas);
+				// A write tells everything that watches the interface to look again,
+				// so a still sign seen by a still camera makes none.
+				const auto *held = store.Get<gui::SpatialCanvas>(entry.Collector);
+				if (held == nullptr || !SameCanvas(*held, entry.Canvas))
+					store.Set(entry.Collector, entry.Canvas);
 				resolved++;
 				continue;
 			}
@@ -537,15 +554,6 @@ namespace engine::render {
 		const auto resolve = [&](Entity collector) -> std::optional<gui::SpatialCanvas> {
 			return ResolveCurrentSpatialCanvas(store, collector, screen, camera, geometryFrame);
 		};
-		const auto equal = [](const gui::SpatialCanvas &a, const gui::SpatialCanvas &b) {
-			return a.Size == b.Size && a.Origin == b.Origin && a.AxisX == b.AxisX && a.AxisY == b.AxisY &&
-				   a.WorldSize == b.WorldSize && a.BillboardStuds == b.BillboardStuds &&
-				   a.BillboardPixels == b.BillboardPixels && a.Normal == b.Normal &&
-				   a.LightInfluence == b.LightInfluence && a.Brightness == b.Brightness &&
-				   a.MaxDistance == b.MaxDistance && a.CurrentDistance == b.CurrentDistance &&
-				   a.Kind == b.Kind && a.AlwaysOnTop == b.AlwaysOnTop && a.Visible == b.Visible &&
-				   a.Interactive == b.Interactive;
-		};
 		try {
 			std::vector<uint64_t> displayed;
 			displayed.reserve(frame.SpatialCanvasCount());
@@ -554,7 +562,7 @@ namespace engine::render {
 				gui::SpatialCanvas saved;
 				if (!frame.SpatialCanvasAt(index, collector, saved)) return false;
 				const auto current = resolve(collector);
-				if (!current || !equal(saved, *current)) return false;
+				if (!current || !SameCanvas(saved, *current)) return false;
 				displayed.push_back(collector.Id);
 			}
 			std::sort(displayed.begin(), displayed.end());

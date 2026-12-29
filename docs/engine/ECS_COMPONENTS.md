@@ -212,7 +212,7 @@ state until v0.19.
 
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
-| `replication.SnapshotBuffer` | 280 | 8 | yes | . | . | . | yes | Per-world singleton on a replicated world: a ring of received poses per entity plus the render clock, sampled at a fixed delay behind the newest tick. |
+| `replication.SnapshotBuffer` | 296 | 8 | yes | . | . | . | yes | Per-world singleton on a replicated world: a ring of received poses per entity plus the render clock, sampled at a fixed delay behind the newest tick. |
 
 ## `scene`
 
@@ -286,7 +286,7 @@ state until v0.19.
 | `scene.Clouds` | 36 | 4 | yes | yes | . | . | . | The look of a `CloudCompute` (or `WeatherCompute`) cloud under `Lighting`: its lit colour, how much sky it covers and how opaque that is, the speed and heading it drifts at, and its one `Enabled` switch. Presentation only. |
 | `scene.Collider` | 28 | 4 | yes | . | . | . | . | The collision shape: kind, extent or baked geometry name, layer and mask, and whether contacts are only reported rather than solved. Read by both physics phases every tick. |
 | `scene.CollisionGroups` | 256 | 4 | yes | . | . | . | yes | Resource: the world's collision groups, at most thirty-two, and the matrix of which pairs meet. The index is the bit `Collider::Layer` holds. |
-| `scene.CollisionShapes` | 336 | 8 | yes | . | . | . | yes | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries. |
+| `scene.CollisionShapes` | 360 | 8 | yes | . | . | . | yes | Resource: the world's table of baked convex hulls and triangle meshes, looked up by the name a `Collider::Geometry` field carries. |
 | `scene.Color3Value` | 12 | 4 | yes | yes | . | . | . | The colour stored by a `Color3Value` instance. |
 | `scene.CompiledGraphs` | 56 | 8 | yes | . | . | . | yes | Per-world singleton cache of each `MaterialGraph` compiled to shader code, keyed by entity and rebuilt when the graph's revision moves. Derived and never saved. |
 | `scene.Constraint` | 136 | 8 | yes | . | . | . | . | A generic six-degree-of-freedom joint between two attachments: a motion mode and a limit per axis, the drive target, stiffness, damping and force caps, a motor or servo on its X axis, and the load that breaks it. Each Roblox constraint class is a prototype of this one row. |
@@ -423,7 +423,7 @@ state until v0.19.
 | `scene.RenderPass` | 92 | 4 | yes | . | yes | . | . | On a `RenderPass` instance: a full-screen shader run after lighting or transparent draws, the surface that asks for it, and the image it writes. |
 | `scene.RenderPose` | 80 | 8 | yes | yes | . | . | yes | Resource on a predicting client: where its own character's root is drawn this frame, read by `BasePart:GetRenderCFrame`. Never replicated. |
 | `scene.Rendered` | 4 | 1 | yes | yes | . | . | yes | Marks exactly the entities a draw list should contain, added and removed only by `SyncRendered`; the `Mark` byte is that walk's own scratch and is zero between passes. |
-| `scene.RenderedSignature` | 144 | 8 | yes | . | . | . | yes | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
+| `scene.RenderedSignature` | 88 | 8 | yes | . | . | . | yes | Resource: a rolling hash of the instance tree `SyncRendered` last ran against, so the walk can early-out on a frame where nothing structural moved. |
 | `scene.RenderingProfileSettings` | 4 | 4 | yes | . | . | . | . | `Lighting.RenderingProfile`: the frame a host draws this world with, by name; a service without one leaves the world its own setting. Presentation only. |
 | `scene.RetargetProfile` | 32 | 8 | yes | . | . | . | . | On a `RetargetProfile` instance: two rigs and the bones that follow each other, for baking one rig's clips for the other. |
 | `scene.RigKeypoint` | 36 | 4 | yes | . | . | . | . | One authored named semantic point under a skeleton: its joint slot and joint-local frame. The data-rig export derives its current world frame from the named joint pose. |
@@ -551,7 +551,7 @@ state until v0.19.
 | `scene.WeldConstraint` | 24 | 8 | yes | yes | . | . | . | A direct rigid link between two parts whose initial relative frame is captured by the physics world. |
 | `scene.WheelState` | 64 | 8 | yes | yes | . | . | yes | What physics last found of a wheel: what it stands on, how far it is turned, how fast it rolls, what its suspension carries and how much it slips. Not sent to clients. |
 | `scene.WorldBounds` | 4 | 4 | yes | yes | . | . | yes | Resource: how far the world reaches from the origin on each axis. Camera framing, the bounce loop and wire quantisation all read it. |
-| `scene.WorldMembershipMemo` | 112 | 8 | yes | . | . | . | yes | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
+| `scene.WorldMembershipMemo` | 168 | 8 | yes | . | . | . | yes | Resource: what `SyncWorldMembership` last compared the tree against. Saves nothing and loads empty, so the first sync after a load walks the tree. |
 | `scene.WorldShard` | 256 | 8 | yes | . | . | . | yes | Resource: which shard of a distributed world this is and who owns every cell. Saved and never sent. |
 | `scene.Wormhole` | 48 | 8 | yes | . | yes | . | . | One wormhole mouth: the other mouth it pairs with (this one is side A), the far world's name (which makes the other mouth a stand-in for that world's), the mouth shape and size, and the throat's depth, squash, rim softness and lens radius. Resolved into a bounded pair snapshot the renderer lenses and captures from. |
 | `scene.WormholeCrossingLog` | 32 | 8 | . | . | . | . | yes | The authority protocol steps (Offer, Commit, Cancel) recorded at throat centres since the last read, capped so an unread log stays bounded. |
@@ -622,8 +622,8 @@ state until v0.19.
 | component | size | align | save | raw | pad | wire | hidden | what it is for |
 |---|---|---|---|---|---|---|---|---|
 | `water.Regions` | 24 | 8 | yes | . | . | . | yes | Resource: the grid of every Simulated WaterBody: ground, depth and motion. Saved by the authority, never sent; a replica reads scene.WaterTile rows into its own. |
-| `water.Shores` | 48 | 8 | yes | . | . | . | yes | Resource: the ground and the wave map of every Ocean with ShoreWaves. Saved by the authority without the maps, never sent; a replica makes its own from scene.WaterTile rows. |
-| `water.State` | 168 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, the water it asked and the channels of its rivers. Derived on each machine; never saved or sent. |
+| `water.Shores` | 56 | 8 | yes | . | . | . | yes | Resource: the ground and the wave map of every Ocean with ShoreWaves. Saved by the authority without the maps, never sent; a replica makes its own from scene.WaterTile rows. |
+| `water.State` | 208 | 8 | yes | . | . | . | yes | Resource: which parts the last water step found in the water, the water it asked and the channels of its rivers. Derived on each machine; never saved or sent. |
 
 ## `weather`
 

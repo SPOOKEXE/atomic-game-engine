@@ -51,7 +51,7 @@ namespace engine::render::test {
 				bounds.Grow(boxes[*item]);
 				centroid.Grow(centres[*item]);
 			}
-			tree.Nodes[task.Node] = {bounds.Minimum, task.First, bounds.Maximum, task.Count};
+			tree.Nodes[task.Node] = {bounds.Minimum, task.First, bounds.Maximum, uint16_t(task.Count)};
 			if (task.Count <= leafSize) continue;
 
 			const glm::vec3 low = centroid.Minimum, spread = centroid.Maximum - low;

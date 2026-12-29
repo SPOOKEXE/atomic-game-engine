@@ -48,10 +48,19 @@ namespace engine::render {
 	// ground is drawn, so they are one place, and no pixel falls between the two.
 	std::array<double, 3> TerrainAnchorOf(const std::array<double, 3> &eye, float voxelSize);
 
-	// A chunk's row for `terrain-chunk.glsl`: its low corner from the anchor and the width
-	// of its cells, in voxels.
+	// What the rows of a set are counted from: the whole voxel below its anchor. An eye that
+	// moves on leaves the rows as they are and only changes `TerrainShiftOf`.
+	std::array<double, 3> TerrainBaseOf(const std::array<double, 3> &anchor);
+
+	// A chunk's row for `terrain-chunk.glsl`: its low corner from `base` and the width of its
+	// cells, in voxels. Whole numbers, which 32 bits hold as far as ground is drawn.
 	std::array<float, 4>
-	TerrainChunkRow(const scene::TerrainChunkKey &key, const std::array<double, 3> &anchor);
+	TerrainChunkRow(const scene::TerrainChunkKey &key, const std::array<double, 3> &base);
+
+	// What the device adds to the corner in each row to have it from the anchor. The sum is the
+	// same number as if the row were counted from the anchor.
+	std::array<float, 3>
+	TerrainShiftOf(const std::array<double, 3> &base, const std::array<double, 3> &anchor);
 
 	// The triangles of a chunk once it has slid to the level above: one vertex stands for
 	// all that share a parent, and what that leaves without a width is left out. Borders
@@ -69,7 +78,8 @@ namespace engine::render {
 			uint32_t Vertices = 0;
 			uint32_t Indices = 0;
 			uint32_t ParentIndices = 0;
-			// Where the device put it.
+			// Where the device put it: which of its blocks, and from where on in that one.
+			uint32_t Block = 0;
 			uint32_t FirstVertex = 0;
 			uint32_t FirstIndex = 0;
 			bool Meshed = false;
@@ -86,6 +96,8 @@ namespace engine::render {
 			uint64_t Signature = 0;
 			// Whether an edit is near it.
 			bool Edited = false;
+			// Whether the ground turned out not to pass through it, which its set knows once shown.
+			bool Empty = false;
 			// What it is held as, once its set got to it.
 			Chunk *Held = nullptr;
 		};
@@ -143,6 +155,8 @@ namespace engine::render {
 		void Mesh(std::shared_ptr<const scene::TerrainSnapshot> ground, std::vector<Wish> wishes);
 		// Ends one set's hold of a chunk.
 		void Drop(const Wish &wish);
+		// Ends the holds of `wishes` from the back, for a share of the frame.
+		void DropSome(std::vector<Wish> &wishes);
 		void Collect();
 
 		std::unordered_map<uint64_t, Chunk> Held;
@@ -233,22 +247,33 @@ namespace engine::render {
 			std::array<double, 2> Heights{};
 			std::vector<Wish> Wishes;
 		};
-		// The chunks round one eye. A set of a far horizon has thousands, so a frame
-		// takes only some of each step.
+		// The chunks round one eye. A far horizon has thousands of places and a step of the eye
+		// changes some dozens, so the task that picks a set also says what differs from the one
+		// that is shown, and a frame looks at nothing else. The next set takes over the holds of
+		// that one instead of holding everything a second time.
 		struct Set {
 			std::shared_ptr<const scene::TerrainSnapshot> Ground;
 			std::array<double, 3> Eye{};
 			double Horizon = 0.0;
 			float Detail = 1.0f;
 			std::shared_ptr<const Layout> Places;
-			// In the order of the layout.
-			std::vector<Wish> Wishes;
-			// How many of them are held, and how many of those are there to be drawn.
+			// In the order of the layout. No longer written to once the set is shown, as the task
+			// that picks the next one reads it.
+			std::shared_ptr<std::vector<Wish>> Wishes;
+			// The wishes of the set that is shown, for the picking task.
+			std::shared_ptr<const std::vector<Wish>> Before;
+			// Which of `Wishes` are not in `Before`, and which of `Before` are not in `Wishes`.
+			std::vector<uint32_t> Fresh, Gone;
+			// How many of `Fresh` are held, and how many of those are there to be drawn.
 			size_t Started = 0, Checked = 0;
 			std::vector<const Chunk *> Drawn;
 		};
 		static std::shared_ptr<const Layout> LayOut(const Set &set, const std::array<double, 2> &heights);
 		static void PickChunks(Set &set, TerrainEditSums &edits);
+		// Fills `Fresh` and `Gone`, and hands on what the other wishes are held as.
+		//
+		// @param samePlaces Whether both sets have the same layout.
+		static void Compare(Set &set, bool samePlaces);
 		static bool SameGround(const Set &set, const Request &request);
 		static bool Moved(const Set &set, const Request &request);
 		bool Wants(const Set &set, const Request &request) const;

@@ -33,6 +33,7 @@ namespace engine::render {
 		StagedByMesh.clear();
 		Frame++;
 		SeenLive = 0;
+		AllSeen = false;
 		if (Frame == 0) {
 			for (Entry &entry : Entries) {
 				entry.Seen = 0;
@@ -60,6 +61,7 @@ namespace engine::render {
 		StagedByMesh.clear();
 		Frame++;
 		SeenLive = 0;
+		AllSeen = false;
 		if (Frame == 0) {
 			for (Entry &entry : Entries) {
 				entry.Seen = 0;
@@ -133,13 +135,23 @@ namespace engine::render {
 	}
 
 	void InstanceResidency::MarkSeen(Entry &entry) {
-		if (entry.Seen == Frame) return;
+		if (AllSeen || entry.Seen == Frame) return;
 		entry.Seen = Frame;
 		SeenLive++;
 	}
 
 	void InstanceResidency::Touch(uint32_t slot) {
 		MarkSeen(Entries[slot]);
+	}
+
+	void InstanceResidency::TouchAll(std::span<const uint32_t> slots, bool alone, uint64_t &covered) {
+		if (covered == Membership) {
+			AllSeen = true;
+			return;
+		}
+		for (const uint32_t slot : slots)
+			MarkSeen(Entries[slot]);
+		covered = alone && !AllSeen && SeenLive == Live ? Membership : 0;
 	}
 
 	uint32_t InstanceResidency::Upsert(
@@ -176,6 +188,7 @@ namespace engine::render {
 		RecordSource(entry, source, mesh);
 		Slots.emplace(key, slot);
 		Live++;
+		Membership = NextGeneration();
 		FullRowsDirty = true;
 		MarkDirty(slot);
 		return slot;
@@ -315,7 +328,7 @@ namespace engine::render {
 	void InstanceResidency::ReleaseUnseen() {
 		// Every live entry was seen this frame, so there is nothing to release
 		// and the tail and dirty list are already compact.
-		if (SeenLive == Live) return;
+		if (AllSeen || SeenLive == Live) return;
 		// Exactly `Live - SeenLive` entries are unseen, so the scan stops once
 		// they are all released. From the back, where recent churn usually sits.
 		uint32_t unseen = Live - SeenLive;
@@ -333,7 +346,10 @@ namespace engine::render {
 			unseen--;
 			released = true;
 		}
-		if (released) CurrentGeneration = NextGeneration();
+		if (released) {
+			CurrentGeneration = NextGeneration();
+			Membership = NextGeneration();
+		}
 
 		while (!Entries.empty() && !Entries.back().Occupied) {
 			Entries.pop_back();

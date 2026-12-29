@@ -220,6 +220,7 @@ namespace engine::render {
 			return result;
 		}
 
+		// Runs one stage over words that `AdmitShaderModule` accepted, or that such a stage left.
 		template <typename Register>
 		bool Optimize(
 			std::vector<uint32_t> &words,
@@ -242,7 +243,10 @@ namespace engine::render {
 			);
 			registerPasses(optimizer);
 			std::vector<uint32_t> optimized;
-			if (!optimizer.Run(words.data(), words.size(), &optimized)) {
+			// Left alone it validates what it is given before each stage, which was just done.
+			spvtools::OptimizerOptions options;
+			options.set_run_validator(false);
+			if (!optimizer.Run(words.data(), words.size(), &optimized, options)) {
 				error = diagnostic.empty() ? "SPIR-V optimization failed with no diagnostic" : diagnostic;
 				return false;
 			}
@@ -306,6 +310,7 @@ namespace engine::render {
 	}
 
 	ShaderCapabilities InspectShaderCapabilities(std::span<const uint32_t> spirv) {
+		ENGINE_PROFILE_CAT("shader reflect", core::ProfileCategory::Render);
 		return Inspect(spirv);
 	}
 
@@ -337,9 +342,13 @@ namespace engine::render {
 		// Both take a length, so neither needs a null-terminated copy of what
 		// may be a view into a larger buffer.
 		const std::string label(name);
-		const auto compiled = State->Compiler.CompileGlslToSpv(
-			source.data(), source.size(), ToKind(stage), label.c_str(), "main", State->Options
-		);
+		const auto compiled = [&] {
+			// Preprocessing, parsing and the words, which shaderc does in one call.
+			ENGINE_PROFILE_CAT("shader parse", core::ProfileCategory::Render);
+			return State->Compiler.CompileGlslToSpv(
+				source.data(), source.size(), ToKind(stage), label.c_str(), "main", State->Options
+			);
+		}();
 
 		if (compiled.GetCompilationStatus() != shaderc_compilation_status_success) {
 			result.Failed = true;
@@ -370,6 +379,7 @@ namespace engine::render {
 			return result;
 		}
 		if (State->Optimise) {
+			ENGINE_PROFILE_CAT("shader optimise", core::ProfileCategory::Render);
 			ShaderOptimizationStep folding;
 			if (!Optimize(
 					result.SpirV,

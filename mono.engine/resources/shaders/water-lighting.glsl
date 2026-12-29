@@ -217,7 +217,7 @@ float WakeCover(vec2 place) {
 		float speed = length(wake.Motion.xy);
 		float strength = clamp((speed - 0.4) * 0.35, 0.0, 1.0);
 		float away = length(offset) - radius;
-		// A splash opens as a ring on the tick it lands.
+		// A splash is a ring that opens and fades by itself.
 		strength = max(strength, clamp(wake.Motion.z * 0.15, 0.0, 1.0));
 		cover = max(cover, strength * (1.0 - smoothstep(0.0, 0.25 + 0.35 * radius, abs(away))));
 		if (speed > 0.4) {

@@ -93,6 +93,45 @@ TEST_CASE("an editable mesh skin converts to normalised render weights", "[rende
 	CHECK(built.Vertices[2].Weights[1] == Catch::Approx(65535 * 0.75).margin(1));
 }
 
+// The bones under a rig are gathered once and kept with its pose, so a frame
+// that keeps its draw list has to give what a new one does.
+TEST_CASE("a kept palette follows bones that come, go and move to another rig", "[render][editable-skin]") {
+	Rig rig;
+	render::DrawList draw;
+	scene::DrawInstance instance;
+	instance.Source = rig.Part.Id;
+	instance.Frame = rig.Store.Get<scene::Transform>(rig.Part)->Frame;
+	draw.Instances.push_back(instance);
+	const auto same = [&] {
+		const std::vector<core::CFrame> fresh = rig.Palette();
+		// Twice, the second with nothing changed since the first.
+		for (int frame = 0; frame < 2; frame++) {
+			rig.Store.AdvanceTick(1.0f / 60.0f);
+			render::CollectSkinPalettes(rig.Store, draw);
+			REQUIRE(draw.JointFrames.size() == fresh.size());
+			for (size_t joint = 0; joint < fresh.size(); joint++) {
+				const core::Vector3 probe{1, 2, 3};
+				CHECK(
+					(draw.JointFrames[joint].PointToWorldSpace(probe) - fresh[joint].PointToWorldSpace(probe))
+						.Magnitude() < 1e-5f
+				);
+			}
+		}
+	};
+	same();
+	// A pose alone gathers nothing again, and is still seen.
+	rig.Store.GetMutable<scene::Bone>(rig.Bones[1])->Transform = core::CFrame(core::Vector3{0.5f, 0, 0});
+	same();
+	const ecs::Entity elsewhere = rig.Store.CreateInstance(ecs::Classes::Find(core::Name("Part")));
+	const ecs::Entity parent = rig.Store.ParentOf(rig.Bones[1]);
+	REQUIRE(rig.Store.SetParent(rig.Bones[1], elsewhere));
+	same();
+	REQUIRE(rig.Store.SetParent(rig.Bones[1], parent));
+	same();
+	rig.Store.DestroyInstance(rig.Bones[1]);
+	same();
+}
+
 TEST_CASE(
 	"an inverse bind or rest edit changes the skinned result the same frame", "[render][editable-skin]"
 ) {

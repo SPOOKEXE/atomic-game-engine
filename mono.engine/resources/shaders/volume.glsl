@@ -38,6 +38,10 @@ struct CloudNode {
 layout(set = 2, binding = 2, std430) readonly buffer CloudNodes {
 	CloudNode nodes[];
 } cloud;
+// `render::LampGlow`, a shared-exponent colour for each cell.
+layout(set = 2, binding = 3, std430) readonly buffer LampGlow {
+	uint cells[];
+} glow;
 
 layout(set = 3, binding = 0) uniform Pass {
 	mat4 InverseViewProjection;
@@ -59,6 +63,10 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 CloudMinimumNodeCount;
 	vec4 CloudSizeDepth;
 	vec4 CloudCentreEnabled;
+	// xyz: the corner of the first glow cell. w: how wide a cell is, or zero without a grid.
+	vec4 GlowMinimum;
+	// xyz: glow cells along each axis.
+	vec4 GlowCells;
 } pass;
 
 // The vortex each volume follows, in volume order.
@@ -163,7 +171,8 @@ float VortexDensity(Volume volume, uint index, vec3 world) {
 	return volume.AxisY.w < 1.5 ? air.Condensation : air.Debris;
 }
 
-float DensityAt(Volume volume, uint index, vec3 world, inout NoiseCache cache) {
+// `mean` leaves the noise out, for a sample that stands for a long way through the medium.
+float DensityAt(Volume volume, uint index, vec3 world, bool mean, inout NoiseCache cache) {
 	vec3 offset = world - volume.Origin.xyz;
 	vec3 local = vec3(dot(offset, volume.AxisX.xyz), dot(offset, volume.AxisY.xyz), dot(offset, volume.AxisZ.xyz));
 	float fade = 1.0;
@@ -174,14 +183,16 @@ float DensityAt(Volume volume, uint index, vec3 world, inout NoiseCache cache) {
 			: min(min(1.0 - abs(local.x) / extent.x, 1.0 - abs(local.y) / extent.y), 1.0 - abs(local.z) / extent.z);
 		fade = smoothstep(0.0, volume.Origin.w, edge);
 	}
-	float signal = Noise(local * volume.ExtinctionNoise.y + volume.ExtinctionNoise.www, cache);
+	if (fade <= 0.0) return 0.0;
+	// The noise is the dearest part of a sample, and its mean is one half.
+	float signal = mean ? 0.5 : Noise(local * volume.ExtinctionNoise.y + volume.ExtinctionNoise.www, cache);
 	return volume.ColourDensity.w * fade * mix(1.0, signal, volume.ExtinctionNoise.z) *
 		VortexDensity(volume, index, world);
 }
 
-float DensityAt(Volume volume, uint index, vec3 world) {
+float DensityAt(Volume volume, uint index, vec3 world, bool mean) {
 	NoiseCache cache = NoiseCache(uvec3(0u), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
-	return DensityAt(volume, index, world, cache);
+	return DensityAt(volume, index, world, mean, cache);
 }
 
 bool CloudInterval(vec3 origin, vec3 direction, float maximum, out float enter, out float exit) {
@@ -243,7 +254,7 @@ float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 			break;
 		}
 		vec3 shaded = point + toLight * (enter + (float(index) + 0.5) * delta);
-		opticalDepth += DensityAt(volume, volumeIndex, shaded, cache) * delta;
+		opticalDepth += DensityAt(volume, volumeIndex, shaded, false, cache) * delta;
 	}
 	return exp(-volume.ExtinctionNoise.x * opticalDepth);
 }
@@ -252,8 +263,8 @@ float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 // light at `lightPosition`. This is how a local light casts the shadow of a
 // volume or a cloud onto the medium behind it. One sample at the middle of each
 // medium's stretch keeps the cost bounded at sixteen lights and sixty-four view
-// steps: this loop was the largest part of LightingStress's fog, and a second
-// sample changed no pixel of its capture by more than 1 in 255.
+// steps, and a second one shows no difference. It takes the mean of the noise,
+// as one place of it says nothing about the whole way.
 float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
 	const uint SHADOW_STEPS = 1u;
 	vec3 offset = lightPosition - point;
@@ -271,7 +282,7 @@ float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
 		float volumeDelta = (exit - enter) / float(SHADOW_STEPS);
 		float depth = 0.0;
 		for (uint index = 0u; index < SHADOW_STEPS; index++)
-			depth += DensityAt(volume, volumeIndex, point + toLight * (enter + (float(index) + 0.5) * volumeDelta));
+			depth += DensityAt(volume, volumeIndex, point + toLight * (enter + (float(index) + 0.5) * volumeDelta), true);
 		opticalDepth += volume.ExtinctionNoise.x * depth * volumeDelta;
 	}
 	if (pass.CloudCentreEnabled.w > 0.5) {
@@ -300,10 +311,19 @@ uint MarchedLights(vec3 origin, vec3 ray, float first, float last) {
 	return mask;
 }
 
-// The local light scattered at `point`, each light dimmed by the media between
-// and, for shadow-casting lights, by the scene's casters in the shadow atlas.
+// How much more than an even share of a lamp's light goes on toward the eye, at the cosine
+// between the view ray and the way to the lamp. One on average over all directions. Half of
+// it scatters evenly, for the light that bounces more than once in the fog.
+float LampPhase(float cosine) {
+	const float forward = 0.35;
+	float shape = 1.0 + forward * forward - 2.0 * forward * cosine;
+	return 0.5 + 0.5 * (1.0 - forward * forward) / (shape * sqrt(shape));
+}
+
+// The local light scattered at `point` against the unit view `ray`, each light dimmed by the
+// media between and, for shadow-casting lights, by the scene's casters in the shadow atlas.
 // `lights` holds the lights `MarchedLights` kept, visited in index order.
-vec3 LocalInScatter(vec3 point, uint lights) {
+vec3 LocalInScatter(vec3 point, vec3 ray, uint lights) {
 	vec3 total = vec3(0.0);
 	for (uint remaining = lights; remaining != 0u; remaining &= remaining - 1u) {
 		int index = findLSB(remaining);
@@ -312,8 +332,36 @@ vec3 LocalInScatter(vec3 point, uint lights) {
 		// Geometry first: a blocked sample needs no march through the media.
 		float visibility = MediumShadowVisibility(index, point);
 		if (visibility <= 0.0) continue;
-		total += mediumLights.Colour[index].rgb * falloff * visibility *
+		vec3 toLamp = mediumLights.Position[index].xyz - point;
+		float cosine = dot(ray, toLamp) / max(length(toLamp), 1e-4);
+		total += mediumLights.Colour[index].rgb * falloff * visibility * LampPhase(cosine) *
 			LocalLightTransmittance(point, mediumLights.Position[index].xyz);
 	}
 	return total;
+}
+
+vec3 GlowCell(ivec3 cell, ivec3 cells) {
+	uint bits = glow.cells[cell.x + cells.x * (cell.y + cells.y * cell.z)];
+	return vec3(bits & 511u, (bits >> 9u) & 511u, (bits >> 18u) & 511u) * exp2(float(bits >> 27u) - 24.0);
+}
+
+// What the lamps over the light cap scatter at `point`, where the media take `extinction` of the
+// light on every metre. A cell says nothing of where its lamps are, so their light is dimmed over
+// half a cell. It ends softly at the grid's sides.
+vec3 LampGlowAt(vec3 point, float extinction) {
+	if (pass.GlowMinimum.w <= 0.0) return vec3(0.0);
+	vec3 at = (point - pass.GlowMinimum.xyz) / pass.GlowMinimum.w - 0.5;
+	vec3 inside = min(at, pass.GlowCells.xyz - 1.0 - at);
+	float share = clamp(min(min(inside.x, inside.y), inside.z), 0.0, 1.0);
+	if (share <= 0.0) return vec3(0.0);
+	ivec3 cells = ivec3(pass.GlowCells.xyz);
+	ivec3 low = clamp(ivec3(floor(at)), ivec3(0), cells - 2);
+	vec3 blend = at - vec3(low);
+	vec3 total = vec3(0.0);
+	for (int corner = 0; corner < 8; corner++) {
+		ivec3 next = ivec3(corner & 1, (corner >> 1) & 1, corner >> 2);
+		vec3 weight = mix(1.0 - blend, blend, vec3(next));
+		total += GlowCell(low + next, cells) * (weight.x * weight.y * weight.z);
+	}
+	return total * share * exp(-0.5 * pass.GlowMinimum.w * extinction);
 }

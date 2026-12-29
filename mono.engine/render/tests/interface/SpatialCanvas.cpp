@@ -15,6 +15,7 @@
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/gui/Compile.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/gui/Input.hpp>
 #include <engine/gui/Layout.hpp>
@@ -33,6 +34,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.spatialcanvas")
 TEST_DEPENDS("engine.gui.layout")
@@ -438,6 +440,85 @@ TEST_CASE("a billboard's canvas is studs against the camera, resolved every fram
 			CHECK(world.Resolved(collector)->Size.X == Approx(75.0f));
 		}
 	}
+}
+
+TEST_CASE("a moving camera compiles no interface whose canvases keep their size", "[render][canvas][cache]") {
+	World world("render_canvas.moving_camera");
+	const auto label = [&](Entity collector, const char *words) {
+		const Entity made = world.Data.CreateInstance(engine::gui::GuiClass("TextLabel"), "Words");
+		world.Data.SetParent(made, collector);
+		engine::gui::Element element;
+		element.Size = UDim2{1.0f, 0.0f, 1.0f, 0.0f};
+		world.Data.Set(made, element);
+		engine::gui::Label text = *world.Data.Get<engine::gui::Label>(made);
+		text.Text = words;
+		world.Data.Set(made, text);
+	};
+	// A sign on each of a row of balls, and a name tag sized in pixels.
+	std::vector<Entity> balls;
+	for (int index = 0; index < 4; index++) {
+		balls.push_back(world.Part(Vector3{static_cast<float>(index) * 6.0f, 0.0f, 0.0f}, Vector3::One));
+		label(world.Collector("SurfaceGui", balls.back()), "engine.Tree");
+	}
+	const Entity tag = world.Collector("BillboardGui", balls[0]);
+	engine::gui::Billboard pixels;
+	pixels.Size = UDim2{0.0f, 200.0f, 0.0f, 32.0f};
+	pixels.MaxDistance = 60.0f;
+	world.Data.Set(tag, pixels);
+	label(tag, "Somebody");
+	world.Camera(Vector3{0.0f, 2.0f, 20.0f}, RIGHT_ANGLE);
+	const Entity eye = world.Data.Resource<engine::scene::ActiveCamera>()->Entity;
+
+	engine::gui::Compiled list;
+	engine::gui::CompileRequest request;
+	request.Display = world.Display;
+	const auto frame = [&] {
+		(void)ResolveSpatialCanvases(world.Data, world.Display);
+		return list.Rebuild(world.Data, request);
+	};
+	REQUIRE(frame());
+	const size_t commands = list.Commands().Commands.size();
+	REQUIRE(commands >= 5);
+	const engine::gui::Compiled::WorkCounters before = list.Work();
+
+	for (int step = 1; step <= 30; step++) {
+		const auto distance = static_cast<float>(step);
+		world.Data.Set(
+			eye, engine::scene::Transform{CFrame(Vector3{distance * 0.3f, 2.0f, 20.0f - distance * 0.4f})}
+		);
+		world.Data.Set(balls[1], engine::scene::Transform{CFrame(Vector3{6.0f, distance * 0.1f, 0.0f})});
+		CHECK_FALSE(frame());
+	}
+	CHECK(list.Rebuilds() == 1);
+	CHECK(list.Work().Layouts == before.Layouts);
+	// The placement did follow, which is all the draw needs.
+	CHECK(world.Resolved(tag)->CurrentDistance < 15.0f);
+
+	// A still camera writes nothing at all.
+	const auto canvases = engine::ecs::Components::Of<engine::gui::SpatialCanvas>();
+	const uint64_t writes = world.Data.ComponentMutationVersion(canvases);
+	CHECK_FALSE(frame());
+	CHECK(world.Data.ComponentMutationVersion(canvases) == writes);
+
+	// Out of range and back again are both changes of what is drawn.
+	world.Data.Set(eye, engine::scene::Transform{CFrame(Vector3{0.0f, 2.0f, 200.0f})});
+	REQUIRE(frame());
+	CHECK(list.RebuiltBy() == "gui rebuilt by gui.SpatialCanvas");
+	CHECK(list.Commands().Commands.size() < commands);
+	world.Data.Set(eye, engine::scene::Transform{CFrame(Vector3{0.0f, 2.0f, 20.0f})});
+	REQUIRE(frame());
+	CHECK(list.Commands().Commands.size() == commands);
+
+	// One measured in studs gets more pixels as it comes near, and its words are
+	// set for the new size. The other canvases keep what they had.
+	pixels.Size = UDim2{4.0f, 0.0f, 1.0f, 0.0f};
+	world.Data.Set(tag, pixels);
+	REQUIRE(frame());
+	const engine::gui::Compiled::WorkCounters studs = list.Work();
+	world.Data.Set(eye, engine::scene::Transform{CFrame(Vector3{0.0f, 2.0f, 10.0f})});
+	REQUIRE(frame());
+	CHECK(list.Work().CollectorsWalked == studs.CollectorsWalked + 1);
+	CHECK(list.Work().CollectorsKept == studs.CollectorsKept + balls.size());
 }
 
 TEST_CASE("a window pointer projects onto an interactive surface canvas", "[render][canvas][input]") {

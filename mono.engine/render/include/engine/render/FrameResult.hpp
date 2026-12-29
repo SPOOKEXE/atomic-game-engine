@@ -307,12 +307,31 @@ namespace engine::render {
 		uint64_t Resources = 0;
 	};
 
-	// One content mesh's live instance rows and the latest staged GPU delta.
-	// A row is one `GpuInstance`, so `StagedBytes` is exact transfer payload.
+	// The smooth ground of the view drawn last. Zeros for a view without any.
+	// @since v0.28
+	// @client
+	struct GroundResidency {
+		// Chunks shown, and those meshed that the device does not have yet.
+		uint32_t Chunks = 0;
+		uint32_t ChunksWaiting = 0;
+		// Device memory of the chunks of every world's ground.
+		uint64_t Bytes = 0;
+		// Whether what is shown is what was asked for last.
+		bool Settled = false;
+	};
+
+	// What one mesh or texture holds on the device, over every world that has it,
+	// whether it was delivered or made by the program. A mesh also has its live
+	// instance rows and the latest staged delta of them. A row is one
+	// `GpuInstance`, so `StagedBytes` is exact transfer payload.
 	// @client
 	struct AssetResidencyStatistics {
-		// Asset whose instance residency is being measured.
 		core::Name Name;
+		// A texture and a mesh may have one name and are two rows then.
+		bool Texture = false;
+		// Device bytes: geometry of a mesh, the levels held of a texture.
+		// @since v0.28
+		uint64_t DeviceBytes = 0;
 		// Instance rows already resident on the device.
 		uint32_t ResidentInstances = 0;
 		// Instance rows included in the latest staged delta.

@@ -1050,13 +1050,14 @@ namespace engine::render {
 			};
 		}
 		if (role == Impl::ResourceRole::LocalShadows) return State->LocalShadowAtlas;
-		if (role == Impl::ResourceRole::Surface && slot < State->SurfaceBanks.size()) {
-			const Impl::SurfaceSlotState &surface = State->SurfaceBanks[slot].Surfaces[0];
+		if (const Impl::SurfaceBank *bank = State->FindSurfaces(slot);
+			role == Impl::ResourceRole::Surface && bank != nullptr) {
+			const Impl::SurfaceSlotState &surface = bank->Surfaces[0];
 			return Impl::NamedTexture{
 				surface.Ready ? surface.Texture : nullptr,
 				surface.Width,
 				surface.Height,
-				State->SurfaceBanks[slot].Format,
+				bank->Format,
 			};
 		}
 		if (slot >= State->PbrSlots.size()) {

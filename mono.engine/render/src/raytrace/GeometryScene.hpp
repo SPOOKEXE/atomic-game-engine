@@ -490,9 +490,9 @@ namespace engine::render {
 		void Detach(uint32_t slot);
 		// Writes a slot's row and box from its source.
 		void Place(uint32_t slot);
-		// What a slot's leaf covers: nothing while no ray sees it, so a ray never
+		// A slot's leaf, which covers nothing while no ray sees it, so a ray never
 		// comes near one that is switched off, and switching it on needs no new tree.
-		BvhBox ShownBox(uint32_t slot) const;
+		BvhNode ShownLeaf(uint32_t slot) const;
 		void RefitAbove(uint32_t leaf);
 		// Refits every box of an instance tree as it was built, from its leaves.
 		void SweepInstances();

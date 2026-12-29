@@ -95,6 +95,22 @@ namespace engine::render {
 
 		void Touch(uint32_t slot);
 
+		// Whether no row was seen yet in this frame.
+		bool SeenNone() const {
+			return SeenLive == 0 && !AllSeen;
+		}
+
+		// `Touch` for every slot of a view, which may be called after some of them were
+		// updated. When the last such call saw all there is, and nothing came or went
+		// since, every live row is seen again without walking one.
+		//
+		// @param slots   The view's slots.
+		// @param alone   Whether this view was the first of the frame, so that what was
+		//                seen before the call is of these slots. See `SeenNone`.
+		// @param covered The caller's memory of the last call. Zero at first, and set
+		//                back to zero when `slots` holds another slot than before.
+		void TouchAll(std::span<const uint32_t> slots, bool alone, uint64_t &covered);
+
 		// One job range's share of a parallel refresh, folded in by `MergeHeld`.
 		struct HeldPass {
 			std::vector<uint32_t> Dirty;
@@ -261,6 +277,10 @@ namespace engine::render {
 		// Occupied entries seen in the current frame. Equal to `Live` means
 		// nothing is unseen, so a release needs no scan.
 		uint32_t SeenLive = 0;
+		// Every live row counts as seen, whatever its own mark and `SeenLive` say.
+		bool AllSeen = false;
+		// Another number whenever a row came or went. No two tables ever share one.
+		uint64_t Membership = NextGeneration();
 		bool TokenMode = false;
 		bool RangesReady = true;
 		bool FullRowsDirty = false;

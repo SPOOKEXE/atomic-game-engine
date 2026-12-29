@@ -16,6 +16,8 @@
 #include <numbers>
 #include <numeric>
 #include <random>
+#include <span>
+#include <vector>
 
 TEST_SUITE_ID("engine.render.raytrace.scene")
 
@@ -573,6 +575,109 @@ TEST_CASE(
 	CHECK_FALSE(report.InstanceTreeRebuilt);
 	CHECK(scene.MadeMoves() == scene.AskedMoves());
 	CHECK(Compare(scene, placed, 500, 50.0f).Wrong == 0);
+}
+
+// Rays towards lights and rays that look for glass see few of a world's things, and leave
+// whole branches of the tree aside by what its nodes say is in them.
+TEST_CASE("a ray finds what its mask sees, however the masks came to be", "[render][raytrace]") {
+	const GeometryMesh mesh = Triangles(30, 17);
+	GeometryScene scene;
+	const uint32_t held = scene.AddMesh(mesh);
+	std::mt19937 random(23);
+	constexpr std::array MASKS{
+		ray_mask::EVERYTHING,
+		ray_mask::BOUNCE | ray_mask::CAMERA,
+		ray_mask::SHADOW,
+		ray_mask::CAMERA_BLENDED | ray_mask::SHADOW_BLENDED,
+		ray_mask::GROUND,
+		0u,
+	};
+	const auto anyMask = [&] { return MASKS[random() % MASKS.size()]; };
+	std::vector<uint32_t> slots;
+	std::vector<Placement> placed;
+	const auto add = [&] {
+		placed.push_back({RandomPlace(random, held, uint32_t(placed.size())), &mesh});
+		placed.back().Instance.Mask = anyMask();
+		slots.push_back(scene.AddInstance(placed.back().Instance));
+	};
+	for (uint32_t index = 0; index < 160; ++index)
+		add();
+
+	// Every node says what the instances under it say, no more and no less.
+	const auto wrongNodes = [&] {
+		const std::span<const BvhNode> nodes = scene.InstanceNodes();
+		uint32_t wrong = 0;
+		const auto under = [&](const auto &self, uint32_t at) -> uint32_t {
+			const BvhNode &node = nodes[at];
+			// A row out of the way says nothing for the ones above it.
+			if (node.Minimum.x > 1e29f) return 0;
+			const uint32_t sees = node.Count > 0 ? scene.Instances()[node.First].Mask
+												 : self(self, node.First) | self(self, node.First + 1);
+			wrong += node.Mask != sees ? 1 : 0;
+			return sees;
+		};
+		under(under, 0);
+		return wrong;
+	};
+	const auto wrongRays = [&] {
+		uint32_t wrong = 0;
+		for (uint32_t index = 0; index < 300; ++index) {
+			const Ray ray = RandomRay(random, 50.0f);
+			const uint32_t mask = index % 7 == 0 ? 0u : anyMask();
+			std::vector<Placement> seen;
+			for (const Placement &one : placed)
+				if ((one.Instance.Mask & mask) != 0) seen.push_back(one);
+			const GeometryHit expected = Brute(seen, ray), found = scene.Closest(ray, mask);
+			const bool same = found.Found == expected.Found && scene.Any(ray, mask) == expected.Found &&
+							  (!found.Found ||
+							   (found.Triangle == expected.Triangle && found.Material == expected.Material));
+			wrong += same ? 0 : 1;
+		}
+		return wrong;
+	};
+	// Also until what left is out of the tree.
+	const auto settle = [&] {
+		GeometryUpdate report;
+		do
+			report = scene.Update({});
+		while (!report.Complete() || report.PendingLinks > 0);
+	};
+	settle();
+	CHECK(wrongNodes() == 0);
+	CHECK(wrongRays() == 0);
+
+	// Masks alone, where nothing moves and no box changes for most of them.
+	for (uint32_t round = 0; round < 4; ++round) {
+		for (uint32_t index = round; index < placed.size(); index += 5) {
+			placed[index].Instance.Mask = anyMask();
+			scene.SetInstance(slots[index], placed[index].Instance);
+		}
+		settle();
+		CHECK(wrongNodes() == 0);
+		CHECK(wrongRays() == 0);
+	}
+	// Then things that jump, leave and come, which changes the tree where it stands.
+	for (uint32_t round = 0; round < 12; ++round) {
+		for (uint32_t change = 0; change < 6; ++change) {
+			const size_t index = random() % placed.size();
+			scene.RemoveInstance(slots[index]);
+			slots.erase(slots.begin() + ptrdiff_t(index));
+			placed.erase(placed.begin() + ptrdiff_t(index));
+			const size_t jumps = random() % placed.size();
+			const uint32_t material = placed[jumps].Instance.FirstMaterial;
+			placed[jumps].Instance = RandomPlace(random, held, material);
+			placed[jumps].Instance.Mask = anyMask();
+			scene.SetInstance(slots[jumps], placed[jumps].Instance);
+		}
+		for (uint32_t change = 0; change < 6; ++change) {
+			add();
+			placed.back().Instance.FirstMaterial = 1000 + round * 6 + change;
+			scene.SetInstance(slots.back(), placed.back().Instance);
+		}
+		settle();
+		CHECK(wrongNodes() == 0);
+		CHECK(wrongRays() == 0);
+	}
 }
 
 // A world that streams takes things away and puts others elsewhere in their slots. Until

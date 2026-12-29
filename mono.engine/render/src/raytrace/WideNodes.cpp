@@ -146,7 +146,7 @@ namespace engine::render {
 				const BvhNode &node = nodes[held[child]];
 				sources[child] = held[child];
 				if (node.Count > 0) {
-					wide.Words[child] = node.First | node.Count << WIDE_COUNT_SHIFT;
+					wide.Words[child] = node.First | uint32_t(node.Count) << WIDE_COUNT_SHIFT;
 				} else {
 					wide.Words[child] = uint32_t(Queue.size());
 					Queue.push_back({held[child], open.Room - (count - 1)});

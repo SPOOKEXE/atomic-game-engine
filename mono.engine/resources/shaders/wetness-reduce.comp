@@ -1,0 +1,44 @@
+#version 450
+
+// Sums a `SurfaceWetness` state image over the cells `GetWetness` samples, so
+// that only the cells are read back and not the image. One invocation a cell.
+// A cell holds the texels whose `texel * cells / size` rounds down to it, as
+// `WetnessCellStart` has it.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2DArray stateImage;
+// `WetnessCell`: film, soak, drops, covered texels, the most water in one.
+layout(set = 1, binding = 0, std430) writeonly buffer Cells {
+	float values[];
+} cells;
+layout(set = 2, binding = 0) uniform Reduce {
+	// xy the image size, zw the columns and rows of cells.
+	uvec4 Size;
+} reduce;
+
+void main() {
+	uvec2 cell = gl_GlobalInvocationID.xy;
+	uvec2 size = reduce.Size.xy, count = reduce.Size.zw;
+	if (any(greaterThanEqual(cell, count))) return;
+	uvec2 from = (cell * size + count - 1u) / count;
+	uvec2 to = ((cell + 1u) * size + count - 1u) / count;
+	vec3 sum = vec3(0.0);
+	float covered = 0.0, wettest = 0.0;
+	for (uint y = from.y; y < to.y; y++) {
+		for (uint x = from.x; x < to.x; x++) {
+			vec4 state = texelFetch(stateImage, ivec3(x, y, 0), 0);
+			// Texels the mesh does not reach have a clock of -1.
+			if (state.w < 0.0) continue;
+			sum += state.xyz;
+			covered += 1.0;
+			wettest = max(wettest, max(state.x, max(state.y, state.z)));
+		}
+	}
+	uint at = (cell.y * count.x + cell.x) * 5u;
+	cells.values[at] = sum.x;
+	cells.values[at + 1u] = sum.y;
+	cells.values[at + 2u] = sum.z;
+	cells.values[at + 3u] = covered;
+	cells.values[at + 4u] = wettest;
+}

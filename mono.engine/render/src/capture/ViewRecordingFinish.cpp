@@ -858,9 +858,12 @@ namespace engine::render {
 		// and rendering profiles contain only the game image and game interface.
 		if (Prepared.DrawHostOverlay) {
 			ENGINE_PROFILE_CAT("host overlay pass", core::ProfileCategory::Render);
-			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &Live.WindowTarget, 1, nullptr);
-			Input.HostOverlayHook->Record(Live.Command, pass);
-			SDL_EndGPURenderPass(pass);
+			State->TimeDeviceWork("host-overlay", Live.Command, Live.TimingSlot, [&] {
+				SDL_GPURenderPass *pass =
+					SDL_BeginGPURenderPass(Live.Command, &Live.WindowTarget, 1, nullptr);
+				Input.HostOverlayHook->Record(Live.Command, pass);
+				SDL_EndGPURenderPass(pass);
+			});
 			Live.WindowTarget.load_op = SDL_GPU_LOADOP_LOAD;
 			Result.DrawCalls++;
 		}

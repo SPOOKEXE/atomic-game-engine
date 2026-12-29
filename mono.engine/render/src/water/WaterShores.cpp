@@ -5,6 +5,8 @@
 #include "WaterGpu.hpp"
 
 #include <engine/core/Log.hpp>
+#include <engine/core/Metrics.hpp>
+#include <engine/core/Profiling.hpp>
 
 #include <glm/gtc/packing.hpp>
 
@@ -100,6 +102,7 @@ namespace engine::render {
 				if (map == nullptr) continue;
 				auto held = std::ranges::find(Shores, map, &WaterShoreImage::Map);
 				if (held == Shores.end()) {
+					ENGINE_PROFILE_CAT("water shore map room", core::ProfileCategory::Render);
 					SDL_GPUTexture *const rows = MakeShoreImages(
 						Device,
 						static_cast<uint32_t>(map->CellsX),
@@ -107,22 +110,33 @@ namespace engine::render {
 						static_cast<uint32_t>(map->Ways.size() + 1)
 					);
 					if (rows == nullptr) {
-						ENGINE_WARN("water: no room for a shore of {} by {} cells", map->CellsX, map->CellsZ);
-						return false;
+						// The sea goes on without it.
+						if (!std::exchange(RoomReported, true))
+							ENGINE_WARN(
+								"water: no room for a shore of {} by {} cells", map->CellsX, map->CellsZ
+							);
+						continue;
 					}
-					Shores.push_back({map, rows, 0, frame});
+					Shores.push_back({map, rows, 0, frame, EmptyReachOf(*map)});
 					held = Shores.end() - 1;
 				}
 				held->UsedFrame = frame;
 			}
 		std::erase_if(Shores, [&](const WaterShoreImage &held) {
 			if (held.UsedFrame + SHORE_KEPT_FRAMES >= frame) return false;
+			// A panel that was hidden for a while finds its surf as it left it.
+			for (const auto &[owner, set] : Worlds)
+				if (std::ranges::any_of(set.Field.Bodies, [&](const water::CompiledWater &body) {
+						return body.Shore.Map == held.Map || body.Shore.Last == held.Map;
+					}))
+					return false;
 			gpu::ReleaseTexture(Device, held.Rows);
 			return true;
 		});
 		const auto next =
 			std::ranges::find_if(Shores, [](const WaterShoreImage &held) { return !held.IsWhole(); });
 		if (next == Shores.end() || std::exchange(ShoreFilledFrame, frame) == frame) return true;
+		ENGINE_PROFILE_CAT("water shore map", core::ProfileCategory::Render);
 		const water::ShoreMap &map = *next->Map;
 		const std::span<const std::byte> rows = next->Filled == 0
 													? std::as_bytes(std::span(map.Cells))
@@ -136,9 +150,48 @@ namespace engine::render {
 				static_cast<uint32_t>(map.CellsZ),
 				rows
 			))
-			return false;
+			// Nothing of it was sent, and the next frame tries again.
+			return true;
+		if (next->Filled > 0) MarkReach(map, next->Filled - 1, next->Reach);
 		next->Filled++;
 		return true;
+	}
+
+	bool WaterResources::UploadShores(SDL_GPUCommandBuffer *command, WaterSet &set, uint64_t frame) {
+		if (!UploadShores(command, set.Field, frame)) return false;
+		std::erase_if(set.Shown, [&](const WaterShoreShown &shown) {
+			const auto body = std::ranges::find(set.Field.Bodies, shown.Body, &water::CompiledWater::Body);
+			return body == set.Field.Bodies.end() || body->Shore.Map == nullptr;
+		});
+		for (const water::CompiledWater &body : set.Field.Bodies) {
+			if (body.Shore.Map == nullptr) continue;
+			const water::ShoreView whole = ShownShore(body.Shore);
+			auto shown = std::ranges::find(set.Shown, body.Body, &WaterShoreShown::Body);
+			if (whole.Map != nullptr) {
+				if (shown == set.Shown.end()) shown = set.Shown.emplace(set.Shown.end());
+				*shown = {body.Body, whole, body.Position};
+			} else {
+				if (shown == set.Shown.end()) continue;
+				// Neither map has arrived, so what was drawn last stays where it lies in the world.
+				shown->View = ShownShore(shown->View);
+				if (shown->View.Map == nullptr) {
+					// Nobody drew it for so long that its images are gone.
+					set.Shown.erase(shown);
+					continue;
+				}
+				shown->View.Corner = shown->View.Corner + (body.Position - shown->Position);
+				shown->Position = body.Position;
+				core::Metrics::Count("water.shore_held", 1.0);
+			}
+			for (WaterShoreImage &image : Shores)
+				if (image.Map == shown->View.Map || image.Map == shown->View.Last) image.UsedFrame = frame;
+		}
+		return true;
+	}
+
+	water::ShoreView WaterSet::ShoreOf(ecs::Entity body) const {
+		const auto shown = std::ranges::find(Shown, body, &WaterShoreShown::Body);
+		return shown != Shown.end() ? shown->View : water::ShoreView{};
 	}
 
 	bool WaterResources::IsFillingShores(const water::WaterField &field, uint64_t frame) const {
@@ -164,6 +217,9 @@ namespace engine::render {
 			if (!isThere(shown.Map)) return {};
 		}
 		if (!isThere(shown.Last)) {
+			// Taking over from the open sea is for the first map alone. In the place of one that is
+			// missing it would drown the beach.
+			if (shown.Last != nullptr) shown.Share = 1.0f;
 			shown.Last = nullptr;
 			shown.LastShift = {};
 		}

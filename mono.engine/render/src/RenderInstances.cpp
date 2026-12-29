@@ -339,6 +339,122 @@ namespace engine::render {
 		struct SlotNames {
 			core::Name Colour, Normal, Roughness, Occlusion, Height, Metalness, Emissive, PackedPbr,
 				Material0, Material1;
+			bool operator==(const SlotNames &) const = default;
+		};
+		// What a draw's names stand for. Neighbouring runs mostly differ by their mesh alone,
+		// and nothing comes into the tables or leaves them while a pass is recorded, so the
+		// last answer serves until a name or an owner is another.
+		struct WornMaterial {
+			SlotNames Names;
+			core::Name Owner, World, AuthoredWorld;
+			uint8_t Arrays = 0;
+			bool Known = false;
+			// The colour map is the missing marker.
+			bool Absent = false;
+			SDL_GPUTexture *Colour = nullptr, *Normal = nullptr, *Roughness = nullptr, *Occlusion = nullptr,
+						   *Height = nullptr, *Metalness = nullptr, *Emissive = nullptr, *Material0 = nullptr,
+						   *Material1 = nullptr, *PackedPbr = nullptr;
+			FlipbookCell Cell = {};
+		} lastWorn;
+		const auto wornBy = [&](const SlotNames &names, uint32_t slot) -> const WornMaterial & {
+			const core::Name owner = SlotContentOwner[slot];
+			const core::Name world = SlotImageGraphWorld[slot];
+			const core::Name authoredWorld = SlotImageGraphFallbackWorld[slot];
+			if (lastWorn.Known && lastWorn.Arrays == arraySlots && lastWorn.Owner == owner &&
+				lastWorn.World == world && lastWorn.AuthoredWorld == authoredWorld && lastWorn.Names == names)
+				return lastWorn;
+			const auto ownerOf = [&](core::Name name) {
+				return TextureContentOwnerWithFallback(name, owner, world, authoredWorld);
+			};
+			lastWorn = {
+				.Names = names,
+				.Owner = owner,
+				.World = world,
+				.AuthoredWorld = authoredWorld,
+				.Arrays = arraySlots,
+				.Known = true
+			};
+			// **The default, not the fallback texel, and not "do not
+			// sample".** A drawable naming no texture is not a drawable with
+			// nothing to draw - it is one made of the engine's default
+			// material, which `DefaultTexture.hpp` says is a real sheet of
+			// white plastic. So the slot always has content and the shader
+			// always samples it; what used to be the "no texture" branch is
+			// now the case where `Material = None` means something.
+			//
+			// **And naming a texture that is not here is a third case, not
+			// the first one again.** A part that asked for a sheet the table
+			// does not hold gets the purple checkerboard, because "nobody
+			// textured this" and "this asked for something that never
+			// arrived" are different facts and only one of them is finished.
+			// The same split `scene::KeepLoaded` makes for geometry.
+			//
+			// **A sheet still on its way is the first case, not the third**,
+			// which is `D00107` closed: the marker now means *nothing is
+			// coming*. `ChooseTexture` is the rule and carries the argument;
+			// it is a free function so a suite can state it without a
+			// device.
+			const core::Name textureOwner = ownerOf(names.Colour);
+			SDL_GPUTexture *const found = Textures.FindWorn(names.Colour, textureOwner);
+			const TextureChoice choice = ChooseTexture(
+				found != nullptr, names.Colour.IsValid(), AwaitingTexture(names.Colour, textureOwner)
+			);
+
+			// **Untextured draws the default and not the named image**, and
+			// it is one substitution rather than a second pipeline family
+			// because a texture is a *binding* and a fill mode is not -
+			// `WireframeMode` had to become pipelines and this does not.
+			// What it is for is the collider view: a collision shape drawn
+			// over a textured scene is a wireframe over a photograph, and
+			// nothing about the shape is legible in it.
+			lastWorn.Colour = UntexturedMode					 ? Textures.Default()
+							  : choice == TextureChoice::Named	 ? found
+							  : choice == TextureChoice::Missing ? Textures.Missing()
+																 : Textures.Default();
+			lastWorn.Absent = !UntexturedMode && choice == TextureChoice::Missing;
+
+			const auto dataMap = [&](core::Name name) {
+				if (UntexturedMode) {
+					// The data maps go with it. A normal map on a flat white
+					// surface is the one that still reads, and reading it is
+					// exactly what makes a shape hard to see.
+					return static_cast<SDL_GPUTexture *>(nullptr);
+				}
+				const core::Name mapOwner = ownerOf(name);
+				SDL_GPUTexture *foundMap = Textures.FindWorn(name, mapOwner);
+				if (foundMap != nullptr) {
+					return foundMap;
+				}
+				if (name.IsValid() && !AwaitingTexture(name, mapOwner)) {
+					return Textures.Missing();
+				}
+				return static_cast<SDL_GPUTexture *>(nullptr);
+			};
+
+			lastWorn.Normal = dataMap(names.Normal);
+			lastWorn.Roughness = dataMap(names.Roughness);
+			lastWorn.Occlusion = dataMap(names.Occlusion);
+			lastWorn.Height = dataMap(names.Height);
+			lastWorn.Metalness = dataMap(names.Metalness);
+			lastWorn.Emissive = dataMap(names.Emissive);
+			// An authored shader's own textures take the two slots the engine's
+			// refraction uses, which no authored shader reads.
+			// An array slot reads a `layers:` set and nothing else; a plain slot
+			// never reads one.
+			const auto materialMap = [&](const core::Name &name, bool array) -> SDL_GPUTexture * {
+				const bool layered = scene::IsLayerSet(name.Text());
+				if (!array) return layered ? nullptr : dataMap(name);
+				if (!layered) return nullptr;
+				return LayeredTexture(name, owner, ownerOf);
+			};
+			lastWorn.Material0 = materialMap(names.Material0, (arraySlots & 1u) != 0);
+			lastWorn.Material1 = materialMap(names.Material1, (arraySlots & 2u) != 0);
+			// A missing packed map must leave each semantic on its legacy map or
+			// scalar. Treating the missing marker as data would overwrite all of
+			// them with magenta-channel values.
+			lastWorn.PackedPbr = Textures.FindWorn(names.PackedPbr, ownerOf(names.PackedPbr));
+			lastWorn.Cell = Textures.CellOf(names.Colour, AnimationSeconds, textureOwner);
+			return lastWorn;
 		};
 		// One draw for one range of one mesh, over `run` consecutive instances. A
 		// nonzero udimTile discards fragments outside that tile (see udim.glsl).
@@ -370,108 +486,10 @@ namespace engine::render {
 			}
 			const core::Name &texture = names.Colour;
 
-			const core::Name textureOwner = TextureContentOwnerWithFallback(
-				texture, SlotContentOwner[slot], SlotImageGraphWorld[slot], SlotImageGraphFallbackWorld[slot]
-			);
 			if (lighting != nullptr) {
-				// **The default, not the fallback texel, and not "do not
-				// sample".** A drawable naming no texture is not a drawable with
-				// nothing to draw - it is one made of the engine's default
-				// material, which `DefaultTexture.hpp` says is a real sheet of
-				// white plastic. So the slot always has content and the shader
-				// always samples it; what used to be the "no texture" branch is
-				// now the case where `Material = None` means something.
-				//
-				// **And naming a texture that is not here is a third case, not
-				// the first one again.** A part that asked for a sheet the table
-				// does not hold gets the purple checkerboard, because "nobody
-				// textured this" and "this asked for something that never
-				// arrived" are different facts and only one of them is finished.
-				// The same split `scene::KeepLoaded` makes for geometry.
-				//
-				// **A sheet still on its way is the first case, not the third**,
-				// which is `D00107` closed: the marker now means *nothing is
-				// coming*. `ChooseTexture` is the rule and carries the argument;
-				// it is a free function so a suite can state it without a
-				// device.
-				SDL_GPUTexture *const found = Textures.FindWorn(texture, textureOwner);
-				const TextureChoice choice = ChooseTexture(
-					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
-				);
-
-				// **Untextured draws the default and not the named image**, and
-				// it is one substitution rather than a second pipeline family
-				// because a texture is a *binding* and a fill mode is not -
-				// `WireframeMode` had to become pipelines and this does not.
-				// What it is for is the collider view: a collision shape drawn
-				// over a textured scene is a wireframe over a photograph, and
-				// nothing about the shape is legible in it.
-				SDL_GPUTexture *const sampled = UntexturedMode					   ? Textures.Default()
-												: choice == TextureChoice::Named   ? found
-												: choice == TextureChoice::Missing ? Textures.Missing()
-																				   : Textures.Default();
-				const bool absent = !UntexturedMode && choice == TextureChoice::Missing;
-
-				const auto dataMap = [&](core::Name name) {
-					if (UntexturedMode) {
-						// The data maps go with it. A normal map on a flat white
-						// surface is the one that still reads, and reading it is
-						// exactly what makes a shape hard to see.
-						return static_cast<SDL_GPUTexture *>(nullptr);
-					}
-					const core::Name mapOwner = TextureContentOwnerWithFallback(
-						name,
-						SlotContentOwner[slot],
-						SlotImageGraphWorld[slot],
-						SlotImageGraphFallbackWorld[slot]
-					);
-					SDL_GPUTexture *foundMap = Textures.FindWorn(name, mapOwner);
-					if (foundMap != nullptr) {
-						return foundMap;
-					}
-					if (name.IsValid() && !AwaitingTexture(name, mapOwner)) {
-						return Textures.Missing();
-					}
-					return static_cast<SDL_GPUTexture *>(nullptr);
-				};
-
-				SDL_GPUTexture *const normal = dataMap(names.Normal);
-				SDL_GPUTexture *const roughness = dataMap(names.Roughness);
-				SDL_GPUTexture *const occlusion = dataMap(names.Occlusion);
-				SDL_GPUTexture *const height = dataMap(names.Height);
-				SDL_GPUTexture *const metalness = dataMap(names.Metalness);
-				SDL_GPUTexture *const emissive = dataMap(names.Emissive);
-				// An authored shader's own textures take the two slots the engine's
-				// refraction uses, which no authored shader reads.
-				// An array slot reads a `layers:` set and nothing else; a plain slot
-				// never reads one.
-				const auto materialMap = [&](const core::Name &name, bool array) -> SDL_GPUTexture * {
-					const bool layered = scene::IsLayerSet(name.Text());
-					if (!array) return layered ? nullptr : dataMap(name);
-					if (!layered) return nullptr;
-					return LayeredTexture(name, SlotContentOwner[slot], [&](core::Name layer) {
-						return TextureContentOwnerWithFallback(
-							layer,
-							SlotContentOwner[slot],
-							SlotImageGraphWorld[slot],
-							SlotImageGraphFallbackWorld[slot]
-						);
-					});
-				};
-				SDL_GPUTexture *const material0 = materialMap(names.Material0, (arraySlots & 1u) != 0);
-				SDL_GPUTexture *const material1 = materialMap(names.Material1, (arraySlots & 2u) != 0);
-				// A missing packed map must leave each semantic on its legacy map or
-				// scalar. Treating the missing marker as data would overwrite all of
-				// them with magenta-channel values.
-				SDL_GPUTexture *const packedPbr = Textures.FindWorn(
-					names.PackedPbr,
-					TextureContentOwnerWithFallback(
-						names.PackedPbr,
-						SlotContentOwner[slot],
-						SlotImageGraphWorld[slot],
-						SlotImageGraphFallbackWorld[slot]
-					)
-				);
+				const WornMaterial &look = wornBy(names, slot);
+				SDL_GPUTexture *const height = look.Height;
+				SDL_GPUTexture *const packedPbr = look.PackedPbr;
 				const bool pixelated = SlotResample[slot] == scene::SurfaceResampleMode::Pixelated;
 				const auto worn = [&](SDL_GPUTexture *map) -> SDL_GPUTextureSamplerBinding {
 					return {
@@ -499,14 +517,14 @@ namespace engine::render {
 				const SDL_GPUTextureSamplerBinding samplers[] = {
 					{shadow != nullptr ? shadow : FallbackTexture, sampledShadowSampler},
 					{surface != nullptr ? surface : FallbackTexture, fallbackSampler},
-					worn(sampled),
+					worn(look.Colour),
 					{BeamTexture != nullptr ? BeamTexture : FallbackTexture, sampledBeamSampler},
-					worn(normal),
-					worn(roughness),
-					worn(occlusion),
-					worn(emissive),
+					worn(look.Normal),
+					worn(look.Roughness),
+					worn(look.Occlusion),
+					worn(look.Emissive),
 					worn(height),
-					worn(metalness),
+					worn(look.Metalness),
 					worn(packedPbr),
 					{RefractionTexture != nullptr ? RefractionTexture : FallbackTexture,
 					 RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
@@ -521,8 +539,8 @@ namespace engine::render {
 							(arraySlots & bit) != 0 ? EnsureFallbackArrayTexture() : nullptr;
 						return array != nullptr ? array : FallbackTexture;
 					};
-					authored[11] = worn(material0 != nullptr ? material0 : standIn(1));
-					authored[12] = worn(material1 != nullptr ? material1 : standIn(2));
+					authored[11] = worn(look.Material0 != nullptr ? look.Material0 : standIn(1));
+					authored[12] = worn(look.Material1 != nullptr ? look.Material1 : standIn(2));
 					encoder.FragmentSamplers(0, authored, 13);
 					if (!layerPass) {
 						SDL_GPUTexture *array = EnsureFallbackArrayTexture();
@@ -555,10 +573,10 @@ namespace engine::render {
 				// marker that can be tinted into looking deliberate is not a
 				// marker.
 				const std::array<float, 4> tint =
-					absent ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f} : colour;
+					look.Absent ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f} : colour;
 				uniforms.BaseColour = glm::vec4{tint[0], tint[1], tint[2], tint[3]};
 				uniforms.Surface = glm::vec4{
-					sampled != nullptr ? 1.0f : 0.0f,
+					look.Colour != nullptr ? 1.0f : 0.0f,
 					0.0f,
 					height != nullptr || (packedPbr != nullptr && SlotPackedPbrChannels[slot].z < 4.0f)
 						? 1.0f
@@ -566,13 +584,13 @@ namespace engine::render {
 					0.04f,
 				};
 				uniforms.Material = glm::vec4{
-					normal != nullptr ? 1.0f : 0.0f,
-					roughness != nullptr ? 1.0f : 0.0f,
-					occlusion != nullptr ? 1.0f : 0.0f,
-					emissive != nullptr ? 1.0f : 0.0f,
+					look.Normal != nullptr ? 1.0f : 0.0f,
+					look.Roughness != nullptr ? 1.0f : 0.0f,
+					look.Occlusion != nullptr ? 1.0f : 0.0f,
+					look.Emissive != nullptr ? 1.0f : 0.0f,
 				};
 				uniforms.MaterialExtra = glm::vec4{
-					metalness != nullptr ? 1.0f : 0.0f,
+					look.Metalness != nullptr ? 1.0f : 0.0f,
 					packedPbr != nullptr ? 1.0f : 0.0f,
 					SlotSpecularFactor[slot],
 					SlotTransmissionFactor[slot]
@@ -582,8 +600,8 @@ namespace engine::render {
 				std::memcpy(uniforms.Parameters, materialValues.Values, sizeof(materialValues.Values));
 				uniforms.ParameterState = glm::vec4{
 					static_cast<float>(materialValues.Mask),
-					material0 != nullptr ? 1.0f : 0.0f,
-					material1 != nullptr ? 1.0f : 0.0f,
+					look.Material0 != nullptr ? 1.0f : 0.0f,
+					look.Material1 != nullptr ? 1.0f : 0.0f,
 					0.0f
 				};
 				uniforms.Transmission = glm::vec4{
@@ -621,8 +639,8 @@ namespace engine::render {
 				// the same frame. A per-instance phase is a real feature and is a
 				// different one - `effects::FlipbookLayout` already has it for
 				// particles, where the cell is a function of a particle's age.
-				const FlipbookCell cell = Textures.CellOf(texture, AnimationSeconds, textureOwner);
-				uniforms.Flipbook = glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, udimTile};
+				uniforms.Flipbook =
+					glm::vec4{look.Cell.Scale, look.Cell.OffsetU, look.Cell.OffsetV, udimTile};
 
 				// **The clock is stamped here and the effect arrives from the
 				// caller.** Which effect is a fact about the surface being
@@ -639,6 +657,12 @@ namespace engine::render {
 				// Depth only, with the colour map bound so a clipped surface casts
 				// its authored silhouette. Needs only the compact shadow block
 				// rather than all lighting.
+				const core::Name textureOwner = TextureContentOwnerWithFallback(
+					texture,
+					SlotContentOwner[slot],
+					SlotImageGraphWorld[slot],
+					SlotImageGraphFallbackWorld[slot]
+				);
 				SDL_GPUTexture *const found = Textures.FindWorn(texture, textureOwner);
 				const TextureChoice choice = ChooseTexture(
 					found != nullptr, texture.IsValid(), AwaitingTexture(texture, textureOwner)
@@ -1004,6 +1028,8 @@ namespace engine::render {
 			}
 
 			uint32_t run = 1;
+			// The last slot of the run that draws something.
+			uint32_t previous = slot;
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
 			const bool plainShadow = simpleShadow && (base == ShadowPipeline || base == RainCasterPipeline) &&
 									 indirect == nullptr && !shader.IsValid() && SlotLod[slot] == NO_LOD_DRAW;
@@ -1019,9 +1045,12 @@ namespace engine::render {
 											 !SlotShader[next].IsValid() && SlotLod[next] == NO_LOD_DRAW &&
 											 SlotMesh[next] == mesh &&
 											 SlotContentOwner[next] == SlotContentOwner[slot];
-				if (!samePlainShadow && !SlotsShareRun(slot, next)) {
+				// Plain shadows run on over slots that look different, so only the first of
+				// them says what the run binds.
+				if (!samePlainShadow && !SlotsShareRun(plainShadow ? slot : previous, next)) {
 					break;
 				}
+				previous = next;
 				simpleShadow = simpleShadow && SlotShadowDetail[slot + run] == 0;
 				run++;
 			}

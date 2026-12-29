@@ -1355,8 +1355,11 @@ namespace engine::render {
 		const bool exactCopy = source.IsValid() && target.IsValid() && source.Format == target.Format &&
 							   source.Width == target.Width && source.Height == target.Height;
 		if (!exactCopy || source.Texture == target.Texture) EnterNamedPass(context.Name);
-		const bool published = exactCopy ? CopyImage(context.Name, source, target)
-										 : DrawImage(source, target, SDL_GPU_LOADOP_CLEAR);
+		const bool published = [&] {
+			ENGINE_PROFILE_CAT("carry scene image", core::ProfileCategory::Render);
+			return exactCopy ? CopyImage(context.Name, source, target)
+							 : DrawImage(source, target, SDL_GPU_LOADOP_CLEAR);
+		}();
 		if (!published) {
 			ENGINE_WARN("'{}' needs a scene image and an output image", context.Name.Text());
 			return false;
@@ -1377,6 +1380,7 @@ namespace engine::render {
 			Prepared.SceneOpaque > 0 && guardWidth <= 4096 && guardHeight <= 4096 &&
 			State->HdrOpaquePipeline != nullptr &&
 			State->EnsureRefractionGuard(*Prepared.Pbr, guardWidth, guardHeight)) {
+			ENGINE_PROFILE_CAT("refraction guard", core::ProfileCategory::Render);
 			const SDL_GPUViewport guardViewport{
 				0.0f, 0.0f, static_cast<float>(guardWidth), static_cast<float>(guardHeight), 0.0f, 1.0f
 			};
@@ -1540,6 +1544,7 @@ namespace engine::render {
 
 			OverlayRecordStatus worldStatus = OverlayRecordStatus::Complete;
 			const auto recordWorld = [&](bool alwaysOnTop) {
+				ENGINE_PROFILE_CAT("draw world interface", core::ProfileCategory::Interface);
 				const WorldInterfaceCapture capture{
 					Live.Command,
 					pass,
@@ -1660,6 +1665,7 @@ namespace engine::render {
 			// The beams and trails, after the particles. See the header for
 			// why the order is fixed rather than sorted.
 			if (Prepared.RibbonCount > 0) {
+				ENGINE_PROFILE_CAT("draw ribbons", core::ProfileCategory::Particles);
 				Result.DrawCalls += State->DrawRibbons(
 					Live.Command,
 					pass,
@@ -1689,6 +1695,7 @@ namespace engine::render {
 		// making the deferred lighting source contain the glass itself.
 		if (Prepared.PlainTransparent > 0 && Prepared.Pbr != nullptr &&
 			State->GBufferTransparentPipeline != nullptr) {
+			ENGINE_PROFILE_CAT("glass metadata", core::ProfileCategory::Render);
 			Live.EmptyGBufferNormals = false;
 			Impl::PbrSlot &pbr = *Prepared.Pbr;
 			SDL_GPUColorTargetInfo metadata[8]{};

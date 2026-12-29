@@ -62,16 +62,24 @@ namespace engine::render {
 			return node.Minimum.x >= NOWHERE;
 		}
 
-		// A node's box around its two children, leaving out empty ones.
+		// A node's box around its two children and the rays that see either, leaving out empty
+		// ones.
 		void Enclose(BvhNode &node, const BvhNode &left, const BvhNode &right) {
 			if (IsNowhere(left) || IsNowhere(right)) {
 				const BvhNode &only = IsNowhere(left) ? right : left;
 				node.Minimum = only.Minimum;
 				node.Maximum = only.Maximum;
+				node.Mask = only.Mask;
 				return;
 			}
+			node.Mask = left.Mask | right.Mask;
 			node.Minimum = glm::min(left.Minimum, right.Minimum);
 			node.Maximum = glm::max(left.Maximum, right.Maximum);
+		}
+
+		// Whether two nodes stand for the same place and the same rays.
+		bool Alike(const BvhNode &one, const BvhNode &two) {
+			return one.Minimum == two.Minimum && one.Maximum == two.Maximum && one.Mask == two.Mask;
 		}
 
 		// A row no ray meets: a leaf of slot zero's, which says nothing is there.
@@ -978,10 +986,9 @@ namespace engine::render {
 			return QueueLink(slot);
 		}
 		BvhNode &leaf = TopNodes[part.Leaf];
-		const BvhBox shown = ShownBox(slot);
-		if (shown.Minimum == leaf.Minimum && shown.Maximum == leaf.Maximum) return;
-		leaf.Minimum = shown.Minimum;
-		leaf.Maximum = shown.Maximum;
+		const BvhNode shown = ShownLeaf(slot);
+		if (Alike(shown, leaf)) return;
+		leaf = shown;
 		Note(Changes.InstanceNodes, part.Leaf, 1);
 		RefitAbove(part.Leaf);
 		++Moves;
@@ -1004,8 +1011,7 @@ namespace engine::render {
 		if (!HasRoom()) return false;
 		if (part.Leaf == NO_GEOMETRY) {
 			if (!part.Waits) return false;
-			const BvhBox shown = ShownBox(slot);
-			Hang({shown.Minimum, slot, shown.Maximum, 1}, 0);
+			Hang(ShownLeaf(slot), 0);
 			Await(slot);
 			++Moves;
 			return true;
@@ -1048,7 +1054,7 @@ namespace engine::render {
 			BvhNode box = TopNodes[node];
 			Enclose(box, TopNodes[box.First], TopNodes[box.First + 1]);
 			const uint8_t height = uint8_t(1 + std::max(Heights[box.First], Heights[box.First + 1]));
-			const bool same = box.Minimum == TopNodes[node].Minimum && box.Maximum == TopNodes[node].Maximum;
+			const bool same = Alike(box, TopNodes[node]);
 			if (same && !turned && height == Heights[node]) return;
 			Heights[node] = height;
 			Snug[node] = AreaOf(box);
@@ -1162,16 +1168,20 @@ namespace engine::render {
 		return NO_GEOMETRY;
 	}
 
-	BvhBox GeometryScene::ShownBox(uint32_t slot) const {
-		return Stands(slot) && !Parts[slot].Swept ? Parts[slot].Box
-												  : BvhBox{glm::vec3(NOWHERE), glm::vec3(NOWHERE)};
+	BvhNode GeometryScene::ShownLeaf(uint32_t slot) const {
+		static_assert((ray_mask::SHADOW_HAZE << 1) - 1 <= 0xFFFF, "a node has room for every kind of ray");
+		const bool shows = Stands(slot) && !Parts[slot].Swept;
+		BvhNode leaf{glm::vec3(NOWHERE), slot, glm::vec3(NOWHERE), 1};
+		if (shows) leaf.Minimum = Parts[slot].Box.Minimum, leaf.Maximum = Parts[slot].Box.Maximum;
+		leaf.Mask = shows ? Rows[slot].Mask & 0xFFFFu : 0u;
+		return leaf;
 	}
 
 	void GeometryScene::RefitAbove(uint32_t leaf) {
 		for (uint32_t node = Parents[leaf]; node != NO_GEOMETRY; node = Parents[node]) {
 			BvhNode box = TopNodes[node];
 			Enclose(box, TopNodes[box.First], TopNodes[box.First + 1]);
-			if (box.Minimum == TopNodes[node].Minimum && box.Maximum == TopNodes[node].Maximum) return;
+			if (Alike(box, TopNodes[node])) return;
 			TopNodes[node] = box;
 			Note(Changes.InstanceNodes, node, 1);
 		}
@@ -1200,9 +1210,7 @@ namespace engine::render {
 				Snug[index] = AreaOf(node);
 				continue;
 			}
-			const BvhBox shown = ShownBox(node.First);
-			node.Minimum = shown.Minimum;
-			node.Maximum = shown.Maximum;
+			node = ShownLeaf(node.First);
 		}
 		Note(Changes.InstanceNodes, 0, uint32_t(TopNodes.size()));
 	}
@@ -1245,8 +1253,7 @@ namespace engine::render {
 			}
 			node.First = InstanceBuilder.Order[node.First];
 			Parts[node.First].Leaf = index;
-			const BvhBox shown = ShownBox(node.First);
-			const BvhNode now{shown.Minimum, 0, shown.Maximum, 0};
+			const BvhNode now = ShownLeaf(node.First);
 			if (Parts[node.First].Box.Empty() || (!IsNowhere(now) && Apart(node, now))) gone.push_back(index);
 		}
 		// Out before the sweep, so that no box reaches for where they are now.
@@ -1261,9 +1268,8 @@ namespace engine::render {
 			Unhang(Parts[slot].Leaf);
 		}
 		for (const uint32_t slot : late) {
-			const BvhBox shown = ShownBox(slot);
 			if (Parts[slot].Leaf != NO_GEOMETRY || !Stands(slot)) continue;
-			if (HasRoom()) Hang({shown.Minimum, slot, shown.Maximum, 1}, 0);
+			if (HasRoom()) Hang(ShownLeaf(slot), 0);
 		}
 		bool arrived = false;
 		for (uint32_t slot = 0; slot < Parts.size(); ++slot) {
@@ -1411,16 +1417,20 @@ namespace engine::render {
 			uint32_t Node;
 			float Entry;
 		};
-		// Visits a tree near child first, skipping what starts past the best hit.
+		// Visits a tree near child first, skipping what starts past the best hit and, with
+		// `sees`, what has none of its bits.
 		const auto walk = [](const std::vector<BvhNode> &nodes,
 							 uint32_t root,
 							 Ray &along,
 							 const glm::vec3 &over,
+							 uint32_t sees,
 							 auto &&leaf) {
+			const auto seen = [&](uint32_t node) { return sees == 0 || (nodes[node].Mask & sees) != 0; };
 			std::array<Pending, BVH_MAX_DEPTH + 3> stack;
 			size_t depth = 0;
 			float entry = 0.0f;
-			if (!RayBox(along, over, nodes[root].Minimum, nodes[root].Maximum, entry)) return false;
+			if (!seen(root) || !RayBox(along, over, nodes[root].Minimum, nodes[root].Maximum, entry))
+				return false;
 			uint32_t at = root;
 			while (true) {
 				const BvhNode &node = nodes[at];
@@ -1430,8 +1440,10 @@ namespace engine::render {
 					const uint32_t left = root + node.First, right = left + 1;
 					float leftEntry = 0.0f, rightEntry = 0.0f;
 					const bool hitLeft =
+						seen(left) &&
 						RayBox(along, over, nodes[left].Minimum, nodes[left].Maximum, leftEntry);
 					const bool hitRight =
+						seen(right) &&
 						RayBox(along, over, nodes[right].Minimum, nodes[right].Maximum, rightEntry);
 					if (hitLeft && hitRight) {
 						const bool leftFirst = leftEntry <= rightEntry;
@@ -1451,7 +1463,9 @@ namespace engine::render {
 			}
 		};
 
-		walk(TopNodes, 0, world, inverse, [&](const BvhNode &top) {
+		// A mask of nothing sees nothing.
+		if (mask == 0) return best;
+		walk(TopNodes, 0, world, inverse, mask, [&](const BvhNode &top) {
 			const uint32_t slot = top.First;
 			const TracedInstance &row = Rows[slot];
 			if ((row.Mask & mask) == 0) return false;
@@ -1469,6 +1483,7 @@ namespace engine::render {
 				row.FirstNode,
 				local,
 				InverseDirection(local.Direction),
+				0,
 				[&](const BvhNode &node) {
 					for (uint32_t item = 0; item < node.Count; ++item) {
 						const uint32_t index = row.FirstTriangle + node.First + item;

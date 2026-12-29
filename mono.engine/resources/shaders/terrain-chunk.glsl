@@ -7,7 +7,7 @@
 layout(location = 0) in ivec4 inPlace;		// xyz in 1/256 cell, w: material | above << 8
 layout(location = 1) in ivec4 inParent;		// xyz in the same steps, w: 1/512 metre from a river
 layout(location = 2) in vec4 inNormals;		// octahedral: here, then the parent's
-// The chunk's low corner from the eye and the width of its cells, in voxels.
+// The chunk's low corner from a whole voxel near the eye and the width of its cells, in voxels.
 layout(location = 3) in vec4 inChunk;
 
 layout(set = 1, binding = 0) uniform Terrain {
@@ -16,6 +16,8 @@ layout(set = 1, binding = 0) uniform Terrain {
 	// x: a level's reach in its own cells. y: the share of it where sliding
 	// starts. z: metres a voxel is wide. w: 1 to slide all the way, wherever a vertex is.
 	vec4 Morph;
+	// xyz: that whole voxel from the eye, so that the rows stay while the eye moves.
+	vec4 Shift;
 } terrain;
 
 vec3 TerrainNormal(vec2 packed) {
@@ -36,8 +38,9 @@ struct TerrainVertex {
 TerrainVertex LoadTerrainVertex() {
 	float cell = inChunk.w * float(1 << (inPlace.w >> 8)) * terrain.Morph.z;
 	// Exact up to the last product, so that both chunks at a border get the same place.
-	vec3 here = (inChunk.xyz + vec3(inPlace.xyz) * (inChunk.w / 256.0)) * terrain.Morph.z;
-	vec3 parent = (inChunk.xyz + vec3(inParent.xyz) * (inChunk.w / 256.0)) * terrain.Morph.z;
+	precise vec3 corner = inChunk.xyz + terrain.Shift.xyz;
+	vec3 here = (corner + vec3(inPlace.xyz) * (inChunk.w / 256.0)) * terrain.Morph.z;
+	vec3 parent = (corner + vec3(inParent.xyz) * (inChunk.w / 256.0)) * terrain.Morph.z;
 	vec3 away = abs(here);
 	float reach = terrain.Morph.x * cell;
 	float slide = clamp(

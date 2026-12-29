@@ -619,6 +619,7 @@ namespace engine::render {
 				preview.Route.Slot != Input.TargetSlot) {
 				continue;
 			}
+			ENGINE_PROFILE_CAT("draw resource preview", core::ProfileCategory::Render);
 			graph::ResourceId resource;
 			for (uint32_t value = 1; value <= Prepared.Pipeline->Graph.ResourceCount(); value++) {
 				const graph::ResourceId candidate{value};
@@ -668,7 +669,7 @@ namespace engine::render {
 				info.layer_count_or_depth = 1;
 				info.num_levels = 1;
 				info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-				writeTexture = gpu::CreateTexture(State->Device, &info);
+				writeTexture = gpu::TakeTarget(State->Device, &info);
 				if (writeTexture == nullptr) {
 					continue;
 				}
@@ -701,11 +702,16 @@ namespace engine::render {
 				? Impl::
 					  NamedTexture{Prepared.ViewTarget, Prepared.OutputWidth, Prepared.OutputHeight, State->ColourFormat()}
 				: Impl::NamedTexture{swapchain, Prepared.Width, Prepared.Height, State->ColourFormat()};
-		if (!DrawImage(source, target, SDL_GPU_LOADOP_CLEAR)) {
+		const bool drawn = [&] {
+			ENGINE_PROFILE_CAT("draw output image", core::ProfileCategory::Render);
+			return DrawImage(source, target, SDL_GPU_LOADOP_CLEAR);
+		}();
+		if (!drawn) {
 			ENGINE_WARN("'{}' has no image wired into it", context.Name.Text());
 			return true;
 		}
 		Live.SnapshotOutputValid = source.Width == target.Width && source.Height == target.Height;
+		ENGINE_PROFILE_CAT("keep image for the next frame", core::ProfileCategory::Render);
 		if (State->EnsureHistory(Input.TargetSlot, Prepared.OutputWidth, Prepared.OutputHeight)) {
 			Impl::SceneSlot &history = State->SlotAt(Input.TargetSlot);
 			const Impl::NamedTexture historyTarget{

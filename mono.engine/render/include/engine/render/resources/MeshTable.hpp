@@ -34,6 +34,7 @@ struct SDL_GPUDevice;
 struct SDL_GPUTransferBuffer;
 
 namespace engine::render {
+	struct MeshDerived;
 
 	// Where one run of triangles sits in the shared buffers.
 	//
@@ -342,6 +343,12 @@ namespace engine::render {
 		// @param owner The exact content namespace, or empty for shared content.
 		// @return `false` for an invalid mesh or a table that would overflow.
 		bool Add(const core::Name &name, const assets::MeshData &mesh, core::Name owner = {});
+		// The same with what is read out of the mesh made ahead, by `DeriveMesh` in
+		// `src/resources/MeshDerived.hpp`.
+		// @since v0.28
+		bool Add(
+			const core::Name &name, const assets::MeshData &mesh, const MeshDerived &derived, core::Name owner
+		);
 		// Registers validated packed geometry without expanding its vertex attributes.
 		bool AddPacked(const core::Name &name, const PackedMeshData &mesh, core::Name owner = {});
 
@@ -532,6 +539,13 @@ namespace engine::render {
 		// means the name is not resident for the requested owner.
 		uint64_t RevisionOf(const core::Name &name, core::Name owner = {}) const;
 
+		// Another number whenever any mesh came, changed or went. While it stands, an entry
+		// that `Resolve` gave is the same one and says the same.
+		// @since v0.28
+		uint64_t Edition() const {
+			return ContentRevision;
+		}
+
 		// Copies exact resident geometry without reading back the GPU. Explicit limits
 		// keep a control request from copying an arbitrarily large content mesh.
 		// Packed runtime meshes have no expanded host vertices and are refused.
@@ -553,6 +567,16 @@ namespace engine::render {
 		// How many meshes are registered.
 		size_t Count() const {
 			return Entries.size();
+		}
+
+		// Device bytes of one entry: vertices, channel values and indices. Entries
+		// that share a run split it, so a sum over the table counts it once.
+		uint64_t ResidentBytes(const MeshEntry &entry) const;
+
+		// Calls `visit(name, bytes)` for every entry of every owner, in no order.
+		template <class Visit> void EachResident(Visit &&visit) const {
+			for (const auto &[key, entry] : Entries)
+				visit(core::Name::FromId(static_cast<uint32_t>(key)), ResidentBytes(entry));
 		}
 
 		// The shared buffers, for binding.

@@ -1,13 +1,14 @@
-#include "pipeline/SharedWork.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderPlan.hpp"
+#include "resources/ShaderPrograms.hpp"
 
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/core/UserCache.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -22,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -132,11 +134,15 @@ namespace engine::render {
 	}
 
 	struct ShaderLibrary::Impl {
-		// **One compiler for the library rather than one per compile.** Building
-		// a `shaderc` instance acquires its options and its include resolver;
-		// `ShaderCompiler`'s own header says it is reusable, and a world being
-		// edited compiles the same script repeatedly.
-		ShaderCompiler Compiler;
+		explicit Impl(std::shared_ptr<ShaderPrograms> programs) : Programs(std::move(programs)) {
+			static std::once_flag warmed;
+			std::call_once(warmed, [this] {
+				(void)Warmup.Start("render.shader-warmup", [this] { Programs->Warm(); });
+			});
+		}
+
+		// The compiler and what it made, which other libraries share.
+		const std::shared_ptr<ShaderPrograms> Programs;
 
 		// Both ids are process-local. Names remain the serialized identity.
 		std::unordered_map<uint64_t, ShaderModule> Modules;
@@ -183,48 +189,70 @@ namespace engine::render {
 		// Scratch for the shaders nothing is drawn with yet.
 		std::vector<core::Name> Idle;
 
-		struct EditCompile;
-
-		// Scripts whose source changed during one `Refresh`, compiled together
-		// after the walk and then applied in demand order.
+		// One text on its way to a module, applied in demand order after the walk.
 		struct PendingCompile {
 			core::Name Name;
 			scene::ShaderText Text;
 			ShaderAssembly Assembled;
 			assets::ContentHash CodeHash;
-			CompiledAssembly Output;
+			// `scene::ShaderModuleStamp` when the text was put together.
+			uint64_t ModuleStamp = 0;
+			CompiledAssembly Output = {};
 			// Whether `Output` is there already.
 			bool Compiled = false;
-			// The background compile of this text, of which this call does what is left.
-			std::shared_ptr<EditCompile> Begun;
+
+			// Whether it is the text that `head` stands for.
+			bool Is(const scene::ShaderText &head, uint64_t stamp) const {
+				return Text.StoreIdentity == head.StoreIdentity && Text.Source == head.Source &&
+					   Text.Revision == head.Revision && ModuleStamp == stamp;
+			}
 		};
 		std::vector<PendingCompile> Pending;
 		std::vector<CompileTask> Tasks;
 
-		// New text of a shader nobody waits for, on its way through background tasks, one a
-		// stage. They hold on to it and read nothing of a world, so it may be forgotten at any
-		// time. Whoever takes a stage first compiles it, so a call that cannot wait any longer
-		// does the stages no task has begun.
+		// A text that background tasks compile, one a stage. They read nothing of a world and
+		// skip what nobody holds any more, so it may be forgotten at any time.
 		struct EditCompile {
 			PendingCompile Work;
 			std::vector<CompileTask> Tasks;
-			SharedWork Stages;
-			// The stages that tasks had begun when a call took the rest.
-			std::vector<size_t> Others;
-		};
+			// How many stages are not made yet.
+			std::atomic<size_t> Left = 0;
 
-		// Compiles one stage that was taken, and never leaves it taken.
-		void Make(EditCompile &edit, size_t index) {
-			const CompileTask &task = edit.Tasks[index];
+			bool Done() const {
+				return Left.load(std::memory_order_acquire) == 0;
+			}
+			bool Failed() const {
+				return !Work.Assembled.Error.empty() ||
+					   std::ranges::any_of(Tasks, [](const CompileTask &task) { return task.Out->Failed; });
+			}
+		};
+		using EditTable = std::unordered_map<uint64_t, std::shared_ptr<EditCompile>>;
+		EditTable Edits, LensEdits;
+		// Those a walk found, until `StartBegun`.
+		std::vector<std::shared_ptr<EditCompile>> Begun;
+
+		// Compiles one stage. Whatever goes wrong, whoever waits for it is told.
+		void Make(const CompileTask &task) const {
 			try {
-				*task.Out = Compiler.Compile(task.Source, task.Stage, task.Name);
+				*task.Out = *Programs->Make(task.Stage, task.Source, task.Name);
 			} catch (const std::exception &failure) {
 				task.Out->Failed = true;
 				task.Out->Error = failure.what();
 			}
-			edit.Stages.Finish(index);
 		}
-		std::unordered_map<uint64_t, std::shared_ptr<EditCompile>> Edits;
+
+		// Compiles `tasks` side by side and returns when all are there.
+		void MakeAll(const std::vector<CompileTask> &tasks) const {
+			parallel::Jobs::For(
+				tasks.size(),
+				1,
+				[&](size_t first, size_t last) {
+					for (size_t index = first; index < last; ++index)
+						Make(tasks[index]);
+				},
+				2
+			);
+		}
 
 		// The compiles `pending` needs, less those the graph's bake holds. The key is the
 		// text that would be compiled, so an edit since the bake, or an engine whose own GLSL
@@ -243,38 +271,72 @@ namespace engine::render {
 					continue;
 				}
 				task.Out->SpirV = held->second.SpirV;
-				task.Out->Capabilities = InspectShaderCapabilities(held->second.SpirV);
+				task.Out->Capabilities = held->second.Capabilities;
 			}
 			core::Metrics::Count("shader.baked.hits", tasks.size() - left);
 			core::Metrics::Count("shader.baked.misses", left - first);
 			tasks.resize(left);
 		}
 
-		// Has `pending` compiled by background tasks, one text of a shader at a time.
+		// Has `pending` compiled behind the frame, one text of a shader at a time. What this
+		// process already made for another world or view is there at once.
 		//
-		// @return Whether to go on with `pending` now. Until then the caller asks again.
-		bool GoesOn(PendingCompile &pending, core::Name owner) {
+		// @param edits Where this shader's text waits.
+		// @return Whether `pending` may be applied now. It is then a compiled text: the one
+		//         given, or an older one of the same script while the one given is made.
+		bool MakeBehind(PendingCompile &pending, core::Name owner, EditTable &edits) {
 			const uint64_t key = ModuleKey(pending.Name, owner);
-			std::shared_ptr<EditCompile> &edit = Edits[key];
-			if (edit != nullptr) {
-				if (!edit->Stages.Done()) return false;
-				const std::shared_ptr<EditCompile> done = std::move(edit);
-				Edits.erase(key);
-				// A text that moved on meanwhile is waited for this once. Whoever drags a value
-				// makes one every frame, and would see none of them until they stop.
-				pending.Compiled = done->Work.CodeHash == pending.CodeHash;
-				if (pending.Compiled) pending.Output = std::move(done->Work.Output);
-				return true;
+			std::shared_ptr<EditCompile> done;
+			if (const auto found = edits.find(key); found != edits.end()) {
+				if (!found->second->Done()) return false;
+				done = std::move(found->second);
+				edits.erase(found);
+				if (done->Work.CodeHash == pending.CodeHash) {
+					pending.Output = std::move(done->Work.Output);
+					return pending.Compiled = true;
+				}
 			}
-			edit = std::make_shared<EditCompile>();
-			edit->Work = pending;
-			Plan(edit->Work, owner, edit->Tasks);
-			edit->Stages = SharedWork(edit->Tasks.size());
-			for (size_t index = 0; index < edit->Tasks.size(); ++index)
-				(void)Behind.Start("render.shader-edit", [this, edit, index] {
-					if (edit->Stages.Take(index)) Make(*edit, index);
-				});
-			return false;
+			auto next = std::make_shared<EditCompile>();
+			next->Work = pending;
+			Plan(next->Work, owner, next->Tasks);
+			std::erase_if(next->Tasks, [this](const CompileTask &task) {
+				const auto held = Programs->Find(ShaderPrograms::KeyOf(task.Stage, task.Source));
+				if (held != nullptr) *task.Out = *held;
+				return held != nullptr;
+			});
+			if (next->Tasks.empty()) {
+				pending = std::move(next->Work);
+				return pending.Compiled = true;
+			}
+			next->Left = next->Tasks.size();
+			edits[key] = next;
+			Begun.push_back(std::move(next));
+			// Whoever drags a value makes a text every frame, and would see none of them until
+			// they stop. A text that failed is not worth telling once it was replaced.
+			if (done == nullptr || done->Failed() || done->Work.Text.Source != pending.Text.Source ||
+				done->Work.Text.StoreIdentity != pending.Text.StoreIdentity)
+				return false;
+			pending = std::move(done->Work);
+			return pending.Compiled = true;
+		}
+
+		// Hands what the walk began to background tasks, all of it at once. Those of `last`
+		// come after the others, and a shader's stages stay together, as it needs them all.
+		void StartBegun(std::span<const core::Name> last) {
+			std::ranges::stable_partition(Begun, [&](const std::shared_ptr<EditCompile> &edit) {
+				return std::ranges::find(last, edit->Work.Name) == last.end();
+			});
+			for (const std::shared_ptr<EditCompile> &edit : Begun)
+				for (size_t index = 0; index < edit->Tasks.size(); ++index)
+					(void)Behind.Start(
+						"render.shader-edit", [this, index, wanted = std::weak_ptr<EditCompile>(edit)] {
+							const std::shared_ptr<EditCompile> held = wanted.lock();
+							if (held == nullptr) return;
+							Make(held->Tasks[index]);
+							held->Left.fetch_sub(1, std::memory_order_release);
+						}
+					);
+			Begun.clear();
 		}
 
 		std::unordered_map<uint64_t, ShaderModule> LensModules;
@@ -292,21 +354,20 @@ namespace engine::render {
 		parallel::TaskScope Behind{
 			"render.shader-edits", parallel::TaskLane::Background, core::ProfileCategory::Assets
 		};
-
-		Impl() {
-			Compiler.SetOptimise(true);
-			static std::once_flag warmed;
-			std::call_once(warmed, [this] {
-				(void)Warmup.Start("render.shader-warmup", [this] {
-					(void)Compiler.Compile("#version 450\nvoid main() {}\n", ShaderStage::Fragment, "warmup");
-				});
-			});
-		}
 	};
 
-	ShaderLibrary::ShaderLibrary() : State(std::make_unique<Impl>()) {}
+	ShaderLibrary::ShaderLibrary() : ShaderLibrary(ShaderPrograms::Shared()) {}
+
+	ShaderLibrary::ShaderLibrary(std::shared_ptr<ShaderPrograms> programs)
+		: State(std::make_unique<Impl>(std::move(programs))) {}
 
 	ShaderLibrary::~ShaderLibrary() = default;
+
+	std::filesystem::path KeepShaderPrograms() {
+		std::filesystem::path folder = core::UserCacheFolder("shader-programs");
+		ShaderPrograms::Shared()->Keep(folder);
+		return folder;
+	}
 
 	std::optional<std::string> ShaderLibrary::InstallCooked(
 		core::Name name, const assets::ShaderData &data, std::string_view variant, core::Name owner
@@ -385,8 +446,6 @@ namespace engine::render {
 	size_t ShaderLibrary::Refresh(ecs::Store &store, core::Name owner, ShaderEdits edits) {
 		State->Changed.clear();
 		State->Pending.clear();
-		// Without workers this is where an edit is compiled.
-		if (!State->Edits.empty()) State->Behind.Poll();
 		scene::DemandedShaders(store, State->Demanded);
 
 		// **Merged in rather than resolved by a second pass**, because every
@@ -433,6 +492,9 @@ namespace engine::render {
 			return static_cast<uint32_t>(entry.first >> 32) == owner.Id() &&
 				   !names(State->Demanded, core::Name::FromId(static_cast<uint32_t>(entry.first)));
 		});
+		// Without workers this is where an edit is compiled, so what nobody asks for any more
+		// went before it.
+		if (!State->Edits.empty() || !State->LensEdits.empty()) State->Behind.Poll();
 
 		const uint64_t moduleStamp = scene::ShaderModuleStamp(store);
 		const ShaderModuleResolver modules = [&store](std::string_view module) -> std::optional<std::string> {
@@ -440,39 +502,43 @@ namespace engine::render {
 			if (!held.Found) return std::nullopt;
 			return std::move(held.Code);
 		};
-		State->Idle.clear();
-		if (edits == ShaderEdits::Behind && std::ranges::any_of(State->Demanded, [&](const core::Name &name) {
-				return !State->Modules.contains(ModuleKey(name, owner));
-			})) {
-			(void)scene::IdleShaders(store, State->Idle);
-			std::erase_if(State->Idle, [&](const core::Name &name) {
-				return names(State->GuiDemanded, name);
-			});
-		}
+		State->Begun.clear();
 		for (const core::Name &name : State->Demanded) {
-			const auto found = State->Modules.find(ModuleKey(name, owner));
+			const uint64_t key = ModuleKey(name, owner);
+			const auto found = State->Modules.find(key);
 			const bool held = found != State->Modules.end();
-			const auto cooked = State->Cooked.find(ModuleKey(name, owner));
+			const auto cooked = State->Cooked.find(key);
 
 			// Asked without the text, which is copied only for a shader that has to
 			// be looked at. Failed overrides also record the attempt, so a retained
 			// built-in does not trigger another compile until the selected source
 			// changes.
-			if (held && found->second.Authored) {
-				const scene::ShaderText head = scene::ShaderHeadOf(store, name);
-				if (head.Found && !(head.Stock && cooked != State->Cooked.end()) &&
-					found->second.StoreIdentity == head.StoreIdentity &&
+			const scene::ShaderText head = scene::ShaderHeadOf(store, name);
+			if (head.Found && !(head.Stock && cooked != State->Cooked.end())) {
+				if (held && found->second.Authored && found->second.StoreIdentity == head.StoreIdentity &&
 					found->second.AttemptSource == head.Source &&
 					found->second.AttemptRevision == head.Revision &&
-					found->second.AttemptModuleStamp == moduleStamp)
+					found->second.AttemptModuleStamp == moduleStamp) {
+					// Taken back before the newer text was there.
+					State->Edits.erase(key);
 					continue;
+				}
+				// On its way already, which many frames may ask before it is there.
+				const auto made = State->Edits.find(key);
+				if (edits == ShaderEdits::Behind && made != State->Edits.end() &&
+					made->second->Work.Is(head, moduleStamp)) {
+					if (!made->second->Done()) continue;
+					State->Pending.push_back(std::move(made->second->Work));
+					State->Pending.back().Compiled = true;
+					State->Edits.erase(made);
+					continue;
+				}
 			}
-
-			const scene::ShaderText text = scene::ShaderTextOf(store, name);
 			// A shader already held draws on while its replacement compiles, so only
 			// one never built waits.
-			if (text.Found && !held && State->AwaitsBake(text, ModuleKey(name, owner), owner)) continue;
+			if (head.Found && !held && State->AwaitsBake(head, key, owner)) continue;
 
+			const scene::ShaderText text = scene::ShaderTextOf(store, name);
 			if (text.Found && !(text.Stock && cooked != State->Cooked.end())) {
 				// The text compiled is the script with its modules in it, so editing a
 				// module recompiles the scripts that include it and no others.
@@ -500,22 +566,17 @@ namespace engine::render {
 					continue;
 				}
 
-				Impl::PendingCompile pending{name, text, std::move(assembled), codeHash, {}, false, {}};
-				const bool draws =
-					held && found->second.Error.empty() && found->second.StoreIdentity == text.StoreIdentity;
-				const auto made = State->Edits.find(ModuleKey(name, owner));
-				if (edits == ShaderEdits::Behind && !held && made != State->Edits.end() &&
-					made->second->Work.CodeHash == codeHash && !names(State->Idle, name)) {
-					// Drawn with before it was ready: only what is left is waited for.
-					pending.Begun = std::move(made->second);
-					State->Edits.erase(made);
-				} else if (edits == ShaderEdits::Finish || !(draws || (!held && names(State->Idle, name))))
-					State->Edits.erase(ModuleKey(name, owner));
-				else if (!State->GoesOn(pending, owner))
+				Impl::PendingCompile pending{name, text, std::move(assembled), codeHash, moduleStamp};
+				if (edits == ShaderEdits::Finish)
+					State->Edits.erase(key);
+				else if (!State->MakeBehind(pending, owner, State->Edits))
 					continue;
 				State->Pending.push_back(std::move(pending));
 				continue;
 			}
+
+			// The script it came from is gone.
+			State->Edits.erase(key);
 
 			if (cooked != State->Cooked.end()) {
 				if (!held || found->second.Authored || found->second.CodeHash != cooked->second.CodeHash) {
@@ -564,38 +625,21 @@ namespace engine::render {
 			State->Changed.push_back(name);
 		}
 
-		// **Every compile the walk found runs side by side.** Each is a glslang
+		if (!State->Begun.empty()) {
+			(void)scene::IdleShaders(store, State->Idle);
+			std::erase_if(State->Idle, [&](const core::Name &name) {
+				return names(State->GuiDemanded, name);
+			});
+			State->StartBegun(State->Idle);
+		}
+
+		// **Every compile a caller waits for runs side by side.** Each is a glslang
 		// parse plus optimisation of tens of kilobytes, so a world arriving
 		// with several surfaces waits for the slowest compile, not their sum.
 		State->Tasks.clear();
 		for (auto &pending : State->Pending)
-			if (pending.Begun) {
-				for (size_t index = 0; index < pending.Begun->Tasks.size(); ++index)
-					if (pending.Begun->Stages.Take(index))
-						State->Tasks.push_back(pending.Begun->Tasks[index]);
-					else
-						pending.Begun->Others.push_back(index);
-			} else if (!pending.Compiled)
-				State->Plan(pending, owner, State->Tasks);
-		parallel::Jobs::For(
-			State->Tasks.size(),
-			1,
-			[&](size_t first, size_t last) {
-				for (size_t index = first; index < last; ++index) {
-					const CompileTask &task = State->Tasks[index];
-					*task.Out = State->Compiler.Compile(task.Source, task.Stage, task.Name);
-				}
-			},
-			2
-		);
-		// What a background task had begun is on a thread already, so this is short.
-		for (auto &pending : State->Pending) {
-			if (!pending.Begun) continue;
-			ENGINE_PROFILE_CAT("shader compile left", core::ProfileCategory::Idle);
-			for (const size_t taken : pending.Begun->Others)
-				pending.Begun->Stages.Wait(taken);
-			pending.Output = std::move(pending.Begun->Work.Output);
-		}
+			if (!pending.Compiled) State->Plan(pending, owner, State->Tasks);
+		State->MakeAll(State->Tasks);
 
 		for (auto &pending : State->Pending) {
 			const core::Name name = pending.Name;
@@ -634,7 +678,7 @@ namespace engine::render {
 			ShaderModule &module = State->Modules[ModuleKey(name, owner)];
 			const bool changed = ApplySourceCompilation(module, std::move(result), text, name);
 			module.AttemptCodeHash = pending.CodeHash;
-			module.AttemptModuleStamp = moduleStamp;
+			module.AttemptModuleStamp = pending.ModuleStamp;
 			if (module.AttemptError.empty()) module.AttemptError = text.Error;
 			if (changed && module.Error.empty()) {
 				module.GBufferSpirV = std::move(gbuffer);
@@ -664,8 +708,10 @@ namespace engine::render {
 		return State->Changed.size();
 	}
 
-	size_t ShaderLibrary::RefreshLenses(ecs::Store &store, core::Name owner) {
+	size_t ShaderLibrary::RefreshLenses(ecs::Store &store, core::Name owner, ShaderEdits edits) {
 		State->LensChanged.clear();
+		State->Pending.clear();
+		State->Begun.clear();
 		scene::DemandedLensShaders(store, State->LensDemanded);
 
 		for (auto entry = State->LensModules.begin(); entry != State->LensModules.end();) {
@@ -683,6 +729,12 @@ namespace engine::render {
 			State->LensChanged.push_back(name);
 			entry = State->LensModules.erase(entry);
 		}
+		std::erase_if(State->LensEdits, [&](const auto &entry) {
+			return static_cast<uint32_t>(entry.first >> 32) == owner.Id() &&
+				   std::ranges::find(
+					   State->LensDemanded, core::Name::FromId(static_cast<uint32_t>(entry.first))
+				   ) == State->LensDemanded.end();
+		});
 
 		for (const core::Name &name : State->LensDemanded) {
 			const scene::ShaderText text = scene::LensShaderTextOf(store, name);
@@ -706,15 +758,19 @@ namespace engine::render {
 					continue;
 				}
 
-				ShaderCompilation result =
-					State->Compiler.Compile(text.Code, ShaderStage::Fragment, name.Text());
-				ShaderModule &module = State->LensModules[ModuleKey(name, owner)];
-				const bool changed = ApplySourceCompilation(module, std::move(result), text, name);
-				module.AttemptCodeHash = codeHash;
-				if (changed) State->LensChanged.push_back(name);
+				// A lens is one whole fragment, as its author wrote it.
+				ShaderAssembly whole;
+				whole.Forward = text.Code;
+				Impl::PendingCompile pending{name, text, std::move(whole), codeHash, 0};
+				if (edits == ShaderEdits::Finish)
+					State->LensEdits.erase(ModuleKey(name, owner));
+				else if (!State->MakeBehind(pending, owner, State->LensEdits))
+					continue;
+				State->Pending.push_back(std::move(pending));
 				continue;
 			}
 
+			State->LensEdits.erase(ModuleKey(name, owner));
 			// A built-in or a missing name is stable until the world changes. An
 			// authored module is not: its LensShader can be deleted while a live
 			// ShaderLens still names it, so resolve the fallback rather than
@@ -744,6 +800,20 @@ namespace engine::render {
 			State->LensModules[ModuleKey(name, owner)] = std::move(module);
 			State->LensChanged.push_back(name);
 		}
+		State->StartBegun({});
+
+		State->Tasks.clear();
+		for (auto &pending : State->Pending)
+			if (!pending.Compiled) State->Plan(pending, owner, State->Tasks);
+		State->MakeAll(State->Tasks);
+		for (auto &pending : State->Pending) {
+			ShaderModule &module = State->LensModules[ModuleKey(pending.Name, owner)];
+			const bool changed =
+				ApplySourceCompilation(module, std::move(pending.Output.Forward), pending.Text, pending.Name);
+			module.AttemptCodeHash = pending.CodeHash;
+			if (changed) State->LensChanged.push_back(pending.Name);
+		}
+		State->Pending.clear();
 
 		return State->LensChanged.size();
 	}
@@ -780,9 +850,10 @@ namespace engine::render {
 			return changed.size();
 		};
 		const size_t materials = drop(State->Modules, State->Changed);
-		std::erase_if(State->Edits, [owner](const auto &entry) {
-			return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
-		});
+		for (Impl::EditTable *edits : {&State->Edits, &State->LensEdits})
+			std::erase_if(*edits, [owner](const auto &entry) {
+				return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
+			});
 		std::erase_if(State->Cooked, [owner](const auto &entry) {
 			return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
 		});
@@ -793,6 +864,14 @@ namespace engine::render {
 			return static_cast<uint32_t>(entry.first >> 32) == owner.Id();
 		});
 		return materials + drop(State->LensModules, State->LensChanged);
+	}
+
+	bool ShaderLibrary::Making() const {
+		// One that is done waits for its owner, who may not be drawn any more.
+		const auto going = [](const Impl::EditTable &edits) {
+			return std::ranges::any_of(edits, [](const auto &entry) { return !entry.second->Done(); });
+		};
+		return going(State->Edits) || going(State->LensEdits);
 	}
 
 	std::span<const core::Name> ShaderLibrary::Changed() const {

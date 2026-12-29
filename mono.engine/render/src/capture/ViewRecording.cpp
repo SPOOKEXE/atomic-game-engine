@@ -30,6 +30,7 @@
 #include <engine/graph/EntityFlow.hpp>
 #include <engine/graph/Shadow.hpp>
 #include <engine/parallel/Jobs.hpp>
+#include <engine/render/presentation/Media.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -52,11 +53,29 @@ namespace engine::render {
 		// Shared capture tree depth for a view without an explicit budget.
 		constexpr uint32_t DEFAULT_CAPTURE_DEPTH = 2;
 
-		bool NeedsMeshResidencyFilter(std::span<const scene::DrawInstance> rows) {
-			return std::any_of(rows.begin(), rows.end(), [](const scene::DrawInstance &row) {
-				return row.Mesh.IsValid();
-			});
-		}
+		// Answers whether a row's mesh is held, asking the mesh table once for the rows of a
+		// view that draw the same one. Good for as long as the table does not change.
+		template <class Asks> class HeldMeshes {
+		  public:
+			explicit HeldMeshes(Asks ask) : Ask(std::move(ask)) {}
+
+			bool operator()(const scene::DrawInstance &row) {
+				Answer &answer = Answers[(row.Mesh.Id() ^ row.SourceWorld.Id() * 31u) % Answers.size()];
+				if (!answer.Known || answer.Mesh != row.Mesh || answer.World != row.SourceWorld)
+					answer = {row.Mesh, row.SourceWorld, true, Ask(row)};
+				return answer.Held;
+			}
+
+		  private:
+			struct Answer {
+				core::Name Mesh;
+				core::Name World;
+				bool Known = false;
+				bool Held = false;
+			};
+			Asks Ask;
+			std::array<Answer, 64> Answers{};
+		};
 
 		// Set beside the `PreparedView::SCENE_ROWS_*` flags when a row names a skin
 		// range past the palette, or an empty range that still has a start, so
@@ -182,6 +201,7 @@ namespace engine::render {
 		// Raised here, so the caller did not ask for its interface too, and the image that
 		// one is kept in may hold another view's by now.
 		if (Prepared.Damage.Scene && !Input.Damage.Scene) Prepared.Damage.GameInterface = true;
+		TrimViewRows();
 		SelectRows();
 		if (!AcceptSurfaces()) return ViewStart::Abandoned;
 		const core::AABB worldBounds = RunEntityNodes();
@@ -204,6 +224,7 @@ namespace engine::render {
 	}
 
 	void ViewPreparation::SignContent() {
+		ENGINE_PROFILE_CAT("sign view content", core::ProfileCategory::Render);
 		const View &source = *Input.Source;
 		State->ActiveContentOwner = source.ContentOwner;
 		State->ActiveShaderOwner = State->ShaderOwnerOf(source, {});
@@ -234,7 +255,6 @@ namespace engine::render {
 			Prepared.Damage.Environment = true;
 			Prepared.Damage.Particles = true;
 			Prepared.Damage.Portals = true;
-			State->SlotAt(Input.TargetSlot).InstanceSourcesReady = false;
 		}
 		// Moving water changes the picture with nothing else in it changing.
 		const WaterSet *water = Recording.WaterOf();
@@ -255,6 +275,7 @@ namespace engine::render {
 	}
 
 	void ViewPreparation::OpenTemporalView() {
+		ENGINE_PROFILE_CAT("open temporal view", core::ProfileCategory::Render);
 		// The one place that judges a lens, so that a client's view, a Studio panel and a capture
 		// go by the same rule.
 		const std::optional<glm::mat4> &before = State->SlotAt(Input.TargetSlot).Lens;
@@ -390,6 +411,7 @@ namespace engine::render {
 			}
 			State->TakeFrame(Live.Command, Live.Swapchain, Prepared.Width, Prepared.Height);
 		} else {
+			gpu::AgeTargets(State->Device);
 			Live.Command = SDL_AcquireGPUCommandBuffer(State->Device);
 			if (Live.Command == nullptr) {
 				ENGINE_ERROR("SDL_AcquireGPUCommandBuffer (texture-only): {}", SDL_GetError());
@@ -531,6 +553,74 @@ namespace engine::render {
 			*position = *position + moved;
 	}
 
+	void ViewPreparation::TrimViewRows() {
+		const auto offer = [this](ScratchTrim &trim, auto &...scratch) {
+			trim.Begin(State->FrameCounter);
+			(trim.Offer(scratch), ...);
+		};
+		offer(
+			State->ViewRowTrim,
+			State->Drawable,
+			State->DrawableHidden,
+			State->DrawableNear,
+			State->DrawableNearHidden,
+			State->DoorwayTwins,
+			State->DrawableTwinned,
+			State->SceneInstanceRows,
+			State->SceneJointFrames,
+			State->SceneOrder,
+			State->BlendedOrder,
+			State->SceneSlotOfSource,
+			State->DrawOrder,
+			State->SlotMesh,
+			State->SlotTexture,
+			State->SlotContentOwner,
+			State->SlotShaderOwner,
+			State->SlotImageGraphWorld,
+			State->SlotImageGraphFallbackWorld,
+			State->SlotNormalMap,
+			State->SlotRoughnessMap,
+			State->SlotOcclusionMap,
+			State->SlotHeightMap,
+			State->SlotMetalnessMap,
+			State->SlotEmissiveMap,
+			State->SlotPackedPbrMap,
+			State->SlotSpecularFactor,
+			State->SlotTransmissionFactor,
+			State->SlotIndexOfRefraction,
+			State->SlotThickness,
+			State->SlotMaterialTexture0,
+			State->SlotMaterialValues,
+			State->SlotMaterialTexture1,
+			State->SlotPackedPbrChannels,
+			State->SlotResample,
+			State->SlotShadowDetail,
+			State->SlotBox,
+			State->SlotTwoSided,
+			State->SlotShader,
+			State->SlotWetness,
+			State->SlotTags,
+			State->SlotInstanceKey,
+			State->SlotInstanceCurrent,
+			State->SlotLod,
+			State->PackedCameraOrder,
+			State->CameraSlots,
+			State->SlotJoins,
+			State->SourceRowChanged,
+			State->ChangedCameraRows
+		);
+		Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
+		offer(
+			slot.RowTrim,
+			slot.InstanceIndices,
+			slot.InstanceSources,
+			slot.InstanceSourceOrder,
+			slot.SourceOrdering.Blended,
+			slot.SkinOffsets,
+			slot.JointWords
+		);
+	}
+
 	void ViewPreparation::SelectRows() {
 		const View &source = *Input.Source;
 
@@ -557,32 +647,39 @@ namespace engine::render {
 		// mirror pass and the camera pass disagree about `Transparency` before
 		// `OrderScene` was one function.
 		//
-		// A span with no named meshes cannot lose rows. Keep it borrowed instead
-		// of copying every default Part into a per-view buffer. Named meshes still
-		// take the residency path so a missing asset never becomes a default cube.
+		// A span that loses no row is borrowed instead of copied into a per-view
+		// buffer, which is every frame but those while something is still loading.
 		{
 			ENGINE_PROFILE_CAT("classify/filter mesh rows", core::ProfileCategory::Render);
 
 			State->DrawableHidden.clear();
-			if (NeedsMeshResidencyFilter(Prepared.Instances)) {
+			HeldMeshes held([this, &source](const scene::DrawInstance &row) {
+				return State->Meshes.Has(
+					row.Mesh,
+					State->ViewMeshOwner(
+						row.Mesh,
+						source.ContentOwnerOf(row.SourceWorld),
+						row.SourceWorld.IsValid() ? row.SourceWorld : source.WorldName
+					)
+				);
+			});
+			bool complete = true;
+			for (const scene::DrawInstance &row : Prepared.Instances) {
+				if (!row.Mesh.IsValid() || held(row)) continue;
+				complete = false;
+				break;
+			}
+			if (!complete) {
 				scene::KeepLoaded(
 					Prepared.Instances,
-					[this, &source](const scene::DrawInstance &row) {
-						return State->Meshes.Has(
-							row.Mesh,
-							State->ViewMeshOwner(
-								row.Mesh,
-								source.ContentOwnerOf(row.SourceWorld),
-								row.SourceWorld.IsValid() ? row.SourceWorld : source.WorldName
-							)
-						);
-					},
+					held,
 					State->Drawable,
 					source.EyeHiddenRows,
 					source.EyeHiddenRows.empty() ? nullptr : &State->DrawableHidden
 				);
 				Prepared.Instances = State->Drawable;
 			} else {
+				State->Drawable.clear();
 				// No row was removed, so source indices remain the drawable indices.
 				State->DrawableHidden.assign(source.EyeHiddenRows.begin(), source.EyeHiddenRows.end());
 			}
@@ -601,9 +698,11 @@ namespace engine::render {
 				);
 				State->DrawableHidden.swap(State->DrawableNearHidden);
 				Prepared.Instances = State->DrawableNear;
-			}
+			} else
+				State->DrawableNear.clear();
 		}
 
+		State->DrawableTwinned.clear();
 		// Before `AddBodies`, whose rows must stay last.
 		if (State->WormholeCount != 0) {
 			ENGINE_PROFILE_CAT("doorway twins", core::ProfileCategory::Portals);
@@ -630,6 +729,7 @@ namespace engine::render {
 	}
 
 	bool ViewPreparation::AcceptSurfaces() {
+		ENGINE_PROFILE_CAT("accept surfaces", core::ProfileCategory::Portals);
 		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
 		const View &source = *Input.Source;
 
@@ -748,8 +848,12 @@ namespace engine::render {
 			const uint64_t capturePixels = budget.Pixels;
 			// What each root slot holds now, so a mirror's screen-sized capture
 			// keeps its size inside the hysteresis band instead of reallocating.
+			// Only as far as the last slot a mirror here names: the plan asks for no other.
 			std::array<uint32_t, scene::MAX_SURFACES> heldExtents;
-			for (size_t slot = 0; slot < heldExtents.size(); ++slot) {
+			size_t heldCount = 0;
+			for (size_t index = 0; index < Prepared.AcceptedCount; ++index)
+				heldCount = std::max(heldCount, Prepared.Accepted[index].Index + 1);
+			for (size_t slot = 0; slot < heldCount; ++slot) {
 				heldExtents[slot] = std::max(bank.Surfaces[slot].Width, bank.Surfaces[slot].Height);
 			}
 			const SurfaceCaptureRequest keyedCaptureRequest{
@@ -762,7 +866,7 @@ namespace engine::render {
 				.Depth = budget.Depth,
 				.MirrorDepth = MirrorDepth,
 				.RootLimit = State->SurfaceLimit,
-				.Held = heldExtents,
+				.Held = std::span<const uint32_t>(heldExtents).first(heldCount),
 				.Scale = CaptureScale,
 				.PixelGoal = CapturePixels,
 			};
@@ -846,7 +950,8 @@ namespace engine::render {
 					fallbackViewpoint,
 					CameraAspect(),
 					entityFlow,
-					viewpoints
+					viewpoints,
+					&State->SlotAt(Input.TargetSlot).Bounds
 				);
 				if (!run.Handled) {
 					continue;
@@ -867,6 +972,7 @@ namespace engine::render {
 				if (run.BoundedAll) {
 					worldBounds = run.Bounds;
 					worldBoundsReady = true;
+					RowBoxes = State->SlotAt(Input.TargetSlot).Bounds.Boxes();
 				}
 				if (run.Ordered) {
 					Prepared.OpaqueCount = run.Opaque;
@@ -913,7 +1019,10 @@ namespace engine::render {
 			State->DrawOrder.resize(kept);
 			Prepared.OpaqueCount = opaqueKept;
 		}
-		ChoosePartImpostors();
+		{
+			ENGINE_PROFILE_CAT("choose part impostors", core::ProfileCategory::Render);
+			ChoosePartImpostors();
+		}
 		Prepared.InstanceCount = static_cast<uint32_t>(State->DrawOrder.size());
 		return worldBounds;
 	}
@@ -948,6 +1057,7 @@ namespace engine::render {
 	}
 
 	void ViewPreparation::FitSunShadow(const core::AABB &worldBounds) {
+		ENGINE_PROFILE_CAT("fit sun shadow", core::ProfileCategory::Render);
 		const View &source = *Input.Source;
 
 		Prepared.DirectionalShadowBounds = worldBounds;
@@ -956,16 +1066,19 @@ namespace engine::render {
 			// The first-person body does not draw or cast in its own view. Keeping
 			// it in the fitted domain still moves the shadow raster with the eye,
 			// which is visible as fast crawling in an otherwise static world.
+			ENGINE_PROFILE_CAT("bound casters without the eye's body", core::ProfileCategory::Render);
 			bool haveCaster = false;
+			const bool boxed = RowBoxes.size() == Prepared.Instances.size();
+			auto hidden = State->DrawableHidden.begin();
 			for (size_t index = 0; index < Prepared.Instances.size(); ++index) {
-				if (std::binary_search(
-						State->DrawableHidden.begin(),
-						State->DrawableHidden.end(),
-						static_cast<uint32_t>(index)
-					) ||
+				// The hidden rows are listed in order.
+				while (hidden != State->DrawableHidden.end() && *hidden < index)
+					++hidden;
+				if ((hidden != State->DrawableHidden.end() && *hidden == index) ||
 					IsEyeBody(source, Prepared.Instances[index]))
 					continue;
-				const core::AABB bounds = graph::BoundsOf(Prepared.Instances[index]);
+				const core::AABB bounds =
+					boxed ? RowBoxes[index] : graph::BoundsOf(Prepared.Instances[index]);
 				Prepared.DirectionalShadowBounds =
 					haveCaster ? Prepared.DirectionalShadowBounds.Union(bounds) : bounds;
 				haveCaster = true;
@@ -1316,6 +1429,31 @@ namespace engine::render {
 		}
 	}
 
+	bool ViewPreparation::KeepWorldOrder() {
+		Impl::SceneSlot &slot = State->SlotAt(Input.TargetSlot);
+		Impl::SceneSlot::SourcePlan &kept = slot.SourceOrdering;
+		const SceneRowWatch::Changes &changes = Prepared.SceneRowChanges;
+		// A row that only moved keeps its run and its look; anything else may change them.
+		if (!kept.Ready || !changes.Known || !changes.PlacedOnly ||
+			slot.InstanceSourceOrder.size() != State->SceneInstances.size())
+			return false;
+		ENGINE_PROFILE_CAT("keep scene order", core::ProfileCategory::Render);
+		State->SceneOrder.assign(slot.InstanceSourceOrder.begin(), slot.InstanceSourceOrder.end());
+		if (kept.Transparent > 0 && (kept.Eye != Prepared.SceneEye || !changes.Rows.empty())) {
+			scene::OrderSubset(State->SceneInstances, kept.Blended, Prepared.SceneEye, State->BlendedOrder);
+			std::copy(
+				State->BlendedOrder.begin(),
+				State->BlendedOrder.end(),
+				State->SceneOrder.begin() + static_cast<ptrdiff_t>(kept.Opaque)
+			);
+			kept.Eye = Prepared.SceneEye;
+		}
+		Prepared.Plan.Opaque = Prepared.Plan.Reflected = kept.Opaque;
+		Prepared.Plan.Transparent = kept.Transparent;
+		Prepared.Plan.ReflectedCasters = kept.ReflectedCasters;
+		return true;
+	}
+
 	void ViewPreparation::OrderWorldRows() {
 		// **A second range holding everything, for the two passes that are not
 		// the camera's.** A caster outside the camera's frustum still shadows
@@ -1397,7 +1535,8 @@ namespace engine::render {
 					State->WormholeRiderSpheres
 				);
 				State->SceneInstances = State->SceneInstanceRows;
-			}
+			} else
+				State->SceneInstanceRows.clear();
 		}
 
 		// **Every range the three scene passes submit, from one call.** The
@@ -1411,8 +1550,28 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("order scene", core::ProfileCategory::Render);
 			const auto started =
 				profileCpuNodes ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-			Prepared.Plan =
-				scene::OrderScene(State->SceneInstances, Prepared.SceneEye, State->SceneOrder, &State->Looks);
+			// Only rows that are the caller's own carry its promise.
+			const std::span<const scene::DrawInstance> rows = State->SceneInstances;
+			const bool own = rows.data() == Input.Source->Instances.data() &&
+							 rows.size() == Input.Source->Instances.size();
+			Prepared.SceneRowChanges =
+				State->SlotAt(Input.TargetSlot).Rows.Observe(rows, own ? Input.Source->InstanceRevision : 0);
+			if (!KeepWorldOrder()) {
+				Prepared.Plan = scene::OrderScene(rows, Prepared.SceneEye, State->SceneOrder, &State->Looks);
+				Impl::SceneSlot::SourcePlan &kept = State->SlotAt(Input.TargetSlot).SourceOrdering;
+				kept.Ready = Prepared.Plan.Surfaces == 0 && Prepared.Plan.TransparentSurfaces == 0;
+				kept.Eye = Prepared.SceneEye;
+				kept.Opaque = Prepared.Plan.Opaque;
+				kept.Transparent = Prepared.Plan.Transparent;
+				kept.ReflectedCasters = Prepared.Plan.ReflectedCasters;
+				if (kept.Ready) {
+					kept.Blended.assign(
+						State->SceneOrder.begin() + static_cast<ptrdiff_t>(kept.Opaque),
+						State->SceneOrder.end()
+					);
+					std::sort(kept.Blended.begin(), kept.Blended.end());
+				}
+			}
 			if (profileCpuNodes) {
 				if (const graph::Node *worldNode = Recording.GraphNode(core::Name("world"));
 					worldNode != nullptr) {
@@ -1484,6 +1643,7 @@ namespace engine::render {
 	}
 
 	void ViewPreparation::PackLights() {
+		ENGINE_PROFILE_CAT("pack lights", core::ProfileCategory::Render);
 		// **Every pass gets the same set**, including a mirror's: a lamp lights
 		// what a reflection shows exactly as it lights the world, and giving the
 		// surface pass a different set would make a mirror disagree with the room
@@ -1509,6 +1669,7 @@ namespace engine::render {
 	}
 
 	void ViewPreparation::OpenTimings() {
+		ENGINE_PROFILE_CAT("collect gpu timings", core::ProfileCategory::Render);
 		// Begin the device timeline before particle preparation because its copy,
 		// scatter and simulation now belong to this frame command buffer. The old
 		// standalone particle submission sat outside the frame's timestamp pool
@@ -1519,10 +1680,12 @@ namespace engine::render {
 		}
 		// Split owner commands use the controller's retained per-recorder queries;
 		// the ordinary pool cannot recycle after an unproven prefix failure.
-		const bool sampleGpu = !State->GpuQueues.Active() &&
-							   ((State->ProfileTier == ProfilingTier::Full && State->ProfileSampleRate > 0 &&
-								 State->FrameCounter % State->ProfileSampleRate == 0) ||
-								State->BatchCaptureTimingRequested);
+		if (State->BatchFirst || !State->BatchActive) {
+			State->FrameTimed = !State->GpuQueues.Active() && State->ProfileTier == ProfilingTier::Full &&
+								State->ProfileTurns.Due(Input.TargetSlot, State->ProfileSampleRate);
+		}
+		const bool sampleGpu =
+			!State->GpuQueues.Active() && (State->FrameTimed || State->BatchCaptureTimingRequested);
 		Live.TimingSlot = !sampleGpu		   ? VulkanTimestamps::NO_SLOT
 						  : State->BatchActive ? (State->BatchFirst ? State->Timestamps.Begin(Live.Command)
 																	: State->BatchTimingSlot)
@@ -1531,6 +1694,7 @@ namespace engine::render {
 			State->BatchTimingSlot = Live.TimingSlot;
 		}
 		if ((State->BatchFirst || !State->BatchActive) && Live.TimingSlot < VulkanTimestamps::SLOTS) {
+			State->ProfileTurns.Taken(Input.TargetSlot);
 			State->PendingMarks[Live.TimingSlot].clear();
 			State->PendingCaptureTimings[Live.TimingSlot].clear();
 			State->FrameOpenedMark =
@@ -1553,9 +1717,22 @@ namespace engine::render {
 		// exists for, stated in that header in the same words.
 		Prepared.ParticleCount = 0;
 		Prepared.RibbonCount = 0;
-		CullBodies(*State, Live.Command, Prepared.BehaviourMatrices.ViewProjection, Input.VisibilityViewer);
-		PrepareFoliage();
-		PrepareTerrain();
+		if (State->Bodies != nullptr) {
+			ENGINE_PROFILE_CAT("cull bodies", core::ProfileCategory::Render);
+			State->TimeDeviceWork("body-cull", Live.Command, Live.TimingSlot, [&] {
+				CullBodies(
+					*State, Live.Command, Prepared.BehaviourMatrices.ViewProjection, Input.VisibilityViewer
+				);
+			});
+		}
+		{
+			ENGINE_PROFILE_CAT("prepare foliage", core::ProfileCategory::Render);
+			PrepareFoliage();
+		}
+		{
+			ENGINE_PROFILE_CAT("prepare terrain", core::ProfileCategory::Render);
+			PrepareTerrain();
+		}
 		{
 			ENGINE_PROFILE_CAT("prepare particles", core::ProfileCategory::Particles);
 			State->Recorder.BeginStage();
@@ -1581,6 +1758,7 @@ namespace engine::render {
 	}
 
 	void ViewPreparation::PrepareShadowsAndInterface() {
+		ENGINE_PROFILE_CAT("prepare shadow map and interface", core::ProfileCategory::Render);
 		// No local light has a shadow until this view's `local-shadows` node draws it.
 		State->LocalShadows = LocalShadowUniforms{};
 		State->LocalShadowReads = LocalShadowUniforms{};
@@ -1630,7 +1808,10 @@ namespace engine::render {
 									   Recording.GraphEnabled(core::Name("spatial-overlay"))) &&
 									  Input.GameInterfaceHook != nullptr;
 		if (prepareInterface) {
-			Prepared.DrawInterface = Input.GameInterfaceHook->Prepare(Live.Command);
+			ENGINE_PROFILE_CAT("upload interface", core::ProfileCategory::Interface);
+			State->TimeDeviceWork("interface-upload", Live.Command, Live.TimingSlot, [&] {
+				Prepared.DrawInterface = Input.GameInterfaceHook->Prepare(Live.Command);
+			});
 			Prepared.SnapshotPreparationStatus = Input.GameInterfaceHook->PreparationStatus();
 			if (!Prepared.DrawInterface && Input.Source->SpatialSnapshotSequence != 0 &&
 				Prepared.SnapshotPreparationStatus == OverlayRecordStatus::Complete &&
@@ -1664,11 +1845,17 @@ namespace engine::render {
 			matchContent(OverlayLayer::Screen, Input.Source->SnapshotScreenCommands);
 			matchContent(OverlayLayer::Spatial, Input.Source->SnapshotSpatialCommands);
 		}
-		Prepared.DrawHostOverlay = Live.Swapchain != nullptr && Input.HostOverlayHook != nullptr &&
-								   Input.HostOverlayHook->Prepare(Live.Command);
+		Prepared.DrawHostOverlay = false;
+		if (Live.Swapchain != nullptr && Input.HostOverlayHook != nullptr) {
+			ENGINE_PROFILE_CAT("upload host overlay", core::ProfileCategory::Interface);
+			State->TimeDeviceWork("host-overlay-upload", Live.Command, Live.TimingSlot, [&] {
+				Prepared.DrawHostOverlay = Input.HostOverlayHook->Prepare(Live.Command);
+			});
+		}
 	}
 
 	bool ViewPreparation::OpenPassTargets() {
+		ENGINE_PROFILE_CAT("open pass targets", core::ProfileCategory::Render);
 		State->ReleaseStaleSpares(*Prepared.Bank);
 
 		// **The world's target, which is the offscreen texture or the window.**
@@ -1792,6 +1979,7 @@ namespace engine::render {
 	}
 
 	void ViewPreparation::FillUniforms() {
+		ENGINE_PROFILE_CAT("fill uniforms", core::ProfileCategory::Render);
 		const core::CFrame &behaviourFrame = Input.VisibilityCameraFrame;
 		const View &source = *Input.Source;
 
@@ -1867,6 +2055,12 @@ namespace engine::render {
 			};
 			Prepared.Uniforms.CloudCentreEnabled =
 				glm::vec4{cloud->Centre.X, cloud->Centre.Y, cloud->Centre.Z, 1.0f};
+		}
+		if (const LampGlow *glow = source.Glow.get(); glow != nullptr) {
+			Prepared.Uniforms.GlowMinimum =
+				glm::vec4{glow->Minimum.X, glow->Minimum.Y, glow->Minimum.Z, LampGlow::CELL_METRES};
+			Prepared.Uniforms.GlowCells =
+				glm::vec4{LampGlow::CELLS[0], LampGlow::CELLS[1], LampGlow::CELLS[2], 0.0f};
 		}
 		for (size_t index = 0; index < Prepared.CurrentLighting.VolumeCount; index++) {
 			const scene::VolumeState &volume = Prepared.CurrentLighting.Volumes[index];

@@ -54,6 +54,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
@@ -181,27 +182,41 @@ namespace engine::render {
 	// The built-in lens shaders are listed by `scene::BuiltInLensShaderNames`,
 	// beside `ShaderLens`, so scripts can read the list without the renderer.
 
-	// What `ShaderLibrary::Refresh` does about new text of a shader nobody has to wait for.
+	class ShaderPrograms;
+
+	// Keeps what this process compiles under the user's cache folder, and reads there what an
+	// earlier run or another program of this build compiled. For a program with a person before
+	// it, called once as it starts; without it nothing is kept past the process.
+	//
+	// @return The folder, or an empty path where the system names no cache folder.
+	std::filesystem::path KeepShaderPrograms();
+
+	// What `ShaderLibrary::Refresh` does about the text of a shader that is not compiled yet.
 	enum class ShaderEdits : uint8_t {
 		// It is compiled when the call returns. For tests, captures and whoever draws one picture.
 		Finish,
-		// A background task compiles it and a later call takes it. Until then the shader stays as it
-		// was, so whoever draws goes on calling. So does the first text of a shader that only a
-		// material names. One that is drawn with and was never built is waited for all the same.
+		// Background tasks compile it and a later call takes it. Until then an edited shader stays
+		// as it was, and one never built is not there: a material draws as the engine's own
+		// surface, a pass, a lens or a grade is left out. So whoever draws goes on calling. A text
+		// that this process compiled before, for any world, is there at once.
 		Behind,
 	};
 
 	// Every shader a world's materials name, resolved and kept.
 	//
-	// One compiler serves all owners. Each owner retains its own named modules;
+	// All libraries of a process share one compiler and what it compiled, so a text that
+	// several worlds draw with is compiled once. Each owner retains its own named modules;
 	// refreshing one world cannot evict or replace another world's accepted code.
 	// The empty owner preserves the single-world shared namespace.
 	//
 	// @since v0.15
 	class ShaderLibrary {
 	  public:
-		// Builds a library with its own runtime compiler.
+		// Builds a library that shares what the process compiled.
 		ShaderLibrary();
+
+		// Builds one that shares it with those given the same `programs`, and no others.
+		explicit ShaderLibrary(std::shared_ptr<ShaderPrograms> programs);
 
 		// Releases the compiler and every module.
 		~ShaderLibrary();
@@ -245,7 +260,7 @@ namespace engine::render {
 		//
 		// @param store The world.
 		// @param owner Residency namespace. Use a distinct name for each live world.
-		// @param edits Whether new text of a shader that draws may be compiled behind.
+		// @param edits Whether new text may be compiled behind.
 		// @return How many modules changed - compiled, loaded, or dropped.
 		//         Zero is the steady state, and is what a caller checks before
 		//         handing anything to a device.
@@ -257,8 +272,13 @@ namespace engine::render {
 		//
 		// @param store The world.
 		// @param owner Residency namespace. Use a distinct name for each live world.
+		// @param edits Whether new text may be compiled behind.
 		// @return How many lens modules changed, compiled, loaded or dropped.
-		size_t RefreshLenses(ecs::Store &store, core::Name owner = {});
+		size_t
+		RefreshLenses(ecs::Store &store, core::Name owner = {}, ShaderEdits edits = ShaderEdits::Finish);
+
+		// Whether any shader is being compiled behind the frame.
+		bool Making() const;
 
 		// The module a name resolved to, or null.
 		//

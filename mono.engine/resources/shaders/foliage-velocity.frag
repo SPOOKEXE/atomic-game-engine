@@ -17,6 +17,6 @@ layout(location = 0) out vec2 outVelocity;
 
 void main() {
 	bool hole = FoliageCutOut(inTexCoord, inSkin);
-	if (hole || FoliageFaded(inFade)) discard;
+	if (hole || FoliageGone(inFade, inSkin)) discard;
 	outVelocity = ScreenMotion(inCurrent, inPrevious);
 }

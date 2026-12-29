@@ -1,0 +1,303 @@
+#pragma once
+
+// What is asked of `ImpostorLibrary` and what it holds: which meshes have an atlas, which
+// one is made next and which one gives way. It touches no device, so a test can walk through
+// thousands of frames.
+//
+// An atlas belongs to what its picture shows and not to who asked for it. Two worlds that
+// grew the same tree share one, and so does a mesh that was streamed out and came back under
+// another name. A mesh is therefore read once, a piece a frame, before it is baked.
+//
+// @tier L12 · client
+
+#include "impostor/ImpostorMesh.hpp"
+
+#include <engine/render/resources/MeshTable.hpp>
+
+#include <SDL3/SDL_gpu.h>
+#include <glm/vec3.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+namespace engine::render {
+	// The most atlases at once: 256 MiB of them.
+	inline constexpr size_t MAXIMUM_IMPOSTORS = 16;
+	// Vertices a frame may read to know a mesh, a small share of a millisecond.
+	inline constexpr size_t IMPOSTOR_FRAME_VERTICES = 16'384;
+	// Frames nobody has to show an atlas for before another may have its place. Every panel
+	// of Studio is a frame of its own, so one frame says nothing about the panel beside it.
+	inline constexpr uint64_t IMPOSTOR_IDLE_FRAMES = 8;
+	// Frames after a bake before other textures may start one.
+	inline constexpr uint64_t IMPOSTOR_REST_FRAMES = 120;
+	// Frames a mesh that changed has to stand still before it is read again, twice as many
+	// with each change up to the second, so a mesh that moves by itself is left alone.
+	inline constexpr uint64_t IMPOSTOR_STILL_FRAMES = 8, IMPOSTOR_MOST_STILL_FRAMES = 480;
+	// Frames an atlas outlives the last map that drew its shade, when it is for that alone.
+	inline constexpr uint64_t IMPOSTOR_SHADE_FRAMES = 240;
+
+	// How well an impostor matched its mesh.
+	struct ImpostorMatch {
+		// The area both outlines cover, over the area either does.
+		float Outline = 0.0f;
+		// The same of the view it is lowest in.
+		float Worst = 0.0f;
+		// How far apart the colours are where both cover, in blocks of four pixels
+		// a side, from 0 to 1. A bright mesh and a dark one of one shape have the
+		// same `Outline`, so holes are counted there alone.
+		float Colour = 1.0f;
+		// How much of the mesh's shade is missing or lies elsewhere, when blocks of
+		// four pixels a side are as fine as a shadow shows: 0 for none of it. Small
+		// holes and thin twigs that moved within a block do not count.
+		float Shade = 1.0f;
+		// The same of the view it is highest in.
+		float WorstShade = 1.0f;
+		// The area the impostor covers over the area the mesh does, gaps within a pixel left
+		// out. An impostor that closes the holes of an airy crown is well above one.
+		float Cover = 0.0f;
+	};
+
+	// Whether a match is good enough to show. The limits stand between the shapes
+	// `ImpostorPicture.cpp` measures: a leafy tree passes, a bare one misses the
+	// outline, and a lattice tower misses the colour.
+	bool AcceptsImpostor(const ImpostorMatch &match);
+
+	// Whether an impostor does its mesh no less justice than the coarser mesh it takes over
+	// from, both compared with the finest.
+	bool ReplacesMesh(const ImpostorMatch &impostor, const ImpostorMatch &coarse);
+
+	// Whether a match is good enough to cast the shade of its mesh where a sun map
+	// is coarse, though it may not be shown.
+	bool AcceptsImpostorShade(const ImpostorMatch &match);
+
+	// One view: the way to its flat eye, and its picture's right and up.
+	struct ImpostorAxes {
+		glm::vec3 Right{1.0f, 0.0f, 0.0f}, Up{0.0f, 1.0f, 0.0f}, Direction{0.0f, 0.0f, 1.0f};
+	};
+
+	// One baked mesh.
+	struct ImpostorAtlas {
+		SDL_GPUTexture *Colour = nullptr;
+		SDL_GPUTexture *Surface = nullptr;
+		SDL_GPUTexture *Traits = nullptr;
+		ImpostorBox Box;
+		// The library's frame that last drew into it, which may be while it is shown.
+		uint64_t Revision = 0;
+	};
+
+	// A mesh something wants an impostor of, with the look it has.
+	struct ImpostorSubject {
+		// What the one that asks knows it by. One key has one mesh at a time.
+		uint64_t Key = 0;
+		// All its picture shows apart from the mesh: which textures it wears, and the colours
+		// and cut-outs that are baked in.
+		uint64_t Look = 0;
+		// What those textures hold. Another recipe bakes it again. How much detail of them is
+		// on the device is `Blurred` and not in here, or it would be baked with every level
+		// that streams in and out.
+		uint64_t Recipe = 0;
+		// Whether one of its textures is there in less detail than a view of the atlas can
+		// show. It is baked once more when that is over.
+		bool Blurred = false;
+		const MeshEntry *Mesh = nullptr;
+		// Triangles a frame it would save. The most saved is baked first, and takes the place
+		// of what saves far less.
+		double Worth = 0.0;
+		// Draws every view of the span, the first in the column given and each in the
+		// next one of the open pass (`ImpostorColumn`), and binds all it needs. False
+		// when it could not.
+		using Drawer = std::function<bool(
+			SDL_GPUCommandBuffer *,
+			SDL_GPURenderPass *,
+			const ImpostorBox &,
+			std::span<const ImpostorAxes>,
+			uint32_t
+		)>;
+		Drawer Draw;
+		// The same of the coarser mesh that is drawn where no impostor is, if there is one.
+		Drawer DrawCoarse;
+	};
+
+	class ImpostorLedger {
+	  public:
+		enum class Stage : uint8_t {
+			// Rows are being drawn.
+			Baking,
+			// The whole atlas is compared with its mesh.
+			Checking,
+			Accepted,
+			Refused,
+		};
+		// One look of one mesh. It is remembered when its atlas is gone, so what is known of
+		// it is never found out twice.
+		struct Entry {
+			ImpostorAtlas Atlas;
+			Stage State = Stage::Baking;
+			// Whether it has one of the places.
+			bool Held = false;
+			// Whether it has passed, and is shown while it is baked again.
+			bool Shown = false;
+			// Whether it was refused and still casts shade.
+			bool Shades = false;
+			// Whether `Match` and `Passed` are of this recipe.
+			bool Judged = false, Passed = false;
+			// What it was baked from.
+			uint64_t Recipe = 0;
+			bool Blurred = false;
+			// Whether that was made up for, which is done once and not whenever a level goes
+			// and comes back.
+			bool Sharpened = false;
+			uint64_t Used = 0;
+			// The last frame a coarse sun map drew it, or zero.
+			uint64_t Shaded = 0;
+			// The most triangles it saved of late, and the frame it did.
+			double Worth = 0.0;
+			uint64_t WorthAt = 0;
+			// Whether its place goes to another when the next view begins.
+			bool Yields = false;
+			// The frame its last bake ended.
+			uint64_t Settled = 0;
+			ImpostorMatch Match;
+		};
+
+		// Starts a view, dropping what the last one wanted.
+		void Begin(uint64_t frame);
+
+		// The finished atlas of a key, or null. One made from another recipe is
+		// still shown while its mesh is the same.
+		//
+		// @param mesh `MeshEntry::Revision`.
+		const ImpostorAtlas *Find(uint64_t key, uint64_t mesh);
+
+		// The atlas of a key that may cast shade and not be shown, or null.
+		const ImpostorAtlas *FindShade(uint64_t key, uint64_t mesh);
+
+		// Says that a coarse sun map of this frame draws a key. Only then is an atlas
+		// kept for shade alone, and one that goes without for a while is released.
+		// Comes before `Want`.
+		void KeepShade(uint64_t key);
+
+		// Asks for an atlas, unless there is one of this recipe or it was refused.
+		void Want(ImpostorSubject subject);
+
+		// Reads some more of the mesh that is worth the most, once a frame.
+		void Read(const MeshTable &meshes);
+
+		// Leaves out what has no chance of a place now.
+		//
+		// @return Whether anything is left to be baked.
+		bool Sift();
+
+		// What to work on in this frame, after `Sift`. No subject means that nothing can be
+		// done.
+		struct Turn {
+			const ImpostorSubject *Subject = nullptr;
+			Entry *Of = nullptr;
+			// Whether it starts from its first row.
+			bool Fresh = false;
+		};
+		Turn Next();
+
+		// The one being made, or null.
+		Entry *Making();
+		// Ends the bake in hand with what its check found, of the impostor and of the coarser
+		// mesh. Without an argument it is what was found the last time.
+		//@{
+		void Answer(const ImpostorMatch &match, const ImpostorMatch &coarse);
+		void Answer();
+		//@}
+		// To the start of the bake in hand, whenever something wants it again.
+		void Abandon();
+		// Says that this device cannot bake at all.
+		void Stick() {
+			Stuck = true;
+		}
+
+		// The atlases whose places were given up since the last call. Nothing shows them from
+		// the next command on.
+		std::vector<ImpostorAtlas> TakeDropped();
+		// Drops all of them.
+		void Clear();
+
+		bool Pending() const {
+			return !Wanted.empty() || !Unread.empty() || MakingPlace != 0 || Resting;
+		}
+		// Changes every frame while something is to be made that can be, or was in the view
+		// before, and zero otherwise. A still picture is only drawn again when this is another,
+		// and what it waits for has to be asked for by a picture that is drawn.
+		uint64_t WorkSignature() const;
+
+		size_t Ready() const;
+		size_t Refused() const;
+		size_t Held() const;
+		// Of a key that has had a check, or null.
+		const ImpostorMatch *MatchOf(uint64_t key) const;
+
+	  private:
+		// What a key stood for the last time.
+		struct Source {
+			// `MeshEntry::Revision`, and since when.
+			uint64_t Mesh = 0, Since = 0;
+			// Frames it has to stand still before it is read. None the first time.
+			uint64_t Patience = 0;
+			uint64_t Used = 0;
+			ImpostorMeshReader Reader;
+			bool Known = false;
+			// Its entry, once it was wanted.
+			uint64_t Place = 0;
+		};
+		struct Reading {
+			uint64_t Key = 0;
+			const MeshEntry *Mesh = nullptr;
+			double Worth = 0.0;
+		};
+		// Since when a place is waited for, and the last frame it was.
+		struct Waiting {
+			uint64_t From = 0, Last = 0;
+		};
+		struct Asked {
+			uint64_t Place = 0;
+			ImpostorBox Box;
+			ImpostorSubject Subject;
+		};
+
+		Entry *EntryOf(uint64_t key, uint64_t mesh);
+		// Whether something this view asked for needs another frame.
+		bool Working() const;
+		// Whether it is only wanted for its shade, which it is known to be good for.
+		bool ForShade(const Asked &asked) const;
+		// What an atlas saves, less the longer nothing asked for it.
+		double Saves(const Entry &entry) const;
+		// Whether some atlas was not used in this very frame.
+		bool AnyIdle() const;
+		void Drop(Entry &entry);
+		// Makes room for one more atlas, unless all of them were used of late.
+		bool Room();
+		// Waits for a place, or has one that is worth far less left from the next view on.
+		void WaitFor(const Asked &asked);
+		void End();
+
+		std::unordered_map<uint64_t, Source> Sources;
+		std::unordered_map<uint64_t, Entry> Entries;
+		std::unordered_map<uint64_t, Waiting> Waits;
+		std::vector<Asked> Wanted;
+		std::vector<Reading> Unread;
+		std::vector<ImpostorAtlas> Dropped;
+		// Whether what is wanted cannot be made while the view stays as it is.
+		bool Stuck = false;
+		// Whether a mesh that changed a moment ago is wanted.
+		bool Resting = false;
+		// Whether an atlas that was there already was only found once it was wanted, so that
+		// what is drawn of this view does not show it yet.
+		bool Found = false;
+		uint64_t Frame = 0, ReadAt = 0, MadeAt = 0;
+		// The frame of the last view that left something to do.
+		uint64_t WorkedAt = 0;
+		// The one being made, or zero.
+		uint64_t MakingPlace = 0;
+	};
+}

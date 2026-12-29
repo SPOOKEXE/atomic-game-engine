@@ -337,6 +337,14 @@ TEST_CASE("a compiled module from outside is checked before a driver reads it", 
 	CHECK(AdmitShaderModule(valid, ShaderStage::Fragment, "other").has_value());
 	CHECK(AdmitShaderModule(valid, ShaderStage::Compute).has_value());
 	CHECK(AdmitShaderModule({}, ShaderStage::Fragment).has_value());
+	// What passed is remembered, and only for what was asked: the same words pass again, and as
+	// another stage or with a word changed they are looked at.
+	CHECK_FALSE(AdmitShaderModule(valid, ShaderStage::Fragment).has_value());
+	CHECK(AdmitShaderModule(valid, ShaderStage::Vertex).has_value());
+	Words turned = valid;
+	turned[3] = 1;
+	CHECK(AdmitShaderModule(turned, ShaderStage::Fragment).has_value());
+	CHECK(AdmitShaderModule(turned, ShaderStage::Fragment).has_value());
 
 	// `RuntimeDescriptorArray` with its extension: legal SPIR-V, and a device
 	// feature the renderer never turns on.

@@ -330,6 +330,12 @@ namespace engine::render {
 		glm::vec4 CloudMinimumNodeCount{};
 		glm::vec4 CloudSizeDepth{};
 		glm::vec4 CloudCentreEnabled{};
+		// `LampGlow`: the corner of its first cell and how wide a cell is, zero without one, and
+		// then the cells along each axis.
+		//@{
+		glm::vec4 GlowMinimum{};
+		glm::vec4 GlowCells{};
+		//@}
 	};
 
 	// `LensMiddle` of `projection.glsl`: where in clip coordinates straight ahead is seen. The

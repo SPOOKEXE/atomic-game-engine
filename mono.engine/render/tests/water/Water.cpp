@@ -497,6 +497,15 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	const test::CapturedImage later = scene.Draw("later");
 	CHECK(work[RenderCounter::WaterSurfaces] == drawn + 1);
 	CHECK(Apart(wet, later) > 0.2);
+	// Another panel that shows the same world syncs it too, and for that one nothing moves any
+	// more. The picture of this one is still older than the water.
+	scene.Store.AdvanceTick(1.0f / 30.0f);
+	SyncWater(scene.Fixture.Render, scene.Store, WORLD);
+	SyncWater(scene.Fixture.Render, scene.Store, WORLD);
+	CHECK_FALSE(WaterMoving(scene.Fixture.Render, WORLD));
+	CHECK(WaterMoving(scene.Fixture.Render, WORLD, scene.Seen.Slot));
+	scene.Draw("in the second panel");
+	CHECK_FALSE(WaterMoving(scene.Fixture.Render, WORLD, scene.Seen.Slot));
 
 	// Under the surface everything is bluer, and more so further off.
 	scene.Seen.CameraFrame = core::CFrame::LookAt({0, -1.5f, 6}, {0, -1.5f, -8});

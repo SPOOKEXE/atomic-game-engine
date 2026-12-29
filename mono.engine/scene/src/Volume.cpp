@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <optional>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace engine::scene {
@@ -51,6 +53,48 @@ namespace engine::scene {
 			return volume.Enabled && volume.HalfExtent.X > 0.0f && volume.HalfExtent.Y > 0.0f &&
 				   volume.HalfExtent.Z > 0.0f;
 		}
+
+		// The lead over the first refused volume, as a share of its presence, at which one is
+		// drawn at full density.
+		constexpr float FADING_LEAD = 0.3f;
+
+		// How much of a picture a volume can fill: the share of all directions it covers from the
+		// eye, times how much a ray through it is changed. All of it for an eye inside. An
+		// estimate for ranking, smooth in the eye's place and in its direction.
+		float Presence(const VolumeState &state, const VolumeSight &sight) {
+			const core::Vector3 &half = state.HalfExtent;
+			const float faces = half.X * half.Y + half.Y * half.Z + half.Z * half.X;
+			const core::Vector3 eye = state.Frame.PointToObjectSpace(sight.Eye);
+			const core::Vector3 away{
+				std::max(std::abs(eye.X) - half.X, 0.0f),
+				std::max(std::abs(eye.Y) - half.Y, 0.0f),
+				std::max(std::abs(eye.Z) - half.Z, 0.0f),
+			};
+			const float covered = faces / (faces + 3.0f * away.MagnitudeSquared());
+			// The mean way through a box is four times its volume over its surface.
+			const float through = 4.0f * half.X * half.Y * half.Z / faces;
+			const float strength =
+				std::max({state.Extinction, state.Colour.R, state.Colour.G, state.Colour.B});
+			const float presence = covered * (1.0f - std::exp(-state.Density * strength * through));
+			if (sight.SideCount == 0 || away.MagnitudeSquared() == 0.0f) return presence;
+
+			const core::Vector3 right = state.Frame.RightVector();
+			const core::Vector3 up = state.Frame.UpVector();
+			const core::Vector3 back = state.Frame.ZVector();
+			float outside = 0.0f;
+			for (const VolumeSight::Side &side : std::span(sight.Sides).first(sight.SideCount)) {
+				const float reach = std::abs(side.Normal.Dot(right)) * half.X +
+									std::abs(side.Normal.Dot(up)) * half.Y +
+									std::abs(side.Normal.Dot(back)) * half.Z;
+				outside = std::max(outside, -(side.Normal.Dot(state.Frame.Position) + side.Distance) - reach);
+			}
+			if (outside == 0.0f) return presence;
+			// Over its distance this is the sine of the angle the eye has to turn to see it. All
+			// that angle is used, or one half turn of the eye would change the places in a jump.
+			const float turned = outside / (state.Frame.Position - sight.Eye).Magnitude();
+			const float share = std::max(1.0f - turned, 0.0f);
+			return presence * share * share;
+		}
 	}
 
 	size_t ResolveVolumes(const ecs::Store &store, std::span<VolumeState> out) {
@@ -67,68 +111,53 @@ namespace engine::scene {
 		return count;
 	}
 
-	size_t ResolveVolumes(
-		const ecs::Store &store,
-		const core::Vector3 &eye,
-		std::span<const core::AABB> receivers,
-		std::span<VolumeState> out
-	) {
+	size_t ResolveVolumes(const ecs::Store &store, const VolumeSight &sight, std::span<VolumeState> out) {
+		if (out.empty()) return 0;
 		struct Candidate {
 			VolumeState State;
-			float ReceiverDistance = 0.0f;
-			float ReceiverCentreDistance = 0.0f;
-			float EyeDistance = 0.0f;
+			ecs::Entity Source;
+			float Presence = 0.0f;
 		};
-		auto before = [](const Candidate &left, const Candidate &right) {
-			if (left.ReceiverDistance != right.ReceiverDistance)
-				return left.ReceiverDistance < right.ReceiverDistance;
-			if (left.ReceiverCentreDistance != right.ReceiverCentreDistance)
-				return left.ReceiverCentreDistance < right.ReceiverCentreDistance;
-			return left.EyeDistance < right.EyeDistance;
-		};
+		// The one that just does not fit is kept too: it says when the others must fade.
+		const size_t kept = out.size() + 1;
 		static thread_local std::vector<Candidate> selected;
 		selected.clear();
-		if (selected.capacity() < out.size()) selected.reserve(out.size());
+		selected.reserve(kept + 1);
 		auto &mutableStore = const_cast<ecs::Store &>(store);
 		mutableStore.Query<const Volume, const Transform>().Without<OutsideWorld>().Each(
 			[&](ecs::Entity entity, const Volume &volume, const Transform &transform) {
 				if (!Valid(volume)) return;
-				const float radius =
-					std::max({volume.HalfExtent.X, volume.HalfExtent.Y, volume.HalfExtent.Z});
 				auto state = Resolved(store, entity, volume, transform);
 				if (!state) return;
-				const core::Vector3 at = state->Frame.Position;
-				Candidate candidate;
-				candidate.State = std::move(*state);
-				candidate.EyeDistance = std::max((at - eye).Magnitude() - radius, 0.0f);
-				candidate.ReceiverDistance = candidate.EyeDistance;
-				candidate.ReceiverCentreDistance = candidate.EyeDistance;
-				if (!receivers.empty()) {
-					// Squared distances in the loop and one root after: the root is
-					// monotonic and correctly rounded, so the minimum is the same
-					// number the per-receiver roots gave.
-					float nearestSquared = std::numeric_limits<float>::infinity();
-					float centreSquared = std::numeric_limits<float>::infinity();
-					for (const core::AABB &receiver : receivers) {
-						nearestSquared =
-							std::min(nearestSquared, (at - receiver.ClosestPoint(at)).MagnitudeSquared());
-						centreSquared = std::min(centreSquared, (at - receiver.Centre()).MagnitudeSquared());
-					}
-					candidate.ReceiverDistance = std::max(std::sqrt(nearestSquared) - radius, 0.0f);
-					candidate.ReceiverCentreDistance = std::sqrt(centreSquared);
-				}
+				const float presence = Presence(*state, sight);
+				// Also false for a volume with a place or a size that is no number.
+				if (!(presence > 0.0f)) return;
 				const auto position =
 					std::find_if(selected.begin(), selected.end(), [&](const Candidate &current) {
-						return before(candidate, current);
+						if (presence != current.Presence) return presence > current.Presence;
+						return entity.Id < current.Source.Id;
 					});
-				if (position == selected.end() && selected.size() == out.size()) return;
-				selected.insert(position, candidate);
-				if (selected.size() > out.size()) selected.pop_back();
+				if (position == selected.end() && selected.size() == kept) return;
+				selected.insert(position, Candidate{std::move(*state), entity, presence});
+				if (selected.size() > kept) selected.pop_back();
 			}
 		);
+		if (selected.size() == kept) {
+			const float refused = selected.back().Presence;
+			selected.pop_back();
+			// Never wider than the lead of the middle one, so that many alike do not all fade.
+			const float band =
+				std::min(refused * FADING_LEAD, selected[selected.size() / 2].Presence - refused);
+			if (band > 0.0f)
+				for (Candidate &candidate : selected)
+					candidate.State.Density *= std::clamp((candidate.Presence - refused) / band, 0.0f, 1.0f);
+		}
+		// Two that change places in the ranking leave the picture and its signature alone.
+		std::sort(selected.begin(), selected.end(), [](const Candidate &left, const Candidate &right) {
+			return left.Source.Id < right.Source.Id;
+		});
 		for (size_t index = 0; index < selected.size(); index++)
-			out[index] = selected[index].State;
+			out[index] = std::move(selected[index].State);
 		return selected.size();
 	}
-
 }

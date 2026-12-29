@@ -48,7 +48,10 @@ namespace engine::render {
 		glm::vec3 Minimum{0.0f};
 		uint32_t First = 0;
 		glm::vec3 Maximum{0.0f};
-		uint32_t Count = 0;
+		uint32_t Count : 16 = 0;
+		// In the tree over a scene's instances, every bit any instance under the node has in
+		// its `ray_mask`, so that a ray goes by what it cannot see. Zero in a mesh's tree.
+		uint32_t Mask : 16 = 0;
 	};
 	static_assert(sizeof(BvhNode) == 32);
 

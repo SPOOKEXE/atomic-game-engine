@@ -97,7 +97,10 @@ the wood about 10 lighter at 256, which is far too much.
 
 Fewer nodes are not less time by themselves. With the scene's own tree in rows of four boxes,
 as the meshes' trees are, a path read a third fewer nodes and took no less time for the same
-light, so that tree is read in pairs.
+light, so that tree is read in pairs. Its nodes also say which kinds of ray see anything under
+them, so the rays towards lights and those that look for glass leave out whole branches.
+
+A sun without light, as at night or in a hall without one, sends no shadow rays.
 
 The images kept for traced light, for each view that uses it:
 
@@ -218,6 +221,14 @@ changes: a shadow is never blurred wider than its own soft edge, where a dozen f
 are known the history of a shadow or a mirror stays unblurred, and old light is scaled
 when the light changes. The averages are
 kept in few bits and rounded up or down by chance, so that a slow change is not lost.
+
+What a mirror shows is followed by where on it the last camera saw the same thing, worked
+out from how far off that is and from how the mirror bends, so the picture in a ball does
+not trail when the camera moves. Only history of a thing as far off counts, and the blur
+stops at the edges of things in the picture. The sun's shadows there take a ray of their own,
+to the sun's middle, and no history at all: they are whole in the first frame, with a sharp
+edge. A sun more than 1.1 degrees across has soft ones there, found by chance as before.
+
 Light off the surroundings that changes by less than its own noise shows in the pixels
 around as two averages, one of 8 frames and one of them all, that move apart. The old
 light is then scaled to the new, so a view at rest follows a lamp in about 32 frames.

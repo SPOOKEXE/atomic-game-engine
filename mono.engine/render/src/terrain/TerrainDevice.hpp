@@ -3,10 +3,10 @@
 // The smooth ground of every world a renderer shows, on the device.
 //
 // `TerrainChunks` says which chunks are shown and makes their meshes. This holds
-// what they come to: one vertex and one index buffer for all grounds, so that worlds of the
+// what they come to: blocks of vertices and indices for all grounds, so that worlds of the
 // same ground share its chunks. A frame sends a
 // bounded share of what has arrived and draws the chunks each eye sees with one
-// indirect call. What the ground looks like is `terrain-cover.glsl`, over the
+// indirect call for each block. What the ground looks like is `terrain-cover.glsl`, over the
 // weights of `terrain-weights.glsl` and the maps of its layers, which are baked into
 // two arrays with a slice for each layer.
 //
@@ -16,6 +16,7 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "SceneDepth.hpp"
+#include "TerrainBlocks.hpp"
 #include "TerrainChunks.hpp"
 #include "TerrainRivers.hpp"
 #include "TerrainSight.hpp"
@@ -30,7 +31,6 @@
 #include <array>
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -43,6 +43,13 @@ namespace engine::render {
 	// The most vertices and indices all grounds hold: 1 GiB and 512 MiB.
 	inline constexpr uint32_t MAXIMUM_TERRAIN_VERTICES = 44'000'000;
 	inline constexpr uint32_t MAXIMUM_TERRAIN_INDICES = 1u << 28;
+	// The blocks they lie in: 3 and 2 MiB at first, which is about a hundred chunks, and no
+	// more than 24 and 16 MiB. Eight indices for a vertex are a few more than chunks have.
+	inline constexpr TerrainBlocks::Limits TERRAIN_BLOCK_LIMITS{
+		.Smallest = {1u << 17, 1u << 20},
+		.Largest = {1u << 20, 1u << 23},
+		.All = {MAXIMUM_TERRAIN_VERTICES, MAXIMUM_TERRAIN_INDICES}
+	};
 
 	// The most maps one layer reads: colour, normal, roughness, occlusion, height.
 	inline constexpr size_t TERRAIN_LAYER_MAPS = 5;
@@ -72,6 +79,8 @@ namespace engine::render {
 	struct TerrainDrawUniforms {
 		PassClip ViewProjection;
 		glm::vec4 Morph{0.0f};
+		// `TerrainShiftOf`.
+		glm::vec4 Shift{0.0f};
 	};
 	//@}
 
@@ -149,8 +158,9 @@ namespace engine::render {
 		uint32_t Looked = 0;
 		uint64_t ListBytes = 0;
 		uint32_t ChunksWaiting = 0;
-		// Of the meshes of every ground on the device.
+		// Of the blocks that hold the meshes of every ground, and how many those are.
 		uint64_t Bytes = 0;
+		uint32_t Blocks = 0;
 		// Of the arrays its layers' maps are in, and the slices written this frame.
 		uint64_t MapBytes = 0;
 		uint32_t SlicesWritten = 0;
@@ -175,7 +185,7 @@ namespace engine::render {
 		);
 
 		bool Draws(TerrainEye eye) const {
-			return Shown != nullptr && Shown->List.Own.Counts[size_t(eye)] != 0;
+			return Shown != nullptr && Shown->List.Own[size_t(eye)].Draws(0);
 		}
 		// Tells what one of the sun's wide maps gets drawn from another, but for the map's
 		// matrix, or zero without any. Those maps draw a set of chunks the same wherever the
@@ -184,7 +194,7 @@ namespace engine::render {
 			return Draws(eye) ? ShownContent : 0;
 		}
 		bool DrawsPicture(size_t picture) const {
-			return Shown != nullptr && picture < Inner.Counts.size() && Inner.Counts[picture] != 0;
+			return Shown != nullptr && Inner.Draws(picture);
 		}
 
 		// Draws the chunks one eye sees in the open pass.
@@ -269,40 +279,52 @@ namespace engine::render {
 			SDL_GPUBuffer *Handle = nullptr;
 			uint32_t Bytes = 0;
 		};
-		// A buffer cut into runs of equal elements.
-		struct Arena {
-			Buffer Store{};
-			uint32_t Stride = 1;
-			uint32_t Used = 0, Limit = 0;
-			SDL_GPUBufferUsageFlags Usage = 0;
-			// Free runs by where they start.
-			std::map<uint32_t, uint32_t> Spare{};
-
-			bool Take(uint32_t count, uint32_t &first);
-			void Give(uint32_t first, uint32_t count);
+		// The buffers of one of `Rooms`.
+		struct Block {
+			SDL_GPUBuffer *Vertices = nullptr, *Indices = nullptr;
+		};
+		// Draws of chunks in one block, which one call makes.
+		struct Run {
+			uint32_t Block = 0, First = 0, Count = 0;
 		};
 		// The draws of some looks that share a buffer.
 		struct Calls {
+			// What one look draws.
+			struct Look {
+				glm::mat4 View{1.0f};
+				uint32_t FirstRun = 0, Runs = 0, Chunks = 0;
+				// Whether it draws the level above, see `TerrainLook::Above`.
+				bool Above = false;
+			};
 			Buffer Arguments;
 			std::vector<SDL_GPUIndexedIndirectDrawCommand> Rows;
-			std::vector<uint32_t> Firsts, Counts;
-			std::vector<glm::mat4> Views;
-			// Which looks draw the level above, see `TerrainLook::Above`.
-			std::vector<uint8_t> Above;
+			std::vector<Run> Runs;
+			std::vector<Look> Looks;
+
+			bool Draws(size_t look) const {
+				return look < Looks.size() && Looks[look].Chunks != 0;
+			}
+			std::span<const Run> RunsOf(size_t look) const {
+				return std::span(Runs).subspan(Looks[look].FirstRun, Looks[look].Runs);
+			}
 		};
 
-		// What one view draws, as it was last sent. A still view sends nothing.
+		// What one view draws, as it was last sent. A still view sends nothing, and one that
+		// moves only the draws of those looks that moved with it.
 		struct Listed {
 			// `TerrainChunks::ShownSerial`, or zero when it has to be sent again.
 			uint64_t Set = 0;
-			// Where the chunks are drawn from, in voxels, and the same in the view's metres.
-			std::array<double, 3> Anchor{};
-			glm::vec3 Eye{0.0f};
+			// What the places in `Table` are counted from, in voxels. Whole numbers.
+			std::array<double, 3> Base{};
+			// The origin that `Looks` are from.
+			std::array<int64_t, 3> OriginSteps{};
+			float OriginStep = 0.0f;
 			std::array<TerrainLook, size_t(TerrainEye::Count)> Looks;
 			std::array<uint32_t, size_t(TerrainEye::Count)> Triangles{};
 			// Of the chunks, see `TerrainChunkRow`.
 			Buffer Table;
-			Calls Own;
+			// Of one look each.
+			std::array<Calls, size_t(TerrainEye::Count)> Own;
 			// Made for a set, whoever looks.
 			uint64_t SightSet = 0;
 			TerrainSight Sight;
@@ -333,15 +355,18 @@ namespace engine::render {
 
 		bool Load(RendererAccess::Impl &state);
 		bool Reserve(SDL_GPUDevice *device, Buffer &buffer, uint64_t bytes, SDL_GPUBufferUsageFlags usage);
-		// Makes the arena's buffer hold what it has handed out, and what it held.
-		bool Grow(SDL_GPUDevice *device, SDL_GPUCommandBuffer *command, Arena &arena);
+		// Makes the buffers of a block that was opened.
+		bool OpenBlock(SDL_GPUDevice *device, size_t block);
+		// Releases the buffers of blocks nothing is in.
+		//
+		// @param all Whether none is kept for what comes next.
+		void CloseBlocks(SDL_GPUDevice *device, bool all);
 		Held &HoldOf(const View &view, uint32_t slot);
 		void DropHeld(RendererAccess::Impl &state, Held &held);
 		// Ends a ground without waiting for the work that is being done for it.
 		void LetGo(RendererAccess::Impl &state, std::unique_ptr<Held> held);
-		// Takes back the room of chunks no ground holds, and with the last of them the buffers.
+		// Takes back the room of chunks no ground holds, and closes the blocks that empties.
 		void TendChunks(RendererAccess::Impl &state);
-		void DropArenas(RendererAccess::Impl &state);
 		void SendChunks(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, Held &held);
 		// Brings the arrays up to what the layers' materials are now, and picks what the
 		// passes read. Between passes.
@@ -364,6 +389,7 @@ namespace engine::render {
 		bool SendList(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
+			const View &view,
 			Held &held,
 			const TerrainFrame &frame,
 			const std::array<double, 3> &anchor,
@@ -374,7 +400,12 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			std::span<const std::pair<Buffer *, std::span<const std::byte>>> uploads
 		);
-		// Binds what the vertex stage of every ground pass reads, and draws.
+		// Tells the vertex stage of a ground pass where a look is.
+		void PushDraw(SDL_GPUCommandBuffer *command, const PassClip &fromEye, bool above);
+		void BindBlock(SDL_GPURenderPass *pass, uint32_t block);
+		// Draws what a look sees.
+		//
+		// @return How many draw calls that took.
 		uint32_t DrawCalls(
 			SDL_GPUCommandBuffer *command,
 			SDL_GPURenderPass *pass,
@@ -388,9 +419,6 @@ namespace engine::render {
 			SDL_GPUCommandBuffer *command,
 			const Cover &cover,
 			std::span<const uint32_t> slices
-		);
-		void BindChunks(
-			SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, const PassClip &fromEye, bool above
 		);
 		bool Tried = false, Ready = false;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
@@ -411,14 +439,9 @@ namespace engine::render {
 		// The chunks of every ground, and where they are on the device. Before the grounds,
 		// which hold some.
 		TerrainChunkPool Pool;
-		Arena Vertices{
-			.Stride = sizeof(scene::TerrainVertex),
-			.Limit = MAXIMUM_TERRAIN_VERTICES,
-			.Usage = SDL_GPU_BUFFERUSAGE_VERTEX
-		};
-		Arena Indices{
-			.Stride = sizeof(uint16_t), .Limit = MAXIMUM_TERRAIN_INDICES, .Usage = SDL_GPU_BUFFERUSAGE_INDEX
-		};
+		TerrainBlocks Rooms{TERRAIN_BLOCK_LIMITS};
+		// By their number in `Rooms`.
+		std::vector<Block> Blocks;
 		std::unordered_map<uint64_t, std::unique_ptr<Held>> Grounds;
 		std::unordered_map<uint64_t, Cover> Covers;
 		// The ground of the view prepared last, or null when it has none to draw.
@@ -427,11 +450,13 @@ namespace engine::render {
 		uint64_t ShownContent = 0;
 		std::vector<glm::vec4> ChunkRows;
 		std::vector<uint32_t> Seen;
+		// The draws of the look that is being listed, by block.
+		std::vector<std::vector<SDL_GPUIndexedIndirectDrawCommand>> Sorted;
 		// Where the chunks are drawn from, see `TerrainAnchorOf`, in the view's own metres
 		// and in metres from the world's zero.
 		glm::vec3 Eye{0.0f};
 		std::array<double, 3> Zero{};
-		glm::vec4 Morph{0.0f};
+		glm::vec4 Morph{0.0f}, Shift{0.0f};
 		TerrainRulesUniforms Rules;
 		TerrainColoursUniforms Colours;
 		Calls Inner;

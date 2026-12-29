@@ -25,7 +25,9 @@
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include <span>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -133,6 +135,22 @@ namespace engine::render {
 			State->LodFrame.Clear();
 			State->Lod.Ready = false;
 		}
+		// What a packed row comes from besides its scene row. Not `ContentSignature`, which
+		// also moves with a texture, a pipeline or a lens's clock and would have every row
+		// looked up again for it.
+		uint64_t sourceSignature = scene::MixSignature(State->Meshes.Edition(), Input.Source->World);
+		for (const core::Name &name :
+			 {Input.Source->WorldName, Input.Source->ContentOwner, residentWorld.Name})
+			sourceSignature = scene::MixSignature(sourceSignature, name.Id());
+		sourceSignature = scene::MixSignature(sourceSignature, State->ShaderOwnersFollowWorlds ? 1 : 0);
+		sourceSignature = scene::MixSignature(sourceSignature, residentWorld.Id);
+		for (const WorldContentOwner &binding : Input.Source->ForeignContentOwners) {
+			sourceSignature = scene::MixSignature(sourceSignature, binding.World.Id());
+			sourceSignature = scene::MixSignature(sourceSignature, binding.Owner.Id());
+		}
+		if (std::exchange(target.InstanceSourceSignature, sourceSignature) != sourceSignature)
+			target.InstanceSourcesReady = false;
+		const bool seenNone = residency.SeenNone();
 		bool haveOwnSources = target.InstanceSourcesReady && target.InstanceSources.size() == sceneCount;
 		// Targets drawing one world share its resident rows, so a frame of another
 		// target can release a slot this one retained, or this target can now draw
@@ -148,8 +166,18 @@ namespace engine::render {
 			}
 			if (haveOwnSources) target.InstanceSourcesGeneration = residency.Generation();
 		}
-		const bool rebuildOwnSources = Prepared.Damage.Objects || !haveOwnSources;
+		// The rows that changed, when they are known and few enough to follow one by one.
+		// `Known` compares with the rows this target packed last, so nothing else moved.
+		constexpr size_t MOST_FOLLOWED = 4096;
+		const SceneRowWatch::Changes &changes = Prepared.SceneRowChanges;
+		const bool followChanges = haveOwnSources && changes.Known && !target.InstanceSourcesShared &&
+								   changes.Rows.size() <= MOST_FOLLOWED &&
+								   changes.Rows.size() * SceneRowWatch::BUSY_SHARE <= sceneCount;
+		const bool rebuildOwnSources =
+			!haveOwnSources ||
+			(!followChanges && (Prepared.Damage.Objects || (changes.Known && !changes.Rows.empty())));
 		bool sourceOrderRetained = false;
+		bool metadataRetained = false;
 		if (!haveOwnSources) {
 			target.InstanceSources.resize(sceneCount);
 			target.InstanceSourcesReady = false;
@@ -223,7 +251,8 @@ namespace engine::render {
 			};
 			uint32_t residentSlot = std::numeric_limits<uint32_t>::max();
 			bool current = false;
-			if (cached != nullptr && cached->Key == key) {
+			// A guess that is wrong or whose slot is gone costs the lookup it would have saved.
+			if (cached != nullptr && cached->Key == key && residency.Holds(cached->ResidentSlot, key)) {
 				residentSlot = cached->ResidentSlot;
 				current = residency.ProbeSlot(residentSlot, key, instance, mesh);
 			} else {
@@ -265,8 +294,7 @@ namespace engine::render {
 					sourceOrderRetained = target.InstanceSourceOrder == State->SceneOrder;
 				}
 				if (!rebuildOwnSources) {
-					const bool metadataRetained =
-						State->PackedMetadataTarget == Input.TargetSlot && sourceOrderRetained;
+					metadataRetained = State->PackedMetadataTarget == Input.TargetSlot && sourceOrderRetained;
 					if (!metadataRetained) {
 						ENGINE_PROFILE_CAT("resident.scene.reuse copy", core::ProfileCategory::Render);
 						for (uint32_t index = 0; index < State->SceneOrder.size(); index++) {
@@ -281,13 +309,36 @@ namespace engine::render {
 						// the exact prefix this target packed on its previous view.
 						ENGINE_PROFILE_CAT("resident.scene.reuse retained", core::ProfileCategory::Render);
 					}
-					{
-						ENGINE_PROFILE_CAT("resident.scene.reuse touch", core::ProfileCategory::Render);
-						for (uint32_t index = 0; index < State->SceneOrder.size(); index++) {
-							residency.Touch(target.InstanceIndices[index]);
+					if (followChanges && !changes.Rows.empty()) {
+						ENGINE_PROFILE_CAT("resident.scene.changed rows", core::ProfileCategory::Render);
+						for (const uint32_t source : changes.Rows) {
+							const uint32_t index = State->SceneSlotOfSource[source];
+							const scene::DrawInstance &instance = State->SceneInstances[source];
+							const uint32_t before = target.InstanceSources[source].ResidentSlot;
+							probe(index, instance, source, &target.InstanceSources[source]);
+							finishResident(index, instance, *State->SlotMesh[index]);
+							rememberSource(source, index);
+							if (metadataRetained) {
+								State->SlotJoins[index] = Impl::SlotJoin::Unknown;
+								if (index + 1 < sceneCount)
+									State->SlotJoins[index + 1] = Impl::SlotJoin::Unknown;
+							}
+							if (target.InstanceIndices[index] == before) continue;
+							target.InstanceCoverage = 0;
+							// It may be the slot of another row now, which the next rebuild finds out.
+							target.InstanceSourcesShared = true;
 						}
 					}
+					{
+						ENGINE_PROFILE_CAT("resident.scene.reuse touch", core::ProfileCategory::Render);
+						residency.TouchAll(
+							std::span<const uint32_t>(target.InstanceIndices).first(sceneCount),
+							seenNone,
+							target.InstanceCoverage
+						);
+					}
 				} else {
+					target.InstanceCoverage = 0;
 					// At 100,000 resident rows this probe and metadata pass measured 10.9 ms
 					// serial in release, and a 10,000 row scene whose parts all move spent
 					// 1.7 ms here, most of it waiting on scattered scene rows. Four thousand
@@ -307,7 +358,7 @@ namespace engine::render {
 									index,
 									State->SceneInstances[source],
 									source,
-									haveOwnSources ? &target.InstanceSources[source] : nullptr
+									&target.InstanceSources[source]
 								);
 							}
 						}
@@ -336,7 +387,7 @@ namespace engine::render {
 											static_cast<uint32_t>(index),
 											State->SceneInstances[source],
 											source,
-											haveOwnSources ? &target.InstanceSources[source] : nullptr
+											&target.InstanceSources[source]
 										);
 									}
 								},
@@ -406,9 +457,17 @@ namespace engine::render {
 							}
 						}
 					}
+					// Of two rows with one slot the later one's look is drawn, so neither can
+					// be followed without the other.
+					residency.BeginClaims();
+					target.InstanceSourcesShared = false;
+					for (const uint32_t slot : std::span<const uint32_t>(target.InstanceIndices).first(rows))
+						target.InstanceSourcesShared =
+							!residency.ClaimHeld(slot) || target.InstanceSourcesShared;
 					target.InstanceSourcesReady = true;
 				}
 				target.InstanceSourcesGeneration = residency.Generation();
+				if (!metadataRetained) State->SlotJoins.assign(sceneCount, Impl::SlotJoin::Unknown);
 				if (!sourceOrderRetained) {
 					ENGINE_PROFILE_CAT("resident.scene.order store", core::ProfileCategory::Render);
 					target.InstanceSourceOrder.assign(State->SceneOrder.begin(), State->SceneOrder.end());
@@ -423,12 +482,51 @@ namespace engine::render {
 				// 2.6 to 3.0 ms that way and 1.8 to 1.9 ms this way
 				// (`engine.render.bench.scene-preparation`, loaded machine). The same split of the
 				// probe's metadata writes measured no change and was not kept.
+				const size_t cameraRows = State->DrawOrder.size();
+				// The tail of the last view still stands when it was gathered in this order
+				// from these scene slots, and then only the changed rows are gathered again.
+				// An occlusion plan moves the tail's indices about, so it never does.
+				const bool tailRetained = metadataRetained && State->PackedCameraReady && !occlusionCulling &&
+										  State->PackedCameraOrder == State->DrawOrder;
+				State->ChangedCameraRows.clear();
+				if (tailRetained && followChanges && !changes.Rows.empty()) {
+					State->SourceRowChanged.resize(sceneCount, 0);
+					uint8_t *const changed = State->SourceRowChanged.data();
+					for (const uint32_t source : changes.Rows)
+						changed[source] = 1;
+					const uint32_t *const order = State->DrawOrder.data();
+					for (size_t index = 0; index < cameraRows; index++)
+						if (changed[order[index]] != 0)
+							State->ChangedCameraRows.push_back(static_cast<uint32_t>(index));
+					for (const uint32_t source : changes.Rows)
+						changed[source] = 0;
+				}
+				if (!tailRetained) {
+					State->CameraSlots.resize(cameraRows);
+					uint32_t *const slots = State->CameraSlots.data();
+					const uint32_t *const order = State->DrawOrder.data();
+					const uint32_t *const slotOf = State->SceneSlotOfSource.data();
+					for (size_t index = 0; index < cameraRows; index++)
+						slots[index] = slotOf[order[index]];
+					State->PackedCameraOrder.assign(State->DrawOrder.begin(), State->DrawOrder.end());
+				}
+				State->PackedCameraReady = !occlusionCulling;
+				// The camera rows to gather, or null for all of them.
+				const uint32_t *const only = tailRetained ? State->ChangedCameraRows.data() : nullptr;
 				const auto mapCameraRows = [&](size_t begin, size_t end) {
+					const uint32_t *const slots = State->CameraSlots.data();
+					// Plain pointers: an unoptimised build spends more on a vector's index
+					// operator than on the copy, twenty-seven times for each visible row.
 					const auto gather = [&](auto &table) {
-						for (size_t index = begin; index < end; index++) {
-							table[cameraBase + index] =
-								table[State->SceneSlotOfSource[State->DrawOrder[index]]];
+						auto *const rows = table.data();
+						if (only != nullptr) {
+							for (size_t at = begin; at < end; at++)
+								rows[cameraBase + only[at]] = rows[slots[only[at]]];
+							return;
 						}
+						auto *const tail = rows + cameraBase;
+						for (size_t index = begin; index < end; index++)
+							tail[index] = rows[slots[index]];
 					};
 					gather(target.InstanceIndices);
 					gather(State->SlotMesh);
@@ -461,7 +559,10 @@ namespace engine::render {
 				constexpr size_t CAMERA_ROWS_GRAIN = 4096;
 				constexpr size_t CAMERA_ROWS_PARALLEL_MINIMUM = 16'384;
 				parallel::Jobs::For(
-					State->DrawOrder.size(), CAMERA_ROWS_GRAIN, mapCameraRows, CAMERA_ROWS_PARALLEL_MINIMUM
+					tailRetained ? State->ChangedCameraRows.size() : cameraRows,
+					CAMERA_ROWS_GRAIN,
+					mapCameraRows,
+					CAMERA_ROWS_PARALLEL_MINIMUM
 				);
 			}
 		}
@@ -596,7 +697,7 @@ namespace engine::render {
 			uint32_t slot = base;
 			while (slot < opaqueEnd) {
 				uint32_t run = 1;
-				while (slot + run < opaqueEnd && State->SlotsShareRun(slot, slot + run)) {
+				while (slot + run < opaqueEnd && State->SlotsShareRun(slot + run - 1, slot + run)) {
 					run++;
 				}
 
@@ -725,8 +826,10 @@ namespace engine::render {
 								 (State->MeshDeform && State->MeshDeform->HasDeformed());
 			uint64_t skinOffsetSignature = scene::MixSignature(2, target.SkinOffsets.size());
 			if (anySkin) {
+				const bool deformed = State->MeshDeform && State->MeshDeform->HasDeformed();
 				for (uint32_t drawSlot = 0; drawSlot < sceneCount; drawSlot++) {
-					assignSkin(drawSlot, State->SceneInstances[State->SceneOrder[drawSlot]]);
+					const scene::DrawInstance &row = State->SceneInstances[State->SceneOrder[drawSlot]];
+					if (deformed || row.SkinCount != 0) assignSkin(drawSlot, row);
 				}
 				skinOffsetSignature = scene::MixSignature(1, target.SkinOffsets.size());
 				for (const uint32_t offset : target.SkinOffsets) {

@@ -556,6 +556,7 @@ namespace engine::render {
 		gpu::ReleaseTransferBuffer(Device, transfer);
 		found->second.Mean = Average(shape.Format, shape.Width, shape.Height, pixels);
 		found->second.Revision = ++ContentGeneration;
+		found->second.Content = 0;
 		return true;
 	}
 
@@ -609,7 +610,8 @@ namespace engine::render {
 			return false;
 		}
 
-		const bool retainSource = RetainSources && !sourceTooLarge && !retainedOverLimit;
+		// A stream keeps the whole chain, so `Copy` reads the base level from there.
+		const bool retainSource = RetainSources && !sourceTooLarge && !retainedOverLimit && !streams;
 		Entry prepared;
 		Entry *destination = existing == Textures.end() ? nullptr : &existing->second;
 		try {
@@ -624,6 +626,8 @@ namespace engine::render {
 			prepared.CopyStatus = TextureCopyStatus::Unsupported;
 		else if (sourceTooLarge)
 			prepared.CopyStatus = TextureCopyStatus::OverLimit;
+		else if (streams)
+			prepared.CopyStatus = TextureCopyStatus::Copied;
 		else if (retainedOverLimit)
 			prepared.CopyStatus = TextureCopyStatus::Unsupported;
 
@@ -942,6 +946,13 @@ namespace engine::render {
 		return found == Textures.end() ? 0 : found->second.Revision;
 	}
 
+	uint64_t TextureTable::ContentRevisionOf(const core::Name &name, core::Name owner) const {
+		if (!name.IsValid()) return 0;
+		const auto found = Textures.find(TextureKey(name, owner));
+		if (found == Textures.end()) return 0;
+		return found->second.Content != 0 ? found->second.Content : found->second.Revision;
+	}
+
 	TextureCopyStatus TextureTable::Copy(
 		const core::Name &name, assets::TextureData &out, size_t byteLimit, core::Name owner
 	) const {
@@ -950,12 +961,14 @@ namespace engine::render {
 		if (found == Textures.end()) return TextureCopyStatus::Missing;
 		const Entry &entry = found->second;
 		if (entry.CopyStatus != TextureCopyStatus::Copied) return entry.CopyStatus;
-		if (entry.SourcePixels.size() > byteLimit) return TextureCopyStatus::OverLimit;
+		const std::vector<std::byte> &source =
+			entry.Stream != nullptr ? entry.Stream->Source->Pixels : entry.SourcePixels;
+		if (source.size() > byteLimit) return TextureCopyStatus::OverLimit;
 		assets::TextureData copied;
 		copied.Width = entry.Width;
 		copied.Height = entry.Height;
 		copied.Format = entry.Format;
-		copied.Pixels = entry.SourcePixels;
+		copied.Pixels = source;
 		copied.FlipbookSide = entry.FlipbookSide;
 		copied.FlipbookFrames = entry.FlipbookFrames;
 		copied.FlipbookFrameRate = entry.FlipbookFrameRate;

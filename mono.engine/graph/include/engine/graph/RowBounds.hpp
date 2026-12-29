@@ -1,0 +1,101 @@
+#pragma once
+
+// The world boxes of a draw list, kept from one frame to the next.
+//
+// `CullAndBound` turns every row's rotation into a box each frame, though most rows
+// stand still. This keeps the box beside the placement it was made from, and makes it
+// again only for a row that moved. Sixty-four neighbours share one box, so a block that
+// lies wholly in or out of the view is settled by that one test.
+//
+// **The answer is `CullAndBound`'s to the last bit**, visible rows and bound alike. The
+// key is the rows' own content, so no caller has to say what changed.
+//
+// @tier L9 · shared
+
+#include <engine/core/types/AABB.hpp>
+#include <engine/core/types/CFrame.hpp>
+#include <engine/graph/Frustum.hpp>
+#include <engine/scene/DrawInstance.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace engine::graph {
+
+	// One view's kept boxes. Not safe to use from two threads at once.
+	//
+	// @since v0.28
+	class RowBounds {
+	  public:
+		// `engine::graph::CullAndBound` over boxes kept from the last call.
+		//
+		// @param instances The draw list. Any list will do; the closer it is to the
+		//                  last one, the less there is to do.
+		// @param frustum   The view.
+		// @param visible   Filled in with indices into `instances`. Cleared first.
+		// @param bounds    Set to the union of every row's box.
+		// @return How many are visible.
+		size_t CullAndBound(
+			std::span<const scene::DrawInstance> instances,
+			const Frustum &frustum,
+			std::vector<uint32_t> &visible,
+			core::AABB &bounds
+		);
+
+		// The box of each row of the last call, or nothing when they were not kept.
+		std::span<const core::AABB> Boxes() const {
+			return Boxed;
+		}
+
+		// How many boxes the last call had to make.
+		size_t Made() const {
+			return MadeCount;
+		}
+
+	  private:
+		// What a box is made from, laid out as the head of `DrawInstance`.
+		struct Placement {
+			core::CFrame Frame;
+			core::Vector3 HalfExtent;
+		};
+
+		struct Block {
+			core::AABB Bounds;
+			// Bones may take a row out of its box, so each row is asked.
+			bool Skinned = false;
+			// Holds a box that is not finite, or has its corners crossed. The tests over a
+			// whole block say nothing about such a row.
+			bool Odd = false;
+		};
+
+		// A job's share: whole blocks, and the rows of them the view sees.
+		struct Chunk {
+			std::vector<uint32_t> Visible;
+			size_t End = 0;
+			size_t Made = 0;
+			bool Odd = false;
+		};
+
+		bool
+		Refresh(std::span<const scene::DrawInstance> instances, size_t block, size_t known, Chunk &chunk);
+		void Look(
+			std::span<const scene::DrawInstance> instances,
+			const Frustum &frustum,
+			size_t firstBlock,
+			size_t endBlock,
+			std::vector<uint32_t> &visible
+		) const;
+
+		std::vector<Placement> Placements;
+		std::vector<core::AABB> Boxed;
+		std::vector<uint8_t> SkinnedRows;
+		std::vector<Block> Blocks;
+		std::vector<Chunk> Chunks;
+		// The view the chunks' visible rows are of.
+		Frustum Seen;
+		size_t MadeCount = 0;
+		bool HaveSeen = false;
+	};
+}

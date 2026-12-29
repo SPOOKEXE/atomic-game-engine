@@ -1,7 +1,10 @@
 #include "resources/ShaderAdmission.hpp"
 
+#include <engine/assets/ContentHash.hpp>
 #include <engine/core/Profiling.hpp>
 
+#include <mutex>
+#include <set>
 #include <spirv-tools/libspirv.hpp>
 #include <spirv_cross.hpp>
 
@@ -45,36 +48,76 @@ namespace engine::render {
 			}
 			return spv::ExecutionModelGLCompute;
 		}
+
+		// What passed in this process, by its words and by what was asked of them, so the same
+		// module that comes with a second world or view is not validated again. A digest
+		// nobody can forge stands for the words. Refusals are not kept.
+		class Admitted {
+		  public:
+			bool Holds(const assets::ContentHash &module) {
+				const std::scoped_lock lock(Mutex);
+				return Modules.contains(module);
+			}
+			void Add(const assets::ContentHash &module) {
+				const std::scoped_lock lock(Mutex);
+				if (Modules.size() >= MAXIMUM) Modules.clear();
+				Modules.insert(module);
+			}
+
+		  private:
+			static constexpr size_t MAXIMUM = 8192;
+			std::mutex Mutex;
+			std::set<assets::ContentHash> Modules;
+		};
+
+		std::optional<std::string>
+		Validate(std::span<const uint32_t> spirv, ShaderStage stage, std::string_view entryPoint) {
+			ENGINE_PROFILE_CAT("shader module validation", core::ProfileCategory::Assets);
+			spvtools::SpirvTools validator(SPV_ENV_VULKAN_1_0);
+			std::string diagnostic;
+			validator.SetMessageConsumer(
+				[&](spv_message_level_t, const char *, const spv_position_t &, const char *message) {
+					if (diagnostic.empty())
+						diagnostic = std::string(message).substr(0, MAXIMUM_DIAGNOSTIC_BYTES);
+				}
+			);
+			if (!validator.IsValid() || !validator.Validate(spirv.data(), spirv.size()))
+				return "is not valid SPIR-V: " +
+					   (diagnostic.empty() ? std::string("no reason given") : diagnostic);
+			try {
+				const spirv_cross::Compiler module(spirv.data(), spirv.size());
+				for (const spv::Capability capability : module.get_declared_capabilities())
+					if (static_cast<uint32_t>(capability) >= FIRST_EXTENSION_CAPABILITY)
+						return "needs a device extension: " +
+							   ShaderCapabilityName(static_cast<uint32_t>(capability));
+				const auto entries = module.get_entry_points_and_stages();
+				if (entries.size() != 1 || entries.front().name != entryPoint)
+					return "requires '" + std::string(entryPoint) + "' as its only entry point";
+				if (entries.front().execution_model != ModelOf(stage))
+					return std::string("is not a ") + Describe(stage) + " shader";
+			} catch (const spirv_cross::CompilerError &error) {
+				return "cannot be reflected: " + std::string(error.what());
+			}
+			return std::nullopt;
+		}
 	}
 
 	std::optional<std::string>
 	AdmitShaderModule(std::span<const uint32_t> spirv, ShaderStage stage, std::string_view entryPoint) {
-		ENGINE_PROFILE_CAT("shader module validation", core::ProfileCategory::Assets);
-		spvtools::SpirvTools validator(SPV_ENV_VULKAN_1_0);
-		std::string diagnostic;
-		validator.SetMessageConsumer(
-			[&](spv_message_level_t, const char *, const spv_position_t &, const char *message) {
-				if (diagnostic.empty()) diagnostic = std::string(message).substr(0, MAXIMUM_DIAGNOSTIC_BYTES);
-			}
-		);
-		if (!validator.IsValid() || !validator.Validate(spirv.data(), spirv.size()))
-			return "is not valid SPIR-V: " +
-				   (diagnostic.empty() ? std::string("no reason given") : diagnostic);
-		try {
-			const spirv_cross::Compiler module(spirv.data(), spirv.size());
-			for (const spv::Capability capability : module.get_declared_capabilities())
-				if (static_cast<uint32_t>(capability) >= FIRST_EXTENSION_CAPABILITY)
-					return "needs a device extension: " +
-						   ShaderCapabilityName(static_cast<uint32_t>(capability));
-			const auto entries = module.get_entry_points_and_stages();
-			if (entries.size() != 1 || entries.front().name != entryPoint)
-				return "requires '" + std::string(entryPoint) + "' as its only entry point";
-			if (entries.front().execution_model != ModelOf(stage))
-				return std::string("is not a ") + Describe(stage) + " shader";
-		} catch (const spirv_cross::CompilerError &error) {
-			return "cannot be reflected: " + std::string(error.what());
-		}
-		return std::nullopt;
+		static Admitted admitted;
+		assets::Hasher hasher;
+		const auto kind = static_cast<std::byte>(stage);
+		// The name's length comes first, or its end could pass for the first word.
+		const uint64_t length = entryPoint.size();
+		hasher.Update({&kind, 1});
+		hasher.Update(std::as_bytes(std::span(&length, 1)));
+		hasher.Update(std::as_bytes(std::span(entryPoint)));
+		hasher.Update(std::as_bytes(spirv));
+		const assets::ContentHash module = hasher.Finish();
+		if (admitted.Holds(module)) return std::nullopt;
+		auto refused = Validate(spirv, stage, entryPoint);
+		if (!refused) admitted.Add(module);
+		return refused;
 	}
 
 	std::optional<std::string>

@@ -23,52 +23,53 @@ namespace engine::render {
 		constexpr size_t BAKE_TARGETS = 5;
 	}
 
-	bool Renderer::Impl::AddBakeVariant(
-		const core::Name &name, core::Name owner, std::span<const uint32_t> spirv
+	std::optional<ShaderBuild> Renderer::Impl::DescribeBake(
+		BakeVariant &variant, const core::Name &name, std::span<const uint32_t> spirv
 	) {
-		if (!VariantsReady || BakeVertexShader == nullptr || spirv.empty()) return false;
-		const auto hash = assets::Hasher::Of(std::as_bytes(spirv));
-		auto &held = BakePipelines[ShaderVariantKey(name, owner)];
-		if (held.Pipeline != nullptr && held.CodeHash == hash) return true;
-		if (const auto refused = AdmitShaderSlots(spirv, ShaderStage::Fragment, SURFACE_FRAGMENT_SLOTS)) {
-			ENGINE_ERROR("bake '{}': {}", name.Text(), *refused);
-			return false;
+		if (!VariantsReady || BakeVertexShader == nullptr || spirv.empty()) return {};
+		if (Binary.Form == resources::ShaderForm::Msl) {
+			ENGINE_ERROR("bake '{}': bakes need SPIR-V", name.Text());
+			return {};
 		}
-		SDL_GPUShaderCreateInfo info{};
-		info.code = reinterpret_cast<const Uint8 *>(spirv.data());
-		info.code_size = spirv.size() * sizeof(uint32_t);
-		info.entrypoint = Binary.EntryPoint;
-		info.format = Binary.Format;
-		info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
-		info.num_samplers = SURFACE_FRAGMENT_SLOTS.Samplers;
-		info.num_storage_buffers = SURFACE_FRAGMENT_SLOTS.StorageBuffers;
-		info.num_uniform_buffers = SURFACE_FRAGMENT_SLOTS.Uniforms;
-		SDL_GPUShader *fragment =
-			Binary.Form == resources::ShaderForm::Msl ? nullptr : SDL_CreateGPUShader(Device, &info);
-		if (fragment == nullptr) {
-			ENGINE_ERROR("bake '{}': {}", name.Text(), SDL_GetError());
-			return false;
-		}
+		variant.CodeHash = assets::Hasher::Of(std::as_bytes(spirv));
+		variant.ArraySlots = MaterialArraySlots(spirv);
+		ShaderBuild made(Device, Binary, "bake '" + std::string(name.Text()) + "'");
+		const size_t fragment = made.AddProgram({.Words = spirv, .Slots = SURFACE_FRAGMENT_SLOTS});
+		const size_t vertex = made.AddProgram({.Shader = BakeVertexShader, .Shared = true});
 		std::array<SDL_GPUColorTargetDescription, BAKE_TARGETS> targets{};
 		for (auto &target : targets)
 			target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 		SDL_GPUGraphicsPipelineCreateInfo pipeline = VariantOpaqueInfo;
-		pipeline.vertex_shader = BakeVertexShader;
-		pipeline.fragment_shader = fragment;
 		pipeline.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
 		pipeline.depth_stencil_state = SDL_GPUDepthStencilState{};
 		pipeline.target_info.has_depth_stencil_target = false;
 		pipeline.target_info.color_target_descriptions = targets.data();
 		pipeline.target_info.num_color_targets = static_cast<Uint32>(targets.size());
-		SDL_GPUGraphicsPipeline *built = SDL_CreateGPUGraphicsPipeline(Device, &pipeline);
-		SDL_ReleaseGPUShader(Device, fragment);
-		if (built == nullptr) {
-			ENGINE_ERROR("bake '{}' pipeline: {}", name.Text(), SDL_GetError());
-			return false;
-		}
-		if (held.Pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, held.Pipeline);
-		held = {hash, built, MaterialArraySlots(spirv)};
+		made.AddPipeline(variant.Pipeline, pipeline, vertex, fragment);
+		return made;
+	}
+
+	bool Renderer::Impl::InstallBake(uint64_t key, const BakeVariant &variant, ShaderBuild &build) {
+		if (!build.Take(Graphics)) return false;
+		BakeVariant &held = BakePipelines[key];
+		Graphics.Release(held.Pipeline);
+		held = variant;
 		return true;
+	}
+
+	bool Renderer::Impl::AddBakeVariant(
+		const core::Name &name, core::Name owner, std::span<const uint32_t> spirv
+	) {
+		const uint64_t key = ShaderVariantKey(name, owner);
+		if (const auto held = BakePipelines.find(key);
+			held != BakePipelines.end() && held->second.Pipeline != nullptr &&
+			held->second.CodeHash == assets::Hasher::Of(std::as_bytes(spirv)))
+			return true;
+		BakeVariant variant;
+		auto build = DescribeBake(variant, name, spirv);
+		if (!build) return false;
+		ShaderBuild::RunAll(std::array{&*build});
+		return InstallBake(key, variant, *build);
 	}
 
 	void Renderer::Impl::RunSurfaceBakes(std::span<const View> views) {
@@ -77,10 +78,11 @@ namespace engine::render {
 				// A bake names no owner of its own; the view's content is its.
 				if (!bake.Owner.IsValid()) bake.Owner = view.ContentOwner;
 				const uint64_t key = (uint64_t(bake.Owner.Id()) << 32) | bake.Output.Id();
-				const auto done = BakedRevisions.find(key);
-				if (done != BakedRevisions.end() && done->second == bake.Revision) continue;
 				const auto variant = BakePipelines.find(ShaderVariantKey(bake.Shader, bake.Owner));
 				if (variant == BakePipelines.end() || variant->second.Pipeline == nullptr) continue;
+				const BakedFrom from{bake.Revision, variant->second.CodeHash};
+				const auto done = BakedRevisions.find(key);
+				if (done != BakedRevisions.end() && done->second == from) continue;
 				if (!Meshes.Has(bake.Mesh, bake.Owner)) continue;
 				const MeshEntry &mesh = Meshes.Resolve(bake.Mesh, bake.Owner);
 				// The bake reads the full vertex format; a packed mesh is drawn live.
@@ -210,7 +212,7 @@ namespace engine::render {
 					// SDL keeps a released texture alive until the GPU is done with it.
 					if (retired != nullptr) gpu::ReleaseTexture(Device, retired);
 				}
-				BakedRevisions[key] = bake.Revision;
+				BakedRevisions[key] = from;
 				Count(RenderCounter::SurfaceBakes, 1);
 			}
 		}

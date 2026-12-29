@@ -6,8 +6,11 @@
 // Matched by `ray-scene.glsl`, whose buffers these are.
 struct WorldNode {
 	vec4 Low;  // w first child or item (bits)
-	vec4 High; // w item count, 0 for an inner node (bits)
+	vec4 High; // w item count in its low half, 0 for an inner node (bits)
 };
+uint WorldCount(WorldNode node) {
+	return floatBitsToUint(node.High.w) & 0xffffu;
+}
 struct WorldInstance {
 	vec4 Rows[3];
 	vec4 Position; // w the mesh's first node (bits)

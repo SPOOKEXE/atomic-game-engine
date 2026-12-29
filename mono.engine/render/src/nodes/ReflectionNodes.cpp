@@ -79,11 +79,11 @@ namespace engine::render {
 
 		void ReleaseTargets() {
 			for (SDL_GPUTexture *&level : Levels) {
-				if (level != nullptr) gpu::ReleaseTexture(Device, level);
+				if (level != nullptr) gpu::ParkTarget(Device, level);
 				level = nullptr;
 			}
-			if (Pyramid != nullptr) gpu::ReleaseTexture(Device, Pyramid);
-			if (Reflection != nullptr) gpu::ReleaseTexture(Device, Reflection);
+			if (Pyramid != nullptr) gpu::ParkTarget(Device, Pyramid);
+			if (Reflection != nullptr) gpu::ParkTarget(Device, Reflection);
 			Pyramid = Reflection = nullptr;
 			Width = Height = LevelCount = ReflectionWidth = ReflectionHeight = 0;
 		}
@@ -134,7 +134,7 @@ namespace engine::render {
 				info.height = levelHeight;
 				info.layer_count_or_depth = 1;
 				info.num_levels = 1;
-				Levels[count] = gpu::CreateTexture(Device, &info);
+				Levels[count] = gpu::TakeTarget(Device, &info);
 				if (Levels[count] == nullptr) return false;
 				++count;
 				if (levelWidth == 1 && levelHeight == 1) break;
@@ -149,7 +149,7 @@ namespace engine::render {
 			pyramid.height = height;
 			pyramid.layer_count_or_depth = 1;
 			pyramid.num_levels = count;
-			Pyramid = gpu::CreateTexture(Device, &pyramid);
+			Pyramid = gpu::TakeTarget(Device, &pyramid);
 			SDL_GPUTextureCreateInfo reflection{};
 			reflection.type = SDL_GPU_TEXTURETYPE_2D;
 			reflection.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -158,7 +158,7 @@ namespace engine::render {
 			reflection.height = traceHeight;
 			reflection.layer_count_or_depth = 1;
 			reflection.num_levels = 1;
-			Reflection = gpu::CreateTexture(Device, &reflection);
+			Reflection = gpu::TakeTarget(Device, &reflection);
 			if (Pyramid == nullptr || Reflection == nullptr) {
 				ReleaseTargets();
 				return false;

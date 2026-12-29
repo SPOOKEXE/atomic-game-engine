@@ -596,6 +596,7 @@ TEST_CASE("an impostor is as bright as its crown, wherever the sun stands", "[re
 		auto &look = *stage.Store.GetMutable<scene::FoliageSpecies>(stage.Species);
 		look.Translucency = through;
 		look.Roughness = 0.65f;
+		look.CrownShade = 0.0f;
 		test::FoliageShape shape;
 		shape.Mesh = test::GrownSpecies(name);
 		shape.Centre = (shape.Mesh.Minimum + shape.Mesh.Maximum) * 0.5f;
@@ -624,19 +625,33 @@ TEST_CASE("an impostor is as bright as its crown, wherever the sun stands", "[re
 			REQUIRE(covered > 1000.0);
 			return sum / covered;
 		};
-		for (const auto &[where, way] :
-			 {std::pair{"behind the eye", core::Vector3{0.2f, -0.5f, -0.8f}},
-			  {"beside it", {0.75f, -0.6f, -0.2f}},
-			  {"before it", {0.2f, -0.5f, 0.8f}}}) {
-			stage.SunWay = way.Unit();
-			const double mesh = light(false), impostor = light(true);
-			INFO(name << ", sun " << where << ": " << impostor / mesh << " of the mesh's light");
-			if (std::getenv("IMPOSTOR_PICTURES") != nullptr)
-				std::printf(
-					"%s, sun %s: %.3f and %.3f, %.3f\n", name, where, mesh, impostor, impostor / mesh
+		// Once without the crown's own shade and once with it, which the impostor finds in its
+		// atlas and the mesh in an even haze.
+		for (const auto &[shade, apart] : {std::pair{0.0f, 0.13}, {0.5f, 0.2}}) {
+			stage.Store.GetMutable<scene::FoliageSpecies>(stage.Species)->CrownShade = shade;
+			for (const auto &[where, way] :
+				 {std::pair{"behind the eye", core::Vector3{0.2f, -0.5f, -0.8f}},
+				  {"beside it", {0.75f, -0.6f, -0.2f}},
+				  {"before it", {0.2f, -0.5f, 0.8f}}}) {
+				stage.SunWay = way.Unit();
+				const double mesh = light(false), impostor = light(true);
+				INFO(
+					name << ", crown shade " << shade << ", sun " << where << ": " << impostor / mesh
+						 << " of the mesh's light"
 				);
-			CHECK(impostor != mesh);
-			CHECK(std::abs(impostor / mesh - 1.0) < 0.13);
+				if (std::getenv("IMPOSTOR_PICTURES") != nullptr)
+					std::printf(
+						"%s, crown shade %.1f, sun %s: %.3f and %.3f, %.3f\n",
+						name,
+						shade,
+						where,
+						mesh,
+						impostor,
+						impostor / mesh
+					);
+				CHECK(impostor != mesh);
+				CHECK(std::abs(impostor / mesh - 1.0) < apart);
+			}
 		}
 	}
 }
@@ -707,6 +722,9 @@ TEST_CASE("a heavy mesh is baked a few views a frame and looks the same", "[rend
 	CHECK(ImpostorViewsAFrame(1'000, 3) == 3);
 	CHECK(ImpostorViewsAFrame(IMPOSTOR_FRAME_TRIANGLES / 5, IMPOSTOR_VIEWS) == 5);
 	CHECK(ImpostorViewsAFrame(IMPOSTOR_FRAME_TRIANGLES * 40, IMPOSTOR_VIEWS) == 1);
+	// And of a mesh of many materials.
+	CHECK(ImpostorViewsAFrame(1'000, IMPOSTOR_VIEWS, IMPOSTOR_FRAME_DRAWS / 8) == 8);
+	CHECK(ImpostorViewsAFrame(1'000, IMPOSTOR_VIEWS, IMPOSTOR_FRAME_DRAWS * 2) == 1);
 
 	// The heavy one is the light one drawn over itself many times, so their pictures
 	// have to be the same to the bit.

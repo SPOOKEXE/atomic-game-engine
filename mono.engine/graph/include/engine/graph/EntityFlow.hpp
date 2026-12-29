@@ -43,6 +43,7 @@
 #include <vector>
 
 namespace engine::graph {
+	class RowBounds;
 
 	// One named list of instances, as it travels between nodes.
 	//
@@ -331,6 +332,8 @@ namespace engine::graph {
 	// @param aspect      Target width divided by height.
 	// @param entities    Named entity lists for this view.
 	// @param viewpoints  Named viewpoints for this view.
+	// @param kept        The view's boxes of its last frame, for a cull of the whole
+	//                    draw list. Null works every box out again, to the same answer.
 	// @return What was handled and produced.
 	EntityNodeRun RunEntityNode(
 		const RenderGraph &graph,
@@ -339,6 +342,7 @@ namespace engine::graph {
 		const Viewpoint &fallback,
 		float aspect,
 		EntityFlow &entities,
-		Viewpoints &viewpoints
+		Viewpoints &viewpoints,
+		RowBounds *kept = nullptr
 	);
 }

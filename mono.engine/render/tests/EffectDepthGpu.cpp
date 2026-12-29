@@ -393,6 +393,8 @@ TEST_CASE("the motion of far plants stops at the wall before them", "[render][gp
 		draw();
 		SDL_Delay(1);
 	}
+	// How long the picture took to bake may not choose the moment of the sway that is looked at.
+	seconds = 50.0;
 	for (int frame = 0; frame < 4; ++frame)
 		draw();
 	REQUIRE(state.Foliage->Counts().Impostors == 1);

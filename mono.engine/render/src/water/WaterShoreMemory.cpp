@@ -7,9 +7,13 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
+#include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <span>
 #include <utility>
 
 namespace engine::render {
@@ -26,6 +30,11 @@ namespace engine::render {
 		// all in one frame: so many steps, each so long.
 		constexpr int32_t WARMING_STEPS = 10;
 		constexpr float WARMING_SECONDS = 0.9f;
+		// Metres from the eye to a box from which on its images are made, so that they are there
+		// when somebody turns to the shore.
+		constexpr float NEAR_METRES = 256.0f;
+		// Rows of pieces a worker looks for waves in at a time, over 64 rows of the widest map.
+		constexpr size_t REACH_GRAIN = 16;
 
 		// `Step` in the shader.
 		struct StepRow {
@@ -34,72 +43,108 @@ namespace engine::render {
 			glm::vec4 Later{};
 		};
 
-		uint32_t TexelsOf(float metres, float texel) {
-			const uint32_t pieces =
-				static_cast<uint32_t>(std::ceil(metres / texel / static_cast<float>(SHORE_PIECE)));
-			return std::clamp(pieces * SHORE_PIECE, SHORE_PIECE, MOST_TEXELS);
+		// The texels across and along the image over the box of `map`, in whole pieces.
+		glm::uvec2 TexelsOf(const water::ShoreMap &map) {
+			const float width = static_cast<float>(map.CellsX) * map.CellMetres;
+			const float height = static_cast<float>(map.CellsZ) * map.CellMetres;
+			const float texel = std::max(TEXEL_METRES, std::max(width, height) / float(MOST_TEXELS));
+			const auto along = [&](float metres) {
+				const float pieces = std::ceil(metres / texel / static_cast<float>(SHORE_PIECE));
+				return std::clamp(static_cast<uint32_t>(pieces) * SHORE_PIECE, SHORE_PIECE, MOST_TEXELS);
+			};
+			return {along(width), along(height)};
 		}
 
-		// Whether waves come to a cell, or foam of theirs does.
-		bool IsReached(const water::ShoreMap &map, size_t cell) {
-			const water::ShoreCell &ground = map.Cells[cell];
-			return std::ranges::any_of(map.Ways, [&](const std::vector<water::ShoreWay> &ways) {
-				const float wave = ways[cell].Height * map.Sea.Height;
-				// The highest of many waves is about twice as high as they are.
-				const bool wets = ways[cell].RunUp > 0.0f &&
-								  ground.Ground < 2.0f * ways[cell].RunUp * map.Sea.Height + 0.3f;
-				return ground.Ground < 0.0f ? wave > 0.02f && ground.WaveDepth < 4.0f * wave + 0.5f : wets;
-			});
+		// Whether waves of one heading come to a cell, or foam of theirs does.
+		bool IsReached(const water::ShoreCell &ground, const water::ShoreWay &way, float seaHeight) {
+			const float wave = way.Height * seaHeight;
+			if (ground.Ground < 0.0f) return wave > 0.02f && ground.WaveDepth < 4.0f * wave + 0.5f;
+			// The highest of many waves is about twice as high as they are.
+			return way.RunUp > 0.0f && ground.Ground < 2.0f * way.RunUp * seaHeight + 0.3f;
+		}
+
+		// The first and the last piece that `cells` cells, moved on by `shift` of them, move
+		// `count` pieces by.
+		std::array<int64_t, 2> PiecesMoved(int64_t shift, int64_t count, int64_t cells) {
+			const int64_t whole = shift * count, down = whole / cells - (whole % cells < 0 ? 1 : 0);
+			return {down, whole % cells == 0 ? down : down + 1};
 		}
 	}
 
+	ShoreReach EmptyReachOf(const water::ShoreMap &map) {
+		const glm::uvec2 texels = TexelsOf(map);
+		ShoreReach reach{texels.x, texels.y, {}};
+		reach.Pieces.assign(size_t{reach.Width / SHORE_PIECE} * (reach.Height / SHORE_PIECE), 0);
+		return reach;
+	}
+
+	void MarkReach(const water::ShoreMap &map, size_t heading, ShoreReach &reach) {
+		ENGINE_PROFILE_CAT("water shore reach", core::ProfileCategory::Render);
+		const size_t across = reach.Width / SHORE_PIECE, along = reach.Height / SHORE_PIECE;
+		const auto cellsX = static_cast<size_t>(map.CellsX), cellsZ = static_cast<size_t>(map.CellsZ);
+		// Each cell marks the pieces it lies in or touches, so that no foam ends in a line.
+		const auto first = [](size_t cell, size_t cells, size_t count) {
+			return (cell < 2 ? 0 : cell - 2) * count / cells;
+		};
+		const auto last = [](size_t cell, size_t cells, size_t count) {
+			return std::min(cell + 2, cells - 1) * count / cells;
+		};
+		const std::span<const water::ShoreCell> cells(map.Cells);
+		const std::span<const water::ShoreWay> ways(map.Ways[heading]);
+		// A worker writes only its own rows of pieces, and reads the cells round them.
+		parallel::Jobs::For(
+			along,
+			REACH_GRAIN,
+			[&](size_t begin, size_t end) {
+				for (size_t z = 0; z < cellsZ; z++) {
+					const size_t low = std::max(first(z, cellsZ, along), begin);
+					const size_t high = std::min(last(z, cellsZ, along) + 1, end);
+					if (low >= high) continue;
+					const auto rowCells = cells.subspan(z * cellsX, cellsX);
+					const auto rowWays = ways.subspan(z * cellsX, cellsX);
+					for (size_t x = 0; x < cellsX; x++) {
+						if (!IsReached(rowCells[x], rowWays[x], map.Sea.Height)) continue;
+						const size_t left = first(x, cellsX, across), right = last(x, cellsX, across);
+						for (size_t row = low; row < high; row++)
+							for (size_t column = left; column <= right; column++)
+								reach.Pieces[row * across + column] = 1;
+					}
+				}
+			},
+			2
+		);
+	}
+
 	size_t ShorePiecesOf(
-		const water::ShoreView &shore, uint32_t width, uint32_t height, std::vector<uint32_t> &pieces
+		const water::ShoreView &shore,
+		const ShoreReach &now,
+		const ShoreReach *last,
+		std::vector<uint32_t> &pieces
 	) {
-		const uint32_t across = width / SHORE_PIECE, along = height / SHORE_PIECE;
-		std::vector<uint8_t> reached(size_t{across} * along);
-		for (const auto &map : {shore.Map, shore.Last}) {
-			if (map == nullptr) continue;
-			// The box of the map before may stand some whole cells aside.
-			const bool isLast = map == shore.Last;
-			const auto cellsOf = [&](float metres) {
-				return isLast ? static_cast<int32_t>(std::lround(metres / map->CellMetres)) : 0;
-			};
-			const int32_t asideX = cellsOf(shore.LastShift.X), asideZ = cellsOf(shore.LastShift.Z);
-			// Each cell marks the pieces it lies in or touches, so that no foam ends in a line.
-			const auto first = [](int32_t cell, int32_t cells, uint32_t count) {
-				return std::max(cell - 2, 0) * static_cast<int32_t>(count) / cells;
-			};
-			const auto last = [](int32_t cell, int32_t cells, uint32_t count) {
-				return std::min(cell + 2, cells - 1) * static_cast<int32_t>(count) / cells;
-			};
-			for (int32_t z = 0; z < map->CellsZ; z++)
-				for (int32_t x = 0; x < map->CellsX; x++) {
-					if (!IsReached(
-							*map,
-							static_cast<size_t>(z) * static_cast<size_t>(map->CellsX) + static_cast<size_t>(x)
-						))
-						continue;
-					const int32_t cellX = x + asideX, cellZ = z + asideZ;
-					if (cellX < 0 || cellZ < 0 || cellX >= map->CellsX || cellZ >= map->CellsZ) continue;
-					for (int32_t row = first(cellZ, map->CellsZ, along);
-						 row <= last(cellZ, map->CellsZ, along);
-						 row++)
-						for (int32_t column = first(cellX, map->CellsX, across);
-							 column <= last(cellX, map->CellsX, across);
-							 column++)
-							reached[static_cast<size_t>(row) * across + static_cast<size_t>(column)] = 1;
+		const int64_t across = now.Width / SHORE_PIECE, along = now.Height / SHORE_PIECE;
+		std::vector<uint8_t> reached = now.Pieces;
+		if (last != nullptr && shore.Last != nullptr && last->Pieces.size() == reached.size()) {
+			// The box of the map before may stand some whole cells aside, which need not be whole
+			// pieces.
+			const water::ShoreMap &map = *shore.Last;
+			const auto cellsOf = [&](float metres) { return std::llround(metres / map.CellMetres); };
+			const auto movedX = PiecesMoved(cellsOf(shore.LastShift.X), across, map.CellsX);
+			const auto movedZ = PiecesMoved(cellsOf(shore.LastShift.Z), along, map.CellsZ);
+			for (int64_t row = 0; row < along; row++)
+				for (int64_t column = 0; column < across; column++) {
+					if (last->Pieces[static_cast<size_t>(row * across + column)] == 0) continue;
+					for (const int64_t z : {row + movedZ[0], row + movedZ[1]})
+						for (const int64_t x : {column + movedX[0], column + movedX[1]})
+							if (x >= 0 && z >= 0 && x < across && z < along)
+								reached[static_cast<size_t>(z * across + x)] = 1;
 				}
 		}
-		pieces.clear();
-		size_t count = 0;
-		for (const uint8_t wanted : {uint8_t{1}, uint8_t{0}}) {
-			for (uint32_t row = 0; row < along; row++)
-				for (uint32_t column = 0; column < across; column++)
-					if (reached[size_t{row} * across + column] == wanted)
-						pieces.push_back(row << 16u | column);
-			if (wanted == 1) count = pieces.size();
-		}
+		const auto count = static_cast<size_t>(std::ranges::count(reached, uint8_t{1}));
+		pieces.resize(reached.size());
+		size_t wet = 0, dry = count, at = 0;
+		for (int64_t row = 0; row < along; row++)
+			for (int64_t column = 0; column < across; column++)
+				pieces[reached[at++] != 0 ? wet++ : dry++] = static_cast<uint32_t>(row << 16 | column);
 		return count;
 	}
 
@@ -125,7 +170,8 @@ namespace engine::render {
 		const glm::mat4 &viewProjection,
 		const core::Vector3 &eye,
 		SDL_GPUSampler *nearest,
-		SDL_GPUSampler *smooth
+		SDL_GPUSampler *smooth,
+		uint64_t frame
 	) {
 		const WaterSight sight(viewProjection, eye, !HasEye(viewProjection));
 		uint32_t dispatches = 0;
@@ -137,48 +183,74 @@ namespace engine::render {
 		});
 		for (size_t index = 0; index < set.Field.Bodies.size(); index++) {
 			const water::CompiledWater &body = set.Field.Bodies[index];
+			if (body.Shore.Map == nullptr) continue;
+			const water::ShoreView shown = set.ShoreOf(body.Body);
 			std::array<SDL_GPUTexture *, 2> maps{};
 			WaterBodyRow row = set.Bodies[index].Row;
-			row.Shore = ShoreRowOf(body.Shore, maps);
-			const water::ShoreView shown = ShownShore(body.Shore);
-			// Nothing to carry on until the map is here.
-			if (row.Shore.Maps.z == 0.0f || !sight.Sees(ShoreBoundsOf(row, *shown.Map))) continue;
+			row.Shore = ShoreRowOf(shown, maps);
+			// While the first map is on its way, room is made for it.
+			const water::ShoreView &coming = shown.Map != nullptr ? shown : body.Shore;
+			WaterBodyRow placed = row;
+			placed.Shore.Box = {coming.Corner.X, coming.Corner.Z, coming.Map->CellMetres, 1.0f};
+			placed.Shore.Maps = {
+				static_cast<float>(coming.Map->CellsX), static_cast<float>(coming.Map->CellsZ), 0.0f, 0.0f
+			};
+			const core::AABB bounds = ShoreBoundsOf(placed, *coming.Map);
+			const bool isSeen = sight.Sees(bounds);
+			const float awayX = std::max({bounds.Minimum.X - eye.X, eye.X - bounds.Maximum.X, 0.0f});
+			const float awayZ = std::max({bounds.Minimum.Z - eye.Z, eye.Z - bounds.Maximum.Z, 0.0f});
+			if (!isSeen && std::hypot(awayX, awayZ) > NEAR_METRES) continue;
 			auto held = std::ranges::find(set.Memories, body.Body, &WaterShoreMemory::Body);
 			if (held == set.Memories.end()) {
 				held = set.Memories.emplace(set.Memories.end());
 				held->Body = body.Body;
 			}
 			WaterShoreMemory &memory = *held;
-			const glm::vec2 size = glm::vec2(row.Shore.Maps) * row.Shore.Box.z;
-			const float texel = std::max(TEXEL_METRES, std::max(size.x, size.y) / float(MOST_TEXELS));
-			const uint32_t width = TexelsOf(size.x, texel), height = TexelsOf(size.y, texel);
-			const glm::vec2 corner(row.Shore.Box);
-			bool forget = memory.Images[0][0] == nullptr, listed = false;
+			memory.UsedFrame = frame;
+			const glm::uvec2 texels = TexelsOf(*coming.Map);
+			const uint32_t width = texels.x, height = texels.y;
 			if (memory.Width != width || memory.Height != height) {
 				Release(memory);
+				memory.Width = width;
+				memory.Height = height;
+				memory.IsReady = false;
+				memory.Map = memory.Last = nullptr;
+			}
+			// A pair a frame: they are 16 MiB for the widest box, and a device takes its time to
+			// find that. A map takes two frames or more to get there as well.
+			const auto missing =
+				std::ranges::find_if(memory.Images, [](const ShoreLeft &pair) { return pair[0] == nullptr; });
+			if (missing != memory.Images.end()) {
+				ENGINE_PROFILE_CAT("water shore room", core::ProfileCategory::Render);
 				SDL_GPUTextureCreateInfo info{};
 				info.type = SDL_GPU_TEXTURETYPE_2D;
 				// Half of the second one is spare: not every device writes two channels.
 				info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 				info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-				info.width = memory.Width = width;
-				info.height = memory.Height = height;
+				info.width = width;
+				info.height = height;
 				info.layer_count_or_depth = 1;
 				info.num_levels = 1;
-				for (ShoreLeft &pair : memory.Images)
-					for (SDL_GPUTexture *&image : pair)
-						image = gpu::CreateTexture(Device, &info);
-				memory.Map = memory.Last = nullptr;
-				forget = true;
+				for (SDL_GPUTexture *&image : *missing)
+					image = gpu::CreateTexture(Device, &info);
+				if ((*missing)[0] == nullptr || (*missing)[1] == nullptr) {
+					if (!std::exchange(RoomReported, true))
+						ENGINE_ERROR(
+							"water: no room for what a shore of {} by {} texels keeps", width, height
+						);
+					Release(memory);
+					memory.Width = 0;
+					continue;
+				}
 			}
-			if (std::ranges::any_of(memory.Images, [](const ShoreLeft &pair) {
-					return pair[0] == nullptr || pair[1] == nullptr;
-				})) {
-				ENGINE_ERROR("water: no room for what a shore of {} by {} texels keeps", width, height);
-				Release(memory);
-				memory.Width = 0;
-				continue;
-			}
+			// Nothing to carry on until the map and all the room are here.
+			if (memory.Images.back()[0] == nullptr || shown.Map == nullptr || !isSeen) continue;
+			// The first map takes over from the open sea, whose bed lies deep under the beach. Seen
+			// through such a mix all of the sand is under water, and it would stay wet for a minute
+			// after. The ground is what it is from the start.
+			if (shown.Last == nullptr) row.Shore.Box.w = 1.0f;
+			const glm::vec2 corner(row.Shore.Box);
+			bool forget = !memory.IsReady, listed = false;
 			// Where a box that follows somebody moved, what lies in both of its places moves in the
 			// images. While the map is the same, it is the zero of the world that moved.
 			glm::vec2 moved(0.0f);
@@ -189,8 +261,14 @@ namespace engine::render {
 					forget = true;
 			}
 			if (memory.Map != shown.Map || memory.Last != shown.Last || memory.Pieces == nullptr) {
+				ENGINE_PROFILE_CAT("water shore pieces", core::ProfileCategory::Render);
+				// Both maps are whole, and so is what was found out about them on the way.
+				const auto now = std::ranges::find(Shores, shown.Map, &WaterShoreImage::Map);
+				const auto last = std::ranges::find(Shores, shown.Last, &WaterShoreImage::Map);
 				std::vector<uint32_t> pieces;
-				memory.Reached = static_cast<uint32_t>(ShorePiecesOf(shown, width, height, pieces));
+				memory.Reached = static_cast<uint32_t>(
+					ShorePiecesOf(shown, now->Reach, last != Shores.end() ? &last->Reach : nullptr, pieces)
+				);
 				memory.Count = static_cast<uint32_t>(pieces.size());
 				memory.Pieces = UploadWaterRows(
 					Device,
@@ -215,6 +293,7 @@ namespace engine::render {
 			else if (passed < 0.0)
 				core::Metrics::Count("water.shore_waits_for_clock", 1.0);
 			memory.Corner = corner;
+			memory.IsReady = true;
 
 			enum class Doing : uint8_t { Carries, Clears, Moves };
 			const auto run =
@@ -278,14 +357,20 @@ namespace engine::render {
 		return dispatches;
 	}
 
+	bool WaterResources::IsMakingMemories(const WaterSet &set, uint64_t frame) const {
+		return std::ranges::any_of(set.Memories, [&](const WaterShoreMemory &memory) {
+			return memory.Width != 0 && memory.Images.back()[0] == nullptr && memory.UsedFrame + 2 >= frame;
+		});
+	}
+
 	bool WaterResources::RemembersShore(const WaterSet &set, ecs::Entity body) const {
 		const auto held = std::ranges::find(set.Memories, body, &WaterShoreMemory::Body);
-		return held != set.Memories.end() && held->Width != 0;
+		return held != set.Memories.end() && held->IsReady;
 	}
 
 	ShoreLeft WaterResources::ShoreLeftOf(const WaterSet &set, ecs::Entity body) const {
 		const auto held = std::ranges::find(set.Memories, body, &WaterShoreMemory::Body);
-		if (held == set.Memories.end() || held->Width == 0) return {NoMemory, NoMemory};
+		if (held == set.Memories.end() || !held->IsReady) return {NoMemory, NoMemory};
 		return held->Images[held->Latest];
 	}
 }

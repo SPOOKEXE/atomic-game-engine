@@ -2,6 +2,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/DrawInstance.hpp>
@@ -9,13 +10,17 @@
 #include <engine/scene/characters/CharacterHold.hpp>
 #include <engine/scene/characters/Controls.hpp>
 
+#include <glm/gtc/quaternion.hpp>
+#include <glm/mat3x3.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cmath>
 #include <initializer_list>
-#include <optional>
 #include <span>
+#include <utility>
+#include <vector>
 
 namespace engine::render {
 	namespace {
@@ -90,6 +95,35 @@ namespace engine::render {
 			}
 			view.Revision = scene::NonzeroSignature(signature);
 		}
+
+		// Everything a field can learn of the species of its world. The versions it is read by
+		// move with every instance that is made, moved or named, and most of those are no species.
+		uint64_t WorldSpeciesKey(ecs::Store &store) {
+			uint64_t all = 0;
+			store.Each<const scene::FoliageSpecies>([&](ecs::Entity entity,
+														const scene::FoliageSpecies &look) {
+				// A sum, as the order in the store says nothing.
+				all += scene::MixSignature(
+					scene::MixSignature(entity.Id, store.ParentOf(entity).Id),
+					MixSpecies(store.InstanceNameOf(entity).Id(), look)
+				);
+			});
+			return scene::NonzeroSignature(all);
+		}
+
+		// The world box of a field's box.
+		core::AABB FoliageBoundsOf(const FoliageFieldView &view) {
+			const glm::mat3 turn = glm::mat3_cast(view.Frame.Rotation());
+			const core::Vector3 half = (view.Maximum - view.Minimum) * 0.5f;
+			const core::Vector3 centre = view.Frame.PointToWorldSpace((view.Minimum + view.Maximum) * 0.5f);
+			const glm::vec3 spread =
+				glm::abs(turn[0]) * half.X + glm::abs(turn[1]) * half.Y + glm::abs(turn[2]) * half.Z;
+			return core::AABB::FromCentre(centre, {spread.x, spread.y, spread.z});
+		}
+
+		bool SameFrame(const core::CFrame &a, const core::CFrame &b) {
+			return a.Position == b.Position && a.Rotation() == b.Rotation();
+		}
 	}
 
 	void CollectFoliageBenders(ecs::Store &store, std::vector<FoliageBender> &benders) {
@@ -149,7 +183,8 @@ namespace engine::render {
 		);
 
 		size_t count = 0;
-		bool crowded = false;
+		bool crowded = false, strangers = false;
+		std::vector<size_t> moved;
 		store.Query<const scene::FoliageField, const scene::Transform>().Without<scene::OutsideWorld>().Each(
 			[&](ecs::Entity instance, const scene::FoliageField &field, const scene::Transform &transform) {
 				if (!field.Enabled) return;
@@ -158,33 +193,79 @@ namespace engine::render {
 					return;
 				}
 				if (count == fields.size()) fields.emplace_back();
-				FoliageFieldView &view = fields[count++];
-				if (view.Source != instance) view.BatchesRead = view.SpeciesRead = view.BatchesKey = 0;
+				FoliageFieldView &view = fields[count];
+				if (view.Source != instance)
+					view.BatchesRead = view.SpeciesRead = view.BatchesKey = view.WorldSpecies = 0;
 				view.Source = instance;
-				view.Frame = transform.Frame;
+				strangers = strangers || view.SpeciesRead != species;
+				if (!SameFrame(view.Frame, transform.Frame)) {
+					view.Frame = transform.Frame;
+					moved.push_back(count);
+				}
+				++count;
 			}
 		);
 		fields.resize(count);
+
 		// A world that streams changes a few of its fields a tick, so the others are
 		// told apart by their keys and copy nothing.
-		std::optional<scene::FoliageSpeciesTable> table;
+		struct Due {
+			FoliageFieldView *View = nullptr;
+			std::span<const scene::FoliageBatch> Held;
+			bool Batches = false, Species = false;
+		};
+		std::vector<Due> due;
+		const uint64_t kinds = strangers ? WorldSpeciesKey(store) : 0;
 		for (FoliageFieldView &view : fields) {
-			bool stale = view.SpeciesRead != species;
+			Due work;
+			work.View = &view;
+			if (view.SpeciesRead != species) {
+				work.Species = std::exchange(view.WorldSpecies, kinds) != kinds;
+				view.SpeciesRead = species;
+			}
 			if (view.BatchesRead != batches) {
-				const std::span<const scene::FoliageBatch> held = scene::FoliageBatchesOf(store, view.Source);
-				const uint64_t key = FoliageBatchesKey(held);
-				if (view.BatchesKey != key) {
-					FillFoliageBatches(held, view);
-					view.BatchesKey = key;
-					stale = true;
-				}
+				work.Held = scene::FoliageBatchesOf(store, view.Source);
+				work.Batches = true;
 				view.BatchesRead = batches;
 			}
-			if (!stale) continue;
-			if (!table) table.emplace(store);
-			FillFoliageSpecies(*table, view);
-			view.SpeciesRead = species;
+			if (work.Batches || work.Species) due.push_back(work);
 		}
+		if (!due.empty()) {
+			// Telling which batches a field has takes a look at each of them.
+			parallel::Jobs::For(
+				due.size(),
+				16,
+				[&](size_t first, size_t last) {
+					for (size_t index = first; index < last; ++index) {
+						Due &work = due[index];
+						if (!work.Batches) continue;
+						const uint64_t key = FoliageBatchesKey(work.Held);
+						work.Batches = work.View->BatchesKey != key;
+						if (!work.Batches) continue;
+						FillFoliageBatches(work.Held, *work.View);
+						work.View->BatchesKey = key;
+						work.Species = true;
+						work.View->Bounds = FoliageBoundsOf(*work.View);
+					}
+				},
+				32
+			);
+			std::erase_if(due, [](const Due &work) { return !work.Species; });
+		}
+		if (!due.empty()) {
+			const scene::FoliageSpeciesTable table(store);
+			parallel::Jobs::For(
+				due.size(),
+				16,
+				[&](size_t first, size_t last) {
+					for (size_t index = first; index < last; ++index)
+						FillFoliageSpecies(table, *due[index].View);
+				},
+				32
+			);
+		}
+		for (const size_t index : moved)
+			fields[index].Bounds = FoliageBoundsOf(fields[index]);
 		static std::atomic<bool> warned{false};
 		if (crowded && !warned.exchange(true))
 			ENGINE_WARN(

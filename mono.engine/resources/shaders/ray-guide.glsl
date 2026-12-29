@@ -7,11 +7,19 @@
 // A near mirror's roughness is this and how rough what it shows is, as that says how much noise
 // is in its picture. Only `ray-lighting.glsl` can tell, for the jobs that follow reflections.
 const float SEEN_IN_MIRROR = 2.0;
+// And this more where chance chose what it shows: a leaf or the sky behind it, in haze. How far
+// off that was then says nothing of what the next frame or the pixel beside it will find.
+const float SEEN_BY_CHANCE = 2.0;
 float SkinRoughness(float guided) {
 	return guided >= SEEN_IN_MIRROR ? 0.0 : guided;
 }
 float ShownRoughness(float guided) {
+	if (guided >= SEEN_IN_MIRROR + SEEN_BY_CHANCE) return guided - SEEN_IN_MIRROR - SEEN_BY_CHANCE;
 	return guided >= SEEN_IN_MIRROR ? guided - SEEN_IN_MIRROR : guided;
+}
+// Whether how far off a thing in a near mirror is tells it from the others there.
+bool SeenByReach(float guided) {
+	return guided >= SEEN_IN_MIRROR && guided < SEEN_IN_MIRROR + SEEN_BY_CHANCE;
 }
 
 // The distance a pixel says that sent no ray this frame.

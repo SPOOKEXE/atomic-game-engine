@@ -109,6 +109,7 @@ void main() {
 		if (thinned >= FOLIAGE_FADE_STEPS) return;
 		thinned |= FOLIAGE_THINNED;
 	}
-	if (fade < FOLIAGE_FADE_STEPS) File(bucket, slot, work.x | (fade | thinned) << 20u);
+	uint ends = fade != 0u && end >= hidden ? FOLIAGE_ENDS : 0u;
+	if (fade < FOLIAGE_FADE_STEPS) File(bucket, slot, work.x | (fade | thinned | ends) << 20u);
 	if (fade != 0u && !last && end < hidden) File(bucket + 1u, slot, work.x | fade << 20u | 1u << 26u);
 }

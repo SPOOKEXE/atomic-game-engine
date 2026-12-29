@@ -280,25 +280,28 @@ namespace engine::render {
 		// Finding a look takes some ten times as long as the tests.
 		const uint32_t range = looks && simple ? 1024 : 2048;
 		Kept.resize((size_t(end) + range - 1) / range);
-		parallel::Jobs::For(
-			Kept.size(),
-			1,
-			[&](size_t first, size_t last) {
-				for (size_t at = first; at < last; ++at) {
-					std::vector<Pick> &kept = Kept[at];
-					kept.clear();
-					const uint32_t until = std::min(end, uint32_t(at + 1) * range);
-					for (uint32_t slot = uint32_t(at) * range; slot < until; ++slot) {
-						if (slot >= slots.Reflected && slot < slots.SurfaceFirst) continue;
-						Pick picked;
-						picked.Slot = slot;
-						pick(picked);
-						if (picked.Mesh != 0) kept.push_back(picked);
+		{
+			ENGINE_PROFILE_CAT("sun casters.test", core::ProfileCategory::Render);
+			parallel::Jobs::For(
+				Kept.size(),
+				1,
+				[&](size_t first, size_t last) {
+					for (size_t at = first; at < last; ++at) {
+						std::vector<Pick> &kept = Kept[at];
+						kept.clear();
+						const uint32_t until = std::min(end, uint32_t(at + 1) * range);
+						for (uint32_t slot = uint32_t(at) * range; slot < until; ++slot) {
+							if (slot >= slots.Reflected && slot < slots.SurfaceFirst) continue;
+							Pick picked;
+							picked.Slot = slot;
+							pick(picked);
+							if (picked.Mesh != 0) kept.push_back(picked);
+						}
 					}
-				}
-			},
-			3
-		);
+				},
+				3
+			);
+		}
 
 		Cast.clear();
 		if (looks && simple)
@@ -312,6 +315,7 @@ namespace engine::render {
 
 		Rows.clear();
 		for (size_t map = 0; map < MAPS; ++map) {
+			ENGINE_PROFILE_CAT("sun casters.join map", core::ProfileCategory::Render);
 			Before[map].assign(size_t(end) + 1, uint32_t(Rows.size()));
 			for (std::vector<uint32_t> &level : CoarseSlots)
 				level.clear();
@@ -385,6 +389,7 @@ namespace engine::render {
 		// An empty stream still has to be bound.
 		if (!Reserve(std::max(uint32_t(Rows.size()), 1u))) return false;
 		if (!Rows.empty()) {
+			ENGINE_PROFILE_CAT("sun casters.upload", core::ProfileCategory::Render);
 			const auto bytes = uint32_t(Rows.size() * sizeof(uint32_t));
 			void *const mapped = SDL_MapGPUTransferBuffer(Device, Transfer, true);
 			if (mapped == nullptr) {

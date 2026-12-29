@@ -175,6 +175,21 @@ TEST_CASE("walking and digging end at the chunks a fresh start has", "[render][t
 	CHECK(asFresh());
 	CHECK(scene::TerrainSnapshotOf(store).Volume->Bricks().empty());
 
+	// A flight that never stops leaves no trail of chunks behind it, however few of its sets
+	// are shown.
+	{
+		size_t most = 0;
+		const size_t shown = chunks.Shown().size();
+		for (int frame = 0; frame < 600; ++frame) {
+			eye[0] += 9.0;
+			places.Frame(chunks, request(), 1000);
+			most = std::max(most, places.Kept.size());
+		}
+		INFO(shown << " chunks are shown and " << most << " were kept at once");
+		CHECK(most < shown * 4);
+		CHECK(asFresh());
+	}
+
 	// Nothing is kept for good: only what is shown is left on the device.
 	for (int frame = 0; frame < 200; ++frame)
 		places.Frame(chunks, request(), 1000);
@@ -380,7 +395,7 @@ TEST_CASE("chunks that share a vertex draw it in one place", "[render][terrain]"
 	const auto place = [](const std::array<float, 4> &row, size_t axis, int32_t steps, float voxel) {
 		return (row[axis] + float(steps) * (row[3] / scene::TERRAIN_VERTEX_STEPS)) * voxel;
 	};
-	size_t apart = 0, moved = 0;
+	size_t apart = 0, moved = 0, strayed = 0;
 	int at = 0;
 	for (const float voxel : {0.3f, 1.0f, 1.7f})
 		for (uint8_t level = 0; level < 11; ++level)
@@ -400,7 +415,19 @@ TEST_CASE("chunks that share a vertex draw it in one place", "[render][terrain]"
 					moved += std::abs(anchor[axis] - eye[axis] / voxel) > 0.01 ? 1 : 0;
 					scene::TerrainChunkKey next = key;
 					(axis == 0 ? next.X : axis == 1 ? next.Y : next.Z) += 1;
-					const auto here = TerrainChunkRow(key, anchor), there = TerrainChunkRow(next, anchor);
+					// The rows were made some way back, and the device adds the rest of the way.
+					std::array<double, 3> back = anchor;
+					back[axis] += (part(at + 29) - 0.5) * 3'000.0;
+					const std::array<double, 3> base = TerrainBaseOf(back);
+					const std::array<float, 3> shift = TerrainShiftOf(base, anchor);
+					const auto rowOf = [&](const scene::TerrainChunkKey &chunk) {
+						std::array<float, 4> row = TerrainChunkRow(chunk, base);
+						for (size_t side = 0; side < 3; ++side)
+							row[side] += shift[side];
+						strayed += row != TerrainChunkRow(chunk, anchor);
+						return row;
+					};
+					const auto here = rowOf(key), there = rowOf(next);
 					constexpr int32_t ACROSS =
 						scene::TERRAIN_CHUNK_CELLS * int32_t(scene::TERRAIN_VERTEX_STEPS);
 					for (int32_t steps = -256; steps <= 256; steps += 7)
@@ -410,4 +437,5 @@ TEST_CASE("chunks that share a vertex draw it in one place", "[render][terrain]"
 	INFO(apart << " vertices are in two places, " << moved << " anchors are too far from the eye");
 	CHECK(apart == 0);
 	CHECK(moved == 0);
+	CHECK(strayed == 0);
 }

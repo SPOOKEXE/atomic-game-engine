@@ -218,12 +218,26 @@ namespace engine::render {
 	// The two images of `water-shore-memory.glsl`.
 	using ShoreLeft = std::array<SDL_GPUTexture *, 2>;
 
+	// Which pieces of the image of a shore the waves of one map come to, worked out a heading
+	// at a time while that heading goes to the device.
+	struct ShoreReach {
+		// Texels of the image, whole pieces of them.
+		uint32_t Width = 0;
+		uint32_t Height = 0;
+		// Row after row, 1 where waves come.
+		std::vector<uint8_t> Pieces;
+	};
+
 	// What the waves of one shore left behind, for the picture alone: foam and how far it
 	// drifted, water that runs off the ground and how wet it is.
 	struct WaterShoreMemory {
 		ecs::Entity Body;
 		uint32_t Width = 0;
 		uint32_t Height = 0;
+		// Whether the waves have been carried over it, so that it may be drawn.
+		bool IsReady = false;
+		// The last frame a view was near it.
+		uint64_t UsedFrame = 0;
 		// One read while the other is written, and which was written last.
 		//@{
 		std::array<ShoreLeft, 2> Images{};
@@ -242,6 +256,15 @@ namespace engine::render {
 		double Seconds = 0.0;
 	};
 
+	// The shore a body is drawn with, whose maps are whole. It stays until the next one is,
+	// so that no surf goes away while a map is on its way to the device.
+	struct WaterShoreShown {
+		ecs::Entity Body;
+		water::ShoreView View;
+		// Of the body, which moves with the zero of the world.
+		core::Vector3 Position;
+	};
+
 	// One world's water, as the last `SyncWater` found it.
 	struct WaterSet {
 		// The field the rows were packed from, which says when an eye is under.
@@ -255,7 +278,10 @@ namespace engine::render {
 		// One for each simulated body, in the order of `Field.Bodies`.
 		std::vector<WaterCells> Cells;
 		// One for each body with a shore on the device.
+		//@{
 		std::vector<WaterShoreMemory> Memories;
+		std::vector<WaterShoreShown> Shown;
+		//@}
 		WaterWakes Wakes{};
 		uint32_t WakeCount = 0;
 		// The water clock, wrapped at 1024 s.
@@ -278,6 +304,10 @@ namespace engine::render {
 		uint32_t SectionsUsed = 0;
 		uint64_t SectionsBegunFrame = 0;
 		//@}
+
+		// What the shore of `body` is drawn with, see `WaterShoreShown`. Without a map before
+		// its first one is whole.
+		[[nodiscard]] water::ShoreView ShoreOf(ecs::Entity body) const;
 	};
 
 	// One shore map on the device: an array of images, first its cells and then its ways
@@ -288,6 +318,8 @@ namespace engine::render {
 		// How many of the images have been filled.
 		uint32_t Filled = 0;
 		uint64_t UsedFrame = 0;
+		// Of the headings that have been filled.
+		ShoreReach Reach{};
 
 		[[nodiscard]] bool IsWhole() const {
 			return Filled == Map->Ways.size() + 1;
@@ -356,8 +388,12 @@ namespace engine::render {
 		bool PipelinesTried = false;
 		bool MotionTried = false;
 		bool UnderwaterTried = false;
-		// Whether a view whose images do not line up has been reported.
+		// Whether a view whose images do not line up has been reported, and a device without
+		// room for a shore or a river.
+		//@{
 		bool MismatchReported = false;
+		bool RoomReported = false;
+		//@}
 
 		WaterResources() = default;
 		WaterResources(const WaterResources &) = delete;
@@ -389,8 +425,13 @@ namespace engine::render {
 			uint64_t frame
 		);
 		// Fills one more image a frame of the maps `field` has, so that a new map costs no
-		// frame more than that, and lets go of those no frame asked for lately.
+		// frame more than that, and lets go of those no world has any more.
+		//
+		// @return False when there is nothing to bind for water without a shore. A map the device
+		//         has no room for is left out.
 		bool UploadShores(SDL_GPUCommandBuffer *command, const water::WaterField &field, uint64_t frame);
+		// The same for a world, and settles what its shores are drawn with.
+		bool UploadShores(SDL_GPUCommandBuffer *command, WaterSet &set, uint64_t frame);
 		// Whether a map `field` has is still on its way to the device.
 		[[nodiscard]] bool IsFillingShores(const water::WaterField &field, uint64_t frame) const;
 		// What to draw `shore` with: its row, and the images of the map and of the one
@@ -400,15 +441,19 @@ namespace engine::render {
 		// `shore` without the maps that are not whole yet, as `ShoreRowOf` draws it.
 		[[nodiscard]] water::ShoreView ShownShore(const water::ShoreView &shore) const;
 		// Carries what waves left on every shore of `set` on to its water clock, with
-		// `Remember`, where the view sees it. Returns the dispatches recorded.
+		// `Remember`, where the view sees it. Returns the dispatches recorded. The images are
+		// made a pair a frame before that, for a shore that is near or in sight.
 		uint32_t StepShoreMemory(
 			SDL_GPUCommandBuffer *command,
 			WaterSet &set,
 			const glm::mat4 &viewProjection,
 			const core::Vector3 &eye,
 			SDL_GPUSampler *nearest,
-			SDL_GPUSampler *smooth
+			SDL_GPUSampler *smooth,
+			uint64_t frame
 		);
+		// Whether the images for what waves leave are still being made for a view.
+		[[nodiscard]] bool IsMakingMemories(const WaterSet &set, uint64_t frame) const;
 		[[nodiscard]] bool RemembersShore(const WaterSet &set, ecs::Entity body) const;
 		// What is left on the shore of `body`, dry and without foam while nothing remembers it.
 		[[nodiscard]] ShoreLeft ShoreLeftOf(const WaterSet &set, ecs::Entity body) const;
@@ -434,12 +479,23 @@ namespace engine::render {
 		);
 	};
 
-	// The pieces of an image of `width` by `height` texels over the box of `shore`, all of
-	// them, those that the waves of either map reach first. Row in the high half.
+	// The size of the image over the box of `map`, with no piece reached yet.
+	ShoreReach EmptyReachOf(const water::ShoreMap &map);
+
+	// Adds the pieces that waves of one heading of `map` come to, or foam of theirs does.
+	void MarkReach(const water::ShoreMap &map, size_t heading, ShoreReach &reach);
+
+	// The pieces of the image over the box of `shore`, all of them, those that the waves of
+	// either map reach first. Row in the high half.
 	//
+	// @param now  Of `shore.Map`, all headings.
+	// @param last Of `shore.Last`, or null without one.
 	// @return How many waves reach.
 	size_t ShorePiecesOf(
-		const water::ShoreView &shore, uint32_t width, uint32_t height, std::vector<uint32_t> &pieces
+		const water::ShoreView &shore,
+		const ShoreReach &now,
+		const ShoreReach *last,
+		std::vector<uint32_t> &pieces
 	);
 
 	// More than the crests of any waves are squeezed.

@@ -236,14 +236,16 @@ namespace engine::render {
 		frame.Seconds = State->AnimationSeconds;
 		frame.Impostors = Recording.GraphEnabled(core::Name("impostors"));
 		frame.Detail = FoliageDetail(Prepared.OutputHeight, Prepared.Pipeline->Upscale.Scale);
-		State->Foliage->Prepare(*State, Live.Command, source, frame);
+		State->TimeDeviceWork("foliage-prepare", Live.Command, Live.TimingSlot, [&] {
+			State->Foliage->Prepare(*State, Live.Command, source, frame);
+		});
 		// Rays find the light of the sky themselves, crowns and all.
 		const bool shaded = drawn && !Recording.GraphEnabled(core::Name("ray-trace")) &&
 							!Recording.GraphEnabled(core::Name("path-trace"));
-		if (State->Foliage->CrownsDue(source, camera.Eye, shaded)) {
+		if (State->Foliage->CrownsDue(camera.Eye, shaded)) {
 			Recording.BeginNodeProfile({});
 			Recording.EnterNamedPass(core::Name("crown-cover"));
-			State->Foliage->RecordCrowns(*State, Live.Command, source);
+			State->Foliage->RecordCrowns(*State, Live.Command);
 			(void)Recording.EndNodeProfile({});
 			Result.DrawCalls += State->Foliage->Counts().CrownDraws;
 			++Result.ComputeDispatches;

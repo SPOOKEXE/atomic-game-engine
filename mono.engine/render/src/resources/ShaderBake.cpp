@@ -187,10 +187,11 @@ namespace engine::render {
 			1,
 			[&](size_t first, size_t last) {
 				for (size_t index = first; index < last; ++index) {
-					const BakedProgram &program = programs[index];
+					BakedProgram &program = programs[index];
 					refused[index] = AdmitShaderModule(program.SpirV, program.Stage);
 					if (!refused[index] && program.Stage == ShaderStage::Fragment)
 						refused[index] = AdmitMaterialSamplers(std::span<const uint32_t>(program.SpirV));
+					if (!refused[index]) program.Capabilities = InspectShaderCapabilities(program.SpirV);
 				}
 			},
 			2

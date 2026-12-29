@@ -1,0 +1,198 @@
+// `RowBounds` keeps boxes between frames, and its answer is `CullAndBound`'s.
+
+#include <engine/graph/Frustum.hpp>
+#include <engine/graph/RowBounds.hpp>
+#include <engine/graph/Shadow.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/testing/Suite.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <random>
+#include <vector>
+
+TEST_SUITE_ID("engine.graph.row-bounds")
+
+using engine::core::AABB;
+using engine::core::CFrame;
+using engine::core::Vector3;
+using engine::graph::CullAndBound;
+using engine::graph::Frustum;
+using engine::graph::RowBounds;
+using engine::scene::DrawInstance;
+
+namespace {
+	struct RunningJobs {
+		RunningJobs() {
+			engine::parallel::Jobs::Start(4);
+		}
+		~RunningJobs() {
+			engine::parallel::Jobs::Stop();
+		}
+	};
+
+	class World {
+	  public:
+		explicit World(uint32_t seed) : Random(seed) {}
+
+		float Between(float low, float high) {
+			return std::uniform_real_distribution<float>(low, high)(Random);
+		}
+
+		size_t Below(size_t count) {
+			return std::uniform_int_distribution<size_t>(0, count - 1)(Random);
+		}
+
+		CFrame Place(float reach) {
+			return CFrame(Vector3{Between(-reach, reach), Between(-20.0f, 20.0f), Between(-reach, reach)}) *
+				   CFrame::Angles(Between(-3.0f, 3.0f), Between(-3.0f, 3.0f), Between(-3.0f, 3.0f));
+		}
+
+		DrawInstance Row() {
+			DrawInstance row;
+			row.Frame = Place(200.0f);
+			row.HalfExtent = {Between(0.0f, 4.0f), Between(0.0f, 4.0f), Between(0.0f, 4.0f)};
+			row.SkinCount = Below(40) == 0 ? 3 : 0;
+			return row;
+		}
+
+		// Neighbours stand together, as the rows of a built world do.
+		std::vector<DrawInstance> Rows(size_t count) {
+			std::vector<DrawInstance> rows(count);
+			for (size_t index = 0; index < count; ++index) {
+				rows[index] = Row();
+				if (index % 100 != 0)
+					rows[index].Frame.Position =
+						rows[index / 100 * 100].Frame.Position +
+						Vector3{Between(-6.0f, 6.0f), Between(-6.0f, 6.0f), Between(-6.0f, 6.0f)};
+			}
+			return rows;
+		}
+
+		Frustum View() {
+			engine::scene::Camera camera;
+			camera.FarPlane = Between(50.0f, 900.0f);
+			return Frustum::FromViewProjection(
+				engine::scene::ResolveCamera(Place(150.0f), camera, Between(0.5f, 2.0f)).ViewProjection
+			);
+		}
+
+	  private:
+		std::mt19937 Random;
+	};
+
+	// Asks both, and says how many boxes the keeping one had to make.
+	size_t Agree(RowBounds &kept, const std::vector<DrawInstance> &rows, const Frustum &frustum) {
+		std::vector<uint32_t> expected, visible{9, 9};
+		AABB expectedBounds, bounds;
+		const size_t expectedCount = CullAndBound(rows, frustum, expected, expectedBounds);
+		const size_t count = kept.CullAndBound(rows, frustum, visible, bounds);
+		REQUIRE(count == expectedCount);
+		REQUIRE(visible == expected);
+		REQUIRE(bounds == expectedBounds);
+		return kept.Made();
+	}
+}
+
+TEST_CASE("kept row boxes answer as a fresh walk does through random edits", "[graph][row-bounds]") {
+	// Under and over the count from which the walk is split between threads.
+	for (const size_t count : {size_t{700}, size_t{20'000}}) {
+		const RunningJobs jobs;
+		World world(uint32_t(count) + 1);
+		std::vector<DrawInstance> rows = world.Rows(count);
+		RowBounds kept;
+		Frustum view = world.View();
+		CHECK(Agree(kept, rows, view) == rows.size());
+		CHECK(Agree(kept, rows, view) == 0);
+
+		size_t seen = 0;
+		for (int step = 0; step < 60; ++step) {
+			if (step % 3 != 0) view = world.View();
+			size_t most = 0;
+			switch (step % 6) {
+			case 0:
+			case 1:
+				break;
+			case 2:
+				for (int moved = 0; moved < 5; ++moved, ++most)
+					rows[world.Below(rows.size())].Frame = world.Place(200.0f);
+				break;
+			case 3:
+				rows[world.Below(rows.size())].HalfExtent = {9.0f, 1.0f, 2.0f};
+				// Bones alone, with the placement untouched: no box, though the view may differ.
+				rows[world.Below(rows.size())].SkinCount = 4;
+				rows[world.Below(rows.size())].SkinCount = 0;
+				most = 1;
+				break;
+			case 4:
+				// The part block the two ends differ in is made again, on either side.
+				rows.resize(rows.size() - 1 - world.Below(count / 3));
+				most = 64;
+				break;
+			default: {
+				const size_t before = rows.size();
+				while (rows.size() < count)
+					rows.push_back(world.Row());
+				most = rows.size() - before + 64;
+				break;
+			}
+			}
+			CHECK(Agree(kept, rows, view) <= most);
+			std::vector<uint32_t> visible;
+			AABB bounds;
+			seen += CullAndBound(rows, view, visible, bounds) > 0 ? 1 : 0;
+		}
+		// Views that all look away would agree about nothing.
+		CHECK(seen > 10);
+
+		rows.erase(rows.begin() + 10);
+		Agree(kept, rows, view);
+		rows.clear();
+		CHECK(Agree(kept, rows, view) == 0);
+		rows = world.Rows(130);
+		CHECK(Agree(kept, rows, view) == 130);
+	}
+}
+
+TEST_CASE("a list cut at a block's end forgets the rows after it", "[graph][row-bounds]") {
+	World world(5);
+	std::vector<DrawInstance> rows = world.Rows(256);
+	RowBounds kept;
+	const Frustum view = world.View();
+	for (DrawInstance &row : rows)
+		row.SkinCount = 0;
+	Agree(kept, rows, view);
+	rows.resize(128);
+	CHECK(Agree(kept, rows, view) == 0);
+}
+
+TEST_CASE("rows whose boxes are no boxes are walked plainly", "[graph][row-bounds]") {
+	World world(9);
+	std::vector<DrawInstance> rows = world.Rows(300);
+	RowBounds kept;
+	const Frustum view = world.View();
+	Agree(kept, rows, view);
+
+	std::vector<uint32_t> expected, visible;
+	AABB expectedBounds, bounds;
+	const DrawInstance still = rows[70];
+	rows[70].HalfExtent = {-3.0f, 2.0f, 1.0f};
+	Agree(kept, rows, view);
+	rows[70].Frame.Position.X = std::numeric_limits<float>::infinity();
+	CullAndBound(rows, view, expected, expectedBounds);
+	kept.CullAndBound(rows, view, visible, bounds);
+	CHECK(visible == expected);
+	rows[70].Frame.Position.X = std::numeric_limits<float>::quiet_NaN();
+	CullAndBound(rows, view, expected, expectedBounds);
+	kept.CullAndBound(rows, view, visible, bounds);
+	CHECK(visible == expected);
+
+	// And the boxes serve again once it is mended.
+	rows[70] = still;
+	Agree(kept, rows, view);
+	CHECK(Agree(kept, rows, view) == 0);
+}

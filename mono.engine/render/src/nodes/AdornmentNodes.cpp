@@ -112,7 +112,8 @@ namespace engine::render {
 		Upload(SDL_GPUCommandBuffer *command, Slot &slot, const AdornmentGeometry &geometry) {
 			if (slot.Revision == geometry.Revision()) return 0;
 			ENGINE_PROFILE_CAT("upload adornments", core::ProfileCategory::Render);
-			const size_t dropped = PackAdornments(geometry.Lines(), geometry.Faces(), Records);
+			const size_t dropped =
+				PackAdornments(geometry.Lines(), geometry.Faces(), geometry.HostFaces(), Records);
 			Count(RenderCounter::AdornmentsDropped, dropped);
 			const std::span<const std::byte> bytes = std::as_bytes(std::span<const AdornmentRecord>(Records));
 			if (!bytes.empty() && !Staging.Upload(Device, command, slot.Rows, bytes, "adornments"))

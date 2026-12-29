@@ -227,14 +227,15 @@ namespace engine::render {
 		void BindShore(
 			SDL_GPURenderPass *pass,
 			const WaterResources &water,
-			const water::CompiledWater &body,
+			const WaterSet &set,
+			ecs::Entity body,
 			SDL_GPUSampler *sampler,
 			uint32_t firstImage,
 			bool forVertices,
 			WaterBodyRow &row
 		) {
 			std::array<SDL_GPUTexture *, SHORE_IMAGES> images{};
-			row.Shore = water.ShoreRowOf(body.Shore, images);
+			row.Shore = water.ShoreRowOf(set.ShoreOf(body), images);
 			const std::array<SDL_GPUTextureSamplerBinding, SHORE_IMAGES> bound{
 				SDL_GPUTextureSamplerBinding{images[0], sampler},
 				SDL_GPUTextureSamplerBinding{images[1], sampler}
@@ -297,7 +298,7 @@ namespace engine::render {
 				const bool river = draw.Kind == WaterKind::River, simulated = draw.Kind == WaterKind::Cells;
 				const size_t grid =
 					river || simulated ? 0 : PlaceWaterGrid(row, draw.Kind, sight.EyeOver(row.Place.y));
-				BindShore(pass, water, set.Field.Bodies[index], nearest, ownImages, true, row);
+				BindShore(pass, water, set, set.Field.Bodies[index].Body, nearest, ownImages, true, row);
 				if (smooth != nullptr)
 					BindShoreLeft(
 						pass, water, set, set.Field.Bodies[index].Body, smooth, ownImages + SHORE_IMAGES
@@ -324,6 +325,8 @@ namespace engine::render {
 				if (simulated) {
 					const auto cells =
 						std::ranges::find(set.Cells, set.Field.Bodies[index].Body, &WaterCells::Body);
+					// Only this one is left out when the device had no room for its rows.
+					if (cells == set.Cells.end() || cells->Drawn == nullptr) continue;
 					corners = static_cast<uint32_t>((cells->CellsX - 1) * (cells->CellsZ - 1)) * 6u;
 					bindRows(cells->Drawn);
 					SDL_DrawGPUPrimitives(pass, corners, 1, 0, 0);
@@ -466,7 +469,7 @@ namespace engine::render {
 			}
 			WaterSet &shores = WorldOf(water, source);
 			if (water.Remember != nullptr && State->EnsureSurfaceSampler() &&
-				water.UploadShores(Live.Command, shores.Field, State->FrameCounter)) {
+				water.UploadShores(Live.Command, shores, State->FrameCounter)) {
 				ENGINE_PROFILE_CAT("water shore memory", core::ProfileCategory::Render);
 				EnterNamedPass(context.Name);
 				Result.ComputeDispatches += water.StepShoreMemory(
@@ -475,7 +478,8 @@ namespace engine::render {
 					Prepared.Matrices.ViewProjection,
 					LensOf(Prepared.Uniforms),
 					State->Textures.PixelSampler(),
-					State->SurfaceSampler
+					State->SurfaceSampler,
+					State->FrameCounter
 				);
 			}
 		}
@@ -565,21 +569,23 @@ namespace engine::render {
 		const View &source = *Input.Source;
 		WaterSet &set = WorldOf(water, source);
 		if (!water.EnsureBuffers(Live.Command) ||
-			!water.UploadSections(
+			!water.UploadShores(Live.Command, set, State->FrameCounter) || !State->EnsureSurfaceSampler())
+			return true;
+		// Without room for them its rivers are left out, and no lake or sea with them.
+		if (!water.UploadSections(
 				Live.Command,
 				set,
 				Prepared.Matrices.ViewProjection,
 				LensOf(Prepared.Uniforms),
 				State->FrameCounter
-			) ||
-			!water.UploadShores(Live.Command, set.Field, State->FrameCounter) ||
-			!State->EnsureSurfaceSampler())
-			return true;
+			) &&
+			!std::exchange(water.RoomReported, true))
+			ENGINE_WARN("water: no room for the sections of rivers");
 		for (WaterCells &cells : set.Cells) {
 			// Stepped this frame, or drawn as it was sent.
 			if (cells.StepFrame == State->FrameCounter) continue;
 			const auto body = std::ranges::find(set.Field.Bodies, cells.Body, &water::CompiledWater::Body);
-			if (!water.UploadDrawnCells(Live.Command, cells, *body->Cells)) return true;
+			(void)water.UploadDrawnCells(Live.Command, cells, *body->Cells);
 		}
 		for (SDL_GPUTexture *drawn : {lit.Texture, depth.Texture, linear.Texture})
 			InvalidateBackgroundTexture(drawn, context.Kind);
@@ -660,7 +666,7 @@ namespace engine::render {
 				const water::CompiledWater &body = set.Field.Bodies[index];
 				std::array<SDL_GPUTexture *, SHORE_IMAGES> images{};
 				if (water.ShoreGround != nullptr && water.RemembersShore(set, body.Body))
-					row.Shore = water.ShoreRowOf(body.Shore, images);
+					row.Shore = water.ShoreRowOf(set.ShoreOf(body.Body), images);
 				box(1, row);
 			}
 			SDL_EndGPURenderPass(pass);
@@ -687,13 +693,16 @@ namespace engine::render {
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 			for (size_t index = 0; index < set.Bodies.size(); index++) {
 				const water::CompiledWater &body = set.Field.Bodies[index];
-				if (!water.RemembersShore(set, body.Body)) continue;
+				const water::ShoreView shown = set.ShoreOf(body.Body);
+				if (shown.Map == nullptr || !water.RemembersShore(set, body.Body)) continue;
 				WaterBodyRow row = set.Bodies[index].Row;
 				const std::array<SDL_GPUTextureSamplerBinding, 3> own{
 					SDL_GPUTextureSamplerBinding{linear.Texture, nearest}, samplers[2], samplers[3]
 				};
 				SDL_BindGPUFragmentSamplers(pass, 0, own.data(), static_cast<uint32_t>(own.size()));
-				BindShore(pass, water, body, nearest, static_cast<uint32_t>(own.size()), false, row);
+				BindShore(
+					pass, water, set, body.Body, nearest, static_cast<uint32_t>(own.size()), false, row
+				);
 				BindShoreLeft(
 					pass,
 					water,
@@ -702,7 +711,7 @@ namespace engine::render {
 					State->SurfaceSampler,
 					static_cast<uint32_t>(own.size()) + SHORE_IMAGES
 				);
-				const core::AABB bounds = ShoreBoundsOf(row, *body.Shore.Map);
+				const core::AABB bounds = ShoreBoundsOf(row, *shown.Map);
 				WaterBodyRow box = row;
 				box.Place.x = 0.5f * (bounds.Minimum.X + bounds.Maximum.X);
 				box.Place.z = 0.5f * (bounds.Minimum.Z + bounds.Maximum.Z);
@@ -744,7 +753,8 @@ namespace engine::render {
 				BindShore(
 					pass,
 					water,
-					set.Field.Bodies[index],
+					set,
+					set.Field.Bodies[index].Body,
 					nearest,
 					static_cast<uint32_t>(own.size()),
 					false,
@@ -885,23 +895,22 @@ namespace engine::render {
 		WaterSet &set = WorldOf(water, *Input.Source);
 		set.PicturesFrame = 0;
 		if (!EnsureWaterPipelines(*State, water) || !water.EnsureBuffers(Live.Command) ||
-			!water.UploadSections(
-				Live.Command,
-				set,
-				Prepared.Matrices.ViewProjection,
-				LensOf(Prepared.Uniforms),
-				State->FrameCounter
-			) ||
-			!water.UploadShores(Live.Command, set.Field, State->FrameCounter) ||
-			!State->EnsureSurfaceSampler())
+			!water.UploadShores(Live.Command, set, State->FrameCounter) || !State->EnsureSurfaceSampler())
 			return;
+		(void)water.UploadSections(
+			Live.Command,
+			set,
+			Prepared.Matrices.ViewProjection,
+			LensOf(Prepared.Uniforms),
+			State->FrameCounter
+		);
 		for (WaterCells &cells : set.Cells) {
 			const auto body = std::ranges::find(set.Field.Bodies, cells.Body, &water::CompiledWater::Body);
 			// A mirror's picture comes before this frame's step, so it shows the last one.
 			if (cells.Drawn != nullptr && cells.StepFrame != 0 && cells.CellsX == body->Cells->Grid.CellsX &&
 				cells.CellsZ == body->Cells->Grid.CellsZ)
 				continue;
-			if (!water.UploadDrawnCells(Live.Command, cells, *body->Cells)) return;
+			(void)water.UploadDrawnCells(Live.Command, cells, *body->Cells);
 		}
 		set.PicturesFrame = State->FrameCounter;
 	}
@@ -1038,7 +1047,7 @@ namespace engine::render {
 				pass, scatter ? water.Scatter : water.Absorb, PackTargetFormats(image.Format)
 			);
 			SDL_BindGPUFragmentSamplers(pass, 0, &sampled, 1);
-			BindShore(pass, water, set.Field.Bodies[body], sampled.sampler, 1, false, row);
+			BindShore(pass, water, set, set.Field.Bodies[body].Body, sampled.sampler, 1, false, row);
 			SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
 			const UnderwaterStep step{{scatter ? 1.0f : 0.0f, found->WaveShare, found->RestHeight, 0.0f}};
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, &step, sizeof(step));

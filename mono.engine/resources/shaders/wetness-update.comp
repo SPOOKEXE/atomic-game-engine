@@ -76,7 +76,8 @@ void main() {
 		inputs = borrowed;
 	}
 	vec4 state = imageLoad(stateImage, texel);
-	if (update.Timing.w > 0.5 || state.w < 0.0) state = vec4(0.0);
+	// Water never arrived there, which is as long ago as the clock counts.
+	if (update.Timing.w > 0.5 || state.w < 0.0) state = vec4(0.0, 0.0, 0.0, 4096.0);
 
 	float seconds = max(update.Timing.x, 0.0);
 	float exposure = clamp(inputs.x, 0.0, 1.0);

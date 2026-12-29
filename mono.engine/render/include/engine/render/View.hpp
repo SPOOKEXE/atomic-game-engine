@@ -36,6 +36,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -49,6 +50,7 @@ namespace engine::scene {
 
 namespace engine::render {
 	class AdornmentGeometry;
+	struct LampGlow;
 
 	// One emitter's worth of particles, and the state they share.
 	//
@@ -322,6 +324,9 @@ namespace engine::render {
 		//@}
 		// Immutable packed cloud density copied from the source world.
 		std::optional<scene::CloudDensitySnapshot> CloudDensity;
+		// The light in fog of the lamps that `Lights` has no room for, or null. `LampGlowField`
+		// makes it.
+		std::shared_ptr<const LampGlow> Glow;
 		// Borrowed camera-packet precipitation preserves the authored particle field.
 		// The owning WorldCameraFrame outlives this render invocation.
 		std::span<const GpuParticleFieldView> WeatherParticles;

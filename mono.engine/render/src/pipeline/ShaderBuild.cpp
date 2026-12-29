@@ -15,6 +15,8 @@ namespace engine::render {
 	ShaderBuild::~ShaderBuild() {
 		for (const Pipeline &pipeline : Pipelines)
 			if (pipeline.Built != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, pipeline.Built);
+		for (const Compute &compute : Computes)
+			if (compute.Built != nullptr) SDL_ReleaseGPUComputePipeline(Device, compute.Built);
 		for (const Program &program : Programs)
 			if (!program.Shared && program.Shader != nullptr) SDL_ReleaseGPUShader(Device, program.Shader);
 	}
@@ -26,6 +28,7 @@ namespace engine::render {
 		std::swap(Subject, other.Subject);
 		std::swap(Programs, other.Programs);
 		std::swap(Pipelines, other.Pipelines);
+		std::swap(Computes, other.Computes);
 		std::swap(Behind, other.Behind);
 		return *this;
 	}
@@ -39,6 +42,12 @@ namespace engine::render {
 		TargetPipeline &slot, const SDL_GPUGraphicsPipelineCreateInfo &info, size_t vertex, size_t fragment
 	) {
 		Pipelines.push_back({&slot, vertex, fragment, PipelineRecipe(info), nullptr, {}, Pipelines.size()});
+	}
+
+	void ShaderBuild::AddCompute(
+		SDL_GPUComputePipeline *&slot, std::span<const uint32_t> words, const ShaderSlots &slots
+	) {
+		Computes.push_back({&slot, words, slots, nullptr, {}});
 	}
 
 	void ShaderBuild::AddTwins(TargetFormats kept, TargetFormats stored) {
@@ -61,6 +70,25 @@ namespace engine::render {
 		}
 	}
 
+	std::optional<std::span<const Uint8>>
+	ShaderBuild::CodeOf(std::span<const uint32_t> words, std::string &translated, std::string &error) const {
+		if (Binary.Form != resources::ShaderForm::Msl)
+			return std::span(reinterpret_cast<const Uint8 *>(words.data()), words.size_bytes());
+		// **The runtime half of the translation, and it is the half a build step
+		// cannot do.** A `ShaderScript` does not exist when the engine's shaders are
+		// compiled, so a device that takes MSL gets nothing unless this translates one
+		// while the engine runs, with the function `mono.tools/shadercross` calls.
+		msl::Translation result = msl::Translate(words);
+		if (result.Failed) {
+			error = "cannot be translated to MSL: " + result.Error;
+			return {};
+		}
+		translated = std::move(result.Source);
+		// Metal's backend reads the source with `initWithBytes:length:`, so the
+		// length is the text and not the text plus its terminator.
+		return std::span(reinterpret_cast<const Uint8 *>(translated.data()), translated.size());
+	}
+
 	void ShaderBuild::Make(Program &program) const {
 		if (program.Shader != nullptr || !program.Error.empty()) return;
 		if (program.Material)
@@ -75,26 +103,12 @@ namespace engine::render {
 			program.Error = std::move(*refused);
 			return;
 		}
-		// **The runtime half of the translation, and it is the half a build step
-		// cannot do.** A `ShaderScript` does not exist when the engine's shaders are
-		// compiled, so a device that takes MSL gets nothing unless this translates one
-		// while the engine runs, with the function `mono.tools/shadercross` calls.
-		const bool toMsl = Binary.Form == resources::ShaderForm::Msl;
 		std::string translated;
-		if (toMsl) {
-			msl::Translation result = msl::Translate(program.Words);
-			if (result.Failed) {
-				program.Error = "cannot be translated to MSL: " + result.Error;
-				return;
-			}
-			translated = std::move(result.Source);
-		}
+		const auto code = CodeOf(program.Words, translated, program.Error);
+		if (!code) return;
 		SDL_GPUShaderCreateInfo info{};
-		// Metal's backend reads the source with `initWithBytes:length:`, so the
-		// length is the text and not the text plus its terminator.
-		info.code = toMsl ? reinterpret_cast<const Uint8 *>(translated.data())
-						  : reinterpret_cast<const Uint8 *>(program.Words.data());
-		info.code_size = toMsl ? translated.size() : program.Words.size_bytes();
+		info.code = code->data();
+		info.code_size = code->size();
 		info.entrypoint = Binary.EntryPoint;
 		info.format = Binary.Format;
 		info.stage =
@@ -114,10 +128,38 @@ namespace engine::render {
 		if (pipeline.Built == nullptr) pipeline.Error = SDL_GetError();
 	}
 
+	void ShaderBuild::Make(Compute &compute) const {
+		if (auto refused = AdmitShaderSlots(compute.Words, ShaderStage::Compute, compute.Slots)) {
+			compute.Error = std::move(*refused);
+			return;
+		}
+		std::string translated;
+		const auto code = CodeOf(compute.Words, translated, compute.Error);
+		if (!code) return;
+		SDL_GPUComputePipelineCreateInfo info{};
+		info.code = code->data();
+		info.code_size = code->size();
+		info.entrypoint = Binary.EntryPoint;
+		info.format = Binary.Format;
+		info.num_samplers = compute.Slots.Samplers;
+		info.num_readonly_storage_buffers = compute.Slots.StorageBuffers;
+		info.num_readwrite_storage_textures = compute.Slots.WrittenImages;
+		info.num_uniform_buffers = compute.Slots.Uniforms;
+		info.threadcount_x = 8;
+		info.threadcount_y = 8;
+		info.threadcount_z = 1;
+		compute.Built = SDL_CreateGPUComputePipeline(Device, &info);
+		if (compute.Built == nullptr) compute.Error = SDL_GetError();
+	}
+
 	bool ShaderBuild::Refused() const {
 		return std::ranges::any_of(Programs, [](const Program &program) {
-			return program.Shader == nullptr;
+			return program.Shader == nullptr && !program.Optional;
 		});
+	}
+
+	bool ShaderBuild::Ready(const Pipeline &pipeline) const {
+		return Programs[pipeline.Vertex].Shader != nullptr && Programs[pipeline.Fragment].Shader != nullptr;
 	}
 
 	void ShaderBuild::RunAll(std::span<ShaderBuild *const> builds) {
@@ -144,8 +186,13 @@ namespace engine::render {
 		std::vector<std::pair<ShaderBuild *, Pipeline *>> pipelines;
 		for (ShaderBuild *build : builds)
 			for (Pipeline &pipeline : build->Pipelines)
-				if (!build->Refused()) pipelines.emplace_back(build, &pipeline);
+				if (!build->Refused() && build->Ready(pipeline)) pipelines.emplace_back(build, &pipeline);
 		each(pipelines);
+		std::vector<std::pair<ShaderBuild *, Compute *>> computes;
+		for (ShaderBuild *build : builds)
+			for (Compute &compute : build->Computes)
+				if (!build->Refused()) computes.emplace_back(build, &compute);
+		each(computes);
 	}
 
 	void ShaderBuild::MakePiece(size_t piece) {
@@ -154,10 +201,16 @@ namespace engine::render {
 			if (piece < Programs.size()) {
 				error = &Programs[piece].Error;
 				Make(Programs[piece]);
-			} else if (!Refused()) {
+			} else if (Refused()) {
+				// Nothing of it will be used.
+			} else if (piece - Programs.size() < Pipelines.size()) {
 				Pipeline &pipeline = Pipelines[piece - Programs.size()];
 				error = &pipeline.Error;
-				Make(pipeline);
+				if (Ready(pipeline)) Make(pipeline);
+			} else {
+				Compute &compute = Computes[piece - Programs.size() - Pipelines.size()];
+				error = &compute.Error;
+				Make(compute);
 			}
 		} catch (const std::exception &failure) {
 			// A piece that is never finished would be waited for without end.
@@ -168,7 +221,7 @@ namespace engine::render {
 
 	void ShaderBuild::RunBehind(parallel::TaskScope &scope, const std::shared_ptr<ShaderBuild> &build) {
 		const size_t programs = build->Programs.size();
-		build->Behind = SharedWork(programs + build->Pipelines.size());
+		build->Behind = SharedWork(programs + build->Pipelines.size() + build->Computes.size());
 		// **A task reads the rows only under a piece it took**, as the renderer's thread
 		// empties them once every piece is done, whoever did it.
 		(void)scope.Start("render.shader-programs", [&scope, build, programs] {
@@ -211,29 +264,39 @@ namespace engine::render {
 		for (const Program &program : Programs)
 			if (program.Shader == nullptr) {
 				ENGINE_ERROR("{}{}: {}", Subject, program.Suffix, program.Error);
-				return false;
+				if (!program.Optional) return false;
 			}
 		for (const Pipeline &pipeline : Pipelines)
-			if (pipeline.Slot != nullptr && pipeline.Built == nullptr) {
+			if (pipeline.Slot != nullptr && pipeline.Built == nullptr && Ready(pipeline)) {
 				ENGINE_ERROR("{} pipeline: {}", Subject, pipeline.Error);
-				return false;
+				if (!Programs[pipeline.Vertex].Optional && !Programs[pipeline.Fragment].Optional)
+					return false;
 			}
+		for (const Compute &compute : Computes)
+			if (compute.Built == nullptr) ENGINE_ERROR("{} compute stage: {}", Subject, compute.Error);
 		return true;
 	}
 
 	bool ShaderBuild::Take(TargetPipelines &graphics) {
 		if (!Accepted()) return false;
 		for (Pipeline &pipeline : Pipelines)
-			if (pipeline.Slot != nullptr)
+			if (pipeline.Built == nullptr)
+				continue;
+			else if (pipeline.Slot != nullptr)
 				*pipeline.Slot = graphics.Keep(pipeline.Built, std::move(pipeline.Recipe));
-			else if (pipeline.Built != nullptr)
+			else if (*Pipelines[pipeline.Of].Slot == nullptr)
+				SDL_ReleaseGPUGraphicsPipeline(Device, pipeline.Built);
+			else
 				graphics.KeepTwin(
 					*Pipelines[pipeline.Of].Slot, TargetFormatsOf(pipeline.Recipe.Info), pipeline.Built
 				);
+		for (Compute &compute : Computes)
+			*compute.Slot = compute.Built;
 		// The kept recipes hold on to the shaders they were made of.
 		for (const Program &program : Programs)
-			if (!program.Shared) graphics.ReleaseShader(program.Shader);
+			if (!program.Shared && program.Shader != nullptr) graphics.ReleaseShader(program.Shader);
 		Pipelines.clear();
+		Computes.clear();
 		Programs.clear();
 		return true;
 	}

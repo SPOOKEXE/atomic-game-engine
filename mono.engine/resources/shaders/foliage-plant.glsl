@@ -53,6 +53,9 @@ struct FoliageVertex {
 	// how many metres up a trunk is damp, and a number for each spray.
 	vec3 Still;
 	vec3 Skin;
+	// Where along a leaf of a low plant its mean light is, for `FoliageSettle`. Nought for any
+	// other.
+	float Middle;
 	uint Fade;
 #ifdef FOLIAGE_MOTION
 	// `Arm` last frame.
@@ -192,6 +195,7 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 	vertex.Still = upright;
 	vertex.Skin = vec3(paint.Tissue, 0.75 * clamp((kind.Shape.x * scale - 3.0) / 5.0, 0.0, 1.0), FoliageSprayId(gl_VertexIndex));
 	vertex.Shaded = 0.0;
+	vertex.Middle = 0.0;
 	if (kind.Crown.w > 0.0) {
 		vec2 light = CrownLight((position - kind.Crown.xyz) * kind.Shrink.xyz, kind.Shrink.xyz,
 			FoliageWithin(batch.Rotation, turn, frame.Sun.xyz), kind.Crown.w);
@@ -210,6 +214,11 @@ FoliageVertex LoadFoliageVertex(vec3 position, vec3 normal) {
 		float seen = clamp(abs(dot(vertex.Normal, frame.Sun.xyz)) + gap - 1.0, 0.0, 1.0);
 		float near = 1.0 - smoothstep(0.7 * kind.Shrink.w, kind.Shrink.w, FoliageAway(middle, scale, frame.Eye));
 		vertex.Shaded = max(vertex.Shaded, (1.0 - seen) * near * paint.Leaf);
+		// Seen from the side the tips hide the feet of what stands behind, and from above both
+		// show. The two ends are from drawn meadows, sparse and thick.
+		vec3 toEye = frame.Eye.xyz - middle;
+		if (paint.Leaf == 1.0)
+			vertex.Middle = mix(0.5, 0.39, min(abs(toEye.y) / max(0.3 * length(toEye), 1e-3), 1.0));
 	}
 	vertex.Fade = row.y >> 20u;
 	return vertex;

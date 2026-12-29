@@ -348,8 +348,8 @@ namespace engine::render {
 		SDL_GPUShader *skyFragment = LoadShader("sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		SDL_GPUShader *weatherFallbackFragment =
 			LoadShader("weather-fallback.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 3);
-		// Depth and the local shadow atlas; the cloud nodes are the storage buffer.
-		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 4, 1);
+		// Depth and the local shadow atlas. The buffers are the cloud nodes and the lamp glow.
+		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 4, 2);
 		// The half-size media image, the lit image and depth.
 		SDL_GPUShader *volumeCompositeFragment =
 			LoadShader("volume-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
@@ -1593,8 +1593,9 @@ namespace engine::render {
 	}
 
 	void Renderer::Impl::ReleaseVariant(ShaderVariant &variant) {
-		for (TargetPipeline *pipeline : variant.Pipelines())
-			Graphics.Release(*pipeline);
+		if (variant.Users.use_count() <= 1)
+			for (TargetPipeline *pipeline : variant.Pipelines())
+				Graphics.Release(*pipeline);
 		variant = {};
 	}
 
@@ -1717,6 +1718,11 @@ namespace engine::render {
 		// All supported families or none: a partial variant would change the
 		// material when it becomes transparent or appears through a portal.
 		if (!build.Take(Graphics)) return false;
+		PutVariant(renderer, key, std::move(variant));
+		return true;
+	}
+
+	void Renderer::Impl::PutVariant(Renderer &renderer, uint64_t key, ShaderVariant variant) {
 		// Replacing is the ordinary case: an author editing a `ShaderScript` bumps
 		// its revision every keystroke that lands. **A frame is waited for first**,
 		// because the one in flight may still draw through what is released.
@@ -1724,10 +1730,9 @@ namespace engine::render {
 			(void)renderer.WaitForFrame();
 			ReleaseVariant(held->second);
 		}
-		ShaderVariants[key] = variant;
+		ShaderVariants[key] = std::move(variant);
 		WarmInstalled();
 		++ResourceEpoch;
-		return true;
 	}
 
 	void Renderer::Impl::DropShaderVariant(const core::Name &name, core::Name owner) {
@@ -1747,8 +1752,8 @@ namespace engine::render {
 	void Renderer::Impl::ReleaseShaderVariants() {
 		// What the pool still makes is waited for, and released with the rest.
 		ShaderTasks.reset();
-		SurfaceEdits.clear();
-		PassEdits.clear();
+		for (ShaderEditTable &edits : ShaderEditTables)
+			edits.clear();
 		for (auto &[key, variant] : ShaderVariants)
 			ReleaseVariant(variant);
 		ShaderVariants.clear();
@@ -1763,7 +1768,7 @@ namespace engine::render {
 		ShadowFragmentShader = nullptr;
 		BakeVertexShader = nullptr;
 		for (auto &[key, bake] : BakePipelines)
-			if (bake.Pipeline != nullptr) SDL_ReleaseGPUGraphicsPipeline(Device, bake.Pipeline);
+			Graphics.Release(bake.Pipeline);
 		BakePipelines.clear();
 		VariantsReady = false;
 	}

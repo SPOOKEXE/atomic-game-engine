@@ -330,6 +330,9 @@ namespace engine::render {
 			presentationPrepared = Render.State->PendingPresentationPrepared;
 			Render.State->TakeFrame(command, swapchain, width, height);
 		} else {
+			// `BeginFrame` does this for a frame that is presented, and some hosts never
+			// present one.
+			gpu::AgeTargets(Render.State->Device);
 			command = SDL_AcquireGPUCommandBuffer(Render.State->Device);
 			if (command == nullptr) {
 				ENGINE_ERROR("SDL_AcquireGPUCommandBuffer (view batch): {}", SDL_GetError());

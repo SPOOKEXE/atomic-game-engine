@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace engine::render {
 
@@ -335,7 +336,9 @@ namespace engine::render {
 	}
 
 	void AdornmentGeometry::Build(
-		Store &store, std::span<const AdornmentLine> extra, std::span<const AdornmentFace> faces
+		Store &store,
+		std::span<const AdornmentLine> extra,
+		std::shared_ptr<const std::vector<AdornmentFace>> faces
 	) {
 		// Last Build's output becomes the reuse source; the new one fills the old buffers.
 		std::swap(Segments, PreviousSegments);
@@ -477,12 +480,14 @@ namespace engine::render {
 		});
 
 		Segments.insert(Segments.end(), extra.begin(), extra.end());
-		Fills.insert(Fills.end(), faces.begin(), faces.end());
+		// None and an empty list draw the same.
+		if (faces != nullptr && faces->empty()) faces.reset();
 
-		const bool same = Segments.size() == PreviousSegments.size() &&
+		const bool same = faces == Hosted && Segments.size() == PreviousSegments.size() &&
 						  Fills.size() == PreviousFills.size() &&
 						  std::ranges::equal(Segments, PreviousSegments, SameStyle) &&
 						  std::ranges::equal(Fills, PreviousFills, SameFace);
+		Hosted = std::move(faces);
 		if (!same) OutputRevision = LastRevision.fetch_add(1, std::memory_order_relaxed) + 1;
 	}
 

@@ -43,6 +43,9 @@ void main() {
 	// Regions lie on the cloud's base. Follow the sunlight down to height zero.
 	vec2 ground = region.xy + (uv * 2.0 - 1.0) * region.z -
 		pass.ToSun.xz * (pass.Controls.y / pass.ToSun.y);
+	// As fine as the sky draws the cloud over the sun, or as this map can hold.
+	float cells = region.z * 2.0 / (float(pass.Quality.x) * pass.Scale.x);
+	float texel = max(DOME_SKY_TEXEL, cells / DomeCloudRadius(pass.Shape, 0.5));
 	float alpha = DomeCloudAlpha(
 		pass.ToSun.xyz,
 		pass.Look.zw + ground / pass.Scale.x,
@@ -50,7 +53,8 @@ void main() {
 		pass.Look.xy,
 		pass.Quality.z,
 		pass.Quality.w,
-		pass.Shader.x
+		pass.Shader.x,
+		texel
 	);
 	// The four height bands share the depth, so a receiver inside the layer keeps part of it.
 	float opticalDepth = -log(max(1.0 - alpha, 1e-4));

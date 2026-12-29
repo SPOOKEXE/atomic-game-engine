@@ -13,6 +13,7 @@
 #include "raytrace/RayScene.hpp"
 #include "upscale/TemporalViews.hpp"
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
@@ -429,6 +430,30 @@ TEST_CASE("the traced frames are right for a camera with parallel rays", "[rende
 	}
 }
 
+// Every kind of light goes on from its own last frame, so a turn of the camera that brings
+// glass into view leaves the rest of the picture as still as it was.
+TEST_CASE("glass coming into view leaves the light around it settled", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Furnish(stage);
+	stage.Use(FullSize("Ray Traced Quality"));
+	++stage.View.Slot;
+	for (int frame = 0; frame < 64; ++frame)
+		stage.Draw();
+	const HdrImage before = stage.Capture("image-export");
+	AddGlass(stage, {-2.4f, 1.4f, -5}, AHEAD, {0.4f, 0.4f, 0.4f}, {1, 1, 1}, 1);
+	stage.Draw();
+	const HdrImage after = stage.Capture("image-export");
+	after.Save("glass-arrives");
+	// What a frame that knows nothing looks like.
+	++stage.View.Slot;
+	stage.Draw();
+	const HdrImage fresh = stage.Capture("image-export");
+	const auto away = [](uint32_t x, uint32_t) { return x > WIDTH * 11 / 20; };
+	const float shift = DisplayError(after, before, away), noise = DisplayError(fresh, before, away);
+	INFO("off by " << shift << " with the glass, by " << noise << " for a new view");
+	CHECK(shift < 0.5f * noise);
+}
+
 TEST_CASE("light bends through a pane as far as glass bends it", "[render][gpu][raytrace][.]") {
 	Stage stage(WIDTH, HEIGHT);
 	const float quarter = std::numbers::pi_v<float> / 2;
@@ -632,6 +657,129 @@ TEST_CASE("a mirror shows neon and a turning glass without flicker", "[render][g
 		INFO(shot << ": " << error << " from the same block at rest, boil " << boil);
 		CHECK(error < 0.05f);
 		CHECK(boil < 0.02f);
+	}
+}
+
+// What a ball shows moves over it as nothing else does, so a history that follows the ball, or
+// takes its picture for one behind flat glass, has the shadows in it somewhere else and wipes
+// them out. Where they belong is worked out here from the shapes alone.
+TEST_CASE("a mirror ball keeps the shadows it shows as the camera moves", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	const float quarter = std::numbers::pi_v<float> / 2, ground = -1.0f, radius = 1.0f, wall = 1.6f;
+	const glm::vec3 middle{0, 0, -3}, sun = glm::normalize(glm::vec3(0.75f, 1.0f, 0.25f));
+	// The wall's sides along z and y.
+	const glm::vec2 low{-2.2f, ground}, high{-0.6f, 1.4f};
+	stage.View.Lighting.Direct = {2.4f, 2.2f, 2.0f};
+	stage.View.Lighting.Direction = {-sun.x, -sun.y, -sun.z};
+	stage.View.Lighting.OutdoorAmbient = {0.3f, 0.35f, 0.45f};
+	stage.Add({0, ground, -1}, UPWARDS, {30, 30}, {0.7f, 0.7f, 0.7f});
+	stage.Add(
+		{wall, (low.y + high.y) / 2, (low.x + high.x) / 2},
+		glm::angleAxis(-quarter, glm::vec3(0, 1, 0)),
+		{high.x - low.x, high.y - low.y},
+		{0.7f, 0.7f, 0.7f}
+	);
+	const core::Name sphere("stage.sphere");
+	REQUIRE(stage.Fixture.Render.AddMesh(sphere, assets::MakeBuiltin(assets::BuiltinMesh::Sphere)));
+	scene::DrawInstance &ball = stage.Add(middle, AHEAD, {2 * radius, 2 * radius}, {0.95f, 0.95f, 0.95f});
+	ball.Mesh = sphere;
+	ball.HalfExtent.Z = radius;
+	ball.RoughnessMap = core::Name("stage.black");
+	ball.MetalnessMap = core::Name("stage.white");
+	ball.SpecularFactor = 1.0f;
+
+	// How a way from a place runs into the wall, which is `wider` than it is by some metres.
+	const auto walled = [&](glm::vec3 from, glm::vec3 way, float wider) {
+		const float far = (wall - from.x) / way.x;
+		const glm::vec3 at = from + way * far;
+		return far > 0.0f && at.z > low.x - wider && at.z < high.x + wider && at.y > low.y - wider &&
+			   at.y < high.y + wider;
+	};
+	// What of the ground each pixel shows in the ball, off all edges.
+	enum class Shows : uint8_t { Other, Lit, Shaded };
+	const auto shownFrom = [&](float eye) {
+		std::vector<Shows> shows(size_t(WIDTH) * HEIGHT, Shows::Other);
+		for (uint32_t y = 0; y < HEIGHT; ++y)
+			for (uint32_t x = 0; x < WIDTH; ++x) {
+				const glm::vec2 screen = (glm::vec2(x, y) + 0.5f) / glm::vec2(WIDTH, HEIGHT) * 2.0f - 1.0f;
+				const glm::vec3 way =
+					glm::normalize(glm::vec3(screen.x * float(WIDTH) / HEIGHT, -screen.y, -1.0f));
+				const glm::vec3 from = glm::vec3(eye, 0, 0) - middle;
+				const float along = glm::dot(from, way),
+							left = along * along - glm::dot(from, from) + radius * radius;
+				if (left <= 0.0f) continue;
+				const glm::vec3 normal = (from + way * (-along - std::sqrt(left))) / radius;
+				const glm::vec3 off = glm::reflect(way, normal), start = middle + normal * radius;
+				if (glm::dot(way, normal) > -0.25f || off.y > -0.05f || walled(start, off, 0.1f)) continue;
+				const glm::vec3 place = start + off * ((ground - start.y) / off.y);
+				if (std::abs(place.x) > 6.0f || std::abs(place.z + 1.0f) > 6.0f) continue;
+				// Not in the shade of the ball itself.
+				const glm::vec3 apart = place - middle;
+				const float nears = glm::dot(apart, sun);
+				if (nears < 0.0f && glm::dot(apart, apart) - nears * nears < 1.96f * radius * radius)
+					continue;
+				const bool shaded = walled(place, sun, -0.12f);
+				if (shaded == walled(place, sun, 0.12f))
+					shows[y * WIDTH + x] = shaded ? Shows::Shaded : Shows::Lit;
+			}
+		return shows;
+	};
+	// The light of the shaded ground for each part of the light of the rest.
+	const auto shade = [](const HdrImage &image, const std::vector<Shows> &shows) {
+		std::array<float, 3> light{}, count{};
+		for (size_t index = 0; index < shows.size(); ++index) {
+			light[size_t(shows[index])] += image.Pixels[index].g;
+			++count[size_t(shows[index])];
+		}
+		REQUIRE(count[size_t(Shows::Lit)] > 100.0f);
+		REQUIRE(count[size_t(Shows::Shaded)] > 100.0f);
+		return light[size_t(Shows::Shaded)] / count[size_t(Shows::Shaded)] /
+			   (light[size_t(Shows::Lit)] / count[size_t(Shows::Lit)]);
+	};
+
+	const float begins = -1.4f, ends = 0.6f;
+	const auto shows = shownFrom(ends);
+	const auto within = [&](uint32_t x, uint32_t y) { return shows[y * WIDTH + x] != Shows::Other; };
+	stage.View.CameraFrame.Position.X = ends;
+	const HdrImage truth = Settled(stage);
+	truth.Save("ball-reference");
+	const float truly = shade(truth, shows);
+	REQUIRE(truly < 0.5f);
+	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		// Without an upscaler, whose own history would hide what this one does.
+		stage.Use(FullSize(name, "set \"method\" \"none\" \"upscale\"\n"));
+		stage.View.CameraFrame.Position.X = ends;
+		// The rays' world is whole before the view whose first frame is looked at begins.
+		Arrived(stage);
+		++stage.View.Slot;
+		const HdrImage first = stage.Capture("image-export");
+		for (int frame = 0; frame < 64; ++frame)
+			stage.Draw();
+		const HdrImage still = stage.Capture("image-export");
+		++stage.View.Slot;
+		stage.View.CameraFrame.Position.X = begins;
+		for (int frame = 0; frame < 24; ++frame)
+			stage.Draw();
+		const int steps = 20;
+		for (int step = 1; step < steps; ++step) {
+			stage.View.CameraFrame.Position.X = begins + (ends - begins) * float(step) / float(steps);
+			stage.Draw();
+		}
+		stage.View.CameraFrame.Position.X = ends;
+		const HdrImage moving = stage.Capture("image-export");
+		first.Save(std::string("ball-first-") + name);
+		still.Save(std::string("ball-still-") + name);
+		moving.Save(std::string("ball-moving-") + name);
+		const float trail = DisplayError(moving, still, within);
+		INFO(
+			name << ": shade truly " << truly << ", in the first frame " << shade(first, shows)
+				 << ", at rest " << shade(still, shows) << ", moving " << shade(moving, shows)
+				 << ", which is " << trail << " from the picture at rest"
+		);
+		CHECK(std::abs(shade(first, shows) - truly) < 0.1f);
+		CHECK(std::abs(shade(still, shows) - truly) < 0.1f);
+		CHECK(std::abs(shade(moving, shows) - truly) < 0.1f);
+		CHECK(trail < 0.06f);
 	}
 }
 
@@ -1286,6 +1434,13 @@ TEST_CASE("a traced view keeps no more images than its frame needs", "[render][g
 	CHECK(std::abs(paths - 148.0) < 0.5);
 	CHECK(kept("Raster Upscaled") == 0);
 	CHECK(kept("Default PBR") == 0);
+	// A sun that gives no light sends no rays, and nothing is kept of its shadow.
+	const core::Color3 sun = stage.View.Lighting.Direct;
+	stage.View.Lighting.Direct = {0, 0, 0};
+	const double night = each("Ray Traced Quality");
+	stage.View.Lighting.Direct = sun;
+	INFO("at night " << night);
+	CHECK(std::abs(quality - night - 28.0) < 0.5);
 	AddGlass(stage, {0, 0, -3}, AHEAD, {1, 1, 1}, {1, 1, 1}, 1);
 	const double glass = each("Ray Traced Quality") - quality;
 	INFO("glass adds " << glass);

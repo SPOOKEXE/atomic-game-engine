@@ -7,7 +7,6 @@
 
 #include <engine/assets/MeshDecimate.hpp>
 #include <engine/core/Name.hpp>
-#include <engine/parallel/Tasks.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/world/Universe.hpp>
 
@@ -16,6 +15,8 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::ecs {
@@ -29,7 +30,6 @@ namespace engine::scene {
 
 namespace engine::render {
 	class Renderer;
-	enum class MeshCopyStatus : uint8_t;
 
 	// One derived mesh level and the worlds that requested it.
 	struct AutomaticMeshLodArtifact {
@@ -91,8 +91,16 @@ namespace engine::render {
 	);
 
 	// Tracks asynchronous automatic LOD builds and publishes completed artifacts.
+	//
+	// Every reduction runs on a worker, a few at a time, in the order they were asked
+	// for. Two worlds that hold one converted mesh get one ladder built between them.
 	class AutomaticMeshLodUploader {
 	  public:
+		AutomaticMeshLodUploader();
+		~AutomaticMeshLodUploader();
+		AutomaticMeshLodUploader(AutomaticMeshLodUploader &&) noexcept;
+		AutomaticMeshLodUploader &operator=(AutomaticMeshLodUploader &&) noexcept;
+
 		// Refreshes automatic levels requested by a world and uploads them.
 		//
 		// @param store The world containing LOD policy and mesh data.
@@ -119,6 +127,21 @@ namespace engine::render {
 			core::Name owner = {},
 			std::span<const uint32_t> welds = {}
 		);
+		// Notes that an editable source has a new shape on the device. The next `Refresh`
+		// builds its levels again when something asks for any.
+		//
+		// @param base The source mesh name.
+		// @param mesh What `row` converts to, or null to convert it on the worker.
+		// @param row The editable mesh as it was converted. Its arrays are shared, not
+		//        copied.
+		// @since v0.28
+		void OfferSource(
+			ecs::Store &store,
+			const core::Name &base,
+			std::shared_ptr<const assets::MeshData> mesh,
+			const scene::EditableMesh &row,
+			core::Name owner
+		);
 		// Moves the vertices of an editable source's resident levels to match
 		// its current streams, without reducing again.
 		//
@@ -143,6 +166,11 @@ namespace engine::render {
 			core::Name owner,
 			size_t &patched
 		);
+		// How many ladders were built or are being built since the beginning.
+		// @since v0.28
+		size_t Built() const {
+			return Builds;
+		}
 		// Drops all pending and retained work for one world.
 		//
 		// @param identity The stable world identity to forget.
@@ -159,33 +187,39 @@ namespace engine::render {
 			scene::LodStrategy Strategy = scene::LodStrategy::None;
 			bool operator==(const Request &) const = default;
 		};
+		// The levels some parts ask of one mesh, sorted by name.
+		struct Wish {
+			core::Name Base;
+			std::vector<Request> Levels;
+		};
+		// What a ladder is built from, and the building of it. Both in the source file.
+		struct Input;
+		struct Build;
+		struct Level;
+		// One source waiting for a build, which another source may share.
 		struct Job {
 			uint64_t World = 0;
 			core::Name Owner;
 			core::Name Base;
 			uint64_t Generation = 0;
 			uint64_t SourceRevision = 0;
-			parallel::Arrival<std::vector<AutomaticMeshLodArtifact>> Result{"mesh levels"};
-			parallel::TaskScope Work{
-				"render.mesh-lod", parallel::TaskLane::Background, core::ProfileCategory::Assets
-			};
+			bool Cancelled = false;
+			std::shared_ptr<Build> Work;
 		};
 		struct Queued {
 			uint64_t Ticket = 0;
 			uint64_t Generation = 0;
 			uint64_t SourceRevision = 0;
-			assets::MeshData Mesh;
-			std::vector<Request> Requests;
-			std::vector<uint32_t> Welds;
-			bool Blend = false;
+			std::shared_ptr<const Input> From;
 		};
 		// A resident level of an editable source and how to re-derive it.
 		struct Followed {
 			core::Name Name;
-			assets::MeshVertexSources Sources;
+			std::shared_ptr<const assets::MeshVertexSources> Sources;
 		};
 		struct Source {
 			core::Name Base;
+			bool Editable = false;
 			std::vector<core::Name> Artifacts;
 			std::vector<Followed> Levels;
 			std::vector<Request> Requested;
@@ -194,41 +228,45 @@ namespace engine::render {
 			uint64_t Generation = 0;
 			uint64_t SourceRevision = 0;
 			std::unique_ptr<Queued> Next;
+			// When to try again after a level was refused, in calls, and how long the
+			// next wait is.
+			uint64_t RetryAt = 0;
+			uint64_t Backoff = 0;
 		};
 		struct Scope {
 			uint64_t World = 0;
 			core::Name Owner;
-			std::vector<Source> Sources;
+			// By the id of their base.
+			std::unordered_map<uint32_t, Source> Sources;
+			// Editable sources with a new shape since the last refresh.
+			std::vector<std::pair<core::Name, std::shared_ptr<const Input>>> Offers;
+			// What the world asks for, sorted by base, and the call that read it.
+			std::vector<Wish> Wishes;
+			uint64_t Read = 0;
 		};
-		static std::vector<Request> Requests(ecs::Store &store, core::Name base);
-		static std::vector<AutomaticMeshLodArtifact> Build(
-			const assets::MeshData &mesh,
-			std::span<const Request> requests,
-			assets::MeshDecimationCancelToken cancel,
-			std::span<const uint32_t> welds,
-			bool blend
-		);
-		void Start(uint64_t world, core::Name owner, Source &source);
-		size_t Collect(ecs::Store &store, Renderer &renderer);
+		Scope &ScopeOf(uint64_t world, core::Name owner);
+		Scope *FindScope(uint64_t world, core::Name owner);
+		// Reads the policies of a world, once a call.
+		void ReadWishes(ecs::Store &store, Scope &scope, bool includeEditable);
+		static const Wish *WishFor(const Scope &scope, core::Name base);
+		static std::shared_ptr<const Input>
+		InputOf(ecs::Store &store, Renderer &renderer, const Source &source, core::Name owner);
+		Job *RunningFor(uint64_t world, core::Name owner, core::Name base);
+		void Cancel(uint64_t world, core::Name owner, core::Name base);
+		static void Cancel(Job &job);
+		void StartQueued();
+		size_t Collect(ecs::Store &store, Renderer &renderer, bool includeEditable);
+		size_t
+		Publish(ecs::Store &store, Renderer &renderer, const Job &job, bool includeEditable, size_t &bytes);
 		size_t RefreshStored(
 			ecs::Store &store,
 			Renderer &renderer,
 			Source &source,
 			const std::vector<Request> &wanted,
 			core::Name owner,
-			const assets::MeshData *provided = nullptr,
-			std::span<const uint32_t> welds = {}
+			std::shared_ptr<const Input> input = nullptr
 		);
-		MeshCopyStatus ResolveSource(
-			ecs::Store &store,
-			Renderer &renderer,
-			const Source &source,
-			core::Name owner,
-			assets::MeshData &out
-		);
-		bool SourceRevision(
-			ecs::Store &store, Renderer &renderer, const Source &source, core::Name owner, uint64_t &out
-		);
+		bool SourceRevision(Renderer &renderer, const Source &source, core::Name owner, uint64_t &out);
 		void InvalidateSource(ecs::Store &store, Renderer &renderer, Source &source, core::Name owner);
 		bool RetainsArtifact(core::Name owner, core::Name artifact) const;
 		bool RetainsArtifact(uint64_t world, core::Name owner, core::Name artifact) const;
@@ -236,8 +274,12 @@ namespace engine::render {
 			ecs::Store &store, Renderer &renderer, core::Name owner, std::span<const core::Name> artifacts
 		);
 		std::vector<Scope> Scopes;
-		std::unique_ptr<Job> Active;
+		std::vector<std::unique_ptr<Job>> Running;
 		std::vector<std::unique_ptr<Job>> Completed;
+		// The last few ladders, for the same mesh in another world.
+		std::vector<std::shared_ptr<Build>> Recent;
 		uint64_t NextTicket = 0;
+		uint64_t Calls = 0;
+		size_t Builds = 0;
 	};
 }

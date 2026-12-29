@@ -32,16 +32,41 @@ layout(set = 2, binding = 0) uniform Environment {
 	uvec4 Shaders;
 } source;
 
-vec3 ApplyClouds(vec3 colour, vec3 direction) {
+const float SKY_PI = 3.14159265358979323846;
+
+// The colour a low sun gives the clouds on its side of the sky, or white. The engine's sunlight
+// is white at any hour, and the sunset is painted on the sky, so it is read from there. Only the
+// hue is taken: the cloud stays as bright as its author made it.
+vec3 DuskTint(vec3 direction) {
+	float strength = length(source.SunDirection.xyz);
+	if (!(strength > 0.0)) return vec3(1.0);
+	vec3 toSun = -source.SunDirection.xyz / strength;
+	float dusk = smoothstep(-0.25, -0.05, toSun.y) * (1.0 - smoothstep(0.1, 0.35, toSun.y));
+	float side = 0.5 + 0.5 * dot(direction, toSun);
+	float share = dusk * side * side;
+	if (share <= 0.0) return vec3(1.0);
+	// Just over the horizon, beside the sun's own disc.
+	vec2 uv = vec2(atan(toSun.x, toSun.z) / (2.0 * SKY_PI) + 0.5 + 0.06, 0.5 - 0.02);
+	vec3 glow = max(textureLod(skyImage, uv, 0.0).rgb, vec3(0.0));
+	float brightness = dot(glow, vec3(0.2126, 0.7152, 0.0722));
+	if (brightness < 1e-3) return vec3(1.0);
+	// A deep red would leave no green or blue at all, which no cloud shows.
+	vec3 hue = clamp(glow / brightness, vec3(0.35), vec3(2.0));
+	return mix(vec3(1.0), hue, 0.75 * share);
+}
+
+vec3 ApplyClouds(vec3 colour, vec3 direction, float texel) {
 	if (source.Modes.z == 0u || direction.y <= -0.03) return colour;
 	vec2 windDirection = source.Clouds.zw;
 	windDirection = dot(windDirection, windDirection) > 0.0 ? normalize(windDirection) : vec2(1.0, 0.0);
 	vec2 wind = windDirection * source.CloudMotion.x * source.CloudMotion.y * 0.001;
 	float alpha = DomeCloudAlpha(
-		direction, wind, source.CloudCompute, source.Clouds.xy, source.Counts.w, source.Counts.y, source.Shaders.z
+		direction, wind, source.CloudCompute, source.Clouds.xy, source.Counts.w, source.Counts.y, source.Shaders.z,
+		texel
 	);
 	vec3 cloudColour = source.CloudColour.rgb;
 	if (source.Shaders.z == 2u) cloudColour *= vec3(0.32, 0.36, 0.45);
+	if (alpha > 0.0) cloudColour *= DuskTint(direction);
 	// An authored `Content` hook sees the cloud before its grade.
 	vec4 hooked = ApplyContentHook(
 		vec4(cloudColour, clamp(alpha, 0.0, 1.0)), direction.xz, vec3(0.0), direction, source.CloudMotion.y
@@ -59,10 +84,9 @@ void main() {
 	ivec2 size = imageSize(cloudImage);
 	if (any(greaterThanEqual(texel, size))) return;
 	vec2 uv = (vec2(texel) + 0.5) / vec2(size);
-	const float pi = 3.14159265358979323846;
-	float longitude = (uv.x * 2.0 - 1.0) * pi;
-	float latitude = (0.5 - uv.y) * pi;
+	float longitude = (uv.x * 2.0 - 1.0) * SKY_PI;
+	float latitude = (0.5 - uv.y) * SKY_PI;
 	vec3 direction = vec3(cos(latitude) * sin(longitude), sin(latitude), cos(latitude) * cos(longitude));
 	vec3 colour = texture(skyImage, uv).rgb;
-	imageStore(cloudImage, texel, vec4(max(ApplyClouds(colour, direction), vec3(0.0)), 1.0));
+	imageStore(cloudImage, texel, vec4(max(ApplyClouds(colour, direction, SKY_PI / float(size.y)), vec3(0.0)), 1.0));
 }

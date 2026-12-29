@@ -23,6 +23,20 @@ namespace engine::render::gpu {
 	);
 	void ReleaseTexture(SDL_GPUDevice *device, SDL_GPUTexture *texture);
 
+	// As `CreateTexture` and `ReleaseTexture`, for render targets whose size
+	// follows a view: one given up waits in a `TargetPool` for the next that asks
+	// for the same shape. What a target taken holds is anything, as with a new one.
+	//@{
+	SDL_GPUTexture *TakeTarget(SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *info);
+	void ParkTarget(SDL_GPUDevice *device, SDL_GPUTexture *texture);
+	//@}
+	// Tells the device's pool that a frame begins, and releases what has waited too long.
+	// For every batch of commands, presented or not: without it the pool gives nothing out
+	// again and only fills up.
+	void AgeTargets(SDL_GPUDevice *device);
+	// Releases everything in the device's pool. Before the device goes.
+	void ReleaseParkedTargets(SDL_GPUDevice *device);
+
 	GpuMemoryStatistics MemoryStatistics(SDL_GPUDevice *device);
 	// Live bytes per CPU heap tag open at creation, largest first.
 	std::vector<GpuMemoryTag> MemoryByTag(SDL_GPUDevice *device);

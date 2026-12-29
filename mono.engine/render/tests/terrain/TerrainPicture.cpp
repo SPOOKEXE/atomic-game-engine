@@ -236,8 +236,7 @@ TEST_CASE(
 	}
 	CHECK(world.Take("terrain-list-still.bmp") == first);
 
-	// An eye that turns lists what it sees, and sends no place of a chunk again. One that
-	// goes sends those too.
+	// An eye that turns or goes lists what it sees, and sends no place of a chunk again.
 	world.Seen.CameraFrame = aside;
 	world.Frame();
 	CHECK(counts.Looked > 0);
@@ -245,9 +244,20 @@ TEST_CASE(
 	const uint64_t turned = counts.ListBytes;
 	CHECK(turned > 0);
 	CHECK(world.Take("terrain-list-aside.bmp") != first);
+	const auto drawsOnly = [&] {
+		uint64_t rows = 0;
+		for (const uint32_t seen : counts.Drawn)
+			rows += seen;
+		return counts.ListBytes <= rows * sizeof(SDL_GPUIndexedIndirectDrawCommand);
+	};
+	CHECK(drawsOnly());
+	// Less than the step after which other chunks are picked.
+	world.Seen.CameraFrame.Position.X += 3.0f;
+	world.Frame();
+	CHECK(counts.ListBytes > 0);
+	CHECK(drawsOnly());
 	world.Seen.CameraFrame.Position.X += 30.0f;
 	world.Frame();
-	CHECK(counts.ListBytes >= counts.Chunks * sizeof(glm::vec4));
 	world.Seen.CameraFrame = ahead;
 	world.Settle();
 	CHECK(world.Take("terrain-list-back.bmp") == first);
