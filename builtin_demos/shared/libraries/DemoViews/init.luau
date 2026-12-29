@@ -81,7 +81,8 @@ function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, 
 
 	local label = Instance.new("TextLabel")
 	label.Position = UDim2.fromOffset(12, 12)
-	label.Size = UDim2.fromOffset(900, 24)
+	label.Size = UDim2.fromOffset(0, 24)
+	label.AutomaticSize = Enum.AutomaticSize.X
 	label.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 	label.BorderSizePixel = 0
 	label.TextColor3 = Color3.fromRGB(255, 255, 255)

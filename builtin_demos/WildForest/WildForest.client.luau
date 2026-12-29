@@ -95,17 +95,17 @@ local function trees(): number
 	for index, place in land.Places do
 		if place.Height > 6 and place.Wood > 0.5 then
 			wooded += 1
-			if index % 41 == 0 and plots < 24 then
+			if index % 19 == 0 and plots < 48 then
 				plots += 1
-				-- One plot is some milliseconds of growing, so a frame gets one.
-				task.wait()
-				for _, plant in VegetationService:GetPlantsNear(WildScout.Zero() + Vector3.new(place.X, place.Height, place.Z), 40, wood) do
+				-- A plot is grown for the count alone, some 15 ms of work, so they are small and come one by one.
+				task.wait(0.2)
+				for _, plant in VegetationService:GetPlantsNear(WildScout.Zero() + Vector3.new(place.X, place.Height, place.Z), 10, wood) do
 					sum += if plant.Height > 6 then 1 else 0
 				end
 			end
 		end
 	end
-	return if plots == 0 then 0 else sum / plots / (math.pi * 40 * 40) * wooded * land.Step ^ 2
+	return if plots == 0 then 0 else sum / plots / (math.pi * 10 * 10) * wooded * land.Step ^ 2
 end
 
 if script:GetAttribute("Labels") ~= false then
@@ -114,7 +114,8 @@ if script:GetAttribute("Labels") ~= false then
 	screen.Parent = playerGui
 	local line = Instance.new("TextLabel")
 	line.Position = UDim2.fromOffset(12, 40)
-	line.Size = UDim2.fromOffset(900, 24)
+	line.Size = UDim2.fromOffset(0, 24)
+	line.AutomaticSize = Enum.AutomaticSize.X
 	line.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
 	line.BorderSizePixel = 0
 	line.TextColor3 = Color3.fromRGB(161, 161, 170)
