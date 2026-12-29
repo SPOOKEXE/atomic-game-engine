@@ -157,7 +157,9 @@ TEST_CASE("a pad is level and a road climbs no more than it may", "[scene][terra
 	const TerrainWorks::Point &middle = hard->Points()[hard->Roads()[0].Count / 3];
 	CHECK(hard->CoverAt(middle.X, middle.Z).Share == 1.0f);
 	CHECK(worn->CoverAt(middle.X, middle.Z).Share < 0.8f);
-	CHECK(worn->CoverAt(middle.X, middle.Z).Share > 0.1f);
+	// Between the ruts nearly all is grass, which is what makes them two. A little gravel stays,
+	// or the way would be two roads.
+	CHECK(worn->CoverAt(middle.X, middle.Z).Share > 0.05f);
 }
 
 TEST_CASE(

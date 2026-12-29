@@ -278,7 +278,7 @@ namespace engine::scene {
 				// See `terrain-works.glsl`: wheels go where `WheelAway` is, and grass is left
 				// between them and beside them.
 				const double wheel = std::abs(away - std::min(0.55 * half, 0.85));
-				share *= 1.0 - road.Wear * 0.75 * Step(0.2, 0.5, wheel) * Step(0.9, 1.3, half);
+				share *= 1.0 - std::min(1.4 * road.Wear, 0.92) * Step(0.2, 0.5, wheel) * Step(0.9, 1.3, half);
 				away -= half;
 			}
 			cover.Share = float(std::max(double(cover.Share), share));

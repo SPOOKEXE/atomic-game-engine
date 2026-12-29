@@ -79,6 +79,8 @@ namespace engine::render {
 		glm::vec4 RiverClear{1.0f};
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS / 4> Dullness{};
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Scatter{};
+		// Where in the arrays each layer's maps lie, four to a row.
+		std::array<glm::uvec4, scene::MAXIMUM_TERRAIN_LAYERS / 4> Slices{};
 	};
 	struct TerrainTurfUniforms {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
@@ -145,6 +147,15 @@ namespace engine::render {
 
 	// Whether a material has any map that ground can use.
 	bool HasGroundMaps(const scene::MaterialMaps &maps);
+
+	// Whether two layers want the same pixels of the arrays, so that one slice does for both.
+	// Their colours and sizes may differ.
+	bool SharesGroundMaps(
+		const scene::TerrainLayer &layer,
+		const scene::MaterialMaps &maps,
+		const scene::TerrainLayer &other,
+		const scene::MaterialMaps &others
+	);
 
 	// Whether a layer stands without the colour of the material it names, because that was
 	// never published here or has not arrived. A material that has other maps and no colour
@@ -432,6 +443,8 @@ namespace engine::render {
 			// `Scatters` is there while a layer has a map of what it scatters.
 			SDL_GPUTexture *Colours = nullptr, *Reliefs = nullptr, *Scatters = nullptr;
 			uint32_t Side = 0;
+			// The first layer of each slice. Layers of one material share theirs.
+			std::vector<uint32_t> Firsts;
 			// What each slice was made of.
 			std::vector<uint64_t> Slices;
 			// The same of `Scatters`, zero for a layer without one.

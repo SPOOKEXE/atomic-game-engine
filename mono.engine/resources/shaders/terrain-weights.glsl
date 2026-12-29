@@ -83,12 +83,15 @@ float TerrainPatches(vec2 place, vec4 rule, int index, float width) {
 	if (shown <= 0.0 || rule.x <= 0.0) return rule.x;
 	float bumps = TerrainNoise(place, rule.z, 0.0) * 0.6 + TerrainNoise(place, rule.z * 0.25, width) * 0.28 +
 		TerrainNoise(place, rule.z * 0.0625, width) * 0.12;
-	// Wide enough an edge for grass to thin out between stones, as the height maps have it.
-	return mix(rule.x, smoothstep(-0.13, 0.13, bumps - rule.y), shown);
+	// Its edge is broken into tufts and stones where a pixel shows those, and only soft where not.
+	float torn = (TerrainNoise(place, 1.0, width) - 0.5) * 0.16 + (TerrainNoise(place, 0.25, width) - 0.5) * 0.1;
+	float soft = mix(0.05, 0.13, smoothstep(0.1, 0.6, width));
+	return mix(rule.x, smoothstep(-soft, soft, bumps - rule.y + torn), shown);
 }
 
 // Whether the crowns over a place are as thick as a layer wants them. None is known of outside
 // their map, and by whoever has none.
+const float UNDER_WOOD = 24.0; // metres over which crowns are counted
 float TerrainUnderTrees(vec3 at, vec2 place, float least, float width) {
 	if (least <= 0.0) return 1.0;
 #ifdef CROWN_ROWS_BINDING
@@ -100,7 +103,9 @@ float TerrainUnderTrees(vec3 at, vec2 place, float least, float width) {
 	if (min(edge.x, edge.y) <= 0.0 || crowns.w < 1e-4) return 0.0;
 	float hangs = crowns.y / crowns.w - (seen.y - CROWN_WINDOW.w);
 	float stops = crowns.x * (0.6 + 0.8 * TerrainNoise(place, 2.0, width)) * smoothstep(1.0, 2.5, hangs);
-	return smoothstep(0.6, 1.3, stops / least) * smoothstep(0.0, 0.05, min(edge.x, edge.y));
+	// Under a tree that stands alone the grass goes on: there is mould where crowns stand together.
+	float wood = smoothstep(0.14, 0.34, CrownsOver(inside, UNDER_WOOD * CROWN_WINDOW.z).x);
+	return smoothstep(0.6, 1.3, stops / least) * wood * smoothstep(0.0, 0.05, min(edge.x, edge.y));
 #else
 	return 0.0;
 #endif
@@ -144,11 +149,16 @@ void TerrainWeightsWide(
 		if (rule.Height.w < 0.0) {
 			// Less than half as wide in one place and twice in another, as gravel lies. No
 			// wider than the 6 metres from a river for which `shore` is known.
-			float reach = 1.0 - rule.Height.w;
-			cover *= TerrainEnd(reach - max(shore, 0.0) * max(exp2(wander), reach / 6.0), wander);
+			float reach = 1.0 - rule.Height.w, bank = wander;
+			if (shore > 0.0 && shore < 6.0) bank += (TerrainNoise(place, 4.0, width) + TerrainNoise(place, 1.0, width) - 1.0) * 1.6;
+			cover *= TerrainEnd(reach - max(shore, 0.0) * max(exp2(bank), reach / 6.0), bank);
 		}
-		if (cover > 0.0)
-			cover *= TerrainPatches(place, rule.Patch, index, width) * TerrainUnderTrees(at, place, rule.Patch.w, width);
+		if (cover > 0.0) {
+			float patches = TerrainPatches(place, rule.Patch, index, width);
+			// The bed under the water is gravel all over, whatever there is of it on the banks.
+			if (rule.Height.w < 0.0) patches = mix(1.0, patches, smoothstep(-0.2, 0.2, shore));
+			cover *= patches * TerrainUnderTrees(at, place, rule.Patch.w, width);
+		}
 		shares[index] = 0.0;
 		if (rule.Height.w > 0.0) {
 			// In patches, as woods are, but for a layer that draws its own trees.

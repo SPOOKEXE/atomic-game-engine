@@ -231,7 +231,9 @@ TEST_CASE("engine/ground reads the arrays and rows its user names", "[render][sh
 	Compiles(AssembleShader("tile", head + "#define GROUND_TOP_ONLY\n" + body, {}));
 	Compiles(AssembleShader(
 		"wide",
-		head + "#define GROUND_WIDE\n" + body + "vec3 GroundWrapsOf(uint id) { return vec3(0); }\n",
+		head + "#define GROUND_WIDE\n" + body +
+			"vec3 GroundWrapsOf(uint id) { return vec3(0); }\n"
+			"bool GroundAlikeOf(uint id) { return false; }\nuint GroundSliceOf(uint id) { return id; }\n",
 		{}
 	));
 }

@@ -37,7 +37,7 @@ float TerrainWorkShare(float away, float half_, float wear, float rough, float w
 		// Grass is left between the tracks and beside them, thinner where it was driven on.
 		float beside = abs(away - min(0.55 * half_, TERRAIN_WHEEL)) + 0.35 * rough;
 		float left = smoothstep(TERRAIN_TRACK, TERRAIN_TRACK + 0.3 + 0.5 * width, beside);
-		share *= 1.0 - wear * 0.75 * smoothstep(0.9, 1.3, half_) * mix(left, 0.55, smoothstep(0.35, 1.2, width));
+		share *= 1.0 - min(1.4 * wear, 0.92) * smoothstep(0.9, 1.3, half_) * mix(left, 0.55, smoothstep(0.35, 1.2, width));
 	}
 	return share;
 }

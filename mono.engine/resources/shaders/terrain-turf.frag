@@ -37,7 +37,7 @@ void main() {
 	if (inAbove > stand.Tall * tuft) discard;
 	TerrainSurface surface = TerrainCovered(inPlace, normal, covers);
 	float share = inAbove / stand.Tall;
-	vec3 light = TurfLight(stand, share, tuft);
+	vec3 light = TurfLight(stand, share, tuft) * TurfGrain(stand, inPlace.xz + terrainRules.Anchor.xz, width);
 	WriteFoliage(
 		surface.Colour * light, normal, surface.Roughness, mix(1.0, 0.7 + 0.3 * share, stand.Contrast) * surface.Openness, 0.0, 0.0,
 		fract(inPlace.xz + terrainRules.Anchor.xz)

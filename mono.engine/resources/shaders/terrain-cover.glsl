@@ -39,6 +39,8 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	// What each layer's material scatters. x: how far light bleeds. y: how much the grains
 	// flash. z: grains across one copy of the maps. w: whether there is a map of the two.
 	vec4 Scatter[16];
+	// Where in the arrays each layer's maps lie, four to a row.
+	uvec4 Slices[4];
 } terrainColours;
 
 #define GROUND_COLOURS terrainColourMaps
@@ -50,8 +52,17 @@ GroundRow GroundRowOf(uint id) {
 	return GroundRow(terrainColours.Rows[id].rgb, terrainColours.Places[id].w, terrainColours.Places[id].xyz);
 }
 
+uint GroundSliceOf(uint id) {
+	return terrainColours.Slices[id >> 2][id & 3u];
+}
+
 vec3 GroundWrapsOf(uint id) {
 	return terrainColours.Wraps[id].xyz;
+}
+
+// What starts on slopes this steep is rock and rubble.
+bool GroundAlikeOf(uint id) {
+	return terrainRules.Rows[id].Slope.x > 20.0;
 }
 
 struct TerrainSurface {
@@ -80,7 +91,7 @@ vec2 TerrainScatterShare(uint id, bool turns, vec2 place, vec2 wraps, vec2 place
 	float kind = even ? 0.0 : round(GroundNoise(place) * 8.0);
 	mat2 turned = GroundTurned(kind, turns && !even);
 	return textureGrad(
-		terrainScatterMaps, vec3(turned * place + GroundStart(kind), float(id)), turned * (placeX * scale),
+		terrainScatterMaps, vec3(turned * place + GroundStart(kind), float(GroundSliceOf(id))), turned * (placeX * scale),
 		turned * (placeY * scale)
 	).gr;
 }
@@ -237,8 +248,8 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 		vec4 far = terrainColours.Rows[farId];
 		// Too far off for a map to show more than its middle.
 		if (mapped) {
-			far.rgb *= textureLod(terrainColourMaps, vec3(0.5, 0.5, farId), 100.0).rgb;
-			far.a = textureLod(terrainReliefMaps, vec3(0.5, 0.5, farId), 100.0).b;
+			far.rgb *= textureLod(terrainColourMaps, vec3(0.5, 0.5, GroundSliceOf(farId)), 100.0).rgb;
+			far.a = textureLod(terrainReliefMaps, vec3(0.5, 0.5, GroundSliceOf(farId)), 100.0).b;
 		}
 		far.rgb *= mix(0.7, 1.25, TerrainNoise(wrapped, 16.0, width) * 0.5 + TerrainNoise(wrapped, 128.0, width) * 0.5);
 		vec3 bent = normal;
@@ -289,7 +300,7 @@ TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
 			// Light goes down to the bed and up again.
 			vec3 water = surface.Colour * pow(terrainColours.RiverClear.rgb, vec3(river.y * 2.0)) +
 				terrainColours.RiverColour.rgb * (1.0 - pow(1.0 - terrainColours.RiverColour.w, river.y * 2.0));
-			surface.Colour = mix(surface.Colour, mix(water, vec3(0.8), river.z * 0.85), share);
+			surface.Colour = mix(surface.Colour, mix(water, vec3(0.8), river.z * 0.4), share);
 			// Ripples too small to see spread what the sky throws back.
 			surface.Roughness = mix(surface.Roughness, mix(0.16, 0.7, river.z), share);
 			surface.Normal = normalize(mix(surface.Normal, vec3(0.0, 1.0, 0.0), share));

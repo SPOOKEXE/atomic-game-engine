@@ -26,16 +26,21 @@ struct TurfStand {
 	// How much of the light and dark between tufts shows, so the far end is even.
 	float Contrast;
 	vec3 Colour;
+	// How much of the ground is grass that has begun to stand up.
+	float Grass;
 };
 
 TurfStand TurfStandAt(vec3 place, uvec4 ids, vec4 weights, float farShare, float shore) {
 	float away = length(place), all = 0.0, most = 0.0;
-	TurfStand stand = TurfStand(0.0, 1.0, 0.0, vec3(1.0));
+	TurfStand stand = TurfStand(0.0, 1.0, 0.0, vec3(1.0), 0.0);
 	for (int rank = 0; rank < 4; ++rank) {
 		vec4 row = terrainTurf.Rows[ids[rank]];
 		all += weights[rank];
 		if (row.x <= 0.0) continue;
-		stand.Tall += row.x * weights[rank] * smoothstep(row.y * TURF_START, row.y, away);
+		float grown = weights[rank] * smoothstep(row.y * TURF_START, row.y, away);
+		stand.Tall += row.x * grown;
+		// Grass that would only begin where it is no longer a pixel tall is a layer without any.
+		if (row.y * TURF_START * TURF_LEAST < row.x * terrainTurf.Eye.x) stand.Grass += grown;
 		// One size and no mean of two: a size that changes with the place tears the tufts.
 		if (weights[rank] > most) {
 			most = weights[rank];
@@ -44,12 +49,13 @@ TurfStand TurfStandAt(vec3 place, uvec4 ids, vec4 weights, float farShare, float
 		}
 	}
 	stand.Tall *= (1.0 - farShare) / max(all, 1e-4) * smoothstep(-0.5, 1.0, shore);
+	stand.Grass *= (1.0 - farShare) / max(all, 1e-4);
 	float pixels = stand.Tall * terrainTurf.Eye.x / max(away, 1.0);
 	stand.Contrast = smoothstep(TURF_LEAST, TURF_LEAST * 4.0, pixels);
 	return stand;
 }
 
-// Smooth bumps in [0, 1], `cell` metres wide.
+// Smooth bumps in [0, 1], one metre wide.
 float TurfBumps(vec2 at) {
 	vec2 whole = floor(at), part = at - whole;
 	part = part * part * (3.0 - 2.0 * part);
@@ -60,15 +66,34 @@ float TurfBumps(vec2 at) {
 	);
 }
 
-// How tall the tufts are at a place, as a share of the tallest. `width` is how many metres
-// a pixel covers: tufts it cannot show join into ones twice as wide, so none flickers.
+// How high a leaf of grass stands at a place, 0 to 1. One stands in each square of a metre, off
+// its middle and as tall as it likes, and is a point at its top.
+float TurfLeaves(vec2 at) {
+	ivec2 square = ivec2(floor(at));
+	vec2 foot = vec2(TerrainHash(square + ivec2(37, 11)), TerrainHash(square + ivec2(5, 71))) * 0.6 + 0.2;
+	return (0.4 + 0.6 * TerrainHash(square)) * max(1.0 - 1.5 * length(at - floor(at) - foot), 0.0);
+}
+
+// How tall the tufts are at a place, as a share of the tallest: leaves `size` metres apart in
+// clumps some leaves wide. `width` is how many metres a pixel covers: leaves it cannot show join
+// into ones twice as wide, so none flickers.
 float TurfTuft(vec2 place, float size, float width) {
 	float octave = max(log2(width * 1.6 / size), 0.0), step = floor(octave);
 	vec2 at = place / (size * exp2(step));
-	float fine = TurfBumps(at) * 0.6 + TurfBumps(at * 2.0 + 17.0) * 0.4;
-	float coarse = TurfBumps(at * 0.5) * 0.6 + TurfBumps(at + 17.0) * 0.4;
-	float bumps = mix(fine, coarse, octave - step);
-	return 0.2 + 0.8 * smoothstep(0.22, 0.72, bumps);
+	float leaves = mix(TurfLeaves(at), TurfLeaves(at * 0.5), octave - step);
+	float clumps = mix(TurfBumps(at * 0.2 + 17.0), TurfBumps(at * 0.1 + 17.0), octave - step);
+	return 0.2 + 0.8 * clamp(leaves * 0.95 + clumps * 0.6 - 0.1, 0.0, 1.0);
+}
+
+// What grass too far off for a tuft to show is multiplied by, 1 on average: light and dark in
+// tussocks, hollows and swells, and no change of hue. `width` is how many metres a pixel covers.
+float TurfGrain(TurfStand stand, vec2 place, float width) {
+	// The finest are some pixels wide at any distance, or a far slope would look painted.
+	float octave = max(log2(width * 2.5 / 0.25), 0.0), step = floor(octave), size = 0.25 * exp2(step);
+	float fine = mix(TurfBumps(place / size), TurfBumps(place / (size * 2.0)), octave - step) - 0.5;
+	float grain = fine * 1.15 / (1.0 + 0.3 * octave) + (TerrainNoise(place + 127.0, 1.0, width) - 0.5) * 0.3 +
+		(TerrainNoise(place, 4.0, width) - 0.5) * 0.24 + (TerrainNoise(place + 311.0, 16.0, width) - 0.5) * 0.24;
+	return 1.0 + grain * stand.Grass;
 }
 
 // How much of the ground is grass and no longer the bare layer: all of it where the tufts have

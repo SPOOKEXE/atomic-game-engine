@@ -27,7 +27,9 @@ void main() {
 	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);
 	TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore);
 	TerrainSurface surface = TerrainCovered(inPlace, normal, covers);
-	surface.Colour *= TurfFloor(TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore));
+	TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, TerrainFarShown(inPlace, covers), inShore);
+	float width = sqrt(length(covers.PlaceX) * length(covers.PlaceY));
+	surface.Colour *= TurfFloor(stand) * TurfGrain(stand, inPlace.xz + terrainRules.Anchor.xz, width);
 	WriteFoliage(
 		surface.Colour, surface.Normal, surface.Roughness, surface.Openness, 0.0, 0.0,
 		fract(inPlace.xz + terrainRules.Anchor.xz)

@@ -131,7 +131,8 @@ layer.PatchSize = 16
 ```
 
 `UnderTrees` brings a layer to the ground below crowns and nowhere else, such as leaf mould in a wood. At 0.3 it begins
-where the leaves overhead stop about a third of the light that comes straight down. Crowns count that belong to a
+where the leaves overhead stop about a third of the light that comes straight down, and only where crowns stand together
+over some 24 metres, so a lone tree keeps its grass. Crowns count that belong to a
 `VegetationLayer` or a `FoliageField` species with a `CrownShade`, for 256 metres round the camera and from about two metres above the ground. Rays
 know no crowns, so light that bounces off such ground has the colour of the layer under it.
 
@@ -363,8 +364,9 @@ there, so an edit or a step never opens a hole. A frame sends at most 4 MiB of t
 
 The pixel works out which layers cover it, in `terrain-weights.glsl`. The four that
 cover it most are blended, by `engine-ground.glsl`. The maps of all layers are copied
-into two texture arrays, 1024 texels a side with up to 8 layers and 512 with more. That
-is 85 MiB of device memory at most, and none in a world whose layers are colours.
+into two texture arrays, 1024 texels a side with up to 8 materials and 512 with more. That
+is 85 MiB of device memory at most, and none in a world whose layers are colours. Layers of one
+material with one roughness share their copy, so a meadow in four greens costs one.
 
 Measured 2026-12-24 at 1920x1080 on the `Island` recipe with a `Horizon` of 120 km and 5
 layers, engine sources at `-O2`, on a desktop GPU that other work shared. Milliseconds of

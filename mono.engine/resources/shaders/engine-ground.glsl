@@ -8,7 +8,8 @@
 // read, for tiles that look straight down.
 //
 // With GROUND_WIDE defined, a map far off is read in larger copies, so its repeats do not show. The
-// program then also defines `GroundWrapsOf`.
+// program then also defines `GroundWrapsOf`, `GroundAlikeOf`
+// and `GroundSliceOf`.
 //
 // Places are metres from an anchor the caller picks: the eye, a tile's corner, a ray's start. It
 // reads no derivatives, camera or light of its own, so any stage can call it.
@@ -55,6 +56,10 @@ GroundRow GroundRowOf(uint id);
 // How many times GROUND_WRAP was taken off the row's Offset, as whole numbers modulo GROUND_WIDER to
 // the power of GROUND_SIZES. The larger copies go on where the small ones start again.
 vec3 GroundWrapsOf(uint id);
+// Whether a larger copy of a material keeps its contrast on level ground too, as rock may.
+bool GroundAlikeOf(uint id);
+// The slice a material's maps lie in, since several may share one.
+uint GroundSliceOf(uint id);
 #endif
 
 struct GroundSample {
@@ -191,7 +196,7 @@ GroundSample GroundMaterial(vec3 at, vec3 atX, vec3 atY, vec3 normal, uvec4 ids,
 	sides /= sides.x + sides.y + sides.z;
 #endif
 	weights /= weights.x + weights.y + weights.z + weights.w;
-	float blur = mix(1.0, GROUND_WIDE_BLUR, smoothstep(0.75, 0.92, normal.y));
+	float level = mix(1.0, GROUND_WIDE_BLUR, smoothstep(0.75, 0.92, normal.y));
 
 	vec3 colours[4];
 	vec3 leans[4];
@@ -202,10 +207,12 @@ GroundSample GroundMaterial(vec3 at, vec3 atX, vec3 atY, vec3 normal, uvec4 ids,
 		GroundRow row = GroundRowOf(ids[index]);
 #ifdef GROUND_WIDE
 		vec3 wraps = GroundWrapsOf(ids[index]);
+		float blur = GroundAlikeOf(ids[index]) ? 1.0 : level, slice = float(GroundSliceOf(ids[index]));
 #else
 		vec3 wraps = vec3(0.0);
+		float blur = level, slice = float(ids[index]);
 #endif
-		float scale = 1.0 / row.Repeat, slice = float(ids[index]);
+		float scale = 1.0 / row.Repeat;
 		vec3 place = at * scale + row.Offset, placeX = atX * scale, placeY = atY * scale;
 		vec4 colour = vec4(0.0), relief = vec4(0.0), sideColour, sideRelief;
 		vec3 lean = vec3(0.0);

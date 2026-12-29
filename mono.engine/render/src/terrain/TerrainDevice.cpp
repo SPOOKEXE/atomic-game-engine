@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstring>
 #include <iterator>
+#include <tuple>
 #include <utility>
 
 namespace engine::render {
@@ -571,6 +572,30 @@ namespace engine::render {
 			   maps.Scatter.IsValid();
 	}
 
+	bool SharesGroundMaps(
+		const scene::TerrainLayer &layer,
+		const scene::MaterialMaps &maps,
+		const scene::TerrainLayer &other,
+		const scene::MaterialMaps &others
+	) {
+		const auto held = [](const scene::TerrainLayer &of, const scene::MaterialMaps &from) {
+			return std::tie(
+				of.Roughness,
+				from.Colour,
+				from.Normal,
+				from.Roughness,
+				from.Occlusion,
+				from.Height,
+				from.PackedPbr,
+				from.RoughnessChannel,
+				from.OcclusionChannel,
+				from.HeightChannel,
+				from.Scatter
+			);
+		};
+		return held(layer, maps) == held(other, others);
+	}
+
 	bool LacksGroundColour(const scene::TerrainLayer &layer, const scene::MaterialMaps &maps, bool here) {
 		return layer.Material.IsValid() && !here && (maps.Colour.IsValid() || !HasGroundMaps(maps));
 	}
@@ -650,10 +675,8 @@ namespace engine::render {
 		const core::Name name = TerrainWorldOf(view).second;
 		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
 		bool wrote = false;
-		for (uint32_t slice = 0, held = 0; slice < count; ++slice) {
-			while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= slice)
-				++held;
-			const core::Name &map = ground.Maps[held].Scatter;
+		for (uint32_t slice = 0; slice < count; ++slice) {
+			const core::Name &map = ground.Maps[cover.Firsts[slice]].Scatter;
 			uint64_t &made = cover.ScatterSlices[slice];
 			SDL_GPUTexture *found = nullptr;
 			uint64_t wanted = 0;
@@ -689,7 +712,8 @@ namespace engine::render {
 				made = wanted;
 				wrote = true;
 			}
-			if (made != 0 && slice < Colours.Scatter.size()) Colours.Scatter[slice].w = 1.0f;
+			for (size_t index = 0; made != 0 && index < Colours.Scatter.size(); ++index)
+				if (Colours.Slices[index / 4][int(index % 4)] == slice) Colours.Scatter[index].w = 1.0f;
 		}
 		if (wrote) {
 			SDL_GenerateMipmapsForGPUTexture(command, cover.Scatters);
@@ -728,7 +752,21 @@ namespace engine::render {
 		cover.World = world;
 		cover.Name = name;
 		cover.Seen = Serial;
-		const uint32_t count = uint32_t(ground.Layers.back().Index) + 1;
+		std::array<size_t, scene::MAXIMUM_TERRAIN_LAYERS> layers{};
+		cover.Firsts.clear();
+		for (size_t index = 0, held = 0; index < layers.size(); ++index) {
+			while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= index)
+				++held;
+			layers[index] = held;
+			const auto same = std::ranges::find_if(cover.Firsts, [&](uint32_t first) {
+				return SharesGroundMaps(
+					ground.Layers[first], ground.Maps[first], ground.Layers[held], ground.Maps[held]
+				);
+			});
+			Colours.Slices[index / 4][int(index % 4)] = uint32_t(same - cover.Firsts.begin());
+			if (same == cover.Firsts.end()) cover.Firsts.push_back(uint32_t(held));
+		}
+		const uint32_t count = uint32_t(cover.Firsts.size());
 		// Sixteen slices of a kilotexel would be 171 MiB.
 		const uint32_t side = count <= 8 ? 1024 : 512;
 		if (cover.Side != side || cover.Slices.size() != count) {
@@ -744,9 +782,8 @@ namespace engine::render {
 
 		const core::Name contentOwner = view.ContentOwnerOf(view.WorldName);
 		std::vector<uint32_t> written;
-		for (uint32_t slice = 0, held = 0; slice < count; ++slice) {
-			while (held + 1 < ground.Layers.size() && ground.Layers[held + 1].Index <= slice)
-				++held;
+		for (uint32_t slice = 0; slice < count; ++slice) {
+			const size_t held = cover.Firsts[slice];
 			const scene::MaterialMaps &maps = ground.Maps[held];
 			const auto packed = [&](const core::Name &own, uint8_t channel) {
 				return own.IsValid() || channel > 3 ? own : maps.PackedPbr;
@@ -774,7 +811,9 @@ namespace engine::render {
 				made = scene::TerrainMix(made, uint64_t(map) << 32 | names[map].Id());
 				made = scene::TerrainMix(made, state.Textures.RevisionOf(names[map], owner));
 			}
-			standIn(slice, held, found[0] != nullptr);
+			for (uint32_t index = 0; index < layers.size(); ++index)
+				if (Colours.Slices[index / 4][int(index % 4)] == slice)
+					standIn(index, layers[index], found[0] != nullptr);
 			TerrainMapsUniforms uniforms;
 			const auto has = [&](size_t map) { return found[map] != nullptr ? 1.0f : 0.0f; };
 			uniforms.Has = {has(0), has(1), has(2), has(3)};

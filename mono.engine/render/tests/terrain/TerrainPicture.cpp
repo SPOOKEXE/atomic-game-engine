@@ -843,11 +843,22 @@ TEST_CASE("a layer shows its material, as sharp, as rough and as steady as it is
 	});
 	upload("terrain_picture.normal", [](int, int) { return std::array{128, 128, 255, 255}; });
 	world.Frame();
-	CHECK(world.Drawn().Counts().SlicesWritten == 2);
+	// The floor's. The wall has no pictures, and the index nobody has uses the floor's.
+	CHECK(world.Drawn().Counts().SlicesWritten == 1);
 	const auto flat = world.Take("terrain-material.bmp");
 	// Written once, and still ground asks for nothing more.
 	CHECK(world.Drawn().Counts().SlicesWritten == 0);
-	CHECK(world.Drawn().Counts().MapBytes > 0);
+	const uint64_t held = world.Drawn().Counts().MapBytes;
+	CHECK(held > 0);
+	// Another layer of the same material in another colour lies in the same slice.
+	const ecs::Entity again = world.AddLayer(
+		"Again", {.Material = tiles, .Colour = {0.5f, 0.5f, 0.5f}, .MinimumHeight = 90'000.0f, .Index = 2}
+	);
+	world.Frame();
+	CHECK(world.Drawn().Counts().SlicesWritten == 0);
+	CHECK(world.Drawn().Counts().MapBytes == held);
+	world.Store.Destroy(again);
+	world.Frame();
 	{
 		const auto [red, green, blue] = counts("terrain-material.bmp");
 		CHECK(red > 20'000);
