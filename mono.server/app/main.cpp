@@ -11,6 +11,7 @@
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/StepCapture.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/examples/Scene.hpp>
 #include <engine/game/ScriptNetwork.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -51,6 +52,7 @@ int main(int argc, char **argv) {
 	// why the order matters.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::examples::DeclareFlags();
 	engine::world::DeclarePortalTraceFlags();
 
 	// **Both verbs, because a server is the one program that does both.** It

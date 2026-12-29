@@ -15,6 +15,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/OpenFiles.hpp>
+#include <engine/examples/Scene.hpp>
 #include <engine/game/ScriptNetwork.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -57,6 +58,7 @@ int main(int argc, char **argv) {
 	// the client it is previewing for.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::examples::DeclareFlags();
 	engine::world::DeclarePortalTraceFlags();
 	engine::render::DeclareFlags();
 	engine::assets::DeclareContentFlags(engine::assets::ContentVerb::Handle);

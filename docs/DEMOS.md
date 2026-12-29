@@ -13,6 +13,9 @@ its assets and its modules. In Studio, open the `Demos` menu. In the client, pas
 starts with a comment that says what it shows and how to run it. `TornadoSim`
 is an authored world, `builtin_demos/TornadoSim/TornadoSim.aworld`.
 
+A demo that can start in several ways reads attributes of its script. Give them to the client,
+the server or Studio with `--flag demo.attributes=NAME=VALUE,NAME=VALUE`.
+
 ## Demo list
 
 | Demo | What it shows |
@@ -39,7 +42,7 @@ is an authored world, `builtin_demos/TornadoSim/TornadoSim.aworld`.
 | `SurfaceMasks` | A hill painted red as "Vegetation" by a script, with a clearing erased at the top and a marker on every place `MaskService` scatters over the paint. |
 | `Weather`, `TornadoSim` | Clouds, weather presets and local fog; a storm that damages structures. |
 | `PathTracedRoom` | The reference path tracer: a mirror that shows what stands behind the camera, a shadow from outside the picture, colour carried from wall to wall. Run it with `--render-pipeline` and `PathTracedRoom.pipeline`. |
-| `NeonMirrorHall` | A dark hall of mirrors with coloured glass cubes, glass balls and strips of light, lit by a `RaytraceOptions` under `Lighting`. R turns the rays off and on, T steps through a sharp, a fast and a path traced setting, G has the glass bend the picture behind it in place of rays, U steps through the upscalers, of which there is none at first. |
+| `NeonMirrorHall` | A dark hall of mirrors with coloured glass cubes, glass balls and strips of light, lit by the ray tracing settings of `Lighting`. R turns the rays off and on, T steps through the profiles `Quality`, `Performance`, `Balanced` and `PathTraced`, G has the glass bend the picture behind it in place of rays, U steps through the upscalers, of which there is none at first. |
 | `RenderGraphStation` | One subgraph shared by two effects: a tight halo and a wide, hue-turned one round five lamps, both `station.halo` with other parameters. They stand at the start of the frame's `post` layer and need no wires. Run it with `--render-pipeline` and `RenderGraphStation.pipeline`, which is a set. |
 | `RecursionHall` | Two mirrors face each other beside a monitor that films itself. The frame states how deep, how sharp and how dear the inner views are, and names a cheaper frame for the monitor. Run it with `--render-pipeline` and `RecursionHall.pipeline`, which is a set. |
 | `ViewModes` | One harbour town seen in 3D, orthographic, pseudo 3D and 2D by one camera. Keys 1 to 4 choose, and until then it changes every six seconds. Add `--render-pipeline "Default 2D"` to see the frame made for flat games. |

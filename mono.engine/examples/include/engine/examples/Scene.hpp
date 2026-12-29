@@ -64,6 +64,23 @@ namespace engine::examples {
 	// @since v0.17
 	size_t MountSceneLibraries(ecs::Store &store, ecs::Entity script, std::string_view scene);
 
+	// The setting `demo.attributes`: a run's own attributes for the script of the demo it
+	// starts, as `Scene=Courtyard,Panel=false`. A demo that can start in several ways reads
+	// them, so a benchmark or a picture needs nobody at the keyboard.
+	//
+	// @return `false` when it was declared before.
+	// @since v0.28
+	bool DeclareFlags();
+
+	// Puts the attributes of `demo.attributes` on a demo's script: `true` and `false` as
+	// booleans, numbers as numbers and the rest as text. Does nothing without the setting.
+	//
+	// @param store  The world the script is in.
+	// @param script The demo's own script, before it runs.
+	// @return How many attributes were set.
+	// @since v0.28
+	size_t SetDemoAttributes(ecs::Store &store, ecs::Entity script);
+
 	// Mounts a demo's matching client camera script under StarterPlayerScripts.
 	// The template stays inert until a player's local script copy runs. Its
 	// source is filed with the world so saved demos can move between machines.

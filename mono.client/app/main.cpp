@@ -15,6 +15,7 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/OpenFiles.hpp>
 #include <engine/ecs/Components.hpp>
+#include <engine/examples/Scene.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/net/ConditionOptions.hpp>
 #include <engine/parallel/Jobs.hpp>
@@ -79,6 +80,7 @@ int main(int argc, char **argv) {
 	// declared its tables late would refuse its own settings.
 	engine::core::Config::DeclareEngineFlags();
 	engine::parallel::DeclareFlags();
+	engine::examples::DeclareFlags();
 	engine::world::DeclarePortalTraceFlags();
 	engine::render::DeclareFlags();
 	engine::assets::DeclareContentFlags(engine::assets::ContentVerb::Handle);

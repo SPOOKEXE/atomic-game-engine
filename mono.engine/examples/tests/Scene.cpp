@@ -7,6 +7,7 @@
 // is what can be: that each scene builds the *inputs* those passes need, in the
 // world, through the same bindings a game would use.
 
+#include <engine/core/Flags.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -1732,6 +1733,53 @@ TEST_CASE("a scene with no modules mounts nothing", "[examples][scene]") {
 	REQUIRE(holder != engine::ecs::NULL_ENTITY);
 
 	CHECK(engine::examples::MountSceneLibraries(store, holder, "Rings.luau") == 0);
+}
+
+TEST_CASE("a run gives the demo it starts attributes of its own", "[examples][scene]") {
+	using engine::core::Flags;
+	using engine::ecs::PropertyType;
+	const StagedAssets assets;
+	struct Clean {
+		~Clean() {
+			Flags::Reset();
+		}
+	} clean;
+	const auto mount = [](Store &store) {
+		std::string error;
+		REQUIRE(engine::examples::MountScene(store, ExamplePath("Rings.luau"), error));
+		const Entity program = store.FindFirstChild(store.FindFirstRoot("ServerScriptService"), "Rings");
+		REQUIRE(program != engine::ecs::NULL_ENTITY);
+		return program;
+	};
+	engine::ecs::AttributeValue held;
+	{
+		Store plain("attributes.none");
+		CHECK_FALSE(engine::ecs::GetAttribute(plain, mount(plain), Name("Scene"), held));
+	}
+
+	Flags::Reset();
+	REQUIRE(engine::examples::DeclareFlags());
+	REQUIRE(
+		Flags::Set(
+			"demo.attributes",
+			"Scene=Courtyard,Panel=false,Lamps=12.5,nonsense,=3,Empty=",
+			engine::core::FlagSource::CommandLine
+		) == engine::core::FlagStatus::Applied
+	);
+	Store store("attributes.some");
+	const Entity program = mount(store);
+	REQUIRE(engine::ecs::GetAttribute(store, program, Name("Scene"), held));
+	CHECK(held.Type == PropertyType::String);
+	CHECK(held.String == "Courtyard");
+	REQUIRE(engine::ecs::GetAttribute(store, program, Name("Panel"), held));
+	CHECK(held.Type == PropertyType::Bool);
+	CHECK_FALSE(held.Bool);
+	REQUIRE(engine::ecs::GetAttribute(store, program, Name("Lamps"), held));
+	CHECK(held.Type == PropertyType::Double);
+	CHECK(held.Double == 12.5);
+	REQUIRE(engine::ecs::GetAttribute(store, program, Name("Empty"), held));
+	CHECK(held.String.empty());
+	CHECK_FALSE(engine::ecs::GetAttribute(store, program, Name("nonsense"), held));
 }
 
 TEST_CASE("the ported libraries pass their own test suite", "[examples][scene]") {

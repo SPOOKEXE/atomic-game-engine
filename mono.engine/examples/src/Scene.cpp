@@ -1,6 +1,8 @@
+#include <engine/core/Flags.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/ecs/Attributes.hpp>
 #include <engine/ecs/Enums.hpp>
 #include <engine/ecs/Property.hpp>
 #include <engine/ecs/Store.hpp>
@@ -48,6 +50,57 @@ namespace engine::examples {
 		using scene::Transform;
 		using scene::WorldBounds;
 
+	}
+
+	namespace {
+		constexpr std::string_view ATTRIBUTES_FLAG = "demo.attributes";
+		constexpr std::array<core::FlagDescription, 1> DEMO_FLAGS{{
+			{ATTRIBUTES_FLAG,
+			 core::FlagKind::Text,
+			 "",
+			 "Attributes for the script of the demo that starts, as Scene=Courtyard,Panel=false"},
+		}};
+
+		ecs::AttributeValue AttributeOf(std::string_view text) {
+			ecs::AttributeValue value;
+			core::FlagValue read;
+			if (text == "true" || text == "false") {
+				value.Type = ecs::PropertyType::Bool;
+				value.Bool = text == "true";
+			} else if (core::ReadFlagValue(core::FlagKind::Number, text, read)) {
+				value.Type = ecs::PropertyType::Double;
+				value.Double = read.Number;
+			} else {
+				value.Type = ecs::PropertyType::String;
+				value.String = std::string(text);
+			}
+			return value;
+		}
+	}
+
+	bool DeclareFlags() {
+		return core::Flags::Declare(DEMO_FLAGS);
+	}
+
+	size_t SetDemoAttributes(Store &store, ecs::Entity script) {
+		if (!core::Flags::Has(ATTRIBUTES_FLAG)) return 0;
+		const std::string given(core::Flag(ATTRIBUTES_FLAG).Text());
+		size_t set = 0;
+		for (std::string_view rest = given; !rest.empty();) {
+			const size_t comma = rest.find(',');
+			const std::string_view one = rest.substr(0, comma);
+			rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+			const size_t equals = one.find('=');
+			if (equals == 0 || equals == std::string_view::npos ||
+				!ecs::SetAttribute(
+					store, script, core::Name(one.substr(0, equals)), AttributeOf(one.substr(equals + 1))
+				)) {
+				ENGINE_WARN("{}: '{}' is no NAME=VALUE", ATTRIBUTES_FLAG, one);
+				continue;
+			}
+			++set;
+		}
+		return set;
 	}
 
 	ecs::Entity MountDemoCamera(Store &store, std::string_view builderPath) {
@@ -321,6 +374,7 @@ namespace engine::examples {
 		// `script.MagicCore` - see `MountSceneLibraries` for why they hang off
 		// the script rather than off `ReplicatedStorage`.
 		(void)MountSceneLibraries(store, program, absolute.filename().string());
+		(void)SetDemoAttributes(store, program);
 		const auto mounted = MountDemoCamera(store, absolute.string());
 		if (camera != nullptr) *camera = mounted;
 		return true;
