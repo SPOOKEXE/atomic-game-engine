@@ -32,7 +32,7 @@ export type Options = {
 	Camera: Camera?,
 	-- Metres a second. Without it a light breeze of 3.
 	Wind: (() -> number)?,
-	-- 0 to 24. Without it `Lighting.ClockTime`.
+	-- 0 to 24. Without it the `Hour` that `WildSky` keeps on `Lighting`, or `Lighting.ClockTime`.
 	Hour: (() -> number)?,
 	-- 0 dry to 1 a downpour. Without it dry.
 	Rain: (() -> number)?,
@@ -83,7 +83,7 @@ local function placeNow(from: Options): Choose.Place
 	local sensed = Senses.Now()
 	return {
 		Wind = gusts(math.max(read(from.Wind, 3), 0)),
-		Hour = read(from.Hour, Lighting.ClockTime) % 24,
+		Hour = read(from.Hour, (Lighting:GetAttribute("Hour") :: number?) or Lighting.ClockTime) % 24,
 		Rain = math.clamp(read(from.Rain, 0), 0, 1),
 		Roof = sensed.Roof,
 		Broadleaf = sensed.Broadleaf,

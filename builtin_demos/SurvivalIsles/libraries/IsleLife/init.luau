@@ -343,7 +343,7 @@ function IsleLife.Start(options: { Layer: VegetationLayer, Houses: Instance })
 				table.remove(fires, index)
 			end
 		end
-		local hour = Lighting.ClockTime
+		local hour = (Lighting:GetAttribute("Hour") :: number?) or Lighting.ClockTime
 		local night = hour < 6 or hour > 20
 		for _, somebody in Players:GetPlayers() do
 			local player = somebody :: Player

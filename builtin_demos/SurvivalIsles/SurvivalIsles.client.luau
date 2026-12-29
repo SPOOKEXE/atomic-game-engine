@@ -400,7 +400,7 @@ if script:GetAttribute("Panel") ~= false then
 				{ Kind = "slider", Key = "Clouds", Label = "Clouds", Low = 0, High = 1, Write = share },
 				{ Kind = "slider", Key = "Mist", Label = "Mist", Low = 0, High = 1, Write = share },
 				{ Kind = "slider", Key = "Wind", Label = "Wind", Hint = "Leaves, waves and sound", Low = 0, High = 1, Write = share },
-				{ Kind = "slider", Key = "Season", Label = "Spring to autumn", Low = 0, High = 0.5, Write = function(value: number): string
+				{ Kind = "slider", Key = "Season", Label = "Spring to autumn", Low = 0, High = 0.6, Write = function(value: number): string
 					return if value < 0.13 then "spring" elseif value < 0.38 then "summer" else "autumn"
 				end },
 			} },

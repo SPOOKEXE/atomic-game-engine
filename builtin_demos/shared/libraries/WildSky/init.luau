@@ -217,13 +217,16 @@ end
 -- What the sky shows for the sun's height: the sine of it, from below the horizon to overhead.
 type Key = { Height: number, Zenith: Color3, Horizon: Color3, Sun: Color3, Power: number, Sky: number }
 local KEYS: { Key } = {
-	{ Height = -0.3, Zenith = Color3.fromRGB(10, 14, 30), Horizon = Color3.fromRGB(26, 34, 54), Sun = Color3.fromRGB(255, 120, 60), Power = 0, Sky = 0.1 },
-	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 0.45 },
+	{ Height = -0.3, Zenith = Color3.fromRGB(18, 27, 52), Horizon = Color3.fromRGB(42, 54, 80), Sun = Color3.fromRGB(255, 120, 60), Power = 0, Sky = 1.5 },
+	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 0.8 },
 	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 0.8 },
 	{ Height = 0.25, Zenith = Color3.fromRGB(78, 122, 184), Horizon = Color3.fromRGB(216, 214, 206), Sun = Color3.fromRGB(255, 216, 166), Power = 2.2, Sky = 1 },
 	{ Height = 0.55, Zenith = Color3.fromRGB(70, 122, 192), Horizon = Color3.fromRGB(194, 212, 226), Sun = Color3.fromRGB(255, 240, 216), Power = 2.35, Sky = 1 },
 	{ Height = 1, Zenith = Color3.fromRGB(60, 116, 190), Horizon = Color3.fromRGB(186, 208, 226), Sun = Color3.fromRGB(255, 247, 232), Power = 2.5, Sky = 1 },
 }
+
+-- The moon stands across from the sun, so it is up while the sun is down and always full.
+local MOON = { Colour = Color3.fromRGB(178, 204, 255), Power = 0.3 }
 
 local function keyAt(height: number): Key
 	local before = KEYS[1]
@@ -284,12 +287,21 @@ function WildSky.Set(sky: Sky)
 	local toSun = Vector3.new(math.sin(angle), math.cos(angle) * math.cos(latitude), math.cos(angle) * math.sin(latitude))
 	local key = keyAt(toSun.Y)
 	local closed = smooth(0.6, 0.95, now.Cover)
+	-- The engine has one light in its sky. By night it is the moon, and it changes over while neither shines.
+	local night = toSun.Y < -0.06
+	if night then
+		toSun = -toSun
+		key.Sun = MOON.Colour
+		key.Power = MOON.Power * smooth(0.06, 0.3, toSun.Y)
+	end
 	local power = key.Power * now.Sun * (1 - 0.86 * closed)
 	local dull = Color3.fromRGB(168, 174, 182)
 	local horizon, zenith = key.Horizon:Lerp(dull, closed * 0.85 * key.Sky), key.Zenith:Lerp(dull, closed * 0.8 * key.Sky)
 
 	Lighting.GeographicLatitude = now.Latitude
-	Lighting.ClockTime = now.Hour
+	Lighting.ClockTime = if night then (now.Hour + 12) % 24 else now.Hour
+	-- What a clock shows, for whoever asks for the time and not for the light.
+	Lighting:SetAttribute("Hour", now.Hour)
 	-- The engine's sun fades with its height; this one keeps its strength down to the haze.
 	Lighting.Brightness = power / math.max(toSun.Y, 0.12)
 	Lighting.SunColor = linear(key.Sun):Lerp(Color3.new(1, 1, 1), closed)
@@ -303,6 +315,11 @@ function WildSky.Set(sky: Sky)
 	dome.HorizonColor = shown(horizon)
 	dome.GroundColor = shown(Color3.new(horizon.R * 0.7, horizon.G * 0.72, horizon.B * 0.7))
 	dome.SunSize = if closed < 0.9 then 0.0006 else 0
+
+	local stars = part("StarsEffect", "WildStars") :: StarsEffect
+	stars.Enabled = night
+	stars.Density = 0.03
+	stars.Brightness = 0.7 * smooth(0.06, 0.3, toSun.Y) * (1 - closed)
 
 	local haze = part("FogEffect", "WildHaze") :: FogEffect
 	haze.Color = horizon
@@ -326,10 +343,11 @@ function WildSky.Set(sky: Sky)
 	clouds:SetMaterialParameter("haze", Rect.new(mist.R, mist.G, mist.B, now.Sight))
 	local above = shown(zenith:Lerp(horizon, 0.5))
 	clouds:SetMaterialParameter("air", Rect.new(above.R, above.G, above.B, now.Seed))
+	-- Eyes see little colour by moonlight.
 	local film = pass("WildFilm", FILM, 2)
 	film:SetMaterialParameter("light", Rect.new(sunlight.R * strength, sunlight.G * strength, sunlight.B * strength, now.Cover))
 	film:SetMaterialParameter("haze", Rect.new(mist.R, mist.G, mist.B, now.Sight))
-	film:SetMaterialParameter("look", Rect.new(1.02, 1 - closed, 0, 0))
+	film:SetMaterialParameter("look", Rect.new(if night then 1.02 - 0.45 * smooth(0.06, 0.3, toSun.Y) else 1.02, 1 - closed, 0, 0))
 	film:SetMaterialParameter("sun", Rect.new(toSun.X, toSun.Y, toSun.Z, 0))
 end
 

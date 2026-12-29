@@ -53,7 +53,7 @@ local AIR: Settings = {
 	Clouds = 0.45,
 	Mist = 0.1,
 	Wind = 0.3,
-	-- 0 spring, 0.25 summer, 0.5 autumn.
+	-- 0 spring, 0.25 summer, 0.6 the height of autumn.
 	Season = 0.25,
 }
 local BASE: Settings = table.clone(LAND)
@@ -209,7 +209,7 @@ local function again()
 end
 
 local LIMITS: { [string]: { number } } = {
-	Seed = { 1, 999999 }, Radius = { 400, 2500 }, Height = { 30, 600 }, Towns = { 0, 8 }, Hour = { 0, 24 }, Pace = { 0, 12 }, Clouds = { 0, 1 }, Season = { 0, 0.5 },
+	Seed = { 1, 999999 }, Radius = { 400, 2500 }, Height = { 30, 600 }, Towns = { 0, 8 }, Hour = { 0, 24 }, Pace = { 0, 12 }, Clouds = { 0, 1 }, Season = { 0, 0.6 },
 }
 local dice = Random.new()
 control.OnServerEvent:Connect(function(player: Player, key: any, value: any)
