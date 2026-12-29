@@ -1,0 +1,237 @@
+--!native
+--!strict
+--!optimize 2
+-- Lays out schools: which fish of it is where, clear of rock and sand. All of it is worked out while the reef is
+-- made, so nothing is asked of the sea floor later.
+
+local Library = script.Parent.Parent
+local Ground = require(Library.ReefBed.Ground)
+local Mesh = require(Library.ReefKit.Mesh)
+local Schools = require(script.Parent.Schools)
+local Swim = require(script.Parent.Swim)
+
+local Lay = {}
+
+local chance = Mesh.Chance
+
+-- Three numbers from 0 to 1 that fill a box evenly as `index` grows, unlike dice, which leave clumps and holes.
+local function Even(index: number, seed: number): (number, number, number)
+	local start = 0.5 + seed * 0.137
+	return (start + index * 0.8191725134) % 1, (start + index * 0.6710436067) % 1, (start + index * 0.5497004779) % 1
+end
+
+local function Between(range: { number }, share: number): number
+	return range[1] + (range[2] - range[1]) * share
+end
+
+export type Cloud = {
+	Name: string,
+	Kind: string,
+	Detail: string,
+	Count: number,
+	-- The least and the greatest length.
+	Size: { number },
+	At: Vector3,
+	Half: Vector3,
+	-- The least and the most metres to the ground.
+	Near: { number },
+	Dart: number,
+	Every: number,
+	Facing: number,
+	Loose: number?,
+	Wriggle: number?,
+}
+
+-- Fish that stand in the water round a place, and dart.
+function Lay.Cloud(cloud: Cloud, seed: number, parent: Instance): Schools.School
+	local fish: { Schools.One } = {}
+	local half, reach = cloud.Half, 0
+	local try = 0
+	while #fish < cloud.Count and try < cloud.Count * 14 do
+		try += 1
+		local x, y, z = Even(try, seed)
+		local place = Vector3.new(x * 2 - 1, y * 2 - 1, z * 2 - 1)
+		local out = place.Magnitude
+		if out > 1 then
+			continue
+		end
+		place *= half
+		local at = cloud.At + place
+		local clear = Ground.Distance(at)
+		-- Fewer the further they are from cover.
+		local most = cloud.Near[1] + (cloud.Near[2] - cloud.Near[1]) * (0.25 + 0.75 * chance(seed, try, 1))
+		if clear < cloud.Near[1] or clear > most then
+			continue
+		end
+		reach = math.max(reach, place.Magnitude)
+		local small = chance(seed, try, 2)
+		table.insert(fish, {
+			Place = place,
+			Seed = chance(seed, try, 3),
+			Size = Between(cloud.Size, small * small),
+			Pace = cloud.Loose or 1,
+			Mode = Swim.Hover,
+			Set = { math.min(cloud.Dart, math.max(clear - 0.1, 0.05)), cloud.Every, cloud.Facing, cloud.Wriggle or 0 },
+		})
+	end
+	assert(#fish > 0, `{cloud.Name}: no room for fish`)
+	return Schools.New(cloud.Name, cloud.Kind, cloud.Detail, fish, CFrame.new(cloud.At), reach + cloud.Dart * 2 + 1.5, parent)
+end
+
+export type Stream = {
+	Name: string,
+	Kind: string,
+	Detail: string,
+	Count: number,
+	Size: { number },
+	-- Four places that the school goes through.
+	Way: { Vector3 },
+	Pace: number,
+	-- Metres from its first fish to its last, and from its middle to the outermost at the side and above.
+	Long: number,
+	Wide: number,
+	High: number,
+	-- Metres along the way that its first fish is at when the shot begins.
+	Begin: number,
+	Weave: number?,
+	Row: number?,
+	Steady: number?,
+	-- Metres that must stay between a fish and the ground.
+	Clear: number?,
+}
+
+export type Line = { At: CFrame, Bend: Vector3, Finish: Vector3, Lead: number, Long: number }
+
+-- The bent line through four places, as `Swim` wants it.
+function Lay.Line(way: { Vector3 }): Line
+	local a, p, q, d = way[1], way[2], way[3], way[4]
+	local b = (p * 18 - a * 5 - q * 9 + d * 2) / 6
+	local c = (q * 18 + a * 2 - p * 9 - d * 5) / 6
+	local long, last = 0, a
+	for step = 1, 32 do
+		local k = step / 32
+		local n = 1 - k
+		local here = a * (n * n * n) + b * (3 * n * n * k) + c * (3 * n * k * k) + d * (k * k * k)
+		long += (here - last).Magnitude
+		last = here
+	end
+	return { At = CFrame.lookAt(a, b), Bend = c - a, Finish = d - a, Lead = (b - a).Magnitude, Long = long }
+end
+
+-- Where a fish is when the line has been swum to `along` metres, as the shader finds it but for the weaving.
+function Lay.On(line: Line, along: number, x: number, y: number): Vector3
+	local s = along / line.Long
+	local k = math.clamp(s, 0, 1)
+	local n = 1 - k
+	local b, c, d = line.At.LookVector * line.Lead, line.Bend, line.Finish
+	local go = (b * (n * n) + (c - b) * (2 * n * k) + (d - c) * (k * k)) * 3
+	local at = b * (3 * n * n * k) + c * (3 * n * k * k) + d * (k * k * k) + go * (s - k)
+	local right = go:Cross(Vector3.yAxis).Unit
+	return line.At.Position + at + right * x + right:Cross(go).Unit * y
+end
+
+-- Fish that go along a way through a shot of `seconds`. Those that would meet rock on it swim nearer its middle, or
+-- are left out.
+function Lay.Stream(stream: Stream, seconds: number, seed: number, parent: Instance): (Schools.School, Line)
+	local line = Lay.Line(stream.Way)
+	local weave = stream.Weave or 0.15
+	local clear = (stream.Clear or 0.3) + weave
+	local fish: { Schools.One } = {}
+	local reach = 0
+	for index = 1, stream.Count do
+		local u, w, l = Even(index, seed)
+		local round, out = u * 2 * math.pi, math.sqrt(w)
+		-- Blunt in front and thin behind.
+		local back = l * stream.Long
+		local full = math.min(1, 0.45 + l * 5) * (1 - 0.55 * math.max(l - 0.6, 0) / 0.4)
+		local x, y = math.cos(round) * out * full * stream.Wide, math.sin(round) * out * full * stream.High
+		local fits = false
+		for _ = 1, 3 do
+			fits = true
+			for step = 0, 14 do
+				local at = Lay.On(line, stream.Begin + stream.Pace * seconds * step / 14 - back, x, y)
+				if at.Y > -0.5 or Ground.Distance(at) < clear then
+					fits = false
+					break
+				end
+			end
+			if fits then
+				break
+			end
+			x *= 0.5
+			y *= 0.5
+		end
+		if not fits then
+			continue
+		end
+		for step = 0, 4 do
+			local at = Lay.On(line, stream.Begin + stream.Pace * seconds * step / 4 - back, x, y)
+			reach = math.max(reach, (at - line.At.Position).Magnitude)
+		end
+		table.insert(fish, {
+			Place = Vector3.new(x, y, back - stream.Begin),
+			Seed = chance(seed, index, 3),
+			Size = Between(stream.Size, chance(seed, index, 2)),
+			Pace = stream.Pace,
+			Mode = Swim.Stream,
+			Set = { weave, line.Long, stream.Row or 0, stream.Steady or 0.3 },
+		})
+	end
+	if #fish < stream.Count * 0.8 then
+		warn(`Reef: {stream.Name} has room for {#fish} of {stream.Count} fish`)
+	end
+	return Schools.New(stream.Name, stream.Kind, stream.Detail, fish, line.At, reach + weave * 2 + 2, parent), line
+end
+
+export type Mill = {
+	Name: string,
+	Kind: string,
+	Detail: string,
+	Count: number,
+	Size: { number },
+	At: Vector3,
+	-- Of the ring: its radius, half its thickness and half its height.
+	Ring: number,
+	Thick: number,
+	High: number,
+	-- How much wider it is at the top, as a share of its radius.
+	Flare: number,
+	Pace: number,
+}
+
+-- Fish that go round and round in a ring as thick as a ball.
+function Lay.Mill(mill: Mill, seed: number, parent: Instance): Schools.School
+	local fish: { Schools.One } = {}
+	for index = 1, mill.Count do
+		local u, w, l = Even(index, seed)
+		table.insert(fish, {
+			Place = Vector3.new(u * 2 * math.pi, w * 2 * math.pi, l ^ 0.5),
+			Seed = chance(seed, index, 3),
+			Size = Between(mill.Size, chance(seed, index, 2)),
+			Pace = mill.Pace,
+			Mode = Swim.Mill,
+			Set = { mill.Ring, mill.Thick, mill.High, mill.Flare },
+		})
+	end
+	local reach = math.max(mill.Ring * (1 + mill.Flare) + mill.Thick, mill.High) * 1.25 + 2
+	return Schools.New(mill.Name, mill.Kind, mill.Detail, fish, CFrame.new(mill.At), reach, parent)
+end
+
+-- The nearest place to `at`, or nearly, that is `clear` metres from the ground.
+function Lay.Free(at: Vector3, clear: number): Vector3
+	for _ = 1, 40 do
+		local far = Ground.Distance(at)
+		if far >= clear then
+			break
+		end
+		at += (Ground.Normal(at) + Vector3.yAxis * 0.4) * (clear - far)
+	end
+	return at
+end
+
+-- One fish in the water at a place of its own.
+function Lay.One(place: Vector3, size: number, seed: number, dart: number, every: number, facing: number, loose: number, wriggle: number): Schools.One
+	return { Place = place, Seed = seed, Size = size, Pace = loose, Mode = Swim.Hover, Set = { dart, every, facing, wriggle } }
+end
+
+return Lay

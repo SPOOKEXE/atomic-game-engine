@@ -125,6 +125,31 @@ function Mesh.Grid(b: Builder, first: number, row: number, rows: number, flip: b
 	end
 end
 
+-- `count` copies of what was built, in one mesh. `row` writes the three free rows of a copy, twelve numbers of
+-- 32 bits, and every point of that copy carries them.
+function Mesh.Repeat(one: Builder, count: number, row: (copy: number, rows: buffer) -> ()): Builder
+	local b = Mesh.New(one.Count * count + 2)
+	b.Order = buffer.create(one.Corners * count * 4)
+	local rows = buffer.create(48)
+	local bytes = one.Count * STRIDE
+	for copy = 0, count - 1 do
+		local start, first = copy * bytes, copy * one.Count
+		buffer.copy(b.Points, start, one.Points, 0, bytes)
+		row(copy, rows)
+		for index = 0, one.Count - 1 do
+			buffer.copy(b.Points, start + index * STRIDE + 32, rows, 0, 48)
+			buffer.writeu32(b.Welds, (first + index) * 4, first + buffer.readu32(one.Welds, index * 4))
+		end
+		local order = copy * one.Corners * 4
+		for corner = 0, one.Corners - 1 do
+			buffer.writeu32(b.Order, order + corner * 4, first + buffer.readu32(one.Order, corner * 4))
+		end
+	end
+	b.Count, b.Corners = one.Count * count, one.Corners * count
+	b.Low, b.High = one.Low, one.High
+	return b
+end
+
 -- Whoever hands the engine a mesh waits for the end of a frame. So most go off by themselves, and only every
 -- one of so many waits. A part may name a mesh that is still on its way.
 local TOGETHER = 24
