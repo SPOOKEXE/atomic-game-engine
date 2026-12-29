@@ -1,6 +1,6 @@
 # launcher - module invariants
 
-L13, `client` tier. A window that picks a mode, builds a command line and starts the staged program. Configured only
+Program band (no layer), `client` tier. A window that picks a mode, builds a command line and starts the staged program. Configured only
 under `MONO_BUILD_CLIENT`, because it links a renderer and Dear ImGui.
 
 ## It links none of the programs it starts

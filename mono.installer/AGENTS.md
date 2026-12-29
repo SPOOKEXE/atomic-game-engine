@@ -1,6 +1,6 @@
 # installer - module invariants
 
-L13, `client` tier. A window that picks components, downloads their archives from a GitHub release, verifies
+Program band (no layer), `client` tier. A window that picks components, downloads their archives from a GitHub release, verifies
 them, and installs them as `<root>/<component>/<component>` - the staged tree every other program expects.
 Configured only under `MONO_BUILD_CLIENT`, because that is where SDL and Dear ImGui are configured.
 

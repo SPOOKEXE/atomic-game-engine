@@ -27,7 +27,7 @@ starts a server and two clients on one machine.
 
 | Thing | Rule |
 |---|---|
-| The tree and all properties | A client write or create on the replica raises. |
+| The tree and all properties | A client write to a replicated instance raises. What a client script creates is its own: no other machine sees it. |
 | Player characters | A client sends direction, jump and possession. It sends no positions. |
 | Data stores, HTTP, WebSockets | Server scripts only. |
 | Teleports | The server moves players. A client can only ask. |

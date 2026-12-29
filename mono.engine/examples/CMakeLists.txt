@@ -1,4 +1,4 @@
-# L10. The example scene, and the systems that move it.
+# L12. The example scene, and the systems that move it.
 #
 # Above `script` at L9, because it loads one; above `scene` at L7, because what
 # a script builds is made of those components.

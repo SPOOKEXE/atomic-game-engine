@@ -90,7 +90,7 @@ Each call yields and returns `(value, status, version)`. Check `status`: `Ok`, `
 
 ## Rules that catch mistakes
 
-- Client writes are local. Change shared state on the server.
+- A client write to a replicated instance raises, and what a client creates is seen by that client only. Change shared state on the server.
 - A client request holds 4096 bytes of arguments and raises past it. A server push holds 64 KiB. Tables nest 16 deep.
 - An event arrives after everything the server changed before it, but a part's position may be older. Send positions as arguments. [Guide](../../docs/engine/SCRIPT_REMOTE_EVENTS.md).
 - An instance argument can be `nil` when it was destroyed, is out of view or is hidden.
