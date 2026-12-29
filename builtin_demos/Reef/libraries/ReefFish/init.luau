@@ -30,6 +30,9 @@ type Live = {
 	Slots: number,
 	Shown: boolean,
 	Home: CFrame,
+	-- For a school that is always there: the shots it is near enough to be seen in, and to cast shadows in.
+	Seen: { [number]: boolean }?,
+	Casts: { [number]: boolean }?,
 }
 
 local live: { Live } = {}
@@ -75,6 +78,23 @@ local FEARS: { [string]: { string } } = {
 	Manta = { "Manta" },
 }
 
+-- The shots whose eye comes as near to a place as this.
+local function Within(at: Vector3, metres: number): { [number]: boolean }
+	local found: { [number]: boolean } = {}
+	for index = 1, Shots.Count do
+		local start = Shots.Start(index)
+		local finish = if index < Shots.Count then Shots.Start(index + 1) else Shots.Length
+		for step = 0, 5 do
+			local eye = Shots.View(start + (finish - start) * (step + 0.01) / 5.02).Frame.Position
+			if (eye - at).Magnitude < metres then
+				found[index] = true
+				break
+			end
+		end
+	end
+	return found
+end
+
 function Fish.Build(stage: any)
 	table.clear(live)
 	for name in FEARS do
@@ -89,7 +109,11 @@ function Fish.Build(stage: any)
 		animalAt = if taken then found.Place else nil
 	end
 	for index, home in Plan.Homes do
-		Add(Lay.Cloud(home, index, stage.Root), nil, nil, nil, if home.Kind == "Sweeper" then 1.15 else 0.7)
+		local one = Add(Lay.Cloud(home, index, stage.Root), nil, nil, nil, if home.Kind == "Sweeper" then 1.15 else 0.7)
+		if home.Detail ~= "Far" then
+			one.Casts = Within(home.At, home.Half.Magnitude + 4)
+		end
+		one.Seen = Within(home.At, home.Half.Magnitude + 26)
 		stage.Pause()
 	end
 	for index, travel in Plan.Travels do
@@ -140,7 +164,8 @@ end
 
 function Fish.Step(clock: number, eye: CFrame)
 	local fears: { [string]: Rect } = {}
-	local here = FEARS[NAMES[Shots.At(clock)]] or {}
+	local shot = Shots.At(clock)
+	local here = FEARS[NAMES[shot]] or {}
 	local function of(name: string): Rect
 		local known = fears[name] or Fear(name, clock)
 		fears[name] = known
@@ -148,7 +173,10 @@ function Fish.Step(clock: number, eye: CFrame)
 	end
 	for _, one in live do
 		local start = one.Start
-		local shown = start == nil or (clock >= start and clock < one.Finish)
+		local shown = if start then clock >= start and clock < one.Finish else one.Seen == nil or one.Seen[shot] == true
+		if one.Casts then
+			one.Part.CastShadow = one.Casts[shot] == true
+		end
 		if shown ~= one.Shown then
 			one.Shown = shown
 			one.Part.CFrame = if shown then one.Home else AWAY

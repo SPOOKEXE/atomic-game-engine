@@ -76,6 +76,8 @@ function Schools.New(name: string, kind: string, detail: string, fish: { One }, 
 	local shape = Mesh.Finish(whole, `ReefFish {name}`, false, reach)
 	local part = Mesh.Part(name, shape, Dress(), at, parent)
 	part:SetAttribute("OnCut", true)
+	-- What is far off or tiny costs the shadow maps more than its shadow is worth.
+	part.CastShadow = detail ~= "Far"
 	return { Part = part, Name = name, Count = #fish, Triangles = shape.Triangles }
 end
 

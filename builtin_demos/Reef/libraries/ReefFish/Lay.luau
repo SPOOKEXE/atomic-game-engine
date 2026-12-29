@@ -47,7 +47,7 @@ function Lay.Cloud(cloud: Cloud, seed: number, parent: Instance): Schools.School
 	local fish: { Schools.One } = {}
 	local half, reach = cloud.Half, 0
 	local try = 0
-	while #fish < cloud.Count and try < cloud.Count * 14 do
+	while #fish < cloud.Count and try < cloud.Count * 30 do
 		try += 1
 		local x, y, z = Even(try, seed)
 		local place = Vector3.new(x * 2 - 1, y * 2 - 1, z * 2 - 1)
@@ -61,6 +61,11 @@ function Lay.Cloud(cloud: Cloud, seed: number, parent: Instance): Schools.School
 		-- Fewer the further they are from cover.
 		local most = cloud.Near[1] + (cloud.Near[2] - cloud.Near[1]) * (0.25 + 0.75 * chance(seed, try, 1))
 		if clear < cloud.Near[1] or clear > most then
+			continue
+		end
+		-- In bunches, with thin water between them.
+		local bunch = math.noise(at.X * 0.55 + seed, at.Y * 0.7, at.Z * 0.55) * 1.6 + 0.55
+		if chance(seed, try, 4) > bunch then
 			continue
 		end
 		reach = math.max(reach, place.Magnitude)

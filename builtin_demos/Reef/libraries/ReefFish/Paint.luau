@@ -43,7 +43,7 @@ Coat Painted(int kind, float t, float y, float h, int part, float s, float out_,
 		gold = max(gold, part == 3 ? 1.0 : 0.0);
 		if (part == 1) gold = 1.0;
 		if (part == 2 || part == 4 || part == 5) { gold = 0.0; c.Colour = vec3(0.75, 0.85, 0.95); }
-		c.Colour = mix(c.Colour, vec3(1.0, 0.66, 0.012), gold);
+		c.Colour = mix(c.Colour, vec3(1.0, 0.58, 0.008), gold);
 		c.Metal = 0.25; c.Rough = 0.27;
 	} else if (kind == SERGEANT) {
 		c.Colour = mix(vec3(0.80, 0.86, 0.84), vec3(0.42, 0.56, 0.56), smoothstep(-0.2, 0.8, up));
@@ -145,8 +145,8 @@ Coat Painted(int kind, float t, float y, float h, int part, float s, float out_,
 		if (part == 3 || part == 1 || part == 2) c.Colour = mix(c.Colour, vec3(0.08, 0.10, 0.45), smoothstep(0.88, 0.97, out_));
 		c.Scale = 60.0; c.Rough = 0.5; c.Clear *= 0.3;
 	} else if (kind == JACK) {
-		c.Colour = mix(vec3(0.78, 0.82, 0.84), vec3(0.17, 0.25, 0.28), smoothstep(0.05, 0.95, up));
-		c.Metal = 0.55; c.Rough = 0.27; c.Scale = 90.0;
+		c.Colour = mix(vec3(0.94, 0.96, 0.95), vec3(0.14, 0.22, 0.25), smoothstep(0.0, 0.9, up));
+		c.Metal = 0.9; c.Rough = 0.27; c.Scale = 90.0;
 		// Dark scutes along the root of the tail, and the white tip on the back.
 		c.Colour = mix(c.Colour, vec3(0.06, 0.07, 0.08), fin ? 0.0 : Bar(y, 0.0, 0.007, 0.003) * smoothstep(0.52, 0.6, t));
 		c.Colour = mix(c.Colour, vec3(0.03), fin ? 0.0 : Bar(t, 0.235, 0.008, 0.004) * Bar(y, 0.045, 0.012, 0.005));
@@ -154,10 +154,22 @@ Coat Painted(int kind, float t, float y, float h, int part, float s, float out_,
 		if (part == 1) c.Colour = mix(c.Colour, vec3(0.9), smoothstep(0.8, 0.95, out_) * step(s, 0.2));
 	} else if (kind == SWEEPER) {
 		// One sees into it: a silver belly in front, and a copper glass behind with the backbone in it.
-		c.Colour = mix(vec3(0.80, 0.42, 0.20), vec3(0.42, 0.18, 0.10), smoothstep(-0.2, 0.9, up));
+		c.Colour = mix(vec3(0.98, 0.52, 0.30), vec3(0.62, 0.27, 0.15), smoothstep(-0.2, 0.9, up));
 		c.Colour = mix(c.Colour, vec3(0.92, 0.80, 0.66), fin ? 0.0 : smoothstep(0.42, 0.30, t) * smoothstep(0.5, -0.1, h));
 		c.Colour = mix(c.Colour, vec3(0.30, 0.08, 0.04), fin ? 0.0 : 0.6 * Bar(y, 0.012, 0.006, 0.004) * smoothstep(0.3, 0.4, t));
-		c.Metal = fin ? 0.0 : 0.35 * smoothstep(0.5, 0.3, t); c.Rough = 0.22; c.Clear = fin ? 0.8 : 0.35 * smoothstep(0.3, 0.6, t);
+		c.Metal = fin ? 0.25 : mix(0.45, 0.85, smoothstep(0.5, 0.3, t)); c.Rough = 0.16; c.Clear = fin ? 1.0 : 0.35 + 0.5 * smoothstep(0.3, 0.6, t);
+	} else if (kind == SNAPPER) {
+		c.Colour = mix(vec3(0.90, 0.88, 0.78), vec3(1.0, 0.56, 0.012), smoothstep(-0.75, -0.15, up));
+		// Four lines from the head to the tail, that follow the back.
+		float lane = h * 4.1 + 0.55 + 0.35 * t;
+		float blue = Bar(fract(lane), 0.5, 0.17, 0.05) * step(0.0, lane) * step(lane, 4.0) * smoothstep(0.80, 0.72, t) * smoothstep(0.04, 0.10, t);
+		c.Colour = mix(c.Colour, vec3(0.16, 0.45, 0.95), fin ? 0.0 : blue);
+		if (fin) c.Colour = vec3(1.0, 0.58, 0.02);
+		c.Rough = 0.33; c.Metal = 0.1;
+	} else if (kind == SILVERSIDE) {
+		c.Colour = mix(vec3(0.92, 0.95, 0.97), vec3(0.22, 0.36, 0.34), smoothstep(0.25, 0.8, up));
+		c.Colour = mix(c.Colour, vec3(0.75, 0.95, 1.0), fin ? 0.0 : Bar(h, 0.25, 0.12, 0.05));
+		c.Metal = 0.95; c.Rough = 0.2;
 	} else if (kind == CLOWN) {
 		vec3 orange = mix(vec3(1.0, 0.24, 0.012), vec3(0.86, 0.085, 0.002), smoothstep(-0.7, 0.9, up));
 		c.Colour = mix(orange, vec3(1.0, 0.36, 0.02), smoothstep(0.12, 0.0, t) * 0.7);
@@ -243,7 +255,15 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Bright sand and the water itself throw light back up from below.
 	vec3 fill = colour * lighting.OutdoorAmbient.rgb * vec3(0.75, 1.0, 1.0) * (0.10 + 0.22 * clamp(0.6 - n.y, 0.0, 1.0));
 	o.Emissive = through * clear + fill * (1.0 - ball) + colour * edge * 0.05;
-	o.Metalness = c.Metal * (1.0 - ball) * (fin ? 0.3 : smoothstep(0.95, 0.2, h));
+	// Silver is a mirror of the sea: bright from above, blue from the side, green from the sand. So a fish that leans
+	// flashes, and one that does not is hard to see.
+	float mirror = c.Metal * (1.0 - ball) * (fin ? 0.3 : smoothstep(0.95, 0.2, h));
+	float high = reflect(-i.View, o.Normal).y;
+	vec3 sea = mix(vec3(0.02, 0.17, 0.36), vec3(1.3, 1.9, 1.9), smoothstep(0.02, 0.8, high + 0.12 * (seed - 0.5)));
+	sea = mix(sea, vec3(0.26, 0.50, 0.50), smoothstep(0.0, -0.7, high));
+	o.Albedo *= 1.0 - 0.65 * mirror;
+	o.Emissive = o.Emissive * (1.0 - 0.5 * mirror) + sea * colour * lighting.OutdoorAmbient.rgb * mirror * 1.1;
+	o.Metalness = 0.0;
 	o.Roughness = mix(c.Rough, 0.06, ball);
 	o.Specular = mix(fin ? 0.4 : 0.7, 1.0, ball);
 	o.Occlusion = fin ? 1.0 : mix(0.75, 1.0, smoothstep(-1.0, -0.2, h));

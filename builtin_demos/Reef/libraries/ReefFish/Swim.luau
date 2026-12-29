@@ -118,7 +118,8 @@ void Vertex(inout VertexInput v) {
 		// A wrasse or a parrotfish rows with the fins at its sides and hardly bends.
 		flap = mode < 0.5 ? set.z : 0.0;
 		strong = 0.075 * (1.0 - 0.75 * flap);
-		lean += across * 0.12 * sin(t * 1.1 + seed * 44.0);
+		// It rolls a little by itself, and more in a crowd that goes round: that is what makes a ball of jacks glitter.
+		lean += across * (mode < 0.5 ? 0.12 : 0.24) * sin(t * 1.1 + seed * 44.0);
 	} else {
 		float climb = clamp(go.y / max(size * 6.0, 0.3), -0.75, 0.75) + 0.12 * sin(t * 0.7 + seed * 20.0);
 		float yaw = yaws[1];
