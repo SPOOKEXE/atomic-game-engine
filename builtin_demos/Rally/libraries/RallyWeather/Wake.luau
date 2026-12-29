@@ -10,12 +10,13 @@
 local Vehicle = require(script.Parent.Parent.RallyDrive.Vehicle)
 
 local SOURCE = [[
-// The eye's turn and how sharply the water's way bends to the left; the middle of the rear axle on the road, from the eye, and
+// Metres to the left that the water has got by itself at a quarter, half, three quarters and all of its reach: each part of it flies on
+// the way it was thrown and does not turn with the car; the middle of the rear axle on the road, from the eye, and
 // how far the mist has fallen back; which way the water goes and how the car stands to it, radians, and how much each front
 // tyre throws; the same for the rear ones, how much of the whole plume each of them has, and
 // how many metres back it reaches: at a start it has not flown far yet. A pass takes sixteen numbers, so the two shares are one:
 // thousandths of the left tyre's, and behind the point the right one's.
-#pragma parameter vec4 eye = 0, 0, 0, 0
+#pragma parameter vec4 flown = 0, 0, 0, 0
 #pragma parameter vec4 axle = 0, 0, 0, 0
 #pragma parameter vec4 course = 0, 0, 0, 0
 #pragma parameter vec4 rear = 0, 0, 0, 9
@@ -153,10 +154,15 @@ const vec2 INNER = vec2(0.68, 1.20);
 // lies, between which heights of its noise it is torn, and its light. The road and the lamps' mirror in it must stay to be read.
 const float LOW = 0.32, LIES = 0.16, LIGHT = 0.74;
 const vec2 BEHIND = vec2(1.0, 3.2), ASIDE_ENDS = vec2(0.7, 1.5), LOW_TORN = vec2(0.36, 0.95);
-vec3 Turned(vec3 v) {
-	float w = sqrt(max(1.0 - dot(eye.xyz, eye.xyz), 0.0));
-	vec3 twice = 2.0 * cross(eye.xyz, v);
-	return v + w * twice + cross(eye.xyz, twice);
+// Metres to the left that the water `down` metres behind the rear axle lies off the car's present way: a smooth line through `flown`.
+float Strays(float down) {
+	float t = clamp(down / rear.w, 0.0, 1.0) * 4.0;
+	int k = min(int(t), 3);
+	float f = t - float(k), last = flown.w - flown.z;
+	// It leaves straight back, so the line is mirrored at the axle; past the reach it goes on straight.
+	float at[7] = float[](flown.x, 0.0, flown.x, flown.y, flown.z, flown.w, flown.w + last);
+	float a = at[k], b = at[k + 1], c = at[k + 2], d = at[k + 3];
+	return b + 0.5 * f * (c - a + f * (2.0 * a - 5.0 * b + 4.0 * c - d + f * (3.0 * (b - c) + d - a))) + last * 4.0 * max(down / rear.w - 1.0, 0.0);
 }
 
 // Whole numbers, so that two neighbouring cells agree on the corner they share: a hash of sines is rounded differently from each
@@ -214,7 +220,7 @@ void Meet(vec3 middle, vec3 half_, float dims) {
 	if (share <= 0.0) return;
 	// How uneven it is there: the same swell for all clouds round one place, so that they stay one body.
 	vec3 at = from + way * clamp(nearest, CLEAR.x, ends);
-	vec2 q = vec2(at.x - axle.w + 0.7 * at.y, at.z + 0.45 * at.y);
+	vec2 q = vec2(at.x - axle.w + 0.7 * at.y, at.z - Strays(at.x) + 0.45 * at.y);
 	float swell = 0.62 * Noise(q / LARGE) + 0.38 * Noise(q / SMALL + 9.1), clump = mix(HANGS.x, HANGS.y, smoothstep(GAPS.x, GAPS.y, swell));
 	float here = dims * exp(-0.5 * off) * 2.5066 / narrow * share * clump;
 	here *= smoothstep(CLEAR.x, CLEAR.y, nearest + 0.5 / narrow);
@@ -239,6 +245,7 @@ void Strings(vec3 tyre, float own) {
 	vec3 at = from + way * reach;
 	float gone = at.x - tyre.x;
 	if (gone < FLOWN.x || gone > FLOWN.w) return;
+	at.z -= Strays(at.x);
 	float aside = (at.z - tyre.y - Beside(gone, own)) / ((0.09 + 0.13 * gone) * mix(FILM.x, 1.0, own > 0.0 ? gives.x : gives.y)), off = abs(aside);
 	if (off > 2.6) return;
 	float across = aside * LANES + 0.8 * Noise(vec2(at.x / 0.5 - axle.w, 401.0 + 9.0 * own)), lane = floor(across);
@@ -279,8 +286,9 @@ void March(vec3 one, vec3 other, float size) {
 	Below(from.y - UNDER_LINE.z * size, way.y, part);
 	Below(first - from.x, -way.x, part);
 	Below(from.x - first - most, way.x, part);
-	Below(from.z - widest, way.z, part);
-	Below(-widest - from.z, -way.z, part);
+	float most_ = max(max(max(flown.x, flown.y), max(flown.z, flown.w)), 0.0), least = min(min(min(flown.x, flown.y), min(flown.z, flown.w)), 0.0);
+	Below(from.z - widest - most_, way.z, part);
+	Below(least - widest - from.z, -way.z, part);
 	if (part.y <= part.x) return;
 	// The wheel that goes first in a slide is the outer one.
 	vec2 leads = clamp(vec2(one.x - other.x, other.x - one.x) / (-2.0 * HALF_TRACK), 0.0, 1.0);
@@ -291,7 +299,7 @@ void March(vec3 one, vec3 other, float size) {
 		float far_ = part.x + (float(k) + 0.5) * stepped, share = clamp((part.y - far_) / stepped + 0.5, 0.0, 1.0);
 		if (share <= 0.0 || through < 0.03) break;
 		vec3 at = from + way * far_;
-		at.z -= 0.5 * eye.w * at.x * at.x;
+		at.z -= Strays(at.x);
 		// The plume whose middle is nearer, told in shares of its width.
 		vec2 back_ = (at.x - vec2(one.x, other.x)) / size, wides = size * (WIDENS.x + WIDENS.y * max(back_, 0.0)) * (1.0 + BROADER * leads) * mix(vec2(FILM.x), vec2(1.0), gives);
 		vec2 u2 = (at.z - vec2(one.y + Beside(back_.x * size, 1.0) + SIDEWAYS * leads.x * back_.x * size, other.y + Beside(back_.y * size, -1.0) - SIDEWAYS * leads.y * back_.y * size)) / wides;
@@ -361,10 +369,8 @@ float Drops(float runs, float aside) {
 }
 
 vec4 Pass(PassInput i) {
-	vec3 look = Turned(vec3(vec2(i.UV.x - 0.5, 0.5 - i.UV.y) * lighting.Target.xy / lighting.View.y, -1.0));
-	float stretch = length(look);
-	look /= stretch;
-	ends = i.Depth * stretch;
+	vec3 look = CameraRay(i.UV);
+	ends = i.Depth / dot(look, CameraRay(vec2(0.5)));
 	vec2 down = vec2(sin(course.x), cos(course.x)), left = vec2(-down.y, down.x);
 	from = vec3(-dot(axle.xz, down), -axle.y, -dot(axle.xz, left));
 	way = vec3(dot(look.xz, down), look.y, dot(look.xz, left));
@@ -398,20 +404,20 @@ vec4 Pass(PassInput i) {
 		// Told on one level plane: the middle of the water met leaps from one pixel to the next, and a pattern hung on it curls like marble.
 		vec3 at = from + way * ((AT - from.y) / way.y);
 		float gone = -log(max(grain_.z / hidden_, 1e-4)) * CRUMBLES.y, here = smoothstep(TAKES_OVER.x, TAKES_OVER.y, gone) * (1.0 - smoothstep(DROWNS.x, DROWNS.y, gone)) * smoothstep(0.05, 0.16, -way.y);
-		float lies = here * Drops(at.x - 1.4 * axle.w, at.z), whole = 1.0 - through, covers = clamp(whole + STANDS * lies * whole * (1.0 - whole) * 2.0, 0.0, 1.0);
+		float lies = here * Drops(at.x - 1.4 * axle.w, at.z - Strays(at.x)), whole = 1.0 - through, covers = clamp(whole + STANDS * lies * whole * (1.0 - whole) * 2.0, 0.0, 1.0);
 		shown *= covers / max(whole, 1e-3) * (1.0 + GLITTERS * (max(lies, 0.0) + 0.5 * min(lies, 0.0)));
 		through = 1.0 - covers;
 	}
 	vec3 tail = vec3(back * TAIL, 0.5 * (rear.x + rear.y));
 	if (tail.z > 0.01) for (int k = 0; k < WAKE; ++k) {
 		float s = tail.x + WAKE_DOWN[k], high = high_ * (1.0 + RISES * fast) * (k > 0 ? TOWERS : 1.0);
-		Meet(vec3(s, WAKE_HIGH[k] * high, tail.y + 0.5 * eye.w * s * s), WAKE_HALF[k] * vec3(1.0, high * mix(FILM.z, 1.0, all_), mix(FARS.x, 1.0, all_)), mix(FARS.y, 1.0, all_) * WAKE_DIMS[k] * tail.z * THICK * (1.0 + HEAPS * fast) * hangs);
+		Meet(vec3(s, WAKE_HIGH[k] * high, tail.y + Strays(s)), WAKE_HALF[k] * vec3(1.0, high * mix(FILM.z, 1.0, all_), mix(FARS.x, 1.0, all_)), mix(FARS.y, 1.0, all_) * WAKE_DIMS[k] * tail.z * THICK * (1.0 + HEAPS * fast) * hangs);
 	}
 	if (way.y < -0.05) {
 		vec3 low = from + way * min(ends, (LIES - from.y) / way.y);
-		float past = dot(low.xz, back) - TAIL, off = abs(dot(low.xz, side)) / HALF_TRACK;
+		float past = dot(low.xz, back) - TAIL, lane = low.z - Strays(low.x), off = abs(lane - tail.y) / HALF_TRACK;
 		if (past > BEHIND.x && off < ASIDE_ENDS.y) {
-			vec2 at = vec2(low.x - 1.4 * axle.w, low.z);
+			vec2 at = vec2(low.x - 1.4 * axle.w, lane);
 			float bend = Noise(at / vec2(1.1, 0.5) + 331.0);
 			float torn = 0.45 * Noise(at / vec2(0.90, 0.15) + vec2(0.0, 1.1 * bend) + 347.0);
 			torn += 0.33 * Noise(at / vec2(0.42, 0.055) + vec2(0.0, 1.7 * bend) + 359.0) + 0.22 * Noise(at / vec2(0.12, 0.022) + 367.0);
@@ -426,7 +432,7 @@ vec4 Pass(PassInput i) {
 
 	vec3 in_ = from + way * min(ends, way.y < -0.01 ? (AT - from.y) / way.y : ends);
 	// They spread with the plumes and waver only over metres.
-	vec2 at = vec2(in_.x - 1.2 * axle.w, in_.z / (0.75 + 0.10 * max(in_.x, 0.0))) / STREAK;
+	vec2 at = vec2(in_.x - 1.2 * axle.w, (in_.z - Strays(in_.x)) / (0.75 + 0.10 * max(in_.x, 0.0))) / STREAK;
 	at.y += 1.6 * Noise(at * vec2(0.8, 0.12) + 141.0);
 	float streak = smoothstep(0.24, 0.76, 0.62 * Noise(at + 113.0) + 0.38 * Noise(at * vec2(1.9, 2.4) + 127.0));
 	float uneven = mix(1.0, mix(HOLDS.x, HOLDS.y, streak), smoothstep(COMES.x, COMES.y, in_.x));

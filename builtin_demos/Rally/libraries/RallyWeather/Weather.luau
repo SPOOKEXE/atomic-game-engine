@@ -4,6 +4,7 @@
 local Lighting = game:GetService("Lighting")
 
 local Types = require(script.Parent.Parent.RallyShared.Types)
+local Vehicle = require(script.Parent.Parent.RallyDrive.Vehicle)
 local Glass = require(script.Parent.Glass)
 local GlassWater = require(script.Parent.GlassWater)
 local AirWater = require(script.Parent.AirWater)
@@ -47,9 +48,15 @@ local SEAT_NEAREST, OUTSIDE_NEAREST, LONGEST_STREAK = 1.7, 2.2, 0.12
 local SETTLE = 0.07
 -- An eye that goes faster than this, metres and radians a second, was put elsewhere: a cut.
 local CUT_PACE, CUT_TURN = 110, 12
--- The share of the car's speed that the mist behind it is dragged along with, how much of a front tyre's water
--- gets out from under the car, and the sharpest bend of the way that is followed, in turns a metre: the clouds lie on a parabola.
-local DRAGGED, FRONT, SHARPEST = 0.62, 0.4, 0.09
+-- The share of the car's speed that the mist behind it is dragged along with, and how much of a front tyre's water
+-- gets out from under the car.
+local DRAGGED, FRONT = 0.62, 0.4
+-- The share of the car's speed that thrown water falls back with: `Wake` runs its pattern 1.4 times as fast as `Drifted`. Under
+-- the second, metres a second, the tyres throw it back by themselves.
+local FALLS, LEAST = 1.4 * (1 - DRAGGED), 5
+-- Metres in which the air ends the throw along a slanted wheel, `LEANT` in `Wake`, and seconds of the car's way that are kept:
+-- the oldest water that is still drawn.
+local LEANT, KEPT = 1.3, 1.2
 -- Metres that the mist reaches back behind the rear axle at rest, and more for each metre a second.
 local REACH = Vector2.new(0.5, 0.45)
 
@@ -61,6 +68,9 @@ Weather.Look = Look
 
 -- Where the eye was at a moment.
 type Glimpse = { At: number, Eye: CFrame }
+
+-- How water left the car at a moment: from where, the middle of the rear axle, how fast the car went and which way its tail stood.
+type Throw = { At: number, From: Vector3, Velocity: Vector3, Back: Vector3 }
 
 export type Weather = typeof(setmetatable(
 	{} :: {
@@ -79,8 +89,7 @@ export type Weather = typeof(setmetatable(
 		Rig: Part, -- never seen: the engine says through it where it draws the car
 		Watch: Part, -- the same for the time that drawn frame belongs to, as metres along X
 		Drifted: number, -- metres the mist has fallen back behind the car
-		Bend: number, -- how sharply the car's way bends to the left, turns a metre, smoothed
-		Goes: number?, -- which way it went a tick ago, radians
+		Thrown: { Throw }, -- one for each tick, oldest first
 		Fallen: number, -- how far rain has come past the eye
 		Low: number, -- height of the low ground round the car, smoothed
 		Lean: number, -- sideways push on that water, smoothed
@@ -193,8 +202,7 @@ function Weather.new(parent: Instance): Weather
 		Wake = over.Wake,
 		Tyres = tyres,
 		Drifted = 0,
-		Bend = 0,
-		Goes = nil :: number?,
+		Thrown = {},
 		Seen = {},
 		Went = Vector3.zero,
 		Swung = Vector3.zero,
@@ -349,8 +357,54 @@ local function DrawAir(self: Weather, state: CarState, frame: CFrame, seconds: n
 	hollow:SetMaterialParameter("rings", math.clamp((RINGS_GONE - state.Velocity.Magnitude) / (RINGS_GONE - RINGS_BLUR), 0, 1))
 end
 
+local function Flat(way: Vector3): Vector3
+	return way * Vector3.new(1, 0, 1)
+end
+
+-- The middle of the rear axle of a car that stands so.
+local function Axle(frame: CFrame): Vector3
+	return frame:PointToWorldSpace(Vector3.new(0, 0, Vehicle.WheelBase / 2))
+end
+
+-- Metres to the left of the car's present way that its water lies at a quarter, half, three quarters and all of `reach`. Each part
+-- keeps the speed and the way it was thrown with, whatever the car has done since. `down` and `left` are that way, `slant` the sine
+-- of the car's tail to it: `Wake` adds the throw of the wheels as they stand now, so only what differs from it is told here.
+local function Strays(self: Weather, frame: CFrame, seconds: number, pace: number, reach: number, down: Vector3, left: Vector3, slant: number): (number, number, number, number)
+	local thrown = self.Thrown
+	local index = #thrown
+	if index < 2 then
+		return 0, 0, 0, 0
+	end
+	local here = Axle(frame)
+	local falls = FALLS * math.max(pace, LEAST)
+	local found = { 0, 0, 0, 0 }
+	for part = 1, 4 do
+		local back = reach * part / 4
+		local age = back / falls
+		local at = seconds - age
+		while index > 2 and thrown[index - 1].At > at do
+			index -= 1
+		end
+		local old, young = thrown[index - 1], thrown[index]
+		local share = math.clamp((at - old.At) / math.max(young.At - old.At, 1e-4), 0, 1)
+		local velocity, tail = old.Velocity:Lerp(young.Velocity, share), old.Back:Lerp(young.Back, share)
+		local went = velocity.Magnitude
+		local flies = velocity * (1 - FALLS) + tail * (FALLS * math.max(LEAST - went, 0))
+		local off = old.From:Lerp(young.From, share) + flies * age - here
+		-- The throw along a wheel that stood across the way.
+		local leans = LEANT * (1 - math.exp(-back / LEANT))
+		local behind = tail * 1.5 - velocity
+		behind = if behind.Magnitude > 0.1 then behind.Unit else tail
+		off += (tail - behind * tail:Dot(behind)) * leans
+		-- The place is told for a distance and not for an age, and the car may have braked or turned since.
+		local aside = off:Dot(left) * back / math.max(off:Dot(down), back / 2) - slant * leans
+		found[part] = math.clamp(aside, -back, back)
+	end
+	return found[1], found[2], found[3], found[4]
+end
+
 -- Hands the mist where each tyre stands along the water's way and how much it throws.
-local function DrawWake(self: Weather, state: CarState, frame: CFrame, dt: number)
+local function DrawWake(self: Weather, state: CarState, frame: CFrame, seconds: number, dt: number)
 	local camera = workspace.CurrentCamera :: Camera?
 	local trails, wheels = self.Tyres.Trails, state.Wheels
 	local most = 0
@@ -364,9 +418,9 @@ local function DrawWake(self: Weather, state: CarState, frame: CFrame, dt: numbe
 	end
 	local pass = self.Wake
 	local pace = state.Velocity.Magnitude
-	self.Drifted = (self.Drifted + (1 - DRAGGED) * math.max(pace, 5) * dt) % 4000
+	self.Drifted = (self.Drifted + (1 - DRAGGED) * math.max(pace, LEAST) * dt) % 4000
 	-- Standing on spinning wheels it goes straight back, at speed along the way the car really goes.
-	local goes = (state.Velocity + frame.LookVector * 1.5) * Vector3.new(1, 0, 1)
+	local goes = Flat(state.Velocity + frame.LookVector * 1.5)
 	local down = -(if goes.Magnitude > 0.1 then goes.Unit else frame.LookVector)
 	local left = Vector3.new(-down.Z, 0, down.X)
 	local function Place(index: number): Vector3
@@ -374,32 +428,27 @@ local function DrawWake(self: Weather, state: CarState, frame: CFrame, dt: numbe
 		return frame:PointToWorldSpace(state.Frame:PointToObjectSpace(contact))
 	end
 	local axle = (Place(3) + Place(4)) / 2 - camera.CFrame.Position
-	local turn = Turn(camera.CFrame)
 	local goesBack, stands = math.atan2(down.X, down.Z), -frame.LookVector
-	pass:SetMaterialParameter("eye", Rect.new(turn.X, turn.Y, turn.Z, self.Bend))
+	local reach = REACH.X + REACH.Y * pace
+	pass:SetMaterialParameter("flown", Rect.new(Strays(self, frame, seconds, pace, reach, down, left, Flat(stands).Unit:Dot(left))))
 	pass:SetMaterialParameter("axle", Rect.new(axle.X, axle.Y, axle.Z, self.Drifted))
 	-- The front tyres' water is caught by the arches and the car's flank.
 	pass:SetMaterialParameter("course", Rect.new(goesBack, math.atan2(stands:Dot(left), stands:Dot(down)), FRONT * trails[1].Mist, FRONT * trails[2].Mist))
 	-- A pass takes sixteen numbers and no more, so the two shares travel as one: thousandths of the left, and behind the point the right.
 	local shares = math.round(trails[3].Full * 1000) + 0.999 * trails[4].Full
-	pass:SetMaterialParameter("rear", Rect.new(trails[3].Mist, trails[4].Mist, shares, REACH.X + REACH.Y * pace))
+	pass:SetMaterialParameter("rear", Rect.new(trails[3].Mist, trails[4].Mist, shares, reach))
 end
 
--- Follows how the car's way bends, for the mist lies where the car was.
-local function Follow(self: Weather, state: CarState, dt: number)
-	local velocity = state.Velocity
-	local pace = velocity.Magnitude
-	if pace < 4 or dt <= 0 then
-		self.Goes = nil
-		self.Bend *= math.exp(-dt * 4)
+-- Keeps how the tyres throw their water at this tick, for `Strays`.
+local function Remember(self: Weather, state: CarState)
+	local thrown = self.Thrown
+	local last = thrown[#thrown]
+	if last ~= nil and state.Seconds <= last.At then
 		return
 	end
-	local goes = math.atan2(-velocity.X, -velocity.Z)
-	local last = self.Goes
-	self.Goes = goes
-	if last ~= nil then
-		local turned = (goes - last + math.pi) % (2 * math.pi) - math.pi
-		self.Bend += (math.clamp(turned / (pace * dt), -SHARPEST, SHARPEST) - self.Bend) * (1 - math.exp(-dt * 5))
+	table.insert(thrown, { At = state.Seconds, From = Axle(state.Frame), Velocity = Flat(state.Velocity), Back = Flat(-state.Frame.LookVector).Unit })
+	while thrown[2] ~= nil and thrown[2].At < state.Seconds - KEPT do
+		table.remove(thrown, 1)
 	end
 end
 
@@ -409,12 +458,12 @@ function Weather.Step(self: Weather, state: CarState, dt: number)
 		self.Resets = state.Resets
 		self.Lean = 0
 		self.Low = math.huge
-		self.Goes, self.Bend = nil, 0
+		table.clear(self.Thrown)
 		self.Tyres:Reset()
 	end
 	self.Rig.CFrame = state.Frame
 	self.Watch.CFrame = CFrame.new(state.Seconds, 0, 0)
-	Follow(self, state, dt)
+	Remember(self, state)
 	self.Tyres:Step(state, dt)
 end
 
@@ -425,7 +474,7 @@ function Weather.Draw(self: Weather, state: CarState, dt: number)
 	DrawGlass(self, state, frame, seconds, dt)
 	DrawShutter(self, state, frame, dt)
 	DrawAir(self, state, frame, seconds, dt)
-	DrawWake(self, state, frame, dt)
+	DrawWake(self, state, frame, seconds, dt)
 end
 
 return Weather
