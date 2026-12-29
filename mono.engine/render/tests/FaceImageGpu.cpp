@@ -103,6 +103,12 @@ TEST_CASE("a texture on a large floor covers it from every height", "[render][gp
 	(void)drawn(true, true);
 	CHECK(drawn(true, true) == drawn(true, false));
 	CHECK(drawn(false, true) + 1 == drawn(false, false));
+
+	// One whose picture is not here is nothing, and not a board of its tint.
+	const auto shown = drawn(true, true);
+	image.Image = core::Name("rbxassetid://1");
+	store.Set(texture, image);
+	CHECK(drawn(true, true) + 1 == shown);
 }
 
 TEST_CASE(

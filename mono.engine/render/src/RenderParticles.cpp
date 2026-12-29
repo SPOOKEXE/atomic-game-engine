@@ -3110,6 +3110,9 @@ namespace engine::render {
 		// The run whose uniforms and texture are bound. A world mostly has many ribbons of a
 		// few looks, and what a pass has been told holds until it is told otherwise.
 		const effects::RibbonRun *worn = nullptr;
+		// Whether that run is an image on a face whose picture has not arrived. It would lie
+		// there as a flat board of its tint, so there is nothing until there is a picture.
+		bool blank = false;
 
 		// **Two passes over the runs rather than one**, so each pipeline is bound
 		// once. `BuildRibbons` produces beams then trails in world order and does
@@ -3140,17 +3143,20 @@ namespace engine::render {
 					worn->Texture != run.Texture || worn->RepeatV != run.RepeatV ||
 					worn->Effect != run.Effect) {
 					worn = &run;
-					uniforms.CameraForward.w = run.EyePull * viewer.DistanceScale();
-					uniforms.Options =
-						glm::vec4{run.ZOffset, viewer.Position.X, viewer.Position.Y, viewer.Position.Z};
-					SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
-
 					SDL_GPUTexture *const texture = Textures.Find(
 						run.Texture,
 						TextureContentOwnerWithFallback(
 							run.Texture, ActiveContentOwner, ActiveLocalImageGraphWorld, ActiveImageGraphWorld
 						)
 					);
+					// Only an image on a face is pulled by a share of the distance.
+					blank = texture == nullptr && run.Texture.IsValid() && run.EyePull > 0.0f;
+					if (blank) return;
+
+					uniforms.CameraForward.w = run.EyePull * viewer.DistanceScale();
+					uniforms.Options =
+						glm::vec4{run.ZOffset, viewer.Position.X, viewer.Position.Y, viewer.Position.Z};
+					SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
 
 					RibbonMaterial material{};
 					// z: the run's grade. w: the clock its grain moves on.
@@ -3170,6 +3176,7 @@ namespace engine::render {
 					binding.sampler = Textures.Sampler();
 					SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
 				}
+				if (blank) return;
 
 				// A strip, so the vertex count is the run's own and `first_vertex`
 				// selects its slice. No instancing: one run is one ribbon.

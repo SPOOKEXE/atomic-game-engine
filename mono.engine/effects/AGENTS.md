@@ -68,6 +68,8 @@ number rules out.
   order they are drawn in. An image keeps its vertices' place while it lives.
 - `RibbonBuffer::Faces` gives every chunk a revision that is unique in the process. Pass it
   on beside the two spans: without it a reader signs, uploads and tests every image again.
+- An image that names a picture the renderer does not have is not drawn, as on Roblox. One
+  that names none is a flat board of its colour.
 
 ## Projected decals
 
