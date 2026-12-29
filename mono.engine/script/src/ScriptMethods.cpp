@@ -58,6 +58,7 @@
 #include "FoliageMethods.hpp"
 #include "GltfCodec.hpp"
 #include "ImageGraphReadback.hpp"
+#include "InstanceGroupMethods.hpp"
 #include "MeshDeformMethods.hpp"
 #include "MeshTrackerMethods.hpp"
 #include "MotionMethods.hpp"
@@ -3286,6 +3287,8 @@ namespace engine::script {
 			rows.insert(rows.end(), bodies.begin(), bodies.end());
 			const std::span<const InstanceMethod> foliage = FoliageInstanceMethods();
 			rows.insert(rows.end(), foliage.begin(), foliage.end());
+			const std::span<const InstanceMethod> groups = InstanceGroupInstanceMethods();
+			rows.insert(rows.end(), groups.begin(), groups.end());
 			const std::span<const InstanceMethod> terrain = TerrainInstanceMethods();
 			rows.insert(rows.end(), terrain.begin(), terrain.end());
 			const std::span<const InstanceMethod> vehicles = VehicleInstanceMethods();

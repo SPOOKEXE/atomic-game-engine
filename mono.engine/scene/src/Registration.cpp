@@ -105,6 +105,7 @@
 #include <engine/scene/materials/Materials.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/scene/materials/SurfaceTable.hpp>
+#include <engine/scene/meshes/InstanceGroup.hpp>
 #include <engine/scene/meshes/MorphTargets.hpp>
 #include <engine/scene/meshes/Skinning.hpp>
 #include <engine/scene/portals/BodyIdentity.hpp>
@@ -3046,6 +3047,12 @@ namespace engine::scene {
 		{"scene.FoliageSpecies",
 		 "On a `FoliageSpecies`: the meshes of one kind of plant with their distances, wind and leaf "
 		 "surface, and how the scatter brush places it. A batch finds it by the instance's name."},
+		{"scene.InstanceGroup",
+		 "On an `InstanceGroup`: its packed points, 48 bytes each with no entity of their own, and the seed "
+		 "that shares its meshes out among them."},
+		{"scene.InstanceMesh",
+		 "On an `InstanceMesh`: the part a group's points are drawn as, its share of the mixed ones and how "
+		 "far their size and shade stray."},
 		{"scene.GpuBodyField",
 		 "On a `GpuBodyField`: the shapes its debris is made of, how that debris collides, and the "
 		 "recent "
@@ -4824,6 +4831,8 @@ namespace engine::scene {
 		RegisterBouncedLightComponents();
 		// Appended for the same reason: the islands of the ground.
 		RegisterTerrainIslandComponent();
+		// Appended for the same reason: one look at many places.
+		RegisterInstanceGroupComponents();
 	}
 
 	void RegisterSceneClasses() {

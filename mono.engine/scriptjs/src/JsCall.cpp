@@ -745,6 +745,21 @@ namespace engine::script {
 				}
 			}
 
+			void ReadFrames(size_t index, std::vector<core::CFrame> &out) override {
+				const size_t count = ListLength(index);
+				out.clear();
+				out.reserve(count);
+				for (size_t at = 0; at < count; at++) {
+					JSValue item = JS_GetPropertyUint32(Context, Argv[index], static_cast<uint32_t>(at));
+					// Qualified, because a member shares the free function's name.
+					const core::CFrame *frame = script::AsCFrame(Context, item);
+					const bool found = frame != nullptr;
+					if (found) out.push_back(*frame);
+					JS_FreeValue(Context, item);
+					if (!found) Raise("expected an array of CFrame values");
+				}
+			}
+
 			void ReadInstances(size_t index, std::vector<ecs::Entity> &out) override {
 				out.clear();
 				if (index >= Argc || !JS_IsArray(Argv[index])) {

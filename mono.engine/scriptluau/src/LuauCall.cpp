@@ -792,6 +792,17 @@ namespace engine::script {
 				}
 			}
 
+			void ReadFrames(size_t index, std::vector<core::CFrame> &out) override {
+				const size_t count = ListLength(index);
+				out.clear();
+				out.reserve(count);
+				for (size_t at = 1; at <= count; at++) {
+					lua_rawgeti(State, Slot(index), static_cast<int>(at));
+					out.push_back(CheckCFrame(State, -1));
+					lua_pop(State, 1);
+				}
+			}
+
 			void ReadInstances(size_t index, std::vector<ecs::Entity> &out) override {
 				out.clear();
 				const int list = Slot(index);

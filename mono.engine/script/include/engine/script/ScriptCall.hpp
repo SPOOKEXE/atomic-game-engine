@@ -554,6 +554,11 @@ namespace engine::script {
 		// one.
 		virtual void ReadVectors(size_t index, std::vector<core::Vector3> &out) = 0;
 
+		// An array argument holding only `CFrame` values. Raises when it is not one.
+		virtual void ReadFrames(size_t, std::vector<core::CFrame> &) {
+			Raise("lists of CFrames are not supported by this adapter");
+		}
+
 		// An array argument holding only instances, in order. Raises when it is
 		// not one. `SkinnedMeshPart:SetBones` is the caller.
 		virtual void ReadInstances(size_t, std::vector<ecs::Entity> &) {

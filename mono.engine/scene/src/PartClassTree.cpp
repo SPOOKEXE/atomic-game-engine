@@ -19,6 +19,7 @@
 #include <engine/scene/materials/MaterialRef.hpp>
 #include <engine/scene/materials/ScatterStyle.hpp>
 #include <engine/scene/materials/SurfaceAppearance.hpp>
+#include <engine/scene/meshes/InstanceGroup.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
 
 namespace engine::scene {
@@ -1112,6 +1113,8 @@ namespace engine::scene {
 			RegisterWaterVolumeClass();
 			// Boxes of baked light. Appended likewise.
 			RegisterLightProbeVolumeClass(pvInstance);
+			// One look at many places. Appended likewise.
+			RegisterInstanceGroupClasses(instance, pvInstance);
 
 			return part;
 		}
