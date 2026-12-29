@@ -21,6 +21,7 @@
 #include <engine/parallel/Process.hpp>
 #include <engine/parallel/Settings.hpp>
 #include <engine/render/Settings.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/world/PortalTrace.hpp>
 
@@ -44,6 +45,8 @@ int main(int argc, char **argv) {
 		ENGINE_INFO("up to {} files may be open", files);
 	if (const auto folder = engine::core::KeepDriverShaders(); !folder.empty())
 		ENGINE_INFO("the driver keeps its shaders in {}", folder.string());
+	if (const auto folder = engine::render::KeepShaderPrograms(); !folder.empty())
+		ENGINE_INFO("compiled shaders are kept in {}", folder.string());
 
 	// **The engine's settings and the content policy, and no `studio.*` table.**
 	// An editor already persists its own preferences in a document it owns -

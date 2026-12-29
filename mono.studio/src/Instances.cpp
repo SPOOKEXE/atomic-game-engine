@@ -106,13 +106,6 @@ namespace studio {
 			return;
 		}
 
-		// Before `Begin`, which is the only place it can go - see `FocusWorlds`
-		// for why focusing selects the tab this panel shares with the Worlds one.
-		if (FocusInstances > 0) {
-			FocusInstances--;
-			ImGui::SetNextWindowFocus();
-		}
-
 		if (!BeginPanel("Live Instances", &ShowLiveInstances)) {
 			ImGui::End();
 			return;

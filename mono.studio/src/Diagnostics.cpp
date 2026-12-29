@@ -55,6 +55,9 @@
 
 namespace studio {
 	namespace {
+		// The synthetic child for time the graph itself lost.
+		constexpr std::string_view DROPPED_SPAN = "dropped spans";
+
 		struct GpuDurationDisplay {
 			double Value = 0.0;
 			int Precision = 2;
@@ -169,6 +172,16 @@ namespace studio {
 		if (name == "unaccounted") {
 			return "GPU time between passes that no timestamp covers.";
 		}
+		if (name.starts_with("gpu imagegraph")) {
+			return "Image graphs, from their own command buffers. Their place in the frame is not known, "
+				   "so they are drawn after its last pass.";
+		}
+		if (name == "gpu foliage-prepare" || name == "gpu terrain-prepare" || name == "gpu body-cull") {
+			return "Uploads and culling recorded before the first pass that draws them.";
+		}
+		if (name == "gpu interface-upload" || name == "gpu host-overlay-upload") {
+			return "Copies of interface geometry and textures, before the pass that draws them.";
+		}
 		return "Time the GPU spent in this pass, from its own timestamps. Recording it is CPU work, in "
 			   "the frame graph.";
 	}
@@ -188,6 +201,14 @@ namespace studio {
 	DescribeDiagnosticSpan(std::string_view name, engine::core::ProfileCategory category, bool reported) {
 		if (name == "unaccounted") {
 			return "Measured parent time not covered by a direct child scope.";
+		}
+		if (name == DROPPED_SPAN) {
+			return "Time in scopes that opened inside this parent and were not recorded: too deep, or past "
+				   "the span buffer.";
+		}
+		if (name == HELPER_SPAN) {
+			return "What the other threads that ran this parallel loop spent on it, added up. The bar "
+				   "covers the time the loop ran, while its caller worked and waited too.";
 		}
 		if (name == "content.demand") {
 			return "Checks asset-reference revisions and scans only worlds whose references changed.";
@@ -317,6 +338,7 @@ namespace studio {
 			target.Milliseconds += source.Milliseconds;
 			target.SelfMilliseconds += source.SelfMilliseconds;
 			target.IdleMilliseconds += source.IdleMilliseconds;
+			target.DroppedMilliseconds += source.DroppedMilliseconds;
 			target.Summary = target.Summary || source.Summary;
 			target.Occurrences++;
 		};
@@ -598,7 +620,75 @@ namespace studio {
 			span.Milliseconds /= durationCount;
 			span.SelfMilliseconds /= durationCount;
 			span.IdleMilliseconds /= durationCount;
+			span.DroppedMilliseconds /= durationCount;
 		}
+	}
+
+	float NestDiagnosticTimeline(
+		std::vector<DiagnosticSpan> &spans, float frameMilliseconds, DiagnosticTimeline timeline
+	) {
+		const float frame = std::max(frameMilliseconds, 0.0f);
+		const auto placed = [](const DiagnosticSpan &span) {
+			return !span.Reported && span.Category != engine::core::ProfileCategory::Gpu;
+		};
+		// Slot zero stands for the frame, and each span has the one after its index.
+		const auto slotOf = [&spans](size_t index) {
+			const size_t parent = spans[index].Parent;
+			return parent < index ? parent + 1 : size_t{0};
+		};
+
+		static thread_local std::vector<float> inside;
+		static thread_local std::vector<float> measuredStart;
+		static thread_local std::vector<uint32_t> order;
+		inside.assign(spans.size() + 1, 0.0f);
+		measuredStart.assign(spans.size() + 1, 0.0f);
+		order.clear();
+		// Children come after their parents, so backwards each width is settled
+		// before the parent adds it up.
+		for (size_t index = spans.size(); index-- > 0;) {
+			DiagnosticSpan &span = spans[index];
+			measuredStart[index + 1] = span.StartMilliseconds;
+			if (!placed(span)) continue;
+			span.Milliseconds = std::max({span.Milliseconds, inside[index + 1], 0.0f});
+			inside[slotOf(index)] += span.Milliseconds;
+		}
+		const float whole = std::max(frame, inside[0]);
+
+		for (size_t index = 0; index < spans.size(); index++)
+			if (placed(spans[index])) order.push_back(static_cast<uint32_t>(index));
+		std::ranges::stable_sort(order, [&](uint32_t left, uint32_t right) {
+			const size_t leftSlot = slotOf(left);
+			const size_t rightSlot = slotOf(right);
+			if (leftSlot != rightSlot) return leftSlot < rightSlot;
+			return timeline == DiagnosticTimeline::ByStart &&
+				   measuredStart[left + 1] < measuredStart[right + 1];
+		});
+
+		// One parent's children at a time, and every parent before its children.
+		for (size_t at = 0; at < order.size();) {
+			const size_t slot = slotOf(order[at]);
+			const float parentStart = slot == 0 ? 0.0f : spans[slot - 1].StartMilliseconds;
+			const float parentEnd = slot == 0 ? whole : parentStart + spans[slot - 1].Milliseconds;
+			float remaining = inside[slot];
+			float cursor = parentStart;
+			for (; at < order.size() && slotOf(order[at]) == slot; at++) {
+				DiagnosticSpan &span = spans[order[at]];
+				const float wanted = parentStart + measuredStart[order[at] + 1] - measuredStart[slot];
+				// No later than leaves room for the siblings still to come.
+				span.StartMilliseconds = std::max(cursor, std::min(wanted, parentEnd - remaining));
+				cursor = span.StartMilliseconds + span.Milliseconds;
+				remaining -= span.Milliseconds;
+			}
+		}
+		return whole;
+	}
+
+	std::string_view
+	LabelDiagnosticSpan(std::span<const DiagnosticSpan> spans, size_t index, std::string &storage) {
+		const DiagnosticSpan &span = spans[index];
+		if (span.Name != HELPER_SPAN || span.Parent >= index) return span.Name;
+		storage = std::format("{}: {}", span.Name, spans[span.Parent].Name);
+		return storage;
 	}
 
 	void FitReportedDiagnosticTimeline(std::vector<DiagnosticSpan> &spans, float frameMilliseconds) {
@@ -635,17 +725,27 @@ namespace studio {
 				continue;
 			}
 
+			// Helpers ran while their loop's caller drained and waited, and `Jobs`
+			// reports them right after both. Anywhere else they would cover the
+			// parent's own work.
 			float reportedTotal = 0.0f;
 			size_t reportedCount = 0;
+			bool helped = false;
+			bool afterLoop = false;
 			for (size_t childIndex = firstChild[parentIndex]; childIndex < count;
 				 childIndex = nextSibling[childIndex]) {
 				const DiagnosticSpan &child = spans[childIndex];
 				if (child.Reported && child.Category != engine::core::ProfileCategory::Gpu) {
-					reportedTotal += std::max(child.Milliseconds, 0.0f);
-					reportedCount++;
+					if (afterLoop && child.Name == HELPER_SPAN) {
+						helped = true;
+					} else {
+						reportedTotal += std::max(child.Milliseconds, 0.0f);
+						reportedCount++;
+					}
 				}
+				afterLoop = child.Name == "jobs.drain" || (afterLoop && child.Name == "jobs.join");
 			}
-			if (reportedCount == 0) {
+			if (reportedCount == 0 && !helped) {
 				continue;
 			}
 
@@ -695,18 +795,29 @@ namespace studio {
 
 			const float gap = std::max(gapEnd - gapStart, 0.0f);
 			float cursor = gapStart;
+			float loopStart = 0.0f;
+			float loopEnd = 0.0f;
+			afterLoop = false;
 			for (size_t childIndex = firstChild[parentIndex]; childIndex < count;
 				 childIndex = nextSibling[childIndex]) {
 				DiagnosticSpan &child = spans[childIndex];
-				if (!child.Reported || child.Category == engine::core::ProfileCategory::Gpu) {
-					continue;
+				if (child.Reported && child.Category != engine::core::ProfileCategory::Gpu) {
+					if (afterLoop && child.Name == HELPER_SPAN) {
+						child.StartMilliseconds = loopStart;
+						child.Milliseconds = std::max(loopEnd - loopStart, 0.0f);
+					} else {
+						const float share = reportedTotal > 0.0f
+												? std::max(child.Milliseconds, 0.0f) / reportedTotal
+												: 1.0f / static_cast<float>(reportedCount);
+						child.StartMilliseconds = cursor;
+						child.Milliseconds = gap * share;
+						cursor += child.Milliseconds;
+					}
 				}
-
-				const float share = reportedTotal > 0.0f ? std::max(child.Milliseconds, 0.0f) / reportedTotal
-														 : 1.0f / static_cast<float>(reportedCount);
-				child.StartMilliseconds = cursor;
-				child.Milliseconds = gap * share;
-				cursor += child.Milliseconds;
+				const bool drains = child.Name == "jobs.drain";
+				if (drains) loopStart = child.StartMilliseconds;
+				afterLoop = drains || (afterLoop && child.Name == "jobs.join");
+				if (afterLoop) loopEnd = child.StartMilliseconds + child.Milliseconds;
 			}
 		}
 
@@ -787,6 +898,7 @@ namespace studio {
 				float StartMilliseconds;
 				float Milliseconds;
 				float SelfMilliseconds;
+				float DroppedMilliseconds;
 				engine::core::ProfileOwner Owner;
 			} const parent{
 				spans[parentIndex].Reported,
@@ -794,6 +906,7 @@ namespace studio {
 				spans[parentIndex].StartMilliseconds,
 				spans[parentIndex].Milliseconds,
 				spans[parentIndex].SelfMilliseconds,
+				spans[parentIndex].DroppedMilliseconds,
 				spans[parentIndex].Owner,
 			};
 			// Reported hierarchies are logical worker-time breakdowns rather than
@@ -812,9 +925,28 @@ namespace studio {
 				firstChild++;
 			}
 
+			const auto append = [&](std::string_view name, float start, float milliseconds) {
+				if (milliseconds <= 0.0f) return;
+				spans.push_back(
+					DiagnosticSpan{
+						.Name = std::string(name),
+						.Depth = parent.Depth + 1,
+						.Parent = static_cast<uint32_t>(parentIndex),
+						.StartMilliseconds = start,
+						.Milliseconds = milliseconds,
+						.SelfMilliseconds = milliseconds,
+						.Category = engine::core::ProfileCategory::Engine,
+						.Owner = parent.Owner,
+					}
+				);
+			};
+			const float self = std::clamp(parent.SelfMilliseconds, 0.0f, parent.Milliseconds);
+			const float lost = std::clamp(parent.DroppedMilliseconds, 0.0f, self);
+
 			// A leaf's own work is already named by the leaf. Gaps only add
 			// information when a parent has measured children to compare against.
 			if (firstChild == children.size() || children[firstChild].Parent != parentIndex) {
+				append(DROPPED_SPAN, parentEnd - lost, lost);
 				continue;
 			}
 
@@ -835,37 +967,28 @@ namespace studio {
 				coveredUntil = std::max(coveredUntil, childEnd);
 			}
 			geometricGaps += std::max(parentEnd - coveredUntil, 0.0f);
-			const float self = std::clamp(parent.SelfMilliseconds, 0.0f, parent.Milliseconds);
 			const float gapScale = geometricGaps > 0.0f ? std::min(self / geometricGaps, 1.0f) : 0.0f;
 
+			// Where in the parent the lost scopes ran is not known. A full buffer
+			// loses the last ones, so they are given the last gaps first.
+			float before = lost > 0.0f ? std::max(geometricGaps * gapScale - lost, 0.0f)
+									   : std::numeric_limits<float>::max();
 			const auto appendGap = [&](float start, float available) {
-				const float measured = available * gapScale;
-				if (measured <= 0.0f) {
-					return;
-				}
-				spans.push_back(
-					DiagnosticSpan{
-						.Name = "unaccounted",
-						.Depth = parent.Depth + 1,
-						.Parent = static_cast<uint32_t>(parentIndex),
-						.StartMilliseconds = start,
-						.Milliseconds = measured,
-						.SelfMilliseconds = measured,
-						.Category = engine::core::ProfileCategory::Engine,
-						.Owner = parent.Owner,
-					}
-				);
+				const float measured = std::max(available, 0.0f) * gapScale;
+				const float unaccounted = std::min(measured, before);
+				before -= unaccounted;
+				append("unaccounted", start, unaccounted);
+				append(DROPPED_SPAN, start + unaccounted, measured - unaccounted);
 			};
 
 			coveredUntil = parentStart;
 			for (size_t childIndex = firstChild;
 				 childIndex < children.size() && children[childIndex].Parent == parentIndex;
 				 childIndex++) {
-				const float childStart = children[childIndex].Start;
-				appendGap(coveredUntil, std::max(childStart - coveredUntil, 0.0f));
+				appendGap(coveredUntil, children[childIndex].Start - coveredUntil);
 				coveredUntil = std::max(coveredUntil, children[childIndex].End);
 			}
-			appendGap(coveredUntil, std::max(parentEnd - coveredUntil, 0.0f));
+			appendGap(coveredUntil, parentEnd - coveredUntil);
 		}
 	}
 
@@ -909,10 +1032,14 @@ namespace studio {
 					occupied[lane].resize(static_cast<size_t>(row) + 1);
 				}
 				auto &intervals = occupied[lane][row].ByStart;
+				// A start and the end before it are rounded apart when they are the
+				// same moment, and must not cost a row.
+				const float rounding = 1.0e-6f + std::abs(end) * 5.0e-7f;
 				// Spans arrive in start order within a parent, so the usual
 				// placement is after everything already on the row. That needs
 				// neither the search nor a mid-vector insert.
-				if (intervals.empty() || (intervals.back().Start <= start && intervals.back().End <= start)) {
+				if (intervals.empty() ||
+					(intervals.back().Start <= start && intervals.back().End <= start + rounding)) {
 					intervals.push_back(Interval{start, end, index});
 					break;
 				}
@@ -923,8 +1050,9 @@ namespace studio {
 						return interval.Start < candidate;
 					}
 				);
-				const bool overlapsNext = next != intervals.end() && next->Start < end;
-				const bool overlapsPrevious = next != intervals.begin() && std::prev(next)->End > start;
+				const bool overlapsNext = next != intervals.end() && next->Start < end - rounding;
+				const bool overlapsPrevious =
+					next != intervals.begin() && std::prev(next)->End > start + rounding;
 				if (!overlapsNext && !overlapsPrevious) {
 					intervals.insert(next, Interval{start, end, index});
 					break;
@@ -1319,16 +1447,17 @@ namespace studio {
 			}
 			return;
 		}
-		std::vector<engine::core::FrameRow> systems;
-		if (const WorldId world = ViewportWorld(FocusedViewport); world.IsValid()) {
-			Universe->Enter(world, [&systems](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
-				for (const auto &timing : scheduler.Timings())
-					systems.push_back(
-						{.Name = std::string(timing.Name), .Value = timing.Milliseconds, .IsTime = true}
-					);
-			});
+		{
+			ENGINE_PROFILE_CAT("memory sample.systems", engine::core::ProfileCategory::Engine);
+			ReportSystems.Begin();
+			if (const WorldId world = ViewportWorld(FocusedViewport); world.IsValid()) {
+				Universe->Enter(world, [this](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
+					for (const auto &timing : scheduler.Timings())
+						ReportSystems.Put(timing.Name, timing.Milliseconds, 1, true);
+				});
+			}
 		}
-		ReportSystems.Add(std::move(systems));
+		ENGINE_PROFILE_CAT("memory sample.counters", engine::core::ProfileCategory::Engine);
 		// Nothing drains the counters in the editor.
 		ReportCounters.AddTotals(engine::core::Metrics::Counters());
 	}
@@ -1740,6 +1869,7 @@ namespace studio {
 						.IdleMilliseconds = FrameGraph::CategoryMilliseconds(ProfileCategory::Idle),
 						.UnmarkedMilliseconds = FrameGraph::UnmarkedMilliseconds(),
 						.Dropped = FrameGraph::Dropped(),
+						.OffThreadDropped = FrameGraph::OffThreadDropped(),
 						.Hit = FrameGraph::Triggered(),
 					});
 				}
@@ -1768,9 +1898,8 @@ namespace studio {
 				}
 				// One root over the device frame, the passes beneath it, so the
 				// flame lays them out on a timeline the way the CPU tree is.
-				// Passes that ran at the same time (async compute) each take
-				// the first row down whose last pass has ended, so none hides
-				// another.
+				// Passes that ran at the same time (async compute) are siblings that
+				// overlap, which the layout puts on rows of their own.
 				if (GpuFrameSpans.size() > 1) {
 					std::stable_sort(
 						GpuFrameSpans.begin(),
@@ -1779,14 +1908,15 @@ namespace studio {
 							return a.StartMilliseconds < b.StartMilliseconds;
 						}
 					);
-					std::vector<float> rowEnds;
+					// Passes that follow each other may read a clock step into one
+					// another, which is not running at once.
+					constexpr float CLOCK_STEP = 1.0e-4f;
+					float before = 0.0f;
 					for (FrameSpan &span : GpuFrameSpans) {
-						size_t row = 0;
-						while (row < rowEnds.size() && rowEnds[row] > span.StartMilliseconds + 1.0e-4f)
-							row++;
-						if (row == rowEnds.size()) rowEnds.push_back(0.0f);
-						rowEnds[row] = span.StartMilliseconds + span.Milliseconds;
-						span.Depth = static_cast<uint32_t>(row) + 1;
+						if (span.StartMilliseconds < before && span.StartMilliseconds + CLOCK_STEP >= before)
+							span.StartMilliseconds = before;
+						before = span.StartMilliseconds + span.Milliseconds;
+						span.Depth = 1;
 						span.Parent = 0;
 					}
 					FrameSpan root;
@@ -2099,26 +2229,39 @@ namespace studio {
 		// a sixteen millisecond frame are a sleep - so a span measured against
 		// the whole frame reads as one per cent whatever it costs, and the
 		// panel becomes one on which nothing is ever worth optimising.
-		// **Three causes, and this used to name the rarest one.** `Dropped`
-		// counts buffer overflow, depth past `MAXIMUM_DEPTH`, and scopes opened
-		// off the frame's owning thread - and with `MAXIMUM_SPANS` at 65536
-		// against a frame of a few dozen, overflow is the one that essentially
-		// never happens. What does happen every frame is the third: two worlds
-		// ticking on workers open a span per phase and per system, and every one
-		// of them is refused. Reading "overflowed the buffer" sent at least one
-		// investigation at the span budget, which was 1% used.
-		const size_t dropped = view.Dropped;
+		// **Two different things, so two lines.** A scope that found the tree too
+		// deep or the buffer full is missing time, and shows as `dropped spans`. One
+		// opened on another thread took none of this frame's time, and a play with
+		// worlds on workers has hundreds of those in every frame.
+		const size_t offThread = std::min(view.OffThreadDropped, view.Dropped);
+		const size_t lost = view.Dropped - offThread;
 		if (const size_t skipped = gpu ? 0 : FrameGraph::SkippedFrames(); skipped > 0) {
 			ImGui::TextDisabled("%zu frames left out - the analysis thread was behind", skipped);
 		}
-		if (dropped > 0) {
+		if (lost > 0) {
 			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
-			ImGui::Text(
-				"%zu spans dropped in this %u-frame window - off-thread, too deep, or past the buffer",
-				dropped,
-				view.PublishedFrames
-			);
+			if (gpu) {
+				ImGui::Text(
+					"%zu GPU ranges past the buffer in these %u frames; their time reads as unaccounted",
+					lost,
+					view.PublishedFrames
+				);
+			} else {
+				ImGui::Text(
+					"%zu spans lost in these %u frames - deeper than %u, or past %zu in a frame; their time "
+					"is in the bars named dropped spans",
+					lost,
+					view.PublishedFrames,
+					FrameGraph::MAXIMUM_DEPTH,
+					FrameGraph::MAXIMUM_SPANS
+				);
+			}
 			ImGui::PopStyleColor();
+		}
+		if (offThread > 0) {
+			ImGui::TextDisabled(
+				"%zu scopes on other threads are not in the tree; no time of this one is missing", offThread
+			);
 		}
 
 		// **The switch lives in Preferences > Compute now, and this says so.**
@@ -2151,9 +2294,9 @@ namespace studio {
 			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::WarningColour());
 			ImGui::TextUnformatted("serial compute is on - these timings are not the shipped cost");
 			ImGui::PopStyleColor();
-		} else if (dropped > 0) {
+		} else if (offThread > 0) {
 			ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-			ImGui::TextUnformatted("Preferences > Compute > force serial compute keeps every span");
+			ImGui::TextUnformatted("Preferences > Compute > force serial compute puts them in it");
 			ImGui::PopStyleColor();
 		}
 		// --- the event scheduler ---------------------------------------------
@@ -2366,23 +2509,26 @@ namespace studio {
 			const uint32_t gpuRowCount = flame.GpuRows;
 			const float gpuMaximumMilliseconds = flame.GpuMaximumMilliseconds;
 			const uint32_t gpuMaximumSamples = flame.GpuMaximumSamples;
-			const bool merged = view.Mode == DiagnosticAggregation::Average ||
-								RecentStatisticOf(view.Mode) != engine::core::FrameStatistic::Raw;
-			if (merged && flame.HasOverlap) {
-				ImGui::TextDisabled("overlap in figures of several frames does not prove parallel CPU work");
-			}
 			// A focused CPU root spans the whole width, so its children can be read.
 			const bool zoomed = focused && !visibleSpans.empty() &&
 								visibleSpans.front().Category != ProfileCategory::Gpu &&
 								visibleSpans.front().Milliseconds > 0.0001f;
-			const float timelineMs = zoomed ? visibleSpans.front().Milliseconds : frameMs;
-			if (focused && !visibleSpans.empty()) {
-				const DiagnosticSpan &root = visibleSpans.front();
+			const float timelineMs =
+				zoomed ? visibleSpans.front().Milliseconds : std::max(frameMs, view.TimelineMilliseconds);
+			// Bars are fitted into a picture, so what is written about one comes from
+			// the reading. Only the synthetic bars have no row there.
+			const auto figuresOf = [&](uint32_t source) -> const DiagnosticSpan & {
+				return source < spans.size() ? spans[source] : graphSpans[source];
+			};
+			if (focused && view.FocusRoot < graphSpans.size()) {
+				std::string storage;
+				const std::string_view label = LabelDiagnosticSpan(graphSpans, view.FocusRoot, storage);
 				ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
 				ImGui::Text(
-					"focus %s  %.3f ms  right-click: up  click empty: all",
-					root.Name.c_str(),
-					static_cast<double>(root.Milliseconds)
+					"focus %.*s  %.3f ms  right-click: up  click it again or empty: all",
+					static_cast<int>(label.size()),
+					label.data(),
+					static_cast<double>(figuresOf(view.FocusRoot).Milliseconds)
 				);
 				ImGui::PopStyleColor();
 			}
@@ -2401,7 +2547,6 @@ namespace studio {
 				return upper.x < clipMaximum.x && lower.x > clipMinimum.x && upper.y < clipMaximum.y &&
 					   lower.y > clipMinimum.y;
 			};
-			const DiagnosticSpan *hovered = nullptr;
 			uint32_t hoveredSource = FrameGraph::NO_PARENT;
 			uint32_t clickedSource = FrameGraph::NO_PARENT;
 
@@ -2414,12 +2559,8 @@ namespace studio {
 			auto &cpuGeometry = *flame.Geometry[0];
 			const auto drawSpan = [&](size_t index) {
 				const DiagnosticSpan &span = visibleSpans[index];
-				// **Clamped to the graph, whatever the arithmetic above produced.**
-				// An averaged span can still exceed the averaged frame - a span that
-				// ran in only some of the frames divides by all of them for its
-				// width and by its own count for its start - and a bar drawn past
-				// the right edge lands on top of whatever is beside it. A flamegraph
-				// that lies about a width is worse than one that clips.
+				// Clamped to the graph: a bar drawn past the right edge lands on top of
+				// whatever is beside it.
 				const float left =
 					origin.x +
 					std::clamp(span.StartMilliseconds * scale, 0.0f, std::max(graphWidth - 1.0f, 0.0f));
@@ -2433,8 +2574,9 @@ namespace studio {
 					return;
 				}
 
-				const ImU32 colour =
-					span.Name == "unaccounted" ? IM_COL32(94, 99, 112, 210) : colourOf(span.Category);
+				const ImU32 colour = span.Name == "unaccounted"	 ? IM_COL32(94, 99, 112, 210)
+									 : span.Name == DROPPED_SPAN ? IM_COL32(170, 96, 60, 230)
+																 : colourOf(span.Category);
 				draw->AddRectFilled(upper, lower, colour);
 
 				if (mouseInGraph && ImGui::IsMouseHoveringRect(upper, lower)) {
@@ -2446,13 +2588,19 @@ namespace studio {
 				// flame graph is read as shape first.
 				if (width > labelMinimumWidth) {
 					const ImVec4 labelClip(upper.x, upper.y, lower.x, lower.y);
+					std::string storage;
+					const std::string_view label = LabelDiagnosticSpan(
+						graphSpans,
+						focused ? view.FocusedSourceIndices[index] : static_cast<uint32_t>(index),
+						storage
+					);
 					draw->AddText(
 						nullptr,
 						0.0f,
 						ImVec2(left + 3.0f, top + 1.0f),
 						IM_COL32(16, 18, 22, 235),
-						span.Name.data(),
-						span.Name.data() + span.Name.size(),
+						label.data(),
+						label.data() + label.size(),
 						0.0f,
 						&labelClip
 					);
@@ -2494,8 +2642,6 @@ namespace studio {
 			if (cpuGeometry.Hovered < visibleSpans.size()) {
 				hoveredSource =
 					focused ? view.FocusedSourceIndices[cpuGeometry.Hovered] : cpuGeometry.Hovered;
-				// Focus may replace the re-rooted spans before the tooltip is drawn.
-				hovered = &graphSpans[hoveredSource];
 				if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) clickedSource = hoveredSource;
 			}
 
@@ -2597,7 +2743,6 @@ namespace studio {
 				if (gpuGeometry.Hovered < visibleSpans.size()) {
 					hoveredSource =
 						focused ? view.FocusedSourceIndices[gpuGeometry.Hovered] : gpuGeometry.Hovered;
-					hovered = &graphSpans[hoveredSource];
 					if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) clickedSource = hoveredSource;
 				}
 
@@ -2609,28 +2754,33 @@ namespace studio {
 
 			if ((cpuGraphRightClick || gpuGraphRightClick) && view.FocusRoot != FrameGraph::NO_PARENT) {
 				focus(graphSpans[view.FocusRoot].Parent);
-			} else if (clickedSource != FrameGraph::NO_PARENT) {
+			} else if (clickedSource != FrameGraph::NO_PARENT && clickedSource != view.FocusRoot) {
 				// Keep the selected frame stable while its subtree is inspected.
 				view.Paused = true;
 				view.PausedByRule = false;
 				focus(clickedSource);
-			} else if (cpuGraphLeftClick || gpuGraphLeftClick) {
+			} else if ((cpuGraphLeftClick || gpuGraphLeftClick) &&
+					   ImGui::GetMouseClickedCount(ImGuiMouseButton_Left) == 1) {
+				// Not for the second half of a double click, which would undo what its
+				// first half chose before anybody could read it.
 				focus(FrameGraph::NO_PARENT);
 			}
 
-			if (hovered != nullptr) {
-				ImGui::BeginTooltip();
-				ImGui::TextUnformatted(hovered->Name.c_str());
+			const auto describe = [&](uint32_t source) {
+				const DiagnosticSpan &span = figuresOf(source);
+				std::string storage;
+				const std::string_view label = LabelDiagnosticSpan(graphSpans, source, storage);
+				ImGui::TextUnformatted(label.data(), label.data() + label.size());
 				ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
-				if (hovered->Category == ProfileCategory::Gpu) {
-					const GpuDurationDisplay duration = DisplayGpuDuration(hovered->Milliseconds);
+				if (span.Category == ProfileCategory::Gpu) {
+					const GpuDurationDisplay duration = DisplayGpuDuration(span.Milliseconds);
 					if (view.Mode == DiagnosticAggregation::Average) {
 						ImGui::Text(
 							"%.*f %s mean from %u timestamp samples",
 							duration.Precision,
 							duration.Value,
 							duration.Unit,
-							hovered->Occurrences
+							span.Occurrences
 						);
 					} else {
 						ImGui::Text(
@@ -2640,28 +2790,32 @@ namespace studio {
 				} else {
 					ImGui::Text(
 						"%.3f ms   self %.3f   idle %.3f",
-						static_cast<double>(hovered->Milliseconds),
-						static_cast<double>(hovered->SelfMilliseconds),
-						static_cast<double>(hovered->IdleMilliseconds)
+						static_cast<double>(span.Milliseconds),
+						static_cast<double>(span.SelfMilliseconds),
+						static_cast<double>(span.IdleMilliseconds)
 					);
+					if (span.DroppedMilliseconds > 0.0f)
+						ImGui::Text(
+							"%.3f ms of self in spans that were lost",
+							static_cast<double>(span.DroppedMilliseconds)
+						);
 				}
-				ImGui::Spacing();
 				const std::string_view description =
-					gpu ? DescribeDeviceSpan(hovered->Name)
-						: DescribeDiagnosticSpan(hovered->Name, hovered->Category, hovered->Reported);
+					gpu ? DescribeDeviceSpan(span.Name)
+						: DescribeDiagnosticSpan(span.Name, span.Category, span.Reported);
 				ImGui::TextWrapped("%.*s", static_cast<int>(description.size()), description.data());
 				ImGui::Text(
 					"%s owner   %s%s",
-					GetProfileOwnerName(hovered->Owner).data(),
-					GetCategoryName(hovered->Category).data(),
-					hovered->Reported
-						? (hovered->Category == ProfileCategory::Gpu ? "   (reported device duration)"
-																	 : "   (reported from another thread)")
+					GetProfileOwnerName(span.Owner).data(),
+					GetCategoryName(span.Category).data(),
+					span.Reported
+						? (span.Category == ProfileCategory::Gpu ? "   (reported device duration)"
+																 : "   (reported from another thread)")
 						: ""
 				);
 				ImGui::PopStyleColor();
-				if (hovered->Name == "jobs.join.assigned") {
-					const std::vector<DiagnosticSpan> worlds = AssignedJoinWorlds(graphSpans, hoveredSource);
+				if (span.Name == "jobs.join.assigned" && source < spans.size()) {
+					const std::vector<DiagnosticSpan> worlds = AssignedJoinWorlds(spans, source);
 					if (!worlds.empty()) {
 						ImGui::Separator();
 						ImGui::TextUnformatted("worker worlds (producer time)");
@@ -2669,6 +2823,17 @@ namespace studio {
 							ImGui::Text("%s  %.3f ms", world.Name.c_str(), world.Milliseconds);
 					}
 				}
+			};
+
+			// The chosen bar stays described. Zooming in on it moves it from under the
+			// pointer, so a tooltip alone is gone a frame after the click.
+			if (view.FocusRoot != FrameGraph::NO_PARENT && view.FocusRoot < graphSpans.size()) {
+				ImGui::Spacing();
+				describe(view.FocusRoot);
+			}
+			if (hoveredSource != FrameGraph::NO_PARENT && hoveredSource != view.FocusRoot) {
+				ImGui::BeginTooltip();
+				describe(hoveredSource);
 				ImGui::EndTooltip();
 			}
 
@@ -2679,7 +2844,9 @@ namespace studio {
 
 		constexpr ImGuiTableFlags FLAGS = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
 										  ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp |
-										  ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate;
+										  ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate |
+										  // Or an order saved long ago wins over the default.
+										  ImGuiTableFlags_NoSavedSettings;
 
 		{
 			ENGINE_PROFILE_CAT("frame graph table", engine::core::ProfileCategory::Render);
@@ -2687,7 +2854,8 @@ namespace studio {
 				ImGui::TableSetupColumn("span", ImGuiTableColumnFlags_WidthStretch, 0.52f);
 				ImGui::TableSetupColumn(
 					"busy",
-					ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_PreferSortDescending,
+					ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_PreferSortDescending |
+						ImGuiTableColumnFlags_DefaultSort,
 					0.16f
 				);
 				ImGui::TableSetupColumn(
@@ -2733,13 +2901,12 @@ namespace studio {
 						ImGui::TableSetColumnIndex(0);
 						const float indent =
 							sorted ? 0.0f : static_cast<float>(span.Depth) * engine::ui::Scaled(10.0f);
-						if (!sorted) {
-							ImGui::Indent(indent);
-						}
-						ImGui::TextUnformatted(span.Name.data(), span.Name.data() + span.Name.size());
-						if (!sorted) {
-							ImGui::Unindent(indent);
-						}
+						// Zero would mean the style's own indent, not none.
+						if (indent > 0.0f) ImGui::Indent(indent);
+						std::string storage;
+						const std::string_view label = LabelDiagnosticSpan(spans, spanIndex, storage);
+						ImGui::TextUnformatted(label.data(), label.data() + label.size());
+						if (indent > 0.0f) ImGui::Unindent(indent);
 
 						const bool deviceDuration = span.Category == ProfileCategory::Gpu;
 						const float spanBusy = frame_graph_table_detail::BusyMilliseconds(span);
@@ -3174,6 +3341,7 @@ namespace studio {
 	void Editor::SampleHeaps() {
 		// The allocator's own sampler; a no-op unless its sampling is on.
 		const bool graphs = FrameGraphVisible || GpuFrameGraphVisible;
+		ENGINE_PROFILE_CAT("memory sample.heap", engine::core::ProfileCategory::Engine);
 		if (engine::core::HeapProfile::SampleIfDue() && graphs && !FrameGraphState.Paused) {
 			constexpr int64_t TREE_FLOOR = 16 * 1024;
 			ReportHeap.Add(

@@ -14,13 +14,16 @@
 //
 // ## What this measures, said plainly
 //
-// A script's **top level** - the run that `RunWorldScripts` performs when the
-// world starts. Not its heartbeat work. `SignalTable` holds connections as
-// opaque callables and nothing records which script made one, so attributing
-// beat time to a script would be a guess with a number's confidence. The panel
-// says so rather than letting a reader assume otherwise.
+// A script's **top level**, when the world starts or when the script arrives in
+// it. Not its heartbeat work. `SignalTable` holds connections as opaque callables
+// and nothing records which script made one, so attributing beat time to a script
+// would be a guess with a number's confidence. The panel says so rather than
+// letting a reader assume otherwise.
+//
+// Every runtime of a run is here: the authority's and each Play client's.
 
 #include "FlameBars.hpp"
+#include "ScriptProfileModel.hpp"
 #include "TimelineBar.hpp"
 
 #include <engine/core/FrameGraph.hpp>
@@ -38,6 +41,7 @@
 #include <string>
 #include <string_view>
 #include <studio/Editor.hpp>
+#include <studio/PlayLink.hpp>
 #include <studio/Widgets.hpp>
 #include <vector>
 
@@ -46,9 +50,33 @@ namespace studio {
 	using engine::core::FrameGraph;
 	using engine::core::FrameSpan;
 	using engine::ecs::Store;
-	using engine::script::ScriptCost;
 	using engine::script::ScriptProfileNode;
 	using engine::world::WorldId;
+
+	std::vector<ProfiledRuntime> Editor::ProfiledRuntimes() const {
+		std::vector<ProfiledRuntime> runtimes;
+		const auto add = [&](WorldId world, std::shared_ptr<engine::script::Runtime> runtime, bool client) {
+			if (runtime != nullptr)
+				runtimes.push_back(
+					{world, std::string(Label(Universe->NameOf(world))), std::move(runtime), client}
+				);
+		};
+		for (const WorldRun &run : Runs) {
+			add(run.World, run.Runtime, false);
+			for (const std::unique_ptr<PlayLink> &link : run.Links)
+				if (link != nullptr && link->IsRunning())
+					add(link->ReplicaWorld(), link->ReplicaRuntime(), true);
+		}
+		return runtimes;
+	}
+
+	void Editor::SampleScripts(bool wanted) {
+		for (WorldRun &run : Runs) {
+			if (run.Runtime != nullptr) run.Runtime->SetScriptProfiling(wanted);
+			for (const std::unique_ptr<PlayLink> &link : run.Links)
+				if (link != nullptr) link->SetScriptProfiling(wanted);
+		}
+	}
 
 	void Editor::DrawScriptProfile() {
 		if (!ShowScriptProfile) {
@@ -60,11 +88,12 @@ namespace studio {
 			return;
 		}
 
-		if (Runs.empty()) {
+		const std::vector<ProfiledRuntime> runtimes = ProfiledRuntimes();
+		if (runtimes.empty()) {
 			// **Not an empty table.** "No scripts are running" and "the scripts
 			// that are running cost nothing" are different answers and a blank
 			// grid gives the second when it means the first.
-			ImGui::TextDisabled("nothing is running - press Play or Run");
+			ImGui::TextDisabled("Nothing is running. Press Play or Run.");
 			ImGui::End();
 			return;
 		}
@@ -76,36 +105,21 @@ namespace studio {
 		);
 		ImGui::Separator();
 
-		for (const WorldRun &run : Runs) {
-			if (run.Runtime == nullptr) {
-				continue;
-			}
-
-			const std::string world(Label(Universe->NameOf(run.World)));
-
-			// Copied out of the runtime before anything is drawn, and sorted
-			// here rather than in the runtime: the order a panel wants is a
-			// presentation decision and `Costs()` promises run order, which is
-			// what a recording depends on.
-			std::vector<ScriptCost> costs(run.Runtime->Costs().begin(), run.Runtime->Costs().end());
-			std::sort(costs.begin(), costs.end(), [](const ScriptCost &left, const ScriptCost &right) {
-				return left.Steps > right.Steps;
-			});
-
-			uint64_t total = 0;
-			for (const ScriptCost &cost : costs) {
-				total += cost.Steps;
-			}
+		for (const ProfiledRuntime &run : runtimes) {
+			// Names are read out of the store, which means entering the world.
+			// Gathered first and drawn after, like every other panel here.
+			ScriptCostTable costs;
+			Universe->Enter(run.World, [&](Store &store) { costs = ScriptCostsOf(store, *run.Runtime); });
 
 			char header[192];
 			std::snprintf(
 				header,
 				sizeof(header),
 				"%s - %zu script%s, %llu steps###%u",
-				world.c_str(),
-				costs.size(),
-				costs.size() == 1 ? "" : "s",
-				static_cast<unsigned long long>(total),
+				run.Name.c_str(),
+				costs.Rows.size(),
+				costs.Rows.size() == 1 ? "" : "s",
+				static_cast<unsigned long long>(costs.Total),
 				run.World.Index
 			);
 
@@ -113,21 +127,10 @@ namespace studio {
 				continue;
 			}
 
-			if (costs.empty()) {
-				ImGui::TextDisabled("no scripts ran in this world");
+			if (costs.Rows.empty()) {
+				ImGui::TextDisabled("%s", NoScriptCosts(run.Client));
 				continue;
 			}
-
-			// Names are read out of the store, which means entering the world.
-			// Gathered first and drawn after, like every other panel here.
-			std::vector<std::string> names(costs.size());
-			Universe->Enter(run.World, [&](Store &store) {
-				for (size_t index = 0; index < costs.size(); index++) {
-					names[index] = store.Alive(costs[index].Instance)
-									   ? std::string(Label(store.InstanceNameOf(costs[index].Instance)))
-									   : std::string("(deleted)");
-				}
-			});
 
 			ImGui::PushID(static_cast<int>(run.World.Index));
 			if (ImGui::BeginTable("##costs", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
@@ -136,10 +139,9 @@ namespace studio {
 				ImGui::TableSetupColumn("share", ImGuiTableColumnFlags_WidthStretch, 0.25f);
 				ImGui::TableHeadersRow();
 
-				for (size_t index = 0; index < costs.size(); index++) {
-					const ScriptCost &cost = costs[index];
+				for (const ScriptCostRow &cost : costs.Rows) {
 					if (ScriptProfileFilter[0] != '\0' &&
-						names[index].find(ScriptProfileFilter.data()) == std::string::npos) {
+						cost.Name.find(ScriptProfileFilter.data()) == std::string::npos) {
 						continue;
 					}
 
@@ -147,13 +149,13 @@ namespace studio {
 					ImGui::TableNextColumn();
 
 					if (cost.Completed) {
-						ImGui::TextUnformatted(names[index].c_str());
+						ImGui::TextUnformatted(cost.Name.c_str());
 					} else {
 						// **A script that raised has a step count and it is not
 						// comparable to one that finished** - it stopped where
 						// it stopped. Marked rather than silently ranked beside
 						// the others.
-						ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.35f, 1.0f), "%s", names[index].c_str());
+						ImGui::TextColored(ImVec4(0.9f, 0.4f, 0.35f, 1.0f), "%s", cost.Name.c_str());
 						if (ImGui::IsItemHovered()) {
 							ImGui::SetTooltip("raised part way through - its count is where it stopped");
 						}
@@ -163,13 +165,13 @@ namespace studio {
 					ImGui::Text("%llu", static_cast<unsigned long long>(cost.Steps));
 
 					ImGui::TableNextColumn();
-					if (total == 0) {
+					if (costs.Total == 0) {
 						// Every division in this panel is guarded, and this is
 						// the one that fires: a world whose scripts are all
 						// trivial legitimately totals zero steps.
 						ImGui::TextDisabled("-");
 					} else {
-						const float share = static_cast<float>(cost.Steps) / static_cast<float>(total);
+						const float share = static_cast<float>(cost.Steps) / static_cast<float>(costs.Total);
 
 						char label[32];
 						std::snprintf(label, sizeof(label), "%.0f%%", static_cast<double>(share) * 100.0);
@@ -185,17 +187,11 @@ namespace studio {
 		ImGui::TextDisabled("live source samples while this panel is open");
 		ImGui::Checkbox("hierarchy", &ScriptProfileHierarchy);
 
-		for (WorldRun &run : Runs) {
-			if (run.Runtime == nullptr) {
-				continue;
-			}
-
+		for (const ProfiledRuntime &run : runtimes) {
 			engine::script::ScriptProfiler &profile = run.Runtime->Profile();
-			const std::span<const ScriptProfileNode> nodes = profile.Nodes();
-			const std::string world(Label(Universe->NameOf(run.World)));
 			ImGui::PushID(static_cast<int>(run.World.Index));
 			if (!ImGui::CollapsingHeader(
-					(world + " source profile").c_str(), ImGuiTreeNodeFlags_DefaultOpen
+					(run.Name + " source profile").c_str(), ImGuiTreeNodeFlags_DefaultOpen
 				)) {
 				ImGui::PopID();
 				continue;
@@ -204,6 +200,8 @@ namespace studio {
 			if (ImGui::SmallButton("clear samples")) {
 				profile.Clear();
 			}
+			// Read after the button, which empties the tree.
+			const std::span<const ScriptProfileNode> nodes = profile.Nodes();
 			ImGui::SameLine();
 			ImGui::TextDisabled("%zu nodes", nodes.size());
 			if (profile.DroppedNodes() != 0) {
@@ -273,8 +271,8 @@ namespace studio {
 				openFolds(ScriptProfileSource.data());
 			}
 
-			if (nodes.empty()) {
-				ImGui::TextDisabled("no source samples yet");
+			if (const char *reason = NoScriptSamples(*run.Runtime); reason != nullptr) {
+				ImGui::TextWrapped("%s", reason);
 			} else {
 				std::vector<uint64_t> visibleNanoseconds(nodes.size());
 				std::function<uint64_t(size_t)> sumVisible;
@@ -293,7 +291,12 @@ namespace studio {
 
 				if (ImGui::TreeNodeEx("source flame graph", ImGuiTreeNodeFlags_DefaultOpen)) {
 					if (flameTotal == 0) {
-						ImGui::TextDisabled("the current filter has no timed samples");
+						ImGui::TextDisabled("No sample here matches the filter and the source.");
+						ImGui::SameLine();
+						if (ImGui::SmallButton("show all")) {
+							ScriptProfileFilter[0] = '\0';
+							ScriptProfileSource[0] = '\0';
+						}
 					} else {
 						std::vector<FlameBar> bars;
 						std::function<void(size_t, float, float, uint32_t)> layFlame;
@@ -552,11 +555,9 @@ namespace studio {
 			uint64_t Yields = 0;
 			uint64_t Samples = 0;
 		};
+		const std::vector<ProfiledRuntime> runtimes = ProfiledRuntimes();
 		std::vector<Fold> folds;
-		for (const WorldRun &run : Runs) {
-			if (run.Runtime == nullptr) {
-				continue;
-			}
+		for (const ProfiledRuntime &run : runtimes) {
 			for (const ScriptProfileNode &node : run.Runtime->Profile().Nodes()) {
 				if (node.Source != source || node.Line == 0) {
 					continue;
@@ -589,7 +590,7 @@ namespace studio {
 
 		ImGui::TextUnformatted(source.data(), source.data() + source.size());
 		if (folds.empty()) {
-			ImGui::TextDisabled("no sampled function or line folds yet");
+			ImGui::TextDisabled("No line of this source has been sampled yet.");
 			ImGui::End();
 			return;
 		}
@@ -638,10 +639,7 @@ namespace studio {
 			uint64_t Yields = 0;
 		};
 		std::vector<BindingUse> bindings;
-		for (const WorldRun &run : Runs) {
-			if (run.Runtime == nullptr) {
-				continue;
-			}
+		for (const ProfiledRuntime &run : runtimes) {
 			for (const ScriptProfileNode &node : run.Runtime->Profile().Nodes()) {
 				if (node.Source != source) {
 					continue;

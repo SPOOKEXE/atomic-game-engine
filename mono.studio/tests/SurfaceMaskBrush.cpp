@@ -17,6 +17,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -100,11 +101,11 @@ namespace studio {
 		};
 		static Shown Show(Editor &editor, engine::world::WorldId world, Vector3 eye) {
 			std::vector<engine::render::AdornmentLine> lines;
-			std::span<const engine::render::AdornmentFace> faces;
+			std::shared_ptr<const std::vector<engine::render::AdornmentFace>> faces;
 			editor.Universe->Enter(world, [&](Store &store) {
 				editor.ShowMaskPaint(0, store, eye, lines, faces);
 			});
-			return {lines.size(), faces.size()};
+			return {lines.size(), faces != nullptr ? faces->size() : 0};
 		}
 	};
 }
@@ -373,10 +374,10 @@ TEST_CASE("the panel and the brush paint a part in the viewport", "[studio][surf
 	// --- the overlay ----------------------------------------------------------
 	const auto shown = SurfaceMaskProbe::Show(editor, world, eye);
 	CHECK(shown.Faces > 100);
-	const auto *kept = panel.Overlays[0].Faces.data();
-	const auto first = panel.Overlays[0].Faces.front().Corners[0];
+	const auto *kept = panel.Overlays[0].Faces.get();
+	const auto first = panel.Overlays[0].Faces->front().Corners[0];
 	CHECK(SurfaceMaskProbe::Show(editor, world, eye).Faces == shown.Faces);
-	CHECK(panel.Overlays[0].Faces.data() == kept);
+	CHECK(panel.Overlays[0].Faces.get() == kept);
 	CHECK(first.Y > 0.0f);
 	CHECK(first.Y < 0.2f);
 	panel.ShowPaint = false;
@@ -413,9 +414,79 @@ TEST_CASE("the overlay stays within what a viewport draws", "[studio][surface-ma
 		overlay.Build(store, {0.0f, 10.0f, 0.0f}, GRASS);
 		CHECK(overlay.Partial);
 		CHECK(overlay.Reach >= 16.0f);
-		CHECK(overlay.Faces.size() <= studio::MAXIMUM_OVERLAY_CELLS);
-		CHECK(overlay.Faces.size() > 1000);
-		for (const auto &face : overlay.Faces)
+		CHECK(overlay.Faces->size() <= studio::MAXIMUM_OVERLAY_CELLS);
+		CHECK(overlay.Faces->size() > 1000);
+		for (const auto &face : *overlay.Faces)
 			CHECK(std::abs(face.Corners[0].X) <= overlay.Reach + 1.0f);
+	});
+}
+
+TEST_CASE("a kept overlay is the one made anew after every edit", "[studio][surface-masks]") {
+	editsession::Fixture fixture;
+	editsession::Editor editor;
+	editor.Worlds.Enter(editor.Scene, [&](Store &store) {
+		const Entity ground = Floor(store, {0.0f, -0.5f, 0.0f}, {40.0f, 1.0f, 40.0f});
+		const Entity crate = Floor(store, {30.0f, 0.0f, 0.0f}, {4.0f, 4.0f, 4.0f});
+		const Entity bystander = Floor(store, {0.0f, 20.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+		REQUIRE(FillSurface(store, ground, GRASS, 1.0f, UP).Surfaces == 1);
+		REQUIRE(FillSurface(store, crate, GRASS, 0.5f).Surfaces == 1);
+
+		Vector3 eye{0.0f, 10.0f, 0.0f};
+		studio::MaskOverlay kept;
+		const auto matches = [&] {
+			kept.Build(store, eye, GRASS);
+			studio::MaskOverlay fresh;
+			fresh.Build(store, eye, GRASS);
+			CHECK(kept.Reach == fresh.Reach);
+			CHECK(kept.Partial == fresh.Partial);
+			REQUIRE(kept.Faces->size() == fresh.Faces->size());
+			bool same = true;
+			for (size_t at = 0; at < fresh.Faces->size(); at++) {
+				const auto &a = (*kept.Faces)[at], &b = (*fresh.Faces)[at];
+				same = same && std::ranges::equal(a.Corners, b.Corners) && a.Colour == b.Colour &&
+					   a.Transparency == b.Transparency && a.AlwaysOnTop == b.AlwaysOnTop;
+			}
+			CHECK(same);
+		};
+		const auto place = [&](Entity part, const Vector3 &at) { store.Set(part, Transform{CFrame(at)}); };
+		matches();
+		CHECK(kept.Faces->size() > 6400);
+
+		// A part without paint moves and the camera drifts within its block.
+		const auto *faces = kept.Faces.get();
+		place(bystander, {0.0f, 25.0f, 0.0f});
+		eye.X += 1.0f;
+		kept.Build(store, eye, GRASS);
+		CHECK(kept.Faces.get() == faces);
+
+		eye = {60.0f, 10.0f, 3.0f};
+		matches();
+		CHECK(kept.Faces.get() != faces);
+		place(crate, {30.0f, 3.0f, 9.0f});
+		matches();
+		store.Set(crate, Bounds{{3.0f, 2.0f, 1.0f}});
+		matches();
+		const MaskStamp stamp{{3.0f, 0.0f, 3.0f}, UP};
+		MaskBrush brush;
+		brush.Mask = GRASS;
+		brush.Mode = MaskBrushMode::Erase;
+		REQUIRE(PaintSurfaces(store, brush, {&stamp, 1}).Surfaces == 1);
+		matches();
+		REQUIRE(SetSurfaceMaskColour(store, GRASS, {0.0f, 0.0f, 1.0f}));
+		matches();
+		store.DestroyInstance(crate);
+		matches();
+		REQUIRE(ClearSurface(store, ground, GRASS));
+		matches();
+		CHECK(kept.Faces->empty());
+
+		// More paint than is drawn, with the search beginning from another reach.
+		const Entity wide = Floor(store, {0.0f, -0.5f, 0.0f}, {300.0f, 1.0f, 300.0f});
+		REQUIRE(FillSurface(store, wide, GRASS, 1.0f, UP).Surfaces == 1);
+		eye = {0.0f, 10.0f, 0.0f};
+		matches();
+		CHECK(kept.Partial);
+		eye = {500.0f, 10.0f, 0.0f};
+		matches();
 	});
 }

@@ -172,7 +172,12 @@ namespace studio {
 
 		const std::vector<DiagnosticSpan> &selected = display.Selected();
 		display.DisplaySpans = selected;
-		FitReportedDiagnosticTimeline(display.DisplaySpans, display.ShownFrameMilliseconds());
+		display.TimelineMilliseconds = display.ShownFrameMilliseconds();
+		if (display.Timeline != DiagnosticTimeline::Measured) {
+			display.TimelineMilliseconds =
+				NestDiagnosticTimeline(display.DisplaySpans, display.TimelineMilliseconds, display.Timeline);
+		}
+		FitReportedDiagnosticTimeline(display.DisplaySpans, display.TimelineMilliseconds);
 		AppendUnaccountedDiagnosticSpans(display.DisplaySpans);
 		display.DisplayRows = LayoutDiagnosticRows(display.DisplaySpans, display.Rows);
 		frame_graph_detail::BuildFlameCache(

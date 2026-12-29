@@ -386,7 +386,7 @@ namespace studio {
 		Store &store,
 		const engine::core::Vector3 &eye,
 		std::vector<engine::render::AdornmentLine> &lines,
-		std::span<const engine::render::AdornmentFace> &faces
+		std::shared_ptr<const std::vector<engine::render::AdornmentFace>> &faces
 	) {
 		SurfaceMaskPanel &masks = State->SurfaceMasks;
 		const bool painting = CurrentTool == ToolMode::PaintMask;

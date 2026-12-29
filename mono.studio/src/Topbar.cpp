@@ -9,9 +9,13 @@
 
 #include "InsertTarget.hpp"
 
+#include <engine/core/Profiling.hpp>
 #include <engine/game/Game.hpp>
+#include <engine/scene/cameras/ActiveCamera.hpp>
+#include <engine/scene/characters/Controls.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <imgui.h>
 #include <string>
@@ -499,6 +503,8 @@ namespace studio {
 	}
 
 	void Editor::DrawTopbarMenu(std::string_view menu) {
+		// A click acts from in here, so what it starts is under the menu's name.
+		ENGINE_PROFILE_DYNAMIC("menu", menu, engine::core::ProfileCategory::Render);
 		std::string_view section;
 		for (const TopbarItem &row : TopbarItems(menu)) {
 			if (row.Divider) {
@@ -682,6 +688,8 @@ namespace studio {
 		ViewportFlatness &flatness = FlatnessOf(viewport);
 		if (flatness.Flat == flat) return;
 		ViewportState *panel = ExtraAt(viewport);
+		// A borrowed camera is not moved, and neither is the pose under it: turning on
+		// and off again leaves it where it was.
 		engine::core::CFrame &frame = panel != nullptr ? panel->Frame : CameraFrame;
 		// The lens on the other side of the change, which a flat one still carries.
 		const float fieldOfView = viewport < Overlays.size()
@@ -693,15 +701,51 @@ namespace studio {
 		}
 		// What the panel is aimed at: the selection when it is ahead, else the ground,
 		// else a point a room's length away.
-		const engine::core::Vector3 look = frame.LookVector();
+		const engine::world::WorldId shown = ViewportWorld(viewport);
+		engine::core::CFrame seen = frame;
+		if (BorrowsCamera(viewport) && viewport < Overlays.size() && Overlays[viewport].Presented &&
+			Overlays[viewport].PresentedWorld == shown)
+			seen = Overlays[viewport].PresentedFrame;
+		const engine::core::Vector3 look = seen.LookVector();
 		float distance = 0.0f;
 		engine::core::Vector3 centre;
-		const engine::world::WorldId shown = ViewportWorld(viewport);
 		if (shown == SelectionWorld && SelectionCentre(shown, centre))
-			distance = (centre - frame.Position).Dot(look);
-		if (!(distance > 1.0f) && std::abs(look.Y) > 0.05f) distance = -frame.Position.Y / look.Y;
+			distance = (centre - seen.Position).Dot(look);
+		if (!(distance > 1.0f) && std::abs(look.Y) > 0.05f) distance = -seen.Position.Y / look.Y;
 		if (!(distance > 1.0f) || distance > Prefs.ViewDistance) distance = 20.0f;
 		flatness.Enter(frame, distance, fieldOfView);
+	}
+
+	bool Editor::BorrowsCamera(size_t viewport) {
+		const WorldId shown = ViewportWorld(viewport);
+		if (!shown.IsValid()) return false;
+		if (IsReplicaWorld(shown)) return true;
+		const ViewportState *panel = ExtraAt(viewport);
+		return (panel != nullptr ? panel->Follow : FollowCamera) != engine::ecs::NULL_ENTITY &&
+			   !IsRunning(shown);
+	}
+
+	float Editor::DistanceToSubject(WorldId world, const engine::core::CFrame &eye) const {
+		if (Universe == nullptr || !IsReplicaWorld(world)) return 0.0f;
+		float distance = 0.0f;
+		Universe->Enter(world, [&](const engine::ecs::Store &store) {
+			const engine::ecs::Entity camera = RuntimeCameraOf(store);
+			if (camera == engine::ecs::NULL_ENTITY) return;
+			const engine::ecs::Entity root = engine::scene::CameraSubjectRoot(store, camera);
+			if (const auto *body = store.Get<engine::scene::Transform>(root))
+				distance = (body->Frame.Position - eye.Position).Dot(eye.LookVector());
+		});
+		return distance;
+	}
+
+	void Editor::FlattenView(size_t viewport, engine::core::CFrame &eye, engine::scene::Camera &lens) {
+		ViewportFlatness &flatness = FlatnessOf(viewport);
+		if (!flatness.Flat) return;
+		// In first person there is no distance to the body, so the last size stays.
+		if (const float distance = DistanceToSubject(ViewportWorld(viewport), eye); distance > 1.0f)
+			flatness.Height = 2.0f * distance * std::tan(lens.FieldOfViewRadians * 0.5f);
+		eye = flatness.Eye(eye, Prefs.ViewDistance);
+		flatness.Apply(lens, Prefs.ViewDistance);
 	}
 
 	void Editor::FaceViewport(size_t viewport, ViewportSide side) {

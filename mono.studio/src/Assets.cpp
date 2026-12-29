@@ -521,6 +521,9 @@ namespace studio {
 
 	void Editor::RegisterReadyAsset(ReadyAsset &asset) {
 		const engine::core::Name interned(asset.Name);
+		// What was delivered under this name before is older, though it may end later.
+		State->ContentDecoding.Forget(interned);
+		State->ContentCollision.Forget(interned);
 		switch (asset.Kind) {
 		case engine::assets::AssetKind::Audio:
 			(void)State->Sounds.Add(interned, asset.Audio);
@@ -551,7 +554,7 @@ namespace studio {
 		case engine::assets::AssetKind::Mesh: {
 			const engine::assets::MeshData &mesh = asset.Mesh;
 			if (Renderer.AddMesh(interned, mesh)) VisualResourceRevision++;
-			const auto &facts = ContentMeshFacts[interned.Id()] = engine::script::MeshFactsOf(mesh);
+			const auto &facts = ContentMeshFacts[interned.Id()] = std::move(asset.Facts);
 			engine::game::MergeCollisionShapes(ContentShapes, asset.Shapes);
 			if (Universe != nullptr)
 				EachOpenWorld([&](engine::ecs::Store &store) {

@@ -130,6 +130,39 @@ TEST_CASE("pipeline panels show one pipeline's last frame and its late device ti
 	CHECK(frames.Nodes().empty());
 }
 
+TEST_CASE("pipeline panels close in any order and read one viewport each", "[studio][hooks]") {
+	render::Renderer renderer;
+	studio::RenderPipelineRecording recording(renderer);
+	studio::RenderPipelineFrames first(renderer, recording), second(renderer, recording);
+	const auto on = [&] { return RenderHooks(renderer).Has(core::HookFamily::Render); };
+	const auto close = [](studio::RenderPipelineFrames &frames) {
+		frames.EndPanels();
+		frames.EndPanels();
+	};
+	first.Read(core::Name("shown"));
+	second.Read(core::Name("shown"), studio::RenderPipelineFrames::PanelView{.Slot = 1, .Panels = 2});
+	close(first);
+	CHECK(on());
+
+	// Two viewports draw one pipeline. A slot past them is a mirror's or a portal's.
+	const auto at = [](size_t slot, double milliseconds) {
+		RenderNodeRecord record = Record(RenderBoundary::Node, "shadow-node", 7, milliseconds, "shown");
+		record.Source.ViewSlot = slot;
+		return record;
+	};
+	second.Add(std::array{at(0, 1), at(1, 2), at(5, 4)});
+	REQUIRE(second.Nodes().size() == 2);
+	CHECK(second.Nodes()[0].CpuMilliseconds == 2);
+	second.Read(core::Name("shown"), studio::RenderPipelineFrames::PanelView{.Slot = 0, .Panels = 2});
+	CHECK(second.Nodes().empty());
+
+	first.Read(core::Name("shown"));
+	close(second);
+	CHECK(on());
+	close(first);
+	CHECK_FALSE(on());
+}
+
 TEST_CASE("pipeline panels show what each depth of captures costs", "[studio][hooks][recursion]") {
 	render::Renderer renderer;
 	studio::RenderPipelineFrames frames(renderer);

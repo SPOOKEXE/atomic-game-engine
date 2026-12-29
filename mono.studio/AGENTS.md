@@ -51,6 +51,8 @@ call `Enter` from a tree node.
 - A Play client hands messages straight to the authority until a network profile is chosen. Then they cross two real
   sessions in `PlayWire`, on the play's own clock, until Stop. Every new message kind must take both ways: `PlayLink`
   is the only place that knows which one is in use.
+- A profiler panel reads what runs and what is on screen, never the edited world: scripts from every runtime of a run
+  (`Editor::ProfiledRuntimes`), the pipeline from the viewport that `ChooseProfiledViewport` picks.
 - Undo commands hold entity handles, and Stop replaces the world's store. `BeginRun` calls `CommandLog::Forget(world)`,
   destroying a world does too, and opening another game calls `Clear`. Walk history with `Undo` and `Redo` only.
 - `HostRole::Studio` is true only for editor-hosted runtimes (runs, the command bar, plugins, control automation). It
@@ -124,6 +126,8 @@ call `Enter` from a tree node.
   tools share that one queue. Do not call `Bake` from the UI thread.
 - The worker reads, decodes and builds collision shapes. `PumpAssetImports` only registers, a bounded number of bytes a
   frame, so it is the only half that touches the renderer or a world.
+- What a project's store delivers goes through the client's `ContentDecoder` the same way. An import makes it forget the
+  names it brings, or an older decode would land on top.
 
 ## Content Processing
 

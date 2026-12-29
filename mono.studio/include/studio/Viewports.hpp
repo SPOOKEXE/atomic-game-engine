@@ -226,8 +226,8 @@ namespace studio {
 	// @since v0.28
 	enum class ViewportSide : uint8_t { Top, Bottom, Front, Back, Left, Right, Isometric };
 
-	// How one viewport's own camera flattens the world. A followed camera and a running
-	// game's camera bring a lens of their own instead.
+	// How one viewport flattens the world, whichever camera it looks through: its own, a
+	// followed one or a playing client's. Those cameras keep their pose and lens.
 	//
 	// While `Flat`, the panel's pose is the point in the middle of the picture rather
 	// than an eye, so turning turns around what is being looked at. The camera that

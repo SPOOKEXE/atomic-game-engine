@@ -52,6 +52,7 @@
 
 #include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cdn/LocalPublish.hpp>
@@ -685,6 +686,42 @@ namespace studio {
 			for (const auto &link : run->Links)
 				result.push_back(link->ReplicaIdentity());
 			return result;
+		}
+
+		// Every panel's open flag, then the frames left to pull each in front.
+		static std::vector<int> PanelState(Editor &editor) {
+			std::vector<int> state;
+			for (const auto &panel : editor.PanelToggles())
+				state.push_back(*panel.Open ? 1 : 0);
+			state.push_back(editor.FocusWorlds);
+			state.push_back(editor.FocusScripts);
+			return state;
+		}
+
+		// Opens or closes every panel but the main viewport, which stays open.
+		static void SetToolPanels(Editor &editor, bool open) {
+			for (const auto &panel : editor.PanelToggles())
+				*panel.Open = open || panel.Open == &editor.ShowViewport;
+		}
+
+		struct ClientPanel {
+			size_t Index = 0;
+			size_t SplitBeside = 0;
+			size_t TabBeside = 0;
+			bool Open = false;
+		};
+		// The panel that shows `world`, a client of a run.
+		static ClientPanel PanelOf(const Editor &editor, WorldId world) {
+			for (size_t index = 0; index < editor.Extras.size(); index++) {
+				const auto &view = editor.Extras[index];
+				if (view.World == world) return {index + 1, view.SplitBeside, view.TabBeside, view.Open};
+			}
+			return {};
+		}
+		static bool AnyPanelAwaitsDock(const Editor &editor) {
+			return std::any_of(editor.Extras.begin(), editor.Extras.end(), [](const auto &view) {
+				return view.AwaitsDock();
+			});
 		}
 
 		static bool HasOpenViewport(const Editor &editor, WorldId world) {
@@ -9503,6 +9540,54 @@ TEST_CASE("play and run from a client view act on the scene it shows", "[studio]
 		CHECK(editor.ModeOf(world) == studio::RunMode::Edit);
 	}
 	editor.EndAllRuns();
+}
+
+TEST_CASE("starting and stopping a run opens no tool panel", "[studio][tools][panels]") {
+	using Probe = studio::ToolsProbe;
+	Context context;
+	TemporaryConfig config;
+	engine::scene::RegisterSceneClasses();
+	studio::Editor editor;
+	Probe::PrepareUnsavedGame(editor);
+	auto world = editor.Universe->Worlds().front();
+	const Name name = editor.Universe->NameOf(world);
+	editor.Universe->Enter(world, [](Store &store) { engine::scene::InstallServices(store); });
+
+	const bool open = GENERATE(false, true);
+	const auto mode = GENERATE(studio::RunMode::Play, studio::RunMode::Server);
+	CAPTURE(open, mode == studio::RunMode::Play);
+	Probe::SetToolPanels(editor, open);
+	const std::vector<int> before = Probe::PanelState(editor);
+
+	editor.SetRunMode(world, mode);
+	REQUIRE(editor.ModeOf(world) == mode);
+	CHECK(Probe::PanelState(editor) == before);
+	REQUIRE(Probe::SpawnPlayer(editor, world));
+	REQUIRE(Probe::SpawnPlayer(editor, world));
+	CHECK(Probe::PanelState(editor) == before);
+
+	// The first client splits the panel it was started from, and the others are tabs
+	// of the first.
+	const auto replicas = Probe::ReplicaWorlds(editor, world);
+	REQUIRE(replicas.size() >= 2);
+	const auto first = Probe::PanelOf(editor, replicas.front());
+	CHECK(first.Open);
+	CHECK(first.SplitBeside != 0);
+	CHECK(first.TabBeside == 0);
+	for (size_t index = 1; index < replicas.size(); index++) {
+		const auto other = Probe::PanelOf(editor, replicas[index]);
+		CHECK(other.Open);
+		CHECK(other.Index != first.Index);
+		CHECK(other.SplitBeside == 0);
+		CHECK(other.TabBeside == first.Index + 1);
+	}
+
+	editor.SetRunMode(world, studio::RunMode::Edit);
+	CHECK(Probe::PanelState(editor) == before);
+	CHECK_FALSE(Probe::AnyPanelAwaitsDock(editor));
+	world = editor.Universe->Find(name);
+	REQUIRE(world.IsValid());
+	CHECK(editor.ModeOf(world) == studio::RunMode::Edit);
 }
 
 TEST_CASE("each scene brings back the panels it had open", "[studio][tools][panels]") {

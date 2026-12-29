@@ -217,6 +217,7 @@ namespace studio::frame_graph_detail {
 }
 
 namespace client {
+	struct DecodedContent;
 	class LiveImageGraphs;
 }
 
@@ -233,6 +234,7 @@ namespace studio {
 	struct FetchedCells;
 	struct StagedGame;
 	class PlayLink;
+	struct ProfiledRuntime;
 	class ScriptEditCapture;
 	class ScriptEditWindow;
 	struct ImageComposerState;
@@ -1134,6 +1136,7 @@ namespace studio {
 		friend struct MaterialPreviewProbe;
 		friend struct RecoveryProbe;
 		friend struct VegetationPanelProbe;
+		friend struct StreamingPanelProbe;
 		friend struct FactoryPluginProbe;
 		friend struct ViewportGuiControlsProbe;
 
@@ -1599,6 +1602,10 @@ namespace studio {
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.
 		void DrawWorldStreaming();
+
+		// Draws what every world of a play has streamed in, or the open world while
+		// nothing plays, and the content still on its way.
+		void DrawStreamingActivity();
 		// The brush that plants a `FoliageField`.
 		void DrawFoliagePanel();
 		// Shows the brush under the pointer and makes the stroke it is dragged.
@@ -1751,6 +1758,17 @@ namespace studio {
 		//@{
 		ViewportFlatness &FlatnessOf(size_t viewport);
 		void SetViewportFlat(size_t viewport, bool flat);
+
+		// Whether the panel's picture is made by a camera of the world, a client's or a
+		// followed one, instead of the panel's own.
+		bool BorrowsCamera(size_t viewport);
+
+		// Lays the panel's flat view over the camera its picture is made with. A client's
+		// view covers what its own camera covers at its player, so the game's zoom works.
+		void FlattenView(size_t viewport, engine::core::CFrame &eye, engine::scene::Camera &lens);
+
+		// Metres ahead of `eye` to the body a client's camera follows, or zero.
+		float DistanceToSubject(WorldId world, const engine::core::CFrame &eye) const;
 		//@}
 
 		// Looks at what a panel is aimed at from one side, flat.
@@ -2501,6 +2519,9 @@ namespace studio {
 			uint64_t gpuResidentBytes
 		);
 		void RecordContentAssetFailure(const engine::core::Name &name);
+		// Starts the counts of a new content client. What is loaded stays loaded and
+		// is not decoded a second time, so its footprint stays as well.
+		void ForgetContentPulls();
 
 		// The Render Pipeline and Assets Pipeline node editors.
 		//
@@ -2540,6 +2561,8 @@ namespace studio {
 		void DrawRenderPipelineLayers();
 		void DrawRenderPipelineLighting();
 		void DrawPipelineProfile();
+		// Points the panel at the viewport on screen. False when there is none.
+		bool AimPipelineProfile();
 		void DrawRojoSync();
 		void DrawProfileWatch();
 		void
@@ -3467,6 +3490,12 @@ namespace studio {
 		// `MeshPart` drew the fallback cube however good its `MeshId` was.
 		void DrainContent();
 
+		// Registers one decoded mesh, texture or sound, and tells every open world.
+		void RegisterDecoded(client::DecodedContent &asset);
+
+		// Gives every open world, and those to come, the collision shapes that are ready.
+		void CollectContentShapes();
+
 		// Rebuilds `PublishedMeshNames` from the signed manifest.
 		//
 		// **Names, not content.** It is what makes
@@ -3583,7 +3612,7 @@ namespace studio {
 		// Fetches still in flight.
 		std::vector<engine::delivery::RequestId> ContentPending;
 
-		// How much delivered content this frame will decode and upload.
+		// How much delivered content this frame takes from the client.
 		//
 		// Held across frames rather than made in the loop so the allowance is
 		// one object with one meaning; `Begin` is what resets it.
@@ -3659,6 +3688,10 @@ namespace studio {
 		// Reads the interrupt counter the step budget already maintains, so the
 		// number is one the VM was counting anyway.
 		void DrawScriptProfile();
+		// Every runtime of the runs, a world's authority before its clients.
+		std::vector<ProfiledRuntime> ProfiledRuntimes() const;
+		// Switches source sampling for all of them, and for clients that join.
+		void SampleScripts(bool wanted);
 
 		// Per-source aggregation of sampled function and line leaves. Opened from
 		// the Script Profiler rather than registered as another unrelated tool.
@@ -5285,6 +5318,16 @@ namespace studio {
 			// when the dock node is real.
 			size_t SplitBeside = 0;
 
+			// The panel whose dock this one should join as a tab on its next `Begin`,
+			// plus one, or zero. An index for `SplitBeside`'s reason. A run's second
+			// client uses it: a split each leaves every view too narrow to read.
+			size_t TabBeside = 0;
+
+			// Whether a place asked for above has not been given yet.
+			bool AwaitsDock() const {
+				return SplitBeside != 0 || TabBeside != 0;
+			}
+
 			// A dock node this panel should join on its next `Begin`, or zero.
 			//
 			// **Applied once and cleared**, because `SetNextWindowDockID` with
@@ -6000,7 +6043,7 @@ namespace studio {
 			engine::ecs::Store &store,
 			const engine::core::Vector3 &eye,
 			std::vector<engine::render::AdornmentLine> &lines,
-			std::span<const engine::render::AdornmentFace> &faces
+			std::shared_ptr<const std::vector<engine::render::AdornmentFace>> &faces
 		);
 
 		// The nearest drawable thing along a ray, tested against each part's
@@ -7005,18 +7048,12 @@ namespace studio {
 		bool DatasetCreating = false;
 		//@}
 
-		// The live instances, closed until something is live.
+		// The live instances: the way back to a client's view and to the server's.
 		//
-		// **Opened by `BeginRun` rather than left to the person**, because it is
-		// the only way back to a client's view and to the server's - and a panel
-		// somebody has to know about before they lose a view is not a way back.
-		// It stays open afterwards, like every other panel: what closes it is
-		// somebody closing it.
+		// **Starting or stopping a run opens no panel and brings none forward.** A
+		// person who records a play has the tool they read in front of them, and it
+		// shares a dock with this one. Only the client's own viewport may appear.
 		bool ShowLiveInstances = true;
-
-		// Frames left to keep pulling the instances panel in front. See
-		// `FocusWorlds`, which is the same mechanism and the same reason.
-		int FocusInstances = 0;
 
 		// --- v0.10's panels ----------------------------------------------------
 		//
@@ -7066,18 +7103,12 @@ namespace studio {
 			uint64_t DecodedBytes = 0;
 			// Bytes retained in CPU-side content caches.
 			uint64_t CpuResidentBytes = 0;
-			// Logical bytes retained in GPU resources for this asset.
+			// Device bytes it was admitted with, shown until the renderer names it.
 			uint64_t GpuResidentBytes = 0;
 			// Number of updates.
 			uint32_t Updates = 0;
 			// Number of failures.
 			uint32_t Failures = 0;
-			// Number of resident instances.
-			uint32_t ResidentInstances = 0;
-			// Number of staged instances.
-			uint32_t StagedInstances = 0;
-			// Bytes held in staging buffers before the asset becomes resident.
-			uint64_t StagedBytes = 0;
 		};
 		// Number of content asset profiles.
 		std::unordered_map<uint32_t, ContentAssetProfile> ContentAssetProfiles;

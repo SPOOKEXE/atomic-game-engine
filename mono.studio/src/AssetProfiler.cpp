@@ -12,6 +12,8 @@
 #include <imgui.h>
 #include <string>
 #include <studio/Editor.hpp>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -45,6 +47,39 @@ namespace studio {
 
 		const uint64_t gpu = engine::render::TextureResidentBytes(texture);
 		return {.DecodedBytes = decoded, .CpuResidentBytes = 0, .GpuResidentBytes = gpu};
+	}
+
+	std::vector<AssetProfileSortRow> AssetProfileRows(
+		std::vector<AssetProfileSortRow> delivered,
+		std::span<const engine::render::AssetResidencyStatistics> resident
+	) {
+		using engine::assets::AssetKind;
+		std::unordered_map<std::string_view, size_t> meshes;
+		std::unordered_map<std::string_view, size_t> textures;
+		for (size_t index = 0; index < delivered.size(); index++) {
+			if (delivered[index].Kind == engine::assets::Describe(AssetKind::Mesh))
+				meshes.emplace(delivered[index].Name, index);
+			else if (delivered[index].Kind == engine::assets::Describe(AssetKind::Texture))
+				textures.emplace(delivered[index].Name, index);
+		}
+		for (const engine::render::AssetResidencyStatistics &held : resident) {
+			auto &known = held.Texture ? textures : meshes;
+			const auto [found, made] = known.try_emplace(held.Name.Text(), delivered.size());
+			if (made)
+				delivered.push_back(
+					{.Name = held.Name.Text(),
+					 .Kind = engine::assets::Describe(held.Texture ? AssetKind::Texture : AssetKind::Mesh),
+					 .Delivered = false}
+				);
+			AssetProfileSortRow &row = delivered[found->second];
+			row.GpuResidentBytes = held.DeviceBytes;
+			// The mesh table keeps the same bytes on the host.
+			if (!held.Texture) row.CpuResidentBytes = held.DeviceBytes;
+			row.ResidentInstances = held.ResidentInstances;
+			row.StagedInstances = held.StagedInstances;
+			row.StagedBytes = held.StagedBytes;
+		}
+		return delivered;
 	}
 
 	void SortAssetProfiles(std::vector<AssetProfileSortRow> &rows, std::span<const AssetProfileSort> sorts) {
@@ -132,6 +167,16 @@ namespace studio {
 		}
 	}
 
+	void Editor::ForgetContentPulls() {
+		for (auto &[id, profile] : ContentAssetProfiles) {
+			(void)id;
+			profile.PulledBytes = 0;
+			profile.Updates = 0;
+			profile.Failures = 0;
+		}
+		std::erase_if(ContentAssetProfiles, [](const auto &entry) { return entry.second.DecodedBytes == 0; });
+	}
+
 	void Editor::DrawAssetProfiler() {
 		if (!ShowAssetProfiler) {
 			return;
@@ -140,42 +185,6 @@ namespace studio {
 			ImGui::End();
 			return;
 		}
-
-		for (auto &[id, profile] : ContentAssetProfiles) {
-			(void)id;
-			profile.ResidentInstances = 0;
-			profile.StagedInstances = 0;
-			profile.StagedBytes = 0;
-		}
-		for (const engine::render::AssetResidencyStatistics &resident : Renderer.AssetResidencies()) {
-			const auto found = ContentAssetProfiles.find(resident.Name.Id());
-			if (found == ContentAssetProfiles.end()) {
-				continue;
-			}
-			found->second.ResidentInstances = resident.ResidentInstances;
-			found->second.StagedInstances = resident.StagedInstances;
-			found->second.StagedBytes = resident.StagedBytes;
-		}
-
-		uint64_t pulled = 0;
-		uint64_t cpu = 0;
-		uint64_t gpu = 0;
-		for (const auto &[id, profile] : ContentAssetProfiles) {
-			(void)id;
-			pulled += profile.PulledBytes;
-			cpu += profile.CpuResidentBytes;
-			gpu += profile.GpuResidentBytes;
-		}
-		ImGui::Text(
-			"%zu cdn item(s)  pulled %s  cpu %s  gpu %s",
-			ContentAssetProfiles.size(),
-			Readable(pulled).c_str(),
-			Readable(cpu).c_str(),
-			Readable(gpu).c_str()
-		);
-		ImGui::TextDisabled(
-			"cpu is retained decoded mesh payload. delta is the latest staged resident-row upload."
-		);
 
 		std::vector<AssetProfileSortRow> rows;
 		rows.reserve(ContentAssetProfiles.size());
@@ -189,12 +198,39 @@ namespace studio {
 				 .CpuResidentBytes = profile.CpuResidentBytes,
 				 .GpuResidentBytes = profile.GpuResidentBytes,
 				 .Updates = profile.Updates,
-				 .ResidentInstances = profile.ResidentInstances,
-				 .StagedInstances = profile.StagedInstances,
-				 .StagedBytes = profile.StagedBytes,
 				 .Failures = profile.Failures}
 			);
 		}
+		const size_t delivered = rows.size();
+		rows = AssetProfileRows(std::move(rows), Renderer.AssetResidencies());
+
+		uint64_t pulled = 0;
+		uint64_t cpu = 0;
+		uint64_t gpu = 0;
+		for (const AssetProfileSortRow &row : rows) {
+			pulled += row.PulledBytes;
+			cpu += row.CpuResidentBytes;
+			gpu += row.GpuResidentBytes;
+		}
+		ImGui::Text(
+			"%zu assets, %zu delivered  pulled %s  cpu %s  gpu %s",
+			rows.size(),
+			delivered,
+			Readable(pulled).c_str(),
+			Readable(cpu).c_str(),
+			Readable(gpu).c_str()
+		);
+		if (rows.empty()) {
+			ImGui::TextWrapped(
+				"No mesh or texture is loaded yet. Open a viewport on a scene, or press Play."
+			);
+			ImGui::End();
+			return;
+		}
+		ImGui::TextDisabled(
+			"All open worlds together. Terrain, instance rows and render targets are in the GPU heap panel."
+		);
+
 		if (ImGui::BeginTable(
 				"asset-profile",
 				9,
@@ -211,6 +247,7 @@ namespace studio {
 			ImGui::TableSetupColumn("updates");
 			ImGui::TableSetupColumn("resident");
 			ImGui::TableSetupColumn("delta");
+			ImGui::TableSetupScrollFreeze(0, 1);
 			ImGui::TableHeadersRow();
 			std::vector<AssetProfileSort> sorts;
 			if (const ImGuiTableSortSpecs *specs = ImGui::TableGetSortSpecs(); specs != nullptr) {
@@ -230,29 +267,40 @@ namespace studio {
 				sorts.empty() ? std::span<const AssetProfileSort>(defaultSort)
 							  : std::span<const AssetProfileSort>(sorts);
 			SortAssetProfiles(rows, requested);
-			for (const AssetProfileSortRow &row : rows) {
-				ImGui::TableNextRow();
+			const auto bytes = [](uint64_t value, bool known) {
 				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(row.Name.data(), row.Name.data() + row.Name.size());
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(row.Kind.data(), row.Kind.data() + row.Kind.size());
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(Readable(row.PulledBytes).c_str());
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(Readable(row.DecodedBytes).c_str());
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(Readable(row.CpuResidentBytes).c_str());
-				ImGui::TableNextColumn();
-				ImGui::TextUnformatted(Readable(row.GpuResidentBytes).c_str());
-				ImGui::TableNextColumn();
-				ImGui::Text("%u", row.Updates);
-				ImGui::TableNextColumn();
-				ImGui::Text("%u", row.ResidentInstances);
-				ImGui::TableNextColumn();
-				ImGui::Text("%u / %s", row.StagedInstances, Readable(row.StagedBytes).c_str());
-				if (row.Failures > 0) {
-					ImGui::SameLine();
-					ImGui::TextDisabled("%u failed", row.Failures);
+				if (known)
+					ImGui::TextUnformatted(Readable(value).c_str());
+				else
+					ImGui::TextDisabled("-");
+			};
+			ImGuiListClipper clipper;
+			clipper.Begin(static_cast<int>(rows.size()));
+			while (clipper.Step()) {
+				for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; index++) {
+					const AssetProfileSortRow &row = rows[static_cast<size_t>(index)];
+					ImGui::TableNextRow();
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(row.Name.data(), row.Name.data() + row.Name.size());
+					ImGui::TableNextColumn();
+					ImGui::TextUnformatted(row.Kind.data(), row.Kind.data() + row.Kind.size());
+					bytes(row.PulledBytes, row.Delivered);
+					bytes(row.DecodedBytes, row.Delivered);
+					bytes(row.CpuResidentBytes, true);
+					bytes(row.GpuResidentBytes, true);
+					ImGui::TableNextColumn();
+					if (row.Delivered)
+						ImGui::Text("%u", row.Updates);
+					else
+						ImGui::TextDisabled("-");
+					ImGui::TableNextColumn();
+					ImGui::Text("%u", row.ResidentInstances);
+					ImGui::TableNextColumn();
+					ImGui::Text("%u / %s", row.StagedInstances, Readable(row.StagedBytes).c_str());
+					if (row.Failures > 0) {
+						ImGui::SameLine();
+						ImGui::TextDisabled("%u failed", row.Failures);
+					}
 				}
 			}
 			ImGui::EndTable();

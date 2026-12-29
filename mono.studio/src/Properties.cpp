@@ -135,17 +135,20 @@ namespace studio {
 		}
 
 		std::optional<size_t> LodDistanceLevel(Name property) {
-			if (property == Name("Lod1Distance")) return 0;
-			if (property == Name("Lod2Distance")) return 1;
-			if (property == Name("Lod3Distance")) return 2;
-			return std::nullopt;
+			static const std::array LEVELS{Name("Lod1Distance"), Name("Lod2Distance"), Name("Lod3Distance")};
+			const auto found = std::find(LEVELS.begin(), LEVELS.end(), property);
+			if (found == LEVELS.end()) return std::nullopt;
+			return static_cast<size_t>(found - LEVELS.begin());
 		}
 
 		enum class RenderEffectStage : uint8_t { Compute, PostProcess };
 
 		std::optional<RenderEffectStage> RenderEffectStageOf(Name property) {
-			if (property == Name("ComputeEffectNode")) return RenderEffectStage::Compute;
-			if (property == Name("PostProcessEffectNode")) return RenderEffectStage::PostProcess;
+			// Interned once: every drawn row asks, and interning takes the registry's lock.
+			static const Name COMPUTE("ComputeEffectNode");
+			static const Name POST_PROCESS("PostProcessEffectNode");
+			if (property == COMPUTE) return RenderEffectStage::Compute;
+			if (property == POST_PROCESS) return RenderEffectStage::PostProcess;
 			return std::nullopt;
 		}
 
@@ -2080,6 +2083,44 @@ namespace studio {
 		PropertyGestureLog = gestureLog;
 	}
 
+	void ComponentPanelLayout::Refresh(const Store &store, Entity instance) {
+		const std::span<const ComponentId> attached = store.ComponentsOf(instance);
+		const ClassId instanceClass = store.ClassOf(instance);
+		if (Class == instanceClass && ClassesRevision == Classes::Revision() &&
+			SchemasRevision == Schemas::Revision() &&
+			std::equal(Attached.begin(), Attached.end(), attached.begin(), attached.end())) {
+			return;
+		}
+		Class = instanceClass;
+		ClassesRevision = Classes::Revision();
+		SchemasRevision = Schemas::Revision();
+		Attached.assign(attached.begin(), attached.end());
+		Attachable = AttachableComponents(store, instance);
+
+		HasExposedFields = false;
+		Properties.assign(Attached.size(), {});
+		const std::span<const PropertyDescriptor> properties = store.PropertiesOf(instance);
+		for (size_t place = 0; place < Attached.size(); place++) {
+			const ComponentId component = Attached[place];
+			if (const Schema *schema = Schemas::Of(component); schema != nullptr) {
+				HasExposedFields |= std::any_of(
+					schema->Fields().begin(), schema->Fields().end(), [](const FieldDescriptor &field) {
+						return field.Exposed;
+					}
+				);
+			}
+			// The Image Composer edits a graph's inputs, not a text field.
+			const bool imageGraph = component == Components::Of<engine::scene::ImageGraph>();
+			for (size_t index = 0; index < properties.size(); index++) {
+				const PropertyDescriptor &property = properties[index];
+				if (property.Reads == nullptr || !property.Reads->Contains(component) ||
+					(imageGraph && property.Spelling == "Inputs"))
+					continue;
+				Properties[place].push_back(static_cast<uint32_t>(index));
+			}
+		}
+	}
+
 	void Editor::DrawComponents() {
 		if (!ShowComponents) {
 			return;
@@ -2155,23 +2196,35 @@ namespace studio {
 				ComponentConfigDrafts.clear();
 			}
 
-			const auto drawFieldRow = [&](ComponentId component,
-										  const TypeDescriptor &componentType,
-										  const FieldDescriptor &field,
-										  const void *componentValue,
-										  bool qualified) {
-				PropertyValue value;
-				if (!ReadSchemaValue(componentValue, field, value)) {
-					return;
-				}
+			ComponentPanelLayout &listed = State->ComponentLayout;
+			listed.Refresh(store, instance);
+			detail::ClippedRows &clipped = State->ComponentRows;
+			clipped.Begin(ComponentDraftEpoch);
+			// A component, a name in it, and which of its lists the row is in.
+			enum class RowList : uint32_t { Fields, Exposed, Properties };
+			const auto rowKey = [](ComponentId component, Name name, RowList list) {
+				return (static_cast<uint64_t>(list) << 62U) | (uint64_t{component.Index} << 32U) | name.Id();
+			};
 
-				ImGui::TableNextRow();
+			const auto drawFieldCells = [&](ComponentId component,
+											const TypeDescriptor &componentType,
+											const FieldDescriptor &field,
+											const void *componentValue,
+											bool qualified) {
+				PropertyValue value;
+				const bool readable = ReadSchemaValue(componentValue, field, value);
+				const std::string key =
+					std::string(componentType.Name.Text()) + "." + std::string(field.Spelling);
+
 				ImGui::TableSetColumnIndex(0);
 				ImGui::AlignTextToFramePadding();
-				const std::string label =
-					qualified ? std::string(componentType.Name.Text()) + "." + std::string(field.Spelling)
-							  : std::string(field.Spelling);
-				ImGui::TextUnformatted(label.c_str());
+				if (qualified) {
+					ImGui::TextUnformatted(key.c_str());
+				} else {
+					ImGui::TextUnformatted(
+						field.Spelling.data(), field.Spelling.data() + field.Spelling.size()
+					);
+				}
 				if (ImGui::IsItemHovered()) {
 					std::array<char, 128> layout{};
 					std::snprintf(
@@ -2196,6 +2249,10 @@ namespace studio {
 				}
 
 				ImGui::TableSetColumnIndex(1);
+				if (!readable) {
+					ImGui::TextDisabled("unavailable");
+					return;
+				}
 				ImGui::PushID(static_cast<int>(SelectionWorld.Index));
 				ImGui::PushID(static_cast<int>(instance.Id));
 				ImGui::PushID(static_cast<int>(instance.Id >> 32U));
@@ -2203,8 +2260,6 @@ namespace studio {
 				ImGui::PushID(component.Index);
 				ImGui::PushID(field.Name.Id());
 				ImGui::SetNextItemWidth(-1.0f);
-				const std::string key =
-					std::string(componentType.Name.Text()) + "." + std::string(field.Spelling);
 				const std::optional<RenderEffectStage> effectStage = RenderEffectStageOf(field.Name);
 				const bool changed =
 					effectStage ? DrawRenderEffectNode(
@@ -2224,17 +2279,20 @@ namespace studio {
 				ImGui::PopID();
 			};
 
-			bool hasExposedConfigs = false;
-			for (const ComponentId component : store.ComponentsOf(instance)) {
-				if (const Schema *schema = Schemas::Of(component); schema != nullptr) {
-					hasExposedConfigs |= std::any_of(
-						schema->Fields().begin(), schema->Fields().end(), [](const FieldDescriptor &field) {
-							return field.Exposed;
-						}
-					);
-				}
-			}
-			if (hasExposedConfigs) {
+			// A field with no value to show, or a component without storage, has no row.
+			const auto drawFieldRow = [&](ComponentId component,
+										  const TypeDescriptor &componentType,
+										  const FieldDescriptor &field,
+										  const void *componentValue,
+										  bool qualified) {
+				if (componentValue == nullptr || field.Type == PropertyType::Opaque) return;
+				const RowList list = qualified ? RowList::Exposed : RowList::Fields;
+				clipped.Row(rowKey(component, field.Name, list), [&] {
+					drawFieldCells(component, componentType, field, componentValue, qualified);
+				});
+			};
+
+			if (listed.HasExposedFields) {
 				// Exposed fields stay above the folded component headers. This is the
 				// quick-tuning surface the exposure bit promises rather than another
 				// label on the same field inside the component.
@@ -2246,7 +2304,7 @@ namespace studio {
 					)) {
 					ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.42f);
 					ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
-					for (const ComponentId component : store.ComponentsOf(instance)) {
+					for (const ComponentId component : listed.Attached) {
 						const Schema *schema = Schemas::Of(component);
 						const void *componentValue = store.GetComponent(instance, component);
 						if (schema == nullptr || componentValue == nullptr) {
@@ -2264,8 +2322,9 @@ namespace studio {
 				}
 			}
 
-			const auto attached = store.ComponentsOf(instance);
-			for (const ComponentId component : attached) {
+			const std::span<const PropertyDescriptor> properties = store.PropertiesOf(instance);
+			for (size_t place = 0; place < listed.Attached.size(); place++) {
+				const ComponentId component = listed.Attached[place];
 				if (!ShowHiddenComponents && Components::Hidden(component)) {
 					continue;
 				}
@@ -2278,8 +2337,8 @@ namespace studio {
 				ImGui::PushID(component.Index);
 				const bool open =
 					ImGui::CollapsingHeader(Label(descriptor.Name), ImGuiTreeNodeFlags_DefaultOpen);
-				DescriptionTooltip(Components::Description(component));
-				if (open) {
+				if (ImGui::IsItemHovered()) DescriptionTooltip(Components::Description(component));
+				const auto drawBody = [&] {
 					const void *componentValue = store.GetComponent(instance, component);
 					ImGui::TextDisabled(
 						"%s, %u bytes",
@@ -2313,9 +2372,6 @@ namespace studio {
 							ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 0.42f);
 							ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
 							for (const FieldDescriptor &field : schema->Fields()) {
-								if (componentValue == nullptr) {
-									continue;
-								}
 								drawFieldRow(component, descriptor, field, componentValue, false);
 							}
 							ImGui::EndTable();
@@ -2336,12 +2392,7 @@ namespace studio {
 											  LodMinimumDistances(Prefs)
 										  )
 										: std::array<float, 3>{};
-						for (const PropertyDescriptor &property : store.PropertiesOf(instance)) {
-							if (property.Reads == nullptr || !property.Reads->Contains(component) ||
-								(component == Components::Of<engine::scene::ImageGraph>() &&
-								 property.Name == Name("Inputs")))
-								continue;
-							ImGui::TableNextRow();
+						const auto drawPropertyCells = [&](const PropertyDescriptor &property) {
 							ImGui::TableSetColumnIndex(0);
 							ImGui::AlignTextToFramePadding();
 							ImGui::TextUnformatted(Label(property.Name));
@@ -2350,7 +2401,7 @@ namespace studio {
 							PropertyValue value;
 							if (!ReadProperty(store, instance, property, value)) {
 								ImGui::TextDisabled("unavailable");
-								continue;
+								return;
 							}
 							if (lodSettings && property.Type == PropertyType::Float) {
 								if (property.Spelling == "Lod1Distance") {
@@ -2402,6 +2453,12 @@ namespace studio {
 							ImGui::PopID();
 							ImGui::PopID();
 							ImGui::PopID();
+						};
+						for (const uint32_t index : listed.Properties[place]) {
+							const PropertyDescriptor &property = properties[index];
+							clipped.Row(rowKey(component, property.Name, RowList::Properties), [&] {
+								drawPropertyCells(property);
+							});
 						}
 						const bool automaticLod = component == Components::Of<engine::scene::LODAuto>();
 						const bool customLod = component == Components::Of<engine::scene::LODCustom>();
@@ -2427,7 +2484,9 @@ namespace studio {
 						}
 						ImGui::EndTable();
 					}
-				}
+				};
+				// No field has the empty name, so the body's key is no row's.
+				if (open) clipped.Block(rowKey(component, Name{}, RowList::Fields), drawBody);
 				ImGui::PopID();
 			}
 
@@ -2435,11 +2494,10 @@ namespace studio {
 			// structural properties can attach, such as `LODAuto` on a fresh
 			// `MeshPart` or a `Model`, is offered here so it can be added and then
 			// edited in place like any other component.
-			const std::vector<ComponentId> attachable = AttachableComponents(store, instance);
-			if (!attachable.empty()) {
+			if (!listed.Attachable.empty()) {
 				ImGui::SetNextItemWidth(-1.0f);
 				if (ImGui::BeginCombo("##attach-component", "Add component")) {
-					for (const ComponentId component : attachable) {
+					for (const ComponentId component : listed.Attachable) {
 						if (ImGui::Selectable(Label(Components::Describe(component).Name))) {
 							attachComponent = component;
 						}

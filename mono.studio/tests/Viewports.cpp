@@ -90,6 +90,7 @@
 #include <studio/Projection.hpp>
 #include <studio/ViewportDiagnostics.hpp>
 #include <studio/Viewports.hpp>
+#include <thread>
 #include <tuple>
 
 namespace studio {
@@ -497,6 +498,21 @@ namespace studio {
 			editor.Extras[2].SplitBeside = 1;
 		}
 
+		// Two more clients, each asking for a tab beside the second panel's.
+		static void JoinSecondPanel(Editor &editor, WorldId world) {
+			editor.ResizeViewports(3);
+			for (const size_t index : {size_t{1}, size_t{2}}) {
+				editor.Extras[index].World = world;
+				editor.Extras[index].Open = true;
+				editor.Extras[index].TabBeside = 2;
+			}
+		}
+
+		static void OpenLeftTools(Editor &editor) {
+			editor.ShowWorlds = true;
+			editor.ShowLiveInstances = true;
+		}
+
 		static size_t Focused(const Editor &editor) {
 			return editor.FocusedViewport;
 		}
@@ -620,14 +636,18 @@ namespace studio {
 			return editor.Commands->CanRedo();
 		}
 
-		static void LeaveLiveInstancesSelected(Editor &editor) {
+		static void CloseWorldPanels(Editor &editor) {
 			editor.ShowWorlds = false;
 			editor.FocusWorlds = 0;
-			editor.FocusInstances = 4;
+			editor.ShowLiveInstances = false;
+		}
+
+		static bool WorldPanelsClosed(const Editor &editor) {
+			return !editor.ShowWorlds && editor.FocusWorlds == 0 && !editor.ShowLiveInstances;
 		}
 
 		static bool WorldsFocusedForEditing(const Editor &editor) {
-			return editor.ShowWorlds && editor.FocusWorlds > 0 && editor.FocusInstances == 0;
+			return editor.ShowWorlds && editor.FocusWorlds > 0;
 		}
 
 		static void Stop(Editor &editor) {
@@ -1004,8 +1024,13 @@ namespace studio {
 				);
 				REQUIRE(store.SetProperty(emitter, engine::core::Name("Texture"), &texture, sizeof(texture)));
 			});
-			for (int frame = 0; frame < 8 && editor.Renderer.TextureHandle(texture) == nullptr; ++frame)
+			// A worker decodes it, so it lands after some time and not after some number of frames.
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (editor.Renderer.TextureHandle(texture) == nullptr &&
+				   std::chrono::steady_clock::now() < deadline) {
 				editor.PumpContent(1.0 / 60.0);
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
 			return editor.Renderer.TextureHandle(texture) != nullptr;
 		}
 
@@ -1078,6 +1103,27 @@ namespace studio {
 		}
 		static void Face(Editor &editor, ViewportSide side) {
 			editor.FaceViewport(0, side);
+		}
+		enum class ViewButton { Wireframe, Flat };
+		// Presses a button of the main panel as a pointer does, in whole interface frames.
+		static void ClickViewButton(Editor &editor, ViewButton button) {
+			const auto &slot = editor.Overlays[0];
+			const ViewportDirectionControls controls =
+				ResolveViewportDirectionControls(slot.X, slot.Y, slot.Width, editor.Settings.Scale);
+			const float middle = (controls.WireframeBottom - controls.WireframeTop) * 0.5f;
+			const float top = button == ViewButton::Flat ? controls.FlatTop : controls.WireframeTop;
+			for (const bool down : {false, true, false}) {
+				ImGuiIO &io = ImGui::GetIO();
+				io.AddMousePosEvent((controls.WireframeLeft + controls.WireframeRight) * 0.5f, top + middle);
+				io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
+				editor.Interface.Begin(1.0f / 60.0f);
+				ImGui::GetIO().IniFilename = nullptr;
+				editor.Overlays[0].Drawn = true;
+				editor.Overlays[0].List = ImGui::GetForegroundDrawList();
+				editor.DrawViewportOverlays();
+				editor.Overlays[0].List = nullptr;
+				editor.Interface.End();
+			}
 		}
 		static ViewportFlatness &Flatness(Editor &editor) {
 			return editor.FlatnessOf(0);
@@ -2535,6 +2581,66 @@ namespace {
 		CHECK(width(3) == Catch::Approx(all / 4.0f).margin(4.0f));
 	}
 
+	TEST_CASE("more clients are tabs of the first one's panel", "[studio][viewports][layout]") {
+		using Probe = studio::ViewportCameraProbe;
+		GuiContext context;
+		ImGuiIO &io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.DisplaySize = ImVec2(1280.0f, 720.0f);
+		engine::scene::RegisterSceneClasses();
+		studio::Editor editor;
+		const auto previousScope = studio::Keybinds::CurrentScope();
+		const Probe::SideBySide worlds = Probe::PrepareSideBySide(editor);
+		Probe::OpenLeftTools(editor);
+		const auto settle = [&] {
+			for (int count = 0; count < 10; ++count) {
+				ImGui::NewFrame();
+				Probe::DrawInterface(editor);
+				ImGui::Render();
+			}
+		};
+		const auto window = [](const char *name) {
+			const ImGuiWindow *found = ImGui::FindWindowByName(name);
+			REQUIRE(found != nullptr);
+			return found;
+		};
+		const auto width = [&](size_t index) {
+			const ImGuiDockNode *node =
+				ImGui::DockBuilderGetNode(window(Probe::Identity(editor, index))->DockId);
+			REQUIRE(node != nullptr);
+			return node->Size.x;
+		};
+		settle();
+
+		// The tool a person reads is in front of one that shares its dock.
+		REQUIRE(window("Worlds")->DockId == window("Live Instances")->DockId);
+		ImGui::SetWindowFocus("Worlds");
+		settle();
+		REQUIRE(window("Worlds")->DockTabIsVisible);
+		REQUIRE_FALSE(window("Live Instances")->DockTabIsVisible);
+		const float client = width(1);
+		REQUIRE(client == Catch::Approx(width(0)).margin(4.0f));
+
+		Probe::JoinSecondPanel(editor, worlds.Second);
+		// One of them was last left in the tools' dock.
+		ImGui::DockBuilderDockWindow(Probe::Identity(editor, 2), window("Worlds")->DockId);
+		Probe::AwaitPlayed(editor, worlds.Second);
+		settle();
+		const ImGuiID shared = window(Probe::Identity(editor, 1))->DockId;
+		CHECK(window(Probe::Identity(editor, 2))->DockId == shared);
+		CHECK(window(Probe::Identity(editor, 3))->DockId == shared);
+		CHECK(width(1) == client);
+		CHECK(width(0) == Catch::Approx(client).margin(4.0f));
+
+		// The first client is the one played, and the tool is still in front.
+		CHECK_FALSE(Probe::AwaitsPlayed(editor));
+		CHECK(window(Probe::Identity(editor, 1))->DockTabIsVisible);
+		CHECK(Probe::Focused(editor) == 1);
+		CHECK(window("Worlds")->DockTabIsVisible);
+		CHECK_FALSE(window("Live Instances")->DockTabIsVisible);
+		studio::Keybinds::SetScope(previousScope);
+	}
+
 	TEST_CASE(
 		"a camera drag in another viewport does not move the inspectors", "[studio][viewports][input]"
 	) {
@@ -2956,6 +3062,24 @@ TEST_CASE(
 		const auto projection = studio::ViewportCameraProbe::Projection(editor, 0);
 		CHECK(projection.CameraFrame.Position == followed.Position);
 		CHECK(projection.Lens.FieldOfViewRadians == 0.83f);
+
+		// Flat, it looks the same way at the same middle, and the camera itself is not
+		// moved.
+		studio::ViewportCameraProbe::SetFlat(editor, true);
+		const auto flat = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(flat.Lens.Projection == scene::CameraProjection::Orthographic);
+		glm::vec2 ahead{};
+		REQUIRE(flat.WorldToPanel(followed.Position + followed.LookVector() * 10.0f, ahead));
+		CHECK(ahead.x == Catch::Approx(400.0f).margin(0.5));
+		CHECK(ahead.y == Catch::Approx(200.0f).margin(0.5));
+		editor.Universe->Enter(world, [&](const ecs::Store &store) {
+			CHECK(store.Get<scene::Transform>(camera)->Frame.Position == followed.Position);
+			CHECK(store.Get<scene::Camera>(camera)->Projection == scene::CameraProjection::Perspective);
+		});
+		studio::ViewportCameraProbe::SetFlat(editor, false);
+		const auto back = studio::ViewportCameraProbe::Projection(editor, 0);
+		CHECK(back.CameraFrame.Position == followed.Position);
+		CHECK(back.Lens.Projection == scene::CameraProjection::Perspective);
 	}
 
 	SECTION("an unpresented runtime viewport ignores an old follow lens") {
@@ -3690,22 +3814,64 @@ TEST_CASE(
 	}
 
 	{
-		INFO("stopping the last Play run refocuses Worlds");
-		studio::ViewportCameraProbe::Show(editor, authored);
-		CHECK_FALSE(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
+		INFO("the viewport's buttons change the picture of a playing client");
+		using Probe = studio::ViewportCameraProbe;
+		const auto lensOfClient = [&] {
+			scene::Camera lens;
+			editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+				const auto *found = store.Get<scene::Camera>(studio::RuntimeCameraOf(store));
+				REQUIRE(found != nullptr);
+				lens = *found;
+			});
+			return lens;
+		};
+		REQUIRE(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Perspective);
+		Probe::ClickViewButton(editor, Probe::ViewButton::Flat);
+		CHECK(Probe::Flatness(editor).Flat);
+		Probe::Present(editor, 0);
+		CHECK(Probe::PresentedWorld(editor, 0) == replica);
+		CHECK(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Orthographic);
+		CHECK(Probe::PresentedLens(editor).OrthographicSize > 0.0f);
+		// The game's own camera is not told.
+		CHECK(lensOfClient().Projection == scene::CameraProjection::Perspective);
 
-		studio::ViewportCameraProbe::Stop(editor);
-		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
-		studio::ViewportCameraProbe::Stop(editor);
-		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
+		// Things behind each other stay behind each other, wherever they are in view.
+		const studio::PanelProjection flat = Probe::Projection(editor, 0);
+		const core::Vector3 near = flat.Around() + flat.CameraFrame.RightVector();
+		glm::vec2 nearPoint{}, farPoint{};
+		REQUIRE(flat.WorldToPanel(near, nearPoint));
+		REQUIRE(flat.WorldToPanel(near + flat.CameraFrame.LookVector() * 50.0f, farPoint));
+		CHECK(glm::length(nearPoint - farPoint) < 0.5f);
+
+		Probe::ClickViewButton(editor, Probe::ViewButton::Flat);
+		CHECK_FALSE(Probe::Flatness(editor).Flat);
+		Probe::Present(editor, 0);
+		CHECK(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Perspective);
+
+		REQUIRE_FALSE(Probe::Render(editor).Wireframe());
+		Probe::ClickViewButton(editor, Probe::ViewButton::Wireframe);
+		CHECK(Probe::Render(editor).Wireframe());
+		CHECK_FALSE(Probe::Flatness(editor).Flat);
+		Probe::ClickViewButton(editor, Probe::ViewButton::Wireframe);
+		CHECK_FALSE(Probe::Render(editor).Wireframe());
 	}
 
 	{
-		INFO("opening a saved game refocuses Worlds after Live Instances");
+		INFO("stopping the last Play run opens no panel");
+		studio::ViewportCameraProbe::Show(editor, authored);
+		studio::ViewportCameraProbe::CloseWorldPanels(editor);
+		studio::ViewportCameraProbe::Stop(editor);
+		CHECK(studio::ViewportCameraProbe::WorldPanelsClosed(editor));
+		studio::ViewportCameraProbe::Stop(editor);
+		CHECK(studio::ViewportCameraProbe::WorldPanelsClosed(editor));
+	}
+
+	{
+		INFO("opening a saved game brings Worlds forward");
 		const std::filesystem::path game = scratch.Root / "worlds.agame";
 		REQUIRE(editor.SaveGame(game));
 
-		studio::ViewportCameraProbe::LeaveLiveInstancesSelected(editor);
+		studio::ViewportCameraProbe::CloseWorldPanels(editor);
 		REQUIRE(editor.OpenGame(game));
 		CHECK(studio::ViewportCameraProbe::WorldsFocusedForEditing(editor));
 	}
@@ -4436,9 +4602,14 @@ TEST_CASE(
 		store.GetMutable<scene::MaterialRef>(material)->Shader = name;
 		store.SetParent(material, part);
 	});
+	const auto until = [] { return std::chrono::steady_clock::now() + std::chrono::seconds(20); };
 	type("vec3(1, 0, 0)");
-	// Nothing draws yet, so a window waits for this one as well.
+	// A window does not wait for a first text either: the engine's own surface stands in for it.
 	Probe::PresentWindowed(editor, world, true);
+	CHECK(Probe::DrawnShader(editor, world, name).empty());
+	for (const auto end = until();
+		 Probe::DrawnShader(editor, world, name).empty() && std::chrono::steady_clock::now() < end;)
+		Probe::PresentWindowed(editor, world, true);
 	const auto red = Probe::DrawnShader(editor, world, name);
 	REQUIRE_FALSE(red.empty());
 
@@ -4446,8 +4617,8 @@ TEST_CASE(
 	type("vec3(0, 1, 0)");
 	Probe::PresentWindowed(editor, world, true);
 	CHECK(Probe::DrawnShader(editor, world, name) == red);
-	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
-	while (Probe::DrawnShader(editor, world, name) == red && std::chrono::steady_clock::now() < until)
+	for (const auto end = until();
+		 Probe::DrawnShader(editor, world, name) == red && std::chrono::steady_clock::now() < end;)
 		Probe::PresentWindowed(editor, world, true);
 	const auto green = Probe::DrawnShader(editor, world, name);
 	CHECK(green != red);

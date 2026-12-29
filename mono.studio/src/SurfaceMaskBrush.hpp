@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -140,9 +141,12 @@ namespace studio {
 	);
 
 	// The coloured cells over what is painted. Kept while neither the paint, the
-	// parts nor the camera's block of space changed.
+	// painted parts nor the camera's block of space changed.
 	struct MaskOverlay {
-		std::vector<engine::render::AdornmentFace> Faces;
+		// Replaced whole when they change and never written after, so whoever holds
+		// them knows them by their address. Never null.
+		std::shared_ptr<const std::vector<engine::render::AdornmentFace>> Faces =
+			std::make_shared<const std::vector<engine::render::AdornmentFace>>();
 		// Whether there was more paint than `MAXIMUM_OVERLAY_CELLS`, and how far
 		// from the camera the cells drawn reach.
 		bool Partial = false;
@@ -153,7 +157,12 @@ namespace studio {
 		Build(engine::ecs::Store &store, const engine::core::Vector3 &eye, const engine::core::Name &mask);
 
 	  private:
+		// What `Cells` was last compared with the world at, and what `Faces` were made for.
+		//@{
+		std::vector<uint64_t> Looked;
 		std::vector<uint64_t> Built;
+		//@}
+		engine::scene::MaskCellCache Cells;
 	};
 
 	// What the Surface Masks panel remembers between frames. The masks are always

@@ -320,12 +320,15 @@ namespace engine::ui {
 			colours[ImGuiCol_ResizeGripHovered] = ACCENT_DIM;
 			colours[ImGuiCol_ResizeGripActive] = ACCENT;
 
+			// The chosen tab is raised and not level with the panel: a tab bar inside a
+			// panel is on the panel's own colour, so a level tab vanishes there and the
+			// others, which are darker, look chosen.
 			colours[ImGuiCol_Tab] = BACKGROUND;
 			colours[ImGuiCol_TabHovered] = RAISED_HOT;
-			colours[ImGuiCol_TabSelected] = SURFACE;
+			colours[ImGuiCol_TabSelected] = RAISED;
 			colours[ImGuiCol_TabSelectedOverline] = ACCENT;
 			colours[ImGuiCol_TabDimmed] = BACKGROUND;
-			colours[ImGuiCol_TabDimmedSelected] = SURFACE;
+			colours[ImGuiCol_TabDimmedSelected] = RAISED;
 			colours[ImGuiCol_TabDimmedSelectedOverline] = BORDER;
 
 			colours[ImGuiCol_DockingPreview] = ACCENT_DIM;

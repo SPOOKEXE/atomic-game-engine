@@ -12,6 +12,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <imgui.h>
 
 TEST_SUITE_ID("engine.ui.theme")
@@ -125,6 +126,13 @@ TEST_CASE("every palette is legible and distinct", "[ui][theme]") {
 		const float raisedHot = luminance(style.Colors[ImGuiCol_ButtonHovered]);
 		CHECK(raised > surface);
 		CHECK(raisedHot > raised);
+
+		// The chosen tab has to be the one that stands out, on the panel's own colour as
+		// well: a tab bar inside a panel has nothing else behind it.
+		const float chosenTab = luminance(style.Colors[ImGuiCol_TabSelected]);
+		const float otherTab = luminance(style.Colors[ImGuiCol_Tab]);
+		CHECK(chosenTab > surface);
+		CHECK(chosenTab - surface > std::abs(surface - otherTab));
 
 		// An input's well has to read as *below* the panel rather than above.
 		CHECK(luminance(style.Colors[ImGuiCol_FrameBg]) < surface);

@@ -16,6 +16,7 @@
 
 #include <studio/Editor.hpp>
 #include <studio/Viewports.hpp>
+#include <utility>
 
 namespace studio {
 
@@ -60,9 +61,9 @@ namespace studio {
 				for (const engine::render::LightProbeSegment &segment : LightPathProbes.Segments())
 					lines.push_back(segment.Line);
 			}
-			std::span<const engine::render::AdornmentFace> faces;
+			std::shared_ptr<const std::vector<engine::render::AdornmentFace>> faces;
 			ShowMaskPaint(viewport, store, view.CameraFrame.Position, lines, faces);
-			geometry.Build(store, lines, faces);
+			geometry.Build(store, lines, std::move(faces));
 		});
 		view.Adornments = &geometry;
 	}

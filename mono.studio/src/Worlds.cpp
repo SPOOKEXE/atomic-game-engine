@@ -53,6 +53,7 @@ namespace studio {
 		static std::vector<engine::examples::DemoEntry> demos;
 		static bool listed = false;
 		if (!listed || ImGui::IsWindowAppearing()) {
+			ENGINE_PROFILE_CAT("list demos", engine::core::ProfileCategory::Assets);
 			demos = engine::examples::DemosLoader().List();
 			listed = true;
 		}

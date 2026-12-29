@@ -23,6 +23,7 @@
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/TeleportFollow.hpp>
 #include <engine/gui/Services.hpp>
@@ -453,9 +454,11 @@ namespace studio {
 			Say("nothing is running here - press Play or Run first", engine::core::LogLevel::Warning);
 			return false;
 		}
+		ENGINE_PROFILE_CAT("spawn player", engine::core::ProfileCategory::Simulation);
 
 		auto link = std::make_unique<PlayLink>();
 		link->SetBreakpoints(&Breakpoints);
+		link->SetScriptProfiling(ShowScriptProfile);
 		link->SetComputeHost([this](std::string worldName) {
 			return Renderer.ComputeForWorld(std::move(worldName));
 		});
@@ -468,31 +471,47 @@ namespace studio {
 		link->SetNetwork(Settings.Network);
 
 		std::string error;
-		if (!link->Start(*Universe, run->World, Settings.TickRate, error, label)) {
+		bool linked = false;
+		{
+			ENGINE_PROFILE_CAT("make client world", engine::core::ProfileCategory::Simulation);
+			linked = link->Start(*Universe, run->World, Settings.TickRate, error, label);
+		}
+		if (!linked) {
 			Say("no client view: " + error, engine::core::LogLevel::Error);
 			return false;
 		}
 
 		const WorldId replica = link->ReplicaWorld();
-		Universe->Enter(replica, [this](engine::ecs::Store &store) { ApplyKnownContentFacts(store); });
+		{
+			ENGINE_PROFILE_CAT("client content facts", engine::core::ProfileCategory::Assets);
+			Universe->Enter(replica, [this](engine::ecs::Store &store) { ApplyKnownContentFacts(store); });
+		}
 		HandSourceRoot(run->World, replica);
 
-		// **One generated split per client.** The first opens beside the panel
-		// whose transport started Play. Later clients open beside the previous
-		// client, so increasing the count grows the layout instead of hiding the
-		// extra worlds behind tabs or leaving them without a panel.
-		size_t splitFrom = FocusedViewport;
-		if (!run->Links.empty()) {
-			const WorldId previousReplica = run->Links.back()->ReplicaWorld();
-			for (size_t index = 0; index < Extras.size(); index++) {
-				if (Extras[index].Open && Extras[index].World == previousReplica) {
-					splitFrom = index + 1;
-					break;
-				}
+		// **One generated split for all clients.** The first opens beside the panel
+		// whose transport started Play. Later ones are tabs of the panel that shows a
+		// client already, this run's first: a split each halves the last client's
+		// panel, and the fourth is a strip nobody can read.
+		size_t from = FocusedViewport;
+		bool joinsClient = false;
+		const auto shows = [this](size_t index, const WorldRun &candidate) {
+			return Extras[index].Open &&
+				   std::any_of(candidate.Links.begin(), candidate.Links.end(), [&](const auto &other) {
+					   return other != nullptr && other->ReplicaWorld() == Extras[index].World;
+				   });
+		};
+		const auto findIn = [&](const WorldRun &candidate) {
+			for (size_t index = 0; index < Extras.size() && !joinsClient; index++) {
+				if (!shows(index, candidate)) continue;
+				from = index + 1;
+				joinsClient = true;
 			}
-		}
+		};
+		findIn(*run);
+		for (const WorldRun &other : Runs)
+			findIn(other);
 
-		const size_t made = AddViewportBeside(splitFrom);
+		const size_t made = AddViewportBeside(from);
 		ViewportState *view = ExtraAt(made);
 		if (view == nullptr) {
 			StopPlayLink(*link);
@@ -502,10 +521,12 @@ namespace studio {
 
 		view->World = replica;
 		// A client is played on the device its run was started from.
-		if (const DeviceEmulation &from = PanelPreview(splitFrom).Device; from.Active())
-			view->GuiPreview.Device.Follow(from);
+		if (const DeviceEmulation &device = PanelPreview(from).Device; device.Active())
+			view->GuiPreview.Device.Follow(device);
 		view->CameraMemory.Place(replica, ViewportCameraPose{view->Frame, view->Yaw, view->Pitch});
-		view->SplitBeside = splitFrom + 1;
+		view->Flatness = {};
+		view->SplitBeside = joinsClient ? 0 : from + 1;
+		view->TabBeside = joinsClient ? from + 1 : 0;
 		view->DockInto = 0;
 
 		// **The run's recorded mode follows the count.** Play and Server start
@@ -796,6 +817,7 @@ namespace studio {
 					});
 					moved = std::make_unique<PlayLink>();
 					moved->SetBreakpoints(&Breakpoints);
+					moved->SetScriptProfiling(ShowScriptProfile);
 					moved->SetNetwork(Settings.Network);
 					if (!moved->Start(*Universe, destination, Settings.TickRate, error, name, landed)) {
 						moved.reset();

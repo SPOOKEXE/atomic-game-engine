@@ -9,14 +9,29 @@ namespace studio {
 
 	namespace render = engine::render;
 
-	void RenderPipelineFrames::Read(engine::core::Name pipeline) {
+	std::shared_ptr<render::RenderHookScope> RenderPipelineRecording::Join() {
+		std::shared_ptr<render::RenderHookScope> scope = Held.lock();
+		if (scope == nullptr) {
+			scope = std::make_shared<render::RenderHookScope>(Renderer, engine::core::HookConsumer::Panel);
+			Held = scope;
+		}
+		return scope;
+	}
+
+	bool RenderPipelineFrames::Reads(const render::RenderRecordSource &source) const {
+		if (source.Pipeline != Pipeline) return false;
+		return !View || source.ViewSlot == View->Slot || source.ViewSlot >= View->Panels;
+	}
+
+	void RenderPipelineFrames::Read(engine::core::Name pipeline, std::optional<PanelView> view) {
 		WasRead = true;
-		if (pipeline != Pipeline) {
+		if (pipeline != Pipeline || view != View) {
 			Forget();
 			Pipeline = pipeline;
+			View = view;
 		}
 		if (!Scope) {
-			Scope.emplace(Renderer, engine::core::HookConsumer::Panel);
+			Scope = Recording.Join();
 			LastStage = Last = render::LatestRenderRecord(Renderer);
 		}
 		Add(render::RenderNodeRecords(Renderer, Last));
@@ -32,7 +47,7 @@ namespace studio {
 	void RenderPipelineFrames::Add(std::span<const render::RenderNodeRecord> records) {
 		for (const render::RenderNodeRecord &record : records) {
 			Last = record.Source.Sequence;
-			if (record.Source.Pipeline != Pipeline) continue;
+			if (!Reads(record.Source)) continue;
 			const uint64_t frame = record.Source.Frame;
 			if (record.Boundary == render::RenderBoundary::Node) {
 				if (frame != std::exchange(NodeFrame, frame)) Ran.clear();
@@ -76,9 +91,7 @@ namespace studio {
 	void RenderPipelineFrames::Add(std::span<const render::RenderStageRecord> records) {
 		for (const render::RenderStageRecord &record : records) {
 			LastStage = record.Source.Sequence;
-			if (record.Source.Pipeline != Pipeline ||
-				record.Boundary != render::RenderBoundary::SurfaceCapture)
-				continue;
+			if (!Reads(record.Source) || record.Boundary != render::RenderBoundary::SurfaceCapture) continue;
 			if (record.Source.Frame != std::exchange(CaptureFrame, record.Source.Frame))
 				for (CaptureDepth &depth : Depths)
 					depth.Views = depth.Pixels = 0;

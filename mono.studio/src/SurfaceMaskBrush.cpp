@@ -4,10 +4,15 @@
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/game/Values.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
+#include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <numbers>
 #include <studio/Commands.hpp>
@@ -23,7 +28,6 @@ namespace studio {
 		using engine::ecs::Store;
 		using engine::render::AdornmentFace;
 		using engine::render::AdornmentLine;
-		using engine::scene::CollectMaskCells;
 		using engine::scene::MaskBrushMode;
 		using engine::scene::MaskHolderOf;
 		using engine::scene::MaskStamp;
@@ -248,63 +252,106 @@ namespace studio {
 
 	void MaskOverlay::Build(Store &store, const Vector3 &eye, const Name &mask) {
 		using engine::ecs::Components;
+		const std::vector<Name> masks = mask.IsValid() ? std::vector<Name>{mask} : NamedSurfaceMasks(store);
+
+		// While none of these moved, no painted part did either. Any part that moves
+		// moves them too, so past them the painted parts are looked at one by one.
+		const std::array sources{
+			Components::Of<SurfaceMasks>(),
+			Components::Of<engine::scene::Transform>(),
+			Components::Of<engine::scene::Bounds>(),
+			Components::Of<engine::scene::Visual>(),
+			Components::Of<engine::scene::EditableMesh>(),
+			Components::Of<engine::scene::EditableMeshFit>(),
+		};
+		const engine::world::WorldPoint zero = engine::world::WorldPointOf(store, Vector3{});
+		const engine::scene::CollisionShapes *shapes = engine::scene::CollisionShapesOf(store);
+		std::vector<uint64_t> looked{
+			store.Identity(),
+			store.LayoutRevision(),
+			shapes != nullptr ? shapes->Edition() : 0,
+			std::bit_cast<uint64_t>(zero.X),
+			std::bit_cast<uint64_t>(zero.Y),
+			std::bit_cast<uint64_t>(zero.Z),
+		};
+		bool escaped = false;
+		for (const engine::ecs::ComponentId source : sources) {
+			looked.push_back(store.ComponentMutationVersion(source));
+			escaped = escaped || store.ComponentMutationEscaped(source);
+		}
+
 		// The camera's block of space. A step inside it changes neither which cells
 		// are near enough nor how far they stand off the surface.
 		constexpr float BLOCK = 8.0f;
-		std::vector<uint64_t> key{
-			store.Identity(),
-			mask.Id(),
-			store.LayoutRevision(),
-			store.ComponentMutationVersion(Components::Of<SurfaceMasks>()),
-			store.ComponentMutationVersion(Components::Of<engine::scene::Transform>()),
-			store.ComponentMutationVersion(Components::Of<engine::scene::Bounds>()),
-		};
+		std::vector<uint64_t> key{store.Identity()};
 		for (const float place : {eye.X, eye.Y, eye.Z})
 			key.push_back(static_cast<uint64_t>(static_cast<int64_t>(std::floor(place / BLOCK))));
-		const std::vector<Name> masks = mask.IsValid() ? std::vector<Name>{mask} : NamedSurfaceMasks(store);
+		std::vector<engine::core::Color3> colours;
 		for (const Name &shown : masks) {
-			const engine::core::Color3 colour = SurfaceMaskColour(store, shown);
+			looked.push_back(shown.Id());
+			key.push_back(shown.Id());
+			const engine::core::Color3 colour = colours.emplace_back(SurfaceMaskColour(store, shown));
 			for (const float channel : {colour.R, colour.G, colour.B})
 				key.push_back(static_cast<uint64_t>(channel * 65535.0f));
 		}
-		if (key == Built) return;
+		const bool moved = (escaped || looked != Looked) && Cells.Refresh(store, masks);
+		Looked = std::move(looked);
+		if (!moved && key == Built) return;
 		ENGINE_PROFILE("surface mask overlay");
 		Built = std::move(key);
 
-		// Halves the box round the camera until what is in it can be drawn.
-		std::vector<engine::scene::MaskCell> cells;
-		for (Reach = 1024.0f;; Reach *= 0.5f) {
+		// The furthest of the halvings of a kilometre round the camera of which what
+		// is painted can be drawn. A smaller box never has more in it, so the search
+		// begins near the last answer.
+		constexpr float FARTHEST = 1024.0f, NEAREST = 16.0f;
+		std::vector<engine::scene::MaskCellCache::Run> runs;
+		size_t count = 0;
+		const auto fits = [&] {
 			const Vector3 half{Reach, Reach, Reach};
-			const engine::core::AABB box{eye - half, eye + half};
-			Faces.clear();
-			bool full = false;
-			for (const Name &shown : masks) {
-				AdornmentFace face;
-				face.AlwaysOnTop = false;
-				face.Colour = SurfaceMaskColour(store, shown);
-				for (const Entity surface : PaintedSurfaces(store, shown)) {
-					cells.clear();
-					const size_t room = MAXIMUM_OVERLAY_CELLS - Faces.size();
-					CollectMaskCells(store, surface, shown, box, room, cells);
-					for (const engine::scene::MaskCell &cell : cells) {
-						// Clear of the surface by more the further away it is, where depth
-						// is coarser.
-						const float away = (cell.Corners[0] - eye).Magnitude();
-						const Vector3 lift = cell.Normal * (0.01f + away * 0.002f);
-						for (size_t corner = 0; corner < cell.Corners.size(); corner++)
-							face.Corners[corner] = cell.Corners[corner] + lift;
-						face.Transparency = 1.0f - 0.65f * cell.Weight;
-						Faces.push_back(face);
-					}
-					full = cells.size() >= room;
-					if (full) break;
-				}
-				if (full) break;
-			}
-			if (!full || Reach <= 16.0f) {
-				Partial = Reach < 1024.0f;
-				return;
-			}
+			count = Cells.Collect(store, {eye - half, eye + half}, MAXIMUM_OVERLAY_CELLS, runs);
+			return count < MAXIMUM_OVERLAY_CELLS;
+		};
+		Reach = Reach > 0.0f ? std::min(Reach * 2.0f, FARTHEST) : FARTHEST;
+		bool fit = fits();
+		while (fit && Reach < FARTHEST) {
+			Reach *= 2.0f;
+			fit = fits();
 		}
+		while (!fit && Reach > NEAREST) {
+			Reach *= 0.5f;
+			fit = fits();
+		}
+		Partial = Reach < FARTHEST;
+
+		// Where each run begins among the faces, so that jobs can take any stretch.
+		std::vector<size_t> begins;
+		std::vector<engine::core::Color3> tints;
+		size_t begin = 0;
+		for (const auto &run : runs) {
+			begins.push_back(begin);
+			begin += run.Cells.size();
+			tints.push_back(colours[static_cast<size_t>(std::ranges::find(masks, run.Mask) - masks.begin())]);
+		}
+		auto faces = std::make_shared<std::vector<AdornmentFace>>(count);
+		constexpr size_t GRAIN = 1024;
+		engine::parallel::Jobs::For(count, GRAIN, [&](size_t first, size_t last) {
+			size_t run = static_cast<size_t>(std::ranges::upper_bound(begins, first) - begins.begin()) - 1;
+			for (size_t at = first; at < last; at++) {
+				while (at - begins[run] >= runs[run].Cells.size())
+					run++;
+				const engine::scene::MaskCell &cell = runs[run].Cells[at - begins[run]];
+				AdornmentFace &face = (*faces)[at];
+				face.AlwaysOnTop = false;
+				face.Colour = tints[run];
+				// Clear of the surface by more the further away it is, where depth is
+				// coarser.
+				const float away = (cell.Corners[0] - eye).Magnitude();
+				const Vector3 lift = cell.Normal * (0.01f + away * 0.002f);
+				for (size_t corner = 0; corner < cell.Corners.size(); corner++)
+					face.Corners[corner] = cell.Corners[corner] + lift;
+				face.Transparency = 1.0f - 0.65f * cell.Weight;
+			}
+		});
+		Faces = std::move(faces);
 	}
 }

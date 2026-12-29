@@ -12,6 +12,8 @@
 // @tier L13 · client
 
 #include "AssetImport.hpp"
+#include "ClippedRows.hpp"
+#include "ComponentPanelLayout.hpp"
 #include "ContentProcessing.hpp"
 #include "DeviceMonitor.hpp"
 #include "EffectTimeline.hpp"
@@ -19,7 +21,10 @@
 #include "InputActionsPanel.hpp"
 #include "LocalizationPanel.hpp"
 #include "MaterialGraphPanel.hpp"
+#include "NetworkTotals.hpp"
+#include "PanelImages.hpp"
 #include "PhysicsSettings.hpp"
+#include "PipelineProfileSource.hpp"
 #include "PlayedSounds.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "RenderPipelineFrames.hpp"
@@ -32,6 +37,7 @@
 
 #include <engine/core/GpuTraffic.hpp>
 #include <engine/effects/ProjectedDecals.hpp>
+#include <engine/game/CollisionContent.hpp>
 #include <engine/game/Game.hpp>
 #include <engine/gui/Compile.hpp>
 #include <engine/gui/Highlights.hpp>
@@ -65,6 +71,7 @@
 
 #include <array>
 #include <atomic>
+#include <client/ContentDecoding.hpp>
 #include <client/LiveImageGraphs.hpp>
 #include <client/Videos.hpp>
 #include <memory>
@@ -201,7 +208,10 @@ namespace studio {
 	struct EditorState {
 		engine::render::Renderer Renderer;
 		// Read by the pipeline panels; see `studio::RenderPipelineFrames`.
-		studio::RenderPipelineFrames RenderPipelineFrames{Renderer};
+		studio::RenderPipelineRecording RenderPipelineRecording{Renderer};
+		studio::RenderPipelineFrames RenderPipelineFrames{Renderer, RenderPipelineRecording};
+		// The viewport and the frame the Pipeline Profile panel measures.
+		PipelineProfileSource PipelineProfile{Renderer, RenderPipelineRecording};
 		std::vector<engine::render::SurfaceView> Surfaces;
 		std::unordered_map<engine::core::Name, engine::render::ParticleFrame> ParticleFrames;
 		// Each drawn world's device bodies, kept so a quiet field is copied once.
@@ -211,6 +221,11 @@ namespace studio {
 		std::unordered_map<engine::core::Name, std::vector<engine::render::FoliageFieldView>> Foliage;
 		// And its smooth ground.
 		std::unordered_map<engine::core::Name, std::optional<engine::render::TerrainView>> Ground;
+		// The light many lamps scatter in fog. One per panel, as it follows the panel's eye.
+		std::unordered_map<size_t, engine::render::LampGlowField> Glows;
+		// The visible boxes each panel's lights are ordered by.
+		std::unordered_map<size_t, engine::render::LightReceivers> LightReceivers;
+		studio::PanelImages PanelImages;
 		std::unordered_map<engine::core::Name, std::unordered_map<Entity, Editor::PreviewedTrack>>
 			AnimationPreviews;
 		std::vector<Editor::FreeEye> FreeEyes;
@@ -234,6 +249,12 @@ namespace studio {
 		// arch-waiver ecs-copy: content belongs to the editor and every world gets its own
 		// copy.
 		engine::scene::CollisionShapes ContentShapes;
+		// Delivered content on its way there, and what one frame registers of it.
+		//@{
+		client::ContentDecoder ContentDecoding;
+		engine::game::ArrivingCollision ContentCollision;
+		engine::delivery::IntakeBudget RegisterBudget{client::ContentDecoder::FRAME_BYTES};
+		//@}
 		engine::imagegraph::Content ImageGraphContent;
 		client::LiveImageGraphs LiveGraphs;
 		engine::render::ShaderLibrary Shaders;
@@ -295,6 +316,10 @@ namespace studio {
 		std::unique_ptr<engine::inputactions::ProfileKeeper> InputProfiles;
 		EffectTimelinePanel EffectTimeline;
 		StreamingPanel Streaming;
+		// The Network panel's stages, added up while it is open and not paused.
+		StageTotals NetworkStages;
+		// Of the delivery client in use.
+		MissingContent ContentMissing;
 		FoliageBrushPanel FoliageBrush;
 		TerrainBrushPanel TerrainBrush;
 		DeviceMonitor Devices;
@@ -326,5 +351,10 @@ namespace studio {
 		RenderPipelineLayerForm RenderPipelineLayerEdit;
 		// What the Properties panel offers an effect component.
 		render_pipeline::EffectNodeCache RenderEffects;
+		// What the Components panel lists for the selection, and the size of each row.
+		//@{
+		ComponentPanelLayout ComponentLayout;
+		detail::ClippedRows ComponentRows;
+		//@}
 	};
 }

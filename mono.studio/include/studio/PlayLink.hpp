@@ -202,6 +202,12 @@ namespace studio {
 			Breakpoints = list;
 		}
 
+		// Whether the client's scripts are sampled by source line, from their first
+		// line on when set before `Start`. A portal arrival keeps the setting.
+		//
+		// @since v0.28
+		void SetScriptProfiling(bool enabled);
+
 		// The runtime of the client's own scripts, or null when none runs.
 		//
 		// @since v0.28
@@ -412,6 +418,7 @@ namespace studio {
 		engine::script::ComputeWorldBridgeFactory ComputeHost{};
 		std::shared_ptr<const engine::script::NodeGraphHost> NodeGraphs{};
 		const engine::script::Debugger *Breakpoints = nullptr;
+		bool ProfileSources = false;
 		engine::world::WorldId Authority_;
 		engine::world::WorldId Replica_;
 		uint64_t ReplicaIdentity_ = 0;
@@ -522,7 +529,7 @@ namespace studio {
 		// and every snapshot resets that prediction to the authority's pose and
 		// replays these, so the authority only corrects what the client drew.
 		engine::replication::Prediction Moves_;
-		// Sequence number of the newest move, one per replica tick.
+		// Number of the newest move, which counts replica ticks.
 		uint64_t MoveSequence_ = 0;
 		// What a simulated network carries of them twice.
 		engine::replication::InputRepeats Repeats_;

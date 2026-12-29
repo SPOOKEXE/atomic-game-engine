@@ -152,6 +152,7 @@ namespace studio {
 			break;
 		case AssetKind::Mesh:
 			if (!engine::assets::Mesh::Read(reader, ready.Mesh)) return false;
+			ready.Facts = engine::script::MeshFactsOf(ready.Mesh);
 			engine::game::AddCollisionShapes(ready.Shapes, engine::core::Name(name), ready.Mesh);
 			break;
 		case AssetKind::Material: {

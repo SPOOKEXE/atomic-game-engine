@@ -37,6 +37,7 @@ namespace studio {
 			row.Milliseconds = span.Milliseconds;
 			row.SelfMilliseconds = span.SelfMilliseconds;
 			row.IdleMilliseconds = span.IdleMilliseconds;
+			row.DroppedMilliseconds = span.DroppedMilliseconds;
 			row.Category = span.Category;
 			row.Owner = span.Owner;
 			row.Reported = span.Reported;
@@ -52,6 +53,8 @@ namespace studio {
 		into.IdleMilliseconds = frame.IdleMilliseconds;
 		into.UnmarkedMilliseconds = frame.UnmarkedMilliseconds;
 		into.Dropped = frame.Dropped;
+		into.OffThreadDropped = frame.OffThreadDropped;
+		into.Timeline = DiagnosticTimeline::Measured;
 		into.PublishedFrames = 1;
 	}
 
@@ -97,6 +100,8 @@ namespace studio {
 				Building.IdleMilliseconds = 0.0f;
 				Building.UnmarkedMilliseconds = 0.0f;
 				Building.Dropped = 0;
+				Building.OffThreadDropped = 0;
+				Building.Timeline = DiagnosticTimeline::ByStart;
 			}
 			AccumulateDiagnosticSpans(frame.Spans, Building.Spans);
 			for (const engine::core::FrameCount &count : frame.Counts) {
@@ -115,6 +120,7 @@ namespace studio {
 			// A window with one lost span is partial even when its per-frame mean
 			// rounds to zero, so this stays the window's total.
 			Building.Dropped += frame.Dropped;
+			Building.OffThreadDropped += frame.OffThreadDropped;
 		} else if (Used.Mode == DiagnosticAggregation::Latest || Used.Interval <= 0.0
 					   ? publish
 					   : ShouldReplaceDiagnosticSnapshot(
@@ -155,9 +161,11 @@ namespace studio {
 			 // The panel shows busy time as the frame less this.
 			 .IdleMilliseconds = std::max(reading.FrameMilliseconds - reading.BusyMilliseconds, 0.0f),
 			 .UnmarkedMilliseconds = reading.UnmarkedMilliseconds,
-			 .Dropped = reading.Dropped},
+			 .Dropped = reading.Dropped,
+			 .OffThreadDropped = reading.OffThreadDropped},
 			shown
 		);
+		if (statistic != engine::core::FrameStatistic::Raw) shown.Timeline = DiagnosticTimeline::ByPlace;
 		shown.PublishedFrames = reading.Frames;
 		return true;
 	}

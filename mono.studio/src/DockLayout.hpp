@@ -37,6 +37,12 @@ namespace studio::detail {
 		return FirstDockLeaf(ImGui::DockBuilderGetNode(dockspace));
 	}
 
+	// Whether a drawn panel can be seen, and is not a tab behind another.
+	inline bool PanelInFront(const ImGuiWindow *window) {
+		return window != nullptr && (window->Active || window->WasActive) &&
+			   (!window->DockIsActive || window->DockTabIsVisible);
+	}
+
 	inline bool PanelOutsideHost(
 		const ImGuiWindow *window, const ImGuiWindowSettings *settings, const ImGuiDockNode *host
 	) {

@@ -553,6 +553,56 @@ TEST_CASE(
 		parity(1200, 650, 0);
 	}
 
+	SECTION("a clicked bar stays described until it is dismissed") {
+		studio::Editor editor;
+		REQUIRE(studio::ToolsProbe::FlameInitialise(editor));
+		studio::ToolsProbe::FlameSeed(editor);
+		const auto draw = [&](size_t frames) {
+			for (size_t frame = 0; frame < frames; frame++)
+				studio::ToolsProbe::FlameDraw(editor, 1200, 650, 0);
+		};
+		const auto click = [&](int button) {
+			ImGui::GetIO().AddMouseButtonEvent(button, true);
+			draw(1);
+			ImGui::GetIO().AddMouseButtonEvent(button, false);
+			draw(1);
+		};
+		ImGui::GetIO().AddMousePosEvent(-100, -100);
+		draw(3);
+		// A leaf: the zoom leaves one row, which the pointer is no longer over.
+		const ImVec2 bar = studio::ToolsProbe::FlameBarCentre(engine::core::ProfileCategory::Render);
+		ImGui::GetIO().AddMousePosEvent(bar.x, bar.y);
+		draw(1);
+		click(ImGuiMouseButton_Left);
+		REQUIRE(studio::ToolsProbe::FlameFocused(editor));
+		const uint32_t chosen = studio::ToolsProbe::FlameFocusRoot(editor);
+		ImGui::GetIO().AddMousePosEvent(-100, -100);
+		draw(3);
+		// The four lines about it stand between the one bar left and the table.
+		const ImVec2 again = studio::ToolsProbe::FlameBarCentre(engine::core::ProfileCategory::Render);
+		const float table = studio::ToolsProbe::TableHeaderPosition(0).y;
+		CHECK(table - again.y > 60.0f);
+		draw(120);
+		CHECK(studio::ToolsProbe::TableHeaderPosition(0).y == table);
+		CHECK(studio::ToolsProbe::FlameFocusRoot(editor) == chosen);
+
+		// Once more on the bar takes it away again.
+		ImGui::GetIO().AddMousePosEvent(again.x, again.y);
+		draw(1);
+		click(ImGuiMouseButton_Left);
+		CHECK_FALSE(studio::ToolsProbe::FlameFocused(editor));
+
+		// Both halves of a double click are one choice.
+		ImGui::GetIO().AddMousePosEvent(-100, -100);
+		draw(60);
+		const ImVec2 twice = studio::ToolsProbe::FlameBarCentre(engine::core::ProfileCategory::ECS);
+		ImGui::GetIO().AddMousePosEvent(twice.x, twice.y);
+		draw(1);
+		click(ImGuiMouseButton_Left);
+		click(ImGuiMouseButton_Left);
+		CHECK(studio::ToolsProbe::FlameFocused(editor));
+	}
+
 	SECTION("the flame palette keeps exact category rounding and refreshes on accent changes") {
 		using engine::core::ProfileCategory;
 		for (const unsigned int accent :
@@ -666,6 +716,12 @@ TEST_CASE(
 			studio::ToolsProbe::FlameDraw(editor, 1000, 600, 0);
 		}
 		CHECK(studio::ToolsProbe::TableOrder(editor) == std::vector<size_t>{0, 1, 2});
+		// Nobody has clicked a header, and the row that costs most is on top.
+		studio::ToolsProbe::TableChangeStageTime(editor, 9.0f);
+		studio::ToolsProbe::FlameDraw(editor, 1000, 600, 0);
+		CHECK(studio::ToolsProbe::TableOrder(editor) == std::vector<size_t>{1, 0, 2});
+		studio::ToolsProbe::TableChangeStageTime(editor, 3.0f);
+		studio::ToolsProbe::FlameDraw(editor, 1000, 600, 0);
 
 		studio::ToolsProbe::TableClick(editor, 0);
 		CHECK(studio::ToolsProbe::TableOrder(editor) == std::vector<size_t>{2, 1, 0});

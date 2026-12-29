@@ -24,9 +24,9 @@
 
 #include "AssetProfiler.hpp"
 #include "EditorState.hpp"
+#include "NetworkTotals.hpp"
 #include "ProfilerFlame.hpp"
 
-#include <engine/assets/Builtin.hpp>
 #include <engine/assets/CompressedAnimation.hpp>
 #include <engine/assets/ContentForm.hpp>
 #include <engine/assets/ContentPolicy.hpp>
@@ -55,8 +55,8 @@
 #include <engine/render/resources/EditableImages.hpp>
 #include <engine/render/resources/ShaderBake.hpp>
 #include <engine/render/resources/ShaderLibrary.hpp>
+#include <engine/replication/LinkHistory.hpp>
 #include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
@@ -197,11 +197,57 @@ namespace studio {
 					ImGui::SetTooltip("%s\n%.3f ms measured", span.Name.c_str(), span.Milliseconds);
 			}
 			ImGui::Dummy(ImVec2(width, static_cast<float>(rowCount) * HEIGHT));
-			for (const DiagnosticSpan &span : spans)
-				if (span.Reported)
-					ImGui::TextDisabled(
-						"reported worker: %s, %.3f ms measured", span.Name.c_str(), span.Milliseconds
+			// Workers ran beside these bars, so their time has no place among them.
+			const auto workers = std::ranges::count(spans, true, &DiagnosticSpan::Reported);
+			if (workers > 0) ImGui::TextDisabled("%d worker rows are in Stages", static_cast<int>(workers));
+		}
+
+		// One stage a row, with what it costs each time apart from what it cost so far.
+		void DrawStages(const StageTotals &totals) {
+			ImGui::TextDisabled(
+				"%llu frames, %.1f s. \"each run\" is the mean of one run: replication runs once a tick.",
+				static_cast<unsigned long long>(totals.Frames()),
+				totals.Seconds()
+			);
+			if (!ImGui::BeginTable(
+					"network stages", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit
+				))
+				return;
+			ImGui::TableSetupColumn("stage", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn("each run ms");
+			ImGui::TableSetupColumn("this frame ms");
+			ImGui::TableSetupColumn("self ms");
+			ImGui::TableSetupColumn("runs");
+			ImGui::TableSetupColumn("total ms");
+			ImGui::TableHeadersRow();
+			for (const StageRow *row : totals.Rows()) {
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				const float indent = 12.0f * static_cast<float>(row->Depth);
+				if (indent > 0.0f) ImGui::Indent(indent);
+				ImGui::TextUnformatted(row->Name.c_str());
+				if (indent > 0.0f) ImGui::Unindent(indent);
+				if (row->Reported) {
+					ImGui::SameLine();
+					ImGui::TextDisabled("worker");
+					ImGui::SetItemTooltip(
+						"Thread time inside the stage above. Workers run side by side, so these can add up "
+						"to more than it."
 					);
+				}
+				ImGui::TableNextColumn();
+				ImGui::Text("%.3f", row->MillisecondsPerRun());
+				ImGui::TableNextColumn();
+				ImGui::Text("%.3f", row->FrameMilliseconds);
+				ImGui::SetItemTooltip("%.3f ms of it idle", row->FrameIdleMilliseconds);
+				ImGui::TableNextColumn();
+				ImGui::Text("%.3f", row->FrameSelfMilliseconds);
+				ImGui::TableNextColumn();
+				ImGui::Text("%llu", static_cast<unsigned long long>(row->Runs));
+				ImGui::TableNextColumn();
+				ImGui::Text("%.1f", row->TotalMilliseconds);
+			}
+			ImGui::EndTable();
 		}
 	}
 
@@ -280,7 +326,11 @@ namespace studio {
 		GraphScannedAtRevision.clear();
 		ContentPending.clear();
 		ContentIssued.clear();
-		ContentAssetProfiles.clear();
+		State->ContentDecoding.EachName([this](engine::core::Name name) {
+			State->ContentDecoding.Forget(name);
+		});
+		ForgetContentPulls();
+		State->ContentMissing = {};
 		ContentRequested = false;
 		ContentReportedTotal = 0;
 
@@ -363,6 +413,8 @@ namespace studio {
 		// on an idle frame was almost entirely the demand scan rather than the
 		// client it was named after. The names now match `mono.client`'s, so a
 		// figure from one program means the same thing in the other.
+		// Whether or not there is a client by now: the meshes are registered already.
+		CollectContentShapes();
 		if (ContentClient) {
 			{
 				ENGINE_PROFILE_CAT("content.deliver", engine::core::ProfileCategory::Assets);
@@ -488,6 +540,10 @@ namespace studio {
 		ENGINE_PROFILE_CAT("content.intake", engine::core::ProfileCategory::Assets);
 
 		ContentBudget.Begin();
+		State->RegisterBudget.Begin();
+		State->ContentDecoding.Collect(State->RegisterBudget, [this](client::DecodedContent &asset) {
+			RegisterDecoded(asset);
+		});
 
 		size_t kept = 0;
 		for (const engine::delivery::RequestId id : ContentPending) {
@@ -499,7 +555,7 @@ namespace studio {
 			// **Held rather than dropped.** An arrival this frame cannot take is
 			// still an arrival; putting it back in the pending list is what
 			// makes the budget a delay instead of a loss.
-			if (!ContentBudget.Admits()) {
+			if (!ContentBudget.Admits() || State->ContentDecoding.Full()) {
 				ContentBudget.Defer();
 				ContentPending[kept++] = id;
 				continue;
@@ -518,19 +574,31 @@ namespace studio {
 			// **On the request finishing, not on it succeeding**, and above
 			// every `continue` below so no branch can forget. An arrival needs
 			// no call - `AddTexture` clears it - but doing it here as well costs
-			// a hash and removes the question.
-			Renderer.StopExpectingTexture(asked);
+			// a hash and removes the question. What is still to be decoded stays
+			// expected, and `RegisterDecoded` unmarks it.
+			const bool decodes = asset && client::ContentDecoder::Decodes(asset->Kind);
+			if (!decodes) Renderer.StopExpectingTexture(asked);
 
 			if (!asset) {
+				// The client keeps a failed request until it is told to forget it,
+				// and every pump walks over what it keeps.
+				(void)ContentClient->Cancel(id);
+				State->ContentMissing.Note(asked.Text());
 				continue;
 			}
 
 			const engine::core::Name name(asset->Name);
 			RecordContentAssetPull(name, asset->Kind, asset->Bytes.size());
 			if (ContentResident.Contains(name, asset->Kind, asset->Root)) {
+				Renderer.StopExpectingTexture(name);
 				continue;
 			}
 			ContentBudget.Spend(asset->Bytes.size());
+			if (decodes) {
+				// In the format Studio opens its audio device in.
+				State->ContentDecoding.Start(*std::move(asset), {});
+				continue;
+			}
 			engine::core::ByteReader reader(asset->Bytes);
 
 			if (asset->Kind == engine::assets::AssetKind::ImageGraph) {
@@ -543,81 +611,6 @@ namespace studio {
 				} else if (!diagnostic.Message.empty()) {
 					RecordContentAssetFailure(name);
 					ENGINE_WARN("content: graph {} refused: {}", asset->Name, diagnostic.Message);
-				}
-			} else if (asset->Kind == engine::assets::AssetKind::Mesh) {
-				engine::assets::MeshData mesh;
-				if (!engine::assets::Mesh::Read(reader, mesh)) {
-					RecordContentAssetFailure(name);
-					continue;
-				}
-
-				// A mesh's own sheets, at the one point their names are
-				// readable - they live inside the mesh file, so the demand pass
-				// cannot see them.
-				for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
-					if (!submesh.Texture.empty()) {
-						(void)RequestContentAsset(engine::core::Name(submesh.Texture));
-					}
-				}
-
-				if (Renderer.AddMesh(name, mesh)) {
-					const AssetFootprint footprint = MeshFootprint(mesh);
-					RecordContentAssetFootprint(
-						name, footprint.DecodedBytes, footprint.CpuResidentBytes, footprint.GpuResidentBytes
-					);
-					VisualResourceRevision++;
-					ContentMeshes++;
-					ContentScannedAtRevision.clear();
-					GraphScannedAtRevision.clear();
-					ContentResident.Remember(name, asset->Kind, asset->Root);
-
-					// **The hull and the soup, baked once here rather than once
-					// per world.** Quickhull over a model is not free and the
-					// answer is a function of the mesh alone, so four viewports
-					// on four worlds would otherwise run it four times for one
-					// arrival.
-					engine::scene::CollisionShapes arrived;
-					engine::game::AddCollisionShapes(arrived, name, mesh);
-
-					// **Kept as well as given out, because a world can arrive
-					// after a mesh does** - the same argument the mesh facts
-					// above make, and `PrepareWorld` is where it is spent.
-					engine::game::MergeCollisionShapes(ContentShapes, arrived);
-
-					// **Kept, because a world can arrive after a mesh does.**
-					// `PrepareWorldIn` gives a newly created or restored world these
-					// facts before its scripts or property panel read them.
-					const auto &facts = ContentMeshFacts[name.Id()] = engine::script::MeshFactsOf(mesh);
-					EachOpenWorld([&name, &facts, &arrived](engine::ecs::Store &store) {
-						engine::script::RecordMeshFacts(store, name, facts);
-						engine::game::MergeCollisionShapes(store, arrived);
-					});
-				} else {
-					RecordContentAssetFailure(name);
-				}
-			} else if (asset->Kind == engine::assets::AssetKind::Texture) {
-				engine::assets::TextureData image;
-				if (engine::assets::Texture::Read(reader, image) && Renderer.AddTexture(name, image)) {
-					const engine::scene::FlipbookFacts facts{
-						.Side = image.FlipbookSide,
-						.Frames = image.FlipbookFrames,
-						.FrameRate = image.FlipbookFrameRate,
-						.FrameDurations = image.FlipbookFrameDurations,
-						.CumulativeEnds = {},
-					};
-					ContentTextureFacts[name.Id()] = facts;
-					EachOpenWorld([&](engine::ecs::Store &store) {
-						(void)engine::scene::RecordTexture(store, name, facts);
-					});
-					const AssetFootprint footprint = TextureFootprint(image);
-					RecordContentAssetFootprint(
-						name, footprint.DecodedBytes, footprint.CpuResidentBytes, footprint.GpuResidentBytes
-					);
-					VisualResourceRevision++;
-					ContentTextures++;
-					ContentResident.Remember(name, asset->Kind, asset->Root);
-				} else {
-					RecordContentAssetFailure(name);
 				}
 			} else if (asset->Kind == engine::assets::AssetKind::Shader) {
 				// **Only what a runtime can read.** GLSL routes to this kind too
@@ -662,15 +655,6 @@ namespace studio {
 				ContentAnimationFacts[name.Id()] = animation;
 				ContentAnimations++;
 				RecordContentAssetFootprint(name, asset->Bytes.size(), 0, 0);
-				ContentResident.Remember(name, asset->Kind, asset->Root);
-			} else if (asset->Kind == engine::assets::AssetKind::Audio) {
-				const size_t decoded = State->Sounds.Add(name, asset->Bytes);
-				if (decoded == 0) {
-					RecordContentAssetFailure(name);
-					ENGINE_WARN("content: {} is not audio this engine decodes", asset->Name);
-					continue;
-				}
-				RecordContentAssetFootprint(name, decoded, decoded, 0);
 				ContentResident.Remember(name, asset->Kind, asset->Root);
 			} else if (asset->Kind == engine::assets::AssetKind::Video) {
 				const size_t bytes = asset->Bytes.size();
@@ -721,7 +705,8 @@ namespace studio {
 		// nothing new says nothing - otherwise this would be a line per frame for
 		// the life of the editor.
 		const size_t total = ContentMeshes + ContentTextures + ContentMaterials + ContentAnimations;
-		if (ContentPending.empty() && total != ContentReportedTotal) {
+		if (ContentPending.empty() && State->ContentDecoding.Waiting() == 0 &&
+			total != ContentReportedTotal) {
 			ContentReportedTotal = total;
 			ENGINE_INFO(
 				"assets: {} mesh(es), {} texture(s), {} material(s) and {} animation(s) registered",
@@ -730,6 +715,114 @@ namespace studio {
 				ContentMaterials,
 				ContentAnimations
 			);
+		}
+	}
+
+	void Editor::CollectContentShapes() {
+		// All of a frame's at once: each change makes a world's physics look at every
+		// collider that names a mesh.
+		engine::scene::CollisionShapes arrived;
+		const size_t baked =
+			State->ContentCollision.Collect([&](const engine::scene::CollisionShapes &shapes) {
+				engine::game::MergeCollisionShapes(arrived, shapes);
+			});
+		if (baked == 0) return;
+		ENGINE_PROFILE_CAT("collision register", engine::core::ProfileCategory::Assets);
+		// **Kept as well as given out, because a world can arrive after a mesh does** -
+		// the argument `ContentMeshFacts` makes, and `PrepareWorld` is where it is spent.
+		// They all share the one bake.
+		engine::game::MergeCollisionShapes(ContentShapes, arrived);
+		EachOpenWorld([&arrived](engine::ecs::Store &store) {
+			engine::game::MergeCollisionShapes(store, arrived);
+		});
+	}
+
+	void Editor::RegisterDecoded(client::DecodedContent &asset) {
+		const engine::core::Name name = asset.Name;
+		// Whether it was read or not: a sheet nobody can read is a missing one.
+		Renderer.StopExpectingTexture(name);
+		if (!asset.Refusal.empty()) {
+			ENGINE_WARN("content: {} {}", name.Text(), asset.Refusal);
+			RecordContentAssetFailure(name);
+			return;
+		}
+		// Two requests for one asset may be decoded side by side.
+		if (ContentResident.Contains(name, asset.Kind, asset.Root)) return;
+
+		if (asset.Kind == engine::assets::AssetKind::Mesh) {
+			ENGINE_PROFILE_CAT("mesh register", engine::core::ProfileCategory::Assets);
+			const engine::assets::MeshData &mesh = *asset.Mesh;
+			// A mesh's own sheets, at the one point their names are
+			// readable - they live inside the mesh file, so the demand pass
+			// cannot see them.
+			for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
+				if (!submesh.Texture.empty()) {
+					(void)RequestContentAsset(engine::core::Name(submesh.Texture));
+				}
+			}
+			{
+				ENGINE_PROFILE_CAT("mesh upload", engine::core::ProfileCategory::Render);
+				if (!Renderer.AddMesh(name, mesh)) {
+					RecordContentAssetFailure(name);
+					return;
+				}
+			}
+			const AssetFootprint footprint = MeshFootprint(mesh);
+			RecordContentAssetFootprint(
+				name, footprint.DecodedBytes, footprint.CpuResidentBytes, footprint.GpuResidentBytes
+			);
+			VisualResourceRevision++;
+			ContentMeshes++;
+			ContentScannedAtRevision.clear();
+			GraphScannedAtRevision.clear();
+			ContentResident.Remember(name, asset.Kind, asset.Root);
+
+			// The hull and the soup, baked once on the pool for every world. See
+			// `game::ArrivingCollision` for what a collider is until then. Nothing
+			// collides with a level of detail.
+			if (engine::assets::IsAuthored(name.Text())) State->ContentCollision.Bake(name, asset.Mesh);
+
+			// **Kept, because a world can arrive after a mesh does.**
+			// `PrepareWorldIn` gives a newly created or restored world these
+			// facts before its scripts or property panel read them.
+			const auto &facts = ContentMeshFacts[name.Id()] = std::move(asset.Facts);
+			EachOpenWorld([&name, &facts](engine::ecs::Store &store) {
+				engine::script::RecordMeshFacts(store, name, facts);
+			});
+		} else if (asset.Kind == engine::assets::AssetKind::Texture) {
+			ENGINE_PROFILE_CAT("texture register", engine::core::ProfileCategory::Assets);
+			const engine::assets::TextureData &image = asset.Texture;
+			if (!Renderer.AddTexture(name, image)) {
+				RecordContentAssetFailure(name);
+				return;
+			}
+			const engine::scene::FlipbookFacts facts{
+				.Side = image.FlipbookSide,
+				.Frames = image.FlipbookFrames,
+				.FrameRate = image.FlipbookFrameRate,
+				.FrameDurations = image.FlipbookFrameDurations,
+				.CumulativeEnds = {},
+			};
+			ContentTextureFacts[name.Id()] = facts;
+			EachOpenWorld([&](engine::ecs::Store &store) {
+				(void)engine::scene::RecordTexture(store, name, facts);
+			});
+			const AssetFootprint footprint = TextureFootprint(image);
+			RecordContentAssetFootprint(
+				name, footprint.DecodedBytes, footprint.CpuResidentBytes, footprint.GpuResidentBytes
+			);
+			VisualResourceRevision++;
+			ContentTextures++;
+			ContentResident.Remember(name, asset.Kind, asset.Root);
+		} else if (asset.Kind == engine::assets::AssetKind::Audio) {
+			const size_t held = asset.Samples->Data().size_bytes();
+			if (held == 0 || !State->Sounds.Catalogue.Add(name, asset.Samples)) {
+				RecordContentAssetFailure(name);
+				ENGINE_WARN("content: {} is not kept - no room for its samples", name.Text());
+				return;
+			}
+			RecordContentAssetFootprint(name, held, held, 0);
+			ContentResident.Remember(name, asset.Kind, asset.Root);
 		}
 	}
 
@@ -862,39 +955,23 @@ namespace studio {
 	}
 
 	bool Editor::RequestContentAsset(const engine::core::Name &asset) {
-		// **The already-asked probe first, and the order is the whole cost of
-		// this function on an idle frame.** Every name a world carries reaches
-		// here every pump, and almost all of them have been asked for already -
-		// so the cheapest question that can end the call has to be the first
-		// one. `Name::Text()` takes a shared lock on a process-wide table and
-		// `BuiltinFromName` then compares six strings, both of which used to run
-		// before the hash probe that already knew the answer. The shipped client
-		// has always had these the right way round; the editor had not.
-		//
-		// A built-in now enters `ContentAsked` on its first sight, which is six
-		// extra ids and no change in what is fetched: the check below still
-		// refuses it before anything is requested.
-		if (asset.IsValid() && engine::imagegraph::IsEditableImageReference(asset.Text())) return false;
-		if (asset.IsValid() && engine::scene::IsRenderCameraContent(asset.Text())) return false;
-		if (asset.IsValid() && engine::imagegraph::IsReference(asset.Text())) {
+		// The already-asked probe first: a changed world sends every name it carries
+		// through here, almost all were seen before, and `Name::Text()` takes a lock.
+		if (!asset.IsValid() || ContentAsked.contains(asset.Id())) return false;
+		// What a world makes itself is nowhere to be fetched. Noted, so that the next
+		// look at it is the probe alone.
+		if (client::IsMadeHere(asset.Text())) {
+			ContentAsked.insert(asset.Id());
+			return false;
+		}
+		if (engine::imagegraph::IsReference(asset.Text())) {
 			engine::imagegraph::Reference reference;
 			if (!engine::imagegraph::ParseReference(asset.Text(), reference) ||
 				reference.Kind != engine::imagegraph::ReferenceKind::Asset)
 				return false;
 			return RequestContentAsset(engine::core::Name(reference.Name));
 		}
-		if (!ContentClient || !asset.IsValid() || !ContentAsked.insert(asset.Id()).second) {
-			return false;
-		}
-
-		// **A built-in is never fetched, because there is nothing to fetch.**
-		// `engine.Cube` and its five siblings are generated by
-		// `assets::MakeBuiltin` and registered by `MeshTable::Initialise` before
-		// any delivery client exists, so they resolve in every process with no
-		// store at all. No manifest names one, so a request for it can only come
-		// back as a miss - a warning per built-in in the log of anybody using
-		// the picker's default rows, describing content that is already there.
-		if (engine::assets::BuiltinMesh ignored; engine::assets::BuiltinFromName(asset.Text(), ignored)) {
+		if (!ContentClient || !ContentAsked.insert(asset.Id()).second) {
 			return false;
 		}
 
@@ -1059,6 +1136,8 @@ namespace studio {
 				}
 			} else {
 				ContentStatus = pending.Name + " - every source was tried and none answered";
+				(void)ContentClient->Cancel(pending.Id);
+				State->ContentMissing.Note(pending.Name);
 			}
 
 			Downloads.erase(Downloads.begin() + static_cast<ptrdiff_t>(index));
@@ -1086,93 +1165,109 @@ namespace studio {
 		// whether a transfer is progressing.
 		ImGui::SeparatorText("Right now");
 
-		if (ImGui::BeginTable("##rates", 2, ImGuiTableFlags_SizingStretchProp)) {
-			ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-			ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+		std::vector<const engine::replication::LinkHistory *> links;
+		for (const WorldRun &run : Runs)
+			for (const std::unique_ptr<PlayLink> &link : run.Links)
+				if (link != nullptr) links.push_back(&link->History());
+		const NetworkRates play = PlayTraffic(links);
 
-			NetworkRow(
-				"Down",
-				PerSecond(rates.DownPerSecond),
-				"compressed bytes off the wire, over the last few seconds"
-			);
-			NetworkRow("Up", PerSecond(rates.UpPerSecond), "bytes sent to write origins");
-
-			if (ContentClient) {
-				const engine::delivery::RequestDiagnostics diagnostics = ContentClient->Diagnostics();
-				NetworkRow(
-					"Waiting",
-					std::to_string(diagnostics.Pending) + " request(s)",
-					"requests waiting on a manifest, source, local read, or verification"
-				);
-				NetworkRow(
-					"Active wire",
-					std::to_string(diagnostics.TransportActive) + " fetch(es)",
-					"only transport handles the delivery client still reports pending"
-				);
-				NetworkRow("Ready", std::to_string(diagnostics.Ready) + " unconsumed request(s)");
-				NetworkRow("Failed", std::to_string(diagnostics.Failed) + " unconsumed request(s)");
-			}
-			if (ContentUploads) {
-				NetworkRow("Queued", std::to_string(ContentUploads->Remaining()) + " upload(s)");
-			}
+		// Two wires that have nothing to do with each other: a play's clients are in this
+		// process, and content comes from an origin.
+		if (ImGui::BeginTable("##rates", 3, ImGuiTableFlags_SizingStretchSame)) {
+			ImGui::TableSetupColumn("");
+			ImGui::TableSetupColumn("down");
+			ImGui::TableSetupColumn("up");
+			ImGui::TableHeadersRow();
+			const auto row = [](const std::string &label, const NetworkRates &rate, const char *note) {
+				const bool measured = rate.WindowSeconds > 0.0;
+				ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(label.c_str());
+				ImGui::SetItemTooltip("%s", note);
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(measured ? PerSecond(rate.DownPerSecond).c_str() : "-");
+				ImGui::TableNextColumn();
+				ImGui::TextUnformatted(measured ? PerSecond(rate.UpPerSecond).c_str() : "-");
+			};
+			row("Play, " + std::to_string(links.size()) + " client(s)",
+				play,
+				"Replication between the server and the clients of this play, over the last second. They are "
+				"in this process, so without a simulated network these are the messages' own bytes.");
+			row("Content",
+				rates,
+				"Compressed bytes from read origins and to write origins, over the last few seconds. Content "
+				"already in the cache crosses no wire.");
 			ImGui::EndTable();
 		}
 
-		if (rates.WindowSeconds <= 0.0) {
-			ImGui::TextDisabled("no window yet - rates appear after a second of samples");
+		const MissingContent &missing = State->ContentMissing;
+		if (ImGui::BeginTable("##requests", 2, ImGuiTableFlags_SizingStretchProp)) {
+			ImGui::TableSetupColumn("##what", ImGuiTableColumnFlags_WidthStretch, 0.45f);
+			ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+			if (ContentClient) {
+				const engine::delivery::RequestDiagnostics diagnostics = ContentClient->Diagnostics();
+				NetworkRow(
+					"Content waiting",
+					std::to_string(diagnostics.Pending) + " request(s), " +
+						std::to_string(diagnostics.TransportActive) + " on the wire",
+					"requests waiting on a manifest, source, local read, or verification"
+				);
+				NetworkRow(
+					"Content to take in",
+					std::to_string(diagnostics.Ready) + " request(s)",
+					"here and verified, waiting for a frame with time to decode them"
+				);
+				NetworkRow(
+					"Content not found",
+					std::to_string(missing.Count) + " name(s)",
+					"names a world uses that no source has"
+				);
+			}
+			if (ContentUploads) {
+				NetworkRow("Uploads queued", std::to_string(ContentUploads->Remaining()));
+			}
+			ImGui::EndTable();
+		}
+		if (missing.Count > 0 && ImGui::TreeNode("##missing", "Names not found")) {
+			for (const std::string &name : missing.Names)
+				ImGui::BulletText("%s", name.c_str());
+			if (missing.Count > missing.Names.size())
+				ImGui::TextDisabled(
+					"and %llu more", static_cast<unsigned long long>(missing.Count - missing.Names.size())
+				);
+			ImGui::TreePop();
 		}
 
 		ImGui::SeparatorText("Network profiler");
-		if (!NetworkProfiler.Paused) {
+		StageTotals &stages = State->NetworkStages;
+		const auto capture = [&] {
 			CaptureNetwork(NetworkProfiler.Spans);
 			NetworkProfiler.FrameMilliseconds = engine::core::FrameGraph::FrameMilliseconds();
 			NetworkProfiler.UnmarkedMilliseconds = engine::core::FrameGraph::UnmarkedMilliseconds();
 			NetworkProfiler.Dropped = engine::core::FrameGraph::Dropped();
-		}
+			stages.Observe(NetworkProfiler.Spans, NetworkProfiler.FrameMilliseconds);
+		};
+		if (!NetworkProfiler.Paused) capture();
 		if (ImGui::Button(NetworkProfiler.Paused ? "Resume capture" : "Pause capture"))
 			NetworkProfiler.Paused = !NetworkProfiler.Paused;
 		ImGui::SameLine();
 		if (ImGui::Button("Snapshot timings")) {
-			CaptureNetwork(NetworkProfiler.Spans);
-			NetworkProfiler.FrameMilliseconds = engine::core::FrameGraph::FrameMilliseconds();
-			NetworkProfiler.UnmarkedMilliseconds = engine::core::FrameGraph::UnmarkedMilliseconds();
-			NetworkProfiler.Dropped = engine::core::FrameGraph::Dropped();
+			stages.Clear();
+			capture();
+			NetworkProfiler.Paused = true;
 		}
+		ImGui::SetItemTooltip("Holds this one frame, with no totals from before it");
+		ImGui::SameLine();
+		if (ImGui::Button("Reset totals")) stages.Clear();
 		ImGui::TextDisabled(
 			"frame %.3f ms, unmarked %.3f ms, %zu dropped",
 			NetworkProfiler.FrameMilliseconds,
 			NetworkProfiler.UnmarkedMilliseconds,
 			NetworkProfiler.Dropped
 		);
-		if (ImGui::BeginTabBar("network profile")) {
+		if (ImGui::BeginTabBar("network profile", ImGuiTabBarFlags_DrawSelectedOverline)) {
 			if (ImGui::BeginTabItem("Stages")) {
-				if (ImGui::BeginTable(
-						"network stages", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp
-					)) {
-					ImGui::TableSetupColumn("stage", ImGuiTableColumnFlags_WidthStretch);
-					ImGui::TableSetupColumn("inclusive ms");
-					ImGui::TableSetupColumn("self ms");
-					ImGui::TableSetupColumn("idle ms");
-					ImGui::TableHeadersRow();
-					for (const DiagnosticSpan &span : NetworkProfiler.Spans) {
-						ImGui::TableNextRow();
-						ImGui::TableNextColumn();
-						ImGui::Indent(12.0f * static_cast<float>(span.Depth));
-						ImGui::TextUnformatted(span.Name.c_str());
-						ImGui::Unindent(12.0f * static_cast<float>(span.Depth));
-						if (span.Reported) {
-							ImGui::SameLine();
-							ImGui::TextDisabled("reported worker work");
-						}
-						ImGui::TableNextColumn();
-						ImGui::Text("%.3f", span.Milliseconds);
-						ImGui::TableNextColumn();
-						ImGui::Text("%.3f", span.SelfMilliseconds);
-						ImGui::TableNextColumn();
-						ImGui::Text("%.3f", span.IdleMilliseconds);
-					}
-					ImGui::EndTable();
-				}
+				DrawStages(stages);
 				ImGui::EndTabItem();
 			}
 			if (ImGui::BeginTabItem("Flame graph")) {

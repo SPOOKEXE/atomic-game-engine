@@ -197,6 +197,7 @@ namespace studio {
 		limits.Compute = ComputeHost ? ComputeHost(std::string(settings.Name.Text()))
 									 : engine::script::ComputeBridgeFactory{};
 		limits.NodeGraphs = NodeGraphs;
+		limits.ProfileSources = ProfileSources;
 
 		universe.Enter(
 			replica,
@@ -486,6 +487,7 @@ namespace studio {
 			}
 			auto next = std::make_unique<PlayLink>();
 			next->SetBreakpoints(Breakpoints);
+			next->SetScriptProfiling(ProfileSources);
 			if (!next->StartAfterPortal(universe, *this, tickRate, error)) {
 				return {};
 			}
@@ -894,7 +896,9 @@ namespace studio {
 				step.Report.TotalMessages = link->Last.TotalMessages;
 				step.Report.TotalBytes = link->Last.TotalBytes;
 
-				// **One move per replica tick, predicted locally as it is read.**
+				// **One move per ticked frame, predicted locally as it is read.** It is
+				// numbered by the replica's ticks, so a frame that ran several leaves a
+				// gap, which stands for the ticks the authority kept the move before.
 				// The replica draws its own character from the prediction, so
 				// the key moves it on this frame rather than a snapshot buffer
 				// later. A frame that did not tick sends nothing new: the
@@ -920,7 +924,13 @@ namespace studio {
 						});
 						const uint64_t tick = store.Time().Tick;
 						if (tick == link->MoveReadTick_) return;
+						const uint64_t ticks =
+							link->MoveReadTick_ != 0 && tick > link->MoveReadTick_
+								? std::min(tick - link->MoveReadTick_, client::MAXIMUM_HELD_TICKS)
+								: 1;
 						link->MoveReadTick_ = tick;
+						// Predicted now, ahead of the tick this frame may or may not run.
+						client::StandPredictionAt(store, tick + 1);
 						// What the control script asked for this tick, stamped as a
 						// client stamps it: the possession this replica holds and
 						// the crossing it read the direction against.
@@ -937,7 +947,8 @@ namespace studio {
 						const std::vector<std::byte> encoded = engine::game::EncodeMoveInput(wanted);
 						hasInput = engine::game::DecodeMoveInput(encoded, arrived);
 						if (hasInput) {
-							(void)link->Moves_.Record(++link->MoveSequence_, encoded);
+							link->MoveSequence_ += ticks;
+							(void)link->Moves_.Record(link->MoveSequence_, encoded);
 							if (link->Wire_) {
 								const engine::replication::Input input{
 									link->MoveSequence_, encoded, link->Repeats_.Next()
@@ -955,7 +966,7 @@ namespace studio {
 								ENGINE_PROFILE_CAT(
 									"predict own character", engine::core::ProfileCategory::Simulation
 								);
-								client::PredictLocalPlayerMove(store, arrived, store.Time().Delta);
+								client::PredictLocalPlayerMove(store, arrived, store.Time().Delta, ticks);
 							}
 						}
 					});
@@ -1202,6 +1213,12 @@ namespace studio {
 				}
 			});
 		}
+	}
+
+	void PlayLink::SetScriptProfiling(bool enabled) {
+		ProfileSources = enabled;
+		if (const auto runtime = ReplicaRuntime_.lock()) runtime->SetScriptProfiling(enabled);
+		if (PortalSuccessor_) PortalSuccessor_->SetScriptProfiling(enabled);
 	}
 
 	uint64_t PlayLink::ReplicaRuntimeIdentity() const {

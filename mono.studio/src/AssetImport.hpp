@@ -16,6 +16,7 @@
 #include <engine/assets/Texture.hpp>
 #include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/materials/Materials.hpp>
+#include <engine/script/MeshSource.hpp>
 
 #include <assetc/Bake.hpp>
 #include <cstdint>
@@ -106,6 +107,7 @@ namespace studio {
 		// Only the one `Kind` names is filled. Audio keeps its file's bytes.
 		engine::assets::TextureData Texture;
 		engine::assets::MeshData Mesh;
+		engine::script::MeshFacts Facts;
 		// arch-waiver ecs-copy: read from the cooked file, before any world
 		// has a row for it.
 		engine::scene::CollisionShapes Shapes;

@@ -413,13 +413,6 @@ namespace studio {
 			Universe->Enter(shown, [&](Store &store) { TakeWorldLens(store, lens); });
 		}
 
-		// The panel's own flat view, which `PresentWorld` lays over the free camera.
-		if (!usePresentedCamera && follow == NULL_ENTITY && !IsReplicaWorld(shown)) {
-			const ViewportFlatness &flatness = FlatnessOf(viewport);
-			frame = flatness.Eye(frame, Prefs.ViewDistance);
-			flatness.Apply(lens, Prefs.ViewDistance);
-		}
-
 		// **A client view is drawn from the client's own camera, so the overlay
 		// has to be too.** `PresentWorld` reads a replica's `ActiveCamera` back
 		// after presenting it - a replica holding a character places its eye
@@ -448,6 +441,9 @@ namespace studio {
 				}
 			});
 		}
+
+		// The panel's flat view, laid over that camera as `PresentWorld` does.
+		if (!usePresentedCamera) FlattenView(viewport, frame, lens);
 
 		const float renderWidth = slot.RenderWidth > 0 ? static_cast<float>(slot.RenderWidth) : slot.Width;
 		const float renderHeight =

@@ -470,7 +470,7 @@ namespace studio {
 			bool splitByClients = false;
 			for (const ViewportState &view : Extras) {
 				if (!view.Open) continue;
-				(view.SplitBeside == 0 ? splitViewports : splitByClients) = true;
+				(view.SplitBeside == 0 && view.TabBeside == 0 ? splitViewports : splitByClients) = true;
 			}
 			splitViewports = splitViewports && !splitByClients;
 			BuildDefaultLayout(dockspace, extraTitles, splitViewports, pluginWindows);
@@ -756,13 +756,22 @@ namespace studio {
 		// somebody closes the wrong window.
 		{
 			ENGINE_PROFILE_CAT("actions", engine::core::ProfileCategory::Render);
-			ApplyPendingActions();
-			FollowScriptSources();
-			// Every tab, not just the one in front, so a file saved in the
-			// external editor reaches a hidden tab too.
-			for (OpenScript &tab : Scripts)
-				RefreshExternalScript(tab);
-			TrackScenePanels();
+			{
+				ENGINE_PROFILE_CAT("pending actions", engine::core::ProfileCategory::Render);
+				ApplyPendingActions();
+			}
+			{
+				ENGINE_PROFILE_CAT("follow script sources", engine::core::ProfileCategory::Script);
+				FollowScriptSources();
+				// Every tab, not just the one in front, so a file saved in the
+				// external editor reaches a hidden tab too.
+				for (OpenScript &tab : Scripts)
+					RefreshExternalScript(tab);
+			}
+			{
+				ENGINE_PROFILE_CAT("scene panels", engine::core::ProfileCategory::Render);
+				TrackScenePanels();
+			}
 		}
 	}
 
@@ -1226,17 +1235,27 @@ namespace studio {
 			extra->Undocked = false;
 		}
 
-		// A Play client owns one split. New source panels need a completed frame
-		// before their dock sizes reflect the host's available space.
-		if (extra != nullptr && extra->SplitBeside != 0) {
-			const size_t sourceIndex = extra->SplitBeside - 1;
-			if (const ImGuiWindow *source = ImGui::FindWindowByName(ViewportIdentity(sourceIndex));
-				source != nullptr && source->WasActive && source->DockId != 0) {
-				const ImGuiID clientDock =
-					ImGui::DockBuilderSplitNode(source->DockId, ImGuiDir_Right, 0.5f, nullptr, nullptr);
-				ImGui::SetNextWindowDockID(clientDock, ImGuiCond_Always);
-				extra->SplitBeside = 0;
+		// The first Play client splits the panel it came from, and the next ones join
+		// it as tabs. New source panels need a completed frame before their dock sizes
+		// reflect the host's available space.
+		if (extra != nullptr && extra->AwaitsDock()) {
+			const size_t sourceIndex = std::max(extra->SplitBeside, extra->TabBeside) - 1;
+			const ImGuiWindow *source = ImGui::FindWindowByName(ViewportIdentity(sourceIndex));
+			if ((source == nullptr || !source->WasActive) && ViewportOpen(sourceIndex)) {
+				// Not drawn meanwhile. This window would appear in whatever dock a
+				// person last left it, over the tool that is in front there.
+				target = engine::render::SceneTarget{};
+				return;
 			}
+			if (source != nullptr && source->WasActive && source->DockId != 0) {
+				const ImGuiID clientDock =
+					extra->TabBeside != 0
+						? source->DockId
+						: ImGui::DockBuilderSplitNode(source->DockId, ImGuiDir_Right, 0.5f, nullptr, nullptr);
+				ImGui::SetNextWindowDockID(clientDock, ImGuiCond_Always);
+			}
+			extra->SplitBeside = 0;
+			extra->TabBeside = 0;
 		}
 
 		// A panel opened from another's tab strip joins that strip, once. See
@@ -1353,8 +1372,14 @@ namespace studio {
 		// picture lands in, and therefore a slight stretch and a gizmo that does
 		// not sit on the thing it is drawn for. Rounding halves that error and
 		// costs nothing.
-		target.Width = static_cast<uint32_t>(std::lround(std::max(size.x, 1.0f) * density));
-		target.Height = static_cast<uint32_t>(std::lround(std::max(size.y, 1.0f) * density));
+		const ViewportTargetSize drawn = State->PanelImages.SizeFor(
+			index,
+			{static_cast<uint32_t>(std::lround(std::max(size.x, 1.0f) * density)),
+			 static_cast<uint32_t>(std::lround(std::max(size.y, 1.0f) * density))},
+			ImGui::IsMouseDown(ImGuiMouseButton_Left)
+		);
+		target.Width = drawn.Width;
+		target.Height = drawn.Height;
 
 		// An emulated device asks for its own shape: its aspect at this panel's
 		// density, or its physical pixels. The picture is then fitted inside the
@@ -1982,16 +2007,25 @@ namespace studio {
 			}
 		}
 
-		// Play puts the keyboard in the client's panel, once `FocusInstances` is
-		// done pulling its own panel forward. Left in the panel Play was pressed
-		// in, the keys fly the server's free camera and the game hears nothing.
-		if (State->PlayedWorldToFocus.IsValid() && FocusInstances == 0) {
+		// Play puts the keyboard in the first client's panel. Left in the panel Play
+		// was pressed in, the keys fly the server's free camera and the game hears
+		// nothing. The other clients' tabs come forward as they are added, so this
+		// waits for the last one and asks until the panel is in front.
+		if (State->PlayedWorldToFocus.IsValid() &&
+			std::none_of(Extras.begin(), Extras.end(), [](const ViewportState &view) {
+				return view.Open && view.AwaitsDock();
+			})) {
+			bool waiting = false;
 			for (size_t index = 0; index <= Extras.size(); index++) {
 				if (!ViewportOpen(index) || ViewportWorld(index) != State->PlayedWorldToFocus) continue;
-				ImGui::SetWindowFocus(ViewportIdentity(index));
+				const ImGuiWindow *window = ImGui::FindWindowByName(ViewportIdentity(index));
+				const ImGuiWindow *held = ImGui::GetCurrentContext()->NavWindow;
+				waiting = window == nullptr || held == nullptr || held->RootWindow != window ||
+						  !detail::PanelInFront(window);
+				if (waiting) ImGui::SetWindowFocus(ViewportIdentity(index));
 				break;
 			}
-			State->PlayedWorldToFocus = {};
+			if (!waiting) State->PlayedWorldToFocus = {};
 		}
 
 		const ImGuiContext *context = ImGui::GetCurrentContext();

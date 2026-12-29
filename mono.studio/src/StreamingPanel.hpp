@@ -1,10 +1,12 @@
 #pragma once
 
 // What the World Streaming panel remembers between frames. Cells, residency
-// and rings are read from the world each frame it is open.
+// and rings of the open world are read each frame it is open. What the worlds of a
+// play streamed in is a measurement, taken a few times a second.
 
 #include "StreamedWorlds.hpp"
 #include "StreamingCells.hpp"
+#include "WorldActivity.hpp"
 
 #include <engine/core/types/Vector3.hpp>
 #include <engine/world/CellGrid.hpp>
@@ -15,7 +17,37 @@
 #include <vector>
 
 namespace studio {
+	// One world of a play when it was last measured. Holds no handle, because the
+	// world may have ended since.
+	struct MeasuredWorld {
+		std::string Name;
+		WorldActivity Activity;
+		// Of a client: bytes a second it gets and sends, and how many entities with a
+		// place in the world it and its server hold.
+		//@{
+		bool Client = false;
+		double DownPerSecond = 0.0;
+		double UpPerSecond = 0.0;
+		size_t Entities = 0;
+		size_t ServerEntities = 0;
+		//@}
+	};
+
 	struct StreamingPanel {
+		// The worlds shown at the top, how many more a play has, and the ImGui time
+		// they were measured at.
+		//@{
+		std::vector<MeasuredWorld> Worlds;
+		size_t WorldsLeftOut = 0;
+		double MeasuredAt = -1.0e9;
+		//@}
+
+		// Seconds between two measurements. Often enough to see a wood grow in, and
+		// slow enough to read.
+		static constexpr double MEASURE_SECONDS = 0.25;
+		// Worlds measured, the servers' first.
+		static constexpr size_t MEASURED_WORLDS = 8;
+
 		// The cell picked in the table.
 		std::optional<engine::world::CellCoordinate> Picked;
 		std::string Filter;
