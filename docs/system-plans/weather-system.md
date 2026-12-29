@@ -136,8 +136,13 @@ Shaders in `mono.engine/resources/shaders/weather-*`; host in
    (`WeatherBake::DETAIL_LEVELS`, about 16 km). Level k's voxel is 2^k times
    level 0's; centres snap to a quarter span so nearby eyes, including portal
    virtual eyes, share a box. Non-resident cells rebuild from canonical noise
-   once per voxel. The bake keeps two cells of margin past the layer so the
-   cubic B-spline reaches baked data at the layer's top and bottom. Levels 1
+   once per voxel. The bake keeps two voxels of margin past the layer so the
+   cubic B-spline reaches baked data at the layer's top and bottom, and always
+   holds the layer's whole height. Its texture has 16, 32 or 64 rows, made as
+   the layer needs them (8, 17 or 34 MB). A layer over 59 cells tall takes one
+   cell in every few up a column (`BakeVoxels.w`): three for one 10 km tall at
+   64 m. A level is 64 voxels tall, 1 km for level 0. In a taller layer it
+   holds the part nearest the eye and fades into the next level out. Levels 1
    and 2 are read with the B-spline; `ProfileDetail` keeps only the octaves a
    level's voxel can hold, and the coarse path keeps the broadest one.
    Both run inside the `weather-integrate` node. `PrepareWeatherBake` keeps the
@@ -238,6 +243,24 @@ Measured 2026-12-18, release and bench presets, RTX 4090, Vulkan, 256 texels,
   cost 0.355 ms with the bake and levels rebuilt every frame and 0.168 ms with
   them kept; the march alone is about 0.16 ms. A tick that moves the field
   still pays the full cost.
+- A bake that holds the whole height of a tall layer, measured 2026-12-29 with
+  dev binaries on a card other programs were also using, 1920x1080, camera at
+  the sky, two paired runs each. Before, the bake stopped at 16 cells and the
+  march read the field itself above that.
+
+  | Layer | Kept bake, before | after | Moving tick, before | after |
+  | --- | --- | --- | --- | --- |
+  | cumulus, 896 m | 0.12 ms | 0.12 ms | 0.31 ms | 0.34 ms |
+  | storm, 1600 m | 0.13 ms | 0.13 ms | 0.37 ms | 0.51 ms |
+  | storm, 10 km | 0.74 ms | 0.14 ms | 4.4 to 4.8 ms | 0.68 ms |
+
+  A tick bakes more rows, so it costs 0.03 to 0.15 ms more in common layers.
+  Clouds above the old limit are softer at the edge, as those below it were.
+  Refused: averaging the cells between two rows of a tall layer. It costs five
+  reads a voxel at three cells to a row and is no closer to the field (RMS
+  error 0.0031 against 0.0026 at the default `FeatureCells`).
+  `MONO_WEATHER_GPU_BENCH_THICKNESS` and `MONO_WEATHER_GPU_BENCH_CAMERA=sky`
+  repeat it.
 - The round-1 sweep's higher `weather-integrate` and `clouds-compute` in
   light demos (Weather, RainYard, Planet, SoftBodies, Cloth) came with the
   same 2x to 4x growth on passes no change touched (overlay, output-image),
