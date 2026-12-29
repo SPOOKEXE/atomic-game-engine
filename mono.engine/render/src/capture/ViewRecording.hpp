@@ -572,6 +572,9 @@ namespace engine::render {
 		bool WaterInSight() const;
 		bool EyeInWater() const;
 		//@}
+		// Whether the view's first ground is still being made. Water without it would lie over
+		// the land that is on its way.
+		bool AwaitsGround() const;
 		// Whether light goes through any of the parts the `transparent` pass draws, in a view
 		// that lets it bend.
 		bool GlassInView() const;

@@ -218,6 +218,7 @@ What waves leave on a shore is drawn over the scene of an eye, and each client k
 traced rays show that ground dry. A shore no eye looks at costs no work, and one that comes into view again begins with
 the last nine seconds of its waves. Its images are made once an eye comes within 256 m of it or sees it, over two frames.
 While the next map of a shore is still on its way to the device, the surf of the one before stays.
+In a world with smooth ground, water is first drawn together with the first ground, so no sea lies where land is on its way.
 
 Foam and wet ground are kept in cells of 25 cm, or larger ones where the box is wider than 256 m. While the clock
 stands still, or steps back a little as a client's does when word of its server is late, they stay as they are.

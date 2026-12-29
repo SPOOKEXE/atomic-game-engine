@@ -364,6 +364,14 @@ namespace engine::render {
 		});
 	}
 
+	bool ViewRecording::AwaitsGround() const {
+		if (Input.Source->Terrain == nullptr || State->Terrain == nullptr) return false;
+		// A device without room for ground makes none, and one whose land is all air is settled
+		// with no chunk to show. Water waits for neither.
+		const TerrainCounts &ground = State->Terrain->Counts();
+		return ground.Chunks == 0 && !ground.Settled && State->Terrain->Arriving(State->FrameCounter);
+	}
+
 	WaterBuild::WaterBuild(const RendererAccess::Impl &state)
 		: Build(state.Device, state.Binary, "the water's") {
 		const auto shader = [&](const char *name,
@@ -587,6 +595,8 @@ namespace engine::render {
 			const auto body = std::ranges::find(set.Field.Bodies, cells.Body, &water::CompiledWater::Body);
 			(void)water.UploadDrawnCells(Live.Command, cells, *body->Cells);
 		}
+		// Its shores went on their way meanwhile, so both are there together.
+		if (AwaitsGround()) return true;
 		for (SDL_GPUTexture *drawn : {lit.Texture, depth.Texture, linear.Texture})
 			InvalidateBackgroundTexture(drawn, context.Kind);
 
@@ -839,8 +849,8 @@ namespace engine::render {
 		}
 		ENGINE_PROFILE_CAT("water motion", core::ProfileCategory::Render);
 		EnterNamedPass(context.Name);
-		const bool wet =
-			WaterInSight() && State->Water->GridIndices != nullptr && State->Water->NoShore != nullptr;
+		const bool wet = WaterInSight() && !AwaitsGround() && State->Water->GridIndices != nullptr &&
+						 State->Water->NoShore != nullptr;
 		const std::span<const SDL_GPUTextureFormat> drawn(formats.data(), count);
 		// The mark is cleared whatever is in sight, because the upscaler reads it.
 		SDL_GPURenderPass *pass =
@@ -926,7 +936,7 @@ namespace engine::render {
 		uint32_t height
 	) {
 		const WaterSet *shown = WaterOf();
-		if (shown == nullptr || shown->PicturesFrame != State->FrameCounter ||
+		if (shown == nullptr || shown->PicturesFrame != State->FrameCounter || AwaitsGround() ||
 			!GraphEnabled(core::Name("water-surface")))
 			return;
 		const Vector3 eye{lighting.Eye.x, lighting.Eye.y, lighting.Eye.z};
