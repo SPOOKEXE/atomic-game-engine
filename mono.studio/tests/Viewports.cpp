@@ -3066,6 +3066,81 @@ namespace {
 			CHECK_FALSE(pressed(Probe::MiddleOf(editor, Button::Wireframe, client)));
 			CHECK_FALSE(pressed(Probe::MiddleOf(editor, Button::Wireframe, client)));
 			CHECK(pressed(pictureOf(client)));
+
+			// Looking round with the right button leaves the keyboard with the game, during the
+			// drag and after it, whether this panel or another one had it before.
+			const auto plays = [&] {
+				bool focused = false;
+				editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+					const auto *input = store.Resource<scene::InputState>();
+					focused = input != nullptr && input->Focused;
+				});
+				return focused;
+			};
+			const auto lookRound = [&](ImGuiMouseButton button) {
+				// Dear ImGui keeps the pointer on whole pixels.
+				const ImVec2 middle = pictureOf(client);
+				const ImVec2 at{std::floor(middle.x), std::floor(middle.y)};
+				io.AddMousePosEvent(at.x, at.y);
+				frame();
+				io.AddMouseButtonEvent(button, true);
+				for (int step = 0; step < 4; ++step) {
+					frame();
+					INFO("held for " << step << " frames");
+					CHECK(plays());
+					io.AddMousePosEvent(at.x + 12.0f * static_cast<float>(step), at.y);
+				}
+				io.AddMouseButtonEvent(button, false);
+				for (int step = 0; step < 4; ++step) {
+					frame();
+					INFO("let go for " << step << " frames");
+					CHECK(plays());
+				}
+				CHECK(Probe::Focused(editor) == client);
+				CHECK(Probe::HasViewportFocus(editor));
+				// The pointer is back where it was pressed, so a long turn never leaves it on
+				// the panel beside this one.
+				CHECK(io.MousePos.x == at.x);
+				CHECK(io.MousePos.y == at.y);
+			};
+			const size_t server = Probe::PanelOf(editor, worlds.First);
+			for (const ImGuiMouseButton button : {ImGuiMouseButton_Right, ImGuiMouseButton_Middle}) {
+				INFO("button " << button);
+				{
+					INFO("the game had the keyboard");
+					click(pictureOf(client));
+					REQUIRE(plays());
+					lookRound(button);
+				}
+				{
+					INFO("another view had it");
+					click(pictureOf(server));
+					REQUIRE_FALSE(plays());
+					lookRound(button);
+				}
+				{
+					INFO("a panel had it");
+					front = [] {
+						ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+						ImGui::SetNextWindowSize(ImVec2(40.0f, 40.0f));
+						ImGui::Begin(
+							"Beside", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking
+						);
+						ImGui::End();
+					};
+					frame();
+					ImGui::NewFrame();
+					ImGui::SetWindowFocus("Beside");
+					Probe::DrawInterface(editor);
+					front();
+					ImGui::Render();
+					settle();
+					REQUIRE_FALSE(plays());
+					lookRound(button);
+					front = {};
+					settle();
+				}
+			}
 		}
 		studio::Keybinds::SetScope(previousScope);
 	}

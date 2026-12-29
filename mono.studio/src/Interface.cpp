@@ -1545,7 +1545,7 @@ namespace studio {
 			// `ResolveFocusedViewport` follows that focus, so without them a
 			// right-drag to look around another panel would retarget the
 			// inspectors. The left click focuses in the claim below; right and
-			// middle only steer.
+			// middle only steer, except in a client's view.
 			ImGui::InvisibleButton(
 				"##surface",
 				size,
@@ -1553,6 +1553,19 @@ namespace studio {
 					ImGuiButtonFlags_MouseButtonMiddle | ImGuiButtonFlags_NoFocus |
 					ImGuiButtonFlags_NoNavFocus
 			);
+
+			// **A look round in a client's view ends where it began.** The pointer
+			// moves with the drag, so without this a long turn leaves it over the
+			// next panel, and the next press goes to that one instead of the game.
+			if (ImGui::IsItemDeactivated() && IsReplicaWorld(ViewportWorld(index))) {
+				const ImGuiIO &io = ImGui::GetIO();
+				for (const ImGuiMouseButton button : {ImGuiMouseButton_Right, ImGuiMouseButton_Middle}) {
+					const ImVec2 pressed = io.MouseClickedPos[button];
+					if (ImGui::IsMouseReleased(button) &&
+						(pressed.x != io.MousePos.x || pressed.y != io.MousePos.y))
+						ImGui::TeleportMousePos(pressed);
+				}
+			}
 
 			// Recorded rather than acted on: picking enters the store, and a panel
 			// acts from outside `Universe::Enter` - the rule at the top of
@@ -1601,11 +1614,23 @@ namespace studio {
 			}
 
 			// **A left click is how a person says "this is the viewport I am
-			// working in"**, so it is the one press that focuses the panel and
-			// moves the toolbar and the inspectors to it. The surface does not
-			// focus its window on a press, so this claim is what does. See
-			// `FocusedViewport`.
+			// working in"**, so in an edited scene it is the one press that
+			// focuses the panel and moves the toolbar and the inspectors to it. The
+			// surface does not focus its window on a press, so this claim is what
+			// does. See `FocusedViewport`.
 			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) ViewControlHeld = false;
+
+			// **In a client's view any press is one in the game**, so it takes the
+			// keyboard too. A drag that only steered would hand the keys back to
+			// the panel before it when let go, and the character would stop with W
+			// still held.
+			if (hovered && IsReplicaWorld(ViewportWorld(index)) &&
+				(ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
+				 ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
+				ImGui::SetWindowFocus();
+				EditThroughViewport(index);
+				FocusedIsViewport = true;
+			}
 			if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 				ImGui::SetWindowFocus();
 				EditThroughViewport(index);
@@ -1970,9 +1995,10 @@ namespace studio {
 
 		// Play puts the keyboard in the first client's panel. Left in the panel Play
 		// was pressed in, the keys fly the server's free camera and the game hears
-		// nothing. The other clients' tabs come forward as they are added, so this
-		// waits for the last one and asks until the panel is in front.
-		if (State->PlayedWorldToFocus.IsValid() &&
+		// nothing. The other clients' tabs come forward as they are added, and so does
+		// the Worlds panel when Studio starts in Play, so this waits for the last one and
+		// asks until the panel is in front.
+		if (State->PlayedWorldToFocus.IsValid() && (FocusWorlds <= 0 || !ShowWorlds) &&
 			std::none_of(Extras.begin(), Extras.end(), [](const ViewportState &view) {
 				return view.Open && view.AwaitsDock();
 			})) {

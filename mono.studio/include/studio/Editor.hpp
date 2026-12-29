@@ -6679,7 +6679,7 @@ namespace studio {
 		// Not saved: it follows a left click in a panel, its tab or its title
 		// bar, and re-establishes itself on the first such click of a session.
 		// A right or middle drag steers the panel under the pointer without
-		// moving it. See `SteeredViewport`.
+		// moving it, except in a client's view. See `SteeredViewport`.
 		size_t FocusedViewport = 0;
 
 		// Whether the keyboard is actually in that viewport right now.
