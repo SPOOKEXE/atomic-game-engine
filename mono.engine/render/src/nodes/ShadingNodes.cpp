@@ -1042,9 +1042,6 @@ namespace engine::render {
 			const SDL_GPUViewport viewport{
 				0, 0, float(Prepared.PbrDimensions.LitWidth), float(Prepared.PbrDimensions.LitHeight), 0, 1
 			};
-			const SDL_Rect scissor{
-				0, 0, int(Prepared.PbrDimensions.LitWidth), int(Prepared.PbrDimensions.LitHeight)
-			};
 			for (uint32_t lightRow = 0; lightRow < static_cast<uint32_t>(Prepared.SceneLights.Count.x);
 				 ++lightRow) {
 				if (!Prepared.SceneLightShadows[lightRow]) continue;
@@ -1057,6 +1054,14 @@ namespace engine::render {
 				const uint32_t faceCount = LocalShadowFaceCount(selected, 0);
 				LampCasters casters = CastersOf(selected.Position[0]);
 				for (uint32_t face = 0; face < faceCount; ++face) {
+					// A face that lights nothing in the picture needs no map, and others few pixels.
+					const PictureBox box =
+						LocalShadowFaceBox(selected, 0, face, Prepared.Matrices.ViewProjection);
+					if (!box.Any) continue;
+					const glm::vec2 size{viewport.w, viewport.h};
+					const glm::ivec2 low = glm::max(glm::ivec2(box.Low * size) - 2, glm::ivec2(0));
+					const glm::ivec2 high = glm::min(glm::ivec2(box.High * size) + 3, glm::ivec2(size));
+					const SDL_Rect scissor{low.x, low.y, high.x - low.x, high.y - low.y};
 					const glm::mat4 faceViewProjection =
 						LocalShadowFace(selected, 0, face, Prepared.SceneLightShadowNear[lightRow]);
 					if (!RecordLocalLightShadow(

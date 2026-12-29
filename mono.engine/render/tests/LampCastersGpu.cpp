@@ -2,15 +2,18 @@
 // nothing beyond its reach or outside the face drawn.
 
 #include "StageFixture.hpp"
+#include "capture/LocalShadowFaces.hpp"
 
 #include <engine/render/resources/ShaderAssembly.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
 #include <numbers>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -39,6 +42,44 @@ namespace {
 		REQUIRE(stage.Fixture.Render.AddMesh(name, panel));
 		stage.Rows[row].Mesh = name;
 	}
+}
+
+TEST_CASE("the box of a lamp's face holds all the face can light", "[render][lamp]") {
+	std::mt19937 random(7);
+	std::uniform_real_distribution<float> share(-1.0f, 1.0f);
+	const glm::mat4 view = glm::perspectiveRH_ZO(1.0f, 1.5f, 0.1f, 500.0f);
+	size_t boxed = 0, left = 0, held = 0;
+	for (int turn = 0; turn < 400; ++turn) {
+		LightUniforms lights;
+		lights.Position[0] = {share(random) * 40, share(random) * 40, share(random) * 40 - 20, 10.0f};
+		// Some are spots.
+		lights.Direction[0] = {0, -1, 0, turn % 4 == 0 ? 0.8f : -1.0f};
+		for (uint32_t face = 0; face < LocalShadowFaceCount(lights, 0); ++face) {
+			const PictureBox box = LocalShadowFaceBox(lights, 0, face, view);
+			left += !box.Any;
+			boxed += box.Any && (box.High.x - box.Low.x) * (box.High.y - box.Low.y) < 0.5f;
+			for (int point = 0; point < 40; ++point) {
+				glm::vec3 way(share(random), share(random), share(random));
+				if (glm::length(way) > 1.0f) continue;
+				const glm::vec3 size = glm::abs(way);
+				const int axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
+				const bool point360 = lights.Direction[0].w <= -1.0f;
+				if (point360 && face != uint32_t(axis) * 2 + (way[axis] < 0.0f ? 1 : 0)) continue;
+				const glm::vec4 seen =
+					view * glm::vec4(glm::vec3(lights.Position[0]) + way * lights.Position[0].w, 1.0f);
+				if (seen.w < 0.1f || std::abs(seen.x) > seen.w || std::abs(seen.y) > seen.w) continue;
+				const glm::vec2 at{0.5f + 0.5f * seen.x / seen.w, 0.5f - 0.5f * seen.y / seen.w};
+				++held;
+				if (!box.Any || at.x < box.Low.x - 1e-4f || at.y < box.Low.y - 1e-4f ||
+					at.x > box.High.x + 1e-4f || at.y > box.High.y + 1e-4f)
+					FAIL("face " << face << " of lamp " << turn << " lights " << at.x << ", " << at.y);
+			}
+		}
+	}
+	INFO(held << " points held, " << boxed << " small boxes, " << left << " faces left out");
+	CHECK(held > 1000);
+	CHECK(boxed > 100);
+	CHECK(left > 100);
 }
 
 TEST_CASE("a lamp's shadow map draws what can darken its light and no more", "[render][gpu][lamp][.]") {

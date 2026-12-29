@@ -137,7 +137,8 @@ namespace engine::render {
 		target.store_op = SDL_GPU_STOREOP_STORE;
 		target.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
 		target.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-		target.cycle = region == nullptr;
+		// The faces of lamps are drawn and read one after another, and would keep a map each.
+		target.cycle = region == nullptr && lamp == nullptr;
 		auto *pass = SDL_BeginGPURenderPass(Live.Command, nullptr, 0, &target);
 		if (pass == nullptr) return false;
 		if (region != nullptr) {
