@@ -85,7 +85,8 @@ float Heap(vec2 at) {
 	float sum = 0.30 * bank + 0.34 * big + 0.24 * tower + 0.12 * small;
 	float over = sum - (0.30 + 0.40 * (1.0 - light.w));
 	if (over <= 0.0) return 0.0;
-	return min(sqrt(over * 2.6) * (0.35 + 0.75 * tower * big * 2.0), 1.0);
+	// A small cloud is flat, and only a wide one has towers.
+	return min(pow(over * 3.6, 0.85) * (0.4 + 0.75 * tower * big * 2.0), 1.0);
 }
 
 // How thick the cloud is at a place, 0 for clear air. `near` is 0 far off, where its finest knobs are smaller than a pixel.
