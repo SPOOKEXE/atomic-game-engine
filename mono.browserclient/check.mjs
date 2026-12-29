@@ -61,8 +61,9 @@ function hear(line, fault) {
 	const text = line.trimEnd();
 	const times = (lines.get(text.replace(/^\S*\[[\d:.]+\] /, "")) ?? 0) + 1;
 	lines.set(text.replace(/^\S*\[[\d:.]+\] /, ""), times);
-	if (fault || /\[(error|critical)\]/.test(text)) ++faults;
-	if (times <= 2 && (options.all || fault || /\[(warning|error|critical)\]/.test(text))) console.log(text.slice(0, 4000));
+	const wrong = fault || /\[(error|critical)\]|WebGPU uncaptured|^\[Invalid|While (calling|validating)/.test(text);
+	if (wrong) ++faults;
+	if (times <= 2 && (options.all || wrong || /\[warning\]/.test(text))) console.log(text.slice(0, 4000));
 	if (until?.test(text)) ready("matched");
 }
 

@@ -9,6 +9,7 @@
 use naga::back::wgsl;
 use naga::front::spv;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
+use std::collections::{BTreeSet, HashMap};
 
 /// Translates one module, or says why not.
 pub fn translate(words: &[u8]) -> Result<String, String> {
@@ -27,7 +28,82 @@ pub fn translate(words: &[u8]) -> Result<String, String> {
         .map_err(|error| format!("writing: {error}"))?;
     // The largest float in its shortest digits is a little above the largest float, and Chrome
     // refuses it.
-    Ok(text.replace("340282350000000000000000000000000000000f", "0x1.fffffep+127f"))
+    let text = text.replace("340282350000000000000000000000000000000f", "0x1.fffffep+127f");
+    Ok(meetings(&module) + &text)
+}
+
+type Bindings = BTreeSet<(u32, u32)>;
+
+/// One line, `// meets GROUP TEXTURE SAMPLER`, for each texture and sampler of different slots that
+/// a browser takes to be used together. A function called with two pairs is read as using either
+/// texture with either sampler, so a filtering sampler of one is refused for the texture of the
+/// other. SDL's backend reads these lines when it chooses which samplers may filter.
+fn meetings(module: &naga::Module) -> String {
+    // What each function's parameters can be. A function comes after those it calls, so going
+    // backwards every caller has been read before the function is.
+    let mut given: HashMap<(naga::Handle<naga::Function>, u32), Bindings> = HashMap::new();
+    let mut met = BTreeSet::new();
+    for entry in &module.entry_points {
+        read(module, None, &entry.function, &mut given, &mut met);
+    }
+    for (handle, function) in module.functions.iter().rev() {
+        read(module, Some(handle), function, &mut given, &mut met);
+    }
+    met.iter()
+        .filter(|(texture, sampler)| texture.0 == sampler.0 && texture.1 + 1 != sampler.1)
+        .map(|(texture, sampler)| format!("// meets {} {} {}\n", texture.0, texture.1, sampler.1))
+        .collect()
+}
+
+fn read(
+    module: &naga::Module,
+    handle: Option<naga::Handle<naga::Function>>,
+    function: &naga::Function,
+    given: &mut HashMap<(naga::Handle<naga::Function>, u32), Bindings>,
+    met: &mut BTreeSet<((u32, u32), (u32, u32))>,
+) {
+    let bound = |expression: naga::Handle<naga::Expression>,
+                 given: &HashMap<(naga::Handle<naga::Function>, u32), Bindings>| {
+        match function.expressions[expression] {
+            naga::Expression::GlobalVariable(global) => module.global_variables[global]
+                .binding
+                .iter()
+                .map(|at| (at.group, at.binding))
+                .collect(),
+            naga::Expression::FunctionArgument(index) => handle
+                .and_then(|this| given.get(&(this, index)).cloned())
+                .unwrap_or_default(),
+            _ => Bindings::new(),
+        }
+    };
+    for (_, expression) in function.expressions.iter() {
+        if let naga::Expression::ImageSample { image, sampler, .. } = *expression {
+            let samplers = bound(sampler, given);
+            for texture in bound(image, given) {
+                met.extend(samplers.iter().map(|sampler| (texture, *sampler)));
+            }
+        }
+    }
+    let mut blocks = vec![&function.body];
+    while let Some(block) = blocks.pop() {
+        for statement in block.iter() {
+            match statement {
+                naga::Statement::Block(inner) => blocks.push(inner),
+                naga::Statement::If { accept, reject, .. } => blocks.extend([accept, reject]),
+                naga::Statement::Switch { cases, .. } => blocks.extend(cases.iter().map(|case| &case.body)),
+                naga::Statement::Loop { body, continuing, .. } => blocks.extend([body, continuing]),
+                naga::Statement::Call { function: callee, arguments, .. } => {
+                    for (index, argument) in arguments.iter().enumerate() {
+                        let found = bound(*argument, given);
+                        if !found.is_empty() {
+                            given.entry((*callee, index as u32)).or_default().extend(found);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 // An error of naga's names its cause and not the place, which is one level down.

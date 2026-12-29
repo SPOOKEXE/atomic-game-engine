@@ -39,7 +39,10 @@ async function missing() {
 	if (!navigator.gpu) return "This browser has no WebGPU.";
 	// A browser that has only just started can answer nothing while its GPU process comes up.
 	for (let tries = 0; tries < 20; ++tries) {
-		if (await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })) return "";
+		const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+		if (adapter && !adapter.features.has("texture-component-swizzle"))
+			return "This browser's WebGPU cannot reorder a texture's channels (texture-component-swizzle). A newer one can.";
+		if (adapter) return "";
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
 	return "WebGPU found no graphics card it may use.";

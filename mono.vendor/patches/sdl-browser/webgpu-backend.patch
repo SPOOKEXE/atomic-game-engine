@@ -11,13 +11,17 @@ SDL's WebGPU backend, made to run this engine's renderer in a browser.
 - Each uniform buffer is written once a submit.
 - Presenting waits for the browser's next animation frame. The page hears of the first picture
   through `Module.onFirstFrame`.
+- The property `Atomic.gpu.texture.sampled_swizzle` maps a sampled texture's channels, as in
+  `sdl/vulkan-sampled-swizzle.patch`.
+- A sampler filters only where every texture it is used with can be filtered. The translator's
+  `// meets` lines say which those are.
 - Which formats a texture may have for which use follows the table in the WebGPU specification.
 - The adapter's own limits are asked for, and four optional features where it has them.
 - Smaller faults: depth test without write, signed depth bias, blend constant order, scissors past
   the target, mips of array, cube and 3D textures.
 
 diff --git a/src/gpu/webgpu/SDL_gpu_webgpu.c b/src/gpu/webgpu/SDL_gpu_webgpu.c
-index 5fd6ff4..31e02bf 100644
+index 5fd6ff4..cf9dd7d 100644
 --- a/src/gpu/webgpu/SDL_gpu_webgpu.c
 +++ b/src/gpu/webgpu/SDL_gpu_webgpu.c
 @@ -30,6 +30,8 @@
@@ -29,7 +33,16 @@ index 5fd6ff4..31e02bf 100644
  #define DEFAULT_UNIFORM_BUFFER_SIZE                    (1 << 20) // 1MiB
  
  // previously public properties that were moved to be internal
-@@ -244,6 +246,11 @@ const WGPUFeatureName WEBGPU_INTERNAL_OptionalFeatures[] = {
+@@ -224,6 +226,8 @@ const WGPUFeatureName WEBGPU_INTERNAL_RequiredFeatures[] = {
+     WGPUFeatureName_IndirectFirstInstance,
+     // This one has 99.02%.
+     WGPUFeatureName_CoreFeaturesAndLimits,
++    // Browsers got this later than the rest. Narrow textures are read as wide ones by it.
++    WGPUFeatureName_TextureComponentSwizzle,
+     // This one has 98%, and only because of Samsung's weird browser.
+     WGPUFeatureName_DepthClipControl,
+ };
+@@ -244,6 +248,11 @@ const WGPUFeatureName WEBGPU_INTERNAL_OptionalFeatures[] = {
      WGPUFeatureName_TextureCompressionBC,
      WGPUFeatureName_TextureCompressionBCSliced3D,
  
@@ -41,7 +54,7 @@ index 5fd6ff4..31e02bf 100644
      // I have no idea what the support for these looks like.
      WGPUFeatureName_TextureFormatsTier1,
      WGPUFeatureName_TextureFormatsTier2,
-@@ -637,8 +644,12 @@ static WGPUTextureSampleType WebGPUTextureFormatToSampleType(WGPUTextureFormat f
+@@ -637,8 +646,12 @@ static WGPUTextureSampleType WebGPUTextureFormatToSampleType(WGPUTextureFormat f
      case WGPUTextureFormat_Depth16Unorm:
      case WGPUTextureFormat_Depth24Plus:
      case WGPUTextureFormat_Depth32Float:
@@ -54,7 +67,7 @@ index 5fd6ff4..31e02bf 100644
      case WGPUTextureFormat_RGBA32Float:
          return supportsFloat32Unfilterable ? WGPUTextureSampleType_Float : WGPUTextureSampleType_UnfilterableFloat;
      default:
-@@ -654,6 +665,7 @@ typedef struct WebGPUWindowData WebGPUWindowData;
+@@ -654,6 +667,7 @@ typedef struct WebGPUWindowData WebGPUWindowData;
  typedef struct WebGPUFence WebGPUFence;
  typedef struct WebGPUSubmittedCommandBuffer WebGPUSubmittedCommandBuffer;
  typedef struct WebGPUQueuedDestroy WebGPUQueuedDestroy;
@@ -62,7 +75,7 @@ index 5fd6ff4..31e02bf 100644
  
  typedef struct WebGPURenderer
  {
-@@ -683,6 +695,10 @@ typedef struct WebGPURenderer
+@@ -683,6 +697,10 @@ typedef struct WebGPURenderer
  
      BlitPipelineCacheEntry *blitPipelines;
  
@@ -73,7 +86,7 @@ index 5fd6ff4..31e02bf 100644
      WGPUQuerySet timestampQuerySet;
      WGPUQuerySet occlusionQuerySet;
  
-@@ -704,6 +720,8 @@ typedef struct WebGPURenderer
+@@ -704,6 +722,8 @@ typedef struct WebGPURenderer
  
      SDL_Mutex *destroyingSelfLock;
      SDL_Mutex *submittingCommandBufferLock;
@@ -82,7 +95,7 @@ index 5fd6ff4..31e02bf 100644
  
      Uint32 maxFramesInFlight;
      Uint32 blitPipelineCount;
-@@ -745,31 +763,6 @@ struct WebGPUWindowData
+@@ -745,31 +765,6 @@ struct WebGPUWindowData
      bool shouldUseFallbackFormat;
  };
  
@@ -114,7 +127,7 @@ index 5fd6ff4..31e02bf 100644
  typedef enum WebGPUQueuedDestroyType
  {
      WEBGPU_QUEUED_DESTROY_INVALID,
-@@ -783,85 +776,13 @@ typedef enum WebGPUQueuedDestroyType
+@@ -783,85 +778,13 @@ typedef enum WebGPUQueuedDestroyType
      WEBGPU_QUEUED_DESTROY_BIND_GROUP,
  } WebGPUQueuedDestroyType;
  
@@ -203,11 +216,15 @@ index 5fd6ff4..31e02bf 100644
  typedef struct WebGPUBindGroup
  {
      WGPUBindGroup bindGroup;
-@@ -1088,25 +1009,62 @@ typedef struct WebGPUQueuedDestroy
+@@ -1088,25 +1011,63 @@ typedef struct WebGPUQueuedDestroy
      Uint32 destroysAttempted;
  } WebGPUQueuedDestroy;
  
 -typedef struct WebGPUShaderBindGroupLayouts
+-{
+-    WGPUBindGroupLayout samplerStorageBindGroupLayout;
+-    WGPUBindGroupLayout uniformBindGroupLayout;
+-} WebGPUShaderBindGroupLayouts;
 +// What a shader binds, read from its WGSL.
 +//
 +// A pipeline's layout follows from its shaders alone, so what happens to be bound when it first
@@ -223,22 +240,15 @@ index 5fd6ff4..31e02bf 100644
 +} WebGPUDeclaredKind;
 +
 +typedef struct WebGPUDeclaredEntry
- {
--    WGPUBindGroupLayout samplerStorageBindGroupLayout;
--    WGPUBindGroupLayout uniformBindGroupLayout;
--} WebGPUShaderBindGroupLayouts;
++{
 +    WGPUBindGroupLayoutEntry layout;
 +    WebGPUDeclaredKind kind;
 +    Uint32 slot; // The SDL slot within its kind.
++    Uint32 textures; // For a sampler, a bit for each texture slot it is used with.
 +} WebGPUDeclaredEntry;
- 
--typedef struct WebGPUComputeShaderBindGroupLayouts
++
 +typedef struct WebGPUDeclaredGroup
- {
--    WGPUBindGroupLayout samplerStorageBindGroupLayout;
--    WGPUBindGroupLayout readWriteStorageBindGroupLayout;
--    WGPUBindGroupLayout uniformBindGroupLayout;
--} WebGPUComputeShaderBindGroupLayouts;
++{
 +    WebGPUDeclaredEntry entries[MAX_DECLARED_ENTRIES];
 +    Uint32 count;
 +} WebGPUDeclaredGroup;
@@ -251,11 +261,16 @@ index 5fd6ff4..31e02bf 100644
 +    WGPUBindGroupLayout layout;
 +    Uint64 identifier;
 +};
-+
+ 
+-typedef struct WebGPUComputeShaderBindGroupLayouts
 +// A pipeline for one choice of which of its float textures cannot be filtered. That follows from
 +// the bound texture's format, so it is only known at a draw. Nearly every pipeline has one.
 +typedef struct WebGPUPipelineVariant
-+{
+ {
+-    WGPUBindGroupLayout samplerStorageBindGroupLayout;
+-    WGPUBindGroupLayout readWriteStorageBindGroupLayout;
+-    WGPUBindGroupLayout uniformBindGroupLayout;
+-} WebGPUComputeShaderBindGroupLayouts;
 +    Uint32 unfilterable[2]; // A bit per texture slot, for each of the pipeline's two resource groups.
 +    WebGPUCachedLayout *layouts[2];
 +    WGPURenderPipeline render;
@@ -275,7 +290,7 @@ index 5fd6ff4..31e02bf 100644
  
      SDL_AtomicInt referenceCount;
      bool shouldFree;
-@@ -1117,17 +1075,9 @@ typedef struct WebGPUGraphicsPipeline
+@@ -1117,17 +1078,9 @@ typedef struct WebGPUGraphicsPipeline
      // FIXME: This is never filled in.
      GraphicsPipelineCommonHeader header;
  
@@ -295,7 +310,7 @@ index 5fd6ff4..31e02bf 100644
  } WebGPUGraphicsPipeline;
  
  typedef struct WebGPUComputePipeline
-@@ -1135,14 +1085,10 @@ typedef struct WebGPUComputePipeline
+@@ -1135,14 +1088,10 @@ typedef struct WebGPUComputePipeline
      // FIXME: This is also never filled in.
      ComputePipelineCommonHeader header;
  
@@ -313,7 +328,7 @@ index 5fd6ff4..31e02bf 100644
  } WebGPUComputePipeline;
  
  typedef struct WebGPUOffsetBufferBinding
-@@ -1154,6 +1100,7 @@ typedef struct WebGPUOffsetBufferBinding
+@@ -1154,6 +1103,7 @@ typedef struct WebGPUOffsetBufferBinding
  struct WebGPUSubmittedCommandBuffer
  {
      WebGPUFence *fence;
@@ -321,7 +336,7 @@ index 5fd6ff4..31e02bf 100644
  
      WebGPUBuffer **usedBuffers;
      Uint32 usedBufferCount;
-@@ -1201,6 +1148,10 @@ typedef struct WebGPUCommandBuffer
+@@ -1201,6 +1151,10 @@ typedef struct WebGPUCommandBuffer
      bool hasBoundGraphicsPipeline;
      bool hasBoundComputePipeline;
  
@@ -332,7 +347,7 @@ index 5fd6ff4..31e02bf 100644
      struct vertexStageBinds
      {
          WebGPUSampler *boundSamplers[MAX_TEXTURE_SAMPLERS_PER_STAGE];
-@@ -1283,7 +1234,7 @@ WEBGPU_INTERNAL_FenceCallback(WGPUQueueWorkDoneStatus status, WGPUStringView mes
+@@ -1283,7 +1237,7 @@ WEBGPU_INTERNAL_FenceCallback(WGPUQueueWorkDoneStatus status, WGPUStringView mes
  static void
  WEBGPU_INTERNAL_UncapturedErrorCallback(WGPUDevice const *device, WGPUErrorType type, WGPUStringView message, void *renderer, void *unused)
  {
@@ -341,7 +356,7 @@ index 5fd6ff4..31e02bf 100644
  
      if (((WebGPURenderer *)renderer)->debugMode) {
          SDL_assert_release(!"Uncaptured WebGPU error, message has been logged to SDL_LOG_CATEGORY_GPU");
-@@ -1484,32 +1435,18 @@ WEBGPU_INTERNAL_RequestDeviceCallback(WGPURequestDeviceStatus status, WGPUDevice
+@@ -1484,32 +1438,18 @@ WEBGPU_INTERNAL_RequestDeviceCallback(WGPURequestDeviceStatus status, WGPUDevice
      }
  }
  
@@ -381,7 +396,7 @@ index 5fd6ff4..31e02bf 100644
  static void WEBGPU_INTERNAL_DestroyCachedBindGroupAndKey(void *unused, const void *key, const void *value)
  {
      WebGPUBindGroup *bindGroup = (WebGPUBindGroup *)value; // "Bu-bu-but that's a const pointe-" shh my child, segmentation faults don't happen if you're pure of heart
-@@ -1523,7 +1460,9 @@ static void WEBGPU_INTERNAL_DestroyCachedBindGroupAndKey(void *unused, const voi
+@@ -1523,7 +1463,9 @@ static void WEBGPU_INTERNAL_DestroyCachedBindGroupAndKey(void *unused, const voi
  
  static bool WEBGPU_INTERNAL_MatchHashedBindGroupKey(void *unused, const void *a, const void *b)
  {
@@ -392,7 +407,7 @@ index 5fd6ff4..31e02bf 100644
  }
  
  static inline void WEBGPU_INTERNAL_RegisterQueuedDestroy(WebGPURenderer *renderer, WebGPUQueuedDestroy *destroy)
-@@ -1740,6 +1679,13 @@ static void WEBGPU_INTERNAL_RequestDevice(WebGPURenderer *renderer)
+@@ -1740,6 +1682,13 @@ static void WEBGPU_INTERNAL_RequestDevice(WebGPURenderer *renderer)
          .userdata2 = NULL,
      };
  
@@ -406,7 +421,7 @@ index 5fd6ff4..31e02bf 100644
      deviceDesc.requiredFeatureCount = numFeatures;
      deviceDesc.requiredFeatures = features;
  
-@@ -1846,6 +1792,15 @@ static void WEBGPU_INTERNAL_ClearRenderPassBindings(WebGPUCommandBuffer *cmdBuf)
+@@ -1846,6 +1795,15 @@ static void WEBGPU_INTERNAL_ClearRenderPassBindings(WebGPUCommandBuffer *cmdBuf)
          cmdBuf->fragmentStageBinds.boundReadWriteStorageTextures[i] = NULL;
      }
  
@@ -422,7 +437,7 @@ index 5fd6ff4..31e02bf 100644
      cmdBuf->vertexStageBinds.samplerStorageBindGroupOutdated = true;
      cmdBuf->vertexStageBinds.uniformBindGroupOutdated = true;
  
-@@ -1991,464 +1946,6 @@ static bool WEBGPU_Wait(SDL_GPURenderer *driverData)
+@@ -1991,464 +1949,6 @@ static bool WEBGPU_Wait(SDL_GPURenderer *driverData)
      return true;
  }
  
@@ -887,7 +902,7 @@ index 5fd6ff4..31e02bf 100644
  static bool WEBGPU_INTERNAL_BindGroupCacheIteratorCallback(void *userdata, const SDL_HashTable *table, const void *key, const void *value)
  {
      WebGPURenderer *renderer = userdata;
-@@ -2644,394 +2141,342 @@ static void WEBGPU_INTERNAL_HandlePendingDestroys(WebGPURenderer *renderer)
+@@ -2644,398 +2144,391 @@ static void WEBGPU_INTERNAL_HandlePendingDestroys(WebGPURenderer *renderer)
      }
  }
  
@@ -1061,34 +1076,29 @@ index 5fd6ff4..31e02bf 100644
 -
 -        result.stage = WGPUShaderStage_Compute;
 -        break;
-     }
+-    }
 -    case WEBGPU_BINDGROUP_COMPUTEUNIFORMS:
 -    {
 -        SDL_LogError(SDL_LOG_CATEGORY_GPU, "Attempting to get hash of compute uniform bind group! The uniform bind groups are currently pregenerated!");
 -        break;
 -    }
--    }
+     }
 -
 -    return result;
 +    return WGPUTextureFormat_Undefined;
  }
  
 -static WebGPUBindGroup *WEBGPU_INTERNAL_CreateBindGroup(WebGPUCommandBuffer *cmdBuf, WebGPUBindGroupType type, WebGPUBindGroupCacheKey key)
-+// Reads the bindings of group `wanted` out of a module's text. SDL's own numbering gives each its
-+// slot: textures and their samplers in pairs, then storage textures, then storage buffers. A group
-+// of writable resources has storage textures and then storage buffers.
-+static void WEBGPU_INTERNAL_ReadDeclarations(
-+    const char *text, Uint32 wanted, WGPUShaderStage stage, bool writable,
-+    Uint32 samplers, Uint32 storageTextures, WebGPUDeclaredGroup *result)
++// The texture slots a sampler is used with: its own, and those the translator names in lines of
++// `// meets GROUP TEXTURE SAMPLER`, by binding.
++static Uint32 WEBGPU_INTERNAL_TexturesMet(const char *text, Uint32 group, Uint32 sampler)
  {
 -    WebGPUBindGroup *result = NULL;
 -
 -    WGPUBindGroupEntry entries[(MAX_TEXTURE_SAMPLERS_PER_STAGE * 2) + MAX_STORAGE_BUFFERS_PER_STAGE + MAX_STORAGE_TEXTURES_PER_STAGE] = { 0 };
 -    WGPUBindGroupDescriptor desc = { 0 };
 -    WGPUBindGroup bindGroup = NULL;
-+    const char *at = text;
-+    result->count = 0;
- 
+-
 -    Uint32 offset = 0;
 -
 -    switch (type) {
@@ -1104,6 +1114,46 @@ index 5fd6ff4..31e02bf 100644
 -                SDL_assert_release(!"(VSS) Sampler binding without corresponding texture binding!");
 -            } else if (samplerBind == NULL && textureBind == NULL) {
 -                continue;
+-            }
+-
+-            entries[offset].textureView = textureBind->view;
+-            entries[offset].binding = offset;
+-            offset++;
+-
+-            entries[offset].sampler = WebGPUTextureFormatToSampleType(SDLToWebGPU_TextureFormat[textureBind->parent->format], WEBGPU_INTERNAL_IsFeatureEnabled(cmdBuf->renderer, WGPUFeatureName_Float32Filterable)) == WGPUTextureSampleType_Float ? samplerBind->sampler : samplerBind->fallbackSampler;
+-            entries[offset].binding = offset;
+-            offset++;
++    static const char line[] = "// meets ";
++    Uint32 met = 1u << (sampler / 2);
++    text = SDL_strstr(text, line);
++    while (text && WEBGPU_INTERNAL_TypeStartsWith(text, line)) {
++        char *at = NULL;
++        const Uint32 lineGroup = (Uint32)SDL_strtoul(text + sizeof(line) - 1, &at, 10);
++        const Uint32 lineTexture = (Uint32)SDL_strtoul(at, &at, 10);
++        const Uint32 lineSampler = (Uint32)SDL_strtoul(at, &at, 10);
++        if (lineGroup == group && lineSampler == sampler && lineTexture < 64) {
++            met |= 1u << (lineTexture / 2);
+         }
+-
+-        for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
+-            WebGPUTextureView *textureBind = cmdBuf->vertexStageBinds.boundReadOnlyStorageTextures[i];
+-            if (textureBind == NULL) {
+-                continue;
++        text = *at == '\n' ? at + 1 : at;
++    }
++    return met;
++}
++
++// Reads the bindings of group `wanted` out of a module's text. SDL's own numbering gives each its
++// slot: textures and their samplers in pairs, then storage textures, then storage buffers. A group
++// of writable resources has storage textures and then storage buffers.
++static void WEBGPU_INTERNAL_ReadDeclarations(
++    const char *text, Uint32 wanted, WGPUShaderStage stage, bool writable,
++    Uint32 samplers, Uint32 storageTextures, WebGPUDeclaredGroup *result)
++{
++    const char *at = text;
++    result->count = 0;
++
 +    while ((at = SDL_strchr(at, '@')) != NULL) {
 +        Uint32 group = SDL_MAX_UINT32;
 +        Uint32 binding = SDL_MAX_UINT32;
@@ -1120,41 +1170,23 @@ index 5fd6ff4..31e02bf 100644
 -            entries[offset].textureView = textureBind->view;
 -            entries[offset].binding = offset;
 -            offset++;
--
--            entries[offset].sampler = WebGPUTextureFormatToSampleType(SDLToWebGPU_TextureFormat[textureBind->parent->format], WEBGPU_INTERNAL_IsFeatureEnabled(cmdBuf->renderer, WGPUFeatureName_Float32Filterable)) == WGPUTextureSampleType_Float ? samplerBind->sampler : samplerBind->fallbackSampler;
--            entries[offset].binding = offset;
--            offset++;
 -        }
 -
--        for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
--            WebGPUTextureView *textureBind = cmdBuf->vertexStageBinds.boundReadOnlyStorageTextures[i];
--            if (textureBind == NULL) {
+-        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
+-            WebGPUBuffer *bufferBind = cmdBuf->vertexStageBinds.boundReadOnlyStorageBuffers[i];
+-            if (bufferBind == NULL) {
 -                continue;
 +            at = after + 1;
 +            while (SDL_isspace(*at)) {
 +                at++;
              }
 -
--            entries[offset].textureView = textureBind->view;
--            entries[offset].binding = offset;
--            offset++;
-         }
--
--        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
--            WebGPUBuffer *bufferBind = cmdBuf->vertexStageBinds.boundReadOnlyStorageBuffers[i];
--            if (bufferBind == NULL) {
--                continue;
--            }
--
 -            entries[offset].buffer = bufferBind->buffer;
 -            entries[offset].size = WGPU_WHOLE_SIZE;
 -            entries[offset].binding = offset;
 -            offset++;
-+        if (group == SDL_MAX_UINT32 || binding == SDL_MAX_UINT32) {
-+            at++;
-+            continue;
          }
- 
+-
 -        for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
 -            WebGPUTextureView *textureBind = cmdBuf->vertexStageBinds.boundReadWriteStorageTextures[i];
 -            if (textureBind == NULL) {
@@ -1164,15 +1196,47 @@ index 5fd6ff4..31e02bf 100644
 -            entries[offset].textureView = textureBind->view;
 -            entries[offset].binding = offset;
 -            offset++;
++        if (group == SDL_MAX_UINT32 || binding == SDL_MAX_UINT32) {
++            at++;
++            continue;
+         }
+ 
+-        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
+-            WebGPUBuffer *bufferBind = cmdBuf->vertexStageBinds.boundReadWriteStorageBuffers[i];
+-            if (bufferBind == NULL) {
+-                continue;
+-            }
+-
+-            entries[offset].buffer = bufferBind->buffer;
+-            entries[offset].size = WGPU_WHOLE_SIZE;
+-            entries[offset].binding = offset;
+-            offset++;
 +        const char *colon = SDL_strchr(at, ':');
 +        const char *end = SDL_strchr(at, ';');
 +        if (!WEBGPU_INTERNAL_TypeStartsWith(at, "var") || !colon || !end || colon > end) {
 +            continue;
          }
 -
--        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
--            WebGPUBuffer *bufferBind = cmdBuf->vertexStageBinds.boundReadWriteStorageBuffers[i];
--            if (bufferBind == NULL) {
+-        desc.entryCount = offset;
+-        desc.layout = cmdBuf->boundGraphicsPipeline->vertexBindGroupLayouts.samplerStorageBindGroupLayout;
+-        break;
+-    }
+-    case WEBGPU_BINDGROUP_VERTEXUNIFORMS:
+-    {
+-        SDL_assert_release(!"Attempting to create vertex uniform bind group! They're currently only pre-generated!");
+-        break;
+-    }
+-    case WEBGPU_BINDGROUP_FRAGMENTSAMPLERSTORAGE:
+-    {
+-        for (int i = 0; i < MAX_TEXTURE_SAMPLERS_PER_STAGE; i++) {
+-            WebGPUSampler *samplerBind = cmdBuf->fragmentStageBinds.boundSamplers[i];
+-            WebGPUTextureView *textureBind = cmdBuf->fragmentStageBinds.boundTextures[i];
+-
+-            if (samplerBind == NULL && textureBind != NULL) {
+-                SDL_assert_release(!"(VSS) Texture binding without corresponding sampler binding!");
+-            } else if (samplerBind != NULL && textureBind == NULL) {
+-                SDL_assert_release(!"(VSS) Sampler binding without corresponding texture binding!");
+-            } else if (samplerBind == NULL && textureBind == NULL) {
 -                continue;
 +        if (group == wanted && result->count < MAX_DECLARED_ENTRIES) {
 +            char head[160];
@@ -1192,6 +1256,7 @@ index 5fd6ff4..31e02bf 100644
 +            if (WEBGPU_INTERNAL_TypeStartsWith(type, "sampler")) {
 +                entry->kind = WEBGPU_DECLARED_SAMPLER;
 +                entry->slot = binding / 2;
++                entry->textures = WEBGPU_INTERNAL_TexturesMet(text, group, binding);
 +                entry->layout.sampler.type = SDL_strstr(type, "comparison") ? WGPUSamplerBindingType_Comparison : WGPUSamplerBindingType_Filtering;
 +            } else if (WEBGPU_INTERNAL_TypeStartsWith(type, "texture_storage")) {
 +                entry->kind = writable ? WEBGPU_DECLARED_WRITE_TEXTURE : WEBGPU_DECLARED_READ_TEXTURE;
@@ -1216,36 +1281,6 @@ index 5fd6ff4..31e02bf 100644
 +                entry->layout.buffer.type = SDL_strstr(head, "read_write") ? WGPUBufferBindingType_Storage : WGPUBufferBindingType_ReadOnlyStorage;
              }
 -
--            entries[offset].buffer = bufferBind->buffer;
--            entries[offset].size = WGPU_WHOLE_SIZE;
--            entries[offset].binding = offset;
--            offset++;
-         }
--
--        desc.entryCount = offset;
--        desc.layout = cmdBuf->boundGraphicsPipeline->vertexBindGroupLayouts.samplerStorageBindGroupLayout;
--        break;
--    }
--    case WEBGPU_BINDGROUP_VERTEXUNIFORMS:
--    {
--        SDL_assert_release(!"Attempting to create vertex uniform bind group! They're currently only pre-generated!");
--        break;
-+        at = end;
-     }
--    case WEBGPU_BINDGROUP_FRAGMENTSAMPLERSTORAGE:
--    {
--        for (int i = 0; i < MAX_TEXTURE_SAMPLERS_PER_STAGE; i++) {
--            WebGPUSampler *samplerBind = cmdBuf->fragmentStageBinds.boundSamplers[i];
--            WebGPUTextureView *textureBind = cmdBuf->fragmentStageBinds.boundTextures[i];
--
--            if (samplerBind == NULL && textureBind != NULL) {
--                SDL_assert_release(!"(VSS) Texture binding without corresponding sampler binding!");
--            } else if (samplerBind != NULL && textureBind == NULL) {
--                SDL_assert_release(!"(VSS) Sampler binding without corresponding texture binding!");
--            } else if (samplerBind == NULL && textureBind == NULL) {
--                continue;
--            }
--
 -            entries[offset].textureView = textureBind->view;
 -            entries[offset].binding = offset;
 -            offset++;
@@ -1253,8 +1288,11 @@ index 5fd6ff4..31e02bf 100644
 -            entries[offset].sampler = WebGPUTextureFormatToSampleType(SDLToWebGPU_TextureFormat[textureBind->parent->format], WEBGPU_INTERNAL_IsFeatureEnabled(cmdBuf->renderer, WGPUFeatureName_Float32Filterable)) == WGPUTextureSampleType_Float ? samplerBind->sampler : samplerBind->fallbackSampler;
 -            entries[offset].binding = offset;
 -            offset++;
--        }
--
+         }
++        at = end;
++    }
++}
+ 
 -        for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
 -            WebGPUTextureView *textureBind = cmdBuf->fragmentStageBinds.boundReadOnlyStorageTextures[i];
 -            if (textureBind == NULL) {
@@ -1262,41 +1300,6 @@ index 5fd6ff4..31e02bf 100644
 -            }
 -
 -            entries[offset].textureView = textureBind->view;
--            entries[offset].binding = offset;
--            offset++;
--        }
--
--        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
--            WebGPUBuffer *bufferBind = cmdBuf->fragmentStageBinds.boundReadOnlyStorageBuffers[i];
--            if (bufferBind == NULL) {
--                continue;
--            }
--
--            entries[offset].buffer = bufferBind->buffer;
--            entries[offset].size = WGPU_WHOLE_SIZE;
--            entries[offset].binding = offset;
--            offset++;
--        }
--        for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
--            WebGPUTextureView *textureBind = cmdBuf->fragmentStageBinds.boundReadWriteStorageTextures[i];
--            if (textureBind == NULL) {
--                continue;
--            }
--
--            entries[offset].textureView = textureBind->view;
--            entries[offset].binding = offset;
--            offset++;
--        }
--
--        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
--            WebGPUBuffer *bufferBind = cmdBuf->fragmentStageBinds.boundReadWriteStorageBuffers[i];
--            if (bufferBind == NULL) {
--                continue;
--            }
-+}
- 
--            entries[offset].buffer = bufferBind->buffer;
--            entries[offset].size = WGPU_WHOLE_SIZE;
 -            entries[offset].binding = offset;
 -            offset++;
 +// One layout object for each distinct set of bindings.
@@ -1308,42 +1311,11 @@ index 5fd6ff4..31e02bf 100644
 +        if (known->count == count && SDL_memcmp(known->entries, entries, size) == 0) {
 +            return known;
          }
--        desc.entryCount = offset;
--        desc.layout = cmdBuf->boundGraphicsPipeline->fragmentBindGroupLayouts.samplerStorageBindGroupLayout;
--
--        break;
--    }
--    case WEBGPU_BINDGROUP_FRAGMENTUNIFORMS:
--    {
--        SDL_assert_release(!"Attempting to create fragment uniform bind group! They're currently only pre-generated!");
--        break;
-     }
--    case WEBGPU_BINDGROUP_COMPUTESAMPLERSTORAGE:
--    {
--        for (int i = 0; i < MAX_TEXTURE_SAMPLERS_PER_STAGE; i++) {
--            WebGPUSampler *samplerBind = cmdBuf->computeStageBinds.boundSamplers[i];
--            WebGPUTextureView *textureBind = cmdBuf->computeStageBinds.boundTextures[i];
--
--            if (samplerBind == NULL && textureBind != NULL) {
--                SDL_assert_release(!"(CSS) Texture binding without corresponding sampler binding!");
--            } else if (samplerBind != NULL && textureBind == NULL) {
--                SDL_assert_release(!"(CSS) Sampler binding without corresponding texture binding!");
--            } else if (samplerBind == NULL && textureBind == NULL) {
--                continue;
--            }
--
--            entries[offset].textureView = textureBind->view;
--            entries[offset].binding = offset;
--            offset++;
--
--            entries[offset].sampler = WebGPUTextureFormatToSampleType(SDLToWebGPU_TextureFormat[textureBind->parent->format], WEBGPU_INTERNAL_IsFeatureEnabled(cmdBuf->renderer, WGPUFeatureName_Float32Filterable)) == WGPUTextureSampleType_Float ? samplerBind->sampler : samplerBind->fallbackSampler;
--            entries[offset].binding = offset;
--            offset++;
--        }
++    }
  
--        for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
--            WebGPUTextureView *textureBind = cmdBuf->computeStageBinds.boundReadOnlyStorageTextures[i];
--            if (textureBind == NULL) {
+-        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
+-            WebGPUBuffer *bufferBind = cmdBuf->fragmentStageBinds.boundReadOnlyStorageBuffers[i];
+-            if (bufferBind == NULL) {
 -                continue;
 +    WebGPUCachedLayout *layout = SDL_calloc(1, sizeof(*layout));
 +    layout->entries = SDL_malloc(SDL_max(size, 1));
@@ -1381,7 +1353,8 @@ index 5fd6ff4..31e02bf 100644
 +                *unfilterable |= 1u << entry->slot;
              }
 -
--            entries[offset].textureView = textureBind->view;
+-            entries[offset].buffer = bufferBind->buffer;
+-            entries[offset].size = WGPU_WHOLE_SIZE;
 -            entries[offset].binding = offset;
 -            offset++;
 +            break;
@@ -1401,30 +1374,8 @@ index 5fd6ff4..31e02bf 100644
 +            present = entry->slot < MAX_STORAGE_BUFFERS_PER_STAGE && bound->writeBuffers[entry->slot];
 +            break;
          }
--
--        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
--            WebGPUBuffer *bufferBind = cmdBuf->computeStageBinds.boundReadOnlyStorageBuffers[i];
--            if (bufferBind == NULL) {
--                continue;
--            }
--
--            entries[offset].buffer = bufferBind->buffer;
--            entries[offset].size = WGPU_WHOLE_SIZE;
--            entries[offset].binding = offset;
--            offset++;
-+        if (!present) {
-+            SDL_SetError("binding %u (kind %d, slot %u) is not bound", entry->layout.binding, (int)entry->kind, entry->slot);
-+            return false;
-         }
--
--        desc.entryCount = offset;
--        desc.layout = cmdBuf->boundComputePipeline->bindGroupLayouts.samplerStorageBindGroupLayout;
--        break;
-     }
--    case WEBGPU_BINDGROUP_COMPUTEREADWRITESTORAGE:
--    {
 -        for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
--            WebGPUTextureView *textureBind = cmdBuf->computeStageBinds.boundReadWriteStorageTextures[i];
+-            WebGPUTextureView *textureBind = cmdBuf->fragmentStageBinds.boundReadWriteStorageTextures[i];
 -            if (textureBind == NULL) {
 -                continue;
 -            }
@@ -1432,16 +1383,20 @@ index 5fd6ff4..31e02bf 100644
 -            entries[offset].textureView = textureBind->view;
 -            entries[offset].binding = offset;
 -            offset++;
--        }
--
--        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
--            WebGPUBuffer *bufferBind = cmdBuf->computeStageBinds.boundReadWriteStorageBuffers[i];
--            if (bufferBind == NULL) {
--                continue;
--            }
++        if (!present) {
++            SDL_SetError("binding %u (kind %d, slot %u) is not bound", entry->layout.binding, (int)entry->kind, entry->slot);
++            return false;
+         }
++    }
 +    return true;
 +}
  
+-        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
+-            WebGPUBuffer *bufferBind = cmdBuf->fragmentStageBinds.boundReadWriteStorageBuffers[i];
+-            if (bufferBind == NULL) {
+-                continue;
+-            }
+-
 -            entries[offset].buffer = bufferBind->buffer;
 -            entries[offset].size = WGPU_WHOLE_SIZE;
 -            entries[offset].binding = offset;
@@ -1455,59 +1410,51 @@ index 5fd6ff4..31e02bf 100644
 +        if (group->entries[i].kind == WEBGPU_DECLARED_TEXTURE && group->entries[i].layout.texture.sampleType == WGPUTextureSampleType_Depth) {
 +            nearest |= 1u << group->entries[i].slot;
          }
--
 -        desc.entryCount = offset;
--        desc.layout = cmdBuf->boundComputePipeline->bindGroupLayouts.readWriteStorageBindGroupLayout;
--        break;
--    }
--    case WEBGPU_BINDGROUP_COMPUTEUNIFORMS:
--        SDL_assert_release(!"Attempting to create compute uniform bind group! They're currently only pre-generated!");
+-        desc.layout = cmdBuf->boundGraphicsPipeline->fragmentBindGroupLayouts.samplerStorageBindGroupLayout;
+-
 -        break;
      }
--
--    desc.entries = entries;
--    desc.label = (WGPUStringView){ NULL, 0 };
--    desc.nextInChain = NULL;
--
--    bindGroup = wgpuDeviceCreateBindGroup(cmdBuf->device, &desc);
--
--    if (bindGroup == NULL) {
--        SDL_LogError(SDL_LOG_CATEGORY_GPU, "Failed to create bind group!");
+-    case WEBGPU_BINDGROUP_FRAGMENTUNIFORMS:
+-    {
+-        SDL_assert_release(!"Attempting to create fragment uniform bind group! They're currently only pre-generated!");
+-        break;
 +    for (Uint32 i = 0; i < group->count; i++) {
 +        const WebGPUDeclaredEntry *entry = &group->entries[i];
 +        SDL_memcpy(&entries[i], &entry->layout, sizeof(entries[i]));
 +        if (entry->kind == WEBGPU_DECLARED_TEXTURE && (unfilterable & (1u << entry->slot))) {
 +            entries[i].texture.sampleType = WGPUTextureSampleType_UnfilterableFloat;
-+        } else if (entry->kind == WEBGPU_DECLARED_SAMPLER && (nearest & (1u << entry->slot)) &&
++        } else if (entry->kind == WEBGPU_DECLARED_SAMPLER && (nearest & entry->textures) &&
 +                   entry->layout.sampler.type == WGPUSamplerBindingType_Filtering) {
 +            entries[i].sampler.type = WGPUSamplerBindingType_NonFiltering;
 +        }
      }
+-    case WEBGPU_BINDGROUP_COMPUTESAMPLERSTORAGE:
+-    {
+-        for (int i = 0; i < MAX_TEXTURE_SAMPLERS_PER_STAGE; i++) {
+-            WebGPUSampler *samplerBind = cmdBuf->computeStageBinds.boundSamplers[i];
+-            WebGPUTextureView *textureBind = cmdBuf->computeStageBinds.boundTextures[i];
 -
--    result = SDL_calloc(1, sizeof(*result));
+-            if (samplerBind == NULL && textureBind != NULL) {
+-                SDL_assert_release(!"(CSS) Texture binding without corresponding sampler binding!");
+-            } else if (samplerBind != NULL && textureBind == NULL) {
+-                SDL_assert_release(!"(CSS) Sampler binding without corresponding texture binding!");
+-            } else if (samplerBind == NULL && textureBind == NULL) {
+-                continue;
+-            }
 -
--    result->bindGroup = bindGroup;
--    result->key = key;
--    result->invalid = false;
--
--    SDL_InsertIntoHashTable(cmdBuf->renderer->bindGroupHashTable, &result->key, result, true);
--
--    return result;
+-            entries[offset].textureView = textureBind->view;
+-            entries[offset].binding = offset;
+-            offset++;
 +    return WEBGPU_INTERNAL_GetLayout(renderer, entries, group->count);
- }
++}
  
--// Get a bind group for the currently queued bind resources.
--// Will create one if no bind group already exists.
--static WGPUBindGroup WEBGPU_INTERNAL_GetBindGroup(WebGPUCommandBuffer *cmdBuf, WebGPUBindGroupType type)
+-            entries[offset].sampler = WebGPUTextureFormatToSampleType(SDLToWebGPU_TextureFormat[textureBind->parent->format], WEBGPU_INTERNAL_IsFeatureEnabled(cmdBuf->renderer, WGPUFeatureName_Float32Filterable)) == WGPUTextureSampleType_Float ? samplerBind->sampler : samplerBind->fallbackSampler;
+-            entries[offset].binding = offset;
+-            offset++;
 +// The bind group for what is bound now, from the cache or made here.
 +static WGPUBindGroup WEBGPU_INTERNAL_GetBindGroup(WebGPUCommandBuffer *cmdBuf, const WebGPUCachedLayout *layout, const WebGPUDeclaredGroup *group, const WebGPUStageResources *bound)
- {
--    if (type == WEBGPU_BINDGROUP_VERTEXUNIFORMS) {
--        return cmdBuf->renderer->uniformBufferBindGroups[0];
--    } else if (type == WEBGPU_BINDGROUP_FRAGMENTUNIFORMS) {
--        return cmdBuf->renderer->uniformBufferBindGroups[1];
--    } else if (type == WEBGPU_BINDGROUP_COMPUTEUNIFORMS) {
--        return cmdBuf->renderer->uniformBufferBindGroups[2];
++{
 +    WebGPURenderer *renderer = cmdBuf->renderer;
 +    WebGPUBindGroupCacheKey key;
 +    SDL_zero(key);
@@ -1530,14 +1477,35 @@ index 5fd6ff4..31e02bf 100644
 +            entries[i].textureView = view->view;
 +            identifier = view->identifier;
 +            break;
-+        }
+         }
+-
+-        for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
+-            WebGPUTextureView *textureBind = cmdBuf->computeStageBinds.boundReadOnlyStorageTextures[i];
+-            if (textureBind == NULL) {
+-                continue;
+-            }
+-
+-            entries[offset].textureView = textureBind->view;
+-            entries[offset].binding = offset;
+-            offset++;
 +        case WEBGPU_DECLARED_SAMPLER:
 +        {
 +            WebGPUSampler *sampler = bound->samplers[entry->slot];
 +            entries[i].sampler = layout->entries[i].sampler.type == WGPUSamplerBindingType_NonFiltering ? sampler->fallbackSampler : sampler->sampler;
 +            identifier = sampler->identifier;
 +            break;
-+        }
+         }
+-
+-        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
+-            WebGPUBuffer *bufferBind = cmdBuf->computeStageBinds.boundReadOnlyStorageBuffers[i];
+-            if (bufferBind == NULL) {
+-                continue;
+-            }
+-
+-            entries[offset].buffer = bufferBind->buffer;
+-            entries[offset].size = WGPU_WHOLE_SIZE;
+-            entries[offset].binding = offset;
+-            offset++;
 +        case WEBGPU_DECLARED_READ_BUFFER:
 +        case WEBGPU_DECLARED_WRITE_BUFFER:
 +        {
@@ -1546,22 +1514,69 @@ index 5fd6ff4..31e02bf 100644
 +            entries[i].size = WGPU_WHOLE_SIZE;
 +            identifier = buffer->identifier;
 +            break;
-+        }
-+        }
+         }
+-
+-        desc.entryCount = offset;
+-        desc.layout = cmdBuf->boundComputePipeline->bindGroupLayouts.samplerStorageBindGroupLayout;
+-        break;
+-    }
+-    case WEBGPU_BINDGROUP_COMPUTEREADWRITESTORAGE:
+-    {
+-        for (int i = 0; i < MAX_STORAGE_TEXTURES_PER_STAGE; i++) {
+-            WebGPUTextureView *textureBind = cmdBuf->computeStageBinds.boundReadWriteStorageTextures[i];
+-            if (textureBind == NULL) {
+-                continue;
+-            }
+-
+-            entries[offset].textureView = textureBind->view;
+-            entries[offset].binding = offset;
+-            offset++;
+         }
+-
+-        for (int i = 0; i < MAX_STORAGE_BUFFERS_PER_STAGE; i++) {
+-            WebGPUBuffer *bufferBind = cmdBuf->computeStageBinds.boundReadWriteStorageBuffers[i];
+-            if (bufferBind == NULL) {
+-                continue;
+-            }
+-
+-            entries[offset].buffer = bufferBind->buffer;
+-            entries[offset].size = WGPU_WHOLE_SIZE;
+-            entries[offset].binding = offset;
+-            offset++;
+-        }
+-
+-        desc.entryCount = offset;
+-        desc.layout = cmdBuf->boundComputePipeline->bindGroupLayouts.readWriteStorageBindGroupLayout;
+-        break;
+-    }
+-    case WEBGPU_BINDGROUP_COMPUTEUNIFORMS:
+-        SDL_assert_release(!"Attempting to create compute uniform bind group! They're currently only pre-generated!");
+-        break;
 +        key.identifiers[i + 1] = identifier;
      }
  
--    WebGPUBindGroupCacheKey key = WEBGPU_INTERNAL_GenerateKeyForCurrentBinds(cmdBuf, type);
--    WebGPUBindGroup *result = WEBGPU_INTERNAL_GetBindGroupFromIdentifier(cmdBuf->renderer, key);
+-    desc.entries = entries;
+-    desc.label = (WGPUStringView){ NULL, 0 };
+-    desc.nextInChain = NULL;
 -
-+    WebGPUBindGroup *result = NULL;
-+    SDL_FindInHashTable(renderer->bindGroupHashTable, &key, (const void **)&result);
-     if (result == NULL) {
--        result = WEBGPU_INTERNAL_CreateBindGroup(cmdBuf, type, key);
+-    bindGroup = wgpuDeviceCreateBindGroup(cmdBuf->device, &desc);
+-
+-    if (bindGroup == NULL) {
+-        SDL_LogError(SDL_LOG_CATEGORY_GPU, "Failed to create bind group!");
 -    }
 -
--    SDL_SetAtomicInt(&result->lastUsedAtSubmission, SDL_GetAtomicInt(&cmdBuf->renderer->numSubmissions) + 1);
+-    result = SDL_calloc(1, sizeof(*result));
 -
+-    result->bindGroup = bindGroup;
+-    result->key = key;
+-    result->invalid = false;
+-
+-    SDL_InsertIntoHashTable(cmdBuf->renderer->bindGroupHashTable, &result->key, result, true);
+-
+-    return result;
++    WebGPUBindGroup *result = NULL;
++    SDL_FindInHashTable(renderer->bindGroupHashTable, &key, (const void **)&result);
++    if (result == NULL) {
 +        result = SDL_calloc(1, sizeof(*result));
 +        result->key = key;
 +        result->bindGroup = wgpuDeviceCreateBindGroup(renderer->device, &(WGPUBindGroupDescriptor){
@@ -1572,10 +1587,76 @@ index 5fd6ff4..31e02bf 100644
 +        SDL_InsertIntoHashTable(renderer->bindGroupHashTable, &result->key, result, true);
 +    }
 +    SDL_SetAtomicInt(&result->lastUsedAtSubmission, SDL_GetAtomicInt(&renderer->numSubmissions) + 1);
-     return result->bindGroup;
++    return result->bindGroup;
  }
  
-@@ -3187,9 +2632,11 @@ static WebGPUTexture *WEBGPU_INTERNAL_CreateTexture(WebGPURenderer *renderer, co
+-// Get a bind group for the currently queued bind resources.
+-// Will create one if no bind group already exists.
+-static WGPUBindGroup WEBGPU_INTERNAL_GetBindGroup(WebGPUCommandBuffer *cmdBuf, WebGPUBindGroupType type)
++// The mapping of the whole, sampled view only: the browser refuses one for a view that is drawn to.
++// The property holds one byte per channel, red lowest: 0 to 3 pick a stored component, 4 reads zero
++// and 5 reads one.
++static bool WEBGPU_INTERNAL_SampledSwizzle(const SDL_GPUTextureCreateInfo *createInfo, WGPUTextureComponentSwizzle *swizzle)
+ {
+-    if (type == WEBGPU_BINDGROUP_VERTEXUNIFORMS) {
+-        return cmdBuf->renderer->uniformBufferBindGroups[0];
+-    } else if (type == WEBGPU_BINDGROUP_FRAGMENTUNIFORMS) {
+-        return cmdBuf->renderer->uniformBufferBindGroups[1];
+-    } else if (type == WEBGPU_BINDGROUP_COMPUTEUNIFORMS) {
+-        return cmdBuf->renderer->uniformBufferBindGroups[2];
+-    }
+-
+-    WebGPUBindGroupCacheKey key = WEBGPU_INTERNAL_GenerateKeyForCurrentBinds(cmdBuf, type);
+-    WebGPUBindGroup *result = WEBGPU_INTERNAL_GetBindGroupFromIdentifier(cmdBuf->renderer, key);
+-
+-    if (result == NULL) {
+-        result = WEBGPU_INTERNAL_CreateBindGroup(cmdBuf, type, key);
++    static const WGPUComponentSwizzle sources[] = {
++        WGPUComponentSwizzle_R,
++        WGPUComponentSwizzle_G,
++        WGPUComponentSwizzle_B,
++        WGPUComponentSwizzle_A,
++        WGPUComponentSwizzle_Zero,
++        WGPUComponentSwizzle_One,
++    };
++    const Sint64 packed = createInfo->props ? SDL_GetNumberProperty(createInfo->props, "Atomic.gpu.texture.sampled_swizzle", -1) : -1;
++    if (packed < 0) {
++        return false;
+     }
+-
+-    SDL_SetAtomicInt(&result->lastUsedAtSubmission, SDL_GetAtomicInt(&cmdBuf->renderer->numSubmissions) + 1);
+-
+-    return result->bindGroup;
++    swizzle->r = sources[SDL_min(packed & 0xff, 5)];
++    swizzle->g = sources[SDL_min((packed >> 8) & 0xff, 5)];
++    swizzle->b = sources[SDL_min((packed >> 16) & 0xff, 5)];
++    swizzle->a = sources[SDL_min((packed >> 24) & 0xff, 5)];
++    return true;
+ }
+ 
+-static WebGPUTextureView *WEBGPU_INTERNAL_CreateTextureView(WebGPURenderer *renderer, WebGPUTexture *texture, int depth, int mipLevel)
++static WebGPUTextureView *WEBGPU_INTERNAL_CreateTextureView(WebGPURenderer *renderer, WebGPUTexture *texture, const SDL_GPUTextureCreateInfo *createInfo, int depth, int mipLevel)
+ {
+     WebGPUTextureView *result = NULL;
+ 
+@@ -3089,6 +2582,11 @@ static WebGPUTextureView *WEBGPU_INTERNAL_CreateTextureView(WebGPURenderer *rend
+     result = SDL_calloc(1, sizeof(*result));
+ 
+     result->identifier = SDL_AtomicIncRef(&renderer->nextBindableResourceID);
++    WGPUTextureComponentSwizzleDescriptor swizzle = { .chain = { .sType = WGPUSType_TextureComponentSwizzleDescriptor } };
++    if (depth < 0 && createInfo && WEBGPU_INTERNAL_SampledSwizzle(createInfo, &swizzle.swizzle)) {
++        desc.nextInChain = &swizzle.chain;
++        desc.usage = WGPUTextureUsage_TextureBinding;
++    }
+     result->view = wgpuTextureCreateView(texture->texture, &desc);
+     result->parent = texture;
+ 
+@@ -3183,17 +2681,19 @@ static WebGPUTexture *WEBGPU_INTERNAL_CreateTexture(WebGPURenderer *renderer, co
+     }
+ 
+     // -1 signals that we want a texture view for all of the layers
+-    texture->fullTextureView = WEBGPU_INTERNAL_CreateTextureView(renderer, texture, -1, 0);
++    texture->fullTextureView = WEBGPU_INTERNAL_CreateTextureView(renderer, texture, createInfo, -1, 0);
  
      if (createInfo->type == SDL_GPU_TEXTURETYPE_3D) {
          // manually create view
@@ -1583,14 +1664,19 @@ index 5fd6ff4..31e02bf 100644
 -        WEBGPU_INTERNAL_InsertElementIntoArray(texture->textureViews, texture->textureViewCapacity,
 -                                               texture->textureViewCount, WebGPUTextureView *, textureView);
 +        for (Uint32 level = 0; level < desc.mipLevelCount; level++) {
-+            WebGPUTextureView *textureView = WEBGPU_INTERNAL_CreateTextureView(renderer, texture, 0, level);
++            WebGPUTextureView *textureView = WEBGPU_INTERNAL_CreateTextureView(renderer, texture, createInfo, 0, level);
 +            WEBGPU_INTERNAL_InsertElementIntoArray(texture->textureViews, texture->textureViewCapacity,
 +                                                   texture->textureViewCount, WebGPUTextureView *, textureView);
 +        }
      } else {
          for (int i = 0; i < desc.size.depthOrArrayLayers; i++) {
              for (int j = 0; j < desc.mipLevelCount; j++) {
-@@ -3421,7 +2868,12 @@ static bool WEBGPU_AcquireSwapchainTexture(SDL_GPUCommandBuffer *commandBuffer,
+-                WebGPUTextureView *textureView = WEBGPU_INTERNAL_CreateTextureView(renderer, texture, i, j);
++                WebGPUTextureView *textureView = WEBGPU_INTERNAL_CreateTextureView(renderer, texture, createInfo, i, j);
+ 
+                 WEBGPU_INTERNAL_InsertElementIntoArray(texture->textureViews, texture->textureViewCapacity,
+                                                        texture->textureViewCount, WebGPUTextureView *, textureView);
+@@ -3421,7 +2921,12 @@ static bool WEBGPU_AcquireSwapchainTexture(SDL_GPUCommandBuffer *commandBuffer,
          goto fail;
      }
  
@@ -1604,7 +1690,21 @@ index 5fd6ff4..31e02bf 100644
          if (width) {
              *width = 0;
          }
-@@ -3485,6 +2937,7 @@ static bool WEBGPU_AcquireSwapchainTexture(SDL_GPUCommandBuffer *commandBuffer,
+@@ -3462,11 +2967,11 @@ static bool WEBGPU_AcquireSwapchainTexture(SDL_GPUCommandBuffer *commandBuffer,
+                                                           : SwapchainCompositionToSDLFormat[windowData->swapchainComposition];
+     texture->type = SDL_GPU_TEXTURETYPE_2D;
+     texture->usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+-    texture->fullTextureView = WEBGPU_INTERNAL_CreateTextureView(cmdBuf->renderer, texture, -1, 0);
++    texture->fullTextureView = WEBGPU_INTERNAL_CreateTextureView(cmdBuf->renderer, texture, NULL, -1, 0);
+ 
+     SDL_SetAtomicInt(&texture->referenceCount, 0);
+ 
+-    WebGPUTextureView *textureView = WEBGPU_INTERNAL_CreateTextureView(cmdBuf->renderer, texture, 0, 0);
++    WebGPUTextureView *textureView = WEBGPU_INTERNAL_CreateTextureView(cmdBuf->renderer, texture, NULL, 0, 0);
+     WEBGPU_INTERNAL_InsertElementIntoArray(texture->textureViews, texture->textureViewCapacity, texture->textureViewCount, WebGPUTextureView *, textureView);
+     WEBGPU_INTERNAL_InsertElementIntoArray(container->textures, container->textureCapacity, container->textureCount, WebGPUTexture *, texture);
+ 
+@@ -3485,6 +2990,7 @@ static bool WEBGPU_AcquireSwapchainTexture(SDL_GPUCommandBuffer *commandBuffer,
                                             cmdBuf->swapchainTextureCount, WebGPUTextureContainer *, container);
  
      *swapchainTexture = (SDL_GPUTexture *)container;
@@ -1612,7 +1712,7 @@ index 5fd6ff4..31e02bf 100644
  
      if (width) {
          *width = wgpuTextureGetWidth(texture->texture);
-@@ -3510,33 +2963,36 @@ static SDL_GPUShader *WEBGPU_CreateShader(
+@@ -3510,33 +3016,36 @@ static SDL_GPUShader *WEBGPU_CreateShader(
      SDL_GPURenderer *driverData,
      const SDL_GPUShaderCreateInfo2 *createinfo)
  {
@@ -1668,7 +1768,7 @@ index 5fd6ff4..31e02bf 100644
          SDL_free(shader->entrypoint);
          SDL_free(shader);
      } else {
-@@ -3549,23 +3005,19 @@ static void WEBGPU_ReleaseShader(SDL_GPURenderer *driverData, SDL_GPUShader *sha
+@@ -3549,23 +3058,19 @@ static void WEBGPU_ReleaseShader(SDL_GPURenderer *driverData, SDL_GPUShader *sha
      WEBGPU_INTERNAL_ReleaseShader((WebGPUShader *)shader);
  }
  
@@ -1697,7 +1797,7 @@ index 5fd6ff4..31e02bf 100644
          .stencilBack = pipeline->createInfo.depth_stencil_state.enable_stencil_test ? (WGPUStencilFaceState){
                                                                                            .compare = SDLToWebGPU_CompareFunc[pipeline->createInfo.depth_stencil_state.back_stencil_state.compare_op],
                                                                                            .depthFailOp = SDLToWebGPU_StencilOp[pipeline->createInfo.depth_stencil_state.back_stencil_state.depth_fail_op],
-@@ -3646,7 +3098,7 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
+@@ -3646,7 +3151,7 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
          .targets = colorTargets,
          .targetCount = pipeline->createInfo.target_info.num_color_targets,
          .entryPoint = { fragmentShader->entrypoint, SDL_strlen(fragmentShader->entrypoint) },
@@ -1706,7 +1806,7 @@ index 5fd6ff4..31e02bf 100644
      };
  
      WGPUVertexBufferLayout *vertexBufferLayouts = SDL_calloc(pipeline->createInfo.vertex_input_state.num_vertex_buffers, sizeof(WGPUVertexBufferLayout));
-@@ -3683,7 +3135,7 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
+@@ -3683,7 +3188,7 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
          .constantCount = 0,
          .constants = NULL,
          .entryPoint = { vertexShader->entrypoint, SDL_strlen(vertexShader->entrypoint) },
@@ -1715,7 +1815,7 @@ index 5fd6ff4..31e02bf 100644
          .nextInChain = NULL,
      };
  
-@@ -3714,15 +3166,15 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
+@@ -3714,15 +3219,15 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
          .frontFace = SDLToWebGPU_FrontFace[pipeline->createInfo.rasterizer_state.front_face],
          .stripIndexFormat = (pipeline->createInfo.primitive_type == SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP) ? WGPUIndexFormat_Uint32 : WGPUIndexFormat_Undefined,
          .topology = SDLToWebGPU_PrimitiveType[pipeline->createInfo.primitive_type],
@@ -1736,7 +1836,7 @@ index 5fd6ff4..31e02bf 100644
  
      WGPUPipelineLayoutDescriptor pipelineLayoutDesc = {
          .bindGroupLayoutCount = 4,
-@@ -3744,7 +3196,7 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
+@@ -3744,7 +3249,7 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
      pipelineDesc.layout = pipelineLayout;
      pipelineDesc.nextInChain = NULL;
  
@@ -1745,7 +1845,7 @@ index 5fd6ff4..31e02bf 100644
      wgpuPipelineLayoutRelease(pipelineLayout);
  
      for (int i = 0; i < pipeline->createInfo.vertex_input_state.num_vertex_buffers; i++) {
-@@ -3757,8 +3209,6 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
+@@ -3757,8 +3262,6 @@ static void WEBGPU_INTERNAL_EnsureGraphicsPipelineExists(WebGPURenderer *rendere
      SDL_free(colorTargets);
  
      SDL_free(bindGroupLayouts);
@@ -1754,7 +1854,7 @@ index 5fd6ff4..31e02bf 100644
  }
  
  static SDL_GPUGraphicsPipeline *WEBGPU_CreateGraphicsPipeline(SDL_GPURenderer *driverData, const SDL_GPUGraphicsPipelineCreateInfo *createInfo)
-@@ -3823,11 +3273,11 @@ static void WEBGPU_ReleaseGraphicsPipeline(SDL_GPURenderer *device, SDL_GPUGraph
+@@ -3823,11 +3326,11 @@ static void WEBGPU_ReleaseGraphicsPipeline(SDL_GPURenderer *device, SDL_GPUGraph
  {
      WebGPUGraphicsPipeline *pipeline = (WebGPUGraphicsPipeline *)_pipeline;
  
@@ -1771,7 +1871,7 @@ index 5fd6ff4..31e02bf 100644
      }
  
      // We only free these when the pipeline's released, since it might be recreated.
-@@ -3850,12 +3300,8 @@ static void WEBGPU_ReleaseGraphicsPipeline(SDL_GPURenderer *device, SDL_GPUGraph
+@@ -3850,12 +3353,8 @@ static void WEBGPU_ReleaseGraphicsPipeline(SDL_GPURenderer *device, SDL_GPUGraph
      SDL_free(pipeline);
  }
  
@@ -1785,7 +1885,7 @@ index 5fd6ff4..31e02bf 100644
      WGPUComputePipelineDescriptor pipelineDesc;
  
      WGPUPipelineLayout pipelineLayout;
-@@ -3872,7 +3318,7 @@ static void WEBGPU_INTERNAL_EnsureComputePipelineExists(WebGPURenderer *renderer
+@@ -3872,7 +3371,7 @@ static void WEBGPU_INTERNAL_EnsureComputePipelineExists(WebGPURenderer *renderer
      shaderSource.chain.sType = WGPUSType_ShaderSourceWGSL;
      shaderSource.code = (WGPUStringView){ (char *)pipeline->createInfo.code, pipeline->createInfo.code_size };
  
@@ -1794,7 +1894,7 @@ index 5fd6ff4..31e02bf 100644
      shaderDesc.nextInChain = &shaderSource.chain;
  
      shader = wgpuDeviceCreateShaderModule(renderer->device, &shaderDesc);
-@@ -3883,9 +3329,9 @@ static void WEBGPU_INTERNAL_EnsureComputePipelineExists(WebGPURenderer *renderer
+@@ -3883,9 +3382,9 @@ static void WEBGPU_INTERNAL_EnsureComputePipelineExists(WebGPURenderer *renderer
      }
  
      pipelineLayoutEntries = SDL_calloc(3, sizeof(*pipelineLayoutEntries));
@@ -1807,7 +1907,7 @@ index 5fd6ff4..31e02bf 100644
  
      pipelineLayoutDesc.bindGroupLayoutCount = 3;
      pipelineLayoutDesc.immediateSize = 0;
-@@ -3910,18 +3356,16 @@ static void WEBGPU_INTERNAL_EnsureComputePipelineExists(WebGPURenderer *renderer
+@@ -3910,18 +3409,16 @@ static void WEBGPU_INTERNAL_EnsureComputePipelineExists(WebGPURenderer *renderer
      pipelineDesc.layout = pipelineLayout;
      pipelineDesc.nextInChain = NULL;
  
@@ -1828,7 +1928,7 @@ index 5fd6ff4..31e02bf 100644
  }
  
  static SDL_GPUComputePipeline *WEBGPU_CreateComputePipeline(SDL_GPURenderer *device, const SDL_GPUComputePipelineCreateInfo *createInfo)
-@@ -3936,7 +3380,7 @@ static SDL_GPUComputePipeline *WEBGPU_CreateComputePipeline(SDL_GPURenderer *dev
+@@ -3936,7 +3433,7 @@ static SDL_GPUComputePipeline *WEBGPU_CreateComputePipeline(SDL_GPURenderer *dev
      char *entrypoint = NULL;
      SDL_PropertiesID props = SDL_CreateProperties();
  
@@ -1837,7 +1937,7 @@ index 5fd6ff4..31e02bf 100644
      entrypoint = SDL_strdup((char *)createInfo->entrypoint);
  
      SDL_CopyProperties(createInfo->props, props);
-@@ -3946,6 +3390,9 @@ static SDL_GPUComputePipeline *WEBGPU_CreateComputePipeline(SDL_GPURenderer *dev
+@@ -3946,6 +3443,9 @@ static SDL_GPUComputePipeline *WEBGPU_CreateComputePipeline(SDL_GPURenderer *dev
      pipeline->createInfo.entrypoint = entrypoint;
      pipeline->createInfo.props = props;
  
@@ -1847,7 +1947,7 @@ index 5fd6ff4..31e02bf 100644
      return (SDL_GPUComputePipeline *)pipeline;
  }
  
-@@ -3953,11 +3400,11 @@ static void WEBGPU_ReleaseComputePipeline(SDL_GPURenderer *driverData, SDL_GPUCo
+@@ -3953,11 +3453,11 @@ static void WEBGPU_ReleaseComputePipeline(SDL_GPURenderer *driverData, SDL_GPUCo
  {
      WebGPUComputePipeline *pipeline = (WebGPUComputePipeline *)computePipeline;
  
@@ -1864,7 +1964,7 @@ index 5fd6ff4..31e02bf 100644
      }
  
      // const pointers aren't real wake up sheeple
-@@ -4366,8 +3813,8 @@ static void WEBGPU_GenerateMipmaps(SDL_GPUCommandBuffer *commandBuffer, SDL_GPUT
+@@ -4366,8 +3866,8 @@ static void WEBGPU_GenerateMipmaps(SDL_GPUCommandBuffer *commandBuffer, SDL_GPUT
      WebGPUCommandBuffer *cmdBuf = (WebGPUCommandBuffer *)commandBuffer;
      WebGPUTexture *texture = ((WebGPUTextureContainer *)_texture)->activeTexture;
  
@@ -1875,7 +1975,7 @@ index 5fd6ff4..31e02bf 100644
          return;
      }
  
-@@ -4647,145 +4094,119 @@ static void WEBGPU_UploadToBuffer(SDL_GPUCommandBuffer *copyPass, const SDL_GPUT
+@@ -4647,145 +4147,119 @@ static void WEBGPU_UploadToBuffer(SDL_GPUCommandBuffer *copyPass, const SDL_GPUT
  static void WEBGPU_CopyBufferToTexture(SDL_GPUCommandBuffer *copyPass, const SDL_GPUTextureCopyInfo *source, const SDL_GPUTextureRegion *destination, bool cycle)
  {
      WebGPUCommandBuffer *cmdBuf = (WebGPUCommandBuffer *)copyPass;
@@ -2116,7 +2216,7 @@ index 5fd6ff4..31e02bf 100644
  }
  
  static void WEBGPU_UploadToTexture(SDL_GPUCommandBuffer *copyPass, const SDL_GPUTextureTransferInfo *source, const SDL_GPUTextureRegion *destination, bool cycle)
-@@ -4927,19 +4348,18 @@ static void WEBGPU_PushComputeUniformData(SDL_GPUCommandBuffer *commandBuffer, U
+@@ -4927,19 +4401,18 @@ static void WEBGPU_PushComputeUniformData(SDL_GPUCommandBuffer *commandBuffer, U
  
  static void WEBGPU_SetBlendConstants(SDL_GPUCommandBuffer *commandBuffer, SDL_FColor blendConstants)
  {
@@ -2144,7 +2244,7 @@ index 5fd6ff4..31e02bf 100644
  }
  
  static bool WEBGPU_WaitAndAcquireSwapchainTexture(SDL_GPUCommandBuffer *command_buffer, SDL_Window *window, SDL_GPUTexture **swapchain_texture, Uint32 *swapchain_texture_width, Uint32 *swapchain_texture_height)
-@@ -4964,40 +4384,12 @@ static void WEBGPU_ReleaseTexture(SDL_GPURenderer *renderer, SDL_GPUTexture *tex
+@@ -4964,40 +4437,12 @@ static void WEBGPU_ReleaseTexture(SDL_GPURenderer *renderer, SDL_GPUTexture *tex
      WEBGPU_INTERNAL_QueueTextureContainerForRelease((WebGPURenderer *)renderer, (WebGPUTextureContainer *)texture);
  }
  
@@ -2185,7 +2285,7 @@ index 5fd6ff4..31e02bf 100644
  }
  
  static void WEBGPU_BindComputePipeline(SDL_GPUCommandBuffer *commandBuffer, SDL_GPUComputePipeline *computePipeline)
-@@ -5006,8 +4398,6 @@ static void WEBGPU_BindComputePipeline(SDL_GPUCommandBuffer *commandBuffer, SDL_
+@@ -5006,8 +4451,6 @@ static void WEBGPU_BindComputePipeline(SDL_GPUCommandBuffer *commandBuffer, SDL_
  
      cmdBuf->boundComputePipeline = (WebGPUComputePipeline *)computePipeline;
      cmdBuf->hasBoundComputePipeline = false;
@@ -2194,7 +2294,7 @@ index 5fd6ff4..31e02bf 100644
  }
  
  static void WEBGPU_BindVertexBuffers(SDL_GPUCommandBuffer *renderPass, Uint32 firstSlot, const SDL_GPUBufferBinding *binding, uint32_t numBindings)
-@@ -5217,83 +4607,171 @@ static void WEBGPU_INTERNAL_BindStageReadWriteStorageBuffers(WebGPUCommandBuffer
+@@ -5217,83 +4660,171 @@ static void WEBGPU_INTERNAL_BindStageReadWriteStorageBuffers(WebGPUCommandBuffer
      }
  }
  
@@ -2421,7 +2521,7 @@ index 5fd6ff4..31e02bf 100644
  }
  
  static void WEBGPU_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SDL_GPURenderPassInfo *renderPassInfo)
-@@ -5307,6 +4785,10 @@ static void WEBGPU_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SD
+@@ -5307,6 +4838,10 @@ static void WEBGPU_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SD
  
      WGPUPassTimestampWrites timestampStuff = { 0 };
  
@@ -2432,7 +2532,7 @@ index 5fd6ff4..31e02bf 100644
      if (renderPassInfo->timestamp_info != NULL) {
          if (!WEBGPU_INTERNAL_IsFeatureEnabled(cmdBuf->renderer, WGPUFeatureName_TimestampQuery)) {
              // Timestamps are unsupported. We'll clear the memory just in case.
-@@ -5351,25 +4833,25 @@ static void WEBGPU_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SD
+@@ -5351,25 +4886,25 @@ static void WEBGPU_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SD
  
      // these are by default 0, so SDL_min would always favour
      // them over the texture's dimensions if we didn't do this
@@ -2467,7 +2567,7 @@ index 5fd6ff4..31e02bf 100644
              break;
          case SDL_GPU_TEXTURETYPE_2D:
          case SDL_GPU_TEXTURETYPE_2D_ARRAY:
-@@ -5408,6 +4890,13 @@ static void WEBGPU_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SD
+@@ -5408,6 +4943,13 @@ static void WEBGPU_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SD
              ((WebGPUTextureContainer *)renderPassInfo->depth_stencil_target_info->texture)->activeTexture->textureViews[WEBGPU_INTERNAL_GetTextureViewIndex(renderPassInfo->depth_stencil_target_info->layer, renderPassInfo->depth_stencil_target_info->mip_level, wgpuTextureGetMipLevelCount(((WebGPUTextureContainer *)renderPassInfo->depth_stencil_target_info->texture)->activeTexture->texture))]->view;
      }
  
@@ -2481,7 +2581,7 @@ index 5fd6ff4..31e02bf 100644
      desc.colorAttachments = colorAttachments;
      desc.colorAttachmentCount = renderPassInfo->num_color_targets;
      desc.depthStencilAttachment = renderPassInfo->depth_stencil_target_info != NULL ? depthStencilAttachment : NULL;
-@@ -5467,17 +4956,17 @@ static void WEBGPU_EndOcclusionQuery(
+@@ -5467,17 +5009,17 @@ static void WEBGPU_EndOcclusionQuery(
  
  static void WEBGPU_DrawPrimitives(SDL_GPUCommandBuffer *renderPass, Uint32 numVertices, uint32_t numInstances, uint32_t firstVertex, uint32_t firstInstance)
  {
@@ -2505,7 +2605,7 @@ index 5fd6ff4..31e02bf 100644
  
      for (int i = 0; i < drawCount; i++) {
          // ZEUS!
-@@ -5492,17 +4981,17 @@ static void WEBGPU_DrawPrimitivesIndirect(SDL_GPUCommandBuffer *renderPass, SDL_
+@@ -5492,17 +5034,17 @@ static void WEBGPU_DrawPrimitivesIndirect(SDL_GPUCommandBuffer *renderPass, SDL_
  
  static void WEBGPU_DrawIndexedPrimitives(SDL_GPUCommandBuffer *renderPass, Uint32 numIndices, uint32_t numInstances, uint32_t firstIndex, Sint32 vertexOffset, uint32_t firstInstance)
  {
@@ -2529,7 +2629,7 @@ index 5fd6ff4..31e02bf 100644
  
      for (int i = 0; i < drawCount; i++) {
          wgpuRenderPassEncoderDrawIndexedIndirect(((WebGPUCommandBuffer *)renderPass)->renderPassEncoder,
-@@ -5549,6 +5038,9 @@ static void WEBGPU_BeginComputePass(SDL_GPUCommandBuffer *commandBuffer, const S
+@@ -5549,6 +5091,9 @@ static void WEBGPU_BeginComputePass(SDL_GPUCommandBuffer *commandBuffer, const S
      }
  
      WEBGPU_INTERNAL_ClearComputePassBindings(cmdBuf, true);
@@ -2539,7 +2639,7 @@ index 5fd6ff4..31e02bf 100644
  
      WEBGPU_INTERNAL_BindStageReadWriteStorageTextures(cmdBuf, computePassInfo->readwrite_storage_texture_bindings, computePassInfo->num_readwrite_storage_texture_bindings, WGPUShaderStage_Compute);
      WEBGPU_INTERNAL_BindStageReadWriteStorageBuffers(cmdBuf, computePassInfo->readwrite_storage_buffer_bindings, computePassInfo->num_readwrite_storage_buffer_bindings, WGPUShaderStage_Compute);
-@@ -5573,9 +5065,9 @@ static void WEBGPU_DispatchCompute(SDL_GPUCommandBuffer *commandBuffer, Uint32 g
+@@ -5573,9 +5118,9 @@ static void WEBGPU_DispatchCompute(SDL_GPUCommandBuffer *commandBuffer, Uint32 g
  {
      WebGPUCommandBuffer *cmdBuf = (WebGPUCommandBuffer *)commandBuffer;
  
@@ -2552,7 +2652,7 @@ index 5fd6ff4..31e02bf 100644
      wgpuComputePassEncoderDispatchWorkgroups(cmdBuf->computePassEncoder, groupcountX, groupcountY, groupcountZ);
  }
  
-@@ -5583,19 +5075,48 @@ static void WEBGPU_DispatchComputeIndirect(SDL_GPUCommandBuffer *commandBuffer,
+@@ -5583,19 +5128,48 @@ static void WEBGPU_DispatchComputeIndirect(SDL_GPUCommandBuffer *commandBuffer,
  {
      WebGPUCommandBuffer *cmdBuf = (WebGPUCommandBuffer *)commandBuffer;
  
@@ -2609,7 +2709,7 @@ index 5fd6ff4..31e02bf 100644
      }
  }
  
-@@ -5635,6 +5156,14 @@ static bool WEBGPU_Submit(SDL_GPUCommandBuffer *commandBuffer)
+@@ -5635,6 +5209,14 @@ static bool WEBGPU_Submit(SDL_GPUCommandBuffer *commandBuffer)
      for (int i = 0; i < wrapper->surfaceCount; i++) {
          wgpuSurfacePresent(wrapper->surfaces[i]);
      }
@@ -2624,7 +2724,7 @@ index 5fd6ff4..31e02bf 100644
  #endif
      for (int i = 0; i < wrapper->swapchainTextureCount; i++) {
          WebGPUTextureContainer *container = wrapper->acquiredSwapchainTextures[i];
-@@ -5679,12 +5208,20 @@ static void WEBGPU_DestroyDevice(SDL_GPUDevice *device)
+@@ -5679,12 +5261,20 @@ static void WEBGPU_DestroyDevice(SDL_GPUDevice *device)
      WEBGPU_INTERNAL_ReleaseBlitResources(renderer);
      WEBGPU_INTERNAL_ReleaseQuerySets(renderer);
  
@@ -2646,7 +2746,7 @@ index 5fd6ff4..31e02bf 100644
  
      // Destroying mutexes
      SDL_DestroyMutex(renderer->submittingCommandBufferLock);
-@@ -6023,91 +5560,31 @@ static float WEBGPU_GetTimestampFrequency(SDL_GPURenderer *driverData)
+@@ -6023,91 +5613,31 @@ static float WEBGPU_GetTimestampFrequency(SDL_GPURenderer *driverData)
  }
  
  // NOTE: A lot of this is guesswork at best. WebGPU really has no proper documentation.
@@ -2756,7 +2856,7 @@ index 5fd6ff4..31e02bf 100644
      case SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM:
      case SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM:
      case SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM:
-@@ -6120,58 +5597,71 @@ static bool WEBGPU_SupportsTextureFormat(SDL_GPURenderer *driverData, SDL_GPUTex
+@@ -6120,58 +5650,71 @@ static bool WEBGPU_SupportsTextureFormat(SDL_GPURenderer *driverData, SDL_GPUTex
      case SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM_SRGB:
      case SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM_SRGB:
      case SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB:
