@@ -77,6 +77,10 @@ A part that moves or bends has a map drawn again in every frame. One close to th
 the near map alone, and one well inside the middle map is not in the outer one, so only what
 moves far off costs the outer map anything.
 
+A `ShaderScript` with a `Vertex` counts as one that bends if that names a place (`Position`,
+`MoveLocal`, `Inflate`, `Blow`, `GrowShell`). If it names `UV` it counts for parts whose picture
+cuts holes. One that only hands values on, such as a tone for each board, keeps the maps.
+
 Where rays light the picture, plants cast into the maps within 512 metres at most, and rays
 shade what is further.
 

@@ -8,6 +8,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <initializer_list>
 #include <unordered_set>
 #include <vector>
 
@@ -190,10 +191,10 @@ namespace engine::render {
 			return out;
 		}
 
-		// Whether an authored `Vertex` may put a vertex elsewhere. It reaches no function
-		// but the engine's, so a name in its own text says it.
-		bool PlacesVertices(std::string_view hook) {
-			for (const std::string_view name : {"Position", "MoveLocal", "Inflate", "Blow", "GrowShell"})
+		// Whether an authored `Vertex` names one of these. It reaches no function but the
+		// engine's, so its own text says what it may do.
+		bool Names(std::string_view hook, std::initializer_list<std::string_view> names) {
+			for (const std::string_view name : names)
 				for (size_t at = hook.find(name); at != std::string_view::npos;
 					 at = hook.find(name, at + 1)) {
 					const size_t end = at + name.size();
@@ -201,6 +202,11 @@ namespace engine::render {
 						return true;
 				}
 			return false;
+		}
+
+		// Whether it may put a vertex elsewhere.
+		bool PlacesVertices(std::string_view hook) {
+			return Names(hook, {"Position", "MoveLocal", "Inflate", "Blow", "GrowShell"});
 		}
 
 		struct Expansion {
@@ -505,7 +511,10 @@ namespace engine::render {
 						 parameter.Name + ";\n";
 				reads += "	" + std::string(Trim(line)) + "\n";
 			}
-			const bool places = PlacesVertices(WithoutComments(vertex));
+			const std::string hook = WithoutComments(vertex);
+			const bool places = PlacesVertices(hook);
+			// The outline a part casts is that of its vertices and of the holes its picture cuts.
+			const bool outlines = places || Names(hook, {"UV"});
 			const std::array<std::pair<std::string_view, int>, VERTEX_STAGE_COUNT> stages{{
 				{OPAQUE_VERTEX_GLSL, 1},
 				{PACKED_OPAQUE_VERTEX_GLSL, 2},
@@ -521,6 +530,9 @@ namespace engine::render {
 				const bool fin = index == size_t(VertexStage::Fin) || index == size_t(VertexStage::PackedFin);
 				if (motion && !places) break;
 				if (fin && !shelled) continue;
+				if (!outlines &&
+					(index == size_t(VertexStage::Shadow) || index == size_t(VertexStage::PackedShadow)))
+					continue;
 				std::string text = "#version 450\n#extension GL_GOOGLE_cpp_style_line_directive : require\n";
 				if (motion) text += "#define VERTEX_MOTION\n";
 				if (fin) text += "#define FIN_VERTEX\n";

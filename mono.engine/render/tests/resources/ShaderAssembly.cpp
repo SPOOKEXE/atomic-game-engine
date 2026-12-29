@@ -525,9 +525,9 @@ TEST_CASE("every surface shader the engine ships compiles for each stage it draw
 		CHECK(assembled.Surface);
 		Compiles(assembled);
 		for (size_t stage = 0; stage < assembled.Vertex.size(); ++stage) {
-			// The motion image draws one that moves nothing with the engine's own stage, and
-			// only a coat of layers has fins.
-			if (stage >= size_t(VertexStage::Fin) && assembled.Vertex[stage].empty()) continue;
+			// The motion image and the maps of shadows draw one that moves nothing with the
+			// engine's own stage, and only a coat of layers has fins.
+			if (stage >= size_t(VertexStage::Shadow) && assembled.Vertex[stage].empty()) continue;
 			REQUIRE_FALSE(assembled.Vertex[stage].empty());
 			const auto compiled = compiler.Compile(assembled.Vertex[stage], ShaderStage::Vertex, file.Name());
 			INFO(compiled.Error);
@@ -603,15 +603,19 @@ TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shad
 		INFO(compiled.Error);
 		CHECK_FALSE(compiled.Failed);
 	}
-	// One that leaves the vertices where they are needs no motion of its own.
-	const auto placing = [](const std::string &body) {
+	// One that leaves the vertices where they are needs no motion of its own, and no shadow
+	// if it leaves the picture as well.
+	bool outlines = false;
+	const auto placing = [&](const std::string &body) {
 		const auto one = AssembleShader(
 			"placing",
 			"void Vertex(inout VertexInput v) { " + body +
 				"\n}\nvoid Surface(SurfaceInput i, inout SurfaceOutput o) {}\n",
 			{}
 		);
-		REQUIRE_FALSE(one.Vertex[size_t(VertexStage::PackedShadow)].empty());
+		REQUIRE_FALSE(one.Vertex[size_t(VertexStage::PackedOpaque)].empty());
+		outlines = !one.Vertex[size_t(VertexStage::Shadow)].empty();
+		CHECK(outlines == !one.Vertex[size_t(VertexStage::PackedShadow)].empty());
 		const bool moves = !one.Vertex[size_t(VertexStage::Velocity)].empty();
 		CHECK(moves == !one.Vertex[size_t(VertexStage::PackedVelocity)].empty());
 		return moves;
@@ -619,7 +623,11 @@ TEST_CASE("a surface's Vertex runs in every engine vertex stage", "[render][shad
 	CHECK(placing("Inflate(v, 0.1);"));
 	CHECK(placing("MoveLocal(v, vec3(1.0));"));
 	CHECK(placing("Blow(v, v.Origin, 2.0, 0.3, 0.1);"));
+	CHECK(outlines);
 	CHECK_FALSE(placing("PassObjectSpace(v); // not its Position"));
+	CHECK_FALSE(outlines);
+	CHECK_FALSE(placing("v.UV.x += v.Time;"));
+	CHECK(outlines);
 	// The fragment stages are untouched by it.
 	Compiles(assembled);
 	// A mistake in Vertex names the author's line.

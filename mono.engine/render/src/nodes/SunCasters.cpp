@@ -130,8 +130,10 @@ namespace engine::render {
 	uint64_t SunCasters::ContentOf(RendererAccess::Impl &state, uint32_t slot, uint32_t resident) {
 		const MeshEntry *const mesh = state.SlotMesh[slot];
 		const std::vector<uint32_t> &skins = state.SlotAt(state.ActiveSlot).SkinOffsets;
-		// Bones and deformers move it on the device, and the camera picks among levels.
-		if (mesh == nullptr || state.SlotLod[slot] != NO_LOD_DRAW ||
+		// Bones and deformers move it on the device. A part with levels casts its finest mesh, for
+		// the maps are drawn before the camera picks one; in a pipeline that picks first it may
+		// be another in every frame.
+		if (mesh == nullptr || state.LevelsAt(slot) != nullptr ||
 			(resident < skins.size() && skins[resident] != UINT32_MAX))
 			return 0;
 		if (const core::Name shader = state.SlotShader[slot]; shader.IsValid()) {
@@ -139,7 +141,8 @@ namespace engine::render {
 				state.ShaderVariants.find(state.ShaderVariantKey(shader, state.SlotShaderOwner[slot]));
 			// One that leaves its vertices alone may still slide what cuts its holes.
 			if (variant != state.ShaderVariants.end() &&
-				(variant->second.Deformed() || (variant->second.Moves && state.SlotShadowDetail[slot] != 0)))
+				(variant->second.Deformed() ||
+				 (variant->second.Outlines && state.SlotShadowDetail[slot] != 0)))
 				return 0;
 		}
 		const GpuInstance &row = state.ActiveInstanceWorld->Instances.Row(resident);

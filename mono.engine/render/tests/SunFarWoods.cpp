@@ -187,7 +187,7 @@ TEST_CASE("the map of far woods is kept until the eye is a long step on", "[rend
 		mill.Source = 2;
 		mill.HalfExtent = {8.0f, 8.0f, 1.0f};
 		for (const float away : {200.0f, 1700.0f}) {
-			mill.Frame = core::CFrame(eye.X, 9.0f, -away);
+			mill.Frame.Position = {eye.X, 9.0f, -away};
 			stage.Rows.push_back(mill);
 			stage.Frames(3);
 			size_t outer = 0;
@@ -205,7 +205,8 @@ TEST_CASE("the map of far woods is kept until the eye is a long step on", "[rend
 		stage.Plant(-1300.0f);
 		const Drawn drawn = stage.Frames(4);
 		CHECK(drawn.Outer == 1);
-		CHECK(drawn.Middle == 0);
+		// Its corners reach that far.
+		CHECK(drawn.Middle == 1);
 		CHECK(drawn.Far == 0);
 	}
 	{

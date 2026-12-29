@@ -109,8 +109,8 @@ namespace engine::render {
 		bool Pass = false;
 		// A surface's `void Vertex(inout VertexInput v)` inside each engine vertex
 		// stage it draws through, in `VertexStage` order; empty without one. The motion
-		// stages are empty as well for one that leaves `Position` alone, and the fin
-		// stages for one without shells.
+		// stages are empty as well for one that leaves `Position` alone, the shadow stages
+		// for one that leaves `UV` alone too, and the fin stages for one without shells.
 		std::array<std::string, VERTEX_STAGE_COUNT> Vertex;
 		// Whether the pass is `void Compute(PassInput i, ivec2 pixel)`, compiled
 		// for the compute stage.

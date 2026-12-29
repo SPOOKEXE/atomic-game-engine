@@ -1718,7 +1718,8 @@ namespace engine::render {
 					variant.FinGBuffer, variant.PackedFinGBuffer, info, finProgram(gbufferWords, gbuffer)
 				);
 		}
-		if (variant.Moves && ShadowFragmentShader != nullptr)
+		variant.Outlines = variant.Moves && (!hookFits || !vertexWords[size_t(VertexStage::Shadow)].empty());
+		if (variant.Outlines && ShadowFragmentShader != nullptr)
 			add(variant.Shadow,
 				variant.PackedShadow,
 				VariantShadowInfo,

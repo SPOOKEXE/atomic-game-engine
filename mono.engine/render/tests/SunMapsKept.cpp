@@ -178,6 +178,36 @@ TEST_CASE("a wide map of the sun is drawn again only for what changes in it", "[
 	CHECK(test::DisplayError(with, stage.Capture("image-export")) > 0.005f);
 }
 
+// A town of houses with levels would else have both maps drawn in every frame.
+TEST_CASE("a part with levels of detail leaves the sun's wide maps alone", "[render][shadow][gpu]") {
+	WideStage stage;
+	const core::Name far("kept.house.far");
+	REQUIRE(stage.Fixture.Render.AddMesh(far, House(false)));
+	scene::DrawInstance &house = stage.Rows[WideStage::HOUSE];
+	house.LodStrategyMode = scene::LodStrategy::Authored;
+	house.LodLevels = 2;
+	house.LodMeshes[0] = far;
+	const auto turn = [&](float by) {
+		stage.View.CameraFrame = stage.View.CameraFrame * core::CFrame::Angles(0.0f, by, 0.0f);
+	};
+	stage.Frames(4);
+	const auto &state = RendererAccess::State(stage.Fixture.Render);
+	REQUIRE(state->LevelsAt(WideStage::HOUSE) != nullptr);
+	CHECK(stage.Frames(3) == Drawn{0, 0});
+	turn(-0.05f);
+	CHECK(stage.Frames(2) == Drawn{0, 0});
+	house.Frame.Position.X += 4.0f;
+	CHECK(stage.Frames(3) == Drawn{1, 1});
+	CHECK(stage.Stale() < 0.001f);
+	// The maps hold the finest mesh, whatever the camera shows.
+	REQUIRE(stage.Fixture.Render.AddMesh(far, House(true)));
+	CHECK(stage.Frames(3) == Drawn{0, 0});
+	CHECK(stage.Stale() < 0.001f);
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("kept.house"), House(true)));
+	CHECK(stage.Frames(3) == Drawn{1, 1});
+	CHECK(stage.Stale() < 0.001f);
+}
+
 // The wide maps hold plants up to some way off, counted from an eye that goes in steps.
 TEST_CASE(
 	"the shade of a far wood does not come all at once when the eye goes on", "[render][shadow][foliage][gpu]"
@@ -322,6 +352,8 @@ TEST_CASE(
 	CHECK(stage.Stale() < 0.001f);
 	house.Alpha = scene::AlphaMode::Transparency;
 	CHECK(wears("kept.sliding") == Drawn{2, 2});
+	CHECK(wears("kept.stone") == Drawn{0, 0});
+	CHECK(stage.Stale() < 0.001f);
 }
 
 // Plants stand still in the wide maps, so wind is no change. Growing and going is.

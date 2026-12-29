@@ -1674,10 +1674,13 @@ namespace engine::render {
 			// drawn lit ahead of the pass.
 			TargetPipeline GBuffer;
 			TargetPipeline PackedGBuffer;
-			// A surface with a `Vertex` hook has shadow pipelines that move with it.
+			// Whether a surface has a `Vertex` hook.
 			bool Moves = false;
 			// Whether that hook may put vertices elsewhere, and not only hand values on.
 			bool Places = false;
+			// Whether it may cast another outline than its mesh and its picture say. Then it has
+			// shadow pipelines of its own.
+			bool Outlines = false;
 			TargetPipeline Shadow;
 			TargetPipeline PackedShadow;
 			// The motion image's, of a hook that puts vertices elsewhere; see
