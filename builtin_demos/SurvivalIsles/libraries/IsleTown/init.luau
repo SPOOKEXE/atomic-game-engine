@@ -100,16 +100,19 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 		for _, building in plan.Buildings do
 			local shore = kit.Buildings[building.Name].Shore == true
 			if not shore then
+				-- The house alone: its yard lies as the land does, and grass grows up to the walls.
+				local body: Rect = kit.Buildings[building.Name].Body
+				local middle, angle = (body.Min + body.Max) / 2, math.rad(building.Turn)
 				work("TerrainPad", {
-					Position = Vector3.new(building.X, 0, building.Z),
-					Size = Vector2.new(building.Size.X + 3, building.Size.Y + 3),
+					Position = Vector3.new(building.X + middle.X * math.cos(angle) + middle.Y * math.sin(angle), 0, building.Z - middle.X * math.sin(angle) + middle.Y * math.cos(angle)),
+					Size = Vector2.new(body.Width, body.Height),
 					Turn = building.Turn,
-					Rounding = 3,
-					Blend = 7,
+					Rounding = 1,
+					Blend = 9,
 					Wear = 1,
 				})
 			end
-			table.insert(lots, { Name = building.Name, X = building.X, Z = building.Z, Turn = building.Turn, Seed = building.Seed, Shore = shore, Far = FAR[building.Name] or 1, Options = { Lit = building.Lit == true } })
+			table.insert(lots, { Name = building.Name, X = building.X, Z = building.Z, Turn = building.Turn, Seed = building.Seed, Shore = shore, Far = FAR[building.Name] or 1, Options = { Lit = building.Lit == true, Length = building.Length, Depth = building.Depth } })
 		end
 		-- What lies before somebody who comes ashore. It looks the way they do.
 		table.insert(lots, { Name = "Landing", X = plan.Spawn.X, Z = plan.Spawn.Y, Turn = -plan.Facing, Seed = plan.Seed + 17, Shore = false, Far = 1, Options = {} })

@@ -26,8 +26,8 @@ Attributes of the script start it as you like, such as `--flag demo.attributes=S
 
 | Library | |
 |---|---|
-| `IslePlan` | Reads the land and says where people would have lived: the harbour where the sea is near and the ground is level, hamlets by water, the lighthouse on the cape, the lookout on a top. Roads look for the easiest way between them, and you come ashore where a town or the lighthouse is in view. The same seed gives the same plan. |
-| `IsleTown` | Puts a plan on the ground: a `TerrainPad` under each house, a `TerrainRoad` for each road, and the houses nearest to you first. |
+| `IslePlan` | Reads the land and says where people would have lived: the harbour where the sea is near and the ground is level, hamlets by water, the lighthouse on the cape, the lookout on a top. Roads look for the easiest way between them, footpaths lead from doors to the street and along the beach, and you come ashore where a town or the lighthouse is in view. The same seed gives the same plan. |
+| `IsleTown` | Puts a plan on the ground: a `TerrainPad` under each house but not under its yard, so that grass grows up to the walls, a `TerrainRoad` for each road, and the houses nearest to you first. |
 | `IsleKit` | Builds the houses, see below. |
 | `IsleStrew` | Ledges and boulders on slopes, tops and capes, and stones, driftwood and wrack on the beaches: some ten thousand points of six `InstanceGroup`s. Keeps off houses and roads. Only large rocks have a shape to bump into. |
 | `IsleLamps` | From dusk till dawn, on the player's machine: windows, lanterns, camp fires and the beam of the lighthouse. |
@@ -54,10 +54,10 @@ local axe = IsleKit.Tool("Axe", workspace)
 | To find the way by | `Chapel`, `Lighthouse`, `RadioStation`, `Lookout`, `Wreck` |
 | Over water | `Pier`, `Bridge`, as long as `Length` says |
 
-Each entry tells its `Footprint` in metres, where its `Door` is, how often it should come (`Weight`) and whether it needs a `Shore` at its -Z side.
+Each entry tells its `Footprint` in metres, the `Body` of it that has to be level, where its `Door` is, how often it should come (`Weight`) and whether it needs a `Shore` at its -Z side.
 The options of `Build` are listed at the top of `libraries/IsleKit/init.luau`: `Scale`, `Ground` for land that is not level, `Yield` to spread the
 work over frames, and more. Under `Anchor` a building holds attachments: `Loot` where something may be found, its attribute `Loot` says in what, and
-`Way` with an `Order` for the walk from the door through the rooms and up the stairs.
+`Way` with an `Order` for the walk from the door through the rooms and up the stairs. A `Pier` of 20 m and more has boats at it and on the beach beside its foot.
 
 `IsleKit.Tools` names what `Tool` makes: axe, lantern and the things to find. The first two have their pivot in the hand, the others at their foot.
 

@@ -192,6 +192,35 @@ for name, wants in { Cabin = "room", Farmhouse = "door", Pier = "post", Camp = "
 	dark:Destroy()
 end
 
+-- A long pier is a harbour: boats float where the sea is deep enough and lie on the sand elsewhere, and dry land has none afloat.
+for _, deep in { 4, 0 } do
+	local function bed(at: Vector3): number
+		return if at.Z > 6 then 0.6 + 0.05 * (at.Z - 6) else 0.6 - deep * math.min((6 - at.Z) / 14, 1)
+	end
+	local model = IsleKit.Build("Pier", CFrame.new(0, 1, 0), 11, workspace, { Length = 34, Depth = 5, Ground = bed })
+	local smacks, afloat, canvas, drawn, high = 0, 0, 0, 0, 0
+	for _, box in read(model, CFrame.new()) do
+		if box.Name == "shore/smack__Paint" then
+			smacks += 1
+			high += if bed(box.At) > -0.7 then 1 else 0
+		elseif box.Name == "shore/boat_cover__Cloth" then
+			canvas += 1
+		elseif box.Name == "shore/rowboat__Paint" then
+			afloat += if bed(box.At) < 0 then 1 else 0
+			drawn += if bed(box.At) > 0.2 then 1 else 0
+		end
+	end
+	check(`Pier over {deep} m: {smacks} large boats, {high} of them aground`, smacks == (if deep > 0 then 2 else 0) and high == 0)
+	check(`Pier over {deep} m: {canvas} covers on {afloat} boats afloat`, canvas == afloat and (afloat > 0) == (deep > 0))
+	check(`Pier over {deep} m: {drawn} boats lie on the beach`, drawn == 3)
+	model:Destroy()
+end
+for name, building in IsleKit.Buildings do
+	local half = building.Footprint / 2
+	local body = building.Body
+	check(`{name}: what has to be level is within its lot`, body.Min.X >= -half.X and body.Max.X <= half.X and body.Min.Y >= -half.Y and body.Max.Y <= half.Y and body.Width > 0)
+end
+
 -- What lies where one comes ashore leaves the middle open and nothing in the sea but rocks, on whichever side the land is.
 for _, side in { 1, -1 } do
 	local function beach(at: Vector3): number

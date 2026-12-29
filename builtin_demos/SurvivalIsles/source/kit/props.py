@@ -364,16 +364,21 @@ def radio(b):
 # The shore. ------------------------------------------------------------------------------------------
 
 
-def hull(b, long, wide, deep, planks=5, look="Paint", inside="Wood"):
-    """A clinker boat, its bow to -Z, its keel on Y = 0: strakes that overlap, frames, thwarts, a gunwale."""
-    stations = 9
+def lines(long, wide, deep):
+    """The shape of a boat's side: where a place lies that is `t` from the stern to the bow and `k` from the keel to the rail."""
     def section(t, k):
-        # t 0 at the stern to 1 at the bow; k 0 at the keel to 1 at the rail.
         full = (1 - max(0, (t - 0.42) / 0.58) ** 2.3) * (0.80 + 0.2 * min(1, t / 0.4))
         x = wide / 2 * full * min(1.0, 1.18 * math.sin(k * 1.35 + 0.08 * (1 - k)))
         rise = 0.30 * max(0, t - 0.5) ** 2 * 4 * deep + 0.10 * deep * (1 - min(1, t / 0.5)) ** 2
         y = rise * (0.35 + 0.65 * k) + deep * (k**1.35)
         return x, y, long * (0.5 - t) - (0.10 * long * k * max(0, (t - 0.8) / 0.2))
+    return section
+
+
+def hull(b, long, wide, deep, planks=5, look="Paint", inside="Wood"):
+    """A clinker boat, its bow to -Z, its keel on Y = 0: strakes that overlap, frames, thwarts, a gunwale."""
+    stations = 9
+    section = lines(long, wide, deep)
     for side in (-1, 1):
         for n in range(planks):
             low, high = n / planks, (n + 1) / planks + 0.035
@@ -421,6 +426,95 @@ def rowboat(b):
         b.tube("Rust", [(side * x, y, z), (side * x, y + 0.08, z)], 0.012, 5)
         b.tube("Wood", [(side * 0.32, 0.42, 1.55), (side * 0.38, 0.40, -0.2)], [0.02, 0.024], 7)
         b.board("Wood", (side * 0.38, 0.40, -0.2), (side * 0.40, 0.42, -0.95), (0, 1, 0), 0.13, 0.015, chamfer=0.006)
+
+
+@piece("shore/boat_cover")
+def boat_cover(b):
+    """Canvas over a rowboat that lies at its mooring: tied down along the rail, up over the thwarts, a puddle between them."""
+    section = lines(3.9, 1.42, 0.52)
+    rings, across = [], 9
+    for n in range(19):
+        t = 0.0 + 0.985 * n / 18
+        x, y, z = section(t, 1)
+        ridge = 0.13 + 0.05 * math.cos(t * 6 * math.pi) - 0.10 * t**4
+        row = []
+        for k in range(across):
+            u = 2 * k / (across - 1) - 1
+            fold = 0.012 * math.sin(n * 1.9 + k * 2.3)
+            row.append(vec(u * (x + 0.035), y + 0.035 + ridge * (1 - u * u) ** 0.8 + fold * (1 - abs(u)), z))
+        # It hangs over the rail, further where a rope pulls it down.
+        hang = 0.13 + 0.03 * math.sin(n * 2.1)
+        row = [row[0] + vec(-0.015, -hang, 0)] + row + [row[-1] + vec(0.015, -hang, 0)]
+        rings.append(row)
+    b.loft("Cloth", rings, closed=False, tone=5, crease=60)
+    b.loft("Cloth", [r[::-1] for r in rings], closed=False, tone=5, kind=DARK, crease=60)
+    for n in (2, 6, 10, 14):
+        x, y, z = section(0.985 * n / 18, 1)
+        for side in (-1, 1):
+            b.tube("Rope", [(side * (x + 0.05), y - 0.08, z), (side * (x * 0.86 + 0.03), y - 0.30, z)], 0.007, 4)
+
+
+@piece("shore/smack")
+def smack(b):
+    """A small fishing boat at her mooring, her bow to -Z: decked, a wheelhouse aft, a mast with its sail furled."""
+    long, wide, deep = 7.8, 2.6, 1.35
+    section = hull(b, long, wide, deep, planks=8)
+    level = 0.74
+    for n in range(44):
+        t = 0.012 + 0.955 * n / 43
+        x, y, z = section(t, level)
+        b.board("Wood", (-x + 0.01, y, z), (x - 0.01, y, z), (0, 1, 0), 0.172, 0.03, wander=0.01)
+    deck = section(0.45, level)[1] + 0.03
+    # The wheelhouse: boards upright, windows on all sides, a roof that hangs over.
+    zf, zb, w, high = 1.05, 2.45, 0.68, 1.72
+    foot = section(0.25, level)[1]
+    for side in (-1, 1):
+        for k in range(8):
+            z = zf + (zb - zf) * (k + 0.5) / 8
+            top = high if k in (0, 7) else 0.98
+            b.board("Paint", (side * w, foot, z), (side * w, foot + top, z), (side, 0, 0), 0.172, 0.028, tone=2 + k)
+        b.board("Paint", (side * w, foot + high - 0.09, zf), (side * w, foot + high - 0.09, zb), (side, 0, 0), 0.2, 0.03)
+        b.flat("Glass", [(side * (w - 0.01), foot + 0.96, zf + 0.1), (side * (w - 0.01), foot + 0.96, zb - 0.1), (side * (w - 0.01), foot + high - 0.16, zb - 0.1), (side * (w - 0.01), foot + high - 0.16, zf + 0.1)][:: -side], tone=1)
+    for face, z in ((-1, zf), (1, zb)):
+        for k in range(8):
+            x = -w + 2 * w * (k + 0.5) / 8
+            top = high if k in (0, 7) or (face < 0 and k in (3, 4)) else 0.98
+            if face > 0 and k in (3, 4, 5):
+                continue
+            b.board("Paint", (x, foot, z), (x, foot + top, z), (0, 0, face), 0.172, 0.028, tone=4 + k)
+        b.board("Paint", (-w, foot + high - 0.09, z), (w, foot + high - 0.09, z), (0, 0, face), 0.2, 0.03)
+    b.flat("Glass", [(w - 0.1, foot + 0.96, zf + 0.01), (-w + 0.1, foot + 0.96, zf + 0.01), (-w + 0.1, foot + high - 0.16, zf + 0.01), (w - 0.1, foot + high - 0.16, zf + 0.01)], tone=1)
+    for k in range(6):
+        x = -0.75 + 0.3 * k
+        b.board("Wood", (x, foot + high + 0.06 - 0.05 * abs(x), zf - 0.16), (x, foot + high + 0.02 - 0.05 * abs(x), zb + 0.12), (0, 1, 0), 0.31, 0.03)
+    b.tube("Rust", [(0.36, foot + high, 2.0), (0.36, foot + high + 0.55, 2.0)], 0.05, 8)
+    # Hatch, coil, and boxes for the catch.
+    b.block("Wood", (0, deck + 0.10, -0.35), (0.95, 0.22, 0.85), 0.02)
+    for k in range(4):
+        b.board("Wood", (-0.4 + 0.27 * k, deck + 0.21, -0.80), (-0.4 + 0.27 * k, deck + 0.21, 0.10), (0, 1, 0), 0.25, 0.025)
+    for k in range(3):
+        b.tube("Rope", [vec(0.62 + (0.20 - 0.02 * k) * math.cos(a / 12 * TAU), deck + 0.03 + 0.035 * k, -1.35 + (0.20 - 0.02 * k) * math.sin(a / 12 * TAU)) for a in range(13)], 0.018, 5, closed=True)
+    # Mast, boom and the sail rolled on it, shrouds to the rail and a stay to the bow.
+    mast, head = -1.25, 5.6
+    b.tube("Wood", [(0, 0.5, mast), (0, 3.4, mast + 0.04), (0, head, mast + 0.14)], [0.085, 0.07, 0.045], 9)
+    boom = [vec(0.05, deck + 1.55 + 0.05 * n, mast + 0.12 + 0.80 * n) for n in range(4)]
+    b.tube("Wood", boom, 0.04, 7)
+    b.tube("Cloth", [p + vec(0.01 * math.sin(n * 2), 0.10, 0) for n, p in enumerate(boom)], [0.07, 0.115, 0.10, 0.05], 8, wander=0.14)
+    for n in range(7):
+        p = boom[0] + (boom[-1] - boom[0]) * (n + 0.5) / 7
+        b.tube("Rope", [p + vec(0.13 * math.cos(a / 8 * TAU), 0.06 + 0.15 * math.sin(a / 8 * TAU), 0) for a in range(9)], 0.007, 4, closed=True)
+    top = vec(0, head - 0.25, mast + 0.13)
+    for side in (-1, 1):
+        for t in (0.60, 0.72):
+            x, y, z = section(t, 1)
+            b.tube("Rust", [(side * x, y, z), top], 0.008, 4)
+    b.tube("Rust", [(0, section(1, 1)[1], section(1, 1)[2] + 0.05), top], 0.008, 4)
+    b.tube("Rust", [boom[-1], top], 0.006, 4)
+    # Old tyres would be too young for her: rope fenders.
+    for side in (-1, 1):
+        for t in (0.3, 0.55):
+            x, y, z = section(t, 1)
+            b.tube("Rope", [(side * (x + 0.02), y, z), (side * (x + 0.08), y - 0.2, z), (side * (x + 0.08), y - 0.55, z)], [0.012, 0.06, 0.05], 7)
 
 
 @piece("shore/hull")

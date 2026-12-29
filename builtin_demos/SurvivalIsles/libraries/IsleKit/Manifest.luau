@@ -695,6 +695,10 @@ local Manifest: { [string]: { Piece } } = {
 	["shore/anchor"] = {
 		{ Mesh = "shore/anchor__Rust", Material = "Rust", Middle = Vector3.new(0, 0.33423, -0.81992), Size = Vector3.new(1.354, 1.094, 1.7446), Triangles = 424 },
 	},
+	["shore/boat_cover"] = {
+		{ Mesh = "shore/boat_cover__Cloth", Material = "Cloth", Middle = Vector3.new(0, 0.59583, -0.15112), Size = Vector3.new(1.5195, 0.38904, 4.2023), Triangles = 720 },
+		{ Mesh = "shore/boat_cover__Rope", Material = "Rope", Middle = Vector3.new(-0.00048828, 0.35242, 0.24289), Size = Vector3.new(1.4878, 0.26843, 2.5745), Triangles = 96 },
+	},
 	["shore/buoy"] = {
 		{ Mesh = "shore/buoy__Paint", Material = "Paint", Middle = Vector3.new(0.0022278, 0.30432, -0.00064087), Size = Vector3.new(0.52069, 0.63135, 0.51825), Triangles = 316 },
 		{ Mesh = "shore/buoy__Rope", Material = "Rope", Middle = Vector3.new(0, 0.60001, -0.00036621), Size = Vector3.new(0.16565, 0.15753, 0.028442), Triangles = 100 },
@@ -746,6 +750,14 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "shore/rowboat__Rust", Material = "Rust", Middle = Vector3.new(-9.1553e-05, 0.56406, 0.54602), Size = Vector3.new(1.4147, 0.080017, 0.023926), Triangles = 32 },
 		{ Mesh = "shore/rowboat__Wood", Material = "Wood", Middle = Vector3.new(0, 0.34448, -0.19888), Size = Vector3.new(1.423, 0.69531, 4.2978), Triangles = 1100 },
 	},
+	["shore/smack"] = {
+		{ Mesh = "shore/smack__Cloth", Material = "Cloth", Middle = Vector3.new(0.05603, 2.6426, 0.069244), Size = Vector3.new(0.255, 0.26648, 2.4077), Triangles = 60 },
+		{ Mesh = "shore/smack__Glass", Material = "Glass", Middle = Vector3.new(0, 2.1871, 1.705), Size = Vector3.new(1.34, 0.59998, 1.29), Triangles = 6 },
+		{ Mesh = "shore/smack__Paint", Material = "Paint", Middle = Vector3.new(0.0012207, 1.2986, -0.47867), Size = Vector3.new(2.6576, 2.7171, 8.7626), Triangles = 1336 },
+		{ Mesh = "shore/smack__Rope", Material = "Rope", Middle = Vector3.new(0.00076294, 1.8195, 0.02652), Size = Vector3.new(2.7919, 2.0309, 3.1865), Triangles = 960 },
+		{ Mesh = "shore/smack__Rust", Material = "Rust", Middle = Vector3.new(0.00079346, 3.3594, -1.2941), Size = Vector3.new(2.4373, 3.9912, 6.6821), Triangles = 100 },
+		{ Mesh = "shore/smack__Wood", Material = "Wood", Middle = Vector3.new(0, 2.7987, -0.3978), Size = Vector3.new(2.6022, 5.6066, 8.5956), Triangles = 2210 },
+	},
 	["shore/wreck"] = {
 		{ Mesh = "shore/wreck__Paint", Material = "Paint", Middle = Vector3.new(-0.0224, 0.68024, 1.085), Size = Vector3.new(3.1119, 0.87061, 5.8707), Triangles = 716 },
 		{ Mesh = "shore/wreck__Wood", Material = "Wood", Middle = Vector3.new(-0.021912, 1.0322, -0.26492), Size = Vector3.new(3.1971, 2.3445, 9.5298), Triangles = 1880 },
@@ -757,7 +769,7 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "strand/cobbles_b__Shingle", Material = "Shingle", Middle = Vector3.new(-0.041901, 0.063721, -0.030853), Size = Vector3.new(1.9437, 0.24951, 1.6688), Triangles = 919 },
 	},
 	["strand/crate_broken"] = {
-		{ Mesh = "strand/crate_broken__Wood", Material = "Wood", Middle = Vector3.new(0.23795, 0.20914, 0.016083), Size = Vector3.new(2.5687, 0.66254, 2.1684), Triangles = 488 },
+		{ Mesh = "strand/crate_broken__Wood", Material = "Wood", Middle = Vector3.new(-0.053162, 0.10565, -0.1022), Size = Vector3.new(1.0042, 0.57532, 0.94232), Triangles = 364 },
 	},
 	["strand/drift_branch"] = {
 		{ Mesh = "strand/drift_branch__Drift", Material = "Drift", Middle = Vector3.new(0.014557, 0.27469, 0.10767), Size = Vector3.new(1.8349, 0.5755, 0.61279), Triangles = 346 },
@@ -776,14 +788,17 @@ local Manifest: { [string]: { Piece } } = {
 	["strand/pebbles_b"] = {
 		{ Mesh = "strand/pebbles_b__Shingle", Material = "Shingle", Middle = Vector3.new(0.032043, 0.01474, 0.054932), Size = Vector3.new(1.2725, 0.067932, 1.2299), Triangles = 1072 },
 	},
+	["strand/plank"] = {
+		{ Mesh = "strand/plank__Wood", Material = "Wood", Middle = Vector3.new(0.085754, 0.00082397, 0.0021667), Size = Vector3.new(1.0129, 0.076111, 0.16254), Triangles = 56 },
+	},
 	["strand/sticks"] = {
 		{ Mesh = "strand/sticks__Drift", Material = "Drift", Middle = Vector3.new(0.096344, 0.020538, 0.036377), Size = Vector3.new(2.3491, 0.06134, 0.97717), Triangles = 676 },
 	},
 	["strand/wrack_a"] = {
-		{ Mesh = "strand/wrack_a__Kelp", Material = "Kelp", Middle = Vector3.new(0.22098, 0.053436, -0.032776), Size = Vector3.new(3.6501, 0.11176, 1.8965), Triangles = 2252 },
+		{ Mesh = "strand/wrack_a__Kelp", Material = "Kelp", Middle = Vector3.new(0.039551, 0.075806, -0.035919), Size = Vector3.new(3.2081, 0.17688, 1.1473), Triangles = 9028 },
 	},
 	["strand/wrack_b"] = {
-		{ Mesh = "strand/wrack_b__Kelp", Material = "Kelp", Middle = Vector3.new(-0.14038, 0.0578, 0.10086), Size = Vector3.new(2.6996, 0.12158, 1.8613), Triangles = 1610 },
+		{ Mesh = "strand/wrack_b__Kelp", Material = "Kelp", Middle = Vector3.new(0.1947, 0.069183, 0.032593), Size = Vector3.new(2.6844, 0.15887, 1.3918), Triangles = 6468 },
 	},
 	["tool/axe"] = {
 		{ Mesh = "tool/axe__Endgrain", Material = "Endgrain", Middle = Vector3.new(0, 0.1355, 0.0062256), Size = Vector3.new(0.02356, 0.81104, 0.057495), Triangles = 20 },

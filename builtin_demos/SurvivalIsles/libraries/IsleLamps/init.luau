@@ -22,6 +22,8 @@ local WildSound = require((script.Parent :: any).WildSound)
 
 -- Real lights at once, how many of them throw shadows, and metres from the eye to the last of them.
 local LIGHTS, SHADOWS, NEAR = 6, 2, 95
+-- And to those of a lighthouse, which light the rock it stands on for whoever comes by sea.
+local SEEN = 340
 -- Seconds between two looks at which houses burn, and metres to the last fire with flames.
 local LOOK, FLAMES = 0.35, 220
 -- Metres across of the glow of a window, and from how far it has grown to that. Whoever stands near sees the pane alone.
@@ -79,10 +81,12 @@ local SHINES: { [string]: Shine } = {
 	post = { Range = 18, Brightness = 20, Color = FLAME, Halo = 1.0, Flicker = 0.10 },
 	table = { Range = 9, Brightness = 6, Color = FLAME, Halo = 0.5, Flicker = 0.10 },
 	fire = { Range = 24, Brightness = 34, Color = Color3.new(1, 0.44, 0.15), Halo = 1.5, Flicker = 0.30 },
-	tower = { Range = 26, Brightness = 14, Color = Color3.new(1, 0.80, 0.50), Halo = 0, Flicker = 0 },
+	-- Lights the rock the tower stands on, and that is seen from the sea.
+	tower = { Range = 90, Brightness = 700, Color = Color3.new(1, 0.80, 0.50), Halo = 0, Flicker = 0 },
 }
 
-type Lamp = { Kind: string, Mark: Attachment, Own: number, Halo: MeshPart?, Flames: Part?, Hush: (() -> ())? }
+-- `Reach` is metres from the eye to a lamp that still gives real light.
+type Lamp = { Kind: string, Mark: Attachment, Own: number, Reach: number, Halo: MeshPart?, Flames: Part?, Hush: (() -> ())? }
 type Window = { Ball: MeshPart, Large: number, Bright: number }
 type House = { Model: Model, Own: number, Lamps: { Lamp }, Shown: Folder?, Windows: { Window } }
 type Spot = { Part: Part, Light: PointLight, Lamp: Lamp?, Wanted: boolean, Level: number }
@@ -97,6 +101,11 @@ end
 -- Whether a house burns at an hour. People light up between five and half past six and the last sleeps by dawn.
 function IsleLamps.Burns(hour: number, own: number): boolean
 	return hour >= 17.1 + 1.3 * own or hour < 5 + 1.1 * own
+end
+
+-- How much further than others a lamp shines: those at the foot of a lighthouse are the strongest of the island.
+local function strong(lamp: Lamp): number
+	return if lamp.Reach == SEEN then 1.7 else 1
 end
 
 -- Whether any house may burn.
@@ -305,7 +314,7 @@ function IsleLamps.Start(houses: Instance)
 					continue
 				end
 			end
-			table.insert(lamps, { Kind = kind, Mark = mark :: Attachment, Own = chance(seed, 40 + #lamps) } :: Lamp)
+			table.insert(lamps, { Kind = kind, Mark = mark :: Attachment, Own = chance(seed, 40 + #lamps), Reach = if kind == "tower" then SEEN * 2 elseif model.Name == "Lighthouse" then SEEN else NEAR } :: Lamp)
 		end
 		return { Model = model, Own = chance(seed, 1), Lamps = lamps, Shown = nil, Windows = {} }
 	end
@@ -346,7 +355,7 @@ function IsleLamps.Start(houses: Instance)
 		local near: { { Lamp: Lamp, Far: number } } = {}
 		for _, lamp in burning do
 			local far = (lamp.Mark.WorldPosition - eye).Magnitude
-			if far < NEAR then
+			if far < lamp.Reach then
 				table.insert(near, { Lamp = lamp, Far = far })
 			end
 		end
@@ -372,11 +381,11 @@ function IsleLamps.Start(houses: Instance)
 					free.Lamp, free.Level = lamp, 0
 					local kind = SHINES[lamp.Kind]
 					free.Part.Position = lamp.Mark.WorldPosition
-					free.Light.Color, free.Light.Range, free.Light.Brightness = kind.Color, kind.Range, 0
+					free.Light.Color, free.Light.Range, free.Light.Brightness = kind.Color, kind.Range * strong(lamp), 0
 					free.Light.Enabled = true
 				end
 				free.Wanted = true
-				free.Light.Shadows = index <= SHADOWS
+				free.Light.Shadows = index <= SHADOWS and lamp.Kind ~= "tower"
 			end
 		end
 	end
@@ -513,10 +522,10 @@ function IsleLamps.Start(houses: Instance)
 				local kind = SHINES[lamp.Kind]
 				-- Over the logs and under the pot, or they would stand in its light.
 				local at = lamp.Mark.WorldPosition + Vector3.yAxis * (if lamp.Kind == "fire" then 0.2 else 0)
-				local far = math.clamp((NEAR - (at - eye).Magnitude) / 30, 0, 1)
+				local far = math.clamp((lamp.Reach - (at - eye).Magnitude) / (0.3 * lamp.Reach), 0, 1)
 				local own = lamp.Own * 90 + index
 				local unrest = kind.Flicker * (0.65 * math.noise(clock * 4.5, own) + 0.5 * math.noise(clock * 12, own + 7.7))
-				spot.Light.Brightness = kind.Brightness * spot.Level * far * (1 + unrest)
+				spot.Light.Brightness = kind.Brightness * strong(lamp) ^ 2 * spot.Level * far * (1 + unrest)
 				-- A flame dances, and the shadows with it.
 				spot.Part.Position = at + Vector3.new(math.noise(clock * 3, own + 1), 0, math.noise(clock * 3, own + 2)) * 0.12 * kind.Flicker
 			end

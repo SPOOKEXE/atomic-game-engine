@@ -19,6 +19,7 @@ export type Building = {
 	Door: CFrame, -- in metres in the building's frame, on the land; it looks out
 	Weight: number,
 	Shore: boolean?,
+	Body: Rect, -- what of the lot has to be level: the house without its yard
 }
 
 export type Options = {
@@ -38,7 +39,8 @@ local IsleKit = {}
 
 IsleKit.Buildings = {} :: { [string]: Building }
 for name, kind in Kinds do
-	IsleKit.Buildings[name] = { Kind = kind.Kind, Footprint = kind.Footprint, Door = kind.Door, Weight = kind.Weight, Shore = kind.Shore }
+	local half = kind.Footprint / 2
+	IsleKit.Buildings[name] = { Kind = kind.Kind, Footprint = kind.Footprint, Door = kind.Door, Weight = kind.Weight, Shore = kind.Shore, Body = kind.Body or Rect.new(-half.X, -half.Y, half.X, half.Y) }
 end
 
 -- Makes the building `name` at `frame` into `parent` and answers its model. Its `Anchor` holds an attachment named "Loot"

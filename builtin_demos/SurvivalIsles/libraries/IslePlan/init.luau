@@ -23,7 +23,8 @@ export type Kind = { Kind: string, Footprint: Vector2, Door: CFrame, Weight: num
 export type Kinds = { [string]: Kind }
 
 -- `Turn` is in degrees about Y, as a part's. `Lit` ones have somebody in them, who lights a lamp at dusk.
-export type Building = { Name: string, X: number, Z: number, Turn: number, Seed: number, Size: Vector2, Site: string, Lit: boolean? }
+-- `Length` and `Depth` are metres of the pier of a harbour, over the sea and down to its bed.
+export type Building = { Name: string, X: number, Z: number, Turn: number, Seed: number, Size: Vector2, Site: string, Lit: boolean?, Length: number?, Depth: number? }
 export type Road = { Points: { Vector2 }, Width: number, Wear: number }
 -- `Ends` are where ways arrive: the ends of a main street, or the ground before a door.
 export type Site = { Name: string, Kind: string, X: number, Z: number, Reach: number, Ends: { Vector2 }, Street: { Vector2 }? }
@@ -46,7 +47,7 @@ export type Options = {
 }
 
 -- Metres of a main street, of a side street and of a footpath.
-local STREET, LANE, PATH = 4.2, 3, 1.5
+local STREET, LANE, PATH, FOOT = 4.2, 3, 1.5, 1.1
 -- The steepest ground a house is set on, and the lowest it stands over the sea.
 local BUILDABLE, DRY = 0.24, 3.2
 -- Metres of ground between a house and a creek: nearer than four the ground keeps the shape of the bank.
@@ -419,7 +420,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			table.insert(main, point)
 		end
 		if #main >= 2 then
-			table.insert(roads, { Points = main, Width = STREET, Wear = 0.2 })
+			table.insert(roads, { Points = main, Width = STREET, Wear = 0.5 })
 			site.Ends = { main[1], main[#main] }
 			site.Street = main
 		end
@@ -430,7 +431,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 				local from = main[random:NextInteger(3, #main - 2)]
 				local lane = street(from, Vector2.new(-contour.Y, contour.X) * side, metres * 0.6)
 				if #lane >= 3 then
-					table.insert(roads, { Points = lane, Width = LANE, Wear = 0.45 })
+					table.insert(roads, { Points = lane, Width = LANE, Wear = 0.55 })
 					table.insert(lanes, lane)
 				end
 			end
@@ -453,10 +454,22 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			for index, thing in { "Pier", "Boathouse", "Boathouse", "Wreck" } do
 				local along = contour * ((index - 2) * random:NextNumber(22, 34))
 				if shore(thing, middle + along, site) and thing == "Pier" then
-					-- The way down to it.
+					-- As long as boats need to lie afloat at its head.
 					local pier = buildings[#buildings]
+					local angle = math.rad(pier.Turn)
+					local out = Vector2.new(-math.sin(angle), -math.cos(angle))
+					local long, bed = 28, 0
+					while true do
+						bed = land.Height(pier.X + out.X * (long - 12), pier.Z + out.Y * (long - 12))
+						if bed < -2.4 or long >= 46 then
+							break
+						end
+						long += 2
+					end
+					pier.Length, pier.Depth = long, math.clamp(1.2 - bed, 3.5, 6.5)
+					-- The way down to it.
 					local foot = Vector2.new(pier.X, pier.Z) + (middle - Vector2.new(pier.X, pier.Z)).Unit * (pier.Size.Y / 2 + 1)
-					table.insert(roads, { Points = round({ middle, (middle + foot) / 2, foot }, LANE), Width = LANE, Wear = 0.45 })
+					table.insert(roads, { Points = round({ middle, (middle + foot) / 2, foot }, LANE), Width = LANE, Wear = 0.55 })
 				end
 			end
 		end
@@ -839,6 +852,85 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		end
 		if distant ~= nil and most > 1.5 then
 			join(distant, first, 1.6)
+		end
+	end
+
+	-- --- footpaths -----------------------------------------------------------
+
+	-- From each door to the nearest road, and along the beach from shed to shed: a line in the grass that feet have worn.
+	local feet = Random.new(options.Seed + 5003)
+	local paved = #roads
+	local function path(from: Vector2, to: Vector2)
+		local along = to - from
+		if along.Magnitude < 3 then
+			return
+		end
+		-- Nobody builds a bridge for a footpath.
+		for step = 0, along.Magnitude, 2 do
+			local at = from + along.Unit * step
+			if land.Shore(at.X, at.Y) < 1.5 or land.Height(at.X, at.Y) < 0.5 then
+				return
+			end
+		end
+		local across = Vector2.new(-along.Y, along.X) * feet:NextNumber(-0.09, 0.09)
+		table.insert(roads, {
+			Points = round({ from, from:Lerp(to, 0.35) + across, from:Lerp(to, 0.7) + across * 0.6, to }, FOOT),
+			Width = FOOT,
+			Wear = 0.85,
+		})
+	end
+	-- The place of a road that is nearest to a point, and its way there.
+	local function beside(point: Vector2): (Vector2?, number)
+		local found, soonest = nil :: Vector2?, math.huge
+		for index = 1, paved do
+			local line = roads[index].Points
+			for at = 2, #line do
+				local a, b = line[at - 1], line[at]
+				local way = b - a
+				local share = if way.Magnitude > 0.01 then math.clamp((point - a):Dot(way) / way:Dot(way), 0, 1) else 0
+				local far = (point - a:Lerp(b, share)).Magnitude
+				if far < soonest then
+					found, soonest = a:Lerp(b, share), far
+				end
+			end
+		end
+		return found, soonest
+	end
+	local function before(building: Building, metres: number): Vector2
+		local angle, sill = math.rad(building.Turn), kinds[building.Name].Door.Position
+		local z = sill.Z + metres
+		return Vector2.new(building.X + sill.X * math.cos(angle) + z * math.sin(angle), building.Z - sill.X * math.sin(angle) + z * math.cos(angle))
+	end
+	for _, site in sites do
+		if site.Kind ~= "harbour" and site.Kind ~= "hamlet" then
+			continue
+		end
+		local sheds: { Vector2 } = {}
+		local quay = nil :: Vector2?
+		for _, building in buildings do
+			if building.Site ~= site.Name or building.Name == "Croft" or building.Name == "Wreck" then
+				continue
+			end
+			if building.Name == "Pier" then
+				quay = before(building, 1)
+			elseif building.Name == "Boathouse" then
+				table.insert(sheds, before(building, 0.5))
+			else
+				local sill = before(building, -1.5)
+				local road, far = beside(sill)
+				if road ~= nil and far < 16 then
+					path(sill, road)
+				end
+			end
+		end
+		for _, shed in sheds do
+			local road, far = beside(shed)
+			if quay ~= nil and (quay - shed).Magnitude < 70 then
+				path(shed, quay)
+			end
+			if road ~= nil and far > 6 and far < 60 then
+				path(shed, road)
+			end
 		end
 	end
 

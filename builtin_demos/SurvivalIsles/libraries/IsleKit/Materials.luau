@@ -70,7 +70,7 @@ Materials.Looks = {
 	-- Beach stones, each of another rock.
 	Shingle = { Picture = "rock", Color = Color3.new(0.82, 0.79, 0.74), Values = { moss = 0, tones = 1.5, relief = 0.5 } },
 	-- Kelp and bladder wrack of the last tide, still wet.
-	Kelp = { Picture = "cloth", Color = Color3.new(0.070, 0.050, 0.020), Values = { moss = 0, tones = 1.2, gloss = 0.85, relief = 0.5 } },
+	Kelp = { Picture = "cloth", Color = Color3.new(0.040, 0.030, 0.010), Values = { moss = 0, tones = 1.4, gloss = 0.75, relief = 0.5 } },
 	Glass = { Color = Color3.new(0.20, 0.25, 0.24), Glass = true, Shadow = false },
 	Glow = { Color = Color3.new(1, 0.52, 0.16), Glow = 3, Shadow = false },
 	-- The same wick before anybody has lit it.

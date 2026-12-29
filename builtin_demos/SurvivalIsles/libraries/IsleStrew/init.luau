@@ -148,6 +148,10 @@ function IsleStrew.New(ground: Terrain): Strew
 			local angle = math.rad(building.Turn)
 			local cos, sin = math.cos(angle), math.sin(angle)
 			local x, z = building.Size.X / 2 + 1.5, building.Size.Y / 2 + 1.5
+			if building.Length ~= nil then
+				-- The boats of a harbour, at both sides of the pier and past its head.
+				x, z = 14, math.max(18, building.Length)
+			end
 			for u = -x, x, TAKEN / 2 do
 				for v = -z, z, TAKEN / 2 do
 					taken[cellOf(building.X + u * cos + v * sin, building.Z - u * sin + v * cos)] = true

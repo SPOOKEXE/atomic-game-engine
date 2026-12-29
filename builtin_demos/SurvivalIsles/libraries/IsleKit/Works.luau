@@ -85,6 +85,102 @@ function Works.Pier(set: Place.Set, at: CFrame, long: number, wide: number, dept
 	end
 end
 
+type Beached = (set: Place.Set, asset: string, x: number, z: number, turn: number, sink: number?, options: Things.Options?, tilt: CFrame?) -> boolean
+
+-- What makes a harbour of a pier along Z that ends at `head`: boats at their moorings, others drawn up beside its foot, and
+-- the gear of those who sailed them. Boats lie only where the sea is deep enough for them.
+function Works.Quay(set: Place.Set, head: number, random: Random, coats: { Color3 }, beached: Beached)
+	local sea = -set.Frame.Y / set.Scale
+	local function sway(most: number): number
+		return random:NextNumber(-most, most)
+	end
+	local function coat(): Color3
+		return coats[random:NextInteger(1, #coats)]
+	end
+	local function deep(x: number, z: number): number
+		return sea - Place.Land(set, x, z)
+	end
+	local function rope(from: Vector3, to: Vector3)
+		local way = to - from
+		Place.Piece(set, "mast/wire", CFrame.lookAt(from, to, Vector3.xAxis) * CFrame.Angles(-math.pi / 2, 0, 0), {
+			Stretch = Vector3.new(0.022, way.Magnitude, 0.022),
+			Looks = { Rust = "Rope" },
+			NoShadow = true,
+			Far = 160,
+		})
+	end
+	local function smack(x: number, z: number, turn: number): CFrame?
+		if deep(x, z) < 0.8 then
+			return nil
+		end
+		local at = CFrame.new(x, sea - 0.5, z) * CFrame.Angles(0, turn, sway(0.03))
+		Things.Put(set, "shore/smack", at, { Color = coat() })
+		return at
+	end
+	-- Under canvas, so that no sea stands in them.
+	local function dinghy(x: number, z: number, turn: number): CFrame?
+		if deep(x, z) < 0.35 then
+			return nil
+		end
+		local at = CFrame.new(x, sea - 0.13, z) * CFrame.Angles(sway(0.02), turn, sway(0.05))
+		Things.Put(set, "shore/rowboat", at, { Color = coat() })
+		Place.Piece(set, "shore/boat_cover", at)
+		return at
+	end
+
+	-- One across the end of the pier, with her lines on its bollards.
+	local along = if random:NextNumber() < 0.5 then 1 else -1
+	local first = smack(0, head - 1.85, along * math.pi / 2)
+	if first then
+		for _, side in { -1, 1 } do
+			rope((first * CFrame.new(-along * 1.0, 1.3, -along * side * 2.9)).Position, Vector3.new(side * 3.4, 0.3, head + 0.4))
+		end
+	end
+	-- Another swings at her own buoy.
+	local far = if random:NextNumber() < 0.5 then 1 else -1
+	local second = smack(far * (11 + sway(1.5)), head - 5 + sway(2), sway(0.7))
+	if second then
+		local buoy = (second * CFrame.new(0, 0, -7.5)).Position
+		Things.Put(set, "shore/buoy", CFrame.new(buoy.X, sea - 0.14, buoy.Z))
+		rope((second * CFrame.new(0, 1.5, -3.8)).Position, Vector3.new(buoy.X, sea + 0.4, buoy.Z))
+	end
+	for _, berth in { { 3.05, 0.50 }, { -3.05, 0.62 }, { 3.1, 0.72 } } do
+		local z = 12 + (head + 4 - 12) * berth[2]
+		local side = if berth[1] > 0 then 1 else -1
+		local boat = dinghy(berth[1], z + sway(0.4), (if random:NextNumber() < 0.5 then math.pi else 0) + sway(0.06))
+		if boat then
+			rope((boat * CFrame.new(0, 0.62, -1.9)).Position, Vector3.new(side * 2.1, 0.1, z + 2.4 * (boat.LookVector.Z < 0 and -1 or 1)))
+		end
+	end
+
+	-- The beach on both sides of its foot. Whoever comes down the path has it free.
+	local side = if random:NextNumber() < 0.5 then 1 else -1
+	local function lay(asset: string, x: number, z: number, turn: number, sink: number?, options: Things.Options?, tilt: CFrame?)
+		beached(set, asset, x * side, z, turn, sink, options, tilt)
+	end
+	lay("shore/rowboat", 5.2, 9.5 + sway(0.5), 0.2 + sway(0.15), 0.12, { Color = coat() }, CFrame.Angles(0, 0, side * 0.22))
+	lay("shore/rowboat", 7.7, 10.4 + sway(0.5), 0.1 + sway(0.15), 0.12, { Color = coat() }, CFrame.Angles(0, 0, -side * 0.2))
+	lay("shore/hull", 10.6, 12.6, 0.35 + sway(0.3), 0.06, { Color = coat() })
+	lay("shore/rowboat", -5.6, 10 + sway(0.5), -0.25 + sway(0.2), 0.14, { Color = coat() }, CFrame.Angles(0, 0, side * 0.24))
+	lay("shore/net_hung", 6.4, 16.2, 0.2 + sway(0.2))
+	lay("shore/rack", -8.8, 14.4, 0.4 + sway(0.3))
+	lay("shore/net_pile", 3.7, 12.9, random:NextNumber(0, 6), 0.03)
+	lay("shore/net_pile", -4.4, 13.6, random:NextNumber(0, 6), 0.03)
+	lay("prop/crate", -3.5, 15.6, sway(0.4), 0.02)
+	lay("prop/crate", -4.5, 15.8, sway(0.4), 0.02)
+	lay("prop/crate", -3.9, 15.7, 0.5 + sway(0.2), -0.6)
+	lay("prop/crate_open", -5.7, 15.2, sway(0.6), 0.03)
+	for _, spot in { { 3.6, 14.9 }, { 4.3, 15.3 }, { 3.7, 15.7 } } do
+		lay("prop/barrel", spot[1], spot[2], random:NextNumber(0, 6), 0.03)
+	end
+	lay("shore/pots", 4.6, 7.0, math.pi / 2 + sway(0.3), 0.03)
+	lay("shore/pots", -7.6, 12.2, sway(0.4), 0.03)
+	lay("shore/buoys", 9.4, 15.6, random:NextNumber(0, 6))
+	lay("shore/anchor", -3.3, 11.8, random:NextNumber(0, 6), 0.05)
+	lay("shore/rope", 3.4, 11.4, 0, 0.02)
+	lay("shore/oars", 6.5, 12.6, 0.4 + sway(0.3), 0, nil, CFrame.new(0, -0.41, 0) * CFrame.Angles(-1.37, 0, 0))
+end
+
 -- A bridge along Z with the middle of its deck at `at`, over a gap of `long` metres whose bed lies `depth` below. Shallow
 -- gaps get trestles. Over deep ones a truss carries it from bank to bank.
 function Works.Bridge(set: Place.Set, at: CFrame, long: number, depth: number, decay: number, random: Random)

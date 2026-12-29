@@ -26,6 +26,8 @@ export type Kind = {
 	Door: CFrame, -- where the path to it ends; it looks away from the building
 	Weight: number, -- how often a settlement takes it
 	Shore: boolean?, -- wants water at -Z
+	-- What stands on level ground: the middle and the size of the house without its yard. The whole lot where nothing is said.
+	Body: Rect?,
 	Make: (Job) -> (),
 }
 
@@ -168,6 +170,7 @@ local Kinds: { [string]: Kind } = {}
 Kinds.Cabin = {
 	Kind = "house",
 	Footprint = Vector2.new(13, 13),
+	Body = Rect.new(-5.3, -4.9, 4.7, 4.1),
 	Door = door(5.4),
 	Weight = 5,
 	Make = function(job: Job)
@@ -233,6 +236,7 @@ Kinds.Cabin = {
 Kinds.Farmhouse = {
 	Kind = "farm",
 	Footprint = Vector2.new(20, 22),
+	Body = Rect.new(-6.4, -9.3, 5.6, 6.3),
 	Door = door(6.6),
 	Weight = 2,
 	Make = function(job: Job)
@@ -304,6 +308,7 @@ Kinds.Farmhouse = {
 Kinds.TrapperCabin = {
 	Kind = "house",
 	Footprint = Vector2.new(12, 12),
+	Body = Rect.new(-4, -3.7, 4, 2.5),
 	Door = door(4.8),
 	Weight = 2,
 	Make = function(job: Job)
@@ -338,6 +343,7 @@ Kinds.TrapperCabin = {
 Kinds.Croft = {
 	Kind = "ruin",
 	Footprint = Vector2.new(16, 14),
+	Body = Rect.new(-4.5, -3.2, 4.5, 1.2),
 	Door = door(4.2),
 	Weight = 2,
 	Make = function(job: Job)
@@ -389,6 +395,7 @@ Kinds.Croft = {
 Kinds.Barn = {
 	Kind = "farm",
 	Footprint = Vector2.new(16, 20),
+	Body = Rect.new(-4.5, -6.3, 4.5, 7.5),
 	Door = door(8),
 	Weight = 2,
 	Make = function(job: Job)
@@ -508,6 +515,7 @@ Kinds.Boathouse = {
 Kinds.Smokehouse = {
 	Kind = "work",
 	Footprint = Vector2.new(9, 9),
+	Body = Rect.new(-1.4, -3.4, 3.4, 2.4),
 	Door = door(3.8),
 	Weight = 4,
 	Make = function(job: Job)
@@ -541,6 +549,7 @@ Kinds.Smokehouse = {
 Kinds.Sawmill = {
 	Kind = "work",
 	Footprint = Vector2.new(18, 16),
+	Body = Rect.new(-5.5, -5.6, 5.5, 2.4),
 	Door = door(4.6),
 	Weight = 1,
 	Make = function(job: Job)
@@ -588,6 +597,7 @@ Kinds.Sawmill = {
 Kinds.Chapel = {
 	Kind = "church",
 	Footprint = Vector2.new(20, 26),
+	Body = Rect.new(-3.5, -5.5, 3.5, 8.5),
 	Door = door(9.6),
 	Weight = 1,
 	Make = function(job: Job)
@@ -655,6 +665,7 @@ Kinds.Chapel = {
 Kinds.Lighthouse = {
 	Kind = "tower",
 	Footprint = Vector2.new(16, 16),
+	Body = Rect.new(-8, -6.7, 8, 4.3),
 	Door = door(5.2),
 	Weight = 0.5,
 	Make = function(job: Job)
@@ -692,6 +703,7 @@ Kinds.Lighthouse = {
 Kinds.RadioStation = {
 	Kind = "radio",
 	Footprint = Vector2.new(24, 24),
+	Body = Rect.new(-7.9, -10.4, 9.1, 6.6),
 	Door = door(8.4, -4),
 	Weight = 0.7,
 	Make = function(job: Job)
@@ -726,6 +738,7 @@ Kinds.RadioStation = {
 Kinds.Lookout = {
 	Kind = "tower",
 	Footprint = Vector2.new(12, 12),
+	Body = Rect.new(-4, -3.5, 4, 3.5),
 	Door = door(5.6, 3),
 	Weight = 1,
 	Make = function(job: Job)
@@ -830,6 +843,7 @@ Kinds.Camp = {
 Kinds.WaterTower = {
 	Kind = "work",
 	Footprint = Vector2.new(6, 6),
+	Body = Rect.new(-2, -2, 2, 2.2),
 	Door = door(3),
 	Weight = 1,
 	Make = function(job: Job)
@@ -858,6 +872,19 @@ Kinds.Wreck = {
 	end,
 }
 
+-- Lies on a beach and is tilted as that is, `sink` metres in the sand. What would lie in the sea is left out.
+local function beached(set: Place.Set, asset: string, x: number, z: number, turn: number, sink: number?, options: Things.Options?, tilt: CFrame?): boolean
+	local y = Place.Land(set, x, z)
+	if set.Frame.Y + y < 0.25 and not asset:find("^rock/") then
+		return false
+	end
+	local slope = Vector3.new(Place.Land(set, x - 0.8, z) - Place.Land(set, x + 0.8, z), 1.6, Place.Land(set, x, z - 0.8) - Place.Land(set, x, z + 0.8)).Unit
+	local flat = Vector3.new(math.cos(turn), 0, -math.sin(turn))
+	local frame = CFrame.fromMatrix(Vector3.new(x, y - (sink or 0), z), (flat - slope * flat:Dot(slope)).Unit, slope)
+	Things.Put(set, asset, frame * (tilt or CFrame.identity), options)
+	return true
+end
+
 -- What the sea has left where somebody comes ashore, set as a picture is: they stand at the frame and look along -Z over it.
 -- The middle stays open to walk. Its boat lies on the side of the land.
 Kinds.Landing = {
@@ -869,27 +896,21 @@ Kinds.Landing = {
 	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		local side = if Place.Land(set, 5, -6) >= Place.Land(set, -5, -6) then 1 else -1
-		-- Lies as the beach does. What would lie in the sea is left out.
 		local function lay(asset: string, x: number, z: number, turn: number, sink: number?, options: Things.Options?, tilt: CFrame?): boolean
-			x *= side
-			local y = Place.Land(set, x, z)
-			if set.Frame.Y + y < 0.25 and not asset:find("^rock/") then
-				return false
-			end
-			local slope = Vector3.new(Place.Land(set, x - 0.8, z) - Place.Land(set, x + 0.8, z), 1.6, Place.Land(set, x, z - 0.8) - Place.Land(set, x, z + 0.8)).Unit
-			local flat = Vector3.new(math.cos(turn), 0, -math.sin(turn))
-			local frame = CFrame.fromMatrix(Vector3.new(x, y - (sink or 0), z), (flat - slope * flat:Dot(slope)).Unit, slope)
-			Things.Put(set, asset, frame * (tilt or CFrame.identity), options)
-			return true
+			return beached(set, asset, x * side, z, turn, sink, options, tilt)
 		end
 		local function sway(most: number): number
 			return random:NextNumber(-most, most)
 		end
 		-- The boat they came in: half full of sand, on its bilge, its bow to the picture.
-		lay("shore/rowboat", 3.7 + sway(0.3), -7.2 + sway(0.4), side * 0.12 + sway(0.15), 0.10, { Color = pick(random, COATS) }, CFrame.Angles(0, 0, side * 0.3))
+		lay("shore/rowboat", 3.7 + sway(0.3), -7.2 + sway(0.4), side * 0.12 + sway(0.15), 0.17, { Color = pick(random, COATS) }, CFrame.Angles(0, 0, side * 0.3))
 		lay("shore/oars", 3.2, -4.4, side * -0.9 + sway(0.2), 0, nil, CFrame.new(0, -0.41, 0) * CFrame.Angles(-1.37, 0, 0))
 		lay("shore/rope", 2.0 + sway(0.2), -8.4, random:NextNumber(0, 6), 0.02)
-		lay("strand/crate_broken", 2.3 + sway(0.2), -4.7, side * -0.7 + sway(0.3), 0.06, nil, CFrame.Angles(-0.45, 0, 0.1))
+		lay("strand/crate_broken", 2.3 + sway(0.2), -4.7, side * -0.7 + sway(0.3), 0.04)
+		-- Boards of it, each where the sand is.
+		for _, spot in { { 1.5, -5.3 }, { 2.9, -3.9 }, { 1.7, -3.7 }, { 0.9, -4.6 } } do
+			lay("strand/plank", spot[1] + sway(0.2), spot[2] + sway(0.2), random:NextNumber(0, 6), 0.004)
+		end
 		lay("prop/crate_open", 6.4, -4.6 + sway(0.3), 0.6 + sway(0.3), 0.14, nil, CFrame.Angles(0.10, 0, 0.13))
 		lay("shore/net_pile", 6.2, -8.8 + sway(0.4), random:NextNumber(0, 6), 0.05)
 		lay("shore/buoy", 5.0, -5.6, 0.4, 0.05, nil, CFrame.new(0, 0.2, 0) * CFrame.Angles(1.25, 0, 0))
@@ -897,8 +918,8 @@ Kinds.Landing = {
 		lay("shore/pot", 7.0, -6.6, 0.5 + sway(0.3), 0.06, nil, CFrame.Angles(0.2, 0, 0.1))
 		lay("prop/barrel", 7.6, -10.4, side * 0.4, 0.2, nil, CFrame.new(0, 0.36, 0) * CFrame.Angles(math.pi / 2, 0, 0))
 		-- Across from it a whole tree, with what caught in its roots.
-		if not lay("strand/drift_tree", -3.9 + sway(0.2), -6.4 + sway(0.4), side * 1.0 + sway(0.12), 0.12) then
-			lay("strand/drift_log", -2.9, -6 + sway(0.2), side * 1.0 + sway(0.2), 0.08)
+		if not lay("strand/drift_tree", -3.9 + sway(0.2), -6.4 + sway(0.4), side * 1.0 + sway(0.12), 0.20) then
+			lay("strand/drift_log", -2.9, -6 + sway(0.2), side * 1.0 + sway(0.2), 0.12)
 		end
 		lay("strand/drift_branch", -2.1 + sway(0.2), -10.2, side * 0.9 + sway(0.4), 0.04)
 		lay("strand/sticks", -2.5, -3.3, 0.3 + sway(0.5), 0.01)
@@ -910,10 +931,10 @@ Kinds.Landing = {
 		for _, spot in { { -6.4, -4.2 }, { -8.9, -11.8 }, { 8.0, -6.6 }, { -1.5, -6.6 }, { 5.0, -11.4 }, { -4.4, -11.2 } } do
 			lay(if flip(random, 0.5) then "strand/cobbles_a" else "strand/cobbles_b", spot[1] + sway(0.4), spot[2] + sway(0.4), random:NextNumber(0, 6), 0.03)
 		end
-		for _, spot in { { -1.4, -2.6 }, { 1.2, -2.2 }, { 3.2, -2.7 }, { -3.6, -2.4 }, { 0.3, -5.4 }, { -0.8, -8.6 }, { 2.4, -10.6 }, { -4.2, -6.2 }, { 5.0, -6.0 } } do
+		for _, spot in { { -1.4, -2.6 }, { 1.2, -2.2 }, { 3.2, -2.7 }, { -3.6, -2.4 }, { 0.3, -5.4 }, { -0.8, -8.6 }, { 2.4, -10.6 }, { -4.2, -6.2 }, { 5.0, -6.0 }, { 2.6, -6.2 }, { 1.5, -4.4 }, { -2.2, -5.2 }, { 4.2, -3.6 }, { -7.2, -7.6 }, { -0.2, -3.6 } } do
 			lay(if flip(random, 0.5) then "strand/pebbles_a" else "strand/pebbles_b", spot[1] + sway(0.4), spot[2] + sway(0.4), random:NextNumber(0, 6), 0.008)
 		end
-		lay("strand/wrack_a", -0.9, -4.3, side * 0.5 + sway(0.2), 0.02)
+		lay("strand/wrack_a", -0.9, -4.3, side * 0.5 + sway(0.2), 0.012)
 		lay("strand/wrack_b", -2.8, -8.8, side * 0.8 + sway(0.2), 0.02)
 		lay("strand/wrack_b", 4.6, -9.6, side * 0.4 + sway(0.3), 0.02)
 	end,
@@ -930,8 +951,12 @@ Kinds.Pier = {
 	Shore = true,
 	Make = function(job: Job)
 		local random = job.Random
-		local long = job.Length or random:NextInteger(6, 10) * 2
+		local drawn = random:NextInteger(6, 10) * 2
+		local long = job.Length or drawn
 		Works.Pier(job.Set, CFrame.new(0, 0, 12), long - (if long >= 12 then 4 else 0), if long >= 20 or flip(random, 0.3) then 4 else 2, job.Depth or 3.5, job.Decay, random, long >= 12, true)
+		if job.Yard and long >= 20 then
+			Works.Quay(job.Set, 12 - long, random, COATS, beached)
+		end
 	end,
 }
 
