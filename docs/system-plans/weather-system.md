@@ -86,14 +86,16 @@ smoke column or a snowfall.
 
 A tornado (`StormKit/Twister.luau`) names one `WeatherVortex` as the source of
 everything drawn. The scripts read the wind with `SampleVortex` for what it does
-to the town (`Wreck`), the trees (`Grove`) and people (`Blown`).
+to the town (`Wreck`), the trees (`Grove`) and people (`Blown`). It forms by
+`CloudBaseMetres`: only `Energy` grows, and the funnel comes down out of the cloud
+by itself (`mono.engine/weather/docs/Design.md`, Tornadoes).
 
 | Tornado part | Piece |
 |---|---|
 | Wind, pressure, condensation, debris | `WeatherVortex` under the `WeatherCompute` |
 | Cloud deck | `CloudCompute` |
-| Funnel, dust skirt | Two `Volume`s, channels `Condensate` and `Debris` |
-| Wall cloud over it | `Volume` without a source, moved with the foot |
+| Funnel, dust round it | Two `Volume`s, channels `Condensate` and `Debris` |
+| Wall cloud over it | A wide `Volume` on top of the funnel's, channel `Condensate` |
 | Fine cloud, specks | `GpuParticleField` |
 | Wreckage | `PhysicalParticleField`, channel `Debris` |
 

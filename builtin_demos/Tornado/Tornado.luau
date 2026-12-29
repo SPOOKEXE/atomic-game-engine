@@ -1,10 +1,11 @@
 --!strict
--- Tornadoes over a town: seven strengths and a rope, one at a time or three at once. The wind of each is
+-- Tornadoes over a town: seven strengths and six shapes, one at a time or three at once. The wind of each is
 -- one `WeatherVortex`; the funnel, the dust, the rubbish and the town all go by it. It strips roofs and
 -- power lines first, lifts whole houses when it is strong, and pulls trees out by the roots. "Reset
 -- scene" builds everything again. The `Weather` demo is the same town under every other weather.
 --
--- A run without a mouse takes attributes: `Size`, `Hour`, and `At` for how near it starts, in metres.
+-- A run without a mouse takes attributes: `Size`, `Shape`, `Hour`, `At` for how near it starts, in metres, and
+-- `Life` for how far it grows, 0 to 1, so that a picture may show it on its way down.
 --
 --     client --script Tornado.luau --flag demo.attributes=Size=EF5,At=200
 local Air = require((script :: any).StormKit.Air)
@@ -13,6 +14,7 @@ local Stage = require((script :: any).StormKit.Stage)
 local Twister = require((script :: any).StormKit.Twister)
 
 local size = Twister.SizeNamed(tostring(script:GetAttribute("Size") or "EF3")) or Twister.Sizes[4]
+local shape = Twister.ShapeNamed((string.gsub(tostring(script:GetAttribute("Shape") or "Cone"), "_", " "))) or Twister.Shapes[1]
 local pace = 1
 local wanders = true
 
@@ -20,8 +22,16 @@ local function setSize(name: string)
 	size = assert(Twister.SizeNamed(name))
 	Stage.Tell("Size", name)
 	for _, storm in Stage.Storms do
-		Twister.Resize(storm.Twister, size)
+		Twister.Remake(storm.Twister, size, storm.Twister.Shape)
 		storm.Pace = size.Pace * pace
+	end
+end
+
+local function setShape(name: string)
+	shape = assert(Twister.ShapeNamed(name))
+	Stage.Tell("Shape", name)
+	for _, storm in Stage.Storms do
+		Twister.Remake(storm.Twister, storm.Twister.Size, shape)
 	end
 end
 
@@ -29,8 +39,9 @@ end
 local function drop(far: number)
 	local turn = math.pi + (math.random() - 0.5) * 1.1
 	local at = Vector3.new(math.cos(turn), 0, math.sin(turn)) * far
-	local storm = Stage.Drop(size, at, Vector3.new(-at.X, 0, -at.Z), wanders)
+	local storm = Stage.Drop(size, shape, at, Vector3.new(-at.X, 0, -at.Z), wanders)
 	storm.Pace = size.Pace * pace
+	return storm
 end
 
 local hour = script:GetAttribute("Hour")
@@ -41,6 +52,11 @@ companion:SetAttribute("Panel", script:GetAttribute("Panel"))
 Stage.On("Size", function(name)
 	if type(name) == "string" and Twister.SizeNamed(name) ~= nil then
 		setSize(name)
+	end
+end)
+Stage.On("Shape", function(name)
+	if type(name) == "string" and Twister.ShapeNamed(name) ~= nil then
+		setShape(name)
 	end
 end)
 Stage.On("Do", function(what)
@@ -93,6 +109,7 @@ end)
 
 Stage.Start(Air.Looks.Supercell, if type(hour) == "number" then hour else 17, CFrame.lookAt(Vector3.new(74, 0.4, 0), Vector3.new(-100, 0.4, 0)))
 Stage.Tell("Size", size.Name)
+Stage.Tell("Shape", shape.Name)
 Stage.Tell("Pace", 1)
 Stage.Tell("Wander", true)
 Stage.Tell("Sky", "Supercell")
@@ -101,4 +118,9 @@ Stage.On("Reset", function()
 	drop(420)
 end)
 local near = script:GetAttribute("At")
-drop(if type(near) == "number" then near else 420)
+local begun = drop(if type(near) == "number" then near else 420)
+local grows = script:GetAttribute("Life")
+if type(grows) == "number" then
+	begun.Goal = math.clamp(grows, 0.02, 1)
+	Twister.SetLife(begun.Twister, begun.Goal, 0)
+end

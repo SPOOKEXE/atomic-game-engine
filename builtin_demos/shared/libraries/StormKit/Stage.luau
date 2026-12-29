@@ -20,8 +20,8 @@ local Stage = {}
 
 -- The most tornadoes at once: the weather holds four vortices.
 Stage.MOST = 3
--- Seconds a tornado takes to come down and to go.
-local GROW, FADE = 7, 6
+-- Seconds a tornado takes to come down, to get thin when it is over, and to lift off then.
+local GROW, THIN, FADE = 20, 9, 8
 -- How far out a tornado turns round, so it stays in the country that is built.
 local FAR = 620
 -- The numbers of the weather a slider may set, as `Set` and the name.
@@ -75,13 +75,12 @@ local function windAt(at: Vector3): Vector3
 	return wind
 end
 
--- Lets a tornado down at `at`. It grows for some seconds before it is at full strength.
-function Stage.Drop(size: Twister.Size, at: Vector3, way: Vector3, wanders: boolean?): Storm
+-- Lets a tornado down at `at`. It takes `GROW` seconds to form.
+function Stage.Drop(size: Twister.Size, shape: Twister.Shape, at: Vector3, way: Vector3, wanders: boolean?): Storm
 	while #storms >= Stage.MOST do
 		Twister.Remove((table.remove(storms, 1) :: Storm).Twister)
 	end
-	local twister = Twister.New(weather, size, Vector3.new(at.X, 0, at.Z))
-	Twister.SetLife(twister, 0.02)
+	local twister = Twister.New(weather, size, shape, Vector3.new(at.X, 0, at.Z))
 	local storm: Storm = {
 		Twister = twister,
 		Way = if way.Magnitude > 0.01 then way.Unit else Vector3.new(1, 0, 0),
@@ -94,7 +93,7 @@ function Stage.Drop(size: Twister.Size, at: Vector3, way: Vector3, wanders: bool
 	return storm
 end
 
--- Has every tornado lift off and fade.
+-- Has every tornado rope out and lift off.
 function Stage.Lift()
 	for _, storm in storms do
 		storm.Goal = 0
@@ -105,20 +104,27 @@ local function stepStorms(delta: number)
 	for index = #storms, 1, -1 do
 		local storm = storms[index]
 		local twister = storm.Twister
-		if twister.Life ~= storm.Goal then
-			local pace = delta / (if storm.Goal > twister.Life then GROW else FADE)
-			Twister.SetLife(twister, twister.Life + math.clamp(storm.Goal - twister.Life, -pace, pace))
-			if storm.Goal == 0 and twister.Life <= 0.01 then
+		local life, age = twister.Life, twister.Age
+		if storm.Goal == 0 then
+			-- One that never got strong has nothing to get thin.
+			age = math.min(age + delta / THIN, 1)
+			if age >= 1 or life < 0.3 then
+				life -= delta / FADE
+			end
+			if life <= 0.01 then
 				Twister.Remove(twister)
 				table.remove(storms, index)
 				continue
 			end
+		else
+			life = math.min(life + delta / GROW, storm.Goal)
 		end
+		Twister.Bend(twister, delta)
+		Twister.SetLife(twister, life, age)
 		local foot = Twister.Foot(twister)
 		if foot == nil then
 			continue
 		end
-		Twister.Follow(twister, foot, Air.BASE)
 		if storm.Wanders then
 			local turn = 0.35 * math.noise(clock * 0.13, index * 7.3, 0.5) * delta
 			storm.Way = CFrame.Angles(0, turn, 0):VectorToWorldSpace(storm.Way)
@@ -127,12 +133,13 @@ local function stepStorms(delta: number)
 		if foot.Magnitude > FAR and foot:Dot(storm.Way) > 0 then
 			storm.Way = (Vector3.new(random:NextNumber(-120, 120), 0, random:NextNumber(-60, 60)) - foot).Unit
 		end
-		local velocity = storm.Way * storm.Pace
+		-- It hardly travels until it is grown.
+		local velocity = storm.Way * storm.Pace * (0.2 + 0.8 * twister.Life)
 		if (velocity - storm.Steered).Magnitude > 0.25 then
 			storm.Steered = velocity
 			Twister.Steer(twister, velocity)
 		end
-		Grove.Step(delta, if twister.Life > 0.3 then foot else nil, twister.Size.Core, windAt)
+		Grove.Step(delta, if twister.Life > 0.3 then foot else nil, twister.Size.Core * twister.Shape.Wide, windAt)
 	end
 end
 
@@ -206,8 +213,8 @@ local function publish()
 		local storm = storms[index]
 		local foot = if storm ~= nil then Twister.Foot(storm.Twister) else nil
 		state:SetAttribute(`Foot{index}`, foot)
-		state:SetAttribute(`Force{index}`, if storm ~= nil then storm.Twister.Size.Wind * storm.Twister.Life else nil)
-		state:SetAttribute(`Core{index}`, if storm ~= nil then storm.Twister.Size.Core else nil)
+		state:SetAttribute(`Force{index}`, if storm ~= nil then Twister.Force(storm.Twister) else nil)
+		state:SetAttribute(`Core{index}`, if storm ~= nil then storm.Twister.Size.Core * storm.Twister.Shape.Wide else nil)
 	end
 end
 
@@ -321,7 +328,7 @@ function Stage.Start(start: Air.Look, hour: number, spawnAt: CFrame, step: ((del
 		stepStorms(delta)
 		local strongest = Air.Wind.Magnitude * 1.3
 		for _, storm in storms do
-			strongest = math.max(strongest, storm.Twister.Size.Wind * storm.Twister.Life)
+			strongest = math.max(strongest, Twister.Force(storm.Twister))
 		end
 		Wreck.Step(delta, strongest, windAt)
 		Blown.Step(delta, windAt)

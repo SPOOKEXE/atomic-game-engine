@@ -57,7 +57,10 @@ StormView.Start({
 	},
 	Sections = {
 		{ Name = "Strength", Open = true, Rows = {
-			{ Kind = "grid", Key = "Size", Columns = 3, Choices = { "EF0", "EF1", "EF2", "EF3", "EF4", "EF5", "Rope", "Monster" } },
+			{ Kind = "grid", Key = "Size", Columns = 3, Choices = { "EF0", "EF1", "EF2", "EF3", "EF4", "EF5", "Monster" } },
+		} },
+		{ Name = "Shape", Open = true, Rows = {
+			{ Kind = "grid", Key = "Shape", Columns = 3, Choices = { "Cone", "Stovepipe", "Wedge", "Rope", "Snake", "Many whirls" } },
 		} },
 		{ Name = "Tornado", Open = true, Rows = {
 			{ Kind = "grid", Key = "Do", Choices = { "New tornado", "Three at once", "Come to me", "Lift off" } },

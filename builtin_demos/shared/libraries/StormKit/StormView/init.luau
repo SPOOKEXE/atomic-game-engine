@@ -94,7 +94,7 @@ local function follow()
 		end
 		on = character
 		local ahead = root.CFrame.LookVector
-		camera.CFrame = CFrame.lookAt(root.Position - ahead * 15 + Vector3.new(0, 5, 0), root.Position + ahead * 20 + Vector3.new(0, 6, 0))
+		camera.CFrame = CFrame.lookAt(root.Position - ahead * 15 + Vector3.new(0, 5, 0), root.Position + ahead * 20 + Vector3.new(0, 11, 0))
 		camera.CameraSubject = humanoid
 		camera.CameraType = Enum.CameraType.Custom
 	end)

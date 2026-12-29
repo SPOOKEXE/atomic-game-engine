@@ -31,11 +31,14 @@ export type Look = {
 	Degrees: number,
 	-- A green cast, as under a cloud full of hail.
 	Green: number,
+	-- How far out the cloud goes, in metres, and how much of the open sky shines in under its edge.
+	Reach: number,
+	Rim: number,
 }
 
 local FAIR: Look = {
 	Cover = 0.3, Thick = 0.2, Dark = 0, Rain = 0, Snow = 0, Hail = 0, Strikes = 0, Flicker = 0,
-	Wind = 4, Gust = 0.3, Sight = 9000, Dust = 0, Degrees = 21, Green = 0,
+	Wind = 4, Gust = 0.3, Sight = 9000, Dust = 0, Degrees = 21, Green = 0, Reach = 12288, Rim = 0,
 }
 
 local function look(change: { [string]: number }): Look
@@ -82,7 +85,7 @@ Air.Looks = {
 	}),
 	Supercell = look({
 		Cover = 0.9, Thick = 1, Dark = 0.72, Rain = 9, Hail = 0.12, Strikes = 7, Flicker = 0.9, Wind = 12, Gust = 0.4,
-		Sight = 3800, Degrees = 22, Green = 0.6,
+		Sight = 5200, Degrees = 22, Green = 0.45, Reach = 1700, Rim = 0.9,
 	}),
 } :: { [string]: Look }
 
@@ -136,7 +139,7 @@ function Air.Make(start: Look, clockTime: number): WeatherCompute
 	weather.LayerName = "storm"
 	weather.Seed = 957
 	weather.Domain = Enum.WeatherDomain.Horizon
-	weather.HorizonDistanceMetres = 12288
+	weather.HorizonDistanceMetres = start.Reach
 	weather.CellSizeMetres = 64
 	weather.BaseHeightMetres = Air.BASE
 	weather.ThicknessMetres = 1024
@@ -257,6 +260,7 @@ local function paint()
 	local horizon = blend(blend(NIGHT.Horizon, DAY.Horizon, day), DUSK.Horizon, dusk * 0.85)
 	local dim = 0.05 + 0.95 * day
 	local lid = Color3.new(grey.R * dim, grey.G * dim, grey.B * dim)
+	local open = horizon
 	-- Under a closed sky a strip of light is left at its rim, lower when the sun is.
 	zenith = blend(zenith, lid, closed)
 	horizon = blend(horizon, blend(lid, horizon, 0.18 + 0.34 * now.Flicker), closed)
@@ -267,6 +271,7 @@ local function paint()
 	local veil = smooth(1 / 700, 1 / 160, falling)
 	local murk = blend(lid, horizon, 0.3 + 0.7 * now.Dust)
 	zenith, horizon = blend(zenith, murk, veil), blend(horizon, murk, math.max(veil, closed * 0.8 * (1 - now.Flicker)))
+	horizon = blend(horizon, open, now.Rim * (1 - veil) * (1 - now.Dust))
 	sky.ZenithColor = shown(zenith)
 	sky.HorizonColor = shown(horizon)
 	sky.GroundColor = shown(Color3.new(horizon.R * 0.6, horizon.G * 0.6, horizon.B * 0.58))
@@ -355,6 +360,10 @@ function Air.Step(delta: number, near: Vector3?)
 		weather.HailIntensity = now.Hail
 		weather.StormIntensity = now.Flicker
 		weather.LightningRate = now.Flicker * 1.2
+		-- Another reach lays the cloud out anew, so it goes there in steps.
+		if math.abs(now.Reach / weather.HorizonDistanceMetres - 1) > 0.12 or now.Reach == to.Reach then
+			weather.HorizonDistanceMetres = now.Reach
+		end
 		soak(step)
 		hail.Enabled = now.Hail > 0.03
 		if hail.Enabled then

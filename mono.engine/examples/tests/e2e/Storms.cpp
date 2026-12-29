@@ -197,7 +197,13 @@ TEST_CASE("the tornado demo tears its town up and puts it back", "[examples][tor
 	CHECK(suite.World.CountMatching<engine::scene::WeatherVortex>() == 1);
 	suite.Holds("workspace.Funnel.Source == weather.Tornado and workspace.Specks.Source == weather.Tornado");
 
+	// The wind on the ground is there first, and the funnel comes down out of the cloud after it.
+	suite.Go(6);
+	const std::string foot =
+		"weather.Tornado:SampleVortex(state:GetAttribute('Foot1') + Vector3.new(0, 5, 0))";
+	suite.Holds("state:GetAttribute('Force1') > 40 and " + foot + ".Condensation < 0.05");
 	suite.Go(22);
+	suite.Holds(foot + ".Condensation > 0.3");
 	CHECK(suite.Number("Torn") > 60);
 	CHECK(suite.Number("Lifted") >= 1);
 
@@ -207,9 +213,13 @@ TEST_CASE("the tornado demo tears its town up and puts it back", "[examples][tor
 	CHECK(suite.PartsOfTheTown() == whole);
 	CHECK(suite.World.CountMatching<engine::scene::WeatherVortex>() == 1);
 
-	for (const char *size : {"EF0", "EF1", "EF2", "EF3", "EF4", "EF5", "Monster", "Rope"}) {
+	for (const char *size : {"EF0", "EF1", "EF2", "EF3", "EF4", "EF5", "Monster"}) {
 		suite.Ask("Size", "'" + std::string(size) + "'");
 		suite.Holds("state:GetAttribute('Size') == '" + std::string(size) + "'");
+	}
+	for (const char *shape : {"Stovepipe", "Wedge", "Rope", "Snake", "Many whirls", "Cone"}) {
+		suite.Ask("Shape", "'" + std::string(shape) + "'");
+		suite.Holds("state:GetAttribute('Shape') == '" + std::string(shape) + "'");
 	}
 	suite.Ask("Do", "'Three at once'");
 	CHECK(suite.World.CountMatching<engine::scene::WeatherVortex>() == 3);
@@ -217,8 +227,9 @@ TEST_CASE("the tornado demo tears its town up and puts it back", "[examples][tor
 	suite.Ask("Pause", "true");
 	suite.Holds("weather.Paused");
 	suite.Ask("Pause", "false");
+	// They get thin and lift off.
 	suite.Ask("Do", "'Lift off'");
-	suite.Go(8);
+	suite.Go(18);
 	CHECK(suite.World.CountMatching<engine::scene::WeatherVortex>() == 0);
 
 	for (const char *file : {"wind", "circulation", "rain", "debris", "thunder", "hail"}) {

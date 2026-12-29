@@ -86,7 +86,7 @@ local function turnPage()
 	end
 	if page.Tornado ~= nil then
 		local size = assert(Twister.SizeNamed(page.Tornado))
-		Stage.Drop(size, Vector3.new(-430, 0, -110), Vector3.new(1, 0, 0.22))
+		Stage.Drop(size, Twister.Shapes[1], Vector3.new(-430, 0, -110), Vector3.new(1, 0, 0.22))
 	elseif page.Lift then
 		Stage.Lift()
 	end
