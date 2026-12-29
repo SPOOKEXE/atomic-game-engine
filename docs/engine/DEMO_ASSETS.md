@@ -36,6 +36,7 @@ Build `client`, `studio` or `server`. There is nothing to register.
 | `mesh` | `glb` `gltf` `bin` `fbx` `obj` `mtl` |
 | `image`, pictures | `png` `jpg` `jpeg` `bmp` `gif` `svg` `psd` |
 | `image`, materials and graphs | `mat` `imagegraph` `glsl` |
+| `light`, light that Studio baked into a `LightProbeVolume`, copied as it is | `atex` |
 | `image`, sheets of frames | `flipbook` |
 | `audio` | `wav` `ogg` `flac` `mp3` |
 | `video` | `mpg` `mpeg` |

@@ -15,7 +15,7 @@
 # nor configure the build again when they change.
 set(MONO_DEMO_ASSET_EXTENSIONS
 	glb gltf bin fbx obj mtl
-	png jpg jpeg bmp gif svg psd
+	png jpg jpeg bmp gif svg psd atex
 	mat flipbook imagegraph glsl
 	wav ogg flac mp3
 	mpg mpeg)
