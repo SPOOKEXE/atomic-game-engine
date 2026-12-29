@@ -154,7 +154,7 @@ Coat Painted(int kind, float t, float y, float h, int part, float s, float out_,
 		if (part == 1) c.Colour = mix(c.Colour, vec3(0.9), smoothstep(0.8, 0.95, out_) * step(s, 0.2));
 	} else if (kind == SWEEPER) {
 		// One sees into it: a silver belly in front, and a copper glass behind with the backbone in it.
-		c.Colour = mix(vec3(0.98, 0.52, 0.30), vec3(0.62, 0.27, 0.15), smoothstep(-0.2, 0.9, up));
+		c.Colour = mix(vec3(1.0, 0.64, 0.42), vec3(0.72, 0.36, 0.20), smoothstep(-0.2, 0.9, up));
 		c.Colour = mix(c.Colour, vec3(0.92, 0.80, 0.66), fin ? 0.0 : smoothstep(0.42, 0.30, t) * smoothstep(0.5, -0.1, h));
 		c.Colour = mix(c.Colour, vec3(0.30, 0.08, 0.04), fin ? 0.0 : 0.6 * Bar(y, 0.012, 0.006, 0.004) * smoothstep(0.3, 0.4, t));
 		c.Metal = fin ? 0.25 : mix(0.45, 0.85, smoothstep(0.5, 0.3, t)); c.Rough = 0.16; c.Clear = fin ? 1.0 : 0.35 + 0.5 * smoothstep(0.3, 0.6, t);
@@ -251,9 +251,14 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	// Light goes into thin skin on one side and comes out on the other.
 	float clear = c.Clear * (1.0 - ball);
 	vec3 through = colour * (lighting.OutdoorAmbient.rgb * 0.30 + lighting.Direct.rgb * 0.16 * (0.4 + 0.6 * abs(dot(n, normalize(lighting.Direction.xyz)))));
-	o.Albedo = mix(colour, colour * 0.75, clear);
+	// And the water behind is seen through it, bright above and deep blue below.
+	vec3 behind = mix(vec3(0.012, 0.16, 0.40), vec3(0.12, 0.58, 0.78), smoothstep(-0.15, 0.75, -i.View.y));
+	through += behind * mix(vec3(1.0), colour, 0.4) * (kind == SWEEPER ? 0.5 : 0.3);
+	// The water's pass takes glow away in the shade of rock and keeps what the albedo can give back, so part of the
+	// blue is painted on.
+	o.Albedo = mix(colour, vec3(0.42, 0.80, 0.98) * mix(vec3(1.0), colour, 0.35), clear * (kind == SWEEPER ? 0.75 : 0.3));
 	// Bright sand and the water itself throw light back up from below.
-	vec3 fill = colour * lighting.OutdoorAmbient.rgb * vec3(0.75, 1.0, 1.0) * (0.10 + 0.22 * clamp(0.6 - n.y, 0.0, 1.0));
+	vec3 fill = colour * lighting.OutdoorAmbient.rgb * vec3(0.75, 1.0, 1.0) * (0.22 + 0.30 * clamp(0.6 - n.y, 0.0, 1.0));
 	o.Emissive = through * clear + fill * (1.0 - ball) + colour * edge * 0.05;
 	// Silver is a mirror of the sea: bright from above, blue from the side, green from the sand. So a fish that leans
 	// flashes, and one that does not is hard to see.
