@@ -21,7 +21,7 @@ SDL's WebGPU backend, made to run this engine's renderer in a browser.
   the target, mips of array, cube and 3D textures.
 
 diff --git a/src/gpu/webgpu/SDL_gpu_webgpu.c b/src/gpu/webgpu/SDL_gpu_webgpu.c
-index 5fd6ff4..01151b5 100644
+index 5fd6ff4..c77733b 100644
 --- a/src/gpu/webgpu/SDL_gpu_webgpu.c
 +++ b/src/gpu/webgpu/SDL_gpu_webgpu.c
 @@ -30,6 +30,8 @@
@@ -2034,7 +2034,7 @@ index 5fd6ff4..01151b5 100644
 +    }
 +    if (storageTextures > renderer->storageTextureLimit || storageBuffers > renderer->storageBufferLimit) {
 +        WEBGPU_ReleaseComputePipeline(device, (SDL_GPUComputePipeline *)pipeline);
-+        SDL_SetError("it uses %u storage textures and %u storage buffers, and this device allows %u and %u",
++        SDL_SetError("not supported here: it uses %u storage textures and %u storage buffers, and this device allows %u and %u",
 +                     storageTextures, storageBuffers, renderer->storageTextureLimit, renderer->storageBufferLimit);
 +        return NULL;
 +    }

@@ -8,6 +8,7 @@
 // suite that holds that line.
 
 #include "DisplayColour.hpp"
+#include "RenderSettings.hpp"
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "RendererTestHooks.hpp"
@@ -26,6 +27,7 @@
 
 #include <engine/core/Assert.hpp>
 #include <engine/core/Clock.hpp>
+#include <engine/core/Config.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
@@ -157,6 +159,11 @@ namespace engine::render {
 	}
 
 	SDL_GPUComputePipeline *Renderer::Impl::MakeComputePipeline(const ComputeShape &shape) const {
+		// Every user of these draws without them when they are missing.
+		const std::string_view name = shape.Name;
+		if ((name.starts_with("ray-") || name.starts_with("path-")) &&
+			!core::Config::Read(settings::TRACED_LIGHT).Boolean)
+			return nullptr;
 		const std::vector<uint8_t> code = BuiltInShaderCode(shape.Name);
 		if (code.empty()) return nullptr;
 
@@ -176,7 +183,11 @@ namespace engine::render {
 
 		SDL_GPUComputePipeline *pipeline = CreateDeviceCompute(Device, info);
 		if (!pipeline) {
-			ENGINE_ERROR("SDL_CreateGPUComputePipeline failed for {}: {}", shape.Name, SDL_GetError());
+			// The page's driver says so of a program that needs more storage than the device allows.
+			if (const std::string_view why = SDL_GetError(); why.starts_with("not supported here"))
+				ENGINE_INFO("{} is {}", shape.Name, why);
+			else
+				ENGINE_ERROR("SDL_CreateGPUComputePipeline failed for {}: {}", shape.Name, why);
 		}
 		return pipeline;
 	}

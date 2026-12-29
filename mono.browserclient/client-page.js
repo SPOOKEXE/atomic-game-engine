@@ -97,7 +97,8 @@ async function start({ demo, server, key, extra }) {
 	const why = await missing();
 	if (why) return fail("This browser cannot run the client", why);
 
-	const options = ["--vsync", ...extra];
+	// Chrome needs half a minute to build each program that traces light.
+	const options = ["--vsync", "--flag", "render.traced-light=false", ...extra];
 	const way = server ? route(server) : null;
 	if (server && !way) return fail("That is not the address of a server", server);
 	if (way) options.push("--connect", way.endpoint);

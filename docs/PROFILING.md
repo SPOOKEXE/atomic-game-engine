@@ -142,7 +142,7 @@ environment, where `render.gpu-queues` is `ATOMIC_RENDER_GPU_QUEUES`. A test or
 benchmark binary reads only the environment.
 
 - `render.*` says how fast a run without a window draws, which depth format and GPU
-  queues it uses, whether mesh deformation is timed, and where `render.probe.dir`
+  queues it uses, whether traced light is allowed, whether mesh deformation is timed, and where `render.probe.dir`
   writes the stages of a frame.
 - `portal.trace.*` logs one part of a crossing between worlds each
   (`engine/world/PortalTrace.hpp`). The server has these too.

@@ -10,6 +10,7 @@ namespace engine::render {
 			settings::FRAME_RATE,
 			settings::DEPTH_FORMAT,
 			settings::GPU_QUEUES,
+			settings::TRACED_LIGHT,
 			settings::DEFORM_TIMING,
 			settings::PROBE_DIRECTORY,
 			settings::PROBE_FIRST,

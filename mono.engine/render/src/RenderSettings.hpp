@@ -27,6 +27,12 @@ namespace engine::render::settings {
 		"off",
 		"Use the private GPU queue backend: off, serial or parallel"
 	};
+	inline constexpr core::FlagDescription TRACED_LIGHT{
+		"render.traced-light",
+		core::FlagKind::Boolean,
+		"true",
+		"Whether worlds may be lit by traced rays. Off draws them with the light they have without"
+	};
 	inline constexpr core::FlagDescription DEFORM_TIMING{
 		"render.deform-timing",
 		core::FlagKind::Boolean,

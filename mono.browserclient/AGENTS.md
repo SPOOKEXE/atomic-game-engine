@@ -25,6 +25,9 @@ the small amount of JavaScript around it, the shader translator, and what packs 
 - WebGPU drops a whole frame for one refused call. A new shader is proven by the page drawing with 0 faults.
 - `barrier()` in a compute shader needs control flow that WebGPU can see is the same in every lane: no early `return`
   that depends on a buffer before it.
+- A loop that draws nothing still has to give the browser a turn: `Renderer::EndTurn`. Without it no socket is heard.
+- Chrome needs half a minute to build each program of `ray-lighting.glsl`, so the page starts the client with
+  `render.traced-light=false`. `&arg=--flag&arg=render.traced-light=true` turns it on again.
 - A page has no UDP. `net/src/platform/web/UdpTransport.cpp` sends each datagram as a WebSocket message to the TCP port
   with the same number, which a server opens with `--page-origin`.
 
@@ -33,4 +36,5 @@ the small amount of JavaScript around it, the shader translator, and what packs 
 - `just browser-setup` once, then `just browser`. `just browser-check` plays demos in a headless Chrome and fails on any
   fault; its pictures land beside the page, and somebody has to look at them.
 - `-DMONO_BROWSER_LINK_LEVEL=1` links in seconds instead of minutes and names functions in stack traces.
-- Headless Chrome draws in software, so its frame rate says nothing about a graphics card.
+- `check.mjs` draws in software unless it is given `--card`, so without it the frame rate says nothing and programs that
+  need much storage are refused. The page's `?server=` needs a server started with `--page-origin http://localhost:PORT`.
