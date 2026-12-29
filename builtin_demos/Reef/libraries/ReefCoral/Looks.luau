@@ -63,16 +63,18 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 -- How the current moves what is soft. The swell goes along the lane and back; things side by side follow it one
 -- after another. It is the whole of a `Vertex`, for the engine takes that function alone out of the text.
 local CURRENT = [[
-#pragma parameter float clock = 0
+#pragma parameter float clock = 0 // the film's second, less the world's own while the film runs
+#pragma parameter float runs = 0
 #pragma parameter float swell = 1
 void Vertex(inout VertexInput v) {
 	vec4 row = v.Attribute[1];
+	float now = clock + runs * v.Time;
 	v.Attribute[3] = vec4(v.Local, 0.0);
 	float when = dot(v.Origin.xz, vec2(0.21, 0.47)) + row.y;
-	float there = sin(clock * 1.05 + when) * 0.75 + sin(clock * 0.47 + when * 0.6) * 0.4 + 0.25;
-	vec3 along = vec3(0.32 * sin(clock * 0.6 + when * 1.3), -0.22 * there * there, there);
+	float there = sin(now * 1.05 + when) * 0.75 + sin(now * 0.47 + when * 0.6) * 0.4 + 0.25;
+	vec3 along = vec3(0.32 * sin(now * 0.6 + when * 1.3), -0.22 * there * there, there);
 	float small = row.y * 9.0 + dot(v.Local, vec3(5.0, 3.0, 6.0));
-	vec3 tremble = vec3(sin(clock * 2.3 + small), 0.5 * sin(clock * 1.9 + small * 1.3), cos(clock * 2.1 + small * 0.8));
+	vec3 tremble = vec3(sin(now * 2.3 + small), 0.5 * sin(now * 1.9 + small * 1.3), cos(now * 2.1 + small * 0.8));
 	v.Position += (along * row.x + tremble * row.z) * swell;
 }
 ]]
@@ -173,6 +175,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 export type Set = { [string]: Material }
 
 local soft: { Material } = {}
+-- What they were told last, and the second of the film before this one.
+local told, ran = math.huge, false
+local before = math.huge
 
 -- Makes every material. `Move` is for the ones that sway.
 function Looks.Make(): Set
@@ -207,13 +212,24 @@ function Looks.Make(): Set
 		Mantle = Look.Material("ReefMantle", Look.Shader("ReefClamMantle", MANTLE), { Pictures = { relief = "brain" } }),
 	}
 	soft = { set.Flesh, set.Grass, set.Fan, set.Mantle }
+	told, before = math.huge, math.huge
 	return set
 end
 
--- Moves everything soft to where it is at this second of the film.
+-- Moves everything soft to where it is at this second of the film. A new value on a material makes the engine look
+-- again at every part that wears it, and those are thousands. So the shader counts on by the world's clock, and is
+-- told only when the film stands still, goes on or jumps.
 function Looks.Move(clock: number)
+	local runs = clock ~= before
+	before = clock
+	local base = if runs then clock - time() else clock
+	if runs == ran and math.abs(base - told) < 0.03 then
+		return
+	end
+	told, ran = base, runs
 	for _, material in soft do
-		material:SetMaterialParameter("clock", clock)
+		material:SetMaterialParameter("clock", base)
+		material:SetMaterialParameter("runs", if runs then 1 else 0)
 	end
 end
 
