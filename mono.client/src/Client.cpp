@@ -2872,6 +2872,8 @@ namespace client {
 			Views.Track(Replicated, engine::core::Name("client.replica"), entities * 2);
 
 			ENGINE_INFO("joined: {} entities at tick {}", entities, Connection->Applied());
+			// What was said about the way here is soon old news.
+			ToastUntil = std::min(ToastUntil, Clock.Now() + 5.0);
 		}
 
 		if (ReportedJoin)
@@ -2911,9 +2913,19 @@ namespace client {
 					Settings.ConnectAddress,
 					refused ? "was refused" : "was lost"
 				);
-				// Long enough to be read by somebody who looks up when no world comes.
-				constexpr double ADVICE_SECONDS = 20.0;
-				if (refused && !Connection->Advice().empty()) ShowToast(Connection->Advice(), ADVICE_SECONDS);
+				// Long enough to be read by somebody who looks up when no world comes, and
+				// longer when nothing else will happen.
+				constexpr double ADVICE_SECONDS = 20.0, LAST_WORD_SECONDS = 600.0;
+				if (refused)
+					ShowToast(
+						Connection->Advice().empty() ? "The server did not answer, or did not let you in."
+													 : Connection->Advice(),
+						LAST_WORD_SECONDS
+					);
+				else if (ReconnectsLeft > 0)
+					ShowToast("The connection to the server was lost. Trying again.", ADVICE_SECONDS);
+				else
+					ShowToast("The connection to the server was lost.", LAST_WORD_SECONDS);
 				// A running teleport has its own way back.
 				Teleport.Fail("the connection was lost");
 				if (Teleport.Active()) return;

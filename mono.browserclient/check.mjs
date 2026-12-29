@@ -2,6 +2,7 @@
 //
 //   node check.mjs URL [--picture=FILE.png] [--seconds=20] [--settle=2] [--until=REGEX]
 //                      [--keys=w:1500,space:100] [--arg=--chrome-switch]... [--all] [--card]
+//                      [--resize=900x500]
 //
 // Draws in software, which any machine can. --card draws on the graphics card, on Linux through Vulkan.
 //
@@ -16,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const options = { picture: "", seconds: 20, settle: 2, until: "", keys: "", arg: [], all: false, card: false };
+const options = { picture: "", seconds: 20, settle: 2, until: "", keys: "", resize: "", arg: [], all: false, card: false };
 let url = "";
 for (const given of process.argv.slice(2)) {
 	const named = /^--([a-z]+)(?:=(.*))?$/s.exec(given);
@@ -123,6 +124,11 @@ void (async () => {
 })();
 const why = await reached;
 
+if (options.resize) {
+	await sleep(Number(options.settle));
+	const [width, height] = options.resize.split("x").map(Number);
+	await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, session);
+}
 const KEYS = { space: ["Space", " ", 32], w: ["KeyW", "w", 87], a: ["KeyA", "a", 65], s: ["KeyS", "s", 83], d: ["KeyD", "d", 68] };
 await sleep(Number(options.settle));
 for (const press of options.keys.split(",").filter(Boolean)) {
