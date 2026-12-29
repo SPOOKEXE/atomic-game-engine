@@ -559,7 +559,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	-- Who is still there. By chances of their own, so that a plan stays as it is when these change.
 	local home = Random.new(options.Seed + 7001)
 	-- How likely one of a kind is lit in a settlement, and out in the land.
-	local TOWN = { Cabin = 0.5, Farmhouse = 0.75, Chapel = 0.35, Boathouse = 0.3, Smokehouse = 0.12, Pier = 1 } :: { [string]: number }
+	local TOWN = { Cabin = 0.7, Farmhouse = 0.9, Chapel = 0.5, Boathouse = 0.5, Smokehouse = 0.15, Pier = 1 } :: { [string]: number }
 	local LAND = { TrapperCabin = 0.55, RadioStation = 0.7, Camp = 0.6, Lookout = 0.5 } :: { [string]: number }
 	for _, site in sites do
 		local burning, dark = 0, {} :: { Building }
@@ -575,7 +575,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			end
 		end
 		-- No settlement is all dark.
-		while settled and burning < 4 and #dark > 0 do
+		while settled and burning < 5 and #dark > 0 do
 			(table.remove(dark, home:NextInteger(1, #dark)) :: Building).Lit = true
 			burning += 1
 		end

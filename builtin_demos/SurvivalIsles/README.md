@@ -26,9 +26,11 @@ Attributes of the script start it as you like, such as `--flag demo.attributes=S
 
 | Library | |
 |---|---|
-| `IslePlan` | Reads the land and says where people would have lived: the harbour where the sea is near and the ground is level, hamlets by water, the lighthouse on the cape, the lookout on a top. Roads look for the easiest way between them. The same seed gives the same plan. |
+| `IslePlan` | Reads the land and says where people would have lived: the harbour where the sea is near and the ground is level, hamlets by water, the lighthouse on the cape, the lookout on a top. Roads look for the easiest way between them, and you come ashore where a town or the lighthouse is in view. The same seed gives the same plan. |
 | `IsleTown` | Puts a plan on the ground: a `TerrainPad` under each house, a `TerrainRoad` for each road, and the houses nearest to you first. |
 | `IsleKit` | Builds the houses, see below. |
+| `IsleStrew` | Ledges and boulders on slopes, tops and capes, and stones, driftwood and wrack on the beaches: some ten thousand points of six `InstanceGroup`s. Keeps off houses and roads. Only large rocks have a shape to bump into. |
+| `IsleLamps` | From dusk till dawn, on the player's machine: windows, lanterns, camp fires and the beam of the lighthouse. |
 | `IsleLife` | Hunger, thirst, warmth, what lies in a house, fires and felled trees. The server decides all of it. |
 | `IsleHands`, `IsleHud` | Axe and lantern in view, and the panel. |
 
@@ -58,6 +60,13 @@ work over frames, and more. Under `Anchor` a building holds attachments: `Loot` 
 `Way` with an `Order` for the walk from the door through the rooms and up the stairs.
 
 `IsleKit.Tools` names what `Tool` makes: axe, lantern and the things to find. The first two have their pivot in the hand, the others at their foot.
+
+### Lamps
+
+`Lit = true` builds a house somebody is in: a lantern hangs by its door. Attachments named `Lamp` under `Anchor` say where light comes from, and their
+attribute `Lamp` what kind it is: `room`, `door`, `post`, `table`, `fire` or `tower`. The kit makes no lights itself. `IslePlan` chooses by the seed who
+is at home, and `IsleLamps` lights those houses by the attribute `Hour` of `Lighting`, each at a time of its own. Panes and flames glow as
+surfaces and are seen from far away. Six real lights go to the lamps nearest to the eye, and two of them throw shadows.
 
 ### What it costs
 

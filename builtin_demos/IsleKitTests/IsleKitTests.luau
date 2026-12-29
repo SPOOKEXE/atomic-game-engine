@@ -174,6 +174,41 @@ for name, stone in { Chapel = false, Farmhouse = false, Croft = true } do
 	model:Destroy()
 end
 
+-- A house somebody is in has a lamp in its rooms and one by the door. Others say so and are the same house without them.
+local LAMPS = { room = true, door = true, post = true, table = true, fire = true, tower = true }
+for name, wants in { Cabin = "room", Farmhouse = "door", Pier = "post", Camp = "fire", Lighthouse = "tower" } do
+	local lit = IsleKit.Build(name, CFrame.new(), 4, workspace, { Lit = true })
+	local found = false
+	for _, mark in marks(lit, "Lamp") do
+		local kind = mark:GetAttribute("Lamp") :: string
+		check(`{name}: a lamp of the kind {kind} is known`, LAMPS[kind] == true)
+		found = found or kind == wants
+	end
+	check(`{name}: lit, it has a lamp of the kind {wants}`, found and lit:GetAttribute("Lit") == true)
+	lit:Destroy()
+	local dark = IsleKit.Build(name, CFrame.new(), 4, workspace, { Lit = false })
+	check(`{name}: dark, it says so`, dark:GetAttribute("Lit") == false)
+	check(`{name}: the kit makes no real lights`, dark:FindFirstChildWhichIsA("Light", true) == nil)
+	dark:Destroy()
+end
+
+-- What lies where one comes ashore leaves the middle open and nothing in the sea but rocks, on whichever side the land is.
+for _, side in { 1, -1 } do
+	local function beach(at: Vector3): number
+		return 1.2 + 0.12 * side * at.X
+	end
+	local model = IsleKit.Build("Landing", CFrame.new(0, 1.2, 0), 7, workspace, { Ground = beach })
+	local boat, blocked, wet = 0, 0, 0
+	for _, box in read(model, CFrame.new()) do
+		boat = if box.Name:find("^shore/rowboat") then box.At.X else boat
+		blocked += if box.Solid and math.abs(box.At.X) < 1.2 and box.At.Z > -6 then 1 else 0
+		wet += if beach(box.At) < 0 and not box.Solid and not box.Name:find("^rock/") then 1 else 0
+	end
+	check(`Landing: the boat lies on the side of the land, {boat}`, boat * side > 2)
+	check(`Landing: {blocked} things stand in the way, {wet} lie in the sea`, blocked == 0 and wet == 0)
+	model:Destroy()
+end
+
 for _, name in IsleKit.Tools do
 	local frame = CFrame.new(3, 8, 1) * CFrame.Angles(0.4, 1, 0)
 	local tool = IsleKit.Tool(name, workspace)

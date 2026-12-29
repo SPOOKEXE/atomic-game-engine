@@ -24,6 +24,8 @@ local WildSound = require((script.Parent :: any).WildSound)
 local LIGHTS, SHADOWS, NEAR = 6, 2, 95
 -- Seconds between two looks at which houses burn, and metres to the last fire with flames.
 local LOOK, FLAMES = 0.35, 220
+-- Metres across of the glow of a window, and from how far it has grown to that. Whoever stands near sees the pane alone.
+local PANE, PANE_FAR = 1.3, 70
 -- Seconds of one turn of the lighthouse, metres its two beams are seen, and from how far.
 local TURN, BEAM, SIGHT = 16, 260, 3500
 
@@ -60,7 +62,7 @@ vec4 Pass(PassInput i) {
 	float straight = abs(dot(normalize(back.xz), normalize(way.xz)));
 	float off = length(ray + back);
 	float shown = smoothstep(-3.0, 0.0, depth - far);
-	float glare = 0.5 * exp(-off * 260.0) + pow(straight, 240.0) * (1.3 * exp(-off * 34.0) + 0.22 * exp(-off * 7.0));
+	float glare = 0.5 * exp(-off * 260.0) + pow(straight, 240.0) * (1.3 * exp(-off * 34.0) + 0.15 * exp(-off * 7.0));
 	glare += pow(straight, 14.0) * 0.25 * exp(-off * 70.0);
 	light += glare * shown * clamp(500.0 / far, 0.35, 1.0);
 	return vec4(seen + tint.rgb * light * way.w, 1.0);
@@ -69,6 +71,7 @@ vec4 Pass(PassInput i) {
 
 type Shine = { Range: number, Brightness: number, Color: Color3, Halo: number, Flicker: number }
 local FLAME = Materials.Flame :: Color3
+local WINDOW = Color3.new(FLAME.R * 0.55, FLAME.G * 0.5, FLAME.B * 0.45)
 -- `Halo` is metres across, and 0 for a lamp that nobody sees itself.
 local SHINES: { [string]: Shine } = {
 	room = { Range = 10, Brightness = 7, Color = FLAME, Halo = 0, Flicker = 0.04 },
@@ -80,7 +83,8 @@ local SHINES: { [string]: Shine } = {
 }
 
 type Lamp = { Kind: string, Mark: Attachment, Own: number, Halo: MeshPart?, Flames: Part?, Hush: (() -> ())? }
-type House = { Model: Model, Own: number, Lamps: { Lamp }, Shown: Folder? }
+type Window = { Ball: MeshPart, Large: number, Bright: number }
+type House = { Model: Model, Own: number, Lamps: { Lamp }, Shown: Folder?, Windows: { Window } }
 type Spot = { Part: Part, Light: PointLight, Lamp: Lamp?, Wanted: boolean, Level: number }
 
 local IsleLamps = {}
@@ -201,6 +205,7 @@ function IsleLamps.Start(houses: Instance)
 		if house.Shown ~= nil then
 			house.Shown:Destroy()
 			house.Shown = nil
+			table.clear(house.Windows)
 		end
 		for _, lamp in house.Lamps do
 			if lamp.Halo ~= nil then
@@ -255,6 +260,15 @@ function IsleLamps.Start(houses: Instance)
 				end
 				if lit then
 					over(shown, part :: MeshPart, "PaneLit", 0.008)
+					-- Some lamps are weak and some stand far back.
+					local bright = 0.65 + 0.6 * chance(house.Model:GetAttribute("Seed") :: number? or 1, 100 + #house.Windows)
+					local ball: any = (template :: MeshPart):Clone()
+					ball.Name = "WindowGlow"
+					ball.Color = WINDOW
+					ball.Position = (part :: MeshPart).Position + (part :: MeshPart).CFrame.ZVector * 0.12
+					ball.Size = Vector3.one * 0.05
+					ball.Parent = shown
+					table.insert(house.Windows, { Ball = ball, Large = 0.05, Bright = bright })
 				end
 			end
 		end
@@ -293,7 +307,7 @@ function IsleLamps.Start(houses: Instance)
 			end
 			table.insert(lamps, { Kind = kind, Mark = mark :: Attachment, Own = chance(seed, 40 + #lamps) } :: Lamp)
 		end
-		return { Model = model, Own = chance(seed, 1), Lamps = lamps, Shown = nil }
+		return { Model = model, Own = chance(seed, 1), Lamps = lamps, Shown = nil, Windows = {} }
 	end
 
 	-- A ball of light for each flame. From afar it is larger, so it is never thinner than a pixel.
@@ -312,6 +326,19 @@ function IsleLamps.Start(houses: Instance)
 		end
 		ball.Position = at + Vector3.yAxis * (if lamp.Kind == "fire" then 0.2 else 0)
 		ball.Size = Vector3.one * shape.Halo * math.max(1, (at - eye).Magnitude / 60)
+	end
+
+	-- The glow of the windows, which holds a house together in the dark when its panes are a few pixels.
+	local function glow(house: House, eye: Vector3)
+		for _, window in house.Windows do
+			local far = (window.Ball.Position - eye).Magnitude
+			local large = math.max(PANE * window.Bright * math.clamp((far - 12) / (PANE_FAR - 12), 0, 1) * math.max(1, far / PANE_FAR), 0.05)
+			-- Most of them have not come nearer since.
+			if math.abs(large - window.Large) > 0.04 * window.Large then
+				window.Large = large;
+				(window.Ball :: any).Size = Vector3.one * large
+			end
+		end
 	end
 
 	-- The real lights go to the lamps nearest to the eye. One that has to go dims first.
@@ -384,6 +411,7 @@ function IsleLamps.Start(houses: Instance)
 			if not wanted then
 				continue
 			end
+			glow(house, eye)
 			for _, lamp in house.Lamps do
 				table.insert(burning, lamp)
 				shine(lamp, eye)
