@@ -922,6 +922,17 @@ namespace engine::scene::part_detail {
 		 "How much light bends passing through the surface, 1 to 3; 1.5, the default, uses the asset's."},
 		{"Thickness",
 		 "Thickness of the volume light passes through, 0 to 1000; 0, the default, uses the asset's."},
+		{"Scattering",
+		 "How far light bleeds past the edge of shade and shines through thin parts, 0 to 1; 0, the default, "
+		 "uses the asset's."},
+		{"Sparkle",
+		 "How many grains of the surface flash in the light and how brightly, 0 to 1; 0, the default, uses "
+		 "the asset's."},
+		{"SparkleGrains",
+		 "Grains that lie across one copy of the maps, 1 to 8192; 512, the default, uses the asset's."},
+		{"ScatterMap",
+		 "Texture multiplied into Sparkle by its red and into Scattering by its green; empty uses the "
+		 "asset's, then 1."},
 	};
 
 	constexpr ecs::PropertyDoc LIGHT_PROPERTY_DOCS[] = {
@@ -1512,6 +1523,14 @@ namespace engine::scene::part_detail {
 		);
 		ecs::Classes::Computed(
 			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::Thickness, 0, 1000>("Thickness")
+		);
+		ecs::Classes::Property<&MaterialRef::ScatterMap>(materialClass, "ScatterMap");
+		ecs::Classes::Computed(
+			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::Scattering>("Scattering")
+		);
+		ecs::Classes::Computed(materialClass, BoundedSurfaceFactorProperty<&MaterialRef::Sparkle>("Sparkle"));
+		ecs::Classes::Computed(
+			materialClass, BoundedSurfaceFactorProperty<&MaterialRef::SparkleGrains, 1, 8192>("SparkleGrains")
 		);
 
 		// The light's shared properties. Type-specific controls are declared on

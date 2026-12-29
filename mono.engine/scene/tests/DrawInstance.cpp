@@ -625,6 +625,10 @@ TEST_CASE("every field a surface can see moves the signature", "[scene][drawinst
 	CHECK(moved([](DrawInstance &i) { i.HeightMap = Name("drawinstance_test.Height"); }) != unchanged);
 	CHECK(moved([](DrawInstance &i) { i.MetalnessMap = Name("drawinstance_test.Metalness"); }) != unchanged);
 	CHECK(moved([](DrawInstance &i) { i.EmissiveMap = Name("drawinstance_test.Emissive"); }) != unchanged);
+	CHECK(moved([](DrawInstance &i) { i.ScatterMap = Name("drawinstance_test.Scatter"); }) != unchanged);
+	CHECK(moved([](DrawInstance &i) { i.Scattering = 0.5f; }) != unchanged);
+	CHECK(moved([](DrawInstance &i) { i.Sparkle = 0.5f; }) != unchanged);
+	CHECK(moved([](DrawInstance &i) { i.SparkleGrains = 900.0f; }) != unchanged);
 	CHECK(moved([](DrawInstance &i) { i.AlphaCutoff = 0.25f; }) != unchanged);
 	CHECK(moved([](DrawInstance &i) { i.Alpha = engine::scene::AlphaMode::Transparency; }) != unchanged);
 	CHECK(moved([](DrawInstance &i) { i.Shader = Name("drawinstance_test.Shader"); }) != unchanged);

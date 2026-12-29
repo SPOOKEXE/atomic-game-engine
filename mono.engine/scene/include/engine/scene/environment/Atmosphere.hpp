@@ -249,6 +249,10 @@ namespace engine::scene {
 
 		// Explicit padding, for the reason `Components.hpp` opens with.
 		uint8_t Reserved[3] = {};
+
+		// How far light spreads through the cloud, 0 to 1: thin edges glow toward the sun and
+		// lamps light the body around them, while the thick middle turns dark.
+		float Scattering = 0.0f;
 	};
 
 	// The weather field a `CloudCompute` draws.

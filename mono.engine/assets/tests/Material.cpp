@@ -159,6 +159,49 @@ TEST_CASE("every material field round-trips, maps, channels, factors and shader 
 		}
 	}
 
+	// A material round-trips what it scatters, and one written before it did scatters nothing.
+	{
+		MaterialData written;
+		written.ScatterMap = "beach/scatter.atex";
+		written.Scattering = 0.25f;
+		written.Sparkle = 0.75f;
+		written.SparkleGrains = 900.0f;
+		ByteWriter writer;
+		REQUIRE(Material::Write(writer, written));
+		MaterialData read;
+		ByteReader reader(writer.Bytes());
+		REQUIRE(Material::Read(reader, read));
+		CHECK(read.ScatterMap == written.ScatterMap);
+		CHECK(read.Scattering == written.Scattering);
+		CHECK(read.Sparkle == written.Sparkle);
+		CHECK(read.SparkleGrains == written.SparkleGrains);
+
+		// Version 8 ends where these begin: an empty name's length and three numbers.
+		ByteWriter plain;
+		REQUIRE(Material::Write(plain, MaterialData{}));
+		std::vector<std::byte> older(plain.Bytes().begin(), plain.Bytes().end());
+		ByteWriter empty;
+		empty.WriteString("");
+		older.resize(older.size() - empty.Bytes().size() - 3 * sizeof(float));
+		older[4] = std::byte{8};
+		ByteReader old(older);
+		REQUIRE(Material::Read(old, read));
+		CHECK(old.Remaining() == 0);
+		CHECK(read.ScatterMap.empty());
+		CHECK(read.Scattering == 0.0f);
+		CHECK(read.Sparkle == 0.0f);
+		CHECK(read.SparkleGrains == 512.0f);
+
+		for (float MaterialData::*const field :
+			 {&MaterialData::Scattering, &MaterialData::Sparkle, &MaterialData::SparkleGrains})
+			for (const float invalid : {-0.1f, 1.0e5f, std::numeric_limits<float>::quiet_NaN()}) {
+				MaterialData refused = written;
+				refused.*field = invalid;
+				ByteWriter rejected;
+				CHECK_FALSE(Material::Write(rejected, refused));
+			}
+	}
+
 	// A material round-trips its shader and the values it reads.
 	{
 		MaterialData written;

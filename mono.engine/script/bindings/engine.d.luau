@@ -3601,8 +3601,13 @@ declare extern type Material extends Instance with
 	Parameters: string
 	read RoughnessMap: string
 	write RoughnessMap: string?
+	read ScatterMap: string
+	write ScatterMap: string?
+	Scattering: number
 	read Shader: string
 	write Shader: string?
+	Sparkle: number
+	SparkleGrains: number
 	SpecularFactor: number
 	Thickness: number
 	TransmissionFactor: number
@@ -3799,6 +3804,7 @@ declare extern type CloudCompute extends Instance with
 	Effect: Enum_SurfaceEffect
 	Enabled: boolean
 	Height: number
+	Scattering: number
 	Seed: number
 	Shader: Enum_CloudComputeShader
 	ShadowCascades: number
@@ -3833,6 +3839,7 @@ declare extern type Volume extends PVInstance with
 	Falloff: number
 	NoiseScale: number
 	NoiseStrength: number
+	Scattering: number
 	Seed: number
 	ShadowSteps: number
 	Shape: Enum_VolumeShape

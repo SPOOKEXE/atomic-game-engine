@@ -357,12 +357,34 @@ TEST_CASE("authored values out of range are clamped on resolve", "[scene][atmosp
 	shape.Steps = 500;
 	shape.Thickness = 0.0f;
 	shape.CellSize = -1.0f;
+	shape.Scattering = 3.0f;
 	store.Set(cloud, shape);
 
 	const Environment environment = EnvironmentOf(store);
 	CHECK(environment.CloudVolume.Steps == 64);
 	CHECK(environment.CloudVolume.Thickness == Approx(0.001f));
 	CHECK(environment.CloudVolume.CellSize == Approx(0.001f));
+	CHECK(environment.CloudVolume.Scattering == 1.0f);
+
+	// A row keeps how far light spreads, and one saved before that reads as none.
+	const auto &type =
+		engine::ecs::Components::Describe(engine::ecs::Components::Of<engine::scene::CloudCompute>());
+	engine::core::ByteWriter row;
+	shape.Scattering = 0.6f;
+	type.Write(row, &shape, 1);
+	engine::scene::CloudCompute read;
+	engine::core::ByteReader input(row.Bytes());
+	type.Read(input, &read, 1);
+	CHECK(input.Remaining() == 0);
+	CHECK(read.Scattering == 0.6f);
+	CHECK(read.CellSize == -1.0f);
+	engine::core::ByteReader old(row.Bytes().subspan(4, row.Bytes().size() - 8));
+	type.Read(old, &read, 1);
+	CHECK_FALSE(old.Failed());
+	CHECK(old.Remaining() == 0);
+	CHECK(read.Scattering == 0.0f);
+	CHECK(read.CellSize == -1.0f);
+	CHECK(read.Steps == 500);
 }
 
 TEST_CASE(

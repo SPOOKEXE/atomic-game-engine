@@ -744,7 +744,7 @@ namespace engine::script {
 		// into one texture slot (`ColorMap`, `NormalMap`, ...) as the slot's value, so it
 		// replicates and saves like a single name. Nil or an empty table clears the slot.
 		void SetTileTextures(ScriptCall &call) {
-			static constexpr std::array<std::string_view, 10> SLOTS{
+			static constexpr std::array<std::string_view, 11> SLOTS{
 				"ColorMap",
 				"NormalMap",
 				"RoughnessMap",
@@ -753,6 +753,7 @@ namespace engine::script {
 				"HeightMap",
 				"EmissiveMap",
 				"PackedPbrMap",
+				"ScatterMap",
 				"MaterialTexture0",
 				"MaterialTexture1"
 			};

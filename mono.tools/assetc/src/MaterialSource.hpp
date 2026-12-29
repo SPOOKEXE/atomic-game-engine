@@ -34,6 +34,7 @@ namespace assetc {
 		std::string PackedMetalness;
 		std::string Emissive;
 		std::string Metalness;
+		std::string Scatter;
 
 		// The authored surface shader, and what its `#pragma texture` and
 		// `#pragma parameter` lines are given: `texture.mask = mask.png` and
@@ -42,7 +43,8 @@ namespace assetc {
 		std::vector<std::pair<std::string, std::string>> Textures;
 		std::vector<std::pair<std::string, std::string>> Parameters;
 
-		// Scalars by key: `specular`, `transmission`, `ior`, `thickness`.
+		// Scalars by key: `specular`, `transmission`, `ior`, `thickness`, `scattering`, `sparkle`,
+		// `sparkle_grains`.
 		std::vector<std::pair<std::string, std::string>> Factors;
 
 		std::vector<std::string> Unknown;

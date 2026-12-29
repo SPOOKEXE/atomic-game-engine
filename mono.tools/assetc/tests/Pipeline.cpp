@@ -574,12 +574,13 @@ TEST_CASE("a material that its shader cannot use says which key and why", "[asse
 	tree.Write(
 		"fx/good.mat",
 		"shader = ripple\nparameter.tint = 1, 0.5, 0.25\ntexture.mask = ../mask.bmp\nspecular = 0.5\n"
+		"scatter = ../mask.bmp\nscattering = 0.25\nsparkle = 0.75\nsparkle_grains = 900\n"
 	);
 	tree.Write("fx/stock.mat", "shader = engine.Burn\nparameter.level = 0.25\n");
 	tree.Write(
 		"fx/bad.mat",
 		"shader = ripple\nparameter.tint = 1\nparameter.tnit = 1, 1, 1\ntexture.noise = ../mask.bmp\n"
-		"ior = glass\nwetness = 1\n"
+		"ior = glass\nsparkle = 2\nwetness = 1\n"
 	);
 	tree.Write("fx/unknown.mat", "shader = later\n");
 
@@ -589,6 +590,10 @@ TEST_CASE("a material that its shader cannot use says which key and why", "[asse
 	CHECK(good.Shader == "ripple");
 	CHECK(good.Texture0 == "mask.atex");
 	CHECK(good.SpecularFactor == 0.5f);
+	CHECK(good.ScatterMap == "mask.atex");
+	CHECK(good.Scattering == 0.25f);
+	CHECK(good.Sparkle == 0.75f);
+	CHECK(good.SparkleGrains == 900.0f);
 	CHECK(good.Parameters[1] == 0.5f);
 	CHECK(good.ParameterMask == 0b0111);
 	CHECK(LoadMaterial(Read(settings.Output / "fx/stock.amat")).ParameterMask != 0);
@@ -598,6 +603,7 @@ TEST_CASE("a material that its shader cannot use says which key and why", "[asse
 	CHECK(Says(report, ImportSeverity::Error, "parameter.tnit", "it declares tint, speed"));
 	CHECK(Says(report, ImportSeverity::Error, "texture.noise", "it declares mask"));
 	CHECK(Says(report, ImportSeverity::Error, "ior", "'glass' is not one number"));
+	CHECK(Says(report, ImportSeverity::Error, "sparkle", "0 to 1"));
 	CHECK(Says(report, ImportSeverity::Warning, "wetness", "no such key"));
 	CHECK(Says(report, ImportSeverity::Warning, "later", "nothing checks it"));
 

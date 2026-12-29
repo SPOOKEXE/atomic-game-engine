@@ -66,6 +66,7 @@ namespace studio {
 			{"HeightMap", AssetKind::Texture},
 			{"EmissiveMap", AssetKind::Texture},
 			{"PackedPbrMap", AssetKind::Texture},
+			{"ScatterMap", AssetKind::Texture},
 
 			// The extra textures a custom shader reads, on a part or its `Material`.
 			{"MaterialTexture0", AssetKind::Texture},

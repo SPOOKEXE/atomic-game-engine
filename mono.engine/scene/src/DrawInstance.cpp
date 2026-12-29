@@ -152,6 +152,8 @@ namespace engine::scene {
 			c = MixSignature(c, Pair(instance.MetalnessMap.Id(), BitsOf(instance.EmissiveStrength)));
 			d = MixSignature(d, Pair(BitsOf(instance.SpecularFactor), BitsOf(instance.TransmissionFactor)));
 			d = MixSignature(d, Pair(BitsOf(instance.IndexOfRefraction), BitsOf(instance.Thickness)));
+			b = MixSignature(b, Pair(instance.ScatterMap.Id(), BitsOf(instance.Scattering)));
+			c = MixSignature(c, Pair(BitsOf(instance.Sparkle), BitsOf(instance.SparkleGrains)));
 			d = MixSignature(d, Pair(instance.SkinFirst, instance.SkinCount));
 			a = MixSignature(a, Pair(instance.MaterialTexture0.Id(), instance.MaterialTexture1.Id()));
 			if (instance.MaterialParameterMask != 0) {
@@ -556,6 +558,8 @@ namespace engine::scene {
 				));
 			mix(BitsOf(instance.SpecularFactor), BitsOf(instance.TransmissionFactor));
 			mix(BitsOf(instance.IndexOfRefraction), BitsOf(instance.Thickness));
+			mix(instance.ScatterMap.Id(), BitsOf(instance.Scattering));
+			mix(BitsOf(instance.Sparkle), BitsOf(instance.SparkleGrains));
 			mix(instance.MaterialTexture0.Id(), instance.MaterialTexture1.Id());
 			mix(instance.Shader.Id(), instance.SourceWorld.Id());
 			mix(instance.MaterialParameterMask,
@@ -591,7 +595,9 @@ namespace engine::scene {
 				!bits(left.SpecularFactor, right.SpecularFactor) ||
 				!bits(left.TransmissionFactor, right.TransmissionFactor) ||
 				!bits(left.IndexOfRefraction, right.IndexOfRefraction) ||
-				!bits(left.Thickness, right.Thickness) ||
+				!bits(left.Thickness, right.Thickness) || !name(left.ScatterMap, right.ScatterMap) ||
+				!bits(left.Scattering, right.Scattering) || !bits(left.Sparkle, right.Sparkle) ||
+				!bits(left.SparkleGrains, right.SparkleGrains) ||
 				!name(left.MaterialTexture0, right.MaterialTexture0) ||
 				!name(left.MaterialTexture1, right.MaterialTexture1) || !name(left.Shader, right.Shader) ||
 				!name(left.SourceWorld, right.SourceWorld) ||

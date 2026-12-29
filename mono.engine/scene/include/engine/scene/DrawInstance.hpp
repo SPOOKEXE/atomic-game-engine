@@ -115,6 +115,10 @@ namespace engine::scene {
 		float TransmissionFactor = 0.0f;
 		float IndexOfRefraction = 1.5f;
 		float Thickness = 0.0f;
+		core::Name ScatterMap;
+		float Scattering = 0.0f;
+		float Sparkle = 0.0f;
+		float SparkleGrains = 512.0f;
 		// Values an authored shader reads; see `SurfaceAppearance`.
 		core::Name MaterialTexture0;
 		core::Name MaterialTexture1;

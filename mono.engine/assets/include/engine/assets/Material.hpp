@@ -101,6 +101,16 @@ namespace engine::assets {
 		float TransmissionFactor = 0.0f;
 		float IndexOfRefraction = 1.5f;
 		float Thickness = 0.0f;
+
+		// Light scattered under the surface. The map's red is multiplied into `Sparkle`, how much
+		// grains flash, and its green into `Scattering`, how far light bleeds. Both are 0 to 1.
+		// `SparkleGrains` is how many grains lie across one copy of the maps.
+		//@{
+		std::string ScatterMap;
+		float Scattering = 0.0f;
+		float Sparkle = 0.0f;
+		float SparkleGrains = 512.0f;
+		//@}
 		//@}
 
 		// What an authored shader reads, set once for every part wearing this
@@ -140,13 +150,14 @@ namespace engine::assets {
 
 		// The version. Bumped when the layout changes, never reused.
 		//
-		// **8 adds the authored shader, its textures and parameters, 7 adds dielectric IOR and thickness, 6
-		// adds scalar specular and transmission factors, 5 adds packed PBR channels, 4 adds metalness, 3 adds
-		// emissive, 2 added the other four, and 1 still reads.** A version 1 file is a colour map and nothing
-		// else, which is exactly a material whose other four names are empty - so the older format is not a
-		// special case to translate, it is the newer one with four absent fields. That is what makes reading
-		// it a branch on how many strings to expect rather than a second parser.
-		static constexpr uint16_t VERSION = 8;
+		// **9 adds what the surface scatters, 8 adds the authored shader, its textures and parameters, 7 adds
+		// dielectric IOR and thickness, 6 adds scalar specular and transmission factors, 5 adds packed PBR
+		// channels, 4 adds metalness, 3 adds emissive, 2 added the other four, and 1 still reads.** A version
+		// 1 file is a colour map and nothing else, which is exactly a material whose other four names are
+		// empty - so the older format is not a special case to translate, it is the newer one with four
+		// absent fields. That is what makes reading it a branch on how many strings to expect rather than a
+		// second parser.
+		static constexpr uint16_t VERSION = 9;
 
 		// The longest asset name this will read.
 		//

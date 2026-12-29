@@ -107,6 +107,9 @@ namespace engine::scene {
 		bool Enabled = true;
 		// Explicit padding retained for the fixed presentation record layout.
 		uint8_t Reserved[2] = {};
+		// How far light spreads through the medium, 0 to 1: lit edges glow toward the light and
+		// a lamp brightens the medium around it, past what stands in its way.
+		float Scattering = 0.0f;
 	};
 
 	// The fixed-size snapshot a renderer receives for one authored volume.
@@ -136,6 +139,8 @@ namespace engine::scene {
 		uint32_t Seed = 1;
 		// Resolved boundary geometry.
 		VolumeShape Shape = VolumeShape::Box;
+		// Resolved spread of light through the medium.
+		float Scattering = 0.0f;
 		// The vortex whose cloud, or debris when `VortexDebris`, multiplies the density at every point.
 		//@{
 		std::optional<VortexField> Vortex;

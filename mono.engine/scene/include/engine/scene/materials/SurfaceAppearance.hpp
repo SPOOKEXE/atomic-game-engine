@@ -34,7 +34,7 @@ namespace engine::scene {
 	//
 	// @since v0.9
 	struct SurfaceAppearance {
-		// **Derived, down to `Thickness`**: what the part's `Material` gives.
+		// **Derived, down to `SparkleGrains`**: what the part's `Material` gives.
 		// `ResolveMaterials` writes these and no codec carries them, so every
 		// host works them out from the `Material` it holds.
 
@@ -72,6 +72,15 @@ namespace engine::scene {
 		float TransmissionFactor = 0.0f;
 		float IndexOfRefraction = 1.5f;
 		float Thickness = 0.0f;
+		// Light scattered under the surface, see `docs/engine/LIGHT_SCATTERING.md`. `ScatterMap`
+		// holds in red what `Sparkle` and in green what `Scattering` is multiplied with, and
+		// `SparkleGrains` is how many grains lie across one copy of the maps.
+		//@{
+		core::Name ScatterMap = {};
+		float Scattering = 0.0f;
+		float Sparkle = 0.0f;
+		float SparkleGrains = 512.0f;
+		//@}
 		//@}
 
 		// What an authored shader declares and the engine does not interpret: two

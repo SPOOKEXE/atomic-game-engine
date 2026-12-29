@@ -111,6 +111,7 @@ namespace client {
 					row.MetalnessMap,
 					row.EmissiveMap,
 					row.PackedPbrMap,
+					row.ScatterMap,
 					row.MaterialTexture0,
 					row.MaterialTexture1
 				};
@@ -150,6 +151,7 @@ namespace client {
 					row.MetalnessMap,
 					row.EmissiveMap,
 					row.PackedPbrMap,
+					row.ScatterMap,
 					row.MaterialTexture0,
 					row.MaterialTexture1
 				};

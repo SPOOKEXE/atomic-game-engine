@@ -4,6 +4,7 @@
 #include <engine/scene/materials/MaterialLayout.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <map>
@@ -62,6 +63,9 @@ namespace assetc {
 		MaterialSource out;
 		// Both spellings of colour and of occlusion exist in written files. No
 		// other key has a second name.
+		constexpr std::array<std::string_view, 7> FACTORS{
+			"ior", "scattering", "sparkle", "sparkle_grains", "specular", "thickness", "transmission"
+		};
 		const std::map<std::string_view, std::string *> named{
 			{"color", &out.Colour},
 			{"colour", &out.Colour},
@@ -72,6 +76,7 @@ namespace assetc {
 			{"height", &out.Height},
 			{"emissive", &out.Emissive},
 			{"metalness", &out.Metalness},
+			{"scatter", &out.Scatter},
 			{"packed_pbr", &out.PackedPbr},
 			{"packed_roughness", &out.PackedRoughness},
 			{"packed_occlusion", &out.PackedOcclusion},
@@ -109,7 +114,7 @@ namespace assetc {
 				out.Textures.emplace_back(spelled.substr(8), std::move(value));
 			} else if (key.starts_with("parameter.")) {
 				out.Parameters.emplace_back(spelled.substr(10), std::move(value));
-			} else if (key == "specular" || key == "transmission" || key == "ior" || key == "thickness") {
+			} else if (std::ranges::binary_search(FACTORS, key)) {
 				out.Factors.emplace_back(key, std::move(value));
 			} else {
 				out.Unknown.emplace_back(spelled);
@@ -148,6 +153,9 @@ namespace assetc {
 			{"transmission", {&out.TransmissionFactor, 0.0f, 1.0f}},
 			{"ior", {&out.IndexOfRefraction, 1.0f, 3.0f}},
 			{"thickness", {&out.Thickness, 0.0f, 1000.0f}},
+			{"scattering", {&out.Scattering, 0.0f, 1.0f}},
+			{"sparkle", {&out.Sparkle, 0.0f, 1.0f}},
+			{"sparkle_grains", {&out.SparkleGrains, 1.0f, 8192.0f}},
 		};
 		for (const auto &[key, text] : source.Factors) {
 			const Range &range = factors.at(key);

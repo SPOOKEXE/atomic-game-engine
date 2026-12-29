@@ -145,6 +145,10 @@ namespace engine::scene {
 			body(&Row::TransmissionFactor, &Ref::TransmissionFactor, &Maps::TransmissionFactor);
 			body(&Row::IndexOfRefraction, &Ref::IndexOfRefraction, &Maps::IndexOfRefraction);
 			body(&Row::Thickness, &Ref::Thickness, &Maps::Thickness);
+			body(&Row::ScatterMap, &Ref::ScatterMap, &Maps::Scatter);
+			body(&Row::Scattering, &Ref::Scattering, &Maps::Scattering);
+			body(&Row::Sparkle, &Ref::Sparkle, &Maps::Sparkle);
+			body(&Row::SparkleGrains, &Ref::SparkleGrains, &Maps::SparkleGrains);
 		}
 
 		bool SameLook(const SurfaceAppearance &row, const SurfaceAppearance &look) {

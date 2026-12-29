@@ -79,6 +79,8 @@ namespace engine::scene {
 			{"Alpha", "Alpha", 1},
 			{"Height", "Height", 1},
 			{"User", "User", 1},
+			{"Scattering", "Scattering", 1},
+			{"Sparkle", "Sparkle", 1},
 			{"Custom0", "Custom[0]", 4},
 			{"Custom1", "Custom[1]", 4},
 			{"Custom2", "Custom[2]", 4},

@@ -219,6 +219,7 @@ namespace engine::scene {
 			else if constexpr (std::is_same_v<T, MaterialRef>)
 				return Finite(value.SpecularFactor) && Finite(value.TransmissionFactor) &&
 					   Finite(value.IndexOfRefraction) && Finite(value.Thickness) &&
+					   Finite(value.Scattering) && Finite(value.Sparkle) && Finite(value.SparkleGrains) &&
 					   std::ranges::all_of(value.Parameters, [](float held) { return Finite(held); });
 			else if constexpr (std::is_same_v<T, MaterialLayer>)
 				return Finite(value.Opacity);

@@ -35,6 +35,7 @@ namespace engine::scene {
 				.ShadowSteps = std::clamp(volume.ShadowSteps, 1u, 32u),
 				.Seed = volume.Seed,
 				.Shape = volume.Shape,
+				.Scattering = std::clamp(volume.Scattering, 0.0f, 1.0f),
 				.Vortex = std::nullopt,
 				.Enabled = true,
 			};

@@ -130,6 +130,13 @@ namespace engine::scene {
 		float IndexOfRefraction = 1.5f;
 		// Authored surface thickness used by volume transmission.
 		float Thickness = 0.0f;
+		// What light scattered under the surface does, see `MaterialRef::ScatterMap`.
+		//@{
+		core::Name Scatter = {};
+		float Scattering = 0.0f;
+		float Sparkle = 0.0f;
+		float SparkleGrains = 512.0f;
+		//@}
 
 		// The authored shader and the values it reads, from `assets::MaterialData`.
 		core::Name Shader = {};
@@ -146,7 +153,8 @@ namespace engine::scene {
 		bool IsValid() const {
 			return Colour.IsValid() || Normal.IsValid() || Roughness.IsValid() || Occlusion.IsValid() ||
 				   Height.IsValid() || Metalness.IsValid() || Emissive.IsValid() || PackedPbr.IsValid() ||
-				   Shader.IsValid() || Texture0.IsValid() || Texture1.IsValid() || ParameterMask != 0;
+				   Shader.IsValid() || Texture0.IsValid() || Texture1.IsValid() || ParameterMask != 0 ||
+				   Scatter.IsValid() || Scattering > 0.0f || Sparkle > 0.0f;
 		}
 
 		bool operator==(const MaterialMaps &) const = default;

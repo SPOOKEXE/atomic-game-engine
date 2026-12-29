@@ -1102,10 +1102,15 @@ namespace engine::scene {
 			std::copy(candidate.begin(), candidate.end(), definitions);
 		}
 
+		// Starts a cloud or volume row that ends with how light spreads through it. The first
+		// word of an older row is a cell size or a colour, which is never this not-a-number.
+		constexpr uint32_t MEDIUM_SCATTER_ROW_MARK = 0xFFFFFFFEu;
+
 		void WriteCloudCompute(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *clouds = static_cast<const CloudCompute *>(source);
 			for (size_t index = 0; index < count; index++) {
 				const CloudCompute &cloud = clouds[index];
+				writer.WriteUInt32(MEDIUM_SCATTER_ROW_MARK);
 				writer.WriteFloat(cloud.CellSize);
 				writer.WriteFloat(cloud.Detail);
 				writer.WriteFloat(cloud.Height);
@@ -1115,6 +1120,7 @@ namespace engine::scene {
 				writer.WriteName(core::Name(Describe(cloud.Shader)));
 				// Retired compute switch slot; the cloud's one `Enabled` is on `Clouds`.
 				writer.WriteBool(true);
+				writer.WriteFloat(cloud.Scattering);
 			}
 		}
 
@@ -1122,7 +1128,9 @@ namespace engine::scene {
 			auto *clouds = static_cast<CloudCompute *>(destination);
 			for (size_t index = 0; index < count; index++) {
 				CloudCompute &cloud = clouds[index];
-				cloud.CellSize = reader.ReadFloat();
+				const uint32_t first = reader.ReadUInt32();
+				const bool scatters = first == MEDIUM_SCATTER_ROW_MARK;
+				cloud.CellSize = scatters ? reader.ReadFloat() : std::bit_cast<float>(first);
 				cloud.Detail = reader.ReadFloat();
 				cloud.Height = reader.ReadFloat();
 				cloud.Thickness = reader.ReadFloat();
@@ -1130,6 +1138,36 @@ namespace engine::scene {
 				cloud.Steps = reader.ReadUInt32();
 				cloud.Shader = CloudComputeShaderFromName(reader.ReadName());
 				reader.ReadBool();
+				cloud.Scattering = scatters ? reader.ReadFloat() : 0.0f;
+			}
+		}
+
+		// The words of a `Volume` row before its spread of light, which are the whole of an
+		// older row, saved as it lay in memory.
+		constexpr size_t VOLUME_ROW_WORDS = offsetof(Volume, Scattering) / sizeof(uint32_t);
+		static_assert(sizeof(Volume) == (VOLUME_ROW_WORDS + 1) * sizeof(uint32_t));
+
+		void WriteVolumes(core::ByteWriter &writer, const void *source, size_t count) {
+			const auto *volumes = static_cast<const Volume *>(source);
+			for (size_t index = 0; index < count; index++) {
+				writer.WriteUInt32(MEDIUM_SCATTER_ROW_MARK);
+				writer.WriteRaw(&volumes[index], sizeof(Volume));
+			}
+		}
+
+		void ReadVolumes(core::ByteReader &reader, void *destination, size_t count) {
+			auto *volumes = static_cast<Volume *>(destination);
+			for (size_t index = 0; index < count; index++) {
+				std::array<uint32_t, VOLUME_ROW_WORDS + 1> words{};
+				words[0] = reader.ReadUInt32();
+				const bool scatters = words[0] == MEDIUM_SCATTER_ROW_MARK;
+				if (scatters) words[0] = reader.ReadUInt32();
+				const size_t held = scatters ? words.size() : VOLUME_ROW_WORDS;
+				reader.ReadRaw(words.data() + 1, (held - 1) * sizeof(uint32_t));
+				// Of an unknown row only the switch could be a value its type does not have.
+				auto &enabled = reinterpret_cast<uint8_t *>(words.data())[offsetof(Volume, Enabled)];
+				enabled = enabled != 0 ? 1 : 0;
+				std::memcpy(static_cast<void *>(&volumes[index]), words.data(), sizeof(Volume));
 			}
 		}
 
@@ -1761,11 +1799,14 @@ namespace engine::scene {
 		// before they existed still reads.
 		constexpr uint32_t MATERIAL_ROW_MARK = 0xFFFFFFFFu;
 
+		// Starts a row that also holds what the material scatters.
+		constexpr uint32_t MATERIAL_SCATTER_ROW_MARK = 0xFFFFFFFEu;
+
 		// A name, so a hand-written pair. The rule this file opens with.
 		void WriteMaterialRefs(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *refs = static_cast<const MaterialRef *>(source);
 			for (size_t index = 0; index < count; index++) {
-				writer.WriteUInt32(MATERIAL_ROW_MARK);
+				writer.WriteUInt32(MATERIAL_SCATTER_ROW_MARK);
 				writer.WriteName(refs[index].Asset);
 
 				// Written the day it was added, which is `WriteVisuals`' lesson:
@@ -1795,6 +1836,10 @@ namespace engine::scene {
 				writer.WriteFloat(refs[index].TransmissionFactor);
 				writer.WriteFloat(refs[index].IndexOfRefraction);
 				writer.WriteFloat(refs[index].Thickness);
+				writer.WriteName(refs[index].ScatterMap);
+				writer.WriteFloat(refs[index].Scattering);
+				writer.WriteFloat(refs[index].Sparkle);
+				writer.WriteFloat(refs[index].SparkleGrains);
 			}
 		}
 
@@ -1803,7 +1848,8 @@ namespace engine::scene {
 			for (size_t index = 0; index < count; index++) {
 				refs[index] = {};
 				const uint32_t first = reader.ReadUInt32();
-				const bool marked = first == MATERIAL_ROW_MARK;
+				const bool scatters = first == MATERIAL_SCATTER_ROW_MARK;
+				const bool marked = scatters || first == MATERIAL_ROW_MARK;
 				if (marked) {
 					refs[index].Asset = reader.ReadName();
 				} else {
@@ -1842,6 +1888,11 @@ namespace engine::scene {
 				refs[index].TransmissionFactor = reader.ReadFloat();
 				refs[index].IndexOfRefraction = reader.ReadFloat();
 				refs[index].Thickness = reader.ReadFloat();
+				if (!scatters) continue;
+				refs[index].ScatterMap = reader.ReadName();
+				refs[index].Scattering = reader.ReadFloat();
+				refs[index].Sparkle = reader.ReadFloat();
+				refs[index].SparkleGrains = reader.ReadFloat();
 			}
 		}
 
@@ -4369,7 +4420,7 @@ namespace engine::scene {
 		// component at all.
 		ecs::Components::Register<Atmosphere>("scene.Atmosphere");
 		ecs::Components::Register<Clouds>("scene.Clouds");
-		ecs::Components::Register<Volume>("scene.Volume");
+		ecs::Components::Register<Volume>("scene.Volume", WriteVolumes, ReadVolumes);
 		ecs::Components::Register<VolumeSource>("scene.VolumeSource", WriteVolumeSource, ReadVolumeSource);
 		// Derived every tick on both sides, so neither saved nor replicated.
 		ecs::Components::Register<VolumeFieldSample>("scene.VolumeFieldSample", nullptr, nullptr);

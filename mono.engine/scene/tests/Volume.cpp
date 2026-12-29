@@ -47,6 +47,7 @@ namespace {
 				.ShadowSteps = 100,
 				.Seed = 73,
 				.Shape = VolumeShape::Ellipsoid,
+				.Scattering = 2.0f,
 			}
 		);
 		store.Set(source, Transform{.Frame = CFrame{Vector3{3.0f, 2.0f, 1.0f}}});
@@ -67,6 +68,37 @@ namespace {
 		CHECK(volume.ShadowSteps == 32);
 		CHECK(volume.Seed == 73);
 		CHECK(volume.Shape == VolumeShape::Ellipsoid);
+		CHECK(volume.Scattering == 1.0f);
+
+		// A saved row keeps every field, and one saved before light spread is the plain bytes of
+		// a volume without its last field.
+		const auto &type =
+			engine::ecs::Components::Describe(engine::ecs::Components::Of<engine::scene::Volume>());
+		const std::array<Volume, 2> written{
+			*store.Get<Volume>(source), Volume{.Seed = 9, .Scattering = 0.4f}
+		};
+		engine::core::ByteWriter rows;
+		type.Write(rows, written.data(), written.size());
+		std::array<Volume, 2> read{};
+		engine::core::ByteReader input(rows.Bytes());
+		type.Read(input, read.data(), read.size());
+		CHECK_FALSE(input.Failed());
+		CHECK(input.Remaining() == 0);
+		CHECK(read[0].Shape == VolumeShape::Ellipsoid);
+		CHECK(read[0].Scattering == 2.0f);
+		CHECK(read[1].Seed == 9);
+		CHECK(read[1].Scattering == 0.4f);
+		engine::core::ByteWriter older;
+		for (const Volume &row : written)
+			older.WriteRaw(&row, sizeof(Volume) - sizeof(float));
+		engine::core::ByteReader old(older.Bytes());
+		type.Read(old, read.data(), read.size());
+		CHECK_FALSE(old.Failed());
+		CHECK(old.Remaining() == 0);
+		CHECK(read[0].Seed == 73);
+		CHECK(read[0].Scattering == 0.0f);
+		CHECK(read[1].Seed == 9);
+		CHECK(read[1].Enabled);
 	}
 
 	// The five sides of a square picture with an open far end, and what it is turned to.

@@ -1951,6 +1951,10 @@ namespace engine::script {
 						{"transmission_factor", Number(appearance.TransmissionFactor)},
 						{"index_of_refraction", Number(appearance.IndexOfRefraction)},
 						{"thickness_metres", Number(appearance.Thickness)},
+						{"scatter_map", String(appearance.ScatterMap.Text())},
+						{"scattering", Number(appearance.Scattering)},
+						{"sparkle", Number(appearance.Sparkle)},
+						{"sparkle_grains", Number(appearance.SparkleGrains)},
 						{"alpha_cutoff", Number(appearance.AlphaCutoff)},
 					})
 				);

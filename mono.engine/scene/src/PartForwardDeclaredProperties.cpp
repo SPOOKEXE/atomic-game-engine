@@ -277,6 +277,9 @@ namespace engine::scene::part_detail {
 		{"Seed", "Seed for the cloud noise."},
 		{"Steps", "Ray-march samples through the shell, 1 to 64; more is smoother and slower."},
 		{"Shader", "Built-in cloud preset: Cumulus, Stratus, Storm or Voxel."},
+		{"Scattering",
+		 "How far light spreads through the cloud, 0 to 1: thin edges glow toward the sun, lamps light the "
+		 "body around them and the thick middle turns dark."},
 		{"Source",
 		 "A WeatherCompute whose field this cloud draws with its own look; nil draws its own volume."},
 		{"Effect", "Image grade applied to this cloud layer and its precipitation, such as thermal."},
@@ -332,6 +335,9 @@ namespace engine::scene::part_detail {
 		{"ShadowSteps", "Most samples per shadow ray through the volume."},
 		{"Seed", "Seed for the density noise."},
 		{"Shape", "Boundary shape: Box or Ellipsoid."},
+		{"Scattering",
+		 "How far light spreads through the medium, 0 to 1: lit edges glow toward the light, and lamps "
+		 "brighten the medium around them."},
 		{"Source",
 		 "A WeatherCompute whose sample at the centre scales the density, or a WeatherVortex whose shape the "
 		 "medium takes; nil uses Density alone."},
@@ -629,6 +635,7 @@ namespace engine::scene::part_detail {
 			cloudComputeClass,
 			EnumFieldProperty<CloudCompute, &CloudCompute::Shader, CloudComputeShaderEnum>("Shader")
 		);
+		ecs::Classes::ClampedProperty<&CloudCompute::Scattering, 0.0f, 1.0f>(cloudComputeClass, "Scattering");
 		ecs::Classes::Property<&CloudSource::Source>(cloudComputeClass, "Source");
 		// A `WeatherCompute` has settings of the same names in its own row, and declares
 		// them over these.
@@ -669,6 +676,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Computed(
 			volumeClass, EnumFieldProperty<Volume, &Volume::Shape, VolumeShapeEnum>("Shape")
 		);
+		ecs::Classes::ClampedProperty<&Volume::Scattering, 0.0f, 1.0f>(volumeClass, "Scattering");
 		ecs::Classes::Property<&VolumeSource::Source>(volumeClass, "Source");
 		ecs::Classes::Property<&VolumeSource::Scale>(volumeClass, "SourceScale");
 		ecs::Classes::Computed(

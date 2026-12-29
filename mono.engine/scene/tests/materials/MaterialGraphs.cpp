@@ -29,6 +29,8 @@ node cut = step amount n
 node rim = sub 1 (smoothstep amount (add amount 0.06) n)
 output Albedo = mix base.Albedo edge rim
 output@GLOW Emissive = mul edge (mul rim 4)
+output Sparkle = add base.Sparkle rim
+output Scattering = rim
 discard cut
 )";
 
@@ -49,6 +51,8 @@ TEST_CASE("a dissolve graph compiles to a surface with its declarations", "[scen
 	CHECK(source.find("DefaultSurface(i, o)") != std::string::npos);
 	CHECK(source.find("#if GLOW") != std::string::npos);
 	CHECK(source.find("discard") != std::string::npos);
+	CHECK(source.find("o.Sparkle = ") != std::string::npos);
+	CHECK(source.find("o.Scattering = ") != std::string::npos);
 	// Each statement names its graph line, for compile errors.
 	CHECK(source.find("#line 7 \"dissolve\"") != std::string::npos);
 }

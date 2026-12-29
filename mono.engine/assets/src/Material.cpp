@@ -5,6 +5,16 @@
 #include <iterator>
 
 namespace engine::assets {
+	namespace {
+		bool Within(float value, float low, float high) {
+			return std::isfinite(value) && value >= low && value <= high;
+		}
+
+		bool ScatterFits(std::string_view map, float scattering, float sparkle, float grains) {
+			return map.size() <= Material::MAXIMUM_NAME && Within(scattering, 0.0f, 1.0f) &&
+				   Within(sparkle, 0.0f, 1.0f) && Within(grains, 1.0f, 8192.0f);
+		}
+	}
 
 	bool Material::Write(core::ByteWriter &writer, const MaterialData &data) {
 		if (!data.IsValid() || data.ColourMap.size() > MAXIMUM_NAME || data.NormalMap.size() > MAXIMUM_NAME ||
@@ -21,7 +31,8 @@ namespace engine::assets {
 			!std::isfinite(data.TransmissionFactor) || data.TransmissionFactor < 0.0f ||
 			data.TransmissionFactor > 1.0f || !std::isfinite(data.IndexOfRefraction) ||
 			data.IndexOfRefraction < 1.0f || data.IndexOfRefraction > 3.0f ||
-			!std::isfinite(data.Thickness) || data.Thickness < 0.0f || data.Thickness > 1000.0f) {
+			!std::isfinite(data.Thickness) || data.Thickness < 0.0f || data.Thickness > 1000.0f ||
+			!ScatterFits(data.ScatterMap, data.Scattering, data.Sparkle, data.SparkleGrains)) {
 			return false;
 		}
 
@@ -55,6 +66,10 @@ namespace engine::assets {
 		writer.WriteUInt16(data.ParameterMask);
 		for (const float value : data.Parameters)
 			writer.WriteFloat(value);
+		writer.WriteString(data.ScatterMap);
+		writer.WriteFloat(data.Scattering);
+		writer.WriteFloat(data.Sparkle);
+		writer.WriteFloat(data.SparkleGrains);
 		return true;
 	}
 
@@ -170,6 +185,16 @@ namespace engine::assets {
 			}
 		}
 
+		std::string_view scatter;
+		float scattering = 0.0f, sparkle = 0.0f, sparkleGrains = 512.0f;
+		if (version >= 9) {
+			scatter = reader.ReadString();
+			scattering = reader.ReadFloat();
+			sparkle = reader.ReadFloat();
+			sparkleGrains = reader.ReadFloat();
+			if (reader.Failed() || !ScatterFits(scatter, scattering, sparkle, sparkleGrains)) return false;
+		}
+
 		out.ColourMap.assign(colour);
 		out.NormalMap.assign(normal);
 		out.RoughnessMap.assign(roughness);
@@ -186,6 +211,10 @@ namespace engine::assets {
 		out.TransmissionFactor = transmissionFactor;
 		out.IndexOfRefraction = indexOfRefraction;
 		out.Thickness = thickness;
+		out.ScatterMap.assign(scatter);
+		out.Scattering = scattering;
+		out.Sparkle = sparkle;
+		out.SparkleGrains = sparkleGrains;
 		out.Shader.assign(shader);
 		out.Texture0.assign(texture0);
 		out.Texture1.assign(texture1);

@@ -242,6 +242,8 @@ namespace engine::scene {
 			// Reflectance follows roughness and coverage follows colour, so a
 			// wet or dropped layer can set water's F0 and a soaked sheer one its alpha.
 			mix("Specular", LAYER_ROUGHNESS, false);
+			mix("Scattering", LAYER_ROUGHNESS, false);
+			mix("Sparkle", LAYER_ROUGHNESS, false);
 			mix("Alpha", LAYER_ALBEDO, false);
 			blend += "\t\to.Height = mix(o.Height, l.Height, w);\n";
 			if ((layer.Channels & LAYER_NORMAL) != 0)

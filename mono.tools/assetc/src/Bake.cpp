@@ -761,6 +761,7 @@ namespace assetc {
 					{"emissive", source.Emissive, material.EmissiveMap, false},
 					{"metalness", source.Metalness, material.MetalnessMap, true},
 					{"packed_pbr", source.PackedPbr, material.PackedPbrMap, true},
+					{"scatter", source.Scatter, material.ScatterMap, true},
 					{"texture 1", slots[0], material.Texture0, false},
 					{"texture 2", slots[1], material.Texture1, false},
 				};
@@ -1164,7 +1165,8 @@ namespace assetc {
 					  &keys.Occlusion,
 					  &keys.Height,
 					  &keys.Metalness,
-					  &keys.PackedPbr})
+					  &keys.PackedPbr,
+					  &keys.Scatter})
 					record(*named, roles.Numeric);
 			}
 			return roles;

@@ -3290,7 +3290,11 @@ declare interface Material extends Instance {
 	PackedRoughnessChannel: number;
 	Parameters: string;
 	RoughnessMap: string;
+	ScatterMap: string;
+	Scattering: number;
 	Shader: string;
+	Sparkle: number;
+	SparkleGrains: number;
 	SpecularFactor: number;
 	Thickness: number;
 	TransmissionFactor: number;
@@ -3481,6 +3485,7 @@ declare interface CloudCompute extends Instance {
 	Effect: Enum.SurfaceEffect;
 	Enabled: boolean;
 	Height: number;
+	Scattering: number;
 	Seed: number;
 	Shader: Enum.CloudComputeShader;
 	ShadowCascades: number;
@@ -3515,6 +3520,7 @@ declare interface Volume extends PVInstance {
 	Falloff: number;
 	NoiseScale: number;
 	NoiseStrength: number;
+	Scattering: number;
 	Seed: number;
 	ShadowSteps: number;
 	Shape: Enum.VolumeShape;

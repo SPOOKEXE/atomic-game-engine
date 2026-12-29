@@ -53,6 +53,7 @@ namespace engine::scene {
 			cloud.Height = std::clamp(cloud.Height, 0.0f, 1.0f);
 			cloud.Thickness = std::clamp(cloud.Thickness, 0.001f, 1.0f);
 			cloud.Steps = std::clamp(cloud.Steps, 1u, 64u);
+			cloud.Scattering = std::clamp(cloud.Scattering, 0.0f, 1.0f);
 			return cloud;
 		}
 
