@@ -16,6 +16,7 @@
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local VegetationService = game:GetService("VegetationService")
 
 local IsleKit = require((script :: any).IsleKit)
 local IsleLife = require((script :: any).IsleLife)
@@ -132,6 +133,21 @@ local others = { workspace:WaitForChild("Wildwood reeds", 10), workspace:WaitFor
 local sea = Wildwood.Sea()
 local town = IsleTown.New(ground, IsleKit)
 
+-- Metres of open ground round what has to see far or be seen from afar.
+local OPEN = { Lookout = 24, Lighthouse = 34 } :: { [string]: number }
+-- Trees that were felled there long ago. Grass and flowers stay.
+local function fell(x: number, z: number, radius: number)
+	local floor = ground:FindGround(WildScout.Zero() + Vector3.new(x, 900, z), Vector3.new(0, -1200, 0))
+	if floor == nil then
+		return
+	end
+	for _, plant in VegetationService:GetPlantsNear(floor, radius, wood, { Ground = false }) do
+		if plant.Height > 2.5 then
+			VegetationService:Clear(plant.Position, 0.05, wood)
+		end
+	end
+end
+
 -- Which island is being made: a newer wish stops an older one.
 local making = 0
 local function make()
@@ -139,6 +155,7 @@ local function make()
 	local mine = making
 	state:SetAttribute("Making", true)
 	town.Clear()
+	VegetationService:Restore(wood)
 	shape()
 	wood.Seed = set("Seed") + 3
 	wood.Fertility = 0.5 + (set("Woods") - 0.5) * 0.5
@@ -154,6 +171,11 @@ local function make()
 	local plan = IslePlan.Make(land, { Seed = set("Seed"), Towns = set("Towns"), Size = set("TownSize") }, IsleKit.Buildings)
 	town.Near(WildScout.Zero() + Vector3.new(plan.Spawn.X, 0, plan.Spawn.Y))
 	town.Raise(plan, land, track.Index)
+	for _, site in plan.Sites do
+		if OPEN[site.Kind] ~= nil then
+			fell(site.X, site.Z, OPEN[site.Kind])
+		end
+	end
 
 	-- What the players' machines want to know of the plan.
 	local sites = {}
