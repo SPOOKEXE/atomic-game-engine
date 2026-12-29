@@ -8,7 +8,7 @@ and the attributes that hold one picture.
 | `libraries/ReefShow` | the film: one clock, the shots and their cameras |
 | `libraries/ReefKit` | builds meshes point by point, makes shaders and materials |
 | `libraries/ReefBed` | the sea floor as a distance to rock, and the meshes drawn round it |
-| `libraries/ReefCoral` | everything that grows, and where it is planted |
+| `libraries/ReefCoral` | everything that grows, and where it is planted: 25,000 points of one `InstanceGroup` a kind |
 | `libraries/ReefFish` | schools: one mesh each, which a vertex shader lets swim |
 | `libraries/ReefBeasts` | sharks, turtle and ray |
 | `libraries/ReefWater` | the sea, its light, what drifts in it, sound |

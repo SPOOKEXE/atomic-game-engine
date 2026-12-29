@@ -215,6 +215,7 @@ release:
 | Files | Licence | Where they come from |
 |---|---|---|
 | `builtin_demos/shared/assets/audio/storm/*.wav` | MIT | The project author's own recordings |
+| `builtin_demos/Reef/assets/audio/*.wav` | MIT | Computed by `builtin_demos/Reef/source/sound.py`. Nothing in them was recorded |
 | `builtin_demos/Assets/assets/video/test-card.mpg` | Not recorded | The picture is ffmpeg's `testsrc2` test pattern. Nobody wrote down how the clip and its sound were made |
 | `builtin_demos/Particles/assets/image/fox_jump.png`, `fox_backflip.png` | May be given away, says the project's owner | Cut from two clips the owner supplied, `source/fox_jump.gif` and `source/fox_backflip.gif`. Who made the clips is not recorded |
 

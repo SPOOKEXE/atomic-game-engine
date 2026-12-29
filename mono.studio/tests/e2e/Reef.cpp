@@ -7,6 +7,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/characters/Input.hpp>
+#include <engine/scene/meshes/InstanceGroup.hpp>
 
 #include <cmath>
 #include <set>
@@ -28,6 +29,8 @@ namespace {
 		double Seconds = 0.0;
 		bool Open = false;
 		size_t Parts = 0;
+		// Points of its instance groups, which the corals are.
+		size_t Plants = 0;
 		Vector3 Eye;
 	};
 
@@ -61,6 +64,10 @@ namespace {
 				seen.Seconds = told("Seconds").Double;
 				seen.Open = told("Open").Bool;
 				seen.Parts = PartsIn(store, "Reef");
+				store.EachDescendant(root, [&](Entity entity) {
+					if (const auto *group = store.Get<engine::scene::InstanceGroup>(entity))
+						seen.Plants += engine::scene::InstancePointCount(*group);
+				});
 				const auto *active = store.Resource<engine::scene::ActiveCamera>();
 				if (active == nullptr) return;
 				if (const auto *at = store.Get<engine::scene::Transform>(active->Entity))
@@ -140,8 +147,9 @@ TEST_CASE("the reef's film plays through every shot and begins again", "[slow][s
 	const Seen start = theatre.See(player);
 	REQUIRE(start.Shots > 0);
 	CHECK(start.Shot == 1);
-	// Sea floor, corals, fish and beasts are there.
-	CHECK(start.Parts > 300);
+	// Sea floor, fish and beasts are there, and the corals.
+	CHECK(start.Parts > 60);
+	CHECK(start.Plants > 20000);
 
 	std::set<int> shown;
 	int last = 0, cuts = 0;
