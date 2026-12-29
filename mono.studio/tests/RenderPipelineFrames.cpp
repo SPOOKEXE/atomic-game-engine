@@ -1,11 +1,16 @@
 #include "RenderPipelineFrames.hpp"
 
+#include "RenderPipelineDocumentAdapter.hpp"
+
+#include <engine/graph/PipelineDocument.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <initializer_list>
+#include <vector>
 
 TEST_SUITE_ID("studio.renderpipelineframes")
 TEST_DEPENDS("engine.render.pipelinerecords")
@@ -214,4 +219,16 @@ TEST_CASE("pipeline panels show what each depth of captures costs", "[studio][ho
 	CHECK(depths[1].Gpu == 0);
 	frames.Read(core::Name("another"));
 	CHECK(frames.Captures(node)[0].Views == 0);
+}
+
+TEST_CASE("a world may pick the project's frames and the engine's", "[studio][pipeline]") {
+	engine::graph::PipelineSet profiles;
+	const engine::core::Name own("A Frame Of My Own"), replaced("Path Traced");
+	REQUIRE(profiles.Set(own, engine::graph::DefaultPbrDocument()));
+	REQUIRE(profiles.Set(replaced, engine::graph::DefaultPbrDocument()));
+	const std::vector<engine::core::Name> names = studio::render_pipeline::FrameChoices(profiles);
+	CHECK(names.front() == own);
+	for (const engine::core::Name builtin : engine::graph::BuiltinFrames())
+		CHECK(std::ranges::count(names, builtin) == 1);
+	CHECK(names.size() == engine::graph::BuiltinFrames().size() + 1);
 }

@@ -85,6 +85,13 @@ namespace studio::render_pipeline {
 		return nodes;
 	}
 
+	std::vector<engine::core::Name> FrameChoices(const engine::graph::PipelineSet &profiles) {
+		std::vector<engine::core::Name> names = engine::graph::FrameNames(profiles);
+		for (const engine::core::Name name : engine::graph::BuiltinFrames())
+			if (profiles.Find(name) == nullptr) names.push_back(name);
+		return names;
+	}
+
 	EffectNodes FindEffectNodes(const engine::graph::PipelineSet &profiles, engine::core::Name profile) {
 		EffectNodes found;
 		const engine::graph::PipelineDocument *document = profiles.Find(profile);

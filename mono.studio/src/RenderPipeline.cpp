@@ -1,4 +1,5 @@
 #include "EditorState.hpp"
+#include "RenderPipelineDocumentAdapter.hpp"
 
 #include <engine/graph/ExecutionPlan.hpp>
 #include <engine/graph/PipelineCatalogue.hpp>
@@ -533,17 +534,10 @@ namespace studio {
 																  : "(renderer default)";
 		ImGui::SetNextItemWidth(-1.0f);
 		if (ImGui::BeginCombo("Rendering Profile", current)) {
-			for (const engine::core::Name name : engine::graph::FrameNames(RenderingProfiles)) {
-				if (ImGui::Selectable(name.Text().data(), name == settings.RenderingProfile)) {
-					selected = name;
-				}
-			}
-			// Selecting one of the engine's needs no copy of it in the project.
-			for (const engine::core::Name name : engine::graph::BuiltinFrames()) {
+			for (const engine::core::Name name : render_pipeline::FrameChoices(RenderingProfiles)) {
+				if (ImGui::Selectable(name.Text().data(), name == settings.RenderingProfile)) selected = name;
+				// Selecting one of the engine's needs no copy of it in the project.
 				if (RenderingProfiles.Find(name) != nullptr) continue;
-				if (ImGui::Selectable(name.Text().data(), name == settings.RenderingProfile)) {
-					selected = name;
-				}
 				ImGui::SameLine();
 				ImGui::TextDisabled("built-in");
 			}
@@ -570,7 +564,7 @@ namespace studio {
 			traced = engine::scene::RaytraceOptionsOf(store).has_value();
 		});
 		if (traced)
-			ImGui::TextDisabled("RaytraceOptions under Lighting draws this world instead.");
+			ImGui::TextDisabled("The ray tracing settings of Lighting draw this world instead.");
 		else if (authored.IsValid())
 			ImGui::TextDisabled(
 				"Lighting.RenderingProfile draws this world with %s instead.",

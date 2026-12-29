@@ -1,6 +1,7 @@
 #include "EditorState.hpp"
 #include "LodPreview.hpp"
 #include "PropertyWidgets.hpp"
+#include "RecordedWrite.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "SimulationInspection.hpp"
 
@@ -15,6 +16,7 @@
 #include <engine/scene/content/Shaders.hpp>
 #include <engine/scene/editable/ImageGraph.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/scene/materials/MaterialGraphs.hpp>
 #include <engine/ui/Metrics.hpp>
@@ -174,6 +176,25 @@ namespace studio {
 					changed = true;
 				}
 			}
+			ImGui::EndCombo();
+			return changed;
+		}
+
+		// `Lighting.RenderingProfile`: the frames this universe can draw, or none of them. A name
+		// from elsewhere stays shown, for it is what the world will look for.
+		bool DrawRenderingProfile(Name &value, const engine::graph::PipelineSet &profiles) {
+			constexpr const char *UNSET = "(world's setting)";
+			const std::string preview = value.IsValid() ? std::string(value.Text()) : UNSET;
+			if (!ImGui::BeginCombo("##v", preview.c_str())) return false;
+			bool changed = false;
+			const auto offer = [&](const char *label, Name choice) {
+				if (!ImGui::Selectable(label, choice == value)) return;
+				value = choice;
+				changed = true;
+			};
+			offer(UNSET, {});
+			for (const Name name : render_pipeline::FrameChoices(profiles))
+				offer(std::string(name.Text()).c_str(), name);
 			ImGui::EndCombo();
 			return changed;
 		}
@@ -1296,6 +1317,20 @@ namespace studio {
 				ImGui::PopStyleColor();
 			}
 
+			// An old child answers for the settings below, which would otherwise seem to come
+			// from nowhere.
+			static const ClassId LIGHTING = Classes::Find(Name("Lighting"));
+			if (oneClass && primaryClass == LIGHTING) {
+				const Entity holder = engine::scene::RaytraceOptionsHolder(store, *primary);
+				if (holder != *primary) {
+					ImGui::PushStyleColor(ImGuiCol_Text, engine::ui::MutedColour());
+					ImGui::TextWrapped(
+						"ray tracing settings are those of %s", store.GetFullName(holder).c_str()
+					);
+					ImGui::PopStyleColor();
+				}
+			}
+
 			ImGui::Separator();
 
 			// A material graph's document is edited like a shader's source.
@@ -1666,6 +1701,11 @@ namespace studio {
 							wrote = DrawRenderEffectNode(changed.Name, choices);
 							break;
 						}
+						static const Name RENDERING_PROFILE("RenderingProfile");
+						if (descriptor->Name == RENDERING_PROFILE) {
+							wrote = DrawRenderingProfile(changed.Name, RenderingProfiles);
+							break;
+						}
 						std::string text =
 							changed.Name.IsValid() ? std::string(Label(changed.Name)) : std::string{};
 
@@ -1996,27 +2036,17 @@ namespace studio {
 					// different values before cannot be reversed by one
 					// entry carrying one "before" - undo would give every
 					// one of them whatever the first happened to have.
-					PropertyValue before;
-					if (!ReadProperty(store, instance, descriptor, before) ||
-						!engine::game::WriteAuthoredProperty(store, instance, descriptor, value)) {
-						return;
-					}
-					PropertyValue after;
-					if (!ReadProperty(store, instance, descriptor, after) ||
-						engine::game::ValuesEqual(before, after)) {
-						return;
-					}
-					if (authoritative) MarkModified();
-					if (authoritative && Commands != nullptr) {
-						Commands->RecordProperty(
+					if (WriteRecorded(
+							store,
 							SelectionWorld,
 							instance,
-							descriptor.Name,
-							before,
-							after,
-							"Set " + std::string(Label(descriptor.Name))
-						);
-					}
+							descriptor,
+							value,
+							"Set " + std::string(Label(descriptor.Name)),
+							authoritative ? Commands.get() : nullptr
+						) &&
+						authoritative)
+						MarkModified();
 				};
 
 				const std::span<const PropertyDescriptor> properties = Classes::Describe(klass).Properties;
@@ -2536,27 +2566,17 @@ namespace studio {
 						continue;
 					const auto writeProperty = [&](const PropertyDescriptor &property,
 												   const PropertyValue &value) {
-						PropertyValue before;
-						if (!ReadProperty(store, instance, property, before) ||
-							!engine::game::WriteAuthoredProperty(store, instance, property, value)) {
-							return;
-						}
-						PropertyValue after;
-						if (!ReadProperty(store, instance, property, after) ||
-							engine::game::ValuesEqual(before, after)) {
-							return;
-						}
-						if (authoritative) MarkModified();
-						if (authoritative && Commands) {
-							Commands->RecordProperty(
+						if (!WriteRecorded(
+								store,
 								SelectionWorld,
 								instance,
-								property.Name,
-								before,
-								after,
-								"Set " + std::string(property.Spelling)
-							);
-						}
+								property,
+								value,
+								"Set " + std::string(property.Spelling),
+								authoritative ? Commands.get() : nullptr
+							))
+							return;
+						if (authoritative) MarkModified();
 						modified = true;
 					};
 

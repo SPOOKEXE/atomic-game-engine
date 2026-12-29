@@ -35,6 +35,10 @@ namespace studio::render_pipeline {
 
 	std::vector<AuthoredNode> AuthoredNodes(const engine::graph::PipelineDocument &document);
 
+	// The frames a world may be drawn with: the project's own, then those of the engine it does
+	// not replace.
+	std::vector<engine::core::Name> FrameChoices(const engine::graph::PipelineSet &profiles);
+
 	// The passes of a profile an effect component can attach to, in the order they
 	// run.
 	struct EffectNodes {

@@ -4,7 +4,7 @@
 // that viewport is really drawn with.
 //
 // During Play the viewport shows a client's world and draws it with the frame of
-// the world behind it, which a `Lighting` property, a `RaytraceOptions` or a device
+// the world behind it, which a `Lighting` property or a device
 // that refuses a profile may change. So the panel starts from what was installed
 // for the drawn viewport, never from the edited world's own setting. It has a
 // workspace of its own, because the Render Pipeline editor's holds unsaved edits.
