@@ -1460,6 +1460,30 @@ namespace engine::script {
 	// Installs `Enum`, over the sets `ecs::EnumTable` holds.
 	void OpenEnums(lua_State *state);
 
+	// The value under 64 bits in the table at `table`, left on the stack as `lua_rawget` leaves it.
+	// A pointer holds such a key, and where one is only 32 bits wide a string of the bytes does.
+	inline int GetWideKey(lua_State *state, int table, uint64_t bits) {
+		if constexpr (sizeof(void *) >= sizeof(bits)) {
+			return lua_rawgetptagged(state, table, reinterpret_cast<void *>(static_cast<uintptr_t>(bits)), 0);
+		} else {
+			table = lua_absindex(state, table);
+			lua_pushlstring(state, reinterpret_cast<const char *>(&bits), sizeof(bits));
+			return lua_rawget(state, table);
+		}
+	}
+
+	// Puts the value on top of the stack under such a key, and takes it off the stack.
+	inline void SetWideKey(lua_State *state, int table, uint64_t bits) {
+		if constexpr (sizeof(void *) >= sizeof(bits)) {
+			lua_rawsetptagged(state, table, reinterpret_cast<void *>(static_cast<uintptr_t>(bits)), 0);
+		} else {
+			table = lua_absindex(state, table);
+			lua_pushlstring(state, reinterpret_cast<const char *>(&bits), sizeof(bits));
+			lua_insert(state, -2);
+			lua_rawset(state, table);
+		}
+	}
+
 	// Pushes one member of one enum as an `EnumItem`.
 	//
 	// @param state    The VM.

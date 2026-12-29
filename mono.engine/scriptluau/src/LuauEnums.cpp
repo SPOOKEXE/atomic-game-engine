@@ -135,7 +135,7 @@ namespace engine::script {
 	// whichever property or event it was read from.
 	void PushEnumItem(lua_State *state, core::Name enumName, core::Name member) {
 		static constexpr const char *ITEMS = "engine.enum.items";
-		void *key = reinterpret_cast<void *>((static_cast<uintptr_t>(enumName.Id()) << 32) | member.Id());
+		const uint64_t key = (static_cast<uint64_t>(enumName.Id()) << 32) | member.Id();
 		lua_checkstack(state, 4);
 		lua_getfield(state, LUA_REGISTRYINDEX, ITEMS);
 		if (lua_isnil(state, -1)) {
@@ -144,7 +144,7 @@ namespace engine::script {
 			lua_pushvalue(state, -1);
 			lua_setfield(state, LUA_REGISTRYINDEX, ITEMS);
 		}
-		if (lua_rawgetptagged(state, -1, key, 0) != LUA_TNIL) {
+		if (GetWideKey(state, -1, key) != LUA_TNIL) {
 			lua_remove(state, -2);
 			return;
 		}
@@ -159,7 +159,7 @@ namespace engine::script {
 		lua_setmetatable(state, -2);
 
 		lua_pushvalue(state, -1);
-		lua_rawsetptagged(state, -3, key, 0);
+		SetWideKey(state, -3, key);
 		lua_remove(state, -2);
 	}
 

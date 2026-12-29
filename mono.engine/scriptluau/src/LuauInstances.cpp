@@ -114,10 +114,8 @@ namespace engine::script {
 			}
 			lua_getfield(state, LUA_REGISTRYINDEX, "engine.instance.cache");
 			const bool cached = lua_istable(state, -1);
-			void *key = reinterpret_cast<void *>(static_cast<uintptr_t>(entity.Id));
 			if (cached) {
-				lua_pushlightuserdata(state, key);
-				lua_rawget(state, -2);
+				GetWideKey(state, -1, entity.Id);
 				if (lua_touserdatatagged(state, -1, TAG_INSTANCE) != nullptr) {
 					lua_remove(state, -2);
 					return;
@@ -136,9 +134,8 @@ namespace engine::script {
 				*static_cast<Entity *>(memory) = entity;
 			}
 			if (cached) {
-				lua_pushlightuserdata(state, key);
-				lua_pushvalue(state, -2);
-				lua_rawset(state, -4);
+				lua_pushvalue(state, -1);
+				SetWideKey(state, -3, entity.Id);
 				lua_remove(state, -2);
 			} else {
 				lua_remove(state, -2);

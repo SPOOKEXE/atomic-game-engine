@@ -756,7 +756,7 @@ namespace engine::render {
 				found[map] = state.Textures.Peek(names[map], owner);
 				if (const auto stream = state.Textures.StreamOf(names[map], owner))
 					state.Textures.RequestDetail(stream, 1.0f / float(side), float(side));
-				made = scene::TerrainMix(made, map << 32 | names[map].Id());
+				made = scene::TerrainMix(made, uint64_t(map) << 32 | names[map].Id());
 				made = scene::TerrainMix(made, state.Textures.RevisionOf(names[map], owner));
 			}
 			standIn(slice, held, found[0] != nullptr);
