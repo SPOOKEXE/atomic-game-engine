@@ -108,6 +108,7 @@ int main(int argc, char **argv) {
 	);
 	arguments.Value("physics-tick-rate", "HZ", "Physics steps per second (default: the tick rate)");
 	arguments.Value("replication-tick-rate", "HZ", "Snapshots per second (default: every tick)");
+	server::DeclareUpscaleOptions(arguments);
 	arguments.Value("entities", "N", "Parts in the default Luau scene (default 4096)");
 	arguments.Value("worlds", "N", "Isolated worlds to distribute across physical-core processes");
 	arguments.Value("ticks", "N", "Exit after N ticks");
@@ -411,6 +412,10 @@ int main(int argc, char **argv) {
 		options.ScriptAccess = std::move(*network);
 	} else {
 		std::fprintf(stderr, "%s\n", refused.c_str());
+		return 2;
+	}
+	if (std::string wrong; !server::ReadUpscaleOptions(arguments, options.Upscale, wrong)) {
+		std::fprintf(stderr, "%s\n", wrong.c_str());
 		return 2;
 	}
 	options.ParentProcess = static_cast<uint64_t>(arguments.GetInteger("parent-pid", 0));

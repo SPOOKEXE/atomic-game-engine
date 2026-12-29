@@ -113,6 +113,7 @@
 #include <server/ContentRelay.hpp>
 #include <server/PortalJournal.hpp>
 #include <server/Server.hpp>
+#include <server/Settings.hpp>
 #include <server/Simulation.hpp>
 #include <server/TestHooks.hpp>
 #include <span>
@@ -1075,6 +1076,8 @@ namespace server {
 		// A script reaches the same places whichever process its world is in.
 		for (std::string &word : Settings.ScriptAccess.CommandLine())
 			driver.Hosts.Arguments.push_back(std::move(word));
+		for (std::string &word : UpscaleArguments(Settings.Upscale))
+			driver.Hosts.Arguments.push_back(std::move(word));
 		if (driver.CoordinateHostTicks) driver.Hosts.Arguments.emplace_back("--host-tick-exchange");
 		if (Split) {
 			driver.Hosts.Arguments.emplace_back("--split-world");
@@ -1907,6 +1910,7 @@ namespace server {
 				(void)engine::scene::InstallServices(store);
 				(void)engine::gui::InstallGuiServices(store);
 				(void)engine::script::InstallDefaultPlayerScripts(store);
+				SetUpscaling(store);
 
 				// **Before the scripts, because a script may create a
 				// part.** `PreparePhysicsWorld` calls `Store::Observe`,
@@ -2009,10 +2013,25 @@ namespace server {
 				return false;
 			}
 		}
+		SetUpscaling(store);
 		if (Settings.Chatter) {
 			store.SetResource(Chatter{engine::core::Name(CHATTER_TOPIC)});
 		}
 		return true;
+	}
+
+	void Server::SetUpscaling(engine::ecs::Store &store) const {
+		if (!Settings.ReplayPath.empty()) return;
+		static const engine::core::Name LIGHTING("Lighting");
+		const engine::ecs::Entity lighting =
+			engine::scene::ServiceOf(store, engine::ecs::Classes::Find(LIGHTING));
+		if (lighting == engine::ecs::NULL_ENTITY) return;
+		const auto *held = store.Get<engine::scene::UpscaleOptions>(lighting);
+		const engine::scene::UpscaleOptions before =
+			held == nullptr ? engine::scene::UpscaleOptions{} : *held;
+		engine::scene::UpscaleOptions next = before;
+		(void)engine::scene::ApplyUpscaleWords(next, Settings.Upscale);
+		if (next != before) store.Set(lighting, next);
 	}
 
 	bool Server::BeginListening() {

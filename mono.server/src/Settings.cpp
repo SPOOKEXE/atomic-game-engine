@@ -1,16 +1,29 @@
+#include <engine/core/Arguments.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/net/Wire.hpp>
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <server/Settings.hpp>
 #include <span>
 #include <string>
+#include <utility>
 
 namespace server {
 	namespace {
+		using engine::scene::UpscaleWords;
+
+		// Each word beside its option.
+		constexpr std::array<std::pair<const char *, std::string UpscaleWords::*>, 4> UPSCALE_WORDS{{
+			{"upscaler", &UpscaleWords::Upscaler},
+			{"render-scale", &UpscaleWords::RenderScale},
+			{"upscale-target", &UpscaleWords::Target},
+			{"upscale-sharpness", &UpscaleWords::Sharpness},
+		}};
+
 		// **Built from a default-constructed `Options`**, so the numbers here
 		// are the member initialisers in `Server.hpp` and not a second copy.
 		const engine::core::FlagTableBuilder &Table() {
@@ -28,6 +41,33 @@ namespace server {
 					"server.replication-tick-rate",
 					defaults.ReplicationTickRate,
 					"Snapshots published per second, or 0 to publish every tick"
+				);
+				built.Text(
+					"server.upscaler",
+					defaults.Upscale.Upscaler,
+					"Ask clients to upscale with this: None, Temporal, FSR1, FSR2, Neural or DLSS. Empty "
+					"keeps "
+					"what each world says"
+				);
+				built.Text(
+					"server.render-scale",
+					defaults.Upscale.RenderScale,
+					"Ask clients to draw this part of each side: auto, or 25% to 100%. Empty keeps what each "
+					"world says"
+				);
+				built.Text(
+					"server.upscale-target",
+					defaults.Upscale.Target,
+					"Ask clients to build up to window, 720p, 1080p, 1440p or 2160p. Empty keeps what each "
+					"world "
+					"says"
+				);
+				built.Text(
+					"server.upscale-sharpness",
+					defaults.Upscale.Sharpness,
+					"Ask clients to sharpen the upscaled picture this much, 0 to 1. Empty keeps what each "
+					"world "
+					"says"
 				);
 				built.Integer("server.entities", defaults.Entities, "Parts in the default Luau scene");
 				built.Boolean(
@@ -300,6 +340,18 @@ namespace server {
 		options.TickRate = Flag("server.tick-rate").Number();
 		options.PhysicsTickRate = Flag("server.physics-tick-rate").Number();
 		options.ReplicationTickRate = Flag("server.replication-tick-rate").Number();
+		options.Upscale = {
+			.Upscaler = std::string(Flag("server.upscaler").Text()),
+			.RenderScale = std::string(Flag("server.render-scale").Text()),
+			.Target = std::string(Flag("server.upscale-target").Text()),
+			.Sharpness = std::string(Flag("server.upscale-sharpness").Text()),
+		};
+		engine::scene::UpscaleOptions tried;
+		if (const std::string wrong = engine::scene::ApplyUpscaleWords(tried, options.Upscale);
+			!wrong.empty()) {
+			ENGINE_WARN("server settings: {}; the worlds keep their own upscaling", wrong);
+			options.Upscale = {};
+		}
 		options.Entities = static_cast<uint32_t>(Flag("server.entities").Integer());
 		options.Unpaced = Flag("server.unpaced").Boolean();
 		options.Chatter = Flag("server.chatter").Boolean();
@@ -452,5 +504,37 @@ namespace server {
 		options.HttpDataStore.Authorization = std::string(dataStoreHttpAuthorization.Text());
 
 		return options;
+	}
+
+	void DeclareUpscaleOptions(engine::core::Arguments &arguments) {
+		arguments.Value(
+			"upscaler", "NAME", "Ask clients to upscale with None, Temporal, FSR1, FSR2, Neural or DLSS"
+		);
+		arguments.Value(
+			"render-scale", "PART", "Ask clients to draw this part of each side: auto, or 25% to 100%"
+		);
+		arguments.Value(
+			"upscale-target", "LINES", "Ask clients to build up to window, 720p, 1080p, 1440p or 2160p"
+		);
+		arguments.Value("upscale-sharpness", "N", "Ask clients to sharpen the upscaled picture, 0 to 1");
+	}
+
+	bool
+	ReadUpscaleOptions(const engine::core::Arguments &arguments, UpscaleWords &words, std::string &error) {
+		for (const auto &[option, word] : UPSCALE_WORDS)
+			if (const auto said = arguments.Get(option)) words.*word = std::string(*said);
+		engine::scene::UpscaleOptions tried;
+		error = engine::scene::ApplyUpscaleWords(tried, words);
+		return error.empty();
+	}
+
+	std::vector<std::string> UpscaleArguments(const UpscaleWords &words) {
+		std::vector<std::string> arguments;
+		for (const auto &[option, word] : UPSCALE_WORDS) {
+			if ((words.*word).empty()) continue;
+			arguments.push_back("--" + std::string(option));
+			arguments.push_back(words.*word);
+		}
+		return arguments;
 	}
 }

@@ -24,6 +24,7 @@
 #include <engine/replication/LinkHistory.hpp>
 #include <engine/replication/Listener.hpp>
 #include <engine/replication/Observation.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/world/CellSpill.hpp>
 #include <engine/world/Checkpoint.hpp>
@@ -158,6 +159,11 @@ namespace server {
 		double PhysicsTickRate = 0.0;
 		double ReplicationTickRate = 0.0;
 		//@}
+
+		// How the clients are asked to upscale, as it was typed: what is named goes onto the
+		// Lighting of every world this program starts, over what the world was saved with. The
+		// game's scripts and each player may still say otherwise.
+		engine::scene::UpscaleWords Upscale;
 
 		// Cubes in the default Luau scene when no game file is supplied.
 		uint32_t Entities = 4096;
@@ -971,6 +977,9 @@ namespace server {
 		// @param scheduler The systems to install.
 		// @return `false` when a named scene could not be mounted.
 		bool BuildWorld(engine::ecs::Store &store, engine::ecs::Scheduler &scheduler);
+
+		// Writes `Options::Upscale` onto a world's Lighting. A replay keeps what was recorded.
+		void SetUpscaling(engine::ecs::Store &store) const;
 
 		// Starts the scripts of every local world, live or replayed.
 		//
