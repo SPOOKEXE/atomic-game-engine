@@ -60,12 +60,13 @@ namespace engine::vegetation {
 		}
 
 		float TissueOfCut(LeafCut cut) {
-			constexpr std::array<float, 5> TISSUES{
+			constexpr std::array<float, 6> TISSUES{
 				1.0f,
 				scene::FOLIAGE_BROAD_LEAF,
 				scene::FOLIAGE_SPRAY,
 				scene::FOLIAGE_LOBED_SPRAY,
-				scene::FOLIAGE_FINE_SPRAY
+				scene::FOLIAGE_FINE_SPRAY,
+				scene::FOLIAGE_BOUGH
 			};
 			return TISSUES[static_cast<size_t>(cut)];
 		}

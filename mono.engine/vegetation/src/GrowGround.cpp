@@ -54,6 +54,7 @@ namespace engine::vegetation {
 			if (!traits.OneSided) {
 				LeafTraits stalk = traits;
 				stalk.Colour = traits.Colour * 0.8f;
+				stalk.Cut = LeafCut::None;
 				builder.Blade(rib, side, std::max(width * 0.035f, 0.003f), stalk, baseSway);
 			}
 			for (size_t pair = 0; pair < pairs; ++pair) {
@@ -66,8 +67,10 @@ namespace engine::vegetation {
 				// Long in the middle, short at both ends.
 				const float reach =
 					width * 0.5f * std::sin(PI * (0.12f + 0.86f * std::pow(t, 0.75f))) * 1.05f;
+				// A leaflet cut into small ones has gaps, so it is wider and lies over the next.
+				const float most = traits.Cut == LeafCut::None ? 0.4f : 0.55f;
 				const float wide =
-					fill * std::min(spread * (rib.back() - rib.front()).Magnitude(), reach * 0.4f);
+					fill * std::min(spread * (rib.back() - rib.front()).Magnitude(), reach * most);
 				for (const float hand : {-1.0f, 1.0f}) {
 					LeafTraits leaflet = traits;
 					leaflet.Sway = baseSway + (traits.Sway - baseSway) * t;
@@ -213,7 +216,9 @@ namespace engine::vegetation {
 				const float head = height * recipe.SeedHead;
 				const float thick = std::max(recipe.BladeWidth * 1.1f, head * 0.055f);
 				if (!sward && level < 2) {
-					Club(builder, recipe, tip - along * (head * 1.3f), along, head, thick, level, traits.Phase);
+					Club(
+						builder, recipe, tip - along * (head * 1.3f), along, head, thick, level, traits.Phase
+					);
 					continue;
 				}
 				// A seed head: a spindle over the end of a stalk.
@@ -440,7 +445,7 @@ namespace engine::vegetation {
 			if (full == 0) continue;
 			// The leaflets of a palm are narrow and leave gaps; those of a fern close its frond.
 			constexpr std::array<size_t, PLANT_LEVELS> PALM_PAIRS{30, 18, 12, 8};
-			constexpr std::array<size_t, PLANT_LEVELS> FERN_PAIRS{20, 12, 7, 4};
+			constexpr std::array<size_t, PLANT_LEVELS> FERN_PAIRS{22, 14, 7, 4};
 			const std::array<size_t, PLANT_LEVELS> &PAIRS = palm ? PALM_PAIRS : FERN_PAIRS;
 			constexpr std::array<size_t, PLANT_LEVELS> STEPS{7, 4, 3, 2};
 			constexpr std::array<float, PLANT_LEVELS> SHARES{1.0f, 1.0f, 0.75f, 0.5f};
@@ -448,9 +453,7 @@ namespace engine::vegetation {
 				std::max<size_t>(static_cast<size_t>(static_cast<float>(full) * SHARES[level]), 1);
 			for (size_t index = 0; index < count; ++index) {
 				const bool few = level >= 2;
-				const size_t trianglesEach =
-					few ? PAIRS[level] * 2
-						: ((palm || level > 0 ? 1 : 2) * PAIRS[level] * 2 + STEPS[level]) * 4;
+				const size_t trianglesEach = few ? PAIRS[level] * 2 : (PAIRS[level] * 2 + STEPS[level]) * 4;
 				if (builder.Triangles() + trianglesEach > PLANT_TRIANGLES[level]) break;
 				Stream random = seeds.Fork(index + 100);
 				const float share = (static_cast<float>(index) + 0.5f) / static_cast<float>(count);
@@ -479,7 +482,9 @@ namespace engine::vegetation {
 				traits.Flutter = 0.6f;
 				traits.Outward = (UP * 0.8f + across * 0.5f).Unit();
 				traits.OneSided = few;
-				traits.Round = !palm && level == 0;
+				// The leaflet of a fern is a small frond itself.
+				const bool twice = !palm && !few;
+				if (twice) traits.Cut = LeafCut::Spray;
 				const Vector3 side{-across.Z, 0.0f, across.X};
 				Frond(
 					builder,
@@ -489,7 +494,10 @@ namespace engine::vegetation {
 					PAIRS[level],
 					static_cast<float>(PAIRS[0] * full) / static_cast<float>(PAIRS[level] * count),
 					// Wide leaflets lie over each other near the rib and lose cover there.
-					(palm ? few ? 1.4f : 1.1f : 1.35f) / static_cast<float>(PAIRS[0]),
+					(palm	 ? few ? 1.4f : 1.1f
+					 : twice ? 2.1f
+							 : 1.35f) /
+						static_cast<float>(PAIRS[0]),
 					traits,
 					palm ? 1.0f : 0.0f,
 					random.Fork(3)
@@ -598,6 +606,99 @@ namespace engine::vegetation {
 						builder, recipe, level, base, axis, scale, stalk.Phase, petal, random.Fork(index + 5)
 					);
 				}
+			}
+		}
+	}
+
+	// Dead leaves strewn over a disc. Each is of one of three trees: a round one, a narrow leaflet or
+	// a lobed one. It is folded along its rib and curled along its length, and lies as it fell.
+	void GrowLitter(const SpeciesRecipe &recipe, const GrowthRequest &request, Plant &plant) {
+		struct Plan {
+			// Share of the leaves kept, the pieces along each and how much larger one is.
+			float Share;
+			uint32_t Pieces;
+			float Larger;
+		};
+		constexpr std::array<Plan, PLANT_LEVELS> PLANS{
+			{{1.0f, 6, 1.0f}, {1.0f, 2, 1.06f}, {0.5f, 2, 1.45f}, {0.25f, 1, 2.3f}}
+		};
+		const auto full = static_cast<size_t>(std::round(recipe.BladeCount * request.Leaves));
+		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
+			const Plan &plan = PLANS[level];
+			PlantBuilder builder(plant.Levels[level]);
+			const auto count = static_cast<size_t>(std::ceil(static_cast<float>(full) * plan.Share));
+			for (size_t index = 0; index < count; ++index) {
+				const PlantBuilder::Mark before = builder.Here();
+				Stream random = Stream(request.Seed).Fork(index + 1);
+				const float spot = random.Unit() * 2.0f * PI, turn = random.Unit() * 2.0f * PI;
+				// How high it lies on those below it.
+				const float lies = random.Unit() * random.Unit();
+				const float out = recipe.Spread * 0.5f * std::sqrt(random.Unit());
+				const Vector3 base{
+					std::cos(spot) * out, recipe.Height * (0.12f + 0.6f * lies), std::sin(spot) * out
+				};
+				const Vector3 facing =
+					(UP + Vector3{random.Signed(), 0.0f, random.Signed()} * (0.2f + 0.45f * lies)).Unit();
+				const Vector3 side = facing.Cross({std::cos(turn), 0.0f, std::sin(turn)}).Unit();
+				const Vector3 along = side.Cross(facing).Unit();
+				const float kind = random.Unit();
+				const bool narrow = kind > 0.72f, lobed = kind < 0.3f;
+				const float length = recipe.BladeWidth * random.Range(0.6f, 1.2f) * plan.Larger;
+				const float width = length * (narrow ? 0.34f : lobed ? 0.66f : 0.58f);
+				// A dry leaf rolls up, and a wet one lies flat.
+				const float curl = random.Signed() * 0.32f, fold = random.Range(0.02f, 0.3f);
+
+				// New ones are light, last year's are dark and nearly earth.
+				const float age = random.Unit();
+				const Color3 fresh = recipe.LeafColour.Lerp(recipe.LeafAccent, random.Unit());
+				const Color3 colour = (age < 0.3f ? fresh.Lerp(recipe.AutumnColour, 0.8f) : fresh) *
+									  (age > 0.7f ? random.Range(0.3f, 0.55f) : random.Range(0.7f, 1.1f));
+				PlantVertex vertex;
+				vertex.Tissue = PlantTissue::Leaf;
+				vertex.Phase = random.Unit();
+				// The lowest lie in the shade of the others.
+				vertex.Occlusion = 0.45f + 0.55f * std::sqrt(lies);
+				const auto corner = [&](float across, float reach) {
+					const float bow = reach * (1.0f - reach) * 4.0f;
+					vertex.Position = base + along * ((reach - 0.5f) * length) + side * (across * width) +
+									  facing * (length * (curl * bow + fold * std::abs(across)));
+					vertex.Normal =
+						(UP * 0.7f + facing + along * (curl * (reach - 0.5f) * 2.0f) - side * (across * fold))
+							.Unit();
+					vertex.UV = {0.5f + across, reach};
+					// The rim dries first.
+					vertex.Colour = colour * (1.0f - 0.5f * std::abs(across));
+					return builder.Vertex(vertex);
+				};
+				uint32_t rib = corner(0.0f, 0.0f), right = rib, left = rib;
+				for (uint32_t piece = 1; piece <= plan.Pieces; ++piece) {
+					const bool tip = piece == plan.Pieces;
+					// The last level is one diamond.
+					const float reach = static_cast<float>(piece) / static_cast<float>(plan.Pieces);
+					if (tip && plan.Pieces == 1) {
+						const uint32_t end = corner(0.0f, 1.0f);
+						const uint32_t over = corner(0.42f, 0.5f), under = corner(-0.42f, 0.5f);
+						builder.Both(rib, over, end);
+						builder.Both(rib, end, under);
+						break;
+					}
+					const float wide = tip ? 0.0f
+										   : 0.5f * std::pow(std::sin(PI * std::pow(reach, 0.85f)), 0.7f) *
+												 (lobed && level == 0 && piece % 2 == 0 ? 0.58f : 1.0f);
+					const uint32_t next = corner(0.0f, reach);
+					const uint32_t over = tip ? next : corner(wide, reach);
+					const uint32_t under = tip ? next : corner(-wide, reach);
+					if (right != rib) {
+						builder.Both(rib, right, over);
+						builder.Both(rib, under, left);
+					}
+					if (!tip) {
+						builder.Both(rib, over, next);
+						builder.Both(rib, next, under);
+					}
+					rib = next, right = over, left = under;
+				}
+				if (!builder.KeepWithin(before, PLANT_TRIANGLES[level])) break;
 			}
 		}
 	}

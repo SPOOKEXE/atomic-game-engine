@@ -112,7 +112,7 @@ channels of an `EditableMesh` or an `assets::Mesh`:
 | Channel | x, y, z | w |
 |---|---|---|
 | 0 | Linear colour. It may pass 1, to outshine a tint | How open the vertex is to the sky, 0 to 1 |
-| 1 | Metres it leans, metres it shakes, and where the shake starts in turns | Tissue: 1 leaf, 1.06 a leaf with a toothed rim, 1.2 a leaf drawn as a spray, 1.35 a spray of lobed leaves, 1.45 a fine spray, 2 petal, and bark by how banded it is, 0 to 0.9, with -0.5 for the rings of a palm and -1 for a plain skin |
+| 1 | Metres it leans, metres it shakes, and where the shake starts in turns | Tissue: 1 leaf, 1.06 a leaf with a toothed rim, 1.2 a leaf drawn as a spray, 1.35 a spray of lobed leaves, 1.45 a fine spray, 1.49 a bough, 2 petal, and bark by how banded it is, 0 to 0.9, with -0.5 for the rings of a palm and -1 for a plain skin |
 
 The metres are for a plant of scale one in a wind of 10 m/s. With channel 1, the
 species' `WindStrength` and `WindFlutter` are not read, only leaves take a plant's
@@ -128,7 +128,8 @@ spray needs the root of the leaf at `UVs` (0.5, 0) and its tip at (0.5, 1). Wher
 small leaves are finer than a pixel it is one narrow leaf again, which covers as much:
 65 % of the whole. A fine spray has a small spray in the place of each leaf, about eighty leaves in
 all, and covers 53 %. It is for sprays as long as an arm, which would otherwise show leaves as big
-as a hand. A leaf of tissue 1.06 keeps its size and gets a round, toothed rim and
+as a hand. A bough is two sheets of small leaves that lie any way, for the far levels of a tree. Its
+leaves keep a size of about two pixels as it goes away, and it covers 54 %. A leaf of tissue 1.06 keeps its size and gets a round, toothed rim and
 a stalk, for bushes one stands beside; it covers 76 % of the whole. Ray tracing has no
 holes to cut and takes a leaf as narrow as that always.
 

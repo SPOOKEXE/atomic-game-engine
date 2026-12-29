@@ -130,7 +130,7 @@ namespace engine::vegetation {
 			// Leaves shade as one crown, with a little of their own plane so they
 			// still glitter apart.
 			const Vector3 own = (faced + side * (across * 0.6f)).Unit();
-			vertex.Normal = shaded ? (traits.Outward + own * 0.45f).Unit() : own;
+			vertex.Normal = shaded ? (traits.Outward + own * traits.Glitter).Unit() : own;
 			vertex.UV = {across + 0.5f, reach};
 			vertex.Colour = traits.Colour.Lerp(traits.TipColour, tip);
 			vertex.Occlusion = traits.Occlusion * (0.8f + 0.2f * reach);

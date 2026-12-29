@@ -46,6 +46,7 @@ namespace engine::vegetation {
 		case PlantForm::Flower:
 		case PlantForm::Moss:
 		case PlantForm::Mushroom:
+		case PlantForm::Litter:
 			return {};
 		}
 		return trunk;
@@ -83,6 +84,9 @@ namespace engine::vegetation {
 			break;
 		case PlantForm::Log:
 			GrowLog(recipe, request, plant);
+			break;
+		case PlantForm::Litter:
+			GrowLitter(recipe, request, plant);
 			break;
 		}
 		bool first = true;

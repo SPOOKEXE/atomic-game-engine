@@ -34,7 +34,7 @@ namespace engine::vegetation {
 
 	// The most triangles one plant may have at each level. Both faces of a leaf
 	// count.
-	inline constexpr std::array<uint32_t, PLANT_LEVELS> PLANT_TRIANGLES{60000, 10000, 2600, 640};
+	inline constexpr std::array<uint32_t, PLANT_LEVELS> PLANT_TRIANGLES{60000, 24000, 7000, 640};
 
 	// What a surface shader should do with a vertex.
 	enum class PlantTissue : uint8_t {
@@ -57,6 +57,8 @@ namespace engine::vegetation {
 		LobedSpray,
 		// A twig with small sprays, for four corners as long as an arm.
 		FineSpray,
+		// Many small leaves in no order, for four corners as large as a bough.
+		Bough,
 	};
 
 	// The share of its triangles that a leaf covers once it is cut.

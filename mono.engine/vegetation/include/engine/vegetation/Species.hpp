@@ -48,8 +48,10 @@ namespace engine::vegetation {
 		Mushroom,
 		// A fallen stem.
 		Log,
+		// Dead leaves that lie on the ground, curled and of several shapes.
+		Litter,
 	};
-	inline constexpr size_t PLANT_FORM_COUNT = 10;
+	inline constexpr size_t PLANT_FORM_COUNT = 11;
 
 	// Which plants compete with each other for ground. Taller strata are placed
 	// first and shade the ones below.

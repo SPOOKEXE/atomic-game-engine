@@ -11,7 +11,7 @@ namespace engine::vegetation {
 
 	namespace {
 		constexpr std::array<std::string_view, PLANT_FORM_COUNT> FORM_NAMES{
-			"Tree", "Palm", "Shrub", "Fern", "Grass", "Flower", "Moss", "Cactus", "Mushroom", "Log"
+			"Tree", "Palm", "Shrub", "Fern", "Grass", "Flower", "Moss", "Cactus", "Mushroom", "Log", "Litter"
 		};
 		constexpr std::array<std::string_view, STRATUM_COUNT> STRATUM_NAMES{"Canopy", "Understory", "Ground"};
 		constexpr std::array<std::string_view, CROWN_SHAPE_COUNT> CROWN_NAMES{

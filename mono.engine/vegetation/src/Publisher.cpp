@@ -23,6 +23,9 @@ namespace engine::vegetation {
 		// ground cover, whose blades are what one sees whatever its height. A bush or a fern
 		// stands among it and holds as long, or longer where it is large.
 		constexpr std::array<float, PLANT_LEVELS - 1> WOODY_LEVELS{1.4f, 3.5f, 9.0f};
+		// The same for the picture of a tree. It shows each leaf of the finest level, and the coarsest level
+		// has so few that a crown is a heap of boughs, so the picture comes before it.
+		constexpr float TREE_PICTURE = 8.5f;
 		constexpr std::array<float, PLANT_LEVELS - 1> GROUND_LEVELS{8.0f, 20.0f, 38.0f};
 		// Ground cover thins with distance: a third of the individuals of a species
 		// end at each of these shares of `GroundDistance`, the largest last.
@@ -161,6 +164,7 @@ namespace engine::vegetation {
 			out.Levels[level] =
 				std::max(ground ? 0.0f : WOODY_LEVELS[level] * size, tree ? 0.01f : GROUND_LEVELS[level]) *
 				detail;
+		if (tree) out.Picture = TREE_PICTURE * size * detail;
 		const float reach =
 			ground ? layer.GroundDistance * GROUND_ENDS[size_t{variant} * GROUND_ENDS.size() / PLANT_VARIANTS]
 			: stratum == Stratum::Canopy ? std::max(layer.ViewDistance, FarReachOf(layer))
@@ -181,6 +185,7 @@ namespace engine::vegetation {
 		scene::FoliageSpecies look = *held;
 		look.LodDistances = distances.Levels;
 		look.CullDistance = distances.End;
+		look.ImpostorDistance = distances.Picture;
 		look.BendStrength = individual.Bend * distances.Bend;
 		look.TrailSeconds = look.BendStrength > 0.0f ? distances.Trail : 0.0f;
 		look.CrownShade = distances.CrownShade;

@@ -50,8 +50,10 @@ namespace engine::vegetation {
 		// small spray instead.
 		constexpr float FINE_SPRAY_LENGTH = 0.6f;
 
-		// What is cut out of a spray of this species, the same at every level.
-		LeafCut SprayCut(const SpeciesRecipe &recipe) {
+		// What is cut out of a spray of this species. The coarse levels of a tree have so few that each
+		// is a bough, which would read as the frond of a fern with leaves in rows.
+		LeafCut SprayCut(const SpeciesRecipe &recipe, size_t level) {
+			if (recipe.Form == PlantForm::Tree && level > 0) return LeafCut::Bough;
 			if (recipe.Form == PlantForm::Tree && recipe.LeafLength >= FINE_SPRAY_LENGTH)
 				return LeafCut::FineSpray;
 			return recipe.Leaf == LeafShape::Lobed ? LeafCut::LobedSpray : LeafCut::Spray;
@@ -415,7 +417,7 @@ namespace engine::vegetation {
 				// Half of a leaf's area stands across the light on average, and an ovate leaf fills
 				// half of the box round it.
 				const float each = 0.5f * 0.5f * length * length * recipe.LeafWidth *
-								   (SpraysAt(recipe, 0) ? FillOf(SprayCut(recipe)) : 1.0f) /
+								   (SpraysAt(recipe, 0) ? FillOf(SprayCut(recipe, 0)) : 1.0f) /
 								   (cell.X * cell.Y * cell.Z);
 				std::vector<float> thick(SIDE * SIDE * SIDE);
 				for (const LeafSite &leaf : skeleton.Leaves) {
@@ -621,12 +623,13 @@ namespace engine::vegetation {
 			const Skeleton &skeleton,
 			const CrownLight &open,
 			float ageScale,
-			const LevelPlan &plan,
-			bool sprays,
+			size_t level,
 			uint32_t budget,
 			PlantBuilder &builder
 		) {
 			if (skeleton.Leaves.empty()) return;
+			const LevelPlan &plan = PLANS[level];
+			const bool sprays = SpraysAt(recipe, level);
 			// Needles stay needles: a sheet for each spray turned a spruce into a broadleaf
 			// tree and covered half as much again.
 			const LeafShape shape =
@@ -648,8 +651,10 @@ namespace engine::vegetation {
 			// stand out from the crown.
 			const float half = std::min({skeleton.CrownHalf.X, skeleton.CrownHalf.Y, skeleton.CrownHalf.Z});
 			const float full = LeafLengthOf(recipe, ageScale);
-			// A bush turns its leaves into sprays on the way, and those have holes.
-			const float holes = sprays && !SpraysAt(recipe, 0) ? 1.0f / FillOf(SprayCut(recipe)) : 1.0f;
+			// A bush turns its leaves into sprays on the way, and those have holes. So have the sprays of a
+			// tree, and its boughs fewer.
+			const float before = SpraysAt(recipe, 0) ? FillOf(SprayCut(recipe, 0)) : 1.0f;
+			const float holes = sprays ? before / FillOf(SprayCut(recipe, level)) : 1.0f;
 			const float whole = full * std::sqrt(holes / kept);
 			const float length = std::min(whole, std::max(half * 0.75f, full));
 			// Needles have the room to get back in width what that limit takes off their
@@ -663,19 +668,26 @@ namespace engine::vegetation {
 				// Out of the crown, but never down: sky light reaches what faces up, and
 				// `Occlusion` already darkens the underside once.
 				Vector3 outward = (leaf.Base - skeleton.CrownCentre) / skeleton.CrownHalf;
-				outward.Y = std::max(outward.Y, -1.0f) * 0.45f + 0.75f;
+				// The crown of a tree is a ball that turns one side to the sun, and what grows low is lit
+				// from above.
+				const bool ball = recipe.Form == PlantForm::Tree && sprays;
+				outward.Y = std::max(outward.Y, -1.0f) * (ball ? 0.6f : 0.45f) + (ball ? 0.55f : 0.75f);
 				outward = outward.Unit();
 				LeafTraits traits;
 				// Crowns are dark inside and underneath, which is what gives them form.
 				const float lifted = (leaf.Base.Y - skeleton.CrownCentre.Y) / skeleton.CrownHalf.Y;
 				traits.Occlusion = OpenOf(open.At(leaf.Base + leaf.Along * (full * 0.5f)));
-				traits.Cut = broad ? LeafCut::Broad : !sprays ? LeafCut::None : SprayCut(recipe);
+				traits.Cut = broad ? LeafCut::Broad : !sprays ? LeafCut::None : SprayCut(recipe, level);
 				// Leaves in the sun are the lighter and yellower ones, those in the shade are thin,
 				// dark and blue.
 				const float sunny = std::clamp(traits.Occlusion * 1.5f - 0.35f, 0.0f, 1.0f);
 				const float light = std::clamp(leaf.Shade * 0.6f + 0.6f * sunny - 0.1f, 0.0f, 1.0f);
 				traits.Colour =
 					recipe.LeafColour.Lerp(recipe.LeafAccent, light * 0.8f) * (0.85f + 0.3f * leaf.Shade);
+				// A bough has leaves of every green, so none stands out from the others.
+				if (traits.Cut == LeafCut::Bough)
+					traits.Colour =
+						recipe.LeafColour.Lerp(recipe.LeafAccent, 0.1f + 0.48f * sunny + 0.12f * leaf.Shade);
 				const float cool = (1.0f - sunny) * 0.22f;
 				traits.Colour.R *= 1.0f - cool;
 				traits.Colour.B *= 1.0f + cool;
@@ -685,7 +697,9 @@ namespace engine::vegetation {
 				traits.Phase = leaf.Phase;
 				traits.Outward = outward;
 				traits.Round = round;
-				const float size = length * leaf.Size;
+				if (ball) traits.Glitter = 0.2f;
+				// The few boughs of the last level lie less over each other, so smaller ones cover as much.
+				const float size = length * leaf.Size * (ball && plan.Outer ? 0.94f : 1.0f);
 				Vector3 along = leaf.Along;
 				Vector3 facing = leaf.Facing;
 				if (plan.Outer) {
@@ -899,16 +913,7 @@ namespace engine::vegetation {
 					MeshLimb(recipe, skeleton, limb, light, plan, builder);
 				}
 			}
-			MeshLeaves(
-				recipe,
-				skeleton,
-				light,
-				ageScale,
-				plan,
-				SpraysAt(recipe, level),
-				PLANT_TRIANGLES[level],
-				builder
-			);
+			MeshLeaves(recipe, skeleton, light, ageScale, level, PLANT_TRIANGLES[level], builder);
 		}
 		DimForLostTwigs(skeleton, plant);
 	}

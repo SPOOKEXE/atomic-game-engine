@@ -176,7 +176,7 @@ or from the defaults.
 
 | Field | Values |
 |---|---|
-| `Form` | `Tree`, `Palm`, `Shrub`, `Fern`, `Grass`, `Flower`, `Moss`, `Cactus`, `Mushroom`, `Log` |
+| `Form` | `Tree`, `Palm`, `Shrub`, `Fern`, `Grass`, `Flower`, `Moss`, `Cactus`, `Mushroom`, `Log`, `Litter` |
 | `Stratum` | `Canopy`, `Understory`, `Ground` |
 | `Crown` | `Round`, `Cone`, `Umbrella`, `Column`, `Weeping` |
 | `Leaf` | `None`, `Ovate`, `Lobed`, `Needle` |
@@ -184,6 +184,10 @@ or from the defaults.
 A tree draws each leaf of its recipe as a spray, a twig of small ones. With a `LeafLength` of 0.6 or
 more the spray is a fine one with about eighty leaves, so a wide crown closes with few triangles and
 still shows small leaves.
+
+`Litter` is dead leaves strewn over a disc `Spread` wide: `BladeCount` of them, about `BladeWidth`
+long, curled and folded up to `Height`. They are of three outlines, and go from `LeafColor` to
+`LeafAccent`. A third is near `AutumnColor`, and another third is last year's, dark as earth.
 
 The numbers are in groups. Studio's species editor shows each with its range and
 what it does, and `VegetationService:GetRecipe(name)` returns all of them for any
@@ -260,7 +264,7 @@ for a picture.
 
 ## Cost
 
-- A plant has at most 60000, 10000, 2600 and 640 triangles at its four levels.
+- A plant has at most 60000, 24000, 7000 and 640 triangles at its four levels.
   A layer draws each leaf once and shows both its faces. A plant from `CreatePlant` keeps
   a front and a back for each leaf, so it has more triangles than the same one in a layer.
 - The two coarsest levels of a tree or shrub have a few large leaves, turned a little out
@@ -271,7 +275,10 @@ for a picture.
   The fronds of palms and ferns keep a few pointed leaflets, as wide as all those that are
   gone.
 - The leaves of a tree are sprays: four corners that the shader cuts into a twig with nine
-  small leaves, at every level. Bushes have them from the third level on, and before that
+  small leaves. From the second level on they are boughs: two sheets of small leaves that lie
+  any way, or the few large ones would look like the fronds of a fern. The crown shades as a
+  ball, so it has a light and a dark side. Each leaflet of a fern is a spray at the two finest
+  levels. Bushes have sprays from the third level on, and before that
   round leaves with a toothed rim, of four corners too. Needles, and
   leaves narrower than 0.4 of their length, such as those of a willow, stay as they are.
   See [Painting a plant by its vertices](FOLIAGE.md#painting-a-plant-by-its-vertices).
@@ -285,7 +292,8 @@ for a picture.
   shader (`foliage-detail.glsl`), without a picture or a cut-out edge. They fade into their
   mean before they are finer than a pixel. Bark follows `BarkBanding` and how dark
   `BarkColour` is: a pale one is smoother. Palms have the rings of old fronds.
-- Trees change level by their size. Bushes and ferns do too, but none before the grass
+- Trees change level at 1.4, 3.5 and 9 times their size, and its impostor takes over at 8.5.
+  Bushes and ferns do too, but none before the grass
   round them, at 8, 20 and 38 metres.
 - Crown leaves are lit as they grew, so the crown shines against the sun as it does close
   by. A species with a `LeafWidth` under 0.45 or with three stems or more is lit by the way
