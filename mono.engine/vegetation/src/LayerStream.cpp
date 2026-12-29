@@ -14,7 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
-#include <tuple>
+#include <limits>
 #include <utility>
 
 namespace engine::vegetation {
@@ -28,6 +28,25 @@ namespace engine::vegetation {
 		// Work only looked at that a layer keeps in flight, so a slow machine does
 		// not queue seconds of it.
 		constexpr size_t MAXIMUM_LOOSE = 8;
+		// A viewer moves this far before chunks are looked for that came into reach. Those
+		// near it are measured again at each `VIEWER_STEP`.
+		constexpr float FAR_STEP = 3.0f;
+		// Metres a tick, 120 a second: how fast a body may be and still find the trunks standing.
+		constexpr float FASTEST_BODY = 2.0f;
+
+		// Ticks from the start of a chunk until its trunks stand. It follows from the distance
+		// alone, so slow workers have the longer the less anybody needs them.
+		uint64_t LeadOf(float body) {
+			const float away = body < TRUNK_DISTANCE ? body : TRUNK_DISTANCE;
+			return PUBLISH_TICKS + static_cast<uint64_t>(away / FASTEST_BODY);
+		}
+
+		// Whether each of two lists of places is less than `step` from the other's.
+		bool Within(std::span<const Vector3> now, std::span<const Vector3> before, float step) {
+			return std::ranges::equal(now, before, [step](const Vector3 &a, const Vector3 &b) {
+				return (a - b).MagnitudeSquared() < step * step;
+			});
+		}
 
 		double MillisecondsSince(std::chrono::steady_clock::time_point start) {
 			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
@@ -123,15 +142,22 @@ namespace engine::vegetation {
 		const VegetationBudget &budget,
 		std::span<const Vector3> bodies,
 		std::span<const Vector3> viewers,
+		std::span<const Vector3> ahead,
 		bool moved,
 		uint64_t species
 	) {
-		Refit(store, role, *store.Get<VegetationLayer>(Layer), species);
-		WatchPaint(store);
-		WatchDigging(store);
-		WatchClearings(store);
+		{
+			ENGINE_PROFILE("vegetation.watch");
+			Refit(store, role, *store.Get<VegetationLayer>(Layer), species);
+			WatchPaint(store);
+			WatchDigging(store);
+			WatchClearings(store);
+		}
 		// Before publishing, which waits for the chunks this finds solid.
-		if (moved || Unsurveyed) Survey(store, role, bodies, viewers);
+		if (Unsurveyed || (moved && Outgrown(role, bodies, viewers)))
+			Survey(store, role, bodies, viewers, ahead);
+		else if (moved)
+			SurveyNear(store.Time().Tick, role, bodies, viewers);
 		Publish(store, pool);
 		if (Dirty || Pending) {
 			Dirty = false;
@@ -147,6 +173,8 @@ namespace engine::vegetation {
 	void LayerStream::Clear(ecs::Store &store, FieldPool &pool) {
 		for (auto &[key, chunk] : Chunks)
 			Uproot(store, chunk);
+		Order.clear();
+		Close = 0;
 		Chunks.clear();
 		for (auto &[key, region] : Regions)
 			ReleaseField(store, pool, region.Field);
@@ -192,9 +220,12 @@ namespace engine::vegetation {
 
 	void LayerStream::Shift(const Vector3 &delta) {
 		for (auto &[key, chunk] : Chunks) {
-			chunk.Woody.Working = chunk.Cover.Working = false;
+			chunk.Woody.Job = chunk.Cover.Job = 0;
+			// Whether the workers were done with them must not count, so they are placed again.
+			chunk.Coming.reset();
+			chunk.RootAt = 0;
 			// What is packed is in its region's frame, which the scene moves.
-			for (PlantInstance &plant : chunk.Woody.Woody)
+			for (PlantInstance &plant : chunk.Roots.Plants)
 				plant.Position = plant.Position + delta;
 			chunk.Height += delta.Y;
 		}
@@ -221,7 +252,7 @@ namespace engine::vegetation {
 			stats.MeshBytes += individual.Mesh.Bytes;
 		for (const auto &[key, chunk] : Chunks) {
 			stats.Trunks += chunk.Trunks.size();
-			stats.PlantBytes += chunk.Woody.Woody.capacity() * sizeof(PlantInstance);
+			stats.PlantBytes += chunk.Roots.Plants.capacity() * sizeof(PlantInstance);
 			for (const Planting *planting : {&chunk.Woody, &chunk.Cover}) {
 				size_t &count = planting == &chunk.Woody ? stats.Trees : stats.GroundPlants;
 				for (const PackedPlants &packed : planting->Packed)
@@ -428,107 +459,169 @@ namespace engine::vegetation {
 		MarkGroves(clearing);
 	}
 
+	// How far a chunk is from whoever counts.
+	void LayerStream::Measure(
+		ChunkKey key, Chunk &chunk, std::span<const Vector3> bodies, std::span<const Vector3> viewers
+	) const {
+		constexpr float NOWHERE = 1e9f;
+		const core::Vector2 corner = CornerOf(key, CHUNK_EXTENT, Now->Settings.Zero);
+		float across = NOWHERE * NOWHERE, distance = across, body = across;
+		for (const Vector3 &viewer : viewers) {
+			const float flat = FlatSquared(viewer, corner, CHUNK_EXTENT);
+			const float up = chunk.HasHeight ? viewer.Y - chunk.Height : 0.0f;
+			across = std::min(across, flat);
+			distance = std::min(distance, flat + up * up);
+		}
+		if (bodies.data() == viewers.data() && bodies.size() == viewers.size())
+			body = across;
+		else
+			for (const Vector3 &one : bodies)
+				body = std::min(body, FlatSquared(one, corner, CHUNK_EXTENT));
+		chunk.Across = std::sqrt(across);
+		chunk.Distance = std::sqrt(distance);
+		chunk.Body = std::sqrt(body);
+	}
+
+	LayerStream::ChunkPlace LayerStream::PlaceOfChunk(ChunkKey key, Chunk &chunk) {
+		// Trunks first, whoever looks from closer by.
+		const bool apart = chunk.Body > TRUNK_DISTANCE + KEEP;
+		return {apart, apart ? std::min(chunk.Across, chunk.Body) : chunk.Body, key, &chunk};
+	}
+
+	bool LayerStream::Sooner(const ChunkPlace &a, const ChunkPlace &b) {
+		if (a.Apart != b.Apart) return b.Apart;
+		if (a.Near != b.Near) return a.Near < b.Near;
+		return a.Key < b.Key;
+	}
+
+	// Has trunks that are on their way stand sooner for a body that came nearer meanwhile.
+	void LayerStream::Hasten(Chunk &chunk, uint64_t tick) {
+		if (chunk.Woody.Job != 0 || chunk.Coming)
+			chunk.RootAt = std::min(chunk.RootAt, tick + LeadOf(chunk.Body));
+	}
+
+	bool LayerStream::Outgrown(
+		VegetationRole role, std::span<const Vector3> bodies, std::span<const Vector3> viewers
+	) const {
+		if (ReachedAs != role || ReachedBodies.size() != bodies.size() || !Within(viewers, Reached, FAR_STEP))
+			return true;
+		// Where chunks end near the trunks a body needs, each step of it counts.
+		const bool apart = bodies.data() != viewers.data() || bodies.size() != viewers.size();
+		return (apart || Reach(role) < TRUNK_DISTANCE + KEEP + FAR_STEP + VIEWER_STEP) &&
+			   !Within(bodies, ReachedBodies, VIEWER_STEP);
+	}
+
 	// Works out which chunks there should be and how far each is.
 	void LayerStream::Survey(
 		ecs::Store &store,
 		VegetationRole role,
 		std::span<const Vector3> bodies,
-		std::span<const Vector3> viewers
+		std::span<const Vector3> viewers,
+		std::span<const Vector3> ahead
 	) {
 		ENGINE_PROFILE("vegetation.survey");
 		Unsurveyed = false;
 		Dirty = true;
 		const world::WorldPoint &zero = Now->Settings.Zero;
+		const uint64_t tick = store.Time().Tick;
 		const float reach = Reach(role);
 		// A player's own machine grows nothing past its view. In a world watched from outside
 		// the trunks are a server's, however little of the wood is drawn.
-		const bool apart = bodies.data() != viewers.data();
+		const bool apart = bodies.data() != viewers.data() || bodies.size() != viewers.size();
 		const float trunks = apart ? TRUNK_DISTANCE : std::min(reach, TRUNK_DISTANCE);
-		// To the nearest viewer and to the nearest body.
-		struct Near {
-			float Across = 1e9f, Body = 1e9f;
-			// Trunks first, whoever looks from closer by.
-			std::pair<bool, float> Rank() const {
-				return {Body > TRUNK_DISTANCE + KEEP, std::min(Across, Body)};
-			}
-		};
-		std::map<ChunkKey, Near> near;
 		const bool grows = Settings.Density > 0.0f && !Now->Species.empty();
-		const auto look = [&](const Vector3 &viewer, float reach, float Near::*to) {
-			const world::WorldPoint place = PlaceOf(zero, viewer);
-			if (!std::isfinite(place.X) || !std::isfinite(place.Z)) return;
-			const auto chunkAt = [](double at) {
-				return static_cast<int64_t>(std::floor(at / CHUNK_EXTENT));
-			};
-			for (int64_t z = chunkAt(place.Z - reach); z <= chunkAt(place.Z + reach); ++z)
-				for (int64_t x = chunkAt(place.X - reach); x <= chunkAt(place.X + reach); ++x) {
-					const ChunkKey key{x, z};
-					const float distance =
-						DistanceTo(viewer, CornerOf(key, CHUNK_EXTENT, zero), CHUNK_EXTENT, viewer.Y);
-					if (distance > reach) continue;
-					float &at = near[key].*to;
-					at = std::min(at, distance);
-				}
-		};
+		// By key, so that one walk beside `Chunks` finds what came and what went.
+		std::vector<ChunkKey> wanted;
 		if (grows) {
 			for (const Vector3 &viewer : viewers)
-				look(viewer, reach, &Near::Across);
-			for (const Vector3 &body : bodies)
-				look(body, trunks, &Near::Body);
-		}
-		const bool full = near.size() >= MAXIMUM_LAYER_CHUNKS;
-		if (near.size() > MAXIMUM_LAYER_CHUNKS) {
-			std::vector<std::pair<std::pair<bool, float>, ChunkKey>> order;
-			order.reserve(near.size());
-			for (const auto &[key, place] : near)
-				order.emplace_back(place.Rank(), key);
-			std::ranges::sort(order);
-			for (size_t index = MAXIMUM_LAYER_CHUNKS; index < order.size(); ++index)
-				near.erase(order[index].second);
-		}
-		// The rank stands beside its key, or each comparison would look up two chunks.
-		std::vector<std::tuple<std::pair<bool, float>, ChunkKey, float>> ranked;
-		ranked.reserve(Chunks.size() + near.size());
-		for (auto chunk = Chunks.begin(); chunk != Chunks.end();) {
-			float across = 1e9f;
-			float distance = 1e9f;
-			float body = 1e9f;
-			const core::Vector2 corner = CornerOf(chunk->first, CHUNK_EXTENT, zero);
-			for (const Vector3 &viewer : viewers) {
-				across = std::min(across, DistanceTo(viewer, corner, CHUNK_EXTENT, viewer.Y));
-				const float height = chunk->second.HasHeight ? chunk->second.Height : viewer.Y;
-				distance = std::min(distance, DistanceTo(viewer, corner, CHUNK_EXTENT, height));
+				SquaresWithin(PlaceOf(zero, viewer), reach, CHUNK_EXTENT, wanted);
+			for (const Vector3 &place : ahead)
+				SquaresWithin(PlaceOf(zero, place), reach, CHUNK_EXTENT, wanted);
+			if (apart)
+				for (const Vector3 &body : bodies)
+					SquaresWithin(PlaceOf(zero, body), trunks, CHUNK_EXTENT, wanted);
+			// One viewer's come in order.
+			if (viewers.size() + ahead.size() + (apart ? bodies.size() : 0) > 1) {
+				std::ranges::sort(wanted);
+				wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
 			}
-			for (const Vector3 &viewer : bodies)
-				body = std::min(body, DistanceTo(viewer, corner, CHUNK_EXTENT, viewer.Y));
-			const bool keep = near.contains(chunk->first) ||
-							  (grows && !full && (across <= reach + KEEP || body <= trunks + KEEP));
-			near.erase(chunk->first);
-			if (!keep) {
-				Fell(chunk->first, chunk->second.Woody);
-				Fell(chunk->first, chunk->second.Cover);
-				Uproot(store, chunk->second);
-				chunk = Chunks.erase(chunk);
-				continue;
+		}
+		const bool full = wanted.size() >= MAXIMUM_LAYER_CHUNKS;
+		if (wanted.size() > MAXIMUM_LAYER_CHUNKS) {
+			std::vector<ChunkPlace> ranked;
+			ranked.reserve(wanted.size());
+			Chunk measured;
+			for (const ChunkKey &key : wanted) {
+				Measure(key, measured, bodies, viewers);
+				ranked.push_back(PlaceOfChunk(key, measured));
 			}
-			chunk->second.Across = across;
-			chunk->second.Distance = distance;
-			chunk->second.Body = body;
-			ranked.emplace_back(Near{across, body}.Rank(), chunk->first, across);
-			++chunk;
+			std::ranges::sort(ranked, Sooner);
+			wanted.clear();
+			for (size_t index = 0; index < MAXIMUM_LAYER_CHUNKS; ++index)
+				wanted.push_back(ranked[index].Key);
+			std::ranges::sort(wanted);
 		}
-		for (const auto &[key, place] : near) {
-			Chunk &chunk = Chunks[key];
-			chunk.Across = chunk.Distance = place.Across;
-			chunk.Body = place.Body;
-			ranked.emplace_back(place.Rank(), key, place.Across);
-		}
-		std::ranges::sort(ranked);
 		Order.clear();
-		for (const auto &[rank, key, across] : ranked)
-			Order.emplace_back(across, key);
+		Order.reserve(std::max(wanted.size(), Chunks.size()));
+		auto chunk = Chunks.begin();
+		const auto visit = [&](bool asked) {
+			const ChunkKey key = chunk->first;
+			Chunk &held = chunk->second;
+			Measure(key, held, bodies, viewers);
+			if (!asked && (!grows || full || (held.Across > reach + KEEP && held.Body > trunks + KEEP))) {
+				Fell(key, held.Woody);
+				Fell(key, held.Cover);
+				Uproot(store, held);
+				chunk = Chunks.erase(chunk);
+				return;
+			}
+			Hasten(held, tick);
+			Order.push_back(PlaceOfChunk(key, held));
+			++chunk;
+		};
+		for (const ChunkKey &key : wanted) {
+			while (chunk != Chunks.end() && chunk->first < key)
+				visit(false);
+			if (chunk == Chunks.end() || chunk->first != key) chunk = Chunks.try_emplace(chunk, key);
+			visit(true);
+		}
+		while (chunk != Chunks.end())
+			visit(false);
+		std::ranges::sort(Order, Sooner);
+		// Nothing past these can come to where a trunk or a blade of grass is wanted before a
+		// viewer has gone `FAR_STEP`.
+		const float close =
+			std::max(TRUNK_DISTANCE, Settings.GroundDistance) + KEEP + FAR_STEP + 2.0f * VIEWER_STEP;
+		Close = static_cast<size_t>(
+			std::ranges::partition_point(
+				Order, [close](const ChunkPlace &place) { return !place.Apart || place.Near <= close; }
+			) -
+			Order.begin()
+		);
 		Seen.assign(viewers.begin(), viewers.end());
+		Reached = Seen;
+		ReachedBodies.assign(bodies.begin(), bodies.end());
+		ReachedAs = role;
 		SurveyRing(role, viewers);
+	}
+
+	// Measures the chunks near the viewers again, where a step decides about trunks and ground
+	// cover. No other can come or go before the next whole survey.
+	void LayerStream::SurveyNear(
+		uint64_t tick, VegetationRole role, std::span<const Vector3> bodies, std::span<const Vector3> viewers
+	) {
+		ENGINE_PROFILE("vegetation.survey-near");
+		const std::span<ChunkPlace> near = std::span(Order).first(Close);
+		for (ChunkPlace &place : near) {
+			Chunk &chunk = *place.Held;
+			Measure(place.Key, chunk, bodies, viewers);
+			Hasten(chunk, tick);
+			place = PlaceOfChunk(place.Key, chunk);
+			Dirty |= SolidWanted(chunk) != chunk.Solid ||
+					 CoverWanted(chunk, role) != (chunk.Cover.From != nullptr);
+		}
+		std::ranges::sort(near, Sooner);
+		Seen.assign(viewers.begin(), viewers.end());
 	}
 
 	bool LayerStream::CoverWanted(const Chunk &chunk, VegetationRole role) const {
@@ -540,10 +633,12 @@ namespace engine::vegetation {
 		return Settings.Collide && chunk.Body <= TRUNK_DISTANCE + (chunk.Solid ? KEEP : 0.0f);
 	}
 
-	bool LayerStream::AnySolid(const Batch &batch) const {
+	bool LayerStream::Overdue(const Batch &batch, uint64_t tick) const {
 		return std::ranges::any_of(batch.Places, [&](const PlaceJob &job) {
+			if (job.Cover) return false;
 			const auto chunk = Chunks.find(job.Key);
-			return chunk != Chunks.end() && SolidWanted(chunk->second);
+			return chunk != Chunks.end() && chunk->second.Woody.Job == job.Serial &&
+				   chunk->second.RootAt <= tick && SolidWanted(chunk->second);
 		});
 	}
 
@@ -552,9 +647,21 @@ namespace engine::vegetation {
 		ecs::Store &store, FieldPool &pool, VegetationRole role, const VegetationBudget &budget
 	) {
 		ENGINE_PROFILE("vegetation.work");
-		auto timed = std::make_unique<Batch>(parallel::TaskLane::Frame);
+		const uint64_t tick = store.Time().Tick;
+		// Woody plants by the tick their trunks are due, so none is waited for along with
+		// another that has time. Those no body is near share the last.
+		constexpr uint64_t LOOKED_AT = std::numeric_limits<uint64_t>::max();
+		std::map<uint64_t, std::unique_ptr<Batch>> timed;
+		const auto batchFor = [&](const Chunk &chunk) {
+			const bool near = chunk.Body <= TRUNK_DISTANCE + KEEP;
+			std::unique_ptr<Batch> &batch = timed[near ? chunk.RootAt : LOOKED_AT];
+			if (batch == nullptr)
+				batch = std::make_unique<Batch>(
+					near ? parallel::TaskLane::Frame : parallel::TaskLane::Background
+				);
+			return batch.get();
+		};
 		auto loose = std::make_unique<Batch>();
-		timed->Due = store.Time().Tick + PUBLISH_TICKS;
 		// Woody plants are started whatever else is in flight, because how much is
 		// depends on the machine.
 		size_t chunks = budget.Chunks;
@@ -565,33 +672,34 @@ namespace engine::vegetation {
 		// Cover is thousands of plants a chunk to copy, and woods are tens.
 		size_t plants = budget.Plants;
 		std::shared_ptr<const PaintHeld> paint;
+		bool rootsComing = false;
 		Waiting = 0;
-		for (const auto &[across, key] : Order) {
-			Chunk &chunk = Chunks.at(key);
+		for (const ChunkPlace &place : Order) {
+			const ChunkKey key = place.Key;
+			Chunk &chunk = *place.Held;
 			const bool covered = CoverWanted(chunk, role);
-			bool waits = chunk.Woody.Working || chunk.Cover.Working;
-			const bool woodyStale = !chunk.Woody.Working && (chunk.Woody.From != Now || chunk.Woody.Recheck);
+			bool waits = chunk.Woody.Job != 0 || chunk.Cover.Job != 0;
+			const bool woodyStale = chunk.Woody.Job == 0 && (chunk.Woody.From != Now || chunk.Woody.Recheck);
 			const bool coverStale =
-				covered && !chunk.Cover.Working && (chunk.Cover.From != Now || chunk.Cover.Recheck);
-			const bool startWoody = woodyStale && chunks > 0;
+				covered && chunk.Cover.Job == 0 && (chunk.Cover.From != Now || chunk.Cover.Recheck);
+			// How early the last work was done must not say when the next begins.
+			const bool startWoody = woodyStale && chunks > 0 && tick >= chunk.RootAt;
 			const bool startCover = coverStale && covers > 0;
 			if (startWoody || startCover) {
-				if (paint == nullptr)
-					paint = std::make_shared<const PaintHeld>(
-						Now->Ground.has_value()
-							? PaintHeld{}
-							: PaintHeld{PaintedGround(store, Settings.Mask), Paint.FindMoving(store)}
-					);
-				if (OnPaint(*paint, key)) {
+				HoldPaint(store, paint);
+				if (OnPaint(*paint, AreaOf(key, CHUNK_EXTENT, Now->Settings.Zero))) {
 					chunks -= startWoody ? 1 : 0;
 					covers -= startCover ? 1 : 0;
 					waits = true;
+					// An edit of trunks that stand shows as soon as a machine can be sure to have it.
+					if (startWoody)
+						chunk.RootAt = tick + (chunk.Woody.Placed ? PUBLISH_TICKS : LeadOf(chunk.Body));
 					StartPlacing(
 						key,
 						chunk,
 						role,
 						paint,
-						startWoody ? timed.get() : nullptr,
+						startWoody ? batchFor(chunk) : nullptr,
 						startCover ? loose.get() : nullptr
 					);
 				} else {
@@ -601,14 +709,22 @@ namespace engine::vegetation {
 			}
 			waits |= (woodyStale && !startWoody) || (coverStale && !startCover);
 			// Ground cover a viewer has left behind.
-			if (!covered && !chunk.Cover.Working && chunk.Cover.From != nullptr) {
+			if (!covered && chunk.Cover.Job == 0 && chunk.Cover.From != nullptr) {
 				Fell(key, chunk.Cover);
 				chunk.Cover = {};
 			}
 
 			const bool solid = SolidWanted(chunk);
+			if (chunk.Coming && tick >= chunk.RootAt) {
+				chunk.Roots = std::move(*chunk.Coming);
+				chunk.Coming.reset();
+				chunk.Rooted = false;
+			}
+			rootsComing |= chunk.Coming.has_value();
+			waits |= solid && chunk.Coming.has_value();
 			if (!chunk.Rooted || solid != chunk.Solid) {
-				const bool bare = chunk.Woody.Woody.empty() && chunk.Trunks.empty();
+				// Costs nothing, and must not cost a chunk its turn whose trunks a body is near.
+				const bool bare = chunk.Trunks.empty() && (!solid || chunk.Roots.Plants.empty());
 				if (rooted > 0 || bare) {
 					rooted -= bare ? 0 : 1;
 					Root(store, chunk, solid);
@@ -624,23 +740,31 @@ namespace engine::vegetation {
 			}
 			if (waits) ++Waiting;
 		}
-		WorkRing(*loose, individuals, plants);
+		WorkRing(store, paint, *loose, individuals, plants);
 		Waiting += RingWaiting;
-		if (!timed->Empty()) Timed.push_back(std::move(timed));
+		for (auto &[due, batch] : timed)
+			Timed.push_back(std::move(batch));
 		if (!loose->Empty()) Loose.push_back(std::move(loose));
 		if (Waiting == 0 && !Settled && !(Chunks.empty() && Tiles.empty()))
 			NoteEvent(store, {0, VegetationEvent::Kind::Grown, Layer, {}, 0.0f});
 		Settled = Waiting == 0;
 		if (Settled) Shared = {};
 		DropUnused(store, pool);
-		Pending = Waiting > 0 || !Timed.empty() || !Loose.empty() || !Ring.empty();
+		Pending = Waiting > 0 || rootsComing || !Timed.empty() || !Loose.empty() || !Ring.empty();
 	}
 
-	// Whether any ground of the layer may lie under a chunk. A layer often reaches far past
-	// what is painted, and those chunks cost no work and hold up none that grow something.
-	bool LayerStream::OnPaint(const PaintHeld &paint, ChunkKey key) const {
+	void LayerStream::HoldPaint(ecs::Store &store, std::shared_ptr<const PaintHeld> &held) {
+		if (held != nullptr) return;
+		held = std::make_shared<const PaintHeld>(
+			Now->Ground.has_value() ? PaintHeld{}
+									: PaintHeld{PaintedGround(store, Settings.Mask), Paint.FindMoving(store)}
+		);
+	}
+
+	// Whether any ground of the layer may lie in a place. A layer often reaches far past
+	// what is painted, and chunks there cost no work and hold up none that grow something.
+	bool LayerStream::OnPaint(const PaintHeld &paint, const PlacementArea &area) {
 		if (paint.Ground == nullptr) return true;
-		const PlacementArea area = AreaOf(key, CHUNK_EXTENT, Now->Settings.Zero);
 		return scene::ScatterReaches(
 			*paint.Ground, {{area.Minimum.X, -1e9f, area.Minimum.Y}, {area.Maximum.X, 1e9f, area.Maximum.Y}}
 		);
@@ -687,10 +811,11 @@ namespace engine::vegetation {
 			planting.Recheck = false;
 			std::optional<GeneratedGround> ground = from->Ground;
 			if (ground && ground->Smooth) ground->Smooth->Volume = Dug;
-			planting.Working = true;
+			planting.Job = ++Serials;
 			const std::atomic<bool> &cancelled = batch.Scope.CancelFlag();
 			batch.Places.push_back(
 				{key,
+				 planting.Job,
 				 from,
 				 covers,
 				 batch.Scope.Start(
@@ -809,9 +934,9 @@ namespace engine::vegetation {
 		chunk.Solid = solid;
 		chunk.Rooted = true;
 		if (!solid) return;
-		for (const PlantInstance &plant : chunk.Woody.Woody) {
+		for (const PlantInstance &plant : chunk.Roots.Plants) {
 			if (IsCleared(Clearings, plant.Position)) continue;
-			const SpeciesRecipe &recipe = chunk.Woody.From->Species[plant.Species];
+			const SpeciesRecipe &recipe = chunk.Roots.From->Species[plant.Species];
 			const Trunk trunk = TrunkOf(recipe, VariantAge(recipe, plant.Variant), plant.Scale);
 			if (trunk.Radius <= 0.0f) continue;
 			const ecs::Entity part = PublishTrunk(store, Layer, plant, trunk);
@@ -853,11 +978,11 @@ namespace engine::vegetation {
 			ReleaseField(store, pool, entry.second.Field);
 			return true;
 		});
-		for (const auto &[across, key] : Order)
-			if (const auto region = Regions.find(RegionOf(key));
+		for (const ChunkPlace &place : Order)
+			if (const auto region = Regions.find(RegionOf(place.Key));
 				region != Regions.end() && due(region->second)) {
 				// Its nearest chunk comes first in the order.
-				if (region->second.Stale && Holds(tick, across, &region->second)) {
+				if (region->second.Stale && Holds(tick, place.Held->Across, &region->second)) {
 					held = true;
 					continue;
 				}
@@ -920,20 +1045,31 @@ namespace engine::vegetation {
 
 	// Publishes finished work.
 	//
-	// Woody plants of a chunk whose trunks are solid are waited for once they are
-	// due, so the tick a body can stand against a tree does not depend on the
-	// machine. Everything else changes only the picture and comes when it is done.
+	// What is seen of a chunk comes when it is done. Its trunks are kept until they are due,
+	// and only when they are and a body is near is the work waited for, so the tick a body
+	// can stand against a tree does not depend on the machine.
 	void LayerStream::Publish(ecs::Store &store, FieldPool &pool) {
 		PublishRing();
+		if (Timed.empty() && Loose.empty()) return;
 		const uint64_t tick = store.Time().Tick;
+		const auto late = [&](const std::unique_ptr<Batch> &batch) {
+			return batch->Scope.Outstanding() > 0 && Overdue(*batch, tick);
+		};
+		if (std::ranges::any_of(Timed, late)) {
+			ENGINE_PROFILE("vegetation.wait");
+			for (const std::unique_ptr<Batch> &batch : Timed)
+				if (late(batch)) batch->Scope.Join();
+		}
+		ENGINE_PROFILE("vegetation.publish");
+		// Without workers a poll does a share of the work, and one a tick is enough.
+		bool polled = false;
 		for (Batches *batches : {&Timed, &Loose})
 			std::erase_if(*batches, [&](const std::unique_ptr<Batch> &batch) {
-				if (batch->Due > tick) return false;
+				if (polled && batch->Scope.Outstanding() > 0) return false;
 				batch->Scope.Poll();
 				if (batch->Scope.Outstanding() > 0) {
-					if (batches == &Loose || !AnySolid(*batch)) return false;
-					ENGINE_PROFILE("vegetation.wait");
-					batch->Scope.Join();
+					polled = true;
+					return false;
 				}
 				PublishBatch(store, pool, *batch);
 				return true;
@@ -941,7 +1077,6 @@ namespace engine::vegetation {
 	}
 
 	void LayerStream::PublishBatch(ecs::Store &store, FieldPool &pool, Batch &batch) {
-		ENGINE_PROFILE("vegetation.publish");
 		Dirty = true;
 		for (PlaceJob &job : batch.Places)
 			PublishPlaced(job);
@@ -959,7 +1094,7 @@ namespace engine::vegetation {
 		individual.Variant = job.Variant;
 		individual.Layer = job.Layer;
 		individual.Largest = job.Largest;
-		if (!PublishIndividual(store, pool, Layer, *individual.Grown, individual.Mesh)) return;
+		if (!PublishIndividual(store, pool, Layer, job.Key, *individual.Grown, individual.Mesh)) return;
 		individual.Distances =
 			DistancesOf(Settings, job.Layer, job.Variant, individual.Mesh.Size, job.Largest);
 		PublishDistances(store, individual.Mesh, individual.Distances);
@@ -971,7 +1106,9 @@ namespace engine::vegetation {
 		if (found == Chunks.end()) return;
 		Chunk &chunk = found->second;
 		Planting &planting = job.Cover ? chunk.Cover : chunk.Woody;
-		planting.Working = false;
+		// The chunk may have gone and come back since.
+		if (planting.Job != job.Serial) return;
+		planting.Job = 0;
 		if (job.Result.Failed()) return;
 		PlacedPlants placed = job.Result.Take();
 		if (placed.Same) return;
@@ -993,12 +1130,11 @@ namespace engine::vegetation {
 		planting.From = from;
 		planting.Sites = placed.Sites;
 		planting.Count = placed.Count;
-		planting.Woody = std::move(placed.Woody);
 		planting.Packed = std::move(placed.Packed);
 		planting.Placed = true;
 		// The old plants stand until the new ones are dressed.
 		planting.Dressed = planting.Packed.empty() && planting.Standing.empty();
-		if (&planting == &chunk.Woody) chunk.Rooted = false;
+		if (&planting == &chunk.Woody) chunk.Coming = Stems{from, std::move(placed.Woody)};
 		if (placed.Count > 0) {
 			chunk.Height = placed.Height;
 			chunk.HasHeight = true;

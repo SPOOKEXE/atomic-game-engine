@@ -278,9 +278,8 @@ namespace engine::vegetation {
 			{"ViewDistance", "How far from a viewer trees and shrubs are grown, in metres."},
 			{"GroundDistance", "How far from a viewer grass and flowers are grown, in metres."},
 			{"FarDistance",
-			 "How far from a viewer the canopy's trees are drawn on generated ground, in metres, when that "
-			 "is "
-			 "further than ViewDistance."},
+			 "How far from a viewer the canopy's trees are drawn, in metres, when that is further than "
+			 "ViewDistance."},
 			{"DetailScale", "Scales the distances at which grass and flowers turn to coarser meshes."},
 			{"CrownShade",
 			 "How much light a plant's leaves stop, for each other and for what is under them: 1 as much as "

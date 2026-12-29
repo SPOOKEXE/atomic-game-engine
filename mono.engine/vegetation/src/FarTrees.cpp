@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <tuple>
 #include <utility>
 
 namespace engine::vegetation {
@@ -42,7 +41,8 @@ namespace engine::vegetation {
 	}
 
 	bool LayerStream::FineWanted(const Tile &tile) const {
-		return tile.Across <= std::max(FINE_REACH, Settings.ViewDistance + KEEP_TILE);
+		// Paint is read one way at any distance.
+		return !Now->Ground || tile.Across <= std::max(FINE_REACH, Settings.ViewDistance + KEEP_TILE);
 	}
 
 	bool LayerStream::Shown(ChunkKey chunk) const {
@@ -89,24 +89,18 @@ namespace engine::vegetation {
 			++tile;
 		}
 		if (reach > 0.0f) {
-			const auto tileAt = [](double at) { return static_cast<int64_t>(std::floor(at / TILE_EXTENT)); };
-			for (const Vector3 &viewer : viewers) {
-				const world::WorldPoint place = PlaceOf(zero, viewer);
-				if (!std::isfinite(place.X) || !std::isfinite(place.Z)) continue;
-				for (int64_t z = tileAt(place.Z - reach); z <= tileAt(place.Z + reach); ++z)
-					for (int64_t x = tileAt(place.X - reach); x <= tileAt(place.X + reach); ++x) {
-						const ChunkKey key{x, z};
-						const float distance = across(key, TILE_EXTENT);
-						if (distance > reach) continue;
-						const auto [tile, fresh] = Tiles.try_emplace(key);
-						if (!fresh) continue;
-						tile->second.Across = distance;
-						TileOrder.push_back({distance, key, &tile->second});
-					}
+			std::vector<ChunkKey> wanted;
+			for (const Vector3 &viewer : viewers)
+				SquaresWithin(PlaceOf(zero, viewer), reach, TILE_EXTENT, wanted);
+			for (const ChunkKey &key : wanted) {
+				const auto [tile, fresh] = Tiles.try_emplace(key);
+				if (!fresh) continue;
+				tile->second.Across = across(key, TILE_EXTENT);
+				TileOrder.push_back({tile->second.Across, key, &tile->second});
 			}
 		}
 		std::ranges::sort(TileOrder, [](const TilePlace &a, const TilePlace &b) {
-			return std::tie(a.Across, a.Key) < std::tie(b.Across, b.Key);
+			return a.Across != b.Across ? a.Across < b.Across : a.Key < b.Key;
 		});
 		while (TileOrder.size() > MAXIMUM_LAYER_TILES) {
 			const TilePlace last = TileOrder.back();
@@ -119,14 +113,31 @@ namespace engine::vegetation {
 	// Starts the tiles that are missing or out of date, nearest first, and stands
 	// those that were placed and whose individuals are grown.
 	//
+	// @param paint The ground of this tick, held here if a chunk did not need it.
 	// @param loose Takes the individuals a tile still needs.
-	void LayerStream::WorkRing(Batch &loose, size_t &individuals, size_t &plants) {
+	void LayerStream::WorkRing(
+		ecs::Store &store,
+		std::shared_ptr<const PaintHeld> &paint,
+		Batch &loose,
+		size_t &individuals,
+		size_t &plants
+	) {
 		if (!RingDue) return;
 		ENGINE_PROFILE("vegetation.work-far");
 		RingWaiting = 0;
 		for (const auto &[across, key, held] : TileOrder) {
 			Tile &tile = *held;
-			if (!tile.Working && !Current(tile) && Ring.size() < MAXIMUM_RING) StartTile(key, tile);
+			if (!tile.Working && !Current(tile) && Ring.size() < MAXIMUM_RING) {
+				HoldPaint(store, paint);
+				if (OnPaint(*paint, AreaOf(key, TILE_EXTENT, Now->Settings.Zero))) {
+					StartTile(key, tile, paint);
+				} else {
+					// A layer often reaches kilometres past what is painted.
+					static const auto BARE = std::make_shared<const TilePlants>();
+					tile.Recheck = false;
+					tile.Next = Stand{Now, BARE, true};
+				}
+			}
 			if (tile.Next && plants > 0 &&
 				Raise(loose, tile.Next->From, tile.Next->Plants->Packed, individuals)) {
 				for (const PackedPlants &packed : tile.Next->Plants->Packed) {
@@ -146,11 +157,11 @@ namespace engine::vegetation {
 	// another is placing now is left for a later tick.
 	//
 	// Each tile is a batch of its own, so one that is done waits for no other.
-	void LayerStream::StartTile(ChunkKey key, Tile &tile) {
+	void LayerStream::StartTile(ChunkKey key, Tile &tile, const std::shared_ptr<const PaintHeld> &paint) {
 		const std::shared_ptr<const Generation> from = Now;
 		const bool fine = FineWanted(tile);
-		// Another world may not have heard of what was dug here.
-		const bool untouched = Dug == nullptr || Dug->Empty();
+		// Another world may not have heard of what was dug or painted here.
+		const bool untouched = from->Ground && (Dug == nullptr || Dug->Empty());
 		TileClaim claim =
 			untouched ? ClaimTile(from->Rules, key, fine) : TileClaim{std::make_shared<TilePlants>(), true};
 		if (!claim.Mine) {
@@ -163,8 +174,8 @@ namespace engine::vegetation {
 		const PlacementArea area = AreaOf(key, TILE_EXTENT, from->Settings.Zero);
 		const Vector3 frame =
 			FieldFrameOf(Within(key, GROVE_SHIFT), TILE_EXTENT * GROVE_TILES, from->Settings.Zero);
-		GeneratedGround ground = *from->Ground;
-		if (ground.Smooth) ground.Smooth->Volume = Dug;
+		std::optional<GeneratedGround> ground = from->Ground;
+		if (ground && ground->Smooth) ground->Smooth->Volume = Dug;
 		tile.Recheck = false;
 		tile.Working = true;
 		const std::atomic<bool> &cancelled = batch->Scope.CancelFlag();
@@ -174,19 +185,28 @@ namespace engine::vegetation {
 			claim.Plants,
 			fine,
 			batch->Scope.Start(
-				"vegetation.place-far", [from, area, frame, ground, fine, &cancelled, plants = claim.Plants] {
+				"vegetation.place-far",
+				[from, area, frame, paint, ground, fine, &cancelled, plants = claim.Plants] {
 					const auto start = std::chrono::steady_clock::now();
 					// With no site below the canopy, nothing else is placed.
-					const GatheredSites sites = GatherGenerated(
-						ground,
-						from->Settings.Zero,
-						area,
-						from->CanopyDemands,
-						from->Settings.Seed,
-						false,
-						nullptr,
-						!fine
-					);
+					const GatheredSites sites = paint->Ground != nullptr ? GatherPainted(
+																			   *paint->Ground,
+																			   area,
+																			   from->CanopyDemands,
+																			   from->Settings.Seed,
+																			   false,
+																			   paint->Moving
+																		   )
+																		 : GatherGenerated(
+																			   *ground,
+																			   from->Settings.Zero,
+																			   area,
+																			   from->CanopyDemands,
+																			   from->Settings.Seed,
+																			   false,
+																			   nullptr,
+																			   !fine
+																		   );
 					PlacedPlants placed = PlaceArea(*from, area, frame, sites, false, true, cancelled);
 					// A cancelled one holds a part of its trees.
 					if (cancelled.load(std::memory_order_relaxed)) return;
@@ -278,11 +298,15 @@ namespace engine::vegetation {
 			// tile placed again has trees to show meanwhile.
 			if (std::ranges::any_of(tiles, [](const TilePlace &place) { return !place.Tile->Standing; }))
 				continue;
-			if (filled == GROVES_A_TICK) {
+			// Bare ones, of which paint leaves many, copy nothing.
+			const bool grows = std::ranges::any_of(tiles, [](const TilePlace &place) {
+				return !place.Tile->Standing->Plants->Packed.empty();
+			});
+			if (grows && filled == GROVES_A_TICK) {
 				GrovesStale = true;
-				break;
+				continue;
 			}
-			++filled;
+			filled += grows ? 1 : 0;
 			FillGrove(store, pool, room, key, Groves.at(key), tiles);
 		}
 		GrovesShort = std::ranges::any_of(Groves, [](const auto &entry) { return entry.second.Refused; });

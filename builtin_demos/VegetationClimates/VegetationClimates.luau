@@ -123,6 +123,8 @@ layer.Moisture = 0.5
 layer.MoistureVariation = 0.35
 layer.ClimateScale = 150
 layer.ViewDistance = 300
+-- The trees alone, so the wood is still there for a camera that flies far off the square.
+layer.FarDistance = 1500
 layer.GroundDistance = 64
 layer.Parent = workspace
 
@@ -197,4 +199,5 @@ if shot then
 	shot:SetAttribute("Name", "VegetationClimates Camera")
 	shot:SetAttribute("CFrame", CFrame.lookAt(Vector3.new(0, 62, 168), Vector3.new(0, 0, 10)))
 	shot:SetAttribute("FieldOfView", 60)
+	shot:SetAttribute("FarPlaneZ", 2000)
 end

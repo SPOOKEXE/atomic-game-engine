@@ -2,10 +2,11 @@
 
 // One layer's chunks near the viewers, and the work on them.
 //
-// A chunk is placed in two parts. Its woody plants decide where trunks stand,
-// which bodies collide with, so they are published at a tick fixed when the work
-// was started. Its ground cover and the meshes of grown individuals are only
-// looked at, and come when a worker has finished them.
+// A chunk is placed in two parts, its woody plants and its ground cover. What is
+// seen of either comes when a worker has finished it, and so do the meshes of grown
+// individuals. Bodies collide with trunks, so those of a chunk stand up at a tick that
+// follows from where the bodies are: at once under one, and later the longer one needs
+// to get there. Only a trunk that is due is ever waited for.
 //
 // What is drawn of `REGION_CHUNKS` by `REGION_CHUNKS` chunks is one foliage field.
 // That bounds what a field holds, and a chunk that changes replaces its own
@@ -112,6 +113,8 @@ namespace engine::vegetation {
 
 	struct PlaceJob {
 		ChunkKey Key;
+		// Which start it was, as `Planting::Job` has it.
+		uint64_t Serial = 0;
 		std::shared_ptr<const Generation> From;
 		bool Cover = false;
 		parallel::Arrival<PlacedPlants> Result;
@@ -139,14 +142,13 @@ namespace engine::vegetation {
 	// What one tick started. Its scope is last, so it ends its tasks before
 	// anything they use goes.
 	struct Batch {
-		uint64_t Due = 0;
 		std::vector<PlaceJob> Places;
 		std::vector<IndividualJob> Individuals;
 		std::optional<TileJob> Tile;
 		parallel::TaskScope Scope;
 
-		// @param lane `Frame` for what is waited for once it is due. Behind a queue of
-		//             background work it would hold up the tick.
+		// @param lane `Frame` for the trunks a body may soon touch. The tick may have to wait
+		//             for them, so they go before all that is only looked at.
 		explicit Batch(parallel::TaskLane lane = parallel::TaskLane::Background)
 			: Scope("vegetation", lane, core::ProfileCategory::Terrain) {}
 
@@ -159,6 +161,9 @@ namespace engine::vegetation {
 	// Adds to the log scripts read.
 	void NoteEvent(ecs::Store &store, VegetationEvent event);
 
+	// A viewer moves this far before what is wanted near it is worked out again.
+	inline constexpr float VIEWER_STEP = 1.0f;
+
 	class LayerStream {
 	  public:
 		explicit LayerStream(ecs::Entity layer) : Layer(layer) {}
@@ -168,6 +173,7 @@ namespace engine::vegetation {
 		// @param bodies  Who is in the world and needs trunks.
 		// @param viewers Where anybody looks from. The same, but for a world watched
 		//                from outside.
+		// @param ahead   Where fast ones will soon be, for growing early what they come to.
 		// @param moved   Whether a viewer moved since the last call.
 		// @param species Counts edits of any species in the world.
 		void Step(
@@ -177,6 +183,7 @@ namespace engine::vegetation {
 			const VegetationBudget &budget,
 			std::span<const core::Vector3> bodies,
 			std::span<const core::Vector3> viewers,
+			std::span<const core::Vector3> ahead,
 			bool moved,
 			uint64_t species
 		);
@@ -238,14 +245,14 @@ namespace engine::vegetation {
 		struct Planting {
 			// What was placed last, and by which rules.
 			std::shared_ptr<const Generation> From;
-			std::vector<PlantInstance> Woody;
 			std::vector<PackedPlants> Packed;
 			size_t Count = 0;
 			uint64_t Sites = 0;
 			bool Placed = false;
 			// The paint may have changed since.
 			bool Recheck = false;
-			bool Working = false;
+			// The start of the work on it, or zero.
+			uint64_t Job = 0;
 			// Whether `Standing` is `Packed` less what was cleared.
 			bool Dressed = true;
 			// Whether it was dressed before, so that doing it again is an edit.
@@ -253,10 +260,20 @@ namespace engine::vegetation {
 			// What its region's field holds of it.
 			std::vector<StandingBatch> Standing;
 		};
+		// What a chunk's trunks are made from.
+		struct Stems {
+			std::shared_ptr<const Generation> From;
+			std::vector<PlantInstance> Plants;
+		};
 		struct Chunk {
 			Planting Woody;
 			Planting Cover;
-			// Whether the trunks are those of the woody plants less what was cleared.
+			Stems Roots;
+			// Those placed since, which take over at `RootAt` however early they came. Nothing
+			// starts on the woody plants again before then.
+			std::optional<Stems> Coming;
+			uint64_t RootAt = 0;
+			// Whether the trunks are those of `Roots` less what was cleared.
 			bool Rooted = true;
 			std::vector<ecs::Entity> Trunks;
 			bool Solid = false;
@@ -270,6 +287,16 @@ namespace engine::vegetation {
 			float Distance = 0.0f;
 			// `Across` to the nearest body.
 			float Body = 0.0f;
+		};
+		// A chunk in the order they are worked on.
+		struct ChunkPlace {
+			// Whether no body is near its trunks. Those come after all that one is near.
+			bool Apart = false;
+			// Over the ground: to the nearest viewer, and where a body is near to that.
+			float Near = 0.0f;
+			ChunkKey Key;
+			// In `Chunks`, which moves none of its own.
+			Chunk *Held = nullptr;
 		};
 		struct Region {
 			ecs::Entity Field;
@@ -317,16 +344,38 @@ namespace engine::vegetation {
 		void WatchDigging(ecs::Store &store);
 		void WatchClearings(ecs::Store &store);
 		void MarkCleared(const VegetationClearing &clearing);
+		// Whether a viewer went so far that chunks may have come into reach, and not only
+		// changed their distance.
+		bool Outgrown(
+			VegetationRole role, std::span<const core::Vector3> bodies, std::span<const core::Vector3> viewers
+		) const;
 		void Survey(
 			ecs::Store &store,
 			VegetationRole role,
 			std::span<const core::Vector3> bodies,
+			std::span<const core::Vector3> viewers,
+			std::span<const core::Vector3> ahead
+		);
+		void SurveyNear(
+			uint64_t tick,
+			VegetationRole role,
+			std::span<const core::Vector3> bodies,
 			std::span<const core::Vector3> viewers
 		);
+		void Measure(
+			ChunkKey key,
+			Chunk &chunk,
+			std::span<const core::Vector3> bodies,
+			std::span<const core::Vector3> viewers
+		) const;
+		static ChunkPlace PlaceOfChunk(ChunkKey key, Chunk &chunk);
+		static bool Sooner(const ChunkPlace &a, const ChunkPlace &b);
+		static void Hasten(Chunk &chunk, uint64_t tick);
 
 		bool CoverWanted(const Chunk &chunk, VegetationRole role) const;
 		bool SolidWanted(const Chunk &chunk) const;
-		bool AnySolid(const Batch &batch) const;
+		// Whether a trunk is due that waits for some of the batch.
+		bool Overdue(const Batch &batch, uint64_t tick) const;
 
 		void Work(ecs::Store &store, FieldPool &pool, VegetationRole role, const VegetationBudget &budget);
 		// The paint as it was when a tick began its work, whichever tick a worker reads
@@ -344,7 +393,9 @@ namespace engine::vegetation {
 		};
 		// Those for the ground and the rules as they are now.
 		const std::shared_ptr<SharedSites> &SitesFor(const std::shared_ptr<const PaintHeld> &paint);
-		bool OnPaint(const PaintHeld &paint, ChunkKey key) const;
+		// The ground as it is now, unless `held` has it already.
+		void HoldPaint(ecs::Store &store, std::shared_ptr<const PaintHeld> &held);
+		static bool OnPaint(const PaintHeld &paint, const PlacementArea &area);
 		// Settles a part of a chunk no ground of the layer lies under.
 		void LeaveBare(Chunk &chunk, Planting &planting) const;
 		static void Settle(
@@ -400,8 +451,14 @@ namespace engine::vegetation {
 		// Whether the canopy trees of a chunk are drawn by its tile.
 		bool Shown(ChunkKey chunk) const;
 		void SurveyRing(VegetationRole role, std::span<const core::Vector3> viewers);
-		void WorkRing(Batch &loose, size_t &individuals, size_t &plants);
-		void StartTile(ChunkKey key, Tile &tile);
+		void WorkRing(
+			ecs::Store &store,
+			std::shared_ptr<const PaintHeld> &paint,
+			Batch &loose,
+			size_t &individuals,
+			size_t &plants
+		);
+		void StartTile(ChunkKey key, Tile &tile, const std::shared_ptr<const PaintHeld> &paint);
 		void PublishRing();
 		void LetGo(Tile &tile);
 		void FellTile(ChunkKey key, Tile &tile);
@@ -441,8 +498,15 @@ namespace engine::vegetation {
 		std::map<ChunkKey, Chunk> Chunks;
 		// Nearest first, over the ground, and those whose trunks a body can reach before
 		// the ones that are only looked at.
-		std::vector<std::pair<float, ChunkKey>> Order;
+		std::vector<ChunkPlace> Order;
+		// How many of them, from the first, a viewer may be near before the next whole survey.
+		size_t Close = 0;
 		std::vector<core::Vector3> Seen;
+		// Who and what the last whole survey was for.
+		std::vector<core::Vector3> Reached;
+		std::vector<core::Vector3> ReachedBodies;
+		std::optional<VegetationRole> ReachedAs;
+		uint64_t Serials = 0;
 		std::map<uint64_t, Individual> Individuals;
 		std::set<uint64_t> Growing;
 		// By the region of a chunk.
@@ -453,7 +517,7 @@ namespace engine::vegetation {
 		uint64_t HeldUntil = 0;
 		// Whether some region found no field left.
 		bool Short = false;
-		// Woody placements, by the tick they are due, and everything else.
+		// Woody placements, and everything else.
 		Batches Timed;
 		Batches Loose;
 

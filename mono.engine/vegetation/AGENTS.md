@@ -34,21 +34,28 @@ guide for someone using it.
   recipes from the corners of their ranges covers it.
 - A coarser level keeps the crown's leaf area by drawing fewer, larger leaves. A
   crown that thins with distance is a bug.
+- Layers of one world share the mesh instances of an individual (`FieldPool::Grown`), by
+  the same hash. How far each is drawn is the layer's own and is not in it.
 - Worlds of one process share the individuals they stand (`GrownPlants.cpp`), by the
   hash in `Generation::Individuals`. Whatever a plant is grown from must be in that
   hash, or one world gets the plant of another. A layer's settings are not in it.
 - They share the tiles of far trees too (`SharedTiles.cpp`), by `Generation::Rules` and the
   tile's place, and each world passes over what another is placing. Whatever a tile follows
-  from must be in the rules. What is dug is not, so dug ground shares nothing.
+  from must be in the rules. What is dug or painted is not, so such ground shares nothing.
 - All values in a vertex are finite and its shares lie in 0 to 1. `PlantBuilder`
   bounds them in one place.
 
 ## Streaming
 
-- Trunks are colliders, so everything about them is published at the tick fixed when
-  the work began, `PUBLISH_TICKS` later. Ground cover and meshes are only looked at
-  and come when a worker finishes them. Keep the two queues apart, or a slow blade of
-  grass delays a trunk on one host and not on another.
+- Trunks are colliders, so they stand at `Chunk::RootAt`, which follows from where the
+  bodies are and never from when a worker was done: `PUBLISH_TICKS` after the start under a
+  body and later further off. What arrives sooner waits in `Chunk::Coming`, and nothing
+  starts on those plants again before then. What is only looked at comes when it is done.
+- A tick waits for the trunks that are due near a body and for nothing else. Batches are
+  cut by due tick, so do not put work of two in one.
+- A viewer's step measures only the chunks near it (`SurveyNear`). Chunks come and go in
+  `Survey`, every `FAR_STEP`. Whatever trunks or cover are decided by must lie in the
+  first `Close` places of `Order`.
 - Workers get copies: painted ground, recipes, clearings. They look for the sites too,
   in the `ScatterGround` one tick's work shares. Only the owner's thread touches the
   store, and it starts at most a `VegetationBudget` a tick.

@@ -23,8 +23,15 @@ namespace engine::vegetation {
 	namespace {
 		using core::Vector3;
 
-		// A viewer moves this far before what is wanted is worked out again.
-		constexpr float VIEWER_STEP = 1.0f;
+		// Ticks a fast viewer is looked ahead, and how far at most. Nothing is grown ahead of
+		// one who would not leave a chunk in that time.
+		constexpr float AHEAD_TICKS = 45.0f;
+		constexpr float MAXIMUM_AHEAD = 96.0f;
+		// Metres in one tick past which a viewer was put somewhere and did not go there.
+		constexpr float LEAP = 8.0f;
+		// How much of a viewer's motion each tick replaces. A camera that is set once a frame
+		// stands still in some ticks and goes twice as far in others.
+		constexpr float FOLLOW = 0.125f;
 		constexpr size_t REMEMBERED_EVENTS = 512;
 	}
 
@@ -65,6 +72,7 @@ namespace engine::vegetation {
 							   !std::ranges::equal(viewers, Viewers, [](const Vector3 &a, const Vector3 &b) {
 								   return (a - b).MagnitudeSquared() < VIEWER_STEP * VIEWER_STEP;
 							   });
+			FollowMotion(viewers);
 			if (moved) Viewers = viewers;
 			Bodies = bodies;
 			Watched = watched;
@@ -97,6 +105,7 @@ namespace engine::vegetation {
 			store.Each<const VegetationSpecies>([&](ecs::Entity entity, const VegetationSpecies &) {
 				species = Combine(species, store.InstanceNameOf(entity).Id());
 			});
+			const std::vector<Vector3> ahead = moved ? Ahead() : std::vector<Vector3>{};
 			for (const ecs::Entity entity : layers) {
 				std::unique_ptr<LayerStream> &layer = Layers[entity];
 				const bool fresh = layer == nullptr;
@@ -113,6 +122,7 @@ namespace engine::vegetation {
 					budget,
 					held,
 					Watched ? all.subspan(Bodies) : held,
+					ahead,
 					moved || fresh,
 					species
 				);
@@ -125,8 +135,9 @@ namespace engine::vegetation {
 		}
 
 		void Shift(const Vector3 &delta) {
-			for (Vector3 &viewer : Viewers)
-				viewer = viewer + delta;
+			for (std::vector<Vector3> *places : {&Viewers, &Before})
+				for (Vector3 &viewer : *places)
+					viewer = viewer + delta;
 			for (const auto &[entity, layer] : Layers)
 				layer->Shift(delta);
 		}
@@ -158,6 +169,36 @@ namespace engine::vegetation {
 			}
 		};
 
+		// Keeps how each viewer moves, in metres a tick over the ground.
+		void FollowMotion(const std::vector<Vector3> &viewers) {
+			if (Before.size() != viewers.size()) {
+				Motion.assign(viewers.size(), {});
+			} else {
+				for (size_t index = 0; index < viewers.size(); ++index) {
+					Vector3 step = viewers[index] - Before[index];
+					step.Y = 0.0f;
+					if (step.MagnitudeSquared() < LEAP * LEAP)
+						Motion[index] = Motion[index] + (step - Motion[index]) * FOLLOW;
+					else
+						Motion[index] = {};
+				}
+			}
+			Before = viewers;
+		}
+
+		// Where the fast ones among those plants are drawn for will soon be.
+		std::vector<Vector3> Ahead() const {
+			std::vector<Vector3> out;
+			for (size_t index = Watched ? Bodies : 0; index < Viewers.size(); ++index) {
+				Vector3 way = Motion[index] * AHEAD_TICKS;
+				const float far = way.Magnitude();
+				if (!(far >= CHUNK_EXTENT)) continue;
+				if (far > MAXIMUM_AHEAD) way = way * (MAXIMUM_AHEAD / far);
+				out.push_back(Viewers[index] + way);
+			}
+			return out;
+		}
+
 		static bool InWorkspace(const ecs::Store &store, ecs::Entity entity) {
 			const ecs::Entity workspace =
 				scene::ServiceOf(store, ecs::Classes::Find(core::Name("Workspace")));
@@ -185,6 +226,9 @@ namespace engine::vegetation {
 		// Those in the world first, and how many they are.
 		std::vector<Vector3> Viewers;
 		size_t Bodies = 0;
+		// Where each was a tick ago, and how it moves.
+		std::vector<Vector3> Before;
+		std::vector<Vector3> Motion;
 		// Whether the rest are eyes that draw in place of those in the world.
 		bool Watched = false;
 		// What is painted with each mask some layer names.
@@ -272,10 +316,17 @@ namespace engine::vegetation {
 	}
 
 	void ShiftVegetation(ecs::Store &store, const Vector3 &delta) {
-		store.Each<VegetationClearings>([&](ecs::Entity, VegetationClearings &clearings) {
+		// Written by `Set` and not through a reference: replication compares every
+		// row of a type that ever handed one out, each tick from then on.
+		std::vector<std::pair<ecs::Entity, VegetationClearings>> moved;
+		store.Each<const VegetationClearings>([&](ecs::Entity layer, const VegetationClearings &clearings) {
+			if (!clearings.Spheres.empty()) moved.emplace_back(layer, clearings);
+		});
+		for (auto &[layer, clearings] : moved) {
 			for (VegetationClearing &clearing : clearings.Spheres)
 				clearing.Centre = clearing.Centre + delta;
-		});
+			store.Set(layer, clearings);
+		}
 		if (auto *state = store.ResourceMutable<VegetationState>();
 			state != nullptr && state->Held != nullptr)
 			state->Held->Shift(delta);

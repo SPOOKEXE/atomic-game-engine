@@ -3,8 +3,9 @@
 // Grows a world's vegetation layers around whoever is looking.
 //
 // Each layer is divided into square chunks. Those near a viewer are placed on a
-// worker and published at a tick fixed when the work was started, so what stands
-// after a tick does not depend on how many workers there are. A chunk is placed
+// worker and drawn when it is done. Their trunks stand at a tick that follows from
+// where the bodies are, so what one bumps into after a tick does not depend on how
+// many workers there are. A chunk is placed
 // again only when its layer, its species or the paint under it changes.
 //
 // What is seen of a layer is `scene::FoliageField`s of batched instances, one
@@ -47,8 +48,9 @@ namespace engine::vegetation {
 	// How far from a viewer trunks are solid. A body is always well inside it.
 	inline constexpr float TRUNK_DISTANCE = 56.0f;
 
-	// Ticks between starting work and publishing it. Fixed, so the tick a chunk
-	// appears on is the same however fast the machine is.
+	// Ticks between starting on a chunk under a body and its trunks. Fixed, so they stand
+	// on the same tick however fast the machine is. The first trunks of a chunk further off
+	// have half a tick more for each metre.
 	inline constexpr uint64_t PUBLISH_TICKS = 4;
 
 	// What a machine makes of its layers.

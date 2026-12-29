@@ -90,9 +90,10 @@ to tint the ground, so the grass does not end at its roots.
 
 ## Trees to the horizon
 
-`ViewDistance` is for everything with a stem, and 400 metres is much for it. On
-generated ground `FarDistance` carries the trees alone further, up to 4096 metres. It
-starts at 0, which draws nothing more and costs nothing.
+`ViewDistance` is for everything with a stem, and 400 metres is much for it.
+`FarDistance` carries the trees alone further, up to 4096 metres. It starts at 0, which
+draws nothing more and costs nothing. Without it the smallest trees are gone at a little
+less than half of `ViewDistance`.
 
 ```lua
 layer.ViewDistance = 300 -- shrubs, and the trunks one runs into
@@ -107,15 +108,15 @@ layer.FarDistance = 4000;
 They are the same trees. One you see from three kilometres is the one you reach, with
 the same turn and tint, and nothing changes hands on the way. Trees are drawn as
 pictures of themselves once they are small, see [Foliage](FOLIAGE.md). Past 768 metres
-the ground under them is read eight metres apart, which can set a trunk up to a metre too
-high or low until you come nearer.
+generated ground under them is read eight metres apart, which can set a trunk up to a
+metre too high or low until you come nearer.
 
 Shrubs and ferns come and go at the edge of `ViewDistance` as a camera moves. More than
 96 metres away they wait up to two seconds and change together, because every change has
 the wide shadow maps of the sun drawn again. What you clear or edit shows at once.
 
 - Only species whose `Stratum` is `Canopy` are drawn far off.
-- A layer with a `Mask` stays at its `ViewDistance`.
+- A layer with a `Mask` has them wherever it is painted. Bare ground costs nothing.
 - Small trees end first, so the wood thins out towards the end and has no edge. Behind
   it a `TerrainLayer` with a `From` and a `CrownSize` goes on to the horizon, see
   [Smooth terrain](SMOOTH_TERRAIN.md).
@@ -228,6 +229,12 @@ character, in the same place as the tree each client draws. `Collide = false` on
 layer leaves trunks out. Every trunk a character can reach is there: trunks are
 kept to 56 metres from a viewer.
 
+On first growth the trunks round a character stand after 4 ticks. Those further away
+have half a tick more for each metre, which is time enough for a body that goes 120
+metres a second. The tick follows from the distance alone and is the same on a fast and
+a slow machine. A machine waits for a trunk only when somebody may touch it, and never
+for a picture.
+
 ## Cost
 
 - A plant has at most 60000, 10000, 2600 and 640 triangles at its four levels.
@@ -279,7 +286,9 @@ kept to 56 metres from a viewer.
   from what is under them, 0 to 1, and starts at 0. A change is told to the plants that
   stand and grows nothing again. See [Foliage](FOLIAGE.md).
 - Work runs on the job workers and is published a few chunks at a time, nearest
-  first.
+  first. In front of a viewer who goes faster than about 20 metres a second, chunks are
+  grown up to 96 metres ahead.
+- Layers of a world that grow the same species with the same `Seed` hold its meshes once.
 
 `GetStats(layer)` counts chunks, plants, triangles, bytes and milliseconds. Its
 `Undrawn` is above zero when a layer asks for more plants than can be drawn.

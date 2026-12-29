@@ -12,6 +12,7 @@
 #include <cmath>
 #include <compare>
 #include <cstdint>
+#include <vector>
 
 namespace engine::vegetation {
 
@@ -55,6 +56,28 @@ namespace engine::vegetation {
 		const float z = std::max({corner.Y - from.Z, 0.0f, from.Z - (corner.Y + extent)});
 		const float y = from.Y - height;
 		return std::sqrt(x * x + y * y + z * z);
+	}
+
+	// The same over the ground alone, squared.
+	inline float FlatSquared(const core::Vector3 &from, const core::Vector2 &corner, float extent) {
+		const float x = std::max({corner.X - from.X, 0.0f, from.X - (corner.X + extent)});
+		const float z = std::max({corner.Y - from.Z, 0.0f, from.Z - (corner.Y + extent)});
+		return x * x + z * z;
+	}
+
+	// Appends the squares within `reach` of a place over the ground, in the order of their keys.
+	// It works out where each column ends, so it looks at no square that is too far.
+	inline void
+	SquaresWithin(const world::WorldPoint &place, double reach, double extent, std::vector<ChunkKey> &out) {
+		if (!std::isfinite(place.X) || !std::isfinite(place.Z) || !(reach >= 0.0)) return;
+		const auto squareAt = [&](double at) { return static_cast<int64_t>(std::floor(at / extent)); };
+		for (int64_t x = squareAt(place.X - reach); x <= squareAt(place.X + reach); ++x) {
+			const double low = static_cast<double>(x) * extent;
+			const double away = std::max({low - place.X, 0.0, place.X - (low + extent)});
+			const double half = std::sqrt(std::max(reach * reach - away * away, 0.0));
+			for (int64_t z = squareAt(place.Z - half); z <= squareAt(place.Z + half); ++z)
+				out.push_back({x, z});
+		}
 	}
 
 	inline bool Touches(const VegetationClearing &clearing, const core::Vector2 &corner, float extent) {

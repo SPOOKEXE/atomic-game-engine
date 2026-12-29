@@ -88,6 +88,7 @@ namespace engine::vegetation {
 		ecs::Store &store,
 		FieldPool &pool,
 		ecs::Entity layer,
+		uint64_t key,
 		const FoliageMeshes &meshes,
 		IndividualMesh &out
 	) {
@@ -97,15 +98,18 @@ namespace engine::vegetation {
 		out.Size = meshes.Size;
 		out.Bend = meshes.Bend;
 		scene::FoliageSpecies look;
+		SharedLevels &shared = pool.Grown[key];
+		const bool first = shared.Uses++ == 0;
+		out.Levels = key;
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
 			// An empty level would end the ladder; the finer one is drawn in its place.
 			if (meshes.Triangles[level] == 0) break;
-			out.Meshes[level] = TakeMesh(store, pool, layer, meshes.Levels[level]);
-			if (out.Meshes[level] == ecs::NULL_ENTITY) {
+			if (first) shared.Meshes[level] = TakeMesh(store, pool, layer, meshes.Levels[level]);
+			if (!store.Alive(shared.Meshes[level])) {
 				ReleaseIndividual(store, pool, out);
 				return false;
 			}
-			look.Meshes[level] = scene::EditableMeshContentName(store, out.Meshes[level]);
+			look.Meshes[level] = scene::EditableMeshContentName(store, shared.Meshes[level]);
 		}
 		look.WindStrength = meshes.Lean;
 		look.WindFlutter = meshes.Shake;
@@ -129,8 +133,14 @@ namespace engine::vegetation {
 	}
 
 	void ReleaseIndividual(ecs::Store &store, FieldPool &pool, IndividualMesh &individual) {
-		for (ecs::Entity &mesh : individual.Meshes)
-			ReleaseMesh(store, pool, mesh);
+		if (individual.Levels) {
+			const auto shared = pool.Grown.find(*individual.Levels);
+			if (--shared->second.Uses == 0) {
+				for (ecs::Entity &mesh : shared->second.Meshes)
+					ReleaseMesh(store, pool, mesh);
+				pool.Grown.erase(shared);
+			}
+		}
 		if (individual.Kind != ecs::NULL_ENTITY && store.Alive(individual.Kind)) {
 			store.Set(individual.Kind, scene::FoliageSpecies{});
 			pool.Kinds.push_back(individual.Kind);
@@ -139,7 +149,7 @@ namespace engine::vegetation {
 	}
 
 	float FarReachOf(const VegetationLayer &layer) {
-		return !layer.Mask.IsValid() && layer.FarDistance > layer.ViewDistance ? layer.FarDistance : 0.0f;
+		return layer.FarDistance > layer.ViewDistance ? layer.FarDistance : 0.0f;
 	}
 
 	DrawDistances
