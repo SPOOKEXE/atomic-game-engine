@@ -22,7 +22,8 @@ export type Place = {
 	Down: Vector3,
 	-- How good the soil is, 0 to 1. `Wildwood` has trees from about 0.5 on and open grass below 0.42.
 	Wood: number,
-	-- Metres of fresh water over the ground, and the distance to a river in widths of it.
+	-- Metres of fresh water over the ground, and metres the ground lies over the nearest river, or over the water line
+	-- of the layer where no river is near.
 	Water: number,
 	River: number,
 	-- Steps of the survey to the nearest sea, up to 12.
