@@ -288,6 +288,20 @@ another world.
   `input::AutomationDriver` into its one input path. Nothing else may press for a
   script.
 
+## Islands, roads and pads
+
+The guide is [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
+
+- Every machine grows the ground from its numbers, so `src/terrain` uses only
+  `+ - * / floor sqrt`, and `CMakeLists.txt` turns off fused products for it. One
+  `sin` or `pow` makes a player fall through a client's hill.
+- A changed shape changes the hashes in `tests/terrain/TerrainIsles.cpp`. Compare
+  g++ at `-O0` with an optimised clang build before writing the new ones.
+- Islands and works are sorted by their numbers, never by entity: a replica may
+  create them in another order.
+- `TerrainField.Ground` is land, then rivers, then works. A road reads the river
+  under it, so nothing may be carved after `TerrainWorks::Shape`.
+
 ## Check a change
 
 `just test` runs the affected `engine.scene.*` suites. After a change to
