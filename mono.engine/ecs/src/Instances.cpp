@@ -275,6 +275,11 @@ namespace engine::ecs {
 
 			const ComponentSet &set = state.Tables[from.Archetype].Set();
 
+			// Counted under its own class as a create is, so that a copy of a part
+			// leaves every remembered service lookup standing.
+			const RootWriteScope scope(state);
+			MarkRootChanged(state, ClassOf(state, source));
+
 			const EntityId copyKey = EntityId::Of(copy);
 			const uint32_t table = TableFor(state, set);
 			Relocate(state, copyKey.Index, EntityLocation{}, table);

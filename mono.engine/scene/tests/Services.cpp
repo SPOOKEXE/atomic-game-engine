@@ -1393,12 +1393,13 @@ TEST_CASE(
 	const auto part = Classes::Find(Name("Part"));
 	Store store("services.lookup.roots");
 	const Entity world = InstallServices(store);
-	const Entity lit = engine::scene::ServiceOf(store, lighting);
+	Entity lit = engine::scene::ServiceOf(store, lighting);
 	REQUIRE(lit != NULL_ENTITY);
 	REQUIRE(WorkspaceOf(store) == world);
 
 	// A part made, parented deep and destroyed leaves no root of either class.
 	const uint64_t before = store.RootRevision(workspace);
+	const uint64_t lights = store.RootRevision(lighting);
 	REQUIRE(before != 0);
 	const Entity holder = store.CreateInstance(folder, "Holder");
 	REQUIRE(store.SetParent(holder, world));
@@ -1410,6 +1411,26 @@ TEST_CASE(
 	}
 	CHECK(store.RootRevision(workspace) == before);
 	CHECK(engine::scene::ServiceOf(store, lighting) == lit);
+
+	// Nor does one copied, with what is under it.
+	const Entity model = store.CreateInstance(folder, "Model");
+	REQUIRE(store.SetParent(store.CreateInstance(part, "Leaf"), model));
+	for (int repeat = 0; repeat < 3; repeat++) {
+		const Entity copy = store.CloneInstance(model);
+		REQUIRE(copy != NULL_ENTITY);
+		CHECK(store.RootRevision(workspace) == before);
+		REQUIRE(store.SetParent(copy, holder));
+	}
+	CHECK(store.RootRevision(workspace) == before);
+
+	// A copy of the service is a new root of its class.
+	const Entity twin = store.CloneInstance(lit);
+	REQUIRE(twin != NULL_ENTITY);
+	CHECK(store.RootRevision(lighting) != lights);
+	CHECK(engine::scene::ServiceOf(store, lighting) == lit);
+	store.DestroyInstance(lit);
+	CHECK(engine::scene::ServiceOf(store, lighting) == twin);
+	lit = twin;
 
 	// A new root of the class moves it, and so does one moved to the root.
 	const Entity spare = store.CreateInstance(workspace, "Spare");

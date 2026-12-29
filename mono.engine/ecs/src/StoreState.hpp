@@ -394,7 +394,7 @@ namespace engine::ecs {
 		// instances of `c` or a class derived from it made, destroyed or moved
 		// to or from the root. Only `RootWriteScope` writes are attributed to a
 		// class; any other `Hierarchy` or `InstanceClass` write (a snapshot
-		// apply, a clone, a typed `Set`) leaves the columns' versions apart from
+		// apply, a typed `Set`) leaves the columns' versions apart from
 		// `Seen*`, and the next scope folds it into `Unattributed`, which every
 		// class's revision includes.
 		struct RootTracking {
