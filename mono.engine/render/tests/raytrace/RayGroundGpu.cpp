@@ -563,9 +563,7 @@ TEST_CASE("rays let go of a world without a wait", "[render][gpu][raytrace][rayg
 	stage.Use(Preset("Ray Traced Performance"));
 	stage.Look({0.0f, 30.0f, 0.0f}, {40.0f, 10.0f, 60.0f}, 1.1f);
 	stage.Settle(5);
-	const auto sceneOf = [&] {
-		return LightScene(state);
-	};
+	const auto sceneOf = [&] { return LightScene(state); };
 	REQUIRE(sceneOf() != nullptr);
 
 	const bool closes = GENERATE(true, false);
