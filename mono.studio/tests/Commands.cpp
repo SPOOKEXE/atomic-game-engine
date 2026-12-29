@@ -1457,7 +1457,6 @@ TEST_CASE("undo gives back every setting a ray tracing profile replaced", "[stud
 	REQUIRE(choose("Quality"));
 	REQUIRE(choose("PathTraced"));
 	const RaytraceOptions paths = held();
-	CHECK(fixture.Log.Depth() == 4);
 
 	REQUIRE(fixture.Log.Undo());
 	CHECK(engine::scene::RaytraceProfileOf(held()) == engine::scene::RaytraceProfile::Quality);
@@ -1466,7 +1465,9 @@ TEST_CASE("undo gives back every setting a ray tracing profile replaced", "[stud
 	REQUIRE(fixture.Log.Redo());
 	REQUIRE(fixture.Log.Redo());
 	CHECK(held() == paths);
+	// Four choices are four steps back, however many settings each of them changed.
 	for (int step = 0; step < 4; step++)
 		REQUIRE(fixture.Log.Undo());
 	CHECK(held() == RaytraceOptions{});
+	CHECK(fixture.Log.Depth() == 0);
 }
