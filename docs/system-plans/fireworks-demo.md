@@ -2,7 +2,8 @@
 
 `builtin_demos/Fireworks` is a port of FireHazardLabV2, a Godot 4 project in which a developer
 looks at firework shells over a night field. This says how the source maps onto the engine, which
-gaps in the particle system were closed for it, and what still differs.
+gaps in the engine were closed for it, and what still differs. It also has eight shells that the
+source does not, to show how far a graph of effects goes.
 
 ## The shape of it
 
@@ -10,20 +11,32 @@ gaps in the particle system were closed for it, and what still differs.
 | --- | --- |
 | `Fireworks.luau` | The show: which shell goes up when, and what the keys ask for. |
 | `Fireworks.client.luau` | The camera, the keys and one line of text. |
-| `libraries/FireworkKit/Presets.luau` | The six shells as numbers of the source, in metres and seconds. |
-| `libraries/FireworkKit/Shell.luau` | Makes one `VisualEffect` out of a row of those. |
-| `libraries/FireworkKit/Field.luau` | Sky, moon, ridges, grass and mortars. |
+| `libraries/FireworkKit/Presets.luau` | The shells as graphs of bursts, in metres and seconds. Six have the numbers of the source. |
+| `libraries/FireworkKit/Shell.luau` | Makes one `VisualEffect` with others inside it out of a row of those. |
+| `libraries/FireworkKit/Field.luau` | Sky, moon, ridges, grass, mortars and the size chart. |
 
-A shell is one `VisualEffect` of up to twelve emitters. Its first particle is the shell itself.
-When that dies, an event gives birth to the stars where it was, and when those of a crossette die,
-another gives birth to their arms with a share of their speed. Every spark and every thread of
-smoke is laid by an emitter whose `TrailOf` is the emitter of the stars. No script runs while a
-shell flies: a shot is a clone of the effect and a call to `Play`.
+A shell is one `VisualEffect` whose first particle is the shell itself. When that dies, or partway
+up, an event with `Source` starts a burst where it was. A burst is an effect inside the shell's:
+stars, a flash, sounds and a lamp. Its stars have events of their own that start further bursts, so
+a kind of shell is a graph in data:
 
-Nothing is a light. A star's middle is about 28 times as bright as white. The glow round it is a
-`BloomEffect` with a `Threshold` of 5, which most sparks stay under, and a steep, faint fall of
-light in the star's own picture. The smoke has `LightInfluence` 0 and one moonlit shade, so the
-stars cannot light it.
+```
+Cascade   shell -> 5 stars -> 5 at each -> 5 at each -> 5 at each
+Palm      shell -> 13 arms -> a flower at each tip
+Triple    shell -> red at 40 % of its climb, green at 68 %, blue at its end
+Willow    shell -> 90 stars -> glitter at one in four partway, at another one in four at their end
+```
+
+A burst is made once however many stars start it. Its emitters keep their own particles, and the
+event only says where and how large it plays. Every spark and every thread of smoke is laid by an
+emitter whose `TrailOf` is the emitter of the stars. No script runs while a shell flies: a shot is
+a clone of the effect and a call to `Play`.
+
+A star's middle is about 28 times as bright as white, and `HaloSize` draws the faint glare round
+it. A `BloomEffect` with a `Threshold` of 5, which most sparks stay under, spreads the rest. Where a
+shell bursts a `PointLight` flashes, and more of them ride on one star in so many with
+`FollowParticle`. They light the grass and a little of the smoke. L, or the attribute `Lights=0`,
+turns all of them off, and then the shells shine and light nothing.
 
 ## Gaps that were closed
 
@@ -40,29 +53,27 @@ step and the device's shaders, are held together by `ParticleBirthsGpu.cpp`.
 | Sizes of one emitter could not differ. | The envelope of `Size`, which was read and ignored before. |
 | Sparks smaller than a pixel blinked. | They are drawn one and a half pixels thick and as much fainter. |
 | Past 2048 emitters changing in a frame the rest were not drawn. | They take turns, and are drawn as they were until theirs comes. |
+| A star could not start an effect, only one more emitter's burst. | An event's `Target` may be a `VisualEffect`, with `Source`, `Every`, `Skip`, `Chance` and `Scale`. It plays at each such particle, and may start others. |
+| A star had to die to split. | `ParticleLived` and `LifeShare`: at a share of its life, drawn for each star by itself. |
+| Lights and sounds stood where the effect was. | They play at the particle, and `FollowParticle` keeps them on it. |
+| A halo had to be painted into the star's picture. | `HaloSize` and `HaloStrength`, a second draw of the same particle. |
+| A mesh of ground with no height had no normal, so no lamp lit it. | Such an axis counts as very thin and no longer as nothing. |
 | A sky always had a sun disc at least 5 degrees across. | `SkyboxCompute.SunSize` 0 draws none. |
-
-Not needed after all, though [an earlier plan](fireworks-particle-upgrade.md) asked for them:
-
-- **Splitting at a share of a life.** The parent simply lives that much shorter, and its curves are
-  read only up to there.
-- **A second draw for halos.** One picture holds the hot middle and the glare round it. That glare
-  must fall steeply: a flatter one, or a bloom any stronger, turns stars into blurred discs.
-- **Lights that follow stars.** The port shines and lights nothing on purpose.
 
 ## What was changed from the source
 
 - The source's brightness goes from 1 to 40. Here a root of it is used, so that a gold star is not
   lost beside a crossette, and the least size of stars and sparks is raised, as one watches from
   100 metres.
+- A burst opens 1.35 times as wide as its numbers say, so that it fills the sky from where one
+  stands.
 - Smoke is a little thicker, or it could not be seen against this sky.
 - The source draws a spark as half of its trail's budget allows; here there are twice as many, each
   as much dimmer.
 
 ## What still differs
 
-- A split pop is heard from the middle of the burst and not from each star that splits.
-- The thump at the mortar is missing: the source makes that sound in code and has no file of it.
 - Stars are stepped sixty times a second and not solved in closed form. The difference is less than
   a star's own size.
-- The size chart next to the source's mortar was left out.
+- The size chart shows what the numbers come to and not what was measured in flight.
+- Smoke takes the light of every lamp near it, where the source takes that of eight stars.

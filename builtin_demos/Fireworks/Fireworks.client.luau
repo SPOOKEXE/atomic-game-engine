@@ -2,8 +2,8 @@
 -- The viewer's half of Fireworks.luau: a camera that flies, the keys and one line of text.
 --
 -- Hold the right mouse button to look, W A S D and Q E fly, Shift is faster, V goes from one
--- place to watch from to the next and R back to the first. Space, 1 to 6, F, C and the arrow
--- keys ask the server, which has the show.
+-- place to watch from to the next and R back to the first. Space, 1 to 9 and 0, [ and ], F, L,
+-- C and the arrow keys ask the server, which has the show.
 --
 -- For a picture: the attributes Eye and Aim, three numbers with spaces between, and Lens in
 -- degrees put the camera somewhere, and Still takes the text away.
@@ -14,10 +14,10 @@ local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local VIEWS = {
-	CFrame.lookAt(Vector3.new(8, 2, 100), Vector3.new(1, 42, 0)),
-	CFrame.lookAt(Vector3.new(0, 3, 26), Vector3.new(0, 24, 0)),
+	CFrame.lookAt(Vector3.new(12, 2, 90), Vector3.new(1, 36.5, 0)),
+	CFrame.lookAt(Vector3.new(0, 2, 36), Vector3.new(0, 38, 0)),
 	CFrame.lookAt(Vector3.new(-62, 40, 60), Vector3.new(0, 50, 0)),
-	CFrame.lookAt(Vector3.new(60, 6, 190), Vector3.new(0, 48, 0)),
+	CFrame.lookAt(Vector3.new(60, 6, 170), Vector3.new(0, 50, 0)),
 }
 
 local function Place(name: string): Vector3?
@@ -30,7 +30,7 @@ end
 
 local camera = Instance.new("Camera")
 camera.Name = "Viewer"
-camera.FieldOfView = tonumber(script:GetAttribute("Lens")) or 42
+camera.FieldOfView = tonumber(script:GetAttribute("Lens")) or 58
 camera.FarPlaneZ = 2400
 camera.CameraType = Enum.CameraType.Scriptable
 camera.Parent = workspace
@@ -64,6 +64,13 @@ local ASKS: { [Enum_KeyCode]: string } = {
 	[Enum.KeyCode.Four] = "Preset4",
 	[Enum.KeyCode.Five] = "Preset5",
 	[Enum.KeyCode.Six] = "Preset6",
+	[Enum.KeyCode.Seven] = "Preset7",
+	[Enum.KeyCode.Eight] = "Preset8",
+	[Enum.KeyCode.Nine] = "Preset9",
+	[Enum.KeyCode.Zero] = "Preset10",
+	[Enum.KeyCode.LeftBracket] = "Previous",
+	[Enum.KeyCode.RightBracket] = "Next",
+	[Enum.KeyCode.L] = "Lights",
 }
 local STEPS: { [Enum_KeyCode]: Vector3 } = {
 	[Enum.KeyCode.Left] = Vector3.new(-3, 0, 0),
@@ -151,7 +158,8 @@ line.TextSize = 12
 line.TextXAlignment = Enum.TextXAlignment.Left
 line.Parent = screen
 local function Tell()
-	line.Text = `{workspace:GetAttribute("FireworksPreset")}    1-6 pick   Space launch   F finale   Arrows mortars   C clear   Right mouse look   WASD QE fly   V view   R reset`
+	line.Text = `{workspace:GetAttribute("FireworksPreset")}    1-0 [ ] pick   Space launch   F finale   L lamps {if workspace:GetAttribute("FireworksLights") then "on" else "off"}   Arrows mortars   C clear   Right mouse look   WASD QE fly   V view   R reset`
 end
 Tell()
 workspace:GetAttributeChangedSignal("FireworksPreset"):Connect(Tell)
+workspace:GetAttributeChangedSignal("FireworksLights"):Connect(Tell)

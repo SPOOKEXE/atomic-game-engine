@@ -22,7 +22,7 @@ function Field.Sky()
 	local hour = math.asin(Field.Moon.X)
 	Lighting.ClockTime = 12 + math.deg(hour) / 15
 	Lighting.GeographicLatitude = math.deg(math.atan2(Field.Moon.Z, Field.Moon.Y))
-	Lighting.Brightness = 0.5
+	Lighting.Brightness = 0.35
 	Lighting.Ambient = Lit(0.34, 0.43, 0.6):Lerp(Color3.new(), 0.77)
 	Lighting.OutdoorAmbient = Lighting.Ambient
 
@@ -119,7 +119,8 @@ function Field.Land()
 			UV = Vector2.new(corner[1], corner[2]) * HALF / 5,
 		})
 	end
-	local ground = Mesh("Ground", corners, { 0, 1, 2, 2, 1, 3 })
+	table.insert(corners, { Position = Vector3.new(-HALF, -1, 0), Normal = -Vector3.xAxis, UV = Vector2.zero })
+	local ground = Mesh("Ground", corners, { 0, 1, 2, 2, 1, 3, 1, 0, 4 })
 	ground.CanCollide = true
 	ground.Color = Color3.new(0.8, 0.85, 0.7)
 	local grass = Instance.new("Material")
@@ -197,6 +198,63 @@ function Field.Rack(place: Vector3): Part
 	end
 	rack.Parent = workspace
 	return rack
+end
+
+-- The size chart beside the mortars: how high each shell goes and how wide it opens, all to
+-- one scale. A row is a name, how high and how wide in metres.
+function Field.Board(rack: BasePart, rows: { { Name: string, High: number, Wide: number } })
+	local WIDE, ROW, HEAD = 5.2, 0.2, 0.3
+	local tall = HEAD + ROW * #rows + 0.1
+	local board = Plain("SizeChart", Vector3.new(WIDE, tall, 0.08), CFrame.new(rack.Position + Vector3.new(-16, 0.7 + tall / 2, 2)) * CFrame.Angles(0, math.rad(14), 0), Color3.new(0.02, 0.02, 0.022), "engine.Cube")
+	board.Parent = rack
+	for side = -1, 1, 2 do
+		local post = Plain("Post", Vector3.new(0.12, 0.8 + tall, 0.12), board.CFrame * CFrame.new(side * WIDE * 0.42, -0.4, -0.1), Color3.new(0.13, 0.095, 0.06), "engine.Cube")
+		post.Parent = rack
+	end
+	local PIXELS = 160
+	local face = Instance.new("SurfaceGui")
+	face.Name = "Chart"
+	face.Adornee = board
+	face.Face = Enum.NormalId.Back
+	face.SizingMode = Enum.SurfaceSizingMode.PixelsPerStud
+	face.PixelsPerStud = PIXELS
+	face.LightInfluence = 0
+	face.Parent = board
+	local function Text(text: string, x: number, y: number, wide: number, shade: number)
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency = 1
+		label.Position = UDim2.fromOffset(x * PIXELS, y * PIXELS)
+		label.Size = UDim2.fromOffset(wide * PIXELS, ROW * PIXELS)
+		label.TextColor3 = Color3.new(shade, shade, shade)
+		label.TextSize = 20
+		label.TextXAlignment = Enum.TextXAlignment.Left
+		label.Text = text
+		label.Parent = face
+	end
+	local function Bar(x: number, y: number, wide: number, tint: Color3)
+		local bar = Instance.new("Frame")
+		bar.BorderSizePixel = 0
+		bar.BackgroundColor3 = tint
+		bar.Position = UDim2.fromOffset(x * PIXELS, y * PIXELS)
+		bar.Size = UDim2.fromOffset(math.max(wide * PIXELS, 1), 4)
+		bar.Parent = face
+	end
+	local most = 1
+	for _, row in rows do
+		most = math.max(most, row.High, row.Wide)
+	end
+	local HIGH_AT, WIDE_AT, SPAN = 2, 3.65, 0.95
+	Text("shell", 0.12, 0.06, 1.8, 0.3)
+	Text("height, m", HIGH_AT, 0.06, 1.5, 0.3)
+	Text("width, m", WIDE_AT, 0.06, 1.5, 0.3)
+	for index, row in rows do
+		local y = HEAD + ROW * (index - 1)
+		Text(`{index}  {row.Name}`, 0.12, y, 1.9, 0.55)
+		for _, column in { { HIGH_AT, row.High }, { WIDE_AT, row.Wide } } do
+			Bar(column[1], y + ROW * 0.5, SPAN * column[2] / most, Color3.new(0.5, 0.31, 0.12))
+			Text(string.format("%3.0f", column[2]), column[1] + SPAN + 0.08, y, 0.4, 0.55)
+		end
+	end
 end
 
 return Field

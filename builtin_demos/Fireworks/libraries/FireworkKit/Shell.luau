@@ -1,9 +1,12 @@
 --!strict
--- Turns a row of `Presets.luau` into one `VisualEffect`: a shell that climbs, dies into
--- stars and lets those die into more. Every spark is laid by an emitter whose `TrailOf` is
--- the emitter of the stars, so nothing here moves anything while it plays.
+-- Turns a row of `Presets.luau` into one `VisualEffect` with more of them inside it: a shell
+-- that climbs, a burst that plays where its head goes out, and one more that plays at each
+-- star of that. Every spark is laid by an emitter whose `TrailOf` is the emitter of the
+-- stars, so nothing here moves anything while it plays.
 --
--- All of it glows by being brighter than white and none of it is a light.
+-- What burns glows by being brighter than white. A few lamps stand where shells burst and
+-- ride on some of the stars, to light the ground and the smoke, and `Shell.Lights` turns
+-- them off.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -14,11 +17,14 @@ type Smoke = Presets.Smoke
 type Stops = Presets.Stops
 type Tints = Presets.Tints
 type Preset = Presets.Preset
+type Burst = Presets.Burst
+type Pop = Presets.Pop
 
 local Shell = {}
 
--- The smoke hangs in moonlight and nothing else, so it has one shade.
-local MOONLIT = { 0.13, 0.15, 0.2 }
+-- The shade of smoke in moonlight, and how much of the light of the lamps it takes on top.
+-- They are so bright close by that all of it would be too much.
+local MOONLIT, SHONE = { 0.13, 0.15, 0.2 }, 0.15
 -- Against a sky this dark, smoke as thin as the source's cannot be seen.
 local THICKER = 1.8
 -- What burns is a point far brighter than white, whose light the bloom spreads. The numbers
@@ -38,7 +44,10 @@ local HALO = 0.14
 local FINER = 2
 -- No spark and no star is smaller than this, in metres, or it would be lost from where one
 -- watches.
-local GRAIN, COAL = 0.12, 0.34
+local GRAIN, COAL = 0.14, 0.42
+-- How many times as large as its numbers say a shell opens, so that it fills the sky of who
+-- stands before it.
+local GRAND = 1.35
 -- How bright a spark is beside a star of the same number.
 local EMBER = 0.5
 
@@ -138,27 +147,6 @@ local function SmokePicture(): string
 		return Fall(math.clamp(radius - lumps * (1 - radius), 0, 1), 0.88, 0.5, 0.12)
 	end, false)
 end
--- Light round a point, as an eye sees it: steep near the point and thin far out. A fall any
--- flatter looks like a disc.
-local function Glare(radius: number): number
-	return math.max(1 - radius, 0) ^ 2 / (1 + 30 * radius * radius)
-end
--- A star's hot middle and the glare round it in one picture, and how bright that is.
-local function StarPicture(star: Star): (string, number)
-	if star.Glow <= 0 then
-		return SparkPicture(), Burn(star.Light)
-	end
-	-- As much light from a wide one as from a narrow one that burns as hot.
-	local core, halo = Burn(star.Light) * math.min(COAL / star.Size, 1) ^ 2, HALO * math.sqrt(star.Glow)
-	local peak = core + halo
-	local wide = star.GlowSize
-	return Picture(`FireworkStar{star.Light}x{star.Glow}x{wide}`, if wide > 7 then 64 else 32, function(u, v)
-		local radius = math.sqrt(u * u + v * v)
-		return (core * Fall(radius * wide, 1, 0.8, 0.13) + halo * Glare(radius)) / peak
-	end, true),
-		peak
-end
-
 -- --- emitters ------------------------------------------------------------------
 
 local function Emitter(name: string, parent: Instance, texture: string): ParticleEmitter
@@ -241,31 +229,58 @@ local function Haze(name: string, parent: Instance, smoke: Smoke): ParticleEmitt
 		return THICKER * smoke.Opacity * math.min(age * life / smoke.FadeIn, 1) * (1 - age) ^ smoke.FadePower
 	end)
 	emitter.DepthFade = 0.6
+	emitter.LightInfluence = SHONE
 	return emitter
 end
 
-local function Stars(name: string, parent: Instance, star: Star, share: Presets.Span?): ParticleEmitter
-	local texture, bright = StarPicture(star)
-	local emitter = Emitter(name, parent, texture)
+-- Burns as a star of this size and brightness does, with its halo round it.
+local function Shine(emitter: ParticleEmitter, light: number, size: number, glow: number, glowSize: number)
+	-- As much light from a wide one as from a narrow one that burns as hot.
+	local core = Burn(light) * (if glow > 0 then math.min(COAL / size, 1) ^ 2 else 1)
+	emitter.Brightness = core
+	if glow > 0 then
+		emitter.HaloSize = glowSize
+		emitter.HaloStrength = HALO * math.sqrt(glow) / core
+	end
+end
+
+local function Stars(name: string, parent: Instance, star: Star): ParticleEmitter
+	local place = parent
+	if star.Lean ~= nil then
+		local plane = Instance.new("Attachment")
+		plane.Name = `{name}Plane`
+		plane.CFrame = CFrame.Angles(0, 0, math.rad(star.Lean))
+		plane.Parent = parent
+		place = plane
+	end
+	local emitter = Emitter(name, place, SparkPicture())
 	Glows(emitter)
-	local lived = if share ~= nil then (share[1] + share[2]) / 2 else 1
-	Lives(emitter, if share ~= nil then { star.Life[1] * lived, star.Life[2] * lived } else star.Life)
+	Shine(emitter, star.Light, star.Size, star.Glow, star.GlowSize)
+	local cut = star.Cut
+	local lived = if cut ~= nil then (cut[1] + cut[2]) / 2 else 1
+	Lives(emitter, { star.Life[1] * lived, star.Life[2] * lived })
 	emitter.Speed = NumberRange.new(star.Speed[1], star.Speed[2])
-	emitter.SpreadAngle = Vector2.new(star.Jitter, star.Jitter)
 	emitter.Acceleration = Vector3.new(0, -star.Gravity, 0)
 	emitter.Drag = star.Drag
-	emitter.Shape = Enum.ParticleEmitterShape.Sphere
-	emitter.ShapeStyle = Enum.ParticleEmitterShapeStyle.Surface
-	emitter.EvenCount = star.Count
-	emitter.EvenTurned = true
-	local wide = math.max(star.Size, COAL) * (if star.Glow > 0 then star.GlowSize else 1)
+	if star.Cone ~= nil then
+		emitter.SpreadAngle = Vector2.new(star.Cone, star.Cone)
+	else
+		emitter.SpreadAngle = Vector2.new(star.Jitter, star.Jitter)
+		emitter.Shape = if star.Ring then Enum.ParticleEmitterShape.Disc else Enum.ParticleEmitterShape.Sphere
+		emitter.ShapeStyle = Enum.ParticleEmitterShapeStyle.Surface
+		emitter.EvenCount = star.Count
+		emitter.EvenTurned = star.Lean == nil
+	end
+	if star.Strobe ~= nil then
+		emitter.Flicker, emitter.FlickerRate = star.Strobe[1], star.Strobe[2]
+	end
+	local wide = math.max(star.Size, COAL)
 	emitter.Size = Curve(function(age)
 		return wide * At(star.SizeOver, age * lived, 2, 1) * (1 - 0.36 * age * lived)
 	end)
 	emitter.Color = Light(star.Tints, function(age)
 		return Root(At(star.LightOver, age, 2, 1))
 	end, lived)
-	emitter.Brightness = bright
 	emitter.Transparency = Clear(function(age)
 		return 1 - Smooth(star.FadeFrom, 1, age * lived)
 	end)
@@ -291,18 +306,34 @@ local function Event(effect: VisualEffect, target: Instance, time: number, count
 	event.Parent = effect
 	return event
 end
-local function WhenOut(effect: VisualEffect, source: ParticleEmitter, target: Instance, count: number): EffectEvent
-	local event = Event(effect, target, 0, count)
-	event.Trigger = Enum.EffectTrigger.ParticleDied
+-- Happens at the particles of `source`: when they are born, at a share of their life or when
+-- they are gone.
+local function AtEach(effect: VisualEffect, source: ParticleEmitter, target: Instance, trigger: Enum_EffectTrigger): EffectEvent
+	local event = Event(effect, target, 0, 1)
+	event.Trigger = trigger
 	event.Source = source
 	return event
 end
 
--- Where a shell shot straight up from the mouth of its mortar is after `time`.
-function Shell.Height(preset: Preset, time: number): number
-	local launch = preset.Launch
-	local travel = (1 - math.exp(-launch.Drag * time)) / launch.Drag
-	return launch.Speed * travel - launch.Gravity * (time - travel) / launch.Drag
+-- The furthest a light may reach by itself. The event that lights it takes it further.
+local REACH = 60
+local function Lamp(parent: Instance, lamp: Presets.Lamp): (PointLight, number)
+	local light = Instance.new("PointLight")
+	light.Name = "Lamp"
+	light.Enabled = false
+	light.Shadows = false
+	light.Color = Color3.new(lamp.Tint[1], lamp.Tint[2], lamp.Tint[3])
+	local scale = lamp.Reach / REACH
+	light.Range = REACH
+	-- A lamp is brighter by the square of its event's scale.
+	light.Brightness = 1.2 * lamp.Light / scale ^ 2
+	light.Parent = parent
+	return light, scale
+end
+local function Lasts(event: EffectEvent, lamp: Presets.Lamp, scale: number)
+	event.Duration = lamp.Hold
+	event.FadeTime = lamp.Fade
+	event.Scale = scale
 end
 
 local function Noise(name: string, parent: Instance, id: string, db: number, range: number): Sound
@@ -317,25 +348,164 @@ local function Noise(name: string, parent: Instance, id: string, db: number, ran
 	return sound
 end
 
--- How long the last smoke of a preset hangs after it was shot, in seconds.
-function Shell.Length(preset: Preset): number
-	local longest = preset.Launch.Smoke.Life[2]
-	for _, star in preset.Stars do
-		longest = math.max(longest, star.Life[2] + (if star.Smoke then star.Smoke.Life[2] else 0))
+-- How long after it starts the last smoke of a burst is gone, in seconds.
+local function Lingers(burst: Burst): number
+	local longest = 0
+	for _, star in burst.Stars do
+		local lived = star.Life[2] * (if star.Cut ~= nil then star.Cut[2] else 1)
+		if star.Again ~= nil then
+			lived += star.Again[1] * star.Again[2]
+		end
+		longest = math.max(longest, lived, lived + (if star.Smoke then star.Smoke.Life[2] else 0))
+		longest = math.max(longest, lived + (if star.Spark then star.Spark.Life[2] else 0))
+		for _, pop in star.Pops or {} do
+			longest = math.max(longest, lived * (if pop.At ~= nil then pop.At[2] else 1) + Lingers(pop.Burst))
+		end
 	end
-	return preset.Launch.Time + longest + 1
+	return longest
+end
+-- The same for a shell, from when it was shot.
+function Shell.Length(preset: Preset): number
+	local launch = preset.Launch
+	local longest = math.max(launch.Time + launch.Smoke.Life[2], launch.PuffLife * 1.3)
+	for _, pop in preset.Pops do
+		longest = math.max(longest, launch.Time * (if pop.At ~= nil then pop.At[2] else 1) + Lingers(pop.Burst))
+	end
+	return math.max(longest, if preset.Mine ~= nil then Lingers(preset.Mine) else 0) + 1
+end
+
+-- How many times each burst plays in one shell, at most.
+local function Plays(times: { [Burst]: number }, burst: Burst, count: number)
+	times[burst] = (times[burst] or 0) + count
+	for _, star in burst.Stars do
+		local stars = count * star.Count * (if star.Again ~= nil then star.Again[1] + 1 else 1)
+		for _, pop in star.Pops or {} do
+			Plays(times, pop.Burst, math.ceil(stars / (pop.Every or 1)))
+		end
+	end
+end
+
+-- How far a thing that the air slows gets in `time`.
+local function Travel(speed: number, drag: number, time: number): number
+	return speed * (1 - math.exp(-drag * time)) / drag
+end
+-- How high it is then if it was thrown straight up and `gravity` pulls at it.
+local function Climb(speed: number, drag: number, gravity: number, time: number): number
+	local slowed = Travel(1, drag, time)
+	return speed * slowed - gravity * (time - slowed) / drag
+end
+-- How high a shell shot straight up goes, and how far apart the outer stars of all that comes
+-- of a burst end, in metres. How far stars fall is not counted in how wide.
+function Shell.Size(preset: Preset): (number, number)
+	local launch = preset.Launch
+	local function Out(burst: Burst): number
+		local most = 0
+		for _, star in burst.Stars do
+			local cut = if star.Cut ~= nil then star.Cut[2] else 1
+			local way = Travel(star.Speed[2], star.Drag, star.Life[2] * cut)
+			for _, pop in star.Pops or {} do
+				most = math.max(most, way + (pop.Scale or 1) * Out(pop.Burst))
+			end
+			most = math.max(most, way)
+		end
+		return most
+	end
+	if preset.Mine ~= nil then
+		local high, wide = 0, 0
+		for _, star in preset.Mine.Stars do
+			for step = 1, 20 do
+				high = math.max(high, GRAND * Climb(star.Speed[2], star.Drag, star.Gravity, star.Life[2] * step / 20))
+			end
+			wide = math.max(wide, 2 * GRAND * Travel(star.Speed[2], star.Drag, star.Life[2]) * math.sin(math.rad(star.Cone or 0)))
+		end
+		return high, wide
+	end
+	local wide = 0
+	for _, pop in preset.Pops do
+		wide = math.max(wide, 2 * GRAND * (pop.Scale or 1) * Out(pop.Burst))
+	end
+	return Climb(launch.Speed, launch.Drag, launch.Gravity, launch.Time), wide
 end
 
 -- Makes the effect of a preset. Its place is the mouth of the mortar and its up is where the
 -- shell goes; a clone of it plays one shell.
 function Shell.Build(preset: Preset): VisualEffect
 	local launch = preset.Launch
-	local comet = #preset.Stars == 0
 	local effect = Instance.new("VisualEffect")
 	effect.Name = preset.Name
 	effect.Duration = Shell.Length(preset)
 
-	-- The flash at the mouth and the puffs it blows out.
+	local times: { [Burst]: number } = {}
+	for _, pop in preset.Pops do
+		Plays(times, pop.Burst, 1)
+	end
+	-- A burst is one effect however many stars start it.
+	local made: { [Burst]: VisualEffect } = {}
+	local Made: (burst: Burst) -> VisualEffect
+	local function Pops(from: VisualEffect, source: ParticleEmitter, pops: { Pop }?)
+		for _, pop in pops or {} do
+			local at = pop.At
+			local event = AtEach(from, source, Made(pop.Burst), if at ~= nil then Enum.EffectTrigger.ParticleLived else Enum.EffectTrigger.ParticleDied)
+			if at ~= nil then
+				event.LifeShare = NumberRange.new(at[1], at[2])
+			end
+			event.Every, event.Skip = pop.Every or 1, pop.Skip or 0
+			event.Chance = pop.Chance or 1
+			event.Scale = (pop.Scale or 1) * (if from == effect then GRAND else 1)
+		end
+	end
+	Made = function(burst: Burst): VisualEffect
+		if made[burst] ~= nil then
+			return made[burst]
+		end
+		local part = Instance.new("VisualEffect")
+		part.Name = burst.Name
+		part.Parent = effect
+		made[burst] = part
+		if burst.Blink ~= nil then
+			local wide = burst.Blink
+			local blink = Emitter("BurstFlash", part, SparkPicture())
+			Glows(blink)
+			blink.Lifetime = NumberRange.new(0.16)
+			blink.Speed = NumberRange.new(0)
+			blink.Size = Curve(function(age)
+				return wide * (1 + 1.4 * age)
+			end)
+			blink.Color = Light({ { 0, 1, 0.95, 0.85 } }, function(age)
+				return 1.6 * (1 - age) ^ 2
+			end)
+			Event(part, blink, 0, 1)
+		end
+		for index, star in burst.Stars do
+			local stars = Stars(`Stars{index}`, part, star)
+			local event = Event(part, stars, 0, star.Count)
+			event.VelocityInheritance = star.Inherit or 0
+			local rounds = 1
+			if star.Again ~= nil then
+				rounds += star.Again[1]
+				event.Repeat, event.Interval = rounds, star.Again[2]
+			end
+			Trails(part, stars, times[burst] * rounds * star.Count, star)
+			Pops(part, stars, star.Pops)
+			local lamps = star.Lamps
+			if lamps ~= nil then
+				local light, scale = Lamp(part, lamps.Lamp)
+				local rides = AtEach(part, stars, light, Enum.EffectTrigger.ParticleBorn)
+				rides.Every, rides.FollowParticle = lamps.Every, true
+				Lasts(rides, lamps.Lamp, scale)
+			end
+		end
+		for _, noise in burst.Noises or {} do
+			Event(part, Noise("Noise", part, noise.Id, noise.Db, noise.Range), noise.After or 0, 1).Chance = noise.Chance or 1
+		end
+		if burst.Lamp ~= nil then
+			local light, scale = Lamp(part, burst.Lamp)
+			Lasts(Event(part, light, 0, 1), burst.Lamp, scale)
+		end
+		return part
+	end
+
+	-- The flash at the mouth, the puffs it blows out and the thump.
 	local flash = Emitter("MouthFlash", effect, SparkPicture())
 	Glows(flash)
 	flash.Lifetime = NumberRange.new(0.22)
@@ -361,6 +531,12 @@ function Shell.Build(preset: Preset): VisualEffect
 		return launch.PuffOpacity * 0.6 * math.min(age * launch.PuffLife / 0.1, 1) * (1 - age) ^ 1.25
 	end)
 	Event(effect, puff, 0, 7)
+	Event(effect, Noise("Thump", effect, "thump", -4, 26), 0, 1)
+	if preset.Mine ~= nil then
+		Plays(times, preset.Mine, 1)
+		Event(effect, Made(preset.Mine), 0, 1).Scale = GRAND
+		return effect
+	end
 
 	-- The shell. A comet is nothing but one, and burns out where another would burst.
 	local head = Emitter("Shell", effect, SparkPicture())
@@ -370,73 +546,36 @@ function Shell.Build(preset: Preset): VisualEffect
 	head.SpreadAngle = Vector2.zero
 	head.Drag = launch.Drag
 	head.Acceleration = Vector3.new(0, -launch.Gravity, 0)
-	if comet then
-		local star = table.clone(preset.Launch) :: any
-		star.Size, star.Light, star.Glow, star.GlowSize = launch.Head, 2.4, 1, 3.2 * 1.6
-		local texture, bright = StarPicture(star)
-		head.Texture = texture
-		head.Brightness = bright
-		head.Size = NumberSequence.new(launch.Head * 3.2 * 1.6)
+	head.Size = NumberSequence.new(launch.Head)
+	if #preset.Pops == 0 then
+		Shine(head, 2.4, launch.Head, 1, 3.2 * 1.6)
 		head.Color = ColorSequence.new(Color3.new(1, 0.97, 0.78), Color3.new(1, 0.72, 0.36))
 		head.Transparency = Clear(function(age)
 			return 1 - Smooth(0.76, 1, age)
 		end)
 	else
-		head.Size = NumberSequence.new(launch.Head)
 		head.Brightness = 3
 		head.Color = ColorSequence.new(Color3.new(1, 0.85, 0.5), Color3.new(1, 0.6, 0.25))
 	end
 	Event(effect, head, 0, 1)
 	Trails(effect, head, 1, launch)
+	-- Its fire lights the grass while it is near.
+	local tail: Presets.Lamp = { Tint = { 1, 0.6, 0.25 }, Light = 26, Reach = 40, Hold = launch.Time * 0.7, Fade = launch.Time * 0.3 }
+	local light, scale = Lamp(effect, tail)
+	local rides = AtEach(effect, head, light, Enum.EffectTrigger.ParticleBorn)
+	rides.FollowParticle = true
+	Lasts(rides, tail, scale)
+	Pops(effect, head, preset.Pops)
+	return effect
+end
 
-	-- The burst: all of it starts from where the shell goes out.
-	local sky = Instance.new("Attachment")
-	sky.Name = "Burst"
-	sky.Position = Vector3.new(0, Shell.Height(preset, launch.Time), 0)
-	sky.Parent = effect
-	if comet then
-		return effect
-	end
-	local blink = Emitter("BurstFlash", effect, SparkPicture())
-	Glows(blink)
-	blink.Lifetime = NumberRange.new(0.16)
-	blink.Speed = NumberRange.new(0)
-	blink.Size = Curve(function(age)
-		return 5 + 7 * age
-	end)
-	local first = preset.Stars[1]
-	blink.Color = Light({ { 0, 1, 0.95, 0.85 } }, function(age)
-		return 1.6 * (1 - age) ^ 2
-	end)
-	WhenOut(effect, head, blink, 1)
-	local whole: ParticleEmitter? = nil
-	for index, star in preset.Stars do
-		local split = if index == 1 then preset.Split else nil
-		local stars = Stars(`Stars{index}`, effect, star, if split ~= nil then split.At else nil)
-		WhenOut(effect, head, stars, star.Count)
-		Trails(effect, stars, star.Count, star)
-		whole = whole or stars
-	end
-
-	Event(effect, Noise("Boom", sky, "burst", preset.BoomDb, preset.Range), launch.Time, 1)
-	Event(effect, Noise("Tail", sky, "tail", -12, preset.Range), launch.Time + 0.45, 1)
-
-	local split = preset.Split
-	if split ~= nil and whole ~= nil then
-		local child = split.Child
-		local arms = Stars("Arms", effect, child)
-		arms.Shape = Enum.ParticleEmitterShape.Disc
-		WhenOut(effect, whole, arms, child.Count).VelocityInheritance = split.Inherit
-		Trails(effect, arms, child.Count * first.Count, child)
-		-- They break up one after another, and as many of them as an ear tells apart are heard.
-		local from, to = whole.Lifetime.Min, whole.Lifetime.Max
-		for voice = 1, 2 do
-			local pop = Event(effect, Noise(`Pop{voice}`, sky, "split-pop", split.PopDb, preset.Range), launch.Time + from + (voice - 1) * 0.09, 1)
-			pop.Interval = 0.18
-			pop.Repeat = math.max(1, math.floor((to - from) / pop.Interval))
+-- Whether what bursts in this shell lights what is round it, or only shines.
+function Shell.Lights(shell: VisualEffect, on: boolean)
+	for _, piece in shell:GetDescendants() do
+		if piece:IsA("EffectEvent") and piece.Name == "Lamp" then
+			(piece :: EffectEvent).Enabled = on
 		end
 	end
-	return effect
 end
 
 return Shell

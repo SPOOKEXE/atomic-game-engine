@@ -1,5 +1,5 @@
 // The night field and its shells: one effect each that climbs, bursts into a round of stars
-// with trails along their paths, and casts no light.
+// with trails along their paths and lamps riding on them, and starts more bursts at its stars.
 
 #include <engine/core/Paths.hpp>
 #include <engine/ecs/Attributes.hpp>
@@ -101,10 +101,10 @@ namespace {
 			REQUIRE(Runtime->LastError().empty());
 		}
 
-		// Where the particles of one emitter of a shell are.
-		std::vector<engine::core::Vector3> Places(Entity shell, std::string_view emitter) {
+		// Where the particles of one emitter of an effect are.
+		std::vector<engine::core::Vector3> Places(Entity effect, std::string_view emitter) {
 			std::vector<engine::core::Vector3> places;
-			const Entity found = World.FindFirstChild(shell, emitter);
+			const Entity found = World.FindFirstChild(effect, emitter);
 			REQUIRE(found != engine::ecs::NULL_ENTITY);
 			const auto *slot = World.Get<engine::effects::EmitterSlot>(found);
 			if (slot == nullptr || slot->Index == engine::effects::NO_SLOT) return places;
@@ -116,7 +116,7 @@ namespace {
 	};
 }
 
-TEST_CASE("a shell climbs, bursts into a round of stars and leaves trails", "[examples][scene][fireworks]") {
+TEST_CASE("shells climb, burst, leave trails and burst again at each star", "[examples][scene][fireworks]") {
 	const StagedAssets assets;
 	Field field;
 	Store &world = field.World;
@@ -141,12 +141,16 @@ TEST_CASE("a shell climbs, bursts into a round of stars and leaves trails", "[ex
 	const auto climbing = field.Places(shell, "Shell");
 	REQUIRE(climbing.size() == 1);
 	CHECK(climbing[0].Y > 20.0f);
-	CHECK(field.Places(shell, "Stars1").empty());
+	const Entity burst = world.FindFirstChild(shell, "Burst");
+	REQUIRE(burst != engine::ecs::NULL_ENTITY);
+	CHECK(field.Places(burst, "Stars1").empty());
+	const auto &flashes = world.Resource<engine::effects::EffectRuns>()->Flashes;
+	CHECK(flashes.size() == 1);
 
 	field.Run(1.3f);
 	CHECK(NumberAttribute(world, "FireworksBursts") == 1.0);
 	CHECK(field.Places(shell, "Shell").empty());
-	const auto gold = field.Places(shell, "Stars1"), red = field.Places(shell, "Stars2");
+	const auto gold = field.Places(burst, "Stars1"), red = field.Places(burst, "Stars2");
 	CHECK(gold.size() == 74);
 	CHECK(red.size() == 38);
 
@@ -174,9 +178,9 @@ TEST_CASE("a shell climbs, bursts into a round of stars and leaves trails", "[ex
 
 	// Sparks lie all along the ways of the stars and not only where these are, or were born.
 	size_t between = 0;
-	world.EachChild(shell, [&](Entity child) {
+	world.EachChild(burst, [&](Entity child) {
 		const auto *emitter = world.Get<engine::effects::ParticleEmitter>(child);
-		if (emitter == nullptr || emitter->TrailOf != world.FindFirstChild(shell, "Stars1") ||
+		if (emitter == nullptr || emitter->TrailOf != world.FindFirstChild(burst, "Stars1") ||
 			!emitter->Additive)
 			return;
 		const auto *slot = world.Get<engine::effects::EmitterSlot>(child);
@@ -190,22 +194,26 @@ TEST_CASE("a shell climbs, bursts into a round of stars and leaves trails", "[ex
 	});
 	CHECK(between > 500);
 
-	// They shine and light nothing.
-	const auto lamp = engine::ecs::Classes::Find(Name("PointLight"));
-	REQUIRE(lamp != engine::ecs::ClassId{});
-	size_t lamps = 0;
-	const auto count = [&](auto &&self, Entity from) -> void {
-		world.EachChild(from, [&](Entity child) {
-			lamps += world.IsA(child, lamp);
-			self(self, child);
-		});
-	};
-	count(count, engine::scene::WorkspaceOf(world));
-	CHECK(lamps == 0);
+	// The flash of the burst still lights the field, and a lamp rides on one star in thirteen.
+	CHECK(flashes.size() == 7);
 
-	// When its last smoke is gone the shell is taken away, and the show has gone on.
-	field.Run(8.0f);
+	// The next shell is one star into five, and each of all of those into five again.
+	field.Run(5.8f);
+	const Entity cascade = InScene(world, "Cascade");
+	REQUIRE(cascade != engine::ecs::NULL_ENTITY);
+	size_t stars = 5;
+	for (const std::string_view step : {"Burst", "Generation2", "Generation3", "Generation4"}) {
+		INFO(step);
+		const Entity effect = world.FindFirstChild(cascade, step);
+		REQUIRE(effect != engine::ecs::NULL_ENTITY);
+		CHECK(field.Places(effect, "Stars1").size() == stars);
+		stars *= 5;
+		field.Run(1.03f);
+	}
+
+	// When its last smoke is gone a shell is taken away, and the show has gone on.
 	CHECK(InScene(world, shown) == engine::ecs::NULL_ENTITY);
-	CHECK(NumberAttribute(world, "FireworksBursts") == 4.0);
-	CHECK(StringAttribute(world, "FireworksPreset") == "Gold Chrysanthemum");
+	CHECK(NumberAttribute(world, "FireworksShots") == 1.0);
+	CHECK(NumberAttribute(world, "FireworksBursts") == 2.0);
+	CHECK(StringAttribute(world, "FireworksPreset") == "Cascade");
 }

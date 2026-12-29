@@ -1,11 +1,13 @@
 --!strict
--- Fireworks over a night field, ported from the Godot project FireHazardLabV2. Shells climb
--- from three mortars, burst, and leave sparks that fall and fade and smoke that drifts off.
+-- Fireworks over a night field. Shells climb from three mortars, burst, and leave sparks that
+-- fall and fade and smoke that drifts off. Six of them come from the Godot project
+-- FireHazardLabV2, and eight are made of bursts that start bursts: one star into five, into
+-- twenty-five, into a hundred and twenty-five.
 --
--- A shell is one `VisualEffect` out of `libraries/FireworkKit`: `Presets.luau` has the
--- numbers of the source, `Shell.luau` makes emitters of them and `Field.luau` is the place.
--- This script only says when which one goes up. Nothing of it casts light: a star is
--- brighter than white, and the glow round it is the bloom's.
+-- A shell is a `VisualEffect` with others inside it, out of `libraries/FireworkKit`:
+-- `Presets.luau` has the numbers and which burst follows on which star, `Shell.luau` makes
+-- emitters and events of them and `Field.luau` is the place. This script only says when which
+-- one goes up.
 --
 -- Run it:
 --
@@ -13,13 +15,14 @@
 --     client --script Fireworks.luau --flag demo.attributes=Preset=4,Still=1
 --
 -- Left alone it plays a show that ends in a finale and starts over. Space sends up the shell
--- that is picked, 1 to 6 pick one, F starts the finale, the arrow keys move the mortars and
--- C clears the sky.
+-- that is picked, 1 to 9 and 0 pick one and [ and ] the one before or after, F starts the
+-- finale, L turns the lamps off or on, the arrow keys move the mortars and C clears the sky.
 --
 -- Attributes, for a picture or a measurement:
---   Preset   1 to 6: only this shell, again and again, straight up from the middle mortar
+--   Preset   1 to 14: only this shell, again and again, straight up from the middle mortar
 --   Every    seconds from one of those to the next, 12 if left out
 --   Finale   1: the finale at once, again and again
+--   Lights   0: the shells shine and light nothing
 --   Still    1: no text over the picture
 --   Eye, Aim, Lens  where the camera stands, what it looks at, as 0_2_30, and its angle
 --   Seed     what the show's turns and tilts are drawn from
@@ -48,6 +51,7 @@ end
 local ONLY = Number("Preset")
 local EVERY = Number("Every") or 12
 local FINALE = Number("Finale") == 1
+local lit = Number("Lights") ~= 0
 local dice = Random.new(Number("Seed") or 719)
 
 Field.Sky()
@@ -60,14 +64,19 @@ local shells = Instance.new("Folder")
 shells.Name = "FireworkShells"
 shells.Parent = ReplicatedStorage
 local templates: { VisualEffect } = {}
+local sizes: { { Name: string, High: number, Wide: number } } = {}
 for index, preset in Presets do
+	local high, wide = Shell.Size(preset)
+	sizes[index] = { Name = preset.Name, High = high, Wide = wide }
 	templates[index] = Shell.Build(preset)
+	Shell.Lights(templates[index], lit)
 	templates[index].Parent = shells
 end
+Field.Board(rack, sizes)
 
 -- --- shots ---------------------------------------------------------------------
 
-local MOST = 32
+local MOST = 72
 local clock = 0
 local bursts = 0
 type Shot = { Effect: VisualEffect, BurstAt: number?, OverAt: number }
@@ -91,7 +100,7 @@ local function Launch(index: number, mortar: number, right: number?, near: numbe
 	effect:Play()
 	table.insert(shots, {
 		Effect = effect,
-		BurstAt = if #preset.Stars > 0 then clock + preset.Launch.Time else nil,
+		BurstAt = if #preset.Pops > 0 or preset.Mine ~= nil then clock + preset.Launch.Time else nil,
 		OverAt = clock + Shell.Length(preset),
 	})
 	workspace:SetAttribute("FireworksPreset", preset.Name)
@@ -107,41 +116,69 @@ local function Clear()
 end
 
 -- --- the show ------------------------------------------------------------------
--- When, which shell, from which mortar, its lean, and how far beside the mortar.
+-- When, which shell, from which mortar, its lean, how far beside the mortar and how far
+-- towards who watches it leans.
 
+local GOLD, SILVER, RED_HEART, CROSSETTE, LIFETIME, COMET, CASCADE, EGGS, WILLOW, SATURN, PALM, STROBE, TRIPLE, MINE = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
 type Cue = { number }
 local OPENING: { Cue } = {
-	{ 0.5, 3, 2, 0 },
-	{ 7, 1, 1, -12 },
-	{ 7.5, 1, 3, 12 },
-	{ 8, 1, 2, 0 },
-	{ 14, 4, 2, 0 },
-	{ 22.5, 2, 1, -9 },
-	{ 23, 2, 3, 9 },
-	{ 28, 5, 1, -10 },
-	{ 28.7, 5, 3, 10 },
-	{ 29.4, 5, 2, 0 },
-	{ 35, 6, 1, -8 },
-	{ 35.3, 6, 2, 0 },
-	{ 35.6, 6, 3, 8 },
+	{ 0.5, RED_HEART, 2, 0 },
+	{ 6.5, CASCADE, 2, 0 },
+	{ 13, SATURN, 1, -10 },
+	{ 13.6, SATURN, 3, 10 },
+	{ 18.5, PALM, 2, 0 },
+	{ 23.5, STROBE, 1, -8 },
+	{ 24.1, STROBE, 3, 8 },
+	{ 29.5, TRIPLE, 1, -11 },
+	{ 30.1, TRIPLE, 3, 11 },
+	{ 35.5, CROSSETTE, 2, 0 },
+	{ 41.5, MINE, 1, 0 },
+	{ 41.5, MINE, 3, 0 },
+	{ 42.4, EGGS, 2, 0 },
+	{ 48.5, LIFETIME, 1, -10 },
+	{ 49, LIFETIME, 3, 10 },
+	{ 49.6, SILVER, 2, 0 },
+	{ 54.5, WILLOW, 2, 0 },
 }
+local SOLO = 61
+-- Comets fan out of the grass, one after another from one side to the other.
+local function Sweep(cues: { Cue }, from: number, way: number)
+	for at = -4, 4 do
+		table.insert(cues, { from + (at * way + 4) * 0.09, COMET, 2, at * 6.5, at * 4.5 })
+	end
+end
+local function Mines(cues: { Cue }, from: number)
+	for at = -2, 2 do
+		table.insert(cues, { from + math.abs(at) * 0.14, MINE, 2, at * 3, at * 13 })
+	end
+end
+-- It grows for four waves, holds its breath and ends in a curtain of gold that crackles.
 local function FinaleCues(from: number): { Cue }
 	local cues: { Cue } = {}
-	local time = from
-	for wave = 0, 3 do
-		-- Comets fan out of the grass under what still hangs in the sky.
-		for side = -2, 2 do
-			table.insert(cues, { time + math.abs(side) * 0.12, 6, 2, side * 9, side * 7 })
+	Sweep(cues, from, 1)
+	Mines(cues, from + 1.2)
+	local waves = { { GOLD, RED_HEART }, { SATURN, CROSSETTE }, { STROBE, CASCADE }, { EGGS, SILVER } }
+	for wave, kinds in waves do
+		local time = from + 1.6 + (wave - 1) * 2.3
+		table.insert(cues, { time, kinds[1], 1, -11, -17 })
+		table.insert(cues, { time + 0.2, kinds[1], 3, 11, 17 })
+		table.insert(cues, { time + 0.6, kinds[2], 2, 0, 0 })
+		if wave == 2 then
+			Sweep(cues, time + 1, -1)
+		elseif wave == 3 then
+			Mines(cues, time + 1.1)
 		end
-		local kinds = { { 1, 3 }, { 2, 1 }, { 3, 2 }, { 4, 1 } }
-		table.insert(cues, { time + 0.6, kinds[wave + 1][1], 1, -10, -16 })
-		table.insert(cues, { time + 0.8, kinds[wave + 1][1], 3, 10, 16 })
-		table.insert(cues, { time + 1.1, kinds[wave + 1][2], 2, 0, 0 })
-		time += 1.9
 	end
+	local last = from + 11.6
+	Mines(cues, last)
+	Sweep(cues, last + 0.1, 1)
 	for side = -2, 2 do
-		table.insert(cues, { time + 0.4 + math.abs(side) * 0.18, if side == 0 then 4 else 1, 2, side * 8, side * 14 })
+		table.insert(cues, { last + 0.9 + math.abs(side) * 0.16, WILLOW, 2, side * 11, side * 15 })
 	end
+	for side = -1, 1 do
+		table.insert(cues, { last + 2.6 + math.abs(side) * 0.2, EGGS, 2, side * 13, side * 18 })
+	end
+	table.insert(cues, { last + 3, PALM, 2, 0, 0 })
 	return cues
 end
 
@@ -161,12 +198,12 @@ local function Schedule(from: number)
 			later[1] += from
 			table.insert(cues, later)
 		end
-		start = from + 41
+		start = from + SOLO
 	end
 	for _, cue in FinaleCues(start + 0.3) do
 		table.insert(cues, cue)
 	end
-	restart = start + 22
+	restart = start + 27
 end
 Schedule(0)
 
@@ -191,12 +228,24 @@ remote.OnServerEvent:Connect(function(_sender: Player?, payload: any)
 		for _, cue in FinaleCues(clock) do
 			table.insert(cues, cue)
 		end
-		restart = clock + 22
+		restart = clock + 27
 	elseif payload == "Clear" then
 		Clear()
 		Schedule(clock + PATIENCE)
-	elseif string.match(payload, "^Preset[1-6]$") then
-		picked = tonumber(string.sub(payload, 7)) :: number
+	elseif payload == "Lights" then
+		lit = not lit
+		for _, template in templates do
+			Shell.Lights(template, lit)
+		end
+		for _, shot in shots do
+			Shell.Lights(shot.Effect, lit)
+		end
+		workspace:SetAttribute("FireworksLights", lit)
+	elseif payload == "Next" or payload == "Previous" then
+		picked = (picked - 1 + (if payload == "Next" then 1 else -1)) % #Presets + 1
+		workspace:SetAttribute("FireworksPreset", Presets[picked].Name)
+	elseif string.match(payload, "^Preset%d%d?$") then
+		picked = math.clamp(tonumber(string.sub(payload, 7)) :: number, 1, #Presets)
 		workspace:SetAttribute("FireworksPreset", Presets[picked].Name)
 	else
 		local x, z = string.match(payload, "^Move=(%-?[%d.]+),(%-?[%d.]+)$")
@@ -242,4 +291,5 @@ end)
 workspace:SetAttribute("FireworksPreset", Presets[picked].Name)
 workspace:SetAttribute("FireworksShots", 0)
 workspace:SetAttribute("FireworksBursts", 0)
+workspace:SetAttribute("FireworksLights", lit)
 print("fireworks: the field is ready")
