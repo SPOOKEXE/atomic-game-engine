@@ -93,7 +93,7 @@ sides its shade is right, and from its edge it is a wall where there should be a
 There is no property for it. `ImpostorDistance` at -1 switches it off with the rest. The
 atlas is kept only while the middle or the far map draws the plant, and goes back 240
 frames after they stop, or when the species no longer casts shadows. It has a place among
-the same 16 as the others, and leaves it when something that can be shown wants one.
+the same ones as the others, and leaves it when something that can be shown wants it.
 Parts do not do this: a refused part casts its mesh or a coarse copy.
 
 ## How it is made
@@ -156,10 +156,17 @@ a frame, for a number that stands for its content. Two worlds that hold the same
 two panels of Studio, share one atlas. A mesh that is streamed out and made again finds its
 atlas again. Nothing is written to disk.
 
+A finished row is packed into blocks of 4 by 4 pixels on the device (BC7), with all its
+smaller levels, so an atlas is a quarter of the size its pixels are. SDL has no copy from a
+buffer into a texture, so the blocks of the whole atlas are read back and uploaded once they
+are all there. The check looks at the packed atlas, which is what will be shown. A device that
+does not read BC7 keeps the pixels as they are and has a quarter of the atlases. The first
+bake waits until the driver has compiled the packing shader, and no frame waits for it.
+
 A bake starts again when the mesh or the picture on one of its textures changes. After a
-texture the old atlas stays in use and its views change over a row at a time. After another
-mesh the simplest level is drawn until the new one is done, and a mesh that changes all the
-time is left alone until it stands still. Textures that are still arriving hold a bake back.
+texture the old atlas stays in use until the new one is done; without blocks its views change
+over a row at a time. After another mesh the simplest level is drawn until the new one is done,
+and a mesh that changes all the time is left alone until it stands still. Textures that are still arriving hold a bake back.
 Levels of a texture that stream in and out do not start one, with one exception: an atlas that
 was made while a texture had less detail than 256 pixels is made once more when it has them.
 
@@ -169,13 +176,14 @@ worker thread.
 
 ## What it costs
 
-One atlas is 16 MiB of video memory, and there are at most 16 of them. When a
-seventeenth is wanted the one longest unused goes, if nothing asked for it in the last 8
+One atlas is 4 MiB of video memory, and there are at most 64 of them, 256 MiB. On a device
+that does not read BC7 one is 16 MiB and there are at most 16. When all places are taken and
+another mesh wants one, the atlas longest unused goes, if nothing asked for it in the last 8
 frames. Every panel of Studio is a frame of its own, so what one panel leaves unused may be
 on the next. When all of them are in use, the one that saves the fewest triangles leaves its
 place to a mesh that would save more than four times as many, and otherwise the mesh without
-a place keeps its simplest level. While something is baked, 21 MiB more are held, and given back 240 frames
-later.
+a place keeps its simplest level. While something is baked, 30 MiB more are held (21 MiB without
+blocks), and given back 240 frames later.
 
 Measured by `mono.engine/render/benchmarks/ImpostorCost.cpp`: `dev` preset with
 the renderer optimised (`-O2`), RTX 4090, 1920 by 1080, on a machine busy with other

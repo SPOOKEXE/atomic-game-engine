@@ -408,9 +408,29 @@ namespace engine::render {
 					state.Device, format, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER
 				);
 			}))
-			PackPipeline = state.LoadComputePipeline("impostor-pack.comp", 3, 0, 0, 1, IMPOSTOR_PACK_GROUP, 1);
-		Ledger.Offer(std::min(Most, size_t(IMPOSTOR_BUDGET / ImpostorAtlasBytes(Packs()))));
+			// A driver that has not seen it takes seconds for it, so no frame waits.
+			Packer = Comparisons.Start("impostor pack pipeline", [&state] {
+				return state.MakeComputePipeline(
+					{"impostor-pack.comp", 3, 0, 0, 1, IMPOSTOR_PACK_GROUP, 1}
+				);
+			});
+		else
+			Offer();
 		return true;
+	}
+
+	bool ImpostorLibrary::PackerThere() {
+		if (!Packer) return true;
+		Comparisons.Poll();
+		if (!Packer->Ready()) return false;
+		const parallel::Arrival<SDL_GPUComputePipeline *> made = *std::exchange(Packer, std::nullopt);
+		PackPipeline = made.Failed() ? nullptr : made.Take();
+		Offer();
+		return true;
+	}
+
+	void ImpostorLibrary::Offer() {
+		Ledger.Offer(std::min(Most, size_t(IMPOSTOR_BUDGET / ImpostorAtlasBytes(Packs()))));
 	}
 
 	bool ImpostorLibrary::LoadWork(RendererAccess::Impl &state) {
@@ -853,6 +873,7 @@ namespace engine::render {
 			Ledger.Stick();
 			return;
 		}
+		if (!PackerThere()) return;
 		const ImpostorLedger::Turn turn = Ledger.Next();
 		Collect(state.Device);
 		if (turn.Subject == nullptr) {
@@ -888,6 +909,10 @@ namespace engine::render {
 		Rewind();
 		Recorded = nullptr;
 		ReleaseWork(device);
+		if (Packer) {
+			Comparisons.Join();
+			(void)PackerThere();
+		}
 		if (CheckPipeline != nullptr)
 			SDL_ReleaseGPUGraphicsPipeline(device, std::exchange(CheckPipeline, nullptr));
 		if (PackPipeline != nullptr)

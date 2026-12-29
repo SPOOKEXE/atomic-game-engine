@@ -200,6 +200,10 @@ namespace engine::render {
 
 	  private:
 		bool Load(RendererAccess::Impl &state);
+		// Whether it is known how atlases are kept: `Packer` is done, or there is none.
+		bool PackerThere();
+		// Tells the ledger how many atlases the budget holds.
+		void Offer();
 		bool LoadWork(RendererAccess::Impl &state);
 		void ReleaseWork(SDL_GPUDevice *device);
 		// Takes the images of the places that were given up, and keeps one set for the next
@@ -261,6 +265,8 @@ namespace engine::render {
 		// milliseconds in an unoptimised build.
 		using Verdict = std::array<ImpostorMatch, 2>;
 		std::optional<parallel::Arrival<Verdict>> Comparing;
+		// `PackPipeline` while it is made. Nothing is baked until then.
+		std::optional<parallel::Arrival<SDL_GPUComputePipeline *>> Packer;
 		parallel::TaskScope Comparisons{
 			"render.impostors", parallel::TaskLane::Background, core::ProfileCategory::Render
 		};
