@@ -197,6 +197,7 @@ Examples: `just build engine_ecs`, `just ccache 20G`, and
 | `test-architecture` | Check declared dependency layers. |
 | `source-check` | Check source-level architecture rules. |
 | `deps-check` | Check dependency records. |
+| `skills-check [args...]` | Check the agent skills against the engine they describe. Names check those alone, `--run` plays their examples. |
 | `orphan-check` | Find generated files with no owner. |
 | `orphan-clean` | Remove generated orphan files. |
 | `shader-check` | Check shader resource bindings. |
@@ -485,7 +486,7 @@ Profile and soak outputs are retained under `.cache/`, including
 | `ui-live-check [args...]` | Exercise the UI lab through the native desktop input path. |
 | `ui-test` | Rerun the UI lab contract suite, including after script-only edits. |
 | `client-exit` | Check headless and windowed client shutdown. |
-| `heap-soak [seconds] [limit] [warmup] [scenes]` | Detect client heap growth. Defaults: `60`, `8192`, `15`, `Rings Particles Meshes Interface StressPhysics`. |
+| `heap-soak [seconds] [limit] [warmup] [scenes]` | Detect client heap growth. Defaults: `60`, `8192`, `15`, `Rings Particles MeshGrid Interface StressPhysics`. |
 | `studio-resize` | Check Studio window resizing. |
 | `unified-soak [seconds] [limit] [warmup] [entities]` | Detect unified-arrangement heap growth. Defaults: `25`, `8192`, `8`, `64`. |
 | `determinism [entities] [ticks]` | Check deterministic server simulation. Defaults: `512`, `200`. |
