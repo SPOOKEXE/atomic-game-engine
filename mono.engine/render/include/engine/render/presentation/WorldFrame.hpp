@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace engine::render {
 	class Renderer;
@@ -47,6 +48,21 @@ namespace engine::render {
 	// The engine's traced frame of that mode, set as the options say. A camera whose picture
 	// hangs in the world keeps the lighter frame the engine's own give it.
 	graph::PipelineDocument RaytraceDocument(const scene::RaytraceOptions &options);
+
+	// The document a renderer draws a frame with once it is upscaled as asked: `UpscaledDocument`
+	// at what `UpscaleHere` gives, or the document itself when that cannot be made or is refused.
+	//
+	// @param profiles The set the document belongs to.
+	// @param document The frame.
+	// @param upscale  What was asked for, which this renderer may answer with the next best.
+	// @param why      Set to the reason when the document comes back as it was.
+	graph::PipelineDocument DocumentUpscaledHere(
+		const graph::PipelineSet &profiles,
+		Renderer &renderer,
+		const graph::PipelineDocument &document,
+		const scene::UpscaleOptions &upscale,
+		std::string &why
+	);
 
 	// `InstallWorldPipeline` for a `WorldFrame`. The options' frame goes in as `RaytraceOptions`,
 	// and one the renderer refuses leaves the world with its named one. `Upscale` changes the

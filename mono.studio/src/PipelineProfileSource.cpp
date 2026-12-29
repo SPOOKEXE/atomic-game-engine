@@ -2,7 +2,9 @@
 
 #include <engine/graph/PipelineDocument.hpp>
 
+#include <string>
 #include <string_view>
+#include <utility>
 
 namespace studio {
 
@@ -41,17 +43,27 @@ namespace studio {
 
 		const engine::core::Name document = DocumentOf(target.Installed);
 		static const engine::core::Name RAYTRACED("RaytraceOptions");
-		if (document == RAYTRACED && asked.Raytrace) {
-			if (!moved && Options == asked.Raytrace && OptionsRevision == profiles.Revision()) return;
+		const bool traced = document == RAYTRACED && asked.Raytrace;
+		if (traced || asked.Upscale) {
+			if (!moved && Options == asked && OptionsRevision == profiles.Revision()) return;
 			engine::graph::PipelineSet with = profiles;
-			with.Set(document, engine::render::RaytraceDocument(*asked.Raytrace));
-			Options = asked.Raytrace;
+			std::optional<engine::graph::PipelineDocument> made;
+			if (traced)
+				made = engine::render::RaytraceDocument(*asked.Raytrace);
+			else if (const auto *found = engine::graph::FindFrame(profiles, document))
+				made = *found;
+			std::string why;
+			if (made && asked.Upscale)
+				made = engine::render::DocumentUpscaledHere(profiles, Renderer, *made, *asked.Upscale, why);
+			if (made) with.Set(document, *std::move(made));
+			Options = asked;
 			OptionsRevision = profiles.Revision();
 			(void)Pipelines.Open(with, document);
 			return;
 		}
+		const bool made = Options.has_value();
 		Options.reset();
-		if (moved || Pipelines.Shown() != document)
+		if (moved || made || Pipelines.Shown() != document)
 			(void)Pipelines.Open(profiles, document);
 		else
 			(void)Pipelines.Follow(profiles);

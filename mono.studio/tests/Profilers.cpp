@@ -87,9 +87,11 @@ namespace studio {
 			for (auto &overlay : editor.Overlays)
 				overlay.Drawn = false;
 		}
-		static void ProfilerInstalled(Editor &editor, WorldId world, Name key) {
+		static void ProfilerInstalled(
+			Editor &editor, WorldId world, Name key, const engine::render::WorldFrame &asked = {}
+		) {
 			editor.PipelineSelected[world.Index] = key;
-			editor.PipelineRequested[world.Index] = {};
+			editor.PipelineRequested[world.Index] = asked;
 		}
 		static bool ProfilerAim(Editor &editor) {
 			return editor.AimPipelineProfile();
@@ -297,6 +299,18 @@ TEST_CASE("the pipeline profile measures the client's viewport of a play", "[stu
 	source.Frames.Read(source.Target().Installed, source.Target().View);
 	source.Frames.Add(std::array{ran(panel, 1, 2.0), ran(0, 2, 9.0)});
 	CHECK(source.Profile().Passes.front().Wall == 2000.0);
+
+	// An upscaled frame lists the passes that upscale it, and the plain one comes back after.
+	const size_t plain = untimed.Passes.size();
+	engine::render::WorldFrame upscaled;
+	upscaled.Upscale.emplace().Method = engine::scene::Upscaler::None;
+	upscaled.Upscale->TargetLines = 1440;
+	Probe::ProfilerInstalled(editor, played.Scene, key, upscaled);
+	REQUIRE(Probe::ProfilerAim(editor));
+	CHECK(source.Profile().Passes.size() > plain);
+	Probe::ProfilerInstalled(editor, played.Scene, key);
+	REQUIRE(Probe::ProfilerAim(editor));
+	CHECK(source.Profile().Passes.size() == plain);
 
 	// The open panel asks for full timing by itself, and only while it is on screen.
 	CHECK(source.Wanted() == engine::render::ProfilingTier::Off);

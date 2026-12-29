@@ -141,6 +141,25 @@ namespace engine::render {
 		return document;
 	}
 
+	graph::PipelineDocument DocumentUpscaledHere(
+		const graph::PipelineSet &profiles,
+		Renderer &renderer,
+		const graph::PipelineDocument &document,
+		const scene::UpscaleOptions &upscale,
+		std::string &why
+	) {
+		ENGINE_PROFILE_CAT("upscaled frame", core::ProfileCategory::Render);
+		std::optional<graph::PipelineDocument> made =
+			UpscaledDocument(document, UpscaleHere(renderer, upscale).Options, why, &profiles);
+		if (!made) return document;
+		// Asked first, because a refused install would leave the frame before in place.
+		if (const auto checked = renderer.ValidatePipelineDocument(*made, &profiles); !checked) {
+			why = checked.Failure->Reason;
+			return document;
+		}
+		return *std::move(made);
+	}
+
 	core::Name InstallWorldFrame(
 		const graph::PipelineSet &profiles, Renderer &renderer, uint64_t world, const WorldFrame &frame
 	) {
@@ -158,19 +177,12 @@ namespace engine::render {
 		// The document upscaled as asked, or itself with the reason in the log.
 		const auto upscaled = [&](core::Name name, const graph::PipelineDocument &document) {
 			if (!upscale) return document;
-			ENGINE_PROFILE_CAT("upscaled frame", core::ProfileCategory::Render);
 			std::string why;
-			std::optional<graph::PipelineDocument> made =
-				UpscaledDocument(document, upscale->Options, why, &profiles);
-			// Asked first, because a refused install would leave the frame before in place.
-			if (made)
-				if (const auto checked = renderer.ValidatePipelineDocument(*made, &profiles); !checked) {
-					why = checked.Failure->Reason;
-					made.reset();
-				}
-			if (made) return *std::move(made);
-			ENGINE_WARN("world {}: '{}' is drawn as it is and not upscaled: {}", world, name.Text(), why);
-			return document;
+			graph::PipelineDocument made =
+				DocumentUpscaledHere(profiles, renderer, document, upscale->Options, why);
+			if (!why.empty())
+				ENGINE_WARN("world {}: '{}' is drawn as it is and not upscaled: {}", world, name.Text(), why);
+			return made;
 		};
 		if (frame.Raytrace) {
 			ENGINE_PROFILE_CAT("raytrace options", core::ProfileCategory::Render);
