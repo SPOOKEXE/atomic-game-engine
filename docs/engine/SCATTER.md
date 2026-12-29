@@ -322,11 +322,14 @@ on an RTX 4090 and an optimised client, seen from among balls in the 14 ready st
 
 | Balls | Frame, CPU | Frame, GPU | Draws | The same balls with no stack, CPU and GPU |
 |---|---|---|---|---|
-| 256 | 1.8 ms | 1.1 ms | 1254 | |
-| 1024 | 2.3 ms | 1.5 ms | 1288 | |
-| 4096 | 3.6 ms | 2.2 ms | 1407 | |
-| 16384 | 8.2 ms | 3.8 ms | 1458 | 4.7 and 1.5 ms |
-| 65536 | 20 ms | 7.0 ms | 1850 | 10 and 2.5 ms |
+| 256 | 0.5 ms | 2.4 ms | 1044 | |
+| 1024 | 0.6 ms | 2.8 ms | 1043 | |
+| 4096 | 1.8 ms | 2.8 ms | 985 | 0.5 and 0.7 ms |
+| 16384 | 4.3 ms | 4.2 ms | 750 | 2.0 and 1.3 ms |
+| 65536 | 12 ms | 11 ms | 774 | 8.1 and 2.5 ms |
+
+All of them hold 0.8 to 1.0 GB on the device, and the scene with no stack holds 0.5 GB. With 300 different stacks,
+4096 balls take 3.8 and 3.0 ms, 3329 draws and 0.9 GB.
 
 - **Number of parts** costs little. Parts with the same mesh, Material and size share their pieces, and those about as
   far away share a draw wherever they stand among others. Only what stands near has pieces, so a wider field adds skins
@@ -335,7 +338,8 @@ on an RTX 4090 and an optimised client, seen from among balls in the 14 ready st
   vertices and no pixels.
 - **Different sizes and stacks** cost draws, as only parts of one size share their pieces. Give parts a handful of sizes.
 - **Memory** grows with different pieces and not with parts or stacks. How a Material's `height` stands to its `size` is part of a
-  piece's pictures too. After 512 MB new pictures are at most half as fine, and after 1 GB a quarter.
+  piece's pictures too. A picture is as fine as the piece is large on the screen, and made again when the eye comes
+  nearer. After 512 MB new pictures are at most half as fine, and after 1 GB a quarter.
 - **Wide ground** is cheapest in equal tiles. 256 tiles of 16 m of `Meadow` take 0.4 ms of G-buffer from above. With
   `world` at 1 each has its own pieces, which costs memory and more draws.
 - A frame starts at most 24 passes that find pieces, and bakes at most 16, so many new parts at once are
