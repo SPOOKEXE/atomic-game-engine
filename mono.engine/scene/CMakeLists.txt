@@ -50,8 +50,10 @@ mono_add_library(scene
 )
 
 # Each machine works the island and its rivers out for itself and must get the same bits,
-# so no product may be fused with a sum. See the top of both files.
+# so no product may be fused with a sum. See the top of each file.
 set(same_bits "${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/IslandGround.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/IsleMap.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/IslesGround.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/terrain/RiverNetwork.cpp")
 if(MSVC)
 	set_source_files_properties(${same_bits} PROPERTIES COMPILE_OPTIONS "/fp:precise")

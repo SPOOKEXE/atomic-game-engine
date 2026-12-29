@@ -2,7 +2,7 @@
 
 #include "../PropertyTags.hpp"
 #include "../editable/SavedBlob.hpp"
-#include "RiverGrowth.hpp"
+#include "GroundGrowth.hpp"
 #include "TerrainStreaming.hpp"
 
 #include <engine/core/Bytes.hpp>
@@ -83,10 +83,16 @@ namespace engine::scene {
 			uint64_t Members = 0;
 		};
 
-		// The rivers of a world's ground: those it shows, and newer ones on their way.
+		// The islands and rivers of a world's ground: those it shows, and newer ones on their
+		// way.
 		struct TerrainRivers {
-			std::shared_ptr<detail::RiverGrowth> Shown, Next;
+			std::shared_ptr<detail::GroundGrowth> Shown, Next;
 		};
+
+		core::Name IslesName() {
+			static const core::Name name("Isles");
+			return name;
+		}
 
 		core::Name RegionName() {
 			static const core::Name name("TerrainRegion");
@@ -292,9 +298,7 @@ namespace engine::scene {
 
 		float GroundHeight(const void *context, double x, double z) {
 			const auto &snapshot = *static_cast<const TerrainSnapshot *>(context);
-			const float value = snapshot.Height(snapshot.Seed, x, z);
-			const float land =
-				std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) * snapshot.VerticalExtent : 0.0f;
+			const float land = snapshot.LandAt(x, z);
 			return snapshot.Rivers != nullptr ? snapshot.Rivers->Carve(x, z, land) : land;
 		}
 
@@ -528,6 +532,12 @@ namespace engine::scene {
 		}
 	}
 
+	float TerrainSnapshot::LandAt(double x, double z) const {
+		if (Isles != nullptr) return Isles->HeightAt(x, z);
+		const float value = Height(Seed, x, z);
+		return std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) * VerticalExtent : 0.0f;
+	}
+
 	TerrainField TerrainSnapshot::Field() const {
 		return {Height != nullptr ? GroundHeight : nullptr, this, Volume.get(), VoxelSize, Rivers.get()};
 	}
@@ -571,13 +581,14 @@ namespace engine::scene {
 	}
 
 	namespace {
-		// Gives the ground its rivers, or the ground of the rivers there were before while
-		// new ones grow.
-		void FindRivers(ecs::Store &store, float catchment, TerrainWait wait, TerrainSnapshot &snapshot) {
+		// Gives the ground its islands and rivers, or the ground of those there were before
+		// while new ones grow.
+		void FindGrown(
+			ecs::Store &store, const detail::GroundRecipe &wanted, TerrainWait wait, TerrainSnapshot &snapshot
+		) {
 			const auto *held = store.Resource<TerrainRivers>();
 			TerrainRivers rivers = held != nullptr ? *held : TerrainRivers{};
 			const TerrainRivers before = rivers;
-			const RiverRecipe wanted{snapshot.Height, snapshot.Seed, snapshot.VerticalExtent, catchment};
 			if (rivers.Shown == nullptr || rivers.Shown->Recipe() != wanted) {
 				const bool waits =
 					wait == TerrainWait::Always || (wait == TerrainWait::Start && rivers.Shown == nullptr);
@@ -586,7 +597,7 @@ namespace engine::scene {
 				// for a passed one are finished first.
 				const bool passed = rivers.Next != nullptr && rivers.Next->Recipe() != wanted;
 				if (rivers.Next == nullptr || (passed && (waits || rivers.Next->Take(false) != nullptr)))
-					rivers.Next = detail::RiverGrowth::Of(wanted);
+					rivers.Next = detail::GroundGrowth::Of(wanted);
 				if (rivers.Next->Recipe() == wanted && rivers.Next->Take(waits) != nullptr)
 					rivers.Shown = std::exchange(rivers.Next, nullptr);
 				else
@@ -598,11 +609,15 @@ namespace engine::scene {
 				snapshot.Height = nullptr;
 				return;
 			}
-			const RiverRecipe &shown = rivers.Shown->Recipe();
+			const RiverRecipe &shown = rivers.Shown->Recipe().Rivers;
+			const detail::GrownGround *const grown = rivers.Shown->Take(false);
 			snapshot.Height = shown.Height;
 			snapshot.Seed = shown.Seed;
 			snapshot.VerticalExtent = shown.VerticalExtent;
-			snapshot.Rivers = rivers.Shown->Take(false);
+			if (grown == nullptr) return;
+			snapshot.Isles = grown->Isles;
+			snapshot.Rivers = grown->Rivers;
+			if (grown->Isles != nullptr) snapshot.VerticalExtent = grown->Isles->Extent();
 		}
 	}
 
@@ -615,12 +630,25 @@ namespace engine::scene {
 		snapshot.Seed = recipe.Seed;
 		snapshot.VerticalExtent = std::min(recipe.VerticalExtent, MAXIMUM_VERTICAL);
 		snapshot.VoxelSize = settings.VoxelSize;
-		if (snapshot.Height != nullptr && settings.RiverCatchment > 0.0f &&
-			IsIslandGenerator(recipe.Generator))
-			FindRivers(store, settings.RiverCatchment, wait, snapshot);
+		const bool grows = recipe.Generator == IslesName();
+		if (snapshot.Height != nullptr &&
+			(grows || (settings.RiverCatchment > 0.0f && IsIslandGenerator(recipe.Generator)))) {
+			detail::GroundRecipe wanted;
+			wanted.Rivers = {
+				snapshot.Height, nullptr, snapshot.Seed, snapshot.VerticalExtent, settings.RiverCatchment
+			};
+			if (grows) {
+				// Its heights are metres, so the recipe's extent has no say.
+				wanted.Rivers.VerticalExtent = ISLES_EXTENT;
+				wanted.Islands = TerrainIslandsOf(store);
+				wanted.Isles = TerrainIslesSignature(wanted.Islands, snapshot.Seed);
+			}
+			FindGrown(store, wanted, wait, snapshot);
+		}
 		uint64_t key = TerrainMix(snapshot.Seed, snapshot.Height != nullptr ? recipe.Generator.Id() : 0);
 		key = TerrainMix(key, std::bit_cast<uint32_t>(snapshot.VerticalExtent));
 		key = TerrainMix(key, std::bit_cast<uint32_t>(snapshot.VoxelSize));
+		if (snapshot.Isles != nullptr) key = TerrainMix(key, snapshot.Isles->Signature());
 		if (snapshot.Rivers != nullptr) key = TerrainMix(key, snapshot.Rivers->Signature());
 		snapshot.Recipe = key == 0 ? 1 : key;
 		return snapshot;
@@ -851,7 +879,11 @@ namespace engine::scene {
 		store.Each<const TerrainLayer>([&](ecs::Entity entity, const TerrainLayer &layer) {
 			rows.push_back({layer.Index, entity.Id, layer});
 		});
-		if (rows.empty()) return PlainLayers(TerrainSettings(store).VerticalExtent);
+		if (rows.empty()) {
+			const Terrain recipe = TerrainSettings(store);
+			// No island of a few hundred metres has snow.
+			return PlainLayers(recipe.Generator == IslesName() ? ISLAND_HEIGHT[1] : recipe.VerticalExtent);
+		}
 		std::ranges::sort(rows, [](const Row &a, const Row &b) {
 			return a.Index != b.Index ? a.Index < b.Index : a.Entity < b.Entity;
 		});
@@ -1236,6 +1268,7 @@ namespace engine::scene {
 
 	void RegisterTerrainClasses(ecs::ClassId instance, ecs::ClassId terrain) {
 		using ecs::Classes;
+		RegisterTerrainIslandClass(instance);
 		Classes::Property<&SmoothTerrain::Smooth>(terrain, "Smooth");
 		Classes::ClampedProperty<&SmoothTerrain::VoxelSize, MINIMUM_VOXEL_SIZE, MAXIMUM_VOXEL_SIZE>(
 			terrain, "VoxelSize"
@@ -1254,8 +1287,8 @@ namespace engine::scene {
 			{"Horizon", "Metres from the camera that smooth ground is drawn."},
 			{"Detail", "How many of its own widths away smooth ground is still drawn at full detail."},
 			{"RiverCatchment",
-			 "Square kilometres of land that make a stream on a smooth Island, 0 for no rivers. Less "
-			 "makes more streams."},
+			 "Square kilometres of land that make a stream on smooth islands, 0 for no rivers. Less "
+			 "makes more streams: 0.1 or so suits an island of a few kilometres."},
 		};
 		Classes::Document(terrain, TERRAIN_DOCS);
 

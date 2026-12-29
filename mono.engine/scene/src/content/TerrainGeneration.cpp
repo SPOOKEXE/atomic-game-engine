@@ -15,6 +15,7 @@
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/streaming/Viewers.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainIsles.hpp>
 #include <engine/world/WorldOrigin.hpp>
 
 #include <algorithm>
@@ -71,7 +72,9 @@ namespace engine::scene {
 				Functions[core::Name("Hills").Id()] = HillsHeight;
 				Functions[core::Name("Ridges").Id()] = RidgesHeight;
 				Functions[core::Name("Island").Id()] = detail::IslandHeight;
+				Functions[core::Name("Isles").Id()] = IslesHeight;
 				Islands.insert(core::Name("Island").Id());
+				Islands.insert(core::Name("Isles").Id());
 			}
 		};
 

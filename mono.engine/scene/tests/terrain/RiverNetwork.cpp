@@ -47,7 +47,7 @@ namespace {
 		// The rest of the program does without workers.
 		const bool idle = parallel::Jobs::WorkerCount() == 0;
 		if (idle) parallel::Jobs::Start();
-		const RiverRecipe recipe{SmallIsland, seed, TOP, 1.0f};
+		const RiverRecipe recipe{SmallIsland, nullptr, seed, TOP, 1.0f};
 		parallel::TaskScope scope("river test");
 		auto made =
 			scope.Start("rivers", [&scope, recipe]() -> parallel::Task<std::shared_ptr<const RiverNetwork>> {

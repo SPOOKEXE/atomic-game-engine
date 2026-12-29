@@ -28,6 +28,7 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/scene/content/TerrainGeneration.hpp>
 #include <engine/scene/terrain/RiverNetwork.hpp>
+#include <engine/scene/terrain/TerrainIsles.hpp>
 #include <engine/scene/terrain/TerrainVolume.hpp>
 
 #include <array>
@@ -52,7 +53,7 @@ namespace engine::scene {
 		// finer and slower.
 		float Detail = 3.0f;
 		// Square kilometres of land that make a stream when their rain comes together,
-		// or zero for no rivers. Only an island has them: see `RegisterTerrainGenerator`.
+		// or zero for no rivers. Only islands have them: see `RegisterTerrainGenerator`.
 		float RiverCatchment = 0.0f;
 		// Off is the grid of `Terrain`.
 		bool Smooth = false;
@@ -63,8 +64,9 @@ namespace engine::scene {
 	inline constexpr float MAXIMUM_VOXEL_SIZE = 64.0f;
 	inline constexpr float MAXIMUM_TERRAIN_HORIZON = 500'000.0f;
 	// The most a `RiverCatchment` may be, and the least that is not zero: under it there
-	// are more streams than land between them.
-	inline constexpr float MINIMUM_RIVER_CATCHMENT = 0.25f;
+	// are more streams than land between them. `Island`, whose valleys are wider, has no more
+	// of them under 0.25.
+	inline constexpr float MINIMUM_RIVER_CATCHMENT = 0.02f;
 	inline constexpr float MAXIMUM_RIVER_CATCHMENT = 1000.0f;
 
 	// Bricks along one side of a region.
@@ -150,6 +152,8 @@ namespace engine::scene {
 	struct TerrainSnapshot {
 		std::shared_ptr<const TerrainVolume> Volume;
 		TerrainHeightFunction Height = nullptr;
+		// The land in place of what `Height` says, for the generator `Isles`, or null.
+		std::shared_ptr<const TerrainIsles> Isles;
 		// Cut into the ground `Height` makes. Null without any.
 		std::shared_ptr<const RiverNetwork> Rivers;
 		uint64_t Seed = 0;
@@ -157,11 +161,14 @@ namespace engine::scene {
 		float VoxelSize = 1.0f;
 		// A signature of the recipe, without the edits. Never zero.
 		uint64_t Recipe = 0;
-		// Whether rivers for newer settings are still being worked out. Until they are
+		// Whether islands or rivers for newer settings are still being worked out. Until they are
 		// there the ground is the one before, or none at all, so a bed never opens in
 		// ground somebody has seen without it.
 		bool Growing = false;
 
+		// The land as it was generated, without rivers and edits, in metres. Not where
+		// `Height` is null.
+		float LandAt(double x, double z) const;
 		// Reads this object, which must stay where it is.
 		TerrainField Field() const;
 		// The heights the surface lies between, in metres.
@@ -174,8 +181,8 @@ namespace engine::scene {
 	// the recipe puts ground into it, so what somebody built stands without one.
 	bool HasSmoothTerrain(const ecs::Store &store);
 
-	// What a caller does while the rivers of the ground are being worked out, which
-	// takes about a second once for each seed.
+	// What a caller does while the islands and the rivers of the ground are being worked
+	// out, which takes about a second once for each seed.
 	enum class TerrainWait : uint8_t {
 		// Takes the ground as `TerrainSnapshot::Growing` says. For what is asked again
 		// each frame.

@@ -12,6 +12,7 @@
 // @tier L7 · shared
 
 #include <engine/scene/content/TerrainGeneration.hpp>
+#include <engine/scene/terrain/TerrainIsles.hpp>
 #include <engine/scene/terrain/TerrainSurface.hpp>
 
 #include <array>
@@ -30,13 +31,20 @@ namespace engine::scene {
 	struct RiverRecipe {
 		// A land round the world's zero with sea all about it: below zero is sea.
 		TerrainHeightFunction Height = nullptr;
+		// The land in its place, with streams of a scale to fit, or null.
+		std::shared_ptr<const TerrainIsles> Isles;
 		uint64_t Seed = 0;
 		// Metres that a height of one stands for.
 		float VerticalExtent = 0.0f;
 		// Square kilometres of land that make a stream when their rain comes together.
 		float Catchment = 2.0f;
 
-		bool operator==(const RiverRecipe &) const = default;
+		// Islands are the same when they grew from the same numbers.
+		bool operator==(const RiverRecipe &other) const {
+			return Height == other.Height && (Isles == nullptr) == (other.Isles == nullptr) &&
+				   (Isles == nullptr || Isles->Signature() == other.Isles->Signature()) && Seed == other.Seed &&
+				   VerticalExtent == other.VerticalExtent && Catchment == other.Catchment;
+		}
 	};
 
 	// How far from the world's zero, along x and z, rivers are looked for, in metres.

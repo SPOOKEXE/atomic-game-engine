@@ -11,8 +11,9 @@
 // and replication never sends them: each machine derives the same ground from
 // the replicated recipe instead.
 //
-// `Terrain::Generator` names a height function registered here. Four ship
-// built in (`Flat`, `Hills`, `Ridges`, `Island`); a game may register more before
+// `Terrain::Generator` names a height function registered here. Five ship
+// built in (`Flat`, `Hills`, `Ridges`, `Island` and `Isles`, which `TerrainIsland`
+// instances shape on smooth ground); a game may register more before
 // its worlds tick. An unregistered name generates nothing, like an invalid one.
 //
 // @tier L7 · shared

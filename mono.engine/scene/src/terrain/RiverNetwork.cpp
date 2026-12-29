@@ -4,6 +4,8 @@
 // root alone, compares heights as whole numbers, and breaks every tie by the number of
 // a square. `CMakeLists.txt` keeps the compiler from fusing its products.
 
+#include "RisingQueue.hpp"
+
 #include <engine/core/Profiling.hpp>
 #include <engine/core/math/Noise.hpp>
 #include <engine/parallel/Tasks.hpp>
@@ -19,28 +21,69 @@
 
 namespace engine::scene {
 	namespace {
-		// The squares rain is gathered in, in metres and along one side of the land.
+		// The squares water is filed under, in metres and along one side of the land.
 		constexpr double SQUARE = RiverNetwork::SQUARE_METRES;
 		constexpr int32_t SIDE = RiverNetwork::SQUARES_ACROSS;
 		constexpr size_t SQUARES = size_t(SIDE) * SIDE;
-		// Bits of the number of a square, and of the cost of the way to it.
+		// Bits of the number of a square rain is gathered in, and of the cost of the way to it.
 		constexpr int INDEX_BITS = 21, COST_BITS = 27;
 		static_assert(SQUARES <= size_t(1) << INDEX_BITS);
 
-		// A hollow deeper than this in metres keeps its water in a pond. To let it out
-		// would take a cut that looks like no valley.
-		constexpr double DEEPEST_CUT = 40.0;
-		// Points for each square a stream goes through, so one every 32 metres.
-		constexpr int POINTS = 4;
 		// Level ground at the edge of a stream, in metres.
 		constexpr double FLOOR = double(RiverNetwork::SHORE);
-		// The drop between two points that becomes a fall, the highest fall, and the
-		// least way between two of them.
-		constexpr double FALL = 4.0, HIGHEST_FALL = 14.0, FALL_SPACING = 180.0;
 
-		constexpr double MiddleOf(int32_t square) {
-			return (square + 0.5) * SQUARE - RIVER_LAND;
+		// What fits the size of a land, in metres. As it stands, one of a hundred kilometres.
+		struct Scale {
+			// A square that rain is gathered in, how many lie along a side, and where the first
+			// one begins, below the world's zero.
+			double Square = RiverNetwork::SQUARE_METRES;
+			int32_t Side = RiverNetwork::SQUARES_ACROSS;
+			double Land = RIVER_LAND;
+			// The least square kilometres that make a stream.
+			double Catchment = 0.25;
+			// A hollow deeper than this keeps its water in a pond. To let it out would take a
+			// cut that looks like no valley.
+			double DeepestCut = 40.0;
+			// Points for each square a stream goes through, so one every 32 metres.
+			int Points = 4;
+			// The drop between two points that becomes a fall, and the least way between two.
+			double Fall = 4.0, FallSpacing = 180.0;
+			// How wide a stream is at least, and more for the root of each square kilometre of
+			// its land. What share of that a spring has.
+			double Width = 0.0, Wider = 1.8, Spring = 0.4;
+			// The shortest bend, and how far a point may move into the gully beside it.
+			double Bend = 140.0;
+			std::array<double, 3> Settle{32.0, 16.0, 8.0}, Draw{30.0, 15.0, 8.0};
+		};
+		constexpr double HIGHEST_FALL = 14.0;
+
+		// Islands of a few kilometres have valleys a hundred metres wide.
+		Scale ScaleOf(const RiverRecipe &recipe) {
+			Scale scale;
+			if (recipe.Isles == nullptr) return scale;
+			scale = {
+				.Square = 32.0,
+				.Catchment = 0.02,
+				.DeepestCut = 9.0,
+				.Points = 2,
+				.Fall = 2.4,
+				.FallSpacing = 70.0,
+				.Width = 1.5,
+				.Wider = 2.6,
+				.Spring = 0.75,
+				.Bend = 52.0,
+				.Settle = {16.0, 8.0, 4.0},
+				.Draw = {14.0, 7.0, 4.0}
+			};
+			// The numbers of the squares have only so many bits.
+			while (recipe.Isles->Half() * 2.0 / scale.Square > 1440.0)
+				scale.Square *= 2.0;
+			const double half = std::floor(recipe.Isles->Half() / scale.Square) + 1.0;
+			scale.Side = int32_t(half) * 2;
+			scale.Land = half * scale.Square;
+			return scale;
 		}
+
 		double Length(double x, double z) {
 			return std::sqrt(x * x + z * z);
 		}
@@ -77,17 +120,6 @@ namespace engine::scene {
 			return surface + 0.1 * std::min(away * 2.0, 1.0) - std::max(away - spare - 1.5, 0.0);
 		}
 
-		// Calls `with` for the squares round one, and whether they lie slantwise.
-		template <class F> void EachBeside(int32_t square, F &&with) {
-			const int32_t x = square % SIDE, z = square / SIDE;
-			for (int32_t up = -1; up <= 1; ++up)
-				for (int32_t right = -1; right <= 1; ++right) {
-					const int32_t atX = x + right, atZ = z + up;
-					if ((up == 0 && right == 0) || atX < 0 || atZ < 0 || atX >= SIDE || atZ >= SIDE) continue;
-					with(atZ * SIDE + atX, up != 0 && right != 0);
-				}
-		}
-
 		// The squares of the land a rectangle touches.
 		template <class F> void EachSquare(double lowX, double lowZ, double highX, double highZ, F &&with) {
 			const auto along = [](double at) {
@@ -99,66 +131,38 @@ namespace engine::scene {
 		}
 	}
 
-	namespace {
-		// Gives numbers back smallest first, for as long as none is put in that is smaller
-		// than the last one given back. Each is filed under the highest bit it differs from
-		// that one in, so it moves a few times at most, where a heap would sift it through
-		// memory all over.
-		class RisingQueue {
-		  public:
-			bool Empty() const {
-				return Held == 0;
-			}
-			void Push(uint64_t value) {
-				Bins[size_t(std::bit_width(value ^ Last))].push_back(value);
-				++Held;
-			}
-			uint64_t Pop() {
-				if (Bins[0].empty()) {
-					size_t at = 1;
-					while (Bins[at].empty())
-						++at;
-					Moved.swap(Bins[at]);
-					Last = *std::ranges::min_element(Moved);
-					for (const uint64_t value : Moved)
-						Bins[size_t(std::bit_width(value ^ Last))].push_back(value);
-					Moved.clear();
-				}
-				const uint64_t value = Bins[0].back();
-				Bins[0].pop_back();
-				--Held;
-				return value;
-			}
-
-		  private:
-			std::array<std::vector<uint64_t>, 65> Bins;
-			std::vector<uint64_t> Moved;
-			uint64_t Last = 0;
-			size_t Held = 0;
-		};
-	}
-
 	// Makes one network, step by step.
 	class RiverGrower {
 	  public:
 		explicit RiverGrower(const RiverRecipe &recipe)
-			: Recipe(recipe), Step(std::max(1.0 / 16.0, recipe.VerticalExtent / 32768.0)),
-			  Least(std::max(int32_t(double(recipe.Catchment) * 1.0e6 / (SQUARE * SQUARE)), 1)),
-			  Heights(SQUARES), Made(std::make_shared<RiverNetwork>()) {}
+			: Recipe(recipe), Of(ScaleOf(recipe)), Count(size_t(Of.Side) * size_t(Of.Side)),
+			  Step(std::max(1.0 / 16.0, recipe.VerticalExtent / 32768.0)),
+			  Least(
+				  std::max(
+					  int32_t(std::max(double(recipe.Catchment), Of.Catchment) * 1.0e6 / (Of.Square * Of.Square)),
+					  1
+				  )
+			  ),
+			  Heights(Count), Made(std::make_shared<RiverNetwork>()) {}
+
+		// How many squares lie along a side of the land.
+		int32_t Rows() const {
+			return Of.Side;
+		}
 
 		// The heights of the rows of squares from `first` to `last`.
 		void Measure(int32_t first, int32_t last) {
 			for (int32_t z = first; z < last; ++z)
-				for (int32_t x = 0; x < SIDE; ++x) {
+				for (int32_t x = 0; x < Of.Side; ++x) {
 					const double steps = std::floor(LandAt(MiddleOf(x), MiddleOf(z)) / Step);
-					Heights[size_t(z) * SIDE + x] = int32_t(std::clamp(steps, 0.0, 65535.0));
+					Heights[size_t(z) * Of.Side + x] = int32_t(std::clamp(steps, 0.0, 65535.0));
 				}
 		}
 
 		// Which way the water of every square runs, and the stretches it makes.
 		void Route() {
 			ENGINE_PROFILE_CAT("route rivers", core::ProfileCategory::Terrain);
-			KeptIn.assign(SQUARES, 0);
+			KeptIn.assign(Count, 0);
 			// A pond in one hollow turns the water of its neighbours, so look again.
 			for (int round = 0; round < 8; ++round) {
 				Flood();
@@ -181,7 +185,7 @@ namespace engine::scene {
 				Node &place = Nodes[node];
 				double lowest = LandAt(place.X, place.Z);
 				if (Heights[size_t(place.Square)] > 0)
-					for (const double way : {32.0, 16.0, 8.0}) {
+					for (const double way : Of.Settle) {
 						double bestX = place.X, bestZ = place.Z;
 						for (int turn = 0; turn < 9; ++turn) {
 							if (turn == 4) continue;
@@ -250,7 +254,22 @@ namespace engine::scene {
 			size_t Edge = NO_SPOT;
 		};
 
+		// Calls `with` for the squares round one, and whether they lie slantwise.
+		template <class F> void EachBeside(int32_t square, F &&with) const {
+			const int32_t x = square % Of.Side, z = square / Of.Side;
+			for (int32_t up = -1; up <= 1; ++up)
+				for (int32_t right = -1; right <= 1; ++right) {
+					const int32_t atX = x + right, atZ = z + up;
+					if ((up == 0 && right == 0) || atX < 0 || atZ < 0 || atX >= Of.Side || atZ >= Of.Side)
+						continue;
+					with(atZ * Of.Side + atX, up != 0 && right != 0);
+				}
+		}
+		double MiddleOf(int32_t square) const {
+			return (square + 0.5) * Of.Square - Of.Land;
+		}
 		double LandAt(double x, double z) const {
+			if (Recipe.Isles != nullptr) return double(Recipe.Isles->HeightAt(x, z));
 			return double(std::clamp(Recipe.Height(Recipe.Seed, x, z), -1.0f, 1.0f)) *
 				   double(Recipe.VerticalExtent);
 		}
@@ -265,20 +284,20 @@ namespace engine::scene {
 		// a way down that never climbs more than it must. On level ground the way is
 		// made of steps of uneven cost, or streams there would run dead straight.
 		void Flood() {
-			Down.assign(SQUARES, -1);
+			Down.assign(Count, -1);
 			Filled = Heights;
 			Order.clear();
-			std::vector<uint32_t> cost(SQUARES);
-			std::vector<uint8_t> seen(SQUARES);
+			std::vector<uint32_t> cost(Count);
+			std::vector<uint8_t> seen(Count);
 			// No way costs less than the one it goes on from, so what is put in only rises.
-			RisingQueue open;
+			detail::RisingQueue open;
 			const auto push = [&](int32_t square) {
 				open.Push(
 					uint64_t(uint32_t(Filled[size_t(square)])) << (COST_BITS + INDEX_BITS) |
 					uint64_t(cost[size_t(square)]) << INDEX_BITS | uint64_t(uint32_t(square))
 				);
 			};
-			for (int32_t square = 0; square < int32_t(SQUARES); ++square) {
+			for (int32_t square = 0; square < int32_t(Count); ++square) {
 				if (!Ends(square)) continue;
 				seen[size_t(square)] = 1;
 				bool shore = false;
@@ -306,11 +325,11 @@ namespace engine::scene {
 
 		// Gives the lowest place of every hollow that is too deep a pond.
 		bool KeepPonds() {
-			const auto most = int32_t(DEEPEST_CUT / Step);
+			const auto most = int32_t(Of.DeepestCut / Step);
 			const auto deep = [&](int32_t square) {
 				return Heights[size_t(square)] > 0 && Filled[size_t(square)] - Heights[size_t(square)] > most;
 			};
-			std::vector<uint8_t> seen(SQUARES);
+			std::vector<uint8_t> seen(Count);
 			std::vector<int32_t> hollow;
 			bool any = false;
 			for (const int32_t from : Order) {
@@ -336,7 +355,7 @@ namespace engine::scene {
 
 		// How many squares' rain comes through each one, and which are streams.
 		void Gather() {
-			Area.assign(SQUARES, 0);
+			Area.assign(Count, 0);
 			for (auto at = Order.rbegin(); at != Order.rend(); ++at) {
 				++Area[size_t(*at)];
 				if (!Ends(*at)) Area[size_t(Down[size_t(*at)])] += Area[size_t(*at)];
@@ -349,8 +368,8 @@ namespace engine::scene {
 		// Follows every stream from its spring down. The larger one goes on where two meet.
 		void Trace() {
 			// The larger stream into each square, and how many there are.
-			std::vector<int32_t> larger(SQUARES, -1);
-			std::vector<uint8_t> into(SQUARES);
+			std::vector<int32_t> larger(Count, -1);
+			std::vector<uint8_t> into(Count);
 			for (const int32_t square : Order) {
 				if (!Flows(square)) continue;
 				const auto down = size_t(Down[size_t(square)]);
@@ -359,19 +378,19 @@ namespace engine::scene {
 				if (held < 0 || area > Area[size_t(held)] || (area == Area[size_t(held)] && square < held))
 					larger[down] = square;
 			}
-			NodeAt.assign(SQUARES, -1);
+			NodeAt.assign(Count, -1);
 			const auto node = [&](int32_t square) {
 				if (NodeAt[size_t(square)] >= 0) return;
 				NodeAt[size_t(square)] = int32_t(Nodes.size());
 				Nodes.push_back(
-					{.Square = square, .X = MiddleOf(square % SIDE), .Z = MiddleOf(square / SIDE)}
+					{.Square = square, .X = MiddleOf(square % Of.Side), .Z = MiddleOf(square / Of.Side)}
 				);
 			};
 			struct End {
 				size_t Order;
 				Draft Made;
 			};
-			std::vector<size_t> orderOf(SQUARES);
+			std::vector<size_t> orderOf(Count);
 			for (size_t at = 0; at < Order.size(); ++at)
 				orderOf[size_t(Order[at])] = at;
 			std::vector<End> ends;
@@ -393,17 +412,17 @@ namespace engine::scene {
 				// A mouth goes on into the sea, or its water would end on the beach.
 				if (Heights[size_t(square)] <= 0) {
 					const int32_t before = draft.Way[draft.Way.size() - 2];
-					const int32_t x = square % SIDE + (square % SIDE - before % SIDE);
-					const int32_t z = square / SIDE + (square / SIDE - before / SIDE);
-					if (x >= 0 && z >= 0 && x < SIDE && z < SIDE && Heights[size_t(z) * SIDE + x] <= 0)
-						draft.Way.push_back(square = z * SIDE + x);
+					const int32_t x = square % Of.Side + (square % Of.Side - before % Of.Side);
+					const int32_t z = square / Of.Side + (square / Of.Side - before / Of.Side);
+					if (x >= 0 && z >= 0 && x < Of.Side && z < Of.Side && Heights[size_t(z) * Of.Side + x] <= 0)
+						draft.Way.push_back(square = z * Of.Side + x);
 				}
 				node(square);
 				ends.push_back({orderOf[size_t(draft.Way[draft.Own - 1])], std::move(draft)});
 			}
 			// The one further up ends first, so before the one it runs into.
 			std::ranges::sort(ends, std::greater<>(), &End::Order);
-			std::vector<std::pair<int32_t, uint32_t>> ownerOf(SQUARES, {-1, 0});
+			std::vector<std::pair<int32_t, uint32_t>> ownerOf(Count, {-1, 0});
 			for (End &end : ends) {
 				for (size_t at = 0; at < end.Made.Own; ++at)
 					ownerOf[size_t(end.Made.Way[at])] = {int32_t(Drafts.size()), uint32_t(at)};
@@ -412,14 +431,14 @@ namespace engine::scene {
 			for (Draft &draft : Drafts) {
 				const auto [next, at] = ownerOf[size_t(draft.Way.back())];
 				draft.Next = next;
-				draft.NextSpot = size_t(at) * POINTS;
+				draft.NextSpot = size_t(at) * Of.Points;
 			}
 		}
 
 		// How far a pond goes each way: to where the land rises, at most as wide as the
 		// rain it gets can fill.
 		void ShapePond(Node &place) const {
-			const double land = double(Area[size_t(place.Square)]) * SQUARE * SQUARE * 1.0e-6;
+			const double land = double(Area[size_t(place.Square)]) * Of.Square * Of.Square * 1.0e-6;
 			const double most = std::clamp(16.0 + 9.0 * std::sqrt(land), 18.0, 90.0);
 			RiverPond &pond = place.Pond;
 			pond.X = float(place.X), pond.Z = float(place.Z);
@@ -467,7 +486,7 @@ namespace engine::scene {
 			// follow are left out.
 			double bends = 0.0;
 			for (size_t at = 1; at + 1 < spots.size(); ++at) {
-				const double wave = std::max(11.0 * old[at].Width, 140.0);
+				const double wave = std::max(11.0 * old[at].Width, Of.Bend);
 				bends += Length(old[at].X - old[at - 1].X, old[at].Z - old[at - 1].Z) / wave;
 				if (loose[at] == 0.0) continue;
 				const Spot &before = old[at - 1], &next = old[at + 1];
@@ -498,10 +517,10 @@ namespace engine::scene {
 				const int32_t square = draft.Way[at], node = NodeAt[size_t(square)];
 				// What is carried away is what came out of the last square of its own.
 				const double land =
-					double(Area[size_t(draft.Way[std::min(at, draft.Own - 1)])]) * SQUARE * SQUARE * 1.0e-6;
-				corners[at].X = node >= 0 ? Nodes[size_t(node)].X : MiddleOf(square % SIDE);
-				corners[at].Z = node >= 0 ? Nodes[size_t(node)].Z : MiddleOf(square / SIDE);
-				corners[at].Width = std::min(1.8 * std::sqrt(land), 60.0);
+					double(Area[size_t(draft.Way[std::min(at, draft.Own - 1)])]) * Of.Square * Of.Square * 1.0e-6;
+				corners[at].X = node >= 0 ? Nodes[size_t(node)].X : MiddleOf(square % Of.Side);
+				corners[at].Z = node >= 0 ? Nodes[size_t(node)].Z : MiddleOf(square / Of.Side);
+				corners[at].Width = std::min(Of.Width + Of.Wider * std::sqrt(land), 60.0);
 				corners[at].Fixed = node >= 0;
 			}
 			std::vector<Spot> old;
@@ -522,8 +541,8 @@ namespace engine::scene {
 					return 0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t +
 								  (3.0 * b - a - 3.0 * c + d) * t * t * t);
 				};
-				for (int part = 0; part < POINTS; ++part) {
-					const double t = double(part) / POINTS;
+				for (int part = 0; part < Of.Points; ++part) {
+					const double t = double(part) / Of.Points;
 					spots.push_back(
 						{.X = along(before.X, here.X, next.X, after.X, t),
 						 .Z = along(before.Z, here.Z, next.Z, after.Z, t),
@@ -535,9 +554,9 @@ namespace engine::scene {
 			spots.push_back(corners.back());
 			// A spring starts as a trickle.
 			for (size_t at = 0; at < std::min<size_t>(spots.size() - 1, 6); ++at)
-				spots[at].Width *= 0.4 + 0.1 * double(at);
+				spots[at].Width *= std::min(Of.Spring + 0.1 * double(at), 1.0);
 
-			for (const double way : {30.0, 15.0, 8.0}) {
+			for (const double way : Of.Draw) {
 				old = spots;
 				for (size_t at = 1; at + 1 < spots.size(); ++at) {
 					if (spots[at].Fixed) continue;
@@ -694,9 +713,9 @@ namespace engine::scene {
 		}
 
 		// Where a stream drops fast it goes over an edge, and on level to the next point.
-		static void BreakFalls(Draft &draft) {
+		void BreakFalls(Draft &draft) const {
 			std::vector<Spot> out;
-			double since = FALL_SPACING * 0.5;
+			double since = Of.FallSpacing * 0.5;
 			for (size_t at = 0; at < draft.Spots.size(); ++at) {
 				if (at != draft.Edge) draft.Places.push_back(uint32_t(out.size()));
 				out.push_back(draft.Spots[at]);
@@ -704,7 +723,7 @@ namespace engine::scene {
 				const Spot &here = draft.Spots[at], &next = draft.Spots[at + 1];
 				const double way = Length(next.X - here.X, next.Z - here.Z), drop = here.Y - next.Y;
 				since += way;
-				if (drop < FALL || since < FALL_SPACING || way < 12.0 || here.Width < 1.2) continue;
+				if (drop < Of.Fall || since < Of.FallSpacing || way < 12.0 || here.Width < 1.2) continue;
 				since = 0.0;
 				const double share = 1.5 / way, fall = std::min(drop - 0.2, HIGHEST_FALL);
 				Spot foot = here;
@@ -858,6 +877,9 @@ namespace engine::scene {
 		}
 
 		RiverRecipe Recipe;
+		Scale Of;
+		// How many squares there are.
+		size_t Count;
 		// Metres of one step of `Heights`, and the squares of land that make a stream.
 		double Step;
 		int32_t Least;
@@ -1032,7 +1054,7 @@ namespace engine::scene {
 
 	parallel::Task<std::shared_ptr<const RiverNetwork>>
 	GrowRivers(parallel::TaskScope &scope, RiverRecipe recipe) {
-		if (recipe.Height == nullptr || !(recipe.Catchment > 0.0f) || !(recipe.VerticalExtent > 0.0f))
+		if ((recipe.Height == nullptr && recipe.Isles == nullptr) || !(recipe.Catchment > 0.0f) || !(recipe.VerticalExtent > 0.0f))
 			co_return nullptr;
 		const auto grower = std::make_shared<RiverGrower>(recipe);
 		// Runs a step over many things as tasks of a few each.
@@ -1044,7 +1066,7 @@ namespace engine::scene {
 				}));
 			return parallel::WhenAll(std::move(parts));
 		};
-		co_await share("rivers.measure", size_t(SIDE), 8, [grower](size_t first, size_t last) {
+		co_await share("rivers.measure", size_t(grower->Rows()), 8, [grower](size_t first, size_t last) {
 			grower->Measure(int32_t(first), int32_t(last));
 		});
 		grower->Route();

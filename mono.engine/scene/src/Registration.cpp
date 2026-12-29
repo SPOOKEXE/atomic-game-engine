@@ -108,6 +108,7 @@
 #include <engine/scene/portals/Wormhole.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/scene/terrain/SmoothTerrain.hpp>
+#include <engine/scene/terrain/TerrainIsles.hpp>
 #include <engine/scene/vehicles/Seats.hpp>
 #include <engine/scene/vehicles/Vehicles.hpp>
 
@@ -3016,8 +3017,11 @@ namespace engine::scene {
 		 "Resource: the heights of the squares of ground last made solid, kept so that an edit builds them "
 		 "again quickly. Never saved or sent.",
 		 true},
+		{"scene.TerrainIsland",
+		 "On a `TerrainIsland`: where one island of the generator `Isles` lies, how large it is and what kind "
+		 "of land and shore it has."},
 		{"scene.TerrainRivers",
-		 "Resource: the rivers and ponds of the recipe's ground, or the work that is making them. Never "
+		 "Resource: the islands, rivers and ponds of the recipe's ground, or the work that is making them. Never "
 		 "saved or sent: every machine makes the same.",
 		 true},
 		{"scene.FoliageBuilt",
@@ -4788,6 +4792,8 @@ namespace engine::scene {
 		// Appended for the same reason: how the picture is upscaled.
 		RegisterUpscaleOptionsComponent();
 		RegisterUnsaved<LocalUpscaleOptions>("scene.LocalUpscaleOptions");
+		// Appended for the same reason: the islands of the ground.
+		RegisterTerrainIslandComponent();
 	}
 
 	void RegisterSceneClasses() {

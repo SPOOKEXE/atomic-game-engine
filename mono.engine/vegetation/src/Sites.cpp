@@ -41,9 +41,7 @@ namespace engine::vegetation {
 		  public:
 			explicit Hollows(const GeneratedGround &ground) {
 				if (ground.Smooth) {
-					Height = ground.Smooth->Height;
-					Seed = ground.Smooth->Seed;
-					Extent = ground.Smooth->VerticalExtent;
+					if (ground.Smooth->Height != nullptr) Smooth = &*ground.Smooth;
 				} else if (scene::GeneratesGround(ground.Recipe)) {
 					Height = scene::FindTerrainGenerator(ground.Recipe.Generator);
 					Seed = ground.Recipe.Seed;
@@ -51,7 +49,7 @@ namespace engine::vegetation {
 				}
 			}
 			float At(double x, double z) {
-				if (Height == nullptr) return 0.0f;
+				if (Height == nullptr && Smooth == nullptr) return 0.0f;
 				const auto column = static_cast<int64_t>(std::floor(x / REACH));
 				const auto row = static_cast<int64_t>(std::floor(z / REACH));
 				// Sites come row by row, so most lie in the square of the one before.
@@ -91,13 +89,16 @@ namespace engine::vegetation {
 			float Rise(int64_t x, int64_t z) {
 				const auto [held, added] = Rises.try_emplace(std::pair{x, z}, 0.0f);
 				if (added) {
-					const float value =
-						Height(Seed, static_cast<double>(x) * REACH, static_cast<double>(z) * REACH);
+					const double atX = static_cast<double>(x) * REACH, atZ = static_cast<double>(z) * REACH;
+					if (Smooth != nullptr) return held->second = Smooth->LandAt(atX, atZ);
+					const float value = Height(Seed, atX, atZ);
 					held->second = std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) * Extent : 0.0f;
 				}
 				return held->second;
 			}
 
+			// Smooth ground, which the caller keeps, or else the recipe of the grid.
+			const scene::TerrainSnapshot *Smooth = nullptr;
 			scene::TerrainHeightFunction Height = nullptr;
 			uint64_t Seed = 0;
 			float Extent = 0.0f;
