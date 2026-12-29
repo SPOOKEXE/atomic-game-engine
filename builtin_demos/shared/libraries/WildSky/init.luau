@@ -189,6 +189,8 @@ vec4 Pass(PassInput i) {
 				cloud += Previous(i.UV + vec2(x, y) * i.Texel * 2.0) / float((1 << abs(x)) * (1 << abs(y)) * 4);
 		seen = seen * (1.0 - cloud.a) + cloud.rgb;
 	}
+	// The same haze lies before the sky, thick where one looks along it, so no line parts the far sea from the sky.
+	if (sky) seen = mix(haze.rgb, seen, exp(-500.0 / (max(ray.y, 0.0005) * haze.w)));
 	// Haze sends the sun's light on the way it came, so the land before the sun swims in it.
 	float along = max(dot(ray, normalize(sun.xyz)), 0.0);
 	float way = sky ? 40000.0 * (1.0 - 0.8 * smoothstep(0.0, 0.5, ray.y)) : i.Depth;
@@ -210,9 +212,15 @@ vec4 Pass(PassInput i) {
 }
 ]]
 
--- The sky takes light and not colour as a screen has it. This is the light that shows as `colour`.
+-- The sky takes light and not colour as a screen has it. This is the light that shows as `colour`: the way back
+-- through the engine's film curve, as the engine itself takes it for the colour of fog.
 local function shown(colour: Color3): Color3
-	return Color3.new(0.72 * colour.R ^ 2.2, 0.72 * colour.G ^ 2.2, 0.72 * colour.B ^ 2.2)
+	local function light(channel: number): number
+		local mapped = math.min(channel, 0.96) ^ 2.2
+		local square, line = mapped * 2.43 - 2.51, mapped * 0.59 - 0.03
+		return math.max((-line - math.sqrt(math.max(line * line - 0.56 * square * mapped, 0))) / (2 * square), 0)
+	end
+	return Color3.new(light(colour.R), light(colour.G), light(colour.B))
 end
 
 local function linear(colour: Color3): Color3
@@ -228,9 +236,9 @@ end
 type Key = { Height: number, Zenith: Color3, Horizon: Color3, Sun: Color3, Power: number, Sky: number }
 local KEYS: { Key } = {
 	{ Height = -0.3, Zenith = Color3.fromRGB(18, 27, 52), Horizon = Color3.fromRGB(42, 54, 80), Sun = Color3.fromRGB(255, 120, 60), Power = 0, Sky = 1.5 },
-	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 3 },
-	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 2 },
-	{ Height = 0.25, Zenith = Color3.fromRGB(78, 122, 184), Horizon = Color3.fromRGB(216, 214, 206), Sun = Color3.fromRGB(255, 216, 166), Power = 2.2, Sky = 1 },
+	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(150, 130, 134), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 3 },
+	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(216, 192, 168), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 2 },
+	{ Height = 0.25, Zenith = Color3.fromRGB(78, 122, 184), Horizon = Color3.fromRGB(208, 212, 210), Sun = Color3.fromRGB(255, 216, 166), Power = 2.2, Sky = 1 },
 	{ Height = 0.55, Zenith = Color3.fromRGB(70, 122, 192), Horizon = Color3.fromRGB(194, 212, 226), Sun = Color3.fromRGB(255, 240, 216), Power = 2.35, Sky = 1 },
 	{ Height = 1, Zenith = Color3.fromRGB(60, 116, 190), Horizon = Color3.fromRGB(186, 208, 226), Sun = Color3.fromRGB(255, 247, 232), Power = 2.5, Sky = 1 },
 }
@@ -361,7 +369,7 @@ function WildSky.Set(sky: Sky)
 	clouds.Enabled = now.Cover > 0.02
 	if after > strength then
 		clouds:SetMaterialParameter("sun", Rect.new(down.X, math.max(down.Y, 0.03), down.Z, 0))
-		clouds:SetMaterialParameter("light", Rect.new(after, 0.34 * after, 0.17 * after, now.Cover))
+		clouds:SetMaterialParameter("light", Rect.new(0.86 * after, 0.38 * after, 0.24 * after, now.Cover))
 	else
 		clouds:SetMaterialParameter("sun", Rect.new(toSun.X, toSun.Y, toSun.Z, 0))
 		clouds:SetMaterialParameter("light", Rect.new(sunlight.R * strength, sunlight.G * strength, sunlight.B * strength, now.Cover))
@@ -380,9 +388,9 @@ end
 -- The four airs that show the most of a land, in the order of a day.
 WildSky.Airs = { "Morning", "Noon", "Evening", "Overcast" }
 local AIRS: { [string]: Sky } = {
-	Morning = { Hour = 6.7, Cover = 0.3, Sight = 2600 },
+	Morning = { Hour = 6.7, Cover = 0.3, Sight = 4600 },
 	Noon = { Hour = 10.6, Cover = 0.38, Sight = 24000 },
-	Evening = { Hour = 17.45, Cover = 0.36, Sight = 9000 },
+	Evening = { Hour = 17.45, Cover = 0.36, Sight = 13000 },
 	Overcast = { Hour = 12, Cover = 0.97, Sight = 3600 },
 }
 function WildSky.Air(name: string)
