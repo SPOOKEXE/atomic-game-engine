@@ -300,6 +300,9 @@ place in memory for another.
   also throws [its own shadows](#how-it-is-made).
 - Which pixels of a thin twig are drawn is chosen on the screen and not on the twig, so its dots
   change when it moves there. Those of the mesh do as well.
+- A crown of needles keeps its area but not its lace: gaps inside it close, and the thinnest
+  boughs on its outline go. Where the impostor begins that can look worse than a good simplest
+  mesh does, and then `-1` keeps the mesh.
 - The sun's near map and the shadows of lamps draw the mesh.
 - A plant whose impostor is refused casts its simplest mesh into the sun's middle and far
   maps until its atlas is there, and always when even its shade would be wrong.
