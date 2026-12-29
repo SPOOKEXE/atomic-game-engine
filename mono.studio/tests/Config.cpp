@@ -291,6 +291,10 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 		written.LOD2Distance = 48.0f;
 		written.LOD3Distance = 96.0f;
 		written.ViewDistance = 8000.0f;
+		written.Upscale.Method = engine::scene::Upscaler::DLSS;
+		written.Upscale.RenderScale = 1.0f / 3.0f;
+		written.Upscale.TargetLines = 2160;
+		written.Upscale.Sharpness = 0.45f;
 		written.DataStoreEnabled = true;
 		written.DataStoreRoot = "/tmp/atomic-stores";
 		written.DataStoreEnvironment = engine::world::SharedStoreEnvironment::Live;
@@ -330,6 +334,7 @@ TEST_CASE("preferences round trip and a hand-edited value is clamped", "[studio]
 		CHECK(read.LOD2Distance == 48.0f);
 		CHECK(read.LOD3Distance == 96.0f);
 		CHECK(read.ViewDistance == 8000.0f);
+		CHECK(read.Upscale == written.Upscale);
 		CHECK(read.DataStoreEnabled);
 		CHECK(read.DataStoreRoot == "/tmp/atomic-stores");
 		CHECK(read.DataStoreEnvironment == engine::world::SharedStoreEnvironment::Live);

@@ -354,6 +354,17 @@ namespace studio {
 		LOD2Distance = JsonNumber(document, "lod2Distance", LOD2Distance);
 		LOD3Distance = JsonNumber(document, "lod3Distance", LOD3Distance);
 		ViewDistance = JsonNumber(document, "viewDistance", ViewDistance);
+		if (const auto upscale = document.find("upscale");
+			upscale != document.end() && upscale->is_object()) {
+			if (const auto named = engine::scene::UpscalerNamed(Words(*upscale, "upscaler", std::string{})))
+				Upscale.Method = *named;
+			Upscale.RenderScale = JsonNumber(*upscale, "renderScale", Upscale.RenderScale);
+			Upscale.Sharpness = JsonNumber(*upscale, "sharpness", Upscale.Sharpness);
+			Upscale.TargetLines = static_cast<int32_t>(std::clamp(
+				JsonNumber(*upscale, "targetLines", static_cast<float>(Upscale.TargetLines)), 0.0f, 1e6f
+			));
+			Upscale = engine::scene::ClampedUpscaleOptions(Upscale);
+		}
 		if (const auto dataStore = document.find("dataStore");
 			dataStore != document.end() && dataStore->is_object()) {
 			DataStoreEnabled = Flag(*dataStore, "enabled", DataStoreEnabled);
@@ -666,6 +677,13 @@ namespace studio {
 			{"lod2Distance", LOD2Distance},
 			{"lod3Distance", LOD3Distance},
 			{"viewDistance", ViewDistance},
+			{"upscale",
+			 json{
+				 {"upscaler", engine::scene::NameOf(Upscale.Method)},
+				 {"renderScale", Upscale.RenderScale},
+				 {"targetLines", Upscale.TargetLines},
+				 {"sharpness", Upscale.Sharpness},
+			 }},
 			{"dataStore",
 			 json{
 				 {"enabled", DataStoreEnabled},

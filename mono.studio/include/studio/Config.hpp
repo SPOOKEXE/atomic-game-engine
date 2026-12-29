@@ -50,6 +50,7 @@
 #include <engine/core/FrameGraph.hpp>
 #include <engine/datastore/Backend.hpp>
 #include <engine/datastore/Provider.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/ui/Theme.hpp>
 #include <engine/world/Lifecycle.hpp>
 #include <engine/world/SharedStoreFile.hpp>
@@ -347,6 +348,12 @@ namespace studio {
 		static constexpr float DEFAULT_VIEW_DISTANCE = 24000.0f;
 		static constexpr float MINIMUM_VIEW_DISTANCE = 50.0f;
 		static constexpr float MAXIMUM_VIEW_DISTANCE = 1000000.0f;
+
+		// How this machine's viewports upscale a world that is not in Play, before what its
+		// Lighting says. A Play client has its own in Client Settings.
+		//
+		// @since v0.28
+		engine::scene::UpscaleOptions Upscale;
 
 		// Whether Studio loads and saves the durable DataStore through the local
 		// provider. Off by default so opening an authored world cannot write

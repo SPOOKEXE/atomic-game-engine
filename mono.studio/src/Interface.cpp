@@ -2,6 +2,7 @@
 #include "EditorState.hpp"
 #include "PlayedInput.hpp"
 #include "StreamedWorlds.hpp"
+#include "UpscaleWidgets.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
@@ -2975,6 +2976,16 @@ namespace studio {
 		ImGui::Checkbox("EditableImage updates", &ClientSettings.EnableEditableImages);
 		ImGui::Checkbox("Particles", &ClientSettings.EnableParticles);
 		ImGui::Checkbox("Post-processing", &ClientSettings.EnablePostProcessing);
+		ImGui::SeparatorText("Upscaling");
+		const engine::render::SceneTarget &shownIn = FocusedViewport == 0 || FocusedViewport > Extras.size()
+														 ? WorldTarget
+														 : Extras[FocusedViewport - 1].Target;
+		(void)DrawUpscaleSettings(
+			ClientSettings.Upscale,
+			client::UpscalerChoicesOf(Renderer),
+			{shownIn.Width, shownIn.Height},
+			"the game"
+		);
 
 		WorldRun *run = RunOwning(playing);
 		std::vector<engine::gui::SettingsMenuAction> scriptActions;

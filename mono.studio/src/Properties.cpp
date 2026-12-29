@@ -4,6 +4,7 @@
 #include "RecordedWrite.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "SimulationInspection.hpp"
+#include "UpscaleWidgets.hpp"
 
 #include <engine/core/Metrics.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -142,6 +143,18 @@ namespace studio {
 			if (found == LEVELS.end()) return std::nullopt;
 			return static_cast<size_t>(found - LEVELS.begin());
 		}
+
+		// The two sizes of `Lighting`'s upscaling, which are picked from lists.
+		//@{
+		Name UpscaleScaleProperty() {
+			static const Name name("UpscaleRenderScale");
+			return name;
+		}
+		Name UpscaleTargetProperty() {
+			static const Name name("UpscaleTargetLines");
+			return name;
+		}
+		//@}
 
 		enum class RenderEffectStage : uint8_t { Compute, PostProcess };
 
@@ -1509,7 +1522,10 @@ namespace studio {
 						break;
 
 					case PropertyType::Int32:
-						wrote = ImGui::DragInt("##v", &changed.Int32);
+						if (descriptor->Name == UpscaleTargetProperty())
+							wrote = DrawUpscaleTarget("##v", changed.Int32, {});
+						else
+							wrote = ImGui::DragInt("##v", &changed.Int32);
 						break;
 
 					case PropertyType::Int64:
@@ -1531,6 +1547,15 @@ namespace studio {
 									"0.40 keeps about 40%%. Distance thresholds are in Studio Preferences."
 								);
 							}
+						} else if (descriptor->Name == UpscaleScaleProperty()) {
+							const auto *upscale = store.Get<engine::scene::UpscaleOptions>(*primary);
+							wrote = DrawRenderScale(
+								"##v",
+								changed.Float,
+								upscale == nullptr ? engine::scene::Upscaler::Default : upscale->Method,
+								0,
+								{}
+							);
 						} else {
 							wrote = ImGui::DragFloat("##v", &changed.Float, StepFor(changed.Float));
 						}

@@ -3632,7 +3632,11 @@ namespace studio {
 					}
 				}
 
-				const engine::render::WorldFrame selected = engine::render::WorldFrameOf(store, worldProfile);
+				// One frame is installed for a world, so every panel on a world in Play shows it as
+				// the client would.
+				const engine::render::WorldFrame selected = engine::render::WorldFrameOf(
+					store, worldProfile, clientPresentation ? ClientSettings.Upscale : Prefs.Upscale
+				);
 				engine::render::WorldFrame &installed = PipelineRequested[visual.Index];
 				if (PipelineSelected.find(visual.Index) == PipelineSelected.end() || installed != selected) {
 					installed = selected;
@@ -3892,6 +3896,10 @@ namespace studio {
 			view.Target = drawingWorld && target.IsValid() ? &target : nullptr;
 			view.Slot = viewport;
 			view.Pipeline = selectedPipeline;
+			if (const auto asked =
+					visual.IsValid() ? PipelineRequested.find(visual.Index) : PipelineRequested.end();
+				asked != PipelineRequested.end() && asked->second.Upscale)
+				view.UpscaledLines = static_cast<uint32_t>(asked->second.Upscale->TargetLines);
 			view.World = visual.IsValid() ? visual.Index : 0;
 			view.WorldName = visual.IsValid() ? Universe->NameOf(visual) : engine::core::Name{};
 			view.ImageGraphWorldName = IsReplicaWorld(shown) ? Universe->NameOf(shown) : view.WorldName;
