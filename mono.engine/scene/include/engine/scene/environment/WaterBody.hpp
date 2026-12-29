@@ -257,6 +257,13 @@ namespace engine::scene {
 		// Drops and mist where the water falls or its waves strike rock, 0 to 2. Each machine
 		// that draws makes them for itself.
 		float Spray = 1.0f;
+		// How much of the sun and the sky the sand mirrors that waves have wetted, until it
+		// dries, 0 dull to 2.
+		float ShoreShine = 1.0f;
+		// Seconds until ground is dry that waves have wetted.
+		float ShoreDryTime = 55.0f;
+		// The net of light the waves focus on what lies under them, 0 none to 2.
+		float Caustics = 1.0f;
 	};
 
 	// One point a `River` runs through, a child of the body. Its position is the

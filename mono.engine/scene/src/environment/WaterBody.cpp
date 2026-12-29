@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <span>
 #include <string_view>
@@ -151,6 +152,9 @@ namespace engine::scene {
 			Field<&WaterAppearance::Ripples, 0.0f, 2.0f>{"Ripples"},
 			Field<&WaterAppearance::WetShore, 0.0f, 10.0f>{"WetShore"},
 			Field<&WaterAppearance::Spray, 0.0f, 2.0f>{"Spray"},
+			Field<&WaterAppearance::ShoreShine, 0.0f, 2.0f>{"ShoreShine"},
+			Field<&WaterAppearance::ShoreDryTime, 1.0f, 86400.0f>{"ShoreDryTime"},
+			Field<&WaterAppearance::Caustics, 0.0f, 2.0f>{"Caustics"},
 		};
 		constexpr std::tuple POINT_FIELDS{
 			Field<&WaterPoint::Width, 0.1f, 10000.0f>{"Width"},
@@ -174,19 +178,48 @@ namespace engine::scene {
 			std::apply([&](const Fields &...field) { (field.Declare(owner), ...); }, fields);
 		}
 
+		// Starts the rows of a component that has grown. The first word of an older row is a
+		// number, which is never this one.
+		constexpr uint32_t GROWN_ROW_MARK = 0xFFFFFFFEu;
+
 		// Registers a component whose object is its format, every field being a
 		// number or an enum with named padding. What is read keeps to `ROW_FIELDS`:
 		// a NaN level would take the lake off every machine it was sent to.
-		template <class T, const auto &ROW_FIELDS> void RegisterRow(const char *name) {
+		//
+		// @tparam ONCE Bytes of a row before the component grew, or none if it never did. An
+		//              older row has the defaults for what came after them.
+		template <class T, const auto &ROW_FIELDS, size_t ONCE = 0> void RegisterRow(const char *name) {
 			static_assert(std::is_trivially_copyable_v<T>);
 			ecs::Components::Register<T>(
 				name,
 				[](core::ByteWriter &writer, const void *source, size_t count) {
-					writer.WriteRaw(source, count * sizeof(T));
+					if constexpr (ONCE > 0) {
+						for (const T &row : std::span(static_cast<const T *>(source), count)) {
+							writer.WriteUInt32(GROWN_ROW_MARK);
+							writer.WriteRaw(&row, sizeof(T));
+						}
+					} else {
+						writer.WriteRaw(source, count * sizeof(T));
+					}
 				},
 				[](core::ByteReader &reader, void *destination, size_t count) {
 					auto *rows = static_cast<T *>(destination);
-					if (!reader.ReadRaw(rows, count * sizeof(T))) return;
+					if constexpr (ONCE > 0) {
+						for (T &row : std::span(rows, count)) {
+							row = T{};
+							auto *bytes = reinterpret_cast<std::byte *>(&row);
+							const uint32_t first = reader.ReadUInt32();
+							if (first == GROWN_ROW_MARK) {
+								(void)reader.ReadRaw(bytes, sizeof(T));
+							} else {
+								std::memcpy(bytes, &first, sizeof(first));
+								(void)reader.ReadRaw(bytes + sizeof(first), ONCE - sizeof(first));
+							}
+						}
+						if (reader.Failed()) return;
+					} else if (!reader.ReadRaw(rows, count * sizeof(T))) {
+						return;
+					}
 					for (T &row : std::span(rows, count)) {
 						const bool settled = std::apply(
 							[&](const auto &...field) { return (field.Settle(row) && ...); }, ROW_FIELDS
@@ -312,6 +345,12 @@ namespace engine::scene {
 			{"Spray",
 			 "Drops and mist at the foot of a River's falls, and where the waves of an Ocean with ShoreWaves "
 			 "strike steep ground, 0 for none to 2."},
+			{"ShoreShine",
+			 "How much of the sun and the sky sand mirrors that waves have just wetted, 0 dull to 2. It "
+			 "fades "
+			 "as the sand dries."},
+			{"ShoreDryTime", "Seconds until ground is dry that waves have wetted."},
+			{"Caustics", "The net of light the waves focus on what lies under them, 0 none to 2."},
 		};
 	}
 
@@ -320,7 +359,9 @@ namespace engine::scene {
 		RegisterRow<WaterWaves, WAVE_FIELDS>("scene.WaterWaves");
 		RegisterRow<WaterBalance, BALANCE_FIELDS>("scene.WaterBalance");
 		RegisterRow<WaterLedger, LEDGER_FIELDS>("scene.WaterLedger");
-		RegisterRow<WaterAppearance, APPEARANCE_FIELDS>("scene.WaterAppearance");
+		RegisterRow<WaterAppearance, APPEARANCE_FIELDS, offsetof(WaterAppearance, ShoreShine)>(
+			"scene.WaterAppearance"
+		);
 		RegisterRow<WaterPoint, POINT_FIELDS>("scene.WaterPoint");
 		RegisterRow<Buoyancy, BUOYANCY_FIELDS>("scene.Buoyancy");
 		RegisterRow<WaterCells, CELLS_FIELDS>("scene.WaterCells");

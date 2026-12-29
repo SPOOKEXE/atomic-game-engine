@@ -75,3 +75,44 @@ bit, at no cost but one branch.** That is the rule that settles what is not list
 | S3 | terrain, and the shared sand | Oasis and Island captures |
 | S4 | clouds and `Volume` | `[gpu]` case: rim brighter than core, a lamp inside brightens more with `Scattering` |
 | S5 | demo `LightScattering`, guide, bindings | headless captures of every view |
+
+## Wet surfaces
+
+A mask of water, or of another fluid, that lies on a surface, mirrors more of the light while it is
+fresh and fades as it dries or ages.
+
+| what there is | what is missing |
+|---|---|
+| `water-shore-memory.comp` keeps how wet each place of a shore is and lets it dry | wet sand is darker and hardly shines. How long it takes is a constant |
+| a `SurfaceWetness` under a part keeps film, soak, drops and the seconds since they came. `Splash` and `Wipe` change it | nothing shows until a `MaterialLayer` named `Wet` stands beside it. It is always water |
+
+**Sand.** `water-shore-ground.frag` gives freshly wet sand a share of the mirror and of the sun of
+a sheet of water. Both get duller and wider as it dries. The mirror follows the ground's own
+relief, so the shine is a sheen along its ripples that breaks up into glints: the pass reads the
+`normal` plane, a new optional input of `water-surface`. Where water still stands it is level and
+hides the relief. `WaterBody.ShoreShine` scales it and `WaterBody.ShoreDryTime` is the time to dry.
+
+**Parts.** A `SurfaceWetness` that no layer and no shader of its part reads puts the stock `Wet`
+layer on it. So `Instance.new`, `Parent` and `Splash` are all of the simple case.
+
+**A fluid that ages.** Five properties on `SurfaceWetness`: `Color` and `Gloss` of the fresh fluid,
+`AgedColor` and `AgedGloss` of the old one, and `AgeTime`, the seconds between the two by the dry
+clock the state has already. White, 1 and no age are water, to the bit. A splash of fresh fluid
+starts the clock again where it lands.
+
+| rejected | why |
+|---|---|
+| a relief of noise for the sand | it lies across the ripples one can see |
+| a class for oil | it would repeat the state, the strokes, the drying and the reading |
+| an age per fluid, so that two mix | a second state image for each part. Two fluids are two parts, or one after the other |
+
+| join | when one side is missing |
+|---|---|
+| a frame saved without the `normal` wire | the sheen follows the shape of the ground without its fine relief |
+| saved rows of `SurfaceWetness` and `WaterAppearance` | a mark in front of the new rows. The old ones load as water, and as a shore that shines |
+
+| id | what | done when |
+|---|---|---|
+| W1 | wet sand | pictures of one shore before and after under a low sun, and a `[gpu]` case: wet sand toward the sun is brighter than dry sand, and is not when `ShoreShine` is 0 |
+| W2 | the layer by itself, and the fluid | `scene` cases for the rows, the layer and the CPU twin. A `[gpu]` case: a splash brightens a dull plate, `Wipe` takes it away, an old fluid is darker than a fresh one |
+| W3 | guide, bindings, samples in the `LightScattering` demo | its e2e case, and captures |

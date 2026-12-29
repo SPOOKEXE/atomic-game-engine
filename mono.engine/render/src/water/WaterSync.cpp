@@ -86,6 +86,12 @@ namespace engine::render {
 				Within(look.Ripples, 0.0f, 2.0f),
 				Within(look.WetShore, 0.0f, 100.0f)
 			};
+			row.Drying = {
+				Within(look.ShoreDryTime, 1.0f, 86400.0f),
+				Within(look.ShoreShine, 0.0f, 2.0f),
+				0.0f,
+				Within(look.Caustics, 0.0f, 2.0f)
+			};
 			return row;
 		}
 

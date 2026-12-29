@@ -111,6 +111,10 @@ namespace engine::render {
 		glm::vec4 Look{};
 		glm::vec4 Rows{};
 		glm::vec4 Wind{};
+		// x seconds until the ground is dry that waves wet, y how much it shines until then,
+		// z 1 where the relief of the ground is at hand, w how strong the net of light on the
+		// bed is.
+		glm::vec4 Drying{};
 		std::array<WaterJoin, 2> Joins{};
 		// Filled where it is drawn, by `ShoreRowOf`.
 		WaterShoreRow Shore{};

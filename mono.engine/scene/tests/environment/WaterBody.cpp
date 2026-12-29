@@ -13,7 +13,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <initializer_list>
 #include <limits>
 #include <optional>
@@ -155,7 +157,10 @@ TEST_CASE("water from a file or another machine keeps to what a script may write
 			WaterBodyClass(),
 			{{"Turbidity", &WaterAppearance::Turbidity},
 			 {"WetShore", &WaterAppearance::WetShore},
-			 {"Spray", &WaterAppearance::Spray}},
+			 {"Spray", &WaterAppearance::Spray},
+			 {"ShoreShine", &WaterAppearance::ShoreShine},
+			 {"ShoreDryTime", &WaterAppearance::ShoreDryTime},
+			 {"Caustics", &WaterAppearance::Caustics}},
 			sent
 		);
 		CheckFields<WaterPoint>(
@@ -188,4 +193,35 @@ TEST_CASE("water from a file or another machine keeps to what a script may write
 	WaterAppearance looks;
 	looks.Absorption.G = std::numeric_limits<float>::infinity();
 	CHECK_FALSE(Sent(looks).has_value());
+}
+
+TEST_CASE("water saved before its shore could shine loads with the usual shine", "[scene][water]") {
+	using namespace scene;
+	RegisterSceneClasses();
+	const ecs::TypeDescriptor &type = ecs::Components::Describe(ecs::Components::Of<WaterAppearance>());
+	std::array<WaterAppearance, 2> rows;
+	rows[0].WetShore = 0.75f;
+	rows[1].Spray = 0.5f;
+	rows[1].Caustics = 0.25f;
+	core::ByteWriter writer;
+	for (const WaterAppearance &row : rows)
+		writer.WriteRaw(&row, offsetof(WaterAppearance, ShoreShine));
+	std::array<WaterAppearance, 2> kept;
+	for (WaterAppearance &row : kept)
+		row.ShoreShine = row.ShoreDryTime = row.Caustics = 2.0f;
+	core::ByteReader reader(writer.Bytes());
+	type.Read(reader, kept.data(), kept.size());
+	REQUIRE_FALSE(reader.Failed());
+	CHECK(reader.AtEnd());
+	CHECK(kept[0].WetShore == 0.75f);
+	CHECK(kept[1].Spray == 0.5f);
+	for (const WaterAppearance &row : kept) {
+		CHECK(row.ShoreShine == 1.0f);
+		CHECK(row.ShoreDryTime == 55.0f);
+		CHECK(row.Caustics == 1.0f);
+	}
+
+	const std::optional<WaterAppearance> sent = Sent(rows[1]);
+	REQUIRE(sent.has_value());
+	CHECK(sent->Caustics == 0.25f);
 }

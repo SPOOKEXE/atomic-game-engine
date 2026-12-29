@@ -105,6 +105,9 @@ struct WaterBodyRow {
 	// xy the wind over it along X and Z in metres a second, z metres its waves wash up a
 	// shore, w 1 where the ground is painted with it from afar, as `RiverSwitch` says.
 	vec4 Wind;
+	// What waves wet: x seconds until it is dry, y how much it shines until then, z 1 where the
+	// relief of the ground is at hand, w how strong the net of light on the bed is.
+	vec4 Drying;
 	// A river's first end and its last.
 	WaterJoin Joins[2];
 	WaterShoreRow Shore;
