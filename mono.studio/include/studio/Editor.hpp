@@ -4236,8 +4236,7 @@ namespace studio {
 		// is every scene but the immersive-portal pair.
 		//
 		// @param shown        The world about to be drawn.
-		// @param frameSeconds This frame's length, as `Present` wants it.
-		void PresentPortalDestinations(WorldId shown, float frameSeconds);
+		void PresentPortalDestinations(WorldId shown);
 
 		// Destroys this world's runtime and restores it from its snapshot.
 		//

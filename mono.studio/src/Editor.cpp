@@ -2597,7 +2597,7 @@ namespace studio {
 		Renderer.SetProfiling(std::max(others, State->PipelineProfile.Wanted()));
 	}
 
-	void Editor::PresentPortalDestinations(WorldId shown, float frameSeconds) {
+	void Editor::PresentPortalDestinations(WorldId shown) {
 		if (!shown.IsValid() || Universe == nullptr) {
 			return;
 		}
@@ -2657,7 +2657,7 @@ namespace studio {
 			demand.push_back(
 				engine::world::Presentation{
 					candidate,
-					frameSeconds,
+					State->PresentedTime.Take(candidate),
 					PresentationAlpha(Advancing, Universe->StateOf(candidate), Universe->AlphaOf(candidate)),
 				}
 			);
@@ -2732,6 +2732,7 @@ namespace studio {
 		// The scheduler chooses a slot once, then hands that immutable identity to
 		// the presentation path. Window focus only affects input routing, never
 		// which target or camera a render call owns.
+		State->PresentedTime.Begin(frameSeconds);
 		GatherOpenPanels();
 
 		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted ||
@@ -3031,6 +3032,8 @@ namespace studio {
 		std::optional<engine::scene::ActiveCamera> restoreRuntimeCamera;
 		std::optional<engine::scene::ViewEye> previousViewEye;
 		bool clearViewEye = false;
+		// Its other panels may have been drawn since, or this one last many frames ago.
+		const float visualSeconds = State->PresentedTime.Take(visual);
 		engine::core::CFrame behaviourEye;
 		{
 			ENGINE_PROFILE_CAT("present views", engine::core::ProfileCategory::ECS);
@@ -3048,7 +3051,7 @@ namespace studio {
 			if (shown.IsValid() && shown != visual) {
 				Universe->Present(
 					shown,
-					frameSeconds,
+					State->PresentedTime.Take(shown),
 					PresentationAlpha(Advancing, Universe->StateOf(shown), Universe->AlphaOf(shown))
 				);
 
@@ -3216,7 +3219,7 @@ namespace studio {
 				PresentWithAnimationPreview(std::span(&visual, 1), [&] {
 					Universe->Present(
 						visual,
-						frameSeconds,
+						visualSeconds,
 						PresentationAlpha(Advancing, Universe->StateOf(visual), Universe->AlphaOf(visual))
 					);
 				});
@@ -3434,7 +3437,7 @@ namespace studio {
 								true
 							};
 							(void)AdvanceStudioParticlePreview(
-								store, frameSeconds, particleWorldRunning, particlesEnabled, &sprayView
+								store, visualSeconds, particleWorldRunning, particlesEnabled, &sprayView
 							);
 						}
 					}
@@ -3798,7 +3801,7 @@ namespace studio {
 		if (visual.IsValid() && !remoteEye) {
 			// The image host reuses these completed destination presentations.
 			ENGINE_PROFILE_CAT("viewport portal destinations", engine::core::ProfileCategory::Portals);
-			PresentPortalDestinations(visual, frameSeconds);
+			PresentPortalDestinations(visual);
 
 			instances = &DrawnInstances;
 		}
@@ -3878,7 +3881,7 @@ namespace studio {
 			// Every surface and nested camera in this render reads the same prepared
 			// displayed pool. `Renderer::PrepareParticles` consumes the delta on the
 			// first view for this logical world and reuses that result for the rest.
-			view.ParticleDelta = frameSeconds;
+			view.ParticleDelta = visualSeconds;
 			view.RibbonVertices = RibbonVertices;
 			view.RibbonRuns = RibbonRuns;
 			view.Target = drawingWorld && target.IsValid() ? &target : nullptr;
@@ -4179,7 +4182,7 @@ namespace studio {
 		}
 		view.Damage = damage;
 		const bool visualChanged = damage.Any();
-		const bool particleDeviceStep = particleLayerPresent && frameSeconds > 0.0f;
+		const bool particleDeviceStep = particleLayerPresent && visualSeconds > 0.0f;
 		if (!visualChanged) {
 			// Reusing retained images is a cache decision even when it avoids a
 			// renderer call. Collection never depends on which diagnostic page is

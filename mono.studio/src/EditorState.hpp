@@ -26,6 +26,7 @@
 #include "PhysicsSettings.hpp"
 #include "PipelineProfileSource.hpp"
 #include "PlayedSounds.hpp"
+#include "PresentedTime.hpp"
 #include "RenderPipelineDocumentAdapter.hpp"
 #include "RenderPipelineFrames.hpp"
 #include "RenderPipelineWorkspace.hpp"
@@ -226,6 +227,7 @@ namespace studio {
 		// The visible boxes each panel's lights are ordered by.
 		std::unordered_map<size_t, engine::render::LightReceivers> LightReceivers;
 		studio::PanelImages PanelImages;
+		studio::PresentedTime PresentedTime;
 		std::unordered_map<engine::core::Name, std::unordered_map<Entity, Editor::PreviewedTrack>>
 			AnimationPreviews;
 		std::vector<Editor::FreeEye> FreeEyes;
