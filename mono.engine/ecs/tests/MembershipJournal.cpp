@@ -233,6 +233,36 @@ TEST_CASE("a promoted row is listed under both of its handles", "[ecs][journal]"
 	CHECK(MembershipStamp(replica, motion) != guessed);
 }
 
+TEST_CASE("a promoted row's writes are listed under the handle it has now", "[ecs][journal]") {
+	Ready();
+	Store replica("replica");
+	replica.SetAdoptOnly(true);
+	replica.Observe<Motion>();
+	const Entity guess = replica.CreatePredicted(), other = replica.CreatePredicted();
+	replica.Set<Motion>(guess, Motion{});
+	replica.Set<Motion>(other, Motion{});
+	replica.ClearChanges();
+	replica.Set<Motion>(guess, Motion{});
+
+	Store authority("authority");
+	const Entity real = authority.Create(), quiet = authority.Create();
+	REQUIRE(replica.Promote(guess, real));
+	REQUIRE(replica.Promote(other, quiet));
+	const auto visited = [&] {
+		std::vector<Entity> seen;
+		replica.EachChanged<Motion>([&](Entity entity, Motion &) { seen.push_back(entity); });
+		return seen;
+	};
+	// Once, however often it is written, and not the row nobody wrote.
+	CHECK(visited() == std::vector<Entity>{real});
+	replica.Set<Motion>(real, Motion{});
+	CHECK(visited() == std::vector<Entity>{real});
+	replica.ClearChanges();
+	CHECK(visited().empty());
+	replica.Set<Motion>(quiet, Motion{});
+	CHECK(visited() == std::vector<Entity>{quiet});
+}
+
 TEST_CASE("a write is listed once it is cleared, for the reader that asked", "[ecs][journal]") {
 	Ready();
 	Store store("journal.written");

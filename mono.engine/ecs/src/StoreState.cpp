@@ -62,24 +62,33 @@ namespace engine::ecs {
 			}
 		}
 
+		// Calls `body` for every observed component of a row that was written since
+		// the last clear.
+		template <class Body>
+		void EachListed(const StoreState &state, const Archetype &table, size_t row, const Body &body) {
+			const Column *bits = table.Find(Components::Of<DirtyBits>());
+			if (bits == nullptr) return;
+			const uint64_t mask = static_cast<const DirtyBits *>(bits->At(row))->Mask;
+			const std::span<const ComponentId> ids = table.Set().Ids();
+			for (size_t position = 0; mask != 0 && position < ids.size() && position < DirtyBits::CAPACITY;
+				 position++) {
+				const ComponentId id = ids[position];
+				if ((mask & (uint64_t{1} << position)) == 0) continue;
+				if (id.Index < state.ComponentChanges.size() && state.ComponentChanges[id.Index] != 0)
+					body(id);
+			}
+		}
+
 		// A dropped component with its bit set stays in its changed list, so a
 		// re-add before the next clear must not list the entity again.
 		void KeepDroppedListed(
 			StoreState &state, const Archetype &source, size_t row, const ComponentSet &toSet, Entity entity
 		) {
-			const Column *bits = source.Find(Components::Of<DirtyBits>());
-			if (bits == nullptr) return;
-			const uint64_t mask = static_cast<const DirtyBits *>(bits->At(row))->Mask;
-			const std::span<const ComponentId> ids = source.Set().Ids();
-			for (size_t position = 0; mask != 0 && position < ids.size() && position < DirtyBits::CAPACITY;
-				 position++) {
-				const ComponentId id = ids[position];
-				if ((mask & (uint64_t{1} << position)) == 0 || toSet.Contains(id)) continue;
-				if (id.Index >= state.ComponentChanges.size() || state.ComponentChanges[id.Index] == 0)
-					continue;
+			EachListed(state, source, row, [&](ComponentId id) {
+				if (toSet.Contains(id)) return;
 				if (state.ListedWithoutBit.size() <= id.Index) state.ListedWithoutBit.resize(id.Index + 1);
 				state.ListedWithoutBit[id.Index].insert(entity.Id);
-			}
+			});
 		}
 
 		// Reports, once per component set, a tracked table too wide for its bits.
@@ -330,6 +339,12 @@ namespace engine::ecs {
 			journal->Note(from);
 			journal->Note(to);
 		}
+		// Its set bits keep another write from being listed, and the lists name a
+		// handle that is dead now.
+		const EntityLocation at = *state.Directory.Locate(EntityId::Of(to).Index);
+		EachListed(state, state.Tables[at.Archetype], at.Row, [&](ComponentId id) {
+			state.ChangedEntities[id.Index].push_back(to);
+		});
 	}
 
 	void NoteCleared(StoreState &state) {

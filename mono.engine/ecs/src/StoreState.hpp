@@ -580,7 +580,8 @@ namespace engine::ecs {
 	// @param from  The row to drop. A location with no archetype does nothing.
 	void Vacate(StoreState &state, EntityLocation from);
 
-	// Tells the membership journal that a row answers to another handle.
+	// Tells the membership journal and the lists of changed rows that a row
+	// answers to another handle.
 	void NoteRenamed(StoreState &state, Entity from, Entity to);
 
 	// Hands the journal's readers the writes that are about to be cleared.
