@@ -309,6 +309,7 @@ namespace engine::render {
 		for (const WaterScratch &scratch : Scratch) {
 			if (scratch.Lit != nullptr) gpu::ReleaseTexture(Device, scratch.Lit);
 			if (scratch.Depth != nullptr) gpu::ReleaseTexture(Device, scratch.Depth);
+			if (scratch.Ground != nullptr) gpu::ReleaseTexture(Device, scratch.Ground);
 		}
 		for (const WaterShoreImage &shore : Shores)
 			gpu::ReleaseTexture(Device, shore.Rows);
@@ -363,6 +364,19 @@ namespace engine::render {
 		}
 	}
 
+	SDL_GPUTexture *WaterResources::EnsureGround(WaterScratch &scratch) const {
+		if (scratch.Ground != nullptr) return scratch.Ground;
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+		info.width = scratch.Width;
+		info.height = scratch.Height;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		return scratch.Ground = gpu::CreateTexture(Device, &info);
+	}
+
 	WaterScratch *WaterResources::EnsureScratch(
 		uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame
 	) {
@@ -370,6 +384,7 @@ namespace engine::render {
 			if (held.UsedFrame + KEPT_FRAMES >= frame) return false;
 			gpu::ReleaseTexture(Device, held.Lit);
 			gpu::ReleaseTexture(Device, held.Depth);
+			if (held.Ground != nullptr) gpu::ReleaseTexture(Device, held.Ground);
 			return true;
 		});
 		for (WaterScratch &held : Scratch)

@@ -349,6 +349,8 @@ namespace engine::render {
 		SDL_GPUTextureFormat Format = SDL_GPU_TEXTUREFORMAT_INVALID;
 		SDL_GPUTexture *Lit = nullptr;
 		SDL_GPUTexture *Depth = nullptr;
+		// The depth before any water was drawn, where water is drawn in more than one turn.
+		SDL_GPUTexture *Ground = nullptr;
 		uint64_t UsedFrame = 0;
 	};
 
@@ -434,6 +436,8 @@ namespace engine::render {
 		void Release(WaterCells &cells);
 		void Release(WaterShoreMemory &memory);
 		void ReleaseWorld(WaterSet &set);
+		// The `Ground` of a scratch, made when it has none, or null without memory for it.
+		SDL_GPUTexture *EnsureGround(WaterScratch &scratch) const;
 		// Copies for a view of this size, or null when the device refuses.
 		WaterScratch *
 		EnsureScratch(uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame);

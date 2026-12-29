@@ -635,6 +635,46 @@ TEST_CASE("a box of water has sides, a bottom and an inside", "[render][gpu][wat
 	look("box-over-lake", {4, 5, 7}, {0, 0, -4});
 }
 
+TEST_CASE("the net of a box of water lies on the ground in it alone", "[render][gpu][water][.]") {
+	Scene scene;
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	scene.Seen.Lighting.Direction = Vector3{0.2f, -1.0f, 0.1f}.Unit();
+	const ecs::Entity box = scene.Store.CreateInstance(scene::WaterVolumeClass(), "Box");
+	REQUIRE(scene.Store.SetParent(box, scene.Workspace));
+	scene.Store.GetMutable<scene::WaterBody>(box)->Size = {4, 4, 4};
+	scene.Store.GetMutable<scene::Transform>(box)->Frame.Position = {0, 1.5f, -4};
+	const float thick = scene.Rows[0].HalfExtent.Y;
+	const Vector3 middle{0, 0.5f, -4};
+	const std::array<std::pair<const char *, Vector3>, 3> eyes{
+		{{"side", {1.5f, 3.0f, 2}}, {"top", {2, 8, 1}}, {"inside", {0.8f, 2.6f, -2.6f}}}
+	};
+	// How much the box's own net changes of each view, with the ground's top at `floor`.
+	const auto shares = [&](const std::string &name, float floor) {
+		std::array<double, 3> found{};
+		scene.Rows[0].Frame.Position = {0, floor - thick, 0};
+		for (size_t index = 0; index < eyes.size(); ++index) {
+			scene.Seen.CameraFrame = core::CFrame::LookAt(eyes[index].second, middle);
+			const auto draw = [&](float caustics) {
+				scene.Store.GetMutable<scene::WaterAppearance>(box)->Caustics = caustics;
+				scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+				return scene.Draw((name + "-" + eyes[index].first + (caustics > 0.0f ? "" : "-off")).c_str());
+			};
+			found[index] = Apart(draw(1.0f), draw(0.0f));
+		}
+		return found;
+	};
+	// Its bottom is at -0.5. Ground under that has no net, and ground that reaches into it has.
+	for (const double share : shares("net-floor-under", -2.0f))
+		CHECK(share == 0.0);
+	for (const double share : shares("net-floor-raised", 0.5f))
+		CHECK(share > 0.3);
+	// The top of a lake in it hides the ground, and is none.
+	scene.Add(scene::WaterShape::Rectangle, {60, 3, 60});
+	const std::array<double, 3> lake = shares("net-lake", -2.0f);
+	CHECK(lake[0] == 0.0);
+	CHECK(lake[1] == 0.0);
+}
+
 TEST_CASE("sunlight falls through the waves in a net", "[render][gpu][water][.]") {
 	Scene scene;
 	scene.Rows[0].Frame.Position = {0, -2.0f, 0};

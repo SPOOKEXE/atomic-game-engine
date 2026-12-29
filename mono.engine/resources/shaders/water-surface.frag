@@ -39,6 +39,8 @@ layout(set = 2, binding = 9) uniform sampler2D sunTintImage;
 layout(set = 2, binding = 10) uniform sampler2D albedoImage;
 layout(set = 2, binding = 11) uniform sampler2D normalImage;
 layout(set = 2, binding = 12) uniform sampler2D materialImage;
+// The depth of what is solid, where `sceneDepth` has the water that was drawn before this too.
+layout(set = 2, binding = 13) uniform sampler2D groundDepth;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -386,7 +388,9 @@ void main() {
 			// Light has not gone through the water to what is behind it.
 			past = thickness > exit + 0.02;
 			if (past) thickness = across;
-			below = past || open ? 0.0 : clamp(inWater.z - bed.y, 0.0, inWater.y);
+			// Nor does it gather in a net on the top of other water, which lets it through to the ground.
+			bool onWater = solid < textureLod(groundDepth, seen, 0.0).r;
+			below = past || open || onWater ? 0.0 : clamp(inWater.z - bed.y, 0.0, inWater.y);
 		}
 		// Past the back of a fall there is air up to the rock.
 		thickness = mix(thickness, min(thickness, sheet.Thickness), sheet.Share);

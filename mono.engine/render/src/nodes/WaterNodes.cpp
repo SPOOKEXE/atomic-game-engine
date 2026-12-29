@@ -541,7 +541,7 @@ namespace engine::render {
 			Made.Surface,
 			info,
 			surface,
-			shader("water-surface.frag", ShaderStage::Fragment, 9 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+			shader("water-surface.frag", ShaderStage::Fragment, 10 + SHORE_IMAGES + MEMORY_IMAGES, 4)
 		);
 
 		// A picture's alpha says where anything was drawn.
@@ -1009,7 +1009,13 @@ namespace engine::render {
 		hidden.load_op = SDL_GPU_LOADOP_LOAD;
 		hidden.store_op = SDL_GPU_STOREOP_STORE;
 		hidden.cycle = false;
-		for (const WaterSeen &turn : InTurns(set, seen, viewProjection)) {
+		const std::vector<WaterSeen> turns = InTurns(set, seen, viewProjection);
+		SDL_GPUTexture *const ground = turns.size() > 1 ? water.EnsureGround(*scratch) : scratch->Depth;
+		if (ground == nullptr) {
+			ENGINE_ERROR("water: could not allocate {}x{} copies", lit.Width, lit.Height);
+			return true;
+		}
+		for (const WaterSeen &turn : turns) {
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
 			const auto keep = [&](SDL_GPUTexture *from, SDL_GPUTexture *to) {
 				const SDL_GPUTextureLocation source{from, 0, 0, 0, 0, 0}, destination{to, 0, 0, 0, 0, 0};
@@ -1017,6 +1023,7 @@ namespace engine::render {
 			};
 			keep(lit.Texture, scratch->Lit);
 			keep(linear.Texture, scratch->Depth);
+			if (&turn == &turns.front() && ground != scratch->Depth) keep(linear.Texture, ground);
 			SDL_EndGPUCopyPass(copy);
 
 			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, targets.data(), 2, &hidden);
@@ -1032,6 +1039,8 @@ namespace engine::render {
 			constexpr uint32_t LATER = 5 + SHORE_IMAGES + MEMORY_IMAGES;
 			SDL_BindGPUFragmentSamplers(pass, LATER, &tint, 1);
 			SDL_BindGPUFragmentSamplers(pass, LATER + 1, made.data(), 3);
+			const SDL_GPUTextureSamplerBinding solid{ground, nearest};
+			SDL_BindGPUFragmentSamplers(pass, LATER + 4, &solid, 1);
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 			DrawSurfaces(
 				Live.Command,
