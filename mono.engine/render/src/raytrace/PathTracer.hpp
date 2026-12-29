@@ -23,7 +23,9 @@
 // Lakes, ponds and seas are in it with their waves, which stand still as they were when the
 // picture began.
 //
-// What it does not follow: portals and wormholes, rivers, particles, fog and clouds in
+// It goes through doorways and the round mouths of wormholes; `RayDoors.hpp` has which.
+//
+// What it does not follow: wormholes of other shapes, rivers, particles, fog and clouds in
 // front of surfaces, and what an authored shader draws.
 //
 // @tier L12 · client

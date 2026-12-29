@@ -481,6 +481,19 @@ not used. Saved worlds hold them, so the bits stay.
   light on the bed.
 - Water that fills a glass tank is a body with the size of the inside. The raster frame draws only
   its top, so its sides show in traced glass alone.
+- A doorway or a wormhole mouth the camera sees itself is drawn as in the raster frame. What it shows
+  is lit without bounced light, and so is a thin ring round a ball.
+- Behind traced glass, in a traced mirror and by bounced light, rays go through a `Wormhole` whose
+  mouths are thin doorways or balls and come out at the other mouth, in the water there if there is
+  any. They know the four pairs that look the largest from the camera. A ball bends them as in the
+  raster frame. A thin doorway with a deep throat takes them straight on, without its bent rim.
+  Rays go by a torus, a cylinder, a thick box and a thick prism.
+- A doorway to another world shows rays the picture the frame made of that world, one doorway at a
+  time and only while the camera sees the doorway itself. Rays go by a ball to another world.
+- The sun, lamps and the light of a sky picture are looked for straight on, as if no mouth were
+  there: they reach the other side after a bounce alone, and a doorway throws no patch of sun.
+- A pane before a mouth stays before it where rays answer for the glass. The raster frame draws the
+  mouth over it.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
 - The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
   as the boxes of haze rays meet: a band the colour of its leaves over one the colour of

@@ -255,9 +255,9 @@ TEST_CASE(
 		// How far behind the far mouth its wall is.
 		float Away = 3.5f;
 	};
-	// A ball's parts keep inside its far wall. The rasteriser finds what a ball shows in one step of
-	// parallax from a cube drawn at the far mouth, so the outline of a near thing lies some pixels
-	// off there, less the further the thing is. The reference has it where the rays do.
+	// A ball's parts keep inside its far wall. The rasteriser finds what a ball shows in a cube drawn
+	// at the far mouth, and takes what is behind at the outline of a near thing, so the wall ends
+	// there up to four pixels early. The lines on it agree up to that end.
 	const Mouth mouth = GENERATE(
 		Mouth{
 			"box", scene::WormholeShape::Box, {1.2f, 1.4f, 0.01f}, {164, 60, 308, 248}, {202, 110, 278, 208}

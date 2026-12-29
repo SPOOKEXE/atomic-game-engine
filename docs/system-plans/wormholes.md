@@ -449,6 +449,8 @@ Known limits:
   partner stands outside the camera's near map (96 m) and where the next map is clearly
   coarser than the picture. The far sides of the mouths behind it are shaded by the wide
   maps, with texels of a metre or more.
+- Rays of the traced frames go through thin mouths and balls alone, see
+  `light-through-things.md`. What the eye sees itself is the lens pass in every frame.
 - The 4K lens pass measures 3.2 to 3.7 ms run to run with the sphere fade and
   the depth edge reads (3.26 ms before them in the same session).
 
