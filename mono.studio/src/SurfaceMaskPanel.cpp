@@ -330,8 +330,7 @@ namespace studio {
 			return;
 		}
 		ENGINE_PROFILE_CAT("surface mask brush", engine::core::ProfileCategory::Render);
-		const ViewportState *extra = ExtraAt(viewport);
-		const bool hovered = extra != nullptr ? extra->Hovered : ViewportHovered;
+		const bool hovered = PanelHovered(viewport) && !ViewControlHeld;
 		const ImGuiIO &io = ImGui::GetIO();
 		if (here && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
 			EndMaskStroke(false);

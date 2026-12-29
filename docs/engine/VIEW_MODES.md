@@ -100,7 +100,11 @@ sort point is also the centre
 front, back, left, right, top, bottom and the isometric corner. The **Orthographic**
 button on the viewport toggles the projection without changing what the middle of the
 view shows. The wheel zooms by size there, and the grid, handles, box selection and
-picking follow.
+picking follow. The camera of such a view stands as far off as the view distance, so its
+fog starts that much later.
+
+The buttons on a viewport work in every kind of view. In a client's view the game turns
+the camera, so what would turn it there is greyed and its tooltip says so.
 
 ## Limits
 

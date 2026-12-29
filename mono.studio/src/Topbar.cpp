@@ -169,11 +169,34 @@ namespace studio {
 		toggle("View", "General", "View Hidden Components", &ShowHiddenComponents);
 		toggle("View", "General", "View Hidden Services", &ShowHiddenServices);
 
-		toggle("View", "Debug & Visual", "Ground Grid", &ShowGrid);
+		// What only a panel's own camera shows is greyed while a player's view is in front.
+		const char *turn = TurnRefusal(FocusedViewport);
+		run(
+			{.Menu = "View",
+			 .Label = "Ground Grid",
+			 .Section = "Debug & Visual",
+			 .Hint = turn != nullptr ? GRID_REFUSAL : "",
+			 .Toggle = &ShowGrid,
+			 .Enabled = turn == nullptr}
+		);
 		toggle("View", "Debug & Visual", "Direction Gizmo", &ShowDirectionGizmo);
 		toggle("View", "Debug & Visual", "3D Cursor", &ShowCursor);
-		toggle("View", "Debug & Visual", "Orbit Around Cursor", &OrbitCamera);
-		toggle("View", "Debug & Visual", "Lock Camera Direction", &DirectionLocked);
+		run(
+			{.Menu = "View",
+			 .Label = "Orbit Around Cursor",
+			 .Section = "Debug & Visual",
+			 .Hint = turn != nullptr ? turn : (ShowCursor ? "" : ORBIT_REFUSAL),
+			 .Toggle = &OrbitCamera,
+			 .Enabled = turn == nullptr && ShowCursor}
+		);
+		run(
+			{.Menu = "View",
+			 .Label = "Lock Camera Direction",
+			 .Section = "Debug & Visual",
+			 .Hint = turn != nullptr ? turn : "",
+			 .Toggle = &DirectionLocked,
+			 .Enabled = turn == nullptr}
+		);
 		toggle("View", "Debug & Visual", "Particle Emitters", &ShowParticleEmitters);
 
 		// How the focused viewport looks at the world, for its own camera.
@@ -201,7 +224,9 @@ namespace studio {
 					{.Menu = "View",
 					 .Label = label,
 					 .Section = "Viewport Camera",
-					 .Run = [this, side = side] { FaceViewport(FocusedViewport, side); }}
+					 .Hint = turn != nullptr ? turn : "",
+					 .Run = [this, side = side] { FaceViewport(FocusedViewport, side); },
+					 .Enabled = turn == nullptr}
 				);
 			}
 		}
@@ -725,6 +750,23 @@ namespace studio {
 			   !IsRunning(shown);
 	}
 
+	const char *Editor::TurnRefusal(size_t viewport) {
+		const WorldId shown = ViewportWorld(viewport);
+		return shown.IsValid() && IsReplicaWorld(shown) ? "The game turns this player's camera. Look around "
+														  "freely in Edit or in the server's view."
+														: nullptr;
+	}
+
+	bool Editor::OverViewControls(size_t viewport) {
+		if (!ShowDirectionGizmo || viewport >= Overlays.size() || !Overlays[viewport].Drawn) return false;
+		const OverlaySlot &slot = Overlays[viewport];
+		const ViewportDirectionControls controls =
+			ResolveViewportDirectionControls(slot.X, slot.Y, slot.Width, Settings.Scale);
+		const ImVec2 at = ImGui::GetIO().MousePos;
+		return controls.GimbalContains(at.x, at.y) || controls.WireframeContains(at.x, at.y) ||
+			   controls.FlatContains(at.x, at.y);
+	}
+
 	float Editor::DistanceToSubject(WorldId world, const engine::core::CFrame &eye) const {
 		if (Universe == nullptr || !IsReplicaWorld(world)) return 0.0f;
 		float distance = 0.0f;
@@ -742,16 +784,19 @@ namespace studio {
 		ViewportFlatness &flatness = FlatnessOf(viewport);
 		if (!flatness.Flat) return;
 		// In first person there is no distance to the body, so the last size stays.
-		if (const float distance = DistanceToSubject(ViewportWorld(viewport), eye); distance > 1.0f)
+		const float distance = DistanceToSubject(ViewportWorld(viewport), eye);
+		flatness.SizedByPlayer = distance > 1.0f;
+		if (flatness.SizedByPlayer)
 			flatness.Height = 2.0f * distance * std::tan(lens.FieldOfViewRadians * 0.5f);
 		eye = flatness.Eye(eye, Prefs.ViewDistance);
 		flatness.Apply(lens, Prefs.ViewDistance);
 	}
 
 	void Editor::FaceViewport(size_t viewport, ViewportSide side) {
-		SetViewportFlat(viewport, true);
+		// Off a followed camera first, so what the panel's own one is aimed at stays in place.
 		ViewportState *panel = ExtraAt(viewport);
 		(panel != nullptr ? panel->Follow : FollowCamera) = engine::ecs::NULL_ENTITY;
+		SetViewportFlat(viewport, true);
 		engine::core::CFrame &frame = panel != nullptr ? panel->Frame : CameraFrame;
 		const ViewportCameraPose pose = FaceSide(frame.Position, side);
 		frame = pose.Frame;

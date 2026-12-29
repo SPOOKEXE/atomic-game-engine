@@ -40,6 +40,10 @@
 #include <studio/Projection.hpp>
 #include <unordered_map>
 
+namespace engine::scene {
+	struct WorldLighting;
+}
+
 namespace engine::ecs {
 	class Store;
 }
@@ -127,7 +131,16 @@ namespace studio {
 		bool WireframeContains(float x, float y) const;
 		// The same for the flat view button.
 		bool FlatContains(float x, float y) const;
+		// The same for the direction gizmo with its padding.
+		bool GimbalContains(float x, float y) const;
 	};
+
+	// Why a view control is greyed, wherever it is shown.
+	//@{
+	inline constexpr const char *GRID_REFUSAL =
+		"A player's view shows no grid. It is drawn in Edit and in the server's view.";
+	inline constexpr const char *ORBIT_REFUSAL = "Show the 3D cursor first. The camera turns around it.";
+	//@}
 
 	// Places the view toggles immediately below the top-right direction gizmo.
 	//
@@ -240,11 +253,17 @@ namespace studio {
 		bool Flat = false;
 		// How many metres the picture's height covers while flat.
 		float Height = 20.0f;
+		// Whether `Height` is what a client's own camera covers at its player, so the
+		// game's zoom sets it and the panel's wheel does not.
+		bool SizedByPlayer = false;
 
 		// Where the camera that draws `pose` stands.
 		engine::core::CFrame Eye(const engine::core::CFrame &pose, float reach) const;
 		// Gives `lens` the flat projection, or leaves it alone.
 		void Apply(engine::scene::Camera &lens, float reach) const;
+		// Starts the fog where a camera with a vanishing point would stand for a picture of
+		// this height. The flat one stands `reach` behind that, and its picture would be all fog.
+		void ClearFog(engine::scene::WorldLighting &lighting, float reach) const;
 
 		// Turns flat or back, keeping the point `distance` metres ahead in place and at
 		// its size. Leaving works the distance out again from `Height`.

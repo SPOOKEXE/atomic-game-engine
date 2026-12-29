@@ -3333,6 +3333,7 @@ namespace studio {
 							visualLighting.WormholeEye
 						);
 					}
+					FlatnessOf(viewport).ClearFog(visualLighting, Prefs.ViewDistance);
 					Renderer.SetLighting(visualLighting);
 					// sample definitions remain authority-owned; device state never enters
 					// the replica.
@@ -3672,6 +3673,7 @@ namespace studio {
 					// Lighting and skybox bindings are properties of the displayed
 					// client world, even when its geometry comes from authority.
 					visualLighting = engine::scene::LightingOf(store);
+					FlatnessOf(viewport).ClearFog(visualLighting, Prefs.ViewDistance);
 					Renderer.SetLighting(visualLighting);
 				}
 				// The interface is client-local even when its scene is authority-backed.

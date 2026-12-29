@@ -196,8 +196,7 @@ namespace studio {
 			!world.IsValid() || world != Active || IsRunning(world) || IsReplicaWorld(world))
 			return;
 		const bool holding = panel.Held.Active && panel.Held.Viewport == viewport;
-		const bool hovered =
-			viewport == 0 ? ViewportHovered : ExtraAt(viewport) != nullptr && ExtraAt(viewport)->Hovered;
+		const bool hovered = PanelHovered(viewport) && !ViewControlHeld;
 		if (!holding && (!hovered || panel.Held.Active)) return;
 		const ImGuiIO &io = ImGui::GetIO();
 		const glm::vec2 pointer(io.MousePos.x, io.MousePos.y);

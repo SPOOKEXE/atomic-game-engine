@@ -71,6 +71,9 @@ call `Enter` from a tree node.
   constant.
 - `PresentWorld` draws one panel per frame, in turn. Each viewport owns its `PresentationDamageTracker`. A shared one
   makes one panel's camera another's baseline.
+- A view button or menu row acts on every kind of view, or is greyed there with the reason as its hint
+  (`Editor::TurnRefusal`). A flat view stands `ViewDistance` back, so what counts metres from the camera has to be told,
+  as `ViewportFlatness::ClearFog` does.
 - An edit viewport compiles `StarterGui`. A running one compiles `PlayerGui` for its `LocalPlayer`, and draws no screen
   interface without one. The source is part of the signature.
 - When every layer hits, `PresentWorld` submits nothing. Headless, frame-budget and capture runs force a write so a hit

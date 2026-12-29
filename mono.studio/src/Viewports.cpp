@@ -5,6 +5,7 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
+#include <engine/scene/environment/Sunlight.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +33,11 @@ namespace studio {
 	bool ViewportDirectionControls::FlatContains(float x, float y) const {
 		return x >= WireframeLeft && x <= WireframeRight && y >= FlatTop &&
 			   y <= FlatTop + WireframeBottom - WireframeTop;
+	}
+
+	bool ViewportDirectionControls::GimbalContains(float x, float y) const {
+		const float reach = Radius + GimbalPadding;
+		return std::abs(x - CentreX) <= reach && std::abs(y - CentreY) <= reach;
 	}
 
 	ViewportDirectionControls
@@ -90,6 +96,14 @@ namespace studio {
 		lens.OrthographicSize = Height;
 		lens.NearPlane = std::min(lens.NearPlane, reach);
 		lens.FarPlane = reach * 2.0f;
+	}
+
+	void ViewportFlatness::ClearFog(engine::scene::WorldLighting &lighting, float reach) const {
+		if (!Flat) return;
+		const float near = Height * 0.5f / std::tan(engine::scene::Camera{}.FieldOfViewRadians * 0.5f);
+		const float past = std::max(reach - near, 0.0f);
+		lighting.FogStart += past;
+		lighting.FogEnd += past;
 	}
 
 	void ViewportFlatness::Enter(CFrame &pose, float distance, float fieldOfViewRadians) {

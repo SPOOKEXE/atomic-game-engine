@@ -1766,6 +1766,10 @@ namespace studio {
 		// followed one, instead of the panel's own.
 		bool BorrowsCamera(size_t viewport);
 
+		// Why the panel cannot be turned, for the hint of a greyed control, or null when it
+		// can. A client's view is turned by the game.
+		const char *TurnRefusal(size_t viewport);
+
 		// Lays the panel's flat view over the camera its picture is made with. A client's
 		// view covers what its own camera covers at its player, so the game's zoom works.
 		void FlattenView(size_t viewport, engine::core::CFrame &eye, engine::scene::Camera &lens);
@@ -6068,7 +6072,8 @@ namespace studio {
 		// @return `true` when the pointer is over a handle, so the click that
 		//         would otherwise pick is swallowed.
 		bool DrawGizmo(size_t viewport, const PanelProjection &panel);
-		// Draws the orientation control for the selected viewport.
+		// Draws the orientation control and the view buttons of one viewport, and acts on
+		// their clicks.
 		void DrawDirectionGizmo(size_t viewport, const PanelProjection &panel);
 		// Draws the editor's world-space cursor in the selected viewport.
 		void DrawCursor(size_t viewport, const PanelProjection &panel);
@@ -6704,6 +6709,20 @@ namespace studio {
 			}
 			return Active;
 		}
+
+		// Whether the pointer is over a panel's surface, with nothing in front of it.
+		bool PanelHovered(size_t viewport) {
+			const ViewportState *extra = ExtraAt(viewport);
+			return extra != nullptr ? extra->Hovered : ViewportHovered;
+		}
+
+		// Whether the pointer is over the panel's direction gizmo or a button under it,
+		// where a click is not one on the world.
+		bool OverViewControls(size_t viewport);
+
+		// Whether the left button went down on one of those and is still held. Tools, the
+		// game and its interface take no press meanwhile.
+		bool ViewControlHeld = false;
 
 		// Where the rotation is up to, over the *open* panels rather than over
 		// all of them.

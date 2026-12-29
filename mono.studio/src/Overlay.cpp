@@ -1489,7 +1489,6 @@ namespace studio {
 	}
 
 	void Editor::DrawDirectionGizmo(size_t viewport, const PanelProjection &panel) {
-		(void)panel;
 		if (!ShowDirectionGizmo) {
 			return;
 		}
@@ -1503,26 +1502,21 @@ namespace studio {
 			ResolveViewportDirectionControls(slot.X, slot.Y, slot.Width, Settings.Scale);
 		const float radius = controls.Radius;
 		const ImVec2 centre(controls.CentreX, controls.CentreY);
-		const ImVec2 min(
-			centre.x - radius - controls.GimbalPadding, centre.y - radius - controls.GimbalPadding
-		);
-		const ImVec2 max(
-			centre.x + radius + controls.GimbalPadding, centre.y + radius + controls.GimbalPadding
-		);
 		const ImVec2 mouse = ImGui::GetIO().MousePos;
-		const bool hovered = mouse.x >= min.x && mouse.x <= max.x && mouse.y >= min.y && mouse.y <= max.y;
-		const bool wireframeHovered = controls.WireframeContains(mouse.x, mouse.y);
+		// A menu or a floating panel in front of the picture takes the pointer.
+		const bool pointed = PanelHovered(viewport);
+		const bool hovered = pointed && controls.GimbalContains(mouse.x, mouse.y);
+		const char *refusal = TurnRefusal(viewport);
 
-		ViewportState *view = ExtraAt(viewport);
-		const CFrame &frame = view != nullptr ? view->Frame : CameraFrame;
-		const CFrame rotation = CFrame::Angles(
-			view != nullptr ? view->Pitch : CameraPitch, view != nullptr ? view->Yaw : CameraYaw, 0.0f
-		);
+		// The axes of the camera the picture was made with, which may be a client's.
+		const CFrame &rotation = panel.CameraFrame;
 		const Vector3 axes[3] = {
 			Vector3{1.0f, 0.0f, 0.0f}, Vector3{0.0f, 1.0f, 0.0f}, Vector3{0.0f, 0.0f, 1.0f}
 		};
+		// Dim where a click turns nothing.
+		const int alpha = refusal == nullptr ? 255 : 130;
 		const ImU32 colours[3] = {
-			IM_COL32(220, 80, 85, 255), IM_COL32(115, 215, 105, 255), IM_COL32(85, 130, 235, 255)
+			IM_COL32(220, 80, 85, alpha), IM_COL32(115, 215, 105, alpha), IM_COL32(85, 130, 235, alpha)
 		};
 		const char labels[3] = {'X', 'Y', 'Z'};
 		int nearestAxis = -1;
@@ -1563,64 +1557,58 @@ namespace studio {
 
 		list->AddCircle(centre, radius, IM_COL32(180, 180, 180, 180), 24, 1.0f * Settings.Scale);
 
-		const ImVec2 buttonMinimum(controls.WireframeLeft, controls.WireframeTop);
-		const ImVec2 buttonMaximum(controls.WireframeRight, controls.WireframeBottom);
-		const bool wireframe = Renderer.Wireframe();
-		const ImU32 buttonFill = wireframe ? engine::ui::AccentColour() : IM_COL32(0, 0, 0, 220);
-		const ImU32 buttonBorder =
-			wireframeHovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(155, 155, 155, 220);
-		list->AddRectFilled(buttonMinimum, buttonMaximum, buttonFill, 3.0f * Settings.Scale);
-		list->AddRect(buttonMinimum, buttonMaximum, buttonBorder, 3.0f * Settings.Scale);
-		constexpr const char *WIREFRAME_LABEL = "Wireframe";
-		const ImVec2 labelSize = ImGui::CalcTextSize(WIREFRAME_LABEL);
-		list->AddText(
-			ImVec2(
-				(controls.WireframeLeft + controls.WireframeRight - labelSize.x) * 0.5f,
-				(controls.WireframeTop + controls.WireframeBottom - labelSize.y) * 0.5f
-			),
-			IM_COL32(255, 255, 255, 255),
-			WIREFRAME_LABEL
-		);
-		if (wireframeHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-			// This overlay owns the click, so the viewport must not also select what
-			// happens to sit under the button.
+		// One button of the column, lit while on. True on the frame it is pressed: this overlay
+		// owns the click, so the viewport must not also select what is under the button.
+		const auto button = [&](const char *label, float top, bool on, const char *hint) {
+			const float bottom = top + controls.WireframeBottom - controls.WireframeTop;
+			const bool over = pointed && mouse.x >= controls.WireframeLeft &&
+							  mouse.x <= controls.WireframeRight && mouse.y >= top && mouse.y <= bottom;
+			const ImVec2 minimum(controls.WireframeLeft, top);
+			const ImVec2 maximum(controls.WireframeRight, bottom);
+			list->AddRectFilled(
+				minimum,
+				maximum,
+				on ? engine::ui::AccentColour() : IM_COL32(0, 0, 0, 220),
+				3.0f * Settings.Scale
+			);
+			list->AddRect(
+				minimum,
+				maximum,
+				over ? IM_COL32(255, 255, 255, 255) : IM_COL32(155, 155, 155, 220),
+				3.0f * Settings.Scale
+			);
+			const ImVec2 size = ImGui::CalcTextSize(label);
+			list->AddText(
+				ImVec2((minimum.x + maximum.x - size.x) * 0.5f, (minimum.y + maximum.y - size.y) * 0.5f),
+				IM_COL32(255, 255, 255, 255),
+				label
+			);
+			if (!over) return false;
+			ImGui::SetTooltip("%s", hint);
+			if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return false;
 			PendingPick.Wanted = false;
 			SurfaceGesture = ViewportGesture{};
+			return true;
+		};
+		const bool wireframe = Renderer.Wireframe();
+		if (button("Wireframe", controls.WireframeTop, wireframe, "Draw every viewport as triangle edges.")) {
 			Renderer.SetWireframe(!wireframe);
 			return;
 		}
-		const bool flat = FlatnessOf(viewport).Flat;
-		const bool flatHovered = controls.FlatContains(mouse.x, mouse.y);
-		const ImVec2 flatMinimum(controls.WireframeLeft, controls.FlatTop);
-		const ImVec2 flatMaximum(
-			controls.WireframeRight, controls.FlatTop + controls.WireframeBottom - controls.WireframeTop
-		);
-		list->AddRectFilled(
-			flatMinimum,
-			flatMaximum,
-			flat ? engine::ui::AccentColour() : IM_COL32(0, 0, 0, 220),
-			3.0f * Settings.Scale
-		);
-		list->AddRect(
-			flatMinimum,
-			flatMaximum,
-			flatHovered ? IM_COL32(255, 255, 255, 255) : IM_COL32(155, 155, 155, 220),
-			3.0f * Settings.Scale
-		);
-		constexpr const char *FLAT_LABEL = "Orthographic";
-		const ImVec2 flatSize = ImGui::CalcTextSize(FLAT_LABEL);
-		list->AddText(
-			ImVec2(
-				(flatMinimum.x + flatMaximum.x - flatSize.x) * 0.5f,
-				(flatMinimum.y + flatMaximum.y - flatSize.y) * 0.5f
-			),
-			IM_COL32(255, 255, 255, 255),
-			FLAT_LABEL
-		);
-		if (flatHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-			PendingPick.Wanted = false;
-			SurfaceGesture = ViewportGesture{};
-			SetViewportFlat(viewport, !flat);
+		const ViewportFlatness &flatness = FlatnessOf(viewport);
+		if (button(
+				"Orthographic",
+				controls.FlatTop,
+				flatness.Flat,
+				flatness.Flat && flatness.SizedByPlayer
+					? "Draw without perspective. The game's own zoom sets the size."
+					: "Draw without perspective. The wheel zooms."
+			)) {
+			SetViewportFlat(viewport, !flatness.Flat);
+			return;
+		}
+		if (hovered && refusal != nullptr) {
+			ImGui::SetTooltip("%s", refusal);
 			return;
 		}
 		if (nearestAxis < 0 || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
@@ -1631,6 +1619,13 @@ namespace studio {
 		// world pick when the overlay pass drains the pending surface action.
 		PendingPick.Wanted = false;
 		SurfaceGesture = ViewportGesture{};
+		ViewportState *view = ExtraAt(viewport);
+		const CFrame &frame = view != nullptr ? view->Frame : CameraFrame;
+		// Turning goes back to the panel's own camera, as flying does.
+		if (Entity &follow = view != nullptr ? view->Follow : FollowCamera; follow != NULL_ENTITY) {
+			follow = NULL_ENTITY;
+			Say("back to the editor camera");
+		}
 		const Vector3 direction = axes[nearestAxis] * static_cast<float>(nearestSign);
 		const CFrame snapped = SnapViewportCameraDirection(frame, direction);
 		const Vector3 angles = snapped.ToAngles();
@@ -1883,7 +1878,8 @@ namespace studio {
 			ray = panel.PanelToRay(cursor);
 		}
 
-		if (Dragging.Axis < 0 && hovered >= 0 && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+		if (Dragging.Axis < 0 && hovered >= 0 && !ViewControlHeld &&
+			ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 			// Along the ray to the turning plane, or along the axis to the handle.
 			const std::optional<float> reached = mode == ToolMode::Rotate
 													 ? AimAtPlane(ray, centre, AXES[hovered])
@@ -2490,8 +2486,7 @@ namespace studio {
 				return false;
 			}
 			SurfaceGesture.Dragging = true;
-			if (!(viewport == 0 ? ViewportHovered
-								: (ExtraAt(viewport) != nullptr && ExtraAt(viewport)->Hovered))) {
+			if (!PanelHovered(viewport)) {
 				return false;
 			}
 
@@ -3063,7 +3058,7 @@ namespace studio {
 		// Hover follows the mouse into any viewport; a press needs the viewport
 		// selected, which the same click does before this runs.
 		const bool selected = FocusedIsViewport && FocusedViewport == index;
-		pointer.Down = selected && ImGui::IsMouseDown(ImGuiMouseButton_Left);
+		pointer.Down = selected && !ViewControlHeld && ImGui::IsMouseDown(ImGuiMouseButton_Left);
 		pointer.SecondaryDown = selected && ImGui::IsMouseDown(ImGuiMouseButton_Right);
 		pointer.Shift = ImGui::GetIO().KeyShift;
 		pointer.Control = ImGui::GetIO().KeyCtrl;

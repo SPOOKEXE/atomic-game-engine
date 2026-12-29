@@ -883,18 +883,14 @@ namespace studio {
 			if (!mine && alreadyOpen) {
 				continue;
 			}
-			const bool pointer =
-				panel != nullptr ? panel->Hovered || panel->Panning : ViewportHovered || ViewportPanning;
+			// A press on the panel's own buttons is not one in the game.
+			const bool pointer = !ViewControlHeld && (PanelHovered(index) ||
+													  (panel != nullptr ? panel->Panning : ViewportPanning));
+			const bool held = !ViewControlHeld && (panel != nullptr ? panel->Active : ViewportActive);
 
-			EmulateTouch(index, mine && (pointer || (panel != nullptr ? panel->Active : ViewportActive)));
+			EmulateTouch(index, mine && (pointer || held));
 			if (mine) PlayQueuedTouches(index);
-			if (DrivePlayer(
-					world,
-					mine && pointer,
-					mine && (panel != nullptr ? panel->Active : ViewportActive),
-					mine,
-					&PanelPreview(index).Device
-				)) {
+			if (DrivePlayer(world, mine && pointer, mine && held, mine, &PanelPreview(index).Device)) {
 				played = index;
 			}
 		}
@@ -930,6 +926,11 @@ namespace studio {
 		const float panelHeight = target < Overlays.size() ? Overlays[target].Height : 0.0f;
 
 		if (played == target) {
+			// The game zooms the picture where its camera follows the player. Any other camera
+			// of it has no size to give, so there the wheel is the panel's.
+			ViewportFlatness &flatness = FlatnessOf(target);
+			if (flatness.Flat && !flatness.SizedByPlayer && PanelHovered(target))
+				flatness.Zoom(ImGui::GetIO().MouseWheel);
 			return;
 		}
 
@@ -1602,12 +1603,14 @@ namespace studio {
 			// moves the toolbar and the inspectors to it. The surface does not
 			// focus its window on a press, so this claim is what does. See
 			// `FocusedViewport`.
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) ViewControlHeld = false;
 			if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 				ImGui::SetWindowFocus();
 				EditThroughViewport(index);
 				FocusedIsViewport = true;
+				ViewControlHeld = OverViewControls(index);
 
-				if (CurrentTool != ToolMode::None) {
+				if (CurrentTool != ToolMode::None && !ViewControlHeld) {
 					const ImVec2 at = ImGui::GetIO().MousePos;
 					SurfaceGesture = ViewportGesture{
 						.Active = true,

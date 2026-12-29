@@ -677,8 +677,17 @@ namespace studio {
 		// of the View and Windows menus rather than a copy of them: a menu is
 		// where you go to find something once, and this is where you go to
 		// toggle the same few things all afternoon.
+		const char *turn = TurnRefusal(FocusedViewport);
+		// A control that can do nothing in the focused view is greyed, and says why.
+		const auto hint = [](const char *text) {
+			if (text[0] != '\0' && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+				ImGui::SetTooltip("%s", text);
+		};
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::Grid) {
+			ImGui::BeginDisabled(turn != nullptr);
 			ImGui::Checkbox("Grid", &ShowGrid);
+			ImGui::EndDisabled();
+			hint(turn != nullptr ? GRID_REFUSAL : "");
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::Particles) {
 			if (all) {
@@ -712,23 +721,27 @@ namespace studio {
 			if (all) {
 				ImGui::SameLine();
 			}
+			ImGui::BeginDisabled(turn != nullptr || !ShowCursor);
 			if (RunButton("Orbit Cursor", OrbitCamera, engine::ui::AccentColour())) {
 				OrbitCamera = !OrbitCamera;
 			}
-			if (ImGui::IsItemHovered()) {
-				ImGui::SetTooltip("middle-drag to orbit the camera around the 3D cursor");
-			}
+			ImGui::EndDisabled();
+			hint(
+				turn != nullptr ? turn
+				: ShowCursor	? "middle-drag to orbit the camera around the 3D cursor"
+								: ORBIT_REFUSAL
+			);
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::DirectionLock) {
 			if (all) {
 				ImGui::SameLine();
 			}
+			ImGui::BeginDisabled(turn != nullptr);
 			if (RunButton("Lock Direction", DirectionLocked, engine::ui::AccentColour())) {
 				DirectionLocked = !DirectionLocked;
 			}
-			if (ImGui::IsItemHovered()) {
-				ImGui::SetTooltip("keep the camera on its current direction");
-			}
+			ImGui::EndDisabled();
+			hint(turn != nullptr ? turn : "keep the camera on its current direction");
 		}
 		if (all || DrawingBuiltinTool == BuiltinStudioTool::OutputPanel) {
 			if (all) ImGui::SameLine();

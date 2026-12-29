@@ -1151,31 +1151,55 @@ namespace studio {
 			editor.FaceViewport(0, side);
 		}
 		enum class ViewButton { Wireframe, Flat };
-		// Presses a button of the main panel as a pointer does, in whole interface frames.
-		static void ClickViewButton(Editor &editor, ViewButton button) {
-			const auto &slot = editor.Overlays[0];
-			const ViewportDirectionControls controls =
-				ResolveViewportDirectionControls(slot.X, slot.Y, slot.Width, editor.Settings.Scale);
-			const float middle = (controls.WireframeBottom - controls.WireframeTop) * 0.5f;
+		static ViewportDirectionControls ViewControls(const Editor &editor, size_t viewport) {
+			const auto &slot = editor.Overlays[viewport];
+			return ResolveViewportDirectionControls(slot.X, slot.Y, slot.Width, editor.Settings.Scale);
+		}
+		static ImVec2 MiddleOf(const Editor &editor, ViewButton button, size_t viewport) {
+			const ViewportDirectionControls controls = ViewControls(editor, viewport);
 			const float top = button == ViewButton::Flat ? controls.FlatTop : controls.WireframeTop;
+			return ImVec2(
+				(controls.WireframeLeft + controls.WireframeRight) * 0.5f,
+				top + (controls.WireframeBottom - controls.WireframeTop) * 0.5f
+			);
+		}
+		// Presses a button of a panel as a pointer over it does, without drawing the panel.
+		static void ClickViewButton(Editor &editor, ViewButton button, size_t viewport = 0) {
+			const ImVec2 at = MiddleOf(editor, button, viewport);
+			(viewport == 0 ? editor.ViewportHovered : editor.Extras[viewport - 1].Hovered) = true;
 			for (const bool down : {false, true, false}) {
 				ImGuiIO &io = ImGui::GetIO();
-				io.AddMousePosEvent((controls.WireframeLeft + controls.WireframeRight) * 0.5f, top + middle);
+				io.AddMousePosEvent(at.x, at.y);
 				io.AddMouseButtonEvent(ImGuiMouseButton_Left, down);
 				editor.Interface.Begin(1.0f / 60.0f);
 				ImGui::GetIO().IniFilename = nullptr;
-				editor.Overlays[0].Drawn = true;
-				editor.Overlays[0].List = ImGui::GetForegroundDrawList();
+				editor.Overlays[viewport].Drawn = true;
+				editor.Overlays[viewport].List = ImGui::GetForegroundDrawList();
 				editor.DrawViewportOverlays();
-				editor.Overlays[0].List = nullptr;
+				editor.Overlays[viewport].List = nullptr;
 				editor.Interface.End();
 			}
 		}
-		static ViewportFlatness &Flatness(Editor &editor) {
-			return editor.FlatnessOf(0);
+		static ViewportFlatness &Flatness(Editor &editor, size_t viewport = 0) {
+			return editor.FlatnessOf(viewport);
 		}
-		static const engine::scene::Camera &PresentedLens(const Editor &editor) {
-			return editor.Overlays[0].PresentedLens;
+		static const engine::scene::Camera &PresentedLens(const Editor &editor, size_t viewport = 0) {
+			return editor.Overlays[viewport].PresentedLens;
+		}
+		static engine::core::CFrame PoseOf(Editor &editor, size_t viewport) {
+			const auto *extra = editor.ExtraAt(viewport);
+			return extra != nullptr ? extra->Frame : editor.CameraFrame;
+		}
+		// The open panel that shows a world, or `NO_VIEWPORT`.
+		static size_t PanelOf(Editor &editor, WorldId world) {
+			for (size_t index = 0; index <= editor.Extras.size(); index++)
+				if (editor.ViewportOpen(index) && editor.ViewportWorld(index) == world) return index;
+			return NO_VIEWPORT;
+		}
+		static WorldId FirstClient(const Editor &editor) {
+			REQUIRE_FALSE(editor.Runs.empty());
+			REQUIRE_FALSE(editor.Runs.front().Links.empty());
+			return editor.Runs.front().Links.front()->ReplicaWorld();
 		}
 
 		static std::array<engine::ecs::Entity, 2> Follows(const Editor &editor) {
@@ -2835,6 +2859,216 @@ namespace {
 		CHECK_FALSE(Probe::AwaitsPlayed(editor));
 		studio::Keybinds::SetScope(previousScope);
 	}
+
+	// Real clicks through whole interface frames, in each kind of view a panel can show.
+	TEST_CASE(
+		"a panel's view buttons act in every view, and a greyed one says why", "[studio][viewports][input]"
+	) {
+		using namespace engine;
+		using Probe = studio::ViewportCameraProbe;
+		using Button = Probe::ViewButton;
+		GuiContext context;
+		ImGuiIO &io = ImGui::GetIO();
+		io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+		io.ConfigInputTrickleEventQueue = false;
+		io.DisplaySize = ImVec2(1600.0f, 900.0f);
+		scene::RegisterSceneClasses();
+		studio::Editor editor;
+		const auto previousScope = studio::Keybinds::CurrentScope();
+		Probe::SideBySide worlds = Probe::PrepareSideBySide(editor);
+		for (const WorldId world : {worlds.First, worlds.Second})
+			editor.Universe->Enter(world, [](ecs::Store &store) { scene::InstallServices(store); });
+
+		// What covers the picture while a frame is drawn, when a case wants something there.
+		std::function<void()> front;
+		const auto frame = [&] {
+			ImGui::NewFrame();
+			Probe::DrawInterface(editor);
+			if (front) front();
+			ImGui::Render();
+		};
+		const auto settle = [&] {
+			for (int count = 0; count < 8; ++count)
+				frame();
+		};
+		const auto click = [&](ImVec2 at) {
+			io.AddMousePosEvent(at.x, at.y);
+			frame();
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+			frame();
+			io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+			frame();
+		};
+		const auto lens = [&](size_t panel) { return Probe::Projection(editor, panel).Lens; };
+		const auto pictureOf = [&](size_t panel) {
+			const studio::PanelProjection seen = Probe::Projection(editor, panel);
+			return ImVec2(
+				seen.ImageMin.x + seen.ImageSize.x * 0.3f, seen.ImageMin.y + seen.ImageSize.y * 0.7f
+			);
+		};
+		const auto middle = [&](size_t panel) {
+			const studio::PanelProjection seen = Probe::Projection(editor, panel);
+			return seen.ImageMin + seen.ImageSize * 0.5f;
+		};
+		// Whether two corners of the picture look the same way.
+		const auto parallel = [&](size_t panel) {
+			const studio::PanelProjection seen = Probe::Projection(editor, panel);
+			const core::Ray left = seen.PanelToRay(seen.ImageMin + seen.ImageSize * 0.1f);
+			const core::Ray right = seen.PanelToRay(seen.ImageMin + seen.ImageSize * 0.9f);
+			return left.Direction.Dot(right.Direction) > 0.99999f;
+		};
+
+		const auto checkButtons = [&](size_t panel) {
+			REQUIRE(lens(panel).Projection == scene::CameraProjection::Perspective);
+			CHECK_FALSE(parallel(panel));
+			click(Probe::MiddleOf(editor, Button::Flat, panel));
+			CHECK(lens(panel).Projection == scene::CameraProjection::Orthographic);
+			CHECK(parallel(panel));
+			for (size_t other = 0; other <= editor.Extras.size(); other++)
+				if (other != panel) CHECK_FALSE(Probe::Flatness(editor, other).Flat);
+
+			// The wheel zooms it, and the middle of the picture stays where it was.
+			const float before = lens(panel).OrthographicSize;
+			const core::Ray aim = Probe::Projection(editor, panel).PanelToRay(middle(panel));
+			const ImVec2 over = pictureOf(panel);
+			io.AddMousePosEvent(over.x, over.y);
+			frame();
+			io.AddMouseWheelEvent(0.0f, 2.0f);
+			frame();
+			CHECK(lens(panel).OrthographicSize == Catch::Approx(before * 0.88f * 0.88f).epsilon(1e-3));
+			const core::Ray after = Probe::Projection(editor, panel).PanelToRay(middle(panel));
+			CHECK((after.Origin - aim.Origin).Magnitude() < 0.05f);
+
+			click(Probe::MiddleOf(editor, Button::Flat, panel));
+			CHECK(lens(panel).Projection == scene::CameraProjection::Perspective);
+
+			click(Probe::MiddleOf(editor, Button::Wireframe, panel));
+			CHECK(Probe::Render(editor).Wireframe());
+			click(Probe::MiddleOf(editor, Button::Wireframe, panel));
+			CHECK_FALSE(Probe::Render(editor).Wireframe());
+		};
+		// The side of the gizmo the Y axis is on for a level or a tilted camera.
+		const auto upAxis = [&](size_t panel) {
+			const studio::ViewportDirectionControls controls = Probe::ViewControls(editor, panel);
+			return ImVec2(controls.CentreX, controls.CentreY - controls.Radius);
+		};
+		const auto rows = [&](std::string_view label) {
+			for (const studio::TopbarItem &row : editor.TopbarItems("View"))
+				if (row.Label == label) return std::pair{row.Enabled, std::string(row.Hint)};
+			FAIL("no such row");
+			return std::pair{false, std::string{}};
+		};
+		const std::array turning{"Top View", "Isometric View", "Lock Camera Direction"};
+
+		settle();
+		{
+			INFO("an edited scene, and another one in a second panel");
+			click(pictureOf(0));
+			Probe::Select(editor, worlds.First, worlds.Part);
+			checkButtons(0);
+			// None of those clicks was one on the world.
+			CHECK(Probe::Selection(editor) == std::vector<ecs::Entity>{worlds.Part});
+			checkButtons(1);
+			for (const char *label : turning)
+				CHECK(rows(label).first);
+			CHECK(rows("Ground Grid").first);
+
+			for (const size_t panel : {size_t{0}, size_t{1}}) {
+				click(upAxis(panel));
+				CHECK(std::abs(Probe::PoseOf(editor, panel).LookVector().Y) > 0.99f);
+				Probe::Projection(editor, panel);
+			}
+		}
+		{
+			INFO("a window in front of the buttons takes the click");
+			const ImVec2 at = Probe::MiddleOf(editor, Button::Flat, 0);
+			front = [&] {
+				ImGui::SetNextWindowPos(ImVec2(at.x - 60.0f, at.y - 60.0f));
+				ImGui::SetNextWindowSize(ImVec2(120.0f, 120.0f));
+				ImGui::Begin(
+					"In front", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking
+				);
+				ImGui::End();
+			};
+			settle();
+			click(at);
+			CHECK_FALSE(Probe::Flatness(editor).Flat);
+			front = {};
+			settle();
+		}
+		{
+			INFO("a scene that runs");
+			Probe::SetRunMode(editor, worlds.First, studio::RunMode::Server);
+			REQUIRE(Probe::ModeOf(editor, worlds.First) == studio::RunMode::Server);
+			settle();
+			checkButtons(0);
+			click(pictureOf(0));
+			CHECK(rows("Top View").first);
+			Probe::SetRunMode(editor, worlds.First, studio::RunMode::Edit);
+			settle();
+			worlds.First = editor.Universe->Find(core::Name("first"));
+		}
+
+		Probe::SetRunMode(editor, worlds.First, studio::RunMode::Play);
+		REQUIRE(Probe::ModeOf(editor, worlds.First) == studio::RunMode::Play);
+		settle();
+		{
+			INFO("the server's view of a played scene");
+			const size_t server = Probe::PanelOf(editor, worlds.First);
+			REQUIRE(server <= editor.Extras.size());
+			checkButtons(server);
+			click(pictureOf(server));
+			CHECK(rows("Top View").first);
+		}
+		{
+			INFO("the player's view");
+			const WorldId replica = Probe::FirstClient(editor);
+			const size_t client = Probe::PanelOf(editor, replica);
+			REQUIRE(client <= editor.Extras.size());
+			checkButtons(client);
+
+			// The game turns this camera, so what would turn it is greyed with the reason.
+			click(pictureOf(client));
+			for (const char *label : turning) {
+				INFO(label);
+				CHECK_FALSE(rows(label).first);
+				CHECK_FALSE(rows(label).second.empty());
+			}
+			CHECK_FALSE(rows("Ground Grid").first);
+			CHECK_FALSE(rows("Ground Grid").second.empty());
+			CHECK(rows("Orthographic View").first);
+			const core::Vector3 look = Probe::PoseOf(editor, client).LookVector();
+			click(upAxis(client));
+			CHECK(Probe::PoseOf(editor, client).LookVector() == look);
+
+			// A press on a button of the panel is not one in the game, whose player has to have
+			// come before it hears any.
+			Probe::TickPlay(editor);
+			settle();
+			const auto pressed = [&](ImVec2 at) {
+				io.AddMousePosEvent(at.x, at.y);
+				frame();
+				io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+				frame();
+				uint8_t buttons = 0;
+				bool played = false;
+				editor.Universe->Enter(replica, [&](const ecs::Store &store) {
+					const auto *input = store.Resource<scene::InputState>();
+					played = input != nullptr && input->Focused;
+					if (input != nullptr) buttons = input->Buttons;
+				});
+				io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+				frame();
+				CHECK(played);
+				return buttons != 0;
+			};
+			CHECK(pressed(pictureOf(client)));
+			CHECK_FALSE(pressed(Probe::MiddleOf(editor, Button::Wireframe, client)));
+			CHECK_FALSE(pressed(Probe::MiddleOf(editor, Button::Wireframe, client)));
+			CHECK(pressed(pictureOf(client)));
+		}
+		studio::Keybinds::SetScope(previousScope);
+	}
 }
 
 TEST_CASE("descending asset sorts preserve equal-key order", "[studio][assets][sort]") {
@@ -3598,6 +3832,24 @@ TEST_CASE(
 		Probe::SetOverlayRectangle(editor, 0, 0.0f, 0.0f, 800.0f, 400.0f, 800, 400);
 		Probe::Flatness(editor).Height = 40.0f;
 		Probe::Present(editor, 0);
+		{
+			// What the panel is aimed at has the air before it that a lens of the default angle
+			// has, not that of the kilometres the flat camera stands back.
+			scene::WorldLighting authored;
+			editor.Universe->Enter(Probe::ViewerWorld(editor, 0), [&](ecs::Store &store) {
+				authored = scene::LightingOf(store);
+			});
+			const float back =
+				(Probe::PresentedFrame(editor, 0).Position - Probe::Pose(editor).Position).Magnitude();
+			const float stand = 20.0f / std::tan(scene::Camera{}.FieldOfViewRadians * 0.5f);
+			scene::WorldLighting seen;
+			seen.FogStart = 10.0f;
+			seen.FogEnd = 500.0f;
+			Probe::Flatness(editor).ClearFog(seen, back);
+			CHECK(back - seen.FogStart == Catch::Approx(stand - 10.0f).margin(0.01));
+			CHECK(seen.FogEnd - seen.FogStart == Catch::Approx(490.0f).margin(0.01));
+			CHECK(Probe::Render(editor).CurrentLighting().FogStart == authored.FogStart + back - stand);
+		}
 		const studio::PanelProjection flat = Probe::Projection(editor, 0);
 		// Ten pixels a metre at any height, with X to the right and -Z up.
 		glm::vec2 low{}, high{};
@@ -3618,6 +3870,21 @@ TEST_CASE(
 		Probe::SetFlat(editor, false);
 		Probe::Present(editor, 0);
 		CHECK(Probe::PresentedLens(editor).Projection == scene::CameraProjection::Perspective);
+	}
+
+	{
+		INFO("the button of a second panel changes that panel's picture alone");
+		using Probe = studio::ViewportCameraProbe;
+		Probe::SetOverlayRectangle(editor, 1, 0.0f, 0.0f, 800.0f, 400.0f, 800, 400);
+		Probe::ClickViewButton(editor, Probe::ViewButton::Flat, 1);
+		Probe::Present(editor, 0);
+		Probe::Present(editor, 1);
+		CHECK(Probe::PresentedLens(editor, 0).Projection == scene::CameraProjection::Perspective);
+		CHECK(Probe::PresentedLens(editor, 1).Projection == scene::CameraProjection::Orthographic);
+		CHECK(Probe::PresentedLens(editor, 1).OrthographicSize == Probe::Flatness(editor, 1).Height);
+		Probe::ClickViewButton(editor, Probe::ViewButton::Flat, 1);
+		Probe::Present(editor, 1);
+		CHECK(Probe::PresentedLens(editor, 1).Projection == scene::CameraProjection::Perspective);
 	}
 
 	{
