@@ -41,6 +41,7 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Target;
 	vec4 Direction;
 	vec4 Ambient;
+	// w: the height of the sea, or far below everything.
 	vec4 OutdoorAmbient;
 	vec4 Direct;
 	vec4 Eye;
@@ -90,9 +91,13 @@ float ShadowFactor(vec3 world, vec3 normal) {
 }
 
 // What the surface at a pixel scatters. Only an ordinary material's emissive alpha says so.
-SurfaceScatter ScatterAt(vec2 geometryUv, vec4 packed) {
+// Under the sea grains lose their flash: water bends light almost as much as they do.
+SurfaceScatter ScatterAt(vec2 geometryUv, vec4 packed, vec3 world) {
 	if (packed.a < 0.85) return SCATTER_NONE;
-	return UnpackScatter(texelFetch(emissiveImage, ivec2(geometryUv * vec2(textureSize(emissiveImage, 0))), 0).a);
+	SurfaceScatter scatter =
+		UnpackScatter(texelFetch(emissiveImage, ivec2(geometryUv * vec2(textureSize(emissiveImage, 0))), 0).a);
+	if (world.y < pass.OutdoorAmbient.w) scatter.Spark = 0.0;
+	return scatter;
 }
 
 // How much of the sun comes through what the shadow map says a place lies under.
@@ -135,7 +140,7 @@ LampLight LampOnto(
 	if (Scatters(scatter)) {
 		vec3 matte = albedo * (1.0 - SurfaceMetalness(packed.a, material.g));
 		lamp.Matte += matte * arriving * ScatterBleed(ScatterReach(scatter.Bleed, matte), dot(normal, toLight));
-		lamp.Shine += arriving * ScatterFlash(scatter, normal, view, toLight);
+		lamp.Shine += arriving * ScatterFlash(scatter, normal, view, toLight, matte);
 	}
 	return lamp;
 }
@@ -229,7 +234,7 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	shadowVisibility = min(shadowVisibility, SurfaceSunlit(packed.a, material.a));
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
-	SurfaceScatter scatter = ScatterAt(geometryUv, packed);
+	SurfaceScatter scatter = ScatterAt(geometryUv, packed, world);
 	vec3 lit = ambient + direct + LocalLight(world, viewDirection, normal, albedo.rgb, packed, material, scatter) + emissive;
 	if (Scatters(scatter)) {
 		float through = scatter.Bleed > 0.0 ? SunThrough(world, scatter.Bleed) : 0.0;

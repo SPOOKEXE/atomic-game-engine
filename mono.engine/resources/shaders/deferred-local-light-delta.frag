@@ -29,7 +29,7 @@ void main() {
 		outDelta = vec4(0.0); return;
 	}
 	vec3 direction = offset / max(distanceToLight, 1e-4);
-	SurfaceScatter scatter = ScatterAt(geometryUv, packed);
+	SurfaceScatter scatter = ScatterAt(geometryUv, packed, world);
 	LampLight lamp = LampOnto(0, world, normalize(pass.Eye.xyz - world), normal, albedo.rgb, packed, material, scatter);
 	float visibility = LocalShadowMapVisibility(
 		shadowImage, pass.LightViewProjection, pass.Shadow, ScatterLeaves(scatter.Bleed, world, normal, direction), normal, direction

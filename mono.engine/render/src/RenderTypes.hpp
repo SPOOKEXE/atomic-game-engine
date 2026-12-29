@@ -312,6 +312,7 @@ namespace engine::render {
 		glm::vec4 Target{};
 		glm::vec4 Direction{};
 		glm::vec4 Ambient{};
+		// w: `SeaHeight`.
 		glm::vec4 OutdoorAmbient{};
 		glm::vec4 Direct{};
 		glm::vec4 Eye{};

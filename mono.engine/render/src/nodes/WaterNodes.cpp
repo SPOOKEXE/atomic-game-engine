@@ -21,6 +21,7 @@
 #include "SceneDepth.hpp"
 #include "capture/ViewRecording.hpp"
 #include "pipeline/RenderCounters.hpp"
+#include "resources/GpuHeap.hpp"
 #include "terrain/TerrainDevice.hpp"
 #include "upscale/TemporalViews.hpp"
 #include "water/WaterGpu.hpp"
@@ -31,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <optional>
 
 namespace engine::render {
@@ -147,6 +149,60 @@ namespace engine::render {
 			return water.Worlds
 				.find((source.ParticleWorldName.IsValid() ? source.ParticleWorldName : source.WorldName).Id())
 				->second;
+		}
+
+		// Texels along a side of the tile of caustics, as in water-caustics.frag, and which of
+		// `WATER_GRID_SIDES` it is drawn with.
+		//@{
+		constexpr uint32_t CAUSTICS_SIDE = 512;
+		constexpr size_t CAUSTICS_GRID = 2;
+		//@}
+
+		// Draws the tile of caustics for `seconds`, unless it stands there already. Null when it
+		// cannot be drawn.
+		SDL_GPUTexture *DrawCaustics(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			WaterResources &water,
+			float seconds,
+			FrameResult &result
+		) {
+			if (water.Caustics == nullptr) return nullptr;
+			if (water.CausticsTile == nullptr) {
+				SDL_GPUTextureCreateInfo info{};
+				info.type = SDL_GPU_TEXTURETYPE_2D;
+				info.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+				info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+				info.width = info.height = CAUSTICS_SIDE;
+				info.layer_count_or_depth = 1;
+				info.num_levels = static_cast<uint32_t>(std::bit_width(CAUSTICS_SIDE));
+				water.CausticsTile = gpu::CreateTexture(water.Device, &info);
+				if (water.CausticsTile == nullptr) return nullptr;
+			} else if (water.CausticsSeconds == seconds) {
+				return water.CausticsTile;
+			}
+			SDL_GPUColorTargetInfo target{};
+			target.texture = water.CausticsTile;
+			target.load_op = SDL_GPU_LOADOP_CLEAR;
+			target.store_op = SDL_GPU_STOREOP_STORE;
+			target.cycle = true;
+			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(command, &target, 1, nullptr);
+			if (pass == nullptr) return nullptr;
+			state.Graphics.Bind(
+				pass, water.Caustics, PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT)
+			);
+			const SDL_GPUBufferBinding indices{water.GridIndices, 0};
+			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+			const uint32_t side = WATER_GRID_SIDES[CAUSTICS_GRID];
+			const glm::vec4 clock{seconds, static_cast<float>(side), 0.0f, 0.0f};
+			SDL_PushGPUVertexUniformData(command, 0, &clock, sizeof(clock));
+			// One each for red, green and blue.
+			SDL_DrawGPUIndexedPrimitives(pass, side * side * 6u, 3, water.GridFirst[CAUSTICS_GRID], 0, 0);
+			SDL_EndGPURenderPass(pass);
+			SDL_GenerateMipmapsForGPUTexture(command, water.CausticsTile);
+			water.CausticsSeconds = seconds;
+			++result.DrawCalls;
+			return water.CausticsTile;
 		}
 
 		// What the shaders size water by, for a picture `height` pixels high: x the metres a
@@ -419,7 +475,7 @@ namespace engine::render {
 			Made.Surface,
 			info,
 			surface,
-			shader("water-surface.frag", ShaderStage::Fragment, 4 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+			shader("water-surface.frag", ShaderStage::Fragment, 5 + SHORE_IMAGES + MEMORY_IMAGES, 4)
 		);
 
 		// A picture's alpha says where anything was drawn.
@@ -452,6 +508,21 @@ namespace engine::render {
 		);
 		Build.AddPipeline(
 			Made.Shallow, info, box, shader("water-shallow.frag", ShaderStage::Fragment, 3 + SHORE_IMAGES, 4)
+		);
+		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		targets[0].blend_state = DARKEN;
+		Build.AddPipeline(
+			Made.CausticsUnder,
+			info,
+			shader("overlay.vert", ShaderStage::Vertex, 0, 0),
+			shader("water-caustics-under.frag", ShaderStage::Fragment, 3, 3)
+		);
+		targets[0].blend_state = ADD;
+		Build.AddPipeline(
+			Made.Caustics,
+			info,
+			shader("water-caustics.vert", ShaderStage::Vertex, 0, 1),
+			shader("water-caustics.frag", ShaderStage::Fragment, 0, 0)
 		);
 		// An installed document's own precisions, as its first frame would ask for them.
 		state.AddTwins(Build);
@@ -682,6 +753,14 @@ namespace engine::render {
 			}
 			SDL_EndGPURenderPass(pass);
 		}
+		// Without a sun there is no net.
+		const auto focuses = [&](const WaterBodyRow &row) {
+			return row.Drying.w > 0.0f && row.Look.z > 0.0f && view.Sun.y < 0.0f &&
+				   glm::vec3(view.SunColour) != glm::vec3(0.0f);
+		};
+		SDL_GPUTexture *caustics = nullptr;
+		if (std::ranges::any_of(seen.Bodies, [&](size_t index) { return focuses(set.Bodies[index].Row); }))
+			caustics = DrawCaustics(*State, Live.Command, water, set.Seconds, Result);
 		const std::array<SDL_GPUTextureSamplerBinding, 4> samplers{
 			SDL_GPUTextureSamplerBinding{scratch->Lit, smooth},
 			SDL_GPUTextureSamplerBinding{scratch->Depth, nearest},
@@ -745,6 +824,29 @@ namespace engine::render {
 				++Result.DrawCalls;
 			}
 			SDL_EndGPURenderPass(pass);
+		}
+		if (const auto lens = LensWater(set, view.Eye, viewProjection); caustics != nullptr && lens) {
+			const auto body = std::ranges::find(set.Field.Bodies, lens->Body, &water::CompiledWater::Body);
+			const auto index = static_cast<size_t>(body - set.Field.Bodies.begin());
+			if (index < set.Bodies.size() && focuses(set.Bodies[index].Row)) {
+				SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
+				if (pass == nullptr) return false;
+				State->Graphics.Bind(pass, water.CausticsUnder, PackTargetFormats(lit.Format));
+				SDL_SetGPUViewport(pass, &viewport);
+				const std::array<SDL_GPUTextureSamplerBinding, 3> own{
+					SDL_GPUTextureSamplerBinding{linear.Texture, nearest},
+					samplers[3],
+					SDL_GPUTextureSamplerBinding{caustics, smooth}
+				};
+				SDL_BindGPUFragmentSamplers(pass, 0, own.data(), static_cast<uint32_t>(own.size()));
+				SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
+				SDL_PushGPUFragmentUniformData(Live.Command, 1, &set.Bodies[index].Row, sizeof(WaterBodyRow));
+				const glm::vec4 surface{lens->RestHeight, 0.0f, 0.0f, 0.0f};
+				SDL_PushGPUFragmentUniformData(Live.Command, 2, &surface, sizeof(surface));
+				SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+				SDL_EndGPURenderPass(pass);
+				++Result.DrawCalls;
+			}
 		}
 		const auto laps = [](const WaterDraw &draw) {
 			return draw.Kind != WaterKind::River && draw.Kind != WaterKind::Cells &&
@@ -815,6 +917,13 @@ namespace engine::render {
 		);
 		SDL_SetGPUViewport(pass, &viewport);
 		SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
+		// One white texel is light spread evenly.
+		const SDL_GPUTextureSamplerBinding net{
+			caustics != nullptr ? caustics : State->FallbackTexture, smooth
+		};
+		SDL_BindGPUFragmentSamplers(
+			pass, static_cast<uint32_t>(samplers.size()) + SHORE_IMAGES + MEMORY_IMAGES, &net, 1
+		);
 		SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 		DrawSurfaces(
 			Live.Command,

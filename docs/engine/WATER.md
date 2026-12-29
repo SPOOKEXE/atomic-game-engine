@@ -195,6 +195,7 @@ The box stands level with the world's axes. A change of its size, cell size or p
 | `Color`, `Turbidity` | The light deep water scatters back, and how soon it hides the bed. A shade that falls on turbid water has a soft edge, and a harder one the more turbid the water is. |
 | `Foam`, `ShoreFoamDepth`, `FoamColor` | White water at shores, crests, rapids and round moving parts. `ShoreFoamDepth` is the most metres of water that foam at a shore. Waves wash up it no further than one and a half times their height, and a current no further than it could climb, so a calm pond and the banks of a creek stay clear. |
 | `Refraction`, `Roughness`, `Ripples` | How far the bed bends, how wide the sun's glitter is, and the waves too small to feel. |
+| `Caustics` | The net of sunlight on what lies under the water, 0 to 2. 1 is what the sun would make and 0 turns it off. |
 | `WetShore` | Metres above the water line the ground stays dark and wet. |
 | `Spray` | Drops and mist at the foot of falls and where waves strike rock. 1 is the usual, 2 is twice as much and 0 is none. |
 
@@ -231,6 +232,21 @@ ripples that `fsr1` does. Calm water, a stopped clock and water too far off to s
 history. The raster and traced frames that upscale have the node. In a frame of your own, put it after `water-surface` and
 wire its `mark` to `upscale`; without it both methods blur moving water. A current's drift and the rise of a simulated body
 are in the mark alone.
+
+### Caustics
+
+Waves gather sunlight into a net of bright threads on the bed and on whatever else is under water, seen from above and
+from below. It adds no light: the ground between the threads is as much darker. The deeper the bed, the wider the net,
+until the water has scattered the light after some ten metres. It ends in the shade and goes with a sun that is low. The
+sky and lamps make none.
+
+```lua
+pool.Caustics = 0 -- a pond that stands still
+```
+
+One small tile of the net is drawn each frame for all water, from waves of its own, so it does not follow the waves and
+rings on the surface one by one, and calm water has it as well. `Ripples` under 0.5 weakens it and 0 takes it away.
+Mirrors, portals and wormholes do not show it.
 
 ### Ripples
 

@@ -2012,7 +2012,8 @@ namespace engine::render {
 		};
 		Prepared.Uniforms.Direction = glm::vec4{State->Sun, 0.0f};
 		Prepared.Uniforms.Ambient = State->Ambient;
-		Prepared.Uniforms.OutdoorAmbient = State->OutdoorAmbient;
+		Prepared.Uniforms.OutdoorAmbient =
+			glm::vec4(glm::vec3(State->OutdoorAmbient), SeaHeight(Recording.WaterOf()));
 		if (State->Foliage != nullptr) Prepared.Uniforms.Crowns = State->Foliage->Crowned().Window;
 		Prepared.Uniforms.Direct = State->Direct;
 		const scene::Viewer &viewer = Input.VisibilityViewer;

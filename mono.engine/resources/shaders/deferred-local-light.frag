@@ -48,7 +48,7 @@ void main() {
 		return;
 	}
 	vec3 direction = offset / max(distanceToLight, 1e-4);
-	SurfaceScatter scatter = ScatterAt(geometryUv, packed);
+	SurfaceScatter scatter = ScatterAt(geometryUv, packed, world);
 	LampLight lamp = LampOnto(0, world, normalize(pass.Eye.xyz - world), normal, albedo.rgb, packed, material, scatter);
 	float visibility = LocalShadowVisibility(ScatterLeaves(scatter.Bleed, world, normal, direction), normal, direction, lights.Position[0].xyz);
 	// One selected light is bound by the capture path. Alpha remains zero so planes add as radiance.

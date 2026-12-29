@@ -63,7 +63,7 @@ The renderer runs a world's compiled pipeline document through
   asks for. An interactive program makes those on the Background lane once no frame has
   waited for shaders for a while, and `LoadComputePipeline` takes the ready one. A place
   that waits for new shaders calls `HoldAhead`. The warning "made ahead for other bindings" means the row is out of date.
-- Water draws with five pipelines that are one `WaterBuild`, made ahead the same way.
+- Water draws with seven pipelines that are one `WaterBuild`, made ahead the same way.
 - A node that paints over an image another node finished asks `OverpaintIdle`.
   An idle one records nothing and does not count as drawing.
 

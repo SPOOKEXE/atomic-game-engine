@@ -573,6 +573,50 @@ TEST_CASE("water is drawn over, through and under", "[render][gpu][water][.]") {
 	CHECK(Apart(sea, falls) > 0.5);
 }
 
+TEST_CASE("sunlight falls through the waves in a net", "[render][gpu][water][.]") {
+	Scene scene;
+	scene.Rows[0].Frame.Position = {0, -2.0f, 0};
+	scene.Rows[1].Frame.Position = {0, 0, 500};
+	scene.Seen.Lighting.Direction = Vector3{0.2f, -1.0f, 0.1f}.Unit();
+	const ecs::Entity pool = scene.Add(scene::WaterShape::Rectangle, {60, 3, 60});
+	auto *waves = scene.Store.GetMutable<scene::WaterWaves>(pool);
+	waves->Height = 0.0f;
+	auto *look = scene.Store.GetMutable<scene::WaterAppearance>(pool);
+	look->Foam = 0.0f;
+	look->Turbidity = 0.0f;
+	look->Absorption = {0.0f, 0.0f, 0.0f};
+	look->Roughness = 0.0f;
+	look->Refraction = 0.0f;
+	const auto draw = [&](const char *name, float caustics, float sun) {
+		look->Caustics = caustics;
+		scene.Seen.Lighting.Direct = {sun, sun, sun};
+		scene.Seen.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		return scene.Draw(name);
+	};
+	// From above, and from under the surface.
+	const std::array eyes{
+		core::CFrame::LookAt({0, 4, 0}, {0, 0, -0.5f}), core::CFrame::LookAt({0, -0.4f, 0}, {0, -1.5f, -1.5f})
+	};
+	for (const core::CFrame &eye : eyes) {
+		scene.Seen.CameraFrame = eye;
+		INFO("eye at " << eye.Position.Y);
+		const test::CapturedImage plain = draw("plain", 0.0f, 0.4f), net = draw("net", 1.0f, 0.4f);
+		CHECK(Apart(plain, net) > 3.0);
+		// Threads are brighter than even light and the ground between them is darker, and no
+		// light is made or lost on the whole.
+		const double before = MeanOf(plain, 0, 0, 1, 1).Sum(), after = MeanOf(net, 0, 0, 1, 1).Sum();
+		CAPTURE(before, after);
+		CHECK(std::abs(after - before) < 0.1 * before);
+		CHECK(Apart(draw("stronger", 2.0f, 0.4f), plain) > 1.3 * Apart(net, plain));
+		// The waves move, and the net with them.
+		for (int tick = 0; tick < 20; tick++)
+			scene.Store.AdvanceTick(1.0f / 30.0f);
+		CHECK(Apart(draw("later", 1.0f, 0.4f), net) > 1.0);
+		// The sky alone makes none.
+		CHECK(Apart(draw("dark", 1.0f, 0.0f), draw("dark-plain", 0.0f, 0.0f)) == 0.0);
+	}
+}
+
 TEST_CASE("a shade on murky water has a soft edge", "[render][gpu][water][.]") {
 	Scene scene;
 	scene.Rows[0].Frame.Position = {0, -20.5f, 0};

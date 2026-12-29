@@ -74,6 +74,7 @@ reach reflections, as the stars do not.
 
 - The full path tracer (`PathTraced`), impostors and geometry sent between servers for portals draw a
   material without scattering. A part you see through a portal in one world has it.
+- Under an ocean grains do not flash. Under other water they still do.
 - `ScatterMap` is not read on terrain, on materials with `TransmissionFactor` above 0, or by a shader
   of your own. There the numbers count alone.
 - Thickness is measured with the sun's shadow map. Without shadows there is no light through thin

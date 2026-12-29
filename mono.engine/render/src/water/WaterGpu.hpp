@@ -314,6 +314,9 @@ namespace engine::render {
 		[[nodiscard]] water::ShoreView ShoreOf(ecs::Entity body) const;
 	};
 
+	// How high the first ocean of `set` lies at rest, or far below everything without one.
+	float SeaHeight(const WaterSet *set);
+
 	// One shore map on the device: an array of images, first its cells and then its ways
 	// for each heading.
 	struct WaterShoreImage {
@@ -352,6 +355,9 @@ namespace engine::render {
 		TargetPipeline ShoreGround;
 		// Still water on flat ground that a trough lies under.
 		TargetPipeline Shallow;
+		// The net of light on the bed: the tile of it, and what an eye under water sees of it.
+		TargetPipeline Caustics;
+		TargetPipeline CausticsUnder;
 	};
 
 	// The making of them. It stays where it is until they are taken.
@@ -375,6 +381,12 @@ namespace engine::render {
 		SDL_GPUTexture *NoShore = nullptr;
 		// Bound where nothing remembers a shore; dry and without foam.
 		SDL_GPUTexture *NoMemory = nullptr;
+		// The tile of `water-caustics.vert`, made when water with `Caustics` is first seen, and
+		// the water clock it was drawn at.
+		//@{
+		SDL_GPUTexture *CausticsTile = nullptr;
+		float CausticsSeconds = -1.0f;
+		//@}
 		// The last frame that filled an image.
 		uint64_t ShoreFilledFrame = UINT64_MAX;
 		// One range of indices for each of `WATER_GRID_SIDES`.

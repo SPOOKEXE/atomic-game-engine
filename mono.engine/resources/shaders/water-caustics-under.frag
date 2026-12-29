@@ -1,0 +1,46 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// The net of light on all an eye under water sees, multiplied over the lit scene before the
+// surface is drawn. From above, `water-surface.frag` puts it on the bed it shows.
+
+#include "projection.glsl"
+#include "water-common.glsl"
+#include "directional-shadow.glsl"
+
+layout(location = 0) in vec2 inUv;
+layout(location = 0) out vec4 outColour;
+
+layout(set = 2, binding = 0) uniform sampler2D sceneDepth;
+layout(set = 2, binding = 1) uniform sampler2D shadowImage;
+layout(set = 2, binding = 2) uniform sampler2D causticsImage;
+
+layout(set = 3, binding = 0) uniform View {
+	WaterView Row;
+} view;
+layout(set = 3, binding = 1) uniform Body {
+	WaterBodyRow Row;
+} body;
+layout(set = 3, binding = 2) uniform Under {
+	// x the height of the surface at rest where the eye is.
+	vec4 Surface;
+} under;
+
+#include "water-caustics.glsl"
+
+void main() {
+	float axial = textureLod(sceneDepth, inUv, 0.0).r;
+	vec3 place = WorldAtLinearDepth(
+		view.Row.InverseViewProjection, view.Row.CameraDepth, LensMiddle(view.Row.ViewProjection), inUv, axial
+	);
+	vec3 facing = cross(dFdx(place), dFdy(place));
+	facing /= max(length(facing), 1e-12) * (dot(facing, view.Row.Eye.xyz - place) < 0.0 ? -1.0 : 1.0);
+	float depth = under.Surface.x - place.y;
+	vec3 toSun = -normalize(view.Row.Sun.xyz);
+	vec3 sunlight = view.Row.SunColour.rgb *
+					DirectionalShadowVisibility(shadowImage, view.Row.LightViewProjection, view.Row.Shadow, place, facing);
+	vec3 net = WaterCaustics(place, depth, facing, sunlight, toSun);
+	bool inside = int(body.Row.Extent.w) == WATER_RIVER || WaterEdge(body.Row, WaterToLocal(body.Row, place.xz)) > 0.0;
+	if (axial >= view.Row.Screen.z * 0.99 || depth <= 0.0 || !inside) discard;
+	outColour = vec4(net, 1.0);
+}

@@ -291,10 +291,18 @@ namespace engine::render {
 			gpu::ReleaseTexture(Device, shore.Rows);
 		if (NoShore != nullptr) gpu::ReleaseTexture(Device, NoShore);
 		if (NoMemory != nullptr) gpu::ReleaseTexture(Device, NoMemory);
+		if (CausticsTile != nullptr) gpu::ReleaseTexture(Device, CausticsTile);
 		if (GridIndices != nullptr) gpu::ReleaseBuffer(Device, GridIndices);
 		if (NoRows != nullptr) gpu::ReleaseBuffer(Device, NoRows);
 		if (Simulate != nullptr) SDL_ReleaseGPUComputePipeline(Device, Simulate);
 		if (Remember != nullptr) SDL_ReleaseGPUComputePipeline(Device, Remember);
+	}
+
+	float SeaHeight(const WaterSet *set) {
+		constexpr float NOWHERE = -1.0e9f;
+		if (set == nullptr) return NOWHERE;
+		const auto sea = std::ranges::find(set->Bodies, WaterKind::Ocean, &WaterDraw::Kind);
+		return sea == set->Bodies.end() ? NOWHERE : sea->Row.Place.y;
 	}
 
 	const WaterSet *WaterResources::Find(core::Name owner) const {

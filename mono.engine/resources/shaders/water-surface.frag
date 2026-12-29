@@ -33,6 +33,7 @@ layout(set = 2, binding = 4) uniform sampler2DArray shoreNow;
 layout(set = 2, binding = 5) uniform sampler2DArray shoreLast;
 layout(set = 2, binding = 6) uniform sampler2D shoreMemory;
 layout(set = 2, binding = 7) uniform sampler2D shoreDrift;
+layout(set = 2, binding = 8) uniform sampler2D causticsImage;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -50,6 +51,7 @@ layout(set = 3, binding = 3) uniform Wakes {
 #include "water-lighting.glsl"
 #include "water-level.glsl"
 #include "water-shore-memory.glsl"
+#include "water-caustics.glsl"
 
 // The foam the waves of a shore left at `rest` and the place of its pattern, for `WaterFoam`.
 vec3 WaterLeft(WaterShoreSurface over, vec2 rest) {
@@ -327,6 +329,8 @@ void main() {
 		if (!open) {
 			clear = passed * (1.0 - scattered) * (1.0 - fresnel);
 			pictured = textureLod(sceneImage, seen, 0.0).rgb * clear;
+			if (body.Row.Drying.w > 0.0 && !hidden)
+				pictured *= WaterCaustics(bed, below, facing, WaterSunlight(bed, toSun), toSun);
 		}
 
 		vec4 mirrored;
