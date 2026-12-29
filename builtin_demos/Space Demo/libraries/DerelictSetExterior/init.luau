@@ -367,6 +367,8 @@ local function build(parent: Instance, origin: CFrame)
 	table.clear(movers)
 	table.clear(portLamps)
 	table.clear(earth)
+	table.clear(cabins)
+	gantry = nil
 	Machine.Port(origin:PointToWorldSpace(PORT), 0.3)
 	rings(parent, origin)
 	spine(parent, origin)
@@ -377,11 +379,9 @@ local function build(parent: Instance, origin: CFrame)
 	rim = Kit.Lamp(parent, origin * C(DAWNED.Position + RIM_AT), Color3.fromRGB(255, 172, 92), 130, 7, { Name = "Rim" })
 	rim.Enabled = false
 	task.wait()
-	local rig, stock = Gantry.Stock(), Tug.Stock()
 	local made = os.clock()
 	Stock.Finish()
 	task.wait()
-	gantry = Gantry.Build(parent, origin * GANTRY, rig)
 	for _, line in tethers do
 		line.Parts = Gantry.Tubes("Tether", parent, 84, line.Radius, Stock.Shade(214, 202, 178))
 		if not line.Along then
@@ -391,10 +391,6 @@ local function build(parent: Instance, origin: CFrame)
 				part.Size = v3(thick, thick, thick)
 			end
 		end
-	end
-	for shot, flight in FLIGHTS do
-		task.wait()
-		cabins[shot] = Tug.Build(parent, stock, flight.Title, shot == 4)
 	end
 	print(string.format("Derelict: exterior built %d triangles in %.2f s and placed them in %.2f s, %d stand in %d parts, %d kinds",
 		Stock.Triangles, made - began, os.clock() - made, Stock.Placed, Stock.Parts, Stock.Runs))
@@ -412,6 +408,29 @@ local function fly(shot: number, seconds: number)
 	-- Against the way in and not the nose, which is tilted for the picture.
 	local way = PORT - home:PointToObjectSpace(hips.Position)
 	Tug.Step(cabins[shot], hips, flight.Clip, seconds, flight.Pace, v3(way.X, way.Y, math.max(-way.Z + 34, 0)))
+end
+
+-- The platform of shot 3, out of sight until that shot is on.
+local function platform(parent: Instance, origin: CFrame)
+	local rig = Gantry.Stock()
+	Stock.Finish()
+	local built = Gantry.Build(parent, origin * GANTRY, rig)
+	Stock.Show(built.Parts, false)
+	Gantry.Step(built, 0)
+	gantry = built
+end
+
+-- The two cabins of the tug, out of sight and each at the start of its flight.
+local function tug(parent: Instance, _origin: CFrame)
+	local goods = Tug.Stock()
+	Stock.Finish()
+	for shot, flight in FLIGHTS do
+		task.wait()
+		local cabin = Tug.Build(parent, goods, flight.Title, shot == 4)
+		Tug.Show(cabin, false)
+		cabins[shot] = cabin
+		fly(shot, 0)
+	end
 end
 
 -- Shows what a shot has for itself and hides what the others have. A cabin goes back to the
@@ -517,6 +536,10 @@ local HIPS = C(0, 0.97, 0)
 local Exterior: Types.SetModule = {
 	Name = "Exterior",
 	Build = build,
+	Later = {
+		{ Name = "Gantry", Shots = { 3 }, Build = platform },
+		{ Name = "Tug", Shots = { 4, 5 }, Build = tug },
+	},
 	Step = step,
 	Follow = follow,
 	Shots = {

@@ -127,13 +127,15 @@ export type PlaceOptions = {
 	-- Metres past which the parts are not drawn.
 	Hide: number?,
 	Name: string?,
+	-- Gives a part its look in place of the kit's surface, which is then not painted for it.
+	Dress: ((part: MeshPart, surface: string) -> ())?,
 }
 
 type Made = { [string]: MeshPart }
 
--- Empties the batch into one job for each surface, for Together to run. The parts appear in
--- the answered table as their jobs end.
-local function JobsOf(batch: Batch, parent: Instance, origin: CFrame?, options: PlaceOptions?, jobs: { () -> () }): Made
+-- Empties the batch into one job for each surface, for Together to run, and says in `points` what
+-- each is worth. The parts appear in the answered table as their jobs end.
+local function JobsOf(batch: Batch, parent: Instance, origin: CFrame?, options: PlaceOptions?, jobs: { () -> () }, points: { number }): Made
 	local at = origin or CFrame.identity
 	local choice: PlaceOptions = options or {}
 	local made: Made = {}
@@ -164,6 +166,8 @@ local function JobsOf(batch: Batch, parent: Instance, origin: CFrame?, options: 
 		local order = buffer.create(bag.IndexCount * 4)
 		buffer.copy(order, 0, bag.Indices, 0, bag.IndexCount * 4)
 
+		-- The engine checks and sends each vertex too, in the tick it is handed over.
+		table.insert(points, bag.VertexCount // 2)
 		table.insert(jobs, function()
 			local mesh = Instance.new("EditableMesh")
 			mesh.Name = surface
@@ -198,7 +202,11 @@ local function JobsOf(batch: Batch, parent: Instance, origin: CFrame?, options: 
 				part.LODHideDistance = choice.Hide
 			end
 			mesh.Parent = part
-			Surfaces.Wear(part, surface)
+			if choice.Dress ~= nil then
+				choice.Dress(part, surface)
+			else
+				Surfaces.Wear(part, surface)
+			end
 			part.Parent = parent
 			made[surface] = part
 		end)
@@ -210,9 +218,9 @@ end
 -- `origin`. Answers the parts by surface name. It waits some two ticks, once for the whole
 -- batch; several threads may call it at the same time.
 function Mesh.Place(batch: Batch, parent: Instance, origin: CFrame?, options: PlaceOptions?): { [string]: MeshPart }
-	local jobs: { () -> () } = {}
-	local made = JobsOf(batch, parent, origin, options, jobs)
-	Parts.Together(jobs)
+	local jobs: { () -> () }, points: { number } = {}, {}
+	local made = JobsOf(batch, parent, origin, options, jobs, points)
+	Parts.Together(jobs, nil, points)
 	return made
 end
 
@@ -226,12 +234,12 @@ export type Placing = {
 -- Places many batches and waits once for all: what a set should do with everything it has
 -- built. Answers the parts of each in the same order.
 function Mesh.PlaceAll(list: { Placing }): { { [string]: MeshPart } }
-	local jobs: { () -> () } = {}
+	local jobs: { () -> () }, points: { number } = {}, {}
 	local answers: { Made } = {}
 	for index, item in list do
-		answers[index] = JobsOf(item.Batch, item.Parent, item.Origin, item.Options, jobs)
+		answers[index] = JobsOf(item.Batch, item.Parent, item.Origin, item.Options, jobs, points)
 	end
-	Parts.Together(jobs)
+	Parts.Together(jobs, nil, points)
 	return answers
 end
 

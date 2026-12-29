@@ -83,6 +83,9 @@ function Stock.Group(members: { Member }): Item
 	return { Pieces = {}, Members = members }
 end
 
+-- What standing a part up is worth in points of `Kit.Pace`, as much as a copy of the kit's own.
+local STANDING = 100
+
 type Place = { Piece: Piece, Inner: CFrame, Wish: Wish }
 
 -- Every piece of an item with its place, the pieces of its members included.
@@ -113,6 +116,7 @@ local function stand(place: Place)
 	part.EmissiveStrength = from.EmissiveStrength
 	part.MaterialInstance = from.MaterialInstance
 	part.Parent = wish.Parent
+	Kit.Breathe(STANDING)
 	wish.Placed[part] = offset
 	Stock.Parts += 1
 	Stock.Placed += from.TrianglesCount
@@ -134,29 +138,40 @@ function Stock.Put(item: Item, parent: Instance, frame: CFrame, scale: number?):
 	return wish.Placed
 end
 
+-- Gives a part the one look it is seen in. Most of the station wears paint or plates in place of the
+-- kit's surface, whose picture would take the card longer than the part and never be looked at.
+local function wear(order: Order, part: MeshPart, surface: string)
+	local look = if order.Wear ~= nil then order.Wear[surface] else nil
+	local paint = if order.Paint ~= nil then order.Paint[surface] else nil
+	if look ~= nil then
+		part.MaterialInstance = look.Material
+		part.Color = look.Color or Color3.new(1, 1, 1)
+		part.EmissiveStrength = look.Glow or 0
+	elseif paint ~= nil and string.find(surface, "Ink", 1, true) == nil then
+		Machine.Paint(part, paint, order.Near)
+	else
+		Kit.Apply(part, surface, { Tint = paint })
+	end
+end
+
 -- Hands every mesh to the engine, waits once for all, and stands what was put.
 function Stock.Finish()
 	local list = {}
 	for index, order in orders do
-		list[index] = { Batch = order.Batch, Parent = shelf, Options = { Name = order.Name } }
+		list[index] = {
+			Batch = order.Batch,
+			Parent = shelf,
+			Options = {
+				Name = order.Name,
+				Dress = function(part: MeshPart, surface: string)
+					wear(order, part, surface)
+				end,
+			},
+		}
 	end
 	for index, parts in Kit.PlaceAll(list) do
 		local order = orders[index]
 		for surface, part in parts do
-			local paint = if order.Paint ~= nil then order.Paint[surface] else nil
-			if paint ~= nil then
-				if string.find(surface, "Ink", 1, true) ~= nil then
-					Kit.Apply(part, surface, { Tint = paint })
-				else
-					Machine.Paint(part, paint, order.Near)
-				end
-			end
-			local look = if order.Wear ~= nil then order.Wear[surface] else nil
-			if look ~= nil then
-				part.MaterialInstance = look.Material
-				part.Color = look.Color or Color3.new(1, 1, 1)
-				part.EmissiveStrength = look.Glow or 0
-			end
 			-- Lamps and paint are thin things on something that throws the same shadow already.
 			if string.find(surface, "Lamp", 1, true) ~= nil or string.find(surface, "Ink", 1, true) ~= nil or (order.Far and TRIM[surface]) then
 				part.CastShadow = false

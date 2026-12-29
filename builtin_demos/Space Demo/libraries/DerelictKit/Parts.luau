@@ -11,8 +11,9 @@ local PATIENCE = 120
 -- What handing a mesh to the engine is worth in points, and what another part of it is.
 local JOB, COPY = 400, 100
 
--- Points that building may make in a tick, no limit at 0, and what is left of them in this one. They
--- are counted and not timed, as the clock of a script stands still within a tick.
+-- Points that building may make in a tick, no limit at 0, and what is left of them, below 0 after a
+-- piece larger than a share, which the next ticks then pay off. They are counted and not timed, as the
+-- clock of a script stands still within a tick.
 local share, left = 0, 0
 local beat: RBXScriptConnection? = nil
 
@@ -26,15 +27,19 @@ function Parts.Pace(points: number)
 	end
 	if points > 0 then
 		beat = RunService.Heartbeat:Connect(function()
-			left = share
+			left = math.min(left + share, share)
 		end)
 	end
 end
 
--- Says that work worth so many points comes or was done, and waits for the next tick once the share
--- of this one is used up, which all that builds has together. All of it calls this between two
+-- Says that work worth so many points comes or was done, and waits for a later tick once the share
+-- is used up, which all that builds has together. All of it calls this between two
 -- pieces, so no thread may be here that has to go on in the same tick, such as the step of a shot.
 function Parts.Breathe(points: number)
+	-- Whoever comes while another pays waits here uncharged, or all would go on in one tick.
+	while share > 0 and left <= 0 do
+		task.wait()
+	end
 	left -= points
 	while share > 0 and left <= 0 do
 		task.wait()
@@ -45,10 +50,11 @@ end
 -- two ticks after it is asked, however small it is, so jobs one after another add up to
 -- seconds. The first fault is raised here, and so is a job that never ends: a film that waits
 -- for a lost mesh would stay black without a word.
-function Parts.Together(jobs: { () -> () }, patience: number?)
+-- `points` says what each job is worth beside the mesh it hands over, for `Pace`.
+function Parts.Together(jobs: { () -> () }, patience: number?, points: { number }?)
 	local open, fault = #jobs, nil :: string?
-	for _, job in jobs do
-		Parts.Breathe(JOB)
+	for index, job in jobs do
+		Parts.Breathe(JOB + (if points ~= nil then points[index] else 0))
 		task.spawn(function()
 			local fine, why = pcall(job)
 			if not fine then

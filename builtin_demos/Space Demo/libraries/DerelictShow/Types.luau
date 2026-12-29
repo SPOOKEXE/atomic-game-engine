@@ -45,12 +45,17 @@ export type Shot = {
 	Cues: { Cue }?,
 }
 
+-- A part of a set that only these shots show. `Build` places it out of sight, as the set may be on
+-- screen by then: a shot that needs it waits for it, and no other does.
+export type Later = { Name: string, Shots: { number }, Build: (parent: Instance, origin: CFrame) -> () }
+
 export type SetModule = {
 	Name: string,
-	-- Places everything, once. It may yield with `task.wait()` to stay under the time a
-	-- script gets. Only the set of the first shot is built before the film starts. The others
-	-- are built while it plays, so long work calls `Kit.Breathe`.
+	-- Places everything but what is in `Later`, once. It may yield with `task.wait()` to stay under
+	-- the time a script gets. Only what the first shot shows is built before the film starts. The
+	-- rest is built while it plays, so long work calls `Kit.Breathe`.
 	Build: (parent: Instance, origin: CFrame) -> (),
+	Later: { Later }?,
 	Shots: { Shot },
 	-- Poses what moves. It is called for every picture the set is on.
 	Step: ((shot: number, seconds: number) -> ())?,
@@ -93,6 +98,10 @@ export type Figure = {
 	-- Where "Tether", the end of the line on the belt, "Line", where the left hand holds
 	-- it in "Scout" and "Signal", "Visor" or "WristUnit" is in the world.
 	At: (self: Figure, name: string) -> CFrame,
+	-- The clips that look right only after `Finish`, and the work that takes, which calls `breathe`
+	-- with the points it is worth, as `Kit.Breathe` counts them.
+	Unfinished: { [string]: boolean }?,
+	Finish: ((self: Figure, breathe: (points: number) -> ()) -> ())?,
 }
 export type FigureModule = {
 	new: (parent: Instance) -> Figure,

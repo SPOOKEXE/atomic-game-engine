@@ -6,6 +6,8 @@
 --	figure:Pose("PullModule", seconds, hips)   -- one exact moment; the same call gives the same pose
 --	figure:Hold("Photo", photoPart)            -- a part in the right hand; "LeftPhoto" in the left
 --
+--	figure:Finish(breathe)                     -- before a clip in `figure.Unfinished`, see there
+--
 -- THE FRAME IS WHERE THE HIPS ARE. The figure looks along its -Z and the floor is 0.97 under it. A
 -- cue that walks or glides moves the frame; the clip moves only the body about it.
 --
@@ -99,8 +101,13 @@ type State = {
 	-- Metres the worst hand or boot fell short of its place in the last pose. For whoever builds a
 	-- set to print: over 0.01 a place is out of reach, and nothing else says so.
 	Missed: number,
-	-- The figure, and the one with the fine left sleeve. One of them is shown.
+	-- The clips a lens comes so close in that they want a finer left sleeve. `Finish` makes it, and is
+	-- some ticks of work; until then these clips play with the plain one.
+	Unfinished: { [string]: boolean },
+	-- The figure, and once it is made the one with the fine left sleeve. One of them is shown.
 	_bodies: { Body },
+	-- What the shader of the suit was told, for a body that comes later.
+	_told: { [string]: any },
 	_close: boolean,
 	_torch: MeshPart,
 	_glass: Material,
@@ -159,27 +166,36 @@ end
 -- Begins what `new` would wait for longest. Call it well before.
 Astronaut.Ready = Suit.Ready
 
+-- A skinned figure of this mesh under `model`, unseen.
+local function Dressed(model: Model, name: string, mesh: EditableMesh): Body
+	local part = Instance.new("SkinnedMeshPart")
+	part.Name = name
+	Still(part)
+	part.Size = Vector3.one * 2 * Figure.HALF
+	part.MeshId = mesh.ContentId
+	-- What cannot be seen through at all is not drawn, and costs nothing.
+	part.Transparency = 1
+	part.Parent = model
+	local suit = Suit.Material(part)
+	local picture = screen or Screen.Draw()
+	screen = picture;
+	(suit :: any):SetMaterialTexture("screen", picture)
+	return { Part = part, Suit = suit, Bones = Rig.Bones(part) }
+end
+
 -- Makes an astronaut under `parent`. The first one builds the mesh; more share it.
 function Astronaut.new(parent: Instance): Astronaut
 	local meshes = Figure.Meshes()
 	local model = Instance.new("Model")
 	model.Name = "Astronaut"
 
-	local picture = screen or Screen.Draw()
-	screen = picture
-	local bodies: { Body } = {}
-	for _, form in { { Name = "Suit", Mesh = meshes.Body }, { Name = "NearSuit", Mesh = meshes.Near } } do
-		local part = Instance.new("SkinnedMeshPart")
-		part.Name = form.Name
-		Still(part)
-		part.Size = Vector3.one * 2 * Figure.HALF
-		part.MeshId = form.Mesh.ContentId
-		-- What cannot be seen through at all is not drawn, and costs nothing.
-		part.Transparency = if form.Name == "Suit" then 0 else 1
-		part.Parent = model
-		local suit = Suit.Material(part);
-		(suit :: any):SetMaterialTexture("screen", picture)
-		table.insert(bodies, { Part = part, Suit = suit, Bones = Rig.Bones(part) })
+	local body = Dressed(model, "Suit", meshes.Body)
+	body.Part.Transparency = 0
+	local unfinished: { [string]: boolean } = {}
+	for name, clip in Clips.All do
+		if clip.Close then
+			unfinished[name] = true
+		end
 	end
 
 	local torch = Instance.new("MeshPart")
@@ -211,7 +227,9 @@ function Astronaut.new(parent: Instance): Astronaut
 		{
 			Model = model,
 			Missed = 0,
-			_bodies = bodies,
+			Unfinished = unfinished,
+			_bodies = { body },
+			_told = {},
 			_close = false,
 			_torch = torch,
 			_glass = glass,
@@ -233,6 +251,19 @@ function Astronaut.new(parent: Instance): Astronaut
 	return self
 end
 
+-- Makes what the clips in `Unfinished` want. It calls `breathe` with the points of its work, a vertex
+-- of the kit each, and that may wait for the next tick, as `Pose` goes on meanwhile.
+function Astronaut.Finish(self: Astronaut, breathe: (points: number) -> ())
+	if self._bodies[2] == nil then
+		local body = Dressed(self.Model, "NearSuit", Figure.NearMesh(breathe))
+		for name, value in self._told do
+			(body.Suit :: any):SetMaterialParameter(name, value)
+		end
+		self._bodies[2] = body
+	end
+	self.Unfinished = {}
+end
+
 -- Where the middle of a held part goes for a hand of the last pose, in the space of the hips.
 local function InHand(solved: Rig.Solved, side: Rig.Side, pinched: boolean): CFrame
 	local hand = solved.Frames[Rig.Index[side .. "Hand"]]
@@ -242,8 +273,9 @@ local function InHand(solved: Rig.Solved, side: Rig.Side, pinched: boolean): CFr
 	return hand * CFrame.new(Rig.GRIP)
 end
 
--- Sets a parameter of the suit's shader, on both figures.
+-- Sets a parameter of the suit's shader, on all its figures.
 function Astronaut._Tell(self: Astronaut, name: string, value: any)
+	self._told[name] = value
 	for _, body in self._bodies do
 		(body.Suit :: any):SetMaterialParameter(name, value)
 	end
@@ -277,7 +309,7 @@ function Astronaut.Pose(self: Astronaut, clip: string, seconds: number, frame: C
 	local solved = Rig.Solve(shown.Body, self._solved)
 	self.Missed = solved.Missed
 	self._frame = frame
-	local close = found.Close == true
+	local close = found.Close == true and self._bodies[2] ~= nil
 	if close ~= self._close then
 		self._close = close
 		for index, body in self._bodies do

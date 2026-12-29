@@ -46,18 +46,23 @@
 --	InkBlack, InkWhite, InkYellow, InkOrange, InkRed              thin worn paint for marks
 --
 -- FUNCTIONS
---	Batch(detail?, seed?)            Place(batch, parent, origin?, { Shadow, Hide, Name })
+--	Batch(detail?, seed?)            Place(batch, parent, origin?, { Shadow, Hide, Name,
+--	                                 Dress }). Dress(part, surface) gives the parts a look of your
+--	                                 own, and the kit's surface is then not painted for them.
 --	PlaceAll({ { Batch, Parent, Origin?, Options? } })   many batches at once. The engine takes
 --	                                 a mesh over some two ticks later; Place waits once for a
 --	                                 batch, PlaceAll once for all, so end a set's Build with it.
 --	Copy(parts, parent, from, to, scale?) -> parts   what Place answered for `from`, again at
 --	                                 `to`. Copies share the mesh and are drawn with the first.
---	Together({ job, job, .. }, patience?)   runs functions side by side and returns when all
+--	Together({ job, job, .. }, patience?, points?)   runs functions side by side and returns when all
 --	                                 are done; raises the first fault, or after 120 seconds.
+--	                                 `points` is what each job costs, for Pace.
 --	                                 Place and PlaceAll may be called inside a job.
 --	Pace(points)                     how many points of a mesh building may make in a tick while a
 --	                                 film plays, 0 for no limit. The kit counts them between two
---	                                 pieces; Breathe(points) does so in long work of a set's own.
+--	                                 pieces, before a mesh is handed over and before a surface is
+--	                                 painted; Breathe(points) does so in long work of a set's own.
+--	Ready()                          has the engine compile the kit's shaders ahead of their first use
 --	Lamp(parent, at, colour, brightness, range, { Angle, Shadows, Name }) -> light
 --	                                 a light with an unseen holder. Angle makes it a cone
 --	                                 along the look of `at`. Shadows are off: they cost most.
@@ -123,6 +128,7 @@ return {
 	PlaceAll = Mesh.PlaceAll,
 	Copy = Parts.Copy,
 	Together = Parts.Together,
+	Ready = Surfaces.Ready,
 	Pace = Parts.Pace,
 	Breathe = Parts.Breathe,
 	Lamp = Parts.Lamp,

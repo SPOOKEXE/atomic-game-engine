@@ -8,8 +8,9 @@
 -- a thing where a script has put it and not on its way from the last tick. Set, astronaut,
 -- light and view are all placed there together, so a cut is whole in one picture too.
 --
--- **A set may come later.** `Stand` tells that it is built. A cut into one that is not is
--- made as soon as it is, and `Waits` is true until then.
+-- **What a shot shows may come later.** `Stand` tells that a set is built, `Add` brings what only
+-- some of its shots show, and `Release` says that this is ready. A cut into a shot that misses
+-- something of its own is made as soon as that is there, and `Waits` is true until then.
 --
 -- The view is in `View`, for whoever has the camera.
 local CollectionService = game:GetService("CollectionService")
@@ -88,6 +89,10 @@ function Director.new(sets: { Set }, space: Types.SpaceModule)
 		Scenes = scenes,
 		Sets = sets,
 		Powers = {} :: { [Set]: Power },
+		-- How many pieces a shot still waits for, by its number, and the clips it cannot be shown with
+		-- yet.
+		Owed = {} :: { [number]: number },
+		Unfinished = {} :: { [string]: boolean },
 		Tags = tags,
 		Space = space,
 		-- Who plays in it, to be set before the first cut.
@@ -111,7 +116,7 @@ function Director.new(sets: { Set }, space: Types.SpaceModule)
 		-- Whether the shot starts over at its end in place of the next one.
 		Loop = false,
 		Lit = nil :: Set?,
-		-- The cut that waits for its set.
+		-- The cut that waits for what it shows.
 		Next = nil :: { Index: number, Seconds: number }?,
 	}, Director)
 	return self
@@ -119,8 +124,15 @@ end
 
 export type Director = typeof(Director.new({}, (nil :: any) :: Types.SpaceModule))
 
+-- Cameras leave the other sets out by this tag.
+local function mark(instance: Instance, set: Set)
+	if instance:IsA("BasePart") then
+		CollectionService:AddTag(instance, "Derelict" .. set.Module.Name)
+	end
+end
+
 -- Takes in a set that is built, dark and unseen until a shot is in it. Call it before `root`
--- comes into the world.
+-- comes into the world. Its shots wait from then on for what is in `Later`.
 --
 -- @param module What the set is after all, when a grey one stands in for it.
 function Director.Stand(self: Director, set: Set, root: Instance, module: Types.SetModule)
@@ -138,23 +150,62 @@ function Director.Stand(self: Director, set: Set, root: Instance, module: Types.
 	lamps(power, false)
 	shadows(power, false)
 	self.Powers[set] = power
-	-- Cameras leave the other sets out by this tag. Parts a set makes later get it too.
-	local tag = "Derelict" .. module.Name
-	local function mark(instance: Instance)
-		if instance:IsA("BasePart") then
-			CollectionService:AddTag(instance, tag)
+	for _, later in module.Later or {} do
+		for _, id in later.Shots do
+			self.Owed[id] = (self.Owed[id] or 0) + 1
 		end
 	end
 	for _, instance in root:GetDescendants() do
-		mark(instance)
+		mark(instance, set)
 	end
-	root.DescendantAdded:Connect(mark)
+	-- Parts a set makes later are its own too.
+	root.DescendantAdded:Connect(function(instance: Instance)
+		mark(instance, set)
+	end)
 	if module.See ~= nil then
 		module.See(nil)
 	end
 end
 
--- Whether a cut waits for its set to be built.
+-- Takes a piece of `Later` into its set, which may be on screen. `holder` is not in the world yet.
+function Director.Add(self: Director, set: Set, holder: Instance)
+	for _, instance in holder:GetDescendants() do
+		mark(instance, set)
+	end
+	local more, power = powerOf(holder), self.Powers[set]
+	if self.Lit ~= set then
+		lamps(more, false)
+		shadows(more, false)
+	end
+	for lamp, on in more.Lamps do
+		power.Lamps[lamp] = on
+	end
+	table.move(more.Casters, 1, #more.Casters, #power.Casters + 1, power.Casters)
+	holder.Parent = set.Root
+end
+
+-- Says that shots need not wait for one of their pieces any more.
+function Director.Release(self: Director, shots: { number })
+	for _, id in shots do
+		self.Owed[id] = math.max((self.Owed[id] or 0) - 1, 0)
+	end
+end
+
+-- Whether all that the shot at this place in the film shows is there.
+function Director.Ready(self: Director, index: number): boolean
+	local scene = self.Scenes[index]
+	if scene.Set.Root == nil or (self.Owed[scene.Shot.Id] or 0) > 0 then
+		return false
+	end
+	for _, cue in scene.Shot.Cues or {} do
+		if self.Unfinished[cue.Clip] then
+			return false
+		end
+	end
+	return true
+end
+
+-- Whether a cut waits for what it shows.
 function Director.Waits(self: Director): boolean
 	return self.Next ~= nil
 end
@@ -228,10 +279,10 @@ local function show(self: Director)
 	end
 end
 
--- Cuts to a shot by its place in the film, `seconds` into it, now or when its set stands.
+-- Cuts to a shot by its place in the film, `seconds` into it, now or when it is ready.
 function Director.Cut(self: Director, index: number, seconds: number)
 	local scene = self.Scenes[index]
-	if scene.Set.Root == nil then
+	if not self:Ready(index) then
 		self.Next = { Index = index, Seconds = seconds }
 		return
 	end

@@ -174,6 +174,8 @@ local function Draw(
 	-- Long seams are on the X axis of a tube or on its Y axis. The shader starts its count of threads there.
 	local upright = if math.abs(math.sin(tube.SeamAngle)) > 0.5 then 1 else 0
 	for row, along in rings do
+		-- Each vertex asks every fold of the limb.
+		Sheet.Breathe(columns * 8)
 		local skin = Carried(tube.Carry, along)
 		-- A sewn band's rims turn under.
 		local rim = if out and (row == 1 or row == rows) then -0.0055 else 0
@@ -262,6 +264,7 @@ local function BendMorph(sheet: Sheet.Sheet, first: number, columns: number, tub
 	for row, along in rings do
 		local near = (along - middle) / size
 		if math.abs(near) < 2.2 then
+			Sheet.Breathe(columns * 8)
 			for column = 0, columns - 1 do
 				local angle = column / columns * TAU
 				local turn = (angle - inside + math.pi) % TAU - math.pi

@@ -400,8 +400,12 @@ type Canvas = { Pixels: buffer, Wide: number, High: number }
 
 local function canvas(wide: number, high: number): Canvas
 	local pixels = buffer.create(wide * high * 4)
-	for at = 0, wide * high - 1 do
+	for at = 0, wide - 1 do
 		buffer.writeu32(pixels, at * 4, GROUND)
+	end
+	-- The other rows are the first one again, as a copy costs next to nothing.
+	for row = 1, high - 1 do
+		buffer.copy(pixels, row * wide * 4, pixels, 0, wide * 4)
 	end
 	return { Pixels = pixels, Wide = wide, High = high }
 end

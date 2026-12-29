@@ -2,8 +2,8 @@
 // and played on their own side: the server holds none of it and sends none of it, a player
 // who comes late starts at the start, and the keys of one do nothing to the other's.
 //
-// A film starts with the set of its first shot and builds the others while it plays, so a
-// test that cuts into one of those, or counts parts, waits for it.
+// A film starts with what its first shot shows and builds the rest while it plays, so a
+// test that cuts into another set, or counts parts, waits for it.
 //
 // The sets are the grey ones, which build in a moment. That the finished ones build on a
 // player's side is the case at the end.
@@ -113,6 +113,29 @@ namespace {
 			return false;
 		}
 
+		// A piece of the outside that only some shots show: how many parts it has, and how many
+		// of them are to be seen.
+		struct Piece {
+			size_t Parts = 0;
+			size_t Shown = 0;
+		};
+
+		Piece Look(size_t player, const char *name) {
+			Piece piece;
+			On(player, [&](Store &store) {
+				const Entity set = store.FindFirstChild(engine::scene::WorkspaceOf(store), "SetExterior");
+				const Entity root = set == NULL_ENTITY ? set : store.FindFirstChild(set, name);
+				if (root == NULL_ENTITY) return;
+				store.EachDescendant(root, [&](Entity entity) {
+					bool visible = false;
+					if (!store.GetProperty(entity, Name("Visible"), &visible, sizeof(visible))) return;
+					piece.Parts++;
+					piece.Shown += visible ? 1 : 0;
+				});
+			});
+			return piece;
+		}
+
 		// Presses and lets go of a key of one player.
 		void Press(size_t player, KeyCode key) {
 			for (const bool down : {true, false}) {
@@ -214,13 +237,36 @@ TEST_CASE("the space demo's sets are built on the player's side", "[slow][studio
 	SpaceScreening theatre(false);
 	const size_t player = theatre.Join("player");
 	REQUIRE(theatre.Begins(player, 6000));
+	CHECK(theatre.See(player).Shot == 1);
 	theatre.On(player, [](Store &store) {
 		CHECK(PartsIn(store, "SetExterior") > 100);
-		// The film does not wait for what its first shots do not show.
+		// The film does not wait for what its first shot does not show.
 		CHECK(PartsIn(store, "SetBreach") == 0);
 	});
+	CHECK(theatre.Look(player, "Gantry").Parts == 0);
+	CHECK(theatre.Look(player, "Tug").Parts == 0);
+
+	// What a later shot brings stands unseen until that shot, and no cut waits for it.
+	const double began = theatre.See(player).Seconds;
+	int frames = 0;
+	size_t early = 0;
+	while (theatre.See(player).Shot < 3 && frames < 1200) {
+		theatre.Frame();
+		frames++;
+		if (theatre.See(player).Shot < 3)
+			early += theatre.Look(player, "Gantry").Shown + theatre.Look(player, "Tug").Shown;
+	}
+	CHECK(early == 0);
+	CHECK(frames * double(TICK) == Approx(10 - began).margin(3 * TICK));
+	CHECK(theatre.Look(player, "Gantry").Shown > 10);
+	CHECK(theatre.Look(player, "Tug").Shown == 0);
+	REQUIRE(theatre.Reaches(player, 4));
+	CHECK(theatre.Look(player, "Gantry").Shown == 0);
+	CHECK(theatre.Look(player, "Tug").Shown > 10);
+
+	// The first shot inside is the sixth, and all sets stand before it.
 	REQUIRE(theatre.Stands(player, 6000));
-	CHECK(theatre.See(player).Shot == 1);
+	CHECK(theatre.See(player).Shot < 6);
 	theatre.On(player, [](Store &store) {
 		// The grey set that stands in for one that failed has a few dozen.
 		for (const char *set : SETS) {

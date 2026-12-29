@@ -39,7 +39,15 @@ local Sheet = {}
 -- What is sewn. The shader looks for seams on these.
 local SOFT = { [Surfaces.Cloth] = true, [Surfaces.Orange] = true, [Surfaces.Glove] = true, [Surfaces.Strap] = true }
 local NO_SEAM = 1
+-- Vertices that are worked on between two breaths.
+local SLICE = 512
 local TAU = 2 * math.pi
+
+-- What all long work on a sheet calls between two pieces, with what the last was worth: a point is a
+-- vertex of the film's kit. It goes on at once, unless who builds has put another in its place that
+-- waits.
+function Sheet.Rush(_points: number) end
+Sheet.Breathe = Sheet.Rush :: (points: number) -> ()
 
 function Sheet.new(): Sheet
 	return {
@@ -117,6 +125,7 @@ end
 function Sheet.GridNormals(sheet: Sheet, first: number, rows: number, columns: number, wrap: boolean, flip: boolean?)
 	local position, normal = sheet.Position, sheet.Normal
 	for row = 0, rows - 1 do
+		Sheet.Breathe(columns * 2)
 		local below, above = math.max(row - 1, 0) * columns, math.min(row + 1, rows - 1) * columns
 		for column = 0, columns - 1 do
 			local left = if wrap then (column - 1) % columns else math.max(column - 1, 0)
@@ -389,10 +398,13 @@ function Sheet.Mirror(sheet: Sheet, source: Sheet, other: { number })
 	end
 end
 
--- Adds a copy of `source` as it is.
-function Sheet.Copy(sheet: Sheet, source: Sheet)
+-- Adds a copy of `source` as it is, or of only so many of its first vertices and indices.
+function Sheet.Copy(sheet: Sheet, source: Sheet, vertices: number?, indices: number?)
 	local first = sheet.Count
-	for index = 1, source.Count do
+	for index = 1, vertices or source.Count do
+		if index % SLICE == 0 then
+			Sheet.Breathe(SLICE * 2)
+		end
 		Sheet.Add(
 			sheet,
 			source.Position[index],
@@ -408,8 +420,9 @@ function Sheet.Copy(sheet: Sheet, source: Sheet)
 			source.Round[index]
 		)
 	end
-	for _, vertex in source.Indices do
-		table.insert(sheet.Indices, first + vertex)
+	local from = source.Indices
+	for index = 1, indices or #from do
+		table.insert(sheet.Indices, first + from[index])
 	end
 end
 
@@ -443,6 +456,7 @@ function Sheet.Bury(sheet: Sheet)
 	-- For each vertex the solids round it, by number.
 	local round: { [number]: { [number]: boolean } } = {}
 	for number, solid in sheet.Solids do
+		Sheet.Breathe(sheet.Count // 8)
 		for vertex, skin in sheet.Skin do
 			if skin[1] == solid.Joint and #skin == 2 and Inside(solid, sheet.Position[vertex]) then
 				local list = round[vertex] or {}
@@ -480,6 +494,9 @@ function Sheet.Commit(sheet: Sheet, half: number, middle: Vector3, name: string)
 	local vertices = buffer.create(sheet.Count * STRIDE)
 	local writef32, writeu16 = buffer.writef32, buffer.writeu16
 	for index = 1, sheet.Count do
+		if index % SLICE == 0 then
+			Sheet.Breathe(SLICE * 4)
+		end
 		local base = (index - 1) * STRIDE
 		local p, n, c = sheet.Position[index] - middle, sheet.Normal[index], sheet.Cloth[index]
 		writef32(vertices, base, p.X)
@@ -514,6 +531,8 @@ function Sheet.Commit(sheet: Sheet, half: number, middle: Vector3, name: string)
 	for index, vertex in sheet.Indices do
 		buffer.writeu32(indices, (index - 1) * 4, vertex)
 	end
+	-- The engine checks and sends every vertex too.
+	Sheet.Breathe(sheet.Count)
 	local mesh = Instance.new("EditableMesh")
 	mesh.Name = name
 	local taken = mesh:SetGeometryFromBuffer({

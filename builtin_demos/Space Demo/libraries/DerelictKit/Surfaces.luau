@@ -4,6 +4,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Paint = require(script.Parent.Paint)
+local Parts = require(script.Parent.Parts)
 local RECIPES = require(script.Parent.Recipes)
 
 type Sheet = Paint.Sheet
@@ -300,6 +301,29 @@ local function SpecialMaterial(name: string, look: Special): Material
 	return material
 end
 
+-- The shader of what is painted. Holes cannot reject hidden pixels early, so only surfaces that have
+-- them pay for it.
+local function Worn(holes: boolean): string
+	return if holes
+		then Shader("DerelictWornCut", (string.gsub(WORN, "HOLES", "if (footprint < 3.0 && colour.a < 0.5) discard;")))
+		else Shader("DerelictWorn", (string.gsub(WORN, "HOLES", "")))
+end
+
+-- Puts all shaders of the kit into the world, on materials nothing wears, and paints nothing. The
+-- engine makes those ready behind the picture, and one that a part wears first it waits for.
+function Surfaces.Ready()
+	local names = { Worn(false), Worn(true) }
+	for name, source in SOURCES do
+		table.insert(names, Shader(name, source))
+	end
+	for _, name in names do
+		local material = Instance.new("Material")
+		material.Name = `Unworn{name}`
+		material.Shader = name
+		material.Parent = store
+	end
+end
+
 -- The Material of a surface, painted on first use.
 function Surfaces.Material(name: string): Material
 	local ready = materials[name]
@@ -342,10 +366,7 @@ function Surfaces.Material(name: string): Material
 	material.PackedRoughnessChannel = 0
 	material.PackedMetalnessChannel = 1
 	material.PackedOcclusionChannel = 2
-	-- Holes cannot reject hidden pixels early, so only surfaces that have them pay for it.
-	material.Shader = if recipe.Cut
-		then Shader("DerelictWornCut", (string.gsub(WORN, "HOLES", "if (footprint < 3.0 && colour.a < 0.5) discard;")))
-		else Shader("DerelictWorn", (string.gsub(WORN, "HOLES", "")))
+	material.Shader = Worn(recipe.Cut == true)
 	material:SetMaterialTexture("far", graph:GetImage("far"))
 	material:SetMaterialTexture("grime", Surfaces.Grime())
 	material:SetMaterialParameter("span", recipe.Span)
@@ -387,11 +408,19 @@ export type WearOptions = {
 	Glow: number?,
 }
 
--- Dresses a part of the kit's own meshes.
+-- What the first painting of a surface is worth in points: all that `Pace` gives a tick, so no two
+-- fall into one.
+local PAINTING = 6000
+
+-- Dresses a part of the kit's own meshes. While building is paced, a surface nobody wore yet waits
+-- for its turn to be painted.
 function Surfaces.Wear(part: BasePart, name: string, options: WearOptions?)
 	local choice: WearOptions = options or {}
 	local look = SPECIAL[name]
 	part.Color = choice.Tint or (if look ~= nil then look.Color else Color3.new(1, 1, 1))
+	if look == nil and materials[name] == nil then
+		Parts.Breathe(PAINTING)
+	end
 	part.MaterialInstance = Surfaces.Material(name)
 	if look ~= nil then
 		part.Transparency = look.Transparency or 0
