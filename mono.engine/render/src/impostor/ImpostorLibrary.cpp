@@ -372,7 +372,7 @@ namespace engine::render {
 	// --- Resources ------------------------------------------------------------
 
 	bool ImpostorLibrary::Load(RendererAccess::Impl &state) {
-		if (Tried) return CheckPipeline != nullptr && Clamp != nullptr;
+		if (Tried) return Arriving.has_value() || CheckPipeline != nullptr;
 		Tried = true;
 		SDL_GPUSamplerCreateInfo sampler{};
 		sampler.min_filter = sampler.mag_filter = SDL_GPU_FILTER_LINEAR;
@@ -382,50 +382,58 @@ namespace engine::render {
 		sampler.max_lod = float(IMPOSTOR_LEVELS);
 		Clamp = SDL_CreateGPUSampler(state.Device, &sampler);
 
-		SDL_GPUShader *const vertex =
-			state.LoadShader("impostor-check.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2);
-		SDL_GPUShader *const fragment =
-			state.LoadShader("impostor-check.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0);
-		if (vertex != nullptr && fragment != nullptr) {
-			SDL_GPUColorTargetDescription colour{};
-			colour.format = IMPOSTOR_FORMATS[0];
-			SDL_GPUGraphicsPipelineCreateInfo info{};
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.target_info.color_target_descriptions = &colour;
-			info.target_info.num_color_targets = 1;
-			CheckPipeline = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
-		}
-		state.Graphics.ReleaseShader(vertex);
-		state.Graphics.ReleaseShader(fragment);
-		if (CheckPipeline == nullptr || Clamp == nullptr) {
+		if (Clamp == nullptr) {
 			ENGINE_WARN("impostors: far meshes keep their coarsest level: {}", SDL_GetError());
 			return false;
 		}
-		if (std::ranges::all_of(IMPOSTOR_PACKED_FORMATS, [&](SDL_GPUTextureFormat format) {
-				return SDL_GPUTextureSupportsFormat(
-					state.Device, format, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER
-				);
-			}))
-			// A driver that has not seen it takes seconds for it, so no frame waits.
-			Packer = Comparisons.Start("impostor pack pipeline", [&state] {
-				return state.MakeComputePipeline({"impostor-pack.comp", 3, 0, 0, 1, IMPOSTOR_PACK_GROUP, 1});
-			});
-		else
-			Offer();
+		const bool packs = std::ranges::all_of(IMPOSTOR_PACKED_FORMATS, [&](SDL_GPUTextureFormat format) {
+			return SDL_GPUTextureSupportsFormat(
+				state.Device, format, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER
+			);
+		});
+		// A driver that has not seen them takes seconds for them, so no frame waits.
+		Arriving = Comparisons.Start("impostor pipelines", [&state, packs] {
+			Pipelines made;
+			SDL_GPUShader *const vertex =
+				state.LoadShader("impostor-check.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2);
+			SDL_GPUShader *const fragment =
+				state.LoadShader("impostor-check.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 0);
+			if (vertex != nullptr && fragment != nullptr) {
+				SDL_GPUColorTargetDescription colour{};
+				colour.format = IMPOSTOR_FORMATS[0];
+				SDL_GPUGraphicsPipelineCreateInfo info{};
+				info.vertex_shader = vertex;
+				info.fragment_shader = fragment;
+				info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+				info.target_info.color_target_descriptions = &colour;
+				info.target_info.num_color_targets = 1;
+				made.Check = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
+			}
+			if (made.Check == nullptr)
+				ENGINE_WARN("impostors: far meshes keep their coarsest level: {}", SDL_GetError());
+			for (SDL_GPUShader *const shader : {vertex, fragment})
+				if (shader != nullptr) SDL_ReleaseGPUShader(state.Device, shader);
+			if (packs && made.Check != nullptr)
+				made.Pack =
+					state.MakeComputePipeline({"impostor-pack.comp", 3, 0, 0, 1, IMPOSTOR_PACK_GROUP, 1});
+			return made;
+		});
 		return true;
 	}
 
-	bool ImpostorLibrary::PackerThere() {
-		if (!Packer) return true;
+	bool ImpostorLibrary::PipelinesThere() {
+		if (!Arriving) return true;
 		Comparisons.Poll();
-		if (!Packer->Ready()) return false;
-		const parallel::Arrival<SDL_GPUComputePipeline *> made = *std::exchange(Packer, std::nullopt);
-		PackPipeline = made.Failed() ? nullptr : made.Take();
+		if (!Arriving->Ready()) return false;
+		const parallel::Arrival<Pipelines> arrived = *std::exchange(Arriving, std::nullopt);
+		if (!arrived.Failed()) {
+			const Pipelines made = arrived.Take();
+			CheckPipeline = made.Check;
+			PackPipeline = made.Pack;
+		}
 		Offer();
-		return true;
+		return CheckPipeline != nullptr;
 	}
 
 	void ImpostorLibrary::Offer() {
@@ -872,7 +880,7 @@ namespace engine::render {
 			Ledger.Stick();
 			return;
 		}
-		if (!PackerThere()) return;
+		if (!PipelinesThere()) return;
 		const ImpostorLedger::Turn turn = Ledger.Next();
 		Collect(state.Device);
 		if (turn.Subject == nullptr) {
@@ -908,9 +916,9 @@ namespace engine::render {
 		Rewind();
 		Recorded = nullptr;
 		ReleaseWork(device);
-		if (Packer) {
+		if (Arriving) {
 			Comparisons.Join();
-			(void)PackerThere();
+			(void)PipelinesThere();
 		}
 		if (CheckPipeline != nullptr)
 			SDL_ReleaseGPUGraphicsPipeline(device, std::exchange(CheckPipeline, nullptr));

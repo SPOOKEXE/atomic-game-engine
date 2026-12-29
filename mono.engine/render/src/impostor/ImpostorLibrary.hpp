@@ -136,6 +136,11 @@ namespace engine::render {
 			Ledger.Want(std::move(subject));
 		}
 
+		// Says that this view will want atlases once what they are drawn with is there.
+		void Await() {
+			Ledger.Await();
+		}
+
 		// Whether `Step` has something to do.
 		bool Pending() const {
 			// `Step` also gives the working images back once they have rested.
@@ -200,8 +205,9 @@ namespace engine::render {
 
 	  private:
 		bool Load(RendererAccess::Impl &state);
-		// Whether it is known how atlases are kept: `Packer` is done, or there is none.
-		bool PackerThere();
+		// Whether an atlas can be made, and it is known how it is kept: `Arriving` is done, or there
+		// is none.
+		bool PipelinesThere();
 		// Tells the ledger how many atlases the budget holds.
 		void Offer();
 		bool LoadWork(RendererAccess::Impl &state);
@@ -265,8 +271,12 @@ namespace engine::render {
 		// milliseconds in an unoptimised build.
 		using Verdict = std::array<ImpostorMatch, 2>;
 		std::optional<parallel::Arrival<Verdict>> Comparing;
-		// `PackPipeline` while it is made. Nothing is baked until then.
-		std::optional<parallel::Arrival<SDL_GPUComputePipeline *>> Packer;
+		// `CheckPipeline` and `PackPipeline` while they are made. Nothing is baked until then.
+		struct Pipelines {
+			SDL_GPUGraphicsPipeline *Check = nullptr;
+			SDL_GPUComputePipeline *Pack = nullptr;
+		};
+		std::optional<parallel::Arrival<Pipelines>> Arriving;
 		parallel::TaskScope Comparisons{
 			"render.impostors", parallel::TaskLane::Background, core::ProfileCategory::Render
 		};

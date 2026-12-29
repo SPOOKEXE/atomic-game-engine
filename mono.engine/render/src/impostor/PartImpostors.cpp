@@ -340,7 +340,7 @@ namespace engine::render {
 				Candidates.push_back(CandidateOf(row, index, slot));
 			}
 		}
-		if (Candidates.empty() || !Load(state) || !LoadPicture(state)) return;
+		if (Candidates.empty() || !Load(state) || Picture == nullptr) return;
 		std::vector<ShadowRow> shown;
 		for (uint32_t picture = 0; picture < looks.size(); ++picture) {
 			const PartPictureLook &look = looks[picture];
@@ -495,57 +495,104 @@ namespace engine::render {
 
 	// --- Drawing --------------------------------------------------------------
 
+	void PartImpostors::Describe(RendererAccess::Impl &state) {
+		// The recipe copies what `info` points at.
+		const auto add = [&](const char *name,
+							 TargetPipeline &slot,
+							 const SDL_GPUGraphicsPipelineCreateInfo &info,
+							 const Program &vertex,
+							 const Program &fragment) {
+			Builds.push_back({name, &slot, PipelineRecipe(info), vertex, fragment});
+		};
+		constexpr Program INSTANCES{"part-impostor.vert", 0, 2, 5};
+		std::array<SDL_GPUColorTargetDescription, IMPOSTOR_FORMATS.size()> images{};
+		for (size_t image = 0; image < images.size(); ++image)
+			images[image].format = IMPOSTOR_FORMATS[image];
+		SDL_GPUGraphicsPipelineCreateInfo info = state.VariantOpaqueInfo;
+		// Each task loads its own.
+		info.vertex_shader = info.fragment_shader = nullptr;
+		info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+		info.depth_stencil_state.enable_depth_test = true;
+		info.depth_stencil_state.enable_depth_write = true;
+		info.depth_stencil_state.compare_op = OwnDepth::NEARER;
+		info.target_info.depth_stencil_format = state.DepthFormat;
+		info.target_info.color_target_descriptions = images.data();
+		info.target_info.num_color_targets = Uint32(images.size());
+		constexpr Program BAKED{"impostor-bake-part.frag", 11, 1, 0};
+		add("bake", BakeWhole, info, {"opaque.vert", 0, 1, 6}, BAKED);
+		info.vertex_input_state = {};
+		add("packed bake", BakePacked, info, {"packed-opaque.vert", 0, 2, 5}, BAKED);
+
+		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		info.depth_stencil_state.compare_op = SceneDepth::NEARER;
+		info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
+		info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
+		add("surface", Surface, info, INSTANCES, {"part-impostor.frag", 3, 1, 0});
+
+		SDL_GPUColorTargetDescription colour{};
+		colour.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		info.target_info.color_target_descriptions = &colour;
+		info.target_info.num_color_targets = 1;
+		add("mirror", Picture, info, INSTANCES, {"part-impostor-forward.frag", 6, 4, 1});
+
+		colour.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
+		info.depth_stencil_state.enable_depth_write = false;
+		info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
+		add("motion",
+			Motion,
+			info,
+			{"part-impostor-velocity.vert", 0, 2, 8},
+			{"impostor-velocity.frag", 3, 1, 0});
+
+		info = state.VariantShadowInfo;
+		info.vertex_shader = info.fragment_shader = nullptr;
+		info.vertex_input_state = {};
+		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+		add("shadow", Shadow, info, INSTANCES, {"impostor-shadow.frag", 3, 1, 0});
+	}
+
 	bool PartImpostors::Load(RendererAccess::Impl &state) {
-		if (Tried) return Surface != nullptr && BakeWhole != nullptr;
-		Tried = true;
-		SDL_GPUShader *const whole = state.LoadShader("opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1, 6);
-		SDL_GPUShader *const packed =
-			state.LoadShader("packed-opaque.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
-		SDL_GPUShader *const bake =
-			state.LoadShader("impostor-bake-part.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 1);
-		if (whole != nullptr && packed != nullptr && bake != nullptr) {
-			std::array<SDL_GPUColorTargetDescription, IMPOSTOR_FORMATS.size()> images{};
-			for (size_t image = 0; image < images.size(); ++image)
-				images[image].format = IMPOSTOR_FORMATS[image];
-			SDL_GPUGraphicsPipelineCreateInfo info = state.VariantOpaqueInfo;
-			info.vertex_shader = whole;
-			info.fragment_shader = bake;
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.depth_stencil_state.enable_depth_test = true;
-			info.depth_stencil_state.enable_depth_write = true;
-			info.depth_stencil_state.compare_op = OwnDepth::NEARER;
-			info.target_info.color_target_descriptions = images.data();
-			info.target_info.num_color_targets = Uint32(images.size());
-			info.target_info.depth_stencil_format = state.DepthFormat;
-			BakeWhole = state.Graphics.Create(info);
-			info.vertex_shader = packed;
-			info.vertex_input_state = {};
-			BakePacked = state.Graphics.Create(info);
+		if (!std::exchange(Tried, true)) {
+			Describe(state);
+			for (Build &build : Builds)
+				(void)Making.Start("part impostor pipeline", [&state, &build] {
+					const auto load = [&](const Program &program, SDL_GPUShaderStage stage) {
+						return state.LoadShader(
+							program.Name, stage, program.Samplers, program.Uniforms, program.Storages
+						);
+					};
+					SDL_GPUGraphicsPipelineCreateInfo &info = build.Recipe.Info;
+					info.vertex_shader = load(build.Vertex, SDL_GPU_SHADERSTAGE_VERTEX);
+					info.fragment_shader = load(build.Fragment, SDL_GPU_SHADERSTAGE_FRAGMENT);
+					if (info.vertex_shader != nullptr && info.fragment_shader != nullptr)
+						build.Made = SDL_CreateGPUGraphicsPipeline(state.Device, &info);
+					// SDL's error string is per thread.
+					if (build.Made == nullptr) build.Error = SDL_GetError();
+				});
 		}
-		SDL_GPUShader *const vertex =
-			state.LoadShader("part-impostor.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
-		SDL_GPUShader *const fragment =
-			state.LoadShader("part-impostor.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-		if (vertex != nullptr && fragment != nullptr) {
-			SDL_GPUGraphicsPipelineCreateInfo info = state.VariantOpaqueInfo;
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.vertex_input_state = {};
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.depth_stencil_state.enable_depth_test = true;
-			info.depth_stencil_state.enable_depth_write = true;
-			info.depth_stencil_state.compare_op = SceneDepth::NEARER;
-			info.target_info.color_target_descriptions = state.VariantGBufferTargets.data();
-			info.target_info.num_color_targets = Uint32(state.VariantGBufferTargets.size());
-			info.target_info.depth_stencil_format = state.DepthFormat;
-			Surface = state.Graphics.Create(info);
+		if (!Builds.empty()) {
+			Making.Poll();
+			if (Making.Outstanding() != 0) {
+				// A still picture is drawn again, because its impostors only wait for this.
+				state.Impostors->Await();
+				return false;
+			}
+			Keep(state);
 		}
-		for (SDL_GPUShader *const shader : {whole, packed, bake, vertex, fragment})
-			state.Graphics.ReleaseShader(shader);
-		if (Surface != nullptr && BakeWhole != nullptr) return true;
-		ENGINE_WARN("impostors: far parts keep their coarsest mesh: {}", SDL_GetError());
-		return false;
+		return Surface != nullptr && BakeWhole != nullptr;
+	}
+
+	void PartImpostors::Keep(RendererAccess::Impl &state) {
+		for (Build &build : Builds) {
+			SDL_GPUShader *const vertex = build.Recipe.Info.vertex_shader;
+			SDL_GPUShader *const fragment = build.Recipe.Info.fragment_shader;
+			*build.Slot = state.Graphics.Keep(build.Made, std::move(build.Recipe));
+			state.Graphics.ReleaseShader(vertex);
+			state.Graphics.ReleaseShader(fragment);
+			if (build.Made == nullptr)
+				ENGINE_WARN("impostors: far parts go without their {} pipeline: {}", build.Name, build.Error);
+		}
+		Builds.clear();
 	}
 
 	bool PartImpostors::RowBuffer::Send(
@@ -644,34 +691,7 @@ namespace engine::render {
 		std::span<SDL_GPUBuffer *const, 2> before,
 		TargetFormats formats
 	) {
-		if (!Sent) return 0;
-		if (!std::exchange(MotionTried, true)) {
-			SDL_GPUShader *const vertex =
-				state.LoadShader("part-impostor-velocity.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 8);
-			SDL_GPUShader *const fragment =
-				state.LoadShader("impostor-velocity.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-			if (vertex != nullptr && fragment != nullptr) {
-				SDL_GPUColorTargetDescription colour{};
-				colour.format = SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT;
-				SDL_GPUGraphicsPipelineCreateInfo info = state.VariantOpaqueInfo;
-				info.vertex_shader = vertex;
-				info.fragment_shader = fragment;
-				info.vertex_input_state = {};
-				info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-				info.depth_stencil_state.enable_depth_test = true;
-				info.depth_stencil_state.enable_depth_write = false;
-				info.depth_stencil_state.compare_op = SceneDepth::NEARER_OR_SAME;
-				info.target_info.color_target_descriptions = &colour;
-				info.target_info.num_color_targets = 1;
-				info.target_info.depth_stencil_format = state.DepthFormat;
-				Motion = state.Graphics.Create(info, formats);
-			}
-			state.Graphics.ReleaseShader(vertex);
-			state.Graphics.ReleaseShader(fragment);
-			if (Motion == nullptr) ENGINE_WARN("impostors: no motion vectors: {}", SDL_GetError());
-		}
-		if (Motion == nullptr) return 0;
+		if (!Sent || Motion == nullptr) return 0;
 		state.Graphics.Bind(pass, Motion, formats);
 		BindRows(state, pass, Rows);
 		SDL_BindGPUVertexStorageBuffers(pass, 6, before.data(), Uint32(before.size()));
@@ -744,23 +764,6 @@ namespace engine::render {
 	) {
 		Cast.clear();
 		if (rows.empty()) return true;
-		if (!std::exchange(ShadowTried, true)) {
-			SDL_GPUShader *const vertex =
-				state.LoadShader("part-impostor.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
-			SDL_GPUShader *const fragment =
-				state.LoadShader("impostor-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
-			if (vertex != nullptr && fragment != nullptr) {
-				SDL_GPUGraphicsPipelineCreateInfo info = state.VariantShadowInfo;
-				info.vertex_shader = vertex;
-				info.fragment_shader = fragment;
-				info.vertex_input_state = {};
-				info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-				Shadow = state.Graphics.Create(info);
-			}
-			state.Graphics.ReleaseShader(vertex);
-			state.Graphics.ReleaseShader(fragment);
-			if (Shadow == nullptr) ENGINE_WARN("impostors: parts cast their meshes: {}", SDL_GetError());
-		}
 		if (Shadow == nullptr) return false;
 		const std::vector<ShownRow> sorted = Group(rows, Cast);
 		if (ShadowRows.Send(state.Device, command, sorted)) return true;
@@ -795,36 +798,6 @@ namespace engine::render {
 
 	// --- Mirrors and doorways --------------------------------------------------
 
-	bool PartImpostors::LoadPicture(RendererAccess::Impl &state) {
-		if (std::exchange(PictureTried, true)) return Picture != nullptr;
-		SDL_GPUShader *const vertex =
-			state.LoadShader("part-impostor.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, 5);
-		SDL_GPUShader *const fragment =
-			state.LoadShader("part-impostor-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 6, 4, 1);
-		if (vertex != nullptr && fragment != nullptr) {
-			SDL_GPUColorTargetDescription light{};
-			light.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
-			SDL_GPUGraphicsPipelineCreateInfo info = state.VariantOpaqueInfo;
-			info.vertex_shader = vertex;
-			info.fragment_shader = fragment;
-			info.vertex_input_state = {};
-			info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-			info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-			info.depth_stencil_state.enable_depth_test = true;
-			info.depth_stencil_state.enable_depth_write = true;
-			info.depth_stencil_state.compare_op = SceneDepth::NEARER;
-			info.target_info.color_target_descriptions = &light;
-			info.target_info.num_color_targets = 1;
-			info.target_info.depth_stencil_format = state.DepthFormat;
-			Picture = state.Graphics.Create(info);
-		}
-		state.Graphics.ReleaseShader(vertex);
-		state.Graphics.ReleaseShader(fragment);
-		if (Picture == nullptr)
-			ENGINE_WARN("impostors: mirrors and doorways draw meshes: {}", SDL_GetError());
-		return Picture != nullptr;
-	}
-
 	uint32_t PartImpostors::DrawPicture(
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
@@ -858,6 +831,15 @@ namespace engine::render {
 	}
 
 	void PartImpostors::Release(SDL_GPUDevice *device) {
+		// What was kept goes with `Graphics`, and nobody has what is still being made.
+		Making.Join();
+		for (const Build &build : Builds) {
+			if (build.Made != nullptr) SDL_ReleaseGPUGraphicsPipeline(device, build.Made);
+			for (SDL_GPUShader *const shader :
+				 {build.Recipe.Info.vertex_shader, build.Recipe.Info.fragment_shader})
+				if (shader != nullptr) SDL_ReleaseGPUShader(device, shader);
+		}
+		Builds.clear();
 		Clear();
 		Rows.Release(device);
 		ShadowRows.Release(device);

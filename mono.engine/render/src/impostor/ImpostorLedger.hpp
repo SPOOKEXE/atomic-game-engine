@@ -199,6 +199,11 @@ namespace engine::render {
 		// Asks for an atlas, unless there is one of this recipe or it was refused.
 		void Want(ImpostorSubject subject);
 
+		// Says that this view has more to want as soon as it can.
+		void Await() {
+			Resting = true;
+		}
+
 		// Reads some more of the mesh that is worth the most, once a frame.
 		void Read(const MeshTable &meshes);
 
@@ -305,7 +310,8 @@ namespace engine::render {
 		std::vector<ImpostorAtlas> Dropped;
 		// Whether what is wanted cannot be made while the view stays as it is.
 		bool Stuck = false;
-		// Whether a mesh that changed a moment ago is wanted.
+		// Whether something is wanted that only time is missing for, such as a mesh that changed a
+		// moment ago.
 		bool Resting = false;
 		// Whether an atlas that was there already was only found once it was wanted, so that
 		// what is drawn of this view does not show it yet.

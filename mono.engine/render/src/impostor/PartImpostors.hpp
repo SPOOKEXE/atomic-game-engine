@@ -18,6 +18,7 @@
 #include "upscale/TemporalViews.hpp"
 
 #include <engine/core/types/Vector3.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/scene/DrawInstance.hpp>
 
 #include <SDL3/SDL_gpu.h>
@@ -27,6 +28,8 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -221,6 +224,21 @@ namespace engine::render {
 		void Release(SDL_GPUDevice *device);
 
 	  private:
+		// A shader of the engine's own, with how many of each it reads.
+		struct Program {
+			std::string_view Name;
+			uint32_t Samplers = 0, Uniforms = 0, Storages = 0;
+		};
+		// One of the pipelines, while a task makes it.
+		struct Build {
+			// For the log.
+			const char *Name;
+			TargetPipeline *Slot;
+			PipelineRecipe Recipe;
+			Program Vertex, Fragment;
+			SDL_GPUGraphicsPipeline *Made = nullptr;
+			std::string Error{};
+		};
 		// Parts that share an atlas.
 		struct Look {
 			uint64_t Key = 0;
@@ -275,8 +293,15 @@ namespace engine::render {
 		void
 		WantAll(RendererAccess::Impl &state, const View &view, std::span<const scene::DrawInstance> rows);
 
+		// Lists all pipelines in `Builds`.
+		void Describe(RendererAccess::Impl &state);
+		// Has them made behind the frame, because a driver that has not seen them takes long
+		// for them. Parts stay meshes until they are there.
+		//
+		// @return Whether parts can be baked and drawn.
 		bool Load(RendererAccess::Impl &state);
-		bool LoadPicture(RendererAccess::Impl &state);
+		// Puts what was made in its place.
+		void Keep(RendererAccess::Impl &state);
 		uint32_t
 		LookOf(RendererAccess::Impl &state, const View &view, const scene::DrawInstance &row, uint32_t index);
 		void Want(
@@ -325,8 +350,13 @@ namespace engine::render {
 		std::vector<Candidate> Candidates;
 		bool Listed = false;
 
-		bool Tried = false, MotionTried = false, ShadowTried = false, PictureTried = false;
+		bool Tried = false;
 		TargetPipeline BakeWhole, BakePacked, Surface, Motion, Shadow, Picture;
+		std::vector<Build> Builds;
+		// Goes before `Builds`, which its tasks write into.
+		parallel::TaskScope Making{
+			"render.part-impostors", parallel::TaskLane::Background, core::ProfileCategory::Render
+		};
 	};
 
 	void ReleasePartImpostors(RendererAccess::Impl &state);
