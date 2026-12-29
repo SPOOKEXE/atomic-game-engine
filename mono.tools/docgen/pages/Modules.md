@@ -449,6 +449,7 @@ Guides and invariants for `mono.engine/scene/`.
 - @subpage md_mono_8engine_2scene_2AGENTS "Invariants"
 - @subpage md_mono_8engine_2scene_2docs_2GpuBodyField
 - @subpage md_mono_8engine_2scene_2docs_2GpuParticleField
+- @subpage md_mono_8engine_2scene_2docs_2InstanceGroup
 
 @htmlonly
 </div>

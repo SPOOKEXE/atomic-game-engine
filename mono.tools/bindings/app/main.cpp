@@ -5401,6 +5401,17 @@ declare task: {
 					   "boolean\n";
 				out << "\tfunction ClearBodies(self): boolean\n";
 			}
+			if (name == "InstanceGroup") {
+				out << "\t-- A point is 48 bytes: position, turn (x, y, z of a quaternion) and scale as float32,\n"
+					   "\t-- RGBA8 colour, the mesh's Index as uint32, and a float32 value. Nought past the\n"
+					   "\t-- position is a whole point. Points count from 0. False when refused.\n";
+				out << "\tfunction SetPoints(self, points: buffer): boolean\n";
+				out << "\tfunction WritePoints(self, first: number, points: buffer): boolean\n";
+				out << "\tfunction SetFrames(self, frames: { CFrame }, mesh: number?): boolean\n";
+				out << "\tfunction AddFrames(self, frames: { CFrame }, mesh: number?): boolean\n";
+				out << "\tfunction GetPoints(self): buffer\n";
+				out << "\tfunction GetPointCount(self): number\n";
+			}
 			if (name == "Terrain") {
 				out << "\t-- These change ground that is `Smooth`. A layer is the `Index` of a "
 					   "TerrainLayer;\n"
@@ -9797,6 +9808,17 @@ declare const task: {
 					   "Seed?: number }): boolean;\n";
 				out << "\tImpulse(position: Vector3, radius: number, speed: number): boolean;\n";
 				out << "\tClearBodies(): boolean;\n";
+			}
+			if (name == "InstanceGroup") {
+				out << "\t// A point is 48 bytes: position, turn (x, y, z of a quaternion) and scale as float32,\n"
+					   "\t// RGBA8 colour, the mesh's Index as uint32, and a float32 value. Nought past the\n"
+					   "\t// position is a whole point. Points count from 0. False when refused.\n";
+				out << "\tSetPoints(points: ArrayBuffer): boolean;\n";
+				out << "\tWritePoints(first: number, points: ArrayBuffer): boolean;\n";
+				out << "\tSetFrames(frames: CFrame[], mesh?: number): boolean;\n";
+				out << "\tAddFrames(frames: CFrame[], mesh?: number): boolean;\n";
+				out << "\tGetPoints(): ArrayBuffer;\n";
+				out << "\tGetPointCount(): number;\n";
 			}
 			if (name == "Terrain") {
 				out << "\t// These change ground that is `Smooth`. A layer is the `Index` of a "
