@@ -307,10 +307,13 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	// does. `ShoreShine` takes that away and leaves dark wet sand.
 	const auto lights = seen.Lighting;
 	seen.Lighting.Direction = Vector3{0.96f, -0.28f, 0.0f};
-	seen.Lighting.Direct = {2.0f, 1.8f, 1.5f};
+	seen.Lighting.Direct = {.5f, .45f, .4f};
+	seen.Lighting.Ambient = seen.Lighting.OutdoorAmbient = {.05f, .05f, .05f};
+	// Dry sand is rough.
+	rows[0].SpecularFactor = 0.0f;
 	// The middle of the picture is the upper edge of the wash, with the sun over it.
 	const core::CFrame sunward = core::CFrame::LookAt({17.0f, 2.2f, 0.0f}, {12.4f, 0.24f, 0.0f});
-	const Patch damp{0.4, 0.45, 0.6, 0.55};
+	const Patch damp{0.45, 0.45, 0.55, 0.5};
 	const auto shines = [&](float shine) {
 		store.GetMutable<scene::WaterAppearance>(sea)->ShoreShine = shine;
 		systems.Tick(store, TICK);
@@ -331,6 +334,7 @@ TEST_CASE("the sea runs up a drawn beach and leaves it dry", "[render][gpu][wate
 	const double parched = Light(draw(sunward, "toward the sun, dry"), damp)[1];
 	store.GetMutable<scene::WaterBody>(sea)->Enabled = true;
 	seen.Lighting = lights;
+	rows[0].SpecularFactor = scene::DrawInstance{}.SpecularFactor;
 	INFO("damp sand toward the sun: shining " << shining << ", dull " << dull << ", dry " << parched);
 	CHECK(shining > 1.3 * dull);
 	CHECK(shining > parched);

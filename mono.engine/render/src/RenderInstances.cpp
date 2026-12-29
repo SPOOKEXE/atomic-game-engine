@@ -766,13 +766,7 @@ namespace engine::render {
 						static_cast<float>(wetness->Width / std::max(wetness->Height, 1u))
 					};
 					const auto fluid = [](const core::Color3 &color, float gloss) {
-						// A colour as authored, like that of the part under it.
-						return glm::vec4{
-							WorkingFromDisplay(color.R),
-							WorkingFromDisplay(color.G),
-							WorkingFromDisplay(color.B),
-							gloss
-						};
+						return glm::vec4{color.R, color.G, color.B, gloss};
 					};
 					uniforms.FreshFluid = fluid(wetness->Settings.Color, wetness->Settings.Gloss);
 					uniforms.AgedFluid = fluid(wetness->Settings.AgedColor, wetness->Settings.AgedGloss);

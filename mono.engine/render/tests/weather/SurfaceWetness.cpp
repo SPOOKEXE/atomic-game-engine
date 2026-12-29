@@ -1,19 +1,24 @@
 // `SyncSurfaceWetness` on a real device: a splash on a part's SurfaceWetness
 // steps its state image and reads back into the instance, both in a view
 // scoped to the world (the client's) and in one whose content is shared
-// (Studio's), where the state is still found under the world's name. And, with
-// no device, when an entry sleeps and what a readback's cells come to.
+// (Studio's), where the state is still found under the world's name. What a
+// splash, a wipe and an ageing fluid look like on a part with no layers. And,
+// with no device, when an entry sleeps and what a readback's cells come to.
 
 #include "../RenderFixture.hpp"
+#include "../StageFixture.hpp"
 #include "RendererState.hpp"
 #include "weather/RainGpu.hpp"
 
 #include <engine/assets/Mesh.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/render/weather/SurfaceWetness.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/materials/Materials.hpp>
+#include <engine/scene/materials/SurfaceAppearance.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <array>
@@ -238,4 +243,102 @@ TEST_CASE(
 	frames(60, 120);
 	CHECK(store.Get<scene::SurfaceWetnessReading>(wetness)->Readings == readings);
 	CHECK(store.Get<scene::SurfaceWetnessReading>(wetness)->MeanFilm == 0.0f);
+}
+
+TEST_CASE("a splashed part shines until it is wiped and oil on it dulls with age", "[render][gpu][rain][.]") {
+	scene::RegisterSceneClasses();
+	test::Stage stage(160, 120);
+	if (!stage.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	stage.Use(test::Raster());
+	// The sun stands behind the eye, which a smooth wall mirrors in the middle of the picture.
+	stage.View.Lighting.Direction = core::Vector3{0.0f, -0.05f, -1.0f}.Unit();
+	stage.View.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	const glm::vec3 at{0, 0, -3};
+
+	ecs::Store store("wet-parts");
+	const ecs::Entity part = store.CreateInstance(ecs::Classes::Find(core::Name("Part")), "Wall");
+	const ecs::Entity wetness = store.CreateInstance(scene::SurfaceWetnessClass(), "Wetness");
+	REQUIRE(store.SetParent(wetness, part));
+	(void)scene::SyncMaterials(store);
+	const core::Name shader = store.Get<scene::SurfaceAppearance>(part)->Shader;
+	REQUIRE(shader.IsValid());
+	ShaderLibrary library;
+	REQUIRE(library.Refresh(store) > 0);
+	REQUIRE(stage.Fixture.Render.PrepareShaders(library, std::span(&shader, 1), {}, {}));
+
+	scene::DrawInstance &wall = stage.Add(at, {1, 0, 0, 0}, {4, 4}, core::Color3{0.5f, 0.4f, 0.3f});
+	wall.Source = part.Id;
+	wall.Shader = shader;
+	wall.SpecularFactor = 1.0f;
+
+	int frame = 0;
+	// Lets `seconds` go by. A step of the state is a quarter of one at the most.
+	const auto pass = [&](float seconds) {
+		for (float gone = 0.0f; gone < seconds; gone += 0.2f) {
+			REQUIRE(SyncSurfaceWetness(stage.Fixture.Render, store, stage.View.WorldName) == 1);
+			stage.Fixture.Render.SetAnimationTime(++frame * 0.2);
+			stage.Draw();
+		}
+	};
+	struct Look {
+		// The mirrored sun, and the wall far from it.
+		float Sun = 0.0f, Wall = 0.0f;
+	};
+	const auto look = [&](const char *name) {
+		const test::HdrImage image = stage.Capture("image-export");
+		image.Save(std::string("wetness-") + name);
+		Look seen;
+		float count = 0.0f;
+		for (uint32_t y = 0; y < image.Height; ++y)
+			for (uint32_t x = 0; x < image.Width; ++x) {
+				seen.Sun = std::max(seen.Sun, image.At(x, y).r);
+				if (x > 44 && x < 56 && y > 24 && y < 40) seen.Wall += image.At(x, y).r, ++count;
+			}
+		seen.Wall /= count;
+		return seen;
+	};
+	const auto stroke = [&](scene::WetnessStrokeKind kind) {
+		REQUIRE(
+			scene::AddWetnessStroke(
+				store, wetness, {.Point = {at.x, at.y, at.z}, .Radius = 9.0f, .Amount = 1.0f, .Kind = kind}
+			)
+		);
+		pass(0.6f);
+	};
+
+	pass(0.6f);
+	const Look dry = look("dry");
+	stroke(scene::WetnessStrokeKind::Splash);
+	const Look splashed = look("splashed");
+	INFO("sun " << dry.Sun << " dry, " << splashed.Sun << " wet");
+	INFO("wall " << dry.Wall << " dry, " << splashed.Wall << " wet");
+	REQUIRE(dry.Wall > 0.02f);
+	CHECK(splashed.Sun > 2.0f * dry.Sun);
+	CHECK(splashed.Wall < 0.8f * dry.Wall);
+
+	stroke(scene::WetnessStrokeKind::Wipe);
+	const Look wiped = look("wiped");
+	INFO("sun " << wiped.Sun << " wiped, wall " << wiped.Wall);
+	CHECK(wiped.Sun < 1.05f * dry.Sun);
+	CHECK(wiped.Wall > 0.95f * dry.Wall);
+
+	{
+		auto *const oil = store.GetMutable<scene::SurfaceWetness>(wetness);
+		oil->DryTime = oil->SoakTime = 3600.0f;
+		oil->Porosity = 0.0f;
+		oil->Color = {0.6f, 0.5f, 0.35f};
+		oil->AgedColor = {0.12f, 0.1f, 0.08f};
+		oil->AgedGloss = 0.2f;
+		oil->AgeTime = 8.0f;
+	}
+	stroke(scene::WetnessStrokeKind::Splash);
+	const Look fresh = look("oil-fresh");
+	pass(9.0f);
+	const Look aged = look("oil-aged");
+	INFO("sun " << fresh.Sun << " in fresh oil, " << aged.Sun << " in old");
+	INFO("wall " << fresh.Wall << " under fresh oil, " << aged.Wall << " under old");
+	CHECK(fresh.Sun > 2.0f * dry.Sun);
+	CHECK(fresh.Wall < 0.8f * dry.Wall);
+	CHECK(aged.Sun < 0.5f * fresh.Sun);
+	CHECK(aged.Wall < 0.6f * fresh.Wall);
 }
