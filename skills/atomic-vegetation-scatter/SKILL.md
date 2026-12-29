@@ -1,0 +1,104 @@
+---
+name: atomic-vegetation-scatter
+description: Grass, trees, plants, fur and ground scatter in the Atomic engine. Use when planting instances, growing a forest from paint and climate, felling trees, painting masks, or putting grass, fur, moss or flowers on a part with biome stacks.
+---
+
+# Vegetation and scatter
+
+Four systems grow things. Pick by whether each plant matters.
+
+| You want | Use | Facts |
+|---|---|---|
+| Your own meshes by the thousand, placed by hand or code | `FoliageField` with `FoliageSpecies` | 32 bytes a plant, wind, LODs, impostors. No collision. |
+| Trees, shrubs, ground cover grown from recipes by climate | `VegetationLayer` | Trunks collide, plants can be harvested. |
+| Grass, flowers, mushrooms, pebbles, scales on a part | `ScatterService` stack on an `engine.Scatter` Material | No meshes, no plant identity, drawn in layers. |
+| Fur, hair, wool, spikes, leaves on a part | Shell layers: `engine.Fur`, `engine.Hedge` | Strand style text. Shadows take the skin only. |
+
+`MaskService` is the paint that `VegetationLayer` (and your own code) reads.
+
+## Instanced foliage
+
+| You want | Use | Facts |
+|---|---|---|
+| Define a kind | `FoliageSpecies`: `MeshId`, `Lod1MeshId`/`Lod2MeshId`/`Lod3MeshId`, `Name` | Field children are found first, then anywhere. |
+| Add, erase, read | `AddPlants(name, buffer)`, `ErasePlants(pos, radius, species?)`, `GetPlants`, `GetPlantCount` | 32 bytes: x, y, z, scale (f32 at 0, 4, 8, 12), rotation xyzw as i16 (16 to 22), tint RGBA u32 at 24, wind weight u16 at 28, phase u16 at 30. |
+| LOD and culling | `Lod1Distance`..`Lod3Distance`, `ImpostorDistance`, `CullDistance` | Metres for scale 1. 0 derives them; `ImpostorDistance` -1 never. |
+| Wind, walkers | `WindStrength`, `WindFlutter`, `BendStrength` | Weather wind. At most 16 walkers within 60 m bend plants. |
+| Look | `Translucency`, `CrownShade`, `AlphaCutoff`, `Roughness`, `ColourVariation`, `CastShadow` | `CrownShade` also darkens the sky light under the crown. |
+| Studio brush (Windows, Engine, Foliage) | `Spacing`, `MinimumScale`, `MaximumScale`, `MaximumSlope`, `AlignToGround`, `Sink` | Read by the brush, not by `AddPlants`. |
+| Procedural field | `Generator` with `Seed`, `Size`, `Density` | Generators are registered in C++. Not saved; cannot be painted. |
+
+Limits: 16384 plants a batch (cut by 64 m tiles), 2048 batches and 1048576 plants a field,
+8388608 on the device.
+
+## Grown vegetation
+
+| You want | Use | Facts |
+|---|---|---|
+| A stand | `VegetationLayer`: `Mask` or empty for generated terrain, `Biome` or comma list `Species`, `Seed`, `Density` | Paint weight is the share of a full stand. At most 48 species. |
+| Built-in biomes | `Boreal Forest`, `Desert`, `Meadow`, `Savanna`, `Temperate Forest`, `Tropical Shore`, `Wetland` | `VegetationService:GetBiomes()`. |
+| Built-in species | Oak, Beech, Birch, Spruce, Pine, Willow, Acacia, Palm, Dead Tree, Hazel, Gorse, Fern, Fallen Log, Saguaro, Barrel Cactus, Meadow Grass, Short Grass, Coltsfoot, Feather Grass, Sedge, Bulrush, Agave, Daisy, Poppy, Cornflower, Buttercup, Lupin, Heather, Moss, Fly Agaric | `GetSpecies`. |
+| Climate | `Temperature`, `Moisture`, `Fertility` (each with variation), `ClimateScale`, `LapseRate`, `WaterLevel`, `Season`, `Wind` | Colder by `LapseRate` C per 100 m. `Season` 0 spring, 0.25 summer, 0.5 autumn. |
+| Recipes | `SetRecipe(name, table)`, `GetRecipe`, stored as `VegetationSpecies` (`Recipe` is JSON) | `Form` Tree, Palm, Shrub, Fern, Grass, Flower, Moss, Cactus, Mushroom, Log; `Stratum` Canopy, Understory, Ground; `Crown` Round, Cone, Umbrella, Column, Weeping. Max 64 KiB, unknown fields refused. |
+| Ground colours | `ColdColor`, `DryColor`, `LushColor`, `MossColor`, `GetGroundColor` | Tint the ground with it. |
+| Ask what grows | `SampleClimate`, `GetPlantsNear(pos, radius, layer?, {Ground, Species, MaxPlants})` | Same answer on a headless server. |
+| Fell and pick | `Harvest`, `Clear`, `Restore`; `PlantsCleared`, `PlantsRestored`, `LayerGrown` | Saved and replicated, 1024 places a layer. A felled tree just vanishes. |
+| One plant | `CreatePlant(species, {Seed, Age, Season, CFrame, Collide})`, `CreatePlantMesh` | A `Model` with 4 LODs, or one level as `EditableMesh`. Use it to animate a fall. |
+| Distance | `ViewDistance` (stemmed, 400 m is much), `FarDistance` (canopy trees, default 1000, up to 4096, 0 off), `GroundDistance`, `DetailScale` | Lower `GroundDistance` first. |
+| Trunks, walkers | `Collide`, `Bend`, `BendStrength` | Trunks exist within 56 m of a viewer. `Bend` moves plants under 2 m only. |
+| Cost | `GetStats(layer)`; `Undrawn` above 0 means too many plants | `CrownShade` on the layer too. |
+| Studio | Windows, Engine, Vegetation | Species editor and climate maps. |
+
+The engine makes `VegetationKind` (a `FoliageSpecies`), `VegetationMesh`, `VegetationField`
+(a `FoliageField`) and `VegetationTrunk` (a `Part` collider) under a layer: a raycast hits the
+trunk, so pass the hit position to `Harvest`.
+
+## Masks
+
+| You want | Use | Facts |
+|---|---|---|
+| Paint | `MaskService:Paint(part, pos, radius, strength, mask, options)`, `PaintStroke`, `Fill`, `Erase`, `Clear` | Server only; replicates. `nil` part paints all of `Workspace`. A cell keeps the higher weight. |
+| Read | `Sample`, `SamplePoints`, `GetPainted`, `GetArea`, `GetMasks`, `GetMaskChangedSignal` | |
+| Points for your own planting | `Scatter(mask, {Spacing, Seed, MinSlope, MaxSlope, Min, Max, Frame})`, `ScatterBuffer` | Same seed, same points everywhere. |
+| Cell size | `MaskCellSize` on the part | 0.5 m default, 0.05 to 16. |
+
+32 masks a part, 1024 a world. Studio: Home, Paint; Surface Masks panel.
+
+## Stacks and shells
+
+A stack is **biomes** (noise regions, nestable) holding **pieces** (shapes) and optional **masks**.
+Presets: `Lawn`, `Meadow`, `Mushroom glade`, `Leaf dome`, `Mossy stone`, `Flower bed`, `Forest floor`,
+`Blossom`, `Pebbles`, `Dragon scales`, `Spikes`, `Feathers`, `Geode`, `Confetti`.
+
+- Apply: `Material` with `Shader = "engine.Scatter"`, `SetMaterialParameter("size"/"height"/"wind"/"world")`,
+  `SetMaterialTexture("scatter", ScatterService:Write(stack))`, then `part.MaterialInstance`. `pictures` is a 4 by 4 sheet.
+- Methods: `GetPresets`, `Read`, `Write`, `Add(stack, other, {Name, In, Scale, Amount})`, `Take`, `CreateMask`, `Sample`, `GetBiomesAt`.
+- `Enum.ShellShape`: `Tuft`, `Ring`, `Bloom`, `Cap`, `Dome`, `Scale`, `Custom`, `Box`, `Star`, `Heart`, `Crystal`, `Hoop`.
+  `Enum.ShellNoise`: `Smooth`, `Ridges`, `Cells`, `Spots`, `Everywhere`. `Enum.ShellMix`: `Inside`, `Outside`, `Joined`.
+- At most 12 biomes, 16 pieces, 8 masks (2 to 64 cells, 1 to 32 layers).
+- Coats: `engine.Fur` with `size`, `height`, `droop`, `wind`; texture `coat` (red height, green and blue lie); texture
+  `strand` = `strand:strands=95;tufts=14;layers=40` sets clumps, curl, colours and silhouette. `engine.Hedge` takes `scatter`.
+  Studio: Strand Editor and Biome Editor (Windows, Render). Custom shells: `#include "engine/shell"`, `#pragma shells`.
+- Far grass on smooth terrain is `TerrainLayer` `TurfHeight`, see [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md).
+
+## Rules that catch mistakes
+
+- Use vegetation for plants that are walked among, cut or lit one by one; stacks for small, dense or far.
+- A layer needs a `Mask` painted on a part, or generated terrain. It grows only near viewers.
+- Shadows and masks take the ground, not stack pieces or fur.
+- A bad stack or strand text is refused whole; the log says why. A shell part has hard edges, use TAA.
+- Give parts a few sizes, not one each: each size costs a draw and a pass.
+- Foliage does not draw in a `forward` pipeline and has no IDs in captures.
+- A part moving under paint loses its plants until still; for plants on a moving part use `FoliageField` with its `CFrame`.
+
+## Examples
+
+- [Instanced.luau](examples/Instanced.luau): write a plant buffer, count and erase.
+- [PaintedWood.luau](examples/PaintedWood.luau): paint ground, grow a layer, ask and fell.
+- [Glade.luau](examples/Glade.luau): a custom stack on one part, a fur coat on another.
+
+## Read next
+
+- [FOLIAGE.md](../../docs/engine/FOLIAGE.md), [VEGETATION.md](../../docs/engine/VEGETATION.md), [SCATTER.md](../../docs/engine/SCATTER.md), [SHELLS.md](../../docs/engine/SHELLS.md), [SURFACE_MASKS.md](../../docs/engine/SURFACE_MASKS.md).
+- Demos: `PaintedMeadow` (paint and climate), `MixedForest` (felling), `VegetationClimates` (every species), `Biomes` (stacks), `Fur` (coats), `ScatterStress` (cost), `ForestVillage` (a village made by `ProceduralService`).
+- Source: `mono.engine/vegetation`, `mono.engine/scene/include/engine/scene/materials`.
