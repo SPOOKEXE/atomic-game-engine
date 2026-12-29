@@ -112,6 +112,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   from the eye, and one rule holds for every pass. The one exception is opaque coats,
   fur and scattered pieces: a coat costs several draws, so `CoatDraws` gathers them
   from anywhere in the pass and draws them after the plain parts, nearest first.
+- A solid part with levels of detail is gathered too, under the level it chose (`GatherLod`), and
+  equal ones share a draw. Only a level of more than 16 clusters is drawn part by part through the
+  device's arguments, which leave out its clusters behind other things. A pass that runs before the
+  levels are chosen, such as a sun map, draws the finest mesh and joins neighbours as for other parts.
 - Shadow and surface passes draw the whole scene. Screen passes draw the culled
   set. Cull a caster to the eye and its shadow vanishes at the screen edge. The
   near sun cascade skips casters outside its own side planes, never its near or

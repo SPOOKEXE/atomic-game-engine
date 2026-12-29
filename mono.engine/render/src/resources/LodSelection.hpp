@@ -175,7 +175,6 @@ namespace engine::render {
 		uint32_t Slot = 0;
 		uint8_t LevelCount = 0;
 		std::array<LodDrawLevel, scene::LOD_LEVELS> Levels{};
-		std::array<std::vector<LodDrawRange>, scene::LOD_LEVELS> Clusters;
 	};
 
 	struct LodPlan {
@@ -185,6 +184,8 @@ namespace engine::render {
 		std::vector<uint32_t> Indices;
 		std::vector<uint32_t> SkinOffsets;
 		std::vector<SDL_GPUIndexedIndirectDrawCommand> Commands;
+		// What each of the commands draws.
+		std::vector<LodDrawRange> Ranges;
 		std::vector<LodDraw> Draws;
 
 		void Clear() {
@@ -194,7 +195,12 @@ namespace engine::render {
 			Indices.clear();
 			SkinOffsets.clear();
 			Commands.clear();
+			Ranges.clear();
 			Draws.clear();
+		}
+
+		std::span<const LodDrawRange> RangesOf(const LodDrawLevel &level) const {
+			return std::span(Ranges).subspan(level.FirstArgument, level.ArgumentCount);
 		}
 	};
 
@@ -301,7 +307,7 @@ namespace engine::render {
 						row,
 					}
 				);
-				draw.Clusters[level].push_back({range, material});
+				plan.Ranges.push_back({range, material});
 				const glm::vec3 meshExtent{mesh.Extent.X, mesh.Extent.Y, mesh.Extent.Z};
 				const glm::vec3 scale = half / glm::max(meshExtent, glm::vec3(1e-6f));
 				const glm::vec3 localCentre =

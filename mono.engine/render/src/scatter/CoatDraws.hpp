@@ -5,11 +5,9 @@
 // A coat costs a draw for each kind of piece and for each layer, so parts that can share one should,
 // wherever they stand in the draw order. `DrawSlots` hands its coated parts in here as it walks, and
 // draws them at the end: after every plain part, which then hides what lies behind it for nothing,
-// and the nearest first. Their rows go to the device as an index stream of their own.
+// and the nearest first. Their rows go to the device in a `RowStream`.
 //
 // @tier L12 · client
-
-#include <SDL3/SDL_gpu.h>
 
 #include <cstdint>
 #include <span>
@@ -50,15 +48,6 @@ namespace engine::render {
 			uint32_t First = 0, Count = 0;
 		};
 
-		CoatDraws() = default;
-		CoatDraws(const CoatDraws &) = delete;
-		CoatDraws &operator=(const CoatDraws &) = delete;
-		~CoatDraws() {
-			Release();
-		}
-		// To be called before the device goes.
-		void Release();
-
 		void Clear();
 		bool Empty() const {
 			return Parts.empty();
@@ -73,13 +62,6 @@ namespace engine::render {
 		std::span<const uint32_t> Slots() const {
 			return Order;
 		}
-
-		// Sends the rows of `Slots` in commands of its own, which run before those being recorded, so
-		// it may be called inside a pass.
-		//
-		// @param rows The resident row of each slot.
-		// @return The index stream that `Draw::First` counts in, or null when it cannot be had.
-		SDL_GPUBuffer *Send(SDL_GPUDevice *device, std::span<const uint32_t> rows);
 
 	  private:
 		struct Part {
@@ -97,17 +79,10 @@ namespace engine::render {
 			size_t operator()(const Key &key) const;
 		};
 
-		bool Reserve(SDL_GPUDevice *device, uint32_t rows);
-
 		std::vector<Part> Parts;
 		std::vector<Draw> Draws, Sorted;
 		std::vector<uint32_t> Order, Places;
 		std::unordered_map<Key, uint32_t, KeyHash> Known;
 		Key LastKey;
-
-		SDL_GPUDevice *Device = nullptr;
-		SDL_GPUBuffer *Buffer = nullptr;
-		SDL_GPUTransferBuffer *Transfer = nullptr;
-		uint32_t Capacity = 0;
 	};
 }

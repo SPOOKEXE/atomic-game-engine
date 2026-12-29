@@ -18,6 +18,7 @@
 // `include/`, and `render/AGENTS.md`'s rule that no SDL header appears in a
 // public header is what confines it to `src/`.
 
+#include "ContentHash.hpp"
 #include "RenderTypes.hpp"
 #include "capture/SceneRowWatch.hpp"
 #include "capture/ScratchTrim.hpp"
@@ -43,6 +44,7 @@
 #include "resources/InstanceResidency.hpp"
 #include "resources/LodSelection.hpp"
 #include "resources/ResourcePreview.hpp"
+#include "resources/RowStream.hpp"
 #include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
 #include "resources/Tessellation.hpp"
@@ -2416,8 +2418,11 @@ namespace engine::render {
 		// and camera slots ask it for the scene slots they came from. The mesh, the level of
 		// detail and the wetness are compared each time, since they are written to slots
 		// whose rows did not change.
-		bool SlotsShareRun(uint32_t slot, uint32_t next) {
-			if (SlotLod[next] != SlotLod[slot] || SlotMesh[next] != SlotMesh[slot] ||
+		//
+		// Parts with levels of detail are drawn one by one. `finest` says that the pass has no levels to
+		// choose from, so that they are like all others.
+		bool SlotsShareRun(uint32_t slot, uint32_t next, bool finest = false) {
+			if ((!finest && SlotLod[next] != SlotLod[slot]) || SlotMesh[next] != SlotMesh[slot] ||
 				(next < SlotWetness.size() && SlotWetness[next] != SlotWetness[slot]))
 				return false;
 			const size_t scene = SlotJoins.size();
@@ -3047,6 +3052,8 @@ namespace engine::render {
 		//        grades land where they would in a texture of the capture's
 		//        own. Zero for every other target.
 		// @param underWater Whether the eye is in water, which no rain reaches.
+		// @param pixelRows How many the picture has, so that what is smaller than one still
+		//        shows its light, or zero to leave it out.
 		// @return How many draw calls were issued.
 		uint32_t DrawParticles(
 			SDL_GPUCommandBuffer *command,
@@ -3062,7 +3069,8 @@ namespace engine::render {
 			TransparentLayerPhase layer = TransparentLayerPhase::None,
 			float captureCorner = 0.0f,
 			bool underWater = false,
-			const SceneBehind *behind = nullptr
+			const SceneBehind *behind = nullptr,
+			uint32_t pixelRows = 0
 		);
 
 		// Whether the prepared particles hold any mesh, or any that casts a shadow.
@@ -4474,6 +4482,7 @@ namespace engine::render {
 		// The coated parts of the pass being recorded, and the looks they have. Slots of one look
 		// share all that a run shares, `SlotsShareRun`, but need not be neighbours.
 		CoatDraws Coats;
+		RowStream CoatRows;
 		struct CoatedLook {
 			uint32_t Slot = 0;
 			CoatLook Coat;
@@ -4486,6 +4495,28 @@ namespace engine::render {
 		std::unordered_map<uint64_t, uint32_t> CoatedLookOf;
 		// The number of the look a slot has in `CoatedLooks`, added if it is new.
 		uint32_t CoatedLookFor(uint32_t slot, const scene::SurfaceShells &shells, bool pointed);
+		// What of a slot's look a hash is worth taking of: enough to tell most looks apart.
+		ContentHash LookHashOf(uint32_t slot) const;
+
+		// Parts with levels of detail that chose the same level of the same look, gathered from the pass
+		// being recorded as coats are.
+		struct LodRun {
+			// The first of them, and the level it draws.
+			uint32_t Slot = 0;
+			LodDrawLevel Level;
+			bool SimpleShadow = false;
+			uint32_t Count = 0;
+			// The next run with the same hash, or none.
+			uint32_t Next = std::numeric_limits<uint32_t>::max();
+		};
+		std::vector<LodRun> LodRuns;
+		std::unordered_map<uint64_t, uint32_t> LodRunOf;
+		// The run of each part, and its row in `Lod.Instances`.
+		std::vector<std::array<uint32_t, 2>> LodParts;
+		RowStream LodRows;
+		// Scratch: where each run starts, and the rows about to be sent.
+		std::vector<uint32_t> LodStarts, GatheredRows;
+		void GatherLod(uint32_t slot, const LodDrawLevel &level, bool simpleShadow);
 
 		// Issues the draws for one contiguous run of instance-buffer slots.
 		//

@@ -1179,7 +1179,8 @@ namespace engine::render {
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->Pieces) State->Pieces->Release(device);
 		if (State->PieceShapes) State->PieceShapes->Release(device);
-		State->Coats.Release();
+		State->CoatRows.Release();
+		State->LodRows.Release();
 		for (auto &[key, strand] : State->Strands)
 			if (strand.Texture != nullptr) gpu::ReleaseTexture(device, strand.Texture);
 		if (State->OverlayTexture) {

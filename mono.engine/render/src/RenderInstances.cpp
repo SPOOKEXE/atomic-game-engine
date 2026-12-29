@@ -165,16 +165,55 @@ namespace engine::render {
 		return seen;
 	}
 
-	uint32_t Renderer::Impl::CoatedLookFor(uint32_t slot, const scene::SurfaceShells &shells, bool pointed) {
-		constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
+	ContentHash Renderer::Impl::LookHashOf(uint32_t slot) const {
 		ContentHash hash;
 		hash.Add(static_cast<const void *>(SlotMesh[slot]));
 		for (const core::Name name :
-			 {SlotShader[slot], SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]})
+			 {SlotTexture[slot], SlotShader[slot], SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]})
 			hash.Add(uint64_t(name.Id()));
 		hash.AddRow(std::to_array(SlotMaterialValues[slot].Values));
+		return hash;
+	}
+
+	void Renderer::Impl::GatherLod(uint32_t slot, const LodDrawLevel &level, bool simpleShadow) {
+		constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
+		const auto joins = [&](const LodRun &run) {
+			return run.Level.Mesh == level.Mesh && run.Level.Texture == level.Texture &&
+				   run.Level.Billboard == level.Billboard && run.SimpleShadow == simpleShadow &&
+				   SlotMesh[run.Slot] == SlotMesh[slot] &&
+				   (slot >= SlotWetness.size() || SlotWetness[run.Slot] == SlotWetness[slot]) &&
+				   SlotsLookAlike(run.Slot, slot);
+		};
+		// Neighbours mostly go together.
+		uint32_t run = LodParts.empty() ? NONE : LodParts.back()[0];
+		if (run == NONE || !joins(LodRuns[run])) {
+			const auto count = static_cast<uint32_t>(LodRuns.size());
+			const uint64_t hash = LookHashOf(slot)
+									  .Add(static_cast<const void *>(level.Mesh))
+									  .Add(uint64_t(simpleShadow))
+									  .Value();
+			const auto [first, fresh] = LodRunOf.try_emplace(hash, count);
+			run = count;
+			for (uint32_t at = fresh ? NONE : first->second, last = NONE;; last = at, at = LodRuns[at].Next) {
+				if (at == NONE) {
+					if (last != NONE) LodRuns[last].Next = count;
+					LodRuns.push_back({.Slot = slot, .Level = level, .SimpleShadow = simpleShadow});
+					break;
+				}
+				if (joins(LodRuns[at])) {
+					run = at;
+					break;
+				}
+			}
+		}
+		++LodRuns[run].Count;
+		LodParts.push_back({run, level.Row});
+	}
+
+	uint32_t Renderer::Impl::CoatedLookFor(uint32_t slot, const scene::SurfaceShells &shells, bool pointed) {
+		constexpr uint32_t NONE = std::numeric_limits<uint32_t>::max();
 		const auto count = static_cast<uint32_t>(CoatedLooks.size());
-		const auto [first, fresh] = CoatedLookOf.try_emplace(hash.Value(), count);
+		const auto [first, fresh] = CoatedLookOf.try_emplace(LookHashOf(slot).Value(), count);
 		if (!fresh) {
 			uint32_t last = first->second;
 			for (uint32_t look = last; look != NONE; look = CoatedLooks[look].Next) {
@@ -1312,11 +1351,11 @@ namespace engine::render {
 		};
 		// Draws all of a mesh for `instances` rows that look like the slot `at`.
 		const auto emitMesh = [&](const MeshEntry &mesh,
+								  const core::Name &texture,
 								  uint32_t at,
 								  uint32_t instances,
 								  bool simpleShadow,
 								  uint32_t materialSamplerCount) {
-			const core::Name texture = SlotTexture[at];
 			if (mesh.Runs.empty()) {
 				// A mesh with no materials of its own - every built-in.
 				emit(
@@ -1359,6 +1398,12 @@ namespace engine::render {
 		Coats.Clear();
 		CoatedLooks.clear();
 		CoatedLookOf.clear();
+		LodRuns.clear();
+		LodRunOf.clear();
+		LodParts.clear();
+		// The maps of the sun are drawn before the levels are chosen. The occlusion plan has counted
+		// parts with levels one by one.
+		const bool finest = indirect == nullptr && !Lod.Ready;
 		while (slot < first + count) {
 			// **A filtered-out slot ends the run and is stepped over.** The draw
 			// list is not re-ordered for it: the order is shared by every view
@@ -1446,13 +1491,24 @@ namespace engine::render {
 					WireframeMode ? TargetPipeline{} : VariantFor(shader, SlotShaderOwner[slot]);
 				const TargetPipeline native = wanted != nullptr ? wanted : base;
 
-				BindInstanceBuffers(pass, Lod.Indices, Lod.Instances, Lod.SkinOffsets);
 				const LodDraw &draw = *levels;
 				const uint32_t lodIndex = SlotLod[slot];
 				const uint32_t selectedLevel =
 					lodIndex < Lod.SelectedLevels.size() ? Lod.SelectedLevels[lodIndex] : 0;
 				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
 				const scene::SurfaceShells *const shells = layered ? ShellsOf(slot) : nullptr;
+				// A mesh of many clusters is worth asking the device which of them are in the picture,
+				// for each part by itself. Others share a draw of the level they chose.
+				constexpr uint32_t MOST_CLUSTERS = 16;
+				const LodDrawLevel &chosen = draw.Levels[selectedLevel];
+				if (!blended && shells == nullptr && DrawPacketCapture == nullptr &&
+					chosen.ArgumentCount <= MOST_CLUSTERS) {
+					GatherLod(slot, chosen, simpleShadow);
+					if (visibilityPass == VisibilityPass::MainCamera) RecordVisibilityCandidate(slot, 1);
+					slot++;
+					continue;
+				}
+				BindInstanceBuffers(pass, Lod.Indices, Lod.Instances, Lod.SkinOffsets);
 				const CoatLook coat = shells != nullptr ? CoatLookOf(*shells, slot) : CoatLook{};
 				const CoatSeen seen =
 					shells != nullptr
@@ -1508,7 +1564,7 @@ namespace engine::render {
 							level == selectedLevel
 						);
 					};
-					for (const LodDrawRange &cluster : draw.Clusters[level]) {
+					for (const LodDrawRange &cluster : LodFrame.RangesOf(levelDraw)) {
 						issue(cluster);
 					}
 				}
@@ -1537,7 +1593,8 @@ namespace engine::render {
 			uint32_t previous = slot;
 			bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
 			const bool plainShadow = simpleShadow && (base == ShadowPipeline || base == RainCasterPipeline) &&
-									 indirect == nullptr && !shader.IsValid() && SlotLod[slot] == NO_LOD_DRAW;
+									 indirect == nullptr && !shader.IsValid() &&
+									 (finest || SlotLod[slot] == NO_LOD_DRAW);
 			while (slot + run < first + count) {
 				const uint32_t next = slot + run;
 				// A slot with no row in the stream draws nothing, so it ends no run.
@@ -1546,13 +1603,13 @@ namespace engine::render {
 					continue;
 				}
 				if (!scene::MatchesTags(SlotTags[next], tagFilter) || !selected(next)) break;
-				const bool samePlainShadow = plainShadow && SlotShadowDetail[next] == 0 &&
-											 !SlotShader[next].IsValid() && SlotLod[next] == NO_LOD_DRAW &&
-											 SlotMesh[next] == mesh &&
-											 SlotContentOwner[next] == SlotContentOwner[slot];
+				const bool samePlainShadow =
+					plainShadow && SlotShadowDetail[next] == 0 && !SlotShader[next].IsValid() &&
+					(finest || SlotLod[next] == NO_LOD_DRAW) && SlotMesh[next] == mesh &&
+					SlotContentOwner[next] == SlotContentOwner[slot];
 				// Plain shadows run on over slots that look different, so only the first of
 				// them says what the run binds.
-				if (!samePlainShadow && !SlotsShareRun(plainShadow ? slot : previous, next)) {
+				if (!samePlainShadow && !SlotsShareRun(plainShadow ? slot : previous, next, finest)) {
 					break;
 				}
 				previous = next;
@@ -1639,7 +1696,7 @@ namespace engine::render {
 					continue;
 				}
 				finInstance = picks == nullptr ? part : picks->Before[part];
-				emitMesh(*mesh, part, instances, simpleShadow, materialSamplerCount);
+				emitMesh(*mesh, SlotTexture[part], part, instances, simpleShadow, materialSamplerCount);
 				dress({}, part, {});
 				part += members;
 			}
@@ -1648,9 +1705,57 @@ namespace engine::render {
 			slot += run;
 		}
 
+		if (!LodParts.empty()) {
+			// By run, each in the order its parts came.
+			uint32_t next = 0;
+			LodStarts.clear();
+			for (const LodRun &run : LodRuns) {
+				LodStarts.push_back(next);
+				next += run.Count;
+			}
+			GatheredRows.resize(next);
+			for (const auto &[run, row] : LodParts)
+				GatheredRows[LodStarts[run]++] = row;
+			if (SDL_GPUBuffer *const rows = LodRows.Send(Device, GatheredRows)) {
+				BindInstanceBuffers(pass, rows, Lod.Instances, Lod.SkinOffsets);
+				gathered = true;
+				for (size_t index = 0; index < LodRuns.size(); ++index) {
+					const LodRun &run = LodRuns[index];
+					const core::Name shader = SlotShader[run.Slot], owner = SlotShaderOwner[run.Slot];
+					const TargetPipeline variant =
+						WireframeMode ? TargetPipeline{} : VariantFor(shader, owner);
+					uint32_t materialSamplerCount = 12;
+					if (!bindMesh(
+							*run.Level.Mesh,
+							variant != nullptr ? variant : base,
+							shader,
+							owner,
+							materialSamplerCount,
+							SlotTwoSided[run.Slot]
+						))
+						continue;
+					// Each start has moved on to the end of its run.
+					finInstance = LodStarts[index] - run.Count;
+					emitMesh(
+						*run.Level.Mesh,
+						run.Level.Texture.IsValid() ? run.Level.Texture : SlotTexture[run.Slot],
+						run.Slot,
+						run.Count,
+						run.SimpleShadow,
+						materialSamplerCount
+					);
+				}
+				gathered = false;
+				BindInstanceBuffers(pass);
+			}
+		}
 		if (!Coats.Empty()) {
 			const std::span<const CoatDraws::Draw> draws = Coats.Sort();
-			if (SDL_GPUBuffer *const rows = Coats.Send(Device, SlotAt(ActiveSlot).InstanceIndices)) {
+			const std::vector<uint32_t> &residents = SlotAt(ActiveSlot).InstanceIndices;
+			GatheredRows.clear();
+			for (const uint32_t coated : Coats.Slots())
+				GatheredRows.push_back(coated < residents.size() ? residents[coated] : 0);
+			if (SDL_GPUBuffer *const rows = CoatRows.Send(Device, GatheredRows)) {
 				BindInstanceBuffers(pass, rows);
 				gathered = true;
 				for (const CoatDraws::Draw &draw : draws) {
@@ -1670,7 +1775,9 @@ namespace engine::render {
 						continue;
 					dress(look.Coat, look.Slot, draw.Seen);
 					finInstance = draw.First;
-					emitMesh(mesh, look.Slot, draw.Count, false, materialSamplerCount);
+					emitMesh(
+						mesh, SlotTexture[look.Slot], look.Slot, draw.Count, false, materialSamplerCount
+					);
 					dress({}, look.Slot, {});
 				}
 				gathered = false;

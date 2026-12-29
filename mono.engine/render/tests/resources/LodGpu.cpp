@@ -661,3 +661,79 @@ TEST_CASE(
 		CHECK(levels < open * 0.7);
 	}
 }
+
+// Equal parts that chose the same level are one draw, which shows each as if it drew alone.
+TEST_CASE("parts that chose the same level share a draw", "[render][gpu][lod][.]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	KeepAlbedo(fixture.Render);
+	const std::array names{core::Name("lod.share.near"), core::Name("lod.share.far")};
+	REQUIRE(fixture.Render.AddMesh(names[0], Quad()));
+	REQUIRE(fixture.Render.AddMesh(names[1], Triangle()));
+
+	constexpr int WIDTH = 256, SIDE = 16;
+	render::SceneTarget target{WIDTH, WIDTH};
+	render::View view;
+	view.World = 948;
+	view.WorldName = core::Name("lod.share.world");
+	view.Pipeline = core::Name("lod.gpu");
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 1.5707963267948966f;
+	view.Camera.NearPlane = 0.25f;
+	view.Camera.FarPlane = 64.0f;
+	render::OverlayImage overlay;
+
+	// By turns small ones that take the far mesh and large ones that take the near one, in three
+	// colours, some of them turned. None touches another, as the order would show there.
+	std::vector<scene::DrawInstance> rows;
+	for (int index = 0; index < SIDE * SIDE; ++index) {
+		const bool small = index % 2 != 0;
+		scene::DrawInstance &row = rows.emplace_back();
+		row.Source = static_cast<uint64_t>(index) + 1;
+		const auto place = [](int at) { return (static_cast<float>(at) - 7.5f) * 0.6f; };
+		const core::Vector3 centre{place(index % SIDE), place(index / SIDE), -5.0f};
+		if (index % 5 == 0) row.Frame = core::CFrame::Angles(0.0f, 0.0f, 0.18f);
+		row.Frame.Position = centre;
+		row.HalfExtent = small ? core::Vector3{0.12f, 0.12f, 0.01f} : core::Vector3{0.25f, 0.25f, 0.01f};
+		row.Tint = {index % 3 == 0 ? 1.0f : 0.1f, index % 3 == 1 ? 1.0f : 0.1f, index % 3 == 2 ? 1.0f : 0.1f};
+		row.LodTargetQuadArea = 40.0f;
+	}
+	uint32_t draws = 0;
+	const auto shown = [&] {
+		view.Instances = rows;
+		view.Damage = {.Scene = true, .Objects = true, .Environment = true};
+		const auto result = fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false);
+		REQUIRE(result.Submitted);
+		draws = static_cast<uint32_t>(result.DrawCalls);
+		return CaptureResource(
+			fixture.Render, core::Name("albedo"), view.Slot, WIDTH, WIDTH, ImageFormat::Rgba8Unorm
+		);
+	};
+
+	for (int index = 0; index < SIDE * SIDE; ++index)
+		rows[index].Mesh = names[index % 2];
+	const CapturedImage alone = shown();
+	const uint32_t plain = draws;
+	for (scene::DrawInstance &row : rows) {
+		row.Mesh = names[0];
+		row.LodMeshes[0] = names[1];
+		row.LodLevels = 2;
+		row.LodStrategyMode = scene::LodStrategy::Authored;
+	}
+	const CapturedImage levels = shown();
+
+	size_t lit = 0, wrong = 0;
+	for (int y = 0; y < WIDTH; ++y)
+		for (int x = 0; x < WIDTH; ++x)
+			for (int channel = 0; channel < 3; ++channel) {
+				const auto of = [&](const CapturedImage &image) {
+					return std::to_integer<int>(image.Bytes[y * image.RowStrideBytes + x * 4 + channel]);
+				};
+				lit += of(alone) > 200;
+				wrong += of(alone) != of(levels);
+			}
+	INFO(plain << " draws without levels and " << draws << " with, " << lit << " lit, " << wrong << " wrong");
+	CHECK(lit > 1000);
+	CHECK(wrong == 0);
+	CHECK(draws < plain + 16);
+}

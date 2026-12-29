@@ -186,9 +186,9 @@ TEST_CASE("a skinned mesh is one draw for each level and material and never in p
 	CHECK(plan.Selections[0].Triangles.x == 6400);
 	CHECK(plan.Selections[0].FirstArguments.y == 2);
 	for (size_t level = 0; level < 2; ++level) {
-		REQUIRE(plan.Draws[0].Clusters[level].size() == 2);
+		REQUIRE(plan.RangesOf(plan.Draws[0].Levels[level]).size() == 2);
 		for (uint32_t material = 0; material < 2; ++material)
-			CHECK(plan.Draws[0].Clusters[level][material].Material == material);
+			CHECK(plan.RangesOf(plan.Draws[0].Levels[level])[material].Material == material);
 		CHECK(skinned[level]->Colours[1][0] == 0.75f);
 	}
 	// None has a box of its own, which would be the one it has at rest.
@@ -279,9 +279,9 @@ TEST_CASE("resident mesh clusters become std430 GPU-selected indirect pages", "[
 	LodPlan pagedPlan;
 	REQUIRE(AppendAuthoredLod(pagedPlan, 4, paged, pagedLevels));
 	REQUIRE(pagedPlan.Commands.size() == 3);
-	CHECK(pagedPlan.Draws[0].Clusters[0].size() == 2);
-	CHECK(pagedPlan.Draws[0].Clusters[1].size() == 1);
-	CHECK(pagedPlan.Draws[0].Clusters[0][1].Range.FirstIndex == 18);
+	CHECK(pagedPlan.RangesOf(pagedPlan.Draws[0].Levels[0]).size() == 2);
+	CHECK(pagedPlan.RangesOf(pagedPlan.Draws[0].Levels[1]).size() == 1);
+	CHECK(pagedPlan.RangesOf(pagedPlan.Draws[0].Levels[0])[1].Range.FirstIndex == 18);
 	CHECK(pagedPlan.Commands[2].first_instance == 1);
 
 	// A selected level keeps an onscreen cluster even below its global area target.
