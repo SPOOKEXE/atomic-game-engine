@@ -1,6 +1,6 @@
 # Light through things
 
-**Status: slices 1 and 2 are built, 3 to 6 are not.** Branch: modernise. Checked against `ababcbe36` on 2026-12-29.
+**Status: slices 1 to 3 are built, 4 to 6 are not.** Branch: v0.28.0. Checked against `f200337d6` on 2026-12-29.
 
 ## Goal
 
@@ -11,6 +11,7 @@ the mix of all of it: air, glass, water, fog, a doorway, a wormhole.
 |---|---|---|---|
 | traced frame, nothing clear in it | no more than the noise, 5 % | `Furnish`, 1280 by 720, dev build, shared card | 1.55 ms `Ray Traced Quality` [M] |
 | traced frame, a tank over the whole picture | 9 ms | the same with two panes and water | 6.7 to 6.9 ms `Ray Traced Quality` and 9.8 to 9.9 ms `Path Traced` with slice 1, before it 6.4 to 6.5 and 9.1 to 9.3. Slice 2 adds 7 to 10 % where glass covers the picture [M] |
+| traced frame, no door in view | 0.3 ms more | two rooms and a pane | 0.03 to 0.05 ms with none in the world, 0.10 to 0.13 with eight mouths out of sight [M] |
 | raster frame, sun through glass and water | 0.5 ms more | the same room | not drawn today |
 
 Times are the fastest tenth of 30 samples, four to six runs of each side in turn, on a card that did little else. Real uses: an aquarium, a wet window with rain behind it, a
@@ -39,8 +40,8 @@ curved glass would focus stay out.
 | K4 | raster order | `PipelineLibrary.cpp`: water, then `engine.atmosphere`, then glass, then `water-underwater`, then `wormholes` | one fixed order for the frame | right only when things stand in that order |
 | K5 | the sun's shadow map | `ShadowNodes.cpp` | solid things cast, glass casts nothing | no colour |
 | K6 | fog volumes | `volume.frag` | front to back: what is added and what is kept | already in the form below |
-| K7 | mouths | `wormhole.frag`, `WormholeLens.hpp` | where a ray leaves the other side, from a table or a march | the traced frames do not follow it |
-| K8 | flat doors | `PortalTransform.hpp` | the rigid move from one side to the other | the same |
+| K7 | mouths | `wormhole.frag`, `WormholeLens.hpp` | where a ray leaves the other side, from a table or a march | S3 has rays go through thin mouths and balls in `path-doors.glsl`, packed by `RayDoors.cpp` |
+| K8 | flat doors | `WormholeLens.hpp`, `ThroughDoorway` | the rigid move from one side to the other | the same |
 | K9 | one ray scene a world | `RayScene.cpp`, `RaySceneFor` | the geometry rays meet | see D2 |
 
 ## Unknown
@@ -58,7 +59,9 @@ curved glass would focus stay out.
 |---|---|---|---|---|---|---|
 | map | `WaterBody` | ray scene | a closed body with an index and a colour a metre | the water sync | each frame its row changed | rays go to the bed, as today |
 | join | ray hit on water | raster water | none: the eye's own water stays raster, rays see it only in glass and mirrors | the ray's mask | per ray | drawn twice, so a case checks it |
-| link | ray at a door | ray on the other side | place, way, and an empty pile that is filled with the water the exit stands in | the door's row | per hit | the wall behind the door |
+| link | ray at a door | ray on the other side | place, way, and an empty pile that is filled with the water the exit stands in. Glass the exit stands in is not known | the door's row | per hit | the wall behind the door |
+| join | the frame's picture of another world | ray at the door to it | the light where the ray meets the door | `View::DoorwayPictures` | per frame, one door | the wall behind the door |
+| join | light bounced through a mouth | the mouth's own light in `wormhole-ambient.frag` | which pairs rays lit, `TemporalViews::DoorsLit` | the traced pass | per frame | the light counts twice |
 | join | light left after glass and water | caustics | the share of sun that reached the water | the coloured shadow | per light | the net at full strength, as today |
 
 Not touched: physics, sound, replication, the server.
@@ -104,7 +107,8 @@ shown, so server and clients need not agree.
 
 ## Instruments
 
-`RenderPassTimes` for the traced passes. `RayScene::WaterBodies` counts the water rays can meet. S5 adds the count of pixels it folded.
+`RenderPassTimes` for the traced passes. `RayScene::WaterBodies` counts the water rays can meet and
+`RayScene::Doors` the mouths. The test hooks `test.ray-water-off` and `test.ray-doors-off` have rays go by them. S5 adds the count of pixels it folded.
 
 ## Goes away
 
@@ -120,7 +124,7 @@ shown, so server and clients need not agree.
 |---|---|---|---|---|---|
 | S1 | the pile of clear things on a path. **Built** | P1: behind pane, water, pane, twice, an edge is within 1 pixel and light within 12 % of the sum on paper, in both traced frames and the reference | `test_render "light keeps its way*"` | 10 % where glass covers the picture | over 15 % on a free card: two deep |
 | S2 | rectangle, ellipse and ocean bodies in the ray scene, with waves, colour and scattering. A path ends when its share is under a thousandth. **Built** | P2: a `WaterBody` in a glass tank looks as the same body seen without glass, within 15 %. P3: water the eye sees itself is unchanged to the byte | `test_render "[raytrace][water]"` | 0.3 ms with a lake in view and no glass | U3 over 1 ms |
-| S3 | doors and mouths in the path, inside one world | P4: a lit wall seen in a mirror through a door is where the raster door shows it, within 1 pixel. P5: a loop of two doors ends | a new `[raytrace][portal]` case | 0.3 ms with no door in view | P4 over 3 pixels at a sphere mouth: flat doors alone |
+| S3 | doors and mouths in the path, inside one world. **Built** for thin doorways and balls | P4: a lit wall seen in a mirror through a door is where the raster door shows it, within 1 pixel. P5: a loop of two doors ends | `test_render "[raytrace][portal]"` | 0.3 ms with no door in view | P4 over 3 pixels at a sphere mouth: flat doors alone |
 | S4 | sun and lamps through the stack: water takes its colour by depth, a coloured sun shadow in raster frames, caustics weighed by the sun that is left and by the normal map | P6: a red pane over a pool tints bed and net red in both kinds of frame. P7: no pane, no change | a new `[gpu][water]` case | 0.5 ms raster | over 1 ms: traced frames alone |
 | S5 | raster: fog, water and glass folded by depth | P8: fog before glass and glass before fog differ, and each is within 10 % of the reference | a new `[gpu]` case | 0.5 ms where two layers meet | U4 under 1 % |
 | S6 | grains go quiet under every body, a tank and a wormhole under water in the `LightScattering` demo, guide | P9: captures of both, and no sparkle under a lake | `test_examples "*scattering*"` | 0.1 ms | the demo under 60 frames a second: no tank |
@@ -134,6 +138,35 @@ shown, so server and clients need not agree.
 | F3 | light aimed at under water loses its colour by half the depth, as `water-surface.frag` takes it, not by the way it went | `Follow` in `path-common.glsl` | S4 replaces it |
 | F4 | the rasteriser draws no sides of a body and takes its colour along the straight way, so a grazing look is darker than the reference | `water-surface.frag` | none |
 | F5 | an eye under water has the water laid over the picture as far as the drawn surface behind. Glass there starts its rays with those metres already paid, `pathDrawn` | `ray-lighting.glsl` | S5 must change both if it moves that pass |
+| F6 | what stood near the far mouth of a ball was shown mirrored to the wrong side of the middle | `wormhole.frag` | S3, done |
+| F7 | glass anywhere near a mouth's partner left most of that mouth's cube without solid things | `WormholeNodes.cpp` | S3, done |
+| F8 | the rasteriser ends a near thing seen in a ball up to four pixels early at its outline, and has what is behind it there. The lines on the thing agree with the rays | `wormhole.frag` | none |
+| F9 | the last free uniform block of the path programs, set 2 binding 3, holds the doors. A block may have 4096 bytes and this one uses 3024, so what S4 needs goes there, or into `trace`, or into a buffer | `path-doors.glsl`, `RayDoors.hpp` | S4 |
+| F10 | what the camera sees in a mouth itself, and the thin ring round a ball, has no bounced light, as the cube and the second draw have none | `WormholeNodes.cpp` | none |
+
+### What slice 3 measured
+
+1280 by 720, dev build, a card another program kept busy. Each pass at its fastest in three or four runs in turn, then the
+sum. Against the same program with the doors left out of its shaders.
+
+| scene | `Ray Traced Quality` | `Path Traced` |
+|---|---|---|
+| no mouth in the world, a pane | 2.46 against 2.43 ms | 3.02 against 2.98 ms |
+| eight mouths in the world, none in sight | 2.53 against 2.43 ms | 3.10 against 2.98 ms |
+| a doorway in a mirror over most of the picture | 2.05 against 1.62 ms | 2.31 against 1.92 ms |
+| a ball behind a pane | 3.06 against 2.61 ms | 3.78 against 3.14 ms |
+
+How far things seen by rays lie from where the rasteriser has them, 480 by 300:
+
+| mouth | in a mirror | through a pane | off the reference through a pane, and before |
+|---|---|---|---|
+| box | 0.7 pixels | 0.5 | 0.009, was 0.41 |
+| disc | 1.0 | 0.5 | 0.009, was 0.45 |
+| prism | 1.0 | 0.7 | 0.011, was 0.46 |
+| ball, inside its outlines | 0.7 | 0.5 | 0.011, was 0.45 |
+
+Light that comes through a mouth into a dark room is 10 to 14 % under the reference at a doorway, which nobody has
+looked into, and within 5 % of it at a ball.
 
 ### What slice 2 measured
 
@@ -148,7 +181,9 @@ shown, so server and clients need not agree.
 
 ## Not doing
 
-Light focused by curved glass. Two worlds in one ray scene. Rivers, foam and simulated cells
+Light focused by curved glass. Two worlds in one ray scene. Sun and lamps aimed at through a mouth: a flat
+door moves the way to them but each lamp would be asked for once a door, and a ball bends it so that no straight way is
+right. Rays through a torus, a cylinder and thick shapes, which only a long march knows. Rivers, foam and simulated cells
 in the ray scene: a ray would search a grid at each step.
 
 ## Tried and rejected
