@@ -993,6 +993,7 @@ declare namespace Enum {
 	interface AutomaticSize extends EnumItem { readonly __enum: "AutomaticSize"; }
 	interface Axis extends EnumItem { readonly __enum: "Axis"; }
 	interface BorderMode extends EnumItem { readonly __enum: "BorderMode"; }
+	interface BouncedLightQuality extends EnumItem { readonly __enum: "BouncedLightQuality"; }
 	interface CameraMode extends EnumItem { readonly __enum: "CameraMode"; }
 	interface CameraProjection extends EnumItem { readonly __enum: "CameraProjection"; }
 	interface CameraType extends EnumItem { readonly __enum: "CameraType"; }
@@ -1114,6 +1115,7 @@ declare namespace Enum {
 	interface UIDragDetectorDragStyleResponse extends EnumItem { readonly __enum: "UIDragDetectorDragStyleResponse"; }
 	interface UIFlexAlignment extends EnumItem { readonly __enum: "UIFlexAlignment"; }
 	interface UIFlexMode extends EnumItem { readonly __enum: "UIFlexMode"; }
+	interface Upscaler extends EnumItem { readonly __enum: "Upscaler"; }
 	interface UserCFrame extends EnumItem { readonly __enum: "UserCFrame"; }
 	interface UserInputState extends EnumItem { readonly __enum: "UserInputState"; }
 	interface UserInputType extends EnumItem { readonly __enum: "UserInputType"; }
@@ -1212,6 +1214,11 @@ declare namespace Enum {
 		readonly Outline: BorderMode;
 		readonly Middle: BorderMode;
 		readonly Inset: BorderMode;
+	};
+	const BouncedLightQuality: {
+		readonly Off: BouncedLightQuality;
+		readonly Half: BouncedLightQuality;
+		readonly Full: BouncedLightQuality;
 	};
 	const CameraMode: {
 		readonly Classic: CameraMode;
@@ -2061,6 +2068,15 @@ declare namespace Enum {
 		readonly Shrink: UIFlexMode;
 		readonly Fill: UIFlexMode;
 		readonly Custom: UIFlexMode;
+	};
+	const Upscaler: {
+		readonly Default: Upscaler;
+		readonly None: Upscaler;
+		readonly Temporal: Upscaler;
+		readonly FSR1: Upscaler;
+		readonly FSR2: Upscaler;
+		readonly Neural: Upscaler;
+		readonly DLSS: Upscaler;
 	};
 	const UserCFrame: {
 		readonly Head: UserCFrame;
@@ -4342,6 +4358,7 @@ declare interface FoliageSpecies extends Instance {
 	Roughness: number;
 	Sink: number;
 	Spacing: number;
+	TrailSeconds: number;
 	Translucency: number;
 	WindFlutter: number;
 	WindStrength: number;
@@ -4513,6 +4530,39 @@ declare interface AuroraEffect extends Instance {
 }
 
 declare interface WaterVolume extends WaterBody {
+}
+
+declare interface LightProbeVolume extends PVInstance {
+	Baked: string;
+	Enabled: boolean;
+	Fade: number;
+	Intensity: number;
+	Size: Vector3;
+	Spacing: number;
+}
+
+declare interface InstanceGroup extends PVInstance {
+	CullDistance: number;
+	Enabled: boolean;
+	Seed: number;
+	// A point is 48 bytes: position, turn (x, y, z of a quaternion) and scale as float32,
+	// RGBA8 colour, the mesh's Index as uint32, and a float32 value. Nought past the
+	// position is a whole point. Points count from 0. False when refused.
+	SetPoints(points: ArrayBuffer): boolean;
+	WritePoints(first: number, points: ArrayBuffer): boolean;
+	SetFrames(frames: CFrame[], mesh?: number): boolean;
+	AddFrames(frames: CFrame[], mesh?: number): boolean;
+	GetPoints(): ArrayBuffer;
+	GetPointCount(): number;
+}
+
+declare interface InstanceMesh extends Instance {
+	ColorVariation: number;
+	Index: number;
+	MaximumScale: number;
+	MinimumScale: number;
+	Template: Instance;
+	Weight: number;
 }
 
 declare interface ShaderScript extends Instance {
@@ -5720,6 +5770,7 @@ declare interface VegetationLayer extends Instance {
 	Species: string;
 	Temperature: number;
 	TemperatureVariation: number;
+	TrailSeconds: number;
 	ViewDistance: number;
 	WaterLevel: number;
 	Wind: number;
@@ -5782,9 +5833,12 @@ declare interface Workspace extends WorldRoot {
 declare interface Lighting extends Service {
 	Ambient: Color3;
 	AmbientOcclusionQuality: Enum.AmbientOcclusionQuality;
+	BouncedLight: Enum.BouncedLightQuality;
 	Brightness: number;
 	ClockTime: number;
+	ContactShadowLength: number;
 	GeographicLatitude: number;
+	MicroShadows: number;
 	OutdoorAmbient: Color3;
 	PostProcessShader: string;
 	RaytraceBounceSteps: number;
@@ -5819,6 +5873,12 @@ declare interface Lighting extends Service {
 	RenderFeatureEnableMask: number;
 	RenderingProfile: string;
 	ScreenSpaceReflections: Enum.ScreenSpaceReflectionsQuality;
+	ShadowDistance: number;
+	SunColor: Color3;
+	UpscaleRenderScale: number;
+	UpscaleSharpness: number;
+	UpscaleTargetLines: number;
+	Upscaler: Enum.Upscaler;
 }
 
 declare interface ReplicatedFirst extends Service {
@@ -6046,6 +6106,11 @@ declare interface Terrain extends Instance {
 	FillHeights(corner: Vector3, spacing: number, columns: number, heights: ArrayBuffer, layer?: number, blend?: number): boolean;
 	DigBall(centre: Vector3, radius: number, blend?: number): boolean;
 	DigBlock(centre: Vector3, size: Vector3, blend?: number): boolean;
+	// Paints water, which stays where it is put, or takes it away.
+	FillWaterBall(centre: Vector3, radius: number, blend?: number): boolean;
+	FillWaterBlock(centre: Vector3, size: Vector3, blend?: number): boolean;
+	DrainBall(centre: Vector3, radius: number, blend?: number): boolean;
+	DrainBlock(centre: Vector3, size: Vector3, blend?: number): boolean;
 	SmoothBall(centre: Vector3, radius: number, strength?: number): boolean;
 	FlattenBall(centre: Vector3, radius: number, strength?: number): boolean;
 	PaintBall(centre: Vector3, radius: number, layer?: number): boolean;
@@ -6054,6 +6119,10 @@ declare interface Terrain extends Instance {
 	GetDistance(position: Vector3): number;
 	// Where a line as long as `direction` meets the ground, with no chunk needed.
 	FindGround(origin: Vector3, direction: Vector3): Vector3 | null;
+	// float32 metres over Y zero, `spacing` apart along X, then row after row along Z: the ground with its rivers, roads and pads, without what was dug or filled.
+	ReadHeights(corner: Vector3, spacing: number, columns: number, rows: number): ArrayBuffer;
+	// Metres from the edge of the nearest river or pond, below zero in it and 6 further off.
+	ReadWater(corner: Vector3, spacing: number, columns: number, rows: number): ArrayBuffer;
 }
 
 declare interface TerrainChunk extends MeshPart {
@@ -6172,6 +6241,47 @@ declare interface GpuBodyField extends PVInstance {
 	Burst(count: number, frame: CFrame, size: Vector3, options?: { Shape?: number; Velocity?: Vector3; AngularVelocity?: Vector3; Spread?: number; Lifetime?: number; Seed?: number }): boolean;
 	Impulse(position: Vector3, radius: number, speed: number): boolean;
 	ClearBodies(): boolean;
+}
+
+declare interface TerrainIsland extends Instance {
+	Beach: number;
+	Cliffs: number;
+	Coast: number;
+	Height: number;
+	Lowland: number;
+	Mountains: number;
+	Position: Vector3;
+	Radius: number;
+	Ruggedness: number;
+	Seed: number;
+	Terraces: number;
+}
+
+declare interface TerrainPad extends Instance {
+	Blend: number;
+	FollowsGround: boolean;
+	Layer: number;
+	Position: Vector3;
+	Rounding: number;
+	Size: Vector2;
+	Turn: number;
+	Wear: number;
+}
+
+declare interface TerrainRoad extends Instance {
+	Blend: number;
+	Grade: number;
+	Layer: number;
+	Points: string;
+	Wear: number;
+	Width: number;
+	// The points it runs through. Y is not read.
+	SetPoints(points: Vector3[]): void;
+	GetPoints(): Vector3[];
+	// The middle of the finished road at its own height, a point each four metres or less.
+	GetPath(): Vector3[];
+	// Where it stops for a river or a pond, and goes on behind it.
+	GetBridges(): { From: Vector3; To: Vector3; Width: number; Water: number }[];
 }
 
 declare interface TerrainRegion extends Instance {
@@ -7084,6 +7194,9 @@ declare interface VegetationService {
 	): VegetationPlant[];
 	Clear(position: Vector3, radius: number, layer?: Instance | null): boolean;
 	Restore(layer?: Instance | null): number;
+
+	Trample(position: Vector3, radius: number, strength?: number): void;
+	GetTrample(position: Vector3): number;
 
 	SampleClimate(layer: Instance, position: Vector3, normal?: Vector3): VegetationClimate;
 	GetGroundColor(layer: Instance, position: Vector3, normal?: Vector3): Color3;
@@ -8873,6 +8986,9 @@ declare const Instance: {
 		(className: "RaytraceOptions", parent?: Instance): RaytraceOptions;
 		(className: "AuroraEffect", parent?: Instance): AuroraEffect;
 		(className: "WaterVolume", parent?: Instance): WaterVolume;
+		(className: "LightProbeVolume", parent?: Instance): LightProbeVolume;
+		(className: "InstanceGroup", parent?: Instance): InstanceGroup;
+		(className: "InstanceMesh", parent?: Instance): InstanceMesh;
 		(className: "ShaderScript", parent?: Instance): ShaderScript;
 		(className: "ShaderModule", parent?: Instance): ShaderModule;
 		(className: "MaterialLayer", parent?: Instance): MaterialLayer;
@@ -8968,6 +9084,9 @@ declare const Instance: {
 		(className: "RagdollController", parent?: Instance): RagdollController;
 		(className: "RagdollLimb", parent?: Instance): RagdollLimb;
 		(className: "GpuBodyField", parent?: Instance): GpuBodyField;
+		(className: "TerrainIsland", parent?: Instance): TerrainIsland;
+		(className: "TerrainPad", parent?: Instance): TerrainPad;
+		(className: "TerrainRoad", parent?: Instance): TerrainRoad;
 		(className: "TerrainLayer", parent?: Instance): TerrainLayer;
 	};
 };

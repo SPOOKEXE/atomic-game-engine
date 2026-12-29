@@ -1026,6 +1026,9 @@ end
 declare extern type Enum_BorderMode extends EnumItem with
 end
 
+declare extern type Enum_BouncedLightQuality extends EnumItem with
+end
+
 declare extern type Enum_CameraMode extends EnumItem with
 end
 
@@ -1389,6 +1392,9 @@ end
 declare extern type Enum_UIFlexMode extends EnumItem with
 end
 
+declare extern type Enum_Upscaler extends EnumItem with
+end
+
 declare extern type Enum_UserCFrame extends EnumItem with
 end
 
@@ -1527,6 +1533,11 @@ declare Enum: {
 		Outline: Enum_BorderMode,
 		Middle: Enum_BorderMode,
 		Inset: Enum_BorderMode,
+	},
+	BouncedLightQuality: {
+		Off: Enum_BouncedLightQuality,
+		Half: Enum_BouncedLightQuality,
+		Full: Enum_BouncedLightQuality,
 	},
 	CameraMode: {
 		Classic: Enum_CameraMode,
@@ -2376,6 +2387,15 @@ declare Enum: {
 		Shrink: Enum_UIFlexMode,
 		Fill: Enum_UIFlexMode,
 		Custom: Enum_UIFlexMode,
+	},
+	Upscaler: {
+		Default: Enum_Upscaler,
+		None: Enum_Upscaler,
+		Temporal: Enum_Upscaler,
+		FSR1: Enum_Upscaler,
+		FSR2: Enum_Upscaler,
+		Neural: Enum_Upscaler,
+		DLSS: Enum_Upscaler,
 	},
 	UserCFrame: {
 		Head: Enum_UserCFrame,
@@ -4700,6 +4720,7 @@ declare extern type FoliageSpecies extends Instance with
 	Roughness: number
 	Sink: number
 	Spacing: number
+	TrailSeconds: number
 	Translucency: number
 	WindFlutter: number
 	WindStrength: number
@@ -4876,6 +4897,40 @@ declare extern type AuroraEffect extends Instance with
 end
 
 declare extern type WaterVolume extends WaterBody with
+end
+
+declare extern type LightProbeVolume extends PVInstance with
+	read Baked: string
+	write Baked: string?
+	Enabled: boolean
+	Fade: number
+	Intensity: number
+	Size: Vector3
+	Spacing: number
+end
+
+declare extern type InstanceGroup extends PVInstance with
+	CullDistance: number
+	Enabled: boolean
+	Seed: number
+	-- A point is 48 bytes: position, turn (x, y, z of a quaternion) and scale as float32,
+	-- RGBA8 colour, the mesh's Index as uint32, and a float32 value. Nought past the
+	-- position is a whole point. Points count from 0. False when refused.
+	function SetPoints(self, points: buffer): boolean
+	function WritePoints(self, first: number, points: buffer): boolean
+	function SetFrames(self, frames: { CFrame }, mesh: number?): boolean
+	function AddFrames(self, frames: { CFrame }, mesh: number?): boolean
+	function GetPoints(self): buffer
+	function GetPointCount(self): number
+end
+
+declare extern type InstanceMesh extends Instance with
+	ColorVariation: number
+	Index: number
+	MaximumScale: number
+	MinimumScale: number
+	Template: Instance
+	Weight: number
 end
 
 declare extern type ShaderScript extends Instance with
@@ -6142,6 +6197,7 @@ declare extern type VegetationLayer extends Instance with
 	Species: string
 	Temperature: number
 	TemperatureVariation: number
+	TrailSeconds: number
 	ViewDistance: number
 	WaterLevel: number
 	Wind: number
@@ -6227,9 +6283,12 @@ end
 declare extern type Lighting extends Service with
 	Ambient: Color3
 	AmbientOcclusionQuality: Enum_AmbientOcclusionQuality
+	BouncedLight: Enum_BouncedLightQuality
 	Brightness: number
 	ClockTime: number
+	ContactShadowLength: number
 	GeographicLatitude: number
+	MicroShadows: number
 	OutdoorAmbient: Color3
 	read PostProcessShader: string
 	write PostProcessShader: string?
@@ -6266,6 +6325,12 @@ declare extern type Lighting extends Service with
 	read RenderingProfile: string
 	write RenderingProfile: string?
 	ScreenSpaceReflections: Enum_ScreenSpaceReflectionsQuality
+	ShadowDistance: number
+	SunColor: Color3
+	UpscaleRenderScale: number
+	UpscaleSharpness: number
+	UpscaleTargetLines: number
+	Upscaler: Enum_Upscaler
 end
 
 declare extern type ReplicatedFirst extends Service with
@@ -6511,6 +6576,11 @@ declare extern type Terrain extends Instance with
 	function FillHeights(self, corner: Vector3, spacing: number, columns: number, heights: buffer, layer: number?, blend: number?): boolean
 	function DigBall(self, centre: Vector3, radius: number, blend: number?): boolean
 	function DigBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean
+	-- Paints water, which stays where it is put, or takes it away.
+	function FillWaterBall(self, centre: Vector3, radius: number, blend: number?): boolean
+	function FillWaterBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean
+	function DrainBall(self, centre: Vector3, radius: number, blend: number?): boolean
+	function DrainBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean
 	function SmoothBall(self, centre: Vector3, radius: number, strength: number?): boolean
 	function FlattenBall(self, centre: Vector3, radius: number, strength: number?): boolean
 	function PaintBall(self, centre: Vector3, radius: number, layer: number?): boolean
@@ -6519,6 +6589,10 @@ declare extern type Terrain extends Instance with
 	function GetDistance(self, position: Vector3): number
 	-- Where a line as long as `direction` meets the ground, with no chunk needed.
 	function FindGround(self, origin: Vector3, direction: Vector3): Vector3?
+	-- float32 metres over Y zero, `spacing` apart along X, then row after row along Z: the ground with its rivers, roads and pads, without what was dug or filled.
+	function ReadHeights(self, corner: Vector3, spacing: number, columns: number, rows: number): buffer
+	-- Metres from the edge of the nearest river or pond, below zero in it and 6 further off.
+	function ReadWater(self, corner: Vector3, spacing: number, columns: number, rows: number): buffer
 end
 
 declare extern type TerrainChunk extends MeshPart with
@@ -6641,6 +6715,47 @@ declare extern type GpuBodyField extends PVInstance with
 	function Burst(self, count: number, frame: CFrame, size: Vector3, options: { Shape: number?, Velocity: Vector3?, AngularVelocity: Vector3?, Spread: number?, Lifetime: number?, Seed: number? }?): boolean
 	function Impulse(self, position: Vector3, radius: number, speed: number): boolean
 	function ClearBodies(self): boolean
+end
+
+declare extern type TerrainIsland extends Instance with
+	Beach: number
+	Cliffs: number
+	Coast: number
+	Height: number
+	Lowland: number
+	Mountains: number
+	Position: Vector3
+	Radius: number
+	Ruggedness: number
+	Seed: number
+	Terraces: number
+end
+
+declare extern type TerrainPad extends Instance with
+	Blend: number
+	FollowsGround: boolean
+	Layer: number
+	Position: Vector3
+	Rounding: number
+	Size: Vector2
+	Turn: number
+	Wear: number
+end
+
+declare extern type TerrainRoad extends Instance with
+	Blend: number
+	Grade: number
+	Layer: number
+	Points: string
+	Wear: number
+	Width: number
+	-- The points it runs through. Y is not read.
+	function SetPoints(self, points: { Vector3 }): ()
+	function GetPoints(self): { Vector3 }
+	-- The middle of the finished road at its own height, a point each four metres or less.
+	function GetPath(self): { Vector3 }
+	-- Where it stops for a river or a pond, and goes on behind it.
+	function GetBridges(self): { { From: Vector3, To: Vector3, Width: number, Water: number } }
 end
 
 declare extern type TerrainRegion extends Instance with
@@ -7605,6 +7720,13 @@ declare extern type VegetationService with
 	function Clear(self, position: Vector3, radius: number, layer: Instance?): boolean
 	-- Lets everything grow back, and returns how many clearings it forgot.
 	function Restore(self, layer: Instance?): number
+
+	-- Presses grass, ferns and bushes down in a circle, for layers with a
+	-- `TrailSeconds`. On the server every player sees it, on a client its own.
+	-- `strength` is 0 to 1, and 1 when left out.
+	function Trample(self, position: Vector3, radius: number, strength: number?): ()
+	-- How trodden the ground is there, 0 to 1.
+	function GetTrample(self, position: Vector3): number
 
 	function SampleClimate(self, layer: Instance, position: Vector3, normal: Vector3?): VegetationClimate
 	-- The colour the ground cover has there, for tinting the ground below it.
@@ -9682,6 +9804,9 @@ type CreatableInstances = {
 	RaytraceOptions: RaytraceOptions,
 	AuroraEffect: AuroraEffect,
 	WaterVolume: WaterVolume,
+	LightProbeVolume: LightProbeVolume,
+	InstanceGroup: InstanceGroup,
+	InstanceMesh: InstanceMesh,
 	ShaderScript: ShaderScript,
 	ShaderModule: ShaderModule,
 	MaterialLayer: MaterialLayer,
@@ -9777,6 +9902,9 @@ type CreatableInstances = {
 	RagdollController: RagdollController,
 	RagdollLimb: RagdollLimb,
 	GpuBodyField: GpuBodyField,
+	TerrainIsland: TerrainIsland,
+	TerrainPad: TerrainPad,
+	TerrainRoad: TerrainRoad,
 	TerrainLayer: TerrainLayer,
 }
 

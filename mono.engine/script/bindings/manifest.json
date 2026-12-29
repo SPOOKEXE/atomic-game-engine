@@ -2988,6 +2988,7 @@
 				{"name": "Roughness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "Sink", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "Spacing", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
+				{"name": "TrailSeconds", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "Translucency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "WindFlutter", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "WindStrength", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]}
@@ -3379,6 +3380,71 @@
 				{"name": "WetShore", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.WaterAppearance"], "writes": ["scene.WaterAppearance"]},
 				{"name": "WindInfluence", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.WaterWaves"], "writes": ["scene.WaterWaves"]},
 				{"name": "WindSpeed", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.WaterWaves"], "writes": ["scene.WaterWaves"]}
+			]
+		},
+		{
+			"name": "LightProbeVolume",
+			"parent": "PVInstance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.LightProbes", "scene.Pivot", "scene.Transform"],
+			"properties": [
+				{"name": "Baked", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightProbes"], "writes": ["scene.LightProbes"]},
+				{"name": "CFrame", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.LightProbes"], "writes": ["scene.LightProbes"]},
+				{"name": "Fade", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightProbes"], "writes": ["scene.LightProbes"]},
+				{"name": "Intensity", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightProbes"], "writes": ["scene.LightProbes"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Orientation", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "PivotOffset", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Pivot"], "writes": ["scene.Pivot"]},
+				{"name": "Position", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Size", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.LightProbes"], "writes": ["scene.LightProbes"]},
+				{"name": "Spacing", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightProbes"], "writes": ["scene.LightProbes"]},
+				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]}
+			]
+		},
+		{
+			"name": "InstanceGroup",
+			"parent": "PVInstance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.InstanceGroup", "scene.Pivot", "scene.Transform"],
+			"properties": [
+				{"name": "CFrame", "type": "CFrame", "kind": "computed", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "CullDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.InstanceGroup"], "writes": ["scene.InstanceGroup"]},
+				{"name": "Enabled", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.InstanceGroup"], "writes": ["scene.InstanceGroup"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Orientation", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "PivotOffset", "type": "CFrame", "kind": "field", "bytes": 28, "writable": true, "nullable": false, "reads": ["scene.Pivot"], "writes": ["scene.Pivot"]},
+				{"name": "Points", "type": "String", "kind": "computed", "bytes": 32, "writable": true, "nullable": false, "reads": ["scene.InstanceGroup"], "writes": ["scene.InstanceGroup"]},
+				{"name": "Position", "type": "Vector3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.Transform"], "writes": ["scene.Transform"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Seed", "type": "int32", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.InstanceGroup"], "writes": ["scene.InstanceGroup"]},
+				{"name": "StreamingMode", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "StreamingMode", "reads": ["scene.StreamingOverride"], "writes": ["scene.StreamingOverride"]}
+			]
+		},
+		{
+			"name": "InstanceMesh",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.InstanceMesh"],
+			"properties": [
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "ColorVariation", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.InstanceMesh"], "writes": ["scene.InstanceMesh"]},
+				{"name": "Index", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.InstanceMesh"], "writes": ["scene.InstanceMesh"]},
+				{"name": "MaximumScale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.InstanceMesh"], "writes": ["scene.InstanceMesh"]},
+				{"name": "MinimumScale", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.InstanceMesh"], "writes": ["scene.InstanceMesh"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Template", "type": "Instance", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.InstanceMesh"], "writes": ["scene.InstanceMesh"]},
+				{"name": "Weight", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.InstanceMesh"], "writes": ["scene.InstanceMesh"]}
 			]
 		},
 		{
@@ -6827,6 +6893,7 @@
 				{"name": "Species", "type": "String", "kind": "field", "bytes": 32, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "Temperature", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "TemperatureVariation", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
+				{"name": "TrailSeconds", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "ViewDistance", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "WaterLevel", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]},
 				{"name": "Wind", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["vegetation.VegetationLayer"], "writes": ["vegetation.VegetationLayer"]}
@@ -6891,6 +6958,7 @@
 				{"name": "Roughness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "Sink", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "Spacing", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
+				{"name": "TrailSeconds", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "Translucency", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "WindFlutter", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]},
 				{"name": "WindStrength", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.FoliageSpecies"], "writes": ["scene.FoliageSpecies"]}
@@ -7057,11 +7125,14 @@
 			"properties": [
 				{"name": "Ambient", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
 				{"name": "AmbientOcclusionQuality", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "AmbientOcclusionQuality", "reads": ["scene.AmbientOcclusionSettings"], "writes": ["scene.AmbientOcclusionSettings"]},
+				{"name": "BouncedLight", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "BouncedLightQuality", "reads": ["scene.BouncedLightSettings"], "writes": ["scene.BouncedLightSettings"]},
 				{"name": "Brightness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
 				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
 				{"name": "ClockTime", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
+				{"name": "ContactShadowLength", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SunShadowSettings"], "writes": ["scene.SunShadowSettings"]},
 				{"name": "Fixture", "type": "bool", "kind": "computed", "bytes": 1, "writable": false, "nullable": false, "reads": ["scene.Service"], "writes": []},
 				{"name": "GeographicLatitude", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
+				{"name": "MicroShadows", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SunShadowSettings"], "writes": ["scene.SunShadowSettings"]},
 				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
 				{"name": "OutdoorAmbient", "type": "Color3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.LightingService"], "writes": ["scene.LightingService"]},
 				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
@@ -7100,7 +7171,13 @@
 				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
 				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
 				{"name": "Scope", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ServiceScope", "reads": ["scene.Service"], "writes": ["scene.Service"]},
-				{"name": "ScreenSpaceReflections", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ScreenSpaceReflectionsQuality", "reads": ["scene.ScreenSpaceReflectionSettings"], "writes": ["scene.ScreenSpaceReflectionSettings"]}
+				{"name": "ScreenSpaceReflections", "type": "enum", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "enum": "ScreenSpaceReflectionsQuality", "reads": ["scene.ScreenSpaceReflectionSettings"], "writes": ["scene.ScreenSpaceReflectionSettings"]},
+				{"name": "ShadowDistance", "type": "float", "kind": "computed", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.SunShadowSettings"], "writes": ["scene.SunShadowSettings"]},
+				{"name": "SunColor", "type": "Color3", "kind": "computed", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.SunTintSettings"], "writes": ["scene.SunTintSettings"]},
+				{"name": "UpscaleRenderScale", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.UpscaleOptions"], "writes": ["scene.UpscaleOptions"]},
+				{"name": "UpscaleSharpness", "type": "float", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.UpscaleOptions"], "writes": ["scene.UpscaleOptions"]},
+				{"name": "UpscaleTargetLines", "type": "int32", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.UpscaleOptions"], "writes": ["scene.UpscaleOptions"]},
+				{"name": "Upscaler", "type": "enum", "kind": "structural", "bytes": 4, "writable": true, "nullable": false, "enum": "Upscaler", "reads": ["scene.UpscaleOptions"], "writes": ["scene.UpscaleOptions"]}
 			]
 		},
 		{
@@ -7822,6 +7899,70 @@
 			]
 		},
 		{
+			"name": "TerrainIsland",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainIsland"],
+			"properties": [
+				{"name": "Beach", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Cliffs", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "Coast", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "Height", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "Lowland", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "Mountains", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Position", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "Radius", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Ruggedness", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "Seed", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]},
+				{"name": "Terraces", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainIsland"], "writes": ["scene.TerrainIsland"]}
+			]
+		},
+		{
+			"name": "TerrainPad",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainPad"],
+			"properties": [
+				{"name": "Blend", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPad"], "writes": ["scene.TerrainPad"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "FollowsGround", "type": "bool", "kind": "field", "bytes": 1, "writable": true, "nullable": false, "reads": ["scene.TerrainPad"], "writes": ["scene.TerrainPad"]},
+				{"name": "Layer", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPad"], "writes": ["scene.TerrainPad"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Position", "type": "Vector3", "kind": "field", "bytes": 12, "writable": true, "nullable": false, "reads": ["scene.TerrainPad"], "writes": ["scene.TerrainPad"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Rounding", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPad"], "writes": ["scene.TerrainPad"]},
+				{"name": "Size", "type": "Vector2", "kind": "field", "bytes": 8, "writable": true, "nullable": false, "reads": ["scene.TerrainPad"], "writes": ["scene.TerrainPad"]},
+				{"name": "Turn", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPad"], "writes": ["scene.TerrainPad"]},
+				{"name": "Wear", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainPad"], "writes": ["scene.TerrainPad"]}
+			]
+		},
+		{
+			"name": "TerrainRoad",
+			"parent": "Instance",
+			"constructible": true,
+			"components": ["ecs.Hierarchy", "ecs.InstanceClass", "ecs.InstanceName", "scene.TerrainRoad"],
+			"properties": [
+				{"name": "Blend", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainRoad"], "writes": ["scene.TerrainRoad"]},
+				{"name": "ClassName", "type": "Name", "kind": "computed", "bytes": 4, "writable": false, "nullable": false, "reads": ["ecs.InstanceClass"], "writes": []},
+				{"name": "Grade", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainRoad"], "writes": ["scene.TerrainRoad"]},
+				{"name": "Layer", "type": "int32", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainRoad"], "writes": ["scene.TerrainRoad"]},
+				{"name": "Name", "type": "Name", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["ecs.InstanceName"], "writes": ["ecs.InstanceName"]},
+				{"name": "Parent", "type": "Instance", "kind": "computed", "bytes": 8, "writable": true, "nullable": false, "reads": ["ecs.Hierarchy"], "writes": ["ecs.Hierarchy"]},
+				{"name": "Points", "type": "String", "kind": "field", "bytes": 32, "writable": true, "nullable": false, "reads": ["scene.TerrainRoad"], "writes": ["scene.TerrainRoad"]},
+				{"name": "ReplicateDescendants", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.WithholdDescendants"], "writes": ["ecs.WithholdDescendants"]},
+				{"name": "Replicates", "type": "bool", "kind": "computed", "bytes": 1, "writable": true, "nullable": false, "reads": ["ecs.Replicate"], "writes": ["ecs.Replicate"]},
+				{"name": "Wear", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainRoad"], "writes": ["scene.TerrainRoad"]},
+				{"name": "Width", "type": "float", "kind": "field", "bytes": 4, "writable": true, "nullable": false, "reads": ["scene.TerrainRoad"], "writes": ["scene.TerrainRoad"]}
+			]
+		},
+		{
 			"name": "TerrainRegion",
 			"parent": "Instance",
 			"constructible": false,
@@ -7884,6 +8025,7 @@
 		{"name": "AutomaticSize", "members": ["None", "X", "Y", "XY"]},
 		{"name": "Axis", "members": ["X", "Y", "Z"]},
 		{"name": "BorderMode", "members": ["Outline", "Middle", "Inset"]},
+		{"name": "BouncedLightQuality", "members": ["Off", "Half", "Full"]},
 		{"name": "CameraMode", "members": ["Classic", "LockFirstPerson"]},
 		{"name": "CameraProjection", "members": ["Perspective", "Orthographic", "Oblique"]},
 		{"name": "CameraType", "members": ["Fixed", "Attach", "Watch", "Track", "Follow", "Custom", "Scriptable"]},
@@ -8005,6 +8147,7 @@
 		{"name": "UIDragDetectorDragStyleResponse", "members": ["Offset", "Scale", "CustomOffset", "CustomScale"]},
 		{"name": "UIFlexAlignment", "members": ["None", "Fill", "SpaceAround", "SpaceBetween", "SpaceEvenly"]},
 		{"name": "UIFlexMode", "members": ["None", "Grow", "Shrink", "Fill", "Custom"]},
+		{"name": "Upscaler", "members": ["Default", "None", "Temporal", "FSR1", "FSR2", "Neural", "DLSS"]},
 		{"name": "UserCFrame", "members": ["Head", "LeftHand", "RightHand", "Floor"]},
 		{"name": "UserInputState", "members": ["Begin", "Change", "End"]},
 		{"name": "UserInputType", "members": ["MouseButton1", "MouseButton2", "MouseButton3", "Keyboard", "MouseMovement", "MouseWheel", "Gamepad1", "Gamepad2", "Gamepad3", "Gamepad4", "Gamepad5", "Gamepad6", "Gamepad7", "Gamepad8", "Touch"]},
