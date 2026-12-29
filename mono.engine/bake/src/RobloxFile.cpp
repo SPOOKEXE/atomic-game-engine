@@ -8,7 +8,9 @@
 #include <glm/mat3x3.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <iterator>
@@ -17,6 +19,7 @@
 #include <rbxl/rbxl.hpp>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -25,6 +28,60 @@ namespace engine::bake {
 
 	namespace {
 		constexpr size_t MAXIMUM_ROBLOX_FILE_BYTES = 256ull * 1024ull * 1024ull;
+
+		// Passes how far the read has come to the caller's callback, and its wish
+		// to stop to every thread that helps. Only the thread that made this
+		// calls the callback; the others only learn that they should stop.
+		class ReadProgress {
+		  public:
+			explicit ReadProgress(const RobloxReadProgress &report) : Report(report) {}
+
+			// Called with the part of the whole that is done. The callback hears
+			// of it at most once per `INTERVAL`, because a call costs more than
+			// the small pieces of work between two calls.
+			// @return `false` once the read should stop.
+			bool Step(float fraction) {
+				if (Report && std::this_thread::get_id() == Owner && !Stopped()) {
+					const Clock::time_point now = Clock::now();
+					if (now - Last >= INTERVAL) {
+						Last = now;
+						Tell(fraction);
+					}
+				}
+				return !Stopped();
+			}
+
+			// Reports a stage's end whatever the interval says.
+			bool Finish(float fraction) {
+				if (Report && !Stopped()) {
+					Last = Clock::now();
+					Tell(fraction);
+				}
+				return !Stopped();
+			}
+
+			[[nodiscard]] bool Stopped() const {
+				return Stop.load(std::memory_order_relaxed);
+			}
+
+		  private:
+			using Clock = std::chrono::steady_clock;
+			static constexpr std::chrono::milliseconds INTERVAL{20};
+
+			void Tell(float fraction) {
+				Highest = std::max(Highest, std::min(fraction, 1.0f));
+				if (!Report(Highest)) Stop.store(true, std::memory_order_relaxed);
+			}
+
+			const RobloxReadProgress &Report;
+			const std::thread::id Owner = std::this_thread::get_id();
+			Clock::time_point Last{};
+			float Highest = 0.0f;
+			std::atomic<bool> Stop{false};
+		};
+
+		// Where decoding ends and conversion begins on the caller's scale.
+		constexpr float DECODED_FRACTION = 0.75f;
 
 		std::string Lowercase(std::string_view text) {
 			std::string lowered(text);
@@ -682,7 +739,13 @@ namespace engine::bake {
 		}
 
 		// Converts every root, with the subtrees under them on the job pool.
-		void BuildRoots(rbxl::Dom &dom, const std::vector<rbxl::InstanceId> &roots, RobloxModel &model) {
+		// Leaves `model` unfinished when `progress` asked to stop.
+		void BuildRoots(
+			rbxl::Dom &dom,
+			const std::vector<rbxl::InstanceId> &roots,
+			RobloxModel &model,
+			ReadProgress &progress
+		) {
 			const std::vector<size_t> sizes = SubtreeSizes(dom);
 			const size_t workers = std::max<size_t>(engine::parallel::Jobs::WorkerCount(), 1);
 			const size_t threshold = std::max<size_t>(dom.instanceCount() / (workers * 8), 256);
@@ -706,19 +769,25 @@ namespace engine::bake {
 			for (size_t index = 0; index < roots.size(); index++) {
 				Plan(dom, roots[index], {}, &model.Roots[index], sizes, threshold, preorder, pieces);
 			}
+			std::atomic<size_t> converted{0};
 			engine::parallel::Jobs::For(
 				pieces.size(),
 				1,
 				[&](size_t begin, size_t end) {
 					for (size_t index = begin; index < end; index++) {
+						const float done = static_cast<float>(converted.load(std::memory_order_relaxed)) /
+										   static_cast<float>(dom.instanceCount());
+						if (!progress.Step(DECODED_FRACTION + (1.0f - DECODED_FRACTION) * done)) return;
 						Piece &piece = pieces[index];
 						if (piece.Subtree) {
 							*piece.Slot = BuildInstance(dom, piece.Id, piece.ParentPath, piece.Shard);
+							converted.fetch_add(sizes[piece.Id], std::memory_order_relaxed);
 						}
 					}
 				},
 				2
 			);
+			if (progress.Stopped()) return;
 			Output joined;
 			for (Piece &piece : pieces) {
 				Append(model.Assets, piece.Shard.Model.Assets);
@@ -738,7 +807,12 @@ namespace engine::bake {
 		}
 	}
 
-	bool ReadRobloxFile(std::span<const std::byte> bytes, RobloxModel &out, std::string &failure) {
+	bool ReadRobloxFile(
+		std::span<const std::byte> bytes,
+		RobloxModel &out,
+		std::string &failure,
+		const RobloxReadProgress &report
+	) {
 		if (bytes.empty()) {
 			failure = "Roblox file is empty";
 			return false;
@@ -748,6 +822,13 @@ namespace engine::bake {
 			return false;
 		}
 
+		ReadProgress progress(report);
+		const auto stopped = [&] {
+			failure = ROBLOX_READ_STOPPED;
+			return false;
+		};
+		if (!progress.Finish(0.0f)) return stopped();
+
 		const auto *data = reinterpret_cast<const uint8_t *>(bytes.data());
 		rbxl::Result<rbxl::Dom> decoded = rbxl::loadBuffer(data, bytes.size());
 		if (!decoded) {
@@ -755,6 +836,7 @@ namespace engine::bake {
 			return false;
 		}
 
+		if (!progress.Finish(DECODED_FRACTION)) return stopped();
 		rbxl::Dom &dom = decoded.value();
 		if (!CheckTree(dom, failure)) {
 			return false;
@@ -763,7 +845,8 @@ namespace engine::bake {
 		RobloxModel candidate;
 		std::vector<rbxl::InstanceId> roots = dom.roots();
 		std::sort(roots.begin(), roots.end());
-		BuildRoots(dom, roots, candidate);
+		BuildRoots(dom, roots, candidate, progress);
+		if (progress.Stopped()) return stopped();
 
 		for (const rbxl::RawChunk &chunk : dom.unknownChunks()) {
 			candidate.Notes.push_back(
@@ -772,6 +855,7 @@ namespace engine::bake {
 			);
 		}
 
+		if (!progress.Finish(1.0f)) return stopped();
 		out = std::move(candidate);
 		return true;
 	}

@@ -27,12 +27,14 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 TEST_SUITE_ID("engine.bake.robloxmodel")
@@ -1379,6 +1381,42 @@ TEST_CASE("the complete roblox reader sniffs binary and leaves output alone on f
 	REQUIRE(sentinel.Notes.size() == 1);
 	CHECK(sentinel.Notes[0] == "unchanged");
 	CHECK_FALSE(failure.empty());
+}
+
+TEST_CASE("the complete roblox reader reports progress and stops when asked", "[bake][rbxl]") {
+	const Blob binary = Fixture();
+	const std::string_view xml = R"xml(<roblox version="4"><Item class="Folder"><Properties>
+		<string name="Name">Only</string></Properties></Item></roblox>)xml";
+	for (const auto bytes : {Bytes(binary.Bytes), Bytes(xml)}) {
+		const std::thread::id caller = std::this_thread::get_id();
+		std::vector<float> heard;
+		RobloxModel model;
+		std::string failure;
+		REQUIRE(ReadRobloxFile(bytes, model, failure, [&](float fraction) {
+			CHECK(std::this_thread::get_id() == caller);
+			heard.push_back(fraction);
+			return true;
+		}));
+		REQUIRE(heard.size() >= 2);
+		CHECK(heard.front() == 0.0f);
+		CHECK(heard.back() == 1.0f);
+		CHECK(std::is_sorted(heard.begin(), heard.end()));
+
+		// Stopped at each report in turn, the last one included.
+		for (size_t stop = 0; stop < 2; stop++) {
+			RobloxModel sentinel;
+			sentinel.Notes.push_back("unchanged");
+			size_t calls = 0;
+			CHECK_FALSE(ReadRobloxFile(bytes, sentinel, failure, [&](float fraction) {
+				calls++;
+				return stop == 0 ? false : fraction < 1.0f;
+			}));
+			CHECK(failure == engine::bake::ROBLOX_READ_STOPPED);
+			CHECK((stop == 1 || calls == 1));
+			CHECK(sentinel.Roots.empty());
+			CHECK(sentinel.Notes == std::vector<std::string>{"unchanged"});
+		}
+	}
 }
 
 TEST_CASE(

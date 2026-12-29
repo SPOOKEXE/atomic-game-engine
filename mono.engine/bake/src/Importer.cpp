@@ -163,7 +163,9 @@ namespace engine::bake {
 				row.Extensions = std::move(extensions);
 				row.Sniff = sniff;
 				// One entry reads both encodings and tells them apart itself.
-				row.Scene = Plain<RobloxModel>(ReadRobloxFile);
+				row.Scene = Plain<RobloxModel>(+[](Bytes bytes, RobloxModel &out, std::string &failure) {
+					return ReadRobloxFile(bytes, out, failure);
+				});
 			};
 			scene("roblox", {"rbxm", "rbxl"}, Magic("<roblox!"));
 			scene("roblox-xml", {"rbxmx", "rbxlx"}, Magic("<roblox "));
