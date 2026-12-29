@@ -503,9 +503,9 @@ TEST_CASE("root lookups follow renames reparenting and destruction", "[ecs][stor
 	CHECK(store.FindFirstRoot("Service") == second);
 
 	// Component edits move rows between tables and leave the answer standing.
-	store.Set(second, ecs_test::Visual{});
+	store.Set(second, Position{});
 	CHECK(store.FindFirstRoot("Service") == second);
-	store.Remove<ecs_test::Visual>(second);
+	store.Remove<Position>(second);
 	CHECK(store.FindFirstRoot("Service") == second);
 
 	// A promotion moves a handle and writes neither a name nor a parent.
