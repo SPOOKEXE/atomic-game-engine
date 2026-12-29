@@ -13,6 +13,8 @@ local Widgets = require((script.Parent :: any).DemoPanel)
 local LightingPanel = {}
 
 local WIDE, MARGIN = 300, 8
+-- Metres from the character to the camera that starts to follow it.
+local BEHIND = 8
 -- Seconds between two looks at the settings, and between two askings while a slider moves.
 local LOOK, ASK = 0.25, 0.05
 local SECTIONS = { "Light", "Rays", "Picture", "Sun and fog", "Lamps" }
@@ -125,7 +127,7 @@ function LightingPanel.Start(
 		end
 	end
 
-	-- The default camera follows the character, from the view on show.
+	-- The default camera follows the character and looks the way the view on show does.
 	local function walk()
 		local body = humanoid()
 		local player = Players.LocalPlayer :: Player?
@@ -141,6 +143,12 @@ function LightingPanel.Start(
 				cameras:Disable()
 				cameras:Enable()
 			end
+		end
+		-- It takes its distance from where the camera is, and some views are right at the character.
+		local root = body.RootPart
+		if root ~= nil and root:IsA("BasePart") then
+			local view = camera.CFrame
+			camera.CFrame = view.Rotation + (root :: BasePart).Position - view.LookVector * BEHIND
 		end
 		camera.CameraSubject = body
 		-- And the next body after this one.
