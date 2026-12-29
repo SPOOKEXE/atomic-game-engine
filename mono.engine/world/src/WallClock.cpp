@@ -67,7 +67,8 @@ namespace engine::world {
 		// Time that ran back is a restored world, which follows nothing yet.
 		if (std::fabs(off) > CLOCK_JUMP_SECONDS || passed < 0.0) return heard;
 		const double step = std::min(passed, CLOCK_STEP_SECONDS);
-		return kept + std::clamp(off * DRAWN_A_SECOND * step, -FASTEST * step, FASTEST * step);
+		const double most = FASTEST * (1.0 + std::fabs(off)) * step;
+		return kept + std::clamp(off * DRAWN_A_SECOND * step, -most, most);
 	}
 
 	void HearAuthorityTick(ecs::Store &store, uint64_t tick) {

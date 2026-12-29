@@ -78,15 +78,19 @@ namespace engine::world {
 	};
 
 	// How far a clock may be off, in seconds, before it is set rather than drawn.
-	inline constexpr double CLOCK_JUMP_SECONDS = 0.5;
+	//
+	// A server and a client on one machine leave out different numbers of ticks when it
+	// stalls, and what is off then must not show as a leap. Further apart than this the other
+	// clock is of another run.
+	inline constexpr double CLOCK_JUMP_SECONDS = 2.0;
 
 	// The most time one step of a drawn clock makes good for.
 	inline constexpr double CLOCK_STEP_SECONDS = 0.05;
 
 	// One step of a clock that follows another without a jump. It makes good a twentieth
 	// of what is missing each sixtieth of a second, and runs a tenth faster or slower at
-	// the most. After a quiet spell a step is no more than after `CLOCK_STEP_SECONDS`, so
-	// a reader who looked a tick ago still never sees it go back.
+	// the most, and a tenth more for each second it is off. After a quiet spell a step is no more than after
+	// `CLOCK_STEP_SECONDS`, so a reader who looked a tick ago still never sees it go back.
 	//
 	// @param kept   How far ahead of this machine's clock it was.
 	// @param heard  How far ahead the other clock is, by its last word.

@@ -49,6 +49,25 @@ TEST_CASE("a replica draws the server's clock to its messages and never sets it 
 	// It has come to where the words are, a tick or two behind the newest of them.
 	CHECK(std::fabs(last - due(double(BEGINS + 1800 - 15) - 1.5)) < 1.5 * STEP);
 
+	// A stall in which the server left out a second more than the replica did, either way
+	// round: the replica runs slower or faster for a while, and never leaps or goes back.
+	for (const uint64_t lost : {75, 0}) {
+		INFO("the server is " << lost << " ticks behind");
+		least = 1.0;
+		most = 0.0;
+		for (uint64_t tick = 1801; tick <= 2700; ++tick) {
+			store.AdvanceTick(STEP);
+			world::HearAuthorityTick(store, BEGINS + tick - lost + (lost == 0 ? 900 : 0));
+			const double now = shown();
+			least = std::fmin(least, now - last);
+			most = std::fmax(most, now - last);
+			last = now;
+		}
+		CHECK(least > 0.75 * STEP);
+		CHECK(most < 1.25 * STEP);
+		CHECK(std::fabs(last - due(double(BEGINS + 2700 - lost + (lost == 0 ? 900 : 0)))) < STEP);
+	}
+
 	// A server that is somewhere else altogether is believed at once.
 	world::HearAuthorityTick(store, BEGINS * 3);
 	CHECK(std::fabs(shown() - due(double(BEGINS * 3))) < 1.0e-5);
