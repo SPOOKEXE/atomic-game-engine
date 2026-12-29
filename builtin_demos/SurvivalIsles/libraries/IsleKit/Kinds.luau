@@ -858,6 +858,67 @@ Kinds.Wreck = {
 	end,
 }
 
+-- What the sea has left where somebody comes ashore, set as a picture is: they stand at the frame and look along -Z over it.
+-- The middle stays open to walk. Its boat lies on the side of the land.
+Kinds.Landing = {
+	Kind = "sea",
+	Footprint = Vector2.new(16, 20),
+	Door = door(1),
+	Weight = 0,
+	Shore = true,
+	Make = function(job: Job)
+		local set, random = job.Set, job.Random
+		local side = if Place.Land(set, 5, -6) >= Place.Land(set, -5, -6) then 1 else -1
+		-- Lies as the beach does. What would lie in the sea is left out.
+		local function lay(asset: string, x: number, z: number, turn: number, sink: number?, options: Things.Options?, tilt: CFrame?): boolean
+			x *= side
+			local y = Place.Land(set, x, z)
+			if set.Frame.Y + y < 0.25 and not asset:find("^rock/") then
+				return false
+			end
+			local slope = Vector3.new(Place.Land(set, x - 0.8, z) - Place.Land(set, x + 0.8, z), 1.6, Place.Land(set, x, z - 0.8) - Place.Land(set, x, z + 0.8)).Unit
+			local flat = Vector3.new(math.cos(turn), 0, -math.sin(turn))
+			local frame = CFrame.fromMatrix(Vector3.new(x, y - (sink or 0), z), (flat - slope * flat:Dot(slope)).Unit, slope)
+			Things.Put(set, asset, frame * (tilt or CFrame.identity), options)
+			return true
+		end
+		local function sway(most: number): number
+			return random:NextNumber(-most, most)
+		end
+		-- The boat they came in: half full of sand, on its bilge, its bow to the picture.
+		lay("shore/rowboat", 3.7 + sway(0.3), -7.2 + sway(0.4), side * 0.12 + sway(0.15), 0.10, { Color = pick(random, COATS) }, CFrame.Angles(0, 0, side * 0.3))
+		lay("shore/oars", 3.2, -4.4, side * -0.9 + sway(0.2), 0, nil, CFrame.new(0, -0.41, 0) * CFrame.Angles(-1.37, 0, 0))
+		lay("shore/rope", 2.0 + sway(0.2), -8.4, random:NextNumber(0, 6), 0.02)
+		lay("strand/crate_broken", 2.3 + sway(0.2), -4.7, side * -0.7 + sway(0.3), 0.06, nil, CFrame.Angles(-0.45, 0, 0.1))
+		lay("prop/crate_open", 6.4, -4.6 + sway(0.3), 0.6 + sway(0.3), 0.14, nil, CFrame.Angles(0.10, 0, 0.13))
+		lay("shore/net_pile", 6.2, -8.8 + sway(0.4), random:NextNumber(0, 6), 0.05)
+		lay("shore/buoy", 5.0, -5.6, 0.4, 0.05, nil, CFrame.new(0, 0.2, 0) * CFrame.Angles(1.25, 0, 0))
+		lay("shore/buoy", 5.7, -6.1 + sway(0.2), 2.1, 0.08, nil, CFrame.new(0, 0.24, 0) * CFrame.Angles(1.4, 0, 0.2))
+		lay("shore/pot", 7.0, -6.6, 0.5 + sway(0.3), 0.06, nil, CFrame.Angles(0.2, 0, 0.1))
+		lay("prop/barrel", 7.6, -10.4, side * 0.4, 0.2, nil, CFrame.new(0, 0.36, 0) * CFrame.Angles(math.pi / 2, 0, 0))
+		-- Across from it a whole tree, with what caught in its roots.
+		if not lay("strand/drift_tree", -3.9 + sway(0.2), -6.4 + sway(0.4), side * 1.0 + sway(0.12), 0.12) then
+			lay("strand/drift_log", -2.9, -6 + sway(0.2), side * 1.0 + sway(0.2), 0.08)
+		end
+		lay("strand/drift_branch", -2.1 + sway(0.2), -10.2, side * 0.9 + sway(0.4), 0.04)
+		lay("strand/sticks", -2.5, -3.3, 0.3 + sway(0.5), 0.01)
+		lay("strand/sticks", 0.8, -11.5, 1.9 + sway(0.5), 0.01)
+		-- Stones frame both sides.
+		for _, spot in { { -8.2, -9.5, 4, 0.34 }, { -7.4, -5.6, 2, 0.24 }, { -9.6, -6.8, 5, 0.4 }, { 9.2, -8.2, 3, 0.4 }, { 8.6, -4.6, 1, 0.2 }, { 10.4, -11, 4, 0.4 } } do
+			lay(`rock/boulder_{spot[3]}`, spot[1] + sway(0.4), spot[2] + sway(0.4), random:NextNumber(0, 6), spot[4])
+		end
+		for _, spot in { { -6.4, -4.2 }, { -8.9, -11.8 }, { 8.0, -6.6 }, { -1.5, -6.6 }, { 5.0, -11.4 }, { -4.4, -11.2 } } do
+			lay(if flip(random, 0.5) then "strand/cobbles_a" else "strand/cobbles_b", spot[1] + sway(0.4), spot[2] + sway(0.4), random:NextNumber(0, 6), 0.03)
+		end
+		for _, spot in { { -1.4, -2.6 }, { 1.2, -2.2 }, { 3.2, -2.7 }, { -3.6, -2.4 }, { 0.3, -5.4 }, { -0.8, -8.6 }, { 2.4, -10.6 }, { -4.2, -6.2 }, { 5.0, -6.0 } } do
+			lay(if flip(random, 0.5) then "strand/pebbles_a" else "strand/pebbles_b", spot[1] + sway(0.4), spot[2] + sway(0.4), random:NextNumber(0, 6), 0.008)
+		end
+		lay("strand/wrack_a", -0.9, -4.3, side * 0.5 + sway(0.2), 0.02)
+		lay("strand/wrack_b", -2.8, -8.8, side * 0.8 + sway(0.2), 0.02)
+		lay("strand/wrack_b", 4.6, -9.6, side * 0.4 + sway(0.3), 0.02)
+	end,
+}
+
 -- Ways over water. ------------------------------------------------------------------------------------
 
 -- From the shore at the middle of its lot's +Z edge out along -Z. Its deck is at the height of the frame it is given.

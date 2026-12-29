@@ -59,6 +59,22 @@ local FACTS: { [string]: Fact } = {
 	["shore/buoys"] = { Far = 90 },
 	["shore/rope"] = { Loot = "rope", Far = 70 },
 	["shore/rack"] = { Box = Vector3.new(3.1, 2, 0.5) },
+	["strand/crate_broken"] = { Loot = "crate", High = 0.2 },
+	["strand/drift_tree"] = { Box = Vector3.new(5, 0.42, 0.5) },
+	["strand/drift_log"] = { Box = Vector3.new(3.2, 0.3, 0.34) },
+	["strand/drift_branch"] = { Far = 160 },
+	["strand/sticks"] = { Far = 90 },
+	["strand/wrack_a"] = { Far = 110 },
+	["strand/wrack_b"] = { Far = 110 },
+	["strand/cobbles_a"] = { Far = 130 },
+	["strand/cobbles_b"] = { Far = 130 },
+	["strand/pebbles_a"] = { Far = 50 },
+	["strand/pebbles_b"] = { Far = 50 },
+	["rock/boulder_1"] = { Far = 480 },
+	["rock/boulder_2"] = { Box = Vector3.new(1.5, 0.9, 1), Far = 480 },
+	["rock/boulder_3"] = { Box = Vector3.new(2, 1.3, 1.8), Far = 480 },
+	["rock/boulder_4"] = { Box = Vector3.new(2.6, 1.3, 1.9), Far = 480 },
+	["rock/boulder_5"] = { Box = Vector3.new(1.5, 1.5, 1.2), Far = 480 },
 	["yard/well"] = { Box = Vector3.new(1.7, 0.95, 1.7), Loot = "well", High = 1.0 },
 	["yard/cart"] = { Box = Vector3.new(1.4, 1, 1.9), Loot = "cart", High = 0.95 },
 	["yard/haystack"] = { Box = Vector3.new(2.3, 2.3, 2.3) },
@@ -105,7 +121,7 @@ end
 
 -- What is under a foot on top of a thing, where that is not wood.
 local function under(asset: string): string?
-	return if asset:find("^grave/") or asset:find("^fence/dyke") or asset == "chimney/hearth" or asset == "yard/well" then "Stone" else nil
+	return if asset:find("^grave/") or asset:find("^rock/") or asset:find("^fence/dyke") or asset == "chimney/hearth" or asset == "yard/well" then "Stone" else nil
 end
 
 -- Puts a thing at a frame of the building's own, with its collider and its loot mark.

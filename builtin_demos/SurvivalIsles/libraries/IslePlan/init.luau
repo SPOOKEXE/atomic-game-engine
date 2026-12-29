@@ -35,6 +35,7 @@ export type Plan = {
 	-- Where a person comes ashore, and the way they look, in degrees from -Z towards +X.
 	Spawn: Vector2,
 	Facing: number,
+	Seed: number,
 }
 export type Options = {
 	Seed: number,
@@ -109,6 +110,9 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	end
 	local function level(place: Place?): number
 		return if place == nil or place.Height < DRY or place.Water > 0 then 1 else math.min(place.Slope, 1)
+	end
+	local function wet(place: Place?): number
+		return if place == nil or place.Height <= 0 then 1 else 0
 	end
 	-- 0 on open land, and up to 1 the more of a place is under trees. People built where nobody had to clear a wood.
 	local function shut(place: Place?): number
@@ -840,29 +844,139 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 
 	-- --- landing -------------------------------------------------------------
 
-	-- Ashore beside the harbour, or on the widest beach of an island without one.
-	local spawn, facing = Vector2.zero, 0
-	local beach = best(function(place)
-		-- With land behind it, so no rock in the sea.
-		if place.Inland > 2 or place.Height < 0.6 or place.Height > 6 or ring(place, 5 * step, 12, function(there)
-			return if there == nil or there.Height <= 0 then 1 else 0
-		end) > 0.6 then
-			return nil
+	-- Where the water ends, all along the shore: between a place of the survey on land and one in the sea beside it.
+	local function shoreline(place: Place, sea: Place): Vector2
+		local dry, wet = Vector2.new(place.X, place.Z), Vector2.new(sea.X, sea.Z)
+		for _ = 1, 6 do
+			local middle = dry:Lerp(wet, 0.5)
+			if land.Height(middle.X, middle.Y) > 0.9 then
+				dry = middle
+			else
+				wet = middle
+			end
 		end
-		local far = if first ~= nil then math.sqrt((first.X - place.X) ^ 2 + (first.Z - place.Z) ^ 2) else 0
-		return -place.Slope * 2 - math.abs(far - 190) / 160 + 0.2 * luck[place]
-	end)
-	if beach ~= nil then
-		spawn = Vector2.new(beach.X, beach.Z)
-		-- With wet feet: down to where the waves end.
-		local out, metres = toSea(spawn, 200)
-		if out ~= nil then
-			spawn += out * (metres - 5)
-		end
-		local aim = if first ~= nil then Vector2.new(first.X, first.Z) - spawn else -spawn
-		facing = math.deg(math.atan2(aim.X, -aim.Y))
+		return dry
 	end
-	return { Sites = sites, Buildings = buildings, Roads = roads, Spawn = spawn, Facing = facing }
+	-- Metres of ground and crowns over the line from an eye to what it looks at, 0 when that is seen. `height` gives the
+	-- ground: the survey for a quick answer, the land itself for a true one.
+	local function hidden(eye: Vector3, aim: Vector3, height: (number, number) -> number): number
+		local most = 0
+		local metres = (aim - eye).Magnitude
+		local parts = math.clamp(math.ceil(metres / 14), 3, 40)
+		for part = 1, parts - 1 do
+			local at = eye:Lerp(aim, part / parts)
+			local place = land.At(at.X, at.Z)
+			local crowns = if place ~= nil and place.Height > 3 and place.Wood > 0.5 and (aim - at).Magnitude > 22 then 9 else 0
+			most = math.max(most, height(at.X, at.Z) + crowns - at.Y)
+		end
+		return most
+	end
+	local function rough(x: number, z: number): number
+		local place = land.At(x, z)
+		return if place == nil then 0 else place.Height
+	end
+
+	-- What is worth a look from the beach, how high it stands and how much it is worth.
+	type Sight = { At: Vector3, Worth: number, Near: number }
+	local sights: { Sight } = {}
+	for _, building in buildings do
+		local tall = if building.Name == "Lighthouse" then 14 elseif building.Name == "Chapel" then 9 elseif building.Name == "Pier" then 2.4 else 4.5
+		local worth = if building.Name == "Lighthouse" then 5 elseif building.Name == "Chapel" then 1.6 elseif building.Name == "Pier" then 1.6
+			elseif building.Name == "Boathouse" or building.Name == "Wreck" or building.Name == "Farmhouse" then 1.2
+			else 0.8
+		table.insert(sights, {
+			At = Vector3.new(building.X, math.max(land.Height(building.X, building.Z), 0) + tall, building.Z),
+			Worth = worth,
+			-- Metres within which it is as good as it gets.
+			Near = if building.Name == "Lighthouse" then 330 else 95,
+		})
+	end
+	-- How much is seen from a place, and the way in which most of it lies.
+	local function outlook(at: Vector2, height: (number, number) -> number): { number }
+		local eye = Vector3.new(at.X, math.max(height(at.X, at.Y), 0.4) + 1.7, at.Y)
+		local seen: { { Way: number, Worth: number } } = {}
+		for _, sight in sights do
+			local off = (sight.At - eye) * Vector3.new(1, 0, 1)
+			local metres = off.Magnitude
+			if metres < 30 then
+				-- Nobody comes ashore on a doorstep.
+				return { -1, 0 }
+			end
+			if metres < 1100 then
+				local covered = hidden(eye, sight.At, height)
+				if covered < 1.5 then
+					table.insert(seen, { Way = math.atan2(off.X, -off.Z), Worth = sight.Worth * math.min(sight.Near / metres, 1) ^ 1.2 * (1 - math.max(covered, 0) / 1.5) })
+				end
+			end
+		end
+		local best, most = 0, 0
+		for turn = 0, 35 do
+			local way = turn / 36 * 2 * math.pi
+			local sum = 0
+			for _, sight in seen do
+				local off = math.abs((sight.Way - way + math.pi) % (2 * math.pi) - math.pi)
+				-- The middle of the picture counts for more than its sides.
+				sum += sight.Worth * math.max(1 - (off / 0.62) ^ 2, 0)
+			end
+			if sum > most then
+				best, most = way, sum
+			end
+		end
+		return { most, best }
+	end
+
+	local spawn, facing = Vector2.zero, 0
+	type Beach = { At: Vector2, Score: number, Way: number, Base: number }
+	local beaches: { Beach } = {}
+	for index, place in places do
+		if place.Height <= 0.6 or place.Height > 9 or place.Slope > 0.3 or place.Inland > 1 or place.River < 1 then
+			continue
+		end
+		-- With land behind it, so no rock in the sea.
+		if ring(place, 5 * step, 12, wet) > 0.7 then
+			continue
+		end
+		local far = nearest(place.X, place.Z)
+		if #sites > 0 and far > 520 then
+			continue
+		end
+		for _, beside in { -1, 1, -side, side } do
+			local sea = places[index + beside]
+			if sea ~= nil and sea.Height <= 0 and math.abs(sea.X - place.X) + math.abs(sea.Z - place.Z) < step * 1.1 then
+				local at = shoreline(place, sea)
+				local seen = outlook(at, rough)
+				local base = 0.1 * luck[place] - 1.5 * place.Slope
+				table.insert(beaches, { At = at, Score = seen[1] + base, Way = seen[2], Base = base })
+				break
+			end
+		end
+	end
+	table.sort(beaches, function(one: Beach, two: Beach): boolean
+		return one.Score > two.Score
+	end)
+	-- The best of the quick answers are looked at again over the true ground.
+	local chosen: Beach? = nil
+	for index = 1, math.min(#beaches, 14) do
+		local beach = beaches[index]
+		local seen = outlook(beach.At, land.Height)
+		beach.Score, beach.Way = seen[1] + beach.Base, seen[2]
+		if chosen == nil or beach.Score > (chosen :: Beach).Score then
+			chosen = beach
+		end
+	end
+	if chosen ~= nil then
+		spawn = chosen.At
+		facing = math.deg(chosen.Way)
+		if chosen.Score <= 0.2 then
+			-- Nothing to be seen: up the beach to the land.
+			facing = math.deg(math.atan2(-spawn.X, spawn.Y))
+		end
+	else
+		-- An island without a beach: beside its first house, or in its middle.
+		local first = sites[1]
+		spawn = if first ~= nil then first.Ends[#first.Ends] else Vector2.zero
+	end
+	return { Sites = sites, Buildings = buildings, Roads = roads, Spawn = spawn, Facing = facing, Seed = options.Seed }
 end
 
 return IslePlan

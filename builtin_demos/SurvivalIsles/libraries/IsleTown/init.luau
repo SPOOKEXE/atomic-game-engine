@@ -6,8 +6,10 @@
 --   town.Near(position)                   -- where somebody is: the houses near them are built first
 --
 -- Pads and roads are numbers of the ground and are there at once. A house is some hundred parts, so houses are built a
--- few parts a frame, the nearest first, and those far from everybody are taken down.
+-- few parts a frame, the nearest first, and those far from everybody are taken down. `IsleStrew` lays rocks, driftwood and
+-- beach stones about them.
 
+local IsleStrew = require((script.Parent :: any).IsleStrew)
 local WildScout = require((script.Parent :: any).WildScout)
 
 local IsleTown = {}
@@ -26,6 +28,8 @@ export type Town = {
 	-- Houses that stand, and houses of the plan.
 	Count: () -> (number, number),
 	Houses: Folder,
+	-- What lies about.
+	Strew: any,
 }
 
 type Lot = { Name: string, X: number, Z: number, Turn: number, Seed: number, Shore: boolean, Far: number, Options: { [string]: any }, Height: number?, Model: Model? }
@@ -35,6 +39,7 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 	houses.Name = "Houses"
 	houses.Parent = workspace
 	local works: { Instance } = {}
+	local strew = IsleStrew.New(ground)
 	local lots: { Lot } = {}
 	local viewer = Vector3.zero
 	-- Which plan is the one of now: a house that is still being built for an older one is dropped.
@@ -56,6 +61,7 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 		standing = 0
 		table.clear(lots)
 		houses:ClearAllChildren()
+		strew.Clear()
 		for _, made in works do
 			made:Destroy()
 		end
@@ -105,6 +111,8 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 			end
 			table.insert(lots, { Name = building.Name, X = building.X, Z = building.Z, Turn = building.Turn, Seed = building.Seed, Shore = shore, Far = FAR[building.Name] or 1, Options = { Lit = building.Lit == true } })
 		end
+		-- What lies before somebody who comes ashore. It looks the way they do.
+		table.insert(lots, { Name = "Landing", X = plan.Spawn.X, Z = plan.Spawn.Y, Turn = -plan.Facing, Seed = plan.Seed + 17, Shore = false, Far = 1, Options = {} })
 		local roads = {}
 		for _, road in plan.Roads do
 			local points = {}
@@ -144,6 +152,7 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 					})
 				end
 			end
+			task.spawn(strew.Lay, plan, land)
 			while turn == mine do
 				local nearest, soonest = nil :: Lot?, BUILD
 				for _, lot in lots do
@@ -176,6 +185,7 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 			return standing, #lots
 		end,
 		Houses = houses,
+		Strew = strew,
 	}
 end
 
