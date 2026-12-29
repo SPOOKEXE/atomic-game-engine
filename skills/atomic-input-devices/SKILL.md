@@ -70,8 +70,6 @@ The engine's own map has `Move`, `Jump`, `Look`, `PointerLook`, `Zoom`, `ZoomSte
 - A button held when its context goes live does nothing until released.
 - Losing focus, unplugging or popping a context gives `Cancelled`, never `Completed`.
 - A virtual device's first sample opens its controls. A button already pressed there starts no action.
-- Under `client --script` a virtual device's values do not reach actions; that host never installs
-  the device step. A project's world (`game::StartWorldScripts`) does.
 - Only the script that made a virtual device may `PushData`; others get `NotOwner`.
 - A `--headless` run, or one of set length, reads no player binding files.
 

@@ -25,6 +25,7 @@
 #include <engine/scene/characters/Input.hpp>
 #include <engine/script/CharacterController.hpp>
 #include <engine/script/DefaultPlayerScripts.hpp>
+#include <engine/script/DeviceActions.hpp>
 #include <engine/script/Instances.hpp>
 #include <engine/script/PlayerGui.hpp>
 #include <engine/script/Runtime.hpp>
@@ -403,7 +404,10 @@ namespace engine::examples {
 			limits != nullptr ? script::MakeRuntime(store, script::LanguageOf(path), *limits)
 							  : script::MakeRuntime(store, script::LanguageOf(path));
 		// As `game::StartWorldScripts` does, and before the scripts for the same reason.
-		if (runtime->Role().Client) inputactions::InstallInputActions(store, scheduler);
+		if (runtime->Role().Client) {
+			inputactions::InstallInputActions(store, scheduler);
+			script::InstallDeviceActions(scheduler);
+		}
 
 		if (runtime->RunWorldScripts() == 0) {
 			error = runtime->LastError().empty() ? "the scene script did not run" : runtime->LastError();
