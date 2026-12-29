@@ -94,6 +94,7 @@ RENDERING:
 - [x] docs/system-plans/fireworks-particle-upgrade.md
 - [_] screenspace scattering and baking static scenes
 - [_] WaterVolume which is a cube of water, also terrain can paint same water
+- [_] upscaling a player can choose: FSR 1, FSR 2, DLSS and an AI upscaler of our own, with the size drawn and the size built up to, in the client's, the server's and Studio's settings ([plan](docs/system-plans/upscaling.md))
 - [_] Imposter Syndrome - more realistic 2-face LODs with realistic simplified rendering using pre-baked atlases (interpolate betwee bakes at approximations) (https://www.youtube.com/watch?v=qBPuZ-1StZc, also in game engine folder on drive).
 
 PIPELINES:
@@ -144,7 +145,7 @@ DEMO:
 - [_] U02 (Audio effects, spatial filtering, and acoustic zones, roll-off, echoing, raytraced-audio (ask user for references)).
 - [_] U03 (Streaming media, adaptive music, and voice transport)
 - [_] Renderer residency program: virtual geometry, virtual texturing, virtual shadow maps and GPU-driven submission, measured as one.
-- [_] Frame-budget policy: temporal rendering, dynamic resolution, variable-rate shading and automatic quality allocation.
+- [_] Frame-budget policy: dynamic resolution, variable-rate shading and automatic quality allocation, over the upscalers of v0.28.
 - [_] Frame capture and replay format for renderer diagnosis.
 - [_] Shared signed-distance-field service, only once two or more subsystems have a measured need.
 - [_] Engine-wide performance-budget regression suite based on real release scenes.
