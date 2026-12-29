@@ -323,9 +323,6 @@ local Manifest: { [string]: { Piece } } = {
 	["grave/wood"] = {
 		{ Mesh = "grave/wood__Wood", Material = "Wood", Middle = Vector3.new(0.02005, 0.27502, 0.012482), Size = Vector3.new(0.59369, 1.3541, 0.065002), Triangles = 40 },
 	},
-	["light/beam"] = {
-		{ Mesh = "light/beam__Beam", Material = "Beam", Middle = Vector3.new(0, 0, -0.5), Size = Vector3.new(1, 1, 1), Triangles = 160 },
-	},
 	["light/halo"] = {
 		{ Mesh = "light/halo__Halo", Material = "Halo", Middle = Vector3.new(0, 0, 0), Size = Vector3.new(1, 1, 1), Triangles = 440 },
 	},

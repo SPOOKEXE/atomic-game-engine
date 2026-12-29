@@ -11,6 +11,7 @@ local DemoBoard = require((script :: any).DemoBoard)
 local IsleHands = require((script :: any).IsleHands)
 local IsleHud = require((script :: any).IsleHud)
 local IsleKit = require((script :: any).IsleKit)
+local IsleLamps = require((script :: any).IsleLamps)
 local WildScout = require((script :: any).WildScout)
 local WildSky = require((script :: any).WildSky)
 local WildSound = require((script :: any).WildSound)
@@ -356,6 +357,7 @@ end)
 -- --- each frame --------------------------------------------------------------
 
 WildSky.Adapt(wood, 1.7)
+IsleLamps.Start(houses)
 WildSound.Start({
 	Layer = wood,
 	Wind = function(): number

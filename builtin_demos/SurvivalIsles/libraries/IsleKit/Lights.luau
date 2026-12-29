@@ -1,6 +1,6 @@
 --!strict
--- What shines at night, as surfaces: panes of a room somebody is in, the ball of light round a flame and the beam of a
--- lighthouse. `power` is how bright each is, so a script can let them come on and flicker.
+-- What shines at night, as surfaces: panes of a room somebody is in, and the ball of light round a flame. `power` is how bright each is. What is laid over the picture is much brighter than white and covers very
+-- little, which looks as light does that is added.
 
 return {
 	-- Warm where the lamp stands, darker to the corners. Behind some panes hangs a curtain. Whoever is in the room looks
@@ -50,39 +50,12 @@ void Vertex(inout VertexInput v) {
 
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float facing = max(dot(normalize(i.Normal), normalize(i.View)), 0.0);
-	float soft = pow(facing, 5.0) * 0.16 + pow(facing, 60.0) * 0.9;
+	float soft = pow(facing, 3.0) * 0.022 + pow(facing, 14.0) * 0.06 + pow(facing, 160.0) * 0.8;
 	o.Albedo = vec3(0.0);
 	o.Roughness = 1.0;
 	o.Specular = 0.0;
-	o.Emissive = i.Tint.rgb * soft * power;
+	o.Emissive = i.Tint.rgb * 5.0 * power;
 	o.Alpha = clamp(soft, 0.0, 1.0);
-}
-]],
-
-	-- A cone that is thick where it leaves the lamp and gone at its end. Seen along it, it is bright.
-	Beam = [[
-#pragma parameter float power = 1
-#pragma parameter float reach = 200
-
-void Vertex(inout VertexInput v) {
-	v.Attribute[2] = vec4(v.Local, 0.0);
-	v.Attribute[3] = vec4(TurnToWorld(v.Rotation, vec3(0.0, 0.0, -1.0)), 0.0);
-}
-
-void Surface(SurfaceInput i, inout SurfaceOutput o) {
-	vec3 view = normalize(i.View), along = i.Attributes[3].xyz;
-	// The light in the cone is as thick as the way through it, so its sides are soft.
-	vec3 flatView = normalize(view - along * dot(view, along) + 1e-5);
-	vec3 flatNormal = normalize(i.Normal - along * dot(i.Normal, along) + 1e-5);
-	float thick = pow(abs(dot(flatView, flatNormal)), 1.6);
-	float far = clamp(0.5 - i.Attributes[2].z / reach, 0.0, 1.0);
-	float left = pow(1.0 - far, 1.7) * smoothstep(0.0, 0.01, far);
-	float soft = thick * left * (0.35 + 1.4 * pow(max(dot(view, along), 0.0), 6.0));
-	o.Albedo = vec3(0.0);
-	o.Roughness = 1.0;
-	o.Specular = 0.0;
-	o.Emissive = i.Tint.rgb * soft * power;
-	o.Alpha = clamp(soft * 0.25, 0.0, 1.0);
 }
 ]],
 }

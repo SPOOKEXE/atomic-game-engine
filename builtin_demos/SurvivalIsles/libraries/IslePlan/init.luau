@@ -22,8 +22,8 @@ export type Land = { Places: { Place }, Step: number, At: (number, number) -> Pl
 export type Kind = { Kind: string, Footprint: Vector2, Door: CFrame, Weight: number, Shore: boolean? }
 export type Kinds = { [string]: Kind }
 
--- `Turn` is in degrees about Y, as a part's.
-export type Building = { Name: string, X: number, Z: number, Turn: number, Seed: number, Size: Vector2, Site: string }
+-- `Turn` is in degrees about Y, as a part's. `Lit` ones have somebody in them, who lights a lamp at dusk.
+export type Building = { Name: string, X: number, Z: number, Turn: number, Seed: number, Size: Vector2, Site: string, Lit: boolean? }
 export type Road = { Points: { Vector2 }, Width: number, Wear: number }
 -- `Ends` are where ways arrive: the ends of a main street, or the ground before a door.
 export type Site = { Name: string, Kind: string, X: number, Z: number, Reach: number, Ends: { Vector2 }, Street: { Vector2 }? }
@@ -203,7 +203,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		return true
 	end
 	local function build(kind: string, x: number, z: number, turn: number, site: Site, setback: number?): boolean
-		local new = { Name = kind, X = x, Z = z, Turn = turn, Seed = random:NextInteger(1, 1000000), Size = kinds[kind].Footprint, Site = site.Name }
+		local new: Building = { Name = kind, X = x, Z = z, Turn = turn, Seed = random:NextInteger(1, 1000000), Size = kinds[kind].Footprint, Site = site.Name, Lit = false }
 		if not fits(new, setback or 0.4) then
 			return false
 		end
@@ -548,6 +548,33 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		lone(if index == 3 then "Croft" else "Camp", if index == 3 then "Ruined croft" else "Camp", function(place)
 			return if place.Slope > 0.18 or place.Height < DRY then nil else luck[place] + math.min(nearest(place.X, place.Z), 600) / 800 + 0.2 * place.Wood
 		end)
+	end
+
+	-- --- lamps ---------------------------------------------------------------
+
+	-- Who is still there. By chances of their own, so that a plan stays as it is when these change.
+	local home = Random.new(options.Seed + 7001)
+	-- How likely one of a kind is lit in a settlement, and out in the land.
+	local TOWN = { Cabin = 0.5, Farmhouse = 0.75, Chapel = 0.35, Boathouse = 0.3, Smokehouse = 0.12, Pier = 1 } :: { [string]: number }
+	local LAND = { TrapperCabin = 0.55, RadioStation = 0.7, Camp = 0.6, Lookout = 0.5 } :: { [string]: number }
+	for _, site in sites do
+		local burning, dark = 0, {} :: { Building }
+		local settled = site.Kind == "harbour" or site.Kind == "hamlet"
+		for _, building in buildings do
+			if building.Site == site.Name then
+				building.Lit = home:NextNumber() < ((if settled then TOWN else LAND)[building.Name] or 0) or building.Name == "Lighthouse"
+				if building.Lit then
+					burning += if building.Name == "Pier" then 0 else 1
+				elseif building.Name == "Cabin" or building.Name == "Farmhouse" then
+					table.insert(dark, building)
+				end
+			end
+		end
+		-- No settlement is all dark.
+		while settled and burning < 4 and #dark > 0 do
+			(table.remove(dark, home:NextInteger(1, #dark)) :: Building).Lit = true
+			burning += 1
+		end
 	end
 
 	-- --- roads ---------------------------------------------------------------

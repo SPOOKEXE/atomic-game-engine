@@ -1,4 +1,4 @@
-"""What the sea leaves on a beach, and what a light is made of: driftwood, wrack, stones, a broken crate, the beam of a lighthouse."""
+"""What the sea leaves on a beach, and what a light is made of: driftwood, wrack, stones, a broken crate, the ball round a flame."""
 import math
 
 from kitlib import BARE, DARK, TAU, move, octaves, piece, turn, unit, vec
@@ -145,12 +145,6 @@ def hook(b):
     b.beam("Rust", (0, -0.17, 0.006), (0, 0.06, 0.006), 0.034, 0.008, up=(0, 0, 1), chamfer=0.002)
     b.tube("Rust", [(0, 0.03, 0.008), (0, 0.045, 0.12), (0, 0.035, 0.22), (0, 0.012, 0.243), (0, -0.006, 0.232)], [0.007, 0.0065, 0.006, 0.005, 0.0045], 6)
     b.tube("Rust", [(0, -0.13, 0.01), (0, -0.05, 0.08), (0, 0.035, 0.17)], 0.0055, 6)
-
-
-@piece("light/beam")
-def beam_of_light(b):
-    """What air shows of a beam, one metre long along -Z and one wide at its far end. The shader does the rest."""
-    b.loft("Beam", [[vec(math.sin(TAU * k / 20) * r, math.cos(TAU * k / 20) * r, -z) for k in range(20)] for z, r in ((0, 0.03), (0.25, 0.1475), (0.5, 0.265), (0.75, 0.3825), (1, 0.5))], caps=(False, False), crease=180)
 
 
 @piece("light/halo")

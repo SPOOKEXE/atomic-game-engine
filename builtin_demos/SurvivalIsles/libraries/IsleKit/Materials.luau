@@ -79,8 +79,6 @@ Materials.Looks = {
 	PaneLit = { Color = Color3.new(1, 0.56, 0.20), Shader = "Pane", Shadow = false },
 	-- The shine round a flame, on a ball.
 	Halo = { Color = Color3.new(1, 0.52, 0.18), Shader = "Halo", Shadow = false },
-	-- Light of a lighthouse on the damp of the air, on a cone.
-	Beam = { Color = Color3.new(1, 0.86, 0.60), Shader = "Beam", Shadow = false },
 } :: { [string]: Look }
 
 -- What things under a roof wear.

@@ -14,6 +14,8 @@ local IsleTown = {}
 
 -- Metres within which a house is built, and beyond which it is taken down.
 local BUILD, FORGET = 1000, 1400
+-- What is there to be seen from afar stays, so many times as far.
+local FAR = { Lighthouse = 4, Lookout = 1.6 } :: { [string]: number }
 -- Of a house over its pad, for footings that are not quite level with the grass.
 local LIFT = 0.02
 
@@ -26,7 +28,7 @@ export type Town = {
 	Houses: Folder,
 }
 
-type Lot = { Name: string, X: number, Z: number, Turn: number, Seed: number, Shore: boolean, Options: { [string]: any }, Height: number?, Model: Model? }
+type Lot = { Name: string, X: number, Z: number, Turn: number, Seed: number, Shore: boolean, Far: number, Options: { [string]: any }, Height: number?, Model: Model? }
 
 function IsleTown.New(ground: Terrain, kit: any): Town
 	local houses = Instance.new("Folder")
@@ -101,7 +103,7 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 					Wear = 1,
 				})
 			end
-			table.insert(lots, { Name = building.Name, X = building.X, Z = building.Z, Turn = building.Turn, Seed = building.Seed, Shore = shore, Options = {} })
+			table.insert(lots, { Name = building.Name, X = building.X, Z = building.Z, Turn = building.Turn, Seed = building.Seed, Shore = shore, Far = FAR[building.Name] or 1, Options = { Lit = building.Lit == true } })
 		end
 		local roads = {}
 		for _, road in plan.Roads do
@@ -136,6 +138,7 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 						Turn = math.deg(math.atan2(along.X, along.Z)),
 						Seed = math.round(math.abs(middle.X * 7 + middle.Z * 13)) + 1,
 						Shore = false,
+						Far = 1,
 						Height = middle.Y,
 						Options = { Length = along.Magnitude + 1.5, Depth = math.max(middle.Y - gap.Water + 0.8, 1) },
 					})
@@ -145,9 +148,9 @@ function IsleTown.New(ground: Terrain, kit: any): Town
 				local nearest, soonest = nil :: Lot?, BUILD
 				for _, lot in lots do
 					local far = ((viewer - Vector3.new(lot.X, 0, lot.Z)) * Vector3.new(1, 0, 1)).Magnitude
-					if lot.Model == nil and far < soonest then
-						nearest, soonest = lot, far
-					elseif lot.Model ~= nil and far > FORGET then
+					if lot.Model == nil and far / lot.Far < soonest then
+						nearest, soonest = lot, far / lot.Far
+					elseif lot.Model ~= nil and far > FORGET * lot.Far then
 						(lot.Model :: Model):Destroy()
 						lot.Model = nil
 						standing -= 1

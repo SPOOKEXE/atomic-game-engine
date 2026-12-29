@@ -187,7 +187,9 @@ vec4 Pass(PassInput i) {
 	float glow = (0.10 * along * along + 0.30 * pow(along, 8.0)) * (1.0 - exp(-way / haze.w));
 	seen += light.rgb * glow * look.y;
 	float grey = dot(seen, vec3(0.2126, 0.7152, 0.0722));
-	return vec4(max(mix(vec3(grey), seen, look.x), vec3(0.0)), 1.0);
+	// Lamp light is bright enough for eyes that see no colour by the moon.
+	float warm = smoothstep(0.02, 0.16, seen.r - seen.b) * smoothstep(1.15, 1.5, seen.r / max(seen.g, 0.001));
+	return vec4(max(mix(vec3(grey), seen, max(look.x, warm)), vec3(0.0)), 1.0);
 }
 ]]
 
@@ -218,8 +220,8 @@ end
 type Key = { Height: number, Zenith: Color3, Horizon: Color3, Sun: Color3, Power: number, Sky: number }
 local KEYS: { Key } = {
 	{ Height = -0.3, Zenith = Color3.fromRGB(18, 27, 52), Horizon = Color3.fromRGB(42, 54, 80), Sun = Color3.fromRGB(255, 120, 60), Power = 0, Sky = 1.5 },
-	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 0.8 },
-	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 0.8 },
+	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 1.35 },
+	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.6, Sky = 1.15 },
 	{ Height = 0.25, Zenith = Color3.fromRGB(78, 122, 184), Horizon = Color3.fromRGB(216, 214, 206), Sun = Color3.fromRGB(255, 216, 166), Power = 2.2, Sky = 1 },
 	{ Height = 0.55, Zenith = Color3.fromRGB(70, 122, 192), Horizon = Color3.fromRGB(194, 212, 226), Sun = Color3.fromRGB(255, 240, 216), Power = 2.35, Sky = 1 },
 	{ Height = 1, Zenith = Color3.fromRGB(60, 116, 190), Horizon = Color3.fromRGB(186, 208, 226), Sun = Color3.fromRGB(255, 247, 232), Power = 2.5, Sky = 1 },
@@ -318,8 +320,10 @@ function WildSky.Set(sky: Sky)
 
 	local stars = part("StarsEffect", "WildStars") :: StarsEffect
 	stars.Enabled = night
-	stars.Density = 0.03
-	stars.Brightness = 0.7 * smooth(0.06, 0.3, toSun.Y) * (1 - closed)
+	-- Points and no discs: many faint ones and a few that shine.
+	stars.Density = 0.09
+	stars.Size = 0.75
+	stars.Brightness = 1.5 * smooth(0.06, 0.3, toSun.Y) * (1 - closed)
 
 	local haze = part("FogEffect", "WildHaze") :: FogEffect
 	haze.Color = horizon
