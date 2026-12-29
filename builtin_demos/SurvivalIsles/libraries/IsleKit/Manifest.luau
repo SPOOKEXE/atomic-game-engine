@@ -539,13 +539,13 @@ local Manifest: { [string]: { Piece } } = {
 		{ Mesh = "rock/boulder_6__Rock", Material = "Rock", Middle = Vector3.new(-0.14713, 0.90778, -0.077728), Size = Vector3.new(4.3378, 2.9432, 3.5881), Triangles = 2016 },
 	},
 	["rock/outcrop_1"] = {
-		{ Mesh = "rock/outcrop_1__Rock", Material = "Rock", Middle = Vector3.new(-0.4946, 1.6858, 0.25177), Size = Vector3.new(8.4892, 5.1443, 5.7792), Triangles = 8521 },
+		{ Mesh = "rock/outcrop_1__Rock", Material = "Rock", Middle = Vector3.new(-0.49466, 1.6116, 0.25189), Size = Vector3.new(8.4891, 5.293, 5.7787), Triangles = 4801 },
 	},
 	["rock/outcrop_2"] = {
-		{ Mesh = "rock/outcrop_2__Rock", Material = "Rock", Middle = Vector3.new(0.53308, 2.6222, -0.33005), Size = Vector3.new(14.127, 7.0098, 7.1595), Triangles = 11461 },
+		{ Mesh = "rock/outcrop_2__Rock", Material = "Rock", Middle = Vector3.new(0.53308, 2.6222, -0.33029), Size = Vector3.new(14.127, 7.0099, 7.1589), Triangles = 5961 },
 	},
 	["rock/outcrop_3"] = {
-		{ Mesh = "rock/outcrop_3__Rock", Material = "Rock", Middle = Vector3.new(-0.0029297, 3.7855, -0.03653), Size = Vector3.new(8.0778, 9.3792, 6.1236), Triangles = 10162 },
+		{ Mesh = "rock/outcrop_3__Rock", Material = "Rock", Middle = Vector3.new(-0.0030212, 3.5843, 0.041107), Size = Vector3.new(8.0779, 9.7813, 6.279), Triangles = 5475 },
 	},
 	["roof/shake_2_a"] = {
 		{ Mesh = "roof/shake_2_a__Shake", Material = "Shake", Middle = Vector3.new(0, 0.77661, -0.81815), Size = Vector3.new(2, 2.0973, 2.372), Triangles = 1526 },

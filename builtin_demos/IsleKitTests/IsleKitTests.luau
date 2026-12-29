@@ -186,6 +186,9 @@ for _, name in IsleKit.Tools do
 	tool:Destroy()
 end
 
+local rope = IsleKit.Tool("Rope")
+check("a rope is a rope coil", rope:FindFirstChildWhichIsA("MeshPart", true) ~= nil)
+rope:Destroy()
 check("a name that is not there is an error", not pcall(IsleKit.Build, "Castle", CFrame.new(), 1) and not pcall(IsleKit.Tool, "Spoon"))
 
 print(`isle kit tests: {checks} checks, {#failures} failed, {total} parts in {kinds} buildings`)

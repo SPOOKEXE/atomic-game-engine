@@ -24,6 +24,9 @@ local TOOLS: { [string]: Tool } = {
 	Firewood = { Asset = "tool/firewood", Looks = HELD },
 }
 
+-- Short names, which `Names` leaves out.
+local ALSO: { [string]: string } = { Rope = "Rope coil" }
+
 local Tools = {}
 
 Tools.Names = {} :: { string }
@@ -35,7 +38,7 @@ table.sort(Tools.Names)
 -- Makes the thing `name` at the world's origin. `model:PivotTo(frame)` puts it where it belongs: the pivot of "Axe" and
 -- "Lantern" is where the hand holds them, with +Y up and the edge of the axe to -Z, and the others stand on theirs.
 function Tools.Make(name: string, parent: Instance?, scale: number?): Model
-	local tool = TOOLS[name]
+	local tool = TOOLS[ALSO[name] or name]
 	assert(tool, `IsleKit has no tool named '{name}'`)
 	local set = Place.New(name, CFrame.identity, scale or 1)
 	local parts = Place.Piece(set, tool.Asset, CFrame.identity, { Looks = tool.Looks })

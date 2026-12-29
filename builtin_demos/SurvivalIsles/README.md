@@ -25,6 +25,16 @@ work over frames, and more. Under `Anchor` a building holds attachments: `Loot` 
 
 `IsleKit.Tools` names what `Tool` makes: axe, lantern and the things to find. The first two have their pivot in the hand, the others at their foot.
 
+### What it costs
+
+A farmhouse is about 570 parts and takes some 6 ms to make, a cabin 230 and 3 ms, so give `Yield` when people are already there. The 24 houses round a
+street of the demo are 3200 to 3700 parts, and all parts with one mesh, look and colour share a draw: 452 sets of 3181. On an RTX 4090 they take about
+0.4 ms, mostly shadows, and some 3 ms of the processor, measured while the machine was busy.
+
+- Take a mesh, a look and a colour that is there already before you add another: a new set costs, one more of an old set hardly does.
+- Leave `AutoLodEnabled` off. It draws each part of many triangles by itself, and twelve houses went from 1339 draws to 20 469.
+- Small things indoors get a `Far` in `FACTS` and are gone from there on.
+
 ### Adding a piece
 
 Everything here is made by scripts of this folder, and nothing is downloaded.
