@@ -119,7 +119,8 @@ set(shared_libraries
 	MagicTests/TerrainCore
 	MagicTests/TerrainRuntime
 	Mirrors-1-world/MirrorFacets
-	StressMirrors/MirrorFacets)
+	StressMirrors/MirrorFacets
+	WildSoundTests/WildSound)
 foreach(pair IN LISTS shared_libraries)
 	string(REGEX MATCH "^([^/]+)/(.+)$" pair "${pair}")
 	set(demo_name "${CMAKE_MATCH_1}")

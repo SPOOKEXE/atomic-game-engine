@@ -1823,6 +1823,18 @@ TEST_CASE("the ported libraries pass their own test suite", "[examples][scene]")
 	CHECK(store.FindFirstChild(terrain, "Noise") != engine::ecs::NULL_ENTITY);
 }
 
+TEST_CASE("the wild sounds are chosen by the place", "[examples][scene]") {
+	const StagedAssets assets;
+	Store store("wildsound.tests");
+	Scheduler systems;
+
+	std::string error;
+	const bool loaded = LoadScene(store, systems, ExamplePath("WildSoundTests.luau"), error);
+	INFO(error);
+	REQUIRE(loaded);
+	CHECK(CountNamed(store, "WildSoundTestsPassed") == 1);
+}
+
 TEST_CASE("the magic scene draws its authored effects and craters the terrain", "[examples][scene]") {
 	const StagedAssets assets;
 
