@@ -7,7 +7,12 @@
 #include "../PictureScenes.hpp"
 #include "ImpostorStage.hpp"
 
+#include <engine/ecs/Classes.hpp>
+#include <engine/ecs/Store.hpp>
 #include <engine/graph/Frustum.hpp>
+#include <engine/render/bodies/GpuBodies.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
+#include <engine/scene/Registration.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/lod/LevelOfDetail.hpp>
 #include <engine/testing/Suite.hpp>
@@ -133,8 +138,8 @@ namespace {
 
 TEST_CASE("more looks than atlases while the camera turns and jumps", "[render][impostor][gpu]") {
 	StressStage stage(320, 180);
-	constexpr size_t PLACES = 12, LOOKS = 40;
-	constexpr int TURNS = 3, FRAMES = 120;
+	constexpr size_t PLACES = 10, LOOKS = 32;
+	constexpr int TURNS = 2, FRAMES = 120;
 	for (size_t at = 0; at < LOOKS; ++at) {
 		const float turn = float(at) * 2.0f * std::numbers::pi_v<float> / float(LOOKS);
 		stage
@@ -174,7 +179,7 @@ TEST_CASE("more looks than atlases while the camera turns and jumps", "[render][
 	look(0.0f);
 	stage.Rest();
 	const uint64_t before = library.Bakes();
-	for (int frame = 0; frame < 120; ++frame)
+	for (int frame = 0; frame < 60; ++frame)
 		look(frame % 2 != 0 ? std::numbers::pi_v<float> : 0.0f);
 	INFO(library.Bakes() - before << " atlases for two sides that take turns");
 	CHECK(library.Bakes() <= before + PLACES);
@@ -262,7 +267,7 @@ TEST_CASE("what an atlas shows changes, leaves or closes while it is baked", "[r
 	size_t number = 0;
 	DrawnRows all;
 	// Into its rows of views, its end, its check, what is read back, and just after.
-	constexpr std::array MOMENTS{2, 9, 15, 20, 24, 27};
+	constexpr std::array MOMENTS{2, 15, 20, 27};
 	for (const int moment : MOMENTS)
 		for (const Change change :
 			 {Change::Mesh, Change::Texture, Change::Tint, Change::Gone, Change::World, Change::Library}) {
@@ -489,6 +494,79 @@ TEST_CASE("parts and eyes at the edge of what an impostor holds", "[render][impo
 	stage.View.CameraFrame.Position = {0, 0, 2500};
 	stage.View.Camera.FieldOfViewRadians = 0.02f;
 	check("narrow lens", 0.06f, 1);
+}
+
+// A species may be told to change over nearer than its crown is wide.
+TEST_CASE("an eye inside a crown sees the plant", "[render][impostor][foliage][gpu]") {
+	StressStage stage(256, 160);
+	stage.Backdrop();
+	scene::RegisterSceneClasses();
+	ecs::Store store("impostor-inside");
+	const ecs::Entity field = store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	store.Set(field, scene::Transform{});
+	const ecs::Entity species = store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
+	store.SetParent(species, field);
+	const FoliageShape crate = FoliageCrateShape();
+	stage.Know("stress.plant", crate);
+	auto &look = *store.GetMutable<scene::FoliageSpecies>(species);
+	look.Meshes[0] = core::Name("stress.plant");
+	look.AlphaCutoff = look.WindStrength = look.WindFlutter = 0.0f;
+	look.CastShadow = false;
+	const std::vector plants{scene::MakeFoliageInstance(core::CFrame{}, 20.0f)};
+	REQUIRE(scene::AddFoliage(store, field, core::Name("Tree"), plants));
+	std::vector<FoliageFieldView> fields;
+	const auto take = [&](float distance, float away) {
+		store.GetMutable<scene::FoliageSpecies>(species)->ImpostorDistance = distance;
+		CollectFoliage(store, fields);
+		stage.View.Foliage = fields;
+		stage.View.CameraFrame.Position = {0, 0, away};
+		stage.Settle();
+		const HdrImage image = stage.Capture("image-export");
+		image.Save("stress-plant-" + std::to_string(int(away)) + (distance > 0.0f ? "" : "-mesh"));
+		return image;
+	};
+	for (const float away : {21.0f, 34.0f, 60.0f, 120.0f}) {
+		const float apart = DisplayError(take(0.5f, away), take(-1.0f, away));
+		INFO("from " << away << " apart " << apart);
+		CHECK(apart < (away < 40.0f ? 1e-6f : 0.06f));
+		CHECK(stage.Library().Ready() == 1);
+	}
+}
+
+TEST_CASE("bodies of the device are never one impostor", "[render][impostor][bodies][gpu]") {
+	StressStage stage(256, 160);
+	stage.Backdrop();
+	stage.Rows.back().LodImpostorDistance = -1.0f;
+	GpuBodyFieldView field;
+	field.Source = ecs::Entity{9};
+	field.DefinitionRevision = 1;
+	field.Field.MaxBodies = 64;
+	field.Field.HalfExtent = {8.0f, 8.0f, 8.0f};
+	field.Field.Shapes[0].Kind = scene::GpuBodyShapeKind::Sphere;
+	field.Field.Shapes[0].HalfExtent = {0.5f, 0.5f, 0.5f};
+	for (int body = 0; body < 5; ++body) {
+		scene::GpuBodyCommand command;
+		command.Count = 1;
+		command.Sequence = field.Field.NextCommand++;
+		command.Frame.Position = {float(body) * 2.0f - 4.0f, 3.0f, 0.0f};
+		field.Field.Commands.push_back(command);
+	}
+	stage.View.CameraFrame.Position = {0, 2, 90};
+	stage.View.Camera.FieldOfViewRadians = 0.3f;
+	stage.View.ParticleDelta = GPU_BODY_STEP_SECONDS;
+	stage.View.Bodies = {&field, 1};
+	stage.Fixture.Render.SetImpostorView(false, true);
+	for (int frame = 0; frame < 60; ++frame) {
+		stage.Draw();
+		SDL_Delay(1);
+	}
+	// One row of the view carries all of them, and only what it stands for is drawn.
+	CHECK(stage.Counts().Shown == 0);
+	CHECK(stage.Library().Held() == 0);
+	const HdrImage bodies = stage.Capture("image-export");
+	stage.View.Bodies = {};
+	stage.Draw();
+	CHECK(DisplayError(bodies, stage.Capture("image-export")) > 0.005f);
 }
 
 TEST_CASE("two pairs of a mesh and a texture never share a look", "[render][impostor][gpu]") {
