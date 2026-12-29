@@ -22,6 +22,8 @@
 
 #include <engine/bake/RobloxModel.hpp>
 #include <engine/core/Random.hpp>
+#include <engine/parallel/Jobs.hpp>
+#include <engine/parallel/Tasks.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -1421,6 +1423,77 @@ TEST_CASE("the complete roblox reader reports progress and stops when asked", "[
 			CHECK(sentinel.Notes == std::vector<std::string>{"unchanged"});
 		}
 	}
+}
+
+TEST_CASE("a roblox place reads the same inside a background task as without workers", "[bake][rbxl]") {
+	// More instances than one bundle holds, half of them two levels down, so the
+	// read uses the pool in both its halves.
+	constexpr int32_t PARTS = 4'000;
+	std::vector<int32_t> children;
+	std::vector<int32_t> parents;
+	Blob names = Property(0, "Name", 0x01);
+	Blob anchored = Property(0, "Anchored", 0x02);
+	Blob unknown = Property(0, "Archivable", 0x02);
+	for (int32_t part = 0; part < PARTS; part++) {
+		children.push_back(part);
+		parents.push_back(part < 40 ? -1 : part % 40);
+		names.Text("Part number " + std::to_string(part));
+		anchored.U8(part % 2 == 0);
+		unknown.U8(1);
+	}
+	Blob file;
+	Header(file, 1, PARTS);
+	Chunk(file, "INST", Instances(0, "Part", children));
+	Chunk(file, "PROP", names);
+	Chunk(file, "PROP", anchored);
+	Chunk(file, "PROP", unknown);
+	Blob tree;
+	tree.U8(0);
+	tree.I32(PARTS);
+	tree.Referents(children);
+	tree.Referents(parents);
+	Chunk(file, "PRNT", tree);
+	Chunk(file, END_TAG, {});
+
+	const auto listing = [&](std::string &failure) {
+		RobloxModel model;
+		std::string text;
+		if (!ReadRobloxFile(Bytes(file.Bytes), model, failure, [](float) { return true; })) return text;
+		const auto walk = [&](const auto &self, const RobloxInstance &instance) -> void {
+			text += instance.Name + "(";
+			for (const auto &property : instance.Properties) {
+				text += property.Name + (property.Value.As<bool>() ? "=1 " : "=0 ");
+			}
+			for (const RobloxInstance &child : instance.Children) {
+				self(self, child);
+			}
+			text += ")";
+		};
+		for (const RobloxInstance &root : model.Roots) {
+			walk(walk, root);
+		}
+		return text;
+	};
+
+	std::string failure;
+	const std::string alone = listing(failure);
+	REQUIRE(failure.empty());
+	CHECK(Mentions(alone, "Part number 3999(Anchored=0 Archivable=1 )"));
+
+	struct Pool {
+		Pool() {
+			engine::parallel::Jobs::Start(3);
+		}
+		~Pool() {
+			engine::parallel::Jobs::Stop();
+		}
+	} pool;
+	std::string taskFailure;
+	engine::parallel::TaskScope scope("bake.test", engine::parallel::TaskLane::Background);
+	const auto read = scope.Start("read", [&] { return listing(taskFailure); });
+	scope.Join();
+	CHECK(taskFailure.empty());
+	CHECK(read.Value() == alone);
 }
 
 TEST_CASE(

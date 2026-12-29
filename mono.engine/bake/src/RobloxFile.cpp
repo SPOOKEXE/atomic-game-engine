@@ -80,8 +80,9 @@ namespace engine::bake {
 			std::atomic<bool> Stop{false};
 		};
 
-		// Where decoding ends and conversion begins on the caller's scale.
-		constexpr float DECODED_FRACTION = 0.75f;
+		// Where decoding ends, and where conversion does, on the caller's scale.
+		constexpr float DECODED_FRACTION = 0.3f;
+		constexpr float CONVERTED_FRACTION = 0.98f;
 
 		std::string Lowercase(std::string_view text) {
 			std::string lowered(text);
@@ -395,11 +396,10 @@ namespace engine::bake {
 			std::string_view propertyName,
 			bool explicitContent
 		) {
-			// Every asset spelling has a scheme (`:`), a query (`=`) or is a bare
-			// number. Most text is names and labels with none of them, and
-			// skipping it here keeps a large place from lowercasing every string.
-			if (text.find(':') == std::string_view::npos && text.find('=') == std::string_view::npos &&
-				!IsDigits(text)) {
+			// Everything below needs a scheme's `://` or a bare number. Most text is
+			// names, labels and packed bytes with neither, and leaving here keeps a
+			// large place from lowercasing every string.
+			if (text.find("://") == std::string_view::npos && !IsDigits(text)) {
 				return;
 			}
 			const RobloxAssetKind kind = AssetKindFor(className, propertyName);
@@ -416,18 +416,22 @@ namespace engine::bake {
 			}
 		}
 
-		bool CheckTree(const rbxl::Dom &dom, std::string &failure) {
+		// Every instance in the order the tree is written: a parent before its
+		// children, siblings in order. Refuses a tree past the import's bounds.
+		bool OrderTree(const rbxl::Dom &dom, std::vector<rbxl::InstanceId> &order, std::string &failure) {
 			if (dom.instanceCount() > MAXIMUM_ROBLOX_INSTANCES) {
 				failure = "Roblox file declares more than " + std::to_string(MAXIMUM_ROBLOX_INSTANCES) +
 						  " instances";
 				return false;
 			}
 
+			std::vector<rbxl::InstanceId> roots = dom.roots();
+			std::sort(roots.begin(), roots.end());
 			std::vector<std::pair<rbxl::InstanceId, uint32_t>> pending;
-			pending.reserve(dom.instanceCount());
-			for (const rbxl::InstanceId root : dom.roots()) {
-				pending.emplace_back(root, 1);
+			for (auto root = roots.rbegin(); root != roots.rend(); ++root) {
+				pending.emplace_back(*root, 1);
 			}
+			order.reserve(dom.instanceCount());
 			while (!pending.empty()) {
 				const auto [id, depth] = pending.back();
 				pending.pop_back();
@@ -439,8 +443,10 @@ namespace engine::bake {
 					failure = "Roblox instance tree is deeper than " + std::to_string(MAXIMUM_ROBLOX_DEPTH);
 					return false;
 				}
-				for (const rbxl::InstanceId child : dom.at(id).children) {
-					pending.emplace_back(child, depth + 1);
+				order.push_back(id);
+				const auto &children = dom.at(id).children;
+				for (auto child = children.rbegin(); child != children.rend(); ++child) {
+					pending.emplace_back(*child, depth + 1);
 				}
 			}
 			return true;
@@ -451,15 +457,116 @@ namespace engine::bake {
 		// loses millions of values holds one row per group.
 		constexpr std::string_view NO_REPRESENTATION =
 			"the engine-facing Roblox value vocabulary has no lossless representation";
+		constexpr std::string_view NO_TARGET = "names no instance in this file";
+		constexpr std::string_view NO_ENUM_NAME = "no Roblox enum name is known for this value";
+
+		// What the conversion needs to know about one property name of the file,
+		// worked out once instead of for every value.
+		struct PropertyPlan {
+			// The name scripts use.
+			std::string Name;
+			bool IsName = false;
+			bool IsBlob = false;
+			bool IsSource = false;
+			// The enums this name may stand for, in the table's order.
+			std::vector<const RobloxEnumProperty *> Enums;
+		};
+
+		// Shared by every shard and read-only while they work.
+		struct Plans {
+			// By the DOM's name id.
+			std::vector<PropertyPlan> Properties;
+			// A small number for each class name, by instance.
+			std::vector<uint32_t> ClassOf;
+			// Preorder index of every DOM instance, for turning a `Ref` into a
+			// `RobloxReference`.
+			std::vector<uint32_t> Preorder;
+		};
+
+		std::vector<PropertyPlan> PlanProperties(const rbxl::StringPool &names) {
+			std::vector<PropertyPlan> plans(names.size());
+			for (size_t id = 0; id < plans.size(); id++) {
+				PropertyPlan &plan = plans[id];
+				plan.Name = PublicRobloxPropertyName(names.name(static_cast<rbxl::NameId>(id)));
+				plan.IsName = plan.Name == "Name";
+				plan.IsBlob = plan.Name == "Tags" || plan.Name == "AttributesSerialize";
+				plan.IsSource = plan.Name == "Source";
+				for (const RobloxEnumProperty &property : roblox_enums::PROPERTIES) {
+					if (property.PropertyName == plan.Name) plan.Enums.push_back(&property);
+				}
+			}
+			return plans;
+		}
+
+		std::vector<uint32_t> NumberClasses(const rbxl::Dom &dom) {
+			std::vector<uint32_t> classOf(dom.instanceCount());
+			std::unordered_map<std::string_view, uint32_t> numbers;
+			for (rbxl::InstanceId id = 0; id < classOf.size(); id++) {
+				// A file lists the instances of a class together.
+				const std::string &name = dom.at(id).className;
+				if (id > 0 && name == dom.at(id - 1).className) {
+					classOf[id] = classOf[id - 1];
+				} else {
+					classOf[id] =
+						numbers.try_emplace(name, static_cast<uint32_t>(numbers.size())).first->second;
+				}
+			}
+			return classOf;
+		}
+
+		// One group of lost values as numbers: which class and property, and the
+		// addresses of the two static texts.
+		struct LostKey {
+			uint32_t Class = 0;
+			uint32_t Property = 0;
+			const char *Type = nullptr;
+			const char *Reason = nullptr;
+			bool operator==(const LostKey &) const = default;
+		};
+		struct LostKeyHash {
+			size_t operator()(const LostKey &key) const {
+				size_t hash = (static_cast<size_t>(key.Class) << 32) | key.Property;
+				hash = (hash ^ reinterpret_cast<uintptr_t>(key.Type)) * 0x9E3779B97F4A7C15ull;
+				hash =
+					(hash ^ (hash >> 29) ^ reinterpret_cast<uintptr_t>(key.Reason)) * 0x9E3779B97F4A7C15ull;
+				return hash ^ (hash >> 32);
+			}
+		};
 
 		struct Output {
 			RobloxModel Model;
-			// Preorder index of every DOM instance, for turning a `Ref` into a
-			// `RobloxReference`. Shared and read-only across shards.
-			const std::vector<uint32_t> *Preorder = nullptr;
+			const Plans *Shared = nullptr;
 			std::unordered_map<std::string, size_t> LostIndex;
+			std::unordered_map<LostKey, size_t, LostKeyHash> LostValues;
 
-			void Lose(
+			// One instance's properties, before and after conversion. Kept here so
+			// their storage serves the next instance too.
+			std::vector<std::pair<rbxl::NameId, rbxl::Variant>> Row;
+			std::vector<RobloxProperty> Kept;
+
+			// `Lose` for a property value. A place loses millions, so all but the
+			// first of a group only count.
+			void LoseValue(
+				std::string_view path,
+				const std::string &className,
+				uint32_t classNumber,
+				rbxl::NameId property,
+				std::string_view robloxType,
+				std::string_view reason
+			) {
+				const auto [found, inserted] = LostValues.try_emplace(
+					LostKey{classNumber, property, robloxType.data(), reason.data()}, 0
+				);
+				if (inserted) {
+					found->second =
+						Lose(path, className, Shared->Properties[property].Name, robloxType, reason);
+				} else {
+					Model.LostProperties[found->second].Count++;
+				}
+			}
+
+			// @return The group's row in `Model.LostProperties`.
+			size_t Lose(
 				std::string_view path,
 				std::string_view className,
 				std::string_view propertyName,
@@ -492,6 +599,7 @@ namespace engine::bake {
 				} else {
 					Model.LostProperties[found->second].Count += count;
 				}
+				return found->second;
 			}
 		};
 
@@ -553,37 +661,52 @@ namespace engine::bake {
 
 		// Converts one instance's own properties and leaves its children to the
 		// caller. `path` arrives as the parent's path and leaves as this one's.
-		RobloxInstance BuildNode(rbxl::Dom &dom, rbxl::InstanceId id, std::string &path, Output &output) {
+		RobloxInstance
+		BuildNode(rbxl::ColumnDom &file, rbxl::InstanceId id, std::string &path, Output &output) {
 			RobloxModel &model = output.Model;
-			rbxl::Instance &source = dom.at(id);
+			const Plans &plans = *output.Shared;
+			const uint32_t classNumber = plans.ClassOf[id];
 			RobloxInstance instance;
-			instance.ClassName = std::move(source.className);
-			instance.Name = dom.nameOf(id);
+			instance.ClassName = std::move(file.dom().at(id).className);
+
+			auto &row = output.Row;
+			file.takeProperties(id, row);
+			for (auto &[nameId, value] : row) {
+				// Only the stored spelling `Name` counts, and it is public.
+				if (!plans.Properties[nameId].IsName) continue;
+				if (std::string *name = std::get_if<std::string>(&value)) instance.Name = std::move(*name);
+				break;
+			}
 			if (instance.Name.empty()) {
 				instance.Name = instance.ClassName;
 			}
-			path = path.empty() ? instance.Name : path + "/" + instance.Name;
-			instance.Properties.reserve(source.properties.size());
+			if (!path.empty()) path += '/';
+			path += instance.Name;
+			const bool isScript = IsScript(instance.ClassName);
 
-			for (auto &[nameId, sourceValue] : source.properties) {
-				const std::string propertyName(PublicRobloxPropertyName(dom.names().name(nameId)));
-				if (propertyName == "Name") {
+			auto &kept = output.Kept;
+			kept.clear();
+			for (auto &[nameId, sourceValue] : row) {
+				const PropertyPlan &plan = plans.Properties[nameId];
+				if (plan.IsName) {
 					continue;
 				}
+				const std::string &propertyName = plan.Name;
+				const auto lose = [&](std::string_view type, std::string_view reason) {
+					output.LoseValue(path, instance.ClassName, classNumber, nameId, type, reason);
+				};
 
 				const rbxl::VariantType sourceType = rbxl::variantTypeOf(sourceValue);
-				bool explicitContent = sourceType == rbxl::VariantType::Content ||
-									   sourceType == rbxl::VariantType::ContentId ||
-									   sourceType == rbxl::VariantType::NetAssetRef;
+				const bool explicitContent = sourceType == rbxl::VariantType::Content ||
+											 sourceType == rbxl::VariantType::ContentId ||
+											 sourceType == rbxl::VariantType::NetAssetRef;
 				if (sourceType == rbxl::VariantType::Font) {
 					const rbxl::Font &font = std::get<rbxl::Font>(sourceValue);
 					AnalyzeText(model, font.family, path, instance.ClassName, propertyName, true);
 				}
 
-				if (propertyName == "Tags" || propertyName == "AttributesSerialize") {
-					if (DecodeBlob(sourceValue, propertyName, path, instance, output)) {
-						continue;
-					}
+				if (plan.IsBlob && DecodeBlob(sourceValue, propertyName, path, instance, output)) {
+					continue;
 				}
 
 				RobloxValue value;
@@ -594,78 +717,59 @@ namespace engine::bake {
 					if (target == rbxl::kNoInstance) {
 						continue;
 					}
-					if (output.Preorder == nullptr || target >= output.Preorder->size()) {
-						output.Lose(
-							path, instance.ClassName, propertyName, "Ref", "names no instance in this file"
-						);
+					if (target >= plans.Preorder.size()) {
+						lose("Ref", NO_TARGET);
 						continue;
 					}
-					value.Set(RobloxReference{(*output.Preorder)[target]});
-					instance.Properties.push_back(RobloxProperty{propertyName, std::move(value)});
-					continue;
-				}
-				if (sourceType == rbxl::VariantType::EnumValue) {
+					value.Set(RobloxReference{plans.Preorder[target]});
+				} else if (sourceType == rbxl::VariantType::EnumValue) {
 					// Named through Roblox's own table, then checked by the
 					// engine's enum table on the way in.
-					const uint32_t token = std::get<rbxl::EnumValue>(sourceValue).value;
-					const std::string_view member = RobloxEnumName(instance.ClassName, propertyName, token);
+					std::string_view member;
+					for (const RobloxEnumProperty *known : plan.Enums) {
+						if (known->ClassName.empty() || known->ClassName == instance.ClassName) {
+							member =
+								RobloxEnumName(known->Members, std::get<rbxl::EnumValue>(sourceValue).value);
+							break;
+						}
+					}
 					if (member.empty()) {
-						output.Lose(
-							path,
-							instance.ClassName,
-							propertyName,
-							"EnumValue",
-							"no Roblox enum name is known for this value"
-						);
+						lose("EnumValue", NO_ENUM_NAME);
 						continue;
 					}
 					value.Set(std::string(member));
-					instance.Properties.push_back(RobloxProperty{propertyName, std::move(value)});
+				} else if (!ConvertValue(sourceValue, value)) {
+					lose(rbxl::variantTypeName(sourceType), NO_REPRESENTATION);
 					continue;
+				} else if (value.Kind() == RobloxValueKind::Text) {
+					const std::string &text = value.As<std::string>();
+					AnalyzeText(model, text, path, instance.ClassName, propertyName, explicitContent);
+					if (isScript && plan.IsSource) {
+						model.Scripts.push_back(RobloxScript{path, instance.ClassName, text});
+					}
 				}
-				if (!ConvertValue(sourceValue, value)) {
-					output.Lose(
-						path,
-						instance.ClassName,
-						propertyName,
-						rbxl::variantTypeName(sourceType),
-						NO_REPRESENTATION
-					);
-					continue;
-				}
-
-				if (value.Kind() == RobloxValueKind::Text) {
-					AnalyzeText(
-						model,
-						value.As<std::string>(),
-						path,
-						instance.ClassName,
-						propertyName,
-						explicitContent
-					);
-				}
-				if (IsScript(instance.ClassName) && propertyName == "Source" &&
-					value.Kind() == RobloxValueKind::Text) {
-					model.Scripts.push_back(RobloxScript{path, instance.ClassName, value.As<std::string>()});
-				}
-				instance.Properties.push_back(RobloxProperty{propertyName, std::move(value)});
+				kept.push_back(RobloxProperty{propertyName, std::move(value)});
 			}
-			// This reader owns the decoded DOM. Release each large row after its
-			// engine value exists so a place does not retain both full models.
-			// The reserve above assumed every property survives; many do not.
-			decltype(source.properties){}.swap(source.properties);
-			instance.Properties.shrink_to_fit();
+			// Moved at the end into storage of exactly the right size: how many
+			// properties survive is not known before.
+			instance.Properties.assign(
+				std::make_move_iterator(kept.begin()), std::make_move_iterator(kept.end())
+			);
 			return instance;
 		}
 
-		RobloxInstance BuildInstance(rbxl::Dom &dom, rbxl::InstanceId id, std::string path, Output &output) {
-			RobloxInstance instance = BuildNode(dom, id, path, output);
-			rbxl::Instance &source = dom.at(id);
+		// `path` is the parent's path, and is that again on return.
+		RobloxInstance
+		BuildInstance(rbxl::ColumnDom &file, rbxl::InstanceId id, std::string &path, Output &output) {
+			const size_t parentLength = path.size();
+			RobloxInstance instance = BuildNode(file, id, path, output);
+			rbxl::Instance &source = file.dom().at(id);
 			instance.Children.reserve(source.children.size());
 			for (const rbxl::InstanceId child : source.children) {
-				instance.Children.push_back(BuildInstance(dom, child, path, output));
+				instance.Children.push_back(BuildInstance(file, child, path, output));
 			}
 			decltype(source.children){}.swap(source.children);
+			path.resize(parentLength);
 			return instance;
 		}
 
@@ -675,124 +779,134 @@ namespace engine::bake {
 			);
 		}
 
-		// One unit of tree conversion: either a node whose own properties were
-		// converted while planning, or a whole subtree left for the job pool.
-		// Each writes its own shard; shards join in plan order, which is the
-		// tree's preorder, so the result matches a serial conversion.
-		struct Piece {
+		// A subtree left for the job pool.
+		struct Subtree {
 			rbxl::InstanceId Id = 0;
 			std::string ParentPath;
 			RobloxInstance *Slot = nullptr;
-			bool Subtree = false;
+		};
+
+		// One unit of tree conversion: neighbouring subtrees that one worker
+		// converts in order. They share a shard, and shards join in plan order,
+		// which is the tree's preorder, so the result matches a serial
+		// conversion. The shard may already hold the node above the first one.
+		struct Bundle {
+			std::vector<Subtree> Subtrees;
+			size_t Instances = 0;
 			Output Shard;
 		};
 
 		// Number of instances under each instance, itself included.
-		std::vector<size_t> SubtreeSizes(const rbxl::Dom &dom) {
+		std::vector<size_t> SubtreeSizes(const rbxl::Dom &dom, const std::vector<rbxl::InstanceId> &order) {
 			std::vector<size_t> sizes(dom.instanceCount(), 1);
-			for (const rbxl::InstanceId id : dom.postOrder()) {
-				for (const rbxl::InstanceId child : dom.at(id).children) {
-					sizes[id] += sizes[child];
-				}
+			for (auto id = order.rbegin(); id != order.rend(); ++id) {
+				const rbxl::InstanceId parent = dom.at(*id).parent;
+				if (parent != rbxl::kNoInstance) sizes[parent] += sizes[*id];
 			}
 			return sizes;
 		}
 
 		// Splits the tree under `id` until every subtree left whole is at most
 		// `threshold` instances, converting the nodes above them in order.
-		void Plan(
-			rbxl::Dom &dom,
+		void Split(
+			rbxl::ColumnDom &file,
 			rbxl::InstanceId id,
 			const std::string &parentPath,
 			RobloxInstance *slot,
 			const std::vector<size_t> &sizes,
 			size_t threshold,
-			const std::vector<uint32_t> &preorder,
-			std::deque<Piece> &pieces
+			const Plans &shared,
+			std::deque<Bundle> &bundles
 		) {
-			Piece &piece = pieces.emplace_back();
-			piece.Shard.Preorder = &preorder;
-			piece.Id = id;
-			piece.ParentPath = parentPath;
-			piece.Slot = slot;
-			rbxl::Instance &source = dom.at(id);
+			rbxl::Instance &source = file.dom().at(id);
 			if (sizes[id] <= threshold || source.children.empty()) {
-				piece.Subtree = true;
+				if (bundles.empty() || bundles.back().Instances >= threshold) {
+					bundles.emplace_back().Shard.Shared = &shared;
+				}
+				Bundle &bundle = bundles.back();
+				bundle.Subtrees.push_back(Subtree{id, parentPath, slot});
+				bundle.Instances += sizes[id];
 				return;
 			}
+			// Its rows come after everything planned so far, so it opens a bundle.
+			Bundle &bundle = bundles.emplace_back();
+			bundle.Shard.Shared = &shared;
 			std::string path = parentPath;
-			*slot = BuildNode(dom, id, path, piece.Shard);
+			*slot = BuildNode(file, id, path, bundle.Shard);
 			slot->Children.resize(source.children.size());
 			for (size_t index = 0; index < source.children.size(); index++) {
-				Plan(
-					dom,
+				Split(
+					file,
 					source.children[index],
 					path,
 					&slot->Children[index],
 					sizes,
 					threshold,
-					preorder,
-					pieces
+					shared,
+					bundles
 				);
 			}
 			decltype(source.children){}.swap(source.children);
 		}
 
-		// Converts every root, with the subtrees under them on the job pool.
-		// Leaves `model` unfinished when `progress` asked to stop.
-		void BuildRoots(
-			rbxl::Dom &dom,
-			const std::vector<rbxl::InstanceId> &roots,
+		// Converts the whole tree, with the subtrees on the job pool. Leaves
+		// `model` unfinished when `progress` asked to stop.
+		void BuildTree(
+			rbxl::ColumnDom &file,
+			const std::vector<rbxl::InstanceId> &order,
 			RobloxModel &model,
 			ReadProgress &progress
 		) {
-			const std::vector<size_t> sizes = SubtreeSizes(dom);
-			const size_t workers = std::max<size_t>(engine::parallel::Jobs::WorkerCount(), 1);
-			const size_t threshold = std::max<size_t>(dom.instanceCount() / (workers * 8), 256);
+			const rbxl::Dom &dom = file.dom();
+			const std::vector<size_t> sizes = SubtreeSizes(dom, order);
+			if (!progress.Step(DECODED_FRACTION)) return;
 
 			// Numbered before conversion, which consumes each node's child list.
-			std::vector<uint32_t> preorder(dom.instanceCount(), 0);
-			{
-				uint32_t next = 0;
-				std::vector<rbxl::InstanceId> stack(roots.rbegin(), roots.rend());
-				while (!stack.empty()) {
-					const rbxl::InstanceId id = stack.back();
-					stack.pop_back();
-					preorder[id] = next++;
-					const auto &children = dom.at(id).children;
-					stack.insert(stack.end(), children.rbegin(), children.rend());
-				}
+			Plans shared;
+			shared.Properties = PlanProperties(dom.names());
+			shared.ClassOf = NumberClasses(dom);
+			shared.Preorder.resize(dom.instanceCount(), 0);
+			for (size_t at = 0; at < order.size(); at++) {
+				shared.Preorder[order[at]] = static_cast<uint32_t>(at);
 			}
 
-			model.Roots.resize(roots.size());
-			std::deque<Piece> pieces;
-			for (size_t index = 0; index < roots.size(); index++) {
-				Plan(dom, roots[index], {}, &model.Roots[index], sizes, threshold, preorder, pieces);
+			if (!progress.Step(DECODED_FRACTION)) return;
+
+			const size_t workers = std::max<size_t>(engine::parallel::Jobs::WorkerCount(), 1);
+			const size_t threshold = std::max<size_t>(dom.instanceCount() / (workers * 32), 256);
+			std::deque<Bundle> bundles;
+			model.Roots.resize(dom.roots().size());
+			for (size_t root = 0, at = 0; root < model.Roots.size(); root++, at += sizes[order[at]]) {
+				Split(file, order[at], {}, &model.Roots[root], sizes, threshold, shared, bundles);
 			}
+
 			std::atomic<size_t> converted{0};
 			engine::parallel::Jobs::For(
-				pieces.size(),
+				bundles.size(),
 				1,
 				[&](size_t begin, size_t end) {
 					for (size_t index = begin; index < end; index++) {
-						const float done = static_cast<float>(converted.load(std::memory_order_relaxed)) /
-										   static_cast<float>(dom.instanceCount());
-						if (!progress.Step(DECODED_FRACTION + (1.0f - DECODED_FRACTION) * done)) return;
-						Piece &piece = pieces[index];
-						if (piece.Subtree) {
-							*piece.Slot = BuildInstance(dom, piece.Id, piece.ParentPath, piece.Shard);
-							converted.fetch_add(sizes[piece.Id], std::memory_order_relaxed);
+						Bundle &bundle = bundles[index];
+						for (Subtree &tree : bundle.Subtrees) {
+							const float done = static_cast<float>(converted.load(std::memory_order_relaxed)) /
+											   static_cast<float>(dom.instanceCount());
+							if (!progress.Step(
+									DECODED_FRACTION + (CONVERTED_FRACTION - DECODED_FRACTION) * done
+								))
+								return;
+							*tree.Slot = BuildInstance(file, tree.Id, tree.ParentPath, bundle.Shard);
+							converted.fetch_add(sizes[tree.Id], std::memory_order_relaxed);
 						}
 					}
 				},
 				2
 			);
-			if (progress.Stopped()) return;
 			Output joined;
-			for (Piece &piece : pieces) {
-				Append(model.Assets, piece.Shard.Model.Assets);
-				Append(model.Scripts, piece.Shard.Model.Scripts);
-				for (const RobloxLostProperty &lost : piece.Shard.Model.LostProperties) {
+			for (Bundle &bundle : bundles) {
+				if (!progress.Step(CONVERTED_FRACTION)) return;
+				Append(model.Assets, bundle.Shard.Model.Assets);
+				Append(model.Scripts, bundle.Shard.Model.Scripts);
+				for (const RobloxLostProperty &lost : bundle.Shard.Model.LostProperties) {
 					joined.Lose(
 						lost.InstancePath,
 						lost.ClassName,
@@ -830,22 +944,28 @@ namespace engine::bake {
 		if (!progress.Finish(0.0f)) return stopped();
 
 		const auto *data = reinterpret_cast<const uint8_t *>(bytes.data());
-		rbxl::Result<rbxl::Dom> decoded = rbxl::loadBuffer(data, bytes.size());
+		rbxl::LoadOptions options;
+		options.progress = [&](float fraction) { return progress.Step(DECODED_FRACTION * fraction); };
+		options.parallelFor = [](size_t count, const std::function<void(size_t, size_t)> &body) {
+			engine::parallel::Jobs::For(count, 1, body, 2);
+		};
+		rbxl::Result<rbxl::ColumnDom> decoded = rbxl::loadBufferColumns(data, bytes.size(), options);
+		if (progress.Stopped()) return stopped();
 		if (!decoded) {
 			failure = decoded.error().toString();
 			return false;
 		}
 
 		if (!progress.Finish(DECODED_FRACTION)) return stopped();
-		rbxl::Dom &dom = decoded.value();
-		if (!CheckTree(dom, failure)) {
+		const rbxl::Dom &dom = decoded.value().dom();
+		std::vector<rbxl::InstanceId> order;
+		if (!OrderTree(dom, order, failure)) {
 			return false;
 		}
+		if (!progress.Step(DECODED_FRACTION)) return stopped();
 
 		RobloxModel candidate;
-		std::vector<rbxl::InstanceId> roots = dom.roots();
-		std::sort(roots.begin(), roots.end());
-		BuildRoots(dom, roots, candidate, progress);
+		BuildTree(decoded.value(), order, candidate, progress);
 		if (progress.Stopped()) return stopped();
 
 		for (const rbxl::RawChunk &chunk : dom.unknownChunks()) {

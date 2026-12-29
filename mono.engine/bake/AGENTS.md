@@ -78,6 +78,8 @@ that misses them imports scripts with no text.
   class table declares.
 - A referent never leaves as identity. It becomes the shape of the tree. In `ReadRobloxFile` only, a `Ref` becomes a
   position in the returned tree.
+- `ReadRobloxFile` takes each instance's row from `rbxl::ColumnDom` once, while it converts that instance. A `rbxl::Dom`
+  of a large place is gigabytes, so do not load one here.
 - Nothing here writes a Roblox format.
 
 ## Conversions

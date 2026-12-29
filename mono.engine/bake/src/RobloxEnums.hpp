@@ -231,21 +231,13 @@ namespace engine::bake {
 		}};
 	}
 
-	// The member name Roblox gives `value` for this class's property, or empty
-	// when the property or the value is not in the table above.
-	inline std::string_view
-	RobloxEnumName(std::string_view className, std::string_view propertyName, uint32_t value) {
-		for (const RobloxEnumProperty &property : roblox_enums::PROPERTIES) {
-			if (property.PropertyName != propertyName ||
-				(!property.ClassName.empty() && property.ClassName != className)) {
-				continue;
+	// The member name Roblox gives `value` in one of the lists above, or empty
+	// when the list does not have it.
+	inline std::string_view RobloxEnumName(std::span<const RobloxEnumMember> members, uint32_t value) {
+		for (const RobloxEnumMember &member : members) {
+			if (member.Value == value) {
+				return member.Name;
 			}
-			for (const RobloxEnumMember &member : property.Members) {
-				if (member.Value == value) {
-					return member.Name;
-				}
-			}
-			return {};
 		}
 		return {};
 	}

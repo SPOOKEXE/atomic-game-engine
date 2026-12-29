@@ -40,7 +40,7 @@ or the short commit where upstream has no tag at that commit.
 | [Luau](https://github.com/luau-lang/luau) | `0.740` | MIT (and MIT for the Lua 5.1 it forks) | Luau VM and compiler; analysis behind `mono.tools/scriptcheck` | yes, where the Luau runtime is linked |
 | [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp) | `1.70.1` | MIT | the editor's Luau language server; built from a patched copy | no, `just luau-lsp` builds it separately |
 | [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` | MIT | MCP control messages, glTF import, launcher, cdn, discord and tool JSON | client, server, Studio, cdn, launcher |
-| [roblox-files](https://github.com/SPOOKEXE/roblox-files) | `v0.1.0-6-g07acfe0` | MIT | Roblox place and model containers for offline import (`Engine::bake`) | no, Studio and content tooling only |
+| [roblox-files](https://github.com/SPOOKEXE/roblox-files) | `v0.1.0-14-gfa8b043` | MIT | Roblox place and model containers for offline import (`Engine::bake`) | no, Studio and content tooling only |
 | [toml++](https://github.com/marzer/tomlplusplus) | `1e8829b` | MIT | the Rojo sync's `*.toml` row | Studio only |
 | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) | `v0.17.0` | MIT | the JavaScript/TypeScript script VM | yes, where the JavaScript runtime is linked |
 | [minimp3](https://github.com/lieff/minimp3) | `ea99364` | CC0-1.0 | MP3 decoding in `Engine::audiocodec` | client, Studio and server, through `Engine::audio` and `Engine::game` |
