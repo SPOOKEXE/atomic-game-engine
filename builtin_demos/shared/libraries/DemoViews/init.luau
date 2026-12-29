@@ -3,7 +3,7 @@
 -- demo with ground from `Terrain` and its sea at zero. Such a demo's own script hangs this
 -- module under its `DemoCamera`, and that one calls `DemoViews.Show`.
 --
--- Keys 1 to 9 go to a view and hold it. F flies the same way over the land in the same
+-- Keys 1 to 9 go to a view and hold it, or the key that a view names. F flies the same way over the land in the same
 -- time, whatever the machine. 0 goes back to your character, or without one to the first
 -- view. Every change is printed, so a table of frame times can be read beside the log.
 --
@@ -19,7 +19,7 @@ local DemoViews = {}
 
 -- Where the eye is and what it looks at, in metres from the world's zero. The height of
 -- an eye is over the ground or the sea under it, that of an aim is over the sea.
-export type View = { Name: string, Eye: Vector3, Aim: Vector3 }
+export type View = { Name: string, Eye: Vector3, Aim: Vector3, Key: Enum.KeyCode? }
 
 local KEYS = {
 	Enum.KeyCode.One,
@@ -52,7 +52,7 @@ end
 -- Makes the camera, shows the view the attributes name and listens to the keys.
 --
 -- @param holder         The camera script, which has the attributes.
--- @param views          Up to nine, in the order of their keys.
+-- @param views          In the order of their keys. Those after the ninth name their own.
 -- @param flight         Places it goes over, in the measure of an eye, two or more.
 -- @param secondsBetween Seconds from each place to the next.
 function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, secondsBetween: number)
@@ -90,7 +90,8 @@ function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, 
 	local function say(what: string)
 		local names = {}
 		for index, view in views do
-			table.insert(names, if view.Name == what then `[{index} {view.Name}]` else `{index} {view.Name}`)
+			local key = if view.Key ~= nil then view.Key.Name else tostring(index)
+			table.insert(names, if view.Name == what then `[{key} {view.Name}]` else `{key} {view.Name}`)
 		end
 		table.insert(names, if what == "Flight" then "[F Flight]" else "F Flight")
 		label.Text = table.concat(names, "   ")
@@ -187,10 +188,15 @@ function DemoViews.Show(holder: Instance, views: { View }, flight: { Vector3 }, 
 		if processed then
 			return
 		end
-		local index = table.find(KEYS, input.KeyCode)
-		if index ~= nil then
+		local wanted: View? = views[table.find(KEYS, input.KeyCode) or 0]
+		for _, view in views do
+			if view.Key == input.KeyCode then
+				wanted = view
+			end
+		end
+		if wanted ~= nil then
 			chosen = true
-			show(views[index])
+			show(wanted)
 		elseif input.KeyCode == Enum.KeyCode.F then
 			chosen = true
 			fly()

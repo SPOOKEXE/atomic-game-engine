@@ -114,6 +114,19 @@ its top shows on its sides: use a `MeshPart` with `engine.Plane`, or a mesh with
 A part whose material or layers read its wetness already, with the `Wet` layer or `engine/wet` in a shader, is drawn by
 those. Any other gets the `Wet` layer on top by itself.
 
+## Glass, water and fog in one look
+
+What you see through several clear things is the mix of all of them, in the order they stand: a coloured pane, the
+water behind it and fog between you and both. Put them where they belong and it works, there is nothing to switch on.
+
+- Glass has a `Material` with `TransmissionFactor` 1. Its part's `Color` is the colour it gives over `Thickness` metres.
+- A `WaterVolume` is a box of water for a tank. Glass in it and behind it is seen through its water.
+- Fog and weather before a coloured pane keep their own colour. Behind it they take the colour of the pane.
+- A [`Wormhole`](../system-plans/wormholes.md) may stand under water, and sun comes through panes and water in their colours.
+
+The `Tank` and `Mouth` views of the `LightScattering` demo, keys T and M, show it. A drawn frame bends the picture once, at
+the nearest thing. The ray traced ones bend it at each.
+
 ## Clouds and fog
 
 `CloudCompute.Scattering` makes thin edges glow toward the sun and the thick middle go dark, for the
@@ -144,7 +157,10 @@ reach reflections, as the stars do not.
 - A `SurfaceWetness` does nothing on `Terrain`, which gets wet at a shore with `ShoreWaves` and nowhere else.
 - The full path tracer (`PathTraced`), impostors and geometry sent between servers for portals draw a
   material without scattering. A part you see through a portal in one world has it.
-- Under an ocean grains do not flash. Under other water they still do.
+- Under water grains do not flash, because water bends light almost as much as they do. That holds for an ocean
+  and the eight other bodies that look largest from the eye, and for every river and `Simulated` box.
+- A drawn frame has no fog between a body of water and what is behind it. Fog between two coloured panes takes the
+  colour of both.
 - `ScatterMap` is not read on materials with `TransmissionFactor` above 0, or by a shader of your own.
   There the numbers count alone.
 - Thickness is measured with the sun's shadow map. Without shadows there is no light through thin

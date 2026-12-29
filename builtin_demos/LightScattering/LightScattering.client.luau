@@ -20,6 +20,8 @@ local VIEWS = {
 	{ Name = "Slabs", Eye = Vector3.new(-9.8, 3.5, 7.4), Aim = Vector3.new(-6, 1.9, 8) },
 	{ Name = "Shallows", Eye = Vector3.new(20, 3.4, -4), Aim = Vector3.new(26, -1.6, -1) },
 	{ Name = "Under", Eye = Vector3.new(36, -1.2, -4), Aim = Vector3.new(29, -2.2, 0) },
+	{ Name = "Tank", Key = Enum.KeyCode.T, Eye = Vector3.new(-11.6, 2.1, -42), Aim = Vector3.new(-6, 1.5, -40) },
+	{ Name = "Mouth", Key = Enum.KeyCode.M, Eye = Vector3.new(37, -1.3, -14.6), Aim = Vector3.new(41, -1.6, -14) },
 }
 local FLIGHT = {
 	Vector3.new(-10, 3, -50),

@@ -652,10 +652,10 @@ void shadeSurface() {
 		return;
 	}
 
-	// Glass bends the picture by how its surface leans away from the eye where it is curved, and
-	// by what a normal map adds where it is flat: a pane sends light on the way it came. Physical thickness measures the difference between refracted and straight
-	// travel through a slab. At IOR 1 the paths coincide exactly. Screen
-	// derivatives turn that world displacement into local pixel motion.
+	// Glass bends the picture by how its surface leans away from the eye where it is curved, and by
+	// what a normal map adds where it is flat: a pane sends light on the way it came. A thick one
+	// also moves the picture aside, by the difference between refracted and straight travel through
+	// it, none at an IOR of 1. Screen derivatives turn that from metres into pixels.
 	float ior = clamp(lighting.Transmission.x, 1.0, 3.0);
 	float thickness = max(lighting.Transmission.y, 0.0);
 	float refractionScale = (1.0 - 1.0 / ior) * 0.08;

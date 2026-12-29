@@ -19,8 +19,11 @@
 --   shallows  `WaterAppearance.Caustics`: waves throw a net of sunlight on the bed, seen from
 --             above and from under water. L takes a picture of lines for the net, then
 --             lines under the sea's own waves
+--   tank      air, coloured glass, water, clear glass and air again: the sun goes through all
+--             five, and each takes its share of the light on the sand
+--   mouth     a `Wormhole` on the bed of the sea, with the samples on the beach behind it
 --
--- Keys 1 to 9 go to a view, F flies along the beach. X turns all scattering off and on, to
+-- Keys 1 to 9, T and M go to a view, F flies along the beach. X turns all scattering off and on, to
 -- compare. N changes between the evening and the night of the aurora, L what light the waves
 -- throw on the bed.
 -- `docs/engine/LIGHT_SCATTERING.md` is the guide.
@@ -315,6 +318,91 @@ for index, wet in SLABS do
 	end
 	fluid.Parent = slab
 end
+
+-- --- the tank and the mouths -----------------------------------------------------
+
+-- Panes are plain glass but for three toward the sun. The sand on the bottom is that of the
+-- beach, whose grains do not flash under water.
+local INNER, PANE = Vector3.new(1.3, 1.3, 3), 0.05
+local tankFoot = Vector3.new(-6, GroundAt(-6, -40), -40)
+local bed = tankFoot + Vector3.new(0, 0.4, 0)
+Block(
+	"Tank Plinth",
+	Vector3.new(INNER.X + 0.3, 1.6, INNER.Z + 0.3),
+	CFrame.new(bed - Vector3.new(0, 0.8, 0)),
+	Color3.fromRGB(92, 88, 84)
+)
+local bottom = Block("Tank Sand", Vector3.new(INNER.X, 0.16, INNER.Z), CFrame.new(bed + Vector3.new(0, 0.08, 0)), Color3.new(1, 1, 1))
+local tankSand = Instance.new("Material")
+tankSand.MaterialId = "demoassets/shared/image/ground/sand.amat"
+tankSand.Parent = bottom
+for index, stone in { Vector3.new(0.2, 0.2, -0.9), Vector3.new(-0.15, 0.16, -0.55), Vector3.new(0.1, 0.22, 0.8) } do
+	local pebble = Block(`Pebble {index}`, Vector3.one * (0.42 - index * 0.06), CFrame.new(bed + stone), Color3.fromRGB(112, 104, 96))
+	pebble.Shape = Enum.PartType.Ball
+end
+
+-- Without a map of it glass is frosted.
+local smooth = Instance.new("EditableImage")
+smooth.Name = "Smooth"
+smooth.Parent = ReplicatedStorage
+local black = buffer.create(4 * 4 * 4)
+buffer.fill(black, 0, 0)
+assert(smooth:Resize(4, 4) and smooth:FromBuffer(black), "the smooth map was refused")
+
+local function Pane(name: string, size: Vector3, at: Vector3, colour: Color3)
+	local pane = Block(name, size, CFrame.new(bed + at + Vector3.new(0, INNER.Y / 2, 0)), colour)
+	local glass = Instance.new("Material")
+	glass.TransmissionFactor = 1
+	glass.IndexOfRefraction = 1.5
+	glass.Thickness = PANE
+	glass.RoughnessMap = smooth.ContentId
+	glass.Parent = pane
+end
+local CLEAR = Color3.new(1, 1, 1)
+local side = (INNER.X + PANE) / 2
+Pane("Front Pane", Vector3.new(PANE, INNER.Y, INNER.Z), Vector3.new(-side, 0, 0), CLEAR)
+for _, z in { -1, 1 } do
+	local across = Vector3.new(INNER.X + PANE * 2, INNER.Y, PANE)
+	Pane("Side Pane", across, Vector3.new(0, 0, z * (INNER.Z + PANE) / 2), CLEAR)
+end
+for index, colour in { Color3.fromRGB(235, 70, 48), Color3.fromRGB(240, 190, 60), Color3.fromRGB(60, 130, 235) } do
+	local wide = INNER.Z / 3
+	Pane("Coloured Pane", Vector3.new(PANE, INNER.Y, wide - 0.01), Vector3.new(side, 0, (index - 2) * wide), colour)
+end
+
+local water = Instance.new("WaterVolume")
+water.Name = "Tank Water"
+water.Size = Vector3.new(INNER.X, INNER.Y - 0.31, INNER.Z)
+water.Position = bed + Vector3.new(0, 0.16 + water.Size.Y / 2, 0)
+water.Parent = workspace
+
+-- One mouth stands in the sea, the other on the beach. Who looks into either sees what is
+-- behind the other: the samples from under water, and the sea from dry sand. A ring of stones
+-- stands over its edge.
+local RADIUS, STONES = 0.95, 22
+local function Mouth(name: string, at: Vector3, toward: Vector3): Wormhole
+	local mouth = Instance.new("Wormhole")
+	mouth.Name = name
+	mouth.Shape = Enum.WormholeShape.Disc
+	mouth.Size = Vector3.new(RADIUS, RADIUS, 0.05)
+	mouth.Depth = 0.001
+	mouth.Softness = 0.001
+	mouth.CFrame = CFrame.lookAt(at, at + toward)
+	mouth.Parent = workspace
+	for stone = 1, STONES do
+		local thick = chance:NextNumber(0.2, 0.3)
+		Block(
+			"Ring Stone",
+			Vector3.new(thick, 0.31, chance:NextNumber(0.26, 0.36)),
+			mouth.CFrame * CFrame.Angles(0, 0, stone / STONES * math.pi * 2) * CFrame.new(RADIUS - 0.05 + thick / 2, 0, 0),
+			Color3.fromRGB(104, 98, 90)
+		)
+	end
+	return mouth
+end
+local inSea = Mouth("Mouth in the Sea", Vector3.new(41, GroundAt(41, -14) + 1.15, -14), Vector3.xAxis)
+local onBeach = Vector3.new(-11, GroundAt(-11, -31) + 1.5, -31)
+inSea.Destination = Mouth("Mouth on the Beach", onBeach, Vector3.new(5, 0, 8))
 
 -- --- the small clouds ------------------------------------------------------------
 

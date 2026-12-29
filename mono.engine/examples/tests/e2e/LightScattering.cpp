@@ -13,6 +13,7 @@
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/materials/MaterialRef.hpp>
+#include <engine/scene/portals/Wormhole.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -86,6 +87,19 @@ TEST_CASE("the light scattering demo scatters in every medium it shows", "[examp
 		}
 	);
 	CHECK(shores == 1);
+
+	// The tank: six panes of glass round a box of water. And two mouths that lead to each other.
+	size_t panes = 0, boxes = 0, mouths = 0;
+	world.Each<const scene::MaterialRef>([&](engine::ecs::Entity, const scene::MaterialRef &material) {
+		panes += material.TransmissionFactor == 1.0f && material.RoughnessMap.IsValid() ? 1 : 0;
+	});
+	world.Each<const scene::WaterBody>([&](engine::ecs::Entity, const scene::WaterBody &body) {
+		boxes += body.Shape == scene::WaterShape::Box ? 1 : 0;
+	});
+	world.Each<const scene::Wormhole>([&](engine::ecs::Entity, const scene::Wormhole &) { ++mouths; });
+	CHECK(panes == 6);
+	CHECK(boxes == 1);
+	CHECK(mouths == 2);
 
 	const auto named = engine::examples::test::MaterialsOf(world);
 	REQUIRE(named.contains("demoassets/LightScattering/image/glitter.amat"));
