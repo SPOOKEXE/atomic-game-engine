@@ -7,6 +7,7 @@
 #include <engine/core/Profiling.hpp>
 #include <engine/resources/Shaders.hpp>
 
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -71,6 +72,21 @@ namespace engine::render {
 			if (name.ends_with(".comp")) return ShaderStage::Compute;
 			return std::nullopt;
 		}
+
+		// The words a build made of a text, where it ships them beside it as `<name>.spv`. A web
+		// page does, because compiling every shader takes longer there than fetching them.
+		std::shared_ptr<const ShaderCompilation> Shipped(std::string_view name) {
+			std::filesystem::path path = resources::Shader(name);
+			if (path.empty()) return nullptr;
+			path += ".spv";
+			const auto bytes = ReadText(path);
+			if (!bytes || bytes->empty() || bytes->size() % sizeof(uint32_t) != 0) return nullptr;
+			auto program = std::make_shared<ShaderCompilation>();
+			program->SpirV.resize(bytes->size() / sizeof(uint32_t));
+			std::memcpy(program->SpirV.data(), bytes->data(), bytes->size());
+			program->Capabilities = InspectShaderCapabilities(program->SpirV);
+			return program;
+		}
 	}
 
 	BuiltInText ReadBuiltInShader(std::string_view name) {
@@ -105,6 +121,7 @@ namespace engine::render {
 	}
 
 	std::shared_ptr<const ShaderCompilation> MakeBuiltInShader(std::string_view name) {
+		if (auto shipped = Shipped(name)) return shipped;
 		const BuiltInText built = ReadBuiltInShader(name);
 		if (!built.Error.empty()) {
 			auto failed = std::make_shared<ShaderCompilation>();

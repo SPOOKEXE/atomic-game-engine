@@ -16,6 +16,7 @@
 #include "pipeline/RenderCounters.hpp"
 #include "pipeline/StartupPipelines.hpp"
 #include "resources/BuiltInShaders.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ShaderAdmission.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -78,7 +79,7 @@ namespace engine::render {
 		info.num_uniform_buffers = uniformBuffers;
 		info.num_storage_buffers = storageBuffers;
 
-		SDL_GPUShader *shader = SDL_CreateGPUShader(Device, &info);
+		SDL_GPUShader *shader = CreateDeviceShader(Device, info);
 		if (!shader) {
 			ENGINE_ERROR("SDL_CreateGPUShader failed for {}: {}", name, SDL_GetError());
 		}
@@ -173,7 +174,7 @@ namespace engine::render {
 		info.threadcount_y = shape.ThreadsY;
 		info.threadcount_z = 1;
 
-		SDL_GPUComputePipeline *pipeline = SDL_CreateGPUComputePipeline(Device, &info);
+		SDL_GPUComputePipeline *pipeline = CreateDeviceCompute(Device, info);
 		if (!pipeline) {
 			ENGINE_ERROR("SDL_CreateGPUComputePipeline failed for {}: {}", shape.Name, SDL_GetError());
 		}
@@ -333,8 +334,8 @@ namespace engine::render {
 		SDL_GPUShader *skyFragment = LoadShader("sky.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
 		SDL_GPUShader *weatherFallbackFragment =
 			LoadShader("weather-fallback.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 9, 3);
-		// Depth and the local shadow atlas. The buffers are the cloud nodes and the lamp glow.
-		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 4, 2);
+		// Depth, the local shadow atlas and the weather. The buffers are the cloud nodes and the lamp glow.
+		SDL_GPUShader *volumeFragment = LoadShader("volume.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 4, 2);
 		// The half-size media image, the lit image and depth.
 		SDL_GPUShader *volumeCompositeFragment =
 			LoadShader("volume-composite.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1);
@@ -1986,7 +1987,7 @@ namespace engine::render {
 			shader.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
 			shader.num_samplers = slots.Samplers;
 			shader.num_uniform_buffers = slots.Uniforms;
-			fragment = SDL_CreateGPUShader(Device, &shader);
+			fragment = CreateDeviceShader(Device, shader);
 			if (fragment == nullptr) {
 				ENGINE_WARN("fragment shader for '{}': {}", node.Name.Text(), SDL_GetError());
 			}
@@ -2067,7 +2068,7 @@ namespace engine::render {
 			info.threadcount_x = localX;
 			info.threadcount_y = localY;
 			info.threadcount_z = localZ;
-			built = SDL_CreateGPUComputePipeline(Device, &info);
+			built = CreateDeviceCompute(Device, info);
 			if (built == nullptr) {
 				ENGINE_WARN("compute pipeline for '{}': {}", node.Name.Text(), SDL_GetError());
 			}

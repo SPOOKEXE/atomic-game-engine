@@ -4,6 +4,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "resources/BuiltInShaders.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/ShaderBinary.hpp"
 
@@ -48,7 +49,7 @@ namespace engine::render {
 			info.num_samplers = samplers;
 			info.num_uniform_buffers = uniforms;
 
-			SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
+			SDL_GPUShader *shader = CreateDeviceShader(device, info);
 			if (shader == nullptr) {
 				ENGINE_ERROR("interface pass: SDL_CreateGPUShader({}): {}", name, SDL_GetError());
 			}
@@ -318,7 +319,7 @@ namespace engine::render {
 		info.num_uniform_buffers = 1;
 
 		InterfacePipelines built;
-		if (!Build(SDL_CreateGPUShader(Device, &info), effects::ParticleBlend::Normal, built)) {
+		if (!Build(CreateDeviceShader(Device, info), effects::ParticleBlend::Normal, built)) {
 			ENGINE_ERROR("interface shader '{}': {}", name, SDL_GetError());
 			return nullptr;
 		}

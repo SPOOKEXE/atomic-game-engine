@@ -1,4 +1,5 @@
 #include "pipeline/ShaderBuild.hpp"
+#include "resources/DeviceShaders.hpp"
 
 #include "resources/MaterialSamplerAdmission.hpp"
 
@@ -155,7 +156,7 @@ namespace engine::render {
 		info.num_samplers = program.Slots.Samplers;
 		info.num_storage_buffers = program.Slots.StorageBuffers;
 		info.num_uniform_buffers = program.Slots.Uniforms;
-		program.Shader = SDL_CreateGPUShader(Device, &info);
+		program.Shader = CreateDeviceShader(Device, info);
 		// SDL's error string is per thread, so each failure keeps its own.
 		if (program.Shader == nullptr) program.Error = SDL_GetError();
 	}
@@ -187,7 +188,7 @@ namespace engine::render {
 		info.threadcount_x = 8;
 		info.threadcount_y = 8;
 		info.threadcount_z = 1;
-		compute.Built = SDL_CreateGPUComputePipeline(Device, &info);
+		compute.Built = CreateDeviceCompute(Device, info);
 		if (compute.Built == nullptr) compute.Error = SDL_GetError();
 	}
 

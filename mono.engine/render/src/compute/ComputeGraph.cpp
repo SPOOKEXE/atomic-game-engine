@@ -5,6 +5,7 @@
 #include "presentation/GpuDrawPackets.hpp"
 #include "presentation/GpuQueueBatch.hpp"
 #include "resources/BuiltInShaders.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/GpuHeap.hpp"
 #include "resources/ShaderBinary.hpp"
 
@@ -591,7 +592,7 @@ namespace engine::render {
 			[&](size_t first, size_t last) {
 				for (size_t index = first; index < last; ++index) {
 					SDL_GPUComputePipeline *&made = package->Pipelines[index].Handle;
-					made = SDL_CreateGPUComputePipeline(Device, &infos[index]);
+					made = CreateDeviceCompute(Device, infos[index]);
 					if (!made) errors[index] = SDL_GetError();
 				}
 			},

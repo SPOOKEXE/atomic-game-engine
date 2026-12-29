@@ -14,6 +14,7 @@
 #include "portal/PortalCaptureTreeQueue.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "raytrace/RayScene.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/ResourcePreview.hpp"
 #include "resources/ShaderBinary.hpp"
@@ -728,6 +729,7 @@ namespace engine::render {
 			);
 			if (GpuQueueBatch::Requested())
 				SDL_SetBooleanProperty(properties, ATOMIC_GPU_QUEUES_CREATE_PROPERTY, true);
+			AdaptDevice(properties);
 			State->Device = SDL_CreateGPUDeviceWithProperties(properties);
 			SDL_DestroyProperties(properties);
 		};

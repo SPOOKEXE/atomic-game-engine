@@ -12,6 +12,7 @@
 #include "impostor/ImpostorLibrary.hpp"
 #include "presentation/FrameBatch.hpp"
 #include "resources/BakeShader.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/MaterialSamplerAdmission.hpp"
 #include "resources/MeshDerived.hpp"
 #include "resources/ResourcePreview.hpp"
@@ -1013,7 +1014,7 @@ namespace engine::render {
 			info.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
 			info.num_samplers = slots.Samplers;
 			info.num_uniform_buffers = slots.Uniforms;
-			SDL_GPUShader *shader = SDL_CreateGPUShader(device, &info);
+			SDL_GPUShader *shader = CreateDeviceShader(device, info);
 			if (shader == nullptr) ENGINE_ERROR("content shader '{}': {}", name.Text(), SDL_GetError());
 			return shader;
 		}

@@ -13,6 +13,7 @@
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "pipeline/RenderCounters.hpp"
 #include "presentation/InstancePacking.hpp"
+#include "resources/DeviceShaders.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Clock.hpp>
@@ -1366,7 +1367,7 @@ namespace engine::render {
 				info.threadcount_x = binary.Reflection.Local[0];
 				info.threadcount_y = binary.Reflection.Local[1];
 				info.threadcount_z = binary.Reflection.Local[2];
-				SDL_GPUComputePipeline *pipeline = SDL_CreateGPUComputePipeline(Device(), &info);
+				SDL_GPUComputePipeline *pipeline = CreateDeviceCompute(Device(), info);
 				if (pipeline == nullptr) {
 					ENGINE_WARN(
 						"MeshDeformer '{}': kernel '{}': {}",
