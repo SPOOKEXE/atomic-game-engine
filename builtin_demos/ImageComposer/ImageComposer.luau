@@ -28,6 +28,9 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
+-- The world is one picture with no ground, where a character would fall for ever.
+game:GetService("Players").CharacterAutoLoads = false
+
 local library = assert(script:FindFirstChild("ImageComposerScene"), "the scene's library is not mounted")
 local Motion = (require :: any)(library:FindFirstChild("Motion"))
 library:SetAttribute("Modules", #library:GetDescendants())
