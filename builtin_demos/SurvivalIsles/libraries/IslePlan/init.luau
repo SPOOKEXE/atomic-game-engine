@@ -22,10 +22,11 @@ export type Land = { Places: { Place }, Step: number, At: (number, number) -> Pl
 export type Kind = { Kind: string, Footprint: Vector2, Door: CFrame, Weight: number, Shore: boolean? }
 export type Kinds = { [string]: Kind }
 
+-- `Turn` is in degrees about Y, as a part's.
 export type Building = { Name: string, X: number, Z: number, Turn: number, Seed: number, Size: Vector2, Site: string }
 export type Road = { Points: { Vector2 }, Width: number, Wear: number }
 -- `Ends` are where ways arrive: the ends of a main street, or the ground before a door.
-export type Site = { Name: string, Kind: string, X: number, Z: number, Reach: number, Ends: { Vector2 } }
+export type Site = { Name: string, Kind: string, X: number, Z: number, Reach: number, Ends: { Vector2 }, Street: { Vector2 }? }
 export type Plan = {
 	Sites: { Site },
 	Buildings: { Building },
@@ -57,11 +58,11 @@ local function apart(a: Building, b: Building, gap: number): boolean
 	for _, own in { a, b } do
 		local turn = math.rad(own.Turn)
 		for quarter = 0, 1 do
-			local way = Vector2.new(math.cos(turn + quarter * math.pi / 2), math.sin(turn + quarter * math.pi / 2))
+			local way = Vector2.new(math.cos(turn + quarter * math.pi / 2), -math.sin(turn + quarter * math.pi / 2))
 			local reach = gap
 			for _, box in { a, b } do
 				local boxTurn = math.rad(box.Turn)
-				local x, z = Vector2.new(math.cos(boxTurn), math.sin(boxTurn)), Vector2.new(-math.sin(boxTurn), math.cos(boxTurn))
+				local x, z = Vector2.new(math.cos(boxTurn), -math.sin(boxTurn)), Vector2.new(math.sin(boxTurn), math.cos(boxTurn))
 				reach += math.abs(way:Dot(x)) * box.Size.X / 2 + math.abs(way:Dot(z)) * box.Size.Y / 2
 			end
 			if math.abs(between:Dot(way)) > reach then
@@ -80,8 +81,8 @@ local function fromLine(point: Vector2, a: Vector2, b: Vector2): number
 end
 
 local function towards(way: Vector2): number
-	-- A building's door looks along its +Z, which a turn of nought points at +Z.
-	return math.deg(math.atan2(-way.X, way.Y))
+	-- A building's door is at its own +Z, and it turns as a part does.
+	return math.deg(math.atan2(way.X, way.Y))
 end
 
 function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
@@ -106,6 +107,10 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	end
 	local function level(place: Place?): number
 		return if place == nil or place.Height < DRY or place.Water > 0 then 1 else math.min(place.Slope, 1)
+	end
+	-- 0 on open land, and up to 1 the more of a place is under trees. People built where nobody had to clear a wood.
+	local function shut(place: Place?): number
+		return if place == nil or place.Height <= 0 then 0 else math.clamp((place.Wood - 0.4) / 0.12, 0, 1)
 	end
 	local function nearest(x: number, z: number): number
 		local far = math.huge
@@ -141,7 +146,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 
 	-- Where a building may stand: level, dry, clear of streets and of what stands already.
 	local function fits(new: Building, setback: number): boolean
-		local x, z = Vector2.new(math.cos(math.rad(new.Turn)), math.sin(math.rad(new.Turn))), Vector2.new(-math.sin(math.rad(new.Turn)), math.cos(math.rad(new.Turn)))
+		local x, z = Vector2.new(math.cos(math.rad(new.Turn)), -math.sin(math.rad(new.Turn))), Vector2.new(math.sin(math.rad(new.Turn)), math.cos(math.rad(new.Turn)))
 		local low: number = math.huge
 		local high: number = -math.huge
 		local shore = kinds[new.Name].Shore == true
@@ -313,8 +318,9 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			table.insert(main, point)
 		end
 		if #main >= 2 then
-			table.insert(roads, { Points = main, Width = STREET, Wear = 0.6 })
+			table.insert(roads, { Points = main, Width = STREET, Wear = 0.2 })
 			site.Ends = { main[1], main[#main] }
+			site.Street = main
 		end
 		-- Side streets for the larger ones, one to each side.
 		local lanes: { { Vector2 } } = {}
@@ -323,7 +329,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 				local from = main[random:NextInteger(3, #main - 2)]
 				local lane = street(from, Vector2.new(-contour.Y, contour.X) * side, metres * 0.6)
 				if #lane >= 3 then
-					table.insert(roads, { Points = lane, Width = LANE, Wear = 0.8 })
+					table.insert(roads, { Points = lane, Width = LANE, Wear = 0.45 })
 					table.insert(lanes, lane)
 				end
 			end
@@ -349,7 +355,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 					-- The way down to it.
 					local pier = buildings[#buildings]
 					local foot = Vector2.new(pier.X, pier.Z) + (middle - Vector2.new(pier.X, pier.Z)).Unit * (pier.Size.Y / 2 + 1)
-					table.insert(roads, { Points = { middle, (middle + foot) / 2, foot }, Width = LANE, Wear = 0.8 })
+					table.insert(roads, { Points = { middle, (middle + foot) / 2, foot }, Width = LANE, Wear = 0.45 })
 				end
 			end
 		end
@@ -366,7 +372,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			local open = ring(place, 320, 12, function(there)
 				return if there == nil or there.Height <= 0 then 1 else 0
 			end)
-			return 1 - 2.4 * ring(place, 45, 8, level) - 2 * ring(place, 90, 10, level) - math.abs(open - 0.3) - metres / 500 + 0.15 * luck[place]
+			return 1 - 2.4 * ring(place, 45, 8, level) - 2 * ring(place, 90, 10, level) - math.abs(open - 0.3) - metres / 500 - 0.7 * ring(place, 50, 8, shut) - 0.4 * ring(place, 110, 12, shut) + 0.15 * luck[place]
 		end)
 		if harbour ~= nil then
 			town("harbour", name(), harbour, 0.35 + 0.65 * size)
@@ -381,7 +387,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 			if far < 330 then
 				return nil
 			end
-			return -2.6 * ring(place, 40, 8, level) - 1.6 * ring(place, 80, 10, level) + math.min(far, 900) / 1500 - place.Height / 500 + 0.35 * luck[place]
+			return -2.6 * ring(place, 40, 8, level) - 1.6 * ring(place, 80, 10, level) + math.min(far, 900) / 1500 - place.Height / 500 - 0.6 * ring(place, 50, 8, shut) - 0.3 * ring(place, 110, 12, shut) + 0.35 * luck[place]
 		end)
 		if hamlet ~= nil then
 			town("hamlet", name(), hamlet, random:NextNumber(0.15, 0.4) + 0.6 * size * random:NextNumber())
@@ -631,7 +637,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 					run = smooth
 				end
 				local broad = wide(a) and wide(b)
-				table.insert(roads, { Points = run, Width = if broad then LANE + 0.4 else PATH, Wear = if broad then 0.75 else 1 })
+				table.insert(roads, { Points = run, Width = if broad then LANE + 0.4 else PATH, Wear = if broad then 0.6 else 0.8 })
 			end
 			run = {}
 		end

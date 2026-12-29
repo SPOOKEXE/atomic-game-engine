@@ -199,6 +199,17 @@ local RECIPES: { [string]: Recipe } = {
 		Placement = { Abundance = 1.5, Spacing = 0.2, PatchSize = 9, PatchStrength = 1, GroundTint = 0.1, Collision = 0 },
 		Wind = { Flexibility = 0.9 },
 	},
+	-- Stiff pale tufts that hold the dunes, from where the storms reach up to the first turf.
+	["Marram Grass"] = {
+		Form = "Grass",
+		Stratum = "Ground",
+		Size = { Height = 0.78, Spread = 0.42, SizeVariation = 0.4 },
+		Blades = { BladeCount = 60, BladeWidth = 0.0075, BladeBend = 0.6 },
+		Leaves = { LeafColor = "#6f7a45", LeafAccent = "#a39a62", AutumnColor = "#a8965e", Translucency = 0.5, Evergreen = 0.7 },
+		Niche = { Temperature = WARMTH, Slope = { 0, 0, 34, 46 }, Light = { 0.3, 0.6, 1, 1 } },
+		Placement = { Abundance = 2.2, Spacing = 0.34, PatchSize = 9, PatchStrength = 0.92, SlopeAlign = 0.2, GroundTint = 0.05, Collision = 0 },
+		Wind = { Flexibility = 0.8 },
+	},
 	["Fallen Log"] = {
 		Niche = { Temperature = WARMTH, Moisture = { 0, 0.2, 1, 1 }, Slope = { 0, 0, 20, 30 } },
 		Placement = { Abundance = 0.1 },
@@ -237,6 +248,8 @@ export type WoodOptions = {
 -- Registers the recipes of this wood and grows them on the ground of the world.
 function Wildwood.Grow(options: WoodOptions): VegetationLayer
 	local vegetation = game:GetService("VegetationService")
+	local beach = options.Beach or 0
+	RECIPES["Marram Grass"].Niche.WaterDistance = { beach * 0.45, beach * 0.75, beach * 1.15, beach * 1.6 }
 	for name, recipe in RECIPES do
 		vegetation:SetRecipe(name, recipe :: any)
 	end
@@ -251,7 +264,7 @@ function Wildwood.Grow(options: WoodOptions): VegetationLayer
 	wood.Fertility = 0.5 + ((options.Wooded or 0.6) - 0.5) * 0.5
 	wood.FertilityVariation = 0.4
 	wood.ClimateScale = options.PatchSize or 420
-	wood.WaterLevel = (options.Beach or 0) * 0.55
+	wood.WaterLevel = beach * 0.55
 	wood.Season = options.Season or 0.25
 	wood.Wind = options.Wind or 1
 	wood.ViewDistance = 300
@@ -272,6 +285,13 @@ function Wildwood.Grow(options: WoodOptions): VegetationLayer
 	reeds.Species = "Bulrush"
 	reeds.WaterLevel = -10000
 	reeds.Parent = workspace
+	if beach > 0 then
+		local dunes = wood:Clone()
+		dunes.Name = "Wildwood dunes"
+		dunes.Species = "Marram Grass"
+		dunes.WaterLevel = 0
+		dunes.Parent = workspace
+	end
 	return wood
 end
 
@@ -311,7 +331,7 @@ function Wildwood.Ground(ground: Terrain, options: GroundOptions)
 		TurfHeight = 0.45,
 		TurfFrom = grassReach * 0.8,
 		TurfSize = 0.26,
-		TurfColor = Color3.new(0.8, 0.84, 0.74),
+		TurfColor = Color3.new(1, 1, 0.86),
 	})
 	layer("Wood floor", "woodland", 3.2, Color3.new(0.6, 0.74, 0.5), { MinimumSlope = 39, SlopeBlend = 7 })
 	local beach = options.Beach or 0
