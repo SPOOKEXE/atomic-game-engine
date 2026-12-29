@@ -57,6 +57,71 @@ head(13, -13, -47, 4, 4.4, 3.6)
 
 local noise = math.noise
 
+-- Outcrops strewn round the big heads and at the foot of the wall, so that no rock stands alone. They leave the
+-- lane free.
+do
+	local random = Random.new(29)
+	local big = #heads
+	local made = 0
+	while made < 110 do
+		local x: number, z: number = 0, 0
+		if made % 3 == 0 then
+			x = random:NextNumber(-23, -16)
+			z = random:NextNumber(-60, 46)
+		else
+			local beside = heads[random:NextInteger(1, big)]
+			local turn, far = random:NextNumber(0, 2 * math.pi), random:NextNumber(0.85, 1.7)
+			x = beside.At.X + math.cos(turn) * beside.Size.X * far
+			z = beside.At.Z + math.sin(turn) * beside.Size.Z * far
+		end
+		local wide = random:NextNumber(0.5, 1) * random:NextNumber(0.8, 2.6)
+		if math.abs(x - Ground.Lane(z)) > 3.6 + wide and x < 36 then
+			head(x, -13 + wide * random:NextNumber(0.1, 0.5), z, wide, wide * random:NextNumber(0.7, 1.3), wide * random:NextNumber(0.8, 1.3))
+			made += 1
+		end
+	end
+end
+
+-- The heads that reach into a square of the floor, so that a place asks only those. Past `FAR` metres nobody needs
+-- to know how far a rock is.
+local SQUARE, FAR = 6, 4
+local squares: { [number]: { Head } } = {}
+for _, one in heads do
+	local reach = one.Reach + FAR
+	for i = (one.At.X - reach) // SQUARE, (one.At.X + reach) // SQUARE do
+		for k = (one.At.Z - reach) // SQUARE, (one.At.Z + reach) // SQUARE do
+			local key = i * 1024 + k
+			local found = squares[key]
+			if found then
+				table.insert(found, one)
+			else
+				squares[key] = { one }
+			end
+		end
+	end
+end
+local NONE: { Head } = {}
+
+-- Round knobs packed side by side, 0 between them to 1 on top: old coral that new coral grew over.
+local JITTER = {}
+do
+	local random = Random.new(5)
+	for index = 0, 255 do
+		JITTER[index + 1] = Vector3.new(random:NextNumber(0.2, 0.8), random:NextNumber(0.2, 0.8), random:NextNumber(0.2, 0.8))
+	end
+end
+local function Knobs(x: number, y: number, z: number): number
+	local bx, by, bz = math.floor(x - 0.5), math.floor(y - 0.5), math.floor(z - 0.5)
+	local here = Vector3.new(x, y, z)
+	local near = 1
+	for corner = 0, 7 do
+		local cx, cy, cz = bx + corner % 2, by + corner // 2 % 2, bz + corner // 4
+		local way = Vector3.new(cx, cy, cz) + JITTER[bit32.band(cx * 73 + cy * 157 + cz * 211, 255) + 1] - here
+		near = math.min(near, way:Dot(way))
+	end
+	return 1 - near
+end
+
 local function Smooth(low: number, high: number, x: number): number
 	local t = math.clamp((x - low) / (high - low), 0, 1)
 	return t * t * (3 - 2 * t)
@@ -83,7 +148,7 @@ end
 
 -- Metres to the nearest rock, below zero inside it. Without the fine relief that `Rock` puts on.
 local function Mass(x: number, y: number, z: number): number
-	local d = 1e3
+	local d = FAR
 	-- The wall: a face that leans out over its foot, and a shelf on top.
 	local face = x + 25 + 3.4 * noise(z * 0.07, 5.5) + 1.6 * noise(z * 0.21, y * 0.12, 1.5) + 1.5 * math.sin(y * 0.55 + z * 0.05)
 	local shelf = y + 4.2 + 1.3 * noise(x * 0.12, z * 0.12, 9.3)
@@ -91,22 +156,19 @@ local function Mass(x: number, y: number, z: number): number
 	for _, at in { 17, -8, -41 } do
 		face += 5 * math.exp(-((z - at) / 2.4) ^ 2) * Smooth(-13.5, -8, y)
 	end
-	if face < 12 then
+	if face < FAR and shelf < FAR then
 		d = -Join(-face, -shelf, 1.4)
 	end
 	local here = Vector3.new(x, y, z)
-	for _, one in heads do
+	for _, one in squares[x // SQUARE * 1024 + z // SQUARE] or NONE do
 		local way = here - one.At
-		local far = way.Magnitude
-		if far < one.Reach + 4 then
+		if way.Magnitude < one.Reach + FAR then
 			-- An ellipsoid, near enough.
 			local inside = (way / one.Size).Magnitude
 			local slope = (way / (one.Size * one.Size)).Magnitude
 			if slope > 1e-6 then
 				d = Join(d, inside * (inside - 1) / slope, 1.8)
 			end
-		else
-			d = math.min(d, far - one.Reach)
 		end
 	end
 	-- The arch: half a ring over the lane.
@@ -119,7 +181,7 @@ local function Mass(x: number, y: number, z: number): number
 	return d
 end
 
--- Metres to the nearest rock. True near it; far away it may be too low, never too high by much.
+-- Metres to the nearest rock, 4 at most.
 function Ground.Rock(x: number, y: number, z: number): number
 	local d = Mass(x, y, z)
 	if d > 2.2 or d < -2.2 then
@@ -128,7 +190,9 @@ function Ground.Rock(x: number, y: number, z: number): number
 	-- Lumps, holes and ledges, as old reef has.
 	d -= 0.85 * noise(x * 0.31, y * 0.36, z * 0.31)
 	d -= 0.42 * noise(x * 0.83 + 5, y * 0.95, z * 0.83)
-	d -= 0.2 * noise(x * 1.9, y * 2.2 + 3, z * 1.9)
+	local lumpy = Smooth(-0.35, 0.3, noise(x * 0.17, y * 0.2 + 7, z * 0.17))
+	d -= lumpy * (0.62 * Knobs(x * 0.62, y * 0.7, z * 0.62) + 0.24 * Knobs(x * 1.5 + 9, y * 1.6, z * 1.5) - 0.35)
+	d -= 0.16 * noise(x * 1.9, y * 2.2 + 3, z * 1.9)
 	d += 0.2 * math.sin(y * 2.6 + 2.2 * noise(x * 0.2, z * 0.2, 6.6)) * Smooth(-13, -10, y)
 	return d
 end

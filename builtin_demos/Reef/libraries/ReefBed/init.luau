@@ -11,8 +11,8 @@ local Mesh = require(script.Parent.ReefKit.Mesh)
 local Bed = { Ground = Ground }
 
 -- Metres a tile and a cell of the rock are wide, and how many cells are asked about at once.
-local TILE, CELL, BLOCK = 20, 0.4, 5
-local COUNT = TILE // CELL
+local TILE, COUNT, BLOCK = 20, 60, 3
+local CELL = TILE / COUNT
 local SAND_STEP = 0.625
 
 -- A place where a coral may grow.
@@ -41,7 +41,8 @@ local function Rock(x0: number, z0: number, material: Material, parent: Instance
 	local function place(i: number, j: number, k: number): number
 		return (j * nx * nx + k * nx + i) * 4
 	end
-	local near = CELL * BLOCK * 0.87 + 1.3
+	-- The distance changes by at most 1.7 a metre, for the lumps on it.
+	local near = CELL * BLOCK * 0.87 * 1.7
 	local any = false
 	for bj = 0, ny - 1, BLOCK do
 		for bk = 0, nx - 1, BLOCK do
@@ -128,7 +129,7 @@ local function Rock(x0: number, z0: number, material: Material, parent: Instance
 					point.Y > sand + 0.15
 					and i < COUNT
 					and k < COUNT
-					and Mesh.Chance(index, i + k * 71, j) < 0.24
+					and Mesh.Chance(index, i + k * 71, j) < 0.17
 				then
 					table.insert(sites, { At = point, Normal = normal, Open = open })
 				end
@@ -180,18 +181,27 @@ end
 local function Sand(x0: number, z0: number, material: Material, parent: Instance)
 	local b = Mesh.New(1200)
 	local side = TILE // SAND_STEP + 1
-	for k = 0, side - 1 do
-		for i = 0, side - 1 do
-			local x, z = x0 + i * SAND_STEP, z0 + k * SAND_STEP
-			local y, e = Ground.Floor(x, z), 0.3
+	-- One more row than is drawn on every side, for the slope at the rim.
+	local wide = side + 2
+	local heights = buffer.create(wide * wide * 4)
+	for k = 0, wide - 1 do
+		for i = 0, wide - 1 do
+			buffer.writef32(heights, (k * wide + i) * 4, Ground.Floor(x0 + (i - 1) * SAND_STEP, z0 + (k - 1) * SAND_STEP))
+		end
+	end
+	for k = 1, side do
+		for i = 1, side do
+			local offset = (k * wide + i) * 4
+			local at = Vector3.new(x0 + (i - 1) * SAND_STEP, buffer.readf32(heights, offset), z0 + (k - 1) * SAND_STEP)
 			local normal = Vector3.new(
-				Ground.Floor(x - e, z) - Ground.Floor(x + e, z),
-				2 * e,
-				Ground.Floor(x, z - e) - Ground.Floor(x, z + e)
+				buffer.readf32(heights, offset - 4) - buffer.readf32(heights, offset + 4),
+				2 * SAND_STEP,
+				buffer.readf32(heights, offset - wide * 4) - buffer.readf32(heights, offset + wide * 4)
 			).Unit
-			local at = Vector3.new(x, y, z)
-			Mesh.Point(b, at, normal, x, z)
-			Mesh.Row(b, 0, Ground.Open(at + Vector3.yAxis * 0.05, Vector3.yAxis), Ground.Rock(x, y, z), 0, 0)
+			local rock = Ground.Rock(at.X, at.Y, at.Z)
+			Mesh.Point(b, at, normal, at.X, at.Z)
+			-- Nothing shades sand that has no rock near.
+			Mesh.Row(b, 0, if rock < 3.6 then Ground.Open(at + Vector3.yAxis * 0.05, Vector3.yAxis) else 1, rock, 0, 0)
 		end
 	end
 	Mesh.Grid(b, 0, side, side, true)
