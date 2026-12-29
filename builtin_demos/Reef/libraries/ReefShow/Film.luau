@@ -90,6 +90,7 @@ function Film.Run(libraries: Instance, options: Instance)
 	local screen, black = cover()
 	local root = Instance.new("Folder")
 	root.Name = "Reef"
+	root:SetAttribute("Shots", Shots.Count)
 	root.Parent = workspace
 
 	local words = options:GetAttribute("Eye")
@@ -211,10 +212,14 @@ function Film.Run(libraries: Instance, options: Instance)
 		else
 			camera.CFrame = view.Frame
 		end
+		-- What the film says of itself, for whoever watches over it.
+		root:SetAttribute("Shot", shot)
+		root:SetAttribute("Seconds", seen - Shots.Start(shot))
 		if covered > 0 then
 			covered -= 1
 			return
 		end
+		root:SetAttribute("Open", true)
 		-- Out of black at the start of the film, and through black where it ends and begins again.
 		local dark = if own or paused then 0 else Shots.Dark(seen)
 		black.BackgroundTransparency = 1 - dark

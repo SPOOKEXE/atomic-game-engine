@@ -17,8 +17,14 @@ namespace engine::examples {
 
 		// Add a script here when menus should list it as a game and not as a feature
 		// on show. A name that is not staged is never listed.
-		constexpr std::array<std::string_view, 6> GAME_SCRIPT_DEMOS{
-			"IceThrone.luau", "Island.luau", "Oasis.luau", "Rally.luau", "Space Demo.luau", "Tuft.luau"
+		constexpr std::array<std::string_view, 7> GAME_SCRIPT_DEMOS{
+			"IceThrone.luau",
+			"Island.luau",
+			"Oasis.luau",
+			"Rally.luau",
+			"Reef.luau",
+			"Space Demo.luau",
+			"Tuft.luau"
 		};
 
 		// Scripts that a place adds to another demo's world, in whose folder they are.
