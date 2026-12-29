@@ -12,9 +12,11 @@ local Species = require(script.Parent.Species)
 
 local Body = {}
 
-export type Detail = { Rings: number, Sides: number, Fin: number, Rows: number }
+-- `Plain` leaves out the fins at the sides and below, which nobody sees from afar.
+export type Detail = { Rings: number, Sides: number, Fin: number, Rows: number, Plain: boolean? }
 
--- About 110, 330 and 1500 triangles.
+-- About 60, 150, 320 and 1260 triangles.
+Body.Speck = { Rings = 5, Sides = 4, Fin = 2, Rows = 1, Plain = true } :: Detail
 Body.Far = { Rings = 7, Sides = 6, Fin = 3, Rows = 1 } :: Detail
 Body.Near = { Rings = 12, Sides = 8, Fin = 6, Rows = 1 } :: Detail
 Body.Hero = { Rings = 24, Sides = 16, Fin = 14, Rows = 2 } :: Detail
@@ -122,7 +124,7 @@ local function Fin(b: Mesh.Builder, detail: Detail, part: number, steps: number,
 	end
 end
 
--- One fish of a kind, at one of the three details.
+-- One fish of a kind, at one of the details.
 function Body.Make(kind: Species.Kind, detail: Detail): Mesh.Builder
 	local b = Mesh.New(400)
 	Trunk(b, kind, detail)
@@ -145,7 +147,7 @@ function Body.Make(kind: Species.Kind, detail: Detail): Mesh.Builder
 	end
 	local tail = kind.Tail
 	local half = Read(kind.Top, kind.Root)
-	Fin(b, detail, 3, math.max(steps, 4) // 2 * 2, function(s: number): (Vector3, Vector3)
+	Fin(b, detail, 3, if detail.Plain then 2 else math.max(steps, 4) // 2 * 2, function(s: number): (Vector3, Vector3)
 		local y = 1 - 2 * s
 		local out = math.abs(y)
 		-- A fork lies between its tips, and a round tail bulges past them.
@@ -153,6 +155,9 @@ function Body.Make(kind: Species.Kind, detail: Detail): Mesh.Builder
 		return Vector3.new(0, y * half * 0.9, kind.Root - 0.505),
 			Vector3.new(0, y * tail.Half * (if tail.Fork > 0.06 then 0.72 + 0.28 * out else 1), back - 0.5)
 	end)
+	if detail.Plain then
+		return b
+	end
 	for side = 1, -1, -2 do
 		local fin = kind.Side
 		local wide = Read(kind.Wide, fin.At)

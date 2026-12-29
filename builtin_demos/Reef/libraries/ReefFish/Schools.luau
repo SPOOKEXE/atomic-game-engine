@@ -52,7 +52,7 @@ local function BodyOf(kind: string, detail: string): Mesh.Builder
 	return bodies[key]
 end
 
--- A school of a kind. `detail` is `Far`, `Near` or `Hero`, `reach` the metres that a fish may be from `at`.
+-- A school of a kind. `detail` is `Speck`, `Far`, `Near` or `Hero`, `reach` the metres that a fish may be from `at`.
 function Schools.New(name: string, kind: string, detail: string, fish: { One }, at: CFrame, reach: number, parent: Instance): School
 	local index = Species.Kinds[kind].Index
 	local whole = Mesh.Repeat(BodyOf(kind, detail), #fish, function(copy: number, rows: buffer)
@@ -77,7 +77,7 @@ function Schools.New(name: string, kind: string, detail: string, fish: { One }, 
 	local part = Mesh.Part(name, shape, Dress(), at, parent)
 	part:SetAttribute("OnCut", true)
 	-- What is far off or tiny costs the shadow maps more than its shadow is worth.
-	part.CastShadow = detail ~= "Far"
+	part.CastShadow = detail == "Near" or detail == "Hero"
 	return { Part = part, Name = name, Count = #fish, Triangles = shape.Triangles }
 end
 

@@ -269,6 +269,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Albedo *= 1.0 - 0.65 * mirror;
 	o.Emissive = o.Emissive * (1.0 - 0.5 * mirror) + sea * colour * lighting.OutdoorAmbient.rgb * mirror * 1.1;
 	o.Metalness = 0.0;
+	float light = i.Attributes[2].w * (0.82 + 0.3 * fract(seed * 17.0));
+	o.Albedo *= light;
+	o.Emissive *= light;
 	o.Roughness = mix(c.Rough, 0.06, ball);
 	o.Specular = mix(fin ? 0.4 : 0.7, 1.0, ball);
 	o.Occlusion = fin ? 1.0 : mix(0.75, 1.0, smoothstep(-1.0, -0.2, h));

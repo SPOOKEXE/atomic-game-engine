@@ -42,8 +42,9 @@ export type Cloud = {
 	Wriggle: number?,
 }
 
--- Fish that stand in the water round a place, and dart.
-function Lay.Cloud(cloud: Cloud, seed: number, parent: Instance): Schools.School
+-- Fish that stand in the water round a place, and dart. The second school is the same one, for shots that see it
+-- from afar.
+function Lay.Cloud(cloud: Cloud, seed: number, parent: Instance): (Schools.School, Schools.School)
 	local fish: { Schools.One } = {}
 	local half, reach = cloud.Half, 0
 	local try = 0
@@ -80,7 +81,10 @@ function Lay.Cloud(cloud: Cloud, seed: number, parent: Instance): Schools.School
 		})
 	end
 	assert(#fish > 0, `{cloud.Name}: no room for fish`)
-	return Schools.New(cloud.Name, cloud.Kind, cloud.Detail, fish, CFrame.new(cloud.At), reach + cloud.Dart * 2 + 1.5, parent)
+	local at = CFrame.new(cloud.At)
+	reach += cloud.Dart * 2 + 1.5
+	return Schools.New(cloud.Name, cloud.Kind, cloud.Detail, fish, at, reach, parent),
+		Schools.New(`{cloud.Name} afar`, cloud.Kind, "Speck", fish, at, reach, parent)
 end
 
 export type Stream = {
@@ -210,7 +214,12 @@ function Lay.Mill(mill: Mill, seed: number, parent: Instance): Schools.School
 	for index = 1, mill.Count do
 		local u, w, l = Even(index, seed)
 		table.insert(fish, {
-			Place = Vector3.new(u * 2 * math.pi, w * 2 * math.pi, l ^ 0.5),
+			-- Shaken a little, or the even numbers show as columns.
+			Place = Vector3.new(
+				u * 2 * math.pi + chance(seed, index, 5) * 0.5,
+				w * 2 * math.pi + chance(seed, index, 6) * 0.4,
+				l ^ 0.5 * (0.92 + 0.16 * chance(seed, index, 7))
+			),
 			Seed = chance(seed, index, 3),
 			Size = Between(mill.Size, chance(seed, index, 2)),
 			Pace = mill.Pace,

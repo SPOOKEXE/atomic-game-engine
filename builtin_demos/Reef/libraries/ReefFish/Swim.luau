@@ -154,7 +154,9 @@ void Vertex(inout VertexInput v) {
 	v.Normal = normalize(right * facing.x + up * facing.y - ahead * facing.z);
 	v.Attribute[0] = vec4(back, v.Rest.y, v.UV);
 	v.Attribute[1] = vec4(kind, seed, size, v.Rest.x);
-	v.Attribute[2] = vec4(ahead, 0.0);
+	// How much light reaches it. Deep in a ball the others are in the way, more so further down.
+	float light = mode > 0.5 && mode < 1.5 ? mix(0.42, 1.0, smoothstep(0.35, 1.0, place.z + 0.35 * sin(place.y))) : 1.0;
+	v.Attribute[2] = vec4(ahead, light);
 	v.Attribute[3] = vec4(up, 0.0);
 }
 ]]

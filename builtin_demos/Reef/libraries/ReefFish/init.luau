@@ -30,9 +30,8 @@ type Live = {
 	Slots: number,
 	Shown: boolean,
 	Home: CFrame,
-	-- For a school that is always there: the shots it is near enough to be seen in, and to cast shadows in.
+	-- For a school that belongs to no shot: the ones it is there in, or nil for all.
 	Seen: { [number]: boolean }?,
-	Casts: { [number]: boolean }?,
 }
 
 local live: { Live } = {}
@@ -60,9 +59,10 @@ local function Add(school: Schools.School, shot: string?, bend: Rect?, to: Vecto
 		Shy = shy,
 		Fears = fears,
 		Slots = if bend then 2 else 3,
-		Shown = true,
+		Shown = false,
 		Home = school.Part.CFrame,
 	}
+	school.Part.CFrame = AWAY
 	if bend then
 		one.Part:SetMaterialParameter("bend", bend)
 	end
@@ -109,11 +109,15 @@ function Fish.Build(stage: any)
 		animalAt = if taken then found.Place else nil
 	end
 	for index, home in Plan.Homes do
-		local one = Add(Lay.Cloud(home, index, stage.Root), nil, nil, nil, if home.Kind == "Sweeper" then 1.15 else 0.7)
-		if home.Detail ~= "Far" then
-			one.Casts = Within(home.At, home.Half.Magnitude + 4)
+		local close, afar = Lay.Cloud(home, index, stage.Root)
+		local shy = if home.Kind == "Sweeper" then 1.15 else 0.7
+		local size = home.Half.Magnitude
+		local seen, near = Within(home.At, size + 26), Within(home.At, size + 3)
+		Add(close, nil, nil, nil, shy).Seen = near
+		for number in near do
+			seen[number] = nil
 		end
-		one.Seen = Within(home.At, home.Half.Magnitude + 26)
+		Add(afar, nil, nil, nil, shy).Seen = seen
 		stage.Pause()
 	end
 	for index, travel in Plan.Travels do
@@ -139,12 +143,12 @@ function Fish.Build(stage: any)
 	local at = Lay.One
 	Add(
 		Schools.New("Clownfish", "Clown", "Hero", {
-			at(Vector3.new(-0.08, 0.07, 0.17), 0.185, 0.21, 0.10, 2.3, -1.0, 1.2, 1),
-			at(Vector3.new(0.17, 0.05, 0.10), 0.145, 0.47, 0.10, 1.7, 0.9, 1.2, 1),
-			at(Vector3.new(0.05, 0.13, -0.10), 0.115, 0.83, 0.12, 1.5, -2.0, 1.5, 1),
-			at(Vector3.new(-0.25, 0.03, 0.04), 0.09, 0.64, 0.09, 1.3, 0.4, 1.5, 1),
-			at(Vector3.new(0.27, 0.02, -0.08), 0.075, 0.09, 0.08, 1.2, 2.2, 1.5, 1),
-			at(Vector3.new(-0.05, 0.02, 0.29), 0.065, 0.37, 0.07, 1.2, 1.3, 1.5, 1),
+			at(Vector3.new(-0.08, 0.07, 0.17), 0.185, 0.21, 0.09, 3.6, -1.0, 1.2, 1),
+			at(Vector3.new(0.17, 0.05, 0.10), 0.145, 0.47, 0.10, 2.8, 0.9, 1.2, 1),
+			at(Vector3.new(0.05, 0.13, -0.10), 0.115, 0.83, 0.11, 2.4, -2.0, 1.5, 1),
+			at(Vector3.new(-0.25, 0.03, 0.04), 0.09, 0.64, 0.08, 2, 0.4, 1.5, 1),
+			at(Vector3.new(0.27, 0.02, -0.08), 0.075, 0.09, 0.08, 1.8, 2.2, 1.5, 1),
+			at(Vector3.new(-0.05, 0.02, 0.29), 0.065, 0.37, 0.07, 1.7, 1.3, 1.5, 1),
 		}, CFrame.new(crown.Position), 1, stage.Root),
 		nil,
 		nil,
@@ -175,9 +179,6 @@ function Fish.Step(clock: number, eye: CFrame)
 	for _, one in live do
 		local start = one.Start
 		local shown = if start then clock >= start and clock < one.Finish else one.Seen == nil or one.Seen[shot] == true
-		if one.Casts then
-			one.Part.CastShadow = one.Casts[shot] == true
-		end
 		if shown ~= one.Shown then
 			one.Shown = shown
 			one.Part.CFrame = if shown then one.Home else AWAY
