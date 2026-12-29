@@ -181,6 +181,27 @@ namespace engine::render {
 		return nullptr;
 	}
 
+	const ScatterShapes::Sheets *Renderer::Impl::PlantSheetsOf(
+		uint32_t slot, const ScatterPoints::Set &plants, float height, SDL_GPUTexture *pictures
+	) {
+		const core::Name names[2]{SlotMaterialTexture0[slot], SlotMaterialTexture1[slot]};
+		const bool second = !names[0].IsValid() || !scene::IsScatterStyle(names[0].Text());
+		const core::Name text = names[second ? 1 : 0], worn = names[second ? 0 : 1];
+		const core::Name owner = TextureContentOwnerWithFallback(
+			worn, SlotContentOwner[slot], SlotImageGraphWorld[slot], SlotImageGraphFallbackWorld[slot]
+		);
+		if (!PlantShapes) PlantShapes = std::make_shared<ScatterShapes>();
+		return PlantShapes->Find(
+			*this,
+			{.Text = text.Id(),
+			 .Texels = StrandsOf(text).Texture,
+			 .Plants = plants.Stack.Plants,
+			 .Height = height,
+			 .Pictures = pictures,
+			 .PictureRevision = worn.IsValid() ? Textures.RevisionOf(worn, owner) : 0}
+		);
+	}
+
 	const Renderer::Impl::StrandEntry &Renderer::Impl::StrandsOf(core::Name name) {
 		++StrandClock;
 		if (const auto held = Strands.find(name.Id()); held != Strands.end()) {
@@ -604,6 +625,10 @@ namespace engine::render {
 		// mesh.
 		const ScatterPoints::Set *plants = nullptr;
 		const ShaderVariant *planted = nullptr;
+		// How tall the coat of plants is in metres and in pixels where it is nearest, how many
+		// metres a length of 1 is, how far round its standing quads reach, and the most slices a
+		// plant gets.
+		float plantHeight = 0.0f, plantPixels = 0.0f, plantSize = 1.0f, plantRound = 0.0f, plantLayers = 0.0f;
 		const bool blended =
 			ActiveFamily == PipelineFamily::Transparent || ActiveFamily == PipelineFamily::HdrTransparent;
 		// One draw for one range of one mesh, over `run` consecutive instances. A
@@ -646,9 +671,25 @@ namespace engine::render {
 				);
 			}
 			const core::Name &texture = names.Colour;
+			const ScatterShapes::Sheets *sheets = nullptr;
+			bool sheetsFirst = true;
+			// The shader's own two textures, for what follows a draw that had others there.
+			SDL_GPUTextureSamplerBinding own[2]{};
 
 			if (lighting != nullptr) {
 				const WornMaterial &look = wornBy(names, slot);
+				if (planted != nullptr) {
+					sheetsFirst = scene::IsScatterStyle(SlotMaterialTexture0[slot].Text());
+					sheets = PlantSheetsOf(
+						slot, *plants, plantHeight / plantSize, sheetsFirst ? look.Material1 : look.Material0
+					);
+				}
+				if (sheets == nullptr) {
+					// The slices look the plants up themselves until their pictures are there.
+					plants = nullptr;
+					planted = nullptr;
+					if (plantHeight > 0.0f) fins = nullptr;
+				}
 				SDL_GPUTexture *const height = look.Height;
 				SDL_GPUTexture *const packedPbr = look.PackedPbr;
 				// It lies where glass reads what is behind it. Glass scatters by its numbers alone.
@@ -707,6 +748,7 @@ namespace engine::render {
 					authored[11] = worn(look.Material0 != nullptr ? look.Material0 : standIn(1));
 					authored[12] = worn(look.Material1 != nullptr ? look.Material1 : standIn(2));
 					encoder.FragmentSamplers(0, authored, 13);
+					std::copy(authored + 11, authored + 13, own);
 					if (!layerPass) {
 						SDL_GPUTexture *array = EnsureFallbackArrayTexture();
 						SDL_GPUTexture *state =
@@ -895,40 +937,49 @@ namespace engine::render {
 				issue();
 			};
 			if (planted != nullptr) {
-				// Every slice is one draw of the plants that reach it, tallest first.
+				// One draw for each kind of plant, tallest first, with all its slices.
 				const TargetPipeline &pipeline =
 					ActiveFamily == PipelineFamily::GBuffer ? planted->FinGBuffer : planted->Fin;
 				encoder.Pipeline(Graphics.For(pipeline, ActiveFormats));
 				SDL_GPUBuffer *const rows[] = {plants->Points, Meshes.Indices()};
 				encoder.VertexStorage(6, rows, 2);
-				const glm::vec4 state = vertexValues.ParameterState;
-				const auto quads = [&](uint32_t points, float layer) {
-					if (points == 0) return;
-					vertexValues.View.w = layer;
-					// The stage for plain vertices, whatever the mesh is.
-					encoder.VertexUniform(1, &vertexValues, sizeof(vertexValues));
-					encoder.Corners(points * 6, 1, finInstance);
-					calls++;
-					if (tallyTriangles) triangles += uint64_t(points) * 2;
+				const SDL_GPUTextureSamplerBinding baked[2]{
+					{(*sheets)[sheetsFirst ? 0 : 1], Textures.Sampler()},
+					{(*sheets)[sheetsFirst ? 1 : 0], Textures.Sampler()},
 				};
-				vertexValues.ParameterState.w = -1.0f;
-				for (uint32_t index = 0; index < layers; ++index) {
-					const float share = static_cast<float>(layers - index) / shellLayers;
-					const float layer = scene::StrandLayer(layerCurve, share);
-					const float under = scene::StrandLayer(layerCurve, share - 1.0f / shellLayers);
-					vertexValues.ParameterState.y = layer - under;
-					quads(plants->Reaching(under), layer);
+				encoder.FragmentSamplers(11, baked, 2);
+				// A slice every pixel and a half: closer ones are not told apart.
+				constexpr float SPACING = 1.5f;
+				PlantValues values{.Values = vertexValues};
+				values.Values.View.w = 0.0f;
+				values.Sight = {
+					plantHeight * FocalPixels / SPACING, plantLayers, 0.0f, std::exp2(2.0f * layerCurve)
+				};
+				values.Coat.x = plantHeight;
+				for (uint32_t kind = 0; kind < plants->Stack.Plants; ++kind) {
+					const uint32_t first = kind == 0 ? 0 : plants->Ends[kind - 1];
+					const uint32_t many = plants->Ends[kind] - first;
+					// `ScatterSeen` in engine-scatter.glsl says when the ground shows it instead.
+					values.Sight.z = 0.9f * plants->Stack.Feature[kind] * plantSize * FocalPixels;
+					const float slabs = std::ceil(
+						std::clamp(
+							plantPixels * plants->Stack.Tall[kind] / SPACING,
+							1.0f,
+							std::max(plantLayers * plants->Stack.Tall[kind], 4.0f)
+						) /
+						float(ScatterShapes::SLICES)
+					);
+					if (many == 0) continue;
+					values.Plants = {float(first), float(many), slabs, plantRound};
+					// The stage for plain vertices, whatever the mesh is.
+					encoder.VertexUniform(1, &values, sizeof(values));
+					const uint32_t quads = many * (uint32_t(slabs) + (fins != nullptr ? 1u : 0u));
+					encoder.Corners(quads * 6, 1, finInstance);
+					calls++;
+					if (tallyTriangles) triangles += uint64_t(quads) * 2;
 				}
-				// Where they stand on the skin.
-				constexpr float FOOT = 2.0e-3f;
-				vertexValues.ParameterState.y = 0.0f;
-				quads(plants->Reaching(0.0f), FOOT);
-				if (fins != nullptr) {
-					vertexValues.ParameterState.w = -2.0f;
-					quads(plants->Reaching(0.0f), finValues);
-				}
-				vertexValues.ParameterState = state;
 				encoder.Pipeline(Graphics.For(bound, ActiveFormats));
+				encoder.FragmentSamplers(11, own, 2);
 				if (slotFourPacked) encoder.VertexUniform(1, &packedDescriptor, sizeof(packedDescriptor));
 				// The other materials of the mesh have the skin alone, as the plants stand already.
 				shellLayers = 0.0f;
@@ -956,7 +1007,9 @@ namespace engine::render {
 				vertexValues.ParameterState.y = static_cast<float>(range.FirstIndex & 0xFFFFu);
 				vertexValues.ParameterState.z = static_cast<float>(range.FirstIndex >> 16u);
 				vertexValues.ParameterState.w = static_cast<float>(range.VertexOffset);
-				pushVertexValues(finValues);
+				vertexValues.View.w = finValues;
+				const PlantValues values{.Values = vertexValues};
+				encoder.VertexUniform(static_cast<uint32_t>(vertexValuesSlot), &values, sizeof(values));
 				// Three edges of two triangles for each triangle of the mesh.
 				encoder.Corners(range.IndexCount * 6, run, finInstance);
 				encoder.Pipeline(Graphics.For(bound, ActiveFormats));
@@ -1126,6 +1179,7 @@ namespace engine::render {
 			fins = nullptr;
 			plants = nullptr;
 			planted = nullptr;
+			plantHeight = 0.0f;
 			if (!layered || shells == nullptr || vertexValuesSlot < 0) return;
 			shellLayers = layers;
 			const scene::StrandStyle *const style = StrandStyleOf(at);
@@ -1142,7 +1196,16 @@ namespace engine::render {
 			const bool gbuffer = ActiveFamily == PipelineFamily::GBuffer;
 			if ((gbuffer ? found->second.FinGBuffer : found->second.Fin) == nullptr) return;
 			if (layers > 0.0f) plants = PlantsOf(*shells, at);
-			if (plants != nullptr) planted = &found->second;
+			if (plants != nullptr) {
+				planted = &found->second;
+				const auto &values = SlotMaterialValues[at];
+				const auto held = static_cast<uint32_t>(values.Mask);
+				plantHeight = shells->Height(&values.Values[0], held);
+				plantSize = shells->PointSize(&values.Values[0], held);
+				plantPixels = pixels;
+				plantRound = round / 63.0f;
+				plantLayers = style != nullptr ? style->Layers : float(shells->Count);
+			}
 			// The fins of a surface with plants know nothing but plants.
 			if (round > 0.0f && pixels >= LEAST_FIN_PIXELS && (!shells->Points || plants != nullptr))
 				fins = &found->second;

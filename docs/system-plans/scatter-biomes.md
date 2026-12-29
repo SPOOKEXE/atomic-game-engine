@@ -59,6 +59,11 @@ Taken over: a biome owns plants, density and tint; the order decides, by `claim`
   large the buffer has to be. A seat belongs to the triangle its foot lies in, so none is found twice.
 - **Two programs from one shader.** A pixel pays for the registers of the longest path in its program, taken or not.
   So the plant and the skin with its search are settled apart when pipelines are made.
+- **Shapes are baked.** Plants of a kind differ by size, turn and tint, so two of each are baked and a pixel looks them
+  up. A layer keeps how high the surface is in it, not only where it is cut, so slices may lie anywhere between.
+- **Grass is baked by its roots.** Blades are finer than any affordable texel. All heights of a tuft have the same
+  blades, only further apart, so one tile with the way to the nearest root gives an exact edge at every height.
+- **One draw a kind.** The vertex stage gives each plant the slices its own height on the screen needs and folds the rest.
 
 ## Order of work
 
@@ -69,6 +74,7 @@ Taken over: a biome owns plants, density and tint; the order decides, by `claim`
 5. Studio: a dock with boards of sliders left and right, tabs, presets and a map.
 6. `engine.Hedge` takes its flowers from a stack. A demo of a glade.
 7. Plants found ahead by a compute pass, for `engine.Scatter`.
+8. Their shapes baked once, and one draw for each kind of plant.
 
 ## Risks
 

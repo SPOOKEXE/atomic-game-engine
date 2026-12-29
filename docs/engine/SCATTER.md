@@ -216,21 +216,28 @@ Colours are linear, 0 to 4 for each channel, in the text. In a table they are a 
 
 ## What it costs
 
-The plants of a part are found once, by a compute pass, and kept. Each layer then draws one small quad for each plant
-that reaches it, and a pixel works out that one plant. The G-buffer of `Biomes.luau` at 1920 by 1080 on an RTX 4090,
-with another program at work on the card:
+The plants of a part are found once, by a compute pass, and kept. What each kind looks like is baked once too, by another
+one, as pictures of its layers. A frame then has one draw for each kind of plant: a stack of small quads for each plant,
+as many as its height on the screen needs. A quad stands for eight layers, and its pixels look down through them in the
+baked pictures. The G-buffer of `Biomes.luau` at 1920 by 1080 on an RTX 4090, the best of 64 frames, with another
+program at work on the card:
 
-| View | Every pixel looks for its plants | Plants found ahead |
-|---|---|---|
-| Glade | 17.3 ms | 2.3 ms |
-| Bank | 19.0 ms | 2.2 ms |
-| Bed | 9.1 ms | 0.9 ms |
-| Forest | 4.6 ms | 0.6 ms |
+| View | Every pixel looks for its plants | Found ahead | Found and baked |
+|---|---|---|---|
+| Glade | 17.3 ms | 2.3 ms | 0.56 ms |
+| Bank | 19.0 ms | 2.2 ms | 0.59 ms |
+| Bed | 9.1 ms | 0.9 ms | 0.28 ms |
+| Forest | 4.6 ms | 0.6 ms | 0.24 ms |
+| Standing in the glade | | 4.8 ms | 1.36 ms |
 
-- **Triangles**: two for each plant in each layer that it reaches. Tall plants reach more layers than low ones.
-- **When they are found**: when a part, a stack or a size is new, a few frames after it is first drawn. Until then the
-  layers look the plants up themselves, which looks nearly the same and costs more. Any change of the stack's text
-  finds them again, and so does turning a part when a biome has `facing`. Moving the part, its `Color` and wind do not.
+- **Triangles**: two for each quad. A tuft across the glade is one or two quads and one up close is at most seven.
+- **Memory**: the baked pictures take 7 MB for a stack of one plant and 42 for one of six; with more plants than
+  that each has fewer texels. They go when no part has worn the stack for 600 frames. Parts with the same text and proportions share them.
+- Two of each kind are baked, and every plant is turned, tinted and sized for itself.
+- **When they are found**: when a part, a stack or a size is new, a few frames after it is first drawn, and
+  a frame more for each kind of plant to bake. Until then the layers look the plants up themselves, which looks nearly
+  the same and costs more. Any change of the stack's text finds and bakes them again, and turning a part finds them
+  again when a biome has `facing`. Moving the part, its `Color` and wind do neither.
 - With `world` at 1 they are found again wherever the part comes to rest. While it moves, the layers look them up.
 - **What stays with the slow way**: a posed mesh, `engine.Hedge`, a part with over 262144 plants, and one with over 4
   million places to look at, such as wide ground with a tiny `size`. Split such ground into parts with `world` at 1.
@@ -247,6 +254,8 @@ with another program at work on the card:
 | Shader | `mono.engine/resources/shaders/engine-scatter.glsl`, `mono.engine/scene/shaders/engine.Scatter.glsl` |
 | What the shader and the compute pass both read | `mono.engine/resources/shaders/engine-scatter-stack.glsl` |
 | The pass that finds plants | `mono.engine/resources/shaders/scatter-points.glsl`, `mono.engine/render/src/scatter/ScatterPoints.hpp` |
+| What plants are shaped like | `mono.engine/resources/shaders/engine-scatter-shape.glsl` |
+| The pass that bakes them | `mono.engine/resources/shaders/scatter-shapes.comp`, `mono.engine/render/src/scatter/ScatterShapes.hpp` |
 | The quads of plants | `PlacePlant` in `mono.engine/resources/shaders/fin-corner.glsl` |
 | Biome Editor | `mono.studio/src/BiomeEditor.hpp` |
 
@@ -254,4 +263,5 @@ A new number is one row in a table of `ScatterStyle.cpp`: the slider, the field 
 Then pack it in `ScatterTexels`, read it in the shader, run the `bindings` tool and add it to the tables above.
 `SampleBiomes` is the twin of `ReadBiomes` in the shader; a test compares them on the GPU, so change both. A rule for
 where a plant stands or how large it is belongs in `ReadScatter` and in `scatter-points.glsl`; another test compares
-their pictures.
+their pictures. A shape belongs in `engine-scatter-shape.glsl`, which both the layers and the baked sheets are cut
+with.

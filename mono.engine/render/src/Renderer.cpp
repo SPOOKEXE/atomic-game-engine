@@ -1178,6 +1178,7 @@ namespace engine::render {
 		for (auto &[key, layered] : State->LayeredTextures)
 			if (layered.Texture != nullptr) gpu::ReleaseTexture(device, layered.Texture);
 		if (State->Plants) State->Plants->Release(device);
+		if (State->PlantShapes) State->PlantShapes->Release(device);
 		for (auto &[key, strand] : State->Strands)
 			if (strand.Texture != nullptr) gpu::ReleaseTexture(device, strand.Texture);
 		if (State->OverlayTexture) {

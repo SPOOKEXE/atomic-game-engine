@@ -27,16 +27,19 @@ void Vertex(inout VertexInput v) {
 void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	Shell k = ReadShell(i);
 	// A plant is its own colour, and most of a slice is thrown away.
-	if (k.S <= 1e-4) DefaultSurface(i, o);
-	if (!scatterBound()) {
+	if (!surfacePoint && k.S <= 1e-4) DefaultSurface(i, o);
+	if (!surfacePoint && !scatterBound()) {
 		if (k.S > 1e-4) discard;
 		return;
 	}
 	float up = normalize(i.Normal).y;
-	// `surfacePoint` is known when a program is made: one is for plants alone and has no search.
+	// `surfacePoint` is known when a program is made: one is for plants alone and has no search. Its
+	// two textures are the pictures the engine baked of them.
+	surfaceFarther = i.Attributes[1].w;
 	Scattered found = surfacePoint
-		? ReadScatterPoint(scatter, pictures, picturesBound(), k, size, i.Attributes[2], i.Attributes[3])
+		? ReadScatterPoint(scatter, pictures, k, i.Attributes[2], i.Attributes[3], surfaceFarther)
 		: ReadScatter(scatter, pictures, picturesBound(), k, size, 0.0, up, ScatterPointed());
+	if (!surfacePoint) surfaceFarther = 0.0;
 	if (found.Hit) {
 		o.Albedo = found.Colour * mix(0.45, 1.0, found.Open);
 		o.Roughness = mix(0.85, 0.3, found.Shine);

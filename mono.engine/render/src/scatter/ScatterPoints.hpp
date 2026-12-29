@@ -33,7 +33,7 @@ namespace engine::render {
 		std::array<float, 3> Root{};
 		// The skin's normal there, octahedral.
 		uint32_t Normal = 0;
-		// Which plant it is, its random numbers, its size and how dark it is there.
+		// The row of its pictures, how it is turned, its tint and how much light reaches it.
 		std::array<uint32_t, 2> Own{};
 		// How wide its quads are, and how high it is.
 		std::array<uint32_t, 2> Extent{};
@@ -45,9 +45,9 @@ namespace engine::render {
 		uint32_t Plants = 0;
 		// Whether a biome asks which way the skin faces, so that turning a part moves plants.
 		bool Faces = false;
-		// Of each plant, tallest first: its share of the height, and how far apart they stand
-		// as a share of the size.
-		std::array<float, scene::MAXIMUM_SCATTER_PLANTS> Tall{}, Spacing{};
+		// Of each plant, tallest first: its share of the height, how far apart they stand, and how
+		// large what has to be told apart of it is, both as shares of the size.
+		std::array<float, scene::MAXIMUM_SCATTER_PLANTS> Tall{}, Spacing{}, Feature{};
 
 		static ScatterStack Of(const std::array<float, scene::SCATTER_TEXELS * 4> &texels);
 	};
@@ -78,10 +78,6 @@ namespace engine::render {
 			// Where the points of each plant end. They lie tallest plant first.
 			std::array<uint32_t, scene::MAXIMUM_SCATTER_PLANTS> Ends{};
 			ScatterStack Stack;
-
-			// How many of the points, from the first on, may reach a slice at `layer` of the
-			// height.
-			uint32_t Reaching(float layer) const;
 		};
 
 		// The plants of a part, or null while they are looked for or when there are too many.

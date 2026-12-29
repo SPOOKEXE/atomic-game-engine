@@ -12,6 +12,16 @@ void ScatterFrame(vec3 normal, out vec3 right, out vec3 ahead) {
 	ahead = cross(normal, right);
 }
 
+// The pictures of `scatter-shapes.comp`: a row for each plant and variant, a tile for each layer from
+// its foot up. `ScatterShapes.hpp` has the same numbers.
+const float SCATTER_SHAPE_LAYERS = 32.0, SCATTER_SHAPE_LEVELS = 4.0, SCATTER_SHAPE_SLOPE = 2.5;
+const uint SCATTER_SHAPE_VARIANTS = 2u;
+// How many layers a baked leaf goes down from its surface, and how many cells off a blade's root may be.
+const float SCATTER_SHAPE_DEEP = 2.1, SCATTER_SHAPE_NEAR = 1.5;
+// How many slices of a plant one quad shows, each a step further down the line of sight. As in
+// ScatterShapes.hpp. A pixel of a quad costs far more than a look into a sheet.
+const float SCATTER_SLICES = 8.0;
+
 float LookHash(vec3 p) {
 	p = fract(p * 0.1031);
 	p += dot(p, p.zyx + 31.32);
@@ -22,6 +32,30 @@ vec3 LookHash3(vec3 p) {
 	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
 	p += dot(p, p.yxz + 33.33);
 	return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+// The nearest seat of a jittered grid of unit cells: the way to it along the skin in xyz
+// and its own random number in w. Seats are in space and not on the skin, so those that
+// lie off it count as further away and stand lower. `scatter` is how far a seat may stand
+// from the middle of its cell, as a share of it.
+vec4 ShellSeat(vec3 p, vec3 normal, float scatter) {
+	vec3 corner = floor(p - 0.5);
+	vec4 seat = vec4(0.0);
+	float best = 1e9;
+	vec3 chosen = corner;
+	for (int index = 0; index < 8; index++) {
+		vec3 cell = corner + vec3(index & 1, index >> 1 & 1, index >> 2);
+		vec3 to = cell + 0.5 + (LookHash3(cell) - 0.5) * scatter - p;
+		float off = dot(to, normal);
+		vec3 along = to - normal * off;
+		float far = dot(along, along) + off * off * 0.4;
+		if (far >= best) continue;
+		best = far;
+		seat.xyz = along;
+		chosen = cell;
+	}
+	seat.w = LookHash(chosen + 71.0);
+	return seat;
 }
 
 // Value noise, 0 to 1.

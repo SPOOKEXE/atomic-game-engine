@@ -276,6 +276,21 @@ namespace engine::render {
 	};
 	static_assert(sizeof(VertexValues) == 96, "twenty-four words in motion-rows.glsl");
 
+	// The same for the stages of fins, which draw the plants of a scattered surface too.
+	struct PlantValues {
+		VertexValues Values;
+		// x: the first point of the kind drawn. y: how many there are. z: how many quads the draw has
+		// for each, `ScatterShapes::SLICES` slices in one, or 0 for a coat without plants. w: how far round
+		// from the silhouette the quads that stand up reach, 0 to 1.
+		glm::vec4 Plants{0.0f};
+		// x: slices of a plant as tall as the coat, a metre away. y: the most such a plant gets. z: how
+		// far off a plant is told apart, metres. w: the power that spaces the slices.
+		glm::vec4 Sight{0.0f};
+		// x: how tall the coat is, metres.
+		glm::vec4 Coat{0.0f};
+	};
+	static_assert(sizeof(PlantValues) == 144, "the block of a fin in engine-vertex.glsl");
+
 	struct ShadowUniforms {
 		glm::vec4 Material{1.0f, 0.0f, 0.0f, 0.0f};
 		// xyz the flipbook cell, w the UDIM tile as in `LightingUniforms`.

@@ -91,15 +91,11 @@ namespace engine::render {
 			const size_t texel = (FIRST + at * scene::SCATTER_PLANT_TEXELS) * 4;
 			stack.Tall[at] = texels[texel + 1];
 			stack.Spacing[at] = texels[texel + 2];
+			// `ScatterSeen` in engine-scatter.glsl: a blade of grass, or half a plant of another kind.
+			const float width = texels[texel + 7], blades = std::max(texels[texel + 10], 1.0f);
+			stack.Feature[at] = stack.Spacing[at] * (texels[texel] == 0.0f ? 1.4f / blades : 0.5f * width);
 		}
 		return stack;
-	}
-
-	uint32_t ScatterPoints::Set::Reaching(float layer) const {
-		uint32_t reaching = 0;
-		for (uint32_t at = 0; at < Stack.Plants && Stack.Tall[at] >= layer; ++at)
-			reaching = Ends[at];
-		return reaching;
 	}
 
 	const ScatterPoints::Set *ScatterPoints::Find(RendererAccess::Impl &state, const Ask &ask) {

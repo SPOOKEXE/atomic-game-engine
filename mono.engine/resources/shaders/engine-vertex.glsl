@@ -51,6 +51,12 @@ layout(set = 1, binding = VERTEX_VALUES_BINDING) uniform VertexValues {
 	vec4 ParameterState;
 	// x seconds, yz the wind along x and z, w the layer of a shelled surface.
 	vec4 View;
+#ifdef FIN_VERTEX
+	// `PlantValues` in RenderTypes.hpp, zero for a coat without plants.
+	vec4 Plants;
+	vec4 PlantSight;
+	vec4 PlantCoat;
+#endif
 } lighting;
 #endif
 
@@ -113,7 +119,7 @@ void GrowShell(inout VertexInput v, float height, vec3 lean) {
 	along += v.Normal * max(0.15 - dot(along, v.Normal), 0.0);
 	v.Position += normalize(along) * height * v.Shell;
 	v.Attribute[0] = vec4(v.Rest, height);
-	v.Attribute[1] = vec4(v.RestNormal, 0.0);
+	v.Attribute[1].xyz = v.RestNormal;
 }
 
 // Runs the author's Vertex over one engine vertex.

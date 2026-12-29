@@ -425,8 +425,8 @@ TEST_CASE("plants found ahead are the plants the slices show", "[render][gpu][.]
 		if (slices) test_support::ScatterPointsOff.Disarm();
 		return shown;
 	};
-	// Leaves, flowers and mushrooms are cut out of the same shapes; grass is cut another way, as
-	// a tuft drawn by itself has no neighbour that ends it.
+	// They are cut out of the same shapes, but each plant is one of two that were baked, turned its own
+	// way. So the pictures are alike and not the same.
 	constexpr std::string_view LEAVES = "scatter:plant=Leaf;kind=leaves;spacing=0.3;density=0.7;height=0.8;"
 										"count=6;width=0.9;root=0.05,0.2,0.05;tip=0.2,0.6,0.1";
 	constexpr std::string_view MIXED =

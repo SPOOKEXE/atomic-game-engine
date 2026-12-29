@@ -118,4 +118,32 @@ vec3 ScatterCells(ScatterPlant p, vec3 foot, int index, int row, float seed) {
 	return foot / p.Spacing + float(index) * 17.3 + seed + float(row) * vec3(5.37, 9.71, 7.53);
 }
 
+// The two ways of the ground at a place, and the way shingles hang there: down the slope, and on
+// the level each its own way.
+vec2 ScatterDown(vec3 normal, float level, out vec3 right, out vec3 ahead) {
+	ScatterFrame(normal, right, ahead);
+	vec3 fall = SHELL_TURN * vec3(0.0, -1.0, 0.0);
+	return vec2(dot(fall, right), dot(fall, ahead)) * smoothstep(0.05, 0.3, 1.0 - abs(level));
+}
+
+// How far a plant of full size reaches: half the width of its tile, metres. `spread` is how that grows
+// with the square of the height, `stalk` up to which share of it there is a stalk alone and `thin` how
+// much of the width that takes.
+float ScatterReach(ScatterPlant p, out float spread, out float stalk, out float thin) {
+	spread = 0.0, stalk = 0.0, thin = 1.0;
+	float reach = (p.Kind == SCATTER_SHINGLE ? 0.66 : 0.4) * p.Width * p.Spacing;
+	if (p.Kind == SCATTER_GRASS) {
+		spread = p.Lean * SCATTER_POINT_LEAN * 2.4;
+		return p.Spacing * 0.65 * max(p.Width, 0.1) * (1.0 + spread);
+	}
+	if (p.Kind == SCATTER_SHINGLE) return reach * clamp(p.Leaf, 1.0, 1.42);
+	if (p.Kind == SCATTER_FLOWER || p.Kind == SCATTER_MUSHROOM) {
+		float lean = 0.64 * p.Lean;
+		stalk = p.Kind == SCATTER_FLOWER ? 0.75 * (1.0 - p.Head) : max(1.0 - 1.5 * p.Head, 0.0);
+		thin = min((lean + 0.7 * p.Stem + 0.06) / (1.0 + lean), 1.0);
+		return reach * (1.0 + lean);
+	}
+	return reach;
+}
+
 #endif

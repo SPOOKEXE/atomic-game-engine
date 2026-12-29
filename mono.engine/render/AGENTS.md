@@ -346,6 +346,8 @@ when the renderer is what is broken. Do not port them to ImGui or to a pipeline.
   counts or compares draws until they stand, or arms `ScatterPointsOff`.
 - Their fin pipelines are a program of their own with `surfacePoint` true, which knows single plants and no search.
   One program for both cost twice as much, as every pixel paid for the registers of the search.
+- What those plants look like is baked once by `scatter/ScatterShapes`, one plant a frame. Until all of a stack are
+  baked its slices look them up. `ReadScatterPoint` reads the sheets `scatter-shapes.comp` writes: change both.
 
 ## Device bodies
 

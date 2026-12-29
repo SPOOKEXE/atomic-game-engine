@@ -196,7 +196,7 @@ void main() {
 				if (grass && off > TUFT_NEAR && HasTuft(p, cell, foot, normal)) continue;
 
 				vec3 root = (foot - shift) * p.Spacing, rest = root * SHELL_TURN, stands = normal * SHELL_TURN;
-				float up = dot(stands, job.Up.xyz), there;
+				float up = dot(stands, job.Up.xyz), level = stands.y, there;
 				bool world = job.Up.w > 0.5;
 				if (world) {
 					// Points are kept in the mesh's space, whatever they were found in.
@@ -213,26 +213,22 @@ void main() {
 				uint slot = atomicAdd(counts.rows[index], 1u);
 				if (slot >= job.Capacity) continue;
 
-				// How far it reaches, how that grows with its height, and up to where it is a stalk.
-				float reach = (shingle ? 0.66 : 0.4) * p.Width * p.Spacing * large, spread = 0.0, stalk = 0.0, thin = 1.0;
-				if (grass) {
-					reach = p.Spacing * 0.65 * max(p.Width, 0.1);
-					spread = p.Lean * SCATTER_POINT_LEAN * 2.4;
-				} else if (shingle) {
-					reach *= min(length(vec2(1.0, p.Leaf)), 1.42);
-				} else if (p.Kind == SCATTER_FLOWER || p.Kind == SCATTER_MUSHROOM) {
-					float lean = 0.64 * p.Lean;
-					stalk = p.Kind == SCATTER_FLOWER ? 0.75 * (1.0 - p.Head) : max(1.0 - 1.5 * p.Head, 0.0);
-					thin = min((lean + 0.7 * p.Stem + 0.06) / (1.0 + lean), 1.0);
-					reach *= 1.0 + lean;
-				}
 				// What stands over half of a plant leaves it in the dark.
 				float shade = ShadeAt(index, biomes, corners, seed, root, normal, up, p.Tall * large);
-				vec3 turned = grass ? own : fract(own * 7.0 + more);
+				float spread, stalk, thin, reach = ScatterReach(p, spread, stalk, thin) * (grass ? 1.0 : large);
+				// Which way it is turned. Shingles hang down the slope.
+				float turn = more.y / p.Density * 37.0;
+				if (shingle) {
+					vec3 right, ahead;
+					vec2 down = ScatterDown(normal, level, right, ahead), stray = fract(own * 7.0 + more).yz - 0.5;
+					vec2 way = down + stray * p.Lean * 1.6 + 1e-4;
+					turn = atan(way.y, way.x) / 6.2832 + 1.0;
+				}
+				uint variant = uint(more.z * 97.0) % SCATTER_SHAPE_VARIANTS;
 				points.rows[slot * 2u] = uvec4(floatBitsToUint(rest), packSnorm2x16(Octahedral(stands)));
 				points.rows[slot * 2u + 1u] = uvec4(
-					uint(index) | Byte(turned.x, 4) | Byte(turned.y, 12) | Byte(turned.z, 20) | (world ? 1u << 28 : 0u),
-					Byte(more.z, 0) | Byte(large, 8) | Byte(shade, 16) | Byte(thin, 24),
+					(uint(index) * SCATTER_SHAPE_VARIANTS + variant) | (world ? 1u << 7 : 0u) | (grass ? 1u << 6 : 0u) | Byte(thin, 8) | uint(fract(turn) * 65535.0) << 16,
+					Byte(0.5 + (more.z - 0.5) * p.Vary * 0.7, 0) | Byte(mix(1.0, max(1.0 - shade, 0.15), head.w), 8) | Byte(p.Shine, 16),
 					packHalf2x16(vec2(reach, spread)),
 					packHalf2x16(vec2(p.Tall * large, stalk))
 				);
