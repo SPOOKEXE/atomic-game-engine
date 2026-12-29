@@ -82,10 +82,7 @@ namespace engine::scene {
 
 		using ChunkKey = detail::GroundSquare;
 
-		struct Wanted {
-			ChunkKey Key;
-			double DistanceSquared = 0.0;
-		};
+		using Wanted = detail::GroundWanted::Square;
 
 		// Horizontal distance squared from a point to a chunk's square.
 		double DistanceSquared(double x, double z, ChunkKey key, double extent) {
@@ -119,43 +116,63 @@ namespace engine::scene {
 			ENGINE_PROFILE_CAT("find ground squares", core::ProfileCategory::Terrain);
 			std::vector<Wanted> wanted;
 			const double reachSquared = reach * reach;
-			for (const auto &[x, z] : viewers) {
-				if (!std::isfinite(x) || !std::isfinite(z)) continue;
-				const auto chunkX = static_cast<int64_t>(std::floor(x / extent));
-				const auto chunkZ = static_cast<int64_t>(std::floor(z / extent));
-				// Compared before it is a whole number, which a long reach does not fit in.
-				const auto radius = static_cast<int64_t>(
-					std::min(std::ceil(reach / extent), static_cast<double>(MAXIMUM_CHUNK_RADIUS))
-				);
+			// Compared before it is a whole number, which a long reach does not fit in.
+			const auto radius = static_cast<int64_t>(
+				std::min(std::ceil(reach / extent), static_cast<double>(MAXIMUM_CHUNK_RADIUS))
+			);
+			struct Looker {
+				double X, Z;
+				// The square it is in.
+				int64_t SquareX, SquareZ;
+			};
+			std::vector<Looker> lookers;
+			for (const auto &[x, z] : viewers)
+				if (std::isfinite(x) && std::isfinite(z))
+					lookers.push_back(
+						{x,
+						 z,
+						 static_cast<int64_t>(std::floor(x / extent)),
+						 static_cast<int64_t>(std::floor(z / extent))}
+					);
+			for (size_t at = 0; at < lookers.size(); ++at) {
+				const Looker &looker = lookers[at];
 				for (int64_t offsetZ = -radius; offsetZ <= radius; ++offsetZ) {
 					for (int64_t offsetX = -radius; offsetX <= radius; ++offsetX) {
-						const int64_t keyX = chunkX + offsetX;
-						const int64_t keyZ = chunkZ + offsetZ;
+						const int64_t keyX = looker.SquareX + offsetX;
+						const int64_t keyZ = looker.SquareZ + offsetZ;
 						if (keyX < INT32_MIN || keyX > INT32_MAX || keyZ < INT32_MIN || keyZ > INT32_MAX)
 							continue;
 						const ChunkKey key{static_cast<int32_t>(keyX), static_cast<int32_t>(keyZ)};
-						const double distance = DistanceSquared(x, z, key, extent);
-						if (distance <= reachSquared) wanted.push_back({key, distance});
+						double distance = DistanceSquared(looker.X, looker.Z, key, extent);
+						if (distance > reachSquared) continue;
+						// Of a square that several see, the nearest of them counts, and the first
+						// of them has it in the list.
+						bool listed = false;
+						for (size_t other = 0; other < lookers.size() && !listed; ++other) {
+							const Looker &also = lookers[other];
+							if (other == at || std::abs(keyX - also.SquareX) > radius ||
+								std::abs(keyZ - also.SquareZ) > radius)
+								continue;
+							const double from = DistanceSquared(also.X, also.Z, key, extent);
+							listed = other < at && from <= reachSquared;
+							distance = std::min(distance, from);
+						}
+						if (!listed) wanted.push_back({key, distance});
 					}
 				}
 			}
-			// Of a square that several see, the nearest of them counts.
-			if (viewers.size() > 1) {
-				std::ranges::sort(wanted, {}, [](const Wanted &square) {
-					return std::pair(square.Key, square.DistanceSquared);
-				});
-				const auto twice = std::ranges::unique(wanted, {}, &Wanted::Key);
-				wanted.erase(twice.begin(), twice.end());
+			// Distance then coordinates, so ties break the same way everywhere. Those too far
+			// away need no order.
+			const auto nearer = [](const Wanted &left, const Wanted &right) {
+				if (left.DistanceSquared != right.DistanceSquared)
+					return left.DistanceSquared < right.DistanceSquared;
+				return left.Key < right.Key;
+			};
+			if (wanted.size() > most) {
+				std::ranges::nth_element(wanted, wanted.begin() + static_cast<std::ptrdiff_t>(most), nearer);
+				wanted.resize(most);
 			}
-			// Distance then coordinates, so ties break the same way everywhere. Of twice as many
-			// as are wanted only the nearest need an order.
-			const size_t count = std::min(wanted.size(), most);
-			std::ranges::partial_sort(
-				wanted, wanted.begin() + static_cast<std::ptrdiff_t>(count), {}, [](const Wanted &square) {
-					return std::pair(square.DistanceSquared, square.Key);
-				}
-			);
-			wanted.resize(count);
+			std::ranges::sort(wanted, nearer);
 			return wanted;
 		}
 
@@ -410,7 +427,7 @@ namespace engine::scene {
 		ecs::Store &store, ecs::Entity terrain, const GroundSquares &squares, size_t budget
 	) {
 		std::vector<std::pair<double, double>> viewers;
-		std::vector<Wanted> wanted;
+		std::shared_ptr<const GroundWanted> nearest;
 		const double keep = squares.Reach + squares.Extent * 0.5;
 		const double keepSquared = keep * keep;
 		if (terrain != ecs::NULL_ENTITY) {
@@ -441,7 +458,19 @@ namespace engine::scene {
 				);
 				return 0;
 			}
-			wanted = WantedChunks(viewers, squares.Extent, squares.Reach, squares.Most);
+			if (const auto *held = store.Resource<TerrainHeightsHeld>()) nearest = held->Wanted;
+			if (nearest == nullptr || nearest->Viewers != viewers || nearest->Extent != squares.Extent ||
+				nearest->Reach != squares.Reach || nearest->Most != squares.Most) {
+				nearest = std::make_shared<const GroundWanted>(GroundWanted{
+					.Viewers = viewers,
+					.Extent = squares.Extent,
+					.Reach = squares.Reach,
+					.Most = squares.Most,
+					.Squares = WantedChunks(viewers, squares.Extent, squares.Reach, squares.Most)
+				});
+				if (!store.HasResource<TerrainHeightsHeld>()) store.SetResource(TerrainHeightsHeld{});
+				store.ResourceMutable<TerrainHeightsHeld>()->Wanted = nearest;
+			}
 		}
 
 		// Present chunks: kept while they are near a viewer, else gone. An old one is
@@ -497,6 +526,7 @@ namespace engine::scene {
 			for (const ChunkKey &key : replaced)
 				squares.Replaced(key);
 
+		const std::vector<Wanted> &wanted = nearest->Squares;
 		std::vector<ChunkKey> missing, later;
 		std::vector<uint64_t> signatures, laterSignatures;
 		size_t held = present.size(), spent = 0;

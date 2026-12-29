@@ -142,12 +142,27 @@ namespace engine::scene::detail {
 
 	class GroundPiecesHeld;
 
+	// The squares viewers want, and what that was worked out from. While ground is being
+	// filled in, every tick asks for them again.
+	struct GroundWanted {
+		struct Square {
+			GroundSquare Key;
+			double DistanceSquared = 0.0;
+		};
+		std::vector<std::pair<double, double>> Viewers;
+		double Extent = 0.0, Reach = 0.0;
+		size_t Most = 0;
+		// Nearest first.
+		std::vector<Square> Squares;
+	};
+
 	// What a world keeps between two calls: its own, and empty in one that was just
 	// loaded.
 	struct TerrainHeightsHeld {
 		// What its smooth ground is made of, see `GroundPieces.hpp`.
 		std::shared_ptr<GroundPiecesHeld> Pieces;
 		GroundSettled Settled;
+		std::shared_ptr<const GroundWanted> Wanted;
 	};
 
 	// Registers `TerrainHeightsHeld`.
