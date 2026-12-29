@@ -465,16 +465,22 @@ not used. Saved worlds hold them, so the bits stay.
 - Glass bends light by its `Ior` where it has a `Thickness`. The sun and lamps are looked
   for straight through it: it throws a coloured shadow, and no bright patterns.
 - Clear parts with a `Thickness` may stand in one another: water in a glass, or a ball of ice in
-  both. The one a ray came into last rules where they overlap, up to three deep. Let water reach a few
-  centimetres into its glass, since two sides at exactly one place are met in either order.
+  both. The one a ray came into last rules where they overlap, up to three deep. Where two only touch,
+  light crosses both sides at once.
 - Lights and exact mirrors seen in clear glass or in a smooth mirror are of one frame alone,
   so they are sharp and leave no trail as things turn. The light on the surfaces seen there is
   averaged and blurred, and follows a turning glass within 16 frames.
-- Glass shows what rays find behind it, so water, smoke and particles behind traced glass are
-  not seen through it.
-- Water is drawn over the traced picture as in the raster frame. It mirrors what is in
-  the picture and the sky, not what rays would find. Rays do not meet it: a traced mirror
-  shows the bed of a lake without its water, and light reaches the bed as through air.
+- Glass shows what rays find behind it, so smoke and particles behind traced glass are not seen
+  through it.
+- Water the camera sees itself is drawn over the traced picture as in the raster frame. It mirrors
+  what is in the picture and the sky, not what rays would find.
+- Behind traced glass, in a traced mirror and by bounced light, rays meet a `WaterBody` that is a
+  rectangle, an ellipse or an ocean: its colour, its waves and its bed, as light bends to it. They
+  meet the six bodies that look the largest from the camera, an ocean always among them. Waves tilt
+  the light there and do not raise the surface. Rays go by a river, foam, wet ground and the net of
+  light on the bed.
+- Water that fills a glass tank is a body with the size of the inside. The raster frame draws only
+  its top, so its sides show in traced glass alone.
 - Clouds shadow the ground in the `ray-trace` frames, not in `Path Traced`.
 - The camera sees every plant as the raster frame draws it. A traced mirror shows a wood
   as the boxes of haze rays meet: a band the colour of its leaves over one the colour of
