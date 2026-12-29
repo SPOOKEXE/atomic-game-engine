@@ -21,4 +21,8 @@ Also `GravityScale`, `Friction`, `Restitution`, `Iterations`, `CanSleep`, `CastS
 commands; `RefusedCommands` counts the ones it turned away. To see it, run a headless
 client with `--capture out.bmp`.
 
+A script-made mesh stops bodies once `CollisionShape` is `Mesh` and `CollisionGeometry` is the
+mesh's `ContentId`. Set both a tick after `SetGeometry`: until then it collides as its whole
+box. An open sheet has nothing under it, so give it walls to the floor.
+
 Working example: the `Rubble` demo, in `builtin_demos/Rubble/Rubble.luau`.

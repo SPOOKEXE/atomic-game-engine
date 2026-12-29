@@ -70,7 +70,8 @@ Built-in looks, each taking `size` (metres, about the radius): `Outline`, `Burn`
 
 - `Part.Material` is `Enum.Material`, a surface name for physics. It draws nothing. For a look use a
   `Material` instance. `SurfaceName` writes the same field.
-- A `MeshPart` stretches its mesh bounds to `Size`. For a mesh that moves, add unused vertices at
+- A `MeshPart` stretches its mesh bounds to `Size` and centres them on `Position`, whatever height the
+  vertices were made at. Its triangles collide in the same place. For a mesh that moves, add unused vertices at
   the extremes so the bounds stay still.
 - Triangles face the side from which they wind counter-clockwise.
 - An edit made on the server reaches a client only for content parented where it is sent, such as

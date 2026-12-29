@@ -34,9 +34,8 @@ namespace example {
 	void RegisterLampClass() {
 		using engine::ecs::Classes;
 		using engine::ecs::Components;
-		const engine::ecs::ClassId lamp = Classes::Register(
-			"Lamp", Classes::RegisterInstanceRoot(), std::array{Components::Of<Lamp>()}
-		);
+		const engine::ecs::ClassId lamp =
+			Classes::Register("Lamp", Classes::RegisterInstanceRoot(), std::array{Components::Of<Lamp>()});
 		Classes::ClampedProperty<&Lamp::Brightness, 0.0f, 10.0f>(lamp, "Brightness");
 		Classes::Property<&Lamp::Radius>(lamp, "Radius");
 		Classes::Document(lamp, LAMP_DOCS);
