@@ -270,6 +270,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Emissive = o.Emissive * (1.0 - 0.5 * mirror) + sea * colour * lighting.OutdoorAmbient.rgb * mirror * 1.1;
 	o.Metalness = 0.0;
 	float light = i.Attributes[2].w * (0.82 + 0.3 * fract(seed * 17.0));
+	// Seen from below, a fish stands before the bright window in the surface and is a dark shape.
+	light *= mix(1.0, 0.38, smoothstep(0.32, 0.62, -i.View.y));
 	o.Albedo *= light;
 	o.Emissive *= light;
 	o.Roughness = mix(c.Rough, 0.06, ball);

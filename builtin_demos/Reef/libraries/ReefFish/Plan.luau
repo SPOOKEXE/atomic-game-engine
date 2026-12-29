@@ -64,7 +64,7 @@ local travels: { Travel } = {
 	{ Shot = "Arch", Name = "Arch banners", Kind = "Banner", Detail = "Hero", Count = 5, Size = { 0.18, 0.22 }, Way = { v(-3.2, -9.9, -21), v(-2.4, -9.4, -26), v(-1.6, -8.9, -32), v(1, -8.4, -40) }, Pace = 0.95, Long = 1.4, Wide = 0.5, High = 0.35, Begin = 1, Weave = 0.08, Row = 0.6 },
 	{ Shot = "Arch", Name = "Far tangs", Kind = "Tang", Detail = "Near", Count = 40, Size = { 0.18, 0.24 }, Way = { v(-8, -8, -46), v(-2, -8.6, -44), v(4, -8.6, -43), v(12, -7, -40) }, Pace = 0.8, Long = 5, Wide = 1.2, High = 0.6, Begin = 6, Weave = 0.15, Row = 0.5 },
 	-- Turtle: a great wrasse along the wall, and tangs that graze on the shelf.
-	{ Shot = "Turtle", Name = "Napoleon", Kind = "Napoleon", Detail = "Hero", Count = 1, Size = { 1.35, 1.35 }, Way = { v(-19.4, -5.6, -14), v(-21, -5.4, -8), v(-21.6, -5.4, -2), v(-21.4, -5.6, 6) }, Pace = 0.55, Long = 0.5, Wide = 0, High = 0, Begin = 2, Weave = 0.1, Row = 0.85 },
+	{ Shot = "Turtle", Name = "Napoleon", Kind = "Napoleon", Detail = "Hero", Count = 1, Size = { 1.35, 1.35 }, Way = { v(-20.5, -4.6, -13), v(-22, -3.6, -8), v(-23, -2.8, -4), v(-24, -2.3, 1) }, Pace = 0.55, Long = 0.5, Wide = 0, High = 0, Begin = 4.6, Weave = 0.1, Row = 0.85 },
 	{ Shot = "Turtle", Name = "Shelf tangs", Kind = "Powder", Detail = "Near", Count = 60, Size = { 0.18, 0.23 }, Way = { v(-27, -2.2, -12), v(-25, -2.3, -5), v(-24.6, -2.3, 1), v(-26, -2.1, 9) }, Pace = 0.7, Long = 7, Wide = 1.1, High = 0.5, Begin = 7, Weave = 0.15, Row = 0.5 },
 	{ Shot = "Turtle", Name = "Wall fusiliers", Kind = "Fusilier", Detail = "Near", Count = 220, Size = { 0.24, 0.3 }, Way = { v(-19, -7.5, -24), v(-20.4, -6.6, -14), v(-20.6, -7, -4), v(-20.6, -8, 8) }, Pace = 1.4, Long = 10, Wide = 1, High = 0.9, Begin = 5, Weave = 0.2 },
 	-- Blue: a few of the reef's fish out over the drop.
@@ -72,10 +72,12 @@ local travels: { Travel } = {
 	{ Shot = "Blue", Name = "Joining jacks", Kind = "Jack", Detail = "Near", Count = 330, Size = { 0.46, 0.62 }, Way = { v(45, -13.6, 15), v(44.4, -12.4, 7), v(46.8, -10.7, 0), v(50.5, -9.4, -4) }, Pace = 1.2, Long = 15, Wide = 1.5, High = 1, Begin = 6, Weave = 0.25 },
 	{ Shot = "Blue", Name = "Close jacks", Kind = "Jack", Detail = "Hero", Count = 9, Size = { 0.48, 0.6 }, Way = { v(44, -11, -12), v(41.6, -10.4, -5), v(39.4, -10, 1), v(36.4, -9.6, 9) }, Pace = 1.1, Long = 5, Wide = 0.8, High = 0.5, Begin = 3, Weave = 0.12 },
 	-- Manta: fusiliers between the ray and the sun, and tangs over the reef below.
-	{ Shot = "Manta", Name = "High fusiliers", Kind = "Fusilier", Detail = "Far", Count = 320, Size = { 0.24, 0.3 }, Way = { v(14, -3.2, 6), v(5, -3, 10.5), v(-4, -3, 13), v(-14, -3.8, 12) }, Pace = 1.5, Long = 15, Wide = 1.8, High = 0.8, Begin = 7, Weave = 0.25 },
-	{ Shot = "Manta", Name = "Silver sky", Kind = "Silverside", Detail = "Speck", Count = 1400, Size = { 0.09, 0.12 }, Way = { v(-9, -3, 10), v(-5, -2.6, 14), v(0, -2.6, 16), v(7, -2.6, 15) }, Pace = 0.6, Long = 9, Wide = 1.4, High = 0.5, Begin = 5, Weave = 0.12 },
+	{ Shot = "Manta", Name = "High fusiliers", Kind = "Fusilier", Detail = "Far", Count = 320, Size = { 0.24, 0.3 }, Way = { v(12, -4.6, 9), v(4.5, -4.4, 14), v(-3, -4.4, 16.5), v(-12, -5, 15) }, Pace = 1.5, Long = 15, Wide = 1.8, High = 0.8, Begin = 7, Weave = 0.25 },
+	{ Shot = "Manta", Name = "Silver sky", Kind = "Silverside", Detail = "Speck", Count = 1400, Size = { 0.09, 0.12 }, Way = { v(-8, -5.6, 12), v(-4.5, -5.6, 16), v(0, -5.5, 18), v(6, -5, 17) }, Pace = 0.6, Long = 9, Wide = 1.4, High = 0.5, Begin = 5, Weave = 0.12 },
 	{ Shot = "Manta", Name = "Reef tangs", Kind = "Tang", Detail = "Near", Count = 44, Size = { 0.18, 0.24 }, Way = { v(9, -7.4, 14), v(5, -9.6, 12), v(1, -10.6, 9), v(-3, -10.4, 3) }, Pace = 0.75, Long = 5, Wide = 1, High = 0.5, Begin = 1, Weave = 0.15, Row = 0.5 },
 	{ Shot = "Manta", Name = "Last banners", Kind = "Banner", Detail = "Near", Count = 9, Size = { 0.18, 0.22 }, Way = { v(-6, -8.6, 15), v(-3, -8.7, 13), v(0.4, -8.9, 11.4), v(5, -8.6, 9) }, Pace = 0.45, Long = 1.8, Wide = 0.6, High = 0.4, Begin = 1, Weave = 0.1, Row = 0.6 },
+	-- Arch: behind it the lane opens, and a school crosses it close to the lens.
+	{ Shot = "Arch", Name = "Open fusiliers", Kind = "Fusilier", Detail = "Near", Count = 240, Size = { 0.24, 0.31 }, Way = { v(17, -6.6, -31), v(8, -7.2, -37), v(1, -7.8, -41), v(-8, -7.2, -43) }, Pace = 1.5, Long = 11, Wide = 1.2, High = 0.9, Begin = 8.5, Weave = 0.25 },
 }
 Plan.Travels = travels
 
