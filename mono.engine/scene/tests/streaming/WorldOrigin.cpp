@@ -10,7 +10,9 @@
 #include <engine/scene/Services.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/deform/Cloth.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/environment/WeatherCompute.hpp>
 #include <engine/scene/portals/Wormhole.hpp>
@@ -183,6 +185,53 @@ TEST_CASE("instances written under another origin come back to their place", "[s
 	scene::MoveToWorldOrigin(world.Store, roots, {});
 	CHECK(world.At(part) == Vector3{-1'021.0f, 0.0f, 0.0f});
 	CHECK(world.At(other) == Vector3{-1'019.0f, 0.0f, 0.0f});
+}
+
+TEST_CASE("a player who falls without end is told as a fall, not as a far place", "[scene][world-origin]") {
+	OriginScene world;
+	ecs::Store &store = world.Store;
+	const auto stand = [&](const char *name) {
+		const Entity player = scene::AddPlayer(store, name);
+		const Entity body = scene::LoadCharacter(store, player, CFrame(Vector3{0.0f, 5.0f, 0.0f}));
+		REQUIRE(body != ecs::NULL_ENTITY);
+		return *store.Get<scene::Character>(body);
+	};
+	const scene::Character ada = stand("Ada");
+	(void)stand("Bea");
+	const auto advises = [&](const char *words) {
+		return scene::OriginAdviceOf(store).find(words) != std::string::npos;
+	};
+	const auto drop = [&](double height) {
+		store.GetMutable<scene::Transform>(ada.Root)->Frame.Position =
+			world::LocalPositionOf(store, world::WorldPoint{0.0, height, 0.0});
+	};
+
+	drop(-8'000.0);
+	CHECK(scene::OriginAdviceOf(store).empty());
+	// Bea is far above by now, and a portal between the two would be bad advice.
+	drop(-8'900.0);
+	CHECK(advises("fallen 8.9 km below"));
+	CHECK(advises("Workspace.FallenPartsDestroyHeight"));
+	CHECK_FALSE(advises("portal"));
+
+	// An origin that goes along does not end the fall.
+	const Entity service = scene::WorldStreamingServiceOf(store);
+	const float distance = 2'048.0f;
+	REQUIRE(store.SetProperty(service, core::Name("OriginDistance"), &distance, sizeof(distance)));
+	drop(-40'000.0);
+	REQUIRE(ShiftWorldOrigin(store, {0, -39, 0}));
+	CHECK(advises("fallen 40.0 km below"));
+
+	// Whoever stands down there is only far away.
+	store.GetMutable<scene::Humanoid>(ada.Humanoid)->Grounded = true;
+	CHECK_FALSE(advises("fallen"));
+	CHECK(advises("players in one world are 40.0 km apart"));
+	store.GetMutable<scene::Humanoid>(ada.Humanoid)->Grounded = false;
+	CHECK(advises("fallen"));
+
+	// A world that ends falls has nothing to be told about them.
+	store.SetResource(scene::FallHeight{-500.0f});
+	CHECK_FALSE(advises("fallen"));
 }
 
 TEST_CASE("the origin follows everybody while one origin serves them", "[scene][world-origin]") {

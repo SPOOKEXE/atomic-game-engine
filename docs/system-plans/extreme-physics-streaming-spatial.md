@@ -128,6 +128,8 @@ origin for each island would have given `Transform` two meanings in one store.
   another world keeps both origins where they are.
 - The host logs a warning once when players in one world are more than 8.2 km
   apart, or are that far from an origin that cannot follow, and says what to do.
+  A player who has fallen that far with no `Workspace.FallenPartsDestroyHeight` to
+  end it is told as a fall.
   Validate in the World Streaming panel says the same of spawns and cells, and
   when `OriginDistance` is set where something keeps the origin still.
 

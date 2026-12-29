@@ -36,7 +36,7 @@ namespace engine::scene {
 
 	// Why one origin does not serve everybody in this world, as a sentence for
 	// its author, or empty when it does. It does while everybody is within
-	// `world::EXACT_REACH` of it.
+	// `world::EXACT_REACH` of it. A player who falls without end is named as that.
 	std::string OriginAdviceOf(ecs::Store &store);
 
 	// The same for points an author placed: one origin serves those within

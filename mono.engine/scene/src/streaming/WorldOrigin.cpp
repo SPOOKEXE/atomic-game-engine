@@ -12,11 +12,13 @@
 #include <engine/scene/cameras/ViewEye.hpp>
 #include <engine/scene/cameras/ViewportRay.hpp>
 #include <engine/scene/characters/Characters.hpp>
+#include <engine/scene/characters/Controls.hpp>
 #include <engine/scene/characters/LocalIntent.hpp>
 #include <engine/scene/characters/Ragdoll.hpp>
 #include <engine/scene/deform/Cloth.hpp>
 #include <engine/scene/deform/FootLock.hpp>
 #include <engine/scene/deform/MeshDeformers.hpp>
+#include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/PhysicalParticleField.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
@@ -351,6 +353,24 @@ namespace engine::scene {
 			return points;
 		}
 
+		// How far below the world's zero the lowest player with nothing underfoot is, in metres.
+		// Zero in a world whose `FallHeight` ends a fall.
+		double DepthOfFall(const ecs::Store &store, const WorldOrigin &origin) {
+			const auto *limit = store.Resource<FallHeight>();
+			if (limit != nullptr && std::isfinite(limit->Lowest)) return 0.0;
+			double depth = 0.0;
+			static const ecs::ClassId players = ecs::Classes::Find(core::Name("Players"));
+			store.EachChild(ServiceOf(store, players), [&](Entity player) {
+				const auto *rig = store.Get<Character>(CharacterOf(store, player));
+				if (rig == nullptr) return;
+				const auto *placed = store.Get<Transform>(rig->Root);
+				const auto *humanoid = store.Get<Humanoid>(rig->Humanoid);
+				if (placed == nullptr || humanoid == nullptr || humanoid->Grounded) return;
+				depth = std::max(depth, -world::WorldPointOf(origin, placed->Frame.Position).Y);
+			});
+			return depth;
+		}
+
 		// The larger side of the box around the points, in metres.
 		double WidthOf(std::span<const WorldPoint> points) {
 			if (points.empty()) return 0.0;
@@ -472,6 +492,12 @@ namespace engine::scene {
 
 	std::string OriginAdviceOf(ecs::Store &store) {
 		const WorldOrigin origin = world::WorldOriginOf(store);
+		// First, because an origin that follows a fall, or a world for each player, cures nothing.
+		if (const double depth = DepthOfFall(store, origin); depth > 2.0 * double{world::EXACT_REACH})
+			return "a player has fallen " + Kilometres(depth) +
+				   " below the world's zero, and nothing ends the fall. Put ground under the spawn, set "
+				   "Workspace.FallenPartsDestroyHeight, or turn Players.CharacterAutoLoads off in a world "
+				   "nobody walks in";
 		const std::vector<WorldPoint> points = PointsToFollow(store, origin);
 		if (std::string apart = OriginAdviceFor(points, "players"); !apart.empty()) return apart;
 		const WorldPoint zero = world::WorldPointOf(origin, {});
