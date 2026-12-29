@@ -169,7 +169,7 @@ place to a mesh that would save more than four times as many, and otherwise the 
 a place keeps its simplest level. While something is baked, 21 MiB more are held, and given back 240 frames
 later.
 
-Measured by `mono.engine/render/tests/impostor/ImpostorCost.cpp`: `dev` preset with
+Measured by `mono.engine/render/benchmarks/ImpostorCost.cpp`: `dev` preset with
 the renderer optimised (`-O2`), RTX 4090, 1920 by 1080, on a machine busy with other
 builds (load average 45). The same view is drawn without impostors and with them by turns, 180 frames each. Triangles
 and draws are exact. Times are the median, and the worst frame in brackets.
