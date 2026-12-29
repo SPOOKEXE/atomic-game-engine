@@ -496,6 +496,13 @@ namespace engine::effects {
 	// @return How many ribbons produced vertices.
 	size_t BuildRibbons(ecs::Store &store, const core::Vector3 &eye, float elapsed);
 
+	// Gives a world all that `BuildRibbons` keeps in it, so that the first picture
+	// of a paused world adds nothing to its checkpoint. Does nothing the second
+	// time.
+	//
+	// @param store The world, when its presentation is installed.
+	void InstallRibbons(ecs::Store &store);
+
 	// Builds the same view-dependent geometry into caller-owned presentation
 	// storage. Leaves the world's retained ribbon buffer and camera untouched.
 	size_t BuildRibbons(ecs::Store &store, const core::Vector3 &eye, float elapsed, RibbonBuffer &output);

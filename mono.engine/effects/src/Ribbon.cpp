@@ -249,6 +249,11 @@ namespace engine::effects {
 		return buffer == nullptr ? 0 : BuildRibbons(store, eye, elapsed, *buffer);
 	}
 
+	void InstallRibbons(ecs::Store &store) {
+		if (!store.HasResource<RibbonBuffer>()) store.SetResource(RibbonBuffer{});
+		WatchFaceImages(store);
+	}
+
 	size_t BuildRibbons(ecs::Store &store, const Vector3 &eye, float elapsed, RibbonBuffer &output) {
 		ENGINE_PROFILE_CAT("build ribbons", core::ProfileCategory::Particles);
 		auto *buffer = &output;

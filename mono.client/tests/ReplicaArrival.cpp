@@ -495,10 +495,10 @@ TEST_CASE("every interface, script and effect component is classified", "[client
 			name == "script.WebSocketServer" ||
 			// What each machine that draws makes for itself.
 			name == "effects.EmitterSlot" || name == "effects.ParticleSystem" ||
-			name == "effects.RibbonBuffer" || name == "effects.BeamCadenceCache" ||
-			name == "effects.TrailHistory" || name == "effects.DecalFade" || name == "effects.DecalPool" ||
-			name == "effects.EffectRuns" || name == "effects.InterfaceEmitterSlot" ||
-			name == "effects.InterfaceParticles";
+			name == "effects.RibbonBuffer" || name == "effects.FaceImages" ||
+			name == "effects.BeamCadenceCache" || name == "effects.TrailHistory" ||
+			name == "effects.DecalFade" || name == "effects.DecalPool" || name == "effects.EffectRuns" ||
+			name == "effects.InterfaceEmitterSlot" || name == "effects.InterfaceParticles";
 
 		CHECK((excluded == (Row(name) == nullptr)));
 	}

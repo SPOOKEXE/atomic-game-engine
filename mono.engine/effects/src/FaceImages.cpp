@@ -508,6 +508,17 @@ namespace engine::effects {
 		}
 	}
 
+	void WatchFaceImages(ecs::Store &store) {
+		store.Observe<Decal>();
+		store.Observe<Texture>();
+		store.Observe<scene::Transform>();
+		store.Observe<scene::PreviousTransform>();
+		store.Observe<scene::Bounds>();
+		store.Observe<ecs::Hierarchy>();
+		if (!store.HasResource<FaceImages>()) store.SetResource(FaceImages{});
+		if (!store.HasResource<ecs::MembershipJournal>()) store.SetResource(ecs::MembershipJournal{});
+	}
+
 	const FaceImages *SyncFaceImages(ecs::Store &store) {
 		ENGINE_PROFILE_CAT("sync face images", core::ProfileCategory::Particles);
 		const auto *const kept = store.Resource<FaceImages>();
@@ -515,13 +526,7 @@ namespace engine::effects {
 			if (kept != nullptr && !kept->Images.empty()) *store.ResourceMutable<FaceImages>() = {};
 			return nullptr;
 		}
-		store.Observe<Decal>();
-		store.Observe<Texture>();
-		store.Observe<scene::Transform>();
-		store.Observe<scene::PreviousTransform>();
-		store.Observe<scene::Bounds>();
-		store.Observe<ecs::Hierarchy>();
-		if (kept == nullptr) store.SetResource(FaceImages{});
+		WatchFaceImages(store);
 
 		// What a part is drawn by, and what is written on it or on an image. The
 		// journal names who gained or lost one, and the writes that a tick has

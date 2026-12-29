@@ -114,6 +114,9 @@ namespace engine::effects {
 		size_t Looked = 0;
 	};
 
+	// Gives a world what its quads are kept in and followed by.
+	void WatchFaceImages(ecs::Store &store);
+
 	// Brings a world's quads up to date.
 	//
 	// @param store The world.

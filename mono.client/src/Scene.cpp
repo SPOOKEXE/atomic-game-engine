@@ -630,9 +630,7 @@ namespace client {
 			if (auto *particles = store.ResourceMutable<engine::effects::ParticleSystem>()) {
 				particles->DeviceStepped = true;
 			}
-			if (!store.HasResource<engine::effects::RibbonBuffer>()) {
-				store.SetResource(engine::effects::RibbonBuffer{});
-			}
+			engine::effects::InstallRibbons(store);
 
 			// **Resolved in all three phases, and that is not a duplicate system.**
 			// `ResolveAttachments` is a pure recompute of a cache - one multiply
