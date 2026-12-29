@@ -134,18 +134,18 @@ RENDERING:
 - [x] merge the cloud effects into the cloud compute entity as new components. this way we don't waste a new 'class instance' just for these effect when they should all be under a component that render the effects from a cloud 'class' parented under lighting.
 - [x] reversed depth for the scene, so far worlds sort right and keep their horizon with a near plane of 0.1 m ([plan](docs/system-plans/reversed-depth.md)).
 - [x] could we try some minecraft shaders / pbr texture packs as test items? maybe upload to my cdn and then load it and ill check if it works
-- [_] mesh-and-shin fur rendering (volume -> slices -> varying sized slice volumes -> hair strands, cheap shader to run)
-- [_] screenspace scattering and baking static scenes
 - [x] water wave refractions and lighting underwater: waves throw a net of sunlight on the bed, seen from above and from under water, and `WaterBody.Caustics` sets how strong or turns it off. A picture of your own or lines under the crests of the real waves can take its place ([guide](docs/engine/WATER.md))
-- [_] WaterVolume which is a cube of water, also terrain can paint same water
 - [x] TornadoSim upgrade with native C++ one from other repository: the `Tornado` demo
 - [x] upgraded weather demo
-- [_] imagecomposer improvements
-- [_] luau global libraries caller improvements
-- [_] shader compilation improvements
 - [x] cloud and light diffusion, cloud edge diffusion from sunlight, and lamps that light a `Volume` from inside ([guide](docs/engine/LIGHT_SCATTERING.md))
 - [x] light scattering in materials: `Sparkle` and `Scattering` for sand, snow, wax, leaves and glitter, with a map of them from a picture or an Image Composer graph that works with the other maps of a PBR material, on terrain and imported models too, and an `AuroraEffect` ([guide](docs/engine/LIGHT_SCATTERING.md))
 - [x] wet surfaces: sand that waves leave shines until it is dry, and `SurfaceWetness` splashes, wipes and dries water or oil that ages on parts ([guide](docs/engine/LIGHT_SCATTERING.md))
+- [x] mesh-and-shin fur rendering (volume -> slices -> varying sized slice volumes -> hair strands, cheap shader to run)
+- [x] imagecomposer improvements
+- [x] luau global libraries caller improvements
+- [x] shader compilation improvements
+- [_] screenspace scattering and baking static scenes
+- [_] WaterVolume which is a cube of water, also terrain can paint same water
 - [_] optimise and improve new and old implementations
 
 PIPELINES:
