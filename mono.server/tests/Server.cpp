@@ -1647,7 +1647,8 @@ namespace {
 
 TEST_CASE("a web page and a desktop client play on one server", "[server][pages]") {
 	using namespace engine;
-	auto options = Headless(0, 0);
+	auto options = Headless(2000, -1);
+	options.Unpaced = false;
 	options.Listening = true;
 	options.PageOrigins = {"https://play.example.com"};
 	server::Server host;
@@ -1657,23 +1658,31 @@ TEST_CASE("a web page and a desktop client play on one server", "[server][pages]
 	PageWire page(at);
 	const auto socket = net::MakeUdpTransport(0);
 	REQUIRE(socket != nullptr);
-	double now = core::Clock::Seconds();
-	// The same QUIC session for both: the wire below it is all that differs.
-	replication::Connector onPage(page, at, now, {});
-	replication::Connector onDesktop(*socket, at, now, {});
-	Store pageWorld("pages.page");
-	Store desktopWorld("pages.desktop");
-	for (int tick = 0; tick < 10000 && !(onPage.Admitted() && onDesktop.Admitted()); tick++) {
-		now = core::Clock::Seconds();
-		onPage.Poll(pageWorld, now);
-		onDesktop.Poll(desktopWorld, now);
-		host.Clients()->Poll(now);
-		host.Clients()->Advance(now);
-		host.Clients()->Flush(now);
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	bool pageJoined = false;
+	bool desktopJoined = false;
+	{
+		// Beside the server's own loop, as clients are, until the whole world has crossed.
+		const std::jthread players([&] {
+			// The same QUIC session for both: the wire below it is all that differs.
+			const double started = core::Clock::Seconds();
+			replication::Connector onPage(page, at, started, {});
+			replication::Connector onDesktop(*socket, at, started, {});
+			Store pageWorld("pages.page");
+			Store desktopWorld("pages.desktop");
+			for (double now = started; now < started + 30.0 && !(pageJoined && desktopJoined);
+				 now = core::Clock::Seconds()) {
+				onPage.Poll(pageWorld, now);
+				onDesktop.Poll(desktopWorld, now);
+				pageJoined = onPage.Joined();
+				desktopJoined = onDesktop.Joined();
+				std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			}
+			host.Stop();
+		});
+		host.Run();
 	}
-	CHECK(onPage.Admitted());
-	CHECK(onDesktop.Admitted());
+	CHECK(pageJoined);
+	CHECK(desktopJoined);
 	host.Shutdown();
 
 	// Nothing listens over TCP unless an origin is named.
