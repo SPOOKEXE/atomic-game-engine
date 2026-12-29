@@ -414,7 +414,7 @@ state until v0.19.
 | `scene.RagdollPose` | 88 | 4 | yes | yes | . | . | . | On a bone a limb turns, where the character is drawn: the limb's place, the animated pose under it and how much of each shows. |
 | `scene.RainSettings` | 4 | 4 | yes | yes | . | . | yes | Resource: the side of the camera-centred box the renderer's rain exposure map covers (Workspace.RainExposureExtent). |
 | `scene.RayValue` | 24 | 4 | yes | yes | . | . | . | The ray stored by a `RayValue` instance. |
-| `scene.RaytraceOptions` | 80 | 4 | yes | yes | . | . | . | On a child of `Lighting`: whether rays light the world, and the size, rays, reach and denoising of each part of the light. A host that draws turns it into a frame of its own. |
+| `scene.RaytraceOptions` | 80 | 4 | yes | yes | . | . | . | On `Lighting`, or on an old child of it, which goes first: whether rays light the world, and the size, rays, reach and denoising of each part of the light. A host that draws turns it into a frame of its own. |
 | `scene.RegionGrants` | 64 | 4 | yes | yes | . | . | . | On a `Player`: the `Manual` regions a script loaded for them alone, by number. |
 | `scene.RegionPasses` | 128 | 4 | yes | yes | . | . | . | On a `Player` who plays from another machine: the group regions that machine has all of, by number. Written by the host from what the machine has acknowledged. |
 | `scene.RegionVisits` | 24 | 8 | yes | . | . | . | yes | Resource: which player's character is in which region. Saved and never sent. |

@@ -570,7 +570,7 @@ most 64 local lights and 65,536 emissive triangles. Smooth normals lose a little
 energy at grazing angles. The rasteriser's highlights are not energy conserving,
 so only its diffuse light is comparable. The real-time nodes light opaque surfaces
 and glass, reuse no paths between pixels (ReSTIR), and do not see the shadows of clouds in
-`path-trace`. `RaytraceOptions` under `Lighting` sets them for a world. A Nanite-like geometry system stays a
+`path-trace`. The `Raytrace` properties of `Lighting` set them for a world. A Nanite-like geometry system stays a
 separate program: Unreal's
 [Nanite description](https://dev.epicgames.com/documentation/en-us/unreal-engine/nanite-virtualized-geometry-in-unreal-engine)
 includes hierarchical clusters, fine-grained streaming, and a specialised draw

@@ -29,8 +29,8 @@ namespace engine::render {
 		bool operator==(const WorldFrame &) const = default;
 	};
 
-	// The first of: the `Lighting.RenderingProfile` this machine picked for itself, the enabled
-	// `RaytraceOptions` under `Lighting`, `Lighting.RenderingProfile`, and `setting`. A host whose
+	// The first of: the `Lighting.RenderingProfile` this machine picked for itself, the ray tracing
+	// settings of `Lighting` when they are on, `Lighting.RenderingProfile`, and `setting`. A host whose
 	// command line names a frame does not ask.
 	//
 	// @param store   The world.

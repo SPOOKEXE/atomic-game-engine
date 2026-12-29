@@ -31,6 +31,7 @@
 #include <engine/scene/environment/FallHeight.hpp>
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
@@ -1298,7 +1299,8 @@ namespace engine::scene {
 			{"ScreenSpaceReflections", "Screen-space reflection quality: Off, Half or Full."},
 			{"RenderingProfile",
 			 "Frame this world is drawn with, such as Ray Traced Quality; empty uses the world's setting. "
-			 "A LocalScript sets it for its own player."},
+			 "The ray tracing settings go before it. A LocalScript sets it for its own player, and that goes "
+			 "first."},
 		};
 
 		ClassId RegisterServiceTree() {
@@ -1612,6 +1614,7 @@ namespace engine::scene {
 				  "ScreenSpaceReflections",
 				  "RenderingProfile"})
 				TagProperty(lighting, property, "Rendering");
+			RegisterRaytraceLightingProperties(lighting);
 			for (const std::string_view property :
 				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");

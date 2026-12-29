@@ -1047,6 +1047,7 @@ declare namespace Enum {
 	interface PassStage extends EnumItem { readonly __enum: "PassStage"; }
 	interface PreferredInput extends EnumItem { readonly __enum: "PreferredInput"; }
 	interface RaytraceMode extends EnumItem { readonly __enum: "RaytraceMode"; }
+	interface RaytraceProfile extends EnumItem { readonly __enum: "RaytraceProfile"; }
 	interface RaytraceResolution extends EnumItem { readonly __enum: "RaytraceResolution"; }
 	interface RaytraceUpscaler extends EnumItem { readonly __enum: "RaytraceUpscaler"; }
 	interface RenderPriority extends EnumItem { readonly __enum: "RenderPriority"; }
@@ -1751,6 +1752,14 @@ declare namespace Enum {
 	const RaytraceMode: {
 		readonly Hybrid: RaytraceMode;
 		readonly PathTraced: RaytraceMode;
+	};
+	const RaytraceProfile: {
+		readonly Off: RaytraceProfile;
+		readonly Performance: RaytraceProfile;
+		readonly Balanced: RaytraceProfile;
+		readonly Quality: RaytraceProfile;
+		readonly PathTraced: RaytraceProfile;
+		readonly Custom: RaytraceProfile;
 	};
 	const RaytraceResolution: {
 		readonly Off: RaytraceResolution;
@@ -4391,6 +4400,7 @@ declare interface FootLockController extends Instance {
 	Weight: number;
 }
 
+/** @deprecated Kept for old saves and scripts. Use RaytraceProfile and the other Raytrace properties of Lighting, which read and write the first RaytraceOptions under it while there is one. */
 declare interface RaytraceOptions extends Instance {
 	BounceSteps: number;
 	Bounces: number;
@@ -5677,6 +5687,33 @@ declare interface Lighting extends Service {
 	GeographicLatitude: number;
 	OutdoorAmbient: Color3;
 	PostProcessShader: string;
+	RaytraceBounceSteps: number;
+	RaytraceBounces: number;
+	RaytraceBrightestRay: number;
+	RaytraceDenoisePasses: number;
+	RaytraceDetail: number;
+	RaytraceEnabled: boolean;
+	RaytraceGlobalIllumination: Enum.RaytraceResolution;
+	RaytraceHistoryFrames: number;
+	RaytraceIndirectRays: number;
+	RaytraceMaxDistance: number;
+	RaytraceMaxTriangles: number;
+	RaytraceMode: Enum.RaytraceMode;
+	RaytraceOcclusionDistance: number;
+	RaytraceOcclusionOnly: boolean;
+	RaytraceProfile: Enum.RaytraceProfile;
+	RaytraceReflectionRays: number;
+	RaytraceReflectionRoughness: number;
+	RaytraceReflections: Enum.RaytraceResolution;
+	RaytraceRefraction: Enum.RaytraceResolution;
+	RaytraceRefractionRays: number;
+	RaytraceResolutionScale: number;
+	RaytraceRestDistance: number;
+	RaytraceShadowRays: number;
+	RaytraceShadows: Enum.RaytraceResolution;
+	RaytraceSharpness: number;
+	RaytraceSunSize: number;
+	RaytraceUpscaler: Enum.RaytraceUpscaler;
 	RenderFeatureDisableMask: number;
 	RenderFeatureEnableMask: number;
 	RenderingProfile: string;

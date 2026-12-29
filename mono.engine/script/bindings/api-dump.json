@@ -2095,7 +2095,7 @@
 		{
 			"name": "RaytraceOptions",
 			"superclass": "Instance",
-			"tags": [],
+			"tags": ["NotBrowsable","Deprecated"],
 			"members": [
 				{"kind":"property","name":"BounceSteps","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"Bounces","type":"number","writable":true,"valueType":"int32","storage":"field"},
@@ -3818,6 +3818,33 @@
 				{"kind":"property","name":"GeographicLatitude","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"OutdoorAmbient","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
 				{"kind":"property","name":"PostProcessShader","type":"string","writable":true,"valueType":"Name","storage":"resource"},
+				{"kind":"property","name":"RaytraceBounceSteps","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"RaytraceBounces","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"RaytraceBrightestRay","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"RaytraceDenoisePasses","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"RaytraceDetail","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"RaytraceEnabled","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"RaytraceGlobalIllumination","type":"Enum.RaytraceResolution","writable":true,"valueType":"Enum.RaytraceResolution","storage":"structural"},
+				{"kind":"property","name":"RaytraceHistoryFrames","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"RaytraceIndirectRays","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"RaytraceMaxDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"RaytraceMaxTriangles","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"RaytraceMode","type":"Enum.RaytraceMode","writable":true,"valueType":"Enum.RaytraceMode","storage":"structural"},
+				{"kind":"property","name":"RaytraceOcclusionDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"RaytraceOcclusionOnly","type":"boolean","writable":true,"valueType":"bool","storage":"structural"},
+				{"kind":"property","name":"RaytraceProfile","type":"Enum.RaytraceProfile","writable":true,"valueType":"Enum.RaytraceProfile","storage":"computed"},
+				{"kind":"property","name":"RaytraceReflectionRays","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"RaytraceReflectionRoughness","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"RaytraceReflections","type":"Enum.RaytraceResolution","writable":true,"valueType":"Enum.RaytraceResolution","storage":"structural"},
+				{"kind":"property","name":"RaytraceRefraction","type":"Enum.RaytraceResolution","writable":true,"valueType":"Enum.RaytraceResolution","storage":"structural"},
+				{"kind":"property","name":"RaytraceRefractionRays","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"RaytraceResolutionScale","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"RaytraceRestDistance","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"RaytraceShadowRays","type":"number","writable":true,"valueType":"int32","storage":"structural"},
+				{"kind":"property","name":"RaytraceShadows","type":"Enum.RaytraceResolution","writable":true,"valueType":"Enum.RaytraceResolution","storage":"structural"},
+				{"kind":"property","name":"RaytraceSharpness","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"RaytraceSunSize","type":"number","writable":true,"valueType":"float","storage":"structural"},
+				{"kind":"property","name":"RaytraceUpscaler","type":"Enum.RaytraceUpscaler","writable":true,"valueType":"Enum.RaytraceUpscaler","storage":"structural"},
 				{"kind":"property","name":"RenderFeatureDisableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"RenderFeatureEnableMask","type":"number","writable":true,"valueType":"int32","storage":"computed"},
 				{"kind":"property","name":"RenderingProfile","type":"string","writable":true,"valueType":"Name","storage":"computed"},
@@ -6998,6 +7025,17 @@
 			"items": [
 				{"name":"Hybrid","value":0},
 				{"name":"PathTraced","value":1}
+			]
+		},
+		{
+			"name": "RaytraceProfile",
+			"items": [
+				{"name":"Off","value":0},
+				{"name":"Performance","value":1},
+				{"name":"Balanced","value":2},
+				{"name":"Quality","value":3},
+				{"name":"PathTraced","value":4},
+				{"name":"Custom","value":5}
 			]
 		},
 		{

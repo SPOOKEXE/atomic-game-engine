@@ -8,9 +8,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <string>
+#include <vector>
 
 TEST_SUITE_ID("engine.scene.raytrace-options")
 
@@ -160,4 +163,133 @@ TEST_CASE("raytrace options survive a snapshot and a clone", "[scene][raytrace-o
 	engine::core::ByteReader reader(writer.Bytes());
 	REQUIRE(restored.Load(reader));
 	CHECK(RaytraceOptionsOf(restored) == wanted);
+}
+
+TEST_CASE("Lighting has the ray tracing settings as properties", "[scene][raytrace-options]") {
+	RegisterSceneClasses();
+	Store store("raytrace-options.lighting");
+	const Entity lighting = Lighting(store);
+	const auto profile = [&] {
+		Name held;
+		REQUIRE(store.GetProperty(lighting, Name("RaytraceProfile"), &held, sizeof(held)));
+		return std::string(held.Text());
+	};
+	const auto bounces = [&] {
+		int32_t held = 0;
+		REQUIRE(store.GetProperty(lighting, Name("RaytraceBounces"), &held, sizeof(held)));
+		return held;
+	};
+
+	// Nothing is stored until something is asked for, and what that would be can be read.
+	CHECK(profile() == "Off");
+	CHECK(bounces() == RaytraceOptions{}.Bounces);
+	REQUIRE(Write(store, lighting, "RaytraceProfile", Name("Off")));
+	REQUIRE(Write(store, lighting, "RaytraceBounces", RaytraceOptions{}.Bounces));
+	CHECK_FALSE(store.Has<RaytraceOptions>(lighting));
+
+	// Each profile fills in the settings and is known by them.
+	for (const char *ready : {"Performance", "Balanced", "Quality", "PathTraced"}) {
+		INFO(ready);
+		REQUIRE(Write(store, lighting, "RaytraceProfile", Name(ready)));
+		CHECK(profile() == ready);
+		REQUIRE(RaytraceOptionsOf(store));
+		CHECK(RaytraceOptionsOf(store) == *store.Get<RaytraceOptions>(lighting));
+		CHECK(RaytraceOptionsOf(store)->Upscaler == RaytraceUpscaler::None);
+	}
+	CHECK(RaytraceOptionsOf(store)->Mode == RaytraceMode::PathTraced);
+	CHECK_FALSE(Write(store, lighting, "RaytraceProfile", Name("Fast")));
+
+	// One that differs makes it Custom, and putting it back names the profile again.
+	REQUIRE(Write(store, lighting, "RaytraceProfile", Name("Performance")));
+	REQUIRE(Write(store, lighting, "RaytraceBounces", int32_t(6)));
+	CHECK(profile() == "Custom");
+	CHECK(RaytraceOptionsOf(store)->Bounces == 6);
+	REQUIRE(Write(store, lighting, "RaytraceBounces", int32_t(2)));
+	CHECK(profile() == "Performance");
+
+	// Off and Custom are a switch that keeps the settings.
+	REQUIRE(Write(store, lighting, "RaytraceMaxDistance", 80.0f));
+	REQUIRE(Write(store, lighting, "RaytraceProfile", Name("Off")));
+	CHECK_FALSE(RaytraceOptionsOf(store));
+	CHECK(profile() == "Off");
+	REQUIRE(Write(store, lighting, "RaytraceProfile", Name("Custom")));
+	REQUIRE(RaytraceOptionsOf(store));
+	CHECK(RaytraceOptionsOf(store)->MaxDistance == 80.0f);
+	CHECK(RaytraceOptionsOf(store)->Bounces == 2);
+
+	// A player's own frame goes before them.
+	store.SetResource(LocalRenderingProfile{Name("Raster Upscaled")});
+	CHECK_FALSE(RaytraceOptionsOf(store));
+}
+
+TEST_CASE(
+	"an old RaytraceOptions under Lighting is what its properties are about", "[scene][raytrace-options]"
+) {
+	RegisterSceneClasses();
+	Store store("raytrace-options.child");
+	const Entity lighting = Lighting(store);
+	CHECK(RaytraceOptionsHolder(store, lighting) == lighting);
+	REQUIRE(Write(store, lighting, "RaytraceProfile", Name("PathTraced")));
+	const Entity rays = AddOptions(store, lighting);
+	CHECK(RaytraceOptionsHolder(store, lighting) == rays);
+	CHECK_FALSE(Classes::Describe(store.ClassOf(rays)).Retired.empty());
+
+	// It goes first, even while it is off.
+	CHECK_FALSE(RaytraceOptionsOf(store));
+	REQUIRE(Write(store, rays, "Bounces", int32_t(7)));
+	REQUIRE(Write(store, rays, "Enabled", true));
+	int32_t bounces = 0;
+	REQUIRE(store.GetProperty(lighting, Name("RaytraceBounces"), &bounces, sizeof(bounces)));
+	CHECK(bounces == 7);
+	// A write to Lighting is a write to it.
+	REQUIRE(Write(store, lighting, "RaytraceReflections", Name("Half")));
+	CHECK(store.Get<RaytraceOptions>(rays)->Reflections == RaytraceResolution::Half);
+	CHECK(RaytraceOptionsOf(store) == *store.Get<RaytraceOptions>(rays));
+	// With it gone, Lighting has what was its own.
+	store.DestroyInstance(rays);
+	REQUIRE(RaytraceOptionsOf(store));
+	CHECK(RaytraceProfileOf(*RaytraceOptionsOf(store)) == RaytraceProfile::PathTraced);
+}
+
+TEST_CASE("a ray tracing setting shows while something reads it", "[scene][raytrace-options]") {
+	RegisterSceneClasses();
+	Store store("raytrace-options.applies");
+	const Entity lighting = Lighting(store);
+	std::vector<std::string> groups;
+	const auto shown = [&] {
+		std::vector<std::string> names;
+		groups.clear();
+		for (const auto &property : store.PropertiesOf(lighting)) {
+			if (!property.Spelling.starts_with("Raytrace")) continue;
+			if (property.Applies != nullptr && !property.Applies(store, lighting)) continue;
+			CHECK_FALSE(property.Description.empty());
+			names.emplace_back(property.Spelling);
+			groups.emplace_back(property.PropertiesTag.Text());
+		}
+		return names;
+	};
+	const auto has = [](const std::vector<std::string> &names, const char *name) {
+		return std::ranges::find(names, name) != names.end();
+	};
+	CHECK(shown() == std::vector<std::string>{"RaytraceProfile", "RaytraceEnabled"});
+
+	REQUIRE(Write(store, lighting, "RaytraceProfile", Name("Quality")));
+	const auto hybrid = shown();
+	CHECK(hybrid.front() == "RaytraceProfile");
+	// The common ones are together at the top.
+	CHECK(std::ranges::is_partitioned(groups, [](const std::string &group) {
+		return group == "Ray Tracing";
+	}));
+	for (const char *name :
+		 {"RaytraceBounces", "RaytraceMaxDistance", "RaytraceShadowRays", "RaytraceUpscaler"})
+		CHECK(has(hybrid, name));
+	CHECK_FALSE(has(hybrid, "RaytraceSharpness"));
+	CHECK_FALSE(has(hybrid, "RaytraceOcclusionDistance"));
+	REQUIRE(Write(store, lighting, "RaytraceUpscaler", Name("FSR2")));
+	REQUIRE(Write(store, lighting, "RaytraceOcclusionOnly", true));
+	CHECK(has(shown(), "RaytraceSharpness"));
+	CHECK(has(shown(), "RaytraceOcclusionDistance"));
+	REQUIRE(Write(store, lighting, "RaytraceProfile", Name("PathTraced")));
+	CHECK_FALSE(has(shown(), "RaytraceShadows"));
+	CHECK(has(shown(), "RaytraceIndirectRays"));
 }

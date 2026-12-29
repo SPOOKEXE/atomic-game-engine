@@ -1,4 +1,4 @@
-// The neon hall, which is drawn with rays by the `RaytraceOptions` it makes, and whose keys
+// The neon hall, which is drawn with rays by the settings it gives Lighting, and whose keys
 // change them while it runs.
 
 #include <engine/core/Paths.hpp>
@@ -43,7 +43,8 @@ namespace {
 }
 
 TEST_CASE(
-	"the neon hall is lit by its raytrace options, and its keys change them", "[examples][scene][raytrace]"
+	"the neon hall is lit by its ray tracing settings, and its keys change them",
+	"[examples][scene][raytrace]"
 ) {
 	const HallAssets assets;
 	Store store("neon_mirror_hall");
@@ -82,6 +83,11 @@ TEST_CASE(
 	const auto clouded = press(KeyCode::G);
 	REQUIRE(clouded);
 	CHECK(clouded->Refraction == RaytraceResolution::Off);
+	// Glass stays as it was set through every profile.
+	const auto balanced = press(KeyCode::T);
+	REQUIRE(balanced);
+	CHECK(balanced->Reflections == RaytraceResolution::Full);
+	CHECK(balanced->Refraction == RaytraceResolution::Off);
 	const auto paths = press(KeyCode::T);
 	REQUIRE(paths);
 	CHECK(paths->Mode == RaytraceMode::PathTraced);
@@ -101,12 +107,9 @@ TEST_CASE(
 		CHECK(upscaled->Upscaler == next);
 	}
 
-	// One set of options at a time, however often the keys are pressed.
-	size_t held = 0;
-	store.EachChild(ServiceOf(store, engine::ecs::Classes::Find(Name("Lighting"))), [&](Entity child) {
-		held += store.Has<RaytraceOptions>(child) ? 1 : 0;
-	});
-	CHECK(held == 1);
+	// They are Lighting's own, with no instance made for them.
+	CHECK(store.CountMatching<RaytraceOptions>() == 1);
+	CHECK(store.Has<RaytraceOptions>(ServiceOf(store, engine::ecs::Classes::Find(Name("Lighting")))));
 
 	// What shows whether glass bends: solid glass that turns.
 	const Entity hall = store.FindFirstChild(WorkspaceOf(store), "NeonMirrorHall");

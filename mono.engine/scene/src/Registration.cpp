@@ -3079,8 +3079,9 @@ namespace engine::scene {
 		 "On a child of `Lighting`: whether sun shafts contribute and their intensity, brightness "
 		 "threshold and spread radius."},
 		{"scene.RaytraceOptions",
-		 "On a child of `Lighting`: whether rays light the world, and the size, rays, reach and denoising "
-		 "of each part of the light. A host that draws turns it into a frame of its own."},
+		 "On `Lighting`, or on an old child of it, which goes first: whether rays light the world, and the "
+		 "size, rays, reach and denoising of each part of the light. A host that draws turns it into a "
+		 "frame of its own."},
 		{"scene.LODAuto",
 		 "Automatically produced coarse mesh artifacts, their triangle ratios, generation strategy, "
 		 "level count, projected quad-area target, and optional final billboard texture. On a container "

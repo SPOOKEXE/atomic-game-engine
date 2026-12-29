@@ -1226,6 +1226,9 @@ end
 declare extern type Enum_RaytraceMode extends EnumItem with
 end
 
+declare extern type Enum_RaytraceProfile extends EnumItem with
+end
+
 declare extern type Enum_RaytraceResolution extends EnumItem with
 end
 
@@ -2056,6 +2059,14 @@ declare Enum: {
 	RaytraceMode: {
 		Hybrid: Enum_RaytraceMode,
 		PathTraced: Enum_RaytraceMode,
+	},
+	RaytraceProfile: {
+		Off: Enum_RaytraceProfile,
+		Performance: Enum_RaytraceProfile,
+		Balanced: Enum_RaytraceProfile,
+		Quality: Enum_RaytraceProfile,
+		PathTraced: Enum_RaytraceProfile,
+		Custom: Enum_RaytraceProfile,
 	},
 	RaytraceResolution: {
 		Off: Enum_RaytraceResolution,
@@ -4743,6 +4754,7 @@ declare extern type FootLockController extends Instance with
 	Weight: number
 end
 
+-- Deprecated. Kept for old saves and scripts. Use RaytraceProfile and the other Raytrace properties of Lighting, which read and write the first RaytraceOptions under it while there is one.
 declare extern type RaytraceOptions extends Instance with
 	BounceSteps: number
 	Bounces: number
@@ -6112,6 +6124,33 @@ declare extern type Lighting extends Service with
 	OutdoorAmbient: Color3
 	read PostProcessShader: string
 	write PostProcessShader: string?
+	RaytraceBounceSteps: number
+	RaytraceBounces: number
+	RaytraceBrightestRay: number
+	RaytraceDenoisePasses: number
+	RaytraceDetail: number
+	RaytraceEnabled: boolean
+	RaytraceGlobalIllumination: Enum_RaytraceResolution
+	RaytraceHistoryFrames: number
+	RaytraceIndirectRays: number
+	RaytraceMaxDistance: number
+	RaytraceMaxTriangles: number
+	RaytraceMode: Enum_RaytraceMode
+	RaytraceOcclusionDistance: number
+	RaytraceOcclusionOnly: boolean
+	RaytraceProfile: Enum_RaytraceProfile
+	RaytraceReflectionRays: number
+	RaytraceReflectionRoughness: number
+	RaytraceReflections: Enum_RaytraceResolution
+	RaytraceRefraction: Enum_RaytraceResolution
+	RaytraceRefractionRays: number
+	RaytraceResolutionScale: number
+	RaytraceRestDistance: number
+	RaytraceShadowRays: number
+	RaytraceShadows: Enum_RaytraceResolution
+	RaytraceSharpness: number
+	RaytraceSunSize: number
+	RaytraceUpscaler: Enum_RaytraceUpscaler
 	RenderFeatureDisableMask: number
 	RenderFeatureEnableMask: number
 	read RenderingProfile: string

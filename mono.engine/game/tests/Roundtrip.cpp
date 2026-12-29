@@ -3161,3 +3161,63 @@ TEST_CASE("a game as large as a world may be opens again", "[game][roundtrip]") 
 	REQUIRE(opened);
 	CHECK(loaded.Find(Name("Start")).IsValid());
 }
+
+TEST_CASE("Lighting's ray tracing settings are saved with it", "[game][roundtrip][raytrace]") {
+	using namespace engine;
+	game::RegisterGameClasses();
+	const auto lightingOf = [](const Store &store) {
+		return scene::ServiceOf(store, ecs::Classes::Find(Name("Lighting")));
+	};
+	const auto write = [](Store &store, Entity instance, const char *name, auto value) {
+		REQUIRE(store.SetProperty(instance, Name(name), &value, sizeof(value)));
+	};
+	const auto reload = [](Store &source, Store &restored, Entity instance) {
+		const std::string document = game::WriteInstanceDocument(source, instance);
+		REQUIRE_FALSE(document.empty());
+		std::string error;
+		const Entity copy = game::ReadInstanceDocument(restored, document, NULL_ENTITY, error);
+		INFO(error);
+		REQUIRE(copy != NULL_ENTITY);
+		return document;
+	};
+	Store source("game.raytrace.source");
+	scene::InstallServices(source);
+	const Entity lighting = lightingOf(source);
+
+	SECTION("a profile with one setting changed") {
+		write(source, lighting, "RaytraceProfile", Name("Performance"));
+		write(source, lighting, "RaytraceBounces", int32_t(5));
+		Store restored("game.raytrace.restored");
+		const std::string document = reload(source, restored, lighting);
+		// The settings are written, not the name of the profile.
+		CHECK(document.find("RaytraceBounces") != std::string::npos);
+		CHECK(document.find("RaytraceProfile") == std::string::npos);
+		CHECK(scene::RaytraceOptionsOf(source));
+		CHECK(scene::RaytraceOptionsOf(restored) == scene::RaytraceOptionsOf(source));
+	}
+	SECTION("settings that are switched off") {
+		write(source, lighting, "RaytraceProfile", Name("PathTraced"));
+		write(source, lighting, "RaytraceEnabled", false);
+		Store restored("game.raytrace.off");
+		(void)reload(source, restored, lighting);
+		CHECK_FALSE(scene::RaytraceOptionsOf(restored));
+		REQUIRE(restored.Get<scene::RaytraceOptions>(lightingOf(restored)) != nullptr);
+		CHECK(
+			*restored.Get<scene::RaytraceOptions>(lightingOf(restored)) ==
+			*source.Get<scene::RaytraceOptions>(lighting)
+		);
+	}
+	SECTION("an old child stays the only one that has them") {
+		const Entity rays = source.CreateInstance(ecs::Classes::Find(Name("RaytraceOptions")), "Rays");
+		REQUIRE(source.SetParent(rays, lighting));
+		write(source, lighting, "RaytraceProfile", Name("Balanced"));
+		REQUIRE(scene::RaytraceOptionsOf(source));
+		Store restored("game.raytrace.child");
+		(void)reload(source, restored, lighting);
+		const Entity copy = lightingOf(restored);
+		CHECK(scene::RaytraceOptionsOf(restored) == scene::RaytraceOptionsOf(source));
+		CHECK_FALSE(restored.Has<scene::RaytraceOptions>(copy));
+		restored.DestroyInstance(restored.FindFirstChild(copy, "Rays"));
+		CHECK_FALSE(scene::RaytraceOptionsOf(restored));
+	}
+}

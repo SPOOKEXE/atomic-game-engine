@@ -35,6 +35,7 @@
 #include <engine/scene/editable/EditableImage.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/scene/environment/Atmosphere.hpp>
+#include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
 #include <engine/script/BakedProceduralReference.hpp>
 #include <engine/script/CharacterController.hpp>
@@ -134,6 +135,16 @@ namespace engine::game {
 
 		bool IsViewerCameraMode(const Store &store, Entity instance, const PropertyDescriptor &property) {
 			return IsViewerCameraMode(store.ClassOf(instance), property);
+		}
+
+		// Whether Lighting only answers for an old `RaytraceOptions` under it. The document has
+		// that one as an instance, and a second copy would outlive it.
+		bool IsHeldByChild(const Store &store, Entity instance, const PropertyDescriptor &property) {
+			static const ecs::ComponentSet &RAYS =
+				ecs::ComponentSet::Intern({ecs::Components::Of<scene::RaytraceOptions>()});
+			static const ecs::ClassId LIGHTING = Classes::Find(core::Name("Lighting"));
+			return property.Reads == &RAYS && store.ClassOf(instance) == LIGHTING &&
+				   scene::RaytraceOptionsHolder(store, instance) != instance;
 		}
 
 		bool DecodeDocumentProperty(
@@ -470,6 +481,7 @@ namespace engine::game {
 				// CameraType is the current viewer's controller mode, not a value
 				// owned by the camera. It cannot be restored before a viewer exists.
 				if (IsViewerCameraMode(store, instance, descriptor)) continue;
+				if (IsHeldByChild(store, instance, descriptor)) continue;
 
 				PropertyValue value;
 				if (!ReadProperty(store, instance, descriptor, value)) {

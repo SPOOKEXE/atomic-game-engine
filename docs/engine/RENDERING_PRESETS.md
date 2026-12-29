@@ -49,7 +49,8 @@ and `Path Traced` those are drawn with `Ray Traced Performance`. `camera-graph` 
 drawn as views of their own use the raster frame.
 
 `RayTracedCourtyard` is a yard to compare them in: E steps to the next. `NeonMirrorHall` is
-a dark hall of mirrors, coloured glass and strips of light, set up with `RaytraceOptions`.
+a dark hall of mirrors, coloured glass and strips of light, set up with the ray tracing
+settings below.
 
 What they cost on an RTX 4090, all passes at 1280 by 720, measured on the device:
 
@@ -113,62 +114,90 @@ The images kept for traced light, for each view that uses it:
 Glass in view adds 64 bytes for each pixel of the size it is traced at.
 A view that changes to another profile gives them back.
 
-## RaytraceOptions
+## Ray tracing settings
 
-A `RaytraceOptions` under `Lighting` turns rays on for a world and sets each part of them
-one by one, with no frame of your own to write. It is off until `Enabled` is set. Its
-defaults trace the light as `Ray Traced Quality` does, for every pixel of the view and with
-no upscaler, so what you see is what the rays found.
+`Lighting` can turn rays on for a world and set each part of them one by one, with no frame
+of your own to write. Select it in Studio and open `Ray Tracing` in Properties, or set the
+same properties from a script on the server:
 
 ```lua
-local rays = Instance.new("RaytraceOptions")
-rays.GlobalIllumination = Enum.RaytraceResolution.Quarter
-rays.Enabled = true
-rays.Parent = game:GetService("Lighting")
+local Lighting = game:GetService("Lighting")
+Lighting.RaytraceProfile = Enum.RaytraceProfile.Balanced
+Lighting.RaytraceBounces = 4
 ```
+
+`RaytraceProfile` fills in all the settings at once. Every profile draws and traces every pixel
+of the view, with no upscaler:
+
+| `RaytraceProfile` | Shadows | Indirect light | Reflections | Glass | Bounces | `BounceSteps` |
+|---|---|---|---|---|---|---|
+| `Off` | the settings stay as they are, and `Lighting.RenderingProfile` draws the world | | | | | |
+| `Performance` | `Full` | `Quarter` | `Half` | `Half` | 2 | 384 |
+| `Balanced` | `Full` | `Quarter` | `Full` | `Full` | 3 | 384 |
+| `Quality` | `Full` | `Half` | `Full` | `Full` | 4 | 0 |
+| `PathTraced` | rays, every pixel | paths, `Full` | the same paths | `Full` | 4 | |
+| `Custom` | whatever the settings say | | | | | |
+
+`Performance`, `Quality` and `PathTraced` have the light of the frames `Ray Traced Performance`,
+`Ray Traced Quality` and `Path Traced`. Those draw fewer pixels and build the picture back up,
+so they are faster and softer.
+
+The profile is worked out from the settings and not stored. One setting that differs makes it
+`Custom`, and putting it back names the profile again. Choosing `Off` or `Custom` only switches
+the rays, as `RaytraceEnabled` does. `Custom` with the settings of a profile reads as that
+profile.
 
 | Property | What it does | Default |
 |---|---|---|
-| `Enabled` | whether rays light the world | false |
-| `Mode` | `Hybrid` rasterises surfaces and traces what the rows below name; `PathTraced` follows paths for all of the light | `Hybrid` |
-| `Shadows`, `GlobalIllumination`, `Reflections`, `Refraction` | the size each is traced at: `Off`, `Quarter`, `Half`, `Full` | `Full`, `Half`, `Full`, `Full` |
-| `ShadowRays`, `IndirectRays`, `ReflectionRays`, `RefractionRays` | rays a traced pixel, 1 to 16 | 1 |
-| `SunSize` | degrees across the sun | 0.53 |
-| `Bounces` | surfaces after the first that light may come off, 1 to 8 | 4 |
-| `BounceSteps` | tree nodes a bounced path may read, 0 for all | 0 |
-| `OcclusionOnly`, `OcclusionDistance` | only how open a surface is, within so many metres | false, 3 |
-| `ReflectionRoughness` | rougher surfaces send no ray for a reflection | 0.6 |
-| `MaxDistance`, `RestDistance` | `distance` and `rest-distance` below | 0, 100 |
-| `Detail` | `far-detail` below | 1 |
-| `MaxTriangles`, `BrightestRay` | `most-triangles` and `brightest-ray` below | 1,048,576, 32 |
-| `HistoryFrames` | frames a pixel averages, 1 to 256 | 32 |
-| `DenoisePasses` | times a pixel is blended with its neighbours, 1 to 6 | 5 |
-| `Upscaler` | what builds a smaller picture up: `None`, `Temporal`, `FSR1` or `FSR2` | `None` |
-| `ResolutionScale`, `Sharpness` | how small the picture is drawn for the upscaler, and how much it is sharpened; not used with `None` | 0.75, 0.2 |
+| `RaytraceEnabled` | whether rays light the world | false |
+| `RaytraceMode` | `Hybrid` rasterises surfaces and traces what the rows below name; `PathTraced` follows paths for all of the light | `Hybrid` |
+| `RaytraceBounces` | surfaces after the first that light may come off, 1 to 8 | 4 |
+| `RaytraceShadows`, `RaytraceGlobalIllumination`, `RaytraceReflections`, `RaytraceRefraction` | the size each is traced at: `Off`, `Quarter`, `Half`, `Full` | `Full`, `Half`, `Full`, `Full` |
+| `RaytraceMaxDistance` | `distance` below: metres past which nothing is traced, 0 for no end | 0 |
+| `RaytraceUpscaler` | what builds a smaller picture up: `None`, `Temporal`, `FSR1` or `FSR2` | `None` |
+| `RaytraceResolutionScale`, `RaytraceSharpness` | how small the picture is drawn for the upscaler, and how much it is sharpened; not used with `None` | 0.75, 0.2 |
+| `RaytraceShadowRays`, `RaytraceIndirectRays`, `RaytraceReflectionRays`, `RaytraceRefractionRays` | rays a traced pixel, 1 to 16 | 1 |
+| `RaytraceSunSize` | degrees across the sun | 0.53 |
+| `RaytraceBounceSteps` | tree nodes a bounced path may read, 0 for all | 0 |
+| `RaytraceReflectionRoughness` | rougher surfaces send no ray for a reflection | 0.6 |
+| `RaytraceOcclusionOnly`, `RaytraceOcclusionDistance` | only how open a surface is, within so many metres | false, 3 |
+| `RaytraceRestDistance` | `rest-distance` below | 100 |
+| `RaytraceDetail` | `far-detail` below | 1 |
+| `RaytraceMaxTriangles`, `RaytraceBrightestRay` | `most-triangles` and `brightest-ray` below | 1,048,576, 32 |
+| `RaytraceHistoryFrames` | frames a pixel averages, 1 to 256 | 32 |
+| `RaytraceDenoisePasses` | times a pixel is blended with its neighbours, 1 to 6 | 5 |
 
-Without an upscaler edges are not smoothed. `Temporal` with a `ResolutionScale` of 1 draws
-every pixel too and smooths them.
+Studio hides the settings that do nothing as the others are: all of them while the rays are
+off, and the sharpness without an upscaler.
+
+Without an upscaler edges are not smoothed. `Temporal` with a `RaytraceResolutionScale` of 1
+draws every pixel too and smooths them.
 
 A number out of its range is held to it. `PathTraced` has one size, rays and bounces for
 all light but glass, those of the global illumination, and takes `Off` for `Quarter`.
 
 Two of them trade a faster picture for one that settles over time. A lower size has rays
-in fewer pixels and fills in the rest from the pixels around, and `HistoryFrames` keeps
-adding frames while the view rests. Both blur sharp mirrors first, so keep `Reflections`
-at `Full` where a mirror fills the view.
+in fewer pixels and fills in the rest from the pixels around, and `RaytraceHistoryFrames` keeps
+adding frames while the view rests. Both blur sharp mirrors first, so keep
+`RaytraceReflections` at `Full` where a mirror fills the view.
 
 What a world is drawn with, the first that applies:
 
 1. `client --rendering-profile`, and the choice made in Studio's picker.
 2. A `Lighting.RenderingProfile` that a player's own script set.
-3. The first `RaytraceOptions` under `Lighting`, when it is enabled.
+3. The ray tracing settings of `Lighting`, when they are on.
 4. `Lighting.RenderingProfile` as the world has it, which is what a world falls back to
-   when its options are off or a machine cannot run them.
+   when the settings are off or a machine cannot run them.
 5. The world's own setting.
 
-It is saved and replicated, and the server's word holds: a joined player's script cannot
-change it, so a graphics menu sets `RenderingProfile`. The pictures of cameras in the world
+They are saved and replicated, and the server's word holds: a joined player's script cannot
+change them, so a graphics menu sets `RenderingProfile`. The pictures of cameras in the world
 stay on `Ray Traced Performance`.
+
+The settings were a `RaytraceOptions` instance under `Lighting` before. Saved worlds and scripts
+that have one work as they did. The first one under `Lighting` goes before the settings
+`Lighting` has of its own, even while it is off, and the properties above read and write it.
+Studio says so in Properties. To do without it, delete it and set the properties again.
 
 ## The `ray-trace` node
 
@@ -213,6 +242,7 @@ uses. The sun has a shadow ray of its own at full size, so its edge stays sharp.
 | `brightest-ray` | the most light one ray may bring; lower has fewer specks and less light | 32 |
 | `history` | frames averaged while things move, four times as many at rest | 32 |
 | `blur` | passes of the blur, each twice as wide | 5 |
+| `light-cache` | `on` lets paths end at [light kept by place](#light-kept-by-place), `off` follows each to its end | `on` |
 
 A ray or two a pixel is mostly noise. Each answer is averaged with the frames before
 and blurred along surfaces, the more the less is known of a pixel. This is
@@ -236,6 +266,44 @@ Changes under 4 percent of the light, and mirrors, take as long as `history` doe
 [ReBLUR](https://developer.download.nvidia.com/video/gputechconf/gtc/2020/presentations/s22699-fast-denoising-with-self-stabilizing-recurrent-blurs.pdf)
 and [ReSTIR GI](https://research.nvidia.com/publication/2021-06_restir-gi-path-resampling-real-time-path-tracing)
 were read and not built.
+
+## Light kept by place
+
+Most of a path's cost comes after the second surface it meets, for light too spread out to show
+where it came from. So a view keeps the light that falls on small cubes of its world, and its
+paths end at the first cube that is known:
+
+- A cube is 25 centimetres wide up to 8 metres from the eye and twice as wide each time the
+  distance doubles. It keeps the light of each of six ways to face apart.
+- 16,384 paths a frame look for that light, whatever the size of the picture: three of four
+  off the surfaces in view, the rest round the eye. They end in cubes too, so the light in
+  them has come off any number of surfaces.
+- A path of the picture ends at a cube only where it stands for more than the cube holds, and
+  never at a mirror or a very smooth surface. The surface the camera sees has none of its own
+  light from there.
+- Where a wall goes through a cube, a short ray asks whether a place is on the same side of it
+  as the light that was kept.
+- When a light changes, cubes average two paths for 16 frames where they average 32 at rest.
+- A cube nothing came by for 60 frames is given up.
+
+A table of 262,144 cubes takes 10.5 MB for each view and never grows. With no room left in it
+paths go on as they would without. `reference-trace` has no code that reads it.
+
+At 1280 by 720 with every pixel drawn and traced, on an RTX 4090 that another program used too,
+the fastest frame's rays, without the blur:
+
+| Demo | Frame | `off` | `on` |
+|---|---|---|---|
+| `PathTracedRoom` | `Ray Traced Quality` | 1.77 ms | 0.71 ms |
+| `RayTracedCourtyard` | `Ray Traced Quality` | 2.00 ms | 1.00 ms |
+| `RayTracedCourtyard` | `Path Traced` | 6.32 ms | 2.39 ms |
+| `NeonMirrorHall` | `Ray Traced Quality` | 10.2 ms | 9.4 ms |
+| `MixedForest` | `Ray Traced Quality` | 2.6 ms | 2.3 ms |
+
+A hall of mirrors spends its time on the way to the first surface that is no mirror, and a wood
+on rays that end in the sky, so both win little. `PathTracedRoom` is also nearer to
+`reference-trace`: off by 0.040 where it was 0.050, as light went off four surfaces at most and
+its corners were too dark. A room lit through a door is lighter for the same reason.
 
 ## Large views
 
@@ -370,6 +438,10 @@ not used. Saved worlds hold them, so the bits stay.
   have more steps at speed than at rest: the pane counts as smoke does, and old frames
   count for less there.
 - Rays run as compute shaders on any device. SDL_GPU has no hardware tracing.
+- Light kept by place is an average over a cube. A shadow or a colour smaller than that is
+  missing from light that came off two surfaces or more, and from what a rough surface mirrors.
+- When a lamp goes out its bounced light fades over about half a second, a little faster than
+  without `light-cache`.
 - When more things come than can be hung into the rays' tree one by one, a new tree is
   built beside it over some frames and then put on show in one. With 300 things jumping far
   away in every frame, that frame takes 17 ms among 21,000 things and 50 to 70 ms among

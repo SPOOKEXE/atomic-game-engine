@@ -187,3 +187,31 @@ TEST_CASE(
 	CHECK(InstallWorldFrame(none, renderer, 5, plain) == Name("Raster Upscaled#5"));
 	CHECK(renderer.Pipelines() == std::vector<Name>{Name("Raster Upscaled#5")});
 }
+
+TEST_CASE(
+	"the profiles light a world as the engine's frames of those names", "[render][pipeline][raytrace]"
+) {
+	const auto light = [](const graph::PipelineDocument &document, const char *node) {
+		std::vector<std::string> values;
+		const graph::RenderGraph built = Built(document);
+		for (const char *key : {"shadows", "indirect", "reflections", "bounces", "bounce-steps"})
+			if (const auto *value = NodeOf(built, node).Parameter(Name(key))) values.push_back(*value);
+		return values;
+	};
+	const auto asked = [](scene::RaytraceProfile profile) {
+		return RaytraceDocument(scene::WithRaytraceProfile({}, profile));
+	};
+	const auto frame = [](const char *name) { return *graph::BuiltinFrame(Name(name)); };
+	CHECK(
+		light(asked(scene::RaytraceProfile::Performance), "ray-trace") ==
+		light(frame("Ray Traced Performance"), "ray-trace")
+	);
+	CheckSettings(
+		NodeOf(Built(asked(scene::RaytraceProfile::Quality)), "ray-trace"),
+		{{"shadows", "full"}, {"indirect", "half"}, {"reflections", "full"}, {"bounces", "4"}}
+	);
+	CheckSettings(
+		NodeOf(Built(asked(scene::RaytraceProfile::PathTraced)), "path-trace"),
+		{{"scale", "full"}, {"bounces", "5"}}
+	);
+}

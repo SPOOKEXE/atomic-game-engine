@@ -1,10 +1,10 @@
 --!strict
 
 -- A dark hall of neon frames, mirrors and glass: every light in it is a glowing part, and nearly every surface shows
--- another one. It is drawn with rays by the `RaytraceOptions` under `Lighting`.
+-- another one. It is drawn with rays by the `Raytrace` properties of `Lighting`.
 --
 --   R         rays on or off
---   T         next preset: quality, fast, whole paths
+--   T         next profile: Quality, Performance, Balanced, PathTraced
 --   G         traced glass on or off
 --   U         next upscaler: none, FSR2, Temporal, FSR1
 --   drag      look round, by the DemoCamera
@@ -33,48 +33,21 @@ Lighting.Ambient = Color3.new(0, 0, 0)
 Lighting.OutdoorAmbient = Color3.new(0, 0, 0)
 Lighting.Brightness = 0
 
--- What each preset has other than the defaults, which are the best looking of the hybrid ones.
-type Preset = { Name: string, Set: (RaytraceOptions) -> () }
-local PRESETS: { Preset } = {
-	{ Name = "quality", Set = function(_) end },
-	{
-		Name = "fast",
-		Set = function(options)
-			options.GlobalIllumination = Enum.RaytraceResolution.Quarter
-			options.Reflections = Enum.RaytraceResolution.Half
-			options.Refraction = Enum.RaytraceResolution.Half
-			options.Bounces = 2
-			options.BounceSteps = 384
-		end,
-	},
-	{
-		Name = "paths",
-		Set = function(options)
-			options.Mode = Enum.RaytraceMode.PathTraced
-			options.GlobalIllumination = Enum.RaytraceResolution.Full
-		end,
-	},
-}
--- Without one every pixel is traced. The others trace the options' `ResolutionScale` of each side.
+local PROFILES =
+	{ Enum.RaytraceProfile.Quality, Enum.RaytraceProfile.Performance, Enum.RaytraceProfile.Balanced, Enum.RaytraceProfile.PathTraced }
+-- Without one every pixel is traced. The others trace `RaytraceResolutionScale` of each side.
 local UPSCALERS =
 	{ Enum.RaytraceUpscaler.None, Enum.RaytraceUpscaler.FSR2, Enum.RaytraceUpscaler.Temporal, Enum.RaytraceUpscaler.FSR1 }
-local preset, upscaler, traced, clear = 1, 1, true, true
-local rays: RaytraceOptions? = nil
+local profile, upscaler, traced, clear = 1, 1, true, true
 
--- A new set of options each time, so that a preset only says what it changes.
+-- A profile sets everything, so what a key changed goes on top of it.
 local function trace()
-	local options = Instance.new("RaytraceOptions")
-	PRESETS[preset].Set(options)
+	Lighting.RaytraceProfile = PROFILES[profile]
 	if not clear then
-		options.Refraction = Enum.RaytraceResolution.Off
+		Lighting.RaytraceRefraction = Enum.RaytraceResolution.Off
 	end
-	options.Upscaler = UPSCALERS[upscaler]
-	options.Enabled = traced
-	if rays then
-		rays:Destroy()
-	end
-	options.Parent = Lighting
-	rays = options
+	Lighting.RaytraceUpscaler = UPSCALERS[upscaler]
+	Lighting.RaytraceEnabled = traced
 end
 trace()
 
@@ -83,7 +56,7 @@ local KEYS: { [string]: () -> () } = {
 		traced = not traced
 	end,
 	T = function()
-		preset = preset % #PRESETS + 1
+		profile = profile % #PROFILES + 1
 	end,
 	G = function()
 		clear = not clear
@@ -103,7 +76,7 @@ control.OnServerEvent:Connect(function(_sender: Player?, key: any)
 	press()
 	trace()
 	print(
-		`rays {if traced then "on" else "off"}, preset {PRESETS[preset].Name}, traced glass {if clear then "on" else "off"}, `
+		`rays {if traced then "on" else "off"}, profile {PROFILES[profile].Name}, traced glass {if clear then "on" else "off"}, `
 			.. `upscaler {UPSCALERS[upscaler].Name}`
 	)
 end)

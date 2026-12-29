@@ -1,12 +1,13 @@
 #pragma once
 
-// Ray tracing as a child of the Lighting service: what a game asks of the rays that light
-// its world, one option each. It names no graph node, so a server holds it like any other
-// setting, and `render::RaytraceDocument` turns it into a frame.
+// The ray tracing settings of the Lighting service: what a game asks of the rays that light
+// its world, one option each. They name no graph node, so a server holds them like any other
+// setting, and `render::RaytraceDocument` turns them into a frame.
 //
 // @tier L7 · shared
 
 #include <engine/ecs/ClassId.hpp>
+#include <engine/ecs/Entity.hpp>
 #include <engine/ecs/StoreFwd.hpp>
 
 #include <cstdint>
@@ -24,8 +25,19 @@ namespace engine::scene {
 	// What builds the picture up from the pixels drawn. `None` draws every pixel of the view.
 	enum class RaytraceUpscaler : uint8_t { None, Temporal, FSR1, FSR2 };
 
-	// The defaults trace every pixel of the view: the lights of the engine's `Ray Traced
-	// Quality` frame without its upscaler.
+	// Ready choices of all the settings, cheapest first. The three with a name in common with
+	// one of the engine's traced frames light the world as it does, for every pixel of the view
+	// and with no upscaler. `Balanced` has the mirrors and glass of `Quality` and nearly the
+	// indirect light of `Performance`.
+	//
+	// @since v0.28
+	enum class RaytraceProfile : uint8_t { Off, Performance, Balanced, Quality, PathTraced, Custom };
+
+	// The `Raytrace` properties of `Lighting`, in a component the first write adds. The defaults
+	// are the `Quality` profile, switched off.
+	//
+	// They were an instance of their own once, a child of `Lighting`. That class still works;
+	// see `RaytraceOptionsHolder`.
 	//
 	// @since v0.28
 	struct RaytraceOptions {
@@ -88,9 +100,29 @@ namespace engine::scene {
 	// Options with every number in the range its property documents.
 	RaytraceOptions ClampedRaytraceOptions(RaytraceOptions options);
 
-	// The options this machine draws a world with, clamped: the first `RaytraceOptions` under
-	// `Lighting`, or nothing when that is off or missing. Nothing either on a joined machine
-	// that picked a `Lighting.RenderingProfile` for itself, since a player's choice goes first.
+	// Which profile the options are. Nothing remembers the one that was chosen, so any setting
+	// that differs makes it `Custom`.
+	//
+	// @since v0.28
+	RaytraceProfile RaytraceProfileOf(const RaytraceOptions &options);
+
+	// The options after somebody chose a profile. `Off` and `Custom` only switch the rays, and
+	// every other one sets all there is.
+	//
+	// @since v0.28
+	RaytraceOptions WithRaytraceProfile(RaytraceOptions options, RaytraceProfile profile);
+
+	// The instance whose `RaytraceOptions` are those of a Lighting service: the first
+	// `RaytraceOptions` instance under it, which old games and scripts have, or else the service
+	// itself, which may hold none yet. The service's properties read and write that one, so the
+	// two never disagree.
+	//
+	// @since v0.28
+	ecs::Entity RaytraceOptionsHolder(const ecs::Store &store, ecs::Entity lighting);
+
+	// The options this machine draws a world with, clamped, or nothing when they are off or
+	// missing. Nothing either on a joined machine that picked a `Lighting.RenderingProfile` for
+	// itself, since a player's choice goes first.
 	//
 	// @param store The world.
 	// @since v0.28
@@ -100,5 +132,6 @@ namespace engine::scene {
 	//@{
 	void RegisterRaytraceOptionsComponent();
 	void RegisterRaytraceOptionsClass(ecs::ClassId instance);
+	void RegisterRaytraceLightingProperties(ecs::ClassId lighting);
 	//@}
 }
