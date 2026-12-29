@@ -288,6 +288,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   clock, the wind or the camera: those are uniforms, or the shaders' own work. The camera is
   allowed to change them once in several metres, for the fields whose `Found` no longer covers
   where it is. `FoliageSends.cpp` holds that by counting bytes.
+- Trodden ways are `TrampleWindow`'s cells, kept with the `Scene`. A cell holds times, never how
+  far a plant has risen, so a trail that stands or rises sends nothing. Cells are numbered from
+  the world's own zero: do not make them relative to the origin or the eye. The wide sun
+  maps and the impostors know no trail.
 - A species, a field and its batches keep their places in every table while they are used, so
   what one field does sends and walks nothing of the others. A new table keeps to that.
 - A walk therefore makes room for every place its eye may move to before the next one.
@@ -317,6 +321,10 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   look different over time has to be added to `PartImpostorPlain`, and one that
   looks different from its neighbours to `PartImpostorKey` and to the look that
   `PartImpostors::Want` hashes.
+- Atlases are BC7 where the device reads it (`impostor-pack.comp`), so a pass cannot draw into one:
+  it draws into the row images, and they are packed. Without that shader beside the program the
+  library keeps plain pixels, which is how to compare the two. A test that fills all places makes
+  them few with `ImpostorLibrary::Limit`.
 - The limits of `AcceptsImpostor` are measured. Change them with the shapes of
   `ImpostorPicture.cpp` in view.
 - A part shown as an impostor leaves the camera's draw list and nothing else. A pass

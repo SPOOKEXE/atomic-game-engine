@@ -279,11 +279,12 @@ Stage 1 chose 16 by 16 views over the whole sphere with 64 pixel tiles, and one 
 
 | Planned | Built | Why |
 |---|---|---|
-| Pages of four meshes, 12 x 12 views each | One set of images a mesh, 16 x 16 views | Stage 1 needed 16 x 16, and 16 meshes are at most 16 draws |
+| Pages of four meshes, 12 x 12 views each | One set of images a mesh, 16 x 16 views | Stage 1 needed 16 x 16, and 64 meshes are at most 64 draws |
+| 16 meshes at 16 MiB each | 64 at 4 MiB each, packed into BC7 on the device. 16 as before where it cannot read that | A mixed wood has some 42 meshes, and those without an atlas stayed coarse meshes. Half a sphere of 12 x 12 views would have been 28 meshes and no view from below |
 | Refusal by kind of mesh only | Also by picture: the finished atlas is compared with the mesh from 16 directions between the baked ones, over all of them and in the worst one | Answer 1. The average alone let the lattice tower through |
 | Chosen in `ViewRecordingPack.cpp` | Chosen in `PartImpostors::Select`, when the camera's rows are put in order | The row leaves the camera's list once, and every other pass keeps it |
 | Two more steps towards the shared point | One | The picture is as good, for a third less GPU time |
-| Any mesh past its size | Also only if the view saves 8,192 triangles, unless an author gave a distance | 16 places are few, and an atlas for three crates is a waste |
+| Any mesh past its size | Also only if the view saves 8,192 triangles, unless an author gave a distance | An atlas for three crates is a waste |
 | Parts' shadows, mirrors and pictures from the square | The sun's middle and far maps, mirrors, doorways and mouths draw the square, by the camera's rule for sizes. The near map and the lamps' draw the mesh | The far map holds the whole world. The other lists are short and the mesh is always there |
 | Glow in a fourth image | A part that glows keeps its mesh | It would cost every other impostor a third more memory |
 | Studio panel with mesh, impostor and difference side by side | Two switches in the viewport, one that tints impostors and one that draws everything as one. The differences are measured by `ImpostorPicture.cpp` | The bake already refuses what looks wrong |

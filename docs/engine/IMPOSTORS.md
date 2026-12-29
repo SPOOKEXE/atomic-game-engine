@@ -200,7 +200,7 @@ and draws are exact. Times are the median, and the worst frame in brackets.
 | The sun's middle map, GPU | 2.99 ms (3.21) | 0.30 ms (0.32) |
 | The sun's far map, GPU | 5.69 ms (5.71) | 0.11 ms (0.12) |
 | All passes, GPU | 15.2 ms (15.8) | 1.5 ms (1.8) |
-| Atlases | none | 16 MiB |
+| Atlases, not packed | none | 16 MiB |
 | **10,000 parts of 20 meshes** | | |
 | Triangles | 6,681,564 | 335,450 |
 | Draws | 71 | 84 |
@@ -209,14 +209,45 @@ and draws are exact. Times are the median, and the worst frame in brackets.
 | The sun's middle map, GPU | 0.30 ms (0.33) | 0.35 ms (0.87) |
 | The sun's far map, GPU | 0.09 ms (0.10) | 0.16 ms (0.38) |
 | All passes, GPU | 3.13 ms (3.52) | 2.15 ms (4.49) |
-| Atlases | none | 256 MiB |
+| Atlases, not packed | none | 256 MiB |
 
 The GPU's clock moves with its load. Compare the columns and not the numbers with other
 pages. In the shadow maps of the second scene the meshes cast coarse copies of themselves,
 which cost no more than impostors.
 
-In the second scene 7,027 of the parts are impostors, in 16 draws. Only 16 of its 20
-meshes can have an atlas at a time, so the others stay meshes, in the shadow too.
+This was measured before atlases were packed, with 16 places. In the second scene 7,027 of the
+parts were impostors, in 16 draws, and 4 of its 20 meshes had no place and stayed meshes, in
+the shadow too.
+
+**A mixed wood** of 42 meshes, which are seven kinds of tree with six individuals each: 100,000
+trees on 2.5 km by 2.5 km, `dev` preset, RTX 4090, 1920 by 1080, on a machine busy with other
+work. A program that is not kept drew it with 16 plain atlases and with packed ones by turns,
+three times each. Times are the middle one of three medians over 100 frames, and triangles are
+exact.
+
+| | 16 plain atlases | 42 packed ones |
+|---|---|---|
+| Meshes with an impostor | 16 of 42 | 42 of 42 |
+| Atlases | 256 MiB | 168 MiB |
+| From above: triangles in the camera | 44,075,600 | 21,624,770 |
+| From above: triangles in the middle and in the far map, each | 1,681,566 | 11,158 |
+| From above: plants, GPU | 6.36 ms | 3.11 ms |
+| From above: middle map, GPU | 0.25 ms | 0.05 ms |
+| From above: far map, GPU | 0.19 ms | 0.03 ms |
+| From above: all passes, GPU | 7.53 ms | 3.89 ms |
+| Inside the wood: triangles in the camera | 39,566,072 | 33,141,728 |
+| Inside the wood: triangles in the middle and in the far map, each | 4,132,950 | 27,060 |
+| Inside the wood: plants, GPU | 5.26 ms | 4.17 ms |
+| Inside the wood: middle map, GPU | 0.59 ms | 0.08 ms |
+| Inside the wood: far map, GPU | 0.44 ms | 0.04 ms |
+| Inside the wood: all passes, GPU | 7.84 ms | 5.43 ms |
+
+The demo `MixedForest` shows 41 impostors where it had 16.
+
+Packing costs a little of the picture. Over the shapes of `ImpostorPicture.cpp`, against the
+same atlases not packed, the outline is 0.0004 worse on average and 0.004 at most, the colour
+0.0007 and 0.0023, and what changes from frame to frame while an impostor turns, as a multiple
+of what changes in its mesh, is 0.04 higher and 0.07 at most.
 
 **Shade alone**, for 100,000 birches whose simplest mesh has 624 triangles. The camera
 draws the same meshes in both columns, and the atlas is 15 MiB:
@@ -233,7 +264,9 @@ draws the same meshes in both columns, and the atlas is 15 MiB:
 **One bake** of a tree with 8,986 triangles takes 19 frames, 124 ms when nothing waits
 between them. While it runs a frame takes 5.5 ms where it took 4.9 ms, and the worst frame
 18.5 ms where it was 16.5 ms. The bake itself is 0.08 ms on the GPU (0.68) and 0.09 ms on
-the CPU. The first bake after a start is no slower: its longest frame was 14.6 ms.
+the CPU. The first bake after a start is no slower: its longest frame was 14.6 ms. That was
+before atlases were packed. In the mixed wood a frame that bakes takes 0.40 ms on the GPU
+where it took 0.20 ms, and one mesh after the other takes 25 frames where it took 23.
 
 A mesh of a million triangles takes 293 frames of 0.25 ms on the GPU (0.32). When a frame
 drew 16 views of any mesh it was 19 frames of 3.97 ms. Its two million vertices were read
