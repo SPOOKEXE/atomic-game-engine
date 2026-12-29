@@ -52,17 +52,37 @@ Targets: the window, 720, 1080, 1440 or 2160 lines, in the window's own shape.
 | S3 | The choice over any frame: `UpscaledDocument` | it works on every built-in 3D frame and a game's own, and says why where it cannot |
 | S4 | Client: settings, command line and menu. Server: settings. Studio: Client Settings and preferences | each is tested without a window |
 | S5 | `dlss` | the same test limits as `fsr2` on an NVIDIA card, and a clean refusal on any other |
-| S6 | `neural` | at least 10 % less error than `temporal` on scenes it was not trained on, else it does not ship |
+| S6 | `neural` | at least 10 % less error than `temporal`, still and moving, on demos it was not trained on, no more flicker, and 2 ms at 1440 lines, else it does not ship |
 | S7 | Guide, skill rows, notices, benchmark rows | `just skills-check` |
 
 ## The network
 
-`temporal` stays as it is and keeps the history. The network cleans its picture before it is shown and never feeds the
-history, so its mistakes cannot add up, and it can be trained on single pictures. It works on drawn pixels: the four
-output pixels of each go in as channels and come out as a correction.
+`neural` is temporal: it takes the place of the fixed rules by which `temporal` mixes this frame with the history, and it
+carries a small state of its own from frame to frame. It does not paint. For each output pixel it answers how much of the
+history to keep and which of this frame's nearby samples to take, so a wrong answer is blurred or aliased and never a
+colour that was not drawn.
 
-It is trained on frames of the built-in demos against the same frame drawn at sixteen samples a pixel. The weights are in the shader.
-Nothing in it comes from another model, so there is no licence but ours.
+A tracker such as [CoWTracker2](https://facebookresearch.github.io/cowtracker2/) finds from video where every point went, which
+of them are hidden and which move by themselves. The engine knows all three for every pixel, so the network is told
+instead of having to guess:
+
+| Input, per drawn pixel | From |
+|---|---|
+| this frame's colour, and where in the pixel it was sampled | the scene and the camera's jitter |
+| the history's colour at this place, and how many frames are in it | the last output, moved by the exact velocity |
+| whether this place was hidden before | the last depth against this one, and whether it was another object |
+| how the thing moves by itself, and how that changed since the last frame | the velocity less the camera's part: rigid bodies, bones and cloth are in it |
+| the network's own state | its last output, moved the same way |
+
+What no velocity describes (particles, water, moving shadows, reflections) is what it has to learn from the colours.
+
+It is trained on runs of consecutive frames of the built-in demos, against the same frames drawn at sixteen samples a pixel,
+with whole demos kept back to judge it. The weights are in the shader. Nothing in it comes from another model, so there is
+no licence but ours: the code and weights of CoWTracker2 and
+[ActionMeshV2](https://actionmeshv2.rsabathier.com/) are for noncommercial research only, and both run on finished video.
+
+A frame at 125 a second has 8 ms for everything. The upscaler gets 2 of them at 1440 lines on the RTX 4090, and at most 4 at
+2160.
 
 ## Not built
 
