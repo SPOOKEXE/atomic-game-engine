@@ -39,6 +39,15 @@ SYNCHRONIZATION AND LIFETIME
     was confirmed; an unconfirmed drain logs an error and callbacks abandon native
     handles.
 
+FOREIGN COMMANDS
+    A second table, AtomicGpuNativeV1, is published for every Vulkan device. It
+    lends an open command buffer and the image behind a texture to a library that
+    records its own commands (render/src/upscale/Dlss.cpp), and does the layout
+    transitions on SDL's own terms. The extensions such a library needs are named
+    by a device property and enabled together, only where the device lists them all.
+    One instance extension they rest on can be named with them. Validation: DLSS on an
+    RTX 4090 under the Khronos layer, which named no image of ours.
+
 VALIDATION
     An isolated headless RTX 4090 fixture passed ordinary opt-out and opt-in paths:
     transfer buffer/texture upload, semaphore handoff, actual compute dispatch,
@@ -105,7 +114,7 @@ index f1803724a..448401cfd 100644
  extern SDL_GPUBootstrap D3D12Driver;
  extern SDL_GPUBootstrap MetalDriver;
 diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
-index 1bb64afe9..2e92c63c9 100644
+index 1bb64afe9..7fab54488 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
 @@ -34,6 +34,18 @@
@@ -166,7 +175,7 @@ index 1bb64afe9..2e92c63c9 100644
      VkCommandPool commandPool;
  
      VulkanCommandBuffer **inactiveCommandBuffers;
-@@ -1159,6 +1180,28 @@ struct VulkanRenderer
+@@ -1159,6 +1180,30 @@ struct VulkanRenderer
      VkQueue unifiedQueue;
      SDL_AtomicInt cancellationInitializationFault;
      VulkanCommandBuffer *failedCancellations;
@@ -185,6 +194,8 @@ index 1bb64afe9..2e92c63c9 100644
 +    Uint32 atomicSharingCount;
 +#ifdef ATOMIC_GPU_QUEUE_EXTENSION
 +    AtomicGpuQueuesV1 atomicApi;
++    AtomicGpuNativeV1 atomicNative;
++    const AtomicGpuOptionalExtensions *atomicOptional;
 +    struct {
 +        void (SDLCALL *cleanup)(void *userdata, bool resourcesRetired);
 +        void *userdata;
@@ -195,7 +206,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      VulkanCommandBuffer **submittedCommandBuffers;
      Uint32 submittedCommandBufferCount;
-@@ -2675,6 +2718,14 @@ static void VULKAN_INTERNAL_BufferMemoryBarrier(
+@@ -2675,6 +2720,14 @@ static void VULKAN_INTERNAL_BufferMemoryBarrier(
          &dstStages,
          &memoryBarrier.dstAccessMask);
  
@@ -210,7 +221,7 @@ index 1bb64afe9..2e92c63c9 100644
      renderer->vkCmdPipelineBarrier(
          commandBuffer->commandBuffer,
          srcStages,
-@@ -2687,7 +2738,7 @@ static void VULKAN_INTERNAL_BufferMemoryBarrier(
+@@ -2687,7 +2740,7 @@ static void VULKAN_INTERNAL_BufferMemoryBarrier(
          0,
          NULL);
  
@@ -219,7 +230,7 @@ index 1bb64afe9..2e92c63c9 100644
  }
  
  static void VULKAN_INTERNAL_TextureMemoryBarrier(
-@@ -2803,6 +2854,14 @@ static void VULKAN_INTERNAL_TextureMemoryBarrier(
+@@ -2803,6 +2856,14 @@ static void VULKAN_INTERNAL_TextureMemoryBarrier(
          return;
      }
  
@@ -234,7 +245,7 @@ index 1bb64afe9..2e92c63c9 100644
      renderer->vkCmdPipelineBarrier(
          commandBuffer->commandBuffer,
          srcStages,
-@@ -3529,14 +3588,15 @@ static void SDLCALL VULKAN_INTERNAL_DescriptorSetLayoutHashDestroy(void *userdat
+@@ -3529,14 +3590,15 @@ static void SDLCALL VULKAN_INTERNAL_DescriptorSetLayoutHashDestroy(void *userdat
  
  static Uint32 SDLCALL VULKAN_INTERNAL_CommandPoolHashFunction(void *userdata, const void *key)
  {
@@ -252,7 +263,7 @@ index 1bb64afe9..2e92c63c9 100644
  }
  
  static void SDLCALL VULKAN_INTERNAL_CommandPoolHashDestroy(void *userdata, const void *key, const void *value)
-@@ -4275,7 +4335,7 @@ static VulkanBuffer *VULKAN_INTERNAL_CreateBuffer(
+@@ -4275,7 +4337,7 @@ static VulkanBuffer *VULKAN_INTERNAL_CreateBuffer(
      buffer->usage = usageFlags;
      buffer->type = type;
      buffer->markedForDestroy = false;
@@ -261,7 +272,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      createinfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
      createinfo.pNext = NULL;
-@@ -4285,6 +4345,11 @@ static VulkanBuffer *VULKAN_INTERNAL_CreateBuffer(
+@@ -4285,6 +4347,11 @@ static VulkanBuffer *VULKAN_INTERNAL_CreateBuffer(
      createinfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
      createinfo.queueFamilyIndexCount = 1;
      createinfo.pQueueFamilyIndices = &renderer->queueFamilyIndex;
@@ -273,7 +284,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      // Set transfer bits so we can defrag
      createinfo.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-@@ -5005,6 +5070,9 @@ static void VULKAN_DestroyDevice(
+@@ -5005,6 +5072,9 @@ static void VULKAN_DestroyDevice(
      VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
      VulkanMemorySubAllocator *allocator;
  
@@ -283,7 +294,7 @@ index 1bb64afe9..2e92c63c9 100644
      // Device destruction requires all other device calls to have ended.
      // An unproven repair must not enter another unbounded device-idle wait.
      // Do not destroy even a window fence while a repair remains pending.
-@@ -5032,7 +5100,32 @@ static void VULKAN_DestroyDevice(
+@@ -5032,7 +5102,32 @@ static void VULKAN_DestroyDevice(
  
      SDL_free(renderer->claimedWindows);
  
@@ -316,7 +327,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      SDL_free(renderer->submittedCommandBuffers);
  
-@@ -5876,6 +5969,11 @@ static VulkanTexture *VULKAN_INTERNAL_CreateTexture(
+@@ -5876,6 +5971,11 @@ static VulkanTexture *VULKAN_INTERNAL_CreateTexture(
      imageCreateInfo.queueFamilyIndexCount = 0;
      imageCreateInfo.pQueueFamilyIndices = NULL;
      imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -328,7 +339,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      vulkanResult = renderer->vkCreateImage(
          renderer->logicalDevice,
-@@ -9640,13 +9738,15 @@ static bool VULKAN_INTERNAL_AllocateCommandBuffer(
+@@ -9640,13 +9740,15 @@ static bool VULKAN_INTERNAL_AllocateCommandBuffer(
  
  static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
      VulkanRenderer *renderer,
@@ -345,7 +356,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      bool result = SDL_FindInHashTable(
          renderer->commandPoolHashTable,
-@@ -9662,7 +9762,7 @@ static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
+@@ -9662,7 +9764,7 @@ static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
      commandPoolCreateInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
      commandPoolCreateInfo.pNext = NULL;
      commandPoolCreateInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -354,7 +365,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      vulkanResult = renderer->vkCreateCommandPool(
          renderer->logicalDevice,
-@@ -9677,6 +9777,7 @@ static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
+@@ -9677,6 +9779,7 @@ static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
      }
  
      vulkanCommandPool->threadID = threadID;
@@ -362,7 +373,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      vulkanCommandPool->inactiveCommandBufferCapacity = 0;
      vulkanCommandPool->inactiveCommandBufferCount = 0;
-@@ -9691,6 +9792,7 @@ static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
+@@ -9691,6 +9794,7 @@ static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
  
      CommandPoolHashTableKey *allocedKey = SDL_malloc(sizeof(CommandPoolHashTableKey));
      allocedKey->threadID = threadID;
@@ -370,7 +381,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      SDL_InsertIntoHashTable(
          renderer->commandPoolHashTable,
-@@ -9702,7 +9804,8 @@ static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
+@@ -9702,7 +9806,8 @@ static VulkanCommandPool *VULKAN_INTERNAL_FetchCommandPool(
  
  static VulkanCommandBuffer *VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(
      VulkanRenderer *renderer,
@@ -380,7 +391,7 @@ index 1bb64afe9..2e92c63c9 100644
  {
      VulkanCommandPool *commandPool;
      VulkanCommandBuffer *commandBuffer;
-@@ -9711,7 +9814,7 @@ static VulkanCommandBuffer *VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(
+@@ -9711,7 +9816,7 @@ static VulkanCommandBuffer *VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(
          SDL_SetError("Texture cancellation initialization failed; recreate the GPU device");
          return NULL;
      }
@@ -389,7 +400,7 @@ index 1bb64afe9..2e92c63c9 100644
      if (commandPool == NULL) {
          return NULL;
      }
-@@ -9730,8 +9833,9 @@ static VulkanCommandBuffer *VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(
+@@ -9730,8 +9835,9 @@ static VulkanCommandBuffer *VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(
      return commandBuffer;
  }
  
@@ -401,7 +412,7 @@ index 1bb64afe9..2e92c63c9 100644
  {
      VulkanRenderer *renderer = (VulkanRenderer *)driverData;
      VkResult result;
-@@ -9739,16 +9843,34 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+@@ -9739,16 +9845,34 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
  
      SDL_ThreadID threadID = SDL_GetCurrentThreadID();
  
@@ -437,7 +448,7 @@ index 1bb64afe9..2e92c63c9 100644
      DescriptorSetCache *descriptorSetCache =
          VULKAN_INTERNAL_AcquireDescriptorSetCache(renderer);
  
-@@ -9831,15 +9953,22 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+@@ -9831,15 +9955,22 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
          commandBuffer->commandBuffer,
          VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
  
@@ -463,7 +474,7 @@ index 1bb64afe9..2e92c63c9 100644
  static bool VULKAN_QueryFence(
      SDL_GPURenderer *driverData,
      SDL_GPUFence *fence)
-@@ -10231,6 +10360,11 @@ static bool VULKAN_INTERNAL_AcquireSwapchainTexture(
+@@ -10231,6 +10362,11 @@ static bool VULKAN_INTERNAL_AcquireSwapchainTexture(
      VulkanPresentData *presentData;
  
      *swapchainTexture = NULL;
@@ -475,7 +486,7 @@ index 1bb64afe9..2e92c63c9 100644
      if (swapchainTextureWidth) {
          *swapchainTextureWidth = 0;
      }
-@@ -10883,7 +11017,8 @@ static bool VULKAN_Wait(
+@@ -10883,7 +11019,8 @@ static bool VULKAN_Wait(
      }
      result = renderer->vkDeviceWaitIdle(renderer->logicalDevice);
  
@@ -485,7 +496,7 @@ index 1bb64afe9..2e92c63c9 100644
          if (renderer->debugMode) {
              SDL_LogError(SDL_LOG_CATEGORY_GPU, "%s %s", "vkDeviceWaitIdle", VkErrorMessages(result));
          }
-@@ -10891,6 +11026,13 @@ static bool VULKAN_Wait(
+@@ -10891,6 +11028,13 @@ static bool VULKAN_Wait(
          SDL_UnlockMutex(renderer->submitLock);
          return false;
      }
@@ -499,7 +510,7 @@ index 1bb64afe9..2e92c63c9 100644
  
      for (i = renderer->submittedCommandBufferCount - 1; i >= 0; i -= 1) {
          commandBuffer = renderer->submittedCommandBuffers[i];
-@@ -10901,7 +11043,7 @@ static bool VULKAN_Wait(
+@@ -10901,7 +11045,7 @@ static bool VULKAN_Wait(
  
      SDL_UnlockMutex(renderer->submitLock);
  
@@ -508,7 +519,7 @@ index 1bb64afe9..2e92c63c9 100644
  }
  
  static SDL_GPUFence *VULKAN_SubmitAndAcquireFence(
-@@ -11017,7 +11159,9 @@ static bool VULKAN_Submit(
+@@ -11017,7 +11161,9 @@ static bool VULKAN_Submit(
      VkPresentInfoKHR presentInfo;
      VulkanPresentData *presentData;
      VkResult vulkanResult, presentResult = VK_SUCCESS;
@@ -519,7 +530,7 @@ index 1bb64afe9..2e92c63c9 100644
      Uint32 swapchainImageIndex;
      VulkanTextureSubresource *swapchainTextureSubresource;
      VulkanMemorySubAllocator *allocator;
-@@ -11025,6 +11169,19 @@ static bool VULKAN_Submit(
+@@ -11025,6 +11171,19 @@ static bool VULKAN_Submit(
          (renderer->claimedWindowCount > 0 && vulkanCommandBuffer->swapchainRequested) ||
          renderer->claimedWindowCount == 0;
  
@@ -539,7 +550,7 @@ index 1bb64afe9..2e92c63c9 100644
      SDL_LockMutex(renderer->submitLock);
  
      if (SDL_GetAtomicInt(&renderer->cancellationInitializationFault)) {
-@@ -11052,7 +11209,9 @@ static bool VULKAN_Submit(
+@@ -11052,7 +11211,9 @@ static bool VULKAN_Submit(
              swapchainTextureSubresource);
      }
  
@@ -550,7 +561,7 @@ index 1bb64afe9..2e92c63c9 100644
          renderer->allocationsToDefragCount > 0 &&
          !renderer->defragInProgress) {
          if (!VULKAN_INTERNAL_DefragmentMemory(renderer, vulkanCommandBuffer))
-@@ -11087,9 +11246,20 @@ static bool VULKAN_Submit(
+@@ -11087,9 +11248,20 @@ static bool VULKAN_Submit(
      submitInfo.waitSemaphoreCount = vulkanCommandBuffer->waitSemaphoreCount;
      submitInfo.pSignalSemaphores = vulkanCommandBuffer->signalSemaphores;
      submitInfo.signalSemaphoreCount = vulkanCommandBuffer->signalSemaphoreCount;
@@ -572,7 +583,7 @@ index 1bb64afe9..2e92c63c9 100644
          1,
          &submitInfo,
          vulkanCommandBuffer->inFlightFence->fence);
-@@ -11099,11 +11269,24 @@ static bool VULKAN_Submit(
+@@ -11099,11 +11271,24 @@ static bool VULKAN_Submit(
          // A lost device may still hold the command. Any other refusal never took it.
          if (vulkanResult != VK_ERROR_DEVICE_LOST) {
              (void)VULKAN_INTERNAL_RefuseSubmission(vulkanCommandBuffer);
@@ -597,7 +608,7 @@ index 1bb64afe9..2e92c63c9 100644
      // Present, if applicable
      for (Uint32 j = 0; j < vulkanCommandBuffer->presentDataCount; j += 1) {
          presentData = &vulkanCommandBuffer->presentDatas[j];
-@@ -11143,6 +11326,7 @@ static bool VULKAN_Submit(
+@@ -11143,6 +11328,7 @@ static bool VULKAN_Submit(
              presentData->windowData->needsSurfaceRecreate = true;
          } else {
              if (presentResult != VK_SUCCESS) {
@@ -605,7 +616,7 @@ index 1bb64afe9..2e92c63c9 100644
                  VULKAN_INTERNAL_ReleaseCommandBuffer(vulkanCommandBuffer);
                  SDL_UnlockMutex(renderer->submitLock);
              }
-@@ -11370,7 +11554,7 @@ static bool VULKAN_INTERNAL_DefragmentMemory(
+@@ -11370,7 +11556,7 @@ static bool VULKAN_INTERNAL_DefragmentMemory(
  
              // Copy buffer contents if necessary
              if (
@@ -614,7 +625,64 @@ index 1bb64afe9..2e92c63c9 100644
                  VULKAN_INTERNAL_BufferTransitionFromDefaultUsage(
                      renderer,
                      commandBuffer,
-@@ -12795,6 +12979,409 @@ static Uint8 VULKAN_INTERNAL_DeterminePhysicalDevice(VulkanRenderer *renderer, V
+@@ -12266,6 +12452,23 @@ static void VULKAN_INTERNAL_AddOptInVulkanOptions(SDL_PropertiesID props, Vulkan
+     }
+ }
+ 
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++static bool VULKAN_INTERNAL_InstanceExtensionExists(const char *name)
++{
++    Uint32 count = 0;
++    bool found = false;
++    VkExtensionProperties *extensions;
++    if (vkEnumerateInstanceExtensionProperties(NULL, &count, NULL) != VK_SUCCESS) return false;
++    extensions = SDL_calloc(count + 1, sizeof(*extensions));
++    if (!extensions) return false;
++    if (vkEnumerateInstanceExtensionProperties(NULL, &count, extensions) == VK_SUCCESS) {
++        found = SupportsInstanceExtension(name, extensions, count) != 0;
++    }
++    SDL_free(extensions);
++    return found;
++}
++#endif
++
+ static Uint8 VULKAN_INTERNAL_CreateInstance(VulkanRenderer *renderer, VulkanFeatures *features)
+ {
+     VkResult vulkanResult;
+@@ -12307,12 +12510,13 @@ static Uint8 VULKAN_INTERNAL_CreateInstance(VulkanRenderer *renderer, VulkanFeat
+      * VK_EXT_swapchain_colorspace
+      * VK_EXT_debug_utils
+      * VK_KHR_portability_enumeration
++     * The one that atomicOptional rests on
+      *
+      * Plus additional opt-in extensions.
+      */
+     instanceExtensionNames = SDL_stack_alloc(
+         const char *,
+-        instanceExtensionCount + 4 + extraInstanceExtensionCount);
++        instanceExtensionCount + 5 + extraInstanceExtensionCount);
+     const char** nextInstanceExtensionNamePtr = instanceExtensionNames;
+     SDL_memcpy((void *)nextInstanceExtensionNamePtr, originalInstanceExtensionNames, instanceExtensionCount * sizeof(const char *));
+     nextInstanceExtensionNamePtr += instanceExtensionCount;
+@@ -12371,6 +12575,17 @@ static Uint8 VULKAN_INTERNAL_CreateInstance(VulkanRenderer *renderer, VulkanFeat
+         createFlags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
+     }
+ 
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++    if (renderer->atomicOptional && renderer->atomicOptional->InstanceName) {
++        if (VULKAN_INTERNAL_InstanceExtensionExists(renderer->atomicOptional->InstanceName)) {
++            *nextInstanceExtensionNamePtr++ = renderer->atomicOptional->InstanceName;
++            instanceExtensionCount++;
++        } else {
++            renderer->atomicOptional = NULL;
++        }
++    }
++#endif
++
+     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+     createInfo.pNext = NULL;
+     createInfo.flags = createFlags;
+@@ -12795,6 +13010,508 @@ static Uint8 VULKAN_INTERNAL_DeterminePhysicalDevice(VulkanRenderer *renderer, V
      return 1;
  }
  
@@ -987,10 +1055,109 @@ index 1bb64afe9..2e92c63c9 100644
 +    return true;
 +}
 +
++static VkCommandBuffer SDLCALL VULKAN_AtomicForeignCommandBuffer(SDL_GPUCommandBuffer *command)
++{
++    VulkanCommandBuffer *buffer = (VulkanCommandBuffer *)command;
++    // SDL clears these on a reused command buffer in debug mode only.
++    if (!buffer || (buffer->renderer->debugMode &&
++        (buffer->common.submitted || buffer->common.render_pass.in_progress ||
++         buffer->common.compute_pass.in_progress || buffer->common.copy_pass.in_progress))) {
++        SDL_SetError("Atomic GPU foreign commands need an unsubmitted command buffer between passes");
++        return VK_NULL_HANDLE;
++    }
++    return buffer->commandBuffer;
++}
++
++static bool SDLCALL VULKAN_AtomicOpenTexture(
++    SDL_GPUCommandBuffer *command, SDL_GPUTexture *texture, bool written, AtomicGpuNativeTexture *out)
++{
++    VulkanCommandBuffer *buffer = (VulkanCommandBuffer *)command;
++    VulkanTextureContainer *container = (VulkanTextureContainer *)texture;
++    VulkanTexture *active;
++    SDL_GPUTextureUsageFlags needed = written ? SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE : 0;
++    if (!container || !out || VULKAN_AtomicForeignCommandBuffer(command) == VK_NULL_HANDLE) {
++        return SDL_SetError("Atomic GPU foreign texture arguments are invalid");
++    }
++    active = container->activeTexture;
++    if (!(active->usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) || (active->usage & needed) != needed ||
++        active->subresourceCount != 1) {
++        return SDL_SetError("Atomic GPU foreign texture must be sampled, of one level, and storage to be written");
++    }
++    if (written) {
++        VULKAN_INTERNAL_TextureSubresourceTransitionFromDefaultUsage(
++            buffer->renderer, buffer, VULKAN_TEXTURE_USAGE_MODE_COMPUTE_STORAGE_READ_WRITE, &active->subresources[0]);
++    }
++    VULKAN_INTERNAL_TrackTexture(buffer, active);
++    out->Image = active->image;
++    out->View = active->fullView;
++    out->Format = SDLToVK_TextureFormat[container->header.info.format];
++    out->AspectFlags = active->aspectFlags;
++    out->Width = container->header.info.width;
++    out->Height = container->header.info.height;
++    return true;
++}
++
++static void SDLCALL VULKAN_AtomicCloseTexture(SDL_GPUCommandBuffer *command, SDL_GPUTexture *texture)
++{
++    VulkanCommandBuffer *buffer = (VulkanCommandBuffer *)command;
++    VULKAN_INTERNAL_TextureSubresourceTransitionToDefaultUsage(
++        buffer->renderer, buffer, VULKAN_TEXTURE_USAGE_MODE_COMPUTE_STORAGE_READ_WRITE,
++        &((VulkanTextureContainer *)texture)->activeTexture->subresources[0]);
++}
++
++static bool VULKAN_AtomicPublishNative(SDL_GPUDevice *device)
++{
++    VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
++    AtomicGpuNativeV1 *api = &renderer->atomicNative;
++    api->StructSize = sizeof(*api);
++    api->AbiVersion = ATOMIC_GPU_QUEUES_ABI_VERSION;
++    api->Instance = renderer->instance;
++    api->PhysicalDevice = renderer->physicalDevice;
++    api->Device = renderer->logicalDevice;
++    api->GetInstanceProcAddr = vkGetInstanceProcAddr;
++    api->GetDeviceProcAddr = renderer->vkGetDeviceProcAddr;
++    api->OptionalExtensions = renderer->atomicOptional != NULL;
++    api->CommandBuffer = VULKAN_AtomicForeignCommandBuffer;
++    api->OpenTexture = VULKAN_AtomicOpenTexture;
++    api->CloseTexture = VULKAN_AtomicCloseTexture;
++    api->DeferDeviceCleanup = VULKAN_AtomicDeferDeviceCleanup;
++    /* The caller's names and features need not outlive device creation. */
++    renderer->atomicOptional = NULL;
++    return SDL_SetPointerProperty(renderer->props, ATOMIC_GPU_NATIVE_DEVICE_PROPERTY, api);
++}
++
++/* Whether this physical device lists every optional extension. None is enabled otherwise. */
++static bool VULKAN_INTERNAL_HasOptionalExtensions(VulkanRenderer *renderer, const AtomicGpuOptionalExtensions *wanted)
++{
++    Uint32 available = 0;
++    Uint32 found = 0;
++    VkExtensionProperties *extensions;
++    if (!wanted || !wanted->Count || !renderer->supportsPhysicalDeviceProperties2 ||
++        renderer->vkEnumerateDeviceExtensionProperties(renderer->physicalDevice, NULL, &available, NULL) != VK_SUCCESS) {
++        return false;
++    }
++    extensions = SDL_calloc(available + 1, sizeof(*extensions));
++    if (!extensions) return false;
++    if (renderer->vkEnumerateDeviceExtensionProperties(renderer->physicalDevice, NULL, &available, extensions) != VK_SUCCESS) {
++        available = 0;
++    }
++    for (Uint32 i = 0; i < wanted->Count; ++i) {
++        for (Uint32 j = 0; j < available; ++j) {
++            if (SDL_strcmp(wanted->Names[i], extensions[j].extensionName) == 0) {
++                ++found;
++                break;
++            }
++        }
++    }
++    SDL_free(extensions);
++    return found == wanted->Count;
++}
++
 +static bool VULKAN_AtomicPublish(SDL_GPUDevice *device)
 +{
 +    VulkanRenderer *renderer = (VulkanRenderer *)device->driverData;
 +    AtomicGpuQueuesV1 *api = &renderer->atomicApi;
++    if (!VULKAN_AtomicPublishNative(device)) return false;
 +    if (!renderer->atomicQueuesEnabled) return true;
 +    SDL_zero(*api);
 +    api->StructSize = sizeof(*api);
@@ -1024,7 +1191,7 @@ index 1bb64afe9..2e92c63c9 100644
  static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
      VulkanRenderer *renderer,
      VulkanFeatures *features)
-@@ -12807,8 +13394,12 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+@@ -12807,8 +13524,12 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
      Uint32 extensionCount, i;
  
      VkDeviceQueueCreateInfo queueCreateInfo;
@@ -1037,7 +1204,7 @@ index 1bb64afe9..2e92c63c9 100644
      queueCreateInfo.sType =
          VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
      queueCreateInfo.pNext = NULL;
-@@ -12863,6 +13454,15 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+@@ -12863,21 +13584,41 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
      deviceCreateInfo.flags = 0;
      deviceCreateInfo.queueCreateInfoCount = 1;
      deviceCreateInfo.pQueueCreateInfos = &queueCreateInfo;
@@ -1053,7 +1220,49 @@ index 1bb64afe9..2e92c63c9 100644
      deviceCreateInfo.enabledLayerCount = 0;
      deviceCreateInfo.ppEnabledLayerNames = NULL;
  
-@@ -12965,6 +13565,10 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
++    Uint32 atomicExtraCount = 0;
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++    if (!VULKAN_INTERNAL_HasOptionalExtensions(renderer, renderer->atomicOptional)) renderer->atomicOptional = NULL;
++    if (renderer->atomicOptional) atomicExtraCount = renderer->atomicOptional->Count;
++#endif
++
+     // Create the list of device extensions to enable (internal extension + opt-in extensions)
+     extensionCount = GetDeviceExtensionCount(
+         &renderer->supports);
+ 
+     deviceExtensions = SDL_stack_alloc(
+         const char *,
+-        extensionCount + features->additionalDeviceExtensionCount);
++        extensionCount + features->additionalDeviceExtensionCount + atomicExtraCount);
+ 
+     CreateDeviceExtensionArray(&renderer->supports, deviceExtensions);
+     for (i = 0; i < features->additionalDeviceExtensionCount; ++i) {
+         deviceExtensions[extensionCount++] = features->additionalDeviceExtensionNames[i];
+     }
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++    for (i = 0; i < atomicExtraCount; ++i) {
++        deviceExtensions[extensionCount++] = renderer->atomicOptional->Names[i];
++    }
++#endif
+ 
+     deviceCreateInfo.enabledExtensionCount = extensionCount;
+     deviceCreateInfo.ppEnabledExtensionNames = deviceExtensions;
+@@ -12942,6 +13683,14 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+     } else {
+         deviceCreateInfo.pEnabledFeatures = &features->desiredVulkan10DeviceFeatures;
+     }
++#ifdef ATOMIC_GPU_QUEUE_EXTENSION
++    if (renderer->atomicOptional && renderer->atomicOptional->Feature) {
++        /* One structure, so a second attempt links it afresh. */
++        VkBaseOutStructure *feature = (VkBaseOutStructure *)renderer->atomicOptional->Feature;
++        feature->pNext = (VkBaseOutStructure *)deviceCreateInfo.pNext;
++        deviceCreateInfo.pNext = feature;
++    }
++#endif
+ 
+     vulkanResult = renderer->vkCreateDevice(
+         renderer->physicalDevice,
+@@ -12965,6 +13714,10 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
          renderer->queueFamilyIndex,
          0,
          &renderer->unifiedQueue);
@@ -1064,18 +1273,20 @@ index 1bb64afe9..2e92c63c9 100644
  
      return 1;
  }
-@@ -13111,6 +13715,10 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+@@ -13111,6 +13864,12 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
      renderer->debugMode = debugMode;
      renderer->preferLowPower = preferLowPower;
      renderer->allowedFramesInFlight = 2;
 +    renderer->atomicOwner = SDL_GetCurrentThreadID();
 +#ifdef ATOMIC_GPU_QUEUE_EXTENSION
 +    renderer->atomicQueuesEnabled = SDL_GetBooleanProperty(props, ATOMIC_GPU_QUEUES_CREATE_PROPERTY, false);
++    renderer->atomicOptional = (const AtomicGpuOptionalExtensions *)SDL_GetPointerProperty(
++        props, ATOMIC_GPU_OPTIONAL_EXTENSIONS_PROPERTY, NULL);
 +#endif
  
      if (!VULKAN_INTERNAL_PrepareVulkan(renderer, &features, props)) {
          SET_STRING_ERROR("Failed to initialize Vulkan!");
-@@ -13420,6 +14028,12 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+@@ -13420,6 +14179,12 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
      renderer->allocationsToDefrag = SDL_malloc(
          renderer->allocationsToDefragCapacity * sizeof(VulkanMemoryAllocation *));
  

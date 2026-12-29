@@ -110,4 +110,56 @@ typedef struct AtomicGpuQueuesV1 {
 	);
 } AtomicGpuQueuesV1;
 
+/* What a library that records its own Vulkan commands needs. SDL publishes it for every
+ * Vulkan device, whether or not queues were asked for. */
+#define ATOMIC_GPU_NATIVE_DEVICE_PROPERTY "Atomic.gpu.vulkan.native.v1"
+/* A pointer to an AtomicGpuOptionalExtensions, read while the device is created. */
+#define ATOMIC_GPU_OPTIONAL_EXTENSIONS_PROPERTY "Atomic.gpu.vulkan.optional_extensions"
+
+/* Device extensions that are enabled together, or not at all where the device lacks one. */
+typedef struct AtomicGpuOptionalExtensions {
+	uint32_t Count;
+	const char *const *Names;
+	/* One instance extension they rest on, or null. */
+	const char *InstanceName;
+	/* One Vulkan feature structure for them, or null. Its pNext is written. */
+	void *Feature;
+} AtomicGpuOptionalExtensions;
+
+typedef struct AtomicGpuNativeTexture {
+	VkImage Image;
+	VkImageView View;
+	VkFormat Format;
+	VkImageAspectFlags AspectFlags;
+	uint32_t Width;
+	uint32_t Height;
+} AtomicGpuNativeTexture;
+
+typedef struct AtomicGpuNativeV1 {
+	uint32_t StructSize;
+	uint32_t AbiVersion;
+	VkInstance Instance;
+	VkPhysicalDevice PhysicalDevice;
+	VkDevice Device;
+	PFN_vkGetInstanceProcAddr GetInstanceProcAddr;
+	PFN_vkGetDeviceProcAddr GetDeviceProcAddr;
+	/* Whether the optional extensions are on. */
+	bool OptionalExtensions;
+
+	/* Borrowed, and null inside a pass. SDL binds everything again in its next pass. */
+	VkCommandBuffer(SDLCALL *CommandBuffer)(SDL_GPUCommandBuffer *command);
+
+	/* Hands over a sampled texture of one level until the command finishes: read, in
+	 * SHADER_READ_ONLY_OPTIMAL, or written, in GENERAL, which CloseTexture has to end. */
+	bool(SDLCALL *OpenTexture)(
+		SDL_GPUCommandBuffer *command, SDL_GPUTexture *texture, bool written, AtomicGpuNativeTexture *out
+	);
+	void(SDLCALL *CloseTexture)(SDL_GPUCommandBuffer *command, SDL_GPUTexture *texture);
+
+	/* As in AtomicGpuQueuesV1. */
+	bool(SDLCALL *DeferDeviceCleanup)(
+		SDL_GPUDevice *device, void(SDLCALL *cleanup)(void *userdata, bool resourcesRetired), void *userdata
+	);
+} AtomicGpuNativeV1;
+
 #endif
