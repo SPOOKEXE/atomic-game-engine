@@ -107,7 +107,6 @@ STUDIO:
 
 EXPORT-GAME:
 - [x] make a installer app (mono.installer) that lets you select / change what is installed whenever you want (checkbox options). one-stop shop to install all of these from the github releases. (fetch, release parsing and version list verified against the real GitHub API with ATOMIC_LIVE_GITHUB=1)
-- [_] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
 - [x] build engine runtime (RPGMV maker-style, install once run any games) (the `runtime` archive of client + launcher ships from package-components.sh and is offered by the installer; publishes with the next tag)
 - [x] game world file + assets in a folder, runtime loads it on demand (i.e. we can just have a launcher in the game folder to open atomic with it)
 - [x] runtime can have both server and client installed so any LAN/online games can be setup instantly without cdn (it'll load game files in folder and engine files available) (demonstrated live: a server on 127.0.0.1:51999 admitted a headless client over QUIC and replicated 2 entities, 0 ticks behind)
@@ -116,6 +115,7 @@ EXPORT-GAME:
 - [x] when client is run, lets have it auto check localhost + LAN for active servers (with a refresh button), or put in own ip for remote. maybe a 'address book' where you can put your own in?
 - [x] when server starts, list info in a terminal like IP, port, etc.
 - [x] when cdn starts, list info in a terminal like IP, port, key, etc.
+- [_] prove one full installer download, once a published release carries the per-component archives (v0.27.0 has none)
 
 ### v0.29
 
