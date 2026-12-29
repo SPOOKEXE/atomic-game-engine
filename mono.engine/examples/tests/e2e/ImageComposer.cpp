@@ -67,8 +67,11 @@ namespace {
 		}
 
 		void Tick(size_t ticks) {
-			for (size_t tick = 0; tick < ticks; tick++)
+			// A frame for every tick, as a host gives: the picture's clock moves by the frame's seconds.
+			for (size_t tick = 0; tick < ticks; tick++) {
+				World.SetFrame(1.0f / 60.0f, 1.0f);
 				Systems.Tick(World, 1.0f / 60.0f);
+			}
 		}
 		Entity Folder() const {
 			return World.FindFirstChild(engine::scene::WorkspaceOf(World), "ImageComposer");
