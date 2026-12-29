@@ -3533,6 +3533,34 @@ TEST_CASE("Random is a seeded stream, and both languages draw the same one", "[s
 			assert(math.abs(stream:NextUnitVector2().Magnitude - 1) < 1e-5, 'NextUnitVector2 was not unit length')
 			assert(math.abs(stream:NextUnitVector3().Magnitude - 1) < 1e-5, 'NextUnitVector3 was not unit length')
 		end
+
+		-- Many at once are the numbers that single calls give, and the stream goes on behind them.
+		local many, single = Random.new(77), Random.new(77)
+		many:NextNumber()
+		single:NextNumber()
+		local drawn = many:NextNumbers(100)
+		assert(buffer.len(drawn) == 400, 'NextNumbers gave another count')
+		for index = 0, 99 do
+			assert(buffer.readf32(drawn, index * 4) == single:NextNumber(), 'NextNumbers left the sequence')
+		end
+		assert(many:NextNumber() == single:NextNumber(), 'the stream did not go on')
+		assert(buffer.len(many:NextNumbers(0)) == 0, 'none is a count too')
+		assert(not pcall(function() many:NextNumbers(-1) end), 'a count below zero')
+		assert(not pcall(function() many:NextNumbers(2 ^ 20 + 1) end), 'a count over the limit')
+		assert(many:NextNumber() == single:NextNumber(), 'a refused count moved the stream')
+	)");
+	MustRun(*javascript, R"(
+		const many = Random.new(77);
+		const single = Random.new(77);
+		const drawn = new Float32Array(many.NextNumbers(100));
+		if (drawn.length !== 100) throw new Error('NextNumbers gave another count');
+		for (const value of drawn) {
+			if (value !== single.NextNumber()) throw new Error('NextNumbers left the sequence');
+		}
+		if (many.NextNumber() !== single.NextNumber()) throw new Error('the stream did not go on');
+		let refused = false;
+		try { many.NextNumbers(-1); } catch { refused = true; }
+		if (!refused) throw new Error('a count below zero');
 	)");
 
 	// Read out through parts' positions, storage both VMs share and neither can fake.
@@ -4738,6 +4766,28 @@ TEST_CASE("each script's steps are recorded against it", "[scripting]") {
 
 	CHECK(busySteps > idleSteps);
 	CHECK(busySteps > 0);
+
+	// A script that arrives later is counted too, as every script of a replica is,
+	// and running it again replaces its entry.
+	cache.Set(engine::core::Name("late.luau"), "local total = 0\nfor index = 1, 50 do total += index end\n");
+	const Entity late = Into(store, engine::script::MakeScript(store, "late.luau", "Late", false));
+	REQUIRE(runtime->UpdateScripts() == 1);
+	REQUIRE(runtime->Costs().size() == 3);
+	CHECK(runtime->Costs().back().Instance == late);
+	CHECK(runtime->Costs().back().Steps > 0);
+	CHECK(runtime->Costs().back().Completed);
+	store.Set(late, engine::script::Disabled{});
+	(void)runtime->UpdateScripts();
+	store.Remove<engine::script::Disabled>(late);
+	REQUIRE(runtime->UpdateScripts() == 1);
+	CHECK(runtime->Costs().size() == 3);
+
+	// Sampling asked for up front sees the top level of the first script.
+	limits.ProfileSources = true;
+	const auto sampled = MakeRuntime(store, Language::Luau, limits);
+	REQUIRE(sampled->RunWorldScripts() == 3);
+	CHECK(sampled->Profile().Enabled());
+	CHECK_FALSE(sampled->Profile().Nodes().empty());
 }
 
 namespace {

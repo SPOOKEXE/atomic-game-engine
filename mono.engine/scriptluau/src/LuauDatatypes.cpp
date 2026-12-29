@@ -8,6 +8,8 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <lualib.h>
 #include <new>
 #include <string_view>
@@ -783,6 +785,25 @@ namespace engine::script {
 			return 1;
 		}
 
+		// The same numbers as so many calls of `NextNumber`, for a script that
+		// makes meshes or plants: a call for each costs more than its number.
+		int RandomNextNumbers(lua_State *state) {
+			RandomStream &stream = CheckRandom(state, 1);
+			const int count = luaL_checkinteger(state, 2);
+			if (count < 0 || count > MAXIMUM_RANDOM_NUMBERS)
+				luaL_errorL(
+					state, "Random:NextNumbers: the count must be from 0 to %d", MAXIMUM_RANDOM_NUMBERS
+				);
+			SpendLuauSteps(state, static_cast<uint64_t>(count) / 16);
+			auto *out =
+				static_cast<std::byte *>(lua_newbuffer(state, static_cast<size_t>(count) * sizeof(float)));
+			for (int index = 0; index < count; ++index) {
+				const float value = core::Random::Float(stream.Drawn++, stream.Seed);
+				std::memcpy(out + static_cast<size_t>(index) * sizeof(float), &value, sizeof(float));
+			}
+			return 1;
+		}
+
 		int RandomNextInteger(lua_State *state) {
 			RandomStream &stream = CheckRandom(state, 1);
 			const auto minimum = static_cast<int64_t>(luaL_checkinteger(state, 2));
@@ -897,6 +918,7 @@ namespace engine::script {
 		static const luaL_Reg ray[] = {{"PointAt", RayPointAt}, {nullptr, nullptr}};
 		static const luaL_Reg random[] = {
 			{"NextNumber", RandomNextNumber},
+			{"NextNumbers", RandomNextNumbers},
 			{"NextInteger", RandomNextInteger},
 			{"NextUnitVector2", RandomNextUnitVector2},
 			{"NextUnitVector3", RandomNextUnitVector3},

@@ -5226,6 +5226,7 @@
 			"members": [
 				{"kind":"method","name":"NextInteger","parameters":[{"name":"min","type":"number"},{"name":"max","type":"number"}],"returns":"number"},
 				{"kind":"method","name":"NextNumber","parameters":[{"name":"min","type":"number?"},{"name":"max","type":"number?"}],"returns":"number"},
+				{"kind":"method","name":"NextNumbers","parameters":[{"name":"count","type":"number"}],"returns":"buffer"},
 				{"kind":"method","name":"NextUnitVector2","parameters":[],"returns":"Vector2"},
 				{"kind":"method","name":"NextUnitVector3","parameters":[],"returns":"Vector3"}
 			],

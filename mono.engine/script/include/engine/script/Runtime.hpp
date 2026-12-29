@@ -347,6 +347,12 @@ namespace engine::script {
 		// role never varies, so its tracebacks read as plain file paths.
 		bool BareChunkNames = false;
 
+		// Starts source sampling before the first script. Switching it on later
+		// with `SetScriptProfiling` misses every top level that already ran.
+		//
+		// @since v0.28
+		bool ProfileSources = false;
+
 		// Resolves an automatic profile or returns the explicitly granted set.
 		constexpr ScriptCapabilities EffectiveCapabilities() const {
 			return HasCapabilities(Capabilities, ScriptCapabilities::Automatic)
@@ -514,6 +520,14 @@ namespace engine::script {
 
 		bool Collecting = false;
 		std::vector<ScriptProfileNode> Tree;
+		// The children of each node as a chain, so finding one compares against
+		// its siblings and not against the whole tree. Same length as `Tree`.
+		struct Links {
+			uint32_t FirstChild = UINT32_MAX;
+			uint32_t NextSibling = UINT32_MAX;
+		};
+		std::vector<Links> Chains;
+		uint32_t FirstRoot = UINT32_MAX;
 		std::vector<ActiveExecution> Active;
 		std::vector<const void *> Running;
 		size_t Dropped = 0;
@@ -1104,11 +1118,12 @@ namespace engine::script {
 		// Start a new peak window without changing limits or cumulative totals.
 		virtual void BeginMemoryWindow() {}
 
-		// What each script cost when it last ran, most expensive first.
+		// What each script cost when it last ran, in the order they ran.
 		//
-		// **Filled by `RunWorldScripts` and by nothing else**, so it measures a
-		// script's own top level rather than the heartbeat work it went on to
-		// connect. That distinction is worth keeping rather than blurring: the
+		// **Filled where a script's top level runs** (`RunWorldScripts`, and
+		// `RunNewScripts` for one that arrives later, which is every script of a
+		// replica), so it does not measure the heartbeat work a script went on
+		// to connect. That distinction is worth keeping rather than blurring: the
 		// connections are held by `SignalTable` as opaque callables and nothing
 		// records which script made one, so attributing beat time to a script
 		// would be a guess wearing a number's clothes.
@@ -1189,6 +1204,15 @@ namespace engine::script {
 			(void)shift;
 		}
 
+		// Compiles programs before something runs them, on the job pool. A
+		// runtime that keeps no compiled programs has nothing to do here.
+		//
+		// @param programs Texts in this runtime's language. A text that does not
+		//                 compile is skipped: whoever runs it reports it.
+		virtual void CompileAhead(std::span<const std::string_view> programs) {
+			(void)programs;
+		}
+
 		// Binds a runtime to the world it builds into and the role it believes
 		// it is on.
 		//
@@ -1230,9 +1254,19 @@ namespace engine::script {
 		// See `LastErrorLogged`. Set by a runtime that names its failures.
 		bool ErrorLogged = false;
 
-		// What each script cost, rebuilt by every `RunWorldScripts`. Read
-		// through `Costs`.
+		// What each script cost, rebuilt by every `RunWorldScripts` and added
+		// to by `RunNewScripts`. Read through `Costs`.
 		std::vector<ScriptCost> ScriptCosts;
+
+		// Hands every program the world holds in memory to `CompileAhead`, once
+		// per runtime. A server script still on disk is left for whoever runs it.
+		void CompileHeldPrograms();
+		bool HeldProgramsCompiled = false;
+
+		// Keeps one entry per instance. A game that makes and destroys scripts
+		// all day holds at most `MAXIMUM_COSTS`: the dead go first.
+		static constexpr size_t MAXIMUM_COSTS = 4096;
+		void RecordCost(const ScriptCost &cost);
 
 		// Source-level profile data. The concrete VM records samples into this
 		// neutral tree only while the editor asks for it.

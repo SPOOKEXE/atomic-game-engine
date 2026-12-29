@@ -25,6 +25,11 @@
 
 namespace engine::script {
 
+	// The most numbers one `Random:NextNumbers` draws, four megabytes of them.
+	//
+	// @since v0.28
+	inline constexpr int MAXIMUM_RANDOM_NUMBERS = 1 << 20;
+
 	// Registers `EasingStyle`, `EasingDirection` and `Axis` with `ecs::EnumTable`.
 	//
 	// Process-wide and idempotent, like every other registration in this engine.

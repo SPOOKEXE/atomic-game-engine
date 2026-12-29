@@ -1,5 +1,6 @@
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/Store.hpp>
@@ -30,6 +31,7 @@
 #include <exception>
 #include <filesystem>
 #include <limits>
+#include <utility>
 
 #ifdef _MSC_VER
 #include <windows.h>
@@ -64,7 +66,9 @@ namespace engine::script {
 		  ContactReportCursor(NextContactReport(store)), InputCursor(FirstInputActionNews(store)),
 		  CharacterCursor(scene::CharacterChangeCursor(store)), VideoEventCursor(gui::FirstVideoEvent(store)),
 		  SoundEventCursor(scene::FirstSoundEvent(store)), TagChangeCursor(scene::FirstTagChange(store)),
-		  MaskChangeCursor(scene::FirstMaskChange(store)) {}
+		  MaskChangeCursor(scene::FirstMaskChange(store)) {
+		ScriptProfile.SetEnabled(limits.ProfileSources);
+	}
 
 	Debugger Runtime::TakeDebugger() {
 		return std::exchange(Breakpoints, Debugger{});
@@ -158,11 +162,11 @@ namespace engine::script {
 	ScriptProfiler::FindOrAdd(uint32_t parent, std::string_view source, std::string_view function, int line) {
 		const std::string_view namedSource = source.empty() ? "(native)" : source;
 		const std::string_view namedFunction = function.empty() ? "(anonymous)" : function;
-		for (size_t index = 0; index < Tree.size(); index++) {
+		uint32_t &first = parent == UINT32_MAX ? FirstRoot : Chains[parent].FirstChild;
+		for (uint32_t index = first; index != UINT32_MAX; index = Chains[index].NextSibling) {
 			const ScriptProfileNode &node = Tree[index];
-			if (node.Parent == parent && node.Line == line && node.Source == namedSource &&
-				node.Function == namedFunction) {
-				return static_cast<uint32_t>(index);
+			if (node.Line == line && node.Function == namedFunction && node.Source == namedSource) {
+				return index;
 			}
 		}
 
@@ -180,7 +184,11 @@ namespace engine::script {
 				.Bindings = {},
 			}
 		);
-		return static_cast<uint32_t>(Tree.size() - 1);
+		const uint32_t added = static_cast<uint32_t>(Tree.size() - 1);
+		const uint32_t sibling = std::exchange(first, added);
+		// Last, because growing the chains moves what `first` refers to.
+		Chains.push_back(Links{UINT32_MAX, sibling});
+		return added;
 	}
 
 	uint32_t ScriptProfiler::FindLeaf(uint32_t parent, std::span<const ScriptProfileFrame> stack) {
@@ -297,6 +305,8 @@ namespace engine::script {
 
 	void ScriptProfiler::Clear() {
 		Tree.clear();
+		Chains.clear();
+		FirstRoot = UINT32_MAX;
 		Dropped = 0;
 		for (ActiveExecution &execution : Active) {
 			execution.Leaf = UINT32_MAX;
@@ -381,6 +391,32 @@ namespace engine::script {
 		return join;
 	}
 
+	void Runtime::CompileHeldPrograms() {
+		if (std::exchange(HeldProgramsCompiled, true)) return;
+		// Past this the byte code of the first would be dropped for the last.
+		constexpr size_t MAXIMUM_BYTES = 16u * 1024u * 1024u;
+		std::vector<std::string_view> programs;
+		size_t bytes = 0;
+		const auto add = [&](core::Name path, const std::string &text) {
+			if (text.empty() || LanguageOf(path.Text()) != Which() || bytes + text.size() > MAXIMUM_BYTES)
+				return;
+			bytes += text.size();
+			programs.push_back(text);
+		};
+		if (const auto *cache = Store.Resource<SourceCache>(); cache != nullptr) {
+			for (const SourceRow &row : cache->Entries())
+				add(row.Path, row.Text);
+		}
+		// What the authority sent, or `MirrorSourcePrograms` read from disk.
+		Store.Each<const Program>([&](ecs::Entity, const Program &program) {
+			add(program.Path, program.Text);
+		});
+		// A mirrored program is in the cache as well.
+		std::ranges::sort(programs);
+		programs.erase(std::ranges::unique(programs).begin(), programs.end());
+		CompileAhead(programs);
+	}
+
 	size_t Runtime::RunWorldScripts() {
 		Error.clear();
 		if (HostRoleValue.Client) {
@@ -392,6 +428,16 @@ namespace engine::script {
 		}
 
 		const std::vector<ecs::Entity> scripts = WantedScripts();
+		if (!scripts.empty()) {
+			// Before the first `require`, so each module is read from disk once
+			// and here, rather than once by the script that needs it and again
+			// by the mirror below.
+			{
+				ENGINE_PROFILE_CAT("read script sources", core::ProfileCategory::Script);
+				MirrorSourcePrograms(Store, Mirrored);
+			}
+			CompileHeldPrograms();
+		}
 
 		size_t ran = 0;
 		std::string firstError;
@@ -418,6 +464,11 @@ namespace engine::script {
 					Error = "script '" + Store.GetFullName(instance) +
 							"' has a different language from this world's runtime";
 				} else {
+					ENGINE_PROFILE_DYNAMIC(
+						"run script",
+						std::string_view(ActiveSourceOf(Store, instance).Text()),
+						core::ProfileCategory::Script
+					);
 					ok = RunInstanceIsolated(*this, instance, fault);
 				}
 			} catch (const std::exception &failure) {
@@ -457,10 +508,24 @@ namespace engine::script {
 
 		// A host may publish this world before its first beat, as Studio's Play
 		// does, and a module sent without its source cannot be required.
+		// Only what the scripts above made or changed is left to do.
 		MirrorSourcePrograms(Store, Mirrored);
 
 		Error = firstError;
 		return ran;
+	}
+
+	void Runtime::RecordCost(const ScriptCost &cost) {
+		const auto known = std::ranges::find(ScriptCosts, cost.Instance, &ScriptCost::Instance);
+		if (known != ScriptCosts.end()) {
+			*known = cost;
+			return;
+		}
+		if (ScriptCosts.size() >= MAXIMUM_COSTS) {
+			std::erase_if(ScriptCosts, [this](const ScriptCost &old) { return !Store.Alive(old.Instance); });
+			if (ScriptCosts.size() >= MAXIMUM_COSTS) return;
+		}
+		ScriptCosts.push_back(cost);
 	}
 
 	bool Runtime::RememberStarted(ecs::Entity instance) {
@@ -573,7 +638,9 @@ namespace engine::script {
 			if (!RememberStarted(instance)) {
 				continue;
 			}
+			CompileHeldPrograms();
 
+			const uint64_t before = StepsTaken();
 			bool ok = false;
 			unsigned long fault = 0;
 			try {
@@ -582,6 +649,11 @@ namespace engine::script {
 					Error = "script '" + Store.GetFullName(instance) +
 							"' has a different language from this world's runtime";
 				} else {
+					ENGINE_PROFILE_DYNAMIC(
+						"run script",
+						std::string_view(ActiveSourceOf(Store, instance).Text()),
+						core::ProfileCategory::Script
+					);
 					ok = RunInstanceIsolated(*this, instance, fault);
 				}
 			} catch (const std::exception &failure) {
@@ -592,8 +664,12 @@ namespace engine::script {
 			if (fault != 0) {
 				Error = "script caused Windows exception " + std::to_string(fault);
 			}
+			// Saturating for the reason `RunWorldScripts` gives.
+			const uint64_t after = StepsTaken();
+			const ScriptCost cost{instance, after >= before ? after - before : 0, ok};
 
 			if (ok) {
+				RecordCost(cost);
 				started++;
 				continue;
 			}
@@ -618,6 +694,7 @@ namespace engine::script {
 				continue;
 			}
 
+			RecordCost(cost);
 			Store.Set(instance, Disabled{});
 
 			// Logged per failure and reported once, for the reason

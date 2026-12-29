@@ -28,6 +28,7 @@ namespace engine::script {
 		bool Heartbeat(float delta) override;
 		bool RenderStepped(float delta) override;
 		void FireOriginMoved(const core::Vector3 &shift) override;
+		void CompileAhead(std::span<const std::string_view> programs) override;
 
 		Language Which() const override {
 			return Language::Luau;

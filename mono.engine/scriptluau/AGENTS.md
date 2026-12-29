@@ -65,6 +65,9 @@ reads. A second name there needs its own argument.
 - `--!optimize`, `--!native` and `@native` set the compiler's level over the one in
   `lua_CompileOptions`, and level 2 inlines. `CompileToBreak` takes them out of a
   chunk that is debugged or profiled.
+- Runtimes share byte code (`LuauCode.cpp`), keyed by the text and a settings byte.
+  Whatever else `ChunkOptions` or `CompileToBreak` comes to read must enter that
+  byte in `CodeOf`, or one runtime loads code made for another.
 - A field on a constant global table is resolved once (`GETIMPORT`), so a live
   value there reads as frozen. A service with live properties is a userdata.
 

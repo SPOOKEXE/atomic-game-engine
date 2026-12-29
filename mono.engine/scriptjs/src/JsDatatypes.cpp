@@ -30,6 +30,7 @@
 #include <engine/ecs/EnumTable.hpp>
 #include <engine/physics/Query.hpp>
 #include <engine/physics/Wormholes.hpp>
+#include <engine/script/Datatypes.hpp>
 #include <engine/script/DateTime.hpp>
 #include <engine/script/RainExposure.hpp>
 #include <engine/script/ScriptCall.hpp>
@@ -752,6 +753,27 @@ namespace engine::script {
 			return JS_NewFloat64(context, minimum + value * (maximum - minimum));
 		}
 
+		// The same numbers as so many calls of `NextNumber`, as an ArrayBuffer of 32-bit floats.
+		JSValue RandomNextNumbers(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
+			RandomStream *stream = Unwrap<RandomStream>(context, self, JsOf(context).RandomClass);
+			if (stream == nullptr || argc < 1) {
+				return JS_ThrowTypeError(context, "NextNumbers needs a count");
+			}
+			const double count = Arg(context, argc, argv, 0);
+			if (!(count >= 0.0 && count <= MAXIMUM_RANDOM_NUMBERS)) {
+				return JS_ThrowRangeError(
+					context, "NextNumbers: the count must be from 0 to %d", MAXIMUM_RANDOM_NUMBERS
+				);
+			}
+
+			std::vector<float> values(static_cast<size_t>(count));
+			for (float &value : values)
+				value = core::Random::Float(stream->Drawn++, stream->Seed);
+			return JS_NewArrayBufferCopy(
+				context, reinterpret_cast<const uint8_t *>(values.data()), values.size() * sizeof(float)
+			);
+		}
+
 		JSValue RandomNextInteger(JSContext *context, JSValueConst self, int argc, JSValueConst *argv) {
 			RandomStream *stream = Unwrap<RandomStream>(context, self, JsOf(context).RandomClass);
 			if (stream == nullptr || argc < 2) {
@@ -1151,12 +1173,13 @@ namespace engine::script {
 		{
 			static const JSCFunctionListEntry members[] = {
 				JS_CFUNC_DEF("NextNumber", 2, RandomNext),
+				JS_CFUNC_DEF("NextNumbers", 1, RandomNextNumbers),
 				JS_CFUNC_DEF("NextInteger", 2, RandomNextInteger),
 				JS_CFUNC_DEF("NextUnitVector2", 0, RandomNextUnitVector2),
 				JS_CFUNC_DEF("NextUnitVector3", 0, RandomNextUnitVector3),
 			};
 			static const JSCFunctionListEntry constructors[] = {JS_CFUNC_DEF("new", 1, RandomNew)};
-			Install<RandomStream>(context, global, bound.RandomClass, "Random", members, 4, constructors, 1);
+			Install<RandomStream>(context, global, bound.RandomClass, "Random", members, 5, constructors, 1);
 		}
 	}
 

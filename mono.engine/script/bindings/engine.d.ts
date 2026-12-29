@@ -2294,6 +2294,9 @@ declare const Ray: {
 // how many values it has taken. Two runs agree and a recording replays.
 declare interface Random {
 	NextNumber(min?: number, max?: number): number;
+	// As many calls of `NextNumber()` in one: `count` 32-bit floats from 0 to 1.
+	// A million at most.
+	NextNumbers(count: number): ArrayBuffer;
 	// Inclusive of both ends, which is Roblox's contract.
 	NextInteger(min: number, max: number): number;
 	NextUnitVector2(): Vector2;

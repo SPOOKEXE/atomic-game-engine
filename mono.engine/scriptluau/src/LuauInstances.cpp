@@ -451,7 +451,6 @@ namespace engine::script {
 				luaL_errorL(state, "'%s' is read-only", field);
 			}
 			RequirePropertyAccess(state, property);
-			RaiseForShardCopy(state, store, instance);
 
 			// The write half of the same exception - see the getter above.
 			// `luaL_checklstring` rather than `luaL_checkstring`, so an embedded
@@ -466,6 +465,7 @@ namespace engine::script {
 				if (!WriteInstanceProperty(
 						store, instance, property, &value, sizeof(value), clientExecution
 					)) {
+					RaiseForShardCopy(state, store, instance);
 					luaL_errorL(state, "could not write '%s'", field);
 				}
 				return;
@@ -481,7 +481,11 @@ namespace engine::script {
 			// rejecting the write is the case that matters: a script author
 			// cannot tell "rejected" from "applied and then overwritten by the
 			// next delta" without being told.
+			//
+			// The write itself refuses what another shard owns, so only a refused
+			// one pays for finding out why.
 			if (!WriteInstanceProperty(store, instance, property, bytes, property.Size, clientExecution)) {
+				RaiseForShardCopy(state, store, instance);
 				if (store.AdoptOnly()) {
 					luaL_errorL(
 						state,

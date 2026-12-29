@@ -30,6 +30,7 @@
 #include "LuauBindings.hpp"
 
 #include <engine/core/FindName.hpp>
+#include <engine/core/Profiling.hpp>
 #include <engine/ecs/Attributes.hpp>
 #include <engine/scene/characters/InputAutomation.hpp>
 #include <engine/script/AutomationService.hpp>
@@ -1769,7 +1770,11 @@ namespace engine::script {
 	std::string PumpEditableMeshJobs(lua_State *state) {
 		LuauContext &context = ContextOf(state);
 		context.EditableMeshes.Run(*context.World);
+		if (context.EditableMeshes.Completions().empty()) return {};
 
+		// What the waiting scripts do until they wait again. A generator builds its next
+		// mesh here, so this is mostly script time and not the mesh's.
+		ENGINE_PROFILE_CAT("script editable mesh resumes", core::ProfileCategory::Script);
 		std::string firstError;
 		for (const EditableMeshJobs::Completion &completion : context.EditableMeshes.Completions()) {
 			const auto waiting = context.AwaitedEditableMeshes.find(completion.Ticket);
@@ -1797,6 +1802,7 @@ namespace engine::script {
 			ReleaseLuauValue(state, reference);
 		}
 		context.EditableMeshes.ClearCompletions();
+		FlushBindingRecords(context);
 		return firstError;
 	}
 

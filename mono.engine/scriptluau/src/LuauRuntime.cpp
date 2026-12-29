@@ -2,11 +2,13 @@
 
 #include "LuauBindings.hpp"
 #include "LuauBreakpoints.hpp"
+#include "LuauCode.hpp"
 
 #include <engine/core/Clock.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Paths.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/Interpolation.hpp>
 #include <engine/scene/Services.hpp>
@@ -163,6 +165,29 @@ namespace engine::script {
 												  : Debugger::ChunkNeeds::Nothing;
 		}
 
+		// The byte code of a chunk, compiled once for every runtime that asks with
+		// the same needs. Null when the compiler has no memory left.
+		//
+		// The settings are all of what `ChunkOptions` and `CompileToBreak` read
+		// besides the text: whose runtime it is and what the debugger wants.
+		std::shared_ptr<const std::string>
+		CodeOf(const LuauContext &context, std::string_view source, Debugger::ChunkNeeds needs) {
+			const auto settings =
+				static_cast<uint8_t>(static_cast<uint8_t>(needs) << 1 | (context.NativeEligible ? 1 : 0));
+			return SharedLuauCode(source, settings, [&] {
+				lua_CompileOptions options = ChunkOptions(context, needs);
+				std::string bytecode;
+				if (needs != Debugger::ChunkNeeds::Nothing) bytecode = CompileToBreak(source, options);
+				if (!bytecode.empty()) return bytecode;
+				size_t bytecodeSize = 0;
+				char *compiled = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
+				if (compiled == nullptr) return bytecode;
+				bytecode.assign(compiled, bytecodeSize);
+				std::free(compiled);
+				return bytecode;
+			});
+		}
+
 		// Native code for the chunk just loaded at the top of `thread`, when
 		// this runtime has the backend and the chunk asked for it with
 		// `--!native` or an `@native` function. Anything else stays bytecode.
@@ -187,22 +212,16 @@ namespace engine::script {
 			std::string &error
 		) {
 			for (;;) {
-				lua_CompileOptions options = ChunkOptions(context, needs);
-				std::string bytecode;
-				if (needs != Debugger::ChunkNeeds::Nothing) bytecode = CompileToBreak(source, options);
-				if (bytecode.empty()) {
-					size_t bytecodeSize = 0;
-					char *compiled = luau_compile(source.data(), source.size(), &options, &bytecodeSize);
-					if (compiled == nullptr) {
-						error = "the compiler produced nothing";
-						return false;
-					}
-					bytecode.assign(compiled, bytecodeSize);
-					std::free(compiled);
+				ENGINE_PROFILE_CAT("load script code", core::ProfileCategory::Script);
+				const std::shared_ptr<const std::string> bytecode = CodeOf(context, source, needs);
+				if (bytecode == nullptr) {
+					error = "the compiler produced nothing";
+					return false;
 				}
 				// The older code first, so `Bind` has only this chunk to place.
 				SyncLuauBreakpoints(context);
-				const int loaded = luau_load(thread, chunkName.c_str(), bytecode.data(), bytecode.size(), 0);
+				const int loaded =
+					luau_load(thread, chunkName.c_str(), bytecode->data(), bytecode->size(), 0);
 				if (loaded != 0) {
 					// A compile error arrives as the loaded chunk's value.
 					const char *message = ErrorText(thread, -1);
@@ -1511,7 +1530,12 @@ namespace engine::script {
 			}
 			// From `state`, so a chain of modules spends one C stack and Luau
 			// refuses it at its own depth limit.
-			const int status = lua_resume(thread, state, 1);
+			const int status = [&] {
+				ENGINE_PROFILE_DYNAMIC(
+					"run module", std::string_view(modulePath.Text()), core::ProfileCategory::Script
+				);
+				return lua_resume(thread, state, 1);
+			}();
 			context.Loading.pop_back();
 
 			if (status == LUA_YIELD) {
@@ -1628,6 +1652,25 @@ namespace engine::script {
 		if (instance == ecs::NULL_ENTITY) return;
 		StopLuauDevices(State, instance);
 		ReapLuauSources(State, instance);
+	}
+
+	void LuauRuntime::CompileAhead(std::span<const std::string_view> programs) {
+		const LuauContext &context = ContextOf(State);
+		// A profiled runtime compiles its chunks another way. With no workers the
+		// whole list would be compiled here, along with what nothing requires.
+		if (programs.size() < 2 || parallel::Jobs::WorkerCount() == 0 ||
+			(context.Profiler != nullptr && context.Profiler->Enabled()))
+			return;
+		ENGINE_PROFILE_CAT("compile world scripts", core::ProfileCategory::Script);
+		parallel::Jobs::For(
+			programs.size(),
+			1,
+			[&](size_t begin, size_t end) {
+				for (size_t index = begin; index < end; index++)
+					(void)CodeOf(context, programs[index], Debugger::ChunkNeeds::Nothing);
+			},
+			2
+		);
 	}
 
 	void LuauRuntime::FireOriginMoved(const core::Vector3 &shift) {

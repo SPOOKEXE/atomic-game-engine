@@ -1786,6 +1786,9 @@ declare Ray: {
 -- how many values it has taken. Two runs agree and a recording replays.
 declare extern type Random with
 	function NextNumber(self, min: number?, max: number?): number
+	-- As many calls of `NextNumber()` in one: `count` 32-bit floats from 0 to 1,
+	-- for a script that makes meshes or plants. A million at most.
+	function NextNumbers(self, count: number): buffer
 	-- Inclusive of both ends, which is Roblox's contract.
 	function NextInteger(self, min: number, max: number): number
 	function NextUnitVector2(self): Vector2
@@ -6785,6 +6788,9 @@ declare const Ray: {
 // how many values it has taken. Two runs agree and a recording replays.
 declare interface Random {
 	NextNumber(min?: number, max?: number): number;
+	// As many calls of `NextNumber()` in one: `count` 32-bit floats from 0 to 1.
+	// A million at most.
+	NextNumbers(count: number): ArrayBuffer;
 	// Inclusive of both ends, which is Roblox's contract.
 	NextInteger(min: number, max: number): number;
 	NextUnitVector2(): Vector2;

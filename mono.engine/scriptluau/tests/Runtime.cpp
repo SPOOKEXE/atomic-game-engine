@@ -13,6 +13,7 @@
 #include <engine/assets/ContentHash.hpp>
 #include <engine/core/FrameGraph.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
@@ -724,6 +725,51 @@ end)
 		INFO(name);
 		CHECK(store.FindFirstChild(scene::WorkspaceOf(store), std::string(name)) != ecs::NULL_ENTITY);
 	}
+}
+
+TEST_CASE("a second world loads the byte code the first one compiled", "[scriptluau][cache]") {
+	using namespace engine;
+	RegisterClasses();
+	script::RegisterScriptComponents();
+	// Not text any other case compiles, so the counts below are this case's.
+	constexpr std::string_view PROGRAM = "Instance.new('Part', workspace).Name = 'SharedCode'";
+	constexpr std::string_view LIBRARY = "return 'SharedLibrary'";
+	constexpr std::string_view BROKEN = "local = 'shared code'";
+
+	const auto start = [&](std::string_view name, script::ScriptOrigin origin) {
+		Store store(name);
+		scene::InstallServices(store);
+		store.SetResource(script::SourceCache{});
+		auto &cache = *store.ResourceMutable<script::SourceCache>();
+		cache.Set(core::Name("shared_code.luau"), PROGRAM);
+		cache.Set(core::Name("shared_library.luau"), LIBRARY);
+		cache.Set(core::Name("shared_broken.luau"), BROKEN);
+		const auto good = script::MakeScript(store, "shared_code.luau", "Good");
+		const auto broken = script::MakeScript(store, "shared_broken.luau", "Broken");
+		REQUIRE(store.SetParent(good, scene::WorkspaceOf(store)));
+		REQUIRE(store.SetParent(broken, scene::WorkspaceOf(store)));
+		const auto runtime = MakeLuauRuntime(store, {.Role = script::HostRole::OfServer(), .Origin = origin});
+		REQUIRE(runtime != nullptr);
+		CHECK(runtime->RunWorldScripts() == 1);
+		// Text that does not compile is reported by the script that runs it, in
+		// the second world as in the first.
+		CHECK(runtime->LastError().find("shared_broken") != std::string::npos);
+		CHECK(store.FindFirstChild(scene::WorkspaceOf(store), "SharedCode") != ecs::NULL_ENTITY);
+	};
+
+	const bool started = parallel::Jobs::WorkerCount() == 0;
+	if (started) parallel::Jobs::Start(2);
+	const uint64_t before = script::CompiledLuauChunks();
+	start("scriptluau_code_first", script::ScriptOrigin::Game);
+	const uint64_t first = script::CompiledLuauChunks();
+	// The library too, which nothing required yet: it was compiled on the pool.
+	CHECK(first == before + 3);
+	start("scriptluau_code_second", script::ScriptOrigin::Game);
+	CHECK(script::CompiledLuauChunks() == first);
+	// A plugin compiles at another level, so it may not have the game's code.
+	start("scriptluau_code_plugin", script::ScriptOrigin::Plugin);
+	CHECK(script::CompiledLuauChunks() == first + 3);
+	if (started) parallel::Jobs::Stop();
 }
 
 namespace {
