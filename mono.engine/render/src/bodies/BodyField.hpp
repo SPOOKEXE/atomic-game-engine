@@ -362,6 +362,7 @@ namespace engine::render {
 		}
 
 		std::array<SDL_GPUBuffer *, BufferCount> Buffers{};
+		// arch-waiver ecs-copy: what the device was last given, kept to see the world move on.
 		scene::GpuBodyField Definition;
 		uint64_t DefinitionRevision = 0;
 		std::array<BodyShapeRow, scene::MAX_GPU_BODY_SHAPES> Rows{};

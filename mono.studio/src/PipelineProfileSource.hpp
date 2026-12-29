@@ -103,6 +103,7 @@ namespace studio {
 		uint32_t FramesLeft = 0;
 		// The traced frame's options and the set it was opened from. Its document is
 		// in no profile set, so it goes into a copy of one.
+		// arch-waiver ecs-copy: what the copy of the set was made from, to see it change.
 		std::optional<engine::scene::RaytraceOptions> Options;
 		uint64_t OptionsRevision = 0;
 	};

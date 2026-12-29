@@ -204,8 +204,8 @@ namespace sourcecheck {
 		// which is what makes their `src/**/*.cpp` one unity target.
 		std::vector<std::string> UnityTargets;
 
-		// Sources a module's `NO_UNITY` list keeps out of the concatenation,
-		// relative to the root.
+		// Sources that stay out of the concatenation, relative to the root: see
+		// `NoUnitySources`.
 		std::vector<std::string> NoUnity;
 
 		// Module directories whose `tests/` the test runner builds: their
@@ -272,7 +272,9 @@ namespace sourcecheck {
 	// @return Names in file order.
 	std::vector<Internal> Internals(std::string_view stripped);
 
-	// The sources a `mono_add_library` call lists after `NO_UNITY`, as written.
+	// The sources CMake keeps out of a unity build: those a `mono_add_library` call lists after
+	// `NO_UNITY`, and those `set_source_files_properties` gives compile settings of their own, by name or
+	// through a variable that `set` fills with their paths.
 	//
 	// @param cmake A module's `CMakeLists.txt`.
 	// @return Paths relative to the module directory.

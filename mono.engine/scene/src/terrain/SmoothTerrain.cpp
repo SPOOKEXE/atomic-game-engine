@@ -137,13 +137,13 @@ namespace engine::scene {
 			return true;
 		}
 
-		void WriteRegions(core::ByteWriter &writer, const void *source, size_t count) {
+		void WriteTerrainRegions(core::ByteWriter &writer, const void *source, size_t count) {
 			const auto *regions = static_cast<const TerrainRegion *>(source);
 			for (size_t index = 0; index < count; ++index)
 				WriteRegion(writer, regions[index]);
 		}
 
-		void ReadRegions(core::ByteReader &reader, void *destination, size_t count) {
+		void ReadTerrainRegions(core::ByteReader &reader, void *destination, size_t count) {
 			auto *regions = static_cast<TerrainRegion *>(destination);
 			for (size_t index = 0; index < count; ++index)
 				if (!ReadRegion(reader, regions[index])) {
@@ -979,7 +979,11 @@ namespace engine::scene {
 	void RegisterTerrainComponents() {
 		ecs::Components::Register<SmoothTerrain>("scene.SmoothTerrain");
 		ecs::Components::Register<TerrainRegion>(
-			"scene.TerrainRegion", WriteRegions, ReadRegions, MAXIMUM_REGION_BYTES, RegionRevision
+			"scene.TerrainRegion",
+			WriteTerrainRegions,
+			ReadTerrainRegions,
+			MAXIMUM_REGION_BYTES,
+			RegionRevision
 		);
 		ecs::Components::Register<TerrainLayer>("scene.TerrainLayer", WriteLayers, ReadLayers);
 		// Gathered again wherever it is needed, so a snapshot holds none of it.

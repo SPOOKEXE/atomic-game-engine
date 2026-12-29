@@ -50,6 +50,13 @@ TEST_CASE("Strip keeps every offset and leaves raw strings alone", "[sourcecheck
 	// this tool reports is the line number of something else.
 	CHECK(stripped.find("int B") == source.find("int B"));
 
+	// The quote that parts the digits of a number opens no character, and what looks like it does.
+	const std::string apart = Strip("int C = 1'000 + 0xAB'CD; char D = 'x', E = u8'y'; int F;");
+	CHECK(apart.find("1'000 + 0xAB'CD;") != std::string::npos);
+	CHECK(apart.find('x', apart.find("char")) == std::string::npos);
+	CHECK(apart.find('y') == std::string::npos);
+	CHECK(apart.find("int F;") != std::string::npos);
+
 	// The failure this catches is a shader embedded in a `.cpp`: a `}` inside
 	// one would close a record the scanner is still reading, and every
 	// declaration after it would land in the wrong scope.
@@ -282,4 +289,18 @@ TEST_CASE("NoUnitySources reads the list up to the next keyword", "[sourcecheck]
 		) == std::vector<std::string>{"src/A.cpp", "src/B.cpp"}
 	);
 	CHECK(sourcecheck::NoUnitySources("mono_add_library(core)\n").empty());
+	// A source with compile settings of its own is out too, and one with another property is not.
+	CHECK(
+		sourcecheck::NoUnitySources(
+			"mono_add_library(scene)\n"
+			"set(same_bits "
+			"\"${CMAKE_CURRENT_SOURCE_DIR}/src/A.cpp\"\n\t\"${CMAKE_CURRENT_SOURCE_DIR}/src/B.cpp\")\n"
+			"if(MSVC)\n\tset_source_files_properties(${same_bits} PROPERTIES COMPILE_OPTIONS "
+			"\"/fp:precise\")\n"
+			"else()\n\tset_source_files_properties(${same_bits} PROPERTIES COMPILE_OPTIONS "
+			"\"-ffp-contract=off\")\nendif()\n"
+			"set_source_files_properties(src/C.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)\n"
+			"set_source_files_properties(src/D.cpp PROPERTIES HEADER_FILE_ONLY ON)\n"
+		) == std::vector<std::string>{"src/A.cpp", "src/B.cpp", "src/C.cpp"}
+	);
 }

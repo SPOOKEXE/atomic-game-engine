@@ -309,6 +309,20 @@ namespace sourcecheck {
 		}
 	}
 
+	namespace {
+		// Whether the quote at `index` only parts the digits of a number, as in `1'000`.
+		bool PartsDigits(std::string_view text, size_t index) {
+			const auto word = [&](size_t at) {
+				return at < text.size() && std::isalnum(static_cast<unsigned char>(text[at])) != 0;
+			};
+			if (index == 0 || !word(index - 1) || !word(index + 1)) return false;
+			size_t first = index;
+			while (first > 0 && (word(first - 1) || text[first - 1] == '\'' || text[first - 1] == '.'))
+				first--;
+			return std::isdigit(static_cast<unsigned char>(text[first])) != 0;
+		}
+	}
+
 	std::string Strip(std::string_view text) {
 		std::string out(text.size(), ' ');
 		size_t index = 0;
@@ -357,7 +371,7 @@ namespace sourcecheck {
 				}
 			}
 
-			if (c == '"' || c == '\'') {
+			if (c == '"' || (c == '\'' && !PartsDigits(text, index))) {
 				out[index] = c;
 				index++;
 				while (index < text.size() && text[index] != c) {
@@ -1152,6 +1166,49 @@ namespace sourcecheck {
 	std::vector<std::string> NoUnitySources(std::string_view cmake) {
 		std::vector<std::string> sources;
 		size_t at = 0;
+		// CMake keeps a source with compile settings of its own out as well, listed or in a variable.
+		constexpr std::string_view PROPERTIES = "set_source_files_properties(",
+								   HERE = "${CMAKE_CURRENT_SOURCE_DIR}/";
+		constexpr std::string_view APART[] = {
+			"SKIP_UNITY_BUILD_INCLUSION",
+			"COMPILE_OPTIONS",
+			"COMPILE_DEFINITIONS",
+			"COMPILE_FLAGS",
+			"INCLUDE_DIRECTORIES"
+		};
+		const auto each = [](std::string_view list, const auto &take) {
+			for (size_t from = 0;
+				 (from = list.find_first_not_of(" \t\r\n\"", from)) != std::string_view::npos;) {
+				const size_t to = std::min(list.find_first_of(" \t\r\n\"", from), list.size());
+				take(list.substr(from, to - from));
+				from = to;
+			}
+		};
+		const auto source = [&](std::string_view token) {
+			if (token.starts_with(HERE)) token.remove_prefix(HERE.size());
+			if (token.ends_with(".cpp") && std::ranges::find(sources, token) == sources.end())
+				sources.emplace_back(token);
+		};
+		while ((at = cmake.find(PROPERTIES, at)) != std::string_view::npos) {
+			at += PROPERTIES.size();
+			const std::string_view call = cmake.substr(at, cmake.find(')', at) - at);
+			const size_t split = call.find("PROPERTIES");
+			if (split == std::string_view::npos || std::ranges::none_of(APART, [&](std::string_view key) {
+					return call.find(key, split) != std::string_view::npos;
+				}))
+				continue;
+			each(call.substr(0, split), [&](std::string_view token) {
+				source(token);
+				if (!token.starts_with("${") || !token.ends_with('}')) return;
+				const std::string name(token.substr(2, token.size() - 3));
+				const std::string opens = "set(" + name + " ";
+				const size_t set = cmake.find(opens);
+				if (set == std::string_view::npos) return;
+				const size_t from = set + opens.size();
+				each(cmake.substr(from, cmake.find(')', from) - from), source);
+			});
+		}
+		at = 0;
 		while ((at = cmake.find("NO_UNITY", at)) != std::string_view::npos) {
 			const bool word = (at == 0 || !IsSourceIdentifierChar(cmake[at - 1])) &&
 							  (at + 8 >= cmake.size() || !IsSourceIdentifierChar(cmake[at + 8]));
