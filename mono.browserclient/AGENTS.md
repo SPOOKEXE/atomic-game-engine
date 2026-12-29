@@ -26,7 +26,7 @@ the small amount of JavaScript around it, the shader translator, and what packs 
 - `barrier()` in a compute shader needs control flow that WebGPU can see is the same in every lane: no early `return`
   that depends on a buffer before it.
 - A page has no UDP. `net/src/platform/web/UdpTransport.cpp` sends each datagram as a WebSocket message to the TCP port
-  with the same number, which a server opens with `--page-origins`.
+  with the same number, which a server opens with `--page-origin`.
 
 ## Build and check
 

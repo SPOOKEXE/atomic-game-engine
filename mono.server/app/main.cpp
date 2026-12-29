@@ -238,6 +238,12 @@ int main(int argc, char **argv) {
 		"metrics-every", "SECONDS", "Report the engine's counters every SECONDS (0: only at shutdown)"
 	);
 	arguments.Value("listen", "PORT", "Serve the world to clients on this UDP port (0 for ephemeral)");
+	arguments.Value(
+		"page-origin",
+		"ORIGIN",
+		"Let web pages of this browser origin, or * for any, join as clients, over TCP at the port of "
+		"--listen. Repeat it for more. None by default"
+	);
 	engine::net::DeclareConditionOptions(arguments);
 	arguments.Value("max-clients", "N", "The hard cap on connected clients (default 64)");
 	arguments.Value(
@@ -403,6 +409,9 @@ int main(int argc, char **argv) {
 	}
 	if (auto key = arguments.Get("identity-key")) {
 		options.IdentityKey = std::string(*key);
+	}
+	for (const std::string_view origin : arguments.GetAll("page-origin")) {
+		options.PageOrigins.emplace_back(origin);
 	}
 	for (const std::string_view key : arguments.GetAll("admit-key")) {
 		options.AdmittedKeys.emplace_back(key);

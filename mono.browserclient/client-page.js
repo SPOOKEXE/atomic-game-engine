@@ -2,7 +2,7 @@
 //
 // The address says what to play:
 //   ?demo=Playground         a demo this page was packed with
-//   ?server=1.2.3.4:27015    a server that takes this page's origin (its --page-origins). A name, or a
+//   ?server=1.2.3.4:27015    a server that takes this page's origin (its --page-origin). A name, or a
 //                            whole wss:// address of a proxy, is as good
 //   &key=HEX                 the identity that server has to prove
 //   &arg=--stats&arg=...     any other command line option of the client, one part each

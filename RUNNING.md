@@ -360,7 +360,7 @@ just browser-check          # plays demos in a headless Chrome (browser-setup --
 A server takes pages only when it is told whose, and then also listens on TCP at its game port:
 
 ```sh
-server --listen --listen-port 27015 --page-origins http://localhost:8080
+just host --listen 27015 --page-origin http://localhost:8080
 ```
 
 A page on another machine needs HTTPS, the two headers in `mono.browserclient/serve.py`, and a proxy with TLS in front of

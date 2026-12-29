@@ -1069,7 +1069,7 @@ namespace server {
 				 std::to_string(Settings.MaximumViewers)}
 			);
 			for (const std::string &origin : Settings.PageOrigins)
-				driver.Hosts.Arguments.insert(driver.Hosts.Arguments.end(), {"--page-origins", origin});
+				driver.Hosts.Arguments.insert(driver.Hosts.Arguments.end(), {"--page-origin", origin});
 			driver.Hosts.Arguments.insert(
 				driver.Hosts.Arguments.end(),
 				Settings.Network.Arguments.begin(),

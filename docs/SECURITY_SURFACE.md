@@ -171,7 +171,7 @@ escapes a world's tick stops that world and leaves the others running.
 | Port | Opened by | Takes |
 |---|---|---|
 | Game port (UDP) | A server, or a client that hosts | QUIC and the older sealed datagram protocol |
-| Game port (TCP) | A server started with `--page-origins` | WebSocket, no TLS. Each message is one datagram of the row above |
+| Game port (TCP) | A server started with `--page-origin` | WebSocket, no TLS. Each message is one datagram of the row above |
 | Discovery, 47600 (UDP) | A client that looks for local games | Adverts from the local subnet |
 | Rendezvous, 47601 (UDP) | `cdn --rendezvous-listen` | Session listings and introductions |
 | Content (TCP) | The `cdn` program, and a server that hosts its content | HTTP/1.1, no TLS |
