@@ -18,6 +18,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -128,7 +129,10 @@ namespace engine::replication {
 		// 1.8 seconds.** `Authority::Capture` makes a scratch `ecs::Store`, an
 		// entity and a component row per entity in the client's interest set,
 		// and a `Save` over the result - measured at about 113 ms for ten
-		// thousand entities in the `release` preset. Nothing bounded how many of
+		// thousand entities in the `release` preset when each row was set by
+		// itself. Rows are copied into their final table whole since v0.28, and
+		// the longest tick of 64 clients joining CrowdStress fell from 383 ms to
+		// 47 ms with it. Before the bound, nothing limited how many of
 		// those one tick did, so a listener that admitted sixteen clients
 		// together spent that many in one tick, answered no handshakes while it
 		// did, and the clients waiting behind it timed out. At thirty-two
@@ -1950,6 +1954,9 @@ namespace engine::replication {
 
 			Tally Stats;
 
+			// Bytes of the rows sent, by component slot.
+			std::vector<uint64_t> SlotBytes;
+
 			// Whether this lane found that one audit group does not fit a
 			// message.
 			//
@@ -2113,6 +2120,7 @@ namespace engine::replication {
 		void ReportPhases(size_t lanes);
 
 		// Counts the last publish's bytes by what they were for.
+		void ReportRowBytes(size_t lanes);
 		void ReportBytes() const;
 
 		// Where `id` sits in `Bearing`, resuming from `cursor`, or `NO_SEAT`.
@@ -2247,6 +2255,9 @@ namespace engine::replication {
 		// Absent allows every replicated component. See `SetSubmittable`.
 		std::optional<std::vector<core::Name>> Submittable;
 		std::vector<core::Name> Components;
+
+		// `replication.bytes.row.` and the component's name, by slot.
+		std::vector<std::string> RowByteCounters;
 		core::Name ObservationWorld;
 		core::Name ObservationAuthority;
 		ReplicationObservations *Observations = nullptr;

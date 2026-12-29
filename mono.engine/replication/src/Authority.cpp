@@ -3428,6 +3428,7 @@ namespace engine::replication {
 			);
 			pending.Carry(ObservationRound);
 			pending.WaitingSince = 0;
+			lane.SlotBytes[lane.SourceSlot[candidate.Entry]] += candidate.WireBytes();
 			if (candidate.Pose != NO_POSE) {
 				client.PosesSent.push_back(lane.Poses[candidate.Pose]);
 				// A receiver that never acknowledges cannot grow this for ever.
@@ -4120,6 +4121,7 @@ namespace engine::replication {
 		for (size_t at = 0; at < lanes; at++) {
 			Lanes[at].Stats = Lane::Tally{};
 			Lanes[at].Spent = {};
+			Lanes[at].SlotBytes.assign(Components.size(), 0);
 			Lanes[at].AuditTooLarge = false;
 		}
 
@@ -4174,6 +4176,7 @@ namespace engine::replication {
 		}
 
 		ReportPhases(lanes);
+		ReportRowBytes(lanes);
 		ReportBytes();
 	}
 
@@ -4186,6 +4189,19 @@ namespace engine::replication {
 		core::Metrics::Count(
 			"replication.bytes.steady", Stats_.Bytes - Stats_.SnapshotBytes - Stats_.StructureBytes
 		);
+	}
+
+	// What each component's rows came to over every client, which is where to
+	// look when a world sends more than it should.
+	void Authority::ReportRowBytes(size_t lanes) {
+		for (size_t slot = RowByteCounters.size(); slot < Components.size(); slot++)
+			RowByteCounters.push_back("replication.bytes.row." + std::string(Components[slot].Text()));
+		for (size_t slot = 0; slot < Components.size(); slot++) {
+			uint64_t bytes = 0;
+			for (size_t at = 0; at < lanes; at++)
+				bytes += Lanes[at].SlotBytes[slot];
+			if (bytes != 0) core::Metrics::Count(RowByteCounters[slot], static_cast<double>(bytes));
+		}
 	}
 
 	// Folds every lane's phase timings into the frame graph and the metrics
