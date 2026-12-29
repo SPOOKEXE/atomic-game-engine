@@ -35,6 +35,7 @@ many frames it drew and the longest time one submission took on the device.
 Every test program sets it to 240 for itself and for the programs it starts, unless `CI`
 is set, through `ATOMIC_RENDER_FRAME_RATE`. Zero lifts it for a run that measures time.
 
-A client without a window waits for an edited shader, so that its pictures show the shaders as
-they are written. `client.shader-edits-behind` has it go on with the last one, as a client with a
-window does, for a run that measures how long an edit holds a frame.
+A client without a window waits for its shaders, so that its pictures show them as they are
+written. `client.shader-edits-behind` has it go on with the last one, or with the engine's own
+where there was none, as a client with a window does. That is for a run that measures how long
+new shaders hold a frame.

@@ -15,6 +15,7 @@
 // else does, which reads as that asset being broken rather than as a name
 // nobody asked for.
 
+#include <engine/assets/Builtin.hpp>
 #include <engine/core/Bytes.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -27,6 +28,7 @@
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/Shaders.hpp>
@@ -42,7 +44,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <client/ContentDemand.hpp>
+#include <cstddef>
+#include <random>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -655,7 +662,122 @@ TEST_CASE(
 	graph.Document = R"({"source": "imagegraph-instance://other#image"})";
 	store.Set(entity, graph);
 	CHECK(client::WantedContentRevision(store) != before);
+	// Nobody shows this graph, so nothing has to be drawn for it to read.
 	wanted.clear();
 	client::CollectWantedContent(store, wanted);
+	CHECK_FALSE(Holds(wanted, "imagegraph-instance://other#image"));
+
+	// A picture shows it, and with it the whole chain behind it.
+	const auto other = store.Create();
+	engine::scene::ImageGraph behind;
+	behind.InstanceKey = Name("other");
+	behind.Document = R"({"source": "imagegraph-instance://last#image"})";
+	store.Set(other, behind);
+	const auto picture = store.Create();
+	engine::gui::Picture shown;
+	shown.Image = Name("imagegraph-instance://instance#main");
+	store.Set(picture, shown);
+	wanted.clear();
+	client::CollectWantedContent(store, wanted);
+	CHECK(Holds(wanted, "imagegraph-instance://instance#main"));
 	CHECK(Holds(wanted, "imagegraph-instance://other#image"));
+	CHECK(Holds(wanted, "imagegraph-instance://last#image"));
+
+	// It is taken away again, and the chain goes with it.
+	store.Destroy(picture);
+	wanted.clear();
+	client::CollectWantedContent(store, wanted);
+	CHECK_FALSE(Holds(wanted, "imagegraph-instance://other#image"));
+	CHECK_FALSE(Holds(wanted, "imagegraph-instance://last#image"));
+	CHECK(Holds(wanted, "live.aimagegraph"));
+}
+
+TEST_CASE("a name made in this process is not asked of a source", "[client][contentdemand]") {
+	// Vegetation names a mesh like the first for every plant it grows, thousands of them.
+	CHECK(client::IsMadeHere("editable-mesh://5"));
+	CHECK(client::IsMadeHere("editable-image://5"));
+	CHECK(client::IsMadeHere(std::string(engine::scene::RENDER_CAMERA_PREFIX) + "5"));
+	CHECK(client::IsMadeHere(engine::assets::BuiltinName(engine::assets::BuiltinMesh::Cube)));
+	CHECK(client::IsMadeHere(engine::assets::BuiltinName(engine::assets::BuiltinTexture::Checker)));
+
+	CHECK_FALSE(client::IsMadeHere("meshes/rock.amesh"));
+	CHECK_FALSE(client::IsMadeHere("textures/editable-mesh.atex"));
+	CHECK_FALSE(client::IsMadeHere(""));
+}
+
+TEST_CASE("demand after random edits is what a first look finds", "[client][contentdemand]") {
+	using engine::effects::ParticleEmitter;
+	using engine::scene::MaterialRef;
+	using engine::scene::Visual;
+	Store store = Fresh("contentdemand.random");
+	std::mt19937 random(24);
+	const auto below = [&random](size_t end) { return static_cast<size_t>(random() % end); };
+	const std::array names{
+		Name("a.amesh"), Name("b.amesh"), Name("c.amesh"), Name("d.atex"), Name("e.amat"), Name{}
+	};
+	const auto name = [&] { return names[below(names.size())]; };
+	const auto wantedNow = [&store] {
+		std::vector<Name> wanted;
+		client::CollectWantedContent(store, wanted);
+		std::set<uint32_t> ids;
+		for (const Name &each : wanted)
+			ids.insert(each.Id());
+		return ids;
+	};
+	std::vector<Entity> rows;
+	(void)client::WantedContentRevision(store);
+
+	for (int round = 0; round < 300; round++) {
+		const uint64_t revision = client::WantedContentRevision(store);
+		const std::set<uint32_t> before = wantedNow();
+
+		const size_t edits = below(5) + 1;
+		for (size_t edit = 0; edit < edits; edit++) {
+			if (rows.size() < 40 || below(6) == 0) rows.push_back(store.Create());
+			const size_t at = below(rows.size());
+			const Entity row = rows[at];
+			switch (below(6)) {
+			case 0:
+				store.Set(row, Drawn(name()));
+				break;
+			case 1:
+				store.Set(row, MaterialRef{.Asset = name()});
+				break;
+			case 2: {
+				ParticleEmitter emitter;
+				emitter.Texture = name();
+				store.Set(row, emitter);
+				break;
+			}
+			case 3:
+				store.Remove<Visual>(row);
+				break;
+			case 4:
+				store.Remove<MaterialRef>(row);
+				break;
+			default:
+				store.Destroy(row);
+				rows.erase(rows.begin() + static_cast<std::ptrdiff_t>(at));
+			}
+			// A host may clear between a write and the next look, and may look
+			// between two writes of one row.
+			if (below(3) == 0) store.ClearChanges();
+			if (below(3) == 0) (void)client::WantedContentRevision(store);
+		}
+
+		const std::set<uint32_t> found = wantedNow();
+		std::set<uint32_t> expected;
+		const auto expect = [&expected](Name each) {
+			if (each.IsValid()) expected.insert(each.Id());
+		};
+		for (const Entity row : rows) {
+			if (const auto *visual = store.Get<Visual>(row)) expect(visual->Mesh);
+			if (const auto *material = store.Get<MaterialRef>(row)) expect(material->Asset);
+			if (const auto *emitter = store.Get<ParticleEmitter>(row)) expect(emitter->Texture);
+		}
+		INFO("round " << round);
+		REQUIRE(found == expected);
+		// Another list is always new demand.
+		if (found != before) CHECK(client::WantedContentRevision(store) != revision);
+	}
 }

@@ -101,6 +101,7 @@ namespace client {
 		view.Terrain = scene == nullptr || scene->Frame == nullptr || !scene->Frame->Terrain
 						   ? nullptr
 						   : &*scene->Frame->Terrain;
+		view.Glow = scene == nullptr ? nullptr : scene->View.Glow;
 		if (scene == nullptr) return;
 		view.Wind = scene->View.Wind;
 		// The weather's falling rain and what it wets, as the scene's camera

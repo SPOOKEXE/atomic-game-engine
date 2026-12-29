@@ -2699,13 +2699,16 @@ namespace client {
 		// and "still walking" is the failure a state-change protocol produces.
 		if (tick != SubmittedMoveTick &&
 			Connection->Submit(tick, engine::game::EncodeMoveInput(move), nowSeconds)) {
+			// A frame of several ticks sends one move for them all.
+			const uint64_t ticks =
+				SubmittedMoveTick != 0 && tick > SubmittedMoveTick ? tick - SubmittedMoveTick : 1;
 			SubmittedMoveTick = tick;
 			if (ObservationEnabled(*this, Settings.CaptureSequence))
 				CapturedSubmittedMoveDirection = {move.Direction.X, move.Direction.Y, move.Direction.Z};
 			ENGINE_TRACE("move submitted at tick {}", tick);
-			Universe_->Enter(Replicated, [&move, tick](engine::ecs::Store &store) {
+			Universe_->Enter(Replicated, [&move, tick, ticks](engine::ecs::Store &store) {
 				(void)RecordPortalPredictionInput(store, tick, move, store.Time().Delta);
-				PredictLocalPlayerMove(store, move, store.Time().Delta);
+				PredictLocalPlayerMove(store, move, store.Time().Delta, ticks);
 			});
 			SubmitOwned(move, tick, nowSeconds);
 			SubmitLimbPose(tick, nowSeconds);
@@ -3699,14 +3702,11 @@ namespace client {
 	}
 
 	void Client::KeepFrameRows(std::span<const engine::core::Counter> counters) {
-		std::vector<engine::core::FrameRow> systems;
-		Universe_->Enter(Rendered, [&systems](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
+		SystemWindow.Begin();
+		Universe_->Enter(Rendered, [this](engine::ecs::Store &, engine::ecs::Scheduler &scheduler) {
 			for (const auto &timing : scheduler.Timings())
-				systems.push_back(
-					{.Name = std::string(timing.Name), .Value = timing.Milliseconds, .IsTime = true}
-				);
+				SystemWindow.Put(timing.Name, timing.Milliseconds, 1, true);
 		});
-		SystemWindow.Add(std::move(systems));
 		CounterWindow.Add(counters);
 	}
 
@@ -4945,15 +4945,29 @@ namespace client {
 			}
 		}
 		bool editableImagesChanged = false;
+		// Who plays sees a script-built mesh some frames after it was made. A picture
+		// somebody asked for has every mesh in it.
+		std::optional<engine::render::EditableMeshPacing> meshPacing;
+		if (ShaderEditsOf(*this, Settings) == engine::render::ShaderEdits::Behind)
+			meshPacing.emplace(engine::render::EditableMeshPacing{.Eye = Views.CameraFrame().Position});
 		const auto prepareEditable = [&](engine::world::WorldId world) {
 			const auto owner = Universe_->NameOf(world);
 			Universe_->Enter(world, [&](engine::ecs::Store &store) {
 				LoadInterfaceFontsFor(store);
-				const auto meshes = Settings.EnableEditableMeshes
-										? EditableMeshes.Refresh(store, Renderer, owner)
-										: EditableMeshes.RefreshLods(store, Renderer, owner);
-				const auto images =
-					Settings.EnableEditableImages ? EditableImages.Refresh(store, Renderer, owner) : 0;
+				size_t meshes = 0;
+				{
+					ENGINE_PROFILE_CAT("editable meshes", engine::core::ProfileCategory::Assets);
+					meshes = Settings.EnableEditableMeshes
+								 ? EditableMeshes.Refresh(
+									   store, Renderer, owner, meshPacing ? &*meshPacing : nullptr
+								   )
+								 : EditableMeshes.RefreshLods(store, Renderer, owner);
+				}
+				size_t images = 0;
+				if (Settings.EnableEditableImages) {
+					ENGINE_PROFILE_CAT("editable images", engine::core::ProfileCategory::Images);
+					images = EditableImages.Refresh(store, Renderer, owner);
+				}
 				editableImagesChanged = images > 0 || editableImagesChanged;
 				engine::render::PublishMeshDeformReadbacks(Renderer, store, owner);
 				const bool videos = UploadVideos(world, owner);
@@ -5493,21 +5507,16 @@ namespace client {
 		std::vector<engine::scene::DrawInstance> deformedDrawn;
 		Universe_->Enter(presentationWorld, [&](engine::ecs::Store &store) {
 			const auto owner = Universe_->NameOf(presentationWorld);
-			// A picture somebody asked for shows the shaders as they are written.
-			const bool capturing = !Settings.ShaderEditsBehind &&
-								   (Settings.Headless || Settings.DataFactory || !Settings.Capture.empty() ||
-									ObservationEnabled(*this, Settings.CaptureSequence));
-			VisualResourcesChanged =
-				engine::render::PrepareWorldShaders(
-					store,
-					owner,
-					Shaders,
-					Renderer,
-					&Interface,
-					Settings.EnablePostProcessing,
-					capturing ? engine::render::ShaderEdits::Finish : engine::render::ShaderEdits::Behind
-				) ||
-				VisualResourcesChanged;
+			VisualResourcesChanged = engine::render::PrepareWorldShaders(
+										 store,
+										 owner,
+										 Shaders,
+										 Renderer,
+										 &Interface,
+										 Settings.EnablePostProcessing,
+										 ShaderEditsOf(*this, Settings)
+									 ) ||
+									 VisualResourcesChanged;
 			LastPostProcessShader = Renderer.PostProcessShaderName(owner);
 			engine::scene::CollectMeshDeformers(store, deformRows);
 			deformSeconds = store.Time().Elapsed;

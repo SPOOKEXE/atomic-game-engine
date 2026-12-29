@@ -7,10 +7,8 @@
 #include <engine/assets/Manifest.hpp>
 #include <engine/assets/Material.hpp>
 #include <engine/assets/Packaged.hpp>
-#include <engine/assets/Resample.hpp>
 #include <engine/assets/Shader.hpp>
 #include <engine/core/Bytes.hpp>
-#include <engine/core/ImageLimits.hpp>
 #include <engine/core/Log.hpp>
 #include <engine/core/Metrics.hpp>
 #include <engine/core/Paths.hpp>
@@ -22,7 +20,6 @@
 #include <engine/render/resources/ShaderBake.hpp>
 #include <engine/scene/Audio.hpp>
 #include <engine/scene/CollisionShapes.hpp>
-#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/PublishedCatalogue.hpp>
 #include <engine/scene/content/TextureCatalogue.hpp>
@@ -62,6 +59,7 @@ namespace client {
 	void Client::PumpContent() {
 		RefreshContentBindings();
 		ContentBudget.Begin();
+		RegisterBudget.Begin();
 		ContentWorlds.assign(Simulated.begin(), Simulated.end());
 		if (ReportedJoin) ContentWorlds.push_back(Replicated);
 		PumpContent(*ContentState, ContentWorlds);
@@ -162,6 +160,7 @@ namespace client {
 		content.Reported = false;
 		content.Pending.clear();
 		content.Issued.clear();
+		content.Decoding.EachName([&](engine::core::Name name) { content.Decoding.Forget(name); });
 		content.Asked.clear();
 		content.ScannedAtRevision.clear();
 		content.GraphScannedAtRevision.clear();
@@ -296,6 +295,9 @@ namespace client {
 					Renderer.StopExpectingTexture(engine::core::Name(content.Client->NameOf(id)), owner);
 				for (const auto id : content.Issued)
 					Renderer.StopExpectingTexture(engine::core::Name(content.Client->NameOf(id)), owner);
+				content.Decoding.EachName([&](engine::core::Name name) {
+					Renderer.StopExpectingTexture(name, owner);
+				});
 				std::erase_if(content.Asked, [owner](uint64_t key) { return key >> 32 == owner.Id(); });
 			}
 		}
@@ -310,17 +312,17 @@ namespace client {
 			}
 			if (content.Requested) OfferPublishedContent(content, addedWorlds);
 			if (content.Client) {
-				const auto keepPending = [&](engine::delivery::RequestId id) {
-					const engine::core::Name name(content.Client->NameOf(id));
+				const auto keep = [&](engine::core::Name name) {
 					for (const auto owner : content.Owners) {
 						content.Asked.insert(ContentRequestKey(owner, name));
 						Renderer.ExpectTexture(name, owner);
 					}
 				};
 				for (const auto id : content.Pending)
-					keepPending(id);
+					keep(engine::core::Name(content.Client->NameOf(id)));
 				for (const auto id : content.Issued)
-					keepPending(id);
+					keep(engine::core::Name(content.Client->NameOf(id)));
+				content.Decoding.EachName(keep);
 			}
 		}
 		StreamCells(content, worlds);
@@ -394,12 +396,20 @@ namespace client {
 			content.Procedural->EndFrame(*content.Client);
 		}
 
-		content.Collision.Collect([&](const engine::scene::CollisionShapes &baked) {
-			for (const engine::world::WorldId id : worlds) {
-				Universe_->Enter(id, [&baked](engine::ecs::Store &store) {
-					engine::game::MergeCollisionShapes(store, baked);
+		// All of a frame's shapes at once: each change makes a world's physics look at
+		// every collider that names a mesh.
+		engine::scene::CollisionShapes arrived;
+		const size_t baked = content.Collision.Collect([&](const engine::scene::CollisionShapes &shapes) {
+			engine::game::MergeCollisionShapes(arrived, shapes);
+		});
+		if (baked > 0)
+			for (const engine::world::WorldId id : worlds)
+				Universe_->Enter(id, [&arrived](engine::ecs::Store &store) {
+					engine::game::MergeCollisionShapes(store, arrived);
 				});
-			}
+
+		content.Decoding.Collect(RegisterBudget, [&](DecodedContent &asset) {
+			RegisterDecoded(content, worlds, asset);
 		});
 
 		size_t kept = 0;
@@ -413,7 +423,7 @@ namespace client {
 			// Held rather than dropped: an arrival this frame cannot take is
 			// still an arrival, and putting it back is what makes the budget a
 			// delay instead of a loss.
-			if (!ContentBudget.Admits()) {
+			if (!ContentBudget.Admits() || content.Decoding.Full()) {
 				ContentBudget.Defer();
 				content.Pending[kept++] = id;
 				continue;
@@ -429,17 +439,33 @@ namespace client {
 			// **On the request finishing, not on it succeeding**, and above
 			// every `continue` below so no branch can forget. Unmarking only on
 			// arrival would leave a misspelled sheet expected for ever, which is
-			// precisely the case the purple marker exists for.
-			for (const auto owner : content.Owners)
-				Renderer.StopExpectingTexture(asked, owner);
+			// precisely the case the purple marker exists for. What is still to be
+			// decoded stays expected, and `RegisterDecoded` unmarks it.
+			const bool decodes = asset && ContentDecoder::Decodes(asset->Kind);
+			if (!decodes)
+				for (const auto owner : content.Owners)
+					Renderer.StopExpectingTexture(asked, owner);
 
 			if (!asset) {
 				// Failed, or already taken. Either way there is nothing more to
-				// wait for; `delivery` has already counted it.
+				// wait for; `delivery` has already counted it. A failed request is
+				// kept until somebody says so, and every pump walks over it.
+				(void)content.Client->Cancel(id);
 				continue;
 			}
 
 			ContentBudget.Spend(asset->Bytes.size());
+			if (decodes) {
+				// The device's format when there is one, and the graph's default when
+				// there is not. A machine with no output still registers its sounds,
+				// so a headless run exercises everything but the last hop.
+				content.Decoding.Start(
+					*std::move(asset),
+					{.Format = Sound ? Sound->Format() : engine::audio::AudioFormat{},
+					 .DropOversizedMips = true}
+				);
+				continue;
+			}
 
 			// **The name is published as-is, extension included.** A
 			// `SurfaceAppearance` naming `characters/skin.atex` and a manifest
@@ -456,130 +482,6 @@ namespace client {
 				if (!content.GraphContent.Admit(asset->Name, asset->Root.ToHex(), encoded, diagnostic) &&
 					!diagnostic.Message.empty())
 					ENGINE_WARN("content: graph {} refused: {}", asset->Name, diagnostic.Message);
-			} else if (asset->Kind == engine::assets::AssetKind::Mesh) {
-				engine::assets::MeshData mesh;
-				{
-					ENGINE_PROFILE_CAT("mesh decode", engine::core::ProfileCategory::Assets);
-					if (!engine::assets::Mesh::Read(reader, mesh)) {
-						ENGINE_WARN("content: {} is not a mesh this engine reads", asset->Name);
-						continue;
-					}
-				}
-				// **A mesh's own sheets, asked for at the one point their names
-				// are readable.** `Submesh::Texture` lives in the mesh file, so
-				// `CollectWantedTextures` cannot see it - an imported model's
-				// twenty sheets would otherwise never be fetched at all now that
-				// textures are demand-driven.
-				for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
-					if (!submesh.Texture.empty()) {
-						RequestAsset(content, engine::core::Name(submesh.Texture));
-					}
-				}
-
-				// The upload, which had no span while its texture sibling did -
-				// so a slow mesh looked like time `content` spent on nothing.
-				ENGINE_PROFILE_CAT("mesh upload", engine::core::ProfileCategory::Render);
-				bool uploaded = false;
-				for (const auto owner : content.Owners)
-					uploaded = Renderer.AddMesh(name, mesh, owner) || uploaded;
-				if (uploaded) {
-					VisualResourcesChanged = true;
-					ContentMeshes++;
-					// Newly admitted submesh references must join the next ECS demand scan.
-					content.ScannedAtRevision.clear();
-					content.GraphScannedAtRevision.clear();
-
-					// **A level the publisher already cooked is fetched, not
-					// built.** It arrives through this same branch under the name
-					// an automatic ladder looks for.
-					const auto cooked = [&](const engine::core::Name &level) {
-						if (!content.Client->Knows(level.Text())) return false;
-						RequestAsset(content, level);
-						return true;
-					};
-					const auto generated =
-						engine::render::BuildAutomaticMeshLods(*Universe_, worlds, name, mesh, cooked);
-					if (engine::render::PublishAutomaticMeshLods(
-							*Universe_, Renderer, content.Owners, generated
-						) > 0) {
-						VisualResourcesChanged = true;
-					}
-
-					// **The collision geometry, baked once rather than per
-					// world**, on the pool, and given to every world when it is
-					// ready. See `game::ArrivingCollision` for what a collider is
-					// until then.
-					//
-					// **Through `game` rather than inline**, because a headless
-					// server bakes the same two shapes out of the store it
-					// serves: a second copy of the conversion here is how the
-					// two would come to disagree about a hull, which reads as a
-					// client and a server disagreeing about where a player is
-					// standing.
-					//
-					// Nothing collides with a level of detail.
-					if (engine::assets::IsAuthored(asset->Name)) content.Collision.Bake(name, mesh);
-
-					const engine::script::MeshFacts facts = engine::script::MeshFactsOf(mesh);
-					for (const engine::world::WorldId id : worlds) {
-						Universe_->Enter(id, [&name, &facts](engine::ecs::Store &store) {
-							engine::script::RecordMeshFacts(store, name, facts);
-						});
-					}
-				}
-			} else if (asset->Kind == engine::assets::AssetKind::Texture) {
-				engine::assets::TextureData image;
-				{
-					ENGINE_PROFILE_CAT("texture decode", engine::core::ProfileCategory::Assets);
-					if (!engine::assets::Texture::Read(reader, image)) {
-						ENGINE_WARN("content: {} is not a texture this engine reads", asset->Name);
-						continue;
-					}
-					if (!engine::assets::DropOversizedMips(image)) {
-						ENGINE_WARN(
-							"content: texture {} is {}x{} with no mip of {} or less",
-							asset->Name,
-							image.Width,
-							image.Height,
-							engine::core::MAXIMUM_GAME_IMAGE_SIDE
-						);
-						continue;
-					}
-				}
-				{
-					ENGINE_PROFILE_CAT("texture upload", engine::core::ProfileCategory::Assets);
-					bool uploaded = false;
-					for (const auto owner : content.Owners)
-						uploaded = Renderer.AddTexture(name, image, owner) || uploaded;
-					if (uploaded) {
-						VisualResourcesChanged = true;
-						ContentTextures++;
-					}
-				}
-
-				// **Flipbook layout is world data, not renderer state**, exactly
-				// as the triangle count above is. A 4x4 animation sheet and a 4x4
-				// tile atlas are the same pixels, so the grid, the frame count
-				// and the authored rate are what tell an emitter how to play one
-				// - and without them every scene using a GIF would have to state
-				// numbers the file already holds. See `scene::TextureCatalogue`.
-				//
-				// Recorded whether or not the upload succeeded: a headless run
-				// has no device and still knows what it read.
-				if (image.IsFlipbook()) {
-					const engine::scene::FlipbookFacts facts{
-						.Side = image.FlipbookSide,
-						.Frames = image.FlipbookFrames,
-						.FrameRate = image.FlipbookFrameRate,
-						.FrameDurations = image.FlipbookFrameDurations,
-						.CumulativeEnds = {},
-					};
-					for (const engine::world::WorldId id : worlds) {
-						Universe_->Enter(id, [&name, &facts](engine::ecs::Store &store) {
-							engine::scene::RecordTexture(store, name, facts);
-						});
-					}
-				}
 			} else if (asset->Kind == engine::assets::AssetKind::Material) {
 				engine::assets::MaterialData material;
 				// The one decode on this path with no span of its own.
@@ -704,41 +606,6 @@ namespace client {
 					Universe_->Enter(id, record);
 				}
 				ContentAnimations++;
-			} else if (asset->Kind == engine::assets::AssetKind::Audio) {
-				// **Decoded and converted here, once.** The graph must never resample
-				// on the device thread, and a buffer converted per voice would pay
-				// for it again for every part playing a footstep. `DecodeAudio` picks
-				// its decoder from the bytes rather than from the name - Sounds.hpp.
-				ENGINE_PROFILE_CAT("audio decode", engine::core::ProfileCategory::Assets);
-				std::optional<engine::audio::SampleBuffer> samples = DecodeAudio(asset->Bytes);
-				if (!samples) {
-					ENGINE_WARN("content: {} is not audio this engine decodes", asset->Name);
-					continue;
-				}
-
-				// The device's format when there is one, and the graph's default when
-				// there is not. A machine with no output still registers its sounds,
-				// so a headless run exercises everything but the last hop.
-				const engine::audio::AudioFormat target =
-					Sound ? Sound->Format() : engine::audio::AudioFormat{};
-				auto ready = std::make_shared<const engine::audio::SampleBuffer>(samples->ConvertTo(target));
-				if (!Audible.Fits(ready->Data().size_bytes())) ReleaseUnnamedSounds();
-
-				if (ready->Empty() || !Audible.Add(name, ready)) {
-					// Not asked for again. The game still names more sound than
-					// this client will hold, so a retry would decode it for
-					// nothing on every scan.
-					ENGINE_WARN("content: {} is not kept - no room for its samples", asset->Name);
-				} else {
-					ContentSounds++;
-					ENGINE_INFO(
-						"content: {} decoded ({:.1f}s, {} Hz, {} channel(s))",
-						asset->Name,
-						ready->Seconds(),
-						target.SampleRate,
-						target.Channels
-					);
-				}
 			} else if (asset->Kind == engine::assets::AssetKind::Video) {
 				const engine::audio::AudioFormat format =
 					Sound ? Sound->Format() : engine::audio::AudioFormat{};
@@ -772,7 +639,8 @@ namespace client {
 		// Once the replicated world is here too: a catalogue that is ready
 		// before the join has had nothing named yet, and would report zero.
 		const bool worldHere = Connection == nullptr || Connection->Joined();
-		if (content.Requested && content.Pending.empty() && !content.Reported && worldHere) {
+		if (content.Requested && content.Pending.empty() && content.Decoding.Waiting() == 0 &&
+			!content.Reported && worldHere) {
 			content.Reported = true;
 			ENGINE_INFO(
 				"content: {} mesh(es), {} texture(s), {} material(s), {} animation(s), {} sound(s) and {} "
@@ -784,6 +652,133 @@ namespace client {
 				ContentAnimations,
 				ContentSounds,
 				ContentVideos
+			);
+		}
+	}
+
+	void Client::RegisterDecoded(
+		ContentSession &content, std::span<const engine::world::WorldId> worlds, DecodedContent &asset
+	) {
+		const engine::core::Name name = asset.Name;
+		// Whether it was read or not: a sheet nobody can read is a missing one.
+		for (const auto owner : content.Owners)
+			Renderer.StopExpectingTexture(name, owner);
+		if (!asset.Refusal.empty()) {
+			ENGINE_WARN("content: {} {}", name.Text(), asset.Refusal);
+			return;
+		}
+
+		if (asset.Kind == engine::assets::AssetKind::Mesh) {
+			const engine::assets::MeshData &mesh = *asset.Mesh;
+			// **A mesh's own sheets, asked for at the one point their names
+			// are readable.** `Submesh::Texture` lives in the mesh file, so
+			// `CollectWantedTextures` cannot see it - an imported model's
+			// twenty sheets would otherwise never be fetched at all now that
+			// textures are demand-driven.
+			for (const engine::assets::Submesh &submesh : mesh.Submeshes) {
+				if (!submesh.Texture.empty()) {
+					RequestAsset(content, engine::core::Name(submesh.Texture));
+				}
+			}
+
+			// The upload, which had no span while its texture sibling did -
+			// so a slow mesh looked like time `content` spent on nothing.
+			ENGINE_PROFILE_CAT("mesh upload", engine::core::ProfileCategory::Render);
+			bool uploaded = false;
+			for (const auto owner : content.Owners)
+				uploaded = Renderer.AddMesh(name, mesh, owner) || uploaded;
+			if (!uploaded) return;
+			VisualResourcesChanged = true;
+			ContentMeshes++;
+			// Newly admitted submesh references must join the next ECS demand scan.
+			content.ScannedAtRevision.clear();
+			content.GraphScannedAtRevision.clear();
+
+			// **A level the publisher already cooked is fetched, not
+			// built.** It arrives through this same branch under the name
+			// an automatic ladder looks for.
+			const auto cooked = [&](const engine::core::Name &level) {
+				if (!content.Client->Knows(level.Text())) return false;
+				RequestAsset(content, level);
+				return true;
+			};
+			const auto generated =
+				engine::render::BuildAutomaticMeshLods(*Universe_, worlds, name, mesh, cooked);
+			if (engine::render::PublishAutomaticMeshLods(*Universe_, Renderer, content.Owners, generated) > 0)
+				VisualResourcesChanged = true;
+
+			// **The collision geometry, baked once rather than per
+			// world**, on the pool, and given to every world when it is
+			// ready. See `game::ArrivingCollision` for what a collider is
+			// until then.
+			//
+			// **Through `game` rather than inline**, because a headless
+			// server bakes the same two shapes out of the store it
+			// serves: a second copy of the conversion here is how the
+			// two would come to disagree about a hull, which reads as a
+			// client and a server disagreeing about where a player is
+			// standing.
+			//
+			// Nothing collides with a level of detail.
+			if (engine::assets::IsAuthored(name.Text())) content.Collision.Bake(name, asset.Mesh);
+
+			for (const engine::world::WorldId id : worlds) {
+				Universe_->Enter(id, [&](engine::ecs::Store &store) {
+					engine::script::RecordMeshFacts(store, name, asset.Facts);
+				});
+			}
+		} else if (asset.Kind == engine::assets::AssetKind::Texture) {
+			const engine::assets::TextureData &image = asset.Texture;
+			{
+				ENGINE_PROFILE_CAT("texture upload", engine::core::ProfileCategory::Assets);
+				bool uploaded = false;
+				for (const auto owner : content.Owners)
+					uploaded = Renderer.AddTexture(name, image, owner) || uploaded;
+				if (uploaded) {
+					VisualResourcesChanged = true;
+					ContentTextures++;
+				}
+			}
+
+			// **Flipbook layout is world data, not renderer state**, exactly
+			// as the triangle count above is. A 4x4 animation sheet and a 4x4
+			// tile atlas are the same pixels, so the grid, the frame count
+			// and the authored rate are what tell an emitter how to play one
+			// - and without them every scene using a GIF would have to state
+			// numbers the file already holds. See `scene::TextureCatalogue`.
+			//
+			// Recorded whether or not the upload succeeded: a headless run
+			// has no device and still knows what it read.
+			if (!image.IsFlipbook()) return;
+			const engine::scene::FlipbookFacts facts{
+				.Side = image.FlipbookSide,
+				.Frames = image.FlipbookFrames,
+				.FrameRate = image.FlipbookFrameRate,
+				.FrameDurations = image.FlipbookFrameDurations,
+				.CumulativeEnds = {},
+			};
+			for (const engine::world::WorldId id : worlds) {
+				Universe_->Enter(id, [&name, &facts](engine::ecs::Store &store) {
+					engine::scene::RecordTexture(store, name, facts);
+				});
+			}
+		} else if (asset.Kind == engine::assets::AssetKind::Audio) {
+			const engine::audio::SoundRef &ready = asset.Samples;
+			if (!Audible.Fits(ready->Data().size_bytes())) ReleaseUnnamedSounds();
+			if (ready->Empty() || !Audible.Add(name, ready)) {
+				// Not asked for again. The game still names more sound than
+				// this client will hold, so a retry would decode it for
+				// nothing on every scan.
+				ENGINE_WARN("content: {} is not kept - no room for its samples", name.Text());
+				return;
+			}
+			ContentSounds++;
+			ENGINE_INFO(
+				"content: {} decoded ({:.1f}s, {} Hz, {} channel(s))",
+				name.Text(),
+				ready->Seconds(),
+				ready->Format().SampleRate,
+				ready->Format().Channels
 			);
 		}
 	}
@@ -913,8 +908,7 @@ namespace client {
 		ContentSession &content, const engine::core::Name &texture, engine::core::Name requestingOwner
 	) {
 		if (!texture.IsValid()) return;
-		if (engine::imagegraph::IsEditableImageReference(texture.Text())) return;
-		if (engine::scene::IsRenderCameraContent(texture.Text())) return;
+		if (IsMadeHere(texture.Text())) return;
 		if (engine::imagegraph::IsReference(texture.Text())) {
 			engine::imagegraph::Reference reference;
 			if (!engine::imagegraph::ParseReference(texture.Text(), reference)) return;
@@ -944,7 +938,8 @@ namespace client {
 			return content.Client->NameOf(id) == texture.Text();
 		};
 		if (std::any_of(content.Pending.begin(), content.Pending.end(), pending) ||
-			std::any_of(content.Issued.begin(), content.Issued.end(), pending)) {
+			std::any_of(content.Issued.begin(), content.Issued.end(), pending) ||
+			content.Decoding.Holds(texture)) {
 			for (const auto owner : content.Owners)
 				Renderer.ExpectTexture(texture, owner);
 			return;
@@ -995,6 +990,7 @@ namespace client {
 			}))
 			return;
 		(void)Audible.Remove(name);
+		content.Decoding.Forget(name);
 		if (!content.Client) return;
 		const auto abandon = [&](std::vector<engine::delivery::RequestId> &requests) {
 			std::erase_if(requests, [&](engine::delivery::RequestId id) {

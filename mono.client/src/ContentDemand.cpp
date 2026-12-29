@@ -1,3 +1,4 @@
+#include <engine/assets/Builtin.hpp>
 #include <engine/ecs/Components.hpp>
 #include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
@@ -6,8 +7,10 @@
 #include <engine/effects/Ribbon.hpp>
 #include <engine/gui/Components.hpp>
 #include <engine/imagegraph/Content.hpp>
+#include <engine/imagegraph/Reference.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Sounds.hpp>
+#include <engine/scene/cameras/RenderCameras.hpp>
 #include <engine/scene/characters/Animation.hpp>
 #include <engine/scene/content/MeshCatalogue.hpp>
 #include <engine/scene/content/Shaders.hpp>
@@ -210,12 +213,15 @@ namespace client {
 			}
 		};
 		template <> struct Naming<engine::scene::ImageGraph> {
-			// A script graph that reads another instance's output demands that output
-			// like an image slot would, so the producer is evaluated. The quoted
-			// references are read straight from the text: parsing every document that a
-			// moving input belongs to costs milliseconds.
+			// Where the outputs of other instances that its document reads begin. The asset
+			// and the key by which others name this one stand before them.
+			static constexpr size_t KEY = 1;
+			static constexpr size_t SOURCES = 2;
+
+			// The quoted references are read straight from the text: parsing every document
+			// that a moving input belongs to costs milliseconds.
 			static std::vector<Name> Of(const engine::scene::ImageGraph &row) {
-				std::vector<Name> names{row.Graph};
+				std::vector<Name> names{row.Graph, row.InstanceKey};
 				constexpr std::string_view OPENING = "\"imagegraph-instance://";
 				const std::string_view text = row.Document;
 				for (size_t at = text.find(OPENING); at != text.npos; at = text.find(OPENING, at + 1)) {
@@ -291,6 +297,7 @@ namespace client {
 				(body.template operator()<T>(kind++), ...);
 			}
 		};
+		// `WantGraphSources` takes the graphs from the first place.
 		using Kinds = KindList<
 			engine::scene::ImageGraph,
 			engine::scene::Visual,
@@ -319,6 +326,9 @@ namespace client {
 		// reads back an empty one and is walked once.
 		struct NamedContent {
 			std::array<NamedRows, Kinds::COUNT> Kinds_{};
+			// The kinds each row was last read as, one bit a kind. A row is then only
+			// asked about what it is or was, and not about every kind there is.
+			std::unordered_map<uint64_t, uint32_t> Held{};
 			// The last write of each kind that was read.
 			std::array<uint64_t, Kinds::COUNT> Writes{};
 			// Everything that can move an answer, folded.
@@ -347,6 +357,30 @@ namespace client {
 				return {};
 			const auto &sky = environment.Textures;
 			return {sky.Front, sky.Back, sky.Left, sky.Right, sky.Up, sky.Down};
+		}
+
+		// Which kinds each of `rows` is now, one bit a kind. A dead row is none.
+		void KindsOf(const Store &store, std::span<const Entity> rows, std::vector<uint32_t> &kinds) {
+			static_assert(Kinds::COUNT <= 32);
+			kinds.clear();
+			kinds.reserve(rows.size());
+			// Rows of one table share the list of their components, and neighbours
+			// are mostly of one table.
+			const ComponentId *table = nullptr;
+			uint32_t ofTable = 0;
+			for (const Entity entity : rows) {
+				const std::span<const ComponentId> held = store.ComponentsOf(entity);
+				if (held.data() != table) {
+					table = held.data();
+					ofTable = 0;
+					for (size_t kind = 0; kind < Kinds::COUNT; kind++)
+						if (std::ranges::binary_search(
+								held, Kinds::Ids()[kind].Index, {}, &ComponentId::Index
+							))
+							ofTable |= 1u << kind;
+				}
+				kinds.push_back(ofTable);
+			}
 		}
 
 		// Brings the names of a world up to date by reading the rows that moved.
@@ -383,32 +417,53 @@ namespace client {
 				engine::ecs::TakeMembership(store, READER, Kinds::Ids(), listed, Kinds::Ids());
 			NamedContent &content = *store.ResourceMutable<NamedContent>();
 			bool moved = !complete || content.Revision == 0;
+			// Every row that moved or was written, once each: the lists of the kinds
+			// name one row again and again.
+			Kinds::Each([&]<class T>(size_t kind) {
+				const uint64_t writes = store.ComponentChangeVersion(Kinds::Ids()[kind]);
+				if (std::exchange(content.Writes[kind], writes) == writes || !complete) return;
+				const std::span<const Entity> written = store.ChangedEntitiesOf<T>();
+				listed.insert(listed.end(), written.begin(), written.end());
+			});
+			std::ranges::sort(listed, {}, &Entity::Id);
+			listed.erase(std::ranges::unique(listed, {}, &Entity::Id).begin(), listed.end());
+			std::vector<uint32_t> present;
+			KindsOf(store, listed, present);
+			// The kinds each listed row was held as until now.
+			std::vector<uint32_t> before(listed.size());
+			if (!complete) content.Held.clear();
+			for (size_t at = 0; at < listed.size(); at++) {
+				const auto held = content.Held.find(listed[at].Id);
+				if (held != content.Held.end()) before[at] = held->second;
+				if (present[at] == before[at]) continue;
+				if (present[at] == 0)
+					content.Held.erase(held);
+				else if (held != content.Held.end())
+					held->second = present[at];
+				else
+					content.Held.emplace(listed[at].Id, present[at]);
+			}
+
 			Kinds::Each([&]<class T>(size_t kind) {
 				NamedRows &rows = content.Kinds_[kind];
-				const ComponentId id = Kinds::Ids()[kind];
+				const uint32_t bit = 1u << kind;
 				const auto read = [&](Entity entity, const T &row) {
 					content.RowsRead++;
 					moved = rows.Set(entity, Naming<T>::Of(row)) || moved;
 				};
-				const uint64_t writes = store.ComponentChangeVersion(id);
-				const bool written = std::exchange(content.Writes[kind], writes) != writes;
 				if (!complete) {
 					rows = {};
-					store.Each<const T>(read);
+					store.Each<const T>([&](Entity entity, const T &row) {
+						content.Held[entity.Id] |= bit;
+						read(entity, row);
+					});
 					return;
 				}
-				const auto again = [&](Entity entity) {
-					const T *row = store.Alive(entity) ? store.Get<T>(entity) : nullptr;
-					if (row != nullptr)
-						read(entity, *row);
-					else
-						moved = rows.Drop(entity) || moved;
-				};
-				for (const Entity entity : listed)
-					again(entity);
-				if (written)
-					for (const Entity entity : store.ChangedEntitiesOf<T>())
-						again(entity);
+				for (size_t at = 0; at < listed.size(); at++)
+					if ((present[at] & bit) != 0)
+						read(listed[at], *store.Get<T>(listed[at]));
+					else if ((before[at] & bit) != 0)
+						moved = rows.Drop(listed[at]) || moved;
 			});
 			if (content.SkySeen != sky) {
 				std::vector<Name> names = SkyOf(store);
@@ -445,6 +500,42 @@ namespace client {
 		return held == nullptr ? 0 : held->RowsRead;
 	}
 
+	bool IsMadeHere(std::string_view name) {
+		engine::assets::BuiltinMesh mesh;
+		engine::assets::BuiltinTexture texture;
+		return engine::imagegraph::IsEditableMeshReference(name) ||
+			   engine::imagegraph::IsEditableImageReference(name) ||
+			   engine::scene::IsRenderCameraContent(name) || engine::assets::BuiltinFromName(name, mesh) ||
+			   engine::assets::BuiltinFromName(name, texture);
+	}
+
+	namespace {
+		// Wants the outputs that shown graphs read from other instances, and what those read in
+		// turn. A graph nobody shows wants nothing: a world that only keeps graphs for its
+		// clients would otherwise evaluate all but the last of a chain.
+		void WantGraphSources(
+			const NamedRows &graphs, std::vector<Name> &out, std::unordered_set<uint32_t> &seen
+		) {
+			using Graph = Naming<engine::scene::ImageGraph>;
+			std::unordered_multimap<uint32_t, const NamedRows::List *> byKey;
+			for (const NamedRows::List &list : graphs.Lists)
+				if (list.Rows != 0 && list.Names.size() > Graph::SOURCES)
+					byKey.emplace(list.Names[Graph::KEY].Id(), &list);
+			if (byKey.empty()) return;
+			constexpr std::string_view INSTANCE = "imagegraph-instance://";
+			// The list grows while it is walked, and holds every name once.
+			for (size_t at = 0; at < out.size(); at++) {
+				const std::string_view text = out[at].Text();
+				if (!text.starts_with(INSTANCE)) continue;
+				const std::string_view key = text.substr(INSTANCE.size());
+				const auto [first, last] = byKey.equal_range(Name(key.substr(0, key.find('#'))).Id());
+				for (auto reader = first; reader != last; ++reader)
+					for (const Name &source : std::span(reader->second->Names).subspan(Graph::SOURCES))
+						Want(out, seen, source);
+			}
+		}
+	}
+
 	void CollectWantedContent(Store &store, std::vector<Name> &out) {
 		const NamedContent &content = SyncNames(store);
 		std::unordered_set<uint32_t> seen;
@@ -460,6 +551,10 @@ namespace client {
 									std::is_same_v<T, engine::effects::ParticleMesh>;
 			for (const NamedRows::List &list : content.Kinds_[kind].Lists) {
 				if (list.Rows == 0) continue;
+				if constexpr (std::is_same_v<T, engine::scene::ImageGraph>) {
+					Want(out, seen, list.Names.front());
+					continue;
+				}
 				for (const Name &name : list.Names) {
 					Want(out, seen, name);
 					if constexpr (MESHES) {
@@ -485,5 +580,6 @@ namespace client {
 		});
 		for (const Name &face : content.Sky)
 			Want(out, seen, face);
+		WantGraphSources(content.Kinds_[0], out, seen);
 	}
 }

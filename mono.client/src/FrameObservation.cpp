@@ -1,11 +1,13 @@
 #include "FrameObservation.hpp"
 
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
 #include <engine/scene/cameras/SurfaceCameras.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <client/Options.hpp>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -240,6 +242,12 @@ namespace client {
 	}
 	bool ObservationEnabled(const Client &client, const std::filesystem::path &captureSequence) {
 		return !captureSequence.empty() || HasClientFrameSubscription(client);
+	}
+	engine::render::ShaderEdits ShaderEditsOf(const Client &client, const Options &options) {
+		const bool capturing = options.Headless || options.DataFactory || !options.Capture.empty() ||
+							   ObservationEnabled(client, options.CaptureSequence);
+		return capturing && !options.ShaderEditsBehind ? engine::render::ShaderEdits::Finish
+													   : engine::render::ShaderEdits::Behind;
 	}
 	bool BeginClientFrameObservation(Client &client) {
 		auto &registry = Subscriptions();

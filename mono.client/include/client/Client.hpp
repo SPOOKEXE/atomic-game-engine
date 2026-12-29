@@ -80,6 +80,7 @@
 #include <client/CellView.hpp>
 #include <client/ClientLocale.hpp>
 #include <client/Compositor.hpp>
+#include <client/ContentDecoding.hpp>
 #include <client/ContentLink.hpp>
 #include <client/ControlsMenu.hpp>
 #include <client/DataAudioObservation.hpp>
@@ -430,6 +431,10 @@ namespace client {
 		void PumpContent();
 		void RefreshContentBindings();
 		void PumpContent(ContentSession &content, std::span<const engine::world::WorldId> worlds);
+		// Registers one decoded asset for the owners of a session, and tells its worlds.
+		void RegisterDecoded(
+			ContentSession &content, std::span<const engine::world::WorldId> worlds, DecodedContent &asset
+		);
 		void RefreshImageGraphs(ContentSession &, std::span<const engine::world::WorldId>);
 
 		// Hands the session's worlds the mesh names its store published.
@@ -1319,10 +1324,14 @@ namespace client {
 			bool Reported = false;
 			// The collision shapes of the meshes that arrived, while they are baked.
 			engine::game::ArrivingCollision Collision;
+			// What the delivery client handed over, while it is decoded.
+			ContentDecoder Decoding;
 		};
 		std::unique_ptr<ContentSession> ContentState = std::make_unique<ContentSession>();
 		// One intake allowance across active and observed worlds.
 		engine::delivery::IntakeBudget ContentBudget;
+		// And one for the decoded content that a frame registers.
+		engine::delivery::IntakeBudget RegisterBudget{ContentDecoder::FRAME_BYTES};
 		std::vector<engine::world::WorldId> ContentWorlds;
 		std::vector<engine::render::WorldContentOwner> ContentBindings;
 

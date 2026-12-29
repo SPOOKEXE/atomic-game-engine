@@ -299,7 +299,8 @@ namespace engine::delivery {
 		// @since v0.13
 		virtual std::string_view NameOf(RequestId id) const = 0;
 
-		// Abandons a request.
+		// Abandons a request, or forgets one that failed. `Take` leaves a failed
+		// request where it is, so a caller that is done with it says so here.
 		//
 		// @param id The request to abandon.
 		// @return False for an unknown request or one already finished.

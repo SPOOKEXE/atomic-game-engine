@@ -22,6 +22,7 @@
 #include <engine/parallel/Settings.hpp>
 #include <engine/render/Settings.hpp>
 #include <engine/render/diagnostics/DebugPanels.hpp>
+#include <engine/render/resources/ShaderLibrary.hpp>
 #include <engine/script/ComputeJobs.hpp>
 #include <engine/world/PortalTrace.hpp>
 
@@ -70,6 +71,8 @@ int main(int argc, char **argv) {
 		ENGINE_INFO("up to {} files may be open", files);
 	if (const auto folder = engine::core::KeepDriverShaders(); !folder.empty())
 		ENGINE_INFO("the driver keeps its shaders in {}", folder.string());
+	if (const auto folder = engine::render::KeepShaderPrograms(); !folder.empty())
+		ENGINE_INFO("compiled shaders are kept in {}", folder.string());
 
 	// **Declared before anything is parsed or read**, because a config key that
 	// names a flag no registrar declared is an error and a program that

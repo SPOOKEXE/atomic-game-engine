@@ -46,6 +46,7 @@
 #include <engine/core/Name.hpp>
 
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace engine::ecs {
@@ -68,6 +69,13 @@ namespace client {
 	// How many rows were read for that since the world was made. For tests and
 	// benchmarks.
 	uint64_t ContentRowsRead(const engine::ecs::Store &store);
+
+	// Whether a name is of something this process or one of its worlds makes itself: a
+	// built-in, an editable mesh or image, a render camera's picture.
+	//
+	// No source has one, so asking for it is a request that fails and a place in the
+	// queue that real content waits behind. A world with vegetation names thousands.
+	bool IsMadeHere(std::string_view name);
 
 	// Appends every content name the world currently mentions.
 	//

@@ -51,7 +51,7 @@ namespace client {
 				built.Boolean(
 					"client.shader-edits-behind",
 					defaults.ShaderEditsBehind,
-					"Without a window, draw with the last shader while an edited one compiles"
+					"Without a window, draw with the last or the engine's shader while a new one compiles"
 				);
 				built.Integer(
 					"client.surface-bounces",

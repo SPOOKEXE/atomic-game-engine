@@ -111,6 +111,8 @@ needs it too. These stay out of a replica:
 - `CollectWantedContent` runs only when a component that names content changed. The gate also counts rows, because
   removing the last reference leaves no changed row.
 - Delivery resolves and decompresses synchronously. `delivery::IntakeBudget` holds a late arrival, it never drops one.
+- A mesh, a texture or a sound is decoded by `ContentDecoder` on the background lane, and the frame only registers what
+  is ready, by a budget of decoded bytes. Count what it holds as waiting, or a capture is taken too early.
 - Ask for a mesh's own textures and a material's colour map when they become readable. The walk does not find them.
 - One request and one GPU texture per content name, whatever the number of users. Rebuilding the delivery client
   clears the request memo and the revision baselines together.

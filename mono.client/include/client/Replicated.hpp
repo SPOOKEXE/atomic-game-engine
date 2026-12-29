@@ -90,6 +90,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace client {
 	// Register transient prediction resources before the client seals its
@@ -97,9 +98,24 @@ namespace client {
 	// replicated worlds during capture.
 	void RegisterClientPredictionComponents();
 
+	// One step a prediction took: what it was asked, and what it was before it.
+	struct PredictedStep {
+		engine::game::MoveInput Move;
+		float Seconds = 0.0f;
+		engine::core::Vector3 Gravity;
+		engine::core::CFrame Frame;
+		engine::core::Vector3 Linear;
+		engine::core::Vector3 Angular;
+		// arch-waiver ecs-copy: the predicted row of that step, which no store holds.
+		engine::scene::Humanoid Humanoid;
+		// arch-waiver ecs-copy: the same for the state.
+		engine::scene::CharacterState State;
+	};
+
 	// Client-local state for the one character a connection may predict.
 	//
-	// Ordinary replicas replay unconfirmed input from each received authority pose.
+	// Ordinary replicas replay unconfirmed input from each received authority pose,
+	// unless that pose is the one they predicted for its tick.
 	// A retained portal rig instead uses completed destination motion and its history.
 	// It is a render overlay, not a second entity or a replica physics pass.
 	struct LocalPlayerPrediction {
@@ -122,6 +138,13 @@ namespace client {
 		uint64_t AuthorityTick = 0;
 		// Keeps fractional input time continuous when adoption changes local clocks.
 		double PresentationOffsetSeconds = 0;
+		// The world tick `Frame` stands for (`StandPredictionAt`), so a frame that
+		// ran no tick or several is drawn at its own time. Zero is the tick the
+		// world is on.
+		uint64_t StandsForTick = 0;
+		// The newest predicted move, which the authority keeps applying until it
+		// has another.
+		engine::game::MoveInput Held;
 		// Shared body/camera correction, never replayed or written to authority rows.
 		engine::core::Vector3 PositionCorrection;
 		// Duration over which the presentation correction is blended.
@@ -139,6 +162,19 @@ namespace client {
 		// How often authority moved this body from where it was predicted. Kept
 		// when the rest of this starts again.
 		engine::replication::PredictionTotals Totals;
+		// The newest steps taken, oldest first, at most `PREDICTION_REPLAY_WINDOW`.
+		std::vector<PredictedStep> Trail;
+		// How many authority ticks bore the prediction out, so nothing was replayed.
+		// Kept as `Totals` is.
+		uint64_t Confirmed = 0;
+		// The edition of the world's collision shapes the last recorded tick had.
+		uint64_t ShapesEdition = 0;
+		// What `RecordReplicatedTick` saw since the last reconcile: whether it looked
+		// at all, and whether something this body could touch changed.
+		//@{
+		bool Watched = false;
+		bool Disturbed = false;
+		//@}
 		// Whether the authority has the platform standing body asleep.
 		bool Resting = false;
 		// Whether this state is currently active.
@@ -374,7 +410,24 @@ namespace client {
 	// Advances the local overlay as soon as a move submission was accepted by
 	// the transport. Inputs refused before reaching the connector are not
 	// predicted because the authority cannot consume them.
-	void PredictLocalPlayerMove(engine::ecs::Store &store, const engine::game::MoveInput &move, float delta);
+	//
+	// @param delta Seconds of one tick.
+	// @param ticks Ticks this client ran since the move before. The authority kept
+	//              that one for all but the last of them, so it is predicted for as
+	//              many, up to `MAXIMUM_HELD_TICKS`.
+	void PredictLocalPlayerMove(
+		engine::ecs::Store &store, const engine::game::MoveInput &move, float delta, uint64_t ticks = 1
+	);
+
+	// The most ticks one move is predicted for: what a world catches up in a frame.
+	inline constexpr uint64_t MAXIMUM_HELD_TICKS = 8;
+
+	// Says which tick of this world the prediction stands for, for a host that
+	// predicts before it ticks. Its frame then runs any number of ticks, and the
+	// character is still drawn at the time the frame shows.
+	//
+	// @since v0.28
+	void StandPredictionAt(engine::ecs::Store &store, uint64_t tick);
 
 	// Points the replica's own camera at wherever this client is looking.
 	//

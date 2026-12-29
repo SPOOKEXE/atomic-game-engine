@@ -131,9 +131,9 @@ namespace client {
 		// Whether post-processing render-graph passes are enabled.
 		bool EnablePostProcessing = true;
 
-		// Whether a run without a window goes on drawing with the last shader while
-		// an edited one compiles, as a run with a window does. Otherwise it waits,
-		// so that its pictures show the shaders as they are written.
+		// Whether a run without a window goes on drawing with the last shader, or the
+		// engine's own, while a new one compiles, as a run with a window does. Otherwise
+		// it waits, so that its pictures show the shaders as they are written.
 		bool ShaderEditsBehind = false;
 
 		// -1 runs until the window is closed. A frame budget is what makes the
