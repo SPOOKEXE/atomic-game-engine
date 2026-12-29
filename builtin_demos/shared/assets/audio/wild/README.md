@@ -3,7 +3,7 @@
 What the forests and islands sound like. All of it is made from numbers by `builtin_demos/shared/source/audio/wild`:
 no recordings and nothing downloaded, under the repository's MIT licence. The library `WildSound` plays them.
 
-48 kHz, mono. Loops are 16 bit WAV without a seam. Brushes and one-shots of a second or more are MP3 at 96 kbit/s, which
+48 kHz, mono. Loops are 16 bit WAV without a seam. Brushes, wading and one-shots of a second or more are MP3 at 96 kbit/s, which
 begin about a twentieth of a second late, so a sound that must meet a picture is WAV.
 
 Every loop has a loudness of -26 LUFS over its whole length. Every one-shot has -18 LUFS in its loudest tenth of a second,
@@ -71,6 +71,8 @@ Band is where nine tenths of the energy lie. One-shots are numbered `name-1` to 
 | `gust` | 3 | 3.9 to 4.0 | -18 | -9 | 394 to 8186 |
 | `surf-breaker` | 4 | 4.8 to 4.9 | -18 | -8 to -6 | 73 to 4064 |
 | `surf-hiss` | 3 | 2.6 | -18 | -10 to -9 | 1273 to 8854 |
+| `land` | 3 | 0.3 | -18 | -6 to -5 | 44 to 491 |
+| `wade` | 4 | 1.0 | -18 | -8 to -6 | 265 to 2779 |
 | `twig` | 4 | 0.3 | -22 to -20 | -2 | 1075 to 6818 |
 | `axe` | 4 | 0.7 | -18 | -3 to -2 | 151 to 1063 |
 | `tree-creak` | 4 | 1.5 to 1.6 | -22 to -18 | -4 to -2 | 101 to 1358 |

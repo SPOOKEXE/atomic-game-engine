@@ -5,7 +5,7 @@ usage: uv run --with numpy --with scipy python builtin_demos/shared/source/audio
 
 Leaves, needles and grass are noise shaped by the wind with a crowd of small touches over it. Water is noise for the
 rush and thousands of ringing bubbles for the voice. Steps are a push into the ground and the grains that give way.
-Birds are in birds.py. Loops are made on a circle, so they have no seam, and are WAV; long one-shots and brushes are
+Birds are in birds.py. Loops are made on a circle, so they have no seam, and are WAV; long one-shots, brushes and wading are
 MP3 (needs ffmpeg with libmp3lame), as MP3 cannot loop cleanly and begins a twentieth of a second late. The mix is WildSound's: files are only levelled by kind.
 """
 import subprocess
@@ -314,6 +314,28 @@ def step_water(rng, n):
     return unit(slap) + 0.55 * unit(gulp) + 0.6 * unit(drops)
 
 
+def wade(rng, n):
+    """A leg pushed through knee deep water: it swells and swirls, is lifted out, and drops run off."""
+    push = curve([(0, 0), (0.22, 1), (0.42, 0.45), (0.56, 0.6), (1, 0)], n)
+    swirl = moving_noise(rng, n, lambda w, f: (g := push[int(w * n)]) * (bump(f, 380 + 420 * g, 2.2) + 0.3 * bump(f, 2200, 2.4)), circle=False)
+    seconds = n / RATE
+    gulps = bubbles(rng, n, 0, 230, 1100, False, moments=rng.uniform(0.1, 0.55, 22) * seconds)
+    drops = bubbles(rng, n, 0, 1100, 5200, False, moments=rng.uniform(0.5, 0.85, 34) * seconds)
+    return swirl + 1.1 * gulps / np.std(gulps) * 0.6 + 0.35 * drops / np.std(drops)
+
+
+def land(rng, n):
+    """Two feet and the weight of a body on soft ground, and what is carried shaken."""
+    out = np.zeros(n)
+    for at, gain in ((0.002, 1.0), (rng.uniform(0.018, 0.035), 0.7)):
+        thud = ring(count(0.25), rng.uniform(0.94, 1.06) * np.array([62, 95, 145, 220]), [1, 0.8, 0.45, 0.2], [0.2, 0.15, 0.1, 0.06])
+        put(out, unit(thud * np.minimum(times(thud.size) / 0.004, 1)), at * RATE, gain)
+        scuff = band(rng.normal(size=count(0.09)), 250, 2600) * np.exp(-times(count(0.09)) / 0.02)
+        put(out, unit(scuff), at * RATE, 0.4 * gain)
+    cloth = band(rng.normal(size=n), 700, 4000) * curve([(0, 0), (0.12, 1), (0.4, 0.3), (1, 0)], n)
+    return out + 0.05 * cloth
+
+
 STEPS = {
     "grass": step(70, 0.5, 0.45, 900, 7000, 34, 3000, 9000, 0.4),
     "litter": step(66, 0.45, 0.3, 600, 5000, 110, 1500, 8000, 0.85, 0.008),
@@ -483,7 +505,7 @@ SHOTS |= {f"step-{ground}-{i}": (0.5 if ground == "water" else 0.32, maker) for 
 SHOTS |= {f"brush-{plant}-{how}-{i}": (0.45 if how == "hard" else 0.6, lambda rng, n, maker=maker, how=how: maker(rng, n, how == "hard"))
           for plant, maker in BRUSH.items() for how in ("soft", "hard") for i in range(1, 5)}
 for prefix, takes, seconds, maker in [
-    ("gust", 3, 4.0, gust), ("surf-breaker", 4, 5.0, breaker), ("surf-hiss", 3, 2.6, backwash), ("twig", 4, 0.35, twig), ("axe", 4, 0.75, axe),
+    ("gust", 3, 4.0, gust), ("surf-breaker", 4, 5.0, breaker), ("surf-hiss", 3, 2.6, backwash), ("land", 3, 0.36, land), ("wade", 4, 0.95, wade), ("twig", 4, 0.35, twig), ("axe", 4, 0.75, axe),
     ("tree-creak", 4, 1.7, tree_creak), ("tree-crash", 2, 5.2, tree_crash), ("berries", 4, 0.5, berries), ("door", 2, 1.7, door),
     ("sail", 3, 1.3, sail), ("rope", 3, 1.2, rope), ("foghorn", 1, 6.5, foghorn),
 ]:
@@ -519,7 +541,7 @@ def write(name, x, loop):
     data = np.clip(np.round(x * 32767 + noise), -32768, 32767).astype("<i2").tobytes()
     for old in OUT.glob(f"{name}.*"):
         old.unlink()
-    if not loop and (x.size >= RATE or name.startswith("brush-")):
+    if not loop and (x.size >= RATE or name.startswith(("brush-", "wade-"))):
         subprocess.run(["ffmpeg", "-v", "error", "-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", "-", "-c:a", "libmp3lame", "-b:a", "96k",
                         "-map_metadata", "-1", "-id3v2_version", "0", "-write_xing", "0", "-fflags", "+bitexact", str(OUT / f"{name}.mp3")], input=data, check=True)
         return

@@ -8,7 +8,7 @@
 --
 -- Several times a second it looks round the camera: trees, grass and flowers from the vegetation layers, water from
 -- every `WaterBody`, how high and how open the place is, whether a roof is overhead. Beds and placed loops fade to what
--- `Choose` makes of that, birds sing from real crowns, and the local character's steps and the plants it pushes aside
+-- `Choose` makes of that, birds sing from real crowns, and the steps of whoever walks and the plants pushed aside
 -- are heard. `SoundService.WildSound` and the groups `Beds`, `Life` and `Body` in it are the mix.
 --
 -- `source/audio/wild` makes the files, `assets/audio/wild/README.md` lists them.
@@ -36,7 +36,10 @@ export type Options = {
 	Hour: (() -> number)?,
 	-- 0 dry to 1 a downpour. Without it dry.
 	Rain: (() -> number)?,
-	-- False leaves out the steps and brushed plants of the character.
+	-- Where the feet are and whether they stand on something, for a game that walks without a `Humanoid`. Without it
+	-- the feet are the local character's.
+	Feet: Feet.Source?,
+	-- False leaves out steps and brushed plants.
 	Steps: boolean?,
 }
 
@@ -127,7 +130,13 @@ local function water(sensed: Senses.Sensed, outside: number)
 	local sea = sensed.Sea
 	if sea ~= nil then
 		local rough = math.clamp(sea.Waves / 1.2, 0, 1.3)
-		hold("water.far", "surf-far", rough, sea.Position)
+		-- Far off the sea is one place on the horizon. Near by it is all round.
+		local wide = math.clamp((130 - (sea.Position - ear).Magnitude) / 100, 0, 1)
+		hold("water.far", "surf-far", rough * math.cos(wide * math.pi / 2), sea.Position)
+		if rough * wide > 0.01 then
+			keep["water.wide"] = true
+			Voices.Hold("water.wide", "surf-far", rough * math.sin(wide * math.pi / 2) * outside)
+		end
 		hold("water.wash", "surf-wash", 0.35 * math.min(rough * 3, 1) + 0.65 * rough, sea.Position)
 		hold("water.pebbles", "surf-pebbles", 0.6 * rough, sea.Position)
 		if rough < 0.3 then
@@ -228,9 +237,10 @@ local function step(seconds: number)
 	end
 	if from.Steps ~= false then
 		local sensed = Senses.Now()
-		Feet.Step(seconds, ear, sensed.Broadleaf + sensed.Needle, if place then place.Rain else 0)
+		local feet, stands = (from.Feet or Feet.OfCharacter)()
+		Feet.Step(seconds, ear, feet, stands, sensed.Broadleaf + sensed.Needle, if place then place.Rain else 0)
 	end
-	Voices.Step(seconds)
+	Voices.Step(seconds, ear)
 end
 
 -- Begins to listen and to sound. A second start ends the first.

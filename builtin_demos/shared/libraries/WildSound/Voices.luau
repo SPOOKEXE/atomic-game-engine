@@ -19,6 +19,8 @@ type Loop = {
 	Rows: { Sound },
 	Part: Part?,
 	At: Vector3?,
+	-- Where it has glided to on its way to `At`.
+	Here: Vector3,
 	Level: number,
 	Wanted: number,
 	Speed: number,
@@ -73,7 +75,7 @@ function Voices.Open()
 	root = folder
 	local all = Instance.new("SoundGroup")
 	all.Name = "WildSound"
-	all.Volume = 1
+	all.Volume = 1.4
 	all.Parent = SoundService
 	groups = { All = all }
 	for _, name in { "Beds", "Life", "Body" } do
@@ -115,6 +117,7 @@ function Voices.Hold(key: string, name: string, level: number, at: Vector3?, spe
 			Rows = {},
 			Part = nil,
 			At = at,
+			Here = at or Vector3.zero,
 			Level = 0,
 			Wanted = 0,
 			Speed = speed or 1,
@@ -143,10 +146,24 @@ function Voices.Release(prefix: string, keep: { [string]: any })
 	end
 end
 
+-- Where a sound is put so that it is heard from `at`. The mixer gives what lies straight to one side to that ear alone,
+-- which no water and no bird does: heads are small and echoes come from all round. Lifted over the ear, at its true
+-- distance, it keeps to its side and the other ear hears it too. What is near is wide, so it is lifted more.
+local function heardAt(at: Vector3, near: number, ear: Vector3): Vector3
+	local way = at - ear
+	local far = way.Magnitude
+	if far < 0.2 then
+		return at
+	end
+	local side = 0.4 + 0.4 * math.clamp(far / (2.5 * near), 0, 1)
+	return ear + (way.Unit * side + Vector3.new(0, math.sqrt(1 - side * side), 0)).Unit * far
+end
+
 local function open(loop: Loop)
 	local clip = Clips[loop.Name]
 	local at = loop.At
 	if at ~= nil then
+		loop.Here = at
 		local part = emitter(loop.Name, at)
 		loop.Part = part
 		loop.Rows = { row(clip, loop.Name, part) }
@@ -195,7 +212,7 @@ function Voices.Shoot(name: string, at: Vector3?, volume: number, pitch: number,
 		last[name] = take
 		file = `{name}-{take}`
 	end
-	local part = if at ~= nil then emitter(file, at) else nil
+	local part = if at ~= nil then emitter(file, heardAt(at, clip.Near, listener)) else nil
 	local sound = row(clip, file, part or (root :: Folder))
 	sound.Volume = clip.Volume * volume * random:NextNumber(0.85, 1.05)
 	sound.PlaybackSpeed = pitch * (1 + random:NextNumber(-clip.Pitch, clip.Pitch))
@@ -223,8 +240,8 @@ local function finished(shot: Shot): boolean
 	return sound.IsLoaded and not sound.IsPlaying
 end
 
--- Moves everything on by `seconds`.
-function Voices.Step(seconds: number)
+-- Moves everything on by `seconds` for ears at `ear`.
+function Voices.Step(seconds: number, ear: Vector3)
 	if root == nil then
 		return
 	end
@@ -275,11 +292,16 @@ function Voices.Step(seconds: number)
 		end
 		local part, at = loop.Part, loop.At
 		if part ~= nil and at ~= nil then
-			local way = at - part.Position
+			local way = at - loop.Here
 			local far = way.Magnitude
-			if far > 0.05 then
-				-- Water twenty metres off need not glide to where water a kilometre off was: far steps are quick.
-				part.Position = if far > 400 then at else part.Position + way * math.min(1, math.max(GLIDE / far, 2) * seconds)
+			if far > 400 then
+				loop.Here = at
+			elseif far > 0.05 then
+				loop.Here += way * math.min(1, math.max(GLIDE / far, 2) * seconds)
+			end
+			local put = heardAt(loop.Here, Clips[loop.Name].Near, ear)
+			if (put - part.Position).Magnitude > 0.02 then
+				part.Position = put
 			end
 		end
 	end
@@ -309,6 +331,7 @@ function Voices.Shift(delta: Vector3)
 	for _, loop in loops do
 		if loop.At then
 			loop.At += delta
+			loop.Here += delta
 		end
 	end
 end

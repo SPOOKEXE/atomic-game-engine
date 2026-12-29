@@ -30,7 +30,7 @@ BANDS = {
     "meadow": (150, 18000), "bees": (150, 6000), "crickets": (4000, 6000), "dawn": (250, 8000), "campfire": (40, 9000), "cabin": (35, 1500),
     "chaffinch": (2000, 7500), "tit": (3000, 7500), "wren": (3500, 9000), "blackbird": (1200, 8500), "robin": (1900, 9000), "cuckoo": (450, 750),
     "woodpecker": (400, 5000), "crow": (400, 4500), "pigeon": (300, 700), "gull": (600, 6000), "owl": (600, 1100),
-    "foghorn": (70, 1800), "tree-crash": (30, 11000),
+    "foghorn": (70, 1800), "land": (35, 3000), "wade": (150, 6000), "tree-crash": (30, 11000),
 }
 # These are notes in life as well.
 TONES = ("cuckoo", "owl", "pigeon", "tit", "crickets", "foghorn", "blackbird")

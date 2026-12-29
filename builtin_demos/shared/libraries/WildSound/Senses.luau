@@ -30,7 +30,6 @@ export type Sensed = {
 	Exposed: number,
 	Roof: number,
 	Temperature: number,
-	WaterDistance: number,
 	-- Tops of the trees near by, for birds to sit in.
 	Crowns: { Crown },
 	Flower: Vector3?,
@@ -67,7 +66,6 @@ local function fresh(): Sensed
 		Exposed = 0,
 		Roof = 0,
 		Temperature = 15,
-		WaterDistance = math.huge,
 		Crowns = {},
 		Flower = nil,
 		Sea = nil,
@@ -146,7 +144,6 @@ local function cover(ear: Vector3)
 	local feet = ear - Vector3.new(0, 1.7, 0)
 	local climate = VegetationService:SampleClimate(on, feet)
 	now.Temperature = climate.Temperature
-	now.WaterDistance = climate.WaterDistance
 	local blades = 0
 	local flower: Vector3? = nil
 	for _, plant in VegetationService:GetPlantsNear(feet, 2.6, on, { Ground = true, MaxPlants = 40 }) do
@@ -421,7 +418,13 @@ end
 
 -- Which step this ground gives, or nil when it does not say.
 function Senses.Ground(hit: RaycastResult): string?
-	local kind = Choose.Material(hit.Material)
+	-- An unseen floor under the boards one sees names itself.
+	local named = hit.Instance:GetAttribute("Step")
+	local kind = if type(named) == "string" then Choose.Material(named) else nil
+	if kind ~= nil then
+		return kind
+	end
+	kind = Choose.Material(hit.Material)
 	if kind ~= nil then
 		return kind
 	end
@@ -434,7 +437,15 @@ function Senses.Ground(hit: RaycastResult): string?
 	end
 	if world.Terrain.Enabled and (hit.Instance:IsDescendantOf(world.Terrain) or hit.Instance == world.Terrain) then
 		local slope = math.deg(math.acos(math.clamp(hit.Normal.Y, -1, 1)))
-		local name = Choose.Layer(rules, slope, hit.Position.Y - zeroHeight, now.WaterDistance)
+		-- The banks a layer keeps to are those of creeks and lakes, not the beach.
+		local bank = math.huge
+		for _, water in { now.Creek, now.Lake } :: { Water? } do
+			if water then
+				local way = water.Position - hit.Position
+				bank = math.min(bank, Vector3.new(way.X, 0, way.Z).Magnitude)
+			end
+		end
+		local name = Choose.Layer(rules, slope, hit.Position.Y - zeroHeight, bank)
 		return if name ~= nil then Choose.Material(name) else nil
 	end
 	return Choose.Material(hit.Instance.Name)

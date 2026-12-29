@@ -203,8 +203,10 @@ end
 -- @param depth Metres of water over the foot, 0 or less when dry.
 -- @return The name of the clip, or nil for a swimmer.
 function Choose.Step(ground: string?, crowns: number, depth: number): string?
-	if depth > 1.1 then
+	if depth > 1.5 then
 		return nil
+	elseif depth > 0.35 then
+		return "wade"
 	elseif depth > 0.02 then
 		return "step-water"
 	end
@@ -225,9 +227,9 @@ function Choose.Brush(form: string, height: number, speed: number): string?
 	return nil
 end
 
--- Metres from one foot to the other at this speed.
+-- Metres from one foot to the other at this speed: three quarters of one in a walk, 1.15 in a run.
 function Choose.Stride(speed: number): number
-	return math.clamp(0.42 + 0.16 * speed, 0.5, 1.9)
+	return math.clamp(0.6 + 0.11 * speed, 0.5, 1.4)
 end
 
 return Choose

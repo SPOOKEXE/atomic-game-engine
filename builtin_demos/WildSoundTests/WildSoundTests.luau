@@ -130,6 +130,7 @@ end
 check("a strange name is nothing", Choose.Material("Neon") == nil and Choose.Material("") == nil)
 check("grass under trees is litter", Choose.Step("grass", 0.8, 0) == "step-litter" and Choose.Step("grass", 0, 0) == "step-grass")
 check("shallow water takes over", Choose.Step("sand", 0, 0.2) == "step-water")
+check("a leg in deep water wades", Choose.Step("sand", 0, 0.6) == "wade")
 check("a swimmer has no step", Choose.Step("sand", 0, 1.6) == nil)
 
 local function rule(index: number, material: string, changes: { [string]: number }): Rule
@@ -164,7 +165,9 @@ check("no layers, no ground", Choose.Layer({}, 5, 1, 1) == nil)
 check("a bush answers a runner hard", Choose.Brush("Shrub", 1.5, 8) == "brush-bush-hard")
 check("a fern answers a walker softly", Choose.Brush("Fern", 0.6, 2) == "brush-fern-soft")
 check("a lawn and a trunk are silent", Choose.Brush("Grass", 0.1, 8) == nil and Choose.Brush("Tree", 18, 8) == nil)
-check("who runs takes longer strides", Choose.Stride(8) > Choose.Stride(2) and Choose.Stride(100) <= 1.9)
+check("who runs takes longer strides", Choose.Stride(8) > Choose.Stride(2) and Choose.Stride(100) <= 1.4)
+check("a walk is three quarters of a metre a step", math.abs(Choose.Stride(1.4) - 0.75) < 0.02)
+check("the floor of a house says what it is", Choose.Material("Stone") == "rock" and Choose.Material("Gravel") == "gravel")
 
 print(`wild sound tests: {checks} checks, {#failures} failed`)
 local marker = Instance.new("Part")

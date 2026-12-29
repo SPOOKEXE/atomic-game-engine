@@ -30,9 +30,9 @@ local function shot(name: string, takes: number, form: string, group: string, vo
 	clips[name] = { Takes = takes, Form = form, Volume = volume, Near = near, Far = far, Pitch = pitch, Group = group, Small = small }
 end
 
-loop("wind-leaves", 0.62, 10, 60)
-loop("wind-needles", 0.6, 10, 60)
-loop("wind-grass", 0.3, 10, 60)
+loop("wind-leaves", 0.8, 10, 60)
+loop("wind-needles", 0.78, 10, 60)
+loop("wind-grass", 0.42, 10, 60)
 loop("wind-ridge", 0.7, 10, 60)
 loop("surf-far", 0.85, 60, 1100)
 loop("surf-wash", 0.7, 9, 110)
@@ -42,12 +42,12 @@ loop("creek-small", 0.5, 3, 40)
 loop("creek", 0.65, 5, 70)
 loop("creek-big", 0.85, 9, 130)
 loop("waterfall", 1.1, 9, 260)
-loop("meadow", 0.3, 10, 60)
+loop("meadow", 0.46, 10, 60)
 loop("bees", 0.3, 1.2, 9)
-loop("crickets", 0.3, 10, 60)
-loop("dawn", 0.42, 10, 60)
+loop("crickets", 0.5, 10, 60)
+loop("dawn", 0.62, 10, 60)
 loop("campfire", 0.75, 2.5, 35)
-loop("cabin", 0.5, 10, 60)
+loop("cabin", 0.7, 10, 60)
 loop("rain", 0.55, 10, 60, "storm")
 
 shot("chaffinch", 4, "mp3", "Life", 0.6, 9, 130, 0.03)
@@ -72,6 +72,8 @@ for _, plant in { "grass", "fern", "bush" } do
 	shot(`brush-{plant}-soft`, 4, "mp3", "Body", 0.17, 4, 35, 0.08, true)
 	shot(`brush-{plant}-hard`, 4, "mp3", "Body", 0.3, 5, 45, 0.08, true)
 end
+shot("land", 3, "wav", "Body", 0.5, 4, 45, 0.06)
+shot("wade", 4, "mp3", "Body", 0.4, 5, 50, 0.08, true)
 shot("twig", 4, "wav", "Body", 0.32, 4, 50, 0.12, true)
 shot("berries", 4, "wav", "Body", 0.4, 3, 20, 0.08)
 shot("door", 2, "mp3", "Body", 0.6, 4, 45, 0.05)
