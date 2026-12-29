@@ -12,7 +12,7 @@
 -- up over frames. The line at the top says what is on.
 --
 -- Run it: `client --script WildForest.luau --stats`
--- Attributes: `Seed`, `Wooded` (0 to 1), `PatchSize` (metres from wood to wood), `Air`, and on `DemoCamera` the `View`
+-- Attributes: `Seed`, `Radius` (metres), `Wooded` (0 to 1), `PatchSize` (metres from wood to wood), `Air`, and on `DemoCamera` the `View`
 -- that comes first.
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -20,7 +20,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local WildSky = require((script :: any).WildSky)
 local Wildwood = require((script :: any).Wildwood)
 
-local RADIUS = 2500
 local HORIZON = 60000
 -- What is shown first: the name of a view, or "Flight". The views are in `WildForest.client.luau`.
 local VIEW = "Hills"
@@ -28,6 +27,9 @@ local VIEW = "Hills"
 local function number(name: string, otherwise: number): number
 	return tonumber(script:GetAttribute(name)) or otherwise
 end
+
+-- Metres from the middle to the shore, more or less.
+local RADIUS = math.clamp(number("Radius", 2500), 400, 4000)
 
 local ground = workspace.Terrain
 ground.Generator = "Isles"

@@ -210,18 +210,17 @@ local function swing(player: Player, origin: Vector3, way: Vector3)
 	if has(player, "Axe") < 1 then
 		return
 	end
+	-- Trunks are solid near whoever looks, and a server may have nobody who does: there the axe lands where it would.
 	local hit = workspace:Raycast(origin, way.Unit * REACH)
-	if hit == nil then
-		return
-	end
-	local plants = VegetationService:GetPlantsNear(hit.Position, 1.4, wood, { Ground = false, MaxPlants = 1 })
+	local at = if hit ~= nil then hit.Position else origin + way.Unit * 1.4
+	local plants = VegetationService:GetPlantsNear(at, 1.4, wood, { Ground = false, MaxPlants = 1 })
 	local plant = plants[1]
 	if plant == nil or plant.Height < 2.5 then
 		return
 	end
 	local key = keyOf(plant.Position)
 	blows[key] = (blows[key] or 0) + 1
-	news:FireAllClients("Chop", hit.Position, hit.Normal)
+	news:FireAllClients("Chop", at, if hit ~= nil then hit.Normal else -way.Unit)
 	if blows[key] >= math.clamp(math.ceil(plant.Height / 3), 2, 7) then
 		blows[key] = nil
 		local felled = VegetationService:Harvest(plant.Position, 0.5, wood, { Ground = false, MaxPlants = 1 })[1]

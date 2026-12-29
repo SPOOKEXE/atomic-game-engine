@@ -170,8 +170,20 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		end
 		for _, road in roads do
 			for index = 2, #road.Points do
-				if fromLine(Vector2.new(new.X, new.Z), road.Points[index - 1], road.Points[index]) < road.Width / 2 + setback + math.min(new.Size.X, new.Size.Y) / 2 then
+				local from, to = road.Points[index - 1], road.Points[index]
+				local metres = fromLine(Vector2.new(new.X, new.Z), from, to)
+				local clear = road.Width / 2 + setback
+				if metres < clear + math.min(new.Size.X, new.Size.Y) / 2 then
 					return false
+				elseif metres < clear + new.Size.Magnitude / 2 then
+					-- Near enough for a corner of it to stand on the way.
+					local parts = math.ceil((to - from).Magnitude / 1.5)
+					for part = 0, parts do
+						local off = from:Lerp(to, part / math.max(parts, 1)) - Vector2.new(new.X, new.Z)
+						if math.abs(off:Dot(x)) < new.Size.X / 2 + clear and math.abs(off:Dot(z)) < new.Size.Y / 2 + clear then
+							return false
+						end
+					end
 				end
 			end
 		end
@@ -184,6 +196,73 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 		end
 		table.insert(buildings, new)
 		return true
+	end
+
+	-- Leads a way round the houses it would go through: past whichever side is the shorter one.
+	local function round(points: { Vector2 }, width: number): { Vector2 }
+		local along: { Vector2 } = { points[1] }
+		for index = 2, #points do
+			local a, b = points[index - 1], points[index]
+			local parts = math.max(math.ceil((b - a).Magnitude / 3), 1)
+			for part = 1, parts do
+				table.insert(along, a:Lerp(b, part / parts))
+			end
+		end
+		local moved = false
+		for _ = 1, 3 do
+			local clean = true
+			for _, building in buildings do
+				local turn, middle = math.rad(building.Turn), Vector2.new(building.X, building.Z)
+				local x, z = Vector2.new(math.cos(turn), -math.sin(turn)), Vector2.new(math.sin(turn), math.cos(turn))
+				local half = building.Size / 2 + Vector2.new(1, 1) * (width / 2 + 0.8)
+				local reach = half.Magnitude
+				local function within(point: Vector2): boolean
+					local off = point - middle
+					return math.abs(off:Dot(x)) < half.X and math.abs(off:Dot(z)) < half.Y
+				end
+				local index = 2
+				while index < #along do
+					if (along[index] - middle).Magnitude > reach or not within(along[index]) then
+						index += 1
+						continue
+					end
+					local last = index
+					while last + 1 < #along and within(along[last + 1]) do
+						last += 1
+					end
+					local way = along[last + 1] - along[index - 1]
+					local aside = if way.Magnitude > 0.01 then Vector2.new(-way.Y, way.X).Unit else x
+					local pushed: { Vector2 }?, least = nil, math.huge
+					for _, side in { -1, 1 } do
+						local tried, most = {}, 0
+						for at = index, last do
+							local metres = 0
+							while within(along[at] + aside * side * metres) and metres < 60 do
+								metres += 0.5
+							end
+							most = math.max(most, metres)
+							table.insert(tried, along[at] + aside * side * metres)
+						end
+						if most < least then
+							pushed, least = tried, most
+						end
+					end
+					for at, point in pushed :: { Vector2 } do
+						along[index + at - 1] = point
+					end
+					clean, moved = false, true
+					index = last + 1
+				end
+			end
+			if clean then
+				break
+			end
+			-- No corners where it gives way.
+			for index = 2, #along - 1 do
+				along[index] = along[index] * 0.5 + (along[index - 1] + along[index + 1]) * 0.25
+			end
+		end
+		return if moved then along else points
 	end
 
 	-- --- settlements ---------------------------------------------------------
@@ -355,7 +434,7 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 					-- The way down to it.
 					local pier = buildings[#buildings]
 					local foot = Vector2.new(pier.X, pier.Z) + (middle - Vector2.new(pier.X, pier.Z)).Unit * (pier.Size.Y / 2 + 1)
-					table.insert(roads, { Points = { middle, (middle + foot) / 2, foot }, Width = LANE, Wear = 0.45 })
+					table.insert(roads, { Points = round({ middle, (middle + foot) / 2, foot }, LANE), Width = LANE, Wear = 0.45 })
 				end
 			end
 		end
@@ -637,7 +716,8 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 					run = smooth
 				end
 				local broad = wide(a) and wide(b)
-				table.insert(roads, { Points = run, Width = if broad then LANE + 0.4 else PATH, Wear = if broad then 0.6 else 0.8 })
+				local width = if broad then LANE + 0.4 else PATH
+				table.insert(roads, { Points = round(run, width), Width = width, Wear = if broad then 0.6 else 0.8 })
 			end
 			run = {}
 		end
@@ -697,16 +777,16 @@ function IslePlan.Make(land: Land, options: Options, kinds: Kinds): Plan
 	-- A way round: the place that is farthest from the harbour by road gets a second one, over ground without a road.
 	local first = sites[1]
 	if #sites > 3 then
-		local round, most = nil :: Site?, 0
+		local distant, most = nil :: Site?, 0
 		for _, site in sites do
 			local far = math.sqrt((site.X - first.X) ^ 2 + (site.Z - first.Z) ^ 2)
 			local gone = byRoad[site] or 0
 			if far > 300 and gone / far > most then
-				round, most = site, gone / far
+				distant, most = site, gone / far
 			end
 		end
-		if round ~= nil and most > 1.5 then
-			join(round, first, 1.6)
+		if distant ~= nil and most > 1.5 then
+			join(distant, first, 1.6)
 		end
 	end
 
