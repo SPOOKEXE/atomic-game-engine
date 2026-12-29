@@ -26,6 +26,9 @@ layout(location = 0) out vec4 outColour;
 #endif
 
 #ifndef SURFACE_LIT
+// The grain at this pixel, worked out once for all the lights.
+SurfaceScatter surfaceScatter = SCATTER_NONE;
+
 vec3 Light(SurfaceOutput s, LightSample l) {
 	vec3 view = normalize(lighting.Eye.xyz - inWorldPosition);
 	vec3 base = mix(vec3(0.04), s.Albedo, s.Metalness) * clamp(s.Specular, 0.0, 1.0);
@@ -34,12 +37,18 @@ vec3 Light(SurfaceOutput s, LightSample l) {
 			s.Normal, view, l.Direction, l.Distance, l.Radius, l.Colour, s.Albedo, base, s.Roughness, s.Metalness,
 			0.0
 		);
-		return (lamp.Matte + lamp.Shine) * l.Shadow;
+		vec3 scattered = Scatters(surfaceScatter)
+			? LampScatter(surfaceScatter, s.Normal, view, l.Direction, s.Albedo * (1.0 - s.Metalness)) * l.Colour
+			: vec3(0.0);
+		return (lamp.Matte + lamp.Shine + scattered) * l.Shadow;
 	}
 	vec3 fresnel = BrdfFresnel(view, l.Direction, base);
 	vec3 diffuse = s.Albedo * (1.0 - fresnel) * (1.0 - s.Metalness) * max(dot(s.Normal, l.Direction), 0.0);
 	vec3 specular = fresnel * SunHighlight(s.Normal, view, l.Direction, s.Roughness, l.Colour);
-	return (diffuse * l.Colour + specular) * l.Shadow;
+	vec3 lit = (diffuse * l.Colour + specular) * l.Shadow;
+	if (Scatters(surfaceScatter))
+		lit += SunScatter(surfaceScatter, s.Normal, view, l.Direction, s.Albedo * (1.0 - s.Metalness), l.Shadow) * l.Colour;
+	return lit;
 }
 #endif
 
@@ -115,9 +124,15 @@ void main() {
 	o.Height = 0.5;
 	o.User = 0.0;
 	for (int index = 0; index < 4; index++) o.Custom[index] = vec4(0.0);
+	o.Scattering = lighting.Scatter.x;
+	o.Sparkle = lighting.Scatter.y;
 	Surface(i, o);
 	o.Roughness = clamp(o.Roughness, 0.045, 1.0);
 	o.Metalness = clamp(o.Metalness, 0.0, 1.0);
+#ifndef SURFACE_LIT
+	// Always asked: which way a pixel's neighbours lie is known only where all of them ask.
+	surfaceScatter = MaterialScatter(clamp(o.Scattering, 0.0, 1.0), clamp(o.Sparkle, 0.0, 1.0));
+#endif
 #ifdef SURFACE_BAKE
 	// Tangent space, so the baked normal follows the surface through any pose.
 	vec3 tangent = inverse(CotangentFrame(i.Normal, inWorldPosition, inTexCoord)) * o.Normal;
@@ -136,7 +151,7 @@ void main() {
 	outEmissive = vec4(ContentGrade(ShadeAuthored(o), CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), effect, i.Time), clamp(o.User, 0.0, 1.0));
 	#else
 	outNormal = vec4(o.Normal * 0.5 + 0.5, 1.0);
-	outEmissive = vec4(o.Emissive, 0.0);
+	outEmissive = vec4(o.Emissive, PackScatter(surfaceScatter, ScatterNoise(gl_FragCoord.xy)));
 	if (effect > 0.5) {
 		// A graded surface is shaded here and handed on as final colour.
 		outNormal.a = 1.0 / 3.0;

@@ -276,6 +276,7 @@ namespace engine::render {
 					instance.PackedPbrMap,
 					instance.MaterialTexture0,
 					instance.MaterialTexture1,
+					instance.ScatterMap,
 				};
 				const core::Name owner = view.ContentOwnerOf(instance.SourceWorld);
 				const MeshEntry &mesh = Meshes.Resolve(instance.Mesh, MeshContentOwner(instance.Mesh, owner));

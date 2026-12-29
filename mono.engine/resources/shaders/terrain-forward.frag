@@ -54,6 +54,16 @@ void main() {
 	vec3 lit = surface.Colour *
 		((light.Ambient.rgb + light.OutdoorAmbient.rgb * sky) * surface.Openness +
 		 light.Direct.rgb * lambert * SunShare(normal));
+	if (Scatters(surface.Scatter)) {
+		vec3 depthRow = vec3(light.Sun[0].z, light.Sun[1].z, light.Sun[2].z);
+		float through = surface.Scatter.Bleed <= 0.0 ? 0.0 : light.Direction.w < 0.5 ? 1.0 : ScatterThrough(
+			surface.Scatter.Bleed,
+			SunBuried(sunMap, (light.Sun * vec4(inPlace, 1.0)).xyz, length(depthRow), light.Fog.z)
+		);
+		lit += light.Direct.rgb * SunScatterSeen(
+			surface.Scatter, normal, normalize(light.Eye.xyz - inPlace), toLight, surface.Colour, SunShare(normal), through
+		);
+	}
 	float fog = FogShare(light.Fog.xy, distance(inPlace, light.Eye.xyz));
 	lit = mix(lit, light.FogColour.rgb, fog);
 	if (light.Direct.w > 0.5) {

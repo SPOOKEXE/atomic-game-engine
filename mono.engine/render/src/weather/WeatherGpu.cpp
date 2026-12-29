@@ -53,6 +53,7 @@ namespace engine::render {
 			look.Texture.w = float(std::fmod(double(layer.WindDirection.Y) * travel, wrap));
 		}
 		look.SeedKey = (cloud.Seed - defaults.Seed) * 0x9e3779b9u;
+		look.Scattering = cloud.Scattering;
 		return look;
 	}
 
@@ -60,7 +61,7 @@ namespace engine::render {
 		uniforms.ImageExtent.z = look.Profile;
 		uniforms.Vertical = look.Vertical;
 		uniforms.Texture = look.Texture;
-		uniforms.LookKeys = {look.SeedKey, 0, 0, 0};
+		uniforms.LookKeys = {look.SeedKey, std::bit_cast<uint32_t>(look.Scattering), 0, 0};
 	}
 
 	glm::vec4 WeatherHorizontalSpan(const scene::WeatherCompute &controls, const glm::vec3 &centre) {

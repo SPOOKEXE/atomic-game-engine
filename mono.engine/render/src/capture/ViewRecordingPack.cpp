@@ -118,6 +118,8 @@ namespace engine::render {
 			State->SlotTransmissionFactor.resize(uploadCount);
 			State->SlotIndexOfRefraction.resize(uploadCount);
 			State->SlotThickness.resize(uploadCount);
+			State->SlotScatterMap.resize(uploadCount);
+			State->SlotScatter.resize(uploadCount);
 			State->SlotMaterialTexture0.resize(uploadCount);
 			State->SlotMaterialValues.resize(uploadCount);
 			State->SlotMaterialTexture1.resize(uploadCount);
@@ -205,6 +207,9 @@ namespace engine::render {
 			State->SlotTransmissionFactor[drawSlot] = instance.TransmissionFactor;
 			State->SlotIndexOfRefraction[drawSlot] = instance.IndexOfRefraction;
 			State->SlotThickness[drawSlot] = instance.Thickness;
+			State->SlotScatterMap[drawSlot] = instance.ScatterMap;
+			State->SlotScatter[drawSlot] =
+				glm::vec3{instance.Scattering, instance.Sparkle, instance.SparkleGrains};
 			State->SlotMaterialTexture0[drawSlot] = instance.MaterialTexture0;
 			State->SlotMaterialTexture1[drawSlot] = instance.MaterialTexture1;
 			auto &materialValues = State->SlotMaterialValues[drawSlot];
@@ -547,6 +552,8 @@ namespace engine::render {
 					gather(State->SlotTransmissionFactor);
 					gather(State->SlotIndexOfRefraction);
 					gather(State->SlotThickness);
+					gather(State->SlotScatterMap);
+					gather(State->SlotScatter);
 					gather(State->SlotMaterialTexture0);
 					gather(State->SlotMaterialTexture1);
 					gather(State->SlotMaterialValues);

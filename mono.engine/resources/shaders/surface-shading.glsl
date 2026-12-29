@@ -162,6 +162,9 @@ layout(set = 3, binding = 0) uniform Lighting {
 	// corner, zw the size. The whole map unless the picture is one cell of a
 	// capture atlas page.
 	vec4 SurfaceRect;
+	// x: how far light bleeds. y: how much the grains flash. z: grains across one copy of
+	// the maps. w: whether the scatter map is bound in place of the refraction image.
+	vec4 Scatter;
 } lighting;
 
 #define WEATHER_SHADOW_INLINE_STATE
@@ -282,6 +285,10 @@ layout(set = 3, binding = 1) uniform Lights {
 
 
 #include "highlight.glsl"
+#include "light-scatter.glsl"
+#define scatterMap refractionImage
+#include "scatter-surface.glsl"
+#undef scatterMap
 
 // What the local lights add at this fragment, off its matte and its shiny layer. `base` is
 // what it reflects head on.
@@ -289,7 +296,9 @@ layout(set = 3, binding = 1) uniform Lights {
 // **Added to the directional term rather than replacing it**, so a scene with no
 // lamps in it looks exactly as it did before v0.10 - which is the property that
 // makes this safe to turn on for every existing world.
-vec3 LocalLight(vec3 normal, vec3 view, vec3 albedo, vec3 base, float roughness, float metalness) {
+vec3 LocalLight(
+	vec3 normal, vec3 view, vec3 albedo, vec3 base, float roughness, float metalness, SurfaceScatter scatter
+) {
 	vec3 total = vec3(0.0);
 	int count = int(lights.Count.x);
 
@@ -307,7 +316,7 @@ vec3 LocalLight(vec3 normal, vec3 view, vec3 albedo, vec3 base, float roughness,
 
 		vec3 toLight = offset / max(distance, 1e-4);
 		float lambert = max(dot(normal, toLight), 0.0);
-		if (lambert <= 0.0) {
+		if (lambert <= 0.0 && scatter.Bleed <= 0.0) {
 			continue;
 		}
 
@@ -336,6 +345,9 @@ vec3 LocalLight(vec3 normal, vec3 view, vec3 albedo, vec3 base, float roughness,
 			roughness, metalness, 0.0
 		);
 		total += lamp.Matte + lamp.Shine;
+		if (Scatters(scatter))
+			total += lights.Colour[index].rgb * falloff *
+				LampScatter(scatter, normal, view, toLight, albedo * (1.0 - metalness));
 	}
 
 	return total;
@@ -354,6 +366,23 @@ float ShadowFactor(vec3 normal, vec3 toLight) {
 		lit = SunTexelsLit(shadowMap, vec4(1.0, 1.0, 0.0, 0.0), SunReceiver(toLight, projected, normal, texel),
 			SunFacing(toLight, normal), texel, vec2(0.0));
 	return SunCascade(lit, projected, inWorldPosition, normal);
+}
+
+// What the sun adds by scattering, for each light of white. `matte` is the surface's colour
+// without what is metal, and `shadow` what `ShadowFactor` says.
+vec3 SunScatter(SurfaceScatter scatter, vec3 normal, vec3 view, vec3 toLight, vec3 matte, float shadow) {
+	float through = scatter.Bleed > 0.0 ? 1.0 : 0.0;
+	if (through > 0.0 && lighting.Flags.x > 0.5) {
+		// The map's depth in metres, from how both change over the pixel. Along the sun both do
+		// most where it only grazes, which is where this counts.
+		vec3 projected = inLightPosition.xyz / inLightPosition.w;
+		vec2 deeper = vec2(dFdx(projected.z), dFdy(projected.z));
+		vec2 metres = vec2(dot(dFdx(inWorldPosition), toLight), dot(dFdy(inWorldPosition), toLight));
+		through = ScatterThrough(
+			scatter.Bleed, SunBuried(shadowMap, projected, length(deeper) / max(length(metres), 1e-6), lighting.Flags.y)
+		);
+	}
+	return SunScatterSeen(scatter, normal, view, toLight, matte, shadow, through);
 }
 
 mat3 CotangentFrame(vec3 normal, vec3 position, vec2 uv) {
@@ -464,7 +493,12 @@ void shadeSurface() {
 	vec3 ambientAlbedo = mix(albedo, baseReflectance, metalness);
 	vec3 ambient = ambientAlbedo * (lighting.Ambient.rgb + lighting.OutdoorAmbient.rgb * (sky * CrownSky(inWorldPosition))) * occlusion;
 	vec3 direct = (diffuse * lambert * lighting.Direct.rgb + specular) * shadow * WeatherShadowFactor(inWorldPosition);
-	vec3 lit = ambient + direct + LocalLight(normal, viewDirection, albedo, baseReflectance, roughness, metalness) + emissive;
+	SurfaceScatter scatter = MaterialScatter(cellUv);
+	vec3 lit = ambient + direct +
+		LocalLight(normal, viewDirection, albedo, baseReflectance, roughness, metalness, scatter) + emissive;
+	if (Scatters(scatter))
+		lit += SunScatter(scatter, normal, viewDirection, toLight, albedo * (1.0 - metalness), shadow) *
+			lighting.Direct.rgb * WeatherShadowFactor(inWorldPosition);
 	lit = mix(lit, lighting.FogColour.rgb, FogFactor());
 	// The surface's own grade. A pane's image keeps the camera's effect below.
 	lit = ContentGrade(lit, CapturePixel(gl_FragCoord.xy, lighting.Mirror.w), ContentEffectOf(inAppearance), lighting.Mirror.y);

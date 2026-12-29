@@ -74,7 +74,8 @@ layout(set = 2, binding = 0) uniform Pass {
 	// `WeatherRayUniforms::Frame`.
 	uvec4 Frame;
 	// The drawing cloud's `WeatherLook`: canonical y = presented y * x + y,
-	// then the texture's scale, strength and drift, and x of `LookKeys` its seed key.
+	// then the texture's scale, strength and drift, and x of `LookKeys` its seed key and y the
+	// bits of how far light spreads through it.
 	vec4 Vertical;
 	vec4 Texture;
 	uvec4 LookKeys;
@@ -96,6 +97,7 @@ layout(set = 2, binding = 0) uniform Pass {
 #define MEDIUM_SHADOW_BINDING 2
 #define MEDIUM_SHADOW_SAMPLER 6
 #include "medium-lighting.glsl"
+#include "medium-scatter.glsl"
 #endif
 
 WeatherField effectiveField;
@@ -459,8 +461,9 @@ float LocalCloudTransmittance(uint profile, vec3 point, vec3 lamp) {
 }
 
 // What the lights in `reaching` scatter to the eye from one step of the march,
-// by the same single and multiple scattering terms the sun uses.
-vec3 LocalCloudLight(uint profile, uint reaching, vec3 ray, float start, float end) {
+// by the same single and multiple scattering terms the sun uses. `spread` is how far light
+// spreads through the cloud.
+vec3 LocalCloudLight(uint profile, uint reaching, vec3 ray, float start, float end, float spread) {
 	vec3 total = vec3(0.0);
 	while (reaching != 0u) {
 		int index = findLSB(reaching);
@@ -476,7 +479,8 @@ vec3 LocalCloudLight(uint profile, uint reaching, vec3 ray, float start, float e
 		float cosine = dot(ray, lamp - point) / max(length(lamp - point), 1e-4);
 		float phase = mix(CloudPhase(0.6, cosine), CloudPhase(-0.3, cosine), 0.35);
 		total += mediumLights.Colour[index].rgb * falloff * visibility *
-			(phase * transmittance + 0.25 * sqrt(sqrt(transmittance)));
+			(phase * transmittance + 0.25 * sqrt(sqrt(transmittance)) +
+				spread * 0.25 * MediumGlow(transmittance, cosine));
 	}
 	return total;
 }
@@ -571,6 +575,7 @@ void main() {
 	// a thick cloud white: roughly a diffuse reflector's share of the sun,
 	// reaching deeper than the direct beam does.
 	vec3 multipleLight = pass.ColourExtinction.rgb * pass.SunColour.rgb * 0.25;
+	float spread = uintBitsToFloat(pass.LookKeys.y);
 	// Only the lights that reach this ray inside the layer are looked at per step.
 	uint reaching = 0u;
 	// The count is read before the loop. llvmpipe crashes when the loop's end reads it with every ray done.
@@ -607,8 +612,14 @@ void main() {
 		// The shadow map covers the drawn band, so it is read at the drawn position.
 		float sunShadow = WeatherShadowFactor(pass.Eye.xyz + ray * distance);
 		vec3 light = ambientLight + sunLight * sunShadow + multipleLight * sqrt(sqrt(sunShadow));
+		if (spread > 0.0) {
+			// The whole depth of the cloud, however strongly it is told to shade the ground.
+			float through = clamp(1.0 - (1.0 - sunShadow) / max(weatherShadow.Controls.x * weatherShadow.Receiver.w, 1e-3), 0.0, 1.0);
+			light = mix(light, ambientLight * MediumSky(through) + sunLight * through +
+				multipleLight * (0.5 * sqrt(through) + MediumGlow(through, cosine)), spread);
+		}
 		if (reaching != 0u)
-			light += pass.ColourExtinction.rgb * LocalCloudLight(profile, reaching, ray, stepStart, segmentEnd);
+			light += pass.ColourExtinction.rgb * LocalCloudLight(profile, reaching, ray, stepStart, segmentEnd, spread);
 		scattered += contribution * light * ProfileLight(profile, height);
 		weightedDistance += contribution * distance;
 		opacityWeight += contribution;

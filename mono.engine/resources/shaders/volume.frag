@@ -29,6 +29,8 @@ void main() {
 	uint steps = 1u;
 	// The volumes this ray goes through, one bit each, and where it is in them.
 	uint crossed = 0u;
+	// Whether light spreads in one of them.
+	bool spreads = false;
 	float enters[MAX_VOLUMES];
 	float exits[MAX_VOLUMES];
 	for (uint volumeIndex = 0u; volumeIndex < MAX_VOLUMES; volumeIndex++) {
@@ -37,6 +39,7 @@ void main() {
 		float exit;
 		if (!Interval(pass.Volumes[volumeIndex], origin, ray, maximum, enter, exit)) continue;
 		crossed |= 1u << volumeIndex;
+		spreads = spreads || pass.Volumes[volumeIndex].Scatter.x > 0.0;
 		enters[volumeIndex] = enter;
 		exits[volumeIndex] = exit;
 		first = min(first, enter);
@@ -64,6 +67,8 @@ void main() {
 	// Local light changes slowly along a ray, so it is sampled on every other
 	// step inside a medium and held between. Each sample loops every light.
 	vec3 heldLocal = vec3(0.0);
+	vec3 heldSpread = vec3(0.0);
+	float sunCosine = dot(ray, normalize(-pass.Direction.xyz));
 	bool held = false;
 	// Negative until a volume's sun march first runs.
 	float sunHeld[MAX_VOLUMES];
@@ -77,6 +82,8 @@ void main() {
 		vec3 source = vec3(0.0);
 		// What the media here scatter of the lamps' light, which reaches them all alike.
 		vec3 scatter = vec3(0.0);
+		// The part of it in media that spread light.
+		vec3 spreading = vec3(0.0);
 		for (uint remaining = crossed; remaining != 0u; remaining &= remaining - 1u) {
 			uint volumeIndex = uint(findLSB(remaining));
 			if (distanceAlongRay < enters[volumeIndex]) continue;
@@ -96,6 +103,12 @@ void main() {
 			vec3 scattered = volume.ColourDensity.rgb * density;
 			scatter += scattered;
 			source += scattered * (pass.Ambient.rgb + pass.Direct.rgb * sunHeld[volumeIndex]);
+			if (volume.Scatter.x > 0.0) {
+				spreading += scattered * volume.Scatter.x;
+				float through = sunHeld[volumeIndex];
+				source += scattered * volume.Scatter.x *
+					(pass.Direct.rgb * 0.5 * MediumGlow(through, sunCosine) - pass.Ambient.rgb * (1.0 - MediumSky(through)));
+			}
 		}
 		if (distanceAlongRay >= cloudEnter && distanceAlongRay <= cloudExit) {
 			float cloudDensity = CloudDensityAt(point);
@@ -112,10 +125,11 @@ void main() {
 		}
 		if (!held || (stepIndex & 1u) == 0u) {
 			vec3 many = LampGlowAt(point, extinction);
-			heldLocal = LocalInScatter(point, ray, lights, many + pass.Ambient.rgb) + many;
+			heldLocal = LocalInScatter(point, ray, lights, many + pass.Ambient.rgb, spreads, heldSpread) + many;
+			heldSpread += many;
 			held = true;
 		}
-		source += scatter * heldLocal;
+		source += scatter * heldLocal + spreading * heldSpread;
 		scattering += transmittance * source * delta;
 		transmittance *= exp(-extinction * delta);
 		// What lies further adds at most this fraction of its own light, less than a picture

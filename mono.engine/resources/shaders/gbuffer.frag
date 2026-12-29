@@ -37,6 +37,7 @@ layout(set = 2, binding = 7) uniform sampler2D emissiveMap;
 layout(set = 2, binding = 8) uniform sampler2D heightMap;
 layout(set = 2, binding = 9) uniform sampler2D metalnessMap;
 layout(set = 2, binding = 10) uniform sampler2D packedPbrMap;
+layout(set = 2, binding = 11) uniform sampler2D scatterMap;
 
 layout(set = 3, binding = 0) uniform Lighting {
 	vec4 Direction;
@@ -56,6 +57,8 @@ layout(set = 3, binding = 0) uniform Lighting {
 	vec4 MaterialExtra;
 	uvec4 RenderFeatures;
 	vec4 PackedPbrChannels;
+	// What lies between is not read here. `RenderTypes.hpp` holds this place to it.
+	layout(offset = 592) vec4 Scatter;
 } lighting;
 
 float PackedPbrValue(vec2 uv, float channel) {
@@ -64,6 +67,8 @@ float PackedPbrValue(vec2 uv, float channel) {
 
 #include "opaque-eligibility.glsl"
 #include "surface-effect.glsl"
+#include "light-scatter.glsl"
+#include "scatter-surface.glsl"
 
 void main() {
 	OpaqueSurfaceSample surface = SampleEligibleOpaqueSurface();
@@ -101,7 +106,7 @@ void main() {
 	outAlbedo = vec4(albedo, surface.alpha);
 	outNormal = vec4(normal * 0.5 + 0.5, 1.0);
 	outMaterial = vec4(clamp(roughness, 0.045, 1.0), clamp(metalness, 0.0, 1.0), materialOcclusion, clamp(lighting.MaterialExtra.z, 0.0, 1.0));
-	outEmissive = vec4(emissive, clamp(lighting.MaterialExtra.w, 0.0, 1.0));
+	outEmissive = vec4(emissive, PackScatter(MaterialScatter(surface.cellUv), ScatterNoise(gl_FragCoord.xy)));
 	float effect = ContentEffectOf(inAppearance);
 	if (effect > 0.5) {
 		// A graded surface is shaded here, with the sun and ambient only, and

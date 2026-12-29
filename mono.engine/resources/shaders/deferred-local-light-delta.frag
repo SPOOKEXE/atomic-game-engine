@@ -29,9 +29,10 @@ void main() {
 		outDelta = vec4(0.0); return;
 	}
 	vec3 direction = offset / max(distanceToLight, 1e-4);
-	LampLight lamp = LampOnto(0, world, normalize(pass.Eye.xyz - world), normal, albedo.rgb, packed, material);
+	SurfaceScatter scatter = ScatterAt(geometryUv, packed);
+	LampLight lamp = LampOnto(0, world, normalize(pass.Eye.xyz - world), normal, albedo.rgb, packed, material, scatter);
 	float visibility = LocalShadowMapVisibility(
-		shadowImage, pass.LightViewProjection, pass.Shadow, world, normal, direction
+		shadowImage, pass.LightViewProjection, pass.Shadow, ScatterLeaves(scatter.Bleed, world, normal, direction), normal, direction
 	);
 	// What `LocalLight` has added of this lamp already, less of it where fog lies before it.
 	float shone = lights.Colour[0].w < 0.0 ? 0.0 : 1.0;

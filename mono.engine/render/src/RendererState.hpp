@@ -2141,6 +2141,9 @@ namespace engine::render {
 		std::vector<float> SlotTransmissionFactor;
 		std::vector<float> SlotIndexOfRefraction;
 		std::vector<float> SlotThickness;
+		std::vector<core::Name> SlotScatterMap;
+		// `LightingUniforms::Scatter`, without its last lane.
+		std::vector<glm::vec3> SlotScatter;
 		// An authored material's values per slot.
 		struct MaterialValues {
 			float Values[16] = {};
@@ -2443,6 +2446,7 @@ namespace engine::render {
 				   SlotTransmissionFactor[next] == SlotTransmissionFactor[slot] &&
 				   SlotIndexOfRefraction[next] == SlotIndexOfRefraction[slot] &&
 				   SlotThickness[next] == SlotThickness[slot] &&
+				   SlotScatterMap[next] == SlotScatterMap[slot] && SlotScatter[next] == SlotScatter[slot] &&
 				   SlotMaterialTexture0[next] == SlotMaterialTexture0[slot] &&
 				   SlotMaterialTexture1[next] == SlotMaterialTexture1[slot] &&
 				   SlotMaterialValues[next] == SlotMaterialValues[slot] &&

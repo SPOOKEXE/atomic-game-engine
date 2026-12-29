@@ -469,9 +469,16 @@ namespace engine::render {
 				colours.Wraps[index][axis] =
 					Wrapped(std::floor(anchor[size_t(axis)] / tile / TERRAIN_MAP_WRAP), TERRAIN_MAP_WRAPS);
 			colours.Wraps[index][3] = layer.CrownSize;
-			if (held < maps.size())
-				colours.Dullness[index / 4][int(index % 4)] =
-					1.0f - std::clamp(maps[held].SpecularFactor, 0.0f, 1.0f);
+			if (held >= maps.size()) continue;
+			const scene::MaterialMaps &material = maps[held];
+			colours.Dullness[index / 4][int(index % 4)] =
+				1.0f - std::clamp(material.SpecularFactor, 0.0f, 1.0f);
+			colours.Scatter[index] = {
+				std::clamp(material.Scattering, 0.0f, 1.0f),
+				std::clamp(material.Sparkle, 0.0f, 1.0f),
+				std::clamp(material.SparkleGrains, 1.0f, 8192.0f),
+				0.0f
+			};
 		}
 		return colours;
 	}

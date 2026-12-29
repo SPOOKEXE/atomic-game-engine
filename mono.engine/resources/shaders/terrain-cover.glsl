@@ -5,6 +5,7 @@
 // the fragment stage, TERRAIN_MAPS the first of two of its samplers, and TERRAIN_RIVERS
 // a storage buffer. The anchor of the weights and of the maps is the eye.
 #include "terrain-rivers.glsl"
+#include "light-scatter.glsl"
 
 layout(set = 2, binding = TERRAIN_MAPS) uniform sampler2DArray terrainColourMaps;
 layout(set = 2, binding = TERRAIN_MAPS + 1) uniform sampler2DArray terrainReliefMaps;
@@ -32,6 +33,9 @@ layout(set = 3, binding = TERRAIN_COLOURS) uniform TerrainColours {
 	vec4 RiverClear;
 	// How much of the usual reflection each layer's material leaves out, four to a row.
 	vec4 Dullness[4];
+	// What each layer's material scatters. x: how far light bleeds. y: how much the grains
+	// flash. z: grains across one copy of the maps.
+	vec4 Scatter[16];
 } terrainColours;
 
 #define GROUND_COLOURS terrainColourMaps
@@ -55,10 +59,31 @@ struct TerrainSurface {
 	float Openness;
 	// How much of the usual reflection it leaves out, zero for all but dull materials.
 	float Dullness;
+	SurfaceScatter Scatter;
 };
 
 float TerrainDullness(uint id) {
 	return terrainColours.Dullness[id >> 2][id & 3u];
+}
+
+// What the ground scatters: the layers' amounts by their shares, and the grains of the one that
+// covers most. They lie on the plane the ground faces most, in repeats of that layer's maps.
+SurfaceScatter TerrainScatter(vec3 place, vec3 placeX, vec3 placeY, vec3 normal, uvec4 ids, vec4 weights) {
+	vec2 amount = vec2(0.0);
+	int most = 0;
+	for (int rank = 0; rank < 4; ++rank) {
+		amount += terrainColours.Scatter[ids[rank]].xy * weights[rank];
+		if (weights[rank] > weights[most]) most = rank;
+	}
+	if (amount.x <= 0.0 && amount.y <= 0.0) return SCATTER_NONE;
+	vec4 row = terrainColours.Places[ids[most]];
+	float grains = terrainColours.Scatter[ids[most]].z;
+	vec3 facing = abs(normal), at = (row.xyz + place / row.w) * grains;
+	placeX *= grains / row.w;
+	placeY *= grains / row.w;
+	if (facing.y >= max(facing.x, facing.z)) return ScatterGrain(at.xz, placeX.xz, placeY.xz, amount.y, amount.x);
+	if (facing.x >= facing.z) return ScatterGrain(at.zy, placeX.zy, placeY.zy, amount.y, amount.x);
+	return ScatterGrain(at.xy, placeX.xy, placeY.xy, amount.y, amount.x);
 }
 
 // How bright a wood is beside an even cover of its colour, for the shade its trees cast on
@@ -124,10 +149,10 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 	float farShare;
 	TerrainWeightsWide(place, normal, painted, shore, width, ids, weights, farId, farShare);
 	bool mapped = terrainColours.Kind.x > 0.5;
-	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.0, normal, 1.0, 0.0);
+	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.0, normal, 1.0, 0.0, SCATTER_NONE);
 	if (mapped) {
 		GroundSample ground = GroundMaterial(place, placeX, placeY, normal, ids, weights);
-		surface = TerrainSurface(ground.Albedo, ground.Roughness, ground.Normal, ground.Occlusion, 0.0);
+		surface = TerrainSurface(ground.Albedo, ground.Roughness, ground.Normal, ground.Occlusion, 0.0, SCATTER_NONE);
 		weights = ground.Shares;
 	} else {
 		weights /= weights.x + weights.y + weights.z + weights.w;
@@ -138,6 +163,7 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 	}
 	for (int rank = 0; rank < 4; ++rank)
 		surface.Dullness += TerrainDullness(ids[rank]) * weights[rank];
+	surface.Scatter = TerrainScatter(place, placeX, placeY, normal, ids, weights);
 	// Patches some metres, some tens and some hundreds of metres wide, so a slope of
 	// one layer is not one flat sheet.
 	vec2 wrapped = place.xz + terrainRules.Anchor.xz;
@@ -188,6 +214,8 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 		surface.Normal = normalize(mix(surface.Normal, bent, share));
 		surface.Openness = mix(surface.Openness, 1.0, share);
 		surface.Dullness = mix(surface.Dullness, TerrainDullness(farId), share);
+		surface.Scatter.Bleed *= 1.0 - share;
+		surface.Scatter.Spark *= 1.0 - share;
 	}
 	float off = max(max(abs(place.x), abs(place.y)), abs(place.z));
 	if (terrainColours.Rivers.w > 0.0 && off > terrainColours.Rivers.z) {
@@ -207,6 +235,8 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 			surface.Openness = mix(surface.Openness, 1.0, share);
 			// Water shines on grass as it does on stones.
 			surface.Dullness *= 1.0 - share;
+			surface.Scatter.Bleed *= 1.0 - share;
+			surface.Scatter.Spark *= 1.0 - share;
 		}
 	}
 	return surface;

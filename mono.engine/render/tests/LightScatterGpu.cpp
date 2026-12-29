@@ -1,0 +1,228 @@
+// What surfaces, clouds and fog volumes scatter, read from a frame of the default pipeline: grains
+// flash in light and never in shade, light bleeds past the edge of shade, and a medium glows.
+
+#include "StageFixture.hpp"
+
+#include <engine/testing/Suite.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <string>
+#include <vector>
+
+TEST_SUITE_ID("engine.render.lightscatter")
+TEST_DEPENDS("engine.render.sunhighlight")
+
+namespace {
+	using namespace engine;
+	using namespace engine::render;
+	using namespace engine::render::test;
+
+	assets::MeshData Ball() {
+		constexpr uint32_t ROUND = 64, UP = 32;
+		assets::MeshData ball;
+		for (uint32_t row = 0; row <= UP; ++row)
+			for (uint32_t column = 0; column <= ROUND; ++column) {
+				const float down = std::numbers::pi_v<float> * float(row) / UP;
+				const float turn = 2.0f * std::numbers::pi_v<float> * float(column) / ROUND;
+				const core::Vector3 out{
+					std::sin(down) * std::cos(turn), std::cos(down), -std::sin(down) * std::sin(turn)
+				};
+				ball.Vertices.push_back(
+					{{out.X * 0.5f, out.Y * 0.5f, out.Z * 0.5f},
+					 {out.X, out.Y, out.Z},
+					 {float(column) / ROUND, float(row) / UP}}
+				);
+			}
+		for (uint32_t row = 0; row < UP; ++row)
+			for (uint32_t column = 0; column < ROUND; ++column) {
+				const uint32_t at = row * (ROUND + 1) + column, below = at + ROUND + 1;
+				ball.Indices.insert(ball.Indices.end(), {at, below, below + 1, at, below + 1, at + 1});
+			}
+		ball.ComputeBounds();
+		return ball;
+	}
+
+	// A picture's summed and greatest red, and how many pixels are over `bright`.
+	struct Seen {
+		double Sum = 0.0;
+		float Most = 0.0f;
+		size_t Bright = 0;
+	};
+	Seen Look(const HdrImage &image, float bright, uint32_t left, uint32_t right) {
+		Seen seen;
+		for (uint32_t y = 0; y < image.Height; ++y)
+			for (uint32_t x = left; x < right; ++x) {
+				const float light = image.At(x, y).r;
+				seen.Sum += light;
+				seen.Most = std::max(seen.Most, light);
+				seen.Bright += light > bright ? 1 : 0;
+			}
+		return seen;
+	}
+
+	bool Same(const HdrImage &left, const HdrImage &right) {
+		return left.Pixels == right.Pixels;
+	}
+}
+
+TEST_CASE("grains flash in light alone and light bleeds past the edge of shade", "[render][gpu][.]") {
+	Stage stage(320, 240);
+	REQUIRE(stage.Fixture.Render.AddMesh(core::Name("scatter.ball"), Ball()));
+	stage.View.Camera.FieldOfViewRadians = 0.6f;
+	stage.Use(Raster());
+	const auto picture = [&stage](const std::string &name) {
+		stage.Draw();
+		HdrImage image = stage.Capture("image-export");
+		image.Save("scatter-" + name);
+		return image;
+	};
+	const auto lit = [&stage](float sun, float ambient) {
+		stage.View.Lighting.Direct = {sun, sun, sun};
+		stage.View.Lighting.Ambient = stage.View.Lighting.OutdoorAmbient = {ambient, ambient, ambient};
+	};
+
+	// A slanted wall of dull sand.
+	stage.Add({0, 0, -6}, glm::angleAxis(-0.9f, glm::vec3(1, 0, 0)), {5, 5}, core::Color3{0.6f, 0.5f, 0.35f});
+	scene::DrawInstance &sand = stage.Rows.front();
+	stage.View.Lighting.Direction = core::Vector3{0.2f, -0.6f, 0.5f}.Unit();
+	for (const float transparency : {0.0f, 0.02f}) {
+		// The deferred light, and then the pass of what is see-through.
+		sand.Transparency = transparency;
+		const std::string pass = transparency > 0.0f ? "forward" : "deferred";
+		INFO(pass);
+		sand.Sparkle = 0.0f;
+		sand.SparkleGrains = 512.0f;
+		lit(1.0f, 0.0f);
+		const HdrImage plain = picture("sand-" + pass);
+		const Seen dull = Look(plain, 1.0f, 0, plain.Width);
+		REQUIRE(dull.Sum > 100.0);
+		// Grains that do not sparkle leave the picture alone.
+		sand.SparkleGrains = 900.0f;
+		CHECK(Same(picture("same-" + pass), plain));
+
+		sand.Sparkle = 1.0f;
+		const HdrImage flashing = picture("sparkle-" + pass);
+		const Seen flashes = Look(flashing, dull.Most * 1.5f, 0, flashing.Width);
+		INFO("flashes " << flashes.Bright << ", brightest " << flashes.Most << " over " << dull.Most);
+		INFO("light " << flashes.Sum << " over " << dull.Sum);
+		CHECK(flashes.Bright > 20);
+		CHECK(flashes.Bright < flashing.Pixels.size() / 20);
+		// A strewn surface is not a brighter one from afar.
+		CHECK(flashes.Sum < dull.Sum * 1.5);
+		// Without a light to mirror there is no flash.
+		lit(0.0f, 0.5f);
+		const Seen shade = Look(picture("shade-" + pass), 0.0f, 0, flashing.Width);
+		sand.Sparkle = 0.0f;
+		const Seen shadePlain = Look(picture("shade-plain-" + pass), 0.0f, 0, flashing.Width);
+		CHECK(shade.Most <= shadePlain.Most * 1.01f);
+	}
+
+	// A lamp makes them flash as the sun does, under its own shadow too.
+	sand.Transparency = 0.0f;
+	lit(0.0f, 0.0f);
+	SceneLight &lamp = stage.Lights.emplace_back();
+	lamp.Position = {0.5f, 2.0f, -4.0f};
+	lamp.Range = 20.0f;
+	lamp.Colour = {6.0f, 6.0f, 6.0f};
+	const Seen lampPlain = Look(picture("lamp-plain"), 0.0f, 0, 320);
+	sand.Sparkle = 1.0f;
+	const Seen lampFlash = Look(picture("lamp"), lampPlain.Most * 1.5f, 0, 320);
+	INFO(
+		"lamp flashes " << lampFlash.Bright << ", brightest " << lampFlash.Most << " over " << lampPlain.Most
+	);
+	CHECK(lampFlash.Bright > 20);
+
+	// A ball with the light from its left: the right half is past the edge of shade.
+	for (const bool sun : {true, false}) {
+		stage.Rows.clear();
+		scene::DrawInstance &ball =
+			stage.Add({0, 0, -6}, glm::quat(1, 0, 0, 0), {3, 3}, core::Color3{1.0f, 0.8f, 0.6f});
+		ball.Mesh = core::Name("scatter.ball");
+		ball.HalfExtent = {1.5f, 1.5f, 1.5f};
+		const std::string light = sun ? "sun" : "lamp";
+		INFO(light);
+		lit(sun ? 1.0f : 0.0f, 0.0f);
+		stage.View.Lighting.Direction = core::Vector3{1.0f, 0.0f, -0.02f}.Unit();
+		stage.Lights.clear();
+		if (!sun) {
+			SceneLight &beside = stage.Lights.emplace_back();
+			beside.Position = {-6.0f, 0.0f, -6.0f};
+			beside.Range = 30.0f;
+			beside.Colour = {40.0f, 40.0f, 40.0f};
+		}
+		const HdrImage hard = picture("ball-" + light);
+		ball.Scattering = 1.0f;
+		const HdrImage soft = picture("ball-soft-" + light);
+		// Just past the edge, and the far rim, which stays darker than the edge.
+		const uint32_t middle = hard.Width / 2;
+		const Seen edgeHard = Look(hard, 0.0f, middle + 4, middle + 20);
+		const Seen edgeSoft = Look(soft, 0.0f, middle + 4, middle + 20);
+		const Seen farSoft = Look(soft, 0.0f, middle + 40, middle + 56);
+		INFO("past the edge " << edgeSoft.Sum << " over " << edgeHard.Sum << ", far " << farSoft.Sum);
+		CHECK(edgeSoft.Sum > edgeHard.Sum + 20.0);
+		CHECK(farSoft.Sum < edgeSoft.Sum);
+	}
+}
+
+TEST_CASE("a fog volume that spreads light glows toward the sun and around a lamp", "[render][gpu][.]") {
+	Stage stage(160, 120);
+	stage.View.Camera.FieldOfViewRadians = 0.9f;
+	stage.Use(Raster());
+	stage.Add({0, 0, -30}, glm::quat(1, 0, 0, 0), {80, 80}, core::Color3{0, 0, 0});
+	scene::VolumeState &puff = stage.View.Lighting.Volumes[0];
+	puff.Frame.Position = {0.0f, 0.0f, -10.0f};
+	puff.HalfExtent = {3.0f, 3.0f, 3.0f};
+	puff.Shape = scene::VolumeShape::Ellipsoid;
+	puff.Density = 1.0f;
+	puff.Extinction = 1.2f;
+	puff.Colour = {1.0f, 1.0f, 1.0f};
+	puff.Falloff = 0.4f;
+	puff.NoiseStrength = 0.0f;
+	puff.Steps = 48;
+	puff.ShadowSteps = 12;
+	puff.Enabled = true;
+	stage.View.Lighting.VolumeCount = 1;
+	const auto picture = [&stage](const std::string &name) {
+		stage.Draw();
+		HdrImage image = stage.Capture("image-export");
+		image.Save("volume-" + name);
+		return image;
+	};
+
+	// The sun behind the puff: a rim that glows round a dark middle.
+	stage.View.Lighting.Direct = {1.0f, 1.0f, 1.0f};
+	stage.View.Lighting.Direction = core::Vector3{0.0f, -0.15f, 1.0f}.Unit();
+	const HdrImage plain = picture("sun");
+	puff.Scattering = 1.0f;
+	const HdrImage glowing = picture("sun-spread");
+	const auto row = [](const HdrImage &image) {
+		float rim = 0.0f;
+		for (uint32_t x = 0; x < image.Width / 2; ++x)
+			rim = std::max(rim, image.At(x, image.Height / 2).r);
+		return std::pair{rim, image.At(image.Width / 2, image.Height / 2).r};
+	};
+	const auto [rim, middle] = row(plain);
+	const auto [glowRim, glowMiddle] = row(glowing);
+	INFO("rim " << glowRim << " over " << rim << ", middle " << glowMiddle << " over " << middle);
+	CHECK(glowRim > rim * 1.5f);
+	CHECK(glowRim > glowMiddle * 1.3f);
+
+	// A lamp inside lights the whole body and not only a spot.
+	stage.View.Lighting.Direct = {0.0f, 0.0f, 0.0f};
+	SceneLight &lamp = stage.Lights.emplace_back();
+	lamp.Position = {0.0f, 0.0f, -10.0f};
+	lamp.Range = 12.0f;
+	lamp.Colour = {4.0f, 1.0f, 0.5f};
+	puff.Scattering = 0.0f;
+	const Seen spot = Look(picture("lamp"), 0.05f, 0, 160);
+	puff.Scattering = 1.0f;
+	const Seen body = Look(picture("lamp-spread"), 0.05f, 0, 160);
+	INFO(
+		"lamp light " << body.Sum << " over " << spot.Sum << ", lit pixels " << body.Bright << " over "
+					  << spot.Bright
+	);
+	CHECK(body.Sum > spot.Sum * 1.5);
+	CHECK(body.Bright > spot.Bright);
+}

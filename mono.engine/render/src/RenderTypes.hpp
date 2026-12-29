@@ -251,7 +251,11 @@ namespace engine::render {
 		// map, in UV: x, y the top-left corner, z, w the size. The whole
 		// texture unless the picture is a cell of a capture atlas page.
 		glm::vec4 SurfaceRect{0.0f, 0.0f, 1.0f, 1.0f};
+		// x: how far light bleeds. y: how much the grains flash. z: grains across one
+		// copy of the maps. w: whether a scatter map is bound at 11. See `light-scatter.glsl`.
+		glm::vec4 Scatter{0.0f, 0.0f, 512.0f, 0.0f};
 	};
+	static_assert(offsetof(LightingUniforms, Scatter) == 592, "the offset `gbuffer.frag` states");
 
 	// What a surface's own `Vertex` reads, as `engine-vertex.glsl` declares it: its
 	// material's values, the clock and the wind.
@@ -314,7 +318,7 @@ namespace engine::render {
 		glm::vec4 Crowns{};
 
 		// The local participating media selected from the scene. Each entry is
-		// seven vec4 values so the CPU and GLSL layouts remain explicit and the
+		// eight vec4 values so the CPU and GLSL layouts remain explicit and the
 		// volume node can sample an oriented box without reading scene state.
 		struct VolumeUniform {
 			glm::vec4 Origin{};
@@ -324,6 +328,8 @@ namespace engine::render {
 			glm::vec4 ColourDensity{};
 			glm::vec4 ExtinctionNoise{};
 			glm::vec4 Steps{};
+			// x: how far light spreads, 0 to 1.
+			glm::vec4 Scatter{};
 		};
 		VolumeUniform Volumes[scene::MAX_SCENE_VOLUMES]{};
 		glm::vec4 VolumeCount{};

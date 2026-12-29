@@ -552,7 +552,8 @@ namespace engine::render {
 				  volume.Extinction,
 				  volume.Falloff,
 				  volume.NoiseScale,
-				  volume.NoiseStrength})
+				  volume.NoiseStrength,
+				  volume.Scattering})
 				signature = FoldPresentationObject(signature, value == 0 ? 0.0f : value);
 			signature = FoldPresentation(signature, volume.Steps);
 			signature = FoldPresentation(signature, volume.ShadowSteps);

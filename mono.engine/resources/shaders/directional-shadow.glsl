@@ -30,6 +30,22 @@ float DirectionalShadowVisibility(sampler2D shadowImage, mat4 lightViewProjectio
 		SunFacing(lightViewProjection, normal), shadow.y, vec2(0.0));
 }
 
+// How many metres of whatever the map holds a place lies under, seen from the sun, and none
+// outside the map. A place on the sunny side of its own body lies under next to nothing.
+//
+// @param perMetre How much of the map's depth a metre toward the sun is.
+float SunBuried(sampler2D shadowImage, vec3 projected, float perMetre, float texel) {
+	if (OutsideShadowMap(projected)) return 0.0;
+	vec2 uv = vec2(projected.x * 0.5 + 0.5, 0.5 - projected.y * 0.5);
+	float under = 0.0;
+	// Further apart than the shadow's own taps: light in a body has no sharp edge.
+	for (int index = 0; index < 4; index++) {
+		vec2 offset = vec2((index & 1) == 0 ? -1.0 : 1.0, (index & 2) == 0 ? -1.0 : 1.0) * texel;
+		under += 0.25 * max(projected.z - texture(shadowImage, uv + offset).r, 0.0);
+	}
+	return under / max(perMetre, 1e-9);
+}
+
 // The same for one face of a local light, whose map widens with the distance.
 float LocalShadowMapVisibility(sampler2D shadowImage, mat4 lightViewProjection, vec4 shadow, vec3 world, vec3 normal, vec3 toLight) {
 	if (shadow.x < 0.5) return 1.0;

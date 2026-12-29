@@ -6,6 +6,7 @@
 
 #include "projection.glsl"
 #include "weather-vortex.glsl"
+#include "medium-scatter.glsl"
 
 // rgb: light the media scatter toward the eye. a: transmittance to the surface.
 layout(location = 0) out vec4 outMedium;
@@ -26,6 +27,8 @@ struct Volume {
 	vec4 ExtinctionNoise;
 	// x: march steps. y: shadow steps. z: X half extent. w: Y half extent.
 	vec4 Steps;
+	// x: how far light spreads, 0 to 1.
+	vec4 Scatter;
 };
 
 struct CloudNode {
@@ -333,25 +336,31 @@ const float UNSEEN = 0.002;
 
 // The local light scattered at `point` against the unit view `ray`, each light dimmed by the
 // media between and, for shadow-casting lights, by the scene's casters in the shadow atlas.
-// `lights` holds the lights `MarchedLights` kept, visited in index order.
+// `lights` holds the lights `MarchedLights` kept, visited in index order. `spread` is what a
+// medium that scatters light fully gets on top.
 //
 // Most lamps in reach are dim here or behind a lot of fog. One that adds under `UNSEEN` of
 // `there`, the other light at the point, is left out as soon as that is known.
-vec3 LocalInScatter(vec3 point, vec3 ray, uint lights, vec3 there) {
+vec3 LocalInScatter(vec3 point, vec3 ray, uint lights, vec3 there, bool spreads, out vec3 spread) {
 	vec3 total = vec3(0.0);
+	spread = vec3(0.0);
 	for (uint remaining = lights; remaining != 0u; remaining &= remaining - 1u) {
 		int index = findLSB(remaining);
 		float falloff = MediumLightFalloff(index, point);
 		vec3 over = mediumLights.Colour[index].rgb * falloff / max(there * UNSEEN, vec3(1e-6));
 		float most = log(max(max(over.r, max(over.g, over.b)), 1e-6));
 		if (falloff <= 0.0 || most <= 0.0) continue;
+		// What spreads goes with the fourth root of the straight beam at the least.
+		if (spreads) most *= 4.0;
 		// Geometry first: a blocked sample needs no march through the media.
 		float visibility = MediumShadowVisibility(index, point);
 		if (visibility <= 0.0) continue;
 		vec3 toLamp = mediumLights.Position[index].xyz - point;
 		float cosine = dot(ray, toLamp) / max(length(toLamp), 1e-4);
-		total += mediumLights.Colour[index].rgb * falloff * visibility * LampPhase(cosine) *
-			LocalLightTransmittance(point, mediumLights.Position[index].xyz, most);
+		vec3 light = mediumLights.Colour[index].rgb * falloff * visibility;
+		float through = LocalLightTransmittance(point, mediumLights.Position[index].xyz, most);
+		total += light * LampPhase(cosine) * through;
+		spread += light * MediumGlow(through, cosine);
 	}
 	return total;
 }

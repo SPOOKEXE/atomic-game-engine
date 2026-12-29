@@ -27,6 +27,10 @@ struct SurfaceOutput {
 	float User;
 	// Free values a Surface hands to its Light.
 	vec4 Custom[4];
+	// How far light bleeds past the edge of shade, and how much the grains flash, 0 to 1.
+	// The Material's numbers at first. A Light of the author's own leaves them out.
+	float Scattering;
+	float Sparkle;
 };
 
 struct LightSample {

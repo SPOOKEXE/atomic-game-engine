@@ -30,7 +30,10 @@ namespace engine::render {
 				  layer.CrownSize,
 				  layer.TileSize,
 				  layer.NearWater,
-				  maps.SpecularFactor})
+				  maps.SpecularFactor,
+				  maps.Scattering,
+				  maps.Sparkle,
+				  maps.SparkleGrains})
 				key = scene::TerrainMix(key, std::bit_cast<uint32_t>(value));
 			return scene::TerrainMix(
 				key,

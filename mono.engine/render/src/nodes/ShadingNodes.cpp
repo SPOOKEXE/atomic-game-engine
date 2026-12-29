@@ -2046,6 +2046,7 @@ namespace engine::render {
 			  environment.CloudLayer.Colour.B,
 			  environment.CloudLayer.Density,
 			  environment.CloudLayer.Cover,
+			  environment.CloudVolume.Scattering,
 			  environment.Weather.CondensateScale,
 			  State->Sun.x,
 			  State->Sun.y,

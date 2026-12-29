@@ -75,6 +75,14 @@ namespace engine::render {
 		glm::vec4 RiverColour{0.0f};
 		glm::vec4 RiverClear{1.0f};
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS / 4> Dullness{};
+		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Scatter{};
+	};
+	struct TerrainTurfUniforms {
+		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
+		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Colours{};
+		glm::vec4 Eye{0.0f};
+
+		bool operator==(const TerrainTurfUniforms &) const = default;
 	};
 	struct TerrainDrawUniforms {
 		PassClip ViewProjection;

@@ -70,6 +70,7 @@ layout(set = 3, binding = 1) uniform Lights {
 lights;
 
 #include "highlight.glsl"
+#include "light-scatter.glsl"
 
 vec3 WorldAt(vec2 uv, float distance) {
 	return WorldAtLinearDepth(pass.InverseViewProjection, pass.CameraDepth, pass.Fog.zw, uv, distance);
@@ -88,6 +89,20 @@ float ShadowFactor(vec3 world, vec3 normal) {
     return SunCascade(nearVisibility, nearProjected, world, normal);
 }
 
+// What the surface at a pixel scatters. Only an ordinary material's emissive alpha says so.
+SurfaceScatter ScatterAt(vec2 geometryUv, vec4 packed) {
+	if (packed.a < 0.85) return SCATTER_NONE;
+	return UnpackScatter(texelFetch(emissiveImage, ivec2(geometryUv * vec2(textureSize(emissiveImage, 0))), 0).a);
+}
+
+// How much of the sun comes through what the shadow map says a place lies under.
+float SunThrough(vec3 world, float bleed) {
+	if (pass.Shadow.x < 0.5) return 1.0;
+	vec3 depthRow = vec3(pass.LightViewProjection[0].z, pass.LightViewProjection[1].z, pass.LightViewProjection[2].z);
+	vec3 projected = (pass.LightViewProjection * vec4(world, 1.0)).xyz;
+	return ScatterThrough(bleed, SunBuried(shadowImage, projected, length(depthRow), pass.Shadow.y));
+}
+
 // How strongly the surface at a pixel reflects head on.
 vec3 BaseReflectance(vec3 albedo, vec4 packed, vec4 material) {
 	return mix(vec3(0.04), albedo, SurfaceMetalness(packed.a, material.g)) * SurfaceSpecular(packed.a, material.a);
@@ -95,7 +110,9 @@ vec3 BaseReflectance(vec3 albedo, vec4 packed, vec4 material) {
 
 // What lamp `index` does to the surface at `world`, without its shadow. The light of the
 // frame, a lamp's shadow and its own capture all ask this, so that they cannot differ.
-LampLight LampOnto(int index, vec3 world, vec3 view, vec3 normal, vec3 albedo, vec4 packed, vec4 material) {
+LampLight LampOnto(
+	int index, vec3 world, vec3 view, vec3 normal, vec3 albedo, vec4 packed, vec4 material, SurfaceScatter scatter
+) {
 	vec3 offset = lights.Position[index].xyz - world;
 	float range = lights.Position[index].w;
 	float away = length(offset);
@@ -109,23 +126,32 @@ LampLight LampOnto(int index, vec3 world, vec3 view, vec3 normal, vec3 albedo, v
 		float aligned = dot(-toLight, normalize(lights.Direction[index].xyz));
 		falloff *= smoothstep(cone, mix(cone, 1.0, 0.1), aligned);
 	}
-	return LightFromLamp(
-		normal, view, toLight, away, abs(lights.Colour[index].w), lights.Colour[index].rgb * falloff, albedo,
+	vec3 arriving = lights.Colour[index].rgb * falloff;
+	LampLight lamp = LightFromLamp(
+		normal, view, toLight, away, abs(lights.Colour[index].w), arriving, albedo,
 		BaseReflectance(albedo, packed, material), clamp(material.r, 0.045, 1.0),
 		SurfaceMetalness(packed.a, material.g), SurfaceThinLeaf(packed.a, material.g)
 	);
+	if (Scatters(scatter)) {
+		vec3 matte = albedo * (1.0 - SurfaceMetalness(packed.a, material.g));
+		lamp.Matte += matte * arriving * ScatterBleed(ScatterReach(scatter.Bleed, matte), dot(normal, toLight));
+		lamp.Shine += arriving * ScatterFlash(scatter, normal, view, toLight);
+	}
+	return lamp;
 }
 
 // All the lamps, without their shadows. `Colour.w`, a lamp's radius, is below zero for one whose
 // shine its shadow pass adds where it is lit: a bright one could not be taken away again without
 // a trace.
-vec3 LocalLight(vec3 world, vec3 view, vec3 normal, vec3 albedo, vec4 packed, vec4 material) {
+vec3 LocalLight(
+	vec3 world, vec3 view, vec3 normal, vec3 albedo, vec4 packed, vec4 material, SurfaceScatter scatter
+) {
 	vec3 total = vec3(0.0);
 	for (int index = 0; index < MAX_LIGHTS; index++) {
 		if (index >= int(lights.Count.x)) {
 			break;
 		}
-		LampLight lamp = LampOnto(index, world, view, normal, albedo, packed, material);
+		LampLight lamp = LampOnto(index, world, view, normal, albedo, packed, material, scatter);
 		total += lights.Colour[index].w < 0.0 ? lamp.Matte : lamp.Matte + lamp.Shine;
 	}
 	return total;
@@ -203,7 +229,13 @@ vec4 ShadeDeferred(out vec4 directionalResponse) {
 	shadowVisibility = min(shadowVisibility, SurfaceSunlit(packed.a, material.a));
 	vec3 transmittedDirect = unshadowedDirect * WeatherShadowFactor(world);
 	vec3 direct = transmittedDirect * shadowVisibility;
-	vec3 lit = ambient + direct + LocalLight(world, viewDirection, normal, albedo.rgb, packed, material) + emissive;
+	SurfaceScatter scatter = ScatterAt(geometryUv, packed);
+	vec3 lit = ambient + direct + LocalLight(world, viewDirection, normal, albedo.rgb, packed, material, scatter) + emissive;
+	if (Scatters(scatter)) {
+		float through = scatter.Bleed > 0.0 ? SunThrough(world, scatter.Bleed) : 0.0;
+		lit += pass.Direct.rgb * WeatherShadowFactor(world) *
+			SunScatterSeen(scatter, normal, viewDirection, toLight, albedo.rgb * (1.0 - metalness), shadowVisibility, through);
+	}
 	float fog = FogShare(pass.Fog.xy, distance(world, pass.Eye.xyz));
 	// Fog attenuates the directional term; its own colour does not change with shadows.
 	directionalResponse = vec4(transmittedDirect * (1.0 - fog), shadowVisibility);

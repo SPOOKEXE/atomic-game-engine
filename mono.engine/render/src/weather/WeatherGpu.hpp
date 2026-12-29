@@ -110,7 +110,8 @@ namespace engine::render {
 		glm::uvec4 Frame{};
 		// The drawing cloud's `WeatherLook`. The march reads the field along
 		// the view ray mapped to canonical height by `Vertical`; `Texture` and
-		// `LookKeys.x` (the seed key) shape the sub-cell texture.
+		// `LookKeys.x` (the seed key) shape the sub-cell texture. `LookKeys.y` holds the
+		// bits of how far light spreads through the cloud.
 		glm::vec4 Vertical{1.0f, 0.0f, 0.0f, 0.0f};
 		glm::vec4 Texture{1.0f, 1.0f, 0.0f, 0.0f};
 		glm::uvec4 LookKeys{};

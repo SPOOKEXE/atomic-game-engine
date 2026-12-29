@@ -28,6 +28,8 @@ namespace engine::render {
 		uint32_t SeedKey = 0;
 		// The `CloudComputeShader` presentation profile.
 		uint32_t Profile = 0;
+		// `CloudCompute.Scattering`: how far light spreads through the cloud.
+		float Scattering = 0.0f;
 
 		// The canonical height a drawn height reads the field at.
 		[[nodiscard]] float Canonical(float presented) const {

@@ -590,6 +590,8 @@ namespace engine::render {
 			State->SlotTransmissionFactor,
 			State->SlotIndexOfRefraction,
 			State->SlotThickness,
+			State->SlotScatterMap,
+			State->SlotScatter,
 			State->SlotMaterialTexture0,
 			State->SlotMaterialValues,
 			State->SlotMaterialTexture1,
@@ -2103,6 +2105,7 @@ namespace engine::render {
 				volume.HalfExtent.X,
 				volume.HalfExtent.Y,
 			};
+			out.Scatter = glm::vec4{volume.Scattering, 0.0f, 0.0f, 0.0f};
 		}
 	}
 

@@ -336,7 +336,8 @@ namespace engine::render {
 				  State->SlotHeightMap[entry.Instance],
 				  State->SlotMetalnessMap[entry.Instance],
 				  State->SlotEmissiveMap[entry.Instance],
-				  State->SlotPackedPbrMap[entry.Instance]})
+				  State->SlotPackedPbrMap[entry.Instance],
+				  State->SlotScatterMap[entry.Instance]})
 				for (const auto &entryTile : State->TileSetOf(name)) {
 					if (std::find(tiles.begin(), tiles.end(), entryTile.Tile) != tiles.end()) continue;
 					const core::Name tileOwner = State->TextureContentOwnerWithFallback(
@@ -402,6 +403,20 @@ namespace engine::render {
 						State->SlotImageGraphFallbackWorld[entry.Instance]
 					)
 				);
+				// Where glass reads what is behind it, and white until it is here; see `DrawSlots`.
+				const core::Name scatterName = pick(State->SlotScatterMap[entry.Instance]);
+				SDL_GPUTexture *const scatterMap =
+					State->SlotTransmissionFactor[entry.Instance] > 0.0f || !scatterName.IsValid()
+						? nullptr
+						: State->Textures.FindWorn(
+							  scatterName,
+							  State->TextureContentOwnerWithFallback(
+								  scatterName,
+								  State->SlotContentOwner[entry.Instance],
+								  State->SlotImageGraphWorld[entry.Instance],
+								  State->SlotImageGraphFallbackWorld[entry.Instance]
+							  )
+						  );
 				const bool pixelated =
 					State->SlotResample[entry.Instance] == scene::SurfaceResampleMode::Pixelated;
 				const auto worn = [&](SDL_GPUTexture *map) -> SDL_GPUTextureSamplerBinding {
@@ -430,8 +445,13 @@ namespace engine::render {
 					worn(height),
 					worn(metalness),
 					worn(packedPbr),
-					{State->RefractionTexture != nullptr ? State->RefractionTexture : State->FallbackTexture,
-					 State->RefractionSampler != nullptr ? State->RefractionSampler : fallbackSampler},
+					scatterMap != nullptr
+						? worn(scatterMap)
+						: SDL_GPUTextureSamplerBinding{
+							  State->RefractionTexture != nullptr ? State->RefractionTexture
+																  : State->FallbackTexture,
+							  State->RefractionSampler != nullptr ? State->RefractionSampler : fallbackSampler
+						  },
 					{State->RefractionGuardTexture != nullptr ? State->RefractionGuardTexture
 															  : State->FallbackTexture,
 					 State->RefractionSampler != nullptr ? State->RefractionSampler : fallbackSampler}
@@ -487,6 +507,8 @@ namespace engine::render {
 					0.0f,
 					State->RefractionTexture != nullptr ? 0.0f : 1.0f
 				};
+				material.Scatter =
+					glm::vec4{State->SlotScatter[entry.Instance], scatterMap != nullptr ? 1.0f : 0.0f};
 				const FlipbookCell cell = State->Textures.CellOf(texture, State->AnimationSeconds, owner);
 				material.Flipbook =
 					glm::vec4{cell.Scale, cell.OffsetU, cell.OffsetV, static_cast<float>(tile)};

@@ -371,7 +371,10 @@ namespace engine::render {
 		}
 		auto cloudColour = Colour(clouds.Colour);
 		glm::vec4 cloudCoverage{clouds.Cover, clouds.Density, clouds.WindDirection.X, clouds.WindDirection.Y};
-		glm::vec4 motion{clouds.WindSpeed, static_cast<float>(environment.CloudTime), 0, 0};
+		// xy: the wind's speed and time. z: how far light spreads through the cloud.
+		glm::vec4 motion{
+			clouds.WindSpeed, static_cast<float>(environment.CloudTime), cloudCompute.Scattering, 0
+		};
 		if (environment.HasWeatherCompute && modes.Clouds != 0) {
 			const float sunLength = std::sqrt(Sun.x * Sun.x + Sun.y * Sun.y + Sun.z * Sun.z);
 			const float sunlight =

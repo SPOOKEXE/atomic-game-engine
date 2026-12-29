@@ -304,7 +304,7 @@ namespace engine::render {
 				native == HdrWireframeTransparentPipeline || native == ForwardPipeline ||
 				native == TransparentLayerPipeline || native == TransparentLayerColourPipeline;
 			authoredPipeline = authoredMaterial;
-			materialSamplerCount = authoredMaterial || surfaceShader ? 13u : 11u;
+			materialSamplerCount = authoredMaterial || surfaceShader ? 13u : 12u;
 			vertexValuesSlot = -1;
 			arraySlots = 0;
 			if (authoredMaterial && shader.IsValid()) {
@@ -370,7 +370,7 @@ namespace engine::render {
 		// each tile's draw names that tile's textures here in place of the set.
 		struct SlotNames {
 			core::Name Colour, Normal, Roughness, Occlusion, Height, Metalness, Emissive, PackedPbr,
-				Material0, Material1;
+				Material0, Material1, Scatter;
 			bool operator==(const SlotNames &) const = default;
 		};
 		// What a draw's names stand for. Neighbouring runs mostly differ by their mesh alone,
@@ -385,7 +385,7 @@ namespace engine::render {
 			bool Absent = false;
 			SDL_GPUTexture *Colour = nullptr, *Normal = nullptr, *Roughness = nullptr, *Occlusion = nullptr,
 						   *Height = nullptr, *Metalness = nullptr, *Emissive = nullptr, *Material0 = nullptr,
-						   *Material1 = nullptr, *PackedPbr = nullptr;
+						   *Material1 = nullptr, *PackedPbr = nullptr, *Scatter = nullptr;
 			FlipbookCell Cell = {};
 		} lastWorn;
 		const auto wornBy = [&](const SlotNames &names, uint32_t slot) -> const WornMaterial & {
@@ -469,6 +469,9 @@ namespace engine::render {
 			lastWorn.Height = dataMap(names.Height);
 			lastWorn.Metalness = dataMap(names.Metalness);
 			lastWorn.Emissive = dataMap(names.Emissive);
+			// A map that is not here counts as white. The marker's stripes would sparkle.
+			if (names.Scatter.IsValid() && !UntexturedMode)
+				lastWorn.Scatter = Textures.FindWorn(names.Scatter, ownerOf(names.Scatter));
 			// An authored shader's own textures take the two slots the engine's
 			// refraction uses, which no authored shader reads.
 			// An array slot reads a `layers:` set and nothing else; a plain slot
@@ -540,6 +543,9 @@ namespace engine::render {
 				const WornMaterial &look = wornBy(names, slot);
 				SDL_GPUTexture *const height = look.Height;
 				SDL_GPUTexture *const packedPbr = look.PackedPbr;
+				// It lies where glass reads what is behind it. Glass scatters by its numbers alone.
+				SDL_GPUTexture *const scatterMap =
+					SlotTransmissionFactor[slot] > 0.0f || authoredPipeline ? nullptr : look.Scatter;
 				const bool pixelated = SlotResample[slot] == scene::SurfaceResampleMode::Pixelated;
 				const auto worn = [&](SDL_GPUTexture *map) -> SDL_GPUTextureSamplerBinding {
 					return {
@@ -576,8 +582,9 @@ namespace engine::render {
 					worn(height),
 					worn(look.Metalness),
 					worn(packedPbr),
-					{RefractionTexture != nullptr ? RefractionTexture : FallbackTexture,
-					 RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
+					scatterMap != nullptr
+						? worn(scatterMap)
+						: SDL_GPUTextureSamplerBinding{RefractionTexture != nullptr ? RefractionTexture : FallbackTexture, RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
 					{RefractionGuardTexture != nullptr ? RefractionGuardTexture : FallbackTexture,
 					 RefractionSampler != nullptr ? RefractionSampler : fallbackSampler},
 				};
@@ -662,6 +669,7 @@ namespace engine::render {
 													  : 1.0f,
 					RefractionTexture != nullptr ? 0.0f : 1.0f
 				};
+				uniforms.Scatter = glm::vec4{SlotScatter[slot], scatterMap != nullptr ? 1.0f : 0.0f};
 				if (rain != nullptr) {
 					uniforms.RainMapX = rain->Rows[0];
 					uniforms.RainMapY = rain->Rows[1];
@@ -828,11 +836,12 @@ namespace engine::render {
 				SlotPackedPbrMap[slot],
 				SlotMaterialTexture0[slot],
 				SlotMaterialTexture1[slot],
+				SlotScatterMap[slot],
 			};
 			const auto finish = [&] {
 				if (forcedArguments == nullptr && indirect != nullptr) argument++;
 			};
-			const std::array<const core::Name *, 10> fields{
+			const std::array<const core::Name *, 11> fields{
 				&plain.Colour,
 				&plain.Normal,
 				&plain.Roughness,
@@ -842,7 +851,8 @@ namespace engine::render {
 				&plain.Emissive,
 				&plain.PackedPbr,
 				&plain.Material0,
-				&plain.Material1
+				&plain.Material1,
+				&plain.Scatter
 			};
 			if (std::none_of(fields.begin(), fields.end(), [](const core::Name *name) {
 					return scene::IsTileSet(name->Text());
@@ -864,7 +874,7 @@ namespace engine::render {
 				finish();
 				return;
 			}
-			std::array<const std::vector<scene::UdimTile> *, 10> sets{};
+			std::array<const std::vector<scene::UdimTile> *, 11> sets{};
 			for (size_t field = 0; field < fields.size(); ++field)
 				sets[field] = &TileSetOf(*fields[field]);
 			// A tile's name in one slot: the set's entry, nothing for a set lacking
@@ -886,7 +896,8 @@ namespace engine::render {
 					tileName(6, tile),
 					tileName(7, tile),
 					tileName(8, tile),
-					tileName(9, tile)
+					tileName(9, tile),
+					tileName(10, tile)
 				};
 			};
 			// Tiles any set names, so a prefix set's probe of 1001..1020 draws only real
@@ -998,7 +1009,7 @@ namespace engine::render {
 				const bool camera = slot >= SceneInstances.size();
 				for (uint32_t level = 0; level < BODY_DRAW_LEVELS; ++level) {
 					const MeshEntry &mesh = bodies->Field->DrawMesh(*this, bodies->Shape, level);
-					uint32_t materialSamplerCount = 11;
+					uint32_t materialSamplerCount = 12;
 					if (!bindMesh(mesh, base, {}, {}, materialSamplerCount, false)) continue;
 					emit(
 						mesh.Whole,
@@ -1067,7 +1078,7 @@ namespace engine::render {
 				for (uint32_t level = 0; level < draw.LevelCount; ++level) {
 					const LodDrawLevel &levelDraw = draw.Levels[level];
 					const MeshEntry &mesh = *levelDraw.Mesh;
-					uint32_t materialSamplerCount = 11;
+					uint32_t materialSamplerCount = 12;
 					if (!bindMesh(
 							mesh,
 							native,
@@ -1190,7 +1201,7 @@ namespace engine::render {
 			const TargetPipeline wanted =
 				WireframeMode ? TargetPipeline{} : VariantFor(shader, SlotShaderOwner[slot]);
 			const TargetPipeline native = wanted != nullptr ? wanted : base;
-			uint32_t materialSamplerCount = 11;
+			uint32_t materialSamplerCount = 12;
 			if (!bindMesh(
 					*mesh, native, shader, SlotShaderOwner[slot], materialSamplerCount, SlotTwoSided[slot]
 				)) {
