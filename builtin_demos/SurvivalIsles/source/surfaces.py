@@ -144,13 +144,13 @@ def endgrain(g: Graph) -> None:
 
 
 def planks(g: Graph) -> None:
-    """Floor and lining boards seen in one picture: twelve of them, trodden brown, with nails, joints and gaps."""
+    """Floor and lining boards seen in one picture: twelve of them, trodden brown, with the gaps between them."""
     metres, relief, count = 2.4, 0.005, 12
     x = g.add("gradient", [])
     y = g.add("gradient", [], end_x=0, end_y=1)
     place = g.pick("0.r 1.r zero one", x, y, name="place")
-    # One pixel for each length of board: three lengths along each of the twelve.
-    each = g.cells(24, "cell", 3, width=count, height=3)
+    # One pixel for each of the twelve.
+    each = g.cells(24, "cell", 3, width=count, height=1)
     own = g.add("lookup", [each, place], filter="nearest", name="own")
     shift = g.pick("zero 0.r zero one", own)
     grained = fibres(g, 5, (17, 13), 4)
@@ -158,17 +158,15 @@ def planks(g: Graph) -> None:
     hair = g.levels(fibres(g, 27, (31, 29), 6), 0.25, 0.75, name="hair")
     across = g.add("wave", [], scale=count, profile="triangle")
     gap = g.levels(across, 0.045, 0.0, name="gap")
-    ends = g.add("lookup", [g.levels(g.add("wave", [], degrees=90, scale=3, profile="triangle"), 0.006, 0.002), place], name="ends")
-    seam = g.highest(gap, ends, name="seam")
     worn = g.levels(g.noise(4, 5, 41), 0.3, 0.7, name="worn")
-    height = g.minus(g.plus(g.plus(g.levels(grain, 0, 1, 0.45, 0.62), g.levels(hair, 0, 1, 0, 0.08)), g.levels(own, 0, 1, 0, 0.14)), g.levels(seam, 0, 1, 0, 0.45), name="height")
+    height = g.minus(g.plus(g.plus(g.levels(grain, 0, 1, 0.45, 0.62), g.levels(hair, 0, 1, 0, 0.08)), g.levels(own, 0, 1, 0, 0.14)), g.levels(gap, 0, 1, 0, 0.45), name="height")
     colour = g.ramp(grain, (0, "#463524"), (0.4, "#6d563d"), (0.75, "#866d50"), (1, "#97805f"))
     colour = g.mix(colour, g.ramp(own, (0, "#5c5347"), (0.3, "#8a7f6e"), (0.6, "#6d6a68"), (1, "#a3937c")), 0.75, "overlay")
     colour = g.mix(colour, hair, 0.35, "overlay")
     colour = g.mix(colour, g.ramp(grain, (0, "#625b51"), (1, "#9a9388")), g.levels(worn, 0.4, 1, 0, 0.55))
     colour = g.mix(colour, g.add("solid", [], colour=[34, 28, 23, 255]), g.levels(g.noise(6, 6, 51, gain=0.65), 0.56, 0.75, 0, 0.45))
-    colour = g.mix(colour, g.add("solid", [], colour=[14, 11, 9, 255]), g.levels(seam, 0, 0.8, 0, 0.95))
-    occlusion = g.levels(g.times(g.hollows(height, 4, 3), g.levels(seam, 0, 1, 1, 0.15)), 0, 1, 0.2, 1, name="occlusion")
+    colour = g.mix(colour, g.add("solid", [], colour=[14, 11, 9, 255]), g.levels(gap, 0, 0.8, 0, 0.95))
+    occlusion = g.levels(g.times(g.hollows(height, 4, 3), g.levels(gap, 0, 1, 1, 0.15)), 0, 1, 0.2, 1, name="occlusion")
     finish(g, colour, None, height, g.levels(worn, 0, 1, 0.86, 0.66), occlusion, relief, metres)
 
 

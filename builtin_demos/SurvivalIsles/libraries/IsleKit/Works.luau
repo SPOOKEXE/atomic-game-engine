@@ -152,7 +152,7 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 		Place.Piece(set, form, frame * CFrame.Angles(0, turn, 0), { Stretch = stretch, Colors = { Mortar = color }, Color = Color3.new(0.55, 0.54, 0.5) })
 		-- The stair winds on from ring to ring, three quarters of a turn in each.
 		local start = math.pi * 0.35 + ring * math.pi * 1.5
-		Place.Piece(set, "tower/stair", frame * CFrame.Angles(0, start, 0), { Stretch = stretch })
+		Place.Piece(set, "tower/stair", frame * CFrame.Angles(0, start, 0), { Stretch = stretch, Looks = { Stone = "StoneDry" } })
 		-- Short ramps carry the body, in the middle of the treads. In the last ring they lead in under the lantern room, which
 		-- is narrower than the tower, and a guard keeps the body from rising into its walls.
 		local last = ring == rings - 1
@@ -212,7 +212,7 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 	end
 	Place.Collider(set, arrive * CFrame.new(0, 0.4, 0), Vector3.new(0.6, 1.2, 0.6))
 	local room = arrive * CFrame.Angles(0, out, 0)
-	Place.Piece(set, "tower/lantern", room, { Color = iron })
+	Place.Piece(set, "tower/lantern", room, { Color = iron, Looks = { Paint = "RustPainted" } })
 	for side = 0, 9 do
 		local out = room * CFrame.Angles(0, side * math.pi / 5, 0)
 		Place.Collider(set, out * CFrame.new(0, -0.1, 1.9), Vector3.new(1.55, 0.2, 1.05))
@@ -231,9 +231,11 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 	return top + floor
 end
 
+local CONCRETE = { Mortar = "MortarBare" }
+
 -- A lattice mast on its foot with three guy wires, `sections` of three metres high.
 function Works.Mast(set: Place.Set, at: CFrame, sections: number, random: Random, bent: boolean)
-	Place.Piece(set, "mast/anchor", at)
+	Place.Piece(set, "mast/anchor", at, { Looks = CONCRETE })
 	local lean = if bent then CFrame.Angles(random:NextNumber(0.02, 0.05), 0, random:NextNumber(-0.04, 0.04)) else CFrame.new()
 	local foot = at * CFrame.new(0, 0.15, 0) * lean
 	for section = 0, sections - 1 do
@@ -248,7 +250,7 @@ function Works.Mast(set: Place.Set, at: CFrame, sections: number, random: Random
 		local far = high * 0.42
 		local flat = at * CFrame.new(math.sin(a) * far, 0, math.cos(a) * far)
 		local ground = CFrame.new(flat.X, Place.Land(set, flat.X, flat.Z) + 0.12, flat.Z)
-		Place.Piece(set, "mast/anchor", ground)
+		Place.Piece(set, "mast/anchor", ground, { Looks = CONCRETE })
 		for _, part in { 0.94, 0.55 } do
 			if bent and guy == 1 and part < 0.9 then
 				continue

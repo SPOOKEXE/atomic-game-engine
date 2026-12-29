@@ -5,6 +5,7 @@
 -- A house has its ridge along X and its gables at both ends. `Base` turns and moves it, so a house that shows its gable to
 -- the road is the same house turned. Its floor lies `Floor` metres over the ground at Y = 0.
 
+local Materials = require(script.Parent.Materials)
 local Place = require(script.Parent.Place)
 
 export type Side = "Front" | "Back" | "Right" | "Left"
@@ -191,7 +192,7 @@ end
 local function floors(house: House)
 	local plan, random, set = house.Plan, house.Random, house.Set
 	local rows = plan.Depth / BAY
-	local dry: Place.Options = { Looks = { Wood = "WoodDry" } }
+	local dry: Place.Options = { Looks = Materials.Dry }
 	local function level(high: number, asset: string, thick: number, upper: boolean)
 		local bays = if upper and plan.LoftBays then plan.LoftBays else plan.Bays
 		for bay = 1, bays do

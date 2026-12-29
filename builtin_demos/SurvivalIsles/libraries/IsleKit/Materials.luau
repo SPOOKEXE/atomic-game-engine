@@ -41,6 +41,8 @@ Materials.Looks = {
 	RustPainted = { Picture = "rust", Color = Color3.new(0.33, 0.06, 0.04), Values = { coat = 1, wear = 0.40, chalk = 0.55, moss = 0.12, tones = 0.4 } },
 	Stone = { Picture = "stone", Color = Color3.new(0.76, 0.75, 0.72), Values = { moss = 0.42 } },
 	StoneLow = { Picture = "stone", Color = Color3.new(0.70, 0.69, 0.66), Values = { moss = 0.66 } },
+	-- Stone under a roof.
+	StoneDry = { Picture = "stone", Color = Color3.new(0.72, 0.70, 0.66), Values = { moss = 0 } },
 	Rubble = { Picture = "rubble", Values = { moss = 0.42, tones = 0.2 } },
 	Mortar = { Picture = "mortar", Color = Color3.new(0.66, 0.64, 0.58), Values = { coat = 1, wear = 0.40, chalk = 0.9, moss = 0.30, tones = 0.15 } },
 	MortarBare = { Picture = "mortar", Values = { moss = 0.3, tones = 0.15 } },
@@ -65,6 +67,9 @@ Materials.Looks = {
 	Glass = { Color = Color3.new(0.20, 0.25, 0.24), Glass = true, Shadow = false },
 	Glow = { Color = Color3.new(1, 0.52, 0.16), Glow = 3, Shadow = false },
 } :: { [string]: Look }
+
+-- What things under a roof wear.
+Materials.Dry = { Wood = "WoodDry", Stone = "StoneDry" } :: { [string]: string }
 
 -- The same looks for walls that stand on the ground: the shader wets their lowest part.
 for _, name in { "Wood", "Paint", "PaintWorn", "PaintFresh", "Stone", "Mortar" } do

@@ -2,6 +2,7 @@
 -- The buildings themselves: for each kind a rule that makes one from a seed. A rule works in metres about the middle of
 -- its lot, with the way in at +Z. At a shore lot the water is at -Z.
 
+local Materials = require(script.Parent.Materials)
 local Place = require(script.Parent.Place)
 local Rooms = require(script.Parent.Rooms)
 local Shell = require(script.Parent.Shell)
@@ -29,7 +30,7 @@ export type Kind = {
 	Make: (Job) -> (),
 }
 
-local WHITE = Color3.new(0.60, 0.58, 0.52)
+local WHITE = Color3.new(0.50, 0.485, 0.43)
 local COATS = {
 	Color3.new(0.30, 0.050, 0.035), -- iron red
 	WHITE,
@@ -127,7 +128,7 @@ local function chimney(job: Job, house: Shell.House, side: Shell.Side)
 	Place.Collider(set, base * CFrame.new(0, 1.3, 0), Vector3.new(1.4, 2.6, 0.8))
 	if job.Interior then
 		local thick = if plan.Walls == "stone" then 0.5 elseif plan.Walls == "log" then 0.3 else 0.14
-		Things.Put(set, "chimney/hearth", Shell.WallFrame(house, side, 0, plan.Floor) * CFrame.new(0, 0, -thick) * CFrame.Angles(0, math.pi, 0))
+		Things.Put(set, "chimney/hearth", Shell.WallFrame(house, side, 0, plan.Floor) * CFrame.new(0, 0, -thick) * CFrame.Angles(0, math.pi, 0), { Looks = Materials.Dry })
 	end
 end
 
@@ -149,6 +150,11 @@ local function fence(job: Job, wide: number, deep: number, kind: string, gate: n
 	Things.Row(set, Vector2.new(-x, -z), Vector2.new(-x, z), choose)
 	if back ~= false then
 		Things.Row(set, Vector2.new(x, -z), Vector2.new(-x, -z), choose)
+	end
+	if kind == "dyke" then
+		for _, at in { Vector2.new(-x, z), Vector2.new(x, z), Vector2.new(-gate / 2, z), Vector2.new(gate / 2, z), Vector2.new(-x, -z), Vector2.new(x, -z) } do
+			Things.Stand(set, "fence/dyke_corner", at.X, at.Y, random:NextInteger(0, 3) * math.pi / 2)
+		end
 	end
 	if gate < 2.5 then
 		Things.Stand(set, "fence/gate", -gate / 2 + 0.06, z, random:NextNumber(0.9, 1.6))
@@ -352,6 +358,7 @@ Kinds.Croft = {
 			Place.Piece(set, "wall/stone_a", at * CFrame.new(way, -Shell.Storey, 0.01))
 		end
 		Place.Piece(set, "gable/stone_4", at)
+		Place.Piece(set, "gable/coping_4", at)
 		Things.Put(set, "chimney/hearth", at * CFrame.new(0, -Shell.Storey, -0.5) * CFrame.Angles(0, math.pi, 0))
 		Place.Piece(set, "chimney/head", at * CFrame.new(0, 1.7, -0.25))
 		if house.Plan.Floor - Place.Land(set, 0, 2) > 0.3 then
@@ -614,11 +621,11 @@ Kinds.Chapel = {
 					if not flip(random, job.Decay * 0.25) then
 						local turned = if flip(random, job.Decay * 0.4) then random:NextNumber(-0.4, 0.4) else 0
 						-- One sits facing the altar, away from the door.
-						Things.Put(set, "prop/pew", CFrame.new(side * 1.65, floor, z + bays - 1.4 - pew * 1.45) * CFrame.Angles(0, math.pi + turned, 0), { Looks = { Wood = "WoodDry" } })
+						Things.Put(set, "prop/pew", CFrame.new(side * 1.65, floor, z + bays - 1.4 - pew * 1.45) * CFrame.Angles(0, math.pi + turned, 0), { Looks = Materials.Dry })
 					end
 				end
 			end
-			Things.Put(set, "prop/altar", CFrame.new(0, floor, z - bays + 0.75), { Looks = { Wood = "WoodDry" } })
+			Things.Put(set, "prop/altar", CFrame.new(0, floor, z - bays + 0.75), { Looks = Materials.Dry })
 			Things.Put(set, "prop/chest", CFrame.new(-2.1, floor, z - bays + 0.6), { Color = dark })
 		end
 		if job.Yard then
@@ -649,7 +656,7 @@ Kinds.Lighthouse = {
 	Make = function(job: Job)
 		local set, random = job.Set, job.Random
 		set.Looks.Paint = "Paint"
-		local white = Color3.new(0.66, 0.65, 0.60)
+		local white = Color3.new(0.54, 0.53, 0.48)
 		local bands = pick(random, { { white }, { white, white, Color3.new(0.26, 0.045, 0.03) }, { white, Color3.new(0.07, 0.075, 0.075) } })
 		local at = CFrame.new(0, floorOver(job, 0, 0, 6, 6, 0), 0)
 		Place.Way(set, at * CFrame.new(0, 0.5, 2.4))
@@ -767,7 +774,7 @@ Kinds.Lookout = {
 			end
 		end
 		if job.Interior then
-			Things.Put(set, "prop/table", house.Base * CFrame.new(-0.6, floor, -1.2), { Looks = { Wood = "WoodDry" } })
+			Things.Put(set, "prop/table", house.Base * CFrame.new(-0.6, floor, -1.2), { Looks = Materials.Dry })
 			Things.Put(set, "camp/bedroll", house.Base * CFrame.new(-1.4, floor, 0.8))
 			Things.Put(set, "prop/lantern", house.Base * CFrame.new(-0.9, floor + 0.76, -1.2))
 			Things.Put(set, "prop/crate_small", house.Base * CFrame.new(0.4, floor, 1.5))

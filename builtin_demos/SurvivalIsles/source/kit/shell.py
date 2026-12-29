@@ -249,6 +249,8 @@ def gable(b, family, wide, hole=None):
         rubble(b, -half, half, 0, top(0), holes, 0.0, top=top)
         rubble(b, -half, half, 0, top(0), holes, -0.5, -1, top=top, rich=False, sizes=(0.2, 0.34))
         reveals(b, "Rubble", holes, 0.5)
+        for side in (-1, 1):
+            b.flat("Rubble", [(side * half, 0, 0), (0, top(0), 0), (0, top(0), -0.5), (side * half, 0, -0.5)][:: -side], along=(side * half, -top(0), 0), tone=4)
         return
     if family == "lap":
         lapped(b, "Paint", -half, half, 0, top(0), holes, top)
@@ -272,6 +274,21 @@ for _family in ("lap", "plank", "stone"):
             piece(f"gable/{_family}_{_wide}", family=_family, wide=_wide)(gable)
         if _wide > 4 and _family != "stone":
             piece(f"gable/{_family}_{_wide}_window", family=_family, wide=_wide, hole=LOFT if _family == "lap" or _wide == 6 else HATCH)(gable)
+
+
+@piece("gable/coping_4")
+def coping(b):
+    """The stones that lay on a gable of 4 m under the thatch, for one that has lost its roof."""
+    top = gable_top(4)
+    for side in (-1, 1):
+        x = 0.16
+        while x < 2.0:
+            wide = min(b.r.uniform(0.26, 0.42), 2.12 - x)
+            with b.at(move(side * (x + wide / 2), top(x + wide / 2) + 0.03, -0.25), turn("Z", -side * math.degrees(math.atan(RISE)) * b.r.uniform(0.75, 1.0)), turn("Y", b.r.uniform(-5, 5))):
+                b.lump("Stone", (0, 0, 0), (wide * 1.45, b.r.uniform(0.13, 0.20), b.r.uniform(0.54, 0.64)), rings=5, sides=9, square=0.75, rough=0.10)
+            x += wide
+
+
 piece("gable/stone_4_window", family="stone", wide=4, hole=(-0.25, 0.25, 0.4, 1.0))(gable)
 piece("gable/stone_6_window", family="stone", wide=6, hole=LOFT)(gable)
 
@@ -667,11 +684,11 @@ def timber(b):
 # Chimneys. -------------------------------------------------------------------------------------------
 
 
-def stack(b, wide, deep, y0, y1, sizes=(0.16, 0.28)):
+def stack(b, wide, deep, y0, y1, sizes=(0.17, 0.30)):
     """A square shaft of stones round the Y axis."""
     for degrees, across, out in ((0, wide, deep), (90, deep, wide), (180, wide, deep), (270, deep, wide)):
         with b.at(turn("Y", degrees), move(0, 0, out / 2)):
-            rubble(b, -across / 2, across / 2, y0, y1, [], 0, sizes=sizes, proud=0.045, core="Mortar")
+            rubble(b, -across / 2, across / 2, y0, y1, [], 0, rich=False, sizes=sizes, proud=0.045, core="Mortar")
 
 
 @piece("chimney/foot")

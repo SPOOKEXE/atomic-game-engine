@@ -288,7 +288,10 @@ class Build:
             [vec(math.sin(TAU * arc * k / sides) * r * (1 + (self.r.uniform(-wander, wander) if wander else 0)), y, math.cos(TAU * arc * k / sides) * r * 1.0) for k in range(count)]
             for r, y in profile
         ]
+        first = len(self.faces)
         self.loft(look, rings, closed=arc >= 1, tone=tone, caps=(False, closed_top), crease=crease, around=around, kind=kind)
+        # Round a flat ring the picture would run together in the middle.
+        self.project(first, 0.94)
 
     def block(self, look, middle, size, chamfer=0.01, tone=None, wander=0.0, kind=KEPT, cap_look=None):
         """A box by its middle and size, its grain along the longest side."""
@@ -323,8 +326,15 @@ class Build:
             rings.append([middle + side * x * grow + up * y * grow + out * proud * (height + (lean[0] * x / wide + lean[1] * y / high) * height) for x, y in shape])
         ids = [[self.point(p) for p in ring] for ring in rings]
         du, dv = self.r.uniform(0, 2), self.r.uniform(0, 2)
-        flat = lambda ring: [((p - middle).dot(side) + (p - middle).dot(out) * 0.6 + du, (p - middle).dot(up) + (p - middle).dot(out) * 0.6 + dv) for p in ring]
-        uvs = [flat(ring) for ring in rings]
+        # Laid out flat from the middle, so the sides of the stone are not smeared.
+        uvs = []
+        for ring in rings:
+            spread = []
+            for p in ring:
+                x, y = (p - middle).dot(side), (p - middle).dot(up)
+                far = 1 + (proud - (p - middle).dot(out)) / max(math.hypot(x, y), 1e-6)
+                spread.append((x * far + du, y * far + dv))
+            uvs.append(spread)
         for n in range(len(rings) - 1):
             for k in range(corners):
                 j = (k + 1) % corners
@@ -349,7 +359,26 @@ class Build:
                     d[1] = -flat_foot
                 ring.append(middle + d * size / 2)
             skin.append(ring)
+        first = len(self.faces)
         self.loft(look, skin, tone=tone, caps=(False, False), crease=60)
+        self.project(first)
+
+    def project(self, first, flat=0.0):
+        """Gives the faces made since `first` their picture from the side each looks to, where wrapping would pinch it.
+        With `flat`, only those that look up or down by more than that."""
+        for index in range(first, len(self.faces)):
+            p = [self.points[k] for k in self.faces[index]]
+            normal = unit(sum(np.cross(p[k] - p[0], p[k + 1] - p[0]) for k in range(1, len(p) - 1)))
+            if flat and abs(normal[1]) < flat:
+                continue
+            axis = 1 if flat else int(np.argmax(np.abs(normal)))
+            u, v = [(2, 1), (0, 2), (0, 1)][axis]
+            metres = TILE[self.looks[index]]
+            old = self.uvs[index]
+            tone, kind = math.floor(old[0][0] / 16), math.floor(old[0][1] / 16)
+            made = [(q[u] / metres, q[v] / metres) for q in p]
+            low = [math.floor(min(c[k] for c in made)) for k in (0, 1)]
+            self.uvs[index] = [(a - low[0] + 16 * tone, c - low[1] + 16 * kind) for a, c in made]
 
     # The file. -------------------------------------------------------------------------------------
 

@@ -75,6 +75,7 @@ local FACTS: { [string]: Fact } = {
 	["fence/dyke_a"] = { Box = Vector3.new(2, 1.3, 0.6) },
 	["fence/dyke_b"] = { Box = Vector3.new(2, 1.3, 0.6) },
 	["fence/dyke_end"] = { Box = Vector3.new(2, 1.3, 0.6) },
+	["fence/dyke_corner"] = { Box = Vector3.new(0.76, 1.35, 0.76) },
 	["fence/dyke_broken"] = { Box = Vector3.new(2, 0.5, 0.6) },
 	["fence/rail_a"] = { Box = Vector3.new(2, 1.1, 0.14) },
 	["fence/rail_b"] = { Box = Vector3.new(2, 1.1, 0.14) },

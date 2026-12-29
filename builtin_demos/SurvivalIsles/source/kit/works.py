@@ -156,6 +156,9 @@ def abutment(b):
         with b.at(move(side * 2.1, -2.9, 0), turn("Y", 90 * side)):
             low, high = (0.0, 1.6) if side < 0 else (-1.6, 0.0)
             rubble(b, low, high, 0, 2.5, [], 0, sizes=(0.26, 0.42), proud=0.07)
+    # Closed behind and above, for where the land does not reach.
+    b.flat("Rubble", [(2.1, -2.9, -1.6), (-2.1, -2.9, -1.6), (-2.1, -0.4, -1.6), (2.1, -0.4, -1.6)], tone=4)
+    b.flat("Rubble", [(-2.1, -0.4, -0.9), (2.1, -0.4, -0.9), (2.1, -0.4, -1.6), (-2.1, -0.4, -1.6)], tone=4)
 
 
 # The lighthouse. A ring is 3 m high, a metre and a bit across at the scale it is modelled for; the next one is the same
@@ -443,7 +446,7 @@ def fence_wire(b):
     b.log((-1, -0.6, 0), (-1.02, 1.15, 0.02), 0.055, "Wood", steps=2, sides=7)
     for y in (0.35, 0.65, 0.95):
         sag = b.r.uniform(0.01, 0.05)
-        b.tube("Rust", [(-1, y, 0.05), (0, y - sag, 0.05), (1, y, 0.05)], 0.003, 4, caps=(False, False))
+        b.tube("Rust", [(-1, y, 0.05), (0, y - sag, 0.05), (1, y, 0.05)], 0.0045, 4, caps=(False, False))
 
 
 @piece("fence/picket")
@@ -479,7 +482,7 @@ def dyke(b, x0, x1, top, ends=(False, False)):
     foot, lean, high = 0.33, 0.10, 1.15
     for face in (1, -1):
         with b.at(move(0, 0, face * foot), turn("X", -math.degrees(math.atan(lean)) * face)):
-            rubble(b, x0, x1, -0.3, high, [], 0.0, face, sizes=(0.12, 0.26), proud=0.06, ragged=top)
+            rubble(b, x0, x1, -0.3, high, [], 0.0, face, rich=False, sizes=(0.13, 0.27), proud=0.06, ragged=top)
     steps = 8
     for k in range(steps):
         a, c = x0 + (x1 - x0) * k / steps, x0 + (x1 - x0) * (k + 1) / steps
@@ -513,6 +516,21 @@ def dyke_whole(b):
 @piece("fence/dyke_end")
 def dyke_end(b):
     dyke(b, -1, 0.9, lambda x: 1.12, (False, True))
+
+
+@piece("fence/dyke_corner")
+def dyke_corner(b):
+    """The pillar where two dry stone walls meet, or where one ends at a way through."""
+    y = -0.3
+    while y < 1.12:
+        tall, turned = b.r.uniform(0.17, 0.30), b.r.randrange(2) * 90
+        half = 0.37 - 0.045 * max(y, 0)
+        with b.at(move(0, y + tall / 2, 0), turn("Y", turned + b.r.uniform(-3, 3))):
+            cut = b.r.uniform(-0.12, 0.12)
+            for a, c in ((-half, cut), (cut, half)):
+                b.block("Stone", ((a + c) / 2, 0, 0), (c - a - 0.008, tall - 0.008, 2 * half * b.r.uniform(0.95, 1.03)), 0.035, wander=0.05)
+        y += tall
+    b.lump("Stone", (0, y + 0.05, 0), (0.80, 0.26, 0.76), rings=6, sides=11, square=0.8, rough=0.10)
 
 
 @piece("fence/dyke_broken")

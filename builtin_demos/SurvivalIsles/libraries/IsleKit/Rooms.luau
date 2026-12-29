@@ -2,6 +2,7 @@
 -- Furnishes the rooms of a shell. Each bay of wall without a door is a place for one thing with its back to the wall, a
 -- window takes only what stays below it, and what is left goes to the middle of the floor.
 
+local Materials = require(script.Parent.Materials)
 local Place = require(script.Parent.Place)
 local Shell = require(script.Parent.Shell)
 local Things = require(script.Parent.Things)
@@ -54,7 +55,7 @@ local ITEMS: { [string]: { Item } } = {
 	},
 }
 
-local INSIDE: Things.Options = { Looks = { Wood = "WoodDry" } }
+local INSIDE: Things.Options = { Looks = Materials.Dry }
 
 local Rooms = {}
 
