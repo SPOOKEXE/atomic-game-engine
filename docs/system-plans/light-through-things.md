@@ -152,7 +152,7 @@ shown, so server and clients need not agree.
 | F16 | the side of a box of water mirrored the pane next to it in place of the one across | `water-surface.frag` | S6, done |
 | F17 | haze behind water is not drawn: the march of the frame ends at the depth of the water. Haze between two coloured panes takes the colour of both | `volume.frag` | none |
 | F18 | coloured glass seen in a mouth, a mirror or a capture is drawn without its colour, as those pictures have no `EyeTint` | `WormholeNodes.cpp` | none |
-| F19 | an eye under the sea sees thin broken lines at the horizon that change from frame to frame: no surface is drawn in those pixels. They are older than this plan | not found | none |
+| F19 | an eye under the sea saw thin broken lines at the horizon that changed from frame to frame. Two faults: waves far off hide each other, so some pixels have no surface drawn and let the sky in, and the blended normal of a wave the sight only grazes called it seen from above. Now no sky comes in flatter than the angle at which the surface mirrors all, and the slope of the triangle says which side is seen. In the picture of the mouth 190 pixels lay on such lines, and now none | `water-underwater.frag`, `WaterSeenBelow` in `water-lighting.glsl` | after S6, done |
 
 ### What slice 3 measured
 

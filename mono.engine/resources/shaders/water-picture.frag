@@ -69,6 +69,7 @@ void main() {
 	vec3 eye = toEye / max(distance_, 1e-4);
 	bool enclosed = WaterEnclosed(body.Row), painted = WaterPainted(body.Row), eyeIn = body.Row.Rows.z > 0.5;
 	bool fromAir = painted ? WaterFromAir() : dot(inNormal, eye) >= 0.0;
+	bool below = WaterSeenBelow(inWorld, eye);
 	// From the air the back of a box is hidden by its front.
 	if ((enclosed || painted) && !eyeIn && !fromAir) discard;
 	float sideways = WaterSideways(inNormal);
@@ -81,7 +82,7 @@ void main() {
 	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
-	bool under = face || painted ? !fromAir : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
+	bool under = face || painted ? !fromAir : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet, below);
 	if (enclosed && under && !eyeIn) discard;
 	vec3 channel = WaterChannel(inChannel, inWater);
 	// The ripples a pixel cannot hold, on top of what else is in it.

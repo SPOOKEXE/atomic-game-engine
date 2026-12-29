@@ -345,16 +345,24 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixe
 	return sheet;
 }
 
+// Whether the triangle at `world` of a surface that nowhere hangs over is seen from below. Its
+// own slope says that where the sight only just grazes a far wave, and a blended normal does not.
+bool WaterSeenBelow(vec3 world, vec3 eye) {
+	vec3 across = cross(dFdx(world), dFdy(world));
+	return dot(across, eye) * across.y < 0.0;
+}
+
 // Whether the eye is in the water and sees its surface from inside. A river may also hang
 // over an eye that stands in the air under its lip or behind its fall. That sees the other
 // side of it, and `normal` is turned to the eye.
 //
 // @param depth Metres of water there.
-bool WaterFromInside(inout vec3 normal, vec3 eye, vec3 world, float depth, WaterSheet sheet) {
+// @param below What `WaterSeenBelow` says there.
+bool WaterFromInside(inout vec3 normal, vec3 eye, vec3 world, float depth, WaterSheet sheet, bool below) {
+	if (int(body.Row.Extent.w) != WATER_RIVER) return below;
 	if (dot(normal, eye) >= 0.0) return false;
 	float over = world.y - view.Row.Eye.y;
-	if (int(body.Row.Extent.w) != WATER_RIVER || (sheet.Share <= 0.5 && over < 4.0 * depth + 1.0))
-		return over > -0.02;
+	if (sheet.Share <= 0.5 && over < 4.0 * depth + 1.0) return over > -0.02;
 	normal = -normal;
 	return false;
 }
