@@ -1513,7 +1513,7 @@ namespace engine::render {
 				}
 				const TargetPipeline variant = WireframeMode ? TargetPipeline{} : VariantFor(shader, owner);
 				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
-				BindInstanceBuffers(pass, Groups->Lists[size_t(eye)].Buffer, field.Rows(), Groups->Skins);
+				BindInstanceBuffers(pass, Groups->Lists[size_t(eye)].Buffer, Groups->Rows[0], Groups->Skins);
 				for (uint32_t level = 0; level < kind.LevelCount; ++level) {
 					const MeshEntry &mesh = *kind.Levels[level].Mesh;
 					uint32_t materialSamplerCount = 12;

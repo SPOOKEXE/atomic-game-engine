@@ -13,13 +13,14 @@ layout(set = 1, binding = 1, std430) buffer Indices { uint slots[]; } indices;
 void main() {
 	uint at = gl_GlobalInvocationID.x;
 	if (at >= draw.Counts.x) return;
-	uint index = kinds.words[at];
+	uint row = draw.Lists.z + at;
+	uint index = kinds.words[row];
 	if (index >= draw.Counts.y) return;
 	CullKind kind = draw.Kinds[index];
-	vec3 scale = uintBitsToFloat(rows.words[at * 5u + 2u].xyz);
+	vec3 scale = uintBitsToFloat(rows.words[row * 5u + 2u].xyz);
 	vec3 extent = abs(scale) * kind.ExtentHide.xyz;
-	vec3 middle = uintBitsToFloat(rows.words[at * 5u].xyz) +
-		GroupRotate(uintBitsToFloat(rows.words[at * 5u + 1u]), scale * kind.CentreReach.xyz);
+	vec3 middle = uintBitsToFloat(rows.words[row * 5u].xyz) +
+		GroupRotate(uintBitsToFloat(rows.words[row * 5u + 1u]), scale * kind.CentreReach.xyz);
 	float radius = length(extent) * kind.CentreReach.w;
 	float away = distance(middle, draw.Eye.xyz) * draw.Eye.w;
 	if (kind.ExtentHide.w > 0.0 && away > kind.ExtentHide.w) return;
@@ -47,5 +48,5 @@ void main() {
 		}
 	}
 	uint to = atomicAdd(lists.words[draw.Lists.x + index * GROUP_LEVELS + level], 1u);
-	if (draw.Counts.w == 1u) indices.slots[to] = at;
+	if (draw.Counts.w == 1u) indices.slots[to] = row;
 }

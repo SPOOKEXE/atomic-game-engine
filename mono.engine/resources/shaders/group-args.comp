@@ -11,22 +11,23 @@ layout(set = 1, binding = 0, std430) buffer Lists { uint words[]; } lists;
 layout(set = 1, binding = 1, std430) buffer Arguments { uint words[]; } arguments;
 
 void main() {
+	uint most = draw.Counts.y * GROUP_LEVELS;
 	if (draw.Counts.w == 0u) {
-		for (uint list = 0u; list < GROUP_LISTS; list++)
+		for (uint list = 0u; list < most; list++)
 			lists.words[draw.Lists.x + list] = 0u;
 		return;
 	}
 	uint counts[GROUP_LISTS];
 	uint starts[GROUP_LISTS];
 	uint start = draw.Lists.y;
-	for (uint list = 0u; list < GROUP_LISTS; list++) {
+	for (uint list = 0u; list < most; list++) {
 		counts[list] = lists.words[draw.Lists.x + list];
 		starts[list] = start;
 		lists.words[draw.Lists.x + list] = start;
 		start += counts[list];
 	}
 	for (uint index = 0u; index < draw.Draws.x; index++) {
-		uvec4 row = table.rows[index];
+		uvec4 row = table.rows[draw.Draws.z + index];
 		uint at = (draw.Draws.y + index) * 5u;
 		arguments.words[at] = row.y;
 		arguments.words[at + 1u] = counts[row.x];

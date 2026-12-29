@@ -66,6 +66,7 @@ layout(set = 1, binding = 0) uniform Motion {
 	mat4 Previous;
 	// x: the word the header of this draw's table starts at, or `MOTION_BODIES`; a
 	// `MotionTable`. y: whether `Before` says what the draw's `Vertex` read last frame.
+	// z: with `MOTION_BODIES`, how far past a slot its row of then is, round the end.
 	uvec4 Table;
 	PassAnchor DrawnAnchor;
 	PassAnchor CurrentAnchor;
@@ -81,7 +82,7 @@ bool LoadPreviousRow(uint slot, uint last, out PreviousRow previous) {
 	uint table = motion.Table.x;
 	previous.Point = last;
 	if (table == MOTION_BODIES) {
-		uint body = slot * GPU_INSTANCE_WORDS;
+		uint body = (slot + motion.Table.z) * GPU_INSTANCE_WORDS;
 		if ((last & BODY_ARRIVED) != 0u || motionRows.words[body + 19u] == 0u) return false;
 		previous.Position = MotionVector(body);
 		previous.Rotation = MotionQuaternion(body + 4u);

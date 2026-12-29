@@ -26,9 +26,9 @@ layout(set = 2, binding = 0, std140) uniform GroupCullUniforms {
 	vec4 Sight;
 	// Points, meshes, how many of the planes count and the pass.
 	uvec4 Counts;
-	// Draws, and the first of this eye's.
+	// Draws, the first of this eye's, and the first of the group's in the table.
 	uvec4 Draws;
-	// The group's first count, and the first of its points in what all groups share.
+	// The group's first count, the first of its points in the lists, and its first row.
 	uvec4 Lists;
 	// The light of a finer map, which has what stands well inside it.
 	mat4 Inside;

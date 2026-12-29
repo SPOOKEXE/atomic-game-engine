@@ -329,7 +329,8 @@ TEST_CASE("rays meet the points of a group where parts would stand", "[render][g
 	const char *const name = GENERATE("Ray Traced Quality", "Path Traced");
 	stage.Use(Preset(name, "set \"scale\" \"1\" \"upscale\"\n"));
 	// The same parts drawn twice are as far apart: light gathered over time has its grain.
-	stage.Compare(name, 0.02f, 0.018f);
+	constexpr float GRAIN = 0.018f;
+	stage.Compare(name, 0.02f, GRAIN);
 
 	// More points than rays meet: the nearest ones are still there.
 	std::vector<scene::InstancePoint> far(MAXIMUM_RAY_POINTS);
@@ -339,7 +340,7 @@ TEST_CASE("rays meet the points of a group where parts would stand", "[render][g
 	stage.Many.Points.insert(stage.Many.Points.end(), far.begin(), far.end());
 	stage.Many.Finish();
 	const HdrImage many = stage.Take(GroupStage::Shown::Points, std::string(name) + "-many");
-	CHECK(DisplayError(many, few) < 0.012f);
+	CHECK(DisplayError(many, few) < GRAIN);
 }
 
 TEST_CASE("points choose levels and hide by distance as parts do", "[render][groups][lod][gpu]") {

@@ -28,6 +28,7 @@
 
 #include <array>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <span>
@@ -59,6 +60,44 @@ namespace engine::render {
 
 	enum class GroupKernel : uint8_t { Rows, Cull, Arguments, Count };
 
+	// Buffers every group has room in, so that a pass over all of them binds each once. SDL
+	// makes the device wait wherever a compute pass binds another buffer. A thing has the
+	// same place in each of them.
+	class GroupRoom {
+	  public:
+		static constexpr uint32_t NOWHERE = UINT32_MAX;
+
+		// The bytes of one thing in each buffer, and what they are for.
+		GroupRoom(std::initializer_list<uint32_t> sizes, SDL_GPUBufferUsageFlags usage)
+			: Sizes(sizes), Buffers(sizes.size()), Usage(usage) {}
+
+		// Where `count` things have room, `NOWHERE` when the device has none. Buffers that
+		// grow keep what is in them. Not while a pass is open.
+		uint32_t Take(RendererAccess::Impl &state, uint32_t count);
+		// Gives it back; the last to do so lets the buffers go.
+		void Give(RendererAccess::Impl &state, uint32_t first, uint32_t count);
+
+		SDL_GPUBuffer *operator[](size_t buffer) const {
+			return Buffers[buffer];
+		}
+		uint32_t Capacity() const {
+			return Held;
+		}
+
+	  private:
+		bool Grow(RendererAccess::Impl &state, uint32_t capacity);
+
+		struct Gap {
+			uint32_t First = 0, Count = 0;
+		};
+		std::vector<uint32_t> Sizes;
+		std::vector<SDL_GPUBuffer *> Buffers;
+		SDL_GPUBufferUsageFlags Usage;
+		uint32_t Held = 0;
+		// In order, and no two of them touch.
+		std::vector<Gap> Gaps;
+	};
+
 	// `Kind` in group-rows.comp.
 	struct GroupKind {
 		glm::vec3 Fit{1.0f};
@@ -79,10 +118,11 @@ namespace engine::render {
 		glm::vec4 Origin{0.0f};
 		glm::vec4 Turn{0.0f, 0.0f, 0.0f, 1.0f};
 		std::array<uint32_t, 4> Counts{};
+		std::array<uint32_t, 4> Place{};
 		std::array<GroupKind, scene::MAX_INSTANCE_MESHES> Kinds{};
 	};
 	// A pushed uniform block has at most 4096 bytes.
-	static_assert(sizeof(GroupUniforms) == 3120);
+	static_assert(sizeof(GroupUniforms) == 3136);
 
 	// `CullKind` and `GroupCullUniforms` in group-cull.glsl.
 	//@{
@@ -144,8 +184,8 @@ namespace engine::render {
 		};
 		Share Place;
 
-		// The steps of listing the points `sight` sees, each in a pass of every group's: `Aim`
-		// first, then `Step` for each kernel and its pass.
+		// The steps of listing the points `sight` sees, each in a pass of every group's that has
+		// bound what they share: `Aim` first, then `Step` for each kernel and its pass.
 		//@{
 		void Aim(const GroupSight &sight, uint32_t firstArgument);
 		void
@@ -157,8 +197,9 @@ namespace engine::render {
 		const Kind &KindAt(uint32_t kind) const {
 			return Kinds[kind];
 		}
-		SDL_GPUBuffer *Rows() const {
-			return RowBuffers[Now];
+		// Its first row in `GroupDevice::Rows`.
+		uint32_t FirstRow() const {
+			return RowsFrom[Now];
 		}
 		uint32_t Draws() const {
 			return uint32_t(Table.size());
@@ -168,10 +209,10 @@ namespace engine::render {
 		}
 		//@}
 
-		// The rows as `frame` drew them, a renderer's frame, for the motion of what is
-		// drawn now: those of now when nothing moved since, and null when it is not known
-		// any more, as it is the first time a group is asked.
-		SDL_GPUBuffer *RowsAt(uint64_t frame);
+		// The first of the rows `frame` drew, a renderer's frame, for the motion of what is
+		// drawn now: those of now when nothing moved since, and `GroupRoom::NOWHERE` when it
+		// is not known any more, as it is the first time a group is asked.
+		uint32_t RowsAt(uint64_t frame);
 
 		// What the `Vertex` of mesh `kind`'s surface read in `frame`, null when that is not
 		// known. `now` is what it reads in the renderer's frame `drawn`, for later ones.
@@ -198,16 +239,20 @@ namespace engine::render {
 			std::span<const uint32_t> blocks
 		);
 		void WriteRows(
-			SDL_GPUCommandBuffer *command, SDL_GPUComputePipeline *kernel, uint32_t first, uint32_t count
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPUComputePipeline *kernel,
+			uint32_t first,
+			uint32_t count
 		);
 
-		SDL_GPUBuffer *PointBuffer = nullptr, *KindBuffer = nullptr;
-		// The rows of now and, once a view asks where they were, those before.
-		std::array<SDL_GPUBuffer *, 2> RowBuffers{};
+		SDL_GPUBuffer *PointBuffer = nullptr;
+		// Where the rows of now are and, once a view asks where they were, those before.
+		std::array<uint32_t, 2> RowsFrom{GroupRoom::NOWHERE, GroupRoom::NOWHERE};
 		// How far each was written, so that no row past the points says anything.
 		std::array<uint32_t, 2> Written{};
 		uint32_t Now = 0;
-		SDL_GPUBuffer *TableBuffer = nullptr;
+		uint32_t TableFrom = GroupRoom::NOWHERE;
 		uint32_t Capacity = 0, TableCapacity = 0;
 
 		uint32_t Points = 0;
@@ -240,7 +285,17 @@ namespace engine::render {
 		std::array<SDL_GPUComputePipeline *, size_t(GroupKernel::Count)> Kernels{};
 		bool Tried = false;
 		bool Ready = false;
-		// No point has a skin: a word of ~0 each, shared by every group.
+		// The instance rows of every group and beside them which mesh each is, and the draws
+		// of every group's meshes.
+		//@{
+		GroupRoom Rows{
+			{uint32_t(sizeof(GpuInstance)), 4},
+			SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+				SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ
+		};
+		GroupRoom Tables{{16}, SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ};
+		//@}
+		// No point has a skin: a word of ~0 for each row.
 		SDL_GPUBuffer *Skins = nullptr;
 		uint32_t SkinCapacity = 0;
 		std::vector<std::unique_ptr<InstanceGroupField>> Fields;

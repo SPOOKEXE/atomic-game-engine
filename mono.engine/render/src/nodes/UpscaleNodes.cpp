@@ -159,7 +159,8 @@ namespace engine::render {
 		// The meshes of groups whose points moved, or whose surface moves them.
 		struct MovedGroup {
 			uint32_t Slot = 0;
-			SDL_GPUBuffer *Then = nullptr;
+			// How far from a point's row its row of then is.
+			uint32_t Then = 0;
 			const VertexValues *Read = nullptr;
 		};
 		std::vector<MovedGroup> groups;
@@ -168,7 +169,8 @@ namespace engine::render {
 			for (uint32_t draw = Prepared.SceneCount; draw < Prepared.SceneCount + opaque; ++draw) {
 				const GroupDevice::Carrier *const carrier = State->Groups->CarrierAt(draw);
 				if (carrier == nullptr) continue;
-				MovedGroup group{draw, carrier->Field->RowsAt(frame), nullptr};
+				const uint32_t now = carrier->Field->FirstRow(), then = carrier->Field->RowsAt(frame);
+				MovedGroup group{draw, then - now, nullptr};
 				const core::Name shader = State->SlotShader[draw];
 				const auto variant =
 					State->ShaderVariants.find(Impl::ShaderVariantKey(shader, State->SlotShaderOwner[draw]));
@@ -178,8 +180,7 @@ namespace engine::render {
 					group.Read = carrier->Field->ValuesAt(
 						carrier->Kind, frame, State->VertexValuesOf(draw), State->FrameCounter
 					);
-				if (group.Then != nullptr && (authored || group.Then != carrier->Field->Rows()))
-					groups.push_back(group);
+				if (then != GroupRoom::NOWHERE && (authored || then != now)) groups.push_back(group);
 			}
 		}
 
@@ -290,10 +291,11 @@ namespace engine::render {
 				}
 				for (const MovedGroup &group : groups) {
 					motion.Table.y = group.Read != nullptr ? 1u : 0u;
+					motion.Table.z = group.Then;
 					if (group.Read != nullptr) motion.Before = *group.Read;
-					drawMoved({}, MotionTable::Bodies, group.Then, group.Slot, 1);
+					drawMoved({}, MotionTable::Bodies, State->Groups->Rows[0], group.Slot, 1);
 				}
-				motion.Table.y = 0;
+				motion.Table.y = motion.Table.z = 0;
 				if (rows && !leveled.empty())
 					drawMoved(leveled, MotionTable::LevelPlan, view.MotionRows, Prepared.SceneCount, opaque);
 				if (rows)

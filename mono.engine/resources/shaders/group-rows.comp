@@ -48,6 +48,8 @@ layout(set = 2, binding = 0, std140) uniform GroupUniforms {
 	vec4 Turn;
 	// Points, meshes, seed and the first point of this pass.
 	uvec4 Counts;
+	// x: the group's first row among those of every group.
+	uvec4 Place;
 	Kind Kinds[GROUP_MESHES];
 } group;
 
@@ -64,9 +66,10 @@ void main() {
 	uint at = gl_GlobalInvocationID.x + group.Counts.w;
 	uint index = GROUP_NOBODY;
 	if (at < group.Counts.x) index = PickKind(points.rows[at].Mesh, at);
-	kinds.words[at] = index;
+	uint to = group.Place.x + at;
+	kinds.words[to] = index;
 	if (index == GROUP_NOBODY) {
-		rows.rows[at].Own = 0u;
+		rows.rows[to].Own = 0u;
 		return;
 	}
 	Point point = points.rows[at];
@@ -97,5 +100,5 @@ void main() {
 	row.PartLabel = kind.PartLabel;
 	uint own = max(GroupRandom(at, group.Counts.z, CHANCE_OWN) >> 16u, 1u);
 	row.Own = own | uint(round(clamp(point.Value, 0.0, 1.0) * 32767.0)) << 16u;
-	rows.rows[at] = row;
+	rows.rows[to] = row;
 }
