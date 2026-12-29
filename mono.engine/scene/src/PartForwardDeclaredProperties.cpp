@@ -308,7 +308,7 @@ namespace engine::scene::part_detail {
 		{"ZenithColor", "Sky colour straight overhead."},
 		{"HorizonColor", "Sky colour at the horizon."},
 		{"GroundColor", "Colour below the horizon."},
-		{"SunSize", "Angular size of the sun disc, 0.001 to 0.25."},
+		{"SunSize", "Angular size of the sun disc, up to 0.25. 0 draws none."},
 		{"Seed", "Seed for the generated sky's noise, such as the nebula."},
 		{"Shader", "Built-in sky preset: Gradient, Sunset, Night, Nebula or Voxel."},
 		{"Enabled", "Whether this generated sky may be selected."},
@@ -617,7 +617,7 @@ namespace engine::scene::part_detail {
 		ecs::Classes::Property<&SkyboxCompute::Zenith>(skyboxComputeClass, "ZenithColor");
 		ecs::Classes::Property<&SkyboxCompute::Horizon>(skyboxComputeClass, "HorizonColor");
 		ecs::Classes::Property<&SkyboxCompute::Ground>(skyboxComputeClass, "GroundColor");
-		ecs::Classes::ClampedProperty<&SkyboxCompute::SunSize, 0.001f, 0.25f>(skyboxComputeClass, "SunSize");
+		ecs::Classes::ClampedProperty<&SkyboxCompute::SunSize, 0.0f, 0.25f>(skyboxComputeClass, "SunSize");
 		ecs::Classes::Property<&SkyboxCompute::Seed>(skyboxComputeClass, "Seed");
 		ecs::Classes::Computed(
 			skyboxComputeClass,

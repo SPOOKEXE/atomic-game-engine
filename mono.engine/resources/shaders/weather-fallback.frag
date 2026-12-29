@@ -91,7 +91,7 @@ vec3 Sky(vec3 direction) {
 		else if (style == 2u) colour *= vec3(.012, .02, .055);
 		else if (style == 3u) colour = mix(vec3(.015, .006, .04), vec3(.5, .06, .75), Noise(direction * 7));
 		else if (style == 4u) colour = floor(colour * 8) / 8;
-		colour += fallback.Direct.rgb * smoothstep(1 - max(fallback.Horizon.a, .001), 1, dot(direction, -fallback.Sun.xyz));
+		if (fallback.Horizon.a > 0) colour += fallback.Direct.rgb * smoothstep(1 - max(fallback.Horizon.a, .001), 1, dot(direction, -fallback.Sun.xyz));
 		if ((fallback.Modes.x & 16u) != 0u) { vec4 face = Face(direction); colour = mix(colour, face.rgb, face.a); }
 	}
 	if ((fallback.Modes.x & 32u) != 0u) {
