@@ -143,7 +143,7 @@ side, about once in eleven of its widths. Other recipes have no sea all round, s
 no rivers.
 
 Islands of a few kilometres want small streams: 0.08, which is 8 hectares, gave six islands of
-2.4 km 12 to 18 streams each, 4.5 to 6.6 km in all, with 7 to 17 falls and up to 4 ponds. The least
+2.4 km 12 to 17 streams each, 4.4 to 6.8 km in all, with 3 to 14 falls and 1 to 3 ponds. The least
 is 0.02.
 
 The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
@@ -197,7 +197,7 @@ ground.Enabled = true
 | `Coast` | 0.55 | 0 is a round shore. 1 is bays, capes, stacks and skerries. |
 | `Cliffs` | 0.4 | The share of the shore that is cliff and not beach. |
 | `Beach` | 26 | Metres from the water to the back of a beach. Past 8 it has dunes. |
-| `Lowland` | 0.3 | The share of the land that is low and gentle. |
+| `Lowland` | 0.3 | The share of the land that is low and gentle, below about 9 degrees. The hills get the rest. |
 | `Terraces` | 0.35 | How much harder some layers of the rock are. They stand out as steps with shelves over them. |
 
 Rain is run over each island until its valleys have cut themselves, so valleys join, ridges

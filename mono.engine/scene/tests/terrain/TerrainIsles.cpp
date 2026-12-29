@@ -44,7 +44,8 @@ namespace {
 		return island;
 	}
 	ecs::Entity Put(ecs::Store &store, const TerrainIsland &island) {
-		const ecs::Entity made = store.CreateInstance(ecs::Classes::Find(core::Name("TerrainIsland")), "Island");
+		const ecs::Entity made =
+			store.CreateInstance(ecs::Classes::Find(core::Name("TerrainIsland")), "Island");
 		store.Set(made, island);
 		store.SetParent(made, TerrainInstanceOf(store));
 		return made;
@@ -71,10 +72,10 @@ TEST_CASE("islands are the same bits everywhere and each number changes them", "
 	const TerrainIsland plain = Islet(7);
 	const auto first = TerrainIsles::Grow(std::array{plain}, 3);
 	// Worked out on one machine, as the hashes of the rivers are.
-	CHECK(hash(*first) == 0xf02bc7ac723bfc77ull);
+	CHECK(hash(*first) == 0xc83ed81245686f05ull);
 	TerrainIsland wild = Islet(8);
 	wild.Mountains = wild.Ruggedness = wild.Coast = wild.Cliffs = wild.Terraces = 1.0f;
-	CHECK(hash(*TerrainIsles::Grow(std::array{wild}, 3)) == 0xc1fe663a730e13eaull);
+	CHECK(hash(*TerrainIsles::Grow(std::array{wild}, 3)) == 0x5df4642fb5b602a8ull);
 
 	std::set<uint64_t> keys{first->Signature()}, looks{hash(*first)};
 	std::vector<TerrainIsland> others(11, plain);
@@ -133,12 +134,41 @@ TEST_CASE("an island is as high and as wide as it says and the sea lies round it
 	}
 }
 
+TEST_CASE("as much of an island is gentle as its lowland says", "[scene][terrain]") {
+	double before = 0.0;
+	for (const float share : {0.0f, 0.4f, 0.8f}) {
+		TerrainIsland island = Islet(5);
+		island.Radius = 800.0f;
+		island.Height = 220.0f;
+		island.Cliffs = 0.0f;
+		island.Lowland = share;
+		const auto isles = TerrainIsles::Grow(std::array{island}, 1);
+		constexpr double STEP = 16.0;
+		double land = 0.0, gentle = 0.0;
+		for (double x = -1200.0; x < 1200.0; x += STEP)
+			for (double z = -1200.0; z < 1200.0; z += STEP) {
+				if (isles->HeightAt(x, z) < 2.0f) continue;
+				const double along = isles->HeightAt(x + 6.0, z) - isles->HeightAt(x - 6.0, z);
+				const double across = isles->HeightAt(x, z + 6.0) - isles->HeightAt(x, z - 6.0);
+				land += 1.0;
+				// A quarter is 14 degrees, on which a house still stands.
+				gentle += std::hypot(along, across) / 12.0 < 0.25 ? 1.0 : 0.0;
+			}
+		REQUIRE(land > 0.0);
+		INFO("lowland " << share << ": " << gentle / land << " is gentle");
+		CHECK(gentle / land > 0.75 * share);
+		CHECK(gentle / land > before + 0.1);
+		before = gentle / land;
+	}
+}
+
 TEST_CASE("islands that touch are one land and the sea bed shelves between others", "[scene][terrain]") {
 	const auto touching = TerrainIsles::Grow(std::array{Islet(1), Islet(2, 620.0f)}, 1);
 	double jump = 0.0;
 	for (double z = -300.0; z < 300.0; z += 9.7)
 		for (double x = 100.0; x < 520.0; x += 1.3)
-			jump = std::max(jump, std::abs(double(touching->HeightAt(x + 0.05, z)) - touching->HeightAt(x, z)));
+			jump =
+				std::max(jump, std::abs(double(touching->HeightAt(x + 0.05, z)) - touching->HeightAt(x, z)));
 	// A cliff may be steep, and none is a step.
 	CHECK(jump < 0.6);
 	CHECK(touching->HeightAt(310.0, 0.0) > 0.0f);
@@ -207,7 +237,8 @@ TEST_CASE("the streams of an island reach the sea or a pond", "[scene][terrain]"
 		}
 		if (reach.Into != RiverStretch::NOWHERE) continue;
 		const bool still = std::ranges::any_of(ground.Rivers->Ponds(), [&](const RiverPond &pond) {
-			return std::hypot(pond.X - line.back().X, pond.Z - line.back().Z) < pond.HalfX + pond.HalfZ + 4.0f;
+			return std::hypot(pond.X - line.back().X, pond.Z - line.back().Z) <
+				   pond.HalfX + pond.HalfZ + 4.0f;
 		});
 		INFO("ends at " << line.back().X << ", " << line.back().Y << ", " << line.back().Z);
 		CHECK((still || line.back().Y < 1.0f));

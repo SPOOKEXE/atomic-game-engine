@@ -42,8 +42,9 @@ namespace engine::scene {
 		struct Ground {
 			int32_t Side = 0;
 			double Cell = 0.0;
-			// By corner: how fast it rises, zero for the sea, and how hard its rock is.
-			std::vector<double> Rise, Hard;
+			// By corner: how fast it rises, zero for the sea, how hard its rock is, and 0 to 1
+			// whether it is low land.
+			std::vector<double> Rise, Hard, Low;
 			std::vector<double> Height;
 		};
 
@@ -78,7 +79,8 @@ namespace engine::scene {
 					for (const int32_t corner : Order) {
 						const auto at = size_t(corner), row = size_t(land.Side);
 						if (gentle[at] <= 0.0) continue;
-						const double mean = 0.25 * (Next[at - 1] + Next[at + 1] + Next[at - row] + Next[at + row]);
+						const double mean =
+							0.25 * (Next[at - 1] + Next[at + 1] + Next[at - row] + Next[at + row]);
 						land.Height[at] = Mix(Next[at], mean, 0.8 * gentle[at]);
 					}
 				}
@@ -89,6 +91,8 @@ namespace engine::scene {
 				{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {-1, 1}, {1, -1}, {-1, -1}}
 			};
 			static constexpr double SLANT = 1.4142135623730951;
+			// Metres up for each along that low land comes near and never passes.
+			static constexpr double GENTLE = 0.15;
 
 			// Calls `with` for the corners round one, and how many cells away each is. The sea
 			// goes all round the map, so no land lies at its side.
@@ -151,7 +155,8 @@ namespace engine::scene {
 				for (const int32_t corner : Order) {
 					double most = 0.0;
 					EachBeside(land, corner, [&](int32_t beside, double cells, size_t way) {
-						if (Rank[size_t(beside)] >= Rank[size_t(corner)] || Level[size_t(beside)] < 0.0) return;
+						if (Rank[size_t(beside)] >= Rank[size_t(corner)] || Level[size_t(beside)] < 0.0)
+							return;
 						// No corner likes its eight ways alike, or valleys would lie along them.
 						const double likes = 1.0 + 0.35 * Part(Hash(Seed + 77, corner, int64_t(way)), 20);
 						const double steep = (Level[size_t(corner)] - Level[size_t(beside)]) / cells * likes;
@@ -168,8 +173,10 @@ namespace engine::scene {
 			// slope is steeper than loose rock lies.
 			void Balance(Ground &land, int round) {
 				// The land a hollow has to drain before it holds a stream.
-				const double hollow = Mix(120.0, 34.0, Numbers.Ruggedness) * Mix(1.15, 0.85, Numbers.Mountains);
-				const double steepest = Mix(0.4, 0.98, Numbers.Ruggedness) * Mix(0.8, 1.25, Numbers.Mountains);
+				const double hollow =
+					Mix(120.0, 34.0, Numbers.Ruggedness) * Mix(1.15, 0.85, Numbers.Mountains);
+				const double steepest =
+					Mix(0.4, 0.98, Numbers.Ruggedness) * Mix(0.8, 1.25, Numbers.Mountains);
 				const double layer = std::max(double(Numbers.Height) * 0.21, 9.0);
 				double top = 0.0;
 				Next.assign(land.Height.size(), 0.0);
@@ -186,10 +193,14 @@ namespace engine::scene {
 						const double part = lies - std::floor(lies);
 						const double held = Step(0.5, 0.62, part) * (1.0 - Step(0.88, 1.0, part));
 						// Plains show none of it.
-						const double shows = Numbers.Terraces * (2.0 - Numbers.Terraces) * Step(0.05, 0.3, land.Rise[at]);
+						const double shows =
+							Numbers.Terraces * (2.0 - Numbers.Terraces) * Step(0.05, 0.3, land.Rise[at]);
 						hard *= Mix(1.0, Mix(0.12, 3.0, held), shows);
 					}
-					const double steep = land.Rise[at] * hard * Lift / std::sqrt(Area[at] + hollow * hollow);
+					double steep = land.Rise[at] * hard * Lift / std::sqrt(Area[at] + hollow * hollow);
+					// Where most of the land is low, few hills have to reach the height and all of it
+					// rises fast for them. Low land stays gentle all the same.
+					steep /= 1.0 + steep * land.Low[at] / GENTLE;
 					Next[at] = Next[down] + way * std::min(steep, steepest);
 					top = std::max(top, Next[at]);
 				}
@@ -252,8 +263,8 @@ namespace engine::scene {
 					const double bays = Rolling(Seed + 1, x, z, radius * 1.05, 6);
 					const double folds = Rolling(Seed + 2, x, z, radius * 0.8, 4);
 					const double capes = 0.36 - 1.9 * std::sqrt(folds * folds + 0.002);
-					double inland = radius - out + radius * (0.08 + 0.95 * coast) * bays +
-									radius * 0.6 * coast * capes;
+					double inland =
+						radius - out + radius * (0.08 + 0.95 * coast) * bays + radius * 0.6 * coast * capes;
 					// Not off the map.
 					inland -= 1.6 * std::max(out - radius * 1.12, 0.0);
 					const double box = std::max(std::abs(x), std::abs(z)) / (-Along(0));
@@ -304,7 +315,8 @@ namespace engine::scene {
 					const double crest = std::max(1.0 - 2.3 * std::sqrt(fold * fold + 0.001), 0.0);
 					const double broad = 0.12 + 1.5 * hills * hills;
 					const double steep = 0.1 + 2.0 * crest * crest;
-					const double all = Mix(broad, steep, Numbers.Mountains) * (0.25 + 0.75 * std::sqrt(inside));
+					const double all =
+						Mix(broad, steep, Numbers.Mountains) * (0.25 + 0.75 * std::sqrt(inside));
 					rise[at] = std::max(all * Mix(1.0, 0.07, Low[at]), 0.004);
 					hard[at] = 1.0 + 0.45 * Rolling(Seed + 8, x, z, 420.0, 3);
 				});
@@ -332,7 +344,8 @@ namespace engine::scene {
 			}
 			static double Quantile(std::vector<double> &of, double share) {
 				if (of.empty()) return 0.0;
-				const auto at = std::min(size_t(double(of.size()) * std::clamp(share, 0.0, 1.0)), of.size() - 1);
+				const auto at =
+					std::min(size_t(double(of.size()) * std::clamp(share, 0.0, 1.0)), of.size() - 1);
 				std::nth_element(of.begin(), of.begin() + ptrdiff_t(at), of.end());
 				return of[at];
 			}
@@ -373,10 +386,12 @@ namespace engine::scene {
 						for (const size_t beside : {at - 1, at + 1, at - side, at + side}) {
 							const double there = Inland[beside];
 							if ((there > 0.0) == (here > 0.0)) continue;
-							least = std::min(least, std::abs(here) / std::max(std::abs(here - there), 1.0e-9));
+							least =
+								std::min(least, std::abs(here) / std::max(std::abs(here - there), 1.0e-9));
 						}
 						if (least < FAR) {
-							const double x1 = Inland[at + 1] - Inland[at - 1], z1 = Inland[at + side] - Inland[at - side];
+							const double x1 = Inland[at + 1] - Inland[at - 1],
+										 z1 = Inland[at + side] - Inland[at - side];
 							const double steep = 0.5 * Length(x1, z1);
 							away[at] = std::min(least, steep > 1.0e-9 ? std::abs(here) / steep : FAR) * Cell;
 						}
@@ -386,12 +401,14 @@ namespace engine::scene {
 					const size_t at = z * side + x;
 					if (shore[at] < FAR) return;
 					const double a = std::min(x > 0 ? away[at - 1] : FAR, x + 1 < side ? away[at + 1] : FAR);
-					const double b = std::min(z > 0 ? away[at - side] : FAR, z + 1 < side ? away[at + side] : FAR);
+					const double b =
+						std::min(z > 0 ? away[at - side] : FAR, z + 1 < side ? away[at + side] : FAR);
 					const double low = std::min(a, b), high = std::max(a, b);
 					if (low >= FAR) return;
 					const double apart = high - low;
-					const double found =
-						apart >= Cell ? low + Cell : 0.5 * (a + b + std::sqrt(2.0 * Cell * Cell - apart * apart));
+					const double found = apart >= Cell
+											 ? low + Cell
+											 : 0.5 * (a + b + std::sqrt(2.0 * Cell * Cell - apart * apart));
 					away[at] = std::min(away[at], found);
 				};
 				for (int round = 0; round < 2; ++round)
@@ -431,7 +448,8 @@ namespace engine::scene {
 			for (int32_t z = 0; z < wide; ++z)
 				for (int32_t x = 0; x < wide; ++x) {
 					const auto from = [&](int32_t right, int32_t up) {
-						return of[size_t(z / 2 + (z % 2) * up) * size_t(side) + size_t(x / 2 + (x % 2) * right)];
+						return of
+							[size_t(z / 2 + (z % 2) * up) * size_t(side) + size_t(x / 2 + (x % 2) * right)];
 					};
 					out[size_t(z) * size_t(wide) + size_t(x)] =
 						0.25 * (from(0, 0) + from(1, 0) + from(0, 1) + from(1, 1));
@@ -457,9 +475,16 @@ namespace engine::scene {
 		Ground land;
 		for (size_t size = 0; size < ROUNDS.size(); ++size) {
 			const int32_t step = 4 >> size, side = (Side - 1) / step + 1;
-			std::vector<double> height =
-				size == 0 ? std::vector<double>(size_t(side) * size_t(side), 0.0) : Widen(land.Height, land.Side);
-			land = {side, Cell * step, Thin(rise, Side, step), Thin(hard, Side, step), std::move(height)};
+			std::vector<double> height = size == 0 ? std::vector<double>(size_t(side) * size_t(side), 0.0)
+												   : Widen(land.Height, land.Side);
+			land = {
+				side,
+				Cell * step,
+				Thin(rise, Side, step),
+				Thin(hard, Side, step),
+				Thin(shape.Low, Side, step),
+				std::move(height)
+			};
 			for (size_t at = 0; at < land.Height.size(); ++at)
 				if (land.Rise[at] <= 0.0) land.Height[at] = 0.0;
 			rain.Fall(land, ROUNDS[size]);
@@ -477,7 +502,10 @@ namespace engine::scene {
 		Corners.resize(land.Height.size());
 		for (size_t at = 0; at < Corners.size(); ++at)
 			Corners[at] = {
-				float(land.Height[at] * scale), float(shape.Inland[at]), float(shape.Cliff[at]), float(shape.Low[at])
+				float(land.Height[at] * scale),
+				float(shape.Inland[at]),
+				float(shape.Cliff[at]),
+				float(shape.Low[at])
 			};
 	}
 
@@ -506,8 +534,12 @@ namespace engine::scene {
 		// A cubic B-spline: as smooth as ground is, and its slope is known.
 		const auto weights = [](double t, std::array<double, 4> &of, std::array<double, 4> &slope) {
 			const double s = 1.0 - t;
-			of = {s * s * s / 6.0, (4.0 - 6.0 * t * t + 3.0 * t * t * t) / 6.0,
-				  (4.0 - 6.0 * s * s + 3.0 * s * s * s) / 6.0, t * t * t / 6.0};
+			of = {
+				s * s * s / 6.0,
+				(4.0 - 6.0 * t * t + 3.0 * t * t * t) / 6.0,
+				(4.0 - 6.0 * s * s + 3.0 * s * s * s) / 6.0,
+				t * t * t / 6.0
+			};
 			slope = {-0.5 * s * s, 1.5 * t * t - 2.0 * t, 2.0 * s - 1.5 * s * s, 0.5 * t * t};
 		};
 		std::array<double, 4> acrossX, slopeX, acrossZ, slopeZ;
