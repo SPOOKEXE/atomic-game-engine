@@ -2,6 +2,7 @@
 --!strict
 -- Where every big animal is at a second of the film: smooth ways that it swims along at an even speed.
 
+local Ground = require(script.Parent.Parent.ReefBed.Ground)
 local Shots = require(script.Parent.Parent.ReefShow.Shots)
 
 local Paths = {}
@@ -16,6 +17,8 @@ export type Way = {
 	-- Metres a second, and the second of the shot it is at the first point.
 	Speed: number,
 	From: number,
+	-- Seconds it lies still at the first point before it sets off, once the shot has begun.
+	Rest: number?,
 	-- How far it leans into a turn.
 	Lean: number,
 	Points: { Vector3 },
@@ -25,12 +28,12 @@ local v = Vector3.new
 Paths.Ways = {
 	-- Down the lane from the arch and past the eye.
 	{
-		Name = "Shark1", Kind = "Reef", Shot = "Shark", Size = 2.1, Speed = 1.7, From = -1, Lean = 1.2,
+		Name = "Shark1", Kind = "Reef", Shot = "Shark", Size = 2.1, Speed = 1.7, From = -0.4, Lean = 1.2,
 		Points = { v(-3.2, -9.9, -21.5), v(-3.7, -10.5, -16.5), v(-2.2, -10.9, -11.5), v(-0.5, -11, -7.5), v(-0.2, -10.9, -4), v(1.4, -10.2, 2), v(3, -9, 10) },
 	},
 	-- Behind it, and away again over the sand.
 	{
-		Name = "Shark2", Kind = "Blacktip", Shot = "Shark", Size = 1.6, Speed = 1.55, From = -2.5, Lean = 1.4,
+		Name = "Shark2", Kind = "Blacktip", Shot = "Shark", Size = 1.6, Speed = 1.55, From = -3, Lean = 1.4,
 		Points = { v(-1.6, -9, -28), v(-1.2, -9.4, -22), v(-0.4, -9.8, -16.5), v(1.6, -10, -12.6), v(4, -9.6, -13), v(5.4, -8.8, -17), v(6, -8, -24), v(6, -7.4, -32) },
 	},
 	{
@@ -38,18 +41,32 @@ Paths.Ways = {
 		Points = { v(-14, -6, -24), v(-6, -5.4, -25), v(2, -5.4, -24), v(10, -6, -22), v(18, -6, -22) },
 	},
 	{
-		Name = "Turtle", Kind = "Turtle", Shot = "Turtle", Size = 1.05, Speed = 1.75, From = -1, Lean = 0.7,
-		Points = { v(-22.6, -3.1, 13.4), v(-22.9, -2.9, 8), v(-22.7, -2.6, 2), v(-22, -2.4, -4), v(-20.8, -1.9, -11), v(-19, -1.4, -18) },
+		Name = "Turtle", Kind = "Turtle", Shot = "Turtle", Size = 1.05, Speed = 1.15, From = -1, Lean = 1,
+		Points = { v(-22.4, -3.0, 13.2), v(-22.3, -2.7, 9.5), v(-21.9, -2.4, 5.5), v(-21.7, -2.3, 1.5), v(-21.2, -1.9, -2.5), v(-19.6, -1.5, -6), v(-17, -1.2, -9) },
 	},
 	{
-		Name = "Hammer", Kind = "Hammer", Shot = "Blue", Size = 3.2, Speed = 1.7, From = -1, Lean = 1,
-		Points = { v(50, -9.4, -20), v(47.6, -9.4, -12), v(45.4, -9, -5), v(45, -8.6, 2), v(47, -8.4, 9), v(51, -8.4, 16) },
+		Name = "Hammer", Kind = "Hammer", Shot = "Blue", Size = 3.2, Speed = 1.7, From = 0, Lean = 1,
+		Points = { v(56, -9.6, -16), v(51.4, -10, -10.5), v(47, -10, -5.6), v(43.8, -9.8, -0.4), v(43, -9.4, 5), v(44.6, -9, 11) },
 	},
 	{
-		Name = "Manta", Kind = "Manta", Shot = "Manta", Size = 4, Speed = 1.9, From = -1, Lean = 1.6,
-		Points = { v(-6, -4.4, -2), v(-3.6, -4.6, 5), v(-1.8, -5, 12), v(-0.6, -5.2, 18), v(3, -5, 23), v(8, -4.8, 21), v(10, -5, 14), v(8, -5.2, 6) },
+		Name = "Manta", Kind = "Manta", Shot = "Manta", Size = 4, Speed = 2.2, From = 0, Lean = 1.5,
+		Points = { v(4.4, -5.6, 8), v(5.2, -5.4, 13), v(3.6, -5.3, 17), v(-0.5, -5.3, 18.7), v(-4.4, -5.4, 17.2), v(-6.2, -5.6, 13), v(-6.2, -5.8, 7), v(-4.6, -6, 0), v(-2, -6, -7) },
+	},
+	-- On the sand before the eye, until the sharks come.
+	{
+		Name = "Ray", Kind = "Ray", Shot = "Shark", Size = 0.62, Speed = 0.95, From = 0, Rest = 3.6, Lean = 0.8,
+		Points = { v(-0.55, 0.02, -7.3), v(0.6, 0.22, -8.3), v(2.4, 0.34, -9.4), v(3.8, 0.4, -11.6), v(4.2, 0.5, -14.5), v(3.6, 0.6, -18) },
 	},
 } :: { Way }
+
+-- A ray's heights are over the sand.
+for _, way in Paths.Ways do
+	if way.Kind == "Ray" then
+		for index, point in way.Points do
+			way.Points[index] = v(point.X, Ground.Sand(point.X, point.Z) + point.Y, point.Z)
+		end
+	end
+end
 
 -- Sharks that go round the ball of jacks: how far out, how high, metres a second and where they begin.
 local BALL = v(52, -8.5, -6)
@@ -121,7 +138,14 @@ end
 -- Metres swum at a second of the film.
 function Paths.Metres(name: string, clock: number): number
 	local ruler = rulers[name]
-	return (clock - ruler.Start - ruler.Way.From) * ruler.Way.Speed
+	local way = ruler.Way
+	local seconds = clock - ruler.Start - way.From
+	if way.Rest then
+		-- It gathers speed within a second.
+		local since = math.max(seconds - way.Rest, 0)
+		seconds = since - 0.9 * (1 - math.exp(-since / 0.9))
+	end
+	return seconds * way.Speed
 end
 
 -- Where an animal is, looking along -Z, and how sharply its way turns: radians a metre, to the right and up.

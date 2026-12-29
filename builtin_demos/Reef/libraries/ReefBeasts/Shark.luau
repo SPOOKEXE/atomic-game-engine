@@ -92,8 +92,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 			float own = smoothstep(tall, tall * 0.7, abs(high)) * smoothstep(0.02, 0.035, abs(p.x));
 			float d = p.z - at;
 			slope += own * 0.55 * smoothstep(-0.0095, -0.001, d) * (1.0 - smoothstep(-0.001, 0.0006, d));
-			float slot = own * (1.0 - smoothstep(0.0006, 0.0019, abs(d - 0.0004)));
-			colour = mix(colour, vec3(0.03, 0.02, 0.018), slot * 0.92);
+			float slot = own * (1.0 - smoothstep(0.0004, 0.0016, abs(d - 0.0004)));
+			colour = mix(colour, vec3(0.03, 0.02, 0.018), slot * 0.78);
 			shade *= 1.0 - 0.35 * own * (1.0 - smoothstep(0.0, 0.005, abs(d)));
 		}
 		// The line along the side it feels the water with.
@@ -165,8 +165,10 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Roughness = mix(0.42, 0.55, blots);
 	o.Specular = 0.42;
 	o.Occlusion = shade;
+	// The sand and the lit water throw light back up at what turns away from the sun.
+	o.Emissive = colour * lighting.OutdoorAmbient.rgb * vec3(0.20, 0.27, 0.27) * (0.55 - 0.5 * n.y) * shade;
 	// Light comes through the thin back of a fin.
-	if (what > 0.5 && what < 1.5) o.Emissive = colour * lighting.Direct.rgb * 0.06 * smoothstep(0.3, 0.9, b.y);
+	if (what > 0.5 && what < 1.5) o.Emissive += colour * lighting.Direct.rgb * 0.06 * smoothstep(0.3, 0.9, b.y);
 }
 ]]
 
@@ -432,6 +434,58 @@ local function Eyes(b: Mesh.Builder, at: Vector3, out: Vector3, wide: number)
 	end
 end
 
+-- A scalloped hammerhead behind its head: slimmer in front, with a tall back fin.
+local HAMMER = {
+	{ 0.000, 0.0300, 0.0000, 0.0000, 0.0000, 0.0000, 2.0, 2.0 },
+	{ 0.060, 0.0420, 0.0000, 0.0300, 0.0140, 0.0140, 2.0, 2.0 },
+	{ 0.130, 0.0700, 0.0000, 0.0440, 0.0230, 0.0210, 2.0, 2.1 },
+	{ 0.200, 0.1050, 0.0000, 0.0450, 0.0350, 0.0290, 2.0, 2.1 },
+	{ 0.280, 0.1500, 0.0000, 0.0480, 0.0500, 0.0400, 2.0, 2.1 },
+	{ 0.370, 0.2100, 0.0000, 0.0530, 0.0640, 0.0510, 1.9, 2.1 },
+	{ 0.470, 0.2900, 0.0000, 0.0560, 0.0740, 0.0590, 1.85, 2.1 },
+	{ 0.560, 0.3700, 0.0000, 0.0530, 0.0710, 0.0600, 1.85, 2.0 },
+	{ 0.650, 0.4500, 0.0010, 0.0460, 0.0600, 0.0560, 1.9, 2.0 },
+	{ 0.740, 0.5400, 0.0025, 0.0360, 0.0480, 0.0470, 1.95, 2.0 },
+	{ 0.820, 0.6200, 0.0040, 0.0265, 0.0370, 0.0370, 2.0, 2.0 },
+	{ 0.880, 0.6850, 0.0055, 0.0190, 0.0280, 0.0290, 2.0, 2.0 },
+	{ 0.940, 0.7350, 0.0080, 0.0145, 0.0220, 0.0230, 2.0, 2.0 },
+	{ 0.970, 0.7650, 0.0110, 0.0098, 0.0180, 0.0190, 1.9, 1.9 },
+	{ 0.985, 0.7850, 0.0140, 0.0050, 0.0130, 0.0140, 1.8, 1.8 },
+	{ 1.000, 0.8000, 0.0160, 0.0006, 0.0060, 0.0060, 1.7, 1.7 },
+}
+
+-- Its head from above, by the distance from the middle: front edge with its notches, back edge, half thickness.
+local FOIL = Loft.Keys({
+	{ 0.000, 0.0140, 0.1080, 0.0190 },
+	{ 0.022, 0.0070, 0.1060, 0.0188 },
+	{ 0.046, 0.0060, 0.0980, 0.0172 },
+	{ 0.062, 0.0125, 0.0920, 0.0155 },
+	{ 0.084, 0.0135, 0.0860, 0.0132 },
+	{ 0.108, 0.0260, 0.0830, 0.0115 },
+	{ 0.126, 0.0400, 0.0810, 0.0105 },
+	{ 0.138, 0.0570, 0.0740, 0.0060 },
+	{ 0.140, 0.0650, 0.0670, 0.0010 },
+})
+
+local HAMMER_FINS: Fins = {
+	Dorsal = {
+		At = 0.272,
+		Front = { { 0, -0.006 }, { 0.024, 0.046 }, { 0.052, 0.094 }, { 0.082, 0.126 }, { 0.106, 0.138 } },
+		Back = { { 0.092, -0.006 }, { 0.118, 0.006 }, { 0.088, 0.044 }, { 0.090, 0.094 }, { 0.106, 0.138 } },
+	},
+	Second = {
+		At = 0.628,
+		Front = { { 0, -0.004 }, { 0.010, 0.012 }, { 0.022, 0.021 }, { 0.034, 0.024 } },
+		Back = { { 0.030, -0.004 }, { 0.072, 0.004 }, { 0.046, 0.013 }, { 0.036, 0.024 } },
+	},
+	Pectoral = {
+		At = 0.215,
+		Front = { { 0, -0.010 }, { 0.016, 0.042 }, { 0.040, 0.086 }, { 0.070, 0.122 }, { 0.096, 0.138 } },
+		Back = { { 0.058, -0.010 }, { 0.080, 0.020 }, { 0.078, 0.060 }, { 0.088, 0.104 }, { 0.098, 0.138 } },
+	},
+	Tail = REEF_FINS.Tail,
+}
+
 local shader: string?
 local shapes: { [string]: Mesh.Shape } = {}
 
@@ -444,15 +498,41 @@ local function Reef(): Mesh.Shape
 	return Mesh.Finish(b, "ReefSharkMesh", false, 0.12)
 end
 
+local function Hammer(): Mesh.Shape
+	local b = Mesh.New(24000)
+	local body = Loft.Body(HAMMER)
+	Skin(b, body, 130)
+	-- The head is a wing across the front, thickest in the middle where the body grows out of it.
+	Loft.Lay(b, {
+		Rows = 97,
+		Row = 41,
+		Closed = true,
+		At = function(u: number, v: number): Vector3
+			local x = math.sin((u - 0.5) * math.pi) * 0.140
+			local far, turn = math.abs(x), v * 2 * math.pi
+			local depth = 0.5 - 0.5 * math.cos(turn)
+			local front, back = FOIL(far, 2), FOIL(far, 3)
+			local thick = FOIL(far, 4) * Loft.Foil(depth) * (if turn <= math.pi then 1 else 0.85)
+			return Vector3.new(x, if turn <= math.pi then thick else -thick, front + (back - front) * depth) + Move(0)
+		end,
+		Data = function(_, _u: number, v: number, place: Vector3, normal: Vector3)
+			Mesh.Row(b, 0, place.Z + NOSE, math.clamp(math.sin(v * 2 * math.pi) * 1.5, -1, 1), 0, 0)
+			Mesh.Row(b, 1, 0, 0, 0.93 + 0.07 * normal.Y, 0)
+			Mesh.Row(b, 2, place.X, place.Y, place.Z, 0)
+		end,
+	})
+	AddFins(b, body, HAMMER_FINS)
+	Eyes(b, Vector3.new(0.1345, 0.0005, 0.0600), Vector3.new(1, 0.05, -0.35), 0.0085)
+	return Mesh.Finish(b, "ReefHammerMesh", false, 0.12)
+end
+
 -- `kind` is "Reef", "Blacktip" or "Hammer". `size` is its length in metres.
 function Shark.New(name: string, kind: string, size: number, seed: number, parent: Instance): MeshPart
 	local look = shader or Look.Shader("ReefSharkLook", SHADER)
 	shader = look
-	local shape = shapes[if kind == "Hammer" then kind else "Reef"]
-	if shape == nil then
-		shape = Reef()
-		shapes.Reef = shape
-	end
+	local body = if kind == "Hammer" then kind else "Reef"
+	local shape = shapes[body] or (if kind == "Hammer" then Hammer() else Reef())
+	shapes[body] = shape
 	local material = Look.Material(`Reef{name}Skin`, look, {
 		Values = { size = size, seed = seed, kind = if kind == "Hammer" then 2 elseif kind == "Blacktip" then 1 else 0 },
 	})

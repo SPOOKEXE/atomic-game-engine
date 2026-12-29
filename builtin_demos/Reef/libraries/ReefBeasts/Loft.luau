@@ -8,6 +8,12 @@ local Mesh = require(script.Parent.Parent.ReefKit.Mesh)
 
 local Loft = {}
 
+-- 0 below `low`, 1 above `high`, and a soft step between.
+function Loft.Smooth(low: number, high: number, x: number): number
+	local t = math.clamp((x - low) / (high - low), 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
 -- Reads a table of rows by its first column: `keys(at, column)`. The line runs through every row without going
 -- past the highest or the lowest of two neighbours.
 export type Keys = (at: number, column: number) -> number
