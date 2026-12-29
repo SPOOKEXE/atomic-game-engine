@@ -82,6 +82,11 @@ namespace engine::scene {
 			return Elements;
 		}
 
+		// How many editable meshes some collider names. The others are only drawn.
+		size_t MeshCount() const {
+			return Wishes.size();
+		}
+
 		// The colliders whose mesh collides through cells, sorted by entity. They may
 		// be cells themselves, or stand where they get none.
 		std::span<const ecs::Entity> Cut() const {

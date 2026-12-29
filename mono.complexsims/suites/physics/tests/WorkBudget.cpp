@@ -167,6 +167,34 @@ TEST_CASE("row admission refuses before any body integrates", "[physics][work-bu
 	CHECK(CopyPhysicsObservationRecords(store).empty());
 }
 
+TEST_CASE("meshes that no collider names are drawn and are no physics work", "[physics][work-budget]") {
+	ecs::Store store("work.drawn");
+	PreparePhysicsWorld(store);
+	PhysicsWorkLimits limits;
+	limits.EditableMeshes = 2;
+	SetPhysicsWorkLimits(store, limits);
+	const auto mesh = [&](bool collides) {
+		const ecs::Entity owner = store.CreateInstance(scene::EditableMeshClass(), "Leaf");
+		scene::EditableMesh made;
+		made.Positions = {{0, 0, 0}, {1, 0, 0}, {0, 0, 1}, {0, 1, 0}};
+		made.Indices = {0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3};
+		store.Set(owner, std::move(made));
+		if (!collides) return;
+		scene::Collider collider;
+		collider.Shape = scene::ShapeKind::Mesh;
+		collider.Geometry = scene::EditableMeshContentName(store, owner);
+		store.Set(owner, scene::Transform{});
+		store.Set(owner, collider);
+	};
+	ecs::Scheduler scheduler;
+	RegisterPhysicsSystems(scheduler);
+	for (int count = 0; count < 40; ++count)
+		mesh(count % 20 == 0);
+	CHECK_NOTHROW(scheduler.Tick(store, TICK));
+	mesh(true);
+	CHECK_THROWS(scheduler.Tick(store, TICK));
+}
+
 TEST_CASE("a world of a million still parts opens within the default limits", "[physics][work-budget]") {
 	ecs::Store store("work.million");
 	PreparePhysicsWorld(store);

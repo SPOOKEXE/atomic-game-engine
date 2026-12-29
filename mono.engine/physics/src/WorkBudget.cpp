@@ -592,7 +592,7 @@ namespace engine::physics {
 		AdmitPhysicsCount(
 			store,
 			PhysicsWorkStage::Admission,
-			store.Query<const scene::EditableMesh>().Count(),
+			scene::ShapedCollidersOf(store).MeshCount(),
 			limits.EditableMeshes,
 			"editable meshes"
 		);

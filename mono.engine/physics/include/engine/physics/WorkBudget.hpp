@@ -45,7 +45,8 @@ namespace engine::physics {
 		uint64_t Joints = 4'096;
 		// Local bodies carrying copied contact geometry.
 		uint64_t CopiedBodies = 4'096;
-		// Editable mesh rows admitted before collision refresh.
+		// Editable meshes that colliders name, admitted before collision refresh. A mesh that is
+		// only drawn, as those of a plant are, is not one.
 		uint64_t EditableMeshes = 1'024;
 		// Total catalogue, geometry and collided editable array elements. An
 		// imported Roblox place with two million terrain triangles holds about
