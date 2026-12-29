@@ -450,6 +450,63 @@ namespace {
 	}
 }
 
+TEST_CASE("the lumps of a fog volume run on across the cells of their noise", "[render][gpu][volume]") {
+	FixtureDevice fixture;
+	fixture.Initialise();
+	const core::Name pipeline("volume.gpu.lumps");
+	InstallCapturePipeline(fixture.Render, pipeline, core::Name("volume-lumps-test-boundary"));
+
+	SceneTarget target{EXTENT, EXTENT};
+	View view;
+	view.World = 226;
+	view.WorldName = core::Name("volume.gpu.lumps.world");
+	view.Pipeline = pipeline;
+	view.Target = &target;
+	view.Camera.FieldOfViewRadians = 0.8f;
+	view.Camera.NearPlane = 0.25f;
+	view.Camera.FarPlane = 32.0f;
+	view.OverrideLighting = true;
+	view.Lighting.Ambient = {1.0f, 1.0f, 1.0f};
+	view.Lighting.OutdoorAmbient = {};
+	view.Lighting.Direct = {};
+
+	// Thin along the view, so what is seen is one slice of the noise with cells of some 13 pixels.
+	scene::VolumeState &fog = view.Lighting.Volumes[0];
+	fog = Volume({1.0f, 1.0f, 1.0f});
+	fog.Frame.Position = {0.0f, 0.0f, -6.0f};
+	fog.HalfExtent = {6.0f, 6.0f, 0.25f};
+	fog.Density = 1.0f;
+	fog.Extinction = 2.0f;
+	fog.NoiseScale = 1.0f;
+	fog.NoiseStrength = 1.0f;
+	view.Lighting.VolumeCount = 1;
+
+	OverlayImage overlay;
+	for (uint32_t seed = 41; seed < 50; seed++) {
+		fog.Seed = seed;
+		REQUIRE(fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).Ran(core::Name("fog")));
+		const CapturedImage image = CaptureResource(
+			fixture.Render, core::Name("tonemapped"), view.Slot, EXTENT, EXTENT, ImageFormat::Rgba8Unorm
+		);
+		const auto red = [&image](uint32_t x, uint32_t y) {
+			return int(std::to_integer<uint8_t>(image.Bytes[y * image.RowStrideBytes + x * 4]));
+		};
+		int least = 255, most = 0, step = 0;
+		for (uint32_t y = 2; y < EXTENT; y++) {
+			for (uint32_t x = 2; x < EXTENT; x++) {
+				const int here = red(x, y);
+				least = std::min(least, here);
+				most = std::max(most, here);
+				step = std::max(step, std::abs(here - red(x - 2, y)));
+				step = std::max(step, std::abs(here - red(x, y - 2)));
+			}
+		}
+		INFO("seed " << seed << ": from " << least << " to " << most << ", largest step " << step);
+		CHECK(most - least > 60);
+		CHECK(step * 3 < most - least);
+	}
+}
+
 TEST_CASE("local lights scatter in fog and are shadowed by the media between", "[render][gpu][volume]") {
 	FixtureDevice fixture;
 	fixture.Initialise();

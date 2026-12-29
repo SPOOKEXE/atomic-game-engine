@@ -82,12 +82,20 @@ layout(set = 3, binding = 3) uniform Vortices {
 #define MEDIUM_SHADOW_SAMPLER 1
 #include "medium-lighting.glsl"
 
-float Hash(vec3 point) {
-	return fract(sin(dot(point, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
+// A value from 0 to 1 for a corner of the noise's cells. It is worked out in whole numbers, as the cells
+// that share a corner have to agree on it to the last bit, or their sides show as straight steps.
+float Hash(ivec3 corner) {
+	uvec3 key = uvec3(corner) * uvec3(0x8da6b343u, 0xd8163841u, 0xcb1ab31fu);
+	uint h = key.x ^ key.y ^ key.z;
+	h ^= h >> 16;
+	h *= 0x7feb352du;
+	h ^= h >> 15;
+	h *= 0x846ca68bu;
+	return float(h >> 8) * (1.0 / 16777216.0);
 }
 
 struct NoiseCache {
-	uvec3 CellBits;
+	ivec3 Cell;
 	float Corner000;
 	float Corner100;
 	float Corner010;
@@ -100,20 +108,19 @@ struct NoiseCache {
 };
 
 float Noise(vec3 point, inout NoiseCache cache) {
-	vec3 cell = floor(point);
+	ivec3 cell = ivec3(floor(point));
 	vec3 fraction = fract(point);
 	fraction = fraction * fraction * (3.0 - 2.0 * fraction);
-	uvec3 key = floatBitsToUint(cell);
-	if (!cache.Valid || any(notEqual(key, cache.CellBits))) {
-		cache.Corner000 = Hash(cell + vec3(0.0, 0.0, 0.0));
-		cache.Corner100 = Hash(cell + vec3(1.0, 0.0, 0.0));
-		cache.Corner010 = Hash(cell + vec3(0.0, 1.0, 0.0));
-		cache.Corner110 = Hash(cell + vec3(1.0, 1.0, 0.0));
-		cache.Corner001 = Hash(cell + vec3(0.0, 0.0, 1.0));
-		cache.Corner101 = Hash(cell + vec3(1.0, 0.0, 1.0));
-		cache.Corner011 = Hash(cell + vec3(0.0, 1.0, 1.0));
-		cache.Corner111 = Hash(cell + vec3(1.0, 1.0, 1.0));
-		cache.CellBits = key;
+	if (!cache.Valid || cell != cache.Cell) {
+		cache.Corner000 = Hash(cell + ivec3(0, 0, 0));
+		cache.Corner100 = Hash(cell + ivec3(1, 0, 0));
+		cache.Corner010 = Hash(cell + ivec3(0, 1, 0));
+		cache.Corner110 = Hash(cell + ivec3(1, 1, 0));
+		cache.Corner001 = Hash(cell + ivec3(0, 0, 1));
+		cache.Corner101 = Hash(cell + ivec3(1, 0, 1));
+		cache.Corner011 = Hash(cell + ivec3(0, 1, 1));
+		cache.Corner111 = Hash(cell + ivec3(1, 1, 1));
+		cache.Cell = cell;
 		cache.Valid = true;
 	}
 	float a = cache.Corner000;
@@ -189,7 +196,7 @@ float SmoothVortexMedium(Volume volume, uint index, vec3 world) {
 
 // Two sizes of noise at once, 0 to 1.
 float Lumps(vec3 point) {
-	NoiseCache cache = NoiseCache(uvec3(0u), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
+	NoiseCache cache = NoiseCache(ivec3(0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
 	float coarse = Noise(point, cache);
 	cache.Valid = false;
 	return 0.68 * coarse + 0.32 * Noise(point * 2.7 + 19.0, cache);
@@ -285,7 +292,7 @@ float DensityAt(Volume volume, uint index, vec3 world, bool lumpy, out float sky
 }
 
 float DensityAt(Volume volume, uint index, vec3 world, bool lumpy, out float sky) {
-	NoiseCache cache = NoiseCache(uvec3(0u), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
+	NoiseCache cache = NoiseCache(ivec3(0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
 	return DensityAt(volume, index, world, lumpy, sky, cache);
 }
 
@@ -347,7 +354,7 @@ float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 	float sky;
 	// Reuse only one cell's corners within this volume's light ray. Each
 	// density sample still evaluates its own interpolation and edge fade.
-	NoiseCache cache = NoiseCache(uvec3(0u), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
+	NoiseCache cache = NoiseCache(ivec3(0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false);
 	for (uint index = 0u; index < 32u; index++) {
 		if (index >= steps) {
 			break;
