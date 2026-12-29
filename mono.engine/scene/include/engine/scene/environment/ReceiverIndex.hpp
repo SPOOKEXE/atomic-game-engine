@@ -63,7 +63,19 @@ namespace engine::scene {
 			uint32_t Second = 0;
 		};
 
-		uint32_t Split(uint32_t first, uint32_t count);
+		// Some receivers and the node that is to hold them.
+		struct Stretch {
+			uint32_t First = 0;
+			uint32_t Count = 0;
+			uint32_t Node = 0;
+		};
+
+		// Makes the node of a stretch.
+		//
+		// @return Whether it has children, which are then in `near` and `far`.
+		bool Split(const Stretch &stretch, Stretch &near, Stretch &far);
+		// The same for all that is under it.
+		void SplitAll(const Stretch &stretch);
 
 		// The receivers that are no proper box come first and are always looked at.
 		std::vector<Extent> Receivers;

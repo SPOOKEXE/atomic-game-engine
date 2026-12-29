@@ -62,7 +62,8 @@ TEST_CASE("the nearest receivers of many places are those of a plain walk", "[sc
 	// One index throughout, so that each course also follows a larger or smaller one.
 	ReceiverIndex index;
 	std::vector<ReceiverDistance> answers;
-	for (const size_t count : {size_t{0}, size_t{1}, size_t{7}, size_t{3000}, size_t{260}, size_t{40}}) {
+	for (const size_t count :
+		 {size_t{0}, size_t{1}, size_t{7}, size_t{3000}, size_t{9000}, size_t{260}, size_t{40}}) {
 		CAPTURE(count);
 		std::vector<AABB> boxes;
 		for (size_t at = 0; at < count; at++) {
