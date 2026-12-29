@@ -108,6 +108,31 @@ namespace engine::render {
 		const std::array<double, 3> &anchor
 	);
 
+	// The far grass of the layers, for `terrain-turf.glsl`. An index without a layer has none,
+	// and neither has a layer that starts at a distance.
+	//
+	// @param focalPixels How many pixels a metre is one metre from the eye.
+	TerrainTurfUniforms TerrainTurfFor(std::span<const scene::TerrainLayer> layers, float focalPixels);
+
+	// Which slices of far grass are drawn over a chunk.
+	struct TerrainTurfSlices {
+		// Metres the tallest grass of any layer stands.
+		float Tall = 0.0f;
+		// Metres from the eye between which there is any.
+		float From = 0.0f, To = 0.0f;
+		float FocalPixels = 0.0f;
+
+		explicit TerrainTurfSlices(const TerrainTurfUniforms &turf);
+		// How many a chunk gets whose box is as low and high from the eye, zero for none.
+		uint32_t CountOf(const glm::vec3 &low, const glm::vec3 &high) const;
+		// Metres one of `count` lies over the ground. The first is the highest, so that it
+		// hides what it covers of the others.
+		float AboveOf(uint32_t slice, uint32_t count) const;
+	};
+
+	// The most slices of far grass over a chunk.
+	inline constexpr uint32_t MAXIMUM_TURF_SLICES = 12;
+
 	// What the colour map of a layer counts as while it is not here: about the mean of
 	// photographed grass, wood floor, sand, stones and rock. A layer's own colour is a tint of
 	// its map, so over plain white the ground would lie there like snow.
@@ -153,6 +178,8 @@ namespace engine::render {
 		core::Vector3 Eye;
 		// Which of the frame's views it is, for two views of one world.
 		uint32_t Slot = 0;
+		// How many pixels a metre is one metre from the camera.
+		float FocalPixels = 0.0f;
 	};
 
 	// What the last prepared view's ground came to.
@@ -161,6 +188,8 @@ namespace engine::render {
 		uint32_t Triangles = 0;
 		std::array<uint32_t, size_t(TerrainEye::Count)> Drawn{};
 		std::array<uint32_t, size_t(TerrainEye::Count)> DrawnTriangles{};
+		// Of the far grass, over all its slices.
+		uint32_t TurfTriangles = 0;
 		// Boxes that were looked at to tell which chunks are drawn, and the bytes that say
 		// it to the device. None while the ground, the eye and the sun are as they were.
 		uint32_t Looked = 0;
@@ -291,6 +320,10 @@ namespace engine::render {
 		struct Block {
 			SDL_GPUBuffer *Vertices = nullptr, *Indices = nullptr;
 		};
+		// A slice of far grass over a chunk: `TerrainChunkRow`, then metres over the ground.
+		struct TurfRow {
+			glm::vec4 Chunk, Slice;
+		};
 		// Draws of chunks in one block, which one call makes.
 		struct Run {
 			uint32_t Block = 0, First = 0, Count = 0;
@@ -333,6 +366,14 @@ namespace engine::render {
 			Buffer Table;
 			// Of one look each.
 			std::array<Calls, size_t(TerrainEye::Count)> Own;
+			// The camera's chunks again with a slice of far grass each, their rows, and what
+			// they were listed for.
+			//@{
+			Calls Turf;
+			Buffer TurfTable;
+			TerrainTurfUniforms TurfOf;
+			uint32_t TurfTriangles = 0;
+			//@}
 			// Made for a set, whoever looks.
 			uint64_t SightSet = 0;
 			TerrainSight Sight;
@@ -410,7 +451,18 @@ namespace engine::render {
 		);
 		// Tells the vertex stage of a ground pass where a look is.
 		void PushDraw(SDL_GPUCommandBuffer *command, const PassClip &fromEye, bool above);
-		void BindBlock(SDL_GPURenderPass *pass, uint32_t block);
+		void BindBlock(SDL_GPURenderPass *pass, uint32_t block, const Buffer &rows);
+		// Lists the slices of far grass over the chunks the camera sees.
+		void ListTurf(Listed &list);
+		// Binds what the ground's own colours are read from.
+		void BindCover(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, float mipBias);
+		void DrawTurf(
+			RendererAccess::Impl &state,
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			const PassClip &fromEye,
+			TargetFormats formats
+		);
 		// Draws what a look sees.
 		//
 		// @return How many draw calls that took.
@@ -431,8 +483,9 @@ namespace engine::render {
 		bool Tried = false, Ready = false;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,
-					  *LayerFragment = nullptr, *ReliefFragment = nullptr, *MaskFragment = nullptr;
-		TargetPipeline Surface, Shadow, Picture, Mask;
+					  *LayerFragment = nullptr, *ReliefFragment = nullptr, *MaskFragment = nullptr,
+					  *TurfVertex = nullptr, *TurfFragment = nullptr;
+		TargetPipeline Surface, Shadow, Picture, Mask, TurfSurface;
 		SDL_GPUGraphicsPipeline *LayerPipeline = nullptr, *ReliefPipeline = nullptr;
 		SDL_GPUSampler *Tiled = nullptr;
 		// For ground without maps, which reads neither.
@@ -457,6 +510,7 @@ namespace engine::render {
 		// Which set of chunks it shows, and from where in the world.
 		uint64_t ShownContent = 0;
 		std::vector<glm::vec4> ChunkRows;
+		std::vector<TurfRow> TurfRows;
 		std::vector<uint32_t> Seen;
 		// The draws of the look that is being listed, by block.
 		std::vector<std::vector<SDL_GPUIndexedIndirectDrawCommand>> Sorted;
@@ -467,6 +521,7 @@ namespace engine::render {
 		glm::vec4 Morph{0.0f}, Shift{0.0f};
 		TerrainRulesUniforms Rules;
 		TerrainColoursUniforms Colours;
+		TerrainTurfUniforms Turf;
 		Calls Inner;
 		SDL_GPUTransferBuffer *Staging = nullptr;
 		uint32_t StagingBytes = 0;

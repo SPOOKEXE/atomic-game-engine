@@ -118,6 +118,17 @@ namespace engine::scene {
 		// Metres from the edge of a river or a pond of the ground that it covers, with the
 		// bed, or zero for one that lies everywhere. Not for one with a `From`.
 		float NearWater = 0.0f;
+		// Grass past the last real plant: slices of the ground itself, each with the tufts
+		// that reach so high. How many metres it stands, zero for none, how far from the eye
+		// it is whole, which it grows to over the two fifths before that, and how many metres
+		// lie between its tufts. Its blades have the ground's colour times `TurfColour`. Not
+		// for a layer with a `From`.
+		//@{
+		float TurfHeight = 0.0f;
+		float TurfFrom = 60.0f;
+		float TurfSize = 0.6f;
+		core::Color3 TurfColour{1.0f, 1.0f, 1.0f};
+		//@}
 		// Which layer it is, which is what a painted corner stores.
 		uint8_t Index = 0;
 		// Off leaves the layer to brushes and scripts.

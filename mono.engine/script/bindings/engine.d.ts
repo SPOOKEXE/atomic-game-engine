@@ -6104,6 +6104,10 @@ declare interface TerrainLayer extends Instance {
 	Roughness: number;
 	SlopeBlend: number;
 	TileSize: number;
+	TurfColor: Color3;
+	TurfFrom: number;
+	TurfHeight: number;
+	TurfSize: number;
 }
 
 // --- the bus services ------------------------------------------------------

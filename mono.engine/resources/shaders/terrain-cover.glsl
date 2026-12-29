@@ -139,15 +139,34 @@ vec4 TerrainCrowns(vec2 place, vec3 way, vec3 normal, float facing, float size, 
 	return crown;
 }
 
+// What `TerrainWeightsWide` says of a pixel, and how far the ground goes to the next ones.
+struct TerrainCovers {
+	uvec4 Ids;
+	vec4 Weights;
+	uint FarId;
+	float FarShare;
+	vec3 PlaceX, PlaceY;
+};
+
 // @param shore Metres from the edge of the nearest river, as `TerrainWeightsWide` wants it.
-TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) {
-	vec3 placeX = dFdx(place) * terrainColours.Kind.y, placeY = dFdy(place) * terrainColours.Kind.y;
+TerrainCovers TerrainCoversAt(vec3 place, vec3 normal, vec4 painted[4], float shore) {
+	TerrainCovers covers;
+	covers.PlaceX = dFdx(place) * terrainColours.Kind.y;
+	covers.PlaceY = dFdy(place) * terrainColours.Kind.y;
+	TerrainWeightsWide(
+		place, normal, painted, shore, max(length(covers.PlaceX), length(covers.PlaceY)), covers.Ids, covers.Weights,
+		covers.FarId, covers.FarShare
+	);
+	return covers;
+}
+
+TerrainSurface TerrainCovered(vec3 place, vec3 normal, TerrainCovers covers) {
+	vec3 placeX = covers.PlaceX, placeY = covers.PlaceY;
 	float width = max(length(placeX), length(placeY));
-	uvec4 ids;
-	vec4 weights;
-	uint farId;
-	float farShare;
-	TerrainWeightsWide(place, normal, painted, shore, width, ids, weights, farId, farShare);
+	uvec4 ids = covers.Ids;
+	vec4 weights = covers.Weights;
+	uint farId = covers.FarId;
+	float farShare = covers.FarShare;
 	bool mapped = terrainColours.Kind.x > 0.5;
 	TerrainSurface surface = TerrainSurface(vec3(0.0), 0.0, normal, 1.0, 0.0, SCATTER_NONE);
 	if (mapped) {
@@ -240,4 +259,8 @@ TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) 
 		}
 	}
 	return surface;
+}
+
+TerrainSurface TerrainAt(vec3 place, vec3 normal, vec4 painted[4], float shore) {
+	return TerrainCovered(place, normal, TerrainCoversAt(place, normal, painted, shore));
 }

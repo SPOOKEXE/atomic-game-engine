@@ -355,6 +355,85 @@ TEST_CASE("layers lie by slope, height, distance and paint, near by and far off"
 	}
 }
 
+TEST_CASE(
+	"far grass stands on its own layer past the last plant and keeps its colour", "[render][terrain][gpu]"
+) {
+	constexpr int WIDE = 640, HIGH = 360;
+	constexpr float FROM = 90.0f, TALL = 1.2f;
+	GroundWorld world(WIDE, HIGH);
+	world.Recipe().Generator = core::Name("terrain_picture.Rough");
+	world.Recipe().Enabled = true;
+	world.Recipe().VerticalExtent = 300.0f;
+	world.Settings().Horizon = 4000.0f;
+	const ecs::Entity grass = world.AddLayer("Grass", {.Colour = {0.1f, 0.35f, 0.05f}, .Index = 0});
+	world.AddLayer(
+		"Rock", {.Colour = {0.45f, 0.42f, 0.4f}, .MinimumSlope = 11.0f, .SlopeBlend = 1.0f, .Index = 1}
+	);
+	std::array<double, 3> foot{};
+	REQUIRE(
+		scene::TerrainHit(
+			scene::TerrainSnapshotOf(world.Store), {0.0, 2000.0, 0.0}, {0.0f, -1.0f, 0.0f}, 4000.0, foot
+		)
+	);
+	const core::Vector3 eye{float(foot[0]), float(foot[1]) + 14.0f, float(foot[2])};
+	world.Seen.CameraFrame = core::CFrame::LookAt(eye, eye + core::Vector3{160.0f, -14.0f, 90.0f});
+	world.Seen.Camera.FarPlane = 8000.0f;
+	const auto turf = [&](float height, float from) {
+		auto *const layer = world.Store.GetMutable<scene::TerrainLayer>(grass);
+		layer->TurfHeight = height;
+		layer->TurfFrom = from;
+		world.Settle();
+	};
+	turf(0.0f, FROM);
+	const TerrainCounts &counts = world.Drawn().Counts();
+	CHECK(counts.TurfTriangles == 0);
+	const auto bare = world.Take("terrain-turf-none.bmp");
+	// Grass that starts past where it is a pixel tall is none.
+	turf(TALL, 3900.0f);
+	CHECK(world.Take("terrain-turf-beyond.bmp") == bare);
+	turf(TALL, FROM);
+	const auto grown = world.Take("terrain-turf.bmp");
+	INFO(counts.TurfTriangles << " triangles of far grass over " << counts.DrawnTriangles[0] << " of ground");
+	CHECK(counts.TurfTriangles > 0);
+	CHECK(counts.TurfTriangles < counts.DrawnTriangles[0] * 6);
+
+	// How far a pixel is told from its neighbours, over what is green in the bare picture.
+	double greenBefore = 0.0, greenAfter = 0.0, roughBefore = 0.0, roughAfter = 0.0;
+	size_t green = 0, stone = 0, stoneApart = 0, nearApart = 0;
+	for (int row = 0; row + 1 < HIGH; ++row)
+		for (int column = 0; column + 1 < WIDE; ++column) {
+			const size_t at = size_t(row * WIDE + column) * 4;
+			const auto lit = [&](const std::vector<uint8_t> &pixels, size_t pixel) {
+				return int(pixels[pixel]) + pixels[pixel + 1] + pixels[pixel + 2];
+			};
+			const bool apart = std::abs(lit(bare, at) - lit(grown, at)) > 12;
+			// The lowest rows are nearer than where grass begins to stand up.
+			if (row > HIGH - 40) nearApart += apart ? 1 : 0;
+			if (bare[at + 1] > bare[at] + 40) {
+				++green;
+				greenBefore += lit(bare, at);
+				greenAfter += lit(grown, at);
+				roughBefore += std::abs(lit(bare, at) - lit(bare, at + size_t(WIDE) * 4));
+				roughAfter += std::abs(lit(grown, at) - lit(grown, at + size_t(WIDE) * 4));
+			} else if (lit(bare, at) > 60) {
+				++stone;
+				stoneApart += apart ? 1 : 0;
+			}
+		}
+	INFO(
+		green << " green, light " << greenBefore / double(green) << " to " << greenAfter / double(green)
+			  << ", rough " << roughBefore / double(green) << " to " << roughAfter / double(green) << "; "
+			  << stone << " stone with " << stoneApart << " apart; " << nearApart << " apart near by"
+	);
+	REQUIRE(green > 20'000);
+	CHECK(greenAfter > greenBefore * 0.88);
+	CHECK(greenAfter < greenBefore * 1.12);
+	CHECK(roughAfter > roughBefore * 1.3);
+	// Grass in front of a stone hides its foot.
+	CHECK(stoneApart < stone / 4);
+	CHECK(nearApart == 0);
+}
+
 TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[render][terrain][gpu]") {
 	constexpr int WIDE = 640, HIGH = 360;
 	// The edge wanders in waves of 16 and 64 metres, so the picture has to be wider than one.

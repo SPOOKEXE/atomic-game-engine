@@ -16,24 +16,12 @@ namespace engine::render {
 				 {maps.Colour, maps.Normal, maps.Roughness, maps.Occlusion, maps.Height, maps.PackedPbr})
 				key = scene::TerrainMix(key, name.Id());
 			for (const float value :
-				 {layer.Colour.R,
-				  layer.Colour.G,
-				  layer.Colour.B,
-				  layer.Roughness,
-				  layer.MinimumSlope,
-				  layer.MaximumSlope,
-				  layer.MinimumHeight,
-				  layer.MaximumHeight,
-				  layer.SlopeBlend,
-				  layer.HeightBlend,
-				  layer.From,
-				  layer.CrownSize,
-				  layer.TileSize,
-				  layer.NearWater,
-				  maps.SpecularFactor,
-				  maps.Scattering,
-				  maps.Sparkle,
-				  maps.SparkleGrains})
+				 {layer.Colour.R,	   layer.Colour.G,	   layer.Colour.B,		layer.Roughness,
+				  layer.MinimumSlope,  layer.MaximumSlope, layer.MinimumHeight, layer.MaximumHeight,
+				  layer.SlopeBlend,	   layer.HeightBlend,  layer.From,			layer.CrownSize,
+				  layer.TileSize,	   layer.NearWater,	   layer.TurfHeight,	layer.TurfFrom,
+				  layer.TurfSize,	   layer.TurfColour.R, layer.TurfColour.G,	layer.TurfColour.B,
+				  maps.SpecularFactor, maps.Scattering,	   maps.Sparkle,		maps.SparkleGrains})
 				key = scene::TerrainMix(key, std::bit_cast<uint32_t>(value));
 			return scene::TerrainMix(
 				key,

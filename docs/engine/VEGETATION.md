@@ -277,7 +277,9 @@ for a picture.
   them, turned, scaled and tinted. The graphics device picks the plants in view and
   the level of each.
 - `GroundDistance` sets how far grass and flowers reach. They thin on the way, and
-  this is the number to lower first. `DetailScale` moves the distances at which
+  this is the number to lower first. Past it a terrain layer can stand on as slices with no
+  plants: give it a `TurfHeight` and make `TurfFrom` the same distance, see
+  [SMOOTH_TERRAIN.md](SMOOTH_TERRAIN.md). `DetailScale` moves the distances at which
   coarser levels take over.
 - `FarDistance` holds about 10,000 trees for each square kilometre of closed wood, 32
   bytes each on the graphics device and twice that in memory.

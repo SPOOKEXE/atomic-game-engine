@@ -181,6 +181,7 @@ namespace engine::render {
 		TerrainFrame frame;
 		frame.Eye = Prepared.GroundEye;
 		frame.Slot = uint32_t(Input.TargetSlot);
+		frame.FocalPixels = State->FocalPixels;
 		frame.Looks[size_t(TerrainEye::Camera)] = {drawn, Prepared.BehaviourMatrices.ViewProjection, true};
 		frame.Looks[size_t(TerrainEye::SunNear)] = {shadowed, Prepared.LightViewProjection, false};
 		frame.Looks[size_t(TerrainEye::SunMiddle)] = {

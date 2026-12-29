@@ -26,6 +26,8 @@ local HORIZON = 160000
 -- crown is under two pixels wide.
 local WOOD_REACH = 400
 local TREE_REACH = 4000
+-- And to the last grass.
+local GRASS_REACH = 56
 -- What is shown first: the name of a view, or "Flight". The views are in
 -- `Island.client.luau`.
 local VIEW = "Pond"
@@ -103,7 +105,14 @@ local function Layer(index: number, name: string, material: string, tile: number
 end
 
 -- Later layers lie over earlier ones.
-Layer(0, "Grass", "meadow", 3.4, Color3.new(0.66, 0.68, 0.66), {})
+-- Real grass stops at `GRASS_REACH`. From there on the ground itself is drawn a few times more, each
+-- time higher and with fewer tufts, so no meadow goes bald.
+Layer(0, "Grass", "meadow", 3.4, Color3.new(0.66, 0.68, 0.66), {
+	TurfHeight = 0.55,
+	TurfFrom = GRASS_REACH * 0.8,
+	TurfSize = 0.35,
+	TurfColor = Color3.new(0.8, 0.92, 0.75),
+})
 -- Too steep to stay a meadow, and wet enough to be green all the same.
 Layer(1, "Wood floor", "woodland", 3.2, Color3.new(0.55, 0.82, 0.58), { MinimumSlope = 24, SlopeBlend = 8 })
 Layer(2, "Sand", "beach", 9, Color3.new(0.87, 0.87, 0.90), { MaximumHeight = 3, HeightBlend = 2 })
@@ -281,7 +290,7 @@ wood.WaterLevel = 1
 wood.ViewDistance = WOOD_REACH
 wood.FarDistance = TREE_REACH
 wood.Density = 1.6
-wood.GroundDistance = 56
+wood.GroundDistance = GRASS_REACH
 -- Leaves shade the leaves behind them, so a crown is dark inside.
 wood.CrownShade = 1
 wood.LushColor = Color3.fromRGB(61, 71, 36)

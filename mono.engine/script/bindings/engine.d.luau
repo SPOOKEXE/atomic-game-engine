@@ -6565,6 +6565,10 @@ declare extern type TerrainLayer extends Instance with
 	Roughness: number
 	SlopeBlend: number
 	TileSize: number
+	TurfColor: Color3
+	TurfFrom: number
+	TurfHeight: number
+	TurfSize: number
 end
 
 -- --- the bus services ------------------------------------------------------

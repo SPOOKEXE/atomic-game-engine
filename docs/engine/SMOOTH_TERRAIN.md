@@ -56,6 +56,10 @@ most 16. They lie over each other in the order of `Index`.
 | `From` | Metres from the camera at which it starts to show. |
 | `CrownSize` | Metres between the tree tops drawn on a layer with a `From`. 0 is an even cover. |
 | `NearWater` | Metres from the edge of a river or pond that it covers, with the bed. The strip is narrower in some places and wider in others. At most 5. 0 is everywhere. |
+| `TurfHeight` | Metres that grass stands on it past the last real plant. 0 is none. See Far grass. |
+| `TurfFrom` | Metres from the camera at which that grass is whole. It grows up over the two fifths before. |
+| `TurfSize` | Metres between its tufts. |
+| `TurfColor` | What its blades multiply the layer's colour by, to match the plants near by. |
 | `Grows` | Off leaves the layer to brushes and scripts. |
 
 The edges of a layer wander by some metres, so no contour line shows. Its colour is a
@@ -106,6 +110,22 @@ at, or it paints a wood where none is. The tops are shading only, so the edge of
 stays smooth. They fade to their mean brightness before one is as small as two pixels,
 and close by where the eye looks along the ground and not down on it.
 Stands some hundred metres wide differ in their green and in how dark they are.
+
+### Far grass
+
+Plants of a `VegetationLayer` end at its `GroundDistance`, and past it a meadow is bare paint. With a `TurfHeight` the
+layer stands on there as grass with no plants: the ground itself is drawn some times more, each time higher, with only
+the tufts that reach there. That costs triangles of the ground, and past the distance where the grass is under a pixel
+high it costs nothing.
+
+```lua
+layer.TurfHeight = 0.6                 -- metres, a little under the real grass
+layer.TurfFrom = green.GroundDistance  -- where the real grass ends
+layer.TurfSize = 0.8
+layer.TurfColor = Color3.new(0.62, 0.85, 0.6)
+```
+
+Its blades have the layer's own colour. Where the plants near by are darker or greener, `TurfColor` closes the step.
 
 ## Rivers and ponds
 

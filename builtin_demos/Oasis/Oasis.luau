@@ -306,17 +306,31 @@ Layer(1, "Rippled sand", "ripples", 8, Color3.new(1.25, 1.25, 1.3), {
 	MaximumSlope = 24,
 	SlopeBlend = 8,
 })
--- Thin on the dune and dense behind it.
+-- Thin on the dune and dense behind it. Real grass thins out and stops at `GRASS_REACH`; as it does
+-- the hills put on slices of grass, which are the ground drawn a few times more and no plant.
+local GRASS_REACH = 120
+-- What makes the paint of the ground as dark and green as the blades that stand on it.
+local GRASS_BLADES = Color3.new(0.56, 0.78, 0.52)
 Layer(COVERS.Grass.Layer, "Grass", "meadow", 2.4, Color3.new(1.18, 1.30, 1.20), {
 	MinimumHeight = 3.15,
 	HeightBlend = 1.6,
 	MaximumSlope = 26,
 	SlopeBlend = 10,
+	TurfHeight = 0.9,
+	TurfFrom = GRASS_REACH * 0.75,
+	TurfSize = 0.45,
+	TurfColor = GRASS_BLADES,
 })
 Layer(3, "Cliff", "cliff", 12, Color3.new(1.25, 1.25, 1.25), { MinimumSlope = 36, SlopeBlend = 8 })
 Layer(COVERS.Shingle.Layer, "Shingle", "pebbles", 2.2, Color3.new(0.8, 0.8, 0.8), { MinimumHeight = 900 })
 Layer(COVERS.Rock.Layer, "Shelf", "ledge", 5, Color3.new(0.9, 0.9, 0.9), { MinimumHeight = 900 })
-Layer(COVERS.Dry.Layer, "Dry grass", "meadow", 3.1, Color3.new(1.45, 1.25, 1.40), { MinimumHeight = 900 })
+Layer(COVERS.Dry.Layer, "Dry grass", "meadow", 3.1, Color3.new(1.45, 1.25, 1.40), {
+	MinimumHeight = 900,
+	TurfHeight = 0.9,
+	TurfFrom = GRASS_REACH * 0.75,
+	TurfSize = 0.45,
+	TurfColor = GRASS_BLADES,
+})
 
 local random = Random.new(3)
 
@@ -593,7 +607,7 @@ green.ClimateScale = 45
 green.WaterLevel = 2.4
 green.ViewDistance = 220
 -- Over the pool to the hills behind it.
-green.GroundDistance = 120
+green.GroundDistance = GRASS_REACH
 green.Density = 1
 green.LushColor = Color3.fromRGB(70, 90, 44)
 green.DryColor = Color3.fromRGB(142, 130, 72)

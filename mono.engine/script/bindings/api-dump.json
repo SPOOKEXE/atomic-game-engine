@@ -4343,7 +4343,11 @@
 				{"kind":"property","name":"NearWater","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Roughness","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"SlopeBlend","type":"number","writable":true,"valueType":"float","storage":"field"},
-				{"kind":"property","name":"TileSize","type":"number","writable":true,"valueType":"float","storage":"field"}
+				{"kind":"property","name":"TileSize","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TurfColor","type":"Color3","writable":true,"valueType":"Color3","storage":"field"},
+				{"kind":"property","name":"TurfFrom","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TurfHeight","type":"number","writable":true,"valueType":"float","storage":"field"},
+				{"kind":"property","name":"TurfSize","type":"number","writable":true,"valueType":"float","storage":"field"}
 			]
 		},
 		{
