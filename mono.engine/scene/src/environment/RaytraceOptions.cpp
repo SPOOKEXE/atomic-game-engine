@@ -36,7 +36,7 @@ namespace engine::scene {
 		}
 
 		// The file is the object representation, so no byte of it may be padding.
-		static_assert(sizeof(RaytraceOptions) == 9 * sizeof(float) + 9 * sizeof(int32_t) + 8);
+		static_assert(sizeof(RaytraceOptions) == 9 * sizeof(float) + 9 * sizeof(int32_t) + 12);
 
 		using Options = RaytraceOptions;
 

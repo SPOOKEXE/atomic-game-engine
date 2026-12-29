@@ -96,6 +96,9 @@ namespace engine::scene {
 		// Whether rays light this world. Off, `Lighting.RenderingProfile` says how.
 		bool Enabled = false;
 
+		// Reserved padding; keep these bytes zero.
+		uint8_t Reserved[3] = {};
+
 		bool operator==(const RaytraceOptions &) const = default;
 	};
 
