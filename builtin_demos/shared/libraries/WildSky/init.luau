@@ -39,7 +39,9 @@ local CLOUDS = [[
 const float BASE = 1100.0, TALL = 950.0;
 // Metres from one cloud to the next.
 const float APART = 2300.0;
-const int STEPS = 44;
+// Long steps through clear air until one meets a cloud, then short ones from the step before.
+const int STEPS = 84;
+const float LONG = 34.0, SHORT = 7.0;
 
 uint Mixed(uint h) {
 	h ^= h >> 16;
@@ -113,9 +115,9 @@ vec4 Pass(PassInput i) {
 	if (eye.y > BASE) return vec4(0.0);
 	float enters = (BASE - eye.y) / ray.y, leaves = min((BASE + TALL - eye.y) / ray.y, enters + 9000.0);
 	if (enters > 60000.0) return vec4(0.0);
-	float step_ = (leaves - enters) / float(STEPS);
-	// Even noise over neighbours, so that the steps show as nothing once the picture is made larger.
+	// A little noise between neighbours hides where the long steps end.
 	float shift = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	float long_ = (leaves - enters) / LONG, step_ = long_;
 	float near = 1.0 - smoothstep(3500.0, 9000.0, enters);
 
 	vec3 toSun = normalize(sun.xyz);
@@ -124,11 +126,21 @@ vec4 Pass(PassInput i) {
 	float phase = 0.72 + 1.5 * pow(max(along, 0.0), 12.0) + 0.3 * along * along;
 	float left = 1.0, met = 0.0, weight = 0.0;
 	vec3 sum = vec3(0.0);
-	float t = enters + step_ * shift;
-	for (int k = 0; k < STEPS; ++k, t += step_) {
+	float t = enters + (0.3 + 0.4 * shift) * long_, clear_ = 0.0;
+	for (int k = 0; k < STEPS && t < leaves; ++k, t += step_) {
 		vec3 at = eye + ray * t;
 		float thick = Thick(at, near);
-		if (thick <= 0.0) continue;
+		if (thick <= 0.0) {
+			clear_ += step_;
+			if (clear_ > long_) step_ = long_;
+			continue;
+		}
+		clear_ = 0.0;
+		if (step_ == long_) {
+			step_ = long_ / SHORT;
+			t -= long_;
+			continue;
+		}
 		float stops = 1.0 - exp(-thick * min(step_, 260.0) * 0.016);
 		// What lies between here and the sun.
 		float shade = 0.0, reach = 45.0;
@@ -257,6 +269,11 @@ end
 
 local now = { Hour = 10, Cover = 0.4, Sight = 12000, Latitude = 40, Seed = 1, Sun = 1 }
 
+-- What was last set.
+function WildSky.Now(): typeof(now)
+	return table.clone(now)
+end
+
 -- Sets what is given and keeps the rest. Cheap enough for a slider or a day that passes.
 function WildSky.Set(sky: Sky)
 	for name, value in sky :: any do
@@ -320,8 +337,8 @@ end
 WildSky.Airs = { "Morning", "Noon", "Evening", "Overcast" }
 local AIRS: { [string]: Sky } = {
 	Morning = { Hour = 7.3, Cover = 0.32, Sight = 5200 },
-	Noon = { Hour = 10.6, Cover = 0.42, Sight = 15000 },
-	Evening = { Hour = 17, Cover = 0.4, Sight = 9000 },
+	Noon = { Hour = 10.6, Cover = 0.38, Sight = 24000 },
+	Evening = { Hour = 17, Cover = 0.36, Sight = 12000 },
 	Overcast = { Hour = 12, Cover = 0.97, Sight = 3600 },
 }
 function WildSky.Air(name: string)
@@ -342,7 +359,7 @@ function WildSky.Adapt(layer: VegetationLayer, most: number?)
 	local opened, aim = 0, 0
 	local limit, waited, first = most or 1.3, 1, true
 	RunService.RenderStepped:Connect(function(passed: number)
-		local camera = workspace.CurrentCamera
+		local camera = workspace.CurrentCamera :: Camera?
 		if camera == nil then
 			return
 		end

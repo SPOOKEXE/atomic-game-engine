@@ -111,11 +111,11 @@ local RECIPES: { [string]: Recipe } = {
 	["Goldenrod"] = {
 		Form = "Flower",
 		Stratum = "Understory",
-		Size = { Height = 1.15, Spread = 0.4, SizeVariation = 0.35, Stems = 9 },
-		Stem = { StemRadius = 0.0045, Lean = 16 },
+		Size = { Height = 1.05, Spread = 0.4, SizeVariation = 0.35, Stems = 3 },
+		Stem = { StemRadius = 0.0022, Lean = 14 },
 		Blades = { BladeCount = 26, BladeWidth = 0.026, BladeBend = 0.6 },
 		Leaves = { LeafColor = "#3c5222", LeafAccent = "#5a6e30", AutumnColor = "#8a7a3a" },
-		Flowers = { FlowerCount = 110, FlowerSpike = 0.34, PetalCount = 4, PetalLength = 0.018, PetalWidth = 0.8, PetalCup = 34, PetalColor = "#c8a01e", PetalAccent = "#dab83c", CenterSize = 0.2, CenterColor = "#a07818", BloomStart = 0, BloomEnd = 0.7 },
+		Flowers = { FlowerCount = 64, FlowerSpike = 0.3, PetalCount = 5, PetalLength = 0.013, PetalWidth = 0.75, PetalCup = 30, PetalColor = "#c8a01e", PetalAccent = "#dab83c", CenterSize = 0.2, CenterColor = "#a07818", BloomStart = 0, BloomEnd = 0.7 },
 		Niche = { Temperature = WARMTH, Moisture = { 0.4, 0.6, 1, 1 }, WaterDistance = { 0.15, 0.4, 5, 14 }, Light = { 0.4, 0.6, 1, 1 } },
 		Placement = { Abundance = 0.7, Spacing = 0.7, PatchSize = 7, PatchStrength = 0.95, GroundTint = 0.1, Collision = 0 },
 		Wind = { Flexibility = 0.8 },
@@ -169,7 +169,7 @@ local RECIPES: { [string]: Recipe } = {
 		Leaf = "Lobed",
 		Size = { Height = 0.05, Spread = 0.6, SizeVariation = 0.5 },
 		Blades = { BladeCount = 30, BladeWidth = 0.075 },
-		Leaves = { LeafColor = "#5c4629", LeafAccent = "#86693c", AutumnColor = "#5c4629", Evergreen = 1, Translucency = 0.1 },
+		Leaves = { LeafColor = "#5f4c33", LeafAccent = "#a08660", AutumnColor = "#5f4c33", Evergreen = 1, Translucency = 0.1 },
 		Niche = { Temperature = WARMTH, Moisture = { 0, 0, 1, 1 }, Fertility = { 0, 0, 1, 1 }, Slope = { 0, 0, 34, 44 }, Light = { 0, 0, 0.3, 0.6 } },
 		Placement = { Abundance = 7, Spacing = 0.16, PatchSize = 3, PatchStrength = 0.3, SlopeAlign = 1, Sink = 0, Collision = 0 },
 		Wind = { Flexibility = 0 },
@@ -203,12 +203,6 @@ local RECIPES: { [string]: Recipe } = {
 		Niche = { Temperature = WARMTH, Moisture = { 0, 0.2, 1, 1 }, Slope = { 0, 0, 20, 30 } },
 		Placement = { Abundance = 0.1 },
 	},
-	["Moss"] = {
-		Size = { Height = 0.03, Spread = 0.16, SizeVariation = 0.7 },
-		Leaves = { LeafColor = "#38451c", LeafAccent = "#4a5824", AutumnColor = "#47491f" },
-		Niche = { Temperature = WARMTH, Moisture = { 0.3, 0.45, 1, 1 }, Light = { 0, 0, 0.4, 0.8 } },
-		Placement = { Abundance = 2.4, Spacing = 0.12, PatchSize = 1.6, PatchStrength = 0.95 },
-	},
 	["Bulrush"] = {
 		Size = { Height = 1.5 },
 		Leaves = { LeafColor = "#40592a", LeafAccent = "#6b7a3a" },
@@ -219,7 +213,7 @@ local RECIPES: { [string]: Recipe } = {
 -- What the wood grows, trees first. A shorter list costs less and mixes less.
 local SPECIES = {
 	"Wild Beech", "Wild Oak", "Wild Ash", "Oak Sapling", "Wayfaring Bush", "Goldenrod", "Bracken", "Fallen Log",
-	"Lush Grass", "Edge Grass", "Wood Sorrel", "Leaf Litter", "Dead Twigs", "Hawkbit", "Moss", "Bulrush",
+	"Lush Grass", "Edge Grass", "Wood Sorrel", "Leaf Litter", "Dead Twigs", "Hawkbit", "Bulrush",
 }
 
 export type WoodOptions = {
@@ -306,19 +300,19 @@ function Wildwood.Ground(ground: Terrain, options: GroundOptions)
 	end
 	-- Later layers lie over earlier ones. The turf is the ground itself drawn a few times more,
 	-- so a meadow does not go bald where its real grass stops.
-	layer("Meadow", "meadow", 3.4, Color3.new(0.72, 0.92, 0.5), {
+	layer("Meadow", "meadow", 3.4, Color3.new(0.7, 0.82, 0.52), {
 		TurfHeight = 0.45,
 		TurfFrom = grassReach * 0.8,
 		TurfSize = 0.26,
-		TurfColor = Color3.new(0.92, 1.02, 0.72),
+		TurfColor = Color3.new(0.8, 0.84, 0.74),
 	})
-	layer("Wood floor", "woodland", 3.2, Color3.new(0.6, 0.74, 0.5), { MinimumSlope = 30, SlopeBlend = 8 })
+	layer("Wood floor", "woodland", 3.2, Color3.new(0.6, 0.74, 0.5), { MinimumSlope = 39, SlopeBlend = 7 })
 	local beach = options.Beach or 0
 	if beach > 0 then
 		layer("Sand", "beach", 9, Color3.new(0.87, 0.87, 0.9), { MaximumHeight = beach, HeightBlend = beach * 0.6 })
 	end
 	layer("River stones", "stones", 2.9, Color3.new(0.8, 0.76, 0.7), { NearWater = 1 })
-	layer("Rock", "crag", 30, Color3.new(0.6, 0.6, 0.58), { MinimumSlope = 44, SlopeBlend = 8 })
+	layer("Rock", "crag", 30, Color3.new(0.6, 0.6, 0.58), { MinimumSlope = 47, SlopeBlend = 7 })
 	-- The wood where a tree is a pixel or two: the tops of its crowns, on to the horizon.
 	layer("Far canopy", "meadow", 48, Color3.new(0.4, 0.5, 0.36), {
 		From = treeReach * 0.95,
@@ -329,6 +323,45 @@ function Wildwood.Ground(ground: Terrain, options: GroundOptions)
 		MaximumHeight = options.HighestTree or 4000,
 		HeightBlend = 2,
 	})
+end
+
+-- --- water -------------------------------------------------------------------
+
+-- The sea at height zero with surf on its beaches, and one body for every river and creek the ground has.
+--
+-- @param waves Metres from trough to crest out at sea.
+function Wildwood.Sea(waves: number?): (WaterBody, WaterBody)
+	local sea = Instance.new("WaterBody")
+	sea.Name = "Sea"
+	sea.Shape = Enum.WaterShape.Ocean
+	-- The box its shore is looked for in, which goes along with whoever looks.
+	sea.Size = Vector3.new(512, 600, 512)
+	sea.CellSize = 512 / 384
+	sea.ShoreWaves = true
+	sea.ShoreFollowsViewer = true
+	sea.Density = 1025
+	sea.WaveModel = Enum.WaterWaveModel.Swell
+	sea.WaveHeight = waves or 0.9
+	sea.WaveLength = 58
+	sea.WaveDirection = 130
+	sea.WaveSpread = 150
+	sea.WaveCount = 16
+	-- Under full white, or the sun burns out the dents and folds in it.
+	sea.FoamColor = Color3.fromRGB(206, 215, 219)
+	sea.Parent = workspace
+
+	local fresh = Instance.new("WaterBody")
+	fresh.Name = "Rivers"
+	fresh.Shape = Enum.WaterShape.Terrain
+	fresh.WaveModel = Enum.WaterWaveModel.Swell
+	fresh.WaveHeight = 0.03
+	fresh.WaveLength = 2
+	fresh.ShoreFade = 1
+	fresh.Turbidity = 0.08
+	-- Creeks are a hand or two deep: with the usual third of a metre they would be all foam.
+	fresh.ShoreFoamDepth = 0.04
+	fresh.Parent = workspace
+	return sea, fresh
 end
 
 return Wildwood
