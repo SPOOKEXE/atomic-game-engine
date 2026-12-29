@@ -7,6 +7,8 @@
 //   &key=HEX                 the identity that server has to prove
 //   &arg=--stats&arg=...     any other command line option of the client, one part each
 //
+// A client that joins builds a scene of its own first, for which the empty one is packed.
+//
 // Everything after the start is the client's own: it draws, reads the keys and shows the menus.
 
 const page = {
@@ -147,5 +149,6 @@ if (wanted !== null && !demos.includes(wanted)) {
 		page.choices.append(link);
 	}
 } else {
-	await start({ demo: wanted, server, key: address.get("key"), extra: address.getAll("arg") });
+	const scene = wanted ?? (demos.includes("Empty") ? "Empty" : null);
+	await start({ demo: scene, server, key: address.get("key"), extra: address.getAll("arg") });
 }
