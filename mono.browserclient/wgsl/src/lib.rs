@@ -23,8 +23,11 @@ pub fn translate(words: &[u8]) -> Result<String, String> {
     let info = Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(&module)
         .map_err(|error| format!("checking: {}", chain(&error)))?;
-    wgsl::write_string(&module, &info, wgsl::WriterFlags::empty())
-        .map_err(|error| format!("writing: {error}"))
+    let text = wgsl::write_string(&module, &info, wgsl::WriterFlags::empty())
+        .map_err(|error| format!("writing: {error}"))?;
+    // The largest float in its shortest digits is a little above the largest float, and Chrome
+    // refuses it.
+    Ok(text.replace("340282350000000000000000000000000000000f", "0x1.fffffep+127f"))
 }
 
 // An error of naga's names its cause and not the place, which is one level down.

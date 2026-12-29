@@ -9,10 +9,15 @@ set(MONO_BROWSER_NATIVE "${CMAKE_SOURCE_DIR}/.cache/build/dev" CACHE PATH
 	"The native build whose shaders and demo assets the page is packed from")
 set(MONO_BROWSER_DEMOS "Playground;Empty;Particles;Slide;Lighting" CACHE STRING
 	"The folders of builtin_demos the page offers")
+set(MONO_BROWSER_LINK_LEVEL "2" CACHE STRING
+	"How much Emscripten optimises the whole program after linking it. 1 links in seconds, for work on the page")
 
 # The client's `main` is a thread of its own, because the page's may not wait. That thread owns
 # the canvas and the device, and JSPI lets it wait for the browser in the middle of a frame.
 target_link_options(client PRIVATE
+	"-O${MONO_BROWSER_LINK_LEVEL}"
+	# Names in stack traces and in the browser's profiler, which the page's visitors do without.
+	$<$<STREQUAL:${MONO_BROWSER_LINK_LEVEL},1>:--profiling-funcs>
 	--use-port=emdawnwebgpu
 	-sJSPI
 	-sPROXY_TO_PTHREAD

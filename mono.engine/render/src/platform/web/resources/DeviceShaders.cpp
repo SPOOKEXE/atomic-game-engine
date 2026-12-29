@@ -12,6 +12,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The translator is a module of its own, `mono.browserclient/wgsl`. Every thread that translates
@@ -54,6 +55,10 @@ namespace engine::render {
 		constexpr const char *SMALL_UPLOAD = "SDL.internal.gpu.device.create.webgpu.pseudomapsizethreshold";
 		constexpr const char *BIND_GROUP_AGE = "SDL.internal.gpu.device.create.webgpu.bindgroupexpiry";
 
+		// WGSL refuses a sample with derivatives in a branch that not every pixel takes. Vulkan
+		// leaves its gradient undefined, which these shaders are written to live with.
+		constexpr std::string_view LIKE_VULKAN = "diagnostic(off, derivative_uniformity);\n";
+
 		const std::vector<uint8_t> &Translator() {
 			static const std::vector<uint8_t> program = [] {
 				std::ifstream file(core::Paths::Assets() / "wgsl.wasm", std::ios::binary);
@@ -83,7 +88,7 @@ namespace engine::render {
 			);
 			std::string text(size_t(length < 0 ? -length : length), '\0');
 			atomic_wgsl_take(text.data());
-			if (length > 0) return text;
+			if (length > 0) return std::string(LIKE_VULKAN) + text;
 			SDL_SetError("cannot be translated to WGSL: %s", text.c_str());
 			return std::nullopt;
 		}

@@ -20,6 +20,8 @@ namespace engine::render {
 			OP_TYPE_FLOAT = 22,
 			OP_TYPE_VECTOR = 23,
 			OP_TYPE_MATRIX = 24,
+			OP_TYPE_SAMPLER = 26,
+			OP_TYPE_POINTER = 32,
 			OP_CONSTANT = 43,
 			OP_FUNCTION = 54,
 			OP_VARIABLE = 59,
@@ -256,6 +258,24 @@ namespace engine::render {
 		};
 	}
 
+	namespace {
+		// A sampler taken out of a pair has its texture's binding, and moves to the free one after it.
+		void PlaceSamplers(std::vector<uint32_t> &words) {
+			// The sampler type, the pointers to it, and then the variables of those.
+			std::unordered_set<uint32_t> types, samplers;
+			EachInstruction(words, [&](uint32_t kind, Line line) {
+				if (kind == OP_TYPE_SAMPLER) types.insert(line[1]);
+				if (kind == OP_TYPE_POINTER && types.contains(line[3])) types.insert(line[1]);
+				if (kind == OP_VARIABLE && types.contains(line[1])) samplers.insert(line[2]);
+			});
+			EachInstruction(words, [&](uint32_t kind, Line line) {
+				if (kind == OP_DECORATE && line.size() == 4 && line[2] == DECORATION_BINDING &&
+					samplers.contains(line[1]))
+					++words[size_t(line.data() - words.data()) + 3];
+			});
+		}
+	}
+
 	std::vector<uint32_t> PrepareForWgsl(
 		std::span<const uint32_t> words, ShaderStage stage, uint32_t samplers, std::string &error
 	) {
@@ -273,15 +293,14 @@ namespace engine::render {
 				said = message;
 			}
 		);
-		// A new sampler gets its texture's binding, and then the free one after it.
 		optimizer.RegisterPass(spvtools::CreateSplitCombinedImageSamplerPass());
-		optimizer.RegisterPass(spvtools::CreateResolveBindingConflictsPass());
 		spvtools::OptimizerOptions options;
 		options.set_run_validator(false);
 		if (!optimizer.Run(rewritten.Out.data(), rewritten.Out.size(), &split, options)) {
 			error = "its combined samplers cannot be split: " + said;
 			return {};
 		}
+		PlaceSamplers(split);
 		return split;
 	}
 }
