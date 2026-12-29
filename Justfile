@@ -993,6 +993,14 @@ typecheck-editor: luau-lsp
 scriptcheck +args: (build "scriptcheck")
     ./{{build}}/tools/scriptcheck {{args}}
 
+# The agent skills in `skills/`: links, size, the types of their examples, and that
+# together they name every class, service, module, guide and demo there is. `--run`
+# also plays each example headlessly. A skill's name checks that one alone.
+[group('check')]
+[doc("Check the agent skills against the engine they describe.")]
+skills-check *args: (build "scriptcheck")
+    python3 scripts/skills-check.py --build {{build}} {{args}}
+
 # Configure and build with no client at all, which is how the tier split is
 # proved rather than asserted: the staged server/ gets no shaders/ directory.
 [group('check')]
