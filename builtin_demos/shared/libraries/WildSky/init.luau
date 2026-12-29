@@ -291,8 +291,8 @@ function WildSky.Set(sky: Sky)
 	Lighting.GeographicLatitude = now.Latitude
 	Lighting.ClockTime = now.Hour
 	-- The engine's sun fades with its height; this one keeps its strength down to the haze.
-	Lighting.Brightness = power / math.max(toSun.Y, 0.12);
-	pcall(function() (Lighting :: any).SunColor = linear(key.Sun):Lerp(Color3.new(1, 1, 1), closed) end)
+	Lighting.Brightness = power / math.max(toSun.Y, 0.12)
+	Lighting.SunColor = linear(key.Sun):Lerp(Color3.new(1, 1, 1), closed)
 	local soft = key.Sky * (1 - 0.25 * closed)
 	Lighting.OutdoorAmbient = Color3.new((0.45 * zenith.R + 0.22 * horizon.R) * soft, (0.45 * zenith.G + 0.22 * horizon.G) * soft, (0.45 * zenith.B + 0.22 * horizon.B) * soft)
 	Lighting.Ambient = Color3.new(0.23 * horizon.R * soft, 0.25 * horizon.G * soft, 0.22 * horizon.B * soft)
@@ -368,7 +368,7 @@ function WildSky.Adapt(layer: VegetationLayer, most: number?)
 			waited = 0
 			local eye = camera.CFrame.Position
 			local open = 1
-			for _, plant in vegetation:GetPlantsNear(eye, 14, layer) do
+			for _, plant in vegetation:GetPlantsNear(eye, 14, layer, { Ground = false, Standing = true }) do
 				-- A crown as wide as half its height. A camera over the tops is in the open.
 				if plant.Height > 6 and eye.Y < plant.Position.Y + plant.Height * 0.8 then
 					local out = (Vector3.new(eye.X, 0, eye.Z) - Vector3.new(plant.Position.X, 0, plant.Position.Z)).Magnitude

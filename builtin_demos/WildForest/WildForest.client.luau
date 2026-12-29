@@ -97,6 +97,8 @@ local function trees(): number
 			wooded += 1
 			if index % 41 == 0 and plots < 24 then
 				plots += 1
+				-- One plot is some milliseconds of growing, so a frame gets one.
+				task.wait()
 				for _, plant in VegetationService:GetPlantsNear(WildScout.Zero() + Vector3.new(place.X, place.Height, place.Z), 40, wood) do
 					sum += if plant.Height > 6 then 1 else 0
 				end

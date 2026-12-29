@@ -216,7 +216,7 @@ local function reach(): Offer?
 		return best
 	end
 	local front = feet + eye.LookVector * Vector3.new(1, 0, 1) * 0.8
-	for _, plant in VegetationService:GetPlantsNear(front, 1.5, wood, { Ground = false }) do
+	for _, plant in VegetationService:GetPlantsNear(front, 1.5, wood, { Ground = false, Standing = true }) do
 		if plant.Species == "Wayfaring Bush" then
 			return { Wish = "Pick", At = plant.Position, Text = "E   pick berries" }
 		end
