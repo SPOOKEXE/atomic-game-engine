@@ -540,7 +540,7 @@ namespace engine::render {
 		// @return The mask to fill `Marks` of, or null when the device refused.
 		InstanceMask *PrepareInstanceMask(uint32_t width, uint32_t height);
 		// Clears the mask and opens its pass over the scene depth. The caller ends it.
-		SDL_GPURenderPass *BeginInstanceMask(const InstanceMask &mask, const MaskedPicture &picture);
+		SDL_GPURenderPass *BeginInstanceMask(InstanceMask &mask, const MaskedPicture &picture);
 		// Marks the smooth ground in an open mask pass, at least what is inside a box.
 		void DrawGroundMask(
 			SDL_GPURenderPass *pass, const MaskedPicture &picture, uint8_t mark, const core::AABB &within

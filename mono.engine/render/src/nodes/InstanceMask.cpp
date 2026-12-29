@@ -13,12 +13,25 @@
 
 #include <algorithm>
 #include <memory>
+#include <span>
 
 namespace engine::render {
 
 	InstanceMask::~InstanceMask() {
 		for (const Sized &sized : Images)
 			gpu::ReleaseTexture(Device, sized.Image);
+	}
+
+	void InstanceMask::Sort() {
+		Starts.fill(0);
+		for (const uint8_t mark : Marks)
+			if (mark != 0) ++Starts[mark + size_t(1)];
+		for (size_t mark = 1; mark < Starts.size(); ++mark)
+			Starts[mark] += Starts[mark - 1];
+		Slots.resize(Starts.back());
+		std::array<uint32_t, 257> next = Starts;
+		for (uint32_t slot = 0; slot < Marks.size(); ++slot)
+			if (Marks[slot] != 0) Slots[next[Marks[slot]]++] = slot;
 	}
 
 	bool InstanceMask::Ensure(RendererAccess::Impl &state, uint32_t width, uint32_t height) {
@@ -112,8 +125,8 @@ namespace engine::render {
 		return &mask;
 	}
 
-	SDL_GPURenderPass *
-	ViewRecording::BeginInstanceMask(const InstanceMask &mask, const MaskedPicture &picture) {
+	SDL_GPURenderPass *ViewRecording::BeginInstanceMask(InstanceMask &mask, const MaskedPicture &picture) {
+		mask.Sort();
 		SDL_GPUColorTargetInfo image{};
 		image.texture = mask.Image;
 		image.load_op = SDL_GPU_LOADOP_CLEAR;
@@ -145,16 +158,10 @@ namespace engine::render {
 	void ViewRecording::DrawInstanceMask(
 		SDL_GPURenderPass *pass, InstanceMask &mask, const MaskedPicture &picture, bool tested, uint8_t mark
 	) {
-		uint32_t first = 0;
-		uint32_t last = 0;
-		mask.Selected.assign(mask.Marks.size(), 0);
-		for (uint32_t slot = 0; slot < mask.Marks.size(); ++slot) {
-			if (mask.Marks[slot] != mark) continue;
-			mask.Selected[slot] = 1;
-			if (last == 0) first = slot;
-			last = slot + 1;
-		}
-		if (last == 0) return;
+		const std::span slots =
+			std::span(mask.Slots)
+				.subspan(mask.Starts[mark], mask.Starts[mark + size_t(1)] - mask.Starts[mark]);
+		if (slots.empty()) return;
 		State->BindPipeline(
 			pass,
 			mask.Pipelines[tested ? 1 : 0],
@@ -166,24 +173,46 @@ namespace engine::render {
 		SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 		const glm::vec4 value{static_cast<float>(mark) / 255.0f, picture.Whole ? 1.0f : 0.0f, 0.0f, 0.0f};
 		SDL_PushGPUFragmentUniformData(Live.Command, 1, &value, sizeof(value));
+		const auto draw = [&](uint32_t first, uint32_t count) {
+			Result.DrawCalls += State->DrawSlots(
+				Live.Command,
+				pass,
+				first,
+				count,
+				nullptr,
+				nullptr,
+				nullptr,
+				nullptr,
+				nullptr,
+				picture.TagFilter,
+				Result.Triangles,
+				nullptr,
+				Impl::SlotSelection::All,
+				Impl::VisibilityPass::Secondary,
+				Prepared.Pipeline->Name
+			);
+		};
+		// A mark is mostly one part or a few neighbours, and there may be a mark for each of
+		// hundreds of parts, so a walk over all slots for each would be most of the work.
+		constexpr size_t PLACES = 8;
+		size_t places = 1;
+		for (size_t at = 1; at < slots.size() && places <= PLACES; ++at)
+			places += slots[at] != slots[at - 1] + 1;
+		if (places <= PLACES) {
+			for (size_t at = 0; at < slots.size();) {
+				size_t end = at + 1;
+				while (end < slots.size() && slots[end] == slots[end - 1] + 1)
+					++end;
+				draw(slots[at], static_cast<uint32_t>(end - at));
+				at = end;
+			}
+			return;
+		}
+		mask.Selected.assign(mask.Marks.size(), 0);
+		for (const uint32_t slot : slots)
+			mask.Selected[slot] = 1;
 		State->SecondarySlotMask = mask.Selected;
-		Result.DrawCalls += State->DrawSlots(
-			Live.Command,
-			pass,
-			first,
-			last - first,
-			nullptr,
-			nullptr,
-			nullptr,
-			nullptr,
-			nullptr,
-			picture.TagFilter,
-			Result.Triangles,
-			nullptr,
-			Impl::SlotSelection::All,
-			Impl::VisibilityPass::Secondary,
-			Prepared.Pipeline->Name
-		);
+		draw(slots.front(), slots.back() + 1 - slots.front());
 		State->SecondarySlotMask = {};
 	}
 }

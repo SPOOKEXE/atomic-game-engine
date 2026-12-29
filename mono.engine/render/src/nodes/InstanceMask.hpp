@@ -18,7 +18,7 @@ namespace engine::render {
 
 	struct InstanceMask {
 		// What each draw slot is marked with, by absolute slot. Zero is unmarked.
-		// The caller fills it before `ViewRecording::DrawInstanceMask`.
+		// The caller fills it before `ViewRecording::BeginInstanceMask`.
 		std::vector<uint8_t> Marks;
 
 		// The image `Ensure` last chose: R8, holding a mark over 255.
@@ -41,7 +41,14 @@ namespace engine::render {
 		std::array<TargetPipeline, 2> Pipelines{};
 		std::array<TargetPipeline, 2> Packed{};
 		bool PipelinesTried = false;
-		// The slots of the mark being drawn.
+		// The marked slots, those of one mark after another and in order, and where each
+		// mark's begin. The slots of mark `m` end where those of `m + 1` begin.
+		//@{
+		std::vector<uint32_t> Slots;
+		std::array<uint32_t, 257> Starts{};
+		//@}
+		// The slots of the mark being drawn, when they lie in too many places to draw each
+		// place by itself.
 		std::vector<uint8_t> Selected;
 
 		InstanceMask() = default;
@@ -54,5 +61,8 @@ namespace engine::render {
 		//
 		// @return `false` when the device refused, which is logged.
 		bool Ensure(RendererAccess::Impl &state, uint32_t width, uint32_t height);
+
+		// Finds `Slots` and `Starts` from `Marks`.
+		void Sort();
 	};
 }
