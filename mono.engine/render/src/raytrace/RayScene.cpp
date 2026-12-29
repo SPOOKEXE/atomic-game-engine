@@ -245,20 +245,21 @@ namespace engine::render {
 		++Count;
 		if (Coarsening.Outstanding() > 0) Coarsening.Poll();
 		RetireLooks();
-		const std::span<const scene::DrawInstance> rows = view.Instances;
+		uint64_t revision = 0;
+		const std::span<const scene::DrawInstance> rows = Points.Join(view, revision);
 		if (state.ResourceEpoch != ResourceEpoch) {
 			ResourceEpoch = state.ResourceEpoch;
 			Read = RefreshResources(state) && Read;
 		}
 		size_t read = 0;
-		const bool sameRows = Read && view.InstanceRevision != 0 &&
-							  view.InstanceRevision == InstanceRevision && rows.data() == RowData &&
+		const bool sameRows = Read && revision != 0 && revision == InstanceRevision &&
+							  rows.data() == RowData &&
 							  rows.size() == RowParts.size() && view.EyeRig == EyeRig &&
 							  view.EyeHiddenRows.size() == HiddenRows;
 		if (!sameRows) {
 			ENGINE_PROFILE_CAT("ray scene rows", core::ProfileCategory::Render);
 			++Done.Rows;
-			InstanceRevision = view.InstanceRevision;
+			InstanceRevision = revision;
 			RowData = rows.data();
 			EyeRig = view.EyeRig;
 			HiddenRows = view.EyeHiddenRows.size();

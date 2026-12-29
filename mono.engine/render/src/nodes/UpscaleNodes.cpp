@@ -14,6 +14,7 @@
 #include "bodies/BodyField.hpp"
 #include "capture/ViewRecording.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "impostor/PartImpostors.hpp"
 #include "upscale/TemporalViews.hpp"
 
@@ -87,9 +88,9 @@ namespace engine::render {
 			for (uint32_t index = 0; index < opaque; ++index) {
 				const uint32_t draw = Prepared.SceneCount + index;
 				if (draw >= moved.size() || draw >= slot.InstanceIndices.size()) break;
-				// A carrier stands for bodies the device moves. Its own row says nothing
-				// about where they were; the field's rows do.
-				if (State->Bodies && State->Bodies->CarrierAt(draw) != nullptr) continue;
+				// A carrier stands for bodies or points the device moves. Its own row says
+				// nothing about where they were; the field's rows do.
+				if (StandsForMany(*State, draw)) continue;
 				const uint32_t resident = slot.InstanceIndices[draw];
 				const MeshEntry *const mesh = State->SlotMesh[draw];
 				if (State->SlotShader[draw] != shader || State->SlotShaderOwner[draw] != shaderOwner) {
@@ -155,6 +156,32 @@ namespace engine::render {
 					fields.emplace_back(carrier.Field, then);
 			}
 		}
+		// The meshes of groups whose points moved, or whose surface moves them.
+		struct MovedGroup {
+			uint32_t Slot = 0;
+			SDL_GPUBuffer *Then = nullptr;
+			const VertexValues *Read = nullptr;
+		};
+		std::vector<MovedGroup> groups;
+		if (drawable && State->Groups && !State->Groups->Carriers.empty()) {
+			const uint64_t frame = view.Ready ? view.MotionFrame : 0;
+			for (uint32_t draw = Prepared.SceneCount; draw < Prepared.SceneCount + opaque; ++draw) {
+				const GroupDevice::Carrier *const carrier = State->Groups->CarrierAt(draw);
+				if (carrier == nullptr) continue;
+				MovedGroup group{draw, carrier->Field->RowsAt(frame), nullptr};
+				const core::Name shader = State->SlotShader[draw];
+				const auto variant =
+					State->ShaderVariants.find(Impl::ShaderVariantKey(shader, State->SlotShaderOwner[draw]));
+				const bool authored = shader.IsValid() && variant != State->ShaderVariants.end() &&
+									  variant->second.Velocity != nullptr;
+				if (authored)
+					group.Read = carrier->Field->ValuesAt(
+						carrier->Kind, frame, State->VertexValuesOf(draw), State->FrameCounter
+					);
+				if (group.Then != nullptr && (authored || group.Then != carrier->Field->Rows()))
+					groups.push_back(group);
+			}
+		}
 
 		EnterNamedPass(context.Name);
 		SDL_GPUColorTargetInfo colour{};
@@ -185,7 +212,7 @@ namespace engine::render {
 
 		const bool swaying = State->Foliage != nullptr && State->Foliage->Draws(FoliageEye::Camera);
 		const bool plants = swaying && view.Ready && view.Breeze.Clock.x >= 0.0f;
-		if (rows || plants || !fields.empty()) {
+		if (rows || plants || !fields.empty() || !groups.empty()) {
 			colour.load_op = SDL_GPU_LOADOP_LOAD;
 			colour.cycle = false;
 			SDL_GPUDepthStencilTargetInfo sceneDepth{};
@@ -210,7 +237,7 @@ namespace engine::render {
 					 .Focal = 0.5f * height * Input.VisibilityViewer.Zoom},
 					PackTargetFormats(target.Format, depth.Format)
 				);
-			if (rows || !fields.empty()) {
+			if (rows || !fields.empty() || !groups.empty()) {
 				MotionViews motion{
 					Prepared.Matrices.ViewProjection, view.ViewProjection, view.PreviousViewProjection
 				};
@@ -224,7 +251,11 @@ namespace engine::render {
 				const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
 				SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 				const auto drawMoved =
-					[&](std::span<const uint8_t> rowsOf, MotionTable table, SDL_GPUBuffer *was) {
+					[&](std::span<const uint8_t> rowsOf,
+						MotionTable table,
+						SDL_GPUBuffer *was,
+						uint32_t first,
+						uint32_t count) {
 						SDL_GPUBuffer *const before[] = {was, deformed};
 						SDL_BindGPUVertexStorageBuffers(pass, 6, before, 2);
 						motion.Table.x = static_cast<uint32_t>(table);
@@ -233,8 +264,8 @@ namespace engine::render {
 						Result.DrawCalls += State->DrawSlots(
 							Live.Command,
 							pass,
-							Prepared.SceneCount,
-							opaque,
+							first,
+							count,
 							nullptr,
 							nullptr,
 							nullptr,
@@ -255,10 +286,18 @@ namespace engine::render {
 						const BodyDevice::Carrier *const carrier = State->Bodies->CarrierAt(draw);
 						bodies[draw] = carrier != nullptr && carrier->Field == field;
 					}
-					drawMoved(bodies, MotionTable::Bodies, then);
+					drawMoved(bodies, MotionTable::Bodies, then, Prepared.SceneCount, opaque);
 				}
-				if (rows && !leveled.empty()) drawMoved(leveled, MotionTable::LevelPlan, view.MotionRows);
-				if (rows) drawMoved(moved, MotionTable::Resident, view.MotionRows);
+				for (const MovedGroup &group : groups) {
+					motion.Table.y = group.Read != nullptr ? 1u : 0u;
+					if (group.Read != nullptr) motion.Before = *group.Read;
+					drawMoved({}, MotionTable::Bodies, group.Then, group.Slot, 1);
+				}
+				motion.Table.y = 0;
+				if (rows && !leveled.empty())
+					drawMoved(leveled, MotionTable::LevelPlan, view.MotionRows, Prepared.SceneCount, opaque);
+				if (rows)
+					drawMoved(moved, MotionTable::Resident, view.MotionRows, Prepared.SceneCount, opaque);
 				SDL_GPUBuffer *const before[] = {view.MotionRows, deformed};
 				if (rows && movedImpostors)
 					Result.DrawCalls += State->PartImpostorDraws->DrawMotion(

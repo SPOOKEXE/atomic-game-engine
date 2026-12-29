@@ -67,7 +67,7 @@ void main() {
 	vec4 world = vec4(offset + position, 1.0);
 #ifdef AUTHORED_VERTEX
 	vec4 channels[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
-	EngineRestVertex(meshPosition, meshNormal, scale);
+	EngineRestVertex(meshPosition, meshNormal, scale, instance.Labels.w);
 #ifdef FIN_VERTEX
 	RaiseFin(outNormal, SeenFrom(frame.Anchor, position, offset));
 #endif

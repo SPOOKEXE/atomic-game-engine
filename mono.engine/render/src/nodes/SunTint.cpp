@@ -5,6 +5,7 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "bodies/BodyField.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -103,7 +104,7 @@ namespace engine::render {
 			const scene::DrawInstance &caster = state.SceneInstances[state.SceneOrder[slot]];
 			if (!Casts(caster) || state.SlotMesh[slot] == nullptr) continue;
 			// The device alone knows where these are.
-			if (state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr) continue;
+			if (StandsForMany(state, slot)) continue;
 			const core::Vector3 &place = caster.Frame.Position;
 			const glm::vec4 at = light * glm::vec4{place.X, place.Y, place.Z, 1.0f};
 			const float reach = 1.0f + caster.HalfExtent.Magnitude() * across;

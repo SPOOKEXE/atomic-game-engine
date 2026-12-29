@@ -18,6 +18,7 @@
 #include <engine/render/bodies/GpuBodies.hpp>
 #include <engine/render/capture/DataCapture.hpp>
 #include <engine/render/foliage/FoliageView.hpp>
+#include <engine/render/groups/InstanceGroupView.hpp>
 #include <engine/render/presentation/PresentationDamage.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
 #include <engine/scene/Components.hpp>
@@ -577,6 +578,8 @@ namespace engine::render {
 		// Borrowed: the world's fields of device bodies, stepped by
 		// `ParticleDelta` on the same terms.
 		std::span<const GpuBodyFieldView> Bodies;
+		// Borrowed: the world's groups of points, from `CollectInstanceGroups`.
+		std::span<const InstanceGroupView> Groups;
 		// Borrowed: the colliders those fields meet, or none.
 		const GpuBodyObstacles *BodyObstacles = nullptr;
 		// Borrowed: the world's plants, from `CollectFoliage`.

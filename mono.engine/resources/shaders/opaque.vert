@@ -117,7 +117,7 @@ void main() {
 	vec3 offset = InstanceVertexOffset(rotation, scale, meshPosition);
 	vec4 world = vec4(offset + position, 1.0);
 #ifdef AUTHORED_VERTEX
-	EngineRestVertex(inPosition, inNormal, scale);
+	EngineRestVertex(inPosition, inNormal, scale, instance.Labels.w);
 #ifdef FIN_VERTEX
 	if (!piece) RaiseFin(outNormal, SeenFrom(frame.Anchor, position, offset));
 #endif

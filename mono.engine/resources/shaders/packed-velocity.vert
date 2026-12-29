@@ -42,7 +42,7 @@ void main() {
 	vec4 channels[4] = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
 	vec2 uvBefore = outTexCoord;
 	ReadVertexParameters();
-	EngineRestVertex(meshPosition, meshNormal, scale);
+	EngineRestVertex(meshPosition, meshNormal, scale, instance.Labels.w);
 	offset = AuthoredOffset(position, rotation, offset, InstanceWorldNormal(rotation, scale, meshNormal), outTexCoord, channels);
 	if (known) {
 		LoadPreviousValues(previous);

@@ -393,6 +393,7 @@ namespace engine::render {
 				view.GpuParticles->Field.SpawnSamples.size() * sizeof(scene::GpuParticleSpawnSample)
 			);
 		view.Bodies = frame.Bodies;
+		view.Groups = frame.Groups;
 		view.Foliage = frame.Foliage;
 		view.FoliageBenders = frame.FoliageBenders;
 		view.Terrain = frame.Terrain ? &*frame.Terrain : nullptr;
@@ -575,6 +576,7 @@ namespace engine::render {
 		if (!fieldCollected) frame.GpuParticles.reset();
 		CollectGpuBodyFields(store, frame.Bodies);
 		CollectGpuBodyObstacles(store, frame.Bodies, frame.BodyObstacles);
+		CollectInstanceGroups(store, frame.Groups);
 		CollectFoliage(store, frame.Foliage);
 		frame.FoliageBenders.clear();
 		if (!frame.Foliage.empty()) CollectFoliageBenders(store, frame.FoliageBenders);

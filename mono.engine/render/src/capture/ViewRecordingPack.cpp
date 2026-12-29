@@ -4,6 +4,7 @@
 #include "DisplayColour.hpp"
 #include "bodies/BodyField.hpp"
 #include "capture/ViewPreparation.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "presentation/GpuCommandIdentity.hpp"
 #include "weather/RainGpu.hpp"
 
@@ -592,6 +593,7 @@ namespace engine::render {
 		}
 
 		PlaceBodySlots(*State, sceneCount, uploadCount);
+		PlaceGroupSlots(*State, sceneCount, uploadCount);
 
 		if ((Prepared.SceneRowFlags & Prepared.SCENE_ROWS_AUTHORED_LOD) != 0) {
 			ENGINE_PROFILE_CAT("build authored lod", core::ProfileCategory::Render);

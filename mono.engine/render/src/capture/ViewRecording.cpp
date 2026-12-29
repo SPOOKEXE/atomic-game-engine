@@ -13,6 +13,7 @@
 #include "capture/ViewPreparation.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "nodes/SunCasters.hpp"
 #include "pipeline/RefusedFeatures.hpp"
 #include "portal/WormholeLens.hpp"
@@ -742,9 +743,10 @@ namespace engine::render {
 			}
 		}
 
-		bool bodiesChanged = false;
+		bool groupsChanged = false, bodiesChanged = false;
+		Prepared.Instances = AddGroups(*State, source, Prepared.Instances, Input.TargetSlot, groupsChanged);
 		Prepared.Instances = AddBodies(*State, source, Prepared.Instances, Input.TargetSlot, bodiesChanged);
-		Prepared.Damage.Objects = Prepared.Damage.Objects || bodiesChanged;
+		Prepared.Damage.Objects = Prepared.Damage.Objects || groupsChanged || bodiesChanged;
 	}
 
 	bool ViewPreparation::AcceptSurfaces() {
@@ -1768,6 +1770,14 @@ namespace engine::render {
 			ENGINE_PROFILE_CAT("cull bodies", core::ProfileCategory::Render);
 			State->TimeDeviceWork("body-cull", Live.Command, Live.TimingSlot, [&] {
 				CullBodies(
+					*State, Live.Command, Prepared.BehaviourMatrices.ViewProjection, Input.VisibilityViewer
+				);
+			});
+		}
+		if (State->Groups != nullptr && !State->Groups->Shown.empty()) {
+			ENGINE_PROFILE_CAT("cull instance groups", core::ProfileCategory::Render);
+			State->TimeDeviceWork("group-cull", Live.Command, Live.TimingSlot, [&] {
+				CullGroupsForCamera(
 					*State, Live.Command, Prepared.BehaviourMatrices.ViewProjection, Input.VisibilityViewer
 				);
 			});

@@ -21,6 +21,7 @@
 #include "RendererAccess.hpp"
 #include "RendererState.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "impostor/PartImpostors.hpp"
 #include "nodes/CasterShapes.hpp"
 #include "resources/Primitives.hpp"
@@ -57,6 +58,14 @@ namespace engine::render {
 		return map == SunMap::Far	  ? TerrainEye::SunFar
 			   : map == SunMap::Outer ? TerrainEye::SunOuter
 									  : TerrainEye::SunMiddle;
+	}
+
+	// Whose list of a group's points a map draws.
+	inline GroupEye SunGroups(SunMap map) {
+		return map == SunMap::Near	  ? GroupEye::SunNear
+			   : map == SunMap::Far	  ? GroupEye::SunFar
+			   : map == SunMap::Outer ? GroupEye::SunOuter
+									  : GroupEye::SunMiddle;
 	}
 
 	class SunCasters {

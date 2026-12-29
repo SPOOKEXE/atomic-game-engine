@@ -106,6 +106,7 @@
 
 namespace engine::render {
 	struct BodyDevice;
+	struct GroupDevice;
 	class FoliageDevice;
 	class InterfaceKit;
 	class TerrainDevice;
@@ -134,6 +135,8 @@ namespace engine::render {
 	struct SlotPicks {
 		SDL_GPUBuffer *Indices = nullptr;
 		std::span<const uint32_t> Before;
+		// The `GroupEye` whose lists the points of instance groups are drawn by.
+		uint8_t Eye = 0;
 	};
 	struct DecalResources;
 	struct TemporalResources;
@@ -4306,6 +4309,8 @@ namespace engine::render {
 		std::shared_ptr<RayTraceState> Rays;
 		// The device bodies of every world drawn; see bodies/BodyField.hpp.
 		std::shared_ptr<BodyDevice> Bodies;
+		// The points of `InstanceGroup`s. See `groups/InstanceGroups.hpp`.
+		std::shared_ptr<GroupDevice> Groups;
 		// The plants of every world drawn; see foliage/FoliageDevice.hpp.
 		std::shared_ptr<FoliageDevice> Foliage;
 		// The smooth ground of every world drawn; see terrain/TerrainDevice.hpp.

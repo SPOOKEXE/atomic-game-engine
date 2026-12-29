@@ -5,6 +5,7 @@
 #include "RenderTypes.hpp"
 #include "RendererState.hpp"
 #include "bodies/BodyField.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -101,7 +102,7 @@ namespace engine::render {
 			if (mesh == nullptr || !(row.TransmissionFactor > 0.00001f) || !(row.Transparency < 1.0f))
 				continue;
 			// The device alone knows where these are.
-			if (state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr) continue;
+			if (StandsForMany(state, slot)) continue;
 			coloured = coloured || !TakesNothing(row, *mesh);
 			Clear.push_back({slot, &row, overSky});
 		}

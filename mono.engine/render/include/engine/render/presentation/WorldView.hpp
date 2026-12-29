@@ -182,6 +182,8 @@ namespace engine::render {
 		std::optional<GpuParticleFieldView> GpuParticles;
 		// The world's fields of device bodies, copied the same way.
 		std::vector<GpuBodyFieldView> Bodies;
+		// The world's groups of points, as handles to blocks that never change.
+		std::vector<InstanceGroupView> Groups;
 		// The colliders those fields meet.
 		GpuBodyObstacles BodyObstacles;
 		// The world's plants, as handles to batches that never change.

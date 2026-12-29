@@ -16,6 +16,7 @@
 #include "bodies/BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "impostor/PartImpostors.hpp"
 #include "presentation/GpuDrawPackets.hpp"
 #include "resources/PackedMeshDescriptor.hpp"
@@ -971,7 +972,7 @@ namespace engine::render {
 					: RefractionGuardTraced			  ? 2.0f
 													  : 1.0f,
 					RefractionTexture == nullptr ? 1.0f
-					: takes != nullptr && (Bodies == nullptr || Bodies->CarrierAt(slot) == nullptr)
+					: takes != nullptr && !StandsForMany(*this, slot)
 						? (HazeBefore != nullptr ? -2.0f : -1.0f)
 					: look.Colour == Textures.Default() ? 0.25f
 														: 0.0f
@@ -1480,6 +1481,66 @@ namespace engine::render {
 						BodyField::DrawList(camera, bodies->Shape, level),
 						false
 					);
+				}
+				BindInstanceBuffers(pass);
+				slot++;
+				continue;
+			}
+			if (const GroupDevice::Carrier *const group = Groups ? Groups->CarrierAt(slot) : nullptr) {
+				// As bodies do, these wait until both occlusion phases are done.
+				if (indirect != nullptr) {
+					argument += DrawArgumentCount(*SlotMesh[slot]);
+					slotRun++;
+					slot++;
+					continue;
+				}
+				const InstanceGroupField &field = *group->Field;
+				const InstanceGroupField::Kind &kind = field.KindAt(group->Kind);
+				const core::Name shader = SlotShader[slot], owner = SlotShaderOwner[slot];
+				bool elsewhere = ActiveFamily == PipelineFamily::DepthPeel && shader.IsValid();
+				if (ActiveFamily == PipelineFamily::GBuffer && shader.IsValid() && !SlotMesh[slot]->Packed) {
+					const auto authored = ShaderVariants.find(ShaderVariantKey(shader, owner));
+					elsewhere = authored != ShaderVariants.end() && authored->second.DrawnAhead();
+				}
+				// An eye nobody listed for sees every point there is.
+				GroupEye eye = slot >= SceneInstances.size() ? GroupEye::Camera
+							   : picks != nullptr			 ? GroupEye(picks->Eye)
+															 : Groups->SceneEye;
+				if (field.Indices(eye) == nullptr) eye = GroupEye::All;
+				if (elsewhere || field.Indices(eye) == nullptr) {
+					slot++;
+					continue;
+				}
+				const TargetPipeline variant = WireframeMode ? TargetPipeline{} : VariantFor(shader, owner);
+				const bool simpleShadow = lighting == nullptr && SlotShadowDetail[slot] == 0;
+				BindInstanceBuffers(pass, field.Indices(eye), field.Rows(), Groups->Skins);
+				for (uint32_t level = 0; level < kind.LevelCount; ++level) {
+					const MeshEntry &mesh = *kind.Levels[level].Mesh;
+					uint32_t materialSamplerCount = 12;
+					if (!bindMesh(
+							mesh,
+							variant != nullptr ? variant : base,
+							shader,
+							owner,
+							materialSamplerCount,
+							SlotTwoSided[slot]
+						))
+						continue;
+					const bool whole = mesh.DrawnWhole();
+					const size_t runs = whole ? 1 : mesh.Runs.size();
+					for (size_t run = 0; run < runs; ++run)
+						emit(
+							whole ? mesh.Whole : mesh.Runs[run],
+							whole || SlotTexture[slot].IsValid() ? SlotTexture[slot] : mesh.Textures[run],
+							whole ? std::array<float, 4>{1.0f, 1.0f, 1.0f, 1.0f} : mesh.Colours[run],
+							slot,
+							1,
+							simpleShadow,
+							materialSamplerCount,
+							field.Arguments(),
+							field.ArgumentAt(eye, kind.Levels[level].FirstDraw + uint32_t(run)),
+							false
+						);
 				}
 				BindInstanceBuffers(pass);
 				slot++;

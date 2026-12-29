@@ -129,6 +129,19 @@ namespace engine::render {
 		bool casters,
 		LampCasters *lamp
 	) {
+		// With no casters the pass is only a clear, and there may be no instance buffers.
+		casters = casters && (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
+		std::span<const LampCasters::Range> seen;
+		const bool lit = casters && lamp != nullptr;
+		if (lit) {
+			seen = lamp->In(viewProjection);
+			if (State->Groups != nullptr && std::ranges::any_of(seen, [&](const LampCasters::Range &range) {
+					return State->Groups->AnyIn(range.First, range.Count);
+				})) {
+				CullGroupsForLamp(*State, Live.Command, viewProjection);
+				State->Groups->SceneEye = GroupEye::Lamp;
+			}
+		}
 		SDL_GPUDepthStencilTargetInfo target{};
 		target.texture = texture;
 		target.clear_depth = OwnDepth::EMPTY;
@@ -152,8 +165,6 @@ namespace engine::render {
 			};
 			SDL_SetGPUScissor(pass, &scissor);
 		}
-		// With no casters the pass is only a clear, and there may be no instance buffers.
-		casters = casters && (Prepared.ReflectedCasters > 0 || Prepared.SurfaceCasters > 0);
 		if (casters) {
 			const TargetPipeline &caster = pipeline != nullptr ? pipeline : State->ShadowPipeline;
 			State->BindPipeline(pass, caster, Impl::PipelineFamily::Shadow, PackDepthFormat(format));
@@ -169,9 +180,10 @@ namespace engine::render {
 				Live.Command, pass, first, count, nullptr, nullptr, nullptr, nullptr, nullptr, 0, triangles
 			);
 		};
-		if (casters && lamp != nullptr) {
-			for (const LampCasters::Range &range : lamp->In(viewProjection))
+		if (lit) {
+			for (const LampCasters::Range &range : seen)
 				draw(range.First, range.Count);
+			if (State->Groups != nullptr) State->Groups->SceneEye = GroupEye::All;
 		} else if (casters) {
 			draw(0, Prepared.ReflectedCasters);
 			draw(Prepared.SceneReflected, Prepared.SurfaceCasters);
@@ -239,6 +251,10 @@ namespace engine::render {
 					  {Prepared.FarLightViewProjection, texels, least}}}
 				))
 				casters = State->SunPicks.get();
+			if (casters != nullptr)
+				CullGroupsForMap(
+					*State, Live.Command, GroupEye::SunNear, Prepared.LightViewProjection, SHADOW_RESOLUTION
+				);
 		}
 
 		{
@@ -434,7 +450,10 @@ namespace engine::render {
 			{Prepared.ReflectedCasters, Prepared.SceneReflected, Prepared.SurfaceCasters},
 			maps
 		);
-		if (picked) State->SecondarySlotPicks = &casters.Picks(SunMap::Near);
+		if (picked) {
+			CullGroupsForMap(*State, Live.Command, GroupEye::SunNear, light, SHADOW_RESOLUTION);
+			State->SecondarySlotPicks = &casters.Picks(SunMap::Near);
+		}
 		const bool parts = RecordCasterDepth(map, State->ShadowFormat, light);
 		State->SecondarySlotPicks = nullptr;
 		if (!parts) return false;
@@ -527,7 +546,13 @@ namespace engine::render {
 	bool ViewRecording::RecordWideSunMap(
 		SunMap map, const AtlasQuadrant &region, bool clear, SunCasters *casters
 	) {
-		if (casters != nullptr) State->SecondarySlotPicks = &casters->Picks(map);
+		if (casters != nullptr) {
+			if (!Prepared.SunTraced)
+				CullGroupsForMap(
+					*State, Live.Command, SunGroups(map), WideSunLight(map), uint32_t(region.Width)
+				);
+			State->SecondarySlotPicks = &casters->Picks(map);
+		}
 		const bool recorded = RecordCasterDepth(
 			State->BeamTexture,
 			State->DepthFormat,

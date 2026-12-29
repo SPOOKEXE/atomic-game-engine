@@ -100,7 +100,8 @@ namespace engine::render {
 	enum class MotionTable : uint32_t {
 		Resident = 0,
 		LevelPlan = 3,
-		// No table: the buffer is the rows a field's bodies were last drawn from.
+		// No table: the buffer is the rows a field's bodies or a group's points were last
+		// drawn from.
 		Bodies = UINT32_MAX,
 	};
 
@@ -110,6 +111,8 @@ namespace engine::render {
 		glm::mat4 Current{1.0f}, Previous{1.0f};
 		glm::uvec4 Table{static_cast<uint32_t>(MotionTable::Resident), 0, 0, 0};
 		PassAnchor DrawnAnchor, CurrentAnchor, PreviousAnchor;
+		// What the surface of a group's mesh read last frame, where `Table.y` is set.
+		VertexValues Before;
 
 		MotionViews(const glm::mat4 &drawn, const glm::mat4 &current, const glm::mat4 &previous)
 			: Drawn(PassClip::OfScene(drawn)), Current(current), Previous(previous),
@@ -117,7 +120,8 @@ namespace engine::render {
 			  PreviousAnchor(PassAnchor::OfMatrix(previous)) {}
 	};
 	static_assert(
-		sizeof(MotionViews) == 304, "three matrices, a table and three anchors in motion-rows.glsl"
+		sizeof(MotionViews) == 400,
+		"three matrices, a table, three anchors and six rows of values in motion-rows.glsl"
 	);
 
 	// Finds the rows of a view that are not where they were last frame.

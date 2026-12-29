@@ -930,7 +930,8 @@ namespace engine::render {
 		const bool adorned = view.Adornments != nullptr && !view.Adornments->Empty();
 		const bool objectLayer = !view.Instances.empty() || view.Grid.Enabled || adorned ||
 								 state.PostProcess.IsValid() || lensCount != 0 || wormholeCount != 0 ||
-								 !view.Bodies.empty() || !view.Foliage.empty() || view.Terrain != nullptr;
+								 !view.Bodies.empty() || !view.Groups.empty() || !view.Foliage.empty() ||
+								 view.Terrain != nullptr;
 		if (objectLayer) {
 			objects = FoldPresentationSpan(objects, view.JointFrames);
 			objects = FoldPresentationObject(objects, view.CameraFrame);
@@ -957,6 +958,11 @@ namespace engine::render {
 				objects = FoldPresentation(objects, bodies.DefinitionRevision);
 				objects = FoldCFrame(objects, bodies.Frame);
 				objects = FoldPresentationObject(objects, bodies.Gravity);
+			}
+			for (const InstanceGroupView &group : view.Groups) {
+				objects = FoldPresentation(objects, group.Source.Id);
+				objects = FoldPresentation(objects, group.Revision);
+				objects = FoldCFrame(objects, group.Frame);
 			}
 			for (const FoliageFieldView &foliage : view.Foliage) {
 				objects = FoldPresentation(objects, foliage.Source.Id);

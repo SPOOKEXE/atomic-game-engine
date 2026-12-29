@@ -1,0 +1,43 @@
+#version 450
+
+// Counts the points of each list, and in a second pass files them.
+#extension GL_GOOGLE_include_directive : require
+#include "group-cull.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer Rows { uvec4 words[]; } rows;
+layout(set = 0, binding = 1, std430) readonly buffer Kinds { uint words[]; } kinds;
+// Each list's count, then where its next point goes.
+layout(set = 1, binding = 0, std430) buffer Lists { uint words[]; } lists;
+layout(set = 1, binding = 1, std430) buffer Indices { uint slots[]; } indices;
+
+void main() {
+	uint at = gl_GlobalInvocationID.x;
+	if (at >= draw.Counts.x) return;
+	uint index = kinds.words[at];
+	if (index >= draw.Counts.y) return;
+	CullKind kind = draw.Kinds[index];
+	vec3 scale = uintBitsToFloat(rows.words[at * 5u + 2u].xyz);
+	vec3 extent = abs(scale) * kind.ExtentHide.xyz;
+	vec3 middle = uintBitsToFloat(rows.words[at * 5u].xyz) +
+		GroupRotate(uintBitsToFloat(rows.words[at * 5u + 1u]), scale * kind.CentreReach.xyz);
+	float radius = length(extent) * kind.CentreReach.w;
+	float away = distance(middle, draw.Eye.xyz) * draw.Eye.w;
+	if (kind.ExtentHide.w > 0.0 && away > kind.ExtentHide.w) return;
+	for (uint plane = 0u; plane < draw.Counts.z; plane++)
+		if (dot(draw.Planes[plane].xyz, middle) + draw.Planes[plane].w < -radius) return;
+
+	// The coarsest level whose triangles still cover the pixels asked for. The screen
+	// box of a turned box is about half its surface.
+	uint level = 0u;
+	if (kind.Triangles.y != 0u) {
+		float metre = draw.Sight.y != 0.0 ? draw.Sight.x : draw.Sight.x / max(away - radius, 1e-3);
+		float area = 2.0 * dot(extent, extent.yzx) * metre * metre;
+		for (uint next = 1u; next < GROUP_LEVELS && kind.Triangles[next] != 0u; next++) {
+			bool small = area < kind.DistancesTarget.w * float(kind.Triangles[next - 1u]);
+			bool far = kind.DistancesTarget[next - 1u] > 0.0 && away >= kind.DistancesTarget[next - 1u];
+			if (small || far) level = next;
+		}
+	}
+	uint to = atomicAdd(lists.words[index * GROUP_LEVELS + level], 1u);
+	if (draw.Counts.w == 1u) indices.slots[to] = at;
+}

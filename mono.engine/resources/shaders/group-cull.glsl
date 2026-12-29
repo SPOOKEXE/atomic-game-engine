@@ -1,0 +1,31 @@
+// What the passes that list a group's points for one eye share. `GroupCullUniforms` in
+// InstanceGroups.hpp.
+//
+// A list is one of the group's meshes and one of its levels of detail.
+#include "group-common.glsl"
+
+const uint GROUP_LISTS = GROUP_MESHES * GROUP_LEVELS;
+
+struct CullKind {
+	// The mesh's own middle and half size, and what the size of its box counts for: more
+	// than one where a shader moves the vertices.
+	vec4 CentreReach;
+	// w: past how many metres from the eye it is hidden, or nought.
+	vec4 ExtentHide;
+	// Least distance of the levels past the first, and the pixels a triangle should cover.
+	vec4 DistancesTarget;
+	// Of each level, or nought for none.
+	uvec4 Triangles;
+};
+layout(set = 2, binding = 0, std140) uniform GroupCullUniforms {
+	vec4 Planes[6];
+	// w: what a distance is multiplied by.
+	vec4 Eye;
+	// x: pixels a metre covers, at one metre or, with y set, at every distance.
+	vec4 Sight;
+	// Points, meshes, how many of the planes count and the pass.
+	uvec4 Counts;
+	// Draws, and the first of this eye's.
+	uvec4 Draws;
+	CullKind Kinds[GROUP_MESHES];
+} draw;

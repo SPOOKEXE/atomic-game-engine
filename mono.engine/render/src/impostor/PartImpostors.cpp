@@ -7,6 +7,7 @@
 #include "bodies/BodyField.hpp"
 #include "compute/MeshDeformStage.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "presentation/InstancePacking.hpp"
 #include "resources/GpuHeap.hpp"
 
@@ -316,8 +317,8 @@ namespace engine::render {
 				if ((everywhere ? row.LodImpostorDistance < 0.0f : !scene::MayEndInImpostor(row)) ||
 					!PartImpostorPlain(row))
 					continue;
-				// A device body's slot stands for many bodies, not for its row.
-				if (state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr) continue;
+				// The slot of bodies or of a group stands for many things, not for its row.
+				if (StandsForMany(state, slot)) continue;
 				Candidates.push_back(CandidateOf(row, index, slot));
 			}
 		}

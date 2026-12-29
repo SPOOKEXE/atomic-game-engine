@@ -6,6 +6,7 @@
 #include "SceneDepth.hpp"
 #include "bodies/BodyField.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -237,6 +238,8 @@ namespace engine::render {
 				picked.Changing = wide;
 				return;
 			}
+			const GroupDevice::Carrier *const group =
+				state.Groups != nullptr ? state.Groups->CarrierAt(slot) : nullptr;
 			const auto &box = state.SlotBox[slot];
 			uint32_t in = 0;
 			for (size_t map = 0; map < MAPS; ++map)
@@ -245,6 +248,9 @@ namespace engine::render {
 			picked.Mesh = uint8_t(in);
 			if ((in & wide) != 0) {
 				picked.Content = ContentOf(state, slot, residents[slot]);
+				if (group != nullptr && picked.Content != 0)
+					picked.Content =
+						ContentHash().Add(picked.Content).Add(group->Field->Content()).Value();
 				if (picked.Content == 0) {
 					// Somebody who walks beside the eye would else have the middle map drawn in
 					// every frame, for a shadow the near one has.
@@ -255,7 +261,8 @@ namespace engine::render {
 					picked.Changing = uint8_t(in) & wide;
 				}
 			}
-			if (!simple || in <= 1) return;
+			// The box of a group says nothing of how small its things are.
+			if (!simple || in <= 1 || group != nullptr) return;
 			const MeshEntry *const mesh = state.SlotMesh[slot];
 			const bool heavy = copies && mesh != nullptr &&
 							   mesh->Whole.IndexCount >= CasterShapes::HEAVY * 3 && mesh->JointCount == 0 &&
@@ -407,7 +414,7 @@ namespace engine::render {
 			SDL_EndGPUCopyPass(copy);
 		}
 		for (size_t map = 0; map < MAPS; ++map)
-			Picked[map] = {Buffer, Before[map]};
+			Picked[map] = {Buffer, Before[map], uint8_t(SunGroups(SunMap(map)))};
 		return true;
 	}
 

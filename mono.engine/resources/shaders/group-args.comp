@@ -1,0 +1,37 @@
+#version 450
+
+// Turns list counts into where each list starts, and the draws that cover it.
+#extension GL_GOOGLE_include_directive : require
+#include "group-cull.glsl"
+layout(local_size_x = 1) in;
+// Each draw's list, index count, first index and vertex offset.
+layout(set = 0, binding = 0, std430) readonly buffer Table { uvec4 rows[]; } table;
+layout(set = 1, binding = 0, std430) buffer Lists { uint words[]; } lists;
+// SDL_GPUIndexedIndirectDrawCommand.
+layout(set = 1, binding = 1, std430) buffer Arguments { uint words[]; } arguments;
+
+void main() {
+	if (draw.Counts.w == 0u) {
+		for (uint list = 0u; list < GROUP_LISTS; list++)
+			lists.words[list] = 0u;
+		return;
+	}
+	uint counts[GROUP_LISTS];
+	uint starts[GROUP_LISTS];
+	uint start = 0u;
+	for (uint list = 0u; list < GROUP_LISTS; list++) {
+		counts[list] = lists.words[list];
+		starts[list] = start;
+		lists.words[list] = start;
+		start += counts[list];
+	}
+	for (uint index = 0u; index < draw.Draws.x; index++) {
+		uvec4 row = table.rows[index];
+		uint at = (draw.Draws.y + index) * 5u;
+		arguments.words[at] = row.y;
+		arguments.words[at + 1u] = counts[row.x];
+		arguments.words[at + 2u] = row.z;
+		arguments.words[at + 3u] = row.w;
+		arguments.words[at + 4u] = starts[row.x];
+	}
+}

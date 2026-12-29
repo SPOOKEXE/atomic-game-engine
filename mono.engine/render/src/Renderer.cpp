@@ -8,6 +8,7 @@
 #include "diagnostics/GpuTransfers.hpp"
 #include "diagnostics/VulkanTimestamps.hpp"
 #include "foliage/FoliageDevice.hpp"
+#include "groups/InstanceGroups.hpp"
 #include "impostor/PartImpostors.hpp"
 #include "interface/InterfaceKit.hpp"
 #include "pipeline/BlendSupport.hpp"
@@ -1181,6 +1182,7 @@ namespace engine::render {
 		if (State->FallbackArrayTexture) gpu::ReleaseTexture(device, State->FallbackArrayTexture);
 		ReleaseRays(*State);
 		ReleaseBodies(*State);
+		ReleaseGroups(*State);
 		ReleaseFoliage(*State);
 		ReleaseTerrain(*State);
 		ReleasePartImpostors(*State);
@@ -1294,6 +1296,7 @@ namespace engine::render {
 		});
 		ForgetRays(*State, world, name);
 		ForgetBodies(*State, world, name);
+		ForgetGroups(*State, world, name);
 		ForgetFoliage(*State, world, name);
 		ForgetTerrain(*State, world, name);
 		for (Impl::InstanceWorld &resident : State->InstanceWorlds) {

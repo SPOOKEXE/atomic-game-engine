@@ -8,13 +8,14 @@
 // of those rows read. The first table is by resident slot and the
 // second by row of the level plan, and `motion.Table` says which a draw's slots are.
 //
-// For device bodies the buffer is instead the instance rows they were last drawn
-// from, slot by slot, and `motion.Table` is `MOTION_BODIES`.
+// For device bodies and the points of groups the buffer is instead the instance rows they
+// were last drawn from, slot by slot, and `motion.Table` is `MOTION_BODIES`.
 
 #include "body-row.glsl"
 #include "eye-place.glsl"
 
 const uint MOTION_BODIES = 0xFFFFFFFFu;
+const uint MOTION_VALUES = 0xFFFFFFFEu;
 
 layout(set = 0, binding = 6, std430) readonly buffer MotionRows {
 	uint words[];
@@ -35,8 +36,11 @@ struct PreviousRow {
 	// Its record in `previousDeformedRows`, or ~0.
 	uint Deformed;
 	vec4 Rotation;
-	// The word in `motionRows` its authored `Vertex` read from, or ~0.
+	// The word in `motionRows` its authored `Vertex` read from, `MOTION_VALUES` for what
+	// the pass brought, or ~0.
 	uint Values;
+	// The last word of the row, which `Vertex` reads too.
+	uint Point;
 };
 
 vec3 MotionVector(uint word) {
@@ -61,11 +65,13 @@ layout(set = 1, binding = 0) uniform Motion {
 	mat4 Current;
 	mat4 Previous;
 	// x: the word the header of this draw's table starts at, or `MOTION_BODIES`; a
-	// `MotionTable`.
+	// `MotionTable`. y: whether `Before` says what the draw's `Vertex` read last frame.
 	uvec4 Table;
 	PassAnchor DrawnAnchor;
 	PassAnchor CurrentAnchor;
 	PassAnchor PreviousAnchor;
+	// `VertexValues` in RenderTypes.hpp.
+	vec4 Before[6];
 } motion;
 
 // @param slot A slot of the table `motion.Table` names.
@@ -73,13 +79,16 @@ layout(set = 1, binding = 0) uniform Motion {
 // @return False for a row that has not moved, or was not there.
 bool LoadPreviousRow(uint slot, uint last, out PreviousRow previous) {
 	uint table = motion.Table.x;
+	previous.Point = last;
 	if (table == MOTION_BODIES) {
 		uint body = slot * GPU_INSTANCE_WORDS;
 		if ((last & BODY_ARRIVED) != 0u || motionRows.words[body + 19u] == 0u) return false;
 		previous.Position = MotionVector(body);
 		previous.Rotation = MotionQuaternion(body + 4u);
 		previous.Scale = MotionVector(body + 8u);
-		previous.Joints = previous.Deformed = previous.Values = 0xFFFFFFFFu;
+		previous.Joints = previous.Deformed = 0xFFFFFFFFu;
+		previous.Values = motion.Table.y != 0u ? MOTION_VALUES : 0xFFFFFFFFu;
+		previous.Point = motionRows.words[body + 19u];
 		return true;
 	}
 	uint first = motionRows.words[table];
@@ -106,7 +115,18 @@ vec4 MotionValue(uint word) {
 // Gives the author's Vertex what it read last frame, where that is known.
 void LoadPreviousValues(PreviousRow previous) {
 	uint word = previous.Values;
+	enginePoint = previous.Point;
 	if (word == 0xFFFFFFFFu) return;
+	if (word == MOTION_VALUES) {
+		lighting.Parameter0 = motion.Before[0];
+		lighting.Parameter1 = motion.Before[1];
+		lighting.Parameter2 = motion.Before[2];
+		lighting.Parameter3 = motion.Before[3];
+		lighting.ParameterState = motion.Before[4];
+		lighting.View = motion.Before[5];
+		ReadVertexParameters();
+		return;
+	}
 	lighting.Parameter0 = MotionValue(word);
 	lighting.Parameter1 = MotionValue(word + 4u);
 	lighting.Parameter2 = MotionValue(word + 8u);

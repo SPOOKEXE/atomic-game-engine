@@ -21,6 +21,8 @@ struct VertexInput {
 	float Shell;        // which layer of `#pragma shells`: 0 the skin to 1 the outermost
 	vec3 Rest;          // the mesh's own vertex before any pose, in metres
 	vec3 RestNormal;    // the normal there, unit length
+	float Value;        // the point's own `Value` in an InstanceGroup, 0 to 1, or 0
+	float Random;       // a chance of the point's own there, above 0 to 1, or 0
 };
 
 // The material's values, under the name a surface's parameters read.
@@ -68,8 +70,11 @@ float engineShell = vertexValues.Drawn.View.w;
 float engineShell = lighting.View.w;
 #endif
 vec3 engineRest = vec3(0.0), engineRestNormal = vec3(0.0, 1.0, 0.0);
+// The last word of the row, which group-rows.comp packs and is nought for a part.
+uint enginePoint = 0u;
 
-void EngineRestVertex(vec3 meshPosition, vec3 meshNormal, vec3 scale) {
+void EngineRestVertex(vec3 meshPosition, vec3 meshNormal, vec3 scale, uint point) {
+	enginePoint = point;
 	engineRest = meshPosition * scale;
 	vec3 normal = meshNormal / max(abs(scale), vec3(1e-6)) * sign(scale + vec3(1e-9));
 	engineRestNormal = normal / max(length(normal), 1e-6);
@@ -139,6 +144,8 @@ void EngineAuthoredVertex(
 	v.Shell = engineShell;
 	v.Rest = engineRest;
 	v.RestNormal = engineRestNormal;
+	v.Value = float(enginePoint >> 16u & 0x7FFFu) / 32767.0;
+	v.Random = float(enginePoint & 0xFFFFu) / 65535.0;
 	Vertex(v);
 	position = v.Position;
 	normal = normalize(v.Normal);

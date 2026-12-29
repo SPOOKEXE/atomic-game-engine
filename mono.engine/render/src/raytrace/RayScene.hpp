@@ -15,6 +15,7 @@
 #include "raytrace/RayDoors.hpp"
 #include "raytrace/RayGround.hpp"
 #include "raytrace/RayHaze.hpp"
+#include "raytrace/RayPoints.hpp"
 #include "raytrace/RayPoses.hpp"
 #include "raytrace/RowMatcher.hpp"
 #include "raytrace/SentRows.hpp"
@@ -573,6 +574,8 @@ namespace engine::render {
 		std::span<const uint32_t> RowParts;
 		// By row: unchanged, changed, or changed and hidden from this eye.
 		std::vector<uint8_t> RowStates;
+		// The rows of a view with the points of its groups.
+		RayPoints Points;
 		const scene::DrawInstance *RowData = nullptr;
 		uint64_t InstanceRevision = 0, EyeRig = 0, ResourceEpoch = ~0ull;
 		size_t HiddenRows = 0;

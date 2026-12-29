@@ -176,6 +176,36 @@ namespace engine::render {
 		}
 	}
 
+	namespace {
+		// A row for each mesh of a view's groups and each eye, where a point of the group could
+		// stand nearest to it. Thousands of points ask for no more than that one.
+		void NearestPoints(
+			const View &view, const std::vector<Eye> &eyes, std::vector<scene::DrawInstance> &rows
+		) {
+			for (const InstanceGroupView &group : view.Groups)
+				for (const InstanceMeshView &mesh : group.Meshes) {
+					scene::DrawInstance row = mesh.Look;
+					row.HalfExtent =
+						row.HalfExtent * (group.LargestScale * std::max(mesh.MaximumScale, mesh.MinimumScale));
+					const float before = 2.0f * Length(row.HalfExtent);
+					for (const Eye &eye : eyes) {
+						const core::Vector3 wanted =
+							group.Frame.PointToObjectSpace(eye.Position + eye.Forward * before);
+						const auto within = [](float at, float low, float high) {
+							return std::min(std::max(at, low), high);
+						};
+						const core::AABB &box = group.Bounds;
+						row.Frame = core::CFrame(group.Frame.PointToWorldSpace(
+							{within(wanted.X, box.Minimum.X, box.Maximum.X),
+							 within(wanted.Y, box.Minimum.Y, box.Maximum.Y),
+							 within(wanted.Z, box.Minimum.Z, box.Maximum.Z)}
+						));
+						rows.push_back(row);
+					}
+				}
+		}
+	}
+
 	void Renderer::Impl::RequestTextureDetail(std::span<const View> views) {
 		if (!Textures.Streaming()) return;
 		ENGINE_PROFILE_CAT("texture demand", core::ProfileCategory::Assets);
@@ -186,6 +216,7 @@ namespace engine::render {
 		// Ranges of rows are read at once, each into its own list, and asked for in order.
 		std::vector<std::vector<DetailAsk>> asks;
 		std::mutex tileSets;
+		std::vector<scene::DrawInstance> nearest;
 		for (const View &view : views) {
 			if (view.Target == nullptr || view.Target->Height == 0) continue;
 			eyes.clear();
@@ -243,6 +274,13 @@ namespace engine::render {
 				);
 				for (const auto &foreign : view.ForeignContentOwners)
 					basis.insert(basis.end(), {foreign.World.Id(), foreign.Owner.Id()});
+				for (const InstanceGroupView &group : view.Groups) {
+					basis.insert(basis.end(), {group.Source.Id, group.Revision});
+					const core::Vector3 &at = group.Frame.Position;
+					const glm::quat turn = group.Frame.Rotation();
+					for (const float value : {at.X, at.Y, at.Z, turn.x, turn.y, turn.z, turn.w})
+						basis.push_back(std::bit_cast<uint32_t>(value));
+				}
 				if (const auto known = std::ranges::find(track.Answers, basis, &EyeTrack::Answer::Basis);
 					known != track.Answers.end()) {
 					for (const DetailAsk &ask : known->Asks)
@@ -250,7 +288,9 @@ namespace engine::render {
 					continue;
 				}
 			}
-			rowsRead += view.Instances.size();
+			nearest.clear();
+			NearestPoints(view, eyes, nearest);
+			rowsRead += view.Instances.size() + nearest.size();
 
 			struct Worn {
 				TextureTable::StreamHandle Texture;
@@ -337,7 +377,7 @@ namespace engine::render {
 					);
 				}
 			};
-			asks.resize(std::max(asks.size(), view.Instances.size() / READ_GRAIN + 1));
+			asks.resize(std::max(asks.size(), view.Instances.size() / READ_GRAIN + 2));
 			for (auto &list : asks)
 				list.clear();
 			parallel::Jobs::For(
@@ -350,6 +390,9 @@ namespace engine::render {
 				},
 				2 * READ_GRAIN
 			);
+			std::vector<Worn> worn;
+			for (const scene::DrawInstance &row : nearest)
+				read(row, worn, asks.back());
 			for (const auto &list : asks)
 				for (const DetailAsk &ask : list)
 					Textures.RequestDetail(ask.Texture, ask.Texels, ask.Worth, ask.Soon);

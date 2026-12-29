@@ -383,6 +383,16 @@ when the renderer is what is broken. Do not port them to ImGui or to a pipeline.
 - A new body shape goes into `tests/bodies/BodyTwin.hpp`, `body-cast.comp` and the
   solver together.
 
+## Instance groups
+
+- A group joins the draw list as one carrier row a mesh, whose box holds all its points. A pass that reads rows
+  for anything but that box asks `StandsForMany` first: the row says nothing of where the points are.
+- Only `DrawSlots` knows how points are drawn. A new pass that calls it has them, from the list `GroupEye::All`.
+  One that draws an eye of its own lists for it first, outside any render pass.
+- `group-rows.comp`, `InstancePointRow` and `scene::PickInstanceMesh` say the same of one point, for the device
+  and for rays. `tests/groups/InstanceGroupPicture.cpp` holds the first two against each other.
+- The last word of a point's row is nought where the point is not drawn. `motion-rows.glsl` relies on it.
+
 ## Checking a change
 
 `just test` for the device-free suites, `just render-check` for the GPU suites,

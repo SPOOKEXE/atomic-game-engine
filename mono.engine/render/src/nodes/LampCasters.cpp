@@ -3,6 +3,7 @@
 #include "LampCasters.hpp"
 
 #include "bodies/BodyField.hpp"
+#include "groups/InstanceGroups.hpp"
 
 #include <engine/core/Profiling.hpp>
 
@@ -26,6 +27,8 @@ namespace engine::render {
 				(state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr) ||
 				(residents[slot] < skins.size() && skins[residents[slot]] != UINT32_MAX))
 				return false;
+			// The box of a group has room for what a shader does.
+			if (state.Groups != nullptr && state.Groups->CarrierAt(slot) != nullptr) return true;
 			const core::Name shader = state.SlotShader[slot];
 			if (!shader.IsValid()) return true;
 			const auto variant =
