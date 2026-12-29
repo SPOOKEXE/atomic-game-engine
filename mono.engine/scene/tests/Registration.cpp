@@ -121,6 +121,7 @@ namespace registration_test {
 		"scene.StarsEffect",
 		"scene.AuroraEffect",
 		"scene.RaytraceOptions",
+		"scene.UpscaleOptions",
 		"scene.LightEmitter",
 		"scene.LODHider",
 		"scene.LODImpostor",

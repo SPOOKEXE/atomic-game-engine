@@ -88,6 +88,7 @@
 #include <engine/scene/environment/RaytraceOptions.hpp>
 #include <engine/scene/environment/Sunlight.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/scene/environment/VectorField.hpp>
 #include <engine/scene/environment/WaterBody.hpp>
 #include <engine/scene/environment/WeatherClock.hpp>
@@ -3744,6 +3745,13 @@ namespace engine::scene {
 		 "Resource: the frame a script on a joined machine picked for that machine alone, before the one the "
 		 "server sends. Never saved or replicated.",
 		 true},
+		{"scene.UpscaleOptions",
+		 "On `Lighting`: the upscaler a game asks for, the part of each side that is drawn, the lines it is "
+		 "built up to and the sharpening; a service without one leaves the frame as its author made it."},
+		{"scene.LocalUpscaleOptions",
+		 "Resource: the upscaling the scripts of a joined machine set for that machine alone, before the one "
+		 "the server sends. Never saved or replicated.",
+		 true},
 		{"scene.LocalLighting",
 		 "Resource: the ambient light, brightness, hour and latitude the scripts of a joined machine set for "
 		 "that machine alone, each kept until the server changes the same field. Never saved or replicated.",
@@ -4774,6 +4782,9 @@ namespace engine::scene {
 		ecs::Components::Register<AuroraEffect>("scene.AuroraEffect");
 		// Appended for the same reason: the pattern of the light under water.
 		RegisterWaterCaustics();
+		// Appended for the same reason: how the picture is upscaled.
+		RegisterUpscaleOptionsComponent();
+		RegisterUnsaved<LocalUpscaleOptions>("scene.LocalUpscaleOptions");
 	}
 
 	void RegisterSceneClasses() {

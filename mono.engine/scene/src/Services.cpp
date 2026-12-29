@@ -32,6 +32,7 @@
 #include <engine/scene/environment/GpuBodyField.hpp>
 #include <engine/scene/environment/Gravity.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 #include <engine/scene/environment/SurfaceWetness.hpp>
 #include <engine/scene/streaming/WorldShard.hpp>
 #include <engine/scene/streaming/WorldStreaming.hpp>
@@ -1615,6 +1616,7 @@ namespace engine::scene {
 				  "RenderingProfile"})
 				TagProperty(lighting, property, "Rendering");
 			RegisterRaytraceLightingProperties(lighting);
+			RegisterUpscaleLightingProperties(lighting);
 			for (const std::string_view property :
 				 {"CurrentCamera", "SurfaceBounces", "MaxSurfaces", "Terrain", "RainExposureExtent"})
 				TagProperty(workspace, property, property == "CurrentCamera" ? "Camera" : "Rendering");
