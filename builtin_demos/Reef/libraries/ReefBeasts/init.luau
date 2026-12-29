@@ -63,6 +63,7 @@ type Kind = {
 }
 local KINDS: { [string]: Kind } = {
 	Reef = { Make = Shark.New, Swim = SharkSwims },
+	Far = { Make = Shark.New, Swim = SharkSwims },
 	Blacktip = { Make = Shark.New, Swim = SharkSwims },
 	Hammer = { Make = Shark.New, Swim = SharkSwims },
 	Turtle = { Make = Turtle.New, Swim = TurtleSwims },

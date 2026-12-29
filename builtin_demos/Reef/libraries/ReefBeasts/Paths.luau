@@ -9,7 +9,7 @@ local Paths = {}
 
 export type Way = {
 	Name: string,
-	-- "Reef" for a reef shark, "Hammer", "Turtle", "Manta" or "Ray".
+	-- "Reef" for a reef shark, "Far" for one that stays far off, "Blacktip", "Hammer", "Turtle", "Manta" or "Ray".
 	Kind: string,
 	Shot: string,
 	-- Metres from nose to tail, or from wing to wing.
@@ -38,11 +38,11 @@ Paths.Ways = {
 	},
 	-- Far off in the haze while the eye goes down.
 	{
-		Name = "Far", Kind = "Reef", Shot = "Down", Size = 2, Speed = 1.4, From = 0, Lean = 1,
+		Name = "Far", Kind = "Far", Shot = "Down", Size = 2, Speed = 1.4, From = 0, Lean = 1,
 		Points = { v(13, -6.6, 7), v(7.5, -7, 3.4), v(1, -7.4, 2.4), v(-5.4, -7.2, 4.6), v(-10, -6.6, 10) },
 	},
 	{
-		Name = "Shark3", Kind = "Reef", Shot = "Shark", Size = 1.9, Speed = 1.3, From = -2, Lean = 1,
+		Name = "Shark3", Kind = "Far", Shot = "Shark", Size = 1.9, Speed = 1.3, From = -2, Lean = 1,
 		Points = { v(-14, -6, -24), v(-6, -5.4, -25), v(2, -5.4, -24), v(10, -6, -22), v(18, -6, -22) },
 	},
 	{
@@ -89,7 +89,7 @@ for _, round in ROUNDS do
 			+ v(math.cos(turn) * round.Out, round.High + 0.5 * math.sin(turn * 2 + round.Begin), math.sin(turn) * round.Out * round.Squeeze)
 	end
 	table.insert(Paths.Ways, {
-		Name = round.Name, Kind = "Reef", Shot = "Blue", Size = round.Size, Speed = round.Speed, From = 0, Lean = 1, Points = points,
+		Name = round.Name, Kind = "Far", Shot = "Blue", Size = round.Size, Speed = round.Speed, From = 0, Lean = 1, Points = points,
 	})
 end
 

@@ -105,24 +105,26 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		float seam = 1.0 - smoothstep(0.0012, 0.0042, edge);
 		// Rays run out from the back of a plate, where it began to grow, and rings lie across them.
 		vec2 grown = at - heart - vec2(-0.12 * heart.x, rim < wide ? 0.0 : 0.062);
-		float ray = atan(grown.y, grown.x), far = length(grown);
+		float far = length(grown);
+		vec2 to_ = grown / max(far, 1e-4);
 		vec3 h = LookHash3(vec3(own, 4.0, 1.0));
-		float rays = LookNoise(vec3(ray * 3.6, own * 7.0, far * 14.0)) * 0.4 + LookNoise(vec3(ray * 9.0, own * 5.0 + 3.0, far * 22.0)) * 0.3
-			+ LookNoise(vec3(p.xz * 26.0, own)) * 0.3;
+		float rays = LookNoise(vec3(to_ * 2.4 + own * 3.1, far * 9.0)) * 0.34 + LookNoise(vec3(to_ * 7.0 + own, far * 13.0)) * 0.28
+			+ LookNoise(vec3(to_ * 19.0 + own, far * 16.0)) * 0.24 + LookNoise(vec3(p.xz * 60.0, own)) * 0.14;
 		// Near where they start the rays run together.
 		rays = mix(0.45, rays, smoothstep(0.004, 0.05, far));
 		float rings = sin(edge * 520.0 + 5.0 * broad) * 0.5 + 0.5;
-		colour = mix(vec3(0.050, 0.030, 0.012), vec3(0.30, 0.165, 0.045), smoothstep(0.34, 0.66, rays));
-		colour = mix(colour, vec3(0.48, 0.32, 0.10), smoothstep(0.58, 0.76, rays) * 0.6);
+		colour = mix(vec3(0.034, 0.022, 0.010), vec3(0.215, 0.122, 0.038), smoothstep(0.42, 0.56, rays));
+		colour = mix(colour, vec3(0.38, 0.255, 0.085), smoothstep(0.56, 0.66, rays) * 0.7);
 		colour *= 0.84 + 0.28 * h.x;
 		colour *= 0.88 + 0.16 * rings * smoothstep(0.03, 0.0, edge);
 		colour = mix(colour, vec3(0.33, 0.25, 0.12), seam * 0.65);
 		// A film of green and grey dust from sleeping under ledges, and a few scrapes.
 		float film = smoothstep(0.45, 0.75, LookFbm(p * 9.0 + 3.0));
 		colour = mix(colour, vec3(0.115, 0.125, 0.052), film * 0.55);
-		colour *= 0.8 + 0.4 * grain;
+		colour *= 0.62 + 0.76 * grain * (0.75 + 0.5 * LookNoise(p * 210.0));
 		float scrape = 1.0 - smoothstep(0.0, 0.05, abs(LookNoise(vec3(p.x * 9.0 + p.z * 5.0, 2.0, p.z * 1.6 - p.x * 2.0)) - 0.5));
 		colour = mix(colour, vec3(0.34, 0.29, 0.18), scrape * smoothstep(0.55, 0.8, broad) * 0.35);
+		bump += (vec3(LookNoise(p * 130.0), 0.0, LookNoise(p * 130.0 + 9.0)) - vec3(0.5, 0.0, 0.5)) * 0.35;
 		bump += vec3(way.x, 0.0, way.y) * -0.75 * smoothstep(0.010, 0.0, edge);
 		bump += vec3(grown.x, 0.0, grown.y) / max(far, 0.01) * cos(edge * 520.0 + 5.0 * broad) * 0.07 * smoothstep(0.035, 0.0, edge);
 		// Barnacles sit on it here and there.
@@ -142,8 +144,8 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 		colour = mix(colour, belly, under);
 		bump *= 1.0 - under;
 		shade *= 1.0 - 0.35 * seam * (1.0 - under);
-		o.Roughness = mix(0.38, 0.7, clamp(film * 0.7 + seam * 0.5, 0.0, 1.0));
-		o.Specular = 0.45;
+		o.Roughness = mix(0.52, 0.8, clamp(film * 0.7 + seam * 0.5 + 0.3 * (grain - 0.3), 0.0, 1.0));
+		o.Specular = 0.34;
 	} else {
 		// Scales with pale skin between them: large on the head, small on the neck, longest on a flipper's front edge.
 		float neck = what > 2.5 ? smoothstep(-0.60, -0.54, p.z) : 0.0;

@@ -254,10 +254,10 @@ local function Move(z: number): Vector3
 	return Vector3.new(0, 0, z - NOSE)
 end
 
-local function Skin(b: Mesh.Builder, body: Loft.Body, rows: number)
+local function Skin(b: Mesh.Builder, body: Loft.Body, rows: number, row: number)
 	Loft.Lay(b, {
 		Rows = rows,
-		Row = 73,
+		Row = row,
 		Closed = true,
 		At = function(u: number, v: number): Vector3
 			-- Twice as many sections on the head as behind it.
@@ -292,7 +292,11 @@ local function Moved(body: Loft.Body): Loft.Body
 	}
 end
 
-local function AddFins(b: Mesh.Builder, raw: Loft.Body, fins: Fins)
+-- `fine` is the share of points a fin gets, for a shark that is only seen from far off.
+local function AddFins(b: Mesh.Builder, raw: Loft.Body, fins: Fins, fine: number)
+	local function few(count: number): number
+		return math.round(count * fine / 2) * 2 + 1
+	end
 	local body = Moved(raw)
 	local up, down, back = Vector3.yAxis, -Vector3.yAxis, Vector3.zAxis
 	local function none(): number
@@ -307,7 +311,7 @@ local function AddFins(b: Mesh.Builder, raw: Loft.Body, fins: Fins)
 		-- The root lies along the skin, which falls away behind.
 		local chord = (after - root).Unit
 		Loft.Fin(b, {
-			Rows = rows, Row = 33, Front = set.Front, Back = set.Back, Chord = chord, Span = way,
+			Rows = few(rows), Row = few(32), Front = set.Front, Back = set.Back, Chord = chord, Span = way,
 			Root = root + Move(0), Thick = 0.062, Thin = 0.03, From = body, Fillet = 0.2, Flare = 0.0045,
 			Data = FinData(which, if way.Y > 0 then Dark else function() return -0.35 end, none),
 		})
@@ -326,7 +330,7 @@ local function AddFins(b: Mesh.Builder, raw: Loft.Body, fins: Fins)
 		local angle = if side > 0 then -0.62 else math.pi + 0.62
 		local root = raw.At(q, angle)
 		Loft.Fin(b, {
-			Rows = 32, Row = 37, Front = pectoral.Front, Back = pectoral.Back,
+			Rows = few(32), Row = few(36), Front = pectoral.Front, Back = pectoral.Back,
 			Chord = Vector3.new(-side * 0.10, -0.10, 1), Span = Vector3.new(side * 0.955, -0.30, 0),
 			Arch = Vector3.new(0, -0.75, 0), Root = root + Move(0), Thick = 0.066, Thin = 0.03,
 			From = body, Fillet = 0.17, Flare = 0.006,
@@ -334,7 +338,7 @@ local function AddFins(b: Mesh.Builder, raw: Loft.Body, fins: Fins)
 		})
 		local hip = raw.At(raw.Find(0.487), if side > 0 then -1.12 else math.pi + 1.12)
 		Loft.Fin(b, {
-			Rows = 16, Row = 27,
+			Rows = few(16), Row = few(26),
 			Front = { { 0, -0.004 }, { 0.018, 0.018 }, { 0.036, 0.034 }, { 0.048, 0.040 } },
 			Back = { { 0.047, -0.004 }, { 0.066, 0.004 }, { 0.056, 0.024 }, { 0.050, 0.040 } },
 			Chord = Vector3.new(0, 0.06, 1), Span = Vector3.new(side * 0.80, -0.60, 0),
@@ -344,8 +348,8 @@ local function AddFins(b: Mesh.Builder, raw: Loft.Body, fins: Fins)
 	end
 	-- The tail: the spine runs up into the long upper lobe.
 	Loft.Lay(b, {
-		Rows = 60,
-		Row = 41,
+		Rows = few(60),
+		Row = few(40),
 		Closed = true,
 		At = function(u: number, v: number): Vector3
 			local front, rear = fins.Tail.Front, fins.Tail.Back
@@ -489,19 +493,19 @@ local HAMMER_FINS: Fins = {
 local shader: string?
 local shapes: { [string]: Mesh.Shape } = {}
 
-local function Reef(): Mesh.Shape
+local function Reef(far: boolean): Mesh.Shape
 	local b = Mesh.New(26000)
 	local body = Loft.Body(REEF, Face)
-	Skin(b, body, 190)
-	AddFins(b, body, REEF_FINS)
+	Skin(b, body, if far then 90 else 190, if far then 37 else 73)
+	AddFins(b, body, REEF_FINS, if far then 0.5 else 1)
 	Eyes(b, EYE - Vector3.new(0.0042, 0, 0), Vector3.new(1, 0.10, -0.22), EYE_WIDE)
-	return Mesh.Finish(b, "ReefSharkMesh", false, 0.12)
+	return Mesh.Finish(b, if far then "ReefSharkFarMesh" else "ReefSharkMesh", false, 0.12)
 end
 
 local function Hammer(): Mesh.Shape
 	local b = Mesh.New(24000)
 	local body = Loft.Body(HAMMER)
-	Skin(b, body, 130)
+	Skin(b, body, 130, 61)
 	-- The head is a wing across the front, thickest in the middle where the body grows out of it.
 	Loft.Lay(b, {
 		Rows = 97,
@@ -521,17 +525,17 @@ local function Hammer(): Mesh.Shape
 			Mesh.Row(b, 2, place.X, place.Y, place.Z, 0)
 		end,
 	})
-	AddFins(b, body, HAMMER_FINS)
+	AddFins(b, body, HAMMER_FINS, 0.8)
 	Eyes(b, Vector3.new(0.1345, 0.0005, 0.0600), Vector3.new(1, 0.05, -0.35), 0.0085)
 	return Mesh.Finish(b, "ReefHammerMesh", false, 0.12)
 end
 
--- `kind` is "Reef", "Blacktip" or "Hammer". `size` is its length in metres.
+-- `kind` is "Reef", "Far" for a reef shark that never comes near, "Blacktip" or "Hammer". `size` is its length in metres.
 function Shark.New(name: string, kind: string, size: number, seed: number, parent: Instance): MeshPart
 	local look = shader or Look.Shader("ReefSharkLook", SHADER)
 	shader = look
-	local body = if kind == "Hammer" then kind else "Reef"
-	local shape = shapes[body] or (if kind == "Hammer" then Hammer() else Reef())
+	local body = if kind == "Blacktip" then "Reef" else kind
+	local shape = shapes[body] or (if kind == "Hammer" then Hammer() else Reef(kind == "Far"))
 	shapes[body] = shape
 	local material = Look.Material(`Reef{name}Skin`, look, {
 		Values = { size = size, seed = seed, kind = if kind == "Hammer" then 2 elseif kind == "Blacktip" then 1 else 0 },
