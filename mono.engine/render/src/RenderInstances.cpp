@@ -91,7 +91,7 @@ namespace engine::render {
 			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 			const SDL_GPUTransferBufferLocation from{zeros, 0};
 			const SDL_GPUBufferRegion to{EmptyStorageBuffer, 0, info.size};
-			SDL_UploadToGPUBuffer(copy, &from, &to, false);
+			gpu::UploadBuffer(copy, &from, &to, false, "empty instance storage");
 			SDL_EndGPUCopyPass(copy);
 			SDL_SubmitGPUCommandBuffer(command);
 		} else
