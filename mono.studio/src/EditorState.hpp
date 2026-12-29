@@ -17,6 +17,7 @@
 #include "ComponentPanelLayout.hpp"
 #include "ContentProcessing.hpp"
 #include "DeviceMonitor.hpp"
+#include "EffectGraph.hpp"
 #include "EffectTimeline.hpp"
 #include "FoliageBrush.hpp"
 #include "InputActionsPanel.hpp"
@@ -319,6 +320,7 @@ namespace studio {
 		// The controls of the person who plays here. Null until a window opens.
 		std::unique_ptr<engine::inputactions::ProfileKeeper> InputProfiles;
 		EffectTimelinePanel EffectTimeline;
+		EffectGraphPanel EffectGraph;
 		StreamingPanel Streaming;
 		// The Network panel's stages, added up while it is open and not paused.
 		StageTotals NetworkStages;

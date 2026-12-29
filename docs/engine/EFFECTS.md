@@ -166,6 +166,14 @@ thousandths of a second. Add event lists the parts it can act on. The rest of an
 in Properties. Play shows it in the viewport without running the game, and leaves nothing
 in the saved world.
 
+The button Graph shows the same effect as a graph, for effects that start effects. Each
+effect, emitter, light and sound is a node, and a wire is an event: from what starts it,
+when it is born, part way or gone, to what then happens. A node says how many of it there
+are in all, so one star into five, into twenty-five reads 5, 25, 125. Pull a wire from an
+emitter to an effect and each of its particles plays that effect. Pull one into the open to
+make a new effect, light or sound there. Remove a wire or a node and its events go with it.
+Undo takes back each such step.
+
 ## On a part that moves
 
 A part is drawn between the last tick and this one, and what hangs on it should be too:

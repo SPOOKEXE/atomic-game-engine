@@ -231,6 +231,8 @@ namespace studio {
 	struct FactoryPluginProbe;
 	struct PlayedInputAdapter;
 	struct EditorState;
+	struct EffectGraphView;
+	struct EffectTimelineView;
 	struct FetchedCells;
 	struct StagedGame;
 	class PlayLink;
@@ -1603,6 +1605,10 @@ namespace studio {
 
 		// The events of the selected `VisualEffect` against time.
 		void DrawEffectTimelinePanel();
+		// The same panel while it shows a graph: the canvas, and what was done on it.
+		void DrawEffectGraphPanel(
+			const EffectTimelineView &view, EffectGraphView web, engine::ecs::Entity selected, bool editable
+		);
 
 		// The active world's streaming cells: their table, counters, checks, the
 		// edits to declarations and a budget from a recorded path.

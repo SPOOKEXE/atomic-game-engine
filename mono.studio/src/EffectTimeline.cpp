@@ -1,6 +1,7 @@
 #include "EffectTimeline.hpp"
 
 #include "EditorState.hpp"
+#include "EffectGraph.hpp"
 
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -85,6 +86,39 @@ namespace studio {
 		for (Entity at = instance; at != NULL_ENTITY; at = store.ParentOf(at))
 			if (store.Has<VisualEffect>(at)) return at;
 		return NULL_ENTITY;
+	}
+
+	float EffectEventStays(const Store &store, Entity target) {
+		const Actable *const kind = ActableOf(store, target);
+		return kind == nullptr ? 0.0f : kind->Duration;
+	}
+
+	std::string EffectEventWhen(const EffectTimelineRow &row) {
+		const EffectEvent &event = row.Values;
+		const char *when = "birth";
+		char share[48];
+		if (event.Trigger == EffectTrigger::ParticleDied)
+			when = "death";
+		else if (event.Trigger == EffectTrigger::ParticleLived) {
+			const float from = event.LifeShare.Minimum * 100.0f, to = event.LifeShare.Maximum * 100.0f;
+			if (from == to)
+				std::snprintf(share, sizeof(share), "%.0f%% of the life", from);
+			else
+				std::snprintf(share, sizeof(share), "%.0f to %.0f%% of the life", from, to);
+			when = share;
+		}
+		char which[48] = "each";
+		if (event.Every > 1) std::snprintf(which, sizeof(which), "one in %d", event.Every);
+		char text[200];
+		std::snprintf(
+			text,
+			sizeof(text),
+			"%s of %s %s particle",
+			when,
+			which,
+			row.Source.empty() ? "(no source)" : row.Source.c_str()
+		);
+		return text;
 	}
 
 	EffectTimelineView ReadEffectTimeline(const Store &store, Entity effect) {
@@ -201,15 +235,11 @@ namespace studio {
 			const float middle = top + height * 0.5f;
 			const float half = height * 0.28f;
 			if (event.Trigger != EffectTrigger::Time) {
-				char text[160];
-				std::snprintf(
-					text,
-					sizeof(text),
-					"%s of each %s particle",
-					event.Trigger == EffectTrigger::ParticleBorn ? "birth" : "death",
-					row.Source.empty() ? "(no source)" : row.Source.c_str()
+				draw->AddText(
+					{at(0.0) + grip, top + ImGui::GetStyle().FramePadding.y},
+					colour,
+					EffectEventWhen(row).c_str()
 				);
-				draw->AddText({at(0.0) + grip, top + ImGui::GetStyle().FramePadding.y}, colour, text);
 				ImGui::PopID();
 				continue;
 			}
@@ -364,17 +394,33 @@ namespace studio {
 		const Entity selected =
 			SelectionWorld == world && !Selection.empty() ? Selection.back() : NULL_ENTITY;
 		EffectTimelineView view;
+		EffectGraphPanel &graph = State->EffectGraph;
+		EffectGraphView web;
 		if (world.IsValid())
 			Universe->Enter(world, [&](Store &store) {
-				if (panel.Store != store.Identity()) panel = {.Store = store.Identity()};
+				if (panel.Store != store.Identity()) {
+					panel = {.Store = store.Identity(), .AsGraph = panel.AsGraph};
+					// Its canvas points at the graph beside it, so both are made anew.
+					graph = {};
+				}
 				if (selected != NULL_ENTITY && store.Alive(selected))
 					if (const Entity effect = EffectOf(store, selected);
 						effect != NULL_ENTITY && panel.Dragged == NULL_ENTITY)
 						panel.Effect = effect;
 				view = ReadEffectTimeline(store, panel.Effect);
+				if (panel.AsGraph) web = ReadEffectGraph(store, panel.Effect);
 			});
 		if (view.Effect == NULL_ENTITY) {
 			ImGui::TextDisabled("Select a VisualEffect");
+			ImGui::End();
+			return;
+		}
+
+		if (ImGui::Button(panel.AsGraph ? "Timeline" : "Graph")) panel.AsGraph = !panel.AsGraph;
+		ImGui::SetItemTooltip("%s", panel.AsGraph ? "Show the events against time" : "Show what starts what");
+		ImGui::SameLine();
+		if (panel.AsGraph && web.Root != NULL_ENTITY) {
+			DrawEffectGraphPanel(view, std::move(web), selected, editable);
 			ImGui::End();
 			return;
 		}
@@ -391,6 +437,43 @@ namespace studio {
 		Universe->Enter(world, [&](Store &store) {
 			edited = ApplyEffectTimeline(store, world, *Commands, panel, action, made);
 		});
+		if (made != NULL_ENTITY) Select(world, made, false);
+		if (edited) MarkModified();
+	}
+
+	void Editor::DrawEffectGraphPanel(
+		const EffectTimelineView &view, EffectGraphView web, Entity selected, bool editable
+	) {
+		EffectTimelinePanel &panel = State->EffectTimeline;
+		EffectGraphPanel &graph = State->EffectGraph;
+		const WorldId world = Active;
+		const bool played = ImGui::Button(view.Playing ? "Stop" : "Play");
+		ImGui::SameLine();
+		if (ImGui::Button("Fit")) graph.FrameWanted = true;
+		ImGui::SameLine();
+		ImGui::TextDisabled("Drag from a dot to wire up or add a part, Delete removes");
+		ShowEffectGraph(graph, std::move(web));
+		const EffectGraphAction action = DrawEffectGraph(graph, selected);
+		if (action.Select != NULL_ENTITY) Select(world, action.Select, false);
+		if (!played && action.Edits.empty()) return;
+
+		Entity made = NULL_ENTITY;
+		bool edited = false;
+		// One thing done on the canvas is one step back, however many instances it took.
+		std::optional<CommandLog::Batch> batch;
+		if (Commands != nullptr) batch.emplace(*Commands, !action.Edits.empty());
+		Universe->Enter(world, [&](Store &store) {
+			if (played) {
+				EffectTimelineAction asked;
+				asked.What =
+					view.Playing ? EffectTimelineAction::Kind::Stop : EffectTimelineAction::Kind::Play;
+				(void)ApplyEffectTimeline(store, world, *Commands, panel, asked, made);
+			}
+			if (editable) edited = ApplyEffectGraph(store, world, *Commands, graph, action.Edits, made);
+		});
+		// What was not allowed is not shown either.
+		if (!editable) graph.Shown.Signature = 0;
+		if (batch.has_value()) batch->Finish();
 		if (made != NULL_ENTITY) Select(world, made, false);
 		if (edited) MarkModified();
 	}

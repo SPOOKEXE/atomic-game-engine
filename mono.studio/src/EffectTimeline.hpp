@@ -1,6 +1,7 @@
 #pragma once
 
-// The Effect Timeline panel: a `VisualEffect`'s events as rows against time.
+// The Effect Timeline panel: a `VisualEffect`'s events as rows against time. The other way it
+// shows them, as a graph, is in `EffectGraph.hpp`.
 //
 // Reading the world, drawing, and applying what was asked are three steps, because
 // a panel draws outside `Universe::Enter`, and because each can then be tested
@@ -60,6 +61,8 @@ namespace studio {
 		float From = 0.0f;
 		// The time axis while a bar is held, so that it does not run away.
 		double Span = 0.0;
+		// Whether the parts are shown as a graph, by what starts what, and not against time.
+		bool AsGraph = false;
 	};
 
 	// What one frame of the panel asked for.
@@ -74,6 +77,12 @@ namespace studio {
 
 	// The effect an instance is, or is a part of. Null for any other.
 	engine::ecs::Entity EffectOf(const engine::ecs::Store &store, engine::ecs::Entity instance);
+
+	// For how many seconds a new event keeps `target` on, or 0 when it only happens.
+	float EffectEventStays(const engine::ecs::Store &store, engine::ecs::Entity target);
+
+	// When an event happens that waits for particles, in words.
+	std::string EffectEventWhen(const EffectTimelineRow &row);
 
 	// Everything the panel shows of `effect`.
 	EffectTimelineView ReadEffectTimeline(const engine::ecs::Store &store, engine::ecs::Entity effect);
