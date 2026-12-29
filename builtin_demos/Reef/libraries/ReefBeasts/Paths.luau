@@ -23,14 +23,15 @@ export type Way = {
 
 local v = Vector3.new
 Paths.Ways = {
-	-- Out of the arch, down the lane and past the eye.
+	-- Down the lane from the arch and past the eye.
 	{
-		Name = "Shark1", Kind = "Reef", Shot = "Shark", Size = 2.1, Speed = 2.1, From = -0.5, Lean = 1.2,
-		Points = { v(-3.2, -9.6, -28), v(-3.4, -10.2, -21), v(-2, -10.7, -14), v(-0.5, -10.9, -8.5), v(-0.4, -10.8, -4), v(1.4, -10.2, 3), v(3, -9, 12) },
+		Name = "Shark1", Kind = "Reef", Shot = "Shark", Size = 2.1, Speed = 1.7, From = -1, Lean = 1.2,
+		Points = { v(-3.2, -9.9, -21.5), v(-3.7, -10.5, -16.5), v(-2.2, -10.9, -11.5), v(-0.5, -11, -7.5), v(-0.2, -10.9, -4), v(1.4, -10.2, 2), v(3, -9, 10) },
 	},
+	-- Behind it, and away again over the sand.
 	{
-		Name = "Shark2", Kind = "Reef", Shot = "Shark", Size = 1.8, Speed = 1.8, From = -1, Lean = 1.4,
-		Points = { v(-1, -8.6, -33), v(-1.8, -8.8, -26), v(-0.4, -9.4, -19), v(3.4, -9.4, -15.4), v(6, -8.4, -19), v(7, -7.4, -27), v(6, -7, -36) },
+		Name = "Shark2", Kind = "Blacktip", Shot = "Shark", Size = 1.6, Speed = 1.55, From = -2.5, Lean = 1.4,
+		Points = { v(-1.6, -9, -28), v(-1.2, -9.4, -22), v(-0.4, -9.8, -16.5), v(1.6, -10, -12.6), v(4, -9.6, -13), v(5.4, -8.8, -17), v(6, -8, -24), v(6, -7.4, -32) },
 	},
 	{
 		Name = "Shark3", Kind = "Reef", Shot = "Shark", Size = 1.9, Speed = 1.3, From = -2, Lean = 1,
