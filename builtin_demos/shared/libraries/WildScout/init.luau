@@ -234,8 +234,9 @@ function WildScout.Nature(land: Land): { [string]: View }
 	local steep = find(function(place)
 		return if place.Inland > 5 and place.Slope > 0.3 and place.Slope < 0.55 and place.River > 6 then place.Wood else nil
 	end)
+	-- Deeper water is a pond, and an eye on its bank may be under it.
 	local creek = find(function(place)
-		return if place.Water > 0.05 and place.Inland > 3 then math.min(place.Water, 0.7) + 0.6 * place.Slope + 0.5 * place.Wood else nil
+		return if place.Water > 0.05 and place.Water < 0.75 and place.Inland > 3 then place.Water + 0.6 * place.Slope + 0.5 * place.Wood else nil
 	end)
 	local shore = find(function(place)
 		return if place.Inland <= 2 and place.Height > 0.8 and place.Height < 6 and place.Wood < 0.46 then 0.5 * woodAt(place.X * 0.93, place.Z * 0.93) - place.Slope - 0.2 * place.Inland + math.min(place.River, 20) * 0.01 else nil
@@ -269,6 +270,29 @@ function WildScout.Nature(land: Land): { [string]: View }
 		sand.X, sand.Z = shore.X + seaward.X * metres, shore.Z + seaward.Z * metres
 	end
 
+	-- Along the beach, to the side where it goes on longest with the sea on one hand and land on the other.
+	local function beachWay(from: Place, out: Vector3): Vector3
+		local best, most = Vector3.new(-out.Z, 0, out.X), -math.huge
+		for _, hand in { -1, 1 } do
+			for turn = -30, 60, 10 do
+				local way = CFrame.Angles(0, math.rad(hand * (90 - turn)), 0) * out
+				local side = Vector3.new(-way.Z, 0, way.X)
+				side *= if side:Dot(out) > 0 then 1 else -1
+				local score = -math.abs(turn) / 60
+				for _, metres in { 15, 30, 60, 100, 160, 240 } do
+					local along = Vector3.new(from.X, 0, from.Z) + way * metres
+					local off = 0.3 * metres
+					score += if land.Height(along.X + side.X * off, along.Z + side.Z * off) < 0 then 1 else 0
+					score += if land.Height(along.X - side.X * off, along.Z - side.Z * off) > 0.5 then 1 else 0
+				end
+				if score > most then
+					best, most = way, score
+				end
+			end
+		end
+		return best
+	end
+
 	local views: { [string]: View } = {}
 	for _, view in {
 		WildScout.View(land, "Hills", top, 26, farTop, -9),
@@ -278,7 +302,7 @@ function WildScout.Nature(land: Land): { [string]: View }
 		WildScout.View(land, "Forest floor", deep, 0.7, -deep.Down, -7),
 		WildScout.View(land, "Wooded slope", steep, 1.7, Vector3.new(-steep.Down.Z, 0, steep.Down.X), 3),
 		{ Name = "Creek", Eye = Vector3.new(bank.X, 1.5, bank.Z), Aim = Vector3.new(bed.X, land.Height(bed.X, bed.Z) + 0.4, bed.Z) },
-		WildScout.View(land, "Shore", sand, 1.9, Vector3.new(-toSea.Z, 0, toSea.X) - toSea * 0.1, -1),
+		WildScout.View(land, "Shore", sand, 1.9, beachWay(sand, toSea), -1),
 	} :: { View } do
 		views[view.Name] = view
 	end

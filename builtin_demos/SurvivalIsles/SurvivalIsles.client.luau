@@ -102,8 +102,23 @@ local function lookOver(): { [string]: View }
 		elseif site.Kind == "Lookout" then
 			local place = land.At(site.X, site.Z)
 			if place ~= nil then
+				-- From the shoulder of the hill with the land behind the tower, and from no ground much lower.
 				local way = WildScout.Outlook(land, place, 10, radius)
-				add("Lookout", middle - way * 27 + Vector3.new(way.Z, 0, -way.X) * 13 + Vector3.new(0, 7, 0), middle + way * 100 + Vector3.new(0, floor + 6, 0))
+				local best, least = middle - way * 24, math.huge
+				for turn = -60, 60, 10 do
+					for out = 18, 30, 4 do
+						local eye = middle - CFrame.Angles(0, math.rad(turn), 0) * way * out
+						local bad = math.abs(turn - 25) / 20 + math.abs(out - 24) / 8 + 1.2 * math.max(floor - 2 - high(eye.X, eye.Z), 0)
+						for share = 0.15, 0.75, 0.15 do
+							local at = eye:Lerp(middle, share)
+							bad += 3 * math.max(high(at.X, at.Z) - math.max(high(eye.X, eye.Z), floor) - 0.5, 0)
+						end
+						if bad < least then
+							best, least = eye, bad
+						end
+					end
+				end
+				add("Lookout", best + Vector3.new(0, 3.5, 0), middle + way * 12 + Vector3.new(0, floor + 4.5, 0))
 			end
 		end
 	end
