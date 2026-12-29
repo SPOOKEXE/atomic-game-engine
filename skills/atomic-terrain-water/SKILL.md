@@ -1,0 +1,122 @@
+---
+name: atomic-terrain-water
+description: Terrain and water in the Atomic engine - smooth terrain, digging, planets, seas, rivers, shores, floods, buoyancy and water queries. Use when building ground or water, floating things, or debugging either.
+---
+
+# Terrain and water
+
+`Workspace.Terrain` is ground made from a recipe. `WaterBody` instances are water that
+parts float on. The server owns water levels, pushing and floods; clients draw them.
+
+## Capabilities
+
+### Terrain
+
+| You want | Use | Facts |
+|---|---|---|
+| Ground from a recipe | `Terrain.Generator`, `Seed`, `VerticalExtent`, `Enabled` | `Generator` is `"Flat"`, `"Hills"`, `"Ridges"` or `"Island"`. Without `Enabled` and a generator the field is empty. |
+| Ground you can dig | `Terrain.Smooth = true`, `VoxelSize` (m, default 1) | A signed distance field: caves and arches. Off is the old chunk grid (`ChunkExtent`, `ChunkResolution`). |
+| Draw distance | `Horizon` (m, 4096, up to 500000), `Detail` (3) | `ViewDistance` sets how far round viewers collide. |
+| Build | `FillBall`, `FillBlock`, `FillHeights(corner, spacing, columns, heights, layer?, blend?)` | `heights` is a float32 buffer in metres over `corner`, X first then Z rows. It only adds. |
+| Dig and shape | `DigBall`, `DigBlock`, `SmoothBall`, `FlattenBall`, `PaintBall`, `Clear` | `blend` is the metres of rounding. `Clear` returns to the recipe. |
+| Ask the ground | `GetDistance(p)` (negative inside), `FindGround(origin, direction)` | `FindGround` reads the field, so it works where no player is and a raycast finds nothing. |
+| Cover by slope and height | `TerrainLayer` under the Terrain, `Index` 0 to 15, `MaterialId` or `Color` | `Minimum`/`MaximumSlope` (degrees), `Minimum`/`MaximumHeight` (m), `SlopeBlend`, `HeightBlend`, `TileSize`, `Grows`. |
+| Far looks | layer `From`, `CrownSize`, `TurfHeight`, `TurfFrom`, `TurfSize`, `TurfColor` | A distant forest canopy, and grass past the last real plant. |
+| Rivers and ponds | `RiverCatchment` (km² per stream, 0 off), layer `NearWater` (m, up to 5) | `Island` recipe only. Beds are dry until a `Terrain` water body fills them. |
+
+Edits are saved and sent as `TerrainRegion` instances (32 voxels a side), made by the
+engine. A `TerrainChunk` is a local generated part, never saved or replicated; do not
+build or keep one.
+
+Collision: chunks collide round each viewer and character (at most 512 squares of 32
+voxels). Big brushes turn solid over several ticks and old ground holds until then. Ground
+closing over a character lifts it; a loose part is not lifted.
+
+### Water bodies
+
+| You want | Use | Facts |
+|---|---|---|
+| Sea | `Shape = Enum.WaterShape.Ocean` | Everywhere at `Position.Y`; `Size.Y` is depth. |
+| Lake or pool | `Rectangle`, `Ellipse` | `Size.X` by `Size.Z`, turned about Y. |
+| River | `River` with `WaterPoint` children in order | Each has `Width`, `Depth`, `Speed`. Up to 128 points. A waterfall is two close points with a drop. |
+| Fill terrain river beds | `Terrain` | One body fills all beds and ponds. Ignores `Position`, `Size`, `Level`; `AddWater` is false. |
+| Flood that runs over the ground | `Simulated`, `Filled`, `CellSize`, `OpenEdges`, `Headroom`, `BedRoughness`, `Calming`, `Soak`, `RainScale` | At most 8 per world, 256 cells a side. Moving size, cell size or place restarts it. |
+| Spring or drain | `WaterSource` in the body: `Rate` (m³/s, negative drains), `Radius`, `Enabled` | Up to 16 feed one simulated body. |
+| Level that rises and falls | `DynamicLevel`, `Inflow`, `Evaporation`, `Catchment` (m²), `LowestLevel`, `OverflowLevel` | `Level` moves with rain and sources. |
+| Current | `Flow` (Vector3), river point `Speed` | Parts are carried; foam in fast, steep water. |
+
+`WaterTile` instances are engine rows that send a flood's depth or a shore's ground to
+clients. Scripts cannot create them.
+
+### Waves and shores
+
+- `WaveModel`: `Calm`, `Swell` (`WaveHeight`, `WaveLength`, `WaveDirection`, `WaveSpread`
+  degrees) or `WindSea` (wind of `WeatherCompute` times `WindInfluence` over `Fetch` km;
+  `WindSpeed` without weather). Also `WaveCount` (12, max 16), `WaveSeed`, `WaveSteepness`.
+  Waves follow the server clock, so late joiners see the same sea.
+- `ShoreFade` (m) calms waves toward the edge of a rectangle or ellipse.
+- `ShoreWaves` on an `Ocean`: the sea finds the ground, turns, breaks into breakers, runs up
+  beaches, washes rocks, leaves foam and wet sand (`ShoreDryTime`, `ShoreShine`). `Size.X/Z`
+  is the box searched. `ShoreFollowsViewer` moves the box with the camera for long coasts.
+  Two shore oceans per world. Box cells are at most 512 a side.
+- Switch `CanQuery` off on bridge and pier parts, or they count as land.
+- Wind ripples (`Ripples` scales them) are drawn only, never felt. No wind gives a mirror.
+
+### Floating
+
+- Every unanchored part floats or sinks by density and shape; a welded assembly is one body.
+  Body `Density`: 1000 fresh, 1025 sea. `LinearDrag`, `AngularDrag`, `FormDrag` tune it.
+- A part's `Density` only counts with `CustomPhysicalProperties = true`. Without it the part
+  in these examples weighs 1 kg and rides on top.
+- `Buoyancy` child: `VolumeScale`, `DragScale`, `Enabled = false` lets water through.
+- Characters do not swim.
+
+### Ask the water
+
+| Call | Gives |
+|---|---|
+| `workspace:GetWaterAt(p)` | `WaterSample?`: `Body`, `Height`, `RestHeight`, `Depth`, `Normal`, `Velocity`, `Rapids`. Nil on dry land. |
+| `body:GetSurfaceAt(p)`, `body:GetVolume()` | The same for one body; m³ (0 for an ocean). |
+| `body:AddWater(m3, p?, radius?)` | Server only; negative takes out; false if no room. |
+| `part:GetWaterContact()` | `Body`, `Submerged` 0 to 1, `SurfaceHeight`, `Impact`. Nil when dry. |
+
+### Looks
+
+`Color`, `Turbidity`, `Absorption` (loss per metre per channel), `Foam`, `FoamColor`,
+`ShoreFoamDepth`, `WetShore`, `Refraction`, `Roughness`, `Spray` (falls and rocks),
+`Caustics` (0 to 2), `CausticsLines`, `CausticsMap`, `CausticsSize`, `CausticsSpeed`.
+
+## Planets
+
+There is no planet class. The `Planet` demo builds quadsphere chunks as `EditableMesh`
+in Luau: six cube faces pushed onto a sphere, one quadtree per body, noise layers, edge
+stitching, a painted material per body and a visual-only ocean shell. Its chunks have
+`CanCollide = false`. See `atomic-parts-meshes-materials` for meshes.
+
+## Rules that catch mistakes
+
+- Terrain changes need `Smooth` and run on the server or in a lone world; a client cannot
+  dig. They return false when refused: smooth off, or a shape over 256 voxels wide
+  (1024 for `FillHeights`).
+- A 1000 by 1000 `FillHeights` takes about a second and 12 MB. Call it at load, not in play.
+- Water moves only in a running world. In an edited place it is drawn still and pushes nothing.
+- Make a lake a bit larger than its hollow so the ground cuts the shore.
+- Waves shorter than a part do not move it. Many floaters make high `WaveCount` expensive.
+- `SetGeometry` indices count from 0, and the call yields.
+- Rivers are not seen in traced (ray) frames. Mirrors and portals show plainer water.
+
+## Examples
+
+- [TerrainDig.luau](examples/TerrainDig.luau): fill, layer, dig, heightfield, `FindGround`.
+- [WaterProbe.luau](examples/WaterProbe.luau): swell sea and river, read their heights.
+- [Flotation.server.luau](examples/Flotation.server.luau): buoyancy, sinking, a flood and a spring.
+- [QuadsphereFace.luau](examples/QuadsphereFace.luau): one face of a planet as an `EditableMesh`.
+
+## Read next
+
+- Guides: [SMOOTH_TERRAIN.md](../../docs/engine/SMOOTH_TERRAIN.md), [WATER.md](../../docs/engine/WATER.md).
+- Demos: `Terrain` (endless meshed landscape, made of `EditableMesh` chunks, not `Workspace.Terrain`),
+  `Island` (smooth ground, layers, rivers), `Oasis` (breakers on six shores), `Water`
+  (lake, river, flood), `WaterRipples` (wind and current), `Planet`.
+- Source: the `water` module (`mono.engine/water`), `scene/terrain` headers.
+- `atomic-weather-sky` for wind and rain, `atomic-physics` for the rest of what floats.
