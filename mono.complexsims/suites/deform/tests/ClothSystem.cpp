@@ -3,6 +3,7 @@
 // presenting and writes nothing when not, rebuilds when an authored row
 // changes, and answers a script's grabs, pins, tears, mends and resets.
 
+#include "HeavyCloth.hpp"
 #include "StepCapture.hpp"
 #include "StepProfile.hpp"
 
@@ -101,7 +102,7 @@ namespace {
 
 		Scene() {
 			scene::EnsureClassTree();
-			Group = Store.CreateInstance(scene::ClothGroupClass());
+			Group = engine::deform::test::MakeHeavy(Store, scene::ClothGroupClass());
 			Lattice = Store.CreateInstance(scene::ClothLatticeClass());
 			Store.SetParent(Lattice, Group);
 			auto *lattice = Store.GetMutable<scene::ClothLattice>(Lattice);
@@ -931,7 +932,7 @@ namespace {
 
 		explicit Held(scene::ClothStretchMode mode, float strength = 1.0f) {
 			scene::EnsureClassTree();
-			Group = Store.CreateInstance(scene::ClothGroupClass());
+			Group = engine::deform::test::MakeHeavy(Store, scene::ClothGroupClass());
 			Store.GetMutable<scene::ClothGroup>(Group)->CollideWithParts = false;
 			Lattice = Store.CreateInstance(scene::ClothLatticeClass());
 			Store.SetParent(Lattice, Group);
@@ -1274,7 +1275,7 @@ namespace {
 			scene::PrepareGravity(Store);
 			scene::RegisterGravitySystem(Scheduler);
 			Top = Part(core::Vector3(-2, 2, 0), core::Vector3(8, 4, 5), true, 0.25f);
-			Group = Store.CreateInstance(scene::ClothGroupClass());
+			Group = engine::deform::test::MakeHeavy(Store, scene::ClothGroupClass());
 			REQUIRE(Store.SetParent(Group, scene::WorkspaceOf(Store)));
 			auto *group = Store.GetMutable<scene::ClothGroup>(Group);
 			group->PushParts = true;
@@ -1543,7 +1544,7 @@ namespace {
 
 		explicit TearWall(scene::ClothSolver solver) {
 			scene::EnsureClassTree();
-			Group = Store.CreateInstance(scene::ClothGroupClass());
+			Group = engine::deform::test::MakeHeavy(Store, scene::ClothGroupClass());
 			auto *settings = Store.GetMutable<scene::ClothGroup>(Group);
 			settings->CollisionMode = scene::ClothCollisionMode::Edge;
 			settings->Substeps = 12;
@@ -2098,7 +2099,7 @@ namespace {
 		write(floor, "Size", core::Vector3(40, 1, 40));
 		write(floor, "CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
 		write(floor, "Anchored", true);
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		if (!store.SetParent(group, scene::WorkspaceOf(store))) rung.Error = "Workspace refused the group";
 		auto *settings = store.GetMutable<scene::ClothGroup>(group);
 		settings->CollisionMode = scene::ClothCollisionMode::Edge;
@@ -2424,7 +2425,7 @@ namespace {
 		const ecs::Entity right = block({4.25f, -0.25f, 0}, {0.5f, 7.5f, 0.5f}, true);
 		const ecs::Entity bar = block({0, 3.25f, 0}, {9, 0.3f, 0.3f}, false);
 
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 		auto *settings = store.GetMutable<scene::ClothGroup>(group);
 		settings->CollisionMode = scene::ClothCollisionMode::Edge;
@@ -2648,7 +2649,7 @@ namespace {
 		deform::RegisterClothSystem(scheduler, false);
 		scene::PrepareGravity(store);
 		scene::RegisterGravitySystem(scheduler);
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 		auto *settings = store.GetMutable<scene::ClothGroup>(group);
 		settings->CollisionMode = scene::ClothCollisionMode::Edge;
@@ -2763,7 +2764,7 @@ TEST_CASE("sheets that push bricks of their own come out together as each does a
 		scene::RegisterGravitySystem(scheduler);
 		std::vector<ecs::Entity> sheets, bricks;
 		for (const float x : places) {
-			const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+			const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 			REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 			store.GetMutable<scene::ClothGroup>(group)->PushParts = true;
 			const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
@@ -2829,7 +2830,7 @@ TEST_CASE("cloth and soft bodies stepped as systems come out as stepped one afte
 		}
 		scene::PrepareGravity(store);
 		scene::RegisterGravitySystem(scheduler);
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 		store.GetMutable<scene::ClothGroup>(group)->PushParts = true;
 		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
@@ -2935,7 +2936,7 @@ namespace {
 		deform::RegisterClothSystem(scheduler, false);
 		scene::PrepareGravity(store);
 		scene::RegisterGravitySystem(scheduler);
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 		auto *settings = store.GetMutable<scene::ClothGroup>(group);
 		settings->CollisionMode = scene::ClothCollisionMode::Edge;
@@ -3099,7 +3100,7 @@ namespace {
 		write(floor, "Size", core::Vector3(40, 1, 40));
 		write(floor, "CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
 		write(floor, "Anchored", true);
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 		auto *settings = store.GetMutable<scene::ClothGroup>(group);
 		settings->CollisionMode = scene::ClothCollisionMode::Edge;
@@ -3587,7 +3588,7 @@ TEST_CASE("a part a script moves, frees or makes in the heartbeat is met by clot
 	};
 	std::array<ecs::Entity, 3> sheets{};
 	for (size_t k = 0; k < sheets.size(); ++k) {
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 		store.GetMutable<scene::ClothGroup>(group)->Gravity = core::Vector3();
 		sheets[k] = store.CreateInstance(scene::ClothLatticeClass());
@@ -3733,7 +3734,7 @@ namespace {
 
 		// A group of one flat sheet `size` studs square, centred at `at`.
 		ecs::Entity Group(const core::Vector3 &at, float size, int cells, bool push, ecs::Entity &sheet) {
-			const ecs::Entity group = Store.CreateInstance(scene::ClothGroupClass());
+			const ecs::Entity group = engine::deform::test::MakeHeavy(Store, scene::ClothGroupClass());
 			REQUIRE(Store.SetParent(group, scene::WorkspaceOf(Store)));
 			auto *row = Store.GetMutable<scene::ClothGroup>(group);
 			row->PushParts = push;
@@ -3944,7 +3945,7 @@ namespace {
 			deform::RegisterClothSystem(Scheduler, false);
 			scene::PrepareGravity(Store);
 			scene::RegisterGravitySystem(Scheduler);
-			Group = Store.CreateInstance(scene::ClothGroupClass());
+			Group = engine::deform::test::MakeHeavy(Store, scene::ClothGroupClass());
 			REQUIRE(Store.SetParent(Group, scene::WorkspaceOf(Store)));
 			auto *row = Store.GetMutable<scene::ClothGroup>(Group);
 			row->Damping = 1.0f;
@@ -4866,7 +4867,7 @@ namespace {
 		physics::PreparePhysicsWorld(store);
 		physics::RegisterPhysicsSystems(scheduler);
 		deform::RegisterClothSystem(scheduler, false);
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 		const ecs::Entity sheet = store.CreateInstance(scene::ClothLatticeClass());
 		store.SetParent(sheet, group);
@@ -5017,7 +5018,7 @@ namespace {
 		write(floor, "Size", core::Vector3(40, 1, 40));
 		write(floor, "CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
 		write(floor, "Anchored", true);
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 		auto *settings = store.GetMutable<scene::ClothGroup>(group);
 		settings->CollisionMode = scene::ClothCollisionMode::Edge;
@@ -5341,7 +5342,7 @@ namespace {
 		write("Size", core::Vector3(60, 1, 60));
 		write("CFrame", core::CFrame(core::Vector3(0, -0.5f, 0)));
 		write("Anchored", true);
-		const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const ecs::Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		REQUIRE(store.SetParent(group, scene::WorkspaceOf(store)));
 		auto *settings = store.GetMutable<scene::ClothGroup>(group);
 		settings->CollisionMode = scene::ClothCollisionMode::Edge;
@@ -5709,7 +5710,7 @@ namespace {
 			scene::PrepareGravity(Store);
 			scene::RegisterGravitySystem(Scheduler);
 			Part(core::Vector3(30, 1, 30), core::Vector3(0, -0.5f, 0), true);
-			Group = Store.CreateInstance(scene::ClothGroupClass());
+			Group = engine::deform::test::MakeHeavy(Store, scene::ClothGroupClass());
 			REQUIRE(Store.SetParent(Group, scene::WorkspaceOf(Store)));
 			auto *settings = Store.GetMutable<scene::ClothGroup>(Group);
 			settings->CollisionMode = scene::ClothCollisionMode::Edge;

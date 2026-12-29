@@ -45,8 +45,8 @@ Here "body" means `SoftBody`, `MeshSoftBody` or `MeshCloth`.
 
 ## Rules that catch mistakes
 
-- `ClothGroup`, `ClothStrand`, `MeshCloth`, `SoftBody` and `SoftTissue` `Gravity` start at (0, -196.2, 0), 20 times
-  `workspace.Gravity` (9.81). Set it. `MeshSoftBody.Gravity` starts at zero.
+- `ClothGroup`, `ClothStrand`, `MeshCloth`, `SoftBody` and `SoftTissue` `Gravity` start at (0, -9.81, 0), as parts
+  fall. They do not follow a changed `workspace.Gravity`. `MeshSoftBody.Gravity` starts at zero.
 - Particle reads are empty until the group has stepped.
 - Changing an authored cloth row rebuilds that simulation from rest. Lattice tuning
   (`Fabric`, strengths, cell sizes, `StretchMode`) is read live and rebuilds nothing.

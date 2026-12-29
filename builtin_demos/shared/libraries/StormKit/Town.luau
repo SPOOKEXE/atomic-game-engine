@@ -665,6 +665,8 @@ local function flagPole(at: CFrame)
 	local pole = fixed("Flag pole head", "Paint", Vector3.new(0.5, 7, 0.5), at * CFrame.new(0, 27, 0), WHITE)
 	local group = Instance.new("ClothGroup")
 	group.Name = "Flag"
+	-- Heavy cloth, so that it hangs in still air and only a real wind lifts it.
+	group.Gravity = Vector3.new(0, -196.2, 0)
 	group.WindDrag = 1.5
 	group.Parent = built.Model
 	local flag = Instance.new("ClothLattice")

@@ -72,7 +72,7 @@ namespace engine::deform {
 	}
 
 	// Measured: a 16 x 16 sheet with the default shear and bend strengths,
-	// hung by its top edge at standard gravity, lengthens by about 19 times
+	// hung by its top edge at 196.2 m/s², lengthens by about 19 times
 	// its unscaled stretch compliance.
 	float SpringCompliance(float strength) {
 		return 1.0f / (19.0f * std::max(strength, 1e-4f));

@@ -6,7 +6,7 @@ local RunService = game:GetService("RunService")
 local function lattice(name: string, at: Vector3): (ClothGroup, ClothLattice)
 	local group = Instance.new("ClothGroup")
 	group.Name = name
-	-- The default is (0, -196.2, 0). Match the workspace.
+	-- Cloth has a gravity of its own. Follow the workspace's.
 	group.Gravity = Vector3.new(0, -workspace.Gravity, 0)
 	group.Parent = workspace
 	local sheet = Instance.new("ClothLattice")

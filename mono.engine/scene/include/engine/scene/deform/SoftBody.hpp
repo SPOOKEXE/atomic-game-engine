@@ -33,7 +33,7 @@ namespace engine::scene {
 	// The SoftBody row: which Mesh it softens and how the soft copy moves.
 	struct SoftBody {
 		ecs::Entity Mesh = ecs::NULL_ENTITY;
-		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
+		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
 		// 0 is jelly, 1 holds every edge's length.
 		float Stiffness = 0.6f;
 		// 0 lets it squash flat, 1 keeps its volume.
@@ -127,7 +127,7 @@ namespace engine::scene {
 		// stays outside of by Thickness: the body under a garment. Null for
 		// none; parts' collision shapes still push it either way.
 		ecs::Entity Body = ecs::NULL_ENTITY;
-		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
+		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
 		core::Vector3 Wind;
 		// How far a vertex settles toward still air per second, by drag.
 		float WindDrag = 0.0f;
@@ -181,7 +181,7 @@ namespace engine::scene {
 	// its SoftTissueRegion children mark, which lag and jiggle as lumps that
 	// keep their own shape. Deforms an EditableMesh in place.
 	struct SoftTissue {
-		core::Vector3 Gravity{0.0f, -196.2f, 0.0f};
+		core::Vector3 Gravity{0.0f, -9.81f, 0.0f};
 		// How firmly the surface outside the regions follows the part, 0 to 1.
 		float Recovery = 0.8f;
 		// 0 lets edges stretch, 1 holds them.

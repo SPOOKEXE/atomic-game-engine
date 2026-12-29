@@ -48,6 +48,8 @@ namespace {
 	using core::Vector3;
 
 	constexpr float TICK = 1.0f / 60.0f;
+	// The fall the earlier numbers were taken at, not what a new group has.
+	constexpr Vector3 HEAVY{0.0f, -196.2f, 0.0f};
 	const core::Name WORLD("device-cloth-bench");
 
 	double Milliseconds(ClothClock::time_point since) {
@@ -58,6 +60,7 @@ namespace {
 		for (int s = 0; s < sheets; ++s) {
 			const Vector3 at(float(s % 16) * 8.0f, 10.0f, float(s / 16) * 8.0f);
 			const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+			store.GetMutable<scene::ClothGroup>(group)->Gravity = HEAVY;
 			const ecs::Entity lattice = store.CreateInstance(scene::ClothLatticeClass());
 			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
 			store.SetParent(lattice, group);
@@ -91,6 +94,7 @@ namespace {
 			store.GetMutable<scene::Bounds>(pole)->HalfExtent = collider.Extent;
 
 			const ecs::Entity group = store.CreateInstance(scene::ClothGroupClass());
+			store.GetMutable<scene::ClothGroup>(group)->Gravity = HEAVY;
 			const ecs::Entity lattice = store.CreateInstance(scene::ClothLatticeClass());
 			const ecs::Entity anchor = store.CreateInstance(scene::ClothAnchorClass());
 			store.SetParent(lattice, group);

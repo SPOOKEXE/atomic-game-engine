@@ -2,6 +2,8 @@
 // runs twice, once with the origin moved in the middle, and no particle may
 // tell the difference.
 
+#include "HeavyCloth.hpp"
+
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/deform/StrandSystem.hpp>
@@ -58,7 +60,7 @@ namespace {
 		store.SetResource(origin);
 
 		// A sheet held by one corner to nothing, so to a place in the world.
-		const Entity group = store.CreateInstance(scene::ClothGroupClass());
+		const Entity group = engine::deform::test::MakeHeavy(store, scene::ClothGroupClass());
 		const Entity lattice = store.CreateInstance(scene::ClothLatticeClass());
 		REQUIRE(store.SetParent(lattice, group));
 		auto *sheet = store.GetMutable<scene::ClothLattice>(lattice);
@@ -85,7 +87,7 @@ namespace {
 		const Entity model = store.CreateInstance(ecs::Classes::Find(core::Name("Model")));
 		const Entity holder = part({-6.0f, 8.0f, 0.0f});
 		REQUIRE(store.SetParent(holder, model));
-		const Entity strand = store.CreateInstance(scene::ClothStrandClass());
+		const Entity strand = engine::deform::test::MakeHeavy(store, scene::ClothStrandClass());
 		REQUIRE(store.SetParent(strand, holder));
 		const std::vector<Vector3> points{{}, {0.0f, -0.5f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, -1.5f, 0.0f}};
 		REQUIRE(scene::SetStrandPoints(store, strand, points));

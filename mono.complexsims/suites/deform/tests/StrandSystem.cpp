@@ -5,6 +5,8 @@
 // Keep, feels its part's motion only up to WorldSpeedLimit, and strands under
 // one part are one solve that resets together.
 
+#include "HeavyCloth.hpp"
+
 #include <engine/deform/StrandSystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -59,7 +61,7 @@ namespace {
 		// A strand of `count` points `step` apart down -Y from `start` in the
 		// holder's frame, held by its first point.
 		ecs::Entity Strand(int count, float step, const Vector3 &start = Vector3()) {
-			const ecs::Entity strand = Store.CreateInstance(scene::ClothStrandClass());
+			const ecs::Entity strand = engine::deform::test::MakeHeavy(Store, scene::ClothStrandClass());
 			Store.SetParent(strand, Holder);
 			std::vector<Vector3> points;
 			for (int k = 0; k < count; ++k)
@@ -152,7 +154,7 @@ TEST_CASE("a strand held over a DeformCollider capsule leaves no segment inside 
 	// swings back and forth under them.
 	auto deepest = [](bool collide) {
 		Fringe fringe;
-		const ecs::Entity strand = fringe.Store.CreateInstance(scene::ClothStrandClass());
+		const ecs::Entity strand = engine::deform::test::MakeHeavy(fringe.Store, scene::ClothStrandClass());
 		fringe.Store.SetParent(strand, fringe.Holder);
 		std::vector<Vector3> points;
 		for (int k = 0; k < 12; ++k)

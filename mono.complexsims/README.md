@@ -75,7 +75,9 @@ The hit window is the engine's: Rate + 1 steps from the first step that tells
 the ball something.
 
 Rigid gravity is 9.81 (the engine's `scene::Gravity` for parts) and cloth
-gravity is 196.2. The mismatch is the engine's own.
+gravity is 196.2, which was the engine's default when the lab was made. The
+engine gives new cloth 9.81 since v0.28. The numbers here, and the suites through
+`suites/deform/tests/HeavyCloth.hpp`, stay at 196.2.
 
 ## Coupling modes (`--coupling`)
 

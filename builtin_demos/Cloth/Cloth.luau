@@ -114,8 +114,12 @@ local function Gantry(name: string, centre: Vector3, width: number, top: number)
 	Block(`{name}Beam`, Vector3.new(centre.X, top + 0.25, centre.Z - 1.2), Vector3.new(width + 0.5, 0.5, 0.5), WOOD)
 end
 
+-- The fall this demo was tuned at, twenty times what parts get.
+local CLOTH_GRAVITY = Vector3.new(0, -196.2, 0)
+
 local function Group(name: string): ClothGroup
 	local group = Instance.new("ClothGroup")
+	group.Gravity = CLOTH_GRAVITY
 	group.Name = name
 	group.Parent = workspace
 	return group
@@ -210,6 +214,7 @@ local PENNANT = Vector3.new(-28, 8, FRONT)
 Block("PennantPole", Vector3.new(PENNANT.X - 3.2, 5, FRONT), Vector3.new(0.4, 10, 0.4), WOOD)
 local pennant = Plane("Pennant", CFrame.new(PENNANT) * CFrame.Angles(math.pi / 2, 0, 0), Vector3.new(6, 0.1, 4), Color3.fromRGB(40, 90, 200))
 local pennantCloth = Instance.new("MeshCloth")
+pennantCloth.Gravity = CLOTH_GRAVITY
 pennantCloth.Name = "PennantCloth"
 pennantCloth.Resolution = 4
 pennantCloth.Rigidity = 0.1
@@ -253,6 +258,7 @@ local DOME = Vector3.new(14, 0, FRONT)
 local domeBall = Ball("DomeBall", DOME + Vector3.new(0, 2, 0), 4, Color3.fromRGB(230, 200, 90))
 local dome = Plane("Dome", CFrame.new(DOME + Vector3.new(0, 4.4, 0)), Vector3.new(7, 0.1, 7), Color3.fromRGB(235, 235, 245))
 local domeCloth = Instance.new("MeshCloth")
+domeCloth.Gravity = CLOTH_GRAVITY
 domeCloth.Name = "DomeCloth"
 domeCloth.Resolution = 4
 domeCloth.Body = domeBall
@@ -290,6 +296,7 @@ sock.Color = Color3.fromRGB(240, 120, 40)
 sock.Parent = workspace
 sockMesh.Parent = sock
 local sockCloth = Instance.new("MeshCloth")
+sockCloth.Gravity = CLOTH_GRAVITY
 sockCloth.Name = "WindsockCloth"
 sockCloth.Rigidity = 0.3
 sockCloth.WindDrag = 0.8
@@ -312,6 +319,7 @@ local VANE = Vector3.new(4, 9, 0)
 Block("VaneMast", Vector3.new(VANE.X, 4.4, VANE.Z - 2.5), Vector3.new(0.3, 8.8, 0.3), IRON)
 local cape = Plane("Cape", CFrame.new(VANE), Vector3.new(4, 0.1, 5), Color3.fromRGB(150, 30, 60))
 local capeCloth = Instance.new("MeshCloth")
+capeCloth.Gravity = CLOTH_GRAVITY
 capeCloth.Name = "CapeCloth"
 capeCloth.Resolution = 4
 capeCloth.Rigidity = 0.1

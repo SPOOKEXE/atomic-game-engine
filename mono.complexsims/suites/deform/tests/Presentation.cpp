@@ -2,6 +2,8 @@
 // shown and writes no drawn rows until it is shown again or its lease ends,
 // and a soft body drawn before the withholding still gives its Mesh back.
 
+#include "HeavyCloth.hpp"
+
 #include <engine/deform/ClothSystem.hpp>
 #include <engine/deform/Presentation.hpp>
 #include <engine/deform/SoftBodySystem.hpp>
@@ -36,7 +38,7 @@ namespace {
 
 		Hanging() {
 			scene::EnsureClassTree();
-			const ecs::Entity group = Store.CreateInstance(scene::ClothGroupClass());
+			const ecs::Entity group = engine::deform::test::MakeHeavy(Store, scene::ClothGroupClass());
 			Lattice = Store.CreateInstance(scene::ClothLatticeClass());
 			Store.SetParent(Lattice, group);
 			auto *lattice = Store.GetMutable<scene::ClothLattice>(Lattice);
@@ -116,7 +118,7 @@ TEST_CASE("a soft body drawn and then withheld gives its Mesh back when it goes"
 	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 5, 0));
 	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(1, 1, 1);
 	store.GetMutable<scene::Collider>(part)->Trigger = true;
-	const ecs::Entity body = store.CreateInstance(scene::SoftBodyClass());
+	const ecs::Entity body = engine::deform::test::MakeHeavy(store, scene::SoftBodyClass());
 	auto *row = store.GetMutable<scene::SoftBody>(body);
 	row->Mesh = part;
 	row->Gravity = Vector3();

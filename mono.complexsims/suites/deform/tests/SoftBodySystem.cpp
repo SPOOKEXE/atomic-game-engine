@@ -4,6 +4,8 @@
 // it, a vertex can be pinned and dragged, a reset puts it back, and only a
 // presenting step draws it and applies PreviewMode.
 
+#include "HeavyCloth.hpp"
+
 #include <engine/deform/SoftBodySystem.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -59,7 +61,7 @@ namespace {
 			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(1, 1, 1);
 			// The source part itself must not shove its own soft copy.
 			Store.GetMutable<scene::Collider>(Part)->Trigger = true;
-			Body = Store.CreateInstance(scene::SoftBodyClass());
+			Body = engine::deform::test::MakeHeavy(Store, scene::SoftBodyClass());
 			auto *body = Store.GetMutable<scene::SoftBody>(Body);
 			body->Mesh = Part;
 			body->Gravity = Vector3();
@@ -250,7 +252,7 @@ TEST_CASE("in place on a skinned mesh, a turned bone leaves the rest positions a
 	store.Set<scene::Skeleton>(part, scene::Skeleton{core::Name("rig"), 1});
 	const ecs::Entity bone = store.CreateInstance(scene::BoneClass());
 	store.SetParent(bone, part);
-	const ecs::Entity soft = store.CreateInstance(scene::SoftBodyClass());
+	const ecs::Entity soft = engine::deform::test::MakeHeavy(store, scene::SoftBodyClass());
 	auto *row = store.GetMutable<scene::SoftBody>(soft);
 	row->Mesh = part;
 	row->Gravity = Vector3();
@@ -417,7 +419,7 @@ namespace {
 			Store.GetMutable<scene::Transform>(Part)->Frame = core::CFrame(Vector3(0, 10, 0));
 			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(2, 0.01f, 2);
 			Store.GetMutable<scene::Collider>(Part)->Trigger = true;
-			Cloth = Store.CreateInstance(scene::MeshClothClass());
+			Cloth = engine::deform::test::MakeHeavy(Store, scene::MeshClothClass());
 			Store.SetParent(Cloth, Part);
 			for (int x = 0; x < 9; ++x) {
 				const ecs::Entity pin = Store.CreateInstance(scene::ClothPinClass());
@@ -469,7 +471,7 @@ TEST_CASE("a MeshCloth with no pins falls, and on a primitive draws a split copy
 	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 5, 0));
 	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(1, 1, 1);
 	store.GetMutable<scene::Collider>(part)->Trigger = true;
-	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	const ecs::Entity cloth = engine::deform::test::MakeHeavy(store, scene::MeshClothClass());
 	store.SetParent(cloth, part);
 	store.GetMutable<scene::MeshCloth>(cloth)->Resolution = 1;
 	for (int i = 0; i < 30; ++i)
@@ -504,7 +506,7 @@ TEST_CASE("a SoftTissue region lags behind its bone and settles, the rest follow
 	store.Set<scene::Skeleton>(part, scene::Skeleton{core::Name("rig"), 1});
 	const ecs::Entity bone = store.CreateInstance(scene::BoneClass());
 	store.SetParent(bone, part);
-	const ecs::Entity tissue = store.CreateInstance(scene::SoftTissueClass());
+	const ecs::Entity tissue = engine::deform::test::MakeHeavy(store, scene::SoftTissueClass());
 	store.SetParent(tissue, part);
 	store.GetMutable<scene::SoftTissue>(tissue)->Gravity = Vector3();
 	const ecs::Entity region = store.CreateInstance(scene::SoftTissueRegionClass());
@@ -609,7 +611,7 @@ TEST_CASE("a MeshCloth vertex no triangle uses stays with the part", "[deform]")
 	store.GetMutable<scene::Visual>(part)->Mesh = scene::EditableMeshContentName(store, mesh);
 	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2.5f, 2.5f, 2.5f);
 	store.GetMutable<scene::Collider>(part)->Trigger = true;
-	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	const ecs::Entity cloth = engine::deform::test::MakeHeavy(store, scene::MeshClothClass());
 	store.SetParent(cloth, part);
 	const auto before = [&] {
 		std::vector<Vector3> posed;
@@ -861,7 +863,7 @@ namespace {
 		sheet.Store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10.4f, 0));
 		sheet.Store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2, 0.01f, 2);
 		sheet.Store.GetMutable<scene::Collider>(part)->Trigger = true;
-		const ecs::Entity outer = sheet.Store.CreateInstance(scene::MeshClothClass());
+		const ecs::Entity outer = engine::deform::test::MakeHeavy(sheet.Store, scene::MeshClothClass());
 		sheet.Store.SetParent(outer, part);
 		auto *row = sheet.Store.GetMutable<scene::MeshCloth>(outer);
 		row->Body = ball;
@@ -947,7 +949,7 @@ TEST_CASE("a MeshCloth with a proxy edge simulates fewer particles and draws its
 	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10, 0));
 	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(2, 0.01f, 2);
 	store.GetMutable<scene::Collider>(part)->Trigger = true;
-	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	const ecs::Entity cloth = engine::deform::test::MakeHeavy(store, scene::MeshClothClass());
 	store.SetParent(cloth, part);
 	store.GetMutable<scene::MeshCloth>(cloth)->Gravity = Vector3();
 	store.GetMutable<scene::ClothLimits>(cloth)->ProxyEdge = 0.5f;
@@ -1066,7 +1068,7 @@ TEST_CASE("cloth pinched in a fold of its Body lies on the middle of the fold", 
 	store.GetMutable<scene::Transform>(part)->Frame = core::CFrame(Vector3(0, 10, 0));
 	store.GetMutable<scene::Bounds>(part)->HalfExtent = Vector3(0.01f, 0.4f, 0.4f);
 	store.GetMutable<scene::Collider>(part)->Trigger = true;
-	const ecs::Entity cloth = store.CreateInstance(scene::MeshClothClass());
+	const ecs::Entity cloth = engine::deform::test::MakeHeavy(store, scene::MeshClothClass());
 	store.SetParent(cloth, part);
 	auto *row = store.GetMutable<scene::MeshCloth>(cloth);
 	row->Body = body;
@@ -1153,7 +1155,7 @@ namespace {
 			Store.GetMutable<scene::Transform>(Part)->Frame = core::CFrame(Vector3(0, 5, 0));
 			Store.GetMutable<scene::Bounds>(Part)->HalfExtent = Vector3(1, 2, 1);
 			Store.GetMutable<scene::Collider>(Part)->Trigger = true;
-			Body = Store.CreateInstance(scene::SoftTissueClass());
+			Body = engine::deform::test::MakeHeavy(Store, scene::SoftTissueClass());
 			Store.SetParent(Body, Part);
 			Store.GetMutable<scene::SoftTissue>(Body)->Gravity = Vector3();
 			Region = Store.CreateInstance(scene::SoftTissueRegionClass());

@@ -134,8 +134,12 @@ local function Ball(name: string, position: Vector3, size: number, color: Color3
 	return ball
 end
 
+-- The fall every measure here was taken at, twenty times what parts get.
+local CLOTH_GRAVITY = Vector3.new(0, -196.2, 0)
+
 local function Group(name: string): ClothGroup
 	local group = Instance.new("ClothGroup")
+	group.Gravity = CLOTH_GRAVITY
 	group.Name = name
 	-- Links as well as particles meet the bars and balls.
 	group.CollisionMode = Enum.ClothCollisionMode.Edge
@@ -613,6 +617,7 @@ local function Drape(name: string, at: Vector3, color: Color3, mass: number, rig
 	plane.Material = material
 	plane.Parent = workspace
 	local cloth = Instance.new("MeshCloth")
+	cloth.Gravity = CLOTH_GRAVITY
 	cloth.Name = `{name}Cloth`
 	cloth.Resolution = 4
 	cloth.Body = ball
@@ -662,6 +667,7 @@ cover.CFrame = soft.CFrame
 cover.Color = Color3.fromRGB(60, 120, 220)
 cover.Parent = workspace
 local coverCloth = Instance.new("MeshCloth")
+coverCloth.Gravity = CLOTH_GRAVITY
 coverCloth.Name = "SoftCoverCloth"
 coverCloth.Resolution = 1
 coverCloth.Body = soft
@@ -827,6 +833,7 @@ for k, spec in LAYER_SPECS do
 	plane.Color = spec.Color
 	plane.Parent = workspace
 	local cloth = Instance.new("MeshCloth")
+	cloth.Gravity = CLOTH_GRAVITY
 	cloth.Name = `{spec.Name}Cloth`
 	cloth.Resolution = 4
 	cloth.Body = layerBall
@@ -1137,6 +1144,7 @@ skirt.Parent = workspace
 skirtMesh.Parent = skirt
 local SKIRT_CENTRE = TURN + Vector3.new(0, 7 - SKIRT_LENGTH / 2, 0)
 local skirtCloth = Instance.new("MeshCloth")
+skirtCloth.Gravity = CLOTH_GRAVITY
 skirtCloth.Name = "SkirtCloth"
 skirtCloth.Thickness = 0.05
 skirtCloth.Rigidity = 0.05
@@ -1163,6 +1171,7 @@ local FRINGE_HEIGHT = 3
 local turnStrands: { ClothStrand } = {}
 local function Strand(parent: Instance, name: string, from: Vector3, count: number, length: number, color: Color3): ClothStrand
 	local strand = Instance.new("ClothStrand")
+	strand.Gravity = CLOTH_GRAVITY
 	strand.Name = name
 	strand.Radius = 0.03
 	strand.Mass = 0.05
