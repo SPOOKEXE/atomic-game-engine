@@ -465,7 +465,9 @@ cloud shadows are half as strong, so that it needs its own map. Set
 `MONO_WEATHER_GPU_BENCH_TICK` to choose its initial
 canonical tick, for example `MONO_WEATHER_GPU_BENCH_TICK=128`; the benchmark
 prints `initial_tick` and refuses values that leave its eight-tick phase open to
-overflow. Its default is `0`.
+overflow. Its default is `0`. Set `MONO_WEATHER_GPU_BENCH_THICKNESS` to the
+height of the cloud layer in metres (default 1600), and
+`MONO_WEATHER_GPU_BENCH_CAMERA=sky` to fill the view with cloud.
 
 Profile and soak outputs are retained under `.cache/`, including
 `.cache/bench/`, `.cache/heap-*.txt`, and

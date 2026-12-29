@@ -245,14 +245,14 @@ Measured 2026-12-18, release and bench presets, RTX 4090, Vulkan, 256 texels,
   still pays the full cost.
 - A bake that holds the whole height of a tall layer, measured 2026-12-29 with
   dev binaries on a card other programs were also using, 1920x1080, camera at
-  the sky, two paired runs each. Before, the bake stopped at 16 cells and the
+  the sky, two or three runs each. Before, the bake stopped at 16 cells and the
   march read the field itself above that.
 
   | Layer | Kept bake, before | after | Moving tick, before | after |
   | --- | --- | --- | --- | --- |
   | cumulus, 896 m | 0.12 ms | 0.12 ms | 0.31 ms | 0.34 ms |
   | storm, 1600 m | 0.13 ms | 0.13 ms | 0.37 ms | 0.51 ms |
-  | storm, 10 km | 0.74 ms | 0.14 ms | 4.4 to 4.8 ms | 0.68 ms |
+  | storm, 10 km | 0.74 ms | 0.14 ms | 3.2 to 4.8 ms | 0.68 ms |
 
   A tick bakes more rows, so it costs 0.03 to 0.15 ms more in common layers.
   Clouds above the old limit are softer at the edge, as those below it were.
