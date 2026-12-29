@@ -1,0 +1,12 @@
+# Beaten gold with patches of tarnish: a full set of maps from one graph. The flakes flash in the
+# colour of the metal, lean with the dents, and there are none where it is tarnished.
+colour = gold.imagegraph#colour
+normal = gold.imagegraph#normal
+packed_pbr = gold.imagegraph#surface
+packed_roughness = r
+packed_metalness = g
+packed_occlusion = none
+packed_height = none
+scatter = gold.imagegraph#scatter
+sparkle = 1
+sparkle_grains = 520

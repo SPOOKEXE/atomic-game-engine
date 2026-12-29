@@ -1,0 +1,10 @@
+{"version":3,"precision":"wide","nodes":[
+{"id":"bands","kind":"image.wave","inputs":[],"position":[0,0],"properties":{"width":512,"height":512,"type":"bands","profile":"sine","scale":5,"degrees":0,"phase":0,"distortion":0,"detail_scale":2,"detail":2,"seed":0}},
+{"id":"drift","kind":"image.noise","inputs":[],"position":[0,150],"properties":{"width":512,"height":512,"type":"gradient","scale":2,"octaves":3,"lacunarity":2,"gain":0.5,"seed":61,"seamless":true}},
+{"id":"aside","kind":"image.noise","inputs":[],"position":[0,300],"properties":{"width":512,"height":512,"type":"gradient","scale":2,"octaves":3,"lacunarity":2,"gain":0.5,"seed":62,"seamless":true}},
+{"id":"away","kind":"image.channels","inputs":["drift","aside"],"position":[220,0],"properties":{"picks":["0.r","1.r","zero","one"]}},
+{"id":"rows","kind":"image.warp","inputs":["bands","away"],"position":[440,0],"properties":{"strength":105,"filter":"bilinear","seamless":true}},
+{"id":"thin","kind":"image.curves","inputs":["rows"],"position":[660,0],"properties":{"channels":"rgb","points":[[0,0.08],[0.55,0.14],[0.8,0.34],[0.93,0.8],[1,1]]}}
+],"outputs":[
+{"name":"light","node":"thin","space":"linear","format":"rgba8"}
+],"parameters":[],"bindings":[]}

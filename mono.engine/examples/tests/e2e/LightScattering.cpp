@@ -82,15 +82,18 @@ TEST_CASE("the light scattering demo scatters in every medium it shows", "[examp
 	CHECK(oil == 2);
 	world.Each<const scene::WaterBody, const scene::WaterAppearance>(
 		[&](engine::ecs::Entity, const scene::WaterBody &body, const scene::WaterAppearance &look) {
-			shores += body.ShoreWaves && look.ShoreShine > 0.0f ? 1 : 0;
+			shores += body.ShoreWaves && look.ShoreShine > 0.0f && look.Caustics > 0.0f ? 1 : 0;
 		}
 	);
 	CHECK(shores == 1);
 
 	const auto named = engine::examples::test::MaterialsOf(world);
 	REQUIRE(named.contains("demoassets/LightScattering/image/glitter.amat"));
+	REQUIRE(named.contains("demoassets/LightScattering/image/gold.amat"));
 	REQUIRE(named.contains("demoassets/shared/image/ground/sand.amat"));
 	const std::filesystem::path assets = engine::core::Paths::Base().parent_path() / "assets";
+	// What L puts in place of the net of light on the bed.
+	CHECK(std::filesystem::is_regular_file(assets / "demoassets/LightScattering/image/wave_light.atex"));
 	const auto read = [&assets](const std::string &name) {
 		INFO(name);
 		std::ifstream file(assets / name, std::ios::binary);
@@ -110,9 +113,16 @@ TEST_CASE("the light scattering demo scatters in every medium it shows", "[examp
 		if (!material.ScatterMap.empty())
 			CHECK(std::filesystem::is_regular_file(assets / material.ScatterMap));
 	}
+	// The gold is the one with a map of every kind.
+	const engine::assets::MaterialData gold = read("demoassets/LightScattering/image/gold.amat");
+	for (const auto &map : {gold.NormalMap, gold.PackedPbrMap, gold.ScatterMap}) {
+		REQUIRE_FALSE(map.empty());
+		CHECK(std::filesystem::is_regular_file(assets / map));
+	}
 	// What X puts in their place: the same pictures, and nothing scatters.
 	for (const char *name :
 		 {"demoassets/shared/image/ground/sand_dull.amat",
+		  "demoassets/LightScattering/image/gold_dull.amat",
 		  "demoassets/LightScattering/image/snow_dull.amat",
 		  "demoassets/LightScattering/image/glitter_dull.amat"}) {
 		INFO(name);

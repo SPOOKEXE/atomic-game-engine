@@ -8,6 +8,8 @@
 --   snow      `Sparkle` and `Scattering` in one material, drawn by an Image Composer graph
 --   samples   sand, snow, wax, glitter whose `ScatterMap` is a graph too, and a leaf so thin
 --             that the bars behind it show through as shadows
+--   gold      a full PBR set from one graph: its flakes take the colour of the metal, lean with
+--             its normal map and are gone where its `ScatterMap` shows tarnish
 --   clouds    `CloudCompute.Scattering`: thin edges glow toward the light, thick middles go dark
 --   lamps     `Volume.Scattering`: a lamp lights the whole small cloud and not only a spot
 --   aurora    `AuroraEffect`: curtains of light far behind the clouds
@@ -15,14 +17,16 @@
 --   slabs     `SurfaceWetness`: water that shines, is wiped and dries, and oil that shines while
 --             it is fresh and is dark and dull when old. `LightScattering.client.luau` pours it
 --   shallows  `WaterAppearance.Caustics`: waves throw a net of sunlight on the bed, seen from
---             above and from under water
+--             above and from under water. L takes a picture of lines for the net, then
+--             lines under the sea's own waves
 --
 -- Keys 1 to 9 go to a view, F flies along the beach. X turns all scattering off and on, to
--- compare. N changes between the evening and the night of the aurora.
+-- compare. N changes between the evening and the night of the aurora, L what light the waves
+-- throw on the bed.
 -- `docs/engine/LIGHT_SCATTERING.md` is the guide.
 --
 -- Run it: `client --script LightScattering.luau`. Without a keyboard, choose with
--- `--flag demo.attributes=View=Lamps,Sky=Aurora,Scattering=false`.
+-- `--flag demo.attributes=View=Lamps,Sky=Aurora,Scattering=false,WaterLight=Lines`.
 
 local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -203,6 +207,7 @@ type Sample = {
 	Grains: number?,
 }
 local BALLS: { Sample } = {
+	{ Name = "Gold", Color = Color3.new(1, 1, 1), MaterialId = "demoassets/LightScattering/image/gold.amat" },
 	{ Name = "Sand", Color = Color3.new(1, 1, 1), MaterialId = "demoassets/shared/image/ground/sand.amat" },
 	{ Name = "Snow", Color = Color3.fromRGB(236, 241, 250), Scattering = 0.6, Sparkle = 0.8, Grains = 700 },
 	{ Name = "Wax", Color = Color3.fromRGB(226, 158, 92), Scattering = 1 },
@@ -213,7 +218,7 @@ local BALLS: { Sample } = {
 	},
 }
 for index, sample in BALLS do
-	local z = -18 - index * 2.2
+	local z = -15.8 - index * 2.2
 	local foot = Vector3.new(-6, GroundAt(-6, z), z)
 	Block("Plinth", Vector3.new(1.1, 1.6, 1.1), CFrame.new(foot + Vector3.new(0, 0.6, 0)), Color3.fromRGB(92, 88, 84))
 	local ball = Block(sample.Name, Vector3.one * 1.3, CFrame.new(foot + Vector3.new(0, 2.05, 0)), sample.Color)
@@ -385,6 +390,7 @@ end)
 local DULL: { [string]: string } = {
 	["demoassets/shared/image/ground/sand.amat"] = "demoassets/shared/image/ground/sand_dull.amat",
 	["demoassets/LightScattering/image/snow.amat"] = "demoassets/LightScattering/image/snow_dull.amat",
+	["demoassets/LightScattering/image/gold.amat"] = "demoassets/LightScattering/image/gold_dull.amat",
 	["demoassets/LightScattering/image/glitter.amat"] = "demoassets/LightScattering/image/glitter_dull.amat",
 }
 
@@ -485,6 +491,17 @@ local function Show()
 end
 Show()
 
+-- What light the waves throw on the bed: the engine's net, a picture drawn by an Image Composer
+-- graph that runs with the waves, or lines under the crests of the waves themselves.
+local LIGHTS = { "Net", "Picture", "Lines" }
+local light = table.find(LIGHTS, Chosen("WaterLight", "Net")) or 1
+local function Shine()
+	local name = LIGHTS[light]
+	sea.CausticsMap = if name == "Picture" then "demoassets/LightScattering/image/wave_light.atex" else ""
+	sea.CausticsLines = if name == "Lines" then 1 else 0
+end
+Shine()
+
 local compare = Instance.new("RemoteEvent")
 compare.Name = "LightScatteringCompare"
 compare.Parent = ReplicatedStorage
@@ -495,6 +512,11 @@ compare.OnServerEvent:Connect(function(_sender: Player?, key: any)
 	elseif key == "N" then
 		current = current % #ORDER + 1
 		print(`The sky of {ORDER[current]}`)
+	elseif key == "L" then
+		light = light % #LIGHTS + 1
+		print(`Light under the waves: {LIGHTS[light]}`)
+		Shine()
+		return
 	else
 		return
 	end

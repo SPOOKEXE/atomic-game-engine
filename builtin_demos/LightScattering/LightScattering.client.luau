@@ -1,6 +1,7 @@
 --!strict
 -- The views of LightScattering.luau, and the keys that compare: X turns all scattering off and
--- on, N changes between evening and aurora. The world is the server's, so it hears of them.
+-- on, N changes between evening and aurora, L the light on the bed of the sea. The world is the
+-- server's, so it hears of them.
 -- What is wet is a picture of this machine's own, so the slabs are splashed and wiped from here.
 local DemoViews = require((script :: any).DemoViews)
 
@@ -32,8 +33,9 @@ local FLIGHT = {
 DemoViews.Show(script, VIEWS, FLIGHT, 4)
 
 local compare = ReplicatedStorage:WaitForChild("LightScatteringCompare", 30) :: RemoteEvent
+local KEYS = { Enum.KeyCode.X, Enum.KeyCode.N, Enum.KeyCode.L }
 UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-	if not processed and (input.KeyCode == Enum.KeyCode.X or input.KeyCode == Enum.KeyCode.N) then
+	if not processed and table.find(KEYS, input.KeyCode) ~= nil then
 		compare:FireServer(input.KeyCode.Name)
 	end
 end)
