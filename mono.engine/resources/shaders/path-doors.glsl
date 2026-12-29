@@ -66,6 +66,10 @@ float DoorMet(HeldDoor door, vec3 origin, vec3 direction, float nearest) {
 	return at > nearest && InOpening(door.Shape, from.xy + along.xy * at) ? at : 1e30;
 }
 
+vec3 DoorMiddle(int door) {
+	return vec3(doors.Mouths[door].Out[0].w, doors.Mouths[door].Out[1].w, doors.Mouths[door].Out[2].w);
+}
+
 bool LeavesWorld(int door) {
 	return doors.Mouths[door].Shape.x < 0.0;
 }

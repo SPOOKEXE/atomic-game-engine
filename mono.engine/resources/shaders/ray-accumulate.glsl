@@ -186,6 +186,9 @@ void main() {
 	bool sent = here.a > NO_RAY;
 	float apartMost = CameraSlack(values.Eye, values.Up, guide.w, 0.1);
 	float weights = 0.0, slope = 0.0, brightest = 0.0, near = 0.0, nears = 0.0;
+	// The brightest of them, this one too, and how bright the next one is.
+	vec3 speck = vec3(0.0);
+	float first = 0.0, second = 0.0;
 	// A mirror that sends its rays one way each. What two of its pixels show may be two things,
 	// and light on one says nothing of the other.
 	bool exact = values.Kind.x > 0.5 && SeenByReach(guide.z) && here.a > 0.0;
@@ -220,7 +223,10 @@ void main() {
 			if (tap.a <= NO_RAY || (exact && !SameReach(tap.a, here.a, reachSlack))) continue;
 			vec3 seen = tap.rgb;
 			if (tap.a >= 0.0) near += tap.a, nears += 1.0;
-			if (x != 0 || y != 0) brightest = max(brightest, Luminance(seen));
+			float shines = Luminance(seen);
+			if (x != 0 || y != 0) brightest = max(brightest, shines);
+			second = max(second, min(first, shines));
+			if (shines > first) first = shines, speck = seen;
 			sum += seen;
 			squares += seen * seen;
 			weights += 1.0;
@@ -294,7 +300,8 @@ void main() {
 	// draws them where they were.
 	if (values.Kind.x > 0.5) swings *= 1.0 - sharp;
 	// A speck brighter than all around it and than it ever was is one lucky ray.
-	float bright = Luminance(here.rgb), bound = max(brightest, swings > 0.0 ? before.Moments.x + 4.0 * swings : 0.0);
+	float usual = swings > 0.0 ? before.Moments.x + 4.0 * swings : 0.0;
+	float bright = Luminance(here.rgb), bound = max(brightest, usual);
 	if (sent && weights > 4.0 && bright > bound) {
 		sum -= here.rgb;
 		squares -= here.rgb * here.rgb;
@@ -302,6 +309,14 @@ void main() {
 		sum += here.rgb;
 		squares += here.rgb * here.rgb;
 		bright = bound;
+	}
+	// What a speck loses is shared by the pixels that have it around them. It is most of the light
+	// in a room lit through a small opening. A mirror's picture is too sharp to take it.
+	float held = max(second, usual);
+	if (sent && !exact && weights > 4.0 && first > held) {
+		vec3 rest = speck * ((1.0 - held / first) / weights);
+		here.rgb += rest;
+		bright += Luminance(rest);
 	}
 	vec3 mean = sum / weights, spread = sqrt(max(squares / weights - mean * mean, vec3(0.0)));
 

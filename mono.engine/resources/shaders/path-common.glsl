@@ -627,7 +627,11 @@ struct Cell {
 };
 
 float CellSize(vec3 position) {
-	return CACHE_LEAST * exp2(max(floor(log2(max(distance(position, trace.Eye.xyz), 1e-3) / CACHE_NEAR)), 0.0));
+	float away = distance(position, trace.Eye.xyz);
+	// What stands near the far mouth of a pair is seen from as near as it is through that one.
+	for (int door = 0; door < int(doors.Counts.x); ++door)
+		away = min(away, distance(trace.Eye.xyz, DoorMiddle(door)) + distance(DoorMiddle(door ^ 1), position));
+	return CACHE_LEAST * exp2(max(floor(log2(max(away, 1e-3) / CACHE_NEAR)), 0.0));
 }
 
 Cell CellOf(Surface surface) {

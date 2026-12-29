@@ -150,9 +150,9 @@ namespace {
 			image.Save("door-" + name);
 			return image;
 		}
-		HdrImage Truth(const std::string &name, uint32_t samples = 64) {
+		HdrImage Truth(const std::string &name, uint32_t samples = 64, uint32_t bounces = 5) {
 			SyncWater(Fixture.Render, Store, View.WorldName);
-			HdrImage image = TracedTruth(*this, samples, 5);
+			HdrImage image = TracedTruth(*this, samples, bounces);
 			image.Save("door-" + name + "-reference");
 			return image;
 		}
@@ -490,7 +490,6 @@ TEST_CASE(
 				stage.Add(at + glm::vec3(0, -HALF, 0), UPWARDS, {SIDE, SIDE}, colour);
 				stage.Add(at + glm::vec3(0, HALF, 0), glm::inverse(UPWARDS), {SIDE, SIDE}, colour);
 			};
-			// Dark enough for the few bounces of the reference to be about all there are.
 			box({0, 0, 0}, {0.5f, 0.5f, 0.5f});
 			box({100, 0, 0}, {0.5f, 0.35f, 0.2f});
 			stage.View.Lighting.Direct = stage.View.Lighting.Ambient =
@@ -519,7 +518,7 @@ TEST_CASE(
 			stage.LookFrom({0, 0, 2.3f}, 0, -0.35f);
 			constexpr Part FLOOR{120, 220, 360, 290};
 			const std::string name = ball ? "lit-ball-" : "lit-";
-			const glm::vec3 truth = Mean(stage.Truth(name, 512), FLOOR);
+			const glm::vec3 truth = Mean(stage.Truth(name, 512, 12), FLOOR);
 			for (const char *preset : PRESETS) {
 				stage.Use(FullSize(preset));
 				const glm::vec3 seen = Mean(stage.Settled(name + preset), FLOOR);
@@ -531,7 +530,7 @@ TEST_CASE(
 						   << truth.g << " " << truth.b << ", was " << before.r << " " << before.g << " "
 						   << before.b
 				);
-				CHECK(glm::distance(seen, truth) < 0.15f * glm::length(truth));
+				CHECK(glm::distance(seen, truth) < 0.06f * glm::length(truth));
 			}
 		}
 
