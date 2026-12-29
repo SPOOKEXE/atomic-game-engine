@@ -118,7 +118,7 @@ details = "The engine makes it, and Studio does not list it. It carries changes 
 [classes.TerrainLayer]
 summary = "A kind of ground cover that applies by slope and height."
 details = """
-Parent it to the `Terrain` and give it an `Index` from 0 to 15. `MaterialId` or `Color` gives its look. A higher index lies over a lower one.
+Parent it to the `Terrain` and give it an `Index` from 0 to 15. `MaterialId` or `Color` gives its look. A higher index lies over a lower one. With `Cover` under 1 it lies in patches, and with `UnderTrees` only below tree crowns.
 """
 guides = ["docs/engine/SMOOTH_TERRAIN.md"]
 

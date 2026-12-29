@@ -12,11 +12,13 @@ layout(location = 5) in vec4 inPainted3;
 layout(location = 6) in float inShore;
 layout(location = 7) flat in float inAbove;
 
+#define CROWN_ROWS_BINDING 3
+#include "crown-sky.glsl"
 #define TERRAIN_RULES 0
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
 #define TERRAIN_MAPS 0
-#define TERRAIN_RIVERS 3
+#define TERRAIN_RIVERS 4
 #include "terrain-cover.glsl"
 #define TERRAIN_TURF 2
 #include "terrain-turf.glsl"

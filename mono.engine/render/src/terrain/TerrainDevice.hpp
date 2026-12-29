@@ -60,10 +60,13 @@ namespace engine::render {
 	struct TerrainRuleRow {
 		glm::vec4 Slope{0.0f};
 		glm::vec4 Height{0.0f};
+		glm::vec4 Patch{1.0f, 0.0f, 1.0f, 0.0f};
 	};
 	struct TerrainRulesUniforms {
 		glm::vec4 Anchor{0.0f};
 		std::array<TerrainRuleRow, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
+		// xyz: the anchor in the view's own metres, where the map of crowns lies.
+		glm::vec4 Eye{0.0f};
 	};
 	struct TerrainColoursUniforms {
 		std::array<glm::vec4, scene::MAXIMUM_TERRAIN_LAYERS> Rows{};
@@ -488,7 +491,10 @@ namespace engine::render {
 		// Lists the slices of far grass over the chunks the camera sees.
 		void ListTurf(Listed &list);
 		// Binds what the ground's own colours are read from.
-		void BindCover(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, float mipBias);
+		void
+		BindCover(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass) const;
+		// The rows the ground's shaders read: the view's crowns, then the rivers.
+		std::array<SDL_GPUBuffer *, 2> CoverRows(const RendererAccess::Impl &state) const;
 		void DrawTurf(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,

@@ -127,6 +127,16 @@ namespace engine::scene {
 		// Metres from the edge of a river or a pond of the ground that it covers, with the
 		// bed, or zero for one that lies everywhere. Not for one with a `From`.
 		float NearWater = 0.0f;
+		// The share of the ground in its ranges that it covers, in patches about `PatchSize`
+		// metres across, which is taken to the nearest power of two.
+		//@{
+		float Cover = 1.0f;
+		float PatchSize = 32.0f;
+		//@}
+		// How much of the light from above the crowns over a place have to stop for it to lie
+		// there, or zero for one that asks for no trees. Of plants with a `CrownShade`, as far
+		// as their map goes. Rays know of no crowns, so to them it lies nowhere.
+		float UnderTrees = 0.0f;
 		// Grass past the last real plant: slices of the ground itself, each with the tufts
 		// that reach so high. How many metres it stands, zero for none, how far from the eye
 		// it is whole, which it grows to over the two fifths before that, and how many metres

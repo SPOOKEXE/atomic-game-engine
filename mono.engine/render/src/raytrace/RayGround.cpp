@@ -441,6 +441,8 @@ namespace engine::render {
 			RayMaterial &row = rows[index + 1];
 			row.Cell = rules.Rows[index].Slope;
 			row.Base = rules.Rows[index].Height;
+			row.Emission = glm::vec3(rules.Rows[index].Patch);
+			row.Cutoff = rules.Rows[index].Patch.w;
 			row.Surface = glm::vec3(colours.Rows[index]);
 			row.Opacity = colours.Rows[index].a;
 			row.Specular = 1.0f - colours.Dullness[index / 4][int(index % 4)];

@@ -238,9 +238,10 @@ namespace engine::render {
 		}
 	}
 
-	bool FoliageDevice::CrownsDue(const core::Vector3 &eye, bool wanted) {
+	bool FoliageDevice::CrownsDue(const core::Vector3 &eye, bool wanted, bool shades) {
 		if (Now == nullptr) return false;
 		Scene &scene = *Now;
+		scene.CrownShades = shades;
 		CrownMap &shade = scene.Shade;
 		shade.Window = glm::vec4(0.0f);
 		scene.CrownOwed = false;

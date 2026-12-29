@@ -256,7 +256,12 @@ namespace engine::render {
 		// Rays find the light of the sky themselves, crowns and all.
 		const bool shaded = drawn && !Recording.GraphEnabled(core::Name("ray-trace")) &&
 							!Recording.GraphEnabled(core::Name("path-trace"));
-		if (State->Foliage->CrownsDue(camera.Eye, shaded)) {
+		// The ground is painted by them either way.
+		const bool covers = drawn && source.Terrain && Recording.GraphEnabled(core::Name("terrain")) &&
+							std::ranges::any_of(source.Terrain->Layers, [](const scene::TerrainLayer &layer) {
+								return layer.UnderTrees > 0.0f;
+							});
+		if (State->Foliage->CrownsDue(camera.Eye, shaded || covers, shaded)) {
 			Recording.BeginNodeProfile({});
 			Recording.EnterNamedPass(core::Name("crown-cover"));
 			State->Foliage->RecordCrowns(*State, Live.Command);

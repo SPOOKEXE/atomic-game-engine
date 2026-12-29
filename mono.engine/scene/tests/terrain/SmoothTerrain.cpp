@@ -600,6 +600,9 @@ TEST_CASE("ground from a file or the wire keeps to what a script may set", "[sce
 		sent.TurfFrom = none;
 		sent.TurfSize = 0.0f;
 		sent.TurfColour = {0.5f, none, 0.25f};
+		sent.Cover = -3.0f;
+		sent.PatchSize = 0.0f;
+		sent.UnderTrees = 1.0e30f;
 		sent.Material = core::Name("rock.amaterial");
 		sent.Index = 250;
 		core::ByteWriter writer;
@@ -628,6 +631,9 @@ TEST_CASE("ground from a file or the wire keeps to what a script may set", "[sce
 		CHECK(got.TurfColour.R == 0.5f);
 		CHECK(got.TurfColour.G == 1.0f);
 		CHECK(got.TurfColour.B == 0.25f);
+		CHECK(got.Cover == 0.0f);
+		CHECK(got.PatchSize == 1.0f);
+		CHECK(got.UnderTrees == 1.0f);
 		CHECK(got.Material == sent.Material);
 		CHECK(got.Index == MAXIMUM_TERRAIN_LAYERS - 1);
 	}

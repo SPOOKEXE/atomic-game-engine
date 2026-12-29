@@ -340,15 +340,21 @@ namespace engine::render {
 		// after `Prepare`, and `RecordCrowns` when it says so.
 		//
 		// @param wanted Whether this view reads the map at all.
-		bool CrownsDue(const core::Vector3 &eye, bool wanted);
+		// @param shades Whether it is what the light of the sky goes by. Off, only `CrownRows`
+		//               has it.
+		bool CrownsDue(const core::Vector3 &eye, bool wanted, bool shades);
 
 		// Draws the map, outside any pass.
 		void RecordCrowns(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command);
 
-		// The map of the last prepared view.
+		// The map of the last prepared view, for the light of the sky.
 		const CrownMap &Crowned() const {
 			static constexpr CrownMap NONE;
-			return Now != nullptr ? Now->Shade : NONE;
+			return Now != nullptr && Now->CrownShades ? Now->Shade : NONE;
+		}
+		// Its coarser levels for whoever asks where trees stand, or null for a view without.
+		SDL_GPUBuffer *CrownRows() const {
+			return Now != nullptr && Now->Shade.Window.z > 0.0f ? Now->Shade.Rows : nullptr;
 		}
 
 		// Whether an eye has anything to draw.
@@ -758,6 +764,8 @@ namespace engine::render {
 			uint64_t CrownTurned = 0;
 			// Whether the map is not what it should be yet.
 			bool CrownOwed = false;
+			// Whether the light of the view goes by it.
+			bool CrownShades = false;
 			// The ways trodden round its eye.
 			TrampleWindow Trampled;
 			Buffer Ways;

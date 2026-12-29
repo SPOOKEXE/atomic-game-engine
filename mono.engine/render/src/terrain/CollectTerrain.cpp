@@ -27,6 +27,7 @@ namespace engine::render {
 				  layer.SlopeBlend,	   layer.HeightBlend,  layer.From,			layer.CrownSize,
 				  layer.TileSize,	   layer.NearWater,	   layer.TurfHeight,	layer.TurfFrom,
 				  layer.TurfSize,	   layer.TurfColour.R, layer.TurfColour.G,	layer.TurfColour.B,
+				  layer.Cover,		   layer.PatchSize,	   layer.UnderTrees,
 				  maps.SpecularFactor, maps.Scattering,	   maps.Sparkle,		maps.SparkleGrains})
 				key = scene::TerrainMix(key, std::bit_cast<uint32_t>(value));
 			return scene::TerrainMix(

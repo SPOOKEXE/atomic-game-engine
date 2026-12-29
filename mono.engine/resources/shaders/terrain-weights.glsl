@@ -3,7 +3,8 @@
 //
 // Include after defining TERRAIN_RULES, a uniform binding of the fragment stage. A
 // stage that keeps the rules elsewhere defines TERRAIN_ANCHOR and TERRAIN_RULE(index)
-// instead, which give a `vec4` and a `TerrainRule` as the uniform below has them.
+// instead, which give a `vec4` and a `TerrainRule` as the uniform below has them. One that
+// includes `crown-sky.glsl` before with CROWN_ROWS_BINDING knows what lies under trees.
 // `at` is metres from a point the caller picks, its anchor. Whoever fills the
 // uniform works out in doubles where the anchor is, so nothing here sees a large
 // number or a moved origin.
@@ -15,6 +16,10 @@ struct TerrainRule {
 	// metres from the eye at which it starts to show. Below zero that is how far from
 	// the edge of a river it lies.
 	vec4 Height;
+	// The share of the ground it covers in patches, what the bumps of `TerrainPatches` are over
+	// on so much of it, and metres across a patch. w: how much of the light from above
+	// the crowns over a place stop where it lies, zero for a layer that asks for no trees.
+	vec4 Patch;
 };
 
 // How strongly ground reflects whose material leaves nothing out: half as strongly as a part.
@@ -26,6 +31,8 @@ layout(set = 3, binding = TERRAIN_RULES) uniform TerrainRules {
 	// world's zero. w: how many layers.
 	vec4 Anchor;
 	TerrainRule Rows[16];
+	// xyz: the anchor in the metres the map of crowns is in.
+	vec4 Eye;
 } terrainRules;
 #define TERRAIN_ANCHOR terrainRules.Anchor
 #define TERRAIN_RULE(index) terrainRules.Rows[index]
@@ -65,6 +72,38 @@ float TerrainEnd(float along, float wander) {
 float TerrainRange(float value, float least, float most, float blend, float wander) {
 	float width = max(blend, 1e-3);
 	return TerrainEnd((value - least) / width + 1.0, wander) * TerrainEnd((most - value) / width + 1.0, wander);
+}
+
+// Whether one of a layer's patches lies here. Each layer has its own, so two of them do not
+// keep to the same places. Where a pixel is too wide to show one, its share of the ground.
+float TerrainPatches(vec2 place, vec4 rule, int index, float width) {
+	if (rule.x >= 1.0) return 1.0;
+	place += vec2(617.0, 1129.0) * float(index);
+	float shown = 1.0 - smoothstep(0.25, 0.75, width / rule.z);
+	if (shown <= 0.0 || rule.x <= 0.0) return rule.x;
+	float bumps = TerrainNoise(place, rule.z, 0.0) * 0.6 + TerrainNoise(place, rule.z * 0.25, width) * 0.28 +
+		TerrainNoise(place, rule.z * 0.0625, width) * 0.12;
+	// Wide enough an edge for grass to thin out between stones, as the height maps have it.
+	return mix(rule.x, smoothstep(-0.13, 0.13, bumps - rule.y), shown);
+}
+
+// Whether the crowns over a place are as thick as a layer wants them. None is known of outside
+// their map, and by whoever has none.
+float TerrainUnderTrees(vec3 at, vec2 place, float least, float width) {
+	if (least <= 0.0) return 1.0;
+#ifdef CROWN_ROWS_BINDING
+	if (CROWN_WINDOW.z <= 0.0) return 0.0;
+	vec3 seen = at + terrainRules.Eye.xyz;
+	vec2 inside = (seen.xz - CROWN_WINDOW.xy) * CROWN_WINDOW.z, edge = min(inside, 1.0 - inside);
+	vec4 crowns = CrownsOver(inside, 0.0);
+	// A bush that stands on the ground is no roof over it.
+	if (min(edge.x, edge.y) <= 0.0 || crowns.w < 1e-4) return 0.0;
+	float hangs = crowns.y / crowns.w - (seen.y - CROWN_WINDOW.w);
+	float stops = crowns.x * (0.6 + 0.8 * TerrainNoise(place, 2.0, width)) * smoothstep(1.0, 2.5, hangs);
+	return smoothstep(0.6, 1.3, stops / least) * smoothstep(0.0, 0.05, min(edge.x, edge.y));
+#else
+	return 0.0;
+#endif
 }
 
 // Of the roads and pads of a place, the two that cover most of it: their layers and how much
@@ -108,6 +147,8 @@ void TerrainWeightsWide(
 			float reach = 1.0 - rule.Height.w;
 			cover *= TerrainEnd(reach - max(shore, 0.0) * max(exp2(wander), reach / 6.0), wander);
 		}
+		if (cover > 0.0)
+			cover *= TerrainPatches(place, rule.Patch, index, width) * TerrainUnderTrees(at, place, rule.Patch.w, width);
 		shares[index] = 0.0;
 		if (rule.Height.w > 0.0) {
 			// In patches, as woods are, but for a layer that draws its own trees.

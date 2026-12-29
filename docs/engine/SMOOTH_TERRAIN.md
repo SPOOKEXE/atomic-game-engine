@@ -56,6 +56,9 @@ most 16. They lie over each other in the order of `Index`.
 | `From` | Metres from the camera at which it starts to show. |
 | `CrownSize` | Metres between the tree tops drawn on a layer with a `From`. 0 is an even cover. |
 | `NearWater` | Metres from the edge of a river or pond that it covers, with the bed. The strip is narrower in some places and wider in others. At most 5. 0 is everywhere. |
+| `Cover` | Share of the ground in its ranges that it covers, in patches. 1 is all of it. See Patches and trees. |
+| `PatchSize` | Metres across one patch, 1 to 4096. The nearest power of two is used. |
+| `UnderTrees` | How much of the light from above tree crowns stop where it lies, 0 to 1. 0 needs no trees. |
 | `TurfHeight` | Metres that grass stands on it past the last real plant. 0 is none. See Far grass. |
 | `TurfFrom` | Metres from the camera at which that grass is whole. It grows up over the two fifths before. |
 | `TurfSize` | Metres between its tufts. |
@@ -113,6 +116,24 @@ at, or it paints a wood where none is. The tops are shading only, so the edge of
 stays smooth. They fade to their mean brightness before one is as small as two pixels,
 and close by where the eye looks along the ground and not down on it.
 Stands some hundred metres wide differ in their green and in how dark they are.
+
+### Patches and trees
+
+A hill of one layer looks like a lawn. A second layer of the same material with another `Color`, a `Cover` of 0.4 and a
+`PatchSize` of 64 lies over it in patches of dry grass, a third of 32 metres makes damp hollows, and bare earth or scree
+can come through on a slope. Each `Index` has patches of its own, so two layers do not keep to the same places. Where a
+patch is smaller than a pixel, the ground has the layer's share of its colour.
+
+```lua
+layer.MinimumSlope = 35    -- scree
+layer.Cover = 0.5
+layer.PatchSize = 16
+```
+
+`UnderTrees` brings a layer to the ground below crowns and nowhere else, such as leaf mould in a wood. At 0.3 it begins
+where the leaves overhead stop about a third of the light that comes straight down. Crowns count that belong to a
+`VegetationLayer` or a `FoliageField` species with a `CrownShade`, for 256 metres round the camera and from about two metres above the ground. Rays
+know no crowns, so light that bounces off such ground has the colour of the layer under it.
 
 ### Far grass
 

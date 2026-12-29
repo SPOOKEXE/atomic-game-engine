@@ -3,6 +3,7 @@
 #include "ContentHash.hpp"
 #include "SceneDepth.hpp"
 #include "diagnostics/GpuTransfers.hpp"
+#include "foliage/FoliageDevice.hpp"
 #include "resources/GpuHeap.hpp"
 
 #include <engine/core/Log.hpp>
@@ -202,9 +203,9 @@ namespace engine::render {
 		if (Tried) return Ready;
 		Tried = true;
 		Vertex = state.LoadShader("terrain.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
+		Fragment = state.LoadShader("terrain.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 2);
 		TurfVertex = state.LoadShader("terrain-turf.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
-		TurfFragment = state.LoadShader("terrain-turf.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 1);
+		TurfFragment = state.LoadShader("terrain-turf.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 3, 2);
 		ShadowVertex = state.LoadShader("terrain-shadow.vert", SDL_GPU_SHADERSTAGE_VERTEX, 0, 1);
 		ShadowFragment = state.LoadShader("terrain-shadow.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 0, 0);
 		PictureFragment = state.LoadShader("terrain-forward.frag", SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 3, 2);
@@ -452,6 +453,19 @@ namespace engine::render {
 
 	// --- Layers ---------------------------------------------------------------
 
+	namespace {
+		// What the bumps of `TerrainPatches` are over on a share of the ground: how they lie,
+		// measured, at every tenth from none of it to all.
+		float PatchesOver(float share) {
+			constexpr std::array<float, 11> OVER{
+				1.1f, 0.691f, 0.63f, 0.582f, 0.54f, 0.499f, 0.459f, 0.417f, 0.37f, 0.309f, -0.1f
+			};
+			const float at = std::clamp(share, 0.0f, 1.0f) * float(OVER.size() - 1);
+			const size_t low = std::min(size_t(at), OVER.size() - 2);
+			return std::lerp(OVER[low], OVER[low + 1], at - float(low));
+		}
+	}
+
 	TerrainRulesUniforms
 	TerrainRulesFor(std::span<const scene::TerrainLayer> layers, const std::array<double, 3> &anchor) {
 		TerrainRulesUniforms rules;
@@ -462,7 +476,11 @@ namespace engine::render {
 			const float from = layer.From > 0.0f ? layer.From : -layer.NearWater;
 			rules.Rows[layer.Index] = {
 				{layer.MinimumSlope, layer.MaximumSlope, layer.SlopeBlend, grows},
-				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, from}
+				{layer.MinimumHeight, layer.MaximumHeight, layer.HeightBlend, from},
+				{layer.Cover,
+				 PatchesOver(layer.Cover),
+				 std::exp2(std::round(std::log2(std::max(layer.PatchSize, 1.0f)))),
+				 layer.UnderTrees}
 			};
 			count = std::max(count, uint32_t(layer.Index) + 1);
 		}
@@ -949,6 +967,7 @@ namespace engine::render {
 		if (chunks.empty()) return;
 
 		Eye = TerrainVector(frame.Eye) + glm::vec3(eye[0] - at.X, eye[1] - at.Y, eye[2] - at.Z);
+		Rules.Eye = glm::vec4(Eye, 0.0f);
 		Morph = {2.0f * detail * float(scene::TERRAIN_CHUNK_CELLS), TerrainMorphStart(detail), voxel, 0.0f};
 		Zero = eye;
 		Shown = &held;
@@ -1164,18 +1183,26 @@ namespace engine::render {
 		state.Graphics.Bind(
 			pass, state.WireframeMode ? state.Graphics.Lines(TurfSurface) : TurfSurface, formats
 		);
-		BindCover(command, pass, state.MaterialMipBias);
+		BindCover(state, command, pass);
 		DrawCalls(command, pass, Shown->List.Turf, 0, fromEye);
 	}
 
-	void TerrainDevice::BindCover(SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass, float mipBias) {
+	std::array<SDL_GPUBuffer *, 2> TerrainDevice::CoverRows(const RendererAccess::Impl &state) const {
+		SDL_GPUBuffer *const crowns = state.Foliage != nullptr ? state.Foliage->CrownRows() : nullptr;
+		return {crowns != nullptr ? crowns : state.NoCrowns, RiverRows};
+	}
+
+	void TerrainDevice::BindCover(
+		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, SDL_GPURenderPass *pass
+	) const {
 		const SDL_GPUTextureSamplerBinding maps[]{{Maps[0], Tiled}, {Maps[1], Tiled}, {Maps[2], Tiled}};
 		SDL_BindGPUFragmentSamplers(pass, 0, maps, uint32_t(std::size(maps)));
-		SDL_BindGPUFragmentStorageBuffers(pass, 0, &RiverRows, 1);
+		const std::array rows = CoverRows(state);
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), uint32_t(rows.size()));
 		SDL_PushGPUFragmentUniformData(command, 0, &Rules, sizeof(Rules));
 		// As far below its own size as materials are read. A mirror's picture has no upscaler.
 		TerrainColoursUniforms colours = Colours;
-		colours.Kind.y = std::exp2(mipBias);
+		colours.Kind.y = std::exp2(state.MaterialMipBias);
 		SDL_PushGPUFragmentUniformData(command, 1, &colours, sizeof(colours));
 		SDL_PushGPUFragmentUniformData(command, 2, &Turf, sizeof(Turf));
 	}
@@ -1191,7 +1218,7 @@ namespace engine::render {
 		if (!Draws(eye)) return 0;
 		if (eye == TerrainEye::Camera) {
 			state.Graphics.Bind(pass, state.WireframeMode ? state.Graphics.Lines(Surface) : Surface, formats);
-			BindCover(command, pass, state.MaterialMipBias);
+			BindCover(state, command, pass);
 		} else
 			state.Graphics.Bind(pass, Shadow, formats);
 		const glm::mat4 fromEye = FromEye(viewProjection);
@@ -1256,9 +1283,9 @@ namespace engine::render {
 		light.FogColour = lighting.FogColour;
 		light.Eye = glm::vec4(glm::vec3(lighting.Eye) - Eye, 0.0f);
 		light.Fog = {lighting.Fog.x, lighting.Fog.y, lighting.Flags.y, 0.0f};
-		light.Origin = glm::vec4(glm::vec3(Eye), 0.0f);
-		SDL_GPUBuffer *const rows[]{state.CrownRowsBound(), RiverRows};
-		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows, uint32_t(std::size(rows)));
+		light.Origin = glm::vec4(glm::vec3(Eye), state.ActiveCrowns != nullptr ? 1.0f : 0.0f);
+		const std::array rows = CoverRows(state);
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, rows.data(), uint32_t(rows.size()));
 		SDL_PushGPUFragmentUniformData(command, 2, &light, sizeof(light));
 		return DrawCalls(command, pass, Inner, picture, PassClip::OfScene(Inner.Looks[picture].View));
 	}

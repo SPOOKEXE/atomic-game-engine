@@ -13,6 +13,8 @@ layout(location = 6) in float inShore;
 
 layout(location = 0) out vec4 outColour;
 
+#define CROWN_ROWS_BINDING 4
+#include "crown-sky.glsl"
 #define TERRAIN_RULES 0
 #include "terrain-weights.glsl"
 #define TERRAIN_COLOURS 1
@@ -23,8 +25,6 @@ layout(location = 0) out vec4 outColour;
 #include "directional-shadow.glsl"
 
 layout(set = 2, binding = 0) uniform sampler2D sunMap;
-#define CROWN_ROWS_BINDING 4
-#include "crown-sky.glsl"
 
 layout(set = 3, binding = 2) uniform Light {
 	// Of places relative to the eye the ground was made for.
@@ -40,7 +40,7 @@ layout(set = 3, binding = 2) uniform Light {
 	vec4 Eye;
 	// xy: the fog, as `FogShare` reads it. z: one texel of the sun map.
 	vec4 Fog;
-	// The eye the ground was made for.
+	// xyz: the eye the ground was made for. w: whether crowns shade the light of the sky.
 	vec4 Origin;
 } light;
 
@@ -54,7 +54,7 @@ void main() {
 	vec3 normal = surface.Normal;
 	vec3 toLight = -normalize(light.Direction.xyz);
 	float lambert = max(dot(normal, toLight), 0.0);
-	float sky = max(normal.y, 0.0) * CrownSky(inPlace + light.Origin.xyz);
+	float sky = max(normal.y, 0.0) * (light.Origin.w > 0.5 ? CrownSky(inPlace + light.Origin.xyz) : 1.0);
 	vec3 lit = surface.Colour *
 		((light.Ambient.rgb + light.OutdoorAmbient.rgb * sky) * surface.Openness +
 		 light.Direct.rgb * lambert * SunShare(normal));

@@ -54,6 +54,8 @@ namespace engine::scene {
 		constexpr std::array<float, 2> LAYER_CROWN{0.0f, 1024.0f};
 		// A metre less than the network is sure to see, for the edge to fade over.
 		constexpr std::array<float, 2> LAYER_NEAR_WATER{0.0f, RiverNetwork::SHORE - 1.0f};
+		constexpr std::array<float, 2> LAYER_SHARE{0.0f, 1.0f};
+		constexpr std::array<float, 2> LAYER_PATCH{1.0f, 4096.0f};
 		constexpr std::array<float, 2> LAYER_TURF_HEIGHT{0.0f, 4.0f};
 		constexpr std::array<float, 2> LAYER_TURF_SIZE{0.05f, 64.0f};
 		//@}
@@ -189,7 +191,8 @@ namespace engine::scene {
 					  layer.MinimumSlope, layer.MaximumSlope, layer.MinimumHeight, layer.MaximumHeight,
 					  layer.SlopeBlend,	  layer.HeightBlend,  layer.From,		   layer.CrownSize,
 					  layer.TileSize,	  layer.NearWater,	  layer.TurfHeight,	   layer.TurfFrom,
-					  layer.TurfSize,	  layer.TurfColour.R, layer.TurfColour.G,  layer.TurfColour.B})
+					  layer.TurfSize,	  layer.TurfColour.R, layer.TurfColour.G,  layer.TurfColour.B,
+					  layer.Cover,		  layer.PatchSize,	  layer.UnderTrees})
 					writer.WriteFloat(value);
 				writer.WriteUInt8(layer.Index);
 				writer.WriteBool(layer.Grows);
@@ -225,7 +228,10 @@ namespace engine::scene {
 					  Number{&layer.TurfSize, LAYER_TURF_SIZE},
 					  Number{&layer.TurfColour.R, LAYER_COLOUR},
 					  Number{&layer.TurfColour.G, LAYER_COLOUR},
-					  Number{&layer.TurfColour.B, LAYER_COLOUR}}) {
+					  Number{&layer.TurfColour.B, LAYER_COLOUR},
+					  Number{&layer.Cover, LAYER_SHARE},
+					  Number{&layer.PatchSize, LAYER_PATCH},
+					  Number{&layer.UnderTrees, LAYER_SHARE}}) {
 					const float read = reader.ReadFloat();
 					// A number a script could not set is brought into its range, and one that
 					// is none keeps the default, so the file still opens.
@@ -1384,6 +1390,13 @@ namespace engine::scene {
 		Classes::ClampedProperty<&TerrainLayer::NearWater, LAYER_NEAR_WATER[0], LAYER_NEAR_WATER[1]>(
 			layer, "NearWater"
 		);
+		Classes::ClampedProperty<&TerrainLayer::Cover, LAYER_SHARE[0], LAYER_SHARE[1]>(layer, "Cover");
+		Classes::ClampedProperty<&TerrainLayer::PatchSize, LAYER_PATCH[0], LAYER_PATCH[1]>(
+			layer, "PatchSize"
+		);
+		Classes::ClampedProperty<&TerrainLayer::UnderTrees, LAYER_SHARE[0], LAYER_SHARE[1]>(
+			layer, "UnderTrees"
+		);
 		Classes::ClampedProperty<&TerrainLayer::TurfHeight, LAYER_TURF_HEIGHT[0], LAYER_TURF_HEIGHT[1]>(
 			layer, "TurfHeight"
 		);
@@ -1412,6 +1425,11 @@ namespace engine::scene {
 			{"NearWater",
 			 "Metres from the edge of a river or pond of the ground that it covers, with the bed; 0 is "
 			 "everywhere."},
+			{"Cover", "Share of the ground in its ranges that it covers, in patches; 1 is all of it."},
+			{"PatchSize", "Metres across one of those patches, taken to the nearest power of two."},
+			{"UnderTrees",
+			 "How much of the light from above tree crowns have to stop for it to lie there, 0 to 1; 0 needs "
+			 "no trees."},
 			{"TurfHeight", "Metres its far grass stands: slices of the ground and no plants; 0 is none."},
 			{"TurfFrom", "Metres from the eye at which that grass is whole, past the last real plant."},
 			{"TurfSize", "Metres between the tufts of that grass."},

@@ -5,13 +5,16 @@
 // The row a ground triangle names heads those of its layers: `Base` is the anchor of
 // `terrain-weights.glsl` and `Emission` has the height of the ground past the last
 // triangle, how far from the camera the ground is as drawn, and how far off it is past
-// that, a metre of the way. Layer `n` has row `n + 1` after it: its rule in `Cell` and
-// `Base`, its colour and roughness in `Surface`, and its specular factor in `Values.x`.
+// that, a metre of the way. Layer `n` has row `n + 1` after it: its rule in `Cell`, `Base` and
+// `Emission`, its colour and roughness in `Surface`, and its specular factor in `Values.x`.
 
 uint groundHead;
 #define TERRAIN_ANCHOR rayMaterials.Data[groundHead].Base
 #define TERRAIN_RULE(index) \
-	TerrainRule(rayMaterials.Data[groundHead + 1u + uint(index)].Cell, rayMaterials.Data[groundHead + 1u + uint(index)].Base)
+	TerrainRule( \
+		rayMaterials.Data[groundHead + 1u + uint(index)].Cell, rayMaterials.Data[groundHead + 1u + uint(index)].Base, \
+		rayMaterials.Data[groundHead + 1u + uint(index)].Emission \
+	)
 #include "terrain-weights.glsl"
 
 // Metres of ground a ray stands for, a metre of its way: a pixel's, and that of light
