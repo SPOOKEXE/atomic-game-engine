@@ -481,6 +481,8 @@ state until v0.19.
 | `scene.StreamingRegion` | 16 | 4 | yes | . | . | . | . | On a `StreamingRegion`: its number, shape, when it is loaded, and whether it is a cell of its own. |
 | `scene.StreamingSettings` | 76 | 4 | yes | . | . | . | . | On `WorldStreamingService`: the cell size, the load, leave and simulation ranges, what far cells do and the budgets. |
 | `scene.Sun` | 24 | 4 | yes | yes | . | . | yes | Per-world singleton directional light: the direction it shines and the ambient standing in for sky on the faces it misses. |
+| `scene.SunShadowSettings` | 12 | 4 | yes | yes | . | . | . | On `Lighting`: how far the picture is searched towards the sun for small shade, how much of the sun hollows lose, and how far off plants cast; a service without one has the defaults. |
+| `scene.SunTintSettings` | 12 | 4 | yes | yes | . | . | . | On `Lighting`: the colour the sun's light is multiplied by; a service without one is white. |
 | `scene.Surface` | 4 | 4 | yes | . | . | . | . | The physical material name a part feels like, resolved against the world's `SurfaceTable` once per contact. Separate, on purpose, from what the part looks like. |
 | `scene.SurfaceAppearance` | 268 | 4 | yes | . | yes | . | . | How a drawable's surface is rendered: the tint, emission, alpha and shader values a part authors, and the maps, factors and shader `ResolveMaterials` derives from its `Material`, which are never saved or sent. |
 | `scene.SurfaceBounces` | 4 | 4 | yes | . | . | . | yes | Resource: how deep a mirror may show another mirror, or zero to let the engine decide. Set through the `workspace.SurfaceBounces` property. |
