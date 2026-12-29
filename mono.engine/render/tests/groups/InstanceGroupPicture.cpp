@@ -8,6 +8,7 @@
 #include "RendererState.hpp"
 #include "groups/InstanceGroups.hpp"
 #include "presentation/InstancePacking.hpp"
+#include "raytrace/RayPoints.hpp"
 
 #include <engine/assets/Builtin.hpp>
 #include <engine/ecs/Classes.hpp>
@@ -197,6 +198,8 @@ namespace {
 
 		enum class Shown { Nothing, Parts, Points };
 		size_t Own = 0;
+		// Frames drawn before a picture is taken. Light that is gathered over time wants more.
+		int Settle = 3;
 		// Puts the points in the world, or parts in their places.
 		void Show(Shown what) {
 			if (Own == 0) Own = Rows.size();
@@ -207,7 +210,7 @@ namespace {
 		}
 		HdrImage Take(Shown what, const std::string &name) {
 			Show(what);
-			for (int frame = 0; frame < 3; ++frame)
+			for (int frame = 0; frame < Settle; ++frame)
 				REQUIRE(Draw().Submitted);
 			const HdrImage image = Capture("image-export");
 			image.Save("group-" + name);
@@ -314,6 +317,27 @@ TEST_CASE("the points of a group look as parts in their places do", "[render][gr
 		mirror.CastShadow = false;
 		stage.Compare("mirror");
 	}
+}
+
+TEST_CASE("rays meet the points of a group where parts would stand", "[render][groups][raytrace][gpu]") {
+	GroupStage stage;
+	if (!stage.Fixture.Render.Capabilities().HasCompute) SKIP("the selected GPU has no compute support");
+	stage.Sun();
+	stage.Scatter(90);
+	stage.Settle = 48;
+	const char *const name = GENERATE("Ray Traced Quality", "Path Traced");
+	stage.Use(Preset(name, "set \"scale\" \"1\" \"upscale\"\n"));
+	stage.Compare(name, 0.02f, 0.008f);
+
+	// More points than rays meet: the nearest ones are still there.
+	std::vector<scene::InstancePoint> far(MAXIMUM_RAY_POINTS);
+	for (size_t at = 0; at < far.size(); ++at)
+		far[at].Position = {float(at % 128) * 3.0f - 190.0f, -40.0f, -200.0f - float(at / 128) * 3.0f};
+	const HdrImage few = stage.Take(GroupStage::Shown::Points, std::string(name) + "-few");
+	stage.Many.Points.insert(stage.Many.Points.end(), far.begin(), far.end());
+	stage.Many.Finish();
+	const HdrImage many = stage.Take(GroupStage::Shown::Points, std::string(name) + "-many");
+	CHECK(DisplayError(many, few) < 0.012f);
 }
 
 TEST_CASE("points choose levels and hide by distance as parts do", "[render][groups][lod][gpu]") {
