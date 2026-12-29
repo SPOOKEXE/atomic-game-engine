@@ -24,7 +24,7 @@ const float FOLIAGE_FINE_SPRAY_NARROW = 0.6;
 
 struct FoliageLeaflet {
 	bool Covered;
-	// Across and along the small leaf.
+	// Across and along the small leaf, and its middle on the twig.
 	vec2 Uv;
 	// Two draws from 0 to 1 that are the leaf's own.
 	vec2 Own;
@@ -132,6 +132,7 @@ FoliageLeaflet FoliageLeavesAt(vec2 uv, FoliagePlace at, bool lobed, float narro
 	} else if (uv.y < 0.75 && at.Aside < 0.035 * at.Apart) {
 		found.Covered = true;
 		found.Twig = true;
+		found.Uv = vec2(0.5);
 	}
 	return found;
 }
@@ -162,6 +163,7 @@ FoliageLeaflet FoliageFineSprayAt(vec2 uv, float spray) {
 	if (uv.y < 0.75 && at.Aside < 0.02 * at.Apart) {
 		found.Covered = true;
 		found.Twig = true;
+		found.Uv = vec2(0.5);
 	}
 	return found;
 }

@@ -1,0 +1,373 @@
+--!strict
+-- The sky of a wild land and the camera's own part in it: sun and light for any hour, a haze that glows towards the
+-- sun, cumulus with lit tops and flat bases, and an exposure that opens up under trees.
+--
+-- `CloudCompute` paints clouds into a small picture of the whole sky, which is right for what water and glass
+-- mirror and too soft to look at. Here they are marched once for each four pixels that show sky.
+--
+--   local WildSky = require((script :: any).WildSky)
+--   WildSky.Set({ Hour = 8, Cover = 0.4, Sight = 9000 })
+--   -- and in a client script, for a camera that goes under trees:
+--   WildSky.Adapt(layer)
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
+
+local WildSky = {}
+
+export type Sky = {
+	-- 0 to 24.
+	Hour: number?,
+	-- Share of the sky under cloud, 0 to 1.
+	Cover: number?,
+	-- Metres after which two thirds of the light is haze.
+	Sight: number?,
+	-- Degrees north.
+	Latitude: number?,
+	Seed: number?,
+	-- How much of the light is the sun's, 1 as on a clear day.
+	Sun: number?,
+}
+
+-- Shared by both programs: noise from whole numbers, so that every device draws the same clouds.
+local CLOUDS = [[
+#pragma parameter vec4 sun = 0, 1, 0, 0
+#pragma parameter vec4 light = 1, 1, 1, 0.4
+#pragma parameter vec4 haze = 0.6, 0.7, 0.8, 9000
+#pragma parameter vec4 air = 0.3, 0.4, 0.6, 0
+
+// Metres over the sea to the flat bases, and from there to the tallest top.
+const float BASE = 1100.0, TALL = 950.0;
+// Metres from one cloud to the next.
+const float APART = 2300.0;
+const int STEPS = 44;
+
+uint Mixed(uint h) {
+	h ^= h >> 16;
+	h *= 0x7feb352du;
+	h ^= h >> 15;
+	h *= 0x846ca68bu;
+	return h ^ (h >> 16);
+}
+
+float Value(ivec3 cell) {
+	return float(Mixed(uint(cell.x) * 0x8da6b343u ^ uint(cell.y) * 0xd8163841u ^ uint(cell.z) * 0xcb1ab31fu) >> 8) / 16777215.0;
+}
+
+float Flat(vec2 p, int salt) {
+	ivec2 c = ivec2(floor(p));
+	vec2 f = fract(p);
+	f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+	return mix(
+		mix(Value(ivec3(c, salt)), Value(ivec3(c + ivec2(1, 0), salt)), f.x),
+		mix(Value(ivec3(c + ivec2(0, 1), salt)), Value(ivec3(c + ivec2(1, 1), salt)), f.x),
+		f.y
+	);
+}
+
+float Solid(vec3 p) {
+	ivec3 c = ivec3(floor(p));
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	vec4 low = vec4(Value(c), Value(c + ivec3(1, 0, 0)), Value(c + ivec3(0, 1, 0)), Value(c + ivec3(1, 1, 0)));
+	vec4 high = vec4(Value(c + ivec3(0, 0, 1)), Value(c + ivec3(1, 0, 1)), Value(c + ivec3(0, 1, 1)), Value(c + ivec3(1, 1, 1)));
+	vec4 all_ = mix(low, high, f.z);
+	return mix(mix(all_.x, all_.y, f.x), mix(all_.z, all_.w, f.x), f.y);
+}
+
+// How high the cloud over a place goes, 0 for none to 1. Banks with single heaps in them, steep at the side.
+float Heap(vec2 at) {
+	int salt = int(air.w);
+	vec2 p = at / APART;
+	p += 0.4 * vec2(Flat(p * 2.3 + 3.0, salt + 3), Flat(p * 2.3 + 11.0, salt + 4));
+	float bank = Flat(p * 0.47 + 5.1, salt + 5), big = Flat(p * 1.3, salt), tower = Flat(p * 3.4 + 7.7, salt + 1), small = Flat(p * 7.9 + 1.3, salt + 2);
+	float sum = 0.30 * bank + 0.34 * big + 0.24 * tower + 0.12 * small;
+	float over = sum - (0.30 + 0.40 * (1.0 - light.w));
+	if (over <= 0.0) return 0.0;
+	return min(sqrt(over * 2.6) * (0.35 + 0.75 * tower * big * 2.0), 1.0);
+}
+
+// How thick the cloud is at a place, 0 for clear air. `near` is 0 far off, where its finest knobs are smaller than a pixel.
+float Thick(vec3 at, float near) {
+	float h = (at.y - BASE) / TALL;
+	if (h <= 0.0 || h >= 1.0) return 0.0;
+	float heap = Heap(at.xz);
+	if (heap <= h - 0.05) return 0.0;
+	vec3 p = at / 260.0;
+	// Round knobs with sharp creases between them, on ever smaller ones. `knobs` is small in the creases, where the
+	// air comes in.
+	float knobs = 0.5 * abs(Solid(p) * 2.0 - 1.0) + 0.3 * abs(Solid(p * 2.17 + 3.1) * 2.0 - 1.0);
+	if (near > 0.0) knobs += near * (0.18 * abs(Solid(p * 4.7 + 9.2) * 2.0 - 1.0) + 0.1 * abs(Solid(p * 10.3 + 5.4) * 2.0 - 1.0));
+	knobs += 0.09 * (1.0 - near);
+	float edge = min(heap - h, heap * 0.8) - 0.85 * max(0.42 - knobs, 0.0) - 0.03;
+	return clamp(edge * 9.0, 0.0, 1.0) * smoothstep(0.0, 0.06, h);
+}
+
+vec4 Pass(PassInput i) {
+	vec3 ray = CameraRay(i.UV);
+	if (ray.y < 0.012 || light.w <= 0.0) return vec4(0.0);
+	// The picture is half as wide and half as high as the screen's: any of its pixels that shows sky needs the cloud.
+	vec2 off = i.Texel;
+	if (!IsSky(i.UV) && !IsSky(i.UV + vec2(off.x, off.y)) && !IsSky(i.UV + vec2(-off.x, off.y)) &&
+		!IsSky(i.UV + vec2(off.x, -off.y)) && !IsSky(i.UV - off)) return vec4(0.0);
+	vec3 eye = CameraPosition();
+	if (eye.y > BASE) return vec4(0.0);
+	float enters = (BASE - eye.y) / ray.y, leaves = min((BASE + TALL - eye.y) / ray.y, enters + 9000.0);
+	if (enters > 60000.0) return vec4(0.0);
+	float step_ = (leaves - enters) / float(STEPS);
+	// Even noise over neighbours, so that the steps show as nothing once the picture is made larger.
+	float shift = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+	float near = 1.0 - smoothstep(3500.0, 9000.0, enters);
+
+	vec3 toSun = normalize(sun.xyz);
+	float along = dot(ray, toSun);
+	// Light goes on through a cloud more than it turns: the rim before the sun shines.
+	float phase = 0.72 + 1.5 * pow(max(along, 0.0), 12.0) + 0.3 * along * along;
+	float left = 1.0, met = 0.0, weight = 0.0;
+	vec3 sum = vec3(0.0);
+	float t = enters + step_ * shift;
+	for (int k = 0; k < STEPS; ++k, t += step_) {
+		vec3 at = eye + ray * t;
+		float thick = Thick(at, near);
+		if (thick <= 0.0) continue;
+		float stops = 1.0 - exp(-thick * min(step_, 260.0) * 0.016);
+		// What lies between here and the sun.
+		float shade = 0.0, reach = 45.0;
+		for (int j = 0; j < 4; ++j) {
+			shade += Thick(at + toSun * reach, 0.0) * reach;
+			reach *= 1.9;
+		}
+		// Straight light, and what has been turned about many times and gets much further in.
+		float direct = exp(-shade * 0.011) + 0.34 * exp(-shade * 0.0022);
+		float h = clamp((at.y - BASE) / TALL, 0.0, 1.0);
+		vec3 lit = light.rgb * direct * phase * 0.78 + air.rgb * (0.5 + 0.75 * h);
+		sum += lit * stops * left;
+		met += t * stops * left;
+		weight += stops * left;
+		left *= 1.0 - stops;
+		if (left < 0.02) break;
+	}
+	if (weight <= 0.001) return vec4(0.0);
+	// Far clouds go into the haze and are gone where the sky itself is all haze.
+	float far = met / weight;
+	float clear = exp(-far / (haze.w * 3.2));
+	float shown = (1.0 - left) * smoothstep(0.012, 0.05, ray.y);
+	return vec4(mix(haze.rgb, sum / weight, clear) * shown, shown);
+}
+]]
+
+local FILM = [[
+#pragma parameter vec4 sun = 0, 1, 0, 1
+#pragma parameter vec4 light = 1, 1, 1, 0.4
+#pragma parameter vec4 haze = 0.6, 0.7, 0.8, 9000
+#pragma parameter vec4 look = 1, 1, 1, 0
+
+vec4 Pass(PassInput i) {
+	vec3 seen = Colour(i.UV).rgb;
+	vec3 ray = CameraRay(i.UV);
+	bool sky = IsSky(i.UV);
+	if (sky && ray.y > 0.0) {
+		vec4 cloud = Previous(i.UV);
+		seen = seen * (1.0 - cloud.a) + cloud.rgb;
+	}
+	// Haze sends the sun's light on the way it came, so the land before the sun swims in it.
+	float along = max(dot(ray, normalize(sun.xyz)), 0.0);
+	float way = sky ? 40000.0 * (1.0 - 0.8 * smoothstep(0.0, 0.5, ray.y)) : i.Depth;
+	float glow = (0.10 * along * along + 0.30 * pow(along, 8.0)) * (1.0 - exp(-way / haze.w));
+	seen += light.rgb * glow * look.y;
+	float grey = dot(seen, vec3(0.2126, 0.7152, 0.0722));
+	return vec4(max(mix(vec3(grey), seen, look.x), vec3(0.0)), 1.0);
+}
+]]
+
+-- What a client adds for its own eye: only the script of the world may change what stands in `Lighting` already.
+local EYE = [[
+#pragma parameter float exposure = 1
+
+vec4 Pass(PassInput i) {
+	return vec4(Colour(i.UV).rgb * exposure, 1.0);
+}
+]]
+
+-- The sky takes light and not colour as a screen has it. This is the light that shows as `colour`.
+local function shown(colour: Color3): Color3
+	return Color3.new(0.72 * colour.R ^ 2.2, 0.72 * colour.G ^ 2.2, 0.72 * colour.B ^ 2.2)
+end
+
+local function linear(colour: Color3): Color3
+	return Color3.new(colour.R ^ 2.2, colour.G ^ 2.2, colour.B ^ 2.2)
+end
+
+local function smooth(low: number, high: number, value: number): number
+	local t = math.clamp((value - low) / (high - low), 0, 1)
+	return t * t * (3 - 2 * t)
+end
+
+-- What the sky shows for the sun's height: the sine of it, from below the horizon to overhead.
+type Key = { Height: number, Zenith: Color3, Horizon: Color3, Sun: Color3, Power: number, Sky: number }
+local KEYS: { Key } = {
+	{ Height = -0.3, Zenith = Color3.fromRGB(10, 14, 30), Horizon = Color3.fromRGB(26, 34, 54), Sun = Color3.fromRGB(255, 120, 60), Power = 0, Sky = 0.1 },
+	{ Height = -0.06, Zenith = Color3.fromRGB(44, 58, 98), Horizon = Color3.fromRGB(172, 128, 118), Sun = Color3.fromRGB(255, 130, 70), Power = 0, Sky = 0.3 },
+	{ Height = 0.05, Zenith = Color3.fromRGB(76, 104, 156), Horizon = Color3.fromRGB(234, 190, 150), Sun = Color3.fromRGB(255, 168, 98), Power = 1.5, Sky = 0.55 },
+	{ Height = 0.25, Zenith = Color3.fromRGB(78, 122, 184), Horizon = Color3.fromRGB(216, 214, 206), Sun = Color3.fromRGB(255, 216, 166), Power = 2.1, Sky = 0.82 },
+	{ Height = 0.55, Zenith = Color3.fromRGB(70, 122, 192), Horizon = Color3.fromRGB(194, 212, 226), Sun = Color3.fromRGB(255, 240, 216), Power = 2.35, Sky = 1 },
+	{ Height = 1, Zenith = Color3.fromRGB(60, 116, 190), Horizon = Color3.fromRGB(186, 208, 226), Sun = Color3.fromRGB(255, 247, 232), Power = 2.5, Sky = 1 },
+}
+
+local function keyAt(height: number): Key
+	local before = KEYS[1]
+	for _, key in KEYS do
+		if key.Height >= height then
+			local way = if key.Height > before.Height then (math.max(height, before.Height) - before.Height) / (key.Height - before.Height) else 0
+			return {
+				Height = height,
+				Zenith = before.Zenith:Lerp(key.Zenith, way),
+				Horizon = before.Horizon:Lerp(key.Horizon, way),
+				Sun = before.Sun:Lerp(key.Sun, way),
+				Power = before.Power + (key.Power - before.Power) * way,
+				Sky = before.Sky + (key.Sky - before.Sky) * way,
+			}
+		end
+		before = key
+	end
+	return before
+end
+
+local function part(class: string, name: string): any
+	local found = Lighting:FindFirstChild(name)
+	if found == nil then
+		local made = Instance.new(class :: any) :: Instance
+		made.Name = name
+		made.Parent = Lighting
+		found = made
+	end
+	return found
+end
+
+local function pass(name: string, source: string, order: number): any
+	local shader = part("ShaderScript", name .. "Shader")
+	if shader.Source ~= source then
+		shader.Source = source
+	end
+	local drawn = part("RenderPass", name)
+	drawn.Shader = shader.Name
+	drawn.Stage = Enum.PassStage.Transparent
+	drawn.Order = order
+	return drawn
+end
+
+local now = { Hour = 10, Cover = 0.4, Sight = 12000, Latitude = 40, Seed = 1, Sun = 1 }
+
+-- Sets what is given and keeps the rest. Cheap enough for a slider or a day that passes.
+function WildSky.Set(sky: Sky)
+	for name, value in sky :: any do
+		(now :: any)[name] = value
+	end
+	-- As the engine places its sun, so clouds and haze are lit from where the shadows say.
+	local angle, latitude = (now.Hour - 12) / 24 * 2 * math.pi, math.rad(now.Latitude)
+	local toSun = Vector3.new(math.sin(angle), math.cos(angle) * math.cos(latitude), math.cos(angle) * math.sin(latitude))
+	local key = keyAt(toSun.Y)
+	local closed = smooth(0.6, 0.95, now.Cover)
+	local power = key.Power * now.Sun * (1 - 0.86 * closed)
+	local dull = Color3.fromRGB(168, 174, 182)
+	local horizon, zenith = key.Horizon:Lerp(dull, closed * 0.85 * key.Sky), key.Zenith:Lerp(dull, closed * 0.8 * key.Sky)
+
+	Lighting.GeographicLatitude = now.Latitude
+	Lighting.ClockTime = now.Hour
+	-- The engine's sun fades with its height; this one keeps its strength down to the haze.
+	Lighting.Brightness = power / math.max(toSun.Y, 0.12);
+	pcall(function() (Lighting :: any).SunColor = linear(key.Sun):Lerp(Color3.new(1, 1, 1), closed) end)
+	local soft = key.Sky * (1 - 0.25 * closed)
+	Lighting.OutdoorAmbient = Color3.new((0.45 * zenith.R + 0.22 * horizon.R) * soft, (0.45 * zenith.G + 0.22 * horizon.G) * soft, (0.45 * zenith.B + 0.22 * horizon.B) * soft)
+	Lighting.Ambient = Color3.new(0.23 * horizon.R * soft, 0.25 * horizon.G * soft, 0.22 * horizon.B * soft)
+
+	local dome = part("SkyboxCompute", "WildDome") :: SkyboxCompute
+	dome.Shader = Enum.SkyboxComputeShader.Gradient
+	dome.ZenithColor = shown(zenith)
+	dome.HorizonColor = shown(horizon)
+	dome.GroundColor = shown(Color3.new(horizon.R * 0.7, horizon.G * 0.72, horizon.B * 0.7))
+	dome.SunSize = if closed < 0.9 then 0.0006 else 0
+
+	local haze = part("FogEffect", "WildHaze") :: FogEffect
+	haze.Color = horizon
+	haze.Start = 0
+	haze.HazeDistance = now.Sight
+	haze.Enabled = true
+
+	local bloom = part("BloomEffect", "WildBloom") :: BloomEffect
+	bloom.Intensity = 0.16
+	bloom.Threshold = 1.1
+	bloom.Radius = 22
+
+	local mist, sunlight = shown(horizon), linear(key.Sun)
+	local strength = math.min(power, 2.4) * smooth(-0.04, 0.06, toSun.Y)
+	local clouds = pass("WildClouds", CLOUDS, 1)
+	clouds.Composite = false
+	clouds.Scale = 0.5
+	clouds.Enabled = now.Cover > 0.02
+	clouds:SetMaterialParameter("sun", Rect.new(toSun.X, toSun.Y, toSun.Z, 0))
+	clouds:SetMaterialParameter("light", Rect.new(sunlight.R * strength, sunlight.G * strength, sunlight.B * strength, now.Cover))
+	clouds:SetMaterialParameter("haze", Rect.new(mist.R, mist.G, mist.B, now.Sight))
+	local above = shown(zenith:Lerp(horizon, 0.5))
+	clouds:SetMaterialParameter("air", Rect.new(above.R, above.G, above.B, now.Seed))
+	local film = pass("WildFilm", FILM, 2)
+	film:SetMaterialParameter("light", Rect.new(sunlight.R * strength, sunlight.G * strength, sunlight.B * strength, now.Cover))
+	film:SetMaterialParameter("haze", Rect.new(mist.R, mist.G, mist.B, now.Sight))
+	film:SetMaterialParameter("look", Rect.new(1.02, 1 - closed, 0, 0))
+	film:SetMaterialParameter("sun", Rect.new(toSun.X, toSun.Y, toSun.Z, 0))
+end
+
+-- The four airs that show the most of a land, in the order of a day.
+WildSky.Airs = { "Morning", "Noon", "Evening", "Overcast" }
+local AIRS: { [string]: Sky } = {
+	Morning = { Hour = 7.3, Cover = 0.32, Sight = 5200 },
+	Noon = { Hour = 10.6, Cover = 0.42, Sight = 15000 },
+	Evening = { Hour = 17, Cover = 0.4, Sight = 9000 },
+	Overcast = { Hour = 12, Cover = 0.97, Sight = 3600 },
+}
+function WildSky.Air(name: string)
+	local air = AIRS[name]
+	assert(air, `there is no air "{name}"`)
+	WildSky.Set(air)
+end
+
+-- Opens the exposure where crowns stand over the camera, as an eye does that comes in from a meadow.
+--
+-- @param layer The wood. Its trees over six metres count.
+-- @param most  Stops to open under a closed wood.
+function WildSky.Adapt(layer: VegetationLayer, most: number?)
+	local vegetation = game:GetService("VegetationService")
+	local eyePass = pass("WildEye", EYE, 3)
+	eyePass.Enabled = false
+	-- How far the exposure is opened now, in stops, and where it goes.
+	local opened, aim = 0, 0
+	local limit, waited, first = most or 1.3, 1, true
+	RunService.RenderStepped:Connect(function(passed: number)
+		local camera = workspace.CurrentCamera
+		if camera == nil then
+			return
+		end
+		waited += passed
+		if waited > 0.2 then
+			waited = 0
+			local eye = camera.CFrame.Position
+			local open = 1
+			for _, plant in vegetation:GetPlantsNear(eye, 14, layer) do
+				-- A crown as wide as half its height. A camera over the tops is in the open.
+				if plant.Height > 6 and eye.Y < plant.Position.Y + plant.Height * 0.8 then
+					local out = (Vector3.new(eye.X, 0, eye.Z) - Vector3.new(plant.Position.X, 0, plant.Position.Z)).Magnitude
+					open *= 1 - 0.55 * math.clamp(1.5 - 2.4 * out / plant.Height, 0, 1)
+				end
+			end
+			aim = limit * (1 - open)
+		end
+		local next = if first and aim > 0 then aim else opened + (aim - opened) * (1 - math.exp(-passed * 1.6))
+		first = first and aim == 0
+		if math.abs(next - opened) > 0.002 then
+			opened = next
+			eyePass.Enabled = opened > 0.01
+			eyePass:SetMaterialParameter("exposure", 2 ^ opened)
+		end
+	end)
+end
+
+return WildSky
