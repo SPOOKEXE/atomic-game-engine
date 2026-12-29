@@ -1136,6 +1136,7 @@ namespace studio {
 		friend struct MaterialPreviewProbe;
 		friend struct RecoveryProbe;
 		friend struct VegetationPanelProbe;
+		friend struct StrandEditorProbe;
 		friend struct StreamingPanelProbe;
 		friend struct FactoryPluginProbe;
 		friend struct ViewportGuiControlsProbe;
@@ -1636,6 +1637,12 @@ namespace studio {
 		);
 		// Renders the edited plant into the preview slot and captures it.
 		bool RenderVegetationPreviewSlot();
+		// The window that shapes a coat of strands: `src/StrandEditor.hpp`.
+		void DrawStrandEditor();
+		// Shows it and brings it to the front.
+		void OpenStrandEditor();
+		// Renders its picture into the preview slot and captures it.
+		bool RenderStrandPreviewSlot();
 		// Chooses the focused viewport's preview locale from `locales` or by name.
 		// Answers whether it changed.
 		bool DrawLocalePicker(const char *label, const std::vector<std::string> &locales);
@@ -7042,6 +7049,7 @@ namespace studio {
 		bool ShowVirtualDevices = false;
 		bool ShowStreamingCells = false;
 		bool ShowVegetation = false;
+		bool ShowStrandEditor = false;
 		bool ShowPhysicsSettings = false;
 		bool ShowSurfaceMasks = false;
 		bool ShowCdn = false;

@@ -641,6 +641,7 @@ namespace studio {
 			Skinned("Procedural Generation", [&] { DrawProceduralGeneration(); });
 			Skinned("Material Preview", [&] { DrawMaterialPreview(); });
 			Skinned("Material Graph", [&] { DrawMaterialGraph(); });
+			Skinned("Strand Editor", [&] { DrawStrandEditor(); });
 			Skinned("Pipeline Profile", [&] { DrawPipelineProfile(); });
 			State->RenderPipelineFrames.EndPanels();
 			Skinned("Asset Pipeline", [&] { DrawAssetPipeline(); });
@@ -1761,6 +1762,7 @@ namespace studio {
 			{"procedural", "Procedural Generation", &ShowProcedural},
 			{"materialPreview", "Material Preview", &ShowMaterialPreview},
 			{"materialGraph", "Material Graph", &ShowMaterialGraph},
+			{"strandEditor", "Strand Editor", &ShowStrandEditor},
 			{"network", "Network", &ShowNetwork},
 			{"control", "Control (MCP)", &ShowControl},
 			{"teamCreate", "Team Create", &ShowTeamCreate},

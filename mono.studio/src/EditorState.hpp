@@ -32,6 +32,7 @@
 #include "RenderPipelineWorkspace.hpp"
 #include "ScriptEdits.hpp"
 #include "StreamingPanel.hpp"
+#include "StrandEditor.hpp"
 #include "SurfaceMaskBrush.hpp"
 #include "TerrainBrush.hpp"
 #include "VegetationPanel.hpp"
@@ -333,6 +334,7 @@ namespace studio {
 		ContentProcessingPanel Processing;
 
 		VegetationPanel Vegetation;
+		StrandEditorPanel Strands;
 		PhysicsSettingsPanel PhysicsSettings;
 		SurfaceMaskPanel SurfaceMasks;
 		// The document the Render Pipeline panel edits. Its canvas is drawn by

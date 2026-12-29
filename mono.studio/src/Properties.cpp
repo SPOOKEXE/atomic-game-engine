@@ -1333,6 +1333,10 @@ namespace studio {
 
 			ImGui::Separator();
 
+			if (Selection.size() == 1 && primaryClass == engine::scene::MaterialClass() &&
+				CoatOf(store, *primary) && ImGui::Button("Edit strands"))
+				OpenStrandEditor();
+
 			// A material graph's document is edited like a shader's source.
 			if (Selection.size() == 1 && oneClass &&
 				(primaryClass == engine::scene::ShaderScriptClass() ||

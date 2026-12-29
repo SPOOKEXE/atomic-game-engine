@@ -2736,7 +2736,7 @@ namespace studio {
 		GatherOpenPanels();
 
 		if (!PreviewWanted.empty() || ProceduralPreviewWanted || MaterialPreviewWanted ||
-			State->Vegetation.PictureWanted) {
+			State->Vegetation.PictureWanted || State->Strands.PictureWanted) {
 			Candidates.push_back(PreviewSlot());
 		}
 
