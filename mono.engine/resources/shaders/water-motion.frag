@@ -106,10 +106,13 @@ void main() {
 	float stress = RippleWindStress(RippleWind(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled)) *
 					   ChannelCalm(channel, current) +
 				   0.006 * clamp(current * 0.6 - 0.1, 0.0, 1.0);
-	float metres = RIPPLE_LONGEST;
-	for (int index = 0; index < RIPPLE_BANDS; index++) {
+	// And of `WaterChop`.
+	float chop = WaterChopShare(over);
+	int first = chop > 0.0 ? -CHOP_BANDS : 0;
+	float metres = RIPPLE_LONGEST * pow(RIPPLE_STEP, float(first));
+	for (int index = first; index < RIPPLE_BANDS; index++) {
 		float waveNumber = 6.2831853 / metres;
-		float moves = strength * RippleSeen(metres, rippled) * Turned(sqrt(9.81 * waveNumber));
+		float moves = strength * (index < 0 ? chop : 1.0) * RippleSeen(metres, rippled) * Turned(sqrt(9.81 * waveNumber));
 		slopes += moves * moves * RippleBandSlope(waveNumber, stress);
 		metres *= RIPPLE_STEP;
 	}
@@ -124,6 +127,13 @@ void main() {
 	outMark = smoothstep(CALM, ROUGH, sqrt(slopes));
 	// White water and the rings of rain come and go within a few frames.
 	outMark = max(outMark, max(max(inFlow.w, inChannel.w), WaterBreakerFoam(over)) * Turned(4.0));
+	if (over.IsShore) {
+		// So does the wash on a beach: its foam runs over ground that lies still under it, so no
+		// one motion holds for both.
+		float ran = length(over.Wave.Velocity.xz) * motion.Clock.x / max(rippled, 1e-4);
+		outMark = max(outMark, 0.8 * smoothstep(0.3, 1.5, ran) * smoothstep(-0.6, 0.1, over.Ground) *
+								   smoothstep(0.02, 0.08, over.Film));
+	}
 	outMark = max(outMark, min(view.Row.Images.y, 1.0) * min(body.Row.Look.z, 1.0) *
 							   clamp(0.057 / max(rippled, 1e-4) - 1.0, 0.0, 1.0));
 }

@@ -62,6 +62,7 @@ layout(set = 3, binding = 3) uniform Wakes {
 #define WATER_SUN_TINT
 #include "light-scatter.glsl"
 #include "surface-planes.glsl"
+#define CROWN_ROWS_BINDING 16
 #include "water-lighting.glsl"
 #include "water-level.glsl"
 #include "water-shore-memory.glsl"
@@ -117,6 +118,8 @@ vec3 ReflectedAlong(vec3 from, vec3 ray, float distance, vec3 toSun, float shade
 	float climbs = dot(ray, mirrorsUp);
 	vec3 lifted = normalize(ray + mirrorsUp * (max(abs(climbs), 0.004) - climbs));
 	vec3 sky = mirrorsUp.y > 0.5 ? SkyMirrored(lifted, toSun, shade) : SkyAlong(lifted);
+	// What the picture does not hold of a river's banks is trees as well as sky.
+	if (int(body.Row.Extent.w) == WATER_RIVER) sky *= waterSky;
 	float up = smoothstep(0.0, REFLECTED_RISE, climbs);
 	if (up <= 0.0 || view.Row.Wind.x > 0.0) return sky;
 	float reach = 0.15 + distance * 0.01;
@@ -288,6 +291,11 @@ void main() {
 					  ? WaterFaceNormal(inWorld, inNormal, footprint, ripples)
 					  : WaterMicroNormal(inWorld, waveNormal, flow, channel, body.Row.Wind.xy, view.Row.Images.y,
 							view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
+	float choppy = face ? 0.0 : WaterChopShare(over) * body.Row.Look.z;
+	if (choppy > 0.0) {
+		vec2 chop = WaterChop(inWorld.xz, body.Row.Wind.xy, view.Row.Eye.w, rippled, choppy);
+		normal = normalize(normal - vec3(chop.x, 0.0, chop.y));
+	}
 	if (painted) {
 		if (sideways > 0.0) {
 			float steep;
@@ -301,6 +309,7 @@ void main() {
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 sunlight = WaterSunlight(inWorld, toSun);
+	waterSky = WaterSkyOver(inWorld, inNormal);
 	vec3 within = WaterWithin(sunlight, toSun);
 
 	float refraction = body.Row.Look.x * (1.0 - view.Row.Wind.y);

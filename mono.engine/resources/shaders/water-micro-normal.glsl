@@ -24,6 +24,8 @@
 // Lengths from 0.9 m, each 0.6 of the last, to 4 cm. The waves have the longer ones.
 const int RIPPLE_BANDS = 7;
 const float RIPPLE_LONGEST = 0.9;
+// Bands over those, to 7 m, for water where a shore has ended the waves of that length.
+const int CHOP_BANDS = 4;
 const float RIPPLE_STEP = 0.6;
 // How far apart two lengths are, as a natural logarithm: what one stands for.
 const float RIPPLE_BAND_WIDTH = 0.5108256;
@@ -205,6 +207,79 @@ vec2 StandingRipples(vec3 channel, float speed, float seconds, float footprint) 
 	return slope;
 }
 
+// The slopes over X and Z of the bands from `first` to before `last`, 0 for the one of
+// `RIPPLE_LONGEST` and longer ones below it.
+//
+// @param blown The stress of the wind there, `RippleWindStress`.
+vec2 RippleTrains(vec2 place, vec2 flow, vec2 wind, float blown, float seconds, float footprint, int first, int last) {
+	vec2 slope = vec2(0.0);
+	float metres = RIPPLE_LONGEST * pow(RIPPLE_STEP, float(first)), current = length(flow);
+	if (RippleSeen(metres, footprint) <= 0.0) return slope;
+	float stirred = RippleStirred(current), stress = blown + stirred;
+	if (stress <= 0.0) return slope;
+	vec2 driven = wind * blown + flow * stirred * 4.0;
+	float heading = atan(driven.y, driven.x + (driven == vec2(0.0) ? 1.0 : 0.0));
+	// A current carries its ripples, in two layers that swap places.
+	int layers = current > 0.02 ? 2 : 1;
+	for (int index = first; index < last; index++) {
+		float seen = RippleSeen(metres, footprint);
+		// The rest are shorter still.
+		if (seen <= 0.0) break;
+		float waveNumber = 6.2831853 / metres;
+		float short_ = waveNumber / 370.0;
+		float rate = RippleRate(sqrt(9.81 * waveNumber * (1.0 + short_ * short_)));
+		float amplitude = seen * sqrt(2.0 * RippleBandSlope(waveNumber, stress));
+		// Two trains cross, one to each side of the wind and further out the shorter
+		// they are. No two bands have the same pair, or a pattern would show.
+		float uneven = fract(float(index) * 0.618034) - 0.5;
+		float stray = 0.3 + 0.09 * float(index);
+		float grid = float(index) * 0.0911;
+		vec3 left = RippleHeadings(heading - stray + uneven * 0.5, grid);
+		vec3 right = RippleHeadings(heading + stray + uneven * 0.5, grid);
+		vec4 turns = vec4(left.xy, right.xy);
+		vec4 along = cos(turns), across = sin(turns);
+		vec2 turn = vec2(cos(float(index) * 2.4 + 0.5), sin(float(index) * 2.4 + 0.5));
+		vec4 shares = sqrt(vec4(1.0 - left.z, left.z, 1.0 - right.z, right.z) * 0.5);
+		for (int layer = 0; layer < layers; layer++) {
+			vec2 at = place;
+			float weight = 1.0;
+			if (layers == 2) {
+				float age = fract(seconds * 0.25 + 0.5 * float(layer));
+				at -= flow * (age - 0.5) * 4.0;
+				// The two are unlike, so their squares are what must sum to one.
+				weight = sqrt(1.0 - abs(2.0 * age - 1.0));
+			}
+			// Crests bend and run in groups, over noise that stands still. Its cells are
+			// little wider than a ripple is long, or crests would lie in rows as if
+			// combed. Its grid is turned for each band, or all their bends would line up
+			// with the world.
+			vec2 turned = mat2(turn.x, turn.y, -turn.y, turn.x) * at;
+			vec4 uneven_ = RippleNoise(turned * waveNumber * 0.12, uint(index + layer * 8 + 128));
+			vec4 angle = (along * at.x + across * at.y) * waveNumber - rate * seconds +
+						 uneven_ * 6.2831853;
+			vec4 group = 0.4 + 1.13 * uneven_.wxyz;
+			// One train leads here and the other there. As strong everywhere, the
+			// two would draw bricks. 1.335 keeps the mean square slope at one.
+			float lead = smoothstep(-0.5, 0.5, uneven_.y - uneven_.w) * 1.5707963;
+			group *= 1.335 * vec2(cos(lead), sin(lead)).xxyy;
+			vec4 rise = cos(angle) * shares * group;
+			slope += vec2(dot(rise, along), dot(rise, across)) * amplitude * weight;
+		}
+		metres *= RIPPLE_STEP;
+	}
+	return slope;
+}
+
+// The slopes of the short waves that a shore ends before the long ones break on it: under
+// a wind they are raised anew all the time, or a breaker would be smooth as glass.
+//
+// @param share How much of them the shore has taken, 0 to 1.
+vec2 WaterChop(vec2 place, vec2 wind, float seconds, float footprint, float share) {
+	if (share <= 0.0) return vec2(0.0);
+	float blown = RippleWindStress(RippleWind(place, wind, seconds, footprint));
+	return RippleTrains(place, vec2(0.0), wind, blown, seconds, footprint, -CHOP_BANDS, 0) * share;
+}
+
 // The slopes of ripples too small for the pixel, as a standard deviation. A caller
 // spreads the light it mirrors by this much, so a gust still shows far off.
 //
@@ -248,63 +323,7 @@ vec3 WaterMicroNormal(
 	float current = length(flow);
 	float blown = RippleWindStress(RippleWind(place.xz, wind, seconds, footprint)) * ChannelCalm(channel, current);
 	spread = WaterMicroSpread(blown, current, channel, footprint, strength);
-	if (RippleSeen(RIPPLE_LONGEST, footprint) > 0.0 && strength > 0.0) {
-		float stirred = RippleStirred(current);
-		float stress = blown + stirred;
-		if (stress > 0.0) {
-			vec2 driven = wind * blown + flow * stirred * 4.0;
-			float heading = atan(driven.y, driven.x + (driven == vec2(0.0) ? 1.0 : 0.0));
-			// A current carries its ripples, in two layers that swap places.
-			int layers = current > 0.02 ? 2 : 1;
-			float metres = RIPPLE_LONGEST;
-			for (int index = 0; index < RIPPLE_BANDS; index++) {
-				float seen = RippleSeen(metres, footprint);
-				// The rest are shorter still.
-				if (seen <= 0.0) break;
-				float waveNumber = 6.2831853 / metres;
-				float short_ = waveNumber / 370.0;
-				float rate = RippleRate(sqrt(9.81 * waveNumber * (1.0 + short_ * short_)));
-				float amplitude = seen * sqrt(2.0 * RippleBandSlope(waveNumber, stress));
-				// Two trains cross, one to each side of the wind and further out the shorter
-				// they are. No two bands have the same pair, or a pattern would show.
-				float uneven = fract(float(index) * 0.618034) - 0.5;
-				float stray = 0.3 + 0.09 * float(index);
-				float grid = float(index) * 0.0911;
-				vec3 left = RippleHeadings(heading - stray + uneven * 0.5, grid);
-				vec3 right = RippleHeadings(heading + stray + uneven * 0.5, grid);
-				vec4 turns = vec4(left.xy, right.xy);
-				vec4 along = cos(turns), across = sin(turns);
-				vec2 turn = vec2(cos(float(index) * 2.4 + 0.5), sin(float(index) * 2.4 + 0.5));
-				vec4 shares = sqrt(vec4(1.0 - left.z, left.z, 1.0 - right.z, right.z) * 0.5);
-				for (int layer = 0; layer < layers; layer++) {
-					vec2 at = place.xz;
-					float weight = 1.0;
-					if (layers == 2) {
-						float age = fract(seconds * 0.25 + 0.5 * float(layer));
-						at -= flow * (age - 0.5) * 4.0;
-						// The two are unlike, so their squares are what must sum to one.
-						weight = sqrt(1.0 - abs(2.0 * age - 1.0));
-					}
-					// Crests bend and run in groups, over noise that stands still. Its cells are
-					// little wider than a ripple is long, or crests would lie in rows as if
-					// combed. Its grid is turned for each band, or all their bends would line up
-					// with the world.
-					vec2 turned = mat2(turn.x, turn.y, -turn.y, turn.x) * at;
-					vec4 uneven_ = RippleNoise(turned * waveNumber * 0.12, uint(index + layer * 8 + 128));
-					vec4 angle = (along * at.x + across * at.y) * waveNumber - rate * seconds +
-								 uneven_ * 6.2831853;
-					vec4 group = 0.4 + 1.13 * uneven_.wxyz;
-					// One train leads here and the other there. As strong everywhere, the
-					// two would draw bricks. 1.335 keeps the mean square slope at one.
-					float lead = smoothstep(-0.5, 0.5, uneven_.y - uneven_.w) * 1.5707963;
-					group *= 1.335 * vec2(cos(lead), sin(lead)).xxyy;
-					vec4 rise = cos(angle) * shares * group;
-					slope += vec2(dot(rise, along), dot(rise, across)) * amplitude * weight;
-				}
-				metres *= RIPPLE_STEP;
-			}
-		}
-	}
+	if (strength > 0.0) slope = RippleTrains(place.xz, flow, wind, blown, seconds, footprint, 0, RIPPLE_BANDS);
 	if (channel.z > 0.0 && current > 0.0 && strength > 0.0) {
 		vec2 along = flow / current, standing = StandingRipples(channel, current, seconds, footprint);
 		slope += along * standing.x + vec2(-along.y, along.x) * standing.y;

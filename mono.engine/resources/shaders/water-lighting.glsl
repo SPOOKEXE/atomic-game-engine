@@ -4,7 +4,8 @@
 //
 // Before this, declare the uniform blocks `view`, `body`, `waves` and `wakes`, and the
 // samplers `environmentImage`, `shadowImage`, `shoreNow` and `shoreLast`. With WATER_SUN_TINT
-// declare `sunTintImage` too.
+// declare `sunTintImage` too. With CROWN_ROWS_BINDING, as `crown-sky.glsl` wants it, trees shade
+// its foam.
 
 #ifndef WATER_LIGHTING_GLSL
 #define WATER_LIGHTING_GLSL
@@ -18,6 +19,19 @@
 #include "water-shape.glsl"
 #ifdef WATER_SUN_TINT
 #include "sun-tint.glsl"
+#endif
+
+// The share of the sky's light that reaches the water at this pixel. `main` sets it from
+// `WaterSkyOver`, and without that it is all of it.
+float waterSky = 1.0;
+#ifdef CROWN_ROWS_BINDING
+#include "crown-sky.glsl"
+
+// Trees keep it off, and water that falls has rock behind it for half of its sky, which sends some back.
+float WaterSkyOver(vec3 world, vec3 normal) {
+	float rock = int(body.Row.Extent.w) == WATER_RIVER ? 0.7 + 0.3 * clamp(normal.y, 0.0, 1.0) : 1.0;
+	return CrownSky(world) * rock;
+}
 #endif
 
 // Light bends by this much between air and water.
@@ -108,7 +122,7 @@ vec3 WaterSunlightWithin(vec3 world, vec3 eye, vec3 toSun, float thickness, vec2
 
 // Light that has gone into the water and is on its way out again.
 vec3 WaterWithin(vec3 sunlight, vec3 toSun) {
-	return body.Row.Colour.rgb * (view.Row.Ambient.rgb + sunlight * max(toSun.y, 0.0));
+	return body.Row.Colour.rgb * (view.Row.Ambient.rgb * waterSky + sunlight * max(toSun.y, 0.0));
 }
 
 // The sun's share of the light on a bed that is not known better.
@@ -313,7 +327,8 @@ WaterSheet SheetAt(vec3 normal, vec4 flow, vec4 channel, float depth, float pixe
 						1.0 - smoothstep(0.03, 0.08, pixel)) * 0.25;
 	// A sheet has broken up after 6 q^0.32 metres (Horeni 1956, measured up to a
 	// quarter of a cubic metre a second for each metre, as Castillo and Carrillo cite it).
-	float torn = fallen / (6.0 * pow(over, 0.32));
+	// That is off a smooth weir. A lip of rock tears it, by eye, in half of that.
+	float torn = fallen / (3.0 * pow(over, 0.32));
 	float broken = smoothstep(0.2, 1.6, torn);
 	// Near by the threads fall apart into drops.
 	float drops = broken * (1.0 - smoothstep(0.02, 0.045, pixel));
@@ -412,7 +427,10 @@ vec4 WaterFoam(
 		}
 		open = 1.0 - 0.45 * tumbles * (1.0 - smoothstep(-0.9, 0.7, over.Phase.x));
 	}
-	vec3 white = body.Row.Foam.rgb * heaped * (view.Row.Ambient.rgb * open + sunlight * max(dot(facing, toSun), 0.0));
+	// What light gets past trees and rock has bounced off them, and is not as blue as the sky.
+	vec3 sky = view.Row.Ambient.rgb * waterSky;
+	sky = mix(vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), sky, waterSky);
+	vec3 white = body.Row.Foam.rgb * heaped * (sky * open + sunlight * max(dot(facing, toSun), 0.0));
 	if (flow.w > 0.0) {
 		// Streaks drawn out along the fall, thin enough between them to see
 		// the water behind, and shaded so the sheet is not one flat white.

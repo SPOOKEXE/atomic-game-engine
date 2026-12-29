@@ -467,6 +467,8 @@ namespace engine::render {
 				SDL_BindGPUVertexStorageBuffers(pass, 0, rows.data(), static_cast<uint32_t>(rows.size()));
 			};
 			bindRows(water.NoRows);
+			SDL_GPUBuffer *const crowns = state.CrownRowsBound();
+			SDL_BindGPUFragmentStorageBuffers(pass, 0, &crowns, 1);
 			const SDL_GPUBufferBinding indices{water.GridIndices, 0};
 			SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 			SDL_PushGPUVertexUniformData(command, 0, &view, sizeof(view));
@@ -648,7 +650,7 @@ namespace engine::render {
 		targets[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 		info.target_info.num_color_targets = 2;
 		const size_t seen =
-			shader("water-surface.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4);
+			shader("water-surface.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1);
 		Build.AddPipeline(Made.Surface, info, surface, seen);
 		SDL_GPUGraphicsPipelineCreateInfo chunks = info;
 		TerrainDevice::DescribeVertices(chunks);
@@ -660,7 +662,7 @@ namespace engine::render {
 		targets[0].blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
 		info.target_info.num_color_targets = 1;
 		const size_t pictured =
-			shader("water-picture.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4);
+			shader("water-picture.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4, 1);
 		Build.AddPipeline(Made.Picture, info, surface, pictured);
 		chunks.target_info.num_color_targets = 1;
 		Build.AddPipeline(Made.PaintedPicture, chunks, brushed, pictured);

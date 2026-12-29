@@ -43,6 +43,7 @@ layout(set = 3, binding = 3) uniform Wakes {
 	WaterWake Row[WATER_MAXIMUM_WAKES];
 } wakes;
 
+#define CROWN_ROWS_BINDING 6
 #include "water-lighting.glsl"
 #include "water-shore-memory.glsl"
 #include "water-face.glsl"
@@ -96,6 +97,7 @@ void main() {
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 sunlight = WaterSunlight(inWorld, toSun);
+	waterSky = WaterSkyOver(inWorld, inNormal);
 	vec3 within = WaterWithin(sunlight, toSun);
 
 	vec3 colour;

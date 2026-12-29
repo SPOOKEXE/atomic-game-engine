@@ -43,6 +43,12 @@ WaterShoreSurface WaterWavesOver(vec2 rest, float fade, float spacing) {
 	return WaterWavesOver(rest, fade, vec4(1.0, 0.0, spacing, spacing), 0.0);
 }
 
+// How much of the short waves a shore has ended there, 0 to 1, for `WaterChop`. The sheet on the
+// beach is too thin for any.
+float WaterChopShare(WaterShoreSurface over) {
+	return over.IsShore ? smoothstep(-4.0, -0.5, over.Ground) * smoothstep(0.1, 0.7, over.Film) : 0.0;
+}
+
 // How much of a wave that breaks on its shore is under fresh foam, 0 to 1. In the water that
 // is its front and its crest whole, and a few steps of its back, so that a breaker is a line
 // and not a patch. On the ground only the edge of the sheet is white, a metre or two of it,

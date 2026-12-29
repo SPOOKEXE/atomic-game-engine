@@ -6,8 +6,39 @@
 
 #include "water-micro-normal.glsl"
 
-// Metres between the strings of the wide net and of the fine one that hangs in it.
-const float LACE_WIDE = 0.42, LACE_FINE = 0.15;
+// Metres from hole to hole: the wide ones, those in the walls between them, and bubbles.
+const float LACE_WIDE = 0.46, LACE_FINE = 0.14, LACE_BUBBLE = 0.035;
+
+// Holes about one metre apart round scattered points: in x how far `place` is from the wall
+// between its hole and the next, 0 in the wall to 1 in the middle, and in y the luck of the hole.
+vec2 LaceHoles(vec2 place, uint salt) {
+	vec2 cell = floor(place), part = place - cell;
+	float near = 8.0, next = 8.0, luck = 0.0;
+	for (int index = 0; index < 9; index++) {
+		vec2 at = vec2(index % 3 - 1, index / 3 - 1);
+		vec4 seed = RainHash(cell + at, salt);
+		vec2 off = at + 0.1 + 0.8 * seed.xy - part;
+		float away = dot(off, off);
+		if (away < near) {
+			next = near;
+			near = away;
+			luck = seed.z;
+		} else {
+			next = min(next, away);
+		}
+	}
+	near = sqrt(near);
+	next = sqrt(next);
+	return vec2((next - near) / (next + near), luck);
+}
+
+// How much of the skin stands at a place `off` from the wall between two holes.
+//
+// @param wall How far a wall reaches into its holes: over 1 they are closed.
+// @param soft How much of that a pixel blurs.
+float LaceWall(float off, float wall, float soft) {
+	return 1.0 - smoothstep(wall - soft, wall + soft, off);
+}
 
 // How white the water is at `place`, 0 to 1, where `cover` of it was put under foam. The
 // foam thins with `cover`: at 1 there are a few holes, at a half about a third is white, and
@@ -27,30 +58,39 @@ float WaterLace(vec2 place, float cover, float footprint, out float light) {
 	float far = smoothstep(0.3, 1.0, footprint / LACE_WIDE);
 	if (far >= 1.0) return whole;
 	vec4 bends = RippleNoise(place * 2.3, 0x42454E44u), bent = RippleNoise(place * 7.0, 0x4C495454u);
-	vec2 at = place + (bends.xy - 0.5) * 0.42 + (bent.xy - 0.5) * 0.1;
-	// Each net is where a noise crosses its middle: lines that never have one width and end
-	// anywhere. The fine one is turned, for the two must not share their squares.
-	float wide = 1.0 - 1.6 * abs(2.0 * RippleNoise(at / LACE_WIDE, 0x57494445u).x - 1.0);
-	vec2 turned = vec2(0.8 * at.x - 0.6 * at.y, 0.6 * at.x + 0.8 * at.y);
-	float fine = 1.0 - 1.6 * abs(2.0 * RippleNoise(turned / LACE_FINE, 0x46494E45u).x - 1.0);
-	float stands = 0.5 * wide + 0.27 * mix(fine, 0.35, smoothstep(0.3, 1.0, footprint / LACE_FINE)) +
-				   0.45 * (patchy - 0.5) + 0.06 * (bent.z - 0.5);
-	// Up close the edge of a hole is bubbles, not a drawn line, and thin strings fall apart.
-	float near = 1.0 - smoothstep(0.01, 0.05, footprint), bubbles = 0.7;
-	if (near > 0.0) {
-		bubbles = mix(0.7, RippleNoise(place * 40.0, 0x42554242u).x, near);
-		float froth = RippleNoise(turned * 17.0, 0x46524F54u).x;
-		stands += 0.3 * (froth - 0.5) * near + 0.16 * (bubbles - mix(0.7, 0.5, near));
+	// The skin is drawn along as it tears, so no hole is quite round and no wall straight.
+	vec2 at = place + (bends.xy - 0.5) * 0.34 + (bent.xy - 0.5) * 0.09;
+	// It tears here sooner and there later, and in the end all of it is gone.
+	float uneven = 0.6 * (patchy - 0.5) + 0.35 * (bends.z - 0.5) + 0.15 * (bent.z - 0.5);
+	float stands = max(cover + uneven * min(2.2 * cover, 1.0), 0.0);
+	// How far the walls reach. A hole differs from the next by how fast it grows, which counts for
+	// nothing in the wall between them.
+	float reach = 1.15 * stands * stands - 0.05;
+	vec2 wide = LaceHoles(at / LACE_WIDE, 0x57494445u);
+	wide.x *= 0.7 + 0.8 * wide.y;
+	float blurred = 0.05 + footprint / LACE_WIDE;
+	// A string thinner than a pixel covers less than one.
+	float net = LaceWall(wide.x, reach, blurred) * smoothstep(0.0, blurred, reach);
+	// How deep the skin is there, 0 at the edge of a hole.
+	float deep = clamp(reach - wide.x, 0.0, 1.0);
+	float fine = 1.0 - smoothstep(0.25, 0.8, footprint / LACE_FINE), bubbled = 1.0 - smoothstep(0.25, 0.8, footprint / LACE_BUBBLE);
+	float heaped = 0.5;
+	if (fine > 0.0 && net > 0.0) {
+		vec2 holes = LaceHoles(vec2(0.8 * at.x - 0.6 * at.y, 0.6 * at.x + 0.8 * at.y) / LACE_FINE, 0x46494E45u);
+		holes.x *= 0.5 + holes.y;
+		float wall = 0.16 + 1.1 * deep + 0.35 * stands;
+		net *= mix(1.0, LaceWall(holes.x, wall, 0.1 + footprint / LACE_FINE), fine);
+		heaped = mix(0.5, 1.0 - smoothstep(0.0, 0.9, holes.x), fine);
 	}
-	float tears = 0.95 - 0.95 * cover, soft = 0.05 + 2.5 * footprint;
-	float net = smoothstep(tears - soft, tears + 1.6 * soft, stands);
-	// Where it is about to tear it is a single layer of bubbles, and one sees through it.
-	net *= mix(0.45, 1.0, smoothstep(0.0, 0.3, stands - tears)) * (0.8 + 0.2 * smoothstep(-0.2, 0.7, fine));
-	float heaped = 0.5 * smoothstep(0.0, 0.8, stands - tears) + 0.25 * smoothstep(-0.4, 0.9, fine) +
-				   0.25 * smoothstep(0.25, 0.75, bent.w);
-	light = mix(0.35 + 0.65 * heaped, 0.8, far);
-	// Bubbles make even the thick of it uneven.
-	net *= 0.8 + 0.2 * bubbles;
+	float bubble = 0.5;
+	if (bubbled > 0.0 && net > 0.0) {
+		vec2 holes = LaceHoles(at / LACE_BUBBLE, 0x42554242u);
+		net *= mix(1.0, LaceWall(holes.x, 0.3 + 2.0 * deep + 0.6 * holes.y, 0.2), 0.85 * bubbled);
+		bubble = mix(0.5, 1.0 - holes.x * (0.4 + 0.6 * holes.y), bubbled);
+	}
+	// A thin skin is a single layer of bubbles, and one sees through it.
+	net *= mix(0.55, 1.0, smoothstep(0.0, 0.35, deep));
+	light = mix(0.3 + 0.2 * smoothstep(0.0, 0.7, deep) + 0.3 * heaped + 0.35 * (bubble - 0.35) + 0.25 * smoothstep(0.2, 0.8, bent.w), 0.8, far);
 	return mix(net, whole, far);
 }
 
