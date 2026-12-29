@@ -75,6 +75,27 @@ namespace engine::script {
 			ReleaseLuauValue(state, reference);
 		}
 
+		// Puts `object[name]` on the stack for the object on top of it, or nil when
+		// it has no such member. A connection, like every engine value, raises for a
+		// name it does not know, and here that only means to try the next one.
+		void PushMethod(lua_State *state, const char *name) {
+			const int object = lua_absindex(state, -1);
+			lua_pushcfunction(
+				state,
+				[](lua_State *inner) {
+					lua_gettable(inner, 1);
+					return 1;
+				},
+				"ScopeMethod"
+			);
+			lua_pushvalue(state, object);
+			lua_pushstring(state, name);
+			if (lua_pcall(state, 2, 1, 0) != LUA_OK) {
+				lua_pop(state, 1);
+				lua_pushnil(state);
+			}
+		}
+
 		void RunObject(lua_State *state, ScopePayload &scope, CallbackRef reference) {
 			static constexpr const char *METHODS[] = {"Destroy", "Disconnect", "Cancel"};
 			if (!PushLuauValue(state, reference)) {
@@ -82,7 +103,7 @@ namespace engine::script {
 				return;
 			}
 			for (const char *method : METHODS) {
-				lua_getfield(state, -1, method);
+				PushMethod(state, method);
 				if (lua_isnil(state, -1)) {
 					lua_pop(state, 1);
 					continue;

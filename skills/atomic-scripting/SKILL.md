@@ -102,8 +102,6 @@ See [SCRIPT_COMPONENTS.md](../../docs/engine/SCRIPT_COMPONENTS.md).
 
 - `wait`, `spawn` and `delay` exist only to raise an error. Use `task.*`.
 - `WaitForChild(name, timeout)` needs the timeout. The unbounded form raises.
-- `Scope:Add(connection)` raises `has no member 'Destroy'` when cleaned (Luau). Add a function
-  that disconnects.
 - Property signals arrive on the next `Heartbeat`, not inside the assignment. A write made in a
   script's first run, before any tick, was not signalled.
 - A client may not write a replica: the write raises. A `Script` and its whole subtree stay on

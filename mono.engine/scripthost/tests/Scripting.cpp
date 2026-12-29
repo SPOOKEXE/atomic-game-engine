@@ -173,6 +173,15 @@ TEST_CASE(
 		assert(order[1] == 3 and order[2] == 1)
 		assert(handled)
 		assert(scope:Count() == 0 and scope:IsAlive())
+		-- A connection ends with its scope, and so does an instance.
+		local connection = game:GetService('RunService').Heartbeat:Connect(function() end)
+		local part = Instance.new('Part')
+		part.Parent = workspace
+		local cancelled = false
+		handled = false
+		scope:Add(connection):Add(part):Add({ Cancel = function() cancelled = true end })
+		assert(connection.Connected and scope:Clean())
+		assert(not connection.Connected and part.Parent == nil and cancelled and not handled)
 		assert(scope:Destroy() and not scope:IsAlive())
 	)");
 
@@ -183,6 +192,11 @@ TEST_CASE(
 		scope.AddBulk(() => order.push(1), () => order.push(2));
 		if (scope.Count() !== 2 || !scope.Clean() || order[0] !== 2 || order[1] !== 1) {
 			throw new Error('Scope cleanup failed');
+		}
+		const connection = game.GetService('RunService').Heartbeat.Connect(() => {});
+		scope.Add(connection);
+		if (!connection.Connected || !scope.Clean() || connection.Connected) {
+			throw new Error('Scope kept a connection');
 		}
 	)");
 }

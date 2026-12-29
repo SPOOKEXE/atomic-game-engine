@@ -17,13 +17,11 @@ table.insert(order, "after")
 
 local scope = Scope.new()
 local beats = 0
-local connection = RunService.Heartbeat:Connect(function()
+-- It takes connections, threads, functions, instances and anything with `Destroy`,
+-- `Disconnect` or `Cancel`.
+scope:Add(RunService.Heartbeat:Connect(function()
 	beats += 1
-end)
--- A function, not the connection: `Scope:Add(connection)` raises when cleaned.
-scope:Add(function()
-	connection:Disconnect()
-end)
+end))
 scope:Add(task.delay(10, function()
 	print("never printed: the scope cancels this thread")
 end))
