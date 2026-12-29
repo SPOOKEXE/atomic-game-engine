@@ -2,6 +2,7 @@
 // made of its layers, and the same in a mirror.
 
 #include "../StageFixture.hpp"
+#include "../foliage/FoliageShapes.hpp"
 #include "../upscale/UpscaleFrame.hpp"
 #include "GroundWorld.hpp"
 #include "RendererTestHooks.hpp"
@@ -12,6 +13,7 @@
 #include <engine/effects/ProjectedDecals.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/render/capture/FrameCapture.hpp>
+#include <engine/render/foliage/FoliageView.hpp>
 #include <engine/render/terrain/TerrainView.hpp>
 #include <engine/render/water/Water.hpp>
 #include <engine/scene/Registration.hpp>
@@ -93,6 +95,11 @@ namespace {
 	float Brook(uint64_t, double x, double z) {
 		if (!(std::abs(x) < 9'000.0 && std::abs(z) < 9'000.0)) return -1.0f;
 		return float((44.4 + std::abs(z) * 0.03 - x * 0.01) / 2'400.0);
+	}
+
+	// Land without a hill.
+	float Level(uint64_t, double, double) {
+		return 0.0f;
 	}
 
 	// Lets `Reflections` read the plane that holds them.
@@ -434,6 +441,95 @@ TEST_CASE(
 	// Grass in front of a stone hides its foot.
 	CHECK(stoneApart < stone / 4);
 	CHECK(nearApart == 0);
+}
+
+TEST_CASE(
+	"a layer lies in patches of its share, and one for under trees below crowns only",
+	"[render][terrain][gpu]"
+) {
+	constexpr int WIDE = 480, HIGH = 480;
+	constexpr float UP = 420.0f, FIELD = 1.0f;
+	GroundWorld world(WIDE, HIGH);
+	scene::RegisterTerrainGenerator(core::Name("terrain_picture.Level"), Level, true);
+	world.Recipe().Generator = core::Name("terrain_picture.Level");
+	world.Recipe().VerticalExtent = 100.0f;
+	world.Recipe().Enabled = true;
+	world.Settings().Horizon = 900.0f;
+	world.AddLayer("Ground", {.Colour = {0.7f, 0.1f, 0.05f}, .Index = 0});
+	const ecs::Entity over = world.AddLayer("Over", {.Colour = {0.05f, 0.1f, 0.8f}, .Index = 1});
+	const auto look = [&](float up, float field) {
+		world.Seen.CameraFrame = core::CFrame::LookAt({0.0f, up, 0.01f}, {});
+		world.Seen.Camera.FieldOfViewRadians = field;
+	};
+	world.Seen.Camera.FarPlane = 60'000.0f;
+	look(UP, FIELD);
+	const auto blue = [](int red, int, int blue) { return blue > red; };
+	const auto with = [&](float cover, float patch, float trees, const char *name) {
+		auto &layer = *world.Store.GetMutable<scene::TerrainLayer>(over);
+		layer.Cover = cover, layer.PatchSize = patch, layer.UnderTrees = trees;
+		world.Settle();
+		return world.Take(name);
+	};
+	const double all = double(WIDE) * HIGH;
+	CHECK(Count(with(1.0f, 32.0f, 0.0f, "layers-cover-all.bmp"), blue) == size_t(all));
+	CHECK(Count(with(0.0f, 32.0f, 0.0f, "layers-cover-none.bmp"), blue) == 0);
+	for (const float cover : {0.2f, 0.5f, 0.8f}) {
+		const auto picture = with(cover, 16.0f, 0.0f, "layers-cover-some.bmp");
+		const double share = double(Count(picture, blue)) / all;
+		INFO(cover << " asked for, " << share << " found");
+		CHECK(std::abs(share - cover) < 0.08);
+		// In patches: hardly a pixel has another neighbour, where grains would have one in three.
+		size_t edges = 0;
+		for (size_t at = 0; at + 8 < picture.size(); at += 4)
+			edges += (picture[at + 2] > picture[at]) != (picture[at + 6] > picture[at + 4]) ? 1 : 0;
+		CHECK(double(edges) < all * 0.12);
+	}
+	// Patches far under a pixel leave their share of the colour, the same in every pixel.
+	{
+		const auto picture = with(0.5f, 1.0f, 0.0f, "layers-cover-far.bmp");
+		const size_t middle = (size_t(HIGH) / 2 * WIDE + WIDE / 2) * 4;
+		CHECK(picture[middle] > 60);
+		CHECK(picture[middle + 2] > 60);
+	}
+
+	// Trees on one side of the picture. None is known of before the plants have a shade.
+	look(60.0f, FIELD);
+	const auto bare = with(1.0f, 32.0f, 0.3f, "layers-trees-none.bmp");
+	CHECK(Count(bare, blue) == 0);
+	REQUIRE(world.Device.Render.AddMesh(core::Name("terrain_picture.tree"), FoliageTreeShape(60, 4).Mesh));
+	const ecs::Entity field = world.Store.CreateInstance(scene::FoliageFieldClass(), "Field");
+	world.Store.Set(field, scene::Transform{});
+	const ecs::Entity species = world.Store.CreateInstance(scene::FoliageSpeciesClass(), "Tree");
+	REQUIRE(world.Store.SetParent(species, field));
+	{
+		auto &kind = *world.Store.GetMutable<scene::FoliageSpecies>(species);
+		kind.Meshes[0] = core::Name("terrain_picture.tree");
+		kind.AlphaCutoff = kind.WindStrength = kind.WindFlutter = 0.0f;
+		kind.ImpostorDistance = -1.0f;
+		kind.CrownShade = 1.0f;
+	}
+	std::vector<scene::FoliageInstance> trees;
+	for (int x = -10; x < -1; ++x)
+		for (int z = -10; z < 10; ++z)
+			trees.push_back(scene::MakeFoliageInstance(core::CFrame({float(x) * 3, 0, float(z) * 3}), 1.4f));
+	REQUIRE(scene::AddFoliage(world.Store, field, core::Name("Tree"), std::move(trees)));
+	std::vector<FoliageFieldView> fields;
+	CollectFoliage(world.Store, fields);
+	world.Seen.Foliage = fields;
+	for (int frame = 0; frame < 8; ++frame)
+		world.Frame();
+	// From above one sees ground only between the outermost trees. The leaves are neither red nor blue.
+	const auto shaded = world.Take("layers-trees.bmp");
+	size_t under = 0, open = 0;
+	for (int row = HIGH / 4; row < HIGH * 3 / 4; ++row)
+		for (int column = 0; column < WIDE; ++column) {
+			const uint8_t *pixel = &shaded[size_t(row * WIDE + column) * 4];
+			const bool mould = pixel[2] > pixel[0] + 20 && pixel[2] > pixel[1] + 20;
+			(column < WIDE / 2 ? under : open) += mould ? 1 : 0;
+		}
+	INFO(under << " under the outer trees, " << open << " in the open");
+	CHECK(under > 300);
+	CHECK(open == 0);
 }
 
 TEST_CASE("a layer near water keeps to the bed and the banks of a river", "[render][terrain][gpu]") {

@@ -247,6 +247,9 @@ The box stands level with the world's axes. A change of its size, cell size or p
 | `ShoreDryTime` | Seconds until ground that a wave has left is dry again, 55 by default. |
 | `Spray` | Drops and mist at the foot of falls and where waves strike rock. 1 is the usual, 2 is twice as much and 0 is none. |
 
+Trees keep the light of the sky from foam and from falls, as they do from the ground, if their plants have a
+`CrownShade`. A river then mirrors less of the sky where the picture does not show what stands over it.
+
 A mirrored ray looks for the shore and the boats in the picture already drawn, and for the sky where that has no answer.
 What is off screen is not mirrored. The sun goes by its shadow: water in the shade does not mirror it. Put the ends of a river inside the lake or sea it runs into, at the same height: its
 surface fades into the other's over the first four metres. Rain draws rings close to the eye and dulls the mirror further
@@ -339,6 +342,8 @@ drawn and never felt: nothing floats higher for them.
 - In a `River` that is fast for its depth, ripples stand against the current and stay where they are, in threads along
   the channel. A creek 20 cm deep shows them from about 0.6 m a second, and a river a metre deep only from about 1.3. The wind has less
   hold on such water.
+- On a shore with `ShoreWaves` the wind also raises waves of one to seven metres, for the map of the shore holds only
+  longer ones. They ride on the big waves and are as little felt as the ripples.
 - Ripples and waves too far off to see one by one widen the sun's path instead, so far water does not flicker.
 - `Ripples` scales all of it, rain rings too. 0 takes them away.
 

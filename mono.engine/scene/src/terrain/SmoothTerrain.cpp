@@ -313,7 +313,9 @@ namespace engine::scene {
 		}
 
 		float WorkedHeight(const void *context, double x, double z) {
-			return static_cast<const TerrainSnapshot *>(context)->Works->Shape(x, z, GroundHeight(context, x, z));
+			return static_cast<const TerrainSnapshot *>(context)->Works->Shape(
+				x, z, GroundHeight(context, x, z)
+			);
 		}
 
 		// The squares of 32 voxels a brick reaches into, both ends included. A chunk
@@ -741,9 +743,8 @@ namespace engine::scene {
 		}
 	}
 
-	bool SetTerrainBricks(
-		ecs::Store &store, std::span<const TerrainPlacedBrick> bricks, TerrainMatter matter
-	) {
+	bool
+	SetTerrainBricks(ecs::Store &store, std::span<const TerrainPlacedBrick> bricks, TerrainMatter matter) {
 		const ecs::Entity terrain = TerrainInstanceOf(store);
 		const ecs::ClassId regionClass = ecs::Classes::Find(RegionName());
 		if (terrain == ecs::NULL_ENTITY || !regionClass.IsValid() || store.AdoptOnly()) return false;
@@ -849,7 +850,11 @@ namespace engine::scene {
 			// Runs `with(key)` for a brick and the 26 round it, until it says true.
 			const auto anyRound = [](const TerrainBrickKey &key, const auto &with) {
 				for (int32_t near = 0; near < 27; ++near)
-					if (with(TerrainBrickKey{key.X + near % 3 - 1, key.Y + near / 3 % 3 - 1, key.Z + near / 9 - 1}))
+					if (with(
+							TerrainBrickKey{
+								key.X + near % 3 - 1, key.Y + near / 3 % 3 - 1, key.Z + near / 9 - 1
+							}
+						))
 						return true;
 				return false;
 			};
@@ -1118,9 +1123,8 @@ namespace engine::scene {
 				if (y >> 4 != Height) {
 					Height = y >> 4;
 					for (int32_t column = 0; column < 4; ++column)
-						Bricks[size_t(column)] = Volume.Find(
-							TerrainBrickOf(Low[0] + (column & 1), y, Low[1] + (column >> 1))
-						);
+						Bricks[size_t(column)] =
+							Volume.Find(TerrainBrickOf(Low[0] + (column & 1), y, Low[1] + (column >> 1)));
 				}
 				std::array<float, 4> four{};
 				for (int32_t column = 0; column < 4; ++column) {
@@ -1142,9 +1146,8 @@ namespace engine::scene {
 		};
 	}
 
-	bool PaintedWaterAt(
-		const TerrainSnapshot &water, const std::array<double, 3> &place, PaintedWaterSpan &out
-	) {
+	bool
+	PaintedWaterAt(const TerrainSnapshot &water, const std::array<double, 3> &place, PaintedWaterSpan &out) {
 		if (water.Volume == nullptr || water.Volume->Empty()) return false;
 		const double voxel = water.VoxelSize;
 		const std::array<double, 3> at{place[0] / voxel, place[1] / voxel, place[2] / voxel};
@@ -1182,11 +1185,13 @@ namespace engine::scene {
 			top[corner] = std::lerp(inside[corner], outside[corner], up);
 		out.Top = (double(y) + up) * voxel;
 		// The slope of the field, which points out of the water.
-		out.Normal = core::Vector3{
-			std::lerp(top[1] - top[0], top[3] - top[2], line.Part[1]),
-			above - below,
-			std::lerp(top[2] - top[0], top[3] - top[1], line.Part[0])
-		}.Unit();
+		out.Normal =
+			core::Vector3{
+				std::lerp(top[1] - top[0], top[3] - top[2], line.Part[1]),
+				above - below,
+				std::lerp(top[2] - top[0], top[3] - top[1], line.Part[0])
+			}
+				.Unit();
 		while (y >= first && line.At(y) < 0.0f)
 			--y;
 		const float dry = line.At(y), wet = line.At(y + 1);
