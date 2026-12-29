@@ -13,6 +13,7 @@
 #include <engine/scene/Attachments.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/WorldMembership.hpp>
 #include <engine/script/Runtime.hpp>
 #include <engine/testing/Suite.hpp>
 
@@ -92,6 +93,8 @@ namespace {
 			for (int tick = 0; tick < ticks; ++tick) {
 				Systems.Tick(World, 1.0f / 60.0f);
 				World.FlushSignals();
+				// What was cloned out of storage counts as in the world from here on.
+				(void)engine::scene::SyncWorldMembership(World);
 				(void)engine::scene::ResolveAttachments(World);
 				(void)engine::effects::StepEffects(World, 1.0f / 60.0f);
 				(void)engine::effects::RefreshEmitters(World);
