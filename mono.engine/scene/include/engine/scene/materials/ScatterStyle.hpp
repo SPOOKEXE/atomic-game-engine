@@ -85,6 +85,7 @@ namespace engine::scene {
 		bool operator==(const BiomeNumbers &) const = default;
 	};
 
+	// Every number of one kind of piece: its shape, where it stands, its form and its colours.
 	struct PieceNumbers {
 		// A `ShellShape`.
 		float Shape = 0.0f;
@@ -133,6 +134,7 @@ namespace engine::scene {
 		bool operator==(const PieceNumbers &) const = default;
 	};
 
+	// One biome of a stack: its name, the biome it lies in and its numbers.
 	struct ScatterBiome {
 		// Unlike any other of the stack.
 		std::string Name;
@@ -143,6 +145,7 @@ namespace engine::scene {
 		bool operator==(const ScatterBiome &) const = default;
 	};
 
+	// One kind of piece of a stack: the biome it grows in, its mask and its numbers.
 	struct ScatterPiece {
 		std::string Name;
 		// The biome it grows in, or empty for everywhere.
@@ -154,6 +157,7 @@ namespace engine::scene {
 		bool operator==(const ScatterPiece &) const = default;
 	};
 
+	// A whole stack: what all of it shares, its biomes and its pieces.
 	struct ScatterStyle {
 		ScatterCommon Common;
 		std::vector<ScatterBiome> Biomes;

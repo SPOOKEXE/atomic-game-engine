@@ -13,6 +13,7 @@
 #include <cstdint>
 
 namespace engine::render {
+	// Where the squares of each probe lie in the picture, and its size.
 	struct ProbePicture {
 		// The directions along one side of a square, and that side with a texel round it, which
 		// keeps a filtered read from meeting the next probe.

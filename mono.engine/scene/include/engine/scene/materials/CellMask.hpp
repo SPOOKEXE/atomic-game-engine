@@ -20,6 +20,7 @@
 #include <vector>
 
 namespace engine::scene {
+	// A named shape made of layers of square cells.
 	struct CellMask {
 		static constexpr uint32_t LEAST_CELLS = 2, MOST_CELLS = 64, MOST_LAYERS = 32;
 

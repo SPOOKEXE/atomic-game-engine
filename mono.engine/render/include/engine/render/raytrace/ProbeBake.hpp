@@ -35,6 +35,7 @@ namespace engine::render {
 	class Renderer;
 	struct View;
 
+	// How much light a bake follows, and from which seed.
 	struct ProbeBakeSettings {
 		// Paths through each of the 64 ways round a probe.
 		uint32_t Samples = 256;
@@ -50,6 +51,7 @@ namespace engine::render {
 		Failed,
 	};
 
+	// One bake of a field of light probes, a slice a frame until `ProbeBakePhase::Done`.
 	class ProbeBake {
 	  public:
 		ProbeBake(
