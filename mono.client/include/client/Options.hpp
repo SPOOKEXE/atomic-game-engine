@@ -19,6 +19,7 @@
 
 #include <engine/net/Conditions.hpp>
 #include <engine/render/diagnostics/ProfilerTab.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -130,6 +131,10 @@ namespace client {
 
 		// Whether post-processing render-graph passes are enabled.
 		bool EnablePostProcessing = true;
+
+		// How this player wants the picture upscaled, before what the game says. `Default`
+		// leaves it to the game.
+		engine::scene::UpscaleOptions Upscale;
 
 		// Whether a run without a window goes on drawing with the last shader, or the
 		// engine's own, while a new one compiles, as a run with a window does. Otherwise

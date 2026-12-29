@@ -75,6 +75,30 @@ TEST_CASE(
 	}
 }
 
+TEST_CASE(
+	"typed upscaling sets what it names and says what is wrong with the rest", "[scene][upscale-options]"
+) {
+	UpscaleOptions options;
+	options.Sharpness = 0.7f;
+	CHECK(ApplyUpscaleWords(options, {}).empty());
+	CHECK(ApplyUpscaleWords(options, {.Upscaler = "fsr2", .RenderScale = "50%", .Target = "1440p"}).empty());
+	CHECK(options.Method == Upscaler::FSR2);
+	CHECK(options.RenderScale == 0.5f);
+	CHECK(options.TargetLines == 1440);
+	CHECK(options.Sharpness == 0.7f);
+
+	const UpscaleOptions before = options;
+	const std::string wrong = ApplyUpscaleWords(options, {"xess", "5%", "900", "2"});
+	CHECK(options == before);
+	for (const char *said : {"'xess'", "Neural, DLSS", "'5%'", "25% to 100%", "'900'", "2160p", "'2'"}) {
+		INFO(said);
+		CHECK(wrong.find(said) != std::string::npos);
+	}
+	CHECK(ApplyUpscaleWords(options, {.Target = "window", .Sharpness = "0.5"}).empty());
+	CHECK(options.TargetLines == 0);
+	CHECK(options.Sharpness == 0.5f);
+}
+
 TEST_CASE("Lighting holds the upscaling of a world, in range and in its save", "[scene][upscale-options]") {
 	RegisterSceneClasses();
 	Store store("upscale-options.world");

@@ -104,6 +104,20 @@ namespace engine::scene {
 	std::optional<int32_t> ParseUpscaleTarget(std::string_view text);
 	// `window` or `1440p`.
 	std::string UpscaleTargetText(int32_t lines);
+
+	// Options as somebody typed them, each empty when it was not said.
+	struct UpscaleWords {
+		std::string Upscaler = {};
+		std::string RenderScale = {};
+		std::string Target = {};
+		std::string Sharpness = {};
+	};
+
+	// Sets what the words say and leaves the rest of the options as it was.
+	//
+	// @return What was wrong with the words that were not taken, with the ones there are, or
+	//         empty.
+	std::string ApplyUpscaleWords(UpscaleOptions &options, const UpscaleWords &words);
 	//@}
 
 	// Registered with the scene's own components and classes.

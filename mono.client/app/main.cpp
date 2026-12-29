@@ -165,6 +165,7 @@ int main(int argc, char **argv) {
 	arguments.Flag("disable-editable-images", "Do not upload live EditableImage changes");
 	arguments.Flag("disable-particles", "Do not draw particles");
 	arguments.Flag("disable-post-processing", "Do not run world post-processing shaders");
+	client::DeclareUpscaleOptions(arguments);
 	arguments.Value("frames", "N", "Exit after N presented frames");
 	arguments.Value(
 		"surface-bounces",
@@ -364,6 +365,10 @@ int main(int argc, char **argv) {
 	options.EnableEditableImages = options.EnableEditableImages && !arguments.Has("disable-editable-images");
 	options.EnableParticles = options.EnableParticles && !arguments.Has("disable-particles");
 	options.EnablePostProcessing = options.EnablePostProcessing && !arguments.Has("disable-post-processing");
+	if (std::string error; !client::ReadUpscaleOptions(arguments, options.Upscale, error)) {
+		std::fprintf(stderr, "%s\n", error.c_str());
+		return 2;
+	}
 	options.MaximumFrames = arguments.GetInteger("frames", -1);
 	options.DataFactory = arguments.Has("data-factory");
 	options.AllowScriptInput = !arguments.Has("no-script-input");

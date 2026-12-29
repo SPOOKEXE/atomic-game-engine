@@ -4,15 +4,34 @@
 #include <engine/render/interface/Overlay.hpp>
 
 #include <algorithm>
+#include <vector>
 
 namespace client {
+	namespace {
+		// Notes broken between words into lines of so many letters.
+		std::vector<std::string> BrokenLines(std::span<const std::string> notes, size_t letters) {
+			std::vector<std::string> lines;
+			for (std::string_view note : notes) {
+				while (note.size() > letters) {
+					const size_t space = note.rfind(' ', letters);
+					const size_t cut = space == std::string_view::npos || space == 0 ? letters : space;
+					lines.emplace_back(note.substr(0, cut));
+					note.remove_prefix(cut == space ? cut + 1 : cut);
+				}
+				lines.emplace_back(note);
+			}
+			return lines;
+		}
+	}
+
 	void DrawMenuPanel(
 		engine::render::OverlayImage &image,
 		std::string_view title,
 		std::span<const std::string> rows,
 		size_t selected,
 		std::string_view footer,
-		int width
+		int width,
+		std::span<const std::string> notes
 	) {
 		if (image.IsEmpty()) return;
 		const int scale = image.GetWidth() >= 2400 ? 3 : 2;
@@ -21,8 +40,14 @@ namespace client {
 		// The title, the footer and a margin take four lines.
 		const auto room = static_cast<size_t>(std::max(image.GetHeight() / line - 6, 1));
 		const size_t shown = std::min(rows.size(), room);
+		const int letter = engine::render::DebugText::Measure("M", scale) + scale;
+		std::vector<std::string> said =
+			BrokenLines(notes, static_cast<size_t>(std::max((panelWidth - 24 * scale) / letter, 1)));
+		// An empty line stands between them and the rows.
+		if (!said.empty()) said.insert(said.begin(), std::string());
+		said.resize(std::min(said.size(), room - shown));
 		const size_t first = selected < shown / 2 ? 0 : std::min(selected - shown / 2, rows.size() - shown);
-		const int panelHeight = static_cast<int>(shown + 4) * line;
+		const int panelHeight = static_cast<int>(shown + said.size() + 4) * line;
 		const int left = (image.GetWidth() - panelWidth) / 2;
 		const int top = (image.GetHeight() - panelHeight) / 2;
 
@@ -48,6 +73,10 @@ namespace client {
 				active ? 255 : 225,
 				scale
 			);
+			y += line;
+		}
+		for (const std::string &note : said) {
+			engine::render::DebugText::Draw(image, textLeft, y, note, 165, 175, 190, scale);
 			y += line;
 		}
 		engine::render::DebugText::Draw(

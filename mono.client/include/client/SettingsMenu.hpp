@@ -10,6 +10,7 @@
 #include <engine/gui/SettingsMenu.hpp>
 
 #include <client/Options.hpp>
+#include <client/UpscaleChoices.hpp>
 #include <cstddef>
 #include <span>
 #include <string>
@@ -46,11 +47,11 @@ namespace client {
 	class SettingsMenu {
 	  public:
 		// The number of built-in rows before the script-authored ones: the
-		// presentation toggles, the language and the controls page.
-		static constexpr size_t BUILTIN_ROWS = 6;
+		// presentation toggles, the upscaling, the language and the controls page.
+		static constexpr size_t BUILTIN_ROWS = 9;
 
 		// The number of fixed rows, including close and quit.
-		static constexpr size_t FIXED_ROWS = 8;
+		static constexpr size_t FIXED_ROWS = 11;
 
 		// Gives the language row what it cycles through.
 		//
@@ -60,6 +61,18 @@ namespace client {
 
 		// What the language row reads.
 		std::string LanguageRow(const Options &settings) const;
+
+		// Gives the upscaling rows what they cycle through.
+		//
+		// @param choices Every upscaler, with why this machine cannot run it.
+		// @param window  The pixels the picture is shown in.
+		void SetUpscalers(std::vector<UpscalerChoice> choices, PixelSize window);
+
+		// What the three upscaling rows read: the upscaler, the size drawn and the size built up to.
+		std::vector<std::string> UpscaleRows(const Options &settings) const;
+
+		// What to say under the rows about the selected one: why an upscaler is not offered.
+		std::vector<std::string> Notes(const Options &settings, size_t actionCount = 0) const;
 
 		// Opens a closed menu or closes an open one.
 		void Toggle();
@@ -84,6 +97,8 @@ namespace client {
 	  private:
 		bool Open = false;
 		size_t Selection = 0;
+		std::vector<UpscalerChoice> Choices;
+		PixelSize Window;
 		std::vector<std::string> Locales;
 		std::string System;
 	};

@@ -1,8 +1,11 @@
+#include <engine/core/Arguments.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/Locale.hpp>
+#include <engine/core/Log.hpp>
 
 #include <algorithm>
 #include <client/Settings.hpp>
+#include <format>
 #include <limits>
 #include <span>
 #include <string>
@@ -47,6 +50,30 @@ namespace client {
 					"client.post-processing",
 					defaults.EnablePostProcessing,
 					"Run the world's post-processing shader"
+				);
+				built.Text(
+					"client.upscaler",
+					engine::scene::NameOf(defaults.Upscale.Method),
+					"What builds a picture drawn small up to its target: Default (the game decides), None, "
+					"Temporal, FSR1, FSR2, Neural or DLSS"
+				);
+				built.Text(
+					"client.render-scale",
+					engine::scene::RenderScaleText(defaults.Upscale.RenderScale),
+					"Part of each side client.upscaler draws: auto, or 25% to 100%. The nearest size it "
+					"takes "
+					"is used"
+				);
+				built.Text(
+					"client.upscale-target",
+					engine::scene::UpscaleTargetText(defaults.Upscale.TargetLines),
+					"Lines client.upscaler builds up to before the picture is fitted to the window: window, "
+					"720p, 1080p, 1440p or 2160p"
+				);
+				built.Text(
+					"client.upscale-sharpness",
+					std::format("{}", defaults.Upscale.Sharpness),
+					"How much client.upscaler's picture is sharpened, 0 to 1"
 				);
 				built.Boolean(
 					"client.shader-edits-behind",
@@ -198,6 +225,15 @@ namespace client {
 		options.EnableEditableImages = Flag("client.editable-images").Boolean();
 		options.EnableParticles = Flag("client.particles").Boolean();
 		options.EnablePostProcessing = Flag("client.post-processing").Boolean();
+		if (const std::string wrong = engine::scene::ApplyUpscaleWords(
+				options.Upscale,
+				{.Upscaler = std::string(Flag("client.upscaler").Text()),
+				 .RenderScale = std::string(Flag("client.render-scale").Text()),
+				 .Target = std::string(Flag("client.upscale-target").Text()),
+				 .Sharpness = std::string(Flag("client.upscale-sharpness").Text())}
+			);
+			!wrong.empty())
+			ENGINE_WARN("client settings: {}; using the default", wrong);
 		options.ShaderEditsBehind = Flag("client.shader-edits-behind").Boolean();
 		options.SurfaceBounces = static_cast<int>(Flag("client.surface-bounces").Integer());
 		options.MaximumFrameRate = static_cast<uint32_t>(
@@ -234,5 +270,39 @@ namespace client {
 		options.SoundPath = std::filesystem::path(Flag("client.sound").Text());
 
 		return options;
+	}
+
+	void DeclareUpscaleOptions(engine::core::Arguments &arguments) {
+		arguments.Value(
+			"upscaler",
+			"NAME",
+			"Build a picture drawn small up to its target with None, Temporal, FSR1, FSR2, Neural or DLSS. "
+			"Default leaves it to the game"
+		);
+		arguments.Value(
+			"render-scale", "PART", "Part of each side --upscaler draws: auto, or 25% to 100%, such as 67%"
+		);
+		arguments.Value(
+			"upscale-target",
+			"LINES",
+			"Build up to 720p, 1080p, 1440p or 2160p before fitting the picture to the window. Default window"
+		);
+		arguments.Value("upscale-sharpness", "N", "Sharpen the upscaled picture, 0 to 1 (default 0.2)");
+	}
+
+	bool ReadUpscaleOptions(
+		const engine::core::Arguments &arguments, engine::scene::UpscaleOptions &options, std::string &error
+	) {
+		const auto said = [&](const char *name) {
+			return std::string(arguments.Get(name).value_or(std::string_view{}));
+		};
+		error = engine::scene::ApplyUpscaleWords(
+			options,
+			{.Upscaler = said("upscaler"),
+			 .RenderScale = said("render-scale"),
+			 .Target = said("upscale-target"),
+			 .Sharpness = said("upscale-sharpness")}
+		);
+		return error.empty();
 	}
 }

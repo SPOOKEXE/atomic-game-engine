@@ -246,6 +246,55 @@ namespace engine::scene {
 		return lines <= 0 ? "window" : std::to_string(lines) + "p";
 	}
 
+	std::string ApplyUpscaleWords(UpscaleOptions &options, const UpscaleWords &words) {
+		std::string wrong;
+		const auto refuse = [&](const std::string &word, std::string_view kind, std::string_view known) {
+			if (!wrong.empty()) wrong += "; ";
+			wrong += "'";
+			wrong += word;
+			wrong += "' is not ";
+			wrong += kind;
+			wrong += ": ";
+			wrong += known;
+		};
+		if (!words.Upscaler.empty()) {
+			if (const auto named = UpscalerNamed(words.Upscaler)) {
+				options.Method = *named;
+			} else {
+				std::string known;
+				for (const std::string_view name : NAMES)
+					known += (known.empty() ? "" : ", ") + std::string(name);
+				refuse(words.Upscaler, "an upscaler", known);
+			}
+		}
+		if (!words.RenderScale.empty()) {
+			if (const auto scale = ParseRenderScale(words.RenderScale))
+				options.RenderScale = *scale;
+			else
+				refuse(words.RenderScale, "a render scale", "auto, or 25% to 100%");
+		}
+		if (!words.Target.empty()) {
+			if (const auto lines = ParseUpscaleTarget(words.Target)) {
+				options.TargetLines = *lines;
+			} else {
+				std::string known;
+				for (const int32_t target : TARGETS)
+					known += (known.empty() ? "" : ", ") + UpscaleTargetText(target);
+				refuse(words.Target, "an upscale target", known);
+			}
+		}
+		if (!words.Sharpness.empty()) {
+			float value = -1.0f;
+			const char *const end = words.Sharpness.data() + words.Sharpness.size();
+			const auto read = core::FromChars(words.Sharpness.data(), end, value);
+			if (read.ec == std::errc{} && read.ptr == end && value >= 0.0f && value <= 1.0f)
+				options.Sharpness = value;
+			else
+				refuse(words.Sharpness, "an upscale sharpness", "0 to 1");
+		}
+		return wrong;
+	}
+
 	void RegisterUpscaleOptionsComponent() {
 		ecs::Components::Register<UpscaleOptions>("scene.UpscaleOptions");
 	}

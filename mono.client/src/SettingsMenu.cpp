@@ -3,7 +3,6 @@
 #include <engine/render/interface/Overlay.hpp>
 
 #include <algorithm>
-#include <array>
 #include <client/SettingsMenu.hpp>
 #include <string>
 #include <string_view>
@@ -13,6 +12,9 @@
 namespace client {
 
 	namespace {
+		// The first of the three upscaling rows.
+		constexpr size_t UPSCALER_ROW = 4;
+
 		std::string ToggleRow(std::string_view name, bool enabled) {
 			return std::string(name) + ": " + (enabled ? "ON" : "OFF");
 		}
@@ -25,6 +27,40 @@ namespace client {
 
 	std::string SettingsMenu::LanguageRow(const Options &settings) const {
 		return "LANGUAGE: " + (settings.Locale.empty() ? "SYSTEM (" + System + ")" : settings.Locale);
+	}
+
+	void SettingsMenu::SetUpscalers(std::vector<UpscalerChoice> choices, PixelSize window) {
+		Choices = std::move(choices);
+		Window = window;
+	}
+
+	std::vector<std::string> SettingsMenu::UpscaleRows(const Options &settings) const {
+		const engine::scene::UpscaleOptions &upscale = settings.Upscale;
+		std::vector<std::string> rows{"UPSCALER: " + std::string(engine::scene::NameOf(upscale.Method))};
+		if (upscale.Method == engine::scene::Upscaler::Default) {
+			rows.push_back("RENDER SIZE: SET BY THE GAME");
+			rows.push_back("UPSCALE TO: SET BY THE GAME");
+			return rows;
+		}
+		rows.push_back(
+			"RENDER SIZE: " + RenderSizeText(upscale.Method, upscale.RenderScale, upscale.TargetLines, Window)
+		);
+		rows.push_back("UPSCALE TO: " + TargetSizeText(upscale.TargetLines, Window));
+		return rows;
+	}
+
+	std::vector<std::string> SettingsMenu::Notes(const Options &settings, size_t actionCount) const {
+		std::vector<std::string> notes;
+		if (Selected(actionCount) != UPSCALER_ROW) return notes;
+		for (const UpscalerChoice &choice : Choices) {
+			if (choice.Refusal.empty()) continue;
+			const std::string name(engine::scene::NameOf(choice.Method));
+			// One a settings file asked for stays chosen, and another one draws.
+			if (choice.Method == settings.Upscale.Method)
+				notes.push_back("the next best draws in place of " + name);
+			notes.push_back("no " + name + ": " + choice.Refusal);
+		}
+		return notes;
 	}
 
 	void SettingsMenu::Toggle() {
@@ -64,7 +100,19 @@ namespace client {
 		case 3:
 			settings.EnablePostProcessing = !settings.EnablePostProcessing;
 			return {SettingsMenuResult::Changed, {}};
-		case 4: {
+		case UPSCALER_ROW:
+			settings.Upscale.Method = NextUpscaler(settings.Upscale.Method, Choices);
+			return {SettingsMenuResult::Changed, {}};
+		case UPSCALER_ROW + 1:
+			// Neither size does anything while the game decides.
+			if (settings.Upscale.Method == engine::scene::Upscaler::Default) return {};
+			settings.Upscale.RenderScale = NextRenderScale(settings.Upscale);
+			return {SettingsMenuResult::Changed, {}};
+		case UPSCALER_ROW + 2:
+			if (settings.Upscale.Method == engine::scene::Upscaler::Default) return {};
+			settings.Upscale.TargetLines = NextUpscaleTarget(settings.Upscale.TargetLines);
+			return {SettingsMenuResult::Changed, {}};
+		case 7: {
 			// The system, then each locale, then the system again. A choice no
 			// table has goes back to the system.
 			const auto held = std::ranges::find(Locales, settings.Locale);
@@ -75,7 +123,7 @@ namespace client {
 				settings.Locale = last ? std::string() : *(held + 1);
 			return {SettingsMenuResult::Changed, {}};
 		}
-		case 5:
+		case 8:
 			return {SettingsMenuResult::Controls, {}};
 		default:
 			break;
@@ -102,21 +150,30 @@ namespace client {
 			return;
 		}
 
-		const std::array<std::string, SettingsMenu::BUILTIN_ROWS> builtin{
+		std::vector<std::string> rows{
 			ToggleRow("EDITABLE MESH UPDATES", settings.EnableEditableMeshes),
 			ToggleRow("EDITABLE IMAGE UPDATES", settings.EnableEditableImages),
 			ToggleRow("PARTICLES", settings.EnableParticles),
 			ToggleRow("POST PROCESSING", settings.EnablePostProcessing),
-			menu.LanguageRow(settings),
-			"CONTROLS",
 		};
-		std::vector<std::string> rows(builtin.begin(), builtin.end());
+		for (std::string &row : menu.UpscaleRows(settings))
+			rows.push_back(std::move(row));
+		rows.push_back(menu.LanguageRow(settings));
+		rows.push_back("CONTROLS");
 		rows.reserve(SettingsMenu::FIXED_ROWS + actions.size());
 		for (const engine::gui::SettingsMenuAction &action : actions) {
 			rows.push_back(action.Label);
 		}
 		rows.push_back("RESUME");
 		rows.push_back("QUIT");
-		DrawMenuPanel(image, "SETTINGS", rows, menu.Selected(actions.size()), "UP/DOWN  ENTER  ESC", 260);
+		DrawMenuPanel(
+			image,
+			"SETTINGS",
+			rows,
+			menu.Selected(actions.size()),
+			"UP/DOWN  ENTER  ESC",
+			260,
+			menu.Notes(settings, actions.size())
+		);
 	}
 }

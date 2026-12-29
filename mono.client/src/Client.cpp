@@ -3367,6 +3367,12 @@ namespace client {
 				const auto locales = engine::gui::WorldLocalization(store).Locales();
 				Menu.SetLocales({locales.begin(), locales.end()}, SystemLocale);
 			});
+			int width = Settings.Width, height = Settings.Height;
+			if (Window != nullptr) SDL_GetWindowSizeInPixels(Window, &width, &height);
+			Menu.SetUpscalers(
+				UpscalerChoicesOf(Renderer),
+				{static_cast<uint32_t>(std::max(width, 0)), static_cast<uint32_t>(std::max(height, 0))}
+			);
 		}
 
 		if (Menu.IsOpen() && !controlsShown && Actions.Fired(Action::SettingsUp)) {
@@ -4260,11 +4266,13 @@ namespace client {
 
 			const auto installWorldPipeline = [&](engine::world::WorldId id) {
 				// The command line's goes before anything the world says.
-				engine::render::WorldFrame selected{engine::core::Name(Settings.RenderingProfile), {}};
+				engine::render::WorldFrame selected{engine::core::Name(Settings.RenderingProfile), {}, {}};
+				if (Settings.Upscale.Method != engine::scene::Upscaler::Default)
+					selected.Upscale = engine::scene::ClampedUpscaleOptions(Settings.Upscale);
 				if (!selected.Profile.IsValid()) {
 					const engine::core::Name setting = Universe_->SettingsOf(id).RenderingProfile;
 					Universe_->Enter(id, [&](engine::ecs::Store &store) {
-						selected = engine::render::WorldFrameOf(store, setting);
+						selected = engine::render::WorldFrameOf(store, setting, Settings.Upscale);
 					});
 				}
 				auto installed = std::find_if(
@@ -4277,6 +4285,8 @@ namespace client {
 				}
 				const engine::core::Name runtime =
 					engine::render::InstallWorldFrame(RenderingProfiles, Renderer, id.Index, selected);
+				// Another frame may have the last one's name, and nothing else in the world moved.
+				PresentationInvalidated = true;
 				if (installed == InstalledWorldPipelines.end()) {
 					InstalledWorldPipelines.push_back({id, selected, runtime});
 				} else {
@@ -5734,6 +5744,12 @@ namespace client {
 			);
 			Renderer.SetAnimationTime(visualSeconds);
 		}
+
+		// The pictures for doors, mirrors and captures are made by now and keep their own sizes.
+		const auto drawnWith =
+			std::ranges::find(InstalledWorldPipelines, view.Pipeline, &InstalledWorldPipeline::Runtime);
+		if (!namedCaptureBound && drawnWith != InstalledWorldPipelines.end() && drawnWith->Selection.Upscale)
+			view.UpscaledLines = static_cast<uint32_t>(drawnWith->Selection.Upscale->TargetLines);
 
 		const uint64_t viewportSignature =
 			engine::render::ViewportPresentationSignature(targetWidth, targetHeight);
