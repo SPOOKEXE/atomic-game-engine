@@ -27,6 +27,7 @@ export type Set = {
 	Looks: { [string]: string }, -- what the whole building wears instead
 	Colors: { [string]: Color3 },
 	Groups: { [string]: Model },
+	Lit: boolean, -- somebody is in, and by night the lamps burn
 	Ways: number, -- how many places of the walk are marked
 	Ground: ((x: number, z: number) -> number)?, -- how high the land lies, in the building's own metres; level when absent
 }
@@ -65,7 +66,7 @@ function Place.New(name: string, frame: CFrame, scale: number, rest: (() -> ())?
 	anchor.Transparency = 1
 	anchor.CanCollide, anchor.CanQuery, anchor.CanTouch, anchor.CastShadow = false, false, false, false
 	anchor.Parent = model
-	return { Model = model, Anchor = anchor, Frame = frame, Scale = scale, Parts = 0, Colliders = 0, Triangles = 0, Rest = rest, Looks = {}, Colors = {}, Groups = {}, Ways = 0 }
+	return { Model = model, Anchor = anchor, Frame = frame, Scale = scale, Parts = 0, Colliders = 0, Triangles = 0, Rest = rest, Looks = {}, Colors = {}, Groups = {}, Lit = false, Ways = 0 }
 end
 
 -- The model that holds things seen as far as `far` metres, so that the distance hangs on it and not on each part.
@@ -166,6 +167,12 @@ function Place.Mark(set: Set, name: string, at: CFrame, attributes: { [string]: 
 	end
 	mark.Parent = set.Anchor
 	return mark
+end
+
+-- A lamp that may burn: `kind` is "room" (somebody is in and the windows shine), "door", "post", "table", "pier", "fire" or
+-- "tower". The kit makes no light. Whoever draws the night puts one there, see `IsleLamps`.
+function Place.Lamp(set: Set, at: CFrame, kind: string)
+	Place.Mark(set, "Lamp", at, { Lamp = kind })
 end
 
 -- A place where one stands on the walk in from the door and up the stairs. Their `Order` counts from 1.

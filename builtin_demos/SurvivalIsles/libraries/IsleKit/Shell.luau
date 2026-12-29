@@ -47,6 +47,7 @@ export type House = {
 	Wide: number, -- metres along X
 	Top: number, -- of the walls
 	Stairs: { CFrame }, -- the foot of each flight, which climbs to -Z
+	Lantern: boolean?, -- hangs by a door already
 }
 
 local BAY, STOREY, RISE = 2, 2.6, 0.9
@@ -104,9 +105,23 @@ local function window(house: House, frame: CFrame)
 	end
 end
 
+-- A lantern on a hook beside a door, on the side of the hinge.
+local function lantern(house: House, frame: CFrame)
+	local set = house.Set
+	local hook = frame * CFrame.new(-0.78, 1.98, 0.03)
+	Place.Piece(set, "prop/hook", hook, { Far = 90 })
+	local hand = hook * CFrame.new(0, -0.01, 0.235)
+	Place.Piece(set, "tool/lantern", hand, { Far = 160 })
+	Place.Lamp(set, hand * CFrame.new(0, -0.229, 0), "door")
+end
+
 local function door(house: House, frame: CFrame, storey: number)
 	local plan, random, set = house.Plan, house.Random, house.Set
 	local deep = plan.Walls == "stone"
+	if set.Lit and not house.Lantern and storey == 1 then
+		house.Lantern = true
+		lantern(house, frame)
+	end
 	Place.Piece(set, if deep then "door/frame_deep" else "door/frame", frame, { Color = plan.Trim })
 	if flip(random, plan.Decay * 0.35) then
 		return
@@ -398,6 +413,12 @@ function Shell.Build(set: Place.Set, plan: Plan, base: CFrame, random: Random): 
 			for bay = 1, plan.Bays - 1 do
 				Place.Piece(set, `beam/tie_{plan.Depth}`, base * CFrame.new(-house.Wide / 2 + bay * BAY, house.Top, 0) * CFrame.Angles(0, math.pi / 2, 0))
 			end
+		end
+	end
+	-- Whoever is in has a lamp on each floor.
+	if not plan.Roofless then
+		for storey = 1, if plan.Hall then 1 else plan.Storeys do
+			Place.Lamp(set, base * CFrame.new(0, plan.Floor + (storey - 1) * STOREY + 1.8, 0), "room")
 		end
 	end
 	return house

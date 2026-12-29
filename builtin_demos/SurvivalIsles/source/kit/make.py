@@ -19,6 +19,7 @@ import kitlib
 import props  # noqa: F401
 import rocks  # noqa: F401
 import shell  # noqa: F401
+import strand  # noqa: F401
 import tools  # noqa: F401
 import works  # noqa: F401
 

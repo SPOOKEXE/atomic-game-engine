@@ -18,6 +18,8 @@ type Fact = {
 	High: number?, -- of the place where found things lie, else its top
 	Front: number?, -- how far before it they lie, for things that are shut
 	Far: number?,
+	Lamp: string?, -- what kind of light burns in it
+	Flame: Vector3?, -- where
 }
 
 local FACTS: { [string]: Fact } = {
@@ -41,8 +43,8 @@ local FACTS: { [string]: Fact } = {
 	["prop/shelf"] = { Box = true, Loot = "shelf", High = 0.15 },
 	["prop/cupboard"] = { Box = true, Loot = "cupboard", High = 0.02, Front = 0.45 },
 	["prop/stove"] = { Box = Vector3.new(0.64, 0.9, 0.56), Loot = "stove", High = 0.8 },
-	["prop/lantern"] = { Far = 60 },
-	["prop/lantern_post"] = { Box = Vector3.new(0.16, 2.3, 0.16) },
+	["prop/lantern"] = { Far = 60, Lamp = "table", Flame = Vector3.new(0, 0.126, 0) },
+	["prop/lantern_post"] = { Box = Vector3.new(0.16, 2.3, 0.16), Lamp = "post", Flame = Vector3.new(0, 1.876, 0.52) },
 	["prop/pew"] = { Box = true },
 	["prop/altar"] = { Box = Vector3.new(1.6, 1, 0.8), Loot = "altar", High = 1.0 },
 	["prop/radio"] = { Box = Vector3.new(1.8, 0.8, 0.76), Loot = "radio", High = 0.8 },
@@ -65,7 +67,7 @@ local FACTS: { [string]: Fact } = {
 	["yard/hutch"] = { Box = true, Loot = "hutch", High = 0.6 },
 	["yard/wheel"] = { Far = 90 },
 	["camp/bedroll"] = { Loot = "bed", High = 0.2, Far = 90 },
-	["camp/fire"] = { Loot = "fire", High = 0.1 },
+	["camp/fire"] = { Loot = "fire", High = 0.1, Lamp = "fire", Flame = Vector3.new(0, 0.22, 0) },
 	["chimney/hearth"] = { Box = Vector3.new(1.6, 1.3, 0.7), Loot = "hearth", High = 1.33 },
 	["mill/saw"] = { Box = Vector3.new(0.92, 0.9, 3), Loot = "workbench" },
 	["mill/engine"] = { Box = true },
@@ -119,6 +121,9 @@ function Things.Put(set: Place.Set, asset: string, at: CFrame, options: Options?
 	elseif typeof(fact.Box) == "Vector3" then
 		local box = Vector3.new(fact.Box.X * stretch.X, clear(fact.Box.Y * stretch.Y), fact.Box.Z * stretch.Z)
 		Place.Collider(set, at * CFrame.new(middle.X * stretch.X, box.Y / 2, if asset == "prop/choppingblock" then 0 else middle.Z * stretch.Z), box, "Thing", under(asset))
+	end
+	if fact.Lamp and fact.Flame then
+		Place.Lamp(set, at * CFrame.new(fact.Flame * stretch), fact.Lamp)
 	end
 	local loot = fact.Loot
 	if loot ~= nil and not chosen.Empty then

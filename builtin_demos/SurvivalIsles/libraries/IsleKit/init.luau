@@ -31,7 +31,7 @@ export type Options = {
 	Ground: ((Vector3) -> number)?, -- the height of the land under a place of the world: footings, steps and yards follow it
 	Yard: boolean?, -- what stands outdoors, true by default
 	Interior: boolean?, -- furniture, true by default
-	Lit: boolean?, -- lamps burn in lighthouses
+	Lit: boolean?, -- somebody is in: a lantern hangs by the door, and its `Lamp` marks say where light belongs. A lighthouse is lit by default, all others are not
 }
 
 local IsleKit = {}
@@ -42,7 +42,8 @@ for name, kind in Kinds do
 end
 
 -- Makes the building `name` at `frame` into `parent` and answers its model. Its `Anchor` holds an attachment named "Loot"
--- with an attribute `Loot` for each place where something may be found.
+-- with an attribute `Loot` for each place where something may be found, and one
+-- named "Lamp" with an attribute `Lamp` for each light that may burn.
 function IsleKit.Build(name: string, frame: CFrame, seed: number, parent: Instance?, options: Options?): Model
 	local kind = Kinds[name]
 	assert(kind, `IsleKit has no building named '{name}'`)
@@ -58,6 +59,9 @@ function IsleKit.Build(name: string, frame: CFrame, seed: number, parent: Instan
 			return (ground(at) - frame.Y) / scale
 		end
 	end
+	set.Lit = if chosen.Lit == nil then name == "Lighthouse" else chosen.Lit
+	-- The lamps of houses are out until somebody lights them.
+	set.Looks.Glow = "GlowOut"
 	-- Always drawn, so an option does not change what else the seed gives.
 	local decay = random:NextNumber(0.2, 0.75)
 	kind.Make({
@@ -69,11 +73,11 @@ function IsleKit.Build(name: string, frame: CFrame, seed: number, parent: Instan
 		Depth = chosen.Depth,
 		Yard = chosen.Yard ~= false,
 		Interior = chosen.Interior ~= false,
-		Lit = chosen.Lit ~= false,
 	})
 	local model = set.Model
 	model:SetAttribute("Building", name)
 	model:SetAttribute("Seed", seed)
+	model:SetAttribute("Lit", set.Lit)
 	model:SetAttribute("Parts", set.Parts)
 	model:SetAttribute("Colliders", set.Colliders)
 	model:SetAttribute("Triangles", set.Triangles)

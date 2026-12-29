@@ -18,6 +18,8 @@ return [==[
 #pragma parameter float cut = 0       // 1 where the alpha of the picture is a shape
 #pragma parameter float glow = 0
 #pragma parameter float foot = 0      // 1 for a wall that stands on the ground
+#pragma parameter float gloss = 1     // times the roughness, below 1 for what is wet
+#pragma parameter float bleach = 0    // how much of its colour sun and salt have taken
 #pragma parameter float held = 0      // 1 for a thing that is carried: its weather goes with it and not with the place
 
 void Vertex(inout VertexInput v) {
@@ -53,6 +55,9 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	float rough = packed_.r;
 	// Rain that splashes up from the ground keeps the foot of a wall wet: paint goes there first and slime comes.
 	float wet = foot > 0.0 ? 1.0 - smoothstep(0.0, 0.75 + 0.7 * mid, i.Attributes[2].z / unit) : 0.0;
+
+	albedo = mix(albedo, vec3(dot(albedo, vec3(0.3, 0.5, 0.2))), bleach);
+	rough *= gloss;
 
 	vec3 tint = i.Tint.rgb;
 	float gone = wear + (broad - 0.5) * 0.45 + (mid - 0.5) * 0.30 + (own - 0.5) * 0.22 * tones + 0.34 * wet;

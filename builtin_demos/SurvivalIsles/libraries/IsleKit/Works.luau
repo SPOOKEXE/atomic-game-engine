@@ -76,6 +76,8 @@ function Works.Pier(set: Place.Set, at: CFrame, long: number, wide: number, dept
 		Things.Put(set, "shore/pots", at * CFrame.new(across - 1.2, 0, z - 1) * CFrame.Angles(0, random:NextNumber(-0.4, 0.4), 0))
 		Things.Put(set, "prop/crate", at * CFrame.new(random:NextNumber(-0.6, 0.6), 0, z - 3.2) * CFrame.Angles(0, random:NextNumber(-0.6, 0.6), 0))
 		Things.Put(set, "shore/rope", at * CFrame.new(-across + 1.2, 0, z - 3.3))
+		-- For boats that come in late, at the corner where nobody steps ashore.
+		Things.Put(set, "prop/lantern_post", at * CFrame.new(across - 0.25, 0, z - 0.3) * CFrame.Angles(0, -math.pi * 0.75, 0))
 	else
 		Things.Put(set, "pier/ladder", at * CFrame.new(rows * 0.4, 0, -bays * 2 - 0.05) * CFrame.Angles(0, math.pi, 0))
 		Things.Put(set, "pier/bollard", at * CFrame.new(-rows + 0.35, 0, -bays * 2 + 0.4))
@@ -134,7 +136,7 @@ local CLIMB = 32 -- ramps in a ring of the winding stair: the fewer, the higher 
 
 -- The lighthouse: rings of whitewashed stone that grow narrower, a stair that winds up inside, the gallery and its lantern.
 -- Its door looks to +Z. Answers the height of the gallery.
-function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Random, colors: { Color3 }, lit: boolean): number
+function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Random, colors: { Color3 }): number
 	local floor = 0.5
 	local base = at * CFrame.new(0, floor, 0)
 	Place.Piece(set, "tower/foot", base, { Looks = { Stone = "StoneLow" } })
@@ -221,13 +223,8 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 			Place.Collider(set, out * CFrame.new(0, 1.2, 1.3), Vector3.new(0.86, 2.4, 0.1))
 		end
 	end
-	local lamp = Place.Piece(set, "tower/lamp", deck)
-	local flame: Instance? = lamp.Glow
-	if lit and flame then
-		local light = Instance.new("PointLight")
-		light.Range, light.Brightness, light.Color = 40 * set.Scale, 3, Color3.new(1, 0.75, 0.42)
-		light.Parent = flame
-	end
+	Place.Piece(set, "tower/lamp", deck)
+	Place.Lamp(set, deck * CFrame.new(0, 1.47, 0), "tower")
 	return top + floor
 end
 

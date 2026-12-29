@@ -18,7 +18,6 @@ export type Job = {
 	Depth: number?, -- how far the bed or the gap lies below their deck
 	Yard: boolean,
 	Interior: boolean,
-	Lit: boolean,
 }
 
 export type Kind = {
@@ -378,7 +377,7 @@ Kinds.Croft = {
 		end
 		Things.Put(set, "prop/crate_open", house.Base * CFrame.new(random:NextNumber(-1, 1), house.Plan.Floor, -1.1) * CFrame.Angles(0, 0.4, 0))
 		if job.Yard then
-			fence({ Set = set, Random = random, Decay = 1, Yard = true, Interior = true, Lit = false }, 16, 14, "dyke", 3)
+			fence({ Set = set, Random = random, Decay = 1, Yard = true, Interior = true }, 16, 14, "dyke", 3)
 			Things.Stand(set, "yard/wheel", 5.5, 5.8, 0.2)
 		end
 	end,
@@ -665,7 +664,7 @@ Kinds.Lighthouse = {
 		local bands = pick(random, { { white }, { white, white, Color3.new(0.26, 0.045, 0.03) }, { white, Color3.new(0.07, 0.075, 0.075) } })
 		local at = CFrame.new(0, floorOver(job, 0, 0, 6, 6, 0), 0)
 		Place.Way(set, at * CFrame.new(0, 0.5, 2.4))
-		Works.Lighthouse(set, at, random:NextInteger(4, 6), random, bands, job.Lit)
+		Works.Lighthouse(set, at, random:NextInteger(4, 6), random, bands)
 		Shell.Steps(set, at * CFrame.new(0, 0.5, 3.45), true)
 		if job.Interior then
 			Things.Put(set, "prop/chest", at * CFrame.new(1.4, 0.5, -1.5) * CFrame.Angles(0, -0.7, 0))

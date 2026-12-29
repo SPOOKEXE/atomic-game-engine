@@ -9,6 +9,7 @@ export type Look = {
 	Color: Color3?, -- of the part when nobody gives another
 	Values: { [string]: number }?, -- of `Surface.luau`
 	Glass: boolean?,
+	Shader: string?, -- one of `Lights.luau`, for what shines at night
 	Glow: number?,
 	Shadow: boolean?,
 }
@@ -64,8 +65,22 @@ Materials.Looks = {
 	Bottle = { Color = Color3.new(0.03, 0.10, 0.045), Glass = true, Shadow = true },
 	BarkHeld = { Picture = "bark", Values = { moss = 0.22, tones = 0.4, held = 1 } },
 	EndgrainHeld = { Picture = "endgrain", Values = { moss = 0, held = 1 } },
+	-- Wood the sea gave back: grey, clean and without a splinter.
+	Drift = { Picture = "wood", Color = Color3.new(0.98, 0.93, 0.85), Values = { moss = 0, tones = 0.5, bleach = 0.72 } },
+	-- Beach stones, each of another rock.
+	Shingle = { Picture = "rock", Color = Color3.new(0.82, 0.79, 0.74), Values = { moss = 0, tones = 1.5, relief = 0.5 } },
+	-- Kelp and bladder wrack of the last tide, still wet.
+	Kelp = { Picture = "cloth", Color = Color3.new(0.115, 0.080, 0.030), Values = { moss = 0, tones = 1.2, gloss = 0.42, relief = 0.5 } },
 	Glass = { Color = Color3.new(0.20, 0.25, 0.24), Glass = true, Shadow = false },
 	Glow = { Color = Color3.new(1, 0.52, 0.16), Glow = 3, Shadow = false },
+	-- The same wick before anybody has lit it.
+	GlowOut = { Color = Color3.new(0.05, 0.045, 0.04), Shadow = false },
+	-- Panes of a room with a lamp in it. From within they are glass.
+	PaneLit = { Color = Color3.new(1, 0.56, 0.20), Shader = "Pane", Shadow = false },
+	-- The shine round a flame, on a ball.
+	Halo = { Color = Color3.new(1, 0.52, 0.18), Shader = "Halo", Shadow = false },
+	-- Light of a lighthouse on the damp of the air, on a cone.
+	Beam = { Color = Color3.new(1, 0.86, 0.60), Shader = "Beam", Shadow = false },
 } :: { [string]: Look }
 
 -- What things under a roof wear.
@@ -119,6 +134,9 @@ function Materials.Get(name: string): Material
 		placeShader(SHADER, require(script.Parent.Surface) :: any)
 		material.MaterialId = `demoassets/SurvivalIsles/image/{look.Picture}.amat`
 		material.Shader = SHADER
+	elseif look.Shader then
+		placeShader(`Isle{look.Shader}`, (require(script.Parent.Lights) :: any)[look.Shader])
+		material.Shader = `Isle{look.Shader}`
 	elseif look.Glass then
 		placeShader(GLASS, PANE)
 		material.Shader = GLASS
@@ -153,7 +171,7 @@ function Materials.Apply(part: MeshPart, name: string, color: Color3?)
 	assert(look, `no look named '{name}'`)
 	part.Color = color or look.Color or WHITE
 	part.MaterialInstance = Materials.Get(name)
-	if look.Glass then
+	if look.Glass or look.Shader then
 		part.Transparency = 0.55
 	elseif look.Glow then
 		part.EmissiveStrength = look.Glow
