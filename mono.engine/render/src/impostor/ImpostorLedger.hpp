@@ -25,8 +25,10 @@
 #include <vector>
 
 namespace engine::render {
-	// The most atlases at once: 256 MiB of them.
-	inline constexpr size_t MAXIMUM_IMPOSTORS = 16;
+	// The most video memory all atlases take, and how many of them that is where the device
+	// reads blocks (`ImpostorLibrary::Packs`). Where it does not it is a quarter as many.
+	inline constexpr uint64_t IMPOSTOR_BUDGET = 256ull << 20;
+	inline constexpr size_t MAXIMUM_IMPOSTORS = 64;
 	// Vertices a frame may read to know a mesh, a small share of a millisecond.
 	inline constexpr size_t IMPOSTOR_FRAME_VERTICES = 16'384;
 	// Frames nobody has to show an atlas for before another may have its place. Every panel
@@ -164,6 +166,14 @@ namespace engine::render {
 			ImpostorMatch Match;
 		};
 
+		// Says how many atlases there is room for. Those over it go as others are wanted.
+		void Offer(size_t places) {
+			Places = places;
+		}
+		size_t Offered() const {
+			return Places;
+		}
+
 		// Starts a view, dropping what the last one wanted.
 		void Begin(uint64_t frame);
 
@@ -281,6 +291,7 @@ namespace engine::render {
 		void WaitFor(const Asked &asked);
 		void End();
 
+		size_t Places = MAXIMUM_IMPOSTORS;
 		std::unordered_map<uint64_t, Source> Sources;
 		std::unordered_map<uint64_t, Entry> Entries;
 		std::unordered_map<uint64_t, Waiting> Waits;

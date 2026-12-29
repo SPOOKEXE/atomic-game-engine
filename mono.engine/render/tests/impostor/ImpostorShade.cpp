@@ -49,6 +49,9 @@ namespace {
 	// An open wood of one species between 150 and 400 metres away, on ground so wide
 	// that the sun has its middle map.
 	struct ShadeStage : Stage {
+		// Few, so that not many crates fill them.
+		static constexpr size_t PLACES = 16;
+
 		ecs::Store Store{"impostor-shade"};
 		ecs::Entity Field, Species;
 		std::vector<FoliageFieldView> Fields;
@@ -118,7 +121,7 @@ namespace {
 		// Stands as many crates as there are places before the wood, each a mesh of its own.
 		void AddCrates() {
 			FoliageShape crate = FoliageCrateShape();
-			for (size_t mesh = 0; mesh < MAXIMUM_IMPOSTORS; ++mesh) {
+			for (size_t mesh = 0; mesh < PLACES; ++mesh) {
 				// Equal meshes would share one atlas.
 				crate.Mesh.Vertices.front().TexCoord[0] += 0.01f;
 				const core::Name name("impostor-shade.crate" + std::to_string(mesh));
@@ -136,16 +139,17 @@ namespace {
 			}
 			// The library is there from the first frame on.
 			Draws(1);
-			for (int frame = 0; frame < 1500 && Library().Ready() < MAXIMUM_IMPOSTORS; ++frame) {
+			Library().Limit(PLACES);
+			for (int frame = 0; frame < 6000 && Library().Ready() < PLACES; ++frame) {
 				Draws(1);
 				SDL_Delay(1);
 			}
-			CHECK(Library().Ready() == MAXIMUM_IMPOSTORS);
+			CHECK(Library().Ready() == PLACES);
 		}
 		// Until every impostor in view is made or refused.
 		void Settle() {
 			Draws(3);
-			for (int frame = 0; frame < 1200 && Library().WorkSignature() != 0; ++frame) {
+			for (int frame = 0; frame < 6000 && Library().WorkSignature() != 0; ++frame) {
 				Draws(1);
 				SDL_Delay(1);
 			}
@@ -261,7 +265,7 @@ TEST_CASE("shade alone leaves its memory to what is shown", "[render][impostor][
 	const std::vector<scene::DrawInstance> ground = stage.Rows;
 	stage.AddCrates();
 	stage.Draws(60);
-	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
+	CHECK(stage.Library().Held() == ShadeStage::PLACES);
 	CHECK(stage.Counts().ImpostorShades == 0);
 	// And it does not ask again while there is no room.
 	CHECK(stage.Library().WorkSignature() == 0);
@@ -270,7 +274,7 @@ TEST_CASE("shade alone leaves its memory to what is shown", "[render][impostor][
 	stage.Rows = ground;
 	stage.Settle();
 	CHECK(stage.Counts().ImpostorShades == 1);
-	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
+	CHECK(stage.Library().Held() == ShadeStage::PLACES);
 }
 
 TEST_CASE("a wood takes a place from what saves far less", "[render][impostor][gpu]") {
@@ -289,11 +293,11 @@ TEST_CASE("a wood takes a place from what saves far less", "[render][impostor][g
 	stage.Grow(leafy);
 	stage.Settle();
 	CHECK(stage.Counts().Impostors == 1);
-	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
+	CHECK(stage.Library().Held() == ShadeStage::PLACES);
 	// The crate that gave its place up stays a mesh, and does not take it back.
 	stage.Draws(60);
 	CHECK(stage.Counts().Impostors == 1);
-	CHECK(stage.Library().Ready() == MAXIMUM_IMPOSTORS);
+	CHECK(stage.Library().Ready() == ShadeStage::PLACES);
 	CHECK(stage.Library().WorkSignature() == 0);
 }
 

@@ -242,7 +242,7 @@ namespace engine::render {
 	}
 
 	bool ImpostorLedger::Room() {
-		if (Held() < MAXIMUM_IMPOSTORS) return true;
+		if (Held() < Places) return true;
 		Entry *oldest = nullptr;
 		for (auto &[place, entry] : Entries)
 			if (entry.Held && (oldest == nullptr || entry.Used < oldest->Used)) oldest = &entry;
@@ -291,7 +291,7 @@ namespace engine::render {
 		// shown, and only into a place nobody uses. Two that both wait would otherwise
 		// take one place from each other for ever.
 		const auto shades = [&](const Asked &asked) { return ForShade(asked); };
-		const bool busy = Held() >= MAXIMUM_IMPOSTORS && !AnyIdle();
+		const bool busy = Held() >= Places && !AnyIdle();
 		if (busy || !std::ranges::all_of(Wanted, shades)) std::erase_if(Wanted, shades);
 		return !Wanted.empty();
 	}

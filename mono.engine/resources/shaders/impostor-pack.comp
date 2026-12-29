@@ -1,0 +1,384 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Packs one row of an impostor's views, with all its levels, into BC7: a quarter of the
+// memory. SDL copies no buffer into a texture, so `ImpostorLibrary` reads the blocks back
+// and uploads them.
+//
+// A block is one line through the colours of its sixteen pixels, or two. Four ways to spend
+// its 128 bits are tried and the nearest is kept, because leaves beside air, a normal that
+// turns within a block and a level of few pixels each want another:
+//   mode 6  one line in four channels, sixteen steps along it
+//   mode 5  one line in three channels and one channel by itself, four steps each
+//   mode 4  the same with coarser ends, and eight steps for either
+//   mode 7  two sets of pixels with a line each, four steps
+// `EncodeBc7` of TextureEncode.cpp has only the first, which is enough for a painted texture.
+// The layout is in "BC7 Format Mode Reference" of the Direct3D 11 documentation.
+#include "impostor-common.glsl"
+
+layout(local_size_x = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D colourRow;
+layout(set = 0, binding = 1) uniform sampler2D surfaceRow;
+layout(set = 0, binding = 2) uniform sampler2D traitsRow;
+// Of the whole row: image after image, level after level, each line by line.
+layout(std430, set = 1, binding = 0) writeonly buffer Blocks { uvec4 blocks[]; };
+layout(set = 2, binding = 0) uniform Pack {
+	// The level of `colourRow` that has the views in the atlas's own size, the levels an
+	// atlas has, and the blocks of one image.
+	uvec4 Row;
+} pack;
+
+const uint ALL_PIXELS = 0xffffu;
+// The 64 ways the format splits a block in two: the pixels of the second set, and above
+// them which of these leaves out the top bit of its step.
+const uint PACK_SETS[64] = uint[64](
+	0xfccccu, 0xf8888u, 0xfeeeeu, 0xfecc8u, 0xfc880u, 0xffeecu, 0xffec8u, 0xfec80u,
+	0xfc800u, 0xfffecu, 0xffe80u, 0xfe800u, 0xfffe8u, 0xfff00u, 0xffff0u, 0xff000u,
+	0xff710u, 0x2008eu, 0x87100u, 0x208ceu, 0x2008cu, 0x87310u, 0x83100u, 0xf8cceu,
+	0x2088cu, 0x83110u, 0x26666u, 0x2366cu, 0x817e8u, 0x80ff0u, 0x2718eu, 0x2399cu,
+	0xfaaaau, 0xff0f0u, 0x65a5au, 0x833ccu, 0x23c3cu, 0x855aau, 0xf9696u, 0xfa55au,
+	0x273ceu, 0x813c8u, 0x2324cu, 0x23bdcu, 0x26996u, 0xfc33cu, 0xf9966u, 0x60660u,
+	0x60272u, 0x204e4u, 0x64e40u, 0x82720u, 0xfc936u, 0xf936cu, 0x239c6u, 0x2639cu,
+	0xf9336u, 0xf9cc6u, 0xf817eu, 0xfe718u, 0xfccf0u, 0x20fccu, 0x27744u, 0xfee22u
+);
+// Ways to split that are fitted in full, of all that are guessed at.
+const int PACK_SPLITS = 2;
+// How much an error in each channel of each image counts. Coverage draws the outline, and
+// the height says where the views are read, so both show more than a shade of colour does.
+// These gave the best of the scores `ImpostorPicture.cpp` prints.
+const vec4 PACK_CARES[3] = vec4[](vec4(1.0, 1.0, 1.0, 3.0), vec4(1.0, 1.0, 1.0, 6.0), vec4(1.0));
+
+vec4 pixels[16];
+vec4 cares;
+
+// Some pixels as steps along a line.
+struct PackLine {
+	uvec4 Ends[2];
+	uint Low[2];
+	uint Steps[16];
+	float Error;
+};
+
+void Put(inout uvec4 block, inout uint at, uint value, uint count) {
+	uint word = at >> 5u, shift = at & 31u;
+	block[word] |= value << shift;
+	if (shift + count > 32u) block[word + 1u] |= value >> (32u - shift);
+	at += count;
+}
+
+// Where a decoder puts a step between the ends, out of 64.
+uint StepWeight(uint at, uint last) {
+	return (at * 64u + last / 2u) / last;
+}
+
+// What a decoder makes of an end of so many bits.
+uvec4 Widen(uvec4 stored, uint bits) {
+	return (stored << (8u - bits)) | (stored >> (2u * bits - 8u));
+}
+
+// Rounds an end to `bits` a channel, and with `lowBit` to one more bit that all have in
+// common.
+uvec4 RoundEnd(vec4 end, vec4 counts, uint bits, bool lowBit, out uint low) {
+	low = 0u;
+	end = clamp(end, 0.0, 255.0);
+	if (!lowBit) return uvec4(round(end / 255.0 * float((1u << bits) - 1u)));
+	uvec4 best = uvec4(0u);
+	float least = 1e30;
+	for (uint bit = 0u; bit < 2u; ++bit) {
+		vec4 wanted = end / 255.0 * float((2u << bits) - 1u);
+		uvec4 tried = uvec4(clamp(round((wanted - float(bit)) * 0.5), 0.0, float((1u << bits) - 1u)));
+		vec4 off = (vec4(Widen(tried * 2u + bit, bits + 1u)) - end) * counts;
+		float error = dot(off, off);
+		if (error >= least) continue;
+		least = error;
+		best = tried;
+		low = bit;
+	}
+	return best;
+}
+
+// The direction the pixels of a set differ in most.
+vec4 LongestAxis(mat4 spread, int turns) {
+	int longest = 0;
+	for (int row = 1; row < 4; ++row)
+		if (spread[row][row] > spread[longest][longest]) longest = row;
+	// It cannot start square to the answer.
+	vec4 axis = spread[longest];
+	for (int turn = 0; turn < turns; ++turn) {
+		vec4 next = spread * axis;
+		float largest = max(max(abs(next.x), abs(next.y)), max(abs(next.z), abs(next.w)));
+		if (largest <= 0.0) break;
+		axis = next / largest;
+	}
+	return axis;
+}
+
+// Fits a line to the pixels of a set in the channels that count, and once more to the steps
+// it gave them.
+PackLine FitLine(uint set, vec4 counts, uint bits, bool lowBit, uint stepBits) {
+	float number = 0.0;
+	vec4 mean = vec4(0.0);
+	for (int pixel = 0; pixel < 16; ++pixel) {
+		if ((set >> pixel & 1u) == 0u) continue;
+		number += 1.0;
+		mean += pixels[pixel] * counts;
+	}
+	mean /= number;
+	mat4 spread = mat4(0.0);
+	for (int pixel = 0; pixel < 16; ++pixel) {
+		if ((set >> pixel & 1u) == 0u) continue;
+		vec4 off = pixels[pixel] * counts - mean;
+		spread += outerProduct(off, off);
+	}
+	vec4 axis = LongestAxis(spread, 8);
+	float size = dot(axis, axis), least = 0.0, most = 0.0;
+	if (size > 1e-12)
+		for (int pixel = 0; pixel < 16; ++pixel) {
+			if ((set >> pixel & 1u) == 0u) continue;
+			float at = dot(pixels[pixel] * counts - mean, axis) / size;
+			least = min(least, at);
+			most = max(most, at);
+		}
+	vec4 first = mean + axis * least, second = mean + axis * most;
+
+	uint last = (1u << stepBits) - 1u, wide = bits + (lowBit ? 1u : 0u);
+	PackLine best;
+	best.Error = 1e30;
+	for (int round = 0; round < 2; ++round) {
+		PackLine made;
+		made.Ends[0] = RoundEnd(first / max(counts, 1e-3), counts, bits, lowBit, made.Low[0]);
+		made.Ends[1] = RoundEnd(second / max(counts, 1e-3), counts, bits, lowBit, made.Low[1]);
+		uvec4 from = Widen(lowBit ? made.Ends[0] * 2u + made.Low[0] : made.Ends[0], wide);
+		uvec4 to = Widen(lowBit ? made.Ends[1] * 2u + made.Low[1] : made.Ends[1], wide);
+		vec4 along = (vec4(to) - vec4(from)) * counts;
+		float scale = float(last) / max(dot(along, along), 1e-6);
+		float aa = 0.0, ab = 0.0, bb = 0.0;
+		vec4 a = vec4(0.0), b = vec4(0.0);
+		made.Error = 0.0;
+		for (int pixel = 0; pixel < 16; ++pixel) {
+			made.Steps[pixel] = 0u;
+			if ((set >> pixel & 1u) == 0u) continue;
+			vec4 here = pixels[pixel] * counts;
+			uint at = uint(clamp(roundEven(dot(here - vec4(from) * counts, along) * scale), 0.0, float(last)));
+			uint weight = StepWeight(at, last);
+			vec4 off = (vec4((from * (64u - weight) + to * weight + 32u) >> 6u) - pixels[pixel]) * counts;
+			made.Error += dot(off, off);
+			made.Steps[pixel] = at;
+			float far = float(weight) / 64.0, near = 1.0 - far;
+			aa += near * near;
+			ab += near * far;
+			bb += far * far;
+			a += near * here;
+			b += far * here;
+		}
+		if (made.Error >= best.Error) break;
+		best = made;
+		// The ends that suit those steps best.
+		float determinant = aa * bb - ab * ab;
+		if (best.Error <= 0.0 || determinant <= 1e-4) break;
+		first = (a * bb - b * ab) / determinant;
+		second = (b * aa - a * ab) / determinant;
+	}
+	return best;
+}
+
+// The top bit of one step of a set is not stored, so the line is turned round where it is set.
+void TurnLine(inout PackLine line, uint set, uint anchor, uint stepBits) {
+	if (line.Steps[anchor] >> (stepBits - 1u) == 0u) return;
+	uvec4 end = line.Ends[0];
+	line.Ends[0] = line.Ends[1];
+	line.Ends[1] = end;
+	uint low = line.Low[0];
+	line.Low[0] = line.Low[1];
+	line.Low[1] = low;
+	for (int pixel = 0; pixel < 16; ++pixel)
+		if ((set >> pixel & 1u) != 0u) line.Steps[pixel] = (1u << stepBits) - 1u - line.Steps[pixel];
+}
+
+void PutSteps(inout uvec4 block, inout uint at, uint steps[16], uint second, uint stepBits) {
+	for (uint pixel = 0u; pixel < 16u; ++pixel)
+		Put(block, at, steps[pixel], pixel == 0u || pixel == second ? stepBits - 1u : stepBits);
+}
+
+uvec4 WriteWhole(PackLine line) {
+	TurnLine(line, ALL_PIXELS, 0u, 4u);
+	uvec4 block = uvec4(0u);
+	uint at = 0u;
+	Put(block, at, 0x40u, 7u);
+	for (int channel = 0; channel < 4; ++channel)
+		for (int end = 0; end < 2; ++end)
+			Put(block, at, line.Ends[end][channel], 7u);
+	Put(block, at, line.Low[0], 1u);
+	Put(block, at, line.Low[1], 1u);
+	PutSteps(block, at, line.Steps, 0u, 4u);
+	return block;
+}
+
+// `alone` is the channel by itself, which changes places with the last one. Without
+// `coarse` it is mode 5, and with it mode 4.
+uvec4 WriteApart(PackLine three, PackLine one, int alone, bool coarse, uint threeBits, uint oneBits) {
+	TurnLine(three, ALL_PIXELS, 0u, threeBits);
+	TurnLine(one, ALL_PIXELS, 0u, oneBits);
+	uvec4 block = uvec4(0u);
+	uint at = 0u;
+	Put(block, at, coarse ? 0x10u : 0x20u, coarse ? 5u : 6u);
+	Put(block, at, uint(alone + 1) & 3u, 2u);
+	if (coarse) Put(block, at, threeBits == 3u ? 1u : 0u, 1u);
+	for (int channel = 0; channel < 3; ++channel)
+		for (int end = 0; end < 2; ++end)
+			Put(block, at, three.Ends[end][channel == alone ? 3 : channel], coarse ? 5u : 7u);
+	for (int end = 0; end < 2; ++end)
+		Put(block, at, one.Ends[end][alone], coarse ? 6u : 8u);
+	// The shorter steps come first.
+	if (threeBits <= oneBits) {
+		PutSteps(block, at, three.Steps, 0u, threeBits);
+		PutSteps(block, at, one.Steps, 0u, oneBits);
+	} else {
+		PutSteps(block, at, one.Steps, 0u, oneBits);
+		PutSteps(block, at, three.Steps, 0u, threeBits);
+	}
+	return block;
+}
+
+uvec4 WriteSplit(PackLine first, PackLine second, uint split) {
+	uint set = PACK_SETS[split] & ALL_PIXELS, anchor = PACK_SETS[split] >> 16u;
+	TurnLine(first, ALL_PIXELS ^ set, 0u, 2u);
+	TurnLine(second, set, anchor, 2u);
+	uvec4 block = uvec4(0u);
+	uint at = 0u;
+	Put(block, at, 0x80u, 8u);
+	Put(block, at, split, 6u);
+	for (int channel = 0; channel < 4; ++channel) {
+		for (int end = 0; end < 2; ++end)
+			Put(block, at, first.Ends[end][channel], 5u);
+		for (int end = 0; end < 2; ++end)
+			Put(block, at, second.Ends[end][channel], 5u);
+	}
+	for (int end = 0; end < 2; ++end)
+		Put(block, at, first.Low[end], 1u);
+	for (int end = 0; end < 2; ++end)
+		Put(block, at, second.Low[end], 1u);
+	for (int pixel = 0; pixel < 16; ++pixel)
+		first.Steps[pixel] += second.Steps[pixel];
+	PutSteps(block, at, first.Steps, anchor, 2u);
+	return block;
+}
+
+// How far the pixels of a set are from the best line through them, from their sums.
+float BesideLine(mat4 squares, vec4 sum, float number) {
+	mat4 spread = squares - outerProduct(sum, sum) / number;
+	vec4 axis = LongestAxis(spread, 2);
+	float all = spread[0][0] + spread[1][1] + spread[2][2] + spread[3][3];
+	return all - dot(axis, spread * axis) / max(dot(axis, axis), 1e-12);
+}
+
+uvec4 PackBlock() {
+	PackLine line = FitLine(ALL_PIXELS, cares, 7u, true, 4u);
+	uvec4 best = WriteWhole(line);
+	float least = line.Error;
+	if (least <= 16.0) return best;
+
+	mat4 squares = mat4(0.0);
+	vec4 sum = vec4(0.0);
+	for (int pixel = 0; pixel < 16; ++pixel) {
+		vec4 here = pixels[pixel] * cares;
+		squares += outerProduct(here, here);
+		sum += here;
+	}
+	// The channel that goes by itself is the one without which the others are nearest to a line.
+	int alone = 0;
+	float beside = 1e30;
+	for (int channel = 0; channel < 4; ++channel) {
+		vec4 kept = vec4(1.0);
+		kept[channel] = 0.0;
+		float without = BesideLine(matrixCompMult(squares, outerProduct(kept, kept)), sum * kept, 16.0);
+		if (without >= beside) continue;
+		beside = without;
+		alone = channel;
+	}
+	vec4 one = vec4(0.0);
+	one[alone] = 1.0;
+	for (int way = 0; way < 3; ++way) {
+		bool coarse = way > 0;
+		uint threeBits = way == 2 ? 3u : 2u, oneBits = way == 1 ? 3u : 2u;
+		line = FitLine(ALL_PIXELS, cares * (1.0 - one), coarse ? 5u : 7u, false, threeBits);
+		if (line.Error >= least) continue;
+		PackLine channel = FitLine(ALL_PIXELS, cares * one, coarse ? 6u : 8u, false, oneBits);
+		if (line.Error + channel.Error >= least) continue;
+		least = line.Error + channel.Error;
+		best = WriteApart(line, channel, alone, coarse, threeBits, oneBits);
+	}
+
+	uint nearest[PACK_SPLITS];
+	float apart[PACK_SPLITS];
+	for (int place = 0; place < PACK_SPLITS; ++place)
+		apart[place] = 1e30;
+	for (uint split = 0u; split < 64u; ++split) {
+		uint set = PACK_SETS[split] & ALL_PIXELS;
+		mat4 squaresHere = mat4(0.0);
+		vec4 sumHere = vec4(0.0);
+		for (int pixel = 0; pixel < 16; ++pixel) {
+			if ((set >> pixel & 1u) == 0u) continue;
+			vec4 here = pixels[pixel] * cares;
+			squaresHere += outerProduct(here, here);
+			sumHere += here;
+		}
+		float number = float(bitCount(set));
+		float guess = BesideLine(squaresHere, sumHere, number) +
+					  BesideLine(squares - squaresHere, sum - sumHere, 16.0 - number);
+		uint at = split;
+		for (int place = 0; place < PACK_SPLITS; ++place) {
+			if (guess >= apart[place]) continue;
+			float other = apart[place];
+			uint before = nearest[place];
+			apart[place] = guess;
+			nearest[place] = at;
+			guess = other;
+			at = before;
+		}
+	}
+	for (int place = 0; place < PACK_SPLITS; ++place) {
+		if (apart[place] >= least) continue;
+		uint set = PACK_SETS[nearest[place]] & ALL_PIXELS;
+		line = FitLine(ALL_PIXELS ^ set, cares, 5u, true, 2u);
+		if (line.Error >= least) continue;
+		PackLine second = FitLine(set, cares, 5u, true, 2u);
+		if (line.Error + second.Error >= least) continue;
+		least = line.Error + second.Error;
+		best = WriteSplit(line, second, nearest[place]);
+	}
+	return best;
+}
+
+vec4 Stored(uint image, ivec2 at, int level) {
+	if (image == 1u) return texelFetch(surfaceRow, at, level);
+	if (image == 2u) return texelFetch(traitsRow, at, level);
+	// Blocks hold the bytes an sRGB image stores, and a read gives them back linear.
+	vec4 colour = texelFetch(colourRow, at, level);
+	vec3 curve = 1.055 * pow(max(colour.rgb, vec3(0.0031308)), vec3(1.0 / 2.4)) - 0.055;
+	return vec4(mix(curve, colour.rgb * 12.92, lessThanEqual(colour.rgb, vec3(0.0031308))), colour.a);
+}
+
+void main() {
+	uint image = gl_WorkGroupID.y, block = gl_GlobalInvocationID.x;
+	uint side = uint(IMPOSTOR_VIEWS * IMPOSTOR_TILE) / 4u, high = uint(IMPOSTOR_TILE) / 4u;
+	for (uint level = 0u; level < pack.Row.y; ++level) {
+		uint across = side >> level, down = high >> level;
+		if (block >= across * down) {
+			block -= across * down;
+			continue;
+		}
+		ivec2 corner = ivec2(block % across, block / across) * 4;
+		cares = PACK_CARES[image];
+		vec4 most = vec4(0.0);
+		for (int pixel = 0; pixel < 16; ++pixel) {
+			vec4 stored = Stored(image, corner + ivec2(pixel % 4, pixel / 4), int(level + pack.Row.x));
+			pixels[pixel] = round(stored * 255.0);
+			most = max(most, stored);
+		}
+		// Half of an atlas is air, which is mode 6 with nothing in it.
+		blocks[image * pack.Row.z + gl_GlobalInvocationID.x] =
+			most == vec4(0.0) ? uvec4(0x40u, 0u, 0u, 0u) : PackBlock();
+		return;
+	}
+}

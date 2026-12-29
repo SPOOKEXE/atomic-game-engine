@@ -2,7 +2,7 @@
 // once for each thing that looks different, whoever asks for it and however its textures
 // stream, and never by turns for two that want one place.
 
-#include "impostor/ImpostorLedger.hpp"
+#include "impostor/ImpostorLibrary.hpp"
 
 #include "../foliage/FoliageShapes.hpp"
 #include "ContentHash.hpp"
@@ -50,6 +50,13 @@ namespace {
 
 	// The library without its device: a bake is three frames, and what it finds is made up.
 	struct Trial {
+		// Few, so that not many meshes fill them.
+		static constexpr size_t PLACES = 16;
+
+		explicit Trial(size_t places = PLACES) {
+			Ledger.Offer(places);
+		}
+
 		MeshTable Meshes;
 		ImpostorLedger Ledger;
 		uint64_t Frame = 0;
@@ -264,8 +271,8 @@ TEST_CASE("two panels that take turns keep their impostors", "[render][impostor]
 	const std::vector<Wish> left = WishesOf(0, 10), right = WishesOf(10, 20);
 	for (int turn = 0; turn < 2000; ++turn)
 		trial.Show(left), trial.Show(right);
-	CHECK(trial.Bakes == int(MAXIMUM_IMPOSTORS));
-	CHECK(trial.Ledger.Held() == MAXIMUM_IMPOSTORS);
+	CHECK(trial.Bakes == int(Trial::PLACES));
+	CHECK(trial.Ledger.Held() == Trial::PLACES);
 	CHECK(trial.Ledger.WorkSignature() == 0);
 }
 
@@ -312,7 +319,7 @@ TEST_CASE("a still mirror is drawn until its impostors are in it", "[render][imp
 
 TEST_CASE("a place goes to what saves far more, and back without a check", "[render][impostor]") {
 	Trial trial;
-	const int places = int(MAXIMUM_IMPOSTORS);
+	const int places = int(Trial::PLACES);
 	for (int number = 0; number <= places; ++number)
 		trial.Know(number);
 	std::vector<Wish> wishes = WishesOf(0, places);
@@ -336,5 +343,51 @@ TEST_CASE("a place goes to what saves far more, and back without a check", "[ren
 	CHECK(trial.Shown == size_t(places));
 	CHECK(trial.Bakes == places + 2);
 	CHECK(trial.Checks == places + 1);
+	CHECK(trial.Ledger.Held() == Trial::PLACES);
+}
+
+TEST_CASE("a mixed wood is all impostors while one walks and turns in it", "[render][impostor]") {
+	// Seven kinds of tree with six individuals each, and shrubs that are never seen at once.
+	constexpr int TREES = 42, LOOKS = 90, SEEN = 60;
+	Trial trial(MAXIMUM_IMPOSTORS);
+	for (int number = 0; number < LOOKS; ++number)
+		trial.Know(number);
+	const auto view = [&](int turn) {
+		std::vector<Wish> wishes = WishesOf(0, TREES);
+		// What a tree saves goes up and down with where one stands.
+		for (Wish &wish : wishes)
+			wish.Worth *= 1.0 + double((turn * 7 + int(wishes.size())) % 5);
+		for (int shrub = 0; shrub < SEEN - TREES; ++shrub)
+			wishes.push_back({.Mesh = CrateName(TREES + (turn * 9 + shrub) % (LOOKS - TREES)), .Worth = 30.0});
+		return wishes;
+	};
+	trial.Show(view(0), 400);
+	CHECK(trial.Shown == SEEN);
+	CHECK(trial.Bakes == SEEN);
+	size_t least = TREES;
+	for (int turn = 0; turn < 60; ++turn) {
+		const std::vector<Wish> wishes = view(turn);
+		trial.Show(wishes, 300);
+		CHECK(trial.Shown == SEEN);
+		CHECK(trial.Ledger.WorkSignature() == 0);
+		// The trees keep theirs whatever the shrubs do.
+		trial.Show(std::span(wishes).first(TREES));
+		least = std::min(least, trial.Shown);
+	}
+	CHECK(least == TREES);
 	CHECK(trial.Ledger.Held() == MAXIMUM_IMPOSTORS);
+	// Each look was only ever compared once.
+	CHECK(trial.Checks == LOOKS);
+
+	// Where the device reads no blocks the same wood has a quarter of the places, and nothing
+	// is baked by turns for want of them.
+	Trial plain(size_t(IMPOSTOR_BUDGET / ImpostorAtlasBytes(false)));
+	for (int number = 0; number < TREES; ++number)
+		plain.Know(number);
+	plain.Show(WishesOf(0, TREES), 3000);
+	CHECK(plain.Shown == MAXIMUM_IMPOSTORS / 4);
+	CHECK(plain.Bakes == int(MAXIMUM_IMPOSTORS / 4));
+	CHECK(plain.Ledger.WorkSignature() == 0);
+	CHECK(ImpostorAtlasBytes(true) * MAXIMUM_IMPOSTORS <= IMPOSTOR_BUDGET);
+	CHECK(ImpostorAtlasBytes(true) * (MAXIMUM_IMPOSTORS + 1) > IMPOSTOR_BUDGET);
 }

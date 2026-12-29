@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -25,12 +26,40 @@ namespace engine::render {
 		// Frames the working images outlive the last bake.
 		constexpr uint64_t IMPOSTOR_WORK_FRAMES = 240;
 		constexpr uint32_t IMPOSTOR_SIDE = IMPOSTOR_VIEWS * IMPOSTOR_TILE;
-		constexpr uint32_t IMPOSTOR_SHRINKS = std::bit_width(IMPOSTOR_SAMPLES);
+		// The level of a drawn row whose views are as large as the atlas's.
+		constexpr uint32_t IMPOSTOR_SHRUNK = std::bit_width(IMPOSTOR_SAMPLES) - 1;
+		// A row is drawn and shrunk by itself, and takes all its levels into the atlas.
+		constexpr uint32_t IMPOSTOR_ROW_LEVELS = IMPOSTOR_SHRUNK + IMPOSTOR_LEVELS;
+		// Blocks of 4 by 4 pixels are 16 bytes, and one image of an atlas has so many.
+		constexpr uint32_t IMPOSTOR_BLOCK = 4, IMPOSTOR_BLOCK_BYTES = 16;
+		constexpr uint32_t ImpostorBlocks() {
+			uint32_t blocks = 0;
+			for (uint32_t level = 0; level < IMPOSTOR_LEVELS; ++level) {
+				const uint32_t across = (IMPOSTOR_SIDE >> level) / IMPOSTOR_BLOCK;
+				blocks += across * across;
+			}
+			return blocks;
+		}
+		constexpr uint32_t IMPOSTOR_BLOCKS = ImpostorBlocks();
+		constexpr uint32_t IMPOSTOR_PACKED_BYTES =
+			IMPOSTOR_BLOCKS * IMPOSTOR_BLOCK_BYTES * uint32_t(IMPOSTOR_FORMATS.size());
+		// The same for one row of views.
+		constexpr uint32_t IMPOSTOR_ROW_BLOCKS = IMPOSTOR_BLOCKS / IMPOSTOR_VIEWS;
+		constexpr uint32_t IMPOSTOR_ROW_BYTES = IMPOSTOR_PACKED_BYTES / IMPOSTOR_VIEWS;
+		constexpr uint32_t IMPOSTOR_PACK_GROUP = 16;
+		static_assert(IMPOSTOR_BLOCKS % (IMPOSTOR_VIEWS * IMPOSTOR_PACK_GROUP) == 0);
 		// From here on a pixel of a check counts as covered: half of its 16 samples. Drivers
 		// store that half as 127 or as 128, so the limit lies between it and 7 samples.
 		constexpr uint8_t IMPOSTOR_COVERED = 120;
 		// `IMPOSTOR_GAIN` of `impostor-common.glsl`.
 		constexpr float IMPOSTOR_GAIN = 2.0f;
+
+		// `IMPOSTOR_FORMATS` in blocks.
+		constexpr std::array<SDL_GPUTextureFormat, IMPOSTOR_FORMATS.size()> IMPOSTOR_PACKED_FORMATS{
+			SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB,
+			SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM,
+			SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM,
+		};
 
 		constexpr SDL_GPUTextureUsageFlags IMPOSTOR_DRAWN =
 			SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
@@ -65,6 +94,19 @@ namespace engine::render {
 			info.layer_count_or_depth = 1;
 			info.num_levels = levels;
 			return gpu::CreateTexture(device, &info);
+		}
+
+		// The blocks come row by row with all levels of all images in each, and an upload wants
+		// every level of an image in one piece.
+		void GatherRows(const std::byte *rows, std::byte *images) {
+			for (size_t image = 0; image < IMPOSTOR_FORMATS.size(); ++image)
+				for (uint32_t level = 0; level < IMPOSTOR_LEVELS; ++level) {
+					const uint32_t across = (IMPOSTOR_SIDE >> level) / IMPOSTOR_BLOCK;
+					const size_t bytes = size_t(across) * across / IMPOSTOR_VIEWS * IMPOSTOR_BLOCK_BYTES;
+					for (uint32_t row = 0; row < IMPOSTOR_VIEWS; ++row, images += bytes)
+						std::memcpy(images, rows + size_t(row) * IMPOSTOR_ROW_BYTES, bytes);
+					rows += bytes;
+				}
 		}
 
 		void DropImage(SDL_GPUDevice *device, SDL_GPUTexture *&image) {
@@ -226,6 +268,11 @@ namespace engine::render {
 		SDL_SetGPUScissor(pass, &scissor);
 	}
 
+	uint64_t ImpostorAtlasBytes(bool packed) {
+		return packed ? IMPOSTOR_PACKED_BYTES
+					  : IMPOSTOR_FORMATS.size() * ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_SIDE, IMPOSTOR_LEVELS);
+	}
+
 	// --- What is asked for ----------------------------------------------------
 
 	void ImpostorLibrary::Begin(SDL_GPUDevice *device, uint64_t frame) {
@@ -243,15 +290,15 @@ namespace engine::render {
 	}
 
 	uint64_t ImpostorLibrary::Bytes() const {
-		return (Ledger.Held() + (Spare.Colour != nullptr ? 1 : 0)) * 3 *
-			   ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_SIDE, IMPOSTOR_LEVELS);
+		return (Ledger.Held() + (Spare.Colour != nullptr ? 1 : 0)) * ImpostorAtlasBytes(Packs());
 	}
 
 	uint64_t ImpostorLibrary::WorkBytes() const {
 		if (RowDepth == nullptr) return 0;
 		constexpr uint32_t WIDE = IMPOSTOR_SIDE * IMPOSTOR_SAMPLES, HIGH = IMPOSTOR_TILE * IMPOSTOR_SAMPLES;
-		return 3 * ImpostorBytes(WIDE, HIGH, IMPOSTOR_SHRINKS) + ImpostorBytes(WIDE, HIGH, 1) +
-			   6 * ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_TILE, 1);
+		return 3 * ImpostorBytes(WIDE, HIGH, IMPOSTOR_ROW_LEVELS) + ImpostorBytes(WIDE, HIGH, 1) +
+			   6 * ImpostorBytes(IMPOSTOR_SIDE, IMPOSTOR_TILE, 1) +
+			   (Blocks != nullptr ? IMPOSTOR_ROW_BYTES + 2 * uint64_t(IMPOSTOR_PACKED_BYTES) : 0);
 	}
 
 	void ImpostorLibrary::Bind(SDL_GPURenderPass *pass, const ImpostorAtlas &atlas) const {
@@ -296,6 +343,13 @@ namespace engine::render {
 			ENGINE_WARN("impostors: far meshes keep their coarsest level: {}", SDL_GetError());
 			return false;
 		}
+		if (std::ranges::all_of(IMPOSTOR_PACKED_FORMATS, [&](SDL_GPUTextureFormat format) {
+				return SDL_GPUTextureSupportsFormat(
+					state.Device, format, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_SAMPLER
+				);
+			}))
+			PackPipeline = state.LoadComputePipeline("impostor-pack.comp", 3, 0, 0, 1, IMPOSTOR_PACK_GROUP, 1);
+		Ledger.Offer(std::min(Most, size_t(IMPOSTOR_BUDGET / ImpostorAtlasBytes(Packs()))));
 		return true;
 	}
 
@@ -305,7 +359,7 @@ namespace engine::render {
 		bool made = true;
 		for (size_t image = 0; image < RowImages.size(); ++image) {
 			RowImages[image] = ImpostorImage(
-				state.Device, IMPOSTOR_FORMATS[image], IMPOSTOR_DRAWN, WIDE, HIGH, IMPOSTOR_SHRINKS
+				state.Device, IMPOSTOR_FORMATS[image], IMPOSTOR_DRAWN, WIDE, HIGH, IMPOSTOR_ROW_LEVELS
 			);
 			made = made && RowImages[image] != nullptr;
 		}
@@ -319,6 +373,17 @@ namespace engine::render {
 		info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 		info.size = 3 * IMPOSTOR_SIDE * IMPOSTOR_TILE * 4;
 		Readback = gpu::CreateTransferBuffer(state.Device, &info);
+		if (Packs()) {
+			const SDL_GPUBufferCreateInfo blocks{
+				SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, IMPOSTOR_ROW_BYTES, 0
+			};
+			Blocks = gpu::CreateBuffer(state.Device, &blocks);
+			info.size = IMPOSTOR_PACKED_BYTES;
+			BlocksDown = gpu::CreateTransferBuffer(state.Device, &info);
+			info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+			BlocksUp = gpu::CreateTransferBuffer(state.Device, &info);
+			made = made && Blocks != nullptr && BlocksDown != nullptr && BlocksUp != nullptr;
+		}
 		RowDepth = ImpostorImage(
 			state.Device, state.DepthFormat, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, WIDE, HIGH, 1
 		);
@@ -336,7 +401,9 @@ namespace engine::render {
 		DropImage(device, ImpostorPicture);
 		DropImage(device, CoarsePicture);
 		if (Fence != nullptr) SDL_ReleaseGPUFence(device, std::exchange(Fence, nullptr));
-		if (Readback != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(Readback, nullptr));
+		for (SDL_GPUTransferBuffer **const buffer : {&Readback, &BlocksDown, &BlocksUp})
+			if (*buffer != nullptr) gpu::ReleaseTransferBuffer(device, std::exchange(*buffer, nullptr));
+		if (Blocks != nullptr) gpu::ReleaseBuffer(device, std::exchange(Blocks, nullptr));
 	}
 
 	void ImpostorLibrary::DropAtlas(SDL_GPUDevice *device, ImpostorAtlas &atlas) {
@@ -407,8 +474,8 @@ namespace engine::render {
 			for (size_t image = 0; image < made.size() && !given; ++image)
 				*made[image] = ImpostorImage(
 					state.Device,
-					IMPOSTOR_FORMATS[image],
-					IMPOSTOR_DRAWN,
+					Packs() ? IMPOSTOR_PACKED_FORMATS[image] : IMPOSTOR_FORMATS[image],
+					SDL_GPU_TEXTUREUSAGE_SAMPLER,
 					IMPOSTOR_SIDE,
 					IMPOSTOR_SIDE,
 					IMPOSTOR_LEVELS
@@ -427,34 +494,123 @@ namespace engine::render {
 				return true;
 			}
 		}
-		atlas.Revision = Frame;
 		std::array<ImpostorAxes, IMPOSTOR_VIEWS> axes;
 		for (uint32_t column = 0; column < IMPOSTOR_VIEWS; ++column)
 			axes[column] = ImpostorAxesAt({float(column), float(Row)});
 		if (!DrawRow(command, subject, subject.Draw, atlas.Box, axes)) return false;
 		if (Column < IMPOSTOR_VIEWS) return true;
 		Column = 0;
+		if (Packs()) {
+			if (!Pack(command)) return false;
+			++Row;
+			return true;
+		}
 		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
 		if (copy == nullptr) return false;
+		atlas.Revision = Frame;
 		const std::array<SDL_GPUTexture *, 3> into{atlas.Colour, atlas.Surface, atlas.Traits};
-		for (size_t image = 0; image < into.size(); ++image) {
-			SDL_GPUTextureLocation from{}, to{};
-			from.texture = RowImages[image];
-			from.mip_level = IMPOSTOR_SHRINKS - 1;
-			to.texture = into[image];
-			to.y = Row * IMPOSTOR_TILE;
-			SDL_CopyGPUTextureToTexture(copy, &from, &to, IMPOSTOR_SIDE, IMPOSTOR_TILE, 1, false);
-		}
+		for (size_t image = 0; image < into.size(); ++image)
+			for (uint32_t level = 0; level < IMPOSTOR_LEVELS; ++level) {
+				SDL_GPUTextureLocation from{}, to{};
+				from.texture = RowImages[image];
+				from.mip_level = IMPOSTOR_SHRUNK + level;
+				to.texture = into[image];
+				to.mip_level = level;
+				to.y = Row * (IMPOSTOR_TILE >> level);
+				SDL_CopyGPUTextureToTexture(
+					copy, &from, &to, IMPOSTOR_SIDE >> level, IMPOSTOR_TILE >> level, 1, false
+				);
+			}
 		SDL_EndGPUCopyPass(copy);
-		if (++Row < IMPOSTOR_VIEWS) return true;
-		for (SDL_GPUTexture *const image : into)
-			SDL_GenerateMipmapsForGPUTexture(command, image);
+		if (++Row == IMPOSTOR_VIEWS) Finish(entry);
+		return true;
+	}
+
+	bool ImpostorLibrary::Fetch(SDL_GPUCommandBuffer *command, uint32_t row) {
+		SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+		if (copy == nullptr) return false;
+		const SDL_GPUBufferRegion from{Blocks, 0, IMPOSTOR_ROW_BYTES};
+		const SDL_GPUTransferBufferLocation to{BlocksDown, row * IMPOSTOR_ROW_BYTES};
+		gpu::DownloadBuffer(copy, &from, &to, "impostor blocks");
+		SDL_EndGPUCopyPass(copy);
+		return true;
+	}
+
+	bool ImpostorLibrary::Pack(SDL_GPUCommandBuffer *command) {
+		if (Row > 0 && !Fetch(command, Row - 1)) return false;
+		const SDL_GPUStorageBufferReadWriteBinding into{Blocks, false, 0, 0, 0};
+		SDL_GPUComputePass *const pass = SDL_BeginGPUComputePass(command, nullptr, 0, &into, 1);
+		if (pass == nullptr) return false;
+		SDL_BindGPUComputePipeline(pass, PackPipeline);
+		std::array<SDL_GPUTextureSamplerBinding, 3> rows;
+		for (size_t image = 0; image < rows.size(); ++image)
+			rows[image] = {RowImages[image], Clamp};
+		SDL_BindGPUComputeSamplers(pass, 0, rows.data(), Uint32(rows.size()));
+		// `Pack` of `impostor-pack.comp`.
+		const std::array<uint32_t, 4> row{IMPOSTOR_SHRUNK, IMPOSTOR_LEVELS, IMPOSTOR_ROW_BLOCKS};
+		SDL_PushGPUComputeUniformData(command, 0, row.data(), sizeof(row));
+		SDL_DispatchGPUCompute(pass, IMPOSTOR_ROW_BLOCKS / IMPOSTOR_PACK_GROUP, Uint32(rows.size()), 1);
+		SDL_EndGPUComputePass(pass);
+		return true;
+	}
+
+	void ImpostorLibrary::Carry(
+		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, ImpostorLedger::Entry &entry
+	) {
+		if (Fence == nullptr) {
+			// All rows were submitted with earlier frames, and only the last is still to fetch.
+			SDL_GPUCommandBuffer *const own = SDL_AcquireGPUCommandBuffer(state.Device);
+			if (own == nullptr) return;
+			if (!Fetch(own, IMPOSTOR_VIEWS - 1)) {
+				SDL_CancelGPUCommandBuffer(own);
+				return;
+			}
+			Fence = SDL_SubmitGPUCommandBufferAndAcquireFence(own);
+			if (Fence == nullptr) Abandon();
+			return;
+		}
+		if (!SDL_QueryGPUFence(state.Device, Fence)) return;
+		SDL_ReleaseGPUFence(state.Device, std::exchange(Fence, nullptr));
+		const void *const from = SDL_MapGPUTransferBuffer(state.Device, BlocksDown, false);
+		void *const to = from == nullptr ? nullptr : SDL_MapGPUTransferBuffer(state.Device, BlocksUp, true);
+		if (to != nullptr) {
+			GatherRows(static_cast<const std::byte *>(from), static_cast<std::byte *>(to));
+			SDL_UnmapGPUTransferBuffer(state.Device, BlocksUp);
+		}
+		if (from != nullptr) SDL_UnmapGPUTransferBuffer(state.Device, BlocksDown);
+		SDL_GPUCopyPass *const copy = to == nullptr ? nullptr : SDL_BeginGPUCopyPass(command);
+		if (copy == nullptr) {
+			Abandon();
+			return;
+		}
+		uint32_t offset = 0;
+		for (SDL_GPUTexture *const image : {entry.Atlas.Colour, entry.Atlas.Surface, entry.Atlas.Traits})
+			for (uint32_t level = 0; level < IMPOSTOR_LEVELS; ++level) {
+				const uint32_t side = IMPOSTOR_SIDE >> level;
+				const uint32_t bytes = side * side / (IMPOSTOR_BLOCK * IMPOSTOR_BLOCK) * IMPOSTOR_BLOCK_BYTES;
+				SDL_GPUTextureTransferInfo blocks{};
+				blocks.transfer_buffer = BlocksUp;
+				blocks.offset = offset;
+				SDL_GPUTextureRegion region{};
+				region.texture = image;
+				region.mip_level = level;
+				region.w = region.h = side;
+				region.d = 1;
+				gpu::UploadTexture(copy, &blocks, &region, false, bytes, "impostor blocks");
+				offset += bytes;
+			}
+		SDL_EndGPUCopyPass(copy);
+		Recorded = GpuCommandIdentity(command);
+		entry.Atlas.Revision = Frame;
+		Finish(entry);
+	}
+
+	void ImpostorLibrary::Finish(ImpostorLedger::Entry &entry) {
 		entry.State = ImpostorLedger::Stage::Checking;
 		// What is known already is not compared again.
 		Checked = entry.Judged;
 		Count(RenderCounter::ImpostorBakes, 1);
 		++Baked;
-		return true;
 	}
 
 	bool ImpostorLibrary::Check(
@@ -479,7 +635,7 @@ namespace engine::render {
 		if (copy == nullptr) return false;
 		SDL_GPUTextureLocation from{}, to{};
 		from.texture = RowImages[0];
-		from.mip_level = IMPOSTOR_SHRINKS - 1;
+		from.mip_level = IMPOSTOR_SHRUNK;
 		to.texture = coarse ? CoarsePicture : MeshPicture;
 		SDL_CopyGPUTextureToTexture(copy, &from, &to, IMPOSTOR_SIDE, IMPOSTOR_TILE, 1, false);
 		SDL_EndGPUCopyPass(copy);
@@ -608,12 +764,17 @@ namespace engine::render {
 		if (Worked == Frame) return;
 		ENGINE_PROFILE_CAT("bake impostors", core::ProfileCategory::Render);
 		Ledger.Read(state.Meshes);
-		// A drawn check is finished whether its mesh is still in view or not.
-		if (const ImpostorLedger::Entry *const making = Ledger.Making();
-			making != nullptr && making->State == ImpostorLedger::Stage::Checking && Checked) {
+		// A drawn atlas and a drawn check are finished whether their mesh is still in view or
+		// not.
+		ImpostorLedger::Entry *const making = Ledger.Making();
+		const bool checking = making != nullptr && making->State == ImpostorLedger::Stage::Checking;
+		const bool packed = making != nullptr && !checking && Packs() && Row == IMPOSTOR_VIEWS;
+		if (packed || (checking && Checked)) {
 			Worked = MadeAt = Frame;
 			if (Recorded != nullptr) return;
-			if (making->Judged) {
+			if (packed) {
+				Carry(state, command, *making);
+			} else if (making->Judged) {
 				Ledger.Answer();
 				Rewind();
 			} else {
@@ -662,6 +823,8 @@ namespace engine::render {
 		ReleaseWork(device);
 		if (CheckPipeline != nullptr)
 			SDL_ReleaseGPUGraphicsPipeline(device, std::exchange(CheckPipeline, nullptr));
+		if (PackPipeline != nullptr)
+			SDL_ReleaseGPUComputePipeline(device, std::exchange(PackPipeline, nullptr));
 		if (Clamp != nullptr) SDL_ReleaseGPUSampler(device, std::exchange(Clamp, nullptr));
 		Tried = false;
 	}

@@ -30,6 +30,7 @@
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -42,7 +43,7 @@ namespace engine::render {
 	// `impostor-common.glsl`.
 	inline constexpr uint32_t IMPOSTOR_TILE = 64;
 	inline constexpr uint32_t IMPOSTOR_VIEWS = 16;
-	// Mips of an atlas. The last has tiles of four pixels.
+	// Mips of an atlas. The last has tiles of four pixels, which is one block of a packed one.
 	inline constexpr uint32_t IMPOSTOR_LEVELS = 5;
 	// How many times finer than the atlas a view is drawn before it is averaged.
 	inline constexpr uint32_t IMPOSTOR_SAMPLES = 4;
@@ -93,6 +94,10 @@ namespace engine::render {
 		glm::vec4 Centre{0.0f};
 		glm::vec4 Half{1.0f};
 	};
+
+	// Bytes of one atlas: a byte a pixel in each image where the device reads BC7, and
+	// four where it does not.
+	uint64_t ImpostorAtlasBytes(bool packed);
 
 	class ImpostorLibrary {
 	  public:
@@ -153,6 +158,15 @@ namespace engine::render {
 		size_t Held() const {
 			return Ledger.Held();
 		}
+		// Leaves less room than `IMPOSTOR_BUDGET` does, for a test that fills it.
+		void Limit(size_t places) {
+			Most = places;
+			Ledger.Offer(std::min(Ledger.Offered(), Most));
+		}
+		// Whether finished atlases are kept in blocks.
+		bool Packs() const {
+			return PackPipeline != nullptr;
+		}
 		// Bytes of the atlases, and of what a bake needs beside them.
 		uint64_t Bytes() const;
 		uint64_t WorkBytes() const;
@@ -193,6 +207,15 @@ namespace engine::render {
 			const ImpostorSubject &subject,
 			ImpostorLedger::Entry &entry
 		);
+		// Copies a packed row to its part of `BlocksDown`.
+		bool Fetch(SDL_GPUCommandBuffer *command, uint32_t row);
+		// Packs a drawn row into `Blocks`, after the row before it is fetched from there.
+		bool Pack(SDL_GPUCommandBuffer *command);
+		// Brings the packed atlas from `BlocksDown` into its images, without waiting for the
+		// device.
+		void Carry(RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, ImpostorLedger::Entry &entry);
+		// All views are in the atlas.
+		void Finish(ImpostorLedger::Entry &entry);
 		bool Check(SDL_GPUCommandBuffer *command, const ImpostorSubject &subject, const ImpostorAtlas &atlas);
 		// Reads a drawn check back and has it compared, without waiting for the device or for
 		// the comparison.
@@ -203,6 +226,7 @@ namespace engine::render {
 		static void DropAtlas(SDL_GPUDevice *device, ImpostorAtlas &atlas);
 
 		ImpostorLedger Ledger;
+		size_t Most = MAXIMUM_IMPOSTORS;
 		// The images of an atlas nobody has.
 		ImpostorAtlas Spare;
 		uint64_t Frame = 0;
@@ -230,6 +254,8 @@ namespace engine::render {
 		};
 
 		SDL_GPUGraphicsPipeline *CheckPipeline = nullptr;
+		// Null where the device cannot read what it makes.
+		SDL_GPUComputePipeline *PackPipeline = nullptr;
 		SDL_GPUSampler *Clamp = nullptr;
 		bool Tried = false;
 
@@ -239,6 +265,9 @@ namespace engine::render {
 		// The check's three pictures, and where they are read back.
 		SDL_GPUTexture *MeshPicture = nullptr, *ImpostorPicture = nullptr, *CoarsePicture = nullptr;
 		SDL_GPUTransferBuffer *Readback = nullptr;
+		// The blocks of one row, and those of a whole atlas on their way into its images.
+		SDL_GPUBuffer *Blocks = nullptr;
+		SDL_GPUTransferBuffer *BlocksDown = nullptr, *BlocksUp = nullptr;
 		SDL_GPUFence *Fence = nullptr;
 	};
 

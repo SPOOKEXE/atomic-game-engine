@@ -406,7 +406,8 @@ TEST_CASE("an automatic part changes over by its size, once enough of them do", 
 
 TEST_CASE("impostors stay within their memory, and the unused give way", "[render][impostor][gpu]") {
 	PartImpostorStage stage(320, 180);
-	constexpr size_t MESHES = MAXIMUM_IMPOSTORS + 2;
+	// Fewer places than there are, so that not many meshes fill them.
+	constexpr size_t PLACES = 16, MESHES = PLACES + 2;
 	FoliageShape crate = FoliageCrateShape();
 	std::vector<std::string> names;
 	for (size_t mesh = 0; mesh < MESHES; ++mesh) {
@@ -430,14 +431,15 @@ TEST_CASE("impostors stay within their memory, and the unused give way", "[rende
 	fill(0, MESHES);
 	// Two of them never get one while all are in view.
 	stage.Draw();
-	for (int frame = 0; frame < 1200 && stage.Counts().Shown < MAXIMUM_IMPOSTORS; ++frame) {
+	RendererAccess::State(stage.Fixture.Render)->Impostors->Limit(PLACES);
+	for (int frame = 0; frame < 6000 && stage.Counts().Shown < PLACES; ++frame) {
 		stage.Draw();
 		SDL_Delay(1);
 	}
-	CHECK(stage.Counts().Shown == MAXIMUM_IMPOSTORS);
+	CHECK(stage.Counts().Shown == PLACES);
 	for (int frame = 0; frame < 20; ++frame)
 		stage.Draw();
-	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
+	CHECK(stage.Library().Held() == PLACES);
 	// Those two do not keep a still picture being drawn again.
 	CHECK(stage.Library().WorkSignature() == 0);
 	CHECK(stage.Library().Bytes() <= uint64_t(256) << 20);
@@ -453,7 +455,7 @@ TEST_CASE("impostors stay within their memory, and the unused give way", "[rende
 	fill(MESHES - 4, MESHES);
 	stage.Settle();
 	CHECK(stage.Counts().Shown == 4);
-	CHECK(stage.Library().Held() == MAXIMUM_IMPOSTORS);
+	CHECK(stage.Library().Held() == PLACES);
 
 	// The same crate under a new name is there at once, and nothing is baked for it.
 	stage.Know("impostor.crate-again", crate);
