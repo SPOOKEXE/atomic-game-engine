@@ -5,7 +5,10 @@
 // where a tuft reaches as high as the slice.
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec3 inPlace;
-layout(location = 2) in vec4 inPainted[4];
+layout(location = 2) in vec4 inPainted0;
+layout(location = 3) in vec4 inPainted1;
+layout(location = 4) in vec4 inPainted2;
+layout(location = 5) in vec4 inPainted3;
 layout(location = 6) in float inShore;
 layout(location = 7) flat in float inAbove;
 
@@ -21,7 +24,8 @@ layout(location = 7) flat in float inAbove;
 
 void main() {
 	vec3 normal = normalize(inNormal);
-	TerrainCovers covers = TerrainCoversAt(inPlace, normal, inPainted, inShore);
+	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);
+	TerrainCovers covers = TerrainCoversAt(inPlace, normal, painted, inShore);
 	TurfStand stand = TurfStandAt(inPlace, covers.Ids, covers.Weights, covers.FarShare, inShore);
 	if (inAbove >= stand.Tall) discard;
 	// Along the ground a pixel is far longer than wide, and the slices over each other hide

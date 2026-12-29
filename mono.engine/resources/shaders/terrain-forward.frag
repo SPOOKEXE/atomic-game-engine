@@ -5,7 +5,10 @@
 // mirrors, doorways and wormholes. The sun, its near shadow map, the sky and fog.
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec3 inPlace;
-layout(location = 2) in vec4 inPainted[4];
+layout(location = 2) in vec4 inPainted0;
+layout(location = 3) in vec4 inPainted1;
+layout(location = 4) in vec4 inPainted2;
+layout(location = 5) in vec4 inPainted3;
 layout(location = 6) in float inShore;
 
 layout(location = 0) out vec4 outColour;
@@ -46,7 +49,8 @@ float SunShare(vec3 normal) {
 }
 
 void main() {
-	TerrainSurface surface = TerrainAt(inPlace, normalize(inNormal), inPainted, inShore);
+	vec4 painted[4] = vec4[4](inPainted0, inPainted1, inPainted2, inPainted3);
+	TerrainSurface surface = TerrainAt(inPlace, normalize(inNormal), painted, inShore);
 	vec3 normal = surface.Normal;
 	vec3 toLight = -normalize(light.Direction.xyz);
 	float lambert = max(dot(normal, toLight), 0.0);

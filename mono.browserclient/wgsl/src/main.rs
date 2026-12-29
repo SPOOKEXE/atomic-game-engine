@@ -17,7 +17,11 @@ fn main() {
     for file in &files {
         let result = std::fs::read(file)
             .map_err(|error| error.to_string())
-            .and_then(|words| atomic_wgsl::translate(&words));
+            // A page starts a fresh module after a panic. Here the next file just goes on.
+            .and_then(|words| {
+                std::panic::catch_unwind(|| atomic_wgsl::translate(&words))
+                    .unwrap_or_else(|_| Err("the translator panicked".into()))
+            });
         match (result, &out) {
             (Ok(text), Some(folder)) => {
                 let name = Path::new(file).with_extension("wgsl");

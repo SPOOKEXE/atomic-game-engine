@@ -27,7 +27,7 @@ layout(set = 0, binding = 2, std430) readonly buffer Precipitation { vec4 rows[]
 #include "weather-vortex.glsl"
 layout(set = 1, binding = 0, std430) buffer States { vec4 rows[]; } states;
 // A count, then two rows a splash: where and when, then which way is up and its size.
-layout(set = 1, binding = 1, std430) buffer Splashes { uvec4 count; vec4 rows[]; } splashes;
+layout(set = 1, binding = 1, std430) buffer Splashes { uint count; uint unused[3]; vec4 rows[]; } splashes;
 layout(set = 2, binding = 0) uniform Field {
 	vec4 centreDelta;
 	vec4 rotation;
@@ -171,7 +171,7 @@ void Splash(uint index) {
 	if (field.sampleOptions.y == FOLLOWS_MAP &&
 		float(Mix(seed ^ 0x53504c41u) >> 8u) * (1.0 / 16777216.0) * field.rates.z >= PrecipitationAt(field.map, at).Rates.x)
 		return;
-	uint slot = atomicAdd(splashes.count.x, 1u) % capacity;
+	uint slot = atomicAdd(splashes.count, 1u) % capacity;
 	splashes.rows[slot * 2u] = vec4(at, field.splash.z);
 	splashes.rows[slot * 2u + 1u] = vec4(-fall, 1.0);
 }

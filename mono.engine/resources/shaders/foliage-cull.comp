@@ -17,7 +17,8 @@ layout(set = 0, binding = 1, std430) readonly buffer Batches { FoliageBatch rows
 layout(set = 0, binding = 2, std430) readonly buffer Species { FoliageSpecies rows[]; } species;
 layout(set = 0, binding = 3, std430) readonly buffer Plants { FoliagePlant rows[]; } plants;
 // Each bucket's count, where its list starts and how much it holds.
-layout(set = 1, binding = 0, std430) buffer Buckets { uvec4 rows[]; } buckets;
+struct Bucket { uint Count, First, Room, Unused; };
+layout(set = 1, binding = 0, std430) buffer Buckets { Bucket rows[]; } buckets;
 layout(set = 1, binding = 1, std430) writeonly buffer Visible { uvec2 rows[]; } visible;
 layout(set = 2, binding = 0) uniform Cull {
 	// The near plane is the fifth.
@@ -34,9 +35,8 @@ layout(set = 2, binding = 0) uniform Cull {
 } cull;
 
 void File(uint bucket, uint plant, uint word) {
-	uvec4 row = buckets.rows[bucket];
-	uint at = atomicAdd(buckets.rows[bucket].x, 1u);
-	if (at < row.z) visible.rows[row.y + at] = uvec2(plant, word);
+	uint at = atomicAdd(buckets.rows[bucket].Count, 1u);
+	if (at < buckets.rows[bucket].Room) visible.rows[buckets.rows[bucket].First + at] = uvec2(plant, word);
 }
 
 // Whether no plant of a batch is in the picture, or all are too far away.
