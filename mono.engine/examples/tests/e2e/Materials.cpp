@@ -285,10 +285,13 @@ TEST_CASE(
 	Store &store = hall.World;
 	REQUIRE(engine::scene::ResolveMaterials(store) == 10);
 
-	// Each exhibit wears all four outputs of its own script-authored graph.
+	// Each exhibit wears all four outputs of its own script-authored graph, which the server
+	// keeps where no client is sent it.
+	const Entity storage = store.FindFirstRoot("ServerStorage");
+	REQUIRE(storage != engine::ecs::NULL_ENTITY);
 	const auto wears = [&](const char *partName, const char *graphName, float emissive) {
 		INFO(partName);
-		const Entity graph = InScene(store, graphName);
+		const Entity graph = store.FindFirstChild(storage, graphName);
 		REQUIRE(graph != engine::ecs::NULL_ENTITY);
 		const auto *row = store.Get<engine::scene::ImageGraph>(graph);
 		REQUIRE(row != nullptr);

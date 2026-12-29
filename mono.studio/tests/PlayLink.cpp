@@ -279,6 +279,7 @@ namespace {
 				engine::script::MakeScript(store, engine::examples::ExamplePath(script), script);
 			REQUIRE(program != engine::ecs::NULL_ENTITY);
 			REQUIRE(store.SetParent(program, store.FindFirstRoot("ServerScriptService")));
+			(void)engine::examples::MountSceneLibraries(store, program, script);
 			REQUIRE(
 				engine::examples::MountDemoCamera(store, engine::examples::ExamplePath(script)) !=
 				engine::ecs::NULL_ENTITY
@@ -4225,4 +4226,58 @@ TEST_CASE("a presenting authority's cloth drawing stays off the play link", "[st
 	CHECK(shown.ClientPole.X != 0.0f);
 	CHECK(shown.ClientColour == engine::core::Color3(1, 0, 0));
 	CHECK(shown.ClientWind == Vector3(5, 0, 0));
+}
+
+TEST_CASE(
+	"a player who joins late, or joins again, sees the moment the others see", "[studio][playlink][workshop]"
+) {
+	const RestoreAssets restoreAssets;
+	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base());
+	Fixture fixture;
+	engine::core::Paths::SetAssetsOverride(engine::core::Paths::Base().parent_path() / "assets");
+	StartStudioAuthorityDemo(fixture, "Workshop.luau");
+
+	// What a client made of the workshop: its vase's vertices and the pyramid's apex.
+	struct Seen {
+		size_t Vase = 0;
+		float Apex = 0.0f;
+	};
+	const auto look = [&](WorldId world) {
+		Seen seen;
+		fixture.Worlds.Enter(world, [&](Store &store) {
+			const Entity storage = store.FindFirstRoot("ReplicatedStorage");
+			const auto *vase =
+				store.Get<engine::scene::EditableMesh>(store.FindFirstChild(storage, "VaseMesh"));
+			const auto *pyramid =
+				store.Get<engine::scene::EditableMesh>(store.FindFirstChild(storage, "PyramidMesh"));
+			if (vase == nullptr || pyramid == nullptr) return;
+			seen.Vase = vase->Positions.size();
+			seen.Apex = pyramid->Positions[4].Y;
+		});
+		return seen;
+	};
+
+	PlayLink first;
+	PlayLink second;
+	std::string error;
+	REQUIRE(first.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error, "client 1"));
+	fixture.Step(first, 60);
+	const std::array links{&first, &second};
+	for (const char *visit : {"late", "again"}) {
+		INFO(visit);
+		REQUIRE(second.Start(fixture.Worlds, fixture.Authority, TICK_RATE, error, "client 2"));
+		for (int tick = 0; tick < 60; ++tick) {
+			PlayLink::StepMany(fixture.Worlds, links);
+			fixture.Worlds.Tick(FRAME_SECONDS);
+		}
+		const Seen one = look(first.ReplicaWorld()), other = look(second.ReplicaWorld());
+		REQUIRE(one.Vase > 3);
+		REQUIRE(other.Vase > 3);
+		// Each stands at the last tick it heard of, so they may be a tick or two apart.
+		CHECK(std::max(one.Vase, other.Vase) - std::min(one.Vase, other.Vase) <= 2);
+		CHECK_THAT(one.Apex, Catch::Matchers::WithinAbs(other.Apex, 0.05));
+		second.Stop(fixture.Worlds);
+	}
+	CHECK(look(fixture.Authority).Vase == 0);
+	first.Stop(fixture.Worlds);
 }

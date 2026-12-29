@@ -1,8 +1,10 @@
 --!strict
--- The workshop's two views: the close main camera, and every other four
--- seconds a far observer camera that makes the auto-LOD sources draw their
--- generated coarse levels. Switching views is local; the authority keeps both
+-- The workshop's client half. It shows what `WorkshopLive` makes and moves, and
+-- it has two views: the close main camera, and every other four seconds a far
+-- observer camera that makes the auto-LOD sources draw their generated coarse
+-- levels. Switching views is local; the authority keeps both
 -- mesh sources shared.
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local function numberAttribute(name: string): number
 	local value = script:GetAttribute(name)
@@ -51,4 +53,19 @@ RunService.Heartbeat:Connect(function(deltaTime: number)
 	workspace.CurrentCamera = active
 	active.CameraType = Enum.CameraType.Scriptable
 	print(if observing then "workshop: observer camera" else "workshop: main camera")
+end)
+
+-- Keep waiting: a slow join is not an error.
+local library = ReplicatedStorage:WaitForChild("WorkshopLive", 10)
+while library == nil do
+	library = ReplicatedStorage:WaitForChild("WorkshopLive", 10)
+end
+local Live = (require :: any)(library)
+while Live.Now() == nil do
+	task.wait()
+end
+local pose = Live.Build()
+pose(Live.Now())
+RunService.Heartbeat:Connect(function()
+	pose(Live.Now())
 end)
