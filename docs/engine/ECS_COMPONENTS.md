@@ -360,6 +360,7 @@ state until v0.19.
 | `scene.LocalSoundGroup` | 8 | 4 | yes | . | . | . | . | `scene.LocalSound` for a sound group's volume. |
 | `scene.LocalTagNames` | 24 | 8 | yes | . | . | . | yes | Resource: the tag names a replica's own scripts registered, put back into the `TagTable` each time the authority's arrives. |
 | `scene.LocalTransparency` | 4 | 4 | yes | . | . | . | yes | A per-viewer override of `Visual::Transparency`, written only through `SetLocalTransparency`, that fades a part standing between the camera and what it is watching. |
+| `scene.LocalUpscaleOptions` | 16 | 4 | yes | . | . | . | yes | Resource: the upscaling the scripts of a joined machine set for that machine alone, before the one the server sends. Never saved or replicated. |
 | `scene.LocalWeldOffsets` | 56 | 8 | yes | . | . | . | yes | Resource: on a replica, the offset each `WeldConstraint` the client made holds its parts at. Never saved or replicated. |
 | `scene.LocalizationSource` | 32 | 8 | yes | . | . | . | . | On a `LocalizationTable`: the locale its Source column is written in, where that is not `en`. |
 | `scene.LocalizationViewer` | 64 | 8 | yes | . | . | . | yes | On `LocalizationService`, in a world somebody is looking at: the locale the interface is shown in and the one the operating system asked for. Never saved or sent. |

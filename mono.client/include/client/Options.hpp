@@ -134,6 +134,7 @@ namespace client {
 
 		// How this player wants the picture upscaled, before what the game says. `Default`
 		// leaves it to the game.
+		// arch-waiver ecs-copy: this player's own choice, which goes before the world's.
 		engine::scene::UpscaleOptions Upscale;
 
 		// Whether a run without a window goes on drawing with the last shader, or the

@@ -353,6 +353,7 @@ namespace studio {
 		// Lighting says. A Play client has its own in Client Settings.
 		//
 		// @since v0.28
+		// arch-waiver ecs-copy: this person's own choice, which goes before the world's.
 		engine::scene::UpscaleOptions Upscale;
 
 		// Whether Studio loads and saves the durable DataStore through the local
