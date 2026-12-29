@@ -129,8 +129,9 @@ function Place.Piece(set: Set, asset: string, at: CFrame, options: Options?): { 
 	return parts
 end
 
--- An unseen box that stops and carries people: `size` in metres, its middle at `at`.
-function Place.Collider(set: Set, at: CFrame, size: Vector3, name: string?): Part
+-- An unseen box that stops and carries people: `size` in metres, its middle at `at`. `step` says what a foot on it stands
+-- on, such as "Stone"; without it the box sounds like boards.
+function Place.Collider(set: Set, at: CFrame, size: Vector3, name: string?, step: string?): Part
 	local part = Instance.new("Part")
 	part.Name = name or "Collider"
 	part.Size = size * set.Scale
@@ -139,6 +140,9 @@ function Place.Collider(set: Set, at: CFrame, size: Vector3, name: string?): Par
 	part.Transparency = 1
 	part.CastShadow = false
 	part.CanTouch = false
+	if step ~= nil then
+		part:SetAttribute("Step", step)
+	end
 	part.Parent = set.Model
 	set.Colliders += 1
 	if set.Rest and (set.Parts + set.Colliders) % BATCH == 0 then

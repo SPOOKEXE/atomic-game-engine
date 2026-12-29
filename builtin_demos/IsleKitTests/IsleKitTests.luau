@@ -148,6 +148,20 @@ for _, name in { "Pier", "Bridge" } do
 	end
 end
 
+-- What a foot stands on says so where it is not wood.
+for name, stone in { Lighthouse = true, Lookout = false } do
+	local model = IsleKit.Build(name, CFrame.new(), 1, workspace)
+	local ramps, stones = 0, 0
+	for _, each in model:GetDescendants() do
+		if each.Name == "Ramp" then
+			ramps += 1
+			stones += if each:GetAttribute("Step") == "Stone" then 1 else 0
+		end
+	end
+	check(`{name}: {stones} of {ramps} slopes sound like stone`, ramps > 0 and stones == (if stone then ramps else 0))
+	model:Destroy()
+end
+
 for _, name in IsleKit.Tools do
 	local frame = CFrame.new(3, 8, 1) * CFrame.Angles(0.4, 1, 0)
 	local tool = IsleKit.Tool(name, workspace)

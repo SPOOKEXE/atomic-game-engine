@@ -361,8 +361,13 @@ Kinds.Croft = {
 		Place.Piece(set, "gable/coping_4", at)
 		Things.Put(set, "chimney/hearth", at * CFrame.new(0, -Shell.Storey, -0.5) * CFrame.Angles(0, math.pi, 0))
 		Place.Piece(set, "chimney/head", at * CFrame.new(0, 1.7, -0.25))
-		if house.Plan.Floor - Place.Land(set, 0, 2) > 0.3 then
-			Shell.Steps(set, CFrame.new(0, house.Plan.Floor, 1.05), true)
+		local sill = CFrame.new(0, house.Plan.Floor, 1.05)
+		local high = house.Plan.Floor - Place.Land(set, 0, 2)
+		if high > 0.3 then
+			Shell.Steps(set, sill, true)
+		else
+			-- Too low for a step to be seen, but a foot may not catch on its edge.
+			Shell.Ramp(set, sill * CFrame.new(0, -math.max(high, 0) - 0.05, 0.75), sill, 1.24, "Stone")
 		end
 		Place.Way(set, CFrame.new(0, house.Plan.Floor, -0.4))
 		-- What fell of the roof.

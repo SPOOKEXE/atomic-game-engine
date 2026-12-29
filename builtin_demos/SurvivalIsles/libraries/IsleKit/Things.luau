@@ -101,6 +101,11 @@ local function clear(high: number): number
 	return if high > 0.45 and high < 0.85 then 0.85 else high
 end
 
+-- What is under a foot on top of a thing, where that is not wood.
+local function under(asset: string): string?
+	return if asset:find("^grave/") or asset:find("^fence/dyke") or asset == "chimney/hearth" or asset == "yard/well" then "Stone" else nil
+end
+
 -- Puts a thing at a frame of the building's own, with its collider and its loot mark.
 function Things.Put(set: Place.Set, asset: string, at: CFrame, options: Options?)
 	local fact: Fact = FACTS[asset] or NOTHING
@@ -110,10 +115,10 @@ function Things.Put(set: Place.Set, asset: string, at: CFrame, options: Options?
 	local stretch = chosen.Stretch or Vector3.one
 	if fact.Box == true then
 		local low, high = (middle.Y - size.Y / 2) * stretch.Y, clear((middle.Y + size.Y / 2) * stretch.Y)
-		Place.Collider(set, at * CFrame.new(middle.X * stretch.X, (low + high) / 2, middle.Z * stretch.Z), Vector3.new(size.X * stretch.X, high - low, size.Z * stretch.Z), "Thing")
+		Place.Collider(set, at * CFrame.new(middle.X * stretch.X, (low + high) / 2, middle.Z * stretch.Z), Vector3.new(size.X * stretch.X, high - low, size.Z * stretch.Z), "Thing", under(asset))
 	elseif typeof(fact.Box) == "Vector3" then
 		local box = Vector3.new(fact.Box.X * stretch.X, clear(fact.Box.Y * stretch.Y), fact.Box.Z * stretch.Z)
-		Place.Collider(set, at * CFrame.new(middle.X * stretch.X, box.Y / 2, if asset == "prop/choppingblock" then 0 else middle.Z * stretch.Z), box, "Thing")
+		Place.Collider(set, at * CFrame.new(middle.X * stretch.X, box.Y / 2, if asset == "prop/choppingblock" then 0 else middle.Z * stretch.Z), box, "Thing", under(asset))
 	end
 	local loot = fact.Loot
 	if loot ~= nil and not chosen.Empty then

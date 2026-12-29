@@ -121,7 +121,7 @@ function Works.Bridge(set: Place.Set, at: CFrame, long: number, depth: number, d
 		for row = 0, rows do
 			Place.Piece(set, if row == 0 then "bridge/abutment" else "bridge/abutment_low", bank * CFrame.new(0, -row * 2.5, 0), { Looks = { Stone = "StoneLow" } })
 		end
-		Place.Collider(set, bank * CFrame.new(0, -1.65, -0.5), Vector3.new(4.3, 2.5, 1))
+		Place.Collider(set, bank * CFrame.new(0, -1.65, -0.5), Vector3.new(4.3, 2.5, 1), nil, "Stone")
 		Place.Collider(set, at * CFrame.new(way * (if truss then 1.85 else 1.72), 0.55, 0), Vector3.new(0.16, 1.2, full))
 	end
 	Place.Way(set, at * CFrame.new(0, 0, full / 2 - 0.5))
@@ -139,8 +139,8 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 	local base = at * CFrame.new(0, floor, 0)
 	Place.Piece(set, "tower/foot", base, { Looks = { Stone = "StoneLow" } })
 	local deep = floor - Place.Land(set, at.X, at.Z)
-	Place.Collider(set, base * CFrame.new(0, -0.6 - deep / 2, 0), Vector3.new(4.9, 1.2 + deep, 4.9))
-	Place.Collider(set, base * CFrame.new(0, -0.6 - deep / 2, 0) * CFrame.Angles(0, math.pi / 4, 0), Vector3.new(4.9, 1.2 + deep, 4.9))
+	Place.Collider(set, base * CFrame.new(0, -0.6 - deep / 2, 0), Vector3.new(4.9, 1.2 + deep, 4.9), nil, "Stone")
+	Place.Collider(set, base * CFrame.new(0, -0.6 - deep / 2, 0) * CFrame.Angles(0, math.pi / 4, 0), Vector3.new(4.9, 1.2 + deep, 4.9), nil, "Stone")
 	local windows = random:NextInteger(0, 3) * math.pi / 2
 	for ring = 0, rings - 1 do
 		local narrow = SHRINK ^ ring
@@ -169,7 +169,7 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 			local here, there = part / CLIMB, (part + 1) / CLIMB
 			local from, to = round(here, 0.88, middle, 0), round(there, 0.88, middle, 0)
 			local wide = 0.95 + (2 * (outside - middle) - 0.95) * reach(here)
-			Shell.Ramp(set, base * CFrame.new(from), base * CFrame.new(to), wide)
+			Shell.Ramp(set, base * CFrame.new(from), base * CFrame.new(to), wide, "Stone")
 			if last then
 				local p, q = round(here, 1.32, outside, 1.2), round(there, 1.32, outside, 1.2)
 				Place.Collider(set, base * CFrame.lookAt((p + q) / 2, q), Vector3.new(0.1, 2.4, (q - p).Magnitude + 0.04), "Guard")
@@ -206,16 +206,16 @@ function Works.Lighthouse(set: Place.Set, at: CFrame, rings: number, random: Ran
 	Place.Way(set, arrive * CFrame.Angles(0, out, 0) * CFrame.new(0, 0, 0.95))
 	Place.Way(set, arrive * CFrame.Angles(0, out, 0) * CFrame.new(0, 0, 1.87))
 	-- Its first board has its edge right at the head of the last ramp.
-	Place.Collider(set, arrive * CFrame.new(0.4, -0.1, 0.85), Vector3.new(0.8, 0.2, 1.05))
+	Place.Collider(set, arrive * CFrame.new(0.4, -0.1, 0.85), Vector3.new(0.8, 0.2, 1.05), nil, "Stone")
 	for _, turn in { 70, 102 } do
-		Place.Collider(set, arrive * CFrame.Angles(0, math.rad(turn), 0) * CFrame.new(0, -0.1, 0.85), Vector3.new(0.95, 0.2, 1.05))
+		Place.Collider(set, arrive * CFrame.Angles(0, math.rad(turn), 0) * CFrame.new(0, -0.1, 0.85), Vector3.new(0.95, 0.2, 1.05), nil, "Stone")
 	end
 	Place.Collider(set, arrive * CFrame.new(0, 0.4, 0), Vector3.new(0.6, 1.2, 0.6))
 	local room = arrive * CFrame.Angles(0, out, 0)
 	Place.Piece(set, "tower/lantern", room, { Color = iron, Looks = { Paint = "RustPainted" } })
 	for side = 0, 9 do
 		local out = room * CFrame.Angles(0, side * math.pi / 5, 0)
-		Place.Collider(set, out * CFrame.new(0, -0.1, 1.9), Vector3.new(1.55, 0.2, 1.05))
+		Place.Collider(set, out * CFrame.new(0, -0.1, 1.9), Vector3.new(1.55, 0.2, 1.05), nil, "Stone")
 		Place.Collider(set, out * CFrame.new(0, 0.5, 2.36), Vector3.new(1.55, 1.1, 0.08))
 		if side > 0 then
 			Place.Collider(set, out * CFrame.new(0, 1.2, 1.3), Vector3.new(0.86, 2.4, 0.1))

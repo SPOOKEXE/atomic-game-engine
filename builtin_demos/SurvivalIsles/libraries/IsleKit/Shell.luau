@@ -250,12 +250,12 @@ function Shell.Flight(set: Place.Set, foot: CFrame, reach: number)
 end
 
 -- An unseen slope from one place to another, for stairs: people walk on it and not on the steps.
-function Shell.Ramp(set: Place.Set, from: CFrame, to: CFrame, wide: number)
+function Shell.Ramp(set: Place.Set, from: CFrame, to: CFrame, wide: number, step: string?)
 	local a, b = from.Position, to.Position
 	local long = (b - a).Magnitude
 	local along = CFrame.lookAt(a, b, Vector3.yAxis)
 	-- It ends where it should at its head, or a foot would catch on its edge, and goes on into the ground below.
-	Place.Collider(set, along * CFrame.new(0, -0.1, -long / 2 + 0.05), Vector3.new(wide, 0.2, long + 0.1), "Ramp")
+	Place.Collider(set, along * CFrame.new(0, -0.1, -long / 2 + 0.05), Vector3.new(wide, 0.2, long + 0.1), "Ramp", step)
 end
 
 -- How far the land lies under the floor at a place of the house, in metres.
@@ -297,7 +297,7 @@ local function footings(house: House)
 		end
 	end
 	if stone and plan.Floor > 0.05 then
-		Place.Collider(set, house.Base * CFrame.new(0, plan.Floor - 0.1 - deepest / 2, 0), Vector3.new(house.Wide + 0.1, deepest + 0.2, plan.Depth + 0.1))
+		Place.Collider(set, house.Base * CFrame.new(0, plan.Floor - 0.1 - deepest / 2, 0), Vector3.new(house.Wide + 0.1, deepest + 0.2, plan.Depth + 0.1), nil, "Stone")
 	end
 end
 
@@ -414,7 +414,8 @@ function Shell.Steps(set: Place.Set, at: CFrame, stone: boolean?): number
 	local far = at * CFrame.new(0, 0, 1.4)
 	local high = math.clamp(at.Y - Place.Land(set, far.X, far.Z), 0.1, 4)
 	local reach = 0
-	if stone and high < 0.75 then
+	local slab = stone and high < 0.75
+	if slab then
 		Place.Piece(set, "foot/step_stone", at * CFrame.new(0, 0, 0.05), { Looks = { Stone = "StoneLow" }, Stretch = Vector3.new(1, math.clamp(high / 0.6, 0.6, 1.25), 1) })
 		reach = 1.15
 	else
@@ -428,7 +429,7 @@ function Shell.Steps(set: Place.Set, at: CFrame, stone: boolean?): number
 			reach += count * 0.28 + 0.2
 		end
 	end
-	Shell.Ramp(set, at * CFrame.new(0, -high - 0.05, reach + 0.15), at, 1.24)
+	Shell.Ramp(set, at * CFrame.new(0, -high - 0.05, reach + 0.15), at, 1.24, if slab then "Stone" else nil)
 	return reach
 end
 
