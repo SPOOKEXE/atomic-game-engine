@@ -101,6 +101,41 @@ namespace engine::vegetation {
 			{{1.0f, 4, 1.0f}, {0.6f, 2, 1.1f}, {0.34f, 1, 1.78f}, {0.2f, 1, 1.78f}}
 		};
 
+		// The brown club of a bulrush round its stalk, with the thin spike over it.
+		void Club(
+			PlantBuilder &builder,
+			const SpeciesRecipe &recipe,
+			const Vector3 &base,
+			const Vector3 &along,
+			float length,
+			float thick,
+			size_t level,
+			float phase
+		) {
+			struct Step {
+				float Up, Wide, Shade;
+			};
+			constexpr std::array<Step, 6> STEPS{
+				{{0.0f, 0.35f, 0.7f},
+				 {0.07f, 1.0f, 0.85f},
+				 {0.93f, 0.96f, 1.0f},
+				 {1.0f, 0.3f, 0.9f},
+				 {1.05f, 0.16f, 1.5f},
+				 {1.6f, 0.08f, 1.7f}}
+			};
+			std::vector<Ring> rings;
+			for (const Step &step : STEPS)
+				rings.push_back(
+					{base + along * (length * step.Up),
+					 0.5f * thick * step.Wide,
+					 recipe.PetalColour.Lerp(recipe.PetalAccent, step.Up * 0.5f) * step.Shade,
+					 1.0f,
+					 1.0f,
+					 phase}
+				);
+			builder.Tube(rings, level == 0 ? 8 : 4, true);
+		}
+
 		// Blades from one root. Coarser levels keep fewer, wider ones.
 		void Blades(
 			PlantBuilder &builder,
@@ -167,19 +202,26 @@ namespace engine::vegetation {
 				traits.Outward = UP;
 				const Vector3 side = Vector3{-out.Z, 0.0f, out.X};
 				const Vector3 across = (side + out * (random.Signed() * 0.8f)).Unit();
-				builder.Blade(path, across, recipe.BladeWidth * widen * random.Range(0.8f, 1.25f), traits);
+				const float width = recipe.BladeWidth * widen * random.Range(0.8f, 1.25f);
+				const bool seeded = recipe.SeedHead > 0.0f && level < 3 && random.Unit() <= 0.4f;
+				// What carries a head among a few broad leaves is a stalk and no leaf.
+				builder.Blade(path, across, seeded && !sward ? width * 0.55f : width, traits);
+				if (!seeded) continue;
 
-				if (recipe.SeedHead <= 0.0f || level >= 3 || random.Unit() > 0.4f) continue;
-				// A seed head: a spindle over the end of a stalk.
 				const Vector3 tip = path.back();
 				const Vector3 along = (path.back() - path[path.size() - 2]).Unit();
 				const float head = height * recipe.SeedHead;
+				const float thick = std::max(recipe.BladeWidth * 1.1f, head * 0.055f);
+				if (!sward && level < 2) {
+					Club(builder, recipe, tip - along * (head * 1.3f), along, head, thick, level, traits.Phase);
+					continue;
+				}
+				// A seed head: a spindle over the end of a stalk.
 				LeafTraits seed = traits;
 				seed.Tissue = PlantTissue::Petal;
 				seed.Colour = recipe.PetalColour;
 				seed.TipColour = recipe.PetalAccent;
 				seed.Occlusion = 1.0f;
-				const float thick = std::max(recipe.BladeWidth * 1.1f, head * 0.055f);
 				builder.Spindle(tip - along * (head * 0.45f), along, across, head, thick, seed);
 			}
 		}

@@ -100,6 +100,8 @@ namespace engine::vegetation {
 			switch (recipe.Form) {
 			case PlantForm::Cactus:
 			case PlantForm::Mushroom:
+			// The club of a bulrush is felt.
+			case PlantForm::Grass:
 				return -1.0f;
 			case PlantForm::Palm:
 				return -0.5f;

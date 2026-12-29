@@ -638,3 +638,20 @@ TEST_CASE("a leaf close by is rounder than four corners, and wood tells its bark
 	CHECK(barkOf("Saguaro") == -1.0f);
 	CHECK(barkOf("Fly Agaric") == -1.0f);
 }
+
+TEST_CASE("a bulrush carries round clubs and a meadow grass thin heads", "[vegetation][growth]") {
+	const auto round = [](const char *name, size_t level) {
+		const SpeciesRecipe *recipe = FindBuiltInSpecies(name);
+		REQUIRE(recipe != nullptr);
+		size_t corners = 0;
+		for (uint64_t seed = 1; seed < 9; ++seed)
+			for (const PlantVertex &vertex : GrowPlant(*recipe, {.Seed = seed}).Levels[level].Vertices)
+				corners += vertex.Tissue == PlantTissue::Wood ? 1 : 0;
+		return corners;
+	};
+	CHECK(round("Bulrush", 0) > round("Bulrush", 1));
+	CHECK(round("Bulrush", 1) > 0);
+	// Far off two crossed faces will do.
+	CHECK(round("Bulrush", 2) == 0);
+	CHECK(round("Feather Grass", 0) == 0);
+}
