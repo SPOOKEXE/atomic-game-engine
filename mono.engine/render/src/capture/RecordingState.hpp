@@ -37,6 +37,8 @@ namespace engine::render {
 		PassActivity Activity;
 		// The sun in clip space, which the god-ray pass marches towards.
 		glm::vec4 GodRayClip{};
+		// How much of the shafts a sun outside the frame still throws: 1 inside it.
+		float GodRayShare = 0.0f;
 
 		// By resource, the image a node handed on instead of copying.
 		std::span<Impl::NamedTexture> ForwardedTextures;

@@ -203,9 +203,13 @@ namespace engine::render {
 										eye.Z - State->Sun.z * distance,
 										1.0f
 									};
-			Live.Activity.GodRays = Live.GodRayClip.w > 0.0f &&
-									std::abs(Live.GodRayClip.x) <= Live.GodRayClip.w &&
-									std::abs(Live.GodRayClip.y) <= Live.GodRayClip.w &&
+			// The sky beside a sun just outside the frame still throws shafts into it. They fade out
+			// over the next quarter of the picture, so a turning eye never sees them go at once.
+			const float outside = std::max(std::abs(Live.GodRayClip.x), std::abs(Live.GodRayClip.y)) /
+									  std::max(Live.GodRayClip.w, 1e-6f) -
+								  1.0f;
+			Live.GodRayShare = 1.0f - glm::smoothstep(0.0f, 0.5f, outside);
+			Live.Activity.GodRays = Live.GodRayClip.w > 0.0f && Live.GodRayShare > 0.0f &&
 									Live.GodRayClip.z >= 0.0f && Live.GodRayClip.z <= Live.GodRayClip.w;
 		}
 

@@ -2616,7 +2616,7 @@ namespace engine::render {
 					State->GodRayIntensity,
 					State->GodRayThreshold,
 					State->GodRayRadius,
-					1.0f,
+					Live.GodRayShare,
 				},
 			.Target = glm::vec4{
 				clip.x * reciprocalW * 0.5f + 0.5f,
