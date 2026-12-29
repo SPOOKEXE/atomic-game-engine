@@ -340,8 +340,8 @@ reviewer. That is the entire mechanism.
 **`assets` must not depend on `scene`.** The natural way to write an asset layer
 is to let it hand back instances, which makes it depend on the object model,
 which drags the class registry and eventually the script VM into anything that
-reads a manifest. `assets` links `core`, `graphcore` and `procedural` and
-nothing that knows about instances (`mono.engine/assets/AGENTS.md`), which is why `mono.cdn` can serve content
+reads a manifest. `assets` links `core`, `parallel` and `procedural`, which
+brings `ang` and `graphcore`, and nothing that knows about instances (`mono.engine/assets/AGENTS.md`), which is why `mono.cdn` can serve content
 without linking the engine, and why the `cdn` preset configures on a machine
 with no Vulkan SDK.
 
@@ -499,13 +499,13 @@ a contributor who does not know it will put a type in the wrong one.
 
 ### 8.3 · The anti-corruption layers, and the one that matters most
 
-**`assets` refuses to know what an instance is.** It links `core` and nothing
-else. It handles GUIDs, content addressing, chunking, manifests and the virtual
+**`assets` refuses to know what an instance is.** It links none of the modules
+that do ([6.2](#62--three-edges-that-are-load-bearing-and-easy-to-break)). It handles GUIDs, content addressing, chunking, manifests and the virtual
 filesystem: bytes, and only bytes. `bake` is the layer that knows about bytes
 *and* the object model, and it is a separate module for exactly this reason.
 
 Without the split, the content origin links the whole engine. With it,
-`mono.cdn` links eight modules, every one of them `shared`, and the `cdn` preset
+`mono.cdn` links ten modules, every one of them `shared`, and the `cdn` preset
 configures on a machine with no Vulkan SDK. **That is a bounded context boundary
 paying for itself in a build configuration**, which is the most concrete form the
 argument ever takes.
