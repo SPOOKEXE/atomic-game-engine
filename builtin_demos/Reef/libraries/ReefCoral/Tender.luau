@@ -14,8 +14,14 @@ local TAU, GOLDEN = math.pi * 2, 2.399963
 local v3 = Vector3.new
 local noise = math.noise
 
-local function Pick<T>(level: number, near: T, middle: T, far: T): T
-	return if level == 0 then near elseif level == 1 then middle else far
+-- `speck` is for what is a few pixels large, and as `far` where nothing is given.
+local function Pick<T>(level: number, near: T, middle: T, far: T, speck: T?): T
+	if level == 0 then
+		return near
+	elseif level == 1 then
+		return middle
+	end
+	return if level == 3 and speck ~= nil then speck else far
 end
 
 local function Turned(turn: number, high: number): Vector3
@@ -81,7 +87,7 @@ end
 -- Feathers of the sea: stems with a comb of thin twigs down both sides. 0.9 m high.
 function Tender.Plume(seed: number, level: number): Mesh.Builder
 	local b = Mesh.New(Pick(level, 9000, 3000, 700))
-	local stems = Pick(level, 7, 6, 5)
+	local stems = Pick(level, 7, 6, 5, 4)
 	for stem = 1, stems do
 		local turn = stem * GOLDEN + seed
 		local out = v3(math.cos(turn), 0, math.sin(turn))
@@ -102,7 +108,7 @@ function Tender.Plume(seed: number, level: number): Mesh.Builder
 			Sway = { 0, moved }, Phase = phase, Tremble = 0.012, Thin = 0.5,
 		})
 		local side = v3(-out.Z, 0, out.X)
-		local twigs = Pick(level, 26, 13, 6)
+		local twigs = Pick(level, 26, 13, 6, 3)
 		for twig = 1, twigs do
 			local t = 0.14 + 0.84 * twig / twigs
 			local foot, way = place(t), (place(t + 0.02) - place(t)).Unit
@@ -116,7 +122,7 @@ function Tender.Plume(seed: number, level: number): Mesh.Builder
 				local bend = moved * t * t
 				Shapes.Limb(b, {
 					At = if level == 0 then { foot, foot:Lerp(tip, 0.5) - droop * 0.8, tip + droop } else { foot, tip + droop },
-					Radius = if level == 0 then { 0.0045, 0.006, 0.004 } else { Pick(level, 0.006, 0.0085, 0.014), 0.004 },
+					Radius = if level == 0 then { 0.0045, 0.006, 0.004 } else { Pick(level, 0.006, 0.0085, 0.014, 0.028), 0.004 },
 					Sides = 3, Own = own, Open = { 0.35 + 0.4 * t, 1 }, Tip = { 0, 1 }, Phase = phase, Tremble = 0.012, Thin = 1,
 				})
 				for index = first, b.Count - 1 do
@@ -140,8 +146,8 @@ function Tender.Tree(seed: number, level: number): Mesh.Builder
 	-- A ball of polyps: small stars that point away from its middle.
 	local function ball(at: Vector3, way: Vector3, size: number, moved: number, phase: number, open: number)
 		local own = luck()
-		local many = Pick(level, 15, 4, 1)
-		if level == 2 then
+		local many = Pick(level, 11, 4, 1)
+		if level >= 2 then
 			Shapes.Limb(b, {
 				At = { at - way * size * 0.6, at + way * size * 0.2 }, Radius = { size * 0.5, size * 0.95 }, Sides = 4, Own = own, Dome = false,
 				Open = { open * 0.6, open }, Tip = { 0.3, 0.9 }, Sway = { moved, moved }, Phase = phase, Tremble = 0.01, Thin = 1,
@@ -183,11 +189,11 @@ function Tender.Tree(seed: number, level: number): Mesh.Builder
 			local share = math.clamp((Mesh.Place(b, index) - from).Magnitude / long, 0, 1)
 			Mesh.Row(b, 1, moved + (after - moved) * share, phase, 0.004, 1, index)
 		end
-		if deep == 2 then
-			ball(here, way, 0.05 + 0.016 * luck(), after, phase, open)
+		if deep == 2 or level == 3 and deep == 1 then
+			ball(here, way, (0.05 + 0.016 * luck()) * Pick(level, 1.05, 1.2, 1.1, 1.7), after, phase, open)
 			return
 		end
-		local many = if deep == 0 then Pick(level, 11, 9, 6) else Pick(level, 4, 3, 2)
+		local many = if deep == 0 then Pick(level, 11, 9, 6, 7) else Pick(level, 4, 2, 2)
 		for child = 1, many do
 			local t = if deep == 0 then 0.25 + 0.75 * child / many else 0.3 + 0.7 * child / many
 			local index = math.min(math.floor(t * steps), steps - 1)
@@ -217,7 +223,7 @@ function Tender.Leather(seed: number, level: number): Mesh.Builder
 	local function moved(v: number): number
 		return 0.022 + 0.02 * v
 	end
-	Shapes.Sheet(b, Pick(level, 52, 26, 14), Pick(level, 8, 4, 3), 0.03, function(u, v)
+	Shapes.Sheet(b, Pick(level, 52, 26, 14, 9), Pick(level, 8, 4, 3, 1), 0.03, function(u, v)
 		return cap(u, 0.06 + 0.94 * v)
 	end, function(_, v, back)
 		return if back then 0.2 + 0.25 * v else 0.75, if back then 0.2 else v ^ 6 * 0.7, 0.5, 0, moved(v), 0.3, 0.003, if back then 0.4 else 0.7
@@ -268,7 +274,7 @@ function Tender.Anemone(seed: number, level: number): Mesh.Builder
 		At = { v3(0, -0.12, 0), v3(0, 0, 0), v3(0, 0.07, 0), v3(0, 0.125, 0) }, Radius = { 0.2, 0.19, 0.23, 0.31 }, Sides = Pick(level, 22, 12, 6), Own = 0.1, Extra = 1,
 		Open = { 0.25, 0.4 }, Tip = { 0.1, 0.1 }, Sway = { 0, 0.01 }, Phase = 0.3, Thin = 0.6,
 	})
-	local many = Pick(level, 620, 230, 70)
+	local many = Pick(level, 620, 230, 70, 26)
 	local steps = Pick(level, 6, 3, 2)
 	for finger = 1, many do
 		local v = math.sqrt((finger - 0.4) / many)
@@ -287,7 +293,7 @@ function Tender.Anemone(seed: number, level: number): Mesh.Builder
 			local t = step / steps
 			at[step + 1] = here
 			-- Fingers that end in a small bulb.
-			radius[step + 1] = Pick(level, 0.0092, 0.014, 0.026) * (1 - 0.3 * t + 0.42 * math.exp(-((t - 0.9) / 0.13) ^ 2))
+			radius[step + 1] = Pick(level, 0.0092, 0.014, 0.026, 0.05) * (1 - 0.3 * t + 0.42 * math.exp(-((t - 0.9) / 0.13) ^ 2))
 			way = (way + v3(math.sin(own * 40 + t * 3), 0.25 - 0.35 * v, math.cos(own * 30 + t * 4)) * (0.95 / steps)).Unit
 			here += way * long / steps
 		end
@@ -355,7 +361,7 @@ function Tender.Urchin(seed: number, level: number): Mesh.Builder
 	Shapes.Lump(b, v3(0, 0.05, 0), Pick(level, 16, 10, 6), Pick(level, 8, 5, 3), math.pi, 0.4, function(way)
 		return 0.06 * (1 - 0.2 * math.abs(way.Y)), 0.3, 0
 	end)
-	local many = Pick(level, 190, 90, 40)
+	local many = Pick(level, 190, 90, 40, 18)
 	for spine = 1, many do
 		local way = Turned(spine * GOLDEN + seed, 1 - 1.45 * (spine - 0.5) / many)
 		way = (way + v3(Chance(seed, spine, 1) - 0.5, Chance(seed, spine, 2) - 0.5, Chance(seed, spine, 3) - 0.5) * 0.35).Unit
@@ -406,7 +412,7 @@ function Tender.Feathers(seed: number, level: number): Mesh.Builder
 			wide[step + 1] = Pick(level, 0.045, 0.045, 0.06) * math.sin(math.min(t * 1.05 + 0.12, 1) * math.pi) ^ 0.6
 			radius[step + 1] = 0.0042 * (1.1 - 0.7 * t)
 		end
-		if level == 2 then
+		if level >= 2 then
 			Shapes.Blade(b, at, wide, side, own, 0.05, phase, 0.01, 1, { 0.4, 1 }, { 0.2, 1 })
 			continue
 		end
@@ -447,7 +453,7 @@ end
 -- A tuft of seagrass, 0.5 m wide and 0.35 m high.
 function Tender.Grass(seed: number, level: number): Mesh.Builder
 	local b = Mesh.New(1400)
-	for blade = 1, Pick(level, 46, 30, 14) do
+	for blade = 1, Pick(level, 46, 30, 14, 8) do
 		local turn, share = blade * GOLDEN + seed, math.sqrt(blade / 46)
 		local foot = v3(math.cos(turn), 0, math.sin(turn)) * share * 0.24 - v3(0, 0.03, 0)
 		local lie = Chance(seed, blade, 1) * TAU
@@ -458,7 +464,7 @@ function Tender.Grass(seed: number, level: number): Mesh.Builder
 		for step = 0, steps do
 			local t = step / steps
 			at[step + 1] = foot + lean * tall * 0.45 * t * t + v3(0, tall * (t - 0.15 * t * t), 0)
-			wide[step + 1] = Pick(level, 0.011, 0.014, 0.024) * (1 - 0.6 * t ^ 4)
+			wide[step + 1] = Pick(level, 0.011, 0.014, 0.024, 0.04) * (1 - 0.6 * t ^ 4)
 		end
 		Shapes.Blade(b, at, wide, v3(-lean.Z, 0, lean.X), Chance(seed, blade, 3), 0.12 * tall / 0.3, Chance(seed, blade, 4), 0.01, 1, { 0.35, 1 }, { 0, 1 })
 	end

@@ -5,7 +5,8 @@
 -- meshes, `Kinds` says what each kind likes, `Looks` how it looks and moves.
 --
 -- Large ones are planted first and the rest fills in between, as patches of one kind that run into each other. How
--- fine a mesh is depends on how near the film's cameras ever come, so nothing changes while it plays.
+-- fine a mesh is depends on how near the camera of the shot comes. It changes at a cut and never within a shot. The
+-- engine's own levels of detail are a draw call for every part, and here are thousands.
 
 local Kinds = require(script.Kinds)
 local Looks = require(script.Looks)
@@ -27,7 +28,7 @@ local v3 = Vector3.new
 local noise = math.noise
 
 -- Where the film's eye goes, a place for every third of a second, and what must stay free besides.
-type Eye = { At: Vector3, Way: Vector3, Cone: number }
+type Eye = { At: Vector3, Way: Vector3, Cone: number, Shot: number }
 local eyes: { Eye } = {}
 -- One for each second, for what only wants to know how near they come.
 local glances: { Eye } = {}
@@ -44,7 +45,7 @@ local function Watch()
 	for step = 0, math.floor(Shots.Length * 3) - 1 do
 		local view = Shots.View(step / 3)
 		local at = view.Frame.Position
-		local eye = { At = at, Way = view.Frame.LookVector, Cone = math.cos(math.rad(view.Fov * 0.5 * 1.95 + 8)) }
+		local eye = { At = at, Way = view.Frame.LookVector, Cone = math.cos(math.rad(view.Fov * 0.5 * 1.95 + 8)), Shot = Shots.At(step / 3) }
 		table.insert(eyes, eye)
 		if step % 3 == 0 then
 			table.insert(glances, eye)
@@ -99,23 +100,29 @@ local function Bars(at: Vector3, up: Vector3, wide: number, tall: number): boole
 	return false
 end
 
--- Metres to the nearest eye that ever has this place in its picture. The ones behind it count as far.
-local function Nearness(at: Vector3): number
+-- Metres to the nearest eye that has this place in its picture, of the whole film. `nears`, if given, gets the same
+-- for every shot. A place that is never seen is 99 away, and so is one on the far side of its rock, which `normal`
+-- tells: what no shot sees is not planted, so a camera of your own finds bare rock behind the heads.
+local AWAY = 0.5
+local function Nearness(at: Vector3, normal: Vector3, nears: { number }?): number
 	local near = 99
 	for _, eye in glances do
 		local way = at - eye.At
 		local far = way.Magnitude
-		if far < near and (far < 1.5 or way:Dot(eye.Way) > far * eye.Cone) then
-			near = far
+		if (nears or far < near) and (far < 1.5 or way:Dot(eye.Way) > far * eye.Cone and way:Dot(normal) < far * AWAY) then
+			near = math.min(near, far)
+			if nears then
+				nears[eye.Shot] = math.min(nears[eye.Shot], far)
+			end
 		end
 	end
 	return near
 end
 
--- 0 to 2 for how fine a mesh has to be, this far from the eye and this large.
+-- 0 to 3 for how fine a mesh has to be, this far from the eye and this large.
 local function LevelAt(near: number, size: number): number
 	near /= math.clamp(size, 0.25, 1.5) ^ 0.7
-	return if near < 3.8 then 0 elseif near < 9.5 then 1 else 2
+	return if near < 3.8 then 0 elseif near < 9.5 then 1 elseif near < 20 then 2 else 3
 end
 
 type Taken = { At: Vector3, Reach: number }
@@ -154,23 +161,44 @@ end
 
 type Stage = { Root: Instance, Bed: any?, Pause: () -> () }
 
-local shapes: { [string]: Mesh.Shape } = {}
+local ladders: { [string]: { Mesh.Shape } } = {}
 local looks: Looks.Set = {}
 local home: Instance = nil :: any
 local pause: () -> () = nil :: any
-local planted, points = 0, 0
-local counts: { [Mesh.Shape]: { Name: string, Many: number } } = {}
 
-local function ShapeOf(kind: Kind, seed: number, level: number): Mesh.Shape
+-- The meshes of one colony from the finest to the coarsest. A part stretches a mesh to its size, so all of them
+-- need the same bounds.
+local LEVELS = 4
+
+-- What stands, and as many levels for each as there are shots.
+type Standing = { Part: MeshPart, Ladder: { Mesh.Shape }, Levels: { number } }
+local plants: { Standing } = {}
+-- The shot whose levels the parts have.
+local drawn = 1
+local function LadderOf(kind: Kind, seed: number): { Mesh.Shape }
 	-- A small one of a kind has the meshes of the large one.
-	local name = `{string.gsub(kind.Name, "^Small", "")} {seed} {level}`
-	local shape = shapes[name]
-	if shape == nil then
-		shape = Mesh.Finish(kind.Make(seed, level), `Reef{name}`, kind.Smooth, kind.Reach)
-		shapes[name] = shape
+	local name = `{string.gsub(kind.Name, "^Small", "")} {seed}`
+	local ladder = ladders[name]
+	if ladder == nil then
+		ladder = {}
+		local builders: { Mesh.Builder } = {}
+		local low, high = Vector3.one * math.huge, Vector3.one * -math.huge
+		for level = 1, LEVELS do
+			local b = kind.Make(seed, level - 1)
+			builders[level] = b
+			low, high = low:Min(b.Low), high:Max(b.High)
+		end
+		local reach = Vector3.one * (kind.Reach or 0)
+		local least, most = low :: Vector3 - reach, high :: Vector3 + reach
+		for level, b in builders do
+			Mesh.Point(b, least, Vector3.yAxis)
+			Mesh.Point(b, most, Vector3.yAxis)
+			ladder[level] = Mesh.Finish(b, `Reef{name} {level}`, kind.Smooth)
+		end
+		ladders[name] = ladder
 		pause()
 	end
-	return shape
+	return ladder
 end
 
 -- A colour of the kind, that a whole patch shares, a little off for every colony.
@@ -203,20 +231,30 @@ local function Stand(kind: Kind, at: Vector3, normal: Vector3, turn: number): CF
 	return CFrame.fromMatrix(at, side, up) * CFrame.Angles(0, turn * math.pi * 2, 0)
 end
 
-local function Plant(kind: Kind, frame: CFrame, size: number, index: number, colour: Color3?, near: number?): MeshPart
+local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, index: number, colour: Color3?): MeshPart
 	local at = frame.Position
-	local fine = LevelAt(near or Nearness(at), size * math.max(kind.Wide, kind.Tall * 0.6) * 1.6)
-	local shape = ShapeOf(kind, index % kind.Seeds + 1, fine)
+	local nears = table.create(Shots.Count, 99)
+	local nearest = Nearness(at, normal, nears)
+	local large = size * math.max(kind.Wide, kind.Tall * 0.6) * 1.6
+	local levels = table.create(Shots.Count, 0)
+	-- Backwards and twice round: what a shot does not see is as the next one wants it, so that few change at a cut.
+	local wanted = LEVELS - 1
+	for step = 2 * Shots.Count, 1, -1 do
+		local shot = (step - 1) % Shots.Count + 1
+		if nears[shot] < 99 then
+			wanted = LevelAt(nears[shot], large)
+		end
+		levels[shot] = wanted
+	end
+	local ladder = LadderOf(kind, index % kind.Seeds + 1)
+	local shape = ladder[levels[1] + 1]
 	local part = Mesh.Part(kind.Name, shape, looks[kind.Skin], frame, nil, v3(size, size * (kind.Squash or 1), size))
 	part.Color = Tint(kind, at, index, colour)
 	-- The dark between small ones is in their points already.
-	part.CastShadow = if fine == 0 then size * kind.Tall > 0.1 elseif fine == 1 then size * kind.Tall > 0.24 else size * kind.Wide > 0.55
+	local finest = LevelAt(nearest, large)
+	part.CastShadow = if finest == 0 then size * kind.Tall > 0.1 elseif finest == 1 then size * kind.Tall > 0.24 else size * kind.Wide > 0.55
 	part.Parent = home
-	planted += 1
-	points += shape.Triangles
-	local count = counts[shape] or { Name = `{kind.Name} {fine}`, Many = 0 }
-	count.Many += 1
-	counts[shape] = count
+	table.insert(plants, { Part = part, Ladder = ladder, Levels = levels })
 	return part
 end
 
@@ -253,7 +291,7 @@ local function Settle(places: { Place }, kinds: { Kind }, seed: number, share: n
 			continue
 		end
 		-- Behind so much water nobody would miss it.
-		local near = Nearness(place.At)
+		local near = Nearness(place.At, place.Normal)
 		if near > seen then
 			continue
 		end
@@ -276,7 +314,7 @@ local function Settle(places: { Place }, kinds: { Kind }, seed: number, share: n
 			continue
 		end
 		Take(place.At, wide * room)
-		Plant(kind, frame, size, key, nil, near)
+		Plant(kind, frame, place.Normal, size, key)
 	end
 end
 
@@ -299,9 +337,9 @@ local function Animal(kind: Kind, places: { Place }, wish: Vector3, index: numbe
 	end
 	local frame = Stand(kind, place.At - place.Normal * 0.02, place.Normal, Chance(index, 2, 61))
 	Take(place.At, kind.Wide * size * 0.9)
-	Plant(kind, frame, size, index, colour)
+	Plant(kind, frame, place.Normal, size, index, colour)
 	if kind == Kinds.Clam then
-		Plant(Kinds.Mantle, frame, size, index)
+		Plant(Kinds.Mantle, frame, place.Normal, size, index)
 	end
 end
 
@@ -323,7 +361,7 @@ local function Hero()
 	Coral.Anemone = frame * CFrame.new(0, Tender.Crown * size, 0)
 	print(`Reef: the anemone is at {at}, {(at - view.Position).Magnitude} m from the eye`)
 	Take(at, 0.29)
-	Plant(Kinds.Anemone, frame, size, 1, Color3.fromRGB(150, 158, 84), 0)
+	Plant(Kinds.Anemone, frame, up, size, 1, Color3.fromRGB(150, 158, 84))
 end
 
 -- Grass and broken coral on the sand, thick at the foot of the rock and none in the lane.
@@ -350,6 +388,9 @@ local function Strew(stage: Stage)
 		if kind == nil then
 			continue
 		end
+		if Nearness(at, Vector3.yAxis) > 30 then
+			continue
+		end
 		local size = SizeOf(kind, index)
 		local e = 0.25
 		local normal = v3(Ground.Floor(x - e, z) - Ground.Floor(x + e, z), 2 * e, Ground.Floor(x, z - e) - Ground.Floor(x, z + e)).Unit
@@ -357,7 +398,7 @@ local function Strew(stage: Stage)
 			continue
 		end
 		Take(at, kind.Wide * size * 0.5)
-		Plant(kind, Stand(kind, at, normal, Chance(index, 5, 71)), size, index)
+		Plant(kind, Stand(kind, at, normal, Chance(index, 5, 71)), normal, size, index)
 	end
 	stage.Pause()
 end
@@ -366,9 +407,10 @@ function Coral.Build(stage: Stage)
 	looks = Looks.Make()
 	home = stage.Root
 	pause = stage.Pause
-	table.clear(shapes)
+	table.clear(ladders)
 	table.clear(cells)
-	planted, points = 0, 0
+	table.clear(plants)
+	drawn = 1
 	Watch()
 	Hero()
 	stage.Root:SetAttribute("Anemone", Coral.Anemone)
@@ -380,7 +422,7 @@ function Coral.Build(stage: Stage)
 			places[index] = { At = site.At, Normal = normal, Open = site.Open, Up = normal.Y, High = 0 }
 			-- More places round each, put back onto the rock.
 			local side = normal:Cross(if math.abs(normal.Y) < 0.9 then Vector3.yAxis else Vector3.xAxis).Unit
-			local near = Nearness(site.At)
+			local near = Nearness(site.At, normal)
 			for more = 1, if near < 9 then 9 elseif near < 16 then 3 else 0 do
 				local turn = Chance(index, more, 81) * math.pi * 2
 				local at = site.At + (side * math.cos(turn) + normal:Cross(side) * math.sin(turn)) * (0.22 + 0.7 * Chance(index, more, 82))
@@ -399,7 +441,6 @@ function Coral.Build(stage: Stage)
 	Animal(Kinds.Anemone, places, v3(10.2, -7.4, 10.4), 3, 0.7, 0.5)
 	Animal(Kinds.Anemone, places, v3(-24.5, -4, -1), 4, 0.8, 0.6)
 	Settle(places, Kinds.Large, 1, 0.8, 0.62, 60)
-	print(`Reef: {#places} places, {planted} large`)
 	for index, wish in { v3(9.5, -7.4, 6), v3(12, -6.6, 12), v3(-3.6, -5.4, -28), v3(4, -8, -29), v3(-23, -4, 8), v3(-22.5, -4, -4) } do
 		Animal(Kinds.Feathers, places, wish, index, 1.2, -1)
 	end
@@ -413,16 +454,35 @@ function Coral.Build(stage: Stage)
 	Settle(between, Kinds.Middling, 3, 1, 0.52, 16)
 	Settle(between, Kinds.Small, 4, 1, 0.42, 9)
 	Strew(stage)
-	print(`Reef: {planted} plants, {points // 1000} thousand triangles`)
-	if true then
-		for shape, count in counts do
-			print(`Reef: {count.Many} x {shape.Triangles} {count.Name}`)
+	print(`Reef: {#plants} plants on {#places} places`)
+end
+
+-- Triangles and changed parts of every shot, to see what a change costs. Nothing calls it while the film plays.
+function Coral.Count(): { { Triangles: number, Changes: number } }
+	local rows = {}
+	for shot = 1, Shots.Count do
+		local triangles, changes = 0, 0
+		for _, plant in plants do
+			triangles += plant.Ladder[plant.Levels[shot] + 1].Triangles
+			changes += if plant.Levels[shot] == plant.Levels[(shot - 2) % Shots.Count + 1] then 0 else 1
 		end
+		rows[shot] = { Triangles = triangles, Changes = changes }
 	end
+	return rows
 end
 
 function Coral.Step(clock: number)
 	Looks.Move(clock)
+	local shot = Shots.At(clock)
+	if shot ~= drawn then
+		for _, plant in plants do
+			local level = plant.Levels[shot]
+			if level ~= plant.Levels[drawn] then
+				plant.Part.MeshId = plant.Ladder[level + 1].Id
+			end
+		end
+		drawn = shot
+	end
 end
 
 return Coral

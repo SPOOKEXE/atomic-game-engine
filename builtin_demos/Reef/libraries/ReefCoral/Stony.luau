@@ -19,8 +19,14 @@ local function Turned(turn: number, high: number): Vector3
 	return v3(math.cos(turn) * flat, high, math.sin(turn) * flat)
 end
 
-local function Pick<T>(level: number, near: T, middle: T, far: T): T
-	return if level == 0 then near elseif level == 1 then middle else far
+-- `speck` is for what is a few pixels large, and as `far` where nothing is given.
+local function Pick<T>(level: number, near: T, middle: T, far: T, speck: T?): T
+	if level == 0 then
+		return near
+	elseif level == 1 then
+		return middle
+	end
+	return if level == 3 and speck ~= nil then speck else far
 end
 
 -- A thicket of long thin branches that bend up to the light. About 1.1 m wide and 0.7 m high.
@@ -49,7 +55,7 @@ function Stony.Staghorn(seed: number, level: number): Mesh.Builder
 			At = at, Radius = radius, Sides = sides, Own = own, Dome = level == 0,
 			Open = { light(from), light(here) }, Tip = { 0, 1 },
 		})
-		if deep >= Pick(level, 2, 2, 1) then
+		if deep >= Pick(level, 2, 2, 1, 0) then
 			return
 		end
 		local many = Pick(level, if deep == 0 then 5 else 3, if deep == 0 then 4 else 2, 3)
@@ -69,7 +75,7 @@ function Stony.Staghorn(seed: number, level: number): Mesh.Builder
 		local turn = stem * GOLDEN + seed
 		local lean = math.sqrt((stem - 0.5) / stems)
 		local foot = v3(math.cos(turn), 0, math.sin(turn)) * lean * 0.2
-		branch(foot - Vector3.yAxis * 0.12, Turned(turn, 1 - 0.72 * lean), 0.5 + 0.16 * luck(), Pick(level, 0.021, 0.023, 0.03), 0)
+		branch(foot - Vector3.yAxis * 0.12, Turned(turn, 1 - 0.72 * lean), 0.5 + 0.16 * luck(), Pick(level, 0.021, 0.023, 0.03, 0.055), 0)
 	end
 	return b
 end
@@ -95,12 +101,12 @@ function Stony.Table(seed: number, level: number): Mesh.Builder
 			local x, z = math.cos(round) * far, math.sin(round) * far
 			return middle + v3(x, lift + 0.13 * share * share + 0.07 * noise(x * 2.2, z * 2.2, seed + plate * 3.3) * share, -z)
 		end
-		local around, rings = Pick(level, 48, 24, 12), Pick(level, 6, 3, 2)
+		local around, rings = Pick(level, 48, 24, 12, 8), Pick(level, 6, 3, 2, 1)
 		Shapes.Sheet(b, around, rings, 0.022, function(u, v)
 			return top(u * TAU, 0.05 + 0.95 * v)
 		end, function(u, v, back)
 			-- Underneath it is dark in the middle.
-			return if back then 0.34 + 0.4 * v * v else Pick(level, 0.4, 0.45, 0.6), if back then 0.45 * v ^ 6 else v ^ 9, own, 0, 0, 0, 0, 0
+			return if back then 0.34 + 0.4 * v * v else Pick(level, 0.4, 0.45, 0.6), if back then 0.45 * v ^ 6 else (if level < 2 then v ^ 9 else 0.62 + 0.38 * v), own, 0, 0, 0, 0, 0
 		end)
 		if level < 2 then
 			-- Ribs that carry the plate, seen from below, and the stalk.
@@ -122,7 +128,7 @@ function Stony.Table(seed: number, level: number): Mesh.Builder
 			Radius = { 0.17, 0.11, 0.15 }, Sides = Pick(level, 9, 6, 4), Own = own, Open = { 0.12, 0.2 }, Tip = { 0, 0 },
 		})
 		-- The lawn. Fingers stand up in the middle and lean out at the rim, where they are palest.
-		local many = math.floor(Pick(level, 1500, 400, 26) * wide * wide)
+		local many = math.floor(Pick(level, 1500, 400, 60, 0) * wide * wide)
 		for finger = 1, many do
 			local share = math.sqrt((finger - 0.3) / many)
 			local round = finger * GOLDEN + Chance(seed, finger, plate + 20) * 0.35
@@ -131,7 +137,7 @@ function Stony.Table(seed: number, level: number): Mesh.Builder
 			local lean = share ^ 5
 			local way = (Vector3.yAxis * (1 - 0.75 * lean) + out * (0.15 + 0.9 * lean) + v3(Chance(seed, finger, 31) - 0.5, 0, Chance(seed, finger, 32) - 0.5) * 0.5).Unit
 			local tall = (0.034 + 0.03 * Chance(seed, finger, 33)) * Pick(level, 1, 1.2, 1.7)
-			local thick = Pick(level, 0.0105, 0.018, 0.05)
+			local thick = Pick(level, 0.0105, 0.018, 0.034)
 			Shapes.Limb(b, {
 				At = { at - way * 0.01, at + way * tall }, Radius = { thick, thick * 0.6 }, Sides = Pick(level, 4, 3, 3),
 				Own = Chance(seed, finger, 34), Open = { 0.3, 1 }, Tip = { 0.1 * lean, 0.8 + 0.2 * lean }, Dome = false,
@@ -168,7 +174,7 @@ function Stony.Elkhorn(seed: number, level: number): Mesh.Builder
 			At = at, Radius = radius, Sides = Pick(level, 10, 8, 4), Flat = flat, Wide = wide, Own = own, Dome = true,
 			Open = { light(from), light(here) }, Tip = { 0, 1 },
 		})
-		if deep < Pick(level, 3, 2, 1) then
+		if deep < Pick(level, 3, 2, 1, 0) then
 			local many = 2 + (if luck() > 0.45 then 1 else 0)
 			for child = 1, many do
 				local spread = (child - (many + 1) / 2) * 1.15 + (luck() - 0.5) * 0.4
@@ -188,16 +194,16 @@ end
 -- A round bush of stubby branches with blunt ends (Pocillopora). 0.5 m wide.
 function Stony.Bush(seed: number, level: number): Mesh.Builder
 	local b = Mesh.New(Pick(level, 7000, 1700, 420))
-	local many = Pick(level, 54, 38, 24)
+	local many = Pick(level, 54, 38, 24, 11)
 	for stem = 1, many do
 		local high = 1 - 1.02 * (stem - 0.5) / many
 		local way = Turned(stem * GOLDEN + seed, high)
 		way = (way + v3(Chance(seed, stem, 1) - 0.5, Chance(seed, stem, 2) - 0.4, Chance(seed, stem, 3) - 0.5) * 0.3).Unit
 		local long = 0.235 + 0.04 * Chance(seed, stem, 4) - 0.03 * (1 - high)
 		local own = Chance(seed, stem, 5)
-		local thick = Pick(level, 0.017, 0.022, 0.034)
+		local thick = Pick(level, 0.017, 0.022, 0.034, 0.055)
 		local fork = way * long * 0.62
-		if level == 2 then
+		if level >= 2 then
 			Shapes.Limb(b, {
 				At = { way * long * 0.35, way * long * 1.02 }, Radius = { thick * 0.8, thick * 1.35 }, Sides = 3, Own = own, Open = { 0.1, 0.95 }, Tip = { 0, 0.8 },
 			})
@@ -227,7 +233,7 @@ end
 -- Upright fingers side by side (Porites cylindrica and its like). 0.45 m wide and 0.3 m high.
 function Stony.Fingers(seed: number, level: number): Mesh.Builder
 	local b = Mesh.New(Pick(level, 3600, 1000, 260))
-	local many = Pick(level, 44, 28, 15)
+	local many = Pick(level, 44, 28, 15, 7)
 	for finger = 1, many do
 		local share = math.sqrt((finger - 0.4) / many)
 		local turn = finger * GOLDEN + seed * 2.1
@@ -236,7 +242,7 @@ function Stony.Fingers(seed: number, level: number): Mesh.Builder
 		local foot = out * share * 0.17 - Vector3.yAxis * 0.06
 		local bend = v3(Chance(seed, finger, 2) - 0.5, 0, Chance(seed, finger, 3) - 0.5) * 0.09
 		local tip = foot + (Vector3.yAxis + out * share * 0.55).Unit * (tall + 0.06) + bend
-		local thick = (0.0155 + 0.008 * Chance(seed, finger, 4)) * Pick(level, 1, 1.1, 1.35)
+		local thick = (0.0155 + 0.008 * Chance(seed, finger, 4)) * Pick(level, 1, 1.1, 1.35, 2)
 		Shapes.Limb(b, {
 			At = if level == 0 then { foot, foot:Lerp(tip, 0.35) - bend * 0.3, foot:Lerp(tip, 0.72), tip } else { foot, foot:Lerp(tip, 0.6), tip },
 			Radius = if level == 0 then { thick, thick * 0.9, thick * 1.1, thick * 0.85 } else { thick, thick, thick * 0.85 },
@@ -249,7 +255,7 @@ end
 
 -- A dome with knobs on it. `knobs` 0 is the round head of a brain coral. Radius about 0.5 m.
 local function Dome(seed: number, level: number, knobs: number, deep: number): Mesh.Builder
-	local around, rows = Pick(level, 44, 22, 12), Pick(level, 22, 11, 6)
+	local around, rows = Pick(level, 44, 22, 12, 7), Pick(level, 22, 11, 6, 3)
 	local b = Mesh.New((around + 1) * (rows + 1) + 8)
 	local seats: { Vector3 } = {}
 	for knob = 1, knobs do
@@ -288,7 +294,7 @@ end
 -- begin at zero and go out over +Y, so they may stand on a wall as well.
 function Stony.Lettuce(seed: number, level: number): Mesh.Builder
 	local b = Mesh.New(Pick(level, 6400, 2000, 500))
-	local leaves = Pick(level, 9, 7, 5)
+	local leaves = Pick(level, 9, 7, 5, 4)
 	for leaf = 1, leaves do
 		local share = (leaf - 0.5) / leaves
 		local turn = leaf * GOLDEN + seed
@@ -297,7 +303,7 @@ function Stony.Lettuce(seed: number, level: number): Mesh.Builder
 		local rise = 0.1 + 1.0 * share
 		local own = Chance(seed, leaf, 3)
 		local key = seed * 7.3 + leaf * 3.1
-		Shapes.Sheet(b, Pick(level, 26, 14, 6), Pick(level, 8, 5, 2), 0.012, function(u, v)
+		Shapes.Sheet(b, Pick(level, 26, 14, 6, 3), Pick(level, 8, 5, 2, 1), 0.012, function(u, v)
 			local round = turn + (u - 0.5) * spread * (0.6 + 0.4 * v)
 			local edge = math.sin(u * math.pi) ^ 0.35
 			local far = long * v * (0.72 + 0.28 * edge) * (1 + 0.16 * noise(u * 5, key))
@@ -328,7 +334,7 @@ type Vase = {
 -- A hollow vessel with a lip.
 local function Vessel(b: Mesh.Builder, seed: number, level: number, vase: Vase)
 	local around = Pick(level, if vase.Ribs > 0 then math.min(vase.Ribs * 4, 60) else 14, if vase.Ribs > 0 then 20 else 8, 6)
-	local rows = Pick(level, 9, 5, 3)
+	local rows = Pick(level, 9, 5, 3, 1)
 	local way = vase.Way
 	local right = Shapes.Across(way)
 	local up = way:Cross(right)
@@ -394,7 +400,7 @@ end
 -- Broken pieces of branches and shell that the waves left on the sand, over 1 m of it.
 function Stony.Rubble(seed: number, level: number): Mesh.Builder
 	local b = Mesh.New(1400)
-	local many = Pick(level, 34, 24, 12)
+	local many = Pick(level, 34, 24, 12, 5)
 	for piece = 1, many do
 		local turn, share = piece * GOLDEN + seed, ((piece - 0.5) / many) ^ 0.7
 		local at = v3(math.cos(turn) * share * 0.55, 0.004, math.sin(turn) * share * 0.55)
