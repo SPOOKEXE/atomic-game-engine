@@ -101,9 +101,10 @@ local function Make(): Meshes
 		table.insert(shares, coat.Share)
 	end
 	local fur: { EditableMesh } = {}
-	for index, raw in Fur.Grow(shape.Coats, DENSITY, shares) do
-		table.insert(fur, Skin.MeshOf(`TuftFur{index}`, raw, home))
-	end
+	-- Each coat goes off when it is grown. Together they are too much for the frame that takes them in.
+	Fur.Grow(shape.Coats, DENSITY, shares, function(raw)
+		table.insert(fur, Skin.MeshOf(`TuftFur{#fur + 1}`, raw, home))
+	end)
 	local result: Meshes = {
 		Hide = Skin.MeshOf("TuftHide", Skin.Pack(bare), home),
 		Fur = fur,
@@ -134,6 +135,11 @@ local function MeshesOf(): Meshes
 	end
 	made = result
 	return result
+end
+
+-- Makes ahead of time what every Tuft shares, and waits until it is there.
+function Critter.Prepare()
+	MeshesOf()
 end
 
 function Critter.new(parent: Instance): Tuft

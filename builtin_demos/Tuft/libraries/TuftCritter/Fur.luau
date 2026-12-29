@@ -6,6 +6,7 @@
 -- to, which is what makes a long coat look brushed and its outline shaggy. Real triangles write
 -- their own depth, so motion, shadow and every rendering profile see the outline that is drawn.
 
+local Pace = require(script.Parent.Parent.TuftShow.Pace)
 local Shape = require(script.Parent.Shape)
 local Skin = require(script.Parent.Skin)
 
@@ -343,6 +344,7 @@ local function Coat(ground: Ground, density: number, share: number): Skin.Raw
 			local pa, pb, pc = positions[ia], positions[ib], positions[ic]
 			local weights = place.Weights or patch.Skin(place.Middle, rise)
 			place.Weights = weights
+			local before = vertices
 			for _ = 1, count do
 				local u, v = Next(), Next()
 				if u + v > 1 then
@@ -483,6 +485,8 @@ local function Coat(ground: Ground, density: number, share: number): Skin.Raw
 					vertices += 5
 				end
 			end
+			-- Between two places, for the comb is shared. A hair is about as dear as a point of any other mesh.
+			Pace.Work((vertices - before) // 5)
 		end
 	end
 
@@ -528,14 +532,12 @@ local function Coat(ground: Ground, density: number, share: number): Skin.Raw
 end
 
 -- All the hairs, packed, once for each of `shares`: that part of them, each so much wider, for a coat
--- seen from further away.
-function Fur.Grow(coats: Coats, density: number, shares: { number }): { Skin.Raw }
+-- seen from further away. `give` gets each coat as soon as it is grown.
+function Fur.Grow(coats: Coats, density: number, shares: { number }, give: (Skin.Raw) -> ())
 	local ground = GroundOf(coats)
-	local made: { Skin.Raw } = {}
 	for _, share in shares do
-		table.insert(made, Coat(ground, density, share))
+		give(Coat(ground, density, share))
 	end
-	return made
 end
 
 return Fur

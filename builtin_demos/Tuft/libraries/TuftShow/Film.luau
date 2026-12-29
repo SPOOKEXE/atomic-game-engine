@@ -30,6 +30,16 @@ local function library(libraries: Instance, name: string): any
 	if folder == nil or not folder:IsA("ModuleScript") then
 		return nil
 	end
+	-- Its modules first and one by one, for each builds its tables when it loads and all of them in one tick hold up
+	-- the picture. One that breaks is named below, where the library asks for it.
+	for _, part in folder:GetDescendants() do
+		if part:IsA("ModuleScript") then
+			if not pcall(require :: any, part) then
+				break
+			end
+			Pace.Module()
+		end
+	end
 	local worked, answer = xpcall(require :: any, debug.traceback, folder)
 	if not worked then
 		warn(`Tuft: {name} is broken and left out: {answer}`)
@@ -56,11 +66,20 @@ function Film.Run(libraries: Instance, settings: Settings)
 	local eye = Instance.new("Configuration")
 	eye.Name = "TuftEye"
 	eye.Parent = workspace
+	Pace.Set("Quick")
 
 	local critterModule = library(libraries, "TuftCritter")
 	if critterModule == nil then
 		warn("Tuft: TuftCritter is not there, a plain figure plays Tuft")
 	end
+	-- Tuft's coat is the longest thing to make, so it grows beside the first set. When it cannot be made, the director
+	-- says so, who asks for Tuft himself.
+	local function grow()
+		if critterModule ~= nil then
+			pcall(critterModule.Prepare)
+		end
+	end
+	task.spawn(grow)
 
 	-- The plants and rocks have their surfaces painted by the graphics card while the game already runs.
 	local nature = library(libraries, "TuftNature")
@@ -179,7 +198,6 @@ function Film.Run(libraries: Instance, settings: Settings)
 		end
 	end
 
-	Pace.Set("Quick")
 	local made = 0
 	while made == 0 and #order > 0 do
 		if build(table.remove(order, 1) :: string, true) then
@@ -196,6 +214,8 @@ function Film.Run(libraries: Instance, settings: Settings)
 		table.clear(order)
 	end
 
+	-- All of it before the pace goes down.
+	grow()
 	if #order > 0 then
 		-- The film opens a number of ticks from here, so they must be short ones.
 		Pace.Set("Gentle")

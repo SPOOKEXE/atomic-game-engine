@@ -27,7 +27,14 @@ local rate = 250000
 -- little is made in it, and the rate would sink until nothing is made at all.
 local SLOWEST = 100000
 
-local mode: "Rest" | "Quick" | "Gentle" = "Rest"
+type Mode = "Rest" | "Quick" | "Gentle"
+
+-- What the work may take of a tick.
+local function shareOf(of: Mode): number
+	return if of == "Rest" then math.huge else rate * (if of == "Quick" then QUICK else GENTLE)
+end
+
+local mode: Mode = "Rest"
 local left, used, last = math.huge, 0, 0
 RunService.Heartbeat:Connect(function()
 	local now = os.clock()
@@ -40,18 +47,17 @@ RunService.Heartbeat:Connect(function()
 		if mode == "Quick" and gap > FULL and gap < 5 and used > 0 then
 			rate = math.max(rate + (used / gap - rate) * 0.3, SLOWEST)
 		end
-		left = rate * (if mode == "Quick" then QUICK else GENTLE)
+		left = shareOf(mode)
 	end
 	used = 0
 end)
 
 -- "Quick" while nobody sees a picture, "Gentle" while the film plays, "Rest" when nothing is left to load.
-function Pace.Set(to: "Rest" | "Quick" | "Gentle")
+function Pace.Set(to: Mode)
 	mode = to
 	Pace.Meshes = if to == "Gentle" then 2 else 24
-	if to == "Rest" then
-		left = math.huge
-	end
+	-- From this tick on, or what is left of it would have no end after a rest.
+	left = if to == "Rest" then math.huge else math.min(left, shareOf(to))
 end
 
 -- Says that `points` are about to be made; a dear one, such as a height out of much noise, may count as
@@ -64,6 +70,11 @@ function Pace.Work(points: number)
 			task.wait()
 		until left > 0
 	end
+end
+
+-- Says that a module was loaded. While the film plays that is a tick's work, and behind the black many load in one.
+function Pace.Module()
+	Pace.Work(shareOf("Gentle"))
 end
 
 return Pace
