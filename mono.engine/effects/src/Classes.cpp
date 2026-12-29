@@ -615,40 +615,37 @@ namespace engine::effects {
 			{"TimePosition", "Seconds into the play, read-only."},
 		};
 
-		constexpr ecs::PropertyDoc EFFECT_EVENT_PROPERTY_DOCS[] =
-			{
-				{"Target", "The part it acts on: an emitter, beam, trail, light, decal, sound or effect."},
-				{"Trigger",
-				 "What starts it: a time, or a particle of Source being born, dying, or having lived for "
-				 "LifeShare of its life."},
-				{"Source", "The emitter whose particles start it; unused when Trigger is Time."},
-				{"Time", "Seconds into the effect it happens at."},
-				{"Repeat", "How many times it happens, Interval apart."},
-				{"Interval", "Seconds between repeats."},
-				{"Duration", "Seconds a beam, trail or light stays on, or an emitter runs at its Rate."},
-				{"FadeTime", "Seconds a beam or light then takes to go out."},
-				{"Count", "Particles in one burst, when Duration is 0."},
-				{"Chance", "How likely each time is to happen, 0 to 1."},
-				{"VelocityInheritance",
-				 "Share of the starting particle's velocity that its burst begins with."},
-				{"FollowParticle",
-				 "Whether the light, sound or effect it starts goes along with the starting particle."},
-				{"Every",
-				 "Of each burst of Source, only every so many-th particle starts it: 3 is one in three."},
-				{"Skip",
-				 "How many particles of a burst Every passes over first, to share them among events."},
-				{"Scale",
-				 "Size and speed of the particles it starts and the reach of a light at a particle, handed "
-				 "on to "
-				 "all that follows from them. 1 is as authored."},
-				{"MaxDepth",
-				 "Happens only in an effect started less deep than this inside others, so 1 is only the "
-				 "effect "
-				 "itself. 0 is no limit but 8."},
-				{"LifeShare",
-				 "For ParticleLived: when in a particle's life, 0 to 1. Each draws its own time between the "
-				 "two."},
-				{"Enabled", "Whether it happens at all."},
+		constexpr ecs::PropertyDoc EFFECT_EVENT_PROPERTY_DOCS[] = {
+			{"Target", "The part it acts on: an emitter, beam, trail, light, decal, sound or effect."},
+			{"Trigger",
+			 "What starts it: a time, or a particle of Source being born, dying, or having lived for "
+			 "LifeShare of its life."},
+			{"Source", "The emitter whose particles start it; unused when Trigger is Time."},
+			{"Time", "Seconds into the effect it happens at."},
+			{"Repeat", "How many times it happens, Interval apart."},
+			{"Interval", "Seconds between repeats."},
+			{"Duration", "Seconds a beam, trail or light stays on, or an emitter runs at its Rate."},
+			{"FadeTime", "Seconds a beam or light then takes to go out."},
+			{"Count", "Particles in one burst, when Duration is 0."},
+			{"Chance", "How likely each time is to happen, 0 to 1."},
+			{"VelocityInheritance", "Share of the starting particle's velocity that its burst begins with."},
+			{"FollowParticle",
+			 "Whether the light, sound or effect it starts goes along with the starting particle."},
+			{"Every",
+			 "Of each burst of Source, only every so many-th particle starts it: 3 is one in three."},
+			{"Skip", "How many particles of a burst Every passes over first, to share them among events."},
+			{"Scale",
+			 "Size and speed of the particles it starts and the reach of a light at a particle, handed "
+			 "on to "
+			 "all that follows from them. 1 is as authored."},
+			{"MaxDepth",
+			 "Happens only in an effect started less deep than this inside others, so 1 is only the "
+			 "effect "
+			 "itself. 0 is no limit but 8."},
+			{"LifeShare",
+			 "For ParticleLived: when in a particle's life, 0 to 1. Each draws its own time between the "
+			 "two."},
+			{"Enabled", "Whether it happens at all."},
 		};
 
 		bool PlaysNow(const ecs::Store &store, ecs::Entity effect) {

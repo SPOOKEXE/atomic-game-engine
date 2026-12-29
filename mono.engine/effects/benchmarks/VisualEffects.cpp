@@ -154,3 +154,40 @@ BENCH("Effects frame · 1,000 followed particles", 60) {
 		Consume(Frame(*world));
 	}
 }
+
+// A graph of effects: one star into five, and so on to 625. Every burst is an effect that a
+// star of the one before it plays, so most of the 156 plays are of the last step.
+BENCH("Effects frame · one star into 625 by four effects", 60) {
+	static const std::unique_ptr<Store> world = [] {
+		auto store = Build(0, 0);
+		engine::scene::PartDesc desc;
+		desc.Simulated = false;
+		const Entity part = engine::scene::MakePart(*store, desc);
+		Entity before = engine::ecs::NULL_ENTITY, stars = engine::ecs::NULL_ENTITY, first = before;
+		for (int step = 0; step < 4; ++step) {
+			const Entity effect = Make(*store, "VisualEffect", part);
+			VisualEffect &authored = *store->GetMutable<VisualEffect>(effect);
+			authored.AutoPlay = false;
+			authored.Looped = step == 0;
+			if (step == 0) authored.Duration = 1.0f;
+			if (step > 0) {
+				EffectEvent &pops = AddEvent(*store, before, effect);
+				pops.Trigger = EffectTrigger::ParticleDied;
+				pops.Source = stars;
+			} else {
+				first = effect;
+			}
+			stars = Make(*store, "ParticleEmitter", part);
+			ParticleEmitter &settings = *store->GetMutable<ParticleEmitter>(stars);
+			settings.Rate = 0.0f;
+			settings.Lifetime = {0.2f, 0.22f};
+			AddEvent(*store, effect, stars).Count = 5;
+			before = effect;
+		}
+		(void)engine::effects::PlayEffect(*store, first, 0.0);
+		return store;
+	}();
+	for (int pass = 0; pass < 60; ++pass) {
+		Consume(Frame(*world));
+	}
+}
