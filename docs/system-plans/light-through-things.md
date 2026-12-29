@@ -152,6 +152,7 @@ shown, so server and clients need not agree.
 | F16 | the side of a box of water mirrored the pane next to it in place of the one across | `water-surface.frag` | S6, done |
 | F17 | haze behind water is not drawn: the march of the frame ends at the depth of the water. Haze between two coloured panes takes the colour of both | `volume.frag` | none |
 | F18 | coloured glass seen in a mouth, a mirror or a capture is drawn without its colour, as those pictures have no `EyeTint` | `WormholeNodes.cpp` | none |
+| F19 | an eye under the sea sees thin broken lines at the horizon that change from frame to frame: no surface is drawn in those pixels. They are older than this plan | not found | none |
 
 ### What slice 3 measured
 
@@ -227,6 +228,9 @@ For haze in front paper has 0.389 0.514 0.414. A view without the case is the sa
 All stay under the limit of 0.3 ms, so nothing is off in the fast preset.
 
 Sand under a lake, a pond and in a tank, drawn and in `Ray Traced Quality`: not one pixel differs with grains and without. Dry, over a thousand do.
+
+The demo in the dev client, 1920 by 1080, drawn: 75 to 86 frames a second in the `Tank` view, 86 in `Mouth` and 54 to 84 in
+the older `Samples`, beside other builds.
 
 ### What slice 4 measured
 
