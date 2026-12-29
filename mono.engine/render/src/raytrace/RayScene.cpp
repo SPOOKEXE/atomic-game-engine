@@ -1682,6 +1682,7 @@ namespace engine::render {
 			for (uint32_t emitter = 0; emitter < Emitters.size(); ++emitter)
 				SentLights.Put(before + emitter, Emitters[emitter]);
 			rows(LightRows, SentLights.Rows(), SentLights.Changed());
+			if (!SentLights.Changed().empty()) ++LightChanges;
 		}
 		if (!sound) return refused();
 		MaterialsDirty = LightsDirty = false;
@@ -1919,7 +1920,9 @@ namespace engine::render {
 			  rays.FilterShadowPipeline,
 			  rays.AnswerPipeline,
 			  rays.ComposePipeline,
-			  rays.GlassPipeline})
+			  rays.GlassPipeline,
+			  rays.CacheFillPipeline,
+			  rays.CacheSettlePipeline})
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);
 		for (SDL_GPUComputePipeline *pipeline : rays.LightingPipelines)
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(state.Device, pipeline);

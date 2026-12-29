@@ -155,12 +155,18 @@ namespace engine::render {
 			return job == RayJob::Reflect || job == RayJob::Path;
 		}
 
+		// Whether a job's rays go on past the first thing they meet, so that light kept by
+		// place can end them.
+		bool Follows(RayJob job) {
+			return job != RayJob::Shadow && job != RayJob::Occlusion;
+		}
+
 		// The program that does a job, made on first use, or null.
 		SDL_GPUComputePipeline *PipelineOf(RendererAccess::Impl &state, RayTraceState &rays, RayJob job) {
 			SDL_GPUComputePipeline *&pipeline = rays.LightingPipelines[size_t(job)];
 			if (pipeline == nullptr)
 				pipeline = state.LoadComputePipeline(
-					JOB_SHADERS[size_t(job)], 7, 8, RAY_IMAGES, 0, RAY_GROUP, RAY_GROUP, 2
+					JOB_SHADERS[size_t(job)], 7, 8, RAY_IMAGES, Follows(job) ? 1 : 0, RAY_GROUP, RAY_GROUP, 2
 				);
 			return pipeline;
 		}
@@ -323,6 +329,17 @@ namespace engine::render {
 			const float radius = glm::radians(std::clamp(settings.SunSize, 0.0f, 90.0f) * 0.5f);
 			trace.ToSun.w = std::tan(radius);
 
+			const bool goesOn =
+				std::ranges::any_of(std::span(questions).first(asked), [](const Question &one) {
+					return Follows(one.Job);
+				});
+			const bool caches = settings.Caches && goesOn;
+			if (goesOn) {
+				frame.Enter(RayPart::Cache);
+				if (!PrepareRayCache(state, scene, frame.Command, trace, images.Cache, caches, dispatches))
+					return false;
+			}
+
 			// Where the rays leave what they found, by `ImageOf`. Light goes where its blur will
 			// put this frame's: nothing else is there until its rays are averaged.
 			std::array<SDL_GPUTexture *, RAY_IMAGES> found{};
@@ -417,10 +434,29 @@ namespace engine::render {
 					SDL_GPUTextureSamplerBinding{frame.Albedo, nearest},
 				};
 				SDL_GPUBuffer *const lights[] = {scene.LightRows.Handle, shares};
+				SDL_GPUStorageBufferReadWriteBinding cells{};
+				cells.buffer = images.Cache.Cells;
 				SDL_GPUComputePass *pass = SDL_BeginGPUComputePass(
-					frame.Command, writes.data(), uint32_t(writes.size()), nullptr, 0
+					frame.Command, writes.data(), uint32_t(writes.size()), &cells, goesOn ? 1 : 0
 				);
 				if (pass == nullptr) return false;
+				const auto bind = [&](size_t samplers) {
+					SDL_BindGPUComputeSamplers(pass, 0, reads.data(), uint32_t(samplers));
+					scene.Bind(pass);
+					SDL_BindGPUComputeStorageBuffers(pass, 6, lights, uint32_t(std::size(lights)));
+				};
+				if (caches) {
+					bind(6);
+					FillRayCache(
+						rays,
+						frame.Command,
+						pass,
+						{frame.Width, frame.Height, frame.Far, {temporal.Jitter.x, temporal.Jitter.y}},
+						trace,
+						images.Cache,
+						dispatches
+					);
+				}
 				// Glass, mirrors and bounced light first: their paths are the longest, and the
 				// sun's short rays fill the device beside the last of them.
 				for (size_t index = traced.size(); index-- > 0;) {
@@ -432,16 +468,14 @@ namespace engine::render {
 					// A shadow keeps its edges, and a quarter's rays are few already.
 					const bool rests = question.Job != RayJob::Shadow && scale < 4;
 					SDL_BindGPUComputePipeline(pass, programs[index]);
-					SDL_BindGPUComputeSamplers(pass, 0, reads.data(), uint32_t(reads.size()));
-					scene.Bind(pass);
-					SDL_BindGPUComputeStorageBuffers(pass, 6, lights, uint32_t(std::size(lights)));
+					bind(reads.size());
 					TraceUniforms sized = trace;
 					sized.Size.x = width;
 					sized.Size.y = height;
 					sized.Counts.x = question.Effect.Rays;
 					SDL_PushGPUComputeUniformData(frame.Command, 0, &sized, sizeof(sized));
 					const RayLightingUniforms job{
-						{0u, scale, frame.Width, frame.Height},
+						{caches ? 2u : 0u, scale, frame.Width, frame.Height},
 						{temporal.Jitter.x,
 						 temporal.Jitter.y,
 						 frame.Far,
@@ -723,6 +757,7 @@ namespace engine::render {
 			if (image.Texture != nullptr) gpu::ReleaseTexture(device, image.Texture);
 		});
 		if (images.Shares != nullptr) gpu::ReleaseBuffer(device, images.Shares);
+		ReleaseRayCache(device, images.Cache);
 		images = {};
 	}
 }

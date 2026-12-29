@@ -1,0 +1,86 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Sends the paths that find the light `ray-cache.glsl` keeps; see RayLighting.hpp.
+//
+// Most start as the picture's own rays do, off the surfaces drawn, and so light the cells
+// those will ask for. The rest go out from the eye to all sides, for what it may turn to.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#define RAY_SCENE_COLOUR 0
+#define RAY_SCENE_BUFFER 6
+#define RAY_CACHE 0
+#define RAY_CACHE_ACCESS
+#define RAY_CACHE_FILLS
+#include "path-common.glsl"
+#include "camera-rays.glsl"
+#include "surface-planes.glsl"
+
+layout(set = 0, binding = 3) uniform sampler2D depthImage;
+layout(set = 0, binding = 4) uniform sampler2D normalImage;
+layout(set = 0, binding = 5) uniform sampler2D materialImage;
+
+// `trace.Size` is that of the grid of paths, and its z the frame.
+layout(set = 2, binding = 1) uniform FillValues {
+	vec4 Scene; // xy the scene's size, z the sky's distance, w a pixel's size at distance one
+	vec4 Jitter; // xy the camera's in scene pixels, z one to follow every path to its end
+} fill;
+
+const uint GATHERED = RAY_BOUNCE | RAY_BOUNCE_BLENDED | RAY_BOUNCE_HAZE | RAY_GROUND;
+// One path in so many goes out from the eye.
+const uint ROUND_THE_EYE = 4u;
+
+void main() {
+	uvec2 thread = gl_GlobalInvocationID.xy;
+	pixelSeed = Hash(Hash(Hash(trace.Size.w, thread.x), thread.y), 0x0cac4e00u);
+	sampleIndex = trace.Size.z;
+	cacheAsked = true;
+	fillWhole = fill.Jitter.z > 0.5;
+	vec2 toss = Sample(1u + PAIR_DIRECTION), where = Sample(1u + PAIR_PASS);
+	vec3 origin = trace.Eye.xyz, direction;
+	// As light aimed at from there would be, so that glass lets the path straight through.
+	float likely = 1.0;
+	bool round_ = ((thread.x + 2u * (thread.y & 1u) + trace.Size.z) % ROUND_THE_EYE) == 0u;
+	if (!round_) {
+		ivec2 at = ivec2((vec2(thread) + where) / vec2(trace.Size.xy) * fill.Scene.xy);
+		float depth = texelFetch(depthImage, at, 0).r;
+		vec4 packed_ = texelFetch(normalImage, at, 0);
+		if (depth < fill.Scene.z && packed_.a >= 0.5) {
+			vec3 normal = normalize(packed_.xyz * 2.0 - 1.0);
+			vec2 screen = (vec2(at) + 0.5 - fill.Jitter.xy) / fill.Scene.xy * 2.0 - 1.0;
+			vec3 across = CameraAcross(trace.Right, trace.Up, screen), along = CameraAlong(trace.Eye, trace.Forward, across);
+			vec3 position = OutOfGround(CameraStart(trace.Eye, across) + along * depth, normal) +
+				normal * (CameraSpread(trace.Eye, depth) * fill.Scene.w);
+			vec4 material = texelFetch(materialImage, at, 0);
+			material.g = SurfaceMetalness(packed_.a, material.g);
+			material.a = SurfaceSpecular(packed_.a, material.a);
+			Surface surface = DrawnSurface(position, normal, -normalize(along), vec3(1.0), material);
+			// A smooth surface is asked for what it shows as often as for what lights it.
+			bool mirrors = material.r < 0.3 && Sample(1u + PAIR_LOBE).x < 0.5;
+			direction = ScatterLobe(surface, -normalize(along), mirrors, toss);
+			if (dot(direction, surface.Facing) <= 0.0) return;
+			origin = Leave(surface, direction);
+		} else
+			round_ = true;
+	}
+	if (round_) {
+		float up = 2.0 * toss.y - 1.0, turn = 2.0 * PI * toss.x;
+		direction = vec3(vec2(cos(turn), sin(turn)) * sqrt(max(1.0 - up * up, 0.0)), up).xzy;
+	}
+	float reached;
+	vec3 gathered = Follow(origin, direction, GATHERED, vec3(1.0), origin, likely, 1u, reached);
+	for (int one = 0; one < filled; ++one) {
+		if (fillPlace[one] == CACHE_CELLS) continue;
+		vec3 light = (gathered - fillBefore[one]) / max(fillCarried[one], vec3(1e-6));
+		if (any(isnan(light)) || any(isinf(light))) light = vec3(0.0);
+		light = clamp(light, 0.0, CACHE_BRIGHTEST);
+		// Rounded up or down by chance, so that a dark room is not black.
+		uvec3 parts = uvec3(light * CACHE_PARTS + LooseSample(0u, uint(one)).x);
+		uint sums = CACHE_SUMS + 4u * fillPlace[one];
+		atomicAdd(rayCells.Data[sums], parts.x);
+		atomicAdd(rayCells.Data[sums + 1u], parts.y);
+		atomicAdd(rayCells.Data[sums + 2u], parts.z);
+		atomicAdd(rayCells.Data[sums + 3u], 1u);
+	}
+}

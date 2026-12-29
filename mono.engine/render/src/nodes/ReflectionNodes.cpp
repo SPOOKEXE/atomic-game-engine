@@ -28,7 +28,7 @@ namespace engine::render {
 		// The ray's allowance behind a surface, per metre of its depth.
 		constexpr float REFLECTION_THICKNESS = 0.02f;
 
-		struct TraceUniforms {
+		struct ScreenTraceUniforms {
 			glm::mat4 ViewProjection{1.0f};
 			PassUnclip InverseViewProjection;
 			glm::vec4 CameraDepth{};
@@ -255,7 +255,7 @@ namespace engine::render {
 			node->ReadPorts.end();
 		const RainWorld *rain = rainWired ? State->ActiveRain : nullptr;
 		const bool rainMap = rain != nullptr && rain->Valid && rain->Depth != nullptr;
-		TraceUniforms trace;
+		ScreenTraceUniforms trace;
 		trace.ViewProjection = Prepared.Matrices.ViewProjection;
 		trace.InverseViewProjection = Prepared.Uniforms.InverseViewProjection;
 		trace.CameraDepth = Prepared.Uniforms.CameraDepth;

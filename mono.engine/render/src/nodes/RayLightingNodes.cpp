@@ -71,6 +71,8 @@ namespace engine::render {
 					MAXIMUM_SCENE_TRIANGLES
 				)
 			);
+			const std::string *caches = node.Parameter(core::Name("light-cache"));
+			settings.Caches = caches == nullptr || *caches != "off";
 			settings.Seed = uint32_t(node.Integer(core::Name("seed"), 0));
 			return settings;
 		}
@@ -170,7 +172,12 @@ namespace engine::render {
 		if (Prepared.Refuses(scene::RenderFeature::Reflections)) settings.Reflections.Scale = 0;
 		if (settings.Refraction.Scale == 0 || !GlassInView()) frame.Glass = nullptr;
 		const std::string own(context.Name.Text());
-		const std::array parts{context.Name, core::Name(own + ".denoise"), core::Name(own + ".resolve")};
+		const std::array parts{
+			context.Name,
+			core::Name(own + ".denoise"),
+			core::Name(own + ".resolve"),
+			core::Name(own + ".light-cache")
+		};
 		frame.Enter = [&](RayPart part) { EnterNamedPass(parts[size_t(part)]); };
 		if (!RecordRayLighting(*State, view, *Prepared.Temporal, settings, frame, Result.ComputeDispatches))
 			return false;

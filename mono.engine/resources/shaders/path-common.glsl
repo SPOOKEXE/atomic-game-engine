@@ -601,6 +601,126 @@ Lobes DirectLobes(Surface surface, vec3 view, uint pairs, uint aims, bool apart)
 	return total;
 }
 
+#ifdef RAY_CACHE
+// --- light kept by place -----------------------------------------------------
+
+#include "ray-cache.glsl"
+
+// Metres across a cell near the eye, and how far off cells begin to grow with their distance.
+const float CACHE_LEAST = 0.25, CACHE_NEAR = 8.0;
+// How far off a surface, in parts of a cell, the short rays inside a cell go.
+const float CACHE_LIFT = 0.1;
+// Paths a cell needs before others may end at it.
+const uint CACHE_ENOUGH = 4u;
+
+struct Cell {
+	uint First, Key; // where its row of places begins, and its name there
+	vec3 Corner;
+	float Size;
+};
+
+float CellSize(vec3 position) {
+	return CACHE_LEAST * exp2(max(floor(log2(max(distance(position, trace.Eye.xyz), 1e-3) / CACHE_NEAR)), 0.0));
+}
+
+Cell CellOf(Surface surface) {
+	Cell cell;
+	cell.Size = CellSize(surface.Position);
+	// Most surfaces lie on round numbers, right between two cells, so all are taken a little
+	// off themselves. The other way round walls stand between cells, as they should.
+	ivec3 at = ivec3(floor((surface.Position + surface.Facing * (0.25 * cell.Size)) / cell.Size));
+	cell.Corner = vec3(at) * cell.Size;
+	vec3 side = abs(surface.Facing);
+	int axis = side.x > side.y ? (side.x > side.z ? 0 : 2) : (side.y > side.z ? 1 : 2);
+	uint kind = uint(axis) * 2u + (surface.Facing[axis] < 0.0 ? 1u : 0u) + floatBitsToUint(cell.Size);
+	cell.First = (Hash(Hash(Hash(uint(at.x), uint(at.y)), uint(at.z)), kind) & (CACHE_CELLS / CACHE_ROW - 1u)) * CACHE_ROW;
+	cell.Key = max(Hash(Hash(Hash(uint(at.z) ^ 0x5bd1e995u, uint(at.x)), kind), uint(at.y)), 1u);
+	return cell;
+}
+
+// Where in the table a cell is, or `CACHE_CELLS`.
+uint CellPlace(Cell cell) {
+	for (uint place = cell.First; place < cell.First + CACHE_ROW; ++place)
+		if (rayCells.Data[place] == cell.Key) return place;
+	return CACHE_CELLS;
+}
+
+// What of white light a surface gives back, whichever way.
+vec3 GivenBack(Surface surface) {
+	return clamp(surface.Albedo * (1.0 - surface.Metal) + surface.Base, 0.04, 1.0);
+}
+
+// Whether a surface looks about the same from all sides, so that one number stands for its light.
+bool KeepsLight(Surface surface) {
+	return surface.Alpha > 0.06 && surface.MirrorShare <= 0.0;
+}
+
+// Whether nothing stands between a surface and its cell's anchor. The two sides of a thin
+// wall share the cells the wall goes through, and the light of one is not that of the other.
+bool Anchored(Surface surface, Cell cell, uint anchor) {
+	vec3 parts = vec3(anchor & 1023u, anchor >> 10 & 1023u, anchor >> 20 & 1023u) / 1023.0;
+	vec3 lift = surface.Facing * (CACHE_LIFT * cell.Size);
+	vec3 way = cell.Corner + (2.0 * parts - 0.5) * cell.Size - surface.Position;
+	float far = length(way);
+	SceneHit hit;
+	return far < 1e-3 * cell.Size || !TraceScene(surface.Position + lift, way / far, 0.0, far, RAY_BOUNCE | RAY_GROUND, true, hit);
+}
+
+// The light that falls on a surface, as its cell has it. False when too little is known.
+bool CachedLight(Surface surface, out vec3 light) {
+	light = vec3(0.0);
+	Cell cell = CellOf(surface);
+	uint place = CellPlace(cell);
+	if (place == CACHE_CELLS) return false;
+	uint at = CACHE_LIGHT + 4u * place;
+	if (CachePaths(rayCells.Data[at + 3u]) < CACHE_ENOUGH) return false;
+	uint anchor = rayCells.Data[CACHE_ANCHORS + place];
+	if ((anchor & CACHE_SPLIT) != 0u && !Anchored(surface, cell, anchor)) return false;
+	light = uintBitsToFloat(uvec3(rayCells.Data[at], rayCells.Data[at + 1u], rayCells.Data[at + 2u]));
+	return true;
+}
+
+#ifdef RAY_CACHE_FILLS
+// The cells a path came to, what it carried and had gathered there, and what the surface gives back.
+const int MOST_FILLED = 4;
+int filled = 0;
+// Whether paths go on past cells that know their light.
+bool fillWhole = false;
+uint fillPlace[MOST_FILLED];
+vec3 fillCarried[MOST_FILLED], fillBefore[MOST_FILLED];
+
+// The place of a surface's cell, made if need be, or `CACHE_CELLS` when there is no room or
+// the surface is on the other side of something.
+uint FillPlace(Surface surface) {
+	Cell cell = CellOf(surface);
+	uint place = CellPlace(cell);
+	for (uint next = cell.First; place == CACHE_CELLS && next < cell.First + CACHE_ROW; ++next) {
+		uint held = atomicCompSwap(rayCells.Data[next], 0u, cell.Key);
+		if (held == cell.Key) place = next;
+		if (held != 0u) continue;
+		uvec3 parts = uvec3(clamp(((surface.Position - cell.Corner) / cell.Size + 0.5) * 0.5, 0.0, 1.0) * 1023.0 + 0.5);
+		uint anchor = CACHE_ANCHORED | parts.x | parts.y << 10 | parts.z << 20;
+		// A wall through the cell is known of before anything comes from behind it.
+		vec3 across, along, lift = surface.Position + surface.Facing * (CACHE_LIFT * cell.Size);
+		Basis(surface.Facing, across, along);
+		SceneHit hit;
+		for (int way = 0; way < 4; ++way) {
+			vec3 to = (way < 2 ? across : along) * ((way & 1) == 0 ? 1.0 : -1.0);
+			if (TraceScene(lift, to, 0.0, 1.5 * cell.Size, RAY_BOUNCE | RAY_GROUND, true, hit)) anchor |= CACHE_SPLIT;
+		}
+		rayCells.Data[CACHE_ANCHORS + next] = anchor;
+		return next;
+	}
+	if (place == CACHE_CELLS) return place;
+	uint anchor = rayCells.Data[CACHE_ANCHORS + place];
+	if (anchor == 0u) return CACHE_CELLS;
+	if (Anchored(surface, cell, anchor)) return place;
+	atomicOr(rayCells.Data[CACHE_ANCHORS + place], CACHE_SPLIT);
+	return CACHE_CELLS;
+}
+#endif
+#endif
+
 // --- one path ----------------------------------------------------------------
 
 // Whether the next path `Follow` takes starts inside something clear.
@@ -612,6 +732,11 @@ const float LIKELY_BENDS = 20.0;
 // Times a path turns inside clear things before it goes straight on out of them.
 const int MOST_TURNS = 10;
 const float LEAST_TURNED = 0.1;
+
+#ifdef RAY_CACHE
+// Whether paths look at the light kept by place.
+bool cacheAsked = false;
+#endif
 
 // Two numbers that go with nothing else a path draws.
 vec2 LooseSample(uint pairs, uint turn) {
@@ -716,6 +841,11 @@ vec3 Follow(
 	reachedByChance = false;
 	seenRoughness = 0.0;
 	seenShare = vec3(1.0);
+#endif
+#ifdef RAY_CACHE
+	// How wide a patch the path stands for where it has come to, and how fast that grows on
+	// its way: by the widest lobe it came off, since a mirror narrows nothing.
+	float patch_ = 0.0, opens = likely > 0.0 ? inversesqrt(PI * likely) : 0.0;
 #endif
 	int passes = 0;
 	for (;; ++bounce) {
@@ -825,6 +955,30 @@ vec3 Follow(
 #endif
 				gathered += carried * surface.Emission * weight;
 		}
+#ifdef RAY_CACHE
+		patch_ += hit.Distance * opens;
+		if (cacheAsked && KeepsLight(surface)) {
+			vec3 light;
+#ifdef RAY_CACHE_FILLS
+			// The first cell is what the path was sent for. It ends at the next one that knows
+			// its light, but for some that see to it that this one stays known too.
+			if (!fillWhole && filled > 0 && LooseSample(pairs, 63u).x > 0.25 && CachedLight(surface, light))
+				return gathered + carried * GivenBack(surface) * light;
+			if (filled < MOST_FILLED) {
+				uint place = FillPlace(surface);
+				if (place != CACHE_CELLS || filled == 0) {
+					fillPlace[filled] = place;
+					fillCarried[filled] = carried * GivenBack(surface);
+					fillBefore[filled++] = gathered;
+				}
+			}
+#else
+			// Only where a cell is less than the path stands for, or cells would be seen.
+			if (patch_ > CellSize(surface.Position) && CachedLight(surface, light))
+				return gathered + carried * GivenBack(surface) * light;
+#endif
+		}
+#endif
 		if (bounce >= trace.Counts.y) {
 			// In real time a path ends early. The surface it ends at is taken to be lit as the
 			// last one was, or rooms would come out dark. Once only: what would go round after
@@ -881,6 +1035,9 @@ vec3 Follow(
 			vec3 value = Evaluate(surface, view, direction, likely);
 			if (likely <= 0.0) return gathered;
 			carried *= value / likely;
+#ifdef RAY_CACHE
+			opens = max(opens, inversesqrt(PI * likely));
+#endif
 		}
 		origin = Leave(surface, direction);
 		scattered = surface.Position;

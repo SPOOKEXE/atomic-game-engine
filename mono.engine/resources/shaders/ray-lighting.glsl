@@ -16,6 +16,10 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 #define RAY_SCENE_COLOUR 0
 #define RAY_SCENE_BUFFER 7
+#ifdef RAY_CACHED
+#define RAY_CACHE 8
+#define RAY_CACHE_ACCESS readonly
+#endif
 #include "path-common.glsl"
 #include "environment-brdf.glsl"
 #include "camera-rays.glsl"
@@ -49,7 +53,7 @@ layout(set = 1, binding = 7, rgba16f) uniform writeonly image2D glassGuideImage;
 // `trace.Size` is the traced image's, `trace.Counts.x` the rays a pixel, and
 // `trace.Size.z` the frame.
 layout(set = 2, binding = 1) uniform LightingValues {
-	uvec4 Job;	  // x always 0, y the scale, zw the scene's width and height
+	uvec4 Job;	  // x bit 1 to end paths at light kept by place, y the scale, zw the scene's width and height
 	vec4 Jitter;  // xy the camera's in scene pixels, z the sky's distance, w a pixel's size at distance one
 	vec4 Limits;  // x occlusion's reach, y most light one ray may bring, z most nodes a path may read or 0 for all, w where rays end
 	// x roughness past which a reflection is the bounced light, y the depth past which a
@@ -268,7 +272,7 @@ void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	// Never so. Metal numbers a program's images in a row, those it names alone, so every
 	// job names all of them to find its own at the number the pass has it under.
-	if (job.Job.x != 0u) {
+	if ((job.Job.x & 1u) != 0u) {
 		imageStore(sunImage, pixel, vec4(0.0));
 		imageStore(aroundImage, pixel, vec4(0.0));
 		imageStore(mirrorImage, pixel, vec4(0.0));
@@ -280,6 +284,9 @@ void main() {
 		return;
 	}
 	if (any(greaterThanEqual(pixel, ivec2(trace.Size.xy)))) return;
+#ifdef RAY_CACHED
+	cacheAsked = (job.Job.x & 2u) != 0u;
+#endif
 #ifdef RAY_GLASS
 	Glass(pixel);
 	return;

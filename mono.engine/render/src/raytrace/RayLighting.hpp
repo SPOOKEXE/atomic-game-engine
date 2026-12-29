@@ -16,6 +16,7 @@
 // Schied et al., "Spatiotemporal Variance-Guided Filtering", HPG 2017. What a
 // view remembers for that lives in its `TemporalView`.
 
+#include "RayCache.hpp"
 #include "RayScene.hpp"
 #include "RendererAccess.hpp"
 #include "upscale/TemporalViews.hpp"
@@ -65,6 +66,8 @@ namespace engine::render {
 		// Nodes of the trees a pixel's bounced light may read before its path ends, or 0 for
 		// no end. The card waits for its longest path, so this bounds the time.
 		uint32_t Steps = 0;
+		// Whether paths may end at light the view keeps by place; see RayCache.hpp.
+		bool Caches = true;
 		// Rougher surfaces reflect their bounced light instead of a ray's.
 		float RoughestReflection = 0.6f;
 		// The most light one ray may bring.
@@ -76,7 +79,7 @@ namespace engine::render {
 	};
 
 	// The parts of a node's work the profiler tells apart.
-	enum class RayPart : uint8_t { Trace, Denoise, Resolve };
+	enum class RayPart : uint8_t { Trace, Denoise, Resolve, Cache };
 
 	// The images of one frame, all of the scene's size but the sky.
 	struct RayLightingFrame {
@@ -144,6 +147,7 @@ namespace engine::render {
 		// Stand in for outputs a pass has no use for, one for each image the rays write.
 		std::array<TemporalImage, 8> Unused;
 		SDL_GPUBuffer *Shares = nullptr;
+		RayCache Cache;
 		uint64_t SkySignature = 0;
 		// The view's phase when these were last written.
 		uint32_t KeptPhase = 0;
@@ -166,7 +170,7 @@ namespace engine::render {
 		uint32_t &dispatches
 	);
 
-	// Bytes of the images a node keeps for one view.
+	// Bytes of the images a node keeps for one view, without the light it keeps by place.
 	uint64_t RayLightingBytes(const RayLightingImages &images);
 
 	void ReleaseRayLighting(SDL_GPUDevice *device, RayLightingImages &images);

@@ -276,6 +276,8 @@ namespace engine::render {
 		uint32_t LightCount = 0, EmitterCount = 0;
 		// The emitters' area times radiance, summed.
 		float EmitterPower = 0.0f;
+		// Goes up when a lamp or the list of emitters is not what the device had.
+		uint64_t LightChanges = 0;
 
 		// Plants held leaf by leaf, and those `GrowPlants` asked for that had no room.
 		size_t PlantsGrown = 0, PlantsRefused = 0;
@@ -760,6 +762,8 @@ namespace engine::render {
 							   *FilterPipeline = nullptr, *AccumulateShadowPipeline = nullptr,
 							   *FilterShadowPipeline = nullptr, *AnswerPipeline = nullptr,
 							   *ComposePipeline = nullptr, *GlassPipeline = nullptr;
+		// `RayCache`'s.
+		SDL_GPUComputePipeline *CacheFillPipeline = nullptr, *CacheSettlePipeline = nullptr;
 		// By what is traced, each made when a frame first asks for it.
 		std::array<SDL_GPUComputePipeline *, 6> LightingPipelines{};
 		// By view slot and node; `TraceReference`'s own have no node.

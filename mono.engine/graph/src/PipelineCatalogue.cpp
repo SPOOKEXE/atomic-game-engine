@@ -437,6 +437,7 @@ namespace engine::graph {
 				spec.Params.push_back(
 					SelectParam("refraction", "Glass", "full", {"off", "full", "half", "quarter"})
 				);
+				spec.Params.push_back(SelectParam("light-cache", "Keep light by place", "on", {"on", "off"}));
 				spec.Params.push_back(NumberParam("refraction-rays", "Glass rays", "1", 1.0, 16.0));
 				spec.Params.push_back(NumberParam("sun-size", "Sun size in degrees", "0.53", 0.0, 45.0));
 				spec.Params.push_back(

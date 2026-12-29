@@ -5,4 +5,5 @@
 #define RAY_JOB JOB_GLASS
 #define RAY_GLASS
 #define RAY_SPLIT
+#define RAY_CACHED
 #include "ray-lighting.glsl"

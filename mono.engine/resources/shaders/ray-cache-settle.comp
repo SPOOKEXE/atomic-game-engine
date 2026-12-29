@@ -1,0 +1,48 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+// Averages what a frame's paths brought to each cell of `ray-cache.glsl` with what it had.
+
+layout(local_size_x = 64) in;
+
+#define RAY_CACHE 0
+#define RAY_CACHE_ACCESS
+#include "ray-cache.glsl"
+
+layout(set = 2, binding = 0) uniform SettleValues {
+	// x one to empty the table, y the most paths an average counts as, z the frames a cell
+	// is kept without a path
+	uvec4 Limits;
+} settle;
+
+void main() {
+	uint cell = gl_GlobalInvocationID.x, light = CACHE_LIGHT + 4u * cell, sums = CACHE_SUMS + 4u * cell;
+	if (settle.Limits.x != 0u) {
+		rayCells.Data[cell] = rayCells.Data[CACHE_ANCHORS + cell] = 0u;
+		for (uint word = 0u; word < 4u; ++word)
+			rayCells.Data[light + word] = rayCells.Data[sums + word] = 0u;
+		return;
+	}
+	if (rayCells.Data[cell] == 0u) return;
+	uint known = rayCells.Data[light + 3u], came = rayCells.Data[sums + 3u];
+	if (came == 0u) {
+		uint rested = CacheRested(known) + 1u;
+		if (rested > settle.Limits.z) {
+			rayCells.Data[cell] = rayCells.Data[CACHE_ANCHORS + cell] = 0u;
+			known = 0u;
+		} else
+			known = CacheKnown(CachePaths(known), rested);
+		rayCells.Data[light + 3u] = known;
+		return;
+	}
+	uint paths = min(CachePaths(known), settle.Limits.y);
+	float part = float(came) / float(paths + came);
+	for (uint channel = 0u; channel < 3u; ++channel) {
+		float held = uintBitsToFloat(rayCells.Data[light + channel]);
+		float brought = float(rayCells.Data[sums + channel]) / (CACHE_PARTS * float(came));
+		rayCells.Data[light + channel] = floatBitsToUint(mix(paths > 0u ? held : 0.0, brought, part));
+		rayCells.Data[sums + channel] = 0u;
+	}
+	rayCells.Data[light + 3u] = CacheKnown(paths + came, 0u);
+	rayCells.Data[sums + 3u] = 0u;
+}
