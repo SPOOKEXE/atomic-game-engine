@@ -18,7 +18,7 @@ namespace studio {
 		// How the time of opening a file splits, measured on a place of 600,000
 		// instances.
 		constexpr float READ_SHARE = 0.02f;
-		constexpr float DECODE_SHARE = 0.70f;
+		constexpr float DECODE_SHARE = 0.80f;
 
 		// The view the place was saved with. Roblox keeps it as a `Camera` in
 		// the workspace.
