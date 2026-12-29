@@ -215,6 +215,19 @@ DEMO:
 - [_] Also `Custom Engine Forest Showcase [uR5EvBWxN14].webm` is another great demo.
 - [_] Building upon every demo idea listed above, I want to make a demo that generates realistic survival configurable islands with 7 days to die modular generation but super high quality realism. Trees, plants, grass, bushes, water, etc. They will all be polished. GPU driven interactable and non-interactable vegetation, seed-based, full gpu resident, bush trails (when things move through bushes leave trail), wind shaking in bushes and trees and whatnot, sunlight casting shadows in trees, water and foam on water, sun reflection in water, different sounds around those, smoothly mixing terrain/ground (seed-based, gpu mixing), etc.
 
+### v0.31
+
+BROWSER CLIENT (`mono.browserclient`, [plan](docs/system-plans/browser-client.md)): play on a server from a web page,
+with the desktop client compiled to WebAssembly and drawn with WebGPU.
+- [_] S1: the desktop client draws through SDL's WebGPU driver, with every built-in shader made into WGSL by the build, and its pictures match Vulkan's. Needs SDL 3.6.
+- [_] S2: the same client in a page with one local world, mouse and keyboard, in desktop Chrome and Edge.
+- [_] S3: servers take browser players over WebTransport on the port they already have, as an option that is off by default.
+- [_] S4: joining: links, the public server list over HTTPS, one page build for each release, and a clear reason for each refusal.
+- [_] S5: the rest of the desktop client: game shaders, sound, gamepad, text input, clipboard, saved settings and a content cache.
+- [_] S6: Safari and Firefox, three rounds of optimisation against the plan's budgets, and traced light where the device allows it.
+- [_] S7: release: the hosted page, a smoke test in CI, and a guide.
+- [_] security audit of the WebTransport, HTTP/3 and certificate code on the server, then browser players are on by default.
+
 ### v0.32
 
 ENGINE:
