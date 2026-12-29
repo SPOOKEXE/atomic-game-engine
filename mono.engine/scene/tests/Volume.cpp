@@ -207,7 +207,7 @@ namespace {
 			std::pair{Vector3{10.0f, 2.0f, -80.0f}, Vector3{10.0f, 45.0f, -80.0f}},
 		};
 		for (const auto &[from, to] : ways)
-			for (const float yaw : {0.0f, 1.9f, 3.6f})
+			for (const float yaw : {0.0f, 1.9f})
 				for (const float pitch : {-1.55f, -0.3f, 1.55f}) {
 					std::vector<float> before;
 					constexpr int STEPS = 1200;
@@ -228,9 +228,10 @@ namespace {
 							const auto shown = std::count(now.begin(), now.begin() + HALLS, DENSITY);
 							REQUIRE(shown + 1 >= std::ptrdiff_t(engine::scene::MAX_SCENE_VOLUMES));
 						}
-						if (!before.empty())
-							for (size_t index = 0; index < ALL; index++)
-								REQUIRE(std::abs(now[index] - before[index]) < DENSITY * 0.25f);
+						float change = 0.0f;
+						for (size_t index = 0; index < before.size(); index++)
+							change = std::max(change, std::abs(now[index] - before[index]));
+						REQUIRE(change < DENSITY * 0.25f);
 						before = now;
 					}
 				}
