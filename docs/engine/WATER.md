@@ -146,7 +146,10 @@ bank, never over it, and changes nothing about what floats.
 ## What floats
 
 Every moving part floats or sinks by its density and shape. The water pushes a welded assembly as one body, so a keel is
-ballast. `Density` is the water's own: 1000 for fresh water, 1025 for the sea.
+ballast. A `WaterBody`'s `Density` is the water's own: 1000 for fresh water, 1025 for the sea.
+
+A part's `Density`, in kg/m³, counts only with `CustomPhysicalProperties` on. Without it a part weighs 1 kg whatever its
+size, so nearly everything floats high.
 
 Put a `Buoyancy` under a part to change it. `VolumeScale` multiplies the water it pushes aside, `DragScale` multiplies
 the drag, and `Enabled = false` lets water pass through it.

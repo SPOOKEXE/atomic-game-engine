@@ -2,14 +2,10 @@
 
 // What a part is made of, as an asset rather than as a word.
 //
-// **This replaces `Enum.Material`, and the enum is gone rather than deprecated.**
-// It held seventeen names - `Plastic`, `Wood`, `Metal` - checked against a
-// registered set, and the check was the only thing it did: nothing in the
-// renderer sampled a different texture because a part said `Wood`, because a
-// name is not a texture. `AGENTS.md` calls two ways to do one job the most
-// expensive debt in a monorepo, and a material enum beside a material asset is
-// exactly that, so `Visual::Material` and the `Material` `EnumTable` entry are
-// deleted with the thing that replaces them.
+// **`Enum.Material` is something else.** `BasePart.Material` names a row of the
+// `SurfaceTable`, which says how a part feels: its friction and its bounce. It
+// draws nothing, because a name is not a texture. What a part looks like is only
+// ever said here.
 //
 // ## A `Material` is an instance, not a field
 //

@@ -10,7 +10,8 @@ just content-cook ~/art --profiles all --mesh-lods   # import, cook and publish
 
 `just cook` turns a folder into a folder. `just content-cook` brings files into
 the local store, cooks what changed, and signs a manifest, which is what Studio
-and a client read. Studio does the same in the background from its Assets panel.
+and a client read. The store keeps each file under the hash of its bytes, so look
+assets up by the names in the manifest and not by the files in the folder. Studio does the same in the background from its Assets panel.
 
 ## What it reads
 
@@ -55,8 +56,9 @@ output has to be sRGB and the others linear, or the bake refuses the material. I
 
 A mesh carries each part's colour map itself, so a `MeshPart` is textured as
 soon as it names the mesh. To get the normal and surface maps too, give the part
-the material: `Part.Material = "fox.Fur.amat"`. A part has one `Material`, so a
-model with several is best split into one mesh for each.
+a `Material` child and name the file on it: `material.MaterialId = "fox.Fur.amat"`.
+A part wears one, so a model with several is best split into one mesh for each.
+`Part.Material` is another thing: an `Enum.Material`, the surface physics uses.
 
 ## Copies for each machine
 

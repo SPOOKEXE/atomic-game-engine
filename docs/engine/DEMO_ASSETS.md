@@ -52,7 +52,10 @@ names are plain ASCII, and case counts.
 ```lua
 local throne = Instance.new("MeshPart")
 throne.MeshId = "demoassets/IceThrone/mesh/ice/throne.amesh"
-throne.Material = "demoassets/IceThrone/image/ice/tex-ice.amat"
+
+local ice = Instance.new("Material")
+ice.MaterialId = "demoassets/IceThrone/image/ice/tex-ice.amat"
+ice.Parent = throne
 
 local wind = Instance.new("Sound")
 wind.SoundId = "demoassets/IceThrone/audio/wind.wav"
