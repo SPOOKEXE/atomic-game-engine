@@ -15,6 +15,7 @@ namespace engine::render {
 			UpscaleMethod::Fsr2,
 			UpscaleMethod::Dlss,
 			UpscaleMethod::Xess,
+			UpscaleMethod::Neural,
 		};
 	}
 
@@ -36,6 +37,8 @@ namespace engine::render {
 			return "dlss";
 		case UpscaleMethod::Xess:
 			return "xess";
+		case UpscaleMethod::Neural:
+			return "neural";
 		}
 		return "temporal";
 	}
@@ -75,6 +78,8 @@ namespace engine::render {
 			return "XeSS ships as closed Intel libraries for Windows that need the graphics device "
 				   "itself, made with their extensions on, and SDL_GPU gives out neither the device nor a "
 				   "say in its extensions";
+		case UpscaleMethod::Neural:
+			return "this build has no trained network";
 		}
 		return "unknown upscaling method";
 	}

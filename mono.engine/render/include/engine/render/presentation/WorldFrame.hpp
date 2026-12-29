@@ -10,6 +10,7 @@
 #include <engine/ecs/StoreFwd.hpp>
 #include <engine/graph/PipelineDocument.hpp>
 #include <engine/scene/environment/RaytraceOptions.hpp>
+#include <engine/scene/environment/UpscaleOptions.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -25,6 +26,8 @@ namespace engine::render {
 		core::Name Profile;
 		// The options that take its place, or nothing.
 		std::optional<scene::RaytraceOptions> Raytrace;
+		// How either is upscaled, or nothing for the way its author made it.
+		std::optional<scene::UpscaleOptions> Upscale;
 
 		bool operator==(const WorldFrame &) const = default;
 	};
@@ -33,9 +36,13 @@ namespace engine::render {
 	// settings of `Lighting` when they are on, `Lighting.RenderingProfile`, and `setting`. A host whose
 	// command line names a frame does not ask.
 	//
+	// The upscaling is the first of `player` and `Lighting`'s that names an upscaler.
+	//
 	// @param store   The world.
 	// @param setting The world's own setting.
-	WorldFrame WorldFrameOf(const ecs::Store &store, core::Name setting);
+	// @param player  What the settings of this machine say.
+	WorldFrame
+	WorldFrameOf(const ecs::Store &store, core::Name setting, const scene::UpscaleOptions &player = {});
 
 	// The engine's traced frame of that mode, set as the options say. A camera whose picture
 	// hangs in the world keeps the lighter frame the engine's own give it.

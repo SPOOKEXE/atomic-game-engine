@@ -461,6 +461,7 @@ TEST_CASE("an upscaler the engine cannot host is refused with the reason", "[ren
 		CHECK(why.empty() == bool(compiled.Package));
 		if (!why.empty()) CHECK(compiled.Failure.Reason.find(why) != std::string::npos);
 	}
+	CHECK_FALSE(WhyUpscalerUnavailable(UpscaleMethod::Neural).empty());
 	CHECK_FALSE(WhyUpscalerUnavailable(UpscaleMethod::Dlss).empty());
 	CHECK_FALSE(WhyUpscalerUnavailable(UpscaleMethod::Xess).empty());
 	UpscaleMethod parsed{};

@@ -34,6 +34,8 @@ namespace engine::render {
 		Dlss = 4,
 		// Intel Xe Super Sampling.
 		Xess = 5,
+		// The engine's own network, in compute shaders.
+		Neural = 6,
 	};
 
 	// Every method, in the enum's order.

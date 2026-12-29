@@ -356,6 +356,10 @@ namespace engine::render {
 		std::optional<int64_t> EyePlayer;
 		// Sorted indices into Instances. Import selection has no local ECS handle.
 		std::span<const uint32_t> EyeHiddenRows;
+		// The lines an upscaling frame builds the picture up to before it is fitted to the
+		// view's own size, or 0 for that size. Only the views a player looks through set it.
+		uint32_t UpscaledLines = 0;
+
 		// Which retained parts of this view differ from the last completed
 		// presentation. The conservative default preserves callers that do not
 		// yet provide independent signatures.

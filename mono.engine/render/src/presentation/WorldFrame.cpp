@@ -69,9 +69,15 @@ namespace engine::render {
 		};
 	}
 
-	WorldFrame WorldFrameOf(const ecs::Store &store, core::Name setting) {
+	WorldFrame
+	WorldFrameOf(const ecs::Store &store, core::Name setting, const scene::UpscaleOptions &player) {
 		const core::Name authored = scene::RenderingProfileOf(store);
-		return {authored.IsValid() ? authored : setting, scene::RaytraceOptionsOf(store)};
+		return {
+			authored.IsValid() ? authored : setting,
+			scene::RaytraceOptionsOf(store),
+			player.Method != scene::Upscaler::Default ? std::optional(scene::ClampedUpscaleOptions(player))
+													  : scene::UpscaleOptionsOf(store),
+		};
 	}
 
 	graph::PipelineDocument RaytraceDocument(const scene::RaytraceOptions &asked) {

@@ -159,9 +159,9 @@ TEST_CASE(
 	scene::InstallServices(store);
 	const ecs::Entity lighting = store.FindFirstRoot("Lighting");
 	const Name setting("Default PBR"), authored("Raster Upscaled");
-	CHECK(WorldFrameOf(store, setting) == WorldFrame{setting, {}});
+	CHECK(WorldFrameOf(store, setting) == WorldFrame{setting, {}, {}});
 	store.Set(lighting, scene::RenderingProfileSettings{authored});
-	CHECK(WorldFrameOf(store, setting) == WorldFrame{authored, {}});
+	CHECK(WorldFrameOf(store, setting) == WorldFrame{authored, {}, {}});
 	const ecs::Entity rays =
 		store.CreateInstance(ecs::Classes::Find(Name("RaytraceOptions")), "RaytraceOptions");
 	REQUIRE(store.SetParent(rays, lighting));
