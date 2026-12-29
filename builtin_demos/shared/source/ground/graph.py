@@ -19,6 +19,11 @@ DEFAULTS = {
         "type": "bands", "profile": "sine", "scale": 4, "degrees": 0, "phase": 0, "distortion": 0,
         "detail_scale": 2, "detail": 2, "seed": 0,
     },
+    "phasor": {
+        "scale": 4, "frequency": 3, "bandwidth": 0.8, "impulses": 8, "degrees": 0, "turn": 180, "turn_scale": 3,
+        "profile": "sine", "seed": 0, "seamless": True,
+    },
+    "polar": {"centre_x": 0.5, "centre_y": 0.5, "degrees": 0, "radius": 0.5},
     "ramp": {"factor": "red", "interpolation": "linear"},
     "levels": {
         "input_minimum": 0, "input_maximum": 1, "output_minimum": 0, "output_maximum": 1, "gamma": 1,
@@ -39,7 +44,7 @@ DEFAULTS = {
         "degrees_random": 180, "depth": 0.5, "lean": 0, "seed": 0,
     },
 }
-MAKERS = ("solid", "noise", "voronoi", "gradient", "wave", "scatter")
+MAKERS = ("solid", "noise", "voronoi", "gradient", "wave", "scatter", "phasor", "polar")
 
 
 def colour(text: str) -> list[int]:
@@ -82,6 +87,10 @@ class Graph:
 
     def scatter(self, stamp: str, density: str | None = None, **more) -> str:
         return self.add("scatter", [stamp] + ([density] if density else []), **more)
+
+    def ridges(self, scale: float, frequency: float, turn: float, on: str | None = None, **more) -> str:
+        """Ridges of one width that wind and fork, over the picture or over the red and green of `on`."""
+        return self.add("phasor", [on] if on else [], scale=scale, frequency=frequency, turn=turn, **more)
 
     # Arithmetic.
     def levels(self, a: str, low: float, high: float, to_low: float = 0, to_high: float = 1, gamma: float = 1, **more) -> str:

@@ -1,0 +1,16 @@
+{"version":3,"precision":"wide","nodes":[
+{"id":"maze","kind":"image.phasor","inputs":[],"position":[0,0],"properties":{"width":512,"height":512,"scale":6,"frequency":3,"bandwidth":0.8,"impulses":8,"degrees":0,"turn":180,"turn_scale":4,"profile":"sine","seed":3,"seamless":true}},
+{"id":"blur1","kind":"image.blur","inputs":["maze"],"position":[220,0],"properties":{"radius":7,"seamless":true}},
+{"id":"levels1","kind":"image.levels","inputs":["blur1"],"position":[440,0],"properties":{"input_minimum":0.12,"input_maximum":0.88,"output_minimum":0,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},
+{"id":"curves1","kind":"image.curves","inputs":["levels1"],"position":[660,0],"properties":{"channels":"rgb","points":[[0,0],[0.22,0.12],[0.5,0.72],[0.72,0.97],[0.88,1],[1,0.86]]}},
+{"id":"comb","kind":"image.phasor","inputs":[],"position":[660,150],"properties":{"width":512,"height":512,"scale":48,"frequency":2,"bandwidth":0.8,"impulses":8,"degrees":0,"turn":180,"turn_scale":30,"profile":"sine","seed":8,"seamless":true}},
+{"id":"blend1","kind":"image.blend","inputs":["curves1","comb"],"position":[880,0],"properties":{"opacity":0.12,"mode":"overlay"}},
+{"id":"noise1","kind":"image.noise","inputs":[],"position":[880,150],"properties":{"width":512,"height":512,"type":"gradient","scale":60,"octaves":3,"lacunarity":2,"gain":0.5,"seed":5,"seamless":true}},
+{"id":"blend2","kind":"image.blend","inputs":["blend1","noise1"],"position":[1100,0],"properties":{"opacity":0.1,"mode":"overlay"}},
+{"id":"blur2","kind":"image.blur","inputs":["blend2"],"position":[1320,0],"properties":{"radius":1.2,"seamless":true}},
+{"id":"levels2","kind":"image.levels","inputs":["levels1"],"position":[1540,0],"properties":{"input_minimum":0.42,"input_maximum":0.08,"output_minimum":0,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},
+{"id":"normal1","kind":"image.normal","inputs":["blur2"],"position":[1540,150],"properties":{"strength":9,"height":"red","flip_y":false,"seamless":true}},
+{"id":"relief","kind":"image.channels","inputs":["normal1","blur2","levels2"],"position":[1760,0],"properties":{"picks":["0.r","0.g","1.r","2.r"]}}
+],"outputs":[
+{"name":"relief","node":"relief","space":"linear","format":"rgba8"}
+],"parameters":[],"bindings":[]}
