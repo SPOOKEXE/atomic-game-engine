@@ -72,6 +72,10 @@ namespace engine::render {
 	// or an invalid name when it waits for nothing.
 	core::Name ImageGraphNeededSource(const Renderer &renderer, core::Name owner, core::Name name);
 
+	// The texture whose absence made the last evaluation of this graph Refused, or an invalid
+	// name when it did not end so. It may still be loading, or be the output of another graph.
+	core::Name ImageGraphMissingSource(const Renderer &renderer, core::Name owner, core::Name name);
+
 	// Releases this graph's intermediates and outputs without touching its sources.
 	bool DropImageGraph(Renderer &renderer, core::Name owner, core::Name name);
 

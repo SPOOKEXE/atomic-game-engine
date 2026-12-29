@@ -65,6 +65,7 @@ namespace engine::render {
 		std::vector<uint64_t> ExecutionSignatures;
 		// Content-addressed source texture the last Pending evaluation waits for.
 		core::Name NeededSource;
+		core::Name MissingSource;
 		// When this graph last recorded work into its resident nodes. One that has rested a
 		// Bounds::Idle gives them up to a graph that would otherwise be sliced; see EvictResting.
 		std::chrono::steady_clock::time_point Changed{};

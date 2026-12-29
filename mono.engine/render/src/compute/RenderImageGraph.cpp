@@ -1273,6 +1273,13 @@ namespace engine::render {
 		return found == State->ImageGraphs.Documents.end() ? core::Name{} : found->second.NeededSource;
 	}
 
+	core::Name ImageGraphMissingSource(const Renderer &renderer, core::Name owner, core::Name name) {
+		const auto &State = RendererAccess::State(renderer);
+		if (!State) return {};
+		const auto found = State->ImageGraphs.Documents.find(imagegraph_gpu_detail::Key(owner, name));
+		return found == State->ImageGraphs.Documents.end() ? core::Name{} : found->second.MissingSource;
+	}
+
 	ImageGraphEvaluation EvaluateImageGraph(
 		Renderer &renderer,
 		core::Name owner,
@@ -1309,6 +1316,7 @@ namespace engine::render {
 			outputIndex = static_cast<size_t>(selected - graph.Document.Outputs.begin());
 		}
 		graph.NeededSource = {};
+		graph.MissingSource = {};
 		const size_t targetIndex = graph.Plan.Outputs[outputIndex];
 		const auto space = graph.Document.Outputs[outputIndex].Space;
 		const auto format = graph.Document.Outputs[outputIndex].Format;
@@ -1335,8 +1343,10 @@ namespace engine::render {
 				if (binding->ContentAddressed)
 					sourceFormats[index] = binding->Format;
 				else if (!sourceTextures[index] ||
-						 !State->Textures.FormatOf(binding->Texture, sourceFormats[index], binding->Owner))
+						 !State->Textures.FormatOf(binding->Texture, sourceFormats[index], binding->Owner)) {
+					graph.MissingSource = binding->Texture;
 					return refuse(graph.Document.Nodes[index].Id, "resident source is unavailable");
+				}
 				if (binding->Owner == owner && binding->Texture == publishedTexture)
 					return refuse(
 						graph.Document.Nodes[index].Id, "an output cannot be its own resident source"

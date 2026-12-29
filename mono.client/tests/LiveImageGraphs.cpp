@@ -1,12 +1,15 @@
 // What a frame costs the image graphs of worlds in which little moves.
 //
-// The graphs name files that never arrive, so nothing here reaches a device: what is
-// counted is how often a graph is worked out from its rows.
+// The graphs of the first case name files that never arrive, so nothing in it reaches a
+// device: what is counted is how often a graph is worked out from its rows.
 
+#include <engine/core/Log.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/gui/Registration.hpp>
 #include <engine/imagegraph/Content.hpp>
+#include <engine/render/ImageGraphStatistics.hpp>
 #include <engine/render/Renderer.hpp>
+#include <engine/render/compute/ImageGraph.hpp>
 #include <engine/render/compute/ImageGraphMeshes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/Registration.hpp>
@@ -14,9 +17,15 @@
 #include <engine/testing/Suite.hpp>
 #include <engine/world/Universe.hpp>
 
+#include <SDL3/SDL.h>
 #include <catch2/catch_test_macros.hpp>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/callback_sink.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
+#include <client/GraphRefusals.hpp>
 #include <client/LiveImageGraphs.hpp>
 #include <functional>
 #include <memory>
@@ -139,4 +148,118 @@ TEST_CASE(
 	// A world that is not shown any more takes nothing from the other one.
 	worlds.erase(worlds.begin());
 	CHECK(built() == 0);
+}
+
+TEST_CASE(
+	"a graph that waits for one still being drawn is no fault, and one that waits for nothing is",
+	"[client][gpu][imagegraph][.]"
+) {
+	using namespace engine;
+	scene::RegisterSceneComponents();
+	gui::RegisterGuiComponents();
+	REQUIRE(SDL_Init(SDL_INIT_VIDEO));
+	std::vector<std::string> said;
+	const auto sink =
+		std::make_shared<spdlog::sinks::callback_sink_st>([&](const spdlog::details::log_msg &entry) {
+			const std::string message(entry.payload.data(), entry.payload.size());
+			// Without the category before it and the place in the source after it.
+			const size_t from = message.find("image graph ");
+			if (from != std::string::npos) said.push_back(message.substr(from, message.find("  (") - from));
+		});
+	core::Log::Logger().sinks().push_back(sink);
+	{
+		const auto renderer = std::make_unique<render::Renderer>();
+		REQUIRE(renderer->Initialise(nullptr));
+		world::Universe universe;
+		render::ImageGraphMeshUploader meshes;
+		const imagegraph::Content content;
+		const std::function<void(Name, Name)> request = [](Name, Name) {};
+		const Name owner("graphs.chain");
+		const world::WorldId world = universe.Create({.Name = owner});
+		REQUIRE(world.IsValid());
+		const auto add = [&](const char *key, std::string document) {
+			universe.Enter(world, [&](ecs::Store &store) {
+				scene::ImageGraph graph;
+				graph.InstanceKey = Name(key);
+				graph.Document = std::move(document);
+				store.Set(store.Create(), graph);
+			});
+		};
+		const auto reads = [](const std::string &key) {
+			return R"({"version":2,"nodes":[{"id":"source1","kind":"image.source","inputs":[],"position":[0,0],
+				"properties":{"path":"imagegraph-instance://)" +
+				   key + R"(#image","interpretation":"colour"}}],
+				"outputs":[{"name":"image","node":"source1","space":"srgb"}],"parameters":[],"bindings":[]})";
+		};
+		// Far more work than one submission takes, so it is drawn in slices.
+		std::string heavy = R"({"version":2,"nodes":[)";
+		constexpr int LAYERS = 14;
+		for (int layer = 0; layer < LAYERS; ++layer) {
+			const std::string id = std::to_string(layer);
+			heavy += R"({"id":"noise)" + id +
+					 R"(","kind":"image.noise","inputs":[],"position":[0,0],"properties":{"width":2048,
+					 "height":2048,"type":"gradient","scale":4,"octaves":8,"lacunarity":2,"gain":0.5,"seed":)" +
+					 id + "}},";
+			heavy += R"({"id":"sum)" + id + R"(","kind":"image.blend","inputs":[")" +
+					 (layer == 0 ? "noise0" : "sum" + std::to_string(layer - 1)) + R"(","noise)" + id +
+					 R"("],"position":[0,0],"properties":{"mode":"normal","opacity":0.5}})" +
+					 (layer + 1 < LAYERS ? "," : "");
+		}
+		heavy += R"(],"outputs":[{"name":"image","node":"sum)" + std::to_string(LAYERS - 1) +
+				 R"(","space":"srgb"}],"parameters":[],"bindings":[]})";
+
+		client::LiveImageGraphs graphs;
+		std::vector<Name> references;
+		const auto refresh = [&] {
+			const std::array worlds{client::ImageGraphWorld{
+				.World = world, .Owner = owner, .AssetOwner = owner, .References = references
+			}};
+			(void)graphs.Refresh(
+				{.Worlds = universe,
+				 .Renderer = *renderer,
+				 .Meshes = meshes,
+				 .Content = content,
+				 .Request = request},
+				worlds
+			);
+		};
+
+		// The reader of a reader comes first, so it waits for a graph that itself only waits.
+		add("last", reads("middle"));
+		add("middle", reads("slow"));
+		add("slow", heavy);
+		for (const char *key : {"last", "middle", "slow"})
+			references.push_back(Name("imagegraph-instance://" + std::string(key) + "#image"));
+		uint32_t calls = 0;
+		const auto start = std::chrono::steady_clock::now();
+		while (render::ImageGraphProfile(*renderer).Evaluations < 3 &&
+			   std::chrono::steady_clock::now() - start < std::chrono::seconds(20)) {
+			refresh();
+			++calls;
+		}
+		CAPTURE(said);
+		REQUIRE(render::ImageGraphProfile(*renderer).Evaluations == 3);
+		// Otherwise nothing was waited for long enough to be called a fault.
+		REQUIRE(calls > 2 * client::GraphRefusals::PATIENCE);
+		CHECK(said.empty());
+
+		// One that reads what nobody draws, and two that read each other.
+		add("lost", reads("nobody"));
+		add("left", reads("right"));
+		add("right", reads("left"));
+		for (const char *key : {"lost", "left", "right"})
+			references.push_back(Name("imagegraph-instance://" + std::string(key) + "#image"));
+		for (uint32_t call = 0; call < 3 * client::GraphRefusals::PATIENCE; ++call)
+			refresh();
+		REQUIRE(said.size() == 3);
+		std::ranges::sort(said);
+		CHECK(said[0].starts_with("image graph imagegraph-instance://left: source1: "));
+		CHECK(said[0].ends_with("imagegraph-instance://right#image"));
+		CHECK(said[1].starts_with("image graph imagegraph-instance://lost: source1: "));
+		CHECK(said[1].ends_with("imagegraph-instance://nobody#image"));
+		CHECK(said[2].ends_with("imagegraph-instance://left#image"));
+		renderer->Shutdown();
+	}
+	std::erase(core::Log::Logger().sinks(), sink);
+	SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }

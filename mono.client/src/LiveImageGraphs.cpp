@@ -274,6 +274,19 @@ namespace client {
 		);
 	}
 
+	bool LiveImageGraphs::IsComing(uint64_t graph) const {
+		// Graphs that wait for each other are walked once, and none of them is coming.
+		std::vector<uint64_t> asked{graph};
+		for (size_t at = 0; at < asked.size(); ++at) {
+			const auto found = Graphs.find(asked[at]);
+			if (found == Graphs.end()) continue;
+			if (found->second.Drawing) return true;
+			for (const uint64_t next : found->second.Awaits)
+				if (std::ranges::find(asked, next) == asked.end()) asked.push_back(next);
+		}
+		return false;
+	}
+
 	bool LiveImageGraphs::Apply(const Host &host, Demand &demand) {
 		bool changed = false;
 		Applied &applied = Graphs[KeyOf(demand.Owner, demand.Name)];
@@ -420,6 +433,8 @@ namespace client {
 			applied.Meshes = std::move(meshes);
 			applied.MeshSignature = meshSignature;
 		}
+		applied.Drawing = false;
+		applied.Awaits.clear();
 		for (size_t index = 0; index < demand.Outputs.size(); ++index) {
 			if (demand.OutputNames[index].empty()) continue;
 			const auto evaluation = render::EvaluateImageGraph(
@@ -432,10 +447,22 @@ namespace client {
 			);
 			if (evaluation == render::ImageGraphEvaluation::Updated) changed = true;
 			if (evaluation == render::ImageGraphEvaluation::Refused) {
+				const core::Name missed =
+					render::ImageGraphMissingSource(host.Renderer, demand.Owner, demand.Name);
+				const std::string_view missing = missed.Text();
+				if (imagegraph::IsInstanceSource(missing)) {
+					const uint64_t read =
+						KeyOf(demand.Owner, core::Name(missing.substr(0, missing.find('#'))));
+					applied.Awaits.push_back(read);
+					// A large picture is drawn in slices, which takes as long as the device needs.
+					if (IsComing(read)) continue;
+				}
+				if (missed.IsValid()) diagnostic.Message.append(": ").append(missing);
 				// The picture it reads may still be on its way to the device.
 				report(GraphRefusals::PATIENCE);
 				continue;
 			}
+			applied.Drawing = applied.Drawing || evaluation == render::ImageGraphEvaluation::Pending;
 			const core::Name needed =
 				render::ImageGraphNeededSource(host.Renderer, demand.Owner, demand.Name);
 			if (!needed.IsValid()) continue;

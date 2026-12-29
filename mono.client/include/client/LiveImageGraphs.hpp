@@ -148,6 +148,10 @@ namespace client {
 			// zero until a lowering is installed, so the next call lowers again.
 			std::vector<std::string> Meshes;
 			uint64_t MeshSignature = 0;
+			// Whether the last call left a picture of it that the device is still drawing.
+			bool Drawing = false;
+			// The graphs whose pictures the last call missed, as keys of Graphs.
+			std::vector<uint64_t> Awaits;
 			// Refusals of this graph, each logged once.
 			GraphRefusals Refusals;
 			bool Seen = false;
@@ -165,6 +169,8 @@ namespace client {
 		// Parses the script-authored documents not seen before, side by side.
 		void ReadDocuments();
 		bool Apply(const Host &host, Demand &demand);
+		// Whether a graph's picture is on its way: it is being drawn, or waits for one that is.
+		bool IsComing(uint64_t graph) const;
 
 		std::unordered_map<uint32_t, WorldDemand> Worlds;
 		// Every world's demands, one entry for one graph.
