@@ -31,7 +31,7 @@ search it.
 | Saved data | `GetDataStore` | One store: `DataStoreService:GetAsync`, `SetAsync`, `RemoveAsync`. Calls return `(value, status, version)`. |
 | Memory store | Queues, sorted maps | `GetAsync`, `SetAsync`, `UpdateAsync`, `RemoveAsync` only. |
 | Remotes | Reliable and unreliable | Reliable and ordered only. |
-| Writes on a client | Local only | A client may not write or create replicated instances: the write raises. |
+| Writes on a client | Local only | A write to a replicated instance raises. What a client creates is its own. |
 | Part weight | From size and material | 1 kg at any size, unless `CustomPhysicalProperties` is on. |
 | Chat | `TextChatService` | `ChatService`, `ChatChannel`, `ChatMember`. |
 | `math.random` | Random seed | Seeded from the world name and creation time. |
