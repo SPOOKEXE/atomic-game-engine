@@ -1471,6 +1471,9 @@ namespace engine::gui {
 	Router::ModalPreview Router::PreviewModals(const Store &store, const DrawList &list) const {
 		// Preview the same modal contexts as Update without changing focus or capture.
 		ScopeLookup scopes{store};
+		// Counting builds a cached query plan, which is why it wants a mutable
+		// store. No row changes.
+		scopes.Any = const_cast<Store &>(store).CountMatching<ModalScope>() != 0;
 		ModalPreview result;
 		auto &contexts = result.Contexts;
 		size_t &count = result.Count;
