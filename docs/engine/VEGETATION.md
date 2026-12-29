@@ -264,7 +264,8 @@ for a picture.
 
 ## Cost
 
-- A plant has at most 60000, 24000, 7000 and 640 triangles at its four levels.
+- A plant has at most 60000, 24000, 7000 and 1400 triangles at its four levels, and
+  only a leafy tree has more than 640 at the last.
   A layer draws each leaf once and shows both its faces. A plant from `CreatePlant` keeps
   a front and a back for each leaf, so it has more triangles than the same one in a layer.
 - The two coarsest levels of a tree or shrub have a few large leaves, turned a little out
@@ -292,7 +293,9 @@ for a picture.
   shader (`foliage-detail.glsl`), without a picture or a cut-out edge. They fade into their
   mean before they are finer than a pixel. Bark follows `BarkBanding` and how dark
   `BarkColour` is: a pale one is smoother. Palms have the rings of old fronds.
-- Trees change level at 1.4, 3.5 and 9 times their size, and its impostor takes over at 8.5.
+- Trees change level at 1.4, 3.5 and 7.5 times their size, and an impostor takes over
+  where a tree is 48 pixels wide. A level comes in leaf by leaf, and is whole before the first leaf
+  of the other one goes.
   Bushes and ferns do too, but none before the grass
   round them, at 8, 20 and 38 metres.
 - Crown leaves are lit as they grew, so the crown shines against the sun as it does close

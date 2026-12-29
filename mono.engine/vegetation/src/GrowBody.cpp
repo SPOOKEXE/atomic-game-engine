@@ -218,6 +218,8 @@ namespace engine::vegetation {
 			radii.push_back(radius * (1.0f - 0.35f * t) * random.Range(0.94f, 1.06f));
 			path.push_back({length * (t - 0.5f), radii.back() * 0.68f, bend});
 		}
+		// Where along the log the moss is thick.
+		const float sown = seeds.Fork(2).Range(0.0f, 6.28f);
 		constexpr std::array<uint32_t, PLANT_LEVELS> SIDES{12, 8, 6, 4};
 		constexpr std::array<size_t, PLANT_LEVELS> STRIDES{1, 2, 4, 8};
 		for (size_t level = 0; level < PLANT_LEVELS; ++level) {
@@ -236,13 +238,15 @@ namespace engine::vegetation {
 			}
 			const size_t first = plant.Levels[level].Vertices.size();
 			builder.Tube(rings, SIDES[level], false);
-			// Moss settles on whatever faces the sky, and the underside is dark.
+			// Moss settles in patches on whatever faces the sky, thin enough that the bark shows
+			// through it, and the underside is dark.
 			for (size_t index = first; index < plant.Levels[level].Vertices.size(); ++index) {
 				PlantVertex &vertex = plant.Levels[level].Vertices[index];
-				const float up = vertex.Normal.Y;
-				vertex.Colour = vertex.Colour.Lerp(
-					recipe.LeafColour, std::clamp((up - 0.35f) * 1.6f, 0.0f, 1.0f) * request.Leaves
-				);
+				const float up = vertex.Normal.Y, along = vertex.Position.X / radius;
+				const float patch = std::sin(along * 1.1f + sown) *
+									std::cos(along * 0.43f + sown * 2.0f + vertex.Normal.Z * 1.7f);
+				const float moss = std::clamp((up - 0.3f + 0.7f * patch) * 0.9f, 0.0f, 0.8f);
+				vertex.Colour = vertex.Colour.Lerp(recipe.LeafColour, moss * request.Leaves);
 				vertex.Occlusion *= std::clamp(0.65f + 0.5f * up, 0.3f, 1.0f);
 			}
 			// Heartwood shows where it broke.

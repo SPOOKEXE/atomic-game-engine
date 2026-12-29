@@ -19,6 +19,30 @@ float FoliageShows(float pixel, float size) {
 	return 1.0 - smoothstep(0.25, 0.6, pixel / size);
 }
 
+// Plates of bark: how far a place is from the crack beside its plate, 0 in the crack, and in y the
+// plate's own number. Each stands round a point of its own, one in every cell of a grid.
+vec2 FoliagePlates(vec3 at) {
+	vec3 cell = floor(at - 0.5);
+	float nearest = 9.0, second = 9.0, own = 0.0;
+	for (int corner = 0; corner < 8; ++corner) {
+		vec3 beside = cell + vec3(corner & 1, corner >> 1 & 1, corner >> 2);
+		uvec3 hash = uvec3(ivec3(beside) + 65536) * uvec3(1597334677u, 3812015801u, 2654435769u);
+		uint mixed = (hash.x ^ hash.y ^ hash.z) * 2246822519u;
+		mixed = (mixed ^ (mixed >> 13)) * 3266489917u;
+		vec3 off = vec3(mixed & 1023u, mixed >> 10 & 1023u, mixed >> 20 & 1023u) / 1023.0;
+		vec3 to = beside + 0.5 + (off - 0.5) * 0.8 - at;
+		float away = dot(to, to);
+		if (away < nearest) {
+			second = nearest;
+			nearest = away;
+			own = off.x;
+		} else {
+			second = min(second, away);
+		}
+	}
+	return vec2(sqrt(second) - sqrt(nearest), own);
+}
+
 // The light of a blade that is only a few pixels long.
 //
 // A blade of grass is dark at its foot and light at its tip. From far off a pixel meets it
@@ -108,13 +132,13 @@ FoliageClose FoliageDetail(vec3 albedo, vec3 normal, float roughness, float open
 			} else {
 				// Plates longer than wide. Cracks open and close along their way, and finer ones
 				// split what lies between.
-				vec3 grown = vec3(place.x, place.y * 0.16, place.z) * 17.0 + wander * 1.6;
-				float crack = smoothstep(0.0, 0.1 + 0.55 * wander, abs(LookNoise(grown) - 0.5) * 2.0);
-				float split = smoothstep(0.0, 0.3, abs(LookNoise(grown * 2.7 + 5.0) - 0.5) * 2.0);
-				plate = crack * (0.7 + 0.3 * split);
+				vec3 grown = vec3(place.x, place.y * 0.14, place.z) * 27.0 + vec3(wander, wander * 0.7, wander) * 1.7;
+				vec2 large = FoliagePlates(grown), small = FoliagePlates(grown * vec3(2.6, 2.1, 2.6) + 5.0);
+				float crack = smoothstep(0.0, 0.16 + 0.3 * wander, large.x), split = smoothstep(0.0, 0.3, small.x);
+				plate = crack * (0.72 + 0.28 * split) * (0.86 + 0.28 * large.y);
 				// Pale bark is smooth, as on a beech, and dark bark is deep.
-				deep = 1.0 - 0.6 * smoothstep(0.08, 0.2, dot(albedo, vec3(0.2126, 0.7152, 0.0722)));
-				mean = 0.857;
+				deep = 1.0 - 0.78 * smoothstep(0.08, 0.2, dot(albedo, vec3(0.2126, 0.7152, 0.0722)));
+				mean = 0.771;
 			}
 			if (fineShows > 0.0) fine = LookNoise(place * vec3(75.0, 18.0, 75.0));
 			float cracked = 1.0 + deep * (mix(0.36, 1.2, plate) / mean - 1.0);

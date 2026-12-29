@@ -24,7 +24,9 @@ layout(set = 3, binding = 0) uniform Material {
 } material;
 
 void main() {
-	if (FoliageFaded(inFade)) discard;
+	// A part changes over by pixels and a plant by clumps. Mesh and impostor go the same way, so only
+	// what neither pattern shows is left out.
+	if (inFade != 0u && FoliageFaded(inFade) && FoliagePieceFaded(inFade, FoliageClumpLot(inPoint, 7.0))) discard;
 	ImpostorHit hit = LookIntoImpostor();
 	vec3 world = ImpostorWorld(hit);
 	// Pulled a little nearer than the same surface already lies in the depth.

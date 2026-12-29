@@ -23,7 +23,7 @@ layout(set = 3, binding = 3) uniform Material {
 } material;
 
 void main() {
-	if (FoliageFaded(inFade)) discard;
+	if (inFade != 0u && FoliagePieceFaded(inFade, FoliageClumpLot(inPoint, 7.0))) discard;
 	ImpostorHit hit = LookIntoImpostor();
 	vec3 world = ImpostorWorld(hit);
 	gl_FragDepth = ImpostorDepth(material.ViewProjection, world);

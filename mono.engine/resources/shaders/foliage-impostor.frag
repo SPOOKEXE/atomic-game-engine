@@ -20,7 +20,7 @@ layout(set = 3, binding = 0) uniform Material {
 } material;
 
 void main() {
-	if (FoliageFaded(inFade)) discard;
+	if (inFade != 0u && FoliagePieceFaded(inFade, FoliageClumpLot(inPoint, 7.0))) discard;
 	ImpostorHit hit = LookIntoImpostor();
 	gl_FragDepth = ImpostorDepth(material.ViewProjection, ImpostorWorld(hit));
 	vec2 light = ImpostorCrown(hit, inCrownScale, inCrownShift, inCrownShrink, inCrownSun);

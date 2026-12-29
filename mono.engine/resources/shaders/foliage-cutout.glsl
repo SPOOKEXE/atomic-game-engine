@@ -31,16 +31,17 @@ vec4 FoliageSample(vec2 uv) {
 
 // Whether the fade of a plant has taken this pixel.
 //
-// Two levels share the pixels out by a pattern on the screen, so together they cover each one
-// once. A plant that ends has nothing to share them with, and that pattern would crawl over it
-// as the eye moves and break it into single pixels. It loses whole leaves instead, always the
-// same ones, and its wood by the pattern.
+// It loses whole leaves, always the same ones, and the next level gets its own one by one. A
+// pattern on the screen crawled over it as the eye moved, and dotted every crown of a still
+// picture that stood near a change. Only wood goes by such a pattern.
 //
 // `skin` is `FoliageVertex::Skin`.
 bool FoliageGone(uint fade, vec3 skin) {
-	// `FOLIAGE_ENDS`.
-	if ((fade & 256u) == 0u || skin.x <= 0.95) return FoliageFaded(fade);
-	return FoliageLeafDraws(2.0, 0.0, skin.z).x * 63.0 < float(fade & 63u);
+	if (fade == 0u) return false;
+	if (skin.x <= 0.95) return FoliageFaded(fade);
+	float lot = FoliageLeafDraws(2.0, 0.0, skin.z).x;
+	// `FOLIAGE_ENDS`: nothing comes in for this plant, so it goes evenly.
+	return (fade & 256u) != 0u ? lot * 63.0 < float(fade & 63u) : FoliagePieceFaded(fade, lot);
 }
 
 // Whether a pixel is a hole, for the passes that only ask that. `skin` is

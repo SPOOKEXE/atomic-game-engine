@@ -34,7 +34,7 @@ namespace engine::vegetation {
 
 	// The most triangles one plant may have at each level. Both faces of a leaf
 	// count.
-	inline constexpr std::array<uint32_t, PLANT_LEVELS> PLANT_TRIANGLES{60000, 24000, 7000, 640};
+	inline constexpr std::array<uint32_t, PLANT_LEVELS> PLANT_TRIANGLES{60000, 24000, 7000, 1400};
 
 	// What a surface shader should do with a vertex.
 	enum class PlantTissue : uint8_t {

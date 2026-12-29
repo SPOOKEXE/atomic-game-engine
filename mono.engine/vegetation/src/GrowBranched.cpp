@@ -634,6 +634,11 @@ namespace engine::vegetation {
 			// tree and covered half as much again.
 			const LeafShape shape =
 				plan.Outer && recipe.Leaf != LeafShape::Needle ? LeafShape::Ovate : recipe.Leaf;
+			// Leafy trees make a wood, and their last level has to look like one up to where impostors
+			// begin. Nothing else has the use of so many triangles there.
+			const bool boughs = sprays && SprayCut(recipe, level) == LeafCut::Bough;
+			constexpr uint32_t FAR_TRIANGLES = 640;
+			if (level + 1 == PLANT_LEVELS && !boughs) budget = std::min(budget, FAR_TRIANGLES);
 			const auto left = budget > builder.Triangles() ? budget - builder.Triangles() : size_t{0};
 			// A leaf close by has more corners where all of them fit: the finest level of any
 			// plant, and the next of a bush, which one walks past.
@@ -645,7 +650,7 @@ namespace engine::vegetation {
 			const size_t each = plan.Outer ? 2 : sprays || (shape == LeafShape::Ovate && !round) ? 4 : 8;
 			const size_t room = left / each;
 			const float fit = static_cast<float>(room) / static_cast<float>(skeleton.Leaves.size());
-			const float kept = std::min(plan.Leaves, fit);
+			const float kept = std::min(boughs && level + 1 == PLANT_LEVELS ? 0.12f : plan.Leaves, fit);
 			if (kept <= 0.0f) return;
 			// Fewer leaves of the same total area, up to where one leaf would
 			// stand out from the crown.

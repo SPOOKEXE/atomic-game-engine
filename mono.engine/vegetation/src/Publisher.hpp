@@ -93,8 +93,6 @@ namespace engine::vegetation {
 	struct DrawDistances {
 		std::array<float, PLANT_LEVELS - 1> Levels{};
 		float End = 0.0f;
-		// Where a picture of the finest level takes over, or 0 where the renderer says.
-		float Picture = 0.0f;
 		// The share of its own `Bend` it has.
 		float Bend = 0.0f;
 		// The layer's own.
