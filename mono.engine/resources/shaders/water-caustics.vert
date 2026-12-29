@@ -12,7 +12,8 @@ layout(set = 1, binding = 0) uniform Caustics {
 	vec4 Clock;
 } caustics;
 
-layout(location = 0) out vec2 outLeft;
+// How the patch of light here has changed in size, below zero where it is turned over.
+layout(location = 0) out float outSize;
 layout(location = 1) flat out vec3 outColour;
 
 // How far past its sides the tile is drawn, as a share of it. No light lands further aside.
@@ -36,6 +37,8 @@ void main() {
 	vec2 place = vec2(gl_VertexIndex % (side + 1), gl_VertexIndex / (side + 1)) / float(side);
 	place = place * (1.0 + 2.0 * PAST) - PAST;
 	vec2 slope = vec2(0.0);
+	// How the slope changes along x, along y, and along the one of the other.
+	vec3 curve = vec3(0.0);
 	for (int index = 0; index < WAVES; index++) {
 		vec2 crests = WAVE[index].xy;
 		float number = 6.2831853 * length(crests);
@@ -43,11 +46,14 @@ void main() {
 		float turns = round(sqrt(9.81 * number / METRES) * 1024.0 / 6.2831853) / 1024.0;
 		float phase = dot(crests, place) + WAVE[index].z - fract(turns * caustics.Clock.x);
 		// The slope of a wave whose crests all curve alike, whatever its length.
-		slope += crests / dot(crests, crests) / 6.2831853 * cos(6.2831853 * phase);
+		vec2 along = crests / dot(crests, crests);
+		slope += along / 6.2831853 * cos(6.2831853 * phase);
+		curve -= vec3(along * crests, along.x * crests.y) * sin(6.2831853 * phase);
 	}
 	float bends = GATHERS * (1.0 + SPREADS * float(gl_InstanceIndex - 1));
 	vec2 lands = place + slope * bends;
-	outLeft = place;
+	curve *= bends;
+	outSize = (1.0 + curve.x) * (1.0 + curve.y) - curve.z * curve.z;
 	outColour = vec3(gl_InstanceIndex == 0, gl_InstanceIndex == 1, gl_InstanceIndex == 2);
 	gl_Position = vec4(lands * 2.0 - 1.0, 0.0, 1.0);
 }

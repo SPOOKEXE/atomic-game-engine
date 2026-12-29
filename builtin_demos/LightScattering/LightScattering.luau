@@ -14,8 +14,10 @@
 --   wash      `WaterAppearance.ShoreShine`: sand mirrors the sun until it is dry after a wave
 --   slabs     `SurfaceWetness`: water that shines, is wiped and dries, and oil that shines while
 --             it is fresh and is dark and dull when old. `LightScattering.client.luau` pours it
+--   shallows  `WaterAppearance.Caustics`: waves throw a net of sunlight on the bed, seen from
+--             above and from under water
 --
--- Keys 1 to 7 go to a view, F flies along the beach. X turns all scattering off and on, to
+-- Keys 1 to 9 go to a view, F flies along the beach. X turns all scattering off and on, to
 -- compare. N changes between the evening and the night of the aurora.
 -- `docs/engine/LIGHT_SCATTERING.md` is the guide.
 --

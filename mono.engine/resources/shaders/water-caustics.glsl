@@ -10,6 +10,9 @@
 const float CAUSTICS_METRES = 3.2;
 // Metres of water that take two thirds of the net away: light is scattered on its way.
 const float CAUSTICS_DEEP = 9.0;
+// How far a metre of water spreads each thread, in metres. The sun is a disc and not a point,
+// and ripples too small for the tile add to what that alone would do.
+const float CAUSTICS_SOFT = 0.015;
 
 // Light on `place` as a share of what flat water would leave there: 1 on average, more on the
 // net and less between its threads.
@@ -22,6 +25,10 @@ vec3 WaterCaustics(vec3 place, float depth, vec3 facing, vec3 sunlight, vec3 toS
 	vec3 down = refract(-toSun, vec3(0.0, 1.0, 0.0), 1.0 / 1.333);
 	vec2 entered = place.xz - down.xz / min(down.y, -0.1) * depth;
 	vec2 right = dFdx(entered), below = dFdy(entered);
+	// Close to the eye a pixel is finer than the net is sharp.
+	float soft = CAUSTICS_SOFT * depth;
+	right *= max(soft / max(length(right), 1e-6), 1.0);
+	below *= max(soft / max(length(below), 1e-6), 1.0);
 	// Water without ripples is a flat pane.
 	float strength = body.Row.Drying.w * min(body.Row.Look.z * 2.0, 1.0) * smoothstep(0.02, 0.3, depth) *
 					 exp(-depth / CAUSTICS_DEEP) * smoothstep(0.03, 0.25, toSun.y);

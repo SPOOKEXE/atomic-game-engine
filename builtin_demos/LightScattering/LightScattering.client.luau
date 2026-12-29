@@ -8,7 +8,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
--- The height of an eye is over the ground, that of an aim over the sea.
+-- The height of an eye is over the ground or the sea, that of an aim over the sea.
 local VIEWS = {
 	{ Name = "Beach", Eye = Vector3.new(-3, 1.1, -4), Aim = Vector3.new(12, 2.6, 1) },
 	{ Name = "Samples", Eye = Vector3.new(-13.5, 1.9, -24), Aim = Vector3.new(-6, 2.6, -24) },
@@ -17,6 +17,8 @@ local VIEWS = {
 	{ Name = "Grains", Eye = Vector3.new(4, 0.45, -8), Aim = Vector3.new(6, 0.5, -7.6) },
 	{ Name = "Wash", Eye = Vector3.new(6, 1.7, -4), Aim = Vector3.new(16, -0.2, 1) },
 	{ Name = "Slabs", Eye = Vector3.new(-9.8, 3.5, 7.4), Aim = Vector3.new(-6, 1.9, 8) },
+	{ Name = "Shallows", Eye = Vector3.new(20, 3.4, -4), Aim = Vector3.new(26, -1.6, -1) },
+	{ Name = "Under", Eye = Vector3.new(36, -1.2, -4), Aim = Vector3.new(29, -2.2, 0) },
 }
 local FLIGHT = {
 	Vector3.new(-10, 3, -50),

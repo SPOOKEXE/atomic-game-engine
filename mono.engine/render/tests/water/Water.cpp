@@ -903,6 +903,8 @@ TEST_CASE("a river clouds evenly from the feet to a flat glance", "[render][gpu]
 	look->Foam = 0;
 	look->Turbidity = 0.3f;
 	look->Colour = {0.02f, 0.3f, 0.3f};
+	// The net of sunlight on the bed is brighter in one row than in the next.
+	look->Caustics = 0;
 	// The straight line to the bed is seven metres long in the water 10.5 m off, and longer
 	// beyond. The light that comes from there is bent and has at most one and a half to go.
 	scene.Seen.CameraFrame = core::CFrame::LookAt({0, 1.5f, 0}, {0, 0, -9});
