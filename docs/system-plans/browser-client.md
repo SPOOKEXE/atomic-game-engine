@@ -1,6 +1,6 @@
 # Browser client plan
 
-**Status: decided, planned for v0.31, nothing is built.** Work starts when the user says so. Branch: new. Checked against
+**Status: decided, planned for v0.30, nothing is built.** Work starts when the user says so. Branch: new. Checked against
 `be52ad011` on 2026-12-29; check it again before S1, since SDL and the browsers move.
 
 Sources: `[M]` measured here, `[C]` read in the code, `[W]` read on the web, `[U]` asked for, `[G]` a guess with a probe
