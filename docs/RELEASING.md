@@ -234,8 +234,9 @@ scripts/package-release.sh .cache/build/windows-cross <version> windows-x86_64 d
 
 Needs `mingw-w64` and `wine`. Wine runs the Windows builds of the build-time
 tools `shadercross` and `assetc`; it tests nothing. The toolchain file's header
-has the rest. The cross-built binaries are otherwise unexercised: `--version`
-under wine is all that has been run.
+has the rest. Under wine the bare
+`client` draws a demo with its assets and `server` runs a world, each alone in an empty
+folder. No cross-built program has run on Windows itself.
 
 ### AppImage
 
