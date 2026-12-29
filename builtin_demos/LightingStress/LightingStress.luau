@@ -72,7 +72,8 @@ clouds.Cover = 0.62
 clouds.Density = 0.76
 clouds.WindDirection = Vector2.new(0.8, 0.35)
 clouds.WindSpeed = 10
-clouds.CellSize = 0.22
+-- Finer cells are a texel or two of the sky wide and show as grain.
+clouds.CellSize = 1.6
 clouds.Detail = 0.7
 clouds.Height = 0.46
 clouds.Thickness = 0.56

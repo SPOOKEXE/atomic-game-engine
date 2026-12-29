@@ -179,6 +179,63 @@ namespace {
 			}
 	}
 
+	// The same halls at the size the demo gives them, where the eye stands in more of them than a
+	// picture can hold. It walks in through a side and rises out through the roofs.
+	TEST_CASE("fog neither jumps nor goes as the eye crosses a volume's edge", "[scene][volume]") {
+		RegisterSceneClasses();
+		Store store("volume.edges");
+		constexpr size_t HALLS = 16, ALL = 256;
+		constexpr float DENSITY = 0.3f;
+		for (uint32_t index = 0; index < ALL; index++) {
+			const uint32_t row = index / 16;
+			Place(
+				store,
+				{(float(index % 16) - 7.5f) * 10.0f,
+				 5.0f + float(row % 3) * 2.0f,
+				 -36.0f - float(row) * 14.0f},
+				Volume{
+					.HalfExtent = index < HALLS ? Vector3{82.0f, 20.0f, 120.0f} : Vector3{8.0f, 6.0f, 8.0f},
+					.Density = DENSITY,
+					.Seed = index,
+					.Shape = index % 2 == 0 ? VolumeShape::Ellipsoid : VolumeShape::Box,
+				}
+			);
+		}
+		const std::array ways{
+			std::pair{Vector3{0.0f, 14.0f, 100.0f}, Vector3{0.0f, 14.0f, -20.0f}},
+			std::pair{Vector3{-190.0f, 8.0f, -60.0f}, Vector3{0.0f, 8.0f, -60.0f}},
+			std::pair{Vector3{10.0f, 2.0f, -80.0f}, Vector3{10.0f, 45.0f, -80.0f}},
+		};
+		for (const auto &[from, to] : ways)
+			for (const float yaw : {0.0f, 1.9f, 3.6f})
+				for (const float pitch : {-1.55f, -0.3f, 1.55f}) {
+					std::vector<float> before;
+					constexpr int STEPS = 1200;
+					for (int step = 0; step <= STEPS; step++) {
+						const float share = float(step) / float(STEPS);
+						const Vector3 eye{
+							from.X + (to.X - from.X) * share,
+							from.Y + (to.Y - from.Y) * share,
+							from.Z + (to.Z - from.Z) * share
+						};
+						const std::vector<float> now = Densities(store, SightAt(eye, yaw, pitch), ALL);
+						INFO(
+							"eye=" << eye.X << "," << eye.Y << "," << eye.Z << " yaw=" << yaw
+								   << " pitch=" << pitch
+						);
+						// Well inside every hall the picture is full of halls.
+						if (std::abs(eye.X) < 5.0f && eye.Y < 20.0f && eye.Z < 0.0f) {
+							const auto shown = std::count(now.begin(), now.begin() + HALLS, DENSITY);
+							REQUIRE(shown + 1 >= std::ptrdiff_t(engine::scene::MAX_SCENE_VOLUMES));
+						}
+						if (!before.empty())
+							for (size_t index = 0; index < ALL; index++)
+								REQUIRE(std::abs(now[index] - before[index]) < DENSITY * 0.25f);
+						before = now;
+					}
+				}
+	}
+
 	TEST_CASE("the volumes one picture shows do not depend on how they are stored", "[scene][volume]") {
 		RegisterSceneClasses();
 		std::array<std::vector<float>, 2> chosen;
