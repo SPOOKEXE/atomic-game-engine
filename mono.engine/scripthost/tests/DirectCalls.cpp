@@ -192,6 +192,12 @@ TEST_CASE("a direct call fits every shape of call", "[scripting][directcalls]") 
 		r += q
 		r = r.Unit
 		assert(r == (p + q).Unit)
+		local product = a:Cross(b)
+		assert(a:Cross(b):Dot(a) == product:Dot(a) and a:Cross(b).Unit:Dot(b) == product.Unit:Dot(b))
+		local undone = f:Inverse()
+		assert(f:Inverse():PointToWorldSpace(a) == undone:PointToWorldSpace(a))
+		local function last() return a:Cross(b):Dot(b) end
+		assert(last() == product:Dot(b) and select('#', last()) == 1)
 
 		-- As values, by a name made while the script runs, and in a coroutine.
 		local dot = a.Dot

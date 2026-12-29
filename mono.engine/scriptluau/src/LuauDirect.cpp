@@ -4,14 +4,15 @@
 #include <engine/core/types/Ray.hpp>
 #include <engine/script/LuauTags.hpp>
 
-#include <array>
 #include <cmath>
 #include <lbuiltins.h>
 #include <lgc.h>
 #include <limits>
 #include <lstate.h>
 #include <ludata.h>
+#include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -393,83 +394,40 @@ namespace engine::script {
 			{"Ray", "new", Direct<+[](Vector3 from, Vector3 way) { return Ray{from, way.Unit()}; }>},
 		};
 
-		// Every vector shares one type, which has no tag.
-		constexpr size_t VECTOR_SLOT = LUA_UTAG_LIMIT;
+		// The forms of one type's methods or fields, by the number `MethodAtom` gave
+		// the name. The VM reads `View`, so neither may move.
+		struct MemberForms {
+			std::vector<DirectForm> Forms;
+			luau_DirectMembers View{};
+		};
+		using FormsByType = std::map<std::string_view, MemberForms>;
 
-		size_t SlotOf(std::string_view type) {
-			constexpr std::pair<std::string_view, size_t> SLOTS[] = {
-				{"Vector3", VECTOR_SLOT},
-				{"Vector2", TAG_VECTOR2},
-				{"Color3", TAG_COLOR3},
-				{"CFrame", TAG_CFRAME},
-				{"UDim2", TAG_UDIM2},
-				{"Rect", TAG_RECT},
-				{"Region3", TAG_REGION3},
-				{"NumberSequence", TAG_NUMBER_SEQUENCE},
-				{"ColorSequence", TAG_COLOR_SEQUENCE},
-				{"TweenInfo", TAG_TWEEN_INFO},
-				{"Ray", TAG_RAY},
-				{"Random", TAG_RANDOM},
-			};
-			for (const auto &[name, slot] : SLOTS)
-				if (name == type) return slot;
-			return VECTOR_SLOT + 1;
-		}
-
-		// Forms by type and then by the number `MethodAtom` gave the name.
-		using MemberForms = std::array<std::vector<DirectForm>, VECTOR_SLOT + 1>;
-
-		MemberForms ByAtom(std::span<const NamedForm> named) {
-			MemberForms forms;
+		FormsByType ByType(std::span<const NamedForm> named) {
+			FormsByType types;
 			for (const NamedForm &entry : named) {
 				const auto atom =
 					static_cast<size_t>(MethodAtom(nullptr, entry.Name.data(), entry.Name.size()));
-				std::vector<DirectForm> &type = forms.at(SlotOf(entry.Type));
-				if (type.size() <= atom) type.resize(atom + 1, nullptr);
-				type.at(atom) = entry.Form;
+				std::vector<DirectForm> &forms = types[entry.Type].Forms;
+				if (forms.size() <= atom) forms.resize(atom + 1, nullptr);
+				forms.at(atom) = entry.Form;
 			}
-			return forms;
+			for (auto &[type, members] : types)
+				members.View = {members.Forms.data(), static_cast<int>(members.Forms.size())};
+			return types;
 		}
 
-		// The form of the member `name` of `self`, or null.
-		DirectForm FormOf(const MemberForms &forms, const TValue *self, const TString *name) {
-			size_t slot = VECTOR_SLOT;
-			if (ttisuserdata(self)) {
-				slot = uvalue(self)->tag;
-				if (slot >= LUA_UTAG_LIMIT) return nullptr;
-			} else if (!ttisvector(self)) {
-				return nullptr;
-			}
-			// A string made as a script runs has no number until it is asked for.
-			const std::vector<DirectForm> &type = forms[slot];
-			return name->atom >= 0 && static_cast<size_t>(name->atom) < type.size()
-					   ? type[static_cast<size_t>(name->atom)]
-					   : nullptr;
-		}
-
-		// `__namecall`: the VM left the method's name in the state.
-		int DirectNamecall(
-			lua_State *state, StkId result, TValue *first, int resultCount, StkId rest, int argumentCount
-		) {
-			static const MemberForms FORMS = ByAtom(METHODS);
-			if (argumentCount < 1 || state->namecall == nullptr) return DECLINED;
-			const DirectForm form = FormOf(FORMS, first, state->namecall);
-			return form != nullptr ? form(state, result, first, resultCount, rest, argumentCount) : DECLINED;
-		}
-
-		// `__index`: the name is the second argument, and the form takes the value.
-		int DirectIndex(
-			lua_State *state, StkId result, TValue *first, int resultCount, StkId rest, int argumentCount
-		) {
-			static const MemberForms FORMS = ByAtom(FIELDS);
-			if (argumentCount != 2 || !ttisstring(rest)) return DECLINED;
-			const DirectForm form = FormOf(FORMS, first, tsvalue(rest));
-			return form != nullptr ? form(state, result, first, resultCount, rest, 1) : DECLINED;
+		// The members a metamethod of `type` answers for, or null when it answers for
+		// one thing or has no direct form.
+		const luau_DirectMembers *MembersOf(std::string_view type, std::string_view metamethod) {
+			static const FormsByType BY_METHOD = ByType(METHODS);
+			static const FormsByType BY_FIELD = ByType(FIELDS);
+			if (metamethod != "__namecall" && metamethod != "__index") return nullptr;
+			const FormsByType &types = metamethod == "__index" ? BY_FIELD : BY_METHOD;
+			const auto found = types.find(type);
+			return found != types.end() ? &found->second.View : nullptr;
 		}
 
 		DirectForm FunctionForm(std::string_view type, std::string_view name) {
-			if (name == "__namecall") return DirectNamecall;
-			if (name == "__index") return DirectIndex;
 			for (const NamedForm &entry : FUNCTIONS)
 				if (entry.Type == type && entry.Name == name) return entry.Form;
 			return nullptr;
@@ -488,14 +446,21 @@ namespace engine::script {
 	void PushValueFunction(
 		lua_State *state, const char *type, lua_CFunction function, const char *name, bool profiled
 	) {
-		const DirectForm form = FunctionForm(type, name);
-		if (form != nullptr) lua_pushlightuserdata(state, reinterpret_cast<void *>(form));
-		const int upvalues = form != nullptr ? 1 : 0;
+		const luau_DirectMembers *members = MembersOf(type, name);
+		const DirectForm form = members == nullptr ? FunctionForm(type, name) : nullptr;
+		void *carried =
+			members != nullptr ? const_cast<luau_DirectMembers *>(members) : reinterpret_cast<void *>(form);
+		if (carried != nullptr) lua_pushlightuserdata(state, carried);
+		const int upvalues = carried != nullptr ? 1 : 0;
 		if (profiled) {
 			PushProfiledClosure(state, function, name, upvalues);
 		} else {
 			lua_pushcclosurek(state, function, name, upvalues, nullptr);
 		}
-		if (form != nullptr) luau_setdirectform(clvalue(state->top - 1));
+		if (members != nullptr) {
+			luau_setdirectmembers(clvalue(state->top - 1));
+		} else if (form != nullptr) {
+			luau_setdirectform(clvalue(state->top - 1));
+		}
 	}
 }
