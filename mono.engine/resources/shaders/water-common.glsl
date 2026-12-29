@@ -13,6 +13,7 @@ const int WATER_RECTANGLE = 1;
 const int WATER_ELLIPSE = 2;
 const int WATER_RIVER = 3;
 const int WATER_CELLS = 4;
+const int WATER_PAINTED = 5;
 
 // Metres light goes in water for each metre of depth, once its flat surface has bent it. `rise`
 // is the height of a metre of its way in air.
@@ -169,7 +170,7 @@ vec2 WaterToLocal(WaterBodyRow body, vec2 world) {
 // Metres from a place in the body's axes to its edge, negative outside. The
 // twin of `EdgeOf` in WaterField.cpp.
 float WaterEdgeOf(int kind, vec2 halfSize, vec2 local) {
-	if (kind == WATER_OCEAN || kind == WATER_CELLS) return 1e9;
+	if (kind == WATER_OCEAN || kind == WATER_CELLS || kind == WATER_PAINTED) return 1e9;
 	vec2 inside = abs(local);
 	if (kind == WATER_RECTANGLE) return min(halfSize.x - inside.x, halfSize.y - inside.y);
 	vec2 share = inside / halfSize;
@@ -185,6 +186,11 @@ float WaterEdge(WaterBodyRow body, vec2 local) {
 // Whether the water ends in the air at its sides and its bottom, and not at ground.
 bool WaterEnclosed(WaterBodyRow body) {
 	return int(body.Extent.w) == WATER_RECTANGLE && body.Rows.x > 0.5;
+}
+
+// Whether it was painted beside smooth ground, in any shape.
+bool WaterPainted(WaterBodyRow body) {
+	return int(body.Extent.w) == WATER_PAINTED;
 }
 
 // Metres until a ray leaves the box of an enclosed body, 0 where it does not enter it. The

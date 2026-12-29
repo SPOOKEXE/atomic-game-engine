@@ -89,6 +89,8 @@ namespace engine::render {
 		glm::vec4 Morph{0.0f};
 		// `TerrainShiftOf`.
 		glm::vec4 Shift{0.0f};
+		// xyz where places are measured from, in the view's own metres.
+		glm::vec4 At{0.0f};
 	};
 	//@}
 
@@ -204,14 +206,27 @@ namespace engine::render {
 		bool Settled = false;
 	};
 
+	// What a `TerrainDevice` holds: ground, or the surface of the water painted beside it, which
+	// is a field like the ground's, has no layers and is drawn by pipelines of the water's own.
+	enum class TerrainUse : uint8_t { Ground, Water };
+
 	class TerrainDevice {
 	  public:
+		// The uniform block of `terrain-chunk.glsl` in the vertex stages of water, behind the
+		// three every surface of water has.
+		static constexpr uint32_t WATER_BLOCK = 3;
+
+		explicit TerrainDevice(TerrainUse use = TerrainUse::Ground) : Use(use) {}
+
 		// Moves the ground's work along, sends what is due and works out what each
 		// look draws. Before any pass is open.
+		//
+		// @param ground What `view` shows of it, or null for nothing.
 		void Prepare(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
 			const View &view,
+			const TerrainView *ground,
 			const TerrainFrame &frame
 		);
 
@@ -244,6 +259,19 @@ namespace engine::render {
 			TerrainEye eye,
 			const glm::mat4 &viewProjection,
 			TargetFormats formats
+		);
+		// Says in `info` how a chunk's vertices lie, for a pipeline that draws water.
+		static void DescribeVertices(SDL_GPUGraphicsPipelineCreateInfo &info);
+		// Draws the chunks of water that a picture, or without one the camera, sees with the
+		// pipeline and all else that is bound. Only the vertices, the indices and the vertex
+		// uniform block `WATER_BLOCK` are set.
+		//
+		// @return How many draw calls that took.
+		uint32_t DrawWater(
+			SDL_GPUCommandBuffer *command,
+			SDL_GPURenderPass *pass,
+			std::optional<size_t> picture,
+			const glm::mat4 &viewProjection
 		);
 		// The same for a picture, lit. Leaves the pass's pipeline, buffers and
 		// uniforms to be set again.
@@ -441,7 +469,7 @@ namespace engine::render {
 		bool SendList(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
-			const View &view,
+			const TerrainView &ground,
 			Held &held,
 			const TerrainFrame &frame,
 			const std::array<double, 3> &anchor,
@@ -492,6 +520,7 @@ namespace engine::render {
 			const Cover &cover,
 			std::span<const uint32_t> slices
 		);
+		const TerrainUse Use;
 		bool Tried = false, Ready = false;
 		SDL_GPUShader *Vertex = nullptr, *Fragment = nullptr, *ShadowVertex = nullptr,
 					  *ShadowFragment = nullptr, *PictureFragment = nullptr, *Whole = nullptr,

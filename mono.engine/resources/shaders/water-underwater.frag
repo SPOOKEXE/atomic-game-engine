@@ -58,8 +58,8 @@ void main() {
 	vec3 ray = far - from;
 	float travelled = length(ray);
 	ray /= max(travelled, 1e-4);
-	// The way out, where nothing drew the surface.
-	if (ray.y > 1e-4) travelled = min(travelled, max(surface - from.y, 0.0) / ray.y + 0.5);
+	// The way out, where nothing drew the surface. Painted water may climb from here.
+	if (ray.y > 1e-4 && !WaterPainted(body.Row)) travelled = min(travelled, max(surface - from.y, 0.0) / ray.y + 0.5);
 	if (enclosed) travelled = min(travelled, WaterExit(body.Row, from, ray) + 0.02);
 
 	vec3 passed = exp(-body.Row.Absorption.rgb * travelled) * exp(-body.Row.Colour.a * travelled);

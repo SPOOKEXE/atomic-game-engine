@@ -32,6 +32,7 @@ layout(set = 2, binding = 3) uniform sampler2D shadowImage;
 layout(set = 2, binding = 4) uniform sampler2DArray shoreNow;
 layout(set = 2, binding = 5) uniform sampler2DArray shoreLast;
 layout(set = 2, binding = 6) uniform sampler2D shoreMemory;
+// Of painted water, which has no shore, metres along the view to where sight leaves it.
 layout(set = 2, binding = 7) uniform sampler2D shoreDrift;
 layout(set = 2, binding = 8) uniform sampler2D causticsImage;
 layout(set = 2, binding = 9) uniform sampler2D sunTintImage;
@@ -83,7 +84,7 @@ const int REFLECTED_STEPS = 20;
 // How steeply a mirrored ray climbs before what it meets is taken at its word.
 const float REFLECTED_RISE = 0.06;
 
-// The way out of the water that mirrors: up, but for the faces of a box.
+// The way out of the water that mirrors: up, but for the faces of a box and painted water.
 vec3 mirrorsUp = vec3(0.0, 1.0, 0.0);
 
 float AxialDepth(vec3 world) {
@@ -247,11 +248,15 @@ void main() {
 	vec3 toEye = view.Row.Eye.xyz - inWorld;
 	float distance_ = length(toEye);
 	vec3 eye = toEye / max(distance_, 1e-4);
-	bool enclosed = WaterEnclosed(body.Row), eyeIn = body.Row.Rows.z > 0.5;
+	bool enclosed = WaterEnclosed(body.Row), painted = WaterPainted(body.Row), eyeIn = body.Row.Rows.z > 0.5;
+	bool fromAir = painted ? WaterFromAir() : dot(inNormal, eye) >= 0.0;
 	// From the air the back of a box is hidden by its front.
-	if (enclosed && !eyeIn && dot(inNormal, eye) < 0.0) discard;
+	if ((enclosed || painted) && !eyeIn && !fromAir) discard;
+	// Painted water bends from level to steep, and all below goes with it. A box has edges.
 	float sideways = WaterSideways(inNormal);
-	if (sideways > 0.5) mirrorsUp = inNormal;
+	bool face = !painted && sideways > 0.5;
+	if (face) mirrorsUp = inNormal;
+	else if (painted) mirrorsUp = normalize(mix(mirrorsUp, inNormal, sideways));
 	float axial = AxialDepth(inWorld);
 	// What is behind, unbent, and the way it faces.
 	vec2 middle = LensMiddle(view.Row.ViewProjection);
@@ -263,21 +268,31 @@ void main() {
 
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
-	vec3 waveNormal = sideways > 0.5 ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
+	vec3 waveNormal = face ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
 	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
-	bool under = sideways > 0.5 ? dot(inNormal, eye) < 0.0 : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
+	bool under = face || painted ? !fromAir : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
 	if (enclosed && under && !eyeIn) discard;
 
 	vec2 flow = inFlow.xz;
 	vec3 channel = WaterChannel(inChannel, inWater);
 	// The ripples a pixel cannot hold, on top of what else is in it.
 	float ripples;
-	vec3 normal = sideways > 0.5
+	vec3 normal = face
 					  ? WaterFaceNormal(inWorld, inNormal, footprint, ripples)
 					  : WaterMicroNormal(inWorld, waveNormal, flow, channel, body.Row.Wind.xy, view.Row.Images.y,
 							view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
+	if (painted) {
+		if (sideways > 0.0) {
+			float steep;
+			normal = mix(normal, WaterFaceNormal(inWorld, inNormal, footprint, steep), sideways);
+			ripples = mix(ripples, steep, sideways);
+		}
+		// Between the corners of a triangle it may lean away from the eye.
+		float leans = dot(normal, eye) * (under ? -1.0 : 1.0);
+		normal = normalize(normal + eye * (under ? -1.0 : 1.0) * max(0.03 - leans, 0.0));
+	}
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 sunlight = WaterSunlight(inWorld, toSun);
@@ -299,7 +314,7 @@ void main() {
 		} else {
 			float bend = pow(1.0 - clamp(dot(leaving, normal), 0.0, 1.0), 5.0);
 			vec2 bend_ = normal.xz;
-			if (sideways > 0.5) {
+			if (face || painted) {
 				// Only its ripples bend what stands behind a face.
 				vec3 off = normal - inNormal;
 				mat4 lens = view.Row.ViewProjection;
@@ -328,13 +343,18 @@ void main() {
 		float behind = max(straight - axial, 0.0), towards = max(dot(view.Row.CameraDepth.xyz, -eye), 1e-4);
 		// Metres until sight comes out of a box again, and whether what is behind is past that.
 		float exit = enclosed ? WaterExit(body.Row, inWorld, -eye) : DEEPEST * 4.0;
+		if (painted) exit = min(max(textureLod(shoreDrift, uv, 0.0).r - axial, 0.0) / towards, exit);
 		bool beyond = behind / towards > exit + 0.02;
 		// Its bent way through all of a box.
 		vec3 leaves = inWorld, onward = -eye;
 		float across = enclosed ? WaterAcross(inWorld, eye, inNormal, leaves, onward) : 0.0;
+		if (painted) {
+			across = exit;
+			leaves = inWorld - eye * exit;
+		}
 		bool river = int(body.Row.Extent.w) == WATER_RIVER;
 		float shoreDepth = DEEPEST, levels = 0.0, risen = 1.0;
-		if (straight < view.Row.Screen.z * 0.99 && !beyond && sideways <= 0.5) {
+		if (straight < view.Row.Screen.z * 0.99 && !beyond && !face) {
 			shoreDepth = WaterOverBed(seenBed);
 			// The bed goes on under the surface as it lies where it is seen.
 			vec2 before = inWorld.xz - seenBed.xz;
@@ -381,16 +401,17 @@ void main() {
 		float bends = 0.12 * min(behind, 2.0) / (1.0 + WaterAway(axial) * 0.12);
 		float shifts = min(bends, 0.18 * min(behind, 0.25) / max(WaterAway(axial), 0.5));
 		vec2 bend = (waveNormal.xz * bends + (normal.xz - waveNormal.xz) * shifts) * refraction;
-		if (sideways > 0.5) {
+		if (face || (painted && sideways > 0.0)) {
 			float all = min(behind / towards, exit + 200.0);
 			vec3 inside = refract(-eye, normal, 1.0 / 1.333);
 			// The ripples move what is behind the box as they move the place sight comes out at.
 			vec3 place = beyond ? leaves + onward * (all - exit) + (inside - refract(-eye, inNormal, 1.0 / 1.333)) * across
 								: inWorld + inside * all;
 			vec4 shows = view.Row.ViewProjection * vec4(place, 1.0);
-			bend = shows.w > view.Row.Screen.w
-					   ? (vec2(shows.x, -shows.y) / shows.w * 0.5 + 0.5 - uv) * refraction
-					   : vec2(0.0);
+			vec2 through = shows.w > view.Row.Screen.w
+							   ? (vec2(shows.x, -shows.y) / shows.w * 0.5 + 0.5 - uv) * refraction
+							   : vec2(0.0);
+			bend = painted ? mix(bend, through, sideways) : through;
 		}
 		vec2 seen = clamp(uv + bend, vec2(0.001), vec2(0.999));
 		float solid = SceneDepthAt(seen);
@@ -413,19 +434,21 @@ void main() {
 		if (river) {
 			thickness = min(thickness, WaterSightLength(inWater.y, lit));
 			below = past ? inWater.y : min(below, inWater.y);
-		} else if (enclosed) {
+		} else if (enclosed || painted) {
 			// Light has not gone through the water to what is behind it.
 			past = thickness > exit + 0.02;
 			if (past) thickness = across;
 			// Nor does it gather in a net on the top of other water, which lets it through to the ground.
 			bool onWater = solid < textureLod(groundDepth, seen, 0.0).r;
-			below = past || open || onWater ? 0.0 : clamp(inWater.z - bed.y, 0.0, inWater.y);
+			// Seen through its side, painted water stands about as high over the bed as it is thick.
+			float stands = painted ? max(inWater.z - bed.y, min(thickness, 4.0) * sideways) : inWater.z - bed.y;
+			below = past || open || onWater ? 0.0 : clamp(stands, 0.0, inWater.y);
 		}
 		// Past the back of a fall there is air up to the rock.
 		thickness = mix(thickness, min(thickness, sheet.Thickness), sheet.Share);
 		below *= 1.0 - sheet.Share;
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
-		if (!hidden && sideways <= 0.5)
+		if (!hidden && !face)
 			within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
 		vec3 sky = vec3(0.0);
 		float left = (1.0 - scattered) * (1.0 - fresnel);

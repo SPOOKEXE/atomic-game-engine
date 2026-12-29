@@ -26,6 +26,8 @@ namespace engine::render {
 		Abandoned,
 	};
 
+	struct TerrainFrame;
+
 	class ViewPreparation {
 	  public:
 		using Impl = ViewRecording::Impl;
@@ -129,6 +131,8 @@ namespace engine::render {
 		void PrepareFoliage();
 		// Moves the ground's work along and lists its chunks for the same eyes.
 		void PrepareTerrain();
+		// The same for the water painted beside it, on the frame its ground was prepared for.
+		void PreparePaintedWater(const TerrainFrame &ground);
 		void PrepareShadowsAndInterface();
 
 		// Points the colour, window and depth targets at this view's textures and

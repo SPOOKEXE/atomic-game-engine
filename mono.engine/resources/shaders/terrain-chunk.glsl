@@ -10,7 +10,13 @@ layout(location = 2) in vec4 inNormals;		// octahedral: here, then the parent's
 // The chunk's low corner from a whole voxel near the eye and the width of its cells, in voxels.
 layout(location = 3) in vec4 inChunk;
 
-layout(set = 1, binding = 0) uniform Terrain {
+// Which uniform block of its stage says where the ground lies. Water has blocks of its own
+// before it.
+#ifndef TERRAIN_BLOCK
+#define TERRAIN_BLOCK 0
+#endif
+
+layout(set = 1, binding = TERRAIN_BLOCK) uniform Terrain {
 	// Of places relative to the eye.
 	mat4 ViewProjection;
 	// x: a level's reach in its own cells. y: the share of it where sliding
@@ -18,6 +24,8 @@ layout(set = 1, binding = 0) uniform Terrain {
 	vec4 Morph;
 	// xyz: that whole voxel from the eye, so that the rows stay while the eye moves.
 	vec4 Shift;
+	// xyz where places are measured from, in the view's own metres.
+	vec4 At;
 } terrain;
 
 vec3 TerrainNormal(vec2 packed) {
@@ -33,6 +41,8 @@ struct TerrainVertex {
 	vec3 Normal;
 	int Material;
 	float Shore;
+	// Metres its cells are wide. The same in every chunk that has the vertex.
+	float Cell;
 };
 
 TerrainVertex LoadTerrainVertex() {
@@ -52,5 +62,6 @@ TerrainVertex LoadTerrainVertex() {
 	vertex.Normal = normalize(mix(TerrainNormal(inNormals.xy), TerrainNormal(inNormals.zw), slide));
 	vertex.Material = inPlace.w & 255;
 	vertex.Shore = float(inParent.w) / 512.0;
+	vertex.Cell = cell * (1.0 + slide);
 	return vertex;
 }

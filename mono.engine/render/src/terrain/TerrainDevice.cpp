@@ -221,10 +221,7 @@ namespace engine::render {
 		info.vertex_shader = Vertex;
 		info.fragment_shader = Fragment;
 		info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-		info.vertex_input_state.vertex_buffer_descriptions = TERRAIN_BUFFERS;
-		info.vertex_input_state.num_vertex_buffers = uint32_t(std::size(TERRAIN_BUFFERS));
-		info.vertex_input_state.vertex_attributes = TERRAIN_ATTRIBUTES;
-		info.vertex_input_state.num_vertex_attributes = TERRAIN_GROUND_ATTRIBUTES;
+		DescribeVertices(info);
 		info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
 		info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
 		info.rasterizer_state.enable_depth_clip = true;
@@ -883,6 +880,7 @@ namespace engine::render {
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
 		const View &view,
+		const TerrainView *shown,
 		const TerrainFrame &frame
 	) {
 		ENGINE_PROFILE_CAT("prepare terrain", core::ProfileCategory::Render);
@@ -911,8 +909,9 @@ namespace engine::render {
 			});
 			Rivers.Sweep(state.Device, Serial, TERRAIN_KEPT_FRAMES);
 		}
-		if (view.Terrain == nullptr || !Load(state)) return;
-		const TerrainView &ground = *view.Terrain;
+		const bool water = Use == TerrainUse::Water;
+		if (shown == nullptr || (!water && !Load(state))) return;
+		const TerrainView &ground = *shown;
 		Held &held = HoldOf(view, frame.Slot);
 		const world::WorldPoint at = world::WorldPointOf(ground.Origin, frame.Eye);
 		const float voxel = ground.Ground.VoxelSize;
@@ -920,14 +919,16 @@ namespace engine::render {
 		const std::array<double, 3> eye{anchor[0] * voxel, anchor[1] * voxel, anchor[2] * voxel};
 		held.Chunks.Update({ground.Ground, eye, ground.Horizon, ground.Detail});
 		SendChunks(state, command, held);
-		Rules = TerrainRulesFor(ground.Layers, eye);
-		Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye);
-		Turf =
-			TurfSurface != nullptr ? TerrainTurfFor(ground.Layers, frame.FocalPixels) : TerrainTurfUniforms{};
-		CoverGround(state, command, view);
 		const float detail = held.Chunks.ShownDetail();
-		CoverRivers(state, command, ground, eye, detail);
-		if (RiverRows == nullptr) return;
+		if (!water) {
+			Rules = TerrainRulesFor(ground.Layers, eye);
+			Colours = TerrainColoursFor(ground.Layers, ground.Maps, eye);
+			Turf = TurfSurface != nullptr ? TerrainTurfFor(ground.Layers, frame.FocalPixels)
+										  : TerrainTurfUniforms{};
+			CoverGround(state, command, view);
+			CoverRivers(state, command, ground, eye, detail);
+			if (RiverRows == nullptr) return;
+		}
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
 		Last.ChunksWaiting = uint32_t(held.Chunks.Waiting().size());
 		Last.Settled = held.Chunks.Settled();
@@ -950,7 +951,7 @@ namespace engine::render {
 						   .AddRow(ground.Origin.Steps)
 						   .AddRow(ground.Origin.Step)
 						   .Value();
-		if (!SendList(state, command, view, held, frame, anchor, voxel)) {
+		if (!SendList(state, command, ground, held, frame, anchor, voxel)) {
 			held.List.Set = 0;
 			Shown = nullptr;
 			return;
@@ -965,7 +966,7 @@ namespace engine::render {
 	bool TerrainDevice::SendList(
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
-		const View &view,
+		const TerrainView &ground,
 		Held &held,
 		const TerrainFrame &frame,
 		const std::array<double, 3> &anchor,
@@ -974,7 +975,7 @@ namespace engine::render {
 		Listed &list = held.List;
 		const uint64_t set = held.Chunks.ShownSerial();
 		const std::span<const TerrainChunks::Chunk *const> chunks = held.Chunks.Shown();
-		const world::WorldOrigin &origin = view.Terrain->Origin;
+		const world::WorldOrigin &origin = ground.Origin;
 		// So far from the base of the rows the sums would no longer be exact.
 		constexpr double FURTHEST_BASE = 65536.0;
 		bool placed = list.Set == set;
@@ -1095,7 +1096,7 @@ namespace engine::render {
 		RendererAccess::Impl &state, SDL_GPUCommandBuffer *command, std::span<const TerrainLook> looks
 	) {
 		Inner.Looks.clear();
-		if (Shown == nullptr || looks.empty() || Picture == nullptr) return;
+		if (Shown == nullptr || looks.empty() || (Use == TerrainUse::Ground && Picture == nullptr)) return;
 		ENGINE_PROFILE_CAT("prepare terrain pictures", core::ProfileCategory::Render);
 		ListChunks(looks, Inner);
 		const std::pair<Buffer *, std::span<const std::byte>> upload{
@@ -1110,8 +1111,12 @@ namespace engine::render {
 	// --- Drawing --------------------------------------------------------------
 
 	void TerrainDevice::PushDraw(SDL_GPUCommandBuffer *command, const PassClip &fromEye, bool above) {
-		const TerrainDrawUniforms uniforms{fromEye, glm::vec4(glm::vec3(Morph), above ? 1.0f : 0.0f), Shift};
-		SDL_PushGPUVertexUniformData(command, 0, &uniforms, sizeof(uniforms));
+		const TerrainDrawUniforms uniforms{
+			fromEye, glm::vec4(glm::vec3(Morph), above ? 1.0f : 0.0f), Shift, glm::vec4(Eye, 0.0f)
+		};
+		SDL_PushGPUVertexUniformData(
+			command, Use == TerrainUse::Water ? WATER_BLOCK : 0, &uniforms, sizeof(uniforms)
+		);
 	}
 
 	void TerrainDevice::BindBlock(SDL_GPURenderPass *pass, uint32_t block, const Buffer &rows) {
@@ -1193,6 +1198,31 @@ namespace engine::render {
 			calls += Shown->List.Turf.Looks.front().Runs;
 		}
 		return calls;
+	}
+
+	void TerrainDevice::DescribeVertices(SDL_GPUGraphicsPipelineCreateInfo &info) {
+		info.vertex_input_state.vertex_buffer_descriptions = TERRAIN_BUFFERS;
+		info.vertex_input_state.num_vertex_buffers = uint32_t(std::size(TERRAIN_BUFFERS));
+		info.vertex_input_state.vertex_attributes = TERRAIN_ATTRIBUTES;
+		info.vertex_input_state.num_vertex_attributes = TERRAIN_GROUND_ATTRIBUTES;
+	}
+
+	uint32_t TerrainDevice::DrawWater(
+		SDL_GPUCommandBuffer *command,
+		SDL_GPURenderPass *pass,
+		std::optional<size_t> picture,
+		const glm::mat4 &viewProjection
+	) {
+		if (!(picture ? DrawsPicture(*picture) : Draws(TerrainEye::Camera))) return 0;
+		if (picture)
+			return DrawCalls(command, pass, Inner, *picture, PassClip::OfScene(Inner.Looks[*picture].View));
+		return DrawCalls(
+			command,
+			pass,
+			Shown->List.Own[size_t(TerrainEye::Camera)],
+			0,
+			PassClip::OfScene(FromEye(viewProjection))
+		);
 	}
 
 	uint32_t TerrainDevice::DrawPicture(
@@ -1334,13 +1364,16 @@ namespace engine::render {
 	}
 
 	void ReleaseTerrain(RendererAccess::Impl &state) {
-		if (state.Terrain == nullptr) return;
-		state.Terrain->Release(state);
-		state.Terrain.reset();
+		for (std::shared_ptr<TerrainDevice> *const device : {&state.Terrain, &state.PaintedWater}) {
+			if (*device == nullptr) continue;
+			(*device)->Release(state);
+			device->reset();
+		}
 	}
 
 	void ForgetTerrain(RendererAccess::Impl &state, uint64_t world, const core::Name &name) {
-		if (state.Terrain != nullptr) state.Terrain->Forget(state, world, name);
+		for (const std::shared_ptr<TerrainDevice> &device : {state.Terrain, state.PaintedWater})
+			if (device != nullptr) device->Forget(state, world, name);
 	}
 
 	void SettleTerrain(TerrainDevice *terrain, bool submitted) {
@@ -1348,8 +1381,10 @@ namespace engine::render {
 	}
 
 	uint64_t TerrainMotionSignature(const RendererAccess::Impl &state, double seconds) {
-		return state.Terrain != nullptr && state.Terrain->Arriving(state.FrameCounter)
-				   ? std::bit_cast<uint64_t>(seconds) | 1
-				   : 0;
+		const auto arrives = [&](const std::shared_ptr<TerrainDevice> &device) {
+			return device != nullptr && device->Arriving(state.FrameCounter);
+		};
+		return arrives(state.Terrain) || arrives(state.PaintedWater) ? std::bit_cast<uint64_t>(seconds) | 1
+																	 : 0;
 	}
 }

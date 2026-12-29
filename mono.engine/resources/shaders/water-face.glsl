@@ -1,5 +1,5 @@
-// A surface of water that is not level: the sides and the bottom of a box of it. Every pass
-// that draws one takes these from here.
+// A surface of water that is not level: the sides and the bottom of a box of it, and water that
+// was painted. Every pass that draws one takes these from here.
 //
 // Before this, include water-shape.glsl and water-micro-normal.glsl and declare the uniform
 // blocks `view` and `body`.
@@ -9,7 +9,18 @@
 
 // How far a surface that faces along `normal` counts as such, 0 for a level one.
 float WaterSideways(vec3 normal) {
+	if (WaterPainted(body.Row)) return 1.0 - smoothstep(0.5, 0.9, normal.y);
 	return WaterEnclosed(body.Row) ? 1.0 - smoothstep(0.5, 0.85, normal.y) : 0.0;
+}
+
+// Whether a pixel of painted water is seen from the air. The triangles say it, since the normal
+// between their corners may lean over its rim. A mirror turns them over.
+bool WaterFromAir() {
+	mat4 lens = view.Row.ViewProjection;
+	vec3 ahead = vec3(lens[0].w, lens[1].w, lens[2].w);
+	if (dot(ahead, ahead) < 1e-12) ahead = -vec3(lens[0].z, lens[1].z, lens[2].z);
+	vec3 right = vec3(lens[0].x, lens[1].x, lens[2].x), up = vec3(lens[0].y, lens[1].y, lens[2].y);
+	return gl_FrontFacing == (dot(cross(right, up), ahead) < 0.0);
 }
 
 // The normal of a face with small ripples that wander over it. There is no wind on it and no

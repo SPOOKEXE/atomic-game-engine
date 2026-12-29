@@ -52,8 +52,9 @@ namespace engine::render {
 			return value >= low ? std::min(value, high) : low;
 		}
 
-		WaterKind KindOf(scene::WaterShape shape) {
-			switch (shape) {
+		WaterKind KindOf(const water::CompiledWater &body) {
+			if (body.Painted != nullptr) return WaterKind::Painted;
+			switch (body.Settings.Shape) {
 			case scene::WaterShape::Ocean:
 				return WaterKind::Ocean;
 			case scene::WaterShape::Ellipse:
@@ -126,7 +127,7 @@ namespace engine::render {
 
 		WaterDraw Pack(const water::CompiledWater &body, const WaterBodyRow &look) {
 			WaterDraw draw;
-			draw.Kind = KindOf(body.Settings.Shape);
+			draw.Kind = KindOf(body);
 			WaterBodyRow &row = draw.Row;
 			row = look;
 			const float depth = std::max(body.SurfaceY - body.Position.Y + body.Settings.Size.Y, 0.0f);
@@ -163,6 +164,15 @@ namespace engine::render {
 				// It wets nothing beside it.
 				row.Look.w = 0.0f;
 			}
+			if (draw.Kind == WaterKind::Painted) {
+				const Vector3 middle = body.Bounds.Centre();
+				const Vector3 size = body.Bounds.Maximum - body.Bounds.Minimum;
+				row.Place = {middle.X, body.Bounds.Maximum.Y, middle.Z, size.Y};
+				row.Axes = {1.0f, 0.0f, 0.0f, 1.0f};
+				row.Extent.x = size.X * 0.5f;
+				row.Extent.y = size.Z * 0.5f;
+				row.Look.w = 0.0f;
+			}
 			draw.Bounds = body.Bounds;
 			draw.Bounds.Minimum = draw.Bounds.Minimum - Vector3{1.0f, 0.5f, 1.0f};
 			draw.Bounds.Maximum = draw.Bounds.Maximum + Vector3{1.0f, row.Look.w + 1.0f, 1.0f};
@@ -172,8 +182,8 @@ namespace engine::render {
 		// How far up a shore its waves wash, in metres: one and a half times the
 		// significant height.
 		float WashOf(const water::CompiledWater &body) {
-			// Water in cells has no waves, and a box of water has no shore.
-			if (body.Cells != nullptr || body.Enclosed) return 0.0f;
+			// Water in cells has no waves, and what stands in air has no shore.
+			if (body.Cells != nullptr || StandsInAir(body)) return 0.0f;
 			float energy = 0.0f;
 			for (int32_t index = 0; index < body.Waves.Count; index++) {
 				const float rise = body.Waves.Waves[static_cast<size_t>(index)].Amplitude;
@@ -197,6 +207,7 @@ namespace engine::render {
 				const auto points = body.Rivers->Points();
 				place = body.RiversZero + points[points.size() / 2].Position;
 			}
+			if (body.Painted != nullptr) place = body.Bounds.Centre();
 			if (const auto wind = water::WindOver(store, weather, place)) return {wind->X, wind->Z};
 			if (waves == nullptr || waves->Model != scene::WaterWaveModel::WindSea) return breeze;
 			const float heading = waves->Direction * std::numbers::pi_v<float> / 180.0f;
@@ -295,8 +306,11 @@ namespace engine::render {
 				a.Field.Bodies,
 				b.Field.Bodies,
 				[](const water::CompiledWater &one, const water::CompiledWater &other) {
-					return one.Shore.Map == other.Shore.Map && one.Shore.Last == other.Shore.Last &&
-						   one.Shore.Share == other.Shore.Share;
+					const bool brushed =
+						(one.Painted == nullptr) == (other.Painted == nullptr) &&
+						(one.Painted == nullptr || one.Painted->Volume == other.Painted->Volume);
+					return brushed && one.Shore.Map == other.Shore.Map &&
+						   one.Shore.Last == other.Shore.Last && one.Shore.Share == other.Shore.Share;
 				}
 			);
 		}
@@ -310,6 +324,7 @@ namespace engine::render {
 			if (scratch.Lit != nullptr) gpu::ReleaseTexture(Device, scratch.Lit);
 			if (scratch.Depth != nullptr) gpu::ReleaseTexture(Device, scratch.Depth);
 			if (scratch.Ground != nullptr) gpu::ReleaseTexture(Device, scratch.Ground);
+			if (scratch.PaintedBack != nullptr) gpu::ReleaseTexture(Device, scratch.PaintedBack);
 		}
 		for (const WaterShoreImage &shore : Shores)
 			gpu::ReleaseTexture(Device, shore.Rows);
@@ -377,6 +392,19 @@ namespace engine::render {
 		return scratch.Ground = gpu::CreateTexture(Device, &info);
 	}
 
+	SDL_GPUTexture *WaterResources::EnsurePaintedBack(WaterScratch &scratch) const {
+		if (scratch.PaintedBack != nullptr) return scratch.PaintedBack;
+		SDL_GPUTextureCreateInfo info{};
+		info.type = SDL_GPU_TEXTURETYPE_2D;
+		info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+		info.format = SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
+		info.width = scratch.Width;
+		info.height = scratch.Height;
+		info.layer_count_or_depth = 1;
+		info.num_levels = 1;
+		return scratch.PaintedBack = gpu::CreateTexture(Device, &info);
+	}
+
 	WaterScratch *WaterResources::EnsureScratch(
 		uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame
 	) {
@@ -385,6 +413,7 @@ namespace engine::render {
 			gpu::ReleaseTexture(Device, held.Lit);
 			gpu::ReleaseTexture(Device, held.Depth);
 			if (held.Ground != nullptr) gpu::ReleaseTexture(Device, held.Ground);
+			if (held.PaintedBack != nullptr) gpu::ReleaseTexture(Device, held.PaintedBack);
 			return true;
 		});
 		for (WaterScratch &held : Scratch)
@@ -694,6 +723,10 @@ namespace engine::render {
 		return joins;
 	}
 
+	bool StandsInAir(const water::CompiledWater &body) {
+		return body.Enclosed || body.Painted != nullptr;
+	}
+
 	bool HasEye(const glm::mat4 &viewProjection) {
 		return glm::length(glm::vec3{viewProjection[0][3], viewProjection[1][3], viewProjection[2][3]}) >
 			   1.0e-6f;
@@ -806,9 +839,9 @@ namespace engine::render {
 					joins = JoinsOf(set.Bodies, set.Field, river, run.Stretch);
 		}
 		seen.Bodies.insert(seen.Bodies.end(), rivers.begin(), rivers.end());
-		// Boxes after what stands behind them.
+		// What stands in air after what is behind it.
 		const auto boxes = std::ranges::stable_partition(seen.Bodies, [&](uint32_t index) {
-			return !set.Field.Bodies[index].Enclosed;
+			return !StandsInAir(set.Field.Bodies[index]);
 		});
 		std::ranges::sort(boxes, std::ranges::greater{}, [&](uint32_t index) {
 			const core::AABB &bounds = set.Field.Bodies[index].Bounds;
@@ -854,7 +887,8 @@ namespace engine::render {
 		for (const uint32_t index : seen.Bodies) {
 			const glm::vec4 rect = RectOf(viewProjection, set.Bodies[index].Bounds);
 			const bool over =
-				set.Field.Bodies[index].Enclosed && std::ranges::any_of(drawn, [&](const glm::vec4 &other) {
+				StandsInAir(set.Field.Bodies[index]) &&
+				std::ranges::any_of(drawn, [&](const glm::vec4 &other) {
 					return rect.x < other.z && other.x < rect.z && rect.y < other.w && other.y < rect.w;
 				});
 			if (over && turns.size() < MOST_TURNS) {
@@ -884,6 +918,26 @@ namespace engine::render {
 				return false;
 			const auto over = body.At(place), overEye = body.At(eye);
 			return over && place.Y + tall <= over->Height && !(overEye && eye.Y < overEye->Height);
+		}
+		if (body.Painted != nullptr) {
+			const auto inWater = [&](const Vector3 &at) {
+				const auto over = body.At(at);
+				return over && at.Y < over->Height && at.Y > over->Height - over->Depth;
+			};
+			if (inWater(eye)) return false;
+			// It is in the water, or some water is between it and the eye.
+			const Vector3 way = place - eye;
+			const float far = way.Magnitude();
+			if (far < 1.0e-3f) return false;
+			const std::array<double, 3> &zero = body.PaintedZero;
+			std::array<double, 3> met{};
+			return scene::TerrainHit(
+				*body.Painted,
+				{eye.X - zero[0], eye.Y - zero[1], eye.Z - zero[2]},
+				way * (1.0f / far),
+				far,
+				met
+			);
 		}
 		// Things are seldom placed exactly, so a quarter of one may be over the border.
 		constexpr float LOOSE = 0.5f;
@@ -988,7 +1042,8 @@ namespace engine::render {
 		float wash = 0.0f, whiteIn = 0.0f, whiteFrom = 0.0f;
 		next.Bodies.reserve(next.Field.Bodies.size());
 		for (const water::CompiledWater &body : next.Field.Bodies) {
-			const bool first = body.Body != seen;
+			// Painted water has the waves of a depth of its own, and not those of the rivers.
+			const bool first = body.Body != seen || body.Painted != nullptr;
 			if (first) {
 				const auto *look = store.Get<scene::WaterAppearance>(body.Body);
 				shared = PackLook(look != nullptr ? *look : scene::WaterAppearance{});
@@ -1010,7 +1065,7 @@ namespace engine::render {
 			draw.Net = net;
 			// Without weather it blows alike over all of them.
 			if (first || weather != ecs::NULL_ENTITY) wind = WindOn(store, weather, breeze, body, raising);
-			draw.Row.Wind = {wind.x, wind.y, wash, body.OfGround ? 1.0f : 0.0f};
+			draw.Row.Wind = {wind.x, wind.y, wash, body.OfGround && body.Painted == nullptr ? 1.0f : 0.0f};
 			const bool raised = raising != nullptr && raising->Model == scene::WaterWaveModel::WindSea;
 			const float blows = raised ? glm::length(wind) : 0.0f;
 			if (first || blows != whiteIn) whiteFrom = WhiteCrestsFrom(body.Waves, blows);

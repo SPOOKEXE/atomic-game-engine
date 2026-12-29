@@ -66,27 +66,33 @@ void main() {
 	vec3 toEye = view.Row.Eye.xyz - inWorld;
 	float distance_ = length(toEye);
 	vec3 eye = toEye / max(distance_, 1e-4);
-	bool enclosed = WaterEnclosed(body.Row), eyeIn = body.Row.Rows.z > 0.5;
+	bool enclosed = WaterEnclosed(body.Row), painted = WaterPainted(body.Row), eyeIn = body.Row.Rows.z > 0.5;
+	bool fromAir = painted ? WaterFromAir() : dot(inNormal, eye) >= 0.0;
 	// From the air the back of a box is hidden by its front.
-	if (enclosed && !eyeIn && dot(inNormal, eye) < 0.0) discard;
+	if ((enclosed || painted) && !eyeIn && !fromAir) discard;
 	float sideways = WaterSideways(inNormal);
+	bool face = !painted && sideways > 0.5;
 	float footprint = WaterFootprint(distance_, eye), rippled = WaterRippleFootprint(distance_, eye);
 
 	vec4 grain = WaterGrain(distance_, eye, footprint);
 	WaterShoreSurface over = WaterWavesOver(inRest, inWater.x, grain, 0.0);
-	vec3 waveNormal = sideways > 0.5 ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
+	vec3 waveNormal = face ? inNormal : WaterWaveNormal(inNormal, over.Wave.Normal);
 	WaterSheet sheet = SheetAt(inNormal, inFlow, inChannel, inWater.y, WaterAway(distance_) * view.Row.Images.z);
 	shown *= sheet.Cover;
 	if (shown < 0.004) discard;
-	bool under = sideways > 0.5 ? dot(inNormal, eye) < 0.0 : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
+	bool under = face || painted ? !fromAir : WaterFromInside(waveNormal, eye, inWorld, inWater.y, sheet);
 	if (enclosed && under && !eyeIn) discard;
 	vec3 channel = WaterChannel(inChannel, inWater);
 	// The ripples a pixel cannot hold, on top of what else is in it.
 	float ripples;
-	vec3 normal = sideways > 0.5
+	vec3 normal = face
 					  ? WaterFaceNormal(inWorld, inNormal, footprint, ripples)
 					  : WaterMicroNormal(inWorld, waveNormal, inFlow.xz, channel, body.Row.Wind.xy, view.Row.Images.y,
 							view.Row.Eye.w, rippled, body.Row.Look.z * (1.0 + inFlow.w * 2.0), ripples);
+	if (painted) {
+		float leans = dot(normal, eye) * (under ? -1.0 : 1.0);
+		normal = normalize(normal + eye * (under ? -1.0 : 1.0) * max(0.03 - leans, 0.0));
+	}
 
 	vec3 toSun = -normalize(view.Row.Sun.xyz);
 	vec3 sunlight = WaterSunlight(inWorld, toSun);
@@ -129,6 +135,10 @@ void main() {
 			vec3 leaves, onward;
 			thickness = WaterAcross(inWorld, eye, inNormal, leaves, onward);
 			below = 0.0;
+		} else if (painted) {
+			// How much there is behind its surface is not known here, so it is a few metres.
+			thickness = min(inWater.y, 3.0) / max(lit, 0.4);
+			below = min(inWater.y, 2.0) * (1.0 - sideways);
 		}
 		float scattered = 1.0 - exp(-body.Row.Colour.a * thickness);
 		within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
@@ -141,14 +151,12 @@ void main() {
 		colour += within * scattered * (1.0 - fresnel);
 
 		vec3 mirror = reflect(-eye, normal);
-		colour += (sideways > 0.5
-					   ? SkyAlong(mirror)
-					   : SkyMirrored(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z)), toSun, WaterShade(sunlight))) *
-				  fresnel;
+		vec3 level = SkyMirrored(normalize(vec3(mirror.x, max(abs(mirror.y), 0.004), mirror.z)), toSun, WaterShade(sunlight));
+		colour += mix(level, SkyAlong(mirror), painted ? sideways : float(face)) * fresnel;
 		colour += sunlight * SunGlitter(normal, eye, toSun, lit, roughness);
 
 		vec4 foam = WaterFoam(inWorld, inWater.x, inFlow, inChannel, sheet, waveNormal, over,
-			WaterLeft(over, inRest), footprint, lake || enclosed ? inWater.y : below, sunlight, toSun);
+			WaterLeft(over, inRest), footprint, lake || enclosed || painted ? inWater.y : below, sunlight, toSun);
 		foam.a *= 1.0 - sideways;
 		colour = mix(colour, foam.rgb, foam.a);
 		hidden = mix(hidden, 1.0, foam.a);

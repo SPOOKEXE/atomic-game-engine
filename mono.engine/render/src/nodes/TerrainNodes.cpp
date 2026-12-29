@@ -5,6 +5,7 @@
 #include "capture/ViewPreparation.hpp"
 #include "capture/ViewRecording.hpp"
 #include "terrain/TerrainDevice.hpp"
+#include "water/WaterGpu.hpp"
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
@@ -40,6 +41,7 @@ namespace engine::render {
 	}
 
 	void ViewRecording::PrepareTerrainPictures(std::span<const TerrainLook> looks) {
+		if (State->PaintedWater != nullptr) State->PaintedWater->PreparePictures(*State, Live.Command, looks);
 		if (State->Terrain == nullptr || !GraphEnabled(core::Name("terrain"))) return;
 		State->Terrain->PreparePictures(*State, Live.Command, looks);
 	}
@@ -172,6 +174,36 @@ namespace engine::render {
 		bounds = Prepared.Instances.empty() && source.Foliage.empty() ? land : bounds.Union(land);
 	}
 
+	void ViewPreparation::PreparePaintedWater(const TerrainFrame &ground) {
+		const View &source = *Input.Source;
+		const water::CompiledWater *body = nullptr;
+		if (source.Terrain != nullptr && State->Water != nullptr &&
+			Recording.GraphEnabled(core::Name("water-surface")))
+			if (const WaterSet *const set = State->Water->Find(
+					source.ParticleWorldName.IsValid() ? source.ParticleWorldName : source.WorldName
+				))
+				for (const water::CompiledWater &each : set->Field.Bodies)
+					if (each.Painted != nullptr) body = &each;
+		if (body == nullptr && State->PaintedWater == nullptr) return;
+		if (State->PaintedWater == nullptr)
+			State->PaintedWater = std::make_shared<TerrainDevice>(TerrainUse::Water);
+		// It casts no shadow, so only the camera looks.
+		TerrainFrame frame;
+		frame.Eye = ground.Eye;
+		frame.Slot = ground.Slot;
+		frame.FocalPixels = ground.FocalPixels;
+		std::optional<TerrainView> water;
+		if (body != nullptr) {
+			water.emplace();
+			water->Ground = *body->Painted;
+			water->Origin = source.Terrain->Origin;
+			water->Horizon = source.Terrain->Horizon;
+			water->Detail = source.Terrain->Detail;
+			frame.Looks[size_t(TerrainEye::Camera)] = {true, Prepared.BehaviourMatrices.ViewProjection, true};
+		}
+		State->PaintedWater->Prepare(*State, Live.Command, source, water ? &*water : nullptr, frame);
+	}
+
 	void ViewPreparation::PrepareTerrain() {
 		const View &source = *Input.Source;
 		if (State->Terrain == nullptr && source.Terrain == nullptr) return;
@@ -191,7 +223,8 @@ namespace engine::render {
 			shadowed && Prepared.SunCascade, Prepared.FarLightViewProjection, false, true
 		};
 		State->TimeDeviceWork("terrain-prepare", Live.Command, Live.TimingSlot, [&] {
-			State->Terrain->Prepare(*State, Live.Command, source, frame);
+			State->Terrain->Prepare(*State, Live.Command, source, source.Terrain, frame);
 		});
+		PreparePaintedWater(frame);
 	}
 }

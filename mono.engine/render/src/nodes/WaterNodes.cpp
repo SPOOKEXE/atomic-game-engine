@@ -66,6 +66,45 @@ namespace engine::render {
 		// Of the four sides and the bottom of a box of water.
 		constexpr uint32_t BOX_CORNERS = 30;
 
+		// As far as the image of the far sides of painted water can hold, for where there are none.
+		constexpr float NO_BACK = 65504.0f;
+		// Metres along the view, the nearest kept.
+		constexpr SDL_GPUColorTargetBlendState NEAREST{
+			.src_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+			.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+			.color_blend_op = SDL_GPU_BLENDOP_MIN,
+			.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+			.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE,
+			.alpha_blend_op = SDL_GPU_BLENDOP_MIN,
+			.color_write_mask = 0,
+			.enable_blend = true,
+			.enable_color_write_mask = false,
+			.padding1 = 0,
+			.padding2 = 0,
+		};
+
+		// The uniform blocks and the samplers of `water-painted.vert`.
+		//@{
+		constexpr uint32_t PAINTED_BLOCKS = TerrainDevice::WATER_BLOCK + 1;
+		constexpr uint32_t PAINTED_SAMPLERS = SHORE_IMAGES;
+		//@}
+
+		// What a pass draws painted water with, beside what it has for all other water.
+		struct PaintedPass {
+			// Null draws none.
+			TerrainDevice *Device = nullptr;
+			// The one for it, and the one of the pass that is bound again behind it.
+			//@{
+			const TargetPipeline *Own = nullptr;
+			const TargetPipeline *Usual = nullptr;
+			//@}
+			TargetFormats Formats;
+			// Which of the pictures prepared last it is, or none for the camera.
+			std::optional<size_t> Picture;
+			// `WaterScratch::PaintedBack`, for a shader that reads it.
+			SDL_GPUTexture *Back = nullptr;
+		};
+
 		struct UnderwaterStep {
 			glm::vec4 Pass{};
 		};
@@ -136,6 +175,12 @@ namespace engine::render {
 				info.target_info.color_target_descriptions = targets.data();
 				info.target_info.num_color_targets = static_cast<Uint32>(formats.size());
 				water.Motion = state.Graphics.Create(info);
+				info.vertex_shader = state.LoadShader(
+					"water-painted.vert", SDL_GPU_SHADERSTAGE_VERTEX, PAINTED_SAMPLERS, PAINTED_BLOCKS
+				);
+				TerrainDevice::DescribeVertices(info);
+				if (info.vertex_shader != nullptr) water.PaintedMotion = state.Graphics.Create(info);
+				state.Graphics.ReleaseShader(info.vertex_shader);
 			}
 			state.Graphics.ReleaseShader(vertex);
 			state.Graphics.ReleaseShader(fragment);
@@ -276,24 +321,54 @@ namespace engine::render {
 				   body.EdgeAt(place.X, place.Z) > -margin;
 		}
 
+		// Whether an eye may be in painted water, or its lens. Loose: from outside the back of
+		// such water is hidden by its front, but for where the lens cuts that away.
+		bool NearPainted(const water::CompiledWater &body, const Vector3 &eye) {
+			const core::AABB &bounds = body.Bounds;
+			return (bounds.ClosestPoint(eye) - eye).Magnitude() < LENS_REACH;
+		}
+
+		// Water at the lens, and which of the bodies of a set it is.
+		struct LensSample : water::WaterSample {
+			size_t Index = 0;
+		};
+
 		// The water the lens is in or just over. With parallel rays the lens is as large as
 		// the picture, so its middle and its corners are asked, and only what is in the
 		// water of them counts.
-		std::optional<water::WaterSample>
+		std::optional<LensSample>
 		LensWater(const WaterSet &set, const glm::vec4 &eye, const glm::mat4 &viewProjection) {
+			const std::vector<water::CompiledWater> &bodies = set.Field.Bodies;
 			const auto at = [&](const Vector3 &place) {
-				auto water = set.Field.At(place);
-				if (water && place.Y >= water->Height + LENS_REACH) water.reset();
-				if (water) return water;
+				std::optional<LensSample> lens;
+				if (const auto water = set.Field.At(place); water && place.Y < water->Height + LENS_REACH) {
+					lens.emplace(LensSample{*water});
+					// The waters of one ground share a body. All but the painted look alike, and
+					// that is the last.
+					bool known = false;
+					for (size_t index = 0; index < std::min(bodies.size(), set.Bodies.size()); ++index) {
+						if (bodies[index].Body != water->Body) continue;
+						if (bodies[index].Painted != nullptr) {
+							const auto own = bodies[index].At(place);
+							if (!own || own->Height != water->Height) continue;
+						} else if (known)
+							continue;
+						lens->Index = index;
+						known = true;
+					}
+					if (known) return lens;
+					lens.reset();
+				}
 				// The lens may be through the side of a box before the eye is.
-				for (const water::CompiledWater &body : set.Field.Bodies)
-					if (body.Enclosed && InBox(body, place, LENS_REACH)) {
-						water.emplace();
-						water->Body = body.Body;
-						water->Height = water->RestHeight = body.SurfaceY;
+				for (size_t index = 0; index < std::min(bodies.size(), set.Bodies.size()); ++index)
+					if (bodies[index].Enclosed && InBox(bodies[index], place, LENS_REACH)) {
+						lens.emplace();
+						lens->Index = index;
+						lens->Body = bodies[index].Body;
+						lens->Height = lens->RestHeight = bodies[index].SurfaceY;
 						break;
 					}
-				return water;
+				return lens;
 			};
 			if (HasEye(viewProjection)) return at({eye.x, eye.y, eye.z});
 			const glm::mat4 back = glm::inverse(viewProjection);
@@ -382,6 +457,8 @@ namespace engine::render {
 			uint32_t ownImages,
 			std::span<const NetImage> nets,
 			SDL_GPUSampler *netSampler,
+			RendererAccess::Impl &state,
+			const PaintedPass &painted,
 			FrameResult &result
 		) {
 			SDL_GPUBuffer *const sections = set.SectionRows != nullptr ? set.SectionRows : water.NoRows;
@@ -397,11 +474,14 @@ namespace engine::render {
 			uint64_t surfaces = 0, draws = 0, triangles = 0;
 			for (const size_t index : seen.Bodies) {
 				const WaterDraw &draw = set.Bodies[index];
+				const bool brushed = draw.Kind == WaterKind::Painted;
+				if (brushed && (painted.Device == nullptr || *painted.Own == nullptr)) continue;
 				const WaterWaveRows &waves = set.Waves[draw.Waves];
 				WaterBodyRow row = draw.Row;
 				const bool river = draw.Kind == WaterKind::River, simulated = draw.Kind == WaterKind::Cells;
-				const size_t grid =
-					river || simulated ? 0 : PlaceWaterGrid(row, draw.Kind, sight.EyeOver(row.Place.y));
+				const size_t grid = river || simulated || brushed
+										? 0
+										: PlaceWaterGrid(row, draw.Kind, sight.EyeOver(row.Place.y));
 				BindShore(pass, water, set, set.Field.Bodies[index].Body, nearest, ownImages, true, row);
 				const bool enclosed = set.Field.Bodies[index].Enclosed;
 				if (enclosed)
@@ -418,6 +498,34 @@ namespace engine::render {
 				}
 				SDL_PushGPUVertexUniformData(command, 2, waves.data(), sizeof(waves));
 				SDL_PushGPUFragmentUniformData(command, 2, waves.data(), sizeof(waves));
+				if (brushed) {
+					row.Rows.z =
+						NearPainted(set.Field.Bodies[index], sight.EyeOver(row.Place.y)) ? 1.0f : 0.0f;
+					SDL_PushGPUVertexUniformData(command, 1, &row, sizeof(row));
+					SDL_PushGPUFragmentUniformData(command, 1, &row, sizeof(row));
+					// It has no shore for the image behind this place to be of.
+					if (painted.Back != nullptr) {
+						const SDL_GPUTextureSamplerBinding back{painted.Back, nearest};
+						SDL_BindGPUFragmentSamplers(pass, ownImages + SHORE_IMAGES + 1, &back, 1);
+					}
+					const auto bind = [&](const TargetPipeline &pipeline) {
+						state.Graphics.Bind(
+							pass,
+							state.WireframeMode ? state.Graphics.Lines(pipeline) : pipeline,
+							painted.Formats
+						);
+					};
+					bind(*painted.Own);
+					const uint32_t calls =
+						painted.Device->DrawWater(command, pass, painted.Picture, sight.Matrix());
+					bind(*painted.Usual);
+					SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+					surfaces += calls > 0 ? 1 : 0;
+					draws += calls;
+					if (calls > 0 && !painted.Picture)
+						triangles += painted.Device->Counts().DrawnTriangles[size_t(TerrainEye::Camera)];
+					continue;
+				}
 				if (river) {
 					uint32_t drawn = 0;
 					EachRun(set, seen, index, [&](const RiverRun &run, WaterBodyRow piece) {
@@ -517,6 +625,8 @@ namespace engine::render {
 		};
 		const size_t surface = shader("water-surface.vert", ShaderStage::Vertex, SHORE_IMAGES, 3, 2);
 		const size_t box = shader("water-shore.vert", ShaderStage::Vertex, 0, 2, 1);
+		const size_t brushed =
+			shader("water-painted.vert", ShaderStage::Vertex, PAINTED_SAMPLERS, PAINTED_BLOCKS);
 
 		std::array<SDL_GPUColorTargetDescription, 2> targets{};
 		SDL_GPUGraphicsPipelineCreateInfo info{};
@@ -537,23 +647,36 @@ namespace engine::render {
 			Blend(SDL_GPU_BLENDFACTOR_SRC_ALPHA, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
 		targets[1].format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
 		info.target_info.num_color_targets = 2;
-		Build.AddPipeline(
-			Made.Surface,
-			info,
-			surface,
-			shader("water-surface.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4)
-		);
+		const size_t seen =
+			shader("water-surface.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4);
+		Build.AddPipeline(Made.Surface, info, surface, seen);
+		SDL_GPUGraphicsPipelineCreateInfo chunks = info;
+		TerrainDevice::DescribeVertices(chunks);
+		Build.AddPipeline(Made.Painted, chunks, brushed, seen);
 
 		// A picture's alpha says where anything was drawn.
 		targets[0].blend_state = Blend(SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
 		targets[0].blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
 		targets[0].blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
 		info.target_info.num_color_targets = 1;
+		const size_t pictured =
+			shader("water-picture.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4);
+		Build.AddPipeline(Made.Picture, info, surface, pictured);
+		chunks.target_info.num_color_targets = 1;
+		Build.AddPipeline(Made.PaintedPicture, chunks, brushed, pictured);
+
+		// Where sight leaves such water, whatever else is in the way.
+		const SDL_GPUColorTargetDescription back{
+			.format = SDL_GPU_TEXTUREFORMAT_R16_FLOAT, .blend_state = NEAREST
+		};
+		chunks.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_FRONT;
+		chunks.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+		chunks.depth_stencil_state = {};
+		chunks.target_info.color_target_descriptions = &back;
+		chunks.target_info.has_depth_stencil_target = false;
+		chunks.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_INVALID;
 		Build.AddPipeline(
-			Made.Picture,
-			info,
-			surface,
-			shader("water-picture.frag", ShaderStage::Fragment, 2 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+			Made.PaintedBack, chunks, brushed, shader("water-painted-back.frag", ShaderStage::Fragment, 0, 1)
 		);
 
 		// A box of its own for what still water wets, for what waves do, and for what stays
@@ -581,7 +704,7 @@ namespace engine::render {
 			Made.CausticsUnder,
 			info,
 			shader("overlay.vert", ShaderStage::Vertex, 0, 0),
-			shader("water-caustics-under.frag", ShaderStage::Fragment, 8 + SHORE_IMAGES, 4)
+			shader("water-caustics-under.frag", ShaderStage::Fragment, 9 + SHORE_IMAGES, 4)
 		);
 		targets[0].blend_state = ADD;
 		Build.AddPipeline(
@@ -784,6 +907,7 @@ namespace engine::render {
 		SDL_GPUSampler *const smooth = State->Textures.Sampler();
 		SDL_GPUBuffer *const sections = set.SectionRows != nullptr ? set.SectionRows : water.NoRows;
 
+		SDL_GPUTexture *const paintedBack = DrawPaintedBack(set, seen, view, *scratch);
 		SDL_GPUColorTargetInfo colour{};
 		colour.texture = lit.Texture;
 		colour.load_op = SDL_GPU_LOADOP_LOAD;
@@ -925,11 +1049,12 @@ namespace engine::render {
 			SDL_EndGPURenderPass(pass);
 		}
 		if (const auto lens = LensWater(set, view.Eye, viewProjection); shines && lens) {
-			const auto body = std::ranges::find(set.Field.Bodies, lens->Body, &water::CompiledWater::Body);
-			const auto index = static_cast<size_t>(body - set.Field.Bodies.begin());
-			// Seen from outside, the faces of a box put the net on what is in it.
-			const bool within = index < set.Bodies.size() &&
-								(!body->Enclosed || InBox(*body, {view.Eye.x, view.Eye.y, view.Eye.z}, 0.0f));
+			const size_t index = lens->Index;
+			const water::CompiledWater &body = set.Field.Bodies[index];
+			// Seen from outside, the faces of water in the air put the net on what is in it.
+			const bool within =
+				(!body.Enclosed || InBox(body, {view.Eye.x, view.Eye.y, view.Eye.z}, 0.0f)) &&
+				(body.Painted == nullptr || (paintedBack != nullptr && view.Eye.y < lens->Height));
 			if (within && set.Bodies[index].Row.Drying.w > 0.0f) {
 				SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 				if (pass == nullptr) return false;
@@ -949,6 +1074,10 @@ namespace engine::render {
 				constexpr uint32_t LATER = 3 + SHORE_IMAGES;
 				SDL_BindGPUFragmentSamplers(pass, LATER, &tint, 1);
 				SDL_BindGPUFragmentSamplers(pass, LATER + 1, made.data(), static_cast<uint32_t>(made.size()));
+				const SDL_GPUTextureSamplerBinding back{
+					paintedBack != nullptr ? paintedBack : State->FallbackTexture, nearest
+				};
+				SDL_BindGPUFragmentSamplers(pass, LATER + 1 + static_cast<uint32_t>(made.size()), &back, 1);
 				SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
 				SDL_PushGPUFragmentUniformData(Live.Command, 1, &row, sizeof(row));
 				const WaterWaveRows &waves = set.Waves[set.Bodies[index].Waves];
@@ -1037,10 +1166,18 @@ namespace engine::render {
 
 			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, targets.data(), 2, &hidden);
 			if (pass == nullptr) return false;
+			const PaintedPass painted{
+				.Device = paintedBack != nullptr ? State->PaintedWater.get() : nullptr,
+				.Own = &water.Painted,
+				.Usual = &water.Surface,
+				.Formats = PackTargetFormats(std::array{lit.Format, linear.Format}, depth.Format),
+				.Picture = std::nullopt,
+				.Back = paintedBack
+			};
 			State->Graphics.Bind(
 				pass,
 				State->WireframeMode ? State->Graphics.Lines(water.Surface) : water.Surface,
-				PackTargetFormats(std::array{lit.Format, linear.Format}, depth.Format)
+				painted.Formats
 			);
 			SDL_SetGPUViewport(pass, &viewport);
 			SDL_BindGPUFragmentSamplers(pass, 0, samplers.data(), static_cast<uint32_t>(samplers.size()));
@@ -1069,11 +1206,53 @@ namespace engine::render {
 				static_cast<uint32_t>(samplers.size()),
 				nets,
 				smooth,
+				*State,
+				painted,
 				Result
 			);
 			SDL_EndGPURenderPass(pass);
 		}
 		return true;
+	}
+
+	SDL_GPUTexture *ViewRecording::DrawPaintedBack(
+		const WaterSet &set, const WaterSeen &seen, const WaterViewRow &view, WaterScratch &scratch
+	) {
+		const WaterResources &water = *State->Water;
+		const auto found = std::ranges::find_if(seen.Bodies, [&](uint32_t index) {
+			return set.Bodies[index].Kind == WaterKind::Painted;
+		});
+		if (found == seen.Bodies.end() || State->PaintedWater == nullptr || water.PaintedBack == nullptr ||
+			!State->PaintedWater->Draws(TerrainEye::Camera))
+			return nullptr;
+		SDL_GPUTexture *const image = water.EnsurePaintedBack(scratch);
+		if (image == nullptr) return nullptr;
+		SDL_GPUColorTargetInfo target{};
+		target.texture = image;
+		target.clear_color = {NO_BACK, 0.0f, 0.0f, 0.0f};
+		target.load_op = SDL_GPU_LOADOP_CLEAR;
+		target.store_op = SDL_GPU_STOREOP_STORE;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, nullptr);
+		if (pass == nullptr) return nullptr;
+		State->Graphics.Bind(pass, water.PaintedBack, PackTargetFormats(SDL_GPU_TEXTUREFORMAT_R16_FLOAT));
+		const SDL_GPUViewport viewport{
+			0.0f, 0.0f, static_cast<float>(scratch.Width), static_cast<float>(scratch.Height), 0.0f, 1.0f
+		};
+		SDL_SetGPUViewport(pass, &viewport);
+		WaterBodyRow row = set.Bodies[*found].Row;
+		BindShore(
+			pass, water, set, set.Field.Bodies[*found].Body, State->Textures.PixelSampler(), 0, true, row
+		);
+		const WaterWaveRows &waves = set.Waves[set.Bodies[*found].Waves];
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &view, sizeof(view));
+		SDL_PushGPUVertexUniformData(Live.Command, 1, &row, sizeof(row));
+		SDL_PushGPUVertexUniformData(Live.Command, 2, waves.data(), sizeof(waves));
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &view, sizeof(view));
+		Result.DrawCalls += State->PaintedWater->DrawWater(
+			Live.Command, pass, std::nullopt, Prepared.Matrices.ViewProjection
+		);
+		SDL_EndGPURenderPass(pass);
+		return image;
 	}
 
 	void ViewRecording::FindUnderWater(const WaterSet &set, std::span<const WaterSeen> turns) {
@@ -1209,6 +1388,14 @@ namespace engine::render {
 				1,
 				{},
 				nullptr,
+				*State,
+				PaintedPass{
+					.Device = State->PaintedWater.get(),
+					.Own = &water.PaintedMotion,
+					.Usual = &water.Motion,
+					.Formats = PackTargetFormats(drawn),
+					.Picture = std::nullopt
+				},
 				Result
 			);
 		}
@@ -1249,7 +1436,8 @@ namespace engine::render {
 		const glm::mat4 &viewProjection,
 		const LightingUniforms &lighting,
 		const Impl::NamedTexture &environment,
-		uint32_t height
+		uint32_t height,
+		size_t place
 	) {
 		const WaterSet *shown = WaterOf();
 		if (shown == nullptr || shown->PicturesFrame != State->FrameCounter || AwaitsGround() ||
@@ -1307,6 +1495,14 @@ namespace engine::render {
 			static_cast<uint32_t>(samplers.size()),
 			{},
 			nullptr,
+			*State,
+			PaintedPass{
+				.Device = State->PaintedWater.get(),
+				.Own = &water.PaintedPicture,
+				.Usual = &water.Picture,
+				.Formats = formats,
+				.Picture = place
+			},
 			Result
 		);
 		if (around.IsValid()) EnterNamedPass(around);
@@ -1337,10 +1533,7 @@ namespace engine::render {
 		const WaterSet &set = *WaterOf();
 		const auto found = LensWater(set, Prepared.Uniforms.Eye, Prepared.Matrices.ViewProjection);
 		if (!found) return true;
-		size_t body = 0;
-		while (body < set.Field.Bodies.size() && set.Field.Bodies[body].Body != found->Body)
-			body++;
-		if (body == set.Field.Bodies.size()) return true;
+		const size_t body = found->Index;
 		const WaterDraw &draw = set.Bodies[body];
 		if (water.NoShore == nullptr) return true;
 		WaterBodyRow row = draw.Row;

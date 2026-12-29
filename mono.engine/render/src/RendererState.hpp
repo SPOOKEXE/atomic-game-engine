@@ -3397,6 +3397,7 @@ namespace engine::render {
 		void CompleteResidentUploads(bool submitted) {
 			Meshes.Settle(submitted);
 			SettleTerrain(Terrain.get(), submitted);
+			SettleTerrain(PaintedWater.get(), submitted);
 			if (!submitted) {
 				for (const PendingInstanceUpload &pending : PendingInstanceUploads) {
 					InstanceWorldFor(pending.Id, pending.Name).Instances.MarkAllDirty();
@@ -4302,6 +4303,8 @@ namespace engine::render {
 		std::shared_ptr<FoliageDevice> Foliage;
 		// The smooth ground of every world drawn; see terrain/TerrainDevice.hpp.
 		std::shared_ptr<TerrainDevice> Terrain;
+		// The same of the water that was painted beside it.
+		std::shared_ptr<TerrainDevice> PaintedWater;
 		// The pictures far meshes end in; see impostor/ImpostorLibrary.hpp. Made
 		// with the first thing that may want one.
 		std::shared_ptr<ImpostorLibrary> Impostors;

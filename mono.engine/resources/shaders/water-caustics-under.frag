@@ -26,6 +26,8 @@ layout(set = 2, binding = 6) uniform sampler2D albedoImage;
 layout(set = 2, binding = 7) uniform sampler2D normalImage;
 layout(set = 2, binding = 8) uniform sampler2D materialImage;
 layout(set = 2, binding = 9) uniform sampler2D emissiveImage;
+// Metres along the view to where sight leaves painted water.
+layout(set = 2, binding = 10) uniform sampler2D paintedBack;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -74,6 +76,7 @@ void main() {
 	vec3 share = direct * (1.0 - haze) / max(direct * (1.0 - haze) + rest, vec3(1e-5));
 	bool inside = int(body.Row.Extent.w) == WATER_RIVER || WaterEdge(body.Row, WaterToLocal(body.Row, place.xz)) > 0.0;
 	if (WaterEnclosed(body.Row) && depth > body.Row.Place.w + 0.01) inside = false;
+	if (WaterPainted(body.Row)) inside = axial < textureLod(paintedBack, inUv, 0.0).r;
 	if (axial >= view.Row.Screen.z * 0.99 || depth <= 0.0 || !inside) discard;
 	outColour = vec4(1.0 + share * (net - 1.0), 1.0);
 }

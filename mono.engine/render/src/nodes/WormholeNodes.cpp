@@ -1377,7 +1377,9 @@ namespace engine::render {
 						)) {
 						return false;
 					}
-					DrawWaterPicture(pass, faceFrame, viewProjection, lighting, environment, cube->Face);
+					DrawWaterPicture(
+						pass, faceFrame, viewProjection, lighting, environment, cube->Face, face
+					);
 					if (!blendOrder.empty()) drawBlended(pass, faceFrame, lighting);
 					// The next face's opaque rows are drawn with what the pass was opened with.
 					if (face + 1 < CUBE_FACES)
@@ -1647,7 +1649,7 @@ namespace engine::render {
 					DrawTerrainPicture(pass, 0, lighting, camera);
 					DrawFoliagePicture(pass, 0, lighting, camera, viewProjection);
 					DrawPartPicture(pass, 0, lighting, camera, viewProjection);
-					DrawWaterPicture(pass, camera, viewProjection, lighting, environment, output.Height);
+					DrawWaterPicture(pass, camera, viewProjection, lighting, environment, output.Height, 0);
 				}
 				drawBlended(pass, camera, lighting);
 				SDL_EndGPURenderPass(pass);

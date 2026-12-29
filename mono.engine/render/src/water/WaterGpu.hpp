@@ -33,7 +33,7 @@
 
 namespace engine::render {
 	// `WATER_OCEAN` and the rest in `water-common.glsl`.
-	enum class WaterKind : uint8_t { Ocean, Rectangle, Ellipse, River, Cells };
+	enum class WaterKind : uint8_t { Ocean, Rectangle, Ellipse, River, Cells, Painted };
 
 	// Moving bodies one frame draws foam round; the strongest are kept.
 	inline constexpr size_t WATER_MAXIMUM_WAKES = 16;
@@ -351,6 +351,9 @@ namespace engine::render {
 		SDL_GPUTexture *Depth = nullptr;
 		// The depth before any water was drawn, where water is drawn in more than one turn.
 		SDL_GPUTexture *Ground = nullptr;
+		// Metres along the view to where sight leaves painted water, and far past all else
+		// without any.
+		SDL_GPUTexture *PaintedBack = nullptr;
 		uint64_t UsedFrame = 0;
 	};
 
@@ -360,6 +363,13 @@ namespace engine::render {
 		TargetPipeline Surface;
 		// The plainer surface of a mirror's or a doorway's picture.
 		TargetPipeline Picture;
+		// The same two for water that was painted, whose vertices `TerrainDevice` has, and the
+		// depth of its far sides.
+		//@{
+		TargetPipeline Painted;
+		TargetPipeline PaintedPicture;
+		TargetPipeline PaintedBack;
+		//@}
 		TargetPipeline Shore;
 		// The ground waves run up, wet or under a thin sheet.
 		TargetPipeline ShoreGround;
@@ -405,6 +415,7 @@ namespace engine::render {
 		// Bound where a surface has no sections; never read.
 		SDL_GPUBuffer *NoRows = nullptr;
 		TargetPipeline Motion;
+		TargetPipeline PaintedMotion;
 		TargetPipeline Absorb;
 		TargetPipeline Scatter;
 		SDL_GPUComputePipeline *Simulate = nullptr;
@@ -438,6 +449,8 @@ namespace engine::render {
 		void ReleaseWorld(WaterSet &set);
 		// The `Ground` of a scratch, made when it has none, or null without memory for it.
 		SDL_GPUTexture *EnsureGround(WaterScratch &scratch) const;
+		// The same for its `PaintedBack`.
+		SDL_GPUTexture *EnsurePaintedBack(WaterScratch &scratch) const;
 		// Copies for a view of this size, or null when the device refuses.
 		WaterScratch *
 		EnsureScratch(uint32_t width, uint32_t height, SDL_GPUTextureFormat format, uint64_t frame);
@@ -566,6 +579,10 @@ namespace engine::render {
 		const WaterRiver &river,
 		uint32_t stretch
 	);
+
+	// Whether a body ends in the air at its sides and its bottom, so that it is seen through as
+	// a whole: a box, or water that was painted.
+	bool StandsInAir(const water::CompiledWater &body);
 
 	// Whether all rays of a view start in one place.
 	bool HasEye(const glm::mat4 &viewProjection);

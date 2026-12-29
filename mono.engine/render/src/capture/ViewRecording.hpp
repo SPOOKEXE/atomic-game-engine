@@ -46,7 +46,9 @@ namespace engine::render {
 	enum class SunMap : uint32_t;
 	class DecalReceiverPlan;
 	struct FoliageLook;
+	struct WaterScratch;
 	struct WaterSeen;
+	struct WaterViewRow;
 	struct PartPictureLook;
 	struct TerrainLook;
 
@@ -458,13 +460,15 @@ namespace engine::render {
 		// @param lighting The picture's, whose `Eye` is where it is seen from.
 		// @param environment The sky to mirror, or an invalid image.
 		// @param height The picture's height in pixels.
+		// @param place  Its place among the looks `PrepareTerrainPictures` was given.
 		void DrawWaterPicture(
 			SDL_GPURenderPass *pass,
 			const FrameUniforms &frame,
 			const glm::mat4 &viewProjection,
 			const LightingUniforms &lighting,
 			const Impl::NamedTexture &environment,
-			uint32_t height
+			uint32_t height,
+			size_t place
 		);
 		// The view's highlights over the image it reads: a mask of the covered
 		// rows, then their fill and outline. See `nodes/HighlightNodes.cpp`.
@@ -609,6 +613,11 @@ namespace engine::render {
 		);
 		// Finds the blended parts that lie under or behind the water of `turns`.
 		void FindUnderWater(const WaterSet &set, std::span<const WaterSeen> turns);
+		// Draws where sight leaves the painted water that is `seen`, before anything of it is
+		// drawn. Null where none is in sight or it cannot be drawn.
+		SDL_GPUTexture *DrawPaintedBack(
+			const WaterSet &set, const WaterSeen &seen, const WaterViewRow &view, WaterScratch &scratch
+		);
 		// Draws those of one turn into the lit picture before their water covers it. `copy` has room
 		// for that picture, and `depth` is metres to solid things. Returns what `RecordEyeTint` did.
 		SDL_GPUTexture *DrawUnderWater(

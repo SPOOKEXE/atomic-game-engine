@@ -588,7 +588,7 @@ namespace engine::render {
 			// Water has no tags either.
 			if (filter == 0)
 				DrawWaterPicture(
-					pass, frame, entry.Matrices.ViewProjection, lighting, environment, entry.Height
+					pass, frame, entry.Matrices.ViewProjection, lighting, environment, entry.Height, place
 				);
 			DrawCaptureSky(
 				pass,
