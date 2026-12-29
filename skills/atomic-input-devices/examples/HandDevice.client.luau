@@ -1,6 +1,8 @@
 --!strict
--- A virtual device fed by script, shaped by a preprocessor and a profile, and going stale in silence.
+-- A virtual device fed by script, shaped by a preprocessor and a profile. It performs a named
+-- action, and goes stale in silence.
 
+local InputActionService = game:GetService("InputActionService")
 local VirtualDeviceService = game:GetService("VirtualDeviceService")
 
 local Kind = Enum.VirtualDeviceValueType
@@ -18,6 +20,16 @@ hand.OnDataReceived:Connect(function(sample: any)
 end)
 hand.OnStatusChanged:Connect(function()
 	print(`status {hand:GetStatus().Status.Name}`)
+end)
+
+-- Each field is a control: virtual/<definition>/<device>/<field>.
+InputActionService:AddMap({
+	contexts = { { name = "Hands", priority = 10 } },
+	actions = { { name = "Grab", contexts = { "Hands" }, bindings = { "virtual/TrackedHand/Left/Pinched" } } },
+})
+InputActionService:PushContext("Hands")
+InputActionService:GetActionSignal("Grab", "Performed"):Connect(function()
+	print("grab")
 end)
 
 task.wait(0.2)

@@ -82,7 +82,7 @@ triggers, an XR runtime.
 
 - [Actions.client.luau](examples/Actions.client.luau) (with [Actions.luau](examples/Actions.luau)): a map, a context and a signal.
 - [RawInput.client.luau](examples/RawInput.client.luau) (with [RawInput.luau](examples/RawInput.luau)): priorities and `Pass`.
-- [HandDevice.client.luau](examples/HandDevice.client.luau) (with [HandDevice.luau](examples/HandDevice.luau)): a virtual device going stale.
+- [HandDevice.client.luau](examples/HandDevice.client.luau) (with [HandDevice.luau](examples/HandDevice.luau)): a virtual device that performs an action, then goes stale.
 - [TouchButtons.client.luau](examples/TouchButtons.client.luau) (with [TouchButtons.luau](examples/TouchButtons.luau)): touch controls from a map.
 
 ## Read next
