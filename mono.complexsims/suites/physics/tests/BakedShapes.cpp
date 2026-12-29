@@ -564,7 +564,7 @@ TEST_CASE(
 TEST_CASE(
 	"mesh ray candidate capacity falls back without losing a later nearest triangle", "[bakedshapes][raycast]"
 ) {
-	for (const size_t count : {64u, 65u}) {
+	for (const size_t count : {512u, 513u}) {
 		CAPTURE(count);
 		std::vector<Triangle> triangles(count, FlatTriangle(0, 0));
 		triangles.back() = FlatTriangle(0, 1);
@@ -608,6 +608,43 @@ TEST_CASE("mesh ray node stack capacity falls back to the complete scan", "[bake
 	const auto hit = CheckMeshRay(mesh, {}, {{0, 5, 0}, {0, -1, 0}}, 10);
 	REQUIRE(hit.Touched);
 	CHECK(hit.Distance == 4);
+}
+
+TEST_CASE("a slanted mesh ray over fine ground answers as the complete scan", "[bakedshapes][raycast]") {
+	// A chunk of terrain: 32 cells of half a metre a side. The box round a long slanted
+	// ray holds most of it.
+	constexpr int CELLS = 32;
+	std::vector<Triangle> triangles;
+	const auto corner = [](int x, int z) {
+		return Vector3{
+			0.5f * float(x) - 8.0f,
+			1.2f * std::sin(float(x) * 0.3f) * std::cos(float(z) * 0.21f),
+			0.5f * float(z) - 8.0f
+		};
+	};
+	for (int x = 0; x < CELLS; ++x)
+		for (int z = 0; z < CELLS; ++z) {
+			triangles.push_back({corner(x, z), corner(x, z + 1), corner(x + 1, z + 1)});
+			triangles.push_back({corner(x, z), corner(x + 1, z + 1), corner(x + 1, z)});
+		}
+	const auto mesh = Soup(triangles);
+	auto turned = CFrame::Angles(.1f, .7f, -.05f);
+	turned.Position = {120, 14, -64};
+	uint32_t seed = 77;
+	const auto between = [&](float low, float high) {
+		seed = seed * 1664525u + 1013904223u;
+		return low + (high - low) * float(seed >> 8) / float(1u << 24);
+	};
+	size_t met = 0;
+	for (int turn = 0; turn < 300; ++turn) {
+		CAPTURE(turn);
+		const Vector3 from{between(-12, 12), between(1.5f, 9), between(-12, 12)};
+		const Vector3 to{between(-9, 9), between(-1, 1), between(-9, 9)};
+		const auto &frame = turn % 2 == 0 ? CFrame{} : turned;
+		const Ray ray{frame.PointToWorldSpace(from), frame.VectorToWorldSpace((to - from).Unit())};
+		met += CheckMeshRay(mesh, frame, ray, turn % 3 == 0 ? 6.0f : 500.0f).Touched;
+	}
+	CHECK(met > 100);
 }
 
 TEST_CASE("private mesh ray preserves signed zero and nonfinite scan behavior", "[bakedshapes][raycast]") {

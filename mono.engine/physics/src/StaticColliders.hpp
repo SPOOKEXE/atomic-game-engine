@@ -13,6 +13,8 @@
 // built; the grid's old entry for such a slot is skipped. Once the tree or
 // the skipped entries grow to half the grid, the grid is built again from the
 // records, which costs what the edits since the last time have already earned.
+// So it is when one sync moves an eighth of it, a crater in voxel ground: one
+// build is cheaper than that many inserts.
 //
 // @tier L8 · shared
 

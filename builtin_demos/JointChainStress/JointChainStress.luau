@@ -212,13 +212,7 @@ label.TextSize = 14
 label.Parent = screen
 
 local shownActive = -1
-local function refresh()
-	local active = 0
-	for _, joint in joints do
-		if (joint :: any).Active then
-			active += 1
-		end
-	end
+local function show(active: number)
 	local inactive = #joints - active
 	workspace:SetAttribute("JointChainActive", active)
 	workspace:SetAttribute("JointChainInactive", inactive)
@@ -239,13 +233,34 @@ end
 
 print(`joint chains: {chain} chains and a {BRIDGE_PLANKS} plank bridge, {#joints} joints against the {CAP} cap`)
 
--- Physics counts the cap at the start of each tick, so the first count waits
--- a second for it, then repeats once a second.
-local sinceRefresh = 0
+-- Reading every joint in one beat would stall that beat, so a count is spread
+-- over a few of them. The first starts after half a second, once physics has
+-- counted the cap, and then one starts every second.
+local COUNT_BEATS = 12
+local perBeat = math.max(1, math.ceil(#joints / COUNT_BEATS))
+local sinceCount = 0.5
+local nextJoint = 0
+local counted = 0
 RunService.Heartbeat:Connect(function(delta: number)
-	sinceRefresh += delta
-	if sinceRefresh >= 1 then
-		sinceRefresh = 0
-		refresh()
+	sinceCount += delta
+	if nextJoint == 0 then
+		if sinceCount < 1 then
+			return
+		end
+		sinceCount = 0
+		nextJoint = 1
+		counted = 0
+	end
+	local last = math.min(nextJoint + perBeat - 1, #joints)
+	for index = nextJoint, last do
+		if (joints[index] :: any).Active then
+			counted += 1
+		end
+	end
+	if last < #joints then
+		nextJoint = last + 1
+	else
+		nextJoint = 0
+		show(counted)
 	end
 end)

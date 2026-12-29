@@ -2,6 +2,7 @@
 #include "ContactResponseInternal.hpp"
 #include "ContinuousSegments.hpp"
 #include "ConvexQuery.hpp"
+#include "Dispatch.hpp"
 #include "ObservationInternal.hpp"
 #include "PairFilterInternal.hpp"
 #include "PipelineInternals.hpp"
@@ -42,16 +43,6 @@
 namespace engine::physics {
 
 	namespace {
-		void DispatchGridRanges(
-			void *, size_t count, spatial::HashGrid::RangeDispatcher::Body body, void *bodyContext
-		) {
-			parallel::Jobs::For(
-				count, 1, [body, bodyContext](size_t begin, size_t end) { body(bodyContext, begin, end); }, 1
-			);
-		}
-
-		const spatial::HashGrid::RangeDispatcher GRID_DISPATCHER{nullptr, &DispatchGridRanges};
-
 		// The calling thread's id buffer for the continuous pass's index queries,
 		// at least `width` long so a query never overflows. The gather, overlap
 		// and island walks share it: they run one after another and none of their
@@ -72,7 +63,8 @@ namespace engine::physics {
 		// Bodies per gather batch: enough to amortise a dispatch, small enough
 		// that a clustered corner of the world spreads over several workers.
 		constexpr size_t CONTINUOUS_GATHER_BATCH = 256;
-		// Rows per worker for the per-row gather and apply passes.
+		// Rows per worker for the passes that mark and apply a row. Placing one
+		// costs more and takes `BodyRowGrain`.
 		constexpr size_t CONTINUOUS_ROW_GRAIN = 1024;
 		// A row whose body sits out this tick in the moving window.
 		constexpr uint32_t PARKED = std::numeric_limits<uint32_t>::max();
@@ -252,71 +244,75 @@ namespace engine::physics {
 		reaches.resize(bodyCount);
 		angularLinearSpeeds.resize(bodyCount);
 
-		Scoped(
-			store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
-				.With<scene::Simulated>()
-				.Without<scene::CharacterRoot>(),
-			scope
-		)
-			.EachBatchEntitiesParallel(
-				[&](size_t first,
-					size_t rows,
-					const ecs::Entity *entities,
-					const scene::Transform *transforms,
-					const scene::Motion *motions,
-					const scene::Collider *colliders) {
-					for (size_t row = 0; row < rows; row++) {
-						const uint32_t written = slots[first + row];
-						if (written == PARKED) continue;
-						const scene::Transform &transform = transforms[row];
-						const scene::Motion &motion = motions[row];
-						const scene::Collider &collider = colliders[row];
-						const core::CFrame from =
-							Advanced(transform.Frame, -motion.Linear, -motion.Angular, delta);
-						const scene::ColliderGeometry geometry = baked.Of(entities[row], collider);
-						const collision::ConvexHull *movingHull = geometry.Hull;
-						const collision::CompoundHull *movingCompound = geometry.Compound;
-						const ShapeInstance moving{
-							from, collider.Extent, collider.Shape, movingHull, nullptr, movingCompound
-						};
-						const core::AABB startBounds = ShapeReach(moving);
-						const ShapeInstance ended{
-							transform.Frame,
-							collider.Extent,
-							collider.Shape,
-							movingHull,
-							nullptr,
-							movingCompound,
-						};
-						const core::AABB endBounds = ShapeReach(ended);
-						const core::Vector3 low = startBounds.Minimum - from.Position;
-						const core::Vector3 high = startBounds.Maximum - from.Position;
-						const float radius = std::max(low.Magnitude(), high.Magnitude());
-						const float angularLinearSpeed = motion.Angular.Magnitude() * radius;
-						const float angularReach = angularLinearSpeed * delta;
-						const core::Vector3 margin{angularReach, angularReach, angularReach};
-						const core::AABB envelope = startBounds.Union(endBounds);
-						proxies[written] = spatial::Proxy{
-							static_cast<uint64_t>(written),
-							core::AABB{envelope.Minimum - margin, envelope.Maximum + margin},
-							collider.Layer,
-						};
-						records[written] = ColliderRecord{entities[row], collider.Layer, collider.Mask};
-						shapes[written] = PlacedCollider{
-							moving,
-							collider.Trigger,
-							motion.Linear,
-							motion.Angular,
-							radius,
-							collider.TouchDisabled
-						};
-						thresholds[written] = ThinnestHalfExtent(collider, moving) * CONTINUOUS_MOTION_RATIO;
-						reaches[written] = (motion.Linear.Magnitude() + angularLinearSpeed) * delta;
-						angularLinearSpeeds[written] = angularLinearSpeed;
-					}
-				},
-				CONTINUOUS_ROW_GRAIN
-			);
+		{
+			ENGINE_PROFILE_CAT("physics.continuous.rows", core::ProfileCategory::Physics);
+			Scoped(
+				store.Query<const scene::Transform, const scene::Motion, const scene::Collider>()
+					.With<scene::Simulated>()
+					.Without<scene::CharacterRoot>(),
+				scope
+			)
+				.EachBatchEntitiesParallel(
+					[&](size_t first,
+						size_t rows,
+						const ecs::Entity *entities,
+						const scene::Transform *transforms,
+						const scene::Motion *motions,
+						const scene::Collider *colliders) {
+						for (size_t row = 0; row < rows; row++) {
+							const uint32_t written = slots[first + row];
+							if (written == PARKED) continue;
+							const scene::Transform &transform = transforms[row];
+							const scene::Motion &motion = motions[row];
+							const scene::Collider &collider = colliders[row];
+							const core::CFrame from =
+								Advanced(transform.Frame, -motion.Linear, -motion.Angular, delta);
+							const scene::ColliderGeometry geometry = baked.Of(entities[row], collider);
+							const collision::ConvexHull *movingHull = geometry.Hull;
+							const collision::CompoundHull *movingCompound = geometry.Compound;
+							const ShapeInstance moving{
+								from, collider.Extent, collider.Shape, movingHull, nullptr, movingCompound
+							};
+							const core::AABB startBounds = ShapeReach(moving);
+							const ShapeInstance ended{
+								transform.Frame,
+								collider.Extent,
+								collider.Shape,
+								movingHull,
+								nullptr,
+								movingCompound,
+							};
+							const core::AABB endBounds = ShapeReach(ended);
+							const core::Vector3 low = startBounds.Minimum - from.Position;
+							const core::Vector3 high = startBounds.Maximum - from.Position;
+							const float radius = std::max(low.Magnitude(), high.Magnitude());
+							const float angularLinearSpeed = motion.Angular.Magnitude() * radius;
+							const float angularReach = angularLinearSpeed * delta;
+							const core::Vector3 margin{angularReach, angularReach, angularReach};
+							const core::AABB envelope = startBounds.Union(endBounds);
+							proxies[written] = spatial::Proxy{
+								static_cast<uint64_t>(written),
+								core::AABB{envelope.Minimum - margin, envelope.Maximum + margin},
+								collider.Layer,
+							};
+							records[written] = ColliderRecord{entities[row], collider.Layer, collider.Mask};
+							shapes[written] = PlacedCollider{
+								moving,
+								collider.Trigger,
+								motion.Linear,
+								motion.Angular,
+								radius,
+								collider.TouchDisabled
+							};
+							thresholds[written] =
+								ThinnestHalfExtent(collider, moving) * CONTINUOUS_MOTION_RATIO;
+							reaches[written] = (motion.Linear.Magnitude() + angularLinearSpeed) * delta;
+							angularLinearSpeeds[written] = angularLinearSpeed;
+						}
+					},
+					BodyRowGrain(rowCount)
+				);
+		}
 
 		// Per body, the set joints hold it in, as the place of the set's least
 		// body.
@@ -325,7 +321,8 @@ namespace engine::physics {
 		std::vector<uint32_t> &sets = ownerSets;
 		sets.assign(bodyCount, FREE);
 		if (!jointed.empty()) {
-			parallel::Jobs::For(bodyCount, CONTINUOUS_ROW_GRAIN, [&](size_t begin, size_t end) {
+			ENGINE_PROFILE_CAT("physics.continuous.sets", core::ProfileCategory::Physics);
+			parallel::Jobs::For(bodyCount, BodyRowGrain(bodyCount), [&](size_t begin, size_t end) {
 				for (size_t body = begin; body < end; body++) {
 					const uint32_t at = FindJointed(jointed, LeadOf(*world, records[body].Owner));
 					if (at != FREE) sets[body] = FindJointed(jointed, jointed[at].Set);
@@ -645,6 +642,11 @@ namespace engine::physics {
 						out.Candidates++;
 						// A lower body that moves reports this pair from its own query.
 						if (second < first && !(reaches[second] <= 0.0f)) continue;
+						if (is(second, SweepMode::Character) && !continuous) continue;
+						// What joints hold together never stops itself. The links of a
+						// chain all overlap, so this comes before the look-ups below.
+						const bool held = sets[first] != FREE || sets[second] != FREE;
+						if (held && sets[first] == sets[second]) continue;
 						if (moving.Trigger || shapes[second].Trigger ||
 							!PairMeets(*world, records[first], records[second]) ||
 							(rulesPass &&
@@ -658,9 +660,6 @@ namespace engine::physics {
 						const size_t low = first < second ? first : second;
 						const size_t high = first < second ? second : first;
 						const PlacedCollider &other = shapes[second];
-						if (is(second, SweepMode::Character) && !continuous) continue;
-						const bool held = sets[first] != FREE || sets[second] != FREE;
-						if (held && sets[first] == sets[second]) continue;
 						const float relativeReach =
 							((moving.LinearVelocity - other.LinearVelocity).Magnitude() +
 							 angularLinearSpeeds[first] + angularLinearSpeeds[second]) *

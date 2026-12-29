@@ -1,6 +1,7 @@
 #include "StaticColliders.hpp"
 
 #include "ColliderEntry.hpp"
+#include "Dispatch.hpp"
 #include "PipelineInternals.hpp"
 #include "RigidSolverState.hpp"
 #include "WorkBudgetInternal.hpp"
@@ -11,10 +12,12 @@
 #include <engine/ecs/Instance.hpp>
 #include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
+#include <engine/parallel/Jobs.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/WorldMembership.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
+#include <engine/spatial/ProxyTree.hpp>
 
 #include <algorithm>
 #include <array>
@@ -30,6 +33,17 @@ namespace engine::physics {
 		// Loose colliders and skipped grid entries a world may hold before either
 		// is weighed against the size of its grid.
 		constexpr size_t LOOSE_ALLOWANCE = 1024;
+
+		// A sync that has to put this many slots elsewhere in the index, and at
+		// least one for every `BULK_SHARE` in the grid, builds the grid instead. An
+		// insert walks and refits a path of the tree, and a grid entry is a few
+		// additions, so by then the whole grid is the cheaper of the two. A crater
+		// in voxel ground rewrites a fifth of its parts in one tick.
+		constexpr size_t BULK_MINIMUM = 256;
+		constexpr size_t BULK_SHARE = 8;
+
+		// Rows per worker for a full gather and for filling the grid from it.
+		constexpr size_t GATHER_GRAIN = 1024;
 
 		bool ById(ecs::Entity a, ecs::Entity b) {
 			return a.Id < b.Id;
@@ -56,8 +70,13 @@ namespace engine::physics {
 			spatial::HashGrid &Grid = PipelineInternals::StaticIndex(World);
 			spatial::ProxyTree &Loose = PipelineInternals::LooseStatics(World);
 			std::vector<ecs::Entity> &Disturbed = PipelineInternals::Disturbed(World);
+			// The slots whose place in the index is owed to `Index`.
+			std::vector<uint32_t> &Owed;
+			// Whether an edit reached a collider of the set.
+			bool Edited = false;
 
-			// Puts one entity right, whatever it was and whatever it is now.
+			// Puts one entity right, whatever it was and whatever it is now. Its
+			// place in the index waits for `Index`.
 			//
 			// @return Whether it came or went.
 			bool Edit(ecs::Entity entity) {
@@ -77,15 +96,44 @@ namespace engine::physics {
 									 Admitted(entity);
 				if (!belongs) {
 					if (slot == core::IdMap::NOTHING) return false;
+					Edited = true;
 					Remove(entity, slot);
 					return true;
 				}
+				Edited = true;
 				if (slot == core::IdMap::NOTHING) {
 					Add(entity, *transform, *collider);
 					return true;
 				}
 				Rewrite(entity, slot, *transform, *collider);
 				return false;
+			}
+
+			// Finds the slots the edits moved a place in the index: one by one in
+			// the tree, or in a new grid when there are many.
+			void Index() {
+				const size_t entering = static_cast<size_t>(
+					std::count_if(Owed.begin(), Owed.end(), [this](uint32_t slot) { return !IsLoose(slot); })
+				);
+				const size_t loose = Loose.ProxyCount() + entering;
+				// Entries of the grid that no longer stand for anything.
+				const size_t skipped = Grid.ProxyCount() - (Records.size() - Vacant.size() - loose);
+				const size_t allowed = std::max(LOOSE_ALLOWANCE, Grid.ProxyCount() / 2);
+				const bool many =
+					Owed.size() >= BULK_MINIMUM && Owed.size() * BULK_SHARE >= Grid.ProxyCount();
+				if (many || loose > allowed || skipped > allowed) {
+					Settle();
+					return;
+				}
+				if (Owed.empty()) return;
+				ENGINE_PROFILE_CAT("physics.statics-loose", core::ProfileCategory::Physics);
+				for (const uint32_t slot : Owed) {
+					const spatial::Proxy proxy = ProxyOf(slot);
+					if (IsLoose(slot))
+						Loose.Move(Places[slot], proxy);
+					else
+						Places[slot] = Loose.Insert(proxy);
+				}
 			}
 
 			// Builds the grid over every collider held, with no slot vacant and
@@ -100,24 +148,32 @@ namespace engine::physics {
 					Grid,
 					Records.size(),
 					[this](std::span<spatial::Proxy> proxies) {
-						for (size_t slot = 0; slot < proxies.size(); slot++)
-							proxies[slot] =
-								spatial::Proxy{slot, ShapeReach(Shapes[slot].Shape), Records[slot].Layer};
+						parallel::Jobs::For(proxies.size(), GATHER_GRAIN, [&](size_t begin, size_t end) {
+							for (size_t slot = begin; slot < end; slot++)
+								proxies[slot] = ProxyOf(slot);
+						});
 					},
+					parallel::Jobs::WorkerCount() != 0 ? GRID_DISPATCHER
+													   : spatial::HashGrid::RangeDispatcher{},
 					World.CellSizeMeasured()
 				);
+				// A parallel build's scratch is as large as the grid and seldom used here.
+				if (Records.size() >= spatial::HashGrid::PARALLEL_MINIMUM_PROXIES) Grid.ReleaseSpare();
 				Places.assign(Records.size(), STATIC_IN_GRID);
 				Loose.Clear();
 				PipelineInternals::StaticRebuildCount(World)++;
 			}
 
-			// How many entries of the grid no longer stand for anything.
-			size_t Skipped() const {
-				const size_t held = Records.size() - Vacant.size() - Loose.ProxyCount();
-				return Grid.ProxyCount() - held;
+		  private:
+			spatial::Proxy ProxyOf(size_t slot) const {
+				return spatial::Proxy{slot, ShapeReach(Shapes[slot].Shape), Records[slot].Layer};
 			}
 
-		  private:
+			// Whether a slot is a leaf of the tree.
+			bool IsLoose(uint32_t slot) const {
+				return Places[slot] != STATIC_IN_GRID && Places[slot] != STATIC_VACANT;
+			}
+
 			void Add(ecs::Entity entity, const scene::Transform &transform, const scene::Collider &collider) {
 				uint32_t slot = static_cast<uint32_t>(Records.size());
 				if (!Vacant.empty()) {
@@ -131,7 +187,7 @@ namespace engine::physics {
 					proxy, slot, Records, Shapes, Baked, entity, transform, collider, nullptr, 0.0f
 				);
 				Slots.Set(entity.Id, slot);
-				Places[slot] = Loose.Insert(proxy);
+				Owed.push_back(slot);
 			}
 
 			void Remove(ecs::Entity entity, uint32_t slot) {
@@ -144,7 +200,7 @@ namespace engine::physics {
 															ById
 														))
 					Disturbed.push_back(entity);
-				if (Places[slot] != STATIC_IN_GRID) Loose.Remove(Places[slot]);
+				if (IsLoose(slot)) Loose.Remove(Places[slot]);
 				Places[slot] = STATIC_VACANT;
 				Records[slot] = ColliderRecord{};
 				Shapes[slot] = PlacedCollider{};
@@ -167,10 +223,21 @@ namespace engine::physics {
 				if (was.TouchDisabled != Shapes[slot].TouchDisabled)
 					PipelineInternals::Solver(World).Rest.Released.push_back(entity);
 				if (!SameEntry(wasRecord, was, Records[slot], Shapes[slot])) Disturbed.push_back(entity);
-				if (Places[slot] != STATIC_IN_GRID)
+				if (!IsLoose(slot)) {
+					if (wasRecord.Layer != Records[slot].Layer || !Grid.Refit(slot, proxy.Bounds))
+						Owed.push_back(slot);
+					return;
+				}
+				// One that stays near where the tree has it costs a copy. One that
+				// leaves is linked anew, which is an insert.
+				constexpr float ROOM = spatial::ProxyTree::FAT_MARGIN;
+				const core::Vector3 room{ROOM, ROOM, ROOM};
+				const core::AABB &held = Loose.At(Places[slot]).Bounds;
+				const core::AABB reach{held.Minimum - room, held.Maximum + room};
+				if (reach.Contains(proxy.Bounds.Minimum) && reach.Contains(proxy.Bounds.Maximum))
 					Loose.Move(Places[slot], proxy);
-				else if (wasRecord.Layer != Records[slot].Layer || !Grid.Refit(slot, proxy.Bounds))
-					Places[slot] = Loose.Insert(proxy);
+				else
+					Owed.push_back(slot);
 			}
 
 			// Moves the last colliders into the vacant slots, so the grid's rows
@@ -242,6 +309,7 @@ namespace engine::physics {
 			std::vector<WatchedEntry> watched;
 			WatchSleepers(editor.World, watched);
 
+			ENGINE_PROFILE_CAT("physics.statics-gather", core::ProfileCategory::Physics);
 			editor.Records.clear();
 			editor.Shapes.clear();
 			editor.Vacant.clear();
@@ -249,28 +317,56 @@ namespace engine::physics {
 			editor.Records.reserve(expected);
 			editor.Shapes.reserve(expected);
 			editor.Slots.Reserve(expected);
-			Scoped(store.Query<const scene::Transform, const scene::Collider>(), editor.Scope)
-				.Each([&](ecs::Entity entity,
-						  const scene::Transform &transform,
-						  const scene::Collider &collider) {
-					// `Store` has no "without this component" query term.
-					if (store.Has<scene::Motion>(entity) || !editor.Admitted(entity)) return;
-					const size_t slot = editor.Records.size();
-					spatial::Proxy proxy;
-					(void)WriteEntry(
-						proxy,
-						slot,
-						editor.Records,
-						editor.Shapes,
-						editor.Baked,
-						entity,
-						transform,
-						collider,
-						nullptr,
-						0.0f
+			const auto rows = [&] {
+				return store.Query<const scene::Transform, const scene::Collider>().Without<scene::Motion>();
+			};
+			const auto write = [&](size_t slot,
+								   ecs::Entity entity,
+								   const scene::Transform &transform,
+								   const scene::Collider &collider) {
+				spatial::Proxy proxy;
+				(void)WriteEntry(
+					proxy,
+					slot,
+					editor.Records,
+					editor.Shapes,
+					editor.Baked,
+					entity,
+					transform,
+					collider,
+					nullptr,
+					0.0f
+				);
+			};
+			if (editor.Scope.Primary && editor.Admitted.Local == 0) {
+				// Every row the walk visits belongs, so its place in the walk is its
+				// slot and workers write the arrays the walk below would.
+				const size_t count = Scoped(rows(), editor.Scope).Count();
+				editor.Records.resize(count);
+				editor.Shapes.resize(count);
+				Scoped(rows(), editor.Scope)
+					.EachBatchEntitiesParallel(
+						[&](size_t first,
+							size_t run,
+							const ecs::Entity *entities,
+							const scene::Transform *transforms,
+							const scene::Collider *colliders) {
+							for (size_t row = 0; row < run; row++)
+								write(first + row, entities[row], transforms[row], colliders[row]);
+						},
+						GATHER_GRAIN
 					);
-					editor.Slots.Set(entity.Id, static_cast<uint32_t>(slot));
-				});
+			} else {
+				Scoped(rows(), editor.Scope)
+					.Each([&](ecs::Entity entity,
+							  const scene::Transform &transform,
+							  const scene::Collider &collider) {
+						if (editor.Admitted(entity))
+							write(editor.Records.size(), entity, transform, collider);
+					});
+			}
+			for (size_t slot = 0; slot < editor.Records.size(); slot++)
+				editor.Slots.Set(editor.Records[slot].Owner.Id, static_cast<uint32_t>(slot));
 			editor.Settle();
 
 			const std::vector<ecs::Entity> &woken = PipelineInternals::Woken(editor.World);
@@ -348,6 +444,7 @@ namespace engine::physics {
 			});
 			if (!moved) return false;
 			ChargePhysicsWork(editor.Scope, PhysicsWorkStage::BroadphaseSync, editor.Records.size());
+			ENGINE_PROFILE_CAT("physics.statics-members", core::ProfileCategory::Physics);
 			return !MembersHold(editor);
 		}
 
@@ -422,7 +519,11 @@ namespace engine::physics {
 	) {
 		ENGINE_PROFILE_CAT("physics.sync-statics", core::ProfileCategory::Physics);
 		PhysicsWorld &world = *scope.World;
-		statics::Editor editor{store, scope, admitted, baked, world};
+		static thread_local std::vector<uint32_t> owed;
+		owed.clear();
+		statics::Editor editor{
+			.Store = store, .Scope = scope, .Admitted = admitted, .Baked = baked, .World = world, .Owed = owed
+		};
 		editor.Disturbed.clear();
 		std::vector<ecs::Entity> &woken = PipelineInternals::Woken(world);
 		statics::SortUnique(woken);
@@ -441,16 +542,26 @@ namespace engine::physics {
 		if (!whole) {
 			const size_t moved = changed.size();
 			ChargePhysicsWork(scope, PhysicsWorkStage::BroadphaseSync, moved);
-			statics::ListWritten(editor, changed);
-			changed.insert(changed.end(), reshaped.begin(), reshaped.end());
-			statics::SortUnique(changed);
-			for (const ecs::Entity entity : changed)
-				membership = editor.Edit(entity) || membership;
+			{
+				ENGINE_PROFILE_CAT("physics.statics-list", core::ProfileCategory::Physics);
+				statics::ListWritten(editor, changed);
+				changed.insert(changed.end(), reshaped.begin(), reshaped.end());
+				statics::SortUnique(changed);
+			}
+			{
+				ENGINE_PROFILE_CAT("physics.statics-edit", core::ProfileCategory::Physics);
+				for (const ecs::Entity entity : changed)
+					membership = editor.Edit(entity) || membership;
+			}
+			core::FrameGraph::Count(
+				"still colliders looked at",
+				core::ProfileCategory::Physics,
+				static_cast<double>(changed.size())
+			);
 			whole = world.StaticColliders() != expected;
 			if (!whole) {
-				if (!changed.empty()) PipelineInternals::StaticPatchCount(world)++;
-				const size_t allowed = std::max(statics::LOOSE_ALLOWANCE, editor.Grid.ProxyCount() / 2);
-				if (editor.Loose.ProxyCount() > allowed || editor.Skipped() > allowed) editor.Settle();
+				if (editor.Edited) PipelineInternals::StaticPatchCount(world)++;
+				editor.Index();
 			}
 		}
 		if (whole) {

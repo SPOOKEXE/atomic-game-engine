@@ -27,9 +27,11 @@
 #include <engine/physics/Shapes.hpp>
 #include <engine/scene/AuthoredAffordance.hpp>
 #include <engine/scene/CollisionGroups.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Components.hpp>
 #include <engine/scene/QueryPassThrough.hpp>
 #include <engine/scene/WorldMembership.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/scene/content/FittedShapes.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/spatial/DynamicBvh.hpp>
@@ -887,6 +889,37 @@ namespace engine::physics {
 		return answer;
 	}
 
+	namespace {
+		// Which bake of the geometry `row` names a shape has, zero for a shape without.
+		uint64_t BakeOf(const ecs::Store &store, ecs::Entity row, const ShapeInstance &shape) {
+			if (!scene::NamesBakedShape(shape.Shape)) return 0;
+			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			const scene::Collider *collider = store.Get<scene::Collider>(row);
+			if (shapes == nullptr || collider == nullptr) return 0;
+			if (shape.Hull != nullptr) {
+				const auto *held = shapes->HullRowOf(collider->Geometry);
+				return held != nullptr ? held->Edition : 0;
+			}
+			if (shape.Mesh != nullptr) {
+				const auto *held = shapes->MeshRowOf(collider->Geometry);
+				return held != nullptr ? held->Edition : 0;
+			}
+			const auto *held = shapes->CompoundRowOf(collider->Geometry);
+			return held != nullptr ? held->Edition : 0;
+		}
+
+		// Whether `part` is worn by the character whose root is `root`: one of its
+		// limbs, or anything under its model. The root sweeps for them all, so what
+		// it carries must never stop it.
+		bool WornBy(const ecs::Store &store, ecs::Entity part, ecs::Entity root) {
+			const auto *limb = store.Get<scene::CharacterLimb>(part);
+			if (limb != nullptr && limb->Root == root) return true;
+			const ecs::Entity model = store.ParentOf(root);
+			const auto *character = store.Get<scene::Character>(model);
+			return character != nullptr && character->Root == root && store.IsDescendantOf(part, model);
+		}
+	}
+
 	SolidGather GatherSolidShapes(
 		const ecs::Store &store,
 		const core::AABB &box,
@@ -907,12 +940,15 @@ namespace engine::physics {
 				if (!candidate.Present || candidate.Trigger || candidate.Owner == ignore) continue;
 				const scene::Collider *other = store.Get<scene::Collider>(candidate.Owner);
 				if (other == nullptr || !other->Mask.Overlaps(self.Layer)) continue;
+				if (WornBy(store, candidate.Owner, ignore)) continue;
 				if (gathered.Count == out.size()) {
 					gathered.Complete = false;
 					break;
 				}
 				CountHit(index);
-				out[gathered.Count++] = SolidShape{candidate.Owner, candidate.Shape};
+				out[gathered.Count++] = SolidShape{
+					candidate.Owner, candidate.Shape, BakeOf(store, candidate.Row, candidate.Shape)
+				};
 			}
 		}
 		std::sort(out.begin(), out.begin() + gathered.Count, [](const SolidShape &a, const SolidShape &b) {

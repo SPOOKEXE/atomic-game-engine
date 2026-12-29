@@ -1,6 +1,7 @@
 #include "ConvexQuery.hpp"
 #include "ShapeSupport.hpp"
 #include "SolidShapes.hpp"
+#include "StandingMoves.hpp"
 
 #include <engine/core/Profiling.hpp>
 #include <engine/ecs/Store.hpp>
@@ -16,6 +17,7 @@
 #include <cmath>
 #include <numbers>
 #include <optional>
+#include <span>
 
 namespace engine::physics {
 
@@ -51,6 +53,10 @@ namespace engine::physics {
 		constexpr float EDGE_PROBE_RADIUS = 0.01f;
 		constexpr float EDGE_PROBE_HEIGHT = 0.05f;
 		constexpr float EDGE_PROBE_INSET = 0.03f;
+
+		// How near a shape's bound the probe may pass and still ask the shape: well past
+		// what a sweep calls a touch.
+		constexpr float EDGE_PROBE_ROOM = 0.01f;
 
 		// A contact normal whose Y reaches this is upright, and `StoodOn` has
 		// no better face to find. Within 1e-6 is a tilt of 0.08 degrees, far
@@ -358,9 +364,16 @@ namespace engine::physics {
 					scene::ShapeKind::Sphere
 				};
 				const Vector3 drop{0.0f, -2.0f * EDGE_PROBE_HEIGHT, 0.0f};
+				const core::AABB started = ShapeReach(probe);
+				const Vector3 room{EDGE_PROBE_ROOM, EDGE_PROBE_ROOM, EDGE_PROBE_ROOM};
+				const core::AABB passed{started.Minimum + drop - room, started.Maximum + room};
 				float best = 2.0f;
 				Vector3 found = normal;
 				for (size_t index = 0; index < World.Count; ++index) {
+					// A mesh has a finer index of its own.
+					if (World.Shapes[index].Shape.Shape != scene::ShapeKind::Mesh &&
+						!passed.Overlaps(World.Bounds[index]))
+						continue;
 					const ConvexSweep hit = SweepConvex(probe, drop, World.Shapes[index].Shape);
 					// A probe that starts inside a solid is reading the wrong face.
 					if (!hit.Hit || !(hit.Fraction > 0.0f) || !(hit.Fraction < best)) continue;
@@ -598,17 +611,45 @@ namespace engine::physics {
 			const float margin =
 				travel.Magnitude() + stepHeight + snapDistance + HOLD_REACH * skin + std::abs(hover);
 			const Vector3 grow{margin, margin, margin};
-			std::array<SolidShape, MAXIMUM_MOVE_SHAPES> found;
 			const SolidGather gathered = GatherSolidShapes(
-				store, core::AABB{reach.Minimum - grow, reach.Maximum + grow}, collider, body, found
+				store, core::AABB{reach.Minimum - grow, reach.Maximum + grow}, collider, body, world.Shapes
 			);
 			result.Complete = gathered.Complete;
 			world.Count = gathered.Count;
-			for (size_t index = 0; index < gathered.Count; ++index) {
-				world.Shapes[index] = found[index];
-				world.Bounds[index] = ShapeReach(found[index].Shape);
-			}
 		}
+
+		// A body that stands asks this again every tick.
+		const bool stands = wasGrounded && result.Complete && velocity.X == 0.0f && velocity.Z == 0.0f &&
+							result.SupportVelocity == Vector3{} && yawRate == 0.0f;
+		StandingQuestion question;
+		if (stands) {
+			question = StandingQuestion{
+				body.Id,
+				{frame.Position.X,
+				 frame.Position.Y,
+				 frame.Position.Z,
+				 frame.QuaternionX,
+				 frame.QuaternionY,
+				 frame.QuaternionZ,
+				 frame.QuaternionW,
+				 velocity.X,
+				 velocity.Y,
+				 velocity.Z,
+				 capsule.Radius,
+				 capsule.HalfSegment,
+				 delta,
+				 params.StepHeight,
+				 params.MaxSlopeAngle,
+				 params.GroundSnapDistance,
+				 params.Hover,
+				 params.StoodHover},
+				std::span<const SolidShape>(world.Shapes).first(world.Count)
+			};
+			if (const std::optional<CharacterMoveResult> kept = FindStandingMove(store, question))
+				return *kept;
+		}
+		for (size_t index = 0; index < world.Count; ++index)
+			world.Bounds[index] = ShapeReach(world.Shapes[index].Shape);
 
 		// A body that is to stand higher than it does is lifted first, as far as
 		// what is over it lets it; the gap is then what there is room for.
@@ -784,6 +825,7 @@ namespace engine::physics {
 			result.Frame = CFrame(position) *
 						   CFrame::FromAxisAngle(Vector3{0.0f, 1.0f, 0.0f}, yawRate * delta) *
 						   CFrame(Vector3{}, frame.Rotation());
+		if (stands && result.Grounded) KeepStandingMove(store, question, result);
 		return result;
 	}
 

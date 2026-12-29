@@ -11,6 +11,8 @@
 
 #include <engine/core/Log.hpp>
 #include <engine/core/Profiling.hpp>
+#include <engine/ecs/Components.hpp>
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Clock.hpp>
 #include <engine/physics/Integrate.hpp>
@@ -30,9 +32,12 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -69,13 +74,16 @@ namespace engine::physics {
 		// Whether a link joins two parts of the scope's root. A link whose
 		// parts another root simulates is refused and reported once. The
 		// primary root of a world with no Workspace links nothing.
+		//
+		// @param refused Set when a link was refused.
 		bool ActiveLink(
 			ecs::Store &store,
 			const PhysicsScope &scope,
 			Entity owner,
 			Entity part0,
 			Entity part1,
-			const char *kind
+			const char *kind,
+			bool &refused
 		) {
 			if (scope.Root == NULL_ENTITY || part0 == NULL_ENTITY || part1 == NULL_ENTITY || part0 == part1 ||
 				store.Get<scene::Transform>(part0) == nullptr ||
@@ -85,6 +93,7 @@ namespace engine::physics {
 			const bool simulated = store.Has<ecs::Hierarchy>(part0) && store.Has<ecs::Hierarchy>(part1) &&
 								   !scene::PhysicsInert(store, part0) && !scene::PhysicsInert(store, part1);
 			if (simulated) ReportCrossRootJoint(scope.Joints, owner, kind);
+			refused = refused || simulated;
 			return false;
 		}
 
@@ -130,6 +139,8 @@ namespace engine::physics {
 			const ecs::Store &store, const scene::ColliderShapes &shapes, AssemblyMember &member, bool &turns
 		) {
 			member.Centre = member.Local.Position;
+			member.Mass = 0.0f;
+			std::ranges::fill(member.Inertia, 0.0f);
 			const scene::RigidBody *body = store.Get<scene::RigidBody>(member.Part);
 			const scene::Collider *collider = store.Get<scene::Collider>(member.Part);
 			if (body == nullptr || collider == nullptr || body->Kind != scene::BodyKind::Dynamic) return;
@@ -377,8 +388,114 @@ namespace engine::physics {
 			});
 		}
 
+		// The parts whose centre of mass is not where their frame is.
+		std::vector<Entity>
+		LoneParts(ecs::Store &store, const PhysicsScope &scope, const scene::ColliderShapes &shapes) {
+			std::vector<Entity> alone;
+			const scene::CollisionShapes *named = scene::CollisionShapesOf(store);
+			if (named == nullptr || named->CompoundCount() == 0) return alone;
+			const std::span<const Entity> owners = scene::ShapedCollidersOf(store).CompoundOwners();
+			for (const Entity part : owners) {
+				const auto *body = store.Get<scene::RigidBody>(part);
+				if (body == nullptr || body->Kind != scene::BodyKind::Dynamic ||
+					!store.Has<scene::Simulated>(part) || store.Has<scene::CharacterRoot>(part) ||
+					store.Get<scene::Transform>(part) == nullptr || !InScope(store, part, scope) ||
+					CompoundOf(shapes, part, *store.Get<scene::Collider>(part)) == nullptr)
+					continue;
+				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
+				alone.push_back(part);
+			}
+			return alone;
+		}
+
+		// Whether each of `owners` still says what it did, byte for byte.
+		template <class Joint>
+		bool Says(const ecs::Store &store, std::span<const Entity> owners, const std::vector<Joint> &said) {
+			static_assert(std::is_trivially_copyable_v<Joint>);
+			for (size_t at = 0; at < owners.size(); at++) {
+				const Joint *joint = store.Get<Joint>(owners[at]);
+				if (joint == nullptr || std::memcmp(joint, &said[at], sizeof(Joint)) != 0) return false;
+			}
+			return true;
+		}
+
+		bool IsDynamic(const ecs::Store &store, Entity part) {
+			const auto *body = store.Get<scene::RigidBody>(part);
+			return body != nullptr && body->Kind == scene::BodyKind::Dynamic;
+		}
+
+		// What the search for assemblies reads that is one value for the world.
+		// Not valid where nothing tells which rows came and went.
+		AssemblySource SourceNow(ecs::Store &store, const PhysicsScope &scope) {
+			AssemblySource now;
+			// A stamp makes the journal, and a resource added during a stage would
+			// move the ones `scope` points at.
+			if (!scope.Primary || store.Resource<ecs::MembershipJournal>() == nullptr) return now;
+			const std::array subjects{
+				ecs::Components::Of<scene::Simulated>(),
+				ecs::Components::Of<scene::Transform>(),
+				ecs::Components::Of<scene::RigidBody>(),
+				ecs::Components::Of<scene::CharacterRoot>(),
+				ecs::Components::Of<ecs::Hierarchy>(),
+				ecs::Components::Of<scene::OutsideWorld>(),
+				ecs::Components::Of<scene::PhysicsRootMember>(),
+			};
+			now.Valid = true;
+			now.Counted = PhysicsWorkActive(scope);
+			now.Store = store.Identity();
+			now.Root = scope.Root;
+			const auto *admission = store.Resource<scene::JointAdmission>();
+			now.LastAdmitted = admission == nullptr ? UINT64_MAX : admission->LastAdmitted;
+			now.Rows = ecs::MembershipStamp(store, subjects);
+			return now;
+		}
+
+		// Whether a search now would find the assemblies `kept` was filled for.
+		bool Holds(
+			const ecs::Store &store,
+			const AssemblySource &kept,
+			const AssemblySource &now,
+			const LiveWelds &live,
+			const std::vector<Entity> &alone,
+			const AssemblySet &set
+		) {
+			if (!kept.Valid || !now.Valid || kept.Counted != now.Counted || kept.Store != now.Store ||
+				kept.Root != now.Root || kept.LastAdmitted != now.LastAdmitted || !(kept.Rows == now.Rows) ||
+				kept.Alone != alone || kept.Dynamic.size() != set.Members.size() ||
+				!std::ranges::equal(kept.JointOwners, live.Joints()) ||
+				!std::ranges::equal(kept.WeldOwners, live.Constraints()) ||
+				!Says(store, live.Joints(), kept.Joints) || !Says(store, live.Constraints(), kept.Welds))
+				return false;
+			for (size_t at = 0; at < set.Members.size(); at++)
+				if (IsDynamic(store, set.Members[at].Part) != (kept.Dynamic[at] != 0)) return false;
+			return true;
+		}
+
+		template <class Joint>
+		void Note(
+			const ecs::Store &store,
+			std::span<const Entity> live,
+			std::vector<Entity> &owners,
+			std::vector<Joint> &said
+		) {
+			owners.assign(live.begin(), live.end());
+			said.clear();
+			for (const Entity owner : live)
+				said.push_back(*store.Get<Joint>(owner));
+		}
+
+		// Finds the welds that hold, the parts they join and where each stands from
+		// its root.
+		//
 		// @param changed Filled with the roots whose members are not last step's.
-		void Gather(ecs::Store &store, const PhysicsScope &scope, std::vector<Entity> &changed) {
+		// @return Whether the answer stands for as long as what it read does. It
+		//         does not while a weld is reported, which each step has to repeat.
+		bool Search(
+			ecs::Store &store,
+			const PhysicsScope &scope,
+			const std::vector<Entity> &alone,
+			std::vector<Entity> &changed
+		) {
 			PhysicsWorld *world = scope.World;
 			std::vector<RigidEdge> &edges = PipelineInternals::RigidEdges(*world);
 			std::vector<RigidNode> &nodes = PipelineInternals::RigidNodes(*world);
@@ -390,14 +507,14 @@ namespace engine::physics {
 
 			// Only this root's joints; see `scene/WorldMembership.hpp`. Workspace's
 			// come from the list of those that hold something that can move.
-			LiveWelds &live = PipelineInternals::Solver(*world).Welds;
-			if (scope.Primary) live.Sync(store);
+			const LiveWelds &live = PipelineInternals::Solver(*world).Welds;
+			bool refused = false;
 			EachWeld<scene::JointInstance>(
 				store, scope, live.Joints(), [&](Entity owner, const scene::JointInstance &joint) {
 					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 					if (!joint.Enabled || Still(store, joint.Part0, joint.Part1) ||
 						!PhysicsJointAdmitted(store, scope, owner) ||
-						!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "joint")) {
+						!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "joint", refused)) {
 						return;
 					}
 					edges.push_back(
@@ -410,7 +527,7 @@ namespace engine::physics {
 				store, scope, live.Constraints(), [&](Entity owner, const scene::WeldConstraint &joint) {
 					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
 					if (Still(store, joint.Part0, joint.Part1) ||
-						!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "weld")) {
+						!ActiveLink(store, scope, owner, joint.Part0, joint.Part1, "weld", refused)) {
 						return;
 					}
 
@@ -447,37 +564,68 @@ namespace engine::physics {
 				return a.Owner.Id < b.Owner.Id;
 			});
 
-			// Parts whose centre of mass is not where their frame is.
-			std::vector<Entity> alone;
-			const scene::CollisionShapes *named = scene::CollisionShapesOf(store);
-			const scene::ColliderShapes shapes(store);
-			if (named != nullptr && named->CompoundCount() != 0) {
-				const std::span<const Entity> owners = scene::ShapedCollidersOf(store).CompoundOwners();
-				for (const Entity part : owners) {
-					const auto *body = store.Get<scene::RigidBody>(part);
-					if (body == nullptr || body->Kind != scene::BodyKind::Dynamic ||
-						!store.Has<scene::Simulated>(part) || store.Has<scene::CharacterRoot>(part) ||
-						store.Get<scene::Transform>(part) == nullptr || !InScope(store, part, scope) ||
-						CompoundOf(shapes, part, *store.Get<scene::Collider>(part)) == nullptr)
-						continue;
-					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, 1);
-					alone.push_back(part);
-				}
-			}
-
 			std::vector<RigidNode> before;
 			before.swap(nodes);
 			std::vector<uint8_t> off(edges.size(), 0);
 			std::vector<uint64_t> cycles;
 			// What is left after a contradiction is taken out agrees with itself.
-			if (Connect(store, scope, edges, alone, off, nodes, set, cycles))
-				(void)Connect(store, scope, edges, alone, off, nodes, set, cycles);
+			const bool contradicted = Connect(store, scope, edges, alone, off, nodes, set, cycles);
+			if (contradicted) (void)Connect(store, scope, edges, alone, off, nodes, set, cycles);
 			if (scope.Joints != nullptr) scope.Joints->CyclesReported.swap(cycles);
 			RouseChanged(store, *world, before, nodes, changed);
+			return !refused && !contradicted;
+		}
 
+		// Finds this step's assemblies and weighs them. The search is kept while
+		// nothing it read is different; what a part weighs is read every step,
+		// since a script may write a size or a density without a mark.
+		//
+		// @param changed Filled with the roots whose members are not last step's.
+		void Gather(ecs::Store &store, const PhysicsScope &scope, std::vector<Entity> &changed) {
+			RigidSolverState &state = PipelineInternals::Solver(*scope.World);
+			AssemblySet &set = state.Assemblies;
+			AssemblySource &kept = state.AssembledFrom;
+			const scene::ColliderShapes shapes(store);
+			{
+				ENGINE_PROFILE_CAT("physics.welds-find", core::ProfileCategory::Physics);
+				if (scope.Primary) state.Welds.Sync(store);
+				std::vector<Entity> alone = LoneParts(store, scope, shapes);
+				const AssemblySource now = SourceNow(store, scope);
+				if (Holds(store, kept, now, state.Welds, alone, set)) {
+					ChargePhysicsWork(scope, PhysicsWorkStage::Welds, kept.Work);
+				} else {
+					ENGINE_PROFILE_CAT("physics.welds-search", core::ProfileCategory::Physics);
+					// Stays so when the search runs out of budget halfway.
+					kept.Valid = false;
+					const uint64_t before = scope.Budget == nullptr ? 0 : scope.Budget->Used;
+					if (Search(store, scope, alone, changed) && now.Valid) {
+						kept.Valid = true;
+						kept.Counted = now.Counted;
+						kept.Store = now.Store;
+						kept.Root = now.Root;
+						kept.LastAdmitted = now.LastAdmitted;
+						kept.Rows = now.Rows;
+						Note(store, state.Welds.Joints(), kept.JointOwners, kept.Joints);
+						Note(store, state.Welds.Constraints(), kept.WeldOwners, kept.Welds);
+						kept.Alone = std::move(alone);
+						kept.Dynamic.clear();
+						for (const AssemblyMember &member : set.Members)
+							kept.Dynamic.push_back(IsDynamic(store, member.Part) ? 1 : 0);
+						kept.Work = scope.Budget == nullptr ? 0 : scope.Budget->Used - before;
+					}
+				}
+			}
+
+			ENGINE_PROFILE_CAT("physics.welds-weigh", core::ProfileCategory::Physics);
 			for (RigidAssembly &assembly : set.List) {
 				ChargePhysicsWork(scope, PhysicsWorkStage::Welds, assembly.MemberCount);
 				assembly.Began = store.Get<scene::Transform>(assembly.Root)->Frame;
+				assembly.Movable = RootRank(store, assembly.Root) == 2;
+				assembly.Turns = false;
+				assembly.Mass = 0.0f;
+				assembly.Centre = {};
+				assembly.Linear = {};
+				std::ranges::fill(assembly.Inertia, 0.0f);
 				if (!assembly.Movable) continue;
 				bool turns = true;
 				Vector3 moment;
@@ -629,12 +777,14 @@ namespace engine::physics {
 			}
 		}
 		state.Launched.clear();
+		ENGINE_PROFILE_CAT("physics.welds-share", core::ProfileCategory::Physics);
 		for (RigidAssembly &assembly : state.Assemblies.List)
 			if (assembly.Movable) welds::Share(store, *scope.World, state.Assemblies, assembly);
 	}
 
 	void MoveAssemblies(ecs::Store &store, const PhysicsScope &scope) {
 		if (scope.World == nullptr) return;
+		ENGINE_PROFILE_CAT("physics.move-welded", core::ProfileCategory::Physics);
 		const float delta = PhysicsStepSeconds(store);
 		for (const RigidAssembly &assembly : PipelineInternals::Solver(*scope.World).Assemblies.List)
 			if (assembly.Movable && !PhysicsBodyParked(scope.Budget, assembly.Root))

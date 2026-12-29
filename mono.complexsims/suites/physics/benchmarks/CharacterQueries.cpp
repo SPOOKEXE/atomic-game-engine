@@ -1,5 +1,6 @@
-// The character ground probe: `physics::MoveCharacter` standing still, which
-// sweeps the capsule down onto whatever is under it.
+// One character move: `physics::MoveCharacter` standing still, which sweeps the
+// capsule down onto whatever is under it, and walking over fine terrain.
+#include <engine/collision/TriangleMesh.hpp>
 #include <engine/core/HeapProfile.hpp>
 #include <engine/ecs/Classes.hpp>
 #include <engine/ecs/Store.hpp>
@@ -7,6 +8,7 @@
 #include <engine/physics/MoveCharacter.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
 #include <engine/physics/Pipeline.hpp>
+#include <engine/scene/CollisionShapes.hpp>
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
@@ -24,6 +26,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 TEST_SUITE_ID("engine.physics.bench.characterqueries")
@@ -57,7 +60,10 @@ namespace {
 		);
 		return number;
 	}
-	enum class Kind { Ground, GroundMiss, GroundTrigger };
+	enum class Kind { Ground, GroundMiss, GroundTrigger, TerrainStand, TerrainWalk };
+	bool OnTerrain(Kind kind) {
+		return kind == Kind::TerrainStand || kind == Kind::TerrainWalk;
+	}
 	const char *NameOf(Kind kind) {
 		switch (kind) {
 		case Kind::Ground:
@@ -66,6 +72,10 @@ namespace {
 			return "character_no_floor";
 		case Kind::GroundTrigger:
 			return "character_trigger_not_floor";
+		case Kind::TerrainStand:
+			return "character_stands_on_terrain";
+		case Kind::TerrainWalk:
+			return "character_walks_on_terrain";
 		}
 		throw std::runtime_error("unknown character query row");
 	}
@@ -74,6 +84,7 @@ namespace {
 		ecs::Entity Subject, Humanoid;
 		// What the character stood on before the move, so that the move looks for it. Null without a floor.
 		ecs::Entity Floor;
+		core::Vector3 Velocity;
 		size_t Obstacles = 0;
 		Kind Scenario;
 		Fixture(size_t obstacles, Kind kind) : Scenario(kind) {
@@ -91,7 +102,16 @@ namespace {
 			humanoid.RootPart = Subject;
 			humanoid.Enabled = true;
 			Store.Set(Humanoid, humanoid);
-			if (kind != Kind::GroundMiss) {
+			if (OnTerrain(kind)) {
+				// The size of a player's capsule, a little over the ground.
+				auto capsule = *Store.Get<scene::Collider>(Subject);
+				capsule.Shape = scene::ShapeKind::Capsule;
+				capsule.Extent = {1.0f, 1.5f, 1.0f};
+				Store.Set(Subject, capsule);
+				Store.Set(Subject, scene::Transform{core::CFrame({0, 2.8f, 0})});
+				if (kind == Kind::TerrainWalk) Velocity = {8, 0, 3};
+				Floor = Terrain();
+			} else if (kind != Kind::GroundMiss) {
 				Floor = Box(core::CFrame({0, -1, 0}), {4, 2, 4});
 				if (kind == Kind::GroundTrigger) {
 					auto collider = *Store.Get<scene::Collider>(Floor);
@@ -109,6 +129,39 @@ namespace {
 			}
 			physics::SyncBroadphase(Store);
 		}
+		// A rolling slope of half metre cells, which puts dozens of triangles in the box
+		// round a character.
+		ecs::Entity Terrain() {
+			constexpr uint32_t CELLS = 64;
+			std::vector<core::Vector3> points;
+			std::vector<uint32_t> indices;
+			for (uint32_t z = 0; z <= CELLS; ++z)
+				for (uint32_t x = 0; x <= CELLS; ++x) {
+					const float atX = 0.5f * float(x) - 16.0f, atZ = 0.5f * float(z) - 16.0f;
+					points.push_back(
+						{atX, 0.35f * atX + 0.1f * std::sin(atX * 1.3f) * std::cos(atZ * 0.9f), atZ}
+					);
+				}
+			const auto at = [](uint32_t x, uint32_t z) { return z * (CELLS + 1) + x; };
+			for (uint32_t z = 0; z < CELLS; ++z)
+				for (uint32_t x = 0; x < CELLS; ++x)
+					for (const uint32_t index :
+						 {at(x, z), at(x, z + 1), at(x + 1, z), at(x + 1, z), at(x, z + 1), at(x + 1, z + 1)})
+						indices.push_back(index);
+			const core::Name name("bench.character.terrain");
+			scene::CollisionShapes shapes;
+			shapes.SetMesh(name, collision::BuildTriangleMesh(points, indices));
+			Store.SetResource(std::move(shapes));
+			const auto entity = Store.Create();
+			Store.Set(entity, scene::Transform{});
+			scene::Collider collider;
+			collider.Shape = scene::ShapeKind::Mesh;
+			collider.Geometry = name;
+			collider.Extent = {16.0f, 8.0f, 16.0f};
+			Store.Set(entity, collider);
+			Store.SetParent(entity, scene::WorkspaceOf(Store));
+			return entity;
+		}
 		ecs::Entity Box(const core::CFrame &frame, core::Vector3 size) {
 			scene::PartDesc desc;
 			desc.Frame = frame;
@@ -121,7 +174,10 @@ namespace {
 		}
 		void Verify(const physics::CharacterMoveResult &move) const {
 			Require(move.Complete, "grounding caller missed part of the world");
-			Require(move.Grounded == (Scenario == Kind::Ground), "character analytic grounded state differs");
+			Require(
+				move.Grounded == (Scenario == Kind::Ground || OnTerrain(Scenario)),
+				"character analytic grounded state differs"
+			);
 		}
 	};
 	struct Report {
@@ -201,7 +257,7 @@ namespace {
 					fixture.Subject,
 					*fixture.Store.Get<scene::Collider>(fixture.Subject),
 					fixture.Store.Get<scene::Transform>(fixture.Subject)->Frame,
-					{},
+					fixture.Velocity,
 					1.0f / 60.0f,
 					params
 				);
@@ -251,13 +307,15 @@ namespace {
 		}();
 		(void)registered;
 		Latest.clear();
-		Latest.reserve(6);
+		Latest.reserve(8);
 		for (size_t count : {0u, 8u, 1024u, 8192u}) {
 			Measure(count, count ? Kind::Ground : Kind::GroundMiss, trials, warmups, memory);
 			if (count == 8192)
 				for (const auto kind : {Kind::GroundMiss, Kind::GroundTrigger})
 					Measure(count, kind, trials, warmups, memory);
 		}
+		for (const auto kind : {Kind::TerrainStand, Kind::TerrainWalk})
+			Measure(1024, kind, trials, warmups, memory);
 	}
 }
 

@@ -2,6 +2,8 @@
 // and the joint cap they share.
 
 #include "LiveWelds.hpp"
+#include "PipelineInternals.hpp"
+#include "RigidSolverState.hpp"
 #include "WorkBudgetInternal.hpp"
 
 #include <engine/ecs/Classes.hpp>
@@ -24,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <random>
 #include <stdexcept>
 #include <vector>
@@ -526,4 +529,160 @@ TEST_CASE("the kept list of live welds is what a walk of every weld finds", "[ph
 	}
 	CHECK(live.Joints().size() > 20);
 	CHECK(live.Constraints().size() > 20);
+}
+
+TEST_CASE("assemblies kept from the last step are the ones a search finds", "[physics][welds]") {
+	// One world keeps its assemblies while its welds hold, the other is made to
+	// search for them every step. Both are given the same edits.
+	struct Side {
+		World Rig;
+		ecs::Scheduler Systems;
+		std::vector<ecs::Entity> Parts, Links;
+
+		physics::PhysicsWorld &Physics() {
+			return *Rig.Store.ResourceMutable<physics::PhysicsWorld>();
+		}
+
+		physics::AssemblySource &Source() {
+			return physics::PipelineInternals::Solver(Physics()).AssembledFrom;
+		}
+	};
+	Side sides[2];
+	std::mt19937 random{0x5EA7};
+	const auto below = [&](size_t count) { return static_cast<size_t>(random() % count); };
+	const auto limit = [&](uint64_t joints) {
+		for (Side &side : sides) {
+			physics::PhysicsWorkLimits limits;
+			limits.Joints = joints;
+			physics::SetPhysicsWorkLimits(side.Rig.Store, limits);
+		}
+	};
+	const auto link = [&](size_t first, size_t second, bool legacy) {
+		for (Side &side : sides) {
+			ecs::Store &store = side.Rig.Store;
+			const ecs::Entity weld = store.CreateInstance(
+				ecs::Classes::Find(core::Name(legacy ? "Weld" : "WeldConstraint")), "Link"
+			);
+			REQUIRE(store.SetParent(weld, side.Rig.Workspace));
+			if (legacy) {
+				scene::JointInstance joint;
+				joint.Part0 = side.Parts[first];
+				joint.Part1 = side.Parts[second];
+				joint.C0 = core::CFrame(core::Vector3{0, 1.5f, 0});
+				store.Set(weld, joint);
+			} else {
+				store.Set(weld, scene::WeldConstraint{side.Parts[first], side.Parts[second]});
+			}
+			side.Links.push_back(weld);
+		}
+	};
+	const auto same = [&] {
+		for (size_t at = 0; at < sides[0].Parts.size(); at++) {
+			const auto *a = sides[0].Rig.Store.Get<scene::Transform>(sides[0].Parts[at]);
+			const auto *b = sides[1].Rig.Store.Get<scene::Transform>(sides[1].Parts[at]);
+			const auto *c = sides[0].Rig.Store.Get<scene::Motion>(sides[0].Parts[at]);
+			const auto *d = sides[1].Rig.Store.Get<scene::Motion>(sides[1].Parts[at]);
+			if (std::memcmp(&a->Frame, &b->Frame, sizeof(core::CFrame)) != 0) return false;
+			if ((c == nullptr) != (d == nullptr)) return false;
+			if (c != nullptr && (std::memcmp(&c->Linear, &d->Linear, sizeof(core::Vector3)) != 0 ||
+								 std::memcmp(&c->Angular, &d->Angular, sizeof(core::Vector3)) != 0))
+				return false;
+		}
+		return physics::PhysicsWorkBudgetOf(sides[0].Rig.Store)->Used ==
+			   physics::PhysicsWorkBudgetOf(sides[1].Rig.Store)->Used;
+	};
+	const auto tick = [&] {
+		sides[1].Source().Valid = false;
+		for (Side &side : sides) {
+			REQUIRE_NOTHROW(side.Systems.Tick(side.Rig.Store, 1.0f / 60.0f));
+			side.Rig.Store.ClearChanges();
+		}
+	};
+
+	for (Side &side : sides) {
+		physics::RegisterPhysicsSystems(side.Systems);
+		for (int at = 0; at < 48; at++) {
+			side.Parts.push_back(side.Rig.Part(
+				"Part", {static_cast<float>(at % 8) * 1.5f, static_cast<float>(at / 8) * 1.5f, 0}, at % 9 == 0
+			));
+			if (at % 9 != 0)
+				side.Rig.Store.Set(
+					side.Parts.back(), scene::Motion{{0.1f * static_cast<float>(at % 5), 0, 0}, {0, 0, 0.2f}}
+				);
+		}
+	}
+	for (size_t at = 1; at < 48; at += 2)
+		link(at - 1, at, at % 4 == 1);
+
+	size_t kept = 0;
+	for (int step = 0; step < 400; step++) {
+		INFO("step " << step);
+		const size_t action = below(24);
+		if (action < 2) {
+			const size_t first = below(48);
+			link(first, (first + 1 + below(6)) % 48, below(4) == 0);
+		} else if (action < 5 && !sides[0].Links.empty()) {
+			const size_t at = below(sides[0].Links.size());
+			for (Side &side : sides) {
+				side.Rig.Store.DestroyInstance(side.Links[at]);
+				side.Links.erase(side.Links.begin() + std::ptrdiff_t(at));
+			}
+		} else if (action == 5 && !sides[0].Links.empty()) {
+			const size_t at = below(sides[0].Links.size());
+			for (Side &side : sides) {
+				ecs::Store &store = side.Rig.Store;
+				if (const auto *weld = store.Get<scene::WeldConstraint>(side.Links[at])) {
+					scene::WeldConstraint next = *weld;
+					next.Enabled = !next.Enabled;
+					store.Set(side.Links[at], next);
+				} else {
+					// Moved by a writer that leaves no mark.
+					store.GetMutable<scene::JointInstance>(side.Links[at])->C1.Position.X += 0.1f;
+				}
+			}
+		} else if (action == 6) {
+			const size_t at = below(48);
+			for (Side &side : sides) {
+				ecs::Store &store = side.Rig.Store;
+				if (store.Has<scene::Simulated>(side.Parts[at])) {
+					store.Remove<scene::Simulated>(side.Parts[at]);
+					store.Remove<scene::Motion>(side.Parts[at]);
+				} else {
+					store.Set(side.Parts[at], scene::Simulated{});
+					store.Set(side.Parts[at], scene::Motion{});
+				}
+			}
+		} else if (action == 7) {
+			const size_t at = below(48);
+			for (Side &side : sides) {
+				auto *body = side.Rig.Store.GetMutable<scene::RigidBody>(side.Parts[at]);
+				if (body == nullptr) continue;
+				body->Kind = body->Kind == scene::BodyKind::Dynamic ? scene::BodyKind::Kinematic
+																	: scene::BodyKind::Dynamic;
+			}
+		} else if (action == 8) {
+			const size_t at = below(48);
+			for (Side &side : sides) {
+				side.Rig.Store.GetMutable<scene::Collider>(side.Parts[at])->Extent.X *= 1.01f;
+				if (auto *body = side.Rig.Store.GetMutable<scene::RigidBody>(side.Parts[at]))
+					body->Mass *= 1.1f;
+			}
+		} else if (action == 9) {
+			const size_t at = below(48);
+			for (Side &side : sides) {
+				side.Rig.Store.DestroyInstance(side.Parts[at]);
+				side.Parts[at] = side.Rig.Part("Part", {static_cast<float>(at) * 1.5f, 12, 0});
+			}
+		} else if (action == 10) {
+			limit(below(2) == 0 ? 10 : 4'096);
+		}
+		// A search starts by clearing its edges, so a mark left among them shows
+		// whether the step searched again.
+		std::vector<physics::RigidEdge> &edges = physics::PipelineInternals::RigidEdges(sides[0].Physics());
+		edges.assign(1, physics::RigidEdge{});
+		tick();
+		if (edges.size() == 1 && edges[0].Owner == ecs::NULL_ENTITY) kept++;
+		REQUIRE(same());
+	}
+	CHECK(kept > 100);
 }

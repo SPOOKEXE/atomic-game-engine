@@ -268,11 +268,56 @@ namespace engine::physics {
 		// Bounded candidates from the mesh's existing hierarchy. Original ids restore
 		// the scan's equal-distance winner independently of hierarchy traversal order.
 		struct MeshRayCandidates {
-			std::array<uint32_t, 64> Triangles{};
+			// A ray along fine ground crosses a few hundred bounds. Left as it is until
+			// written, because most rays need a handful.
+			std::array<uint32_t, 512> Triangles;
 			size_t Count = 0;
 			bool Complete = false;
 		};
-		MeshRayCandidates MeshCandidates(const collision::TriangleMesh &mesh, const core::AABB &segment) {
+
+		// Which bounds a ray passes through, give or take the rounding.
+		//
+		// The box round a slanted ray holds most of a terrain chunk, and the ray itself
+		// passes a strip of it. A ray of odd numbers is let through everywhere, so it is
+		// answered as the scan answers it.
+		class RayStrip {
+		  public:
+			RayStrip(const collision::TriangleMesh &mesh, const core::Ray &ray, float maxDistance)
+				: Path(ray), Inverse(ray.Direction), Reach(maxDistance) {
+				constexpr float LARGEST = 1e6f;
+				const float far = std::max(
+					{std::abs(ray.Origin.X),
+					 std::abs(ray.Origin.Y),
+					 std::abs(ray.Origin.Z),
+					 mesh.Bounds.Minimum.Magnitude(),
+					 mesh.Bounds.Maximum.Magnitude()}
+				);
+				const float size = ray.Direction.MagnitudeSquared();
+				// Written so that a NaN fails them.
+				Plain = far < LARGEST && size > 0.5f && size < 2.0f && std::isfinite(maxDistance);
+				const float room = 1e-3f + far * 1e-6f;
+				Room = core::Vector3{room, room, room};
+			}
+
+			bool Crosses(const core::AABB &bounds) const {
+				if (!Plain) return true;
+				return core::math::raycast::BoxWindow(
+						   Path, Inverse, core::AABB{bounds.Minimum - Room, bounds.Maximum + Room}, Reach
+				)
+					.Touched;
+			}
+
+		  private:
+			core::Ray Path;
+			core::math::raycast::Reciprocal Inverse;
+			float Reach = 0.0f;
+			core::Vector3 Room;
+			bool Plain = false;
+		};
+
+		MeshRayCandidates MeshCandidates(
+			const collision::TriangleMesh &mesh, const core::AABB &segment, const RayStrip &strip
+		) {
 			MeshRayCandidates candidates;
 			if (mesh.Hierarchy.empty() || mesh.HierarchyTriangles.empty()) return candidates;
 			std::array<uint32_t, 64> pending;
@@ -284,7 +329,7 @@ namespace engine::physics {
 				const uint32_t index = pending[--pendingCount];
 				if (index >= mesh.Hierarchy.size()) return candidates;
 				const auto &node = mesh.Hierarchy[index];
-				if (!node.Bounds.Overlaps(segment)) continue;
+				if (!node.Bounds.Overlaps(segment) || !strip.Crosses(node.Bounds)) continue;
 				if (node.Leaf()) {
 					if (node.First > mesh.HierarchyTriangles.size() ||
 						node.Count > mesh.HierarchyTriangles.size() - node.First)
@@ -292,7 +337,8 @@ namespace engine::physics {
 					for (size_t at = node.First; at < size_t(node.First) + node.Count; ++at) {
 						const uint32_t triangle = mesh.HierarchyTriangles[at];
 						if (triangle >= mesh.TriangleCount()) return candidates;
-						if (!mesh.TriangleBounds[triangle].Overlaps(segment)) continue;
+						const core::AABB &bounds = mesh.TriangleBounds[triangle];
+						if (!bounds.Overlaps(segment) || !strip.Crosses(bounds)) continue;
 						if (candidates.Count == candidates.Triangles.size()) return candidates;
 						candidates.Triangles[candidates.Count++] = triangle;
 					}
@@ -309,7 +355,8 @@ namespace engine::physics {
 
 		// A ray against a triangle soup.
 		//
-		// The hierarchy prunes with the same inclusive segment bounds as the scan.
+		// The hierarchy prunes with the same inclusive segment bounds as the scan, and
+		// with the ray itself.
 		// Missing indexes or exceeded local capacity retain the complete scan.
 		//
 		// **The normal is turned to face the ray**, because a soup has no inside:
@@ -361,7 +408,7 @@ namespace engine::physics {
 			// The eight-triangle bench cohort favors scanning over hierarchy setup.
 			constexpr size_t MESH_RAY_SCAN_TRIANGLES = 8;
 			if (shape.Mesh->TriangleCount() <= MESH_RAY_SCAN_TRIANGLES) return intersect(std::nullopt);
-			const auto candidates = MeshCandidates(*shape.Mesh, segment);
+			const auto candidates = MeshCandidates(*shape.Mesh, segment, {*shape.Mesh, local, maxDistance});
 			if (!candidates.Complete) return intersect(std::nullopt);
 			return intersect(std::span<const uint32_t>{candidates.Triangles.data(), candidates.Count});
 		}

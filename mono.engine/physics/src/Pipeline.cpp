@@ -378,7 +378,24 @@ namespace engine::physics {
 		if (counted) ChargePhysicsWork(store, PhysicsWorkStage::EditableMesh, std::min(placed, left));
 	}
 
+	namespace {
+		// Lets go of the shapes other ones were put in the place of, once no static index
+		// points to them: each is marked stale by the change, and until it was built again
+		// a ray reads the old shape.
+		void ReleaseReplacedShapes(ecs::Store &store) {
+			const scene::CollisionShapes *shapes = scene::CollisionShapesOf(store);
+			if (shapes == nullptr || !shapes->HoldsReplaced()) return;
+			if (HasPhysicsWorld(store) && PreparedWorldMutable(store)->StaticDirty()) return;
+			if (ecs::Components::Find(core::Name{PHYSICS_ROOT_WORLDS_COMPONENT}).IsValid())
+				if (const PhysicsRootWorlds *roots = store.Resource<PhysicsRootWorlds>())
+					for (const auto &[id, state] : roots->Roots)
+						if (state.World.StaticDirty()) return;
+			store.ResourceMutable<scene::CollisionShapes>()->ReleaseReplaced();
+		}
+	}
+
 	uint64_t SyncFittedCollision(ecs::Store &store, uint64_t limit) {
+		ReleaseReplacedShapes(store);
 		const scene::FittedShapes &fitted = scene::RefreshFittedShapes(store, limit);
 		const std::span<const ecs::Entity> moved = fitted.Moved();
 		const uint64_t placed = fitted.Placed();

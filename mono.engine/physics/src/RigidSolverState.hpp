@@ -15,9 +15,11 @@
 #include "RigidBlocks.hpp"
 #include "SolveOrder.hpp"
 
+#include <engine/ecs/MembershipJournal.hpp>
 #include <engine/physics/Contacts.hpp>
 #include <engine/physics/Joints.hpp>
 #include <engine/physics/PhysicsWorld.hpp>
+#include <engine/scene/Constraints.hpp>
 
 #include <cstdint>
 #include <vector>
@@ -37,12 +39,41 @@ namespace engine::physics {
 		return root == ecs::NULL_ENTITY ? part : root;
 	}
 
+	// What Workspace's assemblies were last found from. While all of it still
+	// holds, finding them again would come to the same parts in the same places,
+	// so a step keeps them.
+	struct AssemblySource {
+		bool Valid = false;
+		// Whether the step counted its work, which is when the joint cap applies.
+		bool Counted = false;
+		uint64_t Store = 0;
+		ecs::Entity Root;
+		uint64_t LastAdmitted = 0;
+		// The rows that carry a component the search asks for.
+		ecs::RowStamp Rows;
+		// The live welds and what each said, and the parts that are an assembly
+		// by themselves.
+		//@{
+		std::vector<ecs::Entity> JointOwners;
+		std::vector<scene::JointInstance> Joints;
+		std::vector<ecs::Entity> WeldOwners;
+		std::vector<scene::WeldConstraint> Welds;
+		std::vector<ecs::Entity> Alone;
+		//@}
+		// Per row of `AssemblySet::Members`, whether its body was a dynamic one.
+		std::vector<uint8_t> Dynamic;
+		// The units the search was charged. A step that keeps the answer is charged
+		// them too, so the budget never tells which of the two it was.
+		uint64_t Work = 0;
+	};
+
 	struct RigidSolverState {
 		RigidBlocks Blocks;
 		BlockOrder Order;
 
 		// Parts welded together, found at the start of the step.
 		AssemblySet Assemblies;
+		AssemblySource AssembledFrom;
 		// The welds that hold something that can move.
 		LiveWelds Welds;
 		// The parts given a velocity since then, by id; see `SpreadVelocity`.
@@ -181,6 +212,12 @@ namespace engine::physics {
 			visit(state.Order.Scratch);
 			visit(state.Assemblies.List);
 			visit(state.Assemblies.Members);
+			visit(state.AssembledFrom.JointOwners);
+			visit(state.AssembledFrom.Joints);
+			visit(state.AssembledFrom.WeldOwners);
+			visit(state.AssembledFrom.Welds);
+			visit(state.AssembledFrom.Alone);
+			visit(state.AssembledFrom.Dynamic);
 			visit(state.Launched);
 			visit(state.Targets);
 			visit(state.BodyIndex.Slots);

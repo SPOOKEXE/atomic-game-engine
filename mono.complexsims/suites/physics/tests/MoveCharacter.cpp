@@ -7,6 +7,9 @@
 // next move's support. Walking a whole course of ledge, ramp and too-steep
 // face is `tests/e2e/CharacterCourse.cpp`.
 
+// Private: the answers kept for characters that stand.
+#include "StandingMoves.hpp"
+
 #include <engine/collision/TriangleMesh.hpp>
 #include <engine/ecs/Store.hpp>
 #include <engine/physics/Broadphase.hpp>
@@ -18,6 +21,7 @@
 #include <engine/scene/Part.hpp>
 #include <engine/scene/Registration.hpp>
 #include <engine/scene/Services.hpp>
+#include <engine/scene/characters/Characters.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_approx.hpp>
@@ -256,6 +260,66 @@ TEST_CASE("a wall stops the part of a walk that drives into it and keeps the res
 	CHECK_FALSE(result.Hits[0].Climbable);
 	CHECK(result.Velocity.X == Approx(0.0f).margin(1e-3f));
 	CHECK(result.Velocity.Z == Approx(8.0f).margin(1e-3f));
+}
+
+TEST_CASE("what a character wears never stops its own walk", "[physics][characters]") {
+	World world;
+	world.Floor();
+	const Entity model = engine::scene::MakeCharacter(world.Rows, {});
+	REQUIRE(model != NULL_ENTITY);
+	world.Body = world.Rows.Get<engine::scene::Character>(model)->Root;
+	world.Index();
+	const CFrame stood = World::Standing(Vector3{0.0f, 0.005f, 0.0f});
+	const auto around = [&] {
+		std::vector<CharacterMoveResult> moves;
+		for (int way = 0; way < 16; ++way) {
+			const float turn = float(way) * std::numbers::pi_v<float> / 8.0f;
+			moves.push_back(MoveCharacter(
+				world.Rows,
+				world.Body,
+				world.Capsule,
+				stood,
+				Vector3{9.0f * std::cos(turn), 0.0f, 9.0f * std::sin(turn)},
+				TICK,
+				{}
+			));
+		}
+		return moves;
+	};
+	const auto length = [](const CharacterMoveResult &move) {
+		return std::hypot(move.Frame.Position.X, move.Frame.Position.Z);
+	};
+	const auto bare = around();
+	for (const CharacterMoveResult &move : bare)
+		REQUIRE(length(move) == Approx(9.0f * TICK).margin(0.02f));
+
+	// Solid panels against it, in its way toward +X and toward +Z.
+	const Entity cloak = world.Box(Vector3{0.4f, 3.0f, 3.0f}, stood.Position + Vector3{1.3f, 0.0f, 0.0f});
+	const Entity hem = world.Box(Vector3{3.0f, 3.0f, 0.4f}, stood.Position + Vector3{0.0f, 0.0f, 1.3f});
+	world.Index();
+	const auto loose = around();
+	REQUIRE(length(loose[0]) < 0.05f);
+	REQUIRE(length(loose[4]) < 0.05f);
+
+	// Worn: one follows the root as an accessory does, one lies deep in the model.
+	engine::scene::CharacterLimb carried;
+	carried.Root = world.Body;
+	world.Rows.Set(cloak, carried);
+	const Entity folder = world.Rows.CreateInstance(engine::scene::ModelClass(), "Costume");
+	REQUIRE(world.Rows.SetParent(folder, model));
+	REQUIRE(world.Rows.SetParent(hem, folder));
+	world.Index();
+	const auto worn = around();
+	for (size_t way = 0; way < bare.size(); ++way) {
+		INFO("way " << way);
+		CHECK(std::memcmp(&worn[way].Frame, &bare[way].Frame, sizeof(CFrame)) == 0);
+		CHECK(worn[way].GroundEntity == bare[way].GroundEntity);
+	}
+
+	// Taken off, it is a wall again.
+	world.Rows.Remove<engine::scene::CharacterLimb>(cloak);
+	world.Index();
+	CHECK(length(around().front()) < 0.05f);
 }
 
 TEST_CASE("a corner holds a capsule driven into it", "[physics][characters]") {
@@ -771,4 +835,68 @@ TEST_CASE("a walk over the crest of a mesh ridge keeps its pace", "[physics][cha
 	(void)Walk(world, frame, Vector3{8.0f, 0.0f, 0.0f}, 300);
 	// 40 m of walk, nearly level over ground, less where it takes off from the crest.
 	CHECK(frame.Position.X > 10.0f);
+}
+
+TEST_CASE("a kept answer of a standing body is the one worked out again", "[physics][characters]") {
+	World world;
+	const auto rolling = [](float x, float z) { return 0.4f * std::sin(x * 0.7f) * std::cos(z * 0.5f); };
+	const Entity ground = world.Ground(rolling);
+	const Entity crate = world.Box(Vector3{1.0f, 1.0f, 1.0f}, Vector3{2.6f, 1.0f, 0.0f});
+	world.Index();
+	CFrame frame = World::Standing(Vector3{0.3f, rolling(0.3f, 0.2f) + 0.3f, 0.2f});
+	const CharacterMoveResult landed = Walk(world, frame, Vector3{}, 30);
+	REQUIRE(landed.Grounded);
+	REQUIRE(landed.GroundEntity == ground);
+
+	CharacterMoveParams params;
+	params.GroundEntity = landed.GroundEntity;
+	const auto stand = [&] {
+		return MoveCharacter(world.Rows, world.Body, world.Capsule, frame, Vector3{}, TICK, params);
+	};
+	// The kept answer against one worked out with nothing kept.
+	const auto agree = [&] {
+		const CharacterMoveResult kept = stand();
+		engine::physics::ForgetStandingMoves();
+		const CharacterMoveResult fresh = stand();
+		CHECK(std::memcmp(&kept.Frame, &fresh.Frame, sizeof(CFrame)) == 0);
+		CHECK(std::memcmp(&kept.Velocity, &fresh.Velocity, sizeof(Vector3)) == 0);
+		CHECK(std::memcmp(&kept.GroundNormal, &fresh.GroundNormal, sizeof(Vector3)) == 0);
+		CHECK(kept.GroundEntity == fresh.GroundEntity);
+		CHECK(kept.Grounded == fresh.Grounded);
+		CHECK(kept.HitCount == fresh.HitCount);
+		CHECK(kept.Slides == fresh.Slides);
+		CHECK(kept.Complete == fresh.Complete);
+		return fresh;
+	};
+	const CharacterMoveResult before = agree();
+	CHECK(before.Grounded);
+
+	// A crate pushed into the body, with everything else as it was.
+	world.Rows.Set(crate, engine::scene::Transform{CFrame(frame.Position + Vector3{1.2f, 0.0f, 0.0f})});
+	world.Index();
+	const CharacterMoveResult pushed = agree();
+	CHECK_FALSE(pushed.Frame.Position == before.Frame.Position);
+	world.Rows.Set(crate, engine::scene::Transform{CFrame(Vector3{30.0f, 1.0f, 0.0f})});
+	world.Index();
+	(void)agree();
+
+	// The ground baked again under one name and in one box, a little lower at the feet.
+	const engine::core::Name name("movecharacter.ground");
+	const auto *shapes = world.Rows.Resource<engine::scene::CollisionShapes>();
+	engine::collision::TriangleMesh dug = *shapes->FindMesh(name);
+	for (Vector3 &vertex : dug.Vertices)
+		if (std::abs(vertex.X) < 4.0f && std::abs(vertex.Z) < 4.0f) vertex.Y -= 0.2f;
+	std::vector<uint32_t> indices = dug.Indices;
+	world.Rows.ResourceMutable<engine::scene::CollisionShapes>()->SetMesh(
+		name, engine::collision::BuildTriangleMesh(dug.Vertices, indices)
+	);
+	world.Rows.Set(ground, *world.Rows.Get<Collider>(ground));
+	world.Index();
+	const CharacterMoveResult lower = agree();
+	CHECK(lower.Frame.Position.Y < before.Frame.Position.Y - 0.1f);
+
+	// The ground taken away.
+	world.Rows.Destroy(ground);
+	world.Index();
+	CHECK_FALSE(agree().Grounded);
 }

@@ -8,6 +8,7 @@
 // this module has a use for either.
 #include "ContactPairs.hpp"
 #include "ConvexQuery.hpp"
+#include "RoundPath.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -855,4 +856,103 @@ TEST_CASE("a sweep over a fine mesh stops where the first of all its triangles i
 		landed += straight(ground).Hit;
 	}
 	CHECK(landed > 20);
+}
+
+TEST_CASE("a triangle a round path is said to miss is one the sweep misses", "[convexquery]") {
+	// The proof stands in for the search, so the search is asked each time it is given.
+	uint32_t seed = 41;
+	const auto between = [&](float low, float high) {
+		seed = seed * 1664525u + 1013904223u;
+		return low + (high - low) * float(seed >> 8) / float(1u << 24);
+	};
+	const auto point = [&](float reach) {
+		return Vector3{between(-reach, reach), between(-reach, reach), between(-reach, reach)};
+	};
+	int proved = 0, met = 0, wrong = 0;
+	for (int turn = 0; turn < 20000; turn++) {
+		// Near the world's zero, and out where a float is a tenth of a millimetre.
+		const Vector3 away = turn % 3 == 0 ? Vector3{1500.0f, -40.0f, 900.0f} : Vector3{};
+		const CFrame tilt = CFrame::Angles(between(-1, 1), between(-3, 3), between(-1, 1));
+		const CFrame placed = CFrame{away} * (turn % 2 == 0 ? CFrame{} : tilt);
+
+		// Small triangles as fine ground has them, and some far wider than the shape.
+		const float size = turn % 5 == 0 ? 30.0f : 0.6f;
+		const Vector3 middle = point(2.5f);
+		const std::vector<Vector3> corners{middle + point(size), middle + point(size), middle + point(size)};
+		const std::vector<uint32_t> order{0, 1, 2};
+		const engine::collision::TriangleMesh mesh = engine::collision::BuildTriangleMesh(corners, order);
+		if (mesh.TriangleCount() != 1) continue;
+
+		const bool upright = turn % 4 < 2;
+		const ShapeInstance moving =
+			turn % 4 == 3
+				? Sphere(away, 1.0f)
+				: ShapeInstance{
+					  upright ? CFrame{away} : CFrame{away} * tilt, {1.0f, 1.5f, 1.0f}, ShapeKind::Capsule
+				  };
+		const Vector3 motion = turn % 7 == 0 ? Vector3{} : point(turn % 2 == 0 ? 0.3f : 5.0f);
+		const float length = motion.Magnitude();
+		const float reach = turn % 6 == 0 ? length * between(0, 1) : length;
+
+		const ShapeInstance soup{placed, Vector3::Zero, ShapeKind::Mesh, nullptr, &mesh};
+		engine::collision::ConvexHull hull;
+		engine::physics::FillTriangleHull(mesh, 0, hull);
+		const ConvexSweep hit = SweepConvex(
+			moving, motion, ShapeInstance{placed, Vector3::Zero, ShapeKind::Hull, &hull, nullptr}
+		);
+		const bool reached = hit.Hit && hit.Fraction * length <= reach;
+		met += reached;
+		if (engine::physics::RoundPath(moving, motion, soup).Arrival(mesh.TriangleAt(0)) <= reach) continue;
+		proved++;
+		if (reached) {
+			wrong++;
+			UNSCOPED_INFO("turn " << turn << " fraction " << hit.Fraction << " reach " << reach);
+		}
+	}
+	CHECK(wrong == 0);
+	CHECK(met > 1000);
+	CHECK(proved > 1000);
+
+	// Any other shape is left to the sweep.
+	const std::vector<Vector3> far{{50, 0, 0}, {51, 0, 0}, {50, 0, 1}};
+	const std::vector<uint32_t> order{0, 1, 2};
+	const engine::collision::TriangleMesh mesh = engine::collision::BuildTriangleMesh(far, order);
+	const ShapeInstance soup{CFrame{}, Vector3::Zero, ShapeKind::Mesh, nullptr, &mesh};
+	const ShapeInstance box = Box(Vector3{}, {1, 1, 1});
+	CHECK(engine::physics::RoundPath(box, {1, 0, 0}, soup).Arrival(mesh.TriangleAt(0)) == 0.0f);
+}
+
+TEST_CASE("a capsule over fine ground looks at few of the triangles round it", "[convexquery]") {
+	// Half a metre a cell on a slope of 30 degrees: what a character walks on. The cost of
+	// a sweep is the triangles it can meet before the one that stops it.
+	std::vector<Vector3> points;
+	std::vector<uint32_t> indices;
+	constexpr int SIDE = 24;
+	for (int z = 0; z <= SIDE; z++)
+		for (int x = 0; x <= SIDE; x++)
+			points.push_back({0.5f * float(x) - 6.0f, 0.2887f * float(x) - 3.4644f, 0.5f * float(z) - 6.0f});
+	const auto at = [](int x, int z) { return static_cast<uint32_t>(z * (SIDE + 1) + x); };
+	for (int z = 0; z < SIDE; z++)
+		for (int x = 0; x < SIDE; x++)
+			for (const uint32_t index :
+				 {at(x, z), at(x, z + 1), at(x + 1, z), at(x + 1, z), at(x, z + 1), at(x + 1, z + 1)})
+				indices.push_back(index);
+	const engine::collision::TriangleMesh mesh = engine::collision::BuildTriangleMesh(points, indices);
+	const ShapeInstance ground{CFrame{}, Vector3::Zero, ShapeKind::Mesh, nullptr, &mesh};
+	// A radius over the slope and half a centimetre, as the snap leaves it.
+	const float up = 1.005f * std::hypot(1.0f, 0.5774f) + 1.5f;
+	const ShapeInstance body{
+		CFrame{Vector3{0.1f, 0.0577f + up, 0.1f}}, {1.0f, 1.5f, 1.0f}, ShapeKind::Capsule
+	};
+	for (const Vector3 &motion :
+		 {Vector3{0.27f, 0, 0}, Vector3{-0.27f, 0, 0}, Vector3{0, 0, 0.27f}, Vector3{0, -0.6f, 0}}) {
+		const engine::physics::RoundPath path(body, motion, ground);
+		const ConvexSweep stop = SweepConvex(body, motion, ground);
+		const float reach = (stop.Hit ? stop.Fraction : 1.0f) * motion.Magnitude();
+		size_t left = 0;
+		for (size_t index = 0; index < mesh.TriangleCount(); index++)
+			left += path.Arrival(mesh.TriangleAt(index)) <= reach ? 1 : 0;
+		CAPTURE(motion.X, motion.Y, motion.Z, left);
+		CHECK(left <= 8);
+	}
 }

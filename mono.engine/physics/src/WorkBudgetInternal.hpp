@@ -144,15 +144,20 @@ namespace engine::physics {
 	// after. Nothing of the tick's is charged.
 	template <class Fill>
 	void RebuildResidentGrid(
-		const PhysicsScope &scope, spatial::HashGrid &grid, size_t count, Fill &&fill, bool measure
+		const PhysicsScope &scope,
+		spatial::HashGrid &grid,
+		size_t count,
+		Fill &&fill,
+		const spatial::HashGrid::RangeDispatcher &dispatcher,
+		bool measure
 	) {
 		BuildPhysicsIndex(
 			scope,
 			0,
 			[&](spatial::TraversalBudget &budget, size_t entries) {
-				grid.RebuildGenerated(count, fill, measure, budget, entries);
+				grid.RebuildGeneratedParallel(count, fill, dispatcher, measure, budget, entries);
 			},
-			[&] { grid.RebuildGenerated(count, fill, measure); }
+			[&] { grid.RebuildGeneratedParallel(count, fill, dispatcher, measure); }
 		);
 	}
 	template <class Fill>

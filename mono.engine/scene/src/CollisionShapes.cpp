@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 #include <deque>
+#include <memory>
 #include <utility>
 
 namespace engine::scene {
@@ -27,21 +28,51 @@ namespace engine::scene {
 		}
 	}
 
+	// A shape made for this table alone. The row's own is written over while nobody
+	// shares it, so a mesh a script edits every tick keeps its address and leaves
+	// nothing behind.
 	template <class Row, class Shape>
 	void CollisionShapes::Put(std::deque<Row> &rows, uint32_t Places::*kind, core::Name name, Shape shape) {
-		const uint64_t edition = Note(name);
-		Elements += ElementsOf(shape);
+		if (const Row *held = Look(rows, kind, name);
+			held != nullptr && held->Own && held->Shape.use_count() == 1) {
+			// The table that shared it may have let go on another thread.
+			std::atomic_thread_fence(std::memory_order_acquire);
+			Row &row = rows[Index[name].*kind];
+			Elements += ElementsOf(shape);
+			Elements -= ElementsOf(*row.Shape);
+			// Made without `const`, a few lines below.
+			const_cast<Shape &>(*row.Shape) = std::move(shape);
+			row.Edition = Note(name);
+			return;
+		}
+		(void)Share(
+			rows, kind, name, std::shared_ptr<const Shape>(std::make_shared<Shape>(std::move(shape)))
+		);
+		rows[Index[name].*kind].Own = true;
+	}
+
+	// @return Whether the row is new or has another shape than before.
+	template <class Row, class Shape>
+	bool CollisionShapes::Share(
+		std::deque<Row> &rows, uint32_t Places::*kind, core::Name name, std::shared_ptr<const Shape> shape
+	) {
+		if (shape == nullptr) return false;
 		uint32_t &place = Index[name].*kind;
+		if (place != Places::NOWHERE && rows[place].Shape == shape) return false;
+		const uint64_t edition = Note(name);
+		Elements += ElementsOf(*shape);
 		if (place == Places::NOWHERE) {
 			place = static_cast<uint32_t>(rows.size());
 			rows.push_back(Row{name, std::move(shape), edition});
 			Elements++;
-			return;
+			return true;
 		}
 		Row &row = rows[place];
-		Elements -= ElementsOf(row.Shape);
-		row.Shape = std::move(shape);
+		Elements -= ElementsOf(*row.Shape);
+		Replaced.push_back(std::exchange(row.Shape, std::move(shape)));
 		row.Edition = edition;
+		row.Own = false;
+		return true;
 	}
 
 	template <class Row>
@@ -60,7 +91,7 @@ namespace engine::scene {
 		const auto found = Index.find(name);
 		if (found == Index.end() || found->second.*kind == Places::NOWHERE) return;
 		const uint32_t place = std::exchange(found->second.*kind, Places::NOWHERE);
-		Elements -= ElementsOf(rows[place].Shape) + 1;
+		Elements -= ElementsOf(*rows[place].Shape) + 1;
 		// The last row takes the gap: nothing depends on the order, and moving one row
 		// beats moving the tail.
 		if (place + 1 != rows.size()) {
@@ -74,13 +105,25 @@ namespace engine::scene {
 		Put(Hulls, &Places::Hull, name, std::move(shape));
 	}
 
+	void CollisionShapes::SetHull(core::Name name, std::shared_ptr<const collision::ConvexHull> shape) {
+		(void)Share(Hulls, &Places::Hull, name, std::move(shape));
+	}
+
 	void CollisionShapes::SetMesh(core::Name name, collision::TriangleMesh shape) {
 		Put(Meshes, &Places::Mesh, name, std::move(shape));
 		Drop(Compounds, &Places::Compound, name);
 	}
 
+	void CollisionShapes::SetMesh(core::Name name, std::shared_ptr<const collision::TriangleMesh> shape) {
+		if (Share(Meshes, &Places::Mesh, name, std::move(shape))) Drop(Compounds, &Places::Compound, name);
+	}
+
 	void CollisionShapes::SetCompound(core::Name name, collision::CompoundHull shape) {
 		Put(Compounds, &Places::Compound, name, std::move(shape));
+	}
+
+	void CollisionShapes::SetCompound(core::Name name, std::shared_ptr<const collision::CompoundHull> shape) {
+		(void)Share(Compounds, &Places::Compound, name, std::move(shape));
 	}
 
 	const CollisionShapes::HullRow *CollisionShapes::HullRowOf(core::Name name) const {
@@ -97,17 +140,17 @@ namespace engine::scene {
 
 	const collision::ConvexHull *CollisionShapes::FindHull(core::Name name) const {
 		const HullRow *row = HullRowOf(name);
-		return row != nullptr ? &row->Shape : nullptr;
+		return row != nullptr ? row->Shape.get() : nullptr;
 	}
 
 	const collision::TriangleMesh *CollisionShapes::FindMesh(core::Name name) const {
 		const MeshRow *row = MeshRowOf(name);
-		return row != nullptr ? &row->Shape : nullptr;
+		return row != nullptr ? row->Shape.get() : nullptr;
 	}
 
 	const collision::CompoundHull *CollisionShapes::FindCompound(core::Name name) const {
 		const CompoundRow *row = CompoundRowOf(name);
-		return row != nullptr ? &row->Shape : nullptr;
+		return row != nullptr ? row->Shape.get() : nullptr;
 	}
 
 	void CollisionShapes::Forget(core::Name name) {

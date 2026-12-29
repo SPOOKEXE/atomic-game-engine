@@ -69,15 +69,15 @@ namespace engine::scene {
 			if (!added || Shapes == nullptr) return found->second;
 			Source &source = found->second;
 			if (const auto *row = Shapes->HullRowOf(name)) {
-				source.Shapes.Hull = &row->Shape;
+				source.Shapes.Hull = row->Shape.get();
 				source.Editions[0] = row->Edition;
 			}
 			if (const auto *row = Shapes->MeshRowOf(name)) {
-				source.Shapes.Mesh = &row->Shape;
+				source.Shapes.Mesh = row->Shape.get();
 				source.Editions[1] = row->Edition;
 			}
 			if (const auto *row = Shapes->CompoundRowOf(name)) {
-				source.Shapes.Compound = &row->Shape;
+				source.Shapes.Compound = row->Shape.get();
 				source.Editions[2] = row->Edition;
 			}
 			return source;
