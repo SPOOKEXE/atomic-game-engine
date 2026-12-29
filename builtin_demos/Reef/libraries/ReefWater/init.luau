@@ -4,13 +4,15 @@
 local Lighting = game:GetService("Lighting")
 
 local Shots = require(script.Parent.ReefShow.Shots)
+local Drift = require(script.Drift)
 local Sea = require(script.Sea)
+local Sounds = require(script.Sounds)
 
 local Water = {}
 
 local lens: DepthOfFieldEffect
 
-function Water.Build(_stage: any)
+function Water.Build(stage: any)
 	-- The hour and the latitude at which the sun stands where the shafts come from.
 	local sun = Sea.Sun
 	Lighting.ClockTime = 12 + math.deg(math.asin(sun.X)) / 15
@@ -27,18 +29,23 @@ function Water.Build(_stage: any)
 	lens.Enabled = false
 	lens.Parent = Lighting
 	Sea.Make()
+	Drift.Make(stage.Root)
+	Sounds.Make()
 end
 
 function Water.Step(clock: number, eye: CFrame)
+	local camera = workspace.CurrentCamera :: Camera?
+	local high = if camera then math.max(camera.ViewportSize.Y, 1) else 720
+	local view = Shots.View(clock)
 	Sea.Step(clock, eye.Position)
+	Drift.Step(clock, eye, 2 * math.tan(math.rad(view.Fov / 2)) / high)
+	Sounds.Step(clock, eye.Position)
 	-- What the shot is about is sharp, and what is far behind it or close before it is not.
-	local focus = Shots.View(clock).Focus
-	lens.Enabled = focus > 0
-	if focus > 0 then
-		local camera = workspace.CurrentCamera :: Camera?
-		lens.FocusDistance = focus
-		lens.FocusRange = focus * 0.55
-		lens.Radius = (if camera then camera.ViewportSize.Y else 720) / 170
+	lens.Enabled = view.Focus > 0
+	if view.Focus > 0 then
+		lens.FocusDistance = view.Focus
+		lens.FocusRange = view.Focus * 0.55
+		lens.Radius = high / 170
 		lens.Intensity = 1
 	end
 end

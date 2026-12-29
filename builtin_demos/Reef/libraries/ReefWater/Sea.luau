@@ -38,7 +38,7 @@ const float DIRECT = ]] .. f(Sea.Direct * Sea.Sun.Y) .. [[;
 const vec3 AROUND = vec3(]] .. `{f(Sea.Around.R)}, {f(Sea.Around.G)}, {f(Sea.Around.B)}` .. [[);
 const float SHADE = ]] .. f(SHADE) .. [[;
 // Share of light that a metre of water takes from what is seen through it.
-const vec3 TAKES = vec3(0.105, 0.040, 0.030);
+const vec3 TAKES = vec3(0.088, 0.038, 0.030);
 float Hash(vec2 p) {
 	vec3 q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
 	q += dot(q, q.yzx + 33.33);
@@ -68,7 +68,7 @@ local function shadeSource(): string
 	local heads: { string }, sizes: { string } = {}, {}
 	-- The large ones. What a small rock hides is finer than this shade can show.
 	local large = table.clone(Ground.Heads)
-	table.sort(large, function(a, b)
+	table.sort(large, function(a: any, b: any)
 		return a.Size.X * a.Size.Z > b.Size.X * b.Size.Z
 	end)
 	for index = 1, math.min(#large, 30) do
@@ -251,7 +251,7 @@ vec4 Pass(PassInput i) {
 		// Sand throws light back up at what hangs over it.
 		colour += albedo * vec3(0.17, 0.19, 0.16) * smoothstep(0.35, -0.9, normal.y) * exp(-max(p.y + 12.6, 0.0) * 0.28);
 		// The way of the light down to here.
-		colour *= exp(-down * vec3(0.030, 0.006, 0.004));
+		colour *= exp(-down * vec3(0.016, 0.006, 0.006));
 	} else {
 		far = min(leaves, 400.0);
 		colour = way.y > 0.001 ? Waves(eye, way, far) : vec3(0.0);
@@ -262,7 +262,7 @@ vec4 Pass(PassInput i) {
 	// Light goes on mostly the way it came, so shafts shine towards the sun.
 	float to = max(dot(way, SUN), 0.0);
 	water *= 1.0 - left;
-	water += vec3(0.30, 0.62, 0.66) * shafts.r * (0.013 + 0.075 * to * to * to);
+	water += vec3(0.17, 0.53, 0.70) * shafts.r * (0.013 + 0.075 * to * to * to);
 	colour = colour * left + water;
 	// Fine silt hangs low over the sand.
 	float low = max(eye.y + 12.7, 0.0), high = max(eye.y + way.y * min(far, 60.0) + 12.7, 0.0);
