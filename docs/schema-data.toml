@@ -2939,7 +2939,7 @@ described = false
 ["components"."scene.FoliageSpecies"]
 name = "scene.FoliageSpecies"
 kind = "Data"
-size = 96
+size = 100
 alignment = 4
 trivial = true
 serialisable = true
@@ -5224,6 +5224,30 @@ alignment = 4
 trivial = true
 serialisable = true
 raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TrampleCalls"]
+name = "scene.TrampleCalls"
+kind = "Data"
+size = 1296
+alignment = 8
+trivial = true
+serialisable = true
+raw_serialisation = true
+padded = false
+wire_size = 0
+described = false
+
+["components"."scene.TrampleMemory"]
+name = "scene.TrampleMemory"
+kind = "Data"
+size = 120
+alignment = 8
+trivial = false
+serialisable = true
+raw_serialisation = false
 padded = false
 wire_size = 0
 described = false
@@ -18228,6 +18252,18 @@ writes = ["scene.FoliageSpecies"]
 
 ["classes"."FoliageSpecies"."properties"."BendStrength"]
 name = "BendStrength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
+["classes"."FoliageSpecies"."properties"."TrailSeconds"]
+name = "TrailSeconds"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -65606,6 +65642,18 @@ nullable = false
 reads = ["scene.FoliageSpecies"]
 writes = ["scene.FoliageSpecies"]
 
+["classes"."VegetationKind"."properties"."TrailSeconds"]
+name = "TrailSeconds"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["scene.FoliageSpecies"]
+writes = ["scene.FoliageSpecies"]
+
 ["classes"."VegetationKind"."properties"."AlphaCutoff"]
 name = "AlphaCutoff"
 type = "Float"
@@ -66071,6 +66119,18 @@ writes = ["vegetation.VegetationLayer"]
 
 ["classes"."VegetationLayer"."properties"."BendStrength"]
 name = "BendStrength"
+type = "Float"
+value_size = 4
+kind = "Field"
+writable = true
+predicted_writable = false
+scriptable = true
+nullable = false
+reads = ["vegetation.VegetationLayer"]
+writes = ["vegetation.VegetationLayer"]
+
+["classes"."VegetationLayer"."properties"."TrailSeconds"]
+name = "TrailSeconds"
 type = "Float"
 value_size = 4
 kind = "Field"
@@ -80087,6 +80147,16 @@ languages = ["Luau", "JavaScript"]
 
 ["services"."VegetationService"."methods"."Restore"]
 name = "Restore"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."Trample"]
+name = "Trample"
+kind = "Method"
+languages = ["Luau", "JavaScript"]
+
+["services"."VegetationService"."methods"."GetTrample"]
+name = "GetTrample"
 kind = "Method"
 languages = ["Luau", "JavaScript"]
 
