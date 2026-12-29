@@ -110,11 +110,14 @@ namespace engine::render {
 		if (rays.CacheFillPipeline == nullptr || rays.CacheSettlePipeline == nullptr) return false;
 		const bool empties = cache.Scene != scene.Serial;
 		cache.Scene = scene.Serial;
-		cache.Restless = cache.Restless > 0 ? cache.Restless - 1 : 0;
+		cache.Whole = cache.Whole > 0 ? cache.Whole - 1 : 0;
 		if (LightsChanged(scene, trace, cache) || empties) {
+			// Not again and again for a lamp that keeps moving: whole paths end at the bounce
+			// limit, and the light past it would be missing for as long.
+			if (cache.Restless == 0 && !empties) cache.Whole = RESTLESS_FRAMES;
 			cache.Restless = RESTLESS_FRAMES;
-			cache.Whole = !empties;
-		}
+		} else if (cache.Restless > 0)
+			--cache.Restless;
 		return Settle(rays, command, cache, empties, dispatches);
 	}
 
@@ -133,7 +136,7 @@ namespace engine::render {
 			 float(fill.Height),
 			 fill.Far,
 			 2.0f * glm::length(glm::vec3(trace.Up)) / float(fill.Height)},
-			{fill.Jitter, cache.Restless > 0 && cache.Whole ? 1.0f : 0.0f, 0.0f}
+			{fill.Jitter, cache.Whole > 0 ? 1.0f : 0.0f, 0.0f}
 		};
 		trace.Size.x = RAY_CACHE_ACROSS;
 		trace.Size.y = RAY_CACHE_DOWN;

@@ -1639,6 +1639,15 @@ namespace engine::render {
 			}
 		};
 		const GeometryChanges changes = Geometry.TakeChanges();
+		// A glowing thing that moved lights other places. Its emitters say nothing of where it is.
+		const auto sent = [&](uint32_t slot) {
+			const auto next = std::ranges::upper_bound(changes.Instances, slot, {}, &GeometryRange::First);
+			return next != changes.Instances.begin() &&
+				   slot - std::prev(next)->First < std::prev(next)->Count;
+		};
+		bool lightsChanged = std::ranges::any_of(Emitting, [&](uint32_t index) {
+			return Parts[index].Slot != NO_GEOMETRY && sent(Parts[index].Slot);
+		});
 		const auto rows = [&](RayBuffer &buffer, const auto &held, const auto &ranges, uint32_t perItem = 1) {
 			send(buffer, held.data(), sizeof(held[0]), held.size(), ranges, perItem);
 		};
@@ -1682,9 +1691,10 @@ namespace engine::render {
 			for (uint32_t emitter = 0; emitter < Emitters.size(); ++emitter)
 				SentLights.Put(before + emitter, Emitters[emitter]);
 			rows(LightRows, SentLights.Rows(), SentLights.Changed());
-			if (!SentLights.Changed().empty()) ++LightChanges;
+			lightsChanged = lightsChanged || !SentLights.Changed().empty();
 		}
 		if (!sound) return refused();
+		if (lightsChanged) ++LightChanges;
 		MaterialsDirty = LightsDirty = false;
 		const auto dropStaging = [&] {
 			if (Staging != nullptr) gpu::ReleaseTransferBuffer(state.Device, std::exchange(Staging, nullptr));

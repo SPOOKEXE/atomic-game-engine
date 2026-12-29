@@ -43,9 +43,9 @@ namespace engine::render {
 		std::array<float, 4> Lights{};
 		uint64_t LightChanges = 0;
 		uint32_t Restless = 0;
-		// Whether paths are followed whole for as long, since those that end at other cells would
-		// bring the old light back. An empty table has none, and fills faster without.
-		bool Whole = false;
+		// Frames more its paths are followed whole, since those that end at other cells would bring
+		// the old light back. An empty table has none, and fills faster without.
+		uint32_t Whole = 0;
 	};
 
 	// The picture whose surfaces most of the paths start at.

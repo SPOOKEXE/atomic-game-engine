@@ -276,7 +276,7 @@ namespace engine::render {
 		uint32_t LightCount = 0, EmitterCount = 0;
 		// The emitters' area times radiance, summed.
 		float EmitterPower = 0.0f;
-		// Goes up when a lamp or the list of emitters is not what the device had.
+		// Goes up when a lamp, the list of emitters or where one of them is is not what the device had.
 		uint64_t LightChanges = 0;
 
 		// Plants held leaf by leaf, and those `GrowPlants` asked for that had no room.

@@ -283,7 +283,8 @@ paths end at the first cube that is known:
   light from there.
 - Where a wall goes through a cube, a short ray asks whether a place is on the same side of it
   as the light that was kept.
-- When a light changes, cubes average two paths for 16 frames where they average 32 at rest.
+- When a light changes or moves, cubes average two paths until 16 frames after, where they
+  average 32 at rest.
 - A cube nothing came by for 60 frames is given up.
 
 A table of 262,144 cubes takes 10.5 MB for each view and never grows. With no room left in it

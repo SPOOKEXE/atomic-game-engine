@@ -178,6 +178,47 @@ TEST_CASE("a camera that turns round finds the light there", "[render][gpu][rayt
 	}
 }
 
+// Cells hold the light of a lamp where it was, so one that moves must be followed as fast as by
+// paths that keep nothing.
+TEST_CASE("light kept by place follows a lamp that moves", "[render][gpu][raytrace][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	FurnishRoom(stage);
+	stage.View.CameraFrame.Position = {0, 0, -0.5f};
+	constexpr float FROM = -2.5f, TO = 2.5f;
+	constexpr int STEPS = 60;
+	const auto lampAt = [&](float x) { stage.Rows.back().Frame.Position.X = x; };
+	lampAt(TO);
+	const HdrImage truth = TracedTruth(stage, 2048, 16);
+	truth.Save("lamp-moved-reference");
+	for (const char *name : {"Ray Traced Quality", "Path Traced"}) {
+		// As it arrives, and half a second later.
+		float moving[2]{}, later[2]{};
+		for (const bool caches : {false, true}) {
+			stage.Use(Traced(name, caches));
+			stage.View.Slot = caches ? 1 : 2;
+			lampAt(FROM);
+			for (int frame = 0; frame < 60; ++frame)
+				stage.Draw();
+			for (int step = 1; step <= STEPS; ++step) {
+				lampAt(FROM + (TO - FROM) * float(step) / float(STEPS));
+				stage.Draw();
+			}
+			const HdrImage arrived = stage.Capture("image-export");
+			arrived.Save(std::string(caches ? "lamp-moved-" : "lamp-moved-without-") + name);
+			moving[caches] = DisplayError(arrived, truth);
+			for (int frame = 0; frame < 32; ++frame)
+				stage.Draw();
+			later[caches] = DisplayError(stage.Capture("image-export"), truth);
+		}
+		UNSCOPED_INFO(
+			name << ": as it arrives " << moving[1] << ", without " << moving[0] << ", later " << later[1]
+				 << ", without " << later[0]
+		);
+		CHECK(moving[1] <= 1.05f * moving[0]);
+		CHECK(later[1] <= later[0]);
+	}
+}
+
 // A camera that crosses a wide floor comes to ever new cells. Those it left are given up, and
 // the table is as large on the last frame as on the first.
 TEST_CASE("light kept by place stays within its table", "[render][gpu][raytrace][.]") {
