@@ -3466,6 +3466,7 @@ namespace studio {
 
 					{
 						ENGINE_PROFILE_CAT("effect ribbons", engine::core::ProfileCategory::Particles);
+						(void)engine::effects::BuildRibbons(store, eye.Position, float(store.Time().Elapsed));
 						const std::span<const engine::effects::RibbonVertex> vertices =
 							engine::effects::RibbonStream(store);
 						RibbonVertices.assign(vertices.begin(), vertices.end());
@@ -3780,6 +3781,9 @@ namespace studio {
 										localFieldCollected = true;
 									}
 								});
+							(void)engine::effects::BuildRibbons(
+								store, eye.Position, float(store.Time().Elapsed)
+							);
 							const auto vertices = engine::effects::RibbonStream(store);
 							RibbonVertices.assign(vertices.begin(), vertices.end());
 							const auto runs = engine::effects::RibbonRuns(store);

@@ -1553,8 +1553,8 @@ namespace client {
 		// already exactly what the renderer takes, so copying it would be moving
 		// the vertices twice to gain nothing.
 		//
-		// Valid for the frame and only for the frame: `BuildRibbons` clears and
-		// refills the buffer in the next `PreRender`, which runs after `Render`.
+		// Valid for the frame and only for the frame: collecting the next one
+		// clears and refills the buffer, after `Render`.
 		std::span<const engine::effects::RibbonVertex> RibbonVertices;
 		std::span<const engine::effects::RibbonRun> RibbonRuns;
 

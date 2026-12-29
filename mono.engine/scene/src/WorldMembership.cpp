@@ -554,7 +554,6 @@ namespace engine::scene {
 				{},
 				{},
 				{"aim-surface-cameras",
-				 "build-ribbons",
 				 "collect-instances",
 				 "collect-replicated",
 				 "evaluate-animations",

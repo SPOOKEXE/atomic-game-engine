@@ -707,28 +707,15 @@ namespace client {
 				(void)engine::effects::StepDecals(world, static_cast<float>(world.Time().Delta));
 			});
 			scheduler.SetCategory("step-decals", engine::core::ProfileCategory::Particles);
-			// The `PreRender` half of the pair above. `build-ribbons` depends on
-			// it, so everything the host reads after `Present` -
-			// `render::CollectLights`, `CollectParticleBatches` - see a frame
-			// resolved against the transforms this frame is being drawn with.
+			// The `PreRender` half of the pair above, so everything the host reads
+			// after `Present` - `effects::BuildRibbons`, `render::CollectLights`,
+			// `CollectParticleBatches` - sees a frame resolved against the
+			// transforms this frame is being drawn with. Ribbons are built by
+			// whoever draws them, as they turn to the eye and a world may be seen
+			// by several.
 			scheduler.Add("resolve-attachments", Phase::PreRender, [](Store &world) {
 				(void)engine::scene::ResolveAttachments(world);
 			});
-			scheduler.Add(
-				"build-ribbons",
-				Phase::PreRender,
-				[](Store &world) {
-					const auto *active = world.Resource<ActiveCamera>();
-					CFrame eye;
-					const bool hasEye =
-						active != nullptr && engine::scene::ResolveViewEye(world, active->Entity, eye);
-					(void)engine::effects::BuildRibbons(
-						world, hasEye ? eye.Position : Vector3::Zero, static_cast<float>(world.Time().Elapsed)
-					);
-				},
-				SystemOrder{{}, {"resolve-attachments"}}
-			);
-			scheduler.SetCategory("build-ribbons", engine::core::ProfileCategory::Particles);
 		}
 
 		// The two resources a script writes `UserInputService` through.
@@ -1021,7 +1008,9 @@ namespace client {
 			"collect-instances",
 			Phase::PreRender,
 			[](engine::ecs::Store &store) { engine::render::CollectInstances(store); },
-			SystemOrder{{}, {"resolve-materials", "aim-surface-cameras", "build-ribbons", "resolve-bones"}}
+			SystemOrder{
+				{}, {"resolve-materials", "aim-surface-cameras", "resolve-attachments", "resolve-bones"}
+			}
 		);
 		return true;
 	}
@@ -1386,7 +1375,9 @@ namespace client {
 			"collect-instances",
 			Phase::PreRender,
 			[](engine::ecs::Store &store) { engine::render::CollectInstances(store); },
-			SystemOrder{{}, {"resolve-materials", "aim-surface-cameras", "build-ribbons", "resolve-bones"}}
+			SystemOrder{
+				{}, {"resolve-materials", "aim-surface-cameras", "resolve-attachments", "resolve-bones"}
+			}
 		);
 	}
 }

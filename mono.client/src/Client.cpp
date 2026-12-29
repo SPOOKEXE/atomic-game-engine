@@ -4360,8 +4360,9 @@ namespace client {
 
 					// **The ribbons are taken as spans rather than copied**,
 					// which is safe for the frame and only for the frame:
-					// `BuildRibbons` clears and refills the buffer in the next
-					// `PreRender`, and `Render` is called before that.
+					// the next frame that comes by here refills the buffer, and
+					// `Render` is called before that.
+					(void)engine::effects::BuildRibbons(store, eye, float(store.Time().Elapsed));
 					RibbonVertices = engine::effects::RibbonStream(store);
 					RibbonRuns = engine::effects::RibbonRuns(store);
 
