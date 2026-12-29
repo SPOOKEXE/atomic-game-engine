@@ -105,6 +105,7 @@ endforeach()
 # `Magic.luau` has no trace of `MagicCore` in it. `<demo>/<library>`, one a line.
 set(shared_libraries
 	Island/DemoViews
+	LightScattering/DemoViews
 	Oasis/DemoViews
 	Magic/MagicCore
 	Magic/TerrainCore

@@ -49,7 +49,8 @@ vector with a dot, as in `position.xz`. The inputs are `uv`, `meshuv`, `normal`,
 of a statement is its place on the canvas.
 
 The outputs, which are also the fields of `base`, are `Albedo`, `Normal`, `Roughness`, `Metalness`,
-`Occlusion`, `Specular`, `Emissive`, `Alpha`, `Height`, `User` and `Custom0` to `Custom3`.
+`Occlusion`, `Specular`, `Emissive`, `Alpha`, `Height`, `User`, `Scattering`, `Sparkle` and `Custom0`
+to `Custom3`. [LIGHT_SCATTERING.md](LIGHT_SCATTERING.md) says what `Scattering` and `Sparkle` do.
 
 | Operations | What they do |
 |---|---|

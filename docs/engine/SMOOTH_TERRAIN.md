@@ -80,6 +80,9 @@ and softer. Bumps too small to see far off make the ground rougher there instead
 it has no bright patch towards the sun. Where two layers meet, the height maps decide
 which one shows, so grass fills the gaps between stones first.
 
+A material's `Sparkle` and `Scattering` come with it: grains of sand flash in the sun. See
+[LIGHT_SCATTERING.md](LIGHT_SCATTERING.md).
+
 A layer without a material is its plain `Color`. Until the maps of a named material arrive,
 and where it was never published, the `Color` tints a plain brown of the usual brightness
 of ground instead.

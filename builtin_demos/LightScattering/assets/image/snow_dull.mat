@@ -1,0 +1,3 @@
+# The snow of snow.mat without its crystals and without light in it, to compare.
+colour = snow.imagegraph#colour
+normal = snow.imagegraph#normal

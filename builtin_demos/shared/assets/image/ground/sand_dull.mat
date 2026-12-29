@@ -1,0 +1,8 @@
+# The sand of sand.mat with nothing in it that flashes or lets light through, to compare.
+colour = sand.imagegraph#colour
+normal = sand.imagegraph#normal
+packed_pbr = sand.imagegraph#surface
+packed_roughness = r
+packed_occlusion = g
+packed_height = b
+packed_metalness = none

@@ -6,3 +6,7 @@ packed_roughness = r
 packed_occlusion = g
 packed_height = b
 packed_metalness = none
+# Dry grains that flash in the sun, and light that softens the edge of shade.
+sparkle = 0.55
+sparkle_grains = 520
+scattering = 0.2

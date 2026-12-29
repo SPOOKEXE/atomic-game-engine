@@ -24,6 +24,10 @@ may want its grass greener or its rock darker.
 A graph has three outputs: `colour`, `normal`, and `surface` with roughness, occlusion and height in
 its red, green and blue. All are 1024 pixels a side but `surface`, which is 512. They tile.
 
+`sand`, `ripples` and `beach` also scatter light: `sparkle` and `sparkle_grains` in their `.mat` make dry
+grains flash in the sun, and `scattering` softens the edge of shade. See
+[LIGHT_SCATTERING.md](../../../../../docs/engine/LIGHT_SCATTERING.md).
+
 ## Change one
 
 Open the `.imagegraph` in Studio's Image Composer, change it and save. The next build bakes it.

@@ -1,0 +1,10 @@
+{"version":3,"precision":"wide","nodes":[
+{"id":"flow","kind":"image.noise","inputs":[],"position":[0,0],"properties":{"width":512,"height":512,"type":"gradient","scale":5,"octaves":4,"lacunarity":2,"gain":0.5,"seed":21,"seamless":true}},
+{"id":"veins","kind":"image.levels","inputs":["flow"],"position":[220,0],"properties":{"input_minimum":0.44,"input_maximum":0.56,"output_minimum":0,"output_maximum":1,"gamma":1,"clamp":true,"channels":"rgb"}},
+{"id":"plain","kind":"image.levels","inputs":["veins"],"position":[440,150],"properties":{"input_minimum":0,"input_maximum":1,"output_minimum":1,"output_maximum":0.2,"gamma":1,"clamp":true,"channels":"rgb"}},
+{"id":"paint","kind":"image.ramp","inputs":["veins"],"position":[440,0],"properties":{"factor":"red","interpolation":"linear","stops":[{"position":0,"colour":[84,40,128,255]},{"position":1,"colour":[168,96,190,255]}]}},
+{"id":"map","kind":"image.channels","inputs":["veins","plain"],"position":[660,150],"properties":{"picks":["0.r","1.r","zero","one"]}}
+],"outputs":[
+{"name":"colour","node":"paint","space":"srgb","format":"rgba8"},
+{"name":"scatter","node":"map","space":"linear","format":"rgba8"}
+],"parameters":[],"bindings":[]}
