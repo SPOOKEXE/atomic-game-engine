@@ -1,7 +1,9 @@
 // Opens the page in a headless Chrome, waits, and answers what it said and showed.
 //
 //   node check.mjs URL [--picture=FILE.png] [--seconds=20] [--settle=2] [--until=REGEX]
-//                      [--keys=w:1500,space:100] [--arg=--chrome-switch]... [--all]
+//                      [--keys=w:1500,space:100] [--arg=--chrome-switch]... [--all] [--card]
+//
+// Draws in software, which any machine can. --card draws on the graphics card, on Linux through Vulkan.
 //
 // Ends with 1 when the page threw, the client logged an error, WebGPU refused something or no
 // picture came. $CHROME names the browser; scripts/browser-setup.sh --chrome fetches one.
@@ -14,13 +16,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const options = { picture: "", seconds: 20, settle: 2, until: "", keys: "", arg: [], all: false };
+const options = { picture: "", seconds: 20, settle: 2, until: "", keys: "", arg: [], all: false, card: false };
 let url = "";
 for (const given of process.argv.slice(2)) {
 	const named = /^--([a-z]+)(?:=(.*))?$/s.exec(given);
 	if (!named) url = given;
 	else if (named[1] === "arg") options.arg.push(named[2]);
-	else if (named[1] === "all") options.all = true;
+	else if (named[1] === "all" || named[1] === "card") options[named[1]] = true;
 	else if (named[1] in options) options[named[1]] = named[2];
 	else throw new Error(`unknown option ${given}`);
 }
@@ -34,6 +36,8 @@ const browser = spawn(
 		"--headless=new", "--no-first-run", "--disable-sync", `--user-data-dir=${profile}`,
 		"--remote-debugging-pipe", "--enable-unsafe-webgpu", "--use-angle=gl-egl",
 		"--ozone-platform=headless", "--window-size=1280,800", "--autoplay-policy=no-user-gesture-required",
+		// Without its own drawing on the card, a headless Chrome can read the canvas of a page that has.
+		...(options.card ? ["--enable-features=Vulkan", "--disable-gpu-compositing"] : []),
 		...options.arg, "about:blank",
 	],
 	{ stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] },
@@ -129,11 +133,18 @@ for (const press of options.keys.split(",").filter(Boolean)) {
 	await sleep(Number(held) / 1000);
 	await send("Input.dispatchKeyEvent", { type: "keyUp", ...event }, session);
 }
-if (options.picture) {
-	const picture = await send("Page.captureScreenshot", { format: "png" }, session);
-	fs.writeFileSync(options.picture, Buffer.from(picture.result.data, "base64"));
-}
 shown = await ask(state);
+if (options.picture) {
+	// A screenshot misses a canvas that was drawn on the card.
+	const canvas = `(() => { const from = document.getElementById("canvas"), to = document.createElement("canvas");
+		to.width = from.width; to.height = from.height; to.getContext("2d").drawImage(from, 0, 0);
+		return to.toDataURL("image/png").split(",")[1]; })()`;
+	const picture =
+		options.card && shown === "playing"
+			? await ask(canvas)
+			: (await send("Page.captureScreenshot", { format: "png" }, session)).result.data;
+	fs.writeFileSync(options.picture, Buffer.from(picture, "base64"));
+}
 for (const [text, times] of lines) if (times > 2) console.log(`${times} times: ${text.slice(0, 160)}`);
 console.log(`${why}, now ${shown || "no page"}, ${faults} faults`);
 
