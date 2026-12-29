@@ -436,35 +436,6 @@ TEST_CASE(
 	CHECK(late == alone);
 }
 
-TEST_CASE("bushes up to three metres and a half give way and trees do not", "[vegetation][streaming]") {
-	const auto strengths = [](const char *species, float height) {
-		VegetationLayer layer = Garden::Small();
-		layer.Species = species;
-		layer.Density = 3.0f;
-		layer.TrailSeconds = 30.0f;
-		Garden garden("vegetation_streaming.gives", layer);
-		garden.Hills();
-		SpeciesRecipe recipe = *FindBuiltInSpecies(species);
-		if (height > 0.0f) recipe.Height = height;
-		// Hazel grows under trees, and none stand here.
-		recipe.Light = {0.0f, 0.1f, 1.0f, 1.1f};
-		REQUIRE(StoreSpecies(garden.World, recipe) != NULL_ENTITY);
-		garden.Settle();
-		std::set<float> found;
-		for (const Garden::Drawn &plant : garden.Plants(true)) {
-			found.insert(plant.Kind.BendStrength);
-			// What does not give way has no trail either.
-			CHECK(plant.Kind.TrailSeconds == (plant.Kind.BendStrength > 0.0f ? 30.0f : 0.0f));
-		}
-		REQUIRE_FALSE(found.empty());
-		return found;
-	};
-	CHECK(*strengths("Hazel", 0.0f).begin() > 0.9f);
-	CHECK(*strengths("Hazel", 3.4f).begin() > 0.9f);
-	CHECK(*strengths("Hazel", 5.0f).rbegin() == 0.0f);
-	CHECK(*strengths("Birch", 0.0f).rbegin() == 0.0f);
-}
-
 TEST_CASE("what stands round a viewer is told as it would be worked out", "[vegetation][streaming]") {
 	Garden garden("vegetation_streaming.standing");
 	Store &store = garden.World;

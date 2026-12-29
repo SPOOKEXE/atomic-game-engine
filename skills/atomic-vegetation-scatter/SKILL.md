@@ -45,7 +45,7 @@ Limits: 16384 plants a batch (cut by 64 m tiles), 2048 batches and 1048576 plant
 | Fell and pick | `Harvest`, `Clear`, `Restore`; `PlantsCleared`, `PlantsRestored`, `LayerGrown` | Saved and replicated, 1024 places a layer. A felled tree just vanishes. |
 | One plant | `CreatePlant(species, {Seed, Age, Season, CFrame, Collide})`, `CreatePlantMesh` | A `Model` with 4 LODs, or one level as `EditableMesh`. Use it to animate a fall. |
 | Distance | `ViewDistance` (stemmed, 400 m is much), `FarDistance` (canopy trees, default 1000, up to 4096, 0 off), `GroundDistance`, `DetailScale` | Lower `GroundDistance` first. |
-| Trunks, walkers | `Collide`, `Bend`, `BendStrength`, `TrailSeconds` | Trunks exist within 56 m of a viewer. Bushes up to 3.5 m part at a body, trees never. |
+| Trunks, walkers | `Collide`, `Bend`, `BendStrength` | Trunks exist within 56 m of a viewer. `Bend` moves plants under 2 m only. |
 | Cost | `GetStats(layer)`; `Undrawn` above 0 means too many plants | `CrownShade` on the layer too. |
 | Studio | Windows, Engine, Vegetation | Species editor and climate maps. |
 
