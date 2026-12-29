@@ -4,29 +4,43 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <filesystem>
 #include <fstream>
-#include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <studio/RobloxImport.hpp>
 #include <system_error>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
 namespace studio {
 	namespace {
-		struct RojoTrace {
-			std::vector<const engine::bake::RobloxInstance *> Nodes;
-			bool Ambiguous = false;
+		constexpr size_t NO_SCRIPT = static_cast<size_t>(-1);
+
+		// One instance the project describes. Only ready scripts and what holds
+		// them are described; everything else stays in the place.
+		struct RojoDescribed {
+			const engine::bake::RobloxInstance *Instance = nullptr;
+			// Row in `RobloxModel::Scripts`, or `NO_SCRIPT` for a container.
+			size_t Script = NO_SCRIPT;
+			std::vector<RojoDescribed> Children;
+		};
+
+		// One file of the project besides the scripts and the project document.
+		struct RojoMetaFile {
+			std::filesystem::path Path;
+			nlohmann::json Document;
 		};
 
 		struct RobloxRojoPlan {
 			std::vector<RobloxRojoSubject> Subjects;
-			std::vector<RojoTrace> Traces;
+			std::vector<RojoMetaFile> MetaFiles;
+			// The project document's `tree`.
+			nlohmann::json Tree;
 		};
 
 		bool IsRojoServiceRoot(std::string_view className) {
@@ -48,11 +62,6 @@ namespace studio {
 			return std::find(ROOTS.begin(), ROOTS.end(), className) != ROOTS.end();
 		}
 
-		bool IsSimpleRojoContainer(std::string_view className) {
-			return className == "Folder" || className == "StarterPlayerScripts" ||
-				   className == "StarterCharacterScripts" || className == "PlayerScripts";
-		}
-
 		const char *RojoScriptSuffix(std::string_view className) {
 			if (className == "Script") {
 				return ".server.luau";
@@ -63,208 +72,357 @@ namespace studio {
 			return className == "ModuleScript" ? ".luau" : nullptr;
 		}
 
-		void Invalidate(RobloxRojoSubject &subject, std::string reason) {
-			if (!subject.Valid) {
-				return;
+		const engine::bake::RobloxValue *
+		PropertyValue(const engine::bake::RobloxInstance &instance, std::string_view name) {
+			for (const engine::bake::RobloxProperty &property : instance.Properties) {
+				if (property.Name == name) {
+					return &property.Value;
+				}
 			}
-			subject.Valid = false;
-			subject.Reason = std::move(reason);
+			return nullptr;
 		}
 
-		RobloxRojoPlan BuildRobloxRojoPlan(const engine::bake::RobloxModel &model) {
-			std::unordered_map<std::string, std::vector<RojoTrace>> scriptNodes;
-			std::vector<const engine::bake::RobloxInstance *> ancestry;
-
-			const auto collect =
-				[&](const auto &self, const engine::bake::RobloxInstance &node, bool ambiguous) -> void {
-				ancestry.push_back(&node);
-				if (RojoScriptSuffix(node.ClassName) != nullptr) {
-					std::string path;
-					for (const engine::bake::RobloxInstance *part : ancestry) {
-						if (!path.empty()) {
-							path += '/';
-						}
-						path += part->Name;
-					}
-					scriptNodes[path].push_back(RojoTrace{ancestry, ambiguous});
+		// Whether bytes are UTF-8. Rojo fails a whole build over one file that is
+		// not, and a JSON document cannot hold a name that is not.
+		bool IsUtf8(std::string_view text) {
+			for (size_t index = 0; index < text.size();) {
+				const auto first = static_cast<unsigned char>(text[index++]);
+				if (first < 0x80) {
+					continue;
 				}
-
-				if (node.Children.size() == 1) {
-					self(self, node.Children.front(), ambiguous);
-				} else if (!node.Children.empty()) {
-					std::unordered_map<std::string, size_t> childNames;
-					for (const engine::bake::RobloxInstance &child : node.Children) {
-						childNames[child.Name]++;
-					}
-					for (const engine::bake::RobloxInstance &child : node.Children) {
-						self(self, child, ambiguous || childNames[child.Name] > 1);
-					}
+				const size_t extra = first >= 0xC2 && first <= 0xDF	  ? 1
+									 : first >= 0xE0 && first <= 0xEF ? 2
+									 : first >= 0xF0 && first <= 0xF4 ? 3
+																	  : 0;
+				if (extra == 0 || index + extra > text.size()) {
+					return false;
 				}
-				ancestry.pop_back();
-			};
-
-			std::unordered_map<std::string, size_t> rootNames;
-			if (model.Roots.size() > 1) {
-				for (const engine::bake::RobloxInstance &root : model.Roots) {
-					rootNames[root.Name]++;
+				const auto second = static_cast<unsigned char>(text[index]);
+				// Overlong forms, surrogates and values past U+10FFFF all show in
+				// the second byte.
+				if ((first == 0xE0 && second < 0xA0) || (first == 0xED && second > 0x9F) ||
+					(first == 0xF0 && second < 0x90) || (first == 0xF4 && second > 0x8F)) {
+					return false;
+				}
+				for (size_t part = 0; part < extra; part++) {
+					if ((static_cast<unsigned char>(text[index++]) & 0xC0) != 0x80) {
+						return false;
+					}
 				}
 			}
-			for (const engine::bake::RobloxInstance &root : model.Roots) {
-				collect(collect, root, model.Roots.size() > 1 && rootNames[root.Name] > 1);
+			return true;
+		}
+
+		// The properties Rojo would otherwise give their default. It writes
+		// `RunContext` on every `.server.luau`, so a live sync would reset one
+		// this does not name.
+		nlohmann::json ScriptProperties(const engine::bake::RobloxInstance &script) {
+			nlohmann::json properties = nlohmann::json::object();
+			const engine::bake::RobloxValue *disabled = PropertyValue(script, "Disabled");
+			if (disabled != nullptr && disabled->Kind() == engine::bake::RobloxValueKind::Bool &&
+				disabled->As<bool>()) {
+				properties["Disabled"] = true;
 			}
+			const engine::bake::RobloxValue *context = PropertyValue(script, "RunContext");
+			if (context != nullptr && context->Kind() == engine::bake::RobloxValueKind::Text &&
+				context->As<std::string>() != "Legacy") {
+				properties["RunContext"] = context->As<std::string>();
+			}
+			return properties;
+		}
 
-			RobloxRojoPlan plan;
-			plan.Subjects.reserve(model.Scripts.size());
-			plan.Traces.resize(model.Scripts.size());
-			for (size_t index = 0; index < model.Scripts.size(); index++) {
-				const engine::bake::RobloxScript &script = model.Scripts[index];
-				RobloxRojoSubject subject;
-				subject.InstancePath = script.InstancePath;
-				subject.ClassName = script.ClassName;
+		// Whether a script is `Name/init.luau` rather than `Name.luau`: always
+		// when it holds scripts, and also where Rojo reads the plain file wrong.
+		// A file named `init` becomes its folder, a module named `Tool.server`
+		// becomes a `Script`, and Rojo puts the metadata of `Boot/Boot.luau` on
+		// `Boot/init.luau` too.
+		bool NeedsOwnFolder(const RojoDescribed &script, const engine::bake::RobloxInstance *holder) {
+			const std::string name = Lowercase(script.Instance->Name);
+			if (!script.Children.empty() || name == "init") {
+				return true;
+			}
+			if (holder != nullptr && RojoScriptSuffix(holder->ClassName) != nullptr &&
+				Lowercase(holder->Name) == name) {
+				return true;
+			}
+			return script.Instance->ClassName == "ModuleScript" &&
+				   (name.ends_with(".server") || name.ends_with(".client") || name.ends_with(".plugin"));
+		}
 
-				const auto found = scriptNodes.find(script.InstancePath);
-				if (found == scriptNodes.end() || found->second.empty()) {
+		// Decides which scripts a project can hold, then where each one goes.
+		class RojoPlanner {
+		  public:
+			explicit RojoPlanner(const engine::bake::RobloxModel &model) : Model(model) {
+				Plan.Subjects.reserve(model.Scripts.size());
+				for (size_t index = 0; index < model.Scripts.size(); index++) {
+					RobloxRojoSubject subject;
+					subject.InstancePath = model.Scripts[index].InstancePath;
+					subject.ClassName = model.Scripts[index].ClassName;
 					subject.Reason = "not attached to a decoded script instance";
-					plan.Subjects.push_back(std::move(subject));
-					continue;
+					Plan.Subjects.push_back(std::move(subject));
+					Rows[Plan.Subjects.back().InstancePath].push_back(index);
 				}
-				if (found->second.size() != 1 || found->second.front().Ambiguous) {
-					subject.Reason = "duplicate instance names make this hierarchy ambiguous";
-					plan.Subjects.push_back(std::move(subject));
-					continue;
-				}
-
-				const RojoTrace &trace = found->second.front();
-				plan.Traces[index] = trace;
-				if (trace.Nodes.back()->ClassName != script.ClassName) {
-					subject.Reason = "decoded script class does not match its hierarchy";
-					plan.Subjects.push_back(std::move(subject));
-					continue;
-				}
-				if (trace.Nodes.size() < 2 || !IsRojoServiceRoot(trace.Nodes.front()->ClassName)) {
-					subject.Reason = "not under a supported Roblox service root";
-					plan.Subjects.push_back(std::move(subject));
-					continue;
-				}
-
-				bool simple = true;
-				for (size_t depth = 1; depth + 1 < trace.Nodes.size(); depth++) {
-					if (!IsSimpleRojoContainer(trace.Nodes[depth]->ClassName)) {
-						subject.Reason =
-							"parent " + trace.Nodes[depth]->ClassName + " needs a complex Rojo hierarchy";
-						simple = false;
-						break;
-					}
-				}
-				if (!simple) {
-					plan.Subjects.push_back(std::move(subject));
-					continue;
-				}
-
-				for (const engine::bake::RobloxInstance *part : trace.Nodes) {
-					if (!IsPortableRojoName(part->Name)) {
-						subject.Reason = part->Name + " is not a safe Rojo file name";
-						simple = false;
-						break;
-					}
-				}
-				const std::string foldedName = Lowercase(trace.Nodes.back()->Name);
-				if (simple && foldedName == "init") {
-					subject.Reason = "init would turn its parent into the script";
-					simple = false;
-				}
-				if (simple && script.ClassName == "ModuleScript" &&
-					(foldedName.ends_with(".server") || foldedName.ends_with(".client"))) {
-					subject.Reason = "the module name would change its Rojo script class";
-					simple = false;
-				}
-				if (!simple) {
-					plan.Subjects.push_back(std::move(subject));
-					continue;
-				}
-
-				std::filesystem::path sourcePath("src");
-				for (size_t depth = 0; depth + 1 < trace.Nodes.size(); depth++) {
-					sourcePath /= trace.Nodes[depth]->Name;
-				}
-				sourcePath /= trace.Nodes.back()->Name + std::string(RojoScriptSuffix(script.ClassName));
-				subject.SourcePath = std::move(sourcePath);
-				subject.Valid = true;
-				plan.Subjects.push_back(std::move(subject));
 			}
 
-			std::unordered_map<std::string, std::vector<size_t>> files;
-			std::unordered_map<std::string, std::vector<size_t>> directories;
-			std::unordered_map<std::string, std::string> directorySpellings;
-			std::unordered_set<std::string> directoryCollisions;
-			for (size_t index = 0; index < plan.Subjects.size(); index++) {
-				const RobloxRojoSubject &subject = plan.Subjects[index];
-				if (!subject.Valid) {
-					continue;
-				}
-				files[Lowercase(subject.SourcePath.generic_string())].push_back(index);
-				for (std::filesystem::path directory = subject.SourcePath.parent_path(); !directory.empty();
-					 directory = directory.parent_path()) {
-					const std::string spelling = directory.generic_string();
-					const std::string key = Lowercase(spelling);
-					directories[key].push_back(index);
-					const auto [known, inserted] = directorySpellings.try_emplace(key, spelling);
-					if (!inserted && known->second != spelling) {
-						directoryCollisions.insert(key);
+			RobloxRojoPlan Build() {
+				std::vector<RojoDescribed> services;
+				for (const engine::bake::RobloxInstance &root : Model.Roots) {
+					std::optional<RojoDescribed> described = Describe(root, {});
+					if (!described) {
+						continue;
 					}
-					if (directoryCollisions.contains(key)) {
-						for (const size_t conflict : directories[key]) {
-							Invalidate(plan.Subjects[conflict], "case-only directory names collide on disk");
+					if (described->Script != NO_SCRIPT || !IsRojoServiceRoot(root.ClassName)) {
+						Refuse(*described, root.Name + " is not a supported Roblox service");
+						continue;
+					}
+					services.push_back(std::move(*described));
+				}
+				RefuseClashes(Model.Roots, services, nullptr);
+
+				Plan.Tree = {{"$className", "DataModel"}, {"$ignoreUnknownInstances", true}};
+				for (const RojoDescribed &service : services) {
+					PlaceInProject(service, "src", nullptr, Plan.Tree);
+				}
+				return std::move(Plan);
+			}
+
+		  private:
+			// Marks every script of a subtree invalid. The reason names the
+			// instance at fault, which may be above the script.
+			void Refuse(const RojoDescribed &node, const std::string &reason) {
+				if (node.Script != NO_SCRIPT) {
+					Plan.Subjects[node.Script].Reason = reason;
+				}
+				for (const RojoDescribed &child : node.Children) {
+					Refuse(child, reason);
+				}
+			}
+
+			// The row of a script instance. Rows and instances both come in tree
+			// order, so scripts that share a path pair up by turn.
+			size_t TakeRow(const engine::bake::RobloxInstance &script, const std::string &path) {
+				const engine::bake::RobloxValue *source = PropertyValue(script, "Source");
+				if (source == nullptr || source->Kind() != engine::bake::RobloxValueKind::Text) {
+					return NO_SCRIPT;
+				}
+				const auto rows = Rows.find(path);
+				if (rows == Rows.end() || rows->second.empty()) {
+					return NO_SCRIPT;
+				}
+				const size_t row = rows->second.front();
+				rows->second.pop_front();
+				return row;
+			}
+
+			// The part of a subtree a project can hold, or nothing. Works from
+			// the leaves up, so a clash counts only between instances that both
+			// still hold a ready script.
+			std::optional<RojoDescribed>
+			Describe(const engine::bake::RobloxInstance &node, const std::string &above) {
+				const std::string path = above.empty() ? node.Name : above + "/" + node.Name;
+				const bool script = RojoScriptSuffix(node.ClassName) != nullptr;
+				RojoDescribed described{&node, script ? TakeRow(node, path) : NO_SCRIPT, {}};
+				for (const engine::bake::RobloxInstance &child : node.Children) {
+					if (std::optional<RojoDescribed> inner = Describe(child, path)) {
+						described.Children.push_back(std::move(*inner));
+					}
+				}
+				RefuseClashes(node.Children, described.Children, &node);
+
+				if (script && described.Script == NO_SCRIPT) {
+					Refuse(described, node.Name + " has no source to write");
+					return std::nullopt;
+				}
+				if (!script && described.Children.empty()) {
+					return std::nullopt;
+				}
+				if (!IsPortableRojoName(node.Name)) {
+					Refuse(
+						described,
+						(IsUtf8(node.Name) ? node.Name : "a name that is not UTF-8") +
+							" is not a safe Rojo file name"
+					);
+					return std::nullopt;
+				}
+				if (script) {
+					RobloxRojoSubject &subject = Plan.Subjects[described.Script];
+					if (subject.ClassName != node.ClassName) {
+						Refuse(described, "decoded script class does not match its hierarchy");
+						return std::nullopt;
+					}
+					if (!IsUtf8(Model.Scripts[described.Script].Source)) {
+						Refuse(
+							described, "the source of " + node.Name + " is not UTF-8, which Rojo cannot read"
+						);
+						return std::nullopt;
+					}
+				}
+				return described;
+			}
+
+			// Refuses described siblings that a project cannot tell apart, and
+			// drops them from `described`.
+			//
+			// Rojo finds a live instance by name and class, so a sibling that
+			// shares both is ambiguous even when it holds no script. A sibling of
+			// another class is only in the way when the project describes it too.
+			void RefuseClashes(
+				const std::vector<engine::bake::RobloxInstance> &siblings,
+				std::vector<RojoDescribed> &described,
+				const engine::bake::RobloxInstance *holder
+			) {
+				if (described.empty() || siblings.size() < 2) {
+					return;
+				}
+				std::unordered_map<std::string, size_t> twins;
+				for (const engine::bake::RobloxInstance &sibling : siblings) {
+					twins[sibling.ClassName + "\n" + sibling.Name]++;
+				}
+				std::vector<std::string> reasons(described.size());
+				std::unordered_map<std::string, size_t> claims;
+				for (size_t index = 0; index < described.size(); index++) {
+					const engine::bake::RobloxInstance &node = *described[index].Instance;
+					if (twins[node.ClassName + "\n" + node.Name] > 1) {
+						reasons[index] = "ambiguous: more than one " + node.ClassName + " named " +
+										 node.Name + " in the same parent";
+						continue;
+					}
+					const auto claim = [&](const std::string &name) {
+						const auto [known, added] = claims.try_emplace(Lowercase(name), index);
+						if (added || known->second == index) {
+							return;
 						}
+						const std::string &other = described[known->second].Instance->Name;
+						const std::string reason = "ambiguous: " + other + " and " + node.Name +
+												   " in the same parent need the same name on disk";
+						reasons[index] = reason;
+						reasons[known->second] = reason;
+					};
+					claim(node.Name);
+					if (described[index].Script != NO_SCRIPT && !NeedsOwnFolder(described[index], holder)) {
+						claim(node.Name + RojoScriptSuffix(node.ClassName));
+						claim(node.Name + ".meta.json");
 					}
+				}
+				std::vector<RojoDescribed> kept;
+				for (size_t index = 0; index < described.size(); index++) {
+					if (reasons[index].empty()) {
+						kept.push_back(std::move(described[index]));
+					} else {
+						Refuse(described[index], reasons[index]);
+					}
+				}
+				described = std::move(kept);
+			}
+
+			// Writes one service, container or outermost script into the project
+			// document, as a child of `parent`.
+			//
+			// A script node carries no `$className`: Rojo refuses one beside a
+			// `$path` that is not a plain folder. `$ignoreUnknownInstances` keeps
+			// a live sync from deleting what the project does not describe. Rojo
+			// clears it on a node with `$path`, so it is spelled out everywhere
+			// and a `$path` added later by hand deletes nothing.
+			void PlaceInProject(
+				const RojoDescribed &node,
+				const std::filesystem::path &directory,
+				const engine::bake::RobloxInstance *holder,
+				nlohmann::json &parent
+			) {
+				nlohmann::json &entry = parent[node.Instance->Name];
+				entry["$ignoreUnknownInstances"] = true;
+				if (node.Script != NO_SCRIPT) {
+					entry["$path"] = PlaceOnDisk(node, directory, holder).generic_string();
+					return;
+				}
+				entry["$className"] = node.Instance->ClassName;
+				for (const RojoDescribed &child : node.Children) {
+					PlaceInProject(child, directory / node.Instance->Name, node.Instance, entry);
 				}
 			}
-			for (const auto &[path, conflicts] : files) {
-				if (conflicts.size() > 1) {
-					for (const size_t conflict : conflicts) {
-						Invalidate(plan.Subjects[conflict], "two scripts map to the same Rojo file");
-					}
+
+			// Gives a script and all it holds their files. Inside a script the
+			// folders are the hierarchy, and `init.meta.json` carries what a
+			// project node would say.
+			// Returns the file or folder that stands for the instance.
+			std::filesystem::path PlaceOnDisk(
+				const RojoDescribed &node,
+				const std::filesystem::path &directory,
+				const engine::bake::RobloxInstance *holder
+			) {
+				const engine::bake::RobloxInstance &instance = *node.Instance;
+				const std::filesystem::path folder = directory / instance.Name;
+				const bool script = node.Script != NO_SCRIPT;
+				const bool file = script && !NeedsOwnFolder(node, holder);
+
+				nlohmann::json meta = nlohmann::json::object();
+				if (!instance.Children.empty()) {
+					meta["ignoreUnknownInstances"] = true;
 				}
-				if (const auto directory = directories.find(path); directory != directories.end()) {
-					for (const size_t conflict : conflicts) {
-						Invalidate(plan.Subjects[conflict], "a script file collides with a Rojo directory");
+				std::filesystem::path place = folder;
+				if (script) {
+					RobloxRojoSubject &subject = Plan.Subjects[node.Script];
+					const std::string suffix = RojoScriptSuffix(instance.ClassName);
+					if (file) {
+						place = directory / (instance.Name + suffix);
 					}
-					for (const size_t conflict : directory->second) {
-						Invalidate(plan.Subjects[conflict], "a Rojo directory collides with a script file");
+					subject.SourcePath = file ? place : folder / ("init" + suffix);
+					subject.Valid = true;
+					subject.Reason.clear();
+					if (nlohmann::json properties = ScriptProperties(instance); !properties.empty()) {
+						meta["properties"] = std::move(properties);
 					}
+				} else if (instance.ClassName != "Folder") {
+					meta["className"] = instance.ClassName;
 				}
+				if (!meta.empty()) {
+					Plan.MetaFiles.push_back(
+						{file ? directory / (instance.Name + ".meta.json") : folder / "init.meta.json",
+						 std::move(meta)}
+					);
+				}
+				for (const RojoDescribed &child : node.Children) {
+					PlaceOnDisk(child, folder, &instance);
+				}
+				return place;
 			}
-			return plan;
+
+			const engine::bake::RobloxModel &Model;
+			RobloxRojoPlan Plan;
+			// Rows of `Model.Scripts` by path, not yet paired with an instance.
+			std::unordered_map<std::string, std::deque<size_t>> Rows;
+		};
+
+		// `emitLegacyScripts` is written out because Rojo 8 is to change its
+		// default, which would turn every `LocalScript` into a `Script`.
+		nlohmann::json RojoProjectDocument(nlohmann::json tree, std::string_view projectName) {
+			return {
+				{"name", projectName.empty() ? "RobloxPlace" : std::string(projectName)},
+				{"emitLegacyScripts", true},
+				{"tree", std::move(tree)},
+			};
 		}
 
-		nlohmann::json RojoProjectDocument(const RobloxRojoPlan &plan, std::string_view projectName) {
-			nlohmann::json document{
-				{"name", projectName.empty() ? "RobloxPlace" : std::string(projectName)},
-				{"tree", nlohmann::json{{"$className", "DataModel"}}},
-			};
-			for (size_t index = 0; index < plan.Subjects.size(); index++) {
-				const RobloxRojoSubject &subject = plan.Subjects[index];
-				if (!subject.Valid) {
-					continue;
-				}
-				nlohmann::json *node = &document["tree"];
-				for (const engine::bake::RobloxInstance *part : plan.Traces[index].Nodes) {
-					nlohmann::json &child = (*node)[part->Name];
-					if (!child.is_object()) {
-						child = nlohmann::json::object();
-					}
-					child["$className"] = part->ClassName;
-					node = &child;
-				}
-				(*node)["$path"] = subject.SourcePath.generic_string();
-			}
-			return document;
+		// Writes one new file with its folders. False when the disk refuses.
+		bool WriteProjectFile(const std::filesystem::path &target, std::string_view text) {
+			std::error_code failed;
+			std::filesystem::create_directories(target.parent_path(), failed);
+			std::ofstream out(target, std::ios::binary | std::ios::trunc);
+			out.write(text.data(), static_cast<std::streamsize>(text.size()));
+			out.close();
+			return !failed && !out.fail();
+		}
+
+		// A document as the text of its file. A project name that is not UTF-8
+		// loses those bytes; every other text was checked before.
+		std::string DocumentText(const nlohmann::json &document) {
+			return document.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
 		}
 	}
 
 	bool IsPortableRojoName(std::string_view name) {
 		if (name.empty() || name == "." || name == ".." || name.front() == '.' || name.front() == '$' ||
-			name.back() == '.' || name.back() == ' ') {
+			name.back() == '.' || name.back() == ' ' || !IsUtf8(name)) {
 			return false;
 		}
 		for (const unsigned char character : name) {
@@ -273,7 +431,13 @@ namespace studio {
 			}
 		}
 
-		std::string reserved = Lowercase(name.substr(0, name.find('.')));
+		// A folder that holds one of these becomes a script or another project.
+		const std::string folded = Lowercase(name);
+		if (folded.starts_with("init.") || folded.starts_with("default.project.")) {
+			return false;
+		}
+
+		std::string reserved = folded.substr(0, folded.find('.'));
 		if (reserved == "con" || reserved == "prn" || reserved == "aux" || reserved == "nul") {
 			return false;
 		}
@@ -284,7 +448,7 @@ namespace studio {
 	}
 
 	std::vector<RobloxRojoSubject> RobloxRojoSubjects(const engine::bake::RobloxModel &model) {
-		return BuildRobloxRojoPlan(model).Subjects;
+		return RojoPlanner(model).Build().Subjects;
 	}
 
 	bool SetupRobloxRojoProject(
@@ -294,14 +458,14 @@ namespace studio {
 		RobloxRojoSetupResult &out,
 		std::string &error
 	) {
-		RobloxRojoPlan plan = BuildRobloxRojoPlan(model);
+		RobloxRojoPlan plan = RojoPlanner(model).Build();
 		const size_t ready = static_cast<size_t>(
 			std::count_if(plan.Subjects.begin(), plan.Subjects.end(), [](const RobloxRojoSubject &subject) {
 				return subject.Valid;
 			})
 		);
 		if (ready == 0) {
-			error = "no recovered script has a simple Rojo hierarchy";
+			error = "a Rojo project can hold none of the recovered scripts";
 			return false;
 		}
 
@@ -354,30 +518,20 @@ namespace studio {
 				continue;
 			}
 			const std::filesystem::path target = staging / subject.SourcePath;
-			std::filesystem::create_directories(target.parent_path(), filesystemError);
-			if (filesystemError) {
-				return fail("could not create " + target.parent_path().string());
-			}
-			std::ofstream source(target, std::ios::binary | std::ios::trunc);
-			if (source) {
-				source.write(
-					model.Scripts[index].Source.data(),
-					static_cast<std::streamsize>(model.Scripts[index].Source.size())
-				);
-			}
-			source.close();
-			if (!source) {
+			if (!WriteProjectFile(target, model.Scripts[index].Source)) {
 				return fail("could not write " + target.string());
 			}
 		}
-
-		const std::filesystem::path stagedProject = staging / "default.project.json";
-		std::ofstream project(stagedProject, std::ios::binary | std::ios::trunc);
-		if (project) {
-			project << RojoProjectDocument(plan, projectName).dump(2) << '\n';
+		for (const RojoMetaFile &meta : plan.MetaFiles) {
+			const std::filesystem::path target = staging / meta.Path;
+			if (!WriteProjectFile(target, DocumentText(meta.Document))) {
+				return fail("could not write " + target.string());
+			}
 		}
-		project.close();
-		if (!project) {
+		const std::filesystem::path stagedProject = staging / "default.project.json";
+		if (!WriteProjectFile(
+				stagedProject, DocumentText(RojoProjectDocument(std::move(plan.Tree), projectName))
+			)) {
 			return fail("could not write " + stagedProject.string());
 		}
 

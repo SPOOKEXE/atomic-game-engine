@@ -121,8 +121,11 @@ call `Enter` from a tree node.
 - `X.server.luau` is a `Script`, `X.client.luau` a `LocalScript`, and `X.luau` or `init.luau` a `ModuleScript`. A
   module is a sibling of `Script`, not a kind of it, or every library would run by itself. It is keyed by instance, so
   two copies hold two states.
-- A Rojo project is read and never written. One script opened in an external editor syncs both ways through its
-  staged file.
+- An existing Rojo project is read and never written. One script opened in an external editor syncs both ways through
+  its staged file.
+- `SetupRobloxRojoProject` writes a new project from a place. Check a change to it with the real `rojo build`: Rojo
+  stops on one bad node. It refuses `$className` beside a `$path` to a script, finds live instances by name and class,
+  and deletes unknown children of anything with a file unless told `ignoreUnknownInstances`.
 - Model files are parsed in `bake` and only mapped here. Keep foreign-format parsers out of the editor
   (`mono.engine/bake/AGENTS.md`). `.rbxm` and `.rbxmx` give one `RobloxModel` and share one mapping.
 - A Roblox place is read, analysed and built by `RobloxImportJob`, one background task at a time, in a `World` of its

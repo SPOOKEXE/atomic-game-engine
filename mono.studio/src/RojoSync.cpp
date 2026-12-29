@@ -1235,21 +1235,21 @@ namespace studio {
 		// is Rojo's rule: `Button.meta.json` patches whatever `Button.luau`,
 		// `Button.model.json` or `Button.txt` built. That is why one lookup
 		// serves every mapping below rather than each having its own.
+		//
+		// `name` is the file name without its mapped suffix, so a dot inside it
+		// stays: `v1.2.luau` is patched by `v1.2.meta.json`.
 		void ApplySidecar(
-			Store &store, const std::filesystem::path &file, Entity instance, RojoSyncReport &report
+			Store &store,
+			const std::filesystem::path &file,
+			const std::string &name,
+			Entity instance,
+			RojoSyncReport &report
 		) {
 			if (instance == NULL_ENTITY) {
 				return;
 			}
 
-			// The stem with every extension off: `Button.model.json` is
-			// `Button`, and so is `Button.luau`.
-			std::string stem = file.filename().string();
-			if (const size_t dot = stem.find('.'); dot != std::string::npos) {
-				stem.resize(dot);
-			}
-
-			const std::filesystem::path sidecar = file.parent_path() / (stem + ".meta.json");
+			const std::filesystem::path sidecar = file.parent_path() / (name + ".meta.json");
 
 			std::error_code missing;
 			if (!std::filesystem::is_regular_file(sidecar, missing)) {
@@ -1360,9 +1360,80 @@ namespace studio {
 
 			if (node != NULL_ENTITY) {
 				store.SetParent(node, parent);
-				ApplySidecar(store, file, node, report);
+				ApplySidecar(store, file, name, node, report);
 			}
 			return true;
+		}
+
+		ClassId ScriptClassOf(bool module, bool local) {
+			return module  ? engine::script::ModuleScriptClass()
+				   : local ? engine::script::LocalScriptClass()
+						   : engine::script::ScriptClass();
+		}
+
+		// Points a script at the project file it runs.
+		//
+		// One that ran something else until now starts enabled, as a new script
+		// would: an imported place holds its scripts disabled, and the metadata
+		// of the file has the last word. A resync leaves the switch as it is.
+		void TakeProgram(Store &store, Entity script, const std::string &key, RojoSyncReport &report) {
+			const Name path(key);
+			if (engine::script::ActiveSourceOf(store, script) != path) {
+				store.Remove<engine::script::Disabled>(script);
+				engine::script::SetSourcePath(store, script, path);
+			}
+			report.Scripts++;
+		}
+
+		// The child of `parent` with this name and exactly this class, or the
+		// root when there is no parent, leaving out what `taken` holds. Rojo
+		// finds the instance a file stands for the same way: a `Part` and a
+		// `Script` may share a name, and only one of them is the script.
+		Entity FindTwin(
+			const Store &store,
+			Entity parent,
+			std::string_view name,
+			ClassId klass,
+			const std::vector<Entity> &taken = {}
+		) {
+			Entity found = NULL_ENTITY;
+			const auto consider = [&](Entity candidate) {
+				if (found == NULL_ENTITY && store.ClassOf(candidate) == klass &&
+					store.InstanceNameOf(candidate).Text() == name &&
+					std::find(taken.begin(), taken.end(), candidate) == taken.end()) {
+					found = candidate;
+				}
+			};
+			if (parent == NULL_ENTITY) {
+				store.EachRoot(consider);
+			} else {
+				store.EachChild(parent, consider);
+			}
+			return found;
+		}
+
+		// The instance a file or folder of a directory stands for: the one an
+		// earlier sync or an imported place already put there, or a new one.
+		// `taken` keeps two files of one directory from sharing an instance.
+		Entity ClaimChild(
+			Store &store,
+			Entity parent,
+			ClassId klass,
+			const std::string &name,
+			std::vector<Entity> &taken,
+			RojoSyncReport &report
+		) {
+			Entity child = FindTwin(store, parent, name, klass, taken);
+			if (child == NULL_ENTITY) {
+				child = store.CreateInstance(klass, name);
+				if (child == NULL_ENTITY) {
+					return NULL_ENTITY;
+				}
+				store.SetParent(child, parent);
+				report.Instances++;
+			}
+			taken.push_back(child);
+			return child;
 		}
 
 		// Builds one directory into an instance tree.
@@ -1407,6 +1478,7 @@ namespace studio {
 			}
 			std::sort(entries.begin(), entries.end());
 
+			std::vector<Entity> taken;
 			for (const std::filesystem::path &entry : entries) {
 				std::error_code kind;
 				if (std::filesystem::is_directory(entry, kind)) {
@@ -1419,51 +1491,45 @@ namespace studio {
 					// **Which class it becomes is the init file's suffix**,
 					// exactly as it is for any other file: `init.luau` is a
 					// module, `init.server.luau` a `Script`, `init.client.luau`
-					// a `LocalScript`. Reading only `init.luau` - which this did
-					// - made every `init.server.luau` project a folder plus a
-					// stray script called `init`.
-					Entity node = NULL_ENTITY;
-					const InitFile init = FindInit(entry, report);
+					// a `LocalScript`.
+					const std::string key = keyPrefix + leaf + "/";
+					InitFile init = FindInit(entry, report);
+					if (init.Present() &&
+						!StageProgram(store, init.File, key + init.File.filename().string())) {
+						report.Missing.push_back(init.File.string());
+						init = {};
+					}
 
+					// **`init.meta.json` patches the directory's own instance,
+					// and a plain folder takes its class from it** - which is
+					// Rojo's one way of saying "this folder is really a `Model`".
+					// Read before the instance exists, because a class is the
+					// archetype an entity is created in.
+					json metadata;
+					const std::filesystem::path metadataFile = entry / "init.meta.json";
+					if (std::filesystem::is_regular_file(metadataFile, kind)) {
+						(void)ReadJsonFile(metadataFile, metadata, report);
+					}
+					ClassId klass = FolderClass();
 					if (init.Present()) {
-						const std::string key = keyPrefix + leaf + "/" + init.File.filename().string();
-						if (StageProgram(store, init.File, key)) {
-							node = init.Module ? engine::script::MakeModule(store, key, leaf)
-											   : engine::script::MakeScript(store, key, leaf, init.Local);
-							report.Scripts++;
+						klass = ScriptClassOf(init.Module, init.Local);
+					} else if (metadata.is_object()) {
+						if (const auto named = metadata.find("className");
+							named != metadata.end() && named->is_string()) {
+							klass = ClassFor(named->get<std::string>(), report);
 						}
 					}
 
-					if (node == NULL_ENTITY) {
-						node = store.CreateInstance(FolderClass(), leaf);
-					}
+					const Entity node = ClaimChild(store, parent, klass, leaf, taken, report);
 					if (node == NULL_ENTITY) {
 						continue;
 					}
-
-					report.Instances++;
-					store.SetParent(node, parent);
-
-					// **`init.meta.json` patches the directory's own instance,
-					// and may change its class outright** - which is Rojo's one
-					// way of saying "this folder is really a `Model`". Applied
-					// after the node exists and before its children are built,
-					// so a child parented into it lands under the right thing.
-					//
-					// The class change is the one part not honoured: a class is
-					// the archetype an entity was created in, and moving a live
-					// row between class trees is not something `Store` offers.
-					// Reported by `ApplyMetadata` as a property it does not
-					// have, which is the honest answer.
-					const std::filesystem::path metadata = entry / "init.meta.json";
-					if (std::filesystem::is_regular_file(metadata, kind)) {
-						json document;
-						if (ReadJsonFile(metadata, document, report)) {
-							ApplyMetadata(store, node, document, report);
-						}
+					if (init.Present()) {
+						TakeProgram(store, node, key + init.File.filename().string(), report);
 					}
+					ApplyMetadata(store, node, metadata, report);
 
-					BuildDirectory(store, entry, node, keyPrefix + leaf + "/", report);
+					BuildDirectory(store, entry, node, key, report);
 					continue;
 				}
 
@@ -1497,22 +1563,20 @@ namespace studio {
 					continue;
 				}
 
-				const Entity script = file.Module
-										  ? engine::script::MakeModule(store, key, file.Name)
-										  : engine::script::MakeScript(store, key, file.Name, file.Local);
+				const Entity script = ClaimChild(
+					store, parent, ScriptClassOf(file.Module, file.Local), file.Name, taken, report
+				);
 				if (script == NULL_ENTITY) {
 					continue;
 				}
 
-				store.SetParent(script, parent);
-				report.Instances++;
-				report.Scripts++;
+				TakeProgram(store, script, key, report);
 
 				// **A script takes a sidecar like anything else.** Rojo's
 				// `.meta.json` patches whatever the file of that stem produced,
 				// and a script is the most common thing it produces -
 				// `Disabled` on a `Script` is the first patch anybody writes.
-				ApplySidecar(store, entry, script, report);
+				ApplySidecar(store, entry, file.Name, script, report);
 			}
 		}
 
@@ -1578,54 +1642,70 @@ namespace studio {
 				return;
 			}
 
-			const Entity script = file.Module
-									  ? engine::script::MakeModule(store, path, file.Name)
-									  : engine::script::MakeScript(store, path, file.Name, file.Local);
+			std::vector<Entity> taken;
+			const Entity script =
+				ClaimChild(store, into, ScriptClassOf(file.Module, file.Local), file.Name, taken, report);
 			if (script != NULL_ENTITY) {
-				store.SetParent(script, into);
-				report.Instances++;
-				report.Scripts++;
+				TakeProgram(store, script, path, report);
+				ApplySidecar(store, source, file.Name, script, report);
 			}
 		}
 
-		// A project generator can name the script instance explicitly and point its
-		// `$path` at the source file. In that shape the file supplies the existing
-		// node's program rather than creating a script beneath the script. Ordinary
-		// `$path` nodes still fall through to `BuildPathInto` unchanged.
-		bool StageScriptPathInto(
-			Store &store,
-			const std::filesystem::path &root,
-			const std::string &path,
-			Entity into,
-			RojoSyncReport &report
-		) {
-			if (path.empty() || into == NULL_ENTITY) {
-				return false;
-			}
+		// The script a `$path` stands for: a script file, or a folder with an
+		// `init` file. `File` is empty for every other path.
+		struct ScriptPath {
+			std::filesystem::path File;
+			// The file relative to the project, which is its source key.
+			std::string Key;
+			// What its `.meta.json` is called, which is `init` for a folder.
+			std::string Stem;
+			ClassId Class;
+			bool Folder = false;
 
+			bool Present() const {
+				return !File.empty();
+			}
+		};
+
+		ScriptPath
+		FindScriptPath(const std::filesystem::path &root, const std::string &path, RojoSyncReport &report) {
+			ScriptPath found;
+			if (path.empty()) {
+				return found;
+			}
 			const std::filesystem::path source = root / path;
-			const ScriptFile file = ClassifyFile(source);
-			if (!file.IsScript) {
-				return false;
+			std::error_code kind;
+			if (std::filesystem::is_directory(source, kind)) {
+				// A folder that is a project of its own is that project.
+				if (std::filesystem::is_regular_file(source / "default.project.json", kind)) {
+					return found;
+				}
+				const InitFile init = FindInit(source, report);
+				if (init.Present()) {
+					found.File = init.File;
+					found.Key = path + "/" + init.File.filename().string();
+					found.Class = ScriptClassOf(init.Module, init.Local);
+					found.Stem = "init";
+					found.Folder = true;
+				}
+				return found;
 			}
-
-			const ClassId expected = file.Module  ? engine::script::ModuleScriptClass()
-									 : file.Local ? engine::script::LocalScriptClass()
-												  : engine::script::ScriptClass();
-			if (!Classes::IsA(store.ClassOf(into), expected)) {
-				return false;
+			if (const ScriptFile file = ClassifyFile(source);
+				file.IsScript && std::filesystem::is_regular_file(source, kind)) {
+				found.File = source;
+				found.Key = path;
+				found.Stem = file.Name;
+				found.Class = ScriptClassOf(file.Module, file.Local);
 			}
-			if (!StageProgram(store, source, path)) {
-				report.Missing.push_back(path);
-				return true;
-			}
-
-			engine::script::SetSourcePath(store, into, Name(path));
-			ApplySidecar(store, source, into, report);
-			report.Scripts++;
-			return true;
+			return found;
 		}
 
+		// Builds one node of a project's tree.
+		//
+		// **A `$path` to a script makes the node that script**, not a folder
+		// with the script inside. Rojo takes the class from the file and refuses
+		// a `$className` beside it; one that names the same class is accepted
+		// here. A node that names another class holds the script as a child.
 		void BuildNode(
 			Store &store,
 			const RojoNode &node,
@@ -1633,16 +1713,31 @@ namespace studio {
 			Entity parent,
 			RojoSyncReport &report
 		) {
-			// **An existing instance of that name is reused, not duplicated.**
+			const ClassId named =
+				node.ClassName.empty() ? ClassId{} : Classes::Find(Name(std::string(node.ClassName)));
+			ScriptPath script = FindScriptPath(root, node.Path, report);
+			if (script.Present() && !node.ClassName.empty() && named != script.Class) {
+				script = {};
+			}
+
+			// **An existing instance is reused, not duplicated.**
 			// `scene::InstallServices` has already put `Workspace` and the rest
 			// into the world, and a sync that made a second `ReplicatedStorage`
 			// beside the real one would produce a tree where half the game
-			// cannot find the other half.
-			Entity node_ = parent == NULL_ENTITY ? store.FindFirstRoot(node.Name)
-												 : store.FindFirstChild(parent, node.Name);
+			// cannot find the other half. The same name and class wins; a
+			// container also takes the first of its name, because the world may
+			// have built its class as another.
+			const ClassId wanted = script.Present() ? script.Class : named;
+			Entity node_ = wanted.IsValid() ? FindTwin(store, parent, node.Name, wanted) : NULL_ENTITY;
+			if (node_ == NULL_ENTITY && !script.Present()) {
+				node_ = parent == NULL_ENTITY ? store.FindFirstRoot(node.Name)
+											  : store.FindFirstChild(parent, node.Name);
+			}
 
 			if (node_ == NULL_ENTITY) {
-				node_ = store.CreateInstance(ClassFor(node.ClassName, report), node.Name);
+				node_ = store.CreateInstance(
+					script.Present() ? script.Class : ClassFor(node.ClassName, report), node.Name
+				);
 				if (node_ == NULL_ENTITY) {
 					return;
 				}
@@ -1652,8 +1747,16 @@ namespace studio {
 				}
 			}
 
-			if (!StageScriptPathInto(store, root, node.Path, node_, report)) {
+			if (!script.Present()) {
 				BuildPathInto(store, root, node.Path, node_, report);
+			} else if (!StageProgram(store, script.File, script.Key)) {
+				report.Missing.push_back(script.Key);
+			} else {
+				TakeProgram(store, node_, script.Key, report);
+				ApplySidecar(store, script.File, script.Stem, node_, report);
+				if (script.Folder) {
+					BuildDirectory(store, root / node.Path, node_, node.Path + "/", report);
+				}
 			}
 
 			for (const RojoNode &child : node.Children) {
