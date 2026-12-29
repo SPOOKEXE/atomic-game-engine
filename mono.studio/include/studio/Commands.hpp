@@ -391,6 +391,7 @@ namespace studio {
 		struct GroundEdit {
 			std::vector<engine::scene::TerrainPlacedBrick> Before;
 			std::vector<engine::scene::TerrainPlacedBrick> After;
+			engine::scene::TerrainMatter Matter = engine::scene::TerrainMatter::Ground;
 		};
 		// Set for `Terrain` only.
 		std::shared_ptr<const GroundEdit> Ground;
@@ -717,15 +718,16 @@ namespace studio {
 			std::string description
 		);
 
-		// Records that a world's smooth ground changed from `before` to what it is
-		// now.
+		// Records that a world's smooth ground, or its painted water, changed from `before`
+		// to what it is now.
 		//
 		// @return How many bricks differ. Zero records nothing.
 		size_t RecordTerrain(
 			engine::ecs::Store &store,
 			engine::world::WorldId world,
 			const engine::scene::TerrainVolume &before,
-			std::string description
+			std::string description,
+			engine::scene::TerrainMatter matter = engine::scene::TerrainMatter::Ground
 		);
 
 		// Records one canonical procedural authority replacement. Empty before

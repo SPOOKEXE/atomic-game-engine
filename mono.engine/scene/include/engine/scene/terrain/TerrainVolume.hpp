@@ -144,6 +144,14 @@ namespace engine::scene {
 		uint8_t MaterialAt(int32_t x, int32_t y, int32_t z) const;
 	};
 
+	// What a brush puts down. Each has a field of its own.
+	enum class TerrainMatter : uint8_t {
+		Ground,
+		// Painted water. Nothing of it is there until somebody paints it.
+		Water,
+	};
+	inline constexpr size_t TERRAIN_MATTERS = 2;
+
 	// What a brush does to the ground.
 	enum class TerrainEditKind : uint8_t {
 		// Adds ground, joined smoothly to what is there.

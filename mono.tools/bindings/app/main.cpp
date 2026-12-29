@@ -2822,6 +2822,7 @@ declare extern type VegetationService with
 	-- Lets everything grow back, and returns how many clearings it forgot.
 	function Restore(self, layer: Instance?): number
 
+
 	function SampleClimate(self, layer: Instance, position: Vector3, normal: Vector3?): VegetationClimate
 	-- The colour the ground cover has there, for tinting the ground below it.
 	function GetGroundColor(self, layer: Instance, position: Vector3, normal: Vector3?): Color3
@@ -5406,6 +5407,15 @@ declare task: {
 					   "heights: buffer, layer: number?, blend: number?): boolean\n";
 				out << "\tfunction DigBall(self, centre: Vector3, radius: number, blend: number?): boolean\n";
 				out << "\tfunction DigBlock(self, centre: Vector3, size: Vector3, blend: number?): boolean\n";
+				out << "\t-- Paints water, which stays where it is put, or takes it away.\n";
+				out << "\tfunction FillWaterBall(self, centre: Vector3, radius: number, blend: number?): "
+					   "boolean\n";
+				out << "\tfunction FillWaterBlock(self, centre: Vector3, size: Vector3, blend: number?): "
+					   "boolean\n";
+				out << "\tfunction DrainBall(self, centre: Vector3, radius: number, blend: number?): "
+					   "boolean\n";
+				out << "\tfunction DrainBlock(self, centre: Vector3, size: Vector3, blend: number?): "
+					   "boolean\n";
 				out << "\tfunction SmoothBall(self, centre: Vector3, radius: number, strength: number?): "
 					   "boolean\n";
 				out << "\tfunction FlattenBall(self, centre: Vector3, radius: number, strength: number?): "
@@ -7836,6 +7846,7 @@ declare interface VegetationService {
 	Clear(position: Vector3, radius: number, layer?: Instance | null): boolean;
 	Restore(layer?: Instance | null): number;
 
+
 	SampleClimate(layer: Instance, position: Vector3, normal?: Vector3): VegetationClimate;
 	GetGroundColor(layer: Instance, position: Vector3, normal?: Vector3): Color3;
 	Refresh(layer?: Instance | null): void;
@@ -9771,6 +9782,11 @@ declare const task: {
 					   "layer?: number, blend?: number): boolean;\n";
 				out << "\tDigBall(centre: Vector3, radius: number, blend?: number): boolean;\n";
 				out << "\tDigBlock(centre: Vector3, size: Vector3, blend?: number): boolean;\n";
+				out << "\t// Paints water, which stays where it is put, or takes it away.\n";
+				out << "\tFillWaterBall(centre: Vector3, radius: number, blend?: number): boolean;\n";
+				out << "\tFillWaterBlock(centre: Vector3, size: Vector3, blend?: number): boolean;\n";
+				out << "\tDrainBall(centre: Vector3, radius: number, blend?: number): boolean;\n";
+				out << "\tDrainBlock(centre: Vector3, size: Vector3, blend?: number): boolean;\n";
 				out << "\tSmoothBall(centre: Vector3, radius: number, strength?: number): boolean;\n";
 				out << "\tFlattenBall(centre: Vector3, radius: number, strength?: number): boolean;\n";
 				out << "\tPaintBall(centre: Vector3, radius: number, layer?: number): boolean;\n";

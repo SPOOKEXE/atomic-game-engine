@@ -23,6 +23,11 @@ namespace engine::script {
 	// - `FillHeights(corner, spacing, columns, heights, layer?, blend?)` -> boolean
 	// - `DigBall(centre, radius, blend?)` -> boolean
 	// - `DigBlock(centre, size, blend?)` -> boolean
+	// - `FillWaterBall(centre, radius, blend?)` -> boolean: paints water, which stays where it
+	//   is put and leaves the ground as it is.
+	// - `FillWaterBlock(centre, size, blend?)` -> boolean
+	// - `DrainBall(centre, radius, blend?)` -> boolean: takes painted water away.
+	// - `DrainBlock(centre, size, blend?)` -> boolean
 	// - `SmoothBall(centre, radius, strength?)` -> boolean
 	// - `FlattenBall(centre, radius, strength?)` -> boolean
 	// - `PaintBall(centre, radius, layer?)` -> boolean
@@ -31,8 +36,8 @@ namespace engine::script {
 	//   length first meets the ground, however far from any viewer.
 	std::span<const InstanceMethod> TerrainInstanceMethods();
 
-	// `Clear()` on a Terrain: puts the ground back as its recipe makes it. True
-	// when there was an edit to take away, as with every other `Clear`. Called by
-	// the `Clear` that every class with one shares.
+	// `Clear()` on a Terrain: puts the ground back as its recipe makes it and takes painted
+	// water away. True when there was an edit to take away, as with every other `Clear`. Called
+	// by the `Clear` that every class with one shares.
 	void ClearTerrain(ScriptCall &call);
 }

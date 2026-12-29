@@ -26,6 +26,7 @@ namespace studio {
 		using engine::ecs::Entity;
 		using engine::ecs::NULL_ENTITY;
 		using engine::ecs::Store;
+		using engine::scene::TerrainMatter;
 
 		// How far from the eye the brush reaches, in metres.
 		constexpr float BRUSH_REACH = 16'384.0f;
@@ -46,7 +47,13 @@ namespace studio {
 		size_t bricks = 0;
 		Universe->Enter(stroke.World, [&](Store &store) {
 			if (stroke.Before != nullptr)
-				bricks = Commands->RecordTerrain(store, stroke.World, *stroke.Before, "Sculpt terrain");
+				bricks = Commands->RecordTerrain(
+					store,
+					stroke.World,
+					*stroke.Before,
+					stroke.Matter == TerrainMatter::Water ? "Paint water" : "Sculpt terrain",
+					stroke.Matter
+				);
 		});
 		if (bricks == 0) return;
 		MarkModified();
@@ -74,15 +81,19 @@ namespace studio {
 		Entity terrain = NULL_ENTITY;
 		bool smooth = false;
 		size_t bricks = 0;
+		size_t waterBricks = 0;
 		std::vector<ListedLayer> layers;
 		if (Active.IsValid())
 			Universe->Enter(Active, [&](Store &store) {
 				terrain = engine::scene::TerrainInstanceOf(store);
 				smooth = engine::scene::HasSmoothTerrain(store);
-				if (smooth)
+				if (smooth) {
 					bricks = engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never)
 								 .Volume->Bricks()
 								 .size();
+					const auto water = engine::scene::PaintedWaterOf(store).Volume;
+					if (water != nullptr) waterBricks = water->Bricks().size();
+				}
 				store.Each<const engine::scene::TerrainLayer>([&](Entity instance,
 																  const engine::scene::TerrainLayer &layer) {
 					if (store.ClassOf(instance).IsValid())
@@ -172,6 +183,19 @@ namespace studio {
 			CurrentTool = sculpting ? ToolMode::Sculpt : ToolMode::Select;
 		ImGui::SetItemTooltip("Drag in the viewport. Shift digs where the brush raises, and the other way");
 		ImGui::EndDisabled();
+		const auto matter = [&](TerrainMatter value, const char *name, const char *tip) {
+			ImGui::SameLine();
+			if (ImGui::RadioButton(name, panel.Brush.Matter == value)) panel.Brush.Matter = value;
+			ImGui::SetItemTooltip("%s", tip);
+		};
+		matter(TerrainMatter::Ground, "Ground", "The brush shapes and paints the ground");
+		matter(
+			TerrainMatter::Water,
+			"Water",
+			"The brush puts water that stays where it is, over ground or in the air"
+		);
+		const bool water = panel.Brush.Matter == TerrainMatter::Water;
+		if (water && panel.Brush.Mode == TerrainBrushMode::Paint) panel.Brush.Mode = TerrainBrushMode::Raise;
 		constexpr std::pair<TerrainBrushMode, const char *> MODES[] = {
 			{TerrainBrushMode::Raise, "Raise"},
 			{TerrainBrushMode::Dig, "Dig"},
@@ -180,8 +204,12 @@ namespace studio {
 			{TerrainBrushMode::Paint, "Paint"},
 		};
 		for (const auto &[mode, name] : MODES) {
-			ImGui::SameLine();
+			if (mode != TerrainBrushMode::Raise) ImGui::SameLine();
+			ImGui::BeginDisabled(water && mode == TerrainBrushMode::Paint);
 			if (ImGui::RadioButton(name, panel.Brush.Mode == mode)) panel.Brush.Mode = mode;
+			if (water && mode == TerrainBrushMode::Flatten)
+				ImGui::SetItemTooltip("Fills a pool up to the height the stroke began at");
+			ImGui::EndDisabled();
 		}
 		ImGui::SetNextItemWidth(engine::ui::Scaled(140.0f));
 		ImGui::SliderFloat(
@@ -201,7 +229,7 @@ namespace studio {
 		ImGui::Checkbox("Box", &panel.Brush.Box);
 		ImGui::EndDisabled();
 
-		ImGui::Text("%zu edited bricks", bricks);
+		ImGui::Text("%zu edited bricks, %zu of water", bricks, waterBricks);
 		if (!editable && Active.IsValid()) ImGui::TextUnformatted("Stop the world to sculpt it.");
 		if (!panel.Status.empty()) ImGui::TextUnformatted(panel.Status.c_str());
 		ImGui::End();
@@ -227,7 +255,7 @@ namespace studio {
 			settings.Mode = TerrainBrushMode::Raise;
 		std::optional<BrushGround> under;
 		Universe->Enter(world, [&](Store &store) {
-			under = SmoothGroundUnderRay(store, projection.PanelToRay(pointer), BRUSH_REACH);
+			under = SmoothGroundUnderRay(store, projection.PanelToRay(pointer), BRUSH_REACH, settings.Matter);
 			if (!under) return;
 			if (!panel.Held.Active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
 				panel.Held = {};
@@ -235,9 +263,14 @@ namespace studio {
 				panel.Held.Viewport = viewport;
 				panel.Held.World = world;
 				panel.Held.Level = under->Position.Y;
+				panel.Held.Matter = settings.Matter;
 				panel.Held.Before =
-					engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never).Volume;
+					settings.Matter == TerrainMatter::Water
+						? engine::scene::PaintedWaterOf(store).Volume
+						: engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never).Volume;
 			}
+			// A key or a click elsewhere does not turn a stroke into one of the other matter.
+			settings.Matter = panel.Held.Active ? panel.Held.Matter : settings.Matter;
 			if (!panel.Held.Active || panel.Held.World != world) return;
 			const double now = ImGui::GetTime();
 			// Held still it goes on, at a pace that does not follow the frame rate.
@@ -262,8 +295,9 @@ namespace studio {
 			return under->Position + (side * std::cos(angle) + ahead * std::sin(angle)) * settings.Radius +
 				   up * 0.05f;
 		};
-		const ImU32 colour =
-			settings.Mode == TerrainBrushMode::Dig ? IM_COL32(255, 90, 90, 230) : IM_COL32(230, 200, 90, 230);
+		const ImU32 colour = settings.Mode == TerrainBrushMode::Dig	   ? IM_COL32(255, 90, 90, 230)
+							 : settings.Matter == TerrainMatter::Water ? IM_COL32(90, 170, 255, 230)
+																	   : IM_COL32(230, 200, 90, 230);
 		for (int segment = 0; segment < SEGMENTS; segment++) {
 			glm::vec2 a{};
 			glm::vec2 b{};

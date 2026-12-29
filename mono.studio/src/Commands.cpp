@@ -1255,10 +1255,16 @@ namespace studio {
 	}
 
 	size_t CommandLog::RecordTerrain(
-		Store &store, WorldId world, const engine::scene::TerrainVolume &before, std::string description
+		Store &store,
+		WorldId world,
+		const engine::scene::TerrainVolume &before,
+		std::string description,
+		engine::scene::TerrainMatter matter
 	) {
 		const std::shared_ptr<const engine::scene::TerrainVolume> now =
-			engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never).Volume;
+			matter == engine::scene::TerrainMatter::Water
+				? engine::scene::PaintedWaterOf(store).Volume
+				: engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never).Volume;
 		std::vector<engine::scene::TerrainBrickKey> changed;
 		engine::scene::ChangedTerrainBricks(before, *now, changed);
 		if (changed.empty()) return 0;
@@ -1280,6 +1286,7 @@ namespace studio {
 		auto edit = std::make_shared<Command::GroundEdit>();
 		edit->Before = take(before);
 		edit->After = take(*now);
+		edit->Matter = matter;
 		Command command;
 		command.Kind = CommandKind::Terrain;
 		command.World = world;
@@ -1807,7 +1814,9 @@ namespace studio {
 			case CommandKind::Terrain:
 				landed = command.Ground != nullptr &&
 						 engine::scene::SetTerrainBricks(
-							 store, forward ? command.Ground->After : command.Ground->Before
+							 store,
+							 forward ? command.Ground->After : command.Ground->Before,
+							 command.Ground->Matter
 						 );
 				return;
 

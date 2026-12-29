@@ -9,6 +9,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
+
 TEST_SUITE_ID("engine.scripthost.terrain")
 TEST_TIER("fast")
 
@@ -50,6 +52,12 @@ assert(not ground:FillBall(Vector3.zero, 4000), 'too large')
 assert(not pcall(function() ground:FillBall(Vector3.zero, -1) end))
 assert(not pcall(function() ground:FillBall(Vector3.zero, 4, 99) end))
 assert(not pcall(function() workspace:DigBall(Vector3.zero, 4) end))
+assert(ground:FillWaterBlock(Vector3.new(0, 24, 0), Vector3.new(16, 8, 16), 1))
+assert(ground:FillWaterBall(Vector3.new(-30, 24, 0), 6))
+assert(ground:DrainBall(Vector3.new(-30, 24, 0), 8), 'the ball is gone')
+assert(ground:DrainBlock(Vector3.new(4, 24, 0), Vector3.new(8, 12, 20)), 'and half the block')
+assert(math.abs(ground:FindGround(Vector3.new(0, 50, 0), Vector3.new(0, -100, 0)).Y - 1) < 0.3, 'no ground')
+assert(not pcall(function() ground:FillWaterBall(Vector3.zero, -1) end))
 )"
 														: R"(
 const check = (good, what) => { if (!good) throw new Error(what); };
@@ -81,6 +89,12 @@ check(!ground.FillBall(Vector3.zero, 4000), 'too large');
 check(raises(() => ground.FillBall(Vector3.zero, -1)), 'radius');
 check(raises(() => ground.FillBall(Vector3.zero, 4, 99)), 'layer');
 check(raises(() => workspace.DigBall(Vector3.zero, 4)), 'class');
+check(ground.FillWaterBlock(Vector3.new(0, 24, 0), Vector3.new(16, 8, 16), 1), 'water block');
+check(ground.FillWaterBall(Vector3.new(-30, 24, 0), 6), 'water ball');
+check(ground.DrainBall(Vector3.new(-30, 24, 0), 8), 'drain ball');
+check(ground.DrainBlock(Vector3.new(4, 24, 0), Vector3.new(8, 12, 20)), 'drain block');
+check(Math.abs(ground.FindGround(Vector3.new(0, 50, 0), down).Y - 1) < 0.3, 'water is no ground');
+check(raises(() => ground.FillWaterBall(Vector3.zero, -1)), 'water radius');
 )";
 		const bool ran = runtime->Run(source, "terrain");
 		INFO(runtime->LastError());
@@ -90,6 +104,14 @@ check(raises(() => workspace.DigBall(Vector3.zero, 4)), 'class');
 		CHECK(ground.Field().MaterialAt(-12, 3, 0) == 3);
 		CHECK(ground.Field().MaterialAt(12, 3, 0) == 5);
 		CHECK(ground.Field().MaterialAt(70, 5, 4) == 7);
+
+		const scene::TerrainSnapshot water = scene::PaintedWaterOf(store);
+		scene::PaintedWaterSpan span;
+		REQUIRE(scene::PaintedWaterAt(water, {-4.0, 50.0, 0.0}, span));
+		CHECK(std::abs(span.Top - 28.0) < 0.2);
+		CHECK(std::abs(span.Bottom - 20.0) < 0.2);
+		CHECK_FALSE(scene::PaintedWaterAt(water, {4.0, 50.0, 0.0}, span));
+		CHECK_FALSE(scene::PaintedWaterAt(water, {-30.0, 50.0, 0.0}, span));
 
 		store.SetAdoptOnly(true);
 		CHECK_FALSE(runtime->Run(
@@ -106,5 +128,6 @@ check(raises(() => workspace.DigBall(Vector3.zero, 4)), 'class');
 			"terrain-clear"
 		));
 		CHECK(scene::TerrainSnapshotOf(store).Volume->Empty());
+		CHECK(scene::PaintedWaterOf(store).Volume->Empty());
 	}
 }

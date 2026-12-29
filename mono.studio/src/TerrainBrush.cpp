@@ -13,16 +13,24 @@ namespace studio {
 		using engine::core::Ray;
 		using engine::core::Vector3;
 		using engine::ecs::Store;
+		using engine::scene::TerrainMatter;
 	}
 
-	std::optional<BrushGround> SmoothGroundUnderRay(Store &store, const Ray &ray, float reach) {
+	std::optional<BrushGround>
+	SmoothGroundUnderRay(Store &store, const Ray &ray, float reach, TerrainMatter matter) {
 		if (!engine::scene::HasSmoothTerrain(store)) return std::nullopt;
 		const engine::scene::TerrainSnapshot ground =
-			engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never);
+			matter == TerrainMatter::Water
+				? engine::scene::PaintedWaterOf(store)
+				: engine::scene::TerrainSnapshotOf(store, engine::scene::TerrainWait::Never);
+		// The ground comes first unless the water is nearer.
+		const std::optional<BrushGround> dry =
+			matter == TerrainMatter::Water ? SmoothGroundUnderRay(store, ray, reach) : std::nullopt;
+		if (dry) reach = (dry->Position - ray.Origin).Magnitude();
 		const engine::world::WorldPoint from = engine::world::WorldPointOf(store, ray.Origin);
 		std::array<double, 3> hit{};
 		if (!engine::scene::TerrainHit(ground, {from.X, from.Y, from.Z}, ray.Direction, reach, hit))
-			return std::nullopt;
+			return dry;
 		// The way the distance grows is the way out of the ground.
 		const engine::scene::TerrainField field = ground.Field();
 		std::array<float, 3> slope{};
@@ -38,6 +46,10 @@ namespace studio {
 			engine::world::LocalPositionOf(store, {hit[0], hit[1], hit[2]}),
 			out.Magnitude() > 1.0e-6f ? out.Unit() : Vector3{0.0f, 1.0f, 0.0f}
 		};
+	}
+
+	std::optional<BrushGround> SmoothGroundUnderRay(Store &store, const Ray &ray, float reach) {
+		return SmoothGroundUnderRay(store, ray, reach, TerrainMatter::Ground);
 	}
 
 	std::optional<BrushGround> GroundUnderRay(Store &store, const Ray &ray, float reach) {
@@ -77,16 +89,18 @@ namespace studio {
 			break;
 		case TerrainBrushMode::Flatten:
 			edit.Kind = TerrainEditKind::Flatten;
-			edit.Strength = strength;
+			// Half a pool is a slope of water, so one dab makes all of it.
+			edit.Strength = settings.Matter == TerrainMatter::Water ? 1.0f : strength;
 			centre.Y = level;
 			break;
 		case TerrainBrushMode::Paint:
+			if (settings.Matter == TerrainMatter::Water) return false;
 			edit.Kind = TerrainEditKind::Paint;
 			edit.Material = settings.Layer;
 			break;
 		}
 		const engine::world::WorldPoint place = engine::world::WorldPointOf(store, centre);
 		edit.Centre = {place.X, place.Y, place.Z};
-		return engine::scene::EditTerrain(store, edit);
+		return engine::scene::EditTerrain(store, edit, settings.Matter);
 	}
 }

@@ -1,7 +1,7 @@
 #pragma once
 
-// The terrain brush: what one dab does to smooth ground, where a pointer meets
-// it, and what the panel remembers. One stroke is one undo step.
+// The terrain brush: what one dab does to smooth ground or to painted water, where a
+// pointer meets them, and what the panel remembers. One stroke is one undo step.
 
 #include <engine/core/types/Ray.hpp>
 #include <engine/core/types/Vector3.hpp>
@@ -23,7 +23,8 @@ namespace studio {
 		Dig,
 		// Wears bumps down.
 		Smooth,
-		// Pulls the ground to the height the stroke began at.
+		// Pulls the ground to the height the stroke began at. Of water it makes a pool that
+		// is level with that height.
 		Flatten,
 		// Changes what the ground is made of and not its shape.
 		Paint,
@@ -31,6 +32,8 @@ namespace studio {
 
 	struct TerrainBrushSettings {
 		TerrainBrushMode Mode = TerrainBrushMode::Raise;
+		// What the brush shapes. Water has no layers, so nothing paints it.
+		engine::scene::TerrainMatter Matter = engine::scene::TerrainMatter::Ground;
 		// Metres. A box has it as half its side.
 		float Radius = 8.0f;
 		// How much of the radius one dab raises or digs, and how far one smooths or
@@ -59,10 +62,19 @@ namespace studio {
 	std::optional<BrushGround>
 	SmoothGroundUnderRay(engine::ecs::Store &store, const engine::core::Ray &ray, float reach);
 
+	// The same for what a brush of `matter` lies on: water is put on ground and on other
+	// painted water, whichever comes first. A line that starts in water meets the ground.
+	std::optional<BrushGround> SmoothGroundUnderRay(
+		engine::ecs::Store &store,
+		const engine::core::Ray &ray,
+		float reach,
+		engine::scene::TerrainMatter matter
+	);
+
 	// Makes one dab.
 	//
 	// @param level The height `Flatten` pulls to, relative to the world's origin.
-	// @return False when the ground did not take it.
+	// @return False when the ground or the water did not take it.
 	bool DabTerrain(
 		engine::ecs::Store &store, const BrushGround &at, const TerrainBrushSettings &settings, float level
 	);
@@ -83,6 +95,7 @@ namespace studio {
 			double Seconds = 0.0;
 			//@}
 			float Level = 0.0f;
+			engine::scene::TerrainMatter Matter = engine::scene::TerrainMatter::Ground;
 			std::shared_ptr<const engine::scene::TerrainVolume> Before;
 		} Held;
 	};

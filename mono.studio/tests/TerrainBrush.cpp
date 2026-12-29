@@ -113,6 +113,60 @@ TEST_CASE("a terrain stroke shapes ground no part stands for and undo takes it b
 		CHECK(height() == Catch::Approx(0.0f).margin(0.05f));
 		REQUIRE(commands.Redo());
 		CHECK(height() < -0.8f);
+
+		// Water is a matter of its own: put, taken and undone without touching the ground.
+		const engine::scene::TerrainMatter wet = engine::scene::TerrainMatter::Water;
+		const Ray beside({-20.0f, 60.0f, -2.0f}, {0.0f, -1.0f, 0.0f});
+		const auto water = [&] {
+			float at = -1000.0f;
+			universe.Enter(world, [&](Store &store) {
+				engine::scene::PaintedWaterSpan span;
+				if (engine::scene::PaintedWaterAt(
+						engine::scene::PaintedWaterOf(store), {-20.0, 60.0, -2.0}, span
+					))
+					at = float(span.Top);
+			});
+			return at;
+		};
+		universe.Enter(world, [&](Store &store) {
+			const auto ground = engine::scene::TerrainSnapshotOf(store).Volume;
+			const auto dry = engine::scene::PaintedWaterOf(store).Volume;
+			studio::TerrainBrushSettings brush{.Matter = wet, .Radius = 6.0f, .Strength = 0.5f};
+			const auto dab = [&](float level) {
+				const auto under = studio::SmoothGroundUnderRay(store, beside, 200.0f, wet);
+				REQUIRE(under);
+				REQUIRE(studio::DabTerrain(store, *under, brush, level));
+			};
+			dab(0.0f);
+			const float first = water();
+			CHECK(first > 2.0f);
+			// The next dab lies on the water, which the ground's own brush looks through.
+			CHECK(
+				studio::SmoothGroundUnderRay(store, beside, 200.0f, wet)->Position.Y ==
+				Catch::Approx(first).margin(0.05f)
+			);
+			CHECK(
+				studio::SmoothGroundUnderRay(store, beside, 200.0f)->Position.Y ==
+				Catch::Approx(0.0f).margin(0.05f)
+			);
+			dab(0.0f);
+			CHECK(water() > first + 1.0f);
+			brush.Mode = TerrainBrushMode::Paint;
+			CHECK_FALSE(studio::DabTerrain(store, {}, brush, 0.0f));
+			// One dab levels it, however weak the brush is.
+			brush.Mode = TerrainBrushMode::Flatten;
+			brush.Radius = 14.0f;
+			dab(1.0f);
+			CHECK(water() == Catch::Approx(1.0f).margin(0.1f));
+			CHECK(commands.RecordTerrain(store, world, *dry, "Paint water", wet) > 0);
+			CHECK(engine::scene::TerrainSnapshotOf(store).Volume == ground);
+		});
+		REQUIRE(commands.Undo());
+		CHECK(water() == -1000.0f);
+		CHECK(height() < -0.8f);
+		REQUIRE(commands.Redo());
+		CHECK(water() == Catch::Approx(1.0f).margin(0.1f));
+		CHECK(height() < -0.8f);
 	}
 	engine::parallel::Jobs::Stop();
 }

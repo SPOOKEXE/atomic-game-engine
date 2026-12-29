@@ -91,9 +91,13 @@ namespace engine::script {
 			return edit;
 		}
 
-		void Apply(ScriptCall &call, const scene::TerrainEdit &edit) {
+		void Apply(
+			ScriptCall &call,
+			const scene::TerrainEdit &edit,
+			scene::TerrainMatter matter = scene::TerrainMatter::Ground
+		) {
 			call.ReturnBoolean(
-				scene::HasSmoothTerrain(call.World()) && scene::EditTerrain(call.World(), edit)
+				scene::HasSmoothTerrain(call.World()) && scene::EditTerrain(call.World(), edit, matter)
 			);
 		}
 
@@ -108,6 +112,24 @@ namespace engine::script {
 			scene::TerrainEdit edit = ReadEdit<scene::TerrainEditKind::Subtract, Shape>(call);
 			edit.Blend = NumberOr(call, 2, 0.0f, 0.0f, 1.0e4f);
 			Apply(call, edit);
+		}
+
+		// `FillWaterBall`, `FillWaterBlock`, `DrainBall` and `DrainBlock`.
+		template <scene::TerrainEditKind Kind, scene::TerrainBrushShape Shape> void Pour(ScriptCall &call) {
+			scene::TerrainEdit edit = ReadEdit<Kind, Shape>(call);
+			edit.Blend = NumberOr(call, 2, 0.0f, 0.0f, 1.0e4f);
+			Apply(call, edit, scene::TerrainMatter::Water);
+		}
+
+		// Takes away every edit of the ground or of the water, and says whether there was one.
+		bool
+		ClearMatter(ecs::Store &store, const scene::TerrainSnapshot &snapshot, scene::TerrainMatter matter) {
+			std::vector<scene::TerrainPlacedBrick> none;
+			if (snapshot.Volume != nullptr)
+				for (const scene::TerrainPlacedBrick &brick : snapshot.Volume->Bricks())
+					none.push_back({brick.Key, nullptr, 0});
+			scene::SetTerrainBricks(store, none, matter);
+			return !none.empty();
 		}
 
 		// A block whose top is a list of heights, over the floor at `corner`.
@@ -194,13 +216,10 @@ namespace engine::script {
 
 	void ClearTerrain(ScriptCall &call) {
 		RequireOwnGround(call);
-		std::vector<scene::TerrainPlacedBrick> none;
-		const scene::TerrainSnapshot ground = scene::TerrainSnapshotOf(call.World());
-		if (ground.Volume != nullptr)
-			for (const scene::TerrainPlacedBrick &brick : ground.Volume->Bricks())
-				none.push_back({brick.Key, nullptr, 0});
-		scene::SetTerrainBricks(call.World(), none);
-		call.ReturnBoolean(!none.empty());
+		ecs::Store &store = call.World();
+		const bool ground = ClearMatter(store, scene::TerrainSnapshotOf(store), scene::TerrainMatter::Ground);
+		const bool water = ClearMatter(store, scene::PaintedWaterOf(store), scene::TerrainMatter::Water);
+		call.ReturnBoolean(ground || water);
 	}
 
 	std::span<const InstanceMethod> TerrainInstanceMethods() {
@@ -212,6 +231,10 @@ namespace engine::script {
 			{"FillHeights", FillHeights, TERRAIN_CLASS},
 			{"DigBall", Dig<Ball>, TERRAIN_CLASS},
 			{"DigBlock", Dig<Box>, TERRAIN_CLASS},
+			{"FillWaterBall", Pour<Add, Ball>, TERRAIN_CLASS},
+			{"FillWaterBlock", Pour<Add, Box>, TERRAIN_CLASS},
+			{"DrainBall", Pour<Subtract, Ball>, TERRAIN_CLASS},
+			{"DrainBlock", Pour<Subtract, Box>, TERRAIN_CLASS},
 			{"SmoothBall", Even<Smooth>, TERRAIN_CLASS},
 			{"FlattenBall", Even<Flatten>, TERRAIN_CLASS},
 			{"PaintBall", PaintBall, TERRAIN_CLASS},

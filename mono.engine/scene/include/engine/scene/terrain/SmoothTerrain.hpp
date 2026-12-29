@@ -71,14 +71,6 @@ namespace engine::scene {
 	inline constexpr int32_t TERRAIN_REGION = 2;
 	inline constexpr size_t TERRAIN_REGION_BRICKS = 8;
 
-	// What a brush puts down. Each has a field of its own.
-	enum class TerrainMatter : uint8_t {
-		Ground,
-		// Painted water. Nothing of it is there until somebody paints it.
-		Water,
-	};
-	inline constexpr size_t TERRAIN_MATTERS = 2;
-
 	// The edited bricks of one cube of the world, 32 voxels a side.
 	struct TerrainRegion {
 		// In regions from the world's zero.
