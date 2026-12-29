@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<doxygenlayout version="1.0">
+  <!-- Unspecified page layouts retain Doxygen's native member documentation. -->
+  <navindex>
+    <tab type="mainpage" title="C++ API"/>
+    <tab type="user" title="All documentation" url="../index.html"/>
+    <tab type="user" title="Modules" url="../engine/modules/core.html"/>
+    <tab type="classes" title="Types">
+      <tab type="classlist" title="All types"/>
+      <tab type="classindex" title="Alphabetical index"/>
+      <tab type="hierarchy" title="Inheritance"/>
+      <tab type="classmembers" title="Members"/>
+    </tab>
+    <tab type="namespaces" title="Namespaces">
+      <tab type="namespacelist" title="All namespaces"/>
+      <tab type="namespacemembers" title="Namespace members"/>
+    </tab>
+    <tab type="files" title="Headers and files">
+      <tab type="filelist" title="All files"/>
+      <tab type="globals" title="File members"/>
+    </tab>
+    <!-- One page for each annotation of docs/CODE_DOCUMENTING.md. -->
+    <tab type="usergroup" title="Contracts">
+      <tab type="user" title="Tiers" url="@ref tiers"/>
+      <tab type="user" title="Thread-safe API" url="@ref threadsafe"/>
+      <tab type="user" title="Tick-bound API" url="@ref tickbound"/>
+      <tab type="user" title="Client-only API" url="@ref clientonly"/>
+    </tab>
+  </navindex>
+</doxygenlayout>

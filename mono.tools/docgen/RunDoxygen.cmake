@@ -70,14 +70,16 @@ if(CHECK)
 endif()
 
 # ---------------------------------------------------------------------------
-# The site
+# The C++ pages
 # ---------------------------------------------------------------------------
 
 # Doxygen writes over what it generates and removes nothing, so a renamed or
 # deleted header leaves its page on the site indefinitely - reachable, stale,
 # and worse than a 404 because it still looks current. The generated tree is
 # derived, so clearing it is free.
-file(REMOVE_RECURSE "${OUTPUT}/html")
+# Only `cpp/`: the rest of `site/` belongs to `scripts/docs-site`.
+file(REMOVE_RECURSE "${OUTPUT}/site/cpp")
+file(MAKE_DIRECTORY "${OUTPUT}/site")
 
 # `doxygen -w html <header> <footer> <css>` writes the three default templates.
 # Only the header is kept; the footer and stylesheet are the stock ones and
@@ -96,7 +98,7 @@ if(NOT written EQUAL 0)
 endif()
 
 # Copy buttons and paragraph anchors retain their vendor helpers. Reading.js
-# adds the local heading navigation after parsing; native links work without it.
+# makes the native controls usable from a keyboard; links work without it.
 # Script tags are the only reason a custom header exists.
 #
 # `$relpath^` is Doxygen's substitution for the path back to the output root,
@@ -112,7 +114,7 @@ set(SCRIPTS
 </head>")
 
 # Doxygen already stages PROJECT_LOGO at the HTML root. Use that same asset
-# for the browser icon, and preserve README's relative image path below.
+# for the browser icon.
 if(LOGO AND EXISTS "${LOGO}")
 	set(SCRIPTS "<link rel=\"icon\" type=\"image/png\" href=\"$relpath^icon.png\" />\n${SCRIPTS}")
 endif()
@@ -135,17 +137,12 @@ if(NOT documented EQUAL 0)
 	message(FATAL_ERROR "doxygen failed (${documented}).")
 endif()
 
-if(LOGO AND EXISTS "${LOGO}")
-	file(MAKE_DIRECTORY "${OUTPUT}/html/assets")
-	file(COPY_FILE "${LOGO}" "${OUTPUT}/html/assets/icon.png" ONLY_IF_DIFFERENT)
-endif()
-
 # This pass reports malformed documentation - a `@param` naming an argument that
 # is not there, a link that does not resolve. It cannot report a *missing*
 # comment; that is what `just docs-check` is for.
 _mono_count_lines("${OUTPUT}/warnings.txt" count)
 
-message(STATUS "docs   ${OUTPUT}/html/index.html")
+message(STATUS "docs   ${OUTPUT}/site/cpp/index.html")
 if(count GREATER 0)
 	message(STATUS "errors ${count} - see ${OUTPUT}/warnings.txt")
 endif()

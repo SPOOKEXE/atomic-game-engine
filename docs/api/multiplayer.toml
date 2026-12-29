@@ -1,0 +1,321 @@
+title = "Multiplayer and data"
+order = 14
+summary = "Players, teams, chat, remotes, teleports, stores, messages, HTTP and WebSockets."
+
+[classes.Players]
+summary = "The service that holds one `Player` for each person in the game."
+example = '''
+local Players = game:GetService("Players")
+
+Players.PlayerAdded:Connect(function(player)
+	print("joined", player.Name)
+end)
+
+for _, player in Players:GetPlayers() do
+	print("already here", player.Name)
+end
+'''
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+[classes.Players.members]
+PlayerAdded = "Fires when a player joins."
+PlayerRemoving = "Fires when a player leaves."
+GetPlayers = "Returns the `Player` instances in the game."
+GetPlayerByUserId = "Returns the player with that `UserId`, or nil."
+GetPlayerFromCharacter = "Returns the player who owns the character model, or nil for an NPC."
+
+[classes.Player]
+summary = "One person in the game, with their character, team and private containers."
+details = """
+The join makes `PlayerGui`, `PlayerScripts`, `Backpack` and `StarterGear`, and only that player receives them.
+
+A player can keep several characters. `Character` is the active one.
+"""
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+[classes.Player.members]
+CharacterAdded = "Fires when the active character of this player arrives."
+CharacterRemoving = "Fires when the active character of this player goes."
+LoadCharacter = "Destroys the old body, spawns a new one at a `SpawnLocation` and returns it. Returns nil in a split world when another shard makes it later."
+AddCharacter = "Adds a character model to the roster of the player. Returns false when refused. Server only."
+CharacterRosterChanged = "Fires when the set of kept characters changes."
+GetCharacters = "Returns the character models the player keeps."
+GetJoinData = "Returns how the player arrived by teleport: source place and job, the `UserId`s of the group and the data. The table is empty after a direct join."
+Move = "Asks the character to walk in `direction`. A client calls it for its own player. On the server it steers the active character, and the move lapses unless you repeat it."
+OnTeleport = "Fires as a teleport of this player changes state, with the state, place and spawn name."
+RemoveCharacter = "Removes a model from the roster. Returns false when refused. Server only."
+SetActiveCharacter = "Makes a kept model the active one, or none for nil. Returns false when refused. Server only."
+SetFacingDirection = "Sends the facing of the local player with its moves. Zero faces the walk direction. Raises for another player."
+
+[classes.Teams]
+summary = "The service that holds the `Team` instances."
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+
+[classes.Team]
+summary = "A side that players belong to, with a colour."
+details = """
+Parent it to `Teams` and set `Player.Team`. A `SpawnLocation` filters by `TeamColor`.
+"""
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+
+[classes.ChatService]
+summary = "The service that holds text chat channels and their recent messages."
+details = """
+Channels `General` and `System` exist. Everyone writes in `General`, and only the server writes in `System`. There is no `TextChatService` script API.
+"""
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+[classes.ChatService.members]
+GetRecentMessages = "Returns the logged messages, oldest first, without those still in `Sending` state."
+MessageReceived = "Fires for each chat message with its final status."
+SendingMessage = "Fires when a message from this client starts to be sent."
+
+[classes.ChatChannel]
+summary = "One stream of chat that its members read and write."
+details = """
+Parent it to `ChatService`.
+"""
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+[classes.ChatChannel.members]
+DisplaySystemMessage = "Shows a system line and returns the status name. From the server it reaches every member. From a client only that client sees it."
+SendAsync = "Sends a line from the local player and returns a status name, `Sending` while the server decides. Raises on a server."
+
+[classes.ChatMember]
+summary = "The membership of one player in a `ChatChannel`, with their rights."
+details = """
+Set `Muted` or `CanSend` on the server. The server checks them.
+"""
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+
+[classes.RemoteEvent]
+summary = "A one-way message between server and client, reliable and in order."
+details = """
+Put it where both sides see it, such as `ReplicatedStorage`. A client request holds at most 4096 bytes of arguments, and a server push at most 64 KiB.
+
+The server must check the type and range of each client argument. An instance argument can arrive as nil when the receiver cannot see it.
+"""
+example = '''
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local shout = Instance.new("RemoteEvent")
+shout.Name = "Shout"
+shout.Parent = ReplicatedStorage
+
+shout.OnServerEvent:Connect(function(player: Player, word: unknown)
+	if typeof(word) ~= "string" then
+		return
+	end
+	shout:FireAllClients(`{player.Name}: {word}`)
+end)
+'''
+guides = ["docs/engine/SCRIPT_REMOTE_EVENTS.md", "skills/atomic-multiplayer/SKILL.md"]
+[classes.RemoteEvent.members]
+FireAllClients = "Sends the arguments to every client. Server only."
+FireClient = "Sends the arguments to one player. Server only. Raises when the first argument is not a `Player`."
+FireServer = "Sends the arguments to the server. Client only. Raises when they are over the size limit."
+OnClientEvent = "Fires on the client when the server sends. Client side."
+OnServerEvent = "Fires on the server with the sending player and the arguments."
+
+[classes.RemoteFunction]
+summary = "A question from one side that yields until the other side answers."
+details = """
+Set `OnServerInvoke` on the server or `OnClientInvoke` on the client. At most 1024 questions can wait at once.
+"""
+example = '''
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local ask = Instance.new("RemoteFunction")
+ask.Name = "Ask"
+ask.Parent = ReplicatedStorage
+
+ask.OnServerInvoke = function(player: Player, amount: unknown): number
+	if typeof(amount) ~= "number" or amount < 0 or amount > 10 then
+		return 0
+	end
+	return amount * 2
+end
+'''
+guides = ["docs/engine/SCRIPT_REMOTE_EVENTS.md", "skills/atomic-multiplayer/SKILL.md"]
+[classes.RemoteFunction.members]
+InvokeClient = "Asks one player and yields for the answer. Server only."
+InvokeServer = "Asks the server and yields for the answer. Client only."
+
+[classes.TeleportService]
+summary = "The service that moves players to another place."
+details = """
+Places have names, not ids. A player stays until the destination has them, so a failed teleport leaves them in place and fires `TeleportInitFailed`.
+
+A group is 1 to 50 players and moves all or nothing. A client call only asks: the server decides in `TeleportRequested`.
+"""
+example = '''
+local TeleportService = game:GetService("TeleportService")
+local Players = game:GetService("Players")
+
+local options = Instance.new("TeleportOptions")
+options:SetTeleportData({ score = 10 })
+
+TeleportService:TeleportAsync("Arena", Players:GetPlayers(), options)
+'''
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+[classes.TeleportService.members]
+GetArrivingTeleportGui = "Returns the loading gui that came with this client, or nil. Client only."
+GetLocalPlayerTeleportData = "Returns the data this player arrived with, or nil. It is nil on a server: use `Player:GetJoinData` there."
+GetTeleportSetting = "Returns a value kept by `SetTeleportSetting`, or nil. Client only."
+LocalPlayerArrivedFromTeleport = "Fires once on the client that arrived, with the loading gui and data. A handler connected later also fires."
+ReserveServer = "Works as `ReserveServerAsync`."
+ReserveServerAsync = "Returns an access code and private server id. The server starts when the first group goes there. Server only. Raises unless the host runs with `--reserved-servers`."
+SetTeleportGui = "Sets the gui shown while this client leaves."
+SetTeleportSetting = "Keeps a value on this client across teleports until it quits. A nil value removes it. At most 128 settings."
+Teleport = "Moves one player to a place. On a client it asks the server, only for the local player. The server must name the player."
+TeleportAsync = "Moves a list of players to one server, with options. Returns the reserved server id and access code, which are empty otherwise. Server only."
+TeleportInitFailed = "Fires when a teleport does not happen, with the player, result, message, place and options. The player is still here."
+TeleportPartyAsync = "Moves a list of players to one server and returns its `game.JobId`. Server only."
+TeleportRequested = "Set this to a function on the server to decide a client request. It gets the player, place, spawn name, instance id and data, and returns a decision and message. Only `Processed` moves the player."
+TeleportResult = "Fires on the client with the id and decision of its request."
+TeleportToPlaceInstance = "Moves one player to the server with that `game.JobId`, optionally to a named spawn."
+TeleportToPrivateServer = "Moves a list of players to the reserved server of `accessCode`. Server only. Raises for an empty code."
+TeleportToSpawnByName = "Moves one player to the `SpawnLocation` of that name in another place."
+
+[classes.TeleportOptions]
+summary = "The settings of one `TeleportAsync` call."
+details = """
+Create it with `Instance.new`. Set a server instance id, an access code or a reserved server, not both a server and a code.
+"""
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+[classes.TeleportOptions.members]
+GetTeleportData = "Returns the data set for the trip."
+SetTeleportData = "Sets data for the destination to read. Instances do not cross."
+
+[classes.DataStoreService]
+summary = "Saved key and value data that lasts beyond a server run."
+details = """
+There is one store and no `GetDataStore`. Each call yields, and a value holds at most 64 KiB. Data goes to disk only when the server runs with `--datastore-root`. Check the status of each call.
+"""
+example = '''
+local DataStoreService = game:GetService("DataStoreService")
+
+local _, saved = DataStoreService:SetAsync("player:7", { coins = 5 })
+local profile, status, version = DataStoreService:GetAsync("player:7")
+if status == "Ok" then
+	print(saved, profile.coins, version)
+end
+'''
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+[classes.DataStoreService.members]
+GetAsync = "Yields and returns `(value, status, version)`. The status is `NotFound` for a key with no value."
+RemoveAsync = "Yields and returns `(value, status, version)`. Removes the key."
+SetAsync = "Yields and returns `(value, status, version)`. Writes the value. Raises on a replica, so call it on the server."
+
+[classes.MemoryStoreService]
+summary = "Fast shared key and value data for worlds that run now."
+details = """
+Each call yields and returns `(value, status, version)`. `UpdateAsync` gives a lock across worlds. There are no queues or sorted maps.
+"""
+example = '''
+local MemoryStoreService = game:GetService("MemoryStoreService")
+
+MemoryStoreService:SetAsync("round", "lobby")
+local _, _, version = MemoryStoreService:GetAsync("round")
+local _, status = MemoryStoreService:UpdateAsync("round", version, "playing")
+print(status)
+'''
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+[classes.MemoryStoreService.members]
+GetAsync = "Yields and returns `(value, status, version)`. The status is `NotFound` for a key with no value."
+RemoveAsync = "Yields and returns `(value, status, version)`. Removes the key."
+SetAsync = "Yields and returns `(value, status, version)`. Writes the value. Raises on a replica."
+UpdateAsync = "Yields and returns `(value, status, version)`. Writes only if `version` is still current. Otherwise the status is `Conflict`."
+
+[classes.MessagingService]
+summary = "Topics that send a message to every other world that subscribes."
+details = """
+The publishing world never receives its own message. To reach one named world, use `CrossWorldService`.
+"""
+guides = ["skills/atomic-multiplayer/SKILL.md"]
+[classes.MessagingService.members]
+PublishAsync = "Sends a value to a topic. Raises when the value cannot cross or the world is over its bus budget."
+SubscribeAsync = "Calls `handler` with each message of a topic. Raises when the world is over its bus budget."
+
+[classes.HttpService]
+summary = "JSON, GUIDs, URL encoding and web requests."
+details = """
+The web requests work only in server scripts, and only for hosts allowed with `--http-request`. A replay sends nothing, so those calls raise.
+"""
+example = '''
+local HttpService = game:GetService("HttpService")
+
+local text = HttpService:JSONEncode({ name = "Ada", scores = { 1, 2, 3 } })
+local back = HttpService:JSONDecode(text)
+print(text, back.name, HttpService:UrlEncode("a b"))
+'''
+guides = ["docs/engine/SCRIPT_HTTP.md", "skills/atomic-multiplayer/SKILL.md"]
+[classes.HttpService.members]
+GenerateGUID = "Returns an upper case id, with braces unless the argument is false. The sequence repeats from run to run, so never use it as a secret."
+GetAsync = "Sends a GET and returns the body. Raises for a status outside 200 to 299 or a refused host."
+JSONDecode = "Parses JSON. Arrays are one-based and `null` is nil. Raises for bad text."
+JSONEncode = "Returns JSON text with sorted keys. Raises for a cycle, NaN, infinity, more than 16 levels, or a type such as `Instance` or `Vector3`."
+PostAsync = "Sends a POST and returns the body. `contentType` is `application/json` by default. Raises for a status outside 200 to 299."
+RequestAsync = "Sends a request and yields for the response. A status such as 404 returns with `Success` false. A redirect is not followed."
+UrlEncode = "Percent-encodes text. A space becomes `%20`."
+
+[classes.WebSocketService]
+summary = "The service that opens WebSocket connections and listens for them."
+details = """
+Server scripts only, and only for addresses and ports allowed with `--websocket-connect` and `--websocket-listen`. A `wss://` URL checks the certificate. A listener speaks plain `ws`.
+"""
+guides = ["docs/engine/SCRIPT_WEBSOCKETS.md"]
+[classes.WebSocketService.members]
+Connect = "Starts a connection and returns a `WebSocket`. Raises when the host does not allow it or the URL is bad. `Opened` or `Error` and `Closed` report the result."
+Listen = "Listens on an allowed port and returns a `WebSocketServer`. Port 0 takes any free one. Raises when refused."
+
+[classes.WebSocket]
+summary = "One WebSocket connection, outgoing or accepted."
+details = """
+One message holds at most 1 MiB.
+"""
+guides = ["docs/engine/SCRIPT_WEBSOCKETS.md"]
+[classes.WebSocket.members]
+Close = "Starts the close. The code is 1000 (default) or 3000 to 4999, and the reason at most 123 bytes."
+Closed = "Fires when the connection ends, with code, reason and whether it closed cleanly."
+Error = "Fires when the connection fails, with the reason. `Closed` follows."
+MessageReceived = "Fires for each message. A message with no handler connected is dropped."
+Opened = "Fires when the connection is ready."
+Send = "Queues a message: a string as text and a buffer as binary unless `binary` says so. Returns false when the socket is not open. Raises for bad UTF-8 or a message over the limit."
+
+[classes.WebSocketServer]
+summary = "A listening port that accepts WebSocket clients."
+guides = ["docs/engine/SCRIPT_WEBSOCKETS.md"]
+[classes.WebSocketServer.members]
+ClientConnected = "Fires with an open `WebSocket` for each new client."
+Close = "Stops listening and closes every client."
+
+[enums.TeleportRequestDecision]
+summary = "What the server did with a client teleport request."
+[enums.TeleportRequestDecision.items]
+NotProcessed = "The server did not handle it."
+Denied = "The server refused it."
+Processed = "The server moves the player."
+
+[enums.TeleportResult]
+summary = "How a teleport ended."
+[enums.TeleportResult.items]
+GameNotFound = "The place or server does not exist."
+GameFull = "The destination has no room."
+Unauthorized = "The access code is missing or wrong."
+Flooded = "The world is over its teleport budget."
+IsTeleporting = "The player is already moving."
+
+[enums.TeleportState]
+summary = "Where a teleport of a player is."
+[enums.TeleportState.items]
+RequestedFromServer = "A client asked and has no answer yet."
+Started = "The source server sent the teleport."
+WaitingForServer = "The destination has not answered within a second."
+Failed = "The player is still here."
+InProgress = "The destination has the player and the client is moving."
+
+[enums.WebSocketState]
+summary = "The state of a `WebSocket`."
+
+[types]
+BusStatus = "How a message to another world or a data store ended. `Ok` is the only success."
+ChatMessage = "One chat message: who wrote it, where, its text and its time."
+HttpRequestOptions = "A request for `HttpService:RequestAsync`. Only `Url` is needed."
+HttpResponse = "What the server answered. `Success` is true for a 2xx `StatusCode`."

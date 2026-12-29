@@ -103,7 +103,7 @@ Never edit these by hand.
 | [`ECS_COMPONENTS.md`](../../docs/engine/ECS_COMPONENTS.md) | `just components` | `just components-check`, `just component-descriptions` |
 | `docs/engine/HOOKS.md` from `docs/hooks.toml` | `just hooks` | `just hooks-check` |
 | `docs/schema.toml`, `docs/schema-data.toml` | `just schema-dump` | |
-| `mono.tools/docgen/pages/Modules.md` | `just docs-pages` | `just docs-pages-check` |
+| `docs/api/properties.json`, the property texts of the site | `just components` | `just components-check` |
 
 ## Rules that catch mistakes
 
@@ -122,7 +122,8 @@ Never edit these by hand.
 - One suite per public header in `<module>/tests/`, with `TEST_SUITE_ID`. Whole-system suites go in
   `tests/e2e/`. `physics` and `deform` suites live in `mono.complexsims`. See `atomic-build-test-profile`.
 - A plain `//` comment above a declaration in `include/` is the API reference. Private headers go in `src/`.
-- A game developer's guide goes in `docs/engine/`; a module's invariants in its `AGENTS.md`.
+- A game developer's guide goes in `docs/engine/` with a place in `docs/site.toml`; a module's invariants in its `AGENTS.md`.
+- A new script name needs its text in `docs/api/*.toml`. `just docs-pages-check` fails without it.
 - A new module needs a row in `expected_graph.json`, `AGENTS.md` and `tests/`. Use `/new-module`.
 - `mono.vendor/` holds submodules only, plus fonts and patches. Fix through a patch, never edit a
   submodule. `VENDOR` keeps headers private; `VENDOR_PUBLIC` only for a type in a public header.

@@ -1,0 +1,228 @@
+title = "Sky and weather"
+order = 9
+summary = "Air, skies, clouds, fog, weather, tornadoes, stars and aurora."
+
+[classes.Atmosphere]
+summary = "Air under `Lighting` that fades distant things toward its colour."
+details = "Put it under `Lighting`. The first atmosphere in tree order wins. The sky is drawn only: it moves no body."
+guides = ["skills/atomic-weather-sky/SKILL.md"]
+
+[classes.AtmosphereComponent]
+summary = "The base class of atmosphere kinds that add to `Atmosphere`."
+
+[classes.AtmosphereProcedural]
+summary = "An atmosphere with physical scattering from a built-in preset."
+details = "It extends `Atmosphere`. Set `ProceduralEnabled` to false to use the plain air values."
+
+[classes.CloudCompute]
+summary = "A cloud layer over the world."
+details = """
+Put it under `Lighting`. The first cloud in tree order wins. `Height`, `Thickness` and `CellSize` are shape values, not metres.
+
+Set `Source` to a `WeatherCompute` to draw that weather. The weather then stops drawing itself.
+"""
+example = '''
+--!strict
+local Lighting = game:GetService("Lighting")
+
+local clouds = Instance.new("CloudCompute")
+clouds.Shader = Enum.CloudComputeShader.Cumulus
+clouds.Cover = 0.45
+clouds.WindDirection = Vector2.new(1, 0.3)
+clouds.WindSpeed = 12
+clouds.ShadowStrength = 0.6
+clouds.ShadowDistanceMetres = 3000
+clouds.Parent = Lighting
+'''
+guides = ["skills/atomic-weather-sky/references/clouds.md"]
+
+[classes.CloudShadows]
+summary = "A retired instance that held cloud shadow settings."
+details = "Use the `Shadow*` properties of `CloudCompute`. Old saves move the settings to the cloud."
+
+[classes.FogVolume]
+summary = "A box or ellipsoid of fog, smoke or cloud at one place."
+details = """
+At most 16 volumes are drawn. The ones that fill most of the picture win.
+
+Set `Source` to a `WeatherCompute` or `WeatherVortex` and pick `SourceChannel` to let weather drive the density.
+"""
+example = '''
+--!strict
+local mist = Instance.new("FogVolume")
+mist.Shape = Enum.VolumeShape.Ellipsoid
+mist.Bounds = Vector3.new(16, 4, 16)
+mist.Density = 0.2
+mist.Scattering = 0.6
+mist.CFrame = CFrame.new(0, 2, -12)
+mist.Parent = workspace
+'''
+guides = ["docs/engine/FOG.md", "docs/engine/LIGHT_SCATTERING.md"]
+
+[classes.FogEffect]
+summary = "Fog that colours things by their distance from the camera."
+details = "Put it under `Lighting`. It does not colour the sky, so give `Color` the colour of the horizon."
+guides = ["docs/engine/FOG.md"]
+
+[classes.SkyboxTextures]
+summary = "A sky made from six pictures."
+details = "Put it under `Lighting`. The first skybox in tree order wins."
+
+[classes.SkyboxCompute]
+summary = "A sky that a built-in shader generates."
+details = "Put it under `Lighting`. The first skybox in tree order wins."
+example = '''
+--!strict
+local Lighting = game:GetService("Lighting")
+Lighting.ClockTime = 17.5
+
+local sky = Instance.new("SkyboxCompute")
+sky.Shader = Enum.SkyboxComputeShader.Sunset
+sky.SunSize = 0.02
+sky.Parent = Lighting
+'''
+
+[classes.WeatherCompute]
+summary = "A weather layer that computes temperature, wind, pressure, cloud and precipitation."
+details = """
+Put it under `Lighting`. It is a `CloudCompute`, so it also draws cloud. Server, client and shaders read the same values from its controls and a replicated clock.
+
+The weather moves nothing by itself. A script applies its wind to parts and characters.
+"""
+example = '''
+--!strict
+local Lighting = game:GetService("Lighting")
+
+local weather = Instance.new("WeatherCompute")
+weather.Coverage = 0.9
+weather.PrecipitationRate = 20
+weather.WindMetresPerSecond = Vector3.new(14, 0, 4)
+weather.Parent = Lighting
+
+task.wait(0.5)
+local sample = weather:Sample(Vector3.new(0, 2, 0))
+if sample then
+	print(sample.TemperatureCelsius, sample.LiquidMillimetresPerHour)
+end
+'''
+guides = ["skills/atomic-weather-sky/references/weather.md"]
+[classes.WeatherCompute.members]
+Sample = "Returns the weather at a position. `groundHeightMetres` is the height of the ground there, 0 when you leave it out. Returns nil when the weather is disabled or cannot answer, and raises for a value that is not finite."
+
+[classes.WeatherVortex]
+summary = "A tornado inside a weather layer."
+details = """
+Parent it to a `WeatherCompute`. It changes the wind, pressure and condensate of that layer. A layer publishes at most 4.
+
+It draws nothing by itself. Give a `FogVolume` this instance as `Source` to draw the funnel or the dust.
+"""
+example = '''
+--!strict
+local Lighting = game:GetService("Lighting")
+
+local weather = Instance.new("WeatherCompute")
+weather.Parent = Lighting
+
+local vortex = Instance.new("WeatherVortex")
+vortex.Energy = 0.9
+vortex.OriginMetres = Vector3.new(0, 0, -200)
+vortex.Parent = weather
+
+local funnel = Instance.new("FogVolume")
+funnel.Source = vortex
+funnel.SourceChannel = Enum.VolumeChannel.Condensate
+funnel.Bounds = Vector3.new(160, 360, 160)
+funnel.Position = Vector3.new(0, 180, 0)
+funnel.Parent = workspace
+'''
+guides = ["skills/atomic-weather-sky/references/tornado.md"]
+[classes.WeatherVortex.members]
+SampleVortex = "Returns what the tornado does to the air at a position. Returns nil when the vortex is disabled or has no weather layer. Raises for a position that is not finite."
+
+[classes.StarsEffect]
+summary = "Stars in the sky."
+details = "Put it under `Lighting`. The first one wins even when disabled. Stars give no light and do not show in reflections."
+
+[classes.AuroraEffect]
+summary = "Aurora curtains in the sky."
+details = "Put it under `Lighting`. The first one wins even when disabled. It gives no light, so set `Lighting.OutdoorAmbient` for the glow."
+
+[datatypes.WeatherSample]
+summary = "The weather at one position, as `WeatherCompute:Sample` returns it."
+[datatypes.WeatherSample.members]
+ChargeSeparation = "Holds a bounded measure of storm electric charge, made from storm, ice and updraft."
+CondensateKilogramsPerCubicMetre = "Holds the liquid and ice of cloud in the air."
+DamagePotential = "Holds how destructive the tornado wind is here, from 0 to 1."
+Debris = "Holds the dust and wreckage that a tornado carries here, from 0 to 1."
+DefinitionRevision = "Holds the revision of the weather controls that answered."
+Epoch = "Holds the epoch of the weather clock, as decimal text."
+EvaporatedFraction = "Holds the share of the falling rain that evaporated above this place."
+FogExtinctionPerMetre = "Holds how strongly fog takes light away for each metre."
+HailDiameterMetres = "Holds the size of the hail that reaches here, or 0 without hail."
+HailGrowth = "Holds a bounded measure of how much the cold updraft grows hail, less what melts."
+HailMillimetresPerHour = "Holds the rate of hail, as water."
+IceFraction = "Holds the frozen share of the condensate, from 0 to 1."
+Layer = "Holds the name of the weather layer that answered."
+LiquidMillimetresPerHour = "Holds the rate of rain."
+MeltingFraction = "Holds the share of the snow that melted while it fell."
+Mode = "Holds the name of the weather mode."
+PressureHectopascals = "Holds the air pressure."
+SnowMillimetresPerHour = "Holds the rate of snow, as water."
+SpawnSeed = "Holds a seed for particles. It does not depend on the camera."
+TemperatureCelsius = "Holds the air temperature."
+Tick = "Holds the tick of the weather clock, as decimal text."
+VapourKilogramsPerKilogram = "Holds the water vapour in each kilogram of air."
+WindMetresPerSecond = "Holds the wind velocity in world axes."
+
+[datatypes.WeatherVortexSample]
+summary = "What a tornado does at one position, as `WeatherVortex:SampleVortex` returns it."
+[datatypes.WeatherVortexSample.members]
+CentreMetres = "Holds where the foot of the column is now."
+Condensation = "Holds the cloud of the funnel and wall here, from 0 to 1."
+DamagePotential = "Holds how destructive the flow is, from 0 to 1."
+Debris = "Holds the airborne dust and wreckage, from 0 to 1."
+ElapsedSeconds = "Holds the seconds on the clock of the weather layer."
+Energy = "Holds the strength now, after the lifecycle, from 0 to 1."
+Influence = "Holds the share of the air that belongs to the vortex. Blend as `wind * (1 - Influence) + WindMetresPerSecond`."
+PressureDeficitHectopascals = "Holds how much pressure is missing here."
+WindMetresPerSecond = "Holds the full velocity here, with the travel and lean of the column."
+
+[enums.AtmosphereProceduralShader]
+summary = "The preset of an `AtmosphereProcedural`."
+
+[enums.CloudComputeShader]
+summary = "The shape of a cloud layer."
+
+[enums.SkyboxComputeShader]
+summary = "The preset of a `SkyboxCompute`."
+
+[enums.VolumeChannel]
+summary = "The weather value that drives a `FogVolume`."
+
+[enums.VolumeShape]
+summary = "The shape of a `FogVolume`."
+
+[enums.WeatherBoundary]
+summary = "What happens at a horizontal edge of a weather layer."
+[enums.WeatherBoundary.items]
+Periodic = "What leaves one side enters the other."
+Closed = "Nothing crosses the edge."
+Open = "Air can cross the edge."
+
+[enums.WeatherDomain]
+summary = "How far a weather layer draws its cloud."
+[enums.WeatherDomain.items]
+Bounded = "Draws the set extent."
+Horizon = "A procedural layer draws cloud out to a distance round the viewer. A stateful layer stays bounded."
+
+[enums.WeatherMode]
+summary = "How a weather layer computes its state."
+[enums.WeatherMode.items]
+Procedural = "Computes any tick directly."
+Stateful = "Runs a solver and restores it from checkpoints."
+
+[enums.WeatherTopBoundary]
+summary = "What happens at the top of a weather layer. The ground is always closed."
+[enums.WeatherTopBoundary.items]
+Closed = "Nothing leaves through the top."
+Escape = "Air, moisture and heat can leave through the top."

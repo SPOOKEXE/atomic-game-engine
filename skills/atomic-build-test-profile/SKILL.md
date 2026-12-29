@@ -119,7 +119,7 @@ Fuzz recipes need `clang++-21` and take `[runs]`: `content-fuzz`, `scene-fuzz`, 
 | `contentimport` | Imports named files into the local content store. |
 | `loadtest` | Many real replication clients in one process (`just stress`). |
 | `mcpbridge` | Pipes stdio MCP to a running program's `--mcp-port`. |
-| `docgen` | Documentation filter for `just docs`. |
+| `docgen` | Comment filter for the C++ pages of `just docs`. |
 
 `mono.tools/docs` and `mono.tools/emdash` hold no program. `mono.unified_tests` is the harness behind
 `just unified`. `mono.client` is the client library and its main.

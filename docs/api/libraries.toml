@@ -1,0 +1,176 @@
+title = "Libraries"
+order = 20
+summary = "The libraries and global tables that scripts call without a service: scheduling, math and geometry, debugging, file codecs, node graphs and a few constructors."
+
+[libraries.task]
+summary = "Schedules functions and threads on the script clock."
+guides = ["docs/engine/SCRIPT_TIME.md"]
+[libraries.task.members]
+cancel = "Removes the scheduled resume of a thread. A thread that has nothing scheduled is not an error. Raises if the argument is not a thread."
+defer = "Queues the function to run at the end of the current beat, with the extra arguments. Returns its thread."
+delay = "Runs the function after `seconds`, with the extra arguments. The wait is a whole number of ticks, at least one. Returns the thread, which `task.cancel` accepts."
+spawn = "Runs the function at once, up to its first yield, with the extra arguments. An error ends only the new thread. Returns the thread."
+wait = "Yields the current thread for `seconds` and returns the time that passed. A missing value, zero or a negative value waits one tick. In a Studio plugin it counts Studio frame time."
+
+[libraries.math]
+summary = "Luau's math functions plus the engine's geometry groups for rays, meshes, streams and bone chains."
+details = """
+Every function is pure: it reads its arguments and returns an answer. It works in every kind of script.
+
+- A mesh is `{ Positions, Indices }` as lists or as buffers. A function returns the kind it was given.
+- Triangle and vertex numbers count from 0. Luau lists count from 1.
+- A miss is `nil`.
+- For work every frame or for many vertices, use buffers and the `*Into` functions.
+
+In JavaScript `math` is the engine object and `Math` is the language object.
+"""
+example = '''
+--!strict
+local origin = Vector3.new(0, 5, 0)
+local distance, position = math.raycast.sphere(origin, Vector3.new(0, -1, 0), Vector3.zero, 2, 100)
+if distance then
+	print(distance, position)
+end
+'''
+guides = ["docs/engine/MATH.md", "skills/atomic-math/SKILL.md"]
+[libraries.math.members]
+abs = "Returns the number without its sign."
+acos = "Returns the arc cosine in radians."
+asin = "Returns the arc sine in radians."
+atan = "Returns the arc tangent in radians."
+atan2 = "Returns the angle in radians of the point (`x`, `y`), and uses the signs of both to pick the quadrant."
+ceil = "Returns the smallest whole number that is not below `n`."
+clamp = "Returns `n` limited to the range `min` to `max`. Raises if `max` is below `min`."
+cos = "Returns the cosine of an angle in radians."
+cosh = "Returns the hyperbolic cosine."
+deg = "Converts radians to degrees."
+exp = "Returns `e` raised to the power `n`."
+floor = "Returns the largest whole number that is not above `n`."
+fmod = "Returns the remainder of `a / b`, with the quotient rounded toward zero."
+frexp = "Splits `n` into a mantissa and a binary exponent."
+isfinite = "Returns true if `n` is not infinite and not NaN."
+isinf = "Returns true if `n` is positive or negative infinity."
+isnan = "Returns true if `n` is NaN."
+ldexp = "Returns `s` multiplied by 2 to the power `e`."
+lerp = "Returns the value at `t` on the line from `a` to `b`. `t` is not clamped."
+log = "Returns the logarithm of `n`, natural when `base` is left out."
+log10 = "Returns the base 10 logarithm."
+map = "Moves `n` from the input range to the same relative place in the output range. It does not clamp."
+max = "Returns the largest argument."
+min = "Returns the smallest argument."
+modf = "Returns the whole part and the fraction part of `n`."
+noise = "Returns smooth gradient noise at the point. `y` and `z` default to 0."
+pow = "Returns `n` raised to `exponent`."
+rad = "Converts degrees to radians."
+random = "Returns a number from 0 up to 1 with no argument, a whole number from 1 to `m` with one, or from `m` to `n` with two. The sequence is seeded per world; use `Random` for a sequence that replays."
+randomseed = "Sets the seed of `math.random`."
+round = "Returns the nearest whole number. Halves round away from zero."
+sign = "Returns -1, 0 or 1 to match the sign of `n`."
+sin = "Returns the sine of an angle in radians."
+sinh = "Returns the hyperbolic sine."
+sqrt = "Returns the square root."
+tan = "Returns the tangent of an angle in radians."
+tanh = "Returns the hyperbolic tangent."
+boxes = "Functions for a turned box given as a frame and a full size: `contains`, `closestTo`, `distance` (0 inside) and `bounds`, the world-aligned corners around it."
+deform = "Inner loops for script cloth and soft bodies over buffers: `solveLinks` (XPBD distance links), `shapeMatch` and `dualQuaternionSkin`. Your script steps them."
+e = "The base of the natural logarithm, about 2.71828."
+huge = "Positive infinity."
+kinematics = "Bone chain functions, root first: `forward` and `toLocal` convert between local and world frames, `twoBone`, `fabrik` and `ccd` solve for a target, and `aim` turns frames onto solved joints."
+mesh = "Mesh functions on lists or buffers. Build with `tube`, `lathe`, `cap`, `stitch`, `merge`, `subdivide`, `mirror` and `weld`; query with `normals`, `scatter`, `buildTree` and `closestTo`; check with `validate`. Functions that end in `Into`, such as `skinInto` and `normalsInto`, write to your buffers and return false if one is too short."
+nan = "A value that is not a number."
+phi = "The golden ratio, about 1.61803."
+pi = "The ratio of a circle to its diameter, about 3.14159."
+planes = "Functions for a plane given as a point and a normal: `closestTo` moves a point onto it, and `distance` is signed, positive on the side of the normal."
+quads = "Functions for a four-corner patch: `closestTo` (point, u, v, squared distance), `evaluate`, `normal` and `area`."
+raster = "`capsules` paints capsules near a mesh surface into one UDIM tile of RGBA8 pixels, for detail such as veins or wrinkles."
+raycast = "Ray tests that return nil on a miss: `triangle`, `quad`, `box`, `bounds`, `sphere`, `plane`, and `nearest` or `all` over a mesh or a tree. Distances are multiples of the direction. They test only the shapes you pass; use `Workspace:Raycast` for the world."
+segments = "`closestTo` finds the closest point on a segment, and `closestBetween` the closest pair on two segments, with how far along each is, 0 to 1."
+sqrt2 = "The square root of 2."
+streams = "Bulk arithmetic on packed f32 and u32 buffers: `axpy`, `weightedAxpy`, `gather`, `scatter` and `interleave`. Each returns false and writes nothing on a short buffer or a bad index."
+tau = "A full turn in radians, 2 pi."
+triangles = "Functions for a triangle: `closestTo`, `barycentric`, `evaluate`, `normal` and `area`, plus `nearest` and `facing` over packed triangle rows."
+
+[libraries.debug]
+summary = "Stack traces, frame graph spans and function information."
+guides = ["docs/engine/SCRIPT_TRACEBACKS.md", "docs/engine/BREAKPOINTS.md"]
+[libraries.debug.members]
+addlabel = "Marks the current line of the calling function in later tracebacks of this thread, until the function returns. The same name moves the mark. Raises on an empty name."
+info = "Returns facts about a function or a stack level. The options are letters from `slnaf`, and the results come in the same order."
+profilebegin = "Opens a named span in the frame graph. Raises if too many spans are open."
+profileend = "Closes the newest span this thread opened. An unmatched call does nothing. A span that is still open when the callback returns or yields closes there."
+traceback = "Returns a `Traceback` with an optional message and the call stack, innermost first. It takes an optional thread, a message and a level."
+
+[libraries.Gltf]
+summary = "Converts between binary glTF 2.0 (`.glb`) bytes and a scene table."
+details = """
+`Decode` reads triangle lists, the first skin and the texture file names of materials. It refuses sparse accessors and embedded data URIs.
+"""
+[libraries.Gltf.members]
+Decode = "Returns the scene in a `.glb` in the shape that `Encode` takes, with positions divided by `scale` (default 1). Raises on bytes it cannot read."
+Encode = "Returns `.glb` bytes for a scene table with `Meshes` and optional `Skeleton`, `Materials`, `Scale` and `Extras`. Streams are flat number arrays and indices count from 0. Raises on a malformed scene."
+ReadAccessor = "Returns the values of one glTF accessor, components in order. The accessor number counts from 0. Raises on an invalid number."
+ReadDocument = "Returns the parsed glTF JSON as `Document` and the binary chunk as `Binary`."
+
+[libraries.Png]
+summary = "Encodes and decodes PNG images as 8-bit straight alpha RGBA, top row first."
+details = """
+The codec has size limits, by default 1920 by 1080 pixels when it decodes.
+"""
+[libraries.Png.members]
+Decode = "Returns the pixels as a buffer of width * height * 4 bytes, then the width and the height. On bad input it returns nil and the reason."
+Encode = "Returns PNG bytes for an RGBA8 buffer. `level` is the deflate level, 0 to 9 (default 6). On failure it returns nil and the reason."
+FromArray = "Returns PNG bytes for a flat array of width * height * 4 values from 0 to 255. Raises if the count or a value is wrong."
+FromArray2D = "Returns PNG bytes for `rows[y][x] = {r, g, b, a?}`. Alpha defaults to 255. Raises if rows differ in length."
+ToArray = "Returns the pixels as a flat array, then the width and the height, or nil and the reason."
+ToArray2D = "Returns the pixels as `rows[y][x] = {r, g, b, a}`, or nil and the reason."
+
+[libraries.NodeGraph]
+summary = "Builds, runs, saves and draws node graphs, including image graphs."
+details = """
+`NodeGraph` wraps the handles of `NodeGraphService` in objects. Use it for scripts; use the service only when you need handles.
+
+Each script VM has limits: 256 objects, 4096 nodes and 16384 links in a graph, 4 MiB of outputs and 250 ms for a run.
+"""
+example = '''
+--!strict
+local image = NodeGraph.Graph.newImage()
+local noise = image:AddNode("image.noise", { width = 32, height = 32 })
+local blur = image:AddNode("image.blur")
+image:Link(noise, "Image", blur, "Image")
+image:SetOutput("result", blur, { Format = "rgba8" })
+local pixels, width, height = image:ReadImage("result")
+print(width, height, buffer.len(pixels))
+'''
+guides = ["skills/atomic-compute-procedural/SKILL.md"]
+[libraries.NodeGraph.members]
+ImageKinds = "Returns every image node kind with its input ports and properties."
+Domains = "The run domains: `Tick`, `Frame` and `Tool`."
+Graph = "Makes graphs: `new` and `load` from a registry, `newImage`, `fromImageGraph` and `fromImageDocument` for image graphs, `subscribe` to follow an instance, and `fromProcedural`, `hostNames` and `fromHost` for read-only engine graphs."
+Icons = "The names of the built-in icons a canvas node can show."
+Manager = "`new(canvas, options)` builds a full node editor on a `NodeCanvas`, with templates, a palette and groups. It does not run nodes."
+Registry = "`new()` makes a registry of value types and node types for script graphs."
+Runner = "`new(graph, domain)` makes a runner that runs a graph and caches unchanged nodes. The `Tick` domain refuses async nodes."
+Themes = "The view theme names: `Dark`, `HighContrast`, `Blueprint` and `Minimal`."
+View = "`new(graph, options)` makes a view that draws a graph into a `NodeCanvas` or gives draw commands."
+
+[libraries.EngineComponents]
+summary = "A frozen table of engine component names by short name, such as `EngineComponents.Visual` for `scene.Visual`."
+
+[libraries.DockWidgetPluginGuiInfo]
+summary = "Makes the description of a plugin dock widget."
+guides = ["docs/engine/STUDIO_PLUGINS.md"]
+[libraries.DockWidgetPluginGuiInfo.members]
+new = "Returns the settings for `Plugin:CreateDockWidgetPluginGui`, in the order of the arguments. Studio reads the dock state, `initialEnabled`, `minWidth` and `minHeight`. `Top` docks in the centre. Plugin only."
+
+[libraries.traceback]
+summary = "Joins `Traceback` values."
+guides = ["docs/engine/SCRIPT_TRACEBACKS.md"]
+[libraries.traceback.members]
+insert = "Copies `other` into `target` below the frame of the calling function, or at the end. `at` names a label or step number; `start` and `stop` copy only the part between two labels. Returns `target`."
+
+[types]
+ChainOptions = "Options of the chain solver in `math.kinematics`: how long it tries, how near is enough and how far a joint bends."
+MathBufferMesh = "A triangle mesh in buffers: where the positions and the indices start, and their number types."
+MathField = "One field of a buffer: its first byte, the step to the next row and its number type."
+MathMesh = "A triangle mesh in tables: positions, and three indices for each triangle."
+TriangleHit = "Where a ray or a nearest point query met a triangle. `A`, `B` and `C` are the weights of its corners."

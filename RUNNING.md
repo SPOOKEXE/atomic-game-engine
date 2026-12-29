@@ -370,11 +370,11 @@ the server's TCP port: a browser refuses `ws://` from an `https://` page.
 
 | Recipe | Purpose |
 |---|---|
-| `docs` | Generate the API and project documentation site. |
-| `docs-serve [port]` | Generate and serve the site. Default port: `8000`. |
-| `docs-check` | Check generated documentation and public API coverage. |
-| `docs-pages` | Generate module pages. |
-| `docs-pages-check` | Check generated module pages. |
+| `docs` | Generate the documentation site with the C++ API. Needs `uv` and Doxygen. |
+| `docs-site` | Generate the site without the C++ API. Needs only `uv` and takes seconds. |
+| `docs-serve [port]` | Run `docs-site` and serve the result. Default port: `8000`. |
+| `docs-pages-check` | Fail on a name with no text, a dead link, a page with no place in the sidebar, or an example with a type error. |
+| `docs-check` | `docs-pages-check`, then the C++ comments and public API coverage. |
 | `schema-dump` | Write `docs/schema.toml` and `docs/schema-data.toml`. |
 | `hooks` | Write `docs/engine/HOOKS.md` from `docs/hooks.toml`. |
 | `hooks-check` | Check the hook registry, its page and the presets that ship without test hooks. |
@@ -383,8 +383,9 @@ the server's TCP port: a browser refuses `ws://` from an `https://` page.
 | `linecount [args...]` | Run the source line-count tool. |
 | `dead-code [args...]` | Report functions no program can reach (`--list`, `--tests`, `--filter TEXT`, `--skip-destructors`). |
 
-Documentation is written to `.cache/build/<preset>/docs/`; use
-`just docs-serve` to browse it locally.
+The site is in `.cache/build/<preset>/docs/site/`. It also works from the folder, with no server:
+open `index.html`. `/` or Ctrl+K goes to the search, and `index.html?q=Humanoid:Move` opens with
+one done.
 
 ## Benchmarks and profiling
 

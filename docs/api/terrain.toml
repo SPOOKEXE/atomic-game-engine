@@ -1,0 +1,125 @@
+title = "Terrain and water"
+order = 10
+summary = "Ground made from a recipe, and water that parts float on."
+
+[classes.Terrain]
+summary = "The ground of a world, made from a recipe and changed with brushes."
+details = """
+Use `workspace.Terrain`. A script cannot create another one.
+
+- The brush methods need `Smooth`, and run on the server or in a lone world. A client script raises.
+- A brush returns `false` when the ground is not smooth or the shape is too large: 256 voxels wide, or 1024 for `FillHeights`.
+- `layer` is the `Index` of a `TerrainLayer`, 0 to 15. Without it the layers' own rules decide.
+- `blend` rounds the edge, in metres.
+"""
+example = '''
+--!strict
+local ground = workspace.Terrain
+ground.Smooth = true
+ground:FillBlock(Vector3.new(0, -8, 0), Vector3.new(64, 16, 64))
+ground:DigBall(Vector3.zero, 6, 1)
+
+local hit = ground:FindGround(Vector3.new(0, 40, 0), Vector3.new(0, -80, 0))
+if hit then
+	print(`ground at {hit.Y} m`)
+end
+'''
+guides = ["skills/atomic-terrain-water/SKILL.md", "docs/engine/SMOOTH_TERRAIN.md"]
+[classes.Terrain.members]
+Clear = "Removes every edit of the ground and of the painted water, so the ground returns to its recipe. Returns `false` when there was no edit. Server only."
+DigBall = "Removes ground inside a ball. Returns `false` when refused. Server only."
+DigBlock = "Removes ground inside a box of the given full size. Returns `false` when refused. Server only."
+FillBall = "Adds ground inside a ball. Returns `false` when refused. Server only."
+FillBlock = "Adds ground inside a box of the given full size. Returns `false` when refused. Server only."
+FillHeights = "Adds ground under a grid of heights. `heights` holds float32 metres over `corner`, `columns` along X, then rows along Z. It takes 2 to 4096 columns and at least two whole rows, and only adds. Raises for bad data. Server only."
+FindGround = "Returns where a line of the length of `direction` first meets the ground, or nil. It works where no chunk exists, so no viewer is needed."
+FlattenBall = "Levels the ground inside a ball. `strength` is 0 to 1, default 1. Returns `false` when refused. Server only."
+GetDistance = "Returns the distance in metres from a position to the ground. The value is negative inside the ground."
+PaintBall = "Sets the layer of the ground inside a ball. Returns `false` when refused. Server only."
+SmoothBall = "Smooths the ground inside a ball. `strength` is 0 to 1, default 1. Returns `false` when refused. Server only."
+
+[classes.TerrainChunk]
+summary = "A generated mesh of one piece of ground, local to one machine."
+details = "The engine makes it. It is not saved or replicated. Do not build or keep one."
+
+[classes.TerrainRegion]
+summary = "One saved block of terrain edits, 32 voxels a side."
+details = "The engine makes it, and Studio does not list it. It carries changes to clients and saves."
+
+[classes.TerrainLayer]
+summary = "A kind of ground cover that applies by slope and height."
+details = """
+Parent it to the `Terrain` and give it an `Index` from 0 to 15. `MaterialId` or `Color` gives its look. A higher index lies over a lower one.
+"""
+guides = ["docs/engine/SMOOTH_TERRAIN.md"]
+
+[classes.WaterBody]
+summary = "Water that parts float on: a sea, lake, river, flood or the water of the terrain."
+details = """
+`Shape` selects the kind. The server owns water levels, pushing and floods, and clients draw them. Every unanchored part floats or sinks by its density and shape.
+
+Water moves only in a running world. A river takes its course from `WaterPoint` children in order.
+"""
+example = '''
+--!strict
+local sea = Instance.new("WaterBody")
+sea.Shape = Enum.WaterShape.Ocean
+sea.Position = Vector3.zero
+sea.Size = Vector3.new(1, 20, 1)
+sea.WaveModel = Enum.WaterWaveModel.Swell
+sea.WaveHeight = 1.5
+sea.WaveLength = 30
+sea.Parent = workspace
+
+task.wait(0.5)
+local here = workspace:GetWaterAt(Vector3.new(5, 0, 5))
+if here then
+	print(here.Height, here.Depth)
+end
+'''
+guides = ["skills/atomic-terrain-water/SKILL.md", "docs/engine/WATER.md"]
+[classes.WaterBody.members]
+GetSurfaceAt = "Returns the water of this body at a position as a `WaterSample`, or nil where the body has no water."
+GetVolume = "Returns the water of this body in cubic metres. An ocean returns 0."
+AddWater = "Adds water to a simulated or level changing body, or takes water out with a negative amount. `position` is the body's place when left out, and `radius` is 1 m. Returns `false` when there is no room. Server only."
+
+[classes.WaterPoint]
+summary = "One point along the course of a river."
+details = "Parent it to a `WaterBody` of shape `River`. Points apply in order, up to 128. Two close points with a drop make a waterfall."
+
+[classes.WaterSource]
+summary = "A spring or drain inside a simulated water body."
+details = "Parent it to the `WaterBody`. A negative `Rate` drains. Up to 16 feed one body."
+
+[classes.WaterTile]
+summary = "An engine row that sends a flood's depth or a shore's ground to clients."
+details = "A script cannot create it."
+
+[classes.WaterVolume]
+summary = "A `WaterBody` in the shape of a box, such as a tank or water in the air."
+details = "`Position` is its middle and `Size` applies in all three directions. Parts and cameras can enter through any side."
+
+[classes.Buoyancy]
+summary = "A child of a part that changes how water acts on it."
+details = "Set `Enabled` to false to let water pass through the part."
+
+[enums.WaterShape]
+summary = "The kind of a water body."
+[enums.WaterShape.items]
+Ocean = "A sea everywhere at `Position.Y`."
+Rectangle = "A lake or pool with a rectangle outline."
+Ellipse = "A lake or pool with an elliptic outline."
+River = "A channel along `WaterPoint` children."
+Simulated = "A flood that runs over the ground."
+Terrain = "Fills the river beds and ponds of the terrain, and painted water."
+Box = "A box of water with visible sides and bottom."
+
+[enums.WaterWaveModel]
+summary = "How the waves of a water body are made."
+[enums.WaterWaveModel.items]
+Calm = "No waves."
+Swell = "Waves from `WaveHeight`, `WaveLength`, `WaveDirection` and `WaveSpread`."
+WindSea = "Waves from the wind."
+
+[types]
+WaterSample = "The water at one place: its body, surface height, depth, normal, velocity and rapids."

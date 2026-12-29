@@ -7,7 +7,7 @@
 
 PROJECT_NAME           = "@PROJECT_NAME@"
 PROJECT_NUMBER         = "@PROJECT_VERSION@"
-PROJECT_BRIEF          = "Engine documentation"
+PROJECT_BRIEF          = "C++ API"
 PROJECT_LOGO           = "@MONO_DOCS_LOGO@"
 OUTPUT_DIRECTORY       = "@MONO_DOCS_OUTPUT@"
 
@@ -33,46 +33,11 @@ STRIP_FROM_INC_PATH    = @MONO_DOCS_INCLUDE_ROOTS@
 INPUT                  = @MONO_DOCS_INPUT@
 RECURSIVE              = YES
 
-# The repository's own prose is part of the documentation rather than a separate
-# thing somebody has to know to go and read. The configured Home page provides
-# task routes; README.md remains the linked project overview beside the headers.
-FILE_PATTERNS          = *.hpp *.md
-USE_MDFILE_AS_MAINPAGE = "@MONO_DOCS_MAINPAGE@"
-LAYOUT_FILE            = "@MONO_DOCS_OUTPUT@/Layout.xml"
-
-# `[Running from somewhere else](#running-from-somewhere-else)` is how a link
-# within a document is written, and it is what GitHub renders. Doxygen's own
-# anchor scheme does not produce that id, so without this every intra-document
-# link in RUNNING.md resolves on GitHub and dangles here.
-MARKDOWN_ID_STYLE      = GITHUB
-
-# How deep a markdown heading is still turned into a numbered section.
-#
-# Doxygen's default is 5, and at that depth it converts `###` into a
-# subsubsection - which is an error whenever the heading above it was a `#`,
-# because a section cannot contain a subsubsection without the subsection in
-# between. That is the ordinary shape of the prose here: RUNNING.md uses `#` for
-# a part and `###` for a heading inside it, which is what GitHub renders well,
-# and it produced three "Unexpected subsubsection command found inside section!"
-# warnings that had nothing to teach anyone.
-#
-# 2 is the depth that fixes it rather than hides it: `#` and `##` still become
-# sections and still get ids, so the intra-document links the setting above
-# exists for keep resolving. 0 would silence the same three warnings by removing
-# the ids entirely, and RUNNING.md's own `#running-from-somewhere-else` link
-# starts dangling the moment it does - measured, not assumed.
-TOC_INCLUDE_HEADINGS   = 2
-
-# `AGENTS.md` is in, and that is deliberate. README.md and CONTRIBUTING.md both
-# link to it, so leaving it out does not produce a tidier site - it produces the
-# same site with broken links in it, which is worse and quieter.
-#
-# CLAUDE.md is one line pointing at AGENTS.md, so it is the one page that would
-# be pure noise.
-# Markdown files with nothing in them, worked out at configure time rather than
-# listed by name. mono.tools/docgen/CMakeLists.txt says why an empty page is not
-# merely untidy.
-EXCLUDE                = @MONO_DOCS_EXCLUDE@
+# Prose is not here: `scripts/docs-site` renders every Markdown page, and this is
+# the C++ part of the same site.
+FILE_PATTERNS          = *.hpp
+USE_MDFILE_AS_MAINPAGE = "@CMAKE_CURRENT_SOURCE_DIR@/pages/Api.md"
+LAYOUT_FILE            = "@CMAKE_CURRENT_SOURCE_DIR@/Layout.xml"
 
 # Custom examples and benchmark files are private fixtures, not public API.
 EXCLUDE_PATTERNS       = */tests/* \
@@ -81,8 +46,7 @@ EXCLUDE_PATTERNS       = */tests/* \
                          */app/* \
                          */mono.engine/render/examples/* \
                          */benchmarks/* \
-                         */.cache/* \
-                         */CLAUDE.md
+                         */.cache/*
 
 # ---------------------------------------------------------------------------
 # The filter
@@ -92,12 +56,8 @@ EXCLUDE_PATTERNS       = */tests/* \
 # comment in this repository is a plain `//`. docgen rewrites them on the way
 # past, so the sources on disk stay prose. See mono.tools/docgen/AGENTS.md.
 
-# FILTER_PATTERNS, not INPUT_FILTER. INPUT_FILTER runs on every input file, and
-# the input includes markdown - so docgen would be handed README.md and apply
-# C++ rules to it. It did, before this line existed: the `//` in a URL became a
-# comment marker, and the paragraph in AGENTS.md *about* comment style was
-# rewritten by the thing it describes. A filter is a language tool and the
-# wiring has to name the language.
+# FILTER_PATTERNS, not INPUT_FILTER, which also runs on the main page. That is
+# Markdown, and C++ rules turn the `//` of a URL in it into a comment marker.
 FILTER_PATTERNS        = *.hpp="@MONO_DOCGEN_BINARY@"
 
 # The listing behind "go to the source code of this file" is generated from the
@@ -179,7 +139,7 @@ GENERATE_TREEVIEW      = YES
 TREEVIEW_WIDTH         = 260
 DISABLE_INDEX          = NO
 FULL_SIDEBAR           = NO
-HTML_OUTPUT            = html
+HTML_OUTPUT            = site/cpp
 
 # doxygen-awesome-css does its own light and dark theming, so Doxygen's must be
 # left alone or the two fight and the result is a page that is half of each.

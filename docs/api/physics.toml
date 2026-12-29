@@ -1,0 +1,246 @@
+title = "Physics and vehicles"
+order = 3
+summary = "Collision rules, contact events, breaking, debris, joints and vehicles."
+
+[classes.PhysicsService]
+summary = "The service for collision groups, surfaces, contact rules, contact events and destruction limits."
+details = """
+Changes to groups, surfaces and rules belong to the server. A client that tries gets an error. Parts and surfaces are linked by `SurfaceName`. Queries are on `workspace`, not here.
+"""
+example = '''
+local PhysicsService = game:GetService("PhysicsService")
+
+PhysicsService:SetSurface("Belt", { Friction = 1, SurfaceVelocity = Vector3.new(4, 0, 0) })
+
+local belt = Instance.new("Part")
+belt.Anchored = true
+belt.Size = Vector3.new(20, 1, 4)
+belt.SurfaceName = "Belt"
+belt.Parent = workspace
+
+PhysicsService.ContactBegan:Connect(function(contact)
+	print(contact.Part0, contact.Part1)
+end)
+'''
+guides = ["skills/atomic-physics/SKILL.md"]
+[classes.PhysicsService.members]
+CollisionGroupCount = "The number of registered collision groups."
+CollisionGroupSetCollidable = "Sets whether two groups collide. Raises for an unknown name, or on a client."
+CollisionGroupsAreCollidable = "Returns whether two groups collide. Raises for an unknown name."
+ConstraintBroke = "Fires when a constraint breaks because of `BreakForce` or `BreakTorque`. The news has the constraint, both parts, the force and the torque."
+ContactBegan = "Fires when two parts start to touch."
+ContactEnded = "Fires when two parts stop touching. The contact has no position or impulse."
+ContactImpact = "Fires when a push reaches the `ImpulseThreshold` of a part that asked for it with `SetContactEvents`."
+ContactPersisted = "Fires every step while two parts touch, for parts that asked for it with `SetContactEvents`."
+GetCollisionGroup = "Returns the `Name` and `CollidesWith` of a group, or `nil` when no group has that name."
+GetCollisionGroups = "Returns all groups. `Default` is first."
+GetContactEvents = "Returns which contact news a part asks for. Raises when the instance is not a part."
+GetContactRules = "Returns all contact rules in the order you first set them."
+GetDestructionLimits = "Returns the destruction limits of the world."
+GetPairFilter = "Returns text that says which filter lets two parts meet or keeps them apart."
+GetQueryPassThrough = "Returns whether `Camera` and `Aim` queries pass through a part."
+GetSurface = "Returns the properties of a named surface, or `nil`."
+GetSurfaces = "Returns all surfaces in the order you first set them."
+PartStressed = "Fires once when a part stays over `BreakStress` for `BreakStressTime`."
+PartStruck = "Fires once when a hit on a part is over `BreakImpulse`."
+PartsAreCollidable = "Returns whether all filters let two parts meet."
+RegisterCollisionGroup = "Adds a collision group. An existing name is left alone. Server only."
+RemoveContactRule = "Removes the rule with the same `Match`, `First` and `Second`. Returns whether there was one. Server only."
+RemoveSurface = "Removes a surface and returns whether there was one. Server only."
+RenameCollisionGroup = "Renames a group. Raises when it cannot. Server only."
+SetContactEvents = "Chooses the contact news of a part: `Began`, `Ended`, `Persisted` and `ImpulseThreshold` (newton seconds). Raises on an unknown field or a negative threshold."
+SetContactRule = "Makes or replaces the rule between two surfaces or groups. It wins over both surfaces. `OneWay` lets `First` pass `Second` from below. Server only, at most 1024 rules."
+SetDestructionLimits = "Changes the destruction limits. A field you leave out keeps its value. Server only."
+SetPartsCollidable = "Keeps two parts apart, or lets them meet again. The default is to let them meet."
+SetQueryPassThrough = "Lets `Camera` or `Aim` queries pass through a part."
+SetSurface = "Makes or replaces a named surface. Fields you leave out take engine defaults. `SurfaceVelocity` makes a conveyor. Server only, at most 1024 surfaces."
+UnregisterCollisionGroup = "Removes a group. Its parts move to `Default`. Server only."
+
+[classes.BreakGroup]
+summary = "A model whose welded parts can break apart."
+details = """
+The parts below it are the pieces. The enabled `WeldConstraint`s below it are the links. A weld to a part outside the group holds it up. `AutoBreak` lets hits break pieces with no script.
+"""
+example = '''
+local group = Instance.new("BreakGroup")
+group.Parent = workspace
+
+local wall = Instance.new("Part")
+wall.Anchored = true
+wall.Size = Vector3.new(8, 4, 1)
+wall.Position = Vector3.new(0, 2, -10)
+wall.Parent = group
+
+group:BakePieces(wall, Vector3.new(4, 2, 1))
+task.delay(2, function()
+	group:Break()
+end)
+'''
+guides = ["skills/atomic-physics/SKILL.md", "skills/atomic-physics/references/breaking.md"]
+[classes.BreakGroup.members]
+Break = "Cuts the whole group loose from its supports and returns how many pieces it let go. Raises on another instance."
+BreakPiece = "Lets one piece of the group go, and all that it held up. Returns how many pieces it let go. Raises when the part is not in the group or the group is over its limits."
+BakePieces = "Replaces a `Block` part with a grid of welded pieces and returns their number. Pieces that face `foundation` are welded to it. Takes 1 to 64 pieces on each axis and at most 512 in all, else it raises."
+
+[classes.GpuBodyField]
+summary = "A box of many small rigid bodies that the graphics card simulates for effect only."
+details = """
+Nothing can read a body back, and gameplay bodies do not feel it. Methods return false for a bad value. A client script can only change a field that it made.
+"""
+example = '''
+local field = Instance.new("GpuBodyField")
+field.Parent = workspace
+field:SetShape(0, "Box", Vector3.new(0.3, 0.3, 0.3), { Color = Color3.fromRGB(180, 90, 60) })
+field:Burst(200, CFrame.new(0, 6, 0), Vector3.new(4, 1, 4), { Shape = 0, Lifetime = 8 })
+task.delay(1, function()
+	field:Impulse(Vector3.new(0, 1, 0), 6, 8)
+end)
+'''
+guides = ["skills/atomic-physics/references/debris.md"]
+[classes.GpuBodyField.members]
+Burst = "Makes `count` bodies at random places in a box. Options are `Shape`, `Velocity`, `Spread`, `AngularVelocity`, `Lifetime` and `Seed`. Raises on an unknown option."
+ClearBodies = "Removes all bodies."
+Impulse = "Pushes bodies away from a point. `speed` is in metres per second and is weaker further out."
+SetHull = "Sets shape slot 0 to 7 to a convex hull of the points. Returns false for a bad slot or value."
+SetShape = "Sets shape slot 0 to 7 to `Sphere`, `Box`, `Capsule` or `None`, with a full size in metres. Raises for another kind."
+Spawn = "Makes one body of a shape slot at a frame. `lifetime` is in seconds."
+
+[classes.Constraint]
+summary = "The base of joints between two attachments."
+details = """
+It joins `Attachment0` to `Attachment1`. With no `Attachment1` it pins the part to the world. The joint axis is the X axis of `Attachment0`. At most 4096 joints and welds are solved, and `Active` is false for those past the cap. `BreakForce` and `BreakTorque` make a joint that snaps.
+"""
+guides = ["skills/atomic-physics/SKILL.md"]
+[classes.Constraint.members]
+GetConstraintForce = "Returns the force the joint carried over the last physics step, in newtons. Zero when nothing solves it."
+GetConstraintTorque = "Returns the torque the joint carried over the last physics step, in newton metres."
+
+[classes.BallSocketConstraint]
+summary = "A joint that keeps two points together and lets the parts turn freely."
+
+[classes.HingeConstraint]
+summary = "A joint that lets a part turn about one axis, with an optional motor or servo."
+details = """
+Turn the attachments so their X axis is the hinge axis. Use `AngularActuator` with `AngularVelocity` or `Target`. `LimitsEnabled` with `LowerAngle` and `UpperAngle` adds stops in degrees.
+"""
+example = '''
+local post = Instance.new("Part")
+post.Anchored = true
+post.Position = Vector3.new(0, 5, 0)
+post.Parent = workspace
+local rotor = Instance.new("Part")
+rotor.Position = Vector3.new(0, 6, 0)
+rotor.Parent = workspace
+
+local up = CFrame.Angles(0, 0, math.pi / 2)
+local a = Instance.new("Attachment")
+a.CFrame = CFrame.new(0, 1, 0) * up
+a.Parent = post
+local b = Instance.new("Attachment")
+b.CFrame = up
+b.Parent = rotor
+
+local hinge = Instance.new("HingeConstraint")
+hinge.AngularActuator = Enum.ActuatorType.Motor
+hinge.AngularVelocity = 3
+hinge.Attachment0 = a
+hinge.Attachment1 = b
+hinge.Parent = rotor
+'''
+guides = ["skills/atomic-physics/SKILL.md"]
+
+[classes.PrismaticConstraint]
+summary = "A joint that lets a part slide along one axis."
+
+[classes.CylindricalConstraint]
+summary = "A joint that lets a part slide along one axis and turn about it."
+
+[classes.RopeConstraint]
+summary = "A joint that keeps two points within a maximum length."
+details = """
+`UpperLimit` is the length in metres. A `LowerLimit` above 0 sets a minimum length.
+"""
+
+[classes.SpringConstraint]
+summary = "A spring between two attachments."
+details = """
+The rest length is `Target.Position.Magnitude`, which is 0 until you set `Target`. `Stiffness` is in newtons per metre and `Damping` slows it.
+"""
+
+[classes.JointInstance]
+summary = "The base of joints with authored frames `C0` and `C1` between `Part0` and `Part1`."
+
+[classes.Weld]
+summary = "A joint that holds two parts so that `Part0 * C0` equals `Part1 * C1`."
+
+[classes.Motor6D]
+summary = "An animated rig joint between two parts."
+details = """
+Animation or script writes `Transform` to move `Part1`.
+"""
+
+[classes.WeldConstraint]
+summary = "A weld that keeps the pose two parts have when it first holds."
+details = """
+Welded parts are solved as one body. In a `BreakGroup` these welds are the links that can break.
+"""
+
+[classes.WheelConstraint]
+summary = "A wheel joint with suspension, steering and drive shares."
+details = """
+The X axis is the axle and the Y axis is the suspension travel. It is a wheel of a `VehicleController` when `Attachment0` is on the chassis or on a part welded to it.
+"""
+guides = ["skills/atomic-physics/references/vehicles.md"]
+
+[classes.VehicleController]
+summary = "The drive unit of a car built from parts and wheel constraints."
+details = """
+The chassis looks along -Z. A `Seat` with a `Vehicle` lets a player drive. A script drives with `Drive`. Read `Speed` and the wheel telemetry for feedback.
+"""
+example = '''
+--!strict
+local RunService = game:GetService("RunService")
+local car = Instance.new("VehicleController")
+car.Parent = workspace
+
+RunService.Heartbeat:Connect(function()
+	car:Drive(0, 1, 0, false)
+end)
+'''
+guides = ["skills/atomic-physics/references/vehicles.md"]
+[classes.VehicleController.members]
+Drive = "Sets steering (-1 to 1, right is positive), throttle, brake and handbrake. The values stay until the next call. Returns false while somebody else drives. Server only."
+StopDriving = "Gives up the wheel that a script holds. Returns whether it released it. Server only."
+
+[classes.Seat]
+summary = "A place where a character sits, which can drive a vehicle."
+details = """
+It is an `Attachment`. With a `Vehicle`, the walk direction of the sitter drives it. Jumping gets up. Set `Occupant` on the server to seat somebody, or `nil` to make them get up.
+"""
+
+[enums.ActuatorType]
+summary = "What drives a constraint axis."
+[enums.ActuatorType.items]
+None = "Nothing drives it."
+Motor = "Holds a target speed."
+Servo = "Moves to a target and no faster than the set speed."
+
+[enums.ConstraintMotion]
+summary = "What one axis of a constraint can do."
+[enums.ConstraintMotion.items]
+Locked = "Held at zero."
+Limited = "Free between a lower and an upper limit."
+Free = "Not limited."
+
+[types]
+CombineMode = "How two surfaces in contact make one friction or bounce value."
+RaycastResult = "What a cast hit: the instance, where, the surface direction and the distance."
+CollisionGroup = "A group name and the names of the groups it collides with."
+Surface = "The friction, bounce, rolling resistance and conveyor speed of a named surface."
+ContactRule = "How two surfaces or two groups meet."
+ContactEvents = "Which contact news a part asks for."
+Contact = "Two touching parts with their surfaces and, for a real hit, point, normal, speed and impulses."
+PartStruck = "The news of a hard hit on a part."
+PartStressed = "The news of a part under load for too long."
+ConstraintBroke = "The news of a broken constraint."
+DestructionLimits = "Limits on how much destruction a world does."

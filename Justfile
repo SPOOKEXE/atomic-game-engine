@@ -867,7 +867,8 @@ check-one-node-graph:
 # What a component is *for* is written in code: an `ecs::ComponentDoc` table
 # beside each module's component registration, which Studio also shows on
 # hover. **That table is what to edit.** `docs/engine/ECS_COMPONENTS.md` is
-# output.
+# output, and so is `docs/api/properties.json`, which has the same for each class
+# property and is what the documentation site shows.
 #
 # The tool builds in a `server` preset as well as a `dev` one: every module it
 # links is `shared`, which is correct rather than incidental - a dedicated
@@ -2230,30 +2231,32 @@ scene-fuzz runs="20000" compiler="clang++-21":
 
 # Documentation and schemas.
 
-# The API reference, from the comments already in the headers.
+# The documentation site: guides, the script reference and the C++ API.
 #
-# mono.tools/docgen rewrites plain `//` into the `///` Doxygen reads, so nothing
-# in the sources has to carry a marker. Needs doxygen on PATH; the target says
-# so and how to get it if it is missing.
+# `scripts/docs-site` makes every page but the C++ ones, from the Markdown in the
+# tree, `docs/site.toml`, `docs/api` and the generated API lists. Doxygen makes
+# the C++ ones into `cpp/` of the same folder. It needs `uv` and doxygen, and
+# says so when one is missing. `docs-site` alone needs no build and takes seconds.
 [group('docs')]
-[doc("Generate the API and project documentation site.")]
-docs: (build "docgen")
+[doc("Generate the documentation site with the C++ API.")]
+docs: (build "docgen") && docs-site
     cmake --build --preset {{preset}} --target docs
 
-# The generated site, on a local port. Python is not a prerequisite of this
-# repository - it is only ever a convenience here, and the recipe says so rather
-# than failing with a traceback.
+# A folder that has the C++ pages keeps them.
 [group('docs')]
-[doc("Generate and serve the site.")]
-docs-serve port="8000": docs
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if ! command -v python3 > /dev/null; then
-        echo "python3 not found. Open {{build}}/docs/html/index.html directly."
-        exit 1
-    fi
-    echo "http://localhost:{{port}}/"
-    python3 -m http.server {{port}} --directory {{build}}/docs/html
+[doc("Generate the documentation site without the C++ API, in seconds.")]
+docs-site: _docs-uv
+    uv run --quiet --script scripts/docs-site/build.py --out {{build}}/docs/site
+
+_docs-uv:
+    @command -v uv > /dev/null || (echo "The documentation site needs uv: https://docs.astral.sh/uv/" && exit 1)
+
+# The site as it is written now, on a local port. Run `docs` first for the C++ API.
+[group('docs')]
+[doc("Generate the site without the C++ API and serve it.")]
+docs-serve port="8000": docs-site
+    @echo "http://localhost:{{port}}/"
+    uv run --quiet --no-project python -m http.server {{port}} --directory {{build}}/docs/site
 
 # Fails if a public entity is undocumented, or if a comment is malformed.
 #
@@ -2264,8 +2267,8 @@ docs-serve port="8000": docs
 # whole public surface on the site and, in doing so, silently switches off the
 # warning about the parts of it nobody documented.
 [group('docs')]
-[doc("Check generated documentation and public API coverage.")]
-docs-check: (build "docgen") docs
+[doc("Check the C++ comments, public API coverage and every page of the site.")]
+docs-check: docs-pages-check docs
     #!/usr/bin/env bash
     set -euo pipefail
     log={{build}}/docs/warnings.txt
@@ -2276,31 +2279,21 @@ docs-check: (build "docgen") docs
     fi
     cmake --build --preset {{preset}} --target docs-check
 
-# The module index for the API reference, from the graph, AGENTS.md files and
-# prose under module docs/ directories.
-#
-# `mono.tools/docgen/pages/Modules.md` was hand-maintained and listed ten of the
-# engine's twenty-nine modules, which is what a hand-maintained list of a
-# generated fact always becomes. It is now a walk of the tree ordered by the
-# layers, so graph modules with invariants or prose are on the page.
+# Every class, method, event, enum and type has a text, every link and anchor
+# leads somewhere, every Markdown file under docs/ and skills/ has a place in the
+# sidebar, and every example of the reference type checks. Rule 6: the hand-made
+# module list this replaced once fell nineteen modules behind.
 [group('docs')]
-[doc("Generate module pages.")]
-docs-pages:
-    cmake -DEXPECTED=mono.tools/architecture/expected_graph.json \
-          -DROOT="$(pwd)" \
-          -DOUT=mono.tools/docgen/pages/Modules.md \
-          -P mono.tools/architecture/WriteModulePages.cmake
-
-# The checked-in page against the tree. Rule 6: adding a module without running
-# `just docs-pages` is exactly how the old page fell nineteen modules behind.
-[group('docs')]
-[doc("Check generated module pages.")]
-docs-pages-check:
-    cmake -DEXPECTED=mono.tools/architecture/expected_graph.json \
-          -DROOT="$(pwd)" \
-          -DOUT=mono.tools/docgen/pages/Modules.md \
-          -DCHECK=YES \
-          -P mono.tools/architecture/WriteModulePages.cmake
+[doc("Check the pages of the documentation site and the examples in them.")]
+docs-pages-check: _docs-uv (build "scriptcheck")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    python3 scripts/tests/docs_site_test.py
+    uv run --quiet --script scripts/docs-site/build.py --check
+    examples={{build}}/docs/examples
+    rm -rf "$examples"
+    uv run --quiet --script scripts/docs-site/build.py --examples "$examples"
+    ./{{build}}/tools/scriptcheck "$examples"
 
 # The engine hook page, from docs/hooks.toml.
 #

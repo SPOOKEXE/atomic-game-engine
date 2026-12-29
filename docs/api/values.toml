@@ -1,0 +1,302 @@
+title = "Value types"
+order = 19
+summary = "Value types for positions, rotations, colors, ranges, curves, time and random numbers."
+
+[datatypes.CFrame]
+summary = "A position and a rotation in 3D space, with no scale; use it to place, turn and aim things."
+details = """
+A `CFrame` is immutable. `a * b` applies `b` in the local space of `a`, and `frame * point` moves a local point to world space. `frame + vector` and `frame - vector` move it in world space without a turn.
+
+The frame is right-handed with +Y up and -Z forward. All angles are radians. It has no scale."""
+example = '''
+local base = CFrame.lookAt(Vector3.new(0, 5, 10), Vector3.zero)
+local turned = base * CFrame.Angles(0, math.rad(90), 0)
+local ahead = turned.Position + turned.LookVector * 4
+local localPoint = base:PointToObjectSpace(ahead)
+print(turned.Position, ahead, localPoint)
+'''
+guides = ["skills/atomic-math/SKILL.md"]
+[datatypes.CFrame.members]
+Angles = "Returns a rotation at the origin that turns about X, then Y, then Z, in radians. It is the same function as `CFrame.fromEulerAnglesXYZ`."
+fromAxisAngle = "Returns a rotation at the origin that turns `angle` radians about `axis`. The axis can have any length; a zero axis gives no rotation."
+fromEulerAnglesXYZ = "Returns a rotation at the origin that turns about X, then Y, then Z, in radians."
+fromEulerAnglesYXZ = "Returns a rotation at the origin that applies Y, then X, then Z turns, in radians. This is the order of `BasePart.Orientation`, which uses degrees."
+fromMatrix = "Returns a frame at `position` with `vX` as its right direction and `vY` as its up direction. The engine makes `vY` perpendicular to `vX` and computes the third axis, so it ignores `vZ`."
+fromOrientation = "Returns a rotation at the origin, the same as `CFrame.fromEulerAnglesYXZ`. The angles are in radians."
+fromRotationBetweenVectors = "Returns the shortest rotation that turns the direction `from` onto `to`. For opposite directions it picks one perpendicular axis."
+lookAlong = "Returns a frame at `at` that looks along `direction`. The `up` direction is +Y by default."
+lookAt = "Returns a frame at `from` that looks at `to`. The `up` direction is +Y by default. When the two points are the same, the frame has no rotation."
+new = ["Returns a frame at the given coordinates with no rotation. Missing numbers are 0.", "Returns a frame at `position` with no rotation.", "Returns a frame from a position and a quaternion. The engine normalizes the quaternion.", "Returns a frame from a position and a rotation matrix given row by row, the order of `GetComponents`."]
+identity = "The frame at the origin with no rotation."
+AngleBetween = "Returns the angle between the rotations of the two frames, in radians."
+FuzzyEq = "Returns true when this frame and `other` are equal within `epsilon`, which is 1e-5 by default. `==` compares exactly."
+GetComponents = "Returns twelve numbers: the position, then the rotation matrix row by row."
+Inverse = "Returns the frame that undoes this one."
+Lerp = "Returns the frame `alpha` of the way to `goal`. The rotation turns at a constant angular speed."
+LookVector = "The forward direction, which is local -Z in world space."
+Orthonormalize = "Returns this frame with its quaternion normalized. Use it to remove drift after many multiplications."
+PointToObjectSpace = "Returns the world `point` in the local space of this frame."
+PointToWorldSpace = "Returns the local `point` of this frame in world space."
+Position = "The position of the frame."
+RightVector = "The local +X direction in world space."
+Rotation = "This rotation at the origin, without the position."
+ToAxisAngle = "Returns the unit axis and the angle in radians, from 0 to pi. No rotation gives the X axis and 0."
+ToEulerAnglesXYZ = "Returns the X, Y and Z angles in radians for the order of `CFrame.fromEulerAnglesXYZ`."
+ToEulerAnglesYXZ = "Returns the X, Y and Z angles in radians for the order of `CFrame.fromEulerAnglesYXZ`."
+ToObjectSpace = "Returns the world frame `other` relative to this frame."
+ToOrientation = "Returns the same angles as `ToEulerAnglesYXZ`, in radians."
+ToWorldSpace = "Returns the frame `other`, given relative to this frame, in world space."
+UpVector = "The local +Y direction in world space."
+VectorToObjectSpace = "Returns the world `direction` in the local space of this frame. The position has no effect."
+VectorToWorldSpace = "Returns the local `direction` in world space. The position has no effect."
+X = "The X coordinate of the position."
+XVector = "The local +X direction, the same as `RightVector`."
+Y = "The Y coordinate of the position."
+YVector = "The local +Y direction, the same as `UpVector`."
+Z = "The Z coordinate of the position."
+ZVector = "The local +Z direction, the opposite of `LookVector`."
+components = "Returns the same twelve numbers as `GetComponents`."
+p = "Another name for `Position`."
+
+[datatypes.Vector2]
+summary = "A pair of numbers for a 2D point or direction."
+[datatypes.Vector2.members]
+new = "Returns a vector with the given X and Y. Missing numbers are 0."
+one = "The vector (1, 1)."
+xAxis = "The vector (1, 0)."
+yAxis = "The vector (0, 1)."
+zero = "The vector (0, 0)."
+Dot = "Returns the dot product with `other`."
+Lerp = "Returns the vector `alpha` of the way to `goal`."
+Magnitude = "The length of the vector."
+Unit = "The vector with the same direction and length 1."
+X = "The X component."
+Y = "The Y component."
+
+[datatypes.Vector3]
+summary = "Three numbers for a 3D point or direction; it is the native Luau vector."
+guides = ["skills/atomic-math/SKILL.md", "docs/engine/MATH.md"]
+[datatypes.Vector3.members]
+FromAxis = "Returns the unit vector of an `Enum.Axis` item. Raises for any other value."
+FromNormalId = "Returns the direction that a face of a box points, from an `Enum.NormalId` item. Raises for any other value."
+new = "Returns a vector with the given X, Y and Z. Missing numbers are 0."
+one = "The vector (1, 1, 1)."
+xAxis = "The vector (1, 0, 0)."
+yAxis = "The vector (0, 1, 0)."
+zAxis = "The vector (0, 0, 1)."
+zero = "The vector (0, 0, 0)."
+Abs = "Returns the vector with each component made positive."
+Angle = "Returns the angle to `other` in radians, from 0 to pi. With `axis`, the angle is negative when the turn goes the opposite way about that axis."
+Ceil = "Returns the vector with each component rounded up."
+Cross = "Returns the cross product with `other`."
+Dot = "Returns the dot product with `other`."
+Floor = "Returns the vector with each component rounded down."
+FuzzyEq = "Returns true when the two vectors are within `epsilon`, which is 1e-5 by default. The tolerance grows with the length of vectors longer than 1."
+Lerp = "Returns the vector `alpha` of the way to `goal`."
+Magnitude = "The length of the vector."
+Max = "Returns the larger of each component of the two vectors."
+Min = "Returns the smaller of each component of the two vectors."
+Sign = "Returns the sign of each component: -1, 0 or 1."
+Unit = "The vector with the same direction and length 1. Raises for the zero vector."
+X = "The X component."
+Y = "The Y component."
+Z = "The Z component."
+
+[datatypes.Color3]
+summary = "A color with red, green and blue channels, each normally from 0 to 1."
+[datatypes.Color3.members]
+fromHSV = "Returns a color from hue, saturation and value, each from 0 to 1. The hue wraps; saturation and value are clamped."
+fromHex = "Returns a color from `rrggbb` or `rgb` text, with or without `#`. Raises for other text."
+fromRGB = "Returns a color from channels from 0 to 255. Missing numbers are 0."
+new = "Returns a color from channels from 0 to 1. Missing numbers are 0."
+toHSV = "Returns the hue, saturation and value of `color`, each from 0 to 1."
+B = "The blue channel."
+G = "The green channel."
+Lerp = "Returns the color `alpha` of the way to `goal`."
+R = "The red channel."
+ToHSV = "Returns the hue, saturation and value of the color. A gray has hue 0."
+ToHex = "Returns six lower-case hex digits, without `#`. Each channel is clamped to 0 to 1 first."
+
+[datatypes.ColorSequence]
+summary = "A color that changes over a span from 0 to 1, made of up to 20 keypoints."
+[datatypes.ColorSequence.members]
+new = ["Returns a sequence with one color everywhere.", "Returns a sequence that goes from the first color to the second.", "Returns a sequence from `ColorSequenceKeypoint` values in time order. Raises for more than 20.", "Returns a sequence from `{time, Color3}` tables in time order. Raises for more than 20."]
+Evaluate = "Returns the color at `time`, linear between keypoints and held at the end colors outside them."
+Keypoints = "A new list of the keypoints."
+
+[datatypes.ColorSequenceKeypoint]
+summary = "One color stop of a `ColorSequence`."
+[datatypes.ColorSequenceKeypoint.members]
+new = "Returns a keypoint with a color at a time from 0 to 1."
+Time = "The position of the stop, from 0 to 1."
+Value = "The color at the stop."
+
+[datatypes.NumberRange]
+summary = "A minimum and a maximum number."
+[datatypes.NumberRange.members]
+new = "Returns a range. Without `max`, both ends are `min`."
+Max = "The upper end."
+Min = "The lower end."
+
+[datatypes.NumberSequence]
+summary = "A number that changes over a span from 0 to 1, made of up to 20 keypoints."
+[datatypes.NumberSequence.members]
+new = ["Returns a sequence with one value everywhere.", "Returns a sequence that goes from the first value to the second.", "Returns a sequence from `NumberSequenceKeypoint` values in time order. Raises for more than 20.", "Returns a sequence from `{time, value, envelope?}` tables in time order. Raises for more than 20."]
+Evaluate = "Returns the value at `time`, linear between keypoints and held at the end values outside them. It ignores the envelope."
+Keypoints = "A new list of the keypoints."
+
+[datatypes.NumberSequenceKeypoint]
+summary = "One stop of a `NumberSequence`."
+[datatypes.NumberSequenceKeypoint.members]
+new = "Returns a keypoint with a value at a time from 0 to 1. The envelope is 0 by default."
+Envelope = "How far a random sample can go above or below `Value`."
+Time = "The position of the stop, from 0 to 1."
+Value = "The value at the stop."
+
+[datatypes.UDim]
+summary = "An interface length: a fraction of the parent plus an offset in pixels."
+[datatypes.UDim.members]
+new = "Returns a length. Missing numbers are 0."
+Offset = "The part in pixels."
+Scale = "The fraction of the parent size."
+
+[datatypes.UDim2]
+summary = "An interface size or position with a `UDim` for each of two directions."
+[datatypes.UDim2.members]
+fromOffset = "Returns a value in pixels only."
+fromScale = "Returns a value in fractions of the parent only."
+new = ["Returns a value from the scale and offset for X, then for Y. Missing numbers are 0.", "Returns a value from a `UDim` for X and one for Y."]
+Height = "The same as `Y`."
+Lerp = "Returns the value `alpha` of the way to `goal`."
+Width = "The same as `X`."
+X = "The horizontal `UDim`."
+Y = "The vertical `UDim`."
+
+[datatypes.Rect]
+summary = "A rectangle in 2D, given by two corners."
+[datatypes.Rect.members]
+new = ["Returns a rectangle from its minimum and maximum corners.", "Returns a rectangle from the minimum X and Y, then the maximum X and Y. Missing numbers are 0."]
+Height = "The height, from the two corners."
+Max = "The maximum corner."
+Min = "The minimum corner."
+Width = "The width, from the two corners."
+
+[datatypes.Region3]
+summary = "An axis-aligned box in space."
+[datatypes.Region3.members]
+new = "Returns a box from its minimum and maximum corners."
+CFrame = "The center of the box, with no rotation."
+Size = "The size of the box on each axis."
+
+[datatypes.Ray]
+summary = "A start point and a unit direction."
+[datatypes.Ray.members]
+new = "Returns a ray. The engine makes the direction unit length, so its length is lost."
+Direction = "The unit direction."
+Origin = "The start point."
+PointAt = "Returns the point at `distance` from the origin along the direction."
+Unit = "The same ray, because its direction already has length 1."
+
+[datatypes.RaycastParams]
+summary = "Settings that filter and limit world casts and overlap queries."
+[datatypes.RaycastParams.members]
+new = "Returns settings that exclude nothing, with `MaxParts` 1024."
+CollisionGroup = "The collision group the query acts as. Raises when you set a name that is not registered."
+FilterDescendantsInstances = "The instances, with their descendants, that `FilterType` applies to."
+FilterType = "`Exclude` passes through the listed instances. `Include` finds only them."
+MaxParts = "The most parts an overlap or a cast reports, from 1 to 65536. Casts that return one hit ignore it."
+Purpose = "What the query is for. `Camera` and `Aim` pass through parts that `PhysicsService:SetQueryPassThrough` marks. `Movement` passes through one-way surfaces that its direction can pass."
+Triggers = "What to do with parts whose `CanCollide` is false: `Include`, `Exclude` or `Only`."
+Truncated = "True when the last query with these settings found more than it reported. Read-only."
+
+[datatypes.Random]
+summary = "A seeded random number stream that gives the same numbers for the same seed."
+details = """
+A stream is a pure function of its seed and the number of draws, so it replays the same way."""
+example = '''
+local random = Random.new(42)
+for _ = 1, 3 do
+	local offset = random:NextUnitVector3() * random:NextNumber(2, 5)
+	print(offset, random:NextInteger(1, 6))
+end
+'''
+[datatypes.Random.members]
+new = "Returns a stream. The seed is 0 by default."
+NextInteger = "Returns a whole number from `min` to `max`, both included. Raises when `max` is below `min`."
+NextNumber = "Returns a number from 0 to 1, or from `min` to `max` when you give both."
+NextNumbers = "Returns a buffer of `count` 32-bit floats from 0 to 1, the same draws as `count` calls of `NextNumber`. Raises when `count` is above one million."
+NextUnitVector2 = "Returns a random 2D direction of length 1."
+NextUnitVector3 = "Returns a random 3D direction of length 1."
+
+[datatypes.Spline]
+summary = "A fixed curve through up to 128 control points, for paths and camera moves."
+example = '''
+local path = Spline.new({
+	Vector3.new(0, 1, 0),
+	Vector3.new(10, 1, 0),
+	Vector3.new(10, 1, 10),
+})
+local step = path.Length / 8
+for index = 0, 8 do
+	local point = path:PositionAtDistance(index * step)
+	print(point)
+end
+'''
+guides = ["skills/atomic-math/SKILL.md"]
+[datatypes.Spline.members]
+new = "Returns a curve. The kind is `CatmullRom` and the curve is open by default. Raises when the points cannot make a curve of that kind."
+Closed = "True when the last point joins the first."
+ClosestParameter = "Returns the parameter of the curve point nearest to `point`."
+DistanceAtParameter = "Returns the arc length from the start to the parameter `t`."
+FrameAt = "Returns a frame at `t` that looks along the curve, with its up direction as near to `up` as possible. `up` is +Y by default."
+Kind = "The `Enum.SplineKind` of the curve."
+Length = "The arc length of the whole curve."
+ParameterAtDistance = "Returns the parameter at `distance` along the curve, clamped to the ends."
+Points = "A new list of the control points."
+Position = "Returns the point at parameter `t`, from 0 to 1. Each segment has an equal share of `t`, not equal length."
+PositionAtDistance = "Returns the point at `distance` along the curve. Use it for constant speed."
+Sample = "Returns `count` points evenly spaced by arc length, with both ends. `count` is from 2 to 100000."
+SegmentCount = "The number of segments."
+Tangent = "Returns the unit direction of travel at `t`."
+
+[datatypes.DateTime]
+summary = "A moment in time with millisecond precision, from the year 1400 to 9999."
+details = """
+`DateTime.now` reads the world clock. Local time uses the UTC offset of the world."""
+[datatypes.DateTime.members]
+GetUTCNow = "Returns the current time, the same as `DateTime.now`."
+fromIsoDate = "Returns the time that ISO 8601 text names, or nil when the text is not a date."
+fromLocalTime = "Returns a time from calendar fields in local time. The default fields give 1970-01-01 00:00:00."
+fromSimulated = "Returns the simulated seconds of this world as a date in 1970."
+fromUniversalTime = "Returns a time from calendar fields in UTC. The default fields give 1970-01-01 00:00:00."
+fromUnixTimestamp = "Returns the time that many seconds after the start of 1970 in UTC."
+fromUnixTimestampMillis = "Returns the time that many milliseconds after the start of 1970 in UTC."
+now = "Returns the current time of the world clock. Raises in a data package."
+FormatLocalTime = "Returns the local time as text from a moment.js style format, such as `YYYY-MM-DD`. The only locale is en-us; `locale` has no effect."
+FormatUniversalTime = "Returns the UTC time as text from a moment.js style format. The only locale is en-us; `locale` has no effect."
+ToIsoDate = "Returns ISO 8601 text in UTC, to the second."
+ToLocalTime = "Returns the calendar fields in local time."
+ToUniversalTime = "Returns the calendar fields in UTC."
+UnixTimestamp = "Whole seconds since the start of 1970 in UTC."
+UnixTimestampMillis = "Milliseconds since the start of 1970 in UTC."
+
+[datatypes.TweenInfo]
+summary = "The time, easing and repeats of a tween."
+[datatypes.TweenInfo.members]
+new = "Returns tween settings. The time is 1 second by default, with no repeats, no reverse and no delay."
+DelayTime = "Seconds to wait before the tween starts."
+EasingDirection = "The end of the curve that the easing applies to."
+EasingStyle = "The shape of the easing curve."
+Evaluate = "Returns the eased progress for a progress value, which is clamped to 0 to 1."
+RepeatCount = "Extra runs after the first. A negative number repeats without end."
+Reverses = "True when each run also plays backward."
+Time = "The length of one run in seconds."
+
+[enums.Axis]
+summary = "The three world axes."
+
+[enums.SplineKind]
+summary = "The way a `Spline` uses its control points."
+
+[types]
+DateTimeParts = "A date and time as separate numbers."

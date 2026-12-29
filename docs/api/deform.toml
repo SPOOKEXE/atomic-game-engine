@@ -1,0 +1,312 @@
+title = "Cloth and soft bodies"
+order = 13
+summary = "Cloth, strands, soft bodies, soft tissue, mesh deformers and the points that ride them."
+
+[classes.ClothGroup]
+summary = "The container that steps one or more cloth lattices with shared gravity and wind."
+details = """
+Put `ClothLattice` rows under it. Each machine simulates its own copy, and nothing per tick is replicated. `Gravity` is its own and does not follow `Workspace.Gravity`.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+[classes.ClothGroup.members]
+GetPieces = "Returns the pieces that tears left, by ascending `Id`, with `Held`, particle count and `Stretch`. The list is empty before the group steps."
+DropPiece = "Removes a free piece: its particles freeze and are not drawn until the group rebuilds. Returns false for an unknown id or a held piece."
+Reset = "Rebuilds the group from its lattices on the next step: at rest, untorn and unpinned. Returns false when it cannot."
+
+[classes.ClothLattice]
+summary = "A rectangular sheet of cloth particles, for flags, curtains and nets."
+details = """
+Parent it to a `ClothGroup`. The grid lies in the XY plane of its `CFrame`, with `Columns` and `Rows` from 2 to 256. Indices count from 0: column 0 is the left edge and row 0 is the bottom.
+
+Particle reads are empty or nil until the group has stepped. A change by script affects only the machine that makes it.
+"""
+example = '''
+local group = Instance.new("ClothGroup")
+group.Wind = Vector3.new(20, 0, 3)
+group.Parent = workspace
+
+local flag = Instance.new("ClothLattice")
+flag.CFrame = CFrame.new(0, 10, 0)
+flag.Width = 6
+flag.Height = 4
+flag.Columns = 13
+flag.Rows = 9
+flag.Parent = group
+
+local anchor = Instance.new("ClothAnchor")
+anchor.Edge = Enum.ClothEdge.Left
+anchor.Parent = flag
+'''
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+[classes.ClothLattice.members]
+GetParticle = "Returns the position of a particle, or nil outside the grid or before the first step. Raises for an index that is not a whole number from 0."
+GetParticles = "Returns all particle positions, row by row. The list is empty before the first step."
+GetParticleVelocity = "Returns the velocity of a particle, or nil."
+PinParticle = "Holds a particle still, or releases it when `pinned` is false. The hold ends when the group rebuilds. Returns false when it cannot."
+PlaceParticle = "Moves a particle to `position`. Returns false when it cannot, for example for a dropped particle."
+PushParticle = "Adds `velocity`, in units per second, to a particle. Returns false when it cannot."
+FindNearestParticle = "Returns the column, row and distance of the particle nearest to `point`, or nil."
+GetParticleUVs = "Returns the texture coordinate of each particle in the X and Y of a `Vector3`. The list is empty before the first step."
+GetParticlePieces = "Returns the piece id of each particle, or -1 for a particle in no piece."
+GetStretch = "Returns, for each particle, how close its most stretched link is to tearing. 1 tears. Without tearing it is length over rest length."
+GetTornCount = "Returns how many cell sides are torn."
+Mend = "Joins torn links that are close enough to hold, and returns how many cell sides it joined."
+Reset = "Rebuilds the whole group of this lattice on the next step. Returns false when it cannot."
+
+[classes.ClothSeam]
+summary = "A join between an edge of one lattice and an edge of another."
+details = """
+Set `LatticeA`, `EdgeA`, `LatticeB` and `EdgeB`.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.ClothAnchor]
+summary = "A hold that fixes particles of a lattice in place or to a target."
+details = """
+Parent it to a `ClothLattice`. `Region` picks a point, an edge, a corner or all particles. With no `Target`, the particles stay where they were built.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.ClothPin]
+summary = "A sphere that holds the particles of a `MeshCloth` inside it."
+details = """
+Parent it under the `MeshCloth`. `Center` and `Radius` are in the frame of the part.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.ClothStrand]
+summary = "A line of particles for thread, rope, straps and fringe."
+details = """
+Parent it to a part or a bone. The first `Held` points follow the parent, and the rest hang.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+[classes.ClothStrand.members]
+GetPoints = "Returns the authored points in the frame of the parent."
+SetPoints = "Sets the points in the frame of the parent. Raises for more than 64 points or a value that is not a `Vector3`."
+GetParticles = "Returns the simulated particle positions. The list is empty before the first step."
+GetTornCount = "Returns how many segments are torn."
+Reset = "Rebuilds the strand from its authored points. Returns false when it cannot."
+
+[classes.MeshCloth]
+summary = "Cloth with the shape of the mesh of its parent part, for garments."
+details = """
+Parent it to a part with a mesh. It hangs free except where a `ClothPin` holds it. Set `Body` to keep a garment outside a mesh.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+[classes.MeshCloth.members]
+Poke = "Works as `SoftBody:Poke`."
+GetVolumeRatio = "Works as `SoftBody:GetVolumeRatio`."
+GetDeformedVertices = "Works as `SoftBody:GetDeformedVertices`."
+GetDisplacements = "Works as `SoftBody:GetDisplacements`."
+GetVertexVelocity = "Works as `SoftBody:GetVertexVelocity`."
+PinVertex = "Works as `SoftBody:PinVertex`."
+PlaceVertex = "Works as `SoftBody:PlaceVertex`."
+FindNearestVertex = "Works as `SoftBody:FindNearestVertex`."
+GetTornCount = "Works as `SoftBody:GetTornCount`."
+Mend = "Works as `SoftBody:Mend`."
+Reset = "Works as `SoftBody:Reset`."
+
+[classes.MeshTracker]
+summary = "A tracker that makes points which ride a mesh as it deforms."
+details = """
+Set `Mesh`. Each track method makes a child instance that follows that place on the surface.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+[classes.MeshTracker.members]
+TrackVertex = "Creates a `TrackedVertex` child for that vertex and returns it."
+TrackTriangle = "Creates a `TrackedTriangle` child and returns it. `weights` are the barycentric weights (the middle by default) and `normalOffset` lifts it along the normal."
+TrackClosest = "Creates a `TrackedTriangle` at the surface point nearest to `point`, or returns nil when there is no surface."
+TrackSurface = "Creates `count` tracked points (0 to 10000) spread over the surface and returns them. The same `seed` gives the same places. Raises when the mesh has no geometry here."
+
+[classes.TrackedVertex]
+summary = "A point that follows one vertex of the mesh of a `MeshTracker`."
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.TrackedTriangle]
+summary = "A point that follows one place inside a triangle of the mesh of a `MeshTracker`."
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.SoftBody]
+summary = "A soft copy of a mesh that wobbles and dents around the posed mesh."
+details = """
+Set `Mesh`. `ShapeRetention` pulls the copy toward the mesh. `DeformInPlace` writes into an `EditableMesh`. Each machine simulates its own copy.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+[classes.SoftBody.members]
+Poke = "Adds `velocity` to each particle within `radius` of `point`, with less toward the edge. Returns how many moved."
+GetVolumeRatio = "Returns the volume now divided by the volume at rest. Below 1 is squashed. Returns nil before the body steps."
+GetDeformedVertices = "Returns the position of each mesh vertex in mesh order. The list is empty before the body steps."
+GetDisplacements = "Returns how far each vertex is from where the mesh puts it. The list is empty before the body steps."
+GetVertexVelocity = "Returns the velocity of a vertex (index from 0) over the last substep, or nil."
+PinVertex = "Holds a vertex still, or releases it when `pinned` is false. The hold ends when the body rebuilds. Returns false when it cannot."
+PlaceVertex = "Moves a vertex and the vertices welded to it to `position` with no velocity. Returns false when it cannot."
+FindNearestVertex = "Returns the vertex nearest to `point` and its distance, or nil."
+GetTornCount = "Returns how many surface edges are torn."
+Mend = "Joins the torn edges again and returns how many."
+Reset = "Rebuilds the body on its next step: on the mesh, at rest, untorn and unpinned. Returns false when it cannot."
+
+[classes.MeshSoftBody]
+summary = "A modifier that makes its parent part soft, so it can be pressed and poked."
+details = """
+Parent it to a part with a mesh. A low `Recovery` feels like memory foam. `Resolution` (0 to 4) adds vertices. `Gravity` starts at zero.
+"""
+example = '''
+local block = Instance.new("MeshPart")
+block.MeshId = "engine.Sphere"
+block.Anchored = true
+block.Size = Vector3.new(3, 3, 3)
+block.Position = Vector3.new(0, 3, 0)
+block.Parent = workspace
+
+local soft = Instance.new("MeshSoftBody")
+soft.Stiffness = 0.3
+soft.Resolution = 1
+soft.Parent = block
+
+task.wait(0.2)
+print(soft:Poke(Vector3.new(0, 4.5, 0), 1.2, Vector3.new(0, -12, 0)))
+'''
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+[classes.MeshSoftBody.members]
+Poke = "Works as `SoftBody:Poke`."
+GetVolumeRatio = "Works as `SoftBody:GetVolumeRatio`."
+GetDeformedVertices = "Works as `SoftBody:GetDeformedVertices`."
+GetDisplacements = "Works as `SoftBody:GetDisplacements`."
+GetVertexVelocity = "Works as `SoftBody:GetVertexVelocity`."
+PinVertex = "Works as `SoftBody:PinVertex`."
+PlaceVertex = "Works as `SoftBody:PlaceVertex`."
+FindNearestVertex = "Works as `SoftBody:FindNearestVertex`."
+GetTornCount = "Works as `SoftBody:GetTornCount`."
+Mend = "Works as `SoftBody:Mend`."
+Reset = "Works as `SoftBody:Reset`."
+
+[classes.SoftBodyLayer]
+summary = "A spot on a soft body that is softer or creases more."
+details = """
+Parent it under the soft body and set `Center`, `Radius`, `Softness` and `Crease`.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.SoftTissue]
+summary = "A modifier for flesh that jiggles on a rig."
+details = """
+Add `SoftTissueRegion` children for the parts that lag. The tissue follows the part at a rate set by `Recovery`.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+[classes.SoftTissue.members]
+GetLatticeNodes = "Returns the rest places of the nodes of lattice region `region` (index from 0), in the frame of the region. The list is empty when there is none."
+SetRestOffsets = "Sets one rest offset per node for gravity along `direction`. A region keeps up to six directions. Returns false when the region or count does not match."
+
+[classes.SoftTissueRegion]
+summary = "One region of a `SoftTissue` that moves with its own lag."
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.DeformCollider]
+summary = "A sphere, capsule, box or plane that deforming rows collide with."
+details = """
+Parent it to a bone, attachment or part. A deformable meets it when its `ColliderGroup` equals `Group` and both are in one model.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.Tension]
+summary = "A deformer that measures the stretch of a mesh on the GPU."
+details = """
+Parent it to a part with a mesh. It runs after skinning.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.WrinkleMesh]
+summary = "A deformer that adds wrinkles where a mesh is compressed."
+details = """
+Parent it to a part with a mesh.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[classes.SkinContact]
+summary = "A deformer that dents a mesh where other shapes press it."
+details = """
+Parent it to a part with a mesh. The reads come from the GPU when a result exists, and from a CPU pass until then.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+[classes.SkinContact.members]
+GetContacts = "Returns a list of contacts with the contactor name, point, normal, depth and pressure. Raises on another class."
+GetContactors = "Returns the instances that touch now. Raises on another class."
+
+[classes.MeshDeformer]
+summary = "A custom deformer that runs your program on the vertices of a mesh on the GPU."
+details = """
+Parent it to a part with a mesh.
+"""
+guides = ["skills/atomic-cloth-soft-bodies/SKILL.md"]
+
+[enums.ClothAnchorRegion]
+summary = "Which particles a `ClothAnchor` holds."
+[enums.ClothAnchorRegion.items]
+Point = "The particle at `Column`, `Row`."
+Edge = "All particles along `Edge`."
+Corner = "The corner at the start of `Edge`."
+All = "All particles, so the lattice moves rigidly."
+
+[enums.ClothCollisionMode]
+summary = "What cloth tests against part shapes."
+[enums.ClothCollisionMode.items]
+Point = "Each particle."
+Edge = "Each particle and each link, so a thin bar cannot slip through."
+
+[enums.ClothEdge]
+summary = "A side of a lattice."
+[enums.ClothEdge.items]
+Bottom = "Row 0."
+Left = "Column 0."
+
+[enums.ClothFabric]
+summary = "A preset material for a lattice."
+[enums.ClothFabric.items]
+Custom = "The settings of the lattice itself."
+RubberMat = "Stretchy and bouncy, never tears."
+Net = "A catch net that absorbs impact and never tears."
+Canvas = "Stiff, tears at 1.75 times its rest length."
+Silk = "Barely stretches, folds freely, never tears."
+
+[enums.ClothSolver]
+summary = "How cloth particles are solved."
+[enums.ClothSolver.items]
+XPBD = "Cheap. It can stretch under a heavy pull."
+VBD = "Stretches very little and keeps faces apart. Costs about four times `XPBD`."
+
+[enums.ClothStretchMode]
+summary = "How lattice links keep their length."
+[enums.ClothStretchMode.items]
+Fixed = "Stiff links that keep the cell size."
+Spring = "Links that give under pull."
+
+[enums.ClothUVMode]
+summary = "How texture coordinates lie on a lattice."
+[enums.ClothUVMode.items]
+Rest = "Fixed to particles, so the picture stretches."
+Unrolled = "Measured each frame, so texels keep one size."
+
+[enums.DeformColliderShape]
+summary = "The shape of a `DeformCollider`."
+[enums.DeformColliderShape.items]
+Plane = "Everything below the up vector of its frame."
+
+[enums.DeformTeleportMode]
+summary = "What a simulation does when its body jumps farther than it can move in one step."
+[enums.DeformTeleportMode.items]
+None = "Treats the jump as motion."
+Keep = "Moves with the jump and keeps its shape."
+Reset = "Starts again at rest."
+
+[enums.SoftBodyPreview]
+summary = "Which form of a soft body is shown."
+[enums.SoftBodyPreview.items]
+Deformed = "The simulated mesh."
+Rest = "The source mesh."
+Both = "Both of them."
+
+[enums.TensionSource]
+summary = "What a `Tension` measures stretch against."
+[enums.TensionSource.items]
+Rest = "The rest shape of the mesh."
+Attribute = "A pattern stored in a vertex attribute."
