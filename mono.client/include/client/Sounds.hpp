@@ -292,12 +292,15 @@ namespace client {
 		// @param catalogue What a `SoundId` resolves to.
 		// @param listener  Where the mixer's one ear is, from `ResolveListener`.
 		// @param sampleRate The device's rate, for scheduling a start.
+		// @param right     The way to the listener's right ear, a unit vector. The camera's, also when the
+		//                  world put the ear on an object: a sound is on the side one sees it on.
 		void Sync(
 			engine::ecs::Store &store,
 			engine::audio::AudioMixer &mixer,
 			const SoundCatalogue &catalogue,
 			const engine::core::Vector3 &listener,
-			uint32_t sampleRate
+			uint32_t sampleRate,
+			const engine::core::Vector3 &right = {1.0f, 0.0f, 0.0f}
 		);
 
 		// Stops everything and releases every node.

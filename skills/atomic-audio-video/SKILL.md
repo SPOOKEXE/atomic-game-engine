@@ -18,7 +18,7 @@ plays and never opens the file.
 | Loop, speed, seek | `Looped`, `PlaybackSpeed`, `TimePosition` | Speed also changes pitch. |
 | Mix by category | `SoundGroup` in `Sound.SoundGroup` | Volumes multiply up nested groups. New sounds and groups start at `Volume` 0.5. |
 | Master volume | `SoundService.Volume` | For each world. |
-| Hear from a character, not the camera | `SoundService:SetListener(Enum.ListenerType.ObjectPosition, part)` | The listener has a position and no facing, so sounds pan by world axes. |
+| Hear from a character, not the camera | `SoundService:SetListener(Enum.ListenerType.ObjectPosition, part)` | The ear faces as the camera does, so a sound is on the side one sees it on. |
 | Interface click for one player | `SoundService:PlayLocalSound(sound)` | From a client script only. |
 | React to playback | `Loaded`, `Played`, `Paused`, `Resumed`, `Stopped`, `Ended`, `DidLoop` | `DidLoop` counts loops since `Play`. |
 | A video in the interface or on a wall | `VideoFrame` in a `ScreenGui` or `SurfaceGui` | Has the same `Playing`, `Looped`, `TimePosition` and `Volume`. Its sound has no position. |

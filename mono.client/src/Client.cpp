@@ -1659,6 +1659,7 @@ namespace client {
 		// camera out of a store here would be reading something a world is
 		// writing, which is the whole reason the compositor exists.
 		engine::core::Vector3 ear = Views.CameraFrame().Position;
+		const engine::core::Vector3 right = Views.CameraFrame().RightVector();
 		if (Settings.DataFactory && Rendered.IsValid()) {
 			Universe_->Enter(Rendered, [&](engine::ecs::Store &store) {
 				ear = DataFactoryListener(store, ear);
@@ -1674,7 +1675,7 @@ namespace client {
 			}
 			SoundStage &stage = Stages[id.Index];
 			Universe_->Enter(id, [&](engine::ecs::Store &store) {
-				stage.Sync(store, Sound->Mixer(), Audible, ear, rate);
+				stage.Sync(store, Sound->Mixer(), Audible, ear, rate, right);
 				WeatherStages[id.Index].Sync(store, Sound->Mixer(), ear, Audible);
 			});
 		};

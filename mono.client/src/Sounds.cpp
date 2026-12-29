@@ -134,10 +134,9 @@ namespace client {
 		return found == Voices.end() ? nullptr : &found->second;
 	}
 
-	// Position only: a listener's facing would need the camera's rotation, and panning
-	// against a right vector nobody set would put a sound in the wrong ear rather than
-	// in the middle. That is why `scene::ListenerMode` has two members where Roblox's
-	// `Enum.ListenerType` has four.
+	// Position only: the facing is always the camera's, which the host hands to
+	// `SoundStage::Sync`. That is why `scene::ListenerMode` has two members where
+	// Roblox's `Enum.ListenerType` has four.
 	//
 	// A named listener that was destroyed falls back to the camera rather than to the
 	// origin, which would be a scene that goes quiet for no stated reason.
@@ -554,7 +553,8 @@ namespace client {
 		engine::audio::AudioMixer &mixer,
 		const SoundCatalogue &catalogue,
 		const engine::core::Vector3 &listener,
-		uint32_t sampleRate
+		uint32_t sampleRate,
+		const engine::core::Vector3 &right
 	) {
 		ENGINE_PROFILE_CAT("client::SoundStage::Sync", engine::core::ProfileCategory::Audio);
 
@@ -748,16 +748,20 @@ namespace client {
 			Draining.push_back(*made);
 		}
 
-		// **Posted when it moves, not every pass.** `SetListener` is the same
+		// **Posted when it moves or turns, not every pass.** `SetListener` is the same
 		// coalescable kind as a gain and was the one command here with no
 		// last-posted value beside it, so a still listener spent a queue slot
 		// per world per frame saying where it already was.
-		if (!EarPosted || listener.X != Ear.X || listener.Y != Ear.Y || listener.Z != Ear.Z) {
+		if (!EarPosted || listener.X != Ear.X || listener.Y != Ear.Y || listener.Z != Ear.Z ||
+			right.X != Ear.RightX || right.Y != Ear.RightY || right.Z != Ear.RightZ) {
 			Command listen;
 			listen.Kind = CommandKind::SetListener;
 			listen.Pose.X = listener.X;
 			listen.Pose.Y = listener.Y;
 			listen.Pose.Z = listener.Z;
+			listen.Pose.RightX = right.X;
+			listen.Pose.RightY = right.Y;
+			listen.Pose.RightZ = right.Z;
 			if (queue.Post(listen)) {
 				Ear = listen.Pose;
 				EarPosted = true;

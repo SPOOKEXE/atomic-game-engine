@@ -37,15 +37,16 @@ namespace studio {
 	}
 
 	void PlayedSounds::Sync(
-		engine::ecs::Store &store, engine::audio::Device &device, engine::core::Vector3 listener
+		engine::ecs::Store &store, engine::audio::Device &device, const engine::core::CFrame &camera
 	) {
 		Silence(device.Mixer(), store.Identity());
 		Stages[store.Identity()].Sync(
 			store,
 			device.Mixer(),
 			Catalogue,
-			client::ResolveListener(store, listener),
-			device.Format().SampleRate
+			client::ResolveListener(store, camera.Position),
+			device.Format().SampleRate,
+			camera.RightVector()
 		);
 	}
 
@@ -67,7 +68,7 @@ namespace studio {
 						   (RunOf(shown) || RunForReplica(shown)) && !IsPaused(shown);
 		if (heard) {
 			const ViewportState *viewport = ExtraAt(FocusedViewport);
-			const auto listener = viewport ? viewport->Frame.Position : CameraFrame.Position;
+			const engine::core::CFrame listener = viewport ? viewport->Frame : CameraFrame;
 			// A client's own world and not its authority's: it holds the server's sounds
 			// and those its local scripts made.
 			Universe->Enter(shown, [&](engine::ecs::Store &store) {

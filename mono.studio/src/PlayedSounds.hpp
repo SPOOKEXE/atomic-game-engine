@@ -4,6 +4,7 @@
 // world its focused viewport hears. The output device is `WeatherAudio`'s.
 
 #include <engine/audio/Device.hpp>
+#include <engine/core/types/CFrame.hpp>
 
 #include <client/Sounds.hpp>
 #include <cstdint>
@@ -29,9 +30,10 @@ namespace studio {
 		// Whether a world plays a sound there are samples for.
 		bool WantsDevice(engine::ecs::Store &store) const;
 
-		// Makes the mixer sound like this world, and no other, heard from `listener`
-		// unless the world names its own.
-		void Sync(engine::ecs::Store &store, engine::audio::Device &device, engine::core::Vector3 listener);
+		// Makes the mixer sound like this world, and no other, heard from `camera`
+		// unless the world names a listener of its own, which faces as the camera does.
+		void
+		Sync(engine::ecs::Store &store, engine::audio::Device &device, const engine::core::CFrame &camera);
 
 		// Stops every world but the one `heard` names, and all of them for 0.
 		void Silence(engine::audio::AudioMixer &mixer, uint64_t heard = 0);
