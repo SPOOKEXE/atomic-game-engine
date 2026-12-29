@@ -111,7 +111,6 @@ bool InQuietWater(vec3 world) {
 }
 
 // What the surface at a pixel scatters. Only an ordinary material's emissive alpha says so.
-// Under the sea grains lose their flash: water bends light almost as much as they do.
 SurfaceScatter ScatterAt(vec2 geometryUv, vec4 packed, vec3 world) {
 	if (packed.a < 0.85) return SCATTER_NONE;
 	SurfaceScatter scatter =

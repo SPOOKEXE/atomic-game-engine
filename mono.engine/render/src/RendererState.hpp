@@ -848,6 +848,8 @@ namespace engine::render {
 		// volume-composite.frag laying it over the lit image.
 		TargetPipeline VolumePipeline;
 		TargetPipeline VolumeCompositePipeline;
+		// glass-near.frag, made when coloured glass first stands in fog.
+		TargetPipeline GlassNearPipeline;
 		// wormhole.frag into RGBA16F: one copy draw, then scissored draws per
 		// mouth. Built with the PBR fullscreen set.
 		TargetPipeline WormholePipeline;
@@ -1068,6 +1070,9 @@ namespace engine::render {
 			uint32_t RefractionGuardHeight = 0;
 			// Fog's half-size media image, made on the first frame fog draws.
 			NamedTexture FogMedium;
+			// The same before coloured glass: how near that is, the weather and its depths, and
+			// all media. Made on the first frame that has both.
+			std::array<NamedTexture, 4> HazeImages;
 			// The two half-size images bloom works in, made on the first frame it draws.
 			std::array<NamedTexture, 2> BloomImages;
 			// `ViewRecording::AuthorDepth`: one for each depth a node of a game's own reads.
@@ -1157,12 +1162,13 @@ namespace engine::render {
 		bool EnsurePbr(size_t slot, const PbrDimensions &dimensions);
 		bool EnsureRefractionGuard(PbrSlot &slot, uint32_t width, uint32_t height);
 		// Makes an image a node keeps for itself, such as `PbrSlot::FogMedium`, exactly this
-		// large.
+		// large. It is drawn into and sampled, and what `also` says.
 		bool EnsureNodeImage(
 			NamedTexture &image,
 			uint32_t width,
 			uint32_t height,
-			SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
+			SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+			SDL_GPUTextureUsageFlags also = 0
 		);
 		// An image in the window's format for an interface hook that draws in no
 		// other, made when a graph first asks for another. One serves every view.
@@ -1608,6 +1614,9 @@ namespace engine::render {
 		// What clear things take of what is seen through them, while a pass draws with it. See
 		// `nodes/EyeTint.hpp`. Null leaves each pane to colour what is behind it alone.
 		SDL_GPUTexture *ClearTakes = nullptr;
+		// With that, the media before the nearest clear thing that has a colour, or null. See
+		// `ViewRecording::RecordHazeBefore`.
+		SDL_GPUTexture *HazeBefore = nullptr;
 		SDL_GPUSampler *RefractionSampler = nullptr;
 
 		// The ground grid, drawn in the transparent pass. See `grid.frag`: a

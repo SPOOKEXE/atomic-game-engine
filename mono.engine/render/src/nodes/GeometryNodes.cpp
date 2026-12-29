@@ -1341,10 +1341,16 @@ namespace engine::render {
 		return false;
 	}
 
-	SDL_GPUTexture *ViewRecording::RecordEyeTint(const graph::RunContext &context) {
-		if (test_support::EyeTintOff.Armed()) return nullptr;
-		const Impl::NamedTexture depth = ReadPort(context, core::Name("linear-depth"));
-		if (!depth.IsValid()) return nullptr;
+	SDL_GPUTexture *ViewRecording::RecordEyeTint(SDL_GPUTexture *depth, uint8_t turn) {
+		if (test_support::EyeTintOff.Armed() || depth == nullptr) return nullptr;
+		const uint32_t first = Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount);
+		std::vector<ClearLook::Thing> things;
+		things.reserve(Prepared.PlainTransparent);
+		for (uint32_t index = 0; index < Prepared.PlainTransparent; ++index) {
+			const uint8_t held = Live.UnderWater.empty() ? RecordingState::NO_WATER : Live.UnderWater[index];
+			if (held == turn || turn == RecordingState::NO_WATER)
+				things.push_back({first + index, nullptr, held != turn});
+		}
 		if (State->ClearSeen == nullptr) State->ClearSeen = std::make_shared<EyeTint>();
 		const EyeTint::View seen{
 			Prepared.Matrices.ViewProjection,
@@ -1352,18 +1358,75 @@ namespace engine::render {
 			Prepared.Uniforms.CameraDepth,
 			Prepared.SceneWidth,
 			Prepared.SceneHeight,
-			depth.Texture
+			depth,
+			Prepared.Uniforms.Planes.y
 		};
 		const bool any = State->ClearSeen->Record(
-			*State,
-			Live.Command,
-			Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount),
-			Prepared.PlainTransparent,
-			Prepared.SceneCount,
-			seen,
-			Result.DrawCalls
+			*State, Live.Command, things, Prepared.SceneCount, seen, Result.DrawCalls
 		);
 		return any ? State->ClearSeen->Image() : nullptr;
+	}
+
+	void ViewRecording::DrawBlended(
+		SDL_GPURenderPass *pass, const TargetFormats &formats, bool hdr, SDL_GPUTexture *takes, uint8_t turn
+	) {
+		if (Prepared.PlainTransparent == 0) return;
+		State->BindPipeline(
+			pass,
+			hdr ? State->HdrTransparentPipeline : State->TransparentPipeline,
+			hdr ? Impl::PipelineFamily::HdrTransparent : Impl::PipelineFamily::Transparent,
+			formats
+		);
+		// One that is missing has another texture in its place: the uniforms say not to read it.
+		SDL_GPUTexture *const shadow =
+			State->ShadowTexture != nullptr ? State->ShadowTexture : State->FallbackTexture;
+		SDL_GPUSampler *const shadowSampler =
+			State->ShadowSampler != nullptr ? State->ShadowSampler : State->OverlaySampler;
+		const LightingUniforms lighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
+		State->ClearTakes = takes;
+		const auto held = [&](uint32_t index) {
+			return Live.UnderWater.empty() ? RecordingState::NO_WATER : Live.UnderWater[index];
+		};
+		SDL_GPUViewport window{
+			0.0f, 0.0f, float(Prepared.SceneWidth), float(Prepared.SceneHeight), 0.0f, 1.0f
+		};
+		for (uint32_t index = 0; index < Prepared.PlainTransparent;) {
+			const uint8_t run = held(index);
+			const uint32_t from = index;
+			while (index < Prepared.PlainTransparent && held(index) == run)
+				++index;
+			const bool before = run != turn;
+			if (before && turn != RecordingState::NO_WATER) continue;
+			// Water was drawn over it before there was a sky, which hides what it covers. At the
+			// farthest depth it passes where nothing else was drawn, and nowhere else.
+			if (before) {
+				window.min_depth = window.max_depth = SceneDepth::EMPTY;
+				SDL_SetGPUViewport(pass, &window);
+			}
+			Result.DrawCalls += State->DrawSlots(
+				Live.Command,
+				pass,
+				Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount) + from,
+				index - from,
+				&lighting,
+				shadow,
+				shadowSampler,
+				nullptr,
+				State->SurfaceSampler != nullptr ? State->SurfaceSampler : shadowSampler,
+				0,
+				Result.Triangles,
+				nullptr,
+				Impl::SlotSelection::All,
+				Impl::VisibilityPass::MainCamera,
+				Prepared.Pipeline->Name
+			);
+			if (before) {
+				window.min_depth = 0.0f;
+				window.max_depth = 1.0f;
+				SDL_SetGPUViewport(pass, &window);
+			}
+		}
+		State->ClearTakes = nullptr;
 	}
 
 	bool ViewRecording::RecordNodeTransparent(const graph::RunContext &context) {
@@ -1496,7 +1559,10 @@ namespace engine::render {
 		const bool hdr = WritesLight(context.Writes, target);
 		const auto worldTarget = hdr ? WorldColourTarget::Hdr : WorldColourTarget::Display;
 		SDL_GPUTexture *const takes =
-			hasTransmission && bends && !State->RefractionGuardTraced ? RecordEyeTint(context) : nullptr;
+			hasTransmission && bends && !State->RefractionGuardTraced
+				? RecordEyeTint(ReadPort(context, core::Name("linear-depth")).Texture)
+				: nullptr;
+		SDL_GPUTexture *const haze = RecordHazeBefore(takes);
 		State->RefractionTexture = bends ? source.Texture : nullptr;
 		State->RefractionSampler = Live.Sampler;
 		Live.ColourTarget.texture = target.Texture;
@@ -1574,32 +1640,6 @@ namespace engine::render {
 
 			const auto frameUniforms = FrameUniforms::OfScene(viewProjection, Prepared.LightViewProjection);
 
-			// **The surface flag is off for the opaque range and on for a
-			// second draw over the instances that carry one.** Whether an
-			// instance samples the surface is per instance and the uniform
-			// is per draw, so the split is a third draw rather than a
-			// per-fragment branch on data the shader does not have.
-			const LightingUniforms lighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
-
-			// Both samplers, every draw. A shadow map that was not rendered
-			// binds another texture in its place rather than nothing: the
-			// flag above is what stops it being read, and an unbound sampler
-			// is undefined behaviour on several backends where a wrongly
-			// bound one is merely ignored.
-			//
-			// **`FallbackTexture` rather than `OverlayTexture`**, which only
-			// exists while a debug panel has something in it. A scene of
-			// nothing but transparent geometry casts nothing, so the shadow
-			// map is absent too - and with the panels closed both were null
-			// and the guard below skipped the bind and drew anyway. See
-			// `Impl::FallbackTexture`.
-			SDL_GPUTexture *const shadow =
-				State->ShadowTexture != nullptr ? State->ShadowTexture : State->FallbackTexture;
-			SDL_GPUSampler *const shadowSampler =
-				State->ShadowSampler != nullptr ? State->ShadowSampler : State->OverlaySampler;
-			SDL_GPUSampler *const surfaceSampler =
-				State->SurfaceSampler != nullptr ? State->SurfaceSampler : shadowSampler;
-
 			OverlayRecordStatus worldStatus = OverlayRecordStatus::Complete;
 			const auto recordWorld = [&](bool alwaysOnTop) {
 				ENGINE_PROFILE_CAT("draw world interface", core::ProfileCategory::Interface);
@@ -1641,6 +1681,7 @@ namespace engine::render {
 				SDL_BindGPUIndexBuffer(pass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 			}
 			SDL_PushGPUVertexUniformData(Live.Command, 0, &frameUniforms, sizeof(frameUniforms));
+			const LightingUniforms lighting = LightingAt(Input.VisibilityViewer, 0.0f, 0.0f);
 			SDL_PushGPUFragmentUniformData(Live.Command, 0, &lighting, sizeof(lighting));
 
 			if (Prepared.TransparentCount > 0) {
@@ -1653,34 +1694,9 @@ namespace engine::render {
 				// Still its own stage, sharing a render pass. What the list
 				// describes is what is drawn and in what order, not how many
 				// times a target is bound.
-				State->BindPipeline(
-					pass,
-					hdr ? State->HdrTransparentPipeline : State->TransparentPipeline,
-					hdr ? Impl::PipelineFamily::HdrTransparent : Impl::PipelineFamily::Transparent,
-					formats
-				);
-
-				if (Prepared.PlainTransparent > 0) {
-					State->ClearTakes = takes;
-					Result.DrawCalls += State->DrawSlots(
-						Live.Command,
-						pass,
-						Prepared.SceneCount + static_cast<uint32_t>(Prepared.OpaqueCount),
-						Prepared.PlainTransparent,
-						&lighting,
-						shadow,
-						shadowSampler,
-						nullptr,
-						surfaceSampler,
-						0,
-						Result.Triangles,
-						nullptr,
-						Impl::SlotSelection::All,
-						Impl::VisibilityPass::MainCamera,
-						Prepared.Pipeline->Name
-					);
-					State->ClearTakes = nullptr;
-				}
+				State->HazeBefore = haze;
+				DrawBlended(pass, formats, hdr, takes);
+				State->HazeBefore = nullptr;
 			}
 
 			// --- particles ---------------------------------------------

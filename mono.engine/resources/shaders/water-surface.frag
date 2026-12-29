@@ -39,8 +39,11 @@ layout(set = 2, binding = 9) uniform sampler2D sunTintImage;
 layout(set = 2, binding = 10) uniform sampler2D albedoImage;
 layout(set = 2, binding = 11) uniform sampler2D normalImage;
 layout(set = 2, binding = 12) uniform sampler2D materialImage;
+layout(set = 2, binding = 13) uniform sampler2D emissiveImage;
+// What clear things behind this water take, as `eye-tint.frag` says it, or an alpha of 1 for none.
+layout(set = 2, binding = 14) uniform sampler2D takesImage;
 // The depth of what is solid, where `sceneDepth` has the water that was drawn before this too.
-layout(set = 2, binding = 13) uniform sampler2D groundDepth;
+layout(set = 2, binding = 15) uniform sampler2D groundDepth;
 
 layout(set = 3, binding = 0) uniform View {
 	WaterView Row;
@@ -56,6 +59,7 @@ layout(set = 3, binding = 3) uniform Wakes {
 } wakes;
 
 #define WATER_SUN_TINT
+#include "light-scatter.glsl"
 #include "surface-planes.glsl"
 #include "water-lighting.glsl"
 #include "water-level.glsl"
@@ -210,6 +214,31 @@ vec3 SunShareOf(vec2 seen, vec3 shown, vec3 bed, vec3 facing, vec3 sunlight, vec
 	return WaterSunShare(sunlight, dot(facing, toSun));
 }
 
+// The picture without the flash of single grains, in water that the lighting of the scene does not
+// know, `QuietWater`.
+vec3 QuietAt(vec2 seen) {
+	vec3 shown = textureLod(sceneImage, seen, 0.0).rgb;
+	int kind = int(body.Row.Extent.w);
+	if (view.Row.Wind.w <= 0.0 || (kind != WATER_RIVER && kind != WATER_CELLS)) return shown;
+	vec2 share = view.Row.Wind.w / view.Row.Screen.xy;
+	if (texelFetch(normalImage, ivec2(seen * share), 0).a < 0.85) return shown;
+	vec4 kept = textureGather(emissiveImage, seen * share / vec2(textureSize(emissiveImage, 0)), 3);
+	float most = max(max(kept.x, kept.y), max(kept.z, kept.w));
+	if (UnpackScatter(most).Spark <= 1.5 * SCATTER_DUST) return shown;
+	// A grain is at most two pixels wide, and no two that flash lie side by side for long.
+	for (int side = 0; side < 4; ++side) {
+		vec2 off = 2.5 * vec2(side < 2 ? side * 2 - 1 : 0, side < 2 ? 0 : side * 2 - 5);
+		shown = min(shown, textureLod(sceneImage, seen + off * view.Row.Screen.xy, 0.0).rgb);
+	}
+	return shown;
+}
+
+// The sky along `way`, through the clear things that stand before it at `seen`.
+vec3 SkyBehind(vec2 seen, vec3 way) {
+	vec4 takes = texelFetch(takesImage, min(ivec2(seen / view.Row.Screen.xy), textureSize(takesImage, 0) - 1), 0);
+	return SkyAlong(way) * (takes.a > 0.5 ? vec3(1.0) : exp(-max(takes.rgb, vec3(0.0))));
+}
+
 void main() {
 	vec2 uv = gl_FragCoord.xy * view.Row.Screen.xy;
 	float shown = WaterShown(inRest, inWater, inWidth);
@@ -283,9 +312,9 @@ void main() {
 			colour = within * mirrored;
 			if (solid < view.Row.Screen.z * 0.99 && solid > axial) {
 				clear = vec3(1.0 - mirrored);
-				pictured = textureLod(sceneImage, seen, 0.0).rgb * clear;
+				pictured = QuietAt(seen) * clear;
 			} else {
-				colour += SkyAlong(leaving) * (1.0 - mirrored);
+				colour += SkyBehind(seen, leaving) * (1.0 - mirrored);
 			}
 		}
 	} else {
@@ -400,9 +429,9 @@ void main() {
 			within = WaterWithin(WaterSunlightWithin(inWorld, eye, toSun, thickness, gl_FragCoord.xy), toSun);
 		vec3 sky = vec3(0.0);
 		float left = (1.0 - scattered) * (1.0 - fresnel);
-		if (open && past) sky = SkyAlong(-eye) * WaterPassed(thickness, below, toSun, vec3(0.0), vec3(1.0)) * left;
+		if (open && past) sky = SkyBehind(seen, -eye) * WaterPassed(thickness, below, toSun, vec3(0.0), vec3(1.0)) * left;
 		if (!open) {
-			vec3 shown_ = textureLod(sceneImage, seen, 0.0).rgb;
+			vec3 shown_ = QuietAt(seen);
 			vec3 sun = SunShareOf(seen, shown_, bed, facing, WaterSunlight(bed, toSun), toSun);
 			clear = WaterPassed(thickness, below, toSun, sun, vec3(1.0)) * left;
 			vec3 net = body.Row.Drying.w > 0.0 && !hidden && below > 0.0 ? WaterCaustics(bed, below, toSun) : vec3(1.0);

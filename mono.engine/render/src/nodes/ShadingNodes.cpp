@@ -1973,6 +1973,49 @@ namespace engine::render {
 			return true;
 		++Result.ComputeDispatches;
 		Live.WeatherIntegrationRecorded = true;
+		Live.WeatherBefore = [this,
+							  uniforms,
+							  cells,
+							  summaries,
+							  pages,
+							  previousPages,
+							  sunShadow,
+							  clock = generation->Clock.Buffer,
+							  baked = generation->Bake.Texture,
+							  detail = generation->Bake.Detail](
+								 SDL_GPUTexture *before,
+								 glm::uvec2 size,
+								 SDL_GPUTexture *light,
+								 SDL_GPUTexture *depths
+							 ) mutable {
+			const glm::uvec2 marched = WeatherRayExtent(size.x, size.y);
+			uniforms.ImageExtent = {size.x, size.y, uniforms.ImageExtent.z, marched.x | (marched.y << 16)};
+			// No history smooths this one, so every ray goes through the middle of its texel.
+			uniforms.Frame.x = 0;
+			if (!RecordWeatherRays(
+					Live.Command,
+					State->WeatherRaysCompute,
+					cells,
+					summaries,
+					pages,
+					previousPages,
+					before,
+					light,
+					depths,
+					State->WeatherSampler,
+					marched.x,
+					marched.y,
+					uniforms,
+					clock,
+					sunShadow,
+					baked,
+					detail,
+					{&Prepared.SceneLights, &State->LocalShadowReads, State->LocalShadowAtlasBinding()}
+				))
+				return glm::vec2(0.0f);
+			++Result.ComputeDispatches;
+			return glm::vec2(marched) / glm::vec2(size);
+		};
 		StageHistoryWrites(context, Live.Command);
 		return true;
 	}
@@ -2375,6 +2418,95 @@ namespace engine::render {
 		return Prepared.Uniforms.VolumeCount.x >= 0.5f || Prepared.Uniforms.CloudCentreEnabled.w >= 0.5f;
 	}
 
+	bool ViewRecording::MarchFog(
+		const Impl::NamedTexture &medium,
+		SDL_GPUTexture *depth,
+		const PbrUniforms &uniforms,
+		SDL_GPUTexture *weather
+	) {
+		const std::array marchBindings{
+			SDL_GPUTextureSamplerBinding{depth, Live.Sampler},
+			State->LocalShadowAtlasBinding(),
+			SDL_GPUTextureSamplerBinding{
+				weather != nullptr ? weather : State->FallbackTexture, State->Textures.Sampler()
+			},
+		};
+		SDL_GPUColorTargetInfo half{};
+		half.texture = medium.Texture;
+		half.load_op = SDL_GPU_LOADOP_DONT_CARE;
+		half.store_op = SDL_GPU_STOREOP_STORE;
+		half.cycle = true;
+		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &half, 1, nullptr);
+		if (pass == nullptr) return false;
+		State->Graphics.Bind(pass, State->VolumePipeline, State->VolumePipeline.Formats);
+		// The march does not read a grid of lamps it has no cells of, but the slot must hold something.
+		const std::array<SDL_GPUBuffer *, 2> fields{
+			State->CloudDensityBuffer,
+			State->Glow.Buffer != nullptr ? State->Glow.Buffer : State->CloudDensityBuffer,
+		};
+		SDL_BindGPUFragmentStorageBuffers(pass, 0, fields.data(), static_cast<uint32_t>(fields.size()));
+		SDL_BindGPUFragmentSamplers(
+			pass, 0, marchBindings.data(), static_cast<uint32_t>(marchBindings.size())
+		);
+		SDL_PushGPUFragmentUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
+		SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
+		SDL_PushGPUFragmentUniformData(
+			Live.Command, 2, &State->LocalShadowReads, sizeof(State->LocalShadowReads)
+		);
+		SDL_PushGPUFragmentUniformData(
+			Live.Command, 3, Prepared.VolumeVortices.data(), sizeof(Prepared.VolumeVortices)
+		);
+		const SDL_GPUViewport halfViewport{0, 0, float(medium.Width), float(medium.Height), 0, 1};
+		const SDL_Rect halfScissor{0, 0, int(medium.Width), int(medium.Height)};
+		SDL_SetGPUViewport(pass, &halfViewport);
+		SDL_SetGPUScissor(pass, &halfScissor);
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		SDL_EndGPURenderPass(pass);
+		++Result.DrawCalls;
+		return true;
+	}
+
+	SDL_GPUTexture *ViewRecording::RecordHazeBefore(SDL_GPUTexture *takes) {
+		if (takes == nullptr || Prepared.Pbr == nullptr || (!Live.Activity.Fog && !Live.WeatherBefore))
+			return nullptr;
+		ENGINE_PROFILE_CAT("haze before glass", core::ProfileCategory::Render);
+		const uint32_t width = (Prepared.SceneWidth + 1) / 2, height = (Prepared.SceneHeight + 1) / 2;
+		auto &[nearest, weather, depths, medium] = Prepared.Pbr->HazeImages;
+		constexpr SDL_GPUTextureFormat DEPTH = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+		if (!UploadCloudDensity() || !State->EnsureNodeImage(nearest, width, height, DEPTH) ||
+			!State->EnsureNodeImage(medium, width, height) ||
+			!State->EnsureFullscreen(State->GlassNearPipeline, "glass-near.frag", 1, 0, std::array{DEPTH}))
+			return nullptr;
+		SDL_GPUColorTargetInfo target{};
+		target.texture = nearest.Texture;
+		target.load_op = SDL_GPU_LOADOP_DONT_CARE;
+		target.store_op = SDL_GPU_STOREOP_STORE;
+		target.cycle = true;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, &target, 1, nullptr);
+		if (pass == nullptr) return nullptr;
+		State->Graphics.Bind(pass, State->GlassNearPipeline, PackTargetFormats(DEPTH));
+		const SDL_GPUTextureSamplerBinding from{takes, Live.Sampler};
+		SDL_BindGPUFragmentSamplers(pass, 0, &from, 1);
+		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+		SDL_EndGPURenderPass(pass);
+		++Result.DrawCalls;
+
+		PbrUniforms uniforms = Prepared.Uniforms;
+		uniforms.VolumeCount.w = 1.0f;
+		if (Live.WeatherBefore) {
+			constexpr SDL_GPUTextureFormat LIGHT = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+			constexpr SDL_GPUTextureUsageFlags WRITTEN = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
+			if (!State->EnsureNodeImage(weather, width, height, LIGHT, WRITTEN) ||
+				!State->EnsureNodeImage(depths, width, height, LIGHT, WRITTEN))
+				return nullptr;
+			const glm::vec2 filled =
+				Live.WeatherBefore(nearest.Texture, {width, height}, weather.Texture, depths.Texture);
+			uniforms.VolumeCount.y = filled.x;
+			uniforms.VolumeCount.z = filled.y;
+		}
+		return MarchFog(medium, nearest.Texture, uniforms, weather.Texture) ? medium.Texture : nullptr;
+	}
+
 	// Fog marches its media at half resolution into `PbrSlot::FogMedium`, then
 	// lays that over the lit image at full size. At 1280 by 720 on an RTX 4090
 	// this took the lamp field of Lighting from 6.3 to 2.7 ms of device time and TornadoSim
@@ -2399,41 +2531,7 @@ namespace engine::render {
 		ReadLocalShadows(context);
 		EnterNamedPass(context.Name);
 
-		const std::array marchBindings{
-			SDL_GPUTextureSamplerBinding{Live.DepthTarget.texture, Live.Sampler},
-			State->LocalShadowAtlasBinding(),
-		};
-		SDL_GPUColorTargetInfo half{};
-		half.texture = medium.Texture;
-		half.load_op = SDL_GPU_LOADOP_DONT_CARE;
-		half.store_op = SDL_GPU_STOREOP_STORE;
-		half.cycle = true;
-		SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, &half, 1, nullptr);
-		if (pass == nullptr) return false;
-		State->Graphics.Bind(pass, State->VolumePipeline, State->VolumePipeline.Formats);
-		// The march does not read a grid of lamps it has no cells of, but the slot must hold something.
-		const std::array<SDL_GPUBuffer *, 2> fields{
-			State->CloudDensityBuffer,
-			State->Glow.Buffer != nullptr ? State->Glow.Buffer : State->CloudDensityBuffer,
-		};
-		SDL_BindGPUFragmentStorageBuffers(pass, 0, fields.data(), static_cast<uint32_t>(fields.size()));
-		SDL_BindGPUFragmentSamplers(
-			pass, 0, marchBindings.data(), static_cast<uint32_t>(marchBindings.size())
-		);
-		SDL_PushGPUFragmentUniformData(Live.Command, 0, &Prepared.Uniforms, sizeof(Prepared.Uniforms));
-		SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
-		SDL_PushGPUFragmentUniformData(
-			Live.Command, 2, &State->LocalShadowReads, sizeof(State->LocalShadowReads)
-		);
-		SDL_PushGPUFragmentUniformData(
-			Live.Command, 3, Prepared.VolumeVortices.data(), sizeof(Prepared.VolumeVortices)
-		);
-		const SDL_GPUViewport halfViewport{0, 0, float(medium.Width), float(medium.Height), 0, 1};
-		const SDL_Rect halfScissor{0, 0, int(medium.Width), int(medium.Height)};
-		SDL_SetGPUViewport(pass, &halfViewport);
-		SDL_SetGPUScissor(pass, &halfScissor);
-		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
-		SDL_EndGPURenderPass(pass);
+		if (!MarchFog(medium, Live.DepthTarget.texture, Prepared.Uniforms)) return false;
 
 		const std::array compositeBindings{
 			SDL_GPUTextureSamplerBinding{medium.Texture, Live.Sampler},
@@ -2445,7 +2543,7 @@ namespace engine::render {
 		colour.load_op = SDL_GPU_LOADOP_CLEAR;
 		colour.store_op = SDL_GPU_STOREOP_STORE;
 		colour.cycle = true;
-		pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, nullptr);
 		if (pass == nullptr) return false;
 		State->Graphics.Bind(pass, State->VolumeCompositePipeline, PackTargetFormats(target.Format));
 		SDL_BindGPUFragmentSamplers(
@@ -2458,7 +2556,7 @@ namespace engine::render {
 		SDL_SetGPUScissor(pass, &scissor);
 		SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 		SDL_EndGPURenderPass(pass);
-		Result.DrawCalls += 2;
+		++Result.DrawCalls;
 		StageHistoryWrites(context, Live.Command);
 		return true;
 	}

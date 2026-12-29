@@ -383,6 +383,9 @@ namespace engine::render {
 		//@}
 		QuietWater Quiet{};
 	};
+	static_assert(sizeof(PbrUniforms) <= 4096);
+	// `Unused` in deferred-lighting.glsl.
+	static_assert(offsetof(PbrUniforms, Quiet) - offsetof(PbrUniforms, Volumes) == 134 * sizeof(glm::vec4));
 
 	// `LensMiddle` of `projection.glsl`: where in clip coordinates straight ahead is seen. The
 	// matrix holds it exactly, while the inverse loses it beside the eye's place.

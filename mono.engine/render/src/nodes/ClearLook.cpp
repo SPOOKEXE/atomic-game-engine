@@ -66,7 +66,7 @@ namespace engine::render {
 		SDL_GPURenderPass *pass,
 		std::span<const Thing> things,
 		bool sheet,
-		const std::function<void(const scene::DrawInstance &)> &place,
+		const std::function<void(const Thing &)> &place,
 		uint32_t &draws
 	) const {
 		state.BindInstanceBuffers(pass);
@@ -89,7 +89,7 @@ namespace engine::render {
 				const auto layout = PackedMeshDescriptor::Of(mesh);
 				SDL_PushGPUVertexUniformData(command, 1, &layout, sizeof(layout));
 			}
-			place(row);
+			place(thing);
 			const float opacity = std::clamp(1.0f - row.Transparency, 0.0f, 1.0f);
 			// As the rays' scene has it: a mirror and a cutout are sheets.
 			const bool covers = row.Alpha == scene::AlphaMode::Transparency;

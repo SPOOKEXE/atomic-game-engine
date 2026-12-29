@@ -12,6 +12,7 @@
 #include <glm/mat4x4.hpp>
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace engine::render {
@@ -31,9 +32,12 @@ namespace engine::render {
 			uint32_t Width = 0, Height = 0;
 			// Metres to the nearest solid thing at each pixel.
 			SDL_GPUTexture *Depth = nullptr;
+			// Metres to the far plane.
+			float Far = 0.0f;
 		};
 
-		// Draws those of the slots from `first` on that light goes through.
+		// Draws those of `things` that light goes through. Their rows are found here. One that is
+		// `OverSky` counts only where the depth has nothing: elsewhere the picture has it already.
 		//
 		// @param drawn Where the slots of `State.DrawOrder` begin.
 		// @param draws Grows by the draws made.
@@ -41,8 +45,7 @@ namespace engine::render {
 		bool Record(
 			RendererAccess::Impl &state,
 			SDL_GPUCommandBuffer *command,
-			uint32_t first,
-			uint32_t count,
+			std::span<const ClearLook::Thing> things,
 			uint32_t drawn,
 			const View &view,
 			uint32_t &draws

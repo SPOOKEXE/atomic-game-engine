@@ -630,4 +630,15 @@ namespace engine::render {
 	// Splits what is `seen` where a box of water stands before other water, which has to be in
 	// the copy of the picture that the box is seen through.
 	std::vector<WaterSeen> InTurns(const WaterSet &set, WaterSeen seen, const glm::mat4 &viewProjection);
+
+	// Whether an eye sees a box, `frame` and half its size, through the water of body `index`: it
+	// lies in that water or past it. No for one that is partly in it, and for what the eye is in
+	// the same water with.
+	bool SeenThrough(
+		const WaterSet &set,
+		size_t index,
+		const core::CFrame &frame,
+		const core::Vector3 &half,
+		const core::Vector3 &eye
+	);
 }

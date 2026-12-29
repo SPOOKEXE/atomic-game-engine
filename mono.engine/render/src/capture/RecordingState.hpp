@@ -13,6 +13,7 @@
 #include <engine/render/Renderer.hpp>
 
 #include <SDL3/SDL_gpu.h>
+#include <glm/vec2.hpp>
 #include <glm/vec4.hpp>
 
 #include <array>
@@ -20,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -61,6 +63,11 @@ namespace engine::render {
 		// These describe products recorded for this view, not canonical world state.
 		bool WeatherFallbackApplied = false;
 		bool WeatherIntegrationRecorded = false;
+		// Marches this view's weather again up to another depth image of the given size, into the
+		// two images after it. Returns the share of them it filled, or 0. Empty without weather.
+		std::function<
+			glm::vec2(SDL_GPUTexture *depth, glm::uvec2 size, SDL_GPUTexture *light, SDL_GPUTexture *depths)>
+			WeatherBefore;
 
 		// What the world, the window and the depth are drawn onto: the first pass
 		// to reach a target clears it and everything after loads.
@@ -108,6 +115,13 @@ namespace engine::render {
 		bool LightTraced = false;
 		// Whether rays have found what is seen at this view's glass.
 		bool GlassTraced = false;
+		// For each part the `transparent` pass draws, the turn of the water that is drawn over it,
+		// see `InTurns`, or `NO_WATER`. Empty where water covers none. Those with a turn are in the
+		// picture that water is seen through, and the pass leaves them out.
+		//@{
+		static constexpr uint8_t NO_WATER = 0xFF;
+		std::vector<uint8_t> UnderWater;
+		//@}
 		// Whether an authored pass of this view has drawn, which empties the images
 		// the passes name before the first one does.
 		bool PassImagesCleared = false;

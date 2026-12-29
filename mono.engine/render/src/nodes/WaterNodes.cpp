@@ -541,7 +541,7 @@ namespace engine::render {
 			Made.Surface,
 			info,
 			surface,
-			shader("water-surface.frag", ShaderStage::Fragment, 10 + SHORE_IMAGES + MEMORY_IMAGES, 4)
+			shader("water-surface.frag", ShaderStage::Fragment, 12 + SHORE_IMAGES + MEMORY_IMAGES, 4)
 		);
 
 		// A picture's alpha says where anything was drawn.
@@ -1010,12 +1010,21 @@ namespace engine::render {
 		hidden.store_op = SDL_GPU_STOREOP_STORE;
 		hidden.cycle = false;
 		const std::vector<WaterSeen> turns = InTurns(set, seen, viewProjection);
+		FindUnderWater(set, turns);
 		SDL_GPUTexture *const ground = turns.size() > 1 ? water.EnsureGround(*scratch) : scratch->Depth;
 		if (ground == nullptr) {
 			ENGINE_ERROR("water: could not allocate {}x{} copies", lit.Width, lit.Height);
 			return true;
 		}
-		for (const WaterSeen &turn : turns) {
+		for (size_t index = 0; index < turns.size(); ++index) {
+			const WaterSeen &turn = turns[index];
+			// What glass behind this water takes of the sky, which is not in the picture yet.
+			SDL_GPUTextureSamplerBinding takes{State->FallbackTexture, nearest};
+			if (std::ranges::find(Live.UnderWater, index) != Live.UnderWater.end())
+				if (SDL_GPUTexture *const found = DrawUnderWater(
+						static_cast<uint8_t>(index), lit, scratch->Lit, linear.Texture, hidden
+					))
+					takes.texture = found;
 			SDL_GPUCopyPass *copy = SDL_BeginGPUCopyPass(Live.Command);
 			const auto keep = [&](SDL_GPUTexture *from, SDL_GPUTexture *to) {
 				const SDL_GPUTextureLocation source{from, 0, 0, 0, 0, 0}, destination{to, 0, 0, 0, 0, 0};
@@ -1023,7 +1032,7 @@ namespace engine::render {
 			};
 			keep(lit.Texture, scratch->Lit);
 			keep(linear.Texture, scratch->Depth);
-			if (&turn == &turns.front() && ground != scratch->Depth) keep(linear.Texture, ground);
+			if (index == 0 && ground != scratch->Depth) keep(linear.Texture, ground);
 			SDL_EndGPUCopyPass(copy);
 
 			SDL_GPURenderPass *pass = SDL_BeginGPURenderPass(Live.Command, targets.data(), 2, &hidden);
@@ -1038,9 +1047,14 @@ namespace engine::render {
 			// Behind those of the shore and the net, which are each body's own.
 			constexpr uint32_t LATER = 5 + SHORE_IMAGES + MEMORY_IMAGES;
 			SDL_BindGPUFragmentSamplers(pass, LATER, &tint, 1);
-			SDL_BindGPUFragmentSamplers(pass, LATER + 1, made.data(), 3);
-			const SDL_GPUTextureSamplerBinding solid{ground, nearest};
-			SDL_BindGPUFragmentSamplers(pass, LATER + 4, &solid, 1);
+			SDL_BindGPUFragmentSamplers(pass, LATER + 1, made.data(), static_cast<uint32_t>(made.size()));
+			const std::array behind{takes, SDL_GPUTextureSamplerBinding{ground, nearest}};
+			SDL_BindGPUFragmentSamplers(
+				pass,
+				LATER + 1 + static_cast<uint32_t>(made.size()),
+				behind.data(),
+				static_cast<uint32_t>(behind.size())
+			);
 			SDL_PushGPUFragmentUniformData(Live.Command, 3, set.Wakes.data(), sizeof(set.Wakes));
 			DrawSurfaces(
 				Live.Command,
@@ -1060,6 +1074,70 @@ namespace engine::render {
 			SDL_EndGPURenderPass(pass);
 		}
 		return true;
+	}
+
+	void ViewRecording::FindUnderWater(const WaterSet &set, std::span<const WaterSeen> turns) {
+		Live.UnderWater.clear();
+		// Another pass that draws them knows nothing of this one.
+		if (!Live.Activity.Transparent || !GraphEnabled(core::Name("transparent"))) return;
+		const Vector3 eye{Prepared.Uniforms.Eye.x, Prepared.Uniforms.Eye.y, Prepared.Uniforms.Eye.z};
+		for (uint32_t index = 0; index < Prepared.PlainTransparent; ++index) {
+			const scene::DrawInstance &row =
+				State->SceneInstances[State->DrawOrder[Prepared.OpaqueCount + index]];
+			for (size_t turn = 0; turn < turns.size(); ++turn) {
+				if (std::ranges::none_of(turns[turn].Bodies, [&](uint32_t body) {
+						return SeenThrough(set, body, row.Frame, row.HalfExtent, eye);
+					}))
+					continue;
+				if (Live.UnderWater.empty())
+					Live.UnderWater.assign(Prepared.PlainTransparent, RecordingState::NO_WATER);
+				Live.UnderWater[index] = static_cast<uint8_t>(turn);
+				break;
+			}
+		}
+	}
+
+	SDL_GPUTexture *ViewRecording::DrawUnderWater(
+		uint8_t turn,
+		const Impl::NamedTexture &lit,
+		SDL_GPUTexture *copy,
+		SDL_GPUTexture *depth,
+		const SDL_GPUDepthStencilTargetInfo &hidden
+	) {
+		ENGINE_PROFILE_CAT("blended parts under water", core::ProfileCategory::Render);
+		const bool bends = GlassInView();
+		SDL_GPUTexture *const takes = bends ? RecordEyeTint(depth, turn) : nullptr;
+		SDL_GPUCopyPass *const kept = SDL_BeginGPUCopyPass(Live.Command);
+		const SDL_GPUTextureLocation from{lit.Texture, 0, 0, 0, 0, 0}, to{copy, 0, 0, 0, 0, 0};
+		SDL_CopyGPUTextureToTexture(kept, &from, &to, lit.Width, lit.Height, 1, true);
+		SDL_EndGPUCopyPass(kept);
+
+		SDL_GPUColorTargetInfo colour{};
+		colour.texture = lit.Texture;
+		colour.load_op = SDL_GPU_LOADOP_LOAD;
+		colour.store_op = SDL_GPU_STOREOP_STORE;
+		SDL_GPURenderPass *const pass = SDL_BeginGPURenderPass(Live.Command, &colour, 1, &hidden);
+		if (pass == nullptr) return takes;
+		const SDL_GPUViewport window{0.0f, 0.0f, float(lit.Width), float(lit.Height), 0.0f, 1.0f};
+		SDL_SetGPUViewport(pass, &window);
+		State->RefractionTexture = bends ? copy : nullptr;
+		State->RefractionSampler = Live.Sampler;
+		// What rays found at glass is for the nearest of it, which this is not.
+		State->RefractionGuardTexture = nullptr;
+		State->RefractionGuardTraced = false;
+		SDL_PushGPUFragmentUniformData(Live.Command, 1, &Prepared.SceneLights, sizeof(Prepared.SceneLights));
+		SDL_PushGPUFragmentUniformData(Live.Command, 2, &State->Beams, sizeof(State->Beams));
+		const auto frame =
+			FrameUniforms::OfScene(Prepared.Matrices.ViewProjection, Prepared.LightViewProjection);
+		SDL_PushGPUVertexUniformData(Live.Command, 0, &frame, sizeof(frame));
+		State->BindInstanceBuffers(pass);
+		const SDL_GPUBufferBinding indices{State->Meshes.Indices(), 0};
+		SDL_BindGPUIndexBuffer(pass, &indices, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+		DrawBlended(pass, PackTargetFormats(lit.Format, Live.DepthFormat), true, takes, turn);
+		SDL_EndGPURenderPass(pass);
+		State->RefractionTexture = nullptr;
+		State->RefractionSampler = nullptr;
+		return takes;
 	}
 
 	bool ViewRecording::RecordNodeWaterMotion(const graph::RunContext &context) {

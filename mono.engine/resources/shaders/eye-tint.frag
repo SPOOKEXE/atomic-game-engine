@@ -4,8 +4,10 @@
 // What one surface of a clear thing takes of what is seen through it, in nepers.
 // `nodes/EyeTint.cpp` adds them up over the picture, and `surface-shading.glsl` colours what lies
 // behind the nearest of them. Only the way before the first solid thing counts.
+// Alpha keeps how near the first one with a colour is, as `LesserNearer` has it.
 
 #include "clear-look.glsl"
+#include "scene-depth.glsl"
 
 layout(location = 0) out vec4 outTakes;
 
@@ -22,7 +24,7 @@ layout(set = 3, binding = 1) uniform Tint {
 	vec4 Middle;
 	// The thing's own axes, w half of what it measures along each.
 	vec4 Axes[3];
-	// x the index of refraction.
+	// x the index of refraction, y metres solid things must be off for it to count.
 	vec4 Stuff;
 } tint;
 
@@ -59,6 +61,11 @@ float WayInBlock(vec3 along, float room, out float faces) {
 	return way;
 }
 
+vec4 Told(vec3 takes, bool seen) {
+	if (!seen || all(lessThan(abs(takes), vec3(1e-4)))) return vec4(takes, 0.0);
+	return vec4(takes, LesserNearer(tint.Middle.w < -0.5 ? DEPTH_NEAR : gl_FragCoord.z));
+}
+
 void main() {
 	ClearSurface here = ClearSurfaceHere();
 	vec3 away = inWorldPosition - tint.Eye.xyz;
@@ -66,7 +73,12 @@ void main() {
 	bool even = tint.Eye.w > 0.5;
 	float metres = even ? ahead : length(away);
 	vec3 along = even ? normalize(tint.Ahead.xyz) : away / max(metres, 1e-6);
-	float stops = texelFetch(depthImage, ivec2(gl_FragCoord.xy), 0).r * (even ? 1.0 : metres / max(ahead, 1e-6));
+	float solid = texelFetch(depthImage, ivec2(gl_FragCoord.xy), 0).r;
+	if (solid < tint.Stuff.y) {
+		outTakes = vec4(0.0);
+		return;
+	}
+	float stops = solid * (even ? 1.0 : metres / max(ahead, 1e-6));
 
 	if (tint.Middle.w > 0.5 && tint.Middle.w < 1.5) {
 		vec3 takes = vec3(0.0);
@@ -80,7 +92,7 @@ void main() {
 				takes -= log(mix(exp(-SolidTakes(here, -way)), vec3(1.0), mirrors));
 			}
 		}
-		outTakes = vec4(takes, 0.0);
+		outTakes = Told(takes, metres < stops);
 		return;
 	}
 
@@ -117,5 +129,5 @@ void main() {
 	reach = 2.0 * reach + 0.01;
 	vec3 takes = SolidTakes(here, clamp(way, -reach, reach) * bends);
 	if (metres < stops) takes += SkinTakes(here, 1.0);
-	outTakes = vec4(takes, 0.0);
+	outTakes = Told(takes, metres < stops);
 }

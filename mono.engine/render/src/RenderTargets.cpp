@@ -499,6 +499,8 @@ namespace engine::render {
 			  slot.BloomImages[0].Texture,
 			  slot.BloomImages[1].Texture})
 			if (texture != nullptr) gpu::ParkTarget(Device, texture);
+		for (const NamedTexture &image : slot.HazeImages)
+			if (image.Texture != nullptr) gpu::ParkTarget(Device, image.Texture);
 		for (const NamedTexture &image : slot.AuthorDepths)
 			if (image.Texture != nullptr) gpu::ParkTarget(Device, image.Texture);
 		for (auto &[name, image] : slot.PassImages)
@@ -544,7 +546,11 @@ namespace engine::render {
 	}
 
 	bool Renderer::Impl::EnsureNodeImage(
-		NamedTexture &image, uint32_t width, uint32_t height, SDL_GPUTextureFormat format
+		NamedTexture &image,
+		uint32_t width,
+		uint32_t height,
+		SDL_GPUTextureFormat format,
+		SDL_GPUTextureUsageFlags also
 	) {
 		if (image.IsValid() && image.Width == width && image.Height == height) return true;
 		if (image.Texture != nullptr) gpu::ParkTarget(Device, image.Texture);
@@ -552,7 +558,7 @@ namespace engine::render {
 		SDL_GPUTextureCreateInfo info{};
 		info.type = SDL_GPU_TEXTURETYPE_2D;
 		info.format = format;
-		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+		info.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER | also;
 		info.width = width;
 		info.height = height;
 		info.layer_count_or_depth = 1;

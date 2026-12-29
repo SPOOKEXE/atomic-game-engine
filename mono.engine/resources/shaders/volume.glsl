@@ -37,12 +37,15 @@ struct CloudNode {
 	vec4 Values;
 };
 
-// SDL places storage buffers after every sampler: depth, shadow atlas.
-layout(set = 2, binding = 2, std430) readonly buffer CloudNodes {
+// The weather before the same depth, light and transmittance, where `VolumeCount.y` is over 0.
+layout(set = 2, binding = 2) uniform sampler2D weatherImage;
+
+// SDL places storage buffers after every sampler: depth, shadow atlas, weather.
+layout(set = 2, binding = 3, std430) readonly buffer CloudNodes {
 	CloudNode nodes[];
 } cloud;
 // `render::LampGlow`, a shared-exponent colour for each cell.
-layout(set = 2, binding = 3, std430) readonly buffer LampGlow {
+layout(set = 2, binding = 4, std430) readonly buffer LampGlow {
 	uint cells[];
 } glow;
 
@@ -62,6 +65,8 @@ layout(set = 3, binding = 0) uniform Pass {
 	vec4 Shadow;
 	vec4 Crowns;
 	Volume Volumes[MAX_VOLUMES];
+	// x: how many. yz: the share of `weatherImage` that is filled, or 0 without one. w: 1 where
+	// the depth image has the size of the media.
 	vec4 VolumeCount;
 	vec4 CloudMinimumNodeCount;
 	vec4 CloudSizeDepth;

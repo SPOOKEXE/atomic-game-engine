@@ -867,6 +867,48 @@ namespace engine::render {
 		return turns;
 	}
 
+	bool SeenThrough(
+		const WaterSet &set, size_t index, const core::CFrame &frame, const Vector3 &half, const Vector3 &eye
+	) {
+		const water::CompiledWater &body = set.Field.Bodies[index];
+		const WaterDraw &draw = set.Bodies[index];
+		// How far the box reaches along a way of length one.
+		const auto reach = [&](const Vector3 &way) {
+			return std::abs(way.Dot(frame.RightVector())) * half.X +
+				   std::abs(way.Dot(frame.UpVector())) * half.Y + std::abs(way.Dot(frame.ZVector())) * half.Z;
+		};
+		const Vector3 place = frame.Position, up{0.0f, 1.0f, 0.0f};
+		const float tall = reach(up);
+		if (draw.Kind == WaterKind::River || draw.Kind == WaterKind::Cells) {
+			if (!body.Reaches({place - Vector3{tall, tall, tall}, place + Vector3{tall, tall, tall}}))
+				return false;
+			const auto over = body.At(place), overEye = body.At(eye);
+			return over && place.Y + tall <= over->Height && !(overEye && eye.Y < overEye->Height);
+		}
+		// Things are seldom placed exactly, so a quarter of one may be over the border.
+		constexpr float LOOSE = 0.5f;
+		if (body.Enclosed) {
+			bool within = true, eyeWithin = true;
+			const Vector3 middle{body.Position.X, 0.5f * (body.SurfaceY + body.BedY()), body.Position.Z};
+			const std::array ways{body.AxisX, up, body.AxisZ};
+			const std::array halves{draw.Row.Extent.x, body.SurfaceY - middle.Y, draw.Row.Extent.y};
+			for (size_t axis = 0; axis < ways.size(); axis++) {
+				const float at = ways[axis].Dot(place - middle), looks = ways[axis].Dot(eye - middle);
+				const float wide = reach(ways[axis]), side = at < 0.0f ? -1.0f : 1.0f;
+				// It lies past this side, so it is behind the water for an eye before that side.
+				if (std::abs(at) - LOOSE * wide >= halves[axis]) return looks * side < halves[axis];
+				within = within && std::abs(at) + LOOSE * wide <= halves[axis];
+				eyeWithin = eyeWithin && std::abs(looks) < halves[axis];
+			}
+			return within && !eyeWithin;
+		}
+		// Water in the ground shows its surface alone.
+		const bool eyeUnder = eye.Y < body.SurfaceY && body.EdgeAt(eye.X, eye.Z) > 0.0f;
+		if (place.Y - LOOSE * tall >= body.SurfaceY) return eyeUnder;
+		return place.Y + LOOSE * tall <= body.SurfaceY && !eyeUnder && eye.Y > body.SurfaceY &&
+			   body.EdgeAt(place.X, place.Z) > 0.0f;
+	}
+
 	float WhiteCrestsFrom(const water::WaveSet &waves, float windSpeed) {
 		float steep = 0.0f, energy = 0.0f;
 		for (int32_t index = 0; index < waves.Count; index++) {

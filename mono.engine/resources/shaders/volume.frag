@@ -7,6 +7,7 @@
 //
 // Marched at half resolution: each texel stands for the full-size pixel at
 // twice its coordinates and stores what the media add and let through.
+// `glass-near.frag` has it marched again, up to coloured glass.
 // `volume-composite.frag` widens that over the lit image. The march is the
 // whole cost of fog, and the media change slowly across the screen.
 
@@ -16,12 +17,14 @@
 const uint MOST_BRIEFS = 48u;
 
 void main() {
-	outMedium = vec4(0.0, 0.0, 0.0, 1.0);
-	if (pass.VolumeCount.x < 0.5 && pass.CloudCentreEnabled.w < 0.5) return;
-
 	ivec2 pixel = ivec2(gl_FragCoord.xy) * 2;
 	vec2 uv = (vec2(pixel) + 0.5) / pass.Target.xy;
-	vec3 surface = WorldAt(uv, texelFetch(depthImage, pixel, 0).r);
+	vec4 weather = vec4(0.0, 0.0, 0.0, 1.0);
+	if (pass.VolumeCount.y > 0.0) weather = textureLod(weatherImage, uv * pass.VolumeCount.yz, 0.0);
+	outMedium = weather;
+	if (pass.VolumeCount.x < 0.5 && pass.CloudCentreEnabled.w < 0.5) return;
+
+	vec3 surface = WorldAt(uv, texelFetch(depthImage, pass.VolumeCount.w > 0.5 ? pixel / 2 : pixel, 0).r);
 	vec3 origin = RayOrigin(pass.InverseViewProjection, uv, pass.Eye.xyz);
 	vec3 ray = normalize(surface - origin);
 	float maximum = length(surface - origin);
@@ -176,5 +179,5 @@ void main() {
 		// can show, so a ray the media have made opaque stops. In dense fog this is most rays.
 		if (transmittance < 1e-3) break;
 	}
-	outMedium = vec4(scattering, transmittance);
+	outMedium = vec4(scattering + transmittance * weather.rgb, transmittance * weather.a);
 }

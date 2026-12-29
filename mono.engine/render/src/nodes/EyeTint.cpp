@@ -87,16 +87,15 @@ namespace engine::render {
 	bool EyeTint::Record(
 		RendererAccess::Impl &state,
 		SDL_GPUCommandBuffer *command,
-		uint32_t first,
-		uint32_t count,
+		std::span<const ClearLook::Thing> things,
 		uint32_t drawn,
 		const View &view,
 		uint32_t &draws
 	) {
 		Clear.clear();
 		bool coloured = false;
-		const size_t end = std::min<size_t>(size_t(first) + count, drawn + state.DrawOrder.size());
-		for (uint32_t slot = first; slot < end; ++slot) {
+		for (const auto &[slot, unknown, overSky] : things) {
+			if (slot >= drawn + state.DrawOrder.size()) break;
 			const scene::DrawInstance &row = state.SceneInstances[state.DrawOrder[slot - drawn]];
 			const MeshEntry *const mesh = state.SlotMesh[slot];
 			if (mesh == nullptr || !(row.TransmissionFactor > 0.00001f) || !(row.Transparency < 1.0f))
@@ -104,7 +103,7 @@ namespace engine::render {
 			// The device alone knows where these are.
 			if (state.Bodies != nullptr && state.Bodies->CarrierAt(slot) != nullptr) continue;
 			coloured = coloured || !TakesNothing(row, *mesh);
-			Clear.push_back({slot, &row});
+			Clear.push_back({slot, &row, overSky});
 		}
 		if (!coloured || view.Depth == nullptr || !Ensure(state, view.Width, view.Height)) return false;
 
@@ -130,7 +129,8 @@ namespace engine::render {
 		PlaceUniforms place;
 		place.Eye = glm::vec4(view.Eye, glm::dot(lens, lens) < 1e-12f ? 1.0f : 0.0f);
 		place.Ahead = view.CameraDepth;
-		const auto put = [&](const scene::DrawInstance &row) {
+		const auto put = [&](const ClearLook::Thing &thing) {
+			const scene::DrawInstance &row = *thing.Row;
 			const core::Vector3 middle =
 				row.Frame.Position - core::Vector3{view.Eye.x, view.Eye.y, view.Eye.z};
 			const core::Vector3 axes[] = {row.Frame.RightVector(), row.Frame.UpVector(), row.Frame.ZVector()};
@@ -139,6 +139,7 @@ namespace engine::render {
 			for (int axis = 0; axis < 3; ++axis)
 				place.Axes[axis] = {axes[axis].X, axes[axis].Y, axes[axis].Z, halves[axis]};
 			place.Stuff.x = std::clamp(row.IndexOfRefraction, 1.0f, 3.0f);
+			place.Stuff.y = thing.OverSky ? 0.99f * view.Far : 0.0f;
 			SDL_PushGPUFragmentUniformData(command, 1, &place, sizeof(place));
 		};
 		Look.Draw(state, command, pass, Clear, false, put, draws);

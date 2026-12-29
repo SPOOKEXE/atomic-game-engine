@@ -46,6 +46,7 @@ namespace engine::render {
 	enum class SunMap : uint32_t;
 	class DecalReceiverPlan;
 	struct FoliageLook;
+	struct WaterSeen;
 	struct PartPictureLook;
 	struct TerrainLook;
 
@@ -581,9 +582,42 @@ namespace engine::render {
 		// Whether light goes through any of the parts the `transparent` pass draws, in a view
 		// that lets it bend.
 		bool GlassInView() const;
-		// Adds up what those take of what is seen through them. Null where nothing is coloured or
-		// the view has no depth to stop at.
-		SDL_GPUTexture *RecordEyeTint(const graph::RunContext &context);
+		// Adds up what those of a turn of `Live.UnderWater` take of what is seen through them. Null
+		// where nothing is coloured or `depth`, metres to solid things, is no image.
+		SDL_GPUTexture *RecordEyeTint(SDL_GPUTexture *depth, uint8_t turn = RecordingState::NO_WATER);
+		// Marches the media of the view up to the nearest thing with a colour in `takes`, which
+		// `RecordEyeTint` gave. Null where the view has no media.
+		SDL_GPUTexture *RecordHazeBefore(SDL_GPUTexture *takes);
+		// Marches fog volumes into `medium`, half the size of the view, up to `depth`.
+		//
+		// @param weather What `weatherImage` in volume.glsl holds, or null.
+		bool MarchFog(
+			const Impl::NamedTexture &medium,
+			SDL_GPUTexture *depth,
+			const PbrUniforms &uniforms,
+			SDL_GPUTexture *weather = nullptr
+		);
+		// Draws those of a turn into an open pass over a lit picture. `takes` is what
+		// `RecordEyeTint` gave for them. The last pass, without a turn, also draws the others where
+		// the sky is behind them, and `RecordEyeTint` counts them there.
+		void DrawBlended(
+			SDL_GPURenderPass *pass,
+			const TargetFormats &formats,
+			bool hdr,
+			SDL_GPUTexture *takes,
+			uint8_t turn = RecordingState::NO_WATER
+		);
+		// Finds the blended parts that lie under or behind the water of `turns`.
+		void FindUnderWater(const WaterSet &set, std::span<const WaterSeen> turns);
+		// Draws those of one turn into the lit picture before their water covers it. `copy` has room
+		// for that picture, and `depth` is metres to solid things. Returns what `RecordEyeTint` did.
+		SDL_GPUTexture *DrawUnderWater(
+			uint8_t turn,
+			const Impl::NamedTexture &lit,
+			SDL_GPUTexture *copy,
+			SDL_GPUTexture *depth,
+			const SDL_GPUDepthStencilTargetInfo &hidden
+		);
 		// Whether the linear depth a node reads holds no surface at all.
 		bool OverEmptyScene(const graph::Node &node);
 

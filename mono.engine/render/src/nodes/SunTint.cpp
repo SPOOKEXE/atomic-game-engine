@@ -130,8 +130,8 @@ namespace engine::render {
 		PlaceUniforms place;
 		place.Metres = glm::vec4{row, light[3][2]} / perMetre;
 		place.Depth.x = perMetre;
-		const auto put = [&](const scene::DrawInstance &caster) {
-			place.Middle = MiddleOf(caster, back, perMetre);
+		const auto put = [&](const ClearLook::Thing &caster) {
+			place.Middle = MiddleOf(*caster.Row, back, perMetre);
 			SDL_PushGPUFragmentUniformData(command, 1, &place, sizeof(place));
 		};
 		Look.Draw(state, command, pass, Casters, true, put, draws);

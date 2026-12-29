@@ -28,6 +28,17 @@ float FartherOf(float a, float b) {
 	return min(a, b);
 }
 
+// A stored depth for a channel that keeps the least of what is written: the nearer, the lesser, and
+// nought where nothing is.
+float LesserNearer(float raw) {
+	return -raw;
+}
+
+// And back.
+float FromLesserNearer(float kept) {
+	return -kept;
+}
+
 // A stored depth a five-thousandth of its distance nearer the eye, for a surface that is drawn again
 // over itself.
 float PulledNearer(float raw) {

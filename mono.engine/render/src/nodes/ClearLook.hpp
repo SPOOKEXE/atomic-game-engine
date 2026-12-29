@@ -25,6 +25,8 @@ namespace engine::render {
 		struct Thing {
 			uint32_t Slot = 0;
 			const scene::DrawInstance *Row = nullptr;
+			// Whether it counts only where nothing solid is behind it, see `EyeTint::Record`.
+			bool OverSky = false;
 		};
 
 		// Makes the pipelines the first time.
@@ -48,7 +50,7 @@ namespace engine::render {
 			SDL_GPURenderPass *pass,
 			std::span<const Thing> things,
 			bool sheet,
-			const std::function<void(const scene::DrawInstance &)> &place,
+			const std::function<void(const Thing &)> &place,
 			uint32_t &draws
 		) const;
 
