@@ -9,7 +9,8 @@
 -- - Lamp field: 512 lamps and 256 clouds of fog
 --
 -- The panel at the right chooses a scene, a light mode and everything else. "Print settings"
--- writes them out as Luau to paste. Drag beside the panel to look round.
+-- writes them out as Luau to paste. Walk, and the camera follows you: drag
+-- with the right button to look round. "Walk round" off goes back to the scene's view.
 --
 -- A run without a mouse takes attributes. `Scene` is a scene's name, `Panel=false` leaves the
 -- panel out, and any setting of the panel goes by its key:

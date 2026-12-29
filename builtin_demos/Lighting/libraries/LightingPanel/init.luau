@@ -96,7 +96,18 @@ function LightingPanel.Start(
 		end
 	end
 
+	-- Whether the character has to stand before its next step takes the camera, so that one who
+	-- walks while a view is chosen still gets to see it.
+	local held = false
+	local function humanoid(): Humanoid?
+		local player = Players.LocalPlayer :: Player?
+		local character = if player then player.Character else nil
+		return if character then character:FindFirstChildOfClass("Humanoid") :: Humanoid? else nil
+	end
+
+	-- Goes to the scene's view and stays there until somebody walks.
 	local function look()
+		held = true
 		camera.CameraSubject = nil
 		local eye = suite:GetAttribute("CFrame")
 		if typeof(eye) == "CFrame" then
@@ -112,6 +123,29 @@ function LightingPanel.Start(
 		if type(name) == "string" then
 			camera.Name = name
 		end
+	end
+
+	-- The default camera follows the character, from the view on show.
+	local function walk()
+		local body = humanoid()
+		local player = Players.LocalPlayer :: Player?
+		if body == nil or player == nil then
+			return
+		end
+		-- It would else go on at the angle it had when it last followed.
+		local scripts = player:FindFirstChild("PlayerScripts")
+		local module = if scripts then scripts:FindFirstChild("PlayerModule") else nil
+		if module then
+			local cameras = (require :: any)(module):GetCameras()
+			if cameras:IsEnabled() then
+				cameras:Disable()
+				cameras:Enable()
+			end
+		end
+		camera.CameraSubject = body
+		-- And the next body after this one.
+		camera.CameraSubjectAutomatic = true
+		camera.CameraType = Enum.CameraType.Custom
 	end
 
 	local function refresh()
@@ -268,16 +302,10 @@ function LightingPanel.Start(
 			table.insert(shown, { Setting = setting, Row = row })
 			if key == "Mode" then
 				-- The camera is this player's, so nobody is asked.
-				local function humanoid(): Humanoid?
-					local player = Players.LocalPlayer :: Player?
-					local character = if player then player.Character else nil
-					return if character then character:FindFirstChildOfClass("Humanoid") :: Humanoid? else nil
-				end
-				local walk = Widgets.Switch(rows, "Walk", "Walk round", "The camera follows your character.", function(on: boolean)
+				local follows = Widgets.Switch(rows, "Walk", "Walk round", "On as soon as you walk. Off shows the scene's view.", function(on: boolean)
 					look()
 					if on then
-						camera.CameraSubject = humanoid()
-						camera.CameraType = Enum.CameraType.Custom
+						walk()
 					end
 					refresh()
 				end)
@@ -296,7 +324,7 @@ function LightingPanel.Start(
 						end,
 						Write = function() end,
 					} :: Settings.Setting,
-					Row = walk,
+					Row = follows,
 				})
 			end
 		end
@@ -388,6 +416,16 @@ function LightingPanel.Start(
 	local frames, span = 0, 0
 	RunService.RenderStepped:Connect(function(step: number)
 		clock += step
+		if camera.CameraSubject == nil then
+			local body = humanoid()
+			local walks = body ~= nil and body.MoveDirection.Magnitude > 0
+			if not walks then
+				held = false
+			elseif not held then
+				walk()
+				refresh()
+			end
+		end
 		-- The scene may move the sun as well. What this player set stands.
 		if built == suite:GetAttribute("Built") then
 			for key, value in own do
