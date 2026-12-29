@@ -445,7 +445,12 @@ TEST_CASE("without an upscaler a view is drawn at its own size", "[render][upsca
 	CHECK(compiled.Package->Upscale.Method == UpscaleMethod::None);
 	CHECK(compiled.Package->Upscale.Scale == 1.0f);
 	CHECK_FALSE(compiled.Package->Upscale.Temporal);
-	CHECK(ScaleOf(compiled.Package->Graph, "depth") == 1.0f);
+	// Its images are still told apart from what follows, and are as long as the view's.
+	const float scale = ScaleOf(compiled.Package->Graph, "depth");
+	CHECK(scale != 1.0f);
+	CHECK(ScaleOf(compiled.Package->Graph, "tonemapped") == 1.0f);
+	for (const uint32_t extent : {1u, 2u, 1079u, 2160u, 16384u})
+		CHECK(graph::ScaledExtent(extent, scale) == extent);
 }
 
 TEST_CASE("an upscaler the engine cannot host is refused with the reason", "[render][upscale]") {

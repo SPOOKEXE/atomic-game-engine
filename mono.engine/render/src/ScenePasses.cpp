@@ -1135,9 +1135,8 @@ namespace engine::render {
 			// Graph images ultimately feed this view's output target. Using the
 			// Studio swapchain here makes an offscreen interface draw in one
 			// coordinate space while its pixel scissors are applied in another.
-			return State->EnsureGraphTarget(
-				*Prepared.Pipeline, resource, owner, Prepared.OutputWidth, Prepared.OutputHeight
-			);
+			const glm::uvec2 whole = Prepared.ExtentFor(*desc);
+			return State->EnsureGraphTarget(*Prepared.Pipeline, resource, owner, whole.x, whole.y);
 		}
 		return State->FindGraphTarget(*Prepared.Pipeline, desc->Name, scope, owner);
 	}
@@ -1159,13 +1158,9 @@ namespace engine::render {
 		if (make && scope == graph::NodeScope::World) {
 			State->GraphResources.WorldNames[owner] = Input.Source->WorldName;
 		}
+		const glm::uvec2 whole = Prepared.ExtentFor(*desc);
 		return make ? State->EnsureGraphBuffer(
-						  *Prepared.Pipeline,
-						  resource,
-						  owner,
-						  Prepared.OutputWidth,
-						  Prepared.OutputHeight,
-						  actualBytes
+						  *Prepared.Pipeline, resource, owner, whole.x, whole.y, actualBytes
 					  )
 					: State->FindGraphBuffer(*Prepared.Pipeline, desc->Name, scope, owner);
 	}
@@ -1448,7 +1443,8 @@ namespace engine::render {
 		if (!image.IsValid()) return false;
 		const auto *desc = Prepared.Pipeline->Graph.FindResourceDesc(target);
 		uint32_t width = 0, height = 0;
-		desc->Resolve(Prepared.OutputWidth, Prepared.OutputHeight, width, height);
+		const glm::uvec2 whole = Prepared.ExtentFor(*desc);
+		desc->Resolve(whole.x, whole.y, width, height);
 		const SDL_GPUTextureFormat declared = DeviceFormat(desc->Format, State->DepthFormat);
 		if (image.Width != width || image.Height != height ||
 			(image.Format != declared && !(HoldsLight(image.Format) && HoldsLight(declared))))

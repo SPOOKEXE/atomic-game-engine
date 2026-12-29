@@ -87,7 +87,7 @@ namespace engine::render {
 		TemporalResources &temporal = *State->Temporal;
 		Fsr2Images &images = view.Fsr;
 		const uint32_t width = Prepared.SceneWidth, height = Prepared.SceneHeight;
-		const uint32_t outWidth = Prepared.OutputWidth, outHeight = Prepared.OutputHeight;
+		const uint32_t outWidth = Prepared.UpscaledWidth, outHeight = Prepared.UpscaledHeight;
 		const uint32_t blocksWide = (width + LUMINANCE_BLOCK - 1) / LUMINANCE_BLOCK;
 		const uint32_t blocksHigh = (height + LUMINANCE_BLOCK - 1) / LUMINANCE_BLOCK;
 		constexpr auto HALF = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;

@@ -326,6 +326,7 @@ namespace engine::render {
 			if (view) ReleaseView(State.Device, *view);
 		State.Graphics.ReleaseShader(RowsFragment);
 		ReleaseImage(State.Device, Enlarged);
+		ReleaseImage(State.Device, Built);
 		if (Transfer != nullptr) gpu::ReleaseTransferBuffer(State.Device, Transfer);
 		for (SDL_GPUComputePipeline *pipeline : {Hints, Accumulate})
 			if (pipeline != nullptr) SDL_ReleaseGPUComputePipeline(State.Device, pipeline);
@@ -348,6 +349,8 @@ namespace engine::render {
 	void TemporalResources::ReleaseIdle() {
 		for (size_t slot = 0; slot < Views.size(); ++slot)
 			if (Views[slot] && Views[slot]->LastFrame + IDLE_FRAMES < State.FrameCounter) Release(slot);
+		if (Built.Texture != nullptr && BuiltFrame + IDLE_FRAMES < State.FrameCounter)
+			ReleaseImage(State.Device, Built);
 	}
 
 	void TemporalResources::Submitted(SDL_GPUCommandBuffer *command, bool completed) {

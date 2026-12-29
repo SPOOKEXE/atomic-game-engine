@@ -316,7 +316,8 @@ namespace engine::render {
 		// Forgets a slot's history and gives its images back.
 		void Release(size_t slot);
 
-		// Gives back what views that stopped being drawn hold. Called as a view opens.
+		// Gives back what views that stopped being drawn, or stopped being fitted, hold. Called as
+		// a view opens.
 		void ReleaseIdle();
 
 		// Marks the views recorded into `command` finished, or forgets them.
@@ -359,8 +360,12 @@ namespace engine::render {
 		// The one-frame upscaler's image before it is sharpened. Every view draws
 		// it afresh, so they share one as big as the biggest.
 		TemporalImage Enlarged;
+		// A finished picture before it is fitted to its view, shared for the same reason, and
+		// `Renderer::Impl::FrameCounter` when a view last needed it.
+		TemporalImage Built;
+		uint64_t BuiltFrame = 0;
 
-		TargetPipeline Rows, PackedRows, CameraVelocity, Sharpen, Enlarge;
+		TargetPipeline Rows, PackedRows, CameraVelocity, Sharpen, Enlarge, Fit;
 		SDL_GPUComputePipeline *Hints = nullptr;
 		SDL_GPUComputePipeline *Accumulate = nullptr;
 		// The passes of FSR 2, in the order they run.

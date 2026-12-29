@@ -300,8 +300,8 @@ namespace engine::render {
 			for (TemporalImage *const image : {&view.Colour[index], &view.Range[index]})
 				if (!temporal.Ensure(
 						*image,
-						Prepared.OutputWidth,
-						Prepared.OutputHeight,
+						Prepared.UpscaledWidth,
+						Prepared.UpscaledHeight,
 						SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT
 					))
 					return false;
@@ -375,11 +375,13 @@ namespace engine::render {
 			SDL_BindGPUComputeSamplers(pass, 0, reads.data(), static_cast<uint32_t>(reads.size()));
 			const AccumulateUniforms uniforms{
 				SizeAndReciprocal(width, height),
-				SizeAndReciprocal(Prepared.OutputWidth, Prepared.OutputHeight),
+				SizeAndReciprocal(Prepared.UpscaledWidth, Prepared.UpscaledHeight),
 				{view.Jitter.x, view.Jitter.y, history ? 1.0f : 0.0f, 0.0f}
 			};
 			SDL_PushGPUComputeUniformData(Live.Command, 0, &uniforms, sizeof(uniforms));
-			SDL_DispatchGPUCompute(pass, (Prepared.OutputWidth + 7) / 8, (Prepared.OutputHeight + 7) / 8, 1);
+			SDL_DispatchGPUCompute(
+				pass, (Prepared.UpscaledWidth + 7) / 8, (Prepared.UpscaledHeight + 7) / 8, 1
+			);
 			SDL_EndGPUComputePass(pass);
 		}
 		Result.ComputeDispatches += 2;
@@ -418,8 +420,8 @@ namespace engine::render {
 			if (!State->EnsureFullscreen(temporal.Enlarge, "upscale-easu.frag", 1, 1, std::array{FORMAT}) ||
 				!temporal.Ensure(
 					enlarged,
-					std::max(enlarged.Width, Prepared.OutputWidth),
-					std::max(enlarged.Height, Prepared.OutputHeight),
+					std::max(enlarged.Width, Prepared.UpscaledWidth),
+					std::max(enlarged.Height, Prepared.UpscaledHeight),
 					FORMAT,
 					true
 				))
@@ -428,13 +430,13 @@ namespace engine::render {
 			const glm::vec4 size{
 				float(Prepared.SceneWidth),
 				float(Prepared.SceneHeight),
-				float(Prepared.OutputWidth),
-				float(Prepared.OutputHeight)
+				float(Prepared.UpscaledWidth),
+				float(Prepared.UpscaledHeight)
 			};
 			Fullscreen(
 				context.Name,
 				temporal.Enlarge,
-				Impl::NamedTexture{enlarged.Texture, Prepared.OutputWidth, Prepared.OutputHeight, FORMAT},
+				Impl::NamedTexture{enlarged.Texture, Prepared.UpscaledWidth, Prepared.UpscaledHeight, FORMAT},
 				std::span(&binding, 1),
 				nullptr,
 				nullptr,
@@ -452,18 +454,37 @@ namespace engine::render {
 			{method == UpscaleMethod::None
 				 ? 0.0f
 				 : std::clamp(node->Number(core::Name("sharpness"), 0.2f), 0.0f, 1.0f),
-			 float(Prepared.OutputWidth - 1),
-			 float(Prepared.OutputHeight - 1),
+			 float(Prepared.UpscaledWidth - 1),
+			 float(Prepared.UpscaledHeight - 1),
 			 0.0f},
 			{float(Prepared.SceneWidth) / float(source.Width),
 			 float(Prepared.SceneHeight) / float(source.Height),
 			 0.0f,
 			 0.0f}
 		};
+		// A picture built up to another size than the view's is finished at its own and then fitted.
+		const bool fits = Prepared.UpscaledWidth != Prepared.OutputWidth ||
+						  Prepared.UpscaledHeight != Prepared.OutputHeight;
+		Impl::NamedTexture finished = target;
+		if (fits) {
+			TemporalImage &built = temporal.Built;
+			if (!State->EnsureFullscreen(temporal.Fit, "upscale-fit.frag", 1, 1, std::array{target.Format}) ||
+				!temporal.Ensure(
+					built,
+					std::max(built.Width, Prepared.UpscaledWidth),
+					std::max(built.Height, Prepared.UpscaledHeight),
+					target.Format,
+					true,
+					false
+				))
+				return false;
+			temporal.BuiltFrame = State->FrameCounter;
+			finished = {built.Texture, Prepared.UpscaledWidth, Prepared.UpscaledHeight, target.Format};
+		}
 		Fullscreen(
 			context.Name,
 			temporal.Sharpen,
-			target,
+			finished,
 			images,
 			nullptr,
 			nullptr,
@@ -471,6 +492,23 @@ namespace engine::render {
 			&sharpen,
 			sizeof(sharpen)
 		);
+		if (fits) {
+			const SDL_GPUTextureSamplerBinding built{finished.Texture, nearest};
+			const glm::vec4 size{
+				float(finished.Width), float(finished.Height), float(target.Width), float(target.Height)
+			};
+			Fullscreen(
+				context.Name,
+				temporal.Fit,
+				target,
+				std::span(&built, 1),
+				nullptr,
+				nullptr,
+				SDL_FColor{0, 0, 0, 0},
+				&size,
+				sizeof(size)
+			);
+		}
 		if (Prepared.Temporal != nullptr && !DrawLatePasses(context, target)) return false;
 		StageHistoryWrites(context, Live.Command);
 		return true;

@@ -235,6 +235,67 @@ TEST_CASE("a still scene drawn small settles on the large picture", "[render][gp
 	}
 }
 
+TEST_CASE("a picture built up past its view and fitted is nearer the truth", "[render][gpu][upscale][.]") {
+	Stage stage(WIDTH, HEIGHT);
+	Dress(stage);
+	const HdrImage truth = Truth(stage);
+	stage.View.Slot = 40;
+	const auto settled = [&](uint32_t lines) {
+		stage.View.UpscaledLines = lines;
+		for (int frame = 0; frame < 96; ++frame)
+			stage.Draw();
+		const HdrImage image = stage.Capture("image-export");
+		// Whatever it is built up to, the view keeps its size.
+		CHECK(image.Width == WIDTH);
+		CHECK(image.Height == HEIGHT);
+		return image;
+	};
+	// A half of twice the view is as many pixels as the view has.
+	for (const auto &[method, scale] :
+		 {std::pair("none", 1.0f), {"fsr1", 0.5f}, {"temporal", 0.5f}, {"fsr2", 0.5f}}) {
+		stage.Use(Frame(method, scale));
+		++stage.View.Slot;
+		const float window = DisplayError(settled(0), truth);
+		const HdrImage doubled = settled(HEIGHT * 2);
+		const float larger = DisplayError(doubled, truth);
+		const HdrImage halved = settled(HEIGHT / 2);
+		const float smaller = DisplayError(halved, truth);
+		// A rate at which nothing divides evenly.
+		const float odd = DisplayError(settled(HEIGHT * 3 / 2 + 7), truth);
+		doubled.Save(std::string("upscale-doubled-") + method);
+		halved.Save(std::string("upscale-halved-") + method);
+		std::printf(
+			"%s built up to half %.4f, whole %.4f, one and a half %.4f, twice %.4f\n",
+			method,
+			smaller,
+			window,
+			odd,
+			larger
+		);
+		CHECK(larger < window);
+		CHECK(odd < 0.6f * smaller);
+		CHECK(smaller > window);
+		CHECK(smaller < 0.2f);
+	}
+
+	// Asked for with nothing else changed, the size still draws the scene again, and taking it
+	// back gives the first picture.
+	stage.Use(Frame("none", 1.0f));
+	++stage.View.Slot;
+	const HdrImage before = settled(0);
+	stage.View.UpscaledLines = HEIGHT * 2;
+	CHECK(stage.Draw(false).Ran(core::Name("upscale")));
+	stage.Draw(false);
+	CHECK_FALSE(stage.Draw(false).Ran(core::Name("upscale")));
+	CHECK(DisplayError(settled(0), before) < 1e-4f);
+
+	// A frame without the node has nothing to build up.
+	stage.Use(PlainFrame());
+	++stage.View.Slot;
+	const HdrImage plain = settled(0);
+	CHECK(DisplayError(settled(HEIGHT * 2), plain) < 1e-4f);
+}
+
 // The clock stands still here, so what FSR 2 eases by time stays as it began.
 TEST_CASE("a view that began in the dark settles as it does in the light", "[render][gpu][upscale][.]") {
 	const auto [method, limit] =

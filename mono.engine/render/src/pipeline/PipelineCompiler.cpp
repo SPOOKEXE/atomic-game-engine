@@ -260,12 +260,14 @@ namespace engine::render {
 			plan.Temporal = plan.Node.IsValid() && IsTemporal(plan.Method);
 			plan.Velocity = ReadsVelocity(pipeline, plan);
 			plan.History = plan.Temporal || plan.Velocity;
-			if (!plan.Node.IsValid() || plan.Method == UpscaleMethod::None) return plan;
+			if (!plan.Node.IsValid()) return plan;
 			const graph::Node &upscale = *pipeline.Find(plan.Node);
 			const float scale = upscale.Number(core::Name("scale"), 0.667f);
-			plan.Scale = std::isfinite(scale)
-							 ? std::clamp(scale, static_cast<float>(graph::MINIMUM_VIEW_SCALE), 1.0f)
-							 : 1.0f;
+			if (plan.Method != UpscaleMethod::None && std::isfinite(scale))
+				plan.Scale = std::clamp(scale, static_cast<float>(graph::MINIMUM_VIEW_SCALE), 1.0f);
+			// A scene drawn whole is still apart from what follows the node, which may show it at
+			// another size. The largest number under one says so and shortens no side.
+			const float held = std::min(plan.Scale, std::nextafter(1.0f, 0.0f));
 
 			std::vector<uint8_t> after(pipeline.ResourceCount() + 1, 0);
 			for (const graph::ResourceId written : upscale.Writes)
@@ -293,7 +295,7 @@ namespace engine::render {
 			}
 			for (uint32_t value = 1; value <= pipeline.ResourceCount(); ++value)
 				if (scene[value] != 0 && after[value] == 0)
-					pipeline.SetViewScale(graph::ResourceId{value}, plan.Scale);
+					pipeline.SetViewScale(graph::ResourceId{value}, held);
 			return plan;
 		}
 

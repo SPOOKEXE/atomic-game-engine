@@ -96,13 +96,26 @@ namespace engine::render {
 		// `OutputWidth`/`OutputHeight` is what the view shows. It is the same as the
 		// scene's until an `upscale` node draws the scene smaller, and then every
 		// pass after that node works at this size. See `graph::ResourceDesc::ViewScale`.
+		//
+		// `UpscaledWidth`/`UpscaledHeight` is what that node builds the picture up to
+		// before it is fitted to the output, and the same as the output's unless
+		// `View::UpscaledLines` says otherwise. The scene is a part of this size.
 		bool Offscreen = false;
 		uint32_t SceneWidth = 0;
 		uint32_t SceneHeight = 0;
 		uint32_t OutputWidth = 0;
 		uint32_t OutputHeight = 0;
+		uint32_t UpscaledWidth = 0;
+		uint32_t UpscaledHeight = 0;
 		uint32_t TargetWidth = 0;
 		uint32_t TargetHeight = 0;
+
+		// The view's size as an image of the graph means it: what the upscaler builds up to
+		// for one drawn before it.
+		glm::uvec2 ExtentFor(const graph::ResourceDesc &desc) const {
+			return desc.ViewScale != 1.0f ? glm::uvec2{UpscaledWidth, UpscaledHeight}
+										  : glm::uvec2{OutputWidth, OutputHeight};
+		}
 
 		// What the world and the camera refuse to be drawn with. See `RefusedRenderFeatures`.
 		uint32_t RefusedFeatures = 0;

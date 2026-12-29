@@ -32,6 +32,7 @@
 #include <engine/graph/Shadow.hpp>
 #include <engine/parallel/Jobs.hpp>
 #include <engine/render/presentation/Media.hpp>
+#include <engine/render/presentation/UpscaledFrame.hpp>
 #include <engine/render/presentation/WorldPresentation.hpp>
 #include <engine/scene/Tagging.hpp>
 #include <engine/scene/cameras/ActiveCamera.hpp>
@@ -245,6 +246,8 @@ namespace engine::render {
 		// Replacing a graph releases its targets even when world inputs stay unchanged.
 		if (const auto *installed = State->PipelineFor(Input.Pipeline))
 			signature = scene::MixSignature(signature, installed->Revision);
+		// So does another size to build the picture up to.
+		if (source.UpscaledLines != 0) signature = scene::MixSignature(signature, source.UpscaledLines);
 		for (const WorldContentOwner &binding : source.ForeignContentOwners) {
 			signature = scene::MixSignature(signature, binding.World.Id());
 			signature = scene::MixSignature(signature, binding.Owner.Id());
@@ -305,8 +308,8 @@ namespace engine::render {
 			.Projection = Input.Camera.Projection,
 			.SceneWidth = Prepared.SceneWidth,
 			.SceneHeight = Prepared.SceneHeight,
-			.OutputWidth = Prepared.OutputWidth,
-			.OutputHeight = Prepared.OutputHeight,
+			.OutputWidth = Prepared.UpscaledWidth,
+			.OutputHeight = Prepared.UpscaledHeight,
 		};
 		// A frame that was recorded and never submitted left nothing to go on from.
 		if (view.Recording || view.Identity != identity || Prepared.CameraCut ||
@@ -482,9 +485,17 @@ namespace engine::render {
 
 		Prepared.OutputWidth = Prepared.Offscreen ? Input.Target->Width : Prepared.Width;
 		Prepared.OutputHeight = Prepared.Offscreen ? Input.Target->Height : Prepared.Height;
-		const float viewScale = Prepared.Pipeline->Upscale.Scale;
-		Prepared.SceneWidth = graph::ScaledExtent(Prepared.OutputWidth, viewScale);
-		Prepared.SceneHeight = graph::ScaledExtent(Prepared.OutputHeight, viewScale);
+		const UpscalePlan &upscale = Prepared.Pipeline->Upscale;
+		const UpscaledSize upscaled = UpscaledSizeOf(
+			Prepared.OutputWidth,
+			Prepared.OutputHeight,
+			upscale.Node.IsValid() ? Input.Source->UpscaledLines : 0
+		);
+		Prepared.UpscaledWidth = upscaled.Width;
+		Prepared.UpscaledHeight = upscaled.Height;
+		const float viewScale = upscale.Scale;
+		Prepared.SceneWidth = graph::ScaledExtent(Prepared.UpscaledWidth, viewScale);
+		Prepared.SceneHeight = graph::ScaledExtent(Prepared.UpscaledHeight, viewScale);
 		State->FocalPixels = 0.5f * static_cast<float>(Prepared.SceneHeight) * Input.VisibilityViewer.Zoom;
 
 		// **What the pass is drawing *onto*, which is not what it draws.** An
@@ -494,6 +505,10 @@ namespace engine::render {
 		// `SCENE_TARGET_BLOCK`.
 		Prepared.TargetWidth = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Width : Prepared.Width;
 		Prepared.TargetHeight = Prepared.Offscreen ? State->SlotAt(Input.TargetSlot).Height : Prepared.Height;
+		if (upscaled != UpscaledSize{Prepared.OutputWidth, Prepared.OutputHeight}) {
+			Prepared.TargetWidth = BlockUp(Prepared.UpscaledWidth);
+			Prepared.TargetHeight = BlockUp(Prepared.UpscaledHeight);
+		}
 		// A smaller scene has attachments of its own, block-rounded in proportion.
 		Prepared.TargetWidth =
 			std::max(Prepared.SceneWidth, graph::ScaledExtent(Prepared.TargetWidth, viewScale));
@@ -1951,7 +1966,8 @@ namespace engine::render {
 			const graph::ResourceDesc *resource =
 				Prepared.Pipeline->Graph.FindResourceDesc(node->Writes[output]);
 			if (resource != nullptr) {
-				resource->Resolve(Prepared.OutputWidth, Prepared.OutputHeight, outWidth, outHeight);
+				const glm::uvec2 whole = Prepared.ExtentFor(*resource);
+				resource->Resolve(whole.x, whole.y, outWidth, outHeight);
 			}
 		};
 		Impl::PbrDimensions &sizes = Prepared.PbrDimensions;

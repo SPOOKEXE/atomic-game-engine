@@ -247,7 +247,9 @@ namespace engine::render {
 		frame.ToSun = Owner.CurrentLighting().Direction.Unit() * -1.0f;
 		frame.Seconds = State->AnimationSeconds;
 		frame.Impostors = Recording.GraphEnabled(core::Name("impostors"));
-		frame.Detail = FoliageDetail(Prepared.OutputHeight, Prepared.Pipeline->Upscale.Scale);
+		frame.Detail = FoliageDetail(
+			std::min(Prepared.OutputHeight, Prepared.UpscaledHeight), Prepared.Pipeline->Upscale.Scale
+		);
 		State->TimeDeviceWork("foliage-prepare", Live.Command, Live.TimingSlot, [&] {
 			State->Foliage->Prepare(*State, Live.Command, source, frame);
 		});

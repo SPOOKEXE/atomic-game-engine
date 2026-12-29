@@ -86,17 +86,14 @@ namespace engine::render {
 		const auto *indexDesc = Prepared.Pipeline->Graph.FindResourceDesc(context.Writes[1]);
 		const auto *commandDesc = Prepared.Pipeline->Graph.FindResourceDesc(context.Writes[2]);
 		if (vertexDesc == nullptr || indexDesc == nullptr || commandDesc == nullptr) return false;
+		const auto bytes = [&](const graph::ResourceDesc &desc) {
+			const glm::uvec2 whole = Prepared.ExtentFor(desc);
+			return desc.Bytes(whole.x, whole.y);
+		};
 		const TessellationCapacity capacity{
-			static_cast<uint32_t>(
-				vertexDesc->Bytes(Prepared.OutputWidth, Prepared.OutputHeight) / sizeof(GpuTessellationVertex)
-			),
-			static_cast<uint32_t>(
-				indexDesc->Bytes(Prepared.OutputWidth, Prepared.OutputHeight) / sizeof(uint32_t)
-			),
-			static_cast<uint32_t>(
-				commandDesc->Bytes(Prepared.OutputWidth, Prepared.OutputHeight) /
-				(TESSELLATION_COMMAND_WORDS * sizeof(uint32_t))
-			)
+			static_cast<uint32_t>(bytes(*vertexDesc) / sizeof(GpuTessellationVertex)),
+			static_cast<uint32_t>(bytes(*indexDesc) / sizeof(uint32_t)),
+			static_cast<uint32_t>(bytes(*commandDesc) / (TESSELLATION_COMMAND_WORDS * sizeof(uint32_t)))
 		};
 		const graph::Node *node = Prepared.Pipeline->Graph.Find(context.Node);
 		const uint32_t maximum =
