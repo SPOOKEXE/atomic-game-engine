@@ -1585,6 +1585,28 @@ export type WaterSample = {
 	Rapids: number,
 }
 
+-- One hit of a `PhysicalParticleField`'s particle. `Velocity` is what it came in
+-- with, and `Speed` and `Direction` say the same. `Instance` is nil when the part
+-- has gone since.
+export type ParticleCollisionHit = {
+	Instance: Instance?,
+	Field: Instance,
+	Position: Vector3,
+	Direction: Vector3,
+	Velocity: Vector3,
+	Normal: Vector3,
+	Speed: number,
+	Age: number,
+	ParticleId: number,
+	ParticleComponents: { Radius: number, Color: Color3, Response: string },
+}
+
+-- `field.OnParticleCollision`.
+declare extern type ParticleCollisionSignal with
+	function Connect(self, handler: (hit: ParticleCollisionHit) -> ()): RBXScriptConnection
+	function Once(self, handler: (hit: ParticleCollisionHit) -> ()): RBXScriptConnection
+end
+
 )LUAU";
 
 	// The rest of the datatype vocabulary, emitted after the enums because
@@ -5221,6 +5243,7 @@ declare task: {
 					out << "\t" << signal << ": SoundSignal\n";
 				out << "\tDidLoop: SoundLoopSignal\n";
 			}
+			if (name == "PhysicalParticleField") out << "\tOnParticleCollision: ParticleCollisionSignal\n";
 			if (name == "VideoFrame") {
 				out << "\tfunction Pause(self): ()\n";
 				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {
@@ -6742,6 +6765,26 @@ declare interface WaterSample {
 	readonly Normal: Vector3;
 	readonly Velocity: Vector3;
 	readonly Rapids: number;
+}
+
+// One hit of a `PhysicalParticleField`'s particle, matching the Luau half.
+declare interface ParticleCollisionHit {
+	readonly Instance?: Instance;
+	readonly Field: Instance;
+	readonly Position: Vector3;
+	readonly Direction: Vector3;
+	readonly Velocity: Vector3;
+	readonly Normal: Vector3;
+	readonly Speed: number;
+	readonly Age: number;
+	readonly ParticleId: number;
+	readonly ParticleComponents: { readonly Radius: number; readonly Color: Color3; readonly Response: string };
+}
+
+// `field.OnParticleCollision`.
+declare interface ParticleCollisionSignal {
+	Connect(handler: (hit: ParticleCollisionHit) => void): RBXScriptConnection;
+	Once(handler: (hit: ParticleCollisionHit) => void): RBXScriptConnection;
 }
 
 )TS";
@@ -9580,6 +9623,8 @@ declare const task: {
 					out << "\treadonly " << signal << ": SoundSignal;\n";
 				out << "\treadonly DidLoop: SoundLoopSignal;\n";
 			}
+			if (name == "PhysicalParticleField")
+				out << "\treadonly OnParticleCollision: ParticleCollisionSignal;\n";
 			if (name == "VideoFrame") {
 				out << "\tPause(): void;\n";
 				for (const char *signal : {"Loaded", "Played", "Paused", "DidLoop", "Ended"}) {

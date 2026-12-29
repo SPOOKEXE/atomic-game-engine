@@ -1011,6 +1011,7 @@
 				{"kind":"property","name":"Lifetime","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"MaxEventsPerStep","type":"number","writable":true,"valueType":"int32","storage":"field"},
 				{"kind":"property","name":"MaxParticles","type":"number","writable":true,"valueType":"int32","storage":"field"},
+				{"kind":"event","name":"OnParticleCollision","type":"ParticleCollisionSignal","parameters":[{"name":"hit","type":"ParticleCollisionHit"}]},
 				{"kind":"property","name":"Radius","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Rate","type":"number","writable":true,"valueType":"float","storage":"field"},
 				{"kind":"property","name":"Response","type":"Enum.ParticleResponse","writable":true,"valueType":"Enum.ParticleResponse","storage":"field"},
@@ -5204,6 +5205,14 @@
 			"members": [
 				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(news: PartStruck) -> ()"}],"returns":"RBXScriptConnection"},
 				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(news: PartStruck) -> ()"}],"returns":"RBXScriptConnection"}
+			]
+		},
+		{
+			"name": "ParticleCollisionSignal",
+			"tags": ["Signal"],
+			"members": [
+				{"kind":"method","name":"Connect","parameters":[{"name":"handler","type":"(hit: ParticleCollisionHit) -> ()"}],"returns":"RBXScriptConnection"},
+				{"kind":"method","name":"Once","parameters":[{"name":"handler","type":"(hit: ParticleCollisionHit) -> ()"}],"returns":"RBXScriptConnection"}
 			]
 		},
 		{
@@ -9833,6 +9842,21 @@
 				{"name":"Position","type":"Vector3"},
 				{"name":"Speed","type":"number"},
 				{"name":"Tick","type":"number"}
+			]
+		},
+		{
+			"name": "ParticleCollisionHit",
+			"fields": [
+				{"name":"Age","type":"number"},
+				{"name":"Direction","type":"Vector3"},
+				{"name":"Field","type":"Instance"},
+				{"name":"Instance","type":"Instance?"},
+				{"name":"Normal","type":"Vector3"},
+				{"name":"ParticleComponents","type":"{ Color: Color3, Radius: number, Response: string }"},
+				{"name":"ParticleId","type":"number"},
+				{"name":"Position","type":"Vector3"},
+				{"name":"Speed","type":"number"},
+				{"name":"Velocity","type":"Vector3"}
 			]
 		},
 		{

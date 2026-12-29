@@ -20,8 +20,7 @@ hail.MaxEventsPerStep = 4
 hail.Parent = workspace
 
 local hits = 0
--- Not in the type dump yet, so strict code reads the signal through `any`.
-;(hail :: any).OnParticleCollision:Connect(function(hit)
+hail.OnParticleCollision:Connect(function(hit)
 	hits += 1
 	if hits == 1 then
 		print(`first hit on {hit.Instance.Name} at {hit.Speed} m/s, y = {hit.Position.Y}`)

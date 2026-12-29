@@ -100,7 +100,6 @@ derives the size from rates and lifetime.
 - Particles of one look (texture, blend) draw as one group and are not sorted within it. Use a second look for separate depths.
 - A moved emitter lags the drawn part by up to one tick. `Beam`, `Trail` end and lights do not.
 - `ParticleEmitter2D` does nothing under a `UIVirtualCollection` template or in a `NodeCanvas`, and particles die after the element is hidden 0.25 s.
-- `OnParticleCollision` is missing from the type dump: cast the field to `any` in strict code.
 
 ## Examples
 

@@ -952,6 +952,28 @@ export type WaterSample = {
 	Rapids: number,
 }
 
+-- One hit of a `PhysicalParticleField`'s particle. `Velocity` is what it came in
+-- with, and `Speed` and `Direction` say the same. `Instance` is nil when the part
+-- has gone since.
+export type ParticleCollisionHit = {
+	Instance: Instance?,
+	Field: Instance,
+	Position: Vector3,
+	Direction: Vector3,
+	Velocity: Vector3,
+	Normal: Vector3,
+	Speed: number,
+	Age: number,
+	ParticleId: number,
+	ParticleComponents: { Radius: number, Color: Color3, Response: string },
+}
+
+-- `field.OnParticleCollision`.
+declare extern type ParticleCollisionSignal with
+	function Connect(self, handler: (hit: ParticleCollisionHit) -> ()): RBXScriptConnection
+	function Once(self, handler: (hit: ParticleCollisionHit) -> ()): RBXScriptConnection
+end
+
 -- --- the enums ------------------------------------------------------------
 
 declare extern type EnumItem with
@@ -3917,6 +3939,7 @@ declare extern type PhysicalParticleField extends PVInstance with
 	SourceScale: number
 	Velocity: Vector3
 	WindResponse: number
+	OnParticleCollision: ParticleCollisionSignal
 end
 
 declare extern type ShaderLens extends PVInstance with

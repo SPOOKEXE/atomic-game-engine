@@ -955,6 +955,26 @@ declare interface WaterSample {
 	readonly Rapids: number;
 }
 
+// One hit of a `PhysicalParticleField`'s particle, matching the Luau half.
+declare interface ParticleCollisionHit {
+	readonly Instance?: Instance;
+	readonly Field: Instance;
+	readonly Position: Vector3;
+	readonly Direction: Vector3;
+	readonly Velocity: Vector3;
+	readonly Normal: Vector3;
+	readonly Speed: number;
+	readonly Age: number;
+	readonly ParticleId: number;
+	readonly ParticleComponents: { readonly Radius: number; readonly Color: Color3; readonly Response: string };
+}
+
+// `field.OnParticleCollision`.
+declare interface ParticleCollisionSignal {
+	Connect(handler: (hit: ParticleCollisionHit) => void): RBXScriptConnection;
+	Once(handler: (hit: ParticleCollisionHit) => void): RBXScriptConnection;
+}
+
 declare interface EnumItem { readonly Name: string; readonly EnumType: string; Equals(other: EnumItem): boolean; }
 
 declare namespace Enum {
@@ -3589,6 +3609,7 @@ declare interface PhysicalParticleField extends PVInstance {
 	SourceScale: number;
 	Velocity: Vector3;
 	WindResponse: number;
+	readonly OnParticleCollision: ParticleCollisionSignal;
 }
 
 declare interface ShaderLens extends PVInstance {
