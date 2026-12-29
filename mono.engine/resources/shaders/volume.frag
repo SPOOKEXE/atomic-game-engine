@@ -111,7 +111,8 @@ void main() {
 			continue;
 		}
 		if (!held || (stepIndex & 1u) == 0u) {
-			heldLocal = LocalInScatter(point, ray, lights) + LampGlowAt(point, extinction);
+			vec3 many = LampGlowAt(point, extinction);
+			heldLocal = LocalInScatter(point, ray, lights, many + pass.Ambient.rgb) + many;
 			held = true;
 		}
 		source += scatter * heldLocal;

@@ -264,33 +264,42 @@ float LightTransmittance(Volume volume, uint volumeIndex, vec3 point) {
 // volume or a cloud onto the medium behind it. One sample at the middle of each
 // medium's stretch keeps the cost bounded at sixteen lights and sixty-four view
 // steps, and a second one shows no difference. It takes the mean of the noise,
-// as one place of it says nothing about the whole way.
-float LocalLightTransmittance(vec3 point, vec3 lightPosition) {
-	const uint SHADOW_STEPS = 1u;
+// as one place of it says nothing about the whole way. Past an optical depth of `most` the
+// light is as good as gone, and the answer is zero.
+float LocalLightTransmittance(vec3 point, vec3 lightPosition, float most) {
 	vec3 offset = lightPosition - point;
 	float span = length(offset);
 	if (span < 1e-3) return 1.0;
 	vec3 toLight = offset / span;
-	float delta = span / float(SHADOW_STEPS);
 	float opticalDepth = 0.0;
-	for (uint volumeIndex = 0u; volumeIndex < MAX_VOLUMES; volumeIndex++) {
-		if (volumeIndex >= uint(pass.VolumeCount.x)) break;
-		Volume volume = pass.Volumes[volumeIndex];
-		float enter;
-		float exit;
-		if (!Interval(volume, point, toLight, span, enter, exit)) continue;
-		float volumeDelta = (exit - enter) / float(SHADOW_STEPS);
-		float depth = 0.0;
-		for (uint index = 0u; index < SHADOW_STEPS; index++)
-			depth += DensityAt(volume, volumeIndex, point + toLight * (enter + (float(index) + 0.5) * volumeDelta), true);
-		opticalDepth += volume.ExtinctionNoise.x * depth * volumeDelta;
+	for (uint index = 0u; index < MAX_VOLUMES; index++) {
+		if (index >= uint(pass.VolumeCount.x)) break;
+		// Both ends in the volume's own space, where its sides lie at 1.
+		vec3 extent = vec3(pass.Volumes[index].Steps.zw, pass.Volumes[index].AxisZ.w);
+		mat3 axes = mat3(pass.Volumes[index].AxisX.xyz, pass.Volumes[index].AxisY.xyz, pass.Volumes[index].AxisZ.xyz);
+		vec3 near = ((point - pass.Volumes[index].Origin.xyz) * axes) / extent;
+		vec3 way = (offset * axes) / extent;
+		vec3 far = near + way;
+		bool round = pass.Volumes[index].AxisX.w > 0.5;
+		float enter = 0.0;
+		float exit = span;
+		// A volume has no hollows: with both ends inside, so is the whole way between them.
+		bool whole = round ? max(dot(near, near), dot(far, far)) <= 1.0
+			: all(lessThanEqual(max(abs(near), abs(far)), vec3(1.0)));
+		if (!whole && !Interval(pass.Volumes[index], point, toLight, span, enter, exit)) continue;
+		float middle = 0.5 * (enter + exit);
+		float density = pass.Volumes[index].ColourDensity.w * mix(1.0, 0.5, pass.Volumes[index].ExtinctionNoise.z);
+		if (pass.Volumes[index].Origin.w > 0.0) {
+			vec3 local = near + way * (middle / span);
+			vec3 inside = 1.0 - abs(local);
+			density *= smoothstep(0.0, pass.Volumes[index].Origin.w,
+				round ? 1.0 - length(local) : min(min(inside.x, inside.y), inside.z));
+		}
+		if (pass.Volumes[index].AxisY.w > 0.5) density *= VortexDensity(pass.Volumes[index], index, point + toLight * middle);
+		opticalDepth += pass.Volumes[index].ExtinctionNoise.x * density * (exit - enter);
+		if (opticalDepth > most) return 0.0;
 	}
-	if (pass.CloudCentreEnabled.w > 0.5) {
-		float depth = 0.0;
-		for (uint index = 0u; index < SHADOW_STEPS; index++)
-			depth += CloudDensityAt(point + toLight * ((float(index) + 0.5) * delta));
-		opticalDepth += depth * 0.012 * delta;
-	}
+	if (pass.CloudCentreEnabled.w > 0.5) opticalDepth += CloudDensityAt(point + toLight * (0.5 * span)) * 0.012 * span;
 	return exp(-opticalDepth);
 }
 
@@ -320,22 +329,29 @@ float LampPhase(float cosine) {
 	return 0.5 + 0.5 * (1.0 - forward * forward) / (shape * sqrt(shape));
 }
 
+const float UNSEEN = 0.002;
+
 // The local light scattered at `point` against the unit view `ray`, each light dimmed by the
 // media between and, for shadow-casting lights, by the scene's casters in the shadow atlas.
 // `lights` holds the lights `MarchedLights` kept, visited in index order.
-vec3 LocalInScatter(vec3 point, vec3 ray, uint lights) {
+//
+// Most lamps in reach are dim here or behind a lot of fog. One that adds under `UNSEEN` of
+// `there`, the other light at the point, is left out as soon as that is known.
+vec3 LocalInScatter(vec3 point, vec3 ray, uint lights, vec3 there) {
 	vec3 total = vec3(0.0);
 	for (uint remaining = lights; remaining != 0u; remaining &= remaining - 1u) {
 		int index = findLSB(remaining);
 		float falloff = MediumLightFalloff(index, point);
-		if (falloff <= 0.0) continue;
+		vec3 over = mediumLights.Colour[index].rgb * falloff / max(there * UNSEEN, vec3(1e-6));
+		float most = log(max(max(over.r, max(over.g, over.b)), 1e-6));
+		if (falloff <= 0.0 || most <= 0.0) continue;
 		// Geometry first: a blocked sample needs no march through the media.
 		float visibility = MediumShadowVisibility(index, point);
 		if (visibility <= 0.0) continue;
 		vec3 toLamp = mediumLights.Position[index].xyz - point;
 		float cosine = dot(ray, toLamp) / max(length(toLamp), 1e-4);
 		total += mediumLights.Colour[index].rgb * falloff * visibility * LampPhase(cosine) *
-			LocalLightTransmittance(point, mediumLights.Position[index].xyz);
+			LocalLightTransmittance(point, mediumLights.Position[index].xyz, most);
 	}
 	return total;
 }
