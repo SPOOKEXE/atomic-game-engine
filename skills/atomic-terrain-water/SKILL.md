@@ -14,7 +14,7 @@ parts float on. The server owns water levels, pushing and floods; clients draw t
 
 | You want | Use | Facts |
 |---|---|---|
-| Ground from a recipe | `Terrain.Generator`, `Seed`, `VerticalExtent`, `Enabled` | `Generator` is `"Flat"`, `"Hills"`, `"Ridges"` or `"Island"`. Without `Enabled` and a generator the field is empty. |
+| Ground from a recipe | `Terrain.Generator`, `Seed`, `VerticalExtent`, `Enabled` | `Generator` is `"Flat"`, `"Hills"`, `"Ridges"`, `"Island"` (120 km) or `"Isles"`. Without `Enabled` and a generator the field is empty. |
 | Ground you can dig | `Terrain.Smooth = true`, `VoxelSize` (m, default 1) | A signed distance field: caves and arches. Off is the old chunk grid (`ChunkExtent`, `ChunkResolution`). |
 | Draw distance | `Horizon` (m, 4096, up to 500000), `Detail` (3) | `ViewDistance` sets how far round viewers collide. |
 | Build | `FillBall`, `FillBlock`, `FillHeights(corner, spacing, columns, heights, layer?, blend?)` | `heights` is a float32 buffer in metres over `corner`, X first then Z rows. It only adds. |
@@ -23,7 +23,11 @@ parts float on. The server owns water levels, pushing and floods; clients draw t
 | Ask the ground | `GetDistance(p)` (negative inside), `FindGround(origin, direction)` | `FindGround` reads the field, so it works where no player is and a raycast finds nothing. |
 | Cover by slope and height | `TerrainLayer` under the Terrain, `Index` 0 to 15, `MaterialId` or `Color` | `Minimum`/`MaximumSlope` (degrees), `Minimum`/`MaximumHeight` (m), `SlopeBlend`, `HeightBlend`, `TileSize`, `Grows`. |
 | Far looks | layer `From`, `CrownSize`, `TurfHeight`, `TurfFrom`, `TurfSize`, `TurfColor` | A distant forest canopy, and grass past the last real plant. |
-| Rivers and ponds | `RiverCatchment` (km² per stream, 0 off), layer `NearWater` (m, up to 5) | `Island` recipe only. Beds are dry until a `Terrain` water body fills them. |
+| Islands of 0.3 to 12 km | `Generator = "Isles"`, a `TerrainIsland` under the Terrain for each | `Position`, `Seed`, `Radius` (1200), `Height` (260), and `Mountains`, `Ruggedness`, `Coast`, `Cliffs`, `Lowland`, `Terraces` from 0 to 1, `Beach` (m). Needs `Smooth`. Changed ones regrow while the old ground stays. |
+| Roads and paths | `TerrainRoad` under the Terrain, `SetPoints({Vector3})` | `Width`, `Blend`, `Grade` (most it climbs), `Wear` (0 paved, 1 wheel tracks), `Layer`. `GetPath()` gives its middle with heights, `GetBridges()` where it stops for water. Costs no edited bricks. |
+| Ground for a building | `TerrainPad` under the Terrain | `Position`, `FollowsGround`, `Size`, `Turn`, `Rounding`, `Blend`, `Wear`, `Layer`. Plants keep off pads and roads. |
+| Many heights at once | `ReadHeights(corner, spacing, columns, rows)`, `ReadWater(same)` | A float32 buffer, X first then Z rows, at most 2097152 places. The recipe's ground without edits; metres from the nearest river or pond, at most 6. |
+| Rivers and ponds | `RiverCatchment` (km² per stream, 0 off), layer `NearWater` (m, up to 5) | `Island` and `Isles` only; 0.08 suits an island of 2 km. Beds are dry until a `Terrain` water body fills them. |
 
 Edits are saved and sent as `TerrainRegion` instances (32 voxels a side), made by the
 engine. A `TerrainChunk` is a local generated part, never saved or replicated; do not

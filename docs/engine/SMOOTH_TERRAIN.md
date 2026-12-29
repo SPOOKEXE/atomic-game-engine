@@ -132,7 +132,7 @@ Its blades have the layer's own colour. Where the plants near by are darker or g
 
 ## Rivers and ponds
 
-`RiverCatchment` digs beds into the `Island` recipe: where the rain on that many square
+`RiverCatchment` digs beds into the `Island` and `Isles` recipes: where the rain on that many square
 kilometres comes together, a stream begins. With 2 the island of seed 7 has about 4,800
 km of them, from the mountains to the sea, and 390 ponds. Fewer square kilometres are
 more and smaller streams. A stream gets wider with the land it drains and joins larger
@@ -141,6 +141,9 @@ in a pond. Along its way it is wider here and narrower there, with high banks wh
 narrow, and the valley under a fall opens downstream. On level land it swings from side to
 side, about once in eleven of its widths. Other recipes have no sea all round, so they have
 no rivers.
+
+Islands of a few kilometres want small streams: 0.08, which is 8 hectares, gives an island of
+2.4 km some streams of a kilometre each. The least is 0.02.
 
 The beds are dry until a `WaterBody` with the `Shape` `Terrain` fills them all.
 `docs/engine/WATER.md` has its settings. Far off the ground is drawn too coarsely to hold a
@@ -161,6 +164,102 @@ a new `Seed` the old ground stays until the new one is ready.
 
 Measured 2026-12-24 on a busy 12-core desktop, engine sources at `-O2`, seed 7 with a
 `RiverCatchment` of 2: 0.9 s on 6 workers, and 24 MB kept. In a `dev` build it is 4 to 6 s.
+
+## Islands
+
+The generator `Isles` makes islands of a few hundred metres to several kilometres. Each
+`TerrainIsland` under the Terrain is one of them, and several make an archipelago. Without
+any there is one of the default numbers, about 2.4 km across and 260 m high.
+
+```lua
+local ground = workspace.Terrain
+ground.Generator = "Isles"
+ground.Smooth = true
+ground.RiverCatchment = 0.08
+local island = Instance.new("TerrainIsland")
+island.Seed = 7
+island.Radius = 1200
+island.Height = 260
+island.Mountains = 0.7
+island.Parent = ground
+ground.Enabled = true
+```
+
+| Property | Default | What it does |
+|---|---|---|
+| `Position` | 0, 0, 0 | Its middle. Y is not read: the sea is at zero. |
+| `Seed` | 1 | What makes two islands of the same numbers different. |
+| `Radius` | 1200 | Metres from the middle to the shore, on average. 150 to 6000. |
+| `Height` | 260 | Metres of its highest land. 5 to 2000, and no more than `Radius`. |
+| `Mountains` | 0.5 | 0 is rounded hills all over, 1 is steep land along a few ridges with plains round it. |
+| `Ruggedness` | 0.45 | How deep gullies cut, how steep slopes get and how much rock stands out. |
+| `Coast` | 0.55 | 0 is a round shore. 1 is bays, capes, stacks and skerries. |
+| `Cliffs` | 0.4 | The share of the shore that is cliff and not beach. |
+| `Beach` | 26 | Metres from the water to the back of a beach. Past 8 it has dunes. |
+| `Lowland` | 0.3 | The share of the land that is low and gentle. |
+| `Terraces` | 0.35 | How much harder some layers of the rock are. They stand out as steps with shelves over them. |
+
+Rain is run over each island until its valleys have cut themselves, so valleys join, ridges
+run between them, and some land half way up is level enough for a meadow. This takes 0.1 s to a
+few seconds of one worker, once for each set of numbers. A moved island is not grown again. While
+a changed one grows the ground stays as it was, and then changes at one stroke, so nobody
+falls through. Every machine grows the same bits, and only the numbers are sent.
+
+Islands that touch grow together. The sea bed shelves between others, and goes down to 46 m
+far from land. A world has at most 64. `VerticalExtent` says nothing here, for each island has
+its `Height`. `Isles` needs `Smooth`: the grid of chunks shows the default island alone.
+
+Measured 2026-12-30 on a busy 24-thread desktop, engine sources optimised, the smallest of 25
+runs on one thread: an island of 2.4 km grows in 0.35 s, and the height of one place costs
+0.85 µs, against 1.8 µs on the `Island` recipe. With 20 roads and 20 pads across it that is
+1.3 µs. `engine.scene.bench.terrain-ground` measures it.
+
+## Roads and pads
+
+A `TerrainRoad` under the Terrain is a way through the ground, and a `TerrainPad` is a level
+place for a building. Both are part of the recipe, so they take no edited bricks, however long
+a road is. They work on every generator, and follow the ground when it changes.
+
+```lua
+local road = Instance.new("TerrainRoad")
+road:SetPoints({ Vector3.new(-200, 0, 40), Vector3.new(-60, 0, 0), Vector3.new(90, 0, 70) })
+road.Width = 3.5
+road.Layer = 5
+road.Parent = workspace.Terrain
+local pad = Instance.new("TerrainPad")
+pad.Position = Vector3.new(-60, 0, 16)
+pad.Size = Vector2.new(22, 14)
+pad.Turn = 20
+pad.Layer = 4
+pad.Parent = workspace.Terrain
+```
+
+| Property of a road | Default | What it does |
+|---|---|---|
+| `Points` | empty | The same places as text, `x,z;x,z`. At most 1024. It bends smoothly between them. |
+| `Width` | 4 | Metres. |
+| `Blend` | 3 | Metres beside it over which the ground comes back to what it was, and more where it cuts deep. |
+| `Grade` | 0.16 | The most it climbs, in metres a metre. Hills are cut and hollows filled for it. |
+| `Wear` | 0.7 | 0 is paved with a clean edge. 1 is two wheel tracks with plants between, or one path where it is too narrow for wheels. |
+| `Layer` | -1 | The `Index` of the `TerrainLayer` that covers it. -1 leaves the cover as it is. |
+
+| Property of a pad | Default | What it does |
+|---|---|---|
+| `Position` | 0, 0, 0 | Its middle. Y is its height without `FollowsGround`. |
+| `FollowsGround` | on | It lies at the mean height of the ground under it. |
+| `Size` | 20, 20 | Metres along its own x and z. |
+| `Turn` | 0 | Degrees about Y, as a part turns. |
+| `Rounding` | 3 | Metres of the radius of its corners. Half its size makes it round. |
+| `Blend`, `Wear`, `Layer` | 6, 0.5, -1 | As for a road. |
+
+- Where a road reaches a pad it comes to the pad's height, and where two roads cross the
+  narrow one comes to that of the wide one.
+- A road stops at the banks of a river or a pond, for a bridge. `GetBridges` says where.
+- Plants of a `VegetationLayer` keep off both. Trees and bushes stand up to 3 m away, by how far they
+  spread, and grass grows in the ragged edge and between wheel tracks.
+- A new road makes only the ground along it again. A world has at most 256 roads and 1024 pads.
+- Points and places are metres from the world's zero, also after the world's origin moved.
+  `SetPoints` and `GetPoints` take and give world points as other methods do.
 
 ## From a script
 
@@ -192,6 +291,19 @@ local place = ground:FindGround(above, Vector3.new(0, -1000, 0))
 | `GetDistance(position)` | Metres to the ground, negative inside it. |
 | `FindGround(origin, direction)` | Where a line as long as `direction` meets the ground, or nil. |
 
+Reading many places in one call, on any machine:
+
+| Method | What it does |
+|---|---|
+| `ReadHeights(corner, spacing, columns, rows)` | A buffer of float32: the height of the recipe's ground with its rivers, roads and pads, without what brushes and scripts changed. A row along X after the other along Z. |
+| `ReadWater(corner, spacing, columns, rows)` | The same places' metres from the edge of the nearest river or pond, below zero in it. 6 is 6 or more. |
+| `TerrainRoad:SetPoints(points)`, `GetPoints()` | The points as a list of `Vector3`. Their Y is not read. |
+| `TerrainRoad:GetPath()` | The middle of the finished road as a list of `Vector3`, one each 4 m or less, at its height. Empty for a road that is not under the Terrain. |
+| `TerrainRoad:GetBridges()` | A list of `{From, To, Width, Water}`: where the road stops for water and goes on behind it, and the height of the water. |
+
+A read takes at most 4096 columns or rows and 2097152 places. These wait for islands and rivers that are
+still being worked out.
+
 A change answers false when the ground did not take it: `Smooth` is off, or the shape
 is more than 256 voxels wide, or 1024 for `FillHeights`. `FindGround` reads the field, so it finds ground no
 player is near, where a raycast finds nothing.
@@ -205,7 +317,7 @@ begin with. A `blend` of one voxel or more makes the rim round.
 
 ## What is saved and sent
 
-The recipe, the layers, and the places somebody changed. A changed place is a
+The recipe with its islands, roads and pads, the layers, and the places somebody changed. A changed place is a
 `TerrainRegion` under the Terrain, 32 voxels a side, which Studio does not list. A
 stroke sends the regions it touched. Everything drawn or collided with is made from
 those on each machine. Painted water has regions of its own beside those of the ground.
@@ -290,6 +402,9 @@ to 70 ms for one tick in twenty. Use a smaller brush while others play.
   a `WaterBody` of the shape `Terrain` fills them.
 - Rivers under or through what brushes build. A bed is cut into the recipe's ground, and
   edits lie over that.
+- Roads and pads in rays. A mirror or a traced look shows the layers that would be there without
+  them, on ground that has their shape.
+- Bridges and tunnels. A road only says where a bridge belongs.
 - Colliders for ground no viewer is near. Use `FindGround`.
 - The shader or graph of a layer's material. Only its maps are read.
 - The `Hills` and `Ridges` recipes are made on a square grid, and from high up `Ridges`

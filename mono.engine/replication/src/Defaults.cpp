@@ -296,7 +296,7 @@ namespace engine::replication {
 			   component == "scene.ShaderSource" || component == "scene.ImageGraph" ||
 			   component == "scene.LocalizationSource" || component == "scene.GpuParticleField" ||
 			   component == "scene.SurfaceMasks" || component == "scene.GpuBodyField" ||
-			   component == "scene.InstanceGroup" ||
+			   component == "scene.InstanceGroup" || component == "scene.TerrainRoad" ||
 			   component == "scene.FoliageField" || component == "scene.TerrainRegion" ||
 			   component == "scene.WeatherAcceptedDefinition" || component == "weather.Events" ||
 			   component == "weather.StatefulCheckpoint" || PartOfVegetation(component);

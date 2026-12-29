@@ -381,6 +381,7 @@ TEST_CASE("a serialiser is not enough to cross, and the two that say so", "[repl
 	CHECK(engine::replication::CannotBeSigned("scene.InstanceGroup"));
 	CHECK(engine::replication::CannotBeSigned("scene.FoliageField"));
 	CHECK(engine::replication::CannotBeSigned("scene.TerrainRegion"));
+	CHECK(engine::replication::CannotBeSigned("scene.TerrainRoad"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNode"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasNodeStatus"));
 	CHECK(engine::replication::CannotBeSigned("gui.NodeCanvasGroup"));
@@ -680,7 +681,8 @@ TEST_CASE("only what a system writes or a hash cannot cover is observed", "[repl
 			 component.Name == "scene.ImageGraph" || component.Name == "scene.GpuParticleField" ||
 			 component.Name == "scene.GpuBodyField" || component.Name == "scene.InstanceGroup" ||
 			 component.Name == "scene.FoliageField" ||
-			 component.Name == "scene.TerrainRegion" || component.Name == "scene.WeatherClock" ||
+			 component.Name == "scene.TerrainRegion" || component.Name == "scene.TerrainRoad" ||
+			 component.Name == "scene.WeatherClock" ||
 			 component.Name == "scene.WeatherAcceptedDefinition" || component.Name == "weather.Events" ||
 			 component.Name == "weather.RuntimeState" || component.Name == "weather.StatefulCheckpoint" ||
 			 component.Name == "scene.SurfaceBounces" || component.Name == "scene.SurfaceLimit" ||
