@@ -34,8 +34,10 @@ TEST_DEPENDS("engine.render.impostorpicture")
 
 namespace {
 	// The same mesh with its leaves and its wood as two materials, because a part
-	// does not read vertex colours.
-	FoliageShape Painted(FoliageShape shape) {
+	// does not read the channels of a plant.
+	//
+	// @param vertices Whether the vertices have the colours too, as an editable mesh's do.
+	FoliageShape Painted(FoliageShape shape, bool vertices = false) {
 		std::array<std::vector<uint32_t>, 2> runs;
 		for (size_t at = 0; at + 2 < shape.Mesh.Indices.size(); at += 3) {
 			const bool leaf = shape.Mesh.Attributes[1][shape.Mesh.Indices[at]][3] > 0.95f;
@@ -52,6 +54,12 @@ namespace {
 			part.FirstIndex = uint32_t(shape.Mesh.Indices.size());
 			part.IndexCount = uint32_t(runs[run].size());
 			std::ranges::copy(COLOURS[run], std::begin(part.BaseColour));
+			if (vertices) {
+				auto &paint = shape.Mesh.Attributes[assets::MeshData::PAINT];
+				paint.resize(shape.Mesh.Vertices.size(), COLOURS[0]);
+				for (const uint32_t vertex : runs[run])
+					paint[vertex] = COLOURS[run];
+			}
 			shape.Mesh.Indices.insert(shape.Mesh.Indices.end(), runs[run].begin(), runs[run].end());
 		}
 		return shape;
@@ -103,7 +111,7 @@ namespace {
 
 TEST_CASE("a far part is drawn as the impostor of its mesh", "[render][impostor][gpu]") {
 	PartImpostorStage stage(640, 360);
-	stage.Know("impostor.tree", Painted(FoliageTreeShape(9)));
+	stage.Know("impostor.tree", Painted(FoliageTreeShape(9), true));
 	stage.Know("impostor.ring", FoliageRingShape());
 	stage.Know("impostor.crate", FoliageCrateShape());
 	stage.Know("impostor.tower", FoliageTowerShape());

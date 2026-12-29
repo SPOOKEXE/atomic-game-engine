@@ -565,6 +565,22 @@ TEST_CASE("face colours become flat submesh runs", "[render][editablemeshes]") {
 	CHECK(built.Submeshes[1].FirstIndex == 3);
 	CHECK(built.Submeshes[1].IndexCount == 3);
 	CHECK(built.Indices.size() == 6);
+	// The vertices bring their own colours too, as the mesh is opaque and has two.
+	const auto paintOf = [](const engine::assets::MeshData &data) {
+		return data.Attributes[engine::assets::MeshData::PAINT];
+	};
+	REQUIRE(paintOf(built).size() == 6);
+	CHECK(paintOf(built)[2] == std::array{1.0f, 0.0f, 0.0f, 1.0f});
+	CHECK(paintOf(built)[3] == std::array{0.0f, 0.0f, 1.0f, 1.0f});
+	CHECK(engine::render::DeriveMesh(built).Clusters.size() == 1);
+	EditableMesh clear = mesh;
+	clear.Alphas.assign(6, 0.5f);
+	CHECK(paintOf(engine::render::BuildMeshData(clear)).empty());
+	EditableMesh packed = mesh;
+	packed.Packing.Attributes = static_cast<uint8_t>(engine::scene::EditablePackingAttribute::Position);
+	packed.Packing.Format = engine::scene::EditablePackingFormat::Unsigned16;
+	REQUIRE(packed.Packing.Enabled());
+	CHECK(paintOf(engine::render::BuildMeshData(packed)).empty());
 
 	// Two colours a display cannot tell apart do not cost two draw runs.
 	mesh.Colours.assign(3, Color3{0.5f, 0.5f, 0.5f});
@@ -572,6 +588,7 @@ TEST_CASE("face colours become flat submesh runs", "[render][editablemeshes]") {
 	const engine::assets::MeshData merged = engine::render::BuildMeshData(mesh);
 	REQUIRE(merged.Submeshes.size() == 1);
 	CHECK(merged.Submeshes.front().IndexCount == 6);
+	CHECK(paintOf(merged).empty());
 }
 
 namespace {

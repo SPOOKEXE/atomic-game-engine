@@ -1660,8 +1660,9 @@ namespace engine::render {
 										   .AddRow(call.Surface.y)
 										   .Value();
 				};
-				if (mesh.Runs.empty()) list(mesh.Whole, {}, {1.0f, 1.0f, 1.0f, 1.0f});
-				for (size_t run = 0; run < mesh.Runs.size(); ++run)
+				const bool whole = mesh.DrawnWhole();
+				if (whole) list(mesh.Whole, {}, {1.0f, 1.0f, 1.0f, 1.0f});
+				for (size_t run = 0; !whole && run < mesh.Runs.size(); ++run)
 					list(
 						mesh.Runs[run],
 						run < mesh.Textures.size() ? mesh.Textures[run] : core::Name{},
@@ -1736,8 +1737,9 @@ namespace engine::render {
 						recipe = scene::MixSignature(recipe, state.Textures.ContentRevisionOf(name, owner));
 						blurred = blurred || BlursImpostor(state.Textures, name, owner);
 					};
-				if (from.Runs.empty()) list(from.Whole, {}, {1.0f, 1.0f, 1.0f, 1.0f});
-				for (size_t run = 0; run < from.Runs.size(); ++run)
+				const bool whole = from.DrawnWhole();
+				if (whole) list(from.Whole, {}, {1.0f, 1.0f, 1.0f, 1.0f});
+				for (size_t run = 0; !whole && run < from.Runs.size(); ++run)
 					list(
 						from.Runs[run],
 						run < from.Textures.size() ? from.Textures[run] : core::Name{},

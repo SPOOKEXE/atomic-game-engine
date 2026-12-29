@@ -3,9 +3,11 @@
 #include "../RenderFixture.hpp"
 
 #include <engine/assets/Mesh.hpp>
+#include <engine/render/resources/EditableMeshes.hpp>
 #include <engine/render/resources/MeshTable.hpp>
 #include <engine/render/resources/ShaderCompiler.hpp>
 #include <engine/scene/DrawInstance.hpp>
+#include <engine/scene/editable/EditableMesh.hpp>
 #include <engine/testing/Suite.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -146,4 +148,88 @@ TEST_CASE("editable mesh attribute channels reach the device", "[render][gpu][ed
 		CHECK(table.UploadedAttributeBytes() - beforePatch == 16);
 		table.Shutdown();
 	}
+}
+
+TEST_CASE(
+	"a painted mesh is drawn at once in the colours of its vertices", "[render][gpu][editable-attributes][.]"
+) {
+	FixtureDevice fixture;
+	fixture.Initialise();
+
+	// A strip of quads from red on the left to blue on the right, each triangle another colour.
+	constexpr int QUADS = 24;
+	const auto strip = [](bool painted, float alpha) {
+		scene::EditableMesh mesh;
+		for (int column = 0; column <= QUADS; ++column) {
+			const float along = float(column) / QUADS;
+			for (const float up : {-0.5f, 0.5f}) {
+				mesh.Positions.push_back({along - 0.5f, up, 0.0f});
+				mesh.Normals.push_back({0.0f, 0.0f, 1.0f});
+				mesh.UVs.push_back({along, up});
+				mesh.Colours.push_back(
+					painted ? core::Color3{1.0f - along, 0.0f, along} : core::Color3{1.0f, 1.0f, 1.0f}
+				);
+				mesh.Alphas.push_back(alpha);
+			}
+		}
+		for (uint32_t at = 0; at < QUADS * 2; at += 2)
+			for (const uint32_t corner : {0u, 2u, 1u, 1u, 2u, 3u})
+				mesh.Indices.push_back(at + corner);
+		return render::BuildMeshData(mesh);
+	};
+	const assets::MeshData painted = strip(true, 0.0f);
+	REQUIRE(painted.Submeshes.size() > QUADS);
+	REQUIRE(fixture.Render.AddMesh(core::Name("paint.white"), strip(false, 0.0f)));
+	REQUIRE(fixture.Render.AddMesh(core::Name("paint.painted"), painted));
+	REQUIRE(fixture.Render.AddMesh(core::Name("paint.clear"), strip(true, 0.4f)));
+
+	std::array<scene::DrawInstance, 3> instances;
+	for (size_t at = 0; at < instances.size(); ++at) {
+		instances[at].Source = at + 1;
+		instances[at].Frame.Position = {0.0f, 1.2f - 1.2f * float(at), -3.0f};
+		instances[at].HalfExtent = {1.5f, 0.5f, 0.01f};
+		instances[at].Tint = {1.0f, 1.0f, 1.0f};
+	}
+	// The tint of a part is laid over its paint.
+	instances[2].Tint = {0.0f, 1.0f, 1.0f};
+	render::SceneTarget target{96, 96};
+	render::View view;
+	view.World = 4412;
+	view.WorldName = core::Name("paint.world");
+	view.Target = &target;
+	view.Instances = instances;
+	render::OverlayImage overlay;
+	const auto draw = [&](const char *mesh) {
+		for (auto &instance : instances)
+			instance.Mesh = core::Name(mesh);
+		view.Damage.Objects = true;
+		return fixture.Render.Render(std::span(&view, 1), overlay, nullptr, false).DrawCalls;
+	};
+
+	const uint32_t white = draw("paint.white");
+	CHECK(draw("paint.painted") == white);
+	const CapturedImage image = CaptureResource(
+		fixture.Render, core::Name("tonemapped"), 0, target.Width, target.Height, ImageFormat::Bgra8Unorm
+	);
+	// @param channel 0 for red, 2 for blue.
+	const auto at = [&](uint32_t x, uint32_t y, size_t channel) {
+		return std::to_integer<int>(
+			image.Bytes[size_t(y) * image.RowStrideBytes + size_t(x) * 4 + 2 - channel]
+		);
+	};
+	const uint32_t middle = target.Height / 2;
+	// The colour goes from one side to the other without a step back.
+	int stepsBack = 0;
+	for (uint32_t x = 28; x < 68; ++x)
+		stepsBack +=
+			at(x + 1, middle, 0) > at(x, middle, 0) + 2 || at(x + 1, middle, 2) + 2 < at(x, middle, 2);
+	CHECK(stepsBack == 0);
+	CHECK(at(27, middle, 0) > at(27, middle, 2) + 60);
+	CHECK(at(68, middle, 2) > at(68, middle, 0) + 60);
+	const uint32_t low = middle + 26;
+	CHECK(at(27, low, 0) < 40);
+	CHECK(at(68, low, 2) > at(68, low, 0) + 60);
+
+	// A see-through one still has a draw for each colour.
+	CHECK(draw("paint.clear") > white);
 }

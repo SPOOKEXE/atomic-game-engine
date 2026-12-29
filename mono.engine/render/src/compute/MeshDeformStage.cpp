@@ -976,6 +976,11 @@ namespace engine::render {
 			}
 			vertex.TexCoord[0] = entry.Fine.UVs[v].x;
 			vertex.TexCoord[1] = entry.Fine.UVs[v].y;
+			const auto &paint = source.Attributes[assets::MeshData::PAINT];
+			if (paint.empty()) continue;
+			auto &blended = fine.Attributes[assets::MeshData::PAINT].emplace_back();
+			for (int part = 0; part < 4; ++part)
+				blended[part] = paint[c[0]][part] * w.x + paint[c[1]][part] * w.y + paint[c[2]][part] * w.z;
 		}
 		fine.Indices = entry.Fine.Triangles;
 		fine.Submeshes.push_back(

@@ -589,12 +589,12 @@ namespace engine::render {
 	};
 
 	// How many indirect draw arguments one slot-run emits: one per non-empty
-	// material range, or one for the whole mesh. `DrawSlots`' emit skips an
+	// material range, or one for a mesh drawn whole. `DrawSlots`' emit skips an
 	// empty range without advancing its argument index, so anything walking
 	// the arguments has to count the same way or drift one entry per empty
 	// range and draw with a neighbour's geometry.
 	inline uint32_t DrawArgumentCount(const MeshEntry &mesh) {
-		if (mesh.Runs.empty()) {
+		if (mesh.DrawnWhole()) {
 			return mesh.Whole.IndexCount > 0 ? 1u : 0u;
 		}
 		uint32_t entries = 0;

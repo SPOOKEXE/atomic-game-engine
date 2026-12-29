@@ -526,7 +526,7 @@ namespace engine::render {
 						pass, range.IndexCount, 1, range.FirstIndex, range.VertexOffset, job.Slot
 					);
 			};
-			if (mesh.Runs.empty())
+			if (mesh.DrawnWhole())
 				draw(mesh.Whole);
 			else
 				for (const MeshRange &range : mesh.Runs)

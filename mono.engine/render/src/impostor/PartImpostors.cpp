@@ -461,7 +461,8 @@ namespace engine::render {
 			uint64_t triangles = 0;
 			for (size_t column = 0; column < axes.size(); ++column) {
 				ImpostorColumn(pass, first + uint32_t(column));
-				const auto frame = FrameUniforms::OfOwnDepth(ImpostorClip(box, axes[column]) * undo);
+				auto frame = FrameUniforms::OfOwnDepth(ImpostorClip(box, axes[column]) * undo);
+				frame.Anchor.LeaveTint();
 				SDL_PushGPUVertexUniformData(command, 0, &frame, sizeof(frame));
 				calls += state.DrawSlots(
 					command, pass, draw, 1, &lighting, nullptr, nullptr, nullptr, nullptr, 0, triangles

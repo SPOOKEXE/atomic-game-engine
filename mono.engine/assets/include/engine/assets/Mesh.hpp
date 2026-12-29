@@ -148,10 +148,18 @@ namespace engine::assets {
 		// The shapes a face or a body can lean toward, or empty.
 		std::vector<MorphTarget> Morphs;
 
-		// Up to four free float4 shader channels, each empty or one per vertex.
-		// Upload-only: `Mesh::Write` does not store them, because only a mesh a
-		// script builds carries any.
-		std::array<std::vector<std::array<float, 4>>, 4> Attributes;
+		// Float4 channels, each empty or one per vertex: four free ones for shaders, and the
+		// paint. Upload-only: `Mesh::Write` does not store them, because only a mesh a script
+		// builds carries any.
+		//
+		// The paint is a colour that the surface is multiplied by. A mesh with it is opaque and
+		// has no textures of its own, so that a renderer may draw it at once and leave its
+		// submeshes to whoever asks for one colour a triangle.
+		//@{
+		static constexpr size_t SHADER_CHANNELS = 4;
+		static constexpr size_t PAINT = SHADER_CHANNELS;
+		std::array<std::vector<std::array<float, 4>>, SHADER_CHANNELS + 1> Attributes;
+		//@}
 
 		// The object-space bounding box, derived rather than stored.
 		//

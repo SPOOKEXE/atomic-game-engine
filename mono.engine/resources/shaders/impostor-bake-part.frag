@@ -3,7 +3,7 @@
 
 // A covered pixel of a part's view, from the material `gbuffer.frag` would have
 // read. The instance's own tint is left out, because it is multiplied in where
-// the impostor is drawn.
+// the impostor is drawn: `inColour` is the paint of the mesh alone.
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec4 inColour;
 layout(location = 4) in vec2 inTexCoord;
@@ -79,7 +79,7 @@ void main() {
 	else
 		colour *= inSurfaceColour;
 	WriteImpostor(
-		colour,
+		colour * inColour.rgb,
 		vec3(
 			dot(lighting.MeshNormalX.xyz, normal),
 			dot(lighting.MeshNormalY.xyz, normal),

@@ -142,6 +142,12 @@ namespace engine::render {
 			return PassAnchor(glm::dmat4(viewProjection), glm::vec3(0.0f));
 		}
 
+		// Has `opaque.vert` hand on the colours a mesh is painted with and not the instance's
+		// tint, for a picture that is tinted where it is shown.
+		void LeaveTint() {
+			Place.w = 1.0f;
+		}
+
 	  private:
 		PassAnchor(const glm::dmat4 &clip, const glm::vec3 &place)
 			: Place(place, 0.0f), Clip(clip * glm::dvec4(glm::dvec3(place), 1.0)) {}

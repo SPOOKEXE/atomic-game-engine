@@ -156,6 +156,9 @@ waits for a query pool. Write per-pass marks only when `PassMarksWanted()`.
   frames late, and one that nothing draws comes last. A picture somebody asked for
   passes none and has them all. A new way to draw an editable mesh by name goes into
   `EachDrawnMesh`.
+- A mesh with paint (`assets::MeshData::PAINT`, a colour for each vertex) is one draw in a picture, whatever
+  submeshes it has: ask `MeshEntry::DrawnWhole` before walking `Runs`. Its runs are its triangle colours, for what
+  looks up one colour a triangle, such as the rays. `opaque.vert` and `foliage-paint.glsl` lay the paint on.
 - Samplers keep `max_lod` above any mip count. Zero pins every fetch to level 0.
 
 ## Shaders

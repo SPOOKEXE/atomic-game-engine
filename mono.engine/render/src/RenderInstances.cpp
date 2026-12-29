@@ -71,7 +71,32 @@ namespace engine::render {
 		info.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
 		info.size = 256;
 		EmptyStorageBuffer = gpu::CreateBuffer(Device, &info);
-		if (EmptyStorageBuffer == nullptr) ENGINE_ERROR("empty instance storage buffer: {}", SDL_GetError());
+		if (EmptyStorageBuffer == nullptr) {
+			ENGINE_ERROR("empty instance storage buffer: {}", SDL_GetError());
+			return nullptr;
+		}
+		// A new buffer holds whatever was there before, and a table of nothing has to say so.
+		SDL_GPUTransferBufferCreateInfo upload{};
+		upload.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+		upload.size = info.size;
+		SDL_GPUTransferBuffer *const zeros = gpu::CreateTransferBuffer(Device, &upload);
+		void *const mapped = zeros != nullptr ? SDL_MapGPUTransferBuffer(Device, zeros, false) : nullptr;
+		SDL_GPUCommandBuffer *const command =
+			mapped != nullptr ? SDL_AcquireGPUCommandBuffer(Device) : nullptr;
+		if (mapped != nullptr) {
+			std::memset(mapped, 0, info.size);
+			SDL_UnmapGPUTransferBuffer(Device, zeros);
+		}
+		if (command != nullptr) {
+			SDL_GPUCopyPass *const copy = SDL_BeginGPUCopyPass(command);
+			const SDL_GPUTransferBufferLocation from{zeros, 0};
+			const SDL_GPUBufferRegion to{EmptyStorageBuffer, 0, info.size};
+			SDL_UploadToGPUBuffer(copy, &from, &to, false);
+			SDL_EndGPUCopyPass(copy);
+			SDL_SubmitGPUCommandBuffer(command);
+		} else
+			ENGINE_WARN("empty instance storage buffer is not cleared: {}", SDL_GetError());
+		if (zeros != nullptr) gpu::ReleaseTransferBuffer(Device, zeros);
 		return EmptyStorageBuffer;
 	}
 
@@ -1356,8 +1381,7 @@ namespace engine::render {
 								  uint32_t instances,
 								  bool simpleShadow,
 								  uint32_t materialSamplerCount) {
-			if (mesh.Runs.empty()) {
-				// A mesh with no materials of its own - every built-in.
+			if (mesh.DrawnWhole()) {
 				emit(
 					mesh.Whole,
 					texture,

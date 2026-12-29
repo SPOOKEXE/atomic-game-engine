@@ -294,6 +294,9 @@ namespace engine::render {
 		}
 		const SDL_GPUBufferBinding vertex{vertices, 0};
 		SDL_BindGPUVertexBuffers(pass, 0, &vertex, 1);
+		// These vertices are none of the mesh table's, so they have no channels there.
+		if (SDL_GPUBuffer *const none = State->EnsureEmptyStorage())
+			SDL_BindGPUVertexStorageBuffers(pass, 4, &none, 1);
 		const SDL_GPUBufferBinding index{indices, 0};
 		SDL_BindGPUIndexBuffer(pass, &index, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 		SDL_SetGPUViewport(pass, &Prepared.SceneViewport);

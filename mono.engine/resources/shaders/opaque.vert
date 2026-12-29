@@ -87,13 +87,14 @@ void main() {
 	vec3 scale = InstanceScale(instance);
 	vec4 rotation = InstanceRotation(instance);
 	vec4 channels[4];
+	vec3 paint = vec3(1.0);
 #ifdef FIN_VERTEX
 	if (piece) {
 		channels = vec4[4](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
 		PlacePiece(scale, rotation, SeenFrom(frame.Anchor, position, vec3(0.0)), channels);
 	} else
 #endif
-	LoadEditableAttributes(vertex, channels);
+	paint = LoadEditableAttributes(vertex, channels);
 	vec3 meshPosition = inPosition;
 	vec3 meshNormal = inNormal;
 	// A deformed part was skinned and deformed once by the post-skin stage.
@@ -105,6 +106,7 @@ void main() {
 
 	outNormal = InstanceWorldNormal(rotation, scale, meshNormal);
 	outColour = InstanceColour(instance);
+	outColour.rgb = AnchorLeavesTint(frame.Anchor) ? paint : outColour.rgb * paint;
 	outTexCoord = inTexCoord;
 	outAppearance = InstanceAppearance(instance);
 	outSurfaceColour = InstanceSurfaceColour(instance);

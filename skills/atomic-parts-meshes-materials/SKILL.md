@@ -76,7 +76,8 @@ Built-in looks, each taking `size` (metres, about the radius): `Outline`, `Burn`
 - Triangles face the side from which they wind counter-clockwise.
 - An edit made on the server reaches a client only for content parented where it is sent, such as
   `ReplicatedStorage`. For live animation, build the editable on each client.
-- `SetVertexColor` averages per triangle and makes one draw per colour. Use attributes for gradients.
+- An opaque mesh is one draw however many vertex colours it has, and they blend across a triangle. With any vertex
+  `Alpha`, or with `Packing`, each triangle has one colour and each colour is a draw.
 - `MaterialParameter` values are data. A new value compiles nothing, a new keyword set does.
 - `Model` has no `PrimaryPart`, `GetBoundingBox` or `ScaleTo`. Use `GetPivot`, `PivotTo`, `PivotOffset`.
 - Stamps are local to the machine that made them. Send the hit and stamp on each client.

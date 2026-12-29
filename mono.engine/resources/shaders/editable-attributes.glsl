@@ -1,4 +1,5 @@
-// Free float4 shader channels of an editable mesh, read by vertex id.
+// The float4 channels of an editable mesh, read by vertex id: four free ones for shaders,
+// and the colour each vertex is painted with (`assets::MeshData::PAINT`).
 //
 // `render::MeshTable::Attributes` lays the words out: a range count, the word
 // the values start at, one `{first vertex, vertex count, first record, mask}`
@@ -52,11 +53,13 @@ vec4 ReadEditableAttribute(uint base, uint mask, uint channel) {
 	));
 }
 
-void LoadEditableAttributes(uint vertex, out vec4 channels[4]) {
+// @return The paint, which the colour of the surface is multiplied by.
+vec3 LoadEditableAttributes(uint vertex, out vec4 channels[4]) {
 	uint base;
 	uint mask = FindEditableAttributes(vertex, base);
 	for (uint channel = 0u; channel < 4u; channel++)
 		channels[channel] = (mask & (1u << channel)) != 0u
 			? ReadEditableAttribute(base, mask, channel)
 			: vec4(0.0);
+	return (mask & 16u) != 0u ? ReadEditableAttribute(base, mask, 4u).rgb : vec3(1.0);
 }

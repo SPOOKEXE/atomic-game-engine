@@ -236,13 +236,19 @@ namespace engine::render {
 		// Number of palette entries a skinned instance must provide.
 		uint16_t JointCount = 0;
 
-		// Which of the four float4 shader channels this mesh carries. Absent
+		// Which of `assets::MeshData::Attributes` this mesh carries. Absent
 		// channels read as zero.
 		uint8_t AttributeMask = 0;
 		// The first of this mesh's records in the table's channel values: four
 		// floats for each channel of `AttributeMask`, vertex by vertex.
 		// Meaningless with no mask; see `MeshTable::ChannelOf`.
 		uint32_t AttributeFirst = 0;
+
+		// Whether a picture draws `Whole` at once and in white, and not one run after the
+		// other: there are none, or the vertices bring the colours the runs would have.
+		bool DrawnWhole() const {
+			return Runs.empty() || (AttributeMask & (1u << assets::MeshData::PAINT)) != 0;
+		}
 
 		// The morph targets of this mesh, or null for one without any. Another
 		// pointer is another set, so a reader keeps what it built from one.

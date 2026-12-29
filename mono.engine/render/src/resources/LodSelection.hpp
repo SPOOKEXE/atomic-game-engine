@@ -333,7 +333,7 @@ namespace engine::render {
 				});
 			};
 			if (mesh.Clusters.empty()) {
-				if (mesh.Runs.empty()) {
+				if (mesh.DrawnWhole()) {
 					addCommand(mesh.Whole, std::numeric_limits<uint32_t>::max(), nullptr);
 				} else {
 					for (uint32_t material = 0; material < mesh.Runs.size(); material++) {

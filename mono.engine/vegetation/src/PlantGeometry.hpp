@@ -8,7 +8,7 @@
 //               1 leaf, 2 petal, and wood by how banded its bark is, 0 to 0.9,
 //               with -0.5 for the ringed stem of a palm and -1 for a skin that is
 //               no bark.
-// `Colours` stays white: the renderer cuts a mesh into one draw per vertex colour.
+// `Colours` stays white, as the first channel holds the colour.
 
 #include <engine/core/types/CFrame.hpp>
 #include <engine/scene/editable/EditableMesh.hpp>

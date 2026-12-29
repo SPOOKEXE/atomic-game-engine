@@ -167,8 +167,8 @@ namespace engine::scene {
 		core::SharedArray<core::Vector2> UVs;
 
 		// Per-vertex colour, multiplied into whatever the part's own texture
-		// samples - `assets::Submesh::BaseColour` one level down, spread
-		// across the vertices instead of held once for the whole run.
+		// samples, and blended across each triangle. A mesh with transparent or
+		// packed vertices has one colour a triangle, the mean of its corners.
 		core::SharedArray<core::Color3> Colours;
 
 		// Per-vertex transparency, parallel to `Colours` and kept apart from it

@@ -402,3 +402,52 @@ TEST_CASE("welded seam duplicates collapse together and keep the seam closed", "
 	MeshData refused;
 	CHECK_FALSE(ReduceMesh(source, 0.25f, refused, MeshReduction::Decimation, {}, {shorter, nullptr}));
 }
+
+TEST_CASE("a painted mesh is reduced as one surface and keeps its paint", "[assets][mesh-decimate]") {
+	using engine::assets::MeshData;
+	constexpr size_t CELLS = 16;
+	// Each triangle has a submesh of its own, as a smooth gradient gives an editable mesh.
+	const auto painted = [](auto &&colourOf) {
+		MeshData mesh = Grid(CELLS);
+		for (const auto &vertex : mesh.Vertices)
+			mesh.Attributes[MeshData::PAINT].push_back(colourOf(vertex.Position[0] / float(CELLS)));
+		for (uint32_t first = 0; first < mesh.Indices.size(); first += 3) {
+			mesh.Submeshes.push_back({first, 3, "", ""});
+			mesh.Submeshes.back().BaseColour[0] = float(first) / float(mesh.Indices.size());
+		}
+		return mesh;
+	};
+	using Colour = std::array<float, 4>;
+
+	const MeshData gradient = painted([](float along) { return Colour{along, 0.0f, 0.0f, 1.0f}; });
+	MeshData unpainted = gradient;
+	unpainted.Attributes[MeshData::PAINT].clear();
+	MeshData kept, reduced;
+	REQUIRE(engine::assets::ReduceMesh(unpainted, 0.5f, kept));
+	CHECK(kept.Indices.size() == gradient.Indices.size());
+	REQUIRE(engine::assets::ReduceMesh(gradient, 0.5f, reduced));
+	CHECK(reduced.Indices.size() <= gradient.Indices.size() * 6 / 10);
+	const auto &paint = reduced.Attributes[MeshData::PAINT];
+	REQUIRE(paint.size() == reduced.Vertices.size());
+	size_t wrong = 0;
+	// A blend of vertices has the blend of their colours, and this colour is a line.
+	for (size_t vertex = 0; vertex < paint.size(); vertex++)
+		wrong += std::abs(paint[vertex][0] - reduced.Vertices[vertex].Position[0] / float(CELLS)) > 1e-3f ||
+				 std::abs(paint[vertex][3] - 1.0f) > 1e-3f;
+	CHECK(wrong == 0);
+	// The triangles that are left are still found by their submeshes.
+	size_t covered = 0;
+	for (const auto &submesh : reduced.Submeshes)
+		covered += submesh.IndexCount;
+	CHECK(covered == reduced.Indices.size());
+
+	// Where one colour stops at once the edge stays, and only what is on its sides goes.
+	const MeshData striped =
+		painted([](float along) { return along < 0.5f ? Colour{1, 0, 0, 1} : Colour{0, 0, 1, 1}; });
+	REQUIRE(engine::assets::ReduceMesh(striped, 0.5f, reduced));
+	CHECK(reduced.Indices.size() < striped.Indices.size() * 8 / 10);
+	size_t mixed = 0;
+	for (const auto &colour : reduced.Attributes[MeshData::PAINT])
+		mixed += std::abs(colour[0] - 1.0f) > 1e-3f && std::abs(colour[2] - 1.0f) > 1e-3f;
+	CHECK(mixed == 0);
+}

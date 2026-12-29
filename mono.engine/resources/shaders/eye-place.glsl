@@ -6,11 +6,15 @@
 #ifndef EYE_PLACE
 #define EYE_PLACE
 struct PassAnchor {
-	// A place near the eye.
+	// A place near the eye. w: 1 for a pass that wants colours without the instance's tint.
 	vec4 Place;
 	// Where the matrix puts it.
 	vec4 Clip;
 };
+
+bool AnchorLeavesTint(PassAnchor anchor) {
+	return anchor.Place.w > 0.5;
+}
 
 // @param place Where the thing is in the world.
 // @param offset From there to the vertex.

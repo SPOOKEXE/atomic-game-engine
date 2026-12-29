@@ -52,6 +52,7 @@ void main() {
 	vec3 meshNormal = PackedNormal(vertex);
 	outNormal = InstanceWorldNormal(rotation, scale, meshNormal);
 	outColour = InstanceColour(instance);
+	if (AnchorLeavesTint(frame.Anchor)) outColour.rgb = vec3(1.0);
 	outTexCoord = PackedUV(vertex);
 	outAppearance = InstanceAppearance(instance);
 	outSurfaceColour = InstanceSurfaceColour(instance);

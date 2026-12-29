@@ -1125,7 +1125,7 @@ namespace engine::render {
 								lateArgRuns[argument] = runIndex;
 								argument++;
 							};
-							if (runMesh.Runs.empty()) {
+							if (runMesh.DrawnWhole()) {
 								emitArgs(runMesh.Whole);
 							} else {
 								for (const MeshRange &range : runMesh.Runs) {

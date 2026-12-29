@@ -192,36 +192,18 @@ namespace engine::render {
 				if (!target.Deltas.empty()) built.Morphs.push_back(std::move(target));
 			}
 
-		// **One submesh run per distinct triangle colour, rather than one run
-		// carrying the average of the whole mesh.**
+		// One submesh for each distinct triangle colour, the mean of its corners, and for an
+		// opaque mesh of more than one colour also the paint of every vertex.
 		//
-		// `assets::MeshVertex` has no colour field - `render::MeshTable` was
-		// built for imported content, where a colour belongs to a material and
-		// not to a vertex - so a per-vertex paint job cannot survive as one. It
-		// does not follow that it has to collapse to a single average: an
-		// `assets::Submesh` carries its own `BaseColour`, `MeshTable::Add` turns
-		// every submesh into its own draw run with its own colour, and a mesh
-		// may have as many runs as it likes.
+		// A picture draws a painted mesh at once and blends the paint across each triangle.
+		// The submeshes are for what has one colour a triangle, such as the rays, and for the
+		// meshes that carry no paint: a see-through one, as the alpha rules of a surface read
+		// the opacity of a submesh and not of a vertex, and a packed one, whose format has no
+		// channels.
 		//
-		// **Averaging the whole mesh made every script-built mesh one flat
-		// colour**, which is the difference between a terrain heightfield that
-		// reads as sand, grass, rock and snow and one that reads as a single mud
-		// brown - and between a mirror ball with sixteen tinted facets and a
-		// uniformly grey sphere. Neither looked like a missing feature; both
-		// looked like the colours had simply been authored badly.
-		//
-		// A triangle's colour is the average of its three corners, which is the
-		// same reduction as before at the only scale where it loses nothing: a
-		// mesh painted a colour per face has three identical corners per face and
-		// comes through exactly. A smooth gradient across a shared vertex still
-		// bands, and that is the honest limit of a vertex format with no colour
-		// in it.
-		//
-		// **Quantised to eight bits a channel before grouping**, because that is
-		// the precision the colour is eventually shown at, and grouping on raw
-		// floats would mint a separate draw run for two colours nothing can tell
-		// apart. Runs are emitted in first-appearance order so two conversions of
-		// the same mesh produce byte-identical output.
+		// Colours are told apart by eight bits a channel, the precision they are shown at.
+		// Submeshes come in the order their colours are first seen, so two conversions of
+		// one mesh are the same bytes.
 		if (!mesh.Colours.empty() && built.Indices.size() >= 3) {
 			struct ColourRun {
 				float Red = 0.0f;
@@ -330,6 +312,17 @@ namespace engine::render {
 				ordered.insert(ordered.end(), run.Indices.begin(), run.Indices.end());
 			}
 			built.Indices = std::move(ordered);
+
+			const bool opaque =
+				std::ranges::all_of(runs, [&](const ColourRun &run) { return quantise(run.Alpha) == 255; });
+			if (runs.size() > 1 && opaque && !mesh.Packing.Enabled()) {
+				auto &paint = built.Attributes[engine::assets::MeshData::PAINT];
+				paint.reserve(built.Vertices.size());
+				for (size_t vertex = 0; vertex < built.Vertices.size(); vertex++) {
+					const engine::core::Color3 &colour = colourOf(vertex);
+					paint.push_back({colour.R, colour.G, colour.B, 1.0f});
+				}
+			}
 		}
 
 		built.ComputeBounds();

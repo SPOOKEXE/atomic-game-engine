@@ -83,7 +83,8 @@ namespace {
 		for (uint32_t vertex = 0; vertex + 2 < vertices; ++vertex)
 			mesh.Indices.insert(mesh.Indices.end(), {vertex, vertex + 1, vertex + 2});
 		if (channels)
-			for (size_t channel = 0; channel < mesh.Attributes.size(); channel += int(seed) % 2 == 0 ? 2 : 1)
+			for (size_t channel = 0; channel < assets::MeshData::SHADER_CHANNELS;
+				 channel += int(seed) % 2 == 0 ? 2 : 1)
 				for (uint32_t vertex = 0; vertex < vertices; ++vertex)
 					mesh.Attributes[channel].push_back({seed, float(channel), float(vertex), 1});
 		mesh.ComputeBounds();

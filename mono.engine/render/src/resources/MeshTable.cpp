@@ -59,6 +59,10 @@ namespace engine::render {
 			for (size_t at = 0; at < mesh.Vertices.size(); at += vertexStep)
 				for (const float value : mesh.Vertices[at].Position)
 					add(std::bit_cast<uint32_t>(value));
+			for (const auto &channel : mesh.Attributes)
+				for (size_t at = 0; at < channel.size(); at += vertexStep)
+					for (const float value : channel[at])
+						add(std::bit_cast<uint32_t>(value));
 			const size_t indexStep = mesh.Indices.size() / 256 + 1;
 			for (size_t at = 0; at < mesh.Indices.size(); at += indexStep)
 				add(mesh.Indices[at]);
@@ -128,7 +132,8 @@ namespace engine::render {
 					});
 				}
 			};
-			if (mesh.Submeshes.empty()) {
+			// As `MeshEntry::DrawnWhole` has it.
+			if (mesh.Submeshes.empty() || !mesh.Attributes[assets::MeshData::PAINT].empty()) {
 				addRange(0, static_cast<uint32_t>(mesh.Indices.size()), std::numeric_limits<uint32_t>::max());
 				return;
 			}
@@ -1119,6 +1124,10 @@ namespace engine::render {
 			HostIndices.begin() + static_cast<ptrdiff_t>(indexAt + entry.Whole.IndexCount)
 		);
 		copied.JointCount = entry.JointCount;
+		for (uint32_t channel = 0; channel < copied.Attributes.size(); ++channel)
+			if (const MeshChannel values = ChannelOf(entry, channel))
+				for (size_t vertex = 0; vertex < values.Count; ++vertex)
+					std::copy_n(values[vertex], 4, copied.Attributes[channel].emplace_back().begin());
 		if (entry.Morphs != nullptr) copied.Morphs = *entry.Morphs;
 		for (size_t index = 0; index < entry.Runs.size(); ++index) {
 			const MeshRange &run = entry.Runs[index];
