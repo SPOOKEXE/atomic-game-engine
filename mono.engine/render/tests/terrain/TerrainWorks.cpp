@@ -113,7 +113,8 @@ TEST_CASE("roads and pads are covered with their layer near by and far off", "[r
 	// From 1400 metres a pixel is 1.8 metres wide, and from 2800 it is wider than the road.
 	constexpr float HEIGHTS[]{1'400.0f, 2'800.0f};
 	std::vector<uint8_t> far[2];
-	for (int at = 0; at < 2; ++at) far[at] = look(HEIGHTS[at], at == 0 ? "works-far.bmp" : "works-further.bmp");
+	for (int at = 0; at < 2; ++at)
+		far[at] = look(HEIGHTS[at], at == 0 ? "works-far.bmp" : "works-further.bmp");
 
 	// Moved, it is somewhere else at once and nowhere twice.
 	way.Points = {{-300.0f, 200.0f}, {-20.0f, -10.0f}, {300.0f, -200.0f}};
