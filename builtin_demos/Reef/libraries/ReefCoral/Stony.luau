@@ -133,7 +133,8 @@ function Stony.Table(seed: number, level: number): Mesh.Builder
 		for finger = 1, many do
 			local share = math.sqrt((finger - 0.3) / many)
 			local round = finger * GOLDEN + Chance(seed, finger, plate + 20) * 0.35
-			local at = top(round, share * 0.985)
+			-- Its foot stays off the plate's other side, which is flat between the few points it has.
+			local at = top(round, share * 0.985) + Vector3.yAxis * Pick(level, 0.008, 0.016, 0.03)
 			local out = v3(math.cos(round), 0, -math.sin(round))
 			local lean = share ^ 5
 			local way = (Vector3.yAxis * (1 - 0.75 * lean) + out * (0.15 + 0.9 * lean) + v3(Chance(seed, finger, 31) - 0.5, 0, Chance(seed, finger, 32) - 0.5) * 0.5).Unit
@@ -412,7 +413,7 @@ function Stony.Rubble(seed: number, level: number): Mesh.Builder
 		local bend = v3(-way.Z, 0.3, way.X) * long * 0.3 * (Chance(seed, piece, 5) - 0.5)
 		Shapes.Limb(b, {
 			At = { at - way * long, at + bend, at + way * long }, Radius = { thick * 0.7, thick, thick * 0.6 }, Sides = Pick(level, 5, 4, 3),
-			Own = Chance(seed, piece, 6), Open = { 0.7, 0.8 }, Tip = { 0.5, 0.75 },
+			Own = Chance(seed, piece, 6), Open = { 0.85, 0.95 }, Tip = { 0.85, 1 }, Lift = 1.2,
 		})
 	end
 	return b

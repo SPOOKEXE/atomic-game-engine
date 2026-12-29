@@ -84,6 +84,9 @@ do
 		end
 	end
 end
+-- Where the sand falls away, in front of the eye as it goes out over the drop.
+head(39.6, -14, -3.4, 2.6, 2.7, 2.8)
+head(37.6, -13.6, 1.4, 1.2, 1.3, 1.1)
 
 -- The heads that reach into a square of the floor, so that a place asks only those. Past `FAR` metres nobody needs
 -- to know how far a rock is.

@@ -6,9 +6,9 @@ local Look = require(script.Parent.Parent.ReefKit.Look)
 
 local Looks = {}
 
--- White sand throws light up from below, which no other light here does. `RAISED(albedo, normal, open)`.
+-- White sand throws light up from below, which no other light here does. `RAISED(colour, normal, open)`.
 local BELOW = [[
-#define RAISED(colour, n, open) ((colour) * vec3(0.10, 0.17, 0.17) * (0.5 - 0.5 * (n).y) * (open))
+#define RAISED(colour, n, open) ((colour) * vec3(0.17, 0.30, 0.31) * (0.5 - 0.5 * (n).y) * (0.3 + 0.7 * (open)))
 ]]
 
 -- Limestone under a thin skin of polyps. Nothing here moves.
@@ -56,7 +56,7 @@ void Surface(SurfaceInput i, inout SurfaceOutput o) {
 	o.Specular = wet;
 	o.Occlusion = open * mix(0.6, 1.0, smoothstep(0.05, 0.5, held.x));
 	o.Scattering = bleed * (0.5 + 0.5 * tip);
-	o.Emissive = RAISED(o.Albedo, n, open);
+	o.Emissive = RAISED(colour, n, open);
 }
 ]]
 

@@ -249,7 +249,7 @@ local function Plant(kind: Kind, frame: CFrame, normal: Vector3, size: number, i
 	local seed = index % kind.Seeds + 1
 	-- The dark between small ones is in their points already.
 	local finest = LevelAt(nearest, large, fine)
-	local shade = if finest == 0 then size * kind.Tall > 0.1 elseif finest == 1 then size * kind.Tall > 0.24 else size * kind.Wide > 0.55
+	local shade = if finest == 0 then size * kind.Tall > 0.1 elseif finest == 1 then size * kind.Tall > 0.24 else size * kind.Wide > 0.55 and size * kind.Tall > 0.12
 	Beds.Add(
 		Family(kind),
 		seed,
