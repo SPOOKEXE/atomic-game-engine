@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -205,10 +204,6 @@ namespace engine::physics {
 		}
 	}
 
-	bool FirmRow(const JointBlock &joint, size_t lane) {
-		return std::isinf(joint.Lower[lane]) && std::isinf(joint.Upper[lane]);
-	}
-
 	void ClusterJoints(RigidBlocks &p) {
 		static thread_local clusters::Workspace owned;
 		clusters::Workspace &work = owned;
@@ -246,5 +241,6 @@ namespace engine::physics {
 		p.Holds.resize(p.ClusterBodies.size());
 		p.Couplings.resize(work.FirstBlock);
 		p.Rows.resize(p.Clusters.empty() ? 0 : p.Joints.size());
+		p.Answers.resize(p.Rows.size());
 	}
 }

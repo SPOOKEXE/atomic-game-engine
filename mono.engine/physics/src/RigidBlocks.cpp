@@ -591,13 +591,18 @@ namespace engine::physics {
 					continue;
 				}
 				const JointBlock &j = p.Joints[touch.Index()];
-				float impulse[LANES], stiffness[LANES];
-				Respond(j, p.Velocities[j.A], p.Velocities[j.B], impulse, stiffness);
+				const uint32_t other = second ? j.A : j.B;
+				// No velocity moves until all of the cluster is gathered, and its bodies are
+				// gathered in the order of their places.
+				ClusterAnswer &answer = p.Answers[touch.Index()];
+				if (other >= movable || p.Clustered[other].Place > here.Place)
+					Respond(j, p.Velocities[j.A], p.Velocities[j.B], answer.Impulse, answer.Stiffness);
+				const float (&impulse)[LANES] = answer.Impulse;
+				const float (&stiffness)[LANES] = answer.Stiffness;
 				const float (&mine)[3][LANES] = second ? j.AngularB : j.AngularA;
 				const double sign = second ? 1.0 : -1.0;
 				const ClusterLink *link = nullptr;
 				if constexpr (Matrix) {
-					const uint32_t other = second ? j.A : j.B;
 					link = other < movable ? LinkTo(p, member, p.Clustered[other].Place) : nullptr;
 					ClusterRows &rows = p.Rows[touch.Index()];
 					std::copy_n(&mine[0][0], 3 * LANES, second ? &rows.AngularB[0][0] : &rows.AngularA[0][0]);

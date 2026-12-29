@@ -199,6 +199,7 @@ namespace engine::physics {
 			visit(state.Blocks.Holds);
 			visit(state.Blocks.Couplings);
 			visit(state.Blocks.Rows);
+			visit(state.Blocks.Answers);
 			visit(state.Order.Slot);
 			visit(state.Order.Body);
 			visit(state.Order.Contacts);

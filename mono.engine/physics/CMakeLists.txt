@@ -54,3 +54,10 @@ mono_add_library(physics
 		# same surface light does, so a body goes where the lens showed it.
 		Engine::wormhole
 )
+
+# GCC takes a function another file can see for one another shared library may replace, and
+# works none of them into their callers. None is replaced here, and the solver is many small
+# functions: a tick of `JointChainStress` costs 5 % less.
+if(MONO_OPTIMISE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+	target_compile_options(engine_physics PRIVATE -fno-semantic-interposition)
+endif()

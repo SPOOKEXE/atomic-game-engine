@@ -51,12 +51,21 @@ namespace engine::physics {
 		// nor removes energy; a stiffer one would overshoot within the step.
 		constexpr float EXPLICIT_SPRING_LIMIT = 1.0f;
 
-		float Component(const Vector3 &vector, size_t index) {
+		inline float Component(const Vector3 &vector, size_t index) {
 			return index == 0 ? vector.X : (index == 1 ? vector.Y : vector.Z);
 		}
 
-		std::array<Vector3, 3> AxesOf(const CFrame &frame) {
-			return {frame.RightVector(), frame.UpVector(), frame.VectorToWorldSpace(Vector3::ZAxis)};
+		// Where a unit turn takes the three axes. `CFrame::VectorToWorldSpace` of each with the
+		// products by zero left out, to the same bit. Every sweep asks this of every turned joint.
+		inline std::array<Vector3, 3> AxesOf(const glm::quat &q) {
+			const float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z;
+			const float xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z;
+			const float wx = q.x * q.w, wy = q.y * q.w, wz = q.z * q.w;
+			return {
+				Vector3{1.0f + (-yy - zz) * 2.0f, (wz + xy) * 2.0f, (xz - wy) * 2.0f},
+				Vector3{(xy - wz) * 2.0f, 1.0f + (-zz - xx) * 2.0f, (wx + yz) * 2.0f},
+				Vector3{(wy + xz) * 2.0f, (yz - wx) * 2.0f, 1.0f + (-xx - yy) * 2.0f},
+			};
 		}
 
 		// The signed angle of a unit quaternion's twist about local axis `index`.
@@ -113,48 +122,67 @@ namespace engine::physics {
 			};
 		}
 
+		// The directions the angular rows of a joint act along, at one pose of its first end.
+		// `relative` is the second end's turn as the first sees it.
+		std::array<Vector3, 3>
+		TurnsOf(const JointShape &shape, const std::array<Vector3, 3> &axes, const glm::quat &relative) {
+			if (!shape.Bends) return axes;
+			std::array<Vector3, 3> turns;
+			for (size_t axis = 0; axis < 3; axis++) {
+				const Vector3 local = TwistDirection(relative, axis);
+				turns[axis] = axes[0] * local.X + axes[1] * local.Y + axes[2] * local.Z;
+			}
+			return turns;
+		}
+
+		// How far the two ends are turned apart about each axis that has its bit in `wanted`, and
+		// zero for the rest. A hinge's locked axes are held by keeping the two frames' open axes
+		// parallel; read off the relative turn they would mix in the hinge's own once that is
+		// large.
+		std::array<float, 3> AnglesOf(
+			const JointShape &shape,
+			const std::array<Vector3, 3> &axes,
+			const glm::quat &second,
+			const glm::quat &relative,
+			uint32_t wanted
+		) {
+			const size_t hinge = shape.Hinge;
+			const Vector3 tilt = hinge < 3 ? axes[hinge].Cross(AxesOf(second)[hinge]) : Vector3{};
+			std::array<float, 3> angles{};
+			for (size_t axis = 0; axis < 3; axis++)
+				if ((wanted >> axis & 1u) != 0)
+					angles[axis] = hinge < 3 && axis != hinge ? tilt.Dot(axes[axis]) : Twist(relative, axis);
+			return angles;
+		}
+
 		// The six errors of a joint at one pose, and the directions they are read
 		// along.
 		struct Errors {
-			std::array<Vector3, 3> Axes;
-			// The directions of the linear rows, if not `Axes`.
+			// The directions of the linear rows.
 			std::array<Vector3, 3> Along;
 			// The directions of the angular rows.
 			std::array<Vector3, 3> Turns;
 			Vector3 Separation;
 			float Linear[3] = {};
-			float Angular[3] = {};
+			std::array<float, 3> Angular{};
 		};
 
-		// A hinge's locked axes are held by keeping the two frames' open axes
-		// parallel; read off the relative turn they would mix in the hinge's own
-		// once that is large.
 		Errors Measure(
 			const JointShape &shape,
 			const glm::quat &first,
 			const glm::quat &second,
 			const Vector3 &separation
 		) {
-			Errors at;
-			at.Axes = AxesOf(CFrame({}, first));
-			at.Along = at.Axes;
-			if (!shape.Follows) at.Along = {Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
-			at.Turns = at.Axes;
-			at.Separation = separation;
-			const size_t hinge = shape.Hinge;
+			const std::array<Vector3, 3> axes = AxesOf(first);
 			const glm::quat relative = ShortWay(glm::conjugate(first) * second);
-			if (shape.Bends)
-				for (size_t axis = 0; axis < 3; axis++) {
-					const Vector3 local = TwistDirection(relative, axis);
-					at.Turns[axis] = at.Axes[0] * local.X + at.Axes[1] * local.Y + at.Axes[2] * local.Z;
-				}
-			const Vector3 tilt =
-				hinge < 3 ? at.Axes[hinge].Cross(AxesOf(CFrame({}, second))[hinge]) : Vector3{};
-			for (size_t axis = 0; axis < 3; axis++) {
+			Errors at;
+			at.Along = axes;
+			if (!shape.Follows) at.Along = {Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
+			at.Turns = TurnsOf(shape, axes, relative);
+			at.Separation = separation;
+			for (size_t axis = 0; axis < 3; axis++)
 				at.Linear[axis] = separation.Dot(at.Along[axis]);
-				at.Angular[axis] =
-					hinge < 3 && axis != hinge ? tilt.Dot(at.Axes[axis]) : Twist(relative, axis);
-			}
+			at.Angular = AnglesOf(shape, axes, second, relative, 0b111);
 			return at;
 		}
 
@@ -197,41 +225,28 @@ namespace engine::physics {
 			return v + (across * turn.w + axis.Cross(across)) * 2.0f;
 		}
 
-		// The joint after `seconds` at the two velocities. `turned` is whether any
-		// row reads the two frames' orientations: one that does not, like a ball
-		// socket's, needs only where the two ends are.
+		// Where the two ends of a joint are after `seconds` at the two velocities.
 		struct Pose {
+			glm::quat SpinA;
+			glm::quat SpinB;
 			Vector3 LeverA;
 			Vector3 LeverB;
-			Vector3 Apart;
-			Errors At;
+			Vector3 Separation;
 
-			Pose(
-				const JointShape &shape,
-				const BlockVelocity &a,
-				const BlockVelocity &b,
-				float seconds,
-				bool turned
-			) {
-				const glm::quat turnA = Turned(a.Angular, seconds), turnB = Turned(b.Angular, seconds);
-				LeverA = Rotate(turnA, shape.LeverA);
-				LeverB = Rotate(turnB, shape.LeverB);
-				Apart = shape.Apart + (b.Linear - a.Linear) * seconds;
-				const Vector3 separation = Apart + LeverB - LeverA;
-				if (turned) {
-					At = Measure(
-						shape,
-						glm::normalize(turnA * shape.TurnA),
-						glm::normalize(turnB * shape.TurnB),
-						separation
-					);
-					return;
-				}
-				At.Along = {Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
-				At.Separation = separation;
-				for (size_t axis = 0; axis < 3; axis++)
-					At.Linear[axis] = Component(separation, axis);
+			Pose(const JointShape &shape, const BlockVelocity &a, const BlockVelocity &b, float seconds)
+				: SpinA(Turned(a.Angular, seconds)), SpinB(Turned(b.Angular, seconds)),
+				  LeverA(Rotate(SpinA, shape.LeverA)), LeverB(Rotate(SpinB, shape.LeverB)),
+				  Separation(shape.Apart + (b.Linear - a.Linear) * seconds + LeverB - LeverA) {}
+
+			// The two attachments' orientations there.
+			//@{
+			glm::quat First(const JointShape &shape) const {
+				return glm::normalize(SpinA * shape.TurnA);
 			}
+			glm::quat Second(const JointShape &shape) const {
+				return glm::normalize(SpinB * shape.TurnB);
+			}
+			//@}
 		};
 
 		// A direction, and the error along it at the start and end of the step.
@@ -534,30 +549,58 @@ namespace engine::physics {
 	AimJoint(const JointShape &shape, const BlockVelocity &a, const BlockVelocity &b, JointBlock &block) {
 		using core::Vector3;
 		const auto turns = [&block](size_t lane) { return block.Row[lane] / 3 % 2 != 0; };
-		bool turned = shape.Follows;
+		// The angular axes some row holds.
+		uint32_t wanted = 0;
 		for (size_t lane = 0; lane < block.Rows; lane++)
-			turned = turned || turns(lane);
-		const rows::Pose end(shape, a, b, shape.Delta, turned);
-		const rows::Pose aim(shape, a, b, shape.Delta * JOINT_AIM, turned);
+			if (turns(lane)) wanted |= 1u << block.Row[lane] % 3;
+		// The errors are those the step ends with, and the directions those it is on its way at.
+		// Neither pose needs the other half, and a joint no row of which reads how its ends are
+		// turned, like a ball socket, needs only where they are.
+		const rows::Pose end(shape, a, b, shape.Delta);
+		const rows::Pose aim(shape, a, b, shape.Delta * JOINT_AIM);
+		std::array<Vector3, 3> alongEnd{Vector3::XAxis, Vector3::YAxis, Vector3::ZAxis};
+		std::array<Vector3, 3> alongAim = alongEnd, turnsAim{};
+		std::array<float, 3> angles{};
+		if (wanted != 0 || shape.Follows) {
+			const glm::quat first = end.First(shape);
+			const std::array<Vector3, 3> axes = rows::AxesOf(first);
+			if (wanted != 0) {
+				const glm::quat second = end.Second(shape);
+				const glm::quat relative = rows::ShortWay(glm::conjugate(first) * second);
+				angles = rows::AnglesOf(shape, axes, second, relative, wanted);
+			}
+			const glm::quat firstAim = aim.First(shape);
+			const std::array<Vector3, 3> axesAim = rows::AxesOf(firstAim);
+			turnsAim = axesAim;
+			if (wanted != 0 && shape.Bends)
+				turnsAim = rows::TurnsOf(
+					shape, axesAim, rows::ShortWay(glm::conjugate(firstAim) * aim.Second(shape))
+				);
+			if (shape.Follows) {
+				alongEnd = axes;
+				alongAim = axesAim;
+			}
+		}
 		// Both levers reach the second anchor, so the pair's push on each other
 		// passes through one point and turns nothing as a whole.
-		const Vector3 reach = aim.LeverA + aim.At.Separation - shape.Gap;
+		const Vector3 reach = aim.LeverA + aim.Separation - shape.Gap;
 		for (size_t lane = 0; lane < block.Rows; lane++) {
 			const size_t axis = block.Row[lane] % 3;
 			Vector3 along, turnA, turnB;
 			float error = 0.0f;
 			if (turns(lane)) {
-				turnA = turnB = aim.At.Turns[axis];
+				turnA = turnB = turnsAim[axis];
 				// Measured from where the step began, so an angle passing the half
 				// turn does not read as a whole one back.
-				error = shape.Angular[axis] + rows::Wrapped(end.At.Angular[axis] - shape.Angular[axis]);
+				error = shape.Angular[axis] + rows::Wrapped(angles[axis] - shape.Angular[axis]);
 			} else {
-				along = aim.At.Along[axis];
-				error = end.At.Linear[axis];
+				along = alongAim[axis];
 				if (shape.Rope) {
-					const float length = aim.At.Separation.Magnitude();
-					if (length > rows::MINIMUM_ROPE_LENGTH) along = aim.At.Separation / length;
-					error = end.At.Separation.Magnitude();
+					const float length = aim.Separation.Magnitude();
+					if (length > rows::MINIMUM_ROPE_LENGTH) along = aim.Separation / length;
+					error = end.Separation.Magnitude();
+				} else {
+					error = end.Separation.Dot(alongEnd[axis]);
 				}
 				turnA = reach.Cross(along);
 				turnB = aim.LeverB.Cross(along);
@@ -620,12 +663,10 @@ namespace engine::physics {
 		core::Vector3 tilt;
 		glm::quat ended1 = active.Frame1.Rotation();
 		if (tilted) {
-			const glm::quat righted = openTurns == 0
-										  ? shape.TurnA * glm::conjugate(shape.TurnB)
-										  : rows::Between(
-												rows::AxesOf(core::CFrame({}, shape.TurnB))[openTurn],
-												rows::AxesOf(core::CFrame({}, shape.TurnA))[openTurn]
-											);
+			const glm::quat righted =
+				openTurns == 0
+					? shape.TurnA * glm::conjugate(shape.TurnB)
+					: rows::Between(rows::AxesOf(shape.TurnB)[openTurn], rows::AxesOf(shape.TurnA)[openTurn]);
 			tilt = rows::Spun(righted) * -1.0f;
 			const glm::quat before = shape.TurnB;
 			shape.TurnB = glm::normalize(righted * before);

@@ -298,6 +298,13 @@ namespace engine::physics {
 		float AngularB[3][JointBlock::LANES];
 	};
 
+	// What a joint's rows answer at the velocities a sweep of its cluster starts from. Both of
+	// its bodies read it.
+	struct ClusterAnswer {
+		float Impulse[JointBlock::LANES];
+		float Stiffness[JointBlock::LANES];
+	};
+
 	// Which cluster a body is in, counted from one, or zero, and where.
 	struct ClusterPlace {
 		uint32_t Cluster = 0;
@@ -349,6 +356,7 @@ namespace engine::physics {
 		std::vector<ClusterMatrix> Couplings;
 		// Per joint.
 		std::vector<ClusterRows> Rows;
+		std::vector<ClusterAnswer> Answers;
 		//@}
 		BlockTimes Times;
 	};
