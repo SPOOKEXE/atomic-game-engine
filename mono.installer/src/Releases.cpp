@@ -35,6 +35,13 @@ namespace installer {
 			error = std::string("release is not JSON: ") + exception.what();
 			return false;
 		}
+		if (parsed.is_array()) {
+			if (parsed.empty()) {
+				error = "the repository has no releases";
+				return false;
+			}
+			parsed = nlohmann::json(parsed.front());
+		}
 		if (!parsed.is_object() || !parsed.contains("tag_name") || !parsed["tag_name"].is_string()) {
 			error = "release answer has no tag_name";
 			return false;
@@ -163,6 +170,35 @@ namespace installer {
 		return true;
 	}
 
+	std::string ManifestName(std::string_view platform) {
+		return "manifest-" + std::string(platform) + ".json";
+	}
+
+	bool LoadManifest(const Release &release, std::string_view platform, const TextFetcher &fetch, Manifest &out,
+					  std::string &error) {
+		const std::string name = ManifestName(platform);
+		for (const ReleaseAsset &asset : release.Assets) {
+			if (asset.Name != name) continue;
+			std::string text;
+			if (!fetch(asset.Url, text, error) || !ParseManifest(text, out, error)) return false;
+			if (out.Platform != platform) {
+				error = name + " describes " + out.Platform;
+				return false;
+			}
+			return true;
+		}
+		const std::string marker = "-" + std::string(platform) + ".";
+		std::map<std::string, std::string> digests;
+		for (const ReleaseAsset &asset : release.Assets) {
+			if (!asset.Name.ends_with(".sha256") || asset.Name.find(marker) == std::string::npos) continue;
+			std::string text;
+			if (!fetch(asset.Url, text, error)) return false;
+			const std::string digest = ParseSha256Sidecar(text);
+			if (!digest.empty()) digests[asset.Name.substr(0, asset.Name.size() - 7)] = digest;
+		}
+		return ComponentsFromRelease(release, platform, digests, out, error);
+	}
+
 	bool ParseReleaseTags(std::string_view json, std::vector<std::string> &tags, std::string &error) {
 		tags.clear();
 		try {
@@ -188,7 +224,7 @@ namespace installer {
 	}
 
 	std::string LatestReleaseUrl(std::string_view repo) {
-		return "https://api.github.com/repos/" + std::string(repo) + "/releases/latest";
+		return "https://api.github.com/repos/" + std::string(repo) + "/releases?per_page=1";
 	}
 
 	std::string ReleaseUrl(std::string_view repo, std::string_view tag) {

@@ -4,7 +4,7 @@
 // JSON through `engine::net::fetch` and hands the text to these functions,
 // which keeps the release rules testable against fixtures.
 //
-// A release may carry a `manifest.json` asset naming every component
+// A release may carry a `manifest-<platform>.json` asset naming every component
 // archive with its SHA-256. Without one, components are synthesised from
 // the archive asset names plus their `.sha256` sidecars, and a component
 // whose digest is missing is not offered rather than offered unverified.
@@ -13,6 +13,7 @@
 // @since v0.29
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -48,7 +49,7 @@ namespace installer {
 		std::vector<std::string> Requires;
 	};
 
-	// A parsed `manifest.json`, or one synthesised from release assets.
+	// A parsed `manifest-<platform>.json`, or one synthesised from release assets.
 	struct Manifest {
 		std::string Version;
 		std::string Platform;
@@ -57,10 +58,14 @@ namespace installer {
 		std::vector<ManifestComponent> Components;
 	};
 
-	// Parse a GitHub release API answer.
+	// Fetch `url` as text. Returns false and fills `error` on failure.
+	using TextFetcher = std::function<bool(const std::string &url, std::string &body, std::string &error)>;
+
+	// Parse a GitHub release API answer: one release, or a list whose first
+	// entry is taken.
 	bool ParseRelease(std::string_view json, Release &out, std::string &error);
 
-	// Parse a `manifest.json` asset.
+	// Parse a `manifest-<platform>.json` asset.
 	bool ParseManifest(std::string_view json, Manifest &out, std::string &error);
 
 	// The digest from a `.sha256` sidecar (`<hex>  <filename>`), or empty
@@ -74,12 +79,23 @@ namespace installer {
 							   const std::map<std::string, std::string> &digests, Manifest &out,
 							   std::string &error);
 
+	// The manifest asset for a platform. Every platform's build uploads into one
+	// release, so the name says which one it describes.
+	std::string ManifestName(std::string_view platform);
+
+	// The components a release offers for `platform`: from its manifest, or from
+	// the archives' digest sidecars when it has none.
+	bool LoadManifest(const Release &release, std::string_view platform, const TextFetcher &fetch, Manifest &out,
+					  std::string &error);
+
 	// Parse the tag names from a `releases` list answer, in the order the
 	// API returned them (newest first). An empty list is a refusal, not a
 	// result: a repository with no releases has nothing to select.
 	bool ParseReleaseTags(std::string_view json, std::vector<std::string> &tags, std::string &error);
 
-	// The API URL for the latest release of `owner/name`.
+	// The API URL for the latest release of `owner/name`, as a list of one. Not
+	// `/releases/latest`, which leaves out prereleases and answers 404 for a
+	// repository that has published nothing else.
 	std::string LatestReleaseUrl(std::string_view repo);
 
 	// The API URL for one tagged release of `owner/name`.

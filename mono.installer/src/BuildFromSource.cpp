@@ -7,8 +7,14 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <system_error>
+
+#if defined(_WIN32)
+#	include <windows.h>
+#endif
 
 namespace installer {
 	namespace {
@@ -35,6 +41,39 @@ namespace installer {
 			return middle;
 		}
 
+		// The CMake targets some components are made of. `runtime` is an archive
+		// of two programs rather than a program.
+		std::vector<std::string> TargetsOf(const std::vector<std::string> &components) {
+			std::vector<std::string> targets;
+			const auto add = [&targets](const std::string &target) {
+				if (std::find(targets.begin(), targets.end(), target) == targets.end()) targets.push_back(target);
+			};
+			for (const std::string &component : components) {
+				if (component == "runtime") {
+					add("client");
+					add("launcher");
+				} else {
+					add(component);
+				}
+			}
+			return targets;
+		}
+
+		// Where a bare program name is on `PATH`. `CreateProcessW` does not look
+		// there when it is told which program to run, and `execvp` does.
+		std::filesystem::path Located(const std::filesystem::path &program) {
+#if defined(_WIN32)
+			if (!program.has_parent_path()) {
+				wchar_t found[32768];
+				const DWORD capacity = static_cast<DWORD>(std::size(found));
+				const DWORD length =
+					SearchPathW(nullptr, program.c_str(), L".exe", capacity, found, nullptr);
+				if (length > 0 && length < capacity) return std::filesystem::path(found);
+			}
+#endif
+			return program;
+		}
+
 	} // namespace
 
 	std::string CloneUrl(const std::string &repo) {
@@ -43,10 +82,6 @@ namespace installer {
 
 	std::string BranchesUrl(const std::string &repo) {
 		return "https://api.github.com/repos/" + repo + "/branches?per_page=100";
-	}
-
-	std::string LatestCommitUrl(const std::string &repo, const std::string &branch) {
-		return "https://api.github.com/repos/" + repo + "/commits/" + branch;
 	}
 
 	bool ListBranches(const std::string &repo, const TextFetcher &fetch, std::vector<std::string> &branches,
@@ -72,30 +107,12 @@ namespace installer {
 		return !branches.empty();
 	}
 
-	bool LatestCommit(const std::string &repo, const std::string &branch, const TextFetcher &fetch,
-					  std::string &sha, std::string &error) {
-		std::string body;
-		if (!fetch(LatestCommitUrl(repo, branch), body, error)) return false;
-		try {
-			const nlohmann::json document = nlohmann::json::parse(body);
-			if (!document.is_object() || !document.contains("sha") || !document["sha"].is_string()) {
-				error = "latest commit for '" + branch + "' has no sha";
-				return false;
-			}
-			sha = document["sha"].get<std::string>();
-		} catch (const std::exception &exception) {
-			error = std::string("cannot parse latest commit: ") + exception.what();
-			return false;
-		}
-		return !sha.empty();
-	}
-
 	CommandRunner MakeProcessRunner() {
 		return [](const std::filesystem::path &program, const std::vector<std::string> &arguments,
 				  const std::filesystem::path &workingDirectory, std::string &error) {
 			engine::parallel::Process child;
-			if (!child.Start(program, arguments, workingDirectory)) {
-				error = "cannot start " + program.string();
+			if (!child.Start(Located(program), arguments, workingDirectory)) {
+				error = "cannot start " + program.string() + " - is it installed and on PATH?";
 				return false;
 			}
 			const engine::parallel::ProcessStatus status = child.Wait();
@@ -128,23 +145,45 @@ namespace installer {
 			if (!Run(run, "git", {"checkout", request.Commit}, request.SourceDir, "checkout", error)) return false;
 		}
 
-		if (!Run(run, "cmake", {"--preset", "release"}, request.SourceDir, "configure", error)) return false;
+		// What `just setup` does. A clone holds no vendored source, and shaderc
+		// pins its own dependencies outside git submodules.
+		const bool windows = request.Platform.starts_with("windows");
+		if (!Run(run, "git", {"submodule", "update", "--init", "--recursive", "--depth", "1"}, request.SourceDir,
+				 "fetch vendored sources", error)) {
+			return false;
+		}
+		if (!Run(run, windows ? "python" : "python3", {"mono.vendor/shaderc/utils/git-sync-deps"}, request.SourceDir,
+				 "fetch shader compiler sources", error)) {
+			return false;
+		}
+		if (request.Platform.starts_with("macos") &&
+			!Run(run, "bash", {"scripts/fetch-moltenvk.sh"}, request.SourceDir, "fetch MoltenVK", error)) {
+			return false;
+		}
 
-		std::vector<std::string> build = {"--build", "--preset", "release", "--target"};
-		for (const std::string &target : request.Targets) build.push_back(target);
-		if (!Run(run, "cmake", build, request.SourceDir, "build", error)) return false;
+		const std::vector<std::string> targets = TargetsOf(request.Targets);
+		if (windows) {
+			std::string command = "set PRESET=release&& call scripts\\build-windows.bat";
+			for (const std::string &target : targets) command += " " + target;
+			if (!Run(run, "cmd", {"/d", "/c", command}, request.SourceDir, "build", error)) return false;
+		} else {
+			if (!Run(run, "cmake", {"--preset", "release"}, request.SourceDir, "configure", error)) return false;
+			std::vector<std::string> build = {"--build", "--preset", "release", "--target"};
+			build.insert(build.end(), targets.begin(), targets.end());
+			if (!Run(run, "cmake", build, request.SourceDir, "build", error)) return false;
+		}
 
 		std::string version;
 		if (!ReadVersion(request.SourceDir, version, error)) return false;
 
 		const std::filesystem::path buildDir = request.SourceDir / ".cache" / "build" / "release";
-		const std::filesystem::path packager = request.SourceDir / "scripts" / "package-components.sh";
-		if (!Run(run, packager,
-				 {buildDir.string(), version, request.Platform, request.OutputDir.string()},
-				 request.SourceDir, "package", error)) {
-			return false;
-		}
-		return true;
+		// Through a git alias, because git is the one program here that always
+		// knows where a bash is: on Windows the one it ships is not on PATH.
+		std::vector<std::string> package = {"-c", "alias.atomic-package=!bash scripts/package-components.sh",
+											"atomic-package", buildDir.generic_string(), version, request.Platform,
+											request.OutputDir.generic_string()};
+		package.insert(package.end(), request.Targets.begin(), request.Targets.end());
+		return Run(run, "git", package, request.SourceDir, "package", error);
 	}
 
 	bool ReadVersion(const std::filesystem::path &checkout, std::string &version, std::string &error) {

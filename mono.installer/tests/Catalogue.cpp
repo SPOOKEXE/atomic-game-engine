@@ -22,6 +22,19 @@ TEST_CASE("the catalogue offers each component once", "[installer]") {
 	CHECK(Find("client") != nullptr);
 	CHECK(Find("cdn") != nullptr);
 	CHECK(Find("nonsense") == nullptr);
+	// `Find` points into the catalogue itself, so a caller may keep the pointer.
+	CHECK(Find("client") == &Components()[1]);
+}
+
+TEST_CASE("a component's program carries this platform's suffix", "[installer]") {
+	const std::filesystem::path root = "root";
+#if defined(_WIN32)
+	const std::string suffix = ".exe";
+#else
+	const std::string suffix;
+#endif
+	CHECK(ExecutableOf(root, "client") == root / "client" / ("client" + suffix));
+	CHECK(ExecutableOf(root, "runtime") == root / "runtime" / "launcher" / ("launcher" + suffix));
 }
 
 TEST_CASE("runtime is one component with its own archive", "[installer]") {

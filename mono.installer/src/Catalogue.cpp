@@ -1,5 +1,7 @@
 #include <installer/Catalogue.hpp>
 
+#include <engine/core/Paths.hpp>
+
 #include <algorithm>
 
 namespace installer {
@@ -27,8 +29,8 @@ namespace installer {
 
 	} // namespace
 
-	std::vector<Component> Components() {
-		return {
+	const std::vector<Component> &Components() {
+		static const std::vector<Component> components = {
 			{"runtime", "Runtime", "Play any exported game: the client and the launcher in one download.", {}},
 			{"client", "Client", "Play games and connect to servers over LAN or online.", {}},
 			{"server", "Server", "Host games for other clients on a LAN or over the internet.", {}},
@@ -36,6 +38,7 @@ namespace installer {
 			{"studio", "Studio", "The editor for building games and worlds.", {}},
 			{"launcher", "Launcher", "The front door: pick a mode and run a staged program.", {}},
 		};
+		return components;
 	}
 
 	const Component *Find(std::string_view id) {
@@ -43,6 +46,12 @@ namespace installer {
 			if (component.Id == id) return &component;
 		}
 		return nullptr;
+	}
+
+	std::filesystem::path ExecutableOf(const std::filesystem::path &root, std::string_view id) {
+		const std::filesystem::path directory = root / id;
+		if (id == "runtime") return directory / "launcher" / engine::core::Paths::Program("launcher");
+		return directory / engine::core::Paths::Program(id);
 	}
 
 	std::string DetectPlatform() {

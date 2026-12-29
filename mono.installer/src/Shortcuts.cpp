@@ -4,6 +4,9 @@
 
 #if defined(_WIN32)
 #	include <windows.h>
+#	include <knownfolders.h>
+#	include <objbase.h>
+#	include <shlobj.h>
 #else
 #	include <cstdlib>
 #	include <unistd.h>
@@ -11,6 +14,28 @@
 
 namespace installer {
 	namespace {
+
+#if defined(_WIN32)
+		// Writes a shell link through COM, the only documented way to make one.
+		bool WriteShellLink(const std::filesystem::path &executable, const std::filesystem::path &target) {
+			const HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+			bool written = false;
+			IShellLinkW *link = nullptr;
+			if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_IShellLinkW,
+										   reinterpret_cast<void **>(&link)))) {
+				IPersistFile *file = nullptr;
+				if (SUCCEEDED(link->SetPath(executable.c_str())) &&
+					SUCCEEDED(link->SetWorkingDirectory(executable.parent_path().c_str())) &&
+					SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void **>(&file)))) {
+					written = SUCCEEDED(file->Save(target.c_str(), TRUE));
+					file->Release();
+				}
+				link->Release();
+			}
+			if (SUCCEEDED(apartment)) CoUninitialize();
+			return written;
+		}
+#endif
 
 		std::filesystem::path HomeDirectory() {
 			// arch-waiver environment-read: the user's home folder
@@ -49,24 +74,29 @@ namespace installer {
 		}
 		std::error_code ignored;
 		std::filesystem::create_directories(applicationsDir, ignored);
+#if defined(_WIN32)
+		const std::filesystem::path target = applicationsDir / ("Atomic " + label + ".lnk");
+		const bool written = WriteShellLink(executable, target);
+#else
 		const std::filesystem::path target = applicationsDir / ("atomic-" + id + ".desktop");
 		std::ofstream out(target, std::ios::trunc);
-		if (!out) {
-			error = "cannot write shortcut " + target.string();
-			return false;
-		}
 		out << content;
-		return static_cast<bool>(out);
+		out.close();
+		const bool written = static_cast<bool>(out);
+#endif
+		if (!written) error = "cannot write shortcut " + target.string();
+		return written;
 	}
 
 	bool LaunchDetached(const std::filesystem::path &executable) {
 		if (!std::filesystem::exists(executable)) return false;
 #if defined(_WIN32)
-		STARTUPINFO info{};
+		STARTUPINFOW info{};
 		info.cb = sizeof(info);
 		PROCESS_INFORMATION process{};
-		const std::string command = "\"" + executable.string() + "\"";
-		return CreateProcessA(nullptr, const_cast<char *>(command.c_str()), nullptr, nullptr, FALSE,
+		// Wide, so an install under a user name outside the ANSI code page starts.
+		std::wstring command = L"\"" + executable.wstring() + L"\"";
+		return CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
 							  DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, nullptr, &info, &process) != 0 &&
 			   CloseHandle(process.hProcess) && CloseHandle(process.hThread);
 #else
@@ -86,6 +116,13 @@ namespace installer {
 		// arch-waiver environment-read: the desktop's own folder for programs
 		if (const char *xdg = std::getenv("XDG_DATA_HOME")) return std::filesystem::path(xdg) / "applications";
 		return HomeDirectory() / ".local" / "share" / "applications";
+#elif defined(_WIN32)
+		// Asked for rather than built from the profile folder: OneDrive moves it.
+		PWSTR desktop = nullptr;
+		std::filesystem::path found = HomeDirectory() / "Desktop";
+		if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desktop))) found = desktop;
+		CoTaskMemFree(desktop);
+		return found;
 #else
 		return HomeDirectory() / ".atomic" / "shortcuts";
 #endif

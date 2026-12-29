@@ -5,17 +5,18 @@
 #include <engine/core/Config.hpp>
 #include <engine/core/Flags.hpp>
 #include <engine/core/Log.hpp>
-#include <engine/render/Settings.hpp>
 
 #include <cstdio>
 #include <filesystem>
+#include <string>
+
 #include <installer/InstallerApp.hpp>
+#include <installer/Window.hpp>
 
 int main(int argc, char **argv) {
 	engine::core::Log::Initialise("installer");
 
 	engine::core::Config::DeclareEngineFlags();
-	engine::render::DeclareFlags();
 
 	engine::core::Arguments arguments("installer", "atomic installer - install only what you need.");
 	engine::core::Config::DeclareOptions(arguments);
@@ -75,8 +76,10 @@ int main(int argc, char **argv) {
 	}
 
 	installer::InstallerApp app;
-	if (!app.Initialise(options)) {
-		ENGINE_ERROR("the installer failed to start");
+	std::string error;
+	if (!app.Initialise(options, error)) {
+		ENGINE_ERROR("the installer failed to start: {}", error);
+		if (!options.Headless) installer::ShowStartupError("The installer cannot open its window.\n\n" + error);
 		return 1;
 	}
 	return app.Run();

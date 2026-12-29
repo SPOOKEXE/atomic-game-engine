@@ -134,6 +134,10 @@ endfunction()
 #
 # Shared rather than static, so that a driver update does not mean relinking the
 # engine, and because the Android and Apple packaging paths both expect it.
+#
+# The static library is declared beside it for `mono.installer` alone, which has
+# to be one file somebody can download and run. Nothing else asks for it, so a
+# build without that program compiles no second copy.
 if(MONO_BUILD_CLIENT)
 	if(NOT EXISTS "${MONO_VENDOR}/sdl/CMakeLists.txt")
 		message(FATAL_ERROR "mono.vendor/sdl is missing. Run `just setup`.")
@@ -156,7 +160,7 @@ if(MONO_BUILD_CLIENT)
 	set(SDL_RENDER      OFF CACHE BOOL "" FORCE)
 
 	set(SDL_SHARED      ON  CACHE BOOL "" FORCE)
-	set(SDL_STATIC      OFF CACHE BOOL "" FORCE)
+	set(SDL_STATIC      ON  CACHE BOOL "" FORCE)
 	set(SDL_TESTS       OFF CACHE BOOL "" FORCE)
 	set(SDL_EXAMPLES    OFF CACHE BOOL "" FORCE)
 	set(SDL_INSTALL     OFF CACHE BOOL "" FORCE)
@@ -629,26 +633,37 @@ if(MONO_BUILD_CLIENT)
 	# a library - you compile the two that match your platform. SDL3 for the
 	# window and events, SDL3 GPU for drawing, which is the same pair the
 	# renderer already uses.
-	add_library(vendor_imgui STATIC EXCLUDE_FROM_ALL
+	#
+	# The toolkit is a library of its own because it never names SDL. The two
+	# backends do, and a program links them against one SDL or the other:
+	# `Vendor::imgui` takes the shared one, `Vendor::imgui_static` the static one.
+	add_library(vendor_imgui_core STATIC EXCLUDE_FROM_ALL
 		"${MONO_IMGUI_VENDOR}/imgui.cpp"
 		"${MONO_IMGUI_VENDOR}/imgui_draw.cpp"
 		"${MONO_IMGUI_VENDOR}/imgui_tables.cpp"
 		"${MONO_IMGUI_VENDOR}/imgui_widgets.cpp"
-		"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdl3.cpp"
-		"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdlgpu3.cpp"
 	)
-	add_library(Vendor::imgui ALIAS vendor_imgui)
 
 	# SYSTEM on the includes so that imgui's own warnings are not ours: the
 	# `ci` preset builds first-party code with -Werror and a vendored header
 	# must never be able to fail it.
-	target_include_directories(vendor_imgui SYSTEM PUBLIC
+	target_include_directories(vendor_imgui_core SYSTEM PUBLIC
 		"${MONO_IMGUI_VENDOR}"
 		"${MONO_IMGUI_VENDOR}/backends")
-	target_link_libraries(vendor_imgui PUBLIC SDL3::SDL3)
-	target_compile_features(vendor_imgui PUBLIC cxx_std_20)
+	target_compile_features(vendor_imgui_core PUBLIC cxx_std_20)
 	# All consumers share ImWchar's layout and retain supplementary Unicode input.
-	target_compile_definitions(vendor_imgui PUBLIC IMGUI_USE_WCHAR32)
+	target_compile_definitions(vendor_imgui_core PUBLIC IMGUI_USE_WCHAR32)
+
+	foreach(flavour IN ITEMS "" "_static")
+		add_library(vendor_imgui${flavour} STATIC EXCLUDE_FROM_ALL
+			"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdl3.cpp"
+			"${MONO_IMGUI_VENDOR}/backends/imgui_impl_sdlgpu3.cpp"
+		)
+		add_library(Vendor::imgui${flavour} ALIAS vendor_imgui${flavour})
+		target_link_libraries(vendor_imgui${flavour} PUBLIC vendor_imgui_core)
+	endforeach()
+	target_link_libraries(vendor_imgui PUBLIC SDL3::SDL3)
+	target_link_libraries(vendor_imgui_static PUBLIC SDL3::SDL3-static)
 
 	# imgui_demo.cpp is deliberately absent. It is a third of the library by
 	# size, it is a showcase rather than a dependency, and adding it later is

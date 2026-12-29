@@ -5,12 +5,7 @@
 #include <engine/core/Paths.hpp>
 #include <engine/net/fetch/Client.hpp>
 #include <engine/net/tls/Trust.hpp>
-#include <engine/parallel/Jobs.hpp>
-#include <engine/parallel/Process.hpp>
-#include <engine/parallel/Settings.hpp>
-#include <engine/ui/Theme.hpp>
 
-#include <SDL3/SDL.h>
 #include <imgui.h>
 
 #include <installer/BuildFromSource.hpp>
@@ -21,7 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
-#include <fstream>
+#include <utility>
 
 namespace installer {
 	namespace {
@@ -82,22 +77,25 @@ namespace installer {
 			return true;
 		}
 
+		InstallState StateOf(const std::filesystem::path &root) {
+			InstallState state;
+			std::string error;
+			if (!LoadState(root, state, error)) {
+				ENGINE_WARN("installer: {}", error);
+				return InstallState{};
+			}
+			return state;
+		}
+
 	} // namespace
 
 	InstallerApp::InstallerApp() = default;
 
 	InstallerApp::~InstallerApp() {
 		if (Worker.joinable()) Worker.join();
-		Interface.Shutdown();
-		Renderer.Shutdown();
-		if (Window != nullptr) {
-			SDL_DestroyWindow(Window);
-			Window = nullptr;
-		}
-		SDL_Quit();
 	}
 
-	bool InstallerApp::Initialise(const Options &options) {
+	bool InstallerApp::Initialise(const Options &options, std::string &error) {
 		Settings = options;
 		if (Settings.Platform.empty()) Settings.Platform = DetectPlatform();
 		if (Settings.Root.empty()) {
@@ -106,83 +104,78 @@ namespace installer {
 		SourceDirText = (Settings.Root.parent_path() / "atomic-source").string();
 		OutputDirText = (Settings.Root.parent_path() / "atomic-source-output").string();
 		SourceTargets.assign(Components().size(), true);
-		if (!SDL_Init(Settings.Headless ? SDL_INIT_EVENTS : SDL_INIT_VIDEO)) {
-			ENGINE_ERROR("SDL_Init: {}", SDL_GetError());
+		if (!View.Open("Atomic installer", Settings.Width, Settings.Height, Settings.Scale, Settings.Headless,
+					   error)) {
 			return false;
 		}
-		if (!Settings.Headless) {
-			Window = SDL_CreateWindow("Atomic installer", Settings.Width, Settings.Height,
-									  SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-			if (Window == nullptr) {
-				ENGINE_ERROR("SDL_CreateWindow: {}", SDL_GetError());
-				return false;
-			}
-		}
-		const unsigned configured = engine::parallel::ConfiguredWorkers();
-		engine::parallel::Jobs::Start(configured != 0 ? configured : engine::parallel::WorkersPerHost(1));
-		const bool drawable = Renderer.Initialise(Window, 1);
-		engine::parallel::Jobs::Stop();
-		if (!drawable) return false;
-
-		engine::ui::InterfaceSettings interfaceSettings;
-		interfaceSettings.Docking = false;
-		interfaceSettings.Scale = Settings.Scale;
-		interfaceSettings.DisplayWidth = Settings.Width;
-		interfaceSettings.DisplayHeight = Settings.Height;
-		if (!Interface.Initialise(Renderer, Window, interfaceSettings)) {
-			ENGINE_ERROR("the installer's interface failed to start");
-			return false;
-		}
-		engine::ui::ApplyEditorTheme(Settings.Scale);
-		RefreshInstalled();
+		Installed = StateOf(Settings.Root);
 		return true;
-	}
-
-	void InstallerApp::RefreshInstalled() {
-		std::string error;
-		if (!LoadState(Settings.Root, Installed, error)) {
-			ENGINE_WARN("installer: {}", error);
-			Installed = InstallState{};
-		}
-	}
-
-	void InstallerApp::Frame(float frameSeconds) {
-		Interface.Begin(frameSeconds);
-		Draw();
-		Interface.End();
-		if (Settings.Headless) return;
-		engine::render::View view;
-		view.Slot = 0;
-		Renderer.Render(std::span<const engine::render::View>(&view, 1), Overlay, nullptr, true, &Interface);
 	}
 
 	int InstallerApp::Run() {
 		engine::core::FrameClock clock;
-		while (!Quit) {
-			if (!Settings.Headless) {
-				SDL_Event event;
-				while (SDL_PollEvent(&event)) {
-					Interface.ProcessEvent(event);
-					if (event.type == SDL_EVENT_QUIT) Quit = true;
-					if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && Window != nullptr &&
-						event.window.windowID == SDL_GetWindowID(Window)) {
-						Quit = true;
-					}
-				}
-				Renderer.WaitForFrame();
+		bool open = true;
+		while (open) {
+			open = View.Begin(clock.Tick());
+			{
+				std::lock_guard<std::mutex> lock(JobMutex);
+				Draw();
 			}
-			Frame(clock.Tick());
+			View.End();
 			++FramesDrawn;
 			if (Settings.MaximumFrames >= 0 && FramesDrawn >= Settings.MaximumFrames) break;
 			if (Settings.Headless) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
-		if (!OpenOnExit.empty()) {
-			const std::filesystem::path executable = Settings.Root / OpenOnExit / OpenOnExit;
-			if (!LaunchDetached(executable)) {
-				ENGINE_WARN("installer: could not open '{}' on exit", OpenOnExit);
-			}
+		if (!OpenOnExit.empty() && !LaunchDetached(ExecutableOf(Settings.Root, OpenOnExit))) {
+			ENGINE_WARN("installer: could not open '{}' on exit", OpenOnExit);
 		}
 		return 0;
+	}
+
+	void InstallerApp::RunJob(const std::string &status, std::function<Changes(std::string &error)> job) {
+		if (Worker.joinable()) Worker.join();
+		Working = true;
+		JobStatus = status;
+		JobError.clear();
+		Worker = std::thread([this, job = std::move(job)] {
+			std::string error;
+			Changes changes;
+			// An exception that leaves a thread ends the program, and the
+			// filesystem calls below a job throw.
+			try {
+				changes = job(error);
+			} catch (const std::exception &exception) {
+				error = exception.what();
+			}
+			if (!error.empty()) ENGINE_WARN("installer: {}", error);
+			std::lock_guard<std::mutex> lock(JobMutex);
+			if (changes) changes();
+			JobError = error;
+			Working = false;
+		});
+	}
+
+	void InstallerApp::Report(const std::string &status) {
+		std::lock_guard<std::mutex> lock(JobMutex);
+		JobStatus = status;
+	}
+
+	void InstallerApp::Offer(const Manifest &manifest) {
+		Current = manifest;
+		HasManifest = true;
+		Checked.assign(Current.Components.size(), false);
+		for (size_t index = 0; index < Current.Components.size(); ++index) {
+			Checked[index] = Installed.Components.count(Current.Components[index].Id) != 0;
+		}
+	}
+
+	std::vector<std::string> InstallerApp::Selection() {
+		std::vector<std::string> selected;
+		for (size_t index = 0; index < Current.Components.size(); ++index) {
+			if (index < Checked.size() && Checked[index]) selected.push_back(Current.Components[index].Id);
+		}
+		if (selected.empty()) Status = "Select at least one component first.";
+		return selected;
 	}
 
 	void InstallerApp::Draw() {
@@ -223,18 +216,19 @@ namespace installer {
 		ImGui::Text("Platform: %s", Settings.Platform.c_str());
 		ImGui::Checkbox("Create desktop shortcuts", &DesktopShortcuts);
 		{
-			const char *choices[] = {"Nothing", "client", "server", "cdn", "studio", "launcher"};
+			std::vector<const char *> choices = {"Nothing"};
+			for (const Component &component : Components()) choices.push_back(component.Id.c_str());
 			int current = 0;
-			for (int i = 0; i < 6; ++i) {
-				if (OpenOnExit == choices[i]) current = i;
+			for (size_t index = 1; index < choices.size(); ++index) {
+				if (OpenOnExit == choices[index]) current = static_cast<int>(index);
 			}
-			if (ImGui::Combo("Open on exit", &current, choices, 6)) {
-				OpenOnExit = current == 0 ? "" : choices[current];
+			if (ImGui::Combo("Open on exit", &current, choices.data(), static_cast<int>(choices.size()))) {
+				OpenOnExit = current == 0 ? "" : choices[static_cast<size_t>(current)];
 			}
 		}
 		ImGui::Separator();
 
-		const bool busy = Working.load();
+		const bool busy = Working;
 		{
 			std::vector<const char *> versions;
 			versions.push_back("Latest");
@@ -277,10 +271,15 @@ namespace installer {
 			ImGui::Text("No release loaded yet.");
 		}
 
-		{
-			std::lock_guard<std::mutex> lock(JobMutex);
-			if (Working.load()) ImGui::Text("Working: %s", JobStatus.c_str());
-			if (JobFailed) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", JobError.c_str());
+		DrawJob();
+	}
+
+	void InstallerApp::DrawJob() {
+		if (Working) ImGui::TextWrapped("Working: %s", JobStatus.c_str());
+		if (!JobError.empty()) {
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.4f, 0.4f, 1.0f));
+			ImGui::TextWrapped("%s", JobError.c_str());
+			ImGui::PopStyleColor();
 		}
 		ImGui::TextWrapped("%s", Status.c_str());
 	}
@@ -291,7 +290,7 @@ namespace installer {
 			"The built archives then install from the Install tab, exactly like a downloaded release."
 		);
 		ImGui::Separator();
-		const bool busy = Working.load();
+		const bool busy = Working;
 
 		{
 			std::vector<const char *> branches;
@@ -304,7 +303,7 @@ namespace installer {
 												  static_cast<int>(branches.size()))) {
 				SourceBranch = SourceBranches[static_cast<size_t>(current)];
 			}
-			ImGui::SameLine();
+			if (!branches.empty()) ImGui::SameLine();
 			if (ImGui::Button("Refresh branches") && !busy) StartRefreshBranches();
 		}
 		char commitBuffer[64];
@@ -327,231 +326,106 @@ namespace installer {
 		}
 		ImGui::Separator();
 		ImGui::Text("Build:");
-		const std::vector<Component> catalogue = Components();
-		if (SourceTargets.size() != catalogue.size()) SourceTargets.assign(catalogue.size(), true);
+		const std::vector<Component> &catalogue = Components();
 		for (size_t index = 0; index < catalogue.size(); ++index) {
 			bool on = SourceTargets[index];
 			if (ImGui::Checkbox(catalogue[index].Id.c_str(), &on)) SourceTargets[index] = on;
 		}
 		if (ImGui::Button("Build from source") && !busy) StartBuild();
-		{
-			std::lock_guard<std::mutex> lock(JobMutex);
-			if (Working.load()) ImGui::Text("Working: %s", JobStatus.c_str());
-			if (JobFailed) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", JobError.c_str());
-		}
-		ImGui::TextWrapped("%s", Status.c_str());
+		DrawJob();
 	}
 
 	void InstallerApp::StartFetch(const std::string &tag) {
-		if (Worker.joinable()) Worker.join();
-		Working.store(true);
-		JobFailed = false;
-		{
-			std::lock_guard<std::mutex> lock(JobMutex);
-			JobStatus = tag.empty() ? "Fetching latest release..." : "Fetching release " + tag + "...";
-			JobError.clear();
-		}
-		Worker = std::thread([this, tag] {
-			std::string error;
-			std::string body;
-			if (!FetchText(tag.empty() ? LatestReleaseUrl(Settings.Repo) : ReleaseUrl(Settings.Repo, tag),
-						   body, error)) {
-				std::lock_guard<std::mutex> lock(JobMutex);
-				JobError = error;
-				JobFailed = true;
-				Working.store(false);
-				return;
-			}
-			Release release;
-			if (!ParseRelease(body, release, error)) {
-				std::lock_guard<std::mutex> lock(JobMutex);
-				JobError = error;
-				JobFailed = true;
-				Working.store(false);
-				return;
-			}
-			Manifest manifest;
-			bool ok = false;
-			for (const ReleaseAsset &asset : release.Assets) {
-				if (asset.Name == "manifest.json") {
-					std::string text;
-					if (FetchText(asset.Url, text, error) && ParseManifest(text, manifest, error)) ok = true;
-					break;
-				}
-			}
-			if (!ok) {
-				std::map<std::string, std::string> digests;
-				for (const ReleaseAsset &asset : release.Assets) {
-					if (!asset.Name.ends_with(".sha256")) continue;
-					std::string text;
-					if (FetchText(asset.Url, text, error)) {
-						const std::string digest = ParseSha256Sidecar(text);
-						if (!digest.empty()) digests[asset.Name.substr(0, asset.Name.size() - 7)] = digest;
-					}
-				}
-				ok = ComponentsFromRelease(release, Settings.Platform, digests, manifest, error);
-			}
-			{
-				std::lock_guard<std::mutex> lock(JobMutex);
-				if (ok) {
-					Current = manifest;
-					HasManifest = true;
-					LocalManifest = false;
-					SelectedTag = tag;
-					Checked.assign(Current.Components.size(), false);
-					for (size_t index = 0; index < Current.Components.size(); ++index) {
-						Checked[index] = Installed.Components.count(Current.Components[index].Id) != 0;
-					}
-					JobStatus = "Release " + manifest.ReleaseTag + " loaded.";
-					Status = "Select components and install. The selection can change any time.";
-				} else {
-					JobError = error;
-					JobFailed = true;
-				}
-			}
-			Working.store(false);
-		});
+		RunJob(tag.empty() ? "Fetching latest release..." : "Fetching release " + tag + "...",
+			   [this, tag, repo = Settings.Repo, platform = Settings.Platform](std::string &error) -> Changes {
+				   std::string body;
+				   Release release;
+				   Manifest manifest;
+				   if (!FetchText(tag.empty() ? LatestReleaseUrl(repo) : ReleaseUrl(repo, tag), body, error) ||
+					   !ParseRelease(body, release, error) ||
+					   !LoadManifest(release, platform, FetchText, manifest, error)) {
+					   return {};
+				   }
+				   return [this, tag, manifest] {
+					   Offer(manifest);
+					   LocalManifest = false;
+					   SelectedTag = tag;
+					   Status = "Select components and install. The selection can change any time.";
+				   };
+			   });
 	}
 
 	void InstallerApp::StartFetchVersions() {
-		if (Worker.joinable()) Worker.join();
-		Working.store(true);
-		JobFailed = false;
-		{
-			std::lock_guard<std::mutex> lock(JobMutex);
-			JobStatus = "Fetching release versions...";
-			JobError.clear();
-		}
-		Worker = std::thread([this] {
-			std::string body, error;
+		RunJob("Fetching release versions...", [this, repo = Settings.Repo](std::string &error) -> Changes {
+			std::string body;
 			std::vector<std::string> tags;
-			if (FetchText(ReleasesUrl(Settings.Repo), body, error) && ParseReleaseTags(body, tags, error)) {
-				std::lock_guard<std::mutex> lock(JobMutex);
-				VersionTags = tags;
-				JobStatus = "Versions loaded.";
-			} else {
-				std::lock_guard<std::mutex> lock(JobMutex);
-				JobError = error;
-				JobFailed = true;
-			}
-			Working.store(false);
+			if (!FetchText(ReleasesUrl(repo), body, error) || !ParseReleaseTags(body, tags, error)) return {};
+			return [this, tags] { VersionTags = tags; };
 		});
 	}
 
 	void InstallerApp::StartInstall() {
-		if (Worker.joinable()) Worker.join();
-		std::vector<std::string> selected;
-		for (size_t index = 0; index < Current.Components.size(); ++index) {
-			if (index < Checked.size() && Checked[index]) selected.push_back(Current.Components[index].Id);
-		}
-		if (selected.empty()) {
-			Status = "Select at least one component first.";
-			return;
-		}
-		Working.store(true);
-		JobFailed = false;
-		const bool local = LocalManifest;
-		const std::filesystem::path directory = LocalDirectory;
-		Worker = std::thread([this, selected, local, directory] {
-			std::string error;
-			// A locally built manifest's URLs are bare archive names in the
-			// build output; everything else downloads from the release.
-			const Downloader downloader = local ? MakeLocalDownloader(directory) : MakeFetchDownloader();
-			const bool ok = Install(Current, selected, Settings.Root, downloader,
-									[this](const std::string &step) {
-										std::lock_guard<std::mutex> lock(JobMutex);
-										JobStatus = step;
-									},
-									error);
-			if (ok && DesktopShortcuts) {
-				for (const std::string &id : selected) {
-					const std::filesystem::path executable = Settings.Root / id / id;
-					const Component *component = Find(id);
-					std::string shortcutError;
-					InstallDesktopShortcut(id, component != nullptr ? component->Label : id, executable,
-										   DefaultApplicationsDir(), shortcutError);
-				}
-			}
-			{
-				std::lock_guard<std::mutex> lock(JobMutex);
-				if (ok) {
-					JobStatus = "Install complete.";
-					Status = "Installed: " + Current.ReleaseTag;
-				} else {
-					JobError = error;
-					JobFailed = true;
-				}
-			}
-			Working.store(false);
-			RefreshInstalled();
-		});
+		const std::vector<std::string> selected = Selection();
+		if (selected.empty()) return;
+		// A locally built manifest's URLs are bare archive names in the build
+		// output; everything else downloads from the release.
+		const Downloader downloader = LocalManifest ? MakeLocalDownloader(LocalDirectory) : MakeFetchDownloader();
+		RunJob("Installing...",
+			   [this, selected, downloader, manifest = Current, root = Settings.Root,
+				shortcuts = DesktopShortcuts](std::string &error) -> Changes {
+				   const bool ok = Install(manifest, selected, root, downloader,
+										   [this](const std::string &step) { Report(step); }, error);
+				   std::string status = "Installed: " + manifest.ReleaseTag;
+				   if (ok && shortcuts) {
+					   for (const std::string &id : selected) {
+						   const Component *component = Find(id);
+						   std::string problem;
+						   if (!InstallDesktopShortcut(id, component != nullptr ? component->Label : id,
+													   ExecutableOf(root, id), DefaultApplicationsDir(), problem)) {
+							   status += "\nNo shortcut: " + problem;
+						   }
+					   }
+				   }
+				   // Components that landed before a failure are recorded, so the
+				   // list is read again either way.
+				   return [this, ok, status, state = StateOf(root)] {
+					   Installed = state;
+					   if (ok) Status = status;
+				   };
+			   });
 	}
 
 	void InstallerApp::StartUninstall() {
-		if (Worker.joinable()) Worker.join();
-		std::vector<std::string> selected;
-		for (size_t index = 0; index < Current.Components.size(); ++index) {
-			if (index < Checked.size() && Checked[index]) selected.push_back(Current.Components[index].Id);
-		}
-		if (selected.empty()) {
-			Status = "Select at least one component first.";
-			return;
-		}
-		Working.store(true);
-		JobFailed = false;
-		Worker = std::thread([this, selected] {
+		const std::vector<std::string> selected = Selection();
+		if (selected.empty()) return;
+		RunJob("Removing...", [this, selected, root = Settings.Root](std::string &error) -> Changes {
 			size_t removed = 0;
-			std::string error;
-			const bool ok = Uninstall(Settings.Root, selected, removed, error);
-			{
-				std::lock_guard<std::mutex> lock(JobMutex);
-				if (ok) {
-					JobStatus = "Removed " + std::to_string(removed) + " component(s).";
-					Status = "Removed: " + std::to_string(removed) + " component(s).";
-				} else {
-					JobError = error;
-					JobFailed = true;
-				}
-			}
-			Working.store(false);
-			RefreshInstalled();
+			const bool ok = Uninstall(root, selected, removed, error);
+			return [this, ok, removed, state = StateOf(root)] {
+				Installed = state;
+				if (ok) Status = "Removed: " + std::to_string(removed) + " component(s).";
+			};
 		});
 	}
 
 	void InstallerApp::StartRefreshBranches() {
-		if (Worker.joinable()) Worker.join();
-		Working.store(true);
-		JobFailed = false;
-		{
-			std::lock_guard<std::mutex> lock(JobMutex);
-			JobStatus = "Fetching branches...";
-			JobError.clear();
-		}
-		Worker = std::thread([this] {
+		RunJob("Fetching branches...", [this, repo = Settings.Repo](std::string &error) -> Changes {
 			std::vector<std::string> branches;
-			std::string error;
-			if (ListBranches(Settings.Repo, FetchText, branches, error)) {
-				std::lock_guard<std::mutex> lock(JobMutex);
-				SourceBranches = branches;
-				if (std::find(SourceBranches.begin(), SourceBranches.end(), SourceBranch) ==
-					SourceBranches.end()) {
-					SourceBranch = std::find(SourceBranches.begin(), SourceBranches.end(), "main") !=
-									   SourceBranches.end()
-									   ? "main"
-									   : SourceBranches.front();
-				}
-				JobStatus = "Branches loaded.";
-			} else {
-				std::lock_guard<std::mutex> lock(JobMutex);
-				JobError = error;
-				JobFailed = true;
+			if (!ListBranches(repo, FetchText, branches, error)) {
+				if (error.empty()) error = repo + " has no branches";
+				return {};
 			}
-			Working.store(false);
+			return [this, branches] {
+				const auto has = [&branches](const std::string &name) {
+					return std::find(branches.begin(), branches.end(), name) != branches.end();
+				};
+				SourceBranches = branches;
+				if (!has(SourceBranch)) SourceBranch = has("main") ? "main" : branches.front();
+			};
 		});
 	}
 
 	void InstallerApp::StartBuild() {
-		if (Worker.joinable()) Worker.join();
 		BuildRequest request;
 		request.Repo = Settings.Repo;
 		request.Branch = SourceBranch;
@@ -559,8 +433,7 @@ namespace installer {
 		request.SourceDir = SourceDirText;
 		request.OutputDir = OutputDirText;
 		request.Platform = Settings.Platform;
-		const std::vector<Component> catalogue = Components();
-		if (SourceTargets.size() != catalogue.size()) SourceTargets.assign(catalogue.size(), true);
+		const std::vector<Component> &catalogue = Components();
 		for (size_t index = 0; index < catalogue.size(); ++index) {
 			if (SourceTargets[index]) request.Targets.push_back(catalogue[index].Id);
 		}
@@ -568,58 +441,24 @@ namespace installer {
 			Status = "Select at least one component to build.";
 			return;
 		}
-		Working.store(true);
-		JobFailed = false;
-		{
-			std::lock_guard<std::mutex> lock(JobMutex);
-			JobStatus = "Building from source...";
-			JobError.clear();
-		}
-		Worker = std::thread([this, request] {
-			BuildRequest build = request;
-			std::string error;
-			if (build.Commit.empty()) {
-				std::lock_guard<std::mutex> lock(JobMutex);
-				JobStatus = "Resolving the latest commit on " + build.Branch + "...";
-				std::string commit;
-				if (!LatestCommit(build.Repo, build.Branch, FetchText, commit, error)) {
-					std::lock_guard<std::mutex> lock(JobMutex);
-					JobError = error;
-					JobFailed = true;
-					Working.store(false);
-					return;
-				}
-				build.Commit = commit;
-			}
-			if (!BuildFromSource(build, MakeProcessRunner(), error)) {
-				std::lock_guard<std::mutex> lock(JobMutex);
-				JobError = error;
-				JobFailed = true;
-				Working.store(false);
-				return;
-			}
-			std::string version;
-			if (!ReadVersion(build.SourceDir, version, error) ||
-				!ManifestFromLocalArchives(build.OutputDir, version, build.Platform, Current, error)) {
-				std::lock_guard<std::mutex> lock(JobMutex);
-				JobError = error;
-				JobFailed = true;
-				Working.store(false);
-				return;
-			}
-			{
-				std::lock_guard<std::mutex> lock(JobMutex);
-				HasManifest = true;
-				LocalManifest = true;
-				LocalDirectory = build.OutputDir;
-				Checked.assign(Current.Components.size(), false);
-				for (size_t index = 0; index < Current.Components.size(); ++index) {
-					Checked[index] = Installed.Components.count(Current.Components[index].Id) != 0;
-				}
-				JobStatus = "Built " + version + " from source.";
-				Status = "Built " + version + " from source. Select components on the Install tab to install them.";
-			}
-			Working.store(false);
-		});
+		// A blank commit is the tip of the branch, which is what a clone checks
+		// out, and a blank branch is the repository's own default.
+		RunJob("Building from source. The console shows the build's output.",
+			   [this, request](std::string &error) -> Changes {
+				   std::string version;
+				   Manifest manifest;
+				   if (!BuildFromSource(request, MakeProcessRunner(), error) ||
+					   !ReadVersion(request.SourceDir, version, error) ||
+					   !ManifestFromLocalArchives(request.OutputDir, version, request.Platform, manifest, error)) {
+					   return {};
+				   }
+				   return [this, manifest, version, directory = request.OutputDir] {
+					   Offer(manifest);
+					   LocalManifest = true;
+					   LocalDirectory = directory;
+					   Status =
+						   "Built " + version + " from source. Select components on the Install tab to install them.";
+				   };
+			   });
 	}
 }

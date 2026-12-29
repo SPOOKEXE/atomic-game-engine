@@ -862,7 +862,7 @@ endfunction()
 # mistake anyone can see.
 function(mono_add_program name)
 	cmake_parse_arguments(ARG
-		""
+		"NO_STAGED_ICON"
 		"TIER;SOURCE"
 		"DEPS;VENDOR;ALLOW_TIER_ESCAPE"
 		${ARGN})
@@ -911,7 +911,8 @@ function(mono_add_program name)
 		RUNTIME_OUTPUT_DIRECTORY "${stage}"
 		LIBRARY_OUTPUT_DIRECTORY "${stage}")
 
-	if(ARG_TIER STREQUAL "client")
+	# `NO_STAGED_ICON` is for a program that ships as one file and reads none.
+	if(ARG_TIER STREQUAL "client" AND NOT ARG_NO_STAGED_ICON)
 		# Name the staged file itself, so a null build stays null and a deleted
 		# icon is restored without relinking the program.
 		set(icon_source "${CMAKE_SOURCE_DIR}/assets/small-icon.png")

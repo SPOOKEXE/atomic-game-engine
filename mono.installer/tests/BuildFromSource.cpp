@@ -4,6 +4,7 @@
 
 #include <installer/BuildFromSource.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -29,18 +30,15 @@ namespace {
 		fs::path WorkingDirectory;
 	};
 
-	// Records every command. On the configure step it writes a VERSION file
-	// into the checkout, the way a real clone would already have one.
+	// Records every command. The clone writes a VERSION file into the checkout.
 	CommandRunner Recording(std::vector<Call> &calls, const std::string &version = "0.29.0") {
 		return [version, &calls](const fs::path &program, const std::vector<std::string> &arguments,
 								 const fs::path &workingDirectory, std::string &) {
 			calls.push_back({program, arguments, workingDirectory});
-			if (program == "cmake" && !arguments.empty() && arguments[0] == "--preset") {
-				// The clone would already have made this directory; the fake
-				// has to, so the VERSION file lands where ReadVersion looks.
-				std::error_code ignored;
-				fs::create_directories(workingDirectory, ignored);
-				std::ofstream out(workingDirectory / "VERSION");
+			if (program == "git" && arguments[0] == "clone") {
+				const fs::path checkout = arguments.back();
+				fs::create_directories(checkout);
+				std::ofstream out(checkout / "VERSION");
 				out << version << "\n";
 			}
 			return true;
@@ -48,10 +46,9 @@ namespace {
 	}
 } // namespace
 
-TEST_CASE("urls name the repository, its branches and its latest commit", "[installer]") {
+TEST_CASE("urls name the repository and its branches", "[installer]") {
 	CHECK(CloneUrl("SPOOKEXE/atomic-game-engine") == "https://github.com/SPOOKEXE/atomic-game-engine.git");
 	CHECK(BranchesUrl("a/b") == "https://api.github.com/repos/a/b/branches?per_page=100");
-	CHECK(LatestCommitUrl("a/b", "main") == "https://api.github.com/repos/a/b/commits/main");
 }
 
 TEST_CASE("branches come from the api, and a bad answer is refused", "[installer]") {
@@ -74,50 +71,54 @@ TEST_CASE("branches come from the api, and a bad answer is refused", "[installer
 	CHECK_FALSE(error.empty());
 }
 
-TEST_CASE("the latest commit resolves to its hash", "[installer]") {
-	std::string sha, error;
-	const TextFetcher fetch = [](const std::string &, std::string &body, std::string &) {
-		body = R"({"sha": "0123456789abcdef0123456789abcdef01234567", "commit": {}})";
-		return true;
-	};
-	REQUIRE(LatestCommit("a/b", "main", fetch, sha, error));
-	CHECK(sha == "0123456789abcdef0123456789abcdef01234567");
-
-	const TextFetcher noSha = [](const std::string &, std::string &body, std::string &) {
-		body = R"({"commit": {}})";
-		return true;
-	};
-	CHECK_FALSE(LatestCommit("a/b", "main", noSha, sha, error));
-}
-
-TEST_CASE("a source build clones, configures, builds and packages in order", "[installer]") {
+TEST_CASE("a source build clones, fetches vendors, builds and packages the selection", "[installer]") {
 	const fs::path dir = Scratch("order");
-	std::vector<Call> calls;
 	BuildRequest request;
 	request.Repo = "a/b";
 	request.Branch = "main";
 	request.SourceDir = dir / "source";
 	request.OutputDir = dir / "output";
-	request.Targets = {"client", "server"};
-	request.Platform = "linux-x86_64";
+	// `runtime` is an archive of two programs, and one of them is asked for twice.
+	request.Targets = {"runtime", "client", "server"};
+	using Arguments = std::vector<std::string>;
+	const std::string build = (dir / "source" / ".cache" / "build" / "release").generic_string();
+	const auto package = [&](const std::string &platform) {
+		return Arguments{"-c", "alias.atomic-package=!bash scripts/package-components.sh", "atomic-package", build,
+						 "0.29.0", platform, (dir / "output").generic_string(), "runtime", "client", "server"};
+	};
 	std::string error;
+
+	std::vector<Call> calls;
+	request.Platform = "linux-x86_64";
 	REQUIRE(BuildFromSource(request, Recording(calls), error));
-	REQUIRE(calls.size() == 4);
+	REQUIRE(calls.size() == 6);
 	CHECK(calls[0].Program == "git");
-	CHECK(calls[0].Arguments[0] == "clone");
-	CHECK(std::find(calls[0].Arguments.begin(), calls[0].Arguments.end(), "--branch") !=
-		  calls[0].Arguments.end());
-	CHECK(calls[0].Arguments.back() == (dir / "source").string());
-	CHECK(calls[1].Program == "cmake");
-	CHECK(calls[1].Arguments == std::vector<std::string>({"--preset", "release"}));
-	CHECK(calls[2].Program == "cmake");
-	CHECK(calls[2].Arguments ==
-		  std::vector<std::string>({"--build", "--preset", "release", "--target", "client", "server"}));
-	CHECK(calls[3].Program == (dir / "source" / "scripts" / "package-components.sh"));
+	CHECK(calls[0].Arguments == Arguments{"clone", "--single-branch", "--branch", "main",
+										  "https://github.com/a/b.git", (dir / "source").string()});
+	CHECK(calls[1].Program == "git");
+	CHECK(calls[1].Arguments == Arguments{"submodule", "update", "--init", "--recursive", "--depth", "1"});
+	CHECK(calls[1].WorkingDirectory == dir / "source");
+	CHECK(calls[2].Program == "python3");
+	CHECK(calls[2].Arguments == Arguments{"mono.vendor/shaderc/utils/git-sync-deps"});
+	CHECK(calls[3].Program == "cmake");
+	CHECK(calls[3].Arguments == Arguments{"--preset", "release"});
+	CHECK(calls[4].Program == "cmake");
+	CHECK(calls[4].Arguments ==
+		  Arguments{"--build", "--preset", "release", "--target", "client", "launcher", "server"});
+	CHECK(calls[5].Program == "git");
+	CHECK(calls[5].Arguments == package("linux-x86_64"));
+
+	// Windows builds through the script that finds the compiler.
+	fs::remove_all(dir / "source");
+	calls.clear();
+	request.Platform = "windows-x86_64";
+	REQUIRE(BuildFromSource(request, Recording(calls), error));
+	REQUIRE(calls.size() == 5);
+	CHECK(calls[2].Program == "python");
+	CHECK(calls[3].Program == "cmd");
 	CHECK(calls[3].Arguments ==
-		  std::vector<std::string>(
-			  {(dir / "source" / ".cache" / "build" / "release").string(), "0.29.0", "linux-x86_64",
-			   (dir / "output").string()}));
+		  Arguments{"/d", "/c", "set PRESET=release&& call scripts\\build-windows.bat client launcher server"});
+	CHECK(calls[4].Arguments == package("windows-x86_64"));
 	fs::remove_all(dir);
 }
 
@@ -133,7 +134,7 @@ TEST_CASE("a chosen commit is checked out, and a branchless clone stays shallow"
 	request.Platform = "linux-x86_64";
 	std::string error;
 	REQUIRE(BuildFromSource(request, Recording(calls), error));
-	REQUIRE(calls.size() == 5);
+	REQUIRE(calls.size() == 7);
 	CHECK(std::find(calls[0].Arguments.begin(), calls[0].Arguments.end(), "--branch") ==
 		  calls[0].Arguments.end());
 	CHECK(calls[1].Program == "git");
@@ -195,10 +196,12 @@ TEST_CASE("the local downloader copies an archive by file name", "[installer]") 
 	const fs::path dest = dir / "dest" / "archive.tar.gz";
 	std::string error;
 	REQUIRE(MakeLocalDownloader(dir)("atomic-cdn-0.29.0-linux-x86_64.tar.gz", dest, error));
-	std::ifstream in(dest);
-	std::string text;
-	std::getline(in, text);
-	CHECK(text == "payload");
+	{
+		std::ifstream in(dest);
+		std::string text;
+		std::getline(in, text);
+		CHECK(text == "payload");
+	}
 	CHECK_FALSE(MakeLocalDownloader(dir)("missing.tar.gz", dir / "other", error));
 	fs::remove_all(dir);
 }

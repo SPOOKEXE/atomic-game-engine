@@ -149,6 +149,11 @@ TEST_CASE("a zip member escaping the destination is refused", "[installer]") {
 	CHECK_FALSE(error.empty());
 	CHECK_FALSE(fs::exists(dir / "evil.txt"));
 	CHECK_FALSE(fs::exists(dir / "out" / "evil.txt"));
+
+	// Rooted without a drive, which Windows does not call absolute.
+	WriteBytes(archive, MakeStoredZip("/atomic-installer-evil.txt", "pwned"));
+	CHECK_FALSE(ExtractArchive(archive, dir / "out", error));
+	CHECK(error.find("escapes destination") != std::string::npos);
 	fs::remove_all(dir);
 }
 

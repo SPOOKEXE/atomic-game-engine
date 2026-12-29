@@ -3,6 +3,10 @@
 # One archive per component, from a built `release` preset.
 #
 #   scripts/package-components.sh .cache/build/release 0.29.0 linux-x86_64 dist
+#   scripts/package-components.sh .cache/build/release 0.29.0 linux-x86_64 dist cdn runtime
+#
+# With component names after the output directory, only those are packaged and
+# only those have to be built.
 #
 # The combined archive from package-release.sh is the whole engine in one
 # download. These are the same staged trees, one component at a time, so a
@@ -15,7 +19,8 @@
 # without rearranging anything.
 #
 # Alongside each archive goes a `.sha256` sidecar, and alongside all of
-# them a `manifest.json` the installer reads first. The manifest names
+# them a `manifest-<platform>.json` the installer reads first. The platform is
+# in the name because every platform's build uploads into one release. The manifest names
 # every component archive with its digest and download URL; the installer
 # verifies the digest before it extracts anything, and offers no component
 # whose digest it cannot see.
@@ -39,6 +44,7 @@ build=${1:?build directory}
 version=${2:?version}
 platform=${3:?platform label, e.g. linux-x86_64}
 outdir=${4:?output directory}
+shift 4
 
 repo=${ATOMIC_REPO:-SPOOKEXE/atomic-game-engine}
 tag="v$version"
@@ -51,6 +57,23 @@ trap 'rm -rf "$work"' EXIT
 # by the installer itself; see the header.
 components="client studio server cdn launcher installer"
 manifest_components="client studio server cdn launcher"
+runtime=yes
+if [ $# -gt 0 ]; then
+	runtime=""
+	selected=""
+	for component in "$@"; do
+		case " $components runtime " in
+			*" $component "*) ;;
+			*) echo "no such component: $component" >&2; exit 2 ;;
+		esac
+		if [ "$component" = runtime ]; then runtime=yes; else selected="$selected $component"; fi
+	done
+	components=$selected
+fi
+
+# What has to be built: the components, and the two programs of the runtime.
+programs=$components
+[ -z "$runtime" ] || programs="$programs client launcher"
 
 # The programs that link `Engine::examples`, and therefore the ones the
 # demo scenes and baked demo assets have to travel with.
@@ -69,10 +92,10 @@ esac
 # A test hook forces a fault or overrides an output, so no archive may hold
 # one. The same check package-release.sh makes, per component.
 python_command=$(command -v python3 || command -v python)
-for component in $components; do
+for component in $programs; do
 	if [ ! -d "$build/$component" ]; then
 		echo "not staged in $build: $component" >&2
-		echo "  Build all six programs before packaging components." >&2
+		echo "  Build every program before packaging it." >&2
 		exit 1
 	fi
 	binary="$build/$component/$component"
@@ -80,14 +103,18 @@ for component in $components; do
 	"$python_command" "$root/scripts/hooks-doc.py" --absent-from "$binary"
 done
 
+needs_scenes=""
+for program in $scene_programs; do
+	case " $programs " in *" $program "*) needs_scenes=yes ;; esac
+done
 scenes="$build/assets/examples"
-if [ ! -d "$scenes" ]; then
+if [ -n "$needs_scenes" ] && [ ! -d "$scenes" ]; then
 	echo "no example tree at $scenes" >&2
 	echo "  Engine::examples stages them during the build; an absent tree is a partial build." >&2
 	exit 1
 fi
 demo_assets="$build/assets/demoassets"
-if [ ! -f "$demo_assets.stamp" ]; then
+if [ -n "$needs_scenes" ] && [ ! -f "$demo_assets.stamp" ]; then
 	echo "no baked demo assets at $demo_assets" >&2
 	echo "  Engine::examples bakes them during the build; an absent stamp is a partial build." >&2
 	exit 1
@@ -227,15 +254,17 @@ done
 # top-level `runtime/` directory, so a single download installs the pair
 # and the launcher finds the client beside it, as it does in any staged
 # tree. This is the RPGMV-style bundle: install once, run any game.
-stage_tree "$work/runtime/client" client
-stage_tree "$work/runtime/launcher" launcher
-archive_tree "$work/runtime" runtime '["client", "launcher"]' manifest
+if [ -n "$runtime" ]; then
+	stage_tree "$work/runtime/client" client
+	stage_tree "$work/runtime/launcher" launcher
+	archive_tree "$work/runtime" runtime '["client", "launcher"]' manifest
+fi
 
 # The leading and trailing commas of the accumulated entries are removed
 # by the closing brace of the array: the first entry has a comma after it
 # only because the list is built by appending, so trim the last one.
 entries=${entries%?}
-cat > "$absolute/manifest.json" <<MANIFEST
+cat > "$absolute/manifest-$platform.json" <<MANIFEST
 {
   "version": "$version",
   "platform": "$platform",
@@ -245,4 +274,4 @@ cat > "$absolute/manifest.json" <<MANIFEST
   ]
 }
 MANIFEST
-echo "$absolute/manifest.json"
+echo "$absolute/manifest-$platform.json"

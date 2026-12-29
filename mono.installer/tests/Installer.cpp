@@ -378,6 +378,7 @@ TEST_CASE("the fetch downloader reads the real GitHub releases API", "[installer
 	REQUIRE(downloader(ReleasesUrl("SPOOKEXE/atomic-game-engine"), list, error));
 	std::ifstream listIn(list, std::ios::binary);
 	std::string listText((std::istreambuf_iterator<char>(listIn)), std::istreambuf_iterator<char>());
+	listIn.close();
 	std::vector<std::string> tags;
 	REQUIRE(ParseReleaseTags(listText, tags, error));
 	REQUIRE_FALSE(tags.empty());
@@ -386,10 +387,19 @@ TEST_CASE("the fetch downloader reads the real GitHub releases API", "[installer
 	REQUIRE(downloader(ReleaseUrl("SPOOKEXE/atomic-game-engine", tags.front()), release, error));
 	std::ifstream releaseIn(release, std::ios::binary);
 	std::string releaseText((std::istreambuf_iterator<char>(releaseIn)), std::istreambuf_iterator<char>());
+	releaseIn.close();
 	Release parsed;
 	REQUIRE(ParseRelease(releaseText, parsed, error));
 	CHECK(parsed.Tag == tags.front());
 	CHECK_FALSE(parsed.Assets.empty());
+
+	const fs::path latest = dir / "latest.json";
+	REQUIRE(downloader(LatestReleaseUrl("SPOOKEXE/atomic-game-engine"), latest, error));
+	std::ifstream latestIn(latest, std::ios::binary);
+	std::string latestText((std::istreambuf_iterator<char>(latestIn)), std::istreambuf_iterator<char>());
+	latestIn.close();
+	REQUIRE(ParseRelease(latestText, parsed, error));
+	CHECK(parsed.Tag == tags.front());
 
 	// A release predating per-component archives offers no components from
 	// its assets alone: synthesis must refuse rather than invent one.

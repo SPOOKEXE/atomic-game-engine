@@ -31,7 +31,11 @@ TEST_CASE("a desktop entry names the staged executable", "[installer]") {
 	const fs::path applications = dir / "applications";
 	std::string error;
 	REQUIRE(InstallDesktopShortcut("client", "Client", executable, applications, error));
+#if defined(_WIN32)
+	CHECK(fs::file_size(applications / "Atomic Client.lnk") > 0);
+#else
 	CHECK(fs::exists(applications / "atomic-client.desktop"));
+#endif
 	CHECK_FALSE(InstallDesktopShortcut("client", "Client", dir / "missing", applications, error));
 	CHECK_FALSE(error.empty());
 	fs::remove_all(dir);

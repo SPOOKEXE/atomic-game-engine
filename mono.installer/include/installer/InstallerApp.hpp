@@ -4,19 +4,17 @@
 // root, and the two buttons that act on the selection.
 //
 // Fetching a release and installing components run on a worker thread so
-// the window keeps drawing while a download is in flight; the UI only
-// reads the job's status under a mutex. Everything below this file is
+// the window keeps drawing while a download is in flight. A job owns copies
+// of what it reads and hands back what to change, and the change is made
+// under the mutex a frame draws under. Everything below this file is
 // headless-testable; this one is only the window over it.
 //
 // @tier L13 · client
 // @since v0.29
 
-#include <engine/render/Renderer.hpp>
-#include <engine/ui/Interface.hpp>
-
-#include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -24,8 +22,7 @@
 
 #include <installer/Installer.hpp>
 #include <installer/Releases.hpp>
-
-struct SDL_Window;
+#include <installer/Window.hpp>
 
 namespace installer {
 
@@ -50,11 +47,30 @@ namespace installer {
 		InstallerApp(const InstallerApp &) = delete;
 		InstallerApp &operator=(const InstallerApp &) = delete;
 
-		bool Initialise(const Options &options);
+		// @param error Why the window could not open.
+		bool Initialise(const Options &options, std::string &error);
 		int Run();
 
 	  private:
-		void Frame(float frameSeconds);
+		// What a finished job changes. Run under `JobMutex`. A job that failed
+		// may still return one, for what it did before it stopped.
+		using Changes = std::function<void()>;
+
+		// Runs `job` on the worker. Called from a frame, so `JobMutex` is held.
+		// A job touches no member itself, fills `error` when it fails, and
+		// must not hold the mutex across anything slow.
+		void RunJob(const std::string &status, std::function<Changes(std::string &error)> job);
+
+		// Replaces the words shown beside "Working". Safe from the worker.
+		void Report(const std::string &status);
+
+		// Makes `manifest` the one on offer, with what is installed ticked.
+		void Offer(const Manifest &manifest);
+
+		// The ids of the ticked components, or a message when there are none.
+		std::vector<std::string> Selection();
+
+		void DrawJob();
 		void Draw();
 		void DrawInstall();
 		void DrawBuildFromSource();
@@ -64,13 +80,9 @@ namespace installer {
 		void StartUninstall();
 		void StartRefreshBranches();
 		void StartBuild();
-		void RefreshInstalled();
 
 		Options Settings;
-		SDL_Window *Window = nullptr;
-		engine::render::Renderer Renderer;
-		engine::render::OverlayImage Overlay;
-		engine::ui::Interface Interface;
+		Window View;
 
 		Manifest Current;
 		bool HasManifest = false;
@@ -84,7 +96,6 @@ namespace installer {
 		std::vector<bool> Checked;
 		InstallState Installed;
 		std::string Status = "Check for the latest release to see what can be installed.";
-		std::string Failure;
 
 		// Release versions offered by the main tab's selector.
 		std::vector<std::string> VersionTags;
@@ -100,14 +111,15 @@ namespace installer {
 		std::string OutputDirText;
 		std::vector<bool> SourceTargets;
 
-		std::thread Worker;
-		std::atomic<bool> Working{false};
+		// Guards every member above that a frame draws, and the four below. The
+		// worker clears `Working` under it as its last act, so joining a worker
+		// that is not working never waits.
 		std::mutex JobMutex;
+		std::thread Worker;
+		bool Working = false;
 		std::string JobStatus;
 		std::string JobError;
-		bool JobFailed = false;
 
 		int64_t FramesDrawn = 0;
-		bool Quit = false;
 	};
 }

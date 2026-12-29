@@ -17,6 +17,7 @@
 // @since v0.29
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,11 +39,17 @@ namespace installer {
 		std::vector<std::string> Requires;
 	};
 
-	// Every component the installer offers, in display order.
-	std::vector<Component> Components();
+	// Every component the installer offers, in display order. Valid for the
+	// lifetime of the process, and so is every pointer `Find` returns.
+	const std::vector<Component> &Components();
 
 	// The component with this id, or nullptr.
 	const Component *Find(std::string_view id);
+
+	// The program a component starts, under an install root:
+	// `<root>/<id>/<id>`, with `.exe` on Windows. `runtime` holds two programs
+	// and starts its launcher.
+	std::filesystem::path ExecutableOf(const std::filesystem::path &root, std::string_view id);
 
 	// The platform label release archives are named with, for this machine:
 	// `windows-x86_64`, `macos-arm64` or `linux-x86_64`.

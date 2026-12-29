@@ -14,7 +14,9 @@ namespace installer {
 	namespace {
 
 		bool SafeMember(const std::filesystem::path &name) {
-			if (name.is_absolute()) return false;
+			// Not `is_absolute`: on Windows `C:x` and `/x` are relative, and joining
+			// either onto the destination still leaves it.
+			if (name.has_root_path()) return false;
 			for (const std::filesystem::path &part : name) {
 				if (part == "..") return false;
 			}
@@ -36,7 +38,9 @@ namespace installer {
 
 		bool ExtractZip(const std::filesystem::path &archive, const std::filesystem::path &dest, std::string &error) {
 			mz_zip_archive zip{};
-			if (!mz_zip_reader_init_file(&zip, archive.string().c_str(), 0)) {
+			// miniz reads its file names as UTF-8 on every platform.
+			const std::u8string name = archive.u8string();
+			if (!mz_zip_reader_init_file(&zip, reinterpret_cast<const char *>(name.c_str()), 0)) {
 				error = "cannot open zip archive " + archive.string();
 				return false;
 			}

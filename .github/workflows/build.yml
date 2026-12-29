@@ -455,7 +455,7 @@ jobs:
         shell: cmd
         run: |
           set PRESET=${{ matrix.preset }}
-          scripts\build-windows.bat client studio server cdn launcher
+          scripts\build-windows.bat client studio server cdn launcher installer
 
       - name: Save AccessKit Cargo cache
         if: success() && steps.accesskit-cache.outputs.cache-hit != 'true'
