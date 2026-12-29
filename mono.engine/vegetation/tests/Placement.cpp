@@ -373,3 +373,31 @@ TEST_CASE("ground colours are mixed as an eye sees them", "[vegetation][placemen
 	}
 	CHECK(dryRed / dryGreen > wetRed / wetGreen * 1.2);
 }
+
+TEST_CASE("dark summer leaves turn to autumn within what a tint can do", "[vegetation][placement]") {
+	SpeciesRecipe oak = *FindBuiltInSpecies("Oak");
+	oak.LeafColour = Color3::FromRGB(36, 52, 15);
+	oak.LeafAccent = Color3::FromRGB(66, 86, 31);
+	oak.AutumnColour = Color3::FromRGB(168, 96, 42);
+	oak.Evergreen = 0.0f;
+	CHECK(InSeason(oak, 0.25f).LeafColour.R == oak.LeafColour.R);
+
+	const float season = 0.6f;
+	const std::vector<SpeciesRecipe> autumn{InSeason(oak, season)};
+	PlacementSettings settings;
+	settings.Season = season;
+	const auto plants = Place(autumn, settings, {{0.0f, 0.0f}, {120.0f, 120.0f}});
+	REQUIRE(plants.size() > 20);
+	size_t red = 0;
+	for (const PlantInstance &plant : plants) {
+		// The most a plant of a field can be brighter than its mesh.
+		const float r = autumn[0].LeafColour.R * std::min(plant.Tint.R, 2.0f);
+		const float g = autumn[0].LeafColour.G * std::min(plant.Tint.G, 2.0f);
+		red += r > g * 1.2f ? 1 : 0;
+	}
+	CHECK(red > plants.size() * 9 / 10);
+
+	// A tree that keeps its leaves keeps their colour.
+	oak.Evergreen = 1.0f;
+	CHECK(InSeason(oak, season).LeafColour.G == oak.LeafColour.G);
+}

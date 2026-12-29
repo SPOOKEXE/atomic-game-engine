@@ -53,8 +53,9 @@ namespace engine::vegetation {
 	}
 
 	GrownMesh GrowPlantMesh(const SpeciesRecipe &recipe, const PlantOptions &options, size_t level) {
-		const Plant plant = GrowPlant(recipe, RequestOf(recipe, options));
-		std::array<FittedMesh, PLANT_LEVELS> meshes = MeshesOfPlant(recipe, plant);
+		const SpeciesRecipe coloured = InSeason(recipe, options.Season);
+		const Plant plant = GrowPlant(coloured, RequestOf(coloured, options));
+		std::array<FittedMesh, PLANT_LEVELS> meshes = MeshesOfPlant(coloured, plant);
 		FittedMesh &mesh = meshes[std::min(level, PLANT_LEVELS - 1)];
 		// Back on its root, where somebody editing it expects the origin.
 		scene::EditableMeshGeometry geometry = std::move(mesh.Prepared.Geometry).Take();
@@ -73,8 +74,9 @@ namespace engine::vegetation {
 	}
 
 	ecs::Entity MakePlant(ecs::Store &store, const SpeciesRecipe &recipe, const PlantOptions &options) {
-		const Plant plant = GrowPlant(recipe, RequestOf(recipe, options));
-		std::array<FittedMesh, PLANT_LEVELS> meshes = MeshesOfPlant(recipe, plant);
+		const SpeciesRecipe coloured = InSeason(recipe, options.Season);
+		const Plant plant = GrowPlant(coloured, RequestOf(coloured, options));
+		std::array<FittedMesh, PLANT_LEVELS> meshes = MeshesOfPlant(coloured, plant);
 		const ecs::Entity model = MakeFor(store, options.PlayersOwn, ClassOf("Model"), recipe.Name);
 		if (model == ecs::NULL_ENTITY) return model;
 

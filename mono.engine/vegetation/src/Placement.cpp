@@ -243,6 +243,16 @@ namespace engine::vegetation {
 		return Ramp(0.44f, 0.6f, season) * (1.0f - Ramp(0.88f, 0.98f, season)) * (1.0f - recipe.Evergreen);
 	}
 
+	SpeciesRecipe InSeason(SpeciesRecipe recipe, float season) {
+		constexpr float STEPS = 8.0f, IN_THE_MESH = 0.75f;
+		const float turned = std::round(AutumnInSeason(recipe, season) * STEPS) / STEPS * IN_THE_MESH;
+		if (turned > 0.0f) {
+			recipe.LeafColour = MixPerceptual(recipe.LeafColour, recipe.AutumnColour, turned);
+			recipe.LeafAccent = MixPerceptual(recipe.LeafAccent, recipe.AutumnColour, turned);
+		}
+		return recipe;
+	}
+
 	bool BloomsInSeason(const SpeciesRecipe &recipe, float season) {
 		if (recipe.BloomStart <= recipe.BloomEnd)
 			return season >= recipe.BloomStart && season <= recipe.BloomEnd;

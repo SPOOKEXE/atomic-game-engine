@@ -387,6 +387,8 @@ namespace engine::vegetation {
 		auto next = std::make_shared<Generation>();
 		next->Settings = PlacementOf(wanted);
 		next->Settings.Zero = zero;
+		for (SpeciesRecipe &recipe : recipes)
+			recipe = InSeason(std::move(recipe), next->Settings.Season);
 		next->Ground = ground;
 		next->WoodyDemands = DemandOf(recipes, next->Settings.Density, false);
 		next->Demands = DemandOf(recipes, next->Settings.Density);

@@ -48,7 +48,7 @@ namespace engine::vegetation {
 
 		// Metres of a spray from which its leaves would be as long as a hand, so each of them is a
 		// small spray instead.
-		constexpr float FINE_SPRAY_LENGTH = 0.5f;
+		constexpr float FINE_SPRAY_LENGTH = 0.6f;
 
 		// What is cut out of a spray of this species, the same at every level.
 		LeafCut SprayCut(const SpeciesRecipe &recipe) {
