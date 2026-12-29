@@ -51,7 +51,10 @@ namespace {
 			row->Columns = row->Rows = side;
 			row->Width = row->Height = size;
 			row->Origin = at;
-			Store.GetMutable<scene::ClothGroup>(group)->Iterations = 3;
+			auto *cloth = Store.GetMutable<scene::ClothGroup>(group);
+			cloth->Iterations = 3;
+			// The fall every number here was measured under, not a new group's.
+			cloth->Gravity = Vector3(0, -196.2f, 0);
 			Groups.push_back(group);
 			Lattices.push_back(lattice);
 			return lattice;
