@@ -25,6 +25,7 @@ using engine::render::AtlasQuadrant;
 using engine::render::BillboardQuad;
 using engine::render::CanvasFacesViewer;
 using engine::render::CanvasPixelsPerStud;
+using engine::render::MayBeSeen;
 using engine::render::SpatialQuad;
 using Vector2 = engine::core::Vector2;
 using Vector3 = engine::core::Vector3;
@@ -220,4 +221,22 @@ TEST_CASE(
 	const float behind = CanvasPixelsPerStud(viewProjection, Vector3{0.0f, 0.0f, 20.0f}, up, 1080.0f);
 	REQUIRE(behind > 0.0f);
 	REQUIRE(std::isfinite(behind));
+}
+
+TEST_CASE("a flat piece is left out only when all of it is beyond one side", "[render][primitives]") {
+	const glm::mat4 view = glm::perspective(1.0f, 1.0f, 0.1f, 1000.0f);
+	const Vector3 across{2.0f, 0.0f, 0.0f}, down{0.0f, -2.0f, 0.0f};
+	// Half the picture is about 5.5 metres wide ten metres off.
+	CHECK(MayBeSeen(view, {-1.0f, 1.0f, -10.0f}, across, down));
+	CHECK(MayBeSeen(view, {-7.0f, 1.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {-9.0f, 1.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {7.0f, 1.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {-1.0f, 9.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {-1.0f, -7.0f, -10.0f}, across, down));
+	CHECK_FALSE(MayBeSeen(view, {-1.0f, 1.0f, 10.0f}, across, down));
+	// One that goes past the eye or covers all of the picture has every corner out of it.
+	CHECK(MayBeSeen(view, {-1.0f, -1.0f, -10.0f}, across, {0.0f, 0.0f, 20.0f}));
+	CHECK(MayBeSeen(view, {-90.0f, 90.0f, -10.0f}, across * 90.0f, down * 90.0f));
+	// A clip without end has corners that are no numbers.
+	CHECK(MayBeSeen(view, {-1.0f, 1.0f, -10.0f}, across * INFINITY, down));
 }

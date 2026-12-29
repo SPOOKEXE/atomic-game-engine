@@ -23,6 +23,8 @@
 #include <cstring>
 #include <limits>
 #include <typeinfo>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace engine::render {
@@ -1582,6 +1584,29 @@ namespace engine::render {
 		const auto &batches = Mesh.Batches();
 		if (firstBatch >= batches.size()) return 0;
 		const auto endBatch = firstBatch + std::min(batchCount, batches.size() - firstBatch);
+		// Where a sign and its transform are in their lists, for a pass with many signs.
+		std::unordered_map<ecs::Entity, std::pair<const SpatialCollector *, const gui::CollectorTransform *>>
+			signs;
+		if (endBatch - firstBatch > 1) {
+			signs.reserve(SpatialCollectors.size());
+			for (const SpatialCollector &entry : SpatialCollectors)
+				signs.try_emplace(entry.Collector, &entry, nullptr);
+			for (const gui::CollectorTransform &entry : Pending.Transforms)
+				if (const auto sign = signs.find(entry.Collector);
+					sign != signs.end() && sign->second.second == nullptr)
+					sign->second.second = &entry;
+		}
+		const auto signOf = [&](ecs::Entity collector) {
+			if (const auto sign = signs.find(collector); sign != signs.end()) return sign->second;
+			std::pair<const SpatialCollector *, const gui::CollectorTransform *> sign{};
+			if (!signs.empty()) return sign;
+			const auto placed = std::ranges::find(SpatialCollectors, collector, &SpatialCollector::Collector);
+			if (placed != SpatialCollectors.end()) sign.first = &*placed;
+			const auto moved =
+				std::ranges::find(Pending.Transforms, collector, &gui::CollectorTransform::Collector);
+			if (moved != Pending.Transforms.end()) sign.second = &*moved;
+			return sign;
+		};
 		for (size_t batchIndex = firstBatch; batchIndex < endBatch; ++batchIndex) {
 			const auto &batch = batches[batchIndex];
 			const ParticleDraw *particles = nullptr;
@@ -1589,27 +1614,17 @@ namespace engine::render {
 				particles = ParticlesOf(batchIndex);
 				if (particles == nullptr) continue;
 			}
-			const auto placed = std::find_if(
-				SpatialCollectors.begin(), SpatialCollectors.end(), [&](const SpatialCollector &entry) {
-					return entry.Collector == batch.Collector;
-				}
-			);
-			if (placed == SpatialCollectors.end() || !placed->Canvas.Visible ||
-				placed->Canvas.AlwaysOnTop != alwaysOnTop || placed->Canvas.Size.X <= 0.0f ||
-				placed->Canvas.Size.Y <= 0.0f) {
+			const auto [placed, transform] = signOf(batch.Collector);
+			if (placed == nullptr || !placed->Canvas.Visible || placed->Canvas.AlwaysOnTop != alwaysOnTop ||
+				placed->Canvas.Size.X <= 0.0f || placed->Canvas.Size.Y <= 0.0f) {
 				continue;
 			}
 
 			const gui::SpatialCanvas &spatial = placed->Canvas;
-			const auto transform = std::find_if(
-				Pending.Transforms.begin(),
-				Pending.Transforms.end(),
-				[&](const gui::CollectorTransform &entry) { return entry.Collector == batch.Collector; }
-			);
 			const core::Vector2 transformOrigin =
-				transform != Pending.Transforms.end() ? transform->Origin : core::Vector2::Zero;
+				transform != nullptr ? transform->Origin : core::Vector2::Zero;
 			const core::Vector2 transformScale =
-				transform != Pending.Transforms.end() ? transform->Scale : core::Vector2{1.0f, 1.0f};
+				transform != nullptr ? transform->Scale : core::Vector2{1.0f, 1.0f};
 			core::Vector3 origin = spatial.Origin;
 			core::Vector3 axisX = spatial.AxisX;
 			core::Vector3 axisY = spatial.AxisY;
@@ -1649,6 +1664,22 @@ namespace engine::render {
 				axisY = quad.AxisY;
 				normal = quad.Normal;
 			}
+			// Nothing is drawn outside the clip. Placed as interface_spatial.vert does.
+			const core::Vector2 size{std::max(spatial.Size.X, 1.0f), std::max(spatial.Size.Y, 1.0f)};
+			const auto along = [&](const core::Vector2 &at) {
+				return core::Vector2{
+					(transformOrigin.X + at.X * transformScale.X) / size.X,
+					(transformOrigin.Y + at.Y * transformScale.Y) / size.Y
+				};
+			};
+			const core::Vector2 low = along(batch.Clip.Min), high = along(batch.Clip.Max);
+			if (!MayBeSeen(
+					viewProjection,
+					origin + axisX * low.X + axisY * low.Y,
+					axisX * (high.X - low.X),
+					axisY * (high.Y - low.Y)
+				))
+				continue;
 
 			const InterfacePipelines *set = particles != nullptr ? &Pipelines(particles->Blend) : &plain;
 			if (batch.Shader.IsValid()) {

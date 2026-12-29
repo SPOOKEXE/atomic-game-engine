@@ -23,6 +23,27 @@ namespace engine::render {
 		return normal.Dot(toViewer) > 0.0f;
 	}
 
+	bool MayBeSeen(
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &corner,
+		const core::Vector3 &across,
+		const core::Vector3 &down
+	) {
+		// How many corners are beyond each side. One that is no number is beyond none.
+		int left = 0, right = 0, above = 0, below = 0, behind = 0;
+		for (int index = 0; index < 4; ++index) {
+			const core::Vector3 at =
+				corner + across * (index % 2 == 0 ? 0.0f : 1.0f) + down * (index < 2 ? 0.0f : 1.0f);
+			const glm::vec4 seen = viewProjection * glm::vec4{at.X, at.Y, at.Z, 1.0f};
+			left += seen.x < -seen.w ? 1 : 0;
+			right += seen.x > seen.w ? 1 : 0;
+			below += seen.y < -seen.w ? 1 : 0;
+			above += seen.y > seen.w ? 1 : 0;
+			behind += seen.w <= 0.0f ? 1 : 0;
+		}
+		return std::max({left, right, above, below, behind}) < 4;
+	}
+
 	float CanvasPixelsPerStud(
 		const glm::mat4 &viewProjection,
 		const core::Vector3 &anchor,

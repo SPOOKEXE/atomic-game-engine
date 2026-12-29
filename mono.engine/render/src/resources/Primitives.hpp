@@ -102,6 +102,17 @@ namespace engine::render {
 	//         because a canvas with no area on screen is not worth a draw.
 	bool CanvasFacesViewer(const core::Vector3 &normal, const core::Vector3 &toViewer);
 
+	// Whether any of a flat piece may be in the picture.
+	//
+	// @param corner Where one corner of it stands, with `across` and `down` to the ones next to it.
+	// @return `false` when all of it lies beyond one side of the picture, or behind the eye.
+	bool MayBeSeen(
+		const glm::mat4 &viewProjection,
+		const core::Vector3 &corner,
+		const core::Vector3 &across,
+		const core::Vector3 &down
+	);
+
 	// How many canvas pixels one stud subtends at a point.
 	//
 	// **Against the canvas' own height, not the attachment's.** The number this
